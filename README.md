@@ -6,8 +6,9 @@ Parti pris : peu de fonctions, mais soignées, et toutes sous les yeux. Le burea
 
 ## Ce que fait l'application
 
-**Ma thèse**
+**Ma thèse (ou mon mémoire, mon rapport…)**
 
+- **Le type de travail** : thèse, mémoire, rapport de stage ou autre chose, choisi au démarrage (ou dans « Mon projet »). Les mots de l'interface suivent (« Mon mémoire », « Titre de votre rapport »…), les grades aussi, et, hors thèse, les phrases qui parlent de thèse ou de doctorat sont écartées ; la grille du bingo reste la même pour tout le monde. Sans choix, ce sont les mots de la thèse, comme avant. Arrivé·e depuis un guide (`/?type=memoire`), un compte tout neuf a déjà le bon type.
 - **Le bandeau** : où j'en suis (avancement en pourcentage, pages rédigées, grade du moment et pages restantes avant le suivant), quand j'aurai fini (« À ce rythme, dernière page le… », en grand, avec une phrase du jour selon la situation, puis le dépôt en éphéméride, son compte à rebours et le verdict : dans les temps ou en retard, et de combien), et à quelle vitesse (la vélocité en pages par semaine, sa tendance sur quatre semaines, le record, le rythme à tenir, une barre par semaine, et ce que rapporte une page écrite aujourd'hui). « Comment c'est calculé » donne la règle avec les chiffres du moment. Sur téléphone, la vélocité passe sous la carte « Aujourd'hui ».
 - **Aujourd'hui** : objectif du jour calculé d'après le dépôt, bouton « +1 page » (ou « Synchroniser » quand un document est lié), pages de la semaine jour par jour, série de jours d'écriture, prochaine séance prévue.
 - **La thèse en rayon** : un livre par chapitre, d'autant plus épais que le chapitre est long, surligné à hauteur de ce qui est écrit. La plante pousse avec la série ; après dix jours sans une page, une araignée s'installe.
@@ -51,6 +52,11 @@ Parti pris : peu de fonctions, mais soignées, et toutes sous les yeux. Le burea
 | `manifest.json` | Application installable : raccourci, « Partager » (`share_target`) et « Ouvrir avec » (`file_handlers`) |
 | `fonts/` | Polices Fraunces (titres, citations) et DM Sans (interface, chiffres), hébergées ici (licence OFL, voir `fonts/OFL.txt`) |
 | `firestore.rules` | Règles de sécurité de la base, à publier dans la console Firebase |
+| `memoire/`, `these/`, `rapport-de-stage/`, `retroplanning/` | Les pages guides, pour les moteurs de recherche (voir « Référencement ») ; générées par `tests/guides/guides.cjs` |
+| `guides.css` | Le style des pages guides et de la page 404 |
+| `404.html` | La page « introuvable » (GitHub Pages la sert pour toute adresse inconnue) |
+| `robots.txt`, `sitemap.xml` | Ce que les moteurs de recherche peuvent explorer, et la liste des pages à indexer |
+| `image-partage.png` | L'aperçu (1200 × 630) quand un lien du site est partagé ; refaite par `tests/guides/image-partage.cjs` |
 | `tests/` | Tests (voir plus bas). Rien dans ce dossier n'est chargé par le site |
 
 ## Apparence
@@ -173,7 +179,7 @@ Logique pure (dates, série, vélocité et pronostic, périodes sans rédaction,
 node tests/e2e.cjs
 ```
 
-Quarante scénarios dans un vrai navigateur (Playwright) : inscription, plan, « +1 page », étagère, pronostic et vélocité (ordinateur et téléphone), synchro du document (pages lues dans le fichier, niveaux de titre, titres sans styles, plan refait, chapitre ajouté, nombre de pages corrigé, document oublié, historique et annulation, LibreOffice, PDF, LaTeX, projets en plusieurs fichiers, RTF, copier-coller), fichier lié relu en continu et pages portées au bon jour, Google Doc et Dropbox liés (leurs adresses y sont simulées), « Ouvrir avec » et « Partager » (avec le vrai service worker), journée de terrain, joker, période sans rédaction, défi de la semaine, agenda (créneaux par jour, Google Agenda, fichier `.ics`), période visée, téléphone (onglets, menu), hors ligne, mise à jour entre deux versions, sécurité des données, annonce de mise à jour, promo fermée puis ouverte, lien de fiche, bingo, confidentialité et suppression du compte, accessibilité de base (dont le contraste de tous les textes visibles). Firebase y est remplacé par des bouchons (`tests/stubs`) : aucun compte créé, aucune donnée réelle touchée. Le bouchon de la base refuse ce que la vraie bibliothèque refuse avant tout envoi (un tableau dans un tableau, une fonction), pour qu'une forme de données invalide échoue en test et non en ligne. Pour un seul scénario : `ONLY="Promo ouverte" node tests/e2e.cjs`.
+Quarante-deux scénarios dans un vrai navigateur (Playwright) : inscription, type de travail (mémoire, rapport de stage), plan, « +1 page », étagère, pronostic et vélocité (ordinateur et téléphone), synchro du document (pages lues dans le fichier, niveaux de titre, titres sans styles, plan refait, chapitre ajouté, nombre de pages corrigé, document oublié, historique et annulation, LibreOffice, PDF, LaTeX, projets en plusieurs fichiers, RTF, copier-coller), fichier lié relu en continu et pages portées au bon jour, Google Doc et Dropbox liés (leurs adresses y sont simulées), « Ouvrir avec » et « Partager » (avec le vrai service worker), journée de terrain, joker, période sans rédaction, défi de la semaine, agenda (créneaux par jour, Google Agenda, fichier `.ics`), période visée, téléphone (onglets, menu), hors ligne, mise à jour entre deux versions, sécurité des données, annonce de mise à jour, promo fermée puis ouverte, lien de fiche, bingo, confidentialité et suppression du compte, accessibilité de base (dont le contraste de tous les textes visibles), référencement (pages guides lisibles sans JavaScript, calculateur, `robots.txt`, plan du site, service worker qui laisse passer les guides). Firebase y est remplacé par des bouchons (`tests/stubs`) : aucun compte créé, aucune donnée réelle touchée. Le bouchon de la base refuse ce que la vraie bibliothèque refuse avant tout envoi (un tableau dans un tableau, une fonction), pour qu'une forme de données invalide échoue en test et non en ligne. Pour un seul scénario : `ONLY="Promo ouverte" node tests/e2e.cjs`.
 
 Les documents de `tests/fixtures` ont une mise en page de thèse (Times New Roman 12, interligne 1,5) ; le nombre de pages attendu dans les tests est celui que LibreOffice leur donne.
 
@@ -182,6 +188,17 @@ cd tests && npm install && npm run rules
 ```
 
 Les règles de `firestore.rules` face au vrai moteur de règles, sur l'émulateur local de Firestore (Java requis). Si les tests de navigateur ont tourné juste avant, les écritures réellement faites par l'application y sont rejouées.
+
+## Référencement
+
+Le site vise toutes celles et ceux qui écrivent un long document à rendre à une date : mémoire (licence, master, école), thèse, rapport de stage, TFE, dossier.
+
+- **L'accueil** (`index.html`) : titre et description pour ces publics, adresse canonique, aperçu de partage (`image-partage.png`), et des données structurées (`WebSite`, `WebApplication`) qui disent aux moteurs ce qu'est le site. Il mène aux guides.
+- **Les pages guides** : `/memoire/`, `/these/`, `/rapport-de-stage/` et `/retroplanning/` (un calculateur : combien de pages par jour pour finir à temps). Des pages fixes, lisibles sans JavaScript, avec de vrais conseils, des questions fréquentes (reprises dans les données structurées `FAQPage`), un fil d'Ariane et des liens entre elles. Leur bouton ouvre l'application avec le bon type de travail (`/?type=memoire`…). Le texte est dans `tests/guides/guides.cjs` ; après une modification, `node tests/guides/guides.cjs` refait les pages, la page 404 et `sitemap.xml` (penser à changer la date `UPDATED`).
+- **`robots.txt`** autorise tout, sauf `/tests/`, et donne l'adresse de `sitemap.xml`.
+- **Le service worker** ne s'occupe que de l'application : les pages guides sont chargées normalement (sinon, gardées en cache à sa place, elles s'afficheraient hors ligne à la place de l'application).
+
+Ce qui ne peut se faire que depuis le compte du propriétaire du domaine : déclarer le site dans [Google Search Console](https://search.google.com/search-console) (propriété « Domaine » vérifiée par un enregistrement DNS, ou « Préfixe d'URL » vérifiée par une balise à ajouter en tête de `index.html`), y envoyer `https://lejournaldebord.org/sitemap.xml`, puis demander l'indexation de l'accueil et des guides. Bing Webmaster Tools peut ensuite importer la propriété depuis Search Console.
 
 ## Vidéos pour les réseaux sociaux
 

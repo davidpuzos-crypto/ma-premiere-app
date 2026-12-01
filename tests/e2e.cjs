@@ -3033,6 +3033,148 @@ const clone = o => JSON.parse(JSON.stringify(o));
     await c.ctx.close();
   });
 
+  /* ------------------------------------------------------------ */
+  await test('Type de travail : mémoire au démarrage, mots et grades adaptés, réglage dans « Mon projet », arrivée depuis un guide', async () => {
+    let { ctx, page } = await newPage(browser, { user: { uid: 'u_work', email: 'work@example.com' } });
+    await page.goto(BASE);
+    await page.waitForSelector('.onboarding .ob-work');
+    assert.equal(await page.textContent('.tabbar [data-w="my"]'), 'Ma thèse', 'sans choix : les mots de la thèse, comme avant');
+    assert.deepEqual(await page.$$eval('.ob-work-btn', bs => bs.map(b => b.textContent)), ['une thèse', 'un mémoire', 'un rapport de stage', 'autre chose']);
+    await page.click('.ob-work-btn >> text=un mémoire');
+    await flush(page);
+    assert.equal((await docOf(page, 'u_work')).workType, 'memoire');
+    assert.equal(await page.textContent('.tabbar [data-w="my"]'), 'Mon mémoire');
+    assert.match(await page.getAttribute('#document-title', 'placeholder'), /^Titre de votre mémoire/);
+    // Le modèle de rapport de stage, puis le changement de type dans « Mon projet »
+    await page.click('.ob-choices >> text=Rapport de stage');
+    await page.waitForSelector('.chapter-card');
+    await flush(page);
+    assert.deepEqual((await docOf(page, 'u_work')).chapters.map(c => c.title), ['Introduction', 'Présentation de la structure d\'accueil', 'Missions réalisées', 'Analyse et apports du stage', 'Conclusion et perspectives']);
+    await page.evaluate(() => window.openProjectModal());
+    assert.equal(await page.inputValue('#pmWork'), 'memoire');
+    assert.equal(await page.textContent('label[for="pmName"]'), 'Titre du mémoire');
+    await page.selectOption('#pmWork', 'rapport');
+    await page.evaluate(() => window.saveProject());
+    await flush(page);
+    assert.equal((await docOf(page, 'u_work')).workType, 'rapport');
+    assert.equal(await page.textContent('main.workspace .card-title'), 'Mon rapport en rayon');
+    assert.equal(await page.textContent('#gradeLine'), 'Rédacteur·rice en phase d\'incubation', 'un grade sans doctorat');
+    assert.equal(await page.textContent('.today-actions [data-w="other"], [data-w="other"]'), 'Autre travail pour mon rapport');
+    await page.evaluate(() => window.openBingo());
+    assert.equal(await page.textContent('#bgTitle'), 'Le bingo de la rédaction');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+
+    // Arrivée depuis le guide du mémoire : compte tout neuf, type proposé d'office, adresse nettoyée
+    ({ ctx, page } = await newPage(browser, { user: { uid: 'u_hint', email: 'hint@example.com' } }));
+    await page.goto(BASE + '?type=memoire');
+    await page.waitForSelector('.onboarding .ob-work-btn.on');
+    assert.equal(await page.textContent('.ob-work-btn.on'), 'un mémoire');
+    assert.equal(await page.evaluate(() => location.search), '');
+    await flush(page);
+    assert.equal((await docOf(page, 'u_hint')).workType, 'memoire');
+    await ctx.close();
+
+    // Compte existant (une thèse, sans type enregistré) : un lien de guide ne change rien
+    ({ ctx, page } = await newPage(browser, { user: { uid: 'u_old', email: 'old@example.com' }, store: { 'users/u_old/thesis/main': clone(V1_DOC) } }));
+    await page.goto(BASE + '?type=rapport');
+    await page.waitForSelector('.chapter-card');
+    await flush(page);
+    assert.equal(await page.textContent('.tabbar [data-w="my"]'), 'Ma thèse');
+    assert.equal((await docOf(page, 'u_old')).workType || '', '');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  /* ------------------------------------------------------------ */
+  await test('Référencement : pages guides lisibles sans JavaScript, calculateur, robots, plan du site, aperçu, service worker', async () => {
+    const SITE = 'https://lejournaldebord.org';
+    const get = async p => { const r = await fetch(new URL(p.replace(/^\//, ''), BASE)); return { status: r.status, text: await r.text() }; };
+    const robots = await get('/robots.txt');
+    assert.equal(robots.status, 200);
+    assert.match(robots.text, /^Disallow: \/tests\/$/m);
+    assert.match(robots.text, /^Sitemap: https:\/\/lejournaldebord\.org\/sitemap\.xml$/m);
+    const paths = [...(await get('/sitemap.xml')).text.matchAll(/<loc>https:\/\/lejournaldebord\.org([^<]*)<\/loc>/g)].map(m => m[1]);
+    assert.deepEqual(paths, ['/', '/memoire/', '/these/', '/rapport-de-stage/', '/retroplanning/']);
+    for (const p of paths) assert.equal((await get(p)).status, 200, `${p} existe`);
+    // L'accueil : adresse canonique, aperçu de partage, données structurées, liens vers les guides
+    const home = (await get('/')).text;
+    assert.match(home, /<link rel="canonical"\s+href="https:\/\/lejournaldebord\.org\/" \/>/);
+    assert.equal((await get('/image-partage.png')).status, 200);
+    const ld = JSON.parse(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(home)[1]);
+    assert.deepEqual(ld['@graph'].map(g => g['@type']), ['WebSite', 'WebApplication']);
+    for (const g of ['memoire/', 'these/', 'rapport-de-stage/', 'retroplanning/']) assert.ok(home.includes(`href="${g}"`), `l'accueil mène à ${g}`);
+    assert.match((await get('/404.html')).text, /<meta name="robots" content="noindex">/);
+
+    // Les guides, sans JavaScript : tout le texte est là
+    const ctx = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 390, height: 844 } });
+    const page = await ctx.newPage();
+    for (const [p, type] of [['/memoire/', 'memoire'], ['/these/', 'these'], ['/rapport-de-stage/', 'rapport'], ['/retroplanning/', null]]) {
+      await page.goto(new URL(p.slice(1), BASE).href);
+      const info = await page.evaluate(() => ({
+        h1: document.querySelector('h1').textContent,
+        canonical: document.querySelector('link[rel=canonical]').href,
+        description: document.querySelector('meta[name=description]').content,
+        faq: document.querySelectorAll('.g-faq details').length,
+        ld: JSON.parse(document.querySelector('script[type="application/ld+json"]').textContent),
+        links: [...document.querySelectorAll('a')].map(a => a.getAttribute('href')),
+        text: document.body.innerText,
+      }));
+      assert.ok(info.h1.length > 20, `${p} : un titre`);
+      assert.equal(info.canonical, SITE + p);
+      assert.ok(info.description.length >= 100 && info.description.length <= 200, `${p} : description de ${info.description.length} signes`);
+      const faq = info.ld['@graph'].find(g => g['@type'] === 'FAQPage');
+      assert.ok(info.faq >= 3 && faq.mainEntity.length === info.faq, `${p} : les questions affichées sont celles des données structurées`);
+      if (type) assert.ok(info.links.includes(`/?type=${type}`), `${p} : le bouton ouvre le Journal avec le bon type`);
+      for (const g of ['/memoire/', '/these/', '/rapport-de-stage/', '/retroplanning/']) assert.ok(info.links.includes(g), `${p} : lien vers ${g}`);
+      assert.ok(!/[–—]/.test(info.text), `${p} : pas de tiret long`);
+    }
+    await ctx.close();
+
+    // Le calculateur
+    const calc = await newPage(browser, { viewport: { width: 390, height: 844 } });
+    await calc.page.goto(new URL('retroplanning/', BASE).href);
+    const due = addDays(TODAY, 30);
+    await calc.page.fill('#total', '40');
+    await calc.page.fill('#done', '10');
+    await calc.page.fill('#margin', '0');
+    await calc.page.fill('#due', due);
+    let n = 0;
+    for (let k = TODAY; k <= due; k = addDays(k, 1)) { const wd = new Date(`${k}T12:00:00`).getDay(); if (wd >= 1 && wd <= 5) n++; }
+    const perDay = (30 / n).toLocaleString('fr-FR', { maximumFractionDigits: 1 });
+    const out = (await calc.page.textContent('#result')).replace(/ /g, ' ');
+    assert.ok(out.startsWith(`${perDay} page`), `rythme : ${out}`);
+    assert.match(out, new RegExp(`Il reste 30 pages à écrire en ${n} jours d’écriture`));
+    await calc.page.fill('#done', '40');
+    assert.match(await calc.page.textContent('#result'), /Tout est écrit/);
+    assert.deepEqual(calc.page._errors, []);
+    await calc.ctx.close();
+
+    // Le service worker laisse passer les guides : l'application reste ce qu'il garde pour l'adresse « / »
+    const sw = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'allow', locale: 'fr-FR', timezoneId: 'Europe/Paris' });
+    for (const n of ['app', 'auth', 'firestore']) {
+      await sw.route(`https://www.gstatic.com/firebasejs/10.8.1/firebase-${n}.js`, r => r.fulfill({ contentType: 'application/javascript', body: STUB(`firebase-${n}.js`) }));
+    }
+    const sp = await sw.newPage();
+    await sp.goto(BASE);
+    const until = async (fn, timeout = 40000) => { for (const t0 = Date.now(); !(await sp.evaluate(fn)); await sp.waitForTimeout(200)) if (Date.now() - t0 > timeout) throw new Error('attente dépassée'); };
+    await until(async () => { const r = await navigator.serviceWorker.getRegistration(); return !!(r && r.active && r.active.state === 'activated'); });
+    await sp.reload();
+    await until(() => !!navigator.serviceWorker.controller);
+    // On regarde le cache depuis la page guide elle-même (revenir sur l'appli la remettrait en cache)
+    await sp.goto(new URL('memoire/', BASE).href);
+    await sp.waitForSelector('h1');
+    await sp.waitForTimeout(300);
+    const cached = await sp.evaluate(async () => {
+      const name = (await caches.keys()).find(k => k.startsWith('journal-de-bord-') && k !== 'journal-de-bord-partage');
+      const c = await caches.open(name);
+      const root = await c.match(new URL('/', location.href).href);
+      return { app: !!root && (await root.text()).includes('id="appScreen"'), guide: !!(await c.match(location.href)) };
+    });
+    assert.deepEqual(cached, { app: true, guide: false });
+    await sw.close();
+  });
+
   await browser.close();
   console.log(results.join('\n'));
   console.log(failures ? `\n${failures} échec(s)` : '\nTous les tests passent');

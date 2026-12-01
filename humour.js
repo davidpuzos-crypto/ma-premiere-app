@@ -172,7 +172,8 @@ export const FUNNY_CAPTIONS = [
 export function getFunnyCaption(pct) {
   const bucket = FUNNY_CAPTIONS.find(b => pct >= b.range[0] && pct <= b.range[1])
     ?? FUNNY_CAPTIONS[FUNNY_CAPTIONS.length - 1];
-  return bucket.phrases[Math.floor(Math.random() * bucket.phrases.length)];
+  const pool = forWork(bucket.phrases);
+  return pool[Math.floor(Math.random() * pool.length)];
 }
 
 
@@ -228,6 +229,23 @@ export function plain(text) {
     .trim());
 }
 
+/* ============================================================
+   LE TYPE DE TRAVAIL — une thèse (par défaut), un mémoire, un rapport de stage, ou autre chose.
+   Hors thèse, les phrases qui parlent de thèse ou de doctorat sont écartées (s'il en reste d'autres),
+   et quelques phrases fixes ont leur variante. La grille du bingo reste la même pour tout le monde.
+============================================================ */
+export const WORK_TYPES = ['these', 'memoire', 'rapport', 'autre'];
+let work = 'these';
+export function setWorkType(t) { work = WORK_TYPES.includes(t) ? t : 'these'; }
+
+// « thèse » comme mot (pas « hypothèse »), doctorat, doctorant·e, docteur·e, thésard·e
+const DOCTORAL = /(?:^|[^a-zà-ÿ])th[èe]se|doctora|docteur|thésard/i;
+function forWork(pool) {
+  if (work === 'these') return pool;
+  const kept = pool.filter(t => !DOCTORAL.test(t));
+  return kept.length ? kept : pool;
+}
+
 function hash(str) {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
@@ -238,12 +256,12 @@ const FOOTNOTES = () => QUOTES.concat(DICTIONARY);
 
 /** La note de bas de page du jour : la même pour tout le monde, à commenter ensemble. */
 export function footnoteOfDay(dayKey) {
-  const pool = FOOTNOTES();
+  const pool = forWork(FOOTNOTES());
   return plain(pool[hash('note-' + dayKey) % pool.length]);
 }
 
 export function randomFootnote(not) {
-  const pool = FOOTNOTES();
+  const pool = forWork(FOOTNOTES());
   let t = not;
   for (let i = 0; i < 6 && t === not; i++) t = plain(pool[Math.floor(Math.random() * pool.length)]);
   return t;
@@ -265,10 +283,17 @@ export const GRADES = [
   [100, 'Docteur·e en puissance (restent les corrections)'],
 ];
 
+// Hors thèse, quelques grades changent (le reste vaut pour tout le monde)
+const GRADES_FOR = {
+  memoire: { 0: "Rédacteur·rice en phase d'incubation", 50: 'Mi-étudiant·e, mi-légende', 100: 'Diplômé·e en puissance (restent les corrections)' },
+  rapport: { 0: "Rédacteur·rice en phase d'incubation", 50: 'Mi-stagiaire, mi-légende', 95: 'À une virgule du rendu', 100: 'Diplômé·e en puissance (restent les corrections)' },
+  autre:   { 0: "Auteur·e en phase d'incubation", 50: 'Mi-auteur·e, mi-légende', 95: 'À une virgule de la fin', 100: 'Auteur·e en puissance (restent les corrections)' },
+};
+
 export function gradeFor(pct) {
-  let g = GRADES[0][1];
-  for (const [min, title] of GRADES) if (pct >= min) g = title;
-  return g;
+  let g = GRADES[0][1], at = 0;
+  for (const [min, title] of GRADES) if (pct >= min) { g = title; at = min; }
+  return (GRADES_FOR[work] || {})[at] || g;
 }
 
 /* ============================================================
@@ -282,7 +307,7 @@ export function todayLine({ done, goal, restDay, idleDays, streak, hasDeadline, 
       ? 'Objectif du jour atteint. Vous pouvez fermer Word la tête haute.'
       : 'Objectif du jour atteint. Le reste de la journée vous appartient (en théorie).';
   }
-  if (restDay) return 'Jour de repos. La thèse aussi a droit à son week-end.';
+  if (restDay) return `Jour de repos. ${{ these: 'La thèse', memoire: 'Le mémoire', rapport: 'Le rapport' }[work] || 'Le texte'} aussi a droit à son week-end.`;
   if (idleDays >= 14) return `Dernière page notée il y a ${idleDays} jours. On ne juge pas. On note, c'est tout.`;
   if (idleDays >= 4) return `Dernière page notée il y a ${idleDays} jours. Le document ne dit rien, mais il n'en pense pas moins.`;
   if (streak >= 5) return `${streak} jours d'affilée. Ce serait dommage de s'arrêter un ${WEEKDAYS[weekday]}.`;
@@ -295,6 +320,12 @@ export const MILESTONE_LINES = {
   75:  'Trois quarts. On commence à entendre le pot de thèse.',
   100: typo('Dernière page écrite. Restent la relecture, la mise en forme et le dépôt. Mais quand même : bravo.'),
 };
+
+/** La phrase d'un palier (25, 50, 75, 100 %) : hors thèse, pas de pot de thèse. */
+export function milestoneLine(ms) {
+  if (ms === 75 && work !== 'these') return 'Trois quarts. La ligne d\'arrivée est en vue.';
+  return MILESTONE_LINES[ms];
+}
 
 export function streakLine(n) {
   const lines = {
@@ -428,7 +459,7 @@ export function prognosisMoods(c) {
 /** La phrase du jour pour cette situation : la même toute la journée, une autre demain. */
 export function prognosisLine(c, dayKey) {
   const moods = prognosisMoods(c);
-  const pool = moods.flatMap(m => PROGNOSIS[m] || []);
+  const pool = forWork(moods.flatMap(m => PROGNOSIS[m] || []));
   return pool.length ? typo(pool[hash(`fin-${dayKey}-${moods.join('+')}`) % pool.length]) : '';
 }
 
@@ -500,7 +531,14 @@ export function bingoGrid(weekId) {
     const j = Math.floor(rnd() * (i + 1));
     [idx[i], idx[j]] = [idx[j], idx[i]];
   }
-  return idx.slice(0, 9).map(i => typo(BINGO[i]));
+  // Les mêmes cases pour tout le monde ; hors thèse, « ma thèse » devient « mon mémoire », « mon rapport »…
+  const my = { memoire: 'mon mémoire', rapport: 'mon rapport', autre: 'mon texte' }[work];
+  return idx.slice(0, 9).map(i => typo(my ? BINGO[i].replace(/ma thèse/g, my) : BINGO[i]));
+}
+
+/** Le nom du bingo : du doctorant pour une thèse, de la rédaction sinon. */
+export function bingoTitle() {
+  return work === 'these' ? 'Le bingo du doctorant' : 'Le bingo de la rédaction';
 }
 
 const BINGO_LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
@@ -510,7 +548,7 @@ export function bingoScore(ticks) {
   const lines = BINGO_LINES.filter(l => l.every(i => on.has(i))).length;
   const n = on.size;
   let text;
-  if (n === 9) text = 'Grille complète. Semaine de doctorat parfaitement normale.';
+  if (n === 9) text = `Grille complète. Semaine de ${work === 'these' ? 'doctorat' : 'rédaction'} parfaitement normale.`;
   else if (lines > 0) text = `Bingo${lines > 1 ? ' (' + lines + ' lignes)' : ''}. Ce n'est pas forcément une bonne nouvelle.`;
   else if (n === 0) text = 'Aucune case. Soit la semaine commence, soit vous mentez.';
   else text = `${n} case${n > 1 ? 's' : ''} sur 9. La semaine n'est pas finie.`;
