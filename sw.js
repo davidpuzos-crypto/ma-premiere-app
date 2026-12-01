@@ -17,7 +17,7 @@
    APP_VERSION dans app.js et data-app-version dans index.html).
 ============================================================ */
 
-const VERSION = '5.1.0';
+const VERSION = '5.0.2';
 const CACHE_NAME = 'journal-de-bord-' + VERSION;
 const SHARE_CACHE = 'journal-de-bord-partage';   // document reçu par « Partager », en attente de la page
 
@@ -72,16 +72,8 @@ self.addEventListener('fetch', event => {
   // Document envoyé à l'application par le menu « Partager » du téléphone (share_target du manifeste)
   if (req.method === 'POST' && url.searchParams.has('share')) { event.respondWith(receiveShare(req)); return; }
   if (req.method !== 'GET') return;
-  // Les pages guides (/memoire/, /these/, /retroplanning/…) ne sont pas l'application : le navigateur les charge
-  // lui-même. Sinon, mises en cache à la place de l'application, elles s'afficheraient hors ligne à sa place.
-  if (req.mode === 'navigate' && !isAppPage(url)) return;
   event.respondWith(networkFirst(req));
 });
-
-const APP_PATH = new URL('./', self.location).pathname;   // « / » sur lejournaldebord.org
-function isAppPage(url) {
-  return url.pathname === APP_PATH || url.pathname === APP_PATH + 'index.html';
-}
 
 /* --- « Partager » : le fichier (ou le lien) est mis de côté sur l'appareil, puis la page s'ouvre et le reprend.
    Rien n'est envoyé : c'est un passage de relais entre le système et la page. --- */

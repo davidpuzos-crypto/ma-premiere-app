@@ -487,44 +487,6 @@ console.log('visuals.js : dessins OK');
 }
 console.log('humour.js : pronostic OK');
 
-/* ============================================================
-   humour.js : le type de travail (thèse, mémoire, rapport de stage, autre chose)
-============================================================ */
-{
-  const H = await import('../humour.js');
-  const DOCTORAL = /(?:^|[^a-zà-ÿ])th[èe]se|doctora|docteur|thésard/i;
-  // Par défaut, et pour une valeur inconnue : la thèse, comme avant
-  H.setWorkType('n\'importe quoi');
-  assert.equal(H.gradeFor(50), 'Mi-thésard·e, mi-légende');
-  assert.equal(H.bingoTitle(), 'Le bingo du doctorant');
-  assert.equal(H.bingoScore([0, 1, 2, 3, 4, 5, 6, 7, 8]).text, 'Grille complète. Semaine de doctorat parfaitement normale.');
-  const days = Array.from({ length: 90 }, (_, i) => C.addDays('2026-12-01', i));
-  for (const t of ['memoire', 'rapport', 'autre']) {
-    H.setWorkType(t);
-    assert.ok(!DOCTORAL.test(H.gradeFor(0)) && !DOCTORAL.test(H.gradeFor(50)) && !DOCTORAL.test(H.gradeFor(100)), `${t} : grades sans doctorat`);
-    assert.ok(days.every(d => !DOCTORAL.test(H.footnoteOfDay(d))), `${t} : notes du jour sans thèse`);
-    assert.ok(!DOCTORAL.test(H.todayLine({ restDay: true })) && !DOCTORAL.test(H.milestoneLine(75)), `${t} : phrases fixes`);
-    assert.equal(H.bingoTitle(), 'Le bingo de la rédaction');
-    assert.ok(H.bingoGrid('2026-S50').every(c => !/ma thèse/.test(c)), `${t} : « ma thèse » remplacé dans le bingo`);
-    // Le pronostic : une phrase pour chaque situation, jamais de thèse
-    for (const status of ['none', 'ontrack', 'behind', 'done']) {
-      const line = H.prognosisLine({ status, hasEnd: status !== 'none', basis: 'recent', margin: status === 'behind' ? -10 : 20, daysToEnd: 200, gainToday: 0 }, '2026-12-01');
-      assert.ok(line && !DOCTORAL.test(line), `${t}/${status} : ${line}`);
-    }
-  }
-  // « hypothèse » n'est pas « thèse » : la définition reste pour tout le monde
-  H.setWorkType('memoire');
-  assert.ok(days.some(d => /^Hypothèse/.test(H.footnoteOfDay(d))) || H.DICTIONARY.some(x => /^Hypothèse/.test(x)));
-  // La grille reste la même pour tout le monde : mêmes cases, seuls les mots changent
-  const grid = id => { H.setWorkType('these'); const a = H.bingoGrid(id); H.setWorkType('rapport'); return [a, H.bingoGrid(id)]; };
-  for (let w = 1; w <= 52; w++) {
-    const [a, b] = grid(`2026-S${String(w).padStart(2, '0')}`);
-    assert.deepEqual(b, a.map(c => c.replace(/ma thèse/g, 'mon rapport')));
-  }
-  H.setWorkType('these');
-}
-console.log('humour.js : type de travail OK');
-
 /* ------------------------------------------------------------
    Périodes hors rédaction, activités de thèse, joker, défi de la semaine
 ------------------------------------------------------------ */

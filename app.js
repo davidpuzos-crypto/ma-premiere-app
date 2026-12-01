@@ -50,8 +50,7 @@ import { parseLink, gdocKey, dispositionName, shortHash } from './links.js';
 import { buildOutline } from './outline.js';
 import {
   getFunnyCaption, plain, typo, footnoteOfDay, randomFootnote, gradeFor, GRADES, todayLine,
-  milestoneLine, streakLine, GHOST_LINES, isoWeek, bingoGrid, bingoScore, prognosisLine,
-  WORK_TYPES, setWorkType, bingoTitle,
+  MILESTONE_LINES, streakLine, GHOST_LINES, isoWeek, bingoGrid, bingoScore, prognosisLine,
 } from './humour.js';
 import {
   plantSVG, plantImgHTML, plantCaption, spiderSVG, shelfBooksHTML, updateBook, shareShelfHTML,
@@ -60,7 +59,7 @@ import {
 import { createPromo } from './promo.js';
 
 /* Version de l'application : la même que VERSION dans sw.js et que data-app-version dans index.html */
-const APP_VERSION = '5.1.0';
+const APP_VERSION = '5.0.2';
 const APP_URL = 'https://lejournaldebord.org/';
 
 /* Garde-fou de mise à jour (son jumeau est dans index.html) : ce script et la page doivent être de la même
@@ -158,63 +157,7 @@ const PLAN_TEMPLATES = [
       { title: 'Conclusion',                                 targetPages: 5  },
     ],
   },
-  {
-    name: 'Rapport de stage',
-    chapters: [
-      { title: 'Introduction',                               targetPages: 2  },
-      { title: 'Présentation de la structure d\'accueil',    targetPages: 5  },
-      { title: 'Missions réalisées',                         targetPages: 10 },
-      { title: 'Analyse et apports du stage',                targetPages: 6  },
-      { title: 'Conclusion et perspectives',                 targetPages: 2  },
-    ],
-  },
 ];
-
-/* ============================================================
-   LE TYPE DE TRAVAIL — thèse, mémoire, rapport de stage ou autre chose :
-   les mots de l'interface qui en dépendent. Sans choix, ceux de la thèse (comme avant la 5.1).
-============================================================ */
-const WORK_LABELS = {
-  these:   { label: 'Une thèse',           my: 'Ma thèse',    myl: 'ma thèse',    titleOf: 'Titre de la thèse',  title: 'Titre de votre thèse',   proj: 'Mon projet de thèse',
-             other: 'Autre travail de thèse',         day: 'Ma journée de thèse',   dayLine: 'Une journée de thèse',   noPages: 'Une thèse, ce n\'est pas que des pages.', advance: 'Ma thèse avance',    file: 'these' },
-  memoire: { label: 'Un mémoire',          my: 'Mon mémoire', myl: 'mon mémoire', titleOf: 'Titre du mémoire',   title: 'Titre de votre mémoire', proj: 'Mon mémoire',
-             other: 'Autre travail pour mon mémoire', day: 'Ma journée de travail', dayLine: 'Une journée de travail', noPages: 'Un mémoire, ce n\'est pas que des pages.', advance: 'Mon mémoire avance', file: 'memoire' },
-  rapport: { label: 'Un rapport de stage', my: 'Mon rapport', myl: 'mon rapport', titleOf: 'Titre du rapport',   title: 'Titre de votre rapport', proj: 'Mon rapport de stage',
-             other: 'Autre travail pour mon rapport', day: 'Ma journée de travail', dayLine: 'Une journée de travail', noPages: 'Un rapport, ce n\'est pas que des pages.', advance: 'Mon rapport avance', file: 'rapport' },
-  autre:   { label: 'Autre chose',         my: 'Mon projet',  myl: 'mon projet',  titleOf: 'Titre du projet',    title: 'Titre de votre projet',  proj: 'Mon projet d\'écriture',
-             other: 'Autre travail pour mon projet',  day: 'Ma journée de travail', dayLine: 'Une journée de travail', noPages: 'Écrire, ce n\'est pas que des pages.',    advance: 'Mon projet avance',  file: 'projet' },
-};
-const W = () => WORK_LABELS[state.workType] || WORK_LABELS.these;
-
-/** Met les mots du type de travail partout où ils apparaissent (éléments marqués data-w). */
-function applyWork() {
-  setWorkType(state.workType);
-  const w = W();
-  document.querySelectorAll('[data-w]').forEach(el => { if (w[el.dataset.w]) el.textContent = w[el.dataset.w]; });
-  const t = document.getElementById('document-title');
-  if (t) { t.placeholder = `${w.title} (provisoire, comme tous les titres)`; t.setAttribute('aria-label', w.title); }
-  setText('bgTitle', bingoTitle());
-  setText('bcTitle', bingoTitle());
-}
-
-/** Je rédige… : choisi au démarrage (ou dans « Dépôt, objectif et rythme »). */
-function setWork(t) {
-  if (!WORK_TYPES.includes(t) || !requireReady()) return;
-  state.workType = t;
-  saveNow();
-  render();
-}
-
-// Arrivée depuis un guide (/memoire/, /rapport-de-stage/…) : le type de travail est proposé d'office à un compte tout neuf
-const WORK_HINT = (() => {
-  const params = new URLSearchParams(location.search);
-  const t = params.get('type');
-  if (!params.has('type')) return '';
-  params.delete('type');
-  const qs = params.toString();
-  history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
-  return WORK_TYPES.includes(t) ? t : '';
-})();
 
 /* ============================================================
    CONSTANTES V2
@@ -244,7 +187,6 @@ function lsSet(k, v) { try { localStorage.setItem(k, v); } catch { /* ignoré */
 ============================================================ */
 function defaultState() {
   return {
-    workType: '',            // 'these' | 'memoire' | 'rapport' | 'autre' ; vide : pas encore choisi (mots de la thèse)
     chapters: [],
     startDate: null,
     milestones: { 25: false, 50: false, 75: false, 100: false },
@@ -336,7 +278,6 @@ function normalizeState(d) {
   s.startDate     = isDayKey(d.startDate) ? d.startDate : null;
   s.milestones    = Object.assign({ 25: false, 50: false, 75: false, 100: false }, isObj(d.milestones) ? d.milestones : {});
   s.documentTitle = typeof d.documentTitle === 'string' ? d.documentTitle.slice(0, 200) : '';
-  s.workType      = WORK_TYPES.includes(d.workType) ? d.workType : '';
   s.deadline      = isDayKey(d.deadline) ? d.deadline : null;
   s.deadlineMonth = d.deadlineMonth === true && !!s.deadline;
   if (Number.isFinite(d.marginDays)) s.marginDays = clamp(Math.round(d.marginDays), 0, 180);
@@ -443,7 +384,6 @@ function normalizeState(d) {
 function serializeState() {
   return {
     version:        2,
-    workType:       state.workType,
     chapters:       state.chapters,
     startDate:      state.startDate,
     milestones:     state.milestones,
@@ -659,7 +599,7 @@ function populateAppHeader(user) {
   const now = new Date();
   const long = now.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
   const short = now.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
-  setHTML('heroHello', `${first ? 'Bonjour ' + esc(first) : esc(W().my)} · <span class="d-long">${long}</span><span class="d-short">${short}</span>`);
+  setHTML('heroHello', `${first ? 'Bonjour ' + esc(first) : 'Ma thèse'} · <span class="d-long">${long}</span><span class="d-short">${short}</span>`);
   showFootnote(footnoteOfDay(todayKey()));
 }
 
@@ -933,7 +873,6 @@ function onFirstLoad(isNew) {
   pruneLocalMarks();
   setReady(true);
   if (isNew && !state.trackedSince) state.trackedSince = todayKey();
-  if (WORK_HINT && !state.workType && state.chapters.length === 0) { state.workType = WORK_HINT; saveNow(); }
   render();
   syncTitleInput();
   handleUrlAction();
@@ -1563,7 +1502,7 @@ function renderToday(fc) {
   setText('tdSub', !reached && pause
     ? typo(`${PAUSE_KINDS[pause.kind]} jusqu'au ${fmtDateShort(pause.to)} : le Journal n'attend pas de pages. Votre série est à l'abri.`)
     : !reached && hasJoker(state.journal, today) ? 'Joker posé : journée off assumée, la série est préservée.'
-    : !reached && other && !done ? typo(`${ENTRY_KINDS[other.k]} : c'est noté. ${W().dayLine}, même sans une ligne écrite.`)
+    : !reached && other && !done ? typo(`${ENTRY_KINDS[other.k]} : c'est noté. Une journée de thèse, même sans une ligne écrite.`)
     : stale && !reached
     ? typo(`Dernière synchro de votre document il y a ${stale} jours. Déposez-le dans la page (ou collez votre texte) : le Journal fait le calcul.`)
     : todayLine({
@@ -1797,7 +1736,7 @@ function checkMilestones(progress) {
       state.milestones[ms] = true;
       saveNow();
       if (ms === 100) launchConfetti(160);
-      toast(milestoneLine(ms), 'success', { duration: 6500 });
+      toast(MILESTONE_LINES[ms], 'success', { duration: 6500 });
     }
   });
 }
@@ -1894,7 +1833,6 @@ function loadScript(src, integrity) {
    TABLE DES MATIÈRES — rendu complet
 ============================================================ */
 function render() {
-  applyWork();
   renderChapters();
   renderSetupBanner();
   updateDashboard();
@@ -1919,15 +1857,11 @@ function renderChapters() {
         <div class="ob-shelf" aria-hidden="true">${spiderSVG(64)}${plantSVG(0)}<div class="shelf-board"></div></div>
         <p class="eyebrow">Bienvenue</p>
         <h3>Votre étagère est vide. Pour l'instant.</h3>
-        <div class="ob-work" role="group" aria-label="Ce que vous rédigez">
-          <span class="ob-work-label">Je rédige</span>
-          ${WORK_TYPES.map(t => `<button type="button" class="ob-work-btn${state.workType === t ? ' on' : ''}" aria-pressed="${state.workType === t}" onclick="setWork('${t}')">${WORK_LABELS[t].label.toLowerCase()}</button>`).join('')}
-        </div>
         <p class="ob-lead">Trente secondes pour y ranger vos chapitres. Ensuite, chaque page écrite se voit.</p>
         <button type="button" class="dropzone ob-drop" onclick="pickWordFile()">
           ${icon('upload', 'ic-lg')}
           <span class="dz-main">Déposer mon document</span>
-          <span class="dz-sub">Word, LibreOffice, PDF ou LaTeX. Ou collez ici le texte de votre document (Overleaf, Word en ligne…) : chapitres et pages rédigées se remplissent tout seuls. Il est lu sur votre appareil, il n'est envoyé nulle part.</span>
+          <span class="dz-sub">Word, LibreOffice ou LaTeX. Ou collez ici le texte de votre document (Overleaf, Word en ligne…) : chapitres et pages rédigées se remplissent tout seuls. Il est lu sur votre appareil, il n'est envoyé nulle part.</span>
         </button>
         <button type="button" class="link-btn ob-gdoc" onclick="openDocxModal()">Mon manuscrit est dans Google Docs : le lier par son lien</button>
         <p class="ob-or">Pas de fichier sous la main ? Partez d'un modèle :</p>
@@ -1936,7 +1870,6 @@ function renderChapters() {
           <button type="button" class="btn btn-outline" onclick="applyTemplate(1)">Thèse IMRAD</button>
           <button type="button" class="btn btn-outline" onclick="applyTemplate(2)">Thèse par articles</button>
           <button type="button" class="btn btn-outline" onclick="applyTemplate(3)">Mémoire</button>
-          <button type="button" class="btn btn-outline" onclick="applyTemplate(4)">Rapport de stage</button>
         </div>
         <button type="button" class="link-btn ob-link" onclick="togglePlanTyping()">ou saisir (coller) mon propre plan</button>
         <div class="ob-type hidden" id="obType">
@@ -2686,7 +2619,6 @@ function readDayChips(containerId) {
 function openProjectModal(mode) {
   if (!requireReady()) return;
   document.getElementById('pmName').value = state.documentTitle || '';
-  document.getElementById('pmWork').value = state.workType || 'these';
   // Dépôt : une date précise, ou seulement le mois visé
   const now = new Date();
   const ref = state.deadline ? parseDay(state.deadline) : new Date(now.getFullYear() + 1, now.getMonth(), 1);
@@ -2798,8 +2730,6 @@ function saveProject() {
   const total = totalRaw ? parseInt(totalRaw, 10) : 0;
   if (totalRaw && !(total > 0)) { toast('Objectif total invalide', 'warn'); return; }
   state.documentTitle = name.slice(0, 200);
-  const work = document.getElementById('pmWork').value;
-  if (WORK_TYPES.includes(work)) state.workType = work;
   state.startDate  = start || null;
   state.deadline   = deadline || null;
   state.deadlineMonth = byMonth && !!deadline;
@@ -2863,7 +2793,7 @@ function setLogMode(mode) {
   });
   document.getElementById('logWrite').classList.toggle('hidden', _logMode !== 'write');
   document.getElementById('logOther').classList.toggle('hidden', _logMode !== 'other');
-  setText('logTitle', _logMode === 'write' ? 'J\'ai écrit' : W().day);
+  setText('logTitle', _logMode === 'write' ? 'J\'ai écrit' : 'Ma journée de thèse');
   setText('logNoteLbl', _logMode === 'write' ? 'Une note pour mon journal' : 'Un mot sur cette journée');
   updateJokerRow();
 }
@@ -3169,7 +3099,7 @@ function calendarEvents(inp) {
   const probe = { ...state, writingDays: inp.days };
   const fc = forecast(probe, totals(), today);
   const until = fc.writingEnd && fc.writingEnd > today ? fc.writingEnd : addDays(today, 365);
-  const title = state.documentTitle || W().myl;
+  const title = state.documentTitle || 'ma thèse';
   const stamp = until.replace(/-/g, '');
   const log = `${APP_URL}?action=log`;
   const alarmOf = text => (inp.alarm > 0 ? [{ trigger: inp.alarm >= 1440 ? '-P1D' : `-PT${inp.alarm}M`, text }] : []);
@@ -5310,7 +5240,7 @@ async function renderShareImage() {
 }
 
 function shareFileName() {
-  const base = _shareMode === 'bingo' ? (state.workType && state.workType !== 'these' ? 'bingo-de-la-redaction' : 'bingo-du-doctorant') : `mon-avancement-${W().file}`;
+  const base = _shareMode === 'bingo' ? 'bingo-du-doctorant' : 'mon-avancement-these';
   return `${base}${_shareFormat === 'story' ? '-story' : ''}.png`;
 }
 
@@ -5324,8 +5254,8 @@ async function shareNative() {
   if (!_shareBlob) return;
   const file = new File([_shareBlob], shareFileName(), { type: 'image/png' });
   const text = _shareMode === 'bingo'
-    ? `Mon ${bingoTitle().replace(/^Le /, '')} de la semaine. Le vôtre : ${APP_URL}`
-    : `J'avance dans ${W().myl} avec Le Journal de Bord : ${APP_URL}`;
+    ? `Mon bingo du doctorant de la semaine. Le vôtre : ${APP_URL}`
+    : `J'avance dans ma thèse avec Le Journal de Bord : ${APP_URL}`;
   try {
     await navigator.share({ files: [file], text });
   } catch (e) {
@@ -5514,7 +5444,7 @@ function buildReportHTML() {
 
   return `
   <div class="pr-head"><span>Le Journal de Bord</span><span>Bilan au ${formatDateFr(today)}</span></div>
-  <h1>${esc(state.documentTitle || W().proj)}</h1>
+  <h1>${esc(state.documentTitle || 'Mon projet de thèse')}</h1>
   <p class="pr-who">${esc(currentUser ? (currentUser.displayName || currentUser.email) : '')}</p>
   <div class="pr-kpis">
     <div><b>${prog} %</b><span>avancement</span></div>
@@ -5758,7 +5688,7 @@ Object.assign(window, {
   openProjectModal, saveProject, setDeadlineMode, addPause, removePause,
   // Table des matières
   toggleChapter, updateChTitle, addChapterInline, handlePlanPaste,
-  togglePlanTyping, createPlanFromText, endSetup, setWork,
+  togglePlanTyping, createPlanFromText, endSetup,
   openChapterMenu, chapterMenuDo, remindSupervisor,
   addSsInline, deleteSs, updateSsTitle,
   // Pages

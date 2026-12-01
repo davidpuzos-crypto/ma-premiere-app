@@ -1,7 +1,7 @@
 {
   "name": "Le Journal de Bord",
   "short_name": "Journal de Bord",
-  "description": "Le journal de rédaction de votre mémoire, de votre thèse ou de votre rapport : pages rédigées, date de fin à votre rythme, synchro avec votre document (Word, LibreOffice, PDF, Google Docs), bingo de la semaine.",
+  "description": "Le journal de thèse des doctorant·es : pages rédigées, date de fin à votre rythme, synchro avec votre document (Word, LibreOffice, PDF, Google Docs), bingo de la semaine.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
