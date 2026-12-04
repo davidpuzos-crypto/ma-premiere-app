@@ -1,0 +1,5 @@
+# Le Journal de Bord : tout le site peut être exploré, sauf les outils de test
+User-agent: *
+Disallow: /tests/
+
+Sitemap: https://lejournaldebord.org/sitemap.xml

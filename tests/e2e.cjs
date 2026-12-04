@@ -3033,6 +3033,31 @@ const clone = o => JSON.parse(JSON.stringify(o));
     await c.ctx.close();
   });
 
+  /* ------------------------------------------------------------ */
+  await test('Référencement : robots.txt, plan du site, balises de l\'accueil, aperçu de partage', async () => {
+    const get = async p => { const r = await fetch(new URL(p.replace(/^\//, ''), BASE)); return { status: r.status, body: Buffer.from(await r.arrayBuffer()) }; };
+    const robots = await get('/robots.txt');
+    assert.equal(robots.status, 200);
+    const rt = robots.body.toString();
+    assert.match(rt, /^User-agent: \*$/m);
+    assert.match(rt, /^Disallow: \/tests\/$/m);
+    assert.match(rt, /^Sitemap: https:\/\/lejournaldebord\.org\/sitemap\.xml$/m);
+    const sitemap = (await get('/sitemap.xml')).body.toString();
+    assert.deepEqual([...sitemap.matchAll(/<loc>([^<]*)<\/loc>/g)].map(m => m[1]), ['https://lejournaldebord.org/']);
+    // L'accueil : adresse canonique, description, aperçu de partage, données structurées
+    const home = (await get('/')).body.toString();
+    const meta = name => (new RegExp(`<meta (?:name|property)="${name}"\\s+content="([^"]*)"`).exec(home) || [])[1] || '';
+    assert.match(home, /<link rel="canonical"\s+href="https:\/\/lejournaldebord\.org\/" \/>/);
+    assert.ok(meta('description').length >= 100 && meta('description').length <= 170, `description de ${meta('description').length} signes`);
+    assert.equal(meta('og:image'), 'https://lejournaldebord.org/image-partage.png');
+    assert.equal(meta('twitter:card'), 'summary_large_image');
+    const png = (await get('/image-partage.png')).body;
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630], 'image d\'aperçu en 1200 × 630');
+    const ld = JSON.parse(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(home)[1]);
+    assert.deepEqual(ld['@graph'].map(g => g['@type']), ['WebSite', 'WebApplication']);
+    assert.equal(ld['@graph'][1].offers.price, '0');
+  });
+
   await browser.close();
   console.log(results.join('\n'));
   console.log(failures ? `\n${failures} échec(s)` : '\nTous les tests passent');

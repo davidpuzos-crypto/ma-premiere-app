@@ -51,6 +51,8 @@ Parti pris : peu de fonctions, mais soignées, et toutes sous les yeux. Le burea
 | `manifest.json` | Application installable : raccourci, « Partager » (`share_target`) et « Ouvrir avec » (`file_handlers`) |
 | `fonts/` | Polices Fraunces (titres, citations) et DM Sans (interface, chiffres), hébergées ici (licence OFL, voir `fonts/OFL.txt`) |
 | `firestore.rules` | Règles de sécurité de la base, à publier dans la console Firebase |
+| `robots.txt`, `sitemap.xml` | Pour les moteurs de recherche : ce qu'ils peuvent explorer, et la page à indexer (voir « Référencement ») |
+| `image-partage.png` | L'aperçu (1200 × 630) quand un lien du site est partagé ; refaite par `tests/referencement/image-partage.cjs` |
 | `tests/` | Tests (voir plus bas). Rien dans ce dossier n'est chargé par le site |
 
 ## Apparence
@@ -173,7 +175,7 @@ Logique pure (dates, série, vélocité et pronostic, périodes sans rédaction,
 node tests/e2e.cjs
 ```
 
-Quarante scénarios dans un vrai navigateur (Playwright) : inscription, plan, « +1 page », étagère, pronostic et vélocité (ordinateur et téléphone), synchro du document (pages lues dans le fichier, niveaux de titre, titres sans styles, plan refait, chapitre ajouté, nombre de pages corrigé, document oublié, historique et annulation, LibreOffice, PDF, LaTeX, projets en plusieurs fichiers, RTF, copier-coller), fichier lié relu en continu et pages portées au bon jour, Google Doc et Dropbox liés (leurs adresses y sont simulées), « Ouvrir avec » et « Partager » (avec le vrai service worker), journée de terrain, joker, période sans rédaction, défi de la semaine, agenda (créneaux par jour, Google Agenda, fichier `.ics`), période visée, téléphone (onglets, menu), hors ligne, mise à jour entre deux versions, sécurité des données, annonce de mise à jour, promo fermée puis ouverte, lien de fiche, bingo, confidentialité et suppression du compte, accessibilité de base (dont le contraste de tous les textes visibles). Firebase y est remplacé par des bouchons (`tests/stubs`) : aucun compte créé, aucune donnée réelle touchée. Le bouchon de la base refuse ce que la vraie bibliothèque refuse avant tout envoi (un tableau dans un tableau, une fonction), pour qu'une forme de données invalide échoue en test et non en ligne. Pour un seul scénario : `ONLY="Promo ouverte" node tests/e2e.cjs`.
+Quarante et un scénarios dans un vrai navigateur (Playwright) : inscription, plan, « +1 page », étagère, pronostic et vélocité (ordinateur et téléphone), synchro du document (pages lues dans le fichier, niveaux de titre, titres sans styles, plan refait, chapitre ajouté, nombre de pages corrigé, document oublié, historique et annulation, LibreOffice, PDF, LaTeX, projets en plusieurs fichiers, RTF, copier-coller), fichier lié relu en continu et pages portées au bon jour, Google Doc et Dropbox liés (leurs adresses y sont simulées), « Ouvrir avec » et « Partager » (avec le vrai service worker), journée de terrain, joker, période sans rédaction, défi de la semaine, agenda (créneaux par jour, Google Agenda, fichier `.ics`), période visée, téléphone (onglets, menu), hors ligne, mise à jour entre deux versions, sécurité des données, annonce de mise à jour, promo fermée puis ouverte, lien de fiche, bingo, confidentialité et suppression du compte, accessibilité de base (dont le contraste de tous les textes visibles), référencement (`robots.txt`, plan du site, balises de l'accueil, image d'aperçu). Firebase y est remplacé par des bouchons (`tests/stubs`) : aucun compte créé, aucune donnée réelle touchée. Le bouchon de la base refuse ce que la vraie bibliothèque refuse avant tout envoi (un tableau dans un tableau, une fonction), pour qu'une forme de données invalide échoue en test et non en ligne. Pour un seul scénario : `ONLY="Promo ouverte" node tests/e2e.cjs`.
 
 Les documents de `tests/fixtures` ont une mise en page de thèse (Times New Roman 12, interligne 1,5) ; le nombre de pages attendu dans les tests est celui que LibreOffice leur donne.
 
@@ -182,6 +184,45 @@ cd tests && npm install && npm run rules
 ```
 
 Les règles de `firestore.rules` face au vrai moteur de règles, sur l'émulateur local de Firestore (Java requis). Si les tests de navigateur ont tourné juste avant, les écritures réellement faites par l'application y sont rejouées.
+
+## Référencement
+
+Rien de visible dans l'application : tout se passe dans l'en-tête de `index.html` et dans deux fichiers à la racine.
+
+- **L'en-tête de l'accueil** : un titre et une description qui visent le mémoire, la thèse et le rapport de stage ; l'adresse canonique ; l'aperçu quand on partage un lien (`image-partage.png`, en 1200 × 630, pour WhatsApp, LinkedIn, Facebook…) ; des données structurées (`WebSite`, `WebApplication`, gratuite) qui disent aux moteurs ce qu'est le site.
+- **`robots.txt`** autorise tout, sauf `/tests/`, et donne l'adresse du plan du site, **`sitemap.xml`**.
+
+Ce qui ne peut se faire que depuis le compte du propriétaire du domaine : déclarer le site dans [Google Search Console](https://search.google.com/search-console) (propriété « Domaine », vérifiée par un enregistrement DNS chez le registraire du domaine, ou « Préfixe d'URL », vérifiée par une balise à ajouter dans l'en-tête de `index.html`), y envoyer `https://lejournaldebord.org/sitemap.xml`, puis demander l'indexation de l'accueil. Bing Webmaster Tools peut ensuite importer le site depuis Search Console.
+
+## Vidéos pour les réseaux sociaux
+
+```bash
+node tests/videos/video-1.cjs
+```
+
+```bash
+node tests/videos/video-2.cjs
+```
+
+```bash
+node tests/videos/video-3.cjs
+```
+
+```bash
+node tests/videos/video-4.cjs
+```
+
+Chacune fabrique, image par image (façon stop motion, 8 images par seconde), une vidéo verticale de 1080 × 1920 pour les Reels, TikTok et les Stories : le site filmé sur un téléphone avec un compte de démonstration fictif et la base simulée des tests, des légendes sur un papillon adhésif, puis l'adresse du site. La première montre le dépôt de la thèse (chapitres retrouvés, pages comptées, étagère) ; la seconde, sur fond sombre, part de la question du repas de famille (« Et ta thèse, ça avance ? ») et y répond au dessert ; la troisième, sur fond safran, montre la date de fin qui avance à chaque page notée, jusqu'à effacer un retard (compte de démonstration avec cinq mois de suivi) ; la quatrième, sur une page de cahier à grands carreaux, raconte une semaine de thèse comme un journal de bord, une case du bingo par jour, jusqu'au « Bingo », puis la grille complète et l'image à partager (le téléphone y est réglé sur le vendredi 27 novembre 2026, pour retrouver la grille de la semaine 48, celle que racontent les légendes). Le résultat, avec une image de couverture, va dans `tests/.tmp/videos/`. Il faut Playwright et ffmpeg. Relancée après une mise à jour, elle montre la nouvelle version du site. Avec `SHOTS_ONLY=1`, elle s'arrête après les captures du site, pour les vérifier.
+
+La thèse de démonstration (`tests/videos/these-demo.docx`, « Les ponts suspendus en France au XIXe siècle ») est fictive ; `these-demo.py` la refait. La scène où sont composées les images est `tests/videos/scene.html` ; les outils communs (captures, compte de démonstration, composition, encodage) sont dans `tests/videos/commun.cjs`, et chaque vidéo n'est plus qu'un scénario.
+
+## Carrousels pour les réseaux sociaux
+
+```bash
+node tests/carrousels/carrousels.cjs
+```
+
+Fabrique trois carrousels de slides au format 4:5 (1080 × 1350), celui d'Instagram et de LinkedIn : la présentation du Journal (8 slides), « 5 signes que votre thèse a besoin d'un journal de bord » (7 slides) et le bingo du doctorant de la semaine (6 slides). Le site y est photographié sur un téléphone, avec la thèse de démonstration et le compte de démonstration des vidéos (sans marge avant le dépôt, pour que le verdict se lise directement sur une image fixe), réglé sur le lundi 30 novembre 2026 ; les chiffres des slides sont lus sur l'écran. Pour chaque carrousel, `tests/.tmp/carrousels/` reçoit les PNG numérotés, un PDF (LinkedIn publie les carrousels en document) et un ZIP des PNG (Instagram). `ONLY=bingo` n'en refait qu'un ; `SEMAINE=2026-12-07` fait le bingo d'une autre semaine (n'importe quel jour de cette semaine) ; `REUSE=1` reprend les captures déjà faites, pour retoucher les textes. Le gabarit des slides est `tests/carrousels/slide.html` ; les outils de capture sont ceux des vidéos (`tests/videos/commun.cjs`).
 
 ## Publier une nouvelle version
 
