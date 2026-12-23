@@ -40,6 +40,7 @@ const ASSETS_TO_CACHE = [
   './live.js',
   './work.js',
   './promo.js',
+  './social.js',
   './docx.js',
   './ics.js',
   './manifest.json',

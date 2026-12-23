@@ -116,6 +116,8 @@
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
   <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12.2 3c.6 3.4 4.800 5.200 4.800 10a5 5 0 0 1-10 0c0-2 .900-3.500 2-4.600.300 1.500.900 2.400 1.900 2.900.400-2.700-.300-5.300 1.300-8.300z"/></symbol>
   <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4.3"/><circle cx="12" cy="12" r=".8" class="ic-dot"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 10a6 6 0 0 1 12 0c0 4.500 2 6 2 6H4s2-1.500 2-6z"/><path d="M10 19.500a2 2 0 0 0 4 0"/></symbol>
+  <symbol id="i-message" viewBox="0 0 24 24"><path d="M4.500 5.500h15v10h-8.500L7 19v-3.500H4.500z"/></symbol>
   <symbol id="i-flag" viewBox="0 0 24 24"><path d="M6 21V4"/><path d="M6 5h11.5l-2.3 4 2.3 4H6"/></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7.8V12l3 2"/></symbol>
   <symbol id="i-pencil" viewBox="0 0 24 24"><path d="m4.5 19.5 1-4L16 5l3 3L8.5 18.5z"/><path d="m14 7 3 3"/></symbol>
@@ -532,7 +534,7 @@
             <span class="pt-ico"><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg></span>
             <div class="pt-txt">
               <h2 class="card-title" id="ptTitle">La promo</h2>
-              <p>Où en sont les autres doctorant·es&nbsp;? Classement de la semaine et encouragements, sous pseudonyme.</p>
+              <p>Où en sont les autres <span data-w="whos">doctorant·es</span>&nbsp;? Le fil, le classement de la semaine et les encouragements, sous pseudonyme.</p>
             </div>
             <button type="button" class="btn btn-dark btn-sm" onclick="setView('promo')">Entrer<svg class="ic ic-sm" aria-hidden="true"><use href="#i-arrow-right"/></svg></button>
           </section>
@@ -548,38 +550,78 @@
           <h1 class="promo-title">La promo</h1>
           <p class="promo-lead" id="promoLead"></p>
         </div>
+        <button type="button" class="promo-bell hidden" id="promoBell" onclick="promoDo('news')" aria-label="Pour vous">
+          <svg class="ic" aria-hidden="true"><use href="#i-bell"/></svg><span>Pour vous</span><span class="bell-n hidden" id="promoBellN"></span></button>
       </section>
+
+      <div class="promo-bar">
+        <div class="rooms hidden" id="promoRooms" role="group" aria-label="Salles de la promo"></div>
+        <div class="seg hidden" id="promoPanes" role="group" aria-label="Ce que la page affiche">
+          <button type="button" class="seg-btn active" data-pane="fil" aria-pressed="true" onclick="promoDo('pane', 'fil')">Le fil</button>
+          <button type="button" class="seg-btn" data-pane="rank" aria-pressed="false" onclick="promoDo('pane', 'rank')">Classement</button>
+          <button type="button" class="seg-btn" data-pane="members" aria-pressed="false" onclick="promoDo('pane', 'members')">Membres</button>
+        </div>
+      </div>
 
       <div class="board">
         <div class="col-main">
-          <section class="card promo-block">
+          <section class="card promo-block" id="paneRank">
             <div class="card-head"><h2 class="card-title">Classement de la semaine</h2><span class="card-sub" id="promoWeek"></span></div>
             <ol class="rank" id="promoRank"></ol>
             <p class="promo-idle" id="promoIdle"></p>
           </section>
 
-          <section class="card promo-block">
-            <div class="card-head"><h2 class="card-title">Le fil de la promo</h2></div>
+          <section class="card promo-block" id="paneFil">
+            <div class="card-head"><h2 class="card-title">Le fil de la promo</h2><span class="card-sub" id="promoFeedSub"></span></div>
+            <p class="promo-charter hidden" id="promoCharter">Le fil a une charte, courte. Acceptez-la pour publier, réagir et répondre.
+              <button type="button" class="btn btn-dark btn-sm" onclick="promoDo('charter')">Lire la charte</button></p>
             <div class="promo-compose hidden" id="promoCompose">
               <textarea id="promoText" class="form-control" rows="2" maxlength="240"
                         placeholder="Une astuce, une petite victoire, un coup de mou ? Écrivez à la promo."
-                        aria-label="Message à la promo"></textarea>
-              <button type="button" class="btn btn-dark" onclick="postToPromo()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-send"/></svg>Publier</button>
+                        aria-label="Message à la promo" oninput="promoDo('count')"></textarea>
+              <button type="button" class="btn btn-dark" id="promoSend" onclick="postToPromo()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-send"/></svg>Publier</button>
+              <div class="compose-tools hidden" id="promoTools">
+                <div class="tags" id="promoTags" role="group" aria-label="De quoi s'agit-il ? (facultatif)">
+                  <button type="button" class="tag-btn" data-tag="victoire" aria-pressed="false" onclick="promoDo('tag', 'victoire')">Victoire</button>
+                  <button type="button" class="tag-btn" data-tag="question" aria-pressed="false" onclick="promoDo('tag', 'question')">Question</button>
+                  <button type="button" class="tag-btn" data-tag="astuce" aria-pressed="false" onclick="promoDo('tag', 'astuce')">Astuce</button>
+                  <button type="button" class="tag-btn" data-tag="mou" aria-pressed="false" onclick="promoDo('tag', 'mou')">Coup de mou</button>
+                </div>
+                <label class="check-row compose-stats"><input type="checkbox" id="promoStats" /> Joindre mon avancée</label>
+                <span class="compose-count" id="promoCount" aria-hidden="true"></span>
+              </div>
             </div>
+            <button type="button" class="feed-new hidden" id="promoNew" onclick="promoDo('refresh')">Nouvelles publications&nbsp;: afficher</button>
             <div class="feed" id="promoFeed"></div>
+            <button type="button" class="btn btn-neutral btn-block hidden" id="promoMore" onclick="promoDo('more')">Afficher la suite</button>
+          </section>
+
+          <section class="card promo-block hidden" id="paneMembers">
+            <div class="card-head"><h2 class="card-title">Les membres</h2><span class="card-sub" id="promoMembersSub"></span></div>
+            <ul class="members" id="promoMembers"></ul>
           </section>
         </div>
 
         <div class="col-side">
           <!-- Pas encore inscrit·e -->
           <section class="card promo-join hidden" id="promoJoin">
-            <h2 class="card-title">Entrez dans la salle des doctorant·es</h2>
+            <h2 class="card-title">Entrez dans la salle des <span data-w="whos">doctorant·es</span></h2>
             <p>Voyez où en sont les autres, encouragez-vous, comparez vos semaines (sans rancune). Vous apparaissez sous un <b>pseudonyme</b>&nbsp;: ni votre nom, ni votre sujet, ni votre plan ne sont montrés.</p>
             <button type="button" class="btn btn-primary btn-block" onclick="openPromoProfile()">Rejoindre la promo</button>
           </section>
 
           <!-- Ma ligne -->
           <section class="card promo-me hidden" id="promoMe"></section>
+
+          <!-- Pour qui a la charge de la modération -->
+          <section class="card promo-bingo hidden" id="promoMod">
+            <span class="pt-ico"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg></span>
+            <div class="pt-txt">
+              <h2 class="card-title">Modération</h2>
+              <p>Signalements reçus, contenus à retirer, membres à exclure.</p>
+            </div>
+            <button type="button" class="btn btn-neutral btn-sm" onclick="promoDo('mod')">Ouvrir</button>
+          </section>
 
           <section class="card promo-bingo">
             <span class="pt-ico"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg></span>
@@ -975,7 +1017,7 @@
 <div class="modal-overlay hidden" id="promoModal" role="dialog" aria-modal="true" aria-labelledby="ppTitle">
   <div class="modal modal-wide">
     <div class="modal-title"><span class="modal-ico"><svg class="ic" aria-hidden="true"><use href="#i-cap"/></svg></span><h2 id="ppTitle">Ma fiche dans la promo</h2></div>
-    <p class="modal-sub">Les autres doctorant·es voient votre pseudonyme, votre avancement en pourcentage, vos pages de la semaine, votre série et votre calendrier de régularité. Jamais votre nom, votre adresse, votre sujet ni votre plan.</p>
+    <p class="modal-sub" id="ppSub">Les autres doctorant·es voient votre pseudonyme, votre avancement en pourcentage, vos pages de la semaine, votre série et votre calendrier de régularité. Jamais votre nom, votre adresse, votre sujet ni votre plan.</p>
     <div class="form-group">
       <label class="form-label" for="ppName">Pseudonyme</label>
       <div class="input-row">
@@ -988,7 +1030,7 @@
         <label class="form-label" for="ppField">Discipline <span class="opt">(facultatif)</span></label>
         <input type="text" id="ppField" class="form-control" maxlength="30" placeholder="ex. Histoire, Biologie…" />
       </div>
-      <div class="form-group">
+      <div class="form-group" id="ppYearGroup">
         <label class="form-label" for="ppYear">Année de thèse <span class="opt">(facultatif)</span></label>
         <select id="ppYear" class="form-control">
           <option value="">Non précisée</option>
@@ -1001,6 +1043,13 @@
         </select>
       </div>
     </div>
+    <p class="form-hint hidden" id="ppKindRow">Votre salle&nbsp;: <b id="ppKind"></b>. Elle suit le type d'écrit choisi dans «&nbsp;Dépôt, objectif et rythme&nbsp;».</p>
+    <div class="form-group hidden" id="ppBioGroup">
+      <label class="form-label" for="ppBio">Présentation <span class="opt">(facultatif, visible des membres)</span></label>
+      <textarea id="ppBio" class="form-control" rows="2" maxlength="160" placeholder="ex. J'écris le soir, après le travail. Preneuse de conseils pour tenir le rythme."></textarea>
+    </div>
+    <label class="check-row hidden" id="ppCharterRow"><input type="checkbox" id="ppCharter" />
+      <span>J'ai 15&nbsp;ans ou plus et j'accepte <button type="button" class="link-btn" onclick="promoDo('charter')">la charte de la promo</button>.</span></label>
     <div class="pp-link hidden" id="ppLinkRow">
       <label class="form-label" for="ppLink">Lien de ma fiche</label>
       <div class="input-row">
@@ -1008,6 +1057,10 @@
         <button type="button" class="btn btn-neutral" onclick="copyProfileLink()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-copy"/></svg>Copier</button>
       </div>
       <p class="form-hint">À envoyer à qui vous voulez (famille, binôme, direction)&nbsp;: la fiche se consulte sans compte.</p>
+    </div>
+    <div class="pp-muted hidden" id="ppMutedRow">
+      <p class="menu-label">Membres masqués</p>
+      <ul id="ppMuted"></ul>
     </div>
     <div class="modal-actions">
       <button class="btn btn-ghost danger hidden" id="ppLeave" onclick="leavePromo()">Quitter la promo</button>
@@ -1018,9 +1071,87 @@
   </div>
 </div>
 
-<!-- Fiche d'un·e doctorant·e -->
-<div class="modal-overlay hidden" id="fellowModal" role="dialog" aria-modal="true" aria-label="Fiche d'un·e doctorant·e">
+<!-- Fiche d'un membre de la promo -->
+<div class="modal-overlay hidden" id="fellowModal" role="dialog" aria-modal="true" aria-label="Fiche d'un membre de la promo">
   <div class="modal modal-wide" id="fellowSheet"></div>
+</div>
+
+<!-- La charte de la promo -->
+<div class="modal-overlay hidden" id="charterModal" role="dialog" aria-modal="true" aria-labelledby="chTitle">
+  <div class="modal modal-wide">
+    <div class="modal-title"><span class="modal-ico"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg></span><h2 id="chTitle">La charte de la promo</h2></div>
+    <p class="modal-sub">La promo est un lieu d'entraide entre personnes qui écrivent. Pour qu'elle le reste&nbsp;:</p>
+    <ol class="charter">
+      <li><b>On s'encourage.</b> Pas d'insulte, de moquerie ni de harcèlement. On discute d'un texte ou d'une méthode, jamais d'une personne.</li>
+      <li><b>On reste sous pseudonyme.</b> Pas de nom, d'adresse, de numéro ni d'information qui permette d'identifier quelqu'un, vous compris.</li>
+      <li><b>On ne vend rien.</b> Pas de publicité, de démarchage ni de rédaction contre paiement.</li>
+      <li><b>On respecte la loi.</b> Pas de contenu illégal, haineux, violent ou sexuel. Pas de texte recopié sans en avoir le droit.</li>
+      <li><b>On signale.</b> Chaque publication, chaque réponse et chaque fiche a son bouton «&nbsp;Signaler&nbsp;». Un contenu contraire à la charte peut être retiré, et son auteur·e exclu·e du fil.</li>
+    </ol>
+    <p class="form-hint">La promo est réservée aux personnes de 15&nbsp;ans ou plus. Ce que vous publiez est visible des autres membres, sous votre pseudonyme. Vous pouvez supprimer chaque publication à tout moment, et tout retirer d'un coup en quittant la promo.</p>
+    <label class="check-row hidden" id="chAgeRow"><input type="checkbox" id="chAge" /> J'ai 15&nbsp;ans ou plus et j'accepte la charte</label>
+    <div class="modal-actions">
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-neutral" onclick="closeModal('charterModal')">Fermer</button>
+      <button type="button" class="btn btn-primary hidden" id="chAccept" onclick="promoDo('acceptCharter')">Accepter</button>
+    </div>
+  </div>
+</div>
+
+<!-- Les actions sur une publication -->
+<div class="modal-overlay hidden" id="postMenuModal" role="dialog" aria-modal="true" aria-labelledby="poTitle">
+  <div class="modal modal-sheet">
+    <h2 id="poTitle" class="cm-title"></h2>
+    <div class="cm-list" id="poList"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-neutral btn-block" onclick="closeModal('postMenuModal')">Fermer</button>
+    </div>
+  </div>
+</div>
+
+<!-- Signaler une publication, une réponse ou une fiche -->
+<div class="modal-overlay hidden" id="reportModal" role="dialog" aria-modal="true" aria-labelledby="rpTitle">
+  <div class="modal">
+    <div class="modal-title"><span class="modal-ico"><svg class="ic" aria-hidden="true"><use href="#i-flag"/></svg></span><h2 id="rpTitle">Signaler</h2></div>
+    <p class="modal-sub rp-what" id="rpWhat"></p>
+    <div id="rpWhy" role="radiogroup" aria-label="Motif du signalement"></div>
+    <div class="form-group">
+      <label class="form-label" for="rpDetail">Une précision <span class="opt">(facultatif)</span></label>
+      <input type="text" id="rpDetail" class="form-control" maxlength="200" autocomplete="off" />
+    </div>
+    <p class="form-hint">Le signalement part à la personne qui gère Le Journal de Bord, avec l'identifiant de votre compte. Le membre signalé n'en est pas informé.</p>
+    <div class="modal-actions">
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-neutral" onclick="closeModal('reportModal')">Annuler</button>
+      <button type="button" class="btn btn-primary" onclick="promoDo('sendReport')">Envoyer</button>
+    </div>
+  </div>
+</div>
+
+<!-- Pour vous : réactions, réponses et abonnements reçus -->
+<div class="modal-overlay hidden" id="newsModal" role="dialog" aria-modal="true" aria-labelledby="nwTitle">
+  <div class="modal">
+    <div class="modal-title"><span class="modal-ico"><svg class="ic" aria-hidden="true"><use href="#i-bell"/></svg></span><h2 id="nwTitle">Pour vous</h2></div>
+    <div class="news" id="nwList"></div>
+    <p class="form-hint" id="nwFoot"></p>
+    <div class="modal-actions">
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-primary" onclick="closeModal('newsModal')">Fermer</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modération -->
+<div class="modal-overlay hidden" id="modModal" role="dialog" aria-modal="true" aria-labelledby="mdTitle">
+  <div class="modal modal-wide">
+    <div class="modal-title"><span class="modal-ico"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg></span><h2 id="mdTitle">Modération</h2></div>
+    <p class="modal-sub">Les signalements en attente. «&nbsp;Classer&nbsp;» retire le signalement sans toucher au contenu.</p>
+    <div id="mdList"></div>
+    <div class="modal-actions">
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-primary" onclick="closeModal('modModal')">Fermer</button>
+    </div>
+  </div>
 </div>
 
 <!-- Confidentialité et compte -->

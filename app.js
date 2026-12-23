@@ -16,7 +16,8 @@
      prints.js   les empreintes du texte : ce qui a été écrit, retravaillé, coupé
      live.js     le suivi en direct d'un Google Doc : séance, rythme des relectures, temps d'écriture
      work.js     le type d'écrit (thèse, mémoire, rapport, livre) : mots, activités, modèles de plan
-     promo.js    la promo (fiches, classement, fil)
+     promo.js    la promo : la page (fiches, classement, salles, fil, modération)
+     social.js   le moteur du fil (publications, réactions, réponses, abonnements)
 ============================================================ */
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
 import {
@@ -82,7 +83,7 @@ window.__jdbVersion = APP_VERSION;
     sessionStorage.setItem('jdb_heal', String(n + 1));
   } catch { return; }
   window.__jdbHealing = true;
-  const files = ['./', 'style.css', 'app.js', 'core.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'ics.js'];
+  const files = ['./', 'style.css', 'app.js', 'core.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'live.js', 'ics.js'];
   Promise.all(files.map(u => fetch(u, { cache: 'reload' }).catch(() => {}))).then(() => location.reload());
   throw new Error('Mise à jour en cours : la page va se recharger.');
 })();
@@ -2972,7 +2973,7 @@ function nowHHMM() {
 
 function saveLog() {
   const note  = document.getElementById('logNote').value.trim().slice(0, 240);
-  const shareIt = document.getElementById('logShare').checked && promo.isMember();
+  const shareIt = document.getElementById('logShare').checked && promo.canShare();
   const day = logDayKey();
   if (_logMode === 'other') {
     // Une journée de thèse sans pages : elle compte dans le journal et dans la série
@@ -5753,7 +5754,7 @@ async function deleteAccount() {
     try { await signOut(auth); } catch { /* ignoré */ }
     return;
   }
-  if (!confirm('Supprimer définitivement votre compte ?\n\nVotre plan, vos pages, votre journal et votre fiche dans la promo seront effacés. C\'est irréversible.\n\nPour garder une copie : menu, « Exporter une sauvegarde ».')) return;
+  if (!confirm('Supprimer définitivement votre compte ?\n\nVotre plan, vos pages, votre journal, votre fiche dans la promo et ce que vous y avez publié seront effacés. C\'est irréversible.\n\nPour garder une copie : menu, « Exporter une sauvegarde ».')) return;
   const typed = prompt('Dernière vérification : tapez SUPPRIMER pour confirmer.');
   if (String(typed || '').trim().toUpperCase() !== 'SUPPRIMER') { toast('Suppression annulée. Rien n\'a changé.', ''); return; }
 
@@ -5762,7 +5763,7 @@ async function deleteAccount() {
   _saveTimer = null;
   const ref = userDocRef();
   try {
-    await withTimeout(promo.purge(), 12000);
+    await withTimeout(promo.purge(), 90000);   // la fiche, et tout ce qui a été laissé dans le fil
     stopSync();
     await withTimeout(deleteDoc(ref), 12000);
   } catch (e) {
@@ -6113,23 +6114,27 @@ function publicStats() {
     const v = k >= from && k <= today ? workedOn(state, k) : 0;
     if (v > 0) heat[k] = Math.min(99, Math.round(v * 10) / 10);
   }
-  return { pct, weekPages, streak: streak(state, today).count, heat };
+  const todayPages = clamp(Math.round(writtenOn(state, today) * 10) / 10, 0, 300);
+  return { pct, weekPages, todayPages, streak: streak(state, today).count, heat };
 }
 
 const promo = createPromo({
   db,
   user: () => currentUser,
   stats: publicStats,
+  kind: () => W().type,
+  visible: () => _view === 'promo',
+  setView: v => { if (_view !== v) setView(v); },
   heatmap: (heat, weeks) => heatmapHTML(heat, {}, { weeks, today: todayKey(), goal: 1, since: null }),
-  ui: { esc, fmt1, relDay, setText, setHTML, toast, openModal, closeModal },
+  ui: { esc, fmt1, relDay, setText, setHTML, toast, openModal, closeModal, icon },
   // La promo n'apparaît que si elle est ouverte (règles de sécurité en place)
-  onChange(available, member) {
+  onChange(available, member, canShare) {
     document.getElementById('viewTabs').classList.toggle('hidden', !available);
     document.getElementById('tabPromo').classList.toggle('hidden', !available);
     document.getElementById('promoTeaser').classList.toggle('hidden', !available);
     document.getElementById('menuPromo').classList.toggle('hidden', !available);
     document.getElementById('wnPromo').classList.toggle('hidden', !available);
-    document.getElementById('logShareRow').classList.toggle('hidden', !(available && member));
+    document.getElementById('logShareRow').classList.toggle('hidden', !(available && canShare));
     if (!available && _view === 'promo') setView('these');
     if (available && !member) introducePromo();
   },
@@ -6145,7 +6150,7 @@ function introducePromo() {
   if (lsGet(key)) return;
   lsSet(key, '1');
   if (lsGet(WHATSNEW_KEY) !== WHATSNEW_VER) return; // l'annonce de mise à jour va la présenter
-  toast('La promo est ouverte : voyez où en sont les autres doctorant·es.', '', {
+  toast(`La promo est ouverte : voyez où en sont les autres ${W().whos}.`, '', {
     key: 'promo-intro', duration: 10000, action: { label: 'Découvrir', fn: () => setView('promo') },
   });
 }
@@ -6475,6 +6480,7 @@ Object.assign(window, {
   leavePromo: () => promo.leave(),
   copyProfileLink: () => promo.copyLink(),
   postToPromo: () => promo.post(),
+  promoDo: (name, ...args) => promo.act(name, ...args),
   removePromoNote: i => promo.removeNote(i),
   reportNote: (id, i) => promo.report(id, i),
   cheerFellow: id => promo.cheer(id),

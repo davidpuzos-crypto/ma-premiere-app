@@ -65,7 +65,7 @@ function clip(s, n) {
 }
 /* Caractères de contrôle et marques invisibles de sens d'écriture : ils servent à maquiller un texte, jamais à l'écrire */
 // eslint-disable-next-line no-control-regex
-const INVISIBLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+const INVISIBLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
 /** Un texte de publication : sauts de ligne gardés (deux d'affilée au plus), le reste au propre. */
 export function cleanText(v, n) {
   return clip(String(v == null ? '' : v)
