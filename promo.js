@@ -1363,7 +1363,7 @@ export function createPromo(ctx) {
       const r = await social.feedOf([targetId], { n: 3 });
       const el = $('fwPosts');
       if (!el || !stillOpen() || !r.posts.length) return;
-      el.innerHTML = '<p class="menu-label">Dernières publications</p>' + r.posts.map(x =>
+      el.innerHTML = '<h3 class="box-title">Dernières publications</h3>' + r.posts.map(x =>
         `<article class="feed-item"><div class="fd-head">${esc(ago(x.at, social.now()))}${TAG_LABEL[x.tag] ? ` · ${TAG_LABEL[x.tag]}` : ''}</div><p class="fd-text">${esc(x.text)}</p></article>`).join('');
       el.classList.remove('hidden');
     } catch (e) { /* idem */ }

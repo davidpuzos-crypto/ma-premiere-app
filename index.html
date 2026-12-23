@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr" data-app-version="6.0.0">
+<html lang="fr" data-app-version="6.1.0">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -105,6 +105,9 @@
   <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M4 10.5h16M8.5 3.5v4M15.5 3.5v4"/></symbol>
   <symbol id="i-printer" viewBox="0 0 24 24"><path d="M7.5 8.5V4h9v4.5"/><rect x="4" y="8.5" width="16" height="8" rx="2"/><path d="M7.5 14h9v6h-9z"/></symbol>
   <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M4 9.33h16M4 14.67h16M9.33 4v16M14.67 4v16"/></symbol>
+  <symbol id="i-table" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1.800"/><path d="M4 9.700h16M4 14.300h16M12 9.700V19"/></symbol>
+  <symbol id="i-footnote" viewBox="0 0 24 24"><path d="M5 6.500h7M5 10.500h7M5 14.500h5"/><path d="m16 6 2.200-1.500V11"/><path d="M5 19h14"/></symbol>
+  <symbol id="i-clear" viewBox="0 0 24 24"><path d="M6 5.500h11M11.500 5.500 9.300 18.500"/><path d="m14.500 13.500 5 5M19.500 13.500l-5 5"/></symbol>
   <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V4"/><path d="m8 7.8 4-3.8 4 3.8"/><path d="M6.5 11.5H5.5v8.5h13v-8.5h-1"/></symbol>
   <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4.5 7h8.5M17.5 7h2M4.5 12h2.5M11.5 12h8M4.5 17h6.5M15.5 17h4"/><circle cx="15.2" cy="7" r="2.2"/><circle cx="9.2" cy="12" r="2.2"/><circle cx="13.2" cy="17" r="2.2"/></symbol>
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5 19 6v5.5c0 4.3-2.8 7.6-7 9.5-4.2-1.900-7-5.200-7-9.500V6z"/><path d="m9 12 2.2 2.2L15.2 10"/></symbol>
@@ -180,10 +183,10 @@
     <!-- Présentation : ce que c'est, à quoi ça ressemble -->
     <section class="landing-pitch" aria-label="Présentation">
       <div class="lp-brand">
-        <img class="brand-mark" src="icon-192.png" alt="" width="46" height="46" />
+        <img class="brand-mark" src="icon-192.png" alt="" width="36" height="36" />
         <span class="brand-name">Le Journal de Bord</span>
       </div>
-      <h1 class="lp-title">Le journal de bord de celles et ceux qui écrivent, et qui aimeraient bien <span class="hl">finir un jour</span>.</h1>
+      <h1 class="lp-title">Le journal de bord de celles et ceux qui écrivent, et qui aimeraient bien finir un jour.</h1>
       <p class="lp-lead">Thèse, mémoire, rapport de stage, roman ou essai&nbsp;: vos chapitres, vos pages et votre échéance sur un seul bureau. Avec ce qu'il faut d'humour pour tenir jusqu'au point final.</p>
 
       <!-- Aperçu (décoratif) : la thèse en rayon -->
@@ -201,18 +204,13 @@
           <span class="book is-empty" style="--w:34px;--h:116px;--p:0"><span class="book-fill"></span><span class="book-title"><span>Conclusion</span></span></span>
           <svg class="plant-svg" viewBox="0 0 90 120"><path d="M45 80C45 60 48 54 48 36" fill="none" stroke="#2F7350" stroke-width="3" stroke-linecap="round"/><path d="M0 0C4-9 16-13 24-7C18 2 7 5 0 0Z" transform="translate(46.200 62) rotate(-22) scale(.9)" fill="#3E8A62"/><path d="M0 0C4-9 16-13 24-7C18 2 7 5 0 0Z" transform="translate(46.200 62) scale(-1 1) rotate(-22) scale(.9)" fill="#2F7350"/><path d="M0 0C4-9 16-13 24-7C18 2 7 5 0 0Z" transform="translate(47.200 47) rotate(-22) scale(.7)" fill="#3E8A62"/><path d="M0 0C4-9 16-13 24-7C18 2 7 5 0 0Z" transform="translate(47.200 47) scale(-1 1) rotate(-22) scale(.7)" fill="#2F7350"/><circle cx="48" cy="33" r="4.500" fill="#F0AE3C"/><path d="M24 86h42l-5 34H29z" fill="#C4683A"/><rect x="20" y="79" width="50" height="9" rx="3" fill="#B85C30"/></svg>
         </div>
-        <div class="shelf-board"></div>
       </div>
 
       <ul class="lp-points">
-        <li><span class="lp-ico"><svg class="ic" aria-hidden="true"><use href="#i-upload"/></svg></span>
-          <span><b>Vos pages, comptées toutes seules.</b> Déposez votre document (Word, LibreOffice, PDF, LaTeX) ou liez-le (Google Docs, Dropbox)&nbsp;: le Journal retrouve vos chapitres et compte vos pages comme votre traitement de texte.</span></li>
-        <li><span class="lp-ico"><svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg></span>
-          <span><b>Ou écrivez directement ici.</b> Un éditeur de texte, un texte par chapitre, des versions gardées&nbsp;: vos mots et vos pages montent pendant que vous écrivez. Import et export Word.</span></li>
-        <li><span class="lp-ico"><svg class="ic" aria-hidden="true"><use href="#i-flag"/></svg></span>
-          <span><b>Fini quand&nbsp;?</b> À votre rythme, le Journal vous donne la date de votre dernière page, vous dit si vous tiendrez votre échéance, et met vos séances dans votre agenda.</span></li>
-        <li><span class="lp-ico"><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg></span>
-          <span><b>Jamais seul·e devant la page.</b> Une promo par type d'écrit (thèses, mémoires, rapports, livres)&nbsp;: on y partage ses victoires et ses coups de mou, sous pseudonyme. Et le bingo de la semaine, le même pour tout le monde.</span></li>
+        <li><b>Vos pages se comptent toutes seules</b> Word, LibreOffice, PDF, LaTeX ou Google Docs&nbsp;: le Journal lit votre document et suit vos chapitres.</li>
+        <li><b>Vous pouvez aussi écrire ici</b> Un éditeur de texte, un texte par chapitre, vos versions gardées, et l'export Word.</li>
+        <li><b>Vous savez quand vous aurez fini</b> La date de votre dernière page, à votre rythme, et votre échéance en face.</li>
+        <li><b>Vous n'êtes pas seul·e</b> Une promo sous pseudonyme pour s'encourager, et le bingo de la semaine.</li>
       </ul>
     </section>
 
@@ -272,7 +270,7 @@
         <div class="auth-error" id="authError" role="alert"></div>
       </div>
 
-      <p class="auth-free"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-lock"/></svg> Gratuit · sans publicité · vos données restent privées · <button type="button" class="link-btn" onclick="openPrivacy()">Confidentialité</button></p>
+      <p class="auth-free">Gratuit et sans publicité. Vos données restent privées. <button type="button" class="link-btn" onclick="openPrivacy()">Confidentialité</button></p>
     </main>
   </div>
 </div>
@@ -294,7 +292,7 @@
   <div id="mobileOverlay" onclick="toggleMobileMenu()"></div>
   <nav id="mobileMenu" class="sidebar" aria-label="Menu">
     <div class="side-brand">
-      <img src="icon-192.png" alt="" width="38" height="38" />
+      <img src="icon-192.png" alt="" width="34" height="34" />
       <span class="brand-name">Le Journal de Bord</span>
       <button type="button" class="side-close" onclick="toggleMobileMenu()" aria-label="Fermer le menu"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button>
     </div>
@@ -311,38 +309,32 @@
     </div>
 
     <div class="menu-group">
-      <p class="menu-label">Mon projet</p>
-      <button type="button" class="side-item" onclick="menuDo('openProjectModal')"><svg class="ic" aria-hidden="true"><use href="#i-target"/></svg><span data-w="menuDl">Dépôt, objectif et rythme</span></button>
-      <button type="button" class="side-item" onclick="menuDo('openDocxModal')"><svg class="ic" aria-hidden="true"><use href="#i-sync"/></svg><span>Synchro du document</span></button>
-      <button type="button" class="side-item" onclick="menuDo('openCalendarModal')"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg><span>Planifier mes séances</span></button>
-      <button type="button" class="side-item" onclick="menuDo('printReport')" data-w-title="report" title="Un bilan d'une page pour le comité de suivi (CSI) ou un rendez-vous avec la direction"><svg class="ic" aria-hidden="true"><use href="#i-printer"/></svg><span>Bilan imprimable</span></button>
-      <button type="button" class="side-item" onclick="menuDo('openTemplateModal')"><svg class="ic" aria-hidden="true"><use href="#i-layout"/></svg><span>Modèles de plan</span></button>
+      <button type="button" class="side-item" onclick="menuDo('openDocxModal')"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg><span>Mon document</span></button>
+      <button type="button" class="side-item" onclick="menuDo('openCalendarModal')"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg><span>Agenda</span></button>
+      <button type="button" class="side-item" onclick="menuDo('printReport')" data-w-title="report" title="Un bilan d'une page pour le comité de suivi (CSI) ou un rendez-vous avec la direction"><svg class="ic" aria-hidden="true"><use href="#i-printer"/></svg><span>Bilan à imprimer</span></button>
+      <button type="button" class="side-item" onclick="menuDo('openProjectModal')"><svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg><span>Réglages</span></button>
     </div>
 
     <div class="menu-group">
-      <p class="menu-label" data-w="among">Entre doctorant·es</p>
-      <button type="button" class="side-item hidden" id="menuPromo" onclick="menuDo('openPromoProfile')"><svg class="ic" aria-hidden="true"><use href="#i-cap"/></svg><span>Ma fiche dans la promo</span></button>
       <button type="button" class="side-item" onclick="menuDo('openBingo')"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg><span>Bingo de la semaine</span></button>
       <button type="button" class="side-item" onclick="menuDo('openShareModal')"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg><span>Partager mon avancée</span></button>
-      <a class="side-item" href="https://www.instagram.com/journal.dune.pdh.entrepreneuse/" target="_blank" rel="noopener noreferrer"><svg class="ic" aria-hidden="true"><use href="#i-instagram"/></svg><span>Instagram</span><svg class="ic ic-sm side-ext" aria-hidden="true"><use href="#i-external"/></svg></a>
     </div>
 
+    <!-- Mon compte et mes données : repliés derrière l'adresse -->
     <div class="side-foot">
-      <div class="side-user">
-        <span class="avatar" id="userAvatar" aria-hidden="true"></span>
-        <span class="menu-user" id="userEmailMobile"></span>
-      </div>
-      <div class="menu-group account">
-        <p class="menu-label">Mes données</p>
-        <button type="button" id="btnInstallMobile" class="hidden" onclick="installApp(); closeMenu()">Installer l'application</button>
-        <button type="button" onclick="menuDo('exportData')">Exporter une sauvegarde</button>
-        <label>Importer une sauvegarde
-          <input type="file" accept=".json" id="importInputMobile" class="hidden" onchange="importData(this); closeMenu()" />
-        </label>
-        <button type="button" onclick="menuDo('openWhatsNew')">Quoi de neuf&nbsp;?</button>
-        <button type="button" onclick="menuDo('openPrivacy')">Confidentialité et compte</button>
-        <button type="button" onclick="signOutUser()">Se déconnecter</button>
-      </div>
+      <details class="side-account" id="sideAccount">
+        <summary><span class="avatar" id="userAvatar" aria-hidden="true"></span><span class="menu-user" id="userEmailMobile"></span><svg class="ic" aria-hidden="true"><use href="#i-chevron-right"/></svg></summary>
+        <div class="account">
+          <button type="button" id="btnInstallMobile" class="hidden" onclick="installApp(); closeMenu()">Installer l'application</button>
+          <button type="button" onclick="menuDo('exportData')">Exporter une sauvegarde</button>
+          <label>Importer une sauvegarde
+            <input type="file" accept=".json" id="importInputMobile" class="hidden" onchange="importData(this); closeMenu()" />
+          </label>
+          <button type="button" onclick="menuDo('openWhatsNew')">Quoi de neuf&nbsp;?</button>
+          <button type="button" onclick="menuDo('openPrivacy')">Confidentialité et compte</button>
+          <button type="button" onclick="signOutUser()">Se déconnecter</button>
+        </div>
+      </details>
     </div>
   </nav>
 
@@ -352,73 +344,57 @@
     <!-- ══════════════════ ESPACE « MA THÈSE » ══════════════════ -->
     <div class="page" id="viewThese">
 
-      <!-- Où j'en suis, suis-je dans les temps -->
-      <section class="hero dashboard-banner" aria-label="Avancement">
-        <div class="hero-main">
-          <div class="hero-top">
-            <p class="eyebrow" id="heroHello">Ma thèse</p>
-            <button type="button" class="hero-share" id="shareIgBtn" onclick="openShareModal()" aria-label="Partager mon avancée"
-                    title="Une image de mon avancée, à publier en post ou en story">
-              <svg class="ic ic-sm" aria-hidden="true"><use href="#i-share"/></svg><span>Partager</span></button>
-          </div>
-          <textarea id="document-title" class="doc-title" rows="1"
-                    placeholder="Titre de votre thèse (provisoire, comme tous les titres)"
-                    aria-label="Titre de votre thèse" maxlength="200"
-                    oninput="updateDocumentTitle(this.value)"
-                    onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}"></textarea>
-
-          <div class="hero-progress">
-            <div class="hero-figure" id="gaugePct">0&nbsp;%</div>
-            <div class="hero-pages">
-              <p><b id="sWritten">0</b> pages rédigées sur&nbsp;<span id="sTotal">0</span></p>
-              <p class="hidden" id="dbPagesRest">reste <span id="sRemaining">0</span> pages</p>
-            </div>
-          </div>
-
-          <!-- Piste d'avancement : chaque pastille est un grade à franchir -->
-          <div class="level">
-            <div class="level-track" aria-hidden="true">
-              <div class="level-fill zero" id="gaugeFill"></div>
-              <span id="levelTicks"></span>
-            </div>
-            <p class="level-now"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-cap"/></svg><span class="grade" id="gradeLine"></span></p>
-            <p class="level-next" id="levelNext"></p>
-          </div>
-        </div>
-
-        <!-- Quand j'aurai fini : le pronostic à ce rythme, puis le dépôt (une éphéméride) -->
-        <div class="hero-side">
-          <div class="prog" id="prog">
-            <p class="eyebrow" id="sEndKicker">À ce rythme, dernière page le</p>
-            <p class="prog-date" id="sEndDate">—</p>
-            <p class="prog-in"><span id="sEndIn"></span><span class="prog-tag" id="sEndLbl"></span><span id="sEndGain"></span></p>
-            <p class="prog-quip" id="sEndQuip"></p>
-          </div>
-          <div class="hero-dl">
-            <p class="eyebrow" id="dlLabel">Dépôt</p>
-            <div class="db-deadline" id="dbDeadline"></div>
-          </div>
-        </div>
-
-        <!-- À quelle vitesse : la vélocité, semaine après semaine -->
-        <div class="hero-pace" id="heroPace">
-          <dl class="pace">
-            <div><dt>Vélocité</dt><dd><span id="paceNow">—</span><span class="pace-trend" id="paceTrend"></span></dd></div>
-            <div><dt>À tenir</dt><dd id="paceNeed">—</dd></div>
-            <div><dt>Record</dt><dd id="paceBest">—</dd></div>
-          </dl>
-          <div class="pace-plot" id="pacePlot"></div>
-          <div class="pace-say">
-            <p class="pace-lever" id="paceLever"></p>
-            <button type="button" class="pace-how" id="paceHowBtn" aria-expanded="false" aria-controls="paceHow"
-                    onclick="togglePaceHow()">Comment c'est calculé</button>
-          </div>
-        </div>
-        <div class="pace-how-body hidden" id="paceHow"></div>
-      </section>
-
       <div class="board">
         <div class="col-main">
+
+          <!-- Où j'en suis, quand j'aurai fini, suis-je dans les temps -->
+          <section class="hero dashboard-banner" aria-label="Avancement">
+            <textarea id="document-title" class="doc-title" rows="1"
+                      placeholder="Titre de votre thèse (provisoire, comme tous les titres)"
+                      aria-label="Titre de votre thèse" maxlength="200"
+                      oninput="updateDocumentTitle(this.value)"
+                      onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}"></textarea>
+
+            <div class="hero-cols">
+              <div>
+                <p class="hero-figure" id="gaugePct">0&nbsp;%</p>
+                <p class="hero-pages"><b id="sWritten">0</b> pages rédigées sur&nbsp;<span id="sTotal">0</span></p>
+              </div>
+              <div class="prog" id="prog">
+                <p class="prog-kicker"><span id="sEndKicker">À ce rythme, dernière page</span> <span id="sEndIn"></span></p>
+                <p class="prog-date" id="sEndDate">—</p>
+                <p class="prog-line"><span id="sEndLbl"></span> <span id="sEndGain"></span> <span id="sEndQuip"></span></p>
+              </div>
+            </div>
+
+            <!-- L'avancement, le grade du moment, et ce qui sépare du suivant -->
+            <div class="level">
+              <div class="level-track" aria-hidden="true"><div class="level-fill zero" id="gaugeFill"></div></div>
+              <p class="level-txt"><span class="grade" id="gradeLine"></span><span class="level-next" id="levelNext"></span></p>
+            </div>
+
+            <!-- Deux faits : le dépôt, et le rythme. Le reste est derrière « Détail » -->
+            <div class="hero-facts">
+              <div class="fact" id="dbDeadline"></div>
+              <div class="fact" id="heroPace">
+                <b id="paceFact"></b>
+                <span id="paceFactSub"></span>
+                <button type="button" class="link-btn" id="paceHowBtn" aria-expanded="false" aria-controls="paceHow" onclick="togglePaceHow()">Détail</button>
+              </div>
+            </div>
+            <div class="pace-detail hidden" id="paceHow">
+              <div class="pace-row">
+                <dl class="pace">
+                  <div><dt>Mon rythme</dt><dd><span id="paceNow">—</span><span class="pace-trend" id="paceTrend"></span></dd></div>
+                  <div><dt>À tenir</dt><dd id="paceNeed">—</dd></div>
+                  <div><dt>Record</dt><dd id="paceBest">—</dd></div>
+                </dl>
+                <div class="pace-plot" id="pacePlot"></div>
+              </div>
+              <p class="pace-lever" id="paceLever"></p>
+              <div class="pace-how-body" id="paceHowTxt"></div>
+            </div>
+          </section>
 
           <!-- Chapitres chez la direction -->
           <div class="review-strip hidden" id="reviewStrip"></div>
@@ -427,14 +403,14 @@
           <main class="card toc workspace">
             <div class="card-head toc-head">
               <div>
-                <h2 class="card-title"><span data-w="my">Ma thèse</span> en rayon</h2>
+                <h2 class="card-title">Mon plan</h2>
                 <p class="card-sub shelf-readout" id="shelfReadout"></p>
               </div>
               <div class="word-tools">
-                <button type="button" class="btn btn-neutral btn-sm word-btn" onclick="wordAction()"
+                <button type="button" class="btn btn-neutral btn-sm" onclick="wordAction()"
                         title="Mettre à jour mon plan et mes pages depuis mon document : Word, LibreOffice, PDF, LaTeX, Google Docs, Dropbox, ou texte collé (vous pouvez aussi le déposer ou le coller n'importe où dans la page)">
                   <svg class="ic ic-sm" aria-hidden="true"><use href="#i-sync"/></svg><span id="wordBtn">Importer mon document</span></button>
-                <button type="button" class="linklike word-change hidden" id="wordChange" onclick="openDocxModal()"
+                <button type="button" class="linklike hidden" id="wordChange" onclick="openDocxModal()"
                         title="Choisir un autre fichier, lier un document par son lien, ajouter un chapitre, voir ce que les dernières synchros ont changé">Changer de document</button>
               </div>
             </div>
@@ -455,10 +431,11 @@
             <div class="add-row hidden" id="addChapterRow">
               <svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>
               <input type="text" class="add-input" id="addChapterInput" maxlength="300"
-                     placeholder="Ajouter un chapitre (ou coller tout un plan)" aria-label="Nouveau chapitre"
+                     placeholder="Ajouter un chapitre ou coller un plan" aria-label="Nouveau chapitre"
                      onkeydown="if(event.key==='Enter')addChapterInline()" onpaste="handlePlanPaste(event)" />
               <button type="button" class="add-btn" onclick="addChapterInline()">Ajouter</button>
             </div>
+            <p class="plan-more hidden" id="planMore"><button type="button" class="link-btn" onclick="openTemplateModal()">Repartir d'un modèle de plan</button></p>
           </main>
 
           <!-- Journal : régularité et notes -->
@@ -488,16 +465,9 @@
               <h2 class="card-title">Aujourd'hui</h2>
               <span class="card-sub" id="tdDate"></span>
             </div>
-            <div class="today-goal">
-              <div class="ring" id="tdRing">
-                <svg viewBox="0 0 120 120" aria-hidden="true">
-                  <circle class="ring-track" cx="60" cy="60" r="50" />
-                  <circle class="ring-fill" cx="60" cy="60" r="50" pathLength="100" />
-                </svg>
-                <div class="ring-val" id="tdVal">0 / 1&nbsp;p.</div>
-              </div>
-              <p class="today-sub" id="tdSub"></p>
-            </div>
+            <p class="today-val" id="tdVal"><b>0</b> page sur 1</p>
+            <div class="meter today-meter" aria-hidden="true"><div class="meter-fill" id="tdFill"></div></div>
+            <p class="today-sub" id="tdSub"></p>
             <p class="today-work hidden" id="tdWork"></p>
             <div class="today-live hidden" id="tdLive"></div>
             <div class="today-act hidden" id="tdAct">
@@ -505,65 +475,36 @@
               <button type="button" class="today-cap" id="tdCap" onclick="captionAction()"></button>
               <a class="today-write hidden" id="tdWrite" target="_blank" rel="noopener" onclick="liveStart(this.dataset.key)" title="Ouvre votre Google Doc dans un nouvel onglet. Le Journal suit ce que vous écrivez, en direct."><svg class="ic ic-sm" aria-hidden="true"><use href="#i-pencil"/></svg><span>Écrire maintenant</span><svg class="ic ic-sm tw-out" aria-hidden="true"><use href="#i-external"/></svg></a>
             </div>
-            <p class="today-other" id="tdOther"><span id="tdOtherQ">Pas d'écriture aujourd'hui&nbsp;?</span> <button type="button" class="linklike" onclick="openLogModal('other')" data-w="idle">Terrain, lectures, colloque… ou joker</button></p>
-            <p class="today-next hidden" id="tdNext"><span class="tn-line"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-calendar"/></svg><span id="tdNextTxt"></span></span>
+            <p class="today-next hidden" id="tdNext"><span class="tn-line" id="tdNextTxt"></span>
               <button type="button" class="linklike" onclick="openCalendarModal()" title="Choisir mes créneaux et les mettre dans Google Agenda, Apple Calendar ou Outlook">Planifier</button></p>
             <div class="week">
-              <div class="week-head">
-                <span class="week-total" title="Pages écrites depuis lundi (ce que vous avez coupé ne les efface pas)"><b id="tdWeek">0</b> p. <small>cette semaine</small></span>
-                <span class="streak" title="Jours d'écriture consécutifs (les jours de repos ne cassent pas la série)">
-                  <svg class="ic ic-sm" aria-hidden="true"><use href="#i-flame"/></svg><b id="tdStreak">0</b> <span id="tdStreakLbl">jour</span> <small id="tdStreakSub">de série</small></span>
-              </div>
+              <p class="week-head">
+                <span title="Pages écrites depuis lundi (ce que vous avez coupé ne les efface pas)"><b><span id="tdWeek">0</span> <span id="tdWeekLbl">page</span></b> cette semaine</span>
+                <span title="Jours d'écriture consécutifs (les jours de repos ne cassent pas la série)"><b><span id="tdStreak">0</span> <span id="tdStreakLbl">jour</span></b> <span id="tdStreakSub">de série</span></span>
+              </p>
               <div id="weekBars"></div>
             </div>
           </section>
 
-          <!-- Note de bas de page du jour (la même pour tout le monde) -->
-          <aside class="footnote postit" aria-label="Note de bas de page du jour">
-            <p class="postit-kicker">Note de bas de page du jour</p>
-            <p class="fn-text"><span id="crystalQuote"></span></p>
-            <p class="fn-links"><button type="button" class="link-btn" onclick="nextQuote()">Une autre</button></p>
-          </aside>
-
-          <!-- Le bingo de la semaine -->
-          <section class="card bingo-teaser" aria-labelledby="btTitle">
-            <div class="card-head">
-              <h2 class="card-title" id="btTitle">Bingo de la semaine</h2>
-              <span class="card-sub" id="btWeek"></span>
-            </div>
-            <div class="bt-row">
-              <div class="bt-grid" id="btGrid" aria-hidden="true"></div>
-              <div class="bt-side">
-                <p class="bt-score" id="btScore"></p>
-                <button type="button" class="btn btn-neutral btn-sm" onclick="openBingo()">Cocher mes cases</button>
-              </div>
-            </div>
-          </section>
-
-          <!-- La promo (visible quand elle est ouverte) -->
-          <section class="card promo-teaser hidden" id="promoTeaser" aria-labelledby="ptTitle">
-            <span class="pt-ico"><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg></span>
-            <div class="pt-txt">
-              <h2 class="card-title" id="ptTitle">La promo</h2>
-              <p>Où en sont les autres <span data-w="whos">doctorant·es</span>&nbsp;? Le fil, le classement de la semaine et les encouragements, sous pseudonyme.</p>
-            </div>
-            <button type="button" class="btn btn-dark btn-sm" onclick="setView('promo')">Entrer<svg class="ic ic-sm" aria-hidden="true"><use href="#i-arrow-right"/></svg></button>
-          </section>
         </div>
       </div>
+
+      <!-- La note de bas de page du jour (la même pour tout le monde), à sa place -->
+      <aside class="footnote" aria-label="Note de bas de page du jour">
+        <p class="fn-text"><sup>1</sup><span id="crystalQuote"></span> <button type="button" class="link-btn" onclick="nextQuote()">Une autre</button></p>
+      </aside>
     </div><!-- /viewThese -->
 
     <!-- ══════════════════ ESPACE « LA PROMO » ══════════════════ -->
     <div class="page hidden" id="viewPromo">
-      <section class="hero promo-head">
-        <div class="hero-main">
-          <p class="eyebrow" data-w="among">Entre doctorant·es</p>
-          <h1 class="promo-title">La promo</h1>
-          <p class="promo-lead" id="promoLead"></p>
+      <header class="page-head">
+        <div>
+          <h1 class="page-title">La promo</h1>
+          <p class="page-lead" id="promoLead"></p>
         </div>
         <button type="button" class="promo-bell hidden" id="promoBell" onclick="promoDo('news')" aria-label="Pour vous">
           <svg class="ic" aria-hidden="true"><use href="#i-bell"/></svg><span>Pour vous</span><span class="bell-n hidden" id="promoBellN"></span></button>
-      </section>
+      </header>
 
       <div class="promo-bar">
         <div class="rooms hidden" id="promoRooms" role="group" aria-label="Salles de la promo"></div>
@@ -625,21 +566,15 @@
           <section class="card promo-me hidden" id="promoMe"></section>
 
           <!-- Pour qui a la charge de la modération -->
-          <section class="card promo-bingo hidden" id="promoMod">
-            <span class="pt-ico"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg></span>
-            <div class="pt-txt">
-              <h2 class="card-title">Modération</h2>
-              <p>Signalements reçus, contenus à retirer, membres à exclure.</p>
-            </div>
+          <section class="card promo-side hidden" id="promoMod">
+            <h2 class="card-title">Modération</h2>
+            <p>Signalements reçus, contenus à retirer, membres à exclure.</p>
             <button type="button" class="btn btn-neutral btn-sm" onclick="promoDo('mod')">Ouvrir</button>
           </section>
 
-          <section class="card promo-bingo">
-            <span class="pt-ico"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg></span>
-            <div class="pt-txt">
-              <h2 class="card-title">Le bingo de la semaine</h2>
-              <p>La même grille pour toute la promo. À comparer sans modération.</p>
-            </div>
+          <section class="card promo-side">
+            <h2 class="card-title">Le bingo de la semaine</h2>
+            <p>La même grille pour toute la promo. À comparer sans modération.</p>
             <button type="button" class="btn btn-neutral btn-sm" onclick="openBingo()">Jouer</button>
           </section>
         </div>
@@ -682,10 +617,10 @@
      FENÊTRES
 ============================================================ -->
 
-<!-- Mon projet -->
+<!-- Réglages : ce que je rédige, le dépôt, l'objectif, le rythme -->
 <div class="modal-overlay hidden" id="projectModal" role="dialog" aria-modal="true" aria-labelledby="pmTitle">
   <div class="modal modal-wide">
-    <div class="modal-title"><span class="modal-ico"><svg class="ic" aria-hidden="true"><use href="#i-target"/></svg></span><h2 id="pmTitle">Mon projet</h2></div>
+    <h2 id="pmTitle">Réglages</h2>
     <p class="modal-sub">Trois réglages suffisent. Le reste se calcule tout seul.</p>
     <div class="form-group">
       <label class="form-label" for="pmWork">Je rédige</label>
@@ -735,7 +670,7 @@
     </div>
 
     <details class="pm-adv" id="pmAdv">
-      <summary>Réglages avancés</summary>
+      <summary>Options avancées</summary>
       <div class="form-group">
         <span class="form-label">Mes jours d'écriture</span>
         <div class="day-chips" id="pmDays"></div>
@@ -781,7 +716,7 @@
 <!-- J'ai écrit (version détaillée de « +1 page ») -->
 <div class="modal-overlay hidden" id="logModal" role="dialog" aria-modal="true" aria-labelledby="logTitle">
   <div class="modal">
-    <div class="modal-title"><span class="modal-ico"><svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg></span><h2 id="logTitle">J'ai écrit</h2></div>
+    <h2 id="logTitle">J'ai écrit</h2>
     <div id="logForm">
       <div class="seg log-mode" id="logModeSeg" role="group" aria-label="Ce que je note">
         <button type="button" class="seg-btn active" data-mode="write" aria-pressed="true" onclick="setLogMode('write')">Des pages</button>
@@ -831,7 +766,7 @@
 <!-- Agenda -->
 <div class="modal-overlay hidden" id="calendarModal" role="dialog" aria-modal="true" aria-labelledby="calTitle">
   <div class="modal modal-wide">
-    <div class="modal-title"><span class="modal-ico"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg></span><h2 id="calTitle">Planifier mes séances</h2></div>
+    <h2 id="calTitle">Planifier mes séances</h2>
     <p class="modal-sub">Une séance inscrite à l'agenda a bien plus de chances d'avoir lieu. Bloquez vos créneaux d'écriture&nbsp;: ils reviennent chaque semaine, avec un rappel. S'y ajoutent, si vous le voulez, votre bilan de la semaine et vos échéances.</p>
 
     <h3 class="box-title">Ma semaine d'écriture</h3>
@@ -883,11 +818,11 @@
   </div>
 </div>
 
-<!-- Synchro du document -->
+<!-- Mon document : le déposer, le lier, le relire -->
 <div class="modal-overlay hidden" id="docxModal" role="dialog" aria-modal="true" aria-labelledby="docxTitle">
   <div class="modal modal-xl">
     <div id="docxStep1">
-      <div class="modal-title"><span class="modal-ico"><svg class="ic" aria-hidden="true"><use href="#i-sync"/></svg></span><h2 id="docxTitle">Synchro avec mon document</h2></div>
+      <h2 id="docxTitle">Synchro avec mon document</h2>
       <p class="modal-sub">Le Journal lit votre manuscrit, repère vos chapitres et compte vos pages comme votre traitement de texte, notes de bas de page comprises. Tout le manuscrit ou un fichier par chapitre, comme vous préférez.</p>
 
       <div class="linked-box hidden" id="linkedBox">
@@ -963,7 +898,7 @@
     </div>
 
     <div id="docxStep2" class="hidden">
-      <div class="modal-title"><span class="modal-ico"><svg class="ic" aria-hidden="true"><use href="#i-books"/></svg></span><h2>Le plan que je vous propose</h2></div>
+      <h2>Le plan que je vous propose</h2>
       <p class="docx-summary" id="docxSummary"></p>
       <p class="docx-suggest hidden" id="docxRecount">Nouveau&nbsp;: le Journal lit maintenant la vraie pagination de votre document, au lieu d'une moyenne de mots par page. Vos pages rédigées sont recomptées en conséquence&nbsp;; votre journal, lui, ne change pas.</p>
       <p class="docx-suggest hidden" id="docxSuggest">Le Journal sait maintenant repérer vos chapitres même quand ils ne sont pas en «&nbsp;Titre 1&nbsp;». Voici le plan qu'il propose à la place de l'ancien&nbsp;: vérifiez-le, il sera retenu pour les prochaines fois.</p>
@@ -999,7 +934,7 @@
 <!-- Partager (avancée ou bingo) -->
 <div class="modal-overlay hidden" id="shareModal" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
   <div class="modal">
-    <div class="modal-title"><span class="modal-ico"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg></span><h2 id="shareTitle">Partager</h2></div>
+    <h2 id="shareTitle">Partager</h2>
     <p class="modal-sub" id="shareSub">Une image à publier en post ou en story. Seuls vos chiffres apparaissent, jamais votre sujet.</p>
     <div class="seg" id="shareSeg" role="group" aria-label="Format">
       <button type="button" class="seg-btn active" data-format="post" onclick="setShareFormat('post')">Post carré</button>
@@ -1031,7 +966,7 @@
 <!-- Ma fiche dans la promo -->
 <div class="modal-overlay hidden" id="promoModal" role="dialog" aria-modal="true" aria-labelledby="ppTitle">
   <div class="modal modal-wide">
-    <div class="modal-title"><span class="modal-ico"><svg class="ic" aria-hidden="true"><use href="#i-cap"/></svg></span><h2 id="ppTitle">Ma fiche dans la promo</h2></div>
+    <h2 id="ppTitle">Ma fiche dans la promo</h2>
     <p class="modal-sub" id="ppSub">Les autres doctorant·es voient votre pseudonyme, votre avancement en pourcentage, vos pages de la semaine, votre série et votre calendrier de régularité. Jamais votre nom, votre adresse, votre sujet ni votre plan.</p>
     <div class="form-group">
       <label class="form-label" for="ppName">Pseudonyme</label>
@@ -1058,7 +993,7 @@
         </select>
       </div>
     </div>
-    <p class="form-hint hidden" id="ppKindRow">Votre salle&nbsp;: <b id="ppKind"></b>. Elle suit le type d'écrit choisi dans «&nbsp;<span data-w="menuDl">Dépôt, objectif et rythme</span>&nbsp;».</p>
+    <p class="form-hint hidden" id="ppKindRow">Votre salle&nbsp;: <b id="ppKind"></b>. Elle suit le type d'écrit choisi dans «&nbsp;Réglages&nbsp;».</p>
     <div class="form-group hidden" id="ppBioGroup">
       <label class="form-label" for="ppBio">Présentation <span class="opt">(facultatif, visible des membres)</span></label>
       <textarea id="ppBio" class="form-control" rows="2" maxlength="160" placeholder="ex. J'écris le soir, après le travail. Preneuse de conseils pour tenir le rythme."></textarea>
@@ -1094,7 +1029,7 @@
 <!-- La charte de la promo -->
 <div class="modal-overlay hidden" id="charterModal" role="dialog" aria-modal="true" aria-labelledby="chTitle">
   <div class="modal modal-wide">
-    <div class="modal-title"><span class="modal-ico"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg></span><h2 id="chTitle">La charte de la promo</h2></div>
+    <h2 id="chTitle">La charte de la promo</h2>
     <p class="modal-sub">La promo est un lieu d'entraide entre personnes qui écrivent. Pour qu'elle le reste&nbsp;:</p>
     <ol class="charter">
       <li><b>On s'encourage.</b> Pas d'insulte, de moquerie ni de harcèlement. On discute d'un texte ou d'une méthode, jamais d'une personne.</li>
@@ -1127,7 +1062,7 @@
 <!-- Signaler une publication, une réponse ou une fiche -->
 <div class="modal-overlay hidden" id="reportModal" role="dialog" aria-modal="true" aria-labelledby="rpTitle">
   <div class="modal">
-    <div class="modal-title"><span class="modal-ico"><svg class="ic" aria-hidden="true"><use href="#i-flag"/></svg></span><h2 id="rpTitle">Signaler</h2></div>
+    <h2 id="rpTitle">Signaler</h2>
     <p class="modal-sub rp-what" id="rpWhat"></p>
     <div id="rpWhy" role="radiogroup" aria-label="Motif du signalement"></div>
     <div class="form-group">
@@ -1146,7 +1081,7 @@
 <!-- Pour vous : réactions, réponses et abonnements reçus -->
 <div class="modal-overlay hidden" id="newsModal" role="dialog" aria-modal="true" aria-labelledby="nwTitle">
   <div class="modal">
-    <div class="modal-title"><span class="modal-ico"><svg class="ic" aria-hidden="true"><use href="#i-bell"/></svg></span><h2 id="nwTitle">Pour vous</h2></div>
+    <h2 id="nwTitle">Pour vous</h2>
     <div class="news" id="nwList"></div>
     <p class="form-hint" id="nwFoot"></p>
     <div class="modal-actions">
@@ -1159,7 +1094,7 @@
 <!-- Modération -->
 <div class="modal-overlay hidden" id="modModal" role="dialog" aria-modal="true" aria-labelledby="mdTitle">
   <div class="modal modal-wide">
-    <div class="modal-title"><span class="modal-ico"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg></span><h2 id="mdTitle">Modération</h2></div>
+    <h2 id="mdTitle">Modération</h2>
     <p class="modal-sub">Les signalements en attente. «&nbsp;Classer&nbsp;» retire le signalement sans toucher au contenu.</p>
     <div id="mdList"></div>
     <div class="modal-actions">
@@ -1172,7 +1107,7 @@
 <!-- Confidentialité et compte -->
 <div class="modal-overlay hidden" id="privacyModal" role="dialog" aria-modal="true" aria-labelledby="pvTitle">
   <div class="modal modal-wide">
-    <div class="modal-title"><span class="modal-ico"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg></span><h2 id="pvTitle">Confidentialité</h2></div>
+    <h2 id="pvTitle">Confidentialité</h2>
     <p class="modal-sub">En clair, et sans note de bas de page.</p>
     <dl class="pv-list">
       <div><dt>Ce qui est enregistré</dt>
@@ -1186,7 +1121,7 @@
       <div><dt>La promo</dt>
         <dd>Elle est facultative, sous pseudonyme et réservée aux personnes de 15 ans ou plus. Si vous la rejoignez, les autres membres voient votre pseudonyme, votre type d'écrit, votre présentation, votre discipline et votre année si vous les indiquez, votre pourcentage d'avancement, vos pages de la semaine, votre série, votre calendrier de régularité, et ce que vous y laissez&nbsp;: publications, réponses, réactions, encouragements, abonnements. Jamais votre nom, votre adresse, votre titre, votre plan, vos textes ni vos notes privées. Votre fiche se consulte par son lien, même sans compte. Un signalement est lu par la personne qui gère le Journal, avec l'identifiant de votre compte. Vous pouvez supprimer chaque publication&nbsp;; quitter la promo supprime la fiche et tout ce que vous y avez laissé.</dd></div>
       <div><dt>Sur votre appareil</dt>
-        <dd>Quelques réglages (la dernière partie travaillée, votre grille de bingo), une copie de votre journal et des textes écrits ici pour travailler sans réseau, les empreintes de votre document et, sur Chrome ou Edge, le lien vers votre document. Sur un ordinateur partagé, déconnectez-vous en cochant «&nbsp;Effacer cette copie&nbsp;». Les empreintes servent à distinguer ce que vous avez écrit, retravaillé ou coupé&nbsp;: ce sont des nombres, un par phrase, qui ne permettent pas de relire votre texte et ne quittent pas cet appareil.</dd></div>
+        <dd>Quelques réglages (la dernière partie travaillée, l'endroit où vous en étiez dans vos textes, votre grille de bingo), une copie de votre journal et des textes écrits ici pour travailler sans réseau, les empreintes de votre document et, sur Chrome ou Edge, le lien vers votre document. Sur un ordinateur partagé, déconnectez-vous en cochant «&nbsp;Effacer cette copie&nbsp;». Les empreintes servent à distinguer ce que vous avez écrit, retravaillé ou coupé&nbsp;: ce sont des nombres, un par phrase, qui ne permettent pas de relire votre texte et ne quittent pas cet appareil.</dd></div>
       <div><dt>Ce qu'il n'y a pas</dt>
         <dd>Ni publicité, ni revente de données, ni traceur publicitaire.</dd></div>
     </dl>
@@ -1208,7 +1143,7 @@
 <!-- Se déconnecter, quand des textes ont une copie sur cet appareil -->
 <div class="modal-overlay hidden" id="outModal" role="dialog" aria-modal="true" aria-labelledby="outTitle">
   <div class="modal">
-    <div class="modal-title"><span class="modal-ico"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg></span><h2 id="outTitle">Se déconnecter</h2></div>
+    <h2 id="outTitle">Se déconnecter</h2>
     <p class="modal-sub">Vos textes sont dans votre compte. Cet appareil en garde aussi une copie, pour pouvoir écrire sans réseau.</p>
     <label class="check-row"><input type="checkbox" id="outClean" /> <span>Effacer cette copie en partant. À cocher sur un ordinateur partagé (bibliothèque, salle informatique)&nbsp;: tout reste dans votre compte.</span></label>
     <div class="modal-actions">
@@ -1221,12 +1156,13 @@
 <!-- Quoi de neuf (affiché une fois après chaque mise à jour) -->
 <div class="modal-overlay hidden" id="whatsNewModal" role="dialog" aria-modal="true" aria-labelledby="wnTitle">
   <div class="modal modal-wide">
-    <p class="kicker">Mise à jour · pour tout ce qui s'écrit</p>
+    <p class="kicker">Mise à jour</p>
     <h2 id="wnTitle">Vous pouvez écrire ici</h2>
     <ol class="wn-list">
-      <li><b>Un éditeur de texte.</b> Dans l'onglet «&nbsp;Écrire&nbsp;»&nbsp;: un texte par chapitre, vos mots et vos pages comptés pendant que vous écrivez, un enregistrement automatique et un historique des versions. Il importe et exporte du Word.</li>
+      <li><b>Un éditeur de texte.</b> Dans l'onglet «&nbsp;Écrire&nbsp;»&nbsp;: un texte par chapitre, vos mots et vos pages comptés pendant que vous écrivez, des tableaux, un historique des versions. Il importe et exporte du Word.</li>
+      <li><b>Un tableau de bord allégé.</b> Où vous en êtes, ce qu'il y a à faire aujourd'hui, votre plan. Le reste est rangé dans le menu.</li>
       <li><b>Rien ne vous oblige à changer.</b> Votre document Word, LibreOffice ou Google Docs reste suivi comme avant. Et si vous écrivez ici, vous choisissez où vos textes sont gardés&nbsp;: dans votre compte, ou sur votre appareil seulement.</li>
-      <li><b>Thèse, mémoire, rapport ou livre.</b> Dites ce que vous rédigez dans «&nbsp;<span data-w="menuDl">Dépôt, objectif et rythme</span>&nbsp;»&nbsp;: les mots, les modèles de plan, les grades et les notes du jour suivent.</li>
+      <li><b>Thèse, mémoire, rapport ou livre.</b> Dites ce que vous rédigez dans «&nbsp;Réglages&nbsp;»&nbsp;: les mots, les modèles de plan, les grades et les notes du jour suivent.</li>
       <li class="hidden" id="wnPromo"><b>La promo a son fil.</b> Une victoire, une question, un coup de mou&nbsp;: publiez, réagissez, répondez, abonnez-vous, par type d'écrit et toujours sous pseudonyme.</li>
     </ol>
     <p class="form-hint wn-more">Vos chapitres, vos notes et vos dates sont exactement là où vous les avez laissés.</p>
@@ -1346,7 +1282,7 @@
       if (n >= 2) return;
       sessionStorage.setItem('jdb_heal', String(n + 1));
     } catch (e) { return; }
-    var files = ['./', 'style.css', 'app.js', 'core.js', 'outline.js', 'humour.js', 'visuals.js', 'promo.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'ics.js'];
+    var files = ['./', 'style.css', 'app.js', 'core.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'live.js', 'ics.js'];
     Promise.all(files.map(function (u) { return fetch(u, { cache: 'reload' }).catch(function () {}); }))
       .then(function () { location.reload(); });
   });
