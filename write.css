@@ -26,21 +26,18 @@ img.ProseMirror-separator { display: inline !important; border: none !important;
 
 /* ---------- « Mes textes » : tout ce qui est enregistré ---------- */
 body.view-write .colophon { display: none; }
-#viewWrite { max-width: 1040px; }
-.wr-lib { max-width: 760px; }
-.lib-h { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; margin-bottom: 18px; }
-.lib-h h1 { flex: 1; font-size: 1.7rem; }
-.lib-a { display: flex; flex-wrap: wrap; gap: 8px; }
-.lib-p { margin-bottom: 18px; color: var(--ink-2); }
+body.wr-open #viewWrite { max-width: 1040px; }
+.lib-h { align-items: center; }
+.lib-a { display: flex; flex: none; gap: 8px; }
 .lib-go {
-  display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; margin-bottom: 18px; padding: 15px 18px;
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; padding: 17px 20px;
   border: none; border-radius: var(--r); background: var(--saf-400); color: var(--ink); text-align: left;
 }
 .lib-go:hover { background: var(--saf-500); }
 .lib-go > span { min-width: 0; }
 .lib-go small { display: block; font-size: var(--f-sm); }
 .lib-go strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--serif); font-size: var(--f-lg); font-weight: 600; line-height: 1.35; }
-.lib-s { margin: 28px 0 10px; font-size: var(--f-lg); }
+.lib-s { margin: 0 0 10px; font-size: var(--f-lg); }
 .lib-list { list-style: none; border: 1px solid var(--line); border-radius: var(--r); background: var(--card); }
 .lib-row { display: flex; align-items: center; gap: 4px 10px; padding-right: 8px; border-top: 1px solid var(--line); }
 .lib-row:first-child { border-top: none; }
@@ -50,7 +47,9 @@ button.lib-open:hover .lib-t { text-decoration: underline; text-decoration-color
 .lib-m { display: block; margin-top: 2px; font-size: var(--f-sm); font-variant-numeric: tabular-nums; color: var(--ink-3); }
 .lib-row.none .lib-t { font-weight: 500; }
 .lib-v { flex: none; white-space: nowrap; }
-.lib-info { list-style: none; margin-top: 18px; font-size: var(--f-sm); color: var(--ink-3); }
+.lib-new button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 14px 18px; border: none; border-top: 1px solid var(--line); border-radius: 0 0 var(--r) var(--r); background: none; font-size: var(--f); color: var(--ink-3); text-align: left; }
+.lib-new button:hover { color: var(--ink); }
+.lib-info { list-style: none; padding: 0 4px; font-size: var(--f-sm); color: var(--ink-3); }
 .lib-info li + li { margin-top: 5px; }
 .lib-info strong { font-weight: 600; color: var(--ink-2); }
 
@@ -352,9 +351,7 @@ body.wr-focus .wr-status:hover, body.wr-focus .wr-status:focus-within { opacity:
 @media (max-width: 899px) {
   body.view-write .fab { opacity: 0; transform: translateY(16px); pointer-events: none; }
   /* La page « Mes textes » */
-  .lib-h h1 { flex: 1 0 100%; font-size: 1.5rem; }
-  .lib-a { width: 100%; }
-  .lib-a .btn-primary { margin-left: auto; }
+  .lib-h { align-items: flex-start; }
   .lib-open { padding: 12px 4px 12px 15px; }
   .lib-row .btn { flex: none; }
   /* Le texte ouvert prend tout l'écran, entre ses barres et celle du bas */

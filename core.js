@@ -144,6 +144,75 @@ export function pausedDays(from, to, pauses) {
 }
 
 /* ------------------------------------------------------------
+   SÉANCES — ce qui est prévu un jour donné
+   La semaine type : state.writingDays, state.sessionTime, state.sessionMinutes, et l'horaire propre
+   à un jour (state.slots = [[jour, 'HH:MM', minutes]]).
+   Une séance posée à une date précise (state.sessions = [{ d, t, m }]) passe devant : un autre horaire
+   ce jour-là, ou une séance en plus un jour où l'on n'écrit pas d'habitude.
+   Un jour dont on a retiré la séance est une période sans rédaction d'un seul jour (state.pauses) : on
+   n'attend rien de lui, ni pour le rythme à tenir ni pour la série.
+------------------------------------------------------------ */
+const isHour = t => typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
+
+/** Horaire habituel d'un jour de la semaine : [heure, minutes]. */
+export function slotOf(state, wd) {
+  const own = (Array.isArray(state.slots) ? state.slots : []).find(x => x[0] === wd);
+  return own ? [own[1], own[2]] : [state.sessionTime, state.sessionMinutes];
+}
+
+/** La séance posée exprès ce jour-là, ou null. */
+export function datedSession(state, k) {
+  return (Array.isArray(state.sessions) ? state.sessions : []).find(x => x && x.d === k && isHour(x.t)) || null;
+}
+
+/** La séance prévue ce jour-là : { time, minutes, own }, ou null. own : posée à cette date, hors de la semaine type. */
+export function sessionOn(state, k) {
+  const own = datedSession(state, k);
+  if (own) return { time: own.t, minutes: own.m, own: true };
+  if (!daySet(state.writingDays).has(weekday(k)) || pauseOn(state.pauses, k)) return null;
+  const [time, minutes] = slotOf(state, weekday(k));
+  return { time, minutes, own: false };
+}
+
+/** Prochaine séance (celle d'aujourd'hui tant qu'elle n'est pas finie) : { day, time, minutes }, ou null. */
+export function nextSession(state, now = new Date()) {
+  const today = dayKey(now);
+  const mins = now.getHours() * 60 + now.getMinutes();
+  for (let i = 0; i < 90; i++) {
+    const k = addDays(today, i);
+    const s = sessionOn(state, k);
+    if (!s) continue;
+    const [h, mi] = s.time.split(':').map(Number);
+    if (i === 0 && mins > h * 60 + mi + s.minutes) continue;   // la séance du jour est passée
+    return { day: k, time: s.time, minutes: s.minutes };
+  }
+  return null;
+}
+
+/** Séances posées à une date, remises d'aplomb : une par jour, dans l'ordre, sans les très anciennes. */
+export function cleanSessions(list, today = todayKey()) {
+  const seen = new Map();
+  const old = addDays(today, -60);
+  for (const x of Array.isArray(list) ? list : []) {
+    if (!x || typeof x !== 'object' || !isDayKey(x.d) || !isHour(x.t) || x.d < old) continue;
+    const m = Math.round(Number(x.m));
+    seen.set(x.d, { d: x.d, t: x.t, m: Number.isFinite(m) ? Math.min(480, Math.max(15, m)) : 90 });
+  }
+  return [...seen.values()].sort((a, b) => (a.d < b.d ? -1 : 1)).slice(0, 200);
+}
+
+/** Mes dates (rendez-vous, rendu, colloque…), remises d'aplomb et dans l'ordre : [{ d, t, n }], t vide pour la journée entière. */
+export function cleanDates(list) {
+  const out = [];
+  for (const x of Array.isArray(list) ? list : []) {
+    if (!x || typeof x !== 'object' || !isDayKey(x.d) || typeof x.n !== 'string') continue;
+    const n = x.n.replace(/\s+/g, ' ').trim().slice(0, 120);
+    if (n) out.push({ d: x.d, t: isHour(x.t) ? x.t : '', n });
+  }
+  return out.sort((a, b) => (a.d !== b.d ? (a.d < b.d ? -1 : 1) : a.t < b.t ? -1 : a.t > b.t ? 1 : 0)).slice(-300);
+}
+
+/* ------------------------------------------------------------
    HISTORIQUE D'ÉCRITURE
    state.activity = { 'AAAA-MM-JJ': pages nettes écrites ce jour }
    Alimenté à chaque modification des pages rédigées (saisie,

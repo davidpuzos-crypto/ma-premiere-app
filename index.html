@@ -307,6 +307,8 @@
         <svg class="ic" aria-hidden="true"><use href="#i-home"/></svg><span data-w="my">Ma thèse</span></button>
       <button type="button" class="side-item view-tab" data-view="write" onclick="setView('write')">
         <svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg><span>Écrire</span></button>
+      <button type="button" class="side-item view-tab" data-view="agenda" onclick="setView('agenda')">
+        <svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg><span>Agenda</span></button>
       <div class="views hidden" id="viewTabs">
         <button type="button" class="side-item view-tab" data-view="promo" onclick="setView('promo')">
           <svg class="ic" aria-hidden="true"><use href="#i-users"/></svg><span>La promo</span></button>
@@ -314,15 +316,9 @@
     </div>
 
     <div class="menu-group">
-      <button type="button" class="side-item" onclick="menuDo('openDocxModal')"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg><span>Mon document</span></button>
-      <button type="button" class="side-item" onclick="menuDo('openCalendarModal')"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg><span>Agenda</span></button>
-      <button type="button" class="side-item" onclick="menuDo('printReport')" data-w-title="report" title="Un bilan d'une page pour le comité de suivi (CSI) ou un rendez-vous avec la direction"><svg class="ic" aria-hidden="true"><use href="#i-printer"/></svg><span>Bilan à imprimer</span></button>
-      <button type="button" class="side-item" onclick="menuDo('openProjectModal')"><svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg><span>Réglages</span></button>
-    </div>
-
-    <div class="menu-group">
       <button type="button" class="side-item" onclick="menuDo('openBingo')"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg><span>Bingo de la semaine</span></button>
       <button type="button" class="side-item" onclick="menuDo('openShareModal')"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg><span>Partager mon avancée</span></button>
+      <button type="button" class="side-item" onclick="menuDo('openProjectModal')"><svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg><span>Réglages</span></button>
     </div>
 
     <!-- Mon compte et mes données : repliés derrière l'adresse -->
@@ -360,34 +356,34 @@
                       oninput="updateDocumentTitle(this.value)"
                       onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}"></textarea>
 
-            <div class="hero-cols">
-              <div>
-                <p class="hero-figure" id="gaugePct">0&nbsp;%</p>
-                <p class="hero-pages"><b id="sWritten">0</b> pages rédigées sur&nbsp;<span id="sTotal">0</span></p>
-              </div>
-              <div class="prog" id="prog">
-                <p class="prog-kicker"><span id="sEndKicker">À ce rythme, dernière page</span> <span id="sEndIn"></span></p>
-                <p class="prog-date" id="sEndDate">—</p>
-                <p class="prog-line"><span id="sEndLbl"></span> <span id="sEndGain"></span> <span id="sEndQuip"></span></p>
-              </div>
+            <div class="hero-main">
+              <p class="hero-figure" id="gaugePct">0&nbsp;%</p>
+              <p class="hero-pages"><b id="sWritten">0</b> pages rédigées sur&nbsp;<span id="sTotal">0</span></p>
             </div>
 
-            <!-- L'avancement, le grade du moment, et ce qui sépare du suivant -->
+            <!-- L'avancement et le grade du moment ; à droite, ce que la journée a fait gagner (sinon ce qui sépare du grade suivant) -->
             <div class="level">
               <div class="level-track" aria-hidden="true"><div class="level-fill zero" id="gaugeFill"></div></div>
-              <p class="level-txt"><span class="grade" id="gradeLine"></span><span class="level-next" id="levelNext"></span></p>
+              <p class="level-txt"><span class="grade" id="gradeLine"></span><span class="level-next" id="levelNext"></span><span class="level-gain" id="sEndGain"></span></p>
             </div>
 
-            <!-- Deux faits : le dépôt, et le rythme. Le reste est derrière « Détail » -->
+            <!-- Trois faits, dans la même forme : la dernière page, le dépôt, le rythme. Le reste est derrière « Détail » -->
             <div class="hero-facts">
+              <div class="fact" id="prog">
+                <span class="fact-l" id="sEndKicker">Dernière page, à ce rythme</span>
+                <b class="fact-v prog-date" id="sEndDate">—</b>
+                <span class="fact-s" id="sEndIn"></span>
+              </div>
               <div class="fact" id="dbDeadline"></div>
               <div class="fact" id="heroPace">
-                <b id="paceFact"></b>
-                <span id="paceFactSub"></span>
-                <button type="button" class="link-btn" id="paceHowBtn" aria-expanded="false" aria-controls="paceHow" onclick="togglePaceHow()">Détail</button>
+                <span class="fact-l" id="paceFactLbl">Mon rythme</span>
+                <b class="fact-v" id="paceFact"></b>
+                <span class="fact-s" id="paceFactSub"></span>
+                <button type="button" class="link-btn fact-a" id="paceHowBtn" aria-expanded="false" aria-controls="paceHow" onclick="togglePaceHow()">Détail</button>
               </div>
             </div>
             <div class="pace-detail hidden" id="paceHow">
+              <p class="prog-line" id="sEndQuip"></p>
               <div class="pace-row">
                 <dl class="pace">
                   <div><dt>Mon rythme</dt><dd><span id="paceNow">—</span><span class="pace-trend" id="paceTrend"></span></dd></div>
@@ -443,23 +439,6 @@
             <p class="plan-more hidden" id="planMore"><button type="button" class="link-btn" onclick="openTemplateModal()">Repartir d'un modèle de plan</button></p>
           </main>
 
-          <!-- Journal : régularité et notes -->
-          <section class="card journal-card hidden" id="journalCard" aria-labelledby="jcTitle">
-            <div class="card-head">
-              <h2 class="card-title" id="jcTitle">Mon journal</h2>
-              <span class="card-sub" id="jcSummary"></span>
-            </div>
-            <div class="heatmap" id="heatmap"></div>
-            <div class="heatmap-legend" aria-hidden="true">
-              Moins <i class="hm l0"></i><i class="hm l1"></i><i class="hm l2"></i><i class="hm l3"></i><i class="hm l4"></i> Plus
-            </div>
-            <div class="defi hidden" id="jcDefi"></div>
-            <div class="jc-entries" id="jcEntries"></div>
-            <div class="jc-actions">
-              <button type="button" class="btn btn-neutral btn-sm" onclick="openLogModal()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-pencil"/></svg>Ajouter une note</button>
-              <button type="button" class="btn btn-neutral btn-sm" onclick="openLogModal('other')" title="Une journée qui compte sans page écrite (lectures, terrain, relecture…), ou un joker"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-book"/></svg><span data-w="other">Autre travail de thèse</span></button>
-            </div>
-          </section>
         </div>
 
         <div class="col-side">
@@ -480,14 +459,14 @@
               <button type="button" class="today-cap" id="tdCap" onclick="captionAction()"></button>
               <a class="today-write hidden" id="tdWrite" target="_blank" rel="noopener" onclick="liveStart(this.dataset.key)" title="Ouvre votre Google Doc dans un nouvel onglet. Le Journal suit ce que vous écrivez, en direct."><svg class="ic ic-sm" aria-hidden="true"><use href="#i-pencil"/></svg><span>Écrire maintenant</span><svg class="ic ic-sm tw-out" aria-hidden="true"><use href="#i-external"/></svg></a>
             </div>
-            <p class="today-next hidden" id="tdNext"><span class="tn-line" id="tdNextTxt"></span>
-              <button type="button" class="linklike" onclick="openCalendarModal()" title="Choisir mes créneaux et les mettre dans Google Agenda, Apple Calendar ou Outlook">Planifier</button></p>
             <div class="week">
               <p class="week-head">
                 <span title="Pages écrites depuis lundi (ce que vous avez coupé ne les efface pas)"><b><span id="tdWeek">0</span> <span id="tdWeekLbl">page</span></b> cette semaine</span>
                 <span title="Jours d'écriture consécutifs (les jours de repos ne cassent pas la série)"><b><span id="tdStreak">0</span> <span id="tdStreakLbl">jour</span></b> <span id="tdStreakSub">de série</span></span>
               </p>
-              <div id="weekBars"></div>
+              <div id="weekDays"></div>
+              <button type="button" class="today-next hidden" id="tdNext" onclick="openAgenda()" title="Voir mon agenda"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-calendar"/></svg><span id="tdNextTxt"></span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
+              <p class="td-defi hidden" id="tdDefi"></p>
             </div>
           </section>
 
@@ -586,6 +565,9 @@
       </div>
     </div><!-- /viewPromo -->
 
+    <!-- ══════════════════ ESPACE « AGENDA » : ce qui est écrit, ce qui est prévu (agenda.js le remplit) ══════════════════ -->
+    <div class="page hidden" id="viewAgenda"></div>
+
     <!-- ══════════════════ ESPACE « ÉCRIRE » : l'éditeur de texte (write.js le remplit à la première visite) ══════════════════ -->
     <div class="page hidden" id="viewWrite"></div>
 
@@ -599,8 +581,8 @@
   <nav class="tabbar" aria-label="Navigation">
     <button type="button" class="tab active" data-view="these" onclick="setView('these')"><svg class="ic" aria-hidden="true"><use href="#i-home"/></svg><span data-w="my">Ma thèse</span></button>
     <button type="button" class="tab" data-view="write" onclick="setView('write')"><svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg><span>Écrire</span></button>
+    <button type="button" class="tab" data-view="agenda" onclick="setView('agenda')"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg><span>Agenda</span></button>
     <button type="button" class="tab hidden" id="tabPromo" data-view="promo" onclick="setView('promo')"><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg><span>La promo</span></button>
-    <button type="button" class="tab" onclick="openBingo()"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg><span>Bingo</span></button>
     <button type="button" class="tab hamburger-btn" onclick="toggleMobileMenu()" aria-expanded="false" aria-controls="mobileMenu"><svg class="ic" aria-hidden="true"><use href="#i-menu"/></svg><span>Menu</span></button>
   </nav>
 
@@ -662,25 +644,8 @@
     </div>
     <p class="form-hint pm-hint"><span id="pmDlHint"></span> Changer l'objectif total ajuste tous vos chapitres en proportion.</p>
 
-    <div class="form-group pm-pauses">
-      <span class="form-label">Périodes sans rédaction <span class="opt">(<span data-w="breaks">terrain, colloque, congés…</span>)</span></span>
-      <div id="pmPauses"></div>
-      <div class="pause-add">
-        <select id="pmPauseKind" class="form-control" aria-label="Type de période"></select>
-        <label>du <input type="date" id="pmPauseFrom" class="form-control" aria-label="Début de la période" /></label>
-        <label>au <input type="date" id="pmPauseTo" class="form-control" aria-label="Fin de la période" /></label>
-        <button type="button" class="btn btn-neutral btn-sm" onclick="addPause()">Ajouter</button>
-      </div>
-      <p class="form-hint">Pendant ces périodes, le Journal n'attend pas de pages&nbsp;: le rythme à tenir se recalcule sur les autres jours, et votre série ne casse pas.</p>
-    </div>
-
     <details class="pm-adv" id="pmAdv">
       <summary>Options avancées</summary>
-      <div class="form-group">
-        <span class="form-label">Mes jours d'écriture</span>
-        <div class="day-chips" id="pmDays"></div>
-        <p class="form-hint">Les autres jours ne cassent pas votre série.</p>
-      </div>
       <div class="form-grid">
         <div class="form-group">
           <label class="form-label" for="pmMargin" id="pmMarginLbl">Marge avant le dépôt</label>
@@ -708,8 +673,9 @@
       <label class="check-row"><input type="checkbox" id="pmIntroLast" checked />
         Échéances des chapitres&nbsp;: prévoir l'introduction et la conclusion en dernier</label>
       <label class="check-row"><input type="checkbox" id="pmDefi" checked />
-        Me proposer un défi chaque semaine, dans mon journal</label>
+        Me proposer un défi chaque semaine</label>
     </details>
+    <p class="form-hint pm-agenda">Vos jours d'écriture, vos horaires et vos pauses se règlent dans <button type="button" class="link-btn" onclick="closeModal('projectModal'); openAgenda()">l'agenda</button>.</p>
 
     <div class="modal-actions">
       <button class="btn btn-neutral" onclick="closeModal('projectModal')">Annuler</button>
@@ -750,6 +716,7 @@
         <button type="button" class="seg-btn active" data-day="0" onclick="setLogDay(0)">Aujourd'hui</button>
         <button type="button" class="seg-btn" data-day="-1" onclick="setLogDay(-1)">Hier</button>
       </div>
+      <p class="log-day hidden" id="logDayOther"></p>
       <div class="form-group">
         <label class="form-label" for="logNote"><span id="logNoteLbl">Une note pour mon journal</span> <span class="opt">(facultatif)</span></label>
         <textarea id="logNote" class="form-control" rows="2" maxlength="240"
@@ -768,57 +735,41 @@
   </div>
 </div>
 
-<!-- Agenda -->
+<!-- Envoyer mes séances vers l'agenda de mon téléphone ou de mon ordinateur (agenda.js) -->
 <div class="modal-overlay hidden" id="calendarModal" role="dialog" aria-modal="true" aria-labelledby="calTitle">
-  <div class="modal modal-wide">
-    <h2 id="calTitle">Planifier mes séances</h2>
-    <p class="modal-sub">Une séance inscrite à l'agenda a bien plus de chances d'avoir lieu. Bloquez vos créneaux d'écriture&nbsp;: ils reviennent chaque semaine, avec un rappel. S'y ajoutent, si vous le voulez, votre bilan de la semaine et vos échéances.</p>
-
-    <h3 class="box-title">Ma semaine d'écriture</h3>
-    <div class="form-group">
-      <div class="day-chips" id="calDays" onclick="setTimeout(calChanged)" aria-label="Jours d'écriture"></div>
+  <div class="modal">
+    <h2 id="calTitle">Ajouter à mon agenda</h2>
+    <p class="modal-sub" id="calSummary" role="status"></p>
+    <div class="cal-pick">
+      <a class="btn btn-primary btn-lg" id="calGoogle" target="_blank" rel="noopener noreferrer">Google Agenda</a>
+      <button type="button" class="btn btn-neutral btn-lg" id="calFile">iPhone, Mac, Outlook</button>
     </div>
-    <div class="cal-slots" id="calSlots"></div>
-    <div class="cal-opts">
-      <label class="check-row"><input type="checkbox" id="calSame" checked onchange="calSameChanged()" /> Même horaire tous les jours</label>
-      <label class="cal-alarm">Rappel
-        <select id="calAlarm" class="form-control" onchange="calChanged()">
+    <p class="form-hint">Google ouvre un événement déjà rempli&nbsp;: il ne reste qu'à l'enregistrer. Pour les autres agendas, un fichier à ouvrir contient tout.</p>
+    <div class="cal-more hidden" id="calMore">
+      <h3 class="box-title">À ajouter aussi dans Google Agenda</h3>
+      <ul class="cal-glist" id="calGoogleList"></ul>
+    </div>
+    <details class="pm-adv" id="calOpts">
+      <summary>Choisir ce qui est ajouté</summary>
+      <label class="cal-alarm">Rappel avant chaque séance
+        <select id="calAlarm" class="form-control">
           <option value="0">aucun</option>
           <option value="10">10 min avant</option>
           <option value="30">30 min avant</option>
           <option value="60">1 h avant</option>
           <option value="1440">la veille</option>
         </select></label>
-    </div>
-    <p class="cal-summary" id="calSummary" role="status"></p>
-
-    <h3 class="box-title">Aussi dans mon agenda</h3>
-    <div class="form-group">
-      <label class="check-row"><input type="checkbox" id="calIncSync" onchange="calChanged()" /> <span id="calSyncLbl">Bilan de la semaine&nbsp;: un quart d'heure après ma dernière séance, pour voir où j'en suis</span></label>
-      <label class="check-row"><input type="checkbox" id="calIncMeet" onchange="calChanged()" /> <span><span id="calMeetLbl">Envoyer mes pages à ma direction</span>, toutes les
-        <select id="calMeetWeeks" class="form-control cal-inline" onchange="document.getElementById('calIncMeet').checked = true; calChanged()" aria-label="Nombre de semaines entre deux envois">
+      <label class="check-row" id="calDatesRow"><input type="checkbox" id="calIncDates" checked /> <span id="calDatesLbl">Mes dates</span></label>
+      <label class="check-row"><input type="checkbox" id="calIncDeadline" /> <span id="calDlLbl">Date de dépôt</span></label>
+      <label class="check-row"><input type="checkbox" id="calIncChapters" /> Fin visée de chaque chapitre</label>
+      <label class="check-row"><input type="checkbox" id="calIncSync" /> <span id="calSyncLbl">Bilan de la semaine</span></label>
+      <label class="check-row"><input type="checkbox" id="calIncMeet" /> <span><span data-w="sendPages">Envoyer mes pages à ma direction</span>, toutes les
+        <select id="calMeetWeeks" class="form-control cal-inline" aria-label="Nombre de semaines entre deux envois">
           <option value="2">2</option><option value="3">3</option><option value="4" selected>4</option><option value="6">6</option><option value="8">8</option>
         </select> semaines</span></label>
-      <label class="check-row"><input type="checkbox" id="calIncDeadline" onchange="calChanged()" /> <span id="calDlLbl">Date de dépôt (rappels une semaine et un jour avant)</span></label>
-      <label class="check-row"><input type="checkbox" id="calIncEnd" onchange="calChanged()" /> Fin de rédaction visée</label>
-      <label class="check-row"><input type="checkbox" id="calIncChapters" onchange="calChanged()" /> Échéance de chaque chapitre</label>
-      <p class="form-hint hidden" id="calNoDeadline">Fixez votre date de dépôt pour ajouter aussi vos échéances.</p>
-    </div>
-
-    <h3 class="box-title">Ajouter à mon agenda</h3>
-    <div class="cal-targets">
-      <div class="cal-target cal-target-g">
-        <p class="cal-target-head"><b>Google Agenda</b><span>Un clic par événement&nbsp;: il s'ouvre prérempli, il ne reste qu'à enregistrer.</span></p>
-        <ol class="cal-glist" id="calGoogleList"></ol>
-      </div>
-      <div class="cal-target">
-        <p class="cal-target-head"><b>Apple, Outlook et les autres</b><span>Un seul fichier, avec tout ce qui est coché.</span></p>
-        <button class="btn btn-primary" onclick="downloadICS()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-download"/></svg>Télécharger le fichier agenda (.ics)</button>
-        <p class="form-hint">Il s'ouvre avec Apple Calendar et Outlook. Google Agenda l'accepte aussi, sur ordinateur (Paramètres, puis Importer).</p>
-      </div>
-    </div>
+    </details>
     <div class="modal-actions">
-      <button class="btn btn-neutral" onclick="closeCalendar()">Fermer</button>
+      <button type="button" class="btn btn-neutral" onclick="closeModal('calendarModal')">Fermer</button>
     </div>
   </div>
 </div>
@@ -946,6 +897,7 @@
       <button type="button" class="seg-btn" data-format="story" onclick="setShareFormat('story')">Story</button>
     </div>
     <div class="share-preview" id="sharePreview"></div>
+    <p class="form-hint share-report" id="shareReport"><button type="button" class="link-btn" onclick="closeModal('shareModal'); printReport()">Imprimer mon bilan</button> <span data-w="report">Un bilan d'une page pour le comité de suivi (CSI) ou un rendez-vous avec la direction</span>.</p>
     <div class="modal-actions">
       <button class="btn btn-neutral" id="shareDownloadBtn" onclick="downloadShareImage()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-download"/></svg>Télécharger</button>
       <button class="btn btn-primary hidden" id="shareNativeBtn" onclick="shareNative()">Partager…</button>
@@ -1191,6 +1143,7 @@
       <button type="button" class="cm-item cm-muted hidden" id="cmClear" onclick="chapterMenuDo('clear')"><svg class="ic" aria-hidden="true"><use href="#i-undo"/></svg><span>Retirer ce statut</span></button>
     </div>
     <div class="cm-list cm-sep">
+      <button type="button" class="cm-item" id="cmWrite" onclick="chapterMenuDo('write')"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg><span>Ouvrir son texte dans l'éditeur</span></button>
       <button type="button" class="cm-item" id="cmAddSs" onclick="chapterMenuDo('addss')"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg><span>Découper en sous-sections</span></button>
       <button type="button" class="cm-item cm-danger" onclick="chapterMenuDo('delete')"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg><span>Supprimer ce chapitre</span></button>
     </div>

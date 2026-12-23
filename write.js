@@ -724,6 +724,8 @@ export function createWriter(host) {
   const dateText = (t, opts) => new Date(t).toLocaleDateString('fr-FR', { ...opts, ...(new Date(t).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
   /** « à 14 h 32 », « hier à 18 h 04 », « le 12 déc. à 9 h 15 » */
   const dayText = t => `${daysAgo(t) < 1 ? '' : daysAgo(t) === 1 ? 'hier ' : `le ${dateText(t, { day: 'numeric', month: 'short' })} `}à ${clockText(t)}`;
+  /** Le même, sans l'heure au-delà d'hier : dans la liste des textes, le jour suffit. */
+  const shortDay = t => (daysAgo(t) < 2 ? dayText(t) : `le ${dateText(t, { day: 'numeric', month: 'short' })}`);
   /** « Aujourd'hui », « Hier », « Lundi 15 décembre » */
   const dayName = t => { const d = dateText(t, { weekday: 'long', day: 'numeric', month: 'long' }); return daysAgo(t) < 1 ? 'Aujourd\'hui' : daysAgo(t) === 1 ? 'Hier' : d[0].toUpperCase() + d.slice(1); };
   const clockText = t => new Date(t).toLocaleTimeString('fr-FR', { hour: 'numeric', minute: '2-digit' }).replace(':', ' h ');
@@ -965,6 +967,9 @@ export function createWriter(host) {
     paintSave();
   }
 
+  /** Le dernier texte ouvert sur cet appareil. */
+  function lastOpen() { try { return localStorage.getItem(lastKey); } catch { return null; } }
+
   async function openChapter(id, again = false) {
     const ch = chapterOf(id) || host.chapters()[0];
     if (!ch) return;
@@ -1124,26 +1129,33 @@ export function createWriter(host) {
       return `<li class="lib-row${filled(r) ? '' : ' none'}">
         <button type="button" class="lib-open" onclick="writeDo('open', ${i})">
           <span class="lib-t">${esc(ch.title)}</span>
-          <span class="lib-m">${filled(r) ? `${plural(r.w, 'mot')}<span data-pages="${i}"></span> · ${dayText(r.at)}` : nothing}</span></button>
+          <span class="lib-m">${filled(r) ? `${plural(r.w, 'mot')}<span data-pages="${i}"></span> · ${shortDay(r.at)}` : nothing}</span></button>
         ${n ? `<button type="button" class="link-btn lib-v" onclick="writeDo('history', ${i})" title="Tout ce qui a été enregistré de ce texte">${plural(n, 'version')}</button>` : ''}
         <button type="button" class="wr-btn" onclick="writeDo('textMenu', ${i})" aria-haspopup="dialog" aria-label="Autres actions pour « ${esc(ch.title)} »" title="Autres actions">${icon('more')}</button></li>`;
     };
+    // Même organisation que les autres pages : le contenu à gauche, le geste du moment à droite (en premier sur un téléphone)
     $('wrLib').innerHTML = `
-      <header class="lib-h"><h1>Mes textes</h1>
+      <header class="page-head lib-h"><div><h1 class="page-title">Mes textes</h1>
+          <p class="page-lead">${last || syncing ? 'Un texte pour chaque partie de votre plan.' : 'Chaque partie de votre plan a son texte. Choisissez par laquelle commencer.'}</p></div>
         <div class="lib-a"><button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('import')">Importer</button>
-          ${last ? '<button type="button" class="btn btn-neutral btn-sm" onclick="writeDo(\'export\', \'all\')">Exporter</button>' : ''}
-          <button type="button" class="btn ${last ? 'btn-neutral' : 'btn-primary'} btn-sm" onclick="writeDo('newText')">Nouveau texte</button></div></header>
-      ${last ? `<button type="button" class="lib-go" onclick="writeDo('resume')"><span><small>Reprendre</small><strong>${esc(last.title)}</strong></span>${icon('arrow-right')}</button>`
-        : syncing ? '' : '<p class="lib-p">Chaque partie de votre plan a son texte. Choisissez par laquelle commencer.</p>'}
-      <ul class="lib-list">${list.map(row).join('')}</ul>
-      ${orphans.length ? `<h2 class="lib-s">Hors du plan</h2>
-      <ul class="lib-list">${orphans.map((r, i) => `<li class="lib-row"><span class="lib-open"><span class="lib-t">${esc(r.title || 'Texte sans titre')}</span><span class="lib-m">${plural(r.w, 'mot')} · ${dayText(r.at)}</span></span>
-        <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('orphanBack', ${i})">Remettre au plan</button>
-        <button type="button" class="wr-btn" onclick="writeDo('orphanDrop', ${i})" aria-label="Supprimer ce texte" title="Supprimer">${icon('trash')}</button></li>`).join('')}</ul>` : ''}
-      ${conf().store ? `<ul class="lib-info">
-        <li>Mes textes sont gardés <strong>${conf().store === 'account' ? 'dans mon compte' : 'sur cet appareil seulement'}</strong>. <button type="button" class="link-btn" onclick="writeDo('store')">Changer</button></li>
-        <li>Mes pages viennent de <strong>${esc(sourceText())}</strong>. <button type="button" class="link-btn" onclick="writeDo('source')">Changer</button></li>
-      </ul>` : ''}`;
+          ${last ? '<button type="button" class="btn btn-neutral btn-sm" onclick="writeDo(\'export\', \'all\')">Exporter</button>' : ''}</div></header>
+      <div class="board lib-board">
+        <div class="col-main">
+          <div class="lib-main"><ul class="lib-list">${list.map(row).join('')}
+            <li class="lib-new"><button type="button" onclick="writeDo('newText')">${icon('plus', 'ic-sm')}Nouveau texte</button></li></ul></div>
+          ${orphans.length ? `<div class="lib-out"><h2 class="lib-s">Hors du plan</h2>
+          <ul class="lib-list">${orphans.map((r, i) => `<li class="lib-row"><span class="lib-open"><span class="lib-t">${esc(r.title || 'Texte sans titre')}</span><span class="lib-m">${plural(r.w, 'mot')} · ${shortDay(r.at)}</span></span>
+            <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('orphanBack', ${i})">Remettre au plan</button>
+            <button type="button" class="wr-btn" onclick="writeDo('orphanDrop', ${i})" aria-label="Supprimer ce texte" title="Supprimer">${icon('trash')}</button></li>`).join('')}</ul></div>` : ''}
+        </div>
+        <div class="col-side">
+          ${last ? `<button type="button" class="lib-go" onclick="writeDo('resume')"><span><small>Reprendre</small><strong>${esc(last.title)}</strong></span>${icon('arrow-right')}</button>` : ''}
+          ${conf().store ? `<ul class="lib-info">
+            <li>Mes textes sont gardés <strong>${conf().store === 'account' ? 'dans mon compte' : 'sur cet appareil seulement'}</strong>. <button type="button" class="link-btn" onclick="writeDo('store')">Changer</button></li>
+            <li>Mes pages viennent de <strong>${esc(sourceText())}</strong>. <button type="button" class="link-btn" onclick="writeDo('source')">Changer</button></li>
+          </ul>` : ''}
+        </div>
+      </div>`;
     libKey = libraryKey();
     if (place !== 'lib') go('lib');
     // Les pages demandent de mettre chaque texte en page : elles arrivent juste après, sans retenir l'affichage
@@ -1165,6 +1177,7 @@ export function createWriter(host) {
     $('wrLib').classList.toggle('hidden', where !== 'lib');
     $('wr').classList.toggle('hidden', where !== 'text');
     document.body.classList.toggle('wr-open', where === 'text');
+    if (shown) host.place(where);
     if (where !== 'lib') return;
     document.body.classList.remove('wr-focus');
     if (findOpen) act('find', false, true);
@@ -1555,6 +1568,7 @@ export function createWriter(host) {
     library: showLibrary,
     open: i => { const ch = pick(i); if (ch) openChapter(ch.id); },
     resume: async () => openChapter((latest(await texts.all()) || host.chapters()[0]).id),
+    last: () => openChapter(lastOpen()),                          // le bouton « Suivant » du navigateur
     goto: k => {
       const h = headings()[Number(k)];
       bar.close();
@@ -1685,7 +1699,7 @@ export function createWriter(host) {
 
   /* ---------- cycle de vie ---------- */
   let started = null;
-  /** Affiche l'onglet « Écrire » : le texte ouvert dans cette séance, sinon « Mes textes ». direct : le dernier texte tout de suite. */
+  /** Affiche l'onglet « Écrire » : le texte ouvert dans cette séance, sinon « Mes textes ». direct : le dernier texte tout de suite, ou celui d'un chapitre (son identifiant). */
   function show(root, direct = false) {
     shown = true;
     const first = !started;
@@ -1706,14 +1720,14 @@ export function createWriter(host) {
       const blank = !host.chapters().length;
       if (blank) host.addChapter('Chapitre 1');
       const open = cur && chapterOf(cur.id);
-      if (open && place === 'text') { refresh(); arrive(); ready(); }
+      const want = typeof direct === 'string' ? chapterOf(direct) : null;
+      if (want && !(open && place === 'text' && cur.id === want.id)) await openChapter(want.id);
+      else if (open && place === 'text') { refresh(); arrive(); ready(); }
       else if (!direct && !blank) { syncAll(); await showLibrary(); }
       else {
         // Premier passage sur cet appareil : le texte en cours est peut-être encore dans le compte
         if (![...(await texts.all()).values()].some(filled)) { syncAll(); await Promise.race([syncing, new Promise(r => setTimeout(r, 4000))]); }
-        let last = null;
-        try { last = localStorage.getItem(lastKey); } catch { /* ignoré */ }
-        await openChapter((chapterOf(last) || latest(await texts.all()) || host.chapters()[0]).id);
+        await openChapter((chapterOf(lastOpen()) || latest(await texts.all()) || host.chapters()[0]).id);
       }
       if (first) queue(catchUp);
     });

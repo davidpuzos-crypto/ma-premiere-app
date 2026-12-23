@@ -404,14 +404,21 @@ console.log('outline.js : plan de document OK');
   const widths = [...share.matchAll(/width:(\d+)px/g)].map(m => +m[1]);
   assert.equal(widths.length, 18, 'dix-huit livres au plus');
   assert.ok(widths.reduce((a, w) => a + w + 8, 0) <= 900 - 170 + 18, 'les livres laissent la place de la plante');
-  // La semaine : une barre par jour, hauteur relative au plus grand jour (ou à l'objectif)
-  const days = ['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((label, i) => ({ label, name: 'jour' + i, pages: [2, 0, 4, 0, 0, 0, 0][i], today: i === 2, future: i > 2, rest: i > 4 }));
-  const wk = V.weekBarsHTML(days, 2);
-  assert.equal((wk.match(/class="wk-col/g) || []).length, 7);
-  assert.match(wk, /wk-col is-today/);
-  assert.match(wk, /--h:0\.500/, '2 pages sur un maximum de 4');
-  assert.match(wk, /aria-label="Pages par jour cette semaine : jour0 2, jour1 0, jour2 4"/);
-  assert.match(V.weekBarsHTML(days, 8), /--h:0\.250/, 'un objectif plus haut que la semaine fixe l\'échelle');
+  // La semaine : une case par jour, comme dans l'agenda. Chacune mène à son jour.
+  const wk = V.weekDaysHTML([
+    { k: '2026-12-21', letter: 'L', pages: 1.5, level: 3, label: 'lundi : 1,5 p. écrites', plan: true },
+    { k: '2026-12-22', letter: 'M', pages: 0, level: 1, icon: 'cup', label: 'mardi : lectures' },
+    { k: '2026-12-23', letter: 'M', pages: 0, level: 0, today: true, plan: true, label: 'mercredi : aujourd\'hui' },
+    { k: '2026-12-24', letter: 'J', pages: 0, level: 0, miss: true, label: 'jeudi <"rien">' },
+    { k: '2026-12-25', letter: 'V', pages: 0, level: 0, label: 'vendredi' },
+  ]);
+  assert.equal((wk.match(/class="wk-day/g) || []).length, 5);
+  assert.match(wk, /class="wk-day" onclick="openAgenda\('2026-12-21'\)" title="lundi : 1,5 p\. écrites" aria-label="lundi : 1,5 p\. écrites"><span class="wk-l">L<\/span><span class="wk-c l3">1,5<\/span>/, 'ce qui est écrit passe devant ce qui était prévu');
+  assert.match(wk, /<span class="wk-c l1"><svg class="ic" aria-hidden="true"><use href="#i-cup"\/>/, 'une journée de travail sans page se voit quand même');
+  assert.match(wk, /class="wk-day today"[^>]*>.*?<span class="wk-c plan today"><\/span>/);
+  assert.match(wk, /<span class="wk-c miss"><\/span>/);
+  assert.match(wk, /<span class="wk-c"><\/span><\/button><\/div>$/, 'un jour ordinaire reste vide');
+  assert.ok(!wk.includes('<"rien">'), 'les libellés sont échappés');
   // La vélocité : une barre par semaine, la semaine en cours en avant, le rythme à tenir en repère
   const weeks = [0, 3, 0, 6, 1.5].map((pages, i) => ({ label: 'semaine ' + i, pages, now: i === 4, off: i === 0 }));
   const pc = V.paceBarsHTML(weeks, 4);
@@ -1314,6 +1321,64 @@ Fin.
 }
 console.log('formats.js : autres formats OK');
 
+// ── L'agenda : séances, dates, fichier (core.js, agenda.js, ics.js) ────────
+{
+  const C = await import('../core.js');
+  const A = await import('../agenda.js');
+  const { buildICS } = await import('../ics.js');
+  const NB = '\u00A0';
+  // Lundi, mercredi et vendredi à 9 h ; le vendredi, plus tôt et plus court. Une pause du 25 au 29 décembre.
+  const st = {
+    writingDays: [1, 3, 5], sessionTime: '09:00', sessionMinutes: 90, slots: [[5, '07:30', 45]],
+    pauses: [{ from: '2026-12-25', to: '2026-12-29', kind: 'conges' }],
+    sessions: [{ d: '2026-12-26', t: '10:00', m: 60 }, { d: '2026-12-30', t: '14:00', m: 120 }],
+  };
+  assert.deepEqual(C.slotOf(st, 1), ['09:00', 90]);
+  assert.deepEqual(C.slotOf(st, 5), ['07:30', 45]);
+  assert.deepEqual(C.sessionOn(st, '2026-12-21'), { time: '09:00', minutes: 90, own: false }, 'un lundi ordinaire');
+  assert.equal(C.sessionOn(st, '2026-12-22'), null, 'pas de séance le mardi');
+  assert.equal(C.sessionOn(st, '2026-12-28'), null, 'pas de séance pendant une pause');
+  assert.deepEqual(C.sessionOn(st, '2026-12-26'), { time: '10:00', minutes: 60, own: true }, 'posée exprès un samedi, même en pause');
+  assert.deepEqual(C.sessionOn(st, '2026-12-30'), { time: '14:00', minutes: 120, own: true }, 'un autre horaire ce mercredi-là');
+  assert.equal(C.datedSession(st, '2026-12-21'), null);
+  // La prochaine séance : celle du jour tant qu'elle n'est pas finie, puis la suivante
+  const at = (d, h, m = 0) => { const [y, mo, j] = d.split('-').map(Number); return new Date(y, mo - 1, j, h, m); };
+  assert.deepEqual(C.nextSession(st, at('2026-12-23', 8)), { day: '2026-12-23', time: '09:00', minutes: 90 });
+  assert.equal(C.nextSession(st, at('2026-12-23', 10, 30)).day, '2026-12-23', 'pas encore finie');
+  assert.equal(C.nextSession(st, at('2026-12-23', 10, 31)).day, '2026-12-26', 'finie : la suivante, par-dessus la pause');
+  assert.equal(C.nextSession({ ...st, sessions: [], pauses: [{ from: '2026-12-20', to: '2027-06-30', kind: 'autre' }] }, at('2026-12-23', 8)), null, 'une longue pause : rien à annoncer');
+  // Ce qui est lu dans la base est remis d'aplomb : une séance par jour, dans l'ordre, des durées raisonnables
+  assert.deepEqual(C.cleanSessions([
+    { d: '2026-12-30', t: '14:00', m: 120 }, { d: '2026-12-26', t: '10:00', m: 5 }, { d: '2026-12-30', t: '15:00', m: 9999 },
+    { d: '2026-02-30', t: '10:00', m: 60 }, { d: '2026-12-27', t: '25:00', m: 60 }, { d: '2026-01-05', t: '09:00', m: 60 }, null, 'x', { d: '2026-12-28', t: '08:00' },
+  ], '2026-12-23'), [{ d: '2026-12-26', t: '10:00', m: 15 }, { d: '2026-12-28', t: '08:00', m: 90 }, { d: '2026-12-30', t: '15:00', m: 480 }]);
+  assert.deepEqual(C.cleanSessions(undefined), []);
+  assert.deepEqual(C.cleanDates([
+    { d: '2027-01-14', t: '14:00', n: '  Comité   de suivi ' }, { d: '2027-01-14', t: '', n: 'Rendu du chapitre 2' }, { d: '2026-12-30', t: 'midi', n: 'Appel' },
+    { d: 'demain', t: '', n: 'x' }, { d: '2027-01-02', t: '', n: '   ' }, { d: '2027-01-02' }, 3,
+  ]), [{ d: '2026-12-30', t: '', n: 'Appel' }, { d: '2027-01-14', t: '', n: 'Rendu du chapitre 2' }, { d: '2027-01-14', t: '14:00', n: 'Comité de suivi' }]);
+  assert.deepEqual(C.cleanDates('x'), []);
+  // En toutes lettres
+  assert.equal(A.sayDays([1, 2, 3, 4, 5]), 'du lundi au vendredi');
+  assert.equal(A.sayDays([0, 1, 2, 3, 4, 5, 6]), 'tous les jours');
+  assert.equal(A.sayDays([5, 1, 3]), 'le lundi, le mercredi et le vendredi');
+  assert.equal(A.sayDays([6, 0]), 'le samedi et le dimanche');
+  assert.equal(A.sayDays([2]), 'le mardi');
+  assert.equal(A.sayDays([]), '');
+  assert.deepEqual(A.sessionGroups(st), [{ days: [1, 3], time: '09:00', minutes: 90 }, { days: [5], time: '07:30', minutes: 45 }]);
+  assert.deepEqual([A.fmtDuration(45), A.fmtDuration(60), A.fmtDuration(90)], [`45${NB}min`, `1${NB}h`, `1${NB}h${NB}30`]);
+  assert.deepEqual([A.fmtHour('09:00'), A.fmtHour('14:05')], [`9${NB}h`, `14${NB}h${NB}05`]);
+  assert.deepEqual(['2026-12-23', '2026-12-24', '2026-12-26', '2026-12-29', '2027-01-14'].map(k => A.sayWhen(k, '2026-12-23')).slice(0, 4), ['aujourd\'hui', 'demain', 'samedi', 'mardi']);
+  assert.match(A.sayWhen('2027-01-14', '2026-12-23'), /^le 14 janv\./);
+  // Le fichier saute les jours de pause : une ligne par jour retiré, à l'heure de la série
+  const ev = { uid: 'a@b', title: 'Séance', start: '2026-12-21', time: '09:00', minutes: 90, rrule: 'FREQ=WEEKLY;BYDAY=MO,WE', exdates: ['2026-12-28', '2026-12-30'] };
+  const ics = buildICS('Essai', [ev]);
+  assert.ok(ics.includes('RRULE:FREQ=WEEKLY;BYDAY=MO,WE\r\nEXDATE:20261228T090000\r\nEXDATE:20261230T090000\r\n'), ics);
+  assert.ok(!buildICS('Essai', [{ ...ev, rrule: '' }]).includes('EXDATE'), 'un événement seul n\'a pas de jour à retirer');
+  assert.ok(!buildICS('Essai', [{ uid: 'c@d', title: 'Dépôt', date: '2027-09-14', rrule: '', exdates: ['2027-09-14'] }]).includes('EXDATE'));
+}
+console.log('agenda.js : séances, dates et fichier OK');
+
 // ── Écrit, retravaillé, coupé : ce que le journal en retient (core.js, visuals.js) ──
 {
   const C = await import('../core.js');
@@ -1341,17 +1406,6 @@ console.log('formats.js : autres formats OK');
   // La vélocité, elle, reste sur ce dont le texte a grandi
   const wk = C.weeklyPages(st, '2026-12-24', 1)[0];
   assert.deepEqual([wk.pages, wk.written, wk.reworked], [-1.4, 3, 4.5]);
-  // La semaine dessinée : pages écrites sur l'axe, pages retravaillées par-dessus, légende seulement s'il y en a
-  const days = [['L', 'lundi', 2, 0], ['M', 'mardi', 1, 0.5], ['M', 'mercredi', 0, 4]].map(([label, name, pages, reworked], i) => ({ label, name, pages, reworked, today: i === 2 }));
-  const html = V.weekBarsHTML(days, 1);
-  assert.equal((html.match(/wk-bar wk-rw/g) || []).length, 2);
-  assert.ok(html.includes('mardi : 1 p. écrites, 0,5 p. retravaillées'));
-  assert.ok(html.includes('mercredi 0 écrites et 4 retravaillées'));
-  assert.ok(/wk-legend.*écrit <b>3\u00A0p\.<\/b>.*retravaillé <b>4,5\u00A0p\.<\/b>/.test(html));
-  assert.ok(!V.weekBarsHTML(days.map(d => ({ ...d, reworked: 0 })), 1).includes('wk-legend'), 'une seule série : pas de légende');
-  // Une étiquette sur une pile se lirait comme son total : elle ne s'affiche que sur une barre simple
-  assert.ok(!V.weekBarsHTML([{ label: 'J', name: 'jeudi', pages: 2, reworked: 1, today: true }], 1).includes('wk-val'));
-  assert.ok(V.weekBarsHTML([{ label: 'J', name: 'jeudi', pages: 2, reworked: 0, today: true }], 1).includes('wk-val'));
   // Le rythme : la précision d'une semaine où l'on a coupé va dans l'infobulle
   assert.ok(V.paceBarsHTML([{ label: 'cette semaine', pages: 2.6, now: true, note: '6 écrites, 3,4 coupées' }], 0).includes('cette semaine : 2,6 p. (6 écrites, 3,4 coupées)'));
 }

@@ -4,9 +4,10 @@
      core.js     logique pure (dates, historique, rythme, échéance)
      outline.js  du document au plan : où sont les chapitres ?
      docx.js     lecture locale des documents (Word, LibreOffice, LaTeX, texte collé)
-     ics.js      export agenda
+     agenda.js   la page « Agenda » : le mois, le jour choisi, les séances, l'envoi vers un autre agenda
+     ics.js      le fichier et les liens que lisent les autres agendas
      humour.js   les textes : notes du jour, grades, bingo
-     visuals.js  les dessins : étagère, plante, barres de la semaine
+     visuals.js  les dessins : étagère, plante, cases de la semaine
      pages.js    la pagination d'un document (polices, lignes, pages, PDF de Google Docs)
      zip.js      l'ouverture des archives (docx, odt, projets zippés), sans bibliothèque
      pdfread.js  la lecture des PDF (PDF.js embarqué, chargé à la demande)
@@ -52,14 +53,14 @@ import {
   nthWritingDay, pagesOn, hasNotes, streak, bestStreak,
   forecast, weeklyPages, bestWeek, spanWords, schedule, normalizeTitle, normalizeFull, titleScore, clamp, distribute,
   parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, hasJoker, jokersInWeek, entryKind, kindTag, isPauseKind,
-  isActiveDay, weeklyChallenge, writtenOn, reworkedOn, cutOn, workedOn, writtenRange,
+  isActiveDay, weeklyChallenge, writtenOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates,
 } from './core.js';
-import { buildICS, googleCalendarUrl, byDay } from './ics.js';
+import { createAgenda, fmtDuration, fmtHour, sayWhen } from './agenda.js';
 import { parseDocumentFile, parsePasted, analyzePdf, parseProjectFiles } from './docx.js';
 import { parseLink, gdocKey, dispositionName, shortHash } from './links.js';
 import { buildOutline } from './outline.js';
 import { comparePrints, pickPrints, printsId, printWords, restoredWords } from './prints.js';
-import { LIVE, createWatch, setTracked, feed as liveFeed, failed as liveFailed, markSynced, accountSynced, markTried, needsSync, noteSyncCost, arm as liveArm, touch as liveTouch, isDue, isLive, sessionStats, pendingPages, closeIfOver, timeAdd, timeTotal, wordsToGoal } from './live.js';
+import { LIVE, createWatch, setTracked, feed as liveFeed, failed as liveFailed, markSynced, accountSynced, markTried, needsSync, noteSyncCost, arm as liveArm, touch as liveTouch, isDue, isLive, sessionStats, pendingPages, closeIfOver, timeAdd, wordsToGoal } from './live.js';
 import {
   getFunnyCaption, plain, typo, footnoteOfDay, randomFootnote, gradeFor, nextGrade, todayLine,
   milestoneLine, streakLine, ghostLines, isoWeek, bingoGrid, bingoScore, prognosisLine,
@@ -68,7 +69,7 @@ import {
 import { WORK_TYPES, workOf, wordsFor, kindLabel, kindChoices, pauseLabel, pauseChoices, PLAN_TEMPLATES, templatesFor } from './work.js';
 import {
   plantSVG, plantImgHTML, plantCaption, spiderSVG, shelfBooksHTML, updateBook, shareShelfHTML,
-  weekBarsHTML, paceBarsHTML, initials,
+  weekDaysHTML, paceBarsHTML, initials,
 } from './visuals.js';
 import { createPromo } from './promo.js';
 
@@ -136,7 +137,7 @@ const W = () => {
 };
 const capFirst = t => (t ? t[0].toUpperCase() + t.slice(1) : '');
 const kindName = k => kindLabel(state.workType, k, ENTRY_KINDS);
-const pauseName = k => pauseLabel(state.workType, k, PAUSE_KINDS) || PAUSE_KINDS.autre;
+const pauseName = k => (k !== 'autre' && pauseLabel(state.workType, k, PAUSE_KINDS)) || 'Pause';
 
 /** Met les mots du type de travail partout où ils apparaissent (éléments marqués data-w). */
 function applyWork() {
@@ -145,8 +146,6 @@ function applyWork() {
   document.querySelectorAll('[data-w]').forEach(el => { if (w[el.dataset.w]) el.textContent = w[el.dataset.w]; });
   document.querySelectorAll('[data-w-title]').forEach(el => { if (w[el.dataset.wTitle]) el.title = w[el.dataset.wTitle]; });
   setText('pmMarginLbl', w.marginDl);
-  setText('calMeetLbl', w.reader.sendPages);
-  setText('calNoDeadline', `Fixez ${w.dl.yourDate} pour l'ajouter aussi à votre agenda.`);
   document.body.dataset.work = w.type;
   const t = document.getElementById('document-title');
   if (t) { t.placeholder = `${w.title} (provisoire, comme tous les titres)`; t.setAttribute('aria-label', w.title); }
@@ -181,8 +180,6 @@ const REVIEW_LABELS = { sent: 'Chez la direction', revise: 'À corriger', ok: 'V
 /** Le nom d'un état de relecture, avec les mots du type d'écrit (« Chez la direction », « En relecture »). */
 const reviewLabel = r => (r === 'sent' ? W().reader.sentLabel : REVIEW_LABELS[r] || '');
 const WD_LETTERS = ['D', 'L', 'M', 'M', 'J', 'V', 'S'];
-const WD_NAMES   = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
-const WD_ORDER   = [1, 2, 3, 4, 5, 6, 0];
 const MONTHS_SHORT = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 const WHATSNEW_KEY = 'jdb_whatsnew';
 const SYNC_KEEP = 20;   // synchros gardées dans l'historique
@@ -220,7 +217,9 @@ function defaultState() {
     slots: [],               // horaire propre à un jour : [[jour, 'HH:MM', minutes]] en mémoire, [{ d, t, m }] dans la base ; les autres jours suivent sessionTime
     alarmMin: 10,            // rappel avant la séance, en minutes (0 = aucun)
     meetWeeks: 0,            // rappel « envoyer mes pages à ma direction » toutes les n semaines (0 = non)
-    pauses: [],              // périodes hors rédaction : [{ from, to, kind }]
+    pauses: [],              // périodes hors rédaction : [{ from, to, kind }] ; un jour seul sans motif = la séance de ce jour a été retirée
+    sessions: [],            // séances posées à une date : [{ d, t, m }] (un autre horaire ce jour-là, ou une séance en plus)
+    dates: [],               // mes dates (rendez-vous, rendu, colloque…) : [{ d, t, n }], t vide pour la journée entière
     defis: { won: [], off: false }, // défis de la semaine relevés, ou proposition désactivée
     // Journal
     activity: {},            // { 'AAAA-MM-JJ': pages écrites ce jour, coupes déduites }
@@ -365,8 +364,10 @@ function normalizeState(d) {
   if (Array.isArray(d.pauses)) {
     s.pauses = d.pauses.filter(p => isObj(p) && isDayKey(p.from) && isDayKey(p.to) && p.to >= p.from)
       .map(p => ({ from: p.from, to: p.to, kind: isPauseKind(p.kind) ? p.kind : 'autre' }))
-      .sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0)).slice(0, 40);
+      .sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0)).slice(-120);
   }
+  s.sessions = cleanSessions(d.sessions);
+  s.dates = cleanDates(d.dates);
   if (isObj(d.defis)) {
     s.defis = {
       won: [...new Set((Array.isArray(d.defis.won) ? d.defis.won : []).filter(w => typeof w === 'string' && /^\d{4}-S\d{2}$/.test(w)))].slice(-120),
@@ -476,6 +477,8 @@ function serializeState() {
     alarmMin:       state.alarmMin,
     meetWeeks:      state.meetWeeks,
     pauses:         state.pauses,
+    sessions:       state.sessions,
+    dates:          state.dates,
     defis:          state.defis,
     activity:       state.activity,
     rework:         state.rework,
@@ -672,7 +675,7 @@ async function quitAccount() {
   // Le texte en cours d'écriture d'abord ; ce qui n'aurait pas eu le temps de partir attend la prochaine connexion
   if (_writer) await _writer.flush().then(() => _writer && _writer.sent(4000)).catch(() => {});
   if (_saveTimer) saveNow();
-  try { await signOut(auth); return true; }
+  try { await signOut(auth); notePlace('', false); return true; }
   catch (e) { toast('Erreur lors de la déconnexion', ''); return false; }
 }
 
@@ -781,7 +784,7 @@ const stampOf = d => `${(d && d.updatedAt) || ''}|${(d && d.clientId) || ''}`;
    entier sans les champs v2. Chaque appareil garde donc une copie
    locale de ces champs et les restaure si besoin. */
 const V2_FIELDS = ['deadline', 'deadlineMonth', 'marginDays', 'writingDays', 'dailyGoal', 'introLast', 'sessionTime',
-  'sessionMinutes', 'activity', 'rework', 'cuts', 'time', 'journal', 'trackedSince', 'docFiles', 'docIgnore', 'syncLog', 'slots', 'alarmMin', 'meetWeeks', 'pauses', 'defis'];
+  'sessionMinutes', 'activity', 'rework', 'cuts', 'time', 'journal', 'trackedSince', 'docFiles', 'docIgnore', 'syncLog', 'slots', 'alarmMin', 'meetWeeks', 'pauses', 'sessions', 'dates', 'defis'];
 const backupKey = () => 'jdb_v2_' + (currentUser && currentUser.uid);
 
 function backupV2() {
@@ -894,8 +897,9 @@ function stopSync() {
   _figure.shown = false;
   _shelfShown = false;
   promo.reset();
+  agenda.reset();
   resetWriter();
-  setView('these');
+  setView('these', false, true);
 }
 
 function startSync() {
@@ -1015,6 +1019,7 @@ function onFirstLoad(isNew) {
   if (WORK_HINT && !state.workType && state.chapters.length === 0) { state.workType = WORK_HINT; saveNow(); }
   render();
   syncTitleInput();
+  if (viewOfHash(location.hash) !== 'these') goPlace(location.hash);   // rechargée : la page rouvre là où l'on était
   handleUrlAction();
   initPrints();
   initLinkedFiles();
@@ -1093,7 +1098,6 @@ const MONTHS_LONG = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'jui
 function fmtMonthYear(k) { const d = parseDay(k); return `${MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}`; }
 /** Le dépôt tel qu'on l'a indiqué : une date précise, ou seulement le mois visé. */
 function fmtDeadline() { return state.deadlineMonth ? fmtMonthYear(state.deadline) : fmtDateShort(state.deadline); }
-function monthStart(k) { const d = parseDay(k); return dayKey(new Date(d.getFullYear(), d.getMonth(), 1)); }
 function monthEnd(year, month0) { return dayKey(new Date(year, month0 + 1, 0)); }
 function fmtDateLong(k) { return parseDay(k).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }); }
 function fmtDue(k) {
@@ -1171,10 +1175,19 @@ function sectionLabel(id) {
   return leaf ? trunc(leaf.label, 60) : '';
 }
 
+/**
+ * Le suivi commence au premier jour noté. Noter un jour d'avant ne le fait reculer que d'un mois au plus : une
+ * note posée sur un jour lointain ne doit pas transformer les mois qui suivent en mois sans une page.
+ */
+function trackFrom(day) {
+  if (!state.trackedSince) state.trackedSince = day < addDays(todayKey(), -31) ? todayKey() : day;
+  else if (day < state.trackedSince && diffDays(day, state.trackedSince) <= 31) state.trackedSince = day;
+}
+
 /** Enregistre des pages écrites (ou retirées) dans le journal du jour. */
 function addActivity(delta, day = todayKey()) {
   if (!delta) return;
-  if (!state.trackedSince || day < state.trackedSince) state.trackedSince = day;
+  trackFrom(day);
   const v = (Number(state.activity[day]) || 0) + delta;
   state.activity[day] = Math.round(v * 100) / 100;
   scheduleJournalRender();
@@ -1183,7 +1196,7 @@ function addActivity(delta, day = todayKey()) {
 /** Pages retravaillées ('rework') ou coupées ('cuts') ce jour-là, mesurées par une synchro. */
 function addWork(field, pages, day = todayKey()) {
   if (!(pages > 0)) return;
-  if (!state.trackedSince || day < state.trackedSince) state.trackedSince = day;
+  trackFrom(day);
   state[field][day] = Math.round(((Number(state[field][day]) || 0) + pages) * 100) / 100;
   scheduleJournalRender();
 }
@@ -1359,37 +1372,34 @@ function renderPrognosis(fc) {
   if (!dateEl) return;
   const done = fc.status === 'done';
   const daysToEnd = fc.projectedEnd ? diffDays(today, fc.projectedEnd) : null;
-  let kicker = 'À ce rythme, dernière page';
+  let kicker = 'Dernière page, à ce rythme';
   let date = '—';
-  let sub = '';     // à côté du titre : dans combien de temps
-  let tag = '';     // devant la phrase : ce que vaut l'estimation
+  let sub = '';     // sous la date : dans combien de temps, et ce que vaut l'estimation
   let hypo = false;
   if (done) {
     kicker = 'Rédaction';
     date = 'Terminée';
-    tag = 'La dernière page est écrite.';
+    sub = 'la dernière page est écrite';
   } else if (fc.projectedEnd) {
     date = fmtDateShort(fc.projectedEnd);
-    sub = inWords(daysToEnd);
-    tag = { early: 'Première estimation.', average: 'D\'après votre rythme moyen.' }[p.basis] || '';
+    sub = inWords(daysToEnd) + ({ early: ', première estimation', average: ', d\'après votre rythme moyen' }[p.basis] || '');
   } else if (fc.total > 0) {
     // Pas encore de rythme : une hypothèse plutôt qu'un vide, à raison d'une page par jour d'écriture
     hypo = true;
-    kicker = 'À une page par jour d\'écriture, fin le';
+    kicker = 'Dernière page, à une page par jour';
     date = fmtDateShort(nthWritingDay(today, Math.max(1, Math.ceil(fc.remaining)), state.writingDays, state.pauses));
-    tag = 'Votre date à vous arrive dès vos premières pages notées.';
+    sub = 'votre date à vous arrive avec vos premières pages';
   }
   setText('sEndKicker', kicker);
   dateEl.textContent = date;
   dateEl.classList.toggle('is-empty', date === '—');
   dateEl.classList.toggle('is-hypo', hypo);
-  setText('sEndIn', sub);
-  setText('sEndLbl', tag);
+  setText('sEndIn', typo(sub));
   // Ce que les pages du jour ont fait gagner (chiffré seulement quand le rythme est établi)
   const gained = !done && fc.gainToday > 0;
   const gain = document.getElementById('sEndGain');
   if (gain) {
-    gain.textContent = !gained ? '' : steadyPace(p) ? typo(`${capFirst(gainedWords(fc.gainToday))} aujourd'hui.`) : 'La date a avancé.';
+    gain.innerHTML = !gained ? '' : steadyPace(p) ? `${esc(typo(gainedWords(fc.gainToday)))}<span class="gain-day"> aujourd'hui</span>` : 'la date a avancé';
     gain.title = gained ? 'Ce que vos pages d\'aujourd\'hui ont fait gagner sur la date de fin' : '';
   }
   setText('sEndQuip', fc.total > 0 ? prognosisLine({
@@ -1493,6 +1503,7 @@ function renderPaceFact(fc, show) {
   const v = fc.velocity;
   const need = fc.perWeek || 0;
   const perWeek = n => `${show(n)}\u00A0${pageWord(n)} par semaine`;
+  let label = 'Mon rythme';
   let fact = '';
   let sub = '';
   if (v > 0) {
@@ -1500,11 +1511,13 @@ function renderPaceFact(fc, show) {
     if (fc.pause) sub = `en pause jusqu'au ${fmtDue(fc.pause.to)}`;
     else if (fc.status === 'behind') sub = `il en faut ${show(need)} pour être à l'heure`;
     else if (fc.status === 'ontrack' && need > 0) sub = `${show(need)} ${need >= 2 ? 'suffisent' : 'suffit'} pour être à l'heure`;
-    else sub = 'votre rythme en ce moment';
+    else sub = 'en ce moment';
   } else {
-    fact = `À tenir : ${perWeek(need)}`;
+    label = 'Rythme à tenir';
+    fact = perWeek(need);
     sub = `soit ${fmt1(fc.dailyGoal)}\u00A0${pageWord(fc.dailyGoal)} par jour d'écriture`;
   }
+  setText('paceFactLbl', label);
   setText('paceFact', typo(fact));
   setText('paceFactSub', typo(sub));
 }
@@ -1572,7 +1585,7 @@ function renderDeadline(fc) {
     el.innerHTML = `<label class="dl-set">${W().dl.ask}
         <input type="date" id="dlInline" min="${addDays(todayKey(), 1)}" aria-label="${esc(capFirst(W().dl.myDate))}"
                onchange="setDeadlineInline(this.value)" onblur="setDeadlineInline(this.value, true)"></label>
-      <button type="button" class="link-btn" onclick="openProjectModal('month')">Pas de date précise\u00A0? Indiquez un mois.</button>`;
+      <span class="fact-s"><button type="button" class="link-btn" onclick="openProjectModal('month')">Pas de date précise\u00A0? Indiquez un mois.</button></span>`;
     return;
   }
   el.dataset.mode = 'show';
@@ -1581,18 +1594,17 @@ function renderDeadline(fc) {
   switch (fc.status) {
     case 'done':    cls = 'ok';   verdict = 'place à la relecture'; break;
     case 'overdue': cls = 'late'; verdict = state.deadlineMonth ? 'fin de rédaction dépassée : ajustez la période' : 'fin de rédaction dépassée : ajustez la date'; break;
-    case 'ontrack': cls = 'ok';   verdict = fc.margin > 0 ? `en avance ${byWords(fc.margin)}` : 'pile dans les temps'; break;
-    case 'behind':  cls = 'warn'; verdict = `en retard ${byWords(-fc.margin)}`; break;
+    case 'ontrack': cls = 'ok';   verdict = fc.margin > 0 ? `${spanWords(fc.margin)} d'avance` : 'pile dans les temps'; break;
+    case 'behind':  cls = 'warn'; verdict = `${spanWords(-fc.margin)} de retard`; break;
     default: break;
   }
   const left = diffDays(todayKey(), state.deadline);
   const count = left > 1 ? `dans ${fmtInt(left)}\u00A0jours` : left === 1 ? 'demain' : left === 0 ? 'aujourd\'hui' : `il y a ${fmtInt(-left)}\u00A0${plural(-left, 'jour', 'jours')}`;
   const what = state.deadlineMonth ? W().dl.aimedFor : W().dl.myDate;
-  const when = state.deadlineMonth ? `${W().dl.aimed} : ${fmtDeadline()}` : `${W().dl.N} le ${fmtDeadline()}`;
-  el.innerHTML = `<b class="dl-when">${esc(typo(when))}</b>
-    <span title="Jours restants avant ${state.deadlineMonth ? 'la fin du mois visé' : esc(W().dl.the)}">${count}${verdict ? ',' : ''}</span>
-    ${verdict ? `<span class="dl-verdict ${cls}">${esc(typo(verdict))}</span>` : ''}
-    <button type="button" class="link-btn" onclick="openProjectModal()" title="Modifier ${esc(what)}">Modifier</button>`;
+  el.innerHTML = `<span class="fact-l">${esc(state.deadlineMonth ? W().dl.aimed : W().dl.N)}</span>
+    <b class="fact-v dl-when">${esc(typo(fmtDeadline()))}</b>
+    <span class="fact-s"><span title="Jours restants avant ${state.deadlineMonth ? 'la fin du mois visé' : esc(W().dl.the)}">${count}${verdict ? ',' : ''}</span>${verdict ? ` <span class="dl-verdict ${cls}">${esc(typo(verdict))}</span>` : ''}</span>
+    <button type="button" class="link-btn fact-a" onclick="openProjectModal()" title="Modifier ${esc(what)}">Modifier</button>`;
 }
 
 /** Date de dépôt saisie directement sur la page (pas de fenêtre). */
@@ -1643,18 +1655,14 @@ function staleSyncDays(today) {
 function renderToday(fc) {
   const { today, goal } = renderTodayFigures(fc);
   renderPrimary();
-  // La prochaine séance prévue, et le chemin vers l'agenda
+  // La prochaine séance prévue : un clic, et on est dans l'agenda
   const next = document.getElementById('tdNext');
   if (next) {
-    const nx = state.chapters.length ? nextSession() : null;
+    const nx = state.chapters.length ? nextSession(state) : null;
     next.classList.toggle('hidden', !nx);
-    if (nx) {
-      const gap = diffDays(today, nx.day);
-      const when = gap === 0 ? 'aujourd\'hui' : gap === 1 ? 'demain' : gap < 7 ? WD_NAMES[weekday(nx.day)] : `le ${fmtDateShort(nx.day)}`;
-      const whole = s => s.replace(/ /g, '\u00A0');       // « 1 h 30 » ne se coupe pas en fin de ligne
-      setHTML('tdNextTxt', esc(typo(`Prochaine séance : ${when} à ${whole(fmtHour(nx.time))} (${whole(fmtDuration(nx.minutes))})`)));
-    }
+    if (nx) setText('tdNextTxt', typo(`Prochaine séance ${sayWhen(nx.day, today)} à ${fmtHour(nx.time)}`));
   }
+  renderDefi();
   return goal;
 }
 
@@ -1714,21 +1722,31 @@ function renderTodayFigures(fc) {
   return { today, goal };
 }
 
-/** Les sept jours de la semaine en cours : une barre par jour, celle d'aujourd'hui en avant. */
+/** Les sept jours de la semaine en cours : les mêmes cases que dans l'agenda, où elles mènent. */
 function renderWeek(today, goal, live = 0) {
   const monday = mondayOf(today);
   const days = [];
   for (let i = 0; i < 7; i++) {
     const k = addDays(monday, i);
     const wd = weekday(k);
+    const past = k <= today;
+    const pages = past ? Math.max(0, Math.round((writtenOn(state, k) + (k === today ? live : 0)) * 100) / 100) : 0;
+    const rework = past ? reworkedOn(state, k) : 0;
+    const kind = (state.journal[k] || []).find(e => e.k && e.k !== 'joker');
+    const joker = hasJoker(state.journal, k);
+    const pause = pauseOn(state.pauses, k);
+    const session = k >= today ? sessionOn(state, k) : null;
+    const said = [...workBits(pages, rework, past ? cutOn(state, k) : 0), kind ? kindName(kind.k) : '', joker ? 'joker' : '',
+      pause ? (pause.from === pause.to && pause.kind === 'autre' ? 'pas de séance' : pauseName(pause.kind)) : '', session ? `séance à ${fmtHour(session.time)}` : ''].filter(Boolean);
     days.push({
-      label: WD_LETTERS[wd], name: WD_NAMES[wd],
-      pages: k > today ? 0 : Math.max(0, writtenOn(state, k) + (k === today ? live : 0)),
-      reworked: k > today ? 0 : reworkedOn(state, k),
-      today: k === today, future: k > today, rest: !state.writingDays.includes(wd) || !!pauseOn(state.pauses, k),
+      k, letter: WD_LETTERS[wd], pages, level: pages + rework > 0 ? heatLevel(pages + rework, false, goal) : kind ? 1 : 0,
+      icon: pages >= 0.05 ? '' : rework > 0 ? 'pencil' : kind ? 'book' : joker ? 'coffee' : '',
+      today: k === today, plan: !!session,
+      miss: k < today && !pause && !joker && state.writingDays.includes(wd) && !!state.trackedSince && k >= state.trackedSince,
+      label: typo(`${fmtDateLong(k)}${said.length ? ' : ' + said.join(', ') : ''}`),
     });
   }
-  setHTML('weekBars', weekBarsHTML(days, goal));
+  setHTML('weekDays', weekDaysHTML(days));
 }
 
 /** Geste principal du jour : « +1 page », ou « Synchroniser » si un fichier Word est lié ici. */
@@ -1753,7 +1771,7 @@ function renderPrimary() {
   btn.title = writes ? 'Ouvrir l\'éditeur : le Journal compte ce que vous écrivez' : linked ? 'Relire mon document et mettre à jour mes pages' : 'Ajouter une page à la partie en cours';
   cap.classList.remove('alert');
   if (writes) {
-    cap.innerHTML = 'vos pages viennent de vos textes · <u>noter autre chose</u>';
+    cap.innerHTML = '<u>Noter autre chose</u>';
     cap.title = 'Une lecture, une réunion, une note : ce qui ne s\'écrit pas dans l\'éditeur';
   } else if (linked) renderSyncCaption();
   else {
@@ -2025,7 +2043,7 @@ function render() {
   renderSetupBanner();
   updateDashboard();
   initSortable(); // must come after renderChapters() so DOM elements exist
-  renderJournal();
+  agenda.render();
   fitTitle();
   // L'éditeur ouvert suit l'état de l'appli (plan renommé, réglage changé sur un autre appareil)
   if (_writer && _view === 'write') _writer.refresh();
@@ -2148,7 +2166,9 @@ function buildChapterHTML(ch) {
       <div class="toc-meta"><span class="ch-badge-slot" id="bd-${ch.id}">${badgeHTML(ch)}</span><span class="due-chip" id="due-${ch.id}"></span></div>
       <div class="meter"><div class="meter-fill ch-progress-fill${isDone ? ' done' : ''}" style="width:${prog}%"></div></div>
     </div>
-    <button type="button" class="btn-more" aria-label="Actions du chapitre" title="Statut, sous-sections, suppression"
+    ${usesWriter() ? `<button type="button" class="btn-more btn-text" aria-label="Ouvrir le texte de ce chapitre" title="Ouvrir son texte"
+            onclick="event.stopPropagation(); openText('${ch.id}')">${icon('pencil')}</button>` : ''}
+    <button type="button" class="btn-more" aria-label="Actions du chapitre" title="Statut, texte, sous-sections, suppression"
             onclick="event.stopPropagation(); openChapterMenu('${ch.id}')">${icon('more')}</button>
   </div>
   <div class="chapter-body">
@@ -2188,11 +2208,11 @@ function buildSsHTML(ss, chId) {
    JOURNAL — calendrier de régularité et notes
 ============================================================ */
 let _journalRaf = 0;
-let _journalShowAll = false;
 
+/** Le journal a changé : l'agenda, s'il est à l'écran, se redessine à l'image suivante. */
 function scheduleJournalRender() {
   cancelAnimationFrame(_journalRaf);
-  _journalRaf = requestAnimationFrame(renderJournal);
+  _journalRaf = requestAnimationFrame(() => agenda.render());
 }
 
 function heatLevel(p, note, goal) {
@@ -2238,71 +2258,12 @@ function heatmapHTML(activity, journal, opts) {
       const said = rw || ct ? plain(workBits(wr, rw, ct).join(', ')) : `${fmt1(p)} p.`;
       const lbl  = p || ct ? `${said}${kind ? ` · ${kindName(kind.k).toLowerCase()}` : ''}` : kind ? kindName(kind.k).toLowerCase()
         : off ? (hasJoker(journal, k) ? 'joker' : pauseName(pauseOn(opts.pauses, k).kind).toLowerCase()) : note ? 'note' : 'rien';
-      cells += `<rect class="hm l${heatLevel(p, note, goal)}${k === today ? ' today' : ''}${pre ? ' pre' : ''}${off ? ' off' : ''}${!p && kind ? ' kind' : ''}" x="${w * P}" y="${d * P}" width="${C}" height="${C}" rx="2.5"><title>${fmtDateLong(k)} : ${lbl}</title></rect>`;
+      cells += `<rect class="hm l${heatLevel(p, note, goal)}${k === today ? ' today' : ''}${pre ? ' pre' : ''}${off ? ' off' : ''}${!p && kind ? ' kind' : ''}${k === opts.pick ? ' sel' : ''}"${opts.pick ? ` data-k="${k}"` : ''} x="${w * P}" y="${d * P}" width="${C}" height="${C}" rx="2.5"><title>${fmtDateLong(k)} : ${lbl}</title></rect>`;
     }
   }
   return `<div class="hm-months" style="grid-template-columns:repeat(${weeks},1fr)">${months}</div>`
     + `<svg class="hm-grid" viewBox="-1 -1 ${weeks * P} ${7 * P}" role="img" aria-label="Calendrier de régularité des ${weeks} dernières semaines">${cells}</svg>`;
 }
-
-function renderJournal() {
-  const card = document.getElementById('journalCard');
-  if (!card) return;
-  card.classList.toggle('hidden', state.chapters.length === 0);
-  if (state.chapters.length === 0) return;
-
-  const today = todayKey();
-  const goal  = (_lastForecast && _lastForecast.dailyGoal) || 1;
-  const weeks = card.clientWidth > 560 ? 26 : 16;
-  const best  = bestStreak(state, today);
-  setText('jcSummary', best > 1 ? `meilleure série : ${best} jours` : `${weeks} dernières semaines`);
-  setHTML('heatmap', heatmapHTML(state.activity, state.journal, { weeks, today, goal, since: state.trackedSince, pauses: state.pauses, rework: state.rework, cuts: state.cuts }));
-  renderDefi();
-
-  const days = new Set();
-  for (const f of ['activity', 'rework', 'cuts']) {
-    for (const [k, v] of Object.entries(state[f])) if (v && k <= today) days.add(k);
-  }
-  for (const [k, list] of Object.entries(state.time)) if (k <= today && timeTotal(list) >= 60) days.add(k);
-  for (const k of Object.keys(state.journal)) if (hasNotes(state.journal, k) && k <= today) days.add(k);
-  const sorted = [...days].sort().reverse();
-  const shown = sorted.slice(0, _journalShowAll ? 60 : 5);
-  // Rien d'écrit encore : ni calendrier vide ni défi, une phrase suffit
-  card.classList.toggle('is-blank', !shown.length);
-  if (!shown.length) {
-    setText('jcSummary', '');
-    setHTML('jcEntries', '<p class="jc-empty">Rien pour l\'instant. Le journal se remplit tout seul, au fil de vos pages.</p>');
-    return;
-  }
-  const html = shown.map(k => {
-    const p = writtenOn(state, k);
-    const work = workBits(0, reworkedOn(state, k), cutOn(state, k));
-    const secs = timeTotal(state.time[k]);
-    if (secs >= 60) work.push(`${fmtDuration(Math.round(secs / 60))} d'écriture en direct`);
-    const entries = state.journal[k] || [];
-    const lines = entries.map((e, i) => {
-      if (!e.n && !e.s && !e.k) return '';
-      const kind = e.k ? `<span class="je-kind${e.k === 'joker' ? ' joker' : ''}">${esc(kindName(e.k))}</span>` : '';
-      const text = e.n ? `<span class="je-text">${esc(e.n)}</span>` : '';
-      const meta = [e.p ? `+${fmt1(e.p)} p.` : '', e.s ? sectionLabel(e.s) : ''].filter(Boolean).join(' · ');
-      const what = e.k ? (e.k === 'joker' ? 'le joker' : 'cette journée') : 'la note';
-      const del = e.n || e.k ? `<button type="button" class="je-del" onclick="deleteNote('${k}', ${i})" title="Supprimer ${what}" aria-label="Supprimer ${what}">${icon('x')}</button>` : '';
-      return `<div class="je-line">${kind}${text}${meta ? `<span class="je-meta">${esc(meta)}</span>` : ''}${del}</div>`;
-    }).join('');
-    const pCls = p > 0 ? 'pos' : p < 0 ? 'neg' : '';
-    // Ce que la synchro a mesuré en plus des pages écrites : une ligne à part, que l'on ne saisit pas
-    const worked = work.length ? `<div class="je-line je-work">${icon('sync')}<span>${esc(work.join(', '))}</span></div>` : '';
-    return `<div class="je"><div class="je-date">${relDay(k)}</div>
-      <div class="je-pages ${pCls}">${p ? (p > 0 ? '+' : '') + fmt1(p) + '\u00A0p.' : ''}</div>
-      <div class="je-notes">${worked}${lines}</div></div>`;
-  }).join('');
-  const more = sorted.length > shown.length
-    ? `<button type="button" class="jc-more" onclick="toggleJournalAll()">Voir tout le journal (${sorted.length} jours)</button>`
-    : (_journalShowAll && sorted.length > 5 ? '<button type="button" class="jc-more" onclick="toggleJournalAll()">Réduire</button>' : '');
-  setHTML('jcEntries', html + more);
-}
-
-function toggleJournalAll() { _journalShowAll = !_journalShowAll; renderJournal(); }
 
 /* ---------- Le défi de la semaine : un seul, vérifié tout seul, et que l'on peut refuser ---------- */
 function currentDefi() {
@@ -2311,22 +2272,16 @@ function currentDefi() {
   return weeklyChallenge(state, today, _lastForecast || forecast(state, totals(), today));
 }
 
+/** Une ligne sous la semaine : ce qu'on vise, et où l'on en est. */
 function renderDefi() {
-  const box = document.getElementById('jcDefi');
+  const box = document.getElementById('tdDefi');
   if (!box) return;
   const d = currentDefi();
   box.classList.toggle('hidden', !d);
   if (!d) return;
   const won = d.done || state.defis.won.includes(d.week);
-  const n = state.defis.won.length + (d.done && !state.defis.won.includes(d.week) ? 1 : 0);
-  const pct = Math.round(clamp(d.value / d.target, 0, 1) * 100);
   box.classList.toggle('won', won);
-  box.innerHTML = `<div class="defi-head"><span class="defi-kicker">${icon(won ? 'check' : 'target')}Défi de la semaine${won ? ' relevé' : ''}</span>
-      <button type="button" class="defi-x" onclick="stopDefis()" title="Ne plus proposer de défi (se réactive dans « Réglages »)" aria-label="Ne plus proposer de défi">${icon('x')}</button></div>
-    <p class="defi-text">${esc(typo(d.text))}</p>
-    <div class="defi-bar"><span class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="Avancée du défi"><span class="meter-fill" style="width:${pct}%"></span></span>
-      <span class="defi-val">${fmt1(d.value)} / ${fmt1(d.target)}</span></div>
-    ${n > 0 ? `<p class="defi-count">${n} défi${n > 1 ? 's' : ''} relevé${n > 1 ? 's' : ''} depuis le début</p>` : ''}`;
+  box.innerHTML = `<span>${won ? icon('check', 'ic-sm') : ''}<b>${won ? 'Défi relevé' : 'Défi de la semaine'}</b> ${esc(typo(d.text))}</span><span class="td-defi-n">${fmt1(d.value)}\u00A0/\u00A0${fmt1(d.target)}</span>`;
 }
 
 /** Défi atteint : on le retient (une fois par semaine) et on le dit. */
@@ -2339,15 +2294,6 @@ function checkDefi() {
   toast(typo(`Défi de la semaine relevé : ${d.text.charAt(0).toLowerCase()}${d.text.slice(1)}.`), 'success', { key: 'defi', duration: 6000 });
 }
 
-function stopDefis() {
-  state.defis.off = true;
-  saveDebounced();
-  renderDefi();
-  toast('Plus de défi proposé. Pour en retrouver : Réglages, options avancées.', '', {
-    undo: true, action: { label: 'Annuler', fn: () => { state.defis.off = false; saveDebounced(); renderDefi(); } },
-  });
-}
-
 function deleteNote(k, i) {
   const arr = state.journal[k];
   if (!arr || !arr[i]) return;
@@ -2358,8 +2304,8 @@ function deleteNote(k, i) {
   else copy.splice(i, 1);
   state.journal[k] = copy;
   saveNow();
-  renderJournal();
-  renderToday(_lastForecast || forecast(state, totals(), todayKey()));
+  updateDashboard();
+  agenda.render();
   toast(wasKind === 'joker' ? 'Joker repris.' : wasKind ? 'Journée retirée du journal.' : 'Note supprimée (les pages restent comptées).', '',
     { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Note rétablie.') } });
 }
@@ -2539,6 +2485,7 @@ function chapterMenuDo(action) {
   closeModal('chapterMenuModal');
   if (!id || !findCh(id)) return;
   if (action === 'delete') deleteChapter(id);
+  else if (action === 'write') openText(id);
   else if (action === 'remind') remindSupervisor(id);
   else if (action === 'addss') {
     _addOpen.add(id);
@@ -2860,19 +2807,6 @@ document.addEventListener('keydown', e => {
    MON PROJET — l'essentiel (nom, dépôt, objectif total),
    le reste dans « Options avancées ».
 ============================================================ */
-function renderDayChips(containerId, selected) {
-  const el = document.getElementById(containerId);
-  el.innerHTML = WD_ORDER.map(d =>
-    `<button type="button" class="day-chip${selected.includes(d) ? ' on' : ''}" data-day="${d}"
-             aria-pressed="${selected.includes(d)}" title="${WD_NAMES[d]}"
-             onclick="this.classList.toggle('on');this.setAttribute('aria-pressed',this.classList.contains('on'))">${WD_LETTERS[d]}</button>`
-  ).join('');
-}
-
-function readDayChips(containerId) {
-  return [...document.querySelectorAll(`#${containerId} .day-chip.on`)].map(b => Number(b.dataset.day));
-}
-
 function openProjectModal(mode) {
   if (!requireReady()) return;
   document.getElementById('pmName').value = state.documentTitle || '';
@@ -2895,51 +2829,12 @@ function openProjectModal(mode) {
   document.getElementById('pmGoal').value = state.dailyGoal || '';
   document.getElementById('pmIntroLast').checked = state.introLast !== false;
   document.getElementById('pmDefi').checked = !state.defis.off;
-  _pmPauses = state.pauses.map(p => ({ ...p }));
-  document.getElementById('pmPauseKind').innerHTML = pauseChoices(state.workType, PAUSE_KINDS).map(([k, label]) => `<option value="${k}">${esc(label)}</option>`).join('');
-  document.getElementById('pmPauseFrom').value = '';
-  document.getElementById('pmPauseTo').value = '';
-  renderPauses();
   document.getElementById('pmAdv').open = false;
-  renderDayChips('pmDays', state.writingDays);
   const fc = _lastForecast;
   setText('pmGoalHint', fc && fc.goalIsAuto && state.deadline
     ? `Vide = automatique (actuellement ${fmt1(fc.dailyGoal)} p. par jour d'écriture).`
     : `Vide = automatique, calculé d'après ${W().dl.yourDate}.`);
   openModal('projectModal');
-}
-
-/* Périodes hors rédaction : on travaille sur une copie, enregistrée avec le reste du projet. */
-let _pmPauses = [];
-
-function renderPauses() {
-  const today = todayKey();
-  setHTML('pmPauses', _pmPauses.map((p, i) => {
-    const days = diffDays(p.from, p.to) + 1;
-    return `<div class="pause-item${p.to < today ? ' past' : ''}"><span class="chip">${esc(pauseName(p.kind))}</span>
-      <span class="pause-dates">du ${fmtDateShort(p.from)} au ${fmtDateShort(p.to)} <small>(${days} jour${days > 1 ? 's' : ''})</small></span>
-      <button type="button" class="je-del" onclick="removePause(${i})" title="Retirer cette période" aria-label="Retirer cette période">${icon('x')}</button></div>`;
-  }).join(''));
-}
-
-function addPause() {
-  const from = document.getElementById('pmPauseFrom').value;
-  const to = document.getElementById('pmPauseTo').value || from;
-  const kind = document.getElementById('pmPauseKind').value;
-  if (!isDayKey(from) || !isDayKey(to)) { toast('Indiquez le début (et la fin) de la période', 'warn'); return; }
-  if (to < from) { toast('La fin de la période vient avant son début', 'warn'); return; }
-  if (diffDays(from, to) > 730) { toast('Période trop longue', 'warn'); return; }
-  if (_pmPauses.length >= 40) { toast('Trop de périodes : retirez les plus anciennes', 'warn'); return; }
-  _pmPauses.push({ from, to, kind: isPauseKind(kind) ? kind : 'autre' });
-  _pmPauses.sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
-  document.getElementById('pmPauseFrom').value = '';
-  document.getElementById('pmPauseTo').value = '';
-  renderPauses();
-}
-
-function removePause(i) {
-  _pmPauses.splice(i, 1);
-  renderPauses();
 }
 
 /** Dépôt : « date précise » ou « période visée » (un mois). */
@@ -2978,11 +2873,9 @@ function saveProject() {
   const margin   = parseInt(document.getElementById('pmMargin').value, 10);
   const goalRaw  = document.getElementById('pmGoal').value.trim();
   const totalRaw = document.getElementById('pmTotal').value.trim();
-  const days     = readDayChips('pmDays');
   if (start && !isDayKey(start)) { toast('Date de début invalide', 'warn'); return; }
   if (deadline && !isDayKey(deadline)) { toast(`${W().dl.Date} invalide`, 'warn'); return; }
   if (deadline && start && deadline <= start) { toast(`${W().dl.The} doit venir après le début de la rédaction`, 'warn'); return; }
-  if (!days.length) { toast('Choisissez au moins un jour d\'écriture', 'warn'); return; }
   const goal = goalRaw ? Number(goalRaw.replace(',', '.')) : null;
   if (goalRaw && !(goal > 0)) { toast('Objectif quotidien invalide', 'warn'); return; }
   const total = totalRaw ? parseInt(totalRaw, 10) : 0;
@@ -2995,12 +2888,8 @@ function saveProject() {
   state.deadlineMonth = byMonth && !!deadline;
   state.marginDays = Number.isFinite(margin) ? clamp(margin, 0, 180) : 21;
   state.dailyGoal  = goal ? Math.min(50, goal) : null;
-  state.writingDays = days;
   state.introLast  = document.getElementById('pmIntroLast').checked;
   state.defis.off  = !document.getElementById('pmDefi').checked;
-  // Une période saisie mais pas encore « ajoutée » : on la prend quand même
-  if (isDayKey(document.getElementById('pmPauseFrom').value)) addPause();
-  state.pauses = _pmPauses.map(p => ({ ...p }));
   if (total > 0 && total !== totalPages()) rescaleTargets(total);
   const dl = document.getElementById('dbDeadline');
   if (dl) dl.dataset.mode = ''; // la ligne « dépôt » du tableau de bord sera redessinée
@@ -3014,14 +2903,14 @@ function saveProject() {
 
 /* ============================================================
    « J'AI ÉCRIT » — la version détaillée de « +1 page » :
-   autre partie, autre quantité, hier, ou une note pour le journal.
+   autre partie, autre quantité, un autre jour, ou une note pour le journal.
 ============================================================ */
-let _logDay = 0; // 0 = aujourd'hui, -1 = hier
+let _logDay = ''; // le jour noté ('' : aujourd'hui)
 let _logMode = 'write'; // 'write' : des pages ; 'other' : une journée de thèse sans pages (terrain, lectures, colloque…)
 let _logKind = '';
 
-/** mode : 'other' pour ouvrir directement sur « Autre travail de thèse ». */
-function openLogModal(mode) {
+/** mode : 'other' pour ouvrir directement sur « Autre travail de thèse ». day : un jour passé, choisi dans l'agenda. */
+function openLogModal(mode, day) {
   if (!requireReady()) return;
   const leaves = leafSections();
   if (leaves.length) {
@@ -3029,7 +2918,8 @@ function openLogModal(mode) {
     document.getElementById('logSection').innerHTML = leaves
       .map(l => `<option value="${l.id}"${l.id === chosen ? ' selected' : ''}>${esc(trunc(l.label, 70))}</option>`).join('');
   }
-  document.getElementById('logPages').value = 1;
+  const other = isDayKey(day) && day < todayKey();
+  document.getElementById('logPages').value = isDayKey(day) ? 0 : 1;      // depuis l'agenda, on vient d'abord pour une note
   document.getElementById('logNote').value = '';
   document.getElementById('logShare').checked = false;
   _logKind = '';
@@ -3039,7 +2929,7 @@ function openLogModal(mode) {
   const writeTab = document.querySelector('#logModeSeg [data-mode="write"]');
   writeTab.disabled = leaves.length === 0;
   writeTab.title = leaves.length ? '' : 'Créez d\'abord votre plan pour y noter vos pages';
-  setLogDay(0);
+  setLogDay(other ? day : 0);
   setLogMode(mode === 'other' || !leaves.length ? 'other' : 'write');
   openModal('logModal');
 }
@@ -3067,13 +2957,23 @@ function setLogKind(kind) {
   });
 }
 
-function setLogDay(offset) {
-  _logDay = offset;
-  document.querySelectorAll('#logDaySeg .seg-btn').forEach(b => b.classList.toggle('active', Number(b.dataset.day) === offset));
+/** Le jour noté : 0 (aujourd'hui), -1 (hier), ou une date. Un jour plus ancien s'affiche en toutes lettres. */
+function setLogDay(d) {
+  const today = todayKey();
+  _logDay = isDayKey(d) ? d : addDays(today, Number(d) === -1 ? -1 : 0);
+  const old = _logDay < addDays(today, -1);
+  document.getElementById('logDaySeg').classList.toggle('hidden', old);
+  document.getElementById('logDayOther').classList.toggle('hidden', !old);
+  if (old) setText('logDayOther', capFirst(fmtDateLong(_logDay)));
+  document.querySelectorAll('#logDaySeg .seg-btn').forEach(b => {
+    const on = addDays(today, Number(b.dataset.day)) === _logDay;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
   updateJokerRow();
 }
 
-const logDayKey = () => (_logDay === -1 ? addDays(todayKey(), -1) : todayKey());
+const logDayKey = () => _logDay || todayKey();
 
 /** Le joker : une journée qu'on s'accorde. Il ne prolonge pas la série, il l'empêche de tomber. */
 function updateJokerRow() {
@@ -3098,7 +2998,7 @@ function useJoker() {
   if (hasJoker(state.journal, day) || isActiveDay(state, day) || jokersInWeek(state.journal, day) >= JOKERS_PER_WEEK) return;
   const snap = snapshotState();
   state.journal[day] = [...(state.journal[day] || []), { p: 0, s: kindTag('joker'), n: '', m: 0, t: nowHHMM(), k: 'joker' }];
-  if (!state.trackedSince || day < state.trackedSince) state.trackedSince = day;
+  trackFrom(day);
   saveNow();
   closeModal('logModal');
   render();
@@ -3124,7 +3024,7 @@ function saveLog() {
     // Une journée de thèse sans pages : elle compte dans le journal et dans la série
     if (!_logKind) { toast('Choisissez ce que vous avez fait', 'warn'); return; }
     state.journal[day] = [...(state.journal[day] || []), { p: 0, s: kindTag(_logKind), n: note, m: 0, t: nowHHMM(), k: _logKind }];
-    if (!state.trackedSince || day < state.trackedSince) state.trackedSince = day;
+    trackFrom(day);
     saveNow();
     closeModal('logModal');
     render();
@@ -3146,8 +3046,8 @@ function saveLog() {
     addActivity(pages, day);
   }
   state.journal[day] = [...(state.journal[day] || []), { p: pages, s: leaf ? leaf.id : null, n: note, m: 0, t: nowHHMM() }];
-  if (leaf) lsSet(curKey(), leaf.id);
-  if (!state.trackedSince || day < state.trackedSince) state.trackedSince = day;
+  if (leaf && pages) lsSet(curKey(), leaf.id);
+  trackFrom(day);
   saveNow();
   closeModal('logModal');
   render();
@@ -3160,303 +3060,41 @@ function saveLog() {
 }
 
 /* ============================================================
-   AGENDA — planifier ses séances d'écriture
-   Les créneaux (jours, heure, durée, éventuellement un horaire par
-   jour) sont gardés dans le compte : le tableau de bord annonce la
-   prochaine séance. On les envoie dans l'agenda de son choix :
-   Google Agenda (un lien prérempli par événement) ou un fichier
-   .ics (Apple, Outlook…). S'y ajoutent, au choix, le bilan de la
-   semaine, un rappel pour la direction, le dépôt et les échéances.
+   AGENDA — la page est dans agenda.js ; ici, ce qu'elle emprunte à l'application.
 ============================================================ */
-const DURATIONS = [30, 45, 60, 90, 120, 180, 240];
-const fmtDuration = m => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ' ' + String(m % 60).padStart(2, '0') : ''}` : `${m} min`);
-const fmtHour = t => { const [h, mi] = t.split(':').map(Number); return `${h} h${mi ? ' ' + String(mi).padStart(2, '0') : ''}`; };
-let _calSlots = {};   // horaire de chaque jour pendant la saisie : { jour: ['HH:MM', minutes] }
-let _calSame = true;
+const agenda = createAgenda({
+  url: APP_URL,
+  state: () => state,
+  changed(soon) { if (soon) saveDebounced(); else saveNow(); render(); },
+  undo() { const snap = snapshotState(); return msg => restoreSnapshot(snap, msg); },
+  live: () => livePending(),
+  forecast: () => _lastForecast || forecast(state, totals(), todayKey()),
+  schedule: () => currentSchedule(_lastForecast || forecast(state, totals(), todayKey())),
+  level: (pages, note) => heatLevel(pages, note, (_lastForecast && _lastForecast.dailyGoal) || 1),
+  heatmap: day => heatmapHTML(state.activity, state.journal, {
+    weeks: 26, today: todayKey(), goal: (_lastForecast && _lastForecast.dailyGoal) || 1, since: state.trackedSince,
+    pauses: state.pauses, rework: state.rework, cuts: state.cuts, pick: day,
+  }),
+  words: () => W(),
+  kindName: k => kindName(k),
+  pauseName: k => pauseName(k),
+  pauseChoices: () => pauseChoices(state.workType, PAUSE_KINDS),
+  // Le geste du jour, le même que sur le tableau de bord
+  today: () => (writerOn() ? { label: 'Écrire', icon: 'pencil', go: () => setView('write', true) }
+    : hasAutoDocs() ? { label: 'Synchroniser', icon: 'sync', go: primaryAction }
+    : { label: 'Noter mes pages', icon: '', go: () => openLogModal('write') }),
+  log(mode, day, note) { openLogModal(mode, day); if (note) document.getElementById('logNote').focus({ preventScroll: true }); },
+  settings: () => openProjectModal(),
+  deleteNote: (day, i) => deleteNote(day, i),
+  deposits: () => hasDocFiles() && !hasAutoDocs() && !writerOn(),
+  ui: { esc, fmt1, typo, icon, toast, openModal, workBits, sectionLabel, download: downloadBlob },
+});
+agenda.bindExport(document.getElementById('calendarModal'));
 
-/** Créneau d'un jour d'écriture : le sien s'il en a un, sinon l'horaire commun. */
-function slotOf(day, st = state) {
-  const own = st.slots.find(x => x[0] === day);
-  return own ? [own[1], own[2]] : [st.sessionTime, st.sessionMinutes];
-}
-
-/** Prochaine séance prévue (aujourd'hui si elle n'est pas finie) : { day, time, minutes } ou null. */
-function nextSession(now = new Date()) {
-  const today = dayKey(now);
-  const mins = now.getHours() * 60 + now.getMinutes();
-  for (let i = 0; i < 60; i++) {
-    const k = addDays(today, i);
-    if (!state.writingDays.includes(weekday(k)) || pauseOn(state.pauses, k)) continue;
-    const [time, minutes] = slotOf(weekday(k));
-    const [h, mi] = time.split(':').map(Number);
-    if (i === 0 && mins > h * 60 + mi + minutes) continue; // la séance du jour est passée
-    return { day: k, time, minutes };
-  }
-  return null;
-}
-
-function openCalendarModal() {
+/** Ouvre l'agenda, sur un jour donné ou sur aujourd'hui. */
+function openAgenda(day) {
   if (!requireReady()) return;
-  renderDayChips('calDays', state.writingDays);
-  _calSlots = {};
-  for (let d = 0; d < 7; d++) _calSlots[d] = slotOf(d);
-  _calSame = state.slots.length === 0;
-  document.getElementById('calSame').checked = _calSame;
-  document.getElementById('calAlarm').value = String(state.alarmMin);
-  if (!document.getElementById('calAlarm').value) document.getElementById('calAlarm').value = '10';
-  const hasDl = !!state.deadline;
-  ['calIncDeadline', 'calIncEnd', 'calIncChapters'].forEach(id => {
-    const el = document.getElementById(id);
-    el.checked = hasDl;
-    el.disabled = !hasDl;
-  });
-  setText('calDlLbl', state.deadlineMonth
-    ? `${W().dl.period} : ${hasDl ? fmtMonthYear(state.deadline) : ''} (tout le mois, rappel une semaine avant)`
-    : `${W().dl.Date} (rappels une semaine et un jour avant)`);
-  // Qui met son suivi à jour en déposant son document y gagne un rappel ; les autres, un moment pour faire le point
-  const deposits = hasDocFiles() && !hasAutoDocs() && !writerOn();
-  document.getElementById('calIncSync').checked = deposits;
-  setText('calSyncLbl', deposits
-    ? 'Point d\'étape chaque semaine : un rappel pour déposer mon document, le Journal calcule mon avancée'
-    : 'Bilan de la semaine : un quart d\'heure après ma dernière séance, pour voir où j\'en suis');
-  document.getElementById('calIncMeet').checked = state.meetWeeks > 0;
-  document.getElementById('calMeetWeeks').value = String(state.meetWeeks || 4);
-  document.getElementById('calNoDeadline').classList.toggle('hidden', hasDl);
-  renderCalSlots();
-  updateCalendarLinks();
-  openModal('calendarModal');
-}
-
-/** Les lignes d'horaire : une seule si tous les jours se ressemblent, sinon une par jour d'écriture. */
-function renderCalSlots() {
-  const days = WD_ORDER.filter(d => readDayChips('calDays').includes(d));
-  const durOpts = sel => DURATIONS.map(m => `<option value="${m}"${m === sel ? ' selected' : ''}>${fmtDuration(m)}</option>`).join('');
-  const row = (d, label, idT, idD) => {
-    const [time, minutes] = _calSlots[d] || [state.sessionTime, state.sessionMinutes];
-    return `<div class="cal-slot"><span class="cal-slot-day">${label}</span>
-      <label>à <input type="time" class="form-control" ${idT ? `id="${idT}"` : ''} data-day="${d}" data-f="time" value="${time}" onchange="calSlotChanged(this)" aria-label="Heure, ${label}" /></label>
-      <label>pendant <select class="form-control" ${idD ? `id="${idD}"` : ''} data-day="${d}" data-f="dur" onchange="calSlotChanged(this)" aria-label="Durée, ${label}">${durOpts(DURATIONS.includes(minutes) ? minutes : 90)}</select></label></div>`;
-  };
-  setHTML('calSlots', _calSame
-    ? row(days.length ? days[0] : 1, 'Chaque séance', 'calTime', 'calDur')
-    : days.map(d => row(d, WD_NAMES[d].charAt(0).toUpperCase() + WD_NAMES[d].slice(1), '', '')).join(''));
-}
-
-function calSlotChanged(el) {
-  const d = Number(el.dataset.day);
-  const cur = _calSlots[d] || [state.sessionTime, state.sessionMinutes];
-  const next = el.dataset.f === 'time'
-    ? [/^\d{2}:\d{2}$/.test(el.value) ? el.value : cur[0], cur[1]]
-    : [cur[0], parseInt(el.value, 10) || cur[1]];
-  if (_calSame) for (let k = 0; k < 7; k++) _calSlots[k] = next.slice();
-  else _calSlots[d] = next;
-  updateCalendarLinks();
-}
-
-function calSameChanged() {
-  _calSame = document.getElementById('calSame').checked;
-  if (_calSame) {
-    // On revient à un seul horaire : celui du premier jour d'écriture
-    const days = WD_ORDER.filter(d => readDayChips('calDays').includes(d));
-    const ref = _calSlots[days.length ? days[0] : 1];
-    for (let k = 0; k < 7; k++) _calSlots[k] = ref.slice();
-  }
-  renderCalSlots();
-  updateCalendarLinks();
-}
-
-function calChanged() {
-  renderCalSlots();
-  updateCalendarLinks();
-}
-
-/** Ce que dit la fenêtre : jours, créneaux regroupés par horaire, rappel, options. */
-function calendarInputs() {
-  const days = WD_ORDER.filter(d => readDayChips('calDays').includes(d));
-  const groups = [];
-  for (const d of days) {
-    const [time, minutes] = _calSlots[d] || [state.sessionTime, state.sessionMinutes];
-    const g = groups.find(x => x.time === time && x.minutes === minutes);
-    if (g) g.days.push(d);
-    else groups.push({ days: [d], time, minutes });
-  }
-  const first = groups[0] || { time: state.sessionTime, minutes: state.sessionMinutes };
-  const alarm = parseInt(document.getElementById('calAlarm').value, 10);
-  const meet = document.getElementById('calIncMeet').checked ? parseInt(document.getElementById('calMeetWeeks').value, 10) || 4 : 0;
-  return { days, groups, time: first.time, minutes: first.minutes, alarm: Number.isFinite(alarm) ? alarm : 10, meet };
-}
-
-/** Garde les créneaux dans le compte (au premier ajout à l'agenda, ou à la fermeture de la fenêtre). */
-function saveCalendarPrefs() {
-  const inp = calendarInputs();
-  if (!inp.days.length) return false;
-  const before = JSON.stringify([state.writingDays, state.sessionTime, state.sessionMinutes, state.slots, state.alarmMin, state.meetWeeks]);
-  state.writingDays = inp.days.slice().sort((a, b) => a - b);
-  state.sessionTime = inp.time;
-  state.sessionMinutes = inp.minutes;
-  state.slots = inp.groups.slice(1).flatMap(g => g.days.map(d => [d, g.time, g.minutes]));
-  state.alarmMin = inp.alarm;
-  state.meetWeeks = inp.meet;
-  const changed = before !== JSON.stringify([state.writingDays, state.sessionTime, state.sessionMinutes, state.slots, state.alarmMin, state.meetWeeks]);
-  if (changed) {
-    saveNow();
-    updateDashboard();
-    _lastForecast = forecast(state, totals(), todayKey());
-    renderToday(_lastForecast);
-  }
-  return changed;
-}
-
-function closeCalendar() {
-  if (saveCalendarPrefs()) toast('Créneaux d\'écriture enregistrés.', 'success');
-  closeModal('calendarModal');
-}
-
-const listDays = ds => { const n = ds.map(d => WD_NAMES[d]); return n.length > 1 ? `${n.slice(0, -1).join(', ')} et ${n[n.length - 1]}` : n[0]; };
-const ALARM_TEXT = { 0: 'Sans rappel.', 10: 'Rappel dix minutes avant.', 30: 'Rappel une demi-heure avant.', 60: 'Rappel une heure avant.', 1440: 'Rappel la veille.' };
-
-function updateCalendarLinks() {
-  const inp = calendarInputs();
-  const list = document.getElementById('calGoogleList');
-  if (!inp.days.length) {
-    setHTML('calGoogleList', '');
-    setText('calSummary', 'Choisissez au moins un jour d\'écriture.');
-    return;
-  }
-  const ev = calendarEvents(inp);
-  // En clair : ce que l'agenda va recevoir
-  const until = fmtDateShort(ev.until);
-  const alarmTxt = ALARM_TEXT[inp.alarm] || '';
-  setText('calSummary', typo(inp.groups.length === 1
-    ? `Un événement récurrent : chaque ${listDays(inp.days)} à ${fmtHour(inp.time)}, pendant ${fmtDuration(inp.minutes)}, jusqu'au ${until}. ${alarmTxt}`
-    : `${inp.groups.length} événements récurrents : ${inp.groups.map(g => `${listDays(g.days)} à ${fmtHour(g.time)} (${fmtDuration(g.minutes)})`).join(' ; ')}, jusqu'au ${until}. ${alarmTxt}`));
-  // Google Agenda associe un fuseau à l'événement : la fin de la récurrence doit alors être donnée en temps universel
-  const forGoogle = e => (e.rrule ? { ...e, rrule: e.rrule + 'Z' } : e);
-  const item = (e, label, id) => `<li><span>${esc(label)}</span><a class="btn btn-neutral btn-sm" ${id ? `id="${id}"` : ''} href="${esc(googleCalendarUrl(forGoogle(e)))}" target="_blank" rel="noopener noreferrer" onclick="calAdded(this)">Ajouter</a></li>`;
-  let html = '';
-  ev.sessions.forEach((e, i) => {
-    const g = inp.groups[i];
-    html += item(e, typo(`Séances : ${listDays(g.days)} à ${fmtHour(g.time)}`), i === 0 ? 'calGoogle' : '');
-  });
-  if (ev.sync) html += item(ev.sync, ev.sync.short, 'calGoogleSync');
-  if (ev.meet) html += item(ev.meet, typo(`${W().reader.pagesTo}, toutes les ${inp.meet} semaines`), 'calGoogleMeet');
-  if (ev.deadline && document.getElementById('calIncDeadline').checked) html += item(ev.deadline, state.deadlineMonth ? typo(`${W().dl.aimed} : ${fmtMonthYear(state.deadline)}`) : typo(`${W().dl.N} : ${fmtDateShort(state.deadline)}`), 'calGoogleDeadline');
-  if (ev.end && document.getElementById('calIncEnd').checked) html += item(ev.end, typo(`Fin de rédaction visée : ${fmtDateShort(ev.end.date)}`), 'calGoogleEnd');
-  const nCh = document.getElementById('calIncChapters').checked ? ev.chapters.length : 0;
-  if (nCh) html += `<li class="cal-gnote"><span>${nCh} échéance${nCh > 1 ? 's' : ''} de chapitre : plus simple avec le fichier, à droite.</span></li>`;
-  list.innerHTML = html;
-}
-
-/** Un événement vient d'être envoyé vers Google Agenda : on le coche, et on retient les créneaux. */
-function calAdded(a) {
-  a.classList.add('done');
-  a.textContent = 'Ajouté';
-  saveCalendarPrefs();
-}
-
-/** Les événements de l'agenda, décrits une fois pour le fichier .ics comme pour les liens Google. */
-function calendarEvents(inp) {
-  const today = todayKey();
-  const probe = { ...state, writingDays: inp.days };
-  const fc = forecast(probe, totals(), today);
-  const until = fc.writingEnd && fc.writingEnd > today ? fc.writingEnd : addDays(today, 365);
-  const title = state.documentTitle || W().myl;
-  const stamp = until.replace(/-/g, '');
-  const log = `${APP_URL}?action=log`;
-  const alarmOf = text => (inp.alarm > 0 ? [{ trigger: inp.alarm >= 1440 ? '-P1D' : `-PT${inp.alarm}M`, text }] : []);
-  const sessions = inp.groups.map((g, i) => ({
-    uid: i === 0 ? 'jdb-sessions@lejournaldebord.org' : `jdb-sessions-${i}@lejournaldebord.org`,
-    title: `Écriture : ${title}`,
-    start: nthWritingDay(today, 1, g.days, state.pauses), time: g.time, minutes: g.minutes,
-    rrule: `FREQ=WEEKLY;BYDAY=${byDay(g.days)};UNTIL=${stamp}T235959`,
-    description: `Séance d'écriture. Après la séance, notez vos pages en un clic : ${log}`,
-    details: `Séance d'écriture. Après la séance, notez vos pages en un clic : ${log}`,
-    url: log,
-    alarms: alarmOf(inp.alarm >= 1440 ? 'Séance d\'écriture demain' : `Séance d'écriture dans ${inp.alarm} minutes`),
-  }));
-  // Le dernier jour d'écriture de la semaine, à la fin de sa séance
-  const last = inp.days[inp.days.length - 1];
-  const lastSlot = inp.groups.find(g => g.days.includes(last)) || { time: inp.time, minutes: inp.minutes };
-  const [lh, lm] = lastSlot.time.split(':').map(Number);
-  const endMin = Math.min(1425, lh * 60 + lm + lastSlot.minutes);
-  const endTime = `${String(Math.floor(endMin / 60)).padStart(2, '0')}:${String(endMin % 60).padStart(2, '0')}`;
-  let sync = null;
-  if (document.getElementById('calIncSync').checked) {
-    const deposits = hasDocFiles() && !hasAutoDocs() && !writerOn();
-    const link = deposits ? `${APP_URL}?action=sync` : APP_URL;
-    const text = deposits
-      ? `Déposez votre document (ou collez votre texte) : le Journal calcule vos pages de la semaine. ${link}`
-      : `Un quart d'heure pour regarder votre semaine, relever votre défi et préparer la suivante. ${link}`;
-    sync = {
-      uid: 'jdb-sync@lejournaldebord.org',
-      title: deposits ? 'Point d\'étape : mettre mon Journal de Bord à jour' : 'Bilan de la semaine : mon Journal de Bord',
-      short: deposits ? 'Point d\'étape de la semaine' : 'Bilan de la semaine',
-      start: nthWritingDay(today, 1, [last], state.pauses), time: endTime, minutes: 15,
-      rrule: `FREQ=WEEKLY;BYDAY=${byDay([last])};UNTIL=${stamp}T235959`,
-      description: text, details: text, url: link,
-      alarms: [{ trigger: 'PT0M', text: deposits ? 'Point d\'étape : déposer mon document dans le Journal' : 'Bilan de la semaine dans le Journal de Bord' }],
-    };
-  }
-  let meet = null;
-  if (inp.meet > 0) {
-    const text = `${W().reader.sendBody} Mon avancée : ${APP_URL}`;
-    meet = {
-      uid: 'jdb-direction@lejournaldebord.org',
-      title: W().reader.sendPages,
-      start: nthWritingDay(addDays(today, 7 * (inp.meet - 1)), 1, [last], state.pauses), time: endTime, minutes: 15,
-      rrule: `FREQ=WEEKLY;INTERVAL=${inp.meet};BYDAY=${byDay([last])};UNTIL=${stamp}T235959`,
-      description: text, details: text, url: APP_URL,
-      alarms: [{ trigger: 'PT0M', text: W().reader.sendPages }],
-    };
-  }
-  let deadline = null;
-  if (state.deadline) {
-    deadline = state.deadlineMonth ? {
-      uid: 'jdb-deadline@lejournaldebord.org', title: `${W().dl.aimed} (${fmtMonthYear(state.deadline)}) : ${title}`,
-      date: monthStart(state.deadline), dateEnd: state.deadline,
-      description: `${W().dl.period}, suivie dans Le Journal de Bord : ${APP_URL}`,
-      details: `${W().dl.period}, suivie dans Le Journal de Bord : ${APP_URL}`,
-      alarms: [{ trigger: '-P6DT15H', text: `La ${W().dl.period.toLowerCase()} commence dans une semaine` }],
-    } : {
-      uid: 'jdb-deadline@lejournaldebord.org', title: `${W().dl.N} : ${title}`, date: state.deadline,
-      description: `${W().dl.Date} suivie dans Le Journal de Bord : ${APP_URL}`,
-      details: `${W().dl.Date} suivie dans Le Journal de Bord : ${APP_URL}`,
-      alarms: [{ trigger: '-P6DT15H', text: `${W().dl.N} dans une semaine` }, { trigger: '-PT15H', text: `${W().dl.N} demain !` }],
-    };
-  }
-  const end = fc.writingEnd ? {
-    uid: 'jdb-writing-end@lejournaldebord.org', title: 'Fin de rédaction visée', date: fc.writingEnd,
-    description: 'Objectif : manuscrit complet, place à la relecture et à la mise en forme.',
-    details: `Objectif : manuscrit complet, place à la relecture et à la mise en forme. ${APP_URL}`,
-    alarms: [{ trigger: '-PT15H' }],
-  } : null;
-  const chapters = [];
-  const sch = schedule(state.chapters.map(c => ({ id: c.id, title: c.title, remaining: c.review === 'ok' ? 0 : Math.max(0, chapterStats(c).tP - chapterStats(c).wP) })), probe, today, fc);
-  for (const c of state.chapters) {
-    if (!sch[c.id]) continue;
-    chapters.push({
-      uid: `jdb-ch-${c.id}@lejournaldebord.org`, title: `Fin visée : ${c.title}`, date: sch[c.id],
-      description: `Échéance proposée par votre rétroplanning. Suivi : ${APP_URL}`,
-      alarms: [{ trigger: '-PT15H' }],
-    });
-  }
-  return { sessions, sync, meet, deadline, end, chapters, until, fc };
-}
-
-function downloadICS() {
-  const inp = calendarInputs();
-  if (!inp.days.length) { toast('Choisissez au moins un jour d\'écriture', 'warn'); return; }
-  saveCalendarPrefs();
-  const ev = calendarEvents(inp);
-  const events = [...ev.sessions];
-  if (ev.sync) events.push(ev.sync);
-  if (ev.meet) events.push(ev.meet);
-  if (document.getElementById('calIncDeadline').checked && ev.deadline) events.push(ev.deadline);
-  if (document.getElementById('calIncEnd').checked && ev.end) events.push(ev.end);
-  if (document.getElementById('calIncChapters').checked) events.push(...ev.chapters);
-  const ics = buildICS('Le Journal de Bord', events);
-  downloadBlob(new Blob([ics], { type: 'text/calendar;charset=utf-8' }), 'journal-de-bord.ics');
-  toast('Fichier agenda téléchargé : ouvrez-le pour l\'ajouter.', 'success');
+  setView('agenda', day);
 }
 
 /* ============================================================
@@ -3501,16 +3139,25 @@ const hasAutoDocs = () => !writerOn() && (_linked.length > 0 || linkEntries().le
 
 function updateWordButton() {
   const b = document.getElementById('wordBtn');
-  const known = hasDocFiles() || _linked.length > 0;
-  if (b) b.textContent = known ? 'Synchroniser mon document' : 'Importer mon document';
   const c = document.getElementById('wordChange');
-  if (c) c.classList.toggle('hidden', !known);
+  const known = hasDocFiles() || _linked.length > 0;
+  // Les pages viennent de l'éditeur : le plan mène aux textes, l'import d'un document reste à côté
+  const writes = writerOn();
+  if (b) {
+    b.textContent = writes ? 'Mes textes' : known ? 'Synchroniser mon document' : 'Importer mon document';
+    b.previousElementSibling.querySelector('use').setAttribute('href', writes ? '#i-doc' : known ? '#i-sync' : '#i-upload');
+  }
+  if (c) {
+    c.classList.toggle('hidden', !known && !writes);
+    c.textContent = writes ? 'Importer un document' : 'Changer de document';
+  }
 }
 
 /** Bouton « Word » du plan : le chemin le plus court selon la situation. */
 function wordAction() {
   if (!requireReady()) return;
-  if (hasAutoDocs()) syncAll({ manual: true });
+  if (writerOn()) setView('write');
+  else if (hasAutoDocs()) syncAll({ manual: true });
   else if (hasDocFiles()) pickWordFile();
   else openDocxModal();
 }
@@ -6089,6 +5736,7 @@ function openShareModal(mode) {
   setText('shareSub', _shareMode === 'bingo'
     ? 'Une image à publier en post ou en story. À comparer avec celles des autres : la grille est la même pour tout le monde.'
     : 'Une image à publier en post ou en story. Seuls vos chiffres apparaissent, jamais votre sujet.');
+  document.getElementById('shareReport').classList.toggle('hidden', _shareMode === 'bingo');
   openModal('shareModal');
   setShareFormat(_shareFormat);
 }
@@ -6252,23 +5900,69 @@ function nextQuote() {
 ============================================================ */
 let _view = 'these';
 
-/** direct (« Écrire ») : le texte en cours tout de suite, sans passer par la page « Mes textes ». */
-function setView(v, direct = false) {
-  const next = v === 'promo' && promo.isAvailable() ? 'promo' : v === 'write' && _loaded && currentUser ? 'write' : 'these';
+/* L'adresse suit l'endroit où l'on est (#ecrire, #texte, #agenda, #promo) : « Retour » ramène d'où l'on vient, et
+   recharger la page y laisse. */
+const VIEW_HASH = { these: '', write: '#ecrire', agenda: '#agenda', promo: '#promo' };
+const TEXT_HASH = '#texte';     // « Écrire », un texte ouvert
+let _place = '';                // l'endroit inscrit dans l'adresse
+let _arriving = false;          // on arrive dans « Écrire » : la liste ou le texte précise l'adresse, sans ajouter d'étape
+
+const viewOfHash = h => (h === TEXT_HASH ? 'write' : Object.keys(VIEW_HASH).find(v => VIEW_HASH[v] && VIEW_HASH[v] === h) || 'these');
+
+function notePlace(hash, step) {
+  if (hash === _place && location.hash === hash) return;
+  _place = hash;
+  history[step ? 'pushState' : 'replaceState'](null, '', location.pathname + location.search + hash);
+}
+
+/** L'endroit demandé par l'adresse : au chargement, et avec les boutons « Retour » et « Suivant » du navigateur. */
+function goPlace(hash) {
+  const v = viewOfHash(hash);
+  if (v === 'write' && _view === 'write' && _writer) _writer.act(hash === TEXT_HASH ? 'last' : 'library');
+  else setView(v, hash === TEXT_HASH, true);
+  _place = location.hash;
+}
+
+window.addEventListener('popstate', () => {
+  if (!_loaded || !currentUser) return;
+  const win = [...document.querySelectorAll('.modal-overlay:not(.hidden)')].pop();
+  const menu = document.getElementById('mobileMenu').classList.contains('open');
+  if (!win && !menu) { goPlace(location.hash); return; }
+  // « Retour » ferme d'abord ce qui est ouvert par-dessus la page ; on reste où l'on était
+  if (win) closeModal(win.id); else closeMenu();
+  history.pushState(null, '', location.pathname + location.search + _place);
+});
+
+/**
+ * direct : pour « Écrire », le texte en cours tout de suite, sans passer par « Mes textes » (ou l'identifiant d'un
+ * chapitre : le sien) ; pour « Agenda », le jour à montrer. quiet : l'adresse est déjà la bonne.
+ */
+function setView(v, direct = false, quiet = false) {
+  const ready = _loaded && !!currentUser;
+  const next = v === 'promo' && promo.isAvailable() ? 'promo' : (v === 'write' || v === 'agenda') && ready ? v : 'these';
   const leaving = _view === 'write' && next !== 'write';
   // Déjà là : l'onglet ramène à la liste des textes
   if (next === 'write' && _view === 'write' && _writer && !direct) { closeMenu(); _writer.act('library'); return; }
+  const before = _view;
   _view = next;
   document.getElementById('viewThese').classList.toggle('hidden', _view !== 'these');
   document.getElementById('viewPromo').classList.toggle('hidden', _view !== 'promo');
   document.getElementById('viewWrite').classList.toggle('hidden', _view !== 'write');
+  document.getElementById('viewAgenda').classList.toggle('hidden', _view !== 'agenda');
   // La barre latérale (ordinateur) et les onglets du bas (téléphone) suivent
-  document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === _view));
+  document.querySelectorAll('[data-view]').forEach(b => {
+    b.classList.toggle('active', b.dataset.view === _view);
+    if (b.dataset.view === _view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
   document.body.classList.toggle('view-promo', _view === 'promo');
   document.body.classList.toggle('view-write', _view === 'write');
+  document.body.classList.toggle('view-agenda', _view === 'agenda');
   closeMenu();
   window.scrollTo(0, 0);
+  _arriving = _view === 'write' && before !== 'write';
+  if (!quiet && before !== _view) notePlace(VIEW_HASH[_view], true);
   if (_view === 'promo') promo.open();
+  if (_view === 'agenda') { agenda.mount(document.getElementById('viewAgenda')); agenda.show(direct || ''); }
   if (_view === 'write') openWriter(direct);
   else if (leaving && _writer) _writer.hide().then(() => { if (_loaded) render(); }).catch(e => console.warn('Éditeur :', e));
 }
@@ -6279,6 +5973,10 @@ function setView(v, direct = false) {
    Une seule source à la fois : tant que c'est l'éditeur, les documents liés ne sont plus relus.
 ============================================================ */
 function writerOn() { return state.writer.on === true; }
+/** L'éditeur a déjà servi : le plan montre alors le chemin vers chaque texte. */
+function usesWriter() { return writerOn() || !!state.writer.store; }
+/** Du plan au texte : ouvre l'éditeur sur ce chapitre. */
+function openText(chId) { if (requireReady()) setView('write', chId || true); }
 let _texts = null;         // { uid, load } : les textes de ce compte (texts.js)
 let _images = null;        // { uid, load } : leurs images (images.js)
 let _writer = null;        // l'écran « Écrire » de ce compte
@@ -6357,6 +6055,8 @@ function loadWriter() {
       // Le document d'où vient le suivi jusqu'ici, s'il y en a un
       linked: () => { const f = Object.values(state.docFiles)[0]; return f ? f.name || 'votre document' : ''; },
       openDoc: openDocxModal,
+      // La liste des textes ou la feuille : chacune a son adresse
+      place: p => { if (_view === 'write') notePlace(p === 'text' ? TEXT_HASH : VIEW_HASH.write, !_arriving); _arriving = false; },
       pages: writerPages, keepPages: writerKeepPages, credit: writerCredit, time: addWritingTime,
       addChapter: writerAddChapter, renameChapter: writerRenameChapter,
       online: () => navigator.onLine !== false,
@@ -6594,6 +6294,7 @@ const promo = createPromo({
     document.getElementById('wnPromo').classList.toggle('hidden', !available);
     document.getElementById('logShareRow').classList.toggle('hidden', !(available && canShare));
     if (!available && _view === 'promo') setView('these');
+    else if (available && _view === 'these' && location.hash === VIEW_HASH.promo) goPlace(VIEW_HASH.promo);
     if (available && !member) introducePromo();
   },
 });
@@ -6906,7 +6607,7 @@ Object.assign(window, {
   // Page de titre
   primaryAction, captionAction, setDeadlineInline, nextQuote, liveStart,
   // Projet
-  openProjectModal, saveProject, setDeadlineMode, addPause, removePause,
+  openProjectModal, saveProject, setDeadlineMode,
   // Table des matières
   toggleChapter, updateChTitle, addChapterInline, handlePlanPaste,
   togglePlanTyping, createPlanFromText, endSetup, setWork,
@@ -6916,9 +6617,8 @@ Object.assign(window, {
   stepPages, pagesTap, updateWritten, updateTarget, updateChWritten, updateChTarget,
   // Journal
   openLogModal, setLogDay, setLogMode, setLogKind, useJoker, stepLog, saveLog,
-  toggleJournalAll, deleteNote, stopDefis,
-  // Agenda
-  openCalendarModal, updateCalendarLinks, downloadICS, calChanged, calSameChanged, calSlotChanged, calAdded, closeCalendar,
+  // Agenda, textes
+  openAgenda, openText,
   // Synchro Word
   wordAction, openDocxModal, pickWordFile, handleDocxFile, unlinkFile,
   docxToggle, docxMap, docxTarget, docxSetScope, docxSetLevel, docxSetMode, docxSetNewTitle, docxSetPages, docxResetPages, docxSetTotal,
