@@ -146,6 +146,15 @@
   <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3.500" y="5.500" width="17" height="13" rx="2.500"/><path d="m4.500 7.500 7.500 6 7.500-6"/></symbol>
   <symbol id="i-question" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M9.500 9.700a2.600 2.600 0 0 1 5 .800c0 1.700-2.500 2-2.500 3.700"/><circle cx="12" cy="17" r=".7" class="ic-dot"/></symbol>
   <symbol id="i-instagram" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4.500"/><circle cx="12" cy="12" r="3.600"/><circle cx="16.700" cy="7.300" r=".8" class="ic-dot"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24"><path d="M15.500 8H9a4.500 4.500 0 0 0 0 9h6"/><path d="m12.500 5 3 3-3 3"/></symbol>
+  <symbol id="i-list-ul" viewBox="0 0 24 24"><circle cx="5" cy="7" r="1.300" class="ic-dot"/><circle cx="5" cy="12" r="1.300" class="ic-dot"/><circle cx="5" cy="17" r="1.300" class="ic-dot"/><path d="M9.500 7h10M9.500 12h10M9.500 17h10"/></symbol>
+  <symbol id="i-list-ol" viewBox="0 0 24 24"><path d="M10.500 7h9M10.500 12h9M10.500 17h9"/><path d="m4.200 6 1.800-1v4.500M4 14.500c.400-1.300 3-1.300 3 .200 0 1.100-1.800 1.800-3 3.800h3.200"/></symbol>
+  <symbol id="i-align-left" viewBox="0 0 24 24"><path d="M5 6.500h14M5 10.500h9M5 14.500h14M5 18.500h9"/></symbol>
+  <symbol id="i-align-center" viewBox="0 0 24 24"><path d="M5 6.500h14M7.500 10.500h9M5 14.500h14M7.500 18.500h9"/></symbol>
+  <symbol id="i-align-right" viewBox="0 0 24 24"><path d="M5 6.500h14M10 10.500h9M5 14.500h14M10 18.500h9"/></symbol>
+  <symbol id="i-scene" viewBox="0 0 24 24"><path d="M5 6h14M5 18h14"/><circle cx="7" cy="12" r="1.300" class="ic-dot"/><circle cx="12" cy="12" r="1.300" class="ic-dot"/><circle cx="17" cy="12" r="1.300" class="ic-dot"/></symbol>
+  <symbol id="i-pagebreak" viewBox="0 0 24 24"><path d="M6.500 3.500V8h11V3.500M6.500 20.500V16h11v4.500"/><path d="M3 12h2M7.500 12h2M12 12h2M16.500 12h2M21 12h.010"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m15.500 15.500 4 4"/></symbol>
   <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8.500 8H15a4.500 4.500 0 0 1 0 9H9"/><path d="m11.500 5-3 3 3 3"/></symbol>
   <symbol id="i-note" viewBox="0 0 24 24"><path d="M5 4.500h14v10l-5 5H5z"/><path d="M14 19.500v-5h5"/></symbol>
   <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M7 4h10v16l-5-3.600L7 20z"/></symbol>
@@ -293,6 +302,8 @@
     <div class="side-views">
       <button type="button" class="side-item view-tab active" data-view="these" onclick="setView('these')">
         <svg class="ic" aria-hidden="true"><use href="#i-home"/></svg><span data-w="my">Ma thèse</span></button>
+      <button type="button" class="side-item view-tab" data-view="write" onclick="setView('write')">
+        <svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg><span>Écrire</span></button>
       <div class="views hidden" id="viewTabs">
         <button type="button" class="side-item view-tab" data-view="promo" onclick="setView('promo')">
           <svg class="ic" aria-hidden="true"><use href="#i-users"/></svg><span>La promo</span></button>
@@ -635,6 +646,9 @@
       </div>
     </div><!-- /viewPromo -->
 
+    <!-- ══════════════════ ESPACE « ÉCRIRE » : l'éditeur de texte (write.js le remplit à la première visite) ══════════════════ -->
+    <div class="page hidden" id="viewWrite"></div>
+
     <footer class="colophon">
       <p>Le Journal de Bord. Outil de suivi de rédaction conçu pour les étudiants qui avancent avec passion et persévérance.</p>
       <p><a href="https://www.instagram.com/journal.dune.pdh.entrepreneuse/" target="_blank" rel="noopener noreferrer">@journal.dune.pdh.entrepreneuse</a> · <button type="button" class="link-btn" onclick="openPrivacy()">Confidentialité</button> · © 2026</p>
@@ -644,6 +658,7 @@
   <!-- Navigation du bas (téléphone) -->
   <nav class="tabbar" aria-label="Navigation">
     <button type="button" class="tab active" data-view="these" onclick="setView('these')"><svg class="ic" aria-hidden="true"><use href="#i-home"/></svg><span data-w="my">Ma thèse</span></button>
+    <button type="button" class="tab" data-view="write" onclick="setView('write')"><svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg><span>Écrire</span></button>
     <button type="button" class="tab hidden" id="tabPromo" data-view="promo" onclick="setView('promo')"><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg><span>La promo</span></button>
     <button type="button" class="tab" onclick="openBingo()"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg><span>Bingo</span></button>
     <button type="button" class="tab hamburger-btn" onclick="toggleMobileMenu()" aria-expanded="false" aria-controls="mobileMenu"><svg class="ic" aria-hidden="true"><use href="#i-menu"/></svg><span>Menu</span></button>

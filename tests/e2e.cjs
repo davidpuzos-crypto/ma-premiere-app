@@ -3713,6 +3713,288 @@ const clone = o => JSON.parse(JSON.stringify(o));
     assert.equal(ld['@graph'][1].offers.price, '0');
   });
 
+  /* ------------------------------------------------------------ */
+  // L'éditeur de texte (onglet « Écrire »)
+  const ED_PLAN = () => ({
+    chapters: [
+      { id: 'c1', title: 'Introduction', expanded: true, targetPages: 15, writtenPages: 0, subsections: [] },
+      { id: 'c2', title: 'Revue de la littérature', expanded: true, subsections: [
+        { id: 's1', title: 'Contexte', targetPages: 20, writtenPages: 0 },
+        { id: 's2', title: 'Débats', targetPages: 30, writtenPages: 0 },
+      ] },
+      { id: 'c3', title: 'Méthodologie', expanded: true, targetPages: 40, writtenPages: 12, subsections: [] },
+    ],
+    startDate: '2026-03-03', documentTitle: 'Thèse sur les ponts', workType: 'these', trackedSince: addDays(TODAY, -30),
+    updatedAt: '2026-10-01T10:00:00.000Z',
+  });
+  const SENT = 'La construction des ponts suspendus demande une connaissance fine des matériaux et des charges, que les ingénieurs du dix-neuvième siècle ont acquise par essais successifs. ';
+  const openEditor = async page => {
+    await page.click('.sidebar [data-view="write"]');
+    await page.waitForSelector('#viewWrite .wr-text');
+  };
+  const edReady = page => page.waitForSelector('#viewWrite .wr-text[contenteditable="true"]');
+  const edSave = async page => { await page.keyboard.press('Control+s'); await page.waitForTimeout(450); };
+  const edText = page => page.$eval('#viewWrite .wr-text', el => el.innerText);
+  const edCount = page => page.$eval('#wrCount', el => el.textContent.replace(/[\u00A0\u202F]/g, ' '));
+
+  await test('Éditeur : premier passage, choix du stockage, écrire, compter, retrouver son texte', async () => {
+    const uid = 'u_ed1';
+    const key = `users/${uid}/thesis/main`;
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'ecrit@example.com' }, store: { [key]: ED_PLAN() } });
+    await page.goto(BASE);
+    await page.waitForSelector('#appScreen:not(.hidden)');
+    await page.waitForSelector('#tdPrimary');
+    await openEditor(page);
+    // Premier passage : une seule question, où garder les textes
+    await page.waitForSelector('#wrStoreModal:not(.hidden)');
+    assert.equal(await page.$eval('input[name="wrStore"]:checked', el => el.value), 'account');
+    await page.click('#wrStoreModal .btn-primary');
+    await edReady(page);
+    await page.screenshot({ path: path.join(SHOTS, 'editeur-vide.png') });
+    assert.equal(await page.$eval('#wrTitle', el => el.textContent), 'Introduction');
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.type('Bonjour le monde.');
+    await page.waitForTimeout(400);
+    assert.match(await edCount(page), /^3 mots/);
+    // Un vrai morceau de texte : environ deux pages
+    await page.keyboard.press('Enter');
+    for (let i = 0; i < 8; i++) { await page.keyboard.insertText(SENT.repeat(4)); await page.keyboard.press('Enter'); }
+    await page.waitForTimeout(900);
+    const count = await edCount(page);
+    assert.match(count, /mots · .* pages? · /, count);
+    await edSave(page);
+    await page.screenshot({ path: path.join(SHOTS, 'editeur-texte.png') });
+    assert.equal(await page.$eval('#wrSaved', el => el.textContent), 'Enregistré dans votre compte');
+    // Le plan et le journal suivent le texte : ce chapitre n'avait aucune page, l'éditeur prend la main sans rien demander
+    await flush(page);
+    let d = await docOf(page, uid);
+    assert.deepEqual([d.writer.store, d.writer.on, d.writer.own.c1], ['account', true, true]);
+    const pagesNow = d.chapters.find(c => c.id === 'c1').writtenPages;
+    assert.ok(pagesNow >= 1.9 && pagesNow <= 2.3, `pages du plan : ${pagesNow}`);
+    assert.ok(Math.abs(d.activity[TODAY] - pagesNow) < 0.15, `journal du jour : ${d.activity[TODAY]} pour ${pagesNow} p.`);
+    assert.ok(d.time[TODAY] && d.time[TODAY].length >= 2, 'le moment d\'écriture est au journal');
+    assert.match(await page.$eval('#wrToday', el => el.textContent), /Aujourd'hui : 2,\d sur /);
+    // Le texte est dans le compte, sous le compte de la personne et nulle part ailleurs
+    const cloud = await page.evaluate(u => Object.keys(window.__fbStore.all()).filter(k => k.includes('/texts/')), uid);
+    assert.ok(cloud.includes(`users/${uid}/texts/c1`) && cloud.every(k => k.startsWith(`users/${uid}/texts/c1`)), cloud.join(' '));
+    const t = await page.evaluate(u => window.__fbStore.get(`users/${u}/texts/c1`), uid);
+    assert.equal(t.w, 803);
+    assert.equal(JSON.parse(t.body).type, 'doc');
+    assert.equal(t.title, 'Introduction');
+    // Sur « Ma thèse », le bouton principal mène à l'éditeur ; les pages du chapitre y sont
+    await page.click('.sidebar [data-view="these"]');
+    await page.waitForSelector('#viewThese:not(.hidden)');
+    assert.equal((await page.textContent('#tdPrimary')).trim(), 'Écrire');
+    assert.match(await page.textContent('#tdCap'), /vos pages viennent de vos textes/);
+    await page.click('#tdPrimary');
+    await page.waitForSelector('#viewWrite:not(.hidden) .wr-text[contenteditable="true"]');
+    assert.match(await edText(page), /^Bonjour le monde\./);
+    // Page rechargée : le texte revient tel quel, sans redemander où le garder
+    await page.reload();
+    await page.waitForSelector('#appScreen:not(.hidden)');
+    await page.waitForSelector('#tdPrimary');
+    await openEditor(page);
+    await edReady(page);
+    assert.equal(await page.$eval('#wrStoreModal', el => el.classList.contains('hidden')), true);
+    assert.match(await edText(page), /^Bonjour le monde\./);
+    assert.equal((await edCount(page)).replace(/ · page \d+ sur \d+$/, ''), count.replace(/ · page \d+ sur \d+$/, ''));
+    // Rien n'est compté deux fois au retour
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.ok(Math.abs(d.activity[TODAY] - pagesNow) < 0.15, `journal après rechargement : ${d.activity[TODAY]}`);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Éditeur : mise en forme, typographie française, notes de bas de page, annuler, rechercher et remplacer', async () => {
+    const uid = 'u_ed2';
+    const key = `users/${uid}/thesis/main`;
+    const plan = ED_PLAN();
+    plan.writer = { store: 'device', dev: '', on: true, typo: true, layout: {}, own: {} };
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'forme@example.com' }, store: { [key]: plan } });
+    await page.goto(BASE);
+    await page.waitForSelector('#tdPrimary');
+    await openEditor(page);
+    await edReady(page);
+    assert.equal(await page.$eval('#wrStoreModal', el => el.classList.contains('hidden')), true, 'le stockage est déjà choisi');
+    const json = () => page.evaluate(async u => {
+      const db = await new Promise((res, rej) => { const r = indexedDB.open('jdb-texts'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+      const rec = await new Promise(res => { const r = db.transaction('docs').objectStore('docs').get(`${u}:c1`); r.onsuccess = () => res(r.result); });
+      db.close();
+      return rec ? rec.doc : null;
+    }, uid);
+    await page.click('#viewWrite .wr-text');
+    // Raccourcis de frappe : titre, liste, citation
+    await page.keyboard.type('# Un titre');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Elle a dit "bonjour" : vraiment ? Oui... et l\'histoire -- la vraie -- commence.');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('- premier');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('second');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('> Une citation.');
+    await edSave(page);
+    let doc = await json();
+    const types = doc.content.map(n => n.type);
+    if (process.env.DEBUG_ED) console.log(JSON.stringify(doc).slice(0, 1500));
+    assert.deepEqual(types.slice(0, 4), ['heading', 'paragraph', 'bullet_list', 'blockquote'], types.join(' '));
+    assert.equal(doc.content[0].attrs.level, 1);
+    const para = doc.content[1].content.map(n => n.text).join('');
+    assert.equal(para, 'Elle a dit «\u00A0bonjour\u00A0»\u00A0: vraiment\u00A0? Oui… et l’histoire — la vraie — commence.');
+    assert.equal(doc.content[2].content.length, 2, 'deux éléments de liste');
+    // Gras et italique depuis la barre, sur une sélection
+    await page.keyboard.press('Control+End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Mot');
+    await page.keyboard.press('Shift+Home');
+    await page.click('[data-tool="strong"]');
+    await page.click('[data-tool="em"]');
+    assert.equal(await page.getAttribute('[data-tool="strong"]', 'aria-pressed'), 'true');
+    await edSave(page);
+    doc = await json();
+    const last = doc.content[doc.content.length - 1];
+    assert.deepEqual(last.content[0].marks.map(m => m.type).sort(), ['em', 'strong']);
+    // Annuler puis rétablir
+    await page.click('[data-tool="undo"]');
+    await page.click('[data-tool="undo"]');
+    await edSave(page);
+    doc = await json();
+    assert.equal(doc.content[doc.content.length - 1].content[0].marks, undefined);
+    await page.click('[data-tool="redo"]');
+    // Style depuis la liste déroulante
+    await page.selectOption('#wrStyle', 'h2');
+    await edSave(page);
+    doc = await json();
+    const mot = () => doc.content.find(n => (n.content || []).some(c => c.text === 'Mot'));
+    assert.deepEqual([mot().type, mot().attrs.level], ['heading', 2]);
+    await page.selectOption('#wrStyle', 'p');
+    // Note de bas de page : l'appel dans le texte, la note qui s'ouvre dessous, le rappel sous la feuille
+    await page.keyboard.press('End');
+    await page.click('[data-tool="note"]');
+    await page.waitForSelector('.wr-fnbox .wr-fnedit');
+    await page.keyboard.type('Voir Dupont, 2019, p. 12.');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(350);
+    assert.match(await page.textContent('#wrNotes'), /Voir Dupont, 2019, p\. 12\./);
+    await page.screenshot({ path: path.join(SHOTS, 'editeur-forme.png') });
+    await edSave(page);
+    doc = await json();
+    assert.equal(mot().type, 'paragraph');
+    const fn = mot().content.find(n => n.type === 'footnote');
+    assert.equal(fn.content[0].text, 'Voir Dupont, 2019, p. 12.');
+    assert.match(await edCount(page), /mots/);
+    // Rechercher et remplacer
+    await page.keyboard.press('Control+f');
+    await page.waitForSelector('#wrFind:not(.hidden)');
+    await page.fill('#wrFindQ', 'second');
+    assert.equal(await page.textContent('#wrFindN'), '1 résultat');
+    await page.fill('#wrFindR', 'deuxième');
+    await page.click('#wrFind button:has-text("Tout remplacer")');
+    assert.equal(await page.textContent('#wrFindN'), 'Aucun résultat');
+    await page.keyboard.press('Escape');
+    assert.match(await edText(page), /deuxième/);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Éditeur : historique des versions, nommer, restaurer, exporter et réimporter (Word, Markdown, texte)', async () => {
+    const uid = 'u_ed3';
+    const key = `users/${uid}/thesis/main`;
+    const plan = ED_PLAN();
+    plan.writer = { store: 'device', dev: '', on: true, typo: true, layout: {}, own: {} };
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'versions@example.com' }, store: { [key]: plan } });
+    await page.goto(BASE);
+    await page.waitForSelector('#tdPrimary');
+    await openEditor(page);
+    await edReady(page);
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.type('## Premier point');
+    await page.keyboard.press('Enter');
+    await page.keyboard.insertText(SENT.repeat(3).trim());
+    await edSave(page);
+    const first = await edText(page);
+    // Une version nommée
+    page._promptAnswer = 'Avant relecture';
+    await page.click('#wrTop .wr-side .wr-btn');
+    await page.click('#wrMenuModal button:has-text("Garder cette version")');
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Version gardée/.test(t.textContent)));
+    // On continue d'écrire, puis on revient en arrière
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Un paragraphe de trop.');
+    await edSave(page);
+    assert.match(await edText(page), /Un paragraphe de trop\./);
+    await page.click('#wrTop .wr-side .wr-btn');
+    await page.click('#wrMenuModal button:has-text("Historique des versions")');
+    await page.waitForSelector('#wrVerModal:not(.hidden) .wr-ver');
+    const names = await page.$$eval('#wrVerList .wr-ver strong', els => els.map(e => e.textContent));
+    assert.ok(names.includes('Avant relecture'), names.join(' | '));
+    await page.screenshot({ path: path.join(SHOTS, 'editeur-historique.png') });
+    await page.click('#wrVerList .wr-ver:has-text("Avant relecture") button');
+    await page.waitForSelector('#wrVerView:not(.hidden)');
+    assert.match(await page.textContent('#wrVerMeta'), /Avant relecture · .* · \d+ mots \(4 de moins que le texte actuel\)/);
+    assert.doesNotMatch(await page.textContent('#wrVerBody'), /Un paragraphe de trop/);
+    await page.click('#wrVerView button:has-text("Restaurer cette version")');
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Version restaurée/.test(t.textContent)));
+    assert.equal(await edText(page), first);
+    // Le texte d'avant la restauration reste dans l'historique
+    await page.click('#wrTop .wr-side .wr-btn');
+    await page.click('#wrMenuModal button:has-text("Historique des versions")');
+    await page.waitForSelector('#wrVerModal:not(.hidden) .wr-ver');
+    assert.match(await page.textContent('#wrVerList'), /Avant une restauration/);
+    await page.click('#wrVerModal .modal > .modal-actions .btn');
+    // Export Word, puis le même fichier réimporté : le texte revient à l'identique
+    const dl = async label => {
+      await page.click('#wrTop .wr-side .wr-btn');
+      await page.click('#wrMenuModal button:has-text("Exporter")');
+      await page.waitForSelector('#wrExpModal:not(.hidden)');
+      const [download] = await Promise.all([page.waitForEvent('download'), page.click(`#wrExpModal .wr-menu button:has-text("${label}")`)]);
+      const file = path.join(TMP, 'ed-' + download.suggestedFilename());
+      await download.saveAs(file);
+      return { file, name: download.suggestedFilename() };
+    };
+    const docx = await dl('Word (.docx)');
+    assert.equal(docx.name, 'Introduction.docx');
+    const bytes = fs.readFileSync(docx.file);
+    assert.equal(bytes.slice(0, 2).toString(), 'PK');
+    const md = await dl('Markdown (.md)');
+    const mdText = fs.readFileSync(md.file, 'utf8');
+    // Le titre du chapitre est le niveau 1 : un « Titre 2 » de l'éditeur sort donc au niveau 3
+    assert.match(mdText, /^# Introduction\n\n### Premier point\n\nLa construction des ponts/);
+    const txt = await dl('Texte brut (.txt)');
+    assert.match(fs.readFileSync(txt.file, 'utf8'), /Premier point\n\nLa construction/);
+    const html = await dl('Page web (.html)');
+    assert.match(fs.readFileSync(html.file, 'utf8'), /<h3[^>]*>Premier point<\/h3>/);
+    // Réimport du .docx dans un autre chapitre
+    await page.click('#wrChap');
+    await page.waitForSelector('#wrChModal:not(.hidden)');
+    await page.screenshot({ path: path.join(SHOTS, 'editeur-chapitres.png') });
+    await page.click('#wrChList .wr-ch:has-text("Méthodologie")');
+    await page.waitForFunction(() => document.getElementById('wrTitle').textContent === 'Méthodologie');
+    await edReady(page);
+    await page.click('#wrTop .wr-side .wr-btn');
+    await page.click('#wrMenuModal button:has-text("Importer un texte")');
+    await page.setInputFiles('#wrImpFile', docx.file);
+    await page.waitForSelector('#wrImpStep2:not(.hidden)');
+    assert.match(await page.textContent('#wrImpInfo'), /Introduction\.docx : \d+ mots\./);
+    await page.click('#wrImpModal .btn-primary');
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Texte importé/.test(t.textContent)));
+    const back = await edText(page);
+    assert.match(back, /Premier point/);
+    assert.ok(back.includes(SENT.repeat(3).trim()), 'le texte revient à l\'identique');
+    // Un import n'est pas de l'écriture : rien au journal pour ce chapitre, qui garde ses 12 pages tant qu'on n'a rien décidé
+    await flush(page);
+    const d = await docOf(page, uid);
+    assert.equal(d.chapters.find(c => c.id === 'c3').writtenPages, 12);
+    assert.ok((d.activity[TODAY] || 0) < 0.6, `journal : ${d.activity[TODAY]}`);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await browser.close();
   console.log(results.join('\n'));
   console.log(failures ? `\n${failures} échec(s)` : '\nTous les tests passent');

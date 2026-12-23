@@ -1,0 +1,217 @@
+/* ============================================================
+   ÉCRIRE — l'éditeur de texte (chargé avec write.js, au premier passage sur l'onglet)
+
+   La feuille : une colonne de texte de la largeur exacte d'une page A4 moins ses marges (quand l'écran le
+   permet), pour que les lignes tombent comme dans le fichier exporté. La police, le corps, l'interligne et
+   les espacements du texte viennent de paper.js (sheetCss), injectés dans <style id="wrSheetCss">.
+============================================================ */
+
+/* ---------- le moteur d'édition (ProseMirror) ---------- */
+.ProseMirror { position: relative; word-wrap: break-word; white-space: pre-wrap; white-space: break-spaces; -webkit-font-variant-ligatures: none; font-variant-ligatures: none; font-feature-settings: "liga" 0; }
+.ProseMirror:focus { outline: none; }
+.ProseMirror li { position: relative; }
+.ProseMirror-hideselection *::selection { background: transparent; }
+.ProseMirror-hideselection { caret-color: transparent; }
+.ProseMirror [draggable][contenteditable=false] { user-select: text; }
+.ProseMirror-selectednode { outline: 2px solid var(--teal-500); outline-offset: 1px; }
+li.ProseMirror-selectednode { outline: none; }
+img.ProseMirror-separator { display: inline !important; border: none !important; margin: 0 !important; }
+.ProseMirror-gapcursor { display: none; pointer-events: none; position: absolute; }
+.ProseMirror-gapcursor::after { content: ''; display: block; position: absolute; top: -2px; width: 20px; border-top: 1.5px solid var(--ink); animation: wr-blink 1.1s steps(2, start) infinite; }
+@keyframes wr-blink { to { visibility: hidden; } }
+.ProseMirror-focused .ProseMirror-gapcursor { display: block; }
+.ProseMirror-search-match { background: rgba(240,174,60,.35); border-radius: 2px; }
+.ProseMirror-active-search-match { background: rgba(233,120,40,.6); border-radius: 2px; }
+
+/* ---------- la page « Écrire » ---------- */
+body.view-write .colophon { display: none; }
+#viewWrite { max-width: 1040px; padding-bottom: 0; }
+.wr { display: flex; flex-direction: column; min-height: calc(100vh - 26px); }
+
+/* Barre du haut : chapitre, mise en forme, état de l'enregistrement */
+.wr-top {
+  position: sticky; top: 0; z-index: 30; display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px 10px;
+  margin: 0 -8px; padding: 8px; border-radius: 0 0 16px 16px; background: var(--paper);
+}
+.wr-top::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: 0; border-bottom: 1px solid var(--line); }
+.wr-chap {
+  display: flex; align-items: center; gap: 6px; flex: none; max-width: 230px; padding: 8px 10px 8px 12px;
+  border: 1.5px solid var(--line-2); border-radius: 12px; background: var(--card); color: var(--ink);
+  font-family: var(--serif); font-size: 1rem; font-weight: 600; text-align: left;
+}
+.wr-chap:hover { border-color: var(--teal-600); }
+.wr-chap-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wr-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 1px; flex: 1; min-width: 0; padding: 2px 0; }
+.wr-tools.off { opacity: .4; pointer-events: none; }
+.wr-sep { flex: none; width: 1px; height: 20px; margin: 0 4px; background: var(--line-2); }
+.wr-btn {
+  flex: none; min-width: 32px; height: 34px; padding: 0 5px; display: inline-grid; place-items: center;
+  border: none; border-radius: 9px; background: transparent; color: var(--ink-2);
+  font-size: .95rem; font-weight: 700; line-height: 1;
+}
+.wr-btn.wide { padding: 0 9px; font-size: .82rem; }
+.wr-btn:hover:not(:disabled) { background: var(--paper-2); color: var(--ink); }
+.wr-btn:disabled { opacity: .35; cursor: default; }
+.wr-btn[aria-pressed="true"] { background: var(--ink); color: var(--cream); }
+.wr-t-strong span { font-weight: 800; }
+.wr-t-em span { font-family: var(--serif); font-style: italic; font-size: 1.05rem; }
+.wr-t-underline span { text-decoration: underline; text-underline-offset: 3px; }
+.wr-t-strike span { text-decoration: line-through; }
+.wr-t-highlight span { padding: 1px 4px; border-radius: 4px; background: #fff3a3; color: #16282a; }
+.wr-t-sup sup, .wr-t-sub sub { font-size: .62em; }
+.wr-style {
+  flex: none; height: 34px; max-width: 104px; padding: 0 22px 0 9px; border: 1.5px solid var(--line-2); border-radius: 9px;
+  background: var(--card); color: var(--ink); font-size: .86rem; font-weight: 600;
+}
+.wr-side { display: flex; align-items: center; gap: 6px; flex: none; padding: 2px 0; }
+.wr-saved { color: var(--ink-3); }
+.wr-saved:not(:empty)::before { content: '·'; margin-right: 18px; color: var(--line-2); }
+
+/* Recherche */
+.wr-find { flex: 1 0 100%; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); box-shadow: var(--shadow-1); }
+.wr-find .form-control { flex: 1 1 150px; width: auto; min-width: 0; padding: 7px 10px; font-size: .9rem; }
+.wr-find-n { min-width: 86px; font-size: .78rem; color: var(--ink-3); }
+
+/* Messages au-dessus de la feuille */
+.wr-banner { margin-top: 12px; padding: 12px 16px; border: 1px solid var(--saf-300); border-radius: 14px; background: var(--saf-50); font-size: .9rem; line-height: 1.45; color: var(--ink); }
+.wr-banner p { margin: 0; }
+.wr-banner-a { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+
+/* La feuille */
+.wr-sheet {
+  --wr-side: clamp(18px, 6vw, var(--wr-margin, 71pt));
+  position: relative; box-sizing: content-box; width: var(--wr-col, 453pt); max-width: calc(100% - 2 * var(--wr-side) - 2px);
+  margin: 16px auto 0; padding: 54px var(--wr-side) 96px; flex: 1;
+  background: #fffefb; border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 1px 2px rgba(22,40,42,.05), 0 18px 40px -26px rgba(22,40,42,.4);
+  cursor: text;
+}
+#wrSheet.wr-sheet .wr-doc { color: #1b2526; }
+.wr-doc h1.wr-title { cursor: default; }
+.wr-text { min-height: 46vh; }
+.wr-text ::selection { background: rgba(58,111,108,.26); }
+.wr-text a { cursor: pointer; }
+.wr-text p.wr-empty::before { content: attr(data-ph); float: left; height: 0; pointer-events: none; color: var(--ink-3); font-style: italic; text-indent: 0; }
+.wr-text hr.wr-scene { height: auto; margin: 12pt 0; border: none; text-align: center; color: inherit; overflow: visible; }
+.wr-text hr.wr-scene::after { content: '*  *  *'; white-space: pre; }
+.wr-text div.wr-pb { display: flex; align-items: center; gap: 10px; margin: 6pt 0; color: var(--ink-3); font: 600 .68rem/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; user-select: none; }
+.wr-text div.wr-pb::before, .wr-text div.wr-pb::after { content: ''; flex: 1; border-top: 1.5px dashed var(--line-2); }
+
+/* Notes de bas de page : l'appel est numéroté par le navigateur, la note s'ouvre dessous */
+.wr-text { counter-reset: wr-fn; }
+.wr-fnref { position: relative; counter-increment: wr-fn; cursor: pointer; white-space: normal; }
+.wr-fnref::before { content: counter(wr-fn); position: relative; top: -.5em; padding: 0 2px; border-radius: 4px; font-size: .68em; line-height: 0; font-weight: 700; font-style: normal; color: var(--teal-600); background: var(--teal-100); }
+.wr-fnref.ProseMirror-selectednode { outline: none; }
+.wr-fnref.ProseMirror-selectednode::before { color: var(--cream); background: var(--teal-600); }
+.wr-fnbox {
+  position: absolute; z-index: 12; left: 0; top: 1.5em; width: min(360px, 78vw); padding: 9px 12px;
+  border: 1.5px solid var(--teal-600); border-radius: 10px; background: var(--card); box-shadow: var(--shadow-2);
+  font: 400 .92rem/1.45 var(--sans); color: var(--ink); text-align: left; text-indent: 0; white-space: normal; cursor: text;
+}
+.wr-fnbox::before { content: 'Note de bas de page'; display: block; margin-bottom: 4px; font-size: .66rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+.wr-fnedit { min-height: 1.45em; white-space: pre-wrap; }
+.wr-notes { margin-top: 30px; padding-top: 12px; border-top: 1px solid var(--line-2); font-family: var(--sans); }
+.wr-notes-h { margin: 0 0 6px; font-size: .68rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+.wr-notes ol { margin: 0; padding-left: 22px; font-size: .86rem; line-height: 1.5; color: var(--ink-2); }
+.wr-notes .link-btn { font-weight: 500; text-align: left; text-decoration: none; color: inherit; }
+.wr-notes .link-btn:hover { text-decoration: underline; }
+
+/* Repères de page : là où la mise en page A4 ouvre chaque page */
+.wr-marks { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.wr-mark { position: absolute; left: 0; right: 0; border-top: 1px dashed rgba(22,40,42,.16); }
+.wr-mark span { position: absolute; right: 6px; top: -8px; padding: 0 6px; background: #fffefb; font: 700 .62rem/16px var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+
+/* Barre du bas : mots, pages, objectif du jour */
+.wr-status {
+  position: sticky; bottom: 0; z-index: 25; display: flex; align-items: center; gap: 8px 18px; flex-wrap: wrap;
+  margin: 14px -8px 0; padding: 9px 14px; border-top: 1px solid var(--line); background: var(--paper);
+  font-size: .82rem; color: var(--ink-2);
+}
+.wr-status strong { color: var(--ink); }
+.wr-today { margin-left: auto; }
+.wr-focus-out { display: none; padding: 5px 10px; border: 1.5px solid var(--line-2); border-radius: 9px; background: var(--card); font-size: .78rem; font-weight: 700; color: var(--ink-2); }
+
+/* Mode concentration : le texte seul */
+body.wr-focus .sidebar, body.wr-focus .tabbar, body.wr-focus .topbar, body.wr-focus .wr-top, body.wr-focus .wr-banner, body.wr-focus .wr-find, body.wr-focus .wr-notes, body.wr-focus #iosInstallBanner { display: none !important; }
+body.wr-focus .app-main { margin-left: 0; padding-bottom: 0; }
+body.wr-focus .wr-sheet { border-color: transparent; box-shadow: none; background: transparent; }
+body.wr-focus .wr-mark span { background: var(--paper); }
+body.wr-focus .wr-focus-out { display: inline-block; }
+body.wr-focus .wr-status { opacity: .55; transition: opacity .2s; }
+body.wr-focus .wr-status:hover, body.wr-focus .wr-status:focus-within { opacity: 1; }
+
+/* ---------- fenêtres de l'éditeur ---------- */
+.wr-menu { display: flex; flex-direction: column; gap: 2px; margin: 6px -8px 0; }
+.wr-menu button { display: block; width: 100%; padding: 10px 12px; border: none; border-radius: 12px; background: transparent; font-size: .96rem; font-weight: 600; color: var(--ink); text-align: left; }
+.wr-menu button:hover { background: var(--paper-2); }
+.wr-menu button span { display: block; margin-top: 1px; font-size: .8rem; font-weight: 500; color: var(--ink-3); }
+.wr-chlist { display: flex; flex-direction: column; gap: 4px; margin: 10px 0 12px; }
+.wr-ch { display: flex; align-items: baseline; gap: 12px; width: 100%; padding: 11px 14px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--card); text-align: left; color: var(--ink); }
+.wr-ch:hover { border-color: var(--teal-600); }
+.wr-ch.on { border-color: var(--ink); box-shadow: inset 3px 0 0 var(--saf-400); }
+.wr-ch-t { flex: 1; min-width: 0; font-family: var(--serif); font-size: 1.02rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wr-ch-n { flex: none; font-size: .78rem; color: var(--ink-3); }
+.wr-verlist { display: flex; flex-direction: column; gap: 4px; margin: 10px 0 6px; }
+.wr-ver { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.wr-ver-m { flex: 1; min-width: 150px; }
+.wr-ver-m strong { display: block; font-size: .92rem; }
+.wr-ver-m span { font-size: .78rem; color: var(--ink-3); }
+.wr-verbody { max-height: 46vh; overflow-y: auto; margin-bottom: 4px; padding: 16px 20px; border: 1px solid var(--line); border-radius: 12px; background: #fffefb; font-family: Georgia, 'Times New Roman', serif; font-size: .95rem; line-height: 1.55; color: #1b2526; }
+.wr-verbody h1 { display: none; }
+.wr-verbody h2 { font-size: 1.15rem; margin: 14px 0 6px; }
+.wr-verbody h3, .wr-verbody h4 { font-size: 1rem; margin: 12px 0 4px; }
+.wr-verbody p { margin: 0 0 8px; }
+.wr-verbody blockquote { margin: 8px 18px; font-size: .92em; }
+.wr-verbody .notes { margin-top: 14px; padding-top: 8px; border-top: 1px solid var(--line-2); font-size: .84em; }
+.wr-verbody .separateur { text-align: center; }
+.wr-opts { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 14px; }
+.wr-opt { display: flex; align-items: flex-start; gap: 10px; padding: 11px 13px; border: 1.5px solid var(--line); border-radius: 12px; font-size: .94rem; line-height: 1.4; cursor: pointer; }
+.wr-opt:has(input:checked) { border-color: var(--teal-600); background: var(--teal-100); }
+.wr-opt input { width: 18px; height: 18px; margin-top: 2px; flex: none; accent-color: var(--teal-600); }
+.wr-opt-d { display: block; margin-top: 3px; font-size: .82rem; color: var(--ink-2); }
+.wr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+.wr-grid .form-group:last-child { grid-column: 1 / -1; }
+.wr-check { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 10px; font-size: .92rem; line-height: 1.4; cursor: pointer; }
+.wr-check input { width: 18px; height: 18px; margin-top: 2px; flex: none; accent-color: var(--teal-600); }
+#wrVerModal .modal, #wrChModal .modal, #wrImpModal .modal { max-width: 620px; }
+
+/* ---------- téléphone ---------- */
+@media (max-width: 899px) {
+  body.view-write .fab { opacity: 0; transform: translateY(16px); pointer-events: none; }
+  body.view-write .app-main { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+  #viewWrite { padding-left: 8px; padding-right: 8px; }
+  .wr { min-height: calc(100vh - 130px); }
+  .wr-top { gap: 6px; margin: 0 -8px; padding: 6px 8px; border-radius: 0; }
+  .wr-chap { order: 1; flex: 1; max-width: none; min-width: 0; }
+  .wr-side { order: 2; }
+  /* Sur téléphone, la barre d'outils tient sur une ligne qui défile ; le fondu à droite montre qu'il y a une suite */
+  .wr-tools { order: 3; flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-right: 26px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 30px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 30px), transparent); }
+  .wr-tools::-webkit-scrollbar { display: none; }
+  .wr-find { order: 4; }
+  /* Barre du bas : les compteurs et l'objectif sur une ligne, l'état de l'enregistrement dessous */
+  .wr-saved { order: 3; flex: 1 0 100%; font-size: .7rem; }
+  .wr-saved:not(:empty)::before { content: none; }
+  .wr-chars { display: none; }
+  .wr-today { margin-left: auto; }
+  /* Sur une colonne étroite, un texte justifié se troue : il s'aligne à gauche à l'écran (le compte des pages, lui, ne change pas) */
+  #wrSheet.wr-sheet .wr-doc p, #wrSheet.wr-sheet .wr-doc li { text-align: left; }
+  body.view-write .topbar { display: none; }
+  .wr-ch { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .wr-ch-t { max-width: 100%; }
+  .wr-sheet { margin-top: 10px; padding-top: 30px; padding-bottom: 70px; border-left: none; border-right: none; border-radius: 0; max-width: calc(100% - 2 * var(--wr-side)); }
+  .wr-status { bottom: calc(57px + env(safe-area-inset-bottom)); gap: 2px 12px; margin: 10px -8px 0; padding: 7px 12px; font-size: .76rem; }
+  body.wr-focus .wr-status { bottom: 0; }
+  .wr-grid { grid-template-columns: 1fr; }
+}
+
+/* ---------- impression du texte (Exporter, PDF ou impression) ---------- */
+#wrPrint { display: none; }
+@media print {
+  body.wr-printing > #wrPrint { display: block !important; background: #fff; }
+  body.wr-printing > #printReport { display: none !important; }
+}
+
+/* ---------- divers ---------- */
+.wr-wait { margin: 18vh auto; text-align: center; font-family: var(--serif); font-style: italic; font-size: 1.1rem; color: var(--ink-3); }
+.wr-chrow { display: flex; align-items: center; gap: 4px; }
+.wr-chrow .wr-ch { flex: 1; min-width: 0; }

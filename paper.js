@@ -274,7 +274,6 @@ export function plain(node) {
 
 const SCENE = '* * *';
 const BULLETS = ['•', '◦', '▪'];
-const bulletOf = depth => BULLETS[(Math.max(1, depth) - 1) % BULLETS.length];
 
 function signs(s) {
   let n = 0;
