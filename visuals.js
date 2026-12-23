@@ -154,7 +154,6 @@ export function shelfBooksHTML(books, { base = 184, intro = false } = {}) {
     const w = bookWidth(b.target);
     return `<div class="book-slot" role="listitem" style="--w:${w}px;--g:${w}">
       <button type="button" class="${bookClass(b, pct)}" style="--h:${bookHeight(i, base)}px;--p:${intro ? 0 : pct}" data-book="${escHtml(b.id)}" data-sig="${escHtml(bookSig(b))}" aria-label="${escHtml(bookLabel(b))}"><span class="book-fill"></span>${bookExtrasHTML(b)}</button>
-      <span class="book-foot" aria-hidden="true">${pct}<i>\u00A0%</i></span>
     </div>`;
   }).join('');
 }
@@ -176,8 +175,6 @@ export function updateBook(slot, b) {
     btn.querySelectorAll('.book-title, .book-mark, .book-tag').forEach(e => e.remove());
     btn.insertAdjacentHTML('beforeend', bookExtrasHTML(b));
   }
-  const foot = slot.querySelector('.book-foot');
-  if (foot) foot.innerHTML = pct + '<i>\u00A0%</i>';
 }
 
 /** Les mêmes livres pour l'image à partager : sans titre (le sujet reste privé), tailles en pixels. */
@@ -226,11 +223,10 @@ export function weekBarsHTML(days, goal = 0) {
       <span class="wk-day">${escHtml(d.label)}</span>
     </div>`;
   }).join('');
-  const line = goal > 0 ? `<i class="wk-goal" style="--g:${(goal / max).toFixed(3)}" aria-hidden="true"></i>` : '';
   const legend = reworked > 0
     ? `<p class="wk-legend"><span><i class="wk-key"></i>écrit <b>${fmtPages(written)}\u00A0p.</b></span><span><i class="wk-key wk-rw"></i>retravaillé <b>${fmtPages(reworked)}\u00A0p.</b></span></p>`
     : '';
-  return `<div class="wk-plot" tabindex="0" role="img" aria-label="Pages par jour cette semaine : ${escHtml(summary.join(', '))}">${bars}${line}</div>${legend}`;
+  return `<div class="wk-plot${written + reworked > 0 ? '' : ' is-empty'}" tabindex="0" role="img" aria-label="Pages par jour cette semaine : ${escHtml(summary.join(', '))}">${bars}</div>${legend}`;
 }
 
 /* ---------- La vélocité ---------- */
@@ -256,13 +252,7 @@ export function paceBarsHTML(weeks, need = 0) {
   return `<div class="pc-plot${need > 0 ? ' has-need' : ''}" style="--n:${weeks.length}" tabindex="0" role="img" aria-label="${escHtml(label)}">${cols}${line}</div>`;
 }
 
-/* ---------- Le niveau ---------- */
-
-/** Pastilles des grades sur la piste d'avancement (pct = position actuelle). */
-export function levelTicksHTML(pct, thresholds) {
-  return thresholds.filter(t => t > 0 && t < 100).map(t =>
-    `<i class="level-tick${pct >= t ? ' passed' : ''}" style="left:${t}%"></i>`).join('');
-}
+/* ---------- Une pastille de membre ---------- */
 
 /** Initiales d'un nom ou d'un pseudonyme, pour sa pastille (« Hypothèse Fragile » → HF). */
 export function initials(name) {

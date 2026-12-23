@@ -410,9 +410,8 @@ console.log('outline.js : plan de document OK');
   assert.equal((wk.match(/class="wk-col/g) || []).length, 7);
   assert.match(wk, /wk-col is-today/);
   assert.match(wk, /--h:0\.500/, '2 pages sur un maximum de 4');
-  assert.match(wk, /--g:0\.500/, 'ligne d\'objectif à mi-hauteur');
   assert.match(wk, /aria-label="Pages par jour cette semaine : jour0 2, jour1 0, jour2 4"/);
-  assert.ok(!/wk-goal/.test(V.weekBarsHTML(days, 0)), 'pas de ligne sans objectif');
+  assert.match(V.weekBarsHTML(days, 8), /--h:0\.250/, 'un objectif plus haut que la semaine fixe l\'échelle');
   // La vélocité : une barre par semaine, la semaine en cours en avant, le rythme à tenir en repère
   const weeks = [0, 3, 0, 6, 1.5].map((pages, i) => ({ label: 'semaine ' + i, pages, now: i === 4, off: i === 0 }));
   const pc = V.paceBarsHTML(weeks, 4);
@@ -425,10 +424,6 @@ console.log('outline.js : plan de document OK');
   assert.match(pc, /aria-label="Pages par semaine : semaine 1 3, semaine 2 0, semaine 3 6, semaine 4 1,5 ; à tenir : 4 par semaine"/);
   assert.ok(!/pc-need/.test(V.paceBarsHTML(weeks, 0)), 'pas de repère sans échéance');
   assert.match(V.paceBarsHTML(weeks.map(w => ({ ...w, pages: 0 })), 12), /--g:1\.000/, 'le repère fixe l\'échelle quand il dépasse toutes les semaines');
-  // Le niveau : une pastille par grade intermédiaire
-  const ticks = V.levelTicksHTML(45, [0, 1, 10, 25, 40, 50, 65, 80, 95, 100]);
-  assert.equal((ticks.match(/level-tick/g) || []).length, 8);
-  assert.equal((ticks.match(/passed/g) || []).length, 4, '1, 10, 25 et 40 sont franchis');
   // Initiales
   assert.equal(V.initials('Hypothèse Fragile'), 'HF');
   assert.equal(V.initials('Et al.'), 'EA');
@@ -1786,7 +1781,6 @@ console.log('live.js : suivi en direct OK');
   for (const t of ['', undefined, null, 'roman', 42]) assert.equal(Wk.workOf(t), 'these');
   const th = Wk.wordsFor('');
   assert.equal(th.my, 'Ma thèse');
-  assert.equal(th.menuDl, 'Dépôt, objectif et rythme');
   assert.equal(th.dl.date, 'date de dépôt');
   assert.equal(th.reader.sentLabel, 'Chez la direction');
   assert.equal(th.reader.sendPages, 'Envoyer mes pages à ma direction');
@@ -1806,7 +1800,6 @@ console.log('live.js : suivi en direct OK');
   assert.equal(Wk.wordsFor('memoire').dl.n, 'rendu');
   assert.equal(Wk.wordsFor('rapport').reader.my, 'mon tuteur ou ma tutrice');
   assert.equal(Wk.wordsFor('livre').dl.the, 'l\'échéance');
-  assert.equal(Wk.wordsFor('livre').menuDl, 'Échéance, objectif et rythme');
   assert.equal(Wk.wordsFor('livre').marginDl, 'Marge avant l\'échéance');
 
   // Activités : la thèse garde sa liste, à l'identique ; les autres ont la leur, sans genre inconnu de core.js
@@ -2056,10 +2049,12 @@ console.log('work.js, humour.js : types d\'écrit OK');
   assert.equal(P.toMarkdown({ title: '', chapters: [{ title: back.title, doc: back.doc }] }), md, 'Markdown : l\'aller-retour rend le même texte');
   assert.deepEqual(P.count(back.doc), P.count(rich));
   const mdIn = P.fromMarkdown('---\ntitle: x\n---\nTitre\n=====\n\nUn *mot* et ~~un autre~~, ==surligné==.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n![image](x.png)\n\n1. un\n2. deux\n   - dedans\n\nSuite[^n].\n\n[^n]: La note.\n');
-  assert.deepEqual(mdIn.lost, { tables: 1, images: 1 });
-  assert.deepEqual(mdIn.content.map(b => b.type), ['heading', 'paragraph', 'paragraph', 'paragraph', 'ordered_list', 'paragraph']);
-  assert.equal(mdIn.content[4].content[1].content[1].type, 'bullet_list', 'liste imbriquée');
-  assert.deepEqual(mdIn.content[5].content[1], { type: 'footnote', content: [t('La note.')] });
+  assert.deepEqual(mdIn.lost, { images: 1 });
+  assert.deepEqual(mdIn.content.map(b => b.type), ['heading', 'paragraph', 'table', 'ordered_list', 'paragraph']);
+  assert.deepEqual(mdIn.content[2].content.map(r => r.content.map(c => [c.type, c.content[0].content[0].text])),
+    [[['table_header', 'a'], ['table_header', 'b']], [['table_cell', '1'], ['table_cell', '2']]]);
+  assert.equal(mdIn.content[3].content[1].content[1].type, 'bullet_list', 'liste imbriquée');
+  assert.deepEqual(mdIn.content[4].content[1], { type: 'footnote', content: [t('La note.')] });
   const pl = P.fromPlain('Premier paragraphe.\nDeuxième.\r\n\r\n***\n\nTroisième.');
   assert.deepEqual(pl.content.map(b => b.type), ['paragraph', 'paragraph', 'scene_break', 'paragraph']);
   const wrapped = Array.from({ length: 4 }, () => Array.from({ length: 5 }, () => 'Une ligne coupée à la marge, comme dans un vieux fichier texte.').join('\n')).join('\n\n');
@@ -2094,6 +2089,141 @@ console.log('work.js, humour.js : types d\'écrit OK');
 
   assert.equal(P.fileName('Mémoire : l\'été / "final" ?', 'docx'), 'Memoire l ete final.docx');
   assert.equal(P.fileName('', 'md'), 'texte.md');
+
+  // ── Tableaux ──
+  const cell = (content, attrs = {}, type = 'table_cell') => ({ type, attrs: { colspan: 1, rowspan: 1, colwidth: null, ...attrs }, content: [].concat(content).map(c => (typeof c === 'string' ? p(...(c ? [t(c)] : [])) : c)) });
+  const head = (content, attrs) => cell(content, attrs, 'table_header');
+  const row = (...cells) => ({ type: 'table_row', content: cells });
+  const table = (...rows) => ({ type: 'table', content: rows });
+  const inDoc = (...content) => P.cleanDoc({ type: 'doc', content });
+  const blank = { type: 'paragraph', attrs: { align: null } };
+
+  // Nettoyage : un quadrillage toujours complet
+  {
+    const lame = inDoc(p(t('Avant.')), table(row(cell('a'), cell('b'), cell('c')), row(cell('d')), 'bruit', row(cell('e', { colspan: 9 }), cell('f'))), p(t('Après.')));
+    const g = P.gridOf(lame.content[1]);
+    assert.equal(g.cols, 10, 'la rangée la plus large fait la largeur');
+    assert.deepEqual(g.rows.map(r => r.cells.reduce((n, c) => n + c.span, 0)), [10, 10, 10], 'les cases manquantes sont ajoutées');
+    assert.deepEqual(P.cleanDoc(lame), lame, 'nettoyer deux fois ne change rien');
+    assert.deepEqual(inDoc(table()), P.emptyDoc(), 'un tableau sans rangée disparaît');
+    // Une cellule fusionnée ne descend pas sous la dernière rangée, ni ne passe sur sa voisine
+    const low = inDoc(table(row(cell('a', { rowspan: 7 }), cell('b')), row(cell('c')))).content[0];
+    assert.equal(low.content[0].content[0].attrs.rowspan, 2);
+    assert.deepEqual(P.gridOf(low).rows[1].cells.map(c => [c.col, !!c.cont]), [[0, true], [1, false]]);
+    const over = inDoc(table(row(cell('a'), cell('b', { rowspan: 2 }), cell('c')), row(cell('d', { colspan: 3 }), cell('e')))).content[0];
+    assert.equal(over.content[1].content[0].attrs.colspan, 1, 'une fusion s\'arrête au bord de la cellule venue du dessus');
+    assert.deepEqual(P.gridOf(over).rows.map(r => r.cells.map(c => c.span).reduce((a, b) => a + b)), [3, 3]);
+    // Largeurs : toutes les colonnes, ou aucune
+    const wide = inDoc(table(row(cell('a', { colwidth: [300] }), cell('b'), cell('c', { colwidth: [100] })))).content[0];
+    assert.deepEqual(wide.content[0].content.map(c => c.attrs.colwidth), [[300], [200], [100]]);
+    assert.deepEqual(P.gridOf(wide).widths.map(x => Math.round(x * 100)), [50, 33, 17]);
+    assert.deepEqual(inDoc(table(row(cell('a', { colwidth: [0, 'x'] })))).content[0].content[0].content[0].attrs.colwidth, null);
+    // Dans une cellule : des paragraphes et des listes, jamais un titre ni un autre tableau
+    const deep = inDoc(table(row(cell([h(2, 'Titre'), { type: 'blockquote', content: [p(t('cité'))] }, { type: 'bullet_list', content: [li(p(t('un')))] }, { type: 'page_break' }, table(row(cell('dedans'), cell('aussi')))])))).content[0].content[0].content[0];
+    assert.deepEqual(deep.content.map(b => b.type), ['paragraph', 'paragraph', 'bullet_list', 'paragraph', 'paragraph']);
+    assert.deepEqual(inDoc({ type: 'blockquote', content: [table(row(cell('a'), cell('b')))] }).content[0], { type: 'blockquote', content: [p(t('a')), p(t('b'))] }, 'dans une citation, un tableau devient des paragraphes');
+    // Une feuille de tableur entière reste du texte
+    const huge = inDoc(table(...Array.from({ length: 5 }, () => row(...Array.from({ length: 60 }, (_, i) => cell(`c${i}`))))));
+    assert.deepEqual([huge.content.length, huge.content[0].type], [5, 'paragraph']);
+    assert.match(huge.content[0].content[0].text, /^c0\tc1\tc2/);
+  }
+
+  const grid = inDoc(
+    p(t('Un paragraphe avant le tableau.')),
+    table(
+      row(head('Enquête', { colwidth: [200] }), head('Effectif', { colwidth: [100] }), head('Remarque', { colwidth: [100] })),
+      row(cell([p(t('Lycée '), t('Zola', 'strong'), note('Terrain de 2025.'))], { rowspan: 2 }), cell([{ type: 'paragraph', attrs: { align: 'right' }, content: [t('128')] }]), cell([{ type: 'bullet_list', content: [li(p(t('dense'))), li(p(t('a | b')))] }])),
+      row(cell('Deux colonnes réunies', { colspan: 2 })),
+      row(cell('Total'), cell([{ type: 'paragraph', attrs: { align: 'right' }, content: [t('256')] }]), cell('')),
+    ),
+    p(t('Un paragraphe après.')),
+  );
+  const tb = { title: '', chapters: [{ title: 'Résultats', doc: grid }] };
+
+  // Mots, plan et empreintes comptent les cellules
+  assert.deepEqual(P.count(grid), { words: 25, chars: [...'Un paragraphe avant le tableau.EnquêteEffectifRemarqueLycée ZolaTerrain de 2025.128densea | bDeux colonnes réuniesTotal256Un paragraphe après.'].length });
+  assert.equal(P.measure(grid, P.LAYOUT).words, 25);
+  assert.equal(P.measure(grid, P.LAYOUT).notes, 1);
+  assert.deepEqual(P.flat(grid).map(x => x.kind), ['body', 'table', 'body'], 'un tableau compte pour un bloc');
+  assert.equal(P.paras(grid).length, 13);
+  {
+    const { comparePrints } = await import('../prints.js');
+    const phrase = 'une cellule qui contient une vraie phrase de dix mots ou plus encore';
+    const d = comparePrints(P.printsOf(inDoc(table(row(cell('a'), cell('b'))))), P.printsOf(inDoc(table(row(cell('a'), cell(phrase))))));
+    assert.ok(d.written >= 11, `ce qui s'écrit dans une cellule est compté : ${JSON.stringify(d)}`);
+  }
+
+  // Pages : un tableau prend de la place, coupe entre deux rangées et répète sa ligne de titre
+  {
+    const rows = n => Array.from({ length: n }, (_, i) => row(cell(`Ligne ${i}`), cell(lorem(12)), cell(String(i))));
+    const titled = (n, top) => inDoc(...top, table(row(head('Rang'), head('Phrase'), head('N')), ...rows(n)));
+    const one = P.measure(titled(5, []), P.LAYOUT);
+    assert.ok(one.pages > 0.15 && one.pages < 0.5, `six rangées : ${one.pages}`);
+    const three = P.measure(titled(100, [p(t('Avant.'))]), P.LAYOUT);
+    assert.equal(three.breaks.length, three.total - 1);
+    for (const [b, r, n] of three.breaks) { assert.deepEqual([b, n], [1, 101], 'le repère dit la rangée'); assert.ok(r > 0 && r < 101); }
+    // Rangées d'une ligne : la ligne de titre répétée prend la place d'une rangée sur chaque page suivante
+    const thin = Array.from({ length: 150 }, (_, i) => row(cell('mot'), cell(String(i))));
+    const perPage = m => m.breaks.slice(1).map(([, r], i) => r - m.breaks[i][1]);
+    const plainTop = perPage(P.measure(inDoc(p(t('Avant.')), table(row(cell('Mot'), cell('N')), ...thin)), P.LAYOUT));
+    const headTop = perPage(P.measure(inDoc(p(t('Avant.')), table(row(head('Mot'), head('N')), ...thin)), P.LAYOUT));
+    assert.ok(plainTop.length >= 2 && plainTop.every(k => k === plainTop[0]), JSON.stringify(plainTop));
+    assert.deepEqual(headTop.slice(0, 2), plainTop.slice(0, 2).map(k => k - 1), 'la ligne de titre revient en haut de chaque page');
+    // Une cellule fusionnée plus haute que ses rangées : elles s'agrandissent
+    const talls = up => P.measure(inDoc(table(row(cell(lorem(80), { rowspan: up }), cell('a')), ...Array.from({ length: up - 1 }, () => row(cell('b'))), row(cell('fin'), cell('fin')))), P.LAYOUT).pages;
+    assert.ok(Math.abs(talls(2) - talls(4)) < 0.012, `${talls(2)} ${talls(4)}`);
+    // Un titre reste avec la première rangée de son tableau, et la ligne de titre avec la première rangée de données
+    const opens = Array.from({ length: 14 }, (_, i) => i + 15).map(n => [n, P.measure(inDoc(...Array.from({ length: n }, () => p(t('Une ligne.'))), h(1, 'Résultats'), table(row(head('A'), head('B')), row(cell(lorem(60)), cell(lorem(60))))), P.LAYOUT).breaks[0]]);
+    assert.ok(opens.every(([n, b]) => !b || b[0] <= n || (b[0] === n + 1 && b[1] >= 1 + (b[1] === 1))), JSON.stringify(opens));
+    assert.ok(opens.some(([n, b]) => b && b[0] === n && b[1] === 0), 'le titre suit son tableau à la page suivante');
+  }
+
+  // Exports
+  assert.match(P.toText(tb), /\n\nEnquête\tEffectif\tRemarque\nLycée Zola\[1\]\t128\tdense a \| b\n\tDeux colonnes réunies\nTotal\t256\n\nUn paragraphe après\./);
+  const tmd = P.toMarkdown(tb);
+  assert.match(tmd, /\n\n\| Enquête \| Effectif \| Remarque \|\n\| --- \| ---: \| --- \|\n\| Lycée \*\*Zola\*\*\[\^1\] \| 128 \| - dense<br>- a \\\| b \|\n\| {2}\| Deux colonnes réunies \| {2}\|\n\| Total \| 256 \| {2}\|\n\nUn paragraphe après\.\n/);
+  const thtml = P.toHtmlBody(tb);
+  assert.match(thtml, /<table>\n<colgroup><col style="width:50\.00%"><col style="width:25\.00%"><col style="width:25\.00%"><\/colgroup>\n<thead><tr><th scope="col"><p>Enquête<\/p><\/th>/);
+  assert.match(thtml, /<td rowspan="2"><p>Lycée <strong>Zola<\/strong><sup class="appel">/);
+  assert.match(thtml, /<td><p style="text-align:right">128<\/p><\/td><td><ul><li><p>dense<\/p><\/li><li><p>a \| b<\/p><\/li><\/ul><\/td><\/tr>/);
+  assert.match(thtml, /<tr><td colspan="2"><p>Deux colonnes réunies<\/p><\/td><\/tr>/);
+  assert.match(P.toHtml(tb, P.LAYOUT), /table\{width:100%[^}]*table-layout:fixed/);
+
+  // Markdown : l'aller-retour garde les colonnes, le titre, les listes, l'alignement commun à une colonne
+  {
+    const plainGrid = inDoc(table(row(head('Mot'), head('Nombre')), row(cell([{ type: 'paragraph', attrs: { align: null }, content: [t('un | deux', 'em')] }, p(t('suite'))]), cell([{ type: 'paragraph', attrs: { align: 'right' }, content: [t('1')] }])), row(cell([{ type: 'ordered_list', attrs: { order: 1 }, content: [li(p(t('a'))), li(p(t('b')))] }]), cell([{ type: 'paragraph', attrs: { align: 'right' }, content: [t('22')] }]))));
+    const md1 = P.toMarkdown({ title: '', chapters: [{ title: '', doc: plainGrid }] });
+    assert.match(md1, /\| --- \| ---: \|/);
+    const again = inDoc(...P.fromMarkdown(md1).content);
+    assert.equal(P.toMarkdown({ title: '', chapters: [{ title: '', doc: again }] }), md1);
+    assert.deepEqual(P.count(again), P.count(plainGrid));
+    assert.equal(again.content[0].content[1].content[0].content.length, 2, 'deux paragraphes dans la cellule');
+    // Sans ligne de titre : celle du format reste vide, et disparaît à la relecture
+    const noHead = P.toMarkdown({ title: '', chapters: [{ title: '', doc: inDoc(table(row(cell('a'), cell('b')))) }] });
+    assert.match(noHead, /^\| {2}\| {2}\|\n\| --- \| --- \|\n\| a \| b \|/);
+    assert.deepEqual(inDoc(...P.fromMarkdown(noHead).content).content[0].content.map(r => r.content.map(c => c.type)), [['table_cell', 'table_cell']]);
+    // Un tableau sans barres au bord ; des barres dans un texte ordinaire ne font pas un tableau
+    assert.equal(P.fromMarkdown('a | b\n--- | ---\n1 | 2\n').content[0].type, 'table');
+    assert.deepEqual(P.fromMarkdown('Entre a | b, il faut choisir.\nEt voilà.\n').content.map(b => b.type), ['paragraph']);
+    assert.deepEqual(P.fromMarkdown('Un titre\n---\n\nTexte.\n').content.map(b => b.type), ['heading', 'paragraph']);
+  }
+
+  // Word : un vrai tableau, avec sa grille
+  {
+    const out = await P.toDocx({ title: '', chapters: [{ title: 'Résultats', doc: grid }, { title: 'Suite', doc: inDoc(table(row(cell('a'))), table(row(cell('b')))) }] }, P.LAYOUT);
+    const z = openZip(out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength));
+    const x = await z.text('word/document.xml');
+    assert.match(x, /<w:tblGrid><w:gridCol w:w="4535"\/><w:gridCol w:w="2268"\/><w:gridCol w:w="2267"\/><\/w:tblGrid>/);
+    assert.match(x, /<w:tr><w:trPr><w:cantSplit\/><w:tblHeader\/><\/w:trPr><w:tc><w:tcPr><w:tcW w:w="4535" w:type="dxa"\/><w:shd [^>]*\/><\/w:tcPr><w:p><w:pPr><w:pStyle w:val="TableauTitre"\/>/);
+    assert.match(x, /<w:vMerge w:val="restart"\/>/);
+    assert.match(x, /<w:vMerge\/><\/w:tcPr><w:p>/);
+    assert.match(x, /<w:gridSpan w:val="2"\/>/);
+    assert.equal((x.match(/<w:tbl>/g) || []).length, 3);
+    assert.ok(!/<\/w:tbl><w:tbl>/.test(x), 'deux tableaux voisins restent deux tableaux');
+    assert.match(x, /<\/w:tbl><w:p>(?:(?!<w:tbl>).)*<w:sectPr/, 'le document ne finit pas sur un tableau');
+    assert.equal((x.match(/<w:tc>/g) || []).length, (x.match(/<\/w:tc>/g) || []).length);
+    assert.match(await z.text('word/styles.xml'), /w:styleId="Grille"/);
+  }
 }
 console.log('paper.js : la feuille de l\'éditeur OK');
 
@@ -2256,6 +2386,27 @@ console.log('paper.js : la feuille de l\'éditeur OK');
   await a.push('c1');
   assert.equal(cloud.has(`users/moi/texts/c1/v/${kept1.id}`), false);
   assert.equal(cloud.get('users/moi/texts/c1').vers.some(v => v.id === kept1.id), false);
+
+  // Un texte avec un tableau change de forme : une version du site qui ne sait pas les afficher n'y touchera pas
+  {
+    const withTable = { type: 'doc', content: [{ type: 'table', content: [{ type: 'table_row', content: ['a', 'b'].map(x => ({ type: 'table_cell', attrs: { colspan: 1, rowspan: 1, colwidth: null }, content: [{ type: 'paragraph', attrs: { align: null }, content: [{ type: 'text', text: x }] }] })) }] }, { type: 'paragraph', attrs: { align: null } }] };
+    await a.save('ct', { doc: docOf('Un mot sur "type":"table", écrit dans le texte.'), w: 8, c: 40, title: 'T' });
+    await a.push('ct');
+    assert.equal(cloud.get('users/moi/texts/ct').v, 1, 'un texte qui en parle seulement garde la première forme');
+    await a.save('ct', { doc: withTable, w: 2, c: 2, title: 'T' });
+    const ver = await a.keep('ct', withTable, 2, 'Avec tableau');
+    await a.push('ct');
+    assert.equal(cloud.get('users/moi/texts/ct').v, 2);
+    assert.equal(cloud.get(`users/moi/texts/ct/v/${ver.id}`).v, 2);
+    const other = device('appareilt');
+    await other.open();
+    await other.setMode('account');
+    assert.equal((await other.refresh('ct')).kind, 'first');
+    assert.deepEqual((await other.load('ct')).doc, withTable, 'relu à l\'identique sur un autre appareil');
+    await a.save('ct', { doc: docOf('Sans tableau.'), w: 2, c: 13, title: 'T' });
+    await a.push('ct');
+    assert.equal(cloud.get('users/moi/texts/ct').v, 1, 'le tableau retiré, toutes les versions le lisent');
+  }
 
   // Un texte du compte illisible ici (site plus récent ailleurs, contenu abîmé) n'est jamais remplacé
   for (const bad of [{ v: 99, body: '{}' }, { v: 1, z: Bytes.fromUint8Array(new Uint8Array([1, 2, 3])) }, { v: 1, body: 'pas du JSON' }]) {

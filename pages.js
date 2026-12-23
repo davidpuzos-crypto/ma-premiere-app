@@ -311,7 +311,8 @@ export function breakLines(items, w1, w, o = {}) {
    MESURE — chaque bloc reçoit ses hauteurs de ligne
    Blocs en entrée (voir docx.js) :
      { t: 'p', s, hd, r: items, sb, sa, lr, lv, il, ir, fi, num, kn, kl, wc, pb, cs, st, mf, mz, notes: [[blocs]] }
-     { t: 'tbl', s, w, rows: [{ min, exact, cant, cells: [{ w, pt, pb, pl, pr, blocks }] }] }
+     { t: 'tbl', s, w, gap, rows: [{ min, exact, cant, hdr, kn, cells: [{ w, up, pt, pb, pl, pr, blocks }] }] }
+       (hdr : rangée de titre, répétée en haut de chaque page ; kn : solidaire de la suivante ; up : rangées couvertes)
 ------------------------------------------------------------ */
 const sum = a => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s; };
 
@@ -352,7 +353,9 @@ function measureBlock(b, width, opt) {
     const rows = b.rows.map(r => {
       let hmax = 0;
       let mk = 0;
+      let nt = 0;                    // notes de bas de page appelées dans la rangée
       const hd = [];
+      const tall = [];               // cellules fusionnées sur plusieurs rangées : [rangées, hauteur]
       const n = r.cells.length || 1;
       let given = 0;
       for (const c of r.cells) given += c.w || 0;
@@ -364,18 +367,31 @@ function measureBlock(b, width, opt) {
         const ms = c.blocks.map(x => measureBlock(x, inner, opt));
         let cmk = 0;
         for (const m of ms) {
-          if (m.t === 'p') { for (const e of m.ev) if (e[1] === 'mk') cmk++; if (m.hd !== undefined) hd.push(m.hd); }
+          if (m.t === 'p') { for (const e of m.ev) if (e[1] === 'mk') cmk++; if (m.hd !== undefined) hd.push(m.hd); nt += sum(m.notes); }
           else for (const rr of m.rows) { cmk += rr.mk; hd.push(...rr.hd); }
         }
         if (cmk > mk) mk = cmk;
         const ch = (c.pt || 0) + stackHeight(ms) + (c.pb || 0);
-        if (ch > hmax) hmax = ch;
+        if (c.up > 1) tall.push([c.up, ch]);
+        else if (ch > hmax) hmax = ch;
       }
       let hrow = r.exact ? (r.min || hmax) : Math.max(hmax, r.min || 0);
       hrow += opt.rowExtra;
-      return { h: hrow, mk, hd, cant: !!r.cant };
+      return { h: hrow, mk, hd, nt, tall, cant: !!r.cant, hdr: !!r.hdr, kn: !!r.kn };
     });
-    return { t: 'tbl', s: b.s, rows };
+    // Une cellule fusionnée plus haute que ses rangées : la dernière s'agrandit
+    rows.forEach((r, i) => {
+      for (const [up, ch] of r.tall) {
+        const under = rows.slice(i, i + up);
+        const lack = ch + opt.rowExtra - sum(under.map(x => x.h));
+        if (lack > 0) under[under.length - 1].h += lack;
+      }
+    });
+    // Rangées de titre répétées en haut de chaque page (jamais tout le tableau, ni la moitié d'une page)
+    let hr = 0;
+    while (hr < rows.length && rows[hr].hdr) hr++;
+    if (hr === rows.length) hr = 0;
+    return { t: 'tbl', s: b.s, rows, hr, hh: sum(rows.slice(0, hr).map(r => r.h)), gap: b.gap || 0 };
   }
   const fi = b.fi || 0;
   const w = Math.max(20, width - (b.il || 0) - (b.ir || 0));
@@ -456,7 +472,8 @@ function simulate(M, geos, opt) {
   };
   const here = () => page + Math.min(1, y / g.H);
   const mark = hd => { if (hd !== undefined && !starts.has(hd)) starts.set(hd, here()); };
-  const headLines = m => (m.t === 'tbl' ? (m.rows[0] ? m.rows[0].h : 0) : m.sb + sum(m.h.slice(0, m.wc ? 2 : 1)));
+  const rowNeed = (m, i) => m.rows[i].h + (m.rows[i].kn && m.rows[i + 1] ? m.rows[i + 1].h : 0);
+  const headLines = m => (m.t === 'tbl' ? (m.rows[0] ? rowNeed(m, 0) : 0) : m.sb + sum(m.h.slice(0, m.wc ? 2 : 1)));
 
   for (let i = 0; i < M.length; i++) {
     const m = M[i];
@@ -472,10 +489,17 @@ function simulate(M, geos, opt) {
       cur = m.s;
     }
     if (m.t === 'tbl') {
-      for (const r of m.rows) {
+      if (m.gap && !top) y += m.gap;
+      const again = m.hh < g.H * 0.5 ? m.hh : 0;
+      for (let ri = 0; ri < m.rows.length; ri++) {
+        const r = m.rows[ri];
+        bl = ri;
+        const nt = r.nt ? r.nt + (foot ? 0 : opt.noteSep) : 0;
         let avail = g.H - y - foot;
-        if (r.h > avail + 0.5) {
-          if (r.cant || r.h < 40 || avail < 30 || r.h <= g.H * 0.2) { if (!top) { newPage(); avail = g.H - foot; } }
+        if (rowNeed(m, ri) + nt > avail + 0.5) {
+          if (r.cant || r.h < 40 || avail < 30 || r.h <= g.H * 0.2) {
+            if (!top) { newPage(); if (ri >= m.hr) y = again; avail = g.H - y - foot; }
+          }
         }
         for (const hd of r.hd) mark(hd);
         if (r.h <= avail + 0.5) y += r.h;
@@ -485,9 +509,11 @@ function simulate(M, geos, opt) {
           while (rem > g.H - foot) { rem -= g.H - foot; newPage(); }
           y = rem;
         }
+        if (nt) foot += Math.min(nt, Math.max(0, g.H - y - foot));
         top = false;
         hollow = false;
       }
+      bl = m.rows.length;
       lastSa = 0;
       continue;
     }
@@ -1127,7 +1153,7 @@ export function paginate(layout, count, opts = {}) {
  * Renvoie { total: pages entières, end: position de la fin du texte (2,6 = aux six dixièmes de la troisième page),
  *           gap: blanc laissé par les sauts de page voulus (compris dans end),
  *           starts: position de chaque titre, breaks: [bloc, ligne, lignes du bloc] où s'ouvre chaque page à
- *           partir de la deuxième }.
+ *           partir de la deuxième (pour un tableau : la rangée et le nombre de rangées) }.
  */
 export function layoutPages(blocks, count = 0, sheet = A4) {
   if (!blocks.length) return { total: 0, end: 0, gap: 0, starts: new Array(count).fill(0), breaks: [] };
@@ -1144,7 +1170,7 @@ export function layoutPages(blocks, count = 0, sheet = A4) {
     starts.push(v);
     prev = v;
   }
-  return { total: sim.total, end: sim.last, gap: sim.gap, starts, breaks: breaks.map(([b, l]) => [b, l, M[b] && M[b].h ? M[b].h.length : 0]) };
+  return { total: sim.total, end: sim.last, gap: sim.gap, starts, breaks: breaks.map(([b, l]) => [b, l, M[b] ? (M[b].h || M[b].rows).length : 0]) };
 }
 
 /** Longueur de chaque partie d'après les positions de leurs titres. */

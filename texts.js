@@ -25,7 +25,9 @@ import { cleanDoc } from './paper.js';
 import { canInflate, canDeflate, inflateRaw, deflateRaw } from './zip.js';
 
 const DB_NAME = 'jdb-texts';
-const FORMAT = 1;                 // forme des textes du compte ; une version plus récente du site pourra l'augmenter
+// Forme des textes du compte. Un appareil resté sur une version du site qui ne la connaît pas laisse le texte tel quel.
+const FORMAT = 2;                 // 1 : texte sans tableau (lu par toutes les versions) ; 2 : texte avec tableaux
+const formatOf = body => (body.includes('"type":"table"') ? 2 : 1);      // entre guillemets : jamais dans le texte lui-même, où ils sont échappés
 const MAX_BODY = 900000;          // en octets : un document Firestore tient 1 Mio ; au-delà, le texte reste sur l'appareil
 export const MAX_VERSIONS = 30;
 const HOUR = 3600000;
@@ -206,7 +208,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     if (mode !== 'account') return;
     inLane(async () => {
       const p = await pack(body);
-      if (p) fs.setDoc(cloudVer(ch, v.id), { v: FORMAT, t: v.t, w: v.w, n: v.n, k: v.k, ...p }).catch(() => {});
+      if (p) fs.setDoc(cloudVer(ch, v.id), { v: formatOf(body), t: v.t, w: v.w, n: v.n, k: v.k, ...p }).catch(() => {});
     }).catch(e => console.warn('Textes : version vers le compte', e));
   };
   const dropVersion = (ch, id) => { if (mode === 'account') inLane(() => { fs.deleteDoc(cloudVer(ch, id)).catch(() => {}); }); };
@@ -302,12 +304,13 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
       return { ...old, rev: (old.rev || 0) + 1 };      // pris tout de suite : un second envoi avant la réponse du serveur porte le suivant
     });
     if (state !== 'send') return { state };
-    const packed = await pack(JSON.stringify(rec.doc));
+    const body = JSON.stringify(rec.doc);
+    const packed = await pack(body);
     if (!packed) return { state: 'too-big' };
     const ids = list => cleanVers(list).map(v => v.id + v.n).join(' ');
     const sentAt = rec.at;
     const sentVers = ids(rec.vers);
-    const sent = fs.setDoc(cloudDoc(ch), { v: FORMAT, ...packed, w: rec.w, c: rec.c, at: rec.at, rev: rec.rev, dev, title: rec.title || '', vers: cleanVers(rec.vers).slice(0, MAX_VERSIONS) }).then(async () => {
+    const sent = fs.setDoc(cloudDoc(ch), { v: formatOf(body), ...packed, w: rec.w, c: rec.c, at: rec.at, rev: rec.rev, dev, title: rec.title || '', vers: cleanVers(rec.vers).slice(0, MAX_VERSIONS) }).then(async () => {
       // Ce qui a changé pendant l'envoi (texte ou versions) reste à envoyer
       await change(ch, cur => (cur ? { ...cur, dirty: cur.at === sentAt ? false : cur.dirty, vd: ids(cur.vers) === sentVers ? false : cur.vd } : null));
       return 'saved';

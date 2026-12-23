@@ -10,3 +10,4 @@ export * from 'prosemirror-inputrules';
 export * from 'prosemirror-dropcursor';
 export * from 'prosemirror-gapcursor';
 export * from 'prosemirror-search';
+export * from 'prosemirror-tables';
