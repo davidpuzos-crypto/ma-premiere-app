@@ -2603,20 +2603,21 @@ console.log('paper.js : polices, couleurs, images OK');
   const reduce = async blob => ({ bytes: png(blob.n), type: 'image/png', w: 800, h: 400 });
   const make = (uid, more = {}) => { const im = I.createImages({ fs, db: {}, uid, now, reduce, ...more }); im.setMode('device'); return im; };
 
-  // Ce qu'un fichier dit de lui-même (lieu, date, appareil) se voit : l'image sera redessinée sans
+  // Ce qu'un fichier dit de lui-même (lieu, date, appareil) est retiré : un PNG sans qu'un point change, un JPEG en le redessinant
   const seg = (m, ...body) => [0xFF, m, 0, body.length + 2, ...body];
   const jpg = (...segs) => new Uint8Array([0xFF, 0xD8, ...segs.flat(), 0xFF, 0xDA, 0, 4, 1, 2, 0xFF, 0xE1, 0, 2, 0xFF, 0xD9]);
-  const chunk = (name, n) => [0, 0, 0, n, ...[...name].map(x => x.charCodeAt(0)), ...Array(n).fill(0), 0, 0, 0, 0];
+  const chunk = (name, n) => [0, 0, 0, n, ...[...name].map(x => x.charCodeAt(0)), ...Array(n).fill(7), 1, 2, 3, 4];
   const pngOf = (...names) => new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, ...names.flatMap(n => chunk(n, 6))]);
-  assert.deepEqual([
-    I.hasNotes(jpg(seg(0xE0, 1, 2), seg(0xDB, 3)), 'image/jpeg'),
-    I.hasNotes(jpg(seg(0xE0, 1, 2), seg(0xE1, 0x45, 0x78, 0x69, 0x66)), 'image/jpeg'),
-    I.hasNotes(jpg(seg(0xED, 0x50)), 'image/jpeg'),
-    I.hasNotes(pngOf('IHDR', 'IDAT', 'IEND', 'tEXt'), 'image/png'),
-    I.hasNotes(pngOf('IHDR', 'IDAT', 'eXIf', 'IEND'), 'image/png'),
-    I.hasNotes(pngOf('IHDR', 'iTXt', 'IDAT', 'IEND'), 'image/png'),
-    I.hasNotes(new Uint8Array(4), 'image/png'),
-  ], [false, true, true, false, true, true, false]);
+  const plain = jpg(seg(0xE0, 1, 2), seg(0xDB, 3));
+  assert.deepEqual(I.bare(plain, 'image/jpeg'), plain, 'rien à retirer : le fichier reste tel quel');
+  assert.equal(I.bare(jpg(seg(0xE0, 1, 2), seg(0xE1, 0x45, 0x78, 0x69, 0x66)), 'image/jpeg'), null, 'Exif : à redessiner');
+  assert.equal(I.bare(jpg(seg(0xED, 0x50)), 'image/jpeg'), null, 'IPTC : à redessiner');
+  const bareOf = (...names) => I.bare(pngOf(...names), 'image/png');
+  assert.deepEqual(bareOf('IHDR', 'PLTE', 'IDAT', 'IEND'), pngOf('IHDR', 'PLTE', 'IDAT', 'IEND'));
+  assert.deepEqual(bareOf('IHDR', 'tEXt', 'IDAT', 'eXIf', 'tIME', 'IEND'), pngOf('IHDR', 'IDAT', 'IEND'));
+  assert.deepEqual(bareOf('IHDR', 'iTXt', 'IDAT', 'IDAT', 'IEND', 'tEXt'), pngOf('IHDR', 'IDAT', 'IDAT', 'IEND'), 'rien après la fin de l\'image');
+  assert.equal(bareOf('IHDR', 'IDAT'), null, 'fichier incomplet');
+  assert.equal(I.bare(pngOf('IHDR', 'IDAT', 'IEND').subarray(0, 40), 'image/png'), null, 'fichier coupé');
 
   // Sur l'appareil seulement
   const a = make('moi');

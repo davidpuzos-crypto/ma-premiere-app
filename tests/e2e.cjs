@@ -2031,7 +2031,18 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
 
     // 5. Mes séances : les jours, l'heure, la durée, et un horaire par jour. Tout s'enregistre au fil des gestes
     await page.click('#agSes .day-chip[title="samedi"]');
+    // Une séance retirée un mercredi, puis tous les mercredis, puis une séance remise ce jour-là : une seule réponse à l'écran
+    await page.click(cell('2026-12-23'));
+    await page.click('#agDay >> text=Modifier');
+    await page.click('#agDay >> text=Retirer la séance');
     await page.click('#agSes .day-chip[title="mercredi"]');
+    await page.click('#agDay [data-ag="session-on"]');
+    assert.doesNotMatch(await text('#agDay'), /Pas de séance/);
+    d = await saved();
+    assert.deepEqual([d.sessions.map(x => x.d), d.pauses], [['2026-12-17', '2026-12-19', '2026-12-23'], []]);
+    await page.click('#agDay >> text=Retirer la séance');
+    d = await saved();
+    assert.deepEqual([d.sessions.map(x => x.d), d.pauses], [['2026-12-17', '2026-12-19'], []]);
     await page.fill('#agTime', '08:30');
     await page.selectOption('#agDur', '120');
     d = await saved();
@@ -5705,6 +5716,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await tab('agenda');
     await page.waitForSelector('#viewAgenda:not(.hidden) .ag-cell');
     assert.deepEqual([await hash(), await active()], ['#agenda', ['agenda']]);
+    if (tel) assert.ok(await page.isVisible('.topbar'), 'un texte ouvert masque l\'en-tête du site ; les autres pages le retrouvent');
     await page.click('#agSes [data-ag="export"]');
     await page.waitForSelector('#calendarModal:not(.hidden)');
     await page.goBack();

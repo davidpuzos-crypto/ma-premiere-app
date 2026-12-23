@@ -28,25 +28,33 @@ export const ACCEPT = 'image/jpeg,image/png,image/gif,image/webp';     // sans H
 const KEPT = ['image/png', 'image/jpeg'];
 
 /**
- * Un fichier garde-t-il des notes sur lui-même (lieu, date, appareil, auteur) ? On ne garde alors que l'image, redessinée.
- * JPEG : segments APP1 (Exif, XMP) et APP13 (IPTC). PNG : textes, dates et Exif.
+ * L'image sans ce que son fichier dit d'elle (lieu, date, appareil, auteur). Un PNG perd ces notes sans qu'un seul point
+ * change : un graphique reste net. Un JPEG qui en porte doit être redessiné, car le sens dans lequel tenir la photo y est
+ * écrit aussi : null, comme pour un fichier que l'on ne sait pas parcourir.
  */
-export function hasNotes(b, type) {
+export function bare(b, type) {
   if (type === 'image/jpeg') {
     for (let i = 2; i + 4 < b.length && b[i] === 0xFF;) {
-      if (b[i + 1] === 0xE1 || b[i + 1] === 0xED) return true;
-      if (b[i + 1] === 0xDA) return false;                                  // l'image commence
+      if (b[i + 1] === 0xE1 || b[i + 1] === 0xED) return null;              // Exif, XMP ; IPTC
+      if (b[i + 1] === 0xDA) return b;                                      // l'image commence
       i += 2 + ((b[i + 2] << 8) | b[i + 3]);
     }
-  } else if (type === 'image/png') {
-    for (let i = 8; i + 8 <= b.length;) {
-      const name = String.fromCharCode(b[i + 4], b[i + 5], b[i + 6], b[i + 7]);
-      if (['eXIf', 'iTXt', 'tEXt', 'zTXt', 'tIME'].includes(name)) return true;
-      if (name === 'IEND') return false;
-      i += 12 + ((b[i] << 24 | b[i + 1] << 16 | b[i + 2] << 8 | b[i + 3]) >>> 0);
-    }
+    return null;
   }
-  return false;
+  const keep = [b.subarray(0, 8)];
+  for (let i = 8; i + 12 <= b.length;) {
+    const name = String.fromCharCode(b[i + 4], b[i + 5], b[i + 6], b[i + 7]);
+    const end = i + 12 + ((b[i] << 24 | b[i + 1] << 16 | b[i + 2] << 8 | b[i + 3]) >>> 0);
+    if (end > b.length) return null;
+    if (!['eXIf', 'iTXt', 'tEXt', 'zTXt', 'tIME'].includes(name)) keep.push(b.subarray(i, end));
+    if (name === 'IEND') {
+      const out = new Uint8Array(keep.reduce((n, p) => n + p.length, 0));
+      keep.reduce((n, p) => { out.set(p, n); return n + p.length; }, 0);
+      return out;
+    }
+    i = end;
+  }
+  return null;
 }
 
 const loadImg = url => new Promise((resolve, reject) => {
@@ -65,8 +73,10 @@ export async function shrink(blob) {
     const img = await loadImg(url);
     const w = img.naturalWidth || 800;
     const h = img.naturalHeight || 600;
-    const fits = Math.max(w, h) <= MAX_SIDE;
-    if (KEPT.includes(type) && fits && bytes.length <= GOOD && !hasNotes(bytes, type)) return { bytes, type, w, h };
+    if (KEPT.includes(type) && Math.max(w, h) <= MAX_SIDE) {
+      const plain = bare(bytes, type);
+      if (plain && plain.length <= GOOD) return { bytes: plain, type, w, h };
+    }
     const photo = type === 'image/jpeg' || type === 'image/webp';
     let k = Math.min(1, MAX_SIDE / Math.max(w, h));
     let q = 0.86;

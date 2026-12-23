@@ -502,8 +502,8 @@ export function createAgenda(ctx) {
     'session-on': () => {
       const s = st();
       const p = pauseOn(s.pauses, day);
-      if (isDayOff(p) && s.writingDays.includes(weekday(day))) s.pauses = s.pauses.filter(x => x !== p);
-      else setSession(day, ...(s.writingDays.length ? [s.sessionTime, s.sessionMinutes] : ['09:00', 90]));
+      if (isDayOff(p)) s.pauses = s.pauses.filter(x => x !== p);            // une séance retirée revient, à son horaire habituel
+      if (!sessionOn(s, day)) setSession(day, ...(s.writingDays.length ? [s.sessionTime, s.sessionMinutes] : ['09:00', 90]));
       form = 'session';
       ctx.changed();
       const f = $('agSesTime');

@@ -355,8 +355,8 @@ body.wr-focus .wr-status:hover, body.wr-focus .wr-status:focus-within { opacity:
   .lib-open { padding: 12px 4px 12px 15px; }
   .lib-row .btn { flex: none; }
   /* Le texte ouvert prend tout l'écran, entre ses barres et celle du bas */
-  body.wr-open .topbar { display: none; }
-  body.wr-open .app-main { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+  body.view-write.wr-open .topbar { display: none; }
+  body.view-write.wr-open .app-main { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
   body.wr-open #viewWrite { padding-left: 8px; padding-right: 8px; }
   .wr { min-height: calc(100vh - 80px); min-height: calc(100dvh - 80px); }
   .wr-line { gap: 3px; }

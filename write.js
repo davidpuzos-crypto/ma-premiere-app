@@ -728,7 +728,7 @@ export function createWriter(host) {
   const shortDay = t => (daysAgo(t) < 2 ? dayText(t) : `le ${dateText(t, { day: 'numeric', month: 'short' })}`);
   /** « Aujourd'hui », « Hier », « Lundi 15 décembre » */
   const dayName = t => { const d = dateText(t, { weekday: 'long', day: 'numeric', month: 'long' }); return daysAgo(t) < 1 ? 'Aujourd\'hui' : daysAgo(t) === 1 ? 'Hier' : d[0].toUpperCase() + d.slice(1); };
-  const clockText = t => new Date(t).toLocaleTimeString('fr-FR', { hour: 'numeric', minute: '2-digit' }).replace(':', ' h ');
+  const clockText = t => new Date(t).toLocaleTimeString('fr-FR', { hour: 'numeric', minute: '2-digit' }).replace(':', '\u00A0h\u00A0');      // jamais coupée en fin de ligne
   function setSaved(text) {
     saveState = text === '…' ? '' : text;
     if (!$('wrSaved')) return;
@@ -1035,7 +1035,6 @@ export function createWriter(host) {
     }
   }
 
-  /** Les textes du compte et ceux de l'appareil se rapprochent, dans les deux sens : une fois par séance, et au retour du réseau. */
   /** Efface, ici et dans le compte, les images dont plus aucun texte ni aucune version ne se sert. */
   const cleanImages = pics => images.tidy(pics).catch(e => console.warn('Images : ménage', e));
   /** Le même ménage une fois par semaine : les versions qui s'effacent avec le temps laissent aussi des images derrière elles. */
@@ -1044,6 +1043,7 @@ export function createWriter(host) {
     try { if (Date.now() - Number(localStorage.getItem(k) || 0) < 7 * 864e5) return; localStorage.setItem(k, String(Date.now())); } catch { return; }
     cleanImages();
   }
+  /** Les textes du compte et ceux de l'appareil se rapprochent, dans les deux sens : une fois par séance, et au retour du réseau. */
   function syncAll() {
     if (conf().store === 'device') { weeklyClean(); return; }
     if (conf().store !== 'account' || synced || !host.online()) return;
