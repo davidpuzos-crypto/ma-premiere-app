@@ -508,13 +508,15 @@ button.book:hover .book-fill { background: var(--saf-400); }
 /* le « + » de la partie en cours a la couleur du bouton « +1 page » : c'est le même geste */
 .is-current > .chapter-header .pg-btn.plus, .subsection.is-current .pg-btn.plus { border-color: var(--saf-400); background: var(--saf-400); }
 .is-current > .chapter-header .pg-btn.plus:hover, .subsection.is-current .pg-btn.plus:hover { background: var(--saf-500); }
-.pages-input, .target-input { width: calc(var(--c, 2) * 1ch + 8px); padding: 3px; border: 1px solid transparent; border-radius: 5px; background: transparent; text-align: center; font-variant-numeric: tabular-nums; }
-.pages-input { font-weight: 600; color: var(--ink); }
-.target-input { color: var(--ink-3); }
+.pages-input, .target-input { width: calc(var(--c, 2) * 1ch + 8px); padding: 3px; border: 1px solid transparent; border-radius: 5px; background: transparent; font-variant-numeric: tabular-nums; }
+.pages-input { font-weight: 600; color: var(--ink); text-align: right; }
+.target-input { color: var(--ink-3); text-align: left; }
+/* Le champ prend la largeur exacte de son nombre : « 41 / 45 p. » s'espace comme une phrase (ailleurs, la largeur est estimée) */
+@supports (field-sizing: content) { .pages-input, .target-input { width: auto; min-width: 17px; field-sizing: content; } }
 .pages-input:hover, .target-input:hover { border-color: var(--line-2); }
 .pages-input:focus, .target-input:focus { outline: 2px solid var(--teal-600); outline-offset: -1px; background: var(--card); color: var(--ink); }
 .pg-btn + .pages-input { margin-left: 6px; }
-.pg-sep { padding: 0 1px; }
+.pg-sep { padding: 0; }
 /* Au repos, une ligne ne montre que ses chiffres : les boutons − et + viennent au survol, au clavier, et sur la partie en cours */
 @media (hover: hover) {
   .pg-btn { opacity: 0; }
@@ -536,6 +538,8 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .btn-more:hover, .btn-x:hover { background: var(--paper-2); color: var(--ink); }
 .btn-x:hover { color: var(--bord); }
 .btn-x .ic { width: 15px; height: 15px; }
+/* Le bouton « … » reste sur la ligne du titre, même quand une mention s'ajoute dessous */
+.chapter-header > .btn-more { align-self: flex-start; margin-top: 1px; }
 
 .chapter-body { display: none; padding: 0 0 4px 22px; }
 .chapter-card.expanded > .chapter-body { display: block; }
@@ -616,6 +620,8 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .heatmap-legend .hm:last-of-type { margin-right: 4px; }
 .jc-entries { margin: 16px 0 14px; }
 .jc-empty { color: var(--ink-2); }
+/* Tant que rien n'est écrit : pas de calendrier vide */
+.journal-card.is-blank :is(.heatmap, .heatmap-legend, .defi) { display: none; }
 .je { display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; gap: 14px; padding: 10px 0; border-top: 1px solid var(--line); align-items: baseline; }
 .je-date { font-size: var(--f-sm); color: var(--ink-2); }
 .je-pages { grid-column: 3; grid-row: 1; justify-self: end; font-size: var(--f-sm); font-weight: 600; color: var(--ink-3); white-space: nowrap; }
@@ -914,7 +920,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .cal-alarm .form-control, .cal-inline.form-control { width: auto; padding: 5px 30px 5px 10px; font-size: var(--f-sm); }
 .cal-inline.form-control { display: inline-block; padding-top: 3px; padding-bottom: 3px; margin: 0 2px; }
 /* Ce qui sera créé dans l'agenda, dit en une phrase */
-.cal-summary { margin: 2px 0 14px; padding: 10px 13px; border-radius: var(--r); background: var(--teal-100); line-height: 1.45; color: var(--teal-700); }
+.cal-summary { margin: 10px 0 14px; padding: 10px 13px; border-radius: var(--r); background: var(--teal-100); line-height: 1.45; color: var(--teal-700); }
 .cal-targets { display: grid; grid-template-columns: 1fr; gap: 12px; }
 .cal-target, .gdoc-box, .linked-box { min-width: 0; padding: 14px 16px; border-radius: var(--r); background: var(--card); border: 1px solid var(--line-2); }
 .cal-target-head { margin: 0 0 10px; display: flex; flex-direction: column; gap: 2px; }
@@ -1304,6 +1310,7 @@ body.signed-out #toastBox { left: 50%; max-width: calc(100vw - 28px); }
   .pg-btn { width: 38px; height: 36px; font-size: 1.2rem; }
   .chapter-body { padding-left: 14px; }
   .btn-more, .btn-x { width: 38px; height: 38px; }
+  .chapter-header > .btn-more { align-self: center; margin-top: 0; }
 
   .je { grid-template-columns: minmax(0, 1fr) auto; gap: 3px 14px; }
   .je-pages { grid-column: 2; }

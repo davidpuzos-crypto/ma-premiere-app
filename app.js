@@ -73,7 +73,7 @@ import {
 import { createPromo } from './promo.js';
 
 /* Version de l'application : la même que VERSION dans sw.js et que data-app-version dans index.html */
-const APP_VERSION = '6.0.0';
+const APP_VERSION = '6.1.0';
 const APP_URL = 'https://lejournaldebord.org/';
 
 /* Garde-fou de mise à jour (son jumeau est dans index.html) : ce script et la page doivent être de la même
@@ -187,7 +187,7 @@ const MONTHS_SHORT = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.',
 const WHATSNEW_KEY = 'jdb_whatsnew';
 const SYNC_KEEP = 20;   // synchros gardées dans l'historique
 const SYNC_PARTS = 6;   // parties détaillées pour chacune
-const WHATSNEW_VER = '8'; // à augmenter pour annoncer une mise à jour à la connexion
+const WHATSNEW_VER = '9'; // à augmenter pour annoncer une mise à jour à la connexion
 
 /** Une icône du jeu défini en tête de index.html (<symbol id="i-…">). */
 function icon(name, cls = '') {
@@ -1647,7 +1647,8 @@ function renderToday(fc) {
     if (nx) {
       const gap = diffDays(today, nx.day);
       const when = gap === 0 ? 'aujourd\'hui' : gap === 1 ? 'demain' : gap < 7 ? WD_NAMES[weekday(nx.day)] : `le ${fmtDateShort(nx.day)}`;
-      setHTML('tdNextTxt', esc(typo(`Prochaine séance : ${when} à ${fmtHour(nx.time)} (${fmtDuration(nx.minutes)})`)));
+      const whole = s => s.replace(/ /g, '\u00A0');       // « 1 h 30 » ne se coupe pas en fin de ligne
+      setHTML('tdNextTxt', esc(typo(`Prochaine séance : ${when} à ${whole(fmtHour(nx.time))} (${whole(fmtDuration(nx.minutes))})`)));
     }
   }
   return goal;
@@ -2085,7 +2086,7 @@ function pagesCtlHTML(leafId, chId, ssId, written, target) {
   const onW = ssId ? `updateWritten('${chId}','${ssId}',this.value)` : `updateChWritten('${chId}',this.value)`;
   const onT = ssId ? `updateTarget('${chId}','${ssId}',this.value)` : `updateChTarget('${chId}',this.value)`;
   const size = v => `style="--c:${String(v).length}"`;
-  return `<span class="pages-ctl" onclick="event.stopPropagation()">
+  return `<span class="pages-ctl" onclick="event.stopPropagation(); pagesTap(event)">
       <button type="button" class="pg-btn" onclick="stepPages('${leafId}',-1)" aria-label="Une page de moins" title="Une page de moins">−</button>
       <button type="button" class="pg-btn plus" onclick="stepPages('${leafId}',1)" aria-label="Une page de plus" title="Une page de plus">+</button>
       <input type="number" class="pages-input" id="win-${leafId}" ${size(tenth(written))} value="${tenth(written)}" min="0" step="any" inputmode="numeric"
@@ -2095,6 +2096,11 @@ function pagesCtlHTML(leafId, chId, ssId, written, target) {
              onfocus="this.select()" oninput="${onT}" title="Objectif de pages (modifiable)" aria-label="Objectif de pages" />
       <span class="pg-unit">p.</span>
     </span>`;
+}
+
+/** Toucher « / » ou « p. » ouvre le nombre voisin : un chiffre seul est une cible étroite pour un doigt. */
+function pagesTap(e) {
+  if (e.target.matches('.pg-sep, .pg-unit')) e.target.previousElementSibling.focus();
 }
 
 /** Annotation de statut, comme une mention portée au stylo dans la marge. */
@@ -2257,7 +2263,10 @@ function renderJournal() {
   for (const k of Object.keys(state.journal)) if (hasNotes(state.journal, k) && k <= today) days.add(k);
   const sorted = [...days].sort().reverse();
   const shown = sorted.slice(0, _journalShowAll ? 60 : 5);
+  // Rien d'écrit encore : ni calendrier vide ni défi, une phrase suffit
+  card.classList.toggle('is-blank', !shown.length);
   if (!shown.length) {
+    setText('jcSummary', '');
     setHTML('jcEntries', '<p class="jc-empty">Rien pour l\'instant. Le journal se remplit tout seul, au fil de vos pages.</p>');
     return;
   }
@@ -6864,7 +6873,7 @@ Object.assign(window, {
   openChapterMenu, chapterMenuDo, remindSupervisor,
   addSsInline, deleteSs, updateSsTitle,
   // Pages
-  stepPages, updateWritten, updateTarget, updateChWritten, updateChTarget,
+  stepPages, pagesTap, updateWritten, updateTarget, updateChWritten, updateChTarget,
   // Journal
   openLogModal, setLogDay, setLogMode, setLogKind, useJoker, stepLog, saveLog,
   toggleJournalAll, deleteNote, stopDefis,

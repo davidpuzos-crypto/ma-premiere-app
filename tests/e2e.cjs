@@ -51,6 +51,8 @@ function dayKey(d = new Date()) {
 }
 function addDays(k, n) { const [y, m, d] = k.split('-').map(Number); return dayKey(new Date(y, m - 1, d + n)); }
 const TODAY = dayKey();
+/** L'annonce de mise à jour en cours : « déjà vue » pour tous les scénarios qui ne parlent pas d'elle. */
+const NEWS = /WHATSNEW_VER = '(\d+)'/.exec(fs.readFileSync(path.join(DIR, '..', 'app.js'), 'utf8'))[1];
 const ONLY = process.env.ONLY || '';
 
 let failures = 0;
@@ -71,15 +73,15 @@ async function newPage(browser, { viewport = { width: 1280, height: 900 }, user 
   for (const n of ['app', 'auth', 'firestore']) {
     await ctx.route(`https://www.gstatic.com/firebasejs/10.8.1/firebase-${n}.js`, r => r.fulfill({ contentType: 'application/javascript', body: STUB(`firebase-${n}.js`) }));
   }
-  await ctx.addInitScript(({ user, store, config, seenNews }) => {
+  await ctx.addInitScript(({ user, store, config, seenNews, news }) => {
     if (config) window.__fbConfig = config;
     if (sessionStorage.getItem('__init')) return;   // une seule fois par onglet (rechargements conservés)
     sessionStorage.setItem('__init', '1');
     localStorage.clear();
     if (user) localStorage.setItem('__fbuser', JSON.stringify(user));
     if (store) localStorage.setItem('__fbstore', JSON.stringify(store));
-    if (seenNews) localStorage.setItem('jdb_whatsnew', '8');
-  }, { user, store, config, seenNews });
+    if (seenNews) localStorage.setItem('jdb_whatsnew', news);
+  }, { user, store, config, seenNews, news: NEWS });
   const page = await ctx.newPage();
   if (process.env.ATTENTE) page.setDefaultTimeout(Number(process.env.ATTENTE));   // mise au point : échouer plus vite
   page._errors = [];
@@ -979,13 +981,13 @@ const clone = o => JSON.parse(JSON.stringify(o));
     for (const n of ['app', 'auth', 'firestore']) {
       await ctx.route(`https://www.gstatic.com/firebasejs/10.8.1/firebase-${n}.js`, r => r.fulfill({ contentType: 'application/javascript', body: STUB(`firebase-${n}.js`) }));
     }
-    await ctx.addInitScript(({ user }) => {
+    await ctx.addInitScript(({ user, news }) => {
       if (sessionStorage.getItem('__init')) return;
       sessionStorage.setItem('__init', '1');
       localStorage.clear();
       localStorage.setItem('__fbuser', JSON.stringify(user));
-      localStorage.setItem('jdb_whatsnew', '8');
-    }, { user });
+      localStorage.setItem('jdb_whatsnew', news);
+    }, { user, news: NEWS });
     page = await ctx.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
@@ -2209,9 +2211,9 @@ const clone = o => JSON.parse(JSON.stringify(o));
     await a.page.goto(BASE);
     await a.page.waitForSelector('#whatsNewModal:not(.hidden)');
     assert.match(await a.page.textContent('#wnTitle'), /Vous pouvez écrire ici/);
-    // Trois nouveautés à lire (la quatrième attend l'ouverture de la promo), toutes écrites (pas de ligne vide ni de gabarit oublié)
+    // Quatre nouveautés à lire (la cinquième attend l'ouverture de la promo), toutes écrites (pas de ligne vide ni de gabarit oublié)
     const news = await a.page.$$eval('#whatsNewModal .wn-list li:not(.hidden)', els => els.map(e => e.textContent.trim()));
-    assert.equal(news.length, 3);
+    assert.equal(news.length, 4);
     assert.ok(news.every(t => t.length > 60 && !/undefined|\$\{|\{indent\}/.test(t)), news.join(' | '));
     assert.match(news[0], /^Un éditeur de texte\./);
     assert.equal(await a.page.isVisible('#wnPromo'), false, 'la promo n\'est pas annoncée tant qu\'elle est fermée');
@@ -3058,7 +3060,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
     assert.ok(await page.evaluate(() => document.querySelector('#whatsNewModal .modal').contains(document.activeElement)), 'le focus est dans la fenêtre');
     await page.keyboard.press('Escape');
     await page.waitForSelector('#whatsNewModal.hidden', { state: 'attached' });
-    assert.equal(await page.evaluate(() => localStorage.getItem('jdb_whatsnew')), '8');
+    assert.equal(await page.evaluate(() => localStorage.getItem('jdb_whatsnew')), NEWS);
     // Anciens marqueurs supprimés, réglages conservés
     assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter(k => /^jdb_(goal|streak|bingo)_/.test(k))), []);
     assert.equal(await page.evaluate(() => localStorage.getItem('jdb_lastSection_u_fin')), 's2');
