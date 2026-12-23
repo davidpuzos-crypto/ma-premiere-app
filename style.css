@@ -940,6 +940,8 @@ button.book:focus-visible { outline-offset: 1px; }
 .charter { margin: 4px 0 12px 20px; display: flex; flex-direction: column; gap: 8px; font-size: .95rem; line-height: 1.5; color: var(--ink-2); }
 .charter b { color: var(--ink); }
 .rp-what { font-family: var(--serif); font-style: italic; overflow-wrap: anywhere; }
+#ppKindRow { margin: -2px 0 14px; }
+#ppCharterRow { margin: 4px 0 12px; }
 .pp-muted { margin: 10px 0 4px; }
 .pp-muted ul { list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: .9rem; color: var(--ink-2); }
 .mod-item { padding: 14px 0; border-top: 1px solid var(--line); }

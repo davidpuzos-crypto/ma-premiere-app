@@ -2568,6 +2568,403 @@ const clone = o => JSON.parse(JSON.stringify(o));
   });
 
   /* ------------------------------------------------------------ */
+  // Le fil : des publications, une réponse, des fiches de plusieurs types d'écrit
+  const pid = (msAgo, r) => String(9999999999999 - (Date.now() - msAgo)).padStart(13, '0') + '-' + r;
+  const rid = (msAgo, r) => String(Date.now() - msAgo).padStart(13, '0') + '-' + r;
+  const ts = msAgo => ({ __ts: Date.now() - msAgo });
+  const feedStore = () => {
+    const P1 = pid(3600e3, 'aaaaaaaa'), P2 = pid(7200e3, 'bbbbbbbb'), P3 = pid(3 * 864e5, 'cccccccc'), R1 = rid(1800e3, 'rrrrrrrr');
+    return {
+      ids: { P1, P2, P3, R1 },
+      store: {
+        'profiles/a1': fellow('Hypothèse Fragile', { v: 2, kind: 'these', cg: 1, field: 'Sociologie', year: 3, pct: 62, weekPages: 11.5, streak: 9, heat: { [TODAY]: 3 }, notes: [{ d: addDays(TODAY, -40), t: 'Une note du temps d\'avant.', p: 2 }] }),
+        'profiles/b1': fellow('Marge à gauche', { v: 2, kind: 'memoire', cg: 1, bio: 'Mémoire de master en droit, rendu en juin.', pct: 40, weekPages: 4, streak: 2 }),
+        'profiles/c1': fellow('Chapitre Un', { v: 2, kind: 'livre', cg: 1, pct: 20 }),
+        [`posts/${P1}`]: { v: 1, uid: 'a1', name: 'Hypothèse Fragile', kind: 'these', tag: 'victoire', t: 'Chapitre 3 envoyé à ma direction.\nOn respire.', at: ts(3600e3), st: { pct: 62, p: 4, streak: 9 }, r: { b1: 'b' }, nc: 1, lc: R1 },
+        [`posts/${P1}/comments/${R1}`]: { uid: 'b1', name: 'Marge à gauche', t: 'Bravo, bien joué !', at: ts(1800e3) },
+        [`posts/${P2}`]: { v: 1, uid: 'b1', name: 'Marge à gauche', kind: 'memoire', tag: 'question', t: 'Vous numérotez vos annexes comment ?', at: ts(7200e3), r: {}, nc: 0 },
+        [`posts/${P3}`]: { v: 1, uid: 'c1', name: 'Chapitre Un', kind: 'livre', tag: '', t: 'Mille mots avant le café <b>!</b>', at: ts(3 * 864e5), r: {}, nc: 0 },
+      },
+    };
+  };
+  const plain = async (page, sel) => (await page.textContent(sel)).replace(/\u00A0/g, ' ').replace(/\s+/g, ' ').trim();
+  const stored = (page, key) => page.evaluate(k => window.__fbStore.get(k), key);
+  const postsOf = (page, uid) => page.evaluate(u => Object.entries(window.__fbStore.all()).filter(([k, v]) => /^posts\/[^/]+$/.test(k) && v.uid === u).map(([k, v]) => ({ id: k.slice(6), ...v })), uid);
+
+  await test('Le fil : salles par type d\'écrit, rejoindre avec la charte, publier, réagir, répondre, suivre, masquer, signaler, quitter', async () => {
+    const uid = 'u_fil';
+    const { ids, store } = feedStore();
+    const doc = clone(V1_DOC);
+    Object.assign(doc, { version: 2, workType: 'memoire', trackedSince: addDays(TODAY, -20), activity: { [TODAY]: 2 } });
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'fil@example.com', displayName: 'Vrai Nom' }, store: { [`users/${uid}/thesis/main`]: doc, ...store }, config: { promo: true, social: true } });
+    await page.goto(BASE);
+    await page.waitForSelector('#viewTabs:not(.hidden)');
+    await page.click('.view-tab[data-view="promo"]');
+    await page.waitForSelector('#promoFeed .post');
+
+    // Trois publications, la plus récente d'abord ; le texte n'est jamais interprété ; les notes d'avant restent lisibles
+    assert.deepEqual(await page.$$eval('#promoFeed .post .post-name', els => els.map(e => e.textContent)), ['Hypothèse Fragile', 'Marge à gauche', 'Chapitre Un']);
+    assert.equal(await page.locator('#promoFeed .post-text b').count(), 0, 'le texte est affiché tel quel');
+    assert.match(await plain(page, `[data-post="${ids.P1}"]`), /Thèse · Sociologie · il y a 1 h/);
+    assert.match(await plain(page, `[data-post="${ids.P1}"] .post-tag`), /Victoire/);
+    assert.match(await plain(page, `[data-post="${ids.P1}"] .post-stats`), /62 %\s*\+4 p\.\s*9 jours d'affilée/);
+    assert.match(await plain(page, `[data-post="${ids.P1}"] .react[data-react="b"]`), /Bravo 1/);
+    assert.match(await plain(page, `[data-post="${ids.P1}"] .post-replies`), /1 réponse/);
+    assert.match(await plain(page, '#promoFeed'), /Avant le fil.*Une note du temps d'avant/);
+    assert.deepEqual(await page.$$eval('#promoRooms .room', els => els.map(e => e.textContent.replace(/\s+/g, ' ').trim())), ['Tout le monde 3', 'Thèses 1', 'Mémoires 1', 'Livres 1']);
+    assert.match(await plain(page, '#promoJoin'), /salle des étudiant·es/);
+    assert.equal(await page.isVisible('#promoCompose'), false, 'on ne publie pas sans fiche');
+    assert.equal(await page.isVisible('#promoBell'), false);
+    assert.equal(await page.isVisible('#paneRank'), false, 'le fil d\'abord ; le classement a son onglet');
+
+    // Une salle par type d'écrit
+    await page.click('#promoRooms >> text=Mémoires');
+    await page.waitForFunction(() => document.querySelectorAll('#promoFeed .post').length === 1);
+    assert.match(await plain(page, '#promoFeed .post'), /Marge à gauche.*annexes/);
+    assert.equal(await plain(page, '#promoFeedSub'), 'Mémoires');
+    const leadRoom = await plain(page, '#promoLead');
+    await page.click('#promoRooms >> text=Tout le monde');
+    await page.waitForFunction(() => document.querySelectorAll('#promoFeed .post').length === 3);
+    assert.notEqual(await plain(page, '#promoLead'), leadRoom, 'la phrase d\'accueil suit la salle');
+
+    // Réagir sans fiche : on propose de rejoindre, rien n'est écrit
+    await page.click(`[data-post="${ids.P1}"] .react[data-react="b"]`);
+    await page.waitForSelector('#promoModal:not(.hidden)');
+    assert.deepEqual((await stored(page, `posts/${ids.P1}`)).r, { b1: 'b' });
+    assert.ok(await page.isVisible('#ppCharterRow'));
+    assert.ok(await page.isVisible('#ppBioGroup'));
+    assert.equal(await page.isVisible('#ppYearGroup'), false, 'pas d\'année de thèse pour un mémoire');
+    assert.equal(await page.textContent('#ppKind'), 'Mémoires');
+    await page.fill('#ppName', 'Plan B');
+    await page.fill('#ppBio', 'Mémoire de M2, rendu en juin.');
+    // Sans la case de la charte (15 ans ou plus), on ne rejoint pas
+    await page.click('#ppSave');
+    await page.waitForSelector('.toast >> text=cochez la case de la charte');
+    assert.equal(await stored(page, `profiles/${uid}`), undefined);
+    await page.check('#ppCharter');
+    await page.screenshot({ path: path.join(SHOTS, '6-01-rejoindre-le-fil.png') });
+    await page.click('#ppSave');
+    await page.waitForSelector('#promoModal.hidden', { state: 'attached' });
+    let prof = await stored(page, `profiles/${uid}`);
+    assert.equal(prof.v, 2);
+    assert.equal(prof.kind, 'memoire');
+    assert.equal(prof.cg, 1);
+    assert.equal(prof.bio, 'Mémoire de M2, rendu en juin.');
+    assert.equal(prof.year, 0);
+    assert.ok(!/fil@example|Vrai Nom|ponts|Introduction|Méthodologie/.test(JSON.stringify(prof)), 'ni adresse, ni nom, ni titre, ni plan');
+    assert.match((await stored(page, `users/${uid}/social/main`)).cg, /^\d{4}-\d\d-\d\dT/, 'l\'accord est daté, en privé');
+    await page.waitForSelector('#promoCompose:not(.hidden)');
+    assert.ok(await page.isVisible('#promoTools'));
+    assert.deepEqual(await page.$$eval('#promoRooms .room', els => els.map(e => e.textContent.replace(/\s+/g, ' ').trim())), ['Tout le monde 4', 'Thèses 1', 'Mémoires 2', 'Livres 1', 'Abonnements']);
+
+    // Publier : un texte sur deux lignes, une étiquette, mon avancée jointe
+    await page.fill('#promoText', 'Première question :\nvous relisez à voix haute <i>?</i>');
+    assert.match(await plain(page, '#promoCount'), /^54 \/ 600$/);
+    await page.click('#promoTags >> text=Question');
+    assert.equal(await page.getAttribute('#promoTags [data-tag="question"]', 'aria-pressed'), 'true');
+    await page.check('#promoStats');
+    await page.click('#promoSend');
+    await page.waitForFunction(() => /vous relisez à voix haute/.test(document.querySelector('#promoFeed .post').textContent));
+    let mine = await postsOf(page, uid);
+    assert.equal(mine.length, 1);
+    assert.equal(mine[0].t, 'Première question :\nvous relisez à voix haute <i>?</i>');
+    assert.equal(mine[0].tag, 'question');
+    assert.equal(mine[0].kind, 'memoire');
+    assert.equal(mine[0].name, 'Plan B');
+    assert.deepEqual(mine[0].st, { pct: 33, p: 2, streak: 1 });
+    assert.deepEqual(mine[0].r, {});
+    assert.equal(mine[0].nc, 0);
+    assert.deepEqual(Object.keys(mine[0]).filter(k => !['id', 'v', 'uid', 'name', 'kind', 'tag', 't', 'at', 'st', 'r', 'nc'].includes(k)), []);
+    const MINE = mine[0].id;
+    assert.equal(await page.locator('#promoFeed .post-text i').count(), 0);
+    assert.match(await plain(page, `[data-post="${MINE}"]`), /Plan B \(vous\).*Mémoire.*à l'instant.*Question.*33 %.*\+2 p\./);
+    assert.equal(await page.inputValue('#promoText'), '');
+    assert.equal(await page.isChecked('#promoStats'), false);
+    assert.equal(await page.getAttribute('#promoTags [data-tag="question"]', 'aria-pressed'), 'false');
+    assert.equal((await stored(page, `profiles/${uid}/meta/rate`)).pn, 1);
+    // Tout de suite après : le rythme est tenu, le texte reste dans le champ
+    await page.fill('#promoText', 'Et une deuxième aussitôt');
+    await page.click('#promoSend');
+    await page.waitForSelector('.toast >> text=Une publication toutes les 30 secondes');
+    assert.equal((await postsOf(page, uid)).length, 1);
+    assert.equal(await page.inputValue('#promoText'), 'Et une deuxième aussitôt');
+    await page.fill('#promoText', '');
+
+    // Réagir : une réaction par personne, que l'on change ou retire
+    const react = c => `[data-post="${ids.P1}"] .react[data-react="${c}"]`;
+    await page.click(react('b'));
+    await page.waitForSelector(react('b') + '.on');
+    assert.match(await plain(page, react('b')), /Bravo 2/);
+    assert.equal((await stored(page, `posts/${ids.P1}`)).r[uid], 'b');
+    await page.click(react('c'));
+    await page.waitForSelector(react('c') + '.on');
+    assert.match(await plain(page, react('b')), /Bravo 1/);
+    assert.match(await plain(page, react('c')), /Courage 1/);
+    assert.equal((await stored(page, `posts/${ids.P1}`)).r[uid], 'c');
+    await page.click(react('c'));
+    await page.waitForFunction(sel => !document.querySelector(sel).classList.contains('on'), react('c'));
+    await page.waitForFunction(([k, u]) => !(u in window.__fbStore.get(k).r), [`posts/${ids.P1}`, uid]);
+    await page.click(react('m'));
+    await page.waitForSelector(react('m') + '.on');
+
+    // Répondre
+    await page.click(`[data-post="${ids.P1}"] .post-replies`);
+    await page.waitForSelector(`[data-post="${ids.P1}"] .reply`);
+    assert.match(await plain(page, `[data-post="${ids.P1}"] .reply`), /Marge à gauche · il y a 30 min Bravo, bien joué !/);
+    await page.fill(`[data-reply-input="${ids.P1}"]`, 'Merci pour l\'exemple <u>!</u>');
+    await page.click(`[data-post="${ids.P1}"] .reply-form >> text=Répondre`);
+    await page.waitForFunction(id => document.querySelectorAll(`[data-post="${id}"] .reply`).length === 2, ids.P1);
+    assert.match(await plain(page, `[data-post="${ids.P1}"] .post-replies`), /2 réponses/);
+    assert.equal(await page.locator('#promoFeed .reply-text u').count(), 0);
+    assert.equal((await stored(page, `posts/${ids.P1}`)).nc, 2);
+    const myReply = await page.evaluate(([id, u]) => Object.entries(window.__fbStore.all()).filter(([k, v]) => k.startsWith(`posts/${id}/comments/`) && v.uid === u).map(([k, v]) => ({ id: k.split('/')[3], ...v })), [ids.P1, uid]);
+    assert.equal(myReply.length, 1);
+    assert.equal(myReply[0].t, 'Merci pour l\'exemple <u>!</u>');
+    assert.equal(myReply[0].name, 'Plan B');
+    assert.equal(await page.inputValue(`[data-reply-input="${ids.P1}"]`), '');
+    // Une réponse aussitôt après : refusée poliment, le brouillon reste
+    await page.fill(`[data-reply-input="${ids.P1}"]`, 'Et encore');
+    await page.click(`[data-post="${ids.P1}"] .reply-form >> text=Répondre`);
+    await page.waitForSelector('.toast >> text=Une réponse toutes les 5 secondes');
+    assert.equal(await page.inputValue(`[data-reply-input="${ids.P1}"]`), 'Et encore');
+    await page.screenshot({ path: path.join(SHOTS, '6-02-le-fil.png') });
+    await page.fill(`[data-reply-input="${ids.P1}"]`, '');
+    // Supprimer ma réponse
+    await page.click(`[data-reply="${myReply[0].id}"] >> text=Supprimer`);
+    await page.waitForFunction(id => document.querySelectorAll(`[data-post="${id}"] .reply`).length === 1, ids.P1);
+    assert.equal((await stored(page, `posts/${ids.P1}`)).nc, 1);
+    assert.equal(await stored(page, `posts/${ids.P1}/comments/${myReply[0].id}`), undefined);
+    await page.evaluate(u => window.__fbStore.later(u), uid);
+
+    // Suivre : depuis le menu d'une publication ; la salle « Abonnements » se remplit
+    await page.click(`[data-post="${ids.P1}"] .post-more`);
+    await page.waitForSelector('#postMenuModal:not(.hidden)');
+    assert.deepEqual(await page.$$eval('#poList .cm-item', els => els.map(e => e.textContent.trim())), ['Suivre Hypothèse Fragile', 'Voir la fiche de Hypothèse Fragile', 'Signaler cette publication', 'Masquer Hypothèse Fragile']);
+    await page.click('#poList >> text=Suivre Hypothèse Fragile');
+    await page.waitForSelector('.toast >> text=Vous suivez Hypothèse Fragile');
+    assert.equal((await stored(page, `profiles/a1/followers/${uid}`)).name, 'Plan B');
+    assert.ok((await stored(page, `users/${uid}/social/main`)).following.a1);
+    await page.click('#promoRooms >> text=Abonnements');
+    await page.waitForFunction(() => document.querySelectorAll('#promoFeed .post').length === 2);
+    assert.deepEqual(await page.$$eval('#promoFeed .post .post-name', els => els.map(e => e.textContent)), ['Plan B (vous)', 'Hypothèse Fragile']);
+    assert.match(await plain(page, '#promoRooms .room.active'), /Abonnements 1/);
+
+    // Les membres et le classement ont leur onglet
+    await page.click('#promoRooms >> text=Tout le monde');
+    await page.click('#promoPanes >> text=Membres');
+    await page.waitForSelector('#paneMembers:not(.hidden)');
+    assert.equal(await page.isVisible('#paneFil'), false);
+    assert.equal(await page.locator('#promoMembers .member').count(), 4);
+    assert.match(await plain(page, '#promoMembers'), /Marge à gauche Mémoire\s*Mémoire de master en droit, rendu en juin\. 40 %/);
+    assert.equal(await page.getAttribute('#promoMembers [data-follow="a1"]', 'aria-pressed'), 'true');
+    assert.equal(await page.locator('#promoMembers [data-follow]').count(), 3, 'on ne se suit pas soi-même');
+    await page.click('#promoPanes >> text=Classement');
+    await page.waitForSelector('#paneRank:not(.hidden) .rank-item');
+    assert.match(await plain(page, '.rank-item >> nth=0'), /Hypothèse Fragile.*Thèse · Sociologie · 3e année/);
+    await page.click('#promoPanes >> text=Le fil');
+    await page.waitForSelector('#paneFil:not(.hidden) .post');
+
+    // La fiche d'un membre : type d'écrit, présentation, dernières publications, suivre
+    await page.click(`[data-post="${ids.P2}"] .post-name`);
+    await page.waitForSelector('#fellowModal:not(.hidden) #fwPosts:not(.hidden)');
+    assert.match(await plain(page, '#fellowSheet'), /Étudiant·e de la promo Marge à gauche Mémoire.*Mémoire de master en droit.*Dernières publications.*annexes/);
+    await page.screenshot({ path: path.join(SHOTS, '6-03-fiche.png') });
+    await page.click('#fellowSheet >> text=Fermer');
+
+    // Signaler une publication, avec un motif
+    await page.click(`[data-post="${ids.P2}"] .post-more`);
+    await page.click('#poList >> text=Signaler cette publication');
+    await page.waitForSelector('#reportModal:not(.hidden)');
+    assert.match(await plain(page, '#rpWhat'), /annexes/);
+    await page.check('#rpWhy input[value="1"]');
+    await page.fill('#rpDetail', 'lien commercial');
+    await page.click('#reportModal >> text=Envoyer');
+    await page.waitForSelector('.toast >> text=Signalement envoyé');
+    const reports = await page.evaluate(() => Object.entries(window.__fbStore.all()).filter(([k]) => k.startsWith('reports/')).map(([, v]) => v));
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0].by, uid);
+    assert.equal(reports[0].target, 'b1');
+    assert.equal(reports[0].post, ids.P2);
+    assert.equal(reports[0].why, 'Publicité ou démarchage : lien commercial');
+
+    // Masquer un membre : ses publications disparaissent pour moi seul·e ; on le réaffiche depuis « Ma fiche »
+    const dialogs = page._dialogs.length;
+    await page.click(`[data-post="${ids.P3}"] .post-more`);
+    await page.click('#poList >> text=Masquer Chapitre Un');
+    await page.waitForFunction(id => !document.querySelector(`[data-post="${id}"]`), ids.P3);
+    assert.equal(page._dialogs.length, dialogs + 1, 'masquer demande confirmation');
+    assert.equal((await stored(page, `users/${uid}/social/main`)).muted.c1, 'Chapitre Un');
+    assert.ok(await stored(page, `posts/${ids.P3}`), 'la publication, elle, n\'a pas bougé');
+    await page.click('#promoMe >> text=Ma fiche');
+    await page.waitForSelector('#ppMutedRow:not(.hidden)');
+    assert.equal(await page.isVisible('#ppCharterRow'), false, 'la charte est déjà acceptée');
+    await page.click('#ppMuted >> text=Réafficher');
+    await page.waitForSelector('#ppMutedRow.hidden', { state: 'attached' });
+    await page.click('#promoModal >> text=Annuler');
+    await page.waitForSelector(`[data-post="${ids.P3}"]`);
+
+    // Supprimer ma publication
+    await page.click(`[data-post="${MINE}"] .post-more`);
+    assert.deepEqual(await page.$$eval('#poList .cm-item', els => els.map(e => e.textContent.trim())), ['Supprimer ma publication']);
+    await page.click('#poList >> text=Supprimer ma publication');
+    await page.waitForFunction(id => !document.querySelector(`[data-post="${id}"]`), MINE);
+    assert.equal((await postsOf(page, uid)).length, 0);
+
+    // Quitter la promo : la fiche, les réactions, les abonnements et les réglages privés du fil partent
+    await page.fill('#promoText', 'Une dernière pour la route');
+    await page.click('#promoSend');
+    await page.waitForFunction(() => /Une dernière pour la route/.test(document.querySelector('#promoFeed .post').textContent));
+    await page.click('#promoMe >> text=Ma fiche');
+    await page.click('#ppLeave');
+    await page.waitForSelector('.toast >> text=Vous avez quitté la promo');
+    const left = await page.evaluate(u => Object.keys(window.__fbStore.all()).filter(k => k.includes(u) && !k.startsWith(`users/${u}/thesis/`)), uid);
+    // (le signalement envoyé reste jusqu'à son traitement ; le compteur de rythme ne s'efface que le lendemain)
+    assert.deepEqual(left.filter(k => k !== `profiles/${uid}/meta/rate` && !k.startsWith('reports/')), [], 'plus rien de moi dans la promo');
+    assert.equal(await page.evaluate(u => JSON.stringify(Object.entries(window.__fbStore.all()).filter(([k]) => k.startsWith('posts/'))).includes(u), uid), false, 'ni publication, ni réponse, ni réaction');
+    assert.ok(await docOf(page, uid), 'le journal, lui, ne bouge pas');
+    await page.waitForSelector('#promoJoin:not(.hidden)');
+    assert.equal(await page.isVisible('#promoCompose'), false);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  /* ------------------------------------------------------------ */
+  await test('Le fil : charte pour les membres d\'avant, « Pour vous », note du journal partagée, modération, suppression du compte', async () => {
+    const uid = 'u_ancien';
+    const { ids, store } = feedStore();
+    const M1 = pid(5 * 3600e3, 'mmmmmmmm');
+    const R2 = rid(4 * 3600e3, 'ssssssss');
+    const followedAt = new Date(Date.now() - 3600e3).toISOString();
+    const EVIL = 'x\'"><img src=x onerror=window.__pwned=1>';
+    Object.assign(store, {
+      [`users/${uid}/thesis/main`]: V1_DOC,
+      // Une fiche d'avant le fil : ni type d'écrit, ni charte
+      [`profiles/${uid}`]: fellow('Plan B', { field: 'Histoire', year: 2, pct: 33, notes: [{ d: addDays(TODAY, -3), t: 'Une note partagée avant le fil.', p: 1 }] }),
+      [`posts/${M1}`]: { v: 1, uid, name: 'Plan B', kind: 'these', tag: '', t: 'Qui relit son introduction en dernier ?', at: ts(5 * 3600e3), r: { a1: 'b', b1: 'c' }, nc: 1, lc: R2 },
+      [`posts/${M1}/comments/${R2}`]: { uid: 'a1', name: 'Hypothèse Fragile', t: 'Toujours en dernier.', at: ts(4 * 3600e3) },
+      [`profiles/${uid}/followers/b1`]: { at: followedAt, name: 'Marge à gauche' },
+      [`admins/${uid}`]: { since: '2026-12-01' },
+      'reports/b1_c1_1': { by: 'b1', target: 'c1', name: 'Chapitre Un', text: 'Mille mots avant le café', at: new Date().toISOString(), post: ids.P3, why: 'Publicité ou démarchage' },
+      [`reports/${EVIL}`]: { by: 'zz', target: 'a1', name: '<i>Pirate</i>', text: '<img src=x onerror=window.__pwned=1>', at: new Date(Date.now() - 1000).toISOString() },
+    });
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'ancien@example.com' }, store, config: { promo: true, social: true } });
+    await page.goto(BASE);
+    await page.waitForSelector('#viewTabs:not(.hidden)');
+    // Du nouveau pour moi : un point sur l'onglet, avant même d'ouvrir la promo
+    await page.waitForSelector('.view-tab[data-view="promo"].has-news');
+    assert.equal(await page.isVisible('#logShareRow'), false);
+    await page.click('.view-tab[data-view="promo"]');
+    await page.waitForSelector('#promoFeed .post');
+    assert.equal(await page.locator('#promoFeed .post').count(), 4);
+
+    // Membre d'avant : on lit, mais on n'écrit qu'après avoir accepté la charte
+    assert.ok(await page.isVisible('#promoCharter'));
+    assert.equal(await page.isVisible('#promoCompose'), false);
+    assert.match(await plain(page, '#promoFeed'), /Avant le fil.*Une note partagée avant le fil/);
+    await page.click(`[data-post="${ids.P1}"] .react[data-react="b"]`);
+    await page.waitForSelector('#charterModal:not(.hidden)');
+    assert.deepEqual((await stored(page, `posts/${ids.P1}`)).r, { b1: 'b' }, 'pas de réaction avant la charte');
+    assert.match(await plain(page, '#charterModal'), /On s'encourage.*On reste sous pseudonyme.*On ne vend rien.*On respecte la loi.*On signale.*15 ans ou plus/);
+    await page.click('#chAccept');
+    await page.waitForSelector('.toast >> text=Cochez la case');
+    assert.equal((await stored(page, `profiles/${uid}`)).cg, undefined);
+    await page.check('#chAge');
+    await page.screenshot({ path: path.join(SHOTS, '6-04-charte.png') });
+    await page.click('#chAccept');
+    await page.waitForSelector('#charterModal.hidden', { state: 'attached' });
+    const prof = await stored(page, `profiles/${uid}`);
+    assert.equal(prof.cg, 1);
+    assert.equal(prof.v, 2);
+    assert.equal(prof.kind, 'these');
+    assert.equal(prof.notes.length, 1, 'les notes d\'avant sont gardées');
+    await page.waitForSelector('#promoCompose:not(.hidden)');
+    assert.equal(await page.isVisible('#promoCharter'), false);
+
+    // « Pour vous » : réactions et réponses reçues, nouvel abonnement ; lu une fois, le compteur retombe
+    assert.equal(await plain(page, '#promoBellN'), '2');
+    await page.click('#promoBell');
+    await page.waitForSelector('#newsModal:not(.hidden)');
+    assert.match(await plain(page, '#nwList'), /Marge à gauche suit maintenant vos publications/);
+    assert.match(await plain(page, '#nwList'), /2 réactions et 1 réponse sur « Qui relit son introduction en dernier \? »/);
+    assert.match(await plain(page, '#nwFoot'), /1 abonné·e/);
+    await page.waitForFunction(() => document.getElementById('promoBellN').classList.contains('hidden'));
+    assert.equal(await page.locator('.view-tab[data-view="promo"].has-news').count(), 0);
+    const seen = (await stored(page, `users/${uid}/social/main`)).seen;
+    assert.deepEqual(seen.p[M1], { r: 2, n: 1 });
+    assert.equal(seen.f, followedAt);
+    // De là, on va droit à la publication, réponses ouvertes
+    await page.click('#nwList .news-item >> nth=1');
+    await page.waitForSelector(`[data-post="${M1}"] .reply`);
+    assert.equal(await page.isVisible('#newsModal'), false);
+    assert.match(await plain(page, `[data-post="${M1}"] .reply`), /Hypothèse Fragile.*Toujours en dernier\./);
+    // Je réponds sous ma propre publication : ce n'est pas une nouveauté pour moi
+    await page.fill(`[data-reply-input="${M1}"]`, 'Noté, merci.');
+    await page.click(`[data-post="${M1}"] .reply-form >> text=Répondre`);
+    await page.waitForFunction(id => document.querySelectorAll(`[data-post="${id}"] .reply`).length === 2, M1);
+    await page.click('#promoBell');
+    await page.waitForSelector('#newsModal:not(.hidden)');
+    assert.match(await plain(page, '#nwList'), /Rien de nouveau/);
+    await page.click('#newsModal >> text=Fermer');
+
+    // Une note du journal partagée : une publication « Séance », avec les pages du jour
+    await page.click('.view-tab[data-view="these"]');
+    await page.click('#tdCap');
+    await page.waitForSelector('#logModal:not(.hidden)');
+    assert.ok(await page.isVisible('#logShareRow'));
+    await page.selectOption('#logSection', 's2');
+    await page.click('#logModal .stepper button >> nth=1');
+    await page.fill('#logNote', 'Deux heures à la BU, le plan tient.');
+    await page.check('#logShare');
+    await page.click('#logModal >> text=Enregistrer');
+    await page.waitForSelector('#logModal.hidden', { state: 'attached' });
+    await page.waitForFunction(u => Object.values(window.__fbStore.all()).some(v => v && v.uid === u && v.tag === 'seance'), uid);
+    const seance = (await postsOf(page, uid)).find(p => p.tag === 'seance');
+    assert.equal(seance.t, 'Deux heures à la BU, le plan tient.');
+    assert.equal(seance.st.p, 2);
+    await page.click('.view-tab[data-view="promo"]');
+    await page.waitForSelector(`[data-post="${seance.id}"]`);
+    assert.match(await plain(page, `[data-post="${seance.id}"]`), /Séance.*Deux heures à la BU.*\+2 p\./);
+
+    // Modération : réservée à qui en a la charge ; un identifiant de signalement piégé reste du texte
+    assert.ok(await page.isVisible('#promoMod'));
+    await page.click('#promoMod >> text=Ouvrir');
+    await page.waitForSelector('#modModal:not(.hidden) .mod-item');
+    assert.equal(await page.locator('#mdList .mod-item').count(), 2);
+    assert.equal(await page.locator('#mdList img, #mdList i:not(:empty)').count(), 0, 'rien n\'est interprété');
+    assert.match(await plain(page, '#mdList'), /Chapitre Un · une publication.*Motif : Publicité ou démarchage/);
+    await page.screenshot({ path: path.join(SHOTS, '6-05-moderation.png') });
+    await page.click('#mdList .mod-item >> nth=0 >> text=Supprimer la publication');
+    await page.waitForFunction(() => document.querySelectorAll('#mdList .mod-item').length === 1);
+    assert.equal(await stored(page, `posts/${ids.P3}`), undefined);
+    assert.equal(await stored(page, 'reports/b1_c1_1'), undefined);
+    await page.click('#mdList .mod-item >> text=Classer');
+    await page.waitForSelector('#mdList >> text=Aucun signalement en attente');
+    assert.equal(await stored(page, `reports/${EVIL}`), undefined);
+    assert.equal(await page.evaluate(() => window.__pwned), undefined);
+    await page.click('#modModal >> text=Fermer');
+    await page.waitForFunction(id => !document.querySelector(`[data-post="${id}"]`), ids.P3);
+    // Exclure un membre, et retirer ses publications
+    page._promptAnswer = 'Démarchage répété';
+    await page.click(`[data-post="${ids.P2}"] .post-more`);
+    assert.deepEqual(await page.$$eval('#poList .cm-item', els => els.map(e => e.textContent.trim())).then(l => l.slice(-2)), ['Supprimer (modération)', 'Exclure Marge à gauche']);
+    await page.click('#poList >> text=Exclure Marge à gauche');
+    await page.waitForSelector('.toast >> text=Membre exclu');
+    assert.equal((await stored(page, 'banned/b1')).why, 'Démarchage répété');
+    assert.equal(await stored(page, 'profiles/b1'), undefined);
+    assert.equal(await stored(page, `posts/${ids.P2}`), undefined);
+    assert.equal(await page.locator(`[data-post="${ids.P2}"]`).count(), 0);
+
+    // Supprimer le compte : la fiche, les publications, les réponses et les réglages du fil partent avec le journal
+    page._promptAnswer = 'SUPPRIMER';
+    await page.evaluate(() => window.deleteAccount());
+    await page.waitForSelector('#authScreen:not(.hidden)');
+    const left = await page.evaluate(u => Object.entries(window.__fbStore.all()).filter(([k, v]) => k.includes(u) || (v && v.uid === u)).map(([k]) => k), uid);
+    assert.deepEqual(left.filter(k => k !== `profiles/${uid}/meta/rate` && k !== `admins/${uid}`), [], 'plus rien de ce compte');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  /* ------------------------------------------------------------ */
   await test('Confidentialité et compte : lisible sans compte, suppression complète (journal, fiche, appareil)', async () => {
     const g = await newPage(browser, {});
     await g.page.goto(BASE);

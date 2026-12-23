@@ -426,7 +426,9 @@ export function createPromo(ctx) {
     const code = e && e.code;
     const isReply = what === 'reply';
     if (code === 'social/too-fast') {
-      return isReply ? `Une réponse toutes les ${LIMITS.replyGap} secondes : encore ${e.wait}\u00A0s.` : `Une publication toutes les ${LIMITS.postGap} secondes : encore ${e.wait}\u00A0s.`;
+      const gap = isReply ? LIMITS.replyGap : LIMITS.postGap;
+      const wait = Math.max(1, Math.min(gap, Number(e.wait) || gap));
+      return `${isReply ? 'Une réponse' : 'Une publication'} toutes les ${gap} secondes : encore ${wait}\u00A0s.`;
     }
     if (code === 'social/daily-cap') return isReply ? `${LIMITS.repliesPerDay} réponses par jour : la suite demain.` : `${LIMITS.postsPerDay} publications par jour : la suite demain.`;
     if (code === 'social/gone') return 'Cette publication n\'existe plus.';
