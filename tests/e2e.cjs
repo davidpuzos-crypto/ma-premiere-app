@@ -2369,12 +2369,12 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     const a = await newPage(browser, { user: { uid, email: 'maj@example.com' }, store: { [`users/${uid}/thesis/main`]: V1_DOC }, seenNews: false });
     await a.page.goto(BASE);
     await a.page.waitForSelector('#whatsNewModal:not(.hidden)');
-    assert.match(await a.page.textContent('#wnTitle'), /Vous pouvez écrire ici/);
+    assert.match(await a.page.textContent('#wnTitle'), /Chaque chose à sa place/);
     // Quatre nouveautés à lire (la cinquième attend l'ouverture de la promo), toutes écrites (pas de ligne vide ni de gabarit oublié)
     const news = await a.page.$$eval('#whatsNewModal .wn-list li:not(.hidden)', els => els.map(e => e.textContent.trim()));
     assert.equal(news.length, 4);
     assert.ok(news.every(t => t.length > 60 && !/undefined|\$\{|\{indent\}/.test(t)), news.join(' | '));
-    assert.match(news[0], /^Un éditeur de texte\./);
+    assert.match(news[0], /^Trois endroits à retenir\. «\s*Ma thèse\s*»/);
     assert.equal(await a.page.isVisible('#wnPromo'), false, 'la promo n\'est pas annoncée tant qu\'elle est fermée');
     assert.equal(await a.page.textContent('#sWritten'), '38', 'les données sont intactes derrière l\'annonce');
     await a.page.click('#whatsNewModal >> text=C\'est parti');

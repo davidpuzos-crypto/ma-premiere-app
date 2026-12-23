@@ -27,12 +27,24 @@ export const ACCEPT = 'image/jpeg,image/png,image/gif,image/webp';     // sans H
 
 const KEPT = ['image/png', 'image/jpeg'];
 
-/** Une photo garde-t-elle ses notes de prise de vue (lieu, date, orientation) ? */
-function hasExif(b) {
-  for (let i = 2; i + 10 < b.length && b[i] === 0xFF;) {
-    if (b[i + 1] === 0xE1 && b[i + 4] === 0x45 && b[i + 5] === 0x78) return true;
-    if (b[i + 1] === 0xDA) return false;
-    i += 2 + ((b[i + 2] << 8) | b[i + 3]);
+/**
+ * Un fichier garde-t-il des notes sur lui-même (lieu, date, appareil, auteur) ? On ne garde alors que l'image, redessinée.
+ * JPEG : segments APP1 (Exif, XMP) et APP13 (IPTC). PNG : textes, dates et Exif.
+ */
+export function hasNotes(b, type) {
+  if (type === 'image/jpeg') {
+    for (let i = 2; i + 4 < b.length && b[i] === 0xFF;) {
+      if (b[i + 1] === 0xE1 || b[i + 1] === 0xED) return true;
+      if (b[i + 1] === 0xDA) return false;                                  // l'image commence
+      i += 2 + ((b[i + 2] << 8) | b[i + 3]);
+    }
+  } else if (type === 'image/png') {
+    for (let i = 8; i + 8 <= b.length;) {
+      const name = String.fromCharCode(b[i + 4], b[i + 5], b[i + 6], b[i + 7]);
+      if (['eXIf', 'iTXt', 'tEXt', 'zTXt', 'tIME'].includes(name)) return true;
+      if (name === 'IEND') return false;
+      i += 12 + ((b[i] << 24 | b[i + 1] << 16 | b[i + 2] << 8 | b[i + 3]) >>> 0);
+    }
   }
   return false;
 }
@@ -54,7 +66,7 @@ export async function shrink(blob) {
     const w = img.naturalWidth || 800;
     const h = img.naturalHeight || 600;
     const fits = Math.max(w, h) <= MAX_SIDE;
-    if (KEPT.includes(type) && fits && bytes.length <= GOOD && !(type === 'image/jpeg' && hasExif(bytes))) return { bytes, type, w, h };
+    if (KEPT.includes(type) && fits && bytes.length <= GOOD && !hasNotes(bytes, type)) return { bytes, type, w, h };
     const photo = type === 'image/jpeg' || type === 'image/webp';
     let k = Math.min(1, MAX_SIDE / Math.max(w, h));
     let q = 0.86;
