@@ -27,13 +27,22 @@ export const arrayUnion = (...v) => new Op('union', v);
 export const arrayRemove = (...v) => new Op('remove', v);
 export const documentId = () => ({ kind: 'documentId' });
 
-const isSpecial = v => v instanceof Op || v instanceof Timestamp || v instanceof FieldPath;
+/** Des octets (les textes de l'éditeur sont compressés) : rangés en base 64 dans la fausse base. */
+export class Bytes {
+  constructor(b64) { this.b64 = b64; }
+  static fromBase64String(s) { return new Bytes(s); }
+  static fromUint8Array(u8) { let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return new Bytes(btoa(s)); }
+  toBase64() { return this.b64; }
+  toUint8Array() { return Uint8Array.from(atob(this.b64), c => c.charCodeAt(0)); }
+}
+const isSpecial = v => v instanceof Bytes || v instanceof Op || v instanceof Timestamp || v instanceof FieldPath;
 function isMap(v) { return v && typeof v === 'object' && !Array.isArray(v) && !isSpecial(v); }
 let _now = 0;   // l'heure du serveur pour l'envoi en cours (la même pour toutes ses écritures)
 const serverNow = () => _now || Date.now();
 /** Une valeur telle qu'elle sera rangée : valeurs spéciales résolues, le reste copié. */
 function enc(v, prev) {
   if (v instanceof Timestamp) return { __ts: v.toMillis() };
+  if (v instanceof Bytes) return { __bytes: v.toBase64() };
   if (v instanceof Op) {
     if (v.kind === 'ts') return { __ts: serverNow() };
     if (v.kind === 'inc') return (typeof prev === 'number' ? prev : 0) + v.v;
@@ -83,6 +92,7 @@ function revive(v) {
   if (Array.isArray(v)) return v.map(revive);
   if (v && typeof v === 'object') {
     if (typeof v.__ts === 'number' && Object.keys(v).length === 1) return Timestamp.fromMillis(v.__ts);
+    if (typeof v.__bytes === 'string' && Object.keys(v).length === 1) return new Bytes(v.__bytes);
     const out = {};
     for (const [k, x] of Object.entries(v)) out[k] = revive(x);
     return out;

@@ -29,7 +29,7 @@ export function canInflate() {
   try { new DS('deflate-raw'); return true; } catch { return false; }
 }
 
-async function inflateRaw(u8) {
+export async function inflateRaw(u8) {
   const stream = new Blob([u8]).stream().pipeThrough(new globalThis.DecompressionStream('deflate-raw'));
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
@@ -160,12 +160,12 @@ function crc32(u8) {
   return (c ^ 0xFFFFFFFF) >>> 0;
 }
 
-async function deflateRaw(u8) {
+export async function deflateRaw(u8) {
   const stream = new Blob([u8]).stream().pipeThrough(new globalThis.CompressionStream('deflate-raw'));
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-function canDeflate() {
+export function canDeflate() {
   const CS = globalThis.CompressionStream;
   if (typeof CS !== 'function' || typeof Response !== 'function' || typeof Blob !== 'function') return false;
   try { new CS('deflate-raw'); return true; } catch { return false; }

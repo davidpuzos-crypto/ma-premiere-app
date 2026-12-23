@@ -316,6 +316,7 @@ select.form-control, .docx-settings select, .dx-map select {
 @keyframes slide { from { background-position: -50% 0; } to { background-position: 150% 0; } }
 .app-loading .hero, .app-loading .col-side, .app-loading .toc-head { opacity: .4; pointer-events: none; }
 .app-loading .shelf { display: none; }
+.app-loading.new-account :is(.hero, .col-side, .toc-head) { visibility: hidden; }  /* un autre compte se charge : l'écran de la personne précédente ne se voit pas */
 
 /* Pas encore de plan : toute la place au démarrage */
 body.empty-plan .hero.dashboard-banner, body.empty-plan .col-side, body.empty-plan .toc-head, body.empty-plan .shelf { display: none; }

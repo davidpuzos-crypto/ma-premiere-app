@@ -3730,12 +3730,26 @@ const clone = o => JSON.parse(JSON.stringify(o));
   });
   const SENT = 'La construction des ponts suspendus demande une connaissance fine des matériaux et des charges, que les ingénieurs du dix-neuvième siècle ont acquise par essais successifs. ';
   const openEditor = async page => {
+    await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading)');
     await page.click('.sidebar [data-view="write"]');
     await page.waitForSelector('#viewWrite .wr-text');
   };
   const edReady = page => page.waitForSelector('#viewWrite .wr-text[contenteditable="true"]');
   const edSave = async page => { await page.keyboard.press('Control+s'); await page.waitForTimeout(450); };
   const edText = page => page.$eval('#viewWrite .wr-text', el => el.innerText);
+  // Le texte tel qu'il est gardé dans le compte (compressé)
+  const cloudBody = (page, uid, ch) => page.evaluate(async ([u, c]) => {
+    const d = window.__fbStore.get(`users/${u}/texts/${c}`);
+    if (!d) return '';
+    if (typeof d.body === 'string') return d.body;
+    const bin = Uint8Array.from(atob(d.z.__bytes), x => x.charCodeAt(0));
+    return new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+  }, [uid, ch]);
+  /** Attend qu'une condition asynchrone soit vraie. */
+  const until = async (fn, what, ms = 6000) => {
+    for (const t0 = Date.now(); Date.now() - t0 < ms;) { if (await fn()) return; await new Promise(r => setTimeout(r, 120)); }
+    assert.fail(`attente dépassée : ${what}`);
+  };
   const edCount = page => page.$eval('#wrCount', el => el.textContent.replace(/[\u00A0\u202F]/g, ' '));
 
   await test('Éditeur : premier passage, choix du stockage, écrire, compter, retrouver son texte', async () => {
@@ -3780,7 +3794,8 @@ const clone = o => JSON.parse(JSON.stringify(o));
     assert.ok(cloud.includes(`users/${uid}/texts/c1`) && cloud.every(k => k.startsWith(`users/${uid}/texts/c1`)), cloud.join(' '));
     const t = await page.evaluate(u => window.__fbStore.get(`users/${u}/texts/c1`), uid);
     assert.equal(t.w, 803);
-    assert.equal(JSON.parse(t.body).type, 'doc');
+    assert.equal(JSON.parse(await cloudBody(page, uid, 'c1')).type, 'doc');
+    assert.ok(t.z.__bytes.length < (await cloudBody(page, uid, 'c1')).length / 2, 'compressé dans le compte');
     assert.equal(t.title, 'Introduction');
     // Sur « Ma thèse », le bouton principal mène à l'éditeur ; les pages du chapitre y sont
     await page.click('.sidebar [data-view="these"]');
@@ -3839,7 +3854,6 @@ const clone = o => JSON.parse(JSON.stringify(o));
     await edSave(page);
     let doc = await json();
     const types = doc.content.map(n => n.type);
-    if (process.env.DEBUG_ED) console.log(JSON.stringify(doc).slice(0, 1500));
     assert.deepEqual(types.slice(0, 4), ['heading', 'paragraph', 'bullet_list', 'blockquote'], types.join(' '));
     assert.equal(doc.content[0].attrs.level, 1);
     const para = doc.content[1].content.map(n => n.text).join('');
@@ -4113,7 +4127,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
     d = await docOf(page, uid);
     const [s1, s2] = [pagesIn(d, 's1'), pagesIn(d, 's2')];
     assert.ok(s1 >= 0.5 && s1 <= 1 && s2 >= 1 && s2 <= 1.5, `Contexte ${s1} p., Débats ${s2} p.`);
-    assert.deepEqual([d.writer.own.c2, d.writer.off.s1, d.writer.off.s2], [true, undefined, undefined]);
+    assert.deepEqual([d.writer.own.c2, d.writer.off.s1 || 0, d.writer.off.s2 || 0], [true, 0, 0]);
     near(dayOf(d), before, 0.001, 'un texte qui remplace des pages déjà comptées n\'entre pas au journal');
     // Ce qui s'écrit ensuite sous « Débats » va à « Débats », et au journal
     await typeAtEnd(page, ' ' + SENT.repeat(8));
@@ -4123,6 +4137,20 @@ const clone = o => JSON.parse(JSON.stringify(o));
     assert.equal(pagesIn(d2, 's1'), s1);
     assert.ok(pagesIn(d2, 's2') > s2 + 0.3, `Débats : ${pagesIn(d2, 's2')} p.`);
     near(dayOf(d2) - before, pagesIn(d2, 's2') - s2, 0.11, 'journal du jour pour « Débats »');
+    // Une page ajoutée à la main puis retirée ne laisse aucune trace, même après un rechargement
+    await page.click('.sidebar [data-view="these"]');
+    await page.waitForSelector('#viewThese:not(.hidden)');
+    await page.evaluate(() => { window.stepPages('s2', 1); window.stepPages('s2', -1); });
+    await flush(page);
+    await page.reload();
+    await openEditor(page);
+    await edReady(page);
+    await edChapter(page, 'Revue de la littérature');
+    await typeAtEnd(page, ' Fin.');
+    await edSave(page);
+    await flush(page);
+    d2 = await docOf(page, uid);
+    near(pagesIn(d2, 's2') + pagesIn(d2, 's1'), (await edRec(page, uid, 'c2')).w / 330, 0.35, 'le plan ne garde pas la page retirée');
 
     // 3. « Conclusion » (3 pages) : « Ne pas le compter », et plus rien ne bouge pour ce chapitre
     await edChapter(page, 'Conclusion');
@@ -4198,7 +4226,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
     await page.waitForFunction(u => !!window.__fbStore.get(`users/${u}/texts/c1`), uid);
     const t = await page.evaluate(u => window.__fbStore.get(`users/${u}/texts/c1`), uid);
     assert.equal(t.w, 4 + 25 * 6);
-    assert.match(t.body, /secret de fabrication/);
+    assert.match(await cloudBody(page, uid, 'c1'), /secret de fabrication/);
     await flush(page);
     assert.equal((await docOf(page, uid)).writer.store, 'account');
     await edReady(page);
@@ -4247,7 +4275,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
     const para = text => ({ type: 'paragraph', attrs: { align: null }, content: [{ type: 'text', text }] });
     const fromOther = async (extra, { rev, at }) => {
       const mine = await cloud();
-      const doc = JSON.parse(mine.body);
+      const doc = JSON.parse(await cloudBody(page, uid, 'c1'));
       doc.content.push(para(extra));
       const body = JSON.stringify(doc);
       await page.evaluate(([u, body, w, rev, at]) => window.__fbStore.remoteSet(`users/${u}/texts/c1`, { v: 1, body, w, c: body.length, at, rev, dev: 'autreappareil', title: 'Introduction', vers: [] }, false),
@@ -4307,7 +4335,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
     assert.match(await page.textContent('#wrVerList'), /Autre appareil/);
     await page.click('#wrVerModal .modal > .modal-actions .btn');
     // Le texte d'ici repart vers le compte, par-dessus
-    await page.waitForFunction(u => /Dernière phrase d'ici\./.test((window.__fbStore.get(`users/${u}/texts/c1`) || {}).body || ''), uid);
+    await until(async () => /Dernière phrase d'ici\./.test(await cloudBody(page, uid, 'c1')), 'texte d\'ici renvoyé au compte');
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });
@@ -4511,7 +4539,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
     assert.match(JSON.stringify((await edRec(page, uid, 'c1')).doc), /Écrit dans le train\./);
     await ctx.setOffline(false);
     await page.waitForFunction(() => document.getElementById('wrSaved').textContent === 'Enregistré dans votre compte');
-    assert.match(await page.evaluate(u => window.__fbStore.get(`users/${u}/texts/c1`).body, uid), /Écrit dans le train\./);
+    assert.match(await cloudBody(page, uid, 'c1'), /Écrit dans le train\./);
 
     // 6. Un réseau qui se croit là mais ne répond pas (gare, café) : l'enregistrement sur l'appareil n'attend pas après lui
     await page.evaluate(() => { window.__fbHang = true; });
@@ -4522,6 +4550,243 @@ const clone = o => JSON.parse(JSON.stringify(o));
     await page.waitForTimeout(950);
     assert.match(JSON.stringify((await edRec(page, uid, 'c1')).doc), /Première phrase sans réponse\..*Seconde phrase sans réponse\./);
     assert.equal((await page.textContent('#wrSaved')).trim(), 'Enregistré sur cet appareil');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Éditeur : importer un manuscrit entier, chapitres créés, renommés, retirés puis remis, deux onglets', async () => {
+    const uid = 'u_ed9';
+    const key = `users/${uid}/thesis/main`;
+    const plan = ED_PLAN();
+    plan.writer = { store: 'account', dev: '', on: true, typo: true, layout: {}, own: {} };
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'manuscrit@example.com' }, store: { [key]: plan } });
+    await page.goto(BASE);
+    await page.waitForSelector('#tdPrimary');
+    await openEditor(page);
+    await edReady(page);
+    const titles = d => d.chapters.map(c => c.title);
+
+    // 1. Un fichier qui contient tout : chaque chapitre trouve le sien, le début du fichier a le sien, rien ne se mélange
+    const md = ['Mémoire présenté par Camille', '', 'Sous la direction de X', '', '# Introduction', '', SENT.repeat(8), '', '## Pourquoi les ponts', '', SENT.repeat(4), '',
+      '# Méthodologie', '', SENT.repeat(6), '', '# Terrain et résultats', '', SENT.repeat(20), ''].join('\n');
+    await edMenu(page, 'Importer un texte');
+    await page.setInputFiles('#wrImpFile', { name: 'manuscrit.md', mimeType: 'text/markdown', buffer: Buffer.from(md) });
+    await page.waitForSelector('#wrImpStep2:not(.hidden)');
+    const map = (await page.textContent('#wrImpModes')).replace(/\s+/g, ' ');
+    assert.match(map, /\(3 titres trouvés\)/);
+    assert.match(map, /Avant le premier titre → nouveau chapitre « Pages de début »/);
+    assert.match(map, /Introduction → Introduction.*Méthodologie → Méthodologie.*Terrain et résultats → nouveau chapitre/);
+    await page.screenshot({ path: path.join(SHOTS, 'editeur-import.png') });
+    await page.click('#wrImpModal .btn-primary');
+    await toastSeen(page, /4 chapitres importés/);
+    await flush(page);
+    let d = await docOf(page, uid);
+    assert.deepEqual(titles(d), ['Pages de début', 'Introduction', 'Revue de la littérature', 'Méthodologie', 'Terrain et résultats']);
+    assert.equal(dayOf(d), 0, 'un import n\'est pas de l\'écriture');
+    const last = d.chapters[4];
+    assert.ok(last.writtenPages >= 1.2, `le chapitre créé compte ses pages : ${last.writtenPages}`);
+    assert.ok(pagesIn(d, 'c1') >= 0.6, `introduction : ${pagesIn(d, 'c1')}`);
+    assert.equal(pagesIn(d, 'c3'), 12, 'un chapitre déjà compté attend qu\'on décide');
+    assert.equal(await page.textContent('#wrTitle'), 'Introduction', 'on revient là où on était');
+    assert.match(await edText(page), /Pourquoi les ponts/);
+    assert.doesNotMatch(await edText(page), /présenté par Camille/);
+    await edChapter(page, 'Pages de début');
+    assert.match(await edText(page), /Mémoire présenté par Camille/);
+
+    // 2. Renommer depuis la liste, créer un chapitre, écrire dedans
+    await page.click('#wrChap');
+    await page.waitForSelector('#wrChModal:not(.hidden)');
+    page._promptAnswer = 'Terrain';
+    await page.click('#wrChList .wr-chrow:has-text("Terrain et résultats") .wr-btn');
+    await page.waitForSelector('#wrChList .wr-ch:has-text("Terrain")');
+    page._promptAnswer = 'Conclusion';
+    await page.click('#wrChModal button:has-text("Nouveau chapitre")');
+    await page.waitForFunction(() => document.getElementById('wrTitle').textContent === 'Conclusion');
+    await edReady(page);
+    await typeAtEnd(page, SENT.repeat(10));
+    await edSave(page);
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.deepEqual(titles(d), ['Pages de début', 'Introduction', 'Revue de la littérature', 'Méthodologie', 'Terrain', 'Conclusion']);
+    const concl = d.chapters[5];
+    near(dayOf(d), concl.writtenPages, 0.11, 'seul ce qui vient d\'être écrit est au journal');
+
+    // 3. Un chapitre retiré du plan ne perd pas son texte : il se retrouve dans la liste, et revient avec lui
+    await page.click('.sidebar [data-view="these"]');
+    await page.waitForSelector(`#ch-${concl.id}`);
+    await page.evaluate(id => window.deleteChapter ? window.deleteChapter(id) : (window.openChapterMenu(id), window.chapterMenuDo('delete')), concl.id);
+    await flush(page);
+    assert.equal((await docOf(page, uid)).chapters.length, 5);
+    await openEditor(page);
+    await page.waitForFunction(() => document.getElementById('wrTitle').textContent !== 'Conclusion');
+    await edReady(page);
+    await page.click('#wrChap');
+    await page.waitForSelector('#wrOrphans:not(.hidden)');
+    assert.match(await page.textContent('#wrOrphanList'), /Conclusion.*2\d\d mots/);
+    await page.screenshot({ path: path.join(SHOTS, 'editeur-orphelin.png') });
+    await page.click('#wrOrphanList button:has-text("Remettre dans le plan")');
+    await toastSeen(page, /de nouveau dans votre plan, avec son texte/);
+    assert.equal(await page.textContent('#wrTitle'), 'Conclusion');
+    assert.match(await edText(page), /La construction des ponts suspendus/);
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.equal(d.chapters[5].id, concl.id);
+    near(d.chapters[5].writtenPages, concl.writtenPages, 0.06, 'ses pages reviennent avec lui');
+
+    // 4. Deux onglets sur le même chapitre : un seul écrit, l'autre le dit et prend la suite quand on veut
+    await edReady(page);
+    const [tab] = await Promise.all([ctx.waitForEvent('page'), page.evaluate(() => { window.open(location.href.split('#')[0]); })]);
+    tab._errors = [];
+    tab.on('pageerror', e => tab._errors.push(String(e)));
+    tab.on('dialog', x => x.accept());
+    await tab.waitForSelector('#tdPrimary');
+    await openEditor(tab);
+    await tab.waitForSelector('#wrBanner:not(.hidden)');
+    assert.match(await tab.textContent('#wrBanner'), /ouvert dans un autre onglet/);
+    assert.equal(await tab.getAttribute('#viewWrite .wr-text', 'contenteditable'), 'false');
+    await typeAtEnd(page, ' Écrit dans le premier onglet.');
+    await edSave(page);
+    await page.close();
+    await tab.click('#wrBanner button:has-text("Réessayer")');
+    await edReady(tab);
+    assert.match(await edText(tab), /Écrit dans le premier onglet\./);
+    assert.equal(await tab.isVisible('#wrBanner'), false);
+    assert.deepEqual([page._errors, tab._errors], [[], []]);
+    await ctx.close();
+  });
+
+  await test('Éditeur : sauvegarde et restauration, deux comptes sur le même navigateur, suppression du compte', async () => {
+    const uid = 'u_ed10';
+    const other = 'u_ed11';
+    const plan = () => { const p = ED_PLAN(); p.writer = { store: 'account', dev: '', on: true, typo: true, layout: {}, own: {} }; return p; };
+    const { ctx, page } = await newPage(browser, {
+      user: { uid, email: 'garde@example.com' },
+      store: { [`users/${uid}/thesis/main`]: plan(), [`users/${other}/thesis/main`]: plan() },
+    });
+    await page.goto(BASE);
+    await page.waitForSelector('#tdPrimary');
+    await openEditor(page);
+    await edReady(page);
+    await typeAtEnd(page, 'Texte de la première personne. ' + SENT.repeat(10));
+    await edSave(page);
+    await flush(page);
+
+    // 1. La sauvegarde contient les textes ; la restaurer les remet, et ce qu'elle remplace reste dans l'historique
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => window.exportData())]);
+    const file = path.join(TMP, 'sauvegarde-textes.json');
+    await dl.saveAs(file);
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.match(JSON.stringify(saved.texts.c1.doc), /Texte de la première personne\./);
+    await typeAtEnd(page, ' Phrase écrite après la sauvegarde.');
+    await edSave(page);
+    await flush(page);
+    const beforeRestore = dayOf(await docOf(page, uid));
+    await page.setInputFiles('#importInputMobile', file);
+    await toastSeen(page, /1 texte de l'éditeur restauré avec la sauvegarde/);
+    await edReady(page);
+    assert.doesNotMatch(await edText(page), /Phrase écrite après la sauvegarde/);
+    assert.match(await edText(page), /Texte de la première personne\./);
+    await flush(page);
+    const restored = await docOf(page, uid);
+    assert.ok(dayOf(restored) <= beforeRestore + 0.001, 'restaurer n\'est pas écrire');
+    await edMenu(page, 'Historique des versions');
+    await page.waitForSelector('#wrVerModal:not(.hidden)');
+    await page.click('#wrVerList .wr-ver:has-text("Avant un import") button');
+    await page.waitForSelector('#wrVerView:not(.hidden)');
+    assert.match(await page.textContent('#wrVerBody'), /Phrase écrite après la sauvegarde/);
+    await page.click('#wrVerModal .modal > .modal-actions .btn');
+
+    // 2. Une autre personne se connecte sur le même navigateur : même plan, même numéro de chapitre, mais aucun texte en vue
+    await page.evaluate(() => window.signOutUser());
+    await page.waitForSelector('#authScreen:not(.hidden)');
+    await page.evaluate(u => window.__fbAuth.signIn({ uid: u, email: 'autre@example.com', displayName: '' }), other);
+    await page.waitForSelector('#tdPrimary');
+    await openEditor(page);
+    await edReady(page);
+    assert.equal(await page.textContent('#wrTitle'), 'Introduction');
+    assert.doesNotMatch(await edText(page), /première personne/);
+    await typeAtEnd(page, 'Texte de la seconde personne.');
+    await edSave(page);
+    await flush(page);
+    assert.deepEqual([(await cloudTexts(page, uid)).includes(`users/${uid}/texts/c1`), (await cloudTexts(page, other)).includes(`users/${other}/texts/c1`)], [true, true]);
+
+    // 3. Supprimer ce compte efface ses textes partout, et rien d'autre
+    page._promptAnswer = 'SUPPRIMER';
+    await page.evaluate(() => window.deleteAccount());
+    await page.waitForSelector('#authScreen:not(.hidden)');
+    assert.deepEqual(await cloudTexts(page, other), [], 'plus rien dans le compte');
+    assert.equal(await edRec(page, other, 'c1'), null, 'ni sur l\'appareil');
+    assert.ok((await cloudTexts(page, uid)).length >= 1, 'les textes de l\'autre personne restent');
+    assert.match(JSON.stringify((await edRec(page, uid, 'c1')).doc), /première personne/);
+
+    // 4. La première personne revient : tout est là
+    await page.evaluate(u => window.__fbAuth.signIn({ uid: u, email: 'garde@example.com', displayName: '' }), uid);
+    await page.waitForSelector('#tdPrimary');
+    await openEditor(page);
+    await edReady(page);
+    assert.match(await edText(page), /Texte de la première personne\./);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Éditeur : au téléphone, texte resté sur un autre appareil, texte illisible ici', async () => {
+    const uid = 'u_ed12';
+    const key = `users/${uid}/thesis/main`;
+    const plan = ED_PLAN();
+    // Les textes sont gardés sur l'ordinateur seulement ; l'introduction y compte 9,4 pages
+    plan.chapters[0].writtenPages = 9.4;
+    plan.writer = { store: 'device', dev: 'ordinateur1', on: true, typo: true, layout: {}, own: { c1: true } };
+    const { ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, user: { uid, email: 'tel@example.com' }, store: { [key]: plan } });
+    await page.goto(BASE);
+    await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading)');
+    await page.click('.tabbar [data-view="write"], nav [data-view="write"]:visible');
+    await edReady(page);
+    const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert.ok(await overflow() <= 0, `débordement : ${await overflow()} px`);
+    // Ce texte n'est pas ici : ses pages ne sont pas remises à zéro à la première frappe, la question est posée
+    assert.match((await page.textContent('#wrBanner')).replace(/\s+/g, ' '), /Vos textes sont gardés sur un autre appareil/);
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.insertText(SENT.repeat(6));
+    await edSave(page);
+    await page.waitForSelector('#wrBanner button:has-text("ajouter")');
+    await flush(page);
+    let d = await docOf(page, uid);
+    assert.deepEqual([pagesIn(d, 'c1'), dayOf(d)], [9.4, 0]);
+    await page.screenshot({ path: path.join(SHOTS, 'editeur-telephone.png') });
+    await page.click('#wrBanner button:has-text("ajouter")');
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.ok(pagesIn(d, 'c1') >= 9.7 && pagesIn(d, 'c1') <= 10.1, `plan : ${pagesIn(d, 'c1')} p.`);
+    near(dayOf(d), pagesIn(d, 'c1') - 9.4, 0.11, 'ce qui vient d\'être écrit entre au journal');
+    assert.ok(await overflow() <= 0, `débordement : ${await overflow()} px`);
+    // Les fenêtres tiennent dans l'écran
+    for (const [label, id] of [['Mise en page', '#wrLayModal'], ['Exporter', '#wrExpModal'], ['Importer un texte', '#wrImpModal'], ['Historique des versions', '#wrVerModal']]) {
+      await edMenu(page, label);
+      await page.waitForSelector(`${id}:not(.hidden)`);
+      const box = await page.$eval(`${id} .modal`, el => { const r = el.getBoundingClientRect(); return [r.left, r.right, r.height]; });
+      assert.ok(box[0] >= 0 && box[1] <= 390 && box[2] <= 844, `${label} : ${box}`);
+      await page.evaluate(sel => document.querySelector(sel).classList.add('hidden'), id);
+    }
+
+    // Un texte du compte que cette version du site ne sait pas lire : on ne l'ouvre pas, et surtout on n'écrit pas par-dessus
+    await page.evaluate(([u, k]) => {
+      const cur = window.__fbStore.get(k);
+      window.__fbStore.set(k, { ...cur, writer: { ...cur.writer, store: 'account' } });
+      window.__fbStore.set(`users/${u}/texts/c3`, { v: 99, body: '{"nouveau":"format"}', w: 5000, c: 30000, at: 1, rev: 7, dev: 'autre', title: 'Méthodologie', vers: [] });
+    }, [uid, key]);
+    await page.reload();
+    await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading)');
+    await page.click('.tabbar [data-view="write"], nav [data-view="write"]:visible');
+    await edReady(page);
+    await page.click('#wrChap');
+    await page.waitForSelector('#wrChModal:not(.hidden)');
+    await page.click('#wrChList .wr-ch:has-text("Méthodologie")');
+    await page.waitForSelector('#wrBanner:not(.hidden) >> text=ne peut pas être lu ici');
+    assert.equal(await page.getAttribute('#viewWrite .wr-text', 'contenteditable'), 'false');
+    await page.waitForTimeout(600);
+    assert.equal((await page.evaluate(u => window.__fbStore.get(`users/${u}/texts/c3`), uid)).rev, 7, 'le texte du compte n\'a pas bougé');
+    await edChapter(page, 'Introduction');
+    assert.match(await edText(page), /La construction des ponts suspendus/);
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });

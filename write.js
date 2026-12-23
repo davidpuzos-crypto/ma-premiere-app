@@ -354,7 +354,7 @@ export function createWriter(host) {
   let busy = Promise.resolve();    // les écritures se suivent, jamais deux à la fois
   let wppCache = null;
   let openJson = null;        // le texte tel qu'il s'est ouvert (repère d'un chapitre encore jamais enregistré)
-  let locked = '';            // pourquoi on ne peut pas écrire : '' | 'check' (le compte est interrogé) | 'tab' (ouvert ailleurs)
+  let locked = '';            // pourquoi on ne peut pas écrire : '' | 'check' (le compte est interrogé) | 'tab' (ouvert ailleurs) | 'old' (texte du compte illisible ici)
   let synced = false;         // les textes du compte ont été rapprochés de ceux de l'appareil (une fois par séance)
   let ro = null;
   const ac = new AbortController();       // toutes les écoutes posées hors de l'éditeur : retirées d'un coup (destroy)
@@ -365,6 +365,7 @@ export function createWriter(host) {
   const subsOf = ch => (ch.subsections || []).map(s => ({ id: s.id, title: s.title, target: s.targetPages }));
   const tracking = () => conf().on === true;
   const owned = ch => tracking() && conf().own[ch.id] === true;
+  const undecided = id => conf().own[id] !== true && conf().own[id] !== false;     // compter ce chapitre d'après son texte : pas encore décidé
 
   /* ---------- gabarit ---------- */
   function mount(root) {
@@ -695,7 +696,7 @@ export function createWriter(host) {
     if (!rec) return;
     const m = lastM || P.measure(rec.doc, layout(), { title: ch.title });
     if (span) host.time(span.a, span.b);
-    if (tracking() && conf().own[ch.id] === undefined && m.words > 0) {
+    if (tracking() && undecided(ch.id) && m.words > 0) {
       // Premier texte de ce chapitre : s'il n'avait encore aucune page au plan, l'éditeur prend la main sans rien demander
       const st = planPages(ch);
       if (st < 0.05) { conf().own[ch.id] = true; host.saveConf(); }
@@ -713,6 +714,32 @@ export function createWriter(host) {
   }
 
   const planPages = ch => (ch.subsections && ch.subsections.length ? ch.subsections.reduce((sum, x) => sum + (Number(x.writtenPages) || 0), 0) : Number(ch.writtenPages) || 0);
+  /** Dans les pages du plan, celles qui viennent du texte (les autres ont été notées à la main, écrites ailleurs). */
+  const textPages = ch => {
+    const off = conf().off || {};
+    const ids = ch.subsections && ch.subsections.length ? ch.subsections.map(x => x.id) : [ch.id];
+    return Math.max(0, planPages(ch) - ids.reduce((sum, id) => sum + (Number(off[id]) || 0), 0));
+  };
+
+  /**
+   * À l'ouverture, le plan et le texte se remettent d'accord, sans rien porter au journal.
+   * Texte présent : ses pages reviennent au plan (chapitre remis après un retrait, par exemple).
+   * Texte absent alors que le plan en compte (gardé sur un autre appareil, navigateur vidé) : surtout ne pas remettre
+   * ces pages à zéro à la première frappe ; le chapitre redevient « à décider » et le bandeau pose la question.
+   */
+  function agree(ch, rec) {
+    if (!tracking()) return;
+    const own = conf().own;
+    const has = !!(rec && rec.w > 0);
+    if (own[ch.id] === true && !has && textPages(ch) >= 0.05) { own[ch.id] = null; host.saveConf(); return; }
+    if (own[ch.id] === undefined || own[ch.id] === null) {
+      const had = planPages(ch);
+      if (!has || (had >= 0.05 && Math.abs(had - lastM.pages) > 0.15)) return;       // à décider (bandeau), ou rien à compter
+      own[ch.id] = true;
+      host.saveConf();
+    }
+    if (own[ch.id] === true && has) applyPlan(ch, lastM);
+  }
 
   function applyPlan(ch, m) {
     const subs = subsOf(ch);
@@ -854,11 +881,14 @@ export function createWriter(host) {
     if (locked === 'tab') {
       html = `<p><strong>Ce chapitre est ouvert dans un autre onglet ou une autre fenêtre de ce navigateur.</strong> Pour écrire ici, fermez-le là-bas : deux onglets s'écraseraient l'un l'autre.</p>
         <div class="wr-banner-a"><button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('retry')">Réessayer</button></div>`;
+    } else if (locked === 'old') {
+      html = `<p><strong>Le texte de ce chapitre, gardé dans votre compte, ne peut pas être lu ici.</strong> Rechargez la page ; si cela ne suffit pas, mettez ce navigateur à jour ou ouvrez le Journal sur un autre appareil. Rien n'est effacé.</p>
+        <div class="wr-banner-a"><button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('retry')">Réessayer</button></div>`;
     } else if (c.on === null && linked) {
       html = `<p><strong>Votre suivi vient aujourd'hui de votre document «&nbsp;${esc(linked)}&nbsp;».</strong> Écrire ici n'y change rien tant que vous ne le décidez pas.</p>
         <div class="wr-banner-a"><button type="button" class="btn btn-primary btn-sm" onclick="writeDo('source', true)">Suivre ce que j'écris ici</button>
         <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('source', false)">Garder le suivi sur mon document</button></div>`;
-    } else if (tracking() && c.own[cur.id] === undefined && lastM && lastM.words > 0 && planPages(cur) >= 0.05) {
+    } else if (tracking() && undecided(cur.id) && lastM && lastM.words > 0 && planPages(cur) >= 0.05) {
       const had = fmt1(planPages(cur));
       html = `<p><strong>Ce chapitre compte déjà ${had}&nbsp;p. dans votre plan.</strong> Comment compter ce que vous écrivez ici (${fmt1(lastM.pages)}&nbsp;p. pour l'instant)&nbsp;?</p>
         <div class="wr-banner-a"><button type="button" class="btn btn-primary btn-sm" onclick="writeDo('own', 'add')">L'ajouter à mes ${had}&nbsp;p.</button>
@@ -949,10 +979,12 @@ export function createWriter(host) {
       setSaved('Vérification du compte…');
       const r = await texts.refresh(ch.id);
       if (!cur || cur.id !== ch.id) return;
+      if (r && r.kind === 'blocked') { setLocked('old'); banner(); setSaved(''); return; }
       if (r && r.kind !== 'none') { rec = r.rec; showText(ch, rec.doc, rec); noteRemote(r.kind, true); }
       else setSaved(rec ? 'Enregistré' : '');
     }
     setLocked('');
+    agree(ch, rec);
     if (rec) {
       await queue(async () => ensureBase(await texts.load(ch.id)));
       if (!cur || cur.id !== ch.id) return;
@@ -999,6 +1031,7 @@ export function createWriter(host) {
 
   /** Un autre appareil a modifié le chapitre ouvert. */
   function onRemote({ kind, rec }) {
+    if (kind === 'blocked') { if (cur) { flush(); setLocked('old'); banner(); } return; }
     if (!cur || rec.ch !== cur.id) return;
     noteRemote(kind);
     if (kind === 'kept') { pending = true; queue(track); return; }      // notre texte reste : il repart vers le compte
@@ -1137,7 +1170,7 @@ export function createWriter(host) {
       await ensureBase(await texts.load(ch.id), true);
     });
     const had = planPages(ch);
-    if (tracking() && conf().own[ch.id] === undefined && (had < 0.05 || Math.abs(had - lastM.pages) <= Math.max(1, lastM.pages * 0.2))) { conf().own[ch.id] = true; host.saveConf(); }
+    if (tracking() && undecided(ch.id) && (had < 0.05 || Math.abs(had - lastM.pages) <= Math.max(1, lastM.pages * 0.2))) { conf().own[ch.id] = true; host.saveConf(); }
     if (owned(ch)) applyPlan(ch, lastM);
     banner(); paint();
     pushNow(ch.id);

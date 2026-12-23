@@ -3,9 +3,11 @@
 
    Toujours sur l'appareil (IndexedDB « jdb-texts »), à chaque frappe ou presque : rien n'attend le réseau.
    En plus, si la personne l'a choisi (mode « account »), dans son compte :
-     users/{uid}/texts/{chapitre}          { v, body, w, c, at, rev, dev, title, vers: [{ id, t, w, n, k }] }
-     users/{uid}/texts/{chapitre}/v/{id}   { t, w, n, k, body }                      (une version gardée)
-   body est le texte entier en une chaîne JSON : un seul champ, quelle que soit sa longueur.
+     users/{uid}/texts/{chapitre}          { v, z, w, c, at, rev, dev, title, vers: [{ id, t, w, n, k }] }
+     users/{uid}/texts/{chapitre}/v/{id}   { t, w, n, k, z }                         (une version gardée)
+   z est le texte entier (JSON) compressé : quatre à cinq fois moins de place, et un chapitre tient toujours dans un
+   document. Un navigateur qui ne sait pas compresser l'envoie tel quel, dans body. Ce qui ne peut pas être lu ici
+   (navigateur trop ancien, format plus récent que cette version du site) n'est jamais remplacé : voir « blocked ».
 
    Sur la fiche d'un texte, deux drapeaux : dirty (le texte a changé depuis le dernier envoi) et vd (seule la
    liste des versions a changé). Les deux déclenchent un envoi ; seul dirty compte pour décider d'un conflit,
@@ -20,21 +22,27 @@
    Aucune interface ici : write.js s'en charge.
 ============================================================ */
 import { cleanDoc } from './paper.js';
+import { canInflate, canDeflate, inflateRaw, deflateRaw } from './zip.js';
 
 const DB_NAME = 'jdb-texts';
+const FORMAT = 1;                 // forme des textes du compte ; une version plus récente du site pourra l'augmenter
 const MAX_BODY = 900000;          // en octets : un document Firestore tient 1 Mio ; au-delà, le texte reste sur l'appareil
-export const MAX_VERSIONS = 40;
-const DAY = 86400000;
+export const MAX_VERSIONS = 30;
+const HOUR = 3600000;
+const DAY = 24 * HOUR;
 
-/** Les versions à retirer pour que l'historique reste lisible : tout sur 24 h, une par jour sur un mois, une par semaine ensuite. */
+/**
+ * Les versions à retirer pour que l'historique reste lisible et léger : tout sur deux heures, une par heure sur la
+ * journée, une par jour sur deux semaines, une par semaine ensuite. Les versions nommées restent.
+ */
 export function thinVersions(list, now = Date.now(), cap = MAX_VERSIONS) {
   const drop = new Set();
   const auto = list.filter(v => v.k !== 'named').sort((a, b) => b.t - a.t);
   const seen = new Set();
   for (const v of auto) {
     const age = now - v.t;
-    if (age < DAY) continue;
-    const slot = age < 30 * DAY ? 'j' + Math.floor(v.t / DAY) : 's' + Math.floor(v.t / (7 * DAY));
+    if (age < 2 * HOUR) continue;
+    const slot = age < DAY ? 'h' + Math.floor(v.t / HOUR) : age < 14 * DAY ? 'j' + Math.floor(v.t / DAY) : 's' + Math.floor(v.t / (7 * DAY));
     if (seen.has(slot)) drop.add(v.id); else seen.add(slot);
   }
   // Plafond : les plus anciennes versions automatiques partent d'abord, puis les plus anciennes tout court
@@ -55,9 +63,6 @@ const mergeVers = (a, b) => {
   for (const v of [...cleanVers(a), ...cleanVers(b)]) if (!m.has(v.id)) m.set(v.id, v);
   return [...m.values()].sort((x, y) => y.t - x.t);
 };
-
-/** Le texte tient-il dans un document du compte ? La limite est en octets : un caractère accentué en prend deux, un idéogramme trois. */
-const fits = body => body.length <= MAX_BODY && (body.length * 3 <= MAX_BODY || new TextEncoder().encode(body).length <= MAX_BODY);
 
 const versionId = t => t.toString(36).padStart(9, '0') + Math.random().toString(36).slice(2, 6).padEnd(4, '0');
 
@@ -81,6 +86,26 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
   const verRec = (ch, v, body) => ({ k: vk(ch, v.id), uid, ch, id: v.id, t: v.t, w: v.w, n: v.n, kind: v.k, body });
   const cloudDoc = ch => fs.doc(db, 'users', uid, 'texts', ch);
   const cloudVer = (ch, id) => fs.doc(db, 'users', uid, 'texts', ch, 'v', id);
+  // Ce qui part vers le compte part dans l'ordre où on l'a demandé (la compression prend un instant), sans attendre la réponse du serveur
+  let lane = Promise.resolve();
+  const inLane = fn => { const p = lane.then(fn); lane = p.then(() => {}, () => {}); return p; };
+  const blocked = new Set();            // chapitres dont le texte du compte ne peut pas être lu ici : on n'écrit jamais par-dessus
+
+  /* ---------- la forme gardée dans le compte ---------- */
+  async function pack(body) {
+    if (fs.Bytes && canDeflate()) {
+      const u8 = await deflateRaw(new TextEncoder().encode(body));
+      return u8.length <= MAX_BODY ? { z: fs.Bytes.fromUint8Array(u8) } : null;
+    }
+    return new TextEncoder().encode(body).length <= MAX_BODY ? { body } : null;
+  }
+  /** Le texte (JSON) d'un document du compte, ou null s'il ne peut pas être lu ici. */
+  async function unpack(d) {
+    if (!d || Number(d.v) > FORMAT) return null;
+    if (typeof d.body === 'string') return d.body;
+    if (!d.z || typeof d.z.toUint8Array !== 'function' || !canInflate()) return null;
+    try { return new TextDecoder().decode(await inflateRaw(d.z.toUint8Array())); } catch { return null; }
+  }
 
   /* ---------- sur l'appareil ---------- */
   function open() {
@@ -175,8 +200,13 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
   /* ---------- versions ---------- */
   const versionOf = (t, w, n, k) => ({ id: versionId(t), t, w: Math.max(0, Math.round(Number(w) || 0)), n: String(n || '').trim().slice(0, 80), k });
   const sendVersion = (ch, v, body) => {
-    if (mode === 'account' && fits(body)) fs.setDoc(cloudVer(ch, v.id), { t: v.t, w: v.w, n: v.n, k: v.k, body }).catch(() => {});
+    if (mode !== 'account') return;
+    inLane(async () => {
+      const p = await pack(body);
+      if (p) fs.setDoc(cloudVer(ch, v.id), { v: FORMAT, t: v.t, w: v.w, n: v.n, k: v.k, ...p }).catch(() => {});
+    }).catch(e => console.warn('Textes : version vers le compte', e));
   };
+  const dropVersion = (ch, id) => { if (mode === 'account') inLane(() => { fs.deleteDoc(cloudVer(ch, id)).catch(() => {}); }); };
 
   /** Une version de plus : son texte et sa ligne dans la liste, ensemble. L'historique s'éclaircit au passage. */
   async function addVersion(ch, v, body) {
@@ -191,7 +221,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     });
     if (!rec) return null;
     sendVersion(ch, v, body);
-    if (mode === 'account') for (const id of gone) fs.deleteDoc(cloudVer(ch, id)).catch(() => {});
+    for (const id of gone) dropVersion(ch, id);
     return v;
   }
 
@@ -221,9 +251,10 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     const snap = await fs.getDoc(cloudVer(ch, id));
     if (!snap.exists()) return null;
     const d = snap.data();
-    if (typeof d.body !== 'string') return null;
-    await put('vers', verRec(ch, { id, t: d.t, w: d.w, n: d.n || '', k: d.k }, d.body));
-    return parseBody(d.body);
+    const body = await unpack(d);
+    if (body === null) return null;
+    await put('vers', verRec(ch, { id, t: d.t, w: d.w, n: d.n || '', k: d.k }, body));
+    return parseBody(body);
   }
 
   async function renameVersion(ch, id, name) {
@@ -234,7 +265,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
       if (local) vers.put({ ...local, n });
       return { ...old, vers: cleanVers(old.vers).map(v => (v.id === id ? { ...v, n, k: n ? 'named' : v.k === 'named' ? 'auto' : v.k } : v)), vd: old.vd || mode === 'account' };
     });
-    if (rec && mode === 'account') fs.setDoc(cloudVer(ch, id), { n, k: n ? 'named' : 'auto' }, { merge: true }).catch(() => {});
+    if (rec && mode === 'account') inLane(() => { fs.setDoc(cloudVer(ch, id), { n, k: n ? 'named' : 'auto' }, { merge: true }).catch(() => {}); });
   }
 
   async function removeVersion(ch, id) {
@@ -242,50 +273,58 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
       vers.del(vk(ch, id));
       return old ? { ...old, vers: cleanVers(old.vers).filter(v => v.id !== id), vd: old.vd || mode === 'account' } : null;
     });
-    if (mode === 'account') fs.deleteDoc(cloudVer(ch, id)).catch(() => {});
+    dropVersion(ch, id);
   }
 
   /* ---------- dans le compte ---------- */
   /**
    * Envoie le texte au compte s'il a changé. Promesse de l'état final : 'device' (mode appareil, rien à envoyer),
-   * 'none' (pas de texte ici), 'clean' (le compte a déjà tout), 'too-big', 'saved' ou 'failed'. Elle attend la réponse
-   * du serveur, donc le retour du réseau s'il manque (tell('offline') prévient alors tout de suite) : rien de ce qui
-   * enregistre sur l'appareil ne doit attendre après elle.
+   * 'none' (pas de texte ici), 'clean' (le compte a déjà tout), 'too-big', 'blocked' (le compte contient un texte
+   * illisible ici : on n'y touche pas), 'saved' ou 'failed'. Elle attend la réponse du serveur, donc le retour du
+   * réseau s'il manque (tell('offline') prévient alors tout de suite) : rien de ce qui enregistre sur l'appareil ne
+   * doit attendre après elle.
    */
   async function push(ch, tell = () => {}) {
     if (mode !== 'account') return 'device';
-    let what = 'none';
-    let body = '';
+    const r = await inLane(() => launch(ch, tell));
+    return r.sent || r.state;
+  }
+  async function launch(ch, tell) {
+    if (blocked.has(ch)) return { state: 'blocked' };
+    let state = 'none';
     const rec = await change(ch, old => {
       if (!old) return null;
-      if (!(old.dirty || old.vd)) { what = 'clean'; return null; }
-      body = JSON.stringify(old.doc);
-      if (!fits(body)) { what = 'too-big'; return null; }
-      what = 'send';
+      if (!(old.dirty || old.vd)) { state = 'clean'; return null; }
+      state = 'send';
       return { ...old, rev: (old.rev || 0) + 1 };      // pris tout de suite : un second envoi avant la réponse du serveur porte le suivant
     });
-    if (what !== 'send') return what;
+    if (state !== 'send') return { state };
+    const packed = await pack(JSON.stringify(rec.doc));
+    if (!packed) return { state: 'too-big' };
     const ids = list => cleanVers(list).map(v => v.id + v.n).join(' ');
     const sentAt = rec.at;
     const sentVers = ids(rec.vers);
-    const done = fs.setDoc(cloudDoc(ch), { v: 1, body, w: rec.w, c: rec.c, at: rec.at, rev: rec.rev, dev, title: rec.title || '', vers: cleanVers(rec.vers).slice(0, MAX_VERSIONS) }).then(async () => {
+    const sent = fs.setDoc(cloudDoc(ch), { v: FORMAT, ...packed, w: rec.w, c: rec.c, at: rec.at, rev: rec.rev, dev, title: rec.title || '', vers: cleanVers(rec.vers).slice(0, MAX_VERSIONS) }).then(async () => {
       // Ce qui a changé pendant l'envoi (texte ou versions) reste à envoyer
       await change(ch, cur => (cur ? { ...cur, dirty: cur.at === sentAt ? false : cur.dirty, vd: ids(cur.vers) === sentVers ? false : cur.vd } : null));
       return 'saved';
     }, () => 'failed');
     if (typeof navigator !== 'undefined' && navigator.onLine === false) tell('offline');
-    return done;
+    return { sent };       // rangé dans un objet : l'envoi suivant n'attend pas la réponse du serveur
   }
 
   /**
    * Reprend ce que le compte sait de ce chapitre. Renvoie { kind, rec } :
    * 'none' rien de neuf · 'first' premier texte de ce chapitre ici · 'remote' le texte du compte remplace celui de
    * l'appareil (qui était à jour) · 'kept' les deux avaient changé, celui de l'appareil reste, l'autre est dans
-   * l'historique · 'took' les deux avaient changé, celui du compte est repris, celui de l'appareil est dans l'historique.
+   * l'historique · 'took' les deux avaient changé, celui du compte est repris, celui de l'appareil est dans l'historique ·
+   * 'blocked' le texte du compte ne peut pas être lu ici : rien n'est changé, ni ici ni là-bas.
    */
   async function mergeNow(ch, d) {
-    const remote = d && typeof d.body === 'string' && Number.isFinite(d.rev) ? parseBody(d.body) : null;
-    if (!remote) return { kind: 'none', rec: await load(ch) };
+    const body = await unpack(d);
+    const remote = body !== null && Number.isFinite(d.rev) ? parseBody(body) : null;
+    if (!remote) { blocked.add(ch); return { kind: 'blocked', rec: await load(ch) }; }
+    blocked.delete(ch);
     let kind = 'none';
     let copy = null;                    // le texte qui entre dans l'historique : { v, body }
     const rec = await change(ch, (local, store) => {
@@ -297,7 +336,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
       fresh.tr = fresh.at;              // rien de ce texte n'est à porter au journal d'ici
       if (!local) { kind = 'first'; return fresh; }
       const lrev = local.rev || 0;
-      if (JSON.stringify(local.doc) === d.body) {
+      if (JSON.stringify(local.doc) === body) {
         // Le même texte : on ne retient que le numéro et la liste des versions ; rien de ce texte n'attend plus d'être envoyé
         if (d.rev <= lrev && !local.dirty && vers.length === cleanVers(local.vers).length) return null;
         return { ...local, rev: Math.max(lrev, d.rev), dirty: false, vers };
@@ -312,7 +351,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
       const rev = Math.max(lrev, d.rev);
       const mine = (local.at || 0) >= (Number(d.at) || 0);
       copy = mine
-        ? { v: versionOf(now(), fresh.w, 'Autre appareil', 'other'), body: d.body }
+        ? { v: versionOf(now(), fresh.w, 'Autre appareil', 'other'), body }
         : { v: versionOf(now(), local.w, 'Cet appareil, avant la mise à jour', 'other'), body: JSON.stringify(local.doc) };
       store.put(verRec(ch, copy.v, copy.body));
       const all = mergeVers([copy.v], vers);
@@ -426,10 +465,8 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     const rec = await load(ch);
     for (const v of await range('vers', `${uid}:${ch}:`)) await del('vers', v.k);
     await del('docs', dk(ch));
-    if (mode === 'account') {
-      for (const v of cleanVers(rec && rec.vers)) fs.deleteDoc(cloudVer(ch, v.id)).catch(() => {});
-      fs.deleteDoc(cloudDoc(ch)).catch(() => {});
-    }
+    for (const v of cleanVers(rec && rec.vers)) dropVersion(ch, v.id);
+    if (mode === 'account') inLane(() => { fs.deleteDoc(cloudDoc(ch)).catch(() => {}); });
   }
 
   /** Demande au navigateur de ne pas effacer les textes quand la place manque. */

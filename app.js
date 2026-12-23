@@ -263,6 +263,9 @@ function fileKeyOf(name) {
 }
 
 /** Données Firestore / JSON → état propre (types vérifiés, identifiants sûrs). */
+/** Des pages écrites, au dixième (un texte de l'éditeur s'arrête rarement au bas d'une page). */
+const pagesOf = v => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.round(n * 10) / 10 : 0; };
+
 function normalizeState(d) {
   const s = defaultState();
   if (!isObj(d)) return s;
@@ -275,7 +278,7 @@ function normalizeState(d) {
   };
   const normSs = x => {
     if (!isObj(x)) return null;
-    const o = { id: uniq(x.id), title: title(x.title, 'Sans titre'), targetPages: num(x.targetPages), writtenPages: num(x.writtenPages) };
+    const o = { id: uniq(x.id), title: title(x.title, 'Sans titre'), targetPages: num(x.targetPages), writtenPages: pagesOf(x.writtenPages) };
     if (x.autoT === true) o.autoT = true; // objectif réparti automatiquement, pas encore retouché
     docRef(x, o);
     return o;
@@ -287,7 +290,7 @@ function normalizeState(d) {
       title: title(c.title, 'Sans titre'),
       expanded: c.expanded !== false,
       targetPages: num(c.targetPages),
-      writtenPages: num(c.writtenPages),
+      writtenPages: pagesOf(c.writtenPages),
       subsections: (Array.isArray(c.subsections) ? c.subsections : []).map(normSs).filter(Boolean),
     };
     if (REVIEW_LABELS[c.review]) {
@@ -2587,7 +2590,7 @@ function noteManualPages(leaf, delta) {
   if (!delta || !writerOn() || state.writer.own[leaf.ch.id] !== true) return;
   const off = state.writer.off;
   const v = tenth((off[leaf.id] || 0) + delta);
-  if (v > 0) off[leaf.id] = v; else delete off[leaf.id];
+  off[leaf.id] = Math.max(0, v);       // zéro plutôt qu'effacer : l'enregistrement en fusion garderait l'ancienne valeur dans le compte
 }
 /** Le plancher d'une partie comptée d'après son texte : on ne descend pas sous les pages du texte (pour en retirer, on coupe dans le texte). */
 function leafFloor(leaf) {
@@ -6343,9 +6346,9 @@ function writerKeepPages(chId, keep) {
   const off = state.writer.off;
   const set = (id, pages) => {
     const v = Math.max(0, Math.round((Number(pages) || 0) * 10) / 10);
-    if (keep && v > 0) off[id] = v; else delete off[id];
+    off[id] = keep ? v : 0;            // zéro plutôt qu'effacer : l'enregistrement en fusion garderait l'ancienne valeur dans le compte
   };
-  delete off[ch.id];
+  if (off[ch.id]) off[ch.id] = 0;
   if (ch.subsections.length) for (const ss of ch.subsections) set(ss.id, ss.writtenPages);
   else set(ch.id, ch.writtenPages);
   saveDebounced();
@@ -6359,7 +6362,7 @@ function writerCredit(net, reworked, cut, on) {
     if (!v) continue;
     if (!state.trackedSince || day < state.trackedSince) state.trackedSince = day;
     const next = Math.max(0, Math.round(((Number(state[field][day]) || 0) + v) * 100) / 100);
-    if (next > 0) state[field][day] = next; else delete state[field][day];
+    state[field][day] = next;           // zéro compris (enregistrement en fusion)
   }
   saveDebounced();
   writerRenderSoon();
@@ -6903,9 +6906,12 @@ if ('IntersectionObserver' in window) {
 /* ============================================================
    INIT — driven by Firebase Auth state
 ============================================================ */
+let _lastUid = '';       // le compte affiché en dernier dans cet onglet
 onAuthStateChanged(auth, (user) => {
   if (user) {
     currentUser = user;
+    document.getElementById('appScreen').classList.toggle('new-account', !!_lastUid && _lastUid !== user.uid);
+    _lastUid = user.uid;
     lsSet('jdb_known', '1');
     populateAppHeader(user);
     state = defaultState();
