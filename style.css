@@ -406,7 +406,7 @@ body.no-plan .fab { display: none !important; }
 .pace-detail b { color: var(--cream); font-weight: 600; }
 
 /* Chapitres partis en relecture */
-.review-strip { display: flex; flex-direction: column; gap: 8px; padding: 14px 18px; border: 1px solid rgba(158,72,18,.18); border-radius: var(--r-lg); background: var(--terra-bg); }
+.review-strip { display: flex; flex-direction: column; gap: 8px; padding: 14px 18px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--card); }
 .rv-item { display: flex; align-items: flex-start; gap: 10px; line-height: 1.45; }
 .rv-item > .ic { margin-top: 2px; color: var(--terra); }
 .rv-txt { flex: 1; min-width: 0; }
@@ -548,7 +548,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 
 .add-row { display: flex; align-items: center; gap: 8px; min-height: 46px; color: var(--ink-3); }
 .add-row:focus-within { box-shadow: 0 2px 0 -1px var(--teal-600); }
-.add-input { flex: 1; min-width: 0; padding: 7px 0; background: transparent; border: none; color: var(--ink); }
+.add-input { flex: 1; min-width: 0; text-overflow: ellipsis; padding: 7px 0; background: transparent; border: none; color: var(--ink); }
 .add-input::placeholder { color: var(--ink-3); opacity: 1; }
 .add-input:focus { outline: none; }
 .add-btn { display: none; padding: 5px 12px; border: none; border-radius: 6px; background: var(--ink); color: var(--cream); font-size: var(--f-sm); font-weight: 600; }
@@ -681,6 +681,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .week-head b { font-weight: 600; color: var(--ink); }
 /* Sept barres fines sur une même base : les pages de chaque jour */
 .wk-plot { position: relative; display: grid; grid-template-columns: repeat(7, 1fr); margin-top: 6px; --plot: 50px; }
+.wk-plot.is-empty { --plot: 8px; }   /* semaine encore vide : les jours, sans grand blanc au-dessus */
 .wk-col { position: relative; display: flex; flex-direction: column; align-items: center; border-radius: 6px; }
 .wk-col:focus-visible { outline-offset: 1px; }
 .wk-barbox { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; width: 100%; height: calc(var(--plot) + 20px); }

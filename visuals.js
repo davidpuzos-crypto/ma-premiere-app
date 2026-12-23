@@ -226,7 +226,7 @@ export function weekBarsHTML(days, goal = 0) {
   const legend = reworked > 0
     ? `<p class="wk-legend"><span><i class="wk-key"></i>écrit <b>${fmtPages(written)}\u00A0p.</b></span><span><i class="wk-key wk-rw"></i>retravaillé <b>${fmtPages(reworked)}\u00A0p.</b></span></p>`
     : '';
-  return `<div class="wk-plot" tabindex="0" role="img" aria-label="Pages par jour cette semaine : ${escHtml(summary.join(', '))}">${bars}</div>${legend}`;
+  return `<div class="wk-plot${written + reworked > 0 ? '' : ' is-empty'}" tabindex="0" role="img" aria-label="Pages par jour cette semaine : ${escHtml(summary.join(', '))}">${bars}</div>${legend}`;
 }
 
 /* ---------- La vélocité ---------- */

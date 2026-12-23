@@ -1751,7 +1751,7 @@ function renderPrimary() {
   } else if (linked) renderSyncCaption();
   else {
     // « détailler » est souligné : c'est lui qui ouvre la saisie complète (autre partie, plusieurs pages, hier, une note)
-    cap.innerHTML = `sur «\u00A0${esc(trunc(leafTitle(leaf), 26))}\u00A0» · <u>détailler</u>`;
+    cap.innerHTML = `sur «\u00A0${esc(trunc(leafTitle(leaf), 20))}\u00A0» · <u>détailler</u>`;
     cap.title = 'Autre partie, plusieurs pages, hier, ou une note';
   }
 }
@@ -2208,7 +2208,9 @@ function heatmapHTML(activity, journal, opts) {
   for (let w = 0; w < weeks; w++) {
     const monday = addDays(start, 7 * w);
     const m = parseDay(monday).getMonth();
-    months += `<span>${m !== lastMonth ? MONTHS_SHORT[m] : ''}</span>`;
+    // Le mois qui n'a qu'une ou deux semaines au bord gauche cède la place au suivant (« juinjuil. »)
+    const cut = w === 0 && parseDay(addDays(monday, 14)).getMonth() !== m;
+    months += `<span>${m !== lastMonth && !cut ? MONTHS_SHORT[m] : ''}</span>`;
     lastMonth = m;
     for (let d = 0; d < 7; d++) {
       const k = addDays(monday, d);
