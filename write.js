@@ -1036,10 +1036,19 @@ export function createWriter(host) {
   }
 
   /** Les textes du compte et ceux de l'appareil se rapprochent, dans les deux sens : une fois par séance, et au retour du réseau. */
+  /** Efface, ici et dans le compte, les images dont plus aucun texte ni aucune version ne se sert. */
+  const cleanImages = pics => images.tidy(pics).catch(e => console.warn('Images : ménage', e));
+  /** Le même ménage une fois par semaine : les versions qui s'effacent avec le temps laissent aussi des images derrière elles. */
+  function weeklyClean() {
+    const k = `jdb_wr_clean_${host.uid}`;
+    try { if (Date.now() - Number(localStorage.getItem(k) || 0) < 7 * 864e5) return; localStorage.setItem(k, String(Date.now())); } catch { return; }
+    cleanImages();
+  }
   function syncAll() {
+    if (conf().store === 'device') { weeklyClean(); return; }
     if (conf().store !== 'account' || synced || !host.online()) return;
     synced = true;
-    const run = texts.sync().then(() => { images.sync().then(st => { if (st === 'full') sayFull(); F.repaintFigures(true); }, e => console.warn('Images : envoi au compte', e)); },
+    const run = texts.sync().then(() => { images.sync().then(st => { if (st === 'full') sayFull(); F.repaintFigures(true); weeklyClean(); }, e => console.warn('Images : envoi au compte', e)); },
       e => { synced = false; console.warn('Écrire : textes du compte', e); }).finally(() => { if (syncing !== run) return; syncing = null; if (shown && place === 'lib') showLibrary(); });
     syncing = run;
   }
@@ -1609,7 +1618,8 @@ export function createWriter(host) {
     orphanDrop: async i => {
       const r = orphans[Number(i)];
       if (!r || !confirm(`Supprimer définitivement ce texte de ${fmtInt(r.w)} mots et toutes ses versions ?\n\n« ${r.title || 'Texte sans titre'} »`)) return;
-      await queue(() => texts.remove(r.ch));
+      const pics = await queue(() => texts.remove(r.ch));
+      cleanImages(pics);
       showLibrary();
     },
     find: (on, quiet) => {
@@ -1652,7 +1662,8 @@ export function createWriter(host) {
     verDelete: async () => {
       const { ch, id } = ver;
       if (!id || !confirm('Supprimer cette version ? Votre texte actuel ne change pas.')) return;
-      await queue(() => texts.removeVersion(ch, id));
+      const pics = await queue(() => texts.removeVersion(ch, id));
+      cleanImages(pics);
       pushNow(ch);
       showHistory(ch);
     },

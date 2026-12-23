@@ -2640,10 +2640,53 @@ console.log('paper.js : polices, couleurs, images OK');
   assert.equal(cloud.has(`users/plein/images/${olds[0].id}`), true, 'une version illisible : on ne retire rien');
   const c2 = make('plein', { budget: 5000, used: async () => new Set([olds[1].id]) });
   c2.setMode('account');
-  clock += 2 * 3600000;
+  clock += 25 * 3600000;
   assert.equal(await (await c2.add({ n: 1500 })).state, 'saved');
   assert.deepEqual([cloud.has(`users/plein/images/${olds[0].id}`), cloud.has(`users/plein/images/${olds[1].id}`)], [false, true]);
   assert.equal(cloud.get('users/plein/images/_index').s[olds[0].id], 0);
+
+  // Le ménage : ce dont plus rien ne se sert part, ici et dans le compte ; ce qui peut encore servir attend
+  {
+    const HOUR = 3600000;
+    const keep = new Set();
+    let reads = 0;
+    const inCloud = (...l) => l.map(r => cloud.has(`users/net/images/${r.id}`));
+    const p = make('net', { used: async () => { reads++; return keep; } });
+    p.setMode('account');
+    assert.deepEqual([await p.tidy(), reads], [0, 0], 'aucune image : les textes ne sont même pas relus');
+    const put = async n => { const r = await p.add({ n }); assert.equal(await r.state, 'saved'); return r; };
+    const [kept, cut, seen] = [await put(100), await put(200), await put(300)];
+    keep.add(kept.id);
+    assert.equal(await p.tidy(), 0, 'insérées à l\'instant : leur texte n\'est peut-être pas encore enregistré');
+    clock += 2 * HOUR;
+    await p.url(seen.id);
+    assert.equal(await p.tidy(), 1, 'une image affichée dans cette séance peut encore être recollée');
+    assert.deepEqual(inCloud(kept, cut, seen), [true, true, true], 'le compte attend un jour : un autre appareil l\'a peut-être envoyée avant son texte');
+    clock += 24 * HOUR;
+    assert.equal(await p.tidy(), 1);
+    assert.deepEqual(inCloud(kept, cut, seen), [true, false, true]);
+    // Un texte ou une version viennent d'être supprimés : leurs images partent aussitôt, sauf celles qui servent ailleurs
+    const last = await put(400);
+    assert.equal(await p.tidy([last.id, seen.id, kept.id]), 2);
+    assert.deepEqual(inCloud(kept, seen, last), [true, false, false]);
+    assert.deepEqual([...(await p.many([kept.id, seen.id, last.id])).keys()], [kept.id]);
+    // Dans le doute (hors ligne, texte illisible), rien ne part
+    const doubt = make('net', { used: async () => { throw new Error('hors ligne'); } });
+    doubt.setMode('account');
+    const { warn } = console;
+    console.warn = () => {};
+    assert.equal(await doubt.tidy([kept.id]), -1);
+    console.warn = warn;
+    assert.deepEqual(inCloud(kept), [true]);
+    // Un appareil qui n'a pas encore reçu le texte où elle sert l'efface du compte : elle y retourne
+    const far = make('net', { used: async () => new Set() });
+    far.setMode('account');
+    assert.equal(await far.tidy(), 1);
+    assert.deepEqual(inCloud(kept), [false]);
+    p.setMode('device'); p.setMode('account');
+    assert.equal(await p.sync(), 'saved');
+    assert.deepEqual(inCloud(kept), [true]);
+  }
 
   // Sauvegarde et restauration
   const file = JSON.parse(JSON.stringify(await a.dump([one.id, 'absente123'])));
@@ -2688,6 +2731,20 @@ console.log('paper.js : polices, couleurs, images OK');
   await other.refresh('c1');
   assert.deepEqual((await other.versions('c1')).map(v => v.k), ['save', 'save', 'auto']);
   assert.deepEqual([...await other.imagesUsed()], ['imageaaaaa'], 'les versions restées dans le compte comptent aussi');
+  // Un texte supprimé rend les images qu'il montrait, versions comprises ; une version supprimée, les siennes
+  const away = T.createTexts({ fs, db: {}, uid: 'parti', dev: 'appareila', now });
+  await away.open();
+  await away.setMode('account');
+  const put2 = (content, w) => away.save('c9', { doc: { type: 'doc', content }, w, c: w, title: 'Parti' });
+  await put2([para('Un.'), fig('imagebbbbb')], 1);
+  const v1 = await away.snapshot('c9', 'save');
+  await put2([para('Un, deux.'), fig('imageccccc')], 2);
+  await away.snapshot('c9', 'save');
+  await put2([para('Un, deux, trois.'), fig('imageddddd')], 3);
+  await away.push('c9');
+  assert.deepEqual(await away.removeVersion('c9', v1.id), ['imagebbbbb']);
+  assert.deepEqual((await away.remove('c9')).sort(), ['imageccccc', 'imageddddd']);
+  assert.deepEqual([...cloud.keys()].filter(k => k.startsWith('users/parti/')), []);
   for (const [k, v] of cloud) if (/\/v\//.test(k)) cloud.set(k, { ...v, v: 99 });
   const third = T.createTexts({ fs, db: {}, uid: 'moi', dev: 'appareilc', now });
   await third.open();

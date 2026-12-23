@@ -4,14 +4,15 @@
    Le texte n'en porte que l'identifiant, la place et la légende (bloc figure, voir paper.js). Les octets vivent ici :
      sur l'appareil    IndexedDB « jdb-images », toujours
      dans le compte    users/{uid}/images/{id}      { v, t, b, w, h, n, at }     si la personne y garde ses textes
-                       users/{uid}/images/_index    { s: { id: octets } }        ce que ses images occupent
+                       users/{uid}/images/_index    { s: { id: octets }, t: { id: date } }    ce que ses images occupent
 
    Une image est réduite avant d'être gardée : la largeur d'une page imprimée n'a pas besoin de plus, et la place gratuite
    du compte est comptée. Le passage par le navigateur retire aussi ce qu'une photo de téléphone dit d'elle (lieu, date).
    Au-delà de la place prévue dans le compte, les images restent sur l'appareil : rien ne se perd, mais un autre appareil
    ne les voit pas, et on le dit.
 
-   Aucune image n'est retirée tant qu'un texte ou une version peut encore s'en servir (texts.imagesUsed).
+   Aucune image n'est retirée tant qu'un texte ou une version peut encore s'en servir (texts.imagesUsed). Celles dont plus
+   rien ne se sert s'effacent, ici et dans le compte : quand un texte est supprimé, puis de temps en temps (tidy).
    Aucune interface ici : write.js s'en charge.
 ============================================================ */
 import { imageType, newImageId, IMG_ID } from './paper.js';
@@ -97,6 +98,7 @@ export function createImages({ fs, db, uid, used, reduce = shrink, now = () => D
   const urls = new Map();               // identifiant → Promise<adresse à afficher>
   const asked = new Map();              // identifiant → demande en cours au compte
   let sizes = null;                     // ce que contient le compte : { id: octets }
+  let since = {};                       // et depuis quand : { id: date }
   let swept = false;                    // un nettoyage par séance suffit
 
   const key = id => `${uid}:${id}`;
@@ -142,22 +144,49 @@ export function createImages({ fs, db, uid, used, reduce = shrink, now = () => D
   const mark = async (id, fields) => { const r = await load(id); if (r) await store({ ...r, ...fields }); };
 
   /* ---------- dans le compte ---------- */
+  async function readIndex() {
+    const s = await fs.getDoc(index());
+    const d = (s.exists() && s.data()) || {};
+    sizes = { ...sizes, ...d.s };                      // la place réservée par un envoi en cours reste comptée
+    since = { ...since, ...d.t };
+  }
   async function room() {
-    if (!sizes) { const s = await fs.getDoc(index()); sizes = { ...((s.exists() && s.data().s) || {}) }; }
+    if (!sizes) await readIndex();
     return budget - Object.values(sizes).reduce((a, n) => a + (Number(n) || 0), 0);
   }
-  const note = (id, n) => { sizes[id] = n; return fs.setDoc(index(), { s: { [id]: n } }, { merge: true }); };
+  const note = (id, n, at = 0) => { sizes[id] = n; since[id] = at; return fs.setDoc(index(), { s: { [id]: n }, t: { [id]: at } }, { merge: true }); };
 
-  /** Retire les images dont plus aucun texte ni aucune version ne se sert. Dans le doute, ne retire rien. */
-  async function sweep() {
-    if (swept || !used) return;
-    swept = true;
-    const keep = await used();
-    if (!keep) return;
-    const old = now() - 3600000;                       // une image tout juste insérée n'est peut-être pas encore dans le texte enregistré
-    for (const r of await mine()) if (!keep.has(r.id) && r.at < old) { await drop(r.id); if (sizes[r.id]) await fs.deleteDoc(cloud(r.id)).then(() => note(r.id, 0)); }
+  /**
+   * Efface les images dont plus aucun texte ni aucune version ne se sert : combien, ou -1 si l'on n'a pas pu en être sûr
+   * (dans le doute, on n'efface rien). sure : celles d'un texte ou d'une version qu'on vient de supprimer. Les autres
+   * attendent un peu : une image tout juste insérée n'est peut-être pas encore dans le texte enregistré, une image coupée
+   * va peut-être être collée ailleurs, et un autre appareil a peut-être envoyé l'image avant le texte.
+   */
+  async function sweep(sure = new Set()) {
+    if (!used) return -1;
+    if (mode === 'account') await readIndex();
+    const inCloud = mode === 'account' ? sizes : {};
+    if (!Object.values(inCloud).some(x => x > 0) && !(await mine()).length) return 0;      // aucune image : rien à relire
+    const keep = await used().catch(e => { console.warn('Images : textes illisibles pour l\'instant', e); return null; });
+    if (!keep) return -1;
+    const old = (at, hours) => Number(at || 0) < now() - hours * 3600000;
+    const out = new Set();
+    for (const r of await mine()) if (!keep.has(r.id) && (sure.has(r.id) || (old(r.at, 1) && !urls.has(r.id)))) { await drop(r.id); out.add(r.id); }
     const here = new Set((await mine()).map(r => r.id));
-    for (const id of Object.keys(sizes)) if (sizes[id] > 0 && !keep.has(id) && !here.has(id)) await fs.deleteDoc(cloud(id)).then(() => note(id, 0));
+    for (const id of Object.keys(inCloud)) {
+      if (!(inCloud[id] > 0) || keep.has(id) || here.has(id) || !(sure.has(id) || old(since[id], 24))) continue;
+      await fs.deleteDoc(cloud(id));
+      await note(id, 0);
+      out.add(id);
+    }
+    return out.size;
+  }
+  /** Le même ménage, une fois à la fois. */
+  let tidying = null;
+  function tidy(ids) {
+    const run = (tidying || Promise.resolve()).then(() => sweep(new Set(ids || [])));
+    tidying = run.catch(() => {});
+    return run;
   }
 
   /** Envoie une image au compte : 'device' (rien à envoyer), 'saved', 'full' (plus de place) ou 'failed'. */
@@ -165,11 +194,11 @@ export function createImages({ fs, db, uid, used, reduce = shrink, now = () => D
     if (mode !== 'account' || !fs.Bytes || rec.up) return rec.up ? 'saved' : 'device';
     try {
       let left = await room();
-      if (!sizes[rec.id] && rec.b.length > left) { await sweep(); left = await room(); }
+      if (!sizes[rec.id] && rec.b.length > left && !swept) { swept = true; await sweep(); left = await room(); }
       if (!sizes[rec.id] && rec.b.length > left) return 'full';
       sizes[rec.id] = rec.b.length;                    // réservé tout de suite : plusieurs images peuvent partir ensemble
       await fs.setDoc(cloud(rec.id), { v: FORMAT, t: rec.t, b: fs.Bytes.fromUint8Array(rec.b), w: rec.w, h: rec.h, n: rec.b.length, at: rec.at });
-      await note(rec.id, rec.b.length);
+      await note(rec.id, rec.b.length, rec.at);
       await mark(rec.id, { up: true });
       return 'saved';
     } catch (e) { console.warn('Images : envoi au compte', e); return 'failed'; }
@@ -227,8 +256,14 @@ export function createImages({ fs, db, uid, used, reduce = shrink, now = () => D
   /** Envoie ce qui n'est pas encore dans le compte. Renvoie 'full' si la place manque. */
   async function sync() {
     if (mode !== 'account') return 'device';
+    const list = await mine();
+    // Effacée du compte par un autre appareil qui n'avait pas encore reçu le texte où elle sert : elle y retourne
+    await room();
+    const lost = list.filter(r => r.up && !(sizes[r.id] > 0));
+    const keep = lost.length && used ? await used().catch(() => null) : null;
+    for (const r of lost) if (keep && keep.has(r.id)) { r.up = false; await mark(r.id, { up: false }); }
     let state = 'saved';
-    for (const r of await mine()) if (!r.up) { const s = await send(r); if (s !== 'saved') state = s; if (s === 'failed') break; }
+    for (const r of list) if (!r.up) { const s = await send(r); if (s !== 'saved') state = s; if (s === 'failed') break; }
     return state;
   }
 
@@ -272,8 +307,8 @@ export function createImages({ fs, db, uid, used, reduce = shrink, now = () => D
   }
 
   return {
-    add, url, many, sync, dump, restore, wipeCloud, wipeLocal, forget,
-    setMode: m => { mode = m === 'account' ? 'account' : 'device'; sizes = null; },
+    add, url, many, sync, tidy, dump, restore, wipeCloud, wipeLocal, forget,
+    setMode: m => { const next = m === 'account' ? 'account' : 'device'; if (next !== mode) { mode = next; sizes = null; since = {}; } },
     get volatile() { return volatile; },
   };
 }

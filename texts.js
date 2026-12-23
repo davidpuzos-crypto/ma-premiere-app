@@ -292,12 +292,16 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     return markVersion(ch, id, { n, k: n ? 'named' : 'save' });
   };
 
+  /** Supprime une version. Renvoie les images qu'elle montrait. */
   async function removeVersion(ch, id) {
+    const v = await get('vers', vk(ch, id));           // celle qu'on supprime vient d'être affichée : elle est ici
     await change(ch, (old, vers) => {
       vers.del(vk(ch, id));
       return old ? { ...old, vers: cleanVers(old.vers).filter(v => v.id !== id), vd: old.vd || mode === 'account' } : null;
     });
     dropVersion(ch, id);
+    await lane;
+    return imagesOf(v && parseBody(v.body));
   }
 
   /* ---------- dans le compte ---------- */
@@ -494,18 +498,26 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     mem.docs.clear(); mem.vers.clear();
   }
 
-  /** Supprime le texte d'un chapitre retiré du plan, partout. */
+  /** Supprime le texte d'un chapitre retiré du plan, partout, versions comprises. Renvoie les images qu'il montrait. */
   async function remove(ch) {
     const rec = await load(ch);
-    for (const v of await range('vers', `${uid}:${ch}:`)) await del('vers', v.k);
+    const pics = new Set(rec && rec.doc ? imagesOf(rec.doc) : []);
+    for (const v of await range('vers', `${uid}:${ch}:`)) {
+      const doc = parseBody(v.body);
+      if (doc) for (const id of imagesOf(doc)) pics.add(id);
+      await del('vers', v.k);
+    }
     await del('docs', dk(ch));
     for (const v of cleanVers(rec && rec.vers)) dropVersion(ch, v.id);
     if (mode === 'account') inLane(() => { fs.deleteDoc(cloudDoc(ch)).catch(() => {}); });
+    await lane;                                        // la suppression est partie : on peut regarder ce qui reste
+    return [...pics];
   }
 
   /**
    * Tous les identifiants d'images dont un texte ou une version a encore besoin, ici et dans le compte.
    * null : une version n'a pas pu être lue. Dans le doute, on ne retire aucune image.
+   * Le compte est lu au serveur : hors ligne, la copie locale peut ignorer un texte écrit sur un autre appareil.
    */
   async function imagesUsed() {
     const ids = new Set();
@@ -515,12 +527,12 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     const here = new Set();
     for (const v of await range('vers', `${uid}:`)) { const doc = parseBody(v.body); if (!doc) return null; add(doc); here.add(v.k); }
     if (mode === 'account') {
-      const snap = await fs.getDocs(fs.collection(db, 'users', uid, 'texts'));
+      const snap = await (fs.getDocsFromServer || fs.getDocs)(fs.collection(db, 'users', uid, 'texts'));
       for (const d of snap.docs) {
         if (!(await read1(d.data()))) return null;
         for (const v of cleanVers(d.data().vers)) {
           if (here.has(vk(d.id, v.id))) continue;
-          const one = await fs.getDoc(cloudVer(d.id, v.id));
+          const one = await (fs.getDocFromServer || fs.getDoc)(cloudVer(d.id, v.id));
           if (one.exists() && !(await read1(one.data()))) return null;
         }
       }

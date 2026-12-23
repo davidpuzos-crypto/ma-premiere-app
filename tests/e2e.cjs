@@ -4554,6 +4554,26 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     const now = (await figs())[0];
     assert.notEqual(now.id, was.id);
     assert.deepEqual([now.cap, now.align, Math.abs(now.w - was.w) <= 1], [was.cap, was.align, true]);
+
+    // 6. Le texte supprimé pour de bon : ses images quittent l'appareil et le compte avec lui, versions comprises
+    await edSave(page);
+    const inCloud = () => page.evaluate(([u, ids]) => ids.filter(i => window.__fbStore.get(`users/${u}/images/${i}`)).length, [uid, [was.id, now.id]]);
+    await until(async () => (await inCloud()) === 2, 'les images dans le compte');
+    await page.click('.sidebar [data-view="these"]');
+    await page.waitForSelector('#ch-c1');
+    await page.evaluate(() => { window.openChapterMenu('c1'); window.chapterMenuDo('delete'); });
+    await flush(page);
+    await goWrite(page);
+    await page.waitForSelector('#wrLib:not(.hidden) .lib-out');
+    assert.equal(await inCloud(), 2, 'retiré du plan, le texte garde ses images');
+    await page.click('#wrLib .lib-out [aria-label="Supprimer ce texte"]');
+    await until(async () => (await inCloud()) === 0, 'les images retirées du compte');
+    assert.equal(await page.evaluate(u => Object.keys(window.__fbStore.all()).some(k => k.startsWith(`users/${u}/texts/c1`)), uid), false);
+    const here = await page.evaluate(() => new Promise(r => {
+      const q = indexedDB.open('jdb-images');
+      q.onsuccess = () => { const s = q.result.objectStoreNames[0]; const g = q.result.transaction(s).objectStore(s).getAll(); g.onsuccess = () => r(g.result.map(x => x.id)); };
+    }));
+    assert.equal(here.includes(was.id) || here.includes(now.id), false);
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });
