@@ -4,7 +4,8 @@
 
    Le moteur d'édition est ProseMirror (vendor/prosemirror). Tout ce qui se calcule sur le texte (mots, pages,
    export, import) est dans paper.js ; l'enregistrement et les versions dans texts.js. Ce fichier fait le lien
-   avec l'écran : barre d'outils, notes de bas de page, repères de page, recherche, historique, fenêtres.
+   avec l'écran : barre d'outils, notes de bas de page, repères de page, recherche, historique, fenêtres. Ce qui est
+   propre aux tableaux (schéma, colonnes, commandes) est dans tables.js ; ce qui est collé passe par paste.js.
 
    Le suivi : quand la personne l'a choisi, les pages du plan et le journal du jour viennent de ce qui est
    écrit ici. Le repère est le texte tel qu'il était à la première ouverture du jour : ce qui s'y ajoute est
@@ -12,13 +13,15 @@
    restaurer une version ne compte pas comme de l'écriture.
 ============================================================ */
 import {
-  EditorState, Plugin, TextSelection, NodeSelection, EditorView, Decoration, DecorationSet, Schema, StepMap,
+  EditorState, Plugin, TextSelection, NodeSelection, CellSelection, EditorView, Decoration, DecorationSet, Schema, StepMap,
   baseKeymap, toggleMark, setBlockType, wrapIn, lift, keymap, history, undo, redo, undoDepth, redoDepth,
   wrapInList, splitListItem, liftListItem, sinkListItem, inputRules, InputRule, wrappingInputRule,
   textblockTypeInputRule, undoInputRule, dropCursor, gapCursor, search, SearchQuery, findNext, findPrev,
-  replaceNext, replaceAll, setSearchState,
+  replaceNext, replaceAll, setSearchState, tableEditing, isInTable, mergeCells, splitCell, deleteTable,
 } from './vendor/prosemirror/pm.js';
 import * as P from './paper.js';
+import * as T from './tables.js';
+import { cleanPaste, fitCell } from './paste.js';
 import { comparePrints } from './prints.js';
 import { titleScore } from './core.js';
 
@@ -29,6 +32,8 @@ const MAX_TRACK = 120000;         // … ou toutes les deux minutes d'écriture 
 const SNAP_EVERY = 10 * 60000;    // une version automatique toutes les dix minutes d'écriture
 const SESSION_GAP = 5 * 60000;    // au-delà de cinq minutes sans frappe, le moment d'écriture est terminé
 const ID_RE = /^[A-Za-z0-9_-]{1,60}$/;
+const MAC = typeof navigator !== 'undefined' && /Mac|iP(hone|ad|od)/.test(navigator.platform || '');
+const keyText = k => (MAC ? k.replace('Ctrl+Alt+', '⌥⌘').replace('Ctrl+', '⌘') : k);
 
 /* ------------------------------------------------------------
    SCHÉMA — ce qu'un texte peut contenir (le même arbre que paper.js)
@@ -38,7 +43,8 @@ const alignDom = a => (a ? { style: `text-align:${a}` } : {});
 
 export const schema = new Schema({
   nodes: {
-    doc: { content: 'block+' },
+    doc: { content: '(block | table)+' },
+    ...T.tableNodes,
     paragraph: {
       content: 'inline*', group: 'block', attrs: { align: { default: null } },
       parseDOM: [{ tag: 'p', getAttrs: dom => ({ align: alignOf(dom) }) }],
@@ -104,8 +110,8 @@ function toNode(json) {
    COMMANDES
 ------------------------------------------------------------ */
 const markActive = (state, type) => {
-  const { from, $from, to, empty } = state.selection;
-  return empty ? !!type.isInSet(state.storedMarks || $from.marks()) : state.doc.rangeHasMark(from, to, type);
+  const { $from, empty, ranges } = state.selection;
+  return empty ? !!type.isInSet(state.storedMarks || $from.marks()) : ranges.some(r => state.doc.rangeHasMark(r.$from.pos, r.$to.pos, type));
 };
 const ancestor = ($pos, type) => { for (let d = $pos.depth; d > 0; d--) if ($pos.node(d).type === type) return d; return 0; };
 
@@ -139,16 +145,28 @@ function toggleList(type) {
   };
 }
 
-function setAlign(align) {
-  return (state, dispatch) => {
-    const { from, to } = state.selection;
-    const tr = state.tr;
-    state.doc.nodesBetween(from, to, (node, pos) => {
-      if (node.type === N.paragraph || node.type === N.heading) tr.setNodeMarkup(pos, null, { ...node.attrs, align });
+/** Aligne les paragraphes et les titres touchés par la sélection (dans un tableau : ceux des cellules sélectionnées). */
+function alignAll(tr, align) {
+  for (const r of tr.selection.ranges) {
+    tr.doc.nodesBetween(r.$from.pos, r.$to.pos, (node, pos) => {
+      if ((node.type === N.paragraph || node.type === N.heading) && node.attrs.align !== align) tr.setNodeAttribute(pos, 'align', align);
     });
-    if (dispatch && tr.docChanged) dispatch(tr);
-    return true;
-  };
+  }
+  return tr;
+}
+const setAlign = align => (state, dispatch) => {
+  const tr = alignAll(state.tr, align);
+  if (dispatch && tr.docChanged) dispatch(tr);
+  return true;
+};
+
+/** Le texte redevient ordinaire : ni gras, ni couleur, ni alignement. Les liens et les notes restent. */
+function clearFormat(state, dispatch) {
+  const tr = alignAll(state.tr, null);
+  for (const r of state.selection.ranges) for (const m of Object.values(M)) if (m !== M.link) tr.removeMark(r.$from.pos, r.$to.pos, m);
+  if (state.selection.empty) tr.setStoredMarks([]);        // rien de sélectionné : c'est la suite de la frappe qui redevient ordinaire
+  if (dispatch) dispatch(tr);
+  return true;
 }
 
 const insertLeaf = type => (state, dispatch) => {
@@ -186,6 +204,7 @@ function insertFootnote(state, dispatch) {
 /** Le lien sous le curseur : { from, to, href } ou null. */
 function linkAt(state) {
   const { $from, empty, from, to } = state.selection;
+  if (state.selection instanceof CellSelection) return null;
   if (!empty) { let href = ''; state.doc.nodesBetween(from, to, n => { const m = M.link.isInSet(n.marks); if (m && !href) href = m.attrs.href; }); return { from, to, href }; }
   const mark = M.link.isInSet($from.marks());
   if (!mark) return null;
@@ -386,6 +405,7 @@ export function createWriter(host) {
   <div class="wr-top" id="wrTop">
     <button type="button" class="wr-chap" id="wrChap" onclick="writeDo('chapters')" aria-haspopup="dialog" title="Changer de chapitre">
       <span class="wr-chap-t" id="wrChapT"></span>${icon('chevron-down', 'ic-sm')}</button>
+    <div class="wr-hist" id="wrHist"></div>
     <div class="wr-tools" id="wrTools" role="toolbar" aria-label="Mise en forme"></div>
     <div class="wr-side">
       <button type="button" class="wr-btn" onclick="writeDo('menu')" aria-haspopup="dialog" aria-label="Historique, import, export, mise en page" title="Historique, import, export, mise en page">${icon('more')}</button>
@@ -400,6 +420,8 @@ export function createWriter(host) {
     <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('replaceAll')">Tout remplacer</button>
     <button type="button" class="wr-btn" onclick="writeDo('find', false)" aria-label="Fermer la recherche">${icon('x')}</button>
   </div>
+  <div class="wr-tbar hidden" id="wrTbar" role="toolbar" aria-label="Tableau"></div>
+  <div class="wr-pop hidden" id="wrPop" role="group"></div>
   </div>
   <div class="wr-banner hidden" id="wrBanner"></div>
   <div class="wr-sheet" id="wrSheet">
@@ -435,69 +457,175 @@ export function createWriter(host) {
     on(document, 'visibilitychange', () => { if (document.hidden && shown) { rescue(); flush(); } });
     on(window, 'pagehide', () => { if (shown) { rescue(); flush(); } });
     on(window, 'online', () => { synced = false; if (shown && cur) { pending = true; queue(track).then(syncAll); } });      // ce qui attendait le réseau part
-    on(document, 'keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('wr-focus') && !document.querySelector('.modal-overlay:not(.hidden)')) act('focus', false); });
+    on(document, 'keydown', e => {
+      if (e.key !== 'Escape' || document.querySelector('.modal-overlay:not(.hidden)')) return;
+      if (pop) closePop(true);
+      else if (document.body.classList.contains('wr-focus')) act('focus', false);
+    });
+    on(document, 'pointerdown', e => { if (pop && !e.target.closest('#wrPop, [aria-expanded="true"]')) closePop(); });
   }
 
-  const TOOLS = [
-    { id: 'undo', label: 'Annuler (Ctrl+Z)', ic: 'undo', run: undo, on: st => undoDepth(st) > 0 },
-    { id: 'redo', label: 'Rétablir (Ctrl+Y)', ic: 'redo', run: redo, on: st => redoDepth(st) > 0 },
-    { sep: true },
-    { id: 'style' },
-    { sep: true },
-    { id: 'strong', label: 'Gras (Ctrl+B)', text: 'G', mark: M.strong },
-    { id: 'em', label: 'Italique (Ctrl+I)', text: 'I', mark: M.em },
-    { id: 'underline', label: 'Souligné (Ctrl+U)', text: 'S', mark: M.underline },
-    { id: 'strike', label: 'Barré', text: 'ab', mark: M.strike },
-    { id: 'highlight', label: 'Surligné', text: 'A', mark: M.highlight },
-    { id: 'sup', label: 'Exposant', text: 'x<sup>2</sup>', mark: M.sup },
-    { id: 'sub', label: 'Indice', text: 'x<sub>2</sub>', mark: M.sub },
-    { sep: true },
-    { id: 'ul', label: 'Liste à puces', ic: 'list-ul', run: toggleList(N.bullet_list), active: st => !!ancestor(st.selection.$from, N.bullet_list) },
-    { id: 'ol', label: 'Liste numérotée', ic: 'list-ol', run: toggleList(N.ordered_list), active: st => !!ancestor(st.selection.$from, N.ordered_list) },
-    { id: 'note', label: 'Note de bas de page (Ctrl+Alt+F)', text: 'Note', wide: true, run: insertFootnote },
-    { id: 'link', label: 'Lien (Ctrl+K)', ic: 'link', run: () => { editLink(); return true; }, active: st => { const l = linkAt(st); return !!(l && l.href); } },
-    { sep: true },
-    { id: 'left', label: 'Aligner comme le reste du texte', ic: 'align-left', run: setAlign(null) },
-    { id: 'center', label: 'Centrer', ic: 'align-center', run: setAlign('center'), active: st => st.selection.$from.parent.attrs.align === 'center' },
-    { id: 'right', label: 'Aligner à droite', ic: 'align-right', run: setAlign('right'), active: st => st.selection.$from.parent.attrs.align === 'right' },
-    { sep: true },
-    { id: 'scene', label: 'Séparateur de scène (* * *)', ic: 'scene', run: insertLeaf(N.scene_break) },
-    { id: 'pb', label: 'Saut de page (Ctrl+Entrée)', ic: 'pagebreak', run: insertLeaf(N.page_break) },
-  ];
+  /* ---------- barre d'outils ---------- */
+  const inside = type => st => !!ancestor(st.selection.$from, type);
+  const aligned = a => st => st.selection.$from.parent.attrs.align === a;
+  /**
+   * Les commandes, par nom (data-tool). mark : une mise en forme ; run : une commande ; menu : un petit menu qui s'ouvre
+   * sous le bouton ; able : utilisable ici ; active : déjà en place ; when : affichée seulement quand elle a un sens ;
+   * small : l'icône qui remplace le mot sur un téléphone ; item : l'icône dans un petit menu, si ce n'est pas la même.
+   */
+  const TOOLS = {
+    undo: { label: 'Annuler', key: 'Ctrl+Z', ic: 'undo', run: undo, able: st => undoDepth(st) > 0 },
+    redo: { label: 'Rétablir', key: 'Ctrl+Y', ic: 'redo', run: redo, able: st => redoDepth(st) > 0 },
+    strong: { label: 'Gras', key: 'Ctrl+B', text: 'G', mark: M.strong },
+    em: { label: 'Italique', key: 'Ctrl+I', text: 'I', mark: M.em },
+    underline: { label: 'Souligné', key: 'Ctrl+U', text: 'S', mark: M.underline },
+    more: { label: 'Autres mises en forme', text: 'Aa', menu: ['highlight', 'strike', 'sup', 'sub', '-', 'left', 'center', 'right', '-', 'clear'] },
+    highlight: { label: 'Surligner', text: 'A', mark: M.highlight },
+    strike: { label: 'Barrer', text: 'ab', mark: M.strike },
+    sup: { label: 'Exposant', key: 'Ctrl+.', text: 'x<sup>2</sup>', mark: M.sup },
+    sub: { label: 'Indice', key: 'Ctrl+,', text: 'x<sub>2</sub>', mark: M.sub },
+    left: { label: 'Alignement normal', ic: 'align-left', run: setAlign(null), active: aligned(null) },
+    center: { label: 'Centrer', ic: 'align-center', run: setAlign('center'), active: aligned('center') },
+    right: { label: 'Aligner à droite', ic: 'align-right', run: setAlign('right'), active: aligned('right') },
+    clear: { label: 'Effacer la mise en forme', ic: 'clear', run: clearFormat },
+    ul: { label: 'Liste à puces', ic: 'list-ul', run: toggleList(N.bullet_list), active: inside(N.bullet_list) },
+    ol: { label: 'Liste numérotée', ic: 'list-ol', run: toggleList(N.ordered_list), active: inside(N.ordered_list) },
+    note: { label: 'Note de bas de page', key: 'Ctrl+Alt+F', text: 'Note', item: 'footnote', run: insertFootnote },
+    insert: { label: 'Insérer', text: 'Insérer', small: 'plus', menu: ['table', 'note', 'link', '-', 'scene', 'pb'] },
+    table: { label: 'Tableau', ic: 'table', grid: true, able: st => !isInTable(st) },
+    link: { label: 'Lien', key: 'Ctrl+K', ic: 'link', run: () => { editLink(); return true; }, active: st => { const l = linkAt(st); return !!(l && l.href); } },
+    scene: { label: 'Séparateur * * *', ic: 'scene', run: insertLeaf(N.scene_break), able: insertLeaf(N.scene_break) },
+    pb: { label: 'Saut de page', key: 'Ctrl+Entrée', ic: 'pagebreak', run: insertLeaf(N.page_break), able: insertLeaf(N.page_break) },
+    // La barre d'un tableau
+    row: { label: 'Ligne', text: 'Ligne', menu: ['rowAbove', 'rowBelow', '-', 'rowDrop'] },
+    rowAbove: { label: 'Ajouter au-dessus', run: T.rowAbove, able: T.rowAbove },
+    rowBelow: { label: 'Ajouter en dessous', run: T.rowBelow, able: T.rowBelow },
+    rowDrop: { label: 'Supprimer la ligne', run: T.dropRow },
+    col: { label: 'Colonne', text: 'Colonne', menu: ['colBefore', 'colAfter', 'colEven', '-', 'colDrop'] },
+    colBefore: { label: 'Ajouter à gauche', run: T.columnBefore, able: T.columnBefore },
+    colAfter: { label: 'Ajouter à droite', run: T.columnAfter, able: T.columnAfter },
+    colEven: { label: 'Même largeur partout', run: T.evenColumns, able: T.evenColumns },
+    colDrop: { label: 'Supprimer la colonne', run: T.dropColumn },
+    head: { label: 'Ligne de titre', text: 'Ligne de titre', run: T.toggleHeaderRow, active: T.headerOn },
+    merge: { label: 'Fusionner les cellules', text: 'Fusionner', run: mergeCells, when: mergeCells },
+    split: { label: 'Scinder la cellule', text: 'Scinder', run: splitCell, when: splitCell },
+    tableDrop: { label: 'Supprimer le tableau', ic: 'trash', run: deleteTable },
+  };
+  const BARS = {
+    wrHist: ['undo', 'redo'],
+    wrTools: ['style', '-', 'strong', 'em', 'underline', 'more', '-', 'ul', 'ol', '-', 'note', 'insert'],
+    wrTbar: ['row', 'col', 'head', 'merge', 'split', '-', 'tableDrop'],
+  };
+  const SEP = '<span class="wr-sep" aria-hidden="true"></span>';
+  const titleOfTool = t => t.label + (t.key ? ` (${keyText(t.key)})` : '');
+  const face = t => (t.ic ? icon(t.ic) : t.text ? `<span aria-hidden="true">${t.text}</span>` : '');
+  const pressed = t => (t.mark || t.active ? ' aria-pressed="false"' : '');
 
   function buildTools() {
-    $('wrTools').innerHTML = TOOLS.map(t => {
-      if (t.sep) return '<span class="wr-sep" aria-hidden="true"></span>';
-      if (t.id === 'style') return `<select id="wrStyle" class="wr-style" aria-label="Style du paragraphe" title="Style du paragraphe">${STYLES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>`;
-      return `<button type="button" class="wr-btn wr-t-${t.id}${t.wide ? ' wide' : ''}" data-tool="${t.id}" aria-label="${esc(t.label)}" title="${esc(t.label)}"${t.mark || t.active ? ' aria-pressed="false"' : ''}>${t.ic ? icon(t.ic) : `<span aria-hidden="true">${t.text}</span>`}</button>`;
-    }).join('');
-    const bar = $('wrTools');
+    for (const [bar, names] of Object.entries(BARS)) {
+      $(bar).innerHTML = names.map(name => {
+        if (name === '-') return SEP;
+        if (name === 'style') return `<select id="wrStyle" class="wr-style" aria-label="Style du paragraphe" title="Style du paragraphe">${STYLES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>`;
+        const t = TOOLS[name];
+        const wide = t.text && t.text.length > 3 && !t.mark ? ' wide' : '';
+        return `<button type="button" class="wr-btn wr-t-${name}${wide}" data-tool="${name}" aria-label="${esc(titleOfTool(t))}" title="${esc(titleOfTool(t))}"${pressed(t)}${t.menu ? ' aria-expanded="false" aria-controls="wrPop"' : ''}>${face(t)}${t.small ? icon(t.small, 'wr-small') : ''}${t.menu ? icon('chevron-down', 'ic-sm') : ''}</button>`;
+      }).join('');
+    }
+    const top = $('wrTop');
     // Un bouton de la barre ne prend pas le curseur au texte
-    bar.addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
-    bar.addEventListener('click', e => {
+    top.addEventListener('mousedown', e => { if (e.target.closest('button[data-tool], .wr-pop')) e.preventDefault(); });
+    top.addEventListener('click', e => {
       const b = e.target.closest('button[data-tool]');
-      if (!b || !view) return;
-      const t = TOOLS.find(x => x.id === b.dataset.tool);
-      if (t.mark) toggleMark(t.mark)(view.state, view.dispatch);
-      else t.run(view.state, view.dispatch, view);
-      if (t.id !== 'note') view.focus();
+      if (b && view) useTool(b.dataset.tool, b, e.detail === 0);
     });
+    $('wrPop').addEventListener('keydown', e => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      const all = [...$('wrPop').querySelectorAll('.wr-item:not(:disabled)')].filter(b => b.offsetParent);
+      const i = all.indexOf(document.activeElement);
+      if (i < 0) return;
+      e.preventDefault();
+      all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus();
+    });
+    $('wrPop').addEventListener('focusout', e => { if (e.relatedTarget && !e.relatedTarget.closest('#wrPop')) closePop(); });
+    $('wrTools').addEventListener('scroll', () => closePop(), { passive: true });
     $('wrStyle').addEventListener('change', e => { setStyle(e.target.value)(view.state, view.dispatch, view); view.focus(); });
   }
 
+  /** byKey : le bouton a été actionné au clavier, qui reste alors dans le petit menu. */
+  function useTool(name, btn, byKey) {
+    const t = TOOLS[name];
+    if (t.menu) { if (pop && pop.name === name) closePop(byKey); else openPop(name, btn, byKey); return; }
+    if (t.grid) {
+      const grid = T.sizeGrid((rows, cols) => { closePop(); T.insertTable(rows, cols)(view.state, view.dispatch); view.focus(); });
+      $('wrPop').replaceChildren(grid);
+      placePop();
+      if (byKey) grid.querySelector('button').focus();
+      return;
+    }
+    closePop();
+    if (t.mark) toggleMark(t.mark)(view.state, view.dispatch);
+    else t.run(view.state, view.dispatch, view);
+    if (name !== 'note') view.focus();
+  }
+
+  /* Les petits menus : ils s'ouvrent sous leur bouton, un seul à la fois */
+  let pop = null;             // { name, btn }
+  function openPop(name, btn, byKey) {
+    closePop();
+    const el = $('wrPop');
+    pop = { name, btn };
+    btn.setAttribute('aria-expanded', 'true');
+    el.setAttribute('aria-label', TOOLS[name].label);
+    el.innerHTML = TOOLS[name].menu.map(id => {
+      if (id === '-') return '<span class="wr-pop-sep" aria-hidden="true"></span>';
+      const t = TOOLS[id];
+      return `<button type="button" class="wr-item wr-t-${id}" data-tool="${id}"${pressed(t)}>${face(t) ? `<span class="wr-item-i">${t.item ? icon(t.item) : face(t)}</span>` : ''}<span class="wr-item-l">${esc(t.label)}</span>${t.key ? `<kbd>${esc(keyText(t.key))}</kbd>` : ''}</button>`;
+    }).join('');
+    el.classList.remove('hidden');
+    toolEls = null;
+    refreshTools();
+    placePop();
+    const first = el.querySelector('.wr-item:not(:disabled)');
+    if (byKey && first) first.focus();
+  }
+  function placePop() {
+    const el = $('wrPop');
+    const top = $('wrTop').getBoundingClientRect();
+    const b = pop.btn.getBoundingClientRect();
+    const seen = window.visualViewport ? window.visualViewport.height : window.innerHeight;     // sans le clavier du téléphone
+    el.style.top = `${b.bottom - top.top + 6}px`;
+    el.style.maxHeight = `${Math.max(150, seen - b.bottom - 16)}px`;
+    el.style.left = `${Math.max(8, Math.min(b.left - top.left, top.width - el.offsetWidth - 8))}px`;
+  }
+  function closePop(back) {
+    if (!pop) return;
+    const { btn } = pop;
+    const held = $('wrPop').contains(document.activeElement);
+    pop = null;
+    btn.setAttribute('aria-expanded', 'false');
+    $('wrPop').classList.add('hidden');
+    $('wrPop').replaceChildren();
+    toolEls = null;
+    if (back && held) btn.focus();
+    else if (back && view) view.focus();
+  }
+
   let toolEls = null;
+  /** Les boutons suivent le curseur : ce qui est en place, ce qui est possible ici, la barre du tableau où l'on est. */
   function refreshTools() {
     if (!view) return;
     const s = view.state;
-    if (!toolEls) { toolEls = new Map(); for (const b of $('wrTools').querySelectorAll('[data-tool]')) toolEls.set(b.dataset.tool, b); }
-    for (const t of TOOLS) {
-      if (t.sep || t.id === 'style') continue;
-      const b = toolEls.get(t.id);
+    if (!toolEls) toolEls = [...$('wrTop').querySelectorAll('[data-tool]')].map(b => [b, TOOLS[b.dataset.tool]]);
+    const table = !locked && isInTable(s);
+    if ($('wrTbar').classList.contains('hidden') === table) { $('wrTbar').classList.toggle('hidden', !table); if (!table && pop && pop.btn.closest('#wrTbar')) closePop(); }
+    for (const [b, t] of toolEls) {
+      if (t.when) b.classList.toggle('hidden', !table || !t.when(s));
       if (t.mark) b.setAttribute('aria-pressed', String(markActive(s, t.mark)));
       else if (t.active) b.setAttribute('aria-pressed', String(!!t.active(s)));
-      if (t.on) b.disabled = !t.on(s);
+      if (t.able) b.disabled = !t.able(s);
     }
     $('wrStyle').value = blockStyle(s);
+    $('wrStyle').disabled = table;             // un titre ou une citation n'ont pas leur place dans une cellule
   }
 
   /* ---------- l'éditeur ---------- */
@@ -506,6 +634,7 @@ export function createWriter(host) {
     const keys = {
       'Mod-z': undo, 'Shift-Mod-z': redo, 'Mod-y': redo, Backspace: undoInputRule,
       'Mod-b': toggleMark(M.strong), 'Mod-i': toggleMark(M.em), 'Mod-u': toggleMark(M.underline),
+      'Mod-.': toggleMark(M.sup), 'Mod-,': toggleMark(M.sub),
       Enter: splitListItem(li), Tab: sinkListItem(li), 'Shift-Tab': liftListItem(li),
       'Shift-Enter': hardBreak, 'Mod-Enter': insertLeaf(N.page_break),
       'Mod-Alt-0': setStyle('p'), 'Mod-Alt-1': setStyle('h1'), 'Mod-Alt-2': setStyle('h2'), 'Mod-Alt-3': setStyle('h3'),
@@ -516,7 +645,7 @@ export function createWriter(host) {
     };
     return [
       inputRules({ rules: typoRules(conf().typo !== false) }),
-      keymap(keys), keymap(baseKeymap), history(), dropCursor({ color: 'var(--teal-600)' }), gapCursor(), search(),
+      keymap(T.tableKeys), keymap(keys), keymap(baseKeymap), history(), dropCursor({ color: 'var(--teal-600)' }), gapCursor(), search(),
       new Plugin({
         // Le texte se termine toujours par un paragraphe : on peut écrire après un séparateur ou un saut de page
         appendTransaction(trs, old, state) {
@@ -531,13 +660,27 @@ export function createWriter(host) {
           },
         },
       }),
+      tableEditing(),             // en dernier : il répond largement aux flèches et à la souris dans un tableau
     ];
   }
 
   function makeView() {
     view = new EditorView($('wrEditor'), {
       state: EditorState.create({ doc: toNode(null), plugins: plugins() }),
-      nodeViews: { footnote: (node, v, getPos) => new FootnoteView(node, v, getPos, () => conf().typo !== false) },
+      nodeViews: {
+        footnote: (node, v, getPos) => new FootnoteView(node, v, getPos, () => conf().typo !== false),
+        table: (node, v, getPos) => new T.TableView(node, v, getPos),
+      },
+      transformPastedHTML: cleanPaste,
+      transformPasted: (slice, v) => fitCell(slice, v.state),
+      handlePaste: (v, e) => {
+        const data = e.clipboardData;
+        const html = data ? data.getData('text/html') : '';
+        // Un tableur joint toujours une image de ce qu'il copie : elle ne compte que si elle est seule
+        const image = data && (html ? /<img/i.test(html) : !data.getData('text/plain') && [...data.files].some(f => f.type.startsWith('image/')));
+        if (image) toast('L\'éditeur ne garde pas les images : seul le texte est collé.', '', { key: 'wr-image' });
+        return false;
+      },
       attributes: { class: 'wr-text', spellcheck: 'true', lang: 'fr', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Texte du chapitre' },
       editable: () => !locked,
       // Une note vient de s'ouvrir et le curseur n'y est pas encore : ce qu'on tape va dans la note, pas à sa place
@@ -812,8 +955,8 @@ export function createWriter(host) {
     sheet.style.setProperty('--wr-margin', `${S.page.ml.toFixed(1)}pt`);
   }
 
-  /** Les blocs du texte à l'écran, dans l'ordre de paper.flat(). */
-  const blockEls = () => view.dom.querySelectorAll('p, h2, h3, h4, hr.wr-scene, div.wr-pb');
+  /** Les blocs du texte à l'écran, dans l'ordre de paper.flat() : un tableau compte pour un, sans ce qu'il contient. */
+  const blockEls = () => [...view.dom.querySelectorAll('p, h2, h3, h4, hr.wr-scene, div.wr-pb, div.wr-table')].filter(el => !el.parentElement.closest('.wr-table'));
 
   function lineTops(el) {
     const r = document.createRange();
@@ -838,7 +981,10 @@ export function createWriter(host) {
       if (!el) return;
       const r = el.getBoundingClientRect();
       let y = r.top;
-      if (li > 0 && n > 0) {
+      if (li > 0 && el.classList.contains('wr-table')) {           // la page tourne entre deux lignes du tableau
+        const row = el.querySelectorAll('tr')[li];
+        if (row) y = row.getBoundingClientRect().top;
+      } else if (li > 0 && n > 0) {
         const tops = lineTops(el);
         if (tops.length === n) y = tops[li];
         else {
@@ -856,13 +1002,14 @@ export function createWriter(host) {
     if (!lastM || !lastM.breaks.length) return 1;
     const head = view.state.selection.head;
     let idx = -1;
+    let row = 0;                  // dans un tableau : la ligne où l'on est (elle ne se coupe pas entre deux pages)
     view.state.doc.descendants((node, pos) => {
       if (pos > head) return false;
-      if (node.isTextblock || node.type === N.scene_break || node.type === N.page_break) idx++;
-      return !node.isTextblock;
+      if (node.isTextblock || node.type === N.scene_break || node.type === N.page_break || node.type === N.table) { idx++; row = node.type === N.table ? T.rowAt(node, pos, head) : 0; }
+      return !node.isTextblock && node.type !== N.table;
     });
     let page = 1;
-    for (const [bi, li] of lastM.breaks) if (bi < idx || (bi === idx && li === 0)) page++;
+    for (const [bi, li] of lastM.breaks) if (bi < idx || (bi === idx && li <= row)) page++;
     return page;
   }
 
@@ -882,7 +1029,7 @@ export function createWriter(host) {
     else el.innerHTML = `Aujourd'hui : <strong>${fmt1(done)}</strong> p.`;
     // Les notes, rappelées sous le texte
     const notes = [];
-    for (const p of P.flat(view.state.doc.toJSON())) for (const c of (p.node.content || [])) if (c.type === 'footnote') notes.push((c.content || []).map(x => x.text || '').join(''));
+    for (const p of P.paras(view.state.doc.toJSON())) for (const c of (p.node.content || [])) if (c.type === 'footnote') notes.push((c.content || []).map(x => x.text || '').join(''));
     const nb = $('wrNotes');
     nb.classList.toggle('hidden', !notes.length);
     nb.innerHTML = notes.length ? `<p class="wr-notes-h">Notes de bas de page</p><ol>${notes.map((t, i) => `<li><button type="button" class="link-btn" onclick="writeDo('note', ${i})">${t ? esc(t) : '<em>Note vide</em>'}</button></li>`).join('')}</ol>` : '';
@@ -954,8 +1101,8 @@ export function createWriter(host) {
   function setLocked(why) {
     locked = why;
     if (view) view.setProps({ editable: () => !locked });
-    const tools = $('wrTools');
-    if (tools) tools.classList.toggle('off', !!locked);
+    for (const id of ['wrHist', 'wrTools']) if ($(id)) $(id).classList.toggle('off', !!locked);
+    refreshTools();
   }
 
   function showText(ch, json, rec) {
@@ -1216,7 +1363,6 @@ export function createWriter(host) {
     imported = { name, one, parts, lost: r.lost, plan: null };
     const words = P.count(one.doc).words;
     const lost = [];
-    if (r.lost.tables) lost.push(`${r.lost.tables} tableau${r.lost.tables > 1 ? 'x' : ''} (repris ligne par ligne, sans le quadrillage)`);
     if (r.lost.images) lost.push(`${r.lost.images} image${r.lost.images > 1 ? 's' : ''} (non reprise${r.lost.images > 1 ? 's' : ''})`);
     $('wrImpInfo').innerHTML = `<strong>${esc(name)}</strong> : ${fmtInt(words)} mots.${lost.length ? ` À savoir : ${lost.join(', ')}.` : ''}`;
     // Plusieurs chapitres dans le fichier : chacun trouve le sien dans le plan, d'après son titre
@@ -1658,7 +1804,7 @@ const MODALS = `
     <div class="hidden" id="wrImpStep2">
       <p class="form-hint" id="wrImpInfo"></p>
       <div class="wr-opts" id="wrImpModes" role="radiogroup" aria-label="Où mettre ce texte"></div>
-      <p class="form-hint">Les titres, le gras, l'italique, les listes, les citations et les notes de bas de page sont repris. Un import ne compte pas comme des pages écrites aujourd'hui.</p>
+      <p class="form-hint">Les titres, le gras, l'italique, les listes, les tableaux, les citations et les notes de bas de page sont repris. Un import ne compte pas comme des pages écrites aujourd'hui.</p>
     </div>
     <div class="modal-actions">
       <span class="spacer"></span>

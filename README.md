@@ -53,7 +53,9 @@ Au démarrage, on dit ce qu'on rédige : une thèse, un mémoire, un rapport, un
 | `app.js` | Application : connexion, synchronisation, interface |
 | `work.js` | Le type d'écrit : mots de l'interface, échéance, personne qui relit, activités, modèles de plan (pur et testé) |
 | `write.js`, `write.css` | L'éditeur : barre d'outils, notes, repères de page, recherche, fenêtres, lien avec le suivi. Chargé au premier passage sur « Écrire » |
-| `paper.js` | Tout ce qui se calcule sur un texte de l'éditeur : mots, pages, export et import Word, Markdown et texte (testé) |
+| `tables.js` | Les tableaux de l'éditeur : schéma, largeur des colonnes à la souris, lignes et colonnes, clavier |
+| `paste.js` | Ce qui est collé dans l'éditeur : listes et notes de Word et de LibreOffice, Google Docs, tableaux d'un tableur ou du web |
+| `paper.js` | Tout ce qui se calcule sur un texte de l'éditeur : mots, pages, export et import Word, Markdown et texte, tableaux compris (testé) |
 | `texts.js` | L'enregistrement des textes : appareil, compte, versions, conflits entre deux appareils (testé) |
 | `vendor/prosemirror/` | ProseMirror (licence MIT), le moteur d'édition, hébergé ici ; versions et commande de fabrication dans son `LISEZMOI.md` |
 | `core.js` | Logique pure et testée : dates, série, vélocité et pronostic, échéance, plan collé |

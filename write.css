@@ -29,7 +29,7 @@ body.view-write .colophon { display: none; }
 .wr { display: flex; flex-direction: column; min-height: calc(100vh - 26px); }
 
 /* Barre du haut : chapitre, mise en forme, menu. Elle tient sur une ligne : c'est le titre du chapitre qui se
-   raccourcit, jamais un bouton qui passe seul à la ligne. Sous 1260 px, le chapitre et le menu vont au-dessus. */
+   raccourcit, jamais un bouton qui passe seul à la ligne. Sous 1100 px, le chapitre et le menu vont au-dessus. */
 .wr-top {
   position: sticky; top: 0; z-index: 30; display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px 10px;
   margin: 0 -8px; padding: 8px; background: var(--paper);
@@ -42,30 +42,68 @@ body.view-write .colophon { display: none; }
 }
 .wr-chap:hover { border-color: var(--ink-3); }
 .wr-chap-t { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wr-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 1px; flex: none; min-width: 0; max-width: 100%; padding: 2px 0; }
-.wr-tools.off { opacity: .4; pointer-events: none; }
-.wr-sep { flex: none; width: 1px; height: 20px; margin: 0 4px; background: var(--line-2); }
+.wr-hist, .wr-tools { display: flex; align-items: center; gap: 1px; flex: none; min-width: 0; max-width: 100%; padding: 2px 0; }
+.wr-hist.off, .wr-tools.off { opacity: .4; pointer-events: none; }
+.wr-sep { flex: none; width: 1px; height: 20px; margin: 0 6px; background: var(--line-2); }
 .wr-btn {
   flex: none; min-width: 31px; height: 34px; padding: 0 5px; display: inline-grid; place-items: center;
   border: none; border-radius: 6px; background: transparent; color: var(--ink-2);
   font-size: var(--f); font-weight: 600; line-height: 1;
 }
 .wr-btn.wide { padding: 0 9px; font-size: var(--f-sm); font-weight: 500; }
+.wr-btn[aria-expanded] { grid-auto-flow: column; gap: 4px; padding-right: 6px; }
+.wr-btn[aria-expanded] .ic-sm { width: 12px; height: 12px; stroke-width: 2.2; opacity: .7; }
+.wr-btn[aria-expanded="true"] { background: var(--paper-2); color: var(--ink); }
+.wr-small, .wr-item.wr-t-note { display: none; }
 .wr-btn:hover:not(:disabled) { background: var(--paper-2); color: var(--ink); }
 .wr-btn:disabled { opacity: .35; cursor: default; }
 .wr-btn[aria-pressed="true"], .wr-btn[aria-pressed="true"]:hover:not(:disabled) { background: var(--teal-100); color: var(--teal-800); }
-.wr-t-strong span { font-weight: 800; }
-.wr-t-em span { font-family: var(--serif); font-style: italic; font-size: 1.05rem; }
-.wr-t-underline span { text-decoration: underline; text-underline-offset: 3px; }
-.wr-t-strike span { text-decoration: line-through; }
-.wr-t-highlight span { padding: 1px 4px; border-radius: 4px; background: #fff3a3; color: #16282a; }
+.wr-t-strong [aria-hidden] { font-weight: 800; }
+.wr-t-em [aria-hidden] { font-family: var(--serif); font-style: italic; font-size: 1.05rem; }
+.wr-t-underline [aria-hidden] { text-decoration: underline; text-underline-offset: 3px; }
+.wr-t-strike [aria-hidden] { text-decoration: line-through; }
+.wr-t-highlight [aria-hidden] { padding: 1px 4px; border-radius: 4px; background: #fff3a3; color: #16282a; }
 .wr-t-sup sup, .wr-t-sub sub { font-size: .62em; }
 .wr-style {
-  flex: none; height: 34px; max-width: 104px; padding: 0 22px 0 9px; border: 1px solid var(--line-2); border-radius: 6px;
-  background: var(--card); color: var(--ink); font-size: var(--f-sm);
+  flex: none; height: 34px; width: 98px; padding: 0 24px 0 10px; border: 1px solid var(--line-2); border-radius: 6px;
+  background-color: var(--card); background-position: right 9px center; background-size: 10px; color: var(--ink); font-size: var(--f-sm);
 }
+.wr-style:disabled { opacity: .45; }
 .wr-side { display: flex; align-items: center; gap: 6px; flex: none; margin-left: auto; padding: 2px 0; }
 .wr-saved { color: var(--ink-3); }
+
+/* Les petits menus, sous leur bouton : autres mises en forme, insérer, ligne et colonne d'un tableau */
+.wr-pop {
+  position: absolute; z-index: 6; min-width: 216px; max-width: calc(100% - 16px); padding: 6px; overflow-y: auto;
+  border: 1px solid var(--line-2); border-radius: var(--r); background: var(--card); box-shadow: var(--shadow);
+}
+.wr-item {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 0 10px; border: none; border-radius: 6px;
+  background: transparent; color: var(--ink); font-size: var(--f); text-align: left;
+}
+.wr-item:hover:not(:disabled) { background: var(--paper); }
+.wr-item:disabled { opacity: .4; cursor: default; }
+.wr-item[aria-pressed="true"] { background: var(--teal-100); color: var(--teal-800); }
+.wr-item-i { flex: none; width: 24px; display: inline-grid; place-items: center; color: var(--ink-2); font-weight: 600; }
+.wr-item-l { flex: 1; }
+.wr-item kbd { font: 400 var(--f-xs)/1 var(--sans); color: var(--ink-3); }
+.wr-pop-sep { display: block; height: 1px; margin: 6px 10px; background: var(--line); }
+
+/* La taille d'un nouveau tableau */
+.wr-size { width: max-content; margin: 0 auto; padding: 6px 6px 4px; }
+.wr-size-g { display: grid; grid-template-columns: repeat(8, 22px); gap: 3px; touch-action: manipulation; }
+.wr-size-g button { height: 22px; padding: 0; border: 1px solid var(--line-2); border-radius: 3px; background: var(--card); }
+.wr-size-g button.on { border-color: var(--teal-500); background: var(--teal-100); }
+.wr-size-n { margin: 8px 0 0; font-size: var(--f-sm); font-variant-numeric: tabular-nums; color: var(--ink-2); text-align: center; }
+
+/* La barre d'un tableau : elle n'apparaît que lorsque le curseur est dedans, et ne pousse rien */
+.wr-tbar {
+  position: absolute; z-index: 5; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); max-width: calc(100% - 16px);
+  display: flex; align-items: center; gap: 1px; padding: 3px 5px; overflow-x: auto; scrollbar-width: none;
+  border: 1px solid var(--line-2); border-radius: var(--r); background: var(--card); box-shadow: var(--shadow);
+}
+.wr-tbar::-webkit-scrollbar { display: none; }
+.wr-tbar .wr-btn { white-space: nowrap; }
 
 /* Recherche */
 .wr-find { flex: 1 0 100%; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--card); }
@@ -95,6 +133,12 @@ body.view-write .colophon { display: none; }
 .wr-text hr.wr-scene::after { content: '*  *  *'; white-space: pre; }
 .wr-text div.wr-pb { display: flex; align-items: center; gap: 10px; margin: 6pt 0; color: var(--ink-3); font: 400 var(--f-xs)/1 var(--sans); user-select: none; }
 .wr-text div.wr-pb::before, .wr-text div.wr-pb::after { content: ''; flex: 1; border-top: 1px dashed var(--line-2); }
+
+/* Tableaux : filets, marges et corps viennent de paper.js ; ici, la sélection de cellules et le réglage des colonnes */
+.wr-table td, .wr-table th { position: relative; }
+.wr-table .selectedCell::after { content: ''; position: absolute; inset: 0; background: rgba(58,111,108,.18); pointer-events: none; }
+.wr-table .selectedCell ::selection { background: transparent; }
+.wr-table.on-edge, .wr-table.on-edge * { cursor: col-resize; }
 
 /* Notes de bas de page : l'appel est numéroté par le navigateur, la note s'ouvre dessous */
 .wr-text { counter-reset: wr-fn; }
@@ -162,6 +206,10 @@ body.wr-focus .wr-status:hover, body.wr-focus .wr-status:focus-within { opacity:
 .wr-verbody h3, .wr-verbody h4 { font-size: 1rem; margin: 12px 0 4px; }
 .wr-verbody p { margin: 0 0 8px; }
 .wr-verbody blockquote { margin: 8px 18px; font-size: .92em; }
+.wr-verbody table { width: 100%; margin: 8px 0 12px; border-collapse: collapse; font-size: .92em; line-height: 1.4; }
+.wr-verbody td, .wr-verbody th { padding: 3px 7px; border: 1px solid var(--line-2); vertical-align: top; text-align: left; font-weight: 400; }
+.wr-verbody th { background: var(--paper); font-weight: 700; }
+.wr-verbody td p, .wr-verbody th p { margin: 0; }
 .wr-verbody .notes { margin-top: 14px; padding-top: 8px; border-top: 1px solid var(--line-2); font-size: .84em; }
 .wr-verbody .separateur { text-align: center; }
 .wr-opts { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 14px; }
@@ -176,29 +224,38 @@ body.wr-focus .wr-status:hover, body.wr-focus .wr-status:focus-within { opacity:
 #wrVerModal .modal, #wrChModal .modal, #wrImpModal .modal { max-width: 620px; }
 
 /* ---------- téléphone ---------- */
-@media (max-width: 1259px) {
+@media (max-width: 1099px) {
   .wr-chap { order: 1; }
   .wr-chap-t { max-width: 46vw; }
-  .wr-side { order: 2; }
-  .wr-tools { order: 3; flex: 1 1 100%; }
-  .wr-find { order: 4; }
-}
-@media (min-width: 900px) and (max-width: 1099px) {
-  .wr-btn { min-width: 29px; }
-  .wr-sep { margin: 0 2px; }
+  .wr-hist { order: 2; margin-left: auto; }
+  .wr-side { order: 3; margin-left: 0; }
+  .wr-tools { order: 4; flex: 1 1 100%; }
+  .wr-find { order: 5; }
 }
 @media (max-width: 899px) {
   body.view-write .fab { opacity: 0; transform: translateY(16px); pointer-events: none; }
   body.view-write .app-main { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
   #viewWrite { padding-left: 8px; padding-right: 8px; }
-  .wr { min-height: calc(100vh - 130px); }
+  .wr { min-height: calc(100vh - 80px); min-height: calc(100dvh - 80px); }
   .wr-top { gap: 6px; margin: 0 -8px; padding: 6px 8px; border-radius: 0; }
   .wr-chap { flex: 1; max-width: none; }
   .wr-chap-t { max-width: none; }
-  /* Sur téléphone, la barre d'outils tient sur une ligne qui défile ; le fondu à droite montre qu'il y a une suite */
-  .wr-tools { flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-right: 26px;
-    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 30px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 30px), transparent); }
+  /* Sur téléphone, toute la barre d'outils tient sur une ligne : les notes de bas de page passent dans « Insérer », devenu un + */
+  .wr-tools { flex: 1 0 100%; justify-content: space-between; overflow-x: auto; scrollbar-width: none; }
   .wr-tools::-webkit-scrollbar { display: none; }
+  .wr-tools .wr-sep { margin: 0 2px; }
+  .wr-style { width: 88px; }
+  .wr-tools .wr-t-note, .wr-t-note + .wr-sep, .wr-t-insert > span, .wr-t-insert > .ic-sm, .wr-item kbd { display: none; }
+  .wr-small { display: block; }
+  .wr-item.wr-t-note { display: flex; }
+  .wr-tools .wr-t-insert { padding: 0 5px; }
+  .wr-item { min-height: 42px; }
+  .wr-size-g { grid-template-columns: repeat(8, 30px); }
+  .wr-size-g button { height: 30px; }
+  /* Un tableau garde des colonnes lisibles : il défile sur le côté quand il n'y a pas la place */
+  .wr-table { overflow-x: auto; }
+  .wr-table:has(.wr-fnbox) { padding-bottom: 110px; }
+  #wrSheet .wr-doc .wr-table table { min-width: calc(var(--wr-cols, 1) * 84px); }
   /* Barre du bas : les compteurs et l'objectif sur une ligne, l'état de l'enregistrement dessous */
   .wr-saved { order: 3; flex: 1 0 100%; }
   .wr-chars { display: none; }

@@ -19,6 +19,8 @@
      promo.js    la promo : la page (fiches, classement, salles, fil, modération)
      social.js   le moteur du fil (publications, réactions, réponses, abonnements)
      write.js    l'éditeur de texte (onglet « Écrire »), chargé à la demande avec write.css
+     tables.js   les tableaux de l'éditeur : schéma, colonnes à la souris, commandes
+     paste.js    ce qui est collé dans l'éditeur : Word, LibreOffice, Google Docs, tableur, web
      paper.js    un texte de l'éditeur : mots, pages, export (Word, Markdown, HTML), import
      texts.js    où vivent les textes de l'éditeur : appareil, compte, historique des versions
 ============================================================ */
@@ -87,7 +89,7 @@ window.__jdbVersion = APP_VERSION;
     sessionStorage.setItem('jdb_heal', String(n + 1));
   } catch { return; }
   window.__jdbHealing = true;
-  const files = ['./', 'style.css', 'app.js', 'core.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'paper.js', 'texts.js', 'vendor/prosemirror/pm.js', 'live.js', 'ics.js'];
+  const files = ['./', 'style.css', 'app.js', 'core.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'vendor/prosemirror/pm.js', 'live.js', 'ics.js'];
   Promise.all(files.map(u => fetch(u, { cache: 'reload' }).catch(() => {}))).then(() => location.reload());
   throw new Error('Mise à jour en cours : la page va se recharger.');
 })();

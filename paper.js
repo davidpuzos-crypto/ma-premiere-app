@@ -204,14 +204,17 @@ function flatParas(b) {
 }
 
 /* Un tableau trop grand pour être manié dans l'éditeur (une feuille de tableur entière) reste lisible en paragraphes */
-const MAX_COLS = 40;
-const MAX_CELLS = 4000;
+export const MAX_COLS = 40;
+export const MAX_CELLS = 4000;
 const emptyPara = () => ({ type: 'paragraph', attrs: { align: null } });
 const isList = b => b.type === 'bullet_list' || b.type === 'ordered_list';
 const between = (v, a, b) => Math.max(a, Math.min(b, Math.round(Number(v)) || a));
 
 /** Une cellule contient des paragraphes et des listes de paragraphes ; le reste y est ramené. */
 const forCell = b => (isList(b) ? [{ ...b, content: b.content.map(li => ({ ...li, content: li.content.flatMap(forCell) })) }] : flatParas(b));
+
+/** Des blocs quelconques → ce qu'une cellule accepte (pour ce qu'on y colle). */
+export const cellBlocks = list => (Array.isArray(list) ? list : []).flatMap(k => cleanBlock(k, 1)).flatMap(forCell);
 
 /**
  * Un tableau remis d'aplomb : autant de colonnes à chaque rangée (les cases manquantes sont vides), des cellules
@@ -233,7 +236,7 @@ function cleanTable(n) {
       for (let k = 1; k < span; k++) if (busy[c + k] > 0) span = k;
       const up = between(a.rowspan, 1, src.length - i);
       if (Array.isArray(a.colwidth)) for (let k = 0; k < span; k++) if (a.colwidth[k] > 0 && !given[c + k]) given[c + k] = between(a.colwidth[k], 1, 5000);
-      const content = (Array.isArray(x.content) ? x.content : []).flatMap(k => cleanBlock(k, 1)).flatMap(forCell);
+      const content = cellBlocks(x.content);
       cells.push({ c, node: { type: x.type, attrs: { colspan: span, rowspan: up, colwidth: null }, content: content.length ? content : [emptyPara()] } });
       for (let k = 0; k < span; k++) busy[c + k] = up;
       c += span;

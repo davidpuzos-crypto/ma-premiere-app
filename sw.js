@@ -45,6 +45,8 @@ const ASSETS_TO_CACHE = [
   './ics.js',
   './write.js',
   './write.css',
+  './tables.js',
+  './paste.js',
   './paper.js',
   './texts.js',
   './vendor/prosemirror/pm.js',

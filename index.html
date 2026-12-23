@@ -105,6 +105,9 @@
   <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M4 10.5h16M8.5 3.5v4M15.5 3.5v4"/></symbol>
   <symbol id="i-printer" viewBox="0 0 24 24"><path d="M7.5 8.5V4h9v4.5"/><rect x="4" y="8.5" width="16" height="8" rx="2"/><path d="M7.5 14h9v6h-9z"/></symbol>
   <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M4 9.33h16M4 14.67h16M9.33 4v16M14.67 4v16"/></symbol>
+  <symbol id="i-table" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1.800"/><path d="M4 9.700h16M4 14.300h16M12 9.700V19"/></symbol>
+  <symbol id="i-footnote" viewBox="0 0 24 24"><path d="M5 6.500h7M5 10.500h7M5 14.500h5"/><path d="m16 6 2.200-1.500V11"/><path d="M5 19h14"/></symbol>
+  <symbol id="i-clear" viewBox="0 0 24 24"><path d="M6 5.500h11M11.500 5.500 9.300 18.500"/><path d="m14.500 13.500 5 5M19.500 13.500l-5 5"/></symbol>
   <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V4"/><path d="m8 7.8 4-3.8 4 3.8"/><path d="M6.5 11.5H5.5v8.5h13v-8.5h-1"/></symbol>
   <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4.5 7h8.5M17.5 7h2M4.5 12h2.5M11.5 12h8M4.5 17h6.5M15.5 17h4"/><circle cx="15.2" cy="7" r="2.2"/><circle cx="9.2" cy="12" r="2.2"/><circle cx="13.2" cy="17" r="2.2"/></symbol>
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5 19 6v5.5c0 4.3-2.8 7.6-7 9.5-4.2-1.900-7-5.200-7-9.500V6z"/><path d="m9 12 2.2 2.2L15.2 10"/></symbol>
@@ -1278,7 +1281,7 @@
       if (n >= 2) return;
       sessionStorage.setItem('jdb_heal', String(n + 1));
     } catch (e) { return; }
-    var files = ['./', 'style.css', 'app.js', 'core.js', 'outline.js', 'humour.js', 'visuals.js', 'promo.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'ics.js'];
+    var files = ['./', 'style.css', 'app.js', 'core.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'live.js', 'ics.js'];
     Promise.all(files.map(function (u) { return fetch(u, { cache: 'reload' }).catch(function () {}); }))
       .then(function () { location.reload(); });
   });
