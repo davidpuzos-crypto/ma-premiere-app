@@ -1582,10 +1582,10 @@ function renderDeadline(fc) {
   if (!state.deadline) {
     if (el.dataset.mode === W().dl.ask) return; // ne pas recréer le champ pendant la saisie, sauf si le type d'écrit a changé
     el.dataset.mode = W().dl.ask;
-    el.innerHTML = `<label class="dl-set">${W().dl.ask}
-        <input type="date" id="dlInline" min="${addDays(todayKey(), 1)}" aria-label="${esc(capFirst(W().dl.myDate))}"
-               onchange="setDeadlineInline(this.value)" onblur="setDeadlineInline(this.value, true)"></label>
-      <span class="fact-s"><button type="button" class="link-btn" onclick="openProjectModal('month')">Pas de date précise\u00A0? Indiquez un mois.</button></span>`;
+    el.innerHTML = `<label class="fact-l" for="dlInline">${W().dl.ask}</label>
+      <span class="fact-v dl-set"><input type="date" id="dlInline" min="${addDays(todayKey(), 1)}"
+               onchange="setDeadlineInline(this.value)" onblur="setDeadlineInline(this.value, true)"></span>
+      <span class="fact-s"><button type="button" class="link-btn" onclick="openProjectModal('month')">Je ne connais que le mois</button></span>`;
     return;
   }
   el.dataset.mode = 'show';
@@ -5962,7 +5962,7 @@ function setView(v, direct = false, quiet = false) {
   _arriving = _view === 'write' && before !== 'write';
   if (!quiet && before !== _view) notePlace(_view === 'write' && direct ? TEXT_HASH : VIEW_HASH[_view], true);
   if (_view === 'promo') promo.open();
-  if (_view === 'agenda') { agenda.mount(document.getElementById('viewAgenda')); agenda.show(direct || ''); }
+  if (_view === 'agenda') { agenda.mount(document.getElementById('viewAgenda')); agenda.show(direct || ''); stickSide(); }
   if (_view === 'write') openWriter(direct);
   else if (leaving && _writer) _writer.hide().then(() => { if (_loaded) render(); }).catch(e => console.warn('Éditeur :', e));
 }
@@ -6657,17 +6657,18 @@ document.getElementById('chaptersContainer').addEventListener('input', e => { if
 
 /* La colonne de droite (aujourd'hui, note du jour, bingo) accompagne le défilement de la page :
    collée en haut si elle tient dans l'écran, par le bas sinon (on la lit jusqu'au bout, puis elle reste là). */
+const _sideWatch = 'ResizeObserver' in window ? new window.ResizeObserver(() => stickSide()) : null;
+const _sideSeen = new WeakSet();
 function stickSide() {
-  document.querySelectorAll('.col-side').forEach(col => {
+  document.querySelectorAll('.board > .col-side').forEach(col => {
+    // Celle de l'agenda n'existe qu'à sa première ouverture : on la suit à partir de là
+    if (_sideWatch && !_sideSeen.has(col)) { _sideSeen.add(col); _sideWatch.observe(col); }
     const fits = col.offsetHeight <= window.innerHeight - 40;
     col.classList.toggle('stick-top', fits);
     col.classList.toggle('stick-bottom', !fits);
   });
 }
-if ('ResizeObserver' in window) {
-  const ro = new window.ResizeObserver(stickSide);
-  document.querySelectorAll('.col-side').forEach(col => ro.observe(col));
-}
+stickSide();
 window.addEventListener('resize', () => { stickSide(); fitTitle(); });
 
 /* Coller son document n'importe où dans la page (hors d'un champ de saisie) : même effet que le déposer.

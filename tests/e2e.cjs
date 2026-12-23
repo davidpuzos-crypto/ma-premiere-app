@@ -3742,9 +3742,9 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     const { ctx, page } = await newPage(browser, { user: { uid, email: 'periode@example.com' }, store: { [`users/${uid}/thesis/main`]: doc } });
     await page.goto(BASE);
     await page.waitForSelector('.chapter-card');
-    assert.match(await page.textContent('#dbDeadline .dl-set'), /Quand déposez-vous\s\?/);
+    assert.match(await page.textContent('#dbDeadline .fact-l'), /Quand déposez-vous\s\?/);
     // Pas de date officielle : on indique un mois
-    await page.click('#dbDeadline >> text=Indiquez un mois');
+    await page.click('#dbDeadline >> text=Je ne connais que le mois');
     await page.waitForSelector('#projectModal:not(.hidden)');
     assert.ok(await page.isVisible('#pmDlMonthRow'));
     assert.equal(await page.isVisible('#pmDeadline'), false);

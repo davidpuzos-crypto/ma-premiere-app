@@ -295,6 +295,7 @@ select.form-control, .docx-settings select, .dx-map select, .wr-style {
 /* La colonne de droite accompagne le défilement : collée en haut si elle tient dans l'écran, sinon par le bas */
 .col-side.stick-top { position: sticky; top: 28px; }
 .col-side.stick-bottom { position: sticky; bottom: 28px; align-self: end; }
+#wrLib .col-side { position: sticky; top: 28px; align-self: start; }
 
 .data-loading-bar { height: 2px; background: linear-gradient(90deg, transparent, var(--saf-400), transparent); background-size: 50% 100%; background-repeat: no-repeat; animation: slide 1.1s linear infinite; }
 @keyframes slide { from { background-position: -50% 0; } to { background-position: 150% 0; } }
@@ -356,8 +357,7 @@ body.no-plan .fab { display: none !important; }
 .prog-date.bump { animation: bump 1s var(--ease); }
 @keyframes bump { 30% { color: var(--cream); } }
 .dl-verdict.warn, .dl-verdict.late { color: var(--saf-300); font-weight: 600; }
-.dl-set { display: block; color: var(--cream); }
-.dl-set input { display: block; width: min(100%, 210px); margin: 7px 0 6px; padding: 8px 10px; border: 1px solid transparent; border-radius: 7px; background: var(--cream); color: var(--ink); }
+.dl-set input { display: block; width: min(100%, 210px); margin: 5px 0 6px; padding: 8px 10px; border: 1px solid transparent; border-radius: 7px; background: var(--cream); color: var(--ink); font-size: 1rem; font-weight: 400; letter-spacing: 0; }
 .dl-set input:focus { outline: 2px solid var(--saf-400); outline-offset: 1px; }
 
 /* « Détail » : la vélocité semaine après semaine, et la règle de calcul */
@@ -747,7 +747,11 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .ag-k.plan { border: 1px solid var(--ink-3); }
 .ag-k.pause { background: var(--paper-2); }
 .ag-k.note { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-2); }
+.ag-k.date { width: 7px; height: 7px; border-radius: 2px; background: var(--teal-600); }
+.ag-k.chap { width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--teal-600); }
+.ag-legend .only-tel { display: none; }
 
+.today .card-head { gap: 6px 8px; }
 /* Le jour choisi : une ligne par chose */
 .ag-day .card-head { flex-wrap: wrap; gap: 0 8px; margin-bottom: 8px; }
 .ag-list { list-style: none; }
@@ -1337,8 +1341,7 @@ body.signed-out #toastBox { left: 50%; max-width: calc(100vw - 28px); }
   .fact > .fact-v { grid-area: 1 / 2; margin: 0; font-size: 1.02rem; line-height: 1.35; }
   .fact > .fact-a { grid-area: 1 / 3; }
   .fact > .fact-s { grid-area: 2 / 2 / 3 / -1; text-wrap: wrap; }
-  .fact > .dl-set { grid-area: 1 / 1 / 2 / -1; }
-  .fact > .dl-set + .fact-s { grid-column: 1 / -1; }
+  .dl-set input { margin-top: 0; }
   .gain-day { display: none; }
   .pc-plot { max-width: none; }
 
@@ -1380,7 +1383,7 @@ body.signed-out #toastBox { left: 50%; max-width: calc(100vw - 28px); }
   .ag-u, .ag-tag > span { display: none; }
   .ag-foot { margin: 12px 4px 0; }
   .ag-legend { gap: 4px 11px; font-size: var(--f-xs); }
-  .ag-legend span { gap: 5px; }
+  .ag-legend span, .ag-legend .only-tel { display: inline-flex; gap: 5px; }
   .ag-tag { justify-content: center; margin-top: 0; }
   .ag-ico .ic { margin-top: 1px; }
   .ag-dot { top: 6px; right: 6px; width: 5px; height: 5px; }

@@ -143,6 +143,9 @@ export function createAgenda(ctx) {
 
   /* ---------- Le calendrier ---------- */
 
+  /** Une seule marque par case : le dépôt d'abord, puis un rendez-vous, puis une fin de chapitre. */
+  const strongest = list => list.find(m => m.kind === 'deadline') || list.find(m => m.kind === 'date') || list[0];
+
   function cellHTML(k) {
     const c = look(k);
     const s = st();
@@ -168,7 +171,7 @@ export function createAgenda(ctx) {
       : c.kind ? `<span class="ag-val ag-ico">${icon('book')}</span>`
       : c.joker ? `<span class="ag-val ag-ico">${icon('coffee')}</span>`
       : c.session ? `<span class="ag-val ag-hour">${fmtHour(c.session.time)}</span>` : '';
-    const strong = c.marks.find(m => m.kind === 'deadline') || c.marks.find(m => m.kind === 'date') || c.marks[0];
+    const strong = strongest(c.marks);
     const tag = strong ? `<span class="ag-tag ${strong.kind}">${strong.kind === 'date' || strong.kind === 'chapter' ? '<i></i>' : icon('flag')}<span>${esc(strong.text)}</span></span>`
       : c.pause && !isDayOff(c.pause) && (k === c.pause.from || weekday(k) === 1) ? `<span class="ag-tag pause"><span>${esc(ctx.pauseName(c.pause.kind))}</span></span>` : '';
     return `<div role="gridcell" aria-selected="${k === day}"><button type="button" class="${cls.join(' ')}" data-ag="day" data-v="${k}" tabindex="${k === day ? 0 : -1}" aria-label="${esc(cellLabel(c))}">`
@@ -201,8 +204,11 @@ export function createAgenda(ctx) {
     const s = st();
     const paused = days.some(k => { const p = pauseOn(s.pauses, k); return p && !isDayOff(p); });
     const noted = days.some(k => (s.journal[k] || []).some(e => e && e.n));
-    const key = (cls, text) => `<span><i class="ag-k ${cls}"></i>${text}</span>`;
-    return `<p class="ag-legend">${key('l3', 'pages écrites')}${key('plan', 'jour d\'écriture')}${paused ? key('pause', 'pause') : ''}${noted ? key('note', 'note') : ''}</p>`;
+    const kinds = new Set(days.map(k => strongest(marks.get(k) || [])).filter(Boolean).map(m => m.kind));
+    const key = (cls, text, more = '') => `<span${more}><i class="ag-k ${cls}"></i>${text}</span>`;
+    const tel = ' class="only-tel"';                   // sur ordinateur, ces marques ont leur texte dans la case
+    return `<p class="ag-legend">${key('l3', 'pages écrites')}${key('plan', 'jour d\'écriture')}${paused ? key('pause', 'pause') : ''}${noted ? key('note', 'note') : ''}${
+      kinds.has('date') ? key('date', 'date', tel) : ''}${kinds.has('chapter') ? key('chap', 'chapitre à boucler', tel) : ''}</p>`;
   }
 
   function gridHTML() {
