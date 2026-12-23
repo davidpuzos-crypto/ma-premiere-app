@@ -207,8 +207,8 @@
       <ul class="lp-points">
         <li><span class="lp-ico"><svg class="ic" aria-hidden="true"><use href="#i-upload"/></svg></span>
           <span><b>Vos pages, comptées toutes seules.</b> Déposez votre document (Word, LibreOffice, PDF, LaTeX) ou liez-le (Google Docs, Dropbox)&nbsp;: le Journal retrouve vos chapitres et compte vos pages comme votre traitement de texte.</span></li>
-        <li><span class="lp-ico"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg></span>
-          <span><b>Une page, un geste.</b> Un bouton «&nbsp;+1 page&nbsp;». Rien à calculer.</span></li>
+        <li><span class="lp-ico"><svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg></span>
+          <span><b>Ou écrivez directement ici.</b> Un éditeur de texte, un texte par chapitre, des versions gardées&nbsp;: vos mots et vos pages montent pendant que vous écrivez. Import et export Word.</span></li>
         <li><span class="lp-ico"><svg class="ic" aria-hidden="true"><use href="#i-flag"/></svg></span>
           <span><b>Fini quand&nbsp;?</b> À votre rythme, le Journal vous donne la date de votre dernière page, vous dit si vous tiendrez votre échéance, et met vos séances dans votre agenda.</span></li>
         <li><span class="lp-ico"><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg></span>
@@ -230,7 +230,7 @@
         <div class="form-group">
           <label class="form-label" for="authEmail">Adresse email</label>
           <input type="email" id="authEmail" class="form-control"
-                 placeholder="prenom.nom@univ.fr"
+                 placeholder="vous@exemple.fr"
                  autocomplete="email"
                  onblur="checkEmailTypo()"
                  onkeydown="if(event.key==='Enter') handleAuthSubmit()" />
@@ -505,7 +505,7 @@
               <button type="button" class="today-cap" id="tdCap" onclick="captionAction()"></button>
               <a class="today-write hidden" id="tdWrite" target="_blank" rel="noopener" onclick="liveStart(this.dataset.key)" title="Ouvre votre Google Doc dans un nouvel onglet. Le Journal suit ce que vous écrivez, en direct."><svg class="ic ic-sm" aria-hidden="true"><use href="#i-pencil"/></svg><span>Écrire maintenant</span><svg class="ic ic-sm tw-out" aria-hidden="true"><use href="#i-external"/></svg></a>
             </div>
-            <p class="today-other" id="tdOther"><span id="tdOtherQ">Pas d'écriture aujourd'hui&nbsp;?</span> <button type="button" class="linklike" onclick="openLogModal('other')">Terrain, lectures, colloque… ou joker</button></p>
+            <p class="today-other" id="tdOther"><span id="tdOtherQ">Pas d'écriture aujourd'hui&nbsp;?</span> <button type="button" class="linklike" onclick="openLogModal('other')" data-w="idle">Terrain, lectures, colloque… ou joker</button></p>
             <p class="today-next hidden" id="tdNext"><span class="tn-line"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-calendar"/></svg><span id="tdNextTxt"></span></span>
               <button type="button" class="linklike" onclick="openCalendarModal()" title="Choisir mes créneaux et les mettre dans Google Agenda, Apple Calendar ou Outlook">Planifier</button></p>
             <div class="week">
@@ -650,7 +650,7 @@
     <div class="page hidden" id="viewWrite"></div>
 
     <footer class="colophon">
-      <p>Le Journal de Bord. Outil de suivi de rédaction conçu pour les étudiants qui avancent avec passion et persévérance.</p>
+      <p>Le Journal de Bord. Pour écrire et voir avancer vos mémoires, thèses, rapports et livres, une page après l'autre.</p>
       <p><a href="https://www.instagram.com/journal.dune.pdh.entrepreneuse/" target="_blank" rel="noopener noreferrer">@journal.dune.pdh.entrepreneuse</a> · <button type="button" class="link-btn" onclick="openPrivacy()">Confidentialité</button> · © 2026</p>
     </footer>
   </div><!-- /app-main -->
@@ -723,7 +723,7 @@
     <p class="form-hint pm-hint"><span id="pmDlHint"></span> Changer l'objectif total ajuste tous vos chapitres en proportion.</p>
 
     <div class="form-group pm-pauses">
-      <span class="form-label">Périodes sans rédaction <span class="opt">(terrain, colloque, congés…)</span></span>
+      <span class="form-label">Périodes sans rédaction <span class="opt">(<span data-w="breaks">terrain, colloque, congés…</span>)</span></span>
       <div id="pmPauses"></div>
       <div class="pause-add">
         <select id="pmPauseKind" class="form-control" aria-label="Type de période"></select>
@@ -1058,7 +1058,7 @@
         </select>
       </div>
     </div>
-    <p class="form-hint hidden" id="ppKindRow">Votre salle&nbsp;: <b id="ppKind"></b>. Elle suit le type d'écrit choisi dans «&nbsp;Dépôt, objectif et rythme&nbsp;».</p>
+    <p class="form-hint hidden" id="ppKindRow">Votre salle&nbsp;: <b id="ppKind"></b>. Elle suit le type d'écrit choisi dans «&nbsp;<span data-w="menuDl">Dépôt, objectif et rythme</span>&nbsp;».</p>
     <div class="form-group hidden" id="ppBioGroup">
       <label class="form-label" for="ppBio">Présentation <span class="opt">(facultatif, visible des membres)</span></label>
       <textarea id="ppBio" class="form-control" rows="2" maxlength="160" placeholder="ex. J'écris le soir, après le travail. Preneuse de conseils pour tenir le rythme."></textarea>

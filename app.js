@@ -59,7 +59,7 @@ import { buildOutline } from './outline.js';
 import { comparePrints, pickPrints, printsId, printWords, restoredWords } from './prints.js';
 import { LIVE, createWatch, setTracked, feed as liveFeed, failed as liveFailed, markSynced, accountSynced, markTried, needsSync, noteSyncCost, arm as liveArm, touch as liveTouch, isDue, isLive, sessionStats, pendingPages, closeIfOver, timeAdd, timeTotal, wordsToGoal } from './live.js';
 import {
-  getFunnyCaption, plain, typo, footnoteOfDay, randomFootnote, gradeFor, GRADES, todayLine,
+  getFunnyCaption, plain, typo, footnoteOfDay, randomFootnote, gradeFor, nextGrade, GRADES, todayLine,
   milestoneLine, streakLine, ghostLines, isoWeek, bingoGrid, bingoScore, prognosisLine,
   setWorkType, bingoTitle,
 } from './humour.js';
@@ -150,6 +150,7 @@ function applyWork() {
   if (t) { t.placeholder = `${w.title} (provisoire, comme tous les titres)`; t.setAttribute('aria-label', w.title); }
   setText('bgTitle', bingoTitle());
   setText('bcTitle', bingoTitle());
+  renderHello();
 }
 
 /** Je rédige… : choisi au démarrage (ou dans « Dépôt, objectif et rythme »). */
@@ -673,8 +674,17 @@ function populateAppHeader(user) {
   const name = user.displayName || user.email || '';
   setText('userEmailMobile', name);
   setText('userAvatar', initials(user.displayName || String(user.email || '').split('@')[0]));
+  renderHello();
+}
+
+/** La ligne du haut (« Mon mémoire · mercredi 23 décembre ») et la note du jour : elles suivent le type d'écrit et la date. */
+let _helloFor = '';
+function renderHello() {
   // Le prénom, quand on le connaît (compte Google) : « Bonjour Camille »
-  const first = String(user.displayName || '').trim().split(/\s+/)[0];
+  const first = String((currentUser && currentUser.displayName) || '').trim().split(/\s+/)[0];
+  const key = [W().type, todayKey(), first].join(' ');
+  if (key === _helloFor) return;
+  _helloFor = key;
   const now = new Date();
   const long = now.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
   const short = now.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
@@ -1251,12 +1261,12 @@ function setHeroFigure(progress) {
 function renderLevel(progress, total, written) {
   setText('gradeLine', total > 0 ? gradeFor(progress) : '');
   setHTML('levelTicks', levelTicksHTML(progress, GRADES.map(g => g[0])));
-  const next = total > 0 ? GRADES.find(g => g[0] > progress) : null;
+  const next = total > 0 ? nextGrade(progress) : null;
   let line = '';
   if (next) {
     // Le pourcentage affiché est arrondi : le grade tombe dès que l'arrondi atteint son seuil
-    const need = Math.max(1, Math.ceil(Math.ceil(((next[0] - 0.5) / 100) * total) - written));
-    line = `Encore <b>${need}\u00A0page${need > 1 ? 's' : ''}</b> avant le grade suivant : « ${esc(next[1])} ».`;
+    const need = Math.max(1, Math.ceil(Math.ceil(((next.min - 0.5) / 100) * total) - written));
+    line = `Encore <b>${need}\u00A0page${need > 1 ? 's' : ''}</b> avant le grade suivant : « ${esc(next.name)} ».`;
   } else if (total > 0) {
     line = 'Tous les grades sont franchis. Reste le plus dur : choisir la date du pot.';
   }
@@ -1998,7 +2008,7 @@ function renderChapters() {
   document.body.classList.toggle('empty-plan', empty);
   updateWordButton();
   if (empty) {
-    // Trois façons de créer son plan, de la plus automatique à la plus manuelle
+    // Deux chemins à égalité (son document, ou l'éditeur du Journal), puis les modèles et la saisie
     c.innerHTML = `
       <div class="empty-state onboarding">
         <div class="ob-shelf" aria-hidden="true">${spiderSVG(64)}${plantSVG(0)}<div class="shelf-board"></div></div>
@@ -2009,13 +2019,20 @@ function renderChapters() {
           ${WORK_TYPES.map(t => `<button type="button" class="ob-work-btn${workOf(state.workType) === t && state.workType ? ' on' : ''}" aria-pressed="${state.workType === t}" onclick="setWork('${t}')">${esc(wordsFor(t).label.toLowerCase())}</button>`).join('')}
         </div>
         <p class="ob-lead">Trente secondes pour y ranger vos chapitres. Ensuite, chaque page écrite se voit.</p>
-        <button type="button" class="dropzone ob-drop" onclick="pickWordFile()">
-          ${icon('upload', 'ic-lg')}
-          <span class="dz-main">Déposer mon document</span>
-          <span class="dz-sub">Word, LibreOffice, PDF ou LaTeX. Ou collez ici le texte de votre document (Overleaf, Word en ligne…) : chapitres et pages rédigées se remplissent tout seuls. Il est lu sur votre appareil, il n'est envoyé nulle part.</span>
-        </button>
-        <button type="button" class="link-btn ob-gdoc" onclick="openDocxModal()">Mon manuscrit est dans Google Docs : le lier par son lien</button>
-        <p class="ob-or">Pas de fichier sous la main ? Partez d'un modèle :</p>
+        <div class="ob-paths">
+          <button type="button" class="dropzone ob-drop" onclick="pickWordFile()">
+            ${icon('upload', 'ic-lg')}
+            <span class="dz-main">Déposer mon document</span>
+            <span class="dz-sub">Word, LibreOffice, PDF ou LaTeX, ou un texte collé ici. Vous continuez d'écrire dans votre logiciel : le Journal lit le document sur votre appareil, ne l'envoie nulle part, et remplit chapitres et pages.</span>
+          </button>
+          <button type="button" class="dropzone ob-here" onclick="setView('write')">
+            ${icon('pencil', 'ic-lg')}
+            <span class="dz-main">Écrire ici</span>
+            <span class="dz-sub">Dans l'éditeur du Journal : un texte par chapitre, mots et pages comptés pendant que vous écrivez, enregistrement automatique et historique des versions. Export Word quand vous voulez.</span>
+          </button>
+        </div>
+        <button type="button" class="link-btn ob-gdoc" onclick="openDocxModal()">Mon texte est dans Google Docs : le lier par son lien</button>
+        <p class="ob-or">Ou partez d'un modèle de plan :</p>
         <div class="ob-choices">
           ${templatesFor(state.workType).map(t => `<button type="button" class="btn btn-outline" onclick="applyTemplate(${t.index})">${esc(t.short)}</button>`).join('\n          ')}
         </div>

@@ -4791,6 +4791,119 @@ const clone = o => JSON.parse(JSON.stringify(o));
     await ctx.close();
   });
 
+  await test('Ouverture : un mémoire et un livre, du premier écran au tableau de bord, sans un mot de doctorat', async () => {
+    // Tout ce qui se voit dans l'application (le menu « Je rédige » et le pied de page citent la thèse à juste titre)
+    const doctoral = page => page.evaluate(() => {
+      const re = /th[èe]ses?\b|doctor|\bCSI\b|colloque/i;
+      const out = [];
+      const walk = document.createTreeWalker(document.getElementById('appScreen'), NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) {
+        const el = walk.currentNode.parentElement;
+        if (!re.test(walk.currentNode.textContent) || el.closest('.ob-work, .colophon, script, style, option') || !el.getClientRects().length) continue;
+        out.push(walk.currentNode.textContent.trim().slice(0, 120));
+      }
+      return out;
+    });
+
+    // Un mémoire : le lien « ?type=memoire » choisit d'office
+    const m = await newPage(browser, { user: { uid: 'u_ouv1', email: 'master@example.com' } });
+    await m.page.goto(BASE + '?type=memoire');
+    await m.page.waitForSelector('.onboarding');
+    assert.equal(await m.page.getAttribute('.ob-work-btn:has-text("un mémoire")', 'aria-pressed'), 'true');
+    assert.equal(new URL(m.page.url()).search, '', 'le paramètre ne reste pas dans l\'adresse');
+    assert.deepEqual(await m.page.$$eval('.ob-choices .btn', b => b.map(x => x.textContent.trim())), ['Mémoire de recherche', 'Mémoire professionnel', 'Mémoire IMRAD']);
+    assert.deepEqual(await m.page.$$eval('.ob-paths .dz-main', b => b.map(x => x.textContent.trim())), ['Déposer mon document', 'Écrire ici']);
+    await m.page.click('.ob-choices >> text=Mémoire de recherche');
+    await m.page.waitForSelector('.chapter-card');
+    await m.page.click('.chapter-card .pg-btn.plus');
+    assert.match(await m.page.textContent('#heroHello'), /^Mon mémoire · /);
+    assert.equal((await m.page.textContent('.sidebar [data-view="these"]')).trim(), 'Mon mémoire');
+    assert.match(await m.page.textContent('.sidebar'), /Rendu, objectif et rythme/);
+    assert.match((await m.page.textContent('#tdOther')).replace(/\s+/g, ' '), /Lectures, terrain, analyse… ou joker/);
+    assert.deepEqual(await doctoral(m.page), []);
+    await flush(m.page);
+    assert.equal((await docOf(m.page, 'u_ouv1')).workType, 'memoire');
+    // Rouvert : rien n'a changé
+    await m.page.reload();
+    await m.page.waitForSelector('.chapter-card');
+    assert.match(await m.page.textContent('#heroHello'), /^Mon mémoire · /);
+    assert.deepEqual(await doctoral(m.page), []);
+    assert.deepEqual(m.page._errors, []);
+    await m.ctx.close();
+
+    // Un livre : choisi à la main, puis « Écrire ici »
+    const l = await newPage(browser, { user: { uid: 'u_ouv2', email: 'autrice@example.com' } });
+    await l.page.goto(BASE);
+    await l.page.waitForSelector('.onboarding');
+    assert.equal(await l.page.$$eval('.ob-work-btn[aria-pressed="true"]', b => b.length), 0, 'rien n\'est choisi à la place de la personne');
+    await l.page.click('.ob-work-btn:has-text("un livre")');
+    await l.page.waitForSelector('.ob-choices >> text=Roman en trois actes');
+    assert.match(await l.page.textContent('.sidebar'), /Échéance, objectif et rythme/);
+    await l.page.click('.ob-here');
+    await l.page.waitForSelector('#wrStoreModal:not(.hidden)');
+    await l.page.check('input[name="wrStore"][value="account"]');
+    await l.page.click('#wrStoreModal .btn-primary');
+    await edReady(l.page);
+    assert.match(await l.page.textContent('#wrChap'), /Chapitre 1/);
+    await l.page.click('#viewWrite .wr-text');
+    await l.page.keyboard.insertText(SENT.repeat(16));
+    await edSave(l.page);
+    await l.page.click('.sidebar [data-view="these"]');
+    await l.page.waitForSelector('#viewThese:not(.hidden) .chapter-card');
+    await flush(l.page);
+    const d = await docOf(l.page, 'u_ouv2');
+    assert.equal(d.workType, 'livre');
+    assert.ok(dayOf(d) >= 0.9 && dayOf(d) <= 1.4, `une page dans la journée : ${dayOf(d)}`);
+    assert.match(await l.page.textContent('#heroHello'), /^Mon livre · /);
+    assert.deepEqual(await doctoral(l.page), []);
+    // Le grade suivant parle le langage du livre
+    assert.doesNotMatch(await l.page.textContent('#levelNext'), /problématique/);
+    // Autre chose finalement : tout suit
+    await l.page.click('.sidebar >> text=Échéance, objectif et rythme');
+    await l.page.waitForSelector('#projectModal:not(.hidden)');
+    await l.page.selectOption('#pmWork', 'rapport');
+    await l.page.click('#projectModal .btn-primary');
+    await l.page.waitForFunction(() => /^Mon rapport · /.test(document.getElementById('heroHello').textContent));
+    assert.match(await l.page.textContent('.sidebar'), /Rendu, objectif et rythme/);
+    assert.deepEqual(await doctoral(l.page), []);
+    assert.deepEqual(l.page._errors, []);
+    await l.ctx.close();
+  });
+
+  await test('Téléphone : aucun écran ne déborde (tableau de bord, éditeur, fil, classement, membres), de 320 à 414 pixels', async () => {
+    const { store } = feedStore();
+    const doc = clone(V1_DOC);
+    Object.assign(doc, { version: 2, workType: 'memoire', trackedSince: addDays(TODAY, -20), activity: { [TODAY]: 2 }, writer: { store: 'account', dev: 'telephone1', on: true, typo: true, layout: {}, own: {} } });
+    for (const width of [320, 390, 414]) {
+      const uid = `u_tel${width}`;
+      const { ctx, page } = await newPage(browser, { viewport: { width, height: 800 }, user: { uid, email: 'tel@example.com' },
+        store: { [`users/${uid}/thesis/main`]: doc, ...store, [`profiles/${uid}`]: fellow('Virgule Tenace', { v: 2, kind: 'memoire', cg: 1, pct: 37, weekPages: 4, streak: 5 }) }, config: { promo: true, social: true } });
+      await page.goto(BASE);
+      await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card');
+      const check = async what => {
+        await page.waitForTimeout(150);
+        const px = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        assert.ok(px <= 0, `${what} à ${width} px : ${px} px de trop`);
+      };
+      await check('tableau de bord');
+      // La barre du bas : un mot par onglet, sur une seule ligne
+      const tabs = await page.$$eval('.tabbar .tab:not(.hidden)', els => els.map(e => Math.round(e.getBoundingClientRect().height)));
+      assert.ok(Math.max(...tabs) <= 52, `onglets sur deux lignes : ${tabs}`);
+      await page.click('.tabbar [data-view="write"]');
+      await edReady(page);
+      await check('éditeur');
+      await page.click('#tabPromo');
+      await page.waitForSelector('#viewPromo:not(.hidden) .post');
+      await check('fil');
+      for (const label of ['Classement', 'Membres']) {
+        await page.click(`#viewPromo button:has-text("${label}")`);
+        await check(label);
+      }
+      assert.deepEqual(page._errors, []);
+      await ctx.close();
+    }
+  });
+
   await browser.close();
   console.log(results.join('\n'));
   console.log(failures ? `\n${failures} échec(s)` : '\nTous les tests passent');
