@@ -1039,7 +1039,7 @@ export function createWriter(host) {
   }
   /** Sur un ordinateur, on tape tout de suite. Sur un téléphone, le clavier attend qu'on touche le texte : on vient aussi relire. */
   function ready() {
-    if (shown && !locked && view && window.matchMedia('(pointer: fine)').matches && !document.querySelector('.modal-overlay:not(.hidden)')) view.focus();
+    if (shown && !locked && view && !view.hasFocus() && window.matchMedia('(pointer: fine)').matches && !document.querySelector('.modal-overlay:not(.hidden)')) view.focus();
   }
 
   /** Tout mettre à l'abri tout de suite (changement de chapitre, d'onglet, fermeture). */
@@ -1276,6 +1276,7 @@ export function createWriter(host) {
       else setSaved(rec ? 'Enregistré' : '');
     }
     setLocked('');
+    ready();
     agree(ch, rec);
     if (rec) {
       await queue(async () => ensureBase(await texts.load(ch.id)));
@@ -1285,7 +1286,7 @@ export function createWriter(host) {
       if (rec.tr !== rec.at) { pending = true; queue(track); }
     }
     if (conf().store === 'account') texts.watch(ch.id, onRemote);
-    banner(); paint(); ready();
+    banner(); paint();
     syncAll();
   }
 

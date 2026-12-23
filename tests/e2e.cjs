@@ -63,7 +63,7 @@ async function test(name, fn) {
   if (PART && _rank++ % Number(PART[2]) !== Number(PART[1]) - 1) return;
   const t0 = Date.now();
   try { await fn(); results.push(`✅ ${name} (${Date.now() - t0} ms)`); }
-  catch (e) { failures++; results.push(`❌ ${name}\n   ${e && e.stack ? e.stack.split('\n').slice(0, 5).join('\n   ') : e}`); }
+  catch (e) { failures++; results.push(`❌ ${name}\n   ${e && e.stack ? e.stack.split('\n').slice(0, 24).join('\n   ') : e}`); }
 }
 
 async function newPage(browser, { viewport = { width: 1280, height: 900 }, user = null, store = null, config = null, seenNews = true } = {}) {
@@ -3750,6 +3750,29 @@ const clone = o => JSON.parse(JSON.stringify(o));
     assert.fail(`attente dépassée : ${what}`);
   };
   const edCount = page => page.$eval('#wrCount', el => el.textContent.replace(/[\u00A0\u202F]/g, ' '));
+  /** Répond à la petite fenêtre qui demande un nom (chapitre, version). */
+  const edAsk = async (page, answer) => {
+    await page.waitForSelector('#wrAskModal:not(.hidden)');
+    await page.fill('#wrAskV', answer);
+    await page.click('#wrAskOk');
+    await page.waitForSelector('#wrAskModal', { state: 'hidden' });
+  };
+  /** Colle ce HTML à l'endroit du curseur, comme le ferait le presse-papiers. */
+  const edPaste = async (page, html, text = '') => {
+    await page.waitForTimeout(560);           // deux gestes trop rapprochés s'annulent ensemble
+    await page.evaluate(([h, t]) => {
+      const el = document.querySelector('#viewWrite .wr-text');
+      el.focus();
+      const dt = new DataTransfer();
+      dt.setData('text/html', h);
+      dt.setData('text/plain', t);
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, [html, text]);
+    await page.waitForTimeout(60);
+  };
+  /** Les tableaux du texte en clair : une ligne par rangée, # pour une cellule de titre, <2,1> pour une fusion. */
+  const edTables = page => page.$$eval('#viewWrite .wr-text .wr-table', ts => ts.map(t => [...t.querySelectorAll('tr')].map(r => [...r.cells].map(c =>
+    (c.localName === 'th' ? '#' : '') + (c.colSpan > 1 || c.rowSpan > 1 ? `<${c.colSpan},${c.rowSpan}>` : '') + [...c.querySelectorAll('p')].map(x => x.textContent).join('/')).join(' | ')).join('\n')));
 
   await test('Éditeur : premier passage, choix du stockage, écrire, compter, retrouver son texte', async () => {
     const uid = 'u_ed1';
@@ -3944,9 +3967,9 @@ const clone = o => JSON.parse(JSON.stringify(o));
     await edSave(page);
     const first = await edText(page);
     // Une version nommée
-    page._promptAnswer = 'Avant relecture';
     await page.click('#wrTop .wr-side .wr-btn');
     await page.click('#wrMenuModal button:has-text("Garder cette version")');
+    await edAsk(page, 'Avant relecture');
     await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Version gardée/.test(t.textContent)));
     // On continue d'écrire, puis on revient en arrière
     await page.click('#viewWrite .wr-text');
@@ -4022,7 +4045,6 @@ const clone = o => JSON.parse(JSON.stringify(o));
     await ctx.close();
   });
 
-  /* ---------- éditeur : le suivi dans tous ses cas ---------- */
   const edMenu = async (page, label) => {
     await page.click('#wrTop .wr-side .wr-btn');
     await page.waitForSelector('#wrMenuModal:not(.hidden)');
@@ -4058,6 +4080,257 @@ const clone = o => JSON.parse(JSON.stringify(o));
     await page.keyboard.insertText(text);
   };
 
+  /* ---------- éditeur : tableaux, collage, reprise ---------- */
+  await test('Éditeur : tableaux (insérer, remplir, lignes, colonnes, fusion, largeurs, collage, pages, Word aller et retour)', async () => {
+    const uid = 'u_ed13';
+    const key = `users/${uid}/thesis/main`;
+    const plan = ED_PLAN();
+    plan.writer = { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true } };
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'tableaux@example.com' }, store: { [key]: plan } });
+    await page.goto(BASE);
+    await openEditor(page);
+    await edReady(page);
+    const tool = name => page.click(`#wrTop [data-tool="${name}"]`);
+    const pick = async (menu, name) => { await tool(menu); await tool(name); };
+
+    // 1. Insérer : la barre du tableau n'apparaît que lorsqu'on y est
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.type('Les terrains :');
+    assert.equal(await page.isVisible('#wrTbar'), false);
+    await pick('insert', 'table');
+    await page.hover('.wr-size-g button:nth-child(11)');           // deuxième rangée, troisième colonne
+    assert.match(await page.textContent('.wr-size-n'), /2 lignes × 3 colonnes/);
+    await page.click('.wr-size-g button:nth-child(11)');
+    assert.equal(await page.isVisible('#wrTbar'), true);
+    assert.equal(await page.isDisabled('#wrStyle'), true, 'pas de titre dans une cellule');
+
+    // 2. Remplir au clavier : Tab passe à la cellule suivante, et ajoute une ligne à la fin
+    for (const t of ['Commune', 'Habitants', 'Durée', 'Longwy', '14700', '1 h 20', 'Villerupt', '10100', '55 min']) { await page.keyboard.type(t); await page.keyboard.press('Tab'); }
+    assert.deepEqual(await edTables(page), ['#Commune | #Habitants | #Durée\nLongwy | 14700 | 1 h 20\nVillerupt | 10100 | 55 min\n |  | ']);
+    await pick('row', 'rowDrop');
+    assert.match(await edTables(page).then(t => t[0]), /55 min$/);
+    // Chaque mot des cellules est compté, et le titre au-dessus
+    await page.waitForTimeout(260);
+    assert.match(await edCount(page), /^14 mots · /);
+
+    // 3. Lignes, colonnes, ligne de titre, et tout s'annule
+    await page.click('#viewWrite .wr-table tr:nth-child(2) td:nth-child(2)');
+    await pick('col', 'colAfter');
+    await pick('row', 'rowAbove');
+    assert.equal((await edTables(page))[0], '#Commune | #Habitants | # | #Durée\n |  |  | \nLongwy | 14700 |  | 1 h 20\nVillerupt | 10100 |  | 55 min');
+    await tool('undo');
+    await tool('undo');
+    assert.equal((await edTables(page))[0], '#Commune | #Habitants | #Durée\nLongwy | 14700 | 1 h 20\nVillerupt | 10100 | 55 min');
+    await page.click('#viewWrite .wr-table th');
+    await tool('row');
+    assert.equal(await page.isDisabled('.wr-pop [data-tool="rowAbove"]'), true, 'rien au-dessus de la ligne de titre');
+    await page.keyboard.press('Escape');
+    await tool('head');
+    assert.match((await edTables(page))[0], /^Commune \| Habitants/);
+    await tool('head');
+
+    // 4. Plusieurs cellules à la souris : fusionner, scinder, mettre en gras
+    const at = (r, c) => page.locator('#viewWrite .wr-table tr').nth(r).locator('td, th').nth(c).boundingBox();
+    const drag = async (a, b) => {
+      const [p, q] = [await at(...a), await at(...b)];
+      await page.mouse.move(p.x + p.width / 2, p.y + p.height / 2);
+      await page.mouse.down();
+      await page.mouse.move((p.x + q.x + q.width) / 2, q.y + q.height / 2, { steps: 4 });
+      await page.mouse.move(q.x + q.width / 2, q.y + q.height / 2, { steps: 4 });
+      await page.mouse.up();
+    };
+    assert.equal(await page.isVisible('[data-tool="merge"]'), false);
+    await drag([1, 1], [1, 2]);
+    assert.equal(await page.locator('.wr-table .selectedCell').count(), 2);
+    await page.waitForTimeout(200);
+    assert.match(await edCount(page), /^Sélection : 4 mots/);
+    await tool('merge');
+    assert.match((await edTables(page))[0], /Longwy \| <2,1>14700\/1 h 20/);
+    await tool('split');
+    await tool('undo');
+    await tool('undo');
+    await drag([1, 1], [2, 1]);
+    await tool('strong');
+    assert.deepEqual(await page.$$eval('#viewWrite .wr-table strong', els => els.map(e => e.textContent)), ['14700', '10100']);
+
+    // 5. La largeur des colonnes à la souris, gardée après l'enregistrement
+    const first = await at(1, 0);
+    await page.mouse.move(first.x + first.width, first.y + first.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(first.x + first.width + 90, first.y + first.height / 2, { steps: 5 });
+    await page.mouse.up();
+    const wide = await page.$$eval('#viewWrite .wr-table col', cs => cs.map(c => parseFloat(c.style.width)));
+    assert.ok(wide[0] > 45 && wide[1] < 20 && Math.abs(wide.reduce((a, b) => a + b) - 100) < 0.5, `largeurs : ${wide}`);
+    await edSave(page);
+    await page.screenshot({ path: path.join(SHOTS, 'editeur-tableau.png') });
+
+    // 6. Coller : la légende au-dessus, les titres et les tableaux imbriqués ne cassent rien, les cellules collées remplissent les cellules
+    await page.keyboard.press('Control+End');
+    await edPaste(page, `<html xmlns:o="urn:schemas-microsoft-com:office:office"><body><table class=MsoTableGrid><caption>Tableau 2</caption><tr><td width=300><p class=MsoNormal>A</p></td><td width=100><p class=MsoNormal align=right style='text-align:right'>12</p></td></tr><tr><td width=300><h2>B</h2><table><tr><td>dedans</td></tr></table></td><td width=100>7</td></tr></table></body></html>`);
+    let tables = await edTables(page);
+    assert.deepEqual(tables.slice(1), ['A | 12\nB/dedans | 7']);
+    assert.match(await edText(page), /Tableau 2/);
+    await page.click('#viewWrite .wr-table >> nth=1 >> td >> nth=0');
+    await edPaste(page, '<table><tr><td>un</td><td>deux</td></tr></table>');
+    tables = await edTables(page);
+    assert.equal(tables[1], 'un | deux\nB/dedans | 7');
+
+    // 7. Un long tableau passe d'une page à l'autre entre deux lignes
+    await page.keyboard.press('Control+End');
+    await edPaste(page, `<table>${Array.from({ length: 60 }, (_, i) => `<tr><td>${i + 1}</td><td>une ligne</td></tr>`).join('')}</table>`);
+    await page.waitForTimeout(300);
+    const [marks, rows] = await page.evaluate(() => [[...document.querySelectorAll('.wr-mark')].map(m => m.getBoundingClientRect().top), [...document.querySelectorAll('#viewWrite .wr-table:last-of-type tr')].map(r => r.getBoundingClientRect().top)]);
+    assert.ok(marks.length >= 1 && marks.every(y => Math.min(...rows.map(r => Math.abs(r - y))) < 3), `repères ${marks} hors des lignes`);
+
+    // 8. Tout revient du compte après un rechargement, puis d'un fichier Word exporté et relu
+    await edSave(page);
+    const before = await edTables(page);
+    await page.reload();
+    await openEditor(page);
+    await edReady(page);
+    assert.deepEqual(await edTables(page), before);
+    assert.deepEqual((await page.$$eval('#viewWrite .wr-table:first-of-type col', cs => cs.map(c => parseFloat(c.style.width)))), wide);
+    await edMenu(page, 'Exporter');
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#wrExpModal .wr-menu button:has-text("Word (.docx)")')]);
+    const file = path.join(TMP, 'ed-tableaux.docx');
+    await dl.saveAs(file);
+    await edChapter(page, 'Méthodologie');
+    await edMenu(page, 'Importer un texte');
+    await page.setInputFiles('#wrImpFile', file);
+    await page.waitForSelector('#wrImpStep2:not(.hidden)');
+    assert.doesNotMatch(await page.textContent('#wrImpInfo'), /non repris/);
+    await page.click('#wrImpModal .btn-primary');
+    await toastSeen(page, /Texte importé/);
+    assert.deepEqual(await edTables(page), before);
+
+    // 9. Supprimer : la dernière ligne ou le bouton de la barre, et rien ne reste
+    for (let n = before.length; n; n--) { await page.locator('#viewWrite .wr-table').first().locator('td, th').first().click(); await tool('tableDrop'); }
+    assert.deepEqual(await edTables(page), []);
+    assert.equal(await page.isVisible('#wrTbar'), false);
+    assert.deepEqual(page._dialogs, []);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Éditeur : reprendre où l\'on en était, sélection comptée, titres, liens, collage de Word, Tab, concentration', async () => {
+    const uid = 'u_ed14';
+    const key = `users/${uid}/thesis/main`;
+    const plan = ED_PLAN();
+    plan.writer = { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true } };
+    const p = t => ({ type: 'paragraph', attrs: { align: null }, content: [{ type: 'text', text: t }] });
+    const h = (level, t) => ({ type: 'heading', attrs: { level, id: null, align: null }, content: [{ type: 'text', text: t }] });
+    const long = [];
+    for (let i = 1; i <= 6; i++) long.push(h(1, `Partie ${i}`), p(SENT.repeat(4).trim()), h(2, `Point ${i}.1`), p(SENT.repeat(4).trim()));
+    const text = { v: 1, body: JSON.stringify({ type: 'doc', content: long }), w: 1000, c: 7000, at: Date.now() - 864e5, rev: 3, dev: 'autre', title: 'Introduction', vers: [] };
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'reprise@example.com' }, store: { [key]: plan, [`users/${uid}/texts/c1`]: text } });
+    await page.goto(BASE);
+    await openEditor(page);
+    await edReady(page);
+    const caret = () => page.evaluate(() => {
+      const r = getSelection().getRangeAt(0).cloneRange();
+      let q = r.getBoundingClientRect();
+      if (!q.height) q = (r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement).getBoundingClientRect();
+      return { top: q.top, bottom: q.bottom, bar: document.getElementById('wrTop').getBoundingClientRect().bottom, status: document.getElementById('wrStatus').getBoundingClientRect().top, y: scrollY };
+    });
+    const line = () => page.evaluate(() => getSelection().anchorNode.textContent);
+
+    // 1. Sur ordinateur, on tape tout de suite ; le curseur ne passe jamais sous les barres
+    assert.equal(await page.evaluate(() => document.activeElement.classList.contains('wr-text')), true);
+    await page.keyboard.press('Control+End');
+    for (let i = 0; i < 4; i++) { await page.keyboard.press('Enter'); await page.keyboard.type('Une ligne de plus.'); }
+    let c = await caret();
+    assert.ok(c.y > 500 && c.bottom <= c.status, `sous les compteurs : ${JSON.stringify(c)}`);
+    for (let i = 0; i < 45; i++) await page.keyboard.press('ArrowUp');
+    await page.waitForTimeout(80);
+    c = await caret();
+    assert.ok(c.top >= c.bar, `sous la barre d'outils : ${JSON.stringify(c)}`);
+
+    // 2. Les compteurs suivent la sélection, puis la page du curseur
+    await page.keyboard.press('Control+Home');
+    await page.keyboard.press('Shift+End');
+    await page.waitForFunction(() => /^Sélection : 2 mots/.test(document.getElementById('wrCount').textContent.replace(/\u00A0/g, ' ')));
+    await page.keyboard.press('Control+End');
+    await page.waitForFunction(() => { const m = /page (\d+) sur (\d+)/.exec(document.getElementById('wrCount').textContent); return m && m[1] === m[2] && Number(m[1]) > 1; });
+
+    // 3. Les titres du chapitre, dans la liste : on y va d'un clic, et on y revient plus tard
+    await page.click('#wrChap');
+    await page.waitForSelector('#wrChModal:not(.hidden)');
+    assert.equal(await page.locator('.wr-head').count(), 12);
+    await page.click('.wr-head:has-text("Point 4.1")');
+    assert.equal(await line(), 'Point 4.1');
+    c = await caret();
+    assert.ok(c.top >= c.bar && c.top < c.bar + 60, `le titre se place sous la barre : ${JSON.stringify(c)}`);
+    await edChapter(page, 'Méthodologie');
+    assert.equal(await page.evaluate(() => scrollY), 0);
+    await edChapter(page, 'Introduction');
+    assert.equal(await line(), 'Point 4.1');
+    assert.ok((await caret()).y > 500);
+    await page.click('.sidebar [data-view="these"]');
+    await page.reload();
+    await openEditor(page);
+    await edReady(page);
+    await page.waitForFunction(() => scrollY > 500 && document.activeElement.classList.contains('wr-text'));
+    assert.equal(await line(), 'Point 4.1');
+    // Dans les 200 ms qui suivent, ProseMirror prend un saut en tête du texte pour un caprice du navigateur et l'annule
+    await page.waitForTimeout(260);
+
+    // 4. Un lien, dans une petite fenêtre du site
+    await page.keyboard.press('Control+Home');
+    await page.keyboard.press('Shift+End');
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('exemple.fr/article');
+    await page.keyboard.press('Enter');
+    const links = () => page.$$eval('#viewWrite .wr-text a', els => els.map(a => [a.textContent, a.getAttribute('href')]));
+    assert.deepEqual(await links(), [['Partie 1', 'https://exemple.fr/article']]);
+    await page.click('#viewWrite .wr-text a');
+    await page.click('#wrTop [data-tool="insert"]');
+    await page.click('.wr-pop [data-tool="link"]');
+    assert.equal(await page.inputValue('#wrLinkQ'), 'https://exemple.fr/article');
+    await page.fill('#wrLinkQ', 'javascript:alert(1)');
+    await page.keyboard.press('Enter');
+    assert.match(await page.textContent('.wr-link-e'), /n'est pas un lien web/);
+    await page.click('.wr-link button:has-text("Retirer")');
+    assert.deepEqual(await links(), []);
+    assert.equal(await page.evaluate(() => document.activeElement.classList.contains('wr-text')), true);
+
+    // 5. Coller depuis Word : listes, numéros et notes de bas de page restent ce qu'ils étaient ; les commentaires restent dehors
+    await edChapter(page, 'Méthodologie');
+    const item = (level, mark, t, list) => `<p class=MsoListParagraph style='mso-list:l${list} level${level} lfo1'><![if !supportLists]><span><span style='mso-list:Ignore'>${mark}<span>&nbsp;&nbsp; </span></span></span><![endif]>${t}<o:p></o:p></p>`;
+    await edPaste(page, `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><body>
+<p class=MsoNormal>Une phrase<a style='mso-footnote-id:ftn1' href="#_ftn1" name="_ftnref1"><span class=MsoFootnoteReference>[1]</span></a> commentée<span class=MsoCommentReference><a href="#_msocom_1">[DP1]</a></span>.</p>
+${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'second', 0)}${item(1, '3.', 'trois', 1)}${item(1, '4.', 'quatre', 1)}
+<div style='mso-element:footnote-list'><div style='mso-element:footnote' id=ftn1><p class=MsoFootnoteText><a href="#_ftnref1" name="_ftn1"><span class=MsoFootnoteReference>[1]</span></a> Voir <i>L'Enquête</i>, p. 12.</p></div></div>
+<div style='mso-element:comment-list'><p class=MsoCommentText>À revoir</p></div></body></html>`);
+    const shape = await page.evaluate(() => { const f = n => (n.type === 'text' ? n.text : `${({ paragraph: 'p', bullet_list: 'ul', ordered_list: 'ol' + ((n.attrs || {}).order || ''), list_item: 'li', footnote: 'note' })[n.type] || n.type}(${(n.content || []).map(f).join('')})`); return document.querySelector('#viewWrite .wr-text').pmViewDesc.node.toJSON().content.map(f); });
+    assert.deepEqual(shape.slice(0, 3), ['p(Une phrasenote(Voir L\'Enquête, p. 12.) commentée.)', 'ul(li(p(premier)ul(li(p(dedans))))li(p(second)))', 'ol3(li(p(trois))li(p(quatre)))']);
+
+    // 6. Tab ne fait pas quitter le texte ; Échap puis Tab, si
+    await page.keyboard.press('Control+End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    await toastSeen(page, /un alinéa/);
+    assert.equal(await page.evaluate(() => document.activeElement.classList.contains('wr-text')), true);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.classList.contains('wr-text')), false);
+
+    // 7. Mode concentration : la ligne qu'on écrit reste vers le milieu de l'écran
+    await edChapter(page, 'Introduction');
+    await edMenu(page, 'Mode concentration');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Au calme.');
+    c = await caret();
+    const tall = page.viewportSize().height;
+    assert.ok(c.bottom < tall * 0.62, `la ligne est à ${Math.round(c.bottom)} px sur ${tall}`);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.isVisible('#wrTop'), true);
+    assert.deepEqual(page._dialogs, []);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  /* ---------- éditeur : le suivi dans tous ses cas ---------- */
   await test('Éditeur : chapitre qui a déjà des pages (ajouter, remplacer, ne pas compter), sous-parties, pages notées à la main', async () => {
     const uid = 'u_ed4';
     const key = `users/${uid}/thesis/main`;
@@ -4608,11 +4881,17 @@ const clone = o => JSON.parse(JSON.stringify(o));
     // 2. Renommer depuis la liste, créer un chapitre, écrire dedans
     await page.click('#wrChap');
     await page.waitForSelector('#wrChModal:not(.hidden)');
-    page._promptAnswer = 'Terrain';
     await page.click('#wrChList .wr-chrow:has-text("Terrain et résultats") .wr-btn');
-    await page.waitForSelector('#wrChList .wr-ch:has-text("Terrain")');
-    page._promptAnswer = 'Conclusion';
+    // Échap referme la question, pas la liste derrière elle
+    await page.waitForSelector('#wrAskModal:not(.hidden)');
+    assert.equal(await page.inputValue('#wrAskV'), 'Terrain et résultats');
+    await page.keyboard.press('Escape');
+    assert.deepEqual([await page.isVisible('#wrAskModal'), await page.isVisible('#wrChModal')], [false, true]);
+    await page.click('#wrChList .wr-chrow:has-text("Terrain et résultats") .wr-btn');
+    await edAsk(page, 'Terrain');
+    await page.waitForFunction(() => [...document.querySelectorAll('#wrChList .wr-ch-t')].some(t => t.textContent === 'Terrain'));
     await page.click('#wrChModal button:has-text("Nouveau chapitre")');
+    await edAsk(page, 'Conclusion');
     await page.waitForFunction(() => document.getElementById('wrTitle').textContent === 'Conclusion');
     await edReady(page);
     await typeAtEnd(page, SENT.repeat(10));
