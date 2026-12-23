@@ -1913,3 +1913,186 @@ console.log('live.js : suivi en direct OK');
   assert.deepEqual(H.bingoGrid('2026-S48'), gridThese);
 }
 console.log('work.js, humour.js : types d\'écrit OK');
+
+// ── La feuille : un texte de l'éditeur (paper.js) ──────────────────────────
+{
+  const P = await import('../paper.js');
+  const { breakLines } = await import('../pages.js');
+  const { openZip } = await import('../zip.js');
+  const t = (text, ...marks) => (marks.length ? { type: 'text', text, marks: marks.map(m => (typeof m === 'string' ? { type: m } : m)) } : { type: 'text', text });
+  const p = (...content) => ({ type: 'paragraph', attrs: { align: null }, content });
+  const h = (level, text, id = null) => ({ type: 'heading', attrs: { level, id, align: null }, content: [t(text)] });
+  const note = text => ({ type: 'footnote', content: [t(text)] });
+  const li = (...content) => ({ type: 'list_item', content });
+  const lorem = n => Array.from({ length: n }, (_, i) => ['la', 'recherche', 'montre', 'que', 'les', 'données', 'confirment', 'une', 'hypothèse', 'solide'][i % 10]).join(' ') + '.';
+
+  // Nettoyage : ce qui est enregistré redevient toujours un texte que l'éditeur accepte
+  assert.deepEqual(P.cleanDoc(null), P.emptyDoc());
+  assert.deepEqual(P.cleanDoc({ type: 'doc', content: [{ type: 'image', attrs: { src: 'x' } }] }), P.emptyDoc(), 'un nœud inconnu disparaît');
+  const dirty = P.cleanDoc({ type: 'doc', content: [
+    { type: 'paragraph', content: [t('a'), t('b'), t('c', 'strong'), t('d', 'strong', 'blink'), { type: 'text', text: 'lien', marks: [{ type: 'link', attrs: { href: 'javascript:alert(1)' } }] }] },
+    { type: 'heading', attrs: { level: 9, id: 's1<script>', align: 'middle' }, content: [t('Titre'), { type: 'hard_break' }] },
+    { type: 'bullet_list', content: [{ type: 'list_item', content: [{ type: 'bullet_list', content: [li(p(t('dedans')))] }] }, 'bruit'] },
+    { type: 'blockquote', content: [h(2, 'cité'), { type: 'scene_break' }] },
+    { type: 'paragraph', attrs: { align: 'center' }, content: [{ type: 'footnote', content: [t('note\nsur deux lignes'), { type: 'footnote' }] }] },
+  ] });
+  assert.deepEqual(dirty.content[0].content, [t('ab'), t('cd', 'strong'), t('lien')], 'textes voisins réunis, marque inconnue et lien dangereux retirés');
+  assert.deepEqual(dirty.content[1].attrs, { level: 3, id: 's1script', align: null });
+  assert.equal(dirty.content[1].content.length, 1, 'pas de retour à la ligne dans un titre');
+  assert.equal(dirty.content[2].content[0].content[0].type, 'paragraph', 'un élément de liste commence par un paragraphe');
+  assert.deepEqual(dirty.content[3], { type: 'blockquote', content: [p(t('cité'))] }, 'une citation ne garde que des paragraphes');
+  assert.equal(dirty.content[4].attrs.align, 'center');
+  assert.deepEqual(dirty.content[4].content[0], { type: 'footnote', content: [t('note sur deux lignes')] }, 'une note tient en une ligne, sans note dedans');
+  assert.deepEqual(P.cleanDoc(dirty), dirty, 'nettoyer deux fois ne change rien');
+  assert.equal(P.safeHref('https://exemple.org/a?b=1'), 'https://exemple.org/a?b=1');
+  assert.equal(P.safeHref('mailto:a@exemple.org'), 'mailto:a@exemple.org');
+  for (const bad of ['javascript:alert(1)', 'data:text/html,x', 'https://a b', 'https://a"onmouseover="x', '//exemple.org', '']) assert.equal(P.safeHref(bad), '', bad);
+
+  // Mise en page : valeurs sûres, alinéas pour un livre
+  assert.deepEqual(P.cleanLayout({ font: 'Comic Sans', size: 13, line: 3, margin: 9, para: 'x', align: 'y' }), P.LAYOUT);
+  assert.equal(P.cleanLayout(null, 'livre').para, 'indent');
+  assert.equal(P.cleanLayout({ para: 'space' }, 'livre').para, 'space', 'un choix enregistré l\'emporte');
+  assert.equal(P.sheetOf({ margin: 2 }).page.ml, 56.7);
+
+  // Mesure : mots, signes (notes comprises), pages
+  const empty = P.measure(P.emptyDoc(), P.LAYOUT, { title: 'Chapitre 1' });
+  assert.deepEqual([empty.words, empty.pages, empty.total, empty.empty], [0, 0, 0, true], 'un texte vide ne compte aucune page, même avec un titre');
+  const small = P.cleanDoc({ type: 'doc', content: [p(t('Deux mots'), note('et trois autres'))] });
+  const ms = P.measure(small, P.LAYOUT);
+  assert.deepEqual([ms.words, ms.chars, ms.notes, ms.total], [5, 24, 1, 1]);
+  assert.deepEqual(P.count(small), { words: 5, chars: 24 });
+  assert.ok(ms.pages > 0 && ms.pages < 0.2, `quelques lignes : ${ms.pages}`);
+  const long = P.cleanDoc({ type: 'doc', content: Array.from({ length: 40 }, () => p(t(lorem(90)))) });
+  const ml = P.measure(long, P.LAYOUT, { title: 'Chapitre' });
+  assert.equal(ml.words, 3600);
+  assert.ok(ml.pages > 8 && ml.pages < 12, `3 600 mots en Times 12, interligne 1,5 : ${ml.pages} pages`);
+  assert.equal(ml.total, Math.ceil(ml.pages));
+  assert.equal(ml.breaks.length, ml.total - 1, 'un repère par page ouverte');
+  for (const [b, l, n] of ml.breaks) assert.ok(b >= 0 && b < 40 && l >= 0 && l < n, 'repère de page dans le texte');
+  assert.deepEqual(P.measure(long, P.LAYOUT, { title: 'Chapitre' }), ml, 'la mesure est déterministe');
+  assert.ok(P.measure(long, { ...P.LAYOUT, line: 2 }, { title: 'Chapitre' }).pages > ml.pages * 1.2, 'interligne double : plus de pages');
+  assert.ok(P.measure(long, { ...P.LAYOUT, size: 10 }, { title: 'Chapitre' }).pages < ml.pages * 0.85, 'corps 10 : moins de pages');
+  assert.ok(P.measure(long, { ...P.LAYOUT, margin: 3 }, { title: 'Chapitre' }).pages > ml.pages, 'marges de 3 cm : plus de pages');
+  assert.ok(P.measure(long, { ...P.LAYOUT, align: 'left' }, { title: 'Chapitre' }).pages >= ml.pages, 'non justifié : jamais moins de lignes');
+  const cut = P.cleanDoc({ type: 'doc', content: [p(t('Avant.')), { type: 'page_break' }, p(t('Après.'))] });
+  assert.equal(P.measure(cut, P.LAYOUT).total, 2, 'un saut de page ouvre une page');
+  assert.ok(P.measure(cut, P.LAYOUT).pages > 1);
+
+  // Texte justifié : les espaces se resserrent d'un quart au plus, jamais sur la dernière ligne
+  {
+    const items = [{ x: lorem(400), f: 'Times New Roman', z: 12 }];
+    const plainL = breakLines(items, 453.5, 453.5, { v: 1.5 }).h.length;
+    const tight = breakLines(items, 453.5, 453.5, { v: 1.5, squeeze: 0.25 }).h.length;
+    assert.ok(tight <= plainL && tight >= plainL * 0.93, `resserré ${tight} lignes, sinon ${plainL}`);
+    // Un mot qui ne tient que resserré, en fin de paragraphe : il passe à la ligne
+    const w = n => ({ x: Array.from({ length: n }, () => 'mmmm').join(' '), f: 'Times New Roman', z: 12 });
+    const one = breakLines([w(12)], 453.5, 453.5, {}).h.length;
+    let k = 12;
+    while (breakLines([w(k + 1)], 453.5, 453.5, {}).h.length === one) k++;
+    assert.equal(breakLines([w(k + 1)], 453.5, 453.5, { squeeze: 0.25 }).h.length, one + 1, 'la dernière ligne ne se resserre pas');
+  }
+
+  // Titres : position en pages, reliés aux sous-parties du plan
+  const subs = [{ id: 's1', title: 'Contexte', target: 3 }, { id: 's2', title: 'Méthode', target: 4 }, { id: 's3', title: 'Résultats', target: 5 }];
+  assert.deepEqual(P.skeleton(subs).content.map(b => [b.type, b.attrs.id || null]), [['heading', 's1'], ['paragraph', null], ['heading', 's2'], ['paragraph', null], ['heading', 's3'], ['paragraph', null]]);
+  const body = n => Array.from({ length: n }, () => p(t(lorem(90))));
+  const linked = P.cleanDoc({ type: 'doc', content: [h(1, 'Contexte', 's1'), ...body(8), h(1, 'La méthode retenue', 's2'), ...body(16), h(2, 'Un détail'), ...body(4), h(1, 'Résultats', 's3'), ...body(4)] });
+  const mk = P.measure(linked, P.LAYOUT, { title: 'Chapitre 2' });
+  assert.deepEqual(mk.heads.map(x => [x.level, x.id]), [[1, 's1'], [1, 's2'], [2, ''], [1, 's3']]);
+  for (let i = 1; i < mk.heads.length; i++) assert.ok(mk.heads[i].at >= mk.heads[i - 1].at, 'les titres se suivent');
+  const sh = P.shareOut(mk, subs);
+  const sumOf = m => Math.round([...m.values()].reduce((a, b) => a + b, 0) * 100) / 100;
+  assert.equal(sumOf(sh.parts), mk.pages, 'la somme des sous-parties est la longueur du texte');
+  assert.ok(sh.parts.get('s2') > sh.parts.get('s1') * 2 && sh.parts.get('s1') > sh.parts.get('s3'), JSON.stringify([...sh.parts]));
+  assert.ok(Math.abs(sh.parts.get('s1') - mk.heads[1].at) < 0.02, 'la première sous-partie va du début au titre suivant');
+  // Sans identifiant : le titre suffit ; un titre inconnu reste avec la sous-partie qui précède
+  const byTitle = P.cleanDoc({ type: 'doc', content: [...body(2), h(1, 'Méthode'), ...body(6), h(1, 'Digression'), ...body(6), h(1, 'Résultats'), ...body(3)] });
+  const mt = P.measure(byTitle, P.LAYOUT);
+  const st = P.shareOut(mt, subs);
+  assert.deepEqual(st.links, [[0, 's2'], [2, 's3']]);
+  assert.equal(st.parts.get('s1'), 0);
+  assert.ok(st.parts.get('s2') > st.parts.get('s3') * 3, 'le texte d\'avant et la digression vont à « Méthode »');
+  assert.equal(sumOf(st.parts), mt.pages);
+  // Sans aucun titre : les sous-parties se remplissent dans l'ordre, chacune jusqu'à son objectif
+  const loose = P.measure(P.cleanDoc({ type: 'doc', content: body(20) }), P.LAYOUT);
+  const sl = P.shareOut(loose, subs);
+  assert.deepEqual([sl.parts.get('s1'), sl.parts.get('s2') > 0, sumOf(sl.parts)], [3, true, loose.pages]);
+  assert.equal(sumOf(P.shareOut(empty, subs).parts), 0);
+
+  // Empreintes : ce qui est écrit, retravaillé, coupé se lit sur le texte de l'éditeur
+  {
+    const { comparePrints } = await import('../prints.js');
+    const a = P.printsOf(P.cleanDoc({ type: 'doc', content: [p(t('Une première phrase qui reste telle quelle dans le texte. Une deuxième phrase que l\'on va couper bientôt.'))] }));
+    const b = P.printsOf(P.cleanDoc({ type: 'doc', content: [p(t('Une première phrase qui reste telle quelle dans le texte. Et une phrase toute neuve, écrite ce matin même.'))] }));
+    const d = comparePrints(a, b);
+    assert.ok(d.kept >= 9 && d.written + d.reworked >= 8, `une phrase gardée, une phrase remplacée : ${JSON.stringify(d)}`);
+  }
+
+  // Exports
+  const rich = P.cleanDoc({ type: 'doc', content: [
+    h(1, 'Un <titre> & son plan'),
+    p(t('Du '), t('gras', 'strong'), t(' et de l\''), t('italique', 'em'), t(', un '), t('lien', { type: 'link', attrs: { href: 'https://exemple.org/a(b)' } }), t('.'), note('La *note* dit <b>ceci</b>.')),
+    { type: 'blockquote', content: [p(t('Citation.'))] },
+    { type: 'bullet_list', content: [li(p(t('un'))), li(p(t('deux')), { type: 'ordered_list', attrs: { order: 3 }, content: [li(p(t('trois')))] })] },
+    { type: 'scene_break' }, { type: 'page_break' },
+    p(t('Fin, avec H'), t('2', 'sub'), t('O et un retour'), { type: 'hard_break' }, t('à la ligne.')),
+  ] });
+  const book = { title: '', chapters: [{ title: 'Chapitre 1', doc: rich }] };
+  const txt = P.toText(book);
+  assert.match(txt, /^Chapitre 1\n\nUn <titre> & son plan\n\nDu gras et de l'italique, un lien\.\[1\]\n\nCitation\.\n\n- un\n\n- deux\n\n {2}3\. trois\n\n\* \* \*\n\nFin, avec H2O et un retour\nà la ligne\.\n\nNotes\n\n\[1\] La \*note\* dit <b>ceci<\/b>\.\n$/);
+  const md = P.toMarkdown(book);
+  assert.match(md, /^# Chapitre 1\n\n## Un \\<titre\\> & son plan\n\nDu \*\*gras\*\* et de l'\*italique\*, un \[lien\]\(https:\/\/exemple\.org\/a%28b%29\)\.\[\^1\]\n\n> Citation\.\n\n- un\n- deux\n {4}3\. trois\n\n\* \* \*\n\nFin, avec H<sub>2<\/sub>O et un retour {2}\nà la ligne\.\n\n\[\^1\]: La \\\*note\\\* dit \\<b\\>ceci\\<\/b\\>\.\n$/);
+  const html = P.toHtmlBody(book);
+  assert.ok(!/<titre>|<b>ceci/.test(html), 'le texte n\'est jamais interprété comme du HTML');
+  assert.match(html, /<h2>Un &lt;titre&gt; &amp; son plan<\/h2>/);
+  assert.match(html, /<ul><li>\n<p>un<\/p>\n<\/li><li>\n<p>deux<\/p>\n<ol start="3"><li>\n<p>trois<\/p>\n<\/li><\/ol>\n<\/li><\/ul>/);
+  assert.match(html, /<sup class="appel"><a id="appel-1" href="#note-1">1<\/a><\/sup>/);
+  assert.match(html, /<ol class="notes">\n<li id="note-1">La \*note\* dit &lt;b&gt;ceci&lt;\/b&gt;\./);
+  assert.match(P.toHtml(book, P.LAYOUT), /^<!DOCTYPE html>\n<html lang="fr">[\s\S]*font-family:"Times New Roman"[\s\S]*line-height:1\.725[\s\S]*<\/html>\n$/);
+
+  // Imports : Markdown (aller-retour), texte brut
+  const back = P.asChapter(P.fromMarkdown(md).content);
+  assert.equal(back.title, 'Chapitre 1');
+  assert.equal(P.toMarkdown({ title: '', chapters: [{ title: back.title, doc: back.doc }] }), md, 'Markdown : l\'aller-retour rend le même texte');
+  assert.deepEqual(P.count(back.doc), P.count(rich));
+  const mdIn = P.fromMarkdown('---\ntitle: x\n---\nTitre\n=====\n\nUn *mot* et ~~un autre~~, ==surligné==.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n![image](x.png)\n\n1. un\n2. deux\n   - dedans\n\nSuite[^n].\n\n[^n]: La note.\n');
+  assert.deepEqual(mdIn.lost, { tables: 1, images: 1 });
+  assert.deepEqual(mdIn.content.map(b => b.type), ['heading', 'paragraph', 'paragraph', 'paragraph', 'ordered_list', 'paragraph']);
+  assert.equal(mdIn.content[4].content[1].content[1].type, 'bullet_list', 'liste imbriquée');
+  assert.deepEqual(mdIn.content[5].content[1], { type: 'footnote', content: [t('La note.')] });
+  const pl = P.fromPlain('Premier paragraphe.\nDeuxième.\r\n\r\n***\n\nTroisième.');
+  assert.deepEqual(pl.content.map(b => b.type), ['paragraph', 'paragraph', 'scene_break', 'paragraph']);
+  const wrapped = Array.from({ length: 4 }, () => Array.from({ length: 5 }, () => 'Une ligne coupée à la marge, comme dans un vieux fichier texte.').join('\n')).join('\n\n');
+  assert.equal(P.fromPlain(wrapped).content.length, 4, 'texte coupé à la marge : un paragraphe par bloc');
+
+  // Des blocs importés aux chapitres
+  const imp = [h(1, 'Mon mémoire'), p(t('Avant-propos.')), h(2, 'Introduction'), p(t('a')), h(3, 'Contexte'), p(t('b')), h(2, 'Méthode'), p(t('c'))];
+  const chs = P.asChapters(imp);
+  assert.deepEqual(chs.map(c => c.title), ['', 'Introduction', 'Méthode'], 'le titre de l\'ouvrage n\'est pas un chapitre');
+  assert.deepEqual(chs[1].doc.content.map(b => [b.type, b.attrs.level || 0]), [['paragraph', 0], ['heading', 1], ['paragraph', 0]]);
+  assert.equal(P.asChapters([p(t('seul'))]).length, 1);
+  const single = P.asChapter([h(2, 'Titre du chapitre'), p(t('a')), h(3, 'Partie'), p(t('b'))]);
+  assert.equal(single.title, 'Titre du chapitre');
+  assert.deepEqual(single.doc.content.map(b => b.type + (b.attrs.level || '')), ['paragraph', 'heading1', 'paragraph']);
+
+  // Word : une archive complète, que le Journal sait relire
+  const bytes = await P.toDocx({ title: 'Mon mémoire', chapters: [{ title: 'Chapitre 1', doc: rich }, { title: 'Chapitre 2', doc: long }] }, P.LAYOUT, new Date('2026-12-23T10:00:00Z'));
+  const zip = openZip(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+  const main = await zip.text('word/document.xml');
+  assert.match(main, /<w:pStyle w:val="Title"\/>.*Mon mémoire/);
+  assert.match(main, /<w:pStyle w:val="Heading1"\/><w:pageBreakBefore\/><\/w:pPr><w:r><w:t xml:space="preserve">Chapitre 1</);
+  assert.match(main, /<w:pStyle w:val="Heading2"\/><\/w:pPr><w:r><w:t xml:space="preserve">Un &lt;titre&gt; &amp; son plan</);
+  assert.match(main, /<w:hyperlink r:id="rIdL1">/);
+  assert.match(main, /<w:numPr><w:ilvl w:val="1"\/><w:numId w:val="2"\/><\/w:numPr>/, 'liste numérotée imbriquée');
+  assert.match(main, /<w:footnoteReference w:id="1"\/>/);
+  assert.match(main, /<w:pgSz w:w="11906" w:h="16838"\/><w:pgMar w:top="1418"/);
+  assert.match(await zip.text('word/footnotes.xml'), /<w:footnote w:id="1">.*La \*note\* dit &lt;b&gt;ceci&lt;\/b&gt;\./);
+  assert.match(await zip.text('word/numbering.xml'), /<w:num w:numId="2"><w:abstractNumId w:val="1"\/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="3"\/>/);
+  assert.match(await zip.text('word/_rels/document.xml.rels'), /Id="rIdL1"[^>]*Target="https:\/\/exemple\.org\/a\(b\)" TargetMode="External"/);
+  assert.match(await zip.text('docProps/app.xml'), /<Pages>1[0-9]<\/Pages><Words>36[0-9]{2}<\/Words>/);
+  for (const name of ['[Content_Types].xml', '_rels/.rels', 'word/styles.xml', 'word/settings.xml', 'word/footer1.xml', 'docProps/core.xml']) assert.ok(await zip.text(name), name);
+
+  assert.equal(P.fileName('Mémoire : l\'été / "final" ?', 'docx'), 'Memoire l ete final.docx');
+  assert.equal(P.fileName('', 'md'), 'texte.md');
+}
+console.log('paper.js : la feuille de l\'éditeur OK');

@@ -1,0 +1,1327 @@
+/* ============================================================
+   LA FEUILLE — un texte écrit dans le Journal, hors du navigateur
+   Tout ce qui se calcule sur un texte de l'éditeur (« Écrire ») :
+   mots, signes, pages, plan, empreintes, export (Word, Markdown,
+   HTML, texte brut) et import (Word, Markdown, texte brut).
+
+   Un texte est un arbre { type, attrs, content, marks, text } : le
+   format JSON de ProseMirror, celui dans lequel il est enregistré.
+     blocs   paragraph { align }, heading { level 1..3, id, align },
+             blockquote [paragraph+], bullet_list / ordered_list
+             { order } [list_item+], list_item [paragraph, bloc*],
+             scene_break, page_break
+     ligne   text (marks), hard_break, footnote [text*]
+     marques link { href }, strong, em, underline, strike, sup, sub,
+             highlight
+
+   Les pages sont celles d'une feuille A4 mise en page comme le
+   ferait Word (pages.js) : le compte ne dépend ni de l'écran ni des
+   polices installées, il est le même sur tous les appareils.
+
+   Logique pure (sauf fromDocx, qui lit du XML avec le navigateur),
+   testée dans tests/core.test.mjs.
+============================================================ */
+import { countWords } from './outline.js';
+import { layoutPages, fontOf, A4 } from './pages.js';
+import { printer } from './prints.js';
+import { titleScore } from './core.js';
+import { openZip, makeZip } from './zip.js';
+
+/* ------------------------------------------------------------
+   MISE EN PAGE — ce que l'utilisateur règle
+------------------------------------------------------------ */
+export const FONTS = ['Times New Roman', 'Arial', 'Georgia', 'Calibri'];
+export const SIZES = [10, 11, 12, 14];
+export const LINES = [1, 1.15, 1.5, 2];
+export const MARGINS = [2, 2.5, 3];
+export const LAYOUT = { font: 'Times New Roman', size: 12, line: 1.5, margin: 2.5, para: 'space', align: 'justify' };
+
+/** Une mise en page sûre, quoi qu'on ait enregistré. kind : type d'écrit (un livre s'écrit avec des alinéas). */
+export function cleanLayout(l, kind = '') {
+  const d = { ...LAYOUT, para: kind === 'livre' ? 'indent' : 'space' };
+  const o = l && typeof l === 'object' ? l : {};
+  const pick = (v, list, fb) => (list.includes(v) ? v : fb);
+  return {
+    font: pick(o.font, FONTS, d.font),
+    size: pick(Number(o.size), SIZES, d.size),
+    line: pick(Number(o.line), LINES, d.line),
+    margin: pick(Number(o.margin), MARGINS, d.margin),
+    para: pick(o.para, ['space', 'indent'], d.para),
+    align: pick(o.align, ['justify', 'left'], d.align),
+  };
+}
+
+const CM = 28.3465;
+const INDENT = 35.4;        // alinéa : 1,25 cm
+const QUOTE_IN = 28.35;     // citation : 1 cm de retrait de chaque côté
+const LIST_IN = 36;         // liste : 1,27 cm par niveau, puce dans le retrait
+const SUP = 0.65;           // exposants, indices, appels de note
+
+/** Les styles de la feuille, en points : ils servent au compte des pages, à l'écran, à l'impression et au .docx. */
+export function sheetOf(layout) {
+  const L = cleanLayout(layout);
+  const z = L.size;
+  const gap = L.para === 'space' ? Math.round(z * 0.5) : 0;
+  const m = Math.round(L.margin * CM * 10) / 10;
+  return {
+    layout: L,
+    font: L.font,
+    page: { ...A4, mt: m, mb: m, ml: m, mr: m },
+    body: { z, lv: L.line, sb: 0, sa: gap, fi: L.para === 'indent' ? INDENT : 0, jc: L.align === 'justify' ? 'both' : 'left' },
+    title: { z: z + 8, lv: 1.15, sb: 0, sa: 24, b: true },
+    h1: { z: z + 4, lv: 1.15, sb: 18, sa: 8, b: true },
+    h2: { z: z + 2, lv: 1.15, sb: 14, sa: 6, b: true },
+    h3: { z, lv: 1.15, sb: 12, sa: 4, b: true, i: true },
+    quote: { z: z - 1, lv: L.line > 1.15 ? 1.15 : 1, sb: 6, sa: 6, il: QUOTE_IN, ir: QUOTE_IN },
+    item: { z, lv: L.line, sb: 0, sa: gap },
+    note: { z: z - 2, lv: 1 },
+    scene: { z, lv: L.line, sb: 12, sa: 12 },
+  };
+}
+
+/* ------------------------------------------------------------
+   NETTOYAGE — un texte enregistré redevient un arbre sûr
+------------------------------------------------------------ */
+const MARK_ORDER = ['link', 'strong', 'em', 'underline', 'strike', 'sup', 'sub', 'highlight'];
+const ALIGNS = ['left', 'center', 'right'];
+const MAX_DEPTH = 6;
+// Caractères que ni XML ni l'éditeur n'acceptent
+const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
+
+/** Un lien que l'on peut suivre sans risque (http, https, courriel), ou ''. */
+export function safeHref(href) {
+  const h = String(href || '').trim().slice(0, 2000);
+  return /^(https?:\/\/|mailto:)[^\s<>"']+$/i.test(h) ? h : '';
+}
+
+function cleanMarks(marks) {
+  const out = [];
+  const seen = new Set();
+  for (const m of Array.isArray(marks) ? marks : []) {
+    const t = m && m.type;
+    if (!MARK_ORDER.includes(t) || seen.has(t)) continue;
+    if (t === 'link') {
+      const href = safeHref(m.attrs && m.attrs.href);
+      if (!href) continue;
+      out.push({ type: 'link', attrs: { href } });
+    } else out.push({ type: t });
+    seen.add(t);
+  }
+  if (seen.has('sup') && seen.has('sub')) return out.filter(m => m.type !== 'sub');
+  return out.sort((a, b) => MARK_ORDER.indexOf(a.type) - MARK_ORDER.indexOf(b.type));
+}
+
+const sameMarks = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
+
+function cleanInline(list, inNote = false) {
+  const out = [];
+  for (const n of Array.isArray(list) ? list : []) {
+    if (!n || typeof n !== 'object') continue;
+    if (n.type === 'text') {
+      let text = typeof n.text === 'string' ? n.text.replace(CONTROL, '') : '';
+      if (inNote) text = text.replace(/[\r\n]+/g, ' ');
+      if (!text) continue;
+      const marks = cleanMarks(n.marks);
+      const prev = out[out.length - 1];
+      if (prev && prev.type === 'text' && sameMarks(prev.marks, marks)) prev.text += text;
+      else out.push(marks.length ? { type: 'text', text, marks } : { type: 'text', text });
+    } else if (n.type === 'hard_break' && !inNote) out.push({ type: 'hard_break' });
+    else if (n.type === 'footnote' && !inNote) {
+      const content = cleanInline(n.content, true);
+      out.push(content.length ? { type: 'footnote', content } : { type: 'footnote' });
+    }
+  }
+  return out;
+}
+
+const withContent = (node, content) => (content.length ? { ...node, content } : node);
+const alignOf = n => (n.attrs && ALIGNS.includes(n.attrs.align) ? n.attrs.align : null);
+
+function cleanBlock(n, depth) {
+  if (!n || typeof n !== 'object') return [];
+  const kids = Array.isArray(n.content) ? n.content : [];
+  switch (n.type) {
+    case 'paragraph':
+      return [withContent({ type: 'paragraph', attrs: { align: alignOf(n) } }, cleanInline(kids))];
+    case 'heading': {
+      const level = Math.max(1, Math.min(3, Math.round(Number(n.attrs && n.attrs.level)) || 1));
+      const id = n.attrs && typeof n.attrs.id === 'string' ? n.attrs.id.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) : '';
+      return [withContent({ type: 'heading', attrs: { level, id: id || null, align: alignOf(n) } }, cleanInline(kids).filter(x => x.type !== 'hard_break'))];
+    }
+    case 'blockquote': {
+      // Une citation ne contient que des paragraphes : tout le reste y est ramené
+      const paras = [];
+      for (const k of kids) for (const b of cleanBlock(k, depth + 1)) paras.push(...flatParas(b));
+      return paras.length ? [{ type: 'blockquote', content: paras }] : [];
+    }
+    case 'bullet_list':
+    case 'ordered_list': {
+      if (depth >= MAX_DEPTH) return kids.flatMap(k => cleanBlock(k, depth)).flatMap(flatParas);
+      const items = [];
+      for (const li of kids) {
+        if (!li || li.type !== 'list_item') continue;
+        const inner = (Array.isArray(li.content) ? li.content : []).flatMap(k => cleanBlock(k, depth + 1));
+        // Un élément de liste commence toujours par un paragraphe
+        if (!inner.length || inner[0].type !== 'paragraph') inner.unshift({ type: 'paragraph', attrs: { align: null } });
+        items.push({ type: 'list_item', content: inner });
+      }
+      if (!items.length) return [];
+      if (n.type === 'bullet_list') return [{ type: 'bullet_list', content: items }];
+      const order = Math.max(1, Math.min(9999, Math.round(Number(n.attrs && n.attrs.order)) || 1));
+      return [{ type: 'ordered_list', attrs: { order }, content: items }];
+    }
+    case 'list_item':
+      return kids.flatMap(k => cleanBlock(k, depth));
+    case 'scene_break':
+    case 'horizontal_rule':
+      return [{ type: 'scene_break' }];
+    case 'page_break':
+      return [{ type: 'page_break' }];
+    default:
+      return [];
+  }
+}
+
+/** Les paragraphes d'un bloc, sans sa structure (pour ce qui n'accepte que des paragraphes). */
+function flatParas(b) {
+  if (b.type === 'paragraph') return [b];
+  if (b.type === 'heading') return [withContent({ type: 'paragraph', attrs: { align: null } }, b.content || [])];
+  if (b.type === 'scene_break' || b.type === 'page_break') return [];
+  return (b.content || []).flatMap(flatParas);
+}
+
+export const emptyDoc = () => ({ type: 'doc', content: [{ type: 'paragraph', attrs: { align: null } }] });
+
+/** Un texte enregistré (ou importé) → un arbre que l'éditeur accepte à coup sûr. */
+export function cleanDoc(d) {
+  const kids = d && typeof d === 'object' && Array.isArray(d.content) ? d.content : [];
+  const content = kids.flatMap(k => cleanBlock(k, 0));
+  return content.length ? { type: 'doc', content } : emptyDoc();
+}
+
+/** Le squelette d'un chapitre : un titre par sous-partie du plan, relié à elle. */
+export function skeleton(subs) {
+  const content = [];
+  for (const s of subs || []) {
+    content.push({ type: 'heading', attrs: { level: 1, id: s.id, align: null }, content: s.title ? [{ type: 'text', text: String(s.title).slice(0, 300) }] : [] });
+    content.push({ type: 'paragraph', attrs: { align: null } });
+  }
+  return content.length ? { type: 'doc', content } : emptyDoc();
+}
+
+/* ------------------------------------------------------------
+   À PLAT — la suite des paragraphes, avec ce qu'il faut pour les poser
+------------------------------------------------------------ */
+/**
+ * Le texte paragraphe par paragraphe, dans l'ordre :
+ *   { kind: 'body' | 'h1' | 'h2' | 'h3' | 'quote' | 'item' | 'scene' | 'page', node, depth, list: 'ul' | 'ol' | '',
+ *     num, align }
+ * C'est aussi l'ordre des blocs de texte dans l'éditeur (paragraphes, titres, séparateurs).
+ */
+export function flat(doc) {
+  const out = [];
+  const walk = (n, ctx) => {
+    if (!n) return;
+    switch (n.type) {
+      case 'paragraph':
+        out.push({
+          kind: ctx.quote ? 'quote' : ctx.depth ? 'item' : 'body', node: n, depth: ctx.depth,
+          list: ctx.first ? ctx.list : '', num: ctx.first ? ctx.num : 0, align: alignOf(n),
+        });
+        break;
+      case 'heading':
+        out.push({ kind: 'h' + Math.max(1, Math.min(3, (n.attrs && n.attrs.level) || 1)), node: n, depth: 0, list: '', num: 0, align: alignOf(n) });
+        break;
+      case 'blockquote':
+        for (const c of n.content || []) walk(c, { ...ctx, quote: true, first: false });
+        break;
+      case 'bullet_list':
+      case 'ordered_list': {
+        let k = (n.attrs && n.attrs.order) || 1;
+        for (const li of n.content || []) {
+          let first = true;
+          for (const c of li.content || []) {
+            walk(c, { quote: ctx.quote, depth: ctx.depth + 1, list: n.type === 'ordered_list' ? 'ol' : 'ul', num: k, first });
+            first = false;
+          }
+          k++;
+        }
+        break;
+      }
+      case 'scene_break': out.push({ kind: 'scene', node: n, depth: 0, list: '', num: 0, align: null }); break;
+      case 'page_break': out.push({ kind: 'page', node: n, depth: 0, list: '', num: 0, align: null }); break;
+      default: break;
+    }
+  };
+  for (const c of (doc && doc.content) || []) walk(c, { quote: false, depth: 0, list: '', num: 0, first: false });
+  return out;
+}
+
+const has = (n, type) => !!n.marks && n.marks.some(m => m.type === type);
+const hrefOf = n => { const m = (n.marks || []).find(x => x.type === 'link'); return m ? safeHref(m.attrs && m.attrs.href) : ''; };
+
+/** Le texte d'un paragraphe (les notes à part : [texte, [texte de chaque note]]). */
+export function plain(node) {
+  let text = '';
+  const notes = [];
+  for (const c of (node && node.content) || []) {
+    if (c.type === 'text') text += c.text;
+    else if (c.type === 'hard_break') text += '\n';
+    else if (c.type === 'footnote') notes.push((c.content || []).map(x => x.text || '').join(''));
+  }
+  return [text, notes];
+}
+
+const SCENE = '* * *';
+const BULLETS = ['•', '◦', '▪'];
+const bulletOf = depth => BULLETS[(Math.max(1, depth) - 1) % BULLETS.length];
+
+function signs(s) {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 10 || c === 13 || (c >= 0xDC00 && c <= 0xDFFF)) continue;   // retour à la ligne, seconde moitié d'un caractère
+    n++;
+  }
+  return n;
+}
+
+/* ------------------------------------------------------------
+   MESURE — mots, signes, pages, plan
+------------------------------------------------------------ */
+function runs(node, st, font, notesOut) {
+  const out = [];
+  for (const c of (node && node.content) || []) {
+    if (c.type === 'text') {
+      const small = has(c, 'sup') || has(c, 'sub');
+      out.push({ x: c.text, f: font, z: small ? st.z * SUP : st.z, b: !!st.b || has(c, 'strong') });
+    } else if (c.type === 'hard_break') out.push({ k: 'br' });
+    else if (c.type === 'footnote' && notesOut) {
+      notesOut.push(c);
+      out.push({ x: String(notesOut.total + notesOut.length), f: font, z: st.z * SUP });
+      out.push({ k: 'fn', n: notesOut.length - 1 });
+    }
+  }
+  return out;
+}
+
+function blockOf(p, S, heads, counter) {
+  const font = S.font;
+  const para = (st, extra = {}) => ({ t: 'p', lr: 0, lv: st.lv, sb: st.sb || 0, sa: st.sa || 0, mf: font, mz: st.z, ...extra });
+  if (p.kind === 'page') return para(S.body, { r: [{ k: 'pb' }], sa: 0 });
+  if (p.kind === 'scene') return para(S.scene, { r: [{ x: SCENE, f: font, z: S.scene.z }] });
+  const st = p.kind === 'item' ? S.item : S[p.kind];
+  const noteNodes = [];
+  noteNodes.total = counter.notes;
+  const r = runs(p.node, st, font, noteNodes);
+  counter.notes += noteNodes.length;
+  const notes = noteNodes.map((nn, i) => [para(S.note, {
+    r: [{ x: `${noteNodes.total + i + 1} `, f: font, z: S.note.z }, ...runs(nn, S.note, font, null)],
+  })]);
+  const b = para(st, { r, notes });
+  // Justifié (sauf alignement choisi à la main) : les titres restent à gauche, les notes suivent le corps
+  const just = S.body.jc === 'both';
+  if (just && !p.align && p.kind[0] !== 'h') b.jf = true;
+  if (just) for (const n of notes) n[0].jf = true;
+  if (p.kind === 'body') b.fi = S.body.fi;
+  else if (p.kind === 'quote') { b.il = st.il; b.ir = st.ir; }
+  else if (p.kind === 'item') {
+    b.il = LIST_IN * p.depth;
+    b.cs = true; b.st = 'list';
+    if (p.list) { b.fi = -LIST_IN / 2; b.num = true; }
+  } else {            // titre
+    b.kn = true; b.kl = true;
+    b.hd = heads.length;
+  }
+  return b;
+}
+
+const round2 = v => Math.round(v * 100) / 100;
+
+/**
+ * La mesure d'un texte : { words, chars, notes, pages, total, heads, breaks, empty }.
+ *   pages   longueur du texte en pages (2,6 : il s'arrête aux six dixièmes de la troisième page)
+ *   total   nombre de pages entières qu'il occupe
+ *   heads   ses titres : [{ level, title, id, at: position en pages, block: rang du paragraphe }]
+ *   breaks  où s'ouvre chaque page à partir de la deuxième : [rang du paragraphe, ligne, lignes du paragraphe]
+ * opts.title : le titre du chapitre, posé en tête comme dans le document exporté.
+ */
+export function measure(doc, layout, opts = {}) {
+  const S = sheetOf(layout);
+  const list = flat(doc);
+  let words = 0;
+  let chars = 0;
+  let notes = 0;
+  for (const p of list) {
+    if (p.kind === 'scene' || p.kind === 'page') continue;
+    const [text, nts] = plain(p.node);
+    words += countWords(text);
+    chars += signs(text);
+    for (const t of nts) { words += countWords(t); chars += signs(t); notes++; }
+  }
+  const empty = words === 0 && chars === 0;
+  const heads = [];
+  if (empty) return { words: 0, chars: 0, notes, pages: 0, total: 0, heads, breaks: [], empty: true };
+
+  const blocks = [];
+  const lead = opts.title ? 1 : 0;
+  if (lead) blocks.push({ t: 'p', lr: 0, lv: S.title.lv, sb: 0, sa: S.title.sa, mf: S.font, mz: S.title.z, kn: true, r: [{ x: String(opts.title), f: S.font, z: S.title.z, b: true }] });
+  const counter = { notes: 0 };
+  list.forEach((p, i) => {
+    const b = blockOf(p, S, heads, counter);
+    if (b.hd !== undefined) {
+      heads.push({ level: Number(p.kind.slice(1)), title: plain(p.node)[0].trim(), id: (p.node.attrs && p.node.attrs.id) || '', block: i });
+    }
+    blocks.push(b);
+  });
+  const lay = layoutPages(blocks, heads.length, S.page);
+  heads.forEach((h, i) => { h.at = lay.starts[i]; });
+  return {
+    words, chars, notes,
+    pages: round2(lay.end), total: lay.total, heads,
+    breaks: lay.breaks.filter(b => b[0] >= lead).map(b => [b[0] - lead, b[1], b[2]]),
+    empty: false,
+  };
+}
+
+/** Mots et signes seulement (rapide : à chaque frappe). */
+export function count(doc) {
+  let words = 0;
+  let chars = 0;
+  for (const p of flat(doc)) {
+    if (p.kind === 'scene' || p.kind === 'page') continue;
+    const [text, nts] = plain(p.node);
+    words += countWords(text);
+    chars += signs(text);
+    for (const t of nts) { words += countWords(t); chars += signs(t); }
+  }
+  return { words, chars };
+}
+
+/**
+ * Les pages d'un chapitre réparties entre ses sous-parties du plan.
+ *   m     mesure du texte (measure)
+ *   subs  [{ id, title, target }] dans l'ordre du plan
+ * Un titre de premier niveau est relié à une sous-partie par son identifiant, sinon par son titre. Le texte
+ * placé sous un titre non relié va à la sous-partie qui précède ; le texte d'avant le premier titre relié va à
+ * la première sous-partie reliée ; sans aucun titre relié, le texte remplit les sous-parties dans l'ordre,
+ * chacune jusqu'à son objectif. Rien ne se perd : la somme est la longueur du texte.
+ * Renvoie { parts: Map(id → pages), links: [[rang du titre, id]] }.
+ */
+export function shareOut(m, subs) {
+  const parts = new Map(subs.map(s => [s.id, 0]));
+  const links = new Map();
+  if (!subs.length || !(m.pages > 0)) return { parts, links: [] };
+  const tops = m.heads.map((h, i) => ({ ...h, i })).filter(h => h.level === 1);
+  const taken = new Set();
+  for (const h of tops) if (h.id && parts.has(h.id) && !taken.has(h.id)) { links.set(h.i, h.id); taken.add(h.id); }
+  for (const h of tops) {
+    if (links.has(h.i) || !h.title) continue;
+    let best = null;
+    let score = 0.6;
+    for (const s of subs) {
+      if (taken.has(s.id)) continue;
+      const sc = titleScore(h.title, s.title);
+      if (sc > score) { best = s; score = sc; }
+    }
+    if (best) { links.set(h.i, best.id); taken.add(best.id); }
+  }
+  let loose = tops.length ? tops[0].at : m.pages;
+  let last = null;
+  let firstLinked = null;
+  tops.forEach((h, k) => {
+    const end = k + 1 < tops.length ? tops[k + 1].at : m.pages;
+    const span = Math.max(0, end - h.at);
+    const id = links.get(h.i);
+    if (id) { parts.set(id, parts.get(id) + span); last = id; if (!firstLinked) firstLinked = id; }
+    else if (last) parts.set(last, parts.get(last) + span);
+    else loose += span;
+  });
+  if (loose > 0) {
+    if (firstLinked) parts.set(firstLinked, parts.get(firstLinked) + loose);
+    else {
+      let rest = loose;
+      subs.forEach((s, k) => {
+        const room = k === subs.length - 1 ? Infinity : Math.max(0, Number(s.target) || 0);
+        const put = Math.min(rest, room);
+        parts.set(s.id, parts.get(s.id) + put);
+        rest -= put;
+      });
+    }
+  }
+  // Arrondi au centième, l'écart reporté sur la plus longue : la somme reste la longueur du texte
+  let sum = 0;
+  let big = subs[0].id;
+  for (const [id, v] of parts) { const r = round2(v); parts.set(id, r); sum += r; if (r > parts.get(big)) big = id; }
+  const drift = round2(m.pages - sum);
+  if (drift && parts.get(big) + drift >= 0) parts.set(big, round2(parts.get(big) + drift));
+  return { parts, links: [...links] };
+}
+
+/** Les empreintes du texte, phrase par phrase (prints.js) : pour dire ce qui a été écrit, retravaillé, coupé. */
+export function printsOf(doc) {
+  const pr = printer();
+  for (const p of flat(doc)) {
+    if (p.kind === 'scene' || p.kind === 'page') continue;
+    const [text, nts] = plain(p.node);
+    pr.add(text, 0);
+    for (const t of nts) pr.add(t, 0);
+  }
+  return pr.done();
+}
+
+/* ------------------------------------------------------------
+   EXPORT — texte brut, Markdown, HTML
+------------------------------------------------------------ */
+/**
+ * Un manuscrit à exporter : { title, chapters: [{ title, doc }] }.
+ * Texte brut : les paragraphes séparés par une ligne vide, les notes regroupées à la fin de chaque chapitre.
+ */
+export function toText(book) {
+  const out = [];
+  if (book.title) out.push(String(book.title).toUpperCase(), '');
+  for (const ch of book.chapters) {
+    const notes = [];
+    if (ch.title) out.push(ch.title, '');
+    for (const p of flat(ch.doc)) {
+      if (p.kind === 'page') continue;
+      if (p.kind === 'scene') { out.push(SCENE, ''); continue; }
+      let line = '';
+      for (const c of p.node.content || []) {
+        if (c.type === 'text') line += c.text;
+        else if (c.type === 'hard_break') line += '\n';
+        else if (c.type === 'footnote') { notes.push((c.content || []).map(x => x.text || '').join('')); line += `[${notes.length}]`; }
+      }
+      const lead = p.list === 'ol' ? `${p.num}. ` : p.list === 'ul' ? '- ' : '';
+      out.push('  '.repeat(Math.max(0, p.depth - 1)) + lead + line, '');
+    }
+    if (notes.length) { out.push('Notes', ''); notes.forEach((t, i) => out.push(`[${i + 1}] ${t}`)); out.push(''); }
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+}
+
+const mdEscape = s => s.replace(/([\\`*_[\]<>])/g, '\\$1');
+
+function mdInline(node, notes) {
+  let out = '';
+  for (const c of (node && node.content) || []) {
+    if (c.type === 'hard_break') { out += '  \n'; continue; }
+    if (c.type === 'footnote') {
+      if (notes) { notes.push(mdInline(c, null)); out += `[^${notes.length}]`; }
+      continue;
+    }
+    if (c.type !== 'text') continue;
+    // Les blancs en bord de passage restent hors des marques : « **gras** suite », jamais « **gras **suite »
+    const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(c.text);
+    let t = mdEscape(m[2]);
+    if (t) {
+      if (has(c, 'sup')) t = `<sup>${t}</sup>`;
+      if (has(c, 'sub')) t = `<sub>${t}</sub>`;
+      if (has(c, 'highlight')) t = `==${t}==`;
+      if (has(c, 'strike')) t = `~~${t}~~`;
+      if (has(c, 'underline')) t = `<u>${t}</u>`;
+      if (has(c, 'em')) t = `*${t}*`;
+      if (has(c, 'strong')) t = `**${t}**`;
+      const href = hrefOf(c);
+      if (href) t = `[${t}](${href.replace(/[()\s]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'))})`;
+    }
+    out += m[1] + t + m[3];
+  }
+  return out;
+}
+
+/** Markdown : titres en #, notes en [^n], listes, citations. */
+export function toMarkdown(book) {
+  const out = [];
+  if (book.title) out.push(`# ${mdEscape(String(book.title))}`, '');
+  const shift = book.title ? 1 : 0;
+  let n = 0;
+  for (const ch of book.chapters) {
+    const notes = [];
+    if (ch.title) out.push(`${'#'.repeat(1 + shift)} ${mdEscape(ch.title)}`, '');
+    let prevItem = false;
+    for (const p of flat(ch.doc)) {
+      if (p.kind === 'page') continue;
+      const item = p.kind === 'item';
+      if (prevItem && !item && out[out.length - 1] !== '') out.push('');
+      prevItem = item;
+      if (p.kind === 'scene') { out.push(SCENE, ''); continue; }
+      const local = [];
+      let text = mdInline(p.node, local);
+      // La numérotation des notes court sur tout le manuscrit
+      text = text.replace(/\[\^(\d+)\]/g, (_, k) => `[^${n + Number(k)}]`);
+      local.forEach((t, i) => notes.push(`[^${n + i + 1}]: ${t}`));
+      n += local.length;
+      if (p.kind[0] === 'h') out.push(`${'#'.repeat(Number(p.kind[1]) + 1 + shift)} ${text}`, '');
+      else if (p.kind === 'quote') out.push(`> ${text.replace(/\n/g, '\n> ')}`, '');
+      else if (item) {
+        const pad = '    '.repeat(Math.max(0, p.depth - 1));
+        out.push(pad + (p.list === 'ol' ? `${p.num}. ` : p.list === 'ul' ? '- ' : '  ') + text.replace(/\n/g, `\n${pad}  `));
+      } else out.push(/^(#{1,6}\s|>|[-+]\s|\d+[.)]\s)/.test(text) ? '\\' + text : text, '');
+    }
+    if (prevItem) out.push('');
+    if (notes.length) out.push(...notes, '');
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+}
+
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+function htmlInline(node, notes) {
+  let out = '';
+  for (const c of (node && node.content) || []) {
+    if (c.type === 'hard_break') { out += '<br>'; continue; }
+    if (c.type === 'footnote') {
+      if (notes) {
+        notes.push(htmlInline(c, null));
+        const k = notes.base + notes.length;
+        out += `<sup class="appel"><a id="appel-${k}" href="#note-${k}">${k}</a></sup>`;
+      }
+      continue;
+    }
+    if (c.type !== 'text') continue;
+    let t = esc(c.text);
+    if (has(c, 'highlight')) t = `<mark>${t}</mark>`;
+    if (has(c, 'sub')) t = `<sub>${t}</sub>`;
+    if (has(c, 'sup')) t = `<sup>${t}</sup>`;
+    if (has(c, 'strike')) t = `<s>${t}</s>`;
+    if (has(c, 'underline')) t = `<u>${t}</u>`;
+    if (has(c, 'em')) t = `<em>${t}</em>`;
+    if (has(c, 'strong')) t = `<strong>${t}</strong>`;
+    const href = hrefOf(c);
+    if (href) t = `<a href="${esc(href)}">${t}</a>`;
+    out += t;
+  }
+  return out;
+}
+
+/** Le corps HTML d'un manuscrit (sans <html> ni styles) : sert à l'impression et à la page exportée. */
+export function toHtmlBody(book) {
+  const out = [];
+  if (book.title) out.push(`<h1 class="titre-ouvrage">${esc(book.title)}</h1>`);
+  const notes = [];
+  notes.base = 0;
+  for (const ch of book.chapters) {
+    out.push('<section class="chapitre">');
+    if (ch.title) out.push(`<h1>${esc(ch.title)}</h1>`);
+    const open = [];           // listes ouvertes : ['ul' | 'ol', …]
+    const close = to => { while (open.length > to) out.push(`</li></${open.pop()}>`); };
+    let quote = false;
+    const local = [];
+    local.base = notes.base;
+    for (const p of flat(ch.doc)) {
+      const inner = p.kind === 'scene' || p.kind === 'page' ? '' : htmlInline(p.node, local);
+      const al = p.align ? ` style="text-align:${p.align}"` : '';
+      if (p.kind !== 'quote' && quote) { out.push('</blockquote>'); quote = false; }
+      if (p.kind === 'item') {
+        if (p.list) {
+          if (open.length > p.depth) close(p.depth);
+          if (open.length === p.depth && open[open.length - 1] !== p.list) close(p.depth - 1);
+          if (open.length === p.depth) out.push('</li><li>');
+          while (open.length < p.depth) {
+            const start = p.list === 'ol' && p.num > 1 && open.length === p.depth - 1 ? ` start="${p.num}"` : '';
+            out.push(`<${p.list}${start}><li>`);
+            open.push(p.list);
+          }
+        }
+        out.push(`<p${al}>${inner}</p>`);
+        continue;
+      }
+      close(0);
+      if (p.kind === 'quote') { if (!quote) { out.push('<blockquote>'); quote = true; } out.push(`<p${al}>${inner}</p>`); }
+      else if (p.kind === 'scene') out.push('<p class="separateur">* * *</p>');
+      else if (p.kind === 'page') out.push('<div class="saut-de-page"></div>');
+      else if (p.kind[0] === 'h') out.push(`<h${Number(p.kind[1]) + 1}${al}>${inner}</h${Number(p.kind[1]) + 1}>`);
+      else out.push(`<p${al}>${inner}</p>`);
+    }
+    close(0);
+    if (quote) out.push('</blockquote>');
+    if (local.length) {
+      out.push('<ol class="notes"' + (local.base ? ` start="${local.base + 1}"` : '') + '>');
+      local.forEach((t, i) => { const k = local.base + i + 1; out.push(`<li id="note-${k}">${t} <a class="retour" href="#appel-${k}" aria-label="Retour au texte">↩</a></li>`); });
+      out.push('</ol>');
+    }
+    notes.base += local.length;
+    out.push('</section>');
+  }
+  return out.join('\n');
+}
+
+/** Les règles CSS de la feuille (écran d'export et impression). */
+export function sheetCss(layout, scope = 'body') {
+  const S = sheetOf(layout);
+  const L = S.layout;
+  const fam = { 'Times New Roman': '"Times New Roman", Times, "Liberation Serif", Tinos, serif', Arial: 'Arial, Helvetica, "Liberation Sans", Arimo, sans-serif', Georgia: 'Georgia, "Times New Roman", serif', Calibri: 'Calibri, Carlito, "Segoe UI", Arial, sans-serif' }[L.font];
+  // L'interligne « simple » d'un traitement de texte dépend de la police (1,15 fois le corps en Times ou Arial)
+  const lh = v => (v * fontOf(L.font).lh).toFixed(3);
+  const h = (st, tag) => `${scope} ${tag}{font-size:${st.z}pt;line-height:${lh(st.lv)};margin:${st.sb}pt 0 ${st.sa}pt;font-weight:bold;${st.i ? 'font-style:italic;' : ''}text-align:left;break-after:avoid;page-break-after:avoid}`;
+  return [
+    `${scope}{font-family:${fam};font-size:${S.body.z}pt;line-height:${lh(S.body.lv)};color:#000}`,
+    `${scope} p{margin:0 0 ${S.body.sa}pt;text-indent:${S.body.fi}pt;text-align:${L.align === 'justify' ? 'justify' : 'left'};orphans:2;widows:2}`,
+    `${scope} h1{font-size:${S.title.z}pt;line-height:${lh(S.title.lv)};margin:0 0 ${S.title.sa}pt;font-weight:bold;text-align:left}`,
+    h(S.h1, 'h2'), h(S.h2, 'h3'), h(S.h3, 'h4'),
+    `${scope} blockquote{margin:${S.quote.sb}pt ${QUOTE_IN}pt ${S.quote.sa}pt;font-size:${S.quote.z}pt;line-height:${lh(S.quote.lv)}}`,
+    `${scope} blockquote p{text-indent:0}`,
+    `${scope} ul,${scope} ol{margin:0;padding-left:${LIST_IN}pt}`,
+    `${scope} li p{text-indent:0}`,
+    `${scope} .separateur{text-align:center;text-indent:0;margin:${S.scene.sb}pt 0 ${S.scene.sa}pt}`,
+    `${scope} .saut-de-page{break-after:page;page-break-after:always}`,
+    `${scope} .chapitre{break-before:page;page-break-before:always}`,
+    `${scope} .chapitre:first-child{break-before:auto;page-break-before:auto}`,
+    `${scope} .titre-ouvrage{font-size:${S.title.z + 4}pt;text-align:center;margin:30% 0 0;break-after:page;page-break-after:always}`,
+    `${scope} .appel a{color:inherit;text-decoration:none}`,
+    `${scope} .notes{font-size:${S.note.z}pt;line-height:${lh(1)};margin:18pt 0 0;padding:6pt 0 0 ${LIST_IN / 2}pt;border-top:0.5pt solid #000}`,
+    `${scope} .notes .retour{text-decoration:none;color:inherit}`,
+    `${scope} mark{background:#fff3a3;color:inherit}`,
+    `${scope} a{color:#0b4f6c}`,
+    `@page{size:A4;margin:${L.margin}cm}`,
+    `@media print{${scope} .notes .retour{display:none}}`,
+  ].join('\n');
+}
+
+/** Une page HTML complète, autonome. */
+export function toHtml(book, layout) {
+  const title = esc(book.title || (book.chapters[0] && book.chapters[0].title) || 'Texte');
+  return `<!DOCTYPE html>\n<html lang="fr">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${title}</title>\n<style>\nbody{max-width:16cm;margin:2.5cm auto;padding:0 1cm}\n${sheetCss(layout)}\n@media print{body{max-width:none;margin:0;padding:0}}\n</style>\n</head>\n<body>\n${toHtmlBody(book)}\n</body>\n</html>\n`;
+}
+
+/* ------------------------------------------------------------
+   EXPORT — Word (.docx)
+------------------------------------------------------------ */
+const xml = s => String(s).replace(CONTROL, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const tw = pt => Math.round(pt * 20);          // points → vingtièmes de point
+const W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+const XML_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+
+function docxRuns(node, ctx, inNote = false) {
+  let out = '';
+  for (const c of (node && node.content) || []) {
+    if (c.type === 'hard_break') { out += '<w:r><w:br/></w:r>'; continue; }
+    if (c.type === 'footnote') {
+      if (inNote) continue;
+      ctx.notes.push(c);
+      out += `<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteReference w:id="${ctx.notes.length}"/></w:r>`;
+      continue;
+    }
+    if (c.type !== 'text' || !c.text) continue;
+    const href = hrefOf(c);
+    let rpr = '';
+    if (href) rpr += '<w:rStyle w:val="Hyperlink"/>';
+    if (has(c, 'strong')) rpr += '<w:b/>';
+    if (has(c, 'em')) rpr += '<w:i/>';
+    if (has(c, 'strike')) rpr += '<w:strike/>';
+    if (has(c, 'highlight')) rpr += '<w:highlight w:val="yellow"/>';
+    if (has(c, 'underline')) rpr += '<w:u w:val="single"/>';
+    if (has(c, 'sup')) rpr += '<w:vertAlign w:val="superscript"/>';
+    else if (has(c, 'sub')) rpr += '<w:vertAlign w:val="subscript"/>';
+    // Une tabulation est un élément à part ; le reste du texte garde ses espaces
+    const pieces = c.text.split('\t').map(t => (t ? `<w:t xml:space="preserve">${xml(t)}</w:t>` : '')).join('<w:tab/>');
+    const run = `<w:r>${rpr ? `<w:rPr>${rpr}</w:rPr>` : ''}${pieces}</w:r>`;
+    if (href) {
+      let id = ctx.links.indexOf(href);
+      if (id < 0) { ctx.links.push(href); id = ctx.links.length - 1; }
+      out += `<w:hyperlink r:id="rIdL${id + 1}">${run}</w:hyperlink>`;
+    } else out += run;
+  }
+  return out;
+}
+
+const JC = { left: 'left', center: 'center', right: 'right' };
+
+function docxBody(book, ctx) {
+  const out = [];
+  if (book.title) out.push(`<w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t xml:space="preserve">${xml(book.title)}</w:t></w:r></w:p>`);
+  let firstChapter = !book.title;
+  for (const ch of book.chapters) {
+    if (ch.title) {
+      out.push(`<w:p><w:pPr><w:pStyle w:val="Heading1"/>${firstChapter ? '' : '<w:pageBreakBefore/>'}</w:pPr><w:r><w:t xml:space="preserve">${xml(ch.title)}</w:t></w:r></w:p>`);
+    } else if (!firstChapter) out.push('<w:p><w:r><w:br w:type="page"/></w:r></w:p>');
+    firstChapter = false;
+    let lastList = null;       // [nature, profondeur] de la liste en cours, pour ne renuméroter qu'au début d'une liste
+    const numOf = [];          // numId par profondeur
+    for (const p of flat(ch.doc)) {
+      if (p.kind !== 'item') { lastList = null; numOf.length = 0; }
+      if (p.kind === 'page') { out.push('<w:p><w:r><w:br w:type="page"/></w:r></w:p>'); continue; }
+      if (p.kind === 'scene') { out.push('<w:p><w:pPr><w:pStyle w:val="Separateur"/></w:pPr><w:r><w:t>* * *</w:t></w:r></w:p>'); continue; }
+      let ppr = '';
+      if (p.kind[0] === 'h') ppr += `<w:pStyle w:val="Heading${Number(p.kind[1]) + 1}"/>`;
+      else if (p.kind === 'quote') ppr += '<w:pStyle w:val="Quote"/>';
+      else if (p.kind === 'item') {
+        ppr += '<w:pStyle w:val="ListParagraph"/>';
+        if (p.list) {
+          numOf.length = p.depth;
+          const fresh = !lastList || lastList[1] < p.depth || numOf[p.depth - 1] === undefined || numOf[p.depth - 1].list !== p.list;
+          if (fresh || (p.list === 'ol' && p.num === 1 && lastList && lastList[1] === p.depth && lastList[2] !== p.num - 1)) {
+            if (p.list === 'ul') numOf[p.depth - 1] = { list: 'ul', id: 1 };
+            else { ctx.lists.push(p.num); numOf[p.depth - 1] = { list: 'ol', id: ctx.lists.length + 1 }; }
+          }
+          lastList = [p.list, p.depth, p.num];
+          ppr += `<w:numPr><w:ilvl w:val="${Math.min(8, p.depth - 1)}"/><w:numId w:val="${numOf[p.depth - 1].id}"/></w:numPr>`;
+        } else ppr += `<w:ind w:left="${tw(LIST_IN * p.depth)}"/>`;
+      }
+      if (p.align && JC[p.align]) ppr += `<w:jc w:val="${JC[p.align]}"/>`;
+      out.push(`<w:p>${ppr ? `<w:pPr>${ppr}</w:pPr>` : ''}${docxRuns(p.node, ctx)}</w:p>`);
+    }
+  }
+  return out.join('');
+}
+
+function docxStyles(S) {
+  const half = z => Math.round(z * 2);
+  const line = lv => Math.round(lv * 240);
+  const font = xml(S.font);
+  const heading = (id, name, st, lvl) => `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${name}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="${tw(st.sb)}" w:after="${tw(st.sa)}" w:line="${line(st.lv)}" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="left"/><w:outlineLvl w:val="${lvl}"/></w:pPr><w:rPr><w:b/>${st.i ? '<w:i/>' : ''}<w:sz w:val="${half(st.z)}"/><w:szCs w:val="${half(st.z)}"/></w:rPr></w:style>`;
+  return `${XML_HEAD}<w:styles ${W_NS}>`
+    + `<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:eastAsia="${font}" w:cs="${font}"/><w:kern w:val="0"/><w:sz w:val="${half(S.body.z)}"/><w:szCs w:val="${half(S.body.z)}"/><w:lang w:val="fr-FR" w:eastAsia="fr-FR" w:bidi="ar-SA"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>`
+    + `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:pPr><w:widowControl/><w:spacing w:after="${tw(S.body.sa)}" w:line="${line(S.body.lv)}" w:lineRule="auto"/>${S.body.fi ? `<w:ind w:firstLine="${tw(S.body.fi)}"/>` : ''}<w:jc w:val="${S.body.jc}"/></w:pPr></w:style>`
+    + '<w:style w:type="character" w:default="1" w:styleId="DefaultParagraphFont"><w:name w:val="Default Paragraph Font"/><w:uiPriority w:val="1"/><w:semiHidden/></w:style>'
+    + `<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="${tw(200)}" w:after="0" w:line="${line(1.15)}" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:rPr><w:b/><w:sz w:val="${half(S.title.z + 4)}"/><w:szCs w:val="${half(S.title.z + 4)}"/></w:rPr></w:style>`
+    + heading('Heading1', 'heading 1', S.title, 0) + heading('Heading2', 'heading 2', S.h1, 1) + heading('Heading3', 'heading 3', S.h2, 2) + heading('Heading4', 'heading 4', S.h3, 3)
+    + `<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="${tw(S.quote.sb)}" w:after="${tw(S.quote.sa)}" w:line="${line(S.quote.lv)}" w:lineRule="auto"/><w:ind w:left="${tw(S.quote.il)}" w:right="${tw(S.quote.ir)}" w:firstLine="0"/></w:pPr><w:rPr><w:sz w:val="${half(S.quote.z)}"/><w:szCs w:val="${half(S.quote.z)}"/></w:rPr></w:style>`
+    + '<w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:ind w:left="720" w:firstLine="0"/><w:contextualSpacing/></w:pPr></w:style>'
+    + `<w:style w:type="paragraph" w:styleId="Separateur"><w:name w:val="Séparateur"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:before="${tw(S.scene.sb)}" w:after="${tw(S.scene.sa)}"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr></w:style>`
+    + `<w:style w:type="paragraph" w:styleId="FootnoteText"><w:name w:val="footnote text"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/></w:pPr><w:rPr><w:sz w:val="${half(S.note.z)}"/><w:szCs w:val="${half(S.note.z)}"/></w:rPr></w:style>`
+    + '<w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>'
+    + '<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr></w:style>'
+    + '<w:style w:type="paragraph" w:styleId="Footer"><w:name w:val="footer"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr></w:style>'
+    + '</w:styles>';
+}
+
+function docxNumbering(lists) {
+  const lvl = (i, fmt, text) => `<w:lvl w:ilvl="${i}"><w:start w:val="1"/><w:numFmt w:val="${fmt}"/><w:lvlText w:val="${text}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${720 * (i + 1)}" w:hanging="360"/></w:pPr></w:lvl>`;
+  const bullets = Array.from({ length: 9 }, (_, i) => lvl(i, 'bullet', BULLETS[i % 3])).join('');
+  const fmts = ['decimal', 'lowerLetter', 'lowerRoman'];
+  const numbers = Array.from({ length: 9 }, (_, i) => lvl(i, fmts[i % 3], `%${i + 1}.`)).join('');
+  let nums = '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>';
+  lists.forEach((start, k) => {
+    nums += `<w:num w:numId="${k + 2}"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="${start}"/></w:lvlOverride></w:num>`;
+  });
+  return `${XML_HEAD}<w:numbering ${W_NS}><w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="hybridMultilevel"/>${bullets}</w:abstractNum><w:abstractNum w:abstractNumId="1"><w:multiLevelType w:val="hybridMultilevel"/>${numbers}</w:abstractNum>${nums}</w:numbering>`;
+}
+
+/**
+ * Le manuscrit en .docx : chaque chapitre sur une nouvelle page, sous un « Titre 1 » ; les titres du texte en
+ * « Titre 2 » à « Titre 4 » ; notes de bas de page, listes, citations, numéros de page.
+ * Renvoie Promise<Uint8Array>.
+ */
+export async function toDocx(book, layout, now = new Date()) {
+  const S = sheetOf(layout);
+  const ctx = { notes: [], links: [], lists: [] };
+  const body = docxBody(book, ctx);
+  const m = tw(S.page.mt);
+  const sect = `<w:sectPr><w:footerReference w:type="default" r:id="rId5"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="${m}" w:right="${m}" w:bottom="${m}" w:left="${m}" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr>`;
+  const document = `${XML_HEAD}<w:document ${W_NS}><w:body>${body || '<w:p/>'}${sect}</w:body></w:document>`;
+
+  const sepPara = kind => `<w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/></w:pPr><w:r><w:${kind}/></w:r></w:p>`;
+  let footnotes = `${XML_HEAD}<w:footnotes ${W_NS}><w:footnote w:type="separator" w:id="-1">${sepPara('separator')}</w:footnote><w:footnote w:type="continuationSeparator" w:id="0">${sepPara('continuationSeparator')}</w:footnote>`;
+  ctx.notes.forEach((nn, i) => {
+    footnotes += `<w:footnote w:id="${i + 1}"><w:p><w:pPr><w:pStyle w:val="FootnoteText"/></w:pPr><w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> </w:t></w:r>${docxRuns(nn, ctx, true)}</w:p></w:footnote>`;
+  });
+  footnotes += '</w:footnotes>';
+
+  const footer = `${XML_HEAD}<w:ftr ${W_NS}><w:p><w:pPr><w:pStyle w:val="Footer"/></w:pPr><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>`;
+  const settings = `${XML_HEAD}<w:settings ${W_NS}><w:defaultTabStop w:val="709"/><w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr><w:compat><w:doNotUseHTMLParagraphAutoSpacing/><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat><w:themeFontLang w:val="fr-FR"/></w:settings>`;
+
+  const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  let rels = `${XML_HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`
+    + `<Relationship Id="rId1" Type="${REL}/styles" Target="styles.xml"/><Relationship Id="rId2" Type="${REL}/settings" Target="settings.xml"/>`
+    + `<Relationship Id="rId3" Type="${REL}/numbering" Target="numbering.xml"/><Relationship Id="rId4" Type="${REL}/footnotes" Target="footnotes.xml"/>`
+    + `<Relationship Id="rId5" Type="${REL}/footer" Target="footer1.xml"/>`;
+  ctx.links.forEach((href, i) => { rels += `<Relationship Id="rIdL${i + 1}" Type="${REL}/hyperlink" Target="${xml(href)}" TargetMode="External"/>`; });
+  rels += '</Relationships>';
+
+  // Les totaux, tels que Word les afficherait : le Journal les relit si le fichier lui est redonné à suivre
+  let words = 0;
+  let chars = 0;
+  let pages = 0;
+  for (const ch of book.chapters) {
+    const mm = measure(ch.doc, layout, { title: ch.title });
+    words += mm.words + countWords(ch.title || '');
+    chars += mm.chars;
+    pages += mm.total;
+  }
+  if (book.title) pages += 1;
+  const stamp = now.toISOString().replace(/\.\d+Z$/, 'Z');
+  const core = `${XML_HEAD}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${xml(book.title || (book.chapters[0] && book.chapters[0].title) || '')}</dc:title><dcterms:created xsi:type="dcterms:W3CDTF">${stamp}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${stamp}</dcterms:modified></cp:coreProperties>`;
+  const app = `${XML_HEAD}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Le Journal de Bord</Application><Pages>${Math.max(1, pages)}</Pages><Words>${words}</Words><Characters>${chars}</Characters></Properties>`;
+
+  const CT = 'application/vnd.openxmlformats-officedocument.wordprocessingml';
+  const types = `${XML_HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>`
+    + `<Override PartName="/word/document.xml" ContentType="${CT}.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="${CT}.styles+xml"/>`
+    + `<Override PartName="/word/settings.xml" ContentType="${CT}.settings+xml"/><Override PartName="/word/numbering.xml" ContentType="${CT}.numbering+xml"/>`
+    + `<Override PartName="/word/footnotes.xml" ContentType="${CT}.footnotes+xml"/><Override PartName="/word/footer1.xml" ContentType="${CT}.footer+xml"/>`
+    + '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>';
+  const root = `${XML_HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/><Relationship Id="rId3" Type="${REL}/extended-properties" Target="docProps/app.xml"/></Relationships>`;
+
+  return makeZip([
+    ['[Content_Types].xml', types],
+    ['_rels/.rels', root],
+    ['word/document.xml', document],
+    ['word/_rels/document.xml.rels', rels],
+    ['word/styles.xml', docxStyles(S)],
+    ['word/settings.xml', settings],
+    ['word/numbering.xml', docxNumbering(ctx.lists)],
+    ['word/footnotes.xml', footnotes],
+    ['word/footer1.xml', footer],
+    ['docProps/core.xml', core],
+    ['docProps/app.xml', app],
+  ], now);
+}
+
+/* ------------------------------------------------------------
+   IMPORT — texte brut et Markdown
+   Les imports rendent { content: [blocs], lost: { tables, images } } ; les titres y gardent leur niveau
+   d'origine (1 à 6), ramené ensuite à celui d'un chapitre (asChapter) ou de plusieurs (asChapters).
+------------------------------------------------------------ */
+const para = (content = [], align = null) => withContent({ type: 'paragraph', attrs: { align } }, content);
+const txt = (text, marks) => (marks && marks.length ? { type: 'text', text, marks } : { type: 'text', text });
+
+/** Texte brut : un paragraphe par ligne non vide (ou par bloc séparé d'une ligne vide, si le texte est coupé à la marge). */
+export function fromPlain(text) {
+  const src = String(text || '').replace(/\r\n?/g, '\n').replace(CONTROL, '');
+  const blocks = src.split(/\n{2,}/).map(b => b.trim()).filter(Boolean);
+  // Un texte « dur » (lignes coupées à 70-80 signes) : les lignes d'un même bloc forment un paragraphe
+  const lines = src.split('\n').filter(l => l.trim());
+  const wrapped = lines.length > 8 && blocks.length > 1 && lines.filter(l => l.length > 85).length < lines.length * 0.05
+    && lines.filter(l => l.length >= 55).length > lines.length * 0.5;
+  const content = [];
+  for (const b of blocks) {
+    if (/^(\*\s*){3,}$|^-{3,}$|^_{3,}$|^#\s*$/.test(b)) { content.push({ type: 'scene_break' }); continue; }
+    if (wrapped) content.push(para([txt(b.replace(/\s*\n\s*/g, ' '))]));
+    else for (const l of b.split('\n')) if (l.trim()) content.push(para([txt(l.trim())]));
+  }
+  return { content, lost: { tables: 0, images: 0 } };
+}
+
+function mdSpans(src, notes) {
+  const out = [];
+  const push = (text, marks) => { if (text) out.push(txt(text, marks)); };
+  const re = /(\\[\\`*_[\]<>#~=])|(\*\*|__)(?=\S)([\s\S]+?)\2|(\*|_)(?=\S)([\s\S]+?)\4(?![\p{L}\p{N}])|~~([\s\S]+?)~~|==([\s\S]+?)==|<u>([\s\S]+?)<\/u>|<sup>([\s\S]+?)<\/sup>|<sub>([\s\S]+?)<\/sub>|\[\^([^\]\s]+)\]|!\[[^\]]*\]\([^)]*\)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|( {2,}\n|\\\n|<br\s*\/?>)/gu;
+  const walk = (s, marks) => {
+    let at = 0;
+    let m;
+    const r = new RegExp(re.source, re.flags);
+    while ((m = r.exec(s))) {
+      push(s.slice(at, m.index).replace(/\n/g, ' '), marks);
+      at = r.lastIndex;
+      const add = t => [...marks, { type: t }];
+      if (m[1]) push(m[1][1], marks);
+      else if (m[2]) walk(m[3], add('strong'));
+      else if (m[4]) walk(m[5], add('em'));
+      else if (m[6] !== undefined) walk(m[6], add('strike'));
+      else if (m[7] !== undefined) walk(m[7], add('highlight'));
+      else if (m[8] !== undefined) walk(m[8], add('underline'));
+      else if (m[9] !== undefined) walk(m[9], add('sup'));
+      else if (m[10] !== undefined) walk(m[10], add('sub'));
+      else if (m[11] !== undefined) {
+        const body = notes && notes.get(m[11]);
+        if (body !== undefined) out.push({ type: 'footnote', content: mdSpans(body, null).filter(x => x.type === 'text') });
+      } else if (m[12] !== undefined) {
+        const href = safeHref(m[13]);
+        walk(m[12], href ? [...marks, { type: 'link', attrs: { href } }] : marks);
+      } else if (m[14]) out.push({ type: 'hard_break' });
+      else if (/^!\[/.test(m[0]) && notes) notes.images = (notes.images || 0) + 1;
+    }
+    push(s.slice(at).replace(/\n/g, ' '), marks);
+  };
+  walk(String(src), []);
+  return out;
+}
+
+/** Markdown : titres, emphases, listes (imbriquées), citations, notes [^n], séparateurs. */
+export function fromMarkdown(text) {
+  const src = String(text || '').replace(/\r\n?/g, '\n').replace(CONTROL, '').replace(/^---\n[\s\S]*?\n---\n/, '');
+  const notes = new Map();
+  const lines = [];
+  // Les définitions de notes sortent du texte
+  const raw = src.split('\n');
+  for (let i = 0; i < raw.length; i++) {
+    const m = /^\[\^([^\]\s]+)\]:\s*(.*)$/.exec(raw[i]);
+    if (!m) { lines.push(raw[i]); continue; }
+    let body = m[2];
+    while (i + 1 < raw.length && /^( {2,}|\t)\S/.test(raw[i + 1])) body += ' ' + raw[++i].trim();
+    notes.set(m[1], body);
+  }
+  let tables = 0;
+  const content = [];
+  const stack = [];           // listes ouvertes : { indent, node }
+  let buf = [];
+  let quote = [];
+  const flushPara = () => {
+    if (!buf.length) return;
+    const spans = mdSpans(buf.join('\n').replace(/\s+$/, ''), notes);
+    buf = [];
+    if (!spans.length && !stack.length) return;          // une image seule, par exemple : rien à garder
+    const node = para(spans);
+    if (stack.length) { const li = stack[stack.length - 1].node.content; li[li.length - 1].content.push(node); } else content.push(node);
+  };
+  const flushQuote = () => {
+    if (!quote.length) return;
+    const paras = quote.join('\n').split(/\n\s*\n/).map(q => q.trim()).filter(Boolean).map(q => para(mdSpans(q, notes)));
+    quote = [];
+    if (paras.length) content.push({ type: 'blockquote', content: paras });
+  };
+  const closeLists = () => { flushPara(); stack.length = 0; };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^\s*```|^\s*~~~/.test(line)) {          // bloc de code : gardé comme du texte, ligne à ligne
+      closeLists(); flushQuote();
+      i++;
+      while (i < lines.length && !/^\s*```|^\s*~~~/.test(lines[i])) { if (lines[i].trim()) content.push(para([txt(lines[i])])); i++; }
+      continue;
+    }
+    if (!line.trim()) { flushPara(); flushQuote(); continue; }
+    const q = /^\s{0,3}>\s?(.*)$/.exec(line);
+    if (q) { closeLists(); quote.push(q[1]); continue; }
+    flushQuote();
+    const h = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
+    if (h) {
+      closeLists();
+      content.push(withContent({ type: 'heading', attrs: { level: h[1].length, id: null, align: null } }, mdSpans(h[2], notes).filter(x => x.type === 'text')));
+      continue;
+    }
+    // Titre souligné (=== ou ---) sous une ligne de texte
+    if (buf.length === 1 && !stack.length && /^\s{0,3}(=+|-+)\s*$/.test(line)) {
+      const level = line.trim()[0] === '=' ? 1 : 2;
+      content.push(withContent({ type: 'heading', attrs: { level, id: null, align: null } }, mdSpans(buf[0], notes).filter(x => x.type === 'text')));
+      buf = [];
+      continue;
+    }
+    if (/^\s{0,3}((\*\s*){3,}|(-\s*){3,}|(_\s*){3,})$/.test(line)) { closeLists(); content.push({ type: 'scene_break' }); continue; }
+    if (/^\s*\|.*\|\s*$/.test(line)) {           // tableau : chaque ligne devient un paragraphe
+      closeLists();
+      if (/^\s*\|[\s:|-]+\|\s*$/.test(line)) continue;
+      if (!/^\s*\|/.test(lines[i - 1] || '')) tables++;
+      content.push(para(mdSpans(line.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim()).join('\t'), notes)));
+      continue;
+    }
+    const li = /^(\s*)([-+*]|\d{1,9}[.)])\s+(.*)$/.exec(line);
+    if (li) {
+      flushPara();
+      const indent = li[1].replace(/\t/g, '    ').length;
+      const ordered = /\d/.test(li[2]);
+      while (stack.length && stack[stack.length - 1].indent > indent) stack.pop();
+      let top = stack[stack.length - 1];
+      const type = ordered ? 'ordered_list' : 'bullet_list';
+      if (!top || top.indent < indent || top.node.type !== type) {
+        if (top && top.indent === indent) { stack.pop(); top = stack[stack.length - 1]; }
+        const node = ordered ? { type, attrs: { order: Math.max(1, parseInt(li[2], 10) || 1) }, content: [] } : { type, content: [] };
+        if (top) { const items = top.node.content; items[items.length - 1].content.push(node); } else content.push(node);
+        stack.push({ indent, node });
+      }
+      stack[stack.length - 1].node.content.push({ type: 'list_item', content: [] });
+      buf = [li[3]];
+      continue;
+    }
+    if (stack.length && !/^\s/.test(line) && !buf.length) stack.length = 0;   // une ligne sans retrait après une ligne vide : la liste est finie
+    buf.push(line.replace(/^\s+/, ''));       // les deux espaces de fin de ligne (retour à la ligne) sont gardées
+  }
+  closeLists();
+  flushQuote();
+  return { content, lost: { tables, images: notes.images || 0 } };
+}
+
+/* ------------------------------------------------------------
+   IMPORT — Word (.docx)
+------------------------------------------------------------ */
+const WNS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const RNS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const kidsOf = (el, name) => { const out = []; for (let c = el && el.firstElementChild; c; c = c.nextElementSibling) if (!name || c.localName === name) out.push(c); return out; };
+const kid = (el, name) => { for (let c = el && el.firstElementChild; c; c = c.nextElementSibling) if (c.localName === name) return c; return null; };
+const wval = el => (el ? el.getAttributeNS(WNS, 'val') || el.getAttribute('w:val') : null);
+const on = el => { if (!el) return false; const v = wval(el); return v === null || !/^(0|false|off|none)$/i.test(v); };
+
+function docxStyleMap(stylesDoc) {
+  const map = new Map();       // styleId → { head: 1..9, quote, toc, title, em, strong }
+  if (!stylesDoc) return map;
+  for (const st of stylesDoc.getElementsByTagNameNS(WNS, 'style')) {
+    const id = st.getAttributeNS(WNS, 'styleId') || st.getAttribute('w:styleId') || '';
+    const name = (wval(kid(st, 'name')) || id).toLowerCase();
+    const info = {};
+    const h = /^(?:heading|titre|überschrift|titolo|título|titulo)\s*(\d)$/.exec(name) || /^heading(\d)$/.exec(id.toLowerCase());
+    const lvl = kid(kid(st, 'pPr'), 'outlineLvl');
+    if (h) info.head = Number(h[1]);
+    else if (lvl && Number(wval(lvl)) < 9 && st.getAttributeNS(WNS, 'type') !== 'character') info.head = Number(wval(lvl)) + 1;
+    if (/^(title|titre|titre principal)$/.test(name)) info.title = true;
+    if (/quote|citation|block text/.test(name)) info.quote = true;
+    if (/^(toc|tm)\s*\d|table des mati|table of contents|^toc heading|en-tête de table/.test(name)) info.toc = true;
+    if (/^(emphasis|accentuation|emphase)/.test(name)) info.em = true;
+    if (/^(strong|élevé|eleve)/.test(name)) info.strong = true;
+    info.base = wval(kid(st, 'basedOn')) || '';
+    map.set(id, info);
+  }
+  // Un style « basé sur » un titre en est un aussi
+  for (const [, info] of map) {
+    let b = info.base;
+    for (let k = 0; k < 6 && b && info.head === undefined && !info.quote; k++) {
+      const p = map.get(b);
+      if (!p) break;
+      if (p.head !== undefined) info.head = p.head;
+      if (p.quote) info.quote = true;
+      b = p.base;
+    }
+  }
+  return map;
+}
+
+function docxNumMap(numDoc) {
+  const kinds = new Map();     // numId → [nature par niveau] ('ul' | 'ol')
+  if (!numDoc) return kinds;
+  const abs = new Map();
+  for (const a of numDoc.getElementsByTagNameNS(WNS, 'abstractNum')) {
+    const levels = [];
+    for (const l of kidsOf(a, 'lvl')) {
+      const i = Number(l.getAttributeNS(WNS, 'ilvl') || l.getAttribute('w:ilvl') || 0);
+      const fmt = wval(kid(l, 'numFmt')) || 'decimal';
+      levels[i] = fmt === 'bullet' || fmt === 'none' ? 'ul' : 'ol';
+    }
+    abs.set(a.getAttributeNS(WNS, 'abstractNumId') || a.getAttribute('w:abstractNumId'), levels);
+  }
+  for (const n of numDoc.getElementsByTagNameNS(WNS, 'num')) {
+    const id = n.getAttributeNS(WNS, 'numId') || n.getAttribute('w:numId');
+    kinds.set(id, abs.get(wval(kid(n, 'abstractNumId'))) || []);
+  }
+  return kinds;
+}
+
+/**
+ * Un fichier Word (.docx) → { content, lost }. Les tableaux sont ramenés à des paragraphes (une ligne par rangée,
+ * les cellules séparées par une tabulation) ; les images, les zones de texte et les commentaires sont laissés.
+ */
+export async function fromDocx(buffer) {
+  const zip = openZip(buffer);
+  const [docXml, stylesXml, notesXml, numXml, relsXml] = await Promise.all([
+    zip.text('word/document.xml'), zip.text('word/styles.xml'), zip.text('word/footnotes.xml'),
+    zip.text('word/numbering.xml'), zip.text('word/_rels/document.xml.rels'),
+  ]);
+  if (!docXml) throw new Error('docx-empty');
+  const parser = new globalThis.DOMParser();
+  const parse = x => (x ? parser.parseFromString(x, 'application/xml') : null);
+  const doc = parse(docXml);
+  const body = doc.getElementsByTagNameNS(WNS, 'body')[0];
+  if (!body) throw new Error('docx-empty');
+  const styles = docxStyleMap(parse(stylesXml));
+  const nums = docxNumMap(parse(numXml));
+  const links = new Map();
+  const relsDoc = parse(relsXml);
+  if (relsDoc) for (const r of relsDoc.getElementsByTagName('Relationship')) if (/hyperlink$/.test(r.getAttribute('Type') || '')) links.set(r.getAttribute('Id'), r.getAttribute('Target'));
+  const noteEls = new Map();
+  const notesDoc = parse(notesXml);
+  if (notesDoc) {
+    for (const f of notesDoc.getElementsByTagNameNS(WNS, 'footnote')) {
+      if (f.getAttributeNS(WNS, 'type') || f.getAttribute('w:type')) continue;
+      noteEls.set(f.getAttributeNS(WNS, 'id') || f.getAttribute('w:id'), f);
+    }
+  }
+  const lost = { tables: 0, images: 0 };
+
+  const marksOf = (rPr, base) => {
+    const marks = [...base];
+    const add = t => { if (!marks.some(m => m.type === t)) marks.push({ type: t }); };
+    if (!rPr) return marks;
+    const st = styles.get(wval(kid(rPr, 'rStyle')) || '');
+    if (st && st.em) add('em');
+    if (st && st.strong) add('strong');
+    if (on(kid(rPr, 'b'))) add('strong');
+    if (on(kid(rPr, 'i'))) add('em');
+    if (on(kid(rPr, 'strike')) || on(kid(rPr, 'dstrike'))) add('strike');
+    const u = kid(rPr, 'u');
+    if (u && wval(u) && wval(u) !== 'none') add('underline');
+    const va = wval(kid(rPr, 'vertAlign'));
+    if (va === 'superscript') add('sup'); else if (va === 'subscript') add('sub');
+    const hl = wval(kid(rPr, 'highlight'));
+    if (hl && hl !== 'none') add('highlight');
+    return marks;
+  };
+
+  /** Le contenu en ligne d'un paragraphe (ou d'une note). state.field : dans le code d'un champ, on ne lit rien. */
+  const inline = (el, base, out, state, inNote) => {
+    for (const c of kidsOf(el)) {
+      switch (c.localName) {
+        case 'r': {
+          const marks = marksOf(kid(c, 'rPr'), base);
+          for (const t of kidsOf(c)) {
+            if (t.localName === 'fldChar') {
+              const ty = t.getAttributeNS(WNS, 'fldCharType') || t.getAttribute('w:fldCharType');
+              if (ty === 'begin') state.field++;
+              else if (ty === 'separate') state.field = Math.max(0, state.field - 1);
+              continue;
+            }
+            if (state.field) continue;
+            if (t.localName === 't') { if (t.textContent) out.push(txt(t.textContent, marks)); }
+            else if (t.localName === 'tab') out.push(txt('\t', marks));
+            else if (t.localName === 'noBreakHyphen') out.push(txt('\u2011', marks));
+            else if (t.localName === 'br' || t.localName === 'cr') {
+              const ty = t.getAttributeNS(WNS, 'type') || t.getAttribute('w:type');
+              if (ty === 'page') state.pageBreak = true;
+              else if (!inNote) out.push({ type: 'hard_break' });
+              else out.push(txt(' ', marks));
+            } else if (t.localName === 'footnoteReference' && !inNote) {
+              const f = noteEls.get(t.getAttributeNS(WNS, 'id') || t.getAttribute('w:id'));
+              const content = [];
+              if (f) {
+                kidsOf(f, 'p').forEach((p, i) => {
+                  if (i) content.push(txt(' '));
+                  inline(p, [], content, { field: 0 }, true);
+                });
+              }
+              // L'espace que Word met après l'appel de note, en tête de la note
+              if (content[0] && content[0].type === 'text') content[0] = { ...content[0], text: content[0].text.replace(/^\s+/, '') };
+              out.push({ type: 'footnote', content: content.filter(x => x.type === 'text' && x.text) });
+            } else if (t.localName === 'drawing' || t.localName === 'pict' || t.localName === 'object') lost.images++;
+          }
+          break;
+        }
+        case 'hyperlink': {
+          const href = safeHref(links.get(c.getAttributeNS(RNS, 'id') || c.getAttribute('r:id')) || '');
+          inline(c, href ? [...base, { type: 'link', attrs: { href } }] : base, out, state, inNote);
+          break;
+        }
+        case 'ins': case 'smartTag': case 'fldSimple': case 'sdt': case 'sdtContent': case 'customXml': case 'bdo': case 'dir':
+          inline(c, base, out, state, inNote);
+          break;
+        default: break;          // w:del (texte supprimé en suivi des modifications), signets, commentaires…
+      }
+    }
+  };
+
+  const content = [];
+  let listStack = [];          // [{ node, level, numId }]
+  const closeList = () => { listStack = []; };
+  const pushBlock = b => {
+    const last = content[content.length - 1];
+    if (b.type === 'blockquote' && last && last.type === 'blockquote') last.content.push(...b.content);
+    else content.push(b);
+  };
+
+  const paragraph = p => {
+    const pPr = kid(p, 'pPr');
+    const st = styles.get(wval(kid(pPr, 'pStyle')) || '') || {};
+    if (st.toc) return;
+    const state = { field: 0, pageBreak: false };
+    const runsOut = [];
+    inline(p, [], runsOut, state, false);
+    if (on(kid(pPr, 'pageBreakBefore')) && content.length) { closeList(); content.push({ type: 'page_break' }); }
+    const text = runsOut.map(x => x.text || '').join('');
+    const jc = wval(kid(pPr, 'jc'));
+    const align = jc === 'center' ? 'center' : jc === 'right' || jc === 'end' ? 'right' : null;
+    const numPr = kid(pPr, 'numPr');
+    const numId = numPr ? wval(kid(numPr, 'numId')) : null;
+    const head = st.title ? 1 : st.head;
+    if (head !== undefined && text.trim()) {
+      closeList();
+      content.push(withContent({ type: 'heading', attrs: { level: head, id: null, align: null } }, runsOut.filter(x => x.type === 'text').map(x => {
+        const marks = (x.marks || []).filter(m => m.type !== 'strong');     // un titre est déjà gras
+        return txt(x.text, marks);
+      })));
+    } else if (numId && numId !== '0' && text.trim()) {
+      const level = Math.min(MAX_DEPTH - 1, Number(wval(kid(numPr, 'ilvl')) || 0));
+      const kind = (nums.get(numId) || [])[level] === 'ul' ? 'bullet_list' : 'ordered_list';
+      while (listStack.length && listStack[listStack.length - 1].level > level) listStack.pop();
+      let top = listStack[listStack.length - 1];
+      if (top && top.level === level && (top.node.type !== kind || top.numId !== numId)) { listStack.pop(); top = listStack[listStack.length - 1]; }
+      if (!top || top.level < level) {
+        const node = kind === 'ordered_list' ? { type: kind, attrs: { order: 1 }, content: [] } : { type: kind, content: [] };
+        if (top) { const items = top.node.content; items[items.length - 1].content.push(node); } else content.push(node);
+        listStack.push({ node, level, numId });
+      }
+      listStack[listStack.length - 1].node.content.push({ type: 'list_item', content: [para(runsOut, align)] });
+    } else if (/^\s*(\*\s*){3,}$|^\s*[#⁂]\s*$/.test(text)) { closeList(); content.push({ type: 'scene_break' }); }
+    else if (text.trim() || runsOut.some(x => x.type === 'footnote')) {
+      closeList();
+      if (st.quote) pushBlock({ type: 'blockquote', content: [para(runsOut)] });
+      else content.push(para(runsOut, align));
+    }
+    if (state.pageBreak) { closeList(); content.push({ type: 'page_break' }); }
+  };
+
+  const walk = el => {
+    for (const c of kidsOf(el)) {
+      if (c.localName === 'p') paragraph(c);
+      else if (c.localName === 'tbl') {
+        closeList();
+        lost.tables++;
+        for (const row of c.getElementsByTagNameNS(WNS, 'tr')) {
+          const cells = [];
+          for (const cell of kidsOf(row, 'tc')) {
+            const out = [];
+            kidsOf(cell, 'p').forEach((p, i) => { if (i && out.length) out.push(txt(' ')); inline(p, [], out, { field: 0 }, true); });
+            cells.push(out);
+          }
+          const line = [];
+          cells.forEach((cc, i) => { if (i) line.push(txt('\t')); line.push(...cc); });
+          if (line.some(x => x.type === 'text' && x.text.trim())) content.push(para(line));
+        }
+      } else if (c.localName === 'sdt') { const sc = kid(c, 'sdtContent'); if (sc) walk(sc); }
+      else if (c.localName === 'customXml' || c.localName === 'ins') walk(c);
+    }
+  };
+  walk(body);
+  // Un saut de page en toute fin ne sert à rien
+  while (content.length && content[content.length - 1].type === 'page_break') content.pop();
+  return { content, lost };
+}
+
+/* ------------------------------------------------------------
+   IMPORT — des blocs importés aux chapitres
+------------------------------------------------------------ */
+const headText = b => (b.content || []).map(x => x.text || '').join('').trim();
+const levelsOf = content => [...new Set(content.filter(b => b.type === 'heading').map(b => b.attrs.level))].sort((a, b) => a - b);
+
+function relevel(content, top) {
+  // top : le niveau d'origine qui devient le premier niveau du chapitre
+  return content.map(b => (b.type === 'heading' ? { ...b, attrs: { ...b.attrs, level: Math.max(1, Math.min(3, b.attrs.level - top + 1)) } } : b));
+}
+
+/**
+ * Tout le texte importé dans un seul chapitre : { title, doc }. S'il s'ouvre par un titre seul de son niveau,
+ * c'est le titre du chapitre (rendu à part) ; les autres titres descendent d'un cran.
+ */
+export function asChapter(content) {
+  const levels = levelsOf(content);
+  if (!levels.length) return { title: '', doc: cleanDoc({ content }) };
+  const top = levels[0];
+  const tops = content.filter(b => b.type === 'heading' && b.attrs.level === top);
+  const firstIdx = content.findIndex(b => b.type !== 'page_break');
+  const first = content[firstIdx];
+  if (tops.length === 1 && first === tops[0] && levels.length >= 1 && content.length > 1) {
+    const rest = content.filter((_, i) => i !== firstIdx);
+    return { title: headText(first).slice(0, 300), doc: cleanDoc({ content: relevel(rest, levels[1] || top + 1) }) };
+  }
+  return { title: '', doc: cleanDoc({ content: relevel(content, top) }) };
+}
+
+/**
+ * Le texte importé coupé en chapitres, à chaque titre du plus haut niveau : [{ title, doc }].
+ * Ce qui précède le premier titre forme un chapitre sans titre (title = ''). Un seul élément quand le texte
+ * n'a pas au moins deux titres de ce niveau.
+ */
+export function asChapters(content) {
+  const levels = levelsOf(content);
+  const top = levels[0];
+  let cutAt = top;
+  // Un titre unique au sommet (le titre de l'ouvrage) : les chapitres sont au niveau d'en dessous
+  if (levels.length > 1 && content.filter(b => b.type === 'heading' && b.attrs.level === top).length === 1) cutAt = levels[1];
+  const count = content.filter(b => b.type === 'heading' && b.attrs.level === cutAt).length;
+  if (!levels.length || count < 2) return [asChapter(content)];
+  const out = [];
+  let cur = { title: '', blocks: [] };
+  for (const b of content) {
+    if (b.type === 'heading' && b.attrs.level < cutAt) continue;                 // le titre de l'ouvrage
+    if (b.type === 'heading' && b.attrs.level === cutAt) {
+      if (cur.title || cur.blocks.some(x => x.type !== 'page_break')) out.push(cur);
+      cur = { title: headText(b).slice(0, 300), blocks: [] };
+    } else cur.blocks.push(b);
+  }
+  out.push(cur);
+  return out.map(c => {
+    const blocks = c.blocks.filter((b, i, a) => !(b.type === 'page_break' && (i === 0 || i === a.length - 1)));
+    return { title: c.title, doc: cleanDoc({ content: relevel(blocks, cutAt + 1) }) };
+  });
+}
+
+/** Nom de fichier sûr à partir d'un titre. */
+export function fileName(title, ext) {
+  const base = String(title || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9 _-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || 'texte';
+  return `${base}.${ext}`;
+}

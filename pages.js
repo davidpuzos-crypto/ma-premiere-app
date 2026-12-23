@@ -199,6 +199,10 @@ export function breakLines(items, w1, w, o = {}) {
   let wh = 0;
   let wimg = 0;
   let sp = 0;         // espaces en attente
+  let spl = 0;        // largeur des espaces déjà posées sur la ligne
+  // Texte justifié des documents Word récents : une ligne pleine accepte encore un mot si ses espaces, resserrées
+  // d'un quart au plus, lui font la place (o.squeeze = 0,25). La dernière ligne d'un paragraphe n'est pas justifiée.
+  const squeeze = o.squeeze || 0;
   let lastFh = markH;
   let lastZ = o.markZ || 11;
   const before = [];  // évènements à rattacher au prochain mot
@@ -213,12 +217,17 @@ export function breakLines(items, w1, w, o = {}) {
       t = Math.max(t, o.imgAdd ? img + Math.max(0, t - 0.82 * lastZ) : rule === 0 ? (img + 1) * v : img + 2);
     }
     h.push(t);
-    x = 0; lh = 0; img = 0; any = false; sp = 0; limit = rest;
+    x = 0; lh = 0; img = 0; any = false; sp = 0; spl = 0; limit = rest;
+  };
+  // Une ligne resserrée qui se révèle être la dernière (fin du paragraphe, retour à la ligne) : ce qui dépassait
+  // repasse à la ligne suivante
+  const unsqueeze = () => {
+    if (squeeze && any && x > limit + 0.01) { const keep = lh; endLine(); lh = keep; any = true; }
   };
   const commit = () => {
     if (ww > 0 || wimg > 0) {
-      if (any && x + sp + ww > limit + 0.01) endLine();
-      else x += sp;
+      if (any && x + sp + ww > limit + 0.01 + squeeze * spl) endLine();
+      else { x += sp; spl += sp; }
       sp = 0;
       while (ww > limit + 0.01) {             // mot plus long que la ligne : coupé où il peut
         if (any) endLine();
@@ -242,7 +251,7 @@ export function breakLines(items, w1, w, o = {}) {
   for (const it of items) {
     if (it.k) {
       switch (it.k) {
-        case 'br': commit(); if (!lh) lh = lastFh; endLine(); break;
+        case 'br': commit(); unsqueeze(); if (!lh) lh = lastFh; endLine(); break;
         case 'pb':
         case 'cb':
           commit();
@@ -287,6 +296,7 @@ export function breakLines(items, w1, w, o = {}) {
     }
   }
   commit();
+  unsqueeze();
   for (const e of before) ev.push([h.length, e[0], e[1]]);
   if (any || h.length === 0) {
     // Paragraphe réduit à un saut de page : sa ligne reste sur la page qu'il termine
@@ -371,7 +381,7 @@ function measureBlock(b, width, opt) {
   const w = Math.max(20, width - (b.il || 0) - (b.ir || 0));
   const w1 = b.num && fi < 0 ? w : w - fi;       // liste : le numéro occupe le retrait négatif
   const markH = (b.mz || 11) * (opt.legacy ? 1.2 : fontOf(b.mf).lh);
-  const { h, ev } = breakLines(b.r, w1, w, { rule: b.lr || 0, v: b.lv || 1, markH, markZ: b.mz || 11, legacy: opt.legacy, imgAdd: opt.imgAdd });
+  const { h, ev } = breakLines(b.r, w1, w, { rule: b.lr || 0, v: b.lv || 1, markH, markZ: b.mz || 11, legacy: opt.legacy, imgAdd: opt.imgAdd, squeeze: b.jf ? 0.25 : 0 });
   const notes = (b.notes || []).map(nb => stackHeight(nb.map(x => measureBlock(x, width, opt))));
   // Interligne multiple : le supplément se place au-dessus de chaque ligne, sauf en haut de page
   const lead = opt.topLead && !b.lr && (b.lv || 1) > 1 ? 1 - 1 / b.lv : 0;
@@ -421,10 +431,13 @@ function simulate(M, geos, opt) {
   let g = geos[0];
   let forced = true;  // la page en cours a été ouverte par un saut voulu (saut de page, section), non par débordement
   let hollow = true;  // rien d'autre sur la page que des paragraphes vides
+  let bi = 0;         // bloc et ligne où s'ouvre la page suivante (opt.breaks : les repères de page de l'éditeur)
+  let bl = 0;
   const newPage = () => {
     page++; y = 0; top = true; lastSa = 0; forced = false; hollow = true;
     foot = Math.min(carry, g.H * 0.7);
     carry -= foot;
+    if (opt.breaks) opt.breaks.push([bi, bl]);
   };
   /* Saut voulu (saut de page, « saut de page avant », nouvelle section). Quand une section commence alors que la
      page, ouverte par un saut de page, ne porte que des paragraphes vides (celui qui porte la section, typiquement),
@@ -445,6 +458,7 @@ function simulate(M, geos, opt) {
 
   for (let i = 0; i < M.length; i++) {
     const m = M[i];
+    bi = i; bl = 0;
     if (m.s !== cur && geos[m.s]) {
       const ng = geos[m.s];
       if (ng.type === 'continuous') y = (y / g.H) * ng.H;
@@ -501,6 +515,7 @@ function simulate(M, geos, opt) {
     let first = true;
     let guard = 0;
     while (L < n && guard++ < 10000) {
+      bl = L;
       if (pbAt.has(L) && !(L === 0 && top && page === 0)) { breakPage(); sb = 0; }
       let stop = n;
       for (const p of pbAt) if (p > L && p < stop) stop = p;
@@ -554,9 +569,11 @@ function simulate(M, geos, opt) {
         if (!m.blank) hollow = false;
         L += k;
       }
+      bl = L;
       if (L < stop) { newPage(); sb = 0; }
     }
     if (first) mark(m.hd);
+    bl = n;
     if (pbAt.has(n)) breakPage();
     else { y += m.sa; lastSa = m.sa; }
   }
@@ -1099,6 +1116,32 @@ export function paginate(layout, count, opts = {}) {
 
   // 4. Simulation seule
   return { total: sim.total, starts: list(sim), source: 'layout', sim: sim.total, meta };
+}
+
+/**
+ * Mise en page d'un texte écrit dans le Journal (paper.js), avec les règles de Word : mêmes polices, mêmes
+ * coupures de ligne, lignes veuves et orphelines, titres solidaires, notes en bas de page.
+ * blocks : paragraphes au format ci-dessus ; count : nombre de titres ; sheet : format de la page.
+ * Renvoie { total: pages entières, end: position de la fin du texte (2,6 = aux six dixièmes de la troisième page),
+ *           starts: position de chaque titre, breaks: [bloc, ligne, lignes du bloc] où s'ouvre chaque page à
+ *           partir de la deuxième }.
+ */
+export function layoutPages(blocks, count = 0, sheet = A4) {
+  if (!blocks.length) return { total: 0, end: 0, starts: new Array(count).fill(0), breaks: [] };
+  const breaks = [];
+  const opt = { ...PROFILES.word, breaks };
+  const geos = [geometry(sheet, opt)];
+  const M = blocks.map(b => measureBlock({ ...b, s: 0 }, geos[0].colW, opt));
+  const sim = simulate(M, geos, opt);
+  const starts = [];
+  let prev = 0;
+  for (let i = 0; i < count; i++) {
+    let v = sim.starts.has(i) ? sim.starts.get(i) : prev;
+    if (v < prev) v = prev;
+    starts.push(v);
+    prev = v;
+  }
+  return { total: sim.total, end: sim.last, starts, breaks: breaks.map(([b, l]) => [b, l, M[b] && M[b].h ? M[b].h.length : 0]) };
 }
 
 /** Longueur de chaque partie d'après les positions de leurs titres. */

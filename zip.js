@@ -12,6 +12,9 @@
      size(nom)        taille décompressée (octets), ou -1
      bytes(nom)       Promise<Uint8Array | null>
      text(nom)        Promise<string | null>   (UTF-8, ou UTF-16 avec marque d'ordre)
+   makeZip(fichiers) écrit une archive (un .docx exporté par l'éditeur) :
+     fichiers         [[nom, Uint8Array | texte], …], dans l'ordre voulu
+     renvoie          Promise<Uint8Array>
    Logique pure, testée dans tests/core.test.mjs.
 ============================================================ */
 
@@ -136,4 +139,81 @@ export function openZip(input) {
     bytes,
     text: async name => decodeBytes(await bytes(name)),
   };
+}
+
+/* ------------------------------------------------------------
+   ÉCRITURE — une archive toute simple, pour exporter un .docx
+------------------------------------------------------------ */
+let _crcTable = null;
+
+function crc32(u8) {
+  if (!_crcTable) {
+    _crcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+      _crcTable[n] = c >>> 0;
+    }
+  }
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < u8.length; i++) c = _crcTable[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+async function deflateRaw(u8) {
+  const stream = new Blob([u8]).stream().pipeThrough(new globalThis.CompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+function canDeflate() {
+  const CS = globalThis.CompressionStream;
+  if (typeof CS !== 'function' || typeof Response !== 'function' || typeof Blob !== 'function') return false;
+  try { new CS('deflate-raw'); return true; } catch { return false; }
+}
+
+/**
+ * Écrit une archive zip. Les fichiers sont compressés quand le navigateur sait le faire, rangés tels quels sinon
+ * (l'archive reste valide : Word et LibreOffice lisent les deux).
+ */
+export async function makeZip(files, date = new Date()) {
+  const enc = new TextEncoder();
+  const pack = canDeflate();
+  const time = (date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1);
+  const day = ((Math.max(1980, date.getFullYear()) - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate();
+  const w16 = (b, i, v) => { b[i] = v & 0xFF; b[i + 1] = (v >>> 8) & 0xFF; };
+  const w32 = (b, i, v) => { w16(b, i, v & 0xFFFF); w16(b, i + 2, (v >>> 16) & 0xFFFF); };
+  const parts = [];
+  const central = [];
+  let at = 0;
+  for (const [name, content] of files) {
+    const raw = typeof content === 'string' ? enc.encode(content) : content;
+    const nameBytes = enc.encode(name);
+    let data = raw;
+    let method = 0;
+    if (pack && raw.length > 64) {
+      const z = await deflateRaw(raw);
+      if (z.length < raw.length) { data = z; method = 8; }
+    }
+    const crc = crc32(raw);
+    const local = new Uint8Array(30 + nameBytes.length);
+    w32(local, 0, 0x04034B50); w16(local, 4, 20); w16(local, 6, 0x800); w16(local, 8, method);
+    w16(local, 10, time); w16(local, 12, day); w32(local, 14, crc); w32(local, 18, data.length); w32(local, 22, raw.length);
+    w16(local, 26, nameBytes.length);
+    local.set(nameBytes, 30);
+    const cd = new Uint8Array(46 + nameBytes.length);
+    w32(cd, 0, 0x02014B50); w16(cd, 4, 20); w16(cd, 6, 20); w16(cd, 8, 0x800); w16(cd, 10, method);
+    w16(cd, 12, time); w16(cd, 14, day); w32(cd, 16, crc); w32(cd, 20, data.length); w32(cd, 24, raw.length);
+    w16(cd, 28, nameBytes.length); w32(cd, 42, at);
+    cd.set(nameBytes, 46);
+    parts.push(local, data);
+    central.push(cd);
+    at += local.length + data.length;
+  }
+  const cdSize = central.reduce((n, c) => n + c.length, 0);
+  const end = new Uint8Array(22);
+  w32(end, 0, 0x06054B50); w16(end, 8, central.length); w16(end, 10, central.length); w32(end, 12, cdSize); w32(end, 16, at);
+  const out = new Uint8Array(at + cdSize + 22);
+  let p = 0;
+  for (const c of [...parts, ...central, end]) { out.set(c, p); p += c.length; }
+  return out;
 }
