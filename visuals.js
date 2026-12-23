@@ -199,31 +199,45 @@ export function shareShelfHTML(books, { width = 900, height = 190, plant = '' } 
 /* ---------- La semaine ---------- */
 
 /**
- * days : [{ label: 'L', name: 'lundi', pages, today, future, rest }]
- * Barres fines sur une même base ; aujourd'hui en avant, le reste en retrait.
- * Le détail de chaque jour vient au survol ; le résumé est lu d'un bloc par les lecteurs d'écran.
+ * days : [{ label: 'L', name: 'lundi', pages, reworked, today, future, rest }], du lundi au dimanche
+ * goal : objectif du jour, en pages écrites (0 : pas de repère)
+ * Une colonne par jour : les pages écrites, posées sur l'axe (c'est elles que l'on compare à l'objectif), et
+ * par-dessus les pages retravaillées, hachurées : deux natures de travail, jamais distinguées par la seule couleur.
+ * La légende n'apparaît que si la semaine compte des pages retravaillées, et porte les deux totaux.
  */
 export function weekBarsHTML(days, goal = 0) {
-  const max = Math.max(goal, 1, ...days.map(d => d.pages || 0));
+  const top = d => Math.max(0, d.pages || 0) + Math.max(0, d.reworked || 0);
+  const max = Math.max(goal, 1, ...days.map(top));
   const summary = [];
+  let written = 0;
+  let reworked = 0;
   const bars = days.map(d => {
     const p = Math.max(0, d.pages || 0);
+    const r = Math.max(0, d.reworked || 0);
+    written += p;
+    reworked += r;
     const h = p > 0 ? Math.max(0.08, p / max) : 0;
-    const tip = d.future ? `${d.name} : à venir` : `${d.name} : ${fmtPages(p)} p.`;
-    if (!d.future) summary.push(`${d.name} ${fmtPages(p)}`);
+    const hr = r > 0 ? Math.max(0.08, r / max) : 0;
+    const said = r > 0 ? `${fmtPages(p)} p. écrites, ${fmtPages(r)} p. retravaillées` : `${fmtPages(p)} p.`;
+    const tip = d.future ? `${d.name} : à venir` : `${d.name} : ${said}`;
+    if (!d.future) summary.push(`${d.name} ${r > 0 ? `${fmtPages(p)} écrites et ${fmtPages(r)} retravaillées` : fmtPages(p)}`);
     return `<div class="wk-col${d.today ? ' is-today' : ''}${d.future ? ' future' : ''}${d.rest ? ' rest' : ''}" data-tip="${escHtml(tip)}">
-      <span class="wk-barbox">${d.today && p > 0 ? `<span class="wk-val">${fmtPages(p)}</span>` : ''}<i class="wk-bar" style="--h:${h.toFixed(3)}"></i></span>
+      <span class="wk-barbox">${d.today && p > 0 && !hr ? `<span class="wk-val">${fmtPages(p)}</span>` : ''}${hr ? `<i class="wk-bar wk-rw" style="--h:${hr.toFixed(3)}"></i>` : ''}<i class="wk-bar${hr ? ' under' : ''}" style="--h:${h.toFixed(3)}"></i></span>
       <span class="wk-day">${escHtml(d.label)}</span>
     </div>`;
   }).join('');
   const line = goal > 0 ? `<i class="wk-goal" style="--g:${(goal / max).toFixed(3)}" aria-hidden="true"></i>` : '';
-  return `<div class="wk-plot" tabindex="0" role="img" aria-label="Pages par jour cette semaine : ${escHtml(summary.join(', '))}">${bars}${line}</div>`;
+  const legend = reworked > 0
+    ? `<p class="wk-legend"><span><i class="wk-key"></i>écrit <b>${fmtPages(written)}\u00A0p.</b></span><span><i class="wk-key wk-rw"></i>retravaillé <b>${fmtPages(reworked)}\u00A0p.</b></span></p>`
+    : '';
+  return `<div class="wk-plot" tabindex="0" role="img" aria-label="Pages par jour cette semaine : ${escHtml(summary.join(', '))}">${bars}${line}</div>${legend}`;
 }
 
 /* ---------- La vélocité ---------- */
 
 /**
- * weeks : [{ label: 'semaine du 12 oct.', pages, now, off }], de la plus ancienne à la semaine en cours
+ * weeks : [{ label: 'semaine du 12 oct.', pages, now, off, note }], de la plus ancienne à la semaine en cours
+ *         note : précision ajoutée à l'infobulle (« 6 écrites, 3,4 coupées »)
  *         off : avant le début du suivi (rien à montrer)
  * need  : pages par semaine à tenir pour l'échéance (0 : pas d'échéance)
  * Une barre fine par semaine ; la semaine en cours en avant ; le rythme à tenir en repère, nommé au bout du trait.
@@ -235,7 +249,7 @@ export function paceBarsHTML(weeks, need = 0) {
     if (w.off) return '<span class="pc-col is-off"></span>';
     const p = Math.max(0, w.pages || 0);
     said.push(`${w.label} ${fmtPages(p)}`);
-    return `<span class="pc-col${w.now ? ' is-now' : ''}${p > 0 ? '' : ' is-zero'}" data-tip="${escHtml(`${w.label} : ${fmtPages(p)} p.`)}"><i class="pc-bar" style="--h:${(p / top).toFixed(3)}"></i></span>`;
+    return `<span class="pc-col${w.now ? ' is-now' : ''}${p > 0 ? '' : ' is-zero'}" data-tip="${escHtml(`${w.label} : ${fmtPages(p)} p.${w.note ? ` (${w.note})` : ''}`)}"><i class="pc-bar" style="--h:${(p / top).toFixed(3)}"></i></span>`;
   }).join('');
   const line = need > 0 ? `<i class="pc-need" style="--g:${(need / top).toFixed(3)}" aria-hidden="true"><span>à tenir</span></i>` : '';
   const label = `Pages par semaine : ${said.join(', ')}${need > 0 ? ` ; à tenir : ${fmtPages(need)} par semaine` : ''}`;

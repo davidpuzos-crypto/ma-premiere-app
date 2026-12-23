@@ -247,6 +247,9 @@ export function breakLines(items, w1, w, o = {}) {
         case 'cb':
           commit();
           if (any) endLine();
+          // Un repère de Word en attente précède ce saut : il garde sa place dans l'ordre du texte
+          for (const e of before) ev.push([h.length, e[0], e[1]]);
+          before.length = 0;
           ev.push([h.length, 'pb', 0]);
           pbTail = ev.length - 1;
           break;
@@ -256,7 +259,8 @@ export function breakLines(items, w1, w, o = {}) {
           // L'image suit le corps du passage qui la contient (pas celui de la marque de paragraphe)
           commit();
           if (it.z) { lastZ = it.z; lastFh = it.z * (legacy ? 1.2 : fontOf(it.f).lh); }
-          ww = Math.min(it.w, rest); wimg = it.h; wh = lastFh;
+          // Une image ne se coupe pas : plus large que la ligne, elle est ramenée à sa largeur
+          ww = Math.min(it.w, any ? rest : limit); wimg = it.h; wh = lastFh;
           commit();
           break;
         }
@@ -394,6 +398,7 @@ function geometry(sec, opt) {
   const bodyH = Math.max(100, s.h - mt - mb);
   return {
     type: s.type || '',
+    cols: n,
     colW: (bodyW - (n - 1) * (s.gap || 36)) / n,
     H: bodyH * n,                                                  // n colonnes = n fois la hauteur utile
     pageH: s.h, mt, bodyH,
@@ -564,78 +569,179 @@ function simulate(M, geos, opt) {
    rendue à l'enregistrement. On compte les repères, et la position
    dans la page est donnée par les hauteurs estimées.
 ------------------------------------------------------------ */
-function byMarkers(M, geos, missing = 0) {
-  const heads = [];       // [rang du titre, page, hauteur depuis le haut de page]
-  const fill = [];        // hauteur de contenu de chaque page
-  const cap = [];         // hauteur utile de chaque page
+const TALL = 60;          // une ligne plus haute que cela porte une image, pas du texte (points)
+
+function byMarkers(M, geos, opts = {}) {
+  const heads = [];       // [rang du titre, intervalle, hauteur depuis le haut de l'intervalle]
+  const fill = [];        // hauteur de contenu de chaque intervalle (entre deux débuts de page connus)
+  const cap = [];         // hauteur utile d'une page de l'intervalle
+  const tail = [];        // par intervalle : hauteur, en bas de page et au-delà, de ce qui ne peut pas porter de repère
+  const parity = [];      // intervalle qui ouvre une section « page impaire » ou « page paire »
+  const fig = [];         // par intervalle : hauteur des tableaux et des images (ce qui n'est pas du texte courant)
   let page = 0;
   let u = 0;
   let cur = 0;
   let g = geos[0];
-  let odd = 0;            // pages blanches qu'ajouterait un saut « page impaire » / « page paire »
-  const tail = [];        // par intervalle : hauteur, en bas de page et au-delà, de ce qui ne peut pas porter de repère
-  const turn = () => { fill[page] = u; cap[page] = g.H; page++; u = 0; };
+  let odd = 0;            // sections « page impaire » / « page paire » rencontrées
+  let marks = 0;          // repères laissés par Word
+  let forced = 0;         // pages ouvertes par un saut (de page, de section) que Word n'a pas marqué
+  let clean = true;       // rien n'est encore posé sur la page en cours
+  let opened = false;     // la page en cours a été ouverte par un saut, et rien n'y a encore porté de repère
+  let quiet = 0;          // paragraphes vides posés sur cette page depuis le saut (ils ne peuvent pas porter de repère)
+  let at = -1;            // rang du bloc en cours
+  const structural = opts.structural !== false;
+  const trace = opts.trace;
+  const turn = () => { fill[page] = u; cap[page] = g.H; page++; u = 0; clean = true; };
+  /* Un repère de Word : une page commence ici. Word le pose sur le premier texte de la page : après un saut de page
+     ou de section (et les paragraphes vides qui le suivent), c'est donc la page que le saut vient d'ouvrir, et on ne
+     la compte pas deux fois. */
+  const mark = () => {
+    marks++;
+    if (opened) {
+      opened = false;
+      forced--;
+      if (trace) trace.pop();
+      return;
+    }
+    turn();
+  };
+  /* Un saut de page ou de section ouvre une page même si Word n'y laisse aucun repère : c'est le cas d'une page qui
+     ne porte que des paragraphes vides, un cadre, un objet (relevé sur de vrais mémoires : jusqu'à 18 % des pages
+     échappent ainsi aux repères). carrier : le saut de section est porté par un paragraphe vide, seul sur sa page
+     depuis le saut précédent ; Word ne tourne alors la page qu'une fois (relevé sur deux vrais documents). */
+  const hard = (why, carrier = false) => {
+    if (!structural) return;
+    if (opened && (quiet === 0 || (carrier && quiet <= 1))) return;
+    turn();
+    opened = true;
+    quiet = 0;
+    forced++;
+    if (trace) trace.push({ why, i: at });
+  };
+  const put = (h, silent, figure) => {
+    u += h;
+    if (!(h > 0)) return;
+    if (figure) fig[page] = (fig[page] || 0) + h;
+    clean = false;
+    if (silent) quiet++; else opened = false;
+  };
   for (const m of M) {
+    at++;
     if (m.s !== cur && geos[m.s]) {
       g = geos[m.s];
       cur = m.s;
-      if (g.type === 'oddPage' || g.type === 'evenPage') odd++;
+      const pair = g.type === 'oddPage' || g.type === 'evenPage';
+      if (pair) odd++;
+      if (g.type !== 'continuous' && g.type !== 'nextColumn') {
+        hard('section', true);
+        if (structural && pair) parity[page] = g.type;
+      }
     }
     // Ligne de table des matières, paragraphe vide : un saut de page y passerait inaperçu
     if (m.t === 'p' && m.nm && u + m.tot > g.H * 0.85) tail[page] = (tail[page] || 0) + m.tot + m.sa;
     if (m.t === 'tbl') {
       for (const r of m.rows) {
-        for (let q = 0; q < r.mk; q++) turn();
+        for (let q = 0; q < r.mk; q++) mark();
         for (const hd of r.hd) heads.push([hd, page, u]);
-        u += r.h;
+        put(r.h, false, true);
       }
       continue;
     }
-    const mk = m.ev.filter(e => e[1] === 'mk').map(e => e[0]);
+    if (m.pb && !clean) hard('avant');          // « saut de page avant » : sans effet en haut de page
+    const breaks = m.ev.filter(e => e[1] === 'mk' || e[1] === 'pb');
+    const silent = !!m.nm;                      // paragraphe vide, ligne de sommaire : Word n'y pose pas de repère
     let L = 0;
     let started = false;
     const start = () => { if (!started) { started = true; if (u > 0) u += m.sb; if (m.hd !== undefined) heads.push([m.hd, page, u]); } };
-    for (const at of mk) {
-      const upto = Math.min(at, m.h.length);
-      if (upto > L) { start(); for (; L < upto; L++) u += m.h[L]; }
-      turn();
+    for (const e of breaks) {
+      const upto = Math.min(e[0], m.h.length);
+      if (upto > L) { start(); for (; L < upto; L++) put(m.h[L], silent, m.h[L] > TALL); }
+      if (e[1] === 'mk') mark();
+      else if (!(g.cols > 1) && !(clean && page === 0)) hard('saut');   // en colonnes, un saut de colonne ne tourne pas la page
     }
     start();
-    for (; L < m.h.length; L++) u += m.h[L];
+    for (; L < m.h.length; L++) put(m.h[L], silent, m.h[L] > TALL);
     u += m.sa;
   }
   fill[page] = u;
   cap[page] = g.H;
 
-  /* Pages sans repère. Word n'en laisse pas à l'intérieur d'une table des matières, ni sur une page sans texte :
-     entre deux repères, il peut donc y avoir plus d'une page. Quand Word a enregistré un nombre de pages un peu
-     supérieur au décompte des repères (missing), on rend ces pages aux intervalles dont le contenu déborde de la
-     page ET où le débordement tombe sur ce qui ne peut pas porter de repère (dans du texte courant, un saut de
-     page aurait laissé le sien). Ce qui reste va en fin de document. */
-  const pages = fill.map(() => 1);
-  if (missing > 0) {
-    const over = [];
-    for (let p = 0; p < fill.length; p++) {
-      const weight = Math.min(fill[p] - cap[p], tail[p] || 0);
-      if (weight > 0 && fill[p] > cap[p] * 1.02) over.push({ p, weight });
+  /* Des intervalles aux pages. Chaque intervalle compte au moins une page ; s'y ajoutent :
+     - les pages blanches que Word glisse avant une section qui doit commencer en page impaire (ou paire) : elles
+       dépendent du nombre de pages qui précèdent, on les recalcule donc à chaque fois (lay) ;
+     - les pages sans repère. Word n'en laisse pas à l'intérieur d'une table des matières, ni sur une page sans
+       texte : entre deux repères, il peut y avoir plus d'une page. Quand Word a enregistré plus de pages (target)
+       qu'on n'en compte, on les rend aux intervalles dont le contenu déborde de la page, dans l'ordre :
+         1. là où le débordement tombe sur ce qui ne peut pas porter de repère (lignes de table des matières,
+            paragraphes vides) ;
+         2. là où il tient à des figures ou à des tableaux (une page sans texte n'a pas de repère) ;
+         3. là où il est net (plus d'une demi-page) : du texte courant aurait laissé un repère, sauf s'il est
+            produit par un champ (bibliographie d'un gestionnaire de références, liste des figures) ;
+       ce qui reste va en fin de document. Vérifié sur un mémoire dont on a le PDF : chaque titre retombe sur sa
+       page (écart moyen 0,02 page sur 84 titres, contre 3,6 pages avec les repères seuls). */
+  const n = fill.length;
+  const pages = new Array(n).fill(1);
+  const blank = new Array(n).fill(0);
+  const maxBlanks = opts.blanks === undefined ? Infinity : opts.blanks;
+  let blanks = 0;
+  const lay = () => {
+    let before = 0;
+    blanks = 0;
+    for (let p = 0; p < n; p++) {
+      blank[p] = 0;
+      // Page impaire = rang pair en partant de zéro
+      if (parity[p] && blanks < maxBlanks && (parity[p] === 'oddPage') === (before % 2 === 1)) { blank[p] = 1; blanks++; before++; }
+      before += pages[p];
     }
-    over.sort((x, y) => y.weight - x.weight);
-    for (let k = 0; k < missing && over.length; k++) {
-      const o = over[0];
-      pages[o.p]++;
-      o.weight -= cap[o.p];
-      if (o.weight <= 0) over.shift();
-      over.sort((x, y) => y.weight - x.weight);
+    return before;
+  };
+  let total = lay();
+  const target = opts.target || 0;
+  let placed = 0;
+  if (target > total) {
+    const FLOOR = [0, 0.15, 0.5];
+    const weight = (p, tier) => {
+      if (!(fill[p] > cap[p] * 1.02)) return 0;
+      const over = fill[p] - cap[p];
+      const w = (tier === 0 ? Math.min(over, tail[p] || 0) : tier === 1 ? Math.min(over, fig[p] || 0) : over) - (pages[p] - 1) * cap[p];
+      return w > cap[p] * FLOOR[tier] ? w : 0;
+    };
+    for (const tier of [0, 1, 2]) {
+      const skip = new Set();
+      while (total < target) {
+        let best = -1;
+        let bw = 0;
+        for (let p = 0; p < n; p++) {
+          if (skip.has(p)) continue;
+          const w = weight(p, tier);
+          if (w > bw) { bw = w; best = p; }
+        }
+        if (best < 0) break;
+        pages[best]++;
+        const t = lay();
+        // Une page de plus ici ferait naître une page blanche plus loin, et dépasser le total de Word : pas ici
+        if (t > target) { pages[best]--; skip.add(best); total = lay(); continue; }
+        total = t;
+        placed++;
+      }
     }
   }
+  const rest = Math.max(0, target - total);
   const base = [];
-  let n = 0;
-  for (let p = 0; p < pages.length; p++) { base.push(n); n += pages[p]; }
+  let before = 0;
+  for (let p = 0; p < n; p++) { before += blank[p]; base.push(before); before += pages[p]; }
   const starts = new Map();
-  for (const [hd, p, at] of heads) {
-    if (!starts.has(hd)) starts.set(hd, base[p] + Math.min(pages[p] - 0.02, (at / Math.max(fill[p], cap[p] * pages[p], 1)) * pages[p]));
+  for (const [hd, p, h] of heads) {
+    if (!starts.has(hd)) starts.set(hd, base[p] + Math.min(pages[p] - 0.02, (h / Math.max(fill[p], cap[p] * pages[p], 1)) * pages[p]));
   }
-  return { total: page + 1 + missing, starts, markers: page, odd };
+  if (trace) {
+    for (let p = 0; p < n; p++) {
+      if (blank[p]) trace.push({ why: 'blanche', page: base[p] - 1 });
+      if (pages[p] > 1) trace.push({ why: 'rendue', page: base[p], n: pages[p] - 1, fill: Math.round((fill[p] / cap[p]) * 100) / 100, fig: Math.round(((fig[p] || 0) / cap[p]) * 100) / 100, tail: Math.round(((tail[p] || 0) / cap[p]) * 100) / 100 });
+    }
+    if (rest) trace.push({ why: 'fin', n: rest });
+  }
+  return { total: total + rest, starts, markers: marks, odd, forced, blanks, placed, rest };
 }
 
 /* ------------------------------------------------------------
@@ -904,7 +1010,7 @@ export function paginate(layout, count, opts = {}) {
   const geos = (layout.sections && layout.sections.length ? layout.sections : [A4]).map(s => geometry(s, opt));
   const M = layout.blocks.map(b => measureBlock(b, (geos[b.s] || geos[0]).colW, opt));
   const sim = simulate(M, geos, opt);
-  if (typeof opt.debug === 'function') opt.debug({ M, geos, sim });   // banc de mesure : le détail de la simulation
+  if (typeof opt.debug === 'function') opt.debug({ M, geos, sim, layout, marked: byMarkers(M, geos), plain: byMarkers(M, geos, { structural: false }) });   // banc de mesure
   const list = (res, scale = 1) => {
     const out = [];
     let prev = 0;
@@ -957,12 +1063,28 @@ export function paginate(layout, count, opts = {}) {
   const meta = layout.pagesMeta || 0;
   let mk = byMarkers(M, geos);
   if (mk.markers >= 1) {
-    /* Word ne laisse pas de repère à l'intérieur d'une table des matières, ni sur une page sans texte : une table
-       de deux pages, une couverture qui déborde, et le décompte des repères est en dessous du nombre de pages que
-       Word a lui-même enregistré (relevé sur un vrai modèle de thèse : 21 pages par les repères, 23 pour Word et
-       pour sa table des matières). Quand l'écart est petit, on suit Word. */
+    /* Les pages ouvertes par un saut sans repère et les pages blanches des sections « en page impaire » sont
+       déduites de la structure : si elles font dépasser le total que Word a lui-même enregistré, on en retire
+       (d'abord des pages blanches, puis tout), tant que ce qui reste tient dans ce total. */
+    let mopts = {};
+    if (meta > 0 && mk.total > meta) {
+      const capped = mk.blanks > 0 ? byMarkers(M, geos, { blanks: Math.max(0, mk.blanks - (mk.total - meta)) }) : null;
+      const plain = byMarkers(M, geos, { structural: false });
+      if (capped && capped.total <= meta) { mopts = { blanks: capped.blanks }; mk = capped; }
+      else if (plain.total <= meta) { mopts = { structural: false }; mk = plain; }
+    }
+    /* Word ne laisse pas de repère à l'intérieur d'une table des matières, ni sur une page sans texte (figure,
+       tableau, page blanche) : le décompte des repères est alors en dessous du nombre de pages que Word a
+       enregistré au même moment. Relevé sur 19 vrais mémoires, thèses et modèles : jusqu'à 30 % en dessous, et
+       sur celui dont on a le PDF, c'est le total de Word qui est juste (108 pages, contre 96 par les repères
+       seuls). Tant que l'écart reste dans cet ordre de grandeur, on suit Word. */
     const gap = meta - mk.total;
-    if (gap > 0 && gap <= Math.max(3, Math.round(mk.total * 0.1))) mk = byMarkers(M, geos, gap);
+    if (gap > 0 && gap <= Math.max(3, Math.round(mk.total * 0.35))) mk = byMarkers(M, geos, { ...mopts, target: meta });
+    if (typeof opt.debug === 'function') {
+      const trace = [];
+      const f = byMarkers(M, geos, { ...mopts, target: gap > 0 && mk.total === meta ? meta : 0, trace });
+      opt.debug({ final: { total: f.total, marks: f.markers, forced: f.forced, blanks: f.blanks, placed: f.placed, rest: f.rest, gap: Math.max(0, gap) }, trace, layout });
+    }
     const total = mk.total;
     const starts = list(mk);
     const okMeta = !meta || Math.abs(meta - total) <= Math.max(1, mk.odd + 1, total * 0.04);

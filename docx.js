@@ -21,6 +21,7 @@ import { paginate, spans, readPdf, byBreaks } from './pages.js';
 import { openZip, canInflate } from './zip.js';
 import { readPdfDocument } from './pdfread.js';
 import { parseRtf, parseTypst, parseOrg, parseAsciidoc, parseRst, texMain, resolveTex, resolveTypst } from './formats.js';
+import { printer } from './prints.js';
 
 export { countWords };
 
@@ -98,7 +99,8 @@ export async function analyzePdf(source, opts = {}) {
   try { r = await readPdfDocument(source, { planTitles: opts.planTitles, onProgress: opts.onProgress, lib: opts.pdfLib }); }
   catch (e) { throw new DocxError(e && e.code ? e.code : 'pdf-broken'); }
   const res = finish('pdf', r.segments.map(s => ({ ...s, bodyWords: 0 })), r.frontWords, null, DEFAULT_WPP,
-    { total: r.totalPages, front: r.frontPages, pages: r.segments.map(s => s.pages), source: 'pdf', layout: null, gen: 'pdf' }, r.frontChars);
+    { total: r.totalPages, front: r.frontPages, pages: r.segments.map(s => s.pages), source: 'pdf', layout: null, gen: 'pdf' }, r.frontChars,
+    printsOf(r.segments, r.frontT));
   res.headingSource = r.headingSource;   // 'outline' (signets), 'tags' (titres balisés), 'layout' (mise en forme), 'plan', ''
   res.scanned = !!r.scanned;             // pages scannées : pas de texte, seulement un nombre de pages
   res.docTitle = r.docTitle || '';
@@ -277,7 +279,7 @@ function wchild(el, name) {
   return null;
 }
 
-const NO_NOTES = { foot: new Map(), end: new Map() };
+const NO_NOTES = { foot: new Map(), end: new Map(), footText: new Map(), endText: new Map() };
 
 /**
  * Parcourt un élément et accumule son texte visible.
@@ -294,9 +296,15 @@ function collect(el, acc, notes) {
       if (ln === 'tab' || ln === 'br' || ln === 'cr') { acc.text.push(' '); continue; }
       if (ln === 'noBreakHyphen') { acc.text.push('-'); continue; }
       if (ln === 'del' || ln === 'moveFrom' || ln === 'delText' || ln === 'instrText' || ln === 'rPr' || ln === 'pPr') continue;
-      if (ln === 'footnoteReference') { acc.notes += notes.foot.get(wattr(c, 'id')) || 0; continue; }
-      if (ln === 'endnoteReference') { acc.notes += notes.end.get(wattr(c, 'id')) || 0; continue; }
-      if (ln === 'p' || ln === 'tc') { collect(c, acc, notes); acc.text.push(' '); continue; }
+      if (ln === 'footnoteReference' || ln === 'endnoteReference') {
+        const foot = ln === 'footnoteReference';
+        const id = wattr(c, 'id');
+        acc.notes += (foot ? notes.foot : notes.end).get(id) || 0;
+        const t = acc.noteText && (foot ? notes.footText : notes.endText).get(id);
+        if (t) acc.noteText.push(t);
+        continue;
+      }
+      if (ln === 'p' || ln === 'tc') { collect(c, acc, notes); acc.text.push('\n'); continue; }   // fin de paragraphe ou de cellule
     }
     collect(c, acc, notes);
   }
@@ -305,17 +313,20 @@ function collect(el, acc, notes) {
 function parseNotes(xml, tag, parser) {
   const map = new Map();   // identifiant → nombre de mots
   const els = new Map();   // identifiant → élément (pour la mise en page)
-  if (!xml) return { map, els };
+  const texts = new Map(); // identifiant → texte (pour les empreintes)
+  if (!xml) return { map, els, texts };
   const d = parser.parseFromString(xml, 'application/xml');
   for (const n of d.getElementsByTagNameNS(W_NS, tag)) {
     const type = wattr(n, 'type');
     if (type && type !== 'normal') continue; // séparateurs
     const acc = { text: [], notes: 0 };
     collect(n, acc, NO_NOTES);
-    map.set(wattr(n, 'id'), countWords(acc.text.join('')));
+    const text = acc.text.join('');
+    map.set(wattr(n, 'id'), countWords(text));
+    texts.set(wattr(n, 'id'), text);
     els.set(wattr(n, 'id'), n);
   }
-  return { map, els };
+  return { map, els, texts };
 }
 
 /* ------------------------------------------------------------
@@ -799,7 +810,7 @@ export function analyzeDocx({ docXml, stylesXml, appXml, footXml, endXml, themeX
   const styles = parseStyles(stylesXml ? parser.parseFromString(stylesXml, 'application/xml') : null, theme);
   const foot = parseNotes(footXml, 'footnote', parser);
   const end = parseNotes(endXml, 'endnote', parser);
-  const notes = { foot: foot.map, end: end.map };
+  const notes = { foot: foot.map, end: end.map, footText: foot.texts, endText: end.texts };
 
   const app = appXml || '';
   const gen = /<Application>\s*Microsoft/i.test(app) ? 'word' : /<Application>\s*(LibreOffice|OpenOffice|NeoOffice|Collabora)/i.test(app) ? 'libreoffice'
@@ -884,10 +895,10 @@ export function analyzeDocx({ docXml, stylesXml, appXml, footXml, endXml, themeX
     blocks.push(block);
     if (sect) { L.sec = Math.min(L.sec + 1, sections.length - 1); L.colW = colWidth(L.sec); }
     if (level === -1) return; // entrées de table des matières : elles occupent des pages, mais ne sont pas du texte rédigé
-    const acc = { text: [], notes: 0 };
+    const acc = { text: [], notes: 0, noteText: [] };
     collect(p, acc, notes);
     const text = acc.text.join('').replace(/\s+/g, ' ').trim();
-    recs.push({ level: level > 0 && text ? level : 0, text, words: countWords(text), notes: acc.notes, block });
+    recs.push({ level: level > 0 && text ? level : 0, text, words: countWords(text), notes: acc.notes, noteText: acc.noteText, block });
   };
 
   const handleBlock = el => {
@@ -901,9 +912,9 @@ export function analyzeDocx({ docXml, stylesXml, appXml, footXml, endXml, themeX
     switch (el.localName) {
       case 'p': handleParagraph(el); break;
       case 'tbl': {
-        const acc = { text: [], notes: 0 };
+        const acc = { text: [], notes: 0, noteText: [] };
         collect(el, acc, notes);
-        recs.push({ table: true, words: countWords(acc.text.join('')) + acc.notes });
+        recs.push({ table: true, text: acc.text.join(''), words: countWords(acc.text.join('')) + acc.notes, noteText: acc.noteText });
         blocks.push(layoutTable(el, L));
         break;
       }
@@ -933,9 +944,10 @@ export function analyzeDocx({ docXml, stylesXml, appXml, footXml, endXml, themeX
       headingSource = 'layout';
     }
   }
+  const pr = printer();
   for (const r of recs) {
-    if (r.table) { add(r.words); continue; }
-    if (r.level > 0 && r.text) {
+    if (r.table) add(r.words);
+    else if (r.level > 0 && r.text) {
       const before = segments.length;
       pushHeading(segments, r.level, r.text, r.words + r.notes);
       if (segments.length > before) r.block.hd = before;
@@ -943,6 +955,8 @@ export function analyzeDocx({ docXml, stylesXml, appXml, footXml, endXml, themeX
       add(r.words + r.notes);
       if (r.words > 12) { const k = `${r.block.lr}|${r.block.lv}`; L.spacing.set(k, (L.spacing.get(k) || 0) + r.words); }
     }
+    pr.add(r.text, segments.length - 1);
+    for (const t of r.noteText) pr.add(t, segments.length - 1);
   }
 
   const pagesMatch = appXml ? /<Pages>(\d+)<\/Pages>/.exec(appXml) : null;
@@ -970,7 +984,7 @@ export function analyzeDocx({ docXml, stylesXml, appXml, footXml, endXml, themeX
     };
   } catch (e) { console.warn('Pagination :', e); }
 
-  const res = finish('docx', segments, front, pagesMeta, DEFAULT_WPP, paged);
+  const res = finish('docx', segments, front, pagesMeta, DEFAULT_WPP, paged, 0, pr.done());
   res.headingSource = segments.length ? headingSource : '';
   return res;
 }
@@ -1022,7 +1036,7 @@ function pushHeading(segments, level, text, words) {
  * sinon nombre de signes d'une page courante (frontChars et segments[].chars), sinon mots par page.
  * pageSource : 'pdf' | 'word' (pagination réelle), 'meta' (total du fichier), 'layout' (mise en page simulée), 'density'.
  */
-function finish(kind, segments, frontWords, pagesMeta, defaultWpp = DEFAULT_WPP, paged = null, frontChars = 0) {
+function finish(kind, segments, frontWords, pagesMeta, defaultWpp = DEFAULT_WPP, paged = null, frontChars = 0, prints = null) {
   const totalWords = frontWords + segments.reduce((a, x) => a + x.words, 0);
   let wpp = defaultWpp;
   let wppSource = 'default';
@@ -1061,7 +1075,35 @@ function finish(kind, segments, frontWords, pagesMeta, defaultWpp = DEFAULT_WPP,
     totalPages, frontPages, pageSource, layout: paged ? paged.layout : null, gen: paged ? paged.gen : '',
     segments: segments.map((x, i) => ({ level: x.level, title: x.title, words: x.words, pages: pages[i] })),
     headingCount: segments.length,
+    prints: checkedPrints(prints, segments, frontWords),
   };
+}
+
+/**
+ * Les empreintes du texte (prints.js), partie par partie : seg = rang du titre, -1 avant le premier.
+ * Elles ne servent que si elles couvrent exactement les mots comptés, partie par partie : sinon on s'en passe
+ * (la synchro retombe alors sur l'écart du nombre de mots, comme avant).
+ */
+function checkedPrints(prints, segments, frontWords) {
+  if (!prints || !prints.h) return null;
+  const sums = new Array(segments.length).fill(0);
+  let front = 0;
+  for (let i = 0; i < prints.w.length; i++) {
+    const k = prints.seg[i];
+    if (k < 0) front += prints.w[i];
+    else if (k < sums.length) sums[k] += prints.w[i];
+    else return null;
+  }
+  if (front !== frontWords || sums.some((n, i) => n !== segments[i].words)) return null;
+  return prints;
+}
+
+/** Empreintes d'un document lu partie par partie : segments[].t et frontT sont des listes de paragraphes. */
+function printsOf(segments, frontT) {
+  const pr = printer();
+  for (const t of frontT || []) pr.add(t, -1);
+  segments.forEach((x, i) => { for (const t of x.t || []) pr.add(t, i); });
+  return pr.done();
 }
 
 /* ------------------------------------------------------------
@@ -1292,7 +1334,7 @@ export function analyzeOdt({ contentXml, stylesXml, metaXml, planTitles, doc: gi
     };
     rows(el);
     const text = out.join(' ').replace(/\s+/g, ' ').trim();
-    recs.push({ table: true, words: counted ? countWords(text) : 0, chars: counted && text ? text.length + 1 : 0 });
+    recs.push({ table: true, text: out.join('\n'), words: counted ? countWords(text) : 0, chars: counted && text ? text.length + 1 : 0 });
   };
 
   const block = (el, listed, counted) => {
@@ -1327,16 +1369,19 @@ export function analyzeOdt({ contentXml, stylesXml, metaXml, planTitles, doc: gi
   const segments = [];
   let front = 0;
   let frontChars = 0;
+  const pr = printer();
   for (const r of recs) {
     if (!r.table && r.level > 0 && r.text) {
       const before = segments.length;
       pushHeading(segments, r.level, r.text, r.words);
       if (segments.length > before) r.hd = before;
+      pr.add(r.text, segments.length - 1);
       continue;
     }
     if (!r.words) continue;
     if (segments.length) { const s = segments[segments.length - 1]; s.words += r.words; s.bodyWords += r.words; s.chars += r.chars; }
     else { front += r.words; frontChars += r.chars; }
+    pr.add(r.text, segments.length - 1);
   }
 
   const mm = metaXml ? /meta:page-count="(\d+)"/.exec(metaXml) : null;
@@ -1374,7 +1419,7 @@ export function analyzeOdt({ contentXml, stylesXml, metaXml, planTitles, doc: gi
       paged = { total, front: sp.front, pages: sp.pages, source: 'word', layout: null, gen: 'libreoffice' };
     } else metaTrust = null;   // mise en page inachevée : le nombre de pages enregistré avec elle ne vaut pas mieux
   }
-  const res = finish('odt', segments, front, metaTrust, DEFAULT_WPP, paged, frontChars);
+  const res = finish('odt', segments, front, metaTrust, DEFAULT_WPP, paged, frontChars, pr.done());
   res.headingSource = segments.length ? headingSource : '';
   return res;
 }
@@ -1414,6 +1459,7 @@ export function analyzeHtml(html) {
   let front = 0;
   let frontChars = 0;
   let buf = [];
+  const pr = printer();
   const flush = () => {
     const text = buf.join('');
     const n = countWords(text);
@@ -1422,6 +1468,7 @@ export function analyzeHtml(html) {
     const c = signs(text) + 1;
     if (segments.length) { const s = segments[segments.length - 1]; s.words += n; s.bodyWords += n; s.chars += c; }
     else { front += n; frontChars += c; }
+    pr.add(text, segments.length - 1);
   };
   const walk = el => {
     for (let c = el.firstChild; c; c = c.nextSibling) {
@@ -1438,17 +1485,17 @@ export function analyzeHtml(html) {
       if (level) {
         flush();
         const text = (c.textContent || '').replace(/\s+/g, ' ').trim();
-        if (text) pushHeading(segments, level, text, countWords(text));
+        if (text) { pushHeading(segments, level, text, countWords(text)); pr.add(text, segments.length - 1); }
         continue;
       }
-      if (HTML_BLOCK.has(tag)) buf.push(' ');
+      if (HTML_BLOCK.has(tag)) buf.push('\n');   // un bloc (paragraphe, cellule, élément de liste) = une ligne
       walk(c);
-      if (HTML_BLOCK.has(tag)) buf.push(' ');
+      if (HTML_BLOCK.has(tag)) buf.push('\n');
     }
   };
   if (doc.body) walk(doc.body);
   flush();
-  return finish('html', segments, front, null, DEFAULT_WPP, null, frontChars);
+  return finish('html', segments, front, null, DEFAULT_WPP, null, frontChars, pr.done());
 }
 
 /* ------------------------------------------------------------
@@ -1460,7 +1507,8 @@ export function analyzeText(text, name = '') {
     : ext === 'rst' ? parseRst(text) : parseTextDocument(text);
   // Une page de thèse composée en LaTeX ou en Typst contient un peu plus de texte qu'une page Word à interligne 1,5
   const dense = r.kind === 'latex' || r.kind === 'typst';
-  return finish(dense ? 'latex' : r.kind, r.segments.map(x => ({ ...x, bodyWords: 0 })), r.frontWords, null, dense ? 420 : DEFAULT_WPP, null, r.frontChars || 0);
+  return finish(dense ? 'latex' : r.kind, r.segments.map(x => ({ ...x, bodyWords: 0 })), r.frontWords, null, dense ? 420 : DEFAULT_WPP, null, r.frontChars || 0,
+    printsOf(r.segments, r.frontT));
 }
 
 /* ------------------------------------------------------------
@@ -1483,15 +1531,18 @@ export function analyzeRtf(text, planTitles) {
   const segments = [];
   let front = 0;
   let frontChars = 0;
+  const pr = printer();
+  const print = r => { pr.add(r.text, segments.length - 1); for (const t of r.noteText || []) pr.add(t, segments.length - 1); };
   for (const r of recs) {
-    if (r.level > 0 && r.text) { pushHeading(segments, r.level, r.text, r.words + r.notes); continue; }
+    if (r.level > 0 && r.text) { pushHeading(segments, r.level, r.text, r.words + r.notes); print(r); continue; }
     const w = r.words + r.notes;
     if (!w) continue;
     const c = r.text.length + 1 + r.notes * 6;
     if (segments.length) { const s = segments[segments.length - 1]; s.words += w; s.bodyWords += w; s.chars += c; }
     else { front += w; frontChars += c; }
+    print(r);
   }
-  const res = finish('rtf', segments, front, pagesMeta, DEFAULT_WPP, null, frontChars);
+  const res = finish('rtf', segments, front, pagesMeta, DEFAULT_WPP, null, frontChars, pr.done());
   res.headingSource = segments.length ? headingSource : '';
   return res;
 }

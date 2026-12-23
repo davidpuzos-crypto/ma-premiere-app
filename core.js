@@ -150,6 +150,14 @@ export function pausedDays(from, to, pauses) {
    ne comptent pas comme des pages « dés-écrites ».
    state.journal  = { 'AAAA-MM-JJ': [ { p, s, n, m } ] }  notes
    state.trackedSince = jour où le suivi a commencé.
+
+   Depuis la 5.2, une synchro sait aussi ce qu'on a fait du texte
+   (voir prints.js) :
+   state.rework = { jour: pages retravaillées ce jour }
+   state.cuts   = { jour: pages coupées ce jour }
+   activity reste la variation nette : écrit = activity + cuts.
+   Le pronostic suit la variation nette ; la journée, la semaine,
+   la série et la promo suivent le travail fourni.
 ------------------------------------------------------------ */
 export function pagesOn(activity, k) {
   const v = Number(activity && activity[k]);
@@ -162,6 +170,34 @@ export function sumRange(activity, from, to) {
     if (k >= from && k <= to) s += Number(v) || 0;
   }
   return s;
+}
+
+/** Pages écrites ce jour-là : ce qu'on a coupé le même jour ne les efface pas. */
+export function writtenOn(state, k) {
+  return Math.round((pagesOn(state.activity, k) + Math.max(0, pagesOn(state.cuts, k))) * 100) / 100;
+}
+/** Pages retravaillées ce jour-là (réécrites sans que le texte s'allonge). */
+export function reworkedOn(state, k) { return Math.max(0, pagesOn(state.rework, k)); }
+/** Pages coupées ce jour-là. */
+export function cutOn(state, k) { return Math.max(0, pagesOn(state.cuts, k)); }
+/** Pages travaillées ce jour-là : écrites ou retravaillées. */
+export function workedOn(state, k) {
+  return Math.round((Math.max(0, writtenOn(state, k)) + reworkedOn(state, k)) * 100) / 100;
+}
+/**
+ * Pages écrites sur une période. Une coupe ne retire rien à ce qui a été écrit ; une correction saisie à la
+ * main (« j'avais noté une page de trop »), si : d'où la somme sur la période, plancher à zéro.
+ */
+export function writtenRange(state, from, to) {
+  let cuts = 0;
+  for (const [k, v] of Object.entries(state.cuts || {})) if (k >= from && k <= to) cuts += Math.max(0, Number(v) || 0);
+  return Math.max(0, Math.round((sumRange(state.activity, from, to) + cuts) * 100) / 100);
+}
+/** Pages retravaillées sur une période. */
+export function reworkedRange(state, from, to) {
+  let n = 0;
+  for (const [k, v] of Object.entries(state.rework || {})) if (k >= from && k <= to) n += Math.max(0, Number(v) || 0);
+  return Math.round(n * 100) / 100;
 }
 
 export function hasNotes(journal, k) {
@@ -206,9 +242,9 @@ export function jokersInWeek(journal, k) {
   return n;
 }
 
-/** Jour travaillé : des pages, ou une entrée de journal autre qu'un joker. */
+/** Jour travaillé : des pages écrites, retravaillées ou coupées, ou une entrée de journal autre qu'un joker. */
 export function isActiveDay(state, k) {
-  if (pagesOn(state.activity, k) > 0) return true;
+  if (writtenOn(state, k) > 0 || reworkedOn(state, k) > 0 || cutOn(state, k) > 0) return true;
   const arr = state.journal && state.journal[k];
   return Array.isArray(arr) && arr.some(e => e && entryKind(e) !== 'joker');
 }
@@ -372,7 +408,8 @@ export function weeklyPages(state, today, n = 12) {
   const out = [];
   for (let i = n - 1; i >= 0; i--) {
     const from = addDays(monday, -7 * i);
-    out.push({ monday: from, pages: Math.round(sumRange(state.activity, from, addDays(from, 6)) * 100) / 100 });
+    out.push({ monday: from, pages: Math.round(sumRange(state.activity, from, addDays(from, 6)) * 100) / 100,
+      written: writtenRange(state, from, addDays(from, 6)), reworked: reworkedRange(state, from, addDays(from, 6)) });
   }
   return out;
 }
@@ -380,10 +417,11 @@ export function weeklyPages(state, today, n = 12) {
 /** La meilleure semaine de tout le suivi : { monday, pages }, ou null. */
 export function bestWeek(state) {
   const by = new Map();
-  for (const [k, v] of Object.entries(state.activity || {})) {
-    if (!isDayKey(k) || !(Number(v) > 0)) continue;
+  for (const k of Object.keys(state.activity || {})) {
+    const v = isDayKey(k) ? writtenOn(state, k) : 0;
+    if (!(v > 0)) continue;
     const m = mondayOf(k);
-    by.set(m, (by.get(m) || 0) + Number(v));
+    by.set(m, (by.get(m) || 0) + v);
   }
   let best = null;
   for (const [monday, pages] of by) if (!best || pages > best.pages) best = { monday, pages: Math.round(pages * 100) / 100 };
@@ -538,14 +576,14 @@ export function weeklyChallenge(state, today, fc) {
   const planned = days.filter(k => wd.has(weekday(k)) && !pauseOn(state.pauses, k)).length;
   if (!planned) return null;                                   // semaine entière hors rédaction : pas de défi
   const goal = fc && fc.dailyGoal > 0 ? fc.dailyGoal : 1;
-  const weekPages = Math.max(0, sumRange(state.activity, monday, sunday));
+  const weekPages = writtenRange(state, monday, sunday);
   const worked = upTo.filter(k => isActiveDay(state, k)).length;
   const fmt = v => String(Math.round(v * 10) / 10).replace('.', ',');
   // Meilleure semaine passée
   let best = 0;
   const since = state.trackedSince || today;
   for (let m = mondayOf(since), i = 0; m < monday && i < 520; m = addDays(m, 7), i++) {
-    best = Math.max(best, sumRange(state.activity, m, addDays(m, 6)));
+    best = Math.max(best, writtenRange(state, m, addDays(m, 6)));
   }
   let run = 0;
   let longest = 0;
@@ -559,7 +597,7 @@ export function weeklyChallenge(state, today, fc) {
   pool.push({ id: 'pages', text: `Écrire ${fmt(need)} pages cette semaine`, target: need, value: Math.min(need, weekPages) });
   if (planned >= 3) {
     const n = Math.min(3, planned);
-    pool.push({ id: 'objectif', text: `Atteindre mon objectif du jour ${n} fois`, target: n, value: Math.min(n, upTo.filter(k => pagesOn(state.activity, k) >= goal).length) });
+    pool.push({ id: 'objectif', text: `Atteindre mon objectif du jour ${n} fois`, target: n, value: Math.min(n, upTo.filter(k => writtenOn(state, k) >= goal).length) });
     pool.push({ id: 'suite', text: `Travailler ${n} jours de suite`, target: n, value: Math.min(n, longest) });
   }
   if (best >= 2) pool.push({ id: 'record', text: `Battre ma meilleure semaine (${fmt(best)} p.)`, target: Math.floor(best * 10 + 1) / 10, value: Math.min(Math.floor(best * 10 + 1) / 10, weekPages) });
