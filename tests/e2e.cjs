@@ -5088,6 +5088,29 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.ok(pagesIn(d, 'c1') >= 9.7 && pagesIn(d, 'c1') <= 10.1, `plan : ${pagesIn(d, 'c1')} p.`);
     near(dayOf(d), pagesIn(d, 'c1') - 9.4, 0.11, 'ce qui vient d\'être écrit entre au journal');
     assert.ok(await overflow() <= 0, `débordement : ${await overflow()} px`);
+    // Un tableau au téléphone : il défile sur le côté plutôt que de couper les mots, et aucune ligne ne commence par une espace
+    const kept = await edText(page);
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.press('Control+End');
+    await edPaste(page, '<table><tr><th>Commune</th><th>Personnes rencontrées</th><th>Entretiens</th><th>Jours sur place</th></tr><tr><td>Longwy</td><td>Navetteurs, familles installées</td><td>18</td><td>12</td></tr><tr><td>Villerupt</td><td>Navetteurs, commerçants</td><td>14</td><td>9</td></tr></table>', '');
+    await page.waitForSelector('#viewWrite .wr-text .wr-table');
+    const cut = await page.evaluate(() => {
+      const out = [], r = document.createRange();
+      const w = document.createTreeWalker(document.querySelector('#viewWrite .wr-table'), NodeFilter.SHOW_TEXT);
+      while (w.nextNode()) for (const m of w.currentNode.data.matchAll(/\S+/g)) {
+        r.setStart(w.currentNode, m.index); r.setEnd(w.currentNode, m.index + m[0].length);
+        const box = r.getClientRects()[0], line = r.startContainer.parentElement.closest('p').getBoundingClientRect();
+        if (new Set([...r.getClientRects()].map(x => Math.round(x.top))).size > 1) out.push('coupé : ' + m[0]);
+        else if (box.left - line.left > 1 && box.left - line.left < 7) out.push('décalé : ' + m[0]);
+      }
+      return out;
+    });
+    assert.deepEqual(cut, []);
+    assert.ok(await overflow() <= 0, `débordement : ${await overflow()} px`);
+    await page.waitForTimeout(560);
+    await page.click('#wrTop [data-tool="undo"]');
+    assert.equal(await edText(page), kept);
+
     // Les fenêtres tiennent dans l'écran
     for (const [label, id] of [['Mise en page', '#wrLayModal'], ['Exporter', '#wrExpModal'], ['Importer un texte', '#wrImpModal'], ['Historique des versions', '#wrVerModal']]) {
       await edMenu(page, label);

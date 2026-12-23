@@ -7,7 +7,7 @@
 ============================================================ */
 
 /* ---------- le moteur d'édition (ProseMirror) ---------- */
-.ProseMirror { position: relative; word-wrap: break-word; white-space: pre-wrap; white-space: break-spaces; -webkit-font-variant-ligatures: none; font-variant-ligatures: none; font-feature-settings: "liga" 0; }
+.ProseMirror { position: relative; word-wrap: break-word; white-space: pre-wrap; -webkit-font-variant-ligatures: none; font-variant-ligatures: none; font-feature-settings: "liga" 0; }
 .ProseMirror:focus { outline: none; }
 .ProseMirror li { position: relative; }
 .ProseMirror-hideselection *::selection { background: transparent; }
@@ -270,7 +270,7 @@ body.wr-focus .wr-status:hover, body.wr-focus .wr-status:focus-within { opacity:
   /* Un tableau garde des colonnes lisibles : il défile sur le côté quand il n'y a pas la place */
   .wr-table { overflow-x: auto; }
   .wr-table:has(.wr-fnbox) { padding-bottom: 110px; }
-  #wrSheet .wr-doc .wr-table table { min-width: calc(var(--wr-cols, 1) * 84px); }
+  #wrSheet .wr-doc .wr-table table { min-width: calc(var(--wr-cols, 1) * 108px); }
   /* Barre du bas : les compteurs et l'objectif sur une ligne, l'état de l'enregistrement dessous */
   .wr-saved { order: 3; flex: 1 0 100%; }
   .wr-chars { display: none; }
