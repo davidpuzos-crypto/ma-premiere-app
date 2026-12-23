@@ -686,21 +686,25 @@ async function leaveDevice() {
   setDataLoading(true);
   // On n'efface que ce que le compte a bien reçu : les textes, puis le plan et le journal
   let safe = false;
+  let room = '';
   try {
     if (_writer) { await _writer.flush(); await _writer.sent(5000); }
     if (_saveTimer) saveNow();
+    room = await withTimeout((await imagesStore()).sync(), 20000);
     await withTimeout(FS.waitForPendingWrites(db), 5000);
-    safe = ![...(await (await textsStore()).all()).values()].some(r => r.dirty || r.vd);
+    safe = room === 'saved' && ![...(await (await textsStore()).all()).values()].some(r => r.dirty || r.vd);
   } catch { /* pas de réponse du serveur : rien n'est effacé */ }
   if (!safe) {
     setDataLoading(false);
-    toast('Vos dernières modifications ne sont pas encore arrivées dans votre compte. Rien n\'est effacé et vous restez connecté·e : réessayez avec du réseau.', 'warn', { duration: 9000 });
+    toast(room === 'full'
+      ? 'Certaines images n\'ont plus de place dans votre compte : elles ne sont que sur cet appareil. Rien n\'est effacé et vous restez connecté·e : exportez vos textes d\'abord.'
+      : 'Vos dernières modifications ne sont pas encore arrivées dans votre compte. Rien n\'est effacé et vous restez connecté·e : réessayez avec du réseau.', 'warn', { duration: 9000 });
     return;
   }
-  const texts = await textsStore();
+  const [texts, images] = await Promise.all([textsStore(), imagesStore()]);
   if (_writer) { try { _writer.destroy(); } catch (e) { console.warn('Éditeur :', e); } _writer = null; _writerFor = ''; }
   stopSync();
-  await texts.wipeLocal().catch(() => {});
+  await Promise.all([texts.wipeLocal(), images.wipeLocal()]).catch(() => {});
   forgetDevice(user.uid);
   setDataLoading(false);
   if (!await quitAccount()) return;
@@ -1850,7 +1854,7 @@ function goToChapter(id) {
 
 function primaryAction() {
   if (!requireReady()) return;
-  if (writerOn()) setView('write');
+  if (writerOn()) setView('write', true);
   else if (hasAutoDocs()) syncAll({ manual: true });
   else quickAdd(1);
 }
@@ -5824,11 +5828,12 @@ async function exportData() {
   const data = { ...serializeState(), exportedAt: new Date().toISOString(), app: 'Le Journal de Bord ' + APP_VERSION };
   let texts = 0;
   if (state.writer.store) {
-    // Les textes écrits dans l'éditeur font partie de la sauvegarde
+    // Les textes écrits dans l'éditeur font partie de la sauvegarde, avec leurs images
     try {
       const all = await textsBackup();
-      texts = Object.keys(all).length;
-      if (texts) data.texts = all;
+      texts = Object.keys(all.texts).length;
+      if (texts) data.texts = all.texts;
+      if (Object.keys(all.images).length) data.images = all.images;
     } catch (e) {
       console.error('Sauvegarde des textes :', e);
       if (!confirm('Les textes de l\'éditeur n\'ont pas pu être lus sur cet appareil.\n\nExporter quand même la sauvegarde du plan et du journal, sans les textes ?')) return;
@@ -5858,7 +5863,7 @@ function importData(input) {
       saveNow(true);
       render();
       toast('Sauvegarde importée.', 'success');
-      if (isObj(p.texts) && Object.keys(p.texts).length) restoreTexts(p.texts);
+      if (isObj(p.texts) && Object.keys(p.texts).length) restoreTexts(p.texts, p.images);
     } catch { toast('Ce fichier n\'est pas une sauvegarde du Journal.', 'warn'); }
   };
   reader.readAsText(file);
@@ -6247,9 +6252,12 @@ function nextQuote() {
 ============================================================ */
 let _view = 'these';
 
-function setView(v) {
+/** direct (« Écrire ») : le texte en cours tout de suite, sans passer par la page « Mes textes ». */
+function setView(v, direct = false) {
   const next = v === 'promo' && promo.isAvailable() ? 'promo' : v === 'write' && _loaded && currentUser ? 'write' : 'these';
   const leaving = _view === 'write' && next !== 'write';
+  // Déjà là : l'onglet ramène à la liste des textes
+  if (next === 'write' && _view === 'write' && _writer && !direct) { closeMenu(); _writer.act('library'); return; }
   _view = next;
   document.getElementById('viewThese').classList.toggle('hidden', _view !== 'these');
   document.getElementById('viewPromo').classList.toggle('hidden', _view !== 'promo');
@@ -6261,7 +6269,7 @@ function setView(v) {
   closeMenu();
   window.scrollTo(0, 0);
   if (_view === 'promo') promo.open();
-  if (_view === 'write') openWriter();
+  if (_view === 'write') openWriter(direct);
   else if (leaving && _writer) _writer.hide().then(() => { if (_loaded) render(); }).catch(e => console.warn('Éditeur :', e));
 }
 
@@ -6271,7 +6279,8 @@ function setView(v) {
    Une seule source à la fois : tant que c'est l'éditeur, les documents liés ne sont plus relus.
 ============================================================ */
 function writerOn() { return state.writer.on === true; }
-let _texts = null;         // { uid, store } : les textes de ce compte (texts.js)
+let _texts = null;         // { uid, load } : les textes de ce compte (texts.js)
+let _images = null;        // { uid, load } : leurs images (images.js)
 let _writer = null;        // l'écran « Écrire » de ce compte
 let _writerFor = '';
 let _writerLoad = null;
@@ -6284,16 +6293,37 @@ function deviceId() {
   return d;
 }
 
-async function textsStore() {
+/** Les textes de ce compte. Une seule réserve par compte, même demandée de deux endroits à la fois. */
+function textsStore() {
   const u = currentUser;
-  if (!u) throw new Error('Pas de compte ouvert');
-  if (_texts && _texts.uid === u.uid) return _texts.store;
-  const { createTexts } = await import('./texts.js');
-  const store = createTexts({ fs: FS, db, uid: u.uid, dev: deviceId() });
-  await store.open();
-  await store.setMode(state.writer.store === 'account' ? 'account' : 'device');
-  _texts = { uid: u.uid, store };
-  return store;
+  if (!u) return Promise.reject(new Error('Pas de compte ouvert'));
+  if (_texts && _texts.uid === u.uid) return _texts.load;
+  const load = (async () => {
+    const { createTexts } = await import('./texts.js');
+    const store = createTexts({ fs: FS, db, uid: u.uid, dev: deviceId() });
+    await store.open();
+    await store.setMode(state.writer.store === 'account' ? 'account' : 'device');
+    return store;
+  })();
+  _texts = { uid: u.uid, load };
+  load.catch(() => { if (_texts && _texts.load === load) _texts = null; });
+  return load;
+}
+
+/** Leurs images : gardées au même endroit que les textes (appareil ou compte). */
+function imagesStore() {
+  const u = currentUser;
+  if (!u) return Promise.reject(new Error('Pas de compte ouvert'));
+  if (_images && _images.uid === u.uid) return _images.load;
+  const load = (async () => {
+    const [{ createImages }, texts] = await Promise.all([import('./images.js'), textsStore()]);
+    const store = createImages({ fs: FS, db, uid: u.uid, used: () => texts.imagesUsed() });
+    store.setMode(state.writer.store);
+    return store;
+  })();
+  _images = { uid: u.uid, load };
+  load.catch(() => { if (_images && _images.load === load) _images = null; });
+  return load;
 }
 
 function cssOnce(href) {
@@ -6313,10 +6343,10 @@ function loadWriter() {
   if (_writer && _writerFor === u.uid) return Promise.resolve(_writer);
   if (_writerLoad) return _writerLoad;
   const load = (async () => {
-    const [mod, texts] = await Promise.all([import('./write.js'), textsStore(), cssOnce('write.css')]);
+    const [mod, texts, images] = await Promise.all([import('./write.js'), textsStore(), imagesStore(), cssOnce('write.css'), cssOnce('polices.css')]);
     if (currentUser !== u) throw new Error('Le compte a changé');
     _writer = mod.createWriter({
-      uid: u.uid, dev: deviceId(), texts,
+      uid: u.uid, dev: deviceId(), texts, images,
       chapters: () => state.chapters,
       bookTitle: () => state.documentTitle || '',
       kind: () => W().type,
@@ -6326,6 +6356,7 @@ function loadWriter() {
       day: () => ({ done: writtenOn(state, todayKey()), goal: _lastForecast ? _lastForecast.dailyGoal : 0 }),
       // Le document d'où vient le suivi jusqu'ici, s'il y en a un
       linked: () => { const f = Object.values(state.docFiles)[0]; return f ? f.name || 'votre document' : ''; },
+      openDoc: openDocxModal,
       pages: writerPages, keepPages: writerKeepPages, credit: writerCredit, time: addWritingTime,
       addChapter: writerAddChapter, renameChapter: writerRenameChapter,
       online: () => navigator.onLine !== false,
@@ -6339,10 +6370,11 @@ function loadWriter() {
   return load;
 }
 
-function openWriter() {
+/** direct : le texte en cours tout de suite, sans passer par la page « Mes textes ». */
+function openWriter(direct) {
   const root = document.getElementById('viewWrite');
   if (!_writer) root.innerHTML = '<p class="wr-wait">Ouverture de l\'éditeur…</p>';
-  loadWriter().then(w => (_view === 'write' ? w.show(root) : null)).catch(e => {
+  loadWriter().then(w => (_view === 'write' ? w.show(root, direct) : null)).catch(e => {
     console.error('Éditeur :', e);
     if (_view !== 'write') return;
     root.innerHTML = '';
@@ -6358,8 +6390,9 @@ function resetWriter() {
   _writerFor = '';
   _writerLoad = null;
   _texts = null;
+  _images = null;
   clearTimeout(_writerRender);
-  document.body.classList.remove('view-write', 'wr-focus');
+  document.body.classList.remove('view-write', 'wr-focus', 'wr-open');
   const root = document.getElementById('viewWrite');
   if (root) root.innerHTML = '';
 }
@@ -6464,41 +6497,48 @@ function writerRenameChapter(id, title) {
   return true;
 }
 
-/** Les textes de l'éditeur, pour la sauvegarde : { idChapitre: { title, doc } }. */
+/** Les textes de l'éditeur et leurs images, pour la sauvegarde : { texts: { idChapitre: { title, doc } }, images: { id: … } }. */
 async function textsBackup() {
   if (_writer) await _writer.flush();
-  const texts = await textsStore();
+  const [texts, images, P] = await Promise.all([textsStore(), imagesStore(), import('./paper.js')]);
   if (state.writer.store === 'account' && navigator.onLine !== false) await withTimeout(texts.sync(), 8000).catch(() => {});
   const out = {};
-  for (const [id, rec] of await texts.all()) if (rec.w > 0) out[id] = { title: rec.title || '', doc: rec.doc };
-  return out;
+  const pics = [];
+  for (const [id, rec] of await texts.all()) {
+    const ids = P.imagesOf(rec.doc);
+    if (rec.w > 0 || ids.length) { out[id] = { title: rec.title || '', doc: rec.doc }; pics.push(...ids); }
+  }
+  return { texts: out, images: await images.dump(pics) };
 }
 
-/** Les textes d'une sauvegarde reviennent dans l'éditeur ; ce qu'ils remplacent est gardé dans l'historique. */
-async function restoreTexts(map) {
+/** Les textes d'une sauvegarde reviennent dans l'éditeur ; ce qu'ils remplacent est gardé dans les versions. */
+async function restoreTexts(map, pics) {
   try {
-    const [texts, P] = await Promise.all([textsStore(), import('./paper.js')]);
+    const [texts, images, P] = await Promise.all([textsStore(), imagesStore(), import('./paper.js')]);
     if (_writer) await _writer.flush();
+    await images.restore(pics);
+    const some = r => !!r && (r.w > 0 || P.imagesOf(r.doc).length > 0);
     let n = 0;
     let reach = texts.mode === 'account' && navigator.onLine !== false;     // le compte répond-il ?
     for (const [id, t] of Object.entries(map).slice(0, 500)) {
       if (!id || cleanId(id) !== id || !isObj(t)) continue;
       const doc = P.cleanDoc(t.doc);
       const c = P.count(doc);
-      if (!c.words) continue;
+      if (!some({ w: c.words, doc })) continue;
       // Le compte a peut-être un texte que cet appareil n'a jamais vu : on le reprend d'abord, pour qu'il aille lui
       // aussi dans l'historique au lieu d'être écrasé
       const known = reach ? await texts.refresh(id) : null;
       if (!known) reach = false;                  // pas de réponse : inutile d'attendre autant pour chaque chapitre
       const old = await texts.load(id);
       if (old && JSON.stringify(old.doc) === JSON.stringify(doc)) continue;
-      if (old && old.w > 0) await texts.snapshot(id, 'import');
+      if (some(old)) await texts.snapshot(id, 'import');
       await texts.save(id, { doc, w: c.words, c: c.chars, title: typeof t.title === 'string' ? t.title : '' });
       await texts.patch(id, { base: null });      // rien de tout cela n'a été écrit aujourd'hui
       if (known) texts.push(id).catch(e => console.warn('Textes : envoi au compte', e));   // sinon, à la prochaine ouverture de l'éditeur
       n++;
     }
     if (!n) return;
+    if (reach) images.sync().catch(e => console.warn('Images : envoi au compte', e));
     if (_writer) await _writer.reload();
     toast(`${n} texte${n > 1 ? 's' : ''} de l'éditeur ${n > 1 ? 'restaurés' : 'restauré'} avec la sauvegarde.`, 'success');
   } catch (e) {
@@ -6507,7 +6547,7 @@ async function restoreTexts(map) {
   }
 }
 
-/** Suppression du compte : les textes de l'éditeur partent aussi, dans le compte et sur cet appareil. */
+/** Suppression du compte : les textes de l'éditeur et leurs images partent aussi, dans le compte et sur cet appareil. */
 async function wipeTexts() {
   if (_writer) {
     // Un envoi encore en route recréerait le texte juste après sa suppression
@@ -6516,9 +6556,9 @@ async function wipeTexts() {
     _writer = null;
     _writerFor = '';
   }
-  const texts = await textsStore();
-  await texts.wipeCloud();
-  await texts.wipeLocal();
+  const [texts, images] = await Promise.all([textsStore(), imagesStore()]);
+  await Promise.all([texts.wipeCloud(), images.wipeCloud()]);
+  await Promise.all([texts.wipeLocal(), images.wipeLocal()]);
 }
 
 /** Ce que je montre à la promo : des chiffres, jamais le contenu. */

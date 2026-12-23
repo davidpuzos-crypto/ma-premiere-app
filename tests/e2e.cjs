@@ -45,6 +45,18 @@ function startServer() {
 const STUB = n => fs.readFileSync(path.join(DIR, 'stubs', n), 'utf8');
 const FIX = n => path.join(DIR, 'fixtures', n);
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+/** Une image d'une seule teinte, en PNG : { name, mimeType, buffer }, comme l'attend un champ de fichier. */
+function picture(name, w, h, [r, g, b] = [35, 90, 92]) {
+  const zlib = require('zlib');
+  const table = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = buf => { let c = 0xffffffff; for (const x of buf) c = table[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const u32 = n => { const x = Buffer.alloc(4); x.writeUInt32BE(n); return x; };
+  const chunk = (type, data) => { const d = Buffer.concat([Buffer.from(type), data]); return Buffer.concat([u32(data.length), d, u32(crc(d))]); };
+  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(w * 3, Buffer.from([r, g, b]))]);
+  const buffer = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', Buffer.concat([u32(w), u32(h), Buffer.from([8, 2, 0, 0, 0])])),
+    chunk('IDAT', zlib.deflateSync(Buffer.alloc(row.length * h, row))), chunk('IEND', Buffer.alloc(0))]);
+  return { name, mimeType: 'image/png', buffer };
+}
 
 function dayKey(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -68,8 +80,8 @@ async function test(name, fn) {
   catch (e) { failures++; results.push(`❌ ${name}\n   ${e && e.stack ? e.stack.split('\n').slice(0, 24).join('\n   ') : e}`); }
 }
 
-async function newPage(browser, { viewport = { width: 1280, height: 900 }, user = null, store = null, config = null, seenNews = true } = {}) {
-  const ctx = await browser.newContext({ viewport, serviceWorkers: 'block', acceptDownloads: true, locale: 'fr-FR', timezoneId: 'Europe/Paris' });
+async function newPage(browser, { viewport = { width: 1280, height: 900 }, touch = false, user = null, store = null, config = null, seenNews = true } = {}) {
+  const ctx = await browser.newContext({ viewport, ...(touch ? { hasTouch: true, isMobile: true } : {}), serviceWorkers: 'block', acceptDownloads: true, locale: 'fr-FR', timezoneId: 'Europe/Paris' });
   for (const n of ['app', 'auth', 'firestore']) {
     await ctx.route(`https://www.gstatic.com/firebasejs/10.8.1/firebase-${n}.js`, r => r.fulfill({ contentType: 'application/javascript', body: STUB(`firebase-${n}.js`) }));
   }
@@ -3733,10 +3745,21 @@ const clone = o => JSON.parse(JSON.stringify(o));
     updatedAt: '2026-10-01T10:00:00.000Z',
   });
   const SENT = 'La construction des ponts suspendus demande une connaissance fine des matériaux et des charges, que les ingénieurs du dix-neuvième siècle ont acquise par essais successifs. ';
-  const openEditor = async page => {
+  /** Ouvre un texte de la page « Mes textes » (le premier, sans titre donné). */
+  const edOpen = async (page, title = '') => {
+    await page.waitForSelector('#wrLib:not(.hidden) .lib-row');
+    await page.click(title ? `#wrLib .lib-row:has(.lib-t:text-is("${title}")) .lib-open` : '#wrLib .lib-open >> nth=0');
+    await page.waitForSelector('#wr:not(.hidden) .wr-text');
+  };
+  /** L'onglet « Écrire » : « Mes textes », ou le texte qu'on avait laissé ouvert. L'appli doit être prête : avant, un clic ne ferait rien. */
+  const goWrite = async page => {
     await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading)');
     await page.click('.sidebar [data-view="write"]');
-    await page.waitForSelector('#viewWrite .wr-text');
+    await page.waitForSelector('#wrLib:not(.hidden) .lib-row, #wr:not(.hidden) .wr-text');
+  };
+  const openEditor = async page => {
+    await goWrite(page);
+    if (await page.isVisible('#wrLib')) await edOpen(page);
   };
   const edReady = page => page.waitForSelector('#viewWrite .wr-text[contenteditable="true"]');
   const edSave = async page => { await page.keyboard.press('Control+s'); await page.waitForTimeout(450); };
@@ -3753,6 +3776,26 @@ const clone = o => JSON.parse(JSON.stringify(o));
   const until = async (fn, what, ms = 6000) => {
     for (const t0 = Date.now(); Date.now() - t0 < ms;) { if (await fn()) return; await new Promise(r => setTimeout(r, 120)); }
     assert.fail(`attente dépassée : ${what}`);
+  };
+  /** Le menu « … » du texte ouvert. */
+  const edMenu = async (page, label) => {
+    await page.click('#wrTop [data-tool="page"]');
+    await page.click(`#wrPop:not(.hidden) .wr-item:has-text("${label}")`);
+  };
+  const edList = async page => {
+    if (!(await page.isVisible('#wrLib'))) await page.click('#wrTop .wr-back');
+    await page.waitForSelector('#wrLib:not(.hidden) .lib-row');
+  };
+  const edChapter = async (page, title) => {
+    await edList(page);
+    await edOpen(page, title);
+    await page.waitForFunction(t => document.getElementById('wrTitle').textContent === t, title);
+    await edReady(page);
+  };
+  /** La liste des versions du texte ouvert. */
+  const edVersions = async page => {
+    await edMenu(page, 'Versions enregistrées');
+    await page.waitForSelector('#wrVerModal:not(.hidden) #wrVerAll:not(.hidden) .wr-ver');
   };
   const edCount = page => page.$eval('#wrCount', el => el.textContent.replace(/[\u00A0\u202F]/g, ' '));
   /** Répond à la petite fenêtre qui demande un nom (chapitre, version). */
@@ -3971,41 +4014,47 @@ const clone = o => JSON.parse(JSON.stringify(o));
     await page.keyboard.insertText(SENT.repeat(3).trim());
     await edSave(page);
     const first = await edText(page);
-    // Une version nommée
-    await page.click('#wrTop .wr-side .wr-btn');
-    await page.click('#wrMenuModal button:has-text("Garder cette version")');
+    // « Enregistrer » : le bouton le dit, et ce qu'il a gardé se retrouve dans les versions, à nommer si l'on veut
+    assert.equal((await page.textContent('#wrSave')).trim(), 'Enregistré');
+    await page.click('.toast .toast-act:has-text("Voir les versions")');
+    await page.waitForSelector('#wrVerModal:not(.hidden) .wr-ver');
+    assert.equal(await page.isVisible('.toast'), false, 'le message ne reste pas devant la liste');
+    assert.match(await page.textContent('#wrVerList .wr-ver'), /Enregistré par vous/);
+    await page.click('#wrVerList .wr-ver >> nth=0');
+    await page.click('#wrVerView button:has-text("Nommer")');
     await edAsk(page, 'Avant relecture');
-    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Version gardée/.test(t.textContent)));
+    await page.waitForSelector('#wrVerAll:not(.hidden) .wr-ver strong:text-is("Avant relecture")');
+    await page.click('#wrVerAll .modal-actions .btn');
     // On continue d'écrire, puis on revient en arrière
     await page.click('#viewWrite .wr-text');
     await page.keyboard.press('Control+End');
     await page.keyboard.press('Enter');
     await page.keyboard.type('Un paragraphe de trop.');
-    await edSave(page);
-    assert.match(await edText(page), /Un paragraphe de trop\./);
-    await page.click('#wrTop .wr-side .wr-btn');
-    await page.click('#wrMenuModal button:has-text("Historique des versions")');
-    await page.waitForSelector('#wrVerModal:not(.hidden) .wr-ver');
+    assert.equal((await page.textContent('#wrSave')).trim(), 'Enregistrer', 'il y a du nouveau');
+    await page.click('#wrSave');
+    await page.waitForFunction(() => document.getElementById('wrSave').classList.contains('done'));
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type(' Voilà.');
+    assert.match(await edText(page), /Un paragraphe de trop\. Voilà\./);
+    await edVersions(page);
     const names = await page.$$eval('#wrVerList .wr-ver strong', els => els.map(e => e.textContent));
     assert.ok(names.includes('Avant relecture'), names.join(' | '));
     await page.screenshot({ path: path.join(SHOTS, 'editeur-historique.png') });
-    await page.click('#wrVerList .wr-ver:has-text("Avant relecture") button');
+    await page.click('#wrVerList .wr-ver:has-text("Avant relecture")');
     await page.waitForSelector('#wrVerView:not(.hidden)');
-    assert.match(await page.textContent('#wrVerMeta'), /Avant relecture · .* · \d+ mots \(4 de moins que le texte actuel\)/);
+    assert.match(await page.textContent('#wrVerMeta'), /Avant relecture · .* · \d+ mots \(5 de moins que le texte actuel\)/);
     assert.doesNotMatch(await page.textContent('#wrVerBody'), /Un paragraphe de trop/);
     await page.click('#wrVerView button:has-text("Restaurer cette version")');
     await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Version restaurée/.test(t.textContent)));
     assert.equal(await edText(page), first);
     // Le texte d'avant la restauration reste dans l'historique
-    await page.click('#wrTop .wr-side .wr-btn');
-    await page.click('#wrMenuModal button:has-text("Historique des versions")');
-    await page.waitForSelector('#wrVerModal:not(.hidden) .wr-ver');
+    await edVersions(page);
     assert.match(await page.textContent('#wrVerList'), /Avant une restauration/);
-    await page.click('#wrVerModal .modal > .modal-actions .btn');
+    await page.click('#wrVerAll .modal-actions .btn');
     // Export Word, puis le même fichier réimporté : le texte revient à l'identique
     const dl = async label => {
-      await page.click('#wrTop .wr-side .wr-btn');
-      await page.click('#wrMenuModal button:has-text("Exporter")');
+      await edMenu(page, 'Exporter');
       await page.waitForSelector('#wrExpModal:not(.hidden)');
       const [download] = await Promise.all([page.waitForEvent('download'), page.click(`#wrExpModal .wr-menu button:has-text("${label}")`)]);
       const file = path.join(TMP, 'ed-' + download.suggestedFilename());
@@ -4025,14 +4074,11 @@ const clone = o => JSON.parse(JSON.stringify(o));
     const html = await dl('Page web (.html)');
     assert.match(fs.readFileSync(html.file, 'utf8'), /<h3[^>]*>Premier point<\/h3>/);
     // Réimport du .docx dans un autre chapitre
-    await page.click('#wrChap');
-    await page.waitForSelector('#wrChModal:not(.hidden)');
-    await page.screenshot({ path: path.join(SHOTS, 'editeur-chapitres.png') });
-    await page.click('#wrChList .wr-ch:has-text("Méthodologie")');
-    await page.waitForFunction(() => document.getElementById('wrTitle').textContent === 'Méthodologie');
+    await edList(page);
+    await page.screenshot({ path: path.join(SHOTS, 'editeur-textes.png') });
+    await edOpen(page, 'Méthodologie');
     await edReady(page);
-    await page.click('#wrTop .wr-side .wr-btn');
-    await page.click('#wrMenuModal button:has-text("Importer un texte")');
+    await edMenu(page, 'Importer un fichier');
     await page.setInputFiles('#wrImpFile', docx.file);
     await page.waitForSelector('#wrImpStep2:not(.hidden)');
     assert.match(await page.textContent('#wrImpInfo'), /Introduction\.docx : \d+ mots\./);
@@ -4050,18 +4096,6 @@ const clone = o => JSON.parse(JSON.stringify(o));
     await ctx.close();
   });
 
-  const edMenu = async (page, label) => {
-    await page.click('#wrTop .wr-side .wr-btn');
-    await page.waitForSelector('#wrMenuModal:not(.hidden)');
-    await page.click(`#wrMenuModal button:has-text("${label}")`);
-  };
-  const edChapter = async (page, title) => {
-    await page.click('#wrChap');
-    await page.waitForSelector('#wrChModal:not(.hidden)');
-    await page.click(`#wrChList .wr-ch:has-text("${title}")`);
-    await page.waitForFunction(t => document.getElementById('wrTitle').textContent === t, title);
-    await edReady(page);
-  };
   const toastSeen = (page, re, timeout) => page.waitForFunction(src => [...document.querySelectorAll('.toast')].some(t => new RegExp(src).test(t.textContent)), re.source, timeout ? { timeout } : {});
   const edRec = (page, uid, ch) => page.evaluate(async ([u, c]) => {
     const db = await new Promise((res, rej) => { const r = indexedDB.open('jdb-texts'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
@@ -4084,6 +4118,283 @@ const clone = o => JSON.parse(JSON.stringify(o));
     await page.keyboard.press('Control+End');
     await page.keyboard.insertText(text);
   };
+
+  /** Le document ouvert, tel que l'éditeur le tient : ses paragraphes, ses titres, ses images… */
+  const edDoc = page => page.evaluate(() => document.querySelector('#wrEditor .ProseMirror').pmViewDesc.node.toJSON().content);
+  /** Sélectionne un mot du n-ième bloc du texte (collapse : pose seulement le curseur dedans). */
+  const edSelect = async (page, i, word, collapse = false) => {
+    await page.evaluate(([i, word, collapse]) => {
+      const walk = document.createTreeWalker(document.querySelectorAll('#wrEditor .wr-text > *')[i], NodeFilter.SHOW_TEXT);
+      let n;
+      let at = -1;
+      while (at < 0 && (n = walk.nextNode())) at = n.data.indexOf(word);
+      document.querySelector('#wrEditor .ProseMirror').focus();
+      getSelection().setBaseAndExtent(n, collapse ? at + 1 : at, n, collapse ? at + 1 : at + word.length);
+    }, [i, word, collapse]);
+    await page.waitForTimeout(90);
+  };
+  /** Les marques d'un mot : « color:B3261E strong » */
+  const edMarks = (block, word) => { const t = (block.content || []).find(x => x.text && x.text.includes(word)); return t ? (t.marks || []).map(m => m.type + (m.attrs ? `:${Object.values(m.attrs).join(',')}` : '')).sort().join(' ') : 'mot absent'; };
+
+  await test('Éditeur : le bouton « Enregistrer », les versions, et « Mes textes » (ouvrir, renommer, en commencer un autre)', async () => {
+    const uid = 'u_ed20';
+    const key = `users/${uid}/thesis/main`;
+    const plan = ED_PLAN();
+    plan.writer = { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true } };
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'enregistrer@example.com' }, store: { [key]: plan } });
+    await page.goto(BASE);
+    await openEditor(page);
+    await edReady(page);
+
+    // 1. Le bouton se voit, et dit où l'on en est
+    assert.equal((await page.textContent('#wrSave')).trim(), 'Enregistrer');
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.type('Une première phrase à garder.');
+    await page.click('#wrSave');
+    await page.waitForSelector('#wrSave.done');
+    assert.match(await page.textContent('#wrSave'), /Enregistré/);
+    await toastSeen(page, /Enregistré dans votre compte/);
+    // Le message mène aux versions ; rien de nouveau, rien de plus dans la liste
+    await page.click('.toast .toast-act');
+    await page.waitForSelector('#wrVerModal:not(.hidden) .wr-ver');
+    assert.equal(await page.locator('#wrVerList .wr-ver').count(), 1);
+    assert.match(await page.textContent('#wrVerList .wr-ver'), /Enregistré par vous.*5 mots/s);
+    await page.keyboard.press('Escape');
+    // La frappe suivante le rend de nouveau disponible
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type(' Une deuxième.');
+    assert.equal(await page.$eval('#wrSave', b => b.classList.contains('done')), false);
+    await page.keyboard.press('Control+s');
+    await page.waitForSelector('#wrSave.done');
+
+    // 2. « Mes textes » : tout ce qui est enregistré, avec les versions de chacun
+    await edList(page);
+    assert.match((await page.textContent('#wrLib .lib-go')).replace(/\s+/g, ' '), /Reprendre ?Introduction/);
+    const row = t => `#wrLib .lib-row:has(.lib-t:text-is("${t}"))`;
+    assert.match((await page.textContent(row('Introduction'))).replace(/\s+/g, ' '), /7 mots.*2 versions/);
+    assert.match(await page.textContent(row('Revue de la littérature')), /Pas encore de texte/);
+    // Les versions s'ouvrent de là aussi
+    await page.click(`${row('Introduction')} .lib-v`);
+    await page.waitForSelector('#wrVerModal:not(.hidden) .wr-ver');
+    assert.equal(await page.locator('#wrVerList .wr-ver').count(), 2);
+    await page.keyboard.press('Escape');
+    // Renommer : le plan suit
+    await page.click(`${row('Introduction')} button[onclick*="textMenu"]`);
+    await page.click('#wrTextModal button:has-text("Renommer")');
+    await page.fill('#wrAskV', 'Avant-propos');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector(row('Avant-propos'));
+    await flush(page);
+    assert.equal((await docOf(page, uid)).chapters[0].title, 'Avant-propos');
+    // Un nouveau texte : il s'ouvre, prêt à écrire, et prend place dans le plan
+    await page.click('#wrLib button:has-text("Nouveau texte")');
+    await page.fill('#wrAskV', 'Épilogue');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.getElementById('wrTitle') && document.getElementById('wrTitle').textContent === 'Épilogue');
+    await edReady(page);
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.type('La fin.');
+    await flush(page);
+    assert.equal((await docOf(page, uid)).chapters.at(-1).title, 'Épilogue');
+    // L'onglet « Écrire », touché une deuxième fois, revient à la liste
+    await page.click('.sidebar [data-view="write"]');
+    await page.waitForSelector('#wrLib:not(.hidden) .lib-row');
+    assert.match((await page.textContent('#wrLib .lib-go')).replace(/\s+/g, ' '), /Épilogue/);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  for (const [where, viewport] of [['ordinateur', { width: 1280, height: 900 }], ['téléphone', { width: 390, height: 844 }]]) {
+    await test(`Éditeur : polices, tailles, couleurs, alignement, retrait, listes, caractères spéciaux, notes (${where})`, async () => {
+      const uid = viewport.width > 900 ? 'u_ed21' : 'u_ed22';
+      const big = viewport.width > 900;
+      const plan = ED_PLAN();
+      plan.writer = { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true } };
+      const { ctx, page } = await newPage(browser, { viewport, touch: !big, user: { uid, email: 'forme@example.com' }, store: { [`users/${uid}/thesis/main`]: plan } });
+      await page.goto(BASE);
+      await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading)');
+      await page.click(`${big ? '.sidebar' : '.tabbar'} [data-view="write"]`);
+      await edOpen(page);
+      await edReady(page);
+      await page.click('#viewWrite .wr-text');
+      for (const t of ['Le premier paragraphe du texte.', 'Le deuxième paragraphe du texte.', 'Le troisième paragraphe du texte.']) { await page.keyboard.type(t); if (!t.startsWith('Le trois')) await page.keyboard.press('Enter'); }
+      const tool = name => page.click(`#wrTools [data-tool="${name}"]`);
+      const pop = sel => page.click(`#wrPop ${sel}`);
+      const block = async i => (await edDoc(page))[i];
+      const look = () => page.$eval('#wrEditor .wr-text p', p => `${getComputedStyle(p).fontFamily} ${getComputedStyle(p).fontSize}`);
+
+      // Une police et une taille pour les mots sélectionnés
+      await edSelect(page, 1, 'deuxième');
+      if (big) await tool('font'); else { await tool('text'); await pop('[data-tool="font"]'); }
+      assert.match(await page.textContent('#wrPop .wr-pop-h'), /Pour les mots sélectionnés/);
+      assert.ok(await page.locator('#wrPop [data-font]').count() >= 10, 'une dizaine de polices au choix');
+      await pop('[data-font="Garamond"]');
+      await edSelect(page, 1, 'deuxième');
+      if (big) { await tool('size'); await pop('[data-z="14"]'); } else { await tool('text'); await pop('[data-by="1"]'); await pop('[data-by="1"]'); await tool('text'); }
+      assert.equal(edMarks(await block(1), 'deuxième'), 'font:Garamond size:14');
+      await page.waitForFunction(() => document.fonts.check('16px Garamond'));      // la police du site, téléchargée à la demande
+
+      // Sans sélection : tout le texte change, et le message permet de revenir
+      const before = await look();
+      await edSelect(page, 0, 'texte', true);
+      if (big) await tool('font'); else { await tool('text'); await pop('[data-tool="font"]'); }
+      assert.match(await page.textContent('#wrPop .wr-pop-h'), /Pour tout le texte/);
+      await pop('[data-font="Arial"]');
+      await toastSeen(page, /Arial/);
+      assert.match(await look(), /Arial/);
+      await page.click('.toast .toast-act');
+      await page.waitForTimeout(150);
+      assert.equal(await look(), before);
+
+      // Couleur, surligneur
+      await edSelect(page, 2, 'troisième');
+      await tool(big ? 'ink' : 'text');
+      await pop('[data-ink="B3261E"]');
+      await pop('[data-hi="green"]');
+      assert.equal(edMarks(await block(2), 'troisième'), 'color:B3261E highlight:green');
+      await tool(big ? 'ink' : 'text');
+
+      // Alignement, retrait, listes
+      await edSelect(page, 0, 'texte', true);
+      const lines = big ? 'align' : 'para';
+      await tool(lines); await pop('[data-tool="center"]');
+      assert.equal((await block(0)).attrs.align, 'center');
+      await tool(lines); await pop('[data-tool="indent"]');
+      assert.equal((await block(0)).attrs.ind, 1);
+      if (big) await tool('ol'); else { await tool('para'); await pop('[data-tool="ol"]'); }
+      assert.equal((await block(0)).type, 'ordered_list');
+      if (big) await tool('ol'); else { await tool('para'); await pop('[data-tool="ol"]'); }
+      assert.equal((await block(0)).type, 'paragraph');
+
+      // Un caractère que le clavier n'a pas
+      await edSelect(page, 0, 'Le', true);
+      await tool('insert'); await pop('[data-tool="signs"]'); await pop('[data-sign="É"]');
+      assert.match(JSON.stringify(await block(0)), /É/);
+
+      // Une note de bas de page : la touche se voit, on écrit, on termine ; elle s'ouvre et se supprime depuis le bas du texte
+      assert.equal((await page.textContent('#wrTools [data-tool="note"]')).trim(), 'Note');
+      await edSelect(page, 2, 'paragraphe', true);
+      await tool('note');
+      await page.waitForSelector('.wr-fnbox');
+      await page.waitForTimeout(120);
+      await page.keyboard.type('Voir Dupont, 2021.');
+      await page.click('.wr-fnact button:has-text("Terminer")');
+      assert.match(JSON.stringify((await block(2)).content.find(x => x.type === 'footnote')), /Dupont/);
+      await page.waitForFunction(() => /Dupont/.test(document.getElementById('wrNotes').textContent));
+      await page.click('#wrNotes button');
+      await page.click('.wr-fnact button:has-text("Supprimer la note")');
+      assert.equal((await block(2)).content.some(x => x.type === 'footnote'), false);
+
+      // Tout redevient ordinaire
+      await edSelect(page, 2, 'troisième');
+      await tool(big ? 'more' : 'text'); await pop('[data-tool="clear"]');
+      assert.equal(edMarks(await block(2), 'troisième'), '');
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'rien ne déborde');
+      assert.deepEqual(page._errors, []);
+      await ctx.close();
+    });
+  }
+
+  await test('Éditeur : images (ajouter, légende, taille, coller, remplacer, supprimer, retrouver, versions, Word aller et retour)', async () => {
+    const uid = 'u_ed23';
+    const plan = ED_PLAN();
+    plan.writer = { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true } };
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'images@example.com' }, store: { [`users/${uid}/thesis/main`]: plan } });
+    await page.goto(BASE);
+    await openEditor(page);
+    await edReady(page);
+    const figs = async () => (await edDoc(page)).filter(x => x.type === 'figure').map(x => ({ ...x.attrs, cap: (x.content || []).map(t => t.text).join('') }));
+    const shown = n => page.waitForFunction(n => [...document.querySelectorAll('#wrEditor .wr-fig img')].filter(i => i.naturalWidth > 0).length === n, n);
+    const bar = name => page.click(`#wrTop [data-tool="${name}"]`);
+    const add = async (tool, ...files) => { const [fc] = await Promise.all([page.waitForEvent('filechooser'), bar(tool)]); await fc.setFiles(files); };
+
+    // 1. Le bouton, une image, sa légende tapée aussitôt : elle compte dans les mots
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.type('Avant.');
+    await add('image', picture('carte.png', 1200, 600));
+    await shown(1);
+    assert.equal(await page.isVisible('#wrIbar'), true, 'la barre de l\'image');
+    await page.keyboard.type('Figure 1. Une carte');
+    assert.deepEqual((await figs()).map(f => [f.w, f.align, f.nw, f.nh, f.cap]), [[100, null, 1200, 600, 'Figure 1. Une carte']]);
+    await page.waitForTimeout(260);
+    assert.match(await edCount(page), /^5 mots · /);
+    // Sans passer par une touche non plus (émoji, dictée), l'image choisie ne se dédouble pas : c'est sa légende qui s'écrit
+    await page.click('.wr-fig-i');
+    await page.waitForTimeout(90);
+    await page.keyboard.insertText(' à l\'échelle');
+    assert.deepEqual((await figs()).map(f => f.cap), ['Figure 1. Une carte à l\'échelle']);
+    // Un fichier qui n'est pas une image est refusé, sans rien changer
+    await page.setInputFiles('#wrImgFile', { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('bonjour') });
+    await toastSeen(page, /n'est pas une image/);
+
+    // 2. Taille et place
+    await page.click('.wr-fig-i');
+    await bar('figSize'); await bar('figM');
+    await bar('figLeft');
+    assert.deepEqual((await figs()).map(f => [f.w, f.align]), [[60, 'left']]);
+    const grip = await page.locator('.wr-fig-g').boundingBox();
+    await page.mouse.move(grip.x + 9, grip.y + 9);
+    await page.mouse.down();
+    await page.mouse.move(grip.x + 90, grip.y + 40, { steps: 4 });
+    await page.mouse.up();
+    assert.ok((await figs())[0].w > 65, 'tirer le coin l\'agrandit');
+
+    // 3. Coller une capture d'écran, la remplacer, la supprimer, annuler
+    await page.keyboard.press('Control+End');
+    await page.waitForTimeout(90);
+    await page.keyboard.type('Après.');
+    assert.deepEqual((await edDoc(page)).map(x => x.type), ['paragraph', 'figure', 'paragraph']);
+    await page.evaluate(b64 => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], 'image.png', { type: 'image/png' }));
+      document.querySelector('#wrEditor .ProseMirror').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, picture('x', 300, 300, [180, 38, 30]).buffer.toString('base64'));
+    await shown(2);
+    assert.equal((await figs())[1].w < 60, true, 'une petite image garde sa taille');
+    await add('figSwap', picture('autre.png', 500, 250));
+    await page.waitForFunction(() => document.querySelector('#wrEditor .ProseMirror').pmViewDesc.node.toJSON().content.filter(x => x.type === 'figure')[1].attrs.nw === 500);
+    await page.waitForTimeout(560);
+    await bar('figDrop');
+    assert.equal((await figs()).length, 1);
+    await bar('undo');
+    assert.equal((await figs()).length, 2);
+    await bar('redo');
+
+    // 4. Enregistrée dans le compte : retrouvée après un rechargement, et dans la version
+    await page.click('#wrSave');
+    await page.waitForSelector('#wrSave.done');
+    await page.waitForFunction(u => Object.keys(window.__fbStore.all()).some(k => k.startsWith(`users/${u}/images/`)), uid);
+    await page.waitForTimeout(400);
+    await page.reload();
+    await openEditor(page);
+    await shown(1);
+    assert.equal((await figs())[0].cap, 'Figure 1. Une carte à l\'échelle');
+    await edVersions(page);
+    await page.click('#wrVerList .wr-ver >> nth=0');
+    await page.waitForFunction(() => { const i = document.querySelector('#wrVerBody figure img'); return i && i.naturalWidth === 1200; });
+    await page.click('#wrVerModal .modal-x');
+
+    // 5. Exportée en Word, puis relue : l'image, sa taille et sa légende reviennent
+    await edMenu(page, 'Exporter');
+    await page.waitForSelector('#wrExpModal:not(.hidden)');
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#wrExpModal button:has-text("Word") >> nth=0')]);
+    const file = path.join(TMP, 'avec-image.docx');
+    await dl.saveAs(file);
+    await page.waitForTimeout(200);
+    if (await page.isVisible('#wrExpModal')) await page.keyboard.press('Escape');
+    const was = (await figs())[0];
+    await edMenu(page, 'Importer un fichier');
+    await page.setInputFiles('#wrImpFile', file);
+    await page.click('#wrImpModal .btn-primary:visible');
+    await toastSeen(page, /Texte importé/);
+    await shown(1);
+    const now = (await figs())[0];
+    assert.notEqual(now.id, was.id);
+    assert.deepEqual([now.cap, now.align, Math.abs(now.w - was.w) <= 1], [was.cap, was.align, true]);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
 
   /* ---------- éditeur : tableaux, collage, reprise ---------- */
   await test('Éditeur : tableaux (insérer, remplir, lignes, colonnes, fusion, largeurs, collage, pages, Word aller et retour)', async () => {
@@ -4200,7 +4511,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
     const file = path.join(TMP, 'ed-tableaux.docx');
     await dl.saveAs(file);
     await edChapter(page, 'Méthodologie');
-    await edMenu(page, 'Importer un texte');
+    await edMenu(page, 'Importer un fichier');
     await page.setInputFiles('#wrImpFile', file);
     await page.waitForSelector('#wrImpStep2:not(.hidden)');
     assert.doesNotMatch(await page.textContent('#wrImpInfo'), /non repris/);
@@ -4257,10 +4568,9 @@ const clone = o => JSON.parse(JSON.stringify(o));
     await page.keyboard.press('Control+End');
     await page.waitForFunction(() => { const m = /page (\d+) sur (\d+)/.exec(document.getElementById('wrCount').textContent); return m && m[1] === m[2] && Number(m[1]) > 1; });
 
-    // 3. Les titres du chapitre, dans la liste : on y va d'un clic, et on y revient plus tard
+    // 3. Les titres du texte, sous son nom : on y va d'un clic, et on y revient plus tard
     await page.click('#wrChap');
-    await page.waitForSelector('#wrChModal:not(.hidden)');
-    assert.equal(await page.locator('.wr-head').count(), 12);
+    assert.equal(await page.locator('#wrPop .wr-head').count(), 12);
     await page.click('.wr-head:has-text("Point 4.1")');
     assert.equal(await line(), 'Point 4.1');
     c = await caret();
@@ -4309,11 +4619,16 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const shape = await page.evaluate(() => { const f = n => (n.type === 'text' ? n.text : `${({ paragraph: 'p', bullet_list: 'ul', ordered_list: 'ol' + ((n.attrs || {}).order || ''), list_item: 'li', footnote: 'note' })[n.type] || n.type}(${(n.content || []).map(f).join('')})`); return document.querySelector('#viewWrite .wr-text').pmViewDesc.node.toJSON().content.map(f); });
     assert.deepEqual(shape.slice(0, 3), ['p(Une phrasenote(Voir L\'Enquête, p. 12.) commentée.)', 'ul(li(p(premier)ul(li(p(dedans))))li(p(second)))', 'ol3(li(p(trois))li(p(quatre)))']);
 
-    // 6. Tab ne fait pas quitter le texte ; Échap puis Tab, si
+    // 6. Tab met le paragraphe en retrait, sans quitter le texte ; Échap puis Tab, si
     await page.keyboard.press('Control+End');
     await page.keyboard.press('Enter');
+    await page.keyboard.type('En retrait.');
+    await page.keyboard.press('Home');
+    const ind = () => page.evaluate(() => { const n = document.querySelector('#wrEditor .ProseMirror').pmViewDesc.node; let last = 0; n.forEach(b => { if (b.textContent === 'En retrait.') last = b.attrs.ind; }); return last; });
     await page.keyboard.press('Tab');
-    await toastSeen(page, /un alinéa/);
+    assert.equal(await ind(), 1);
+    await page.keyboard.press('Backspace');
+    assert.equal(await ind(), 0, 'retour arrière au début du paragraphe enlève le retrait');
     assert.equal(await page.evaluate(() => document.activeElement.classList.contains('wr-text')), true);
     await page.keyboard.press('Escape');
     await page.keyboard.press('Tab');
@@ -4507,7 +4822,8 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.equal((await edRec(page, uid, 'c1')).w, 4 + 25 * 6);
 
     // Passage au compte : tout ce qui est sur l'appareil y est envoyé
-    await edMenu(page, 'Où sont gardés mes textes');
+    await edList(page);
+    await page.click('#wrLib .lib-info li:has-text("Mes textes sont gardés") button');
     await page.waitForSelector('#wrStoreModal:not(.hidden)');
     assert.equal(await page.$eval('input[name="wrStore"]:checked', el => el.value), 'device');
     await page.check('input[name="wrStore"][value="account"]');
@@ -4519,11 +4835,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.match(await cloudBody(page, uid, 'c1'), /secret de fabrication/);
     await flush(page);
     assert.equal((await docOf(page, uid)).writer.store, 'account');
-    await edReady(page);
+    assert.match(await page.textContent('#wrLib .lib-info'), /gardés dans mon compte/);
 
     // Retour à l'appareil seul : on propose de retirer les textes du compte (accepté ici)
     const asked = page._dialogs.length;
-    await edMenu(page, 'Où sont gardés mes textes');
+    await edList(page);
+    await page.click('#wrLib .lib-info li:has-text("Mes textes sont gardés") button');
     await page.waitForSelector('#wrStoreModal:not(.hidden)');
     await page.check('input[name="wrStore"][value="device"]');
     await page.click('#wrStoreModal .btn-primary');
@@ -4531,6 +4848,8 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.match(page._dialogs.slice(asked).join(' '), /Retirer aussi vos textes de votre compte/);
     assert.deepEqual(await cloudTexts(page, uid), []);
     // Le texte, lui, est toujours là, et revient après rechargement
+    assert.match(await page.textContent('#wrLib .lib-info'), /gardés sur cet appareil seulement/);
+    await edOpen(page);
     assert.match(await edText(page), /Un secret de fabrication\./);
     await flush(page);
     await page.reload();
@@ -4600,13 +4919,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.match(after, /Suite écrite sur le téléphone\./);
     assert.doesNotMatch(after, /Phrase tapée ici juste avant/);
     // La version de cet appareil n'est pas perdue : elle est dans l'historique, et se restaure
-    await edMenu(page, 'Historique des versions');
-    await page.waitForSelector('#wrVerModal:not(.hidden) .wr-ver');
+    await edVersions(page);
     assert.match(await page.textContent('#wrVerList'), /Cet appareil, avant la mise à jour/);
-    await page.click('#wrVerList .wr-ver:has-text("Cet appareil, avant la mise à jour") button');
+    await page.click('#wrVerList .wr-ver:has-text("Cet appareil, avant la mise à jour")');
     await page.waitForSelector('#wrVerView:not(.hidden)');
     assert.match(await page.textContent('#wrVerBody'), /Phrase tapée ici juste avant\./);
-    await page.click('#wrVerModal .modal > .modal-actions .btn');
+    await page.click('#wrVerView .modal-actions .btn-neutral');
     // … et la copie est aussi partie dans le compte, pour l'autre appareil
     await page.waitForFunction(u => Object.keys(window.__fbStore.all()).some(k => k.startsWith(`users/${u}/texts/c1/v/`)), uid);
     const versCloud = await page.evaluate(u => Object.entries(window.__fbStore.all()).filter(([k]) => k.startsWith(`users/${u}/texts/c1/v/`)).map(([, v]) => v.n), uid);
@@ -4620,10 +4938,9 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const kept = await edText(page);
     assert.match(kept, /Dernière phrase d'ici\./);
     assert.doesNotMatch(kept, /Vieille phrase du téléphone/);
-    await edMenu(page, 'Historique des versions');
-    await page.waitForSelector('#wrVerModal:not(.hidden) .wr-ver');
+    await edVersions(page);
     assert.match(await page.textContent('#wrVerList'), /Autre appareil/);
-    await page.click('#wrVerModal .modal > .modal-actions .btn');
+    await page.click('#wrVerAll .modal-actions .btn');
     // Le texte d'ici repart vers le compte, par-dessus
     await until(async () => /Dernière phrase d'ici\./.test(await cloudBody(page, uid, 'c1')), 'texte d\'ici renvoyé au compte');
     assert.deepEqual(page._errors, []);
@@ -4662,11 +4979,17 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual([d.writer.on, written(d), dayOf(d)], [false, plan0, 0]);
     assert.equal(await page.isVisible('#wrBanner'), false);
 
-    // Plus tard, depuis le menu : le suivi passe aux textes écrits ici (confirmation demandée)
-    const asked = page._dialogs.length;
-    await edMenu(page, 'D\'où vient mon suivi');
+    // Plus tard, depuis « Mes textes » : le suivi passe aux textes écrits ici
+    await edList(page);
+    assert.match((await page.textContent('#wrLib .lib-info')).replace(/\s+/g, ' '), /Mes pages viennent de mon document « these\.docx »/);
+    await page.click('#wrLib .lib-info li:has-text("Mes pages viennent de") button');
+    assert.equal(await page.$eval('input[name="wrSrc"]:checked', el => el.value), 'doc');
+    assert.match(await page.textContent('#wrSrcOpts'), /Votre document ne sera plus relu/);
+    await page.check('input[name="wrSrc"][value="here"]');
+    await page.click('#wrSrcModal .btn-primary');
     await toastSeen(page, /suit maintenant ce que vous écrivez ici/);
-    assert.match(page._dialogs.slice(asked).join(' '), /« these\.docx » ne sera plus relu/);
+    await edOpen(page);
+    await edReady(page);
     // Ce chapitre avait déjà des pages venues du document : la question est posée, ici le texte s'y ajoute
     await page.waitForSelector('#wrBanner:not(.hidden) button:has-text("ajouter")');
     await page.click('#wrBanner button:has-text("ajouter")');
@@ -4782,10 +5105,9 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const before = await docOf(page, uid);
     await typeAtEnd(page, ' ' + SENT.repeat(12));
     await page.waitForTimeout(950);
-    await page.evaluate(u => localStorage.setItem(`jdb_write_ch_${u}`, 'c2'), uid);
     await crash();
-    await openEditor(page);
-    await page.waitForFunction(() => document.getElementById('wrTitle').textContent === 'Revue de la littérature');
+    await goWrite(page);
+    await edOpen(page, 'Revue de la littérature');
     await edReady(page);
     await page.waitForTimeout(400);
     await flush(page);
@@ -4859,16 +5181,16 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     // 1. Un fichier qui contient tout : chaque chapitre trouve le sien, le début du fichier a le sien, rien ne se mélange
     const md = ['Mémoire présenté par Camille', '', 'Sous la direction de X', '', '# Introduction', '', SENT.repeat(8), '', '## Pourquoi les ponts', '', SENT.repeat(4), '',
       '# Méthodologie', '', SENT.repeat(6), '', '# Terrain et résultats', '', SENT.repeat(20), ''].join('\n');
-    await edMenu(page, 'Importer un texte');
+    await edMenu(page, 'Importer un fichier');
     await page.setInputFiles('#wrImpFile', { name: 'manuscrit.md', mimeType: 'text/markdown', buffer: Buffer.from(md) });
     await page.waitForSelector('#wrImpStep2:not(.hidden)');
     const map = (await page.textContent('#wrImpModes')).replace(/\s+/g, ' ');
     assert.match(map, /\(3 titres trouvés\)/);
-    assert.match(map, /Avant le premier titre → nouveau chapitre « Pages de début »/);
-    assert.match(map, /Introduction → Introduction.*Méthodologie → Méthodologie.*Terrain et résultats → nouveau chapitre/);
+    assert.match(map, /Avant le premier titre → nouveau texte « Pages de début »/);
+    assert.match(map, /Introduction → Introduction.*Méthodologie → Méthodologie.*Terrain et résultats → nouveau texte/);
     await page.screenshot({ path: path.join(SHOTS, 'editeur-import.png') });
     await page.click('#wrImpModal .btn-primary');
-    await toastSeen(page, /4 chapitres importés/);
+    await toastSeen(page, /4 textes importés/);
     await flush(page);
     let d = await docOf(page, uid);
     assert.deepEqual(titles(d), ['Pages de début', 'Introduction', 'Revue de la littérature', 'Méthodologie', 'Terrain et résultats']);
@@ -4883,19 +5205,21 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await edChapter(page, 'Pages de début');
     assert.match(await edText(page), /Mémoire présenté par Camille/);
 
-    // 2. Renommer depuis la liste, créer un chapitre, écrire dedans
-    await page.click('#wrChap');
-    await page.waitForSelector('#wrChModal:not(.hidden)');
-    await page.click('#wrChList .wr-chrow:has-text("Terrain et résultats") .wr-btn');
-    // Échap referme la question, pas la liste derrière elle
-    await page.waitForSelector('#wrAskModal:not(.hidden)');
+    // 2. Renommer depuis « Mes textes », en commencer un nouveau, écrire dedans
+    await edList(page);
+    const renameTerrain = async () => {
+      await page.click('#wrLib .lib-row:has-text("Terrain et résultats") .wr-btn');
+      await page.click('#wrTextModal:not(.hidden) button:has-text("Renommer")');
+      await page.waitForSelector('#wrAskModal:not(.hidden)');
+    };
+    await renameTerrain();
     assert.equal(await page.inputValue('#wrAskV'), 'Terrain et résultats');
     await page.keyboard.press('Escape');
-    assert.deepEqual([await page.isVisible('#wrAskModal'), await page.isVisible('#wrChModal')], [false, true]);
-    await page.click('#wrChList .wr-chrow:has-text("Terrain et résultats") .wr-btn');
+    assert.deepEqual([await page.isVisible('#wrAskModal'), await page.isVisible('#wrLib')], [false, true]);
+    await renameTerrain();
     await edAsk(page, 'Terrain');
-    await page.waitForFunction(() => [...document.querySelectorAll('#wrChList .wr-ch-t')].some(t => t.textContent === 'Terrain'));
-    await page.click('#wrChModal button:has-text("Nouveau chapitre")');
+    await page.waitForFunction(() => [...document.querySelectorAll('#wrLib .lib-t')].some(t => t.textContent === 'Terrain'));
+    await page.click('#wrLib button:has-text("Nouveau texte")');
     await edAsk(page, 'Conclusion');
     await page.waitForFunction(() => document.getElementById('wrTitle').textContent === 'Conclusion');
     await edReady(page);
@@ -4913,15 +5237,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.evaluate(id => window.deleteChapter ? window.deleteChapter(id) : (window.openChapterMenu(id), window.chapterMenuDo('delete')), concl.id);
     await flush(page);
     assert.equal((await docOf(page, uid)).chapters.length, 5);
-    await openEditor(page);
-    await page.waitForFunction(() => document.getElementById('wrTitle').textContent !== 'Conclusion');
-    await edReady(page);
-    await page.click('#wrChap');
-    await page.waitForSelector('#wrOrphans:not(.hidden)');
-    assert.match(await page.textContent('#wrOrphanList'), /Conclusion.*2\d\d mots/);
+    await goWrite(page);
+    await page.waitForSelector('#wrLib:not(.hidden) .lib-s');
+    assert.match(await page.textContent('#wrLib .lib-s + .lib-list'), /Conclusion.*2\d\d mots/);
     await page.screenshot({ path: path.join(SHOTS, 'editeur-orphelin.png') });
-    await page.click('#wrOrphanList button:has-text("Remettre dans le plan")');
-    await toastSeen(page, /de nouveau dans votre plan, avec son texte/);
+    await page.click('#wrLib button:has-text("Remettre au plan")');
+    await toastSeen(page, /de nouveau dans votre plan/);
     assert.equal(await page.textContent('#wrTitle'), 'Conclusion');
     assert.match(await edText(page), /La construction des ponts suspendus/);
     await flush(page);
@@ -4935,8 +5256,8 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     tab._errors = [];
     tab.on('pageerror', e => tab._errors.push(String(e)));
     tab.on('dialog', x => x.accept());
-    await tab.waitForSelector('#tdPrimary');
-    await openEditor(tab);
+    await goWrite(tab);
+    await edOpen(tab, 'Conclusion');
     await tab.waitForSelector('#wrBanner:not(.hidden)');
     assert.match(await tab.textContent('#wrBanner'), /ouvert dans un autre onglet/);
     assert.equal(await tab.$eval('#wrTools', el => el.inert), true, 'la barre d\'outils ne répond pas non plus au clavier');
@@ -4975,8 +5296,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.match(JSON.stringify(saved.texts.c1.doc), /Texte de la première personne\./);
     await typeAtEnd(page, ' Phrase écrite après la sauvegarde.');
-    await edSave(page);
-    await flush(page);
+    await flush(page);                // enregistrée toute seule, sans passer par le bouton
     const beforeRestore = dayOf(await docOf(page, uid));
     await page.setInputFiles('#importInputMobile', file);
     await toastSeen(page, /1 texte de l'éditeur restauré avec la sauvegarde/);
@@ -4986,12 +5306,11 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await flush(page);
     const restored = await docOf(page, uid);
     assert.ok(dayOf(restored) <= beforeRestore + 0.001, 'restaurer n\'est pas écrire');
-    await edMenu(page, 'Historique des versions');
-    await page.waitForSelector('#wrVerModal:not(.hidden)');
-    await page.click('#wrVerList .wr-ver:has-text("Avant un import") button');
+    await edVersions(page);
+    await page.click('#wrVerList .wr-ver:has-text("Avant un import")');
     await page.waitForSelector('#wrVerView:not(.hidden)');
     assert.match(await page.textContent('#wrVerBody'), /Phrase écrite après la sauvegarde/);
-    await page.click('#wrVerModal .modal > .modal-actions .btn');
+    await page.click('#wrVerView .modal-actions .btn-neutral');
 
     // 2. Une autre personne se connecte sur le même navigateur : même plan, même numéro de chapitre, mais aucun texte en vue
     // (la copie de cet appareil reste, sauf demande)
@@ -5069,6 +5388,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.goto(BASE);
     await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading)');
     await page.click('.tabbar [data-view="write"], nav [data-view="write"]:visible');
+    await edOpen(page);
     await edReady(page);
     const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(await overflow() <= 0, `débordement : ${await overflow()} px`);
@@ -5112,7 +5432,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.equal(await edText(page), kept);
 
     // Les fenêtres tiennent dans l'écran
-    for (const [label, id] of [['Mise en page', '#wrLayModal'], ['Exporter', '#wrExpModal'], ['Importer un texte', '#wrImpModal'], ['Historique des versions', '#wrVerModal']]) {
+    for (const [label, id] of [['Mise en page', '#wrLayModal'], ['Exporter', '#wrExpModal'], ['Importer un fichier', '#wrImpModal'], ['Versions enregistrées', '#wrVerModal']]) {
       await edMenu(page, label);
       await page.waitForSelector(`${id}:not(.hidden)`);
       const box = await page.$eval(`${id} .modal`, el => { const r = el.getBoundingClientRect(); return [r.left, r.right, r.height]; });
@@ -5129,10 +5449,10 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.reload();
     await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading)');
     await page.click('.tabbar [data-view="write"], nav [data-view="write"]:visible');
+    await edOpen(page);
     await edReady(page);
-    await page.click('#wrChap');
-    await page.waitForSelector('#wrChModal:not(.hidden)');
-    await page.click('#wrChList .wr-ch:has-text("Méthodologie")');
+    await edList(page);
+    await edOpen(page, 'Méthodologie');
     await page.waitForSelector('#wrBanner:not(.hidden) >> text=ne peut pas être lu ici');
     assert.equal(await page.getAttribute('#viewWrite .wr-text', 'contenteditable'), 'false');
     await page.waitForTimeout(600);
@@ -5250,6 +5570,9 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       const tabs = await page.$$eval('.tabbar .tab:not(.hidden)', els => els.map(e => Math.round(e.getBoundingClientRect().height)));
       assert.ok(Math.max(...tabs) <= 52, `onglets sur deux lignes : ${tabs}`);
       await page.click('.tabbar [data-view="write"]');
+      await page.waitForSelector('#wrLib:not(.hidden) .lib-row');
+      await check('mes textes');
+      await edOpen(page);
       await edReady(page);
       await check('éditeur');
       await page.click('#tabPromo');

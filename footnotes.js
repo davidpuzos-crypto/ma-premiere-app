@@ -1,0 +1,129 @@
+/* ============================================================
+   NOTES DE BAS DE PAGE — la partie « écran » (write.js)
+   Un appel numéroté dans le texte ; la note s'ouvre dessous dans un petit cadre, où l'on écrit, puis « Terminer ».
+   La numérotation vient du navigateur (compteur CSS) ; ce que les notes prennent sur la page et leurs exports sont
+   dans paper.js.
+============================================================ */
+import { EditorState, EditorView, TextSelection, NodeSelection, StepMap, toggleMark, keymap, undo, redo, inputRules, undoInputRule } from './vendor/prosemirror/pm.js';
+import { N, M, typoRules } from './schema.js';
+
+let openNote = null;               // la note ouverte sous son appel
+
+/** Le curseur entre dans la note ouverte. Tant qu'il n'y est pas, l'appel est sélectionné : une lettre tapée le remplacerait. */
+export function enterNote() {
+  const inner = openNote && openNote.inner;
+  if (!inner) return false;
+  if (!inner.hasFocus()) inner.focus();
+  return true;
+}
+
+/** Une note est ouverte et cet élément n'en fait pas partie. */
+export const outsideNote = el => !!openNote && !openNote.dom.contains(el);
+
+export function insertFootnote(state, dispatch) {
+  const { $to } = state.selection;
+  if (!$to.parent.inlineContent || $to.parent.type === N.footnote || $to.parent.type === N.figure) return false;
+  if (dispatch) {
+    const tr = state.tr.insert($to.pos, N.footnote.create());
+    dispatch(tr.setSelection(NodeSelection.create(tr.doc, $to.pos)));
+    enterNote();                    // tout de suite : on peut taper la note sans attendre
+  }
+  return true;
+}
+
+export class FootnoteView {
+  /** env : french() → typographie française pendant la frappe ; sight : ce que les barres de l'éditeur couvrent. */
+  constructor(node, view, getPos, env) {
+    this.node = node; this.outer = view; this.getPos = getPos; this.inner = null; this.env = env;
+    this.dom = document.createElement('span');
+    this.dom.className = 'wr-fnref';
+    this.dom.setAttribute('role', 'button');
+    this.dom.setAttribute('aria-label', 'Note de bas de page');
+    this.dom.title = 'Note de bas de page : ' + (node.textContent || 'vide');
+  }
+  selectNode() { this.dom.classList.add('ProseMirror-selectednode'); if (!this.inner) this.open(); }
+  deselectNode() { this.dom.classList.remove('ProseMirror-selectednode'); if (this.inner) this.close(); }
+  /** Le curseur revient dans le texte, juste après l'appel. */
+  leave() {
+    const pos = this.getPos() + this.node.nodeSize;
+    this.outer.dispatch(this.outer.state.tr.setSelection(TextSelection.create(this.outer.state.doc, pos)));
+    this.outer.focus();
+    return true;
+  }
+  open() {
+    const box = this.dom.appendChild(document.createElement('span'));
+    box.className = 'wr-fnbox';
+    openNote = this;
+    const leave = () => this.leave();
+    this.inner = new EditorView(box, {
+      state: EditorState.create({
+        doc: this.node,
+        plugins: [inputRules({ rules: typoRules(this.env.french(), true) }), keymap({
+          Backspace: undoInputRule,
+          'Mod-z': () => undo(this.outer.state, this.outer.dispatch), 'Mod-y': () => redo(this.outer.state, this.outer.dispatch),
+          'Shift-Mod-z': () => redo(this.outer.state, this.outer.dispatch),
+          'Mod-b': toggleMark(M.strong), 'Mod-i': toggleMark(M.em), Enter: leave, Escape: leave,
+        })],
+      }),
+      ...this.env.sight,
+      attributes: { class: 'wr-fnedit', spellcheck: 'true', lang: 'fr', 'aria-label': 'Texte de la note' },
+      dispatchTransaction: tr => this.dispatchInner(tr),
+      handleDOMEvents: { mousedown: () => { if (this.outer.hasFocus()) this.inner.focus(); } },
+    });
+    const foot = box.appendChild(document.createElement('span'));
+    foot.className = 'wr-fnact';
+    for (const [text, run] of [['Supprimer la note', () => this.drop()], ['Terminer', leave]]) {
+      const b = foot.appendChild(document.createElement('button'));
+      b.type = 'button';
+      b.textContent = text;
+      b.addEventListener('mousedown', e => e.preventDefault());
+      b.addEventListener('click', run);
+    }
+    // La note s'ouvre sous son appel, sans sortir de la feuille
+    requestAnimationFrame(() => {
+      if (!this.inner) return;
+      const sheet = this.dom.closest('.wr-sheet');
+      if (sheet) {
+        const s = sheet.getBoundingClientRect();
+        const b = box.getBoundingClientRect();
+        const over = b.right - (s.right - 12);
+        if (over > 0) box.style.left = `${-Math.min(over, b.left - s.left - 12)}px`;
+      }
+      if (openNote === this) enterNote();
+    });
+  }
+  drop() {
+    const pos = this.getPos();
+    this.outer.dispatch(this.outer.state.tr.delete(pos, pos + this.node.nodeSize));
+    this.outer.focus();
+  }
+  close() { if (openNote === this) openNote = null; this.inner.destroy(); this.inner = null; const box = this.dom.querySelector('.wr-fnbox'); if (box) box.remove(); }
+  dispatchInner(tr) {
+    const { state, transactions } = this.inner.state.applyTransaction(tr);
+    this.inner.updateState(state);
+    if (tr.getMeta('fromOutside')) return;
+    const outerTr = this.outer.state.tr;
+    const offset = StepMap.offset(this.getPos() + 1);
+    for (const t of transactions) for (const step of t.steps) outerTr.step(step.map(offset));
+    if (outerTr.docChanged) this.outer.dispatch(outerTr);
+  }
+  update(node) {
+    if (!node.sameMarkup(this.node)) return false;
+    this.node = node;
+    this.dom.title = 'Note de bas de page : ' + (node.textContent || 'vide');
+    if (this.inner) {
+      const state = this.inner.state;
+      const start = node.content.findDiffStart(state.doc.content);
+      if (start != null) {
+        let { a: endA, b: endB } = node.content.findDiffEnd(state.doc.content);
+        const overlap = start - Math.min(endA, endB);
+        if (overlap > 0) { endA += overlap; endB += overlap; }
+        this.inner.dispatch(state.tr.replace(start, endB, node.slice(start, endA)).setMeta('fromOutside', true));
+      }
+    }
+    return true;
+  }
+  destroy() { if (this.inner) this.close(); }
+  stopEvent(event) { const box = this.dom.querySelector('.wr-fnbox'); return !!box && box.contains(event.target); }
+  ignoreMutation() { return true; }
+}

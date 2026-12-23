@@ -3,9 +3,13 @@
    Un texte par chapitre du plan, écrit ici. Chargé à la demande (premier passage sur l'onglet « Écrire »).
 
    Le moteur d'édition est ProseMirror (vendor/prosemirror). Tout ce qui se calcule sur le texte (mots, pages,
-   export, import) est dans paper.js ; l'enregistrement et les versions dans texts.js. Ce fichier fait le lien
-   avec l'écran : barre d'outils, notes de bas de page, repères de page, recherche, historique, fenêtres. Ce qui est
-   propre aux tableaux (schéma, colonnes, commandes) est dans tables.js ; ce qui est collé passe par paste.js.
+   export, import) est dans paper.js ; l'enregistrement et les versions dans texts.js, les images dans images.js.
+   Ce fichier fait le lien avec l'écran : la page « Mes textes », la feuille et ses repères de page, l'enregistrement,
+   le suivi, la recherche, les versions, les fenêtres. À côté de lui :
+     schema.js     ce qu'un texte peut contenir et les commandes qui le changent
+     toolbar.js    la barre d'outils et ses petits menus
+     tables.js, figures.js, footnotes.js    les tableaux, les images, les notes de bas de page à l'écran
+     paste.js      ce qui est collé depuis un autre logiciel
 
    Le suivi : quand la personne l'a choisi, les pages du plan et le journal du jour viennent de ce qui est
    écrit ici. Le repère est le texte tel qu'il était à la première ouverture du jour : ce qui s'y ajoute est
@@ -13,241 +17,27 @@
    restaurer une version ne compte pas comme de l'écriture.
 ============================================================ */
 import {
-  EditorState, Plugin, TextSelection, NodeSelection, CellSelection, EditorView, Decoration, DecorationSet, Schema, StepMap,
-  baseKeymap, toggleMark, setBlockType, wrapIn, lift, keymap, history, undo, redo, undoDepth, redoDepth,
-  wrapInList, splitListItem, liftListItem, sinkListItem, inputRules, InputRule, wrappingInputRule,
-  textblockTypeInputRule, undoInputRule, dropCursor, gapCursor, search, SearchQuery, findNext, findPrev,
-  replaceNext, replaceAll, setSearchState, tableEditing, isInTable, mergeCells, splitCell, deleteTable,
+  EditorState, Plugin, TextSelection, NodeSelection, EditorView, Decoration, DecorationSet, baseKeymap, toggleMark, keymap,
+  history, undo, redo, splitListItem, liftListItem, sinkListItem, inputRules, undoInputRule, dropCursor, gapCursor, search,
+  SearchQuery, findNext, findPrev, replaceNext, replaceAll, setSearchState, tableEditing, chainCommands,
 } from './vendor/prosemirror/pm.js';
 import * as P from './paper.js';
 import * as T from './tables.js';
+import * as F from './figures.js';
+import { N, M, toNode, setStyle, setAlign, indent, insertLeaf, hardBreak, typoRules } from './schema.js';
+import { FootnoteView, insertFootnote, enterNote, outsideNote } from './footnotes.js';
+import { createToolbar } from './toolbar.js';
+import { ACCEPT } from './images.js';
 import { cleanPaste, fitCell } from './paste.js';
 import { comparePrints } from './prints.js';
 import { titleScore } from './core.js';
 
-const NBSP = '\u00A0';
 const IDLE_SAVE = 700;            // enregistrement sur l'appareil après la dernière frappe
 const IDLE_TRACK = 12000;         // suivi et envoi au compte après une pause
 const MAX_TRACK = 120000;         // … ou toutes les deux minutes d'écriture continue
 const SNAP_EVERY = 10 * 60000;    // une version automatique toutes les dix minutes d'écriture
 const SESSION_GAP = 5 * 60000;    // au-delà de cinq minutes sans frappe, le moment d'écriture est terminé
 const ID_RE = /^[A-Za-z0-9_-]{1,60}$/;
-const MAC = typeof navigator !== 'undefined' && /Mac|iP(hone|ad|od)/.test(navigator.platform || '');
-const keyText = k => (MAC ? k.replace('Ctrl+Alt+', '⌥⌘').replace('Ctrl+', '⌘') : k);
-
-/* ------------------------------------------------------------
-   SCHÉMA — ce qu'un texte peut contenir (le même arbre que paper.js)
------------------------------------------------------------- */
-const alignOf = dom => { const a = dom.style ? dom.style.textAlign : ''; return a === 'center' || a === 'right' ? a : null; };
-const alignDom = a => (a ? { style: `text-align:${a}` } : {});
-
-export const schema = new Schema({
-  nodes: {
-    doc: { content: '(block | table)+' },
-    ...T.tableNodes,
-    paragraph: {
-      content: 'inline*', group: 'block', attrs: { align: { default: null } },
-      parseDOM: [{ tag: 'p', getAttrs: dom => ({ align: alignOf(dom) }) }],
-      toDOM: n => ['p', alignDom(n.attrs.align), 0],
-    },
-    heading: {
-      content: 'inline*', group: 'block', defining: true,
-      attrs: { level: { default: 1 }, id: { default: null }, align: { default: null } },
-      // Les titres du texte : niveau 1 affiché en h2 (le h1 est le titre du chapitre)
-      parseDOM: [
-        { tag: 'h2[data-l], h3[data-l], h4[data-l]', priority: 60, getAttrs: dom => ({ level: Math.max(1, Math.min(3, Number(dom.dataset.l) || 1)), id: ID_RE.test(dom.dataset.sid || '') ? dom.dataset.sid : null, align: alignOf(dom) }) },
-        { tag: 'h1', attrs: { level: 1 } }, { tag: 'h2', attrs: { level: 2 } }, { tag: 'h3', attrs: { level: 3 } },
-        { tag: 'h4', attrs: { level: 3 } }, { tag: 'h5', attrs: { level: 3 } }, { tag: 'h6', attrs: { level: 3 } },
-      ],
-      toDOM: n => ['h' + (n.attrs.level + 1), { 'data-l': n.attrs.level, ...(n.attrs.id ? { 'data-sid': n.attrs.id } : {}), ...alignDom(n.attrs.align) }, 0],
-    },
-    blockquote: { content: 'paragraph+', group: 'block', defining: true, parseDOM: [{ tag: 'blockquote' }], toDOM: () => ['blockquote', 0] },
-    bullet_list: { content: 'list_item+', group: 'block', parseDOM: [{ tag: 'ul' }], toDOM: () => ['ul', 0] },
-    ordered_list: {
-      content: 'list_item+', group: 'block', attrs: { order: { default: 1 } },
-      parseDOM: [{ tag: 'ol', getAttrs: dom => ({ order: Math.max(1, Number(dom.getAttribute('start')) || 1) }) }],
-      toDOM: n => (n.attrs.order === 1 ? ['ol', 0] : ['ol', { start: n.attrs.order }, 0]),
-    },
-    list_item: { content: 'paragraph block*', defining: true, parseDOM: [{ tag: 'li' }], toDOM: () => ['li', 0] },
-    scene_break: { group: 'block', parseDOM: [{ tag: 'hr' }], toDOM: () => ['hr', { class: 'wr-scene' }] },
-    page_break: { group: 'block', parseDOM: [{ tag: 'div.wr-pb' }], toDOM: () => ['div', { class: 'wr-pb' }, ['span', 'Saut de page']] },
-    text: { group: 'inline' },
-    hard_break: { inline: true, group: 'inline', selectable: false, parseDOM: [{ tag: 'br' }], toDOM: () => ['br'] },
-    footnote: { group: 'inline', content: 'text*', inline: true, atom: true, parseDOM: [{ tag: 'span.wr-fn' }], toDOM: () => ['span', { class: 'wr-fn' }, 0] },
-  },
-  marks: {
-    link: {
-      attrs: { href: {} }, inclusive: false,
-      parseDOM: [{ tag: 'a[href]', getAttrs: dom => { const href = P.safeHref(dom.getAttribute('href')); return href ? { href } : false; } }],
-      toDOM: m => ['a', { href: m.attrs.href, rel: 'noopener noreferrer nofollow', target: '_blank' }, 0],
-    },
-    strong: {
-      parseDOM: [
-        { tag: 'strong' },
-        { tag: 'b', getAttrs: dom => dom.style.fontWeight !== 'normal' && null },       // Google Docs enveloppe tout dans un <b> « normal »
-        { style: 'font-weight=400', clearMark: m => m.type.name === 'strong' },
-        { style: 'font-weight', getAttrs: v => /^(bold(er)?|[5-9]\d{2,})$/.test(v) && null },
-      ],
-      toDOM: () => ['strong', 0],
-    },
-    em: { parseDOM: [{ tag: 'i' }, { tag: 'em' }, { style: 'font-style=italic' }, { style: 'font-style=normal', clearMark: m => m.type.name === 'em' }], toDOM: () => ['em', 0] },
-    underline: { parseDOM: [{ tag: 'u' }, { style: 'text-decoration', getAttrs: v => /underline/.test(v) && null }], toDOM: () => ['u', 0] },
-    strike: { parseDOM: [{ tag: 's' }, { tag: 'del' }, { tag: 'strike' }, { style: 'text-decoration', getAttrs: v => /line-through/.test(v) && null }], toDOM: () => ['s', 0] },
-    sup: { excludes: 'sub', parseDOM: [{ tag: 'sup' }, { style: 'vertical-align=super' }], toDOM: () => ['sup', 0] },
-    sub: { excludes: 'sup', parseDOM: [{ tag: 'sub' }, { style: 'vertical-align=sub' }], toDOM: () => ['sub', 0] },
-    highlight: { parseDOM: [{ tag: 'mark' }], toDOM: () => ['mark', 0] },
-  },
-});
-const N = schema.nodes;
-const M = schema.marks;
-
-/** Un texte enregistré → un document de l'éditeur (jamais d'erreur : au pire, une page blanche). */
-function toNode(json) {
-  try { return schema.nodeFromJSON(P.cleanDoc(json)); } catch (e) { console.warn('Écrire : texte illisible', e); return schema.nodeFromJSON(P.emptyDoc()); }
-}
-
-/* ------------------------------------------------------------
-   COMMANDES
------------------------------------------------------------- */
-const markActive = (state, type) => {
-  const { $from, empty, ranges } = state.selection;
-  return empty ? !!type.isInSet(state.storedMarks || $from.marks()) : ranges.some(r => state.doc.rangeHasMark(r.$from.pos, r.$to.pos, type));
-};
-const ancestor = ($pos, type) => { for (let d = $pos.depth; d > 0; d--) if ($pos.node(d).type === type) return d; return 0; };
-
-/** Le style du bloc où se trouve le curseur : 'p' | 'h1' | 'h2' | 'h3' | 'quote'. */
-function blockStyle(state) {
-  const { $from } = state.selection;
-  if ($from.parent.type === N.heading) return 'h' + $from.parent.attrs.level;
-  return ancestor($from, N.blockquote) ? 'quote' : 'p';
-}
-
-function setStyle(style) {
-  return (state, dispatch, view) => {
-    const run = cmd => cmd(view.state, view.dispatch);
-    if (!dispatch) return true;
-    // Sortir d'une citation avant de changer de style
-    for (let i = 0; i < 4 && ancestor(view.state.selection.$from, N.blockquote); i++) if (!run(lift)) break;
-    if (style === 'quote') { run(setBlockType(N.paragraph)); run(wrapIn(N.blockquote)); }
-    else if (style === 'p') run(setBlockType(N.paragraph));
-    else run(setBlockType(N.heading, { level: Number(style[1]), id: null }));
-    return true;
-  };
-}
-
-function toggleList(type) {
-  return (state, dispatch) => {
-    const { $from } = state.selection;
-    const d = Math.max(ancestor($from, N.bullet_list), ancestor($from, N.ordered_list));
-    if (d && $from.node(d).type === type) return liftListItem(N.list_item)(state, dispatch);
-    if (d) { if (dispatch) dispatch(state.tr.setNodeMarkup($from.before(d), type, type === N.ordered_list ? { order: 1 } : null)); return true; }
-    return wrapInList(type)(state, dispatch);
-  };
-}
-
-/** Aligne les paragraphes et les titres touchés par la sélection (dans un tableau : ceux des cellules sélectionnées). */
-function alignAll(tr, align) {
-  for (const r of tr.selection.ranges) {
-    tr.doc.nodesBetween(r.$from.pos, r.$to.pos, (node, pos) => {
-      if ((node.type === N.paragraph || node.type === N.heading) && node.attrs.align !== align) tr.setNodeAttribute(pos, 'align', align);
-    });
-  }
-  return tr;
-}
-const setAlign = align => (state, dispatch) => {
-  const tr = alignAll(state.tr, align);
-  if (dispatch && tr.docChanged) dispatch(tr);
-  return true;
-};
-
-/** Le texte redevient ordinaire : ni gras, ni couleur, ni alignement. Les liens et les notes restent. */
-function clearFormat(state, dispatch) {
-  const tr = alignAll(state.tr, null);
-  for (const r of state.selection.ranges) for (const m of Object.values(M)) if (m !== M.link) tr.removeMark(r.$from.pos, r.$to.pos, m);
-  if (state.selection.empty) tr.setStoredMarks([]);        // rien de sélectionné : c'est la suite de la frappe qui redevient ordinaire
-  if (dispatch) dispatch(tr);
-  return true;
-}
-
-const insertLeaf = type => (state, dispatch) => {
-  const { $from } = state.selection;
-  if ($from.depth !== 1) return false;                    // séparateurs et sauts de page : au niveau du texte seulement
-  if (dispatch) {
-    const empty = $from.parent.content.size === 0;
-    let tr = state.tr;
-    const at = empty ? $from.before() : $from.after();
-    if (empty) tr = tr.replaceWith($from.before(), $from.after(), [type.create(), N.paragraph.create()]);
-    else tr = tr.insert(at, [type.create(), N.paragraph.create()]);
-    tr = tr.setSelection(TextSelection.create(tr.doc, at + 2));
-    dispatch(tr.scrollIntoView());
-  }
-  return true;
-};
-
-const hardBreak = (state, dispatch) => {
-  if (!state.selection.$from.parent.type.spec.content.includes('inline')) return false;
-  if (dispatch) dispatch(state.tr.replaceSelectionWith(N.hard_break.create()).scrollIntoView());
-  return true;
-};
-
-function insertFootnote(state, dispatch) {
-  const { $to } = state.selection;
-  if (!$to.parent.inlineContent || $to.parent.type === N.footnote) return false;
-  if (dispatch) {
-    const tr = state.tr.insert($to.pos, N.footnote.create());
-    dispatch(tr.setSelection(NodeSelection.create(tr.doc, $to.pos)));
-    enterNote();                    // tout de suite : on peut taper la note sans attendre
-  }
-  return true;
-}
-
-/** Le lien sous le curseur : { from, to, href } ou null. */
-function linkAt(state) {
-  const { $from, empty, from, to } = state.selection;
-  if (state.selection instanceof CellSelection || state.selection instanceof NodeSelection) return null;
-  if (!empty) { let href = ''; state.doc.nodesBetween(from, to, n => { const m = M.link.isInSet(n.marks); if (m && !href) href = m.attrs.href; }); return { from, to, href }; }
-  const mark = M.link.isInSet($from.marks());
-  if (!mark) return null;
-  let a = $from.pos;
-  let b = $from.pos;
-  const start = $from.start();
-  const parent = $from.parent;
-  while (a > start && mark.isInSet(parent.nodeAt(a - 1 - start) ? parent.nodeAt(a - 1 - start).marks : [])) a--;
-  while (b < $from.end() && parent.nodeAt(b - start) && mark.isInSet(parent.nodeAt(b - start).marks)) b++;
-  return { from: a, to: b, href: mark.attrs.href };
-}
-
-/* ------------------------------------------------------------
-   SAISIE — typographie française et raccourcis
------------------------------------------------------------- */
-function typoRules(french, inlineOnly = false) {
-  const blocks = inlineOnly ? [] : [
-    textblockTypeInputRule(/^(#{1,3})\s$/, N.heading, m => ({ level: m[1].length })),
-    wrappingInputRule(/^\s*>\s$/, N.blockquote),
-    wrappingInputRule(/^\s*([-+*])\s$/, N.bullet_list),
-    wrappingInputRule(/^(\d+)[.)]\s$/, N.ordered_list, m => ({ order: Number(m[1]) }), (m, node) => node.childCount + node.attrs.order === Number(m[1])),
-    new InputRule(/^\*\*\*$/, (state, m, start) => {
-      const $s = state.doc.resolve(start);
-      if ($s.depth !== 1 || $s.parent.type !== N.paragraph) return null;
-      const tr = state.tr.replaceWith($s.before(), $s.after(), [N.scene_break.create(), N.paragraph.create()]);
-      return tr.setSelection(TextSelection.create(tr.doc, $s.before() + 2));
-    }),
-  ];
-  const rules = blocks.concat([new InputRule(/\.\.\.$/, '…'), new InputRule(/--$/, '—')]);
-  if (!french) return rules;
-  const charBefore = (state, pos) => { const $p = state.doc.resolve(pos); return $p.parentOffset > 0 ? $p.parent.textBetween($p.parentOffset - 1, $p.parentOffset, null, '\ufffc') : ''; };
-  return rules.concat([
-    // Guillemets : « ouvrant » après un blanc ou en début de ligne, fermant sinon ; l'espace insécable vient avec
-    new InputRule(/"$/, (state, m, start, end) => {
-      const before = charBefore(state, start);
-      if (!before || /[\s\u00A0([{—–-]/.test(before)) return state.tr.insertText('«' + NBSP, start, end);
-      return state.tr.insertText(NBSP + '»', start, end);
-    }),
-    // L'espace devant ; : ! ? devient insécable (elle n'est pas ajoutée à votre place)
-    new InputRule(/ ([;:!?»])$/, (state, m, start, end) => state.tr.insertText(NBSP + m[1], start, end)),
-    new InputRule(/'$/, '’'),
-  ]);
-}
 
 /* ------------------------------------------------------------
    LE CURSEUR À L'ÉCRAN — jamais sous la barre d'outils ni sous les compteurs
@@ -257,11 +47,11 @@ function covered() {
   const all = window.innerHeight;
   const seen = window.visualViewport ? window.visualViewport.height : all;
   const box = id => { const el = document.getElementById(id); return el && el.getClientRects().length ? el.getBoundingClientRect() : null; };
-  const [bar, table, status] = ['wrTop', 'wrTbar', 'wrStatus'].map(box);
+  const [bar, status, ...tools] = ['wrTop', 'wrStatus', 'wrTbar', 'wrIbar'].map(box);       // la barre du tableau ou de l'image flotte sous la première
   let bottom = all - seen > 120 || !status ? 0 : Math.max(0, all - status.top);       // le clavier du téléphone couvre déjà les compteurs
   // Mode concentration : la ligne qu'on écrit reste vers le milieu, la feuille monte sous elle
   if (document.body.classList.contains('wr-focus')) bottom = Math.max(bottom, seen * 0.45);
-  return { top: Math.max(0, bar ? bar.bottom : 0, table ? table.bottom : 0), bottom };
+  return { top: Math.max(0, bar ? bar.bottom : 0, ...tools.map(t => (t ? t.bottom : 0))), bottom };
 }
 const IN_SIGHT = {
   scrollThreshold: { left: 0, right: 0, get top() { return covered().top; }, get bottom() { return covered().bottom; } },
@@ -269,120 +59,30 @@ const IN_SIGHT = {
 };
 
 /* ------------------------------------------------------------
-   NOTES DE BAS DE PAGE — un appel dans le texte, la note s'ouvre dessous
------------------------------------------------------------- */
-let openNote = null;               // la note ouverte sous son appel
-
-/** Le curseur entre dans la note ouverte. Tant qu'il n'y est pas, l'appel est sélectionné : une lettre tapée le remplacerait. */
-function enterNote() {
-  const inner = openNote && openNote.inner;
-  if (!inner) return false;
-  if (!inner.hasFocus()) inner.focus();
-  return true;
-}
-
-class FootnoteView {
-  constructor(node, view, getPos, french) {
-    this.node = node; this.outer = view; this.getPos = getPos; this.inner = null; this.french = french;
-    this.dom = document.createElement('span');
-    this.dom.className = 'wr-fnref';
-    this.dom.setAttribute('role', 'button');
-    this.dom.setAttribute('aria-label', 'Note de bas de page');
-    this.dom.title = 'Note de bas de page : ' + (node.textContent || 'vide');
-  }
-  selectNode() { this.dom.classList.add('ProseMirror-selectednode'); if (!this.inner) this.open(); }
-  deselectNode() { this.dom.classList.remove('ProseMirror-selectednode'); if (this.inner) this.close(); }
-  open() {
-    const box = this.dom.appendChild(document.createElement('span'));
-    box.className = 'wr-fnbox';
-    const leave = () => {
-      const pos = this.getPos() + this.node.nodeSize;
-      this.outer.dispatch(this.outer.state.tr.setSelection(TextSelection.create(this.outer.state.doc, pos)));
-      this.outer.focus();
-      return true;
-    };
-    openNote = this;
-    this.inner = new EditorView(box, {
-      state: EditorState.create({
-        doc: this.node,
-        plugins: [inputRules({ rules: typoRules(this.french(), true) }), keymap({
-          Backspace: undoInputRule,
-          'Mod-z': () => undo(this.outer.state, this.outer.dispatch), 'Mod-y': () => redo(this.outer.state, this.outer.dispatch),
-          'Shift-Mod-z': () => redo(this.outer.state, this.outer.dispatch),
-          'Mod-b': toggleMark(M.strong), 'Mod-i': toggleMark(M.em), Enter: leave, Escape: leave,
-        })],
-      }),
-      ...IN_SIGHT,
-      attributes: { class: 'wr-fnedit', spellcheck: 'true', lang: 'fr', 'aria-label': 'Texte de la note' },
-      dispatchTransaction: tr => this.dispatchInner(tr),
-      handleDOMEvents: { mousedown: () => { if (this.outer.hasFocus()) this.inner.focus(); } },
-    });
-    // La note s'ouvre sous son appel, sans sortir de la feuille
-    requestAnimationFrame(() => {
-      if (!this.inner) return;
-      const sheet = this.dom.closest('.wr-sheet');
-      if (sheet) {
-        const s = sheet.getBoundingClientRect();
-        const b = box.getBoundingClientRect();
-        const over = b.right - (s.right - 12);
-        if (over > 0) box.style.left = `${-Math.min(over, b.left - s.left - 12)}px`;
-      }
-      if (openNote === this) enterNote();
-    });
-  }
-  close() { if (openNote === this) openNote = null; this.inner.destroy(); this.inner = null; const box = this.dom.querySelector('.wr-fnbox'); if (box) box.remove(); }
-  dispatchInner(tr) {
-    const { state, transactions } = this.inner.state.applyTransaction(tr);
-    this.inner.updateState(state);
-    if (tr.getMeta('fromOutside')) return;
-    const outerTr = this.outer.state.tr;
-    const offset = StepMap.offset(this.getPos() + 1);
-    for (const t of transactions) for (const step of t.steps) outerTr.step(step.map(offset));
-    if (outerTr.docChanged) this.outer.dispatch(outerTr);
-  }
-  update(node) {
-    if (!node.sameMarkup(this.node)) return false;
-    this.node = node;
-    this.dom.title = 'Note de bas de page : ' + (node.textContent || 'vide');
-    if (this.inner) {
-      const state = this.inner.state;
-      const start = node.content.findDiffStart(state.doc.content);
-      if (start != null) {
-        let { a: endA, b: endB } = node.content.findDiffEnd(state.doc.content);
-        const overlap = start - Math.min(endA, endB);
-        if (overlap > 0) { endA += overlap; endB += overlap; }
-        this.inner.dispatch(state.tr.replace(start, endB, node.slice(start, endA)).setMeta('fromOutside', true));
-      }
-    }
-    return true;
-  }
-  destroy() { if (this.inner) this.close(); }
-  stopEvent(event) { return !!this.inner && this.inner.dom.contains(event.target); }
-  ignoreMutation() { return true; }
-}
-
-/* ------------------------------------------------------------
    L'ÉCRAN
 ------------------------------------------------------------ */
-const STYLES = [['p', 'Texte'], ['h1', 'Titre 1'], ['h2', 'Titre 2'], ['h3', 'Titre 3'], ['quote', 'Citation']];
 const HEAD_PAGES = 'Pages de début';      // chapitre qui reçoit ce qui précède le premier titre d'un fichier importé
-const KIND_LABEL = { auto: 'Automatique', open: 'À l\'ouverture', restore: 'Avant une restauration', import: 'Avant un import', other: 'Autre appareil', named: 'Version nommée' };
+const KIND_LABEL = { save: 'Enregistré par vous', auto: 'Automatique', open: 'À l\'ouverture', restore: 'Avant une restauration', import: 'Avant un import', other: 'Autre appareil', named: 'Version nommée' };
 
 /**
  * host : ce que l'appli prête à l'éditeur.
- *   uid, dev, texts (texts.js), chapters(), bookTitle(), kind(), conf() (state.writer, modifiable), saveConf(),
- *   today() → 'AAAA-MM-JJ', day() → { done, goal } pages du jour, linked() → nom du document suivi ou '',
+ *   uid, dev, texts (texts.js), images (images.js), chapters(), bookTitle(), kind(), conf() (state.writer, modifiable),
+ *   saveConf(), today() → 'AAAA-MM-JJ', day() → { done, goal } pages du jour, linked() → nom du document suivi ou '',
+ *   openDoc() : la fenêtre du document suivi (Word, Google Docs…),
  *   pages(chId, parts, total) : les pages du plan viennent du texte ; keepPages(chId, keep) : ce qui était noté avant
  *   reste acquis et le texte s'y ajoute (ou non) ; credit(net, rework, cut) : journal du jour ; time(a, b) : un moment
  *   d'écriture ; addChapter(title, id?, en tête ?) → id ; renameChapter(id, title) ; online() ;
  *   ui { esc, fmt1, fmtInt, toast, openModal, closeModal, icon, downloadBlob }
  */
 export function createWriter(host) {
-  const { texts, ui } = host;
+  const { texts, images, ui } = host;
   const { esc, fmt1, fmtInt, toast, openModal, closeModal, icon } = ui;
   const $ = id => document.getElementById(id);
   const conf = () => host.conf();
   const layout = () => P.cleanLayout(conf().layout, host.kind());
+  let sheetFor = { k: '', S: null };
+  /** Les mesures de la feuille (paper.sheetOf) pour la mise en page en cours. */
+  const sheet = () => { const L = layout(); const k = JSON.stringify(L); if (sheetFor.k !== k) sheetFor = { k, S: P.sheetOf(L) }; return sheetFor.S; };
   const lastKey = `jdb_write_ch_${host.uid}`;
   const rescueKey = ch => `jdb_wr_rescue_${host.uid}_${ch}`;      // les toutes dernières frappes d'un onglet qui se ferme
   const placeKey = `jdb_wr_place_${host.uid}`;                    // où l'on en était dans chaque chapitre
@@ -391,6 +91,7 @@ export function createWriter(host) {
   let cur = null;             // chapitre ouvert (objet du plan)
   let lastM = null;           // dernière mesure
   let dirty = false;          // texte modifié depuis le dernier enregistrement sur l'appareil
+  let refused = false;        // l'appareil vient de refuser d'enregistrer
   let pending = false;        // suivi et envoi au compte à faire
   let saveT = 0;
   let trackT = 0;
@@ -403,12 +104,15 @@ export function createWriter(host) {
   let span = null;            // moment d'écriture en cours : { a, b }
   let saveState = '';
   let shown = false;
+  let place = '';             // ce que montre l'onglet : 'lib' (la page « Mes textes ») ou 'text' (la feuille)
+  let kept = null;            // le texte tel que le bouton « Enregistrer » l'a gardé en dernier
   let findOpen = false;
   let busy = Promise.resolve();    // les écritures se suivent, jamais deux à la fois
   let wppCache = null;
   let openJson = null;        // le texte tel qu'il s'est ouvert (repère d'un chapitre encore jamais enregistré)
   let locked = '';            // pourquoi on ne peut pas écrire : '' | 'check' (le compte est interrogé) | 'tab' (ouvert ailleurs) | 'old' (texte du compte illisible ici)
   let synced = false;         // les textes du compte ont été rapprochés de ceux de l'appareil (une fois par séance)
+  let syncing = null;         // ce rapprochement, tant qu'il est en cours
   let ro = null;
   const ac = new AbortController();       // toutes les écoutes posées hors de l'éditeur : retirées d'un coup (destroy)
   const on = (target, type, fn) => target.addEventListener(type, fn, { signal: ac.signal });
@@ -423,15 +127,19 @@ export function createWriter(host) {
   /* ---------- gabarit ---------- */
   function mount(root) {
     root.innerHTML = `
-<div class="wr" id="wr">
+<div class="wr-lib hidden" id="wrLib"></div>
+<div class="wr hidden" id="wr">
   <div class="wr-top" id="wrTop">
-    <button type="button" class="wr-chap" id="wrChap" onclick="writeDo('chapters')" aria-haspopup="dialog" title="Changer de chapitre">
-      <span class="wr-chap-t" id="wrChapT"></span>${icon('chevron-down', 'ic-sm')}</button>
-    <div class="wr-hist" id="wrHist"></div>
-    <div class="wr-tools" id="wrTools" role="toolbar" aria-label="Mise en forme"></div>
-    <div class="wr-side">
-      <button type="button" class="wr-btn" onclick="writeDo('menu')" aria-haspopup="dialog" aria-label="Historique, import, export, mise en page" title="Historique, import, export, mise en page">${icon('more')}</button>
+    <div class="wr-line">
+      <button type="button" class="wr-back" onclick="writeDo('library')" aria-label="Mes textes" title="Tous mes textes">${icon('chevron-left')}<span>Mes textes</span></button>
+      <button type="button" class="wr-chap" id="wrChap" data-tool="title" aria-expanded="false" aria-controls="wrPop" title="Les titres de ce texte">
+        <span class="wr-chap-t" id="wrChapT"></span>${icon('chevron-down', 'ic-sm')}</button>
+      <div class="wr-hist" id="wrHist"></div>
+      <button type="button" class="btn btn-neutral btn-sm wr-vers" onclick="writeDo('history')" title="Tout ce qui a été enregistré de ce texte">Versions</button>
+      <button type="button" class="wr-btn" data-tool="page" aria-expanded="false" aria-controls="wrPop" aria-label="Autres actions" title="Autres actions">${icon('more')}</button>
+      <button type="button" class="btn btn-primary btn-sm wr-save" id="wrSave" onclick="writeDo('save')">Enregistrer</button>
     </div>
+    <div class="wr-tools" id="wrTools" role="toolbar" aria-label="Mise en forme"></div>
   <div class="wr-find hidden" id="wrFind" role="search">
     <input type="search" id="wrFindQ" class="form-control" placeholder="Rechercher" aria-label="Rechercher dans le texte" autocomplete="off" />
     <input type="text" id="wrFindR" class="form-control" placeholder="Remplacer par" aria-label="Remplacer par" autocomplete="off" />
@@ -443,12 +151,13 @@ export function createWriter(host) {
     <button type="button" class="wr-btn" onclick="writeDo('find', false)" aria-label="Fermer la recherche">${icon('x')}</button>
   </div>
   <div class="wr-tbar hidden" id="wrTbar" role="toolbar" aria-label="Tableau"></div>
+  <div class="wr-tbar hidden" id="wrIbar" role="toolbar" aria-label="Image"></div>
   <div class="wr-pop hidden" id="wrPop" role="group"></div>
   </div>
   <div class="wr-banner hidden" id="wrBanner"></div>
   <div class="wr-sheet" id="wrSheet">
     <div class="wr-doc">
-      <h1 class="wr-title" id="wrTitle" title="Le titre du chapitre se change dans la liste des chapitres"></h1>
+      <h1 class="wr-title" id="wrTitle"></h1>
       <div id="wrEditor"></div>
     </div>
     <div class="wr-notes hidden" id="wrNotes"></div>
@@ -456,13 +165,15 @@ export function createWriter(host) {
   </div>
   <div class="wr-status" id="wrStatus">
     <span id="wrCount"></span>
-    <span class="wr-saved" id="wrSaved" role="status" aria-live="polite"></span>
+    <span class="wr-savedline"><span class="wr-saved" id="wrSaved" role="status" aria-live="polite"></span><span id="wrSavedAt"></span></span>
     <span class="wr-today" id="wrToday"></span>
     <button type="button" class="wr-focus-out" onclick="writeDo('focus', false)">Quitter le mode concentration</button>
   </div>
+  <input type="file" id="wrImgFile" class="hidden" accept="${ACCEPT}" aria-label="Choisir une image" />
 </div>`;
-    if (!$('wrChModal')) document.body.insertAdjacentHTML('beforeend', MODALS);
-    buildTools();
+    if (!$('wrVerModal')) document.body.insertAdjacentHTML('beforeend', MODALS);
+    bar.build();
+    $('wrImgFile').addEventListener('change', e => takeFiles(e.target.files));
     const q = $('wrFindQ');
     q.addEventListener('input', () => applyFind());
     q.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); act(e.shiftKey ? 'findPrev' : 'findNext'); } else if (e.key === 'Escape') act('find', false); });
@@ -478,252 +189,188 @@ export function createWriter(host) {
     });
     on(document, 'visibilitychange', () => { if (document.hidden && shown) { rescue(); flush(); } });
     on(window, 'pagehide', () => { if (shown) { rescue(); flush(); } });
-    on(window, 'online', () => { synced = false; if (shown && cur) { pending = true; queue(track).then(syncAll); } });      // ce qui attendait le réseau part
+    on(window, 'online', () => {              // ce qui attendait le réseau part, ce qui manquait arrive
+      synced = false;
+      F.repaintFigures(true);
+      if (shown && cur) { pending = true; queue(track).then(syncAll); }
+    });
     on(document, 'keydown', e => {
       if (e.key !== 'Escape' || document.querySelector('.modal-overlay:not(.hidden)')) return;
-      if (pop) closePop(true);
+      if (bar.isOpen) bar.close(true);
       else if (document.body.classList.contains('wr-focus')) act('focus', false);
     });
-    on(document, 'pointerdown', e => { if (pop && !e.target.closest('#wrPop, [aria-expanded="true"]')) closePop(); });
+    on(document, 'pointerdown', e => { if (bar.isOpen && !e.target.closest('#wrPop, [aria-expanded="true"]')) bar.close(); });
   }
 
   /* ---------- barre d'outils ---------- */
-  const inside = type => st => !!ancestor(st.selection.$from, type);
-  const aligned = a => st => st.selection.$from.parent.attrs.align === a;
+  const bar = createToolbar({ view: () => view, locked: () => locked, sheet, icon, esc, act: (...a) => act(...a), whole: (what, v) => setWhole({ [what]: v }), addImages: () => pickImages(), swapImage: () => pickImages(true), titles: titlesPanel });
+
+  /** Les titres du texte ouvert, pour y aller directement. */
+  function titlesPanel() {
+    const el = document.createElement('div');
+    const heads = headings();
+    el.innerHTML = `<p class="wr-pop-h">${heads.length ? 'Aller à' : 'Les titres que vous mettrez dans ce texte s\'afficheront ici, pour y aller directement.'}</p>
+      ${heads.map((h, k) => `<button type="button" class="wr-item wr-head l${h.level}" onclick="writeDo('goto', ${k})"><span class="wr-item-l">${esc(h.text)}</span></button>`).join('')}
+      <span class="wr-pop-sep" aria-hidden="true"></span>
+      <button type="button" class="wr-item" onclick="writeDo('rename')"><span class="wr-item-i">${icon('pencil')}</span><span class="wr-item-l">Renommer ce texte</span></button>`;
+    return el;
+  }
+
   /**
-   * Les commandes, par nom (data-tool). mark : une mise en forme ; run : une commande ; menu : un petit menu qui s'ouvre
-   * sous le bouton ; panel : ce qui prend la place du petit menu (taille d'un tableau, adresse d'un lien) ; able :
-   * utilisable ici ; active : déjà en place ; when : affichée seulement quand elle a un sens ;
-   * small : l'icône qui remplace le mot sur un téléphone ; item : l'icône dans un petit menu, si ce n'est pas la même.
+   * La police ou la taille de tout le texte : c'est sa mise en page, la même pour tous les chapitres. L'écran change
+   * tout de suite ; les pages sont recomptées une fois le choix arrêté, et l'on peut revenir en arrière.
    */
-  const TOOLS = {
-    undo: { label: 'Annuler', key: 'Ctrl+Z', ic: 'undo', run: undo, able: st => undoDepth(st) > 0 },
-    redo: { label: 'Rétablir', key: 'Ctrl+Y', ic: 'redo', run: redo, able: st => redoDepth(st) > 0 },
-    strong: { label: 'Gras', key: 'Ctrl+B', text: 'G', mark: M.strong },
-    em: { label: 'Italique', key: 'Ctrl+I', text: 'I', mark: M.em },
-    underline: { label: 'Souligné', key: 'Ctrl+U', text: 'S', mark: M.underline },
-    more: { label: 'Autres mises en forme', text: 'Aa', menu: ['highlight', 'strike', 'sup', 'sub', '-', 'left', 'center', 'right', '-', 'clear'] },
-    highlight: { label: 'Surligner', text: 'A', mark: M.highlight },
-    strike: { label: 'Barrer', text: 'ab', mark: M.strike },
-    sup: { label: 'Exposant', key: 'Ctrl+.', text: 'x<sup>2</sup>', mark: M.sup },
-    sub: { label: 'Indice', key: 'Ctrl+,', text: 'x<sub>2</sub>', mark: M.sub },
-    left: { label: 'Alignement normal', ic: 'align-left', run: setAlign(null), active: aligned(null) },
-    center: { label: 'Centrer', ic: 'align-center', run: setAlign('center'), active: aligned('center') },
-    right: { label: 'Aligner à droite', ic: 'align-right', run: setAlign('right'), active: aligned('right') },
-    clear: { label: 'Effacer la mise en forme', ic: 'clear', run: clearFormat },
-    ul: { label: 'Liste à puces', ic: 'list-ul', run: toggleList(N.bullet_list), active: inside(N.bullet_list) },
-    ol: { label: 'Liste numérotée', ic: 'list-ol', run: toggleList(N.ordered_list), active: inside(N.ordered_list) },
-    note: { label: 'Note de bas de page', key: 'Ctrl+Alt+F', text: 'Note', item: 'footnote', run: insertFootnote },
-    insert: { label: 'Insérer', text: 'Insérer', small: 'plus', menu: ['table', 'note', 'link', '-', 'scene', 'pb'] },
-    table: { label: 'Tableau', ic: 'table', panel: sizePanel, able: st => !isInTable(st) },
-    link: { label: 'Lien', key: 'Ctrl+K', ic: 'link', panel: linkPanel, active: st => { const l = linkAt(st); return !!(l && l.href); }, able: st => !(st.selection instanceof CellSelection) },
-    scene: { label: 'Séparateur * * *', ic: 'scene', run: insertLeaf(N.scene_break), able: insertLeaf(N.scene_break) },
-    pb: { label: 'Saut de page', key: 'Ctrl+Entrée', ic: 'pagebreak', run: insertLeaf(N.page_break), able: insertLeaf(N.page_break) },
-    // La barre d'un tableau
-    row: { label: 'Ligne', text: 'Ligne', menu: ['rowAbove', 'rowBelow', '-', 'rowDrop'] },
-    rowAbove: { label: 'Ajouter au-dessus', run: T.rowAbove, able: T.rowAbove },
-    rowBelow: { label: 'Ajouter en dessous', run: T.rowBelow, able: T.rowBelow },
-    rowDrop: { label: 'Supprimer la ligne', run: T.dropRow },
-    col: { label: 'Colonne', text: 'Colonne', menu: ['colBefore', 'colAfter', 'colEven', '-', 'colDrop'] },
-    colBefore: { label: 'Ajouter à gauche', run: T.columnBefore, able: T.columnBefore },
-    colAfter: { label: 'Ajouter à droite', run: T.columnAfter, able: T.columnAfter },
-    colEven: { label: 'Même largeur partout', run: T.evenColumns, able: T.evenColumns },
-    colDrop: { label: 'Supprimer la colonne', run: T.dropColumn },
-    head: { label: 'Ligne de titre', text: 'Ligne de titre', run: T.toggleHeaderRow, active: T.headerOn },
-    merge: { label: 'Fusionner les cellules', text: 'Fusionner', run: mergeCells, when: mergeCells },
-    split: { label: 'Scinder la cellule', text: 'Scinder', run: splitCell, when: splitCell },
-    tableDrop: { label: 'Supprimer le tableau', ic: 'trash', run: deleteTable },
-  };
-  const BARS = {
-    wrHist: ['undo', 'redo'],
-    wrTools: ['style', '-', 'strong', 'em', 'underline', 'more', '-', 'ul', 'ol', '-', 'note', 'insert'],
-    wrTbar: ['row', 'col', 'head', 'merge', 'split', '-', 'tableDrop'],
-  };
-  const SEP = '<span class="wr-sep" aria-hidden="true"></span>';
-  const titleOfTool = t => t.label + (t.key ? ` (${keyText(t.key)})` : '');
-  const face = t => (t.ic ? icon(t.ic) : t.text ? `<span aria-hidden="true">${t.text}</span>` : '');
-  const pressed = t => (t.mark || t.active ? ' aria-pressed="false"' : '');
+  let wholeT = 0;
+  let wholeWas = null;
+  function setWhole(patch) {
+    const before = layout();
+    conf().layout = P.cleanLayout({ ...before, ...patch }, host.kind());
+    if (JSON.stringify(before) === JSON.stringify(layout())) return;
+    wholeWas = wholeWas || before;
+    host.saveConf();
+    applyLayout();
+    bar.refresh();
+    clearTimeout(wholeT);
+    wholeT = setTimeout(async () => {
+      const was = wholeWas;
+      const L = layout();
+      wholeWas = null;
+      await relayout();
+      if (JSON.stringify(was) === JSON.stringify(L)) return;
+      const text = [was.font !== L.font && `en ${L.font}`, was.size !== L.size && `en taille ${L.size}`].filter(Boolean).join(', ');
+      toast(`Tout votre texte est maintenant ${text}. Pour quelques mots seulement, sélectionnez-les d'abord.`, '', { key: 'wr-whole', duration: 7000, action: { label: 'Annuler', fn: () => setWhole(was) } });
+    }, 500);
+  }
 
-  function buildTools() {
-    for (const [bar, names] of Object.entries(BARS)) {
-      $(bar).innerHTML = names.map(name => {
-        if (name === '-') return SEP;
-        if (name === 'style') return `<select id="wrStyle" class="wr-style" aria-label="Style du paragraphe" title="Style du paragraphe">${STYLES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>`;
-        const t = TOOLS[name];
-        const wide = t.text && t.text.length > 3 && !t.mark ? ' wide' : '';
-        return `<button type="button" class="wr-btn wr-t-${name}${wide}" data-tool="${name}" aria-label="${esc(titleOfTool(t))}" title="${esc(titleOfTool(t))}"${pressed(t)}${t.menu ? ' aria-expanded="false" aria-controls="wrPop"' : ''}>${face(t)}${t.small ? icon(t.small, 'wr-small') : ''}${t.menu ? icon('chevron-down', 'ic-sm') : ''}</button>`;
-      }).join('');
+  /* ---------- images ---------- */
+  const arriving = new Set();     // images collées, dont les octets sont encore en route
+  const fetching = [];            // [identifiant, adresse, largeur déjà connue ?]
+  let swapId = '';                // l'image que l'on remplace
+  let full = false;               // plus de place pour les images dans le compte : on ne le dit qu'une fois
+  const touch = () => window.matchMedia('(pointer: coarse)').matches;
+  /** La part de la largeur du texte que prend une image de tant de pixels : une petite image garde sa taille. */
+  const share = px => { const { w, ml, mr } = sheet().page; return Math.max(P.MIN_W, Math.min(100, Math.round((px * 75) / (w - ml - mr)))); };
+  const figureOf = r => ({ id: r.id, nw: r.w, nh: r.h, w: share(r.w) });
+  const isImage = f => /^image\//.test(f.type) || /\.(png|jpe?g|gif|webp)$/i.test(f.name || '');
+  const whyNot = e => (e && e.message === 'img-big' ? 'Cette image est trop lourde.' : 'Ce fichier n\'est pas une image que votre navigateur sait lire. Essayez en JPEG ou en PNG.');
+  function sayFull() {
+    if (full) return;
+    full = true;
+    toast('La place prévue pour les images dans votre compte est pleine. Les nouvelles images restent sur cet appareil : pensez à exporter votre texte.', 'warn', { duration: 10000 });
+  }
+  const followImage = r => { r.state.then(st => { if (st === 'full') sayFull(); }); };
+  function pickImages(swap = false) {
+    const f = swap ? F.figureAt(view.state) : null;
+    swapId = f ? f.node.attrs.id : '';
+    const input = $('wrImgFile');
+    input.multiple = !f;
+    input.value = '';
+    input.click();
+  }
+  /** Des images choisies, collées ou déposées : réduites, gardées, puis posées là où l'on est. */
+  async function takeFiles(files) {
+    const list = [...files].filter(isImage).slice(0, 20);
+    const swap = swapId;
+    swapId = '';
+    if (!files.length || locked || !cur) return;
+    if (!list.length) { toast(whyNot(new Error('img-type')), 'warn', { key: 'wr-img', duration: 6000 }); return; }
+    const ch = cur.id;
+    let wait = null;
+    const slow = setTimeout(() => { wait = toast('Ajout de l\'image…', '', { key: 'wr-img', duration: 30000 }); }, 500);
+    const got = [];
+    let why = null;
+    for (const file of list) {
+      try { const r = await images.add(file); followImage(r); got.push(figureOf(r)); } catch (e) { console.warn('Images :', e); why = e; }
     }
-    const top = $('wrTop');
-    // Un bouton de la barre ne prend pas le curseur au texte
-    top.addEventListener('mousedown', e => { if (e.target.closest('button[data-tool], .wr-pop') && !e.target.closest('input')) e.preventDefault(); });
-    top.addEventListener('click', e => {
-      const b = e.target.closest('button[data-tool]');
-      if (b && view) useTool(b.dataset.tool, b, e.detail === 0);
-    });
-    $('wrPop').addEventListener('keydown', e => {
-      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-      const all = [...$('wrPop').querySelectorAll('.wr-item:not(:disabled)')].filter(b => b.offsetParent);
-      const i = all.indexOf(document.activeElement);
-      if (i < 0) return;
-      e.preventDefault();
-      all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus();
-    });
-    $('wrPop').addEventListener('focusout', e => { if (e.relatedTarget && !e.relatedTarget.closest('#wrPop')) closePop(); });
-    $('wrTools').addEventListener('scroll', () => closePop(), { passive: true });
-    $('wrStyle').addEventListener('change', e => { setStyle(e.target.value)(view.state, view.dispatch, view); view.focus(); });
+    clearTimeout(slow);
+    if (wait) wait.remove();
+    if (why) toast(whyNot(why), 'warn', { key: 'wr-img', duration: 6000 });
+    if (!got.length || !view || !cur || cur.id !== ch || locked) return;
+    const old = swap ? F.figureAt(view.state) : null;
+    if (old && old.node.attrs.id === swap) F.setFigure({ id: got[0].id, nw: got[0].nw, nh: got[0].nh })(view.state, view.dispatch);
+    else F.insertFigures(got)(view.state, view.dispatch);
+    if (touch()) view.dom.blur(); else view.focus();
   }
-
-  /** byKey : le bouton a été actionné au clavier, qui reste alors dans le petit menu. */
-  function useTool(name, btn, byKey) {
-    const t = TOOLS[name];
-    if (t.menu) { if (pop && pop.name === name) closePop(byKey); else openPop(name, btn, byKey); return; }
-    if (t.panel) {
-      const el = t.panel();
-      $('wrPop').replaceChildren(el);
-      toolEls = null;
-      placePop();
-      const input = el.querySelector('input');
-      if (input) { input.focus(); input.select(); } else if (byKey) el.querySelector('button').focus();
-      return;
-    }
-    closePop();
-    if (t.mark) toggleMark(t.mark)(view.state, view.dispatch);
-    else t.run(view.state, view.dispatch, view);
-    if (name !== 'note') view.focus();
+  /** Une image trouvée dans ce qui est collé : sa place est retenue tout de suite, ses octets arrivent ensuite. */
+  function pastedImage(src, px) {
+    if (!/^(data:image\/|https?:\/\/|blob:)/i.test(src)) return null;
+    const id = P.newImageId();
+    arriving.add(id);
+    fetching.push([id, src, px > 0]);
+    if (fetching.length === 1) setTimeout(fetchPasted, 0);
+    return { id, w: px > 0 ? share(px) : 0 };
   }
-
-  function sizePanel() {
-    return T.sizeGrid((rows, cols) => { closePop(); T.insertTable(rows, cols)(view.state, view.dispatch); view.focus(); });
+  async function fetchPasted() {
+    const list = fetching.splice(0);
+    const lost = new Set();
+    await Promise.all(list.map(async ([id, src, sized]) => {
+      try {
+        const res = await fetch(src, { credentials: 'omit', referrerPolicy: 'no-referrer' });
+        if (!res.ok) throw new Error('img-far');
+        const r = await images.add(await res.blob(), id);
+        followImage(r);
+        arriving.delete(id);
+        eachFigure(id, (tr, pos) => { tr.setNodeAttribute(pos, 'nw', r.w).setNodeAttribute(pos, 'nh', r.h); if (!sized) tr.setNodeAttribute(pos, 'w', share(r.w)); });
+      } catch (e) { console.warn('Images : collage', e); arriving.delete(id); lost.add(id); }
+    }));
+    for (const id of lost) eachFigure(id, (tr, pos, node) => tr.delete(pos, pos + node.nodeSize));
+    F.repaintFigures(true);
+    if (lost.size) lostImages(lost.size);
   }
-
-  /** L'adresse d'un lien : sur le texte sélectionné, sur le lien où l'on est, ou écrite telle quelle si rien n'est sélectionné. */
-  function linkPanel() {
-    const l = linkAt(view.state);
-    const form = document.createElement('form');
-    form.className = 'wr-link';
-    form.noValidate = true;
-    form.innerHTML = `<label for="wrLinkQ">Adresse du lien</label>
-      <input type="text" inputmode="url" id="wrLinkQ" class="form-control" placeholder="https://" autocomplete="off" autocapitalize="off" spellcheck="false" />
-      <p class="wr-link-e" role="alert"></p>
-      <div class="wr-link-a">${l && l.href ? `<button type="button" class="btn btn-neutral btn-sm" data-do="drop">Retirer</button>
-        <button type="button" class="btn btn-neutral btn-sm" data-do="open" title="Dans le texte : ${MAC ? '⌘' : 'Ctrl'} + clic">Ouvrir</button>` : ''}
-        <button type="submit" class="btn btn-primary btn-sm">Appliquer</button></div>`;
-    const input = form.querySelector('input');
-    input.value = l ? l.href : '';
-    const done = () => { closePop(); view.focus(); };
-    const drop = () => { if (l) view.dispatch(view.state.tr.removeMark(l.from, l.to, M.link)); done(); };
-    form.addEventListener('click', e => {
-      const what = e.target.dataset.do;
-      if (what === 'drop') drop();
-      else if (what === 'open') { window.open(l.href, '_blank', 'noopener'); done(); }
-    });
-    form.addEventListener('submit', e => {
-      e.preventDefault();
-      let href = input.value.trim();
-      if (!href) { drop(); return; }
-      if (!/^[a-z]+:/i.test(href)) href = (href.includes('@') && !href.includes('/') ? 'mailto:' : 'https://') + href;
-      const safe = P.safeHref(href);
-      if (!safe) { form.querySelector('.wr-link-e').textContent = 'Cette adresse n\'est pas un lien web ou un courriel valide.'; return; }
-      const mark = M.link.create({ href: safe });
-      const { from, to } = l || view.state.selection;
-      const tr = view.state.tr;
-      if (from === to) tr.insert(from, schema.text(input.value.trim(), [mark]));
-      else tr.removeMark(from, to, M.link).addMark(from, to, mark);
-      view.dispatch(tr);
-      done();
-    });
-    return form;
-  }
-
-  /* Les petits menus : ils s'ouvrent sous leur bouton, un seul à la fois */
-  let pop = null;             // { name, btn, byKey }
-  function openPop(name, btn, byKey) {
-    closePop();
-    const el = $('wrPop');
-    pop = { name, btn, byKey };
-    btn.setAttribute('aria-expanded', 'true');
-    el.setAttribute('aria-label', TOOLS[name].label);
-    el.innerHTML = TOOLS[name].menu.map(id => {
-      if (id === '-') return '<span class="wr-pop-sep" aria-hidden="true"></span>';
-      const t = TOOLS[id];
-      return `<button type="button" class="wr-item wr-t-${id}" data-tool="${id}"${pressed(t)}>${face(t) ? `<span class="wr-item-i">${t.item ? icon(t.item) : face(t)}</span>` : ''}<span class="wr-item-l">${esc(t.label)}</span>${t.key ? `<kbd>${esc(keyText(t.key))}</kbd>` : ''}</button>`;
-    }).join('');
-    el.classList.remove('hidden');
-    toolEls = null;
-    refreshTools();
-    placePop();
-    const first = el.querySelector('.wr-item:not(:disabled)');
-    if (byKey && first) first.focus();
-  }
-  function placePop() {
-    const el = $('wrPop');
-    const top = $('wrTop').getBoundingClientRect();
-    const b = pop.btn.getBoundingClientRect();
-    const seen = window.visualViewport ? window.visualViewport.height : window.innerHeight;     // sans le clavier du téléphone
-    el.style.top = `${b.bottom - top.top + 6}px`;
-    el.style.maxHeight = `${Math.max(150, seen - b.bottom - 16)}px`;
-    el.style.left = `${Math.max(8, Math.min(b.left - top.left, top.width - el.offsetWidth - 8))}px`;
-  }
-  function closePop(back) {
-    if (!pop) return;
-    const { btn, byKey } = pop;
-    const held = $('wrPop').contains(document.activeElement);
-    pop = null;
-    btn.setAttribute('aria-expanded', 'false');
-    $('wrPop').classList.add('hidden');
-    $('wrPop').replaceChildren();
-    toolEls = null;
-    if (back && held && byKey) btn.focus();       // venu au clavier depuis la barre, on y revient ; sinon, au texte
-    else if (back && view) view.focus();
-  }
-
-  let toolEls = null;
-  /** Les boutons suivent le curseur : ce qui est en place, ce qui est possible ici, la barre du tableau où l'on est. */
-  function refreshTools() {
+  const lostImages = n => toast(`${n > 1 ? `${n} images n'ont` : 'Une image n\'a'} pas pu être collée${n > 1 ? 's' : ''}. Ajoutez-${n > 1 ? 'les' : 'la'} avec le bouton « Image », ou importez le fichier Word entier (bouton « … »).`, 'warn', { key: 'wr-img', duration: 9000 });
+  /** Agit sur chaque image du texte ouvert qui porte cet identifiant, sans rien ajouter à « Annuler ». */
+  function eachFigure(id, fn) {
     if (!view) return;
-    const s = view.state;
-    if (!toolEls) toolEls = [...$('wrTop').querySelectorAll('[data-tool]')].map(b => [b, TOOLS[b.dataset.tool]]);
-    const table = !locked && isInTable(s);
-    if ($('wrTbar').classList.contains('hidden') === table) { $('wrTbar').classList.toggle('hidden', !table); if (!table && pop && pop.btn.closest('#wrTbar')) closePop(); }
-    for (const [b, t] of toolEls) {
-      if (t.when) b.classList.toggle('hidden', !table || !t.when(s));
-      if (t.mark) b.setAttribute('aria-pressed', String(markActive(s, t.mark)));
-      else if (t.active) b.setAttribute('aria-pressed', String(!!t.active(s)));
-      if (t.able) b.disabled = !t.able(s);
-    }
-    $('wrStyle').value = blockStyle(s);
-    $('wrStyle').disabled = table;             // un titre ou une citation n'ont pas leur place dans une cellule
+    const at = [];
+    view.state.doc.forEach((node, pos) => { if (node.type === N.figure && node.attrs.id === id) at.unshift([pos, node]); });
+    if (!at.length) return;
+    const tr = view.state.tr.setMeta('addToHistory', false);
+    for (const [pos, node] of at) fn(tr, pos, node);
+    view.dispatch(tr);
   }
+  const figureEnv = {
+    url: id => images.url(id),
+    waiting: id => arriving.has(id),
+    width: a => P.figSize(sheet(), a).pct,
+    pick: pos => { view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos))); if (touch()) view.dom.blur(); else view.focus(); },
+  };
 
   /* ---------- l'éditeur ---------- */
-  /** Tab ne fait jamais quitter le texte par mégarde (Échap, puis Tab, pour en sortir au clavier). En début de paragraphe, on cherche un alinéa. */
-  function tabHint(state) {
-    const { $from, empty } = state.selection;
-    if (empty && $from.parentOffset === 0 && $from.depth === 1 && layout().para !== 'indent') toast('Pour commencer chaque paragraphe par un alinéa : bouton « … », puis « Mise en page ».', '', { key: 'wr-tab', duration: 6000 });
+  /**
+   * Tab : un cran de plus dans une liste, un retrait au début d'un paragraphe. Ailleurs il ne fait rien, et ne fait jamais
+   * quitter le texte par mégarde (Échap, puis Tab, pour en sortir au clavier).
+   */
+  const tab = by => (st, d, v) => {
+    const { $from, empty } = st.selection;
+    if ((by > 0 ? sinkListItem : liftListItem)(N.list_item)(st, d, v)) return true;
+    if (!empty || !$from.parentOffset) indent(by)(st, d);
     return true;
-  }
+  };
+  /** Retour arrière au début d'un paragraphe en retrait : le retrait diminue d'abord. */
+  const unindent = (st, d) => { const { $cursor } = st.selection; return !!$cursor && !$cursor.parentOffset && $cursor.parent.attrs.ind > 0 && indent(-1)(st, d); };
+  const align = a => (st, d) => setAlign(a, sheet().layout.align === 'justify' ? 'justify' : 'left')(st, d);
   let tabOut = false;
 
   function plugins() {
     const li = N.list_item;
     const keys = {
-      'Mod-z': undo, 'Shift-Mod-z': redo, 'Mod-y': redo, Backspace: undoInputRule,
+      'Mod-z': undo, 'Shift-Mod-z': redo, 'Mod-y': redo, Backspace: chainCommands(undoInputRule, unindent),
       'Mod-b': toggleMark(M.strong), 'Mod-i': toggleMark(M.em), 'Mod-u': toggleMark(M.underline),
       'Mod-.': toggleMark(M.sup), 'Mod-,': toggleMark(M.sub),
-      Enter: splitListItem(li), Tab: (st, d, v) => sinkListItem(li)(st, d, v) || tabHint(st), 'Shift-Tab': liftListItem(li),
+      Enter: splitListItem(li), Tab: tab(1), 'Shift-Tab': tab(-1),
       'Shift-Enter': hardBreak, 'Mod-Enter': insertLeaf(N.page_break),
       'Mod-Alt-0': setStyle('p'), 'Mod-Alt-1': setStyle('h1'), 'Mod-Alt-2': setStyle('h2'), 'Mod-Alt-3': setStyle('h3'),
+      'Shift-Mod-l': align('left'), 'Shift-Mod-e': align('center'), 'Shift-Mod-r': align('right'), 'Shift-Mod-j': align('justify'),
       'Mod-Alt-f': insertFootnote,
-      'Mod-k': () => { const b = $('wrTools').querySelector('[data-tool="insert"]'); openPop('insert', b); useTool('link', b); return true; },
+      'Mod-k': bar.openLink,
       'Mod-f': () => { act('find', true); return true; },
-      'Mod-s': () => { flush().then(() => sent(1500)).then(() => toast(saveLine() || 'Enregistré.', 'success', { key: 'wr-saved', duration: 1800 })); return true; },
+      'Mod-s': () => { act('save'); return true; },
     };
     return [
       inputRules({ rules: typoRules(conf().typo !== false) }),
-      keymap(T.tableKeys), keymap(keys), keymap(baseKeymap), history(), dropCursor({ color: 'var(--teal-600)' }), gapCursor(), search(),
+      keymap(F.figureKeys), keymap(T.tableKeys), keymap(keys), keymap(baseKeymap), history(), dropCursor({ color: 'var(--teal-600)' }), gapCursor(), search(),
       new Plugin({
-        // Le texte se termine toujours par un paragraphe : on peut écrire après un séparateur ou un saut de page
+        // Le texte se termine toujours par un paragraphe : on peut écrire après une image, un tableau ou un saut de page
         appendTransaction(trs, old, state) {
           const last = state.doc.lastChild;
           return last && last.type !== N.paragraph ? state.tr.insert(state.doc.content.size, N.paragraph.create()) : null;
@@ -740,27 +387,48 @@ export function createWriter(host) {
     ];
   }
 
+  let pasteLost = 0;          // images d'un collage que le navigateur ne donne pas (fichiers de Word)
   function makeView() {
     view = new EditorView($('wrEditor'), {
       state: EditorState.create({ doc: toNode(null), plugins: plugins() }),
       nodeViews: {
-        footnote: (node, v, getPos) => new FootnoteView(node, v, getPos, () => conf().typo !== false),
+        footnote: (node, v, getPos) => new FootnoteView(node, v, getPos, { french: () => conf().typo !== false, sight: IN_SIGHT }),
         table: (node, v, getPos) => new T.TableView(node, v, getPos),
+        figure: (node, v, getPos) => new F.FigureView(node, v, getPos, figureEnv),
       },
-      transformPastedHTML: cleanPaste,
+      transformPastedHTML: html => { const r = cleanPaste(html, pastedImage); pasteLost = r.lost; return r.html; },
       transformPasted: (slice, v) => fitCell(slice, v.state),
-      handlePaste: (v, e) => {
-        const data = e.clipboardData;
-        const html = data ? data.getData('text/html') : '';
-        // Un tableur joint toujours une image de ce qu'il copie : elle ne compte que si elle est seule
-        const image = data && (html ? /<img/i.test(html) : !data.getData('text/plain') && [...data.files].some(f => f.type.startsWith('image/')));
-        if (image) toast('L\'éditeur ne garde pas les images : seul le texte est collé.', '', { key: 'wr-image' });
+      handlePaste: (v, e, slice) => {
+        const files = e.clipboardData ? [...e.clipboardData.files].filter(isImage) : [];
+        let other = false;                   // y a-t-il autre chose que des images dans ce qui est collé ?
+        slice.content.descendants(n => { if (n.type === N.figure) return false; if (n.isText ? n.text.trim() : n.type === N.table) other = true; return !other; });
+        const lost = pasteLost;
+        pasteLost = 0;
+        // Une capture d'écran, ou une image copiée seule : le fichier est là, inutile de le redemander à son adresse. Un
+        // tableur, lui, joint toujours une image de ce qu'il copie : elle ne compte pas.
+        if (files.length && !other) { for (const [id] of fetching.splice(0)) arriving.delete(id); takeFiles(files); return true; }
+        if (lost) lostImages(lost);
         return false;
       },
+      handleDrop: (v, e, slice, moved) => {
+        const files = e.dataTransfer ? [...e.dataTransfer.files] : [];
+        if (moved || !files.length) return false;
+        const at = v.posAtCoords({ left: e.clientX, top: e.clientY });
+        if (at) v.dispatch(v.state.tr.setSelection(TextSelection.near(v.state.doc.resolve(at.pos))));
+        if (files.some(isImage)) takeFiles(files); else { act('import'); readImport(files[0]); }
+        return true;
+      },
+      // Une image est sélectionnée : ce qu'on tape est sa légende
+      handleTextInput: (v, from, to, text) => F.typeInCaption(v, text),
       attributes: { class: 'wr-text', spellcheck: 'true', lang: 'fr', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Texte du chapitre', 'aria-description': 'Échap, puis Tab, pour sortir du texte' },
       ...IN_SIGHT,
       editable: () => !locked,
-      handleDOMEvents: { keydown: (v, e) => { const out = tabOut && e.key === 'Tab'; tabOut = e.key === 'Escape' || (tabOut && e.key === 'Shift'); return out; } },
+      handleDOMEvents: {
+        keydown: (v, e) => { const out = tabOut && e.key === 'Tab'; tabOut = e.key === 'Escape' || (tabOut && e.key === 'Shift'); return out; },
+        // Une image est sélectionnée, et le texte arrive sans passer par une touche (accent composé, émoji, dictée) : dans la légende aussi
+        beforeinput: (v, e) => { if (e.inputType !== 'insertText' || !e.data || !F.typeInCaption(v, e.data)) return false; e.preventDefault(); return true; },
+        compositionstart: v => { const f = F.figureAt(v.state); if (f && f.whole) F.toCaption(v.state, v.dispatch); return false; },
+      },
       handleClick: (v, pos, e) => {
         const a = (e.ctrlKey || e.metaKey) && e.target.closest && e.target.closest('a[href]');
         if (a) window.open(a.href, '_blank', 'noopener');
@@ -768,14 +436,14 @@ export function createWriter(host) {
       },
       // Une note vient de s'ouvrir et le curseur n'y est pas encore : ce qu'on tape va dans la note, pas à sa place
       handleKeyDown: (v, e) => {
-        if (openNote && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !openNote.dom.contains(e.target)) enterNote();
+        if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && outsideNote(e.target)) enterNote();
         return false;
       },
       dispatchTransaction(tr) {
         view.updateState(view.state.apply(tr));
         if (tr.docChanged) onEdit();
         else if (tr.selectionSet) { clearTimeout(countT); countT = setTimeout(countLine, 120); }
-        refreshTools();
+        bar.refresh();
       },
     });
   }
@@ -783,7 +451,7 @@ export function createWriter(host) {
   function setDoc(json) {
     const state = EditorState.create({ doc: toNode(json), plugins: plugins() });
     view.updateState(state);
-    refreshTools();
+    bar.refresh();
   }
 
   /* ---------- mesure, enregistrement, suivi ---------- */
@@ -793,6 +461,7 @@ export function createWriter(host) {
     if (!pending) { pending = true; firstPending = t; }
     if (!span || t - span.b > SESSION_GAP) { if (span) host.time(span.a, span.b); span = { a: t, b: t + 20000 }; } else span.b = Math.max(span.b, t);
     setSaved('…');
+    paintSave();
     clearTimeout(saveT);
     saveT = setTimeout(() => queue(saveLocal), IDLE_SAVE);
     clearTimeout(trackT);
@@ -814,13 +483,15 @@ export function createWriter(host) {
     const ch = cur.id;
     try {
       await storeLocal();
+      refused = false;
       if (!dirty) localStorage.removeItem(rescueKey(ch));
     } catch (e) {
       // L'appareil refuse d'enregistrer (plus de place, le plus souvent) : on le dit, et on réessaie à la prochaine occasion
       dirty = true;
+      refused = true;
       console.warn('Écrire : enregistrement', e);
       setSaved('Pas enregistré : cet appareil refuse');
-      toast('Votre texte ne s\'enregistre plus sur cet appareil (plus de place, peut-être). Exportez-le dès maintenant : bouton « … », « Exporter ».', 'warn', { key: 'wr-fail', duration: 15000 });
+      toast('Votre texte ne s\'enregistre plus sur cet appareil (plus de place, peut-être). Exportez-le dès maintenant : bouton « … », puis « Exporter ».', 'warn', { key: 'wr-fail', duration: 15000 });
     }
   }
   /**
@@ -940,7 +611,7 @@ export function createWriter(host) {
     if (!rec) return;
     const m = lastM || P.measure(rec.doc, layout(), { title: ch.title });
     if (span) host.time(span.a, span.b);
-    if (tracking() && undecided(ch.id) && m.words > 0) {
+    if (tracking() && undecided(ch.id) && !m.empty) {
       // Premier texte de ce chapitre : s'il n'avait encore aucune page au plan, l'éditeur prend la main sans rien demander
       const st = planPages(ch);
       if (st < 0.05) { conf().own[ch.id] = true; host.saveConf(); }
@@ -974,7 +645,7 @@ export function createWriter(host) {
   function agree(ch, rec) {
     if (!tracking()) return;
     const own = conf().own;
-    const has = !!(rec && rec.w > 0);
+    const has = filled(rec);
     if (own[ch.id] === true && !has && textPages(ch) >= 0.05) { own[ch.id] = null; host.saveConf(); return; }
     if (own[ch.id] === undefined || own[ch.id] === null) {
       const had = planPages(ch);
@@ -1049,25 +720,70 @@ export function createWriter(host) {
     return queue(async () => { await saveLocal(); await track(); if (span) { host.time(span.a, span.b); } });
   }
 
-  const saveLine = () => saveState;
-  function setSaved(text) { saveState = text === '…' ? '' : text; const el = $('wrSaved'); if (el) el.textContent = text === '…' ? 'Modifié' : text; }
+  const daysAgo = t => Math.round((new Date().setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 86400000);
+  const dateText = (t, opts) => new Date(t).toLocaleDateString('fr-FR', { ...opts, ...(new Date(t).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
+  /** « à 14 h 32 », « hier à 18 h 04 », « le 12 déc. à 9 h 15 » */
+  const dayText = t => `${daysAgo(t) < 1 ? '' : daysAgo(t) === 1 ? 'hier ' : `le ${dateText(t, { day: 'numeric', month: 'short' })} `}à ${clockText(t)}`;
+  /** « Aujourd'hui », « Hier », « Lundi 15 décembre » */
+  const dayName = t => { const d = dateText(t, { weekday: 'long', day: 'numeric', month: 'long' }); return daysAgo(t) < 1 ? 'Aujourd\'hui' : daysAgo(t) === 1 ? 'Hier' : d[0].toUpperCase() + d.slice(1); };
+  const clockText = t => new Date(t).toLocaleTimeString('fr-FR', { hour: 'numeric', minute: '2-digit' }).replace(':', ' h ');
+  function setSaved(text) {
+    saveState = text === '…' ? '' : text;
+    if (!$('wrSaved')) return;
+    $('wrSaved').textContent = text === '…' ? 'Modifié' : text;
+    // Rien à signaler : sur un téléphone, le bouton « Enregistrer » suffit
+    $('wrSaved').parentElement.classList.toggle('calm', !text || text === '…' || /^(Enregistré( (sur|dans) .*)?|Vérification.*)$/.test(text));
+    $('wrSavedAt').textContent = /^Enregistré/.test(text) ? ` à ${clockText(Date.now())}` : '';
+  }
+  /** Le bouton « Enregistrer » dit s'il y a du nouveau depuis la dernière fois qu'on s'en est servi. */
+  function paintSave() {
+    const b = $('wrSave');
+    if (!b || !view) return;
+    const same = !!kept && kept.eq(view.state.doc);
+    if (b.classList.contains('done') === same) return;
+    b.classList.toggle('done', same);
+    b.innerHTML = same ? `${icon('check', 'ic-sm')} Enregistré` : 'Enregistrer';
+  }
+  /**
+   * « Enregistrer » : tout part tout de suite (appareil, compte, suivi) et le texte tel qu'il est entre dans les versions,
+   * où l'on peut le revoir et le reprendre. L'éditeur enregistre aussi tout seul : ce bouton n'est jamais une obligation.
+   */
+  async function saveAll() {
+    if (!cur || !view) return;
+    if (locked) { toast('Ce texte n\'est pas modifiable ici pour l\'instant.', 'warn'); return; }
+    bar.close();
+    const id = cur.id;
+    if (kept && kept.eq(view.state.doc)) { toast('Rien n\'a changé depuis votre dernier enregistrement.', '', { key: 'wr-saved', action: { label: 'Voir les versions', fn: () => act('history') } }); return; }
+    await flush();
+    if (refused) return;                                  // saveLocal vient de dire pourquoi
+    const doc = view.state.doc;
+    if (lastM && lastM.empty) { toast('Votre texte est encore vide.', '', { key: 'wr-saved' }); return; }
+    await queue(() => texts.snapshot(id, 'save'));
+    if (!cur || cur.id !== id) return;
+    kept = doc;
+    paintSave();
+    pushNow(id);
+    await sent(2500);
+    if (cur && cur.id === id) toast(`${saveState || 'Enregistré'}.`, 'success', { key: 'wr-saved', duration: 5000, action: { label: 'Voir les versions', fn: () => act('history') } });
+  }
 
   /* ---------- affichage ---------- */
   function applyLayout() {
     const L = layout();
-    const S = P.sheetOf(L);
+    const S = sheet();
     let st = $('wrSheetCss');
     if (!st) { st = document.createElement('style'); st.id = 'wrSheetCss'; document.head.appendChild(st); }
     // Les mêmes règles que le fichier exporté ; celles de l'impression n'ont rien à faire à l'écran
     st.textContent = P.sheetCss(L, '#wrSheet .wr-doc').split('\n').filter(r => !r.startsWith('@')).join('\n');
     paintedLk = layoutKey();
-    const sheet = $('wrSheet');
-    sheet.style.setProperty('--wr-col', `${(S.page.w - S.page.ml - S.page.mr).toFixed(1)}pt`);
-    sheet.style.setProperty('--wr-margin', `${S.page.ml.toFixed(1)}pt`);
+    const page = $('wrSheet');
+    page.style.setProperty('--wr-col', `${(S.page.w - S.page.ml - S.page.mr).toFixed(1)}pt`);
+    page.style.setProperty('--wr-margin', `${S.page.ml.toFixed(1)}pt`);
+    F.repaintFigures();
   }
 
-  /** Les blocs du texte à l'écran, dans l'ordre de paper.flat() : un tableau compte pour un, sans ce qu'il contient. */
-  const blockEls = () => [...view.dom.querySelectorAll('p, h2, h3, h4, hr.wr-scene, div.wr-pb, div.wr-table')].filter(el => !el.parentElement.closest('.wr-table'));
+  /** Les blocs du texte à l'écran, dans l'ordre de paper.flat() : un tableau ou une image compte pour un, avec ce qu'il contient. */
+  const blockEls = () => [...view.dom.querySelectorAll('p, h2, h3, h4, hr.wr-scene, div.wr-pb, div.wr-table, figure.wr-fig')].filter(el => !el.parentElement.closest('.wr-table'));
 
   function lineTops(el) {
     const r = document.createRange();
@@ -1083,9 +799,9 @@ export function createWriter(host) {
   /** Les repères de page, posés là où la mise en page A4 ouvre chaque page. */
   function drawMarks() {
     const box = $('wrMarks');
-    if (!box || !lastM || !view) return;
+    if (!box || !lastM || !view || place !== 'text') return;
     const els = blockEls();
-    const sheet = $('wrSheet').getBoundingClientRect();
+    const page = $('wrSheet').getBoundingClientRect();
     let html = '';
     lastM.breaks.forEach(([bi, li, n], i) => {
       const el = els[bi];
@@ -1103,7 +819,7 @@ export function createWriter(host) {
           y = tops.length ? tops.reduce((best, t) => (Math.abs(t - guess) < Math.abs(best - guess) ? t : best), tops[0]) : guess;
         }
       }
-      html += `<div class="wr-mark" style="top:${Math.round(y - sheet.top - 1)}px"><span>page ${i + 2}</span></div>`;
+      html += `<div class="wr-mark" style="top:${Math.round(y - page.top - 1)}px"><span>page ${i + 2}</span></div>`;
     });
     box.innerHTML = html;
   }
@@ -1177,14 +893,14 @@ export function createWriter(host) {
       html = `<p><strong>Votre suivi vient aujourd'hui de votre document «&nbsp;${esc(linked)}&nbsp;».</strong> Écrire ici n'y change rien tant que vous ne le décidez pas.</p>
         <div class="wr-banner-a"><button type="button" class="btn btn-primary btn-sm" onclick="writeDo('source', true)">Suivre ce que j'écris ici</button>
         <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('source', false)">Garder le suivi sur mon document</button></div>`;
-    } else if (tracking() && undecided(cur.id) && lastM && lastM.words > 0 && planPages(cur) >= 0.05) {
+    } else if (tracking() && undecided(cur.id) && lastM && !lastM.empty && planPages(cur) >= 0.05) {
       const had = fmt1(planPages(cur));
       html = `<p><strong>Ce chapitre compte déjà ${had}&nbsp;p. dans votre plan.</strong> Comment compter ce que vous écrivez ici (${fmt1(lastM.pages)}&nbsp;p. pour l'instant)&nbsp;?</p>
         <div class="wr-banner-a"><button type="button" class="btn btn-primary btn-sm" onclick="writeDo('own', 'add')">L'ajouter à mes ${had}&nbsp;p.</button>
         <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('own', 'only')">Ce texte est tout le chapitre</button>
         <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('own', 'no')">Ne pas le compter</button></div>`;
-    } else if (c.store === 'device' && c.dev && c.dev !== host.dev && !(lastM && lastM.words)) {
-      html = '<p><strong>Vos textes sont gardés sur un autre appareil.</strong> Ce que vous écrivez ici restera sur celui-ci. Pour les retrouver partout, choisissez «&nbsp;Dans mon compte&nbsp;» dans le menu, sur l\'appareil qui les contient.</p>';
+    } else if (c.store === 'device' && c.dev && c.dev !== host.dev && !(lastM && !lastM.empty)) {
+      html = '<p><strong>Vos textes sont gardés sur un autre appareil.</strong> Ce que vous écrivez ici restera sur celui-ci. Pour les retrouver partout, choisissez «&nbsp;Dans mon compte&nbsp;» sur la page «&nbsp;Mes textes&nbsp;» de l\'appareil qui les contient.</p>';
     } else if (texts.volatile) {
       html = '<p><strong>Ce navigateur ne peut rien garder sur l\'appareil</strong> (navigation privée, peut-être). Exportez votre texte avant de fermer la page.</p>';
     }
@@ -1227,12 +943,13 @@ export function createWriter(host) {
     locked = why;
     if (view) view.setProps({ editable: () => !locked });
     for (const id of ['wrHist', 'wrTools']) if ($(id)) { $(id).classList.toggle('off', !!locked); $(id).inert = !!locked; }
-    refreshTools();
+    $('wrSave').disabled = !!locked;
+    bar.refresh();
   }
 
   function showText(ch, json, rec) {
     openJson = json;
-    lastM = null; dirty = false; pending = false; span = null; lastSnap = Date.now();
+    lastM = null; dirty = false; pending = false; span = null; kept = null; lastSnap = Date.now();
     $('wrChapT').textContent = ch.title;
     $('wrTitle').textContent = ch.title;
     applyLayout();
@@ -1244,6 +961,8 @@ export function createWriter(host) {
     measureNow();
     seenPages = lastM.solid;
     setSaved(rec ? (conf().store === 'account' ? 'Enregistré' : 'Enregistré sur cet appareil') : '');
+    $('wrSavedAt').textContent = rec ? ` ${dayText(rec.at)}` : '';
+    paintSave();
   }
 
   async function openChapter(id, again = false) {
@@ -1256,6 +975,7 @@ export function createWriter(host) {
     // À partir d'ici, plus rien n'attend : le chapitre affiché et le chapitre enregistré changent ensemble
     texts.stopWatch();
     cur = ch;
+    go('text');
     try { localStorage.setItem(lastKey, ch.id); } catch { /* ignoré */ }
     setLocked('check');
     showText(ch, rec && rec.doc ? rec.doc : P.skeleton(subsOf(ch)), rec);
@@ -1288,6 +1008,7 @@ export function createWriter(host) {
     if (conf().store === 'account') texts.watch(ch.id, onRemote);
     banner(); paint();
     syncAll();
+    if (!conf().store && $('wrStoreModal').classList.contains('hidden')) showStore(true);      // premier texte : où les garder
   }
 
   /**
@@ -1313,7 +1034,9 @@ export function createWriter(host) {
   function syncAll() {
     if (conf().store !== 'account' || synced || !host.online()) return;
     synced = true;
-    texts.sync().catch(e => { synced = false; console.warn('Écrire : textes du compte', e); });
+    const run = texts.sync().then(() => { images.sync().then(st => { if (st === 'full') sayFull(); F.repaintFigures(true); }, e => console.warn('Images : envoi au compte', e)); },
+      e => { synced = false; console.warn('Écrire : textes du compte', e); }).finally(() => { if (syncing !== run) return; syncing = null; if (shown && place === 'lib') showLibrary(); });
+    syncing = run;
   }
 
   function noteRemote(kind, opening = false) {
@@ -1372,33 +1095,80 @@ export function createWriter(host) {
     return out;
   }
 
-  async function showChapters() {
-    await flush();
-    const ms = await measureAll();
-    let words = 0;
-    let pages = 0;
-    const heads = cur ? headings().map((h, k) => `<button type="button" class="wr-head l${h.level}" onclick="writeDo('goto', ${k})">${esc(h.text)}</button>`).join('') : '';
-    const rows = host.chapters().map((ch, i) => {
-      const m = ms.get(ch.id);
-      if (m) { words += m.words; pages += m.total; }
-      return `<div class="wr-chrow"><button type="button" class="wr-ch${cur && ch.id === cur.id ? ' on' : ''}" onclick="writeDo('open', ${i})">
-        <span class="wr-ch-t">${esc(ch.title)}</span>
-        <span class="wr-ch-n">${m && m.words ? `${fmtInt(m.words)} mots · ${fmt1(m.pages)} p.` : 'Pas encore de texte'}</span></button>
-        <button type="button" class="wr-btn" onclick="writeDo('rename', ${i})" aria-label="Renommer « ${esc(ch.title)} »" title="Renommer">${icon('pencil')}</button></div>${cur && ch.id === cur.id ? heads : ''}`;
-    }).join('');
-    $('wrChList').innerHTML = rows;
-    // Un chapitre retiré du plan ne détruit jamais son texte : il reste ici, à rattacher ou à supprimer
-    const ids = new Set(host.chapters().map(c => c.id));
-    orphans = [...(await texts.all()).values()].filter(r => !ids.has(r.ch) && r.w > 0 && ID_RE.test(r.ch));
-    $('wrOrphans').classList.toggle('hidden', !orphans.length);
-    $('wrOrphanList').innerHTML = orphans.map((r, i) => `
-      <div class="wr-ver">
-        <div class="wr-ver-m"><strong>${esc(r.title || 'Texte sans titre')}</strong><span>${fmtInt(r.w)} mots · modifié le ${new Date(r.at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}</span></div>
-        <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('orphanBack', ${i})">Remettre dans le plan</button>
-        <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('orphanDrop', ${i})">Supprimer</button>
-      </div>`).join('');
-    $('wrChTotal').textContent = words ? `En tout : ${fmtInt(words)} mots, ${fmtInt(pages)} page${pages >= 2 ? 's' : ''} une fois les chapitres mis bout à bout.` : 'Un texte par chapitre de votre plan. Choisissez celui que vous écrivez.';
-    openModal('wrChModal');
+  /* ---------- « Mes textes » : tout ce qui est enregistré ---------- */
+  let orphans = [];
+  let libKey = '';
+  const filled = r => !!r && (r.w > 0 || P.imagesOf(r.doc).length > 0);
+  const plural = (n, one, many = `${one}s`) => `${fmtInt(n)} ${n >= 2 ? many : one}`;
+  const pagesText = v => `${fmt1(v)} page${v >= 1.95 ? 's' : ''}`;
+  /** Le texte sur lequel on a travaillé en dernier. */
+  const latest = all => host.chapters().reduce((best, ch) => { const r = all.get(ch.id); return filled(r) && (!best || r.at > all.get(best.id).at) ? ch : best; }, null);
+  const sourceText = () => (tracking() ? 'ce que j\'écris ici' : host.linked() ? `mon document « ${host.linked()} »` : 'ce que je note à la main');
+
+  /** La page « Mes textes » : un texte par chapitre du plan, avec ce qui en est gardé. */
+  async function showLibrary() {
+    if (cur) await flush();
+    bar.close();
+    const all = await texts.all();
+    const list = host.chapters();
+    const recs = list.map(ch => all.get(ch.id) || null);
+    // Un chapitre retiré du plan ne détruit jamais son texte : il reste ici, à remettre dans le plan ou à supprimer
+    const ids = new Set(list.map(c => c.id));
+    orphans = [...all.values()].filter(r => !ids.has(r.ch) && filled(r) && ID_RE.test(r.ch));
+    const last = latest(all);
+    // Sur un appareil neuf, les textes sont encore dans le compte : ne pas laisser croire qu'il n'y en a pas
+    const nothing = syncing ? 'Recherche dans votre compte…' : conf().store === 'account' && !host.online() ? 'Pas de texte sur cet appareil (hors connexion)' : 'Pas encore de texte';
+    const row = (ch, i) => {
+      const r = recs[i];
+      const n = filled(r) ? (r.vers || []).length : 0;
+      return `<li class="lib-row${filled(r) ? '' : ' none'}">
+        <button type="button" class="lib-open" onclick="writeDo('open', ${i})">
+          <span class="lib-t">${esc(ch.title)}</span>
+          <span class="lib-m">${filled(r) ? `${plural(r.w, 'mot')}<span data-pages="${i}"></span> · ${dayText(r.at)}` : nothing}</span></button>
+        ${n ? `<button type="button" class="link-btn lib-v" onclick="writeDo('history', ${i})" title="Tout ce qui a été enregistré de ce texte">${plural(n, 'version')}</button>` : ''}
+        <button type="button" class="wr-btn" onclick="writeDo('textMenu', ${i})" aria-haspopup="dialog" aria-label="Autres actions pour « ${esc(ch.title)} »" title="Autres actions">${icon('more')}</button></li>`;
+    };
+    $('wrLib').innerHTML = `
+      <header class="lib-h"><h1>Mes textes</h1>
+        <div class="lib-a"><button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('import')">Importer</button>
+          ${last ? '<button type="button" class="btn btn-neutral btn-sm" onclick="writeDo(\'export\', \'all\')">Exporter</button>' : ''}
+          <button type="button" class="btn ${last ? 'btn-neutral' : 'btn-primary'} btn-sm" onclick="writeDo('newText')">Nouveau texte</button></div></header>
+      ${last ? `<button type="button" class="lib-go" onclick="writeDo('resume')"><span><small>Reprendre</small><strong>${esc(last.title)}</strong></span>${icon('arrow-right')}</button>`
+        : syncing ? '' : '<p class="lib-p">Chaque partie de votre plan a son texte. Choisissez par laquelle commencer.</p>'}
+      <ul class="lib-list">${list.map(row).join('')}</ul>
+      ${orphans.length ? `<h2 class="lib-s">Hors du plan</h2>
+      <ul class="lib-list">${orphans.map((r, i) => `<li class="lib-row"><span class="lib-open"><span class="lib-t">${esc(r.title || 'Texte sans titre')}</span><span class="lib-m">${plural(r.w, 'mot')} · ${dayText(r.at)}</span></span>
+        <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('orphanBack', ${i})">Remettre au plan</button>
+        <button type="button" class="wr-btn" onclick="writeDo('orphanDrop', ${i})" aria-label="Supprimer ce texte" title="Supprimer">${icon('trash')}</button></li>`).join('')}</ul>` : ''}
+      ${conf().store ? `<ul class="lib-info">
+        <li>Mes textes sont gardés <strong>${conf().store === 'account' ? 'dans mon compte' : 'sur cet appareil seulement'}</strong>. <button type="button" class="link-btn" onclick="writeDo('store')">Changer</button></li>
+        <li>Mes pages viennent de <strong>${esc(sourceText())}</strong>. <button type="button" class="link-btn" onclick="writeDo('source')">Changer</button></li>
+      </ul>` : ''}`;
+    libKey = libraryKey();
+    if (place !== 'lib') go('lib');
+    // Les pages demandent de mettre chaque texte en page : elles arrivent juste après, sans retenir l'affichage
+    const now = $('wrLib').firstElementChild;
+    for (let i = 0; i < list.length; i++) {
+      if (!filled(recs[i])) continue;
+      await new Promise(r => setTimeout(r, 0));
+      if ($('wrLib').firstElementChild !== now) return;       // la page a été redessinée entre-temps
+      const el = $('wrLib').querySelector(`[data-pages="${i}"]`);
+      if (el) el.textContent = ` · ${pagesText(P.measure(recs[i].doc, layout(), { title: list[i].title }).pages)}`;
+    }
+  }
+  /** Ce qui, dans l'appli, change la page « Mes textes ». */
+  const libraryKey = () => JSON.stringify([host.chapters().map(c => [c.id, c.title]), conf().store, sourceText()]);
+
+  /** Passe d'un écran à l'autre : la liste des textes, ou la feuille. */
+  function go(where) {
+    place = where;
+    $('wrLib').classList.toggle('hidden', where !== 'lib');
+    $('wr').classList.toggle('hidden', where !== 'text');
+    document.body.classList.toggle('wr-open', where === 'text');
+    if (where !== 'lib') return;
+    document.body.classList.remove('wr-focus');
+    if (findOpen) act('find', false, true);
+    window.scrollTo(0, 0);
   }
 
   /* ---------- recherche ---------- */
@@ -1431,42 +1201,56 @@ export function createWriter(host) {
     });
   }
 
-  /* ---------- historique ---------- */
-  let verPreview = null;
-  let orphans = [];
-  const when = t => new Date(t).toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-  async function showHistory() {
-    await flush();
-    const list = await texts.versions(cur.id);
-    verPreview = null;
+  /* ---------- versions ---------- */
+  let ver = { ch: '', id: '', doc: null };       // le texte dont on regarde les versions, et celle qu'on a ouverte
+  /** Tout ce qui a été enregistré d'un texte, du plus récent au plus ancien. */
+  async function showHistory(id = cur ? cur.id : '') {
+    const ch = chapterOf(id);
+    if (!ch) return;
+    if (cur && cur.id === id) await flush();
+    for (const t of document.querySelectorAll('.toast[data-key="wr-saved"]')) t.remove();       // il proposait justement d'ouvrir cette liste
+    const rec = await texts.load(id);
+    const list = await texts.versions(id);
+    ver = { ch: id, id: '', doc: null };
+    let day = '';
+    const row = v => {
+      const d = dayName(v.t);
+      const head = d === day ? '' : `<h3 class="wr-ver-d">${d}</h3>`;
+      day = d;
+      const more = v.n ? `${clockText(v.t)}${v.k === 'named' ? '' : ` · ${KIND_LABEL[v.k] || KIND_LABEL.auto}`}` : KIND_LABEL[v.k] || KIND_LABEL.auto;
+      return `${head}<button type="button" class="wr-ver" onclick="writeDo('verOpen', '${v.id}')"><span class="wr-ver-m"><strong>${esc(v.n || clockText(v.t))}</strong><span>${more}</span></span><span class="wr-ver-n">${plural(v.w, 'mot')}</span>${icon('chevron-right', 'ic-sm')}</button>`;
+    };
+    $('wrVerFor').textContent = ch.title;
+    $('wrVerList').innerHTML = `${filled(rec) ? `<p class="wr-ver-now"><strong>Texte actuel</strong> : ${plural(rec.w, 'mot')}, enregistré ${dayText(rec.at)}.</p>` : ''}
+      ${list.length ? list.map(row).join('') : '<p class="form-hint">Rien ici pour l\'instant. Chaque fois que vous touchez « Enregistrer », le texte du moment est gardé dans cette liste. Le Journal en garde aussi un toutes les dix minutes d\'écriture.</p>'}`;
     $('wrVerView').classList.add('hidden');
-    $('wrVerList').classList.remove('hidden');
-    $('wrVerList').innerHTML = list.length ? list.map(v => `
-      <div class="wr-ver">
-        <div class="wr-ver-m"><strong>${esc(v.n || when(v.t))}</strong><span>${v.n ? when(v.t) + ' · ' : ''}${fmtInt(v.w)} mots · ${KIND_LABEL[v.k] || KIND_LABEL.auto}</span></div>
-        <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('verOpen', '${v.id}')">Voir</button>
-      </div>`).join('') : '<p class="form-hint">Pas encore de version. Le Journal en garde une à chaque ouverture du chapitre, puis toutes les dix minutes d\'écriture. Vous pouvez aussi en nommer une vous-même.</p>';
+    $('wrVerAll').classList.remove('hidden');
     openModal('wrVerModal');
   }
   async function openVersion(id) {
     if (!/^[a-z0-9]{6,24}$/.test(id)) return;
-    const doc = await texts.version(cur.id, id).catch(() => null);
+    const { ch } = ver;
+    const doc = await texts.version(ch, id).catch(() => null);
     if (!doc) { toast('Cette version n\'est pas disponible sur cet appareil pour l\'instant.', 'warn'); return; }
-    const v = (await texts.versions(cur.id)).find(x => x.id === id);
-    verPreview = { id, doc };
+    const rec = await texts.load(ch);
+    const v = (await texts.versions(ch)).find(x => x.id === id);
+    ver = { ch, id, doc };
     const c = P.count(doc);
-    const diff = c.words - (lastM ? lastM.words : 0);
-    $('wrVerList').classList.add('hidden');
+    const diff = c.words - (rec ? rec.w : 0);
+    $('wrVerMeta').textContent = `${v ? `${v.n ? `${v.n} · ` : ''}${dayName(v.t)}, ${clockText(v.t)} · ` : ''}${plural(c.words, 'mot')} (${diff === 0 ? 'autant que' : `${fmtInt(Math.abs(diff))} de ${diff > 0 ? 'plus' : 'moins'} que`} le texte actuel)`;
+    $('wrVerBody').innerHTML = P.toHtmlBody(await withImages({ title: '', chapters: [{ title: '', doc }] }), layout());
+    $('wrVerAll').classList.add('hidden');
     $('wrVerView').classList.remove('hidden');
-    $('wrVerMeta').textContent = `${v && v.n ? v.n + ' · ' : ''}${v ? when(v.t) : ''} · ${fmtInt(c.words)} mots (${diff === 0 ? 'autant que' : `${fmtInt(Math.abs(diff))} de ${diff > 0 ? 'plus' : 'moins'} que`} le texte actuel)`;
-    $('wrVerBody').innerHTML = P.toHtmlBody({ title: '', chapters: [{ title: '', doc }] });
+    $('wrVerBody').scrollTop = 0;
+    $('wrVerBody').focus();
   }
 
   /** Remplace le texte du chapitre sans que cela compte comme de l'écriture. */
   async function replaceText(json, kind) {
-    if (locked) { toast('Ce chapitre n\'est pas modifiable ici pour l\'instant.', 'warn'); return false; }
+    if (locked) { toast('Ce texte n\'est pas modifiable ici pour l\'instant.', 'warn'); return false; }
     await flush();
     const ch = cur;
+    kept = null;
     await queue(async () => {
       await texts.snapshot(ch.id, kind);
       clearTimeout(saveT); clearTimeout(trackT);
@@ -1479,13 +1263,22 @@ export function createWriter(host) {
     const had = planPages(ch);
     if (tracking() && undecided(ch.id) && (had < 0.05 || Math.abs(had - lastM.pages) <= Math.max(1, lastM.pages * 0.2))) { conf().own[ch.id] = true; host.saveConf(); }
     if (owned(ch)) applyPlan(ch, lastM);
-    banner(); paint();
+    banner(); paint(); paintSave();
     pushNow(ch.id);
     return true;
   }
 
   /* ---------- import ---------- */
   let imported = null;
+  let impCh = '';             // le texte où l'on importe ; '' depuis « Mes textes » : un nouveau texte, ou plusieurs
+  function showImport(ch) {
+    impCh = ch ? ch.id : '';
+    imported = null;
+    $('wrImpFile').value = '';
+    $('wrImpStep2').classList.add('hidden');
+    $('wrImpGo').disabled = true;
+    openModal('wrImpModal');
+  }
   async function readImport(file) {
     const name = file.name || '';
     const ext = (name.match(/\.([a-z0-9]+)$/i) || [])[1] || '';
@@ -1503,14 +1296,14 @@ export function createWriter(host) {
     if (!r.content.length) { toast('Ce fichier ne contient pas de texte.', 'warn'); return; }
     const parts = P.asChapters(r.content);
     const one = P.asChapter(r.content);
-    imported = { name, one, parts, lost: r.lost, plan: null };
-    const words = P.count(one.doc).words;
-    const lost = [];
-    if (r.lost.images) lost.push(`${r.lost.images} image${r.lost.images > 1 ? 's' : ''} (non reprise${r.lost.images > 1 ? 's' : ''})`);
-    $('wrImpInfo').innerHTML = `<strong>${esc(name)}</strong> : ${fmtInt(words)} mots.${lost.length ? ` À savoir : ${lost.join(', ')}.` : ''}`;
+    imported = { one, parts, images: r.images || [], plan: null, title: one.title || name.replace(/\.[a-z0-9]+$/i, '').replace(/[_\s]+/g, ' ').trim() || 'Texte importé' };
+    const lost = r.lost.images || 0;
+    const imgs = imported.images.length;
+    $('wrImpInfo').innerHTML = `<strong>${esc(name)}</strong> : ${plural(P.count(one.doc).words, 'mot')}${imgs ? `, ${plural(imgs, 'image')}` : ''}.${lost ? ` ${lost > 1 ? `${lost} images ne peuvent` : 'Une image ne peut'} pas être reprise${lost > 1 ? 's' : ''} : format que les navigateurs ne lisent pas.` : ''}`;
     // Plusieurs chapitres dans le fichier : chacun trouve le sien dans le plan, d'après son titre
     const named = parts.filter(p => p.title);
-    let split = '';
+    const opt = (value, title, more = '', on = false) => `<label class="wr-opt"><input type="radio" name="wrImpMode" value="${value}"${on ? ' checked' : ''} /> <span><strong>${title}</strong>${more ? `<span class="wr-opt-d">${more}</span>` : ''}</span></label>`;
+    let html = '';
     if (named.length >= 2) {
       const taken = new Set();
       imported.plan = parts.map(p => {
@@ -1521,75 +1314,116 @@ export function createWriter(host) {
         if (best) taken.add(best.id);
         return { part: p, title, to: best ? best.id : null };
       });
-      split = `<label class="wr-opt"><input type="radio" name="wrImpMode" value="split" checked /> <span><strong>Répartir entre mes chapitres</strong> (${named.length} titres trouvés)
-        <span class="wr-opt-d">${imported.plan.map(x => `${esc(x.part.title || 'Avant le premier titre')} → ${x.to ? esc(chapterOf(x.to).title) : `<em>nouveau chapitre${x.part.title ? '' : ` «&nbsp;${HEAD_PAGES}&nbsp;»`}</em>`}`).join('<br>')}</span></span></label>`;
+      html = opt('split', `Un texte par chapitre (${named.length} titres trouvés)`, imported.plan.map(x => `${esc(x.part.title || 'Avant le premier titre')} → ${x.to ? esc(chapterOf(x.to).title) : `<em>nouveau texte${x.part.title ? '' : ` «&nbsp;${HEAD_PAGES}&nbsp;»`}</em>`}`).join('<br>'), true);
     }
-    $('wrImpModes').innerHTML = `${split}
-      <label class="wr-opt"><input type="radio" name="wrImpMode" value="replace"${split ? '' : ' checked'} /> <span><strong>Remplacer le texte de «&nbsp;${esc(cur.title)}&nbsp;»</strong><span class="wr-opt-d">Le texte actuel est d'abord gardé dans l'historique.</span></span></label>
-      <label class="wr-opt"><input type="radio" name="wrImpMode" value="append" /> <span><strong>Ajouter à la fin de «&nbsp;${esc(cur.title)}&nbsp;»</strong></span></label>`;
+    const ch = chapterOf(impCh);
+    if (ch) html += opt('replace', `Remplacer le texte de «&nbsp;${esc(ch.title)}&nbsp;»`, 'Le texte actuel est d\'abord gardé dans les versions.', !html) + opt('append', `Ajouter à la fin de «&nbsp;${esc(ch.title)}&nbsp;»`);
+    else html += opt('new', `En faire un nouveau texte : «&nbsp;${esc(imported.title)}&nbsp;»`, 'Il s\'ajoute à la fin de votre plan.', !html);
+    $('wrImpModes').innerHTML = html;
     $('wrImpStep2').classList.remove('hidden');
+    $('wrImpGo').disabled = false;
+  }
+
+  /** Les images du fichier entrent dans celles de la personne. Celles que le navigateur ne sait pas lire quittent le texte ; renvoie leur nombre. */
+  async function takeImages(list, docs) {
+    const bad = new Set();
+    for (const { id, bytes, type } of list) {
+      try { followImage(await images.add(new Blob([bytes], { type }), id)); } catch (e) { console.warn('Images : import', e); bad.add(id); }
+    }
+    if (bad.size) for (const d of docs) d.content = d.content.filter(n => !(n.type === 'figure' && bad.has(n.attrs.id)));
+    return bad.size;
   }
 
   async function applyImport() {
     if (!imported) return;
-    const mode = (document.querySelector('input[name="wrImpMode"]:checked') || {}).value || 'replace';
     const imp = imported;
+    const mode = (document.querySelector('input[name="wrImpMode"]:checked') || {}).value || 'new';
+    const home = place === 'text' && cur ? cur.id : '';
     imported = null;
     closeModal('wrImpModal');
-    if (mode === 'split' && imp.plan) {
-      const home = cur.id;
+    if (imp.images.length) toast('Import en cours…', '', { key: 'wr-imp', duration: 60000 });
+    const bad = await takeImages(imp.images, mode === 'split' ? imp.plan.map(x => x.part.doc) : [imp.one.doc]);
+    const said = (text, ok = 'success') => toast(`${text}${bad ? ` ${plural(bad, 'image')} non reprise${bad > 1 ? 's' : ''}.` : ''} Rien n'est compté comme écrit aujourd'hui.`, ok, { key: 'wr-imp', duration: 8000 });
+    if (mode === 'split') {
       let n = 0;
       for (const x of imp.plan) {
         const id = x.to || host.addChapter(x.title, null, !x.part.title);
         if (!id) continue;
         await openChapter(id);
-        if (!cur || cur.id !== id || !(await replaceText(x.part.doc, 'import'))) continue;      // ouvert dans un autre onglet : laissé tel quel
+        if (!cur || cur.id !== id || !(await replaceText(P.cleanDoc(x.part.doc), 'import'))) continue;      // ouvert dans un autre onglet : laissé tel quel
         n++;
       }
-      await openChapter(home);
-      toast(`${n} chapitre${n > 1 ? 's' : ''} importé${n > 1 ? 's' : ''}. Rien n'est compté comme écrit aujourd'hui : le journal repart de là.`, 'success', { duration: 8000 });
+      if (home) await openChapter(home); else await showLibrary();
+      said(`${plural(n, 'texte')} importé${n > 1 ? 's' : ''}.`);
       return;
     }
-    const doc = mode === 'append' ? P.cleanDoc({ type: 'doc', content: [...view.state.doc.toJSON().content, ...imp.one.doc.content] }) : imp.one.doc;
-    await replaceText(doc, 'import');
-    toast('Texte importé. Rien n\'est compté comme écrit aujourd\'hui : le journal repart de là.', 'success', { duration: 8000 });
+    const id = mode === 'new' ? host.addChapter(imp.title) : impCh;
+    if (!id) return;
+    if (home !== id) await openChapter(id);
+    if (!cur || cur.id !== id) return;
+    const doc = mode === 'append' ? { type: 'doc', content: [...view.state.doc.toJSON().content, ...imp.one.doc.content] } : imp.one.doc;
+    if (await replaceText(P.cleanDoc(doc), 'import')) said('Texte importé.');
   }
 
   /* ---------- export ---------- */
-  async function bookOf(scope) {
-    await flush();
-    if (scope !== 'all') return { title: '', chapters: [{ title: cur.title, doc: view.state.doc.toJSON() }] };
+  let expCh = '';             // le texte que propose la fenêtre « Exporter » ; '' : tout le manuscrit seulement
+  function showExport(ch) {
+    expCh = ch ? ch.id : '';
+    $('wrExpWhat').classList.toggle('hidden', !ch);
+    $('wrExpOne').textContent = ch ? ch.title : '';
+    for (const i of document.querySelectorAll('input[name="wrExpScope"]')) i.checked = i.value === (ch ? 'one' : 'all');
+    openModal('wrExpModal');
+  }
+  const withImages = async book => ({ ...book, images: await images.many(book.chapters.flatMap(c => P.imagesOf(c.doc))) });
+  /** Un texte (id), ou tout le manuscrit. Le texte ouvert est pris à l'écran : même un appareil qui refuse d'enregistrer le laisse sortir. */
+  async function bookOf(id) {
+    if (cur) await flush();
     const all = await texts.all();
     const chapters = [];
-    for (const ch of host.chapters()) {
-      const rec = all.get(ch.id);
-      if (rec && rec.w > 0) chapters.push({ title: ch.title, doc: P.cleanDoc(rec.doc) });
+    for (const ch of id ? [chapterOf(id)] : host.chapters()) {
+      if (!ch) continue;
+      const doc = cur && cur.id === ch.id && !locked ? view.state.doc.toJSON() : (all.get(ch.id) || {}).doc;
+      if (doc && filled({ w: P.count(doc).words, doc })) chapters.push({ title: ch.title, doc: P.cleanDoc(doc) });
     }
-    return { title: host.bookTitle(), chapters };
+    return withImages({ title: id ? '' : host.bookTitle(), chapters });
+  }
+
+  /** Les polices d'un manuscrit sont là avant l'impression (elles ne se chargent d'elles-mêmes que lorsqu'on les voit). */
+  function fontsReady(book) {
+    const names = new Set([layout().font, ...[...JSON.stringify(book.chapters).matchAll(/"type":"font","attrs":\{"name":"([^"]+)"/g)].map(m => m[1])]);
+    const all = [...names].flatMap(n => ['', 'bold ', 'italic '].map(st => document.fonts.load(`${st}12px "${n}"`).catch(() => {})));
+    return Promise.race([Promise.all(all), new Promise(r => setTimeout(r, 2500))]);
   }
 
   async function exportAs(fmt) {
-    const scope = (document.querySelector('input[name="wrExpScope"]:checked') || {}).value || 'one';
-    const book = await bookOf(scope);
+    const scope = (document.querySelector('input[name="wrExpScope"]:checked') || {}).value || 'all';
+    const id = scope === 'one' ? expCh : '';
+    const book = await bookOf(id);
     if (!book.chapters.length) { toast('Il n\'y a pas encore de texte à exporter.', ''); return; }
-    const name = scope === 'all' ? (host.bookTitle() || 'manuscrit') : cur.title;
-    const L = layout();
-    if (fmt === 'docx') ui.downloadBlob(new Blob([await P.toDocx(book, L)], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }), P.fileName(name, 'docx'));
-    else if (fmt === 'md') ui.downloadBlob(new Blob([P.toMarkdown(book)], { type: 'text/markdown;charset=utf-8' }), P.fileName(name, 'md'));
-    else if (fmt === 'txt') ui.downloadBlob(new Blob([P.toText(book)], { type: 'text/plain;charset=utf-8' }), P.fileName(name, 'txt'));
-    else if (fmt === 'html') ui.downloadBlob(new Blob([P.toHtml(book, L)], { type: 'text/html;charset=utf-8' }), P.fileName(name, 'html'));
-    else if (fmt === 'print') {
+    const name = id ? chapterOf(id).title : host.bookTitle() || 'manuscrit';
+    if (fmt === 'print') {
       closeModal('wrExpModal');
       let box = $('wrPrint');
       if (!box) { box = document.createElement('div'); box.id = 'wrPrint'; document.body.appendChild(box); }
-      box.innerHTML = `<style>${P.sheetCss(L, '#wrPrint')}</style>${P.toHtmlBody(book)}`;
+      box.innerHTML = `<style>${P.sheetCss(layout(), '#wrPrint')}</style>${P.toHtmlBody(book, layout())}`;
       document.body.classList.add('wr-printing');
       const done = () => { document.body.classList.remove('wr-printing'); box.innerHTML = ''; window.removeEventListener('afterprint', done); };
       window.addEventListener('afterprint', done);
-      setTimeout(() => window.print(), 60);
+      await Promise.all([fontsReady(book), ...[...box.querySelectorAll('img')].map(i => i.decode().catch(() => {}))]);
+      window.print();
       return;
     }
+    await saveFile(fmt, book, name);
     closeModal('wrExpModal');
+  }
+  async function saveFile(fmt, book, name) {
+    const [type, body] = {
+      docx: ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', () => P.toDocx(book, layout())],
+      md: ['text/markdown;charset=utf-8', () => P.toMarkdown(book)],
+      txt: ['text/plain;charset=utf-8', () => P.toText(book)],
+      html: ['text/html;charset=utf-8', () => P.toHtml(book, layout())],
+    }[fmt];
+    ui.downloadBlob(new Blob([await body()], { type }), P.fileName(name, fmt));
     toast('Fichier exporté.', 'success');
   }
 
@@ -1638,12 +1472,14 @@ export function createWriter(host) {
 
   /** L'état de l'appli a changé sous l'éditeur (un autre appareil, un réglage) : l'écran se remet d'accord. */
   function refresh() {
-    if (!view || !cur || !shown) return;
+    if (!view || !shown || !place) return;
     const account = conf().store === 'account';
     if (account !== (texts.mode === 'account')) {
+      images.setMode(account ? 'account' : 'device');
       texts.setMode(account ? 'account' : 'device').then(() => { if (account && cur) texts.watch(cur.id, onRemote); else texts.stopWatch(); }).catch(e => console.warn('Écrire :', e));
     }
-    if (!chapterOf(cur.id)) { openChapter((host.chapters()[0] || {}).id); return; }     // le chapitre ouvert a quitté le plan
+    if (place === 'lib') { if (libKey !== libraryKey()) showLibrary(); return; }
+    if (!cur || !chapterOf(cur.id)) { showLibrary(); return; }                           // le chapitre ouvert a quitté le plan
     const ch = chapterOf(cur.id);
     if (ch !== cur) { cur = ch; }                                                        // même chapitre, objet du plan renouvelé
     if ($('wrTitle').textContent !== cur.title) { $('wrChapT').textContent = cur.title; $('wrTitle').textContent = cur.title; lastM = null; }
@@ -1668,72 +1504,105 @@ export function createWriter(host) {
     if (c.on === null && !host.linked()) c.on = true;
     host.saveConf();
     closeModal('wrStoreModal');
+    images.setMode(next);
     if (next === 'account') {
       await texts.setMode('account', { all: prev !== 'account' });
       synced = false;
-      if (prev !== 'account' && cur) await openChapter(cur.id);
+      if (prev !== 'account' && cur && place === 'text') await openChapter(cur.id); else syncAll();
       await texts.persist();
       if (prev) toast(host.online() ? 'Vos textes sont maintenant gardés dans votre compte, en plus de cet appareil.' : 'Vos textes partiront vers votre compte dès le retour du réseau.', 'success');
     } else {
       await texts.setMode('device');
       texts.stopWatch();
-      const kept = await texts.persist();
+      const safe = await texts.persist();
       if (prev === 'account' && confirm('Retirer aussi vos textes de votre compte ?\n\nIls restent sur cet appareil. Sur vos autres appareils, ils ne seront plus mis à jour.')) {
-        try { await texts.wipeCloud(); toast('Vos textes ont été retirés de votre compte. Ils restent sur cet appareil.', 'success'); } catch { toast('Vos textes n\'ont pas pu être retirés du compte pour l\'instant. Réessayez en ligne.', 'warn'); }
+        try { await texts.wipeCloud(); await images.wipeCloud(); toast('Vos textes ont été retirés de votre compte. Ils restent sur cet appareil.', 'success'); } catch { toast('Vos textes n\'ont pas pu être retirés du compte pour l\'instant. Réessayez en ligne.', 'warn'); }
       } else if (prev) toast('Vos textes restent sur cet appareil seulement.', '');
-      if (!kept) toast('Pensez à exporter régulièrement : un navigateur peut effacer ce qu\'il garde quand la place manque ou après une longue absence.', 'warn', { duration: 9000 });
+      if (!safe) toast('Pensez à exporter régulièrement : un navigateur peut effacer ce qu\'il garde quand la place manque ou après une longue absence.', 'warn', { duration: 9000 });
     }
-    banner();
+    if (place === 'lib') showLibrary(); else banner();
+  }
+
+  /* ---------- d'où viennent les pages du plan ---------- */
+  function showSource() {
+    const doc = host.linked();
+    const now = tracking() ? 'here' : doc ? 'doc' : 'hand';
+    const opt = (value, title, more) => `<label class="wr-opt"><input type="radio" name="wrSrc" value="${value}"${value === now ? ' checked' : ''} /> <span><strong>${title}</strong><span class="wr-opt-d">${more}</span></span></label>`;
+    $('wrSrcOpts').innerHTML = opt('here', 'Ce que j\'écris ici', `Mots et pages sont comptés pendant que vous écrivez.${doc && now !== 'here' ? ' Votre document ne sera plus relu.' : ''}`)
+      + opt('doc', doc ? `Mon document «&nbsp;${esc(doc)}&nbsp;»` : 'Un document que j\'écris ailleurs', 'Word, Google Docs, LibreOffice, LaTeX… Le Journal le relit et met vos pages à jour.')
+      + (doc ? '' : opt('hand', 'Ce que je note à la main', 'Avec le bouton «&nbsp;+ 1 page&nbsp;» de la page d\'accueil.'));
+    openModal('wrSrcModal');
+  }
+  async function setSource(here) {
+    if (here === tracking() && conf().on !== null) return;
+    conf().on = here;
+    toast(here ? 'Le Journal suit maintenant ce que vous écrivez ici.' : 'Votre suivi reste comme avant. Vous pouvez écrire ici librement : rien n\'est compté.', here ? 'success' : '', { duration: 7000 });
+    host.saveConf();
+    if (cur) {
+      await queue(async () => { const rec = await texts.load(cur.id); if (rec) await ensureBase(rec, true); });
+      pending = true;
+      queue(track);
+    }
+    if (place === 'lib') showLibrary(); else { banner(); paint(); }
   }
 
   /* ---------- actions (boutons de l'écran) ---------- */
+  let menuCh = null;          // le texte dont on a ouvert le petit menu, dans « Mes textes »
+  const pick = i => host.chapters()[Number(i)] || null;
   const ACTIONS = {
     retry: () => openChapter(cur.id, true),
-    chapters: showChapters,
-    open: i => { closeModal('wrChModal'); const ch = host.chapters()[Number(i)]; if (ch) openChapter(ch.id); },
+    save: saveAll,
+    library: showLibrary,
+    open: i => { const ch = pick(i); if (ch) openChapter(ch.id); },
+    resume: async () => openChapter((latest(await texts.all()) || host.chapters()[0]).id),
     goto: k => {
       const h = headings()[Number(k)];
-      closeModal('wrChModal');
+      bar.close();
       if (!h) return;
       view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, h.pos + 1)));
       ready();
       bring(0);
     },
-    rename: async i => {
-      const ch = host.chapters()[Number(i)];
-      if (!ch) return;
-      const title = await ask({ title: 'Renommer le chapitre', value: ch.title });
+    rename: async () => {
+      const ch = place === 'lib' ? menuCh : cur;
+      bar.close();
+      closeModal('wrTextModal');
+      const title = ch && await ask({ title: 'Renommer ce texte', value: ch.title, hint: 'Son titre change aussi dans votre plan.' });
       if (!title || !host.renameChapter(ch.id, title)) return;
-      if (cur && cur.id === ch.id) { $('wrChapT').textContent = ch.title; $('wrTitle').textContent = ch.title; dirty = true; queue(saveLocal); }
-      showChapters();
+      if (cur && cur.id === ch.id) { $('wrChapT').textContent = title; $('wrTitle').textContent = title; dirty = true; queue(saveLocal); }
+      if (place === 'lib') showLibrary();
     },
-    newChapter: async () => {
-      const title = await ask({ title: 'Nouveau chapitre', hint: 'Il s\'ajoute à la fin de votre plan.', ok: 'Créer' });
-      if (!title) return;
-      const id = host.addChapter(title);
-      closeModal('wrChModal');
-      if (id) openChapter(id).then(() => view.focus());
+    newText: async () => {
+      const title = await ask({ title: 'Nouveau texte', hint: 'Son titre, à changer quand vous voulez. Il s\'ajoute à la fin de votre plan.', ok: 'Commencer' });
+      const id = title ? host.addChapter(title) : null;
+      if (id) openChapter(id);
     },
-    orphanBack: i => {
+    textMenu: async i => {
+      menuCh = pick(i);
+      if (!menuCh) return;
+      const some = filled(await texts.load(menuCh.id));
+      $('wrTextH').textContent = menuCh.title;
+      for (const el of document.querySelectorAll('#wrTextModal [data-some]')) el.classList.toggle('hidden', !some);
+      openModal('wrTextModal');
+    },
+    orphanBack: async i => {
       const r = orphans[Number(i)];
-      if (!r) return;
-      const id = host.addChapter(r.title || 'Chapitre retrouvé', r.ch);
-      closeModal('wrChModal');
-      if (id) openChapter(id).then(() => toast('Le chapitre est de nouveau dans votre plan, avec son texte.', 'success'));
+      const id = r && host.addChapter(r.title || 'Texte retrouvé', r.ch);
+      if (!id) return;
+      await openChapter(id);
+      toast('Ce texte est de nouveau dans votre plan.', 'success');
     },
     orphanDrop: async i => {
       const r = orphans[Number(i)];
-      if (!r || !confirm(`Supprimer définitivement ce texte de ${fmtInt(r.w)} mots et son historique ?\n\n« ${r.title || 'Texte sans titre'} »`)) return;
+      if (!r || !confirm(`Supprimer définitivement ce texte de ${fmtInt(r.w)} mots et toutes ses versions ?\n\n« ${r.title || 'Texte sans titre'} »`)) return;
       await queue(() => texts.remove(r.ch));
-      showChapters();
+      showLibrary();
     },
-    menu: () => { $('wrMenuStore').textContent = conf().store === 'device' ? 'Sur cet appareil seulement' : 'Dans mon compte'; $('wrMenuSrc').textContent = tracking() ? 'Ce que j\'écris ici' : host.linked() ? 'Mon document lié' : 'Mes saisies à la main'; openModal('wrMenuModal'); },
-    find: on => {
+    find: (on, quiet) => {
       findOpen = on !== false;
       $('wrFind').classList.toggle('hidden', !findOpen);
-      closeModal('wrMenuModal');
       if (findOpen) { const sel = view.state.doc.textBetween(view.state.selection.from, view.state.selection.to, ' '); if (sel && sel.length < 80) $('wrFindQ').value = sel; applyFind(); $('wrFindQ').focus(); $('wrFindQ').select(); }
-      else { $('wrFindQ').value = ''; applyFind(); view.focus(); }
+      else { $('wrFindQ').value = ''; applyFind(); if (!quiet) view.focus(); }
     },
     findNext: () => { findNext(view.state, view.dispatch); },
     findPrev: () => { findPrev(view.state, view.dispatch); },
@@ -1745,64 +1614,50 @@ export function createWriter(host) {
       view.state.doc.descendants((node, pos) => { if (node.type === N.footnote && ++n === Number(i)) at = pos; return at < 0; });
       if (at >= 0) { view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, at)).scrollIntoView()); }
     },
-    history: () => { closeModal('wrMenuModal'); showHistory(); },
+    // Sans numéro : le texte ouvert, ou celui du petit menu de « Mes textes »
+    history: i => { closeModal('wrTextModal'); const ch = i === undefined ? (place === 'lib' ? menuCh : cur) : pick(i); return ch && showHistory(ch.id); },
     verOpen: openVersion,
-    verBack: () => { verPreview = null; $('wrVerView').classList.add('hidden'); $('wrVerList').classList.remove('hidden'); },
+    verBack: () => showHistory(ver.ch),
     verRestore: async () => {
-      if (!verPreview) return;
-      const doc = verPreview.doc;
+      const { ch, doc } = ver;
+      if (!doc) return;
       closeModal('wrVerModal');
-      await replaceText(doc, 'restore');
-      toast('Version restaurée. Le texte d\'avant est gardé dans l\'historique.', 'success', { duration: 7000 });
+      if (place !== 'text' || !cur || cur.id !== ch) await openChapter(ch);
+      if (!cur || cur.id !== ch || !(await replaceText(doc, 'restore'))) return;
+      toast('Version restaurée. Le texte d\'avant est gardé dans les versions.', 'success', { duration: 7000 });
     },
+    verExport: async () => { if (ver.doc) { const { title } = chapterOf(ver.ch); await saveFile('docx', await withImages({ title: '', chapters: [{ title, doc: ver.doc }] }), title); } },
     verName: async () => {
-      if (!verPreview) return;
-      const id = verPreview.id;
-      const name = await ask({ title: 'Nommer cette version', hint: 'Par exemple « Envoyé à ma direction ».' });
+      const { ch, id } = ver;
+      const name = id ? await ask({ title: 'Nommer cette version', hint: 'Par exemple « Avant relecture » ou « Version envoyée ».' }) : null;
       if (name === null) return;
-      await queue(() => texts.renameVersion(cur.id, id, name));
-      pending = true; queue(track);
-      showHistory();
+      await queue(() => texts.renameVersion(ch, id, name));
+      pushNow(ch);
+      showHistory(ch);
     },
     verDelete: async () => {
-      if (!verPreview || !confirm('Supprimer cette version de l\'historique ?')) return;
-      const id = verPreview.id;
-      await queue(() => texts.removeVersion(cur.id, id));
-      pending = true; queue(track);
-      showHistory();
+      const { ch, id } = ver;
+      if (!id || !confirm('Supprimer cette version ? Votre texte actuel ne change pas.')) return;
+      await queue(() => texts.removeVersion(ch, id));
+      pushNow(ch);
+      showHistory(ch);
     },
-    keep: async () => {
-      closeModal('wrMenuModal');
-      const name = await ask({ title: 'Garder cette version', hint: 'Un nom aide à la retrouver, par exemple « Avant relecture ».', ok: 'Garder' });
-      if (name === null) return;
-      await flush();
-      let v = null;
-      await queue(async () => { v = await texts.snapshot(cur.id, 'named', name.trim() || 'Version gardée'); });
-      pending = true; queue(track);
-      toast(v ? 'Version gardée dans l\'historique.' : 'Il n\'y a pas encore de texte à garder.', v ? 'success' : '');
-    },
-    import: () => { closeModal('wrMenuModal'); imported = null; $('wrImpFile').value = ''; $('wrImpStep2').classList.add('hidden'); openModal('wrImpModal'); },
+    import: () => showImport(place === 'text' ? cur : null),
+    importHere: () => { closeModal('wrTextModal'); showImport(menuCh); },
     importFile: () => { const f = $('wrImpFile').files[0]; if (f) readImport(f); },
     importGo: applyImport,
-    export: () => { closeModal('wrMenuModal'); openModal('wrExpModal'); },
+    export: what => { closeModal('wrTextModal'); showExport(what === 'all' ? null : place === 'lib' ? menuCh : cur); },
     exportAs,
-    layout: () => { closeModal('wrMenuModal'); showLayout(); },
+    layout: showLayout,
     layoutSave: saveLayout,
-    store: () => { closeModal('wrMenuModal'); showStore(false); },
+    store: () => showStore(false),
     storeSave: saveStore,
-    source: async on => {
-      closeModal('wrMenuModal');
-      if (on === undefined) {       // depuis le menu : on bascule
-        on = !tracking();
-        if (on && host.linked() && !confirm(`Suivre ce que vous écrivez ici ?\n\nVotre document « ${host.linked()} » ne sera plus relu : les pages de votre plan viendront des textes écrits dans le Journal.`)) return;
-      }
-      conf().on = on === true;
-      if (!conf().on) toast('Votre suivi reste comme avant. Vous pouvez écrire ici librement : rien n\'est compté.', '', { duration: 7000 });
-      else toast('Le Journal suit maintenant ce que vous écrivez ici.', 'success');
-      host.saveConf();
-      await queue(async () => { const rec = await texts.load(cur.id); if (rec) await ensureBase(rec, true); });
-      pending = true; queue(track);
-      banner(); paint();
+    source: on => (on === undefined ? showSource() : setSource(on === true)),
+    sourceSave: async () => {
+      const v = (document.querySelector('input[name="wrSrc"]:checked') || {}).value;
+      closeModal('wrSrcModal');
+      if (v) await setSource(v === 'here');
+      if (v === 'doc') host.openDoc();
     },
     own: async how => {
       const ch = cur;
@@ -1819,7 +1674,6 @@ export function createWriter(host) {
       toast(how === 'add' ? 'Ce que vous écrivez ici s\'ajoute maintenant à vos pages.' : how === 'only' ? 'Ce chapitre est maintenant compté d\'après le texte écrit ici.' : 'Vos pages restent comme vous les aviez notées. Ce texte n\'est pas compté.', yes ? 'success' : '');
     },
     focus: on => {
-      closeModal('wrMenuModal');
       const next = on === undefined ? !document.body.classList.contains('wr-focus') : on === true;
       document.body.classList.toggle('wr-focus', next);
       if (next) toast('Mode concentration. Échap pour en sortir.', '');
@@ -1827,34 +1681,41 @@ export function createWriter(host) {
       requestAnimationFrame(drawMarks);
     },
   };
-  function act(name, ...args) { const fn = ACTIONS[name]; if (fn && (view || name === 'storeSave')) return fn(...args); return undefined; }
+  function act(name, ...args) { const fn = ACTIONS[name]; return fn && view ? fn(...args) : undefined; }
 
   /* ---------- cycle de vie ---------- */
   let started = null;
-  /** Affiche l'onglet « Écrire ». */
-  function show(root) {
+  /** Affiche l'onglet « Écrire » : le texte ouvert dans cette séance, sinon « Mes textes ». direct : le dernier texte tout de suite. */
+  function show(root, direct = false) {
     shown = true;
-    if (!started) {
+    const first = !started;
+    if (first) {
       started = (async () => {
         mount(root);
         makeView();
         await texts.open();
-        await texts.setMode(conf().store === 'account' ? 'account' : 'device');
+        const mode = conf().store === 'account' ? 'account' : 'device';
+        images.setMode(mode);
+        await texts.setMode(mode);
       })();
     }
     return started.then(async () => {
       const c = conf();
       if (c.on === null && !host.linked() && c.store) { c.on = true; host.saveConf(); }
-      let last = null;
-      try { last = localStorage.getItem(lastKey); } catch { /* ignoré */ }
-      // Pas encore de plan : on écrit quand même. Le premier chapitre se crée tout seul (à renommer quand on veut).
-      if (!host.chapters().length) host.addChapter('Chapitre 1');
-      if (!cur || !chapterOf(cur.id)) {
-        const first = !cur;
-        await openChapter(chapterOf(last) ? last : (host.chapters()[0] || {}).id);
-        if (first) queue(catchUp);
-      } else { refresh(); arrive(); ready(); }
-      if (!c.store) showStore(true);
+      // Pas encore de plan : on écrit quand même. Le premier texte se crée tout seul (à renommer quand on veut).
+      const blank = !host.chapters().length;
+      if (blank) host.addChapter('Chapitre 1');
+      const open = cur && chapterOf(cur.id);
+      if (open && place === 'text') { refresh(); arrive(); ready(); }
+      else if (!direct && !blank) { syncAll(); await showLibrary(); }
+      else {
+        // Premier passage sur cet appareil : le texte en cours est peut-être encore dans le compte
+        if (![...(await texts.all()).values()].some(filled)) { syncAll(); await Promise.race([syncing, new Promise(r => setTimeout(r, 4000))]); }
+        let last = null;
+        try { last = localStorage.getItem(lastKey); } catch { /* ignoré */ }
+        await openChapter((chapterOf(last) || latest(await texts.all()) || host.chapters()[0]).id);
+      }
+      if (first) queue(catchUp);
     });
   }
 
@@ -1866,7 +1727,7 @@ export function createWriter(host) {
   }
 
   /** Les textes ont changé sous l'éditeur (sauvegarde restaurée) : le chapitre ouvert est relu. */
-  function reload() { return cur && view ? openChapter(cur.id) : Promise.resolve(); }
+  function reload() { return !view || !place ? Promise.resolve() : place === 'text' && cur ? openChapter(cur.id) : showLibrary(); }
 
   /** Le compte se ferme : plus rien ne s'enregistre, plus rien n'écoute. */
   function destroy() {
@@ -1878,69 +1739,52 @@ export function createWriter(host) {
     if (ro) { ro.disconnect(); ro = null; }
     cur = null;
     if (view) { view.destroy(); view = null; }
-    document.body.classList.remove('wr-focus', 'wr-printing');
+    images.forget();
+    document.body.classList.remove('wr-focus', 'wr-open', 'wr-printing');
     const st = $('wrSheetCss');
     if (st) st.remove();
   }
 
-  return { show, hide, flush, sent, act, reload, refresh, destroy, get current() { return cur ? cur.id : null; } };
+  return { show, hide, flush, sent, act, reload, refresh, destroy, get current() { return cur && place === 'text' ? cur.id : null; } };
 }
 
 /* ------------------------------------------------------------
    FENÊTRES
 ------------------------------------------------------------ */
 const MODALS = `
-<div class="modal-overlay hidden" id="wrChModal" role="dialog" aria-modal="true" aria-labelledby="wrChH">
-  <div class="modal">
-    <h2 id="wrChH">Mes chapitres</h2>
-    <div class="wr-chlist" id="wrChList"></div>
-    <p class="form-hint" id="wrChTotal"></p>
-    <div class="hidden" id="wrOrphans">
-      <p class="form-label">Textes dont le chapitre n'est plus dans le plan</p>
-      <div class="wr-verlist" id="wrOrphanList"></div>
-    </div>
-    <div class="modal-actions">
-      <button type="button" class="btn btn-neutral" onclick="writeDo('newChapter')">Nouveau chapitre</button>
-      <span class="spacer"></span>
-      <button type="button" class="btn btn-primary" onclick="closeModal('wrChModal')">Fermer</button>
-    </div>
-  </div>
-</div>
-
-<div class="modal-overlay hidden" id="wrMenuModal" role="dialog" aria-modal="true" aria-labelledby="wrMenuH">
+<div class="modal-overlay hidden" id="wrTextModal" role="dialog" aria-modal="true" aria-labelledby="wrTextH">
   <div class="modal modal-sheet">
-    <h2 id="wrMenuH">Mon texte</h2>
+    <h2 id="wrTextH"></h2>
     <div class="wr-menu">
-      <button type="button" onclick="writeDo('history')">Historique des versions<span>Revoir ou reprendre un état précédent</span></button>
-      <button type="button" onclick="writeDo('keep')">Garder cette version<span>Lui donner un nom pour la retrouver</span></button>
-      <button type="button" onclick="writeDo('find', true)">Rechercher et remplacer</button>
-      <button type="button" onclick="writeDo('import')">Importer un texte<span>Word, Markdown ou texte brut</span></button>
-      <button type="button" onclick="writeDo('export')">Exporter<span>Word, PDF, Markdown, HTML, texte brut</span></button>
-      <button type="button" onclick="writeDo('layout')">Mise en page<span>Police, interligne, marges</span></button>
-      <button type="button" onclick="writeDo('focus')">Mode concentration<span>Le texte seul à l'écran</span></button>
-      <button type="button" onclick="writeDo('store')">Où sont gardés mes textes<span id="wrMenuStore"></span></button>
-      <button type="button" onclick="writeDo('source')">D'où vient mon suivi<span id="wrMenuSrc"></span></button>
+      <button type="button" data-some onclick="writeDo('history')">Versions enregistrées<span>Revoir ou reprendre un état précédent</span></button>
+      <button type="button" data-some onclick="writeDo('export')">Exporter<span>Word, PDF, page web, texte brut</span></button>
+      <button type="button" onclick="writeDo('importHere')">Importer un fichier ici<span>Word, Markdown ou texte brut</span></button>
+      <button type="button" onclick="writeDo('rename')">Renommer</button>
     </div>
-    <div class="modal-actions"><span class="spacer"></span><button type="button" class="btn btn-neutral" onclick="closeModal('wrMenuModal')">Fermer</button></div>
+    <div class="modal-actions"><span class="spacer"></span><button type="button" class="btn btn-neutral" onclick="closeModal('wrTextModal')">Fermer</button></div>
   </div>
 </div>
 
 <div class="modal-overlay hidden" id="wrVerModal" role="dialog" aria-modal="true" aria-labelledby="wrVerH">
   <div class="modal">
-    <h2 id="wrVerH">Historique des versions</h2>
-    <div class="wr-verlist" id="wrVerList"></div>
-    <div class="hidden" id="wrVerView">
-      <p class="modal-sub" id="wrVerMeta"></p>
-      <div class="wr-verbody" id="wrVerBody" tabindex="0" aria-label="Texte de cette version"></div>
-      <div class="modal-actions">
-        <button type="button" class="btn btn-neutral" onclick="writeDo('verBack')">Retour</button>
-        <button type="button" class="btn btn-neutral" onclick="writeDo('verName')">Nommer</button>
-        <button type="button" class="btn btn-neutral" onclick="writeDo('verDelete')">Supprimer</button>
-        <span class="spacer"></span>
-        <button type="button" class="btn btn-primary" onclick="writeDo('verRestore')">Restaurer cette version</button>
-      </div>
+    <h2 id="wrVerH">Versions enregistrées</h2>
+    <p class="modal-sub" id="wrVerFor"></p>
+    <div id="wrVerAll">
+      <div class="wr-verlist" id="wrVerList"></div>
+      <div class="modal-actions"><span class="spacer"></span><button type="button" class="btn btn-neutral" onclick="closeModal('wrVerModal')">Fermer</button></div>
     </div>
-    <div class="modal-actions"><span class="spacer"></span><button type="button" class="btn btn-neutral" onclick="closeModal('wrVerModal')">Fermer</button></div>
+    <div class="hidden" id="wrVerView">
+      <p class="wr-ver-meta"><button type="button" class="wr-ver-back" onclick="writeDo('verBack')"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-left"/></svg>Toutes les versions</button><span id="wrVerMeta"></span></p>
+      <div class="wr-verbody" id="wrVerBody" tabindex="-1" aria-label="Texte de cette version"></div>
+      <div class="wr-ver-a">
+        <button type="button" class="link-btn" onclick="writeDo('verName')">Nommer</button>
+        <button type="button" class="link-btn" onclick="writeDo('verExport')">Exporter en Word</button>
+        <button type="button" class="link-btn" onclick="writeDo('verDelete')">Supprimer</button>
+      </div>
+      <div class="modal-actions"><span class="spacer"></span>
+        <button type="button" class="btn btn-neutral" onclick="closeModal('wrVerModal')">Fermer</button>
+        <button type="button" class="btn btn-primary" onclick="writeDo('verRestore')">Restaurer cette version</button></div>
+    </div>
   </div>
 </div>
 
@@ -1955,12 +1799,11 @@ const MODALS = `
     <div class="hidden" id="wrImpStep2">
       <p class="form-hint" id="wrImpInfo"></p>
       <div class="wr-opts" id="wrImpModes" role="radiogroup" aria-label="Où mettre ce texte"></div>
-      <p class="form-hint">Les titres, le gras, l'italique, les listes, les tableaux, les citations et les notes de bas de page sont repris. Un import ne compte pas comme des pages écrites aujourd'hui.</p>
     </div>
     <div class="modal-actions">
       <span class="spacer"></span>
       <button type="button" class="btn btn-neutral" onclick="closeModal('wrImpModal')">Annuler</button>
-      <button type="button" class="btn btn-primary" onclick="writeDo('importGo')">Importer</button>
+      <button type="button" class="btn btn-primary" id="wrImpGo" onclick="writeDo('importGo')">Importer</button>
     </div>
   </div>
 </div>
@@ -1968,18 +1811,31 @@ const MODALS = `
 <div class="modal-overlay hidden" id="wrExpModal" role="dialog" aria-modal="true" aria-labelledby="wrExpH">
   <div class="modal">
     <h2 id="wrExpH">Exporter</h2>
-    <div class="wr-opts" role="radiogroup" aria-label="Quoi exporter">
-      <label class="wr-opt"><input type="radio" name="wrExpScope" value="one" checked /> <span><strong>Ce chapitre</strong></span></label>
-      <label class="wr-opt"><input type="radio" name="wrExpScope" value="all" /> <span><strong>Tout le manuscrit</strong><span class="wr-opt-d">Les chapitres dans l'ordre du plan, chacun sur une nouvelle page.</span></span></label>
+    <div class="wr-opts" id="wrExpWhat" role="radiogroup" aria-label="Quoi exporter">
+      <label class="wr-opt"><input type="radio" name="wrExpScope" value="one" checked /> <span><strong id="wrExpOne"></strong></span></label>
+      <label class="wr-opt"><input type="radio" name="wrExpScope" value="all" /> <span><strong>Tout le manuscrit</strong><span class="wr-opt-d">Tous vos textes dans l'ordre du plan, chacun sur une nouvelle page.</span></span></label>
     </div>
     <div class="wr-menu">
-      <button type="button" onclick="writeDo('exportAs', 'docx')">Word (.docx)<span>Titres, notes de bas de page et numéros de page compris</span></button>
+      <button type="button" onclick="writeDo('exportAs', 'docx')">Word (.docx)<span>Images, tableaux, notes de bas de page et numéros de page compris</span></button>
       <button type="button" onclick="writeDo('exportAs', 'print')">PDF ou impression<span>Choisissez « Enregistrer au format PDF » ; les notes sont regroupées en fin de chapitre</span></button>
-      <button type="button" onclick="writeDo('exportAs', 'md')">Markdown (.md)</button>
       <button type="button" onclick="writeDo('exportAs', 'html')">Page web (.html)</button>
+      <button type="button" onclick="writeDo('exportAs', 'md')">Markdown (.md)</button>
       <button type="button" onclick="writeDo('exportAs', 'txt')">Texte brut (.txt)</button>
     </div>
     <div class="modal-actions"><span class="spacer"></span><button type="button" class="btn btn-neutral" onclick="closeModal('wrExpModal')">Fermer</button></div>
+  </div>
+</div>
+
+<div class="modal-overlay hidden" id="wrSrcModal" role="dialog" aria-modal="true" aria-labelledby="wrSrcH">
+  <div class="modal">
+    <h2 id="wrSrcH">D'où viennent vos pages&nbsp;?</h2>
+    <p class="modal-sub">Une seule source à la fois. Vous pouvez en changer quand vous voulez : ce qui est déjà compté reste.</p>
+    <div class="wr-opts" id="wrSrcOpts" role="radiogroup" aria-label="D'où viennent vos pages"></div>
+    <div class="modal-actions">
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-neutral" onclick="closeModal('wrSrcModal')">Annuler</button>
+      <button type="button" class="btn btn-primary" onclick="writeDo('sourceSave')">Valider</button>
+    </div>
   </div>
 </div>
 
@@ -2008,7 +1864,7 @@ const MODALS = `
 <div class="modal-overlay hidden" id="wrStoreModal" role="dialog" aria-modal="true" aria-labelledby="wrStoreH">
   <div class="modal">
     <h2 id="wrStoreH">Où garder vos textes&nbsp;?</h2>
-    <p class="modal-sub" id="wrStoreFirst">Avant d'écrire, un seul choix. Vous pourrez en changer quand vous voulez, depuis le menu de l'éditeur.</p>
+    <p class="modal-sub" id="wrStoreFirst">Avant d'écrire, un seul choix. Vous pourrez en changer quand vous voulez, sur la page «&nbsp;Mes textes&nbsp;».</p>
     <div class="wr-opts" role="radiogroup" aria-label="Où garder vos textes">
       <label class="wr-opt"><input type="radio" name="wrStore" value="account" /> <span><strong>Dans mon compte</strong> (recommandé)
         <span class="wr-opt-d">Vos textes vous suivent sur tous vos appareils et restent à l'abri si celui-ci tombe en panne. Aucun autre membre n'y a accès.</span></span></label>

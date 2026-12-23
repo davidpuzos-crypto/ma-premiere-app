@@ -1,0 +1,45 @@
+/* ============================================================
+   LES POLICES DES TEXTES (« Écrire »)
+   Chaque police garde le nom qu'elle a dans Word. L'appareil l'a : c'est elle qui sert, rien n'est téléchargé. Il ne
+   l'a pas (téléphones, tablettes) : le site prête un équivalent libre aux mêmes largeurs, pour que le texte tienne sur
+   le même nombre de pages. Un fichier n'est demandé que quand un texte s'en sert. Licences : fonts/textes/LICENCES.txt.
+============================================================ */
+@font-face { font-family: 'Times New Roman'; font-style: normal; font-weight: 400; font-display: swap; src: local('Times New Roman'), local('TimesNewRomanPSMT'), url('fonts/textes/tinos-400.woff2') format('woff2'); }
+@font-face { font-family: 'Times New Roman'; font-style: italic; font-weight: 400; font-display: swap; src: local('Times New Roman Italic'), local('TimesNewRomanPS-ItalicMT'), url('fonts/textes/tinos-400i.woff2') format('woff2'); }
+@font-face { font-family: 'Times New Roman'; font-style: normal; font-weight: 700; font-display: swap; src: local('Times New Roman Bold'), local('TimesNewRomanPS-BoldMT'), url('fonts/textes/tinos-700.woff2') format('woff2'); }
+@font-face { font-family: 'Times New Roman'; font-style: italic; font-weight: 700; font-display: swap; src: local('Times New Roman Bold Italic'), local('TimesNewRomanPS-BoldItalicMT'), url('fonts/textes/tinos-700i.woff2') format('woff2'); }
+@font-face { font-family: 'Garamond'; font-style: normal; font-weight: 400; font-display: swap; src: local('Garamond'), url('fonts/textes/eb-garamond-400.woff2') format('woff2'); }
+@font-face { font-family: 'Garamond'; font-style: italic; font-weight: 400; font-display: swap; src: local('Garamond Italic'), local('Garamond-Italic'), url('fonts/textes/eb-garamond-400i.woff2') format('woff2'); }
+@font-face { font-family: 'Garamond'; font-style: normal; font-weight: 700; font-display: swap; src: local('Garamond Bold'), local('Garamond-Bold'), url('fonts/textes/eb-garamond-700.woff2') format('woff2'); }
+@font-face { font-family: 'Garamond'; font-style: italic; font-weight: 700; font-display: swap; src: local('Garamond Bold Italic'), local('Garamond-BoldItalic'), url('fonts/textes/eb-garamond-700i.woff2') format('woff2'); }
+@font-face { font-family: 'Georgia'; font-style: normal; font-weight: 400; font-display: swap; src: local('Georgia'), url('fonts/textes/gelasio-400.woff2') format('woff2'); }
+@font-face { font-family: 'Georgia'; font-style: italic; font-weight: 400; font-display: swap; src: local('Georgia Italic'), local('Georgia-Italic'), url('fonts/textes/gelasio-400i.woff2') format('woff2'); }
+@font-face { font-family: 'Georgia'; font-style: normal; font-weight: 700; font-display: swap; src: local('Georgia Bold'), local('Georgia-Bold'), url('fonts/textes/gelasio-700.woff2') format('woff2'); }
+@font-face { font-family: 'Georgia'; font-style: italic; font-weight: 700; font-display: swap; src: local('Georgia Bold Italic'), local('Georgia-BoldItalic'), url('fonts/textes/gelasio-700i.woff2') format('woff2'); }
+@font-face { font-family: 'Cambria'; font-style: normal; font-weight: 400; font-display: swap; src: local('Cambria'), url('fonts/textes/caladea-400.woff2') format('woff2'); }
+@font-face { font-family: 'Cambria'; font-style: italic; font-weight: 400; font-display: swap; src: local('Cambria Italic'), local('Cambria-Italic'), url('fonts/textes/caladea-400i.woff2') format('woff2'); }
+@font-face { font-family: 'Cambria'; font-style: normal; font-weight: 700; font-display: swap; src: local('Cambria Bold'), local('Cambria-Bold'), url('fonts/textes/caladea-700.woff2') format('woff2'); }
+@font-face { font-family: 'Cambria'; font-style: italic; font-weight: 700; font-display: swap; src: local('Cambria Bold Italic'), local('Cambria-BoldItalic'), url('fonts/textes/caladea-700i.woff2') format('woff2'); }
+@font-face { font-family: 'Arial'; font-style: normal; font-weight: 400; font-display: swap; src: local('Arial'), local('ArialMT'), url('fonts/textes/arimo-400.woff2') format('woff2'); }
+@font-face { font-family: 'Arial'; font-style: italic; font-weight: 400; font-display: swap; src: local('Arial Italic'), local('Arial-ItalicMT'), url('fonts/textes/arimo-400i.woff2') format('woff2'); }
+@font-face { font-family: 'Arial'; font-style: normal; font-weight: 700; font-display: swap; src: local('Arial Bold'), local('Arial-BoldMT'), url('fonts/textes/arimo-700.woff2') format('woff2'); }
+@font-face { font-family: 'Arial'; font-style: italic; font-weight: 700; font-display: swap; src: local('Arial Bold Italic'), local('Arial-BoldItalicMT'), url('fonts/textes/arimo-700i.woff2') format('woff2'); }
+@font-face { font-family: 'Calibri'; font-style: normal; font-weight: 400; font-display: swap; src: local('Calibri'), url('fonts/textes/carlito-400.woff2') format('woff2'); }
+@font-face { font-family: 'Calibri'; font-style: italic; font-weight: 400; font-display: swap; src: local('Calibri Italic'), local('Calibri-Italic'), url('fonts/textes/carlito-400i.woff2') format('woff2'); }
+@font-face { font-family: 'Calibri'; font-style: normal; font-weight: 700; font-display: swap; src: local('Calibri Bold'), local('Calibri-Bold'), url('fonts/textes/carlito-700.woff2') format('woff2'); }
+@font-face { font-family: 'Calibri'; font-style: italic; font-weight: 700; font-display: swap; src: local('Calibri Bold Italic'), local('Calibri-BoldItalic'), url('fonts/textes/carlito-700i.woff2') format('woff2'); }
+@font-face { font-family: 'Verdana'; font-style: normal; font-weight: 400; font-display: swap; src: local('Verdana'), url('fonts/textes/dejavu-sans-400.woff2') format('woff2'); }
+@font-face { font-family: 'Verdana'; font-style: italic; font-weight: 400; font-display: swap; src: local('Verdana Italic'), local('Verdana-Italic'), url('fonts/textes/dejavu-sans-400i.woff2') format('woff2'); }
+@font-face { font-family: 'Verdana'; font-style: normal; font-weight: 700; font-display: swap; src: local('Verdana Bold'), local('Verdana-Bold'), url('fonts/textes/dejavu-sans-700.woff2') format('woff2'); }
+@font-face { font-family: 'Verdana'; font-style: italic; font-weight: 700; font-display: swap; src: local('Verdana Bold Italic'), local('Verdana-BoldItalic'), url('fonts/textes/dejavu-sans-700i.woff2') format('woff2'); }
+@font-face { font-family: 'Courier New'; font-style: normal; font-weight: 400; font-display: swap; src: local('Courier New'), local('CourierNewPSMT'), url('fonts/textes/cousine-400.woff2') format('woff2'); }
+@font-face { font-family: 'Courier New'; font-style: italic; font-weight: 400; font-display: swap; src: local('Courier New Italic'), local('CourierNewPS-ItalicMT'), url('fonts/textes/cousine-400i.woff2') format('woff2'); }
+@font-face { font-family: 'Courier New'; font-style: normal; font-weight: 700; font-display: swap; src: local('Courier New Bold'), local('CourierNewPS-BoldMT'), url('fonts/textes/cousine-700.woff2') format('woff2'); }
+@font-face { font-family: 'Courier New'; font-style: italic; font-weight: 700; font-display: swap; src: local('Courier New Bold Italic'), local('CourierNewPS-BoldItalicMT'), url('fonts/textes/cousine-700i.woff2') format('woff2'); }
+@font-face { font-family: 'Atkinson Hyperlegible'; font-style: normal; font-weight: 400; font-display: swap; src: local('Atkinson Hyperlegible Regular'), local('AtkinsonHyperlegible-Regular'), url('fonts/textes/atkinson-400.woff2') format('woff2'); }
+@font-face { font-family: 'Atkinson Hyperlegible'; font-style: italic; font-weight: 400; font-display: swap; src: local('Atkinson Hyperlegible Italic'), local('AtkinsonHyperlegible-Italic'), url('fonts/textes/atkinson-400i.woff2') format('woff2'); }
+@font-face { font-family: 'Atkinson Hyperlegible'; font-style: normal; font-weight: 700; font-display: swap; src: local('Atkinson Hyperlegible Bold'), local('AtkinsonHyperlegible-Bold'), url('fonts/textes/atkinson-700.woff2') format('woff2'); }
+@font-face { font-family: 'Atkinson Hyperlegible'; font-style: italic; font-weight: 700; font-display: swap; src: local('Atkinson Hyperlegible Bold Italic'), local('AtkinsonHyperlegible-BoldItalic'), url('fonts/textes/atkinson-700i.woff2') format('woff2'); }
+@font-face { font-family: 'OpenDyslexic'; font-style: normal; font-weight: 400; font-display: swap; src: local('OpenDyslexic'), local('OpenDyslexic-Regular'), url('fonts/textes/opendyslexic-400.woff2') format('woff2'); }
+@font-face { font-family: 'OpenDyslexic'; font-style: italic; font-weight: 400; font-display: swap; src: local('OpenDyslexic Italic'), local('OpenDyslexic-Italic'), url('fonts/textes/opendyslexic-400i.woff2') format('woff2'); }
+@font-face { font-family: 'OpenDyslexic'; font-style: normal; font-weight: 700; font-display: swap; src: local('OpenDyslexic Bold'), local('OpenDyslexic-Bold'), url('fonts/textes/opendyslexic-700.woff2') format('woff2'); }

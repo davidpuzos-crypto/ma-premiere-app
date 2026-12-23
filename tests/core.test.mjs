@@ -1942,7 +1942,7 @@ console.log('work.js, humour.js : types d\'écrit OK');
   for (const bad of ['javascript:alert(1)', 'data:text/html,x', 'https://a b', 'https://a"onmouseover="x', '//exemple.org', '']) assert.equal(P.safeHref(bad), '', bad);
 
   // Mise en page : valeurs sûres, alinéas pour un livre
-  assert.deepEqual(P.cleanLayout({ font: 'Comic Sans', size: 13, line: 3, margin: 9, para: 'x', align: 'y' }), P.LAYOUT);
+  assert.deepEqual(P.cleanLayout({ font: 'Comic Sans', size: 17, line: 3, margin: 9, para: 'x', align: 'y' }), P.LAYOUT);
   assert.equal(P.cleanLayout(null, 'livre').para, 'indent');
   assert.equal(P.cleanLayout({ para: 'space' }, 'livre').para, 'space', 'un choix enregistré l\'emporte');
   assert.equal(P.sheetOf({ margin: 2 }).page.ml, 56.7);
@@ -2432,3 +2432,223 @@ console.log('paper.js : la feuille de l\'éditeur OK');
   assert.equal((await a.all()).size, 0);
 }
 console.log('texts.js : textes, versions et deux appareils OK');
+
+// ── La feuille : polices, tailles, couleurs, retraits, images (paper.js) ───
+{
+  const P = await import('../paper.js');
+  const { openZip } = await import('../zip.js');
+  const m = (type, attrs) => (attrs ? { type, attrs } : { type });
+  const t = (text, ...marks) => (marks.length ? { type: 'text', text, marks } : { type: 'text', text });
+  const p = (attrs, ...content) => ({ type: 'paragraph', attrs, content });
+  const doc = (...content) => P.cleanDoc({ type: 'doc', content });
+  const ID = 'abcdefgh12345678';
+  const fig = (attrs = {}, ...caption) => ({ type: 'figure', attrs: { id: ID, w: 60, align: null, nw: 800, nh: 400, alt: '', ...attrs }, ...(caption.length ? { content: caption } : {}) });
+  const lorem = n => Array.from({ length: n }, (_, i) => ['la', 'recherche', 'montre', 'que', 'les', 'données'][i % 6]).join(' ') + '.';
+
+  // Marques : seules les valeurs proposées passent, dans un ordre fixe
+  const marked = doc(p({ align: 'justify', ind: 2 },
+    t('a', m('strong'), m('font', { name: 'Garamond' }), m('size', { z: 14.2 }), m('color', { c: 'b3261e' }), m('highlight', { color: 'green' })),
+    t('b', m('font', { name: 'Comic Sans' }), m('size', { z: 900 }), m('color', { c: 'red' }), m('highlight', { color: 'x"y' })),
+    t('c', m('color', { c: '000000' }))));
+  assert.deepEqual(marked.content[0], { type: 'paragraph', attrs: { align: 'justify', ind: 2 }, content: [
+    t('a', m('font', { name: 'Garamond' }), m('size', { z: 14 }), m('color', { c: 'B3261E' }), m('strong'), m('highlight', { color: 'green' })),
+    t('b', m('highlight', { color: null })), t('c')] });
+  assert.deepEqual(P.cleanDoc(marked), marked, 'nettoyer deux fois ne change rien');
+  assert.deepEqual(doc(p({ align: null, ind: 99 }, t('x'))).content[0].attrs, { align: null, ind: P.MAX_IND });
+  assert.deepEqual(doc(p({ align: null, ind: 0 }, t('x'))).content[0].attrs, { align: null }, 'sans retrait, rien n\'est écrit');
+  assert.deepEqual(doc({ type: 'blockquote', content: [p({ align: null, ind: 3 }, t('x'))] }).content[0].content[0].attrs, { align: null }, 'le retrait se règle au niveau du texte');
+
+  // Images : un bloc à part, une légende d'une ligne ; ailleurs qu'au niveau du texte, il en reste la légende
+  const withFig = doc(p({ align: null }, t('Avant.')), fig({ align: 'middle', w: 300, alt: 'Une carte' }, t('Figure 1 : '), t('la ville', m('em')), { type: 'footnote', content: [t('non')] }), p({ align: null }, t('Après.')));
+  assert.deepEqual(withFig.content[1], { type: 'figure', attrs: { id: ID, w: 100, align: null, nw: 800, nh: 400, alt: 'Une carte' }, content: [t('Figure 1 : '), t('la ville', m('em'))] });
+  assert.deepEqual(P.imagesOf(withFig), [ID]);
+  assert.deepEqual(doc(fig({ id: '../x' }, t('Légende'))).content, [{ type: 'paragraph', attrs: { align: null }, content: [t('Légende')] }], 'image sans identifiant sûr');
+  assert.deepEqual(doc({ type: 'blockquote', content: [fig({}, t('Légende'))] }).content[0].content[0].content, [t('Légende')]);
+  assert.deepEqual(P.flat(withFig).map(x => x.kind), ['body', 'figure', 'body']);
+  assert.equal(P.count(withFig).words, 6, 'la légende compte (Figure, 1, la, ville)');
+
+  // Pages : la police, la taille et les images prennent leur vraie place
+  const base = P.measure(doc(...Array.from({ length: 30 }, () => p({ align: null }, t(lorem(80))))), P.LAYOUT).pages;
+  const big = P.measure(doc(...Array.from({ length: 30 }, () => p({ align: null }, t(lorem(80), m('size', { z: 18 }))))), P.LAYOUT).pages;
+  const small = P.measure(doc(...Array.from({ length: 30 }, () => p({ align: null }, t(lorem(80), m('font', { name: 'Garamond' }))))), P.LAYOUT).pages;
+  const inset = P.measure(doc(...Array.from({ length: 30 }, () => p({ align: null, ind: 4 }, t(lorem(80))))), P.LAYOUT).pages;
+  assert.ok(big > base * 1.9 && small < base && inset > base * 1.3, `${base} · corps 18 : ${big} · Garamond : ${small} · retrait : ${inset}`);
+  const only = P.measure(doc(fig({ w: 100, nw: 1000, nh: 1000 })), P.LAYOUT);
+  assert.ok(!only.empty && only.pages > 0.6 && only.pages < 0.75, `une image carrée de 16 cm : ${only.pages}`);
+  const capped = P.figSize(P.sheetOf(P.LAYOUT), { w: 100, nw: 100, nh: 1000 });
+  assert.ok(capped.h <= 700 * 0.86 + 1 && Math.abs(capped.h / capped.w - 10) < 0.01, 'une image très haute tient sur une page');
+  const two = P.measure(doc(fig({ w: 100, nw: 1000, nh: 1000 }), fig({ w: 100, nw: 1000, nh: 1000 }, t('Légende'))), P.LAYOUT);
+  assert.equal(two.total, 2, 'une image ne se coupe pas');
+
+  // Exports
+  const png = Uint8Array.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0, 1, 2, 3]);
+  const book = { title: '', chapters: [{ title: 'Carte', doc: doc(...marked.content, ...withFig.content, fig({ align: 'right' })) }], images: new Map([[ID, { bytes: png, type: 'image/png' }]]) };
+  assert.match(P.toText(book), /Avant\.\n\n\[Image : Figure 1 : la ville\]\n\nAprès\.\n\n\[Image\]/);
+  assert.match(P.toMarkdown(book), /!\[Figure 1 : \*la ville\*\]\(image-1\)\n\nAprès\.\n\n!\[\]\(image-2\)/);
+  const html = P.toHtmlBody(book, P.LAYOUT);
+  assert.match(html, /<p style="text-align:justify;margin-left:70\.8pt">/);
+  assert.match(html, /<span style="font-family:'Garamond', 'EB Garamond'[^"]*;font-size:14pt;color:#B3261E"><strong><mark style="background:#CFEFC7">a<\/mark><\/strong><\/span>|<span style="font-family:Garamond/, html);
+  assert.match(html, /<figure><img src="data:image\/png;base64,iVBORw0KGgo[^"]*" alt="Une carte" style="width:100%"><figcaption>Figure 1 : <em>la ville<\/em><\/figcaption><\/figure>/);
+  assert.match(html, /<figure style="text-align:right">/);
+  assert.match(P.toHtmlBody({ ...book, images: null }, P.LAYOUT), /<p class="image-manquante">\[Image\]<\/p>/);
+  // Chaque police proposée a son équivalent livré avec le site, ses métriques et ses fichiers
+  const { readFileSync, existsSync } = await import('node:fs');
+  const { fontOf } = await import('../pages.js');
+  const css = readFileSync(new URL('../polices.css', import.meta.url), 'utf8');
+  for (const f of P.FACES) {
+    assert.ok(P.fontStack(f.name).startsWith(`"${f.name}", `), f.name);
+    assert.ok(css.includes(`font-family: '${f.name}'`), `${f.name} : déclarée dans polices.css`);
+    assert.ok(fontOf(f.name).avg > 0 && fontOf(f.name).lh > 1, `${f.name} : métriques`);
+  }
+  for (const [, file] of css.matchAll(/url\('([^']+)'\)/g)) assert.ok(existsSync(new URL(`../${file}`, import.meta.url)), file);
+
+  const bytes = await P.toDocx(book, P.LAYOUT, new Date('2026-12-23T10:00:00Z'));
+  const zip = openZip(bytes);
+  const main = await zip.text('word/document.xml');
+  assert.match(main, /<w:ind w:left="1416"\/><w:jc w:val="both"\/>/);
+  assert.match(main, /<w:rFonts w:ascii="Garamond" w:hAnsi="Garamond" w:cs="Garamond"\/><w:b\/><w:color w:val="B3261E"\/><w:sz w:val="28"\/><w:szCs w:val="28"\/><w:shd w:val="clear" w:color="auto" w:fill="CFEFC7"\/>/);
+  assert.match(main, /<wp:extent cx="5\d{6}" cy="2\d{6}"\/><wp:docPr id="1" name="Image 1" descr="Une carte"\/>/);
+  assert.match(main, /<w:pStyle w:val="Caption"\/><\/w:pPr><w:r><w:t xml:space="preserve">Figure 1 : /);
+  assert.equal((main.match(/r:embed="rIdI1"/g) || []).length, 2, 'la même image, deux fois dans le texte, un seul fichier');
+  assert.match(await zip.text('word/_rels/document.xml.rels'), /Id="rIdI1"[^>]*relationships\/image" Target="media\/image1\.png"/);
+  assert.match(await zip.text('[Content_Types].xml'), /<Default Extension="png" ContentType="image\/png"\/>/);
+  assert.deepEqual(await zip.bytes('word/media/image1.png'), png);
+  assert.match(await zip.text('word/styles.xml'), /w:styleId="Figure".*w:styleId="Caption"/);
+
+  assert.equal(P.imageType(png), 'image/png');
+  assert.equal(P.imageType(Uint8Array.from({ length: 20 }, () => 1)), '', 'un format inconnu (EMF, TIFF) n\'est pas une image pour le navigateur');
+  assert.match(P.newImageId(), P.IMG_ID);
+  assert.deepEqual(['FFFF00', 'fff3a3', '00FF00', '#CFEFC7', 'CBE6FA', 'FBD5E5', 'FF0000', 'FFFFFF', 'D9D9D9', 'auto', null].map(v => { const h = P.hiliteNear(v); return h && (h[0] || 'yellow'); }),
+    ['yellow', 'yellow', 'green', 'green', 'blue', 'pink', 'pink', null, null, null, null], 'le surligneur de Google Docs et les trames de Word retrouvent la couleur la plus proche');
+  assert.deepEqual([P.inkOf6('#b3261e'), P.inkOf6('auto'), P.inkOf6('1A1A1A'), P.inkOf6('FFFFFF')], ['B3261E', '', '', ''], 'le noir et le blanc ne sont pas des couleurs de texte');
+}
+console.log('paper.js : polices, couleurs, images OK');
+
+// ── Les images des textes (images.js), et ce que texts.js en sait ──────────
+{
+  const P = await import('../paper.js');
+  const T = await import('../texts.js');
+  const I = await import('../images.js');
+  class Bytes { constructor(u) { this.u = u; } static fromUint8Array(u) { return new Bytes(u.slice()); } toUint8Array() { return this.u; } }
+  const cloud = new Map();
+  const deep = (a, b) => { const o = { ...a }; for (const [k, v] of Object.entries(b)) o[k] = v && typeof v === 'object' && !(v instanceof Bytes) && !Array.isArray(v) ? deep(o[k] || {}, v) : v; return o; };
+  const snapOf = p => ({ id: p.split('/').pop(), exists: () => cloud.has(p), data: () => cloud.get(p) });
+  let writes = 0;
+  const fs = {
+    Bytes,
+    doc: (db, ...segs) => ({ path: segs.join('/') }), collection: (db, ...segs) => ({ path: segs.join('/') }),
+    setDoc: async (ref, data, o) => { writes++; cloud.set(ref.path, o && o.merge ? deep(cloud.get(ref.path) || {}, data) : { ...data }); },
+    deleteDoc: async ref => { cloud.delete(ref.path); },
+    getDoc: async ref => snapOf(ref.path),
+    getDocs: async c => ({ docs: [...cloud.keys()].filter(p => p.startsWith(c.path + '/') && p.split('/').length === c.path.split('/').length + 1).map(snapOf) }),
+  };
+  let clock = 1e9;
+  const now = () => ++clock;
+  // Une « image » de n octets : une vraie en-tête PNG, puis du remplissage
+  const png = n => { const b = new Uint8Array(n); b.set([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]); b[n - 1] = n % 251; return b; };
+  const reduce = async blob => ({ bytes: png(blob.n), type: 'image/png', w: 800, h: 400 });
+  const make = (uid, more = {}) => { const im = I.createImages({ fs, db: {}, uid, now, reduce, ...more }); im.setMode('device'); return im; };
+
+  // Sur l'appareil seulement
+  const a = make('moi');
+  const one = await a.add({ n: 1000 });
+  assert.match(one.id, P.IMG_ID);
+  assert.deepEqual([one.w, one.h, await one.state, cloud.size], [800, 400, 'device', 0]);
+  assert.match(await a.url(one.id), /^blob:/);
+  assert.equal(await a.url(one.id), await a.url(one.id), 'une seule adresse par image');
+  assert.equal(await a.url('inconnue12'), '');
+  assert.equal(await a.url('../x'), '');
+
+  // Dans le compte : ce qui était sur l'appareil part, une seule fois
+  a.setMode('account');
+  assert.equal(await a.sync(), 'saved');
+  assert.deepEqual(cloud.get('users/moi/images/_index').s, { [one.id]: 1000 });
+  assert.deepEqual([cloud.get(`users/moi/images/${one.id}`).t, cloud.get(`users/moi/images/${one.id}`).n], ['image/png', 1000]);
+  const before = writes;
+  await a.sync();
+  assert.equal(writes, before, 'déjà dans le compte : rien ne repart');
+  const two = await a.add({ n: 2000 });
+  assert.equal(await two.state, 'saved');
+  // Un autre appareil la retrouve
+  const b = make('moi');
+  assert.equal((await b.many([one.id])).size, 0, 'sans compte, elle n\'est pas là');
+  b.setMode('account');
+  const got = await b.many([one.id, two.id, one.id, 'absente123']);
+  assert.deepEqual([[...got.keys()], got.get(one.id).bytes.length, got.get(two.id).type], [[one.id, two.id], 1000, 'image/png']);
+
+  // La place du compte est comptée ; ce qui ne sert plus à aucun texte est retiré d'abord, jamais dans le doute
+  let used = null;
+  const c = make('plein', { budget: 5000, used: async () => used });
+  c.setMode('account');
+  const olds = [await c.add({ n: 2000 }), await c.add({ n: 2500 })];
+  for (const o of olds) assert.equal(await o.state, 'saved');
+  assert.equal(await (await c.add({ n: 1500 })).state, 'full', 'plus de place : elle reste sur l\'appareil');
+  assert.equal(cloud.has(`users/plein/images/${olds[0].id}`), true, 'une version illisible : on ne retire rien');
+  const c2 = make('plein', { budget: 5000, used: async () => new Set([olds[1].id]) });
+  c2.setMode('account');
+  clock += 2 * 3600000;
+  assert.equal(await (await c2.add({ n: 1500 })).state, 'saved');
+  assert.deepEqual([cloud.has(`users/plein/images/${olds[0].id}`), cloud.has(`users/plein/images/${olds[1].id}`)], [false, true]);
+  assert.equal(cloud.get('users/plein/images/_index').s[olds[0].id], 0);
+
+  // Sauvegarde et restauration
+  const file = JSON.parse(JSON.stringify(await a.dump([one.id, 'absente123'])));
+  assert.deepEqual(Object.keys(file), [one.id]);
+  const d = make('neuf');
+  assert.equal(await d.restore({ ...file, 'mauvaise1': { t: 'image/png', b: btoa('<svg onload=alert(1)>') }, '../x': file[one.id] }), 1, 'une fausse image n\'entre pas');
+  assert.deepEqual((await d.many([one.id])).get(one.id).bytes, png(1000));
+
+  // Tout s'efface quand on le demande
+  await a.wipeCloud();
+  assert.deepEqual([...cloud.keys()].filter(k => k.startsWith('users/moi/')), []);
+  await a.wipeLocal();
+  a.setMode('device');
+  assert.equal((await a.many([one.id])).size, 0);
+
+  // Les textes : une image seule compte comme un texte ; les versions gardent leurs images ; « Enregistrer »
+  const tx = T.createTexts({ fs, db: {}, uid: 'moi', dev: 'appareila', now });
+  await tx.open();
+  await tx.setMode('account');
+  const fig = id => ({ type: 'figure', attrs: { id, w: 100, align: null, nw: 800, nh: 400, alt: '' } });
+  const para = text => ({ type: 'paragraph', attrs: { align: null }, content: [{ type: 'text', text }] });
+  const put = (content, w) => tx.save('c1', { doc: { type: 'doc', content }, w, c: w, title: 'Images' });
+  await put([fig('imageaaaaa')], 0);
+  assert.ok(await tx.snapshot('c1', 'auto'), 'un texte fait d\'une seule image a une version');
+  await tx.push('c1');
+  assert.equal(cloud.get('users/moi/texts/c1').v, 3, 'une version du site qui ne connaît pas les images n\'y touchera pas');
+  await put([para('Texte.')], 1);
+  await tx.push('c1');
+  assert.equal(cloud.get('users/moi/texts/c1').v, 1);
+  assert.deepEqual([...await tx.imagesUsed()], ['imageaaaaa'], 'retirée du texte, elle sert encore à une version');
+  assert.equal(await tx.snapshot('c1', 'save') === null, false);
+  assert.equal(await tx.snapshot('c1', 'save'), null, 'enregistrer deux fois le même texte ne fait pas deux versions');
+  assert.deepEqual((await tx.versions('c1')).map(v => v.k), ['save', 'auto']);
+  await put([para('Texte, encore.')], 2);
+  await tx.snapshot('c1', 'auto');
+  await tx.snapshot('c1', 'save');
+  assert.deepEqual((await tx.versions('c1')).map(v => v.k), ['save', 'save', 'auto'], 'une version automatique enregistrée à la main devient un enregistrement');
+  await tx.push('c1');
+  const other = T.createTexts({ fs, db: {}, uid: 'moi', dev: 'appareilb', now });
+  await other.open();
+  await other.setMode('account');
+  await other.refresh('c1');
+  assert.deepEqual((await other.versions('c1')).map(v => v.k), ['save', 'save', 'auto']);
+  assert.deepEqual([...await other.imagesUsed()], ['imageaaaaa'], 'les versions restées dans le compte comptent aussi');
+  for (const [k, v] of cloud) if (/\/v\//.test(k)) cloud.set(k, { ...v, v: 99 });
+  const third = T.createTexts({ fs, db: {}, uid: 'moi', dev: 'appareilc', now });
+  await third.open();
+  await third.setMode('account');
+  assert.equal(await third.imagesUsed(), null, 'une version illisible : on ne sait pas, on ne retire rien');
+
+  // Dans chaque tranche de l'historique, un enregistrement passe avant une version automatique
+  const HOUR = 3600000;
+  const t0 = 1e12;
+  const list = [['auto', 5 * HOUR], ['save', 5 * HOUR + 60000], ['auto', 5 * HOUR + 120000]].map(([k, age], i) => ({ id: 'v' + String(i).padStart(8, '0'), t: t0 - age, w: 1, n: '', k }));
+  const gone = T.thinVersions(list, t0);
+  assert.ok(gone.length >= 1 && !gone.includes(list[1].id), 'l\'enregistrement reste');
+  const many = Array.from({ length: 60 }, (_, i) => ({ id: 'w' + String(i).padStart(8, '0'), t: t0 - i * 60000, w: 1, n: '', k: i % 3 ? 'auto' : 'save' }));
+  const left = many.filter(v => !T.thinVersions(many, t0).includes(v.id));
+  assert.equal(left.length, T.MAX_VERSIONS);
+  assert.equal(left.filter(v => v.k === 'save').length, 20, 'les enregistrements partent en dernier');
+}
+console.log('images.js : images des textes OK');
