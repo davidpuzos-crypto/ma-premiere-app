@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr" data-app-version="5.0.2">
+<html lang="fr" data-app-version="5.2.0">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -492,7 +492,7 @@
               <button type="button" class="today-cap" id="tdCap" onclick="captionAction()"></button>
               <a class="today-write hidden" id="tdWrite" target="_blank" rel="noopener" onclick="liveStart(this.dataset.key)" title="Ouvre votre Google Doc dans un nouvel onglet. Le Journal suit ce que vous écrivez, en direct."><svg class="ic ic-sm" aria-hidden="true"><use href="#i-pencil"/></svg><span>Écrire maintenant</span><svg class="ic ic-sm tw-out" aria-hidden="true"><use href="#i-external"/></svg></a>
             </div>
-            <p class="today-other" id="tdOther">Pas d'écriture aujourd'hui&nbsp;? <button type="button" class="linklike" onclick="openLogModal('other')">Terrain, lectures, colloque… ou joker</button></p>
+            <p class="today-other" id="tdOther"><span id="tdOtherQ">Pas d'écriture aujourd'hui&nbsp;?</span> <button type="button" class="linklike" onclick="openLogModal('other')">Terrain, lectures, colloque… ou joker</button></p>
             <p class="today-next hidden" id="tdNext"><span class="tn-line"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-calendar"/></svg><span id="tdNextTxt"></span></span>
               <button type="button" class="linklike" onclick="openCalendarModal()" title="Choisir mes créneaux et les mettre dans Google Agenda, Apple Calendar ou Outlook">Planifier</button></p>
             <div class="week">
@@ -1019,15 +1019,15 @@
     <p class="modal-sub">En clair, et sans note de bas de page.</p>
     <dl class="pv-list">
       <div><dt>Ce qui est enregistré</dt>
-        <dd>Votre adresse email (pour vous connecter), les titres de votre plan, vos nombres de pages, vos dates, les notes de votre journal et la date de votre dernière visite.</dd></div>
+        <dd>Votre adresse email (pour vous connecter), les titres de votre plan, vos nombres de pages et de mots, vos dates, les notes de votre journal, les heures de vos séances d'écriture quand le Journal suit votre Google Doc en direct, et la date de votre dernière visite.</dd></div>
       <div><dt>Où</dt>
         <dd>Le site est hébergé par GitHub Pages. Vos données sont chez Firebase, un service de Google, dans un espace rattaché à votre compte&nbsp;: votre journal ne se lit que depuis ce compte.</dd></div>
       <div><dt>Votre document</dt>
-        <dd>Fichier ou texte collé, il est lu sur votre appareil et n'est envoyé nulle part&nbsp;; un fichier reçu par le menu «&nbsp;Partager&nbsp;» est gardé sur l'appareil le temps d'être lu, puis effacé. Seuls son nom, vos titres, vos nombres de mots et de pages, et ce que vos dernières synchros ont changé sont gardés. Si vous liez un Google Doc ou un fichier Dropbox, votre navigateur le télécharge directement chez Google ou Dropbox, grâce au lien de partage que vous avez créé&nbsp;: il ne passe par aucun serveur du Journal. Ce lien (pour Google Docs, l'identifiant du document) est gardé avec votre compte, pour relire le document depuis vos autres appareils. Vous pouvez le délier à tout moment.</dd></div>
+        <dd>Fichier ou texte collé, il est lu sur votre appareil et n'est envoyé nulle part&nbsp;; un fichier reçu par le menu «&nbsp;Partager&nbsp;» est gardé sur l'appareil le temps d'être lu, puis effacé. Seuls son nom, vos titres, vos nombres de mots et de pages, et ce que vos dernières synchros ont changé sont gardés. Si vous liez un Google Doc ou un fichier Dropbox, votre navigateur le télécharge directement chez Google ou Dropbox, grâce au lien de partage que vous avez créé&nbsp;: il ne passe par aucun serveur du Journal. Ce lien (pour Google Docs, l'identifiant du document) est gardé avec votre compte, pour relire le document depuis vos autres appareils. Vous pouvez le délier à tout moment. Pendant une séance d'écriture, votre navigateur relit le texte de votre Google Doc toutes les dix secondes environ, toujours directement chez Google.</dd></div>
       <div><dt>La promo</dt>
         <dd>Elle est facultative. Si vous la rejoignez, les autres voient votre pseudonyme, votre discipline et votre année si vous les indiquez, votre pourcentage d'avancement, vos pages de la semaine, votre série, votre calendrier de régularité et les notes que vous choisissez de partager. Jamais votre nom, votre adresse, votre titre, votre plan ni vos notes privées. Votre fiche se consulte par son lien, même sans compte. Vous pouvez quitter la promo à tout moment&nbsp;: la fiche est alors supprimée.</dd></div>
       <div><dt>Sur votre appareil</dt>
-        <dd>Quelques réglages (la dernière partie travaillée, votre grille de bingo) et, sur Chrome ou Edge, le lien vers votre document.</dd></div>
+        <dd>Quelques réglages (la dernière partie travaillée, votre grille de bingo), les empreintes de votre document et, sur Chrome ou Edge, le lien vers votre document. Ces empreintes servent à distinguer ce que vous avez écrit, retravaillé ou coupé&nbsp;: ce sont des nombres, un par phrase, qui ne permettent pas de relire votre texte et ne quittent pas cet appareil.</dd></div>
       <div><dt>Ce qu'il n'y a pas</dt>
         <dd>Ni publicité, ni revente de données, ni traceur publicitaire.</dd></div>
     </dl>
@@ -1049,14 +1049,13 @@
 <!-- Quoi de neuf (affiché une fois après chaque mise à jour) -->
 <div class="modal-overlay hidden" id="whatsNewModal" role="dialog" aria-modal="true" aria-labelledby="wnTitle">
   <div class="modal modal-wide">
-    <p class="kicker">Mise à jour · le Journal voit plus loin</p>
-    <h2 id="wnTitle">Votre date de fin, en grand</h2>
+    <p class="kicker">Mise à jour · le Journal vous suit de plus près</p>
+    <h2 id="wnTitle">Vos mots, en direct</h2>
     <ol class="wn-list">
-      <li><b>«&nbsp;À ce rythme, dernière page le…&nbsp;»</b> La date s'affiche en haut de votre tableau de bord, avec votre vélocité (pages par semaine), sa tendance, et ce que rapporte une page écrite aujourd'hui. Elle avance chaque fois que vous écrivez.</li>
-      <li><b>Presque tous les documents.</b> Un PDF (LaTeX, Overleaf, Pages) donne ses pages exactes, LibreOffice devient aussi précis que Word, les projets LaTeX en .zip, le RTF, Typst ou Markdown sont lus, et vos titres sont reconnus même sans styles.</li>
-      <li><b>Dropbox, par un simple lien.</b> Comme pour Google Docs&nbsp;: collez le lien de partage, vos pages se mettent à jour toutes seules, sur tous vos appareils.</li>
-      <li><b>Une synchro qui dit ce qu'elle fait.</b> Vos pages vont au jour où vous les avez écrites, et l'historique montre ce qui a changé, chapitre par chapitre, avec de quoi annuler.</li>
-      <li><b>Depuis le menu «&nbsp;Partager&nbsp;».</b> Application installée&nbsp;: envoyez votre document au Journal depuis votre téléphone, ou choisissez «&nbsp;Ouvrir avec&nbsp;» sur ordinateur.</li>
+      <li><b>Google Docs, en direct.</b> Cliquez sur «&nbsp;Écrire maintenant&nbsp;»&nbsp;: pendant que vous écrivez dans votre document, vos mots s'affichent ici, l'objectif du jour se remplit, et vos pages entrent au journal toutes seules quand vous posez le stylo.</li>
+      <li><b>Écrit, retravaillé, coupé.</b> À chaque synchro, le Journal distingue ce que vous avez écrit, ce que vous avez repris et ce que vous avez coupé. Une journée de réécriture compte, et couper dix pages n'efface plus celles que vous venez d'écrire.</li>
+      <li><b>Des pages Word plus justes.</b> Pages blanches entre les chapitres, tables des matières, pages de figures&nbsp;: le Journal compte désormais les pages comme Word, chapitre par chapitre.</li>
+      <li><b>Un historique par séance.</b> Chaque séance d'écriture a sa ligne, avec ses heures et ses mots, et de quoi l'annuler.</li>
       <li class="hidden" id="wnPromo"><b>La promo.</b> Voyez où en sont les autres doctorant·es, sous pseudonyme, et encouragez-vous. Elle a sa place dans le menu.</li>
     </ol>
     <p class="form-hint wn-more">Vos chapitres, vos notes et vos dates sont exactement là où vous les avez laissés.</p>

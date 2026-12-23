@@ -1764,5 +1764,13 @@ console.log('prints.js : empreintes OK');
     assert.deepEqual([...b.w], [...a.w]);
     assert.equal(L.textPrints('[12] Voir Dupont, 2010.').h.length, 1, 'le texte d\'une note de bas de page reste du texte');
   }
+  // Ce qu'il reste pour l'objectif du jour, en mots : arrondi à la dizaine, jamais négatif
+  assert.equal(L.wordsToGoal(2, 0.5, 300), 450);
+  assert.equal(L.wordsToGoal(2, 1.99, 300), 10, 'tout près du but : au moins dix mots');
+  assert.equal(L.wordsToGoal(2, 2, 300), 0, 'objectif atteint');
+  assert.equal(L.wordsToGoal(2, 3.4, 300), 0);
+  assert.equal(L.wordsToGoal(0, 0, 300), 0, 'pas d\'objectif');
+  assert.equal(L.wordsToGoal(1.5, 0, 0), 0, 'mots par page inconnus');
+  assert.equal(L.wordsToGoal(1.2, undefined, 287), 340);
 }
 console.log('live.js : suivi en direct OK');

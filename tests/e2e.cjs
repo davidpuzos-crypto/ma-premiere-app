@@ -78,7 +78,7 @@ async function newPage(browser, { viewport = { width: 1280, height: 900 }, user 
     localStorage.clear();
     if (user) localStorage.setItem('__fbuser', JSON.stringify(user));
     if (store) localStorage.setItem('__fbstore', JSON.stringify(store));
-    if (seenNews) localStorage.setItem('jdb_whatsnew', '6');
+    if (seenNews) localStorage.setItem('jdb_whatsnew', '7');
   }, { user, store, config, seenNews });
   const page = await ctx.newPage();
   page._errors = [];
@@ -980,7 +980,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
       sessionStorage.setItem('__init', '1');
       localStorage.clear();
       localStorage.setItem('__fbuser', JSON.stringify(user));
-      localStorage.setItem('jdb_whatsnew', '6');
+      localStorage.setItem('jdb_whatsnew', '7');
     }, { user });
     page = await ctx.newPage();
     const errors = [];
@@ -1361,7 +1361,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
       const b = document.getElementById('tdLive');
       if (b.classList.contains('hidden')) return null;
       const t = sel => { const e = b.querySelector(sel); return e ? e.textContent.replace(/[\u00A0\u202F]/g, ' ').replace(/\s+/g, ' ').trim() : ''; };
-      return { state: t('.live-head b'), doc: t('.live-doc'), num: t('.live-num'), more: t('.live-more'), ask: t('.live-ask span'), on: b.classList.contains('is-live') };
+      return { state: t('.live-head b'), doc: t('.live-doc'), num: t('.live-num'), more: t('.live-more'), goal: t('.live-goal'), ask: t('.live-ask span'), on: b.classList.contains('is-live') };
     });
     const ring = async () => clean(await page.textContent('#tdVal'));
     const fr1 = n => String(Math.round(n * 10) / 10).replace('.', ',');
@@ -1391,7 +1391,21 @@ const clone = o => JSON.parse(JSON.stringify(o));
     assert.match(L.more, /^Écrivez dans votre document : vos mots s'affichent ici/);
     await shot('1-ecoute');
 
-    // On écrit 600 mots dans Google Docs : dix secondes plus tard, le Journal les montre
+    // Les 120 premiers mots, dans la conclusion : le bandeau dit ce qu'il reste pour l'objectif du jour, en mots
+    const lines = texts['these.docx'].split('\n');
+    const concl = lines.findIndex(l => /^Conclusion/.test(l.trim()));
+    assert.ok(concl > 0, 'la conclusion du document d\'essai');
+    lines.splice(concl + 1, 0, `${Array.from({ length: 120 }, (_, i) => `ajout${i}`).join(' ')}.`);
+    Object.assign(remote, { text: lines.join('\n') });
+    await jump(10000);
+    await until(async () => { const x = await live(); return x && x.state === 'En direct'; }, 'premiers mots');
+    L = await live();
+    assert.match(L.num, /^\+120 mots depuis 21 h 0\d$/);
+    const left = Math.round(((1 - 120 / (await docOf(page, uid)).docFiles[KEY].wpp) * (await docOf(page, uid)).docFiles[KEY].wpp) / 10) * 10;
+    assert.equal(L.goal, `Encore ${left} mots environ pour l'objectif du jour.`);
+    assert.match(clean(await page.textContent('#tdOther')), /^Autre chose aujourd'hui \? /);
+
+    // On en est à 600 mots : dix secondes plus tard, le Journal les montre (les mots passés entre deux lectures ne laissent pas de trace)
     put('these_v2.docx', 16, 1);
     await jump(10000);
     await until(async () => { const x = await live(); return x && x.state === 'En direct'; }, 'séance détectée');
@@ -1405,6 +1419,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
     assert.ok((await ring()).startsWith(`${est} / `), await ring());
     assert.equal(await page.textContent('#tdWeek'), `+${est}`);
     assert.equal(((await docOf(page, uid)).activity || {})[DAY], undefined, 'pas encore au journal');
+    assert.equal(L.goal, '', 'objectif atteint : la carte le dit déjà, le bandeau ne le répète pas');
     assert.deepEqual([hits.docx, hits.pdf], [1, 1], 'le document entier n\'est pas relu à chaque mot');
     await shot('2-direct');
     // Le Journal passe en arrière-plan (on écrit dans l'autre onglet) : un métronome garde le rythme des relectures
@@ -2637,7 +2652,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
     assert.ok(await page.evaluate(() => document.querySelector('#whatsNewModal .modal').contains(document.activeElement)), 'le focus est dans la fenêtre');
     await page.keyboard.press('Escape');
     await page.waitForSelector('#whatsNewModal.hidden', { state: 'attached' });
-    assert.equal(await page.evaluate(() => localStorage.getItem('jdb_whatsnew')), '6');
+    assert.equal(await page.evaluate(() => localStorage.getItem('jdb_whatsnew')), '7');
     // Anciens marqueurs supprimés, réglages conservés
     assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter(k => /^jdb_(goal|streak|bingo)_/.test(k))), []);
     assert.equal(await page.evaluate(() => localStorage.getItem('jdb_lastSection_u_fin')), 's2');

@@ -51,10 +51,7 @@ import { parseDocumentFile, parsePasted, analyzePdf, parseProjectFiles } from '.
 import { parseLink, gdocKey, dispositionName, shortHash } from './links.js';
 import { buildOutline } from './outline.js';
 import { comparePrints, pickPrints, printsId, printWords, restoredWords } from './prints.js';
-import {
-  LIVE, createWatch, setTracked, feed as liveFeed, failed as liveFailed, markSynced, accountSynced, markTried, needsSync, noteSyncCost,
-  arm as liveArm, touch as liveTouch, isDue, isLive, sessionStats, pendingPages, closeIfOver, timeAdd, timeTotal,
-} from './live.js';
+import { LIVE, createWatch, setTracked, feed as liveFeed, failed as liveFailed, markSynced, accountSynced, markTried, needsSync, noteSyncCost, arm as liveArm, touch as liveTouch, isDue, isLive, sessionStats, pendingPages, closeIfOver, timeAdd, timeTotal, wordsToGoal } from './live.js';
 import {
   getFunnyCaption, plain, typo, footnoteOfDay, randomFootnote, gradeFor, GRADES, todayLine,
   MILESTONE_LINES, streakLine, GHOST_LINES, isoWeek, bingoGrid, bingoScore, prognosisLine,
@@ -66,7 +63,7 @@ import {
 import { createPromo } from './promo.js';
 
 /* Version de l'application : la même que VERSION dans sw.js et que data-app-version dans index.html */
-const APP_VERSION = '5.0.2';
+const APP_VERSION = '5.2.0';
 const APP_URL = 'https://lejournaldebord.org/';
 
 /* Garde-fou de mise à jour (son jumeau est dans index.html) : ce script et la page doivent être de la même
@@ -178,7 +175,7 @@ const MONTHS_SHORT = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.',
 const WHATSNEW_KEY = 'jdb_whatsnew';
 const SYNC_KEEP = 20;   // synchros gardées dans l'historique
 const SYNC_PARTS = 6;   // parties détaillées pour chacune
-const WHATSNEW_VER = '6'; // à augmenter pour annoncer une mise à jour à la connexion
+const WHATSNEW_VER = '7'; // à augmenter pour annoncer une mise à jour à la connexion
 
 /** Une icône du jeu défini en tête de index.html (<symbol id="i-…">). */
 function icon(name, cls = '') {
@@ -1576,6 +1573,8 @@ function renderTodayFigures(fc) {
   const pct   = goal > 0 ? clamp(done / goal, 0, 1) * 100 : 0;
   const reached = done > 0 && done >= goal;
   setHTML('tdVal', `<b>${fmt1(Math.max(0, done))}</b> / ${fmt1(goal)}\u00A0p.`);
+  // Le bas de la carte propose de noter autre chose : la question s'adapte quand on a déjà écrit
+  setText('tdOtherQ', typo(done > 0 || rw > 0 || ct > 0 ? 'Autre chose aujourd\'hui ?' : 'Pas d\'écriture aujourd\'hui ?'));
   const ring = document.getElementById('tdRing');
   if (ring) {
     ring.style.setProperty('--p', pct.toFixed(1));
@@ -5427,11 +5426,16 @@ function renderLive() {
     const num = lead ? lead.replace(/^(\+?[\d\s\u00A0\u202F]+)/, '<b>$1</b>') : 'Retouches';
     const more = bits.slice(1);
     if (mins >= 1) more.push(`${fmtDuration(mins)} d'écriture`);
-    html = `<p class="live-head"><span class="live-dot on" aria-hidden="true"></span><b>En direct</b><span class="live-doc">${name}</span></p>
-      <p class="live-num">${num} <span>${since}</span></p>${more.length ? `
-      <p class="live-more">${esc(more.join(' · '))}</p>` : ''}${ask}`;
+    // Ce qu'il reste pour l'objectif du jour, en mots : c'est l'unité dans laquelle on écrit
     const goal = _lastForecast ? _lastForecast.dailyGoal : 0;
     const done = writtenOn(state, todayKey()) + livePending();
+    const toGo = wordsToGoal(goal, done, front.w.wpp);
+    // (objectif atteint : la carte le dit déjà juste au-dessus, on ne le répète pas)
+    const aim = toGo ? `<p class="live-goal">${esc(typo(`Encore ${fmtInt(toGo)} mots environ pour l'objectif du jour.`))}</p>` : '';
+    html = `<p class="live-head"><span class="live-dot on" aria-hidden="true"></span><b>En direct</b><span class="live-doc">${name}</span></p>
+      <p class="live-num">${num} <span>${since}</span></p>${more.length ? `
+      <p class="live-more">${esc(more.join(' · '))}</p>` : ''}
+      ${aim}${ask}`;
     title = `${ask ? 'Plan à vérifier · ' : goal > 0 && done >= goal ? '✓ Objectif du jour · ' : ''}${st.written > 0 ? bits[0].replace(/\u00A0/g, ' ') : 'En direct'} · Le Journal de Bord`;
   } else if (front && front.mode === 'armed') {
     html = `<p class="live-head"><span class="live-dot wait" aria-hidden="true"></span><b>À l'écoute</b><span class="live-doc">${name}</span></p>

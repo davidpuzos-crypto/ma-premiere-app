@@ -714,6 +714,7 @@ button.book:focus-visible { outline-offset: 1px; }
 .live-num b { margin-right: 1px; font-size: 1.45rem; font-weight: 800; letter-spacing: -.03em; color: var(--ink); font-variant-numeric: tabular-nums; }
 .live-num span { white-space: nowrap; }
 .live-more { margin-top: 3px; font-size: .82rem; line-height: 1.4; color: var(--ink-2); }
+.live-goal { margin-top: 3px; font-size: .82rem; line-height: 1.4; font-weight: 600; color: var(--ink); }
 .live-ask { display: flex; align-items: flex-start; gap: 10px; margin-top: 9px; padding-top: 9px; border-top: 1px dashed var(--line-2); font-size: .82rem; line-height: 1.4; color: var(--ink); }
 .live-ask span { flex: 1; min-width: 0; }
 .live-ask .lk-btn { flex: none; font-weight: 700; }

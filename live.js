@@ -357,6 +357,20 @@ export function pendingPages(w) {
   return w ? Math.round((w.pending.written / w.wpp) * 100) / 100 : 0;
 }
 
+/**
+ * Mots qu'il reste à écrire pour atteindre l'objectif du jour, arrondis à la dizaine (une estimation : on ne
+ * promet pas le mot près). 0 quand l'objectif est atteint, ou quand il n'y en a pas.
+ * @param {number} goal  objectif du jour, en pages
+ * @param {number} done  pages écrites aujourd'hui, celles de la séance en cours comprises
+ * @param {number} wpp   mots par page de ce document
+ */
+export function wordsToGoal(goal, done, wpp) {
+  if (!(goal > 0) || !(wpp > 0)) return 0;
+  const left = (goal - Math.max(0, done || 0)) * wpp;
+  if (!(left > 0)) return 0;
+  return Math.max(10, Math.round(left / 10) * 10);
+}
+
 /* ---------- Le temps d'écriture d'une journée ----------
    Une liste plate de secondes depuis minuit : [début, fin, début, fin, …], triée, sans chevauchement.
    Ajouter deux fois le même moment (deux appareils qui suivent la même séance) ne le compte qu'une fois. */
