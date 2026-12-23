@@ -1226,7 +1226,7 @@ export function createWriter(host) {
   function setLocked(why) {
     locked = why;
     if (view) view.setProps({ editable: () => !locked });
-    for (const id of ['wrHist', 'wrTools']) if ($(id)) $(id).classList.toggle('off', !!locked);
+    for (const id of ['wrHist', 'wrTools']) if ($(id)) { $(id).classList.toggle('off', !!locked); $(id).inert = !!locked; }
     refreshTools();
   }
 

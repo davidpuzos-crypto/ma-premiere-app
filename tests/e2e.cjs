@@ -477,7 +477,9 @@ const clone = o => JSON.parse(JSON.stringify(o));
     assert.equal(await page.textContent('#sTotal'), '115');
     assert.equal(await page.textContent('#sWritten'), '38');
     await page.waitForFunction(() => /^33\s%$/.test(document.getElementById('gaugePct').textContent)); // le grand chiffre monte jusqu'à sa valeur
-    assert.ok(await page.isVisible('#journalCard svg.hm-grid'), 'journal et calendrier de régularité visibles');
+    // Rien de noté jour par jour : le journal est là, sans calendrier vide
+    assert.deepEqual([await page.isVisible('#journalCard'), await page.isVisible('#journalCard svg.hm-grid')], [true, false]);
+    assert.match(await page.textContent('#jcEntries'), /Rien pour l'instant/);
     const w0 = await page.evaluate(() => window.__fbStore.writes);
     assert.ok(w0.every(w => w.merge && !w.data.chapters), 'aucune réécriture complète au chargement');
     // Chapitre sans sous-section : pages visibles sans rien déplier
@@ -487,6 +489,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
     let d = await docOf(page, uid);
     assert.equal(d.activity[TODAY], 1);
     assert.equal(d.startDate, '2026-03-03');
+    assert.ok(await page.isVisible('#journalCard svg.hm-grid'), 'le calendrier de régularité arrive avec la première page');
     // Menu ⋯ : statut de relecture
     await page.click('#ch-c2 .btn-more');
     await page.waitForSelector('#chapterMenuModal:not(.hidden)');
@@ -4936,6 +4939,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await openEditor(tab);
     await tab.waitForSelector('#wrBanner:not(.hidden)');
     assert.match(await tab.textContent('#wrBanner'), /ouvert dans un autre onglet/);
+    assert.equal(await tab.$eval('#wrTools', el => el.inert), true, 'la barre d\'outils ne répond pas non plus au clavier');
     assert.equal(await tab.getAttribute('#viewWrite .wr-text', 'contenteditable'), 'false');
     await typeAtEnd(page, ' Écrit dans le premier onglet.');
     await edSave(page);
