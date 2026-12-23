@@ -170,18 +170,20 @@ service cloud.firestore {
       return /databases/$(database)/documents/posts/$(post)/comments/$(cid);
     }
     // Une réaction : chacun·e ne touche qu'à la sienne (Bravo, Courage, Merci)
+    function dropsMyReaction() { return !(request.auth.uid in request.resource.data.r); }
     function isReaction() {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['r'])
         && request.resource.data.r is map && request.resource.data.r.size() <= 3000
         && request.resource.data.r.diff(resource.data.r).affectedKeys().hasOnly([request.auth.uid])
         && (!(request.auth.uid in request.resource.data.r) || request.resource.data.r[request.auth.uid] in ['b', 'c', 'm']);
     }
-    // Le compteur de réponses suit les réponses : +1 avec une réponse créée dans le même envoi, -1 avec une réponse supprimée
+    // Le compteur de réponses suit les réponses : +1 avec une réponse créée dans le même envoi, -1 avec une réponse
+    // supprimée. Cent réponses au plus par publication.
     function isReplyCount(post) {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nc', 'lc'])
         && request.resource.data.lc is string && request.resource.data.lc.matches('^[0-9]{13}-[a-z0-9]{8}$')
         && (
-          (request.resource.data.nc == resource.data.nc + 1
+          (request.resource.data.nc == resource.data.nc + 1 && request.resource.data.nc <= 100
             && !exists(replyPath(post, request.resource.data.lc)) && existsAfter(replyPath(post, request.resource.data.lc)))
           || (request.resource.data.nc == resource.data.nc - 1 && request.resource.data.nc >= 0
             && exists(replyPath(post, request.resource.data.lc)) && !existsAfter(replyPath(post, request.resource.data.lc)))
@@ -193,7 +195,8 @@ service cloud.firestore {
       allow list: if signedIn() && request.query.limit <= 100;
       allow create: if isMember() && okPostId(post) && okPost(request.resource.data)
         && rateAfter().lp == post && rateAfter().pa == request.time;
-      allow update: if signedIn() && ((isReaction() && isMember()) || isReplyCount(post));
+      // Réagir demande d'être membre ; retirer sa réaction reste possible après un départ ou une exclusion
+      allow update: if signedIn() && ((isReaction() && (dropsMyReaction() || isMember())) || isReplyCount(post));
       allow delete: if isMe(resource.data.uid) || isAdmin();
 
       match /comments/{cid} {
@@ -201,6 +204,8 @@ service cloud.firestore {
         allow list: if signedIn() && request.query.limit <= 200;
         allow create: if isMember()
           && cid.matches('^[0-9]{13}-[a-z0-9]{8}$')
+          && int(cid.split('-')[0]) > request.time.toMillis() - 900000
+          && int(cid.split('-')[0]) < request.time.toMillis() + 900000
           && request.resource.data.keys().hasOnly(['uid', 'name', 't', 'at'])
           && request.resource.data.keys().hasAll(['uid', 'name', 't', 'at'])
           && request.resource.data.uid == request.auth.uid
