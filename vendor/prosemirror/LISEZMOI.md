@@ -1,8 +1,8 @@
 # ProseMirror
 
 Moteur d'édition de texte de Marijn Haverbeke, celui qu'utilisent de nombreux éditeurs en ligne. Il sert à
-l'éditeur du Journal (« Écrire ») : saisie, mise en forme, annuler et rétablir, listes, notes de bas de page,
-rechercher et remplacer. Le texte reste dans le navigateur : ce moteur n'envoie rien nulle part.
+l'éditeur du Journal (« Écrire ») : saisie, mise en forme, annuler et rétablir, listes, tableaux, notes de bas
+de page, rechercher et remplacer. Le texte reste dans le navigateur : ce moteur n'envoie rien nulle part.
 
 - Licence : MIT (fichier `LICENSE`, la même pour tous les paquets ci-dessous)
 - Source : https://prosemirror.net (code : https://github.com/ProseMirror)
@@ -20,6 +20,7 @@ rechercher et remplacer. Le texte reste dans le navigateur : ce moteur n'envoie 
 - `prosemirror-dropcursor` 1.8.4
 - `prosemirror-gapcursor` 1.4.1
 - `prosemirror-search` 1.1.2
+- `prosemirror-tables` 1.8.5
 - `orderedmap` 2.1.1
 - `rope-sequence` 1.3.4
 - `w3c-keyname` 2.2.8
@@ -28,7 +29,7 @@ rechercher et remplacer. Le texte reste dans le navigateur : ce moteur n'envoie 
 modification de leur code :
 
 ```bash
-npm install esbuild prosemirror-state prosemirror-view prosemirror-model prosemirror-transform prosemirror-commands prosemirror-keymap prosemirror-history prosemirror-schema-list prosemirror-inputrules prosemirror-dropcursor prosemirror-gapcursor prosemirror-search
+npm install esbuild prosemirror-state prosemirror-view prosemirror-model prosemirror-transform prosemirror-commands prosemirror-keymap prosemirror-history prosemirror-schema-list prosemirror-inputrules prosemirror-dropcursor prosemirror-gapcursor prosemirror-search prosemirror-tables
 ```
 
 ```bash
@@ -40,4 +41,4 @@ Pour mettre à jour : refaire ces deux commandes avec des versions plus récente
 puis relancer les tests (`node tests/core.test.mjs` et `node tests/e2e.cjs`).
 
 Empreinte SHA-256 :
-b1f3051f9eb0c7e8f2726d07fc9a633bdea559a7943521c4946d100434865d4f  pm.js
+acbb86f2b363a820f98cc674cf5e8db54e8e6482bc95c7ca848ee44981dde27e  pm.js

@@ -2387,6 +2387,27 @@ console.log('paper.js : la feuille de l\'éditeur OK');
   assert.equal(cloud.has(`users/moi/texts/c1/v/${kept1.id}`), false);
   assert.equal(cloud.get('users/moi/texts/c1').vers.some(v => v.id === kept1.id), false);
 
+  // Un texte avec un tableau change de forme : une version du site qui ne sait pas les afficher n'y touchera pas
+  {
+    const withTable = { type: 'doc', content: [{ type: 'table', content: [{ type: 'table_row', content: ['a', 'b'].map(x => ({ type: 'table_cell', attrs: { colspan: 1, rowspan: 1, colwidth: null }, content: [{ type: 'paragraph', attrs: { align: null }, content: [{ type: 'text', text: x }] }] })) }] }, { type: 'paragraph', attrs: { align: null } }] };
+    await a.save('ct', { doc: docOf('Un mot sur "type":"table", écrit dans le texte.'), w: 8, c: 40, title: 'T' });
+    await a.push('ct');
+    assert.equal(cloud.get('users/moi/texts/ct').v, 1, 'un texte qui en parle seulement garde la première forme');
+    await a.save('ct', { doc: withTable, w: 2, c: 2, title: 'T' });
+    const ver = await a.keep('ct', withTable, 2, 'Avec tableau');
+    await a.push('ct');
+    assert.equal(cloud.get('users/moi/texts/ct').v, 2);
+    assert.equal(cloud.get(`users/moi/texts/ct/v/${ver.id}`).v, 2);
+    const other = device('appareilt');
+    await other.open();
+    await other.setMode('account');
+    assert.equal((await other.refresh('ct')).kind, 'first');
+    assert.deepEqual((await other.load('ct')).doc, withTable, 'relu à l\'identique sur un autre appareil');
+    await a.save('ct', { doc: docOf('Sans tableau.'), w: 2, c: 13, title: 'T' });
+    await a.push('ct');
+    assert.equal(cloud.get('users/moi/texts/ct').v, 1, 'le tableau retiré, toutes les versions le lisent');
+  }
+
   // Un texte du compte illisible ici (site plus récent ailleurs, contenu abîmé) n'est jamais remplacé
   for (const bad of [{ v: 99, body: '{}' }, { v: 1, z: Bytes.fromUint8Array(new Uint8Array([1, 2, 3])) }, { v: 1, body: 'pas du JSON' }]) {
     const doc = { ...bad, rev: 50, at: 1, w: 9, c: 9, dev: 'x', title: 'T', vers: [] };
