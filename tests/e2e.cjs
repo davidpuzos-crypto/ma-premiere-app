@@ -2205,7 +2205,12 @@ const clone = o => JSON.parse(JSON.stringify(o));
     const a = await newPage(browser, { user: { uid, email: 'maj@example.com' }, store: { [`users/${uid}/thesis/main`]: V1_DOC }, seenNews: false });
     await a.page.goto(BASE);
     await a.page.waitForSelector('#whatsNewModal:not(.hidden)');
-    assert.match(await a.page.textContent('#wnTitle'), /Votre date de fin/);
+    assert.match(await a.page.textContent('#wnTitle'), /Vos mots, en direct/);
+    // Quatre nouveautés à lire, toutes écrites (pas de ligne vide ni de gabarit oublié)
+    const news = await a.page.$$eval('#whatsNewModal .wn-list li:not(.hidden)', els => els.map(e => e.textContent.trim()));
+    assert.equal(news.length, 4);
+    assert.ok(news.every(t => t.length > 60 && !/undefined|\$\{|\{indent\}/.test(t)), news.join(' | '));
+    assert.match(news[0], /^Google Docs, en direct\./);
     assert.equal(await a.page.isVisible('#wnPromo'), false, 'la promo n\'est pas annoncée tant qu\'elle est fermée');
     assert.equal(await a.page.textContent('#sWritten'), '38', 'les données sont intactes derrière l\'annonce');
     await a.page.click('#whatsNewModal >> text=C\'est parti');
