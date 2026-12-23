@@ -7,27 +7,35 @@
    Chaque lecteur renvoie les titres dans l'ordre, avec leurs mots
    et leurs signes : { segments, frontWords, frontChars, kind }.
 ============================================================ */
-import { countWords, signs } from './outline.js';
+import { countWords, signs, LIST_ITEM } from './outline.js';
 
+/* Chaque partie garde aussi son texte, paragraphe par paragraphe (t, frontT) : des lignes qui se suivent
+   n'en font qu'un ; une ligne vide ou un élément de liste (raw = la ligne telle qu'écrite) en ouvre un autre. */
 function collector() {
   const segments = [];
   let cur = null;
   let frontWords = 0;
   let frontChars = 0;
+  const frontT = [];
+  let para = [];
+  const endPara = () => { if (para.length) { (cur ? cur.t : frontT).push(para.join(' ')); para = []; } };
   return {
     head(level, title) {
       const t = String(title).replace(/\s+/g, ' ').trim();
       if (!t) return;
-      cur = { level: Math.max(1, Math.min(9, level)), title: t.slice(0, 200), words: countWords(t), chars: signs(t) };
+      endPara();
+      cur = { level: Math.max(1, Math.min(9, level)), title: t.slice(0, 200), words: countWords(t), chars: signs(t), t: [t] };
       segments.push(cur);
     },
-    text(s) {
+    text(s, raw = '') {
       const n = countWords(s);
-      if (!n) return;
+      if (!n) { endPara(); return; }
+      if (LIST_ITEM.test(raw)) endPara();
       const c = signs(s) + 1;
       if (cur) { cur.words += n; cur.chars += c; } else { frontWords += n; frontChars += c; }
+      para.push(s);
     },
-    done: kind => ({ segments, frontWords, frontChars, kind }),
+    done: kind => { endPara(); return { segments, frontWords, frontChars, frontT, kind }; },
   };
 }
 
@@ -63,7 +71,7 @@ export function parseTypst(text) {
     if (/^#(let|set|show|import|include)\b/.test(t)) { depth = Math.max(0, balance(t)); continue; }
     const h = /^(=+)\s+(.+)$/.exec(t);
     if (h) { out.head(h[1].length, typstClean(h[2])); continue; }
-    out.text(typstClean(t));
+    out.text(typstClean(t), t);
   }
   return out.done('typst');
 }
@@ -90,7 +98,7 @@ export function parseOrg(text) {
       out.head(h[1].length, clean(title));
       continue;
     }
-    out.text(clean(t));
+    out.text(clean(t), t);
   }
   return out.done('org');
 }
@@ -110,7 +118,7 @@ export function parseAsciidoc(text) {
     const clean = s => s.replace(/footnote:\[([^\]]*)\]/g, ' $1 ').replace(/https?:\/\/\S+\[([^\]]*)\]/g, '$1').replace(/<<[^,>]*,?([^>]*)>>/g, '$1').replace(/^\|/, ' ').replace(/\s\|/g, ' ');
     const h = /^(={1,6}|#{1,6})\s+(\S.*)$/.exec(t);
     if (h) { out.head(h[1].length, clean(h[2])); continue; }
-    out.text(clean(t));
+    out.text(clean(t), t);
   }
   return out.done('asciidoc');
 }
@@ -155,7 +163,7 @@ export function parseRst(text) {
       continue;
     }
     if (rule(t) || /^:[\w -]+:/.test(t) || /^\+[-=+]+\+$/.test(t) || /^(={2,}\s+)+={2,}$/.test(t)) continue;
-    out.text(t.replace(/^\.\. \[[^\]]*\]/, ' ').replace(/\[[^\]]*\]_/g, ' ').replace(/:[\w-]+:`([^`]*)`/g, '$1').replace(/[*`|]/g, ' '));
+    out.text(t.replace(/^\.\. \[[^\]]*\]/, ' ').replace(/\[[^\]]*\]_/g, ' ').replace(/:[\w-]+:`([^`]*)`/g, '$1').replace(/[*`|]/g, ' '), t);
   }
   return out.done('rst');
 }
@@ -268,6 +276,7 @@ export function parseRtf(text) {
   let ssNum = 0;
   let ssName = '';
   let pendingNotes = 0;
+  let pendingNoteText = [];
   let note = '';
   let skipChars = 0;
   const begin = () => { if (!para) para = { parts: [], chars: 0, bold: 0, sizes: new Map() }; };
@@ -277,11 +286,12 @@ export function parseRtf(text) {
       let size = 12;
       let best = -1;
       if (para) for (const [z, c] of para.sizes) if (c > best) { best = c; size = z; }
-      paras.push({ text: txt, words: countWords(txt), notes: pendingNotes, style: styles.get(pp.style) || '', outline: pp.outline, size,
+      paras.push({ text: txt, words: countWords(txt), notes: pendingNotes, noteText: pendingNoteText, style: styles.get(pp.style) || '', outline: pp.outline, size,
         bold: !!para && para.chars > 0 && para.bold >= para.chars * 0.9, center: pp.center, table: pp.table });
     }
     para = null;
     pendingNotes = 0;
+    pendingNoteText = [];
   };
   const emit = ch => {
     if (skipChars > 0) { skipChars--; return; }
@@ -302,7 +312,7 @@ export function parseRtf(text) {
     if (c === '{') { stack.push(st); st = { ...st }; if (st.mode === 'sstop') { st.mode = 'ss'; ssNum = 0; ssName = ''; } i++; continue; }
     if (c === '}') {
       if (st.mode === 'ss' && stack.length && stack[stack.length - 1].mode === 'sstop') styles.set(ssNum, ssName.replace(/;\s*$/, '').trim().toLowerCase());
-      if (st.mode === 'note' && stack.length && stack[stack.length - 1].mode !== 'note') { pendingNotes += countWords(note); note = ''; }
+      if (st.mode === 'note' && stack.length && stack[stack.length - 1].mode !== 'note') { pendingNotes += countWords(note); pendingNoteText.push(note); note = ''; }
       st = stack.pop() || { mode: 'body', uc: 1, bold: false, size: 12 };
       i++;
       continue;

@@ -1248,3 +1248,113 @@ Fin.
   assert.match(F.resolveTypst('main.typ', new Map([['main.typ', '#include "chap/un.typ"\n= Fin'], ['chap/un.typ', '= Un\nTexte.']])), /= Un\nTexte\.[\s\S]*= Fin/);
 }
 console.log('formats.js : autres formats OK');
+
+// ── Empreintes : écrit, retravaillé, coupé (prints.js) ─────────────────────
+{
+  const P = await import('../prints.js');
+  const O2 = await import('../outline.js');
+  // Une empreinte ne dépend ni de la casse, ni des accents, ni de la ponctuation, ni des chiffres
+  assert.equal(P.sentencePrint('Le pont suspendu, en 1823, fut « achevé ».'), P.sentencePrint('le pont suspendu en 1824 fut "acheve"'));
+  assert.equal(P.sentencePrint('une conti-\nnuité'), P.sentencePrint('une continuité'), 'césure de fin de ligne');
+  assert.notEqual(P.sentencePrint('Le pont suspendu'), P.sentencePrint('Le pont suspendus'));
+  assert.equal(P.sentencePrint('( ; ) …'), 0, 'ni lettre ni chiffre : pas d\'empreinte');
+  assert.notEqual(P.sentencePrint('12 (3) ; 4.'), P.sentencePrint('12 (3) ; 5.'), 'une ligne de chiffres se reconnaît à ses chiffres');
+  // Les mots des phrases sont les mots du texte
+  const sample = 'Première phrase, assez courte. Deuxième phrase : elle continue ; puis s\'arrête ! Et la troisième ?\nUne ligne de tableau\n12 345';
+  const ss = P.sentences(sample);
+  assert.equal(ss.reduce((a, x) => a + x[1], 0), O2.countWords(sample));
+  assert.equal(ss.length, 7);
+  // Longue suite sans ponctuation : redécoupée, et l'insertion d'un mot ne change que le morceau touché
+  const words = Array.from({ length: 400 }, (_, i) => 'mot' + (i * 7919 % 1000).toString(36));
+  const longA = P.sentences(words.join(' '));
+  const longB = P.sentences([...words.slice(0, 200), 'intrus', ...words.slice(200)].join(' '));
+  assert.ok(longA.length >= 6 && longA.every(x => x[1] <= 60));
+  assert.equal(longA.reduce((a, x) => a + x[1], 0), 400);
+  const setA = new Set(longA.map(x => x[0]));
+  assert.ok(longB.filter(x => !setA.has(x[0])).length <= 2, 'un mot inséré ne décale pas tout le découpage');
+
+  const doc = paras => { const p = P.printer(); paras.forEach((t, i) => p.add(t, Array.isArray(t) ? 0 : i)); return p.done(); };
+  // Un rang écrit en lettres (les chiffres ne comptent pas dans une empreinte) : chaque phrase est unique
+  const rank = i => { let t = ''; do { t = String.fromCharCode(97 + (i % 26)) + t; i = Math.floor(i / 26); } while (i > 0); return t; };
+  const mk = (n, tag) => Array.from({ length: n }, (_, i) => `Phrase ${tag} numéro ${rank(i)} qui compte dix mots tout rond.`);
+  const base = mk(40, 'socle');       // 40 phrases de 10 mots
+  const a = doc(base);
+  assert.equal(P.printWords(a), 400);
+  // Rien n'a changé
+  let d = P.comparePrints(a, doc(base));
+  assert.deepEqual([d.written, d.reworked, d.cut, d.moved, d.kept], [0, 0, 0, 0, 400]);
+  assert.equal(d.similar, 1);
+  // Ajout pur
+  d = P.comparePrints(a, doc([...base.slice(0, 20), ...mk(6, 'neuve'), ...base.slice(20)]));
+  assert.deepEqual([d.written, d.reworked, d.cut, d.moved], [60, 0, 0, 0]);
+  // Coupe pure
+  d = P.comparePrints(a, doc([...base.slice(0, 10), ...base.slice(15)]));
+  assert.deepEqual([d.written, d.reworked, d.cut, d.moved], [0, 0, 50, 0]);
+  // Réécriture à longueur égale : rien d'écrit en plus, rien de coupé
+  d = P.comparePrints(a, doc([...base.slice(0, 10), ...mk(5, 'refaite'), ...base.slice(15)]));
+  assert.deepEqual([d.written, d.reworked, d.cut], [0, 50, 0]);
+  // Réécriture qui allonge : la différence est écrite
+  d = P.comparePrints(a, doc([...base.slice(0, 10), ...mk(8, 'refaite'), ...base.slice(15)]));
+  assert.deepEqual([d.written, d.reworked, d.cut], [30, 50, 0]);
+  // Réécriture qui raccourcit : la différence est coupée
+  d = P.comparePrints(a, doc([...base.slice(0, 10), ...mk(2, 'refaite'), ...base.slice(15)]));
+  assert.deepEqual([d.written, d.reworked, d.cut], [0, 20, 30]);
+  // Un passage déplacé n'est ni écrit ni coupé
+  d = P.comparePrints(a, doc([...base.slice(5, 30), ...base.slice(0, 5), ...base.slice(30)]));
+  assert.deepEqual([d.written, d.reworked, d.cut, d.moved], [0, 0, 0, 50]);
+  // Écrire à un endroit et couper à un autre ne se compensent pas
+  d = P.comparePrints(a, doc([...base.slice(0, 5), ...mk(4, 'neuve'), ...base.slice(5, 30), ...base.slice(34)]));
+  assert.deepEqual([d.written, d.reworked, d.cut], [40, 0, 40]);
+  // written - cut = écart du nombre de mots, toujours
+  for (const b of [doc([...mk(3, 'x'), ...base.slice(7, 22), ...mk(9, 'y'), ...base.slice(30)]), doc(mk(12, 'tout autre')), doc([])]) {
+    d = P.comparePrints(a, b);
+    assert.equal(d.written - d.cut, P.printWords(b) - 400);
+    assert.equal(d.kept + d.moved + d.written + d.reworked, P.printWords(b));
+  }
+  // Document sans rapport : presque rien en commun
+  assert.ok(P.comparePrints(a, doc(mk(40, 'ailleurs'))).similar < 0.05);
+  // Phrases identiques répétées (« Voir plus haut. ») : appariées une à une
+  d = P.comparePrints(doc(['Voir plus haut.', ...base.slice(0, 3), 'Voir plus haut.']), doc(['Voir plus haut.', ...base.slice(0, 3), 'Voir plus haut.', 'Voir plus haut.']));
+  assert.deepEqual([d.written, d.cut, d.moved], [3, 0, 0]);
+  // Texte très répétitif (les mêmes phrases d'un paragraphe à l'autre) : réécrire un paragraphe sur trois, sur place,
+  // reste « retravaillé », et couper un paragraphe sur quatre reste « coupé »
+  const filler = ['Les ponts suspendus sont anciens.', 'Leur histoire reste mal connue.', 'Cette thèse la reprend en détail.', 'Le corpus réunit trois fonds.'];
+  const para = k => [filler[k % 4], filler[(k + 1) % 4], filler[(k * 3 + 2) % 4]];
+  const rep = Array.from({ length: 60 }, (_, k) => para(k));
+  const repA = doc(rep.flat());
+  d = P.comparePrints(repA, doc(rep.map((x, k) => (k % 3 ? x : x.map(t => t.split(' ').reverse().join(' ').replace(/[a-zà-ÿ]{3,}/g, w => [...w].reverse().join(''))))).flat()));
+  assert.equal(d.written, 0);
+  assert.equal(d.cut, 0);
+  assert.equal(d.reworked, P.printWords(doc(rep.filter((x, k) => k % 3 === 0).flat())));
+  d = P.comparePrints(repA, doc(rep.filter((x, k) => k % 4).flat()));
+  assert.deepEqual([d.written, d.reworked, d.cut], [0, 0, P.printWords(doc(rep.filter((x, k) => k % 4 === 0).flat()))]);
+  // Un passage déplacé au milieu d'un texte par ailleurs modifié : toujours ni écrit ni coupé
+  d = P.comparePrints(a, doc([...base.slice(0, 8), ...mk(2, 'neuve'), ...base.slice(12, 30), ...base.slice(8, 12), ...base.slice(30, 38)]));
+  assert.deepEqual([d.written, d.reworked, d.cut, d.moved], [20, 0, 20, 40]);
+  // Par partie : ce qui est écrit va à la partie où se trouve le texte ; ce qui est coupé, à celle où il était
+  const parted = (list) => { const p = P.printer(); list.forEach(([t, s]) => p.add(t, s)); return p.done(); };
+  const pa = parted([...base.slice(0, 10).map(t => [t, 0]), ...base.slice(10, 20).map(t => [t, 1]), ...base.slice(20, 30).map(t => [t, 2])]);
+  const pb = parted([...base.slice(0, 10).map(t => [t, 0]), ...mk(3, 'neuve').map(t => [t, 0]), ...base.slice(10, 14).map(t => [t, 1]), ...base.slice(18, 20).map(t => [t, 1]), ...base.slice(20, 30).map(t => [t, 2])]);
+  d = P.comparePrints(pa, pb);
+  assert.deepEqual(d.parts.get(0), { written: 30, reworked: 0, cut: 0 });
+  assert.deepEqual(d.parts.get(1), { written: 0, reworked: 0, cut: 40 });
+  assert.equal(d.parts.has(2), false);
+  // Mêmes lettres, un mot de moins (« aujourd hui » corrigé en « aujourd'hui ») : un mot coupé, rien de retravaillé
+  d = P.comparePrints(doc(['Il pleut aujourd hui sur le pont.', base[0]]), doc(['Il pleut aujourd\'hui sur le pont.', base[0]]));
+  assert.deepEqual([d.written, d.reworked, d.cut, d.kept], [0, 0, 1, 16]);
+  // Identifiant d'un jeu d'empreintes : stable, sensible au contenu
+  assert.equal(P.printsId(a), P.printsId(doc(base)));
+  assert.notEqual(P.printsId(a), P.printsId(doc(base.slice(1))));
+  // Deux titres fusionnés : leurs phrases changent de partie
+  const mv = P.printer(); mv.add(base[0], 0); mv.add(base[1], 1); mv.add(base[2], 1); mv.move(1, 0);
+  assert.deepEqual([...mv.done().seg], [0, 0, 0]);
+  // Vitesse : une thèse de 400 pages (180 000 mots)
+  const big = mk(18000, 'longue');
+  const t0 = Date.now();
+  const A = doc(big);
+  const B = doc([...big.slice(0, 9000), ...mk(300, 'ajout'), ...big.slice(9000, 17000)]);
+  d = P.comparePrints(A, B);
+  assert.deepEqual([d.written, d.reworked, d.cut], [3000, 0, 10000]);
+  assert.ok(Date.now() - t0 < 3000, 'comparaison rapide');
+}
+console.log('prints.js : empreintes OK');

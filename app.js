@@ -13,6 +13,7 @@
      pdfdoc.js   du texte d'un PDF au plan : signets, titres balisés, mise en forme
      links.js    les liens de partage (Google Docs, Dropbox, lien direct)
      formats.js  les autres formats (RTF, Typst, Org, AsciiDoc, projets en plusieurs fichiers)
+     prints.js   les empreintes du texte : ce qui a été écrit, retravaillé, coupé
      promo.js    la promo (fiches, classement, fil)
 ============================================================ */
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
@@ -42,12 +43,13 @@ import {
   nthWritingDay, pagesOn, sumRange, hasNotes, streak, bestStreak,
   forecast, weeklyPages, bestWeek, spanWords, schedule, normalizeTitle, normalizeFull, titleScore, clamp, distribute,
   parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, hasJoker, jokersInWeek, entryKind, kindTag, isPauseKind,
-  isActiveDay, weeklyChallenge,
+  isActiveDay, weeklyChallenge, writtenOn, reworkedOn, cutOn, workedOn, writtenRange, reworkedRange,
 } from './core.js';
 import { buildICS, googleCalendarUrl, byDay } from './ics.js';
 import { parseDocumentFile, parsePasted, analyzePdf, parseProjectFiles } from './docx.js';
 import { parseLink, gdocKey, dispositionName, shortHash } from './links.js';
 import { buildOutline } from './outline.js';
+import { comparePrints, pickPrints, printsId, printWords } from './prints.js';
 import {
   getFunnyCaption, plain, typo, footnoteOfDay, randomFootnote, gradeFor, GRADES, todayLine,
   MILESTONE_LINES, streakLine, GHOST_LINES, isoWeek, bingoGrid, bingoScore, prognosisLine,
@@ -206,13 +208,15 @@ function defaultState() {
     pauses: [],              // périodes hors rédaction : [{ from, to, kind }]
     defis: { won: [], off: false }, // défis de la semaine relevés, ou proposition désactivée
     // Journal
-    activity: {},            // { 'AAAA-MM-JJ': pages écrites ce jour }
+    activity: {},            // { 'AAAA-MM-JJ': pages écrites ce jour, coupes déduites }
+    rework: {},              // { 'AAAA-MM-JJ': pages retravaillées ce jour } (mesuré à la synchro, voir prints.js)
+    cuts: {},                // { 'AAAA-MM-JJ': pages coupées ce jour }
     journal: {},             // { 'AAAA-MM-JJ': [ { p, s, n, m, t } ] }
     trackedSince: null,
     // Synchro Word
-    docFiles: {},            // { cléFichier: { name, at, inclWords, wpp, scope, level, mtime, size, pv, src, pages, k, gdoc, sig } }
+    docFiles: {},            // { cléFichier: { name, at, inclWords, wpp, scope, level, mtime, size, pv, src, pages, k, gdoc, sig, fp } }
     docIgnore: [],           // parties du document que l'utilisateur a choisi d'ignorer
-    syncLog: [],             // dernières synchros : [{ t, k, n, d, a, p, w, c: [{ n: partie, d: pages }], x }] (voir logSync)
+    syncLog: [],             // dernières synchros : [{ t, k, n, d, a, p, w, c: [{ n: partie, d: pages }], x, r, u, f, ww, rw, cw }] (voir logSync)
   };
 }
 
@@ -294,6 +298,12 @@ function normalizeState(d) {
       if (isDayKey(k) && Number.isFinite(Number(v))) s.activity[k] = Number(v);
     }
   }
+  for (const f of ['rework', 'cuts']) {
+    if (!isObj(d[f])) continue;
+    for (const [k, v] of Object.entries(d[f])) {
+      if (isDayKey(k) && Number(v) > 0) s[f][k] = Math.min(9999, Math.round(Number(v) * 100) / 100);
+    }
+  }
   if (isObj(d.journal)) {
     for (const [k, arr] of Object.entries(d.journal)) {
       if (!isDayKey(k) || !Array.isArray(arr)) continue;
@@ -352,6 +362,8 @@ function normalizeState(d) {
     // Fichier lié par son adresse (Dropbox, lien direct) : toujours en https
     url: typeof f.url === 'string' && /^https:\/\/[^\s<>"']{4,800}$/.test(f.url) ? f.url : null,
     sig: typeof f.sig === 'string' && /^[a-z0-9.]{1,40}$/.test(f.sig) ? f.sig : null,
+    // Identifiant des empreintes du texte à la dernière synchro (elles-mêmes restent sur l'appareil qui a lu le document)
+    fp: typeof f.fp === 'string' && /^[a-z0-9-]{1,24}$/.test(f.fp) ? f.fp : null,
   });
   if (isObj(d.docFiles)) {
     for (const [k, f] of Object.entries(d.docFiles)) {
@@ -376,6 +388,13 @@ function normalizeState(d) {
       w: Number.isFinite(e.w) ? Math.round(e.w) : null,
       c: (Array.isArray(e.c) ? e.c : []).filter(x => isObj(x) && typeof x.n === 'string' && Number.isFinite(x.d)).slice(0, SYNC_PARTS).map(x => ({ n: x.n.slice(0, 60), d: num(x.d) })),
       x: ['new', 'plan'].includes(e.x) ? e.x : '',
+      // Pages retravaillées et coupées ; empreintes après la synchro ; mots écrits, retravaillés, coupés (null : non mesuré)
+      r: Math.max(0, num(e.r)),
+      u: Math.max(0, num(e.u)),
+      f: typeof e.f === 'string' && /^[a-z0-9-]{1,24}$/.test(e.f) ? e.f : '',
+      ww: Number.isFinite(e.ww) ? Math.max(0, Math.round(e.ww)) : null,
+      rw: Number.isFinite(e.rw) ? Math.max(0, Math.round(e.rw)) : 0,
+      cw: Number.isFinite(e.cw) ? Math.max(0, Math.round(e.cw)) : 0,
     })).slice(-SYNC_KEEP);
   }
   return s;
@@ -402,6 +421,8 @@ function serializeState() {
     pauses:         state.pauses,
     defis:          state.defis,
     activity:       state.activity,
+    rework:         state.rework,
+    cuts:           state.cuts,
     journal:        state.journal,
     trackedSince:   state.trackedSince,
     docFiles:       state.docFiles,
@@ -645,7 +666,7 @@ const stampOf = d => `${(d && d.updatedAt) || ''}|${(d && d.clientId) || ''}`;
    entier sans les champs v2. Chaque appareil garde donc une copie
    locale de ces champs et les restaure si besoin. */
 const V2_FIELDS = ['deadline', 'deadlineMonth', 'marginDays', 'writingDays', 'dailyGoal', 'introLast', 'sessionTime',
-  'sessionMinutes', 'activity', 'journal', 'trackedSince', 'docFiles', 'docIgnore', 'syncLog', 'slots', 'alarmMin', 'meetWeeks', 'pauses', 'defis'];
+  'sessionMinutes', 'activity', 'rework', 'cuts', 'journal', 'trackedSince', 'docFiles', 'docIgnore', 'syncLog', 'slots', 'alarmMin', 'meetWeeks', 'pauses', 'defis'];
 const backupKey = () => 'jdb_v2_' + (currentUser && currentUser.uid);
 
 function backupV2() {
@@ -715,7 +736,7 @@ async function _doFirestoreSave(replace = false) {
     if (replace) await setDoc(userDocRef(), payload);
     else {
       // En fusion, une table vide remplacerait celle du serveur : on ne l'envoie pas
-      for (const k of ['activity', 'journal', 'docFiles']) {
+      for (const k of ['activity', 'rework', 'cuts', 'journal', 'docFiles']) {
         if (isObj(payload[k]) && !Object.keys(payload[k]).length) delete payload[k];
       }
       await setDoc(userDocRef(), payload, { merge: true });
@@ -750,6 +771,7 @@ function stopSync() {
   _serverSynced = false;
   _pendingRemote = null;
   _linked = [];
+  _prints.clear();
   _pendingReview = null;
   Object.assign(_syncState, { at: 0, refused: 0, failed: 0, error: '' });
   _slotsChecked = false;
@@ -876,6 +898,7 @@ function onFirstLoad(isNew) {
   render();
   syncTitleInput();
   handleUrlAction();
+  initPrints();
   initLinkedFiles();
   handleIncoming();
   // Nouveau compte : aucune fenêtre. Compte existant : l'annonce de la mise à jour, une seule fois,
@@ -1035,6 +1058,25 @@ function addActivity(delta, day = todayKey()) {
   const v = (Number(state.activity[day]) || 0) + delta;
   state.activity[day] = Math.round(v * 100) / 100;
   scheduleJournalRender();
+}
+
+/** Pages retravaillées ('rework') ou coupées ('cuts') ce jour-là, mesurées par une synchro. */
+function addWork(field, pages, day = todayKey()) {
+  if (!(pages > 0)) return;
+  if (!state.trackedSince || day < state.trackedSince) state.trackedSince = day;
+  state[field][day] = Math.round(((Number(state[field][day]) || 0) + pages) * 100) / 100;
+  scheduleJournalRender();
+}
+
+/** « +2,3 p. écrites », « 4,1 p. retravaillées », « 0,5 p. coupée » : ce qu'une journée ou une synchro a fait du texte. */
+function workBits(written, reworked, cut) {
+  const say = (v, word) => `${fmt1(v)}\u00A0p. ${word}${v >= 1.95 ? 's' : ''}`;
+  const bits = [];
+  if (written >= 0.05) bits.push('+' + say(written, 'écrite'));
+  else if (written <= -0.05) bits.push('−' + say(-written, 'retirée'));
+  if (reworked >= 0.05) bits.push(say(reworked, 'retravaillée'));
+  if (cut >= 0.05) bits.push(say(cut, 'coupée'));
+  return bits;
 }
 
 /* Partie « en cours » : la dernière sur laquelle des pages ont été notées.
@@ -3325,7 +3367,7 @@ async function handleDocxFile(file, handle = null) {
   setDocxBusy(true);
   const busy = toast(`Lecture de ${trunc(file.name, 40)}…`, '', { key: 'docx', duration: 300000 });
   try {
-    routeDocument(await parseDocumentFile(file, readOptions(file.name, busy)), file, handle);
+    routeDocument(await readDocument(file, readOptions(file.name, busy)), file, handle);
   } catch (e) {
     if (e && e.code === 'gdoc-shortcut' && e.link) {
       // Raccourci de Google Drive pour ordinateur : on lie le document qu'il désigne
@@ -3358,7 +3400,7 @@ async function handleDocxFiles(list) {
   const input = document.getElementById('docxInput');
   setDocxError('');
   let res = null;
-  try { res = await parseProjectFiles(items.map(x => x.file)); }
+  try { [res] = await Promise.all([parseProjectFiles(items.map(x => x.file)), _printsReady]); }
   catch (e) { console.error('projet :', e); showDocxFailure(DOC_ERRORS[e && e.code] || 'Lecture impossible de ces fichiers.'); if (input) input.value = ''; return; }
   if (input) input.value = '';
   if (res) {
@@ -3881,6 +3923,136 @@ function docxComparable(m) {
     && String(m.level) === String(m.known.level || 'legacy');
 }
 
+/* ---------- Empreintes du document : écrit, retravaillé, coupé ----------
+   À chaque synchro, le texte des parties suivies est réduit à une empreinte par phrase (prints.js). Comparées à
+   celles de la synchro précédente, elles disent ce qui a été écrit, retravaillé et coupé, là où le nombre de mots
+   ne dit que de combien le texte a grandi. Les empreintes restent sur cet appareil (IndexedDB), comme le document
+   lui-même ; le compte n'en garde que l'identifiant (docFiles[].fp), pour savoir si un autre appareil a
+   synchronisé entre-temps. */
+const _prints = new Map();            // clé du document → { id, words, h, w } : sa dernière synchro sur cet appareil
+let _printsReady = Promise.resolve(); // tenu quand elles sont relues, à l'ouverture
+let _printsDb = null;
+
+function printsDb() {
+  if (!_printsDb) {
+    _printsDb = new Promise((resolve, reject) => {
+      const req = indexedDB.open('jdb-prints', 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('docs');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    _printsDb.catch(() => { _printsDb = null; });
+  }
+  return _printsDb;
+}
+
+function initPrints() {
+  _prints.clear();
+  const owner = currentUser && currentUser.uid;
+  if (!owner || !('indexedDB' in window)) { _printsReady = Promise.resolve(); return; }
+  _printsReady = (async () => {
+    try {
+      const pdb = await printsDb();
+      await new Promise((resolve, reject) => {
+        const req = pdb.transaction('docs').objectStore('docs').openCursor(IDBKeyRange.bound(`${owner}:`, `${owner}:\uffff`));
+        req.onsuccess = () => {
+          const c = req.result;
+          if (!c) { resolve(); return; }
+          const v = c.value;
+          const mine = currentUser && currentUser.uid === owner;
+          if (mine && v && v.h instanceof Uint32Array && v.w instanceof Uint16Array && v.h.length === v.w.length) _prints.set(String(c.key).slice(owner.length + 1), v);
+          c.continue();
+        };
+        req.onerror = () => reject(req.error);
+      });
+    } catch (e) { console.warn('Empreintes :', e); }
+  })();
+}
+
+/** Retient (ou oublie, val = null) les empreintes d'un document. */
+function savePrints(key, val) {
+  if (val) _prints.set(key, val); else _prints.delete(key);
+  const owner = currentUser && currentUser.uid;
+  if (!owner || !('indexedDB' in window)) return;
+  printsDb().then(pdb => {
+    const st = pdb.transaction('docs', 'readwrite').objectStore('docs');
+    if (val) st.put(val, `${owner}:${key}`); else st.delete(`${owner}:${key}`);
+  }).catch(e => console.warn('Empreintes :', e));
+}
+
+function forgetPrints(owner) {
+  if (!owner || !('indexedDB' in window)) return;
+  printsDb().then(pdb => pdb.transaction('docs', 'readwrite').objectStore('docs').delete(IDBKeyRange.bound(`${owner}:`, `${owner}:\uffff`))).catch(() => {});
+}
+
+/** Lit un document ; les empreintes gardées sur cet appareil sont prêtes quand il l'est. */
+async function readDocument(file, opts) {
+  const [res] = await Promise.all([parseDocumentFile(file, opts), _printsReady]);
+  return res;
+}
+
+/**
+ * Les empreintes des parties suivies (cochées dans l'aperçu), dans l'ordre du document ; seg = rang du chapitre
+ * dans m.rows. null quand le format n'en donne pas, ou qu'elles ne couvrent pas exactement les mots suivis.
+ */
+function docxPrints(m) {
+  const pr = m.res.prints;
+  const o = m.outline;
+  if (!pr || !o) return null;
+  const part = new Int32Array(m.res.segments.length + 1).fill(-1);   // part[rang du titre + 1] : -1 = hors suivi
+  const mark = (segs, i) => { for (const src of segs || []) part[src + 1] = i; };
+  if (m.scope) {
+    // Le fichier est un chapitre : son texte d'ouverture, puis ses sections cochées
+    const r = m.rows[0];
+    if (!r || !r.include) return null;
+    part[0] = 0;
+    mark(o.frontSegs, 0);
+    o.chapters.forEach((c, j) => {
+      if (!r.children[j] || !r.children[j].include) return;
+      mark(c.segs, 0);
+      c.children.forEach(k => mark(k.segs, 0));
+    });
+  } else {
+    o.chapters.forEach((c, i) => {
+      const r = m.rows[i];
+      if (!r || !r.include) return;
+      mark(c.segs, i);
+      c.children.forEach((k, j) => { if (r.children[j] && r.children[j].include) mark(k.segs, i); });
+    });
+  }
+  const cur = pickPrints(pr, part);
+  return printWords(cur) === m.inclWords ? cur : null;
+}
+
+/**
+ * Ce que le texte est devenu depuis la dernière synchro, en mots : { written, reworked, cut, parts }.
+ * null quand on ne peut pas le dire (première synchro, autre découpage, empreintes absentes de cet appareil, texte
+ * presque entièrement différent) : la synchro s'en tient alors à l'écart du nombre de mots, comme avant la 5.2.
+ */
+function docxMeasure(m, cur) {
+  const known = m.known;
+  const base = _prints.get(m.key);
+  if (!cur || !base || !known || !known.fp || !docxComparable(m)) return null;
+  const net = m.inclWords - known.inclWords;
+  const d = comparePrints(base, cur);
+  if (d.similar < 0.5 && base.words > 400) return null;
+  let { written, reworked, cut, parts } = d;
+  if (base.id !== known.fp || base.words !== known.inclWords) {
+    // Un autre appareil a synchronisé ce document entre-temps : on retire ce que ses synchros ont déjà porté au journal
+    const log = state.syncLog;
+    let at = -1;
+    for (let i = log.length - 1; i >= 0 && at < 0; i--) if (log[i].k === m.key && log[i].f === base.id) at = i;
+    const since = at < 0 ? [] : log.slice(at + 1).filter(e => e.k === m.key);
+    if (!since.length || since.some(e => !e.f || e.ww === null) || since[since.length - 1].f !== known.fp) return null;
+    for (const e of since) { written -= e.ww; reworked -= e.rw; cut -= e.cw; }
+    reworked = Math.max(0, reworked);
+    cut = Math.max(0, cut, -net);
+    written = net + cut;
+    parts = null;
+  } else if (written - cut !== net) return null;
+  return { written, reworked, cut, parts };
+}
+
 /** Un jour où l'on a retravaillé son texte sans l'allonger reste un jour de travail. */
 function markRevisionDay(day = todayKey()) {
   const arr = state.journal[day] || [];
@@ -3899,7 +4071,15 @@ function applyDocx(m, quick) {
   const act = m.count ? docxActivityDelta(m) : 0;
   const day = docxDay(m);
   const wordsChanged = !m.known || m.known.inclWords !== m.inclWords;
-  const same = quick && pageDelta === 0 && act === 0;
+  // Ce qu'on a fait du texte : pages retravaillées et coupées (en deçà d'une vingtaine de mots, on ne retient rien)
+  const cur = docxPrints(m);
+  const fp = cur ? printsId(cur) : null;
+  const meas = m.count ? docxMeasure(m, cur) : null;
+  const inPages = w => { const v = m.wpp > 0 ? Math.round((w / m.wpp) * 100) / 100 : 0; return v >= 0.05 ? v : 0; };
+  const reworkP = meas ? inPages(meas.reworked) : 0;
+  const cutP = meas ? inPages(meas.cut) : 0;
+  const prevBase = _prints.get(m.key) || null;
+  const same = quick && pageDelta === 0 && act === 0 && !reworkP && !cutP;
 
   if (m.replace) {
     // Plan refait à partir du document : les statuts de relecture suivent les chapitres de même titre
@@ -3912,7 +4092,10 @@ function applyDocx(m, quick) {
     }
   } else applyDocxModel(m, state.chapters);
   if (act) addActivity(act, day);
-  if (m.count && wordsChanged && docxComparable(m) && pagesOn(state.activity, day) <= 0) markRevisionDay(day);
+  addWork('rework', reworkP, day);
+  addWork('cuts', cutP, day);
+  // Sans mesure (empreintes absentes de cet appareil) : un texte qui a changé sans s'allonger reste un jour de travail
+  if (m.count && !meas && wordsChanged && docxComparable(m) && pagesOn(state.activity, day) <= 0) markRevisionDay(day);
 
   // On retient ce que l'utilisateur a décoché, pour ne plus le lui reproposer
   const ig = new Set(state.docIgnore);
@@ -3938,8 +4121,10 @@ function applyDocx(m, quick) {
     level: m.level === 'legacy' ? null : m.level, mtime: m.mtime, size: m.size,
     pv: 2, src: m.res.pageSource, pages: Math.round(m.res.totalPages * m.k * 10) / 10,
     k: Math.abs(m.k - 1) > 0.001 ? Math.round(m.k * 10000) / 10000 : null,
-    gdoc: m.gdoc || null, url: m.url || null, sig: m.sig || null,
+    gdoc: m.gdoc || null, url: m.url || null, sig: m.sig || null, fp,
   };
+  if (cur) { if (!prevBase || prevBase.id !== fp) savePrints(m.key, { id: fp, words: m.inclWords, h: cur.h, w: cur.w }); }
+  else if (prevBase) savePrints(m.key, null);
   if (!state.trackedSince) state.trackedSince = todayKey();
   _dx = null;
   if (_pendingReview && _pendingReview.key === m.key) _pendingReview = null;
@@ -3949,12 +4134,19 @@ function applyDocx(m, quick) {
   const undo = () => {
     if (m.mtime) _autoSkip.set(m.key, m.mtime);
     else if (m.sig) _autoSkip.set(m.key, m.sig);
+    savePrints(m.key, prevBase);
     restoreSnapshot(snap, 'Synchronisation annulée');
     updateWordButton();
   };
   // L'historique : ce que cette synchro a changé, partie par partie (rien quand le fichier n'a pas bougé)
   const changes = same ? [] : partChanges(parts);
-  const logged = same ? null : logSync(m, { day, act, pageDelta, changes });
+  const counted = m.count && docxComparable(m);
+  const netWords = counted ? m.inclWords - m.known.inclWords : 0;
+  const logged = same ? null : logSync(m, {
+    day, act, pageDelta, changes, reworkP, cutP, fp,
+    // En mots : ce qu'un autre appareil devra retirer de sa propre mesure (null : synchro non portée au journal)
+    words: !counted ? null : meas ? [meas.written, meas.reworked, meas.cut] : [Math.max(0, netWords), 0, Math.max(0, -netWords)],
+  });
   saveNow();
   _syncUndo = logged ? { t: logged.t, fn: undo } : null;   // après l'enregistrement, qui périme les annulations précédentes
   closeModal('docxModal');
@@ -3964,7 +4156,9 @@ function applyDocx(m, quick) {
 
   // Les pages vont au jour où le fichier a été enregistré : on le dit quand ce n'est pas aujourd'hui
   const when = day === todayKey() ? 'aujourd\'hui' : `${relDay(day).toLowerCase()}, jour où le fichier a été enregistré`;
+  const work = reworkP || cutP ? workBits(act + cutP, reworkP, cutP).join(', ') : '';
   const detail = m.recount && pageDelta ? `pages recomptées (${fmtInt(before)} → ${fmtInt(before + pageDelta)})${act ? `, ${act > 0 ? '+' : ''}${fmt1(act)} p. ${when}` : ''}`
+    : work ? `${work} ${when}`
     : act ? `${act > 0 ? '+' : ''}${fmt1(act)} p. ${when}`
     : pageDelta ? `${pageDelta > 0 ? '+' : ''}${pageDelta} p.` : 'tout est à jour';
   // Où : la partie qui a bougé, ou leur nombre (le détail est dans l'historique des synchros)
@@ -3977,7 +4171,7 @@ function applyDocx(m, quick) {
   } else if ((m.gdoc || m.url) && !m.known) {
     setTimeout(() => toast(`${m.gdoc ? 'Google Doc' : 'Fichier'} lié : vos pages se mettront à jour toutes seules, sur tous vos appareils.`, '', { duration: 7000 }), 1200);
   }
-  if (act > 0 && day === todayKey()) checkDailyGoal();
+  if ((act > 0 || reworkP || cutP) && day === todayKey()) checkDailyGoal();
   return true;
 }
 
@@ -4006,7 +4200,7 @@ function partChanges(before) {
 }
 
 /** Inscrit une synchro dans l'historique (les SYNC_KEEP dernières sont gardées). */
-function logSync(m, { day, act, pageDelta, changes }) {
+function logSync(m, { day, act, pageDelta, changes, reworkP = 0, cutP = 0, fp = null, words = null }) {
   const entry = {
     t: `${todayKey()}T${nowHHMM()}`,
     k: m.key,
@@ -4017,6 +4211,8 @@ function logSync(m, { day, act, pageDelta, changes }) {
     w: docxComparable(m) ? Math.round(m.inclWords - m.known.inclWords) : null,
     c: changes.slice(0, SYNC_PARTS).map(c => ({ n: String(c[0]).slice(0, 60), d: c[1] })),
     x: m.replace ? 'plan' : !m.known ? 'new' : '',
+    r: reworkP, u: cutP, f: fp || '',
+    ww: words ? words[0] : null, rw: words ? words[1] : 0, cw: words ? words[2] : 0,
   };
   state.syncLog = [...state.syncLog, entry].slice(-SYNC_KEEP);
   return entry;
@@ -4040,7 +4236,9 @@ function renderSyncLog() {
     const bits = [];
     if (e.x === 'plan') bits.push('plan refait');
     else if (e.x === 'new') bits.push('première synchro');
-    if (e.a) bits.push(`${signedPages(e.a)} au journal ${ofDay(e.d)}`);
+    const work = e.r || e.u ? workBits(e.a + e.u, e.r, e.u).join(', ') : '';
+    if (work) bits.push(`${work} au journal ${ofDay(e.d)}`);
+    else if (e.a) bits.push(`${signedPages(e.a)} au journal ${ofDay(e.d)}`);
     else if (e.p) bits.push(`${signedPages(e.p)} sans toucher au journal`);
     if (e.w) bits.push(`${e.w > 0 ? '+' : '−'}${fmtInt(Math.abs(e.w))}\u00A0mots`);
     return bits.join(', ') || 'pages recomptées';
@@ -4378,6 +4576,7 @@ async function initLinkedFiles() {
   _pendingReview = null;
   const owner = currentUser && currentUser.uid;
   if (!owner) return;
+  await _printsReady;
   if (canLink()) {
     try {
       const list = await filesGet(owner);
@@ -4468,6 +4667,8 @@ function forgetDoc(key) {
   const snap = snapshotState();
   const before = _linked.slice();
   delete state.docFiles[key];
+  const prints = _prints.get(key) || null;
+  savePrints(key, null);
   for (const ch of state.chapters) {
     if (ch.docFile === key) { delete ch.docFile; delete ch.docKey; }
     for (const ss of ch.subsections) if (ss.docFile === key) { delete ss.docFile; delete ss.docKey; }
@@ -4485,6 +4686,7 @@ function forgetDoc(key) {
     action: { label: 'Annuler', fn: () => {
       _linked = before;
       saveLinked();
+      savePrints(key, prints);
       restoreSnapshot(snap, 'Document rétabli');
       renderLinkedList();
       updateWordButton();
@@ -4583,7 +4785,7 @@ async function readGoogleDoc(id, knownName, knownSig) {
   const name = dispositionName(docx.headers.get('content-disposition')).replace(/\.docx$/i, '') || knownName || 'Google Doc';
   const buf = await docx.arrayBuffer();
   // Sans le PDF (document très lourd, délai dépassé), la pagination est simulée d'après la mise en page
-  const res = await parseDocumentFile(new File([buf], `${name}.docx`), pdf ? { pdf: new Uint8Array(pdf), planTitles: planTitles() } : { planTitles: planTitles() });
+  const res = await readDocument(new File([buf], `${name}.docx`), pdf ? { pdf: new Uint8Array(pdf), planTitles: planTitles() } : { planTitles: planTitles() });
   return { res, file: { name, lastModified: null, size: buf.byteLength }, sig };
 }
 
@@ -4648,7 +4850,7 @@ async function readLinkedFile(url, knownName, knownSig, busy) {
   // Une page web à la place du fichier : lien de consultation, ou partage qui demande de se connecter
   if (/text\/html/i.test(type) && !/\.html?$/i.test(name)) throw gdocError('link-format');
   if (!sig) sig = bytesSignature(buf);
-  const res = await parseDocumentFile(new File([buf], name, { type }), opts);
+  const res = await readDocument(new File([buf], name, { type }), opts);
   return { res, file: { name, lastModified: null, size: buf.byteLength }, sig };
 }
 
@@ -4848,7 +5050,7 @@ async function syncLinked({ manual, only }) {
         if (_autoSkip.get(lf.key) === file.lastModified) continue;             // synchro annulée par l'utilisateur
       }
       let m;
-      try { m = buildDocxModel(await parseDocumentFile(file, { planTitles: planTitles() }), file, lf.handle); }
+      try { m = buildDocxModel(await readDocument(file, { planTitles: planTitles() }), file, lf.handle); }
       catch (e) {
         console.warn('Synchro', lf.name, e);
         if (manual) toast(`Lecture impossible de ${trunc(lf.name, 30)}`, 'warn');
@@ -4993,6 +5195,7 @@ function forgetDevice(uidToForget) {
     }
   } catch { /* ignoré */ }
   if (canLink()) filesSet(uidToForget, []).catch(() => {});
+  forgetPrints(uidToForget);
 }
 
 async function deleteAccount() {
