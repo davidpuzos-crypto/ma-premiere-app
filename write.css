@@ -28,24 +28,25 @@ body.view-write .colophon { display: none; }
 #viewWrite { max-width: 1040px; padding-bottom: 0; }
 .wr { display: flex; flex-direction: column; min-height: calc(100vh - 26px); }
 
-/* Barre du haut : chapitre, mise en forme, état de l'enregistrement */
+/* Barre du haut : chapitre, mise en forme, menu. Elle tient sur une ligne : c'est le titre du chapitre qui se
+   raccourcit, jamais un bouton qui passe seul à la ligne. Sous 1260 px, le chapitre et le menu vont au-dessus. */
 .wr-top {
   position: sticky; top: 0; z-index: 30; display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px 10px;
   margin: 0 -8px; padding: 8px; border-radius: 0 0 16px 16px; background: var(--paper);
 }
 .wr-top::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: 0; border-bottom: 1px solid var(--line); }
 .wr-chap {
-  display: flex; align-items: center; gap: 6px; flex: none; max-width: 230px; padding: 8px 10px 8px 12px;
+  display: flex; align-items: center; gap: 6px; flex: 1 1 128px; min-width: 0; max-width: max-content; padding: 8px 10px 8px 12px;
   border: 1.5px solid var(--line-2); border-radius: 12px; background: var(--card); color: var(--ink);
   font-family: var(--serif); font-size: 1rem; font-weight: 600; text-align: left;
 }
 .wr-chap:hover { border-color: var(--teal-600); }
-.wr-chap-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wr-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 1px; flex: 1; min-width: 0; padding: 2px 0; }
+.wr-chap-t { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wr-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 1px; flex: none; min-width: 0; max-width: 100%; padding: 2px 0; }
 .wr-tools.off { opacity: .4; pointer-events: none; }
 .wr-sep { flex: none; width: 1px; height: 20px; margin: 0 4px; background: var(--line-2); }
 .wr-btn {
-  flex: none; min-width: 32px; height: 34px; padding: 0 5px; display: inline-grid; place-items: center;
+  flex: none; min-width: 31px; height: 34px; padding: 0 5px; display: inline-grid; place-items: center;
   border: none; border-radius: 9px; background: transparent; color: var(--ink-2);
   font-size: .95rem; font-weight: 700; line-height: 1;
 }
@@ -63,7 +64,7 @@ body.view-write .colophon { display: none; }
   flex: none; height: 34px; max-width: 104px; padding: 0 22px 0 9px; border: 1.5px solid var(--line-2); border-radius: 9px;
   background: var(--card); color: var(--ink); font-size: .86rem; font-weight: 600;
 }
-.wr-side { display: flex; align-items: center; gap: 6px; flex: none; padding: 2px 0; }
+.wr-side { display: flex; align-items: center; gap: 6px; flex: none; margin-left: auto; padding: 2px 0; }
 .wr-saved { color: var(--ink-3); }
 .wr-saved:not(:empty)::before { content: '·'; margin-right: 18px; color: var(--line-2); }
 
@@ -175,19 +176,29 @@ body.wr-focus .wr-status:hover, body.wr-focus .wr-status:focus-within { opacity:
 #wrVerModal .modal, #wrChModal .modal, #wrImpModal .modal { max-width: 620px; }
 
 /* ---------- téléphone ---------- */
+@media (max-width: 1259px) {
+  .wr-chap { order: 1; }
+  .wr-chap-t { max-width: 46vw; }
+  .wr-side { order: 2; }
+  .wr-tools { order: 3; flex: 1 1 100%; }
+  .wr-find { order: 4; }
+}
+@media (min-width: 900px) and (max-width: 1099px) {
+  .wr-btn { min-width: 29px; }
+  .wr-sep { margin: 0 2px; }
+}
 @media (max-width: 899px) {
   body.view-write .fab { opacity: 0; transform: translateY(16px); pointer-events: none; }
   body.view-write .app-main { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
   #viewWrite { padding-left: 8px; padding-right: 8px; }
   .wr { min-height: calc(100vh - 130px); }
   .wr-top { gap: 6px; margin: 0 -8px; padding: 6px 8px; border-radius: 0; }
-  .wr-chap { order: 1; flex: 1; max-width: none; min-width: 0; }
-  .wr-side { order: 2; }
+  .wr-chap { flex: 1; max-width: none; }
+  .wr-chap-t { max-width: none; }
   /* Sur téléphone, la barre d'outils tient sur une ligne qui défile ; le fondu à droite montre qu'il y a une suite */
-  .wr-tools { order: 3; flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-right: 26px;
+  .wr-tools { flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-right: 26px;
     -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 30px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 30px), transparent); }
   .wr-tools::-webkit-scrollbar { display: none; }
-  .wr-find { order: 4; }
   /* Barre du bas : les compteurs et l'objectif sur une ligne, l'état de l'enregistrement dessous */
   .wr-saved { order: 3; flex: 1 0 100%; font-size: .7rem; }
   .wr-saved:not(:empty)::before { content: none; }

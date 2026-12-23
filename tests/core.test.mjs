@@ -2201,6 +2201,49 @@ console.log('paper.js : la feuille de l\'éditeur OK');
   assert.ok((await a.versions('c1')).some(v => v.id === lost.id), 'l\'autre appareil voit la copie');
   assert.equal((await a.version('c1', lost.id)).content[0].content[0].text, 'Écrit sur B, plus tôt.', 'et peut la relire');
 
+  // Une réponse tardive du compte (un état déjà repris) ne passe pas pour l'écriture d'un autre appareil
+  const bold = text => ({ type: 'doc', content: [{ type: 'paragraph', attrs: { align: null }, content: [{ type: 'text', marks: [{ type: 'strong' }], text }] }] });   // la forme de l'éditeur
+  const saveBold = (t, text) => t.save('c5', { doc: bold(text), w: words(bold(text)), c: text.length, title: 'Gras' });
+  await saveBold(a, 'En gras.');
+  await a.push('c5');
+  const stale = cloud.get('users/moi/texts/c5');
+  assert.equal((await b.refresh('c5')).kind, 'first');
+  await a.snapshot('c5', 'named', 'Première phrase');
+  await a.push('c5');
+  assert.equal((await b.refresh('c5')).kind, 'none', 'même texte, seules les versions changent : rien ne bouge à l\'écran');
+  assert.deepEqual((await b.versions('c5')).map(v => v.n), ['Première phrase']);
+  const base = cloud.get('users/moi/texts/c5');
+  await saveBold(b, 'En gras, puis davantage.');
+  await b.push('c5');
+  for (const old of [stale, base]) assert.equal((await b.merge('c5', old)).kind, 'none', 'un état d\'avant n\'est pas un conflit');
+  assert.equal((await b.versions('c5')).length, 1, 'et n\'encombre pas l\'historique');
+  // Un texte supprimé puis recommencé sur le premier appareil repart au numéro 1 : il est plus récent, il arrive quand même
+  const again = device('appareila');
+  await again.open();
+  await again.setMode('account');
+  const before = cloud.get('users/moi/texts/c5');
+  await saveBold(again, 'Recommencé depuis zéro.');
+  await again.push('c5');
+  assert.equal(cloud.get('users/moi/texts/c5').rev, 1);
+  const b2 = device('appareilb2');
+  await b2.open();
+  await b2.setMode('account');
+  await b2.merge('c5', base);
+  assert.equal((await b2.refresh('c5')).kind, 'took');
+  assert.equal(textIn(await b2.load('c5')), 'Recommencé depuis zéro.');
+  cloud.set('users/moi/texts/c5', before);
+  // Un troisième appareil resté hors ligne écrit par-dessus : là, c'est un vrai conflit, et rien ne se perd
+  const c = device('appareilc');
+  await c.open();
+  await c.setMode('account');
+  await saveBold(c, 'Écrit hors ligne sur C.');
+  await c.push('c5');
+  assert.equal(textIn(await b.load('c5')), 'En gras, puis davantage.');
+  assert.equal((await b.refresh('c5')).kind, 'took');
+  assert.equal(textIn(await b.load('c5')), 'Écrit hors ligne sur C.');
+  const [mineB] = await b.versions('c5');
+  assert.equal((await b.version('c5', mineB.id)).content[0].content[0].text, 'En gras, puis davantage.');
+
   // Nommer, retirer une version : le compte suit
   const kept1 = await a.snapshot('c1', 'named', 'Envoyé');
   await a.push('c1');

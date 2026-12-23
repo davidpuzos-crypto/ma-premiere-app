@@ -187,9 +187,12 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     return undefined;
   });
 
-  /** Enregistre le texte en cours sur l'appareil. */
+  /**
+   * Enregistre le texte en cours sur l'appareil. cleanDoc lui donne toujours la même forme : l'éditeur et lui n'écrivent
+   * pas les mêmes champs dans le même ordre, et deux textes identiques doivent se reconnaître d'un appareil à l'autre.
+   */
   const save = (ch, { doc, w, c, title }) => change(ch, old => {
-    const rec = { ...(old || { rev: 0, vers: [] }), k: dk(ch), uid, ch, doc, w, c, at: now(), dirty: true };
+    const rec = { ...(old || { rev: 0, vers: [] }), k: dk(ch), uid, ch, doc: cleanDoc(doc), w, c, at: now(), dirty: true };
     if (typeof title === 'string') rec.title = title.slice(0, 300);   // pour retrouver un texte dont le chapitre a quitté le plan
     return rec;
   });
@@ -241,7 +244,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
   const versions = ch => load(ch).then(rec => cleanVers(rec && rec.vers));
 
   /** Garde dans l'historique une copie d'un texte donné (ce qui était à l'écran quand le compte a pris le dessus). */
-  const keep = (ch, doc, w, name) => addVersion(ch, versionOf(now(), w, name, 'other'), JSON.stringify(doc));
+  const keep = (ch, doc, w, name) => addVersion(ch, versionOf(now(), w, name, 'other'), JSON.stringify(cleanDoc(doc)));
 
   /** Le texte d'une version : sur l'appareil, sinon dans le compte. */
   async function version(ch, id) {
@@ -325,6 +328,14 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     const remote = body !== null && Number.isFinite(d.rev) ? parseBody(body) : null;
     if (!remote) { blocked.add(ch); return { kind: 'blocked', rec: await load(ch) }; }
     blocked.delete(ch);
+    const same = JSON.stringify(remote);
+    // De quel envoi il s'agit : quel appareil, quel numéro. « seen » retient le dernier envoi d'ailleurs repris ici, pour
+    // qu'une réponse tardive (le même, ou un plus ancien du même appareil) ne passe pas pour une nouvelle modification.
+    const tag = `${d.dev || ''}:${d.rev}:${Number(d.at) || 0}`;
+    const known = local => {
+      const [who, rev, at] = String(local.seen || '').split(':');
+      return local.seen === tag || (who !== '' && who === d.dev && d.rev < Number(rev) && (Number(d.at) || 0) <= Number(at));
+    };
     let kind = 'none';
     let copy = null;                    // le texte qui entre dans l'historique : { v, body }
     const rec = await change(ch, (local, store) => {
@@ -332,26 +343,27 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
       const fresh = {
         k: dk(ch), uid, ch, doc: remote, w: Math.round(Number(d.w) || 0), c: Math.round(Number(d.c) || 0), at: Number(d.at) || now(),
         rev: d.rev, dirty: false, vd: false, vers, base: null, title: typeof d.title === 'string' ? d.title.slice(0, 300) : '',
+        seen: tag,
       };
       fresh.tr = fresh.at;              // rien de ce texte n'est à porter au journal d'ici
       if (!local) { kind = 'first'; return fresh; }
       const lrev = local.rev || 0;
-      if (JSON.stringify(local.doc) === body) {
+      if (JSON.stringify(cleanDoc(local.doc)) === same) {
         // Le même texte : on ne retient que le numéro et la liste des versions ; rien de ce texte n'attend plus d'être envoyé
-        if (d.rev <= lrev && !local.dirty && vers.length === cleanVers(local.vers).length) return null;
-        return { ...local, rev: Math.max(lrev, d.rev), dirty: false, vers };
+        const seen = d.dev === dev || known(local) ? local.seen : tag;
+        if (d.rev <= lrev && !local.dirty && vers.length === cleanVers(local.vers).length && seen === local.seen) return null;
+        return { ...local, rev: Math.max(lrev, d.rev), dirty: false, vers, seen };
       }
       if (!(local.w > 0)) { kind = 'remote'; return { ...fresh, rev: Math.max(lrev, d.rev) }; }   // rien à perdre ici
       if (d.dev === dev && d.rev <= lrev) return null;                       // l'écho d'un de nos propres envois
+      if (known(local)) return null;                                         // déjà repris, ou ce conflit-là est déjà réglé
       if (d.rev > lrev && !local.dirty) { kind = 'remote'; return fresh; }
-      const tag = `${d.dev || ''}:${d.rev}:${Number(d.at) || 0}`;
-      if (local.seen === tag) return null;                                   // ce conflit-là est déjà réglé
       // Les deux ont changé (ou un autre appareil a écrit par-dessus notre envoi) : le plus récent reste le texte
       // en cours, l'autre entre dans l'historique, sur l'appareil et dans le compte
       const rev = Math.max(lrev, d.rev);
       const mine = (local.at || 0) >= (Number(d.at) || 0);
       copy = mine
-        ? { v: versionOf(now(), fresh.w, 'Autre appareil', 'other'), body }
+        ? { v: versionOf(now(), fresh.w, 'Autre appareil', 'other'), body: same }
         : { v: versionOf(now(), local.w, 'Cet appareil, avant la mise à jour', 'other'), body: JSON.stringify(local.doc) };
       store.put(verRec(ch, copy.v, copy.body));
       const all = mergeVers([copy.v], vers);

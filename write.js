@@ -178,6 +178,7 @@ function insertFootnote(state, dispatch) {
   if (dispatch) {
     const tr = state.tr.insert($to.pos, N.footnote.create());
     dispatch(tr.setSelection(NodeSelection.create(tr.doc, $to.pos)));
+    enterNote();                    // tout de suite : on peut taper la note sans attendre
   }
   return true;
 }
@@ -232,6 +233,16 @@ function typoRules(french, inlineOnly = false) {
 /* ------------------------------------------------------------
    NOTES DE BAS DE PAGE — un appel dans le texte, la note s'ouvre dessous
 ------------------------------------------------------------ */
+let openNote = null;               // la note ouverte sous son appel
+
+/** Le curseur entre dans la note ouverte. Tant qu'il n'y est pas, l'appel est sélectionné : une lettre tapée le remplacerait. */
+function enterNote() {
+  const inner = openNote && openNote.inner;
+  if (!inner) return false;
+  if (!inner.hasFocus()) inner.focus();
+  return true;
+}
+
 class FootnoteView {
   constructor(node, view, getPos, french) {
     this.node = node; this.outer = view; this.getPos = getPos; this.inner = null; this.french = french;
@@ -252,6 +263,7 @@ class FootnoteView {
       this.outer.focus();
       return true;
     };
+    openNote = this;
     this.inner = new EditorView(box, {
       state: EditorState.create({
         doc: this.node,
@@ -276,10 +288,10 @@ class FootnoteView {
         const over = b.right - (s.right - 12);
         if (over > 0) box.style.left = `${-Math.min(over, b.left - s.left - 12)}px`;
       }
-      this.inner.focus();
+      if (openNote === this) enterNote();
     });
   }
-  close() { this.inner.destroy(); this.inner = null; const box = this.dom.querySelector('.wr-fnbox'); if (box) box.remove(); }
+  close() { if (openNote === this) openNote = null; this.inner.destroy(); this.inner = null; const box = this.dom.querySelector('.wr-fnbox'); if (box) box.remove(); }
   dispatchInner(tr) {
     const { state, transactions } = this.inner.state.applyTransaction(tr);
     this.inner.updateState(state);
@@ -528,6 +540,11 @@ export function createWriter(host) {
       nodeViews: { footnote: (node, v, getPos) => new FootnoteView(node, v, getPos, () => conf().typo !== false) },
       attributes: { class: 'wr-text', spellcheck: 'true', lang: 'fr', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Texte du chapitre' },
       editable: () => !locked,
+      // Une note vient de s'ouvrir et le curseur n'y est pas encore : ce qu'on tape va dans la note, pas à sa place
+      handleKeyDown: (v, e) => {
+        if (openNote && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !openNote.dom.contains(e.target)) enterNote();
+        return false;
+      },
       dispatchTransaction(tr) {
         view.updateState(view.state.apply(tr));
         if (tr.docChanged) onEdit();
