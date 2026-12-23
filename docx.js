@@ -746,6 +746,8 @@ function layoutTable(tbl, L) {
         if (hEl) { row.min = tw(wattr(hEl, 'val')); if (wattr(hEl, 'hRule') === 'exact') row.exact = 1; }
         const cs = wchild(c, 'cantSplit');
         if (cs && isOn(cs)) row.cant = 1;
+        const th = wchild(c, 'tblHeader');
+        if (th && isOn(th)) row.hdr = 1;
         const gb = wchild(c, 'gridBefore');
         if (gb) col += parseInt(wattr(gb, 'val'), 10) || 0;
       } else if (c.localName === 'tc') {
