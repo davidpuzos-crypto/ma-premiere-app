@@ -675,7 +675,7 @@ async function quitAccount() {
   // Le texte en cours d'écriture d'abord ; ce qui n'aurait pas eu le temps de partir attend la prochaine connexion
   if (_writer) await _writer.flush().then(() => _writer && _writer.sent(4000)).catch(() => {});
   if (_saveTimer) saveNow();
-  try { await signOut(auth); notePlace('', false); return true; }
+  try { await signOut(auth); return true; }
   catch (e) { toast('Erreur lors de la déconnexion', ''); return false; }
 }
 
@@ -5960,7 +5960,7 @@ function setView(v, direct = false, quiet = false) {
   closeMenu();
   window.scrollTo(0, 0);
   _arriving = _view === 'write' && before !== 'write';
-  if (!quiet && before !== _view) notePlace(VIEW_HASH[_view], true);
+  if (!quiet && before !== _view) notePlace(_view === 'write' && direct ? TEXT_HASH : VIEW_HASH[_view], true);
   if (_view === 'promo') promo.open();
   if (_view === 'agenda') { agenda.mount(document.getElementById('viewAgenda')); agenda.show(direct || ''); }
   if (_view === 'write') openWriter(direct);
@@ -6714,6 +6714,7 @@ onAuthStateChanged(auth, (user) => {
     stopSync();
     currentUser = null;
     state = defaultState();
+    if (_lastUid) notePlace('', false);          // déconnexion, compte supprimé : la personne suivante arrive sur l'accueil
     document.getElementById('authEmail').value    = '';
     document.getElementById('authPassword').value = '';
     clearAuthError();

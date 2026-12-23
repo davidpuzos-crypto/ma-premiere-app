@@ -221,8 +221,8 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 /* Images : une ligne à elles, la légende dessous. Un toucher la sélectionne ; son coin règle sa taille. */
 .wr-fig { position: relative; }
 .wr-fig-i { position: relative; display: block; margin: 0 auto; max-width: 100%; border-radius: 2px; background: var(--paper); cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-.wr-doc .wr-fig.to-left { text-align: left; }
-.wr-doc .wr-fig.to-right { text-align: right; }
+#wrSheet .wr-fig.to-left { text-align: left; }         /* la légende suit l'image, comme dans le fichier exporté */
+#wrSheet .wr-fig.to-right { text-align: right; }
 .wr-fig.to-left .wr-fig-i { margin-left: 0; }
 .wr-fig.to-right .wr-fig-i { margin-right: 0; }
 .wr-text .wr-fig.on ::selection { background: transparent; }        /* c'est l'image qui est choisie, pas sa légende */
