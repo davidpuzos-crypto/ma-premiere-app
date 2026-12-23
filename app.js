@@ -71,7 +71,7 @@ import {
 import { createPromo } from './promo.js';
 
 /* Version de l'application : la même que VERSION dans sw.js et que data-app-version dans index.html */
-const APP_VERSION = '5.2.0';
+const APP_VERSION = '6.0.0';
 const APP_URL = 'https://lejournaldebord.org/';
 
 /* Garde-fou de mise à jour (son jumeau est dans index.html) : ce script et la page doivent être de la même
@@ -185,7 +185,7 @@ const MONTHS_SHORT = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.',
 const WHATSNEW_KEY = 'jdb_whatsnew';
 const SYNC_KEEP = 20;   // synchros gardées dans l'historique
 const SYNC_PARTS = 6;   // parties détaillées pour chacune
-const WHATSNEW_VER = '7'; // à augmenter pour annoncer une mise à jour à la connexion
+const WHATSNEW_VER = '8'; // à augmenter pour annoncer une mise à jour à la connexion
 
 /** Une icône du jeu défini en tête de index.html (<symbol id="i-…">). */
 function icon(name, cls = '') {
@@ -652,12 +652,59 @@ async function googleSignIn() {
 }
 
 async function signOutUser() {
-  if (!confirm('Se déconnecter ?')) return;
+  // Des textes écrits ici ont une copie sur cet appareil : sur un ordinateur partagé, on propose de l'effacer en partant
+  let mine = 0;
+  if (state.writer.store) { try { mine = (await (await textsStore()).all()).size; } catch { /* éditeur jamais ouvert ici */ } }
+  if (mine && state.writer.store === 'account') {
+    document.getElementById('outClean').checked = false;
+    openModal('outModal');
+    return;
+  }
+  if (!confirm(mine
+    ? 'Se déconnecter ?\n\nVos textes sont gardés sur cet appareil seulement : ils y restent, et vous les retrouverez ici en vous reconnectant.'
+    : 'Se déconnecter ?')) return;
+  await quitAccount();
+}
+
+async function quitAccount() {
   // Le texte en cours d'écriture d'abord ; ce qui n'aurait pas eu le temps de partir attend la prochaine connexion
   if (_writer) await _writer.flush().then(() => _writer && _writer.sent(4000)).catch(() => {});
   if (_saveTimer) saveNow();
-  try { await signOut(auth); }
-  catch (e) { toast('Erreur lors de la déconnexion', ''); }
+  try { await signOut(auth); return true; }
+  catch (e) { toast('Erreur lors de la déconnexion', ''); return false; }
+}
+
+/** Le bouton de la fenêtre « Se déconnecter » : avec ou sans la copie gardée sur cet appareil. */
+async function leaveDevice() {
+  const clean = document.getElementById('outClean').checked;
+  closeModal('outModal');
+  if (!clean) { await quitAccount(); return; }
+  const user = currentUser;
+  if (!user) return;
+  setDataLoading(true);
+  // On n'efface que ce que le compte a bien reçu : les textes, puis le plan et le journal
+  let safe = false;
+  try {
+    if (_writer) { await _writer.flush(); await _writer.sent(5000); }
+    if (_saveTimer) saveNow();
+    await withTimeout(FS.waitForPendingWrites(db), 5000);
+    safe = ![...(await (await textsStore()).all()).values()].some(r => r.dirty || r.vd);
+  } catch { /* pas de réponse du serveur : rien n'est effacé */ }
+  if (!safe) {
+    setDataLoading(false);
+    toast('Vos dernières modifications ne sont pas encore arrivées dans votre compte. Rien n\'est effacé et vous restez connecté·e : réessayez avec du réseau.', 'warn', { duration: 9000 });
+    return;
+  }
+  const texts = await textsStore();
+  if (_writer) { try { _writer.destroy(); } catch (e) { console.warn('Éditeur :', e); } _writer = null; _writerFor = ''; }
+  stopSync();
+  await texts.wipeLocal().catch(() => {});
+  forgetDevice(user.uid);
+  setDataLoading(false);
+  if (!await quitAccount()) return;
+  // La copie hors ligne de Firestore s'efface une fois la base fermée ; la page repart de zéro
+  try { await FS.terminate(db); await FS.clearIndexedDbPersistence(db); } catch (e) { console.warn('Copie hors ligne :', e); }
+  location.reload();
 }
 
 /* ============================================================
@@ -6822,7 +6869,7 @@ Object.assign(window, {
   // Éditeur : les boutons de l'onglet « Écrire »
   writeDo: (name, ...args) => (_writer ? _writer.act(name, ...args) : undefined),
   // Auth
-  switchAuthTab, handleAuthSubmit, handleForgotPassword, googleSignIn, signOutUser,
+  switchAuthTab, handleAuthSubmit, handleForgotPassword, googleSignIn, signOutUser, leaveDevice,
   checkEmailTypo, applyEmailSuggestion,
   // Menu, espaces
   toggleMobileMenu, closeMenu, menuDo, setView,

@@ -78,7 +78,7 @@ async function newPage(browser, { viewport = { width: 1280, height: 900 }, user 
     localStorage.clear();
     if (user) localStorage.setItem('__fbuser', JSON.stringify(user));
     if (store) localStorage.setItem('__fbstore', JSON.stringify(store));
-    if (seenNews) localStorage.setItem('jdb_whatsnew', '7');
+    if (seenNews) localStorage.setItem('jdb_whatsnew', '8');
   }, { user, store, config, seenNews });
   const page = await ctx.newPage();
   if (process.env.ATTENTE) page.setDefaultTimeout(Number(process.env.ATTENTE));   // mise au point : échouer plus vite
@@ -981,7 +981,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
       sessionStorage.setItem('__init', '1');
       localStorage.clear();
       localStorage.setItem('__fbuser', JSON.stringify(user));
-      localStorage.setItem('jdb_whatsnew', '7');
+      localStorage.setItem('jdb_whatsnew', '8');
     }, { user });
     page = await ctx.newPage();
     const errors = [];
@@ -2206,12 +2206,12 @@ const clone = o => JSON.parse(JSON.stringify(o));
     const a = await newPage(browser, { user: { uid, email: 'maj@example.com' }, store: { [`users/${uid}/thesis/main`]: V1_DOC }, seenNews: false });
     await a.page.goto(BASE);
     await a.page.waitForSelector('#whatsNewModal:not(.hidden)');
-    assert.match(await a.page.textContent('#wnTitle'), /Vos mots, en direct/);
-    // Quatre nouveautés à lire, toutes écrites (pas de ligne vide ni de gabarit oublié)
+    assert.match(await a.page.textContent('#wnTitle'), /Vous pouvez écrire ici/);
+    // Trois nouveautés à lire (la quatrième attend l'ouverture de la promo), toutes écrites (pas de ligne vide ni de gabarit oublié)
     const news = await a.page.$$eval('#whatsNewModal .wn-list li:not(.hidden)', els => els.map(e => e.textContent.trim()));
-    assert.equal(news.length, 4);
+    assert.equal(news.length, 3);
     assert.ok(news.every(t => t.length > 60 && !/undefined|\$\{|\{indent\}/.test(t)), news.join(' | '));
-    assert.match(news[0], /^Google Docs, en direct\./);
+    assert.match(news[0], /^Un éditeur de texte\./);
     assert.equal(await a.page.isVisible('#wnPromo'), false, 'la promo n\'est pas annoncée tant qu\'elle est fermée');
     assert.equal(await a.page.textContent('#sWritten'), '38', 'les données sont intactes derrière l\'annonce');
     await a.page.click('#whatsNewModal >> text=C\'est parti');
@@ -3055,7 +3055,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
     assert.ok(await page.evaluate(() => document.querySelector('#whatsNewModal .modal').contains(document.activeElement)), 'le focus est dans la fenêtre');
     await page.keyboard.press('Escape');
     await page.waitForSelector('#whatsNewModal.hidden', { state: 'attached' });
-    assert.equal(await page.evaluate(() => localStorage.getItem('jdb_whatsnew')), '7');
+    assert.equal(await page.evaluate(() => localStorage.getItem('jdb_whatsnew')), '8');
     // Anciens marqueurs supprimés, réglages conservés
     assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter(k => /^jdb_(goal|streak|bingo)_/.test(k))), []);
     assert.equal(await page.evaluate(() => localStorage.getItem('jdb_lastSection_u_fin')), 's2');
@@ -4023,7 +4023,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
     await page.waitForFunction(t => document.getElementById('wrTitle').textContent === t, title);
     await edReady(page);
   };
-  const toastSeen = (page, re) => page.waitForFunction(src => [...document.querySelectorAll('.toast')].some(t => new RegExp(src).test(t.textContent)), re.source);
+  const toastSeen = (page, re, timeout) => page.waitForFunction(src => [...document.querySelectorAll('.toast')].some(t => new RegExp(src).test(t.textContent)), re.source, timeout ? { timeout } : {});
   const edRec = (page, uid, ch) => page.evaluate(async ([u, c]) => {
     const db = await new Promise((res, rej) => { const r = indexedDB.open('jdb-texts'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
     const rec = await new Promise(res => { const r = db.transaction('docs').objectStore('docs').get(`${u}:${c}`); r.onsuccess = () => res(r.result); });
@@ -4697,8 +4697,12 @@ const clone = o => JSON.parse(JSON.stringify(o));
     await page.click('#wrVerModal .modal > .modal-actions .btn');
 
     // 2. Une autre personne se connecte sur le même navigateur : même plan, même numéro de chapitre, mais aucun texte en vue
+    // (la copie de cet appareil reste, sauf demande)
     await page.evaluate(() => window.signOutUser());
+    await page.waitForSelector('#outModal:not(.hidden)');
+    await page.click('#outModal >> text=Me déconnecter');
     await page.waitForSelector('#authScreen:not(.hidden)');
+    assert.equal(await page.evaluate(() => localStorage.getItem('__fbcleared')), null);
     await page.evaluate(u => window.__fbAuth.signIn({ uid: u, email: 'autre@example.com', displayName: '' }), other);
     await page.waitForSelector('#tdPrimary');
     await openEditor(page);
@@ -4725,6 +4729,34 @@ const clone = o => JSON.parse(JSON.stringify(o));
     await openEditor(page);
     await edReady(page);
     assert.match(await edText(page), /Texte de la première personne\./);
+
+    // 5. Ordinateur partagé : partir en effaçant la copie. Sans réponse du serveur, rien n'est effacé
+    const leave = async () => {
+      await page.evaluate(() => window.signOutUser());
+      await page.waitForSelector('#outModal:not(.hidden)');
+      await page.check('#outClean');
+      await page.click('#outModal >> text=Me déconnecter');
+    };
+    await typeAtEnd(page, 'Écrit à la bibliothèque.');
+    await page.evaluate(() => { window.__fbHang = true; });
+    await leave();
+    await toastSeen(page, /Rien n'est effacé et vous restez connecté·e/, 15000);
+    assert.equal(await page.isVisible('#appScreen'), true);
+    assert.match(JSON.stringify((await edRec(page, uid, 'c1')).doc), /Écrit à la bibliothèque/);
+    await page.evaluate(() => { window.__fbHang = false; });
+    await typeAtEnd(page, 'Puis le réseau revient.');
+    await leave();
+    await page.waitForSelector('#authScreen:not(.hidden)');
+    await page.waitForFunction(() => localStorage.getItem('__fbcleared') === '1' && !window.__fbClosed);
+    assert.equal(await edRec(page, uid, 'c1'), null, 'plus de copie du texte sur l\'appareil');
+    assert.deepEqual(await page.evaluate(u => Object.keys(localStorage).filter(k => k.startsWith('jdb_') && k.includes(u)), uid), []);
+    assert.match(await cloudBody(page, uid, 'c1'), /Écrit à la bibliothèque\.[\s\S]*Puis le réseau revient\./);
+    // De retour ailleurs : le texte revient du compte
+    await page.evaluate(u => window.__fbAuth.signIn({ uid: u, email: 'garde@example.com', displayName: '' }), uid);
+    await page.waitForSelector('#tdPrimary');
+    await openEditor(page);
+    await edReady(page);
+    assert.match(await edText(page), /Puis le réseau revient\./);
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });

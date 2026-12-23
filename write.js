@@ -1698,11 +1698,11 @@ const MODALS = `
     <p class="modal-sub" id="wrStoreFirst">Avant d'écrire, un seul choix. Vous pourrez en changer quand vous voulez, depuis le menu de l'éditeur.</p>
     <div class="wr-opts" role="radiogroup" aria-label="Où garder vos textes">
       <label class="wr-opt"><input type="radio" name="wrStore" value="account" /> <span><strong>Dans mon compte</strong> (recommandé)
-        <span class="wr-opt-d">Vos textes vous suivent sur tous vos appareils et restent à l'abri si celui-ci tombe en panne. Ils sont enregistrés dans votre compte, que vous seul·e pouvez ouvrir.</span></span></label>
+        <span class="wr-opt-d">Vos textes vous suivent sur tous vos appareils et restent à l'abri si celui-ci tombe en panne. Aucun autre membre n'y a accès.</span></span></label>
       <label class="wr-opt"><input type="radio" name="wrStore" value="device" /> <span><strong>Sur cet appareil seulement</strong>
-        <span class="wr-opt-d">Rien n'est envoyé. En contrepartie, vos textes n'existent que dans ce navigateur : il peut les effacer (ménage automatique, données du site supprimées). Exportez-les régulièrement.</span></span></label>
+        <span class="wr-opt-d">Rien n'est envoyé. En contrepartie, vos textes n'existent que dans ce navigateur : il peut les effacer (ménage automatique, données du site supprimées). Exportez-les régulièrement, et évitez ce choix sur un ordinateur partagé.</span></span></label>
     </div>
-    <p class="form-hint">Dans les deux cas, personne d'autre ne lit vos textes et ils ne sont jamais montrés à la promo. <button type="button" class="link-btn" onclick="openPrivacy()">Confidentialité</button></p>
+    <p class="form-hint">Dans les deux cas, vos textes ne sont montrés à personne, et la promo ne les voit jamais. <button type="button" class="link-btn" onclick="openPrivacy()">Confidentialité</button></p>
     <div class="modal-actions">
       <span class="spacer"></span>
       <button type="button" class="btn btn-neutral" id="wrStoreCancel" onclick="closeModal('wrStoreModal')">Annuler</button>

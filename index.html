@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr" data-app-version="5.2.0">
+<html lang="fr" data-app-version="6.0.0">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -1176,15 +1176,17 @@
     <p class="modal-sub">En clair, et sans note de bas de page.</p>
     <dl class="pv-list">
       <div><dt>Ce qui est enregistré</dt>
-        <dd>Votre adresse email (pour vous connecter), les titres de votre plan, vos nombres de pages et de mots, vos dates, les notes de votre journal, les heures de vos séances d'écriture quand le Journal suit votre Google Doc en direct, et la date de votre dernière visite.</dd></div>
+        <dd>Votre adresse email (pour vous connecter), ce que vous rédigez (thèse, mémoire, livre…), les titres de votre plan, vos nombres de pages et de mots, vos dates, les notes de votre journal, les heures de vos séances d'écriture quand le Journal suit votre Google Doc en direct, et la date de votre dernière visite.</dd></div>
       <div><dt>Où</dt>
-        <dd>Le site est hébergé par GitHub Pages. Vos données sont chez Firebase, un service de Google, dans un espace rattaché à votre compte&nbsp;: votre journal ne se lit que depuis ce compte.</dd></div>
+        <dd>Le site est hébergé par GitHub Pages. Vos données sont chez Firebase, un service de Google, dans un espace rattaché à votre compte&nbsp;: aucun autre membre ne peut l'ouvrir.</dd></div>
+      <div><dt>Les textes écrits ici</dt>
+        <dd>L'éditeur est facultatif. Si vous l'utilisez, vous choisissez où vos textes sont gardés&nbsp;: dans votre compte (ils vous suivent d'un appareil à l'autre, avec jusqu'à trente versions par chapitre) ou sur votre appareil seulement (rien n'est envoyé). Ils servent à vous être rendus et à compter vos pages, à rien d'autre, et la promo ne les voit jamais. Comme dans tout service en ligne, la personne qui gère le Journal a un accès technique à ce qui est enregistré dans les comptes&nbsp;: elle ne lit pas vos textes, sauf si vous lui demandez de l'aide. Un texte supprimé, une version supprimée ou un compte supprimé sont effacés de la base.</dd></div>
       <div><dt>Votre document</dt>
         <dd>Fichier ou texte collé, il est lu sur votre appareil et n'est envoyé nulle part&nbsp;; un fichier reçu par le menu «&nbsp;Partager&nbsp;» est gardé sur l'appareil le temps d'être lu, puis effacé. Seuls son nom, vos titres, vos nombres de mots et de pages, et ce que vos dernières synchros ont changé sont gardés. Si vous liez un Google Doc ou un fichier Dropbox, votre navigateur le télécharge directement chez Google ou Dropbox, grâce au lien de partage que vous avez créé&nbsp;: il ne passe par aucun serveur du Journal. Ce lien (pour Google Docs, l'identifiant du document) est gardé avec votre compte, pour relire le document depuis vos autres appareils. Vous pouvez le délier à tout moment. Pendant une séance d'écriture, votre navigateur relit le texte de votre Google Doc toutes les dix secondes environ, toujours directement chez Google.</dd></div>
       <div><dt>La promo</dt>
-        <dd>Elle est facultative. Si vous la rejoignez, les autres voient votre pseudonyme, votre discipline et votre année si vous les indiquez, votre pourcentage d'avancement, vos pages de la semaine, votre série, votre calendrier de régularité et les notes que vous choisissez de partager. Jamais votre nom, votre adresse, votre titre, votre plan ni vos notes privées. Votre fiche se consulte par son lien, même sans compte. Vous pouvez quitter la promo à tout moment&nbsp;: la fiche est alors supprimée.</dd></div>
+        <dd>Elle est facultative, sous pseudonyme et réservée aux personnes de 15 ans ou plus. Si vous la rejoignez, les autres membres voient votre pseudonyme, votre type d'écrit, votre présentation, votre discipline et votre année si vous les indiquez, votre pourcentage d'avancement, vos pages de la semaine, votre série, votre calendrier de régularité, et ce que vous y laissez&nbsp;: publications, réponses, réactions, encouragements, abonnements. Jamais votre nom, votre adresse, votre titre, votre plan, vos textes ni vos notes privées. Votre fiche se consulte par son lien, même sans compte. Un signalement est lu par la personne qui gère le Journal, avec l'identifiant de votre compte. Vous pouvez supprimer chaque publication&nbsp;; quitter la promo supprime la fiche et tout ce que vous y avez laissé.</dd></div>
       <div><dt>Sur votre appareil</dt>
-        <dd>Quelques réglages (la dernière partie travaillée, votre grille de bingo), les empreintes de votre document et, sur Chrome ou Edge, le lien vers votre document. Ces empreintes servent à distinguer ce que vous avez écrit, retravaillé ou coupé&nbsp;: ce sont des nombres, un par phrase, qui ne permettent pas de relire votre texte et ne quittent pas cet appareil.</dd></div>
+        <dd>Quelques réglages (la dernière partie travaillée, votre grille de bingo), une copie de votre journal et des textes écrits ici pour travailler sans réseau, les empreintes de votre document et, sur Chrome ou Edge, le lien vers votre document. Sur un ordinateur partagé, déconnectez-vous en cochant «&nbsp;Effacer cette copie&nbsp;». Les empreintes servent à distinguer ce que vous avez écrit, retravaillé ou coupé&nbsp;: ce sont des nombres, un par phrase, qui ne permettent pas de relire votre texte et ne quittent pas cet appareil.</dd></div>
       <div><dt>Ce qu'il n'y a pas</dt>
         <dd>Ni publicité, ni revente de données, ni traceur publicitaire.</dd></div>
     </dl>
@@ -1203,17 +1205,29 @@
   </div>
 </div>
 
+<!-- Se déconnecter, quand des textes ont une copie sur cet appareil -->
+<div class="modal-overlay hidden" id="outModal" role="dialog" aria-modal="true" aria-labelledby="outTitle">
+  <div class="modal">
+    <div class="modal-title"><span class="modal-ico"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg></span><h2 id="outTitle">Se déconnecter</h2></div>
+    <p class="modal-sub">Vos textes sont dans votre compte. Cet appareil en garde aussi une copie, pour pouvoir écrire sans réseau.</p>
+    <label class="check-row"><input type="checkbox" id="outClean" /> <span>Effacer cette copie en partant. À cocher sur un ordinateur partagé (bibliothèque, salle informatique)&nbsp;: tout reste dans votre compte.</span></label>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-neutral" onclick="closeModal('outModal')">Annuler</button>
+      <button type="button" class="btn btn-primary" onclick="leaveDevice()">Me déconnecter</button>
+    </div>
+  </div>
+</div>
+
 <!-- Quoi de neuf (affiché une fois après chaque mise à jour) -->
 <div class="modal-overlay hidden" id="whatsNewModal" role="dialog" aria-modal="true" aria-labelledby="wnTitle">
   <div class="modal modal-wide">
-    <p class="kicker">Mise à jour · le Journal vous suit de plus près</p>
-    <h2 id="wnTitle">Vos mots, en direct</h2>
+    <p class="kicker">Mise à jour · pour tout ce qui s'écrit</p>
+    <h2 id="wnTitle">Vous pouvez écrire ici</h2>
     <ol class="wn-list">
-      <li><b>Google Docs, en direct.</b> Cliquez sur «&nbsp;Écrire maintenant&nbsp;»&nbsp;: pendant que vous écrivez dans votre document, vos mots s'affichent ici, l'objectif du jour se remplit, et vos pages entrent au journal toutes seules quand vous posez le stylo.</li>
-      <li><b>Écrit, retravaillé, coupé.</b> À chaque synchro, le Journal distingue ce que vous avez écrit, ce que vous avez repris et ce que vous avez coupé. Une journée de réécriture compte, et couper dix pages n'efface plus celles que vous venez d'écrire.</li>
-      <li><b>Des pages Word plus justes.</b> Pages blanches entre les chapitres, tables des matières, pages de figures&nbsp;: le Journal compte désormais les pages comme Word, chapitre par chapitre.</li>
-      <li><b>Un historique par séance.</b> Chaque séance d'écriture a sa ligne, avec ses heures et ses mots, et de quoi l'annuler.</li>
-      <li class="hidden" id="wnPromo"><b>La promo.</b> Voyez où en sont les autres doctorant·es, sous pseudonyme, et encouragez-vous. Elle a sa place dans le menu.</li>
+      <li><b>Un éditeur de texte.</b> Dans l'onglet «&nbsp;Écrire&nbsp;»&nbsp;: un texte par chapitre, vos mots et vos pages comptés pendant que vous écrivez, un enregistrement automatique et un historique des versions. Il importe et exporte du Word.</li>
+      <li><b>Rien ne vous oblige à changer.</b> Votre document Word, LibreOffice ou Google Docs reste suivi comme avant. Et si vous écrivez ici, vous choisissez où vos textes sont gardés&nbsp;: dans votre compte, ou sur votre appareil seulement.</li>
+      <li><b>Thèse, mémoire, rapport ou livre.</b> Dites ce que vous rédigez dans «&nbsp;<span data-w="menuDl">Dépôt, objectif et rythme</span>&nbsp;»&nbsp;: les mots, les modèles de plan, les grades et les notes du jour suivent.</li>
+      <li class="hidden" id="wnPromo"><b>La promo a son fil.</b> Une victoire, une question, un coup de mou&nbsp;: publiez, réagissez, répondez, abonnez-vous, par type d'écrit et toujours sous pseudonyme.</li>
     </ol>
     <p class="form-hint wn-more">Vos chapitres, vos notes et vos dates sont exactement là où vous les avez laissés.</p>
     <div class="modal-actions">

@@ -261,6 +261,9 @@ window.__fbStore = {
 };
 export function initializeFirestore() { return { kind: 'db' }; }
 export function getFirestore() { return { kind: 'db' }; }
+export async function waitForPendingWrites() { await ack(); }
+export async function terminate() { window.__fbClosed = true; }
+export async function clearIndexedDbPersistence() { localStorage.setItem('__fbcleared', '1'); }
 export function persistentLocalCache(o) { return o; }
 export function persistentMultipleTabManager() { return {}; }
 export function doc(db, ...parts) { return { path: parts.join('/') }; }
