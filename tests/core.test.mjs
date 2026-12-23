@@ -1774,3 +1774,510 @@ console.log('prints.js : empreintes OK');
   assert.equal(L.wordsToGoal(1.2, undefined, 287), 340);
 }
 console.log('live.js : suivi en direct OK');
+
+// ── Le type d'écrit : mots, activités, modèles (work.js) et humour par public (humour.js) ──────────
+{
+  const Wk = await import('../work.js');
+  const H = await import('../humour.js');
+  const C = await import('../core.js');
+
+  assert.deepEqual(Wk.WORK_TYPES, ['these', 'memoire', 'rapport', 'livre', 'autre']);
+  // Sans choix (compte d'avant la 6.0) : les mots de la thèse, exactement ceux d'avant
+  for (const t of ['', undefined, null, 'roman', 42]) assert.equal(Wk.workOf(t), 'these');
+  const th = Wk.wordsFor('');
+  assert.equal(th.my, 'Ma thèse');
+  assert.equal(th.menuDl, 'Dépôt, objectif et rythme');
+  assert.equal(th.dl.date, 'date de dépôt');
+  assert.equal(th.reader.sentLabel, 'Chez la direction');
+  assert.equal(th.reader.sendPages, 'Envoyer mes pages à ma direction');
+  assert.equal(th.marginDl, 'Marge avant le dépôt');
+  // Chaque type a tous les mots, et aucun mot de thèse là où il n'a rien à faire
+  const keys = Object.keys(th);
+  for (const t of Wk.WORK_TYPES) {
+    const w = Wk.wordsFor(t);
+    assert.deepEqual(Object.keys(w), keys, `mêmes clés pour ${t}`);
+    for (const k of keys) assert.ok(w[k] && (typeof w[k] === 'string' || typeof w[k] === 'object'), `${t}.${k} renseigné`);
+    for (const part of [w.dl, w.reader]) for (const [k, v] of Object.entries(part)) assert.ok(typeof v === 'string' && v.length > 2, `${t} ${k}`);
+    if (t !== 'these') {
+      const all = JSON.stringify(w);
+      assert.ok(!/th[èe]se|doctora|soutenance de thèse|CSI/i.test(all.replace(/"type":"\w+"/, '')), `pas de mot de thèse pour ${t} : ${all.match(/.{0,30}(th[èe]se|doctora|CSI).{0,20}/i)}`);
+    }
+  }
+  assert.equal(Wk.wordsFor('memoire').dl.n, 'rendu');
+  assert.equal(Wk.wordsFor('rapport').reader.my, 'mon tuteur ou ma tutrice');
+  assert.equal(Wk.wordsFor('livre').dl.the, 'l\'échéance');
+  assert.equal(Wk.wordsFor('livre').menuDl, 'Échéance, objectif et rythme');
+  assert.equal(Wk.wordsFor('livre').marginDl, 'Marge avant l\'échéance');
+
+  // Activités : la thèse garde sa liste, à l'identique ; les autres ont la leur, sans genre inconnu de core.js
+  assert.deepEqual(Wk.kindChoices('these', C.ENTRY_KINDS).map(x => x[1]),
+    ['Terrain', 'Lectures', 'Analyse, données', 'Colloque, séminaire', 'Formation', 'Article, publication', 'Enseignement', 'Point avec ma direction', 'Administratif']);
+  for (const t of Wk.WORK_TYPES) {
+    const list = Wk.kindChoices(t, C.ENTRY_KINDS);
+    assert.ok(list.length >= 6, `${t} : au moins six activités`);
+    for (const [k, label] of list) {
+      assert.ok(Object.prototype.hasOwnProperty.call(C.ENTRY_KINDS, k) && k !== 'joker', `${t} : genre ${k} connu`);
+      assert.equal(C.entryKind({ k }), k, 'le genre survit à la lecture du journal');
+      assert.ok(label, 'un nom');
+    }
+    const pauses = Wk.pauseChoices(t, C.PAUSE_KINDS);
+    assert.ok(pauses.length >= 4 && pauses.every(([k]) => C.isPauseKind(k)), `${t} : périodes connues`);
+    assert.equal(pauses[pauses.length - 1][0], 'autre');
+  }
+  assert.equal(Wk.kindLabel('rapport', 'direction', C.ENTRY_KINDS), 'Point avec mon tuteur ou ma tutrice');
+  assert.equal(Wk.kindLabel('livre', 'direction', C.ENTRY_KINDS), 'Retours de lecture');
+  assert.equal(Wk.kindLabel('livre', 'colloque', C.ENTRY_KINDS), 'Colloque, séminaire', 'une activité notée avant de changer de type garde un nom');
+  assert.deepEqual(Wk.kindChoices('livre', C.ENTRY_KINDS).map(x => x[0]).slice(0, 2), ['recherche', 'lecture']);
+
+  // Modèles : les quatre premiers gardent leur rang (des boutons les désignent par leur numéro)
+  assert.deepEqual(Wk.PLAN_TEMPLATES.slice(0, 4).map(t => t.name), ['Thèse Classique SHS', 'Thèse IMRAD', 'Thèse par articles', 'Mémoire de Master']);
+  assert.equal(Wk.PLAN_TEMPLATES[0].chapters.reduce((n, c) => n + c.targetPages, 0), 300);
+  for (const t of Wk.WORK_TYPES) {
+    const list = Wk.templatesFor(t);
+    assert.ok(list.length >= 2, `${t} : au moins deux modèles`);
+    for (const tpl of list) {
+      assert.equal(Wk.PLAN_TEMPLATES[tpl.index].name, tpl.name, 'le rang désigne bien le modèle');
+      assert.ok(tpl.chapters.length >= 3 && tpl.chapters.every(c => c.title && c.targetPages > 0));
+      assert.ok(tpl.short.length <= 26, `nom court : ${tpl.short}`);
+    }
+  }
+  assert.deepEqual(Wk.templatesFor('').map(t => t.index), [0, 1, 2]);
+
+  // Humour : la thèse ne change pas d'une virgule
+  H.setWorkType('');
+  assert.equal(H.footnotesFor().length, H.QUOTES.length + H.DICTIONARY.length);
+  assert.deepEqual(H.bingoCases(), H.BINGO);
+  assert.equal(H.gradeFor(0), "Doctorant·e en phase d'incubation");
+  assert.equal(H.gradeFor(100), 'Docteur·e en puissance (restent les corrections)');
+  assert.equal(H.bingoTitle(), 'Le bingo du doctorant');
+  assert.equal(H.milestoneLine(75), 'Trois quarts. On commence à entendre le pot de thèse.');
+  assert.equal(H.bingoScore([0, 1, 2, 3, 4, 5, 6, 7, 8]).text, 'Grille complète. Semaine de doctorat parfaitement normale.');
+  assert.match(H.todayLine({ done: 0, goal: 2, hasDeadline: true, weekday: 2 }), /tenir votre dépôt/);
+  assert.match(H.promoLead(12, 96), /^12 doctorant·es sont inscrit·es dans la promo\. Cette semaine, 96 pages ont été noircies\. Soit 0,4 thèse, à peu près\.$/);
+  assert.equal(H.promoLead(0, 0), 'La salle des doctorants est encore vide. Il faut bien que quelqu\'un allume la lumière.');
+  assert.deepEqual(H.pseudonymsFor(), H.PSEUDONYMS);
+  const gridThese = H.bingoGrid('2026-S48');
+
+  const DOCT = /(?:^|[^a-zà-ÿ])th[èe]se|doctora|docteur|thésard|pot de thèse/i;
+  const UNIV = /direct(?:eur|rice|ion)|soutenance|(?:^|[^a-zà-ÿ])labo|colloque|jury/i;
+  for (const t of ['memoire', 'rapport', 'livre', 'autre']) {
+    H.setWorkType(t);
+    const notes = H.footnotesFor();
+    assert.ok(notes.length >= 30, `${t} : au moins trente notes (${notes.length})`);
+    const cases = H.bingoCases();
+    assert.ok(cases.length >= 24, `${t} : au moins vingt-quatre cases de bingo (${cases.length})`);
+    assert.equal(new Set(cases).size, cases.length, `${t} : pas de case en double`);
+    assert.equal(new Set(notes).size, notes.length, `${t} : pas de note en double`);
+    for (const x of notes.concat(cases)) {
+      assert.ok(!DOCT.test(x), `${t} : rien qui ne parle que de thèse (« ${x} »)`);
+      if (t !== 'memoire') assert.ok(!UNIV.test(x), `${t} : rien qui ne parle que d'université (« ${x} »)`);
+    }
+    const grid = H.bingoGrid('2026-S48');
+    assert.equal(grid.length, 9);
+    assert.equal(new Set(grid).size, 9);
+    assert.deepEqual(H.bingoGrid('2026-S48'), grid, 'même grille pour tout le monde, toute la semaine');
+    assert.notDeepEqual(grid, gridThese);
+    for (const p of [0, 1, 10, 25, 40, 50, 65, 80, 95, 100]) assert.ok(!DOCT.test(H.gradeFor(p)) && H.gradeFor(p).length > 8, `${t} : grade à ${p} %`);
+    for (const ms of [25, 50, 75, 100]) assert.ok(H.milestoneLine(ms) && !DOCT.test(H.milestoneLine(ms)), `${t} : palier ${ms}`);
+    for (const n of [3, 7, 14, 30, 45]) assert.ok(!/labo/.test(H.streakLine(n)));
+    assert.ok(!DOCT.test(H.todayLine({ restDay: true, done: 0, goal: 1 })));
+    assert.ok(!/dépôt/.test(H.todayLine({ done: 0, goal: 2, hasDeadline: true, weekday: 2 })));
+    assert.ok(!DOCT.test(H.bingoTitle()) && !/doctor/i.test(H.bingoTitle()));
+    assert.ok(!/doctor/i.test(H.bingoScore([0, 1, 2, 3, 4, 5, 6, 7, 8]).text));
+    assert.ok(H.ghostLines().length >= 3 && H.ghostLines().every(x => !/colloque/.test(x)));
+    assert.ok(H.pseudonymsFor().length >= 18 && H.pseudonymsFor().every(x => x.length >= 2 && x.length <= 30), `${t} : pseudonymes admis par les règles`);
+    assert.ok(!/doctor/i.test(H.promoLead(3, 12, t)) && !/doctor/i.test(H.promoLead(0, 0, t)));
+    // Le pronostic a une phrase pour chaque situation, sans mot de thèse
+    const cases2 = [
+      { status: 'done' }, { paused: true }, { hasEnd: false }, { status: 'ontrack', hasEnd: true, basis: 'early' },
+      { status: 'ontrack', hasEnd: true, margin: 5, daysToEnd: 200 }, { status: 'ontrack', hasEnd: true, margin: 90, daysToEnd: 200 },
+      { status: 'ontrack', hasEnd: true, margin: 0, daysToEnd: 200 }, { status: 'behind', hasEnd: true, margin: -10, daysToEnd: 200 },
+      { status: 'behind', hasEnd: true, margin: -100, daysToEnd: 200 }, { status: 'behind', hasEnd: true, margin: -400, daysToEnd: 900 },
+      { status: 'overdue', hasEnd: true, margin: -10, daysToEnd: 100 }, { status: 'nopace', hasEnd: true, daysToEnd: 300 },
+      { status: 'nopace', hasEnd: true, daysToEnd: 2000 }, { status: 'behind', hasEnd: true, margin: -10, daysToEnd: 20, gainToday: 2 },
+      { status: 'ontrack', hasEnd: true, margin: 5, daysToEnd: 200, velocity: 5, trend: 2 }, { status: 'behind', hasEnd: true, margin: -50, daysToEnd: 200, velocity: 2, trend: -2 },
+    ];
+    for (const c of cases2) for (let d = 1; d <= 14; d++) {
+      const line = H.prognosisLine({ gainToday: 0, ...c }, `2027-02-${String(d).padStart(2, '0')}`);
+      assert.ok(line, `${t} : une phrase pour ${JSON.stringify(c)}`);
+      assert.ok(!DOCT.test(line), `${t} : « ${line} »`);
+      if (t !== 'memoire') assert.ok(!UNIV.test(line) && !/TD/.test(line), `${t} : « ${line} »`);
+    }
+  }
+  assert.match(H.promoLead(12, 96, 'rapport'), /Soit 3,2 rapports de stage/);
+  assert.match(H.promoLead(5, 40, ''), /^5 personnes sont inscrites dans la promo\./);
+  // Le grade d'une autre personne se lit avec son type d'écrit à elle
+  H.setWorkType('these');
+  assert.equal(H.gradeFor(100, 'livre'), 'Premier jet terminé (restent les réécritures)');
+  assert.equal(H.gradeFor(100), 'Docteur·e en puissance (restent les corrections)');
+  assert.deepEqual(H.bingoGrid('2026-S48'), gridThese);
+}
+console.log('work.js, humour.js : types d\'écrit OK');
+
+// ── La feuille : un texte de l'éditeur (paper.js) ──────────────────────────
+{
+  const P = await import('../paper.js');
+  const { breakLines } = await import('../pages.js');
+  const { openZip } = await import('../zip.js');
+  const t = (text, ...marks) => (marks.length ? { type: 'text', text, marks: marks.map(m => (typeof m === 'string' ? { type: m } : m)) } : { type: 'text', text });
+  const p = (...content) => ({ type: 'paragraph', attrs: { align: null }, content });
+  const h = (level, text, id = null) => ({ type: 'heading', attrs: { level, id, align: null }, content: [t(text)] });
+  const note = text => ({ type: 'footnote', content: [t(text)] });
+  const li = (...content) => ({ type: 'list_item', content });
+  const lorem = n => Array.from({ length: n }, (_, i) => ['la', 'recherche', 'montre', 'que', 'les', 'données', 'confirment', 'une', 'hypothèse', 'solide'][i % 10]).join(' ') + '.';
+
+  // Nettoyage : ce qui est enregistré redevient toujours un texte que l'éditeur accepte
+  assert.deepEqual(P.cleanDoc(null), P.emptyDoc());
+  assert.deepEqual(P.cleanDoc({ type: 'doc', content: [{ type: 'image', attrs: { src: 'x' } }] }), P.emptyDoc(), 'un nœud inconnu disparaît');
+  const dirty = P.cleanDoc({ type: 'doc', content: [
+    { type: 'paragraph', content: [t('a'), t('b'), t('c', 'strong'), t('d', 'strong', 'blink'), { type: 'text', text: 'lien', marks: [{ type: 'link', attrs: { href: 'javascript:alert(1)' } }] }] },
+    { type: 'heading', attrs: { level: 9, id: 's1<script>', align: 'middle' }, content: [t('Titre'), { type: 'hard_break' }] },
+    { type: 'bullet_list', content: [{ type: 'list_item', content: [{ type: 'bullet_list', content: [li(p(t('dedans')))] }] }, 'bruit'] },
+    { type: 'blockquote', content: [h(2, 'cité'), { type: 'scene_break' }] },
+    { type: 'paragraph', attrs: { align: 'center' }, content: [{ type: 'footnote', content: [t('note\nsur deux lignes'), { type: 'footnote' }] }] },
+  ] });
+  assert.deepEqual(dirty.content[0].content, [t('ab'), t('cd', 'strong'), t('lien')], 'textes voisins réunis, marque inconnue et lien dangereux retirés');
+  assert.deepEqual(dirty.content[1].attrs, { level: 3, id: 's1script', align: null });
+  assert.equal(dirty.content[1].content.length, 1, 'pas de retour à la ligne dans un titre');
+  assert.equal(dirty.content[2].content[0].content[0].type, 'paragraph', 'un élément de liste commence par un paragraphe');
+  assert.deepEqual(dirty.content[3], { type: 'blockquote', content: [p(t('cité'))] }, 'une citation ne garde que des paragraphes');
+  assert.equal(dirty.content[4].attrs.align, 'center');
+  assert.deepEqual(dirty.content[4].content[0], { type: 'footnote', content: [t('note sur deux lignes')] }, 'une note tient en une ligne, sans note dedans');
+  assert.deepEqual(P.cleanDoc(dirty), dirty, 'nettoyer deux fois ne change rien');
+  assert.equal(P.safeHref('https://exemple.org/a?b=1'), 'https://exemple.org/a?b=1');
+  assert.equal(P.safeHref('mailto:a@exemple.org'), 'mailto:a@exemple.org');
+  for (const bad of ['javascript:alert(1)', 'data:text/html,x', 'https://a b', 'https://a"onmouseover="x', '//exemple.org', '']) assert.equal(P.safeHref(bad), '', bad);
+
+  // Mise en page : valeurs sûres, alinéas pour un livre
+  assert.deepEqual(P.cleanLayout({ font: 'Comic Sans', size: 13, line: 3, margin: 9, para: 'x', align: 'y' }), P.LAYOUT);
+  assert.equal(P.cleanLayout(null, 'livre').para, 'indent');
+  assert.equal(P.cleanLayout({ para: 'space' }, 'livre').para, 'space', 'un choix enregistré l\'emporte');
+  assert.equal(P.sheetOf({ margin: 2 }).page.ml, 56.7);
+
+  // Mesure : mots, signes (notes comprises), pages
+  const empty = P.measure(P.emptyDoc(), P.LAYOUT, { title: 'Chapitre 1' });
+  assert.deepEqual([empty.words, empty.pages, empty.total, empty.empty], [0, 0, 0, true], 'un texte vide ne compte aucune page, même avec un titre');
+  const small = P.cleanDoc({ type: 'doc', content: [p(t('Deux mots'), note('et trois autres'))] });
+  const ms = P.measure(small, P.LAYOUT);
+  assert.deepEqual([ms.words, ms.chars, ms.notes, ms.total], [5, 24, 1, 1]);
+  assert.deepEqual(P.count(small), { words: 5, chars: 24 });
+  assert.ok(ms.pages > 0 && ms.pages < 0.2, `quelques lignes : ${ms.pages}`);
+  const long = P.cleanDoc({ type: 'doc', content: Array.from({ length: 40 }, () => p(t(lorem(90)))) });
+  const ml = P.measure(long, P.LAYOUT, { title: 'Chapitre' });
+  assert.equal(ml.words, 3600);
+  assert.ok(ml.pages > 8 && ml.pages < 12, `3 600 mots en Times 12, interligne 1,5 : ${ml.pages} pages`);
+  assert.equal(ml.total, Math.ceil(ml.pages));
+  assert.equal(ml.breaks.length, ml.total - 1, 'un repère par page ouverte');
+  for (const [b, l, n] of ml.breaks) assert.ok(b >= 0 && b < 40 && l >= 0 && l < n, 'repère de page dans le texte');
+  assert.deepEqual(P.measure(long, P.LAYOUT, { title: 'Chapitre' }), ml, 'la mesure est déterministe');
+  assert.ok(P.measure(long, { ...P.LAYOUT, line: 2 }, { title: 'Chapitre' }).pages > ml.pages * 1.2, 'interligne double : plus de pages');
+  assert.ok(P.measure(long, { ...P.LAYOUT, size: 10 }, { title: 'Chapitre' }).pages < ml.pages * 0.85, 'corps 10 : moins de pages');
+  assert.ok(P.measure(long, { ...P.LAYOUT, margin: 3 }, { title: 'Chapitre' }).pages > ml.pages, 'marges de 3 cm : plus de pages');
+  assert.ok(P.measure(long, { ...P.LAYOUT, align: 'left' }, { title: 'Chapitre' }).pages >= ml.pages, 'non justifié : jamais moins de lignes');
+  const cut = P.cleanDoc({ type: 'doc', content: [p(t('Avant.')), { type: 'page_break' }, p(t('Après.'))] });
+  assert.equal(P.measure(cut, P.LAYOUT).total, 2, 'un saut de page ouvre une page');
+  assert.ok(P.measure(cut, P.LAYOUT).pages > 1);
+
+  // Texte justifié : les espaces se resserrent d'un quart au plus, jamais sur la dernière ligne
+  {
+    const items = [{ x: lorem(400), f: 'Times New Roman', z: 12 }];
+    const plainL = breakLines(items, 453.5, 453.5, { v: 1.5 }).h.length;
+    const tight = breakLines(items, 453.5, 453.5, { v: 1.5, squeeze: 0.25 }).h.length;
+    assert.ok(tight <= plainL && tight >= plainL * 0.93, `resserré ${tight} lignes, sinon ${plainL}`);
+    // Un mot qui ne tient que resserré, en fin de paragraphe : il passe à la ligne
+    const w = n => ({ x: Array.from({ length: n }, () => 'mmmm').join(' '), f: 'Times New Roman', z: 12 });
+    const one = breakLines([w(12)], 453.5, 453.5, {}).h.length;
+    let k = 12;
+    while (breakLines([w(k + 1)], 453.5, 453.5, {}).h.length === one) k++;
+    assert.equal(breakLines([w(k + 1)], 453.5, 453.5, { squeeze: 0.25 }).h.length, one + 1, 'la dernière ligne ne se resserre pas');
+  }
+
+  // Titres : position en pages, reliés aux sous-parties du plan
+  const subs = [{ id: 's1', title: 'Contexte', target: 3 }, { id: 's2', title: 'Méthode', target: 4 }, { id: 's3', title: 'Résultats', target: 5 }];
+  assert.deepEqual(P.skeleton(subs).content.map(b => [b.type, b.attrs.id || null]), [['heading', 's1'], ['paragraph', null], ['heading', 's2'], ['paragraph', null], ['heading', 's3'], ['paragraph', null]]);
+  const body = n => Array.from({ length: n }, () => p(t(lorem(90))));
+  const linked = P.cleanDoc({ type: 'doc', content: [h(1, 'Contexte', 's1'), ...body(8), h(1, 'La méthode retenue', 's2'), ...body(16), h(2, 'Un détail'), ...body(4), h(1, 'Résultats', 's3'), ...body(4)] });
+  const mk = P.measure(linked, P.LAYOUT, { title: 'Chapitre 2' });
+  assert.deepEqual(mk.heads.map(x => [x.level, x.id]), [[1, 's1'], [1, 's2'], [2, ''], [1, 's3']]);
+  for (let i = 1; i < mk.heads.length; i++) assert.ok(mk.heads[i].at >= mk.heads[i - 1].at, 'les titres se suivent');
+  const sh = P.shareOut(mk, subs);
+  const sumOf = m => Math.round([...m.values()].reduce((a, b) => a + b, 0) * 100) / 100;
+  assert.equal(sumOf(sh.parts), mk.pages, 'la somme des sous-parties est la longueur du texte');
+  assert.ok(sh.parts.get('s2') > sh.parts.get('s1') * 2 && sh.parts.get('s1') > sh.parts.get('s3'), JSON.stringify([...sh.parts]));
+  assert.ok(Math.abs(sh.parts.get('s1') - mk.heads[1].at) < 0.02, 'la première sous-partie va du début au titre suivant');
+  // Sans identifiant : le titre suffit ; un titre inconnu reste avec la sous-partie qui précède
+  const byTitle = P.cleanDoc({ type: 'doc', content: [...body(2), h(1, 'Méthode'), ...body(6), h(1, 'Digression'), ...body(6), h(1, 'Résultats'), ...body(3)] });
+  const mt = P.measure(byTitle, P.LAYOUT);
+  const st = P.shareOut(mt, subs);
+  assert.deepEqual(st.links, [[0, 's2'], [2, 's3']]);
+  assert.equal(st.parts.get('s1'), 0);
+  assert.ok(st.parts.get('s2') > st.parts.get('s3') * 3, 'le texte d\'avant et la digression vont à « Méthode »');
+  assert.equal(sumOf(st.parts), mt.pages);
+  // Sans aucun titre : les sous-parties se remplissent dans l'ordre, chacune jusqu'à son objectif
+  const loose = P.measure(P.cleanDoc({ type: 'doc', content: body(20) }), P.LAYOUT);
+  const sl = P.shareOut(loose, subs);
+  assert.deepEqual([sl.parts.get('s1'), sl.parts.get('s2') > 0, sumOf(sl.parts)], [3, true, loose.pages]);
+  assert.equal(sumOf(P.shareOut(empty, subs).parts), 0);
+
+  // Empreintes : ce qui est écrit, retravaillé, coupé se lit sur le texte de l'éditeur
+  {
+    const { comparePrints } = await import('../prints.js');
+    const a = P.printsOf(P.cleanDoc({ type: 'doc', content: [p(t('Une première phrase qui reste telle quelle dans le texte. Une deuxième phrase que l\'on va couper bientôt.'))] }));
+    const b = P.printsOf(P.cleanDoc({ type: 'doc', content: [p(t('Une première phrase qui reste telle quelle dans le texte. Et une phrase toute neuve, écrite ce matin même.'))] }));
+    const d = comparePrints(a, b);
+    assert.ok(d.kept >= 9 && d.written + d.reworked >= 8, `une phrase gardée, une phrase remplacée : ${JSON.stringify(d)}`);
+  }
+
+  // Exports
+  const rich = P.cleanDoc({ type: 'doc', content: [
+    h(1, 'Un <titre> & son plan'),
+    p(t('Du '), t('gras', 'strong'), t(' et de l\''), t('italique', 'em'), t(', un '), t('lien', { type: 'link', attrs: { href: 'https://exemple.org/a(b)' } }), t('.'), note('La *note* dit <b>ceci</b>.')),
+    { type: 'blockquote', content: [p(t('Citation.'))] },
+    { type: 'bullet_list', content: [li(p(t('un'))), li(p(t('deux')), { type: 'ordered_list', attrs: { order: 3 }, content: [li(p(t('trois')))] })] },
+    { type: 'scene_break' }, { type: 'page_break' },
+    p(t('Fin, avec H'), t('2', 'sub'), t('O et un retour'), { type: 'hard_break' }, t('à la ligne.')),
+  ] });
+  const book = { title: '', chapters: [{ title: 'Chapitre 1', doc: rich }] };
+  const txt = P.toText(book);
+  assert.match(txt, /^Chapitre 1\n\nUn <titre> & son plan\n\nDu gras et de l'italique, un lien\.\[1\]\n\nCitation\.\n\n- un\n\n- deux\n\n {2}3\. trois\n\n\* \* \*\n\nFin, avec H2O et un retour\nà la ligne\.\n\nNotes\n\n\[1\] La \*note\* dit <b>ceci<\/b>\.\n$/);
+  const md = P.toMarkdown(book);
+  assert.match(md, /^# Chapitre 1\n\n## Un \\<titre\\> & son plan\n\nDu \*\*gras\*\* et de l'\*italique\*, un \[lien\]\(https:\/\/exemple\.org\/a%28b%29\)\.\[\^1\]\n\n> Citation\.\n\n- un\n- deux\n {4}3\. trois\n\n\* \* \*\n\nFin, avec H<sub>2<\/sub>O et un retour {2}\nà la ligne\.\n\n\[\^1\]: La \\\*note\\\* dit \\<b\\>ceci\\<\/b\\>\.\n$/);
+  const html = P.toHtmlBody(book);
+  assert.ok(!/<titre>|<b>ceci/.test(html), 'le texte n\'est jamais interprété comme du HTML');
+  assert.match(html, /<h2>Un &lt;titre&gt; &amp; son plan<\/h2>/);
+  assert.match(html, /<ul><li>\n<p>un<\/p>\n<\/li><li>\n<p>deux<\/p>\n<ol start="3"><li>\n<p>trois<\/p>\n<\/li><\/ol>\n<\/li><\/ul>/);
+  assert.match(html, /<sup class="appel"><a id="appel-1" href="#note-1">1<\/a><\/sup>/);
+  assert.match(html, /<ol class="notes">\n<li id="note-1">La \*note\* dit &lt;b&gt;ceci&lt;\/b&gt;\./);
+  assert.match(P.toHtml(book, P.LAYOUT), /^<!DOCTYPE html>\n<html lang="fr">[\s\S]*font-family:"Times New Roman"[\s\S]*line-height:1\.725[\s\S]*<\/html>\n$/);
+
+  // Imports : Markdown (aller-retour), texte brut
+  const back = P.asChapter(P.fromMarkdown(md).content);
+  assert.equal(back.title, 'Chapitre 1');
+  assert.equal(P.toMarkdown({ title: '', chapters: [{ title: back.title, doc: back.doc }] }), md, 'Markdown : l\'aller-retour rend le même texte');
+  assert.deepEqual(P.count(back.doc), P.count(rich));
+  const mdIn = P.fromMarkdown('---\ntitle: x\n---\nTitre\n=====\n\nUn *mot* et ~~un autre~~, ==surligné==.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n![image](x.png)\n\n1. un\n2. deux\n   - dedans\n\nSuite[^n].\n\n[^n]: La note.\n');
+  assert.deepEqual(mdIn.lost, { tables: 1, images: 1 });
+  assert.deepEqual(mdIn.content.map(b => b.type), ['heading', 'paragraph', 'paragraph', 'paragraph', 'ordered_list', 'paragraph']);
+  assert.equal(mdIn.content[4].content[1].content[1].type, 'bullet_list', 'liste imbriquée');
+  assert.deepEqual(mdIn.content[5].content[1], { type: 'footnote', content: [t('La note.')] });
+  const pl = P.fromPlain('Premier paragraphe.\nDeuxième.\r\n\r\n***\n\nTroisième.');
+  assert.deepEqual(pl.content.map(b => b.type), ['paragraph', 'paragraph', 'scene_break', 'paragraph']);
+  const wrapped = Array.from({ length: 4 }, () => Array.from({ length: 5 }, () => 'Une ligne coupée à la marge, comme dans un vieux fichier texte.').join('\n')).join('\n\n');
+  assert.equal(P.fromPlain(wrapped).content.length, 4, 'texte coupé à la marge : un paragraphe par bloc');
+
+  // Des blocs importés aux chapitres
+  const imp = [h(1, 'Mon mémoire'), p(t('Avant-propos.')), h(2, 'Introduction'), p(t('a')), h(3, 'Contexte'), p(t('b')), h(2, 'Méthode'), p(t('c'))];
+  const chs = P.asChapters(imp);
+  assert.deepEqual(chs.map(c => c.title), ['', 'Introduction', 'Méthode'], 'le titre de l\'ouvrage n\'est pas un chapitre');
+  assert.deepEqual(chs[1].doc.content.map(b => [b.type, b.attrs.level || 0]), [['paragraph', 0], ['heading', 1], ['paragraph', 0]]);
+  assert.equal(P.asChapters([p(t('seul'))]).length, 1);
+  const single = P.asChapter([h(2, 'Titre du chapitre'), p(t('a')), h(3, 'Partie'), p(t('b'))]);
+  assert.equal(single.title, 'Titre du chapitre');
+  assert.deepEqual(single.doc.content.map(b => b.type + (b.attrs.level || '')), ['paragraph', 'heading1', 'paragraph']);
+
+  // Word : une archive complète, que le Journal sait relire
+  const bytes = await P.toDocx({ title: 'Mon mémoire', chapters: [{ title: 'Chapitre 1', doc: rich }, { title: 'Chapitre 2', doc: long }] }, P.LAYOUT, new Date('2026-12-23T10:00:00Z'));
+  const zip = openZip(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+  const main = await zip.text('word/document.xml');
+  assert.match(main, /<w:pStyle w:val="Title"\/>.*Mon mémoire/);
+  assert.match(main, /<w:pStyle w:val="Heading1"\/><w:pageBreakBefore\/><\/w:pPr><w:r><w:t xml:space="preserve">Chapitre 1</);
+  assert.match(main, /<w:pStyle w:val="Heading2"\/><\/w:pPr><w:r><w:t xml:space="preserve">Un &lt;titre&gt; &amp; son plan</);
+  assert.match(main, /<w:hyperlink r:id="rIdL1">/);
+  assert.match(main, /<w:numPr><w:ilvl w:val="1"\/><w:numId w:val="2"\/><\/w:numPr>/, 'liste numérotée imbriquée');
+  assert.match(main, /<w:footnoteReference w:id="1"\/>/);
+  assert.match(main, /<w:pgSz w:w="11906" w:h="16838"\/><w:pgMar w:top="1418"/);
+  assert.match(await zip.text('word/footnotes.xml'), /<w:footnote w:id="1">.*La \*note\* dit &lt;b&gt;ceci&lt;\/b&gt;\./);
+  assert.match(await zip.text('word/numbering.xml'), /<w:num w:numId="2"><w:abstractNumId w:val="1"\/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="3"\/>/);
+  assert.match(await zip.text('word/_rels/document.xml.rels'), /Id="rIdL1"[^>]*Target="https:\/\/exemple\.org\/a\(b\)" TargetMode="External"/);
+  assert.match(await zip.text('docProps/app.xml'), /<Pages>1[0-9]<\/Pages><Words>36[0-9]{2}<\/Words>/);
+  for (const name of ['[Content_Types].xml', '_rels/.rels', 'word/styles.xml', 'word/settings.xml', 'word/footer1.xml', 'docProps/core.xml']) assert.ok(await zip.text(name), name);
+
+  assert.equal(P.fileName('Mémoire : l\'été / "final" ?', 'docx'), 'Memoire l ete final.docx');
+  assert.equal(P.fileName('', 'md'), 'texte.md');
+}
+console.log('paper.js : la feuille de l\'éditeur OK');
+
+// ── Les textes : appareil, compte, versions, deux appareils (texts.js) ─────
+{
+  const T = await import('../texts.js');
+  const HOUR = 3600000, DAY = 24 * HOUR;
+
+  // L'historique s'éclaircit avec l'âge, sans jamais perdre une version nommée
+  const now = Date.UTC(2026, 11, 20, 12, 0);
+  const list = [];
+  let n = 0;
+  const add = (age, k = 'auto') => list.push({ id: 'v' + String(++n).padStart(8, '0'), t: now - age, w: 100, n: k === 'named' ? 'Rendu' : '', k });
+  for (let m = 0; m < 24 * 6; m++) add(m * 10 * 60000);               // une toutes les dix minutes depuis hier
+  for (let d = 1; d < 14; d++) { add(d * DAY + HOUR); add(d * DAY + 2 * HOUR); }
+  for (let w = 2; w < 40; w++) { add(w * 7 * DAY + HOUR); add(w * 7 * DAY + 5 * HOUR); }
+  add(300 * DAY, 'named'); add(200 * DAY, 'named');
+  const drop = new Set(T.thinVersions(list, now, 1000));
+  const kept = list.filter(v => !drop.has(v.id));
+  const within = (a, b) => kept.filter(v => now - v.t >= a && now - v.t < b && v.k !== 'named').length;
+  assert.equal(within(0, 2 * HOUR), 12, 'tout sur deux heures');
+  assert.ok(within(2 * HOUR, DAY) >= 21 && within(2 * HOUR, DAY) <= 23, `une par heure : ${within(2 * HOUR, DAY)}`);
+  assert.ok(within(DAY, 14 * DAY) >= 13 && within(DAY, 14 * DAY) <= 14, `une par jour : ${within(DAY, 14 * DAY)}`);
+  assert.ok(within(14 * DAY, 400 * DAY) >= 37 && within(14 * DAY, 400 * DAY) <= 40, `une par semaine : ${within(14 * DAY, 400 * DAY)}`);
+  const capped = new Set(T.thinVersions(list, now));
+  const left = list.filter(v => !capped.has(v.id));
+  assert.equal(left.length, T.MAX_VERSIONS);
+  assert.equal(left.filter(v => v.k === 'named').length, 2, 'les versions nommées restent');
+  assert.ok(left.some(v => v.t === now), 'la plus récente aussi');
+  assert.deepEqual(T.thinVersions([], now), []);
+
+  // Une base de compte de poche : mêmes appels que Firestore, réponses dans le désordre
+  class Bytes { constructor(u) { this.u = u; } static fromUint8Array(u) { return new Bytes(u.slice()); } toUint8Array() { return this.u; } }
+  const cloud = new Map();
+  const calls = [];
+  const snapOf = p => ({ id: p.split('/').pop(), exists: () => cloud.has(p), data: () => cloud.get(p) });
+  const fs = {
+    Bytes,
+    doc: (db, ...segs) => ({ path: segs.join('/') }),
+    collection: (db, ...segs) => ({ path: segs.join('/') }),
+    setDoc: (ref, data, opts) => {
+      calls.push([ref.path, data.rev]);
+      cloud.set(ref.path, opts && opts.merge ? { ...cloud.get(ref.path), ...data } : { ...data });
+      return new Promise(r => setTimeout(r, Math.random() * 12));
+    },
+    deleteDoc: async ref => { cloud.delete(ref.path); },
+    getDoc: async ref => snapOf(ref.path),
+    getDocs: async c => ({ docs: [...cloud.keys()].filter(p => p.startsWith(c.path + '/') && p.split('/').length === c.path.split('/').length + 1).map(snapOf) }),
+  };
+  let clock = 1000;
+  const device = (dev, uid = 'moi') => T.createTexts({ fs, db: {}, uid, dev, now: () => ++clock });
+  const docOf = text => ({ type: 'doc', content: [{ type: 'paragraph', attrs: { align: null }, content: [{ type: 'text', text }] }] });
+  const words = d => d.content.map(b => (b.content || []).map(x => x.text).join('')).join(' ').trim().split(/\s+/).length;
+  const save = (t, ch, text) => t.save(ch, { doc: docOf(text), w: words(docOf(text)), c: text.length, title: 'Chapitre' });
+  const textIn = rec => rec.doc.content[0].content[0].text;
+  const long = 'La recherche avance par petites touches, et chaque journée ajoute quelques lignes. '.repeat(400);
+
+  // Sur l'appareil seulement : rien ne part
+  const a = device('appareila');
+  await a.open();
+  assert.equal(a.volatile, true, 'ici, pas de base : les textes tiennent en mémoire');
+  await a.setMode('device');
+  await save(a, 'c1', long);
+  assert.equal(await a.push('c1'), 'device');
+  assert.equal(cloud.size, 0);
+
+  // Dans le compte : compressé, relu à l'identique sur un autre appareil
+  await a.setMode('account', { all: true });
+  assert.equal(await a.push('c1'), 'saved');
+  assert.equal(await a.push('c1'), 'clean');
+  assert.equal(await a.push('nulle-part'), 'none');
+  const stored = cloud.get('users/moi/texts/c1');
+  assert.ok(stored.z instanceof Bytes && stored.body === undefined, 'compressé');
+  assert.ok(stored.z.u.length < long.length / 4, `${stored.z.u.length} octets pour ${long.length} caractères`);
+  const b = device('appareilb');
+  await b.open();
+  await b.setMode('account');
+  const first = await b.refresh('c1');
+  assert.deepEqual([first.kind, textIn(first.rec)], ['first', long]);
+  assert.equal((await b.refresh('c1')).kind, 'none', 'rien de neuf la seconde fois');
+
+  // Des envois rapprochés partent dans l'ordre : le dernier texte est celui qui reste
+  calls.length = 0;
+  const sends = [];
+  for (let i = 1; i <= 6; i++) { await save(a, 'c1', `${long} version ${i}`); sends.push(a.push('c1')); }
+  await Promise.all(sends);
+  const revs = calls.filter(c => c[0] === 'users/moi/texts/c1').map(c => c[1]);
+  assert.deepEqual(revs, revs.slice().sort((x, y) => x - y), 'numéros croissants');
+  const upd = await b.refresh('c1');
+  assert.equal(upd.kind, 'remote');
+  assert.match(textIn(upd.rec), /version 6$/);
+
+  // Les deux ont écrit : le plus récent reste, l'autre entre dans l'historique, ici et dans le compte
+  await save(b, 'c1', 'Écrit sur B, plus tôt.');
+  await save(a, 'c1', 'Écrit sur A, plus tard.');
+  await a.push('c1');
+  const clash = await b.refresh('c1');
+  assert.deepEqual([clash.kind, textIn(clash.rec)], ['took', 'Écrit sur A, plus tard.']);
+  const [lost] = await b.versions('c1');
+  assert.equal(lost.n, 'Cet appareil, avant la mise à jour');
+  assert.equal((await b.version('c1', lost.id)).content[0].content[0].text, 'Écrit sur B, plus tôt.');
+  await b.push('c1');
+  const seen = await a.refresh('c1');
+  assert.equal(textIn(seen.rec), 'Écrit sur A, plus tard.');
+  assert.ok((await a.versions('c1')).some(v => v.id === lost.id), 'l\'autre appareil voit la copie');
+  assert.equal((await a.version('c1', lost.id)).content[0].content[0].text, 'Écrit sur B, plus tôt.', 'et peut la relire');
+
+  // Une réponse tardive du compte (un état déjà repris) ne passe pas pour l'écriture d'un autre appareil
+  const bold = text => ({ type: 'doc', content: [{ type: 'paragraph', attrs: { align: null }, content: [{ type: 'text', marks: [{ type: 'strong' }], text }] }] });   // la forme de l'éditeur
+  const saveBold = (t, text) => t.save('c5', { doc: bold(text), w: words(bold(text)), c: text.length, title: 'Gras' });
+  await saveBold(a, 'En gras.');
+  await a.push('c5');
+  const stale = cloud.get('users/moi/texts/c5');
+  assert.equal((await b.refresh('c5')).kind, 'first');
+  await a.snapshot('c5', 'named', 'Première phrase');
+  await a.push('c5');
+  assert.equal((await b.refresh('c5')).kind, 'none', 'même texte, seules les versions changent : rien ne bouge à l\'écran');
+  assert.deepEqual((await b.versions('c5')).map(v => v.n), ['Première phrase']);
+  const base = cloud.get('users/moi/texts/c5');
+  await saveBold(b, 'En gras, puis davantage.');
+  await b.push('c5');
+  for (const old of [stale, base]) assert.equal((await b.merge('c5', old)).kind, 'none', 'un état d\'avant n\'est pas un conflit');
+  assert.equal((await b.versions('c5')).length, 1, 'et n\'encombre pas l\'historique');
+  // Un texte supprimé puis recommencé sur le premier appareil repart au numéro 1 : il est plus récent, il arrive quand même
+  const again = device('appareila');
+  await again.open();
+  await again.setMode('account');
+  const before = cloud.get('users/moi/texts/c5');
+  await saveBold(again, 'Recommencé depuis zéro.');
+  await again.push('c5');
+  assert.equal(cloud.get('users/moi/texts/c5').rev, 1);
+  const b2 = device('appareilb2');
+  await b2.open();
+  await b2.setMode('account');
+  await b2.merge('c5', base);
+  assert.equal((await b2.refresh('c5')).kind, 'took');
+  assert.equal(textIn(await b2.load('c5')), 'Recommencé depuis zéro.');
+  cloud.set('users/moi/texts/c5', before);
+  // Un troisième appareil resté hors ligne écrit par-dessus : là, c'est un vrai conflit, et rien ne se perd
+  const c = device('appareilc');
+  await c.open();
+  await c.setMode('account');
+  await saveBold(c, 'Écrit hors ligne sur C.');
+  await c.push('c5');
+  assert.equal(textIn(await b.load('c5')), 'En gras, puis davantage.');
+  assert.equal((await b.refresh('c5')).kind, 'took');
+  assert.equal(textIn(await b.load('c5')), 'Écrit hors ligne sur C.');
+  const [mineB] = await b.versions('c5');
+  assert.equal((await b.version('c5', mineB.id)).content[0].content[0].text, 'En gras, puis davantage.');
+
+  // Nommer, retirer une version : le compte suit
+  const kept1 = await a.snapshot('c1', 'named', 'Envoyé');
+  await a.push('c1');
+  assert.ok(cloud.has(`users/moi/texts/c1/v/${kept1.id}`));
+  await a.renameVersion('c1', kept1.id, 'Envoyé le 20');
+  await a.push('c1');
+  assert.equal(cloud.get(`users/moi/texts/c1/v/${kept1.id}`).n, 'Envoyé le 20');
+  assert.ok(cloud.get(`users/moi/texts/c1/v/${kept1.id}`).z, 'renommer ne touche pas au texte');
+  await a.removeVersion('c1', kept1.id);
+  await a.push('c1');
+  assert.equal(cloud.has(`users/moi/texts/c1/v/${kept1.id}`), false);
+  assert.equal(cloud.get('users/moi/texts/c1').vers.some(v => v.id === kept1.id), false);
+
+  // Un texte du compte illisible ici (site plus récent ailleurs, contenu abîmé) n'est jamais remplacé
+  for (const bad of [{ v: 99, body: '{}' }, { v: 1, z: Bytes.fromUint8Array(new Uint8Array([1, 2, 3])) }, { v: 1, body: 'pas du JSON' }]) {
+    const doc = { ...bad, rev: 50, at: 1, w: 9, c: 9, dev: 'x', title: 'T', vers: [] };
+    cloud.set('users/moi/texts/c2', doc);
+    await save(a, 'c2', 'Texte d\'ici.');
+    assert.equal((await a.refresh('c2')).kind, 'blocked');
+    assert.equal(await a.push('c2'), 'blocked');
+    assert.equal(cloud.get('users/moi/texts/c2'), doc, 'le texte du compte n\'a pas bougé');
+    assert.equal(textIn(await a.load('c2')), 'Texte d\'ici.', 'celui de l\'appareil non plus');
+  }
+
+  // Chacun ses textes, et tout s'efface quand on le demande
+  const other = device('appareila', 'toi');
+  await other.open();
+  await other.setMode('account');
+  assert.equal(await other.load('c1'), null);
+  await save(other, 'c1', 'À moi seul.');
+  await other.push('c1');
+  await a.wipeCloud();
+  await a.wipeLocal();
+  assert.deepEqual([...cloud.keys()], ['users/toi/texts/c1'], 'versions comprises, et rien de l\'autre compte');
+  assert.equal((await a.all()).size, 0);
+}
+console.log('texts.js : textes, versions et deux appareils OK');

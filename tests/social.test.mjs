@@ -1,0 +1,241 @@
+// Le moteur du fil de la promo (social.js) face à l'émulateur de Firestore, avec les vraies règles de sécurité.
+// Projet de démonstration : aucune donnée réelle, rien n'est envoyé à Firebase.
+//
+//   cd tests && npm install && npm run social
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
+import * as F from 'firebase/firestore';
+F.setLogLevel('silent');
+
+const SOCIAL = process.env.SOCIAL || fileURLToPath(new URL('../social.js', import.meta.url));
+const { createSocial, LIMITS, timeOfPost, postIdAt, cleanText } = await import(SOCIAL);
+const RULES = process.env.RULES || fileURLToPath(new URL('../firestore.rules', import.meta.url));
+const env = await initializeTestEnvironment({
+  projectId: 'demo-jdb',
+  firestore: { rules: fs.readFileSync(RULES, 'utf8'), host: '127.0.0.1', port: Number(process.env.FIRESTORE_PORT || 8089) },
+});
+await env.clearFirestore();
+const admin = async fn => { let out; await env.withSecurityRulesDisabled(async ctx => { out = await fn(ctx.firestore()); }); return out; };
+
+const NAMES = { carol: 'Page Blanche', dave: 'Ibid.', erin: 'Erratum', frank: 'Sic', zoe: 'Zoé' };
+const KINDS = { carol: 'memoire', dave: 'these', erin: 'livre', frank: 'rapport' };
+const dbs = {};
+const S = {};
+for (const who of Object.keys(NAMES)) {
+  dbs[who] = env.authenticatedContext(who).firestore();
+  S[who] = createSocial({ fs: F, db: dbs[who], uid: () => who });
+}
+const profileOf = who => ({ name: NAMES[who], kind: KINDS[who] });
+const fiche = (who, over = {}) => ({
+  v: 2, name: NAMES[who], field: 'Histoire', year: 0, pct: 41, week: '2026-S52', weekPages: 8.5, streak: 3, heat: {}, notes: [],
+  joinedAt: '2026-12-01T10:00:00.000Z', updatedAt: '2026-12-23T10:00:00.000Z', kind: KINDS[who], cg: 1, ...over,
+});
+for (const who of ['carol', 'dave', 'erin', 'frank']) await F.setDoc(F.doc(dbs[who], 'profiles', who), fiche(who));
+await admin(a => F.setDoc(F.doc(a, 'admins/erin'), {}));
+/** Le temps passe : on recule l'heure du dernier envoi (sinon il faudrait attendre trente secondes entre deux essais). */
+const later = who => admin(a => F.updateDoc(F.doc(a, `profiles/${who}/meta/rate`), { pa: F.Timestamp.fromMillis(Date.now() - 90000), ca: F.Timestamp.fromMillis(Date.now() - 90000) }).catch(() => {}));
+const code = async p => { try { await p; return 'ok'; } catch (e) { return e.code || String(e); } };
+let n = 0;
+const step = label => { n++; console.log('  ·', label); };
+
+console.log('\nLe fil est-il ouvert ?');
+assert.equal(await S.zoe.probe(), true);
+assert.equal(await createSocial({ fs: F, db: env.unauthenticatedContext().firestore(), uid: () => null }).probe(), false);
+step('ouvert pour une personne connectée, fermé sans compte');
+
+console.log('\nPublier, lire');
+const p1 = await S.carol.publish({ text: '  Trois pages aujourd\'hui.\r\n\r\n\r\n\r\nEt une idée de plan.  ', tag: 'victoire', stats: { pct: 41.4, p: 3, streak: 6 }, profile: profileOf('carol') });
+assert.equal(p1.text, 'Trois pages aujourd\'hui.\n\nEt une idée de plan.');
+assert.deepEqual(p1.stats, { pct: 41, pages: 3, streak: 6 });
+assert.ok(Math.abs(p1.at - Date.now()) < 5000);
+step('une publication, avec son étiquette et l\'avancée jointe');
+assert.equal(await code(S.carol.publish({ text: 'Trop vite.', profile: profileOf('carol') })), 'social/too-fast');
+try { await S.carol.publish({ text: 'Trop vite.', profile: profileOf('carol') }); } catch (e) { assert.ok(e.wait > 0 && e.wait <= 31, `attente annoncée : ${e.wait}`); }
+step('deux publications coup sur coup : refus côté appareil, avec le temps à attendre');
+assert.equal(await code(S.carol.publish({ text: '   \n ', profile: profileOf('carol') })), 'social/empty');
+assert.equal(await code(S.zoe.publish({ text: 'Sans fiche.', profile: { name: 'Zoé', kind: 'these' } })), 'social/denied');
+assert.equal(await code(S.dave.publish({ text: 'Sous un autre nom.', profile: { name: 'Page Blanche', kind: 'these' } })), 'social/denied');
+step('texte vide, personne sans fiche, nom d\'emprunt : refusés');
+await later('dave');
+// Accents et émojis : la limite de 600 se compte en caractères, comme l'affiche le compteur de la page
+const accents = 'é'.repeat(600);
+const p2 = await S.dave.publish({ text: accents, tag: 'astuce', profile: profileOf('dave') });
+assert.equal(p2.text.length, 600);
+await later('dave');
+const emojis = '📚'.repeat(300);
+const p2b = await S.dave.publish({ text: emojis, profile: profileOf('dave') });
+assert.equal(p2b.text, emojis);
+assert.equal(cleanText('a'.repeat(599) + '📚', 600), 'a'.repeat(599), 'un émoji n\'est pas coupé en deux');
+step('600 caractères accentués, 300 émojis : acceptés tels quels');
+await later('erin');
+const p3 = await S.erin.publish({ text: 'Chapitre 4 terminé. Enfin.', tag: 'victoire', profile: profileOf('erin') });
+await later('frank');
+const p4 = await S.frank.publish({ text: 'Comment rédigez-vous une annexe ?', tag: 'question', profile: profileOf('frank') });
+
+let all = await S.zoe.feed();
+assert.deepEqual(all.posts.map(p => p.id), [p4.id, p3.id, p2b.id, p2.id, p1.id], 'les plus récentes d\'abord');
+assert.equal(all.more, false);
+assert.deepEqual((await S.zoe.feed({ room: 'memoire' })).posts.map(p => p.id), [p1.id]);
+assert.deepEqual((await S.zoe.feed({ room: 'these' })).posts.map(p => p.id), [p2b.id, p2.id]);
+assert.deepEqual((await S.zoe.feed({ room: 'autre' })).posts, []);
+step('le fil général et les salles par type d\'écrit');
+const pg1 = await S.zoe.feed({ n: 2 });
+const pg2 = await S.zoe.feed({ n: 2, after: pg1.last });
+const pg3 = await S.zoe.feed({ n: 2, after: pg2.last });
+assert.deepEqual([pg1, pg2, pg3].map(p => p.posts.map(x => x.id)), [[p4.id, p3.id], [p2b.id, p2.id], [p1.id]]);
+assert.deepEqual([pg1.more, pg2.more, pg3.more], [true, true, false]);
+const room2 = await S.zoe.feed({ room: 'these', n: 1 });
+assert.deepEqual((await S.zoe.feed({ room: 'these', n: 1, after: room2.last })).posts.map(p => p.id), [p2.id]);
+step('le fil se lit page par page');
+assert.equal(await S.zoe.newest(), p4.id);
+assert.equal(await S.zoe.newest('memoire'), p1.id);
+assert.equal((await S.zoe.getPost(p1.id)).name, 'Page Blanche');
+assert.equal(await S.zoe.getPost(postIdAt(Date.now())), null);
+
+console.log('\nRéagir');
+await S.dave.react(p1.id, 'b');
+await S.erin.react(p1.id, 'c');
+await S.frank.react(p1.id, 'b');
+await S.carol.react(p1.id, 'm');
+let seen = await S.dave.getPost(p1.id);
+assert.deepEqual(seen.reactions, { b: 2, c: 1, m: 1 });
+assert.equal(seen.mine, 'b');
+await S.dave.react(p1.id, 'c');
+seen = await S.dave.getPost(p1.id);
+assert.deepEqual([seen.reactions, seen.mine], [{ b: 1, c: 2, m: 1 }, 'c']);
+await S.frank.react(p1.id, '');
+assert.deepEqual((await S.frank.getPost(p1.id)).reactions, { b: 0, c: 2, m: 1 });
+assert.equal(await code(S.zoe.react(p1.id, 'b')), 'social/denied');
+assert.equal(await code(S.dave.react(postIdAt(Date.now()), 'b')), 'social/gone');
+step('Bravo, Courage, Merci : une réaction par personne, modifiable, retirable');
+
+console.log('\nRépondre');
+const r1 = await S.dave.reply(p1.id, 'Bravo, vraiment.', profileOf('dave'));
+assert.equal(r1.text, 'Bravo, vraiment.');
+assert.equal(await code(S.dave.reply(p1.id, 'Encore.', profileOf('dave'))), 'social/too-fast');
+const r2 = await S.erin.reply(p1.id, 'Le plus dur est fait.', profileOf('erin'));
+const r3 = await S.carol.reply(p1.id, 'Merci à vous deux.', profileOf('carol'));
+assert.deepEqual((await S.zoe.replies(p1.id)).map(r => [r.id, r.name]), [[r1.id, 'Ibid.'], [r2.id, 'Erratum'], [r3.id, 'Page Blanche']]);
+assert.equal((await S.zoe.getPost(p1.id)).replies, 3);
+assert.equal(await code(S.zoe.reply(p1.id, 'Sans fiche.', { name: 'Zoé' })), 'social/denied');
+await later('frank');
+assert.equal(await code(S.frank.reply(postIdAt(Date.now()), 'Dans le vide.', profileOf('frank'))), 'social/gone');
+await admin(a => F.updateDoc(F.doc(a, 'posts', p4.id), { nc: LIMITS.repliesPerPost }));
+await later('dave');
+assert.equal(await code(S.dave.reply(p4.id, 'Une de trop.', profileOf('dave'))), 'social/full');
+await admin(a => F.updateDoc(F.doc(a, 'posts', p4.id), { nc: 0 }));
+step('des réponses dans l\'ordre, le compteur à jour, les refus expliqués');
+
+console.log('\nCe qui s\'est passé pour moi');
+await S.carol.loadMine();
+let act = await S.carol.activity();
+const mine1 = act.items.find(i => i.type === 'post' && i.post.id === p1.id);
+assert.deepEqual([mine1.reactions, mine1.replies], [2, 3], 'deux réactions reçues (la mienne ne compte pas), trois réponses');
+await S.carol.markSeen(act);
+act = await S.carol.activity();
+assert.deepEqual(act.items, [], 'tout est vu');
+await S.frank.react(p1.id, 'm');
+await later('frank');
+await S.frank.reply(p1.id, 'J\'arrive après la bataille.', profileOf('frank'));
+act = await S.carol.activity();
+assert.deepEqual(act.items.map(i => [i.type, i.reactions, i.replies]), [['post', 1, 1]]);
+const again = createSocial({ fs: F, db: dbs.carol, uid: () => 'carol' });
+await again.loadMine();
+assert.deepEqual((await again.activity()).items.map(i => [i.reactions, i.replies]), [[1, 1]], 'retenu d\'une session à l\'autre');
+step('réactions et réponses reçues depuis la dernière visite');
+
+console.log('\nAbonnements');
+await S.dave.loadMine();
+assert.equal(await S.dave.follow('carol', 'Page Blanche', 'Ibid.'), true);
+await S.dave.follow('erin', 'Erratum', 'Ibid.');
+assert.equal(await S.dave.follow('dave', 'Ibid.', 'Ibid.'), false, 'on ne se suit pas soi-même');
+assert.deepEqual(Object.keys(S.dave.state().following).sort(), ['carol', 'erin']);
+assert.equal(await S.zoe.followerCount('carol'), 1);
+assert.equal(await code(S.zoe.follow('carol', 'Page Blanche', 'Zoé')), 'social/denied');
+const subs = await S.dave.feedOf(Object.keys(S.dave.state().following));
+assert.deepEqual(subs.posts.map(p => p.id), [p3.id, p1.id]);
+assert.deepEqual((await S.dave.feedOf(['carol'])).posts.map(p => p.id), [p1.id]);
+assert.deepEqual((await S.dave.feedOf([])).posts, []);
+act = await S.carol.activity();
+assert.deepEqual(act.items.filter(i => i.type === 'follow').map(i => [i.uid, i.name]), [['dave', 'Ibid.']]);
+assert.equal(act.followers, 1);
+await S.carol.markSeen(act);
+assert.deepEqual((await S.carol.activity()).items, []);
+const dave2 = createSocial({ fs: F, db: dbs.dave, uid: () => 'dave' });
+assert.deepEqual(Object.keys((await dave2.loadMine()).following).sort(), ['carol', 'erin'], 'mes abonnements me suivent d\'un appareil à l\'autre');
+await S.dave.unfollow('erin');
+assert.deepEqual(Object.keys((await dave2.loadMine()).following), ['carol']);
+assert.equal(await S.zoe.followerCount('erin'), 0);
+step('suivre, ne plus suivre, le fil de mes abonnements');
+await S.dave.mute('frank', 'Sic');
+assert.deepEqual((await dave2.loadMine()).muted, { frank: 'Sic' });
+await S.dave.unmute('frank');
+assert.deepEqual((await dave2.loadMine()).muted, {});
+step('masquer un membre (réglage privé)');
+
+console.log('\nHorloge de l\'appareil déréglée');
+{
+  const real = Date.now;
+  await later('erin');
+  Date.now = () => real() + 3 * 3600000;      // l'appareil avance de trois heures
+  try {
+    const skew = createSocial({ fs: F, db: dbs.erin, uid: () => 'erin' });
+    const p = await skew.publish({ text: 'Mon horloge avance, pas mon manuscrit.', profile: profileOf('erin') });
+    Date.now = real;
+    assert.ok(Math.abs(timeOfPost(p.id) - Date.now()) < 60000, 'la publication est datée à l\'heure du serveur');
+    assert.equal((await S.zoe.feed({ n: 1 })).posts[0].id, p.id, 'et elle prend sa place en tête du fil');
+    await admin(a => F.deleteDoc(F.doc(a, 'posts', p.id)));
+  } finally { Date.now = real; }
+}
+step('une horloge fausse de trois heures : remise à l\'heure du serveur, publication acceptée');
+
+console.log('\nSignaler, modérer');
+await S.dave.report({ target: 'frank', name: 'Sic', text: p4.text, post: p4.id, why: 'Hors sujet' });
+assert.equal(await S.dave.isAdmin(), false);
+assert.equal(await S.erin.isAdmin(), true);
+assert.equal(await code(S.dave.reports()), 'permission-denied');
+const reps = await S.erin.reports();
+assert.deepEqual(reps.map(r => [r.target, r.name, r.post, r.why]), [['frank', 'Sic', p4.id, 'Hors sujet']]);
+await S.erin.dismissReport(reps[0].id);
+assert.deepEqual(await S.erin.reports(), []);
+await S.erin.ban('frank', 'Publicité répétée');
+await later('frank');
+assert.equal(await code(S.frank.publish({ text: 'Je reviens.', profile: profileOf('frank') })), 'social/denied');
+assert.equal((await F.getDoc(F.doc(dbs.zoe, 'profiles/frank'))).exists(), false, 'la fiche de la personne exclue est retirée');
+assert.equal(await S.erin.removePostsOf('frank'), 1);
+assert.equal(await S.zoe.getPost(p4.id), null);
+await S.erin.unban('frank');
+step('signalement, lecture par la modération, exclusion, retrait des publications');
+
+console.log('\nSupprimer');
+await S.erin.removeReply(p1.id, r2.id, { own: true });
+assert.deepEqual((await S.zoe.replies(p1.id)).map(r => r.name), ['Ibid.', 'Page Blanche', 'Sic']);
+assert.equal((await S.zoe.getPost(p1.id)).replies, 3);
+assert.notEqual(await code(S.dave.removePost(p3.id)), 'ok');
+assert.ok(await S.zoe.getPost(p3.id), 'on ne supprime pas la publication de quelqu\'un d\'autre');
+step('retirer sa réponse ; pas la publication d\'un autre');
+
+console.log('\nTout retirer en partant');
+// Dave a publié deux fois, répondu sous la publication de Carol, réagi, et suit Carol. Carol le suit aussi.
+await S.carol.follow('dave', 'Ibid.', 'Page Blanche');
+await later('erin');
+await S.erin.reply(p2.id, 'Sous la publication de Dave.', profileOf('erin'));
+const out = await S.dave.purge();
+assert.deepEqual(out, { failed: 0 });
+assert.deepEqual((await S.zoe.feed()).posts.map(p => p.id), [p3.id, p1.id], 'ses publications sont parties, avec leurs réponses');
+assert.equal((await admin(a => F.getDocs(F.collection(a, `posts/${p2.id}/comments`)))).size, 0);
+assert.deepEqual((await S.zoe.replies(p1.id)).map(r => r.name), ['Page Blanche', 'Sic'], 'sa réponse est retirée');
+const after = await S.zoe.getPost(p1.id);
+assert.equal(after.replies, 2, 'le compteur de réponses suit');
+assert.deepEqual(after.reactions, { b: 0, c: 1, m: 2 }, 'sa réaction est retirée (restent Erin, Carol, Frank)');
+assert.equal(await S.zoe.followerCount('carol'), 0, 'il ne suit plus personne');
+assert.equal(await S.zoe.followerCount('dave'), 0, 'et plus personne ne le suit');
+assert.equal((await admin(a => F.getDocs(F.collection(a, 'users/dave/social')))).size, 0, 'ses réglages privés du réseau sont effacés');
+assert.deepEqual(await S.dave.purge(), { failed: 0 }, 'une seconde fois : rien à retirer, rien qui casse');
+assert.deepEqual(await S.zoe.purge(), { failed: 0 }, 'quelqu\'un qui n\'a rien publié');
+step('réponses, réactions, publications, abonnements et réglages : tout est retiré');
+
+await env.cleanup();
+console.log(`\n${n} scénarios : le fil se comporte comme prévu face aux vraies règles.`);
