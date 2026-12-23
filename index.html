@@ -485,16 +485,19 @@
               </div>
               <p class="today-sub" id="tdSub"></p>
             </div>
+            <p class="today-work hidden" id="tdWork"></p>
+            <div class="today-live hidden" id="tdLive"></div>
             <div class="today-act hidden" id="tdAct">
               <button type="button" class="btn btn-primary btn-lg btn-block btn-log" id="tdPrimary" onclick="primaryAction()">+1 page</button>
               <button type="button" class="today-cap" id="tdCap" onclick="captionAction()"></button>
+              <a class="today-write hidden" id="tdWrite" target="_blank" rel="noopener" onclick="liveStart(this.dataset.key)" title="Ouvre votre Google Doc dans un nouvel onglet. Le Journal suit ce que vous écrivez, en direct."><svg class="ic ic-sm" aria-hidden="true"><use href="#i-pencil"/></svg><span>Écrire maintenant</span><svg class="ic ic-sm tw-out" aria-hidden="true"><use href="#i-external"/></svg></a>
             </div>
             <p class="today-other" id="tdOther">Pas d'écriture aujourd'hui&nbsp;? <button type="button" class="linklike" onclick="openLogModal('other')">Terrain, lectures, colloque… ou joker</button></p>
             <p class="today-next hidden" id="tdNext"><span class="tn-line"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-calendar"/></svg><span id="tdNextTxt"></span></span>
               <button type="button" class="linklike" onclick="openCalendarModal()" title="Choisir mes créneaux et les mettre dans Google Agenda, Apple Calendar ou Outlook">Planifier</button></p>
             <div class="week">
               <div class="week-head">
-                <span class="week-total" title="Pages écrites depuis lundi"><b id="tdWeek">0</b> p. <small>cette semaine</small></span>
+                <span class="week-total" title="Pages écrites depuis lundi (ce que vous avez coupé ne les efface pas)"><b id="tdWeek">0</b> p. <small>cette semaine</small></span>
                 <span class="streak" title="Jours d'écriture consécutifs (les jours de repos ne cassent pas la série)">
                   <svg class="ic ic-sm" aria-hidden="true"><use href="#i-flame"/></svg><b id="tdStreak">0</b> <span id="tdStreakLbl">jour</span> <small id="tdStreakSub">de série</small></span>
               </div>

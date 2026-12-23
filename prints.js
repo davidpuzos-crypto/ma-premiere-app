@@ -239,6 +239,52 @@ function alignPrints(ah, bh) {
 }
 
 /**
+ * Ce qui revient. Du texte coupé à une lecture et remis en place à une lecture suivante (un déplacement en deux
+ * temps, une suppression annulée) n'a été ni écrit ni coupé. Le « registre » retient les phrases retirées, lecture
+ * après lecture : Map(empreinte → { n, w }).
+ *   a, b      la lecture précédente et la nouvelle
+ *   commit    true : le registre est mis à jour (phrases retirées en plus, phrases revenues en moins) ;
+ *             false : simple coup d'œil, le registre ne bouge pas
+ * Renvoie le nombre de mots revenus.
+ */
+export function restoredWords(ledger, a, b, { commit = true } = {}) {
+  const count = p => {
+    const m = new Map();
+    for (let i = 0; i < p.h.length; i++) {
+      const e = m.get(p.h[i]);
+      if (e) e.n++;
+      else m.set(p.h[i], { n: 1, w: p.w[i] });
+    }
+    return m;
+  };
+  const A = count(a);
+  const B = count(b);
+  let back = 0;
+  if (ledger.size) {
+    for (const [h, e] of B) {
+      const led = ledger.get(h);
+      if (!led) continue;
+      const added = e.n - (A.has(h) ? A.get(h).n : 0);
+      if (added <= 0) continue;
+      const k = Math.min(added, led.n);
+      back += k * e.w;
+      if (commit) { led.n -= k; if (!led.n) ledger.delete(h); }
+    }
+  }
+  if (commit) {
+    for (const [h, e] of A) {
+      const gone = e.n - (B.has(h) ? B.get(h).n : 0);
+      if (gone <= 0) continue;
+      const led = ledger.get(h);
+      if (led) led.n += gone;
+      else ledger.set(h, { n: gone, w: e.w });
+    }
+    if (ledger.size > 20000) ledger.clear();     // une coupe énorme : on ne garde pas tout en mémoire
+  }
+  return back;
+}
+
+/**
  * Compare deux lectures d'un document. a : l'ancienne ({ h, w }), b : la nouvelle ({ h, w, seg }).
  * Renvoie, en mots :
  *   written    écrit : phrases nouvelles, sans phrase disparue au même endroit

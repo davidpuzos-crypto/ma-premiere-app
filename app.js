@@ -14,6 +14,7 @@
      links.js    les liens de partage (Google Docs, Dropbox, lien direct)
      formats.js  les autres formats (RTF, Typst, Org, AsciiDoc, projets en plusieurs fichiers)
      prints.js   les empreintes du texte : ce qui a été écrit, retravaillé, coupé
+     live.js     le suivi en direct d'un Google Doc : séance, rythme des relectures, temps d'écriture
      promo.js    la promo (fiches, classement, fil)
 ============================================================ */
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
@@ -40,16 +41,20 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
 import {
   dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, weekday, mondayOf,
-  nthWritingDay, pagesOn, sumRange, hasNotes, streak, bestStreak,
+  nthWritingDay, pagesOn, hasNotes, streak, bestStreak,
   forecast, weeklyPages, bestWeek, spanWords, schedule, normalizeTitle, normalizeFull, titleScore, clamp, distribute,
   parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, hasJoker, jokersInWeek, entryKind, kindTag, isPauseKind,
-  isActiveDay, weeklyChallenge, writtenOn, reworkedOn, cutOn, workedOn, writtenRange, reworkedRange,
+  isActiveDay, weeklyChallenge, writtenOn, reworkedOn, cutOn, workedOn, writtenRange,
 } from './core.js';
 import { buildICS, googleCalendarUrl, byDay } from './ics.js';
 import { parseDocumentFile, parsePasted, analyzePdf, parseProjectFiles } from './docx.js';
 import { parseLink, gdocKey, dispositionName, shortHash } from './links.js';
 import { buildOutline } from './outline.js';
-import { comparePrints, pickPrints, printsId, printWords } from './prints.js';
+import { comparePrints, pickPrints, printsId, printWords, restoredWords } from './prints.js';
+import {
+  LIVE, createWatch, setTracked, feed as liveFeed, failed as liveFailed, markSynced, accountSynced, markTried, needsSync, noteSyncCost,
+  arm as liveArm, touch as liveTouch, isDue, isLive, sessionStats, pendingPages, closeIfOver, timeAdd, timeTotal,
+} from './live.js';
 import {
   getFunnyCaption, plain, typo, footnoteOfDay, randomFootnote, gradeFor, GRADES, todayLine,
   MILESTONE_LINES, streakLine, GHOST_LINES, isoWeek, bingoGrid, bingoScore, prognosisLine,
@@ -211,12 +216,13 @@ function defaultState() {
     activity: {},            // { 'AAAA-MM-JJ': pages écrites ce jour, coupes déduites }
     rework: {},              // { 'AAAA-MM-JJ': pages retravaillées ce jour } (mesuré à la synchro, voir prints.js)
     cuts: {},                // { 'AAAA-MM-JJ': pages coupées ce jour }
+    time: {},                // { 'AAAA-MM-JJ': [début, fin, …] } moments d'écriture suivis en direct, en secondes depuis minuit
     journal: {},             // { 'AAAA-MM-JJ': [ { p, s, n, m, t } ] }
     trackedSince: null,
     // Synchro Word
     docFiles: {},            // { cléFichier: { name, at, inclWords, wpp, scope, level, mtime, size, pv, src, pages, k, gdoc, sig, fp } }
     docIgnore: [],           // parties du document que l'utilisateur a choisi d'ignorer
-    syncLog: [],             // dernières synchros : [{ t, k, n, d, a, p, w, c: [{ n: partie, d: pages }], x, r, u, f, ww, rw, cw }] (voir logSync)
+    syncLog: [],             // dernières synchros : [{ t, s, k, n, d, a, p, w, c: [{ n: partie, d: pages }], x, r, u, b, f, ww, rw, cw }] (voir logSync)
   };
 }
 
@@ -304,6 +310,13 @@ function normalizeState(d) {
       if (isDayKey(k) && Number(v) > 0) s[f][k] = Math.min(9999, Math.round(Number(v) * 100) / 100);
     }
   }
+  if (isObj(d.time)) {
+    for (const [k, list] of Object.entries(d.time)) {
+      if (!isDayKey(k) || !Array.isArray(list)) continue;
+      const clean = timeAdd(list.slice(0, 96), 0, 0);
+      if (clean.length) s.time[k] = clean.slice(0, 96);
+    }
+  }
   if (isObj(d.journal)) {
     for (const [k, arr] of Object.entries(d.journal)) {
       if (!isDayKey(k) || !Array.isArray(arr)) continue;
@@ -380,6 +393,7 @@ function normalizeState(d) {
     const num = v => (Number.isFinite(v) ? Math.round(v * 100) / 100 : 0);
     s.syncLog = d.syncLog.filter(e => isObj(e) && typeof e.t === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(e.t)).map(e => ({
       t: e.t,
+      s: typeof e.s === 'string' && /^\d{2}:\d{2}$/.test(e.s) ? e.s : '',   // séance suivie en direct : l'heure de sa première relecture
       k: typeof e.k === 'string' && /^[a-z0-9_]{1,100}$/.test(e.k) ? e.k : '',
       n: String(e.n || '').slice(0, 80),
       d: isDayKey(e.d) ? e.d : e.t.slice(0, 10),
@@ -391,6 +405,7 @@ function normalizeState(d) {
       // Pages retravaillées et coupées ; empreintes après la synchro ; mots écrits, retravaillés, coupés (null : non mesuré)
       r: Math.max(0, num(e.r)),
       u: Math.max(0, num(e.u)),
+      b: Math.max(0, num(e.b)),
       f: typeof e.f === 'string' && /^[a-z0-9-]{1,24}$/.test(e.f) ? e.f : '',
       ww: Number.isFinite(e.ww) ? Math.max(0, Math.round(e.ww)) : null,
       rw: Number.isFinite(e.rw) ? Math.max(0, Math.round(e.rw)) : 0,
@@ -423,6 +438,7 @@ function serializeState() {
     activity:       state.activity,
     rework:         state.rework,
     cuts:           state.cuts,
+    time:           state.time,
     journal:        state.journal,
     trackedSince:   state.trackedSince,
     docFiles:       state.docFiles,
@@ -666,7 +682,7 @@ const stampOf = d => `${(d && d.updatedAt) || ''}|${(d && d.clientId) || ''}`;
    entier sans les champs v2. Chaque appareil garde donc une copie
    locale de ces champs et les restaure si besoin. */
 const V2_FIELDS = ['deadline', 'deadlineMonth', 'marginDays', 'writingDays', 'dailyGoal', 'introLast', 'sessionTime',
-  'sessionMinutes', 'activity', 'rework', 'cuts', 'journal', 'trackedSince', 'docFiles', 'docIgnore', 'syncLog', 'slots', 'alarmMin', 'meetWeeks', 'pauses', 'defis'];
+  'sessionMinutes', 'activity', 'rework', 'cuts', 'time', 'journal', 'trackedSince', 'docFiles', 'docIgnore', 'syncLog', 'slots', 'alarmMin', 'meetWeeks', 'pauses', 'defis'];
 const backupKey = () => 'jdb_v2_' + (currentUser && currentUser.uid);
 
 function backupV2() {
@@ -736,7 +752,7 @@ async function _doFirestoreSave(replace = false) {
     if (replace) await setDoc(userDocRef(), payload);
     else {
       // En fusion, une table vide remplacerait celle du serveur : on ne l'envoie pas
-      for (const k of ['activity', 'rework', 'cuts', 'journal', 'docFiles']) {
+      for (const k of ['activity', 'rework', 'cuts', 'time', 'journal', 'docFiles']) {
         if (isObj(payload[k]) && !Object.keys(payload[k]).length) delete payload[k];
       }
       await setDoc(userDocRef(), payload, { merge: true });
@@ -772,6 +788,7 @@ function stopSync() {
   _pendingRemote = null;
   _linked = [];
   _prints.clear();
+  liveReset();
   _pendingReview = null;
   Object.assign(_syncState, { at: 0, refused: 0, failed: 0, error: '' });
   _slotsChecked = false;
@@ -1069,13 +1086,14 @@ function addWork(field, pages, day = todayKey()) {
 }
 
 /** « +2,3 p. écrites », « 4,1 p. retravaillées », « 0,5 p. coupée » : ce qu'une journée ou une synchro a fait du texte. */
-function workBits(written, reworked, cut) {
+function workBits(written, reworked, cut, back = 0) {
   const say = (v, word) => `${fmt1(v)}\u00A0p. ${word}${v >= 1.95 ? 's' : ''}`;
   const bits = [];
   if (written >= 0.05) bits.push('+' + say(written, 'écrite'));
   else if (written <= -0.05) bits.push('−' + say(-written, 'retirée'));
   if (reworked >= 0.05) bits.push(say(reworked, 'retravaillée'));
   if (cut >= 0.05) bits.push(say(cut, 'coupée'));
+  if (back >= 0.05) bits.push(`${say(back, 'remise')} en place`);
   return bits;
 }
 
@@ -1333,12 +1351,14 @@ function renderVelocity(fc) {
     pages: w.pages,
     now: i === all.length - 1,
     label: i === all.length - 1 ? 'cette semaine' : `semaine du ${fmtDue(w.monday)}`,
+    // Le rythme compte ce dont le texte a grandi : on dit ce qui a été écrit et coupé quand les deux diffèrent
+    note: w.written - w.pages >= 0.05 ? `${fmt1(w.written)} écrites, ${fmt1(w.written - w.pages)} coupées` : '',
   }));
   setHTML('pacePlot', weeks.length >= 3 ? paceBarsHTML(weeks, need) : '');
 
   // Le levier : ce que change une page, et ce qui manque pour arriver à l'heure
   const bits = [];
-  const day = Number(state.activity[today]) || 0;
+  const day = pagesOn(state.activity, today);   // ce dont le texte a grandi aujourd'hui : c'est cela qui avance la fin
   const steady = steadyPace(p);
   if (fc.pause) {
     bits.push(`Période sans rédaction jusqu'au ${fmtDue(fc.pause.to)} : ni votre rythme ni la date ne bougent.`);
@@ -1502,7 +1522,9 @@ function setDeadlineInline(val, onBlur) {
 /** Nombre de jours depuis la dernière page notée (0 si l'on vient de commencer). */
 function idleDays(today) {
   let last = '';
-  for (const [k, v] of Object.entries(state.activity)) if (v > 0 && k > last && k <= today) last = k;
+  for (const f of ['activity', 'rework', 'cuts']) {
+    for (const [k, v] of Object.entries(state[f])) if (v > 0 && k > last && k <= today) last = k;
+  }
   for (const k of Object.keys(state.journal)) if (hasNotes(state.journal, k) && k > last && k <= today) last = k;
   if (!last) return 0;
   // Une période hors rédaction (terrain, congés…) n'est pas une panne : elle ne fait ni faner la plante ni venir l'araignée
@@ -1524,8 +1546,32 @@ function staleSyncDays(today) {
 
 /** Bandeau « Aujourd'hui » : objectif du jour, série, semaine, geste principal. */
 function renderToday(fc) {
+  const { today, goal } = renderTodayFigures(fc);
+  renderPrimary();
+  // La prochaine séance prévue, et le chemin vers l'agenda
+  const next = document.getElementById('tdNext');
+  if (next) {
+    const nx = state.chapters.length ? nextSession() : null;
+    next.classList.toggle('hidden', !nx);
+    if (nx) {
+      const gap = diffDays(today, nx.day);
+      const when = gap === 0 ? 'aujourd\'hui' : gap === 1 ? 'demain' : gap < 7 ? WD_NAMES[weekday(nx.day)] : `le ${fmtDateShort(nx.day)}`;
+      setHTML('tdNextTxt', esc(typo(`Prochaine séance : ${when} à ${fmtHour(nx.time)} (${fmtDuration(nx.minutes)})`)));
+    }
+  }
+  return goal;
+}
+
+/** Les chiffres du jour : l'anneau, la phrase, la série, la semaine. Redessinés seuls pendant une séance en direct. */
+function renderTodayFigures(fc) {
   const today = todayKey();
-  const done  = pagesOn(state.activity, today);
+  // Pages écrites : ce qu'on a coupé le même jour ne les efface pas. Pendant une séance suivie en direct, s'y
+  // ajoutent celles que le journal ne connaît pas encore (elles y entrent à la relecture complète qui suit).
+  const live  = livePending();
+  _livePendingShown = live;
+  const done  = Math.round((writtenOn(state, today) + live) * 100) / 100;
+  const rw    = reworkedOn(state, today);
+  const ct    = cutOn(state, today);
   const goal  = fc.dailyGoal;
   const pct   = goal > 0 ? clamp(done / goal, 0, 1) * 100 : 0;
   const reached = done > 0 && done >= goal;
@@ -1541,7 +1587,11 @@ function renderToday(fc) {
   const stale = staleSyncDays(today);
   const pause = pauseOn(state.pauses, today);
   const other = (state.journal[today] || []).find(e => e.k && e.k !== 'joker');
-  setText('tdSub', !reached && pause
+  // Une journée passée à reprendre son texte : pas de pages en plus, mais du travail, et il se voit
+  const reworkDay = !(done > 0) && (rw > 0 || ct > 0);
+  setText('tdSub', reworkDay
+    ? typo(`${workBits(0, rw, ct).join(', ')} aujourd'hui. ${rw > 0 ? 'Réécrire, c\'est écrire' : 'Un texte qui maigrit avance aussi'} : la journée compte, la série aussi.`)
+    : !reached && pause
     ? typo(`${PAUSE_KINDS[pause.kind]} jusqu'au ${fmtDateShort(pause.to)} : le Journal n'attend pas de pages. Votre série est à l'abri.`)
     : !reached && hasJoker(state.journal, today) ? 'Joker posé : journée off assumée, la série est préservée.'
     : !reached && other && !done ? typo(`${ENTRY_KINDS[other.k]} : c'est noté. Une journée de thèse, même sans une ligne écrite.`)
@@ -1558,25 +1608,21 @@ function renderToday(fc) {
   setText('tdStreak', s.count);
   setText('tdStreakLbl', plural(s.count, 'jour', 'jours'));
   setText('tdStreakSub', s.count === 0 || s.includesToday ? 'de série' : 'à prolonger');
-  const wk = sumRange(state.activity, mondayOf(today), today);
-  setText('tdWeek', (wk > 0 ? '+' : '') + fmt1(wk));
-  renderWeek(today, goal);
-  renderPrimary();
-  // La prochaine séance prévue, et le chemin vers l'agenda
-  const next = document.getElementById('tdNext');
-  if (next) {
-    const nx = state.chapters.length ? nextSession() : null;
-    next.classList.toggle('hidden', !nx);
-    if (nx) {
-      const gap = diffDays(today, nx.day);
-      const when = gap === 0 ? 'aujourd\'hui' : gap === 1 ? 'demain' : gap < 7 ? WD_NAMES[weekday(nx.day)] : `le ${fmtDateShort(nx.day)}`;
-      setHTML('tdNextTxt', esc(typo(`Prochaine séance : ${when} à ${fmtHour(nx.time)} (${fmtDuration(nx.minutes)})`)));
-    }
+  const also = document.getElementById('tdWork');
+  if (also) {
+    const bits = done > 0 ? workBits(0, rw, ct) : [];
+    also.classList.toggle('hidden', !bits.length);
+    also.textContent = bits.length ? typo(`Aussi aujourd'hui : ${bits.join(', ')}.`) : '';
   }
+  const wk = Math.round((writtenRange(state, mondayOf(today), today) + live) * 100) / 100;
+  setText('tdWeek', (wk > 0 ? '+' : '') + fmt1(wk));
+  renderLive();
+  renderWeek(today, goal, live);
+  return { today, goal };
 }
 
 /** Les sept jours de la semaine en cours : une barre par jour, celle d'aujourd'hui en avant. */
-function renderWeek(today, goal) {
+function renderWeek(today, goal, live = 0) {
   const monday = mondayOf(today);
   const days = [];
   for (let i = 0; i < 7; i++) {
@@ -1584,7 +1630,8 @@ function renderWeek(today, goal) {
     const wd = weekday(k);
     days.push({
       label: WD_LETTERS[wd], name: WD_NAMES[wd],
-      pages: k > today ? 0 : Math.max(0, pagesOn(state.activity, k)),
+      pages: k > today ? 0 : Math.max(0, writtenOn(state, k) + (k === today ? live : 0)),
+      reworked: k > today ? 0 : reworkedOn(state, k),
       today: k === today, future: k > today, rest: !state.writingDays.includes(wd) || !!pauseOn(state.pauses, k),
     });
   }
@@ -1787,7 +1834,7 @@ function checkMilestones(progress) {
 function checkDailyGoal() {
   if (!currentUser || !_lastForecast) return;
   const today = todayKey();
-  const done = pagesOn(state.activity, today);
+  const done = writtenOn(state, today);
   const goalKey = `jdb_goal_${currentUser.uid}_${today}`;
   const streakKey = `jdb_streak_${currentUser.uid}_${today}`;
   const s = streak(state, today);
@@ -2059,12 +2106,16 @@ function heatmapHTML(activity, journal, opts) {
     for (let d = 0; d < 7; d++) {
       const k = addDays(monday, d);
       if (k > today) continue;
-      const p    = pagesOn(activity, k);
+      const rw   = opts.rework ? Math.max(0, pagesOn(opts.rework, k)) : 0;
+      const ct   = opts.cuts ? Math.max(0, pagesOn(opts.cuts, k)) : 0;
+      const wr   = pagesOn(activity, k) + ct;                 // écrit, les coupes mises à part
+      const p    = rw || ct ? Math.max(0, wr) + rw : wr;      // ce qui colore la case : le travail de la journée
       const kind = ((journal && journal[k]) || []).find(e => e && e.k && e.k !== 'joker');
-      const off  = !p && !kind && (hasJoker(journal, k) || (opts.pauses && pauseOn(opts.pauses, k)));
-      const note = hasNotes(journal, k) && !off;
+      const off  = !p && !ct && !kind && (hasJoker(journal, k) || (opts.pauses && pauseOn(opts.pauses, k)));
+      const note = (hasNotes(journal, k) || ct > 0) && !off;
       const pre  = since && k < since;
-      const lbl  = p ? `${fmt1(p)} p.${kind ? ` · ${ENTRY_KINDS[kind.k].toLowerCase()}` : ''}` : kind ? ENTRY_KINDS[kind.k].toLowerCase()
+      const said = rw || ct ? plain(workBits(wr, rw, ct).join(', ')) : `${fmt1(p)} p.`;
+      const lbl  = p || ct ? `${said}${kind ? ` · ${ENTRY_KINDS[kind.k].toLowerCase()}` : ''}` : kind ? ENTRY_KINDS[kind.k].toLowerCase()
         : off ? (hasJoker(journal, k) ? 'joker' : PAUSE_KINDS[pauseOn(opts.pauses, k).kind].toLowerCase()) : note ? 'note' : 'rien';
       cells += `<rect class="hm l${heatLevel(p, note, goal)}${k === today ? ' today' : ''}${pre ? ' pre' : ''}${off ? ' off' : ''}${!p && kind ? ' kind' : ''}" x="${w * P}" y="${d * P}" width="${C}" height="${C}" rx="2.5"><title>${fmtDateLong(k)} : ${lbl}</title></rect>`;
     }
@@ -2084,11 +2135,14 @@ function renderJournal() {
   const weeks = card.clientWidth > 560 ? 26 : 16;
   const best  = bestStreak(state, today);
   setText('jcSummary', best > 1 ? `meilleure série : ${best} jours` : `${weeks} dernières semaines`);
-  setHTML('heatmap', heatmapHTML(state.activity, state.journal, { weeks, today, goal, since: state.trackedSince, pauses: state.pauses }));
+  setHTML('heatmap', heatmapHTML(state.activity, state.journal, { weeks, today, goal, since: state.trackedSince, pauses: state.pauses, rework: state.rework, cuts: state.cuts }));
   renderDefi();
 
   const days = new Set();
-  for (const [k, v] of Object.entries(state.activity)) if (v && k <= today) days.add(k);
+  for (const f of ['activity', 'rework', 'cuts']) {
+    for (const [k, v] of Object.entries(state[f])) if (v && k <= today) days.add(k);
+  }
+  for (const [k, list] of Object.entries(state.time)) if (k <= today && timeTotal(list) >= 60) days.add(k);
   for (const k of Object.keys(state.journal)) if (hasNotes(state.journal, k) && k <= today) days.add(k);
   const sorted = [...days].sort().reverse();
   const shown = sorted.slice(0, _journalShowAll ? 60 : 5);
@@ -2097,7 +2151,10 @@ function renderJournal() {
     return;
   }
   const html = shown.map(k => {
-    const p = pagesOn(state.activity, k);
+    const p = writtenOn(state, k);
+    const work = workBits(0, reworkedOn(state, k), cutOn(state, k));
+    const secs = timeTotal(state.time[k]);
+    if (secs >= 60) work.push(`${fmtDuration(Math.round(secs / 60))} d'écriture en direct`);
     const entries = state.journal[k] || [];
     const lines = entries.map((e, i) => {
       if (!e.n && !e.s && !e.k) return '';
@@ -2109,9 +2166,11 @@ function renderJournal() {
       return `<div class="je-line">${kind}${text}${meta ? `<span class="je-meta">${esc(meta)}</span>` : ''}${del}</div>`;
     }).join('');
     const pCls = p > 0 ? 'pos' : p < 0 ? 'neg' : '';
+    // Ce que la synchro a mesuré en plus des pages écrites : une ligne à part, que l'on ne saisit pas
+    const worked = work.length ? `<div class="je-line je-work">${icon('sync')}<span>${esc(work.join(', '))}</span></div>` : '';
     return `<div class="je"><div class="je-date">${relDay(k)}</div>
       <div class="je-pages ${pCls}">${p ? (p > 0 ? '+' : '') + fmt1(p) + '\u00A0p.' : ''}</div>
-      <div class="je-notes">${lines}</div></div>`;
+      <div class="je-notes">${worked}${lines}</div></div>`;
   }).join('');
   const more = sorted.length > shown.length
     ? `<button type="button" class="jc-more" onclick="toggleJournalAll()">Voir tout le journal (${sorted.length} jours)</button>`
@@ -2496,7 +2555,7 @@ function quickAdd(delta = 1) {
   if (!leaf) { toast('Créez d\'abord votre plan.', 'warn'); return; }
   const d = applyDelta(leaf, delta, true);
   if (!d) return;
-  const day = pagesOn(state.activity, todayKey());
+  const day = writtenOn(state, todayKey());
   const leafId = leaf.id;
   toast(`${d > 0 ? '+' : '−'}${Math.abs(d)} page · ${trunc(leafTitle(leaf), 28)} (aujourd'hui : ${fmt1(day)} p.)`, 'success', {
     key: 'quick',
@@ -3908,6 +3967,9 @@ function docxActivityDelta(m) {
  */
 function docxDay(m) {
   const today = todayKey();
+  // Suivi en direct : le dernier changement de ce texte a été vu tel jour (le Journal était ouvert, la relecture
+  // complète n'a pu se faire qu'ensuite : ordinateur refermé, onglet endormi). Ses pages vont à ce jour-là.
+  if (m.day && isDayKey(m.day) && m.day < today && m.known && isDayKey(m.known.at) && m.day >= m.known.at && diffDays(m.day, today) <= 7) return m.day;
   if (!m.mtime || !m.known || !isDayKey(m.known.at)) return today;
   const d = dayKey(new Date(m.mtime));
   if (!isDayKey(d) || d >= today || d < m.known.at || diffDays(d, today) > 366) return today;
@@ -4053,6 +4115,15 @@ function docxMeasure(m, cur) {
   return { written, reworked, cut, parts };
 }
 
+/* Ce qu'on a coupé dans la journée, document par document, phrase par phrase (des empreintes, gardées en mémoire) :
+   un passage coupé puis recollé ailleurs un peu plus tard n'a été ni écrit ni coupé. */
+const _cutLedger = new Map();   // clé du document → { day, led: Map(empreinte → { n, w }) }
+function cutLedger(key, day) {
+  let e = _cutLedger.get(key);
+  if (!e || e.day !== day) { e = { day, led: new Map() }; _cutLedger.set(key, e); }
+  return e.led;
+}
+
 /** Un jour où l'on a retravaillé son texte sans l'allonger reste un jour de travail. */
 function markRevisionDay(day = todayKey()) {
   const arr = state.journal[day] || [];
@@ -4079,6 +4150,9 @@ function applyDocx(m, quick) {
   const reworkP = meas ? inPages(meas.reworked) : 0;
   const cutP = meas ? inPages(meas.cut) : 0;
   const prevBase = _prints.get(m.key) || null;
+  // Un passage coupé plus tôt dans la journée et remis en place : ce n'est pas du texte écrit, et il n'est plus coupé
+  const backW = meas && prevBase && cur ? Math.min(meas.written, restoredWords(cutLedger(m.key, day), prevBase, cur)) : 0;
+  const backP = Math.min(inPages(backW), Math.round(pagesOn(state.cuts, day) * 100) / 100);
   const same = quick && pageDelta === 0 && act === 0 && !reworkP && !cutP;
 
   if (m.replace) {
@@ -4094,6 +4168,7 @@ function applyDocx(m, quick) {
   if (act) addActivity(act, day);
   addWork('rework', reworkP, day);
   addWork('cuts', cutP, day);
+  if (backP > 0) state.cuts[day] = Math.max(0, Math.round((pagesOn(state.cuts, day) - backP) * 100) / 100);
   // Sans mesure (empreintes absentes de cet appareil) : un texte qui a changé sans s'allonger reste un jour de travail
   if (m.count && !meas && wordsChanged && docxComparable(m) && pagesOn(state.activity, day) <= 0) markRevisionDay(day);
 
@@ -4135,6 +4210,7 @@ function applyDocx(m, quick) {
     if (m.mtime) _autoSkip.set(m.key, m.mtime);
     else if (m.sig) _autoSkip.set(m.key, m.sig);
     savePrints(m.key, prevBase);
+    _cutLedger.delete(m.key);
     restoreSnapshot(snap, 'Synchronisation annulée');
     updateWordButton();
   };
@@ -4142,11 +4218,19 @@ function applyDocx(m, quick) {
   const changes = same ? [] : partChanges(parts);
   const counted = m.count && docxComparable(m);
   const netWords = counted ? m.inclWords - m.known.inclWords : 0;
+  // Pendant une séance suivie en direct, les relectures successives complètent la même ligne (une séance, une ligne)
+  const sess = m.quiet && _live.get(m.key) ? _live.get(m.key).session : null;
+  const lastLog = state.syncLog[state.syncLog.length - 1];
+  const into = sess && sess.log && lastLog && lastLog.t === sess.log.t && lastLog.f === sess.log.f && lastLog.k === m.key
+    && lastLog.d === day && !lastLog.x && !m.replace && m.known && lastLog.f === m.known.fp ? lastLog : null;
   const logged = same ? null : logSync(m, {
-    day, act, pageDelta, changes, reworkP, cutP, fp,
+    day, act, pageDelta, changes, reworkP, cutP, backP, fp, into,
     // En mots : ce qu'un autre appareil devra retirer de sa propre mesure (null : synchro non portée au journal)
     words: !counted ? null : meas ? [meas.written, meas.reworked, meas.cut] : [Math.max(0, netWords), 0, Math.max(0, -netWords)],
   });
+  // Le suivi en direct repart de ce texte, avec les chiffres que le journal vient de recevoir
+  liveSynced(m.key, m.sig, meas ? { written: meas.written - backW, reworked: meas.reworked, cut: meas.cut, back: backW } : null);
+  if (sess && logged) sess.log = { t: logged.t, f: logged.f };
   saveNow();
   _syncUndo = logged ? { t: logged.t, fn: undo } : null;   // après l'enregistrement, qui périme les annulations précédentes
   closeModal('docxModal');
@@ -4155,17 +4239,19 @@ function applyDocx(m, quick) {
   if (same) return 'same'; // fichier réenregistré sans changement
 
   // Les pages vont au jour où le fichier a été enregistré : on le dit quand ce n'est pas aujourd'hui
-  const when = day === todayKey() ? 'aujourd\'hui' : `${relDay(day).toLowerCase()}, jour où le fichier a été enregistré`;
-  const work = reworkP || cutP ? workBits(act + cutP, reworkP, cutP).join(', ') : '';
+  const when = day === todayKey() ? 'aujourd\'hui' : `${relDay(day).toLowerCase()}, jour où ${m.day === day ? 'vous l\'avez écrit' : 'le fichier a été enregistré'}`;
+  const work = reworkP || cutP || backP ? workBits(act + cutP - backP, reworkP, cutP, backP).join(', ') : '';
   const detail = m.recount && pageDelta ? `pages recomptées (${fmtInt(before)} → ${fmtInt(before + pageDelta)})${act ? `, ${act > 0 ? '+' : ''}${fmt1(act)} p. ${when}` : ''}`
     : work ? `${work} ${when}`
     : act ? `${act > 0 ? '+' : ''}${fmt1(act)} p. ${when}`
     : pageDelta ? `${pageDelta > 0 ? '+' : ''}${pageDelta} p.` : 'tout est à jour';
   // Où : la partie qui a bougé, ou leur nombre (le détail est dans l'historique des synchros)
   const where = m.replace || !m.known ? '' : changes.length === 1 ? ` · ${trunc(changes[0][0], 30)}` : changes.length > 1 ? ` · ${changes.length} parties` : '';
-  toast(`${trunc(m.name, 28)} synchronisé : ${detail}${where}`, 'success', {
-    key: 'docx', undo: true, action: { label: 'Annuler', fn: undo },
-  });
+  if (!m.quiet) {
+    toast(`${trunc(m.name, 28)} synchronisé : ${detail}${where}`, 'success', {
+      key: 'docx', undo: true, action: { label: 'Annuler', fn: undo },
+    });
+  }
   if (newlyLinked) {
     setTimeout(() => toast('Fichier lié : vos pages se mettront à jour toutes seules quand vous reviendrez ici.', '', { duration: 6000 }), 1200);
   } else if ((m.gdoc || m.url) && !m.known) {
@@ -4199,10 +4285,15 @@ function partChanges(before) {
   return out.sort((x, y) => Math.abs(y[1]) - Math.abs(x[1]));
 }
 
-/** Inscrit une synchro dans l'historique (les SYNC_KEEP dernières sont gardées). */
-function logSync(m, { day, act, pageDelta, changes, reworkP = 0, cutP = 0, fp = null, words = null }) {
-  const entry = {
+/**
+ * Inscrit une synchro dans l'historique (les SYNC_KEEP dernières sont gardées).
+ * into : la ligne à compléter au lieu d'en ajouter une (les relectures d'une même séance suivie en direct).
+ */
+function logSync(m, { day, act, pageDelta, changes, reworkP = 0, cutP = 0, backP = 0, fp = null, words = null, into = null }) {
+  const r2 = v => Math.round(v * 100) / 100;
+  let entry = {
     t: `${todayKey()}T${nowHHMM()}`,
+    s: '',
     k: m.key,
     n: m.name.slice(0, 80),
     d: day,
@@ -4211,10 +4302,25 @@ function logSync(m, { day, act, pageDelta, changes, reworkP = 0, cutP = 0, fp = 
     w: docxComparable(m) ? Math.round(m.inclWords - m.known.inclWords) : null,
     c: changes.slice(0, SYNC_PARTS).map(c => ({ n: String(c[0]).slice(0, 60), d: c[1] })),
     x: m.replace ? 'plan' : !m.known ? 'new' : '',
-    r: reworkP, u: cutP, f: fp || '',
+    r: reworkP, u: cutP, b: backP, f: fp || '',
     ww: words ? words[0] : null, rw: words ? words[1] : 0, cw: words ? words[2] : 0,
   };
-  state.syncLog = [...state.syncLog, entry].slice(-SYNC_KEEP);
+  const log = state.syncLog;
+  if (into && log.length && log[log.length - 1] === into) {
+    // Les parties : une ligne par partie, ses pages additionnées
+    const byPart = new Map(into.c.map(c => [c.n, c.d]));
+    for (const c of entry.c) byPart.set(c.n, r2((byPart.get(c.n) || 0) + c.d));
+    entry = {
+      ...entry,
+      s: into.s || into.t.slice(11),
+      a: r2(into.a + entry.a), p: r2(into.p + entry.p),
+      w: into.w === null || entry.w === null ? null : into.w + entry.w,
+      c: [...byPart].filter(([, d]) => d).sort((x, y) => Math.abs(y[1]) - Math.abs(x[1])).slice(0, SYNC_PARTS).map(([n, d]) => ({ n, d })),
+      r: r2(into.r + entry.r), u: r2(into.u + entry.u), b: r2(into.b + entry.b),
+      ww: into.ww === null || entry.ww === null ? null : into.ww + entry.ww, rw: into.rw + entry.rw, cw: into.cw + entry.cw,
+    };
+    state.syncLog = [...log.slice(0, -1), entry];
+  } else state.syncLog = [...log, entry].slice(-SYNC_KEEP);
   return entry;
 }
 
@@ -4228,15 +4334,18 @@ function renderSyncLog() {
   const log = state.syncLog.slice().reverse();
   box.classList.toggle('hidden', !log.length);
   if (!log.length) { setHTML('syncLogLast', ''); setHTML('syncLogList', ''); return; }
+  const clock = hm => `${Number(hm.slice(0, 2))}\u00A0h\u00A0${hm.slice(3)}`;
   const when = e => {
     const day = e.t.slice(0, 10);
-    return `${day === todayKey() ? 'aujourd\'hui' : relDay(day).toLowerCase()} à ${e.t.slice(11).replace(':', '\u00A0h\u00A0')}`;
+    const hm = e.t.slice(11);
+    // Une séance suivie en direct : ses relectures tiennent sur une ligne, du début à la fin
+    return `${day === todayKey() ? 'aujourd\'hui' : relDay(day).toLowerCase()} ${e.s && e.s !== hm ? `de ${clock(e.s)} à ${clock(hm)}, en direct` : `à ${clock(hm)}`}`;
   };
   const what = e => {
     const bits = [];
     if (e.x === 'plan') bits.push('plan refait');
     else if (e.x === 'new') bits.push('première synchro');
-    const work = e.r || e.u ? workBits(e.a + e.u, e.r, e.u).join(', ') : '';
+    const work = e.r || e.u || e.b ? workBits(e.a + e.u - e.b, e.r, e.u, e.b).join(', ') : '';
     if (work) bits.push(`${work} au journal ${ofDay(e.d)}`);
     else if (e.a) bits.push(`${signedPages(e.a)} au journal ${ofDay(e.d)}`);
     else if (e.p) bits.push(`${signedPages(e.p)} sans toucher au journal`);
@@ -4248,7 +4357,7 @@ function renderSyncLog() {
   const last = log[0];
   const canUndo = _syncUndo && _syncUndo.t === last.t;
   setHTML('syncLogLast', `<span>${typo(line(last))}</span>${canUndo
-    ? '<button type="button" class="lk-btn" onclick="undoLastSync()" title="Revenir à l\'état d\'avant cette synchro">Annuler cette synchro</button>' : ''}`);
+    ? `<button type="button" class="lk-btn" onclick="undoLastSync()" title="Revenir à l'état d'avant ${last.s ? 'la dernière relecture de cette séance' : 'cette synchro'}">${last.s ? 'Annuler la dernière relecture' : 'Annuler cette synchro'}</button>` : ''}`);
   const older = log.slice(1);
   document.getElementById('syncLogMore').classList.toggle('hidden', !older.length);
   setText('syncLogCount', `Synchros précédentes (${older.length})`);
@@ -4738,6 +4847,16 @@ async function reviewDocPlan(key) {
    document (identifiant Google, ou adresse du fichier) et une signature légère, pour
    savoir s'il a changé sans tout relire. Voir links.js. */
 let _gsyncing = false;
+const _linkFail = new Map();    // documents liés illisibles pour l'instant : clé → code d'erreur
+
+/** Ce que l'état affiché sous le bouton doit dire des documents illisibles. Renvoie true s'il a changé. */
+function linkFailState() {
+  const before = `${_syncState.failed}|${_syncState.error}`;
+  for (const k of [..._linkFail.keys()]) if (!state.docFiles[k]) _linkFail.delete(k);
+  _syncState.failed = _linkFail.size;
+  _syncState.error = _linkFail.size ? [..._linkFail.values()][0] : '';
+  return before !== `${_syncState.failed}|${_syncState.error}`;
+}
 const _linkChecked = new Map(); // document → heure de la dernière vérification automatique
 const LINK_EVERY = 3 * 60000;   // au plus une vérification automatique toutes les trois minutes par document
 
@@ -4770,9 +4889,14 @@ function textSignature(text) {
   return `${text.length.toString(36)}.${shortHash(text)}`;
 }
 
-async function gdocSignature(id) {
+/** Le texte brut d'un Google Doc : léger (moins d'une seconde), c'est lui qu'on relit pour savoir ce qui change. */
+async function gdocText(id) {
   const r = await gdocFetch(id, 'txt', 45000);
-  return textSignature(await r.text());
+  return r.text();
+}
+
+async function gdocSignature(id) {
+  return textSignature(await gdocText(id));
 }
 
 /** Lit un Google Doc : renvoie l'analyse, de quoi nommer le document, et la signature de son texte. */
@@ -4785,8 +4909,9 @@ async function readGoogleDoc(id, knownName, knownSig) {
   const name = dispositionName(docx.headers.get('content-disposition')).replace(/\.docx$/i, '') || knownName || 'Google Doc';
   const buf = await docx.arrayBuffer();
   // Sans le PDF (document très lourd, délai dépassé), la pagination est simulée d'après la mise en page
+  const bytes = buf.byteLength + (pdf ? pdf.byteLength : 0);       // à mesurer avant la lecture, qui peut vider le tampon du PDF
   const res = await readDocument(new File([buf], `${name}.docx`), pdf ? { pdf: new Uint8Array(pdf), planTitles: planTitles() } : { planTitles: planTitles() });
-  return { res, file: { name, lastModified: null, size: buf.byteLength }, sig };
+  return { res, file: { name, lastModified: null, size: buf.byteLength }, sig, bytes };
 }
 
 /** Requête vers un fichier lié (Dropbox, lien direct). Les refus du navigateur (lien privé, hôte qui n'autorise pas la lecture) donnent « link-private ». */
@@ -4907,30 +5032,43 @@ async function loadLinkedFile(url, name, key) {
  * taille du fichier sinon) : si rien n'a changé depuis la dernière synchro, on s'arrête là.
  * Renvoie le bilan, ou null si rien n'a été tenté.
  */
-async function syncRemoteDocs({ manual, only }) {
+async function syncRemoteDocs({ manual, only, sigs, quiet, day }) {
   const docs = linkEntries().filter(([k]) => !only || k === only);
   if (!docs.length || _gsyncing || !_loaded || !currentUser) return null;
   if (!manual && (isBusy() || navigator.onLine === false)) return null;
   _gsyncing = true;
-  const out = { applied: 0, upToDate: 0, failed: 0, review: null, error: '' };
+  const out = { applied: 0, upToDate: 0, failed: 0, review: null, error: '', bytes: 0 };
   let busy = null;
+  let tried = 0;
   try {
     for (const [key, f] of docs) {
       const now = Date.now();
-      if (!manual && now - (_linkChecked.get(key) || 0) < LINK_EVERY) continue;
+      const given = (sigs && sigs[key]) || null;
+      // Un Google Doc est suivi en direct (liveTick) : c'est ce suivi qui décide quand le relire en entier
+      if (!manual && f.gdoc && !given) continue;
+      if (!manual && !given && now - (_linkChecked.get(key) || 0) < LINK_EVERY) continue;
       _linkChecked.set(key, now);
+      tried++;
       try {
         // Un fichier lié relu à la demande l'est toujours en entier : sa taille seule ne dit pas tout
-        const sig = f.gdoc ? await gdocSignature(f.gdoc) : await linkSignature(f.url);
+        let sig = given;
+        if (!sig && f.gdoc) {
+          const text = await gdocText(f.gdoc);
+          sig = textSignature(text);
+          liveSeen(key, text, sig);        // le suivi en direct profite de cette lecture
+        } else if (!sig) sig = await linkSignature(f.url);
         if (!currentUser || !_loaded) return null;
         const light = f.gdoc || !manual;
-        if (light && sig && !_forceReview.has(key) && f.pv === 2 && f.sig && sig === f.sig) { out.upToDate++; continue; }
+        if (light && sig && !_forceReview.has(key) && f.pv === 2 && f.sig && sig === f.sig) { out.upToDate++; _linkFail.delete(key); continue; }
         if (!manual && sig && _autoSkip.get(key) === sig) continue;                // synchro annulée par l'utilisateur
         if (manual && !busy) busy = toast(`Lecture de ${trunc(f.name, 30)}…`, '', { key: 'docx', duration: 300000 });
-        const { res, file, sig: read } = f.gdoc ? await readGoogleDoc(f.gdoc, f.name, sig) : await readLinkedFile(f.url, f.name, sig, busy);
+        const { res, file, sig: read, bytes } = f.gdoc ? await readGoogleDoc(f.gdoc, f.name, sig) : await readLinkedFile(f.url, f.name, sig, busy);
         if (!currentUser || !_loaded) return null;
+        out.bytes += bytes || file.size || 0;
+        _linkFail.delete(key);
         if (!f.gdoc && !sig && read && f.pv === 2 && read === f.sig && !_forceReview.has(key)) { out.upToDate++; continue; }
         const m = buildDocxModel(res, file, null, { key, gdoc: f.gdoc || null, url: f.url || null, sig: read || sig });
+        if (given) { m.quiet = !!quiet; m.day = day || null; }                     // relecture demandée par le suivi en direct
         if (_forceReview.delete(key)) { m.review = true; m.clean = false; }
         if (!m.clean) out.review = m;
         else {
@@ -4942,13 +5080,389 @@ async function syncRemoteDocs({ manual, only }) {
         console.warn('Synchro du document lié', f.name, e);
         out.failed++;
         out.error = (e && e.code) || (f.gdoc ? 'gdoc-busy' : 'link-busy');
+        _linkFail.set(key, out.error);
       }
     }
   } finally {
     _gsyncing = false;
     if (busy) busy.remove();
   }
-  return out;
+  return tried ? out : null;
+}
+
+/* ============================================================
+   SUIVI EN DIRECT — un Google Doc suivi pendant qu'on y écrit
+   Le texte du document (export « texte » de Google, moins d'une
+   seconde) est relu toutes les dix secondes tant qu'il bouge : le
+   Journal montre les mots écrits, retravaillés et coupés depuis le
+   début de la séance, le temps d'écriture, et l'objectif du jour
+   qui se remplit. Quand on pose le stylo (quarante-cinq secondes
+   sans changement), le document est relu en entier : pages exactes,
+   chapitre par chapitre, portées au journal. Le rythme et les
+   décisions sont dans live.js ; ici, les requêtes et l'affichage.
+   Rien d'autre que le navigateur ne lit le document : ni serveur
+   du Journal, ni compte Google.
+============================================================ */
+const LIVE_TICK = 5000;
+const _live = new Map();        // clé du document → guet (live.js)
+const _liveWait = new Map();    // document pas encore lu (lien privé, hors ligne) : { at: prochain essai, n: échecs }
+let _liveBusy = false;
+let _liveShown = '';            // ce que montre le bandeau, pour ne redessiner que ce qui change
+let _livePendingShown = 0;      // pages en attente comptées dans l'anneau du jour
+let _liveArmedUntil = 0;        // « j'ouvre mon document » : le bandeau dit qu'il écoute
+let _liveArmedKey = '';
+let _liveWorker = null;         // métronome quand l'onglet est en arrière-plan
+let _liveCapMinute = 0;
+const APP_TITLE = document.title;
+const NFI = new Intl.NumberFormat('fr-FR');
+
+function liveReset() {
+  _cutLedger.clear();
+  _live.clear();
+  _liveWait.clear();
+  _linkFail.clear();
+  _liveShown = '';
+  _livePendingShown = 0;
+  _liveArmedUntil = 0;
+  if (document.title !== APP_TITLE) document.title = APP_TITLE;
+  liveMetronome(false);
+  const box = document.getElementById('tdLive');
+  if (box) { box.innerHTML = ''; box.classList.add('hidden'); }
+}
+
+const liveDocs = () => Object.entries(state.docFiles).filter(([, f]) => f.gdoc);
+
+/* Le dernier changement vu de chaque document (signature du texte et heure, jamais le texte) reste sur l'appareil :
+   si le Journal est refermé avant la relecture complète, on saura quand même de quel jour datent ces pages. */
+const liveSeenKey = () => `jdb_live_${currentUser ? currentUser.uid : ''}`;
+function liveSeenAll() {
+  try {
+    const v = JSON.parse(localStorage.getItem(liveSeenKey()) || '{}');
+    return isObj(v) ? v : {};
+  } catch { return {}; }
+}
+function liveSeenGet(key) {
+  const v = liveSeenAll()[key];
+  return v && typeof v.sig === 'string' && Number.isFinite(v.at) ? { sig: v.sig, at: v.at } : null;
+}
+function liveSeenSet(key, sig, at) {
+  try {
+    const all = liveSeenAll();
+    all[key] = { sig, at };
+    for (const k of Object.keys(all)) if (!state.docFiles[k]) delete all[k];
+    localStorage.setItem(liveSeenKey(), JSON.stringify(all));
+  } catch { /* stockage indisponible : on fera sans */ }
+}
+
+/** Pages écrites que le journal ne connaît pas encore (séance en cours, entre deux relectures complètes). */
+function livePending() {
+  let p = 0;
+  const at = Date.now();
+  for (const [key, w] of _live) if (state.docFiles[key] && isLive(w, at)) p += pendingPages(w);
+  return Math.max(0, Math.round(p * 100) / 100);
+}
+
+/** Le guet à montrer : la séance en cours, sinon le document qu'on attend, sinon la séance finie aujourd'hui. */
+function liveFront(at) {
+  let best = null;
+  for (const [key, w] of _live) {
+    const f = state.docFiles[key];
+    if (!f || !f.gdoc) continue;
+    let mode = '';
+    let rank = 0;
+    if (isLive(w, at)) { mode = 'live'; rank = 3e15 + w.session.lastChangeAt; }
+    else if (_liveArmedUntil > at && (!_liveArmedKey || _liveArmedKey === key)) { mode = 'armed'; rank = 2e15; }
+    else if (w.ended && dayKey(new Date(w.ended.endedAt)) === todayKey() && w.ended.written + w.ended.reworked + w.ended.cut > 0) { mode = 'ended'; rank = 1e15 + w.ended.endedAt; }
+    if (mode && (!best || rank > best.rank)) best = { key, w, f, mode, rank };
+  }
+  return best;
+}
+
+/**
+ * Porte au journal les moments d'écriture de la séance (ajoutés deux fois, ils ne comptent qu'une).
+ * Renvoie true si quelque chose a changé (à enregistrer).
+ */
+function liveCommitTime(w, stats) {
+  const st = stats || sessionStats(w, Date.now());
+  if (!st || !st.spans.length) return false;
+  let changed = false;
+  for (const [a, b] of st.spans) {
+    // Un moment à cheval sur minuit est partagé entre les deux jours
+    for (let from = a; from < b;) {
+      const d = new Date(from);
+      const start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+      const to = Math.min(b, new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime());
+      const day = dayKey(d);
+      const list = timeAdd(state.time[day], (from - start) / 1000, (to - start) / 1000).slice(0, 96);
+      if (list.length && JSON.stringify(list) !== JSON.stringify(state.time[day] || [])) { state.time[day] = list; changed = true; }
+      from = to;
+    }
+  }
+  if (changed) scheduleJournalRender();
+  return changed;
+}
+
+/** Suites d'une lecture du texte : séance qui se termine, temps d'écriture à mettre à l'abri. */
+function liveNote(key, w, r) {
+  let save = false;
+  if (r.closed) { save = liveCommitTime(w, r.closed); w.saved = 0; }
+  if (r.changed) {
+    liveSeenSet(key, w.sig, w.changedAt);
+    // Toutes les cinq minutes d'écriture, le temps passé est enregistré (une fermeture brutale n'en perd pas plus)
+    const st = sessionStats(w, Date.now());
+    if (st && st.seconds - (w.saved || 0) >= 300) { w.saved = st.seconds; save = liveCommitTime(w, st) || save; }
+  }
+  if (save) saveDebounced();
+}
+
+/** « +312 mots », « 45 retravaillés », « 12 coupés » */
+function liveWords(st) {
+  const n = v => NFI.format(v);
+  const bits = [];
+  if (st.written > 0) bits.push(`+${n(st.written)}\u00A0mot${st.written > 1 ? 's' : ''}`);
+  if (st.reworked > 0) bits.push(`${n(st.reworked)} ${st.written > 0 ? '' : `mot${st.reworked > 1 ? 's' : ''} `}retravaillé${st.reworked > 1 ? 's' : ''}`);
+  if (st.cut > 0) bits.push(`${n(st.cut)} ${st.written > 0 || st.reworked > 0 ? '' : `mot${st.cut > 1 ? 's' : ''} `}coupé${st.cut > 1 ? 's' : ''}`);
+  return bits;
+}
+
+/**
+ * Les phrases des parties suivies d'un document, telles que cet appareil les a lues à la dernière relecture complète
+ * (null quand c'est un autre appareil qui l'a faite) : le guet s'en sert pour ne pas compter la bibliographie.
+ */
+function liveScope(key) {
+  const f = state.docFiles[key];
+  const base = _prints.get(key);
+  return f && f.fp && base && base.id === f.fp ? { id: base.id, h: base.h, words: base.words } : null;
+}
+
+/** Une relecture complète vient d'être portée au journal : le guet repart de ce texte, avec les chiffres du journal. */
+function liveSynced(key, sig, exact) {
+  const w = _live.get(key);
+  if (!w || !sig) return;
+  markSynced(w, sig, Date.now(), exact);
+  setTracked(w, liveScope(key));
+}
+
+/** Une lecture du texte faite ailleurs (synchro à la main) profite au suivi. */
+function liveSeen(key, text, sig) {
+  const f = state.docFiles[key];
+  if (!f || !f.gdoc) return;
+  const at = Date.now();
+  const w = _live.get(key);
+  if (!w) _live.set(key, createWatch({ at, text, sig, syncedSig: f.pv === 2 ? f.sig : null, wpp: f.wpp, seen: liveSeenGet(key), tracked: liveScope(key) }));
+  else liveNote(key, w, liveFeed(w, { at, text, sig }));
+}
+
+/** Après une synchro à la main : le compte connaît le texte que le guet a sous les yeux. */
+function liveAfterManual() {
+  const at = Date.now();
+  for (const [key, w] of _live) {
+    const f = state.docFiles[key];
+    if (f && f.pv === 2) { accountSynced(w, f.sig, at); setTracked(w, liveScope(key)); }
+  }
+  liveRefresh();
+}
+
+/** Redessine ce que le suivi en direct change : le bandeau, et les chiffres du jour si des pages sont en attente. */
+function liveRefresh() {
+  if (_lastForecast && state.chapters.length && livePending() !== _livePendingShown) renderTodayFigures(_lastForecast);
+  else renderLive();
+}
+
+/** Un document lié ne se lit plus (ou se lit de nouveau) : l'état sous le bouton le dit. */
+function liveFail(key, code) {
+  if (code) _linkFail.set(key, code);
+  else if (!_linkFail.delete(key)) return;
+  if (linkFailState()) renderSyncCaption();
+}
+
+/**
+ * Un tour du suivi : relit le texte des documents dont c'est le moment, et le document entier quand il le faut.
+ * force : au retour sur le Journal, on relit sans attendre.
+ */
+async function liveTick(force = false) {
+  if (_liveBusy || !_loaded || !currentUser) return;
+  for (const k of [..._live.keys()]) if (!state.docFiles[k] || !state.docFiles[k].gdoc) { _live.delete(k); _liveWait.delete(k); }
+  const docs = liveDocs();
+  if (!docs.length) { if (_liveShown || document.title !== APP_TITLE) renderLive(); return; }
+  if (navigator.onLine === false) { renderLive(); return; }
+  _liveBusy = true;
+  const uid = currentUser.uid;
+  const mine = () => !!currentUser && currentUser.uid === uid && _loaded;
+  const saver = !!(navigator.connection && navigator.connection.saveData);
+  try {
+    for (const [key, f] of docs) {
+      const visible = document.visibilityState === 'visible';
+      const now = Date.now();
+      let w = _live.get(key);
+      if (w) {
+        const soon = force && now - w.lastPollAt >= 4000;
+        if (!soon && !isDue(w, { at: now, visible, saver })) continue;
+      } else if (!force && now < ((_liveWait.get(key) || {}).at || 0)) continue;
+      let text;
+      try { text = await gdocText(f.gdoc); }
+      catch (e) {
+        if (!mine()) return;
+        let n;
+        if (w) { liveFailed(w, Date.now()); n = w.fails - 1; }
+        else {
+          n = ((_liveWait.get(key) || {}).n || 0) + 1;
+          _liveWait.set(key, { n: Math.min(8, n), at: Date.now() + Math.min(LIVE.BACKOFF_MAX, LIVE.FAST * 2 ** Math.min(8, n)) });
+        }
+        // Une lecture ratée ne dit rien (réseau qui hoquette) : on ne s'en inquiète qu'à la deuxième de suite
+        if (n >= 2) liveFail(key, (e && e.code) || 'gdoc-busy');
+        continue;
+      }
+      if (!mine()) return;
+      const cur = state.docFiles[key];
+      if (!cur || !cur.gdoc) continue;
+      const at = Date.now();
+      const sig = textSignature(text);
+      _liveWait.delete(key);
+      if (!w) {
+        w = createWatch({ at, text, sig, syncedSig: cur.pv === 2 ? cur.sig : null, wpp: cur.wpp, seen: liveSeenGet(key), tracked: liveScope(key) });
+        w.cost = at - now;
+        _live.set(key, w);
+        if (_liveArmedUntil > at && (!_liveArmedKey || _liveArmedKey === key)) liveArm(w, at, _liveArmedUntil - at);
+      } else liveNote(key, w, liveFeed(w, { at, text, sig, ms: at - now }));
+      if (cur.wpp > 0) w.wpp = cur.wpp;
+      if (cur.pv === 2) accountSynced(w, cur.sig, at);
+      setTracked(w, liveScope(key));
+      liveFail(key, '');
+      if (w.sig === w.syncedSig) _syncState.at = at;       // vérifié à l'instant : « à jour à 9 h 35 »
+      // Le document entier, quand il le faut : pages exactes, chapitre par chapitre, portées au journal
+      const waiting = !!_pendingReview && _pendingReview.key === key;
+      if (!needsSync(w, at, { visible }) || waiting || isBusy() || _gsyncing || _syncing || _autoSkip.get(key) === sig) continue;
+      markTried(w, at);
+      liveCommitTime(w);
+      const g = await syncRemoteDocs({
+        manual: false, only: key, sigs: { [key]: sig },
+        quiet: !!w.session,                                 // pendant une séance, le bandeau raconte déjà tout
+        day: w.changedAt ? dayKey(new Date(w.changedAt)) : null,
+      });
+      if (!mine()) return;
+      const after = state.docFiles[key];
+      if (after && after.pv === 2 && after.sig === sig) { markSynced(w, sig, Date.now()); setTracked(w, liveScope(key)); }
+      if (g) {
+        noteSyncCost(w, { ms: Date.now() - at, bytes: g.bytes });
+        syncOutcome(null, g, false);
+      }
+    }
+  } finally {
+    _liveBusy = false;
+    if (mine()) {
+      liveRefresh();
+      const minute = Math.floor(_syncState.at / 60000);
+      if (minute !== _liveCapMinute) { _liveCapMinute = minute; renderSyncCaption(); }
+    }
+  }
+}
+
+/** On revient sur le Journal : on relit tout de suite, et le guet reprend son rythme d'une lecture par minute. */
+function liveWake() {
+  const at = Date.now();
+  for (const w of _live.values()) liveTouch(w, at);
+  liveTick(true);
+}
+
+/** On quitte le Journal (souvent pour aller écrire) : le temps d'écriture déjà mesuré est enregistré. */
+function liveAway() {
+  if (!_loaded || !currentUser) return;
+  let save = false;
+  for (const w of _live.values()) save = liveCommitTime(w) || save;
+  if (save) saveNow();
+  renderLive();
+}
+
+/** « Ouvrir mon document » : il s'ouvre dans un autre onglet, et le Journal se met à l'écoute. */
+function liveStart(key) {
+  const at = Date.now();
+  _liveArmedUntil = at + LIVE.ARMED;
+  _liveArmedKey = key && state.docFiles[key] ? key : '';
+  for (const [k, w] of _live) if (!_liveArmedKey || k === _liveArmedKey) liveArm(w, at);
+  renderLive();
+  setTimeout(() => liveTick(true), 2000);
+}
+
+const fmtClock = ms => { const d = new Date(ms); return `${d.getHours()}\u00A0h\u00A0${String(d.getMinutes()).padStart(2, '0')}`; };
+
+/** Le bandeau « En direct » de la carte Aujourd'hui, le lien vers le document, et le titre de l'onglet. */
+function renderLive() {
+  const box = document.getElementById('tdLive');
+  const link = document.getElementById('tdWrite');
+  const docs = _loaded && currentUser ? liveDocs() : [];
+  if (link) {
+    // Le geste pour s'y mettre : ouvrir le document (celui de la partie en cours, sinon le premier)
+    const leaf = docs.length > 1 ? currentLeaf() : null;
+    const want = leaf ? ((leaf.ss && leaf.ss.docFile) || (leaf.ch && leaf.ch.docFile) || '') : '';
+    const mine = docs.find(([k]) => k === want) || docs[0] || null;
+    link.classList.toggle('hidden', !mine);
+    if (mine && link.dataset.key !== mine[0]) {
+      link.href = `https://docs.google.com/document/d/${mine[1].gdoc}/edit`;
+      link.dataset.key = mine[0];
+    }
+  }
+  if (!box) return;
+  const at = Date.now();
+  for (const [key, w] of _live) {
+    const closed = closeIfOver(w, at);          // séance finie sans nouvelle lecture (onglet resté en arrière-plan)
+    if (closed) liveNote(key, w, { closed, changed: false });
+  }
+  const front = docs.length ? liveFront(at) : null;
+  const name = front ? esc(trunc(front.f.name, 26)) : '';
+  // Un nouveau titre, une partie déplacée : la relecture complète attend qu'on valide le plan
+  const ask = front && _pendingReview && _pendingReview.key === front.key
+    ? `
+      <p class="live-ask"><span>${esc(typo('Du nouveau dans le plan de votre document : un coup d\'œil, et ces pages entrent au journal.'))}</span>
+      <button type="button" class="lk-btn" onclick="primaryAction()">Vérifier</button></p>` : '';
+  let html = '';
+  let title = APP_TITLE;
+  if (front && front.mode === 'live') {
+    const st = sessionStats(front.w, at);
+    const bits = liveWords(st);
+    const mins = Math.round(st.seconds / 60);
+    const since = `depuis ${fmtClock(st.startedAt)}`;
+    // Le chiffre en avant : les mots écrits ; à défaut ce qu'on a retravaillé ou coupé ; à défaut des retouches
+    const lead = bits.length ? bits[0] : '';
+    const num = lead ? lead.replace(/^(\+?[\d\s\u00A0\u202F]+)/, '<b>$1</b>') : 'Retouches';
+    const more = bits.slice(1);
+    if (mins >= 1) more.push(`${fmtDuration(mins)} d'écriture`);
+    html = `<p class="live-head"><span class="live-dot on" aria-hidden="true"></span><b>En direct</b><span class="live-doc">${name}</span></p>
+      <p class="live-num">${num} <span>${since}</span></p>${more.length ? `
+      <p class="live-more">${esc(more.join(' · '))}</p>` : ''}${ask}`;
+    const goal = _lastForecast ? _lastForecast.dailyGoal : 0;
+    const done = writtenOn(state, todayKey()) + livePending();
+    title = `${ask ? 'Plan à vérifier · ' : goal > 0 && done >= goal ? '✓ Objectif du jour · ' : ''}${st.written > 0 ? bits[0].replace(/\u00A0/g, ' ') : 'En direct'} · Le Journal de Bord`;
+  } else if (front && front.mode === 'armed') {
+    html = `<p class="live-head"><span class="live-dot wait" aria-hidden="true"></span><b>À l'écoute</b><span class="live-doc">${name}</span></p>
+      <p class="live-more">${esc(typo('Écrivez dans votre document : vos mots s\'affichent ici au fil de l\'eau.'))}</p>`;
+  } else if (front) {
+    const st = front.w.ended;
+    html = `<p class="live-head"><span class="live-dot" aria-hidden="true"></span><b>Séance terminée</b><span class="live-doc">${name}</span></p>
+      <p class="live-more">${esc(typo(`${liveWords(st).join(', ')} en ${fmtDuration(Math.max(1, Math.round(st.seconds / 60)))}.`))}</p>${ask}`;
+  }
+  if (html !== _liveShown) {
+    _liveShown = html;
+    box.innerHTML = html;
+    box.classList.toggle('hidden', !html);
+    box.classList.toggle('is-live', !!front && front.mode === 'live');
+  }
+  if (document.title !== title) document.title = title;
+  liveMetronome(!!front && front.mode !== 'ended' && document.visibilityState !== 'visible');
+}
+
+/* Un onglet en arrière-plan voit ses minuteries ralenties par le navigateur (jusqu'à une par minute). Pendant une
+   séance, un petit métronome à part garde le rythme : c'est justement là, pendant qu'on écrit dans l'autre onglet,
+   que le suivi doit tourner. */
+function liveMetronome(on) {
+  if (on === !!_liveWorker) return;
+  if (!on) { _liveWorker.terminate(); _liveWorker = null; return; }
+  try {
+    const src = URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), ${LIVE_TICK});`], { type: 'text/javascript' }));
+    _liveWorker = new window.Worker(src);
+    _liveWorker.onmessage = () => liveTick();
+    setTimeout(() => URL.revokeObjectURL(src), 30000);
+  } catch { _liveWorker = null; }
 }
 
 /** Relit tout ce qui peut l'être (fichiers liés à l'appareil, Google Docs), puis dit ce qu'il en est. */
@@ -4956,6 +5470,12 @@ async function syncAll({ manual, only }) {
   if (!_loaded || !currentUser) return;
   const a = _linked.length ? await syncLinked({ manual, only }) : null;
   const g = await syncRemoteDocs({ manual, only });
+  if (manual) liveAfterManual();
+  syncOutcome(a, g, manual);
+}
+
+/** Ce qu'un tour de synchro a donné : aperçu à ouvrir ou à signaler, message, état affiché sous le bouton. */
+function syncOutcome(a, g, manual) {
   const review = (g && g.review) || (a && a.review) || null;
   if (review && manual) openDocxPreview(review);
   else if (review) _pendingReview = review;
@@ -4970,7 +5490,7 @@ async function syncAll({ manual, only }) {
     const checked = (a ? a.applied + a.upToDate : 0) + (g ? g.applied + g.upToDate : 0);
     const before = `${_syncState.refused}|${_syncState.failed}`;
     if (a) _syncState.refused = a.refused;
-    if (g) { _syncState.failed = g.failed; _syncState.error = g.error; }
+    if (g) linkFailState();
     if (checked) _syncState.at = Date.now();
     if (manual || applied || review || before !== `${_syncState.refused}|${_syncState.failed}`) renderPrimary();
     else renderSyncCaption();
@@ -5111,12 +5631,18 @@ function initGlobalDrop() {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') syncAll({ manual: false });
+  if (document.visibilityState === 'visible') { syncAll({ manual: false }); liveWake(); }
+  else liveAway();
 });
-window.addEventListener('focus', () => syncAll({ manual: false }));
+window.addEventListener('focus', () => { syncAll({ manual: false }); liveWake(); });
+window.addEventListener('pagehide', liveAway);
+window.addEventListener('online', () => liveTick(true));
+// Le suivi en direct des Google Docs : un tour toutes les cinq secondes, qui ne relit que ce qui est dû (live.js)
+setInterval(() => liveTick(), LIVE_TICK);
 // Tant que le Journal est à l'écran, il revérifie les documents liés : un fichier enregistré dans Word est pris
 // en compte ici en quelques secondes, sans changer de fenêtre. Un fichier lié à l'appareil ne coûte qu'un coup
-// d'œil à sa date ; un document lié par un lien est revérifié toutes les trois minutes au plus (LINK_EVERY).
+// d'œil à sa date ; un fichier lié par un lien est revérifié toutes les trois minutes au plus (LINK_EVERY) ; un
+// Google Doc a son propre suivi, en direct (liveTick).
 const WATCH_EVERY = 20000;
 setInterval(() => {
   if (document.visibilityState === 'visible' && _loaded && currentUser && hasAutoDocs()) syncAll({ manual: false });
@@ -5388,7 +5914,7 @@ function fillShareCard() {
   setText('igpGrade', gradeFor(pct));
   setText('igpFooter', plain(getFunnyCaption(pct)));
   const s = streak(state, today);
-  const wk = sumRange(state.activity, mondayOf(today), today);
+  const wk = writtenRange(state, mondayOf(today), today);
   const bits = [];
   if (s.count >= 2) bits.push(`${s.count} jours d'affilée`);
   if (wk > 0) bits.push(`+${fmt1(wk)} pages cette semaine`);
@@ -5554,11 +6080,13 @@ function publicStats() {
   const t = totals();
   const today = todayKey();
   const pct = t.total ? Math.min(100, Math.round((t.written / t.total) * 100)) : 0;
-  const weekPages = clamp(Math.round(sumRange(state.activity, mondayOf(today), today) * 10) / 10, 0, 300);
+  // Les mêmes chiffres que sur mon tableau de bord : pages écrites cette semaine, journées de travail
+  const weekPages = clamp(Math.round(writtenRange(state, mondayOf(today), today) * 10) / 10, 0, 300);
   const heat = {};
   const from = addDays(mondayOf(today), -7 * 11);
-  for (const [k, v] of Object.entries(state.activity)) {
-    if (k >= from && k <= today && v > 0) heat[k] = Math.min(99, Math.round(v * 10) / 10);
+  for (const k of new Set([...Object.keys(state.activity), ...Object.keys(state.rework)])) {
+    const v = k >= from && k <= today ? workedOn(state, k) : 0;
+    if (v > 0) heat[k] = Math.min(99, Math.round(v * 10) / 10);
   }
   return { pct, weekPages, streak: streak(state, today).count, heat };
 }
@@ -5635,7 +6163,7 @@ function buildReportHTML() {
   for (let w = 11; w >= 0; w--) {
     const mon = addDays(mondayOf(today), -7 * w);
     const sun = addDays(mon, 6);
-    weeks.push({ mon, pages: sumRange(state.activity, mon, sun < today ? sun : today) });
+    weeks.push({ mon, pages: writtenRange(state, mon, sun < today ? sun : today) });
   }
   const maxW = Math.max(1, ...weeks.map(w => w.pages));
   // La valeur est posée juste au-dessus de sa barre (85 % de la hauteur au plus, pour lui laisser la place)
@@ -5886,7 +6414,7 @@ Object.assign(window, {
   // Fenêtres
   openModal, closeModal,
   // Page de titre
-  primaryAction, captionAction, setDeadlineInline, nextQuote,
+  primaryAction, captionAction, setDeadlineInline, nextQuote, liveStart,
   // Projet
   openProjectModal, saveProject, setDeadlineMode, addPause, removePause,
   // Table des matières

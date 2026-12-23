@@ -299,13 +299,20 @@ export function analyzePdfModel(model, opts = {}) {
   // retrait). Une phrase coupée par le bas de page se poursuit ainsi page suivante, par-dessus les notes : son mot
   // coupé est recollé, et elle reste la même phrase quand la pagination bouge.
   const small = ln => bodySize > 0 && ln.size < bodySize - 0.6;
+  // Une ligne d'un autre corps ou d'une autre graisse que la précédente (un intertitre, puis le texte qui le suit)
+  // commence une nouvelle ligne : un titre ne se colle pas à la première phrase de sa section.
   const textOf = (a, b, pick) => {
     let s = '';
+    let prev = null;
     for (let i = a; i < b; i++) {
-      if (small(all[i]) !== pick) continue;
-      const t = all[i].text;
-      if (/[\p{L}]-$/u.test(s) && /^[\p{Ll}]/u.test(t)) s = s.slice(0, -1) + t;
+      const ln = all[i];
+      if (small(ln) !== pick) continue;
+      const t = ln.text;
+      const other = prev && (Math.abs(ln.size - prev.size) > 0.35 || !!ln.bold !== !!prev.bold);
+      if (other) s += '\n' + t;
+      else if (/[\p{L}]-$/u.test(s) && /^[\p{Ll}]/u.test(t)) s = s.slice(0, -1) + t;
       else s += (s ? ' ' : '') + t;
+      prev = ln;
     }
     return s;
   };

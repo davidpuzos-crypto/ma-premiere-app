@@ -3,6 +3,7 @@
 //
 //   node tests/e2e.cjs                      toute la suite (un petit serveur local est lancé tout seul)
 //   ONLY="Promo ouverte" node tests/e2e.cjs  un seul scénario (extrait du titre)
+//   PART=2/4 node tests/e2e.cjs             un scénario sur quatre, à partir du deuxième (parts à lancer en parallèle)
 //   BASE=http://localhost:8123/ node tests/e2e.cjs   contre un serveur déjà lancé
 const fs = require('fs');
 const path = require('path');
@@ -54,8 +55,12 @@ const ONLY = process.env.ONLY || '';
 
 let failures = 0;
 const results = [];
+// PART=2/4 : le deuxième quart des scénarios (pour en lancer plusieurs parts en même temps, chacune avec son serveur)
+const PART = /^(\d+)\/(\d+)$/.exec(process.env.PART || '');
+let _rank = 0;
 async function test(name, fn) {
   if (ONLY && !name.toLowerCase().includes(ONLY.toLowerCase())) return;
+  if (PART && _rank++ % Number(PART[2]) !== Number(PART[1]) - 1) return;
   const t0 = Date.now();
   try { await fn(); results.push(`✅ ${name} (${Date.now() - t0} ms)`); }
   catch (e) { failures++; results.push(`❌ ${name}\n   ${e && e.stack ? e.stack.split('\n').slice(0, 5).join('\n   ') : e}`); }
@@ -1172,17 +1177,16 @@ const clone = o => JSON.parse(JSON.stringify(o));
     return Buffer.from(s, 'latin1');
   };
 
-  await test('Google Docs : document lié par son lien, pages exactes, mise à jour en un geste, sur tous les appareils', async () => {
-    const uid = 'u_gdoc';
-    const ID = '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCd';
-    const KEY = 'g_' + ID.toLowerCase().replace(/[^a-z0-9]/g, '_');
+  /** Un faux Google Docs : les trois exports (texte, Word, PDF) du document ID, dans l'état que décrit « remote ». */
+  const gdocRemote = ID => {
     const TOP = 72;
     const MID = 72 + 697.9 / 2;
     // Position de chaque titre dans le « vrai » document : quinze pages, puis seize après une séance d'écriture
-    const marksOf = shift => [['Ma thèse de test', 0, TOP], ['Introduction générale', 1, TOP], ['Chapitre 1 : État de l’art', 3 + shift, TOP], ['1.1 Contexte général', 3 + shift, MID],
+    // (extra : une section de plus avant la conclusion ; tail : la conclusion commence plus loin ; bib : la bibliographie aussi)
+    const marksOf = ({ shift, extra = '', tail = 0, bib = 0 }) => [['Ma thèse de test', 0, TOP], ['Introduction générale', 1, TOP], ['Chapitre 1 : État de l’art', 3 + shift, TOP], ['1.1 Contexte général', 3 + shift, MID],
       ['1.2 Travaux existants', 6 + shift, TOP], ['1.2.1 Un sous-sous-titre', 8 + shift, TOP], ['Chapitre 2 : Méthodologie', 9 + shift, TOP], ['2.1 Terrain', 9 + shift, TOP + 69.79],
-      ['2.2 Entretiens', 11 + shift, TOP], ['Conclusion générale', 12 + shift, TOP], ['Bibliographie', 13 + shift, TOP]];
-    const remote = { file: 'these.docx', pages: 15, shift: 0, shared: true, pdf: true };
+      ['2.2 Entretiens', 11 + shift, TOP], ...(extra ? [[extra, 12 + shift, TOP]] : []), ['Conclusion générale', 12 + shift + tail, TOP], ['Bibliographie', 13 + shift + tail + bib, TOP]];
+    const remote = { file: 'these.docx', pages: 15, shift: 0, extra: '', tail: 0, bib: 0, shared: true, pdf: true, text: null, busy: false };
     const hits = { docx: 0, pdf: 0, txt: 0 };
     const serve = async ctx => ctx.route(u => u.hostname === 'docs.google.com', route => {
       const u = new URL(route.request().url());
@@ -1191,10 +1195,27 @@ const clone = o => JSON.parse(JSON.stringify(o));
       hits[fmt]++;
       const headers = { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'Content-Disposition',
         'content-disposition': `attachment; filename="Ma these.${fmt}"; filename*=UTF-8''Ma%20th%C3%A8se.${fmt}` };
+      if (remote.busy) return route.fulfill({ status: 429, headers, body: 'trop de demandes' });
       if (fmt === 'docx') return route.fulfill({ status: 200, headers, contentType: DOCX, body: fs.readFileSync(FIX(remote.file)) });
-      if (fmt === 'pdf') return remote.pdf ? route.fulfill({ status: 200, headers, contentType: 'application/pdf', body: fakePdf(remote.pages, marksOf(remote.shift)) }) : route.fulfill({ status: 500, headers, body: 'erreur' });
-      return route.fulfill({ status: 200, headers, contentType: 'text/plain; charset=utf-8', body: 'Texte de ' + remote.file });
+      if (fmt === 'pdf') return remote.pdf ? route.fulfill({ status: 200, headers, contentType: 'application/pdf', body: fakePdf(remote.pages, marksOf(remote)) }) : route.fulfill({ status: 500, headers, body: 'erreur' });
+      return route.fulfill({ status: 200, headers, contentType: 'text/plain; charset=utf-8', body: remote.text === null ? 'Texte de ' + remote.file : remote.text });
     });
+    return { remote, hits, serve };
+  };
+  /** Le texte d'un fichier Word de test, tel que Google l'exporterait : un paragraphe par ligne. */
+  const docxText = async file => {
+    const Z = await import(path.join(DIR, '..', 'zip.js'));
+    const xml = await Z.openZip(fs.readFileSync(FIX(file))).text('word/document.xml');
+    const plain = t => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, '\'').replace(/&amp;/g, '&');
+    return '\uFEFF' + [...xml.matchAll(/<w:p[ >][\s\S]*?<\/w:p>/g)]
+      .map(m => plain([...m[0].matchAll(/<w:t(?: [^>]*)?>([^<]*)<\/w:t>/g)].map(t => t[1]).join(''))).filter(Boolean).join('\r\n') + '\r\n';
+  };
+
+  await test('Google Docs : document lié par son lien, pages exactes, mise à jour en un geste, sur tous les appareils', async () => {
+    const uid = 'u_gdoc';
+    const ID = '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCd';
+    const KEY = 'g_' + ID.toLowerCase().replace(/[^a-z0-9]/g, '_');
+    const { remote, hits, serve } = gdocRemote(ID);
     const { ctx, page } = await newPage(browser, { user: { uid, email: 'gdoc@example.com' } });
     await serve(ctx);
     await page.goto(BASE);
@@ -1238,11 +1259,14 @@ const clone = o => JSON.parse(JSON.stringify(o));
     assert.ok(!JSON.stringify(d).includes('recherche doctorale'), 'le texte du document n\'est jamais enregistré');
     assert.match(await page.textContent('#tdPrimary'), /Synchroniser/);
     assert.match(await page.textContent('#tdCap'), /Ma thèse/);
-    assert.deepEqual(hits, { docx: 1, pdf: 1, txt: 1 });
-    // Rien n'a changé dans le document : on ne relit que son texte (léger), pas le fichier ni le PDF
+    assert.deepEqual([hits.docx, hits.pdf], [1, 1]);
+    assert.ok(hits.txt >= 1);
+    // Rien n'a changé dans le document : on ne relit que son texte (léger), pas le fichier ni le PDF.
+    // (Le texte, lui, est relu régulièrement par le suivi en direct : on ne compte pas ses lectures.)
     await page.click('#tdPrimary');
     await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Déjà à jour/.test(t.textContent)), null, { timeout: 15000 });
-    assert.deepEqual(hits, { docx: 1, pdf: 1, txt: 2 });
+    assert.deepEqual([hits.docx, hits.pdf], [1, 1]);
+    assert.ok(hits.txt >= 2);
     // On a écrit dans Google Docs : un geste, pas d'aperçu
     Object.assign(remote, { file: 'these_v2.docx', pages: 16, shift: 1 });
     await page.waitForTimeout(400);
@@ -1254,7 +1278,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
     assert.equal(d.docFiles[KEY].pages, 16);
     assert.equal(written(d), 13, 'une page de plus, lue dans le PDF');
     assert.equal(d.activity[TODAY], 1.49, '600 mots de plus, à 403 mots par page dans ce document');
-    assert.deepEqual(hits, { docx: 2, pdf: 2, txt: 3 });
+    assert.deepEqual([hits.docx, hits.pdf], [2, 2]);
     // PDF indisponible (document très lourd, Google qui peine) : la mise en page du fichier prend le relais
     Object.assign(remote, { file: 'these_v3.docx', pdf: false });
     await page.waitForTimeout(400);
@@ -1295,6 +1319,220 @@ const clone = o => JSON.parse(JSON.stringify(o));
     await other.page.click('.toast .toast-act'); // Annuler
     await other.page.waitForFunction(() => document.getElementById('tdPrimary').textContent.includes('Synchroniser'));
     await other.ctx.close();
+  });
+
+  /* ------------------------------------------------------------ */
+  await test('Google Docs en direct : les mots s\'affichent pendant qu\'on écrit, les pages entrent au journal quand on pose le stylo', async () => {
+    const uid = 'u_direct';
+    const ID = '1DiReCtAbCdEfGhIjKlMnOpQrStUvWxYz012345-_dIr';
+    const KEY = 'g_' + ID.toLowerCase().replace(/[^a-z0-9]/g, '_');
+    const { remote, hits, serve } = gdocRemote(ID);
+    const texts = {};
+    for (const f of ['these.docx', 'these_v2.docx', 'these_v4.docx', 'these_v5.docx', 'these_v6.docx']) texts[f] = await docxText(f);
+    const put = (file, pages, shift, more = {}) => Object.assign(remote, { file, pages, shift, extra: '', tail: 0, bib: 0, ...more, text: texts[file] });
+    put('these.docx', 15, 0);
+    // SHOTS=dossier [SHOTS_VIEW=390x844] : garde une image de la carte « Aujourd'hui » à chaque étape, pour relire le rendu
+    const view = (process.env.SHOTS_VIEW || '1280x900').split('x').map(Number);
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'direct@example.com' }, viewport: { width: view[0], height: view[1] } });
+    const shot = async name => {
+      if (!process.env.SHOTS) return;
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => { t.style.visibility = 'hidden'; }));
+      await page.locator('section.today').screenshot({ path: path.join(process.env.SHOTS, `direct-${view[0]}-${name}.png`) });
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => { t.style.visibility = ''; }));
+    };
+    await serve(ctx);
+    // On compte les métronomes d'arrière-plan (un Worker) que l'appli lance et arrête
+    await ctx.addInitScript(() => {
+      const W = window.Worker;
+      window.__workers = 0;
+      window.Worker = function (...a) { window.__workers++; const w = new W(...a); const stop = w.terminate.bind(w); w.terminate = () => { window.__workers--; stop(); }; return w; };
+    });
+    // Un mardi soir, 21 h, à l'horloge du navigateur : elle avance toute seule, et on la fait sauter au besoin
+    await page.clock.install({ time: new Date('2026-12-15T21:00:00+01:00') });
+    const DAY = '2026-12-15';
+    const NEXT = '2026-12-16';
+    const jump = async ms => { await page.clock.fastForward(ms); await page.waitForTimeout(250); };
+    const until = async (fn, what) => {
+      for (let i = 0; i < 100; i++) { if (await fn()) return; await page.waitForTimeout(100); }
+      assert.fail('délai dépassé : ' + what);
+    };
+    const clean = t => t.replace(/[\u00A0\u202F]/g, ' ').replace(/\s+/g, ' ').trim();
+    const live = () => page.evaluate(() => {
+      const b = document.getElementById('tdLive');
+      if (b.classList.contains('hidden')) return null;
+      const t = sel => { const e = b.querySelector(sel); return e ? e.textContent.replace(/[\u00A0\u202F]/g, ' ').replace(/\s+/g, ' ').trim() : ''; };
+      return { state: t('.live-head b'), doc: t('.live-doc'), num: t('.live-num'), more: t('.live-more'), ask: t('.live-ask span'), on: b.classList.contains('is-live') };
+    });
+    const ring = async () => clean(await page.textContent('#tdVal'));
+    const fr1 = n => String(Math.round(n * 10) / 10).replace('.', ',');
+    const start = () => page.evaluate(k => window.liveStart(k), KEY);   // le clic sur « Écrire maintenant », sans ouvrir Google Docs
+
+    await page.goto(BASE);
+    await page.waitForSelector('.onboarding');
+    await page.evaluate(() => { window.showOpenFilePicker = undefined; });
+    await page.evaluate(() => window.openDocxModal());
+    await page.waitForSelector('#gdocUrl');
+    await page.fill('#gdocUrl', `https://docs.google.com/document/d/${ID}/edit`);
+    await page.press('#gdocUrl', 'Enter');
+    await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 20000 });
+    await page.click('#docxApply');
+    await page.waitForSelector('.chapter-card');
+    await flush(page);
+    // Le geste pour s'y mettre : le document s'ouvre dans un autre onglet, le Journal se met à l'écoute
+    assert.equal(await page.isVisible('#tdWrite'), true);
+    assert.equal(clean(await page.textContent('#tdWrite')), 'Écrire maintenant');
+    assert.deepEqual([await page.getAttribute('#tdWrite', 'href'), await page.getAttribute('#tdWrite', 'target')], [`https://docs.google.com/document/d/${ID}/edit`, '_blank']);
+    assert.equal(await live(), null, 'pas de bandeau tant qu\'on n\'écrit pas');
+    await jump(5000);
+    await until(async () => hits.txt >= 2, 'première lecture du suivi');
+    await start();
+    let L = await live();
+    assert.deepEqual([L.state, L.doc, L.on], ['À l\'écoute', 'Ma thèse', false]);
+    assert.match(L.more, /^Écrivez dans votre document : vos mots s'affichent ici/);
+    await shot('1-ecoute');
+
+    // On écrit 600 mots dans Google Docs : dix secondes plus tard, le Journal les montre
+    put('these_v2.docx', 16, 1);
+    await jump(10000);
+    await until(async () => { const x = await live(); return x && x.state === 'En direct'; }, 'séance détectée');
+    L = await live();
+    assert.deepEqual([L.doc, L.on, L.ask], ['Ma thèse', true, '']);
+    assert.match(L.num, /^\+600 mots depuis 21 h 0\d$/);
+    assert.match(await page.title(), /\+600 mots · Le Journal de Bord$/);
+    // Les pages pas encore au journal comptent déjà dans l'objectif du jour : une estimation, d'après les mots par page du document
+    const est = fr1(600 / (await docOf(page, uid)).docFiles[KEY].wpp);
+    assert.ok(['1,5', '1,6'].includes(est), est);
+    assert.ok((await ring()).startsWith(`${est} / `), await ring());
+    assert.equal(await page.textContent('#tdWeek'), `+${est}`);
+    assert.equal(((await docOf(page, uid)).activity || {})[DAY], undefined, 'pas encore au journal');
+    assert.deepEqual([hits.docx, hits.pdf], [1, 1], 'le document entier n\'est pas relu à chaque mot');
+    await shot('2-direct');
+    // Le Journal passe en arrière-plan (on écrit dans l'autre onglet) : un métronome garde le rythme des relectures
+    assert.equal(await page.evaluate(() => window.__workers), 0);
+    await page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange')); });
+    assert.equal(await page.evaluate(() => window.__workers), 1);
+    await page.evaluate(() => { delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')); });
+    await until(async () => (await page.evaluate(() => window.__workers)) === 0, 'métronome arrêté au retour');
+
+    // On pose le stylo : quarante-cinq secondes plus tard, le document est relu en entier, sans bruit
+    await jump(20000);
+    await jump(30000);
+    await until(async () => hits.docx === 2 && hits.pdf === 2, 'relecture complète');
+    await until(async () => ((await docOf(page, uid)).activity || {})[DAY] > 0, 'pages au journal');
+    let d = await docOf(page, uid);
+    assert.equal(d.activity[DAY], 1.49);
+    assert.equal(written(d), 13, 'une page de plus, lue dans le PDF');
+    assert.ok(!(await toasts(page)).some(t => /synchronisé/.test(t)), 'pendant une séance, pas de message à chaque relecture');
+    L = await live();
+    assert.match(L.num, /^\+600 mots depuis/, 'la séance garde son total');
+    assert.match(await ring(), /^1,5 \/ /, 'l\'estimation a laissé la place au chiffre exact');
+    assert.match(clean(await page.textContent('#tdCap')), /^Ma thèse · à jour à 21 h 0\d$/);
+    assert.ok(!JSON.stringify(d).includes('recherche doctorale'), 'le texte du document n\'est jamais enregistré');
+
+    // On reprend : une phrase retravaillée, un passage coupé. Le bandeau le dit, le journal aussi
+    put('these_v4.docx', 16, 1);
+    await jump(10000);
+    await until(async () => / coupés/.test((await live()).more), 'coupe vue en direct');
+    L = await live();
+    assert.match(L.num, /^\+600 mots depuis/);
+    assert.match(L.more, /^10 retravaillés · 50 coupés · 1 min d'écriture$/);
+    await shot('3-coupes');
+    await jump(60000);
+    await jump(60000);
+    await until(async () => hits.docx === 3, 'deuxième relecture complète');
+    await until(async () => ((await docOf(page, uid)).cuts || {})[DAY] > 0, 'coupes au journal');
+    d = await docOf(page, uid);
+    assert.deepEqual([d.activity[DAY], d.cuts[DAY]], [1.36, 0.13], '50 mots de moins : le total baisse, les pages écrites restent');
+    // Une séance, une ligne dans l'historique des synchros : ses relectures s'y additionnent
+    assert.deepEqual(d.syncLog.map(e => e.x), ['new', ''], JSON.stringify(d.syncLog));
+    assert.match(d.syncLog[1].s, /^21:0\d$/);
+    assert.ok(d.syncLog[1].t.slice(11) > d.syncLog[1].s, JSON.stringify(d.syncLog[1]));
+    assert.deepEqual([d.syncLog[1].a, d.syncLog[1].u, d.syncLog[1].ww, d.syncLog[1].rw, d.syncLog[1].cw, d.syncLog[1].f], [1.36, 0.13, 600, 10, 50, d.docFiles[KEY].fp]);
+    assert.match(await ring(), /^1,5 \/ /, 'couper ne retire rien à ce qu\'on a écrit');
+    assert.match((await live()).more, /^10 retravaillés · 50 coupés/, 'les chiffres de la séance sont ceux du journal');
+
+    // Vingt minutes sans rien écrire : la séance est terminée, son temps d'écriture est au journal
+    await jump(20 * 60000 + 30000);
+    await until(async () => (await live()).state === 'Séance terminée', 'fin de séance');
+    L = await live();
+    assert.match(L.more, /^\+600 mots, 10 retravaillés, 50 coupés en \d min\.$/);
+    assert.doesNotMatch(await page.title(), /mots ·/);
+    await shot('4-terminee');
+    await flush(page);
+    await jump(1500);
+    d = await docOf(page, uid);
+    assert.equal(d.time[DAY].length, 2, 'un moment d\'écriture : son début et sa fin, en secondes depuis minuit');
+    assert.ok(d.time[DAY][0] >= 21 * 3600 && d.time[DAY][1] - d.time[DAY][0] >= 60 && d.time[DAY][1] - d.time[DAY][0] < 180, JSON.stringify(d.time));
+    assert.match(clean(await page.textContent('#journalCard .je-work')), /^0,1 p\. coupée, 1 min d'écriture en direct$/);
+    await page.evaluate(() => window.openDocxModal());
+    await page.waitForSelector('#syncLogLast');
+    assert.match(clean(await page.textContent('#syncLogLast')), /^Ma thèse, aujourd'hui de 21 h 0\d à 21 h 0\d, en direct : \+1,5 p\. écrite, 0,1 p\. coupée au journal d'aujourd'hui, \+550 mots\..*Annuler la dernière relecture$/);
+    await page.evaluate(() => window.closeModal('docxModal'));
+    const seen = await page.evaluate(u => JSON.parse(localStorage.getItem('jdb_live_' + u) || '{}'), uid);
+    assert.deepEqual(Object.keys(seen), [KEY]);
+    assert.deepEqual(Object.keys(seen[KEY]).sort(), ['at', 'sig'], 'sur l\'appareil : une signature et une heure, jamais le texte');
+
+    // Écrit à 23 h 58, ordinateur refermé aussitôt, rouvert le lendemain matin : les pages vont au jour où on les a écrites
+    await jump(new Date('2026-12-15T23:57:50+01:00').getTime() - await page.evaluate(() => Date.now()));
+    await page.waitForTimeout(600);
+    await start();
+    await jump(3000);
+    put('these_v5.docx', 17, 1, { bib: 1 });
+    await jump(10000);
+    await until(async () => { const x = await live(); return x && x.state === 'En direct'; }, 'séance du soir');
+    assert.match((await live()).num, /^\+300 mots depuis 23 h 5\d$/);
+    const docxBefore = hits.docx;
+    await jump(8 * 3600000 + 2 * 60000);
+    await until(async () => hits.docx === docxBefore + 1, 'relecture du lendemain');
+    await until(async () => (await toasts(page)).some(t => /synchronisé/.test(t)), 'message du lendemain');
+    assert.ok((await toasts(page)).some(t => /^Ma thèse synchronisé : \+0,8 p\. hier, jour où vous l'avez écrit · Conclusion générale/.test(clean(t))), JSON.stringify(await toasts(page)));
+    d = await docOf(page, uid);
+    assert.deepEqual([d.activity[DAY], d.activity[NEXT]], [2.12, undefined], '300 mots de plus, portés à la veille');
+    assert.equal(await live(), null, 'la séance d\'hier ne s\'affiche plus');
+
+    // Un nouveau titre pendant la séance : les mots s'affichent, les pages attendent qu'on valide le plan
+    await start();
+    await jump(3000);
+    put('these_v6.docx', 18, 1, { extra: '2.3 Analyse des données', tail: 1, bib: 1 });
+    await jump(10000);
+    await until(async () => { const x = await live(); return x && x.state === 'En direct'; }, 'séance du matin');
+    await jump(60000);
+    await jump(45000);
+    await until(async () => /vérifier/.test(await page.textContent('#tdCap')), 'plan à vérifier');
+    L = await live();
+    assert.match(L.num, /^\+504 mots depuis 8 h 0\d$/);
+    assert.match(L.ask, /^Du nouveau dans le plan de votre document/);
+    assert.match(await page.title(), /^Plan à vérifier · \+504 mots · Le Journal de Bord$/);
+    assert.match(await ring(), /^1,3 \/ /, 'en attendant, les pages comptent déjà pour l\'objectif du jour');
+    assert.equal(((await docOf(page, uid)).activity || {})[NEXT], undefined);
+    await shot('5-plan');
+    await page.click('#tdLive .live-ask button');
+    await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 20000 });
+    assert.match(clean(await page.textContent('#docxSummary')), /^Ma thèse : 6 624 mots, 18 pages\./);
+    await page.click('#docxApply');
+    await until(async () => ((await docOf(page, uid)).activity || {})[NEXT] > 0, 'pages du matin au journal');
+    await page.waitForTimeout(400);
+    d = await docOf(page, uid);
+    L = await live();
+    assert.deepEqual([d.activity[NEXT], L.ask, L.state], [1.26, '', 'En direct']);
+    assert.match(L.num, /^\+504 mots depuis/);
+    assert.match(await page.title(), /^✓ Objectif du jour · \+504 mots · Le Journal de Bord$/);
+    assert.match(await ring(), /^1,3 \/ /);
+    assert.match(clean(await page.textContent('#tdCap')), /^Ma thèse · à jour à 8 h 0\d$/);
+    assert.ok(d.chapters.some(c => c.subsections.some(x => x.title === '2.3 Analyse des données')), 'la nouvelle section est au plan');
+
+    // Google ne répond plus : on espace les lectures, et on ne s'en inquiète qu'au bout de trois échecs de suite
+    remote.busy = true;
+    await jump(61000);
+    await jump(21000);
+    assert.match(clean(await page.textContent('#tdCap')), /à jour à/, 'deux lectures ratées ne disent rien');
+    await jump(41000);
+    await until(async () => /lien illisible/.test(await page.textContent('#tdCap')), 'panne signalée');
+    remote.busy = false;
+    await jump(81000);
+    await until(async () => /à jour à/.test(await page.textContent('#tdCap')), 'lecture rétablie');
+    assert.deepEqual(page._errors.filter(e => !/Google Docs|Failed to load resource|net::ERR/.test(e)), []);
+    await ctx.close();
   });
 
   /* ------------------------------------------------------------ */
