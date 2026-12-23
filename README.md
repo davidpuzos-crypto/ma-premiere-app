@@ -1,33 +1,48 @@
 # Le Journal de Bord
 
-Application web (PWA) de suivi de rédaction de thèse et de mémoire : https://lejournaldebord.org
+Application web (PWA) pour écrire et voir avancer un texte long, thèse, mémoire, rapport ou livre : https://lejournaldebord.org
 
-Parti pris : peu de fonctions, mais soignées, et toutes sous les yeux. Le bureau d'un·e doctorant·e : la thèse en rayon (un livre par chapitre, qui se surligne à mesure qu'on écrit), une saisie en un geste, et un peu d'humour pour tenir.
+Parti pris : peu de fonctions, mais soignées, et toutes sous les yeux. Le bureau de quelqu'un qui écrit sur la durée : le texte en rayon (un livre par chapitre, qui se surligne à mesure qu'on écrit), une saisie en un geste, et un peu d'humour pour tenir.
+
+Deux façons de s'en servir, au choix de chacun·e et sans que l'une l'emporte sur l'autre : garder son document ailleurs (Word, LibreOffice, Google Docs…) et laisser le Journal le suivre sans rien en stocker, ou écrire directement ici, dans l'éditeur.
 
 ## Ce que fait l'application
 
-**Ma thèse**
+**Pour tous les écrits**
+
+Au démarrage, on dit ce qu'on rédige : une thèse, un mémoire, un rapport, un livre ou autre chose. `work.js` en tire tout ce qui change : les mots de l'interface (on dépose une thèse, on rend un mémoire, on se fixe une échéance pour un livre), la personne qui relit, les journées sans pages, les modèles de plan. `humour.js` suit : grades, notes du jour, cases du bingo, pseudonymes. Le choix se change à tout moment avec la date de dépôt ou de rendu. Un compte d'avant la 6.0, qui n'a rien choisi, garde les mots de la thèse.
+
+**Le tableau de bord (« Ma thèse », « Mon mémoire », « Mon livre »…)**
 
 - **Le bandeau** : où j'en suis (avancement en pourcentage, pages rédigées, grade du moment et pages restantes avant le suivant), quand j'aurai fini (« À ce rythme, dernière page le… », en grand, avec une phrase du jour selon la situation, puis le dépôt en éphéméride, son compte à rebours et le verdict : dans les temps ou en retard, et de combien), et à quelle vitesse (la vélocité en pages par semaine, sa tendance sur quatre semaines, le record, le rythme à tenir, une barre par semaine, et ce que rapporte une page écrite aujourd'hui). « Comment c'est calculé » donne la règle avec les chiffres du moment. Sur téléphone, la vélocité passe sous la carte « Aujourd'hui ».
 - **Aujourd'hui** : objectif du jour calculé d'après le dépôt, bouton « +1 page » (ou « Synchroniser » quand un document est lié), pages de la semaine jour par jour, série de jours d'écriture, prochaine séance prévue.
-- **La thèse en rayon** : un livre par chapitre, d'autant plus épais que le chapitre est long, surligné à hauteur de ce qui est écrit. La plante pousse avec la série ; après dix jours sans une page, une araignée s'installe.
+- **Le texte en rayon** : un livre par chapitre, d'autant plus épais que le chapitre est long, surligné à hauteur de ce qui est écrit. La plante pousse avec la série ; après dix jours sans une page, une araignée s'installe.
 - **Le plan** : chapitres et sous-sections, boutons − et + sur chaque partie, échéance proposée par chapitre, statut de relecture (chez la direction, à corriger, validé) avec mail de relance.
 - **Synchro avec le document** : Word (`.docx`), LibreOffice (`.odt`), PDF (LaTeX, Overleaf, Pages, n'importe quel logiciel), Google Docs et Dropbox (par un lien de partage), LaTeX (`.tex`, plusieurs fichiers ou projet `.zip`), RTF, Typst, Markdown et ses cousins, texte simple, ou texte collé. Tout est lu sur l'appareil, rien n'est envoyé. Le Journal repère à quel niveau de titre sont les chapitres (titre de thèse en « Titre 1 », thèse en parties…), reconnaît les titres à leur mise en forme quand le document n'a pas de styles, propose le plan, et retient les choix faits pour ce document : les fois suivantes, un geste suffit. Les pages sont celles du document (voir « Compter les pages ») et vont au jour où le fichier a été enregistré. Un document pour tout le manuscrit, ou un par chapitre (« Ajouter un chapitre », ou plusieurs fichiers déposés ensemble) ; on peut à tout moment en changer, refaire le plan à partir de lui, ou l'oublier. Sur Chrome et Edge, un fichier reste lié et se relit tout seul, sans même quitter la fenêtre ; un document lié par son lien se relit tout seul partout, téléphone compris. L'historique des synchros montre ce que chacune a changé, partie par partie, et la dernière s'annule d'un clic. Application installée : « Partager » vers le Journal depuis le téléphone, « Ouvrir avec » sur ordinateur.
 - **Écrit, retravaillé, coupé** : à chaque synchro, le Journal compare les phrases du document à celles de la fois précédente et dit ce qui a été écrit, retravaillé et coupé. Les pages écrites restent écrites même si l'on coupe ailleurs le même jour, et une journée passée à réécrire compte dans la série.
 - **Suivi en direct d'un Google Doc** : « Écrire maintenant » ouvre le document dans un autre onglet. Pendant qu'on écrit, le Journal affiche les mots de la séance, ce qu'il reste pour l'objectif du jour, et fait entrer les pages au journal quand on pose le stylo. L'historique garde une ligne par séance, avec ses heures.
-- **Journal** : calendrier de régularité, notes du jour, et les journées de thèse sans pages (terrain, lectures, colloque, formation…), qui comptent dans la série. Un joker par semaine pour souffler sans la casser. Un défi de la semaine, vérifié tout seul, que l'on peut refuser d'une croix.
+- **Journal** : calendrier de régularité, notes du jour, et les journées de travail sans pages (terrain, lectures, colloque, plan, recherches… selon le type d'écrit), qui comptent dans la série. Un joker par semaine pour souffler sans la casser. Un défi de la semaine, vérifié tout seul, que l'on peut refuser d'une croix.
 - **Périodes sans rédaction** (terrain, colloque, congés…) : pendant ces périodes, le rythme à tenir se recalcule sur les autres jours, la vélocité ne baisse pas, la fin estimée recule d'autant, et la série ne casse pas.
 - **Agenda** : les créneaux d'écriture (un horaire commun, ou un par jour), avec rappel, envoyés vers Google Agenda (un lien prérempli par événement) ou dans un fichier `.ics` (Apple, Outlook). S'y ajoutent au choix le bilan de la semaine, un rappel pour envoyer ses pages à sa direction, le dépôt (ou la période visée, sur tout le mois) et les échéances des chapitres.
 - **Bilan imprimable** pour le comité de suivi (CSI) ou la direction.
 - **Hors ligne et multi-appareils** : cache local, synchronisation en temps réel.
 
-**Entre doctorant·es**
+**Écrire (l'éditeur)**
 
-- **Note de bas de page du jour** et **bingo de la semaine** : les mêmes pour tout le monde.
+- **Un texte par chapitre**, sur une feuille A4 : titres, gras, italique, souligné, listes, citations, notes de bas de page, liens, sauts de page, typographie française (espaces insécables, guillemets), rechercher et remplacer, annuler.
+- **Le compte juste, pendant qu'on écrit** : mots, pages et objectif du jour. Les pages sont celles d'une feuille mise en page (police, corps, interligne et marges au choix), les mêmes sur tous les appareils. Quand le suivi vient de l'éditeur, le plan et le journal se remplissent tout seuls : écrit, retravaillé, coupé.
+- **Enregistrement automatique et historique** : le texte est enregistré à chaque pause, une version est gardée toutes les dix minutes d'écriture, et avant chaque import ou restauration. On peut nommer une version, la relire et la restaurer.
+- **Où vivent les textes** : dans le compte (ils suivent la personne d'un appareil à l'autre) ou sur l'appareil seulement (rien n'est envoyé). Le choix est demandé avant la première phrase et se change ensuite. À la déconnexion, on peut effacer la copie d'un ordinateur partagé ; rien n'est effacé tant que le compte n'a pas tout reçu.
+- **Entrer et sortir** : import et export Word (`.docx`), Markdown et texte, par chapitre ou pour tout le manuscrit ; impression et PDF par le navigateur.
+- **Pas encore** : les images et les tableaux, et l'écriture à plusieurs ou sur deux appareils au même instant (le second qui ouvre le chapitre est prévenu, et les deux versions sont gardées).
+
+**La promo et le reste**
+
+- **Note de bas de page du jour** et **bingo de la semaine** : les mêmes pour tout le monde, à type d'écrit égal.
 - **Images à partager** (post carré ou story) : avancement ou grille de bingo.
-- **La promo** (facultative, sous pseudonyme) : classement de la semaine, fil de notes partagées, encouragements, fiche consultable par un lien. Elle reste invisible tant que les règles de sécurité ci-dessous ne sont pas publiées.
+- **La promo** (facultative, sous pseudonyme, à partir de 15 ans) : un fil avec une salle par type d'écrit. On publie une victoire, une question, une astuce ou un coup de mou, avec son avancée si l'on veut ; on réagit (Bravo, Courage, Merci), on répond, on s'abonne, on encourage. S'y ajoutent le classement de la semaine et une fiche consultable par un lien. Chacun·e peut masquer un membre, signaler, supprimer ce qu'il ou elle a écrit, et tout retirer en partant. Elle reste invisible tant que les règles de sécurité ci-dessous ne sont pas publiées.
 
-**Confidentialité et compte** : page d'explication, export, remise à zéro, suppression du compte.
+**Confidentialité et compte** : page d'explication, sauvegarde (plan, journal et textes) et restauration, remise à zéro, suppression du compte.
 
 ## Fichiers
 
@@ -36,14 +51,20 @@ Parti pris : peu de fonctions, mais soignées, et toutes sous les yeux. Le burea
 | `index.html` | Structure de la page, jeu d'icônes (en tête du `<body>`), fenêtres, modèles des images à partager |
 | `style.css` | Styles : couleurs et polices en tête de fichier, puis un sommaire des sections |
 | `app.js` | Application : connexion, synchronisation, interface |
+| `work.js` | Le type d'écrit : mots de l'interface, échéance, personne qui relit, activités, modèles de plan (pur et testé) |
+| `write.js`, `write.css` | L'éditeur : barre d'outils, notes, repères de page, recherche, fenêtres, lien avec le suivi. Chargé au premier passage sur « Écrire » |
+| `paper.js` | Tout ce qui se calcule sur un texte de l'éditeur : mots, pages, export et import Word, Markdown et texte (testé) |
+| `texts.js` | L'enregistrement des textes : appareil, compte, versions, conflits entre deux appareils (testé) |
+| `vendor/prosemirror/` | ProseMirror (licence MIT), le moteur d'édition, hébergé ici ; versions et commande de fabrication dans son `LISEZMOI.md` |
 | `core.js` | Logique pure et testée : dates, série, vélocité et pronostic, échéance, plan collé |
 | `outline.js` | Du document au plan : niveau de titre des chapitres, parties, lecture du LaTeX et du Markdown (pur et testé) |
-| `humour.js` | Textes : notes du jour, dictionnaire du doctorant, grades, phrases du pronostic, bingo, pseudonymes |
+| `humour.js` | Textes, par type d'écrit : notes du jour, dictionnaire, grades, phrases du pronostic, bingo, pseudonymes |
 | `visuals.js` | Dessins générés à partir des données : étagère, plante, barres de la semaine et de la vélocité (pur et testé) |
-| `promo.js` | La promo : fiches, classement, fil, encouragements |
+| `promo.js` | La promo à l'écran : fil, discussions, fiches, classement, charte, modération |
+| `social.js` | Les données du fil : publications, réactions, réponses, abonnements, signalements (aucun accès à la page, testé face aux vraies règles) |
 | `docx.js` | Lecture des documents dans le navigateur : Word (texte, titres et mise en page), LibreOffice, PDF, RTF, projets en plusieurs fichiers, HTML du presse-papiers, texte |
 | `pages.js` | La pagination d'un document : chasse des polices, découpe en lignes, remplissage des pages, repères de Word, sauts de page de LibreOffice, PDF de Google Docs (pur et testé) |
-| `zip.js` | Ouverture des archives (`.docx`, `.odt`, projets zippés) avec le décompresseur du navigateur, sans bibliothèque (pur et testé) |
+| `zip.js` | Ouverture et fabrication des archives (`.docx`, `.odt`, projets zippés) avec le décompresseur du navigateur, sans bibliothèque (pur et testé) |
 | `pdfread.js`, `pdfdoc.js` | Lecture d'un PDF (PDF.js, chargé à la demande), puis du texte au plan : signets, titres balisés, mise en forme (`pdfdoc.js` est pur et testé) |
 | `links.js` | Les liens de partage : Google Docs, Dropbox, lien direct ; ceux qui ne peuvent pas être lus sont reconnus et expliqués (pur et testé) |
 | `formats.js` | Les autres formats : RTF, Typst, Org, AsciiDoc, reStructuredText, projets LaTeX et Typst en plusieurs fichiers (pur et testé) |
@@ -146,39 +167,59 @@ La date dépend de ce qu'on appelle le rythme (`pace` et `forecast` dans `core.j
 
 La vélocité affichée est ce rythme, en pages par semaine ; la tendance le compare à ce qu'il était quatre semaines plus tôt (à partir de six semaines de suivi). « Ce que rapporte une page » est l'écart entre la date affichée et celle qu'on aurait avec une page de plus, ou sans les pages du jour : c'est exactement ce dont la date bouge à l'écran. Tant que le rythme repose sur peu de pages (moins de quatre semaines de suivi ou d'une douzaine de pages en mémoire), ce gain n'est pas chiffré. « Comment c'est calculé » le dit en clair, avec une marge d'un tiers de l'horizon : sur les simulations, la moitié des fins réelles tombent à moins de cette distance de la date annoncée.
 
-## Activer « La promo » (une fois, deux minutes)
+## Activer « La promo » (une fois, cinq minutes)
 
 1. Ouvrir la [console Firebase](https://console.firebase.google.com/), projet du Journal, **Firestore Database**, onglet **Règles**.
-2. Remplacer tout le contenu par celui du fichier [`firestore.rules`](firestore.rules).
-3. Cliquer sur **Publier**.
+2. Remplacer tout le contenu par celui du fichier [`firestore.rules`](firestore.rules), puis cliquer sur **Publier**.
+3. Se donner les outils de modération : dans **Authentication**, copier l'« UID utilisateur » de son propre compte ; dans **Firestore Database**, onglet **Données**, créer la collection `admins` et y ajouter un document dont l'identifiant est cet UID. Il peut rester vide.
 
-À leur prochaine ouverture, les utilisateurs voient apparaître l'onglet « La promo ». Rien d'autre à faire, et rien à redéployer.
+À leur prochaine ouverture, les utilisateurs voient apparaître l'onglet « La promo ». Rien à redéployer. **Ne pas ouvrir la promo sans l'étape 3** : un fil ouvert à tous a besoin de quelqu'un qui lit les signalements.
 
-Ces règles font aussi le ménage côté sécurité : le journal de chaque personne n'est lisible que depuis son compte, et tout ce qui n'est pas prévu est fermé.
+Ces règles font aussi le ménage côté sécurité : le journal et les textes de chaque personne ne sont lisibles que depuis son compte, et tout ce qui n'est pas prévu est fermé. L'éditeur, lui, n'attend rien : il écrit dans l'espace privé du compte, déjà couvert.
+
+Une version 5 encore ouverte dans un onglet continue de fonctionner avec ces règles.
 
 ### Ce que la promo montre, et ne montre pas
 
-Une fiche contient : pseudonyme, discipline et année (facultatives), pourcentage d'avancement, pages de la semaine, série, calendrier de régularité des douze dernières semaines, et les notes que la personne choisit de partager (8 au plus, 240 caractères chacune).
+Une fiche contient : pseudonyme, type d'écrit, présentation, discipline et année (facultatives), pourcentage d'avancement, pages de la semaine, série, calendrier de régularité des douze dernières semaines, et les notes que la personne choisit de partager (8 au plus, 240 caractères chacune). Une publication contient le pseudonyme, le type d'écrit, une étiquette, 600 caractères au plus et, si la personne le veut, son avancée du moment.
 
-Jamais : le nom, l'adresse email, le titre de la thèse, le plan, les notes privées. Les règles refusent tout autre champ.
+Jamais : le nom, l'adresse email, le titre du travail, le plan, les textes, les notes privées. Les règles refusent tout autre champ.
+
+### Les garde-fous
+
+- **Pour publier** : une fiche, la charte acceptée et l'âge confirmé (15 ans ou plus). Les règles le vérifient, pas seulement l'interface.
+- **Contre les abus** : trente secondes entre deux publications, cinq entre deux réponses, vingt publications et cent cinquante réponses par jour et par personne, cent réponses par publication.
+- **En partant** : quitter la promo ou supprimer son compte retire la fiche, les publications, les réponses, les réactions et les abonnements.
 
 ### Modérer
 
-- **Signalements** : le bouton « Signaler » d'un message crée un document dans la collection `reports` (auteur du signalement, fiche visée, texte). Ils se lisent dans la console Firebase, pas dans l'application.
-- **Retirer une fiche** : supprimer le document `profiles/{identifiant}` dans la console.
-- **Exclure quelqu'un** : créer un document dans la collection `banned`, avec pour identifiant celui de la fiche, puis supprimer la fiche. La personne garde son journal privé mais ne peut plus recréer de fiche.
+Le compte inscrit dans `admins` voit un bouton « Modération » dans la promo : il y lit les signalements, supprime une publication ou une réponse, et exclut un membre (avec ses publications s'il le faut). Le reste se fait à la main dans la console :
+
+- **Signalements** : collection `reports` (auteur du signalement, compte visé, texte signalé, raison).
+- **Retirer une fiche** : supprimer le document `profiles/{identifiant}`.
+- **Exclure quelqu'un** : créer un document dans la collection `banned`, avec pour identifiant celui du compte, puis supprimer la fiche. La personne garde son journal privé mais ne peut plus rien publier. Pour la réintégrer, supprimer ce document.
 
 ## Données (Firestore)
 
 | Emplacement | Contenu | Qui lit | Qui écrit |
 | --- | --- | --- | --- |
 | `users/{uid}/thesis/main` | Le journal : plan, pages, dates, notes | la personne | la personne |
+| `users/{uid}/texts/{chapitre}` | Le texte d'un chapitre écrit dans l'éditeur, si la personne garde ses textes dans son compte | la personne | la personne |
+| `users/{uid}/texts/{chapitre}/v/{id}` | Une version gardée de ce texte (trente au plus par chapitre) | la personne | la personne |
+| `users/{uid}/social/…` | Abonnements, membres masqués, ce qui a déjà été vu, où l'on a répondu et réagi | la personne | la personne |
 | `profiles/{uid}` | La fiche publique de la promo | tout le monde par le lien, la liste pour les personnes connectées | la personne |
 | `profiles/{uid}/cheers/{from}` | Un encouragement reçu | personnes connectées | celle qui encourage |
-| `reports/{id}` | Un signalement | personne (console seulement) | personnes connectées |
-| `banned/{uid}` | Exclusion de la promo | personne (console seulement) | personne (console seulement) |
+| `profiles/{uid}/followers/{from}` | Un abonnement reçu | personnes connectées | celle qui s'abonne |
+| `profiles/{uid}/meta/rate` | Le compteur de rythme, contre les abus | la personne | la personne |
+| `posts/{id}` | Une publication du fil : texte, étiquette, avancée jointe, réactions, nombre de réponses | personnes connectées | son auteur·e ; chaque membre pour sa propre réaction |
+| `posts/{id}/comments/{cid}` | Une réponse | personnes connectées | son auteur·e |
+| `reports/{id}` | Un signalement | la modération | personnes connectées |
+| `admins/{uid}` | Les comptes qui modèrent | soi-même (savoir si l'on en est) | personne (console seulement) |
+| `banned/{uid}` | Exclusion de la promo | la modération | la modération |
 
-Champs du journal : `chapters`, `startDate`, `milestones`, `documentTitle`, `updatedAt` (historiques), puis `version`, `deadline`, `deadlineMonth` (seul le mois est visé), `marginDays`, `writingDays`, `dailyGoal`, `introLast`, `sessionTime`, `sessionMinutes`, `slots` (horaire propre à un jour, une liste d'objets `{ d, t, m }`), `alarmMin`, `meetWeeks`, `pauses` (périodes sans rédaction), `defis`, `activity` (pages par jour), `journal` (entrées par jour : pages, note, et genre `k` pour une journée de terrain, de lectures… ou un joker ; ce genre est aussi écrit dans `s`, précédé d'un tilde, parce que les versions d'avant la 4.1 gardent `s` mais effacent `k` quand elles réenregistrent le journal), `trackedSince`, `docFiles`, `docIgnore`, `cuts` et `rework` (pages coupées et retravaillées par jour), `time` (moments d'écriture observés en direct, par jour : une liste de secondes depuis minuit, début puis fin), `syncLog` (les vingt dernières synchros ou séances : document, jour, heure de début d'une séance, pages portées au journal, mots écrits, retravaillés et coupés, écart par partie), `lastSeenAt`, `appVersion`, `clientId`.
+Un texte de l'éditeur est l'arbre JSON de ProseMirror, compressé (`z`, quatre à cinq fois moins de place) ; un navigateur qui ne sait pas compresser l'envoie tel quel (`body`). Il est compressé, pas chiffré : comme toute la base, il est techniquement lisible par qui administre le projet Firebase. La page Confidentialité le dit, et promet que ces textes ne sont pas lus. Un document tient 1 Mio : au-delà (plusieurs centaines de pages dans un seul chapitre), le texte reste sur l'appareil et l'éditeur propose de couper le chapitre en deux.
+
+Champs du journal : `workType` (le type d'écrit) et `writer` (où sont gardés les textes, si le suivi vient de l'éditeur, la mise en page de la feuille), `chapters`, `startDate`, `milestones`, `documentTitle`, `updatedAt` (historiques), puis `version`, `deadline`, `deadlineMonth` (seul le mois est visé), `marginDays`, `writingDays`, `dailyGoal`, `introLast`, `sessionTime`, `sessionMinutes`, `slots` (horaire propre à un jour, une liste d'objets `{ d, t, m }`), `alarmMin`, `meetWeeks`, `pauses` (périodes sans rédaction), `defis`, `activity` (pages par jour), `journal` (entrées par jour : pages, note, et genre `k` pour une journée de terrain, de lectures… ou un joker ; ce genre est aussi écrit dans `s`, précédé d'un tilde, parce que les versions d'avant la 4.1 gardent `s` mais effacent `k` quand elles réenregistrent le journal), `trackedSince`, `docFiles`, `docIgnore`, `cuts` et `rework` (pages coupées et retravaillées par jour), `time` (moments d'écriture observés en direct, par jour : une liste de secondes depuis minuit, début puis fin), `syncLog` (les vingt dernières synchros ou séances : document, jour, heure de début d'une séance, pages portées au journal, mots écrits, retravaillés et coupés, écart par partie), `lastSeenAt`, `appVersion`, `clientId`.
 
 Une fiche de `docFiles` décrit un document synchronisé : nom, date, mots suivis, mots par page de ce document, portée (tout le manuscrit ou un chapitre), niveau de titre des chapitres, et depuis la 4.1 la source de ses pages (`src`), son nombre de pages, la correction éventuelle (`k`), l'identifiant du Google Doc lié (`gdoc`) ou l'adresse du fichier lié (`url`, toujours en `https`), et la signature de son contenu (`sig`). Jamais le texte.
 
@@ -186,7 +227,7 @@ Firestore refuse un tableau placé directement dans un tableau : toute liste enr
 
 Les écritures du journal se font en mode `merge` : l'historique d'un appareil n'efface jamais celui d'un autre. Les rares gestes qui retirent une entrée (oublier un document, annuler) réécrivent le journal en entier.
 
-Sur l'appareil (stockage local du navigateur) : quelques réglages (dernière partie travaillée, grille de bingo cochée, annonces déjà vues), une copie de secours du journal, les empreintes des documents suivis (une par phrase, dans IndexedDB : des nombres, pas le texte), la date et la signature de la dernière lecture en direct et, sur Chrome et Edge, le lien vers les fichiers choisis. Un document reçu par « Partager » est gardé dans le cache du navigateur le temps d'être lu, puis effacé. « Supprimer mon compte » efface le tout.
+Sur l'appareil (stockage local du navigateur) : quelques réglages (dernière partie travaillée, grille de bingo cochée, annonces déjà vues), une copie de secours du journal, les textes écrits dans l'éditeur et leurs versions (IndexedDB `jdb-texts` : c'est là qu'ils sont enregistrés d'abord, le compte ne vient qu'ensuite), les empreintes des documents suivis (une par phrase, dans IndexedDB : des nombres, pas le texte), la date et la signature de la dernière lecture en direct et, sur Chrome et Edge, le lien vers les fichiers choisis. Un document reçu par « Partager » est gardé dans le cache du navigateur le temps d'être lu, puis effacé. « Supprimer mon compte » efface le tout, et « Se déconnecter » propose d'effacer la copie de l'appareil.
 
 ## Tester
 
@@ -200,7 +241,7 @@ Logique pure (dates, série, vélocité et pronostic, périodes sans rédaction,
 node tests/e2e.cjs
 ```
 
-Quarante-deux scénarios dans un vrai navigateur (Playwright) : inscription, plan, « +1 page », étagère, pronostic et vélocité (ordinateur et téléphone), synchro du document (pages lues dans le fichier, niveaux de titre, titres sans styles, plan refait, chapitre ajouté, nombre de pages corrigé, document oublié, historique et annulation, LibreOffice, PDF, LaTeX, projets en plusieurs fichiers, RTF, copier-coller), fichier lié relu en continu et pages portées au bon jour, Google Doc et Dropbox liés (leurs adresses y sont simulées), Google Doc suivi en direct (horloge du navigateur avancée à la main : séance, objectif en mots, pages exactes, séance de fin de soirée, plan à vérifier, pannes), « Ouvrir avec » et « Partager » (avec le vrai service worker), journée de terrain, joker, période sans rédaction, défi de la semaine, agenda (créneaux par jour, Google Agenda, fichier `.ics`), période visée, téléphone (onglets, menu), hors ligne, mise à jour entre deux versions, sécurité des données, annonce de mise à jour, promo fermée puis ouverte, lien de fiche, bingo, confidentialité et suppression du compte, accessibilité de base (dont le contraste de tous les textes visibles), référencement (`robots.txt`, plan du site, balises de l'accueil, image d'aperçu). Firebase y est remplacé par des bouchons (`tests/stubs`) : aucun compte créé, aucune donnée réelle touchée. Le bouchon de la base refuse ce que la vraie bibliothèque refuse avant tout envoi (un tableau dans un tableau, une fonction), pour qu'une forme de données invalide échoue en test et non en ligne. Pour un seul scénario : `ONLY="Promo ouverte" node tests/e2e.cjs`.
+Cinquante-sept scénarios dans un vrai navigateur (Playwright) : inscription, plan, « +1 page », étagère, pronostic et vélocité (ordinateur et téléphone), synchro du document (pages lues dans le fichier, niveaux de titre, titres sans styles, plan refait, chapitre ajouté, nombre de pages corrigé, document oublié, historique et annulation, LibreOffice, PDF, LaTeX, projets en plusieurs fichiers, RTF, copier-coller), fichier lié relu en continu et pages portées au bon jour, Google Doc et Dropbox liés (leurs adresses y sont simulées), Google Doc suivi en direct (horloge du navigateur avancée à la main : séance, objectif en mots, pages exactes, séance de fin de soirée, plan à vérifier, pannes), « Ouvrir avec » et « Partager » (avec le vrai service worker), journée de terrain, joker, période sans rédaction, défi de la semaine, agenda (créneaux par jour, Google Agenda, fichier `.ics`), période visée, téléphone (onglets, menu), hors ligne, mise à jour entre deux versions, sécurité des données, annonce de mise à jour, promo fermée puis ouverte, lien de fiche, bingo, confidentialité et suppression du compte, accessibilité de base (dont le contraste de tous les textes visibles), référencement (`robots.txt`, plan du site, balises de l'accueil, image d'aperçu), éditeur (premier passage, mise en forme, notes, versions, import et export, suivi, deux appareils, deux onglets, deux comptes, fermeture brutale, hors ligne, ordinateur partagé), fil de la promo (salles, charte, publications, réponses, réactions, abonnements, signalements, modération, départ), ouverture à tous les écrits (du premier écran au tableau de bord, sans un mot de doctorat), débordements sur téléphone de 320 à 414 pixels. Firebase y est remplacé par des bouchons (`tests/stubs`) : aucun compte créé, aucune donnée réelle touchée. Le bouchon de la base refuse ce que la vraie bibliothèque refuse avant tout envoi (un tableau dans un tableau, une fonction), pour qu'une forme de données invalide échoue en test et non en ligne. Pour un seul scénario : `ONLY="Promo ouverte" node tests/e2e.cjs`. Pour aller plus vite, la suite se coupe en parts à lancer en même temps : `PART=1/4 node tests/e2e.cjs`, puis `2/4`, etc.
 
 Les documents de `tests/fixtures` ont une mise en page de thèse (Times New Roman 12, interligne 1,5) ; le nombre de pages attendu dans les tests est celui que LibreOffice leur donne.
 
@@ -208,7 +249,7 @@ Les documents de `tests/fixtures` ont une mise en page de thèse (Times New Roma
 cd tests && npm install && npm run rules
 ```
 
-Les règles de `firestore.rules` face au vrai moteur de règles, sur l'émulateur local de Firestore (Java requis). Si les tests de navigateur ont tourné juste avant, les écritures réellement faites par l'application y sont rejouées.
+Les règles de `firestore.rules` face au vrai moteur de règles, sur l'émulateur local de Firestore (Java requis), puis `social.js` lui-même face à ces règles : publier, répondre, réagir, suivre, signaler, modérer, partir. Si les tests de navigateur ont tourné juste avant, les écritures réellement faites par l'application y sont rejouées.
 
 ## Référencement
 
@@ -264,6 +305,6 @@ Le service worker sert toujours la dernière version en ligne ; la copie en cach
 - SortableJS 1.15.6 (glisser-déposer), version figée et contenu vérifié par le navigateur.
 - html2canvas, chargé seulement au moment de préparer une image à partager, version figée et contenu vérifié.
 - JSZip, seulement sur un navigateur ancien qui ne sait pas décompresser seul (les autres ouvrent Word et LibreOffice avec `zip.js`, donc aussi hors ligne).
-- PDF.js n'est pas une dépendance externe : il est hébergé avec le site (`vendor/pdfjs/`, empreintes dans son `LISEZMOI.md`).
+- PDF.js et ProseMirror ne sont pas des dépendances externes : ils sont hébergés avec le site (`vendor/pdfjs/`, `vendor/prosemirror/`, détails dans leur `LISEZMOI.md`) et chargés seulement quand on en a besoin.
 
 Aucune publicité, aucun outil d'analyse tiers, aucune police demandée à un serveur tiers.

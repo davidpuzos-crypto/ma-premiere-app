@@ -1,0 +1,495 @@
+/* ============================================================
+   LES TEXTES — où vit ce qui est écrit dans l'éditeur (« Écrire »)
+
+   Toujours sur l'appareil (IndexedDB « jdb-texts »), à chaque frappe ou presque : rien n'attend le réseau.
+   En plus, si la personne l'a choisi (mode « account »), dans son compte :
+     users/{uid}/texts/{chapitre}          { v, z, w, c, at, rev, dev, title, vers: [{ id, t, w, n, k }] }
+     users/{uid}/texts/{chapitre}/v/{id}   { t, w, n, k, z }                         (une version gardée)
+   z est le texte entier (JSON) compressé : quatre à cinq fois moins de place, et un chapitre tient toujours dans un
+   document. Un navigateur qui ne sait pas compresser l'envoie tel quel, dans body. Ce qui ne peut pas être lu ici
+   (navigateur trop ancien, format plus récent que cette version du site) n'est jamais remplacé : voir « blocked ».
+
+   Sur la fiche d'un texte, deux drapeaux : dirty (le texte a changé depuis le dernier envoi) et vd (seule la
+   liste des versions a changé). Les deux déclenchent un envoi ; seul dirty compte pour décider d'un conflit,
+   sinon une simple version gardée à l'ouverture passerait pour une modification du texte.
+
+   Deux appareils : chaque envoi porte un numéro (rev) et le nom de l'appareil (dev). Quand le compte en sait
+   plus que l'appareil, le texte du compte est repris ; si l'appareil avait lui aussi des modifications non
+   envoyées (ou si l'autre appareil a écrit par-dessus son envoi), le plus récent des deux reste le texte en
+   cours et l'autre est gardé dans l'historique, ici et dans le compte. Rien n'est jamais écrasé sans copie.
+   Pour que ce cas reste rare, write.js interroge le compte à l'ouverture d'un chapitre, avant de laisser écrire.
+
+   Aucune interface ici : write.js s'en charge.
+============================================================ */
+import { cleanDoc } from './paper.js';
+import { canInflate, canDeflate, inflateRaw, deflateRaw } from './zip.js';
+
+const DB_NAME = 'jdb-texts';
+const FORMAT = 1;                 // forme des textes du compte ; une version plus récente du site pourra l'augmenter
+const MAX_BODY = 900000;          // en octets : un document Firestore tient 1 Mio ; au-delà, le texte reste sur l'appareil
+export const MAX_VERSIONS = 30;
+const HOUR = 3600000;
+const DAY = 24 * HOUR;
+
+/**
+ * Les versions à retirer pour que l'historique reste lisible et léger : tout sur deux heures, une par heure sur la
+ * journée, une par jour sur deux semaines, une par semaine ensuite. Les versions nommées restent.
+ */
+export function thinVersions(list, now = Date.now(), cap = MAX_VERSIONS) {
+  const drop = new Set();
+  const auto = list.filter(v => v.k !== 'named').sort((a, b) => b.t - a.t);
+  const seen = new Set();
+  for (const v of auto) {
+    const age = now - v.t;
+    if (age < 2 * HOUR) continue;
+    const slot = age < DAY ? 'h' + Math.floor(v.t / HOUR) : age < 14 * DAY ? 'j' + Math.floor(v.t / DAY) : 's' + Math.floor(v.t / (7 * DAY));
+    if (seen.has(slot)) drop.add(v.id); else seen.add(slot);
+  }
+  // Plafond : les plus anciennes versions automatiques partent d'abord, puis les plus anciennes tout court
+  const left = list.filter(v => !drop.has(v.id)).sort((a, b) => a.t - b.t);
+  let over = left.length - cap;
+  for (const v of left) { if (over <= 0) break; if (v.k !== 'named') { drop.add(v.id); over--; } }
+  for (const v of left) { if (over <= 0) break; if (!drop.has(v.id)) { drop.add(v.id); over--; } }
+  return [...drop];
+}
+
+const cleanVers = list => (Array.isArray(list) ? list : [])
+  .filter(v => v && typeof v.id === 'string' && /^[a-z0-9]{6,24}$/.test(v.id) && Number.isFinite(v.t))
+  .map(v => ({ id: v.id, t: v.t, w: Math.max(0, Math.round(Number(v.w) || 0)), n: typeof v.n === 'string' ? v.n.slice(0, 80) : '', k: ['named', 'auto', 'open', 'restore', 'import', 'other'].includes(v.k) ? v.k : 'auto' }))
+  .slice(0, 200);
+
+const mergeVers = (a, b) => {
+  const m = new Map();
+  for (const v of [...cleanVers(a), ...cleanVers(b)]) if (!m.has(v.id)) m.set(v.id, v);
+  return [...m.values()].sort((x, y) => y.t - x.t);
+};
+
+const versionId = t => t.toString(36).padStart(9, '0') + Math.random().toString(36).slice(2, 6).padEnd(4, '0');
+
+function parseBody(body) {
+  try { return cleanDoc(JSON.parse(body)); } catch { return null; }
+}
+
+export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
+  let mode = 'device';
+  let idb = null;
+  let volatile = false;                 // IndexedDB indisponible : les textes ne tiennent que le temps de la page
+  const mem = { docs: new Map(), vers: new Map() };
+  let unwatch = null;
+  let watched = null;                   // le chapitre ouvert : { ch, cb }
+  let chain = Promise.resolve();        // les reprises depuis le compte se suivent, jamais deux à la fois
+  const serial = fn => { const p = chain.then(fn, fn); chain = p.catch(() => {}); return p; };
+
+  const dk = ch => `${uid}:${ch}`;
+  const vk = (ch, id) => `${uid}:${ch}:${id}`;
+  // Une version gardée sur l'appareil (k est la clé de la base : la nature de la version s'appelle ici kind)
+  const verRec = (ch, v, body) => ({ k: vk(ch, v.id), uid, ch, id: v.id, t: v.t, w: v.w, n: v.n, kind: v.k, body });
+  const cloudDoc = ch => fs.doc(db, 'users', uid, 'texts', ch);
+  const cloudVer = (ch, id) => fs.doc(db, 'users', uid, 'texts', ch, 'v', id);
+  // Ce qui part vers le compte part dans l'ordre où on l'a demandé (la compression prend un instant), sans attendre la réponse du serveur
+  let lane = Promise.resolve();
+  const inLane = fn => { const p = lane.then(fn); lane = p.then(() => {}, () => {}); return p; };
+  const blocked = new Set();            // chapitres dont le texte du compte ne peut pas être lu ici : on n'écrit jamais par-dessus
+
+  /* ---------- la forme gardée dans le compte ---------- */
+  async function pack(body) {
+    if (fs.Bytes && canDeflate()) {
+      const u8 = await deflateRaw(new TextEncoder().encode(body));
+      return u8.length <= MAX_BODY ? { z: fs.Bytes.fromUint8Array(u8) } : null;
+    }
+    return new TextEncoder().encode(body).length <= MAX_BODY ? { body } : null;
+  }
+  /** Le texte (JSON) d'un document du compte, ou null s'il ne peut pas être lu ici. */
+  async function unpack(d) {
+    if (!d || Number(d.v) > FORMAT) return null;
+    if (typeof d.body === 'string') return d.body;
+    if (!d.z || typeof d.z.toUint8Array !== 'function' || !canInflate()) return null;
+    try { return new TextDecoder().decode(await inflateRaw(d.z.toUint8Array())); } catch { return null; }
+  }
+
+  /* ---------- sur l'appareil ---------- */
+  function open() {
+    if (idb || volatile) return Promise.resolve(!volatile);
+    return new Promise(resolve => {
+      let req;
+      try { req = indexedDB.open(DB_NAME, 1); } catch { volatile = true; resolve(false); return; }
+      req.onupgradeneeded = () => {
+        const d = req.result;
+        if (!d.objectStoreNames.contains('docs')) d.createObjectStore('docs', { keyPath: 'k' });
+        if (!d.objectStoreNames.contains('vers')) d.createObjectStore('vers', { keyPath: 'k' });
+      };
+      req.onsuccess = () => {
+        idb = req.result;
+        idb.onversionchange = () => { idb.close(); idb = null; };
+        idb.onclose = () => { idb = null; };           // connexion coupée par le navigateur : la prochaine demande la rouvre
+        resolve(true);
+      };
+      req.onerror = () => { volatile = true; resolve(false); };
+      req.onblocked = () => { volatile = true; resolve(false); };
+    });
+  }
+  /** Une transaction ; run(null) quand la base est indisponible (les textes vivent alors en mémoire). */
+  async function tx(stores, rw, run) {
+    for (let i = 0; ; i++) {
+      if (!(await open()) || !idb) return run(null);
+      let t;
+      try { t = idb.transaction(stores, rw ? 'readwrite' : 'readonly'); } catch (e) {
+        idb = null;                                    // connexion morte sans prévenir (mise en veille, Safari) : on la rouvre une fois
+        if (i) throw e;
+        continue;
+      }
+      return new Promise((resolve, reject) => {
+        const box = { out: undefined, fail: null };
+        t.oncomplete = () => resolve(box.out);
+        t.onerror = () => reject(box.fail || t.error);
+        t.onabort = () => reject(box.fail || t.error || new Error('abort'));
+        run(t, box);
+      });
+    }
+  }
+  const read = (store, ask, inMem) => tx(store, false, (t, box) => {
+    if (!t) return inMem();
+    const r = ask(t.objectStore(store));
+    r.onsuccess = () => { box.out = r.result; };
+  });
+  const get = (store, key) => read(store, s => s.get(key), () => mem[store].get(key)).then(v => v || null);
+  const put = (store, val) => tx(store, true, t => { if (t) t.objectStore(store).put(val); else mem[store].set(val.k, val); });
+  const del = (store, key) => tx(store, true, t => { if (t) t.objectStore(store).delete(key); else mem[store].delete(key); });
+  const range = (store, prefix) => read(store, s => s.getAll(IDBKeyRange.bound(prefix, prefix + '\uffff')),
+    () => [...mem[store].values()].filter(v => v.k.startsWith(prefix))).then(v => v || []);
+
+  const load = ch => get('docs', dk(ch));
+
+  /**
+   * Lit et réécrit la fiche d'un texte d'un seul tenant. L'enregistrement d'une frappe, la fin d'un envoi et une
+   * reprise du compte peuvent tomber au même moment : lire puis écrire en deux temps laisserait l'un effacer ce que
+   * l'autre vient d'enregistrer. fn(fiche ou null, versions) rend la nouvelle fiche, ou null pour ne rien changer ;
+   * versions.put / versions.del touchent à l'historique dans le même geste. Renvoie la fiche telle qu'elle est ensuite.
+   */
+  const change = (ch, fn) => tx(['docs', 'vers'], true, (t, box) => {
+    const key = dk(ch);
+    if (!t) {
+      const old = mem.docs.get(key) || null;
+      const next = fn(old, { put: r => mem.vers.set(r.k, r), del: k => mem.vers.delete(k) });
+      if (next) mem.docs.set(key, next);
+      return next || old;
+    }
+    const docs = t.objectStore('docs');
+    const vers = t.objectStore('vers');
+    const req = docs.get(key);
+    req.onsuccess = () => {
+      const old = req.result || null;
+      let next = null;
+      try { next = fn(old, { put: r => vers.put(r), del: k => vers.delete(k) }); } catch (e) { box.fail = e; t.abort(); return; }
+      if (next) docs.put(next);
+      box.out = next || old;
+    };
+    return undefined;
+  });
+
+  /**
+   * Enregistre le texte en cours sur l'appareil. cleanDoc lui donne toujours la même forme : l'éditeur et lui n'écrivent
+   * pas les mêmes champs dans le même ordre, et deux textes identiques doivent se reconnaître d'un appareil à l'autre.
+   */
+  const save = (ch, { doc, w, c, title }) => change(ch, old => {
+    const rec = { ...(old || { rev: 0, vers: [] }), k: dk(ch), uid, ch, doc: cleanDoc(doc), w, c, at: now(), dirty: true };
+    if (typeof title === 'string') rec.title = title.slice(0, 300);   // pour retrouver un texte dont le chapitre a quitté le plan
+    return rec;
+  });
+
+  /** Change un champ annexe de la fiche (repère du jour, etc.) sans toucher au texte. */
+  const patch = (ch, fields) => change(ch, old => (old ? { ...old, ...fields } : null));
+
+  /* ---------- versions ---------- */
+  const versionOf = (t, w, n, k) => ({ id: versionId(t), t, w: Math.max(0, Math.round(Number(w) || 0)), n: String(n || '').trim().slice(0, 80), k });
+  const sendVersion = (ch, v, body) => {
+    if (mode !== 'account') return;
+    inLane(async () => {
+      const p = await pack(body);
+      if (p) fs.setDoc(cloudVer(ch, v.id), { v: FORMAT, t: v.t, w: v.w, n: v.n, k: v.k, ...p }).catch(() => {});
+    }).catch(e => console.warn('Textes : version vers le compte', e));
+  };
+  const dropVersion = (ch, id) => { if (mode === 'account') inLane(() => { fs.deleteDoc(cloudVer(ch, id)).catch(() => {}); }); };
+
+  /** Une version de plus : son texte et sa ligne dans la liste, ensemble. L'historique s'éclaircit au passage. */
+  async function addVersion(ch, v, body) {
+    let gone = [];
+    const rec = await change(ch, (old, vers) => {
+      if (!old) return null;
+      vers.put(verRec(ch, v, body));
+      const list = mergeVers([v], old.vers);
+      gone = thinVersions(list, v.t).filter(id => id !== v.id);
+      for (const id of gone) vers.del(vk(ch, id));
+      return { ...old, vers: list.filter(x => !gone.includes(x.id)), vd: old.vd || mode === 'account' };
+    });
+    if (!rec) return null;
+    sendVersion(ch, v, body);
+    for (const id of gone) dropVersion(ch, id);
+    return v;
+  }
+
+  async function snapshot(ch, kind = 'auto', name = '') {
+    const rec = await load(ch);
+    if (!rec || !rec.doc || !(rec.w > 0)) return null;
+    const body = JSON.stringify(rec.doc);
+    const last = (rec.vers || [])[0];
+    if (last && kind !== 'named') {
+      // Inutile de garder deux fois le même texte
+      const prev = await get('vers', vk(ch, last.id));
+      if (prev && prev.body === body) return null;
+    }
+    return addVersion(ch, versionOf(now(), rec.w, name, kind), body);
+  }
+
+  const versions = ch => load(ch).then(rec => cleanVers(rec && rec.vers));
+
+  /** Garde dans l'historique une copie d'un texte donné (ce qui était à l'écran quand le compte a pris le dessus). */
+  const keep = (ch, doc, w, name) => addVersion(ch, versionOf(now(), w, name, 'other'), JSON.stringify(cleanDoc(doc)));
+
+  /** Le texte d'une version : sur l'appareil, sinon dans le compte. */
+  async function version(ch, id) {
+    const local = await get('vers', vk(ch, id));
+    if (local) return parseBody(local.body);
+    if (mode !== 'account') return null;
+    const snap = await fs.getDoc(cloudVer(ch, id));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    const body = await unpack(d);
+    if (body === null) return null;
+    await put('vers', verRec(ch, { id, t: d.t, w: d.w, n: d.n || '', k: d.k }, body));
+    return parseBody(body);
+  }
+
+  async function renameVersion(ch, id, name) {
+    const n = String(name || '').trim().slice(0, 80);
+    const local = await get('vers', vk(ch, id));
+    const rec = await change(ch, (old, vers) => {
+      if (!old) return null;
+      if (local) vers.put({ ...local, n });
+      return { ...old, vers: cleanVers(old.vers).map(v => (v.id === id ? { ...v, n, k: n ? 'named' : v.k === 'named' ? 'auto' : v.k } : v)), vd: old.vd || mode === 'account' };
+    });
+    if (rec && mode === 'account') inLane(() => { fs.setDoc(cloudVer(ch, id), { n, k: n ? 'named' : 'auto' }, { merge: true }).catch(() => {}); });
+  }
+
+  async function removeVersion(ch, id) {
+    await change(ch, (old, vers) => {
+      vers.del(vk(ch, id));
+      return old ? { ...old, vers: cleanVers(old.vers).filter(v => v.id !== id), vd: old.vd || mode === 'account' } : null;
+    });
+    dropVersion(ch, id);
+  }
+
+  /* ---------- dans le compte ---------- */
+  /**
+   * Envoie le texte au compte s'il a changé. Promesse de l'état final : 'device' (mode appareil, rien à envoyer),
+   * 'none' (pas de texte ici), 'clean' (le compte a déjà tout), 'too-big', 'blocked' (le compte contient un texte
+   * illisible ici : on n'y touche pas), 'saved' ou 'failed'. Elle attend la réponse du serveur, donc le retour du
+   * réseau s'il manque (tell('offline') prévient alors tout de suite) : rien de ce qui enregistre sur l'appareil ne
+   * doit attendre après elle.
+   */
+  async function push(ch, tell = () => {}) {
+    if (mode !== 'account') return 'device';
+    const r = await inLane(() => launch(ch, tell));
+    return r.sent || r.state;
+  }
+  async function launch(ch, tell) {
+    if (blocked.has(ch)) return { state: 'blocked' };
+    let state = 'none';
+    const rec = await change(ch, old => {
+      if (!old) return null;
+      if (!(old.dirty || old.vd)) { state = 'clean'; return null; }
+      state = 'send';
+      return { ...old, rev: (old.rev || 0) + 1 };      // pris tout de suite : un second envoi avant la réponse du serveur porte le suivant
+    });
+    if (state !== 'send') return { state };
+    const packed = await pack(JSON.stringify(rec.doc));
+    if (!packed) return { state: 'too-big' };
+    const ids = list => cleanVers(list).map(v => v.id + v.n).join(' ');
+    const sentAt = rec.at;
+    const sentVers = ids(rec.vers);
+    const sent = fs.setDoc(cloudDoc(ch), { v: FORMAT, ...packed, w: rec.w, c: rec.c, at: rec.at, rev: rec.rev, dev, title: rec.title || '', vers: cleanVers(rec.vers).slice(0, MAX_VERSIONS) }).then(async () => {
+      // Ce qui a changé pendant l'envoi (texte ou versions) reste à envoyer
+      await change(ch, cur => (cur ? { ...cur, dirty: cur.at === sentAt ? false : cur.dirty, vd: ids(cur.vers) === sentVers ? false : cur.vd } : null));
+      return 'saved';
+    }, () => 'failed');
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) tell('offline');
+    return { sent };       // rangé dans un objet : l'envoi suivant n'attend pas la réponse du serveur
+  }
+
+  /**
+   * Reprend ce que le compte sait de ce chapitre. Renvoie { kind, rec } :
+   * 'none' rien de neuf · 'first' premier texte de ce chapitre ici · 'remote' le texte du compte remplace celui de
+   * l'appareil (qui était à jour) · 'kept' les deux avaient changé, celui de l'appareil reste, l'autre est dans
+   * l'historique · 'took' les deux avaient changé, celui du compte est repris, celui de l'appareil est dans l'historique ·
+   * 'blocked' le texte du compte ne peut pas être lu ici : rien n'est changé, ni ici ni là-bas.
+   */
+  async function mergeNow(ch, d) {
+    const body = await unpack(d);
+    const remote = body !== null && Number.isFinite(d.rev) ? parseBody(body) : null;
+    if (!remote) { blocked.add(ch); return { kind: 'blocked', rec: await load(ch) }; }
+    blocked.delete(ch);
+    const same = JSON.stringify(remote);
+    // De quel envoi il s'agit : quel appareil, quel numéro. « seen » retient le dernier envoi d'ailleurs repris ici, pour
+    // qu'une réponse tardive (le même, ou un plus ancien du même appareil) ne passe pas pour une nouvelle modification.
+    const tag = `${d.dev || ''}:${d.rev}:${Number(d.at) || 0}`;
+    const known = local => {
+      const [who, rev, at] = String(local.seen || '').split(':');
+      return local.seen === tag || (who !== '' && who === d.dev && d.rev < Number(rev) && (Number(d.at) || 0) <= Number(at));
+    };
+    let kind = 'none';
+    let copy = null;                    // le texte qui entre dans l'historique : { v, body }
+    const rec = await change(ch, (local, store) => {
+      const vers = mergeVers(local && local.vers, d.vers);
+      const fresh = {
+        k: dk(ch), uid, ch, doc: remote, w: Math.round(Number(d.w) || 0), c: Math.round(Number(d.c) || 0), at: Number(d.at) || now(),
+        rev: d.rev, dirty: false, vd: false, vers, base: null, title: typeof d.title === 'string' ? d.title.slice(0, 300) : '',
+        seen: tag,
+      };
+      fresh.tr = fresh.at;              // rien de ce texte n'est à porter au journal d'ici
+      if (!local) { kind = 'first'; return fresh; }
+      const lrev = local.rev || 0;
+      if (JSON.stringify(cleanDoc(local.doc)) === same) {
+        // Le même texte : on ne retient que le numéro et la liste des versions ; rien de ce texte n'attend plus d'être envoyé
+        const seen = d.dev === dev || known(local) ? local.seen : tag;
+        if (d.rev <= lrev && !local.dirty && vers.length === cleanVers(local.vers).length && seen === local.seen) return null;
+        return { ...local, rev: Math.max(lrev, d.rev), dirty: false, vers, seen };
+      }
+      if (!(local.w > 0)) { kind = 'remote'; return { ...fresh, rev: Math.max(lrev, d.rev) }; }   // rien à perdre ici
+      if (d.dev === dev && d.rev <= lrev) return null;                       // l'écho d'un de nos propres envois
+      if (known(local)) return null;                                         // déjà repris, ou ce conflit-là est déjà réglé
+      if (d.rev > lrev && !local.dirty) { kind = 'remote'; return fresh; }
+      // Les deux ont changé (ou un autre appareil a écrit par-dessus notre envoi) : le plus récent reste le texte
+      // en cours, l'autre entre dans l'historique, sur l'appareil et dans le compte
+      const rev = Math.max(lrev, d.rev);
+      const mine = (local.at || 0) >= (Number(d.at) || 0);
+      copy = mine
+        ? { v: versionOf(now(), fresh.w, 'Autre appareil', 'other'), body: same }
+        : { v: versionOf(now(), local.w, 'Cet appareil, avant la mise à jour', 'other'), body: JSON.stringify(local.doc) };
+      store.put(verRec(ch, copy.v, copy.body));
+      const all = mergeVers([copy.v], vers);
+      if (mine) { kind = 'kept'; return { ...local, rev, vers: all, dirty: true, seen: tag }; }
+      // Le texte repris est celui du compte : seul l'historique (la copie de ce qui était ici) reste à envoyer
+      kind = 'took';
+      return { ...fresh, rev, vers: all, vd: true, seen: tag };
+    });
+    if (copy) sendVersion(ch, copy.v, copy.body);
+    return { kind, rec };
+  }
+
+  /** La même chose, une reprise à la fois ; l'écran est prévenu quand c'est le chapitre ouvert qui change. */
+  function merge(ch, d) {
+    return serial(async () => {
+      const r = await mergeNow(ch, d);
+      if (r.kind !== 'none' && watched && watched.ch === ch) { try { watched.cb(r); } catch (e) { console.warn('Textes : affichage', e); } }
+      return r;
+    });
+  }
+
+  /**
+   * Avant de laisser écrire : ce que le compte sait de ce chapitre, demandé au serveur (attente bornée).
+   * Renvoie le résultat de la reprise, ou null si le compte n'a pas répondu à temps (hors ligne, réseau lent).
+   */
+  async function refresh(ch, ms = 2500) {
+    if (mode !== 'account') return null;
+    let timer;
+    const late = new Promise(resolve => { timer = setTimeout(() => resolve(null), ms); });
+    try {
+      const snap = await Promise.race([fs.getDoc(cloudDoc(ch)), late]);
+      if (!snap || !snap.exists()) return snap ? { kind: 'none', rec: await load(ch) } : null;
+      return await serial(() => mergeNow(ch, snap.data()));
+    } catch (e) {
+      console.warn('Textes : lecture du compte', e);
+      return null;
+    } finally { clearTimeout(timer); }
+  }
+
+  /** Suit le chapitre ouvert : ce qu'un autre appareil envoie arrive ici (cb reçoit { kind, rec }). */
+  function watch(ch, cb) {
+    stopWatch();
+    watched = { ch, cb };
+    if (mode !== 'account') return;
+    let alive = true;
+    const off = fs.onSnapshot(cloudDoc(ch), { includeMetadataChanges: false }, snap => {
+      if (!alive || snap.metadata.hasPendingWrites || !snap.exists()) return;
+      merge(ch, snap.data()).catch(e => console.warn('Textes : mise à jour depuis le compte', e));
+    }, e => console.warn('Textes : écoute du compte', e));
+    unwatch = () => { alive = false; off(); };
+  }
+  function stopWatch() { watched = null; if (unwatch) { unwatch(); unwatch = null; } }
+
+  /**
+   * Les deux sens, une fois par séance : ce que le compte a de plus récent arrive sur l'appareil, ce que
+   * l'appareil a de non envoyé part vers le compte. Renvoie le nombre de textes repris.
+   */
+  async function sync() {
+    if (mode !== 'account') return 0;
+    const snap = await fs.getDocs(fs.collection(db, 'users', uid, 'texts'));
+    let n = 0;
+    for (const d of snap.docs) {
+      const r = await merge(d.id, d.data());
+      if (r.kind !== 'none') n++;
+    }
+    // Tous les envois partent d'un coup : si le réseau tombe au milieu, ils sont déjà dans la file de Firestore
+    const sent = [];
+    for (const rec of (await all()).values()) if ((rec.dirty || rec.vd) && rec.w > 0) sent.push(push(rec.ch));
+    await Promise.all(sent);
+    return n;
+  }
+
+  /** Les textes présents sur l'appareil : Map(chapitre → fiche). */
+  async function all() {
+    const out = new Map();
+    for (const rec of await range('docs', `${uid}:`)) out.set(rec.ch, rec);
+    return out;
+  }
+
+  /**
+   * Passe d'un mode à l'autre. all (premier passage vers le compte) : tout ce qui est sur l'appareil est à envoyer.
+   * L'envoi lui-même se fait par sync(), qui rapproche d'abord chaque texte de ce que le compte contient déjà.
+   */
+  async function setMode(next, { all: every = false } = {}) {
+    mode = next === 'account' ? 'account' : 'device';
+    if (!every || mode !== 'account') return;
+    for (const rec of (await all()).values()) if (rec.w > 0) await patch(rec.ch, { dirty: true });
+  }
+
+  /** Retire les textes du compte (ils restent sur l'appareil). */
+  async function wipeCloud() {
+    const snap = await fs.getDocs(fs.collection(db, 'users', uid, 'texts'));
+    for (const d of snap.docs) {
+      const vs = await fs.getDocs(fs.collection(db, 'users', uid, 'texts', d.id, 'v'));
+      for (const v of vs.docs) await fs.deleteDoc(cloudVer(d.id, v.id));
+      await fs.deleteDoc(cloudDoc(d.id));
+    }
+    return snap.docs.length;
+  }
+
+  /** Retire les textes de l'appareil. */
+  async function wipeLocal() {
+    stopWatch();
+    for (const rec of await range('docs', `${uid}:`)) await del('docs', rec.k);
+    for (const v of await range('vers', `${uid}:`)) await del('vers', v.k);
+    mem.docs.clear(); mem.vers.clear();
+  }
+
+  /** Supprime le texte d'un chapitre retiré du plan, partout. */
+  async function remove(ch) {
+    const rec = await load(ch);
+    for (const v of await range('vers', `${uid}:${ch}:`)) await del('vers', v.k);
+    await del('docs', dk(ch));
+    for (const v of cleanVers(rec && rec.vers)) dropVersion(ch, v.id);
+    if (mode === 'account') inLane(() => { fs.deleteDoc(cloudDoc(ch)).catch(() => {}); });
+  }
+
+  /** Demande au navigateur de ne pas effacer les textes quand la place manque. */
+  async function persist() {
+    try { return !!(navigator.storage && navigator.storage.persist && await navigator.storage.persist()); } catch { return false; }
+  }
+
+  return {
+    open, load, save, patch, snapshot, keep, versions, version, renameVersion, removeVersion,
+    push, merge, refresh, watch, stopWatch, sync, all, setMode, wipeCloud, wipeLocal, remove, persist,
+    get mode() { return mode; },
+    get volatile() { return volatile; },
+  };
+}

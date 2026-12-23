@@ -5,8 +5,9 @@
   "scripts": {
     "core": "node core.test.mjs",
     "e2e": "node e2e.cjs",
-    "rules": "firebase emulators:exec --only firestore --project demo-jdb \"node rules.test.mjs\"",
-    "test": "node core.test.mjs && node e2e.cjs && npm run rules"
+    "rules": "firebase emulators:exec --only firestore --project demo-jdb \"node rules.test.mjs && node social.test.mjs\"",
+    "test": "node core.test.mjs && node e2e.cjs && npm run rules",
+    "social": "firebase emulators:exec --only firestore --project demo-jdb \"node social.test.mjs\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^3.0.4",

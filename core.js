@@ -62,6 +62,7 @@ function daySet(arr) {
 ------------------------------------------------------------ */
 export const PAUSE_KINDS = {
   terrain: 'Terrain', colloque: 'Colloque', formation: 'Formation', cours: 'Enseignement',
+  examens: 'Examens, partiels', travail: 'Travail, emploi',
   conges: 'Congés', sante: 'Santé', autre: 'Autre',
 };
 
@@ -210,6 +211,9 @@ export function hasNotes(journal, k) {
 export const ENTRY_KINDS = {
   terrain: 'Terrain', lecture: 'Lectures', analyse: 'Analyse, données', colloque: 'Colloque, séminaire',
   formation: 'Formation', publi: 'Article, publication', cours: 'Enseignement', direction: 'Point avec ma direction',
+  // Depuis la 6.0, pour les mémoires, les rapports et les livres (work.js dit lesquelles proposer à qui)
+  stage: 'Stage, entreprise', recherche: 'Recherches, documentation', plan: 'Plan, structure',
+  relecture: 'Relecture, corrections', examens: 'Cours, examens', atelier: 'Atelier d\'écriture', edition: 'Envois, édition',
   admin: 'Administratif', joker: 'Joker',
 };
 export const JOKERS_PER_WEEK = 1;

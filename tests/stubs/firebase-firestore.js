@@ -1,53 +1,248 @@
-// Bouchon Firestore : stockage dans localStorage, sémantique merge proche de Firestore.
-// Par défaut, comme en production aujourd'hui : seules les données privées « users/… » sont autorisées.
-// window.__fbConfig.promo = true simule les règles de sécurité de la promo.
+// Bouchon Firestore : stockage dans localStorage, sémantique proche de Firestore (fusion, lots atomiques,
+// requêtes simples, valeurs spéciales comme serverTimestamp ou increment).
+// Par défaut, comme en production avant l'ouverture de la promo : seules les données privées « users/… » sont autorisées.
+//   window.__fbConfig.promo = true    simule les règles de la promo d'origine (fiches, encouragements, signalements)
+//   window.__fbConfig.social = true   simule les règles du fil (publications, réponses, réactions, abonnements, modération)
+// Les règles simulées ici ne remplacent pas les vraies : celles-ci sont testées sur l'émulateur (rules.test.mjs,
+// social.test.mjs). Elles reprennent ce qui dépend de l'application : qui écrit quoi, avec quoi, dans le même envoi.
 const KEY = '__fbstore';
 const subs = new Map(); // path -> [ {next} ]
 const writes = [];
 function load() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } }
 function save(s) { localStorage.setItem(KEY, JSON.stringify(s)); }
-function isMap(v) { return v && typeof v === 'object' && !Array.isArray(v); }
+
+export class Timestamp {
+  constructor(seconds, nanoseconds) { this.seconds = seconds; this.nanoseconds = nanoseconds; }
+  static fromMillis(ms) { return new Timestamp(Math.floor(ms / 1000), Math.round((ms - Math.floor(ms / 1000) * 1000) * 1e6)); }
+  static now() { return Timestamp.fromMillis(Date.now()); }
+  toMillis() { return this.seconds * 1000 + Math.round(this.nanoseconds / 1e6); }
+  toDate() { return new Date(this.toMillis()); }
+}
+export class FieldPath { constructor(...segments) { this.segments = segments; } }
+class Op { constructor(kind, v) { this.kind = kind; this.v = v; } }
+export const serverTimestamp = () => new Op('ts');
+export const deleteField = () => new Op('del');
+export const increment = n => new Op('inc', n);
+export const arrayUnion = (...v) => new Op('union', v);
+export const arrayRemove = (...v) => new Op('remove', v);
+export const documentId = () => ({ kind: 'documentId' });
+
+/** Des octets (les textes de l'éditeur sont compressés) : rangés en base 64 dans la fausse base. */
+export class Bytes {
+  constructor(b64) { this.b64 = b64; }
+  static fromBase64String(s) { return new Bytes(s); }
+  static fromUint8Array(u8) { let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return new Bytes(btoa(s)); }
+  toBase64() { return this.b64; }
+  toUint8Array() { return Uint8Array.from(atob(this.b64), c => c.charCodeAt(0)); }
+}
+const isSpecial = v => v instanceof Bytes || v instanceof Op || v instanceof Timestamp || v instanceof FieldPath;
+function isMap(v) { return v && typeof v === 'object' && !Array.isArray(v) && !isSpecial(v); }
+let _now = 0;   // l'heure du serveur pour l'envoi en cours (la même pour toutes ses écritures)
+const serverNow = () => _now || Date.now();
+/** Une valeur telle qu'elle sera rangée : valeurs spéciales résolues, le reste copié. */
+function enc(v, prev) {
+  if (v instanceof Timestamp) return { __ts: v.toMillis() };
+  if (v instanceof Bytes) return { __bytes: v.toBase64() };
+  if (v instanceof Op) {
+    if (v.kind === 'ts') return { __ts: serverNow() };
+    if (v.kind === 'inc') return (typeof prev === 'number' ? prev : 0) + v.v;
+    if (v.kind === 'union') { const base = Array.isArray(prev) ? prev.slice() : []; for (const x of v.v) if (!base.includes(x)) base.push(x); return base; }
+    if (v.kind === 'remove') return (Array.isArray(prev) ? prev : []).filter(x => !v.v.includes(x));
+    throw Object.assign(new Error('deleteField() can only be used with update() and set() with {merge:true}'), { code: 'invalid-argument' });
+  }
+  if (Array.isArray(v)) return v.map(x => enc(x));
+  if (isMap(v) && !(v instanceof Date)) {
+    const out = {};
+    for (const [k, x] of Object.entries(v)) if (x !== undefined) out[k] = enc(x);
+    return out;
+  }
+  return v === undefined ? undefined : JSON.parse(JSON.stringify(v));
+}
+/** set(…, { merge: true }) : les cartes non vides fusionnent en profondeur, le reste remplace. */
 function deepMerge(a, b) {
   const out = isMap(a) ? { ...a } : {};
   for (const [k, v] of Object.entries(b)) {
     if (v === undefined) continue;
-    out[k] = isMap(v) && Object.keys(v).length ? deepMerge(out[k], v) : JSON.parse(JSON.stringify(v));
+    if (v instanceof Op && v.kind === 'del') { delete out[k]; continue; }
+    out[k] = isMap(v) && !(v instanceof Date) && Object.keys(v).length ? deepMerge(out[k], v) : enc(v, out[k]);
   }
   return out;
 }
+/** update() : chaque chemin reçoit sa valeur, qui remplace ce qui s'y trouvait. */
+function applyUpdate(prev, pairs) {
+  const out = JSON.parse(JSON.stringify(prev));
+  for (const [segs, v] of pairs) {
+    let o = out;
+    for (const s of segs.slice(0, -1)) { if (!isMap(o[s])) o[s] = {}; o = o[s]; }
+    const leaf = segs[segs.length - 1];
+    if (v instanceof Op && v.kind === 'del') delete o[leaf];
+    else o[leaf] = enc(v, o[leaf]);
+  }
+  return out;
+}
+function pairsOf(args) {
+  const segs = f => (f instanceof FieldPath ? f.segments : String(f).split('.'));
+  if (args.length === 1 && isMap(args[0])) return Object.entries(args[0]).map(([k, v]) => [segs(k), v]);
+  const out = [];
+  for (let i = 0; i + 1 < args.length; i += 2) out.push([segs(args[i]), args[i + 1]]);
+  return out;
+}
+/** Ce que l'application lit : les horodatages redeviennent des objets Timestamp. */
+function revive(v) {
+  if (Array.isArray(v)) return v.map(revive);
+  if (v && typeof v === 'object') {
+    if (typeof v.__ts === 'number' && Object.keys(v).length === 1) return Timestamp.fromMillis(v.__ts);
+    if (typeof v.__bytes === 'string' && Object.keys(v).length === 1) return new Bytes(v.__bytes);
+    const out = {};
+    for (const [k, x] of Object.entries(v)) out[k] = revive(x);
+    return out;
+  }
+  return v;
+}
+
 const cfg = () => window.__fbConfig || {};
 const me = () => { try { return (JSON.parse(localStorage.getItem('__fbuser')) || {}).uid || null; } catch { return null; } };
-function deny() { const e = new Error('Missing or insufficient permissions.'); e.code = 'permission-denied'; return e; }
-/** Règles de sécurité simulées. op : get | list | write | delete */
-function check(path, op) {
-  const parts = path.split('/');
+function deny() { const e = new Error('Missing or insufficient permissions.'); e.code = 'permission-denied'; e.name = 'FirebaseError'; return e; }
+
+/* ---------- Règles de sécurité simulées ---------- */
+const V1_KEYS = ['v', 'name', 'field', 'year', 'pct', 'week', 'weekPages', 'streak', 'heat', 'notes', 'joinedAt', 'updatedAt'];
+const ID = /^[0-9]{13}-[a-z0-9]{8}$/;
+const ms = x => (x && typeof x.__ts === 'number' ? x.__ts : 0);
+function rateOk(n, o, now) {
+  const today = Math.floor(now / 86400000);
+  const fresh = (o.d || 0) !== today;
+  const keys = ['d', 'pn', 'pa', 'lp', 'cn', 'ca', 'lc'];
+  if (Object.keys(n).length !== keys.length || !keys.every(k => k in n)) return false;
+  const postStep = ms(n.pa) === now && n.pn === (fresh ? 1 : (o.pn || 0) + 1) && n.pn <= 20 && now > ms(o.pa) + 30000 && typeof n.lp === 'string'
+    && n.cn === (fresh ? 0 : (o.cn || 0)) && ms(n.ca) === ms(o.ca) && n.lc === (o.lc || '');
+  const replyStep = ms(n.ca) === now && n.cn === (fresh ? 1 : (o.cn || 0) + 1) && n.cn <= 150 && now > ms(o.ca) + 5000 && typeof n.lc === 'string'
+    && n.pn === (fresh ? 0 : (o.pn || 0)) && ms(n.pa) === ms(o.pa) && n.lp === (o.lp || '');
+  return n.d === today && (postStep || replyStep);
+}
+/**
+ * op : { kind: 'get' | 'list' | 'create' | 'update' | 'delete', path, before, after, limit }
+ * env : { before(path), after(path), now } : l'état de la base avant et après l'envoi
+ */
+function allowed(op, env) {
+  const parts = op.path.split('/');
   const uid = me();
-  if (parts[0] === 'users') { if (!uid || parts[1] !== uid) throw deny(); return; }
-  if (!cfg().promo) throw deny();
+  const c = cfg();
+  const read = op.kind === 'get' || op.kind === 'list';
+  const write = op.kind === 'create' || op.kind === 'update';
+  if (parts[0] === 'users') return !!uid && parts[1] === uid;
+  if (!c.promo && !c.social) return false;
+  const social = !!c.social;
+  const banned = () => env.before('banned/' + uid) !== undefined;
+  const admin = () => social && !!uid && env.before('admins/' + uid) !== undefined;
+  const profile = () => env.before('profiles/' + uid);
+  const member = () => social && !!uid && !banned() && !!profile() && profile().cg === 1;
   if (parts[0] === 'profiles') {
-    if (parts.length <= 2) {
-      if (op === 'get') return;
-      if (op === 'list') { if (!uid) throw deny(); return; }
-      if (!uid || parts[1] !== uid) throw deny();
-      return;
+    if (parts.length === 2) {
+      if (op.kind === 'get') return true;
+      if (op.kind === 'list') return !!uid;
+      if (op.kind === 'delete') return parts[1] === uid || admin();
+      if (parts[1] !== uid || (social && banned())) return false;
+      const keys = social ? V1_KEYS.concat(['kind', 'bio', 'cg']) : V1_KEYS;   // les règles d'origine refusent tout champ en plus
+      return Object.keys(op.after).every(k => keys.includes(k)) && (!('cg' in op.after) || op.after.cg === 1);
     }
     if (parts[2] === 'cheers') {
-      if (!uid) throw deny();
-      if (op === 'get' || op === 'list') return;
-      if (op === 'write' && parts[3] === uid && parts[1] !== uid) return;
-      if (op === 'delete' && (parts[3] === uid || parts[1] === uid)) return;
-      throw deny();
+      if (!uid) return false;
+      if (read) return true;
+      if (write) return parts[3] === uid && parts[1] !== uid;
+      return parts[3] === uid || parts[1] === uid;
     }
+    if (!social) return false;
+    if (parts[2] === 'followers') {
+      if (read) return !!uid;
+      if (op.kind === 'delete') return parts[3] === uid || parts[1] === uid;
+      return parts[3] === uid && parts[1] !== uid && member() && Object.keys(op.after).every(k => k === 'at' || k === 'name');
+    }
+    if (parts[2] === 'meta' && parts[3] === 'rate') {
+      if (op.kind === 'delete') return (parts[1] === uid && op.before && op.before.d < Math.floor(env.now / 86400000)) || admin();
+      if (parts[1] !== uid || op.kind === 'list') return false;
+      return op.kind === 'get' || rateOk(op.after, op.before || {}, env.now);
+    }
+    return false;
   }
-  if (parts[0] === 'reports') { if (op === 'write' && uid) return; throw deny(); }
-  throw deny();
+  if (parts[0] === 'reports') {
+    if (op.kind === 'create') {
+      const keys = social ? ['by', 'target', 'name', 'text', 'at', 'post', 'c', 'why'] : ['by', 'target', 'name', 'text', 'at'];
+      return !!uid && op.after.by === uid && Object.keys(op.after).every(k => keys.includes(k));
+    }
+    return social && admin() && op.kind !== 'update' && (op.kind !== 'list' || op.limit <= 100);
+  }
+  if (!social) return false;
+  if (parts[0] === 'posts' && parts.length === 2) {
+    if (op.kind === 'get') return !!uid;
+    if (op.kind === 'list') return !!uid && op.limit <= 100;
+    if (op.kind === 'delete') return !!op.before && (op.before.uid === uid || admin());
+    if (op.kind === 'create') {
+      const d = op.after;
+      const rate = env.after(`profiles/${uid}/meta/rate`);
+      const at = 9999999999999 - Number(parts[1].slice(0, 13));
+      return member() && ID.test(parts[1]) && Math.abs(at - env.now) < 900000
+        && d.v === 1 && d.uid === uid && d.name === profile().name && d.kind === (profile().kind || 'these')
+        && ['', 'victoire', 'question', 'astuce', 'mou', 'seance'].includes(d.tag)
+        && typeof d.t === 'string' && d.t.length >= 1 && d.t.length <= 600 && ms(d.at) === env.now
+        && isMap(d.r) && Object.keys(d.r).length === 0 && d.nc === 0
+        && Object.keys(d).every(k => ['v', 'uid', 'name', 'kind', 'tag', 't', 'at', 'st', 'r', 'nc'].includes(k))
+        && !!rate && rate.lp === parts[1] && ms(rate.pa) === env.now;
+    }
+    // Mise à jour : une réaction (la mienne seulement) ou le compteur de réponses (avec la réponse, dans le même envoi)
+    const b = op.before, a = op.after;
+    const changed = [...new Set([...Object.keys(b), ...Object.keys(a)])].filter(k => JSON.stringify(b[k]) !== JSON.stringify(a[k]));
+    if (!uid || !changed.length) return !!uid;
+    if (changed.every(k => k === 'r')) {
+      const rb = b.r || {}, ra = a.r || {};
+      const keys = [...new Set([...Object.keys(rb), ...Object.keys(ra)])].filter(k => rb[k] !== ra[k]);
+      if (!keys.every(k => k === uid)) return false;
+      return !(uid in ra) || (member() && ['b', 'c', 'm'].includes(ra[uid]));
+    }
+    if (changed.every(k => k === 'nc' || k === 'lc') && ID.test(a.lc || '')) {
+      const cp = `posts/${parts[1]}/comments/${a.lc}`;
+      if (a.nc === (b.nc || 0) + 1) return a.nc <= 100 && env.before(cp) === undefined && env.after(cp) !== undefined;
+      if (a.nc === (b.nc || 0) - 1) return a.nc >= 0 && env.before(cp) !== undefined && env.after(cp) === undefined;
+    }
+    return false;
+  }
+  if (parts[0] === 'posts' && parts[2] === 'comments' && parts.length === 4) {
+    const postPath = 'posts/' + parts[1];
+    if (op.kind === 'get') return !!uid;
+    if (op.kind === 'list') return !!uid && op.limit <= 200;
+    if (op.kind === 'create') {
+      const d = op.after, pb = env.before(postPath), pa = env.after(postPath);
+      const rate = env.after(`profiles/${uid}/meta/rate`);
+      return member() && ID.test(parts[3]) && Math.abs(Number(parts[3].slice(0, 13)) - env.now) < 900000
+        && d.uid === uid && d.name === profile().name && typeof d.t === 'string' && d.t.length >= 1 && d.t.length <= 400 && ms(d.at) === env.now
+        && Object.keys(d).length === 4 && !!pb && !!pa && pa.nc === (pb.nc || 0) + 1 && pa.lc === parts[3]
+        && !!rate && rate.lc === `${parts[1]}/${parts[3]}` && ms(rate.ca) === env.now;
+    }
+    if (op.kind === 'delete') {
+      if (!uid || !op.before) return false;
+      const pb = env.before(postPath);
+      if (!pb) return op.before.uid === uid || admin();
+      if (!(op.before.uid === uid || pb.uid === uid || admin())) return false;
+      const pa = env.after(postPath);
+      return !pa || (pa.nc === pb.nc - 1 && pa.lc === parts[3]);
+    }
+    return false;
+  }
+  if (parts[0] === 'admins') return op.kind === 'get' && parts[1] === uid;
+  if (parts[0] === 'banned') return admin() && (read ? (op.kind !== 'list' || op.limit <= 100) : (op.kind === 'delete' || (op.kind === 'create' && parts[1] !== uid && op.after.by === uid)));
+  return false;
 }
+function checkRead(kind, path, limit) {
+  const s = load();
+  if (!allowed({ kind, path, limit: limit == null ? Infinity : limit }, { before: p => s[p], after: p => s[p], now: Date.now() })) throw deny();
+}
+
 function snap(path, pending, fromCache) {
   const d = load()[path];
   return {
     id: path.split('/').pop(),
+    ref: { path },
     exists: () => d !== undefined,
-    data: () => (d === undefined ? undefined : JSON.parse(JSON.stringify(d))),
+    data: () => (d === undefined ? undefined : revive(JSON.parse(JSON.stringify(d)))),
     metadata: { hasPendingWrites: !!pending, fromCache: !!fromCache },
   };
 }
@@ -57,19 +252,27 @@ function notify(path, pending) {
 window.__fbStore = {
   get: p => load()[p],
   set: (p, d) => { const s = load(); s[p] = d; save(s); },
+  del: p => { const s = load(); delete s[p]; save(s); },
   all: () => load(),
   remoteSet(p, d, merge = true) { const s = load(); s[p] = merge ? deepMerge(s[p], d) : d; save(s); notify(p, false); },
+  /** Le temps passe pour le compteur de rythme : les derniers envois de cette personne datent d'une minute et demie. */
+  later(uid) { const s = load(); const r = s[`profiles/${uid}/meta/rate`]; if (r) { r.pa = { __ts: Date.now() - 90000 }; r.ca = { __ts: Date.now() - 90000 }; save(s); } },
   writes,
 };
 export function initializeFirestore() { return { kind: 'db' }; }
 export function getFirestore() { return { kind: 'db' }; }
+export async function waitForPendingWrites() { await ack(); }
+export async function terminate() { window.__fbClosed = true; }
+export async function clearIndexedDbPersistence() { localStorage.setItem('__fbcleared', '1'); }
 export function persistentLocalCache(o) { return o; }
 export function persistentMultipleTabManager() { return {}; }
 export function doc(db, ...parts) { return { path: parts.join('/') }; }
 export function collection(db, ...parts) { return { path: parts.join('/'), kind: 'collection' }; }
 export function orderBy(field, dir = 'asc') { return { kind: 'orderBy', field, dir }; }
 export function limit(n) { return { kind: 'limit', n }; }
-export function query(col, ...cons) { return { ...col, cons }; }
+export function where(field, op, value) { return { kind: 'where', field, op, value }; }
+export function startAfter(v) { return { kind: 'startAfter', v }; }
+export function query(col, ...cons) { return { ...col, cons: (col.cons || []).concat(cons) }; }
 /* Ce que la vraie bibliothèque refuse avant tout envoi, et qu'un bouchon trop tolérant laisserait passer en test
    pour échouer en ligne : un tableau placé directement dans un tableau (« Nested arrays are not supported »),
    une fonction, un nom de champ vide. Vérifié face au vrai SDK (10.8.1). Les valeurs undefined sont ignorées,
@@ -77,6 +280,10 @@ export function query(col, ...cons) { return { ...col, cons }; }
 function validate(value, path, inArray) {
   const fail = why => { const e = new Error(`Function setDoc() called with invalid data. ${why} (found in ${path || 'document'})`); e.code = 'invalid-argument'; e.name = 'FirebaseError'; throw e; };
   if (typeof value === 'function' || typeof value === 'symbol') fail('Unsupported field value: a function');
+  if (isSpecial(value)) {
+    if (inArray && value instanceof Op) fail('Field transforms are not supported inside arrays');
+    return;
+  }
   if (Array.isArray(value)) {
     if (inArray) fail('Nested arrays are not supported');
     value.forEach((v, i) => validate(v, `${path}[${i}]`, true));
@@ -90,40 +297,103 @@ function validate(value, path, inArray) {
   }
 }
 
-export async function setDoc(ref, data, opts) {
+/** Un envoi (une ou plusieurs écritures) : tout passe ou rien ne passe. */
+function commit(ops) {
   if (window.__fbDeny) throw deny();
-  validate(data, '', false);
-  check(ref.path, 'write');
-  const s = load();
-  const clean = JSON.parse(JSON.stringify(data));
-  s[ref.path] = opts && opts.merge ? deepMerge(s[ref.path], clean) : clean;
-  save(s);
-  writes.push({ path: ref.path, data: clean, merge: !!(opts && opts.merge) });
-  notify(ref.path, true);
-  setTimeout(() => notify(ref.path, false), 40);
+  const before = load();
+  const after = { ...before };
+  _now = Date.now();
+  try {
+    const kinds = [];
+    for (const op of ops) {
+      const prev = after[op.path];
+      if (op.type === 'delete') { kinds.push({ kind: 'delete', path: op.path, before: before[op.path] }); delete after[op.path]; continue; }
+      if (op.type === 'update') {
+        if (prev === undefined) throw Object.assign(new Error('No document to update: ' + op.path), { code: 'not-found', name: 'FirebaseError' });
+        after[op.path] = applyUpdate(prev, op.pairs);
+      } else if (op.opts && op.opts.merge) after[op.path] = deepMerge(prev, op.data);
+      else if (op.opts && op.opts.mergeFields) {
+        const next = isMap(prev) ? { ...prev } : {};
+        for (const f of op.opts.mergeFields) { if (op.data[f] === undefined) delete next[f]; else next[f] = enc(op.data[f], next[f]); }
+        after[op.path] = next;
+      } else after[op.path] = enc(op.data);
+      kinds.push({ kind: before[op.path] === undefined ? 'create' : 'update', path: op.path, before: before[op.path], after: after[op.path] });
+    }
+    const env = { before: p => before[p], after: p => after[p], now: _now };
+    for (const k of kinds) if (!allowed(k, env)) throw deny();
+    save(after);
+    for (const op of ops) {
+      if (op.type === 'delete') writes.push({ path: op.path, deleted: true });
+      else writes.push({ path: op.path, data: JSON.parse(JSON.stringify(op.type === 'update' ? after[op.path] : enc(op.dataForLog))), merge: !!(op.opts && op.opts.merge), ...(op.type === 'update' ? { update: true } : {}), ...(ops.length > 1 ? { batch: true } : {}) });
+    }
+  } finally { _now = 0; }
+  for (const op of ops) {
+    if (op.type === 'delete') continue;
+    notify(op.path, true);
+    setTimeout(() => notify(op.path, false), 40);
+  }
 }
-export async function deleteDoc(ref) {
-  check(ref.path, 'delete');
-  const s = load();
-  delete s[ref.path];
-  save(s);
-  writes.push({ path: ref.path, deleted: true });
+/* Pour le relevé des écritures, on garde ce que l'application a envoyé (sans les suppressions de champ) */
+const loggable = data => { const out = {}; for (const [k, v] of Object.entries(data)) if (!(v instanceof Op && v.kind === 'del')) out[k] = isMap(v) && !(v instanceof Date) ? loggable(v) : v; return out; };
+const setOp = (ref, data, opts) => { validate(data, '', false); return { type: 'set', path: ref.path, data, opts, dataForLog: loggable(data) }; };
+const updateOp = (ref, args) => { const pairs = pairsOf(args); pairs.forEach(([, v]) => validate(v, '', false)); return { type: 'update', path: ref.path, pairs }; };
+
+/**
+ * Comme le vrai Firestore : une écriture s'applique tout de suite sur l'appareil, mais sa promesse n'aboutit qu'une
+ * fois le serveur joint. Hors ligne, c'est au retour du réseau ; window.__fbHang simule un réseau qui ne répond pas.
+ */
+const ack = () => (window.__fbHang ? new Promise(() => {})
+  : navigator.onLine === false ? new Promise(r => window.addEventListener('online', () => setTimeout(r, 30), { once: true }))
+  : Promise.resolve());
+export async function setDoc(ref, data, opts) { commit([setOp(ref, data, opts)]); await ack(); }
+export async function updateDoc(ref, ...args) { commit([updateOp(ref, args)]); await ack(); }
+export async function deleteDoc(ref) { commit([{ type: 'delete', path: ref.path }]); await ack(); }
+export function writeBatch() {
+  const ops = [];
+  const b = {
+    set(ref, data, opts) { ops.push(setOp(ref, data, opts)); return b; },
+    update(ref, ...args) { ops.push(updateOp(ref, args)); return b; },
+    delete(ref) { ops.push({ type: 'delete', path: ref.path }); return b; },
+    async commit() { commit(ops.splice(0)); await ack(); },
+  };
+  return b;
 }
 export async function getDoc(ref) {
+  if (window.__fbHang) await new Promise(() => {});
   if (cfg().offline) { const e = new Error('offline'); e.code = 'unavailable'; throw e; }
-  check(ref.path, 'get');
+  checkRead('get', ref.path);
   return snap(ref.path, false, false);
 }
-export async function getDocs(q) {
-  check(q.path + '/x', 'list');
+function run(q) {
+  const cons = q.cons || [];
+  const lim = cons.find(c => c.kind === 'limit');
+  checkRead('list', q.path + '/x', lim ? lim.n : null);
   const s = load();
   const depth = q.path.split('/').length + 1;
-  let docs = Object.keys(s).filter(p => p.startsWith(q.path + '/') && p.split('/').length === depth).map(p => snap(p, false, false));
-  for (const c of q.cons || []) {
-    if (c.kind === 'orderBy') docs.sort((a, b) => { const x = a.data()[c.field], y = b.data()[c.field]; return (x > y ? 1 : x < y ? -1 : 0) * (c.dir === 'desc' ? -1 : 1); });
+  // Sans tri demandé, Firestore range par identifiant
+  let docs = Object.keys(s).filter(p => p.startsWith(q.path + '/') && p.split('/').length === depth).sort().map(p => snap(p, false, false));
+  for (const c of cons) {
+    if (c.kind === 'where') {
+      if (c.op === '==') docs = docs.filter(d => d.data()[c.field] === c.value);
+      else if (c.op === 'in') docs = docs.filter(d => c.value.includes(d.data()[c.field]));
+      else throw Object.assign(new Error('Bouchon : opérateur non géré ' + c.op), { code: 'invalid-argument' });
+    }
+    if (c.kind === 'orderBy') {
+      const byId = c.field && c.field.kind === 'documentId';
+      docs.sort((a, b) => { const x = byId ? a.id : a.data()[c.field], y = byId ? b.id : b.data()[c.field]; return (x > y ? 1 : x < y ? -1 : 0) * (c.dir === 'desc' ? -1 : 1); });
+    }
+    if (c.kind === 'startAfter') { const v = c.v && c.v.id ? c.v.id : c.v; docs = docs.filter(d => d.id > v); }
     if (c.kind === 'limit') docs = docs.slice(0, c.n);
   }
-  return { docs, size: docs.length, forEach: fn => docs.forEach(fn) };
+  return docs;
+}
+export async function getDocs(q) {
+  const docs = run(q);
+  return { docs, size: docs.length, empty: !docs.length, forEach: fn => docs.forEach(fn) };
+}
+export async function getCountFromServer(q) {
+  const n = run(q).length;
+  return { data: () => ({ count: n }) };
 }
 export function onSnapshot(ref, opts, next, error) {
   if (typeof opts === 'function') { error = next; next = opts; }
