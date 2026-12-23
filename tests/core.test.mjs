@@ -2096,3 +2096,145 @@ console.log('work.js, humour.js : types d\'écrit OK');
   assert.equal(P.fileName('', 'md'), 'texte.md');
 }
 console.log('paper.js : la feuille de l\'éditeur OK');
+
+// ── Les textes : appareil, compte, versions, deux appareils (texts.js) ─────
+{
+  const T = await import('../texts.js');
+  const HOUR = 3600000, DAY = 24 * HOUR;
+
+  // L'historique s'éclaircit avec l'âge, sans jamais perdre une version nommée
+  const now = Date.UTC(2026, 11, 20, 12, 0);
+  const list = [];
+  let n = 0;
+  const add = (age, k = 'auto') => list.push({ id: 'v' + String(++n).padStart(8, '0'), t: now - age, w: 100, n: k === 'named' ? 'Rendu' : '', k });
+  for (let m = 0; m < 24 * 6; m++) add(m * 10 * 60000);               // une toutes les dix minutes depuis hier
+  for (let d = 1; d < 14; d++) { add(d * DAY + HOUR); add(d * DAY + 2 * HOUR); }
+  for (let w = 2; w < 40; w++) { add(w * 7 * DAY + HOUR); add(w * 7 * DAY + 5 * HOUR); }
+  add(300 * DAY, 'named'); add(200 * DAY, 'named');
+  const drop = new Set(T.thinVersions(list, now, 1000));
+  const kept = list.filter(v => !drop.has(v.id));
+  const within = (a, b) => kept.filter(v => now - v.t >= a && now - v.t < b && v.k !== 'named').length;
+  assert.equal(within(0, 2 * HOUR), 12, 'tout sur deux heures');
+  assert.ok(within(2 * HOUR, DAY) >= 21 && within(2 * HOUR, DAY) <= 23, `une par heure : ${within(2 * HOUR, DAY)}`);
+  assert.ok(within(DAY, 14 * DAY) >= 13 && within(DAY, 14 * DAY) <= 14, `une par jour : ${within(DAY, 14 * DAY)}`);
+  assert.ok(within(14 * DAY, 400 * DAY) >= 37 && within(14 * DAY, 400 * DAY) <= 40, `une par semaine : ${within(14 * DAY, 400 * DAY)}`);
+  const capped = new Set(T.thinVersions(list, now));
+  const left = list.filter(v => !capped.has(v.id));
+  assert.equal(left.length, T.MAX_VERSIONS);
+  assert.equal(left.filter(v => v.k === 'named').length, 2, 'les versions nommées restent');
+  assert.ok(left.some(v => v.t === now), 'la plus récente aussi');
+  assert.deepEqual(T.thinVersions([], now), []);
+
+  // Une base de compte de poche : mêmes appels que Firestore, réponses dans le désordre
+  class Bytes { constructor(u) { this.u = u; } static fromUint8Array(u) { return new Bytes(u.slice()); } toUint8Array() { return this.u; } }
+  const cloud = new Map();
+  const calls = [];
+  const snapOf = p => ({ id: p.split('/').pop(), exists: () => cloud.has(p), data: () => cloud.get(p) });
+  const fs = {
+    Bytes,
+    doc: (db, ...segs) => ({ path: segs.join('/') }),
+    collection: (db, ...segs) => ({ path: segs.join('/') }),
+    setDoc: (ref, data, opts) => {
+      calls.push([ref.path, data.rev]);
+      cloud.set(ref.path, opts && opts.merge ? { ...cloud.get(ref.path), ...data } : { ...data });
+      return new Promise(r => setTimeout(r, Math.random() * 12));
+    },
+    deleteDoc: async ref => { cloud.delete(ref.path); },
+    getDoc: async ref => snapOf(ref.path),
+    getDocs: async c => ({ docs: [...cloud.keys()].filter(p => p.startsWith(c.path + '/') && p.split('/').length === c.path.split('/').length + 1).map(snapOf) }),
+  };
+  let clock = 1000;
+  const device = (dev, uid = 'moi') => T.createTexts({ fs, db: {}, uid, dev, now: () => ++clock });
+  const docOf = text => ({ type: 'doc', content: [{ type: 'paragraph', attrs: { align: null }, content: [{ type: 'text', text }] }] });
+  const words = d => d.content.map(b => (b.content || []).map(x => x.text).join('')).join(' ').trim().split(/\s+/).length;
+  const save = (t, ch, text) => t.save(ch, { doc: docOf(text), w: words(docOf(text)), c: text.length, title: 'Chapitre' });
+  const textIn = rec => rec.doc.content[0].content[0].text;
+  const long = 'La recherche avance par petites touches, et chaque journée ajoute quelques lignes. '.repeat(400);
+
+  // Sur l'appareil seulement : rien ne part
+  const a = device('appareila');
+  await a.open();
+  assert.equal(a.volatile, true, 'ici, pas de base : les textes tiennent en mémoire');
+  await a.setMode('device');
+  await save(a, 'c1', long);
+  assert.equal(await a.push('c1'), 'device');
+  assert.equal(cloud.size, 0);
+
+  // Dans le compte : compressé, relu à l'identique sur un autre appareil
+  await a.setMode('account', { all: true });
+  assert.equal(await a.push('c1'), 'saved');
+  assert.equal(await a.push('c1'), 'clean');
+  assert.equal(await a.push('nulle-part'), 'none');
+  const stored = cloud.get('users/moi/texts/c1');
+  assert.ok(stored.z instanceof Bytes && stored.body === undefined, 'compressé');
+  assert.ok(stored.z.u.length < long.length / 4, `${stored.z.u.length} octets pour ${long.length} caractères`);
+  const b = device('appareilb');
+  await b.open();
+  await b.setMode('account');
+  const first = await b.refresh('c1');
+  assert.deepEqual([first.kind, textIn(first.rec)], ['first', long]);
+  assert.equal((await b.refresh('c1')).kind, 'none', 'rien de neuf la seconde fois');
+
+  // Des envois rapprochés partent dans l'ordre : le dernier texte est celui qui reste
+  calls.length = 0;
+  const sends = [];
+  for (let i = 1; i <= 6; i++) { await save(a, 'c1', `${long} version ${i}`); sends.push(a.push('c1')); }
+  await Promise.all(sends);
+  const revs = calls.filter(c => c[0] === 'users/moi/texts/c1').map(c => c[1]);
+  assert.deepEqual(revs, revs.slice().sort((x, y) => x - y), 'numéros croissants');
+  const upd = await b.refresh('c1');
+  assert.equal(upd.kind, 'remote');
+  assert.match(textIn(upd.rec), /version 6$/);
+
+  // Les deux ont écrit : le plus récent reste, l'autre entre dans l'historique, ici et dans le compte
+  await save(b, 'c1', 'Écrit sur B, plus tôt.');
+  await save(a, 'c1', 'Écrit sur A, plus tard.');
+  await a.push('c1');
+  const clash = await b.refresh('c1');
+  assert.deepEqual([clash.kind, textIn(clash.rec)], ['took', 'Écrit sur A, plus tard.']);
+  const [lost] = await b.versions('c1');
+  assert.equal(lost.n, 'Cet appareil, avant la mise à jour');
+  assert.equal((await b.version('c1', lost.id)).content[0].content[0].text, 'Écrit sur B, plus tôt.');
+  await b.push('c1');
+  const seen = await a.refresh('c1');
+  assert.equal(textIn(seen.rec), 'Écrit sur A, plus tard.');
+  assert.ok((await a.versions('c1')).some(v => v.id === lost.id), 'l\'autre appareil voit la copie');
+  assert.equal((await a.version('c1', lost.id)).content[0].content[0].text, 'Écrit sur B, plus tôt.', 'et peut la relire');
+
+  // Nommer, retirer une version : le compte suit
+  const kept1 = await a.snapshot('c1', 'named', 'Envoyé');
+  await a.push('c1');
+  assert.ok(cloud.has(`users/moi/texts/c1/v/${kept1.id}`));
+  await a.renameVersion('c1', kept1.id, 'Envoyé le 20');
+  await a.push('c1');
+  assert.equal(cloud.get(`users/moi/texts/c1/v/${kept1.id}`).n, 'Envoyé le 20');
+  assert.ok(cloud.get(`users/moi/texts/c1/v/${kept1.id}`).z, 'renommer ne touche pas au texte');
+  await a.removeVersion('c1', kept1.id);
+  await a.push('c1');
+  assert.equal(cloud.has(`users/moi/texts/c1/v/${kept1.id}`), false);
+  assert.equal(cloud.get('users/moi/texts/c1').vers.some(v => v.id === kept1.id), false);
+
+  // Un texte du compte illisible ici (site plus récent ailleurs, contenu abîmé) n'est jamais remplacé
+  for (const bad of [{ v: 99, body: '{}' }, { v: 1, z: Bytes.fromUint8Array(new Uint8Array([1, 2, 3])) }, { v: 1, body: 'pas du JSON' }]) {
+    const doc = { ...bad, rev: 50, at: 1, w: 9, c: 9, dev: 'x', title: 'T', vers: [] };
+    cloud.set('users/moi/texts/c2', doc);
+    await save(a, 'c2', 'Texte d\'ici.');
+    assert.equal((await a.refresh('c2')).kind, 'blocked');
+    assert.equal(await a.push('c2'), 'blocked');
+    assert.equal(cloud.get('users/moi/texts/c2'), doc, 'le texte du compte n\'a pas bougé');
+    assert.equal(textIn(await a.load('c2')), 'Texte d\'ici.', 'celui de l\'appareil non plus');
+  }
+
+  // Chacun ses textes, et tout s'efface quand on le demande
+  const other = device('appareila', 'toi');
+  await other.open();
+  await other.setMode('account');
+  assert.equal(await other.load('c1'), null);
+  await save(other, 'c1', 'À moi seul.');
+  await other.push('c1');
+  await a.wipeCloud();
+  await a.wipeLocal();
+  assert.deepEqual([...cloud.keys()], ['users/toi/texts/c1'], 'versions comprises, et rien de l\'autre compte');
+  assert.equal((await a.all()).size, 0);
+}
+console.log('texts.js : textes, versions et deux appareils OK');
