@@ -22,7 +22,7 @@
 import { cleanDoc } from './paper.js';
 
 const DB_NAME = 'jdb-texts';
-const MAX_BODY = 900000;          // un document Firestore tient 1 Mio : au-delà, le texte reste sur l'appareil
+const MAX_BODY = 900000;          // en octets : un document Firestore tient 1 Mio ; au-delà, le texte reste sur l'appareil
 export const MAX_VERSIONS = 40;
 const DAY = 86400000;
 
@@ -55,6 +55,9 @@ const mergeVers = (a, b) => {
   for (const v of [...cleanVers(a), ...cleanVers(b)]) if (!m.has(v.id)) m.set(v.id, v);
   return [...m.values()].sort((x, y) => y.t - x.t);
 };
+
+/** Le texte tient-il dans un document du compte ? La limite est en octets : un caractère accentué en prend deux, un idéogramme trois. */
+const fits = body => body.length <= MAX_BODY && (body.length * 3 <= MAX_BODY || new TextEncoder().encode(body).length <= MAX_BODY);
 
 const versionId = t => t.toString(36).padStart(9, '0') + Math.random().toString(36).slice(2, 6).padEnd(4, '0');
 
@@ -90,52 +93,108 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
         if (!d.objectStoreNames.contains('docs')) d.createObjectStore('docs', { keyPath: 'k' });
         if (!d.objectStoreNames.contains('vers')) d.createObjectStore('vers', { keyPath: 'k' });
       };
-      req.onsuccess = () => { idb = req.result; idb.onversionchange = () => { idb.close(); idb = null; }; resolve(true); };
+      req.onsuccess = () => {
+        idb = req.result;
+        idb.onversionchange = () => { idb.close(); idb = null; };
+        idb.onclose = () => { idb = null; };           // connexion coupée par le navigateur : la prochaine demande la rouvre
+        resolve(true);
+      };
       req.onerror = () => { volatile = true; resolve(false); };
       req.onblocked = () => { volatile = true; resolve(false); };
     });
   }
-  const tx = (store, rw, fn) => open().then(ok => {
-    if (!ok || !idb) return fn(null);
-    return new Promise((resolve, reject) => {
-      let out;
+  /** Une transaction ; run(null) quand la base est indisponible (les textes vivent alors en mémoire). */
+  async function tx(stores, rw, run) {
+    for (let i = 0; ; i++) {
+      if (!(await open()) || !idb) return run(null);
       let t;
-      try { t = idb.transaction(store, rw ? 'readwrite' : 'readonly'); } catch (e) { reject(e); return; }
-      t.oncomplete = () => resolve(out);
-      t.onerror = () => reject(t.error);
-      t.onabort = () => reject(t.error || new Error('abort'));
-      const r = fn(t.objectStore(store));
-      if (r && 'onsuccess' in r) r.onsuccess = () => { out = r.result; };
-      else out = r;
-    });
+      try { t = idb.transaction(stores, rw ? 'readwrite' : 'readonly'); } catch (e) {
+        idb = null;                                    // connexion morte sans prévenir (mise en veille, Safari) : on la rouvre une fois
+        if (i) throw e;
+        continue;
+      }
+      return new Promise((resolve, reject) => {
+        const box = { out: undefined, fail: null };
+        t.oncomplete = () => resolve(box.out);
+        t.onerror = () => reject(box.fail || t.error);
+        t.onabort = () => reject(box.fail || t.error || new Error('abort'));
+        run(t, box);
+      });
+    }
+  }
+  const read = (store, ask, inMem) => tx(store, false, (t, box) => {
+    if (!t) return inMem();
+    const r = ask(t.objectStore(store));
+    r.onsuccess = () => { box.out = r.result; };
   });
-  const get = (store, key) => tx(store, false, s => (s ? s.get(key) : mem[store].get(key))).then(v => v || null);
-  const put = (store, val) => tx(store, true, s => { if (s) s.put(val); else mem[store].set(val.k, val); });
-  const del = (store, key) => tx(store, true, s => { if (s) s.delete(key); else mem[store].delete(key); });
-  const range = (store, prefix) => tx(store, false, s => {
-    if (!s) return [...mem[store].values()].filter(v => v.k.startsWith(prefix));
-    return s.getAll(IDBKeyRange.bound(prefix, prefix + '\uffff'));
-  }).then(v => v || []);
+  const get = (store, key) => read(store, s => s.get(key), () => mem[store].get(key)).then(v => v || null);
+  const put = (store, val) => tx(store, true, t => { if (t) t.objectStore(store).put(val); else mem[store].set(val.k, val); });
+  const del = (store, key) => tx(store, true, t => { if (t) t.objectStore(store).delete(key); else mem[store].delete(key); });
+  const range = (store, prefix) => read(store, s => s.getAll(IDBKeyRange.bound(prefix, prefix + '\uffff')),
+    () => [...mem[store].values()].filter(v => v.k.startsWith(prefix))).then(v => v || []);
 
   const load = ch => get('docs', dk(ch));
-  const store = rec => put('docs', rec).then(() => rec);
+
+  /**
+   * Lit et réécrit la fiche d'un texte d'un seul tenant. L'enregistrement d'une frappe, la fin d'un envoi et une
+   * reprise du compte peuvent tomber au même moment : lire puis écrire en deux temps laisserait l'un effacer ce que
+   * l'autre vient d'enregistrer. fn(fiche ou null, versions) rend la nouvelle fiche, ou null pour ne rien changer ;
+   * versions.put / versions.del touchent à l'historique dans le même geste. Renvoie la fiche telle qu'elle est ensuite.
+   */
+  const change = (ch, fn) => tx(['docs', 'vers'], true, (t, box) => {
+    const key = dk(ch);
+    if (!t) {
+      const old = mem.docs.get(key) || null;
+      const next = fn(old, { put: r => mem.vers.set(r.k, r), del: k => mem.vers.delete(k) });
+      if (next) mem.docs.set(key, next);
+      return next || old;
+    }
+    const docs = t.objectStore('docs');
+    const vers = t.objectStore('vers');
+    const req = docs.get(key);
+    req.onsuccess = () => {
+      const old = req.result || null;
+      let next = null;
+      try { next = fn(old, { put: r => vers.put(r), del: k => vers.delete(k) }); } catch (e) { box.fail = e; t.abort(); return; }
+      if (next) docs.put(next);
+      box.out = next || old;
+    };
+    return undefined;
+  });
 
   /** Enregistre le texte en cours sur l'appareil. */
-  async function save(ch, { doc, w, c, title }) {
-    const old = await load(ch);
+  const save = (ch, { doc, w, c, title }) => change(ch, old => {
     const rec = { ...(old || { rev: 0, vers: [] }), k: dk(ch), uid, ch, doc, w, c, at: now(), dirty: true };
     if (typeof title === 'string') rec.title = title.slice(0, 300);   // pour retrouver un texte dont le chapitre a quitté le plan
-    return store(rec);
-  }
+    return rec;
+  });
 
   /** Change un champ annexe de la fiche (repère du jour, etc.) sans toucher au texte. */
-  async function patch(ch, fields) {
-    const old = await load(ch);
-    if (!old) return null;
-    return store({ ...old, ...fields });
-  }
+  const patch = (ch, fields) => change(ch, old => (old ? { ...old, ...fields } : null));
 
   /* ---------- versions ---------- */
+  const versionOf = (t, w, n, k) => ({ id: versionId(t), t, w: Math.max(0, Math.round(Number(w) || 0)), n: String(n || '').trim().slice(0, 80), k });
+  const sendVersion = (ch, v, body) => {
+    if (mode === 'account' && fits(body)) fs.setDoc(cloudVer(ch, v.id), { t: v.t, w: v.w, n: v.n, k: v.k, body }).catch(() => {});
+  };
+
+  /** Une version de plus : son texte et sa ligne dans la liste, ensemble. L'historique s'éclaircit au passage. */
+  async function addVersion(ch, v, body) {
+    let gone = [];
+    const rec = await change(ch, (old, vers) => {
+      if (!old) return null;
+      vers.put(verRec(ch, v, body));
+      const list = mergeVers([v], old.vers);
+      gone = thinVersions(list, v.t).filter(id => id !== v.id);
+      for (const id of gone) vers.del(vk(ch, id));
+      return { ...old, vers: list.filter(x => !gone.includes(x.id)), vd: old.vd || mode === 'account' };
+    });
+    if (!rec) return null;
+    sendVersion(ch, v, body);
+    if (mode === 'account') for (const id of gone) fs.deleteDoc(cloudVer(ch, id)).catch(() => {});
+    return v;
+  }
+
   async function snapshot(ch, kind = 'auto', name = '') {
     const rec = await load(ch);
     if (!rec || !rec.doc || !(rec.w > 0)) return null;
@@ -146,35 +205,13 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
       const prev = await get('vers', vk(ch, last.id));
       if (prev && prev.body === body) return null;
     }
-    const t = now();
-    const v = { id: versionId(t), t, w: rec.w, n: String(name || '').trim().slice(0, 80), k: kind };
-    await put('vers', verRec(ch, v, body));
-    let vers = mergeVers([v], rec.vers);
-    const gone = thinVersions(vers, t);
-    for (const id of gone) await del('vers', vk(ch, id));
-    vers = vers.filter(x => !gone.includes(x.id));
-    await store({ ...rec, vers, vd: rec.vd || mode === 'account' });
-    if (mode === 'account' && body.length <= MAX_BODY) {
-      fs.setDoc(cloudVer(ch, v.id), { t: v.t, w: v.w, n: v.n, k: v.k, body }).catch(() => {});
-      for (const id of gone) fs.deleteDoc(cloudVer(ch, id)).catch(() => {});
-    }
-    return v;
+    return addVersion(ch, versionOf(now(), rec.w, name, kind), body);
   }
 
   const versions = ch => load(ch).then(rec => cleanVers(rec && rec.vers));
 
   /** Garde dans l'historique une copie d'un texte donné (ce qui était à l'écran quand le compte a pris le dessus). */
-  async function keep(ch, doc, w, name) {
-    const rec = await load(ch);
-    if (!rec) return null;
-    const t = now();
-    const v = { id: versionId(t), t, w: Math.max(0, Math.round(Number(w) || 0)), n: String(name || '').trim().slice(0, 80), k: 'other' };
-    const body = JSON.stringify(doc);
-    await put('vers', verRec(ch, v, body));
-    await store({ ...rec, vers: mergeVers([v], rec.vers), vd: rec.vd || mode === 'account' });
-    if (mode === 'account' && body.length <= MAX_BODY) fs.setDoc(cloudVer(ch, v.id), { t: v.t, w: v.w, n: v.n, k: v.k, body }).catch(() => {});
-    return v;
-  }
+  const keep = (ch, doc, w, name) => addVersion(ch, versionOf(now(), w, name, 'other'), JSON.stringify(doc));
 
   /** Le texte d'une version : sur l'appareil, sinon dans le compte. */
   async function version(ch, id) {
@@ -190,48 +227,53 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
   }
 
   async function renameVersion(ch, id, name) {
-    const rec = await load(ch);
-    if (!rec) return;
     const n = String(name || '').trim().slice(0, 80);
-    const vers = cleanVers(rec.vers).map(v => (v.id === id ? { ...v, n, k: n ? 'named' : v.k === 'named' ? 'auto' : v.k } : v));
-    await store({ ...rec, vers, vd: rec.vd || mode === 'account' });
     const local = await get('vers', vk(ch, id));
-    if (local) await put('vers', { ...local, n });
-    if (mode === 'account') fs.setDoc(cloudVer(ch, id), { n, k: n ? 'named' : 'auto' }, { merge: true }).catch(() => {});
+    const rec = await change(ch, (old, vers) => {
+      if (!old) return null;
+      if (local) vers.put({ ...local, n });
+      return { ...old, vers: cleanVers(old.vers).map(v => (v.id === id ? { ...v, n, k: n ? 'named' : v.k === 'named' ? 'auto' : v.k } : v)), vd: old.vd || mode === 'account' };
+    });
+    if (rec && mode === 'account') fs.setDoc(cloudVer(ch, id), { n, k: n ? 'named' : 'auto' }, { merge: true }).catch(() => {});
   }
 
   async function removeVersion(ch, id) {
-    const rec = await load(ch);
-    if (rec) await store({ ...rec, vers: cleanVers(rec.vers).filter(v => v.id !== id), vd: rec.vd || mode === 'account' });
-    await del('vers', vk(ch, id));
+    await change(ch, (old, vers) => {
+      vers.del(vk(ch, id));
+      return old ? { ...old, vers: cleanVers(old.vers).filter(v => v.id !== id), vd: old.vd || mode === 'account' } : null;
+    });
     if (mode === 'account') fs.deleteDoc(cloudVer(ch, id)).catch(() => {});
   }
 
   /* ---------- dans le compte ---------- */
   /**
-   * Envoie le texte au compte s'il a changé. Renvoie 'device' (rien à envoyer : mode appareil), 'clean', 'too-big',
-   * 'offline' (parti dès le retour du réseau) ou une promesse résolue en 'saved' | 'failed'.
+   * Envoie le texte au compte s'il a changé. Promesse de l'état final : 'device' (mode appareil, rien à envoyer),
+   * 'none' (pas de texte ici), 'clean' (le compte a déjà tout), 'too-big', 'saved' ou 'failed'. Elle attend la réponse
+   * du serveur, donc le retour du réseau s'il manque (tell('offline') prévient alors tout de suite) : rien de ce qui
+   * enregistre sur l'appareil ne doit attendre après elle.
    */
-  async function push(ch) {
+  async function push(ch, tell = () => {}) {
     if (mode !== 'account') return 'device';
-    const rec = await load(ch);
-    if (!rec || !(rec.dirty || rec.vd)) return 'clean';
-    const body = JSON.stringify(rec.doc);
-    if (body.length > MAX_BODY) return 'too-big';
-    const rev = (rec.rev || 0) + 1;
-    const sentAt = rec.at;
+    let what = 'none';
+    let body = '';
+    const rec = await change(ch, old => {
+      if (!old) return null;
+      if (!(old.dirty || old.vd)) { what = 'clean'; return null; }
+      body = JSON.stringify(old.doc);
+      if (!fits(body)) { what = 'too-big'; return null; }
+      what = 'send';
+      return { ...old, rev: (old.rev || 0) + 1 };      // pris tout de suite : un second envoi avant la réponse du serveur porte le suivant
+    });
+    if (what !== 'send') return what;
     const ids = list => cleanVers(list).map(v => v.id + v.n).join(' ');
+    const sentAt = rec.at;
     const sentVers = ids(rec.vers);
-    const write = fs.setDoc(cloudDoc(ch), { v: 1, body, w: rec.w, c: rec.c, at: rec.at, rev, dev, title: rec.title || '', vers: cleanVers(rec.vers).slice(0, MAX_VERSIONS) });
-    // Le numéro est pris tout de suite : un second envoi avant la réponse du serveur porte le suivant
-    await store({ ...rec, rev });
-    const done = write.then(async () => {
-      const cur = await load(ch);
+    const done = fs.setDoc(cloudDoc(ch), { v: 1, body, w: rec.w, c: rec.c, at: rec.at, rev: rec.rev, dev, title: rec.title || '', vers: cleanVers(rec.vers).slice(0, MAX_VERSIONS) }).then(async () => {
       // Ce qui a changé pendant l'envoi (texte ou versions) reste à envoyer
-      if (cur) await store({ ...cur, dirty: cur.at === sentAt ? false : cur.dirty, vd: ids(cur.vers) === sentVers ? false : cur.vd });
+      await change(ch, cur => (cur ? { ...cur, dirty: cur.at === sentAt ? false : cur.dirty, vd: ids(cur.vers) === sentVers ? false : cur.vd } : null));
       return 'saved';
     }, () => 'failed');
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'offline';
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) tell('offline');
     return done;
   }
 
@@ -242,42 +284,45 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
    * l'historique · 'took' les deux avaient changé, celui du compte est repris, celui de l'appareil est dans l'historique.
    */
   async function mergeNow(ch, d) {
-    const local = await load(ch);
-    if (!d || typeof d.body !== 'string' || !Number.isFinite(d.rev)) return { kind: 'none', rec: local };
-    const remote = parseBody(d.body);
-    if (!remote) return { kind: 'none', rec: local };
-    const vers = mergeVers(local && local.vers, d.vers);
-    const fresh = {
-      k: dk(ch), uid, ch, doc: remote, w: Math.round(Number(d.w) || 0), c: Math.round(Number(d.c) || 0), at: Number(d.at) || now(),
-      rev: d.rev, dirty: false, vd: false, vers, base: null, title: typeof d.title === 'string' ? d.title.slice(0, 300) : '',
-    };
-    if (!local) return { kind: 'first', rec: await store(fresh) };
-    const lrev = local.rev || 0;
-    if (JSON.stringify(local.doc) === d.body) {
-      // Le même texte : on ne retient que le numéro et la liste des versions
-      if (d.rev > lrev || vers.length !== cleanVers(local.vers).length) return { kind: 'none', rec: await store({ ...local, rev: Math.max(lrev, d.rev), vers }) };
-      return { kind: 'none', rec: local };
-    }
-    if (!(local.w > 0)) return { kind: 'remote', rec: await store({ ...fresh, rev: Math.max(lrev, d.rev) }) };   // rien à perdre ici
-    if (d.dev === dev && d.rev <= lrev) return { kind: 'none', rec: local };      // l'écho d'un de nos propres envois
-    if (d.rev > lrev && !local.dirty) return { kind: 'remote', rec: await store(fresh) };
-    const tag = `${d.dev || ''}:${d.rev}:${Number(d.at) || 0}`;
-    if (local.seen === tag) return { kind: 'none', rec: local };                 // ce conflit-là est déjà réglé
-    // Les deux ont changé (ou un autre appareil a écrit par-dessus notre envoi) : le plus récent reste le texte
-    // en cours, l'autre entre dans l'historique, sur l'appareil et dans le compte
-    const t = now();
-    const rev = Math.max(lrev, d.rev);
-    const keepLocal = (local.at || 0) >= (Number(d.at) || 0);
-    const v = keepLocal
-      ? { id: versionId(t), t, w: fresh.w, n: 'Autre appareil', k: 'other' }
-      : { id: versionId(t), t, w: local.w, n: 'Cet appareil, avant la mise à jour', k: 'other' };
-    const body = keepLocal ? d.body : JSON.stringify(local.doc);
-    await put('vers', verRec(ch, v, body));
-    if (mode === 'account' && body.length <= MAX_BODY) fs.setDoc(cloudVer(ch, v.id), { t: v.t, w: v.w, n: v.n, k: v.k, body }).catch(() => {});
-    const all = mergeVers([v], vers);
-    if (keepLocal) return { kind: 'kept', rec: await store({ ...local, rev, vers: all, dirty: true, seen: tag }) };
-    // Le texte repris est celui du compte : seul l'historique (la copie de ce qui était ici) reste à envoyer
-    return { kind: 'took', rec: await store({ ...fresh, rev, vers: all, vd: true, seen: tag }) };
+    const remote = d && typeof d.body === 'string' && Number.isFinite(d.rev) ? parseBody(d.body) : null;
+    if (!remote) return { kind: 'none', rec: await load(ch) };
+    let kind = 'none';
+    let copy = null;                    // le texte qui entre dans l'historique : { v, body }
+    const rec = await change(ch, (local, store) => {
+      const vers = mergeVers(local && local.vers, d.vers);
+      const fresh = {
+        k: dk(ch), uid, ch, doc: remote, w: Math.round(Number(d.w) || 0), c: Math.round(Number(d.c) || 0), at: Number(d.at) || now(),
+        rev: d.rev, dirty: false, vd: false, vers, base: null, title: typeof d.title === 'string' ? d.title.slice(0, 300) : '',
+      };
+      fresh.tr = fresh.at;              // rien de ce texte n'est à porter au journal d'ici
+      if (!local) { kind = 'first'; return fresh; }
+      const lrev = local.rev || 0;
+      if (JSON.stringify(local.doc) === d.body) {
+        // Le même texte : on ne retient que le numéro et la liste des versions ; rien de ce texte n'attend plus d'être envoyé
+        if (d.rev <= lrev && !local.dirty && vers.length === cleanVers(local.vers).length) return null;
+        return { ...local, rev: Math.max(lrev, d.rev), dirty: false, vers };
+      }
+      if (!(local.w > 0)) { kind = 'remote'; return { ...fresh, rev: Math.max(lrev, d.rev) }; }   // rien à perdre ici
+      if (d.dev === dev && d.rev <= lrev) return null;                       // l'écho d'un de nos propres envois
+      if (d.rev > lrev && !local.dirty) { kind = 'remote'; return fresh; }
+      const tag = `${d.dev || ''}:${d.rev}:${Number(d.at) || 0}`;
+      if (local.seen === tag) return null;                                   // ce conflit-là est déjà réglé
+      // Les deux ont changé (ou un autre appareil a écrit par-dessus notre envoi) : le plus récent reste le texte
+      // en cours, l'autre entre dans l'historique, sur l'appareil et dans le compte
+      const rev = Math.max(lrev, d.rev);
+      const mine = (local.at || 0) >= (Number(d.at) || 0);
+      copy = mine
+        ? { v: versionOf(now(), fresh.w, 'Autre appareil', 'other'), body: d.body }
+        : { v: versionOf(now(), local.w, 'Cet appareil, avant la mise à jour', 'other'), body: JSON.stringify(local.doc) };
+      store.put(verRec(ch, copy.v, copy.body));
+      const all = mergeVers([copy.v], vers);
+      if (mine) { kind = 'kept'; return { ...local, rev, vers: all, dirty: true, seen: tag }; }
+      // Le texte repris est celui du compte : seul l'historique (la copie de ce qui était ici) reste à envoyer
+      kind = 'took';
+      return { ...fresh, rev, vers: all, vd: true, seen: tag };
+    });
+    if (copy) sendVersion(ch, copy.v, copy.body);
+    return { kind, rec };
   }
 
   /** La même chose, une reprise à la fois ; l'écran est prévenu quand c'est le chapitre ouvert qui change. */
@@ -333,7 +378,10 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
       const r = await merge(d.id, d.data());
       if (r.kind !== 'none') n++;
     }
-    for (const rec of (await all()).values()) if ((rec.dirty || rec.vd) && rec.w > 0) await push(rec.ch);
+    // Tous les envois partent d'un coup : si le réseau tombe au milieu, ils sont déjà dans la file de Firestore
+    const sent = [];
+    for (const rec of (await all()).values()) if ((rec.dirty || rec.vd) && rec.w > 0) sent.push(push(rec.ch));
+    await Promise.all(sent);
     return n;
   }
 
@@ -344,15 +392,14 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     return out;
   }
 
-  /** Passe d'un mode à l'autre. Vers le compte : tout ce qui est sur l'appareil y est envoyé. */
-  async function setMode(next, { sync = false } = {}) {
+  /**
+   * Passe d'un mode à l'autre. all (premier passage vers le compte) : tout ce qui est sur l'appareil est à envoyer.
+   * L'envoi lui-même se fait par sync(), qui rapproche d'abord chaque texte de ce que le compte contient déjà.
+   */
+  async function setMode(next, { all: every = false } = {}) {
     mode = next === 'account' ? 'account' : 'device';
-    if (!sync || mode !== 'account') return;
-    for (const rec of (await all()).values()) {
-      if (!(rec.w > 0)) continue;
-      await store({ ...rec, dirty: true });
-      await push(rec.ch);
-    }
+    if (!every || mode !== 'account') return;
+    for (const rec of (await all()).values()) if (rec.w > 0) await patch(rec.ch, { dirty: true });
   }
 
   /** Retire les textes du compte (ils restent sur l'appareil). */

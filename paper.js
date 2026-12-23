@@ -338,8 +338,9 @@ function blockOf(p, S, heads, counter) {
 const round2 = v => Math.round(v * 100) / 100;
 
 /**
- * La mesure d'un texte : { words, chars, notes, pages, total, heads, breaks, empty }.
+ * La mesure d'un texte : { words, chars, notes, pages, solid, total, heads, breaks, empty }.
  *   pages   longueur du texte en pages (2,6 : il s'arrête aux six dixièmes de la troisième page)
+ *   solid   la même sans le blanc laissé par les sauts de page : ce que le journal compte comme écrit
  *   total   nombre de pages entières qu'il occupe
  *   heads   ses titres : [{ level, title, id, at: position en pages, block: rang du paragraphe }]
  *   breaks  où s'ouvre chaque page à partir de la deuxième : [rang du paragraphe, ligne, lignes du paragraphe]
@@ -360,7 +361,7 @@ export function measure(doc, layout, opts = {}) {
   }
   const empty = words === 0 && chars === 0;
   const heads = [];
-  if (empty) return { words: 0, chars: 0, notes, pages: 0, total: 0, heads, breaks: [], empty: true };
+  if (empty) return { words: 0, chars: 0, notes, pages: 0, solid: 0, total: 0, heads, breaks: [], empty: true };
 
   const blocks = [];
   const lead = opts.title ? 1 : 0;
@@ -377,7 +378,7 @@ export function measure(doc, layout, opts = {}) {
   heads.forEach((h, i) => { h.at = lay.starts[i]; });
   return {
     words, chars, notes,
-    pages: round2(lay.end), total: lay.total, heads,
+    pages: round2(lay.end), solid: round2(Math.max(0, lay.end - lay.gap)), total: lay.total, heads,
     breaks: lay.breaks.filter(b => b[0] >= lead).map(b => [b[0] - lead, b[1], b[2]]),
     empty: false,
   };

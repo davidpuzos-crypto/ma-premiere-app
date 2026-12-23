@@ -649,7 +649,8 @@ async function googleSignIn() {
 
 async function signOutUser() {
   if (!confirm('Se déconnecter ?')) return;
-  if (_writer) await _writer.flush().catch(() => {});   // le texte en cours d'écriture d'abord
+  // Le texte en cours d'écriture d'abord ; ce qui n'aurait pas eu le temps de partir attend la prochaine connexion
+  if (_writer) await _writer.flush().then(() => _writer && _writer.sent(4000)).catch(() => {});
   if (_saveTimer) saveNow();
   try { await signOut(auth); }
   catch (e) { toast('Erreur lors de la déconnexion', ''); }
@@ -6351,8 +6352,8 @@ function writerKeepPages(chId, keep) {
 }
 
 /** Le journal du jour suit l'éditeur : pages écrites (coupes déduites), retravaillées, coupées. Des écarts, positifs ou non. */
-function writerCredit(net, reworked, cut) {
-  const day = todayKey();
+function writerCredit(net, reworked, cut, on) {
+  const day = isDayKey(on) ? on : todayKey();
   if (net) addActivity(net, day);
   for (const [field, v] of [['rework', reworked], ['cuts', cut]]) {
     if (!v) continue;
@@ -6380,8 +6381,8 @@ function addWritingTime(a, b) {
   return changed;
 }
 
-/** Un chapitre créé depuis l'éditeur (id : celui d'un texte resté sans chapitre, pour le lui rendre). */
-function writerAddChapter(title, id) {
+/** Un chapitre créé depuis l'éditeur (id : celui d'un texte resté sans chapitre, pour le lui rendre ; first : en tête du plan). */
+function writerAddChapter(title, id, first = false) {
   const t = String(title || '').trim().slice(0, 300);
   if (!t) return null;
   const wanted = cleanId(id);
@@ -6390,7 +6391,7 @@ function writerAddChapter(title, id) {
     id: wanted && !taken ? wanted : uid(), title: t, expanded: true,
     targetPages: avgTarget(state.chapters.map(c => chapterStats(c).tP), 20), writtenPages: 0, subsections: [],
   };
-  state.chapters.push(ch);
+  if (first) state.chapters.unshift(ch); else state.chapters.push(ch);
   saveNow();
   writerRenderSoon();
   return ch.id;
@@ -6422,16 +6423,22 @@ async function restoreTexts(map) {
     const [texts, P] = await Promise.all([textsStore(), import('./paper.js')]);
     if (_writer) await _writer.flush();
     let n = 0;
+    let reach = texts.mode === 'account' && navigator.onLine !== false;     // le compte répond-il ?
     for (const [id, t] of Object.entries(map).slice(0, 500)) {
       if (!id || cleanId(id) !== id || !isObj(t)) continue;
       const doc = P.cleanDoc(t.doc);
       const c = P.count(doc);
       if (!c.words) continue;
+      // Le compte a peut-être un texte que cet appareil n'a jamais vu : on le reprend d'abord, pour qu'il aille lui
+      // aussi dans l'historique au lieu d'être écrasé
+      const known = reach ? await texts.refresh(id) : null;
+      if (!known) reach = false;                  // pas de réponse : inutile d'attendre autant pour chaque chapitre
       const old = await texts.load(id);
       if (old && JSON.stringify(old.doc) === JSON.stringify(doc)) continue;
       if (old && old.w > 0) await texts.snapshot(id, 'import');
       await texts.save(id, { doc, w: c.words, c: c.chars, title: typeof t.title === 'string' ? t.title : '' });
       await texts.patch(id, { base: null });      // rien de tout cela n'a été écrit aujourd'hui
+      if (known) texts.push(id).catch(e => console.warn('Textes : envoi au compte', e));   // sinon, à la prochaine ouverture de l'éditeur
       n++;
     }
     if (!n) return;
@@ -6445,7 +6452,13 @@ async function restoreTexts(map) {
 
 /** Suppression du compte : les textes de l'éditeur partent aussi, dans le compte et sur cet appareil. */
 async function wipeTexts() {
-  if (_writer) { try { _writer.destroy(); } catch (e) { console.warn('Éditeur :', e); } _writer = null; _writerFor = ''; }
+  if (_writer) {
+    // Un envoi encore en route recréerait le texte juste après sa suppression
+    await _writer.flush().then(() => _writer.sent(4000)).catch(() => {});
+    try { _writer.destroy(); } catch (e) { console.warn('Éditeur :', e); }
+    _writer = null;
+    _writerFor = '';
+  }
   const texts = await textsStore();
   await texts.wipeCloud();
   await texts.wipeLocal();

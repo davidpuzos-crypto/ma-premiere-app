@@ -431,6 +431,7 @@ function simulate(M, geos, opt) {
   let g = geos[0];
   let forced = true;  // la page en cours a été ouverte par un saut voulu (saut de page, section), non par débordement
   let hollow = true;  // rien d'autre sur la page que des paragraphes vides
+  let gap = 0;        // blanc laissé en bas des pages par les sauts voulus, en pages : du papier, pas du texte
   let bi = 0;         // bloc et ligne où s'ouvre la page suivante (opt.breaks : les repères de page de l'éditeur)
   let bl = 0;
   const newPage = () => {
@@ -449,7 +450,8 @@ function simulate(M, geos, opt) {
     const spare = !top && !foot && !carry && page > 0;
     const blankPage = spare && section && forced && hollow && y <= g.H * 0.25;
     const fewLines = spare && !forced && opt.tiny > 0 && y <= g.H * opt.tiny;
-    if (blankPage || fewLines) { y = 0; top = true; lastSa = 0; hollow = true; } else newPage();
+    if (blankPage || fewLines) { y = 0; top = true; lastSa = 0; hollow = true; }
+    else { gap += Math.max(0, 1 - Math.min(1, (y + foot) / g.H)); newPage(); }
     forced = true;
   };
   const here = () => page + Math.min(1, y / g.H);
@@ -577,7 +579,7 @@ function simulate(M, geos, opt) {
     if (pbAt.has(n)) breakPage();
     else { y += m.sa; lastSa = m.sa; }
   }
-  return { total: page + 1, starts, last: here() };
+  return { total: page + 1, starts, last: here(), gap };
 }
 
 /* ------------------------------------------------------------
@@ -1123,11 +1125,12 @@ export function paginate(layout, count, opts = {}) {
  * coupures de ligne, lignes veuves et orphelines, titres solidaires, notes en bas de page.
  * blocks : paragraphes au format ci-dessus ; count : nombre de titres ; sheet : format de la page.
  * Renvoie { total: pages entières, end: position de la fin du texte (2,6 = aux six dixièmes de la troisième page),
+ *           gap: blanc laissé par les sauts de page voulus (compris dans end),
  *           starts: position de chaque titre, breaks: [bloc, ligne, lignes du bloc] où s'ouvre chaque page à
  *           partir de la deuxième }.
  */
 export function layoutPages(blocks, count = 0, sheet = A4) {
-  if (!blocks.length) return { total: 0, end: 0, starts: new Array(count).fill(0), breaks: [] };
+  if (!blocks.length) return { total: 0, end: 0, gap: 0, starts: new Array(count).fill(0), breaks: [] };
   const breaks = [];
   const opt = { ...PROFILES.word, breaks };
   const geos = [geometry(sheet, opt)];
@@ -1141,7 +1144,7 @@ export function layoutPages(blocks, count = 0, sheet = A4) {
     starts.push(v);
     prev = v;
   }
-  return { total: sim.total, end: sim.last, starts, breaks: breaks.map(([b, l]) => [b, l, M[b] && M[b].h ? M[b].h.length : 0]) };
+  return { total: sim.total, end: sim.last, gap: sim.gap, starts, breaks: breaks.map(([b, l]) => [b, l, M[b] && M[b].h ? M[b].h.length : 0]) };
 }
 
 /** Longueur de chaque partie d'après les positions de leurs titres. */

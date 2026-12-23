@@ -81,6 +81,7 @@ async function newPage(browser, { viewport = { width: 1280, height: 900 }, user 
     if (seenNews) localStorage.setItem('jdb_whatsnew', '7');
   }, { user, store, config, seenNews });
   const page = await ctx.newPage();
+  if (process.env.ATTENTE) page.setDefaultTimeout(Number(process.env.ATTENTE));   // mise au point : échouer plus vite
   page._errors = [];
   page.on('pageerror', e => page._errors.push('pageerror: ' + e.message));
   page.on('console', m => { if (m.type() === 'error' && !/favicon|Failed to load resource/.test(m.text())) page._errors.push('console: ' + m.text()); });
@@ -4307,6 +4308,220 @@ const clone = o => JSON.parse(JSON.stringify(o));
     await page.click('#wrVerModal .modal > .modal-actions .btn');
     // Le texte d'ici repart vers le compte, par-dessus
     await page.waitForFunction(u => /Dernière phrase d'ici\./.test((window.__fbStore.get(`users/${u}/texts/c1`) || {}).body || ''), uid);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Éditeur : une seule source pour le suivi, le document synchronisé ou les textes écrits ici', async () => {
+    const uid = 'u_ed7';
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'source@example.com' } });
+    await page.goto(BASE);
+    await page.waitForSelector('.onboarding');
+    await page.evaluate(() => { window.showOpenFilePicker = undefined; });
+    await sendDocx(page, 'these.docx');
+    await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
+    await page.click('#docxApply');
+    await page.waitForSelector('.chapter-card');
+    const plan0 = written(await docOf(page, uid));
+    // L'éditeur s'ouvre sans rien changer au suivi : il pose la question
+    await openEditor(page);
+    await page.waitForSelector('#wrStoreModal:not(.hidden)');
+    await page.click('#wrStoreModal .btn-primary');
+    await edReady(page);
+    assert.match((await page.textContent('#wrBanner')).replace(/\u00A0/g, ' '), /Votre suivi vient aujourd'hui de votre document « these\.docx »/);
+    await page.screenshot({ path: path.join(SHOTS, 'editeur-source.png') });
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.insertText(SENT.repeat(10));
+    await edSave(page);
+    await flush(page);
+    let d = await docOf(page, uid);
+    assert.deepEqual([d.writer.on, written(d), dayOf(d)], [null, plan0, 0], 'rien n\'est compté tant qu\'on n\'a pas choisi');
+    assert.equal(await page.textContent('#wrToday'), '');
+    // « Garder le suivi sur mon document »
+    await page.click('#wrBanner button:has-text("Garder le suivi sur mon document")');
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.deepEqual([d.writer.on, written(d), dayOf(d)], [false, plan0, 0]);
+    assert.equal(await page.isVisible('#wrBanner'), false);
+
+    // Plus tard, depuis le menu : le suivi passe aux textes écrits ici (confirmation demandée)
+    const asked = page._dialogs.length;
+    await edMenu(page, 'D\'où vient mon suivi');
+    await toastSeen(page, /suit maintenant ce que vous écrivez ici/);
+    assert.match(page._dialogs.slice(asked).join(' '), /« these\.docx » ne sera plus relu/);
+    // Ce chapitre avait déjà des pages venues du document : la question est posée, ici le texte s'y ajoute
+    await page.waitForSelector('#wrBanner:not(.hidden) button:has-text("ajouter")');
+    await page.click('#wrBanner button:has-text("ajouter")');
+    await typeAtEnd(page, ' ' + SENT.repeat(20));
+    await edSave(page);
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.equal(d.writer.on, true);
+    const wrote = dayOf(d);
+    assert.ok(wrote >= 0.9 && written(d) > plan0 + 0.9, `journal ${wrote} p., plan ${written(d)} p.`);
+    // Le tableau de bord le dit, et ne propose plus la relecture du document
+    await page.click('.sidebar [data-view="these"]');
+    await page.waitForSelector('#viewThese:not(.hidden)');
+    assert.equal((await page.textContent('#tdPrimary')).trim(), 'Écrire');
+
+    // Un document synchronisé à la main redevient la source : une seule à la fois, jamais les deux
+    await sendDocx(page, 'these_v2.docx', 'these.docx');
+    await toastSeen(page, /Votre suivi vient de nouveau de votre document/);
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.equal(d.writer.on, false);
+    const after = [written(d), dayOf(d)];
+    await openEditor(page);
+    await edReady(page);
+    await typeAtEnd(page, ' ' + SENT.repeat(20));
+    await edSave(page);
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.deepEqual([written(d), dayOf(d)], after, 'ce qui s\'écrit ici n\'est plus compté');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Éditeur : mise en page et sauts de page (le plan suit, le journal non), fermeture brutale, nuit, hors ligne', async () => {
+    const uid = 'u_ed8';
+    const key = `users/${uid}/thesis/main`;
+    const plan = ED_PLAN();
+    plan.writer = { store: 'account', dev: '', on: true, typo: true, layout: {}, own: {} };
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'page@example.com' }, store: { [key]: plan } });
+    await page.goto(BASE);
+    await page.waitForSelector('#tdPrimary');
+    await openEditor(page);
+    await edReady(page);
+    await page.click('#viewWrite .wr-text');
+    for (let i = 0; i < 10; i++) { await page.keyboard.insertText(SENT.repeat(4)); await page.keyboard.press('Enter'); }
+    await edSave(page);
+    await flush(page);
+    const d0 = await docOf(page, uid);
+    const p0 = pagesIn(d0, 'c1');
+    assert.ok(p0 >= 2.2 && p0 <= 3, `départ : ${p0} p.`);
+    near(dayOf(d0), p0, 0.06, 'tout vient d\'être écrit');
+
+    // 1. Mise en page resserrée : moins de pages au plan, rien ne bouge au journal
+    await edMenu(page, 'Mise en page');
+    await page.waitForSelector('#wrLayModal:not(.hidden)');
+    await page.selectOption('#wrLayLine', '1');
+    await page.selectOption('#wrLaySize', '11');
+    await page.screenshot({ path: path.join(SHOTS, 'editeur-mise-en-page.png') });
+    await page.click('#wrLayModal .btn-primary');
+    await toastSeen(page, /Mise en page appliquée/);
+    await flush(page);
+    const d1 = await docOf(page, uid);
+    assert.ok(pagesIn(d1, 'c1') < p0 * 0.75, `après : ${pagesIn(d1, 'c1')} p.`);
+    near(dayOf(d1), dayOf(d0), 0.001, 'pas un mot n\'a été écrit');
+    // La suite se compte dans la nouvelle mise en page
+    await typeAtEnd(page, SENT.repeat(20));
+    await edSave(page);
+    await flush(page);
+    const d2 = await docOf(page, uid);
+    near(dayOf(d2) - dayOf(d1), pagesIn(d2, 'c1') - pagesIn(d1, 'c1'), 0.11, 'journal et plan avancent ensemble');
+
+    // 2. Un saut de page prend de la place au plan, comme dans Word, mais ce n'est pas de l'écriture
+    await page.keyboard.press('Control+End');
+    await page.keyboard.press('Control+Enter');
+    await page.keyboard.insertText('Après le saut.');
+    await edSave(page);
+    await flush(page);
+    const d3 = await docOf(page, uid);
+    assert.ok(pagesIn(d3, 'c1') > Math.ceil(pagesIn(d2, 'c1')) - 0.01, `plan après le saut : ${pagesIn(d3, 'c1')} p. (avant ${pagesIn(d2, 'c1')})`);
+    assert.ok(dayOf(d3) - dayOf(d2) < 0.12, `journal après le saut : +${dayOf(d3) - dayOf(d2)}`);
+
+    // 3. Onglet fermé d'un coup : ce qui était enregistré sur l'appareil mais pas encore au journal y entre à la réouverture
+    const crash = () => page.evaluate(() => {
+      window.addEventListener('pagehide', e => e.stopImmediatePropagation(), true);
+      document.addEventListener('visibilitychange', e => e.stopImmediatePropagation(), true);
+    }).then(() => page.reload()).then(() => page.waitForSelector('#tdPrimary'));
+    await typeAtEnd(page, ' ' + SENT.repeat(20));
+    await page.waitForTimeout(950);                       // enregistré sur l'appareil ; le suivi attend une pause plus longue
+    assert.equal(dayOf(await docOf(page, uid)), dayOf(d3), 'le journal n\'a pas encore ces lignes');
+    const words = (await edRec(page, uid, 'c1')).w;
+    await crash();
+    await openEditor(page);
+    await edReady(page);
+    assert.equal((await edRec(page, uid, 'c1')).w, words);
+    await page.waitForTimeout(400);
+    await flush(page);
+    const d4 = await docOf(page, uid);
+    near(dayOf(d4) - dayOf(d3), pagesIn(d4, 'c1') - pagesIn(d3, 'c1'), 0.11, 'repris à la réouverture');
+    assert.ok(dayOf(d4) - dayOf(d3) >= 0.6, `repris : ${dayOf(d4) - dayOf(d3)} p.`);
+    // Les toutes dernières frappes, quand la base de l'appareil n'a même pas eu le temps de répondre
+    await typeAtEnd(page, ' Tout dernier mot avant de fermer.');
+    await page.evaluate(() => { IDBObjectStore.prototype.put = () => { throw new Error('trop tard'); }; });
+    await page.reload();
+    await page.waitForSelector('#tdPrimary');
+    await openEditor(page);
+    await edReady(page);
+    assert.match(await edText(page), /Tout dernier mot avant de fermer\./);
+    assert.equal(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('jdb_wr_rescue_')).length), 0, 'le filet est vidé une fois repris');
+    // Un chapitre laissé en plan n'attend pas qu'on le rouvre : ouvrir l'éditeur sur un autre suffit
+    await edChapter(page, 'Revue de la littérature');
+    await edChapter(page, 'Introduction');
+    await flush(page);
+    const before = await docOf(page, uid);
+    await typeAtEnd(page, ' ' + SENT.repeat(12));
+    await page.waitForTimeout(950);
+    await page.evaluate(u => localStorage.setItem(`jdb_write_ch_${u}`, 'c2'), uid);
+    await crash();
+    await openEditor(page);
+    await page.waitForFunction(() => document.getElementById('wrTitle').textContent === 'Revue de la littérature');
+    await edReady(page);
+    await page.waitForTimeout(400);
+    await flush(page);
+    const left = await docOf(page, uid);
+    assert.ok(dayOf(left) - dayOf(before) >= 0.3, `chapitre laissé en plan : +${dayOf(left) - dayOf(before)} p.`);
+    near(dayOf(left) - dayOf(before), pagesIn(left, 'c1') - pagesIn(before, 'c1'), 0.11, 'le plan aussi');
+    await edChapter(page, 'Introduction');
+    await flush(page);
+    const d4b = await docOf(page, uid);
+    near(dayOf(d4b), dayOf(left), 0.001, 'compté une seule fois');
+
+    // 4. La nuit passe : ce qui restait dû à la veille va au journal de la veille, la suite à celui d'aujourd'hui
+    const YESTERDAY = addDays(TODAY, -1);
+    await typeAtEnd(page, ' ' + SENT.repeat(20));
+    await page.waitForTimeout(950);
+    await page.evaluate(async ([u, y]) => {
+      const db = await new Promise((res, rej) => { const r = indexedDB.open('jdb-texts'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+      await new Promise(res => {
+        const t = db.transaction('docs', 'readwrite');
+        const st = t.objectStore('docs');
+        const g = st.get(`${u}:c1`);
+        g.onsuccess = () => { const rec = g.result; rec.base = { ...rec.base, d: y }; st.put(rec); };
+        t.oncomplete = res;
+      });
+      db.close();
+    }, [uid, YESTERDAY]);
+    await typeAtEnd(page, ' ' + SENT.repeat(10));
+    await edSave(page);
+    await flush(page);
+    const d5 = await docOf(page, uid);
+    const eve = d5.activity[YESTERDAY] || 0;
+    assert.ok(eve >= 0.6 && eve <= 1, `veille : ${eve} p.`);
+    const now = dayOf(d5) - dayOf(d4b);
+    assert.ok(now >= 0.25 && now <= 0.55, `aujourd'hui : +${now} p.`);
+
+    // 5. Sans réseau : tout s'écrit et se compte ici, et part au retour
+    await ctx.setOffline(true);
+    await typeAtEnd(page, ' Écrit dans le train.');
+    await edSave(page);
+    await page.waitForFunction(() => /Enregistré ici, envoi au retour du réseau/.test(document.getElementById('wrSaved').textContent));
+    assert.match(JSON.stringify((await edRec(page, uid, 'c1')).doc), /Écrit dans le train\./);
+    await ctx.setOffline(false);
+    await page.waitForFunction(() => document.getElementById('wrSaved').textContent === 'Enregistré dans votre compte');
+    assert.match(await page.evaluate(u => window.__fbStore.get(`users/${u}/texts/c1`).body, uid), /Écrit dans le train\./);
+
+    // 6. Un réseau qui se croit là mais ne répond pas (gare, café) : l'enregistrement sur l'appareil n'attend pas après lui
+    await page.evaluate(() => { window.__fbHang = true; });
+    await typeAtEnd(page, ' Première phrase sans réponse.');
+    await page.keyboard.press('Control+s');
+    await toastSeen(page, /Enregistré sur cet appareil/);
+    await typeAtEnd(page, ' Seconde phrase sans réponse.');
+    await page.waitForTimeout(950);
+    assert.match(JSON.stringify((await edRec(page, uid, 'c1')).doc), /Première phrase sans réponse\..*Seconde phrase sans réponse\./);
+    assert.equal((await page.textContent('#wrSaved')).trim(), 'Enregistré sur cet appareil');
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });

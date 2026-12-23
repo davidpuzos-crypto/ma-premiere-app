@@ -325,20 +325,28 @@ const loggable = data => { const out = {}; for (const [k, v] of Object.entries(d
 const setOp = (ref, data, opts) => { validate(data, '', false); return { type: 'set', path: ref.path, data, opts, dataForLog: loggable(data) }; };
 const updateOp = (ref, args) => { const pairs = pairsOf(args); pairs.forEach(([, v]) => validate(v, '', false)); return { type: 'update', path: ref.path, pairs }; };
 
-export async function setDoc(ref, data, opts) { commit([setOp(ref, data, opts)]); }
-export async function updateDoc(ref, ...args) { commit([updateOp(ref, args)]); }
-export async function deleteDoc(ref) { commit([{ type: 'delete', path: ref.path }]); }
+/**
+ * Comme le vrai Firestore : une écriture s'applique tout de suite sur l'appareil, mais sa promesse n'aboutit qu'une
+ * fois le serveur joint. Hors ligne, c'est au retour du réseau ; window.__fbHang simule un réseau qui ne répond pas.
+ */
+const ack = () => (window.__fbHang ? new Promise(() => {})
+  : navigator.onLine === false ? new Promise(r => window.addEventListener('online', () => setTimeout(r, 30), { once: true }))
+  : Promise.resolve());
+export async function setDoc(ref, data, opts) { commit([setOp(ref, data, opts)]); await ack(); }
+export async function updateDoc(ref, ...args) { commit([updateOp(ref, args)]); await ack(); }
+export async function deleteDoc(ref) { commit([{ type: 'delete', path: ref.path }]); await ack(); }
 export function writeBatch() {
   const ops = [];
   const b = {
     set(ref, data, opts) { ops.push(setOp(ref, data, opts)); return b; },
     update(ref, ...args) { ops.push(updateOp(ref, args)); return b; },
     delete(ref) { ops.push({ type: 'delete', path: ref.path }); return b; },
-    async commit() { commit(ops.splice(0)); },
+    async commit() { commit(ops.splice(0)); await ack(); },
   };
   return b;
 }
 export async function getDoc(ref) {
+  if (window.__fbHang) await new Promise(() => {});
   if (cfg().offline) { const e = new Error('offline'); e.code = 'unavailable'; throw e; }
   checkRead('get', ref.path);
   return snap(ref.path, false, false);
