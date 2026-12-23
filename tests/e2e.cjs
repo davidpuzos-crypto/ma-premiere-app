@@ -2609,12 +2609,19 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     await s.page.click('#fellowSheet [data-cheer]');
     await s.page.waitForSelector('#promoModal:not(.hidden)');
     assert.equal(await s.page.evaluate(() => window.__fbStore.get('profiles/a2/cheers/u_lien')), undefined);
-    // À la prochaine ouverture, l'annonce de mise à jour mentionne la promo
+    // À la prochaine ouverture, l'annonce de mise à jour : la promo est ouverte, son fil ne l'est pas, il n'est donc pas promis
     await s.page.goto(BASE);
     await s.page.waitForSelector('#whatsNewModal:not(.hidden)');
-    assert.ok(await s.page.isVisible('#wnPromo'));
+    await s.page.waitForSelector('#viewTabs:not(.hidden)', { state: 'visible' });
+    assert.equal(await s.page.isVisible('#wnPromo'), false, 'le fil n\'est pas annoncé tant qu\'il est fermé');
     assert.deepEqual(s.page._errors, []);
     await s.ctx.close();
+    // Le fil une fois ouvert, l'annonce le présente
+    const f = await newPage(browser, { user: { uid: 'u_fil_ouvert', email: 'ouvert@example.com' }, store: { 'users/u_fil_ouvert/thesis/main': V1_DOC, ...PROMO_STORE }, config: { promo: true, social: true }, seenNews: false });
+    await f.page.goto(BASE);
+    await f.page.waitForSelector('#whatsNewModal:not(.hidden) #wnPromo:not(.hidden)');
+    assert.deepEqual(f.page._errors, []);
+    await f.ctx.close();
   });
 
   /* ------------------------------------------------------------ */
@@ -4374,8 +4381,28 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     await page.click('.sidebar [data-view="write"]');
     await page.waitForSelector('#wrLib:not(.hidden) .lib-row');
     assert.match((await page.textContent('#wrLib .lib-go')).replace(/\s+/g, ' '), /Épilogue/);
+    // 3. Sur un appareil neuf : les mêmes textes, les mêmes versions. L'ouvrir n'en ajoute pas une de plus ; écrire, puis enregistrer, si
+    const cloud = await page.evaluate(() => window.__fbStore.all());
+    assert.equal(cloud[`users/${uid}/texts/c1`].vers.length, 2);
     assert.deepEqual(page._errors, []);
     await ctx.close();
+    const b = await newPage(browser, { user: { uid, email: 'enregistrer@example.com' }, store: cloud });
+    await b.page.goto(BASE);
+    await openEditor(b.page);
+    await edReady(b.page);
+    await edChapter(b.page, 'Avant-propos');
+    await b.page.waitForFunction(() => /Une deuxième\./.test(document.querySelector('#viewWrite .wr-text').textContent));
+    await b.page.waitForTimeout(400);
+    const count = async () => { await edVersions(b.page); const n = await b.page.locator('#wrVerList .wr-ver').count(); await b.page.keyboard.press('Escape'); return n; };
+    assert.equal(await count(), 2);
+    await b.page.click('#viewWrite .wr-text');
+    await b.page.keyboard.press('Control+End');
+    await b.page.keyboard.type(' Une troisième.');
+    await b.page.click('#wrSave');
+    await b.page.waitForSelector('#wrSave.done');
+    assert.equal(await count(), 3);
+    assert.deepEqual(b.page._errors, []);
+    await b.ctx.close();
   });
 
   for (const [where, viewport] of [['ordinateur', { width: 1280, height: 900 }], ['téléphone', { width: 390, height: 844 }]]) {

@@ -6290,10 +6290,10 @@ const promo = createPromo({
   heatmap: (heat, weeks) => heatmapHTML(heat, {}, { weeks, today: todayKey(), goal: 1, since: null }),
   ui: { esc, fmt1, relDay, setText, setHTML, toast, openModal, closeModal, icon },
   // La promo n'apparaît que si elle est ouverte (règles de sécurité en place)
-  onChange(available, member, canShare) {
+  onChange(available, member, canShare, feed) {
     document.getElementById('viewTabs').classList.toggle('hidden', !available);
     document.getElementById('tabPromo').classList.toggle('hidden', !available);
-    document.getElementById('wnPromo').classList.toggle('hidden', !available);
+    document.getElementById('wnPromo').classList.toggle('hidden', !(available && feed));      // son fil ne s'annonce qu'une fois ouvert
     document.getElementById('logShareRow').classList.toggle('hidden', !(available && canShare));
     if (!available && _view === 'promo') setView('these');
     else if (available && _view === 'these' && location.hash === VIEW_HASH.promo) goPlace(VIEW_HASH.promo);

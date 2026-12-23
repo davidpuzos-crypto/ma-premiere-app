@@ -254,6 +254,8 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
         if (kind === 'save' && (last.k === 'auto' || last.k === 'open')) await markVersion(ch, last.id, { k: 'save' });
         return null;
       }
+      // Sur un appareil neuf, la dernière version n'est encore que dans le compte : rien d'écrit depuis, pas de copie en plus à l'ouverture
+      if (!prev && kind === 'open' && last.t >= rec.at && last.w === Math.round(rec.w)) return null;
     }
     return addVersion(ch, versionOf(now(), rec.w, name, kind), body);
   }
