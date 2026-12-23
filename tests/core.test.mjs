@@ -635,6 +635,11 @@ console.log('core.js : périodes, joker, défi OK');
   const img = [{ k: 'img', w: 200, h: 100, z: 11, f: 'Arial' }];
   near(P.breakLines(img, w, w, { rule: 0, v: 1.5 }).h[0], 151.5, 0.01, 'Word');
   near(P.breakLines(img, w, w, { rule: 0, v: 1.15, imgAdd: true }).h[0], 100 + 11 * 1.15 * 1.15 - 0.82 * 11, 0.01, 'Google Docs');
+  // Image plus large que la première ligne (retrait de première ligne) : elle ne se coupe pas, et le repère reste devant elle
+  const wide = P.breakLines([{ k: 'mk' }, { k: 'img', w: 600, h: 300, z: 11, f: 'Arial' }], w - 40, w, { rule: 0, v: 1 });
+  assert.deepEqual([wide.h.length, wide.ev], [1, [[0, 'mk', 0]]]);
+  // Repère suivi d'un saut de page dans le même paragraphe : l'ordre du texte est gardé
+  assert.deepEqual(P.breakLines([run('Fin'), { k: 'mk' }, { k: 'pb' }, run('Suite')], w, w, { v: 1 }).ev.map(e => e[1]), ['mk', 'pb']);
   // Anciens Google Docs : 1,2 fois le corps, au pixel près, quelle que soit la police
   near(P.breakLines([run('Texte', { f: 'Open Sans', z: 11 })], w, w, { v: 1.15, legacy: true }).h[0], 15, 0.001);
   near(P.breakLines([run('Texte', { f: 'Open Sans', z: 11 })], w, w, { v: 1.15 }).h[0], 11 * 1.364 * 1.15, 0.01, 'depuis 2020 : selon la police');
@@ -729,13 +734,78 @@ console.log('core.js : périodes, joker, défi OK');
   // Sans indication du fichier, ou avec un total inférieur aux repères : les repères seuls
   assert.equal(P.paginate(lay(withToc, { gen: 'word' }), 3).total, 4);
   assert.equal(P.paginate(lay(withToc, { gen: 'word', pagesMeta: 4 }), 3).total, 4);
-  // L'écart ne tombe pas dans du texte courant (un saut de page y aurait laissé son repère) : la page manquante va en fin de document
+  /* Du texte courant qui déborde un peu entre deux repères : un saut de page y aurait laissé le sien, c'est donc la
+     mesure qui est large. La page manquante va en fin de document et les titres restent où les repères les placent. */
+  const slight = [p('Sommaire', { hd: 0 }), ...Array.from({ length: 36 }, (_, i) => p(`Ligne ${i + 1} du texte`)),
+    p('Introduction', { hd: 1, r: [{ k: 'mk' }, run('Introduction')] }), p(SENT.repeat(10)),
+    p(SENT.repeat(4), { r: [run(SENT), { k: 'mk' }, run(SENT.repeat(3))] }), p('Chapitre 1', { hd: 2, r: [{ k: 'mk' }, run('Chapitre 1')] }), p(SENT)];
+  r = P.paginate(lay(slight, { gen: 'word', pagesMeta: 5 }), 3);
+  assert.equal(r.total, 5);
+  assert.deepEqual(r.starts.map(v => Math.round(v * 100) / 100), [0, 1, 3]);
+  /* Un débordement net (plus d'une demi-page) sans repère : du texte produit par un champ (bibliographie d'un
+     gestionnaire de références, liste des figures). La page manquante est rendue à cet endroit. */
   const plain = withToc.map(b => (b.nm ? { ...b, nm: 0 } : b));
   r = P.paginate(lay(plain, { gen: 'word', pagesMeta: 5 }), 3);
   assert.equal(r.total, 5);
-  near(r.starts[1], 1, 0.001, 'les titres restent où les repères les placent');
-  // Un écart trop grand pour être celui d'une table des matières : on ne suit pas le fichier
+  near(r.starts[1], 1, 0.001, 'la table, mesurée à une page et demie mais sans rien qui empêche un repère, garde une page');
+  near(r.starts[2], 4, 0.001, 'l\'introduction, mesurée à 1,7 page entre deux repères, en reçoit deux');
+  // Une page de figures sans texte n'a pas de repère : la page manquante est rendue là où les figures débordent
+  const pic = (h, o = {}) => p('', { r: [{ k: 'img', w: 400, h, z: 12, f: 'Times New Roman' }], ...o });
+  const figs = [p('Un', { hd: 0 }), p(SENT.repeat(6)), pic(420), pic(420), pic(420),
+    p('Deux', { hd: 1, r: [{ k: 'mk' }, run('Deux')] }), p(SENT.repeat(50)), p('Trois', { hd: 2, r: [{ k: 'mk' }, run('Trois')] }), p(SENT)];
+  r = P.paginate(lay(figs, { gen: 'word', pagesMeta: 4 }), 3);
+  assert.deepEqual([r.source, r.total], ['word', 4]);
+  assert.deepEqual(r.starts.map(v => Math.round(v * 100) / 100), [0, 2, 3], 'les figures gardent la page, pas le texte courant qui suit');
+  // Un écart trop grand pour être celui de pages sans repère : on ne suit pas le fichier
   assert.equal(P.paginate(lay(withToc, { gen: 'word', pagesMeta: 9 }), 3).total, 4);
+
+  /* Sauts de page et de section que Word n'a pas marqués (relevés sur de vrais mémoires : jusqu'à 18 % des pages). */
+  const pbOnly = (o = {}) => p('', { r: [{ k: 'pb' }], nm: 1, ...o });
+  const empty = (o = {}) => p('', { nm: 1, ...o });
+  const head = (t, hd, o = {}) => p(t, { hd, r: [{ k: 'mk' }, run(t)], ...o });
+  // Le repère qui suit un saut de page dit la même chose que lui : une seule page tournée
+  r = P.paginate(lay([p('Un', { hd: 0 }), p(SENT), pbOnly(), head('Deux', 1), p(SENT)], { gen: 'word', pagesMeta: 2 }), 2);
+  assert.deepEqual([r.source, r.total, r.starts[1]], ['word', 2, 1]);
+  // Une page qui ne porte que des paragraphes vides, entre deux sauts : aucun repère, mais une page de plus
+  const hollow = [p('Un', { hd: 0 }), p(SENT), pbOnly(), empty(), empty(), empty(), pbOnly(), head('Deux', 1), p(SENT)];
+  r = P.paginate(lay(hollow, { gen: 'word', pagesMeta: 3 }), 2);
+  assert.deepEqual([r.source, r.total, r.starts[1]], ['word', 3, 2]);
+  assert.equal(P.paginate(lay(hollow, { gen: 'word' }), 2).total, 3, 'même sans total enregistré');
+  // … sauf si Word a lui-même enregistré moins de pages : on s'en tient alors à ses repères
+  assert.equal(P.paginate(lay(hollow, { gen: 'word', pagesMeta: 2 }), 2).total, 2);
+  // Saut de page, puis paragraphe vide qui porte le saut de section : Word ne tourne la page qu'une fois
+  const two = [A4, { ...A4 }];
+  r = P.paginate(lay([p('Un', { hd: 0 }), p(SENT, { r: [run(SENT), { k: 'pb' }] }), empty(), head('Deux', 1, { s: 1 }), p(SENT, { s: 1 })],
+    { sections: two, gen: 'word', pagesMeta: 2 }), 2);
+  assert.equal(r.total, 2);
+  near(r.starts[1], 1, 0.05, 'le titre suit le paragraphe vide, en haut de la page 2');
+  /* Section qui commence « en page impaire » : Word glisse une page blanche quand la précédente finit sur une page
+     impaire. Elle n'a pas de repère, mais elle compte, et tout ce qui suit est décalé d'autant. */
+  const oddSec = [A4, { ...A4, type: 'oddPage' }];
+  r = P.paginate(lay([p('Un', { hd: 0 }), p(SENT), head('Deux', 1, { s: 1 }), p(SENT, { s: 1 })], { sections: oddSec, gen: 'word', pagesMeta: 3 }), 2);
+  assert.deepEqual([r.source, r.total, r.starts[1]], ['word', 3, 2], 'page 2 blanche, le chapitre ouvre la page 3');
+  // Pas de page blanche quand le chapitre tombe déjà sur une page impaire
+  r = P.paginate(lay([p('Un', { hd: 0 }), p(SENT), p(SENT + SENT, { r: [run(SENT), { k: 'mk' }, run(SENT)] }), head('Deux', 1, { s: 1 }), p(SENT, { s: 1 })],
+    { sections: oddSec, gen: 'word', pagesMeta: 3 }), 2);
+  assert.deepEqual([r.total, r.starts[1]], [3, 2]);
+  // « Page paire » : l'inverse
+  r = P.paginate(lay([p('Un', { hd: 0 }), p(SENT), head('Deux', 1, { s: 1 }), p(SENT, { s: 1 })],
+    { sections: [A4, { ...A4, type: 'evenPage' }], gen: 'word', pagesMeta: 2 }), 2);
+  assert.deepEqual([r.total, r.starts[1]], [2, 1]);
+  /* Les pages blanches dépendent des pages qui précèdent, pages sans repère comprises. Un sommaire de deux pages
+     (un seul intervalle), puis une introduction « en page impaire », puis une table finale de trois pages : Word a
+     compté six pages. Le sommaire reçoit sa seconde page, l'introduction tombe donc déjà en page 3 : pas de page
+     blanche. (Mesuré sur un vrai mémoire : sans ce recalcul, tous les titres étaient décalés d'une page.) */
+  const tocN = n => Array.from({ length: n }, (_, i) => p(`Chapitre ${i + 1} ........ ${i + 3}`, { nm: 1 }));
+  const parityDoc = [p('Sommaire', { hd: 0 }), ...tocN(50),
+    head('Introduction', 1, { s: 1 }), p(SENT.repeat(6), { s: 1 }),
+    head('Table des matières', 2, { s: 1 }), ...tocN(80).map(b => ({ ...b, s: 1 }))];
+  r = P.paginate(lay(parityDoc, { sections: oddSec, gen: 'word', pagesMeta: 6 }), 3);
+  assert.deepEqual([r.source, r.total], ['word', 6]);
+  assert.deepEqual(r.starts.map(v => Math.round(v * 100) / 100), [0, 2, 3]);
+  // Sans total enregistré : un intervalle = une page, et la page blanche que demande la parité
+  r = P.paginate(lay(parityDoc, { sections: oddSec, gen: 'word' }), 3);
+  assert.deepEqual(r.starts.map(v => Math.round(v * 100) / 100), [0, 2, 3]);
 
   // Repères incohérents avec le fichier et avec la simulation : on ne s'y fie pas
   r = P.paginate(lay([p('Un', { hd: 0, r: [{ k: 'mk' }, run('Un')] }), ...long], { gen: 'word', pagesMeta: 15 }), 1);
