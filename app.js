@@ -2837,7 +2837,9 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (e.key !== 'Escape') return;
-  document.querySelectorAll('.modal-overlay:not(.hidden)').forEach(m => closeModal(m.id));
+  // Deux fenêtres l'une sur l'autre : Échap referme celle du dessus
+  const top = [...document.querySelectorAll('.modal-overlay:not(.hidden)')].pop();
+  if (top) closeModal(top.id);
   if (document.getElementById('mobileMenu').classList.contains('open')) toggleMobileMenu();
 });
 

@@ -96,6 +96,14 @@ body.view-write .colophon { display: none; }
 .wr-size-g button.on { border-color: var(--teal-500); background: var(--teal-100); }
 .wr-size-n { margin: 8px 0 0; font-size: var(--f-sm); font-variant-numeric: tabular-nums; color: var(--ink-2); text-align: center; }
 
+/* L'adresse d'un lien */
+.wr-link { width: min(300px, calc(100vw - 40px)); padding: 6px; }
+.wr-link label { display: block; margin-bottom: 5px; font-size: var(--f-sm); font-weight: 600; color: var(--ink-2); }
+.wr-link .form-control { padding: 8px 10px; font-size: var(--f); }
+.wr-link-e { margin: 6px 0 0; font-size: var(--f-sm); color: var(--danger); }
+.wr-link-e:empty { display: none; }
+.wr-link-a { display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px; }
+
 /* La barre d'un tableau : elle n'apparaît que lorsque le curseur est dedans, et ne pousse rien */
 .wr-tbar {
   position: absolute; z-index: 5; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); max-width: calc(100% - 16px);
@@ -177,13 +185,15 @@ body.view-write .colophon { display: none; }
 /* Mode concentration : le texte seul */
 body.wr-focus .sidebar, body.wr-focus .tabbar, body.wr-focus .topbar, body.wr-focus .wr-top, body.wr-focus .wr-banner, body.wr-focus .wr-find, body.wr-focus .wr-notes, body.wr-focus #iosInstallBanner { display: none !important; }
 body.wr-focus .app-main { margin-left: 0; padding-bottom: 0; }
-body.wr-focus .wr-sheet { border-color: transparent; box-shadow: none; background: transparent; }
+body.wr-focus .wr-sheet { padding-bottom: 50vh; border-color: transparent; box-shadow: none; background: transparent; }
 body.wr-focus .wr-mark span { background: var(--paper); }
 body.wr-focus .wr-focus-out { display: inline-block; }
 body.wr-focus .wr-status { opacity: .55; transition: opacity .2s; }
 body.wr-focus .wr-status:hover, body.wr-focus .wr-status:focus-within { opacity: 1; }
 
 /* ---------- fenêtres de l'éditeur ---------- */
+#wrAskV { margin-top: 14px; }
+#wrAskHint:empty { display: none; }
 .wr-menu { display: flex; flex-direction: column; margin: 6px -10px 0; }
 .wr-menu button { display: block; width: 100%; padding: 10px; border: none; border-radius: 8px; background: transparent; font-size: var(--f-md); font-weight: 500; color: var(--ink); text-align: left; }
 .wr-menu button:hover { background: var(--paper); }
@@ -195,6 +205,11 @@ body.wr-focus .wr-status:hover, body.wr-focus .wr-status:focus-within { opacity:
 .wr-ch-t { flex: 1; min-width: 0; font-size: var(--f-md); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wr-ch.on .wr-ch-t { font-weight: 700; }
 .wr-ch-n { flex: none; font-size: var(--f-xs); font-variant-numeric: tabular-nums; color: var(--ink-3); }
+/* Les titres du chapitre ouvert, pour y aller directement */
+.wr-head { display: block; width: 100%; padding: 7px 10px 7px 24px; border: none; border-radius: 6px; background: transparent; font-size: var(--f-sm); color: var(--ink-2); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wr-head:hover { background: var(--paper); color: var(--ink); }
+.wr-head.l2 { padding-left: 40px; }
+.wr-head.l3 { padding-left: 56px; }
 .wr-verlist { display: flex; flex-direction: column; margin: 8px 0 6px; border-top: 1px solid var(--line); }
 .wr-ver { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .wr-ver-m { flex: 1; min-width: 150px; }

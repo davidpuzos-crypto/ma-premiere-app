@@ -204,7 +204,7 @@ function insertFootnote(state, dispatch) {
 /** Le lien sous le curseur : { from, to, href } ou null. */
 function linkAt(state) {
   const { $from, empty, from, to } = state.selection;
-  if (state.selection instanceof CellSelection) return null;
+  if (state.selection instanceof CellSelection || state.selection instanceof NodeSelection) return null;
   if (!empty) { let href = ''; state.doc.nodesBetween(from, to, n => { const m = M.link.isInSet(n.marks); if (m && !href) href = m.attrs.href; }); return { from, to, href }; }
   const mark = M.link.isInSet($from.marks());
   if (!mark) return null;
@@ -250,6 +250,25 @@ function typoRules(french, inlineOnly = false) {
 }
 
 /* ------------------------------------------------------------
+   LE CURSEUR À L'ÉCRAN — jamais sous la barre d'outils ni sous les compteurs
+------------------------------------------------------------ */
+/** Ce que les barres de l'éditeur couvrent en haut et en bas de l'écran, en pixels. */
+function covered() {
+  const all = window.innerHeight;
+  const seen = window.visualViewport ? window.visualViewport.height : all;
+  const box = id => { const el = document.getElementById(id); return el && el.getClientRects().length ? el.getBoundingClientRect() : null; };
+  const [bar, table, status] = ['wrTop', 'wrTbar', 'wrStatus'].map(box);
+  let bottom = all - seen > 120 || !status ? 0 : Math.max(0, all - status.top);       // le clavier du téléphone couvre déjà les compteurs
+  // Mode concentration : la ligne qu'on écrit reste vers le milieu, la feuille monte sous elle
+  if (document.body.classList.contains('wr-focus')) bottom = Math.max(bottom, seen * 0.45);
+  return { top: Math.max(0, bar ? bar.bottom : 0, table ? table.bottom : 0), bottom };
+}
+const IN_SIGHT = {
+  scrollThreshold: { left: 0, right: 0, get top() { return covered().top; }, get bottom() { return covered().bottom; } },
+  scrollMargin: { left: 5, right: 5, get top() { return covered().top + 14; }, get bottom() { return covered().bottom + 34; } },
+};
+
+/* ------------------------------------------------------------
    NOTES DE BAS DE PAGE — un appel dans le texte, la note s'ouvre dessous
 ------------------------------------------------------------ */
 let openNote = null;               // la note ouverte sous son appel
@@ -293,6 +312,7 @@ class FootnoteView {
           'Mod-b': toggleMark(M.strong), 'Mod-i': toggleMark(M.em), Enter: leave, Escape: leave,
         })],
       }),
+      ...IN_SIGHT,
       attributes: { class: 'wr-fnedit', spellcheck: 'true', lang: 'fr', 'aria-label': 'Texte de la note' },
       dispatchTransaction: tr => this.dispatchInner(tr),
       handleDOMEvents: { mousedown: () => { if (this.outer.hasFocus()) this.inner.focus(); } },
@@ -365,6 +385,7 @@ export function createWriter(host) {
   const layout = () => P.cleanLayout(conf().layout, host.kind());
   const lastKey = `jdb_write_ch_${host.uid}`;
   const rescueKey = ch => `jdb_wr_rescue_${host.uid}_${ch}`;      // les toutes dernières frappes d'un onglet qui se ferme
+  const placeKey = `jdb_wr_place_${host.uid}`;                    // où l'on en était dans chaque chapitre
 
   let view = null;            // l'éditeur
   let cur = null;             // chapitre ouvert (objet du plan)
@@ -374,6 +395,7 @@ export function createWriter(host) {
   let saveT = 0;
   let trackT = 0;
   let paintT = 0;
+  let countT = 0;
   let seenPages = 0;          // pages du chapitre au dernier passage du suivi (le compteur du jour avance en direct à partir de là)
   let paintedLk = '';         // la mise en page appliquée à l'écran
   let firstPending = 0;
@@ -470,7 +492,8 @@ export function createWriter(host) {
   const aligned = a => st => st.selection.$from.parent.attrs.align === a;
   /**
    * Les commandes, par nom (data-tool). mark : une mise en forme ; run : une commande ; menu : un petit menu qui s'ouvre
-   * sous le bouton ; able : utilisable ici ; active : déjà en place ; when : affichée seulement quand elle a un sens ;
+   * sous le bouton ; panel : ce qui prend la place du petit menu (taille d'un tableau, adresse d'un lien) ; able :
+   * utilisable ici ; active : déjà en place ; when : affichée seulement quand elle a un sens ;
    * small : l'icône qui remplace le mot sur un téléphone ; item : l'icône dans un petit menu, si ce n'est pas la même.
    */
   const TOOLS = {
@@ -492,8 +515,8 @@ export function createWriter(host) {
     ol: { label: 'Liste numérotée', ic: 'list-ol', run: toggleList(N.ordered_list), active: inside(N.ordered_list) },
     note: { label: 'Note de bas de page', key: 'Ctrl+Alt+F', text: 'Note', item: 'footnote', run: insertFootnote },
     insert: { label: 'Insérer', text: 'Insérer', small: 'plus', menu: ['table', 'note', 'link', '-', 'scene', 'pb'] },
-    table: { label: 'Tableau', ic: 'table', grid: true, able: st => !isInTable(st) },
-    link: { label: 'Lien', key: 'Ctrl+K', ic: 'link', run: () => { editLink(); return true; }, active: st => { const l = linkAt(st); return !!(l && l.href); } },
+    table: { label: 'Tableau', ic: 'table', panel: sizePanel, able: st => !isInTable(st) },
+    link: { label: 'Lien', key: 'Ctrl+K', ic: 'link', panel: linkPanel, active: st => { const l = linkAt(st); return !!(l && l.href); }, able: st => !(st.selection instanceof CellSelection) },
     scene: { label: 'Séparateur * * *', ic: 'scene', run: insertLeaf(N.scene_break), able: insertLeaf(N.scene_break) },
     pb: { label: 'Saut de page', key: 'Ctrl+Entrée', ic: 'pagebreak', run: insertLeaf(N.page_break), able: insertLeaf(N.page_break) },
     // La barre d'un tableau
@@ -533,7 +556,7 @@ export function createWriter(host) {
     }
     const top = $('wrTop');
     // Un bouton de la barre ne prend pas le curseur au texte
-    top.addEventListener('mousedown', e => { if (e.target.closest('button[data-tool], .wr-pop')) e.preventDefault(); });
+    top.addEventListener('mousedown', e => { if (e.target.closest('button[data-tool], .wr-pop') && !e.target.closest('input')) e.preventDefault(); });
     top.addEventListener('click', e => {
       const b = e.target.closest('button[data-tool]');
       if (b && view) useTool(b.dataset.tool, b, e.detail === 0);
@@ -555,11 +578,13 @@ export function createWriter(host) {
   function useTool(name, btn, byKey) {
     const t = TOOLS[name];
     if (t.menu) { if (pop && pop.name === name) closePop(byKey); else openPop(name, btn, byKey); return; }
-    if (t.grid) {
-      const grid = T.sizeGrid((rows, cols) => { closePop(); T.insertTable(rows, cols)(view.state, view.dispatch); view.focus(); });
-      $('wrPop').replaceChildren(grid);
+    if (t.panel) {
+      const el = t.panel();
+      $('wrPop').replaceChildren(el);
+      toolEls = null;
       placePop();
-      if (byKey) grid.querySelector('button').focus();
+      const input = el.querySelector('input');
+      if (input) { input.focus(); input.select(); } else if (byKey) el.querySelector('button').focus();
       return;
     }
     closePop();
@@ -568,12 +593,55 @@ export function createWriter(host) {
     if (name !== 'note') view.focus();
   }
 
+  function sizePanel() {
+    return T.sizeGrid((rows, cols) => { closePop(); T.insertTable(rows, cols)(view.state, view.dispatch); view.focus(); });
+  }
+
+  /** L'adresse d'un lien : sur le texte sélectionné, sur le lien où l'on est, ou écrite telle quelle si rien n'est sélectionné. */
+  function linkPanel() {
+    const l = linkAt(view.state);
+    const form = document.createElement('form');
+    form.className = 'wr-link';
+    form.noValidate = true;
+    form.innerHTML = `<label for="wrLinkQ">Adresse du lien</label>
+      <input type="text" inputmode="url" id="wrLinkQ" class="form-control" placeholder="https://" autocomplete="off" autocapitalize="off" spellcheck="false" />
+      <p class="wr-link-e" role="alert"></p>
+      <div class="wr-link-a">${l && l.href ? `<button type="button" class="btn btn-neutral btn-sm" data-do="drop">Retirer</button>
+        <button type="button" class="btn btn-neutral btn-sm" data-do="open" title="Dans le texte : ${MAC ? '⌘' : 'Ctrl'} + clic">Ouvrir</button>` : ''}
+        <button type="submit" class="btn btn-primary btn-sm">Appliquer</button></div>`;
+    const input = form.querySelector('input');
+    input.value = l ? l.href : '';
+    const done = () => { closePop(); view.focus(); };
+    const drop = () => { if (l) view.dispatch(view.state.tr.removeMark(l.from, l.to, M.link)); done(); };
+    form.addEventListener('click', e => {
+      const what = e.target.dataset.do;
+      if (what === 'drop') drop();
+      else if (what === 'open') { window.open(l.href, '_blank', 'noopener'); done(); }
+    });
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      let href = input.value.trim();
+      if (!href) { drop(); return; }
+      if (!/^[a-z]+:/i.test(href)) href = (href.includes('@') && !href.includes('/') ? 'mailto:' : 'https://') + href;
+      const safe = P.safeHref(href);
+      if (!safe) { form.querySelector('.wr-link-e').textContent = 'Cette adresse n\'est pas un lien web ou un courriel valide.'; return; }
+      const mark = M.link.create({ href: safe });
+      const { from, to } = l || view.state.selection;
+      const tr = view.state.tr;
+      if (from === to) tr.insert(from, schema.text(input.value.trim(), [mark]));
+      else tr.removeMark(from, to, M.link).addMark(from, to, mark);
+      view.dispatch(tr);
+      done();
+    });
+    return form;
+  }
+
   /* Les petits menus : ils s'ouvrent sous leur bouton, un seul à la fois */
-  let pop = null;             // { name, btn }
+  let pop = null;             // { name, btn, byKey }
   function openPop(name, btn, byKey) {
     closePop();
     const el = $('wrPop');
-    pop = { name, btn };
+    pop = { name, btn, byKey };
     btn.setAttribute('aria-expanded', 'true');
     el.setAttribute('aria-label', TOOLS[name].label);
     el.innerHTML = TOOLS[name].menu.map(id => {
@@ -599,14 +667,14 @@ export function createWriter(host) {
   }
   function closePop(back) {
     if (!pop) return;
-    const { btn } = pop;
+    const { btn, byKey } = pop;
     const held = $('wrPop').contains(document.activeElement);
     pop = null;
     btn.setAttribute('aria-expanded', 'false');
     $('wrPop').classList.add('hidden');
     $('wrPop').replaceChildren();
     toolEls = null;
-    if (back && held) btn.focus();
+    if (back && held && byKey) btn.focus();       // venu au clavier depuis la barre, on y revient ; sinon, au texte
     else if (back && view) view.focus();
   }
 
@@ -629,17 +697,25 @@ export function createWriter(host) {
   }
 
   /* ---------- l'éditeur ---------- */
+  /** Tab ne fait jamais quitter le texte par mégarde (Échap, puis Tab, pour en sortir au clavier). En début de paragraphe, on cherche un alinéa. */
+  function tabHint(state) {
+    const { $from, empty } = state.selection;
+    if (empty && $from.parentOffset === 0 && $from.depth === 1 && layout().para !== 'indent') toast('Pour commencer chaque paragraphe par un alinéa : bouton « … », puis « Mise en page ».', '', { key: 'wr-tab', duration: 6000 });
+    return true;
+  }
+  let tabOut = false;
+
   function plugins() {
     const li = N.list_item;
     const keys = {
       'Mod-z': undo, 'Shift-Mod-z': redo, 'Mod-y': redo, Backspace: undoInputRule,
       'Mod-b': toggleMark(M.strong), 'Mod-i': toggleMark(M.em), 'Mod-u': toggleMark(M.underline),
       'Mod-.': toggleMark(M.sup), 'Mod-,': toggleMark(M.sub),
-      Enter: splitListItem(li), Tab: sinkListItem(li), 'Shift-Tab': liftListItem(li),
+      Enter: splitListItem(li), Tab: (st, d, v) => sinkListItem(li)(st, d, v) || tabHint(st), 'Shift-Tab': liftListItem(li),
       'Shift-Enter': hardBreak, 'Mod-Enter': insertLeaf(N.page_break),
       'Mod-Alt-0': setStyle('p'), 'Mod-Alt-1': setStyle('h1'), 'Mod-Alt-2': setStyle('h2'), 'Mod-Alt-3': setStyle('h3'),
       'Mod-Alt-f': insertFootnote,
-      'Mod-k': () => { editLink(); return true; },
+      'Mod-k': () => { const b = $('wrTools').querySelector('[data-tool="insert"]'); openPop('insert', b); useTool('link', b); return true; },
       'Mod-f': () => { act('find', true); return true; },
       'Mod-s': () => { flush().then(() => sent(1500)).then(() => toast(saveLine() || 'Enregistré.', 'success', { key: 'wr-saved', duration: 1800 })); return true; },
     };
@@ -681,8 +757,15 @@ export function createWriter(host) {
         if (image) toast('L\'éditeur ne garde pas les images : seul le texte est collé.', '', { key: 'wr-image' });
         return false;
       },
-      attributes: { class: 'wr-text', spellcheck: 'true', lang: 'fr', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Texte du chapitre' },
+      attributes: { class: 'wr-text', spellcheck: 'true', lang: 'fr', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Texte du chapitre', 'aria-description': 'Échap, puis Tab, pour sortir du texte' },
+      ...IN_SIGHT,
       editable: () => !locked,
+      handleDOMEvents: { keydown: (v, e) => { const out = tabOut && e.key === 'Tab'; tabOut = e.key === 'Escape' || (tabOut && e.key === 'Shift'); return out; } },
+      handleClick: (v, pos, e) => {
+        const a = (e.ctrlKey || e.metaKey) && e.target.closest && e.target.closest('a[href]');
+        if (a) window.open(a.href, '_blank', 'noopener');
+        return !!a;
+      },
       // Une note vient de s'ouvrir et le curseur n'y est pas encore : ce qu'on tape va dans la note, pas à sa place
       handleKeyDown: (v, e) => {
         if (openNote && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !openNote.dom.contains(e.target)) enterNote();
@@ -691,6 +774,7 @@ export function createWriter(host) {
       dispatchTransaction(tr) {
         view.updateState(view.state.apply(tr));
         if (tr.docChanged) onEdit();
+        else if (tr.selectionSet) { clearTimeout(countT); countT = setTimeout(countLine, 120); }
         refreshTools();
       },
     });
@@ -932,8 +1016,35 @@ export function createWriter(host) {
   /** Attend que le compte ait tout reçu, ms millisecondes au plus (Ctrl+S, déconnexion). */
   const sent = ms => Promise.race([Promise.all([...sending]), new Promise(resolve => setTimeout(resolve, ms))]);
 
+  /* Où l'on en était dans chaque chapitre : on s'y retrouve en le rouvrant */
+  let places = {};
+  try { places = JSON.parse(localStorage.getItem(placeKey) || '{}') || {}; } catch { places = {}; }
+  function keepPlace() {
+    if (!cur || !view) return;
+    places[cur.id] = view.state.selection.head;
+    try { localStorage.setItem(placeKey, JSON.stringify(places)); } catch { /* ignoré */ }
+  }
+  /** Le chapitre s'ouvre : le haut de la page, ou l'endroit où l'on en était s'il est plus bas. */
+  function arrive() {
+    window.scrollTo(0, 0);
+    const r = view.coordsAtPos(view.state.selection.head);
+    if (r.bottom > window.innerHeight - covered().bottom - 40) bring(0.3);
+  }
+  /** Amène la ligne du curseur à cette hauteur de l'écran (0 : juste sous les barres). */
+  function bring(part) {
+    for (let i = 0; i < 2; i++) {             // la barre d'outils se colle en haut en cours de route : la seconde fois tombe juste
+      const c = covered();
+      window.scrollBy(0, view.coordsAtPos(view.state.selection.head).top - c.top - 22 - part * (window.innerHeight - c.top - c.bottom));
+    }
+  }
+  /** Sur un ordinateur, on tape tout de suite. Sur un téléphone, le clavier attend qu'on touche le texte : on vient aussi relire. */
+  function ready() {
+    if (shown && !locked && view && window.matchMedia('(pointer: fine)').matches && !document.querySelector('.modal-overlay:not(.hidden)')) view.focus();
+  }
+
   /** Tout mettre à l'abri tout de suite (changement de chapitre, d'onglet, fermeture). */
   function flush() {
+    keepPlace();
     clearTimeout(saveT); clearTimeout(trackT);
     return queue(async () => { await saveLocal(); await track(); if (span) { host.time(span.a, span.b); } });
   }
@@ -1013,12 +1124,26 @@ export function createWriter(host) {
     return page;
   }
 
+  const wordsTxt = n => `<strong>${fmtInt(n)}</strong> mot${n >= 2 ? 's' : ''}`;
+  /** Les mots et les pages du chapitre ; quand du texte est sélectionné, ce qu'il compte. */
+  function countLine() {
+    if (!cur || !view || !lastM) return;
+    const m = lastM;
+    const s = view.state.selection;
+    if (!s.empty && !(s instanceof NodeSelection)) {
+      const c = P.count({ type: 'doc', content: s.ranges.flatMap(r => view.state.doc.slice(r.$from.pos, r.$to.pos, true).content.toJSON() || []) });
+      $('wrCount').innerHTML = `Sélection : ${wordsTxt(c.words)}<span class="wr-chars"> · ${fmtInt(c.chars)} signes</span>`;
+      return;
+    }
+    const pagesTxt = m.empty ? '0 page' : `${fmt1(m.pages)} page${m.pages >= 1.95 ? 's' : ''}`;
+    $('wrCount').innerHTML = `${wordsTxt(m.words)} · <strong>${pagesTxt}</strong><span class="wr-chars"> · ${fmtInt(m.chars)} signes${m.total > 1 ? ` · page ${cursorPage()} sur ${m.total}` : ''}</span>`;
+  }
+
   function paint() {
     if (!cur || !view) return;
     if (!lastM) measureNow();
     const m = lastM;
-    const pagesTxt = m.empty ? '0 page' : `${fmt1(m.pages)} page${m.pages >= 1.95 ? 's' : ''}`;
-    $('wrCount').innerHTML = `<strong>${fmtInt(m.words)}</strong> mot${m.words >= 2 ? 's' : ''} · <strong>${pagesTxt}</strong><span class="wr-chars"> · ${fmtInt(m.chars)} signes${m.total > 1 ? ` · page ${cursorPage()} sur ${m.total}` : ''}</span>`;
+    countLine();
     const day = host.day();
     const el = $('wrToday');
     // Ce qui est tapé depuis le dernier passage du suivi compte déjà à l'écran : le chiffre du jour avance en direct
@@ -1112,6 +1237,10 @@ export function createWriter(host) {
     $('wrTitle').textContent = ch.title;
     applyLayout();
     setDoc(json);
+    if (places[ch.id] > 1) {
+      const doc = view.state.doc;
+      view.dispatch(view.state.tr.setSelection(TextSelection.near(doc.resolve(Math.min(places[ch.id], doc.content.size)), -1)));
+    }
     measureNow();
     seenPages = lastM.solid;
     setSaved(rec ? (conf().store === 'account' ? 'Enregistré' : 'Enregistré sur cet appareil') : '');
@@ -1130,21 +1259,20 @@ export function createWriter(host) {
     try { localStorage.setItem(lastKey, ch.id); } catch { /* ignoré */ }
     setLocked('check');
     showText(ch, rec && rec.doc ? rec.doc : P.skeleton(subsOf(ch)), rec);
-    banner(); paint();
-    window.scrollTo(0, 0);
+    banner(); paint(); arrive();
     const mine = await lockChapter(ch.id, again);
     if (!cur || cur.id !== ch.id) return;            // on a déjà changé de chapitre
     if (!mine) { setLocked('tab'); banner(); return; }
     const left = await takeRescue(ch);
     if (!cur || cur.id !== ch.id) return;
-    if (left) { rec = left; showText(ch, rec.doc, rec); }
+    if (left) { rec = left; showText(ch, rec.doc, rec); arrive(); }
     // Avant de laisser écrire : le compte a peut-être une version plus récente, écrite sur un autre appareil
     if (conf().store === 'account' && host.online()) {
       setSaved('Vérification du compte…');
       const r = await texts.refresh(ch.id);
       if (!cur || cur.id !== ch.id) return;
       if (r && r.kind === 'blocked') { setLocked('old'); banner(); setSaved(''); return; }
-      if (r && r.kind !== 'none') { rec = r.rec; showText(ch, rec.doc, rec); noteRemote(r.kind, true); }
+      if (r && r.kind !== 'none') { rec = r.rec; showText(ch, rec.doc, rec); arrive(); noteRemote(r.kind, true); }
       else setSaved(rec ? 'Enregistré' : '');
     }
     setLocked('');
@@ -1157,7 +1285,7 @@ export function createWriter(host) {
       if (rec.tr !== rec.at) { pending = true; queue(track); }
     }
     if (conf().store === 'account') texts.watch(ch.id, onRemote);
-    banner(); paint();
+    banner(); paint(); ready();
     syncAll();
   }
 
@@ -1210,6 +1338,7 @@ export function createWriter(host) {
       queue(() => texts.keep(ch.id, mine, P.count(mine).words, 'Cet appareil, avant la mise à jour'));
       if (kind === 'remote') toast('Ce que vous veniez de taper ici est gardé dans l\'historique.', 'warn', { duration: 9000 });
     }
+    keepPlace();
     showText(ch, rec.doc, rec);
     queue(async () => {
       const fresh = await texts.load(ch.id);
@@ -1232,18 +1361,29 @@ export function createWriter(host) {
     return out;
   }
 
+  /** Les titres du chapitre ouvert, dans l'ordre. */
+  function headings() {
+    const out = [];
+    view.state.doc.descendants((n, pos) => {
+      if (n.type === N.heading && n.textContent.trim()) out.push({ pos, level: n.attrs.level, text: n.textContent.trim() });
+      return !n.isTextblock && n.type !== N.table;
+    });
+    return out;
+  }
+
   async function showChapters() {
     await flush();
     const ms = await measureAll();
     let words = 0;
     let pages = 0;
+    const heads = cur ? headings().map((h, k) => `<button type="button" class="wr-head l${h.level}" onclick="writeDo('goto', ${k})">${esc(h.text)}</button>`).join('') : '';
     const rows = host.chapters().map((ch, i) => {
       const m = ms.get(ch.id);
       if (m) { words += m.words; pages += m.total; }
       return `<div class="wr-chrow"><button type="button" class="wr-ch${cur && ch.id === cur.id ? ' on' : ''}" onclick="writeDo('open', ${i})">
         <span class="wr-ch-t">${esc(ch.title)}</span>
         <span class="wr-ch-n">${m && m.words ? `${fmtInt(m.words)} mots · ${fmt1(m.pages)} p.` : 'Pas encore de texte'}</span></button>
-        <button type="button" class="wr-btn" onclick="writeDo('rename', ${i})" aria-label="Renommer « ${esc(ch.title)} »" title="Renommer">${icon('pencil')}</button></div>`;
+        <button type="button" class="wr-btn" onclick="writeDo('rename', ${i})" aria-label="Renommer « ${esc(ch.title)} »" title="Renommer">${icon('pencil')}</button></div>${cur && ch.id === cur.id ? heads : ''}`;
     }).join('');
     $('wrChList').innerHTML = rows;
     // Un chapitre retiré du plan ne détruit jamais son texte : il reste ici, à rattacher ou à supprimer
@@ -1270,22 +1410,24 @@ export function createWriter(host) {
     $('wrFindN').textContent = !$('wrFindQ').value ? '' : n ? `${n} résultat${n > 1 ? 's' : ''}` : 'Aucun résultat';
   }
 
-  /* ---------- lien ---------- */
-  function editLink() {
-    const l = linkAt(view.state);
-    if (!l || l.from === l.to) { toast('Sélectionnez d\'abord le texte à transformer en lien.', ''); return; }
-    const typed = prompt('Adresse du lien (laissez vide pour le retirer) :', l.href || 'https://');
-    if (typed === null) return;
-    let href = typed.trim();
-    if (href && !/^[a-z]+:/i.test(href)) href = (href.includes('@') && !href.includes('/') ? 'mailto:' : 'https://') + href;
-    const tr = view.state.tr.removeMark(l.from, l.to, M.link);
-    if (href) {
-      const safe = P.safeHref(href);
-      if (!safe) { toast('Cette adresse n\'est pas un lien web ou un courriel valide.', 'warn'); return; }
-      tr.addMark(l.from, l.to, M.link.create({ href: safe }));
-    }
-    view.dispatch(tr);
-    view.focus();
+  /* ---------- demander un nom ---------- */
+  /** Une petite fenêtre du site, avec une ligne à remplir. Renvoie ce qui est écrit, ou null si l'on referme sans répondre. */
+  function ask({ title, value = '', hint = '', ok = 'Enregistrer' }) {
+    return new Promise(resolve => {
+      const box = $('wrAskModal');
+      const input = $('wrAskV');
+      let answer = null;
+      $('wrAskH').textContent = title;
+      $('wrAskHint').textContent = hint;
+      $('wrAskOk').textContent = ok;
+      input.value = value;
+      $('wrAskForm').onsubmit = e => { e.preventDefault(); answer = input.value.trim(); closeModal('wrAskModal'); };
+      openModal('wrAskModal');
+      const seen = new MutationObserver(() => { if (box.classList.contains('hidden')) { seen.disconnect(); resolve(answer); } });
+      seen.observe(box, { attributes: true, attributeFilter: ['class'] });
+      input.focus();
+      input.select();
+    });
   }
 
   /* ---------- historique ---------- */
@@ -1547,17 +1689,25 @@ export function createWriter(host) {
   const ACTIONS = {
     retry: () => openChapter(cur.id, true),
     chapters: showChapters,
-    open: i => { closeModal('wrChModal'); const ch = host.chapters()[Number(i)]; if (ch) openChapter(ch.id).then(() => view.focus()); },
-    rename: i => {
+    open: i => { closeModal('wrChModal'); const ch = host.chapters()[Number(i)]; if (ch) openChapter(ch.id); },
+    goto: k => {
+      const h = headings()[Number(k)];
+      closeModal('wrChModal');
+      if (!h) return;
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, h.pos + 1)));
+      ready();
+      bring(0);
+    },
+    rename: async i => {
       const ch = host.chapters()[Number(i)];
       if (!ch) return;
-      const title = prompt('Titre du chapitre :', ch.title);
-      if (title === null || !host.renameChapter(ch.id, title)) return;
+      const title = await ask({ title: 'Renommer le chapitre', value: ch.title });
+      if (!title || !host.renameChapter(ch.id, title)) return;
       if (cur && cur.id === ch.id) { $('wrChapT').textContent = ch.title; $('wrTitle').textContent = ch.title; dirty = true; queue(saveLocal); }
       showChapters();
     },
-    newChapter: () => {
-      const title = (prompt('Titre du nouveau chapitre :') || '').trim();
+    newChapter: async () => {
+      const title = await ask({ title: 'Nouveau chapitre', hint: 'Il s\'ajoute à la fin de votre plan.', ok: 'Créer' });
       if (!title) return;
       const id = host.addChapter(title);
       closeModal('wrChModal');
@@ -1606,9 +1756,9 @@ export function createWriter(host) {
     },
     verName: async () => {
       if (!verPreview) return;
-      const name = prompt('Nom de cette version (par exemple « Envoyé à ma direction ») :', '');
-      if (name === null) return;
       const id = verPreview.id;
+      const name = await ask({ title: 'Nommer cette version', hint: 'Par exemple « Envoyé à ma direction ».' });
+      if (name === null) return;
       await queue(() => texts.renameVersion(cur.id, id, name));
       pending = true; queue(track);
       showHistory();
@@ -1622,7 +1772,7 @@ export function createWriter(host) {
     },
     keep: async () => {
       closeModal('wrMenuModal');
-      const name = prompt('Nom de cette version (par exemple « Avant relecture ») :', '');
+      const name = await ask({ title: 'Garder cette version', hint: 'Un nom aide à la retrouver, par exemple « Avant relecture ».', ok: 'Garder' });
       if (name === null) return;
       await flush();
       let v = null;
@@ -1702,7 +1852,7 @@ export function createWriter(host) {
         const first = !cur;
         await openChapter(chapterOf(last) ? last : (host.chapters()[0] || {}).id);
         if (first) queue(catchUp);
-      } else refresh();
+      } else { refresh(); arrive(); ready(); }
       if (!c.store) showStore(true);
     });
   }
@@ -1720,7 +1870,7 @@ export function createWriter(host) {
   /** Le compte se ferme : plus rien ne s'enregistre, plus rien n'écoute. */
   function destroy() {
     shown = false;
-    clearTimeout(saveT); clearTimeout(trackT); clearTimeout(paintT);
+    clearTimeout(saveT); clearTimeout(trackT); clearTimeout(paintT); clearTimeout(countT);
     texts.stopWatch();
     unlockChapter();
     ac.abort();
@@ -1871,4 +2021,17 @@ const MODALS = `
       <button type="button" class="btn btn-primary" onclick="writeDo('storeSave')">Valider</button>
     </div>
   </div>
+</div>
+
+<div class="modal-overlay hidden" id="wrAskModal" role="dialog" aria-modal="true" aria-labelledby="wrAskH">
+  <form class="modal" id="wrAskForm">
+    <h2 id="wrAskH"></h2>
+    <input type="text" class="form-control" id="wrAskV" maxlength="160" autocomplete="off" aria-labelledby="wrAskH" aria-describedby="wrAskHint" />
+    <p class="form-hint" id="wrAskHint"></p>
+    <div class="modal-actions">
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-neutral" onclick="closeModal('wrAskModal')">Annuler</button>
+      <button type="submit" class="btn btn-primary" id="wrAskOk"></button>
+    </div>
+  </form>
 </div>`;
