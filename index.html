@@ -172,8 +172,8 @@
         <img class="brand-mark" src="icon-192.png" alt="" width="46" height="46" />
         <span class="brand-name">Le Journal de Bord</span>
       </div>
-      <h1 class="lp-title">Le journal de thèse des doctorant·es qui aimeraient bien <span class="hl">finir un jour</span>.</h1>
-      <p class="lp-lead">Vos chapitres, vos pages, votre date de dépôt&nbsp;: tout sur un seul bureau. Avec ce qu'il faut d'humour pour tenir jusqu'à la soutenance.</p>
+      <h1 class="lp-title">Le journal de bord de celles et ceux qui écrivent, et qui aimeraient bien <span class="hl">finir un jour</span>.</h1>
+      <p class="lp-lead">Thèse, mémoire, rapport de stage, roman ou essai&nbsp;: vos chapitres, vos pages et votre échéance sur un seul bureau. Avec ce qu'il faut d'humour pour tenir jusqu'au point final.</p>
 
       <!-- Aperçu (décoratif) : la thèse en rayon -->
       <div class="lp-demo" aria-hidden="true">
@@ -199,9 +199,9 @@
         <li><span class="lp-ico"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg></span>
           <span><b>Une page, un geste.</b> Un bouton «&nbsp;+1 page&nbsp;». Rien à calculer.</span></li>
         <li><span class="lp-ico"><svg class="ic" aria-hidden="true"><use href="#i-flag"/></svg></span>
-          <span><b>Fini quand&nbsp;?</b> À votre rythme, le Journal vous donne la date de votre dernière page, vous dit si vous tiendrez votre dépôt, et met vos séances dans votre agenda.</span></li>
-        <li><span class="lp-ico"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg></span>
-          <span><b>Entre doctorant·es.</b> Le bingo de la semaine et la note de bas de page du jour, les mêmes pour tout le monde.</span></li>
+          <span><b>Fini quand&nbsp;?</b> À votre rythme, le Journal vous donne la date de votre dernière page, vous dit si vous tiendrez votre échéance, et met vos séances dans votre agenda.</span></li>
+        <li><span class="lp-ico"><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg></span>
+          <span><b>Jamais seul·e devant la page.</b> Une promo par type d'écrit (thèses, mémoires, rapports, livres)&nbsp;: on y partage ses victoires et ses coups de mou, sous pseudonyme. Et le bingo de la semaine, le même pour tout le monde.</span></li>
       </ul>
     </section>
 
@@ -290,7 +290,7 @@
 
     <div class="side-views">
       <button type="button" class="side-item view-tab active" data-view="these" onclick="setView('these')">
-        <svg class="ic" aria-hidden="true"><use href="#i-home"/></svg><span>Ma thèse</span></button>
+        <svg class="ic" aria-hidden="true"><use href="#i-home"/></svg><span data-w="my">Ma thèse</span></button>
       <div class="views hidden" id="viewTabs">
         <button type="button" class="side-item view-tab" data-view="promo" onclick="setView('promo')">
           <svg class="ic" aria-hidden="true"><use href="#i-users"/></svg><span>La promo</span></button>
@@ -299,15 +299,15 @@
 
     <div class="menu-group">
       <p class="menu-label">Mon projet</p>
-      <button type="button" class="side-item" onclick="menuDo('openProjectModal')"><svg class="ic" aria-hidden="true"><use href="#i-target"/></svg><span>Dépôt, objectif et rythme</span></button>
+      <button type="button" class="side-item" onclick="menuDo('openProjectModal')"><svg class="ic" aria-hidden="true"><use href="#i-target"/></svg><span data-w="menuDl">Dépôt, objectif et rythme</span></button>
       <button type="button" class="side-item" onclick="menuDo('openDocxModal')"><svg class="ic" aria-hidden="true"><use href="#i-sync"/></svg><span>Synchro du document</span></button>
       <button type="button" class="side-item" onclick="menuDo('openCalendarModal')"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg><span>Planifier mes séances</span></button>
-      <button type="button" class="side-item" onclick="menuDo('printReport')" title="Un bilan d'une page pour le comité de suivi (CSI) ou un rendez-vous avec la direction"><svg class="ic" aria-hidden="true"><use href="#i-printer"/></svg><span>Bilan imprimable</span></button>
+      <button type="button" class="side-item" onclick="menuDo('printReport')" data-w-title="report" title="Un bilan d'une page pour le comité de suivi (CSI) ou un rendez-vous avec la direction"><svg class="ic" aria-hidden="true"><use href="#i-printer"/></svg><span>Bilan imprimable</span></button>
       <button type="button" class="side-item" onclick="menuDo('openTemplateModal')"><svg class="ic" aria-hidden="true"><use href="#i-layout"/></svg><span>Modèles de plan</span></button>
     </div>
 
     <div class="menu-group">
-      <p class="menu-label">Entre doctorant·es</p>
+      <p class="menu-label" data-w="among">Entre doctorant·es</p>
       <button type="button" class="side-item hidden" id="menuPromo" onclick="menuDo('openPromoProfile')"><svg class="ic" aria-hidden="true"><use href="#i-cap"/></svg><span>Ma fiche dans la promo</span></button>
       <button type="button" class="side-item" onclick="menuDo('openBingo')"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg><span>Bingo de la semaine</span></button>
       <button type="button" class="side-item" onclick="menuDo('openShareModal')"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg><span>Partager mon avancée</span></button>
@@ -414,7 +414,7 @@
           <main class="card toc workspace">
             <div class="card-head toc-head">
               <div>
-                <h2 class="card-title">Ma thèse en rayon</h2>
+                <h2 class="card-title"><span data-w="my">Ma thèse</span> en rayon</h2>
                 <p class="card-sub shelf-readout" id="shelfReadout"></p>
               </div>
               <div class="word-tools">
@@ -462,7 +462,7 @@
             <div class="jc-entries" id="jcEntries"></div>
             <div class="jc-actions">
               <button type="button" class="btn btn-neutral btn-sm" onclick="openLogModal()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-pencil"/></svg>Ajouter une note</button>
-              <button type="button" class="btn btn-neutral btn-sm" onclick="openLogModal('other')" title="Terrain, lectures, colloque, formation… ou un joker"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-book"/></svg>Autre travail de thèse</button>
+              <button type="button" class="btn btn-neutral btn-sm" onclick="openLogModal('other')" title="Une journée qui compte sans page écrite (lectures, terrain, relecture…), ou un joker"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-book"/></svg><span data-w="other">Autre travail de thèse</span></button>
             </div>
           </section>
         </div>
@@ -544,7 +544,7 @@
     <div class="page hidden" id="viewPromo">
       <section class="hero promo-head">
         <div class="hero-main">
-          <p class="eyebrow">Entre doctorant·es</p>
+          <p class="eyebrow" data-w="among">Entre doctorant·es</p>
           <h1 class="promo-title">La promo</h1>
           <p class="promo-lead" id="promoLead"></p>
         </div>
@@ -601,7 +601,7 @@
 
   <!-- Navigation du bas (téléphone) -->
   <nav class="tabbar" aria-label="Navigation">
-    <button type="button" class="tab active" data-view="these" onclick="setView('these')"><svg class="ic" aria-hidden="true"><use href="#i-home"/></svg><span>Ma thèse</span></button>
+    <button type="button" class="tab active" data-view="these" onclick="setView('these')"><svg class="ic" aria-hidden="true"><use href="#i-home"/></svg><span data-w="my">Ma thèse</span></button>
     <button type="button" class="tab hidden" id="tabPromo" data-view="promo" onclick="setView('promo')"><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg><span>La promo</span></button>
     <button type="button" class="tab" onclick="openBingo()"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg><span>Bingo</span></button>
     <button type="button" class="tab hamburger-btn" onclick="toggleMobileMenu()" aria-expanded="false" aria-controls="mobileMenu"><svg class="ic" aria-hidden="true"><use href="#i-menu"/></svg><span>Menu</span></button>
@@ -631,20 +631,31 @@
     <div class="modal-title"><span class="modal-ico"><svg class="ic" aria-hidden="true"><use href="#i-target"/></svg></span><h2 id="pmTitle">Mon projet</h2></div>
     <p class="modal-sub">Trois réglages suffisent. Le reste se calcule tout seul.</p>
     <div class="form-group">
-      <label class="form-label" for="pmName">Titre de la thèse</label>
+      <label class="form-label" for="pmWork">Je rédige</label>
+      <select id="pmWork" class="form-control">
+        <option value="these">Une thèse</option>
+        <option value="memoire">Un mémoire</option>
+        <option value="rapport">Un rapport ou un dossier</option>
+        <option value="livre">Un livre (roman, essai, récit…)</option>
+        <option value="autre">Autre chose</option>
+      </select>
+      <p class="form-hint">Le Journal adapte ses mots, ses modèles de plan et son humour.</p>
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="pmName" data-w="titleOf">Titre de la thèse</label>
       <input type="text" id="pmName" class="form-control" maxlength="200" placeholder="Titre provisoire accepté (ils le sont tous)" />
     </div>
     <div class="form-grid">
       <div class="form-group">
-        <span class="form-label" id="pmDlLabel">Dépôt</span>
+        <span class="form-label" id="pmDlLabel" data-w="dlN">Dépôt</span>
         <div class="seg seg-sm" id="pmDlSeg" role="group" aria-labelledby="pmDlLabel">
           <button type="button" class="seg-btn active" data-mode="date" aria-pressed="true" onclick="setDeadlineMode('date')">Date précise</button>
           <button type="button" class="seg-btn" data-mode="month" aria-pressed="false" onclick="setDeadlineMode('month')">Période visée</button>
         </div>
-        <input type="date" id="pmDeadline" class="form-control" aria-label="Date de dépôt" />
+        <input type="date" id="pmDeadline" class="form-control" aria-label="Date" />
         <div class="input-row hidden" id="pmDlMonthRow">
-          <select id="pmDlMonth" class="form-control" aria-label="Mois visé pour le dépôt"></select>
-          <select id="pmDlYear" class="form-control" aria-label="Année visée pour le dépôt"></select>
+          <select id="pmDlMonth" class="form-control" aria-label="Mois visé"></select>
+          <select id="pmDlYear" class="form-control" aria-label="Année visée"></select>
         </div>
       </div>
       <div class="form-group" id="pmTotalRow">
@@ -675,7 +686,7 @@
       </div>
       <div class="form-grid">
         <div class="form-group">
-          <label class="form-label" for="pmMargin">Marge avant le dépôt</label>
+          <label class="form-label" for="pmMargin" id="pmMarginLbl">Marge avant le dépôt</label>
           <select id="pmMargin" class="form-control">
             <option value="0">Aucune</option>
             <option value="7">1 semaine</option>
@@ -717,7 +728,7 @@
     <div id="logForm">
       <div class="seg log-mode" id="logModeSeg" role="group" aria-label="Ce que je note">
         <button type="button" class="seg-btn active" data-mode="write" aria-pressed="true" onclick="setLogMode('write')">Des pages</button>
-        <button type="button" class="seg-btn" data-mode="other" aria-pressed="false" onclick="setLogMode('other')">Autre travail de thèse</button>
+        <button type="button" class="seg-btn" data-mode="other" aria-pressed="false" onclick="setLogMode('other')" data-w="other">Autre travail de thèse</button>
       </div>
       <div id="logWrite">
         <div class="form-group">
@@ -735,7 +746,7 @@
         </div>
       </div>
       <div id="logOther" class="hidden">
-        <p class="form-hint log-other-hint">Une thèse, ce n'est pas que des pages. Ces journées comptent dans votre journal et prolongent votre série.</p>
+        <p class="form-hint log-other-hint"><span data-w="noPages">Une thèse, ce n'est pas que des pages.</span> Ces journées comptent dans votre journal et prolongent votre série.</p>
         <div class="kind-chips" id="logKinds" role="radiogroup" aria-label="Ce que j'ai fait"></div>
       </div>
       <div class="seg" id="logDaySeg" role="group" aria-label="Jour">
@@ -787,7 +798,7 @@
     <h3 class="box-title">Aussi dans mon agenda</h3>
     <div class="form-group">
       <label class="check-row"><input type="checkbox" id="calIncSync" onchange="calChanged()" /> <span id="calSyncLbl">Bilan de la semaine&nbsp;: un quart d'heure après ma dernière séance, pour voir où j'en suis</span></label>
-      <label class="check-row"><input type="checkbox" id="calIncMeet" onchange="calChanged()" /> <span>Envoyer mes pages à ma direction, toutes les
+      <label class="check-row"><input type="checkbox" id="calIncMeet" onchange="calChanged()" /> <span><span id="calMeetLbl">Envoyer mes pages à ma direction</span>, toutes les
         <select id="calMeetWeeks" class="form-control cal-inline" onchange="document.getElementById('calIncMeet').checked = true; calChanged()" aria-label="Nombre de semaines entre deux envois">
           <option value="2">2</option><option value="3">3</option><option value="4" selected>4</option><option value="6">6</option><option value="8">8</option>
         </select> semaines</span></label>
@@ -1072,7 +1083,7 @@
     <p class="cm-due" id="cmDue"></p>
     <p class="menu-label">Où en est ce chapitre&nbsp;?</p>
     <div class="cm-list">
-      <button type="button" class="cm-item" data-review="sent" onclick="chapterMenuDo('sent')"><svg class="ic" aria-hidden="true"><use href="#i-send"/></svg><span>Envoyé à ma direction</span></button>
+      <button type="button" class="cm-item" data-review="sent" onclick="chapterMenuDo('sent')"><svg class="ic" aria-hidden="true"><use href="#i-send"/></svg><span data-w="sentTo">Envoyé à ma direction</span></button>
       <button type="button" class="cm-item" data-review="revise" onclick="chapterMenuDo('revise')"><svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg><span>Retours reçus, à corriger</span></button>
       <button type="button" class="cm-item" data-review="ok" onclick="chapterMenuDo('ok')"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Validé</span></button>
       <button type="button" class="cm-item hidden" id="cmRemind" onclick="chapterMenuDo('remind')"><svg class="ic" aria-hidden="true"><use href="#i-mail"/></svg><span>Préparer un mail de relance</span></button>
@@ -1092,12 +1103,7 @@
 <div class="modal-overlay hidden" id="templateModal" role="dialog" aria-modal="true" aria-labelledby="tplTitle">
   <div class="modal modal-sheet">
     <h2 id="tplTitle" class="cm-title">Ajouter un modèle de plan</h2>
-    <div class="cm-list">
-      <button type="button" class="cm-item" onclick="applyTemplate(0)"><span>Thèse classique SHS</span> <small>7 chapitres · 300 pages</small></button>
-      <button type="button" class="cm-item" onclick="applyTemplate(1)"><span>Thèse IMRAD</span> <small>5 chapitres · 150 pages</small></button>
-      <button type="button" class="cm-item" onclick="applyTemplate(2)"><span>Thèse par articles</span> <small>6 chapitres · 120 pages</small></button>
-      <button type="button" class="cm-item" onclick="applyTemplate(3)"><span>Mémoire de Master</span> <small>6 chapitres · 90 pages</small></button>
-    </div>
+    <div class="cm-list" id="tplList"></div>
     <div class="modal-actions">
       <button class="btn btn-neutral" onclick="closeModal('templateModal')">Fermer</button>
     </div>
@@ -1135,7 +1141,7 @@
 <div id="igPostCard" class="share-card" aria-hidden="true">
   <div class="sc-frame">
     <p class="sc-brand"><img src="icon-192.png" alt="" /> <span>Le Journal de Bord</span></p>
-    <p class="sc-kicker">Ma thèse avance</p>
+    <p class="sc-kicker" data-w="advance">Ma thèse avance</p>
     <p class="sc-pct" id="igpPct">0&nbsp;%</p>
     <div class="sc-rule"><div class="sc-rule-fill" id="igpFill"></div></div>
     <p class="sc-pages" id="igpMessage"></p>
@@ -1154,7 +1160,7 @@
   <div class="sc-frame">
     <p class="sc-brand"><img src="icon-192.png" alt="" /> <span>Le Journal de Bord</span></p>
     <p class="sc-kicker" id="bcKicker"></p>
-    <p class="sc-title">Le bingo du doctorant</p>
+    <p class="sc-title" id="bcTitle">Le bingo du doctorant</p>
     <div class="bc-grid" id="bcGrid"></div>
     <p class="sc-grade" id="bcScore"></p>
     <div class="sc-foot">

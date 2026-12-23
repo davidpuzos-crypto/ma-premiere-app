@@ -38,6 +38,7 @@ const ASSETS_TO_CACHE = [
   './formats.js',
   './prints.js',
   './live.js',
+  './work.js',
   './promo.js',
   './docx.js',
   './ics.js',

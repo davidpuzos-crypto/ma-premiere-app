@@ -15,6 +15,7 @@
      formats.js  les autres formats (RTF, Typst, Org, AsciiDoc, projets en plusieurs fichiers)
      prints.js   les empreintes du texte : ce qui a été écrit, retravaillé, coupé
      live.js     le suivi en direct d'un Google Doc : séance, rythme des relectures, temps d'écriture
+     work.js     le type d'écrit (thèse, mémoire, rapport, livre) : mots, activités, modèles de plan
      promo.js    la promo (fiches, classement, fil)
 ============================================================ */
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
@@ -54,8 +55,10 @@ import { comparePrints, pickPrints, printsId, printWords, restoredWords } from '
 import { LIVE, createWatch, setTracked, feed as liveFeed, failed as liveFailed, markSynced, accountSynced, markTried, needsSync, noteSyncCost, arm as liveArm, touch as liveTouch, isDue, isLive, sessionStats, pendingPages, closeIfOver, timeAdd, timeTotal, wordsToGoal } from './live.js';
 import {
   getFunnyCaption, plain, typo, footnoteOfDay, randomFootnote, gradeFor, GRADES, todayLine,
-  MILESTONE_LINES, streakLine, GHOST_LINES, isoWeek, bingoGrid, bingoScore, prognosisLine,
+  milestoneLine, streakLine, ghostLines, isoWeek, bingoGrid, bingoScore, prognosisLine,
+  setWorkType, bingoTitle,
 } from './humour.js';
+import { WORK_TYPES, workOf, wordsFor, kindLabel, kindChoices, pauseLabel, pauseChoices, PLAN_TEMPLATES, templatesFor } from './work.js';
 import {
   plantSVG, plantImgHTML, plantCaption, spiderSVG, shelfBooksHTML, updateBook, shareShelfHTML,
   weekBarsHTML, paceBarsHTML, levelTicksHTML, initials,
@@ -79,7 +82,7 @@ window.__jdbVersion = APP_VERSION;
     sessionStorage.setItem('jdb_heal', String(n + 1));
   } catch { return; }
   window.__jdbHealing = true;
-  const files = ['./', 'style.css', 'app.js', 'core.js', 'outline.js', 'humour.js', 'visuals.js', 'promo.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'ics.js'];
+  const files = ['./', 'style.css', 'app.js', 'core.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'ics.js'];
   Promise.all(files.map(u => fetch(u, { cache: 'reload' }).catch(() => {}))).then(() => location.reload());
   throw new Error('Mise à jour en cours : la page va se recharger.');
 })();
@@ -114,60 +117,61 @@ try {
 }
 
 /* ============================================================
-   PLAN TEMPLATES
+   LE TYPE D'ÉCRIT — thèse, mémoire, rapport, livre ou autre chose : les mots de l'interface qui en
+   dépendent, et les modèles de plan, viennent de work.js. Sans choix, ce sont ceux de la thèse.
 ============================================================ */
-const PLAN_TEMPLATES = [
-  {
-    name: 'Thèse Classique SHS',
-    chapters: [
-      { title: 'Introduction Générale',                     targetPages: 15  },
-      { title: 'Revue de la littérature / État de l\'art',  targetPages: 60  },
-      { title: 'Cadre théorique et conceptuel',             targetPages: 50  },
-      { title: 'Méthodologie et terrain',                   targetPages: 40  },
-      { title: 'Analyse et Résultats',                      targetPages: 100 },
-      { title: 'Discussion',                                targetPages: 25  },
-      { title: 'Conclusion Générale',                       targetPages: 10  },
-    ],
-  },
-  {
-    name: 'Thèse IMRAD',
-    chapters: [
-      { title: 'Introduction : Contexte et Objectifs', targetPages: 15 },
-      { title: 'Matériel et Méthodes',                 targetPages: 30 },
-      { title: 'Résultats',                            targetPages: 50 },
-      { title: 'Discussion',                           targetPages: 45 },
-      { title: 'Conclusion',                           targetPages: 10 },
-    ],
-  },
-  {
-    name: 'Thèse par articles',
-    chapters: [
-      { title: 'Introduction Générale de synthèse', targetPages: 20 },
-      { title: 'Article 1',                         targetPages: 20 },
-      { title: 'Article 2',                         targetPages: 20 },
-      { title: 'Article 3',                         targetPages: 20 },
-      { title: 'Discussion Générale',               targetPages: 30 },
-      { title: 'Conclusion Générale',               targetPages: 10 },
-    ],
-  },
-  {
-    name: 'Mémoire de Master',
-    chapters: [
-      { title: 'Introduction et Problématique',              targetPages: 5  },
-      { title: 'Cadre théorique et Revue de littérature',    targetPages: 25 },
-      { title: 'Démarche méthodologique',                    targetPages: 15 },
-      { title: 'Présentation et analyse des résultats',      targetPages: 35 },
-      { title: 'Préconisations / Discussion',                targetPages: 5  },
-      { title: 'Conclusion',                                 targetPages: 5  },
-    ],
-  },
-];
+let _words = null;
+/** Les mots du type d'écrit en cours : W().my, W().dl.the, W().reader.sentLabel… */
+const W = () => {
+  const t = workOf(state.workType);
+  if (!_words || _words.type !== t) _words = wordsFor(t);
+  return _words;
+};
+const capFirst = t => (t ? t[0].toUpperCase() + t.slice(1) : '');
+const kindName = k => kindLabel(state.workType, k, ENTRY_KINDS);
+const pauseName = k => pauseLabel(state.workType, k, PAUSE_KINDS) || PAUSE_KINDS.autre;
+
+/** Met les mots du type de travail partout où ils apparaissent (éléments marqués data-w). */
+function applyWork() {
+  setWorkType(state.workType);
+  const w = W();
+  document.querySelectorAll('[data-w]').forEach(el => { if (w[el.dataset.w]) el.textContent = w[el.dataset.w]; });
+  document.querySelectorAll('[data-w-title]').forEach(el => { if (w[el.dataset.wTitle]) el.title = w[el.dataset.wTitle]; });
+  setText('pmMarginLbl', w.marginDl);
+  setText('calMeetLbl', w.reader.sendPages);
+  setText('calNoDeadline', `Fixez ${w.dl.yourDate} pour l'ajouter aussi à votre agenda.`);
+  document.body.dataset.work = w.type;
+  const t = document.getElementById('document-title');
+  if (t) { t.placeholder = `${w.title} (provisoire, comme tous les titres)`; t.setAttribute('aria-label', w.title); }
+  setText('bgTitle', bingoTitle());
+  setText('bcTitle', bingoTitle());
+}
+
+/** Je rédige… : choisi au démarrage (ou dans « Dépôt, objectif et rythme »). */
+function setWork(t) {
+  if (!WORK_TYPES.includes(t) || !requireReady()) return;
+  state.workType = t;
+  saveNow();
+  render();
+}
+
+// Lien du type « ?type=memoire » : le type d'écrit est proposé d'office à un compte tout neuf
+const WORK_HINT = (() => {
+  const params = new URLSearchParams(location.search);
+  const t = params.get('type');
+  if (!params.has('type')) return '';
+  params.delete('type');
+  const qs = params.toString();
+  history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
+  return WORK_TYPES.includes(t) ? t : '';
+})();
 
 /* ============================================================
    CONSTANTES V2
 ============================================================ */
 const REVIEW_LABELS = { sent: 'Chez la direction', revise: 'À corriger', ok: 'Validé' };
-const REVIEW_PRINT  = REVIEW_LABELS;
+/** Le nom d'un état de relecture, avec les mots du type d'écrit (« Chez la direction », « En relecture »). */
+const reviewLabel = r => (r === 'sent' ? W().reader.sentLabel : REVIEW_LABELS[r] || '');
 const WD_LETTERS = ['D', 'L', 'M', 'M', 'J', 'V', 'S'];
 const WD_NAMES   = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
 const WD_ORDER   = [1, 2, 3, 4, 5, 6, 0];
@@ -191,6 +195,7 @@ function lsSet(k, v) { try { localStorage.setItem(k, v); } catch { /* ignoré */
 ============================================================ */
 function defaultState() {
   return {
+    workType: '',            // 'these' | 'memoire' | 'rapport' | 'livre' | 'autre' ; vide : pas encore choisi (mots de la thèse)
     chapters: [],
     startDate: null,
     milestones: { 25: false, 50: false, 75: false, 100: false },
@@ -285,6 +290,7 @@ function normalizeState(d) {
   s.startDate     = isDayKey(d.startDate) ? d.startDate : null;
   s.milestones    = Object.assign({ 25: false, 50: false, 75: false, 100: false }, isObj(d.milestones) ? d.milestones : {});
   s.documentTitle = typeof d.documentTitle === 'string' ? d.documentTitle.slice(0, 200) : '';
+  s.workType      = WORK_TYPES.includes(d.workType) ? d.workType : '';
   s.deadline      = isDayKey(d.deadline) ? d.deadline : null;
   s.deadlineMonth = d.deadlineMonth === true && !!s.deadline;
   if (Number.isFinite(d.marginDays)) s.marginDays = clamp(Math.round(d.marginDays), 0, 180);
@@ -415,6 +421,7 @@ function normalizeState(d) {
 function serializeState() {
   return {
     version:        2,
+    workType:       state.workType,
     chapters:       state.chapters,
     startDate:      state.startDate,
     milestones:     state.milestones,
@@ -633,7 +640,7 @@ function populateAppHeader(user) {
   const now = new Date();
   const long = now.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
   const short = now.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
-  setHTML('heroHello', `${first ? 'Bonjour ' + esc(first) : 'Ma thèse'} · <span class="d-long">${long}</span><span class="d-short">${short}</span>`);
+  setHTML('heroHello', `${first ? 'Bonjour ' + esc(first) : esc(W().my)} · <span class="d-long">${long}</span><span class="d-short">${short}</span>`);
   showFootnote(footnoteOfDay(todayKey()));
 }
 
@@ -909,6 +916,7 @@ function onFirstLoad(isNew) {
   pruneLocalMarks();
   setReady(true);
   if (isNew && !state.trackedSince) state.trackedSince = todayKey();
+  if (WORK_HINT && !state.workType && state.chapters.length === 0) { state.workType = WORK_HINT; saveNow(); }
   render();
   syncTitleInput();
   handleUrlAction();
@@ -1369,7 +1377,7 @@ function renderVelocity(fc) {
       const m = Math.max(0.1, Math.round(fc.missing * 10) / 10);
       bits.push(`Il manque <b>${fmt1(m)}\u00A0${pageWord(m)} par semaine</b> pour arriver à l'heure.`);
     } else if (fc.status === 'nopace') {
-      bits.push(`Pour déposer à temps : <b>${fmt1(need)}\u00A0${pageWord(need)} par semaine</b>, soit ${fmt1(fc.dailyGoal)}\u00A0${pageWord(fc.dailyGoal)} par jour d'écriture.`);
+      bits.push(`Pour ${W().dl.inf} à temps : <b>${fmt1(need)}\u00A0${pageWord(need)} par semaine</b>, soit ${fmt1(fc.dailyGoal)}\u00A0${pageWord(fc.dailyGoal)} par jour d'écriture.`);
     }
     if (!(fc.gainToday > 0) && fc.projectedEnd) {
       if (!steady) bits.push('Une page aujourd\'hui, et l\'estimation se précise.');
@@ -1437,7 +1445,7 @@ function paceHowHTML(fc) {
   }
   if (fc.writingEnd && fc.status !== 'done') {
     const m = Number.isFinite(state.marginDays) ? state.marginDays : 21;
-    out.push(`<b>À tenir</b> : le rythme pour écrire la dernière page le ${fmtDateShort(fc.writingEnd)}${m > 0 ? `, soit ${m}\u00A0jours avant le dépôt, le temps de relire` : ''}.`);
+    out.push(`<b>À tenir</b> : le rythme pour écrire la dernière page le ${fmtDateShort(fc.writingEnd)}${m > 0 ? `, soit ${m}\u00A0jours avant ${W().dl.the}, le temps de relire` : ''}.`);
   }
   return out.map(t => `<p>${typo(t)}</p>`).join('');
 }
@@ -1457,13 +1465,13 @@ function monthSpan(a, b) {
 function renderDeadline(fc) {
   const el = document.getElementById('dbDeadline');
   if (!el) return;
-  setText('dlLabel', state.deadline && state.deadlineMonth ? 'Dépôt visé' : 'Dépôt');
+  setText('dlLabel', state.deadline && state.deadlineMonth ? W().dl.aimed : W().dl.N);
   if (!state.deadline) {
     if (el.dataset.mode === 'set') return; // ne pas recréer le champ pendant la saisie
     el.dataset.mode = 'set';
     el.className = 'db-deadline';
-    el.innerHTML = `<label class="dl-set">Quand déposez-vous\u00A0?
-        <input type="date" id="dlInline" min="${addDays(todayKey(), 1)}" aria-label="Ma date de dépôt"
+    el.innerHTML = `<label class="dl-set">${W().dl.ask}
+        <input type="date" id="dlInline" min="${addDays(todayKey(), 1)}" aria-label="${esc(capFirst(W().dl.myDate))}"
                onchange="setDeadlineInline(this.value)" onblur="setDeadlineInline(this.value, true)"></label>
       <span class="db-dl-sub">Pour savoir si vous êtes dans les temps, et quel rythme tenir.
         <button type="button" class="link-btn" onclick="openProjectModal('month')">Pas de date précise\u00A0? Indiquez un mois.</button></span>`;
@@ -1488,11 +1496,11 @@ function renderDeadline(fc) {
   const leaf = state.deadlineMonth
     ? `<span class="cal-m">${d.getFullYear()}</span><span class="cal-d cal-month">${MONTHS_SHORT[d.getMonth()]}</span>`
     : `<span class="cal-m">${MONTHS_SHORT[d.getMonth()]}</span><span class="cal-d">${d.getDate()}</span><span class="cal-y">${d.getFullYear()}</span>`;
-  const what = state.deadlineMonth ? 'la période visée pour mon dépôt' : 'ma date de dépôt';
+  const what = state.deadlineMonth ? W().dl.aimedFor : W().dl.myDate;
   el.className = 'db-deadline ' + cls;
   el.innerHTML = `<button type="button" class="dl-show" onclick="openProjectModal()" title="Modifier ${what}">
       <span class="cal-leaf" aria-hidden="true">${leaf}</span>
-      <span class="dl-txt"><span class="dl-count" title="Jours restants avant ${state.deadlineMonth ? 'la fin du mois visé' : 'le dépôt'}">${count}</span>
+      <span class="dl-txt"><span class="dl-count" title="Jours restants avant ${state.deadlineMonth ? 'la fin du mois visé' : esc(W().dl.the)}">${count}</span>
         <span class="dl-date">${fmtDeadline()}</span><span class="dl-edit">modifier</span></span>
     </button>${verdict ? `<span class="chip ${cls ? 'chip-' + cls : ''} dl-verdict">${icon(ico)}<span>${typo(verdict)}</span></span>` : ''}`;
 }
@@ -1512,8 +1520,8 @@ function setDeadlineInline(val, onBlur) {
   render();
   const fc = _lastForecast;
   toast(fc && fc.perWeek
-    ? `Dépôt le ${fmtDateShort(val)} : ${fmt1(fc.perWeek)} pages par semaine à tenir.`
-    : `Date de dépôt enregistrée : ${fmtDateShort(val)}.`, 'success');
+    ? `${W().dl.N} le ${fmtDateShort(val)} : ${fmt1(fc.perWeek)} pages par semaine à tenir.`
+    : `${W().dl.saved} : ${fmtDateShort(val)}.`, 'success');
 }
 
 /** Nombre de jours depuis la dernière page notée (0 si l'on vient de commencer). */
@@ -1591,9 +1599,9 @@ function renderTodayFigures(fc) {
   setText('tdSub', reworkDay
     ? typo(`${workBits(0, rw, ct).join(', ')} aujourd'hui. ${rw > 0 ? 'Réécrire, c\'est écrire' : 'Un texte qui maigrit avance aussi'} : la journée compte, la série aussi.`)
     : !reached && pause
-    ? typo(`${PAUSE_KINDS[pause.kind]} jusqu'au ${fmtDateShort(pause.to)} : le Journal n'attend pas de pages. Votre série est à l'abri.`)
+    ? typo(`${pauseName(pause.kind)} jusqu'au ${fmtDateShort(pause.to)} : le Journal n'attend pas de pages. Votre série est à l'abri.`)
     : !reached && hasJoker(state.journal, today) ? 'Joker posé : journée off assumée, la série est préservée.'
-    : !reached && other && !done ? typo(`${ENTRY_KINDS[other.k]} : c'est noté. Une journée de thèse, même sans une ligne écrite.`)
+    : !reached && other && !done ? typo(`${kindName(other.k)} : c'est noté. ${W().dayLine}, même sans une ligne écrite.`)
     : stale && !reached
     ? typo(`Dernière synchro de votre document il y a ${stale} jours. Déposez-le dans la page (ou collez votre texte) : le Journal fait le calcul.`)
     : todayLine({
@@ -1688,7 +1696,7 @@ function shelfModel() {
   return state.chapters.map(ch => {
     const st = chapterStats(ch);
     return {
-      id: ch.id, title: ch.title, pct: st.prog, written: st.wP, target: st.tP, status: ch.review || '',
+      id: ch.id, title: ch.title, pct: st.prog, written: st.wP, target: st.tP, status: ch.review || '', statusWord: ch.review === 'sent' ? W().reader.sentAt : '',
       current: !!cur && cur.ch.id === ch.id, due: sch[ch.id] ? fmtDue(sch[ch.id]) : '',
     };
   });
@@ -1780,9 +1788,10 @@ function renderReviewStrip() {
   const items = sent.slice(0, 3).map(c => {
     const d = c.reviewDate ? Math.max(0, diffDays(c.reviewDate, today)) : 0;
     const since = d === 0 ? "depuis aujourd'hui" : `depuis ${d} jour${d > 1 ? 's' : ''}`;
-    const ghost = d >= 21 ? ` <span class="rv-ghost">${GHOST_LINES[d % GHOST_LINES.length]}</span>` : '';
+    const ghosts = ghostLines();
+    const ghost = d >= 21 ? ` <span class="rv-ghost">${ghosts[d % ghosts.length]}</span>` : '';
     const btn = d >= 10 ? `<button type="button" class="link-btn" onclick="remindSupervisor('${c.id}')">Relancer</button>` : '';
-    return `<div class="rv-item">${icon('send')}<span class="rv-txt"><b>${esc(trunc(c.title, 50))}</b> est chez la direction ${since}.${ghost}</span>${btn}</div>`;
+    return `<div class="rv-item">${icon('send')}<span class="rv-txt"><b>${esc(trunc(c.title, 50))}</b> est ${W().reader.sentAt} ${since}.${ghost}</span>${btn}</div>`;
   }).join('');
   el.innerHTML = items + (sent.length > 3 ? `<div class="rv-more">et ${sent.length - 3} autre${sent.length - 3 > 1 ? 's' : ''}…</div>` : '');
   el.classList.remove('hidden');
@@ -1807,7 +1816,7 @@ function updateDueChips(fc) {
     if (!k) { el.textContent = ''; el.className = 'due-chip'; el.removeAttribute('title'); continue; }
     el.textContent = `pour le ${fmtDue(k)}`;
     el.className = 'due-chip' + (diffDays(today, k) <= 7 ? ' soon' : '');
-    el.title = 'À finir pour cette date si vous voulez tenir votre dépôt';
+    el.title = `À finir pour cette date si vous voulez ${W().dl.keep}`;
   }
 }
 
@@ -1824,7 +1833,7 @@ function checkMilestones(progress) {
       state.milestones[ms] = true;
       saveNow();
       if (ms === 100) launchConfetti(160);
-      toast(MILESTONE_LINES[ms], 'success', { duration: 6500 });
+      toast(milestoneLine(ms), 'success', { duration: 6500 });
     }
   });
 }
@@ -1921,6 +1930,7 @@ function loadScript(src, integrity) {
    TABLE DES MATIÈRES — rendu complet
 ============================================================ */
 function render() {
+  applyWork();
   renderChapters();
   renderSetupBanner();
   updateDashboard();
@@ -1945,19 +1955,20 @@ function renderChapters() {
         <div class="ob-shelf" aria-hidden="true">${spiderSVG(64)}${plantSVG(0)}<div class="shelf-board"></div></div>
         <p class="eyebrow">Bienvenue</p>
         <h3>Votre étagère est vide. Pour l'instant.</h3>
+        <div class="ob-work" role="group" aria-label="Ce que vous rédigez">
+          <span class="ob-work-label">Je rédige</span>
+          ${WORK_TYPES.map(t => `<button type="button" class="ob-work-btn${workOf(state.workType) === t && state.workType ? ' on' : ''}" aria-pressed="${state.workType === t}" onclick="setWork('${t}')">${esc(wordsFor(t).label.toLowerCase())}</button>`).join('')}
+        </div>
         <p class="ob-lead">Trente secondes pour y ranger vos chapitres. Ensuite, chaque page écrite se voit.</p>
         <button type="button" class="dropzone ob-drop" onclick="pickWordFile()">
           ${icon('upload', 'ic-lg')}
           <span class="dz-main">Déposer mon document</span>
-          <span class="dz-sub">Word, LibreOffice ou LaTeX. Ou collez ici le texte de votre document (Overleaf, Word en ligne…) : chapitres et pages rédigées se remplissent tout seuls. Il est lu sur votre appareil, il n'est envoyé nulle part.</span>
+          <span class="dz-sub">Word, LibreOffice, PDF ou LaTeX. Ou collez ici le texte de votre document (Overleaf, Word en ligne…) : chapitres et pages rédigées se remplissent tout seuls. Il est lu sur votre appareil, il n'est envoyé nulle part.</span>
         </button>
         <button type="button" class="link-btn ob-gdoc" onclick="openDocxModal()">Mon manuscrit est dans Google Docs : le lier par son lien</button>
         <p class="ob-or">Pas de fichier sous la main ? Partez d'un modèle :</p>
         <div class="ob-choices">
-          <button type="button" class="btn btn-outline" onclick="applyTemplate(0)">Thèse SHS</button>
-          <button type="button" class="btn btn-outline" onclick="applyTemplate(1)">Thèse IMRAD</button>
-          <button type="button" class="btn btn-outline" onclick="applyTemplate(2)">Thèse par articles</button>
-          <button type="button" class="btn btn-outline" onclick="applyTemplate(3)">Mémoire</button>
+          ${templatesFor(state.workType).map(t => `<button type="button" class="btn btn-outline" onclick="applyTemplate(${t.index})">${esc(t.short)}</button>`).join('\n          ')}
         </div>
         <button type="button" class="link-btn ob-link" onclick="togglePlanTyping()">ou saisir (coller) mon propre plan</button>
         <div class="ob-type hidden" id="obType">
@@ -1994,7 +2005,7 @@ function pagesCtlHTML(leafId, chId, ssId, written, target) {
 function badgeHTML(ch) {
   if (!ch.review) return '';
   const d = ch.reviewDate ? Math.max(0, diffDays(ch.reviewDate, todayKey())) : 0;
-  const txt = ch.review === 'sent' ? `chez la direction${d ? ` depuis ${d} j` : ''}`
+  const txt = ch.review === 'sent' ? `${W().reader.sentAt}${d ? ` depuis ${d} j` : ''}`
     : ch.review === 'revise' ? 'à corriger' : 'validé';
   const ico = { sent: 'send', revise: 'pencil', ok: 'check' }[ch.review];
   return `<button type="button" class="chip ch-badge st-${ch.review}" title="Changer le statut"
@@ -2114,8 +2125,8 @@ function heatmapHTML(activity, journal, opts) {
       const note = (hasNotes(journal, k) || ct > 0) && !off;
       const pre  = since && k < since;
       const said = rw || ct ? plain(workBits(wr, rw, ct).join(', ')) : `${fmt1(p)} p.`;
-      const lbl  = p || ct ? `${said}${kind ? ` · ${ENTRY_KINDS[kind.k].toLowerCase()}` : ''}` : kind ? ENTRY_KINDS[kind.k].toLowerCase()
-        : off ? (hasJoker(journal, k) ? 'joker' : PAUSE_KINDS[pauseOn(opts.pauses, k).kind].toLowerCase()) : note ? 'note' : 'rien';
+      const lbl  = p || ct ? `${said}${kind ? ` · ${kindName(kind.k).toLowerCase()}` : ''}` : kind ? kindName(kind.k).toLowerCase()
+        : off ? (hasJoker(journal, k) ? 'joker' : pauseName(pauseOn(opts.pauses, k).kind).toLowerCase()) : note ? 'note' : 'rien';
       cells += `<rect class="hm l${heatLevel(p, note, goal)}${k === today ? ' today' : ''}${pre ? ' pre' : ''}${off ? ' off' : ''}${!p && kind ? ' kind' : ''}" x="${w * P}" y="${d * P}" width="${C}" height="${C}" rx="2.5"><title>${fmtDateLong(k)} : ${lbl}</title></rect>`;
     }
   }
@@ -2157,7 +2168,7 @@ function renderJournal() {
     const entries = state.journal[k] || [];
     const lines = entries.map((e, i) => {
       if (!e.n && !e.s && !e.k) return '';
-      const kind = e.k ? `<span class="je-kind${e.k === 'joker' ? ' joker' : ''}">${esc(ENTRY_KINDS[e.k])}</span>` : '';
+      const kind = e.k ? `<span class="je-kind${e.k === 'joker' ? ' joker' : ''}">${esc(kindName(e.k))}</span>` : '';
       const text = e.n ? `<span class="je-text">${esc(e.n)}</span>` : '';
       const meta = [e.p ? `+${fmt1(e.p)} p.` : '', e.s ? sectionLabel(e.s) : ''].filter(Boolean).join(' · ');
       const what = e.k ? (e.k === 'joker' ? 'le joker' : 'cette journée') : 'la note';
@@ -2197,7 +2208,7 @@ function renderDefi() {
   const pct = Math.round(clamp(d.value / d.target, 0, 1) * 100);
   box.classList.toggle('won', won);
   box.innerHTML = `<div class="defi-head"><span class="defi-kicker">${icon(won ? 'check' : 'target')}Défi de la semaine${won ? ' relevé' : ''}</span>
-      <button type="button" class="defi-x" onclick="stopDefis()" title="Ne plus proposer de défi (se réactive dans « Dépôt, objectif et rythme »)" aria-label="Ne plus proposer de défi">${icon('x')}</button></div>
+      <button type="button" class="defi-x" onclick="stopDefis()" title="Ne plus proposer de défi (se réactive dans « ${esc(W().menuDl)} »)" aria-label="Ne plus proposer de défi">${icon('x')}</button></div>
     <p class="defi-text">${esc(typo(d.text))}</p>
     <div class="defi-bar"><span class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="Avancée du défi"><span class="meter-fill" style="width:${pct}%"></span></span>
       <span class="defi-val">${fmt1(d.value)} / ${fmt1(d.target)}</span></div>
@@ -2218,7 +2229,7 @@ function stopDefis() {
   state.defis.off = true;
   saveDebounced();
   renderDefi();
-  toast('Plus de défi proposé. Pour en retrouver : Dépôt, objectif et rythme, réglages avancés.', '', {
+  toast(`Plus de défi proposé. Pour en retrouver : ${W().menuDl}, réglages avancés.`, '', {
     undo: true, action: { label: 'Annuler', fn: () => { state.defis.off = false; saveDebounced(); renderDefi(); } },
   });
 }
@@ -2399,7 +2410,7 @@ function openChapterMenu(id) {
   _menuChId = id;
   setText('cmTitle', ch.title);
   const due = _lastForecast ? currentSchedule(_lastForecast)[id] : null;
-  setText('cmDue', due ? `À boucler pour le ${formatDateFr(due)} si vous voulez tenir votre dépôt.` : '');
+  setText('cmDue', due ? `À boucler pour le ${formatDateFr(due)} si vous voulez ${W().dl.keep}.` : '');
   document.querySelectorAll('#chapterMenuModal [data-review]').forEach(b => {
     b.classList.toggle('on', b.dataset.review === ch.review);
   });
@@ -2719,6 +2730,7 @@ function readDayChips(containerId) {
 function openProjectModal(mode) {
   if (!requireReady()) return;
   document.getElementById('pmName').value = state.documentTitle || '';
+  document.getElementById('pmWork').value = state.workType || 'these';
   // Dépôt : une date précise, ou seulement le mois visé
   const now = new Date();
   const ref = state.deadline ? parseDay(state.deadline) : new Date(now.getFullYear() + 1, now.getMonth(), 1);
@@ -2738,7 +2750,7 @@ function openProjectModal(mode) {
   document.getElementById('pmIntroLast').checked = state.introLast !== false;
   document.getElementById('pmDefi').checked = !state.defis.off;
   _pmPauses = state.pauses.map(p => ({ ...p }));
-  document.getElementById('pmPauseKind').innerHTML = Object.entries(PAUSE_KINDS).map(([k, label]) => `<option value="${k}">${esc(label)}</option>`).join('');
+  document.getElementById('pmPauseKind').innerHTML = pauseChoices(state.workType, PAUSE_KINDS).map(([k, label]) => `<option value="${k}">${esc(label)}</option>`).join('');
   document.getElementById('pmPauseFrom').value = '';
   document.getElementById('pmPauseTo').value = '';
   renderPauses();
@@ -2747,7 +2759,7 @@ function openProjectModal(mode) {
   const fc = _lastForecast;
   setText('pmGoalHint', fc && fc.goalIsAuto && state.deadline
     ? `Vide = automatique (actuellement ${fmt1(fc.dailyGoal)} p. par jour d'écriture).`
-    : 'Vide = automatique, calculé d\'après votre date de dépôt.');
+    : `Vide = automatique, calculé d'après ${W().dl.yourDate}.`);
   openModal('projectModal');
 }
 
@@ -2758,7 +2770,7 @@ function renderPauses() {
   const today = todayKey();
   setHTML('pmPauses', _pmPauses.map((p, i) => {
     const days = diffDays(p.from, p.to) + 1;
-    return `<div class="pause-item${p.to < today ? ' past' : ''}"><span class="chip">${esc(PAUSE_KINDS[p.kind] || PAUSE_KINDS.autre)}</span>
+    return `<div class="pause-item${p.to < today ? ' past' : ''}"><span class="chip">${esc(pauseName(p.kind))}</span>
       <span class="pause-dates">du ${fmtDateShort(p.from)} au ${fmtDateShort(p.to)} <small>(${days} jour${days > 1 ? 's' : ''})</small></span>
       <button type="button" class="je-del" onclick="removePause(${i})" title="Retirer cette période" aria-label="Retirer cette période">${icon('x')}</button></div>`;
   }).join(''));
@@ -2822,14 +2834,16 @@ function saveProject() {
   const totalRaw = document.getElementById('pmTotal').value.trim();
   const days     = readDayChips('pmDays');
   if (start && !isDayKey(start)) { toast('Date de début invalide', 'warn'); return; }
-  if (deadline && !isDayKey(deadline)) { toast('Date de dépôt invalide', 'warn'); return; }
-  if (deadline && start && deadline <= start) { toast('Le dépôt doit venir après le début de la rédaction', 'warn'); return; }
+  if (deadline && !isDayKey(deadline)) { toast(`${W().dl.Date} invalide`, 'warn'); return; }
+  if (deadline && start && deadline <= start) { toast(`${W().dl.The} doit venir après le début de la rédaction`, 'warn'); return; }
   if (!days.length) { toast('Choisissez au moins un jour d\'écriture', 'warn'); return; }
   const goal = goalRaw ? Number(goalRaw.replace(',', '.')) : null;
   if (goalRaw && !(goal > 0)) { toast('Objectif quotidien invalide', 'warn'); return; }
   const total = totalRaw ? parseInt(totalRaw, 10) : 0;
   if (totalRaw && !(total > 0)) { toast('Objectif total invalide', 'warn'); return; }
   state.documentTitle = name.slice(0, 200);
+  const work = document.getElementById('pmWork').value;
+  if (WORK_TYPES.includes(work)) state.workType = work;
   state.startDate  = start || null;
   state.deadline   = deadline || null;
   state.deadlineMonth = byMonth && !!deadline;
@@ -2849,7 +2863,7 @@ function saveProject() {
   syncTitleInput();
   render();
   toast('Projet mis à jour.', 'success');
-  if (deadline && deadline < todayKey()) toast(byMonth ? 'Ce mois est déjà passé.' : 'Cette date de dépôt est déjà passée.', 'warn');
+  if (deadline && deadline < todayKey()) toast(byMonth ? 'Ce mois est déjà passé.' : 'Cette date est déjà passée.', 'warn');
 }
 
 /* ============================================================
@@ -2873,7 +2887,7 @@ function openLogModal(mode) {
   document.getElementById('logNote').value = '';
   document.getElementById('logShare').checked = false;
   _logKind = '';
-  setHTML('logKinds', Object.entries(ENTRY_KINDS).filter(([k]) => k !== 'joker')
+  setHTML('logKinds', kindChoices(state.workType, ENTRY_KINDS)
     .map(([k, label]) => `<button type="button" class="kind-chip" role="radio" aria-checked="false" data-kind="${k}" onclick="setLogKind('${k}')">${esc(label)}</button>`).join(''));
   // Sans plan, on ne peut pas encore noter de pages, mais une journée de terrain ou de lectures, si
   const writeTab = document.querySelector('#logModeSeg [data-mode="write"]');
@@ -2893,7 +2907,7 @@ function setLogMode(mode) {
   });
   document.getElementById('logWrite').classList.toggle('hidden', _logMode !== 'write');
   document.getElementById('logOther').classList.toggle('hidden', _logMode !== 'other');
-  setText('logTitle', _logMode === 'write' ? 'J\'ai écrit' : 'Ma journée de thèse');
+  setText('logTitle', _logMode === 'write' ? 'J\'ai écrit' : W().day);
   setText('logNoteLbl', _logMode === 'write' ? 'Une note pour mon journal' : 'Un mot sur cette journée');
   updateJokerRow();
 }
@@ -2970,7 +2984,7 @@ function saveLog() {
     render();
     if (shareIt && note) promo.addNote(note, 0);
     const s = streak(state, todayKey());
-    toast(`${ENTRY_KINDS[_logKind]} : noté dans votre journal${s.count > 1 ? ` · série de ${s.count} jours` : ''}`, 'success');
+    toast(`${kindName(_logKind)} : noté dans votre journal${s.count > 1 ? ` · série de ${s.count} jours` : ''}`, 'success');
     checkDailyGoal();
     return;
   }
@@ -3050,8 +3064,8 @@ function openCalendarModal() {
     el.disabled = !hasDl;
   });
   setText('calDlLbl', state.deadlineMonth
-    ? `Période visée pour le dépôt : ${hasDl ? fmtMonthYear(state.deadline) : ''} (tout le mois, rappel une semaine avant)`
-    : 'Date de dépôt (rappels une semaine et un jour avant)');
+    ? `${W().dl.period} : ${hasDl ? fmtMonthYear(state.deadline) : ''} (tout le mois, rappel une semaine avant)`
+    : `${W().dl.Date} (rappels une semaine et un jour avant)`);
   // Qui met son suivi à jour en déposant son document y gagne un rappel ; les autres, un moment pour faire le point
   const deposits = hasDocFiles() && !hasAutoDocs();
   document.getElementById('calIncSync').checked = deposits;
@@ -3178,8 +3192,8 @@ function updateCalendarLinks() {
     html += item(e, typo(`Séances : ${listDays(g.days)} à ${fmtHour(g.time)}`), i === 0 ? 'calGoogle' : '');
   });
   if (ev.sync) html += item(ev.sync, ev.sync.short, 'calGoogleSync');
-  if (ev.meet) html += item(ev.meet, typo(`Mes pages à ma direction, toutes les ${inp.meet} semaines`), 'calGoogleMeet');
-  if (ev.deadline && document.getElementById('calIncDeadline').checked) html += item(ev.deadline, state.deadlineMonth ? typo(`Dépôt visé : ${fmtMonthYear(state.deadline)}`) : typo(`Dépôt : ${fmtDateShort(state.deadline)}`), 'calGoogleDeadline');
+  if (ev.meet) html += item(ev.meet, typo(`${W().reader.pagesTo}, toutes les ${inp.meet} semaines`), 'calGoogleMeet');
+  if (ev.deadline && document.getElementById('calIncDeadline').checked) html += item(ev.deadline, state.deadlineMonth ? typo(`${W().dl.aimed} : ${fmtMonthYear(state.deadline)}`) : typo(`${W().dl.N} : ${fmtDateShort(state.deadline)}`), 'calGoogleDeadline');
   if (ev.end && document.getElementById('calIncEnd').checked) html += item(ev.end, typo(`Fin de rédaction visée : ${fmtDateShort(ev.end.date)}`), 'calGoogleEnd');
   const nCh = document.getElementById('calIncChapters').checked ? ev.chapters.length : 0;
   if (nCh) html += `<li class="cal-gnote"><span>${nCh} échéance${nCh > 1 ? 's' : ''} de chapitre : plus simple avec le fichier, à droite.</span></li>`;
@@ -3199,7 +3213,7 @@ function calendarEvents(inp) {
   const probe = { ...state, writingDays: inp.days };
   const fc = forecast(probe, totals(), today);
   const until = fc.writingEnd && fc.writingEnd > today ? fc.writingEnd : addDays(today, 365);
-  const title = state.documentTitle || 'ma thèse';
+  const title = state.documentTitle || W().myl;
   const stamp = until.replace(/-/g, '');
   const log = `${APP_URL}?action=log`;
   const alarmOf = text => (inp.alarm > 0 ? [{ trigger: inp.alarm >= 1440 ? '-P1D' : `-PT${inp.alarm}M`, text }] : []);
@@ -3238,29 +3252,29 @@ function calendarEvents(inp) {
   }
   let meet = null;
   if (inp.meet > 0) {
-    const text = `Envoyer à ma direction ce que j'ai écrit depuis la dernière fois, même imparfait. Mon avancée : ${APP_URL}`;
+    const text = `${W().reader.sendBody} Mon avancée : ${APP_URL}`;
     meet = {
       uid: 'jdb-direction@lejournaldebord.org',
-      title: 'Envoyer mes pages à ma direction',
+      title: W().reader.sendPages,
       start: nthWritingDay(addDays(today, 7 * (inp.meet - 1)), 1, [last], state.pauses), time: endTime, minutes: 15,
       rrule: `FREQ=WEEKLY;INTERVAL=${inp.meet};BYDAY=${byDay([last])};UNTIL=${stamp}T235959`,
       description: text, details: text, url: APP_URL,
-      alarms: [{ trigger: 'PT0M', text: 'Envoyer mes pages à ma direction' }],
+      alarms: [{ trigger: 'PT0M', text: W().reader.sendPages }],
     };
   }
   let deadline = null;
   if (state.deadline) {
     deadline = state.deadlineMonth ? {
-      uid: 'jdb-deadline@lejournaldebord.org', title: `Dépôt visé (${fmtMonthYear(state.deadline)}) : ${title}`,
+      uid: 'jdb-deadline@lejournaldebord.org', title: `${W().dl.aimed} (${fmtMonthYear(state.deadline)}) : ${title}`,
       date: monthStart(state.deadline), dateEnd: state.deadline,
-      description: `Période visée pour le dépôt, suivie dans Le Journal de Bord : ${APP_URL}`,
-      details: `Période visée pour le dépôt, suivie dans Le Journal de Bord : ${APP_URL}`,
-      alarms: [{ trigger: '-P6DT15H', text: 'La période visée pour le dépôt commence dans une semaine' }],
+      description: `${W().dl.period}, suivie dans Le Journal de Bord : ${APP_URL}`,
+      details: `${W().dl.period}, suivie dans Le Journal de Bord : ${APP_URL}`,
+      alarms: [{ trigger: '-P6DT15H', text: `La ${W().dl.period.toLowerCase()} commence dans une semaine` }],
     } : {
-      uid: 'jdb-deadline@lejournaldebord.org', title: `Dépôt : ${title}`, date: state.deadline,
-      description: `Date de dépôt suivie dans Le Journal de Bord : ${APP_URL}`,
-      details: `Date de dépôt suivie dans Le Journal de Bord : ${APP_URL}`,
-      alarms: [{ trigger: '-P6DT15H', text: 'Dépôt dans une semaine' }, { trigger: '-PT15H', text: 'Dépôt demain !' }],
+      uid: 'jdb-deadline@lejournaldebord.org', title: `${W().dl.N} : ${title}`, date: state.deadline,
+      description: `${W().dl.Date} suivie dans Le Journal de Bord : ${APP_URL}`,
+      details: `${W().dl.Date} suivie dans Le Journal de Bord : ${APP_URL}`,
+      alarms: [{ trigger: '-P6DT15H', text: `${W().dl.N} dans une semaine` }, { trigger: '-PT15H', text: `${W().dl.N} demain !` }],
     };
   }
   const end = fc.writingEnd ? {
@@ -5731,6 +5745,7 @@ function forgetDevice(uidToForget) {
 async function deleteAccount() {
   if (!currentUser) return;
   const user = currentUser;
+  const byeLine = W().bye;   // lu avant l'effacement : après, le type d'écrit n'est plus connu
   if (!navigator.onLine) { toast('Il faut être en ligne pour supprimer le compte.', 'warn'); return; }
   const last = Date.parse((user.metadata && user.metadata.lastSignInTime) || '');
   if (Number.isFinite(last) && Date.now() - last > RECENT_LOGIN_MS) {
@@ -5761,7 +5776,7 @@ async function deleteAccount() {
   setDataLoading(false);
   try {
     await deleteUser(user);
-    toast('Compte supprimé. Bonne route, et bonne soutenance.', '', { duration: 7000 });
+    toast(`Compte supprimé. ${byeLine}`, '', { duration: 7000 });
   } catch (e) {
     console.error('Suppression du compte :', e);
     alert(e && e.code === 'auth/requires-recent-login'
@@ -5785,6 +5800,12 @@ function updateDocumentTitle(val) {
 ============================================================ */
 function openTemplateModal() {
   if (!requireReady()) return;
+  // Les modèles de mon type d'écrit d'abord ; les autres restent à portée de main
+  const item = t => `<button type="button" class="cm-item" onclick="applyTemplate(${t.index})"><span>${esc(t.name)}</span> <small>${t.chapters.length} chapitres · ${t.chapters.reduce((n, c) => n + c.targetPages, 0)} pages</small></button>`;
+  const mine = templatesFor(state.workType);
+  const others = PLAN_TEMPLATES.map((t, index) => ({ ...t, index })).filter(t => t.work !== workOf(state.workType));
+  setHTML('tplList', mine.map(item).join('')
+    + `<details class="cm-more"><summary>Les modèles des autres types d'écrit</summary>${others.map(item).join('')}</details>`);
   openModal('templateModal');
 }
 
@@ -5973,7 +5994,7 @@ async function renderShareImage() {
 }
 
 function shareFileName() {
-  const base = _shareMode === 'bingo' ? 'bingo-du-doctorant' : 'mon-avancement-these';
+  const base = _shareMode === 'bingo' ? (state.workType && state.workType !== 'these' ? 'bingo-de-la-redaction' : 'bingo-du-doctorant') : `mon-avancement-${W().file}`;
   return `${base}${_shareFormat === 'story' ? '-story' : ''}.png`;
 }
 
@@ -5987,8 +6008,8 @@ async function shareNative() {
   if (!_shareBlob) return;
   const file = new File([_shareBlob], shareFileName(), { type: 'image/png' });
   const text = _shareMode === 'bingo'
-    ? `Mon bingo du doctorant de la semaine. Le vôtre : ${APP_URL}`
-    : `J'avance dans ma thèse avec Le Journal de Bord : ${APP_URL}`;
+    ? `Mon ${bingoTitle().replace(/^Le /, '')} de la semaine. Le vôtre : ${APP_URL}`
+    : `J'avance dans ${W().myl} avec Le Journal de Bord : ${APP_URL}`;
   try {
     await navigator.share({ files: [file], text });
   } catch (e) {
@@ -6157,7 +6178,7 @@ function buildReportHTML() {
   const rows = state.chapters.map(ch => {
     const st = chapterStats(ch);
     const status = ch.review
-      ? REVIEW_PRINT[ch.review] + (ch.review === 'sent' && ch.reviewDate ? ` (depuis ${Math.max(0, diffDays(ch.reviewDate, today))} j)` : '')
+      ? reviewLabel(ch.review) + (ch.review === 'sent' && ch.reviewDate ? ` (depuis ${Math.max(0, diffDays(ch.reviewDate, today))} j)` : '')
       : (st.prog >= 100 ? 'Rédigé' : st.prog > 0 ? 'En cours' : 'À écrire');
     const sub = ch.subsections.map(ss => `<tr class="pr-sub"><td>${esc(ss.title)}</td><td>${ss.writtenPages || 0}</td><td>${ss.targetPages || 0}</td><td>${ssProgress(ss)} %</td><td></td><td></td></tr>`).join('');
     return `<tr><td><b>${esc(ch.title)}</b></td><td>${st.wP}</td><td>${st.tP}</td><td>${st.prog} %</td><td>${status}</td><td>${sch[ch.id] ? fmtDateShort(sch[ch.id]) : ''}</td></tr>${sub}`;
@@ -6179,7 +6200,7 @@ function buildReportHTML() {
 
   return `
   <div class="pr-head"><span>Le Journal de Bord</span><span>Bilan au ${formatDateFr(today)}</span></div>
-  <h1>${esc(state.documentTitle || 'Mon projet de thèse')}</h1>
+  <h1>${esc(state.documentTitle || W().proj)}</h1>
   <p class="pr-who">${esc(currentUser ? (currentUser.displayName || currentUser.email) : '')}</p>
   <div class="pr-kpis">
     <div><b>${prog} %</b><span>avancement</span></div>
@@ -6189,7 +6210,7 @@ function buildReportHTML() {
   </div>
   <table class="pr-dates"><tbody>
     <tr><th>Début de la rédaction</th><td>${state.startDate ? formatDateFr(state.startDate) : 'Non renseigné'}</td></tr>
-    <tr><th>${state.deadline && state.deadlineMonth ? 'Dépôt visé' : 'Date de dépôt'}</th><td>${state.deadline ? (state.deadlineMonth ? fmtMonthYear(state.deadline) : formatDateFr(state.deadline)) : 'Non renseignée'}</td></tr>
+    <tr><th>${state.deadline && state.deadlineMonth ? W().dl.aimed : W().dl.Date}</th><td>${state.deadline ? (state.deadlineMonth ? fmtMonthYear(state.deadline) : formatDateFr(state.deadline)) : 'Non renseignée'}</td></tr>
     ${fc.writingEnd ? `<tr><th>Fin de rédaction visée</th><td>${formatDateFr(fc.writingEnd)}</td></tr>` : ''}
     ${fc.perWeek ? `<tr><th>Rythme nécessaire</th><td>${fmt1(fc.perWeek)} pages par semaine</td></tr>` : ''}
     <tr><th>Situation</th><td>${statusTxt}${fc.margin != null ? ` (${fc.margin >= 0 ? `${fc.margin} j d'avance` : `${Math.abs(fc.margin)} j de retard`})` : ''}</td></tr>
@@ -6423,7 +6444,7 @@ Object.assign(window, {
   openProjectModal, saveProject, setDeadlineMode, addPause, removePause,
   // Table des matières
   toggleChapter, updateChTitle, addChapterInline, handlePlanPaste,
-  togglePlanTyping, createPlanFromText, endSetup,
+  togglePlanTyping, createPlanFromText, endSetup, setWork,
   openChapterMenu, chapterMenuDo, remindSupervisor,
   addSsInline, deleteSs, updateSsTitle,
   // Pages

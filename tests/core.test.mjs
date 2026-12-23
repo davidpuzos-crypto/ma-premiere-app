@@ -1774,3 +1774,142 @@ console.log('prints.js : empreintes OK');
   assert.equal(L.wordsToGoal(1.2, undefined, 287), 340);
 }
 console.log('live.js : suivi en direct OK');
+
+// ── Le type d'écrit : mots, activités, modèles (work.js) et humour par public (humour.js) ──────────
+{
+  const Wk = await import('../work.js');
+  const H = await import('../humour.js');
+  const C = await import('../core.js');
+
+  assert.deepEqual(Wk.WORK_TYPES, ['these', 'memoire', 'rapport', 'livre', 'autre']);
+  // Sans choix (compte d'avant la 6.0) : les mots de la thèse, exactement ceux d'avant
+  for (const t of ['', undefined, null, 'roman', 42]) assert.equal(Wk.workOf(t), 'these');
+  const th = Wk.wordsFor('');
+  assert.equal(th.my, 'Ma thèse');
+  assert.equal(th.menuDl, 'Dépôt, objectif et rythme');
+  assert.equal(th.dl.date, 'date de dépôt');
+  assert.equal(th.reader.sentLabel, 'Chez la direction');
+  assert.equal(th.reader.sendPages, 'Envoyer mes pages à ma direction');
+  assert.equal(th.marginDl, 'Marge avant le dépôt');
+  // Chaque type a tous les mots, et aucun mot de thèse là où il n'a rien à faire
+  const keys = Object.keys(th);
+  for (const t of Wk.WORK_TYPES) {
+    const w = Wk.wordsFor(t);
+    assert.deepEqual(Object.keys(w), keys, `mêmes clés pour ${t}`);
+    for (const k of keys) assert.ok(w[k] && (typeof w[k] === 'string' || typeof w[k] === 'object'), `${t}.${k} renseigné`);
+    for (const part of [w.dl, w.reader]) for (const [k, v] of Object.entries(part)) assert.ok(typeof v === 'string' && v.length > 2, `${t} ${k}`);
+    if (t !== 'these') {
+      const all = JSON.stringify(w);
+      assert.ok(!/th[èe]se|doctora|soutenance de thèse|CSI/i.test(all.replace(/"type":"\w+"/, '')), `pas de mot de thèse pour ${t} : ${all.match(/.{0,30}(th[èe]se|doctora|CSI).{0,20}/i)}`);
+    }
+  }
+  assert.equal(Wk.wordsFor('memoire').dl.n, 'rendu');
+  assert.equal(Wk.wordsFor('rapport').reader.my, 'mon tuteur ou ma tutrice');
+  assert.equal(Wk.wordsFor('livre').dl.the, 'l\'échéance');
+  assert.equal(Wk.wordsFor('livre').menuDl, 'Échéance, objectif et rythme');
+  assert.equal(Wk.wordsFor('livre').marginDl, 'Marge avant l\'échéance');
+
+  // Activités : la thèse garde sa liste, à l'identique ; les autres ont la leur, sans genre inconnu de core.js
+  assert.deepEqual(Wk.kindChoices('these', C.ENTRY_KINDS).map(x => x[1]),
+    ['Terrain', 'Lectures', 'Analyse, données', 'Colloque, séminaire', 'Formation', 'Article, publication', 'Enseignement', 'Point avec ma direction', 'Administratif']);
+  for (const t of Wk.WORK_TYPES) {
+    const list = Wk.kindChoices(t, C.ENTRY_KINDS);
+    assert.ok(list.length >= 6, `${t} : au moins six activités`);
+    for (const [k, label] of list) {
+      assert.ok(Object.prototype.hasOwnProperty.call(C.ENTRY_KINDS, k) && k !== 'joker', `${t} : genre ${k} connu`);
+      assert.equal(C.entryKind({ k }), k, 'le genre survit à la lecture du journal');
+      assert.ok(label, 'un nom');
+    }
+    const pauses = Wk.pauseChoices(t, C.PAUSE_KINDS);
+    assert.ok(pauses.length >= 4 && pauses.every(([k]) => C.isPauseKind(k)), `${t} : périodes connues`);
+    assert.equal(pauses[pauses.length - 1][0], 'autre');
+  }
+  assert.equal(Wk.kindLabel('rapport', 'direction', C.ENTRY_KINDS), 'Point avec mon tuteur ou ma tutrice');
+  assert.equal(Wk.kindLabel('livre', 'direction', C.ENTRY_KINDS), 'Retours de lecture');
+  assert.equal(Wk.kindLabel('livre', 'colloque', C.ENTRY_KINDS), 'Colloque, séminaire', 'une activité notée avant de changer de type garde un nom');
+  assert.deepEqual(Wk.kindChoices('livre', C.ENTRY_KINDS).map(x => x[0]).slice(0, 2), ['recherche', 'lecture']);
+
+  // Modèles : les quatre premiers gardent leur rang (des boutons les désignent par leur numéro)
+  assert.deepEqual(Wk.PLAN_TEMPLATES.slice(0, 4).map(t => t.name), ['Thèse Classique SHS', 'Thèse IMRAD', 'Thèse par articles', 'Mémoire de Master']);
+  assert.equal(Wk.PLAN_TEMPLATES[0].chapters.reduce((n, c) => n + c.targetPages, 0), 300);
+  for (const t of Wk.WORK_TYPES) {
+    const list = Wk.templatesFor(t);
+    assert.ok(list.length >= 2, `${t} : au moins deux modèles`);
+    for (const tpl of list) {
+      assert.equal(Wk.PLAN_TEMPLATES[tpl.index].name, tpl.name, 'le rang désigne bien le modèle');
+      assert.ok(tpl.chapters.length >= 3 && tpl.chapters.every(c => c.title && c.targetPages > 0));
+      assert.ok(tpl.short.length <= 26, `nom court : ${tpl.short}`);
+    }
+  }
+  assert.deepEqual(Wk.templatesFor('').map(t => t.index), [0, 1, 2]);
+
+  // Humour : la thèse ne change pas d'une virgule
+  H.setWorkType('');
+  assert.equal(H.footnotesFor().length, H.QUOTES.length + H.DICTIONARY.length);
+  assert.deepEqual(H.bingoCases(), H.BINGO);
+  assert.equal(H.gradeFor(0), "Doctorant·e en phase d'incubation");
+  assert.equal(H.gradeFor(100), 'Docteur·e en puissance (restent les corrections)');
+  assert.equal(H.bingoTitle(), 'Le bingo du doctorant');
+  assert.equal(H.milestoneLine(75), 'Trois quarts. On commence à entendre le pot de thèse.');
+  assert.equal(H.bingoScore([0, 1, 2, 3, 4, 5, 6, 7, 8]).text, 'Grille complète. Semaine de doctorat parfaitement normale.');
+  assert.match(H.todayLine({ done: 0, goal: 2, hasDeadline: true, weekday: 2 }), /tenir votre dépôt/);
+  assert.match(H.promoLead(12, 96), /^12 doctorant·es sont inscrit·es dans la promo\. Cette semaine, 96 pages ont été noircies\. Soit 0,4 thèse, à peu près\.$/);
+  assert.equal(H.promoLead(0, 0), 'La salle des doctorants est encore vide. Il faut bien que quelqu\'un allume la lumière.');
+  assert.deepEqual(H.pseudonymsFor(), H.PSEUDONYMS);
+  const gridThese = H.bingoGrid('2026-S48');
+
+  const DOCT = /(?:^|[^a-zà-ÿ])th[èe]se|doctora|docteur|thésard|pot de thèse/i;
+  const UNIV = /direct(?:eur|rice|ion)|soutenance|(?:^|[^a-zà-ÿ])labo|colloque|jury/i;
+  for (const t of ['memoire', 'rapport', 'livre', 'autre']) {
+    H.setWorkType(t);
+    const notes = H.footnotesFor();
+    assert.ok(notes.length >= 30, `${t} : au moins trente notes (${notes.length})`);
+    const cases = H.bingoCases();
+    assert.ok(cases.length >= 24, `${t} : au moins vingt-quatre cases de bingo (${cases.length})`);
+    assert.equal(new Set(cases).size, cases.length, `${t} : pas de case en double`);
+    assert.equal(new Set(notes).size, notes.length, `${t} : pas de note en double`);
+    for (const x of notes.concat(cases)) {
+      assert.ok(!DOCT.test(x), `${t} : rien qui ne parle que de thèse (« ${x} »)`);
+      if (t !== 'memoire') assert.ok(!UNIV.test(x), `${t} : rien qui ne parle que d'université (« ${x} »)`);
+    }
+    const grid = H.bingoGrid('2026-S48');
+    assert.equal(grid.length, 9);
+    assert.equal(new Set(grid).size, 9);
+    assert.deepEqual(H.bingoGrid('2026-S48'), grid, 'même grille pour tout le monde, toute la semaine');
+    assert.notDeepEqual(grid, gridThese);
+    for (const p of [0, 1, 10, 25, 40, 50, 65, 80, 95, 100]) assert.ok(!DOCT.test(H.gradeFor(p)) && H.gradeFor(p).length > 8, `${t} : grade à ${p} %`);
+    for (const ms of [25, 50, 75, 100]) assert.ok(H.milestoneLine(ms) && !DOCT.test(H.milestoneLine(ms)), `${t} : palier ${ms}`);
+    for (const n of [3, 7, 14, 30, 45]) assert.ok(!/labo/.test(H.streakLine(n)));
+    assert.ok(!DOCT.test(H.todayLine({ restDay: true, done: 0, goal: 1 })));
+    assert.ok(!/dépôt/.test(H.todayLine({ done: 0, goal: 2, hasDeadline: true, weekday: 2 })));
+    assert.ok(!DOCT.test(H.bingoTitle()) && !/doctor/i.test(H.bingoTitle()));
+    assert.ok(!/doctor/i.test(H.bingoScore([0, 1, 2, 3, 4, 5, 6, 7, 8]).text));
+    assert.ok(H.ghostLines().length >= 3 && H.ghostLines().every(x => !/colloque/.test(x)));
+    assert.ok(H.pseudonymsFor().length >= 18 && H.pseudonymsFor().every(x => x.length >= 2 && x.length <= 30), `${t} : pseudonymes admis par les règles`);
+    assert.ok(!/doctor/i.test(H.promoLead(3, 12, t)) && !/doctor/i.test(H.promoLead(0, 0, t)));
+    // Le pronostic a une phrase pour chaque situation, sans mot de thèse
+    const cases2 = [
+      { status: 'done' }, { paused: true }, { hasEnd: false }, { status: 'ontrack', hasEnd: true, basis: 'early' },
+      { status: 'ontrack', hasEnd: true, margin: 5, daysToEnd: 200 }, { status: 'ontrack', hasEnd: true, margin: 90, daysToEnd: 200 },
+      { status: 'ontrack', hasEnd: true, margin: 0, daysToEnd: 200 }, { status: 'behind', hasEnd: true, margin: -10, daysToEnd: 200 },
+      { status: 'behind', hasEnd: true, margin: -100, daysToEnd: 200 }, { status: 'behind', hasEnd: true, margin: -400, daysToEnd: 900 },
+      { status: 'overdue', hasEnd: true, margin: -10, daysToEnd: 100 }, { status: 'nopace', hasEnd: true, daysToEnd: 300 },
+      { status: 'nopace', hasEnd: true, daysToEnd: 2000 }, { status: 'behind', hasEnd: true, margin: -10, daysToEnd: 20, gainToday: 2 },
+      { status: 'ontrack', hasEnd: true, margin: 5, daysToEnd: 200, velocity: 5, trend: 2 }, { status: 'behind', hasEnd: true, margin: -50, daysToEnd: 200, velocity: 2, trend: -2 },
+    ];
+    for (const c of cases2) for (let d = 1; d <= 14; d++) {
+      const line = H.prognosisLine({ gainToday: 0, ...c }, `2027-02-${String(d).padStart(2, '0')}`);
+      assert.ok(line, `${t} : une phrase pour ${JSON.stringify(c)}`);
+      assert.ok(!DOCT.test(line), `${t} : « ${line} »`);
+      if (t !== 'memoire') assert.ok(!UNIV.test(line) && !/TD/.test(line), `${t} : « ${line} »`);
+    }
+  }
+  assert.match(H.promoLead(12, 96, 'rapport'), /Soit 3,2 rapports de stage/);
+  assert.match(H.promoLead(5, 40, ''), /^5 personnes sont inscrites dans la promo\./);
+  // Le grade d'une autre personne se lit avec son type d'écrit à elle
+  H.setWorkType('these');
+  assert.equal(H.gradeFor(100, 'livre'), 'Premier jet terminé (restent les réécritures)');
+  assert.equal(H.gradeFor(100), 'Docteur·e en puissance (restent les corrections)');
+  assert.deepEqual(H.bingoGrid('2026-S48'), gridThese);
+}
+console.log('work.js, humour.js : types d\'écrit OK');

@@ -125,7 +125,7 @@ const STATUS_WORD = { sent: 'chez la direction', revise: 'à corriger', ok: 'val
 export function bookLabel(b) {
   const pct = clampN(Math.round(b.pct || 0), 0, 100);
   return `${b.title} : ${b.written} page${b.written > 1 ? 's' : ''} sur ${b.target}, ${pct} %`
-    + (b.status && STATUS_WORD[b.status] ? `, ${STATUS_WORD[b.status]}` : '')
+    + (b.status && STATUS_WORD[b.status] ? `, ${b.statusWord || STATUS_WORD[b.status]}` : '')
     + (b.due ? `, à finir pour le ${b.due}` : '')
     + (b.current ? ' (partie en cours)' : '');
 }

@@ -3,22 +3,47 @@ rules_version = '2';
 // Règles de sécurité de Firestore pour Le Journal de Bord.
 // À coller dans la console Firebase : Firestore Database, onglet « Règles », puis « Publier ».
 // Elles sont testées (voir README, « Tester les règles »).
+//
+// Trois espaces :
+//   users/…      le journal de chaque personne, strictement privé ;
+//   profiles/…   la promo : une fiche publique par personne, sous pseudonyme, créée par choix ;
+//   posts/…      le fil de la promo : publications, réactions et réponses, entre membres connectés.
+//
+// Modération, depuis la console Firebase :
+//   · donner les outils de modération à quelqu'un : créer un document dans la collection « admins »,
+//     dont l'identifiant est son identifiant de compte (Authentication, colonne « UID utilisateur »).
+//     Le document peut rester vide. Cette personne peut alors, depuis l'application, lire les
+//     signalements, supprimer une publication ou une réponse, et exclure un membre ;
+//   · exclure quelqu'un à la main : créer un document de la collection « banned » dont l'identifiant
+//     est celui de son compte, puis supprimer sa fiche.
 service cloud.firestore {
   match /databases/{database}/documents {
 
     function signedIn() { return request.auth != null; }
+    function isMe(uid) { return signedIn() && request.auth.uid == uid; }
 
     // ── Le journal de chaque personne : strictement privé ──────────────────
     match /users/{uid}/{document=**} {
-      allow read, write: if signedIn() && request.auth.uid == uid;
+      allow read, write: if isMe(uid);
     }
 
-    // ── La promo : fiches publiques, sous pseudonyme, créées par choix ─────
-    // Pour exclure quelqu'un : créer, dans la console, un document de la collection
-    // « banned » dont l'identifiant est celui de sa fiche, puis supprimer sa fiche.
+    // ── Qui est qui ────────────────────────────────────────────────────────
     function notBanned() {
       return !exists(/databases/$(database)/documents/banned/$(request.auth.uid));
     }
+    function isAdmin() {
+      return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+    function myProfile() {
+      return get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data;
+    }
+    // Membre du fil : une fiche dans la promo, la charte acceptée (15 ans ou plus), pas d'exclusion
+    function isMember() {
+      return signedIn() && notBanned() && myProfile().get('cg', 0) == 1;
+    }
+    function today() { return int(request.time.toMillis() / 86400000); }
+
+    // ── La promo : fiches publiques, sous pseudonyme, créées par choix ─────
     function okNote(n) {
       return n is map && n.keys().hasOnly(['d', 't', 'p'])
         && n.d is string && n.d.size() == 10
@@ -32,8 +57,10 @@ service cloud.firestore {
         && (l.size() < 5 || okNote(l[4])) && (l.size() < 6 || okNote(l[5]))
         && (l.size() < 7 || okNote(l[6])) && (l.size() < 8 || okNote(l[7]));
     }
+    // Depuis la version 6 du site, une fiche peut aussi porter le type d'écrit (kind), une courte
+    // présentation (bio) et l'accord sur la charte (cg). Les fiches d'avant restent valables telles quelles.
     function okProfile(d) {
-      return d.keys().hasOnly(['v', 'name', 'field', 'year', 'pct', 'week', 'weekPages', 'streak', 'heat', 'notes', 'joinedAt', 'updatedAt'])
+      return d.keys().hasOnly(['v', 'name', 'field', 'year', 'pct', 'week', 'weekPages', 'streak', 'heat', 'notes', 'joinedAt', 'updatedAt', 'kind', 'bio', 'cg'])
         && d.keys().hasAll(['name', 'pct', 'week', 'weekPages', 'streak', 'heat', 'notes', 'updatedAt'])
         && d.name is string && d.name.size() >= 2 && d.name.size() <= 30
         && (!('field' in d) || (d.field is string && d.field.size() <= 30))
@@ -45,37 +72,187 @@ service cloud.firestore {
         && d.heat is map && d.heat.size() <= 100
         && okNotes(d.notes)
         && d.updatedAt is string && d.updatedAt.size() <= 30
-        && (!('joinedAt' in d) || (d.joinedAt is string && d.joinedAt.size() <= 30));
+        && (!('joinedAt' in d) || (d.joinedAt is string && d.joinedAt.size() <= 30))
+        && (!('kind' in d) || d.kind in ['these', 'memoire', 'rapport', 'livre', 'autre'])
+        && (!('bio' in d) || (d.bio is string && d.bio.size() <= 160))
+        && (!('cg' in d) || d.cg == 1);
+    }
+
+    // Le rythme des publications : au plus une toutes les 30 secondes et 20 par jour ; pour les réponses,
+    // une toutes les 5 secondes et 150 par jour. Le compteur s'écrit en même temps que la publication
+    // (ou la réponse) qu'il autorise, et il la désigne : une seule par envoi.
+    function okRate(n, o) {
+      let fresh = o.get('d', 0) != today();
+      let postStep = n.pa == request.time
+        && n.pn == (fresh ? 1 : o.get('pn', 0) + 1) && n.pn <= 20
+        && request.time > o.get('pa', timestamp.value(0)) + duration.value(30, 's')
+        && n.lp is string && n.lp.size() <= 40
+        && n.cn == (fresh ? 0 : o.get('cn', 0))
+        && n.ca == o.get('ca', timestamp.value(0)) && n.lc == o.get('lc', '');
+      let replyStep = n.ca == request.time
+        && n.cn == (fresh ? 1 : o.get('cn', 0) + 1) && n.cn <= 150
+        && request.time > o.get('ca', timestamp.value(0)) + duration.value(5, 's')
+        && n.lc is string && n.lc.size() <= 80
+        && n.pn == (fresh ? 0 : o.get('pn', 0))
+        && n.pa == o.get('pa', timestamp.value(0)) && n.lp == o.get('lp', '');
+      return n.keys().hasOnly(['d', 'pn', 'pa', 'lp', 'cn', 'ca', 'lc'])
+        && n.keys().hasAll(['d', 'pn', 'pa', 'lp', 'cn', 'ca', 'lc'])
+        && n.d == today() && (postStep || replyStep);
+    }
+    function rateAfter() {
+      return getAfter(/databases/$(database)/documents/profiles/$(request.auth.uid)/meta/rate).data;
     }
 
     match /profiles/{uid} {
       allow get: if true;            // une fiche se consulte par son lien, sans compte
       allow list: if signedIn();     // la liste est réservée aux personnes connectées
-      allow create, update: if signedIn() && request.auth.uid == uid
-        && notBanned() && okProfile(request.resource.data);
-      allow delete: if signedIn() && request.auth.uid == uid;
+      allow create, update: if isMe(uid) && notBanned() && okProfile(request.resource.data);
+      allow delete: if isMe(uid) || isAdmin();
 
       // Encouragements : un par personne et par fiche, jamais pour soi-même
       match /cheers/{from} {
         allow read: if signedIn();
-        allow create, update: if signedIn() && request.auth.uid == from && from != uid
+        allow create, update: if isMe(from) && from != uid
           && request.resource.data.keys().hasOnly(['w', 'at', 'name'])
           && request.resource.data.w is string && request.resource.data.w.size() <= 10
           && request.resource.data.at is string && request.resource.data.at.size() <= 30
           && request.resource.data.name is string && request.resource.data.name.size() <= 30;
-        allow delete: if signedIn() && (request.auth.uid == from || request.auth.uid == uid);
+        allow delete: if isMe(from) || isMe(uid);
+      }
+
+      // Abonnements : « from » suit « uid ». Un par personne, jamais soi-même.
+      match /followers/{from} {
+        allow read: if signedIn();
+        allow create, update: if isMe(from) && from != uid && isMember()
+          && request.resource.data.keys().hasOnly(['at', 'name'])
+          && request.resource.data.at is string && request.resource.data.at.size() <= 30
+          && request.resource.data.name is string && request.resource.data.name.size() <= 30;
+        allow delete: if isMe(from) || isMe(uid);
+      }
+
+      // Le compteur de rythme : écrit par sa ou son propriétaire, un pas à la fois
+      match /meta/rate {
+        allow get: if isMe(uid);
+        allow create: if isMe(uid) && okRate(request.resource.data, {});
+        allow update: if isMe(uid) && okRate(request.resource.data, resource.data);
+        // Il ne s'efface qu'une fois périmé (pas le jour même : il ne se remet pas à zéro à la demande)
+        allow delete: if (isMe(uid) && resource.data.d < today()) || isAdmin();
       }
     }
 
-    // ── Signalements : on peut en déposer ; ils se lisent dans la console ──
-    match /reports/{id} {
-      allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['by', 'target', 'name', 'text', 'at'])
-        && request.resource.data.by == request.auth.uid
-        && request.resource.data.target is string && request.resource.data.target.size() <= 128
-        && request.resource.data.text is string && request.resource.data.text.size() <= 300;
+    // ── Le fil : publications, réactions, réponses ─────────────────────────
+    // Les identifiants commencent par un compte à rebours (les plus récentes d'abord, sans index à créer).
+    function okPostId(id) {
+      return id.matches('^[0-9]{13}-[a-z0-9]{8}$')
+        && (9999999999999 - int(id.split('-')[0])) > request.time.toMillis() - 900000
+        && (9999999999999 - int(id.split('-')[0])) < request.time.toMillis() + 900000;
+    }
+    function okStats(m) {
+      return m is map && m.keys().hasOnly(['pct', 'p', 'streak'])
+        && (!('pct' in m) || (m.pct is number && m.pct >= 0 && m.pct <= 100))
+        && (!('p' in m) || (m.p is number && m.p >= 0 && m.p <= 300))
+        && (!('streak' in m) || (m.streak is number && m.streak >= 0 && m.streak <= 9999));
+    }
+    function okPost(d) {
+      return d.keys().hasOnly(['v', 'uid', 'name', 'kind', 'tag', 't', 'at', 'st', 'r', 'nc'])
+        && d.keys().hasAll(['v', 'uid', 'name', 'kind', 'tag', 't', 'at', 'r', 'nc'])
+        && d.v == 1 && d.uid == request.auth.uid
+        && d.name == myProfile().name
+        && d.kind == myProfile().get('kind', 'these')
+        && d.tag in ['', 'victoire', 'question', 'astuce', 'mou', 'seance']
+        && d.t is string && d.t.size() >= 1 && d.t.size() <= 600
+        && d.at == request.time
+        && (!('st' in d) || okStats(d.st))
+        && d.r is map && d.r.size() == 0
+        && d.nc == 0;
+    }
+    function replyPath(post, cid) {
+      return /databases/$(database)/documents/posts/$(post)/comments/$(cid);
+    }
+    // Une réaction : chacun·e ne touche qu'à la sienne (Bravo, Courage, Merci)
+    function isReaction() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['r'])
+        && request.resource.data.r is map && request.resource.data.r.size() <= 3000
+        && request.resource.data.r.diff(resource.data.r).affectedKeys().hasOnly([request.auth.uid])
+        && (!(request.auth.uid in request.resource.data.r) || request.resource.data.r[request.auth.uid] in ['b', 'c', 'm']);
+    }
+    // Le compteur de réponses suit les réponses : +1 avec une réponse créée dans le même envoi, -1 avec une réponse supprimée
+    function isReplyCount(post) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nc', 'lc'])
+        && request.resource.data.lc is string && request.resource.data.lc.matches('^[0-9]{13}-[a-z0-9]{8}$')
+        && (
+          (request.resource.data.nc == resource.data.nc + 1
+            && !exists(replyPath(post, request.resource.data.lc)) && existsAfter(replyPath(post, request.resource.data.lc)))
+          || (request.resource.data.nc == resource.data.nc - 1 && request.resource.data.nc >= 0
+            && exists(replyPath(post, request.resource.data.lc)) && !existsAfter(replyPath(post, request.resource.data.lc)))
+        );
     }
 
-    // Tout le reste (dont « banned ») est fermé : ni lecture ni écriture depuis l'application.
+    match /posts/{post} {
+      allow get: if signedIn();
+      allow list: if signedIn() && request.query.limit <= 100;
+      allow create: if isMember() && okPostId(post) && okPost(request.resource.data)
+        && rateAfter().lp == post && rateAfter().pa == request.time;
+      allow update: if signedIn() && ((isReaction() && isMember()) || isReplyCount(post));
+      allow delete: if isMe(resource.data.uid) || isAdmin();
+
+      match /comments/{cid} {
+        allow get: if signedIn();
+        allow list: if signedIn() && request.query.limit <= 200;
+        allow create: if isMember()
+          && cid.matches('^[0-9]{13}-[a-z0-9]{8}$')
+          && request.resource.data.keys().hasOnly(['uid', 'name', 't', 'at'])
+          && request.resource.data.keys().hasAll(['uid', 'name', 't', 'at'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.name == myProfile().name
+          && request.resource.data.t is string && request.resource.data.t.size() >= 1 && request.resource.data.t.size() <= 400
+          && request.resource.data.at == request.time
+          // la réponse et son compteur partent ensemble
+          && getAfter(/databases/$(database)/documents/posts/$(post)).data.nc == get(/databases/$(database)/documents/posts/$(post)).data.nc + 1
+          && getAfter(/databases/$(database)/documents/posts/$(post)).data.lc == cid
+          && rateAfter().lc == post + '/' + cid && rateAfter().ca == request.time;
+        // Supprimer une réponse : son auteur·e, l'auteur·e de la publication, ou la modération.
+        // Le compteur recule dans le même envoi, sauf si la publication part avec (ou n'existe plus).
+        allow delete: if signedIn() && (
+          (!exists(/databases/$(database)/documents/posts/$(post)) && (isMe(resource.data.uid) || isAdmin()))
+          || (exists(/databases/$(database)/documents/posts/$(post))
+            && (isMe(resource.data.uid) || isMe(get(/databases/$(database)/documents/posts/$(post)).data.uid) || isAdmin())
+            && (!existsAfter(/databases/$(database)/documents/posts/$(post))
+              || (getAfter(/databases/$(database)/documents/posts/$(post)).data.nc == get(/databases/$(database)/documents/posts/$(post)).data.nc - 1
+                && getAfter(/databases/$(database)/documents/posts/$(post)).data.lc == cid)))
+        );
+      }
+    }
+
+    // ── Signalements : chacun·e peut en déposer ; la modération les lit et les classe ──
+    match /reports/{id} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['by', 'target', 'name', 'text', 'at', 'post', 'c', 'why'])
+        && request.resource.data.by == request.auth.uid
+        && request.resource.data.target is string && request.resource.data.target.size() <= 128
+        && request.resource.data.text is string && request.resource.data.text.size() <= 300
+        && (!('post' in request.resource.data) || (request.resource.data.post is string && request.resource.data.post.size() <= 40))
+        && (!('c' in request.resource.data) || (request.resource.data.c is string && request.resource.data.c.size() <= 40))
+        && (!('why' in request.resource.data) || (request.resource.data.why is string && request.resource.data.why.size() <= 300));
+      allow get, delete: if isAdmin();
+      allow list: if isAdmin() && request.query.limit <= 100;
+    }
+
+    // ── Modération ─────────────────────────────────────────────────────────
+    // « admins » ne s'écrit que depuis la console. Chacun·e peut seulement savoir s'il ou elle en fait partie.
+    match /admins/{uid} {
+      allow get: if isMe(uid);
+    }
+    // « banned » : la modération exclut et réintègre ; personne d'autre ne lit cette liste.
+    match /banned/{uid} {
+      allow get: if isAdmin();
+      allow list: if isAdmin() && request.query.limit <= 100;
+      allow create: if isAdmin() && uid != request.auth.uid
+        && request.resource.data.keys().hasOnly(['by', 'at', 'why'])
+        && request.resource.data.by == request.auth.uid;
+      allow delete: if isAdmin();
+    }
+
+    // Tout le reste est fermé : ni lecture ni écriture depuis l'application.
   }
 }

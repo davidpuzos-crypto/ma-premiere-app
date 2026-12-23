@@ -2,8 +2,13 @@
    HUMOUR — tout ce qui fait sourire, au même endroit
    Pour ajouter une blague : une ligne dans la bonne liste.
    Ton : pince-sans-rire, tendre, jamais moqueur. On rit avec
-   les doctorant·es, pas d'eux.
+   celles et ceux qui écrivent, pas d'eux.
+
+   Chaque type d'écrit a son humour : la thèse garde le sien, intact ;
+   le mémoire, le rapport et le livre ont leurs propres phrases, en plus
+   de celles qui valent pour tout le monde (voir « LE TYPE D'ÉCRIT »).
 ============================================================ */
+import { workOf, wordsFor } from './work.js';
 
 /* ============================================================
    MOTIVATIONAL QUOTES
@@ -172,7 +177,8 @@ export const FUNNY_CAPTIONS = [
 export function getFunnyCaption(pct) {
   const bucket = FUNNY_CAPTIONS.find(b => pct >= b.range[0] && pct <= b.range[1])
     ?? FUNNY_CAPTIONS[FUNNY_CAPTIONS.length - 1];
-  return bucket.phrases[Math.floor(Math.random() * bucket.phrases.length)];
+  const pool = forWork(bucket.phrases);
+  return pool[Math.floor(Math.random() * pool.length)];
 }
 
 
@@ -228,22 +234,151 @@ export function plain(text) {
     .trim());
 }
 
+/* ============================================================
+   LE TYPE D'ÉCRIT — thèse (par défaut), mémoire, rapport, livre, autre.
+   La thèse garde toutes ses phrases, telles quelles. Les autres types reçoivent :
+   · les phrases qui valent pour tout le monde (celles de la thèse, moins ce qui parle de doctorat ;
+     pour un rapport ou un livre, moins tout ce qui parle d'université) ;
+   · leurs propres phrases (EXTRA_QUOTES, EXTRA_DICTIONARY, BINGO_MORE…).
+============================================================ */
+let work = 'these';
+export function setWorkType(t) { work = workOf(t); }
+
+// Ce qui ne parle qu'aux doctorant·es : « thèse » comme mot (pas « hypothèse »), doctorat, labo, colloque…
+const DOCTORAL = /(?:^|[^a-zà-ÿ])th[èe]se|doctora|docteur|thésard|comité de suivi|financement|rapporteur|(?:^|[^a-zà-ÿ])labo|colloque|(?:^|[^A-Za-z])TD(?![A-Za-z])|chercheu|la recherche|pot de |payé|concours|article/i;
+// Ce qui ne parle qu'à l'université : direction, soutenance, bibliographie, terrain…
+const ACADEMIC = /direct(?:eur|rice|ion)|soutenance|jury|(?:^|[^A-Za-zà-ÿ])BU(?![A-Za-zà-ÿ])|bibliograph|état de l'art|corpus|hypothèse|problématique|zotero|séminaire|terrain|note de bas de page|annexe|cf\. infra|référence|cit(?:é|er) |étudiant|inscription|résumé|données|école|études|dépôt|recherche/i;
+
+/** Les phrases d'une liste qui conviennent à un type d'écrit (toutes, pour une thèse). */
+function forWork(pool, type = work) {
+  const t = workOf(type);
+  if (t === 'these') return pool;
+  const light = pool.filter(x => !DOCTORAL.test(x));
+  if (t === 'memoire') return light.length ? light : pool;
+  const strict = light.filter(x => !ACADEMIC.test(x));
+  return strict.length ? strict : light.length ? light : pool;
+}
+
+/* Les phrases propres à chaque type d'écrit (elles s'ajoutent à celles qui valent pour tout le monde). */
+export const EXTRA_QUOTES = {
+  memoire: [
+    "Un mémoire se mange comme un éléphant : une bouchée à la fois. Un éléphant de taille raisonnable, disons.",
+    "« Tu le rends quand, ton mémoire ? » La question préférée de celles et ceux qui n'en écrivent pas.",
+    "Le mémoire est dû en juin. En mai, on découvre que juin arrive vite.",
+    "Votre introduction sera parfaite le lendemain du rendu. C'est une loi universelle.",
+    "Quatre-vingts pages, annexes non comprises. Les annexes, elles, comprennent tout.",
+    "Votre direction de mémoire a écrit « à préciser » dans la marge. Elle n'a pas précisé quoi.",
+    "Un stage, des cours, un mémoire, une vie. Choisissez-en trois.",
+    "La problématique tient en une phrase. La trouver a pris trois mois.",
+    "Les partiels sont passés. Le mémoire, lui, attendait sagement son tour.",
+    "« J'ai presque fini mon plan » est une phrase qui a déjà servi.",
+    "Relire son mémoire, c'est découvrir une personne qui écrivait à 2 h du matin.",
+    "Le binôme de BU est une institution : on ne se parle pas, on se surveille, on avance.",
+    "La soutenance dure vingt minutes. On y pense depuis vingt semaines.",
+    "Un mémoire fini vaut mieux qu'un mémoire parfait. Les deux n'ont jamais été vus ensemble.",
+  ],
+  rapport: [
+    "Un rapport de stage se rédige pendant le stage. C'est ce que tout le monde dit après.",
+    "« Présentation de l'entreprise » : la partie la plus facile à écrire, donc la plus longue.",
+    "Vous avez tenu un carnet de bord pendant le stage ? Non. Personne. C'est normal.",
+    "Vingt pages hors annexes. On commence donc par les annexes.",
+    "Décrire ses missions sans écrire « diverses tâches » : tout l'art du rapport.",
+    "L'organigramme est en page 4. Vous y avez passé une après-midi.",
+    "Le rapport est à rendre lundi. Dimanche soir est un moment très productif.",
+    "Votre tuteur ou votre tutrice relira le rapport. Enfin, l'introduction et la conclusion.",
+    "« Ce stage m'a beaucoup apporté » : phrase vraie, mais qui ne fait pas une page.",
+    "Une page par jour, et le rapport est bouclé avant la panique. C'est mathématique.",
+    "La conclusion s'écrit en dernier. L'introduction aussi, en réalité.",
+    "Les remerciements : première page du rapport, dernière chose à laquelle on pense.",
+    "Le sommaire automatique fait gagner une heure. Apprendre à le faire en prend deux. Faites-le quand même.",
+    "Un dossier rendu à l'heure est un dossier commencé en avance. Vous êtes là : c'est bon signe.",
+  ],
+  livre: [
+    "Un roman s'écrit une page à la fois. Les jours fastes, deux.",
+    "Le premier jet a le droit d'être mauvais. C'est même sa seule obligation : exister.",
+    "« Et il parle de quoi, ton livre ? » Vous avez trois phrases. Elles changent chaque semaine.",
+    "Vos personnages n'en font qu'à leur tête. C'est bon signe : ils existent.",
+    "On ne corrige pas une page blanche. On corrige très bien une page ratée.",
+    "Le chapitre 1 a été réécrit sept fois. Le chapitre 12 attend son tour, sans rancune.",
+    "Écrire tous les jours, même peu. Les livres finis sont faits de « même peu ».",
+    "Vous avez ouvert le manuscrit, relu la veille, changé une virgule. C'est une séance.",
+    "« J'attends l'inspiration » est le nom poli d'une pause. Elle arrive plus vite quand on écrit.",
+    "Le milieu du livre est un marécage. Tout le monde le traverse. On en sort par la page suivante.",
+    "Un jour, quelqu'un lira cette phrase sans savoir qu'elle vous a coûté une matinée.",
+    "Votre carnet d'idées est plein. Votre manuscrit en est jaloux.",
+    "Supprimer un chapitre entier, c'est encore écrire. Ça fait mal, mais c'est écrire.",
+    "Le titre viendra. En attendant, « Roman_v4_vrai.docx » fait très bien l'affaire.",
+    "Personne n'attend ce livre. C'est une liberté immense, et une excellente raison de se fixer une échéance.",
+    "Les auteur·es publié·es ont un secret : ils et elles ont fini.",
+    "Mille mots aujourd'hui. Ou cent. Cent, c'est déjà cent de plus qu'hier.",
+    "Relire à voix haute : la méthode la plus sûre pour inquiéter ses voisins et améliorer ses dialogues.",
+  ],
+  autre: [
+    "Un texte long se finit comme il a commencé : une page après l'autre.",
+    "Le plus dur est d'ouvrir le document. C'est fait.",
+    "On n'écrit jamais « quand on aura le temps ». On écrit aujourd'hui, un peu.",
+    "Le plan est provisoire. Le texte aussi, jusqu'au dernier jour.",
+    "Une page par jour, et dans un an vous aurez un livre. Ou au moins un très gros brouillon.",
+    "Écrire, c'est surtout réécrire. Mais il faut bien commencer par écrire.",
+  ],
+};
+
+export const EXTRA_DICTIONARY = {
+  memoire: [
+    "Mémoire (n. m.) : document que l'on porte en soi pendant un an et que le jury lit en une soirée.",
+    "Date de rendu (n. f.) : horizon qui avance vers vous sans prévenir.",
+    "Directeur, directrice de mémoire (n.) : personne qui suit douze mémoires et se souvient très bien du vôtre.",
+    "Stage (n. m.) : période où l'on n'écrit pas son mémoire, pour de très bonnes raisons.",
+    "Normes de présentation (n. f. pl.) : document de huit pages lu la veille du rendu.",
+    "Remerciements (n. m. pl.) : seule page que tout le monde lira.",
+    "Plan détaillé (n. m.) : promesse faite en janvier.",
+  ],
+  rapport: [
+    "Rapport de stage (n. m.) : récit de deux mois, rédigé en deux soirs.",
+    "Structure d'accueil (n. f.) : entreprise dont on découvre l'histoire le jour où il faut l'écrire.",
+    "Missions (n. f. pl.) : ce que l'on a fait, raconté comme si c'était prévu.",
+    "Tuteur, tutrice (n.) : personne à qui l'on promet un brouillon pour vendredi.",
+    "Annexes (n. f. pl.) : seule partie du rapport qui grossit sans effort.",
+    "Bilan personnel (n. m.) : partie où l'on apprend que l'on a « gagné en autonomie ».",
+    "Sommaire (n. m.) : document provisoire jusqu'à l'impression.",
+    "Convention de stage (n. f.) : seul document signé à temps.",
+  ],
+  livre: [
+    "Premier jet (n. m.) : version que personne ne lira, et sans laquelle il n'y aura rien à lire.",
+    "Page blanche (n. f.) : page qui attend. Elle n'est pas pressée, elle.",
+    "Bêta-lecteur, bêta-lectrice (n.) : personne courageuse à qui l'on dit « sois honnête » en espérant le contraire.",
+    "Incipit (n. m.) : première phrase, écrite en dernier.",
+    "Synopsis (n. m.) : exercice consistant à dire en une page ce que l'on n'a pas su dire en trois cents.",
+    "Réécriture (n. f.) : ce que l'on appelle écrire, à partir de la deuxième fois.",
+    "Manuscrit (n. m.) : fichier que l'on sauvegarde à trois endroits et que l'on n'ouvre à aucun.",
+    "Personnage secondaire (n. m.) : celui qui finit par voler le livre.",
+    "Point final (n. m.) : signe de ponctuation le plus difficile à placer.",
+    "Inspiration (n. f.) : visiteuse qui passe surtout pendant que l'on travaille.",
+  ],
+  autre: [],
+};
+
 function hash(str) {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
   return h >>> 0;
 }
 
-const FOOTNOTES = () => QUOTES.concat(DICTIONARY);
+/** Toutes les notes d'un type d'écrit : celles qui valent pour lui, puis les siennes. */
+export function footnotesFor(type = work) {
+  const t = workOf(type);
+  const base = forWork(QUOTES.concat(DICTIONARY), t);
+  return t === 'these' ? base : base.concat(EXTRA_QUOTES[t] || [], EXTRA_DICTIONARY[t] || []);
+}
 
-/** La note de bas de page du jour : la même pour tout le monde, à commenter ensemble. */
+/** La note de bas de page du jour : la même pour toutes celles et ceux qui écrivent la même chose. */
 export function footnoteOfDay(dayKey) {
-  const pool = FOOTNOTES();
+  const pool = footnotesFor();
   return plain(pool[hash('note-' + dayKey) % pool.length]);
 }
 
 export function randomFootnote(not) {
-  const pool = FOOTNOTES();
+  const pool = footnotesFor();
   let t = not;
   for (let i = 0; i < 6 && t === not; i++) t = plain(pool[Math.floor(Math.random() * pool.length)]);
   return t;
@@ -265,10 +400,28 @@ export const GRADES = [
   [100, 'Docteur·e en puissance (restent les corrections)'],
 ];
 
-export function gradeFor(pct) {
-  let g = GRADES[0][1];
-  for (const [min, title] of GRADES) if (pct >= min) g = title;
-  return g;
+// Hors thèse, chaque type d'écrit a ses titres (mêmes paliers)
+const GRADES_FOR = {
+  memoire: ["Étudiant·e en phase d'incubation", "Auteur·e d'une première page (la plus dure)", 'Défricheur·se de problématique',
+    'Bâtisseur·se de chapitres', 'Résident·e permanent·e de la BU', 'Mi-étudiant·e, mi-légende', 'Spécialiste mondial·e de son propre sujet',
+    'Rédacteur·rice en apnée', 'À une virgule du rendu', 'Diplômé·e en puissance (restent les corrections)'],
+  rapport: ["Stagiaire en phase d'observation", "Auteur·e d'une première page (la plus dure)", "Explorateur·rice de l'organigramme",
+    'Bâtisseur·se de parties', 'Archiviste de ses propres missions', 'Mi-stagiaire, mi-légende', "Spécialiste mondial·e de sa structure d'accueil",
+    'Rédacteur·rice en apnée', 'À une virgule du rendu', 'Rapport bouclé (restent les annexes)'],
+  livre: ["Auteur·e en phase d'incubation", "Auteur·e d'une première page (la plus dure)", 'Dompteur·se de page blanche',
+    'Bâtisseur·se de chapitres', 'Habitant·e de son propre manuscrit', 'Mi-auteur·e, mi-légende', 'Seul·e à connaître la fin',
+    'Écrivain·e en apnée', 'À une virgule du point final', 'Premier jet terminé (restent les réécritures)'],
+  autre: ["Auteur·e en phase d'incubation", "Auteur·e d'une première page (la plus dure)", 'Défricheur·se de plan',
+    'Bâtisseur·se de chapitres', 'Habitué·e de la page du matin', 'Mi-auteur·e, mi-légende', 'Spécialiste mondial·e de son propre sujet',
+    'Rédacteur·rice en apnée', 'À une virgule de la fin', 'Texte terminé (restent les corrections)'],
+};
+
+/** Le titre du moment. type : celui d'une autre personne (sa fiche dans la promo) ; sinon le mien. */
+export function gradeFor(pct, type = work) {
+  let at = 0;
+  GRADES.forEach(([min], i) => { if (pct >= min) at = i; });
+  const mine = GRADES_FOR[workOf(type)];
+  return mine ? mine[at] : GRADES[at][1];
 }
 
 /* ============================================================
@@ -282,11 +435,11 @@ export function todayLine({ done, goal, restDay, idleDays, streak, hasDeadline, 
       ? 'Objectif du jour atteint. Vous pouvez fermer Word la tête haute.'
       : 'Objectif du jour atteint. Le reste de la journée vous appartient (en théorie).';
   }
-  if (restDay) return 'Jour de repos. La thèse aussi a droit à son week-end.';
+  if (restDay) return `Jour de repos. ${{ these: 'La thèse', memoire: 'Le mémoire', rapport: 'Le rapport', livre: 'Le livre' }[work] || 'Le texte'} aussi a droit à son week-end.`;
   if (idleDays >= 14) return `Dernière page notée il y a ${idleDays} jours. On ne juge pas. On note, c'est tout.`;
   if (idleDays >= 4) return `Dernière page notée il y a ${idleDays} jours. Le document ne dit rien, mais il n'en pense pas moins.`;
   if (streak >= 5) return `${streak} jours d'affilée. Ce serait dommage de s'arrêter un ${WEEKDAYS[weekday]}.`;
-  return hasDeadline ? 'Objectif calculé pour tenir votre dépôt.' : 'Objectif du jour.';
+  return hasDeadline ? `Objectif calculé pour ${wordsFor(work).dl.keep}.` : 'Objectif du jour.';
 }
 
 export const MILESTONE_LINES = {
@@ -296,6 +449,22 @@ export const MILESTONE_LINES = {
   100: typo('Dernière page écrite. Restent la relecture, la mise en forme et le dépôt. Mais quand même : bravo.'),
 };
 
+const MILESTONES_FOR = {
+  memoire: { 75: 'Trois quarts. La soutenance commence à ressembler à une vraie date.',
+    100: 'Dernière page écrite. Restent la relecture, la mise en forme et le rendu. Mais quand même : bravo.' },
+  rapport: { 25: 'Premier quart rédigé. C\'est noté, et c\'est mérité.', 75: 'Trois quarts. La ligne d\'arrivée est en vue.',
+    100: 'Dernière page écrite. Restent la relecture, les annexes et le rendu. Mais quand même : bravo.' },
+  livre: { 25: 'Premier quart écrit. Le livre existe un peu plus qu\'hier.', 75: 'Trois quarts. La fin n\'est plus une idée, c\'est un chapitre.',
+    100: 'Dernière page écrite. Le premier jet existe : tout le reste n\'est que réécriture. Bravo.' },
+  autre: { 25: 'Premier quart rédigé. C\'est noté, et c\'est mérité.', 75: 'Trois quarts. La ligne d\'arrivée est en vue.',
+    100: 'Dernière page écrite. Restent la relecture et la mise en forme. Mais quand même : bravo.' },
+};
+
+/** La phrase d'un palier (25, 50, 75, 100 %), avec les mots du type d'écrit. */
+export function milestoneLine(ms) {
+  return typo((MILESTONES_FOR[work] || {})[ms] || MILESTONE_LINES[ms]);
+}
+
 export function streakLine(n) {
   const lines = {
     3:  '3 jours d\'affilée. C\'est officiellement une habitude.',
@@ -303,6 +472,10 @@ export function streakLine(n) {
     14: '14 jours d\'affilée. Pensez quand même à voir la lumière du jour.',
     30: '30 jours d\'affilée. Vous êtes devenu·e une légende du labo.',
   };
+  if (work !== 'these') {
+    if (work !== 'memoire') lines[7] = '7 jours d\'affilée. Une semaine entière : ça s\'appelle une routine.';
+    lines[30] = work === 'memoire' ? '30 jours d\'affilée. Vous êtes devenu·e une légende de la BU.' : '30 jours d\'affilée. Un mois sans rater un jour : vous êtes une légende.';
+  }
   return lines[n] || `${n} jours d'affilée. Respect.`;
 }
 
@@ -394,6 +567,25 @@ export const PROGNOSIS = {
   ],
 };
 
+/* Hors thèse : ces phrases s'ajoutent à celles qui valent pour tout le monde, pour que chaque registre en ait. */
+const PROGNOSIS_MORE = {
+  early: [
+    'Première estimation : elle vaut ce que valent quelques jours de suivi. Elle se précise à chaque page.',
+    'Début de suivi : la date va bouger. C\'est son métier.',
+  ],
+  done: ['Dernière page écrite. Prenez une minute : ça n\'arrive pas tous les jours.'],
+  overdue: ['La date prévue est passée. Une date, ça se déplace ; un texte, ça s\'écrit toujours page par page.'],
+  gain: ['Des pages aujourd\'hui. Quelque part, une date de fin vient de frémir.'],
+  soon: ['Dernière ligne droite. Vous pouvez commencer à choisir comment fêter ça.'],
+  ahead: [
+    'Dans les temps. Savourez : la phrase est rare.',
+    'Dans les temps, avec un peu de marge pour les imprévus. Il y en aura.',
+  ],
+  behind_small: ['Quelques jours de retard : à l\'échelle d\'un texte long, une virgule.'],
+  free: ['Une date de fin : vous avez enfin une réponse à « alors, ça avance ? ».'],
+  slower: ['Rythme en baisse. Écrire est une course de fond : on a le droit de reprendre son souffle.'],
+};
+
 /**
  * Les registres qui conviennent à la situation.
  * c : { status, basis, hasEnd, paused, margin, daysToEnd, gainToday, velocity, trend }
@@ -428,7 +620,8 @@ export function prognosisMoods(c) {
 /** La phrase du jour pour cette situation : la même toute la journée, une autre demain. */
 export function prognosisLine(c, dayKey) {
   const moods = prognosisMoods(c);
-  const pool = moods.flatMap(m => PROGNOSIS[m] || []);
+  const pool = work === 'these' ? moods.flatMap(m => PROGNOSIS[m] || [])
+    : moods.flatMap(m => (PROGNOSIS[m] || []).filter(x => !DOCTORAL.test(x) && (work === 'memoire' || !ACADEMIC.test(x))).concat(PROGNOSIS_MORE[m] || []));
   return pool.length ? typo(pool[hash(`fin-${dayKey}-${moods.join('+')}`) % pool.length]) : '';
 }
 
@@ -438,6 +631,8 @@ export const GHOST_LINES = [
   'Votre chapitre fait peut-être le tour des colloques.',
   "Une relance polie n'a jamais fâché personne.",
 ].map(typo);
+/** Les petites phrases d'attente quand un chapitre est chez qui le relit, pour le type d'écrit en cours. */
+export const ghostLines = () => (work === 'these' ? GHOST_LINES : forWork(GHOST_LINES).concat(typo('Les bonnes lectures prennent du temps. Les autres aussi.')));
 
 /* ============================================================
    BINGO DU DOCTORANT — neuf cases par semaine, les mêmes pour tous
@@ -491,16 +686,90 @@ export function isoWeek(date = new Date()) {
   return { year, week, id: `${year}-S${String(week).padStart(2, '0')}` };
 }
 
-/** Les neuf cases de la semaine (tirage identique pour tout le monde). */
-export function bingoGrid(weekId) {
-  const idx = BINGO.map((_, i) => i);
-  let seed = hash('bingo-' + weekId) || 1;
+/* Les cases propres à chaque type d'écrit : elles s'ajoutent à celles qui valent pour tout le monde. */
+export const BINGO_MORE = {
+  memoire: [
+    "J'ai changé la police de mon mémoire",
+    '« Tu le rends quand, ton mémoire ? »',
+    "J'ai relu les normes de présentation (enfin)",
+    "J'ai compté les jours avant le rendu",
+    'Mon binôme de BU a plus avancé que moi',
+    "J'ai révisé un partiel au lieu d'écrire",
+    'Ma direction a répondu « à préciser »',
+    "J'ai écrit les remerciements avant l'introduction",
+    "J'ai mis à jour le sommaire (il a tout cassé)",
+    "Un mémoire de l'an dernier fait le mien (en mieux)",
+    "J'ai calculé combien de pages par jour il me reste",
+    "J'ai promis un plan détaillé pour lundi",
+  ],
+  rapport: [
+    "J'ai écrit « diverses missions »",
+    "J'ai refait l'organigramme",
+    "J'ai cherché l'histoire de l'entreprise sur son site",
+    "J'ai compté les pages hors annexes",
+    '« Ce stage m\'a beaucoup apporté »',
+    "J'ai commencé par la page de garde",
+    'On attend mon brouillon pour vendredi',
+    "J'ai écrit le dimanche soir",
+    "J'ai agrandi les marges (un peu)",
+    "J'ai retrouvé mes notes de stage (trois lignes)",
+    "J'ai mis à jour le sommaire (il a tout cassé)",
+    "J'ai écrit les remerciements en premier",
+    "Une capture d'écran pour gagner une demi-page",
+  ],
+  livre: [
+    "J'ai réécrit la première phrase",
+    'Un personnage a changé de prénom',
+    'On m\'a demandé « et il parle de quoi ? »',
+    "J'ai cherché un titre au lieu d'écrire",
+    "J'ai relu au lieu d'avancer",
+    "J'ai noté une idée sur mon téléphone à 2 h",
+    "J'ai supprimé un chapitre entier",
+    "J'ai changé de point de vue narratif",
+    "J'ai « fait des recherches » tout l'après-midi",
+    "J'ai imaginé la couverture",
+    "J'ai préparé mon discours de remerciements",
+    'Un dialogue lu à voix haute, seul·e',
+    "J'ai écrit dans un café pour faire écrivain·e",
+    "Mon plan n'a pas survécu au chapitre 3",
+    "J'ai compté mes mots trois fois",
+    "Une scène écrite d'une traite",
+    "J'ai acheté un nouveau carnet",
+    '« Tu écris toujours ton livre ? »',
+  ],
+  autre: [
+    "J'ai cherché un titre au lieu d'écrire",
+    "J'ai relu au lieu d'avancer",
+    "J'ai changé la police de mon texte",
+    '« Alors, ça avance ? »',
+    "J'ai écrit le dimanche soir",
+    "J'ai acheté un nouveau carnet",
+  ],
+};
+
+/** Toutes les cases d'un type d'écrit. Celles de la thèse ne changent pas. */
+export function bingoCases(type = work) {
+  const t = workOf(type);
+  return t === 'these' ? BINGO : forWork(BINGO, t).concat(BINGO_MORE[t] || []);
+}
+
+/** Les neuf cases de la semaine : le même tirage pour toutes celles et ceux qui écrivent la même chose. */
+export function bingoGrid(weekId, type = work) {
+  const t = workOf(type);
+  const cases = bingoCases(t);
+  const idx = cases.map((_, i) => i);
+  let seed = hash('bingo-' + weekId + (t === 'these' ? '' : '-' + t)) || 1;
   const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
   for (let i = idx.length - 1; i > 0; i--) {
     const j = Math.floor(rnd() * (i + 1));
     [idx[i], idx[j]] = [idx[j], idx[i]];
   }
-  return idx.slice(0, 9).map(i => typo(BINGO[i]));
+  return idx.slice(0, 9).map(i => typo(cases[i]));
+}
+
+/** Le nom du bingo, selon ce que l'on écrit. */
+export function bingoTitle(type = work) {
+  return { these: 'Le bingo du doctorant', memoire: 'Le bingo du mémoire', rapport: 'Le bingo du rapport', livre: 'Le bingo de l\'écrivain·e' }[workOf(type)] || 'Le bingo de la rédaction';
 }
 
 const BINGO_LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
@@ -510,7 +779,7 @@ export function bingoScore(ticks) {
   const lines = BINGO_LINES.filter(l => l.every(i => on.has(i))).length;
   const n = on.size;
   let text;
-  if (n === 9) text = 'Grille complète. Semaine de doctorat parfaitement normale.';
+  if (n === 9) text = `Grille complète. Semaine ${{ these: 'de doctorat', livre: 'd\'écriture' }[work] || 'de rédaction'} parfaitement normale.`;
   else if (lines > 0) text = `Bingo${lines > 1 ? ' (' + lines + ' lignes)' : ''}. Ce n'est pas forcément une bonne nouvelle.`;
   else if (n === 0) text = 'Aucune case. Soit la semaine commence, soit vous mentez.';
   else text = `${n} case${n > 1 ? 's' : ''} sur 9. La semaine n'est pas finie.`;
@@ -518,7 +787,7 @@ export function bingoScore(ticks) {
 }
 
 /* ============================================================
-   LA PROMO — pseudonymes et petites phrases de la salle des doctorants
+   LA PROMO — pseudonymes et petites phrases, par type d'écrit
 ============================================================ */
 export const PSEUDONYMS = [
   'Hypothèse Fragile', 'Corpus Rebelle', 'Annexe Oubliée', 'Terrain Glissant', 'Échantillon Biaisé',
@@ -529,22 +798,62 @@ export const PSEUDONYMS = [
   'Résumé en 1 700 signes', 'Marge de 2,5 cm', 'Interligne 1,5', 'Mot-Clé n° 6', 'Passim',
 ];
 
-export function randomPseudonym(not) {
+// Ceux qui vont à tout le monde, et ceux de chaque type d'écrit (la thèse et le mémoire gardent la liste d'origine)
+const PSEUDONYMS_ALL = ['Plan Provisoire', 'Version Finale 3', 'Guillemet Fermant', 'Point-Virgule', 'Erratum', 'Addendum', 'Sic',
+  'Marge de 2,5 cm', 'Interligne 1,5', 'Chapitre Fantôme', 'Virgule Baladeuse', 'Coquille', 'Brouillon n° 4', 'Page 1 sur ?'];
+const PSEUDONYMS_FOR = {
+  rapport: ['Page de Garde', 'Annexe 7', 'Sommaire Automatique', 'Organigramme Flou', 'Convention Signée', 'Diverses Missions',
+    'Machine à Café', 'Badge Visiteur', 'Réunion de 9 h', 'Open Space', 'Bilan Personnel', 'Stagiaire Anonyme'],
+  livre: ['Premier Jet', 'Page Blanche', 'Incipit', 'Chapitre Un', 'Personnage Secondaire', 'Narrateur Douteux', 'Point de Vue',
+    'Deus ex Machina', 'Ellipse', 'Prologue', 'Épilogue Provisoire', 'Quatrième de Couverture', 'Adverbe de Trop', 'Marque-Page',
+    'Synopsis', 'Flash-Back', 'Fin Ouverte', 'Carnet Neuf'],
+  autre: ['Premier Jet', 'Page Blanche', 'Carnet Neuf', 'Marque-Page', 'Fin Ouverte', 'Titre Provisoire'],
+};
+
+export function pseudonymsFor(type = work) {
+  const t = workOf(type);
+  return t === 'these' || t === 'memoire' ? PSEUDONYMS : PSEUDONYMS_ALL.concat(PSEUDONYMS_FOR[t] || []);
+}
+
+export function randomPseudonym(not, type = work) {
+  const pool = pseudonymsFor(type);
   let p = not;
-  for (let i = 0; i < 8 && p === not; i++) p = PSEUDONYMS[Math.floor(Math.random() * PSEUDONYMS.length)];
+  for (let i = 0; i < 8 && p === not; i++) p = pool[Math.floor(Math.random() * pool.length)];
   return p;
 }
 
-export function promoLead(count, pages) {
-  if (count === 0) return 'La salle des doctorants est encore vide. Il faut bien que quelqu\'un allume la lumière.';
-  const who = count === 1 ? '1 doctorant·e est inscrit·e' : `${count} doctorant·es sont inscrit·es`;
-  if (pages <= 0) return typo(`${who} dans la promo. Aucune page notée cette semaine : tout le monde réfléchit très fort.`);
+/* Une salle = celles et ceux qui écrivent la même chose. Sans salle : toute la promo. */
+const ROOM_WHO = {
+  these: ['1 doctorant·e est inscrit·e', n => `${n} doctorant·es sont inscrit·es`],
+  memoire: ['1 personne écrit son mémoire ici', n => `${n} personnes écrivent leur mémoire ici`],
+  rapport: ['1 personne écrit son rapport ici', n => `${n} personnes écrivent leur rapport ici`],
+  livre: ['1 auteur·e écrit son livre ici', n => `${n} auteur·es écrivent leur livre ici`],
+  autre: ['1 personne écrit ici', n => `${n} personnes écrivent ici`],
+};
+// À quoi ressemble le total de la semaine : [pages, « soit … »]
+const ROOM_EQ = { these: [250, 'thèse', 'thèses'], memoire: [80, 'mémoire', 'mémoires'], rapport: [30, 'rapport de stage', 'rapports de stage'], livre: [300, 'roman', 'romans'] };
+
+/**
+ * La phrase d'ouverture de la promo. room : le type d'écrit de la salle affichée ('' : tout le monde).
+ * Sans salle et sans personne d'un autre type, on retrouve la phrase d'origine (la salle des doctorants).
+ */
+export function promoLead(count, pages, room = 'these') {
+  const all = !room;
+  const t = all ? 'autre' : workOf(room);
+  if (count === 0) {
+    return t === 'these' ? 'La salle des doctorants est encore vide. Il faut bien que quelqu\'un allume la lumière.'
+      : 'La salle est encore vide. Il faut bien que quelqu\'un allume la lumière.';
+  }
+  const [one, many] = all ? ['1 personne est inscrite', n => `${n} personnes sont inscrites`] : ROOM_WHO[t];
+  const who = count === 1 ? one : many(count);
+  const where = t === 'these' || all ? ' dans la promo' : '';
+  if (pages <= 0) return typo(`${who}${where}. Aucune page notée cette semaine : tout le monde réfléchit très fort.`);
   const p = Math.round(pages * 10) / 10;
-  const theses = pages / 250;
-  const eq = pages >= 25
-    ? ` Soit ${theses.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} thèse, à peu près.`
+  const eqOf = ROOM_EQ[all ? 'livre' : t];
+  const eq = eqOf && pages >= eqOf[0] / 10
+    ? ` Soit ${(pages / eqOf[0]).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} ${eqOf[pages / eqOf[0] >= 1.95 ? 2 : 1]}, à peu près.`
     : ' C\'est un début, et les débuts comptent.';
-  return `${who} dans la promo. Cette semaine, ${p.toLocaleString('fr-FR')} page${p >= 2 ? 's ont été noircies' : ' a été noircie'}.${eq}`;
+  return `${who}${where}. Cette semaine, ${p.toLocaleString('fr-FR')} page${p >= 2 ? 's ont été noircies' : ' a été noircie'}.${eq}`;
 }
 
 export function rankTitle(rank, pages) {
