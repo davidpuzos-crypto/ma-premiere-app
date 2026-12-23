@@ -2588,12 +2588,24 @@ function noteManualPages(leaf, delta) {
   const v = tenth((off[leaf.id] || 0) + delta);
   if (v > 0) off[leaf.id] = v; else delete off[leaf.id];
 }
+/** Le plancher d'une partie comptée d'après son texte : on ne descend pas sous les pages du texte (pour en retirer, on coupe dans le texte). */
+function leafFloor(leaf) {
+  if (!writerOn() || state.writer.own[leaf.ch.id] !== true) return 0;
+  const obj = leaf.ss || leaf.ch;
+  return Math.max(0, tenth((obj.writtenPages || 0) - (state.writer.off[leaf.id] || 0)));
+}
+function floorToast(floor) {
+  toast(`Cette partie est comptée d'après son texte (${fmt1(floor)}\u00A0p.). Pour en retirer, coupez dans le texte.`, '', { key: 'floor', duration: 6000 });
+}
+/** Une saisie de pages : « 12 », « 12,5 » ou « 12.5 », au dixième. */
+const pagesTyped = raw => Math.max(0, tenth(parseFloat(String(raw).replace(',', '.'))) || 0);
 
 function applyDelta(leaf, delta, count) {
   const obj  = leaf.ss || leaf.ch;
   const old  = obj.writtenPages || 0;
-  const next = tenth(Math.max(0, old + delta));
-  if (next === old) return 0;
+  const floor = leafFloor(leaf);
+  const next = tenth(Math.max(floor, old + delta));
+  if (next === old) { if (delta < 0 && floor > 0) floorToast(floor); return 0; }
   obj.writtenPages = next;
   noteManualPages(leaf, next - old);
   if (count) addActivity(next - old);
@@ -2637,7 +2649,9 @@ function updateWritten(chId, ssId, rawVal) {
   const found = _findSs(chId, ssId);
   if (!found) return;
   const old = found.ss.writtenPages || 0;
-  found.ss.writtenPages = Math.max(0, parseInt(rawVal, 10) || 0);
+  const floor = leafFloor({ id: ssId, ch: found.ch, ss: found.ss });
+  if (pagesTyped(rawVal) < floor) floorToast(floor);
+  found.ss.writtenPages = Math.max(floor, pagesTyped(rawVal));
   noteManualPages({ id: ssId, ch: found.ch }, found.ss.writtenPages - old);
   const count = !inSetup();
   if (count) addActivity(found.ss.writtenPages - old);
@@ -2664,7 +2678,9 @@ function updateChWritten(chId, rawVal) {
   const ch = findCh(chId);
   if (!ch || ch.subsections.length > 0) return;
   const old = ch.writtenPages || 0;
-  ch.writtenPages = Math.max(0, parseInt(rawVal, 10) || 0);
+  const floor = leafFloor({ id: chId, ch, ss: null });
+  if (pagesTyped(rawVal) < floor) floorToast(floor);
+  ch.writtenPages = Math.max(floor, pagesTyped(rawVal));
   noteManualPages({ id: chId, ch }, ch.writtenPages - old);
   const count = !inSetup();
   if (count) addActivity(ch.writtenPages - old);

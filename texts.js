@@ -7,6 +7,10 @@
      users/{uid}/texts/{chapitre}/v/{id}   { t, w, n, k, body }                      (une version gardée)
    body est le texte entier en une chaîne JSON : un seul champ, quelle que soit sa longueur.
 
+   Sur la fiche d'un texte, deux drapeaux : dirty (le texte a changé depuis le dernier envoi) et vd (seule la
+   liste des versions a changé). Les deux déclenchent un envoi ; seul dirty compte pour décider d'un conflit,
+   sinon une simple version gardée à l'ouverture passerait pour une modification du texte.
+
    Deux appareils : chaque envoi porte un numéro (rev) et le nom de l'appareil (dev). Quand le compte en sait
    plus que l'appareil, le texte du compte est repris ; si l'appareil avait lui aussi des modifications non
    envoyées (ou si l'autre appareil a écrit par-dessus son envoi), le plus récent des deux reste le texte en
@@ -149,7 +153,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     const gone = thinVersions(vers, t);
     for (const id of gone) await del('vers', vk(ch, id));
     vers = vers.filter(x => !gone.includes(x.id));
-    await store({ ...rec, vers, dirty: rec.dirty || mode === 'account' });
+    await store({ ...rec, vers, vd: rec.vd || mode === 'account' });
     if (mode === 'account' && body.length <= MAX_BODY) {
       fs.setDoc(cloudVer(ch, v.id), { t: v.t, w: v.w, n: v.n, k: v.k, body }).catch(() => {});
       for (const id of gone) fs.deleteDoc(cloudVer(ch, id)).catch(() => {});
@@ -167,7 +171,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     const v = { id: versionId(t), t, w: Math.max(0, Math.round(Number(w) || 0)), n: String(name || '').trim().slice(0, 80), k: 'other' };
     const body = JSON.stringify(doc);
     await put('vers', verRec(ch, v, body));
-    await store({ ...rec, vers: mergeVers([v], rec.vers), dirty: true });
+    await store({ ...rec, vers: mergeVers([v], rec.vers), vd: rec.vd || mode === 'account' });
     if (mode === 'account' && body.length <= MAX_BODY) fs.setDoc(cloudVer(ch, v.id), { t: v.t, w: v.w, n: v.n, k: v.k, body }).catch(() => {});
     return v;
   }
@@ -190,7 +194,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     if (!rec) return;
     const n = String(name || '').trim().slice(0, 80);
     const vers = cleanVers(rec.vers).map(v => (v.id === id ? { ...v, n, k: n ? 'named' : v.k === 'named' ? 'auto' : v.k } : v));
-    await store({ ...rec, vers, dirty: rec.dirty || mode === 'account' });
+    await store({ ...rec, vers, vd: rec.vd || mode === 'account' });
     const local = await get('vers', vk(ch, id));
     if (local) await put('vers', { ...local, n });
     if (mode === 'account') fs.setDoc(cloudVer(ch, id), { n, k: n ? 'named' : 'auto' }, { merge: true }).catch(() => {});
@@ -198,7 +202,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
 
   async function removeVersion(ch, id) {
     const rec = await load(ch);
-    if (rec) await store({ ...rec, vers: cleanVers(rec.vers).filter(v => v.id !== id), dirty: rec.dirty || mode === 'account' });
+    if (rec) await store({ ...rec, vers: cleanVers(rec.vers).filter(v => v.id !== id), vd: rec.vd || mode === 'account' });
     await del('vers', vk(ch, id));
     if (mode === 'account') fs.deleteDoc(cloudVer(ch, id)).catch(() => {});
   }
@@ -211,17 +215,20 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
   async function push(ch) {
     if (mode !== 'account') return 'device';
     const rec = await load(ch);
-    if (!rec || !rec.dirty) return 'clean';
+    if (!rec || !(rec.dirty || rec.vd)) return 'clean';
     const body = JSON.stringify(rec.doc);
     if (body.length > MAX_BODY) return 'too-big';
     const rev = (rec.rev || 0) + 1;
     const sentAt = rec.at;
+    const ids = list => cleanVers(list).map(v => v.id + v.n).join(' ');
+    const sentVers = ids(rec.vers);
     const write = fs.setDoc(cloudDoc(ch), { v: 1, body, w: rec.w, c: rec.c, at: rec.at, rev, dev, title: rec.title || '', vers: cleanVers(rec.vers).slice(0, MAX_VERSIONS) });
     // Le numéro est pris tout de suite : un second envoi avant la réponse du serveur porte le suivant
     await store({ ...rec, rev });
     const done = write.then(async () => {
       const cur = await load(ch);
-      if (cur && cur.at === sentAt) await store({ ...cur, dirty: false });
+      // Ce qui a changé pendant l'envoi (texte ou versions) reste à envoyer
+      if (cur) await store({ ...cur, dirty: cur.at === sentAt ? false : cur.dirty, vd: ids(cur.vers) === sentVers ? false : cur.vd });
       return 'saved';
     }, () => 'failed');
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'offline';
@@ -242,7 +249,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     const vers = mergeVers(local && local.vers, d.vers);
     const fresh = {
       k: dk(ch), uid, ch, doc: remote, w: Math.round(Number(d.w) || 0), c: Math.round(Number(d.c) || 0), at: Number(d.at) || now(),
-      rev: d.rev, dirty: false, vers, base: null, title: typeof d.title === 'string' ? d.title.slice(0, 300) : '',
+      rev: d.rev, dirty: false, vd: false, vers, base: null, title: typeof d.title === 'string' ? d.title.slice(0, 300) : '',
     };
     if (!local) return { kind: 'first', rec: await store(fresh) };
     const lrev = local.rev || 0;
@@ -269,7 +276,8 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     if (mode === 'account' && body.length <= MAX_BODY) fs.setDoc(cloudVer(ch, v.id), { t: v.t, w: v.w, n: v.n, k: v.k, body }).catch(() => {});
     const all = mergeVers([v], vers);
     if (keepLocal) return { kind: 'kept', rec: await store({ ...local, rev, vers: all, dirty: true, seen: tag }) };
-    return { kind: 'took', rec: await store({ ...fresh, rev, vers: all, dirty: true, seen: tag }) };
+    // Le texte repris est celui du compte : seul l'historique (la copie de ce qui était ici) reste à envoyer
+    return { kind: 'took', rec: await store({ ...fresh, rev, vers: all, vd: true, seen: tag }) };
   }
 
   /** La même chose, une reprise à la fois ; l'écran est prévenu quand c'est le chapitre ouvert qui change. */
@@ -325,7 +333,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
       const r = await merge(d.id, d.data());
       if (r.kind !== 'none') n++;
     }
-    for (const rec of (await all()).values()) if (rec.dirty && rec.w > 0) await push(rec.ch);
+    for (const rec of (await all()).values()) if ((rec.dirty || rec.vd) && rec.w > 0) await push(rec.ch);
     return n;
   }
 

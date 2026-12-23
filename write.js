@@ -565,10 +565,15 @@ export function createWriter(host) {
     if (!cur || !dirty) return;
     dirty = false;
     const json = measureNow();
-    const fresh = !(await texts.load(cur.id));
+    const old = await texts.load(cur.id);
     await texts.save(cur.id, { doc: json, w: lastM.words, c: lastM.chars, title: cur.title });
-    // Un chapitre encore jamais enregistré : il n'avait aucune page, tout ce qui s'y écrit compte
-    if (fresh) await texts.patch(cur.id, { base: { d: host.today(), p: P.printsOf(openJson || P.emptyDoc()), w: P.count(openJson || P.emptyDoc()).words, pg: 0, lk: layoutKey(), a: 0, r: 0, c: 0 } });
+    // Le repère du jour se prend AVANT la première frappe de la journée : le texte tel qu'il était enregistré, ou, pour
+    // un chapitre encore jamais enregistré, tel qu'il s'est ouvert (vide, ou les titres de ses sous-parties posés
+    // d'office, que personne n'a écrits aujourd'hui). Tout ce qui s'y ajoute ensuite compte.
+    if (!old || !old.base || old.base.d !== host.today()) {
+      const was = old && old.doc ? old.doc : openJson || P.emptyDoc();
+      await texts.patch(cur.id, { base: { d: host.today(), p: P.printsOf(was), w: P.count(was).words, pg: pagesOf(was, cur.id), lk: layoutKey(), a: 0, r: 0, c: 0 } });
+    }
     if (Date.now() - lastSnap > SNAP_EVERY) { lastSnap = Date.now(); await texts.snapshot(cur.id, 'auto'); }
     setSaved(texts.volatile ? 'Non enregistré : stockage du navigateur indisponible' : 'Enregistré sur cet appareil');
     paint();
@@ -847,7 +852,7 @@ export function createWriter(host) {
     applyLayout();
     setDoc(json);
     measureNow();
-    seenPages = rec ? lastM.pages : 0;
+    seenPages = lastM.pages;
     setSaved(rec ? (conf().store === 'account' ? 'Enregistré' : 'Enregistré sur cet appareil') : '');
   }
 
@@ -901,6 +906,7 @@ export function createWriter(host) {
     // dans la comparaison (texts.js) dès lors que c'était sur l'appareil ; le reste tient en quelques frappes.
     clearTimeout(saveT); clearTimeout(trackT);
     const ch = cur;
+    const copied = dirty;
     if (dirty) {
       // Quelques frappes pas encore enregistrées : elles partent dans l'historique avant que l'écran change
       const mine = view.state.doc.toJSON();
@@ -914,7 +920,7 @@ export function createWriter(host) {
       if (cur && cur.id === ch.id && owned(ch)) applyPlan(ch, lastM);
     });
     banner(); paint();
-    if (kind === 'took') { pending = true; queue(track); }
+    if (kind === 'took' || copied) { pending = true; queue(track); }       // la copie gardée ici part aussi vers le compte
   }
 
   /** Toutes les mesures (liste des chapitres, changement de mise en page). */
@@ -1177,6 +1183,7 @@ export function createWriter(host) {
   /** La mise en page a changé : les pages de tous les chapitres suivent ; le journal, lui, ne bouge pas (pas un mot n'a été écrit). */
   async function relayout() {
     applyLayout();
+    measureNow();               // la mesure en mémoire datait de l'ancienne mise en page : le suivi ne doit pas s'en servir
     await flush();
     const ch = cur;
     await queue(async () => {
@@ -1352,13 +1359,14 @@ export function createWriter(host) {
     own: async how => {
       const ch = cur;
       const yes = how === 'add' || how === 'only';
-      // « add » : les pages déjà notées restent acquises, le texte écrit ici s'y ajoute. Dans tous les cas, ce qui est
-      // déjà dans ce texte ne compte pas comme écrit aujourd'hui : le journal repart de là.
       host.keepPages(ch.id, how === 'add');
       conf().own[ch.id] = yes;
       host.saveConf();
-      await queue(async () => { const rec = await texts.load(ch.id); if (rec) await ensureBase(rec, true); });
-      if (yes && lastM) applyPlan(ch, lastM);
+      // « add » : les pages déjà notées restent acquises et ce texte s'y ajoute ; ce qui a été écrit ici aujourd'hui est
+      // donc bien du neuf, et entre au journal. « only » : ce texte EST le chapitre déjà compté (souvent un texte apporté
+      // d'ailleurs) : rien de ce qu'il contient ne compte comme écrit aujourd'hui, le journal repart de là.
+      await queue(async () => { const rec = await texts.load(ch.id); if (rec) await ensureBase(rec, how !== 'add'); });
+      if (yes) { pending = true; await queue(track); }
       banner(); paint();
       toast(how === 'add' ? 'Ce que vous écrivez ici s\'ajoute maintenant à vos pages.' : how === 'only' ? 'Ce chapitre est maintenant compté d\'après le texte écrit ici.' : 'Vos pages restent comme vous les aviez notées. Ce texte n\'est pas compté.', yes ? 'success' : '');
     },
