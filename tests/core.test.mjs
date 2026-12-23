@@ -635,6 +635,11 @@ console.log('core.js : périodes, joker, défi OK');
   const img = [{ k: 'img', w: 200, h: 100, z: 11, f: 'Arial' }];
   near(P.breakLines(img, w, w, { rule: 0, v: 1.5 }).h[0], 151.5, 0.01, 'Word');
   near(P.breakLines(img, w, w, { rule: 0, v: 1.15, imgAdd: true }).h[0], 100 + 11 * 1.15 * 1.15 - 0.82 * 11, 0.01, 'Google Docs');
+  // Image plus large que la première ligne (retrait de première ligne) : elle ne se coupe pas, et le repère reste devant elle
+  const wide = P.breakLines([{ k: 'mk' }, { k: 'img', w: 600, h: 300, z: 11, f: 'Arial' }], w - 40, w, { rule: 0, v: 1 });
+  assert.deepEqual([wide.h.length, wide.ev], [1, [[0, 'mk', 0]]]);
+  // Repère suivi d'un saut de page dans le même paragraphe : l'ordre du texte est gardé
+  assert.deepEqual(P.breakLines([run('Fin'), { k: 'mk' }, { k: 'pb' }, run('Suite')], w, w, { v: 1 }).ev.map(e => e[1]), ['mk', 'pb']);
   // Anciens Google Docs : 1,2 fois le corps, au pixel près, quelle que soit la police
   near(P.breakLines([run('Texte', { f: 'Open Sans', z: 11 })], w, w, { v: 1.15, legacy: true }).h[0], 15, 0.001);
   near(P.breakLines([run('Texte', { f: 'Open Sans', z: 11 })], w, w, { v: 1.15 }).h[0], 11 * 1.364 * 1.15, 0.01, 'depuis 2020 : selon la police');
@@ -729,13 +734,78 @@ console.log('core.js : périodes, joker, défi OK');
   // Sans indication du fichier, ou avec un total inférieur aux repères : les repères seuls
   assert.equal(P.paginate(lay(withToc, { gen: 'word' }), 3).total, 4);
   assert.equal(P.paginate(lay(withToc, { gen: 'word', pagesMeta: 4 }), 3).total, 4);
-  // L'écart ne tombe pas dans du texte courant (un saut de page y aurait laissé son repère) : la page manquante va en fin de document
+  /* Du texte courant qui déborde un peu entre deux repères : un saut de page y aurait laissé le sien, c'est donc la
+     mesure qui est large. La page manquante va en fin de document et les titres restent où les repères les placent. */
+  const slight = [p('Sommaire', { hd: 0 }), ...Array.from({ length: 36 }, (_, i) => p(`Ligne ${i + 1} du texte`)),
+    p('Introduction', { hd: 1, r: [{ k: 'mk' }, run('Introduction')] }), p(SENT.repeat(10)),
+    p(SENT.repeat(4), { r: [run(SENT), { k: 'mk' }, run(SENT.repeat(3))] }), p('Chapitre 1', { hd: 2, r: [{ k: 'mk' }, run('Chapitre 1')] }), p(SENT)];
+  r = P.paginate(lay(slight, { gen: 'word', pagesMeta: 5 }), 3);
+  assert.equal(r.total, 5);
+  assert.deepEqual(r.starts.map(v => Math.round(v * 100) / 100), [0, 1, 3]);
+  /* Un débordement net (plus d'une demi-page) sans repère : du texte produit par un champ (bibliographie d'un
+     gestionnaire de références, liste des figures). La page manquante est rendue à cet endroit. */
   const plain = withToc.map(b => (b.nm ? { ...b, nm: 0 } : b));
   r = P.paginate(lay(plain, { gen: 'word', pagesMeta: 5 }), 3);
   assert.equal(r.total, 5);
-  near(r.starts[1], 1, 0.001, 'les titres restent où les repères les placent');
-  // Un écart trop grand pour être celui d'une table des matières : on ne suit pas le fichier
+  near(r.starts[1], 1, 0.001, 'la table, mesurée à une page et demie mais sans rien qui empêche un repère, garde une page');
+  near(r.starts[2], 4, 0.001, 'l\'introduction, mesurée à 1,7 page entre deux repères, en reçoit deux');
+  // Une page de figures sans texte n'a pas de repère : la page manquante est rendue là où les figures débordent
+  const pic = (h, o = {}) => p('', { r: [{ k: 'img', w: 400, h, z: 12, f: 'Times New Roman' }], ...o });
+  const figs = [p('Un', { hd: 0 }), p(SENT.repeat(6)), pic(420), pic(420), pic(420),
+    p('Deux', { hd: 1, r: [{ k: 'mk' }, run('Deux')] }), p(SENT.repeat(50)), p('Trois', { hd: 2, r: [{ k: 'mk' }, run('Trois')] }), p(SENT)];
+  r = P.paginate(lay(figs, { gen: 'word', pagesMeta: 4 }), 3);
+  assert.deepEqual([r.source, r.total], ['word', 4]);
+  assert.deepEqual(r.starts.map(v => Math.round(v * 100) / 100), [0, 2, 3], 'les figures gardent la page, pas le texte courant qui suit');
+  // Un écart trop grand pour être celui de pages sans repère : on ne suit pas le fichier
   assert.equal(P.paginate(lay(withToc, { gen: 'word', pagesMeta: 9 }), 3).total, 4);
+
+  /* Sauts de page et de section que Word n'a pas marqués (relevés sur de vrais mémoires : jusqu'à 18 % des pages). */
+  const pbOnly = (o = {}) => p('', { r: [{ k: 'pb' }], nm: 1, ...o });
+  const empty = (o = {}) => p('', { nm: 1, ...o });
+  const head = (t, hd, o = {}) => p(t, { hd, r: [{ k: 'mk' }, run(t)], ...o });
+  // Le repère qui suit un saut de page dit la même chose que lui : une seule page tournée
+  r = P.paginate(lay([p('Un', { hd: 0 }), p(SENT), pbOnly(), head('Deux', 1), p(SENT)], { gen: 'word', pagesMeta: 2 }), 2);
+  assert.deepEqual([r.source, r.total, r.starts[1]], ['word', 2, 1]);
+  // Une page qui ne porte que des paragraphes vides, entre deux sauts : aucun repère, mais une page de plus
+  const hollow = [p('Un', { hd: 0 }), p(SENT), pbOnly(), empty(), empty(), empty(), pbOnly(), head('Deux', 1), p(SENT)];
+  r = P.paginate(lay(hollow, { gen: 'word', pagesMeta: 3 }), 2);
+  assert.deepEqual([r.source, r.total, r.starts[1]], ['word', 3, 2]);
+  assert.equal(P.paginate(lay(hollow, { gen: 'word' }), 2).total, 3, 'même sans total enregistré');
+  // … sauf si Word a lui-même enregistré moins de pages : on s'en tient alors à ses repères
+  assert.equal(P.paginate(lay(hollow, { gen: 'word', pagesMeta: 2 }), 2).total, 2);
+  // Saut de page, puis paragraphe vide qui porte le saut de section : Word ne tourne la page qu'une fois
+  const two = [A4, { ...A4 }];
+  r = P.paginate(lay([p('Un', { hd: 0 }), p(SENT, { r: [run(SENT), { k: 'pb' }] }), empty(), head('Deux', 1, { s: 1 }), p(SENT, { s: 1 })],
+    { sections: two, gen: 'word', pagesMeta: 2 }), 2);
+  assert.equal(r.total, 2);
+  near(r.starts[1], 1, 0.05, 'le titre suit le paragraphe vide, en haut de la page 2');
+  /* Section qui commence « en page impaire » : Word glisse une page blanche quand la précédente finit sur une page
+     impaire. Elle n'a pas de repère, mais elle compte, et tout ce qui suit est décalé d'autant. */
+  const oddSec = [A4, { ...A4, type: 'oddPage' }];
+  r = P.paginate(lay([p('Un', { hd: 0 }), p(SENT), head('Deux', 1, { s: 1 }), p(SENT, { s: 1 })], { sections: oddSec, gen: 'word', pagesMeta: 3 }), 2);
+  assert.deepEqual([r.source, r.total, r.starts[1]], ['word', 3, 2], 'page 2 blanche, le chapitre ouvre la page 3');
+  // Pas de page blanche quand le chapitre tombe déjà sur une page impaire
+  r = P.paginate(lay([p('Un', { hd: 0 }), p(SENT), p(SENT + SENT, { r: [run(SENT), { k: 'mk' }, run(SENT)] }), head('Deux', 1, { s: 1 }), p(SENT, { s: 1 })],
+    { sections: oddSec, gen: 'word', pagesMeta: 3 }), 2);
+  assert.deepEqual([r.total, r.starts[1]], [3, 2]);
+  // « Page paire » : l'inverse
+  r = P.paginate(lay([p('Un', { hd: 0 }), p(SENT), head('Deux', 1, { s: 1 }), p(SENT, { s: 1 })],
+    { sections: [A4, { ...A4, type: 'evenPage' }], gen: 'word', pagesMeta: 2 }), 2);
+  assert.deepEqual([r.total, r.starts[1]], [2, 1]);
+  /* Les pages blanches dépendent des pages qui précèdent, pages sans repère comprises. Un sommaire de deux pages
+     (un seul intervalle), puis une introduction « en page impaire », puis une table finale de trois pages : Word a
+     compté six pages. Le sommaire reçoit sa seconde page, l'introduction tombe donc déjà en page 3 : pas de page
+     blanche. (Mesuré sur un vrai mémoire : sans ce recalcul, tous les titres étaient décalés d'une page.) */
+  const tocN = n => Array.from({ length: n }, (_, i) => p(`Chapitre ${i + 1} ........ ${i + 3}`, { nm: 1 }));
+  const parityDoc = [p('Sommaire', { hd: 0 }), ...tocN(50),
+    head('Introduction', 1, { s: 1 }), p(SENT.repeat(6), { s: 1 }),
+    head('Table des matières', 2, { s: 1 }), ...tocN(80).map(b => ({ ...b, s: 1 }))];
+  r = P.paginate(lay(parityDoc, { sections: oddSec, gen: 'word', pagesMeta: 6 }), 3);
+  assert.deepEqual([r.source, r.total], ['word', 6]);
+  assert.deepEqual(r.starts.map(v => Math.round(v * 100) / 100), [0, 2, 3]);
+  // Sans total enregistré : un intervalle = une page, et la page blanche que demande la parité
+  r = P.paginate(lay(parityDoc, { sections: oddSec, gen: 'word' }), 3);
+  assert.deepEqual(r.starts.map(v => Math.round(v * 100) / 100), [0, 2, 3]);
 
   // Repères incohérents avec le fichier et avec la simulation : on ne s'y fie pas
   r = P.paginate(lay([p('Un', { hd: 0, r: [{ k: 'mk' }, run('Un')] }), ...long], { gen: 'word', pagesMeta: 15 }), 1);
@@ -1248,3 +1318,459 @@ Fin.
   assert.match(F.resolveTypst('main.typ', new Map([['main.typ', '#include "chap/un.typ"\n= Fin'], ['chap/un.typ', '= Un\nTexte.']])), /= Un\nTexte\.[\s\S]*= Fin/);
 }
 console.log('formats.js : autres formats OK');
+
+// ── Écrit, retravaillé, coupé : ce que le journal en retient (core.js, visuals.js) ──
+{
+  const C = await import('../core.js');
+  const V = await import('../visuals.js');
+  // Lundi 21 : 2 pages. Mardi 22 : 1 page écrite et 3,4 coupées (le texte a perdu 2,4 pages), 0,5 retravaillée.
+  // Mercredi 23 : rien d'écrit, 4 pages retravaillées. Jeudi 24 : une coupe seule.
+  const st = { activity: { '2026-12-21': 2, '2026-12-22': -2.4, '2026-12-24': -1 }, cuts: { '2026-12-22': 3.4, '2026-12-24': 1 },
+    rework: { '2026-12-22': 0.5, '2026-12-23': 4 }, journal: {}, writingDays: [1, 2, 3, 4, 5], pauses: [], trackedSince: '2026-12-01' };
+  assert.equal(C.writtenOn(st, '2026-12-22'), 1);
+  assert.equal(C.cutOn(st, '2026-12-22'), 3.4);
+  assert.equal(C.reworkedOn(st, '2026-12-23'), 4);
+  assert.equal(C.workedOn(st, '2026-12-22'), 1.5);
+  assert.equal(C.workedOn(st, '2026-12-24'), 0);
+  // La semaine : ce qui a été écrit, jamais négatif ; une coupe n'efface pas les pages des autres jours
+  assert.equal(C.writtenRange(st, '2026-12-21', '2026-12-27'), 3);
+  assert.equal(C.reworkedRange(st, '2026-12-21', '2026-12-27'), 4.5);
+  assert.equal(C.sumRange(st.activity, '2026-12-21', '2026-12-27'), -1.4);
+  // Avant la mesure (journal ancien, ou correction à la main) : un jour négatif reste négatif
+  assert.equal(C.writtenOn({ activity: { '2026-11-02': -1 } }, '2026-11-02'), -1);
+  assert.equal(C.writtenRange({ activity: { '2026-11-02': -1 } }, '2026-11-02', '2026-11-08'), 0);
+  // Réécrire ou couper, c'est travailler : la journée compte pour la série
+  for (const k of ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24']) assert.equal(C.isActiveDay(st, k), true, k);
+  assert.equal(C.isActiveDay(st, '2026-12-25'), false);
+  assert.equal(C.streak(st, '2026-12-24').count, 4);
+  // La vélocité, elle, reste sur ce dont le texte a grandi
+  const wk = C.weeklyPages(st, '2026-12-24', 1)[0];
+  assert.deepEqual([wk.pages, wk.written, wk.reworked], [-1.4, 3, 4.5]);
+  // La semaine dessinée : pages écrites sur l'axe, pages retravaillées par-dessus, légende seulement s'il y en a
+  const days = [['L', 'lundi', 2, 0], ['M', 'mardi', 1, 0.5], ['M', 'mercredi', 0, 4]].map(([label, name, pages, reworked], i) => ({ label, name, pages, reworked, today: i === 2 }));
+  const html = V.weekBarsHTML(days, 1);
+  assert.equal((html.match(/wk-bar wk-rw/g) || []).length, 2);
+  assert.ok(html.includes('mardi : 1 p. écrites, 0,5 p. retravaillées'));
+  assert.ok(html.includes('mercredi 0 écrites et 4 retravaillées'));
+  assert.ok(/wk-legend.*écrit <b>3\u00A0p\.<\/b>.*retravaillé <b>4,5\u00A0p\.<\/b>/.test(html));
+  assert.ok(!V.weekBarsHTML(days.map(d => ({ ...d, reworked: 0 })), 1).includes('wk-legend'), 'une seule série : pas de légende');
+  // Une étiquette sur une pile se lirait comme son total : elle ne s'affiche que sur une barre simple
+  assert.ok(!V.weekBarsHTML([{ label: 'J', name: 'jeudi', pages: 2, reworked: 1, today: true }], 1).includes('wk-val'));
+  assert.ok(V.weekBarsHTML([{ label: 'J', name: 'jeudi', pages: 2, reworked: 0, today: true }], 1).includes('wk-val'));
+  // Le rythme : la précision d'une semaine où l'on a coupé va dans l'infobulle
+  assert.ok(V.paceBarsHTML([{ label: 'cette semaine', pages: 2.6, now: true, note: '6 écrites, 3,4 coupées' }], 0).includes('cette semaine : 2,6 p. (6 écrites, 3,4 coupées)'));
+}
+console.log('core.js : écrit, retravaillé, coupé OK');
+
+// ── Empreintes : écrit, retravaillé, coupé (prints.js) ─────────────────────
+{
+  const P = await import('../prints.js');
+  const O2 = await import('../outline.js');
+  // Une empreinte ne dépend ni de la casse, ni des accents, ni de la ponctuation, ni des chiffres
+  assert.equal(P.sentencePrint('Le pont suspendu, en 1823, fut « achevé ».'), P.sentencePrint('le pont suspendu en 1824 fut "acheve"'));
+  assert.equal(P.sentencePrint('une conti-\nnuité'), P.sentencePrint('une continuité'), 'césure de fin de ligne');
+  assert.notEqual(P.sentencePrint('Le pont suspendu'), P.sentencePrint('Le pont suspendus'));
+  assert.equal(P.sentencePrint('( ; ) …'), 0, 'ni lettre ni chiffre : pas d\'empreinte');
+  assert.notEqual(P.sentencePrint('12 (3) ; 4.'), P.sentencePrint('12 (3) ; 5.'), 'une ligne de chiffres se reconnaît à ses chiffres');
+  // Les mots des phrases sont les mots du texte
+  const sample = 'Première phrase, assez courte. Deuxième phrase : elle continue ; puis s\'arrête ! Et la troisième ?\nUne ligne de tableau\n12 345';
+  const ss = P.sentences(sample);
+  assert.equal(ss.reduce((a, x) => a + x[1], 0), O2.countWords(sample));
+  assert.equal(ss.length, 7);
+  // Longue suite sans ponctuation : redécoupée, et l'insertion d'un mot ne change que le morceau touché
+  const words = Array.from({ length: 400 }, (_, i) => 'mot' + (i * 7919 % 1000).toString(36));
+  const longA = P.sentences(words.join(' '));
+  const longB = P.sentences([...words.slice(0, 200), 'intrus', ...words.slice(200)].join(' '));
+  assert.ok(longA.length >= 6 && longA.every(x => x[1] <= 60));
+  assert.equal(longA.reduce((a, x) => a + x[1], 0), 400);
+  const setA = new Set(longA.map(x => x[0]));
+  assert.ok(longB.filter(x => !setA.has(x[0])).length <= 2, 'un mot inséré ne décale pas tout le découpage');
+
+  const doc = paras => { const p = P.printer(); paras.forEach((t, i) => p.add(t, Array.isArray(t) ? 0 : i)); return p.done(); };
+  // Un rang écrit en lettres (les chiffres ne comptent pas dans une empreinte) : chaque phrase est unique
+  const rank = i => { let t = ''; do { t = String.fromCharCode(97 + (i % 26)) + t; i = Math.floor(i / 26); } while (i > 0); return t; };
+  const mk = (n, tag) => Array.from({ length: n }, (_, i) => `Phrase ${tag} numéro ${rank(i)} qui compte dix mots tout rond.`);
+  const base = mk(40, 'socle');       // 40 phrases de 10 mots
+  const a = doc(base);
+  assert.equal(P.printWords(a), 400);
+  // Rien n'a changé
+  let d = P.comparePrints(a, doc(base));
+  assert.deepEqual([d.written, d.reworked, d.cut, d.moved, d.kept], [0, 0, 0, 0, 400]);
+  assert.equal(d.similar, 1);
+  // Ajout pur
+  d = P.comparePrints(a, doc([...base.slice(0, 20), ...mk(6, 'neuve'), ...base.slice(20)]));
+  assert.deepEqual([d.written, d.reworked, d.cut, d.moved], [60, 0, 0, 0]);
+  // Coupe pure
+  d = P.comparePrints(a, doc([...base.slice(0, 10), ...base.slice(15)]));
+  assert.deepEqual([d.written, d.reworked, d.cut, d.moved], [0, 0, 50, 0]);
+  // Réécriture à longueur égale : rien d'écrit en plus, rien de coupé
+  d = P.comparePrints(a, doc([...base.slice(0, 10), ...mk(5, 'refaite'), ...base.slice(15)]));
+  assert.deepEqual([d.written, d.reworked, d.cut], [0, 50, 0]);
+  // Réécriture qui allonge : la différence est écrite
+  d = P.comparePrints(a, doc([...base.slice(0, 10), ...mk(8, 'refaite'), ...base.slice(15)]));
+  assert.deepEqual([d.written, d.reworked, d.cut], [30, 50, 0]);
+  // Réécriture qui raccourcit : la différence est coupée
+  d = P.comparePrints(a, doc([...base.slice(0, 10), ...mk(2, 'refaite'), ...base.slice(15)]));
+  assert.deepEqual([d.written, d.reworked, d.cut], [0, 20, 30]);
+  // Un passage déplacé n'est ni écrit ni coupé
+  d = P.comparePrints(a, doc([...base.slice(5, 30), ...base.slice(0, 5), ...base.slice(30)]));
+  assert.deepEqual([d.written, d.reworked, d.cut, d.moved], [0, 0, 0, 50]);
+  // Écrire à un endroit et couper à un autre ne se compensent pas
+  d = P.comparePrints(a, doc([...base.slice(0, 5), ...mk(4, 'neuve'), ...base.slice(5, 30), ...base.slice(34)]));
+  assert.deepEqual([d.written, d.reworked, d.cut], [40, 0, 40]);
+  // written - cut = écart du nombre de mots, toujours
+  for (const b of [doc([...mk(3, 'x'), ...base.slice(7, 22), ...mk(9, 'y'), ...base.slice(30)]), doc(mk(12, 'tout autre')), doc([])]) {
+    d = P.comparePrints(a, b);
+    assert.equal(d.written - d.cut, P.printWords(b) - 400);
+    assert.equal(d.kept + d.moved + d.written + d.reworked, P.printWords(b));
+  }
+  // Document sans rapport : presque rien en commun
+  assert.ok(P.comparePrints(a, doc(mk(40, 'ailleurs'))).similar < 0.05);
+  // Phrases identiques répétées (« Voir plus haut. ») : appariées une à une
+  d = P.comparePrints(doc(['Voir plus haut.', ...base.slice(0, 3), 'Voir plus haut.']), doc(['Voir plus haut.', ...base.slice(0, 3), 'Voir plus haut.', 'Voir plus haut.']));
+  assert.deepEqual([d.written, d.cut, d.moved], [3, 0, 0]);
+  // Texte très répétitif (les mêmes phrases d'un paragraphe à l'autre) : réécrire un paragraphe sur trois, sur place,
+  // reste « retravaillé », et couper un paragraphe sur quatre reste « coupé »
+  const filler = ['Les ponts suspendus sont anciens.', 'Leur histoire reste mal connue.', 'Cette thèse la reprend en détail.', 'Le corpus réunit trois fonds.'];
+  const para = k => [filler[k % 4], filler[(k + 1) % 4], filler[(k * 3 + 2) % 4]];
+  const rep = Array.from({ length: 60 }, (_, k) => para(k));
+  const repA = doc(rep.flat());
+  d = P.comparePrints(repA, doc(rep.map((x, k) => (k % 3 ? x : x.map(t => t.split(' ').reverse().join(' ').replace(/[a-zà-ÿ]{3,}/g, w => [...w].reverse().join(''))))).flat()));
+  assert.equal(d.written, 0);
+  assert.equal(d.cut, 0);
+  assert.equal(d.reworked, P.printWords(doc(rep.filter((x, k) => k % 3 === 0).flat())));
+  d = P.comparePrints(repA, doc(rep.filter((x, k) => k % 4).flat()));
+  assert.deepEqual([d.written, d.reworked, d.cut], [0, 0, P.printWords(doc(rep.filter((x, k) => k % 4 === 0).flat()))]);
+  // Un passage déplacé au milieu d'un texte par ailleurs modifié : toujours ni écrit ni coupé
+  d = P.comparePrints(a, doc([...base.slice(0, 8), ...mk(2, 'neuve'), ...base.slice(12, 30), ...base.slice(8, 12), ...base.slice(30, 38)]));
+  assert.deepEqual([d.written, d.reworked, d.cut, d.moved], [20, 0, 20, 40]);
+  // Par partie : ce qui est écrit va à la partie où se trouve le texte ; ce qui est coupé, à celle où il était
+  const parted = (list) => { const p = P.printer(); list.forEach(([t, s]) => p.add(t, s)); return p.done(); };
+  const pa = parted([...base.slice(0, 10).map(t => [t, 0]), ...base.slice(10, 20).map(t => [t, 1]), ...base.slice(20, 30).map(t => [t, 2])]);
+  const pb = parted([...base.slice(0, 10).map(t => [t, 0]), ...mk(3, 'neuve').map(t => [t, 0]), ...base.slice(10, 14).map(t => [t, 1]), ...base.slice(18, 20).map(t => [t, 1]), ...base.slice(20, 30).map(t => [t, 2])]);
+  d = P.comparePrints(pa, pb);
+  assert.deepEqual(d.parts.get(0), { written: 30, reworked: 0, cut: 0 });
+  assert.deepEqual(d.parts.get(1), { written: 0, reworked: 0, cut: 40 });
+  assert.equal(d.parts.has(2), false);
+  // Mêmes lettres, un mot de moins (« aujourd hui » corrigé en « aujourd'hui ») : un mot coupé, rien de retravaillé
+  d = P.comparePrints(doc(['Il pleut aujourd hui sur le pont.', base[0]]), doc(['Il pleut aujourd\'hui sur le pont.', base[0]]));
+  assert.deepEqual([d.written, d.reworked, d.cut, d.kept], [0, 0, 1, 16]);
+  // Identifiant d'un jeu d'empreintes : stable, sensible au contenu
+  assert.equal(P.printsId(a), P.printsId(doc(base)));
+  assert.notEqual(P.printsId(a), P.printsId(doc(base.slice(1))));
+  // Deux titres fusionnés : leurs phrases changent de partie
+  const mv = P.printer(); mv.add(base[0], 0); mv.add(base[1], 1); mv.add(base[2], 1); mv.move(1, 0);
+  assert.deepEqual([...mv.done().seg], [0, 0, 0]);
+  // Vitesse : une thèse de 400 pages (180 000 mots)
+  const big = mk(18000, 'longue');
+  const t0 = Date.now();
+  const A = doc(big);
+  const B = doc([...big.slice(0, 9000), ...mk(300, 'ajout'), ...big.slice(9000, 17000)]);
+  d = P.comparePrints(A, B);
+  assert.deepEqual([d.written, d.reworked, d.cut], [3000, 0, 10000]);
+  assert.ok(Date.now() - t0 < 3000, 'comparaison rapide');
+}
+console.log('prints.js : empreintes OK');
+
+// ── Suivi en direct d'un document en ligne (live.js) ───────────────────────
+{
+  const L = await import('../live.js');
+  const { LIVE } = L;
+  const S = ['Les ponts suspendus apparaissent en France vers 1820.', 'Marc Seguin en construit un à Tournon.', 'La rupture d\'Angers marque les esprits.',
+    'Les ingénieurs hésitent entre le fer et la pierre.', 'Cette thèse reprend le dossier.'];
+  const words = t => (t.match(/\S+/g) || []).length;
+  const sig = t => `${t.length}.${t.split('').reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7)}`;
+  const doc = list => list.join('\n');
+  const T0 = Date.UTC(2026, 11, 23, 9, 0, 0);
+  const read = (w, at, list) => L.feed(w, { at, text: doc(list), sig: sig(doc(list)) });
+
+  // Le document n'a pas changé depuis la dernière relecture complète : rien à faire, une lecture toutes les trois minutes
+  let text = doc(S.slice(0, 3));
+  let w = L.createWatch({ at: T0, text, sig: sig(text), syncedSig: sig(text), wpp: 300 });
+  assert.equal(w.words, words(text));
+  assert.equal(L.needsSync(w, T0), false);
+  assert.equal(L.isLive(w, T0), false);
+  // Sans séance : une lecture par minute pendant la demi-heure qui suit l'ouverture, puis toutes les trois minutes
+  assert.equal(L.delayFor(w, { at: T0 }), LIVE.SLOW);
+  assert.equal(L.isDue(w, { at: T0 + LIVE.SLOW - 1 }), false);
+  assert.equal(L.isDue(w, { at: T0 + LIVE.SLOW }), true);
+  assert.equal(L.delayFor(w, { at: T0 + LIVE.FRESH + 1 }), LIVE.REST);
+  L.touch(w, T0 + LIVE.FRESH + 2);                                 // on revient sur le Journal
+  assert.equal(L.delayFor(w, { at: T0 + LIVE.FRESH + 3 }), LIVE.SLOW);
+  L.touch(w, T0);
+  // Il a changé pendant que le Journal était fermé : à relire en entier tout de suite
+  assert.equal(L.needsSync(L.createWatch({ at: T0, text, sig: sig(text), syncedSig: 'autre' }), T0), true);
+  // Une relecture complète tentée sans succès (plan à vérifier, lecture en échec) n'est pas retentée avant trois minutes
+  {
+    const x = L.createWatch({ at: T0, text, sig: sig(text), syncedSig: 'autre' });
+    L.markTried(x, T0);
+    assert.equal(L.needsSync(x, T0 + 60000), false);
+    assert.equal(L.needsSync(x, T0 + LIVE.REST), true);
+    L.feed(x, { at: T0 + 70000, text: text + '\nUne phrase de plus arrive.', sig: 'neuf' });
+    assert.equal(L.needsSync(x, T0 + 70000 + LIVE.SETTLE), true, 'le texte a changé : on peut relire');
+  }
+  // « Je m'y mets » : relectures rapprochées en attendant les premiers mots, ralenties si l'onglet est caché
+  L.arm(w, T0);
+  assert.equal(L.delayFor(w, { at: T0 + 1000 }), LIVE.FAST);
+  assert.equal(L.delayFor(w, { at: T0 + 1000, visible: false }), LIVE.HIDDEN);
+  assert.equal(L.delayFor(w, { at: T0 + 1000, saver: true }), LIVE.SLOW);
+  assert.equal(L.delayFor(w, { at: T0 + LIVE.ARMED + 1 }), LIVE.SLOW);
+  assert.equal(L.delayFor(w, { at: T0 + LIVE.ARMED + LIVE.FRESH + 1 }), LIVE.REST);
+
+  // Même texte : rien
+  assert.deepEqual(read(w, T0 + 10000, S.slice(0, 3)), { changed: false, closed: null });
+  assert.equal(L.sessionStats(w, T0 + 10000), null);
+  // Une phrase de plus : la séance commence (à la lecture précédente), le moment d'écriture aussi
+  assert.equal(read(w, T0 + 20000, S.slice(0, 4)).changed, true);
+  let st = L.sessionStats(w, T0 + 20000);
+  assert.deepEqual([st.written, st.reworked, st.cut, st.seconds], [words(S[3]), 0, 0, 10]);
+  assert.equal(st.startedAt, T0 + 10000);
+  assert.equal(L.isLive(w, T0 + 20000), true);
+  assert.equal(L.pendingPages(w), Math.round((words(S[3]) / 300) * 100) / 100);
+  assert.equal(L.delayFor(w, { at: T0 + 21000 }), LIVE.FAST);
+  // On continue : le même moment d'écriture s'allonge
+  read(w, T0 + 30000, S);
+  st = L.sessionStats(w, T0 + 30000);
+  assert.deepEqual([st.written, st.seconds, st.spans.length], [words(S[3]) + words(S[4]), 20, 1]);
+  // Relecture complète : pas tout de suite (on écrit encore), mais dès qu'on a posé le stylo
+  assert.equal(L.needsSync(w, T0 + 31000), false);
+  assert.equal(L.needsSync(w, T0 + 30000 + LIVE.SETTLE), true);
+  L.markSynced(w, w.sig, T0 + 30000 + LIVE.SETTLE);
+  assert.equal(L.needsSync(w, T0 + 30000 + LIVE.SETTLE + 1), false);
+  assert.equal(L.pendingPages(w), 0);
+  assert.equal(L.sessionStats(w, T0 + 80000).written, words(S[3]) + words(S[4]), 'la séance, elle, garde son total');
+  // Réécrire une phrase, en couper une autre. La relecture complète a fait un point d'étape : ce qu'on avait écrit
+  // avant elle reste écrit, et ce qu'on en retire ensuite est coupé (comme au journal).
+  const S2 = [S[0], 'Marc Seguin en lance un premier à Tournon.', S[2], S[3]];
+  read(w, T0 + 90000, S2);
+  st = L.sessionStats(w, T0 + 90000);
+  assert.equal(st.reworked, Math.min(words(S[1]), words(S2[1])));
+  assert.equal(st.written, words(S[3]) + words(S[4]) + Math.max(0, words(S2[1]) - words(S[1])));
+  assert.equal(st.cut, words(S[4]));
+  // Ce qui n'est pas encore au journal : la phrase retirée depuis la dernière relecture complète
+  assert.deepEqual([w.pending.written, w.pending.cut], [Math.max(0, words(S2[1]) - words(S[1])), words(S[4])]);
+  // Entre deux points d'étape, ce qu'on écrit puis efface aussitôt ne laisse pas de trace
+  read(w, T0 + 100000, [...S2, 'Une phrase de trop que je vais effacer tout de suite.']);
+  read(w, T0 + 110000, S2);
+  assert.equal(L.sessionStats(w, T0 + 110000).written, st.written);
+
+  // Couper un passage, puis le remettre ailleurs après une relecture complète : ni écrit, ni coupé
+  {
+    const P = ['Premier paragraphe de la thèse sur les ponts.', 'Deuxième paragraphe, que je vais déplacer plus loin.', 'Troisième paragraphe du même chapitre.', 'Quatrième paragraphe, pour finir.'];
+    const t0 = doc(P);
+    const x = L.createWatch({ at: T0, text: t0, sig: sig(t0), syncedSig: sig(t0) });
+    read(x, T0 + 10000, [P[0], P[2], P[3]]);                         // coupé
+    assert.deepEqual([L.sessionStats(x, T0 + 10000).written, L.sessionStats(x, T0 + 10000).cut], [0, words(P[1])]);
+    L.markSynced(x, x.sig, T0 + 60000);                              // relecture complète entre les deux gestes
+    read(x, T0 + 200000, [P[0], P[2], P[3], P[1]]);                  // collé plus loin
+    const m = L.sessionStats(x, T0 + 200000);
+    assert.deepEqual([m.written, m.reworked, m.cut], [0, 0, 0], 'un déplacement en deux temps ne laisse rien');
+    assert.equal(L.pendingPages(x), 0, 'rien de neuf pour l\'objectif du jour');
+    L.markSynced(x, x.sig, T0 + 260000);
+    read(x, T0 + 400000, [P[0], P[2], P[3], P[1], 'Et une phrase réellement nouvelle.']);
+    assert.equal(L.sessionStats(x, T0 + 400000).written, 5);
+    // Le lendemain, le registre des coupes repart de zéro : un texte coupé la veille et recollé est écrit ce jour-là
+    const y = L.createWatch({ at: T0, text: t0, sig: sig(t0), syncedSig: sig(t0) });
+    read(y, T0 + 10000, [P[0], P[2], P[3]]);
+    L.markSynced(y, y.sig, T0 + 60000);
+    read(y, T0 + 86400000 + 10000, [P[0], P[2], P[3], P[1]]);
+    assert.equal(y.pending.written, words(P[1]));
+  }
+
+  // Écriture continue, sans jamais s'arrêter quarante secondes : relecture complète de temps en temps
+  text = doc(S.slice(0, 1));
+  w = L.createWatch({ at: T0, text, sig: sig(text), syncedSig: sig(text) });
+  let list = S.slice(0, 1);
+  let t = T0;
+  for (let i = 0; t - T0 < LIVE.SYNC_GAP + 20000; i++) {
+    t += 10000;
+    list = [...list, `Phrase ajoutée numéro ${'abcdefghijklmnopqrstuvwxyz'[i % 26]}${'abcdefghijklmnopqrstuvwxyz'[Math.floor(i / 26)]} dans la séance.`];
+    read(w, t, list);
+    if (t - T0 < LIVE.SYNC_GAP) assert.equal(L.needsSync(w, t), false, `pas avant ${LIVE.SYNC_GAP / 60000} min`);
+  }
+  assert.equal(L.needsSync(w, t), true);
+  st = L.sessionStats(w, t);
+  assert.equal(st.seconds, Math.round((t - T0) / 1000));
+  assert.ok(st.wpm > 0);
+
+  // Le rythme des relectures retombe quand on s'arrête ; la séance se clôt au bout de vingt minutes
+  const last = w.session.lastChangeAt;
+  assert.equal(L.delayFor(w, { at: last + LIVE.HOT + 1 }), LIVE.CALM);
+  assert.equal(L.delayFor(w, { at: last + LIVE.WARM + 1 }), LIVE.SLOW);
+  assert.equal(L.delayFor(w, { at: last + LIVE.END + 1 }), LIVE.SLOW, 'séance finie : on guette encore une demi-heure');
+  const total = st.written;
+  const end = read(w, last + LIVE.END + 5000, list);
+  assert.equal(end.changed, false);
+  assert.equal(end.closed.written, total);
+  assert.equal(end.closed.endedAt, last);
+  assert.equal(w.session, null);
+  assert.equal(w.ended.written, total);
+  // Deux moments d'écriture séparés par plus de cinq minutes ne se rejoignent pas
+  text = doc(S.slice(0, 1));
+  w = L.createWatch({ at: T0, text, sig: sig(text), syncedSig: sig(text) });
+  read(w, T0 + 10000, S.slice(0, 2));
+  for (let k = 2; k <= 13; k++) read(w, T0 + k * 30000, S.slice(0, 2));       // six minutes de relectures sans changement
+  read(w, T0 + 14 * 30000, S.slice(0, 3));
+  st = L.sessionStats(w, T0 + 14 * 30000);
+  assert.deepEqual(st.spans, [[T0, T0 + 10000], [T0 + 13 * 30000, T0 + 14 * 30000]]);
+  assert.equal(st.seconds, 40);
+  // Une lecture en échec : on espace (20 s, 40 s… jusqu'à cinq minutes), puis tout repart à la première réussite
+  L.failed(w, T0 + 500000);
+  assert.equal(L.delayFor(w, { at: T0 + 500000 }), 20000);
+  L.failed(w, T0 + 520000);
+  assert.equal(L.delayFor(w, { at: T0 + 520000 }), 40000);
+  for (let k = 0; k < 10; k++) L.failed(w, T0 + 600000);
+  assert.equal(L.delayFor(w, { at: T0 + 600000 }), LIVE.BACKOFF_MAX);
+  read(w, T0 + 900000, S.slice(0, 3));
+  assert.equal(w.fails, 0);
+
+  // Un long document est relu moins souvent (le débit reste modeste), un service lent aussi
+  {
+    const x = L.createWatch({ at: T0, text, sig: sig(text), syncedSig: sig(text) });
+    assert.equal(L.fastDelay(x), LIVE.FAST);
+    x.words = 60000;
+    assert.equal(L.fastDelay(x), 20000);
+    x.words = 400000;
+    assert.equal(L.fastDelay(x), LIVE.FAST_MAX);
+    x.words = 2000;
+    L.feed(x, { at: T0 + 10000, text, sig: sig(text), ms: 6000 });      // une lecture qui a pris six secondes
+    assert.equal(L.fastDelay(x), 24000);
+    x.cost = 0;
+    // En arrière-plan, un document lourd (20 Mo à chaque relecture complète) n'est pas relu toutes les deux minutes
+    L.feed(x, { at: T0 + 20000, text: text + '\nUne phrase de plus arrive ici.', sig: 'a' });
+    L.noteSyncCost(x, { ms: 4000, bytes: 20e6 });
+    assert.equal(x.syncGap, 20e6 * LIVE.SYNC_MS_PER_BYTE);
+    x.triedAt = T0 + 20000;                                             // relecture complète tentée à l'instant
+    const later = T0 + 20000 + LIVE.SYNC_MIN + LIVE.SETTLE;
+    assert.equal(L.needsSync(x, later, { visible: false }), false, 'en arrière-plan : on attend');
+    assert.equal(L.needsSync(x, later, { visible: true }), true, 'au retour sur le Journal : tout de suite');
+    assert.equal(L.needsSync(x, T0 + 20000 + x.syncGap, { visible: false }), true);
+    L.noteSyncCost(x, { ms: 10 * 60000, bytes: 0 });
+    assert.equal(x.syncGap, LIVE.SYNC_GAP_MAX, 'jamais plus de trente minutes');
+    // Jamais deux relectures complètes coup sur coup
+    const y = L.createWatch({ at: T0, text, sig: sig(text), syncedSig: sig(text) });
+    L.feed(y, { at: T0 + 10000, text: text + '\nUne première phrase en plus.', sig: 'b' });
+    L.markSynced(y, 'b', T0 + 60000);
+    L.feed(y, { at: T0 + 70000, text: text + '\nUne première phrase en plus.\nPuis une seconde.', sig: 'c' });
+    assert.equal(L.needsSync(y, T0 + 70000 + LIVE.SETTLE), false, 'moins d\'une minute et demie après la précédente');
+    assert.equal(L.needsSync(y, T0 + 60000 + LIVE.SYNC_MIN), true);
+    assert.equal(y.pending.written, 3, 'ce qui n\'est pas encore au journal : la seconde phrase');
+    // Un autre appareil a porté au journal un texte que celui-ci n'a pas vu passer : on repart du texte actuel
+    L.accountSynced(y, 'z', T0 + 200000);
+    assert.deepEqual([y.syncedSig, y.pending.written, y.syncedAt], ['z', 0, T0 + 200000]);
+    assert.equal(L.needsSync(y, T0 + 200000 + LIVE.SYNC_MIN), true, 'le texte d\'ici diffère encore : à relire');
+    L.accountSynced(y, 'c', T0 + 300000);                               // … puis exactement le texte d'ici
+    assert.equal(L.needsSync(y, T0 + 900000), false);
+    L.accountSynced(y, 'c', T0 + 400000);
+    assert.equal(y.syncedAt, T0 + 300000, 'rien de neuf : rien ne bouge');
+    // De quand date le texte : le dernier changement vu, y compris avant de fermer le Journal
+    assert.equal(y.changedAt, T0 + 70000);
+    const seen = { sig: sig(text), at: T0 - 3600000 };
+    assert.equal(L.createWatch({ at: T0, text, sig: sig(text), syncedSig: 'x', seen }).changedAt, T0 - 3600000);
+    assert.equal(L.createWatch({ at: T0, text, sig: sig(text), syncedSig: 'x', seen: { sig: 'autre', at: T0 - 5 } }).changedAt, 0, 'le texte a changé depuis : on ne sait plus');
+    assert.equal(L.createWatch({ at: T0, text, sig: sig(text), syncedSig: 'x', seen: { sig: sig(text), at: T0 + 5 } }).changedAt, 0, 'une date à venir ne compte pas');
+  }
+
+  // Le temps d'écriture d'une journée : des moments qui se fondent, sans jamais compter double
+  let day = L.timeAdd([], 32400, 33000);                       // 9 h 00 à 9 h 10
+  day = L.timeAdd(day, 32900, 33600);                          // chevauche : 9 h 00 à 9 h 20
+  assert.deepEqual(day, [32400, 33600]);
+  day = L.timeAdd(day, 50400, 51000);                          // l'après-midi
+  assert.deepEqual(day, [32400, 33600, 50400, 51000]);
+  assert.deepEqual(L.timeAdd(day, 32500, 33000), day, 'le même moment, vu par un autre appareil');
+  assert.equal(L.timeTotal(day), 1800);
+  assert.deepEqual(L.timeAdd([50400, 51000, 32400, 'x', 10, 5, 3600, 7200], 90000, 99999), [3600, 7200, 50400, 51000], 'liste abîmée : ce qui est lisible, remis en ordre');
+  assert.deepEqual(L.timeAdd(null, 10, 10), []);
+  // ── Parties hors suivi : la bibliographie ne compte pas, la fin du dernier chapitre si
+  {
+    const P = await import('../prints.js');
+    const body = Array.from({ length: 24 }, (_, i) => `Phrase numéro ${i} du chapitre, avec assez de lettres pour être unique ${'abcdefghijklmnopqrstuvwxyz'[i]}xq.`);
+    const bib = Array.from({ length: 14 }, (_, i) => `Auteur${'abcdefghijklmnopqrstuvwxyz'[i]}zz, Un titre de livre ${'abcdefghijklmnopqrstuvwxyz'[i]}kk, Paris, 19${10 + i}`);
+    const front = ['Université de Quelque Part', 'Thèse de doctorat en histoire', 'Remerciements à toutes et à tous', 'Résumé en quelques lignes du travail', 'Mots clés ponts fer pierre', 'Table des illustrations',
+      ...Array.from({ length: 8 }, (_, i) => `Figure ${i} légende de l'illustration ${'abcdefgh'[i]}ff`)];
+    const page = (b, bb, f = front) => [...f, 'Chapitre un', ...b, 'Bibliographie', ...bb];
+    // Ce que la relecture complète a lu des parties suivies (le chapitre et son titre), comme le fait app.js
+    const trackedOf = b => { const pr = P.printer(); pr.add(['Chapitre un', ...b].join('\n'), 0); const d = pr.done(); return { id: P.printsId(d), h: d.h, words: P.printWords(d) }; };
+    const open = (b, bb) => { const t = doc(page(b, bb)); return L.createWatch({ at: T0, text: t, sig: sig(t), syncedSig: sig(t), wpp: 300, tracked: trackedOf(b) }); };
+
+    // Une référence ajoutée au milieu de la bibliographie : rien d'écrit, rien pour l'objectif du jour
+    let x = open(body, bib);
+    assert.equal(x.scoped, true);
+    const ref = 'Nouveauteur, Un ouvrage ajouté ce soir, Lyon, 1987';
+    read(x, T0 + 10000, page(body, [...bib.slice(0, 7), ref, ...bib.slice(7)]));
+    assert.deepEqual([L.sessionStats(x, T0 + 10000).written, L.pendingPages(x)], [0, 0], 'la bibliographie est hors suivi');
+    // … et une référence retirée n'est pas « coupée »
+    read(x, T0 + 20000, page(body, [...bib.slice(0, 9), ...bib.slice(10)]));
+    assert.equal(L.sessionStats(x, T0 + 20000).cut, 0);
+    // Tout près du texte suivi (les premières références, juste après le titre), le doute profite au compteur
+    read(x, T0 + 30000, page(body, [bib[0], ref, ...bib.slice(1)]));
+    assert.equal(L.sessionStats(x, T0 + 30000).written, words(ref));
+    // Dans le chapitre, tout compte : au milieu, comme à la toute fin (juste avant la bibliographie)
+    const mid = 'Une phrase écrite au beau milieu du chapitre ce soir.';
+    const end = 'Et une dernière phrase pour conclure le chapitre.';
+    x = open(body, bib);
+    read(x, T0 + 10000, page([...body.slice(0, 12), mid, ...body.slice(12), end], bib));
+    assert.equal(L.sessionStats(x, T0 + 10000).written, words(mid) + words(end));
+    // Une longue séance à la fin du chapitre : la trentième phrase compte comme la première
+    const run = Array.from({ length: 30 }, (_, i) => `Phrase toute neuve numéro ${i} écrite pendant la séance ${'abcdefghijklmnopqrstuvwxyzabcd'[i]}w.`);
+    x = open(body, bib);
+    read(x, T0 + 10000, page([...body, ...run], bib));
+    assert.equal(L.sessionStats(x, T0 + 10000).written, run.reduce((a, t) => a + words(t), 0));
+    // Les pages liminaires : hors suivi elles aussi (rien de suivi avant elles)
+    x = open(body, bib);
+    read(x, T0 + 10000, page(body, bib, [...front.slice(0, 3), 'Un grand merci de plus à ma directrice de thèse.', ...front.slice(3)]));
+    assert.equal(L.sessionStats(x, T0 + 10000).written, 0);
+    // Après un tableau que l'export restitue autrement (phrases inconnues, mais entourées de texte suivi) : ça compte
+    const table = Array.from({ length: 9 }, (_, i) => `Cellule ${i} du tableau rendue autrement ${'abcdefghi'[i]}tt`);
+    const withTable = [...body.slice(0, 10), ...table, ...body.slice(10)];
+    {
+      const t = doc(page(withTable, bib));
+      x = L.createWatch({ at: T0, text: t, sig: sig(t), syncedSig: sig(t), wpp: 300, tracked: trackedOf(body) });
+      assert.equal(x.scoped, true, 'neuf dixièmes des mots suivis retrouvés');
+      read(x, T0 + 10000, page([...body.slice(0, 10), ...table, mid, ...body.slice(10)], bib));
+      assert.equal(L.sessionStats(x, T0 + 10000).written, words(mid));
+    }
+    // On ne retrouve pas les parties suivies dans le texte (autre appareil, export très différent) : tout compte, comme avant
+    {
+      const t = doc(page(body, bib));
+      x = L.createWatch({ at: T0, text: t, sig: sig(t), syncedSig: sig(t), wpp: 300, tracked: trackedOf(run) });
+      assert.equal(x.scoped, false);
+      read(x, T0 + 10000, page(body, [...bib.slice(0, 7), ref, ...bib.slice(7)]));
+      assert.equal(L.sessionStats(x, T0 + 10000).written, words(ref));
+      x = L.createWatch({ at: T0, text: t, sig: sig(t), syncedSig: sig(t), wpp: 300 });
+      assert.equal(x.scoped, false);
+    }
+    // À la relecture complète, la séance prend les chiffres du journal (les mots des parties suivies), et le repérage suit
+    x = open(body, bib);
+    read(x, T0 + 10000, page([...body, mid], [...bib, ref]));
+    assert.equal(L.sessionStats(x, T0 + 10000).written, words(mid), 'la référence ajoutée en fin de bibliographie ne compte pas');
+    // (le journal compte les mots à sa façon : un de plus ici, pour l'exemple)
+    L.markSynced(x, x.sig, T0 + 60000, { written: words(mid) + 1, reworked: 0, cut: 0, back: 0 });
+    assert.equal(x.scoped, false, 'à confirmer pour le nouveau texte');
+    L.setTracked(x, trackedOf([...body, mid]));
+    assert.equal(x.scoped, true);
+    assert.deepEqual([L.sessionStats(x, T0 + 60000).written, L.pendingPages(x)], [words(mid) + 1, 0]);
+    read(x, T0 + 70000, page([...body, mid, end], [...bib, ref]));
+    assert.equal(L.sessionStats(x, T0 + 70000).written, words(mid) + 1 + words(end));
+  }
+
+  // ── L'export de Google : commentaires et appels de note ne sont pas du texte
+  {
+    const plain = 'Les ponts suspendus apparaissent vers 1820. Marc Seguin en construit un à Tournon.\nLa suite du chapitre.';
+    const noted = 'Les ponts suspendus[a] apparaissent vers 1820.[1] Marc Seguin en construit un à Tournon.[b]\nLa suite du chapitre.\n[a]Vérifier la date avec les archives.\n[b]Très bien.';
+    const a = L.textPrints(plain);
+    const b = L.textPrints(noted);
+    assert.deepEqual([...b.h], [...a.h], 'un commentaire posé sur une phrase ne la change pas');
+    assert.deepEqual([...b.w], [...a.w]);
+    assert.equal(L.textPrints('[12] Voir Dupont, 2010.').h.length, 1, 'le texte d\'une note de bas de page reste du texte');
+  }
+  // Ce qu'il reste pour l'objectif du jour, en mots : arrondi à la dizaine, jamais négatif
+  assert.equal(L.wordsToGoal(2, 0.5, 300), 450);
+  assert.equal(L.wordsToGoal(2, 1.99, 300), 10, 'tout près du but : au moins dix mots');
+  assert.equal(L.wordsToGoal(2, 2, 300), 0, 'objectif atteint');
+  assert.equal(L.wordsToGoal(2, 3.4, 300), 0);
+  assert.equal(L.wordsToGoal(0, 0, 300), 0, 'pas d\'objectif');
+  assert.equal(L.wordsToGoal(1.5, 0, 0), 0, 'mots par page inconnus');
+  assert.equal(L.wordsToGoal(1.2, undefined, 287), 340);
+}
+console.log('live.js : suivi en direct OK');

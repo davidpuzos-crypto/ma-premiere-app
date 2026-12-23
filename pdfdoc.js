@@ -294,26 +294,41 @@ export function analyzePdfModel(model, opts = {}) {
     if (demote) for (let j = i + 1; j < heads.length && heads[j].level > h.level; j++) heads[j].level--;
   }
 
-  // Mots et signes de chaque partie : les lignes entre deux titres, coupures de mots en fin de ligne recollées
-  const textOf = (a, b) => {
+  // Mots et signes de chaque partie : les lignes entre deux titres, coupures de mots en fin de ligne recollées.
+  // Deux fils de texte : le texte courant, et les petits corps (notes de bas de page, légendes, citations en
+  // retrait). Une phrase coupée par le bas de page se poursuit ainsi page suivante, par-dessus les notes : son mot
+  // coupé est recollé, et elle reste la même phrase quand la pagination bouge.
+  const small = ln => bodySize > 0 && ln.size < bodySize - 0.6;
+  // Une ligne d'un autre corps ou d'une autre graisse que la précédente (un intertitre, puis le texte qui le suit)
+  // commence une nouvelle ligne : un titre ne se colle pas à la première phrase de sa section.
+  const textOf = (a, b, pick) => {
     let s = '';
+    let prev = null;
     for (let i = a; i < b; i++) {
-      const t = all[i].text;
-      if (/[\p{L}]-$/u.test(s) && /^[\p{Ll}]/u.test(t)) s = s.slice(0, -1) + t;
+      const ln = all[i];
+      if (small(ln) !== pick) continue;
+      const t = ln.text;
+      const other = prev && (Math.abs(ln.size - prev.size) > 0.35 || !!ln.bold !== !!prev.bold);
+      if (other) s += '\n' + t;
+      else if (/[\p{L}]-$/u.test(s) && /^[\p{Ll}]/u.test(t)) s = s.slice(0, -1) + t;
       else s += (s ? ' ' : '') + t;
+      prev = ln;
     }
     return s;
   };
-  const measure = (a, b) => { const t = textOf(a, b); return { words: countWords(t), chars: signs(t) }; };
+  const measure = (a, b) => {
+    const t = [textOf(a, b, false), textOf(a, b, true)].filter(Boolean);
+    return { words: t.reduce((n, x) => n + countWords(x), 0), chars: t.reduce((n, x) => n + signs(x), 0) + Math.max(0, t.length - 1), t };
+  };
   const front = measure(0, heads.length ? heads[0].at : all.length);
   const sp = spans(heads.map(h => h.pos), total);
   const segments = heads.map((h, i) => {
     const m = measure(h.at, i + 1 < heads.length ? heads[i + 1].at : all.length);
-    return { level: h.level, title: h.title, words: m.words, chars: m.chars, pages: sp.pages[i] };
+    return { level: h.level, title: h.title, words: m.words, chars: m.chars, pages: sp.pages[i], t: m.t };
   });
   const totalWords = front.words + segments.reduce((s, x) => s + x.words, 0);
   return {
-    kind: 'pdf', segments, frontWords: front.words, frontChars: front.chars, frontPages: sp.front,
+    kind: 'pdf', segments, frontWords: front.words, frontChars: front.chars, frontT: front.t, frontPages: sp.front,
     totalWords, totalPages: total, headingSource, bodySize, scanned,
     textPages: pages.filter(pg => pg.lines.some(l => !l.hf)).length,
   };

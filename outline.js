@@ -42,7 +42,7 @@ function toTree(segments) {
   const stack = [];
   for (const s of segments) {
     const level = Math.max(1, Math.min(9, Math.round(Number(s.level)) || 1));
-    const node = { title: String(s.title || '').slice(0, 200), level, own: Math.max(0, Number(s.words) || 0), ownP: Math.max(0, Number(s.pages) || 0), kids: [] };
+    const node = { title: String(s.title || '').slice(0, 200), level, own: Math.max(0, Number(s.words) || 0), ownP: Math.max(0, Number(s.pages) || 0), kids: [], src: s.src };
     while (stack.length && stack[stack.length - 1].level >= level) stack.pop();
     if (stack.length) stack[stack.length - 1].kids.push(node);
     else roots.push(node);
@@ -54,11 +54,15 @@ function toTree(segments) {
 const total = n => n.own + n.kids.reduce((s, k) => s + total(k), 0);
 const totalP = n => n.ownP + n.kids.reduce((s, k) => s + totalP(k), 0);
 const hasLevel = (n, L) => n.kids.some(k => k.level === L || hasLevel(k, L));
+/** Rangs (dans la liste des titres du document) d'un titre et de tout ce qu'il contient. */
+const sources = (n, out = []) => { out.push(n.src); for (const k of n.kids) sources(k, out); return out; };
 
+/* segs : les titres du document dont le texte est compté ici (ownWords pour un chapitre, words pour une
+   sous-partie). C'est ce qui permet de dire, phrase par phrase, à quelle partie du plan elle appartient. */
 function asChapter(n) {
   return {
-    title: n.title, level: n.level, ownWords: n.own, words: total(n), ownPages: n.ownP, pages: totalP(n),
-    children: n.kids.map(k => ({ title: k.title, level: k.level, words: total(k), pages: totalP(k) })),
+    title: n.title, level: n.level, ownWords: n.own, words: total(n), ownPages: n.ownP, pages: totalP(n), segs: [n.src],
+    children: n.kids.map(k => ({ title: k.title, level: k.level, words: total(k), pages: totalP(k), segs: sources(k) })),
   };
 }
 
@@ -91,13 +95,14 @@ function collect(nodes, decide, out, st, top) {
         ch.ownWords += st.carry; ch.words += st.carry; st.carry = 0;
         ch.ownPages += st.carryP; ch.pages += st.carryP; st.carryP = 0;
       }
+      if (st.carrySegs.length) { ch.segs.push(...st.carrySegs); st.carrySegs = []; }
       out.push(ch);
       continue;
     }
     // Enveloppe : son texte d'ouverture
-    if (kind === 'title') { st.front += node.own; st.frontP += node.ownP; }   // résumé, dédicace… avant le premier chapitre
-    else if (node.own >= PART_INTRO_MIN) out.push({ title: node.title, level: node.level, ownWords: node.own, words: node.own, ownPages: node.ownP, pages: node.ownP, children: [] });
-    else { st.carry += node.own; st.carryP += node.ownP; }                    // compté avec le chapitre qui suit
+    if (kind === 'title') { st.front += node.own; st.frontP += node.ownP; st.frontSegs.push(node.src); }   // résumé, dédicace… avant le premier chapitre
+    else if (node.own >= PART_INTRO_MIN) out.push({ title: node.title, level: node.level, ownWords: node.own, words: node.own, ownPages: node.ownP, pages: node.ownP, segs: [node.src], children: [] });
+    else { st.carry += node.own; st.carryP += node.ownP; st.carrySegs.push(node.src); }                    // compté avec le chapitre qui suit
     collect(node.kids, decide, out, st, false);
   }
 }
@@ -120,27 +125,28 @@ function legacyOutline(segments, frontWords, frontPages) {
   const chapters = [];
   let front = frontWords;
   let frontP = frontPages;
+  const frontSegs = [];
   let ch = null;
   let sub = null;
   for (const s of segments) {
     const p = Math.max(0, Number(s.pages) || 0);
     if (s.level === top) {
-      ch = { title: s.title, level: s.level, ownWords: s.words, words: 0, ownPages: p, pages: 0, children: [] };
+      ch = { title: s.title, level: s.level, ownWords: s.words, words: 0, ownPages: p, pages: 0, segs: [s.src], children: [] };
       chapters.push(ch);
       sub = null;
     } else if (second !== null && s.level === second) {
-      if (!ch) { front += s.words; frontP += p; continue; }
-      sub = { title: s.title, level: s.level, words: s.words, pages: p };
+      if (!ch) { front += s.words; frontP += p; frontSegs.push(s.src); continue; }
+      sub = { title: s.title, level: s.level, words: s.words, pages: p, segs: [s.src] };
       ch.children.push(sub);
-    } else if (sub) { sub.words += s.words; sub.pages += p; }
-    else if (ch) { ch.ownWords += s.words; ch.ownPages += p; }
-    else { front += s.words; frontP += p; }
+    } else if (sub) { sub.words += s.words; sub.pages += p; sub.segs.push(s.src); }
+    else if (ch) { ch.ownWords += s.words; ch.ownPages += p; ch.segs.push(s.src); }
+    else { front += s.words; frontP += p; frontSegs.push(s.src); }
   }
   for (const c of chapters) {
     c.words = c.ownWords + c.children.reduce((a, x) => a + x.words, 0);
     c.pages = c.ownPages + c.children.reduce((a, x) => a + x.pages, 0);
   }
-  return { chapters, front, frontP };
+  return { chapters, front, frontP, frontSegs };
 }
 
 /**
@@ -150,7 +156,8 @@ function legacyOutline(segments, frontWords, frontPages) {
  * opts.frontPages : pages placées avant le premier titre.
  */
 export function buildOutline(segments, frontWords = 0, mode = 'auto', opts = {}) {
-  const segs = (segments || []).filter(s => s && String(s.title || '').trim());
+  const segs = [];
+  (segments || []).forEach((s, i) => { if (s && String(s.title || '').trim()) segs.push({ ...s, src: i }); });
   const levels = [];
   for (const s of segs) {
     const l = levels.find(x => x.level === s.level);
@@ -162,14 +169,16 @@ export function buildOutline(segments, frontWords = 0, mode = 'auto', opts = {})
   let chapters;
   let front = Math.max(0, Number(frontWords) || 0);
   let frontPages = Math.max(0, Number(opts.frontPages) || 0);
+  let frontSegs;   // titres dont le texte est compté avec ce qui précède le premier chapitre
   if (mode === 'legacy') {
     const r = legacyOutline(segs, front, frontPages);
     chapters = r.chapters;
     front = r.front;
     frontPages = r.frontP;
+    frontSegs = r.frontSegs;
   } else {
     const roots = toTree(segs);
-    const st = { front, frontP: frontPages, carry: 0, carryP: 0 };
+    const st = { front, frontP: frontPages, carry: 0, carryP: 0, carrySegs: [], frontSegs: [] };
     chapters = [];
     if (opts.single) {
       // Un fichier = un chapitre : s'il est coiffé d'un seul titre, ce sont ses sections qui nous intéressent
@@ -177,6 +186,7 @@ export function buildOutline(segments, frontWords = 0, mode = 'auto', opts = {})
       if (body.length === 1 && body[0].kids.length) {
         st.front += body[0].own;
         st.frontP += body[0].ownP;
+        st.frontSegs.push(body[0].src);
         for (const r of roots) {
           if (r === body[0]) r.kids.forEach(k => chapters.push(asChapter(k)));
           else chapters.push(asChapter(r));
@@ -190,14 +200,16 @@ export function buildOutline(segments, frontWords = 0, mode = 'auto', opts = {})
       collect(roots, (node, siblings, top) => (node.level < L && hasLevel(node, L) ? (top && single ? 'title' : 'part') : ''), chapters, st, true);
     }
     if (st.carry || st.carryP) { st.front += st.carry; st.frontP += st.carryP; } // texte d'ouverture sans chapitre après lui
+    st.frontSegs.push(...st.carrySegs);
     front = st.front;
     frontPages = st.frontP;
+    frontSegs = st.frontSegs;
   }
 
   const body = chapters.filter(c => !MATTER_RE.test(norm(c.title)));
   const chapterLevel = mostFrequent((body.length ? body : chapters).map(c => c.level));
   const subLevel = mostFrequent(chapters.flatMap(c => c.children.map(k => k.level)));
-  return { chapters, front, frontPages, mode, chapterLevel, subLevel, levels };
+  return { chapters, front, frontPages, frontSegs, mode, chapterLevel, subLevel, levels };
 }
 
 /* ------------------------------------------------------------
@@ -460,15 +472,21 @@ function parseTex(text) {
     TEX_HEAD.lastIndex = g.end;
   }
   const segments = [];
-  const frontText = texToText(src.slice(0, heads.length ? heads[0].at : src.length));
+  // Un paragraphe finit à une ligne vide ou à un nouvel élément de liste ; ses lignes, coupées où l'éditeur l'a voulu, n'en font qu'une
+  const plain = raw => texToText(raw.replace(/\\item\b/g, '\u2029\\item'));
+  const paragraphs = t => t.split(/\n[ \t\r]*\n|\u2029/).map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const frontText = plain(src.slice(0, heads.length ? heads[0].at : src.length));
   heads.forEach((h, i) => {
-    const body = texToText(src.slice(h.end, i + 1 < heads.length ? heads[i + 1].at : src.length));
-    if (h.title) segments.push({ level: h.level, title: h.title.slice(0, 200), words: countWords(h.title) + countWords(body), chars: signs(h.title) + signs(body) });
+    const body = plain(src.slice(h.end, i + 1 < heads.length ? heads[i + 1].at : src.length));
+    if (h.title) segments.push({ level: h.level, title: h.title.slice(0, 200), words: countWords(h.title) + countWords(body), chars: signs(h.title) + signs(body), t: [h.title, ...paragraphs(body)] });
   });
-  return { segments, frontWords: countWords(frontText), frontChars: signs(frontText), kind: 'latex' };
+  return { segments, frontWords: countWords(frontText), frontChars: signs(frontText), frontT: paragraphs(frontText), kind: 'latex' };
 }
 
 const PLAIN_HEAD = /^(?:(partie|part)\s+([ivx]+|\d+|un|une|deux|trois)\b|(chapitre|chapter)\s+([ivxlc]+|\d+|un|premier)\b|(introduction|conclusion)(\s+g[ée]n[ée]rale)?\s*$|(bibliographie|r[ée]f[ée]rences|annexes?)\s*$)/i;
+
+/** Début d'un élément de liste (« - », « * », « 1. », « a) »…) : il ouvre un nouveau paragraphe. */
+export const LIST_ITEM = /^\s*(?:[-*+•–]|\d{1,3}[.)]|[a-z][.)])\s/;
 
 /** Nombre de signes d'un texte (espaces comprises, blancs répétés comptés une fois). */
 export function signs(text) {
@@ -483,6 +501,10 @@ function parseLines(text) {
   let fence = false;
   let chunk = false;
   let md = false;
+  // Le texte de chaque partie, paragraphe par paragraphe (des lignes qui se suivent n'en font qu'un)
+  const frontT = [];
+  let para = [];
+  const endPara = () => { if (para.length) { (cur ? cur.t : frontT).push(para.join(' ')); para = []; } };
   // En-tête YAML (Quarto, R Markdown, pandoc) : des réglages, pas du texte ; commentaires HTML : pas du texte non plus
   const src = text.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n(---|\.\.\.)[ \t]*(\r?\n|$)/, '').replace(/<!--[\s\S]*?-->/g, ' ');
   const lines = src.split(/\r?\n/);
@@ -513,8 +535,9 @@ function parseLines(text) {
       }
     }
     if (head) {
+      endPara();
       if (md) head.title = head.title.replace(/\s*\{[#.][^}]*\}\s*$/, '');   // identifiant ou classe du titre (pandoc, Quarto)
-      cur = { level: head.level, title: head.title.replace(/[*_`]/g, '').slice(0, 200), words: countWords(head.title), chars: signs(head.title) };
+      cur = { level: head.level, title: head.title.replace(/[*_`]/g, '').slice(0, 200), words: countWords(head.title), chars: signs(head.title), t: [head.title] };
       segments.push(cur);
       continue;
     }
@@ -523,8 +546,12 @@ function parseLines(text) {
     const c = n ? signs(clean) + 1 : 0;
     if (cur) { cur.words += n; cur.chars += c; }
     else { frontWords += n; frontChars += c; }
+    if (!n || fence || LIST_ITEM.test(line)) endPara();   // ligne vide, code, élément de liste : un autre paragraphe
+    if (n) para.push(clean);
+    if (fence) endPara();
   }
-  return { segments, frontWords, frontChars, kind: md ? 'markdown' : 'text' };
+  endPara();
+  return { segments, frontWords, frontChars, frontT, kind: md ? 'markdown' : 'text' };
 }
 
 export function parseTextDocument(text) {
