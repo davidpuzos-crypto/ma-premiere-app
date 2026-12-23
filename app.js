@@ -59,14 +59,14 @@ import { buildOutline } from './outline.js';
 import { comparePrints, pickPrints, printsId, printWords, restoredWords } from './prints.js';
 import { LIVE, createWatch, setTracked, feed as liveFeed, failed as liveFailed, markSynced, accountSynced, markTried, needsSync, noteSyncCost, arm as liveArm, touch as liveTouch, isDue, isLive, sessionStats, pendingPages, closeIfOver, timeAdd, timeTotal, wordsToGoal } from './live.js';
 import {
-  getFunnyCaption, plain, typo, footnoteOfDay, randomFootnote, gradeFor, nextGrade, GRADES, todayLine,
+  getFunnyCaption, plain, typo, footnoteOfDay, randomFootnote, gradeFor, nextGrade, todayLine,
   milestoneLine, streakLine, ghostLines, isoWeek, bingoGrid, bingoScore, prognosisLine,
   setWorkType, bingoTitle,
 } from './humour.js';
 import { WORK_TYPES, workOf, wordsFor, kindLabel, kindChoices, pauseLabel, pauseChoices, PLAN_TEMPLATES, templatesFor } from './work.js';
 import {
   plantSVG, plantImgHTML, plantCaption, spiderSVG, shelfBooksHTML, updateBook, shareShelfHTML,
-  weekBarsHTML, paceBarsHTML, levelTicksHTML, initials,
+  weekBarsHTML, paceBarsHTML, initials,
 } from './visuals.js';
 import { createPromo } from './promo.js';
 
@@ -150,10 +150,10 @@ function applyWork() {
   if (t) { t.placeholder = `${w.title} (provisoire, comme tous les titres)`; t.setAttribute('aria-label', w.title); }
   setText('bgTitle', bingoTitle());
   setText('bcTitle', bingoTitle());
-  renderHello();
+  renderFootnote();
 }
 
-/** Je rédige… : choisi au démarrage (ou dans « Dépôt, objectif et rythme »). */
+/** Je rédige… : choisi au démarrage (ou dans « Réglages »). */
 function setWork(t) {
   if (!WORK_TYPES.includes(t) || !requireReady()) return;
   state.workType = t;
@@ -721,21 +721,15 @@ function populateAppHeader(user) {
   const name = user.displayName || user.email || '';
   setText('userEmailMobile', name);
   setText('userAvatar', initials(user.displayName || String(user.email || '').split('@')[0]));
-  renderHello();
+  renderFootnote();
 }
 
-/** La ligne du haut (« Mon mémoire · mercredi 23 décembre ») et la note du jour : elles suivent le type d'écrit et la date. */
-let _helloFor = '';
-function renderHello() {
-  // Le prénom, quand on le connaît (compte Google) : « Bonjour Camille »
-  const first = String((currentUser && currentUser.displayName) || '').trim().split(/\s+/)[0];
-  const key = [W().type, todayKey(), first].join(' ');
-  if (key === _helloFor) return;
-  _helloFor = key;
-  const now = new Date();
-  const long = now.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
-  const short = now.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
-  setHTML('heroHello', `${first ? 'Bonjour ' + esc(first) : esc(W().my)} · <span class="d-long">${long}</span><span class="d-short">${short}</span>`);
+/** La note de bas de page du jour : elle suit le type d'écrit et la date. */
+let _noteFor = '';
+function renderFootnote() {
+  const key = [W().type, todayKey()].join(' ');
+  if (key === _noteFor) return;
+  _noteFor = key;
   showFootnote(footnoteOfDay(todayKey()));
 }
 
@@ -1251,7 +1245,6 @@ function updateDashboard() {
   _lastForecast   = fc;
   const total     = t.total;
   const written   = t.written;
-  const remaining = total - written;
   const progress  = total === 0 ? 0 : Math.min(100, Math.round((written / total) * 100));
 
   // Le chiffre, la piste d'avancement, les pages
@@ -1261,9 +1254,6 @@ function updateDashboard() {
   fill.classList.toggle('zero', progress === 0);
   animNum('sWritten',   fmt1(written));
   animNum('sTotal',     fmt1(total));
-  animNum('sRemaining', fmt1(Math.max(0, remaining)));
-  const rest = document.getElementById('dbPagesRest');
-  if (rest) rest.classList.toggle('hidden', total === 0 || remaining <= 0);
   renderLevel(progress, total, written);
 
   renderPrognosis(fc);
@@ -1304,20 +1294,22 @@ function setHeroFigure(progress) {
   _figure.raf = requestAnimationFrame(step);
 }
 
-/** Le grade du moment, les pastilles des suivants, et ce qu'il reste à écrire avant le prochain. */
+/** Le grade du moment, et ce qu'il reste à écrire avant le suivant. */
 function renderLevel(progress, total, written) {
   setText('gradeLine', total > 0 ? gradeFor(progress) : '');
-  setHTML('levelTicks', levelTicksHTML(progress, GRADES.map(g => g[0])));
   const next = total > 0 ? nextGrade(progress) : null;
   let line = '';
   if (next) {
     // Le pourcentage affiché est arrondi : le grade tombe dès que l'arrondi atteint son seuil
     const need = Math.max(1, Math.ceil(Math.ceil(((next.min - 0.5) / 100) * total) - written));
-    line = `Encore <b>${need}\u00A0page${need > 1 ? 's' : ''}</b> avant le grade suivant : « ${esc(next.name)} ».`;
+    line = `encore ${need}\u00A0page${need > 1 ? 's' : ''} avant le grade suivant`;
   } else if (total > 0) {
     line = 'Tous les grades sont franchis. Reste le plus dur : choisir la date du pot.';
   }
-  setHTML('levelNext', typo(line));
+  const el = document.getElementById('levelNext');
+  if (!el) return;
+  el.textContent = typo(line);
+  el.title = next ? typo(`Le suivant : « ${next.name} »`) : '';
 }
 
 function animNum(id, newVal) {
@@ -1361,25 +1353,25 @@ function renderPrognosis(fc) {
   if (!dateEl) return;
   const done = fc.status === 'done';
   const daysToEnd = fc.projectedEnd ? diffDays(today, fc.projectedEnd) : null;
-  let kicker = 'À ce rythme, dernière page le';
+  let kicker = 'À ce rythme, dernière page';
   let date = '—';
-  let sub = '';
-  let tag = '';
+  let sub = '';     // à côté du titre : dans combien de temps
+  let tag = '';     // devant la phrase : ce que vaut l'estimation
   let hypo = false;
   if (done) {
     kicker = 'Rédaction';
     date = 'Terminée';
-    sub = 'La dernière page est écrite.';
+    tag = 'La dernière page est écrite.';
   } else if (fc.projectedEnd) {
     date = fmtDateShort(fc.projectedEnd);
     sub = inWords(daysToEnd);
-    tag = { early: 'première estimation', average: 'd\'après votre rythme moyen' }[p.basis] || '';
+    tag = { early: 'Première estimation.', average: 'D\'après votre rythme moyen.' }[p.basis] || '';
   } else if (fc.total > 0) {
     // Pas encore de rythme : une hypothèse plutôt qu'un vide, à raison d'une page par jour d'écriture
     hypo = true;
     kicker = 'À une page par jour d\'écriture, fin le';
     date = fmtDateShort(nthWritingDay(today, Math.max(1, Math.ceil(fc.remaining)), state.writingDays, state.pauses));
-    sub = 'Votre date à vous arrive dès vos premières pages notées.';
+    tag = 'Votre date à vous arrive dès vos premières pages notées.';
   }
   setText('sEndKicker', kicker);
   dateEl.textContent = date;
@@ -1389,8 +1381,11 @@ function renderPrognosis(fc) {
   setText('sEndLbl', tag);
   // Ce que les pages du jour ont fait gagner (chiffré seulement quand le rythme est établi)
   const gained = !done && fc.gainToday > 0;
-  setHTML('sEndGain', gained
-    ? `<span class="prog-gain" title="Ce que vos pages d'aujourd'hui ont fait gagner sur la date de fin">${icon('sparkles')}${steadyPace(p) ? `${esc(gainedWords(fc.gainToday))} aujourd'hui` : 'la date a avancé'}</span>` : '');
+  const gain = document.getElementById('sEndGain');
+  if (gain) {
+    gain.textContent = !gained ? '' : steadyPace(p) ? typo(`${capFirst(gainedWords(fc.gainToday))} aujourd'hui.`) : 'La date a avancé.';
+    gain.title = gained ? 'Ce que vos pages d\'aujourd\'hui ont fait gagner sur la date de fin' : '';
+  }
   setText('sEndQuip', fc.total > 0 ? prognosisLine({
     status: fc.status, basis: p.basis, hasEnd: !!fc.projectedEnd, paused: !!fc.pause, margin: fc.margin,
     daysToEnd, gainToday: fc.gainToday, velocity: fc.velocity, trend: fc.trend,
@@ -1407,7 +1402,7 @@ function renderPrognosis(fc) {
   }
 }
 
-/* ---------- La vélocité : pages par semaine, tendance, record, et ce que change une page ---------- */
+/* ---------- La vélocité : une ligne dans le bandeau ; tendance, record, semaines et calcul derrière « Détail » ---------- */
 function renderVelocity(fc) {
   const box = document.getElementById('heroPace');
   if (!box) return;
@@ -1424,6 +1419,7 @@ function renderVelocity(fc) {
   // Deux rythmes proches mais différents ne doivent pas s'afficher pareil
   const close = v > 0 && need > 0 && fmtPace(v) === fmtPace(need) && Math.abs(v - need) >= 0.005;
   const show = n => (close ? NF2.format(n) : fmtPace(n));
+  renderPaceFact(fc, show);
   setText('paceNow', v > 0 ? `${show(v)}\u00A0p./sem.` : '—');
   const tr = document.getElementById('paceTrend');
   if (tr) {
@@ -1483,38 +1479,39 @@ function renderVelocity(fc) {
     }
   }
   setHTML('paceLever', typo(bits.join(' ')));
-  setHTML('paceHow', paceHowHTML(fc));
+  setHTML('paceHowTxt', paceHowHTML(fc));
 }
 
-/* Sur téléphone, la vélocité quitte le bandeau pour une carte à elle, sous « Aujourd'hui » : d'abord où j'en suis et
-   quand j'aurai fini, puis quoi faire aujourd'hui, puis à quelle vitesse. Sur grand écran, elle reste dans le bandeau. */
-const _phone = window.matchMedia ? window.matchMedia('(max-width: 899px)') : null;
-function placePaceBlock() {
-  const pace = document.getElementById('heroPace');
-  const how = document.getElementById('paceHow');
-  const hero = document.querySelector('.dashboard-banner');
-  const today = document.querySelector('.board .today-strip');
-  if (!pace || !how || !hero || !today) return;
-  if (_phone && _phone.matches) {
-    if (pace.parentElement !== today.parentElement) today.after(pace);
-    if (how.parentElement !== pace) pace.append(how);
-  } else if (pace.parentElement !== hero) {
-    hero.append(pace, how);
+/** Le rythme en une ligne : ce que j'écris par semaine, et si cela suffit. */
+function renderPaceFact(fc, show) {
+  const v = fc.velocity;
+  const need = fc.perWeek || 0;
+  const perWeek = n => `${show(n)}\u00A0${pageWord(n)} par semaine`;
+  let fact = '';
+  let sub = '';
+  if (v > 0) {
+    fact = perWeek(v);
+    if (fc.pause) sub = `en pause jusqu'au ${fmtDue(fc.pause.to)}`;
+    else if (fc.status === 'behind') sub = `il en faut ${show(need)} pour être à l'heure`;
+    else if (fc.status === 'ontrack' && need > 0) sub = `${show(need)} ${need >= 2 ? 'suffisent' : 'suffit'} pour être à l'heure`;
+    else sub = 'votre rythme en ce moment';
+  } else {
+    fact = `À tenir : ${perWeek(need)}`;
+    sub = `soit ${fmt1(fc.dailyGoal)}\u00A0${pageWord(fc.dailyGoal)} par jour d'écriture`;
   }
+  setText('paceFact', typo(fact));
+  setText('paceFactSub', typo(sub));
 }
-placePaceBlock();
-if (_phone) _phone.addEventListener('change', placePaceBlock);
 
-/** Ouvre ou referme « Comment c'est calculé », sous le bandeau. */
+/** Ouvre ou referme le détail du rythme : tendance, record, semaines, et comment c'est calculé. */
 function togglePaceHow(force) {
-  const hero = document.querySelector('.dashboard-banner');
   const body = document.getElementById('paceHow');
   const btn = document.getElementById('paceHowBtn');
-  if (!hero || !body || !btn) return;
+  if (!body || !btn) return;
   const open = typeof force === 'boolean' ? force : body.classList.contains('hidden');
   body.classList.toggle('hidden', !open);
-  hero.classList.toggle('how-open', open);
   btn.setAttribute('aria-expanded', String(open));
+  btn.textContent = open ? 'Masquer' : 'Détail';
 }
 
 /** « Comment c'est calculé » : la règle, avec les chiffres du moment. */
@@ -1559,48 +1556,37 @@ function monthSpan(a, b) {
   return `entre ${fmtMonthYear(a)} et ${fmtMonthYear(b)}`;
 }
 
-/** Ligne « Dépôt » : un champ date tant qu'elle n'est pas fixée, puis le verdict. */
+/** Le dépôt : un champ date tant qu'elle n'est pas fixée, puis le compte à rebours et le verdict. */
 function renderDeadline(fc) {
   const el = document.getElementById('dbDeadline');
   if (!el) return;
-  setText('dlLabel', state.deadline && state.deadlineMonth ? W().dl.aimed : W().dl.N);
   if (!state.deadline) {
     if (el.dataset.mode === 'set') return; // ne pas recréer le champ pendant la saisie
     el.dataset.mode = 'set';
-    el.className = 'db-deadline';
     el.innerHTML = `<label class="dl-set">${W().dl.ask}
         <input type="date" id="dlInline" min="${addDays(todayKey(), 1)}" aria-label="${esc(capFirst(W().dl.myDate))}"
                onchange="setDeadlineInline(this.value)" onblur="setDeadlineInline(this.value, true)"></label>
-      <span class="db-dl-sub">Pour savoir si vous êtes dans les temps, et quel rythme tenir.
-        <button type="button" class="link-btn" onclick="openProjectModal('month')">Pas de date précise\u00A0? Indiquez un mois.</button></span>`;
+      <button type="button" class="link-btn" onclick="openProjectModal('month')">Pas de date précise\u00A0? Indiquez un mois.</button>`;
     return;
   }
   el.dataset.mode = 'show';
   let cls = '';
-  let ico = 'target';
   let verdict = '';
   switch (fc.status) {
-    case 'done':    cls = 'ok';   ico = 'check'; verdict = 'place à la relecture'; break;
-    case 'overdue': cls = 'late'; ico = 'alert'; verdict = state.deadlineMonth ? 'fin de rédaction dépassée : ajustez la période' : 'fin de rédaction dépassée : ajustez la date'; break;
-    case 'ontrack': cls = 'ok';   ico = 'check'; verdict = fc.margin > 0 ? `en avance ${byWords(fc.margin)}` : 'pile dans les temps'; break;
-    case 'behind':  cls = 'warn'; ico = 'alert'; verdict = `en retard ${byWords(-fc.margin)}`; break;
-    case 'nopace':  verdict = `à tenir : ${fmt1(fc.perWeek)} ${pageWord(fc.perWeek)} par semaine`; break;
+    case 'done':    cls = 'ok';   verdict = 'place à la relecture'; break;
+    case 'overdue': cls = 'late'; verdict = state.deadlineMonth ? 'fin de rédaction dépassée : ajustez la période' : 'fin de rédaction dépassée : ajustez la date'; break;
+    case 'ontrack': cls = 'ok';   verdict = fc.margin > 0 ? `en avance ${byWords(fc.margin)}` : 'pile dans les temps'; break;
+    case 'behind':  cls = 'warn'; verdict = `en retard ${byWords(-fc.margin)}`; break;
     default: break;
   }
-  // L'éphéméride : le jour du dépôt (ou seulement le mois visé), et le compte à rebours
-  const d = parseDay(state.deadline);
   const left = diffDays(todayKey(), state.deadline);
-  const count = left > 0 ? `J\u2212${left}` : left === 0 ? 'Jour J' : `J+${-left}`;
-  const leaf = state.deadlineMonth
-    ? `<span class="cal-m">${d.getFullYear()}</span><span class="cal-d cal-month">${MONTHS_SHORT[d.getMonth()]}</span>`
-    : `<span class="cal-m">${MONTHS_SHORT[d.getMonth()]}</span><span class="cal-d">${d.getDate()}</span><span class="cal-y">${d.getFullYear()}</span>`;
+  const count = left > 1 ? `dans ${fmtInt(left)}\u00A0jours` : left === 1 ? 'demain' : left === 0 ? 'aujourd\'hui' : `il y a ${fmtInt(-left)}\u00A0${plural(-left, 'jour', 'jours')}`;
   const what = state.deadlineMonth ? W().dl.aimedFor : W().dl.myDate;
-  el.className = 'db-deadline ' + cls;
-  el.innerHTML = `<button type="button" class="dl-show" onclick="openProjectModal()" title="Modifier ${what}">
-      <span class="cal-leaf" aria-hidden="true">${leaf}</span>
-      <span class="dl-txt"><span class="dl-count" title="Jours restants avant ${state.deadlineMonth ? 'la fin du mois visé' : esc(W().dl.the)}">${count}</span>
-        <span class="dl-date">${fmtDeadline()}</span><span class="dl-edit">modifier</span></span>
-    </button>${verdict ? `<span class="chip ${cls ? 'chip-' + cls : ''} dl-verdict">${icon(ico)}<span>${typo(verdict)}</span></span>` : ''}`;
+  const when = state.deadlineMonth ? `${W().dl.aimed} : ${fmtDeadline()}` : `${W().dl.N} le ${fmtDeadline()}`;
+  el.innerHTML = `<b class="dl-when">${esc(typo(when))}</b>
+    <span title="Jours restants avant ${state.deadlineMonth ? 'la fin du mois visé' : esc(W().dl.the)}">${count}${verdict ? ',' : ''}</span>
+    ${verdict ? `<span class="dl-verdict ${cls}">${esc(typo(verdict))}</span>` : ''}
+    <button type="button" class="link-btn" onclick="openProjectModal()" title="Modifier ${esc(what)}">Modifier</button>`;
 }
 
 /** Date de dépôt saisie directement sur la page (pas de fenêtre). */
@@ -1665,7 +1651,7 @@ function renderToday(fc) {
   return goal;
 }
 
-/** Les chiffres du jour : l'anneau, la phrase, la série, la semaine. Redessinés seuls pendant une séance en direct. */
+/** Les chiffres du jour : la jauge, la phrase, la série, la semaine. Redessinés seuls pendant une séance en direct. */
 function renderTodayFigures(fc) {
   const today = todayKey();
   // Pages écrites : ce qu'on a coupé le même jour ne les efface pas. Pendant une séance suivie en direct, s'y
@@ -1678,16 +1664,10 @@ function renderTodayFigures(fc) {
   const goal  = fc.dailyGoal;
   const pct   = goal > 0 ? clamp(done / goal, 0, 1) * 100 : 0;
   const reached = done > 0 && done >= goal;
-  setHTML('tdVal', `<b>${fmt1(Math.max(0, done))}</b> / ${fmt1(goal)}\u00A0p.`);
-  // Le bas de la carte propose de noter autre chose : la question s'adapte quand on a déjà écrit
-  setText('tdOtherQ', typo(done > 0 || rw > 0 || ct > 0 ? 'Autre chose aujourd\'hui ?' : 'Pas d\'écriture aujourd\'hui ?'));
-  const ring = document.getElementById('tdRing');
-  if (ring) {
-    ring.style.setProperty('--p', pct.toFixed(1));
-    ring.classList.toggle('zero', pct <= 0);
-    ring.classList.toggle('done', reached);
-  }
-  setText('tdDate', parseDay(today).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }));
+  setHTML('tdVal', `<b>${fmt1(Math.max(0, done))}</b> ${pageWord(Math.max(0, done))} sur ${fmt1(goal)}`);
+  document.getElementById('tdVal').classList.toggle('done', reached);
+  document.getElementById('tdFill').style.width = `${pct.toFixed(1)}%`;
+  setText('tdDate', parseDay(today).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }));
   const s = streak(state, today);
   const stale = staleSyncDays(today);
   const pause = pauseOn(state.pauses, today);
@@ -1720,7 +1700,8 @@ function renderTodayFigures(fc) {
     also.textContent = bits.length ? typo(`Aussi aujourd'hui : ${bits.join(', ')}.`) : '';
   }
   const wk = Math.round((writtenRange(state, mondayOf(today), today) + live) * 100) / 100;
-  setText('tdWeek', (wk > 0 ? '+' : '') + fmt1(wk));
+  setText('tdWeek', fmt1(wk));
+  setText('tdWeekLbl', pageWord(wk));
   renderLive();
   renderWeek(today, goal, live);
   return { today, goal };
@@ -1806,7 +1787,7 @@ function shelfModel() {
 
 function setShelfReadout(text) {
   const n = state.chapters.length;
-  setText('shelfReadout', typo(text || (n ? `${n} chapitre${n > 1 ? 's' : ''}. Chaque livre se surligne à mesure que vous écrivez.` : '')));
+  setText('shelfReadout', typo(text || (n ? `${n} chapitre${n > 1 ? 's' : ''}` : '')));
 }
 
 function renderShelf() {
@@ -1821,12 +1802,10 @@ function renderShelf() {
   else {
     const visible = row.offsetParent !== null;
     const intro = !_shelfShown && _loaded && visible && !calmMotion();
-    row.innerHTML = shelfBooksHTML(books, { intro }) + '<span class="shelf-plant" id="shelfPlant"></span>';
+    row.innerHTML = shelfBooksHTML(books, { base: 146, intro }) + '<span class="shelf-plant" id="shelfPlant"></span>';
     if (intro) requestAnimationFrame(() => requestAnimationFrame(renderShelf)); // à l'image suivante, le surlignage monte
     if (_loaded && visible) _shelfShown = true;
   }
-  // Livres serrés (beaucoup de chapitres) : sous la planche, le nombre seul, sans le signe « % »
-  row.classList.toggle('dense', [...row.querySelectorAll('.book-slot')].some(s => s.offsetWidth > 0 && s.offsetWidth < 38));
   const today = todayKey();
   const s = streak(state, today);
   const idle = idleDays(today);
@@ -2040,7 +2019,6 @@ function render() {
   updateDashboard();
   initSortable(); // must come after renderChapters() so DOM elements exist
   renderJournal();
-  renderBingoTeaser();
   fitTitle();
   // L'éditeur ouvert suit l'état de l'appli (plan renommé, réglage changé sur un autre appareil)
   if (_writer && _view === 'write') _writer.refresh();
@@ -2051,6 +2029,7 @@ function renderChapters() {
   const empty = state.chapters.length === 0;
   const addRow = document.getElementById('addChapterRow');
   if (addRow) addRow.classList.toggle('hidden', empty);
+  document.getElementById('planMore').classList.toggle('hidden', empty);
   // Sans plan, la page de titre n'a rien à dire : on laisse toute la place au démarrage
   document.body.classList.toggle('empty-plan', empty);
   updateWordButton();
@@ -2058,28 +2037,26 @@ function renderChapters() {
     // Deux chemins à égalité (son document, ou l'éditeur du Journal), puis les modèles et la saisie
     c.innerHTML = `
       <div class="empty-state onboarding">
-        <div class="ob-shelf" aria-hidden="true">${spiderSVG(64)}${plantSVG(0)}<div class="shelf-board"></div></div>
-        <p class="eyebrow">Bienvenue</p>
         <h3>Votre étagère est vide. Pour l'instant.</h3>
+        <p class="ob-lead">Trente secondes pour y ranger vos chapitres. Ensuite, chaque page écrite se voit.</p>
         <div class="ob-work" role="group" aria-label="Ce que vous rédigez">
           <span class="ob-work-label">Je rédige</span>
           ${WORK_TYPES.map(t => `<button type="button" class="ob-work-btn${workOf(state.workType) === t && state.workType ? ' on' : ''}" aria-pressed="${state.workType === t}" onclick="setWork('${t}')">${esc(wordsFor(t).label.toLowerCase())}</button>`).join('')}
         </div>
-        <p class="ob-lead">Trente secondes pour y ranger vos chapitres. Ensuite, chaque page écrite se voit.</p>
         <div class="ob-paths">
           <button type="button" class="dropzone ob-drop" onclick="pickWordFile()">
             ${icon('upload', 'ic-lg')}
             <span class="dz-main">Déposer mon document</span>
-            <span class="dz-sub">Word, LibreOffice, PDF ou LaTeX, ou un texte collé ici. Vous continuez d'écrire dans votre logiciel : le Journal lit le document sur votre appareil, ne l'envoie nulle part, et remplit chapitres et pages.</span>
+            <span class="dz-sub">Word, LibreOffice, PDF, LaTeX ou un texte collé. Vous gardez votre logiciel : le Journal lit le document sur votre appareil, sans l'envoyer, et remplit vos chapitres et vos pages.</span>
           </button>
           <button type="button" class="dropzone ob-here" onclick="setView('write')">
             ${icon('pencil', 'ic-lg')}
             <span class="dz-main">Écrire ici</span>
-            <span class="dz-sub">Dans l'éditeur du Journal : un texte par chapitre, mots et pages comptés pendant que vous écrivez, enregistrement automatique et historique des versions. Export Word quand vous voulez.</span>
+            <span class="dz-sub">Dans l'éditeur du Journal : un texte par chapitre, vos pages comptées pendant que vous écrivez, vos versions gardées, l'export Word quand vous voulez.</span>
           </button>
         </div>
         <button type="button" class="link-btn ob-gdoc" onclick="openDocxModal()">Mon texte est dans Google Docs : le lier par son lien</button>
-        <p class="ob-or">Ou partez d'un modèle de plan :</p>
+        <p class="ob-or">Ou partir d'un modèle de plan</p>
         <div class="ob-choices">
           ${templatesFor(state.workType).map(t => `<button type="button" class="btn btn-outline" onclick="applyTemplate(${t.index})">${esc(t.short)}</button>`).join('\n          ')}
         </div>
@@ -2104,9 +2081,9 @@ function pagesCtlHTML(leafId, chId, ssId, written, target) {
   const onT = ssId ? `updateTarget('${chId}','${ssId}',this.value)` : `updateChTarget('${chId}',this.value)`;
   return `<span class="pages-ctl" onclick="event.stopPropagation()">
       <button type="button" class="pg-btn" onclick="stepPages('${leafId}',-1)" aria-label="Une page de moins" title="Une page de moins">−</button>
+      <button type="button" class="pg-btn plus" onclick="stepPages('${leafId}',1)" aria-label="Une page de plus" title="Une page de plus">+</button>
       <input type="number" class="pages-input" id="win-${leafId}" value="${tenth(written)}" min="0" step="any" inputmode="numeric"
              onfocus="this.select()" oninput="${onW}" title="Pages rédigées" aria-label="Pages rédigées" />
-      <button type="button" class="pg-btn plus" onclick="stepPages('${leafId}',1)" aria-label="Une page de plus" title="Une page de plus">+</button>
       <span class="pg-sep">/</span>
       <input type="number" class="target-input" value="${target || 0}" min="1" inputmode="numeric"
              onfocus="this.select()" oninput="${onT}" title="Objectif de pages (modifiable)" aria-label="Objectif de pages" />
@@ -2132,7 +2109,7 @@ function buildChapterHTML(ch) {
   const showBody = hasS ? ch.expanded !== false : _addOpen.has(ch.id);
   // Chapitre sans sous-section : ses pages se règlent directement sur sa ligne, sans rien déplier
   const pages = hasS
-    ? `<span class="ch-pages-txt">${fmt1(wP)} / ${fmt1(tP)} p.</span>`
+    ? `<span class="ch-pages-txt"><b>${fmt1(wP)}</b> / ${fmt1(tP)} p.</span>`
     : pagesCtlHTML(ch.id, ch.id, '', wP, tP);
   return `
 <div class="chapter-card${isDone ? ' completed' : ''}${showBody ? ' expanded' : ''}${hasS ? ' has-subs' : ' leaf'}" id="ch-${ch.id}">
@@ -2321,7 +2298,7 @@ function renderDefi() {
   const pct = Math.round(clamp(d.value / d.target, 0, 1) * 100);
   box.classList.toggle('won', won);
   box.innerHTML = `<div class="defi-head"><span class="defi-kicker">${icon(won ? 'check' : 'target')}Défi de la semaine${won ? ' relevé' : ''}</span>
-      <button type="button" class="defi-x" onclick="stopDefis()" title="Ne plus proposer de défi (se réactive dans « ${esc(W().menuDl)} »)" aria-label="Ne plus proposer de défi">${icon('x')}</button></div>
+      <button type="button" class="defi-x" onclick="stopDefis()" title="Ne plus proposer de défi (se réactive dans « Réglages »)" aria-label="Ne plus proposer de défi">${icon('x')}</button></div>
     <p class="defi-text">${esc(typo(d.text))}</p>
     <div class="defi-bar"><span class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="Avancée du défi"><span class="meter-fill" style="width:${pct}%"></span></span>
       <span class="defi-val">${fmt1(d.value)} / ${fmt1(d.target)}</span></div>
@@ -2342,7 +2319,7 @@ function stopDefis() {
   state.defis.off = true;
   saveDebounced();
   renderDefi();
-  toast(`Plus de défi proposé. Pour en retrouver : ${W().menuDl}, réglages avancés.`, '', {
+  toast('Plus de défi proposé. Pour en retrouver : Réglages, options avancées.', '', {
     undo: true, action: { label: 'Annuler', fn: () => { state.defis.off = false; saveDebounced(); renderDefi(); } },
   });
 }
@@ -2855,7 +2832,7 @@ document.addEventListener('keydown', e => {
 
 /* ============================================================
    MON PROJET — l'essentiel (nom, dépôt, objectif total),
-   le reste dans « Réglages avancés ».
+   le reste dans « Options avancées ».
 ============================================================ */
 function renderDayChips(containerId, selected) {
   const el = document.getElementById(containerId);
@@ -6211,20 +6188,11 @@ function renderBingo() {
   setText('bingoScore', bingoScore([...ticks]).text);
 }
 
-/** Le bingo en petit, sur le tableau de bord : la grille de la semaine et où l'on en est. */
-function renderBingoTeaser() {
-  const ticks = new Set(bingoTicks());
-  setText('btWeek', `semaine ${isoWeek().week}`);
-  setHTML('btGrid', Array.from({ length: 9 }, (_, i) => `<i${ticks.has(i) ? ' class="on"' : ''}></i>`).join(''));
-  setText('btScore', bingoScore([...ticks]).text);
-}
-
 function toggleBingo(i) {
   const ticks = new Set(bingoTicks());
   if (ticks.has(i)) ticks.delete(i); else ticks.add(i);
   lsSet(bingoKey(), JSON.stringify([...ticks]));
   renderBingo();
-  renderBingoTeaser();
 }
 
 function shareBingo() {
@@ -6561,8 +6529,6 @@ const promo = createPromo({
   onChange(available, member, canShare) {
     document.getElementById('viewTabs').classList.toggle('hidden', !available);
     document.getElementById('tabPromo').classList.toggle('hidden', !available);
-    document.getElementById('promoTeaser').classList.toggle('hidden', !available);
-    document.getElementById('menuPromo').classList.toggle('hidden', !available);
     document.getElementById('wnPromo').classList.toggle('hidden', !available);
     document.getElementById('logShareRow').classList.toggle('hidden', !(available && canShare));
     if (!available && _view === 'promo') setView('these');
@@ -6783,7 +6749,7 @@ async function handleIncoming() {
     else importPasted('', shared.text);
   } catch (e) {
     console.error('Document reçu :', e);
-    toast('Ce document n\'a pas pu être ouvert. Choisissez-le depuis « Synchro du document ».', 'warn');
+    toast('Ce document n\'a pas pu être ouvert. Choisissez-le depuis « Mon document ».', 'warn');
   } finally {
     _incoming = false;
   }

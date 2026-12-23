@@ -1592,11 +1592,10 @@ export function createWriter(host) {
 /* ------------------------------------------------------------
    FENÊTRES
 ------------------------------------------------------------ */
-const ico = name => `<span class="modal-ico"><svg class="ic" aria-hidden="true"><use href="#i-${name}"/></svg></span>`;
 const MODALS = `
 <div class="modal-overlay hidden" id="wrChModal" role="dialog" aria-modal="true" aria-labelledby="wrChH">
   <div class="modal">
-    <div class="modal-title">${ico('book')}<h2 id="wrChH">Mes chapitres</h2></div>
+    <h2 id="wrChH">Mes chapitres</h2>
     <div class="wr-chlist" id="wrChList"></div>
     <p class="form-hint" id="wrChTotal"></p>
     <div class="hidden" id="wrOrphans">
@@ -1613,7 +1612,7 @@ const MODALS = `
 
 <div class="modal-overlay hidden" id="wrMenuModal" role="dialog" aria-modal="true" aria-labelledby="wrMenuH">
   <div class="modal modal-sheet">
-    <div class="modal-title">${ico('pencil')}<h2 id="wrMenuH">Mon texte</h2></div>
+    <h2 id="wrMenuH">Mon texte</h2>
     <div class="wr-menu">
       <button type="button" onclick="writeDo('history')">Historique des versions<span>Revoir ou reprendre un état précédent</span></button>
       <button type="button" onclick="writeDo('keep')">Garder cette version<span>Lui donner un nom pour la retrouver</span></button>
@@ -1631,7 +1630,7 @@ const MODALS = `
 
 <div class="modal-overlay hidden" id="wrVerModal" role="dialog" aria-modal="true" aria-labelledby="wrVerH">
   <div class="modal">
-    <div class="modal-title">${ico('clock')}<h2 id="wrVerH">Historique des versions</h2></div>
+    <h2 id="wrVerH">Historique des versions</h2>
     <div class="wr-verlist" id="wrVerList"></div>
     <div class="hidden" id="wrVerView">
       <p class="modal-sub" id="wrVerMeta"></p>
@@ -1650,7 +1649,7 @@ const MODALS = `
 
 <div class="modal-overlay hidden" id="wrImpModal" role="dialog" aria-modal="true" aria-labelledby="wrImpH">
   <div class="modal">
-    <div class="modal-title">${ico('upload')}<h2 id="wrImpH">Importer un texte</h2></div>
+    <h2 id="wrImpH">Importer un texte</h2>
     <p class="modal-sub">Reprenez ici un texte déjà écrit ailleurs. Le fichier est lu sur votre appareil.</p>
     <div class="form-group">
       <label class="form-label" for="wrImpFile">Fichier Word (.docx), Markdown (.md) ou texte (.txt)</label>
@@ -1671,7 +1670,7 @@ const MODALS = `
 
 <div class="modal-overlay hidden" id="wrExpModal" role="dialog" aria-modal="true" aria-labelledby="wrExpH">
   <div class="modal">
-    <div class="modal-title">${ico('download')}<h2 id="wrExpH">Exporter</h2></div>
+    <h2 id="wrExpH">Exporter</h2>
     <div class="wr-opts" role="radiogroup" aria-label="Quoi exporter">
       <label class="wr-opt"><input type="radio" name="wrExpScope" value="one" checked /> <span><strong>Ce chapitre</strong></span></label>
       <label class="wr-opt"><input type="radio" name="wrExpScope" value="all" /> <span><strong>Tout le manuscrit</strong><span class="wr-opt-d">Les chapitres dans l'ordre du plan, chacun sur une nouvelle page.</span></span></label>
@@ -1689,7 +1688,7 @@ const MODALS = `
 
 <div class="modal-overlay hidden" id="wrLayModal" role="dialog" aria-modal="true" aria-labelledby="wrLayH">
   <div class="modal">
-    <div class="modal-title">${ico('layout')}<h2 id="wrLayH">Mise en page</h2></div>
+    <h2 id="wrLayH">Mise en page</h2>
     <p class="modal-sub">Les pages sont comptées sur une feuille A4 mise en page ainsi, la même sur tous vos appareils et dans le fichier Word exporté.</p>
     <div class="wr-grid">
       <div class="form-group"><label class="form-label" for="wrLayFont">Police</label><select id="wrLayFont" class="form-control"></select></div>
@@ -1711,7 +1710,7 @@ const MODALS = `
 
 <div class="modal-overlay hidden" id="wrStoreModal" role="dialog" aria-modal="true" aria-labelledby="wrStoreH">
   <div class="modal">
-    <div class="modal-title">${ico('lock')}<h2 id="wrStoreH">Où garder vos textes&nbsp;?</h2></div>
+    <h2 id="wrStoreH">Où garder vos textes&nbsp;?</h2>
     <p class="modal-sub" id="wrStoreFirst">Avant d'écrire, un seul choix. Vous pourrez en changer quand vous voulez, depuis le menu de l'éditeur.</p>
     <div class="wr-opts" role="radiogroup" aria-label="Où garder vos textes">
       <label class="wr-opt"><input type="radio" name="wrStore" value="account" /> <span><strong>Dans mon compte</strong> (recommandé)
