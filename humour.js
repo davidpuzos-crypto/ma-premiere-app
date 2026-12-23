@@ -445,7 +445,7 @@ export function todayLine({ done, goal, restDay, idleDays, streak, hasDeadline, 
   if (idleDays >= 14) return `Dernière page notée il y a ${idleDays} jours. On ne juge pas. On note, c'est tout.`;
   if (idleDays >= 4) return `Dernière page notée il y a ${idleDays} jours. Le document ne dit rien, mais il n'en pense pas moins.`;
   if (streak >= 5) return `${streak} jours d'affilée. Ce serait dommage de s'arrêter un ${WEEKDAYS[weekday]}.`;
-  return hasDeadline ? `Objectif calculé pour ${wordsFor(work).dl.keep}.` : 'Objectif du jour.';
+  return hasDeadline && !(done > 0) ? `Objectif calculé pour ${wordsFor(work).dl.keep}.` : '';   // rien à dire : la jauge suffit
 }
 
 export const MILESTONE_LINES = {

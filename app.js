@@ -1561,8 +1561,8 @@ function renderDeadline(fc) {
   const el = document.getElementById('dbDeadline');
   if (!el) return;
   if (!state.deadline) {
-    if (el.dataset.mode === 'set') return; // ne pas recréer le champ pendant la saisie
-    el.dataset.mode = 'set';
+    if (el.dataset.mode === W().dl.ask) return; // ne pas recréer le champ pendant la saisie, sauf si le type d'écrit a changé
+    el.dataset.mode = W().dl.ask;
     el.innerHTML = `<label class="dl-set">${W().dl.ask}
         <input type="date" id="dlInline" min="${addDays(todayKey(), 1)}" aria-label="${esc(capFirst(W().dl.myDate))}"
                onchange="setDeadlineInline(this.value)" onblur="setDeadlineInline(this.value, true)"></label>
@@ -2075,17 +2075,21 @@ function renderChapters() {
   c.innerHTML = state.chapters.map(ch => buildChapterHTML(ch)).join('');
 }
 
+/** Un champ de pages suit la longueur de son nombre (« 6 / 20 p. » comme « 41,5 / 120 p. »). */
+function fitNum(input) { input.style.setProperty('--c', Math.max(1, String(input.value).length)); }
+
 /** Pages rédigées / objectif d'une partie : − et + pour aller vite, saisie directe possible. */
 function pagesCtlHTML(leafId, chId, ssId, written, target) {
   const onW = ssId ? `updateWritten('${chId}','${ssId}',this.value)` : `updateChWritten('${chId}',this.value)`;
   const onT = ssId ? `updateTarget('${chId}','${ssId}',this.value)` : `updateChTarget('${chId}',this.value)`;
+  const size = v => `style="--c:${String(v).length}"`;
   return `<span class="pages-ctl" onclick="event.stopPropagation()">
       <button type="button" class="pg-btn" onclick="stepPages('${leafId}',-1)" aria-label="Une page de moins" title="Une page de moins">−</button>
       <button type="button" class="pg-btn plus" onclick="stepPages('${leafId}',1)" aria-label="Une page de plus" title="Une page de plus">+</button>
-      <input type="number" class="pages-input" id="win-${leafId}" value="${tenth(written)}" min="0" step="any" inputmode="numeric"
+      <input type="number" class="pages-input" id="win-${leafId}" ${size(tenth(written))} value="${tenth(written)}" min="0" step="any" inputmode="numeric"
              onfocus="this.select()" oninput="${onW}" title="Pages rédigées" aria-label="Pages rédigées" />
       <span class="pg-sep">/</span>
-      <input type="number" class="target-input" value="${target || 0}" min="1" inputmode="numeric"
+      <input type="number" class="target-input" ${size(target || 0)} value="${target || 0}" min="1" inputmode="numeric"
              onfocus="this.select()" oninput="${onT}" title="Objectif de pages (modifiable)" aria-label="Objectif de pages" />
       <span class="pg-unit">p.</span>
     </span>`;
@@ -2102,6 +2106,9 @@ function badgeHTML(ch) {
             onclick="event.stopPropagation(); openChapterMenu('${ch.id}')">${icon(ico)}${txt}</button>`;
 }
 
+/** Le total d'un chapitre à sous-sections : « 24 / 70 p. » (il ne se saisit pas, il s'additionne). */
+const chPagesHTML = (w, t) => `<b>${fmt1(w)}</b> / ${fmt1(t)} p.`;
+
 function buildChapterHTML(ch) {
   const { tP, wP, prog } = chapterStats(ch);
   const isDone   = prog >= 100;
@@ -2109,7 +2116,7 @@ function buildChapterHTML(ch) {
   const showBody = hasS ? ch.expanded !== false : _addOpen.has(ch.id);
   // Chapitre sans sous-section : ses pages se règlent directement sur sa ligne, sans rien déplier
   const pages = hasS
-    ? `<span class="ch-pages-txt"><b>${fmt1(wP)}</b> / ${fmt1(tP)} p.</span>`
+    ? `<span class="ch-pages-txt">${chPagesHTML(wP, tP)}</span>`
     : pagesCtlHTML(ch.id, ch.id, '', wP, tP);
   return `
 <div class="chapter-card${isDone ? ' completed' : ''}${showBody ? ' expanded' : ''}${hasS ? ' has-subs' : ' leaf'}" id="ch-${ch.id}">
@@ -2656,7 +2663,7 @@ function applyDelta(leaf, delta, count) {
   if (count) addActivity(next - old);
   setCurrentLeaf(leaf.id);
   const input = document.getElementById('win-' + leaf.id);
-  if (input && document.activeElement !== input) input.value = tenth(next);
+  if (input && document.activeElement !== input) { input.value = tenth(next); fitNum(input); }
   if (leaf.ss) _refreshSsBar(leaf.ss);
   _refreshChCard(leaf.ch);
   saveDebounced();
@@ -2765,7 +2772,7 @@ function _refreshChCard(ch) {
   const fill = card.querySelector('.ch-progress-fill');
   if (fill) { fill.style.width = prog + '%'; fill.classList.toggle('done', isDone); }
   const txt = card.querySelector('.ch-pages-txt');
-  if (txt) txt.textContent = `${fmt1(wP)} / ${fmt1(tP)} p.`;
+  if (txt) txt.innerHTML = chPagesHTML(wP, tP);
   const pct = card.querySelector('.ch-pct');
   if (pct) { pct.textContent = prog + '\u00A0%'; pct.classList.toggle('done', isDone); }
   const slot = document.getElementById('bd-' + ch.id);
@@ -6891,6 +6898,7 @@ Object.assign(window, {
 
 initGlobalDrop();
 initShelf();
+document.getElementById('chaptersContainer').addEventListener('input', e => { if (e.target.matches('.pages-input, .target-input')) fitNum(e.target); });
 
 /* La colonne de droite (aujourd'hui, note du jour, bingo) accompagne le défilement de la page :
    collée en haut si elle tient dans l'écran, par le bas sinon (on la lit jusqu'au bout, puis elle reste là). */

@@ -410,9 +410,8 @@ console.log('outline.js : plan de document OK');
   assert.equal((wk.match(/class="wk-col/g) || []).length, 7);
   assert.match(wk, /wk-col is-today/);
   assert.match(wk, /--h:0\.500/, '2 pages sur un maximum de 4');
-  assert.match(wk, /--g:0\.500/, 'ligne d\'objectif à mi-hauteur');
   assert.match(wk, /aria-label="Pages par jour cette semaine : jour0 2, jour1 0, jour2 4"/);
-  assert.ok(!/wk-goal/.test(V.weekBarsHTML(days, 0)), 'pas de ligne sans objectif');
+  assert.match(V.weekBarsHTML(days, 8), /--h:0\.250/, 'un objectif plus haut que la semaine fixe l\'échelle');
   // La vélocité : une barre par semaine, la semaine en cours en avant, le rythme à tenir en repère
   const weeks = [0, 3, 0, 6, 1.5].map((pages, i) => ({ label: 'semaine ' + i, pages, now: i === 4, off: i === 0 }));
   const pc = V.paceBarsHTML(weeks, 4);
@@ -425,10 +424,6 @@ console.log('outline.js : plan de document OK');
   assert.match(pc, /aria-label="Pages par semaine : semaine 1 3, semaine 2 0, semaine 3 6, semaine 4 1,5 ; à tenir : 4 par semaine"/);
   assert.ok(!/pc-need/.test(V.paceBarsHTML(weeks, 0)), 'pas de repère sans échéance');
   assert.match(V.paceBarsHTML(weeks.map(w => ({ ...w, pages: 0 })), 12), /--g:1\.000/, 'le repère fixe l\'échelle quand il dépasse toutes les semaines');
-  // Le niveau : une pastille par grade intermédiaire
-  const ticks = V.levelTicksHTML(45, [0, 1, 10, 25, 40, 50, 65, 80, 95, 100]);
-  assert.equal((ticks.match(/level-tick/g) || []).length, 8);
-  assert.equal((ticks.match(/passed/g) || []).length, 4, '1, 10, 25 et 40 sont franchis');
   // Initiales
   assert.equal(V.initials('Hypothèse Fragile'), 'HF');
   assert.equal(V.initials('Et al.'), 'EA');
@@ -1786,7 +1781,6 @@ console.log('live.js : suivi en direct OK');
   for (const t of ['', undefined, null, 'roman', 42]) assert.equal(Wk.workOf(t), 'these');
   const th = Wk.wordsFor('');
   assert.equal(th.my, 'Ma thèse');
-  assert.equal(th.menuDl, 'Dépôt, objectif et rythme');
   assert.equal(th.dl.date, 'date de dépôt');
   assert.equal(th.reader.sentLabel, 'Chez la direction');
   assert.equal(th.reader.sendPages, 'Envoyer mes pages à ma direction');
@@ -1806,7 +1800,6 @@ console.log('live.js : suivi en direct OK');
   assert.equal(Wk.wordsFor('memoire').dl.n, 'rendu');
   assert.equal(Wk.wordsFor('rapport').reader.my, 'mon tuteur ou ma tutrice');
   assert.equal(Wk.wordsFor('livre').dl.the, 'l\'échéance');
-  assert.equal(Wk.wordsFor('livre').menuDl, 'Échéance, objectif et rythme');
   assert.equal(Wk.wordsFor('livre').marginDl, 'Marge avant l\'échéance');
 
   // Activités : la thèse garde sa liste, à l'identique ; les autres ont la leur, sans genre inconnu de core.js

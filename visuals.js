@@ -223,11 +223,10 @@ export function weekBarsHTML(days, goal = 0) {
       <span class="wk-day">${escHtml(d.label)}</span>
     </div>`;
   }).join('');
-  const line = goal > 0 ? `<i class="wk-goal" style="--g:${(goal / max).toFixed(3)}" aria-hidden="true"></i>` : '';
   const legend = reworked > 0
     ? `<p class="wk-legend"><span><i class="wk-key"></i>écrit <b>${fmtPages(written)}\u00A0p.</b></span><span><i class="wk-key wk-rw"></i>retravaillé <b>${fmtPages(reworked)}\u00A0p.</b></span></p>`
     : '';
-  return `<div class="wk-plot" tabindex="0" role="img" aria-label="Pages par jour cette semaine : ${escHtml(summary.join(', '))}">${bars}${line}</div>${legend}`;
+  return `<div class="wk-plot" tabindex="0" role="img" aria-label="Pages par jour cette semaine : ${escHtml(summary.join(', '))}">${bars}</div>${legend}`;
 }
 
 /* ---------- La vélocité ---------- */
