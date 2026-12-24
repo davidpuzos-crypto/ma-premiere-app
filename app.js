@@ -22,6 +22,7 @@
      prints.js   les empreintes du texte : ce qui a été écrit, retravaillé, coupé
      live.js     le suivi en direct d'un Google Doc : séance, rythme des relectures, temps d'écriture
      work.js     le type d'écrit (thèse, mémoire, rapport, livre) : mots, activités, modèles de plan
+     methodes.js les méthodes d'écriture : ce qui coince, trois façons de s'y prendre, ce qu'on en sait, des liens
      promo.js    la promo : la page (fiches, classement, salles, fil, modération)
      social.js   le moteur du fil (publications, réactions, réponses, abonnements, salons)
      ensemble.js écrire à plusieurs : la fenêtre « Écrire ensemble », le salon, les rendez-vous, qui est en ligne
@@ -68,6 +69,7 @@ import {
 import { createAgenda, fmtDuration, fmtHour, sayWhen } from './agenda.js';
 import { createDefis } from './defis.js';
 import { createDue, dayPace } from './rendu.js';
+import { createMethods } from './methodes.js';
 import {
   createProjects, FIRST, MAX_PROJECTS, MAX_BYTES, PROJECT_FIELDS, projectIds, lastOpen, openRaw, closeRaw, joinRaw, overlay, fieldPaths,
   isBlank, blankPlan, totalsOf, projectNames, elsewhereOf,
@@ -108,7 +110,7 @@ window.__jdbVersion = APP_VERSION;
     sessionStorage.setItem('jdb_heal', String(n + 1));
   } catch { return; }
   window.__jdbHealing = true;
-  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'rendu.js', 'ics.js'];
+  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'rendu.js', 'ics.js'];
   Promise.all(files.map(u => fetch(u, { cache: 'reload' }).catch(() => {}))).then(() => location.reload());
   throw new Error('Mise à jour en cours : la page va se recharger.');
 })();
@@ -2030,7 +2032,11 @@ function renderToday(fc) {
   return goal;
 }
 
-/** Une ligne sous la semaine, pas plus : le défi du jour, sinon la séance prévue, sinon l'idée d'en avoir un. Elle mène à « Défis ». */
+/**
+ * Une ligne sous la semaine, pas plus : le défi du jour ; sinon, après plusieurs jours sans écrire, de quoi reprendre ;
+ * sinon la séance prévue, ou l'idée de se donner un défi. Elle mène à « Défis », ou à la méthode.
+ */
+let _nextGo = null;
 function renderNext(today = todayKey()) {
   const next = document.getElementById('tdNext');
   if (!next) return;
@@ -2038,6 +2044,7 @@ function renderNext(today = todayKey()) {
   next.classList.toggle('hidden', !show);
   if (!show) return;
   let line = defis.line();
+  if (!line && idleDays(today) >= 4) line = { icon: 'sprout', text: 'Reprendre en douceur', go: () => openMethods('avancer', 'pardon') };
   if (!line) {
     const nx = nextSession(state);
     line = nx ? { icon: 'calendar', text: `Prochaine séance ${sayWhen(nx.day, today)} à ${fmtHour(nx.time)}` } : { icon: 'target', text: 'Se donner un défi d\'écriture' };
@@ -2045,7 +2052,9 @@ function renderNext(today = todayKey()) {
   const text = typo(line.text);
   if (document.getElementById('tdNextTxt').textContent !== text) setText('tdNextTxt', text);
   document.getElementById('tdNextIc').setAttribute('href', `#i-${line.icon}`);
+  _nextGo = line.go || null;
 }
+function openNext() { if (_nextGo) _nextGo(); else openChrono(); }
 
 /** Le prochain rendez-vous, rendu ou colloque noté dans l'agenda, s'il est dans le mois : une ligne, qui mène à ce jour. */
 function nextDate(today = todayKey()) {
@@ -3993,14 +4002,16 @@ function trackedDoc() {
   return a && a.dataset.key && !a.classList.contains('hidden') ? { url: a.href, go: () => { window.open(a.href, '_blank', 'noopener'); liveStart(a.dataset.key); } } : null;
 }
 
+/** Où l'on écrit d'habitude : l'éditeur, sauf si le suivi vient d'un document ou de pages notées à la main. */
+const writesHere = () => writerOn() || !(hasDocFiles() || Object.keys(state.activity).length);
+
 const defis = createDefis({
   state: () => state,
   changed(soon) { if (soon) saveDebounced(); else saveNow(); render(); },
   undo() { const snap = snapshotState(); return msg => restoreSnapshot(snap, msg); },
   dev: () => deviceId(),
   uid: () => (_loaded && currentUser ? currentUser.uid : ''),
-  // Où l'on écrit d'habitude : l'éditeur, sauf si le suivi vient d'un document ou de pages notées à la main
-  where: () => (writerOn() || !(hasDocFiles() || Object.keys(state.activity).length) ? 'ici' : 'ailleurs'),
+  where: () => (writesHere() ? 'ici' : 'ailleurs'),
   write: () => setView('write', true),
   open: () => openAgenda(),
   showing: () => _view === 'agenda',
@@ -4023,6 +4034,49 @@ const defis = createDefis({
   get: lsGet, set: lsSet,
   ui: { esc, typo, fmt1, icon, toast, openModal, closeModal },
 });
+
+/* ============================================================
+   MÉTHODES D'ÉCRITURE — ce qui coince, et comment s'y prendre (methodes.js)
+============================================================ */
+/** Ce que fait le bouton d'une méthode : { go, label } (label : quand le geste change de nom), ou null s'il n'a rien à ouvrir ici. */
+function methodAct(name) {
+  const doc = trackedDoc();
+  const inText = _view === 'write' && document.body.classList.contains('wr-open');
+  const resume = () => _writer.act('resume');
+  // Le chrono part, et l'on se retrouve là où l'on écrit ; ailleurs que dans l'éditeur, devant le chrono
+  const minutes = n => ({ go() { defis.launch(n); if (inText) resume(); else if (_view !== 'write' && !defis.inRoom()) openAgenda(); } });
+  const text = inText ? { label: 'Revenir à mon texte', go: resume }
+    : writesHere() ? { go: () => setView('write', true) }
+    : doc ? { label: 'Ouvrir mon document', go: doc.go } : null;
+  const acts = {
+    min10: () => minutes(10),
+    min25: () => minutes(25),
+    heure: () => ({ go() { openAgenda(); if (state.daily.on) defis.openSettings(); } }),
+    defi: () => ({ go: () => openAgenda(), ...(state.daily.on ? { label: 'Voir mon défi' } : {}) }),
+    avancee: () => ({ go: () => setView('these') }),
+    texte: () => text,
+    suite: () => text || { label: 'Ajouter une note', go() { openLogModal('write', todayKey()); document.getElementById('logNote').focus({ preventScroll: true }); } },
+    partie: () => ({
+      go() {
+        const before = _view;
+        setView(writesHere() ? 'write' : 'these');
+        if (_view !== 'write') document.getElementById('planCard').scrollIntoView({ block: 'start' });
+        else if (before !== 'write' && _writer) _writer.act('library');      // « Mes textes », même si un texte était resté ouvert
+      },
+    }),
+    salon: () => (promo.hasFeed() ? { go() { setView('promo'); promo.act('together'); } } : null),
+    raconter: () => (!promo.hasFeed() ? null
+      : promo.canShare() ? { go() { setView('promo'); promo.draft('Mon texte en trois phrases : '); } } : { label: 'Voir la promo', go: () => setView('promo') }),
+  };
+  return acts[name]();
+}
+const methods = createMethods({
+  work: () => state.workType,
+  where: () => ({ ...totals(), idle: idleDays(todayKey()) }),
+  act: methodAct,
+  ui: { esc, typo, icon, openModal, closeModal },
+});
+function openMethods(need, id) { if (requireReady()) methods.open(need, id); }
 
 /* ============================================================
    FINIR À TEMPS — la date de rendu, les jours où l'on peut écrire, les pages par jour (rendu.js)
@@ -7163,6 +7217,7 @@ function loadWriter() {
       projectTabs: () => projects.tabs(),
       kind: () => W().type,
       clock: () => defis.toggle(),
+      stuck: () => openMethods('avancer'),
       conf: () => state.writer,
       saveConf() { saveDebounced(); renderPrimary(); renderLive(); },
       moved: sourceMoved,
@@ -7631,6 +7686,7 @@ function helpGo(where) {
   else if (where === 'doc') openDocxModal();
   else if (where === 'due') openDue();
   else if (where === 'privacy') openPrivacy();
+  else if (where === 'methods') openMethods();
   else setView(where);
 }
 /** L'annonce a été lue sur cet appareil, ou par ce compte sur un autre. */
@@ -7845,7 +7901,7 @@ Object.assign(window, {
   // Journal
   openLogModal, setLogDay, toggleLogMode, setLogKind, useJoker, stepLog, logHint, saveLog,
   // Agenda, textes
-  openAgenda, openCalendar, openNextDate, openText, openChrono,
+  openAgenda, openCalendar, openNextDate, openText, openChrono, openNext, openMethods,
   // Synchro Word
   wordAction, openDocxModal, pickWordFile, handleDocxFile, unlinkFile,
   docxToggle, docxMap, docxTarget, docxSetScope, docxSetLevel, docxSetMode, docxSetNewTitle, docxSetPages, docxResetPages, docxSetTotal,

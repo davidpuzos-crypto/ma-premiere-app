@@ -461,7 +461,7 @@ export function createAgenda(ctx) {
       <header class="page-head"><div>
         <h1 class="page-title">Défis et agenda</h1>
         <p class="page-lead" id="agLead"></p>
-      </div></header>
+      </div><button type="button" class="btn btn-neutral btn-sm" onclick="openMethods()" title="Des méthodes d'écriture : commencer, tenir, avancer, relire">Méthodes</button></header>
       <div class="board ag-board">
         <div class="col-main">
           <section class="df" id="dfHero" aria-label="Le défi du jour"><img class="df-ph" src="photos/defi.webp" alt="" width="1068" height="708" decoding="async" /><div id="dfBody"></div><p class="visually-hidden" id="dfSay" role="status"></p></section>

@@ -2060,6 +2060,8 @@ export function createWriter(host) {
       if (move) toast('Vos passages suivent l\'ordre du plan. « Annuler », dans la barre d\'outils, les remet en place.', 'success', { duration: 7000 });
     },
     flip: () => flip(looking()),
+    stuck: () => host.stuck(),                                     // « Je bloque » : les méthodes d'écriture
+    resume: () => { if (view) view.focus(); },
     focus: on => {
       const next = on === undefined ? !document.body.classList.contains('wr-focus') : on === true;
       document.body.classList.toggle('wr-focus', next);

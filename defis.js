@@ -787,6 +787,8 @@ export function createDefis(ctx) {
 
   return {
     mount, render, line, toggle, openSettings, wake, enter, exit, inRoom, canNotify, askNotify, notify,
+    /** Lance le chrono pour tant de minutes, avec ou sans défi du jour. */
+    launch: minutes => start(minutes),
     /** La pastille du chrono, la ligne du tableau de bord : là où se passe ce que l'on a en cours. */
     go() { if (inRoom()) ctx.room.open(); else ctx.open(); },
     /** Le compte se ferme : plus rien ne tourne ici. */

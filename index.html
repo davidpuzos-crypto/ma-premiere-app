@@ -90,6 +90,7 @@
   <link rel="modulepreload" href="social.js" />
   <link rel="modulepreload" href="ensemble.js" />
   <link rel="modulepreload" href="salons.js" />
+  <link rel="modulepreload" href="methodes.js" />
   <link rel="modulepreload" href="docx.js" />
   <link rel="modulepreload" href="agenda.js" />
   <link rel="modulepreload" href="rendu.js" />
@@ -335,6 +336,7 @@
 
     <div class="menu-group">
       <button type="button" class="side-item tel-item" onclick="menuDo('openCalendar')"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg><span>Mon agenda</span></button>
+      <button type="button" class="side-item" onclick="menuDo('openMethods')"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg><span>Méthodes d'écriture</span></button>
       <button type="button" class="side-item" onclick="menuDo('openBingo')"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg><span>Bingo de la semaine</span></button>
       <button type="button" class="side-item" onclick="menuDo('openShareModal')"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg><span>Partager mon avancée</span></button>
       <button type="button" class="side-item" onclick="menuDo('openProjects')"><svg class="ic" aria-hidden="true"><use href="#i-stack"/></svg><span>Mes projets</span></button>
@@ -425,7 +427,7 @@
           <div class="review-strip hidden" id="reviewStrip"></div>
 
           <!-- Mon plan : l'étagère, puis le suivi partie par partie -->
-          <main class="card toc workspace">
+          <main class="card toc workspace" id="planCard">
             <div class="card-head toc-head">
               <div>
                 <h2 class="card-title">Mon plan</h2>
@@ -490,7 +492,7 @@
                 <span title="Jours d'écriture consécutifs (les jours de repos ne cassent pas la série)"><b><span id="tdStreak">0</span> <span id="tdStreakLbl">jour</span></b> <span id="tdStreakSub">de suite</span></span>
               </p>
               <div id="weekDays"></div>
-              <button type="button" class="today-next hidden" id="tdNext" onclick="openChrono()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdNextIc" href="#i-target"/></svg><span id="tdNextTxt"></span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
+              <button type="button" class="today-next hidden" id="tdNext" onclick="openNext()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdNextIc" href="#i-target"/></svg><span id="tdNextTxt"></span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
               <button type="button" class="today-next hidden" id="tdSoon" onclick="openNextDate()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-bookmark"/></svg><span id="tdSoonTxt">Prochain rendez-vous</span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
               <button type="button" class="today-next hidden" id="tdPromo" onclick="openPromoLine()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdPromoIc" href="#i-bubble"/></svg><span id="tdPromoTxt">La promo</span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
             </div>
@@ -1179,6 +1181,18 @@
 
 <!-- Confidentialité et compte -->
 <!-- Aide : les questions des premiers jours, et où écrire -->
+<!-- Méthodes d'écriture : ce qui coince, puis trois façons de s'y prendre (methodes.js la remplit) -->
+<div class="modal-overlay hidden" id="methodsModal" role="dialog" aria-modal="true" aria-labelledby="mtTitle">
+  <div class="modal modal-wide">
+    <img class="modal-photo" src="photos/livre.webp" alt="" width="900" height="600" loading="lazy" decoding="async" />
+    <h2 id="mtTitle">Méthodes d'écriture</h2>
+    <p class="modal-sub" id="mtAsk">Vous avez du mal à…</p>
+    <div class="panes mt-needs" id="mtNeeds" role="group" aria-labelledby="mtAsk"></div>
+    <div class="help-list" id="mtList"></div>
+    <div class="modal-actions"><button type="button" class="btn btn-neutral" onclick="closeModal('methodsModal')">Fermer</button></div>
+  </div>
+</div>
+
 <div class="modal-overlay hidden" id="helpModal" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
   <div class="modal">
     <h2 id="helpTitle">Aide</h2>
@@ -1207,6 +1221,11 @@
         <summary>À quoi servent les défis&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
         <p>À écrire un peu chaque jour. Vous choisissez un temps, vous lancez le chrono, et votre série avance. C'est facultatif&nbsp;: le Journal compte vos pages sans eux.</p>
         <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('agenda')">Voir les défis</button></p>
+      </details>
+      <details class="help-q">
+        <summary>Comment m'y mettre, ou m'y remettre&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
+        <p>Avec une méthode simple. Dites ce qui coince&nbsp;: commencer, tenir, avancer ou relire. Le Journal vous en propose trois, avec ce qu'on en sait et des liens pour aller plus loin.</p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('methods')">Voir les méthodes</button></p>
       </details>
       <details class="help-q hidden" id="helpSalon">
         <summary>Peut-on écrire à plusieurs&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
@@ -1439,7 +1458,7 @@
       if (n >= 2) return;
       sessionStorage.setItem('jdb_heal', String(n + 1));
     } catch (e) { return; }
-    var files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'live.js', 'agenda.js', 'rendu.js', 'ics.js'];
+    var files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'live.js', 'agenda.js', 'rendu.js', 'ics.js'];
     Promise.all(files.map(function (u) { return fetch(u, { cache: 'reload' }).catch(function () {}); }))
       .then(function () { location.reload(); });
   });

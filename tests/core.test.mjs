@@ -3244,3 +3244,45 @@ console.log('salons.js : écrire à plusieurs OK');
   assert.deepEqual(J.totalsOf([{ subsections: [{ targetPages: 10, writtenPages: 1.1 }, { targetPages: 5, writtenPages: 0.2 }], targetPages: 99 }, { subsections: [], targetPages: 3, writtenPages: 1 }]), { total: 18, written: 2.3 });
 }
 console.log('projets.js : plusieurs projets OK');
+
+// ── Les méthodes d'écriture : des données propres, dites pour tout le monde (methodes.js) ──
+{
+  const M = await import('../methodes.js');
+  const ids = M.METHODS.map(m => m.id);
+  assert.equal(new Set(ids).size, ids.length, 'pas deux fois la même');
+  for (const [need, tab] of M.NEEDS) {
+    assert.equal(M.METHODS.filter(m => m.need === need).length, 3, `${need} : trois méthodes, pas plus`);
+    assert.ok(tab.length <= 10, 'quatre onglets tiennent sur un téléphone');
+  }
+  const TIRET = /[\u2013\u2014]|\s-\s/;
+  for (const m of M.METHODS) {
+    assert.ok(M.NEEDS.some(([id]) => id === m.need), m.id);
+    assert.ok(m.name.length <= 40 && m.line.length <= 70, `${m.id} : le nom et la ligne restent courts`);
+    assert.ok(M.PROOF[m.proof], `${m.id} : on dit ce que ça vaut`);
+    assert.ok(m.know.length <= 260, `${m.id} : ce qu'on en sait, en peu de mots`);
+    for (const work of ['', 'these', 'memoire', 'rapport', 'livre', 'autre']) {
+      const steps = M.stepsFor(m, work);
+      assert.equal(steps.length, 3, `${m.id} : trois gestes`);
+      for (const x of steps) assert.ok(x.length <= 100 && /[.»]$/.test(x), `${m.id} : ${x}`);
+      // Personne n'est oublié : rien qui ne parle qu'aux thèses (les études, elles, disent qui elles ont suivi)
+      assert.doesNotMatch([m.name, m.line, m.go[1], ...steps].join(' '), /thèse|doctor|soutenance|jury|directeur|directrice|mémoire(?!,)|chercheu/i, m.id);
+      assert.doesNotMatch([m.name, m.line, m.know, ...steps].join(' '), TIRET, m.id);
+    }
+    const links = M.linksOf(m);
+    assert.ok(links.length >= 1 && links.length <= 3, m.id);
+    assert.equal(new Set(links.map(l => l.url)).size, links.length);
+    for (const l of links) assert.ok(/^https:\/\/[^\s"<>]+$/.test(l.url) && l.title && l.by, `${m.id} : ${l.url}`);
+    const foreign = links.map(l => /anglais/.test(l.note));
+    assert.deepEqual(foreign, [...foreign].sort(), `${m.id} : les pages en français d'abord`);
+  }
+  assert.equal(M.stepsFor(M.METHODS.find(m => m.id === 'milieu'), 'livre')[0], 'Choisissez la scène que vous avez le plus envie d\'écrire.');
+  assert.equal(M.linksOf(M.METHODS.find(m => m.id === 'moment'))[1].note, 'en anglais, PDF');
+  // Le premier onglet suit l'avancée
+  assert.equal(M.needFor({}), 'commencer');
+  assert.equal(M.needFor({ written: 0.4, target: 80, idle: 9 }), 'commencer');
+  assert.equal(M.needFor({ written: 20, target: 80, idle: 1 }), 'tenir');
+  assert.equal(M.needFor({ written: 20, target: 80, idle: 4 }), 'avancer');
+  assert.equal(M.needFor({ written: 74, target: 80, idle: 9 }), 'relire');
+  assert.equal(M.needFor({ written: 20, target: 0, idle: 0 }), 'tenir', 'sans objectif de pages');
+}
+console.log('methodes.js : méthodes d\'écriture OK');

@@ -8007,6 +8007,122 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     }
   });
 
+  /* ------------------------------------------------------------ */
+  // Méthodes d'écriture : ce qui coince, trois méthodes, un bouton qui met en route.
+  const mtOpen = async (page, need, id) => {
+    await page.waitForSelector('#methodsModal:not(.hidden) .mt');
+    if (need) await page.click(`#mtNeeds button:text-is("${need}")`);
+    if (id && !(await page.getAttribute(`#mtList [data-m="${id}"]`, 'open') !== null)) await page.click(`#mtList [data-m="${id}"] summary`);
+  };
+  const mtGo = async (page, id, label) => {
+    await page.click(`#mtList [data-m="${id}"] button:text-is("${label}")`);
+    await page.waitForSelector('#methodsModal', { state: 'hidden' });
+  };
+
+  await test('Méthodes d\'écriture (téléphone) : dans le menu, on dit ce qui coince ; depuis un texte, « Je bloque »', async () => {
+    const uid = 'u_mttel';
+    const { ctx, page, text, saved } = await dfOpen(browser, uid, { tel: true,
+      plan: dfPlan({ writer: { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true } } }), store: { [`users/${uid}/texts/c1`]: dfText } });
+    const before = JSON.stringify(await saved());
+    await page.click('.hamburger-btn');
+    await page.click('#mobileMenu .side-item:has-text("Méthodes d\'écriture")');
+    await mtOpen(page);
+    assert.deepEqual(await page.$$eval('#mtNeeds button', els => els.map(e => e.textContent)), ['Commencer', 'Tenir', 'Avancer', 'Relire']);
+    assert.equal(await page.isVisible('#mtList .mt-steps'), false, 'tout est replié : trois lignes à lire, pas plus');
+    for (const need of ['Commencer', 'Tenir', 'Avancer', 'Relire']) {
+      await page.click(`#mtNeeds button:text-is("${need}")`);
+      assert.equal(await page.getAttribute(`#mtNeeds button:text-is("${need}")`, 'aria-pressed'), 'true');
+      assert.equal(await page.locator('#mtList .mt').count(), 3, need);
+      assert.equal(await page.evaluate(() => document.activeElement.textContent), need, 'au clavier, on reste sur l\'onglet');
+    }
+    // Une méthode à la fois ; ses gestes, puis le bouton, puis ce qu'on en sait et les liens
+    await mtOpen(page, 'Commencer', 'moment');
+    await mtOpen(page, '', 'tranches');
+    assert.equal(await page.locator('#mtList .mt[open]').count(), 1);
+    assert.equal(await page.locator('#mtList .mt[open] .mt-steps li').count(), 3);
+    assert.match(await text('#mtList .mt[open] .mt-know'), /^Résultats partagés\. Deux études/);
+    const links = await page.$$eval('#mtList .mt[open] .mt-more a', els => els.map(a => [a.target, a.rel, a.protocol]));
+    assert.equal(links.length, 3);
+    for (const l of links) assert.deepEqual(l, ['_blank', 'noopener noreferrer', 'https:']);
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: path.join(SHOTS, 'methodes-telephone.png') });
+    assert.ok(await page.evaluate(() => { const m = document.querySelector('#methodsModal .modal'); return m.scrollWidth <= m.clientWidth; }), 'rien ne dépasse en largeur');
+    assert.equal(JSON.stringify(await saved()), before, 'lire des méthodes n\'enregistre rien');
+
+    // Le bouton lance le chrono et ouvre le texte
+    await mtGo(page, 'tranches', 'Lancer 25 minutes');
+    await page.waitForSelector('#wr:not(.hidden) .wr-text');
+    await page.waitForFunction(() => /Metz/.test(document.querySelector('.wr-text').textContent));
+    let d = await saved();
+    assert.equal(d.chrono.goal, 25 * 60);
+    assert.equal(d.daily.on, false, 'un chrono ne vaut pas inscription au défi');
+
+    // « Je bloque », dans le menu du texte : trois façons d'avancer, et l'on revient au texte
+    await edMenu(page, 'Je bloque');
+    await mtOpen(page);
+    assert.equal(await text('#mtNeeds .active'), 'Avancer');
+    await mtOpen(page, 'Relire', 'envers');
+    await mtGo(page, 'envers', 'Revenir à mon texte');
+    assert.ok(await page.isVisible('.wr-text'));
+    assert.equal(await page.evaluate(() => document.activeElement.classList.contains('wr-text')), true, 'le curseur est dans le texte');
+    // Choisir une autre partie ramène à « Mes textes »
+    await edMenu(page, 'Je bloque');
+    await mtOpen(page, '', 'milieu');
+    await mtGo(page, 'milieu', 'Choisir une partie');
+    await page.waitForSelector('#wrLib:not(.hidden) .lib-row');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Méthodes d\'écriture (ordinateur) : reprendre après une absence, et chaque bouton mène quelque part', async () => {
+    const uid = 'u_mt';
+    const plan = dfPlan({ activity: { '2026-12-07': 2, '2026-12-08': 1.5 }, sessionsOn: false, sessionTime: '' });
+    const { ctx, page, text, saved } = await dfOpen(browser, uid, { plan, config: { promo: true, social: true },
+      store: { [`profiles/${uid}`]: fellow('Virgule Tenace', { v: 2, kind: 'these', cg: 1 }), [`users/${uid}/social/main`]: { cg: '2026-12-01T10:00:00.000Z', following: {}, muted: {}, seen: { p: {}, f: '' } } } });
+    // Huit jours sans écrire : la ligne sous la semaine propose de reprendre, sans reproche
+    assert.equal(await text('#tdNextTxt'), 'Reprendre en douceur');
+    await page.click('#tdNext');
+    await mtOpen(page);
+    assert.equal(await text('#mtNeeds .active'), 'Avancer');
+    assert.equal(await page.getAttribute('#mtList .mt[open]', 'data-m'), 'pardon');
+    await page.screenshot({ path: path.join(SHOTS, 'methodes.png') });
+    // Le suivi vient de pages notées à la main : le chrono part, et l'on se retrouve devant lui
+    await mtGo(page, 'pardon', 'Reprendre dix minutes');
+    await page.waitForSelector('#viewAgenda:not(.hidden) #dfHero');
+    assert.match(await text('#dfHero'), /sur 10 min/);
+    assert.equal((await saved()).chrono.goal, 600);
+
+    const open = async (need, id) => { await page.click('.side-item:has-text("Méthodes d\'écriture")'); await mtOpen(page, need, id); };
+    // Noter la suite : la note du jour est prête à être écrite
+    await open('Commencer', 'suite');
+    await mtGo(page, 'suite', 'Ajouter une note');
+    await page.waitForSelector('#logModal:not(.hidden)');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'logNote');
+    await page.click('#logModal .modal-actions .btn-neutral');
+    // Une heure à soi : la page « Défis »
+    await open('Commencer', 'moment');
+    await mtGo(page, 'moment', 'Choisir mon heure');
+    await page.waitForSelector('#viewAgenda:not(.hidden)');
+    await open('Tenir', 'noter');
+    await mtGo(page, 'noter', 'Voir mon avancée');
+    await page.waitForSelector('#viewThese:not(.hidden)');
+    // La promo : les salons, et un message déjà commencé
+    await open('Tenir', 'ensemble');
+    await mtGo(page, 'ensemble', 'Voir les salons');
+    await page.waitForSelector('#hallModal:not(.hidden)');
+    await page.keyboard.press('Escape');
+    await open('Relire', 'raconter');
+    await mtGo(page, 'raconter', 'Le raconter à la promo');
+    assert.equal(await page.inputValue('#promoText'), 'Mon texte en trois phrases : ');
+    // Rien à ouvrir ici (le texte est ailleurs) : pas de bouton qui ne mènerait à rien
+    await open('Relire', 'envers');
+    assert.equal(await page.locator('#mtList [data-m="envers"] .help-go').count(), 0);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#methodsModal', { state: 'hidden' });
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Aide : dans le menu, une question à la fois, chacune mène au bon endroit', async () => {
     const uid = 'u_aide';
     const { store } = feedStore();
@@ -8035,6 +8151,10 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await help();
     await ask('À quoi servent les défis', 'Voir les défis');
     await page.waitForSelector('#viewAgenda:not(.hidden)');
+    await help();
+    await ask('Comment m\'y mettre', 'Voir les méthodes');
+    await page.waitForSelector('#methodsModal:not(.hidden) .mt');
+    await page.click('#methodsModal .modal-actions button');
     await help();
     await ask('Comment recevoir un rappel', 'Envoyer vers mon agenda');
     await page.waitForSelector('#calendarModal:not(.hidden)');

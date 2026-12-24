@@ -74,13 +74,14 @@ export function createToolbar(env) {
   const TOOLS = {
     // Première ligne : le texte ouvert
     title: { label: 'Les titres de ce texte', panel: () => env.titles() },
-    page: { label: 'Autres actions', menu: ['versions', 'find', 'layout', 'sheets', '-', 'export', 'import', 'focus'] },
+    page: { label: 'Autres actions', menu: ['versions', 'find', 'layout', 'sheets', '-', 'export', 'import', 'focus', '-', 'stuck'] },
     versions: page('Versions enregistrées', 'clock', 'history'),
     find: { ...page('Rechercher et remplacer', 'search', 'find', true), key: 'Ctrl+F' },
     layout: page('Mise en page', 'doc', 'layout'),
     export: page('Exporter', 'download', 'export'),
     import: page('Importer un fichier', 'upload', 'import'),
     focus: { ...page('Mode concentration', 'target', 'focus', true), shown: () => !env.full() },
+    stuck: page('Je bloque', 'sprout', 'stuck'),
     sheets: { ...page('Voir les pages A4', 'layout', 'flip'), shown: () => env.small() },
     undo: { label: 'Annuler', key: 'Ctrl+Z', ic: 'undo', run: env.undo, able: st => undoDepth(st) > 0 },
     redo: { label: 'Rétablir', key: 'Ctrl+Y', ic: 'redo', run: redo, able: st => redoDepth(st) > 0, spare: true },
