@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr" data-app-version="6.2.0">
+<html lang="fr" data-app-version="6.3.0">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -1105,7 +1105,7 @@
       <div><dt>Votre document</dt>
         <dd>Fichier ou texte collé, il est lu sur votre appareil et n'est envoyé nulle part&nbsp;; un fichier reçu par le menu «&nbsp;Partager&nbsp;» est gardé sur l'appareil le temps d'être lu, puis effacé. Seuls son nom, vos titres, vos nombres de mots et de pages, et ce que vos dernières synchros ont changé sont gardés. Si vous liez un Google Doc ou un fichier Dropbox, votre navigateur le télécharge directement chez Google ou Dropbox, grâce au lien de partage que vous avez créé&nbsp;: il ne passe par aucun serveur du Journal. Ce lien (pour Google Docs, l'identifiant du document) est gardé avec votre compte, pour relire le document depuis vos autres appareils. Vous pouvez le délier à tout moment. Pendant une séance d'écriture, votre navigateur relit le texte de votre Google Doc toutes les dix secondes environ, toujours directement chez Google.</dd></div>
       <div><dt>La promo</dt>
-        <dd>Elle est facultative, sous pseudonyme et réservée aux personnes de 15 ans ou plus. Si vous la rejoignez, les autres membres voient votre pseudonyme, votre type d'écrit, votre présentation, votre discipline et votre année si vous les indiquez, votre pourcentage d'avancement, vos pages de la semaine, votre série, votre calendrier de régularité, et ce que vous y laissez&nbsp;: publications, réponses, réactions, encouragements, abonnements. Jamais votre nom, votre adresse, votre titre, votre plan, vos textes ni vos notes privées. Votre fiche se consulte par son lien, même sans compte. Un signalement est lu par la personne qui gère le Journal, avec l'identifiant de votre compte. Vous pouvez supprimer chaque publication&nbsp;; quitter la promo supprime la fiche et tout ce que vous y avez laissé.</dd></div>
+        <dd>Elle est facultative, sous pseudonyme et réservée aux personnes de 15 ans ou plus. Si vous la rejoignez, les autres membres voient votre pseudonyme, votre type d'écrit, votre présentation, votre discipline et votre année si vous les indiquez, votre pourcentage d'avancement, vos pages de la semaine, votre série, votre calendrier de régularité, et ce que vous y laissez&nbsp;: publications, réponses, réactions, encouragements, abonnements. Jamais votre nom, votre adresse, votre titre, votre plan, vos textes ni vos notes privées. Votre fiche se consulte par son lien, même sans compte. Un signalement est lu par la personne qui gère le Journal, avec l'identifiant de votre compte. Vous pouvez supprimer chaque publication&nbsp;; quitter la promo supprime la fiche et tout ce que vous y avez laissé. Votre compte garde aussi, pour vous seul·e, les membres que vous avez masqués et les discussions où vous avez répondu, pour vous en montrer la suite.</dd></div>
       <div><dt>Sur votre appareil</dt>
         <dd>Quelques réglages (la dernière partie travaillée, l'endroit où vous en étiez dans vos textes, votre grille de bingo), une copie de votre journal, des textes écrits ici et de leurs images pour travailler sans réseau, les empreintes de votre document et, sur Chrome ou Edge, le lien vers votre document. Sur un ordinateur partagé, déconnectez-vous en cochant «&nbsp;Effacer cette copie&nbsp;». Les empreintes servent à distinguer ce que vous avez écrit, retravaillé ou coupé&nbsp;: ce sont des nombres, un par phrase, qui ne permettent pas de relire votre texte et ne quittent pas cet appareil.</dd></div>
       <div><dt>Ce qu'il n'y a pas</dt>
@@ -1144,16 +1144,16 @@
 <!-- Quoi de neuf (affiché une fois après chaque mise à jour) -->
 <div class="modal-overlay hidden" id="whatsNewModal" role="dialog" aria-modal="true" aria-labelledby="wnTitle">
   <div class="modal modal-wide">
+    <img class="modal-photo" src="photos/promo.webp" alt="" width="1200" height="480" loading="lazy" decoding="async" />
     <p class="kicker">Mise à jour</p>
-    <h2 id="wnTitle">Chaque chose à sa place</h2>
+    <h2 id="wnTitle">De vraies feuilles, et des photos</h2>
     <ol class="wn-list">
-      <li><b>Trois endroits à retenir.</b> «&nbsp;<span data-w="my">Ma thèse</span>&nbsp;» pour savoir où vous en êtes, «&nbsp;Écrire&nbsp;» pour vos textes, «&nbsp;Agenda&nbsp;» pour vos séances et vos notes. On passe de l'un à l'autre depuis le plan ou le calendrier.</li>
-      <li><b>Un agenda tout simple.</b> Un seul calendrier&nbsp;: ce que vous avez écrit, ce que vous avez prévu. Touchez les jours où vous écrivez, vos séances sont prêtes.</li>
-      <li><b>Un bouton «&nbsp;Enregistrer&nbsp;» dans l'éditeur.</b> Votre texte s'enregistre toujours tout seul&nbsp;; ce bouton en garde une version. «&nbsp;Mes textes&nbsp;» montre tout ce que vous avez enregistré, à rouvrir ou à restaurer.</li>
-      <li><b>Des images, dix polices, des notes de bas de page.</b> Et la taille, la couleur, le surlignage, l'alignement. Tout part dans votre fichier Word.</li>
-      <li class="hidden" id="wnPromo"><b>La promo a son fil.</b> Une victoire, une question, un coup de mou&nbsp;: publiez, réagissez, répondez, abonnez-vous, par type d'écrit et toujours sous pseudonyme.</li>
+      <li class="hidden" id="wnPromo"><b>La promo se lit comme une conversation.</b> Chaque publication est une carte&nbsp;: un cœur, une réponse, et la discussion s'ouvre en direct. Une salle par type d'écrit, toujours sous pseudonyme.</li>
+      <li><b>Vos textes s'écrivent sur des feuilles A4.</b> Avec leurs marges, leur numéro et les notes au bas de la page. Sur un téléphone, touchez la feuille pour écrire en grand.</li>
+      <li><b>La mise en forme suit votre sélection.</b> Gras, police, taille, couleur&nbsp;: seuls les mots sélectionnés changent. Pour tout le texte d'un coup, ouvrez «&nbsp;Mise en page&nbsp;».</li>
+      <li><b>Des photos, ici et là.</b> À l'accueil, dans «&nbsp;Mes textes&nbsp;» et dans la promo. La note de bas de page du jour a maintenant sa carte, sur «&nbsp;<span data-w="my">Ma thèse</span>&nbsp;».</li>
     </ol>
-    <p class="form-hint wn-more">Vos chapitres, vos notes et vos dates sont conservés. Votre document Word, LibreOffice ou Google Docs reste suivi comme avant&nbsp;: l'éditeur est facultatif.</p>
+    <p class="form-hint wn-more">Vos chapitres, vos textes, vos notes et vos dates sont conservés.</p>
     <div class="modal-actions">
       <button class="btn btn-primary" onclick="closeWhatsNew()">C'est parti</button>
     </div>

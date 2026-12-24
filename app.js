@@ -77,7 +77,7 @@ import {
 import { createPromo } from './promo.js';
 
 /* Version de l'application : la même que VERSION dans sw.js et que data-app-version dans index.html */
-const APP_VERSION = '6.2.0';
+const APP_VERSION = '6.3.0';
 const APP_URL = 'https://lejournaldebord.org/';
 
 /* Garde-fou de mise à jour (son jumeau est dans index.html) : ce script et la page doivent être de la même
@@ -187,7 +187,7 @@ const MONTHS_SHORT = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.',
 const WHATSNEW_KEY = 'jdb_whatsnew';
 const SYNC_KEEP = 20;   // synchros gardées dans l'historique
 const SYNC_PARTS = 6;   // parties détaillées pour chacune
-const WHATSNEW_VER = '10'; // à augmenter pour annoncer une mise à jour à la connexion
+const WHATSNEW_VER = '11'; // à augmenter pour annoncer une mise à jour à la connexion
 
 /** Une icône du jeu défini en tête de index.html (<symbol id="i-…">). */
 function icon(name, cls = '') {
