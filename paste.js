@@ -2,7 +2,7 @@
    COLLER — ce qui vient de Word, de LibreOffice, de Google Docs, d'un tableur ou d'une page web
    Le presse-papiers apporte du HTML propre à chaque logiciel. Avant que l'éditeur le lise, ce module le remet d'aplomb :
    les listes et les notes de bas de page de Word redeviennent des listes et des notes, les commentaires de relecture
-   restent dehors, les tableaux arrivent entiers. Tout se passe sur l'appareil.
+   restent dehors, les tableaux arrivent entiers, les images ont leur ligne à elles. Tout se passe sur l'appareil.
 ============================================================ */
 import { Fragment, Slice, isInTable } from './vendor/prosemirror/pm.js';
 import { cellBlocks, MAX_COLS, MAX_CELLS } from './paper.js';
@@ -149,19 +149,62 @@ function tables(doc) {
   }
 }
 
-/** Le HTML du presse-papiers, prêt à être lu par l'éditeur. */
-export function cleanPaste(html) {
+/* ------------------------------------------------------------
+   IMAGES
+------------------------------------------------------------ */
+const PX = { px: 1, pt: 4 / 3, in: 96, cm: 96 / 2.54, mm: 96 / 25.4 };
+/** La largeur affichée d'une image, en pixels (0 : inconnue). */
+const pxOf = img => { const m = /^([\d.]+)(px|pt|in|cm|mm)?$/.exec((img.style.width || img.getAttribute('width') || '').trim()); return m ? Number(m[1]) * PX[m[2] || 'px'] : 0; };
+
+/**
+ * Une image du presse-papiers est au milieu d'une ligne ; dans l'éditeur elle a la sienne, avec sa légende. image(adresse,
+ * pixels) dit sous quel identifiant elle arrivera, ou null si le navigateur ne peut pas la lire (Word ne donne que
+ * l'adresse d'un fichier de l'ordinateur). Renvoie le nombre d'images laissées de côté.
+ */
+function pictures(doc, image) {
+  const last = new Map();       // le bloc de texte où elle était → la dernière image posée après lui
+  let lost = 0;
+  for (const img of doc.querySelectorAll('img')) {
+    if (img.closest('figure[data-img]')) continue;                  // copiée depuis l'éditeur lui-même
+    const px = pxOf(img);
+    const alt = (img.getAttribute('alt') || '').trim();
+    if (/^\p{Extended_Pictographic}/u.test(alt) && alt.length < 12) { img.replaceWith(alt); continue; }      // un émoji dessiné par la page
+    if (px && px <= 2) { img.remove(); continue; }                  // un point invisible, posé là par un site
+    const got = img.closest('table') ? null : image(img.getAttribute('src') || '', px);
+    if (!got) { lost++; img.remove(); continue; }
+    const fig = doc.createElement('figure');
+    for (const [k, v] of [['data-img', got.id], ['data-w', got.w || 100], ['data-alt', alt]]) if (v) fig.setAttribute(k, v);
+    const from = img.closest('figure');
+    const said = from && from.querySelectorAll('img').length === 1 ? from.querySelector('figcaption') : null;
+    if (said) fig.append(said);
+    let host = null;
+    for (let el = img.parentElement; el && el !== doc.body; el = el.parentElement) if (/^(p|h[1-6]|ul|ol|blockquote|pre|figure|dl)$/.test(el.localName)) host = el;
+    if (!host) { img.replaceWith(fig); continue; }
+    const before = doc.createRange();
+    before.setStart(host, 0);
+    before.setEndBefore(img);
+    if (blank(before.toString()) && !last.has(host)) host.before(fig);
+    else { (last.get(host) || host).after(fig); last.set(host, fig); }
+    img.remove();
+    if (blank(host.textContent) && !host.querySelector('img, br, .wr-fn')) { if (last.get(host)) last.delete(host); host.remove(); }
+  }
+  return lost;
+}
+
+/** Le HTML du presse-papiers, prêt à être lu par l'éditeur, et le nombre d'images qui n'ont pas pu suivre. */
+export function cleanPaste(html, image) {
   const office = /\bmso-|class="?Mso|sdfootnote|sdendnote/i.test(html);
   const gdocs = /docs-internal-guid/.test(html);
-  if (!office && !gdocs && !/<table/i.test(html)) return html;
+  if (!office && !gdocs && !/<(table|img)\b/i.test(html)) return { html, lost: 0 };
   const doc = new DOMParser().parseFromString(html, 'text/html');
   if (office) fromOffice(doc);
   if (gdocs) {
     // Une ligne vide de Google Docs est un <br> entre deux paragraphes ; le dernier ne représente rien
     for (const br of doc.querySelectorAll('[id^="docs-internal-guid"] > br, body > br')) { if (br.nextElementSibling) swap(br, 'p'); else br.remove(); }
   }
+  const lost = pictures(doc, image);
   tables(doc);
-  return doc.body.innerHTML;
+  return { html: doc.body.innerHTML, lost };
 }
 
 /* ------------------------------------------------------------

@@ -404,14 +404,21 @@ console.log('outline.js : plan de document OK');
   const widths = [...share.matchAll(/width:(\d+)px/g)].map(m => +m[1]);
   assert.equal(widths.length, 18, 'dix-huit livres au plus');
   assert.ok(widths.reduce((a, w) => a + w + 8, 0) <= 900 - 170 + 18, 'les livres laissent la place de la plante');
-  // La semaine : une barre par jour, hauteur relative au plus grand jour (ou à l'objectif)
-  const days = ['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((label, i) => ({ label, name: 'jour' + i, pages: [2, 0, 4, 0, 0, 0, 0][i], today: i === 2, future: i > 2, rest: i > 4 }));
-  const wk = V.weekBarsHTML(days, 2);
-  assert.equal((wk.match(/class="wk-col/g) || []).length, 7);
-  assert.match(wk, /wk-col is-today/);
-  assert.match(wk, /--h:0\.500/, '2 pages sur un maximum de 4');
-  assert.match(wk, /aria-label="Pages par jour cette semaine : jour0 2, jour1 0, jour2 4"/);
-  assert.match(V.weekBarsHTML(days, 8), /--h:0\.250/, 'un objectif plus haut que la semaine fixe l\'échelle');
+  // La semaine : une case par jour, comme dans l'agenda. Chacune mène à son jour.
+  const wk = V.weekDaysHTML([
+    { k: '2026-12-21', letter: 'L', pages: 1.5, level: 3, label: 'lundi : 1,5 p. écrites', plan: true },
+    { k: '2026-12-22', letter: 'M', pages: 0, level: 1, icon: 'cup', label: 'mardi : lectures' },
+    { k: '2026-12-23', letter: 'M', pages: 0, level: 0, today: true, plan: true, label: 'mercredi : aujourd\'hui' },
+    { k: '2026-12-24', letter: 'J', pages: 0, level: 0, miss: true, label: 'jeudi <"rien">' },
+    { k: '2026-12-25', letter: 'V', pages: 0, level: 0, label: 'vendredi' },
+  ]);
+  assert.equal((wk.match(/class="wk-day/g) || []).length, 5);
+  assert.match(wk, /class="wk-day" onclick="openAgenda\('2026-12-21'\)" title="lundi : 1,5 p\. écrites" aria-label="lundi : 1,5 p\. écrites"><span class="wk-l">L<\/span><span class="wk-c l3">1,5<\/span>/, 'ce qui est écrit passe devant ce qui était prévu');
+  assert.match(wk, /<span class="wk-c l1"><svg class="ic" aria-hidden="true"><use href="#i-cup"\/>/, 'une journée de travail sans page se voit quand même');
+  assert.match(wk, /class="wk-day today"[^>]*>.*?<span class="wk-c plan today"><\/span>/);
+  assert.match(wk, /<span class="wk-c miss"><\/span>/);
+  assert.match(wk, /<span class="wk-c"><\/span><\/button><\/div>$/, 'un jour ordinaire reste vide');
+  assert.ok(!wk.includes('<"rien">'), 'les libellés sont échappés');
   // La vélocité : une barre par semaine, la semaine en cours en avant, le rythme à tenir en repère
   const weeks = [0, 3, 0, 6, 1.5].map((pages, i) => ({ label: 'semaine ' + i, pages, now: i === 4, off: i === 0 }));
   const pc = V.paceBarsHTML(weeks, 4);
@@ -1314,6 +1321,64 @@ Fin.
 }
 console.log('formats.js : autres formats OK');
 
+// ── L'agenda : séances, dates, fichier (core.js, agenda.js, ics.js) ────────
+{
+  const C = await import('../core.js');
+  const A = await import('../agenda.js');
+  const { buildICS } = await import('../ics.js');
+  const NB = '\u00A0';
+  // Lundi, mercredi et vendredi à 9 h ; le vendredi, plus tôt et plus court. Une pause du 25 au 29 décembre.
+  const st = {
+    writingDays: [1, 3, 5], sessionTime: '09:00', sessionMinutes: 90, slots: [[5, '07:30', 45]],
+    pauses: [{ from: '2026-12-25', to: '2026-12-29', kind: 'conges' }],
+    sessions: [{ d: '2026-12-26', t: '10:00', m: 60 }, { d: '2026-12-30', t: '14:00', m: 120 }],
+  };
+  assert.deepEqual(C.slotOf(st, 1), ['09:00', 90]);
+  assert.deepEqual(C.slotOf(st, 5), ['07:30', 45]);
+  assert.deepEqual(C.sessionOn(st, '2026-12-21'), { time: '09:00', minutes: 90, own: false }, 'un lundi ordinaire');
+  assert.equal(C.sessionOn(st, '2026-12-22'), null, 'pas de séance le mardi');
+  assert.equal(C.sessionOn(st, '2026-12-28'), null, 'pas de séance pendant une pause');
+  assert.deepEqual(C.sessionOn(st, '2026-12-26'), { time: '10:00', minutes: 60, own: true }, 'posée exprès un samedi, même en pause');
+  assert.deepEqual(C.sessionOn(st, '2026-12-30'), { time: '14:00', minutes: 120, own: true }, 'un autre horaire ce mercredi-là');
+  assert.equal(C.datedSession(st, '2026-12-21'), null);
+  // La prochaine séance : celle du jour tant qu'elle n'est pas finie, puis la suivante
+  const at = (d, h, m = 0) => { const [y, mo, j] = d.split('-').map(Number); return new Date(y, mo - 1, j, h, m); };
+  assert.deepEqual(C.nextSession(st, at('2026-12-23', 8)), { day: '2026-12-23', time: '09:00', minutes: 90 });
+  assert.equal(C.nextSession(st, at('2026-12-23', 10, 30)).day, '2026-12-23', 'pas encore finie');
+  assert.equal(C.nextSession(st, at('2026-12-23', 10, 31)).day, '2026-12-26', 'finie : la suivante, par-dessus la pause');
+  assert.equal(C.nextSession({ ...st, sessions: [], pauses: [{ from: '2026-12-20', to: '2027-06-30', kind: 'autre' }] }, at('2026-12-23', 8)), null, 'une longue pause : rien à annoncer');
+  // Ce qui est lu dans la base est remis d'aplomb : une séance par jour, dans l'ordre, des durées raisonnables
+  assert.deepEqual(C.cleanSessions([
+    { d: '2026-12-30', t: '14:00', m: 120 }, { d: '2026-12-26', t: '10:00', m: 5 }, { d: '2026-12-30', t: '15:00', m: 9999 },
+    { d: '2026-02-30', t: '10:00', m: 60 }, { d: '2026-12-27', t: '25:00', m: 60 }, { d: '2026-01-05', t: '09:00', m: 60 }, null, 'x', { d: '2026-12-28', t: '08:00' },
+  ], '2026-12-23'), [{ d: '2026-12-26', t: '10:00', m: 15 }, { d: '2026-12-28', t: '08:00', m: 90 }, { d: '2026-12-30', t: '15:00', m: 480 }]);
+  assert.deepEqual(C.cleanSessions(undefined), []);
+  assert.deepEqual(C.cleanDates([
+    { d: '2027-01-14', t: '14:00', n: '  Comité   de suivi ' }, { d: '2027-01-14', t: '', n: 'Rendu du chapitre 2' }, { d: '2026-12-30', t: 'midi', n: 'Appel' },
+    { d: 'demain', t: '', n: 'x' }, { d: '2027-01-02', t: '', n: '   ' }, { d: '2027-01-02' }, 3,
+  ]), [{ d: '2026-12-30', t: '', n: 'Appel' }, { d: '2027-01-14', t: '', n: 'Rendu du chapitre 2' }, { d: '2027-01-14', t: '14:00', n: 'Comité de suivi' }]);
+  assert.deepEqual(C.cleanDates('x'), []);
+  // En toutes lettres
+  assert.equal(A.sayDays([1, 2, 3, 4, 5]), 'du lundi au vendredi');
+  assert.equal(A.sayDays([0, 1, 2, 3, 4, 5, 6]), 'tous les jours');
+  assert.equal(A.sayDays([5, 1, 3]), 'le lundi, le mercredi et le vendredi');
+  assert.equal(A.sayDays([6, 0]), 'le samedi et le dimanche');
+  assert.equal(A.sayDays([2]), 'le mardi');
+  assert.equal(A.sayDays([]), '');
+  assert.deepEqual(A.sessionGroups(st), [{ days: [1, 3], time: '09:00', minutes: 90 }, { days: [5], time: '07:30', minutes: 45 }]);
+  assert.deepEqual([A.fmtDuration(45), A.fmtDuration(60), A.fmtDuration(90)], [`45${NB}min`, `1${NB}h`, `1${NB}h${NB}30`]);
+  assert.deepEqual([A.fmtHour('09:00'), A.fmtHour('14:05')], [`9${NB}h`, `14${NB}h${NB}05`]);
+  assert.deepEqual(['2026-12-23', '2026-12-24', '2026-12-26', '2026-12-29', '2027-01-14'].map(k => A.sayWhen(k, '2026-12-23')).slice(0, 4), ['aujourd\'hui', 'demain', 'samedi', 'mardi']);
+  assert.match(A.sayWhen('2027-01-14', '2026-12-23'), /^le 14 janv\./);
+  // Le fichier saute les jours de pause : une ligne par jour retiré, à l'heure de la série
+  const ev = { uid: 'a@b', title: 'Séance', start: '2026-12-21', time: '09:00', minutes: 90, rrule: 'FREQ=WEEKLY;BYDAY=MO,WE', exdates: ['2026-12-28', '2026-12-30'] };
+  const ics = buildICS('Essai', [ev]);
+  assert.ok(ics.includes('RRULE:FREQ=WEEKLY;BYDAY=MO,WE\r\nEXDATE:20261228T090000\r\nEXDATE:20261230T090000\r\n'), ics);
+  assert.ok(!buildICS('Essai', [{ ...ev, rrule: '' }]).includes('EXDATE'), 'un événement seul n\'a pas de jour à retirer');
+  assert.ok(!buildICS('Essai', [{ uid: 'c@d', title: 'Dépôt', date: '2027-09-14', rrule: '', exdates: ['2027-09-14'] }]).includes('EXDATE'));
+}
+console.log('agenda.js : séances, dates et fichier OK');
+
 // ── Écrit, retravaillé, coupé : ce que le journal en retient (core.js, visuals.js) ──
 {
   const C = await import('../core.js');
@@ -1341,17 +1406,6 @@ console.log('formats.js : autres formats OK');
   // La vélocité, elle, reste sur ce dont le texte a grandi
   const wk = C.weeklyPages(st, '2026-12-24', 1)[0];
   assert.deepEqual([wk.pages, wk.written, wk.reworked], [-1.4, 3, 4.5]);
-  // La semaine dessinée : pages écrites sur l'axe, pages retravaillées par-dessus, légende seulement s'il y en a
-  const days = [['L', 'lundi', 2, 0], ['M', 'mardi', 1, 0.5], ['M', 'mercredi', 0, 4]].map(([label, name, pages, reworked], i) => ({ label, name, pages, reworked, today: i === 2 }));
-  const html = V.weekBarsHTML(days, 1);
-  assert.equal((html.match(/wk-bar wk-rw/g) || []).length, 2);
-  assert.ok(html.includes('mardi : 1 p. écrites, 0,5 p. retravaillées'));
-  assert.ok(html.includes('mercredi 0 écrites et 4 retravaillées'));
-  assert.ok(/wk-legend.*écrit <b>3\u00A0p\.<\/b>.*retravaillé <b>4,5\u00A0p\.<\/b>/.test(html));
-  assert.ok(!V.weekBarsHTML(days.map(d => ({ ...d, reworked: 0 })), 1).includes('wk-legend'), 'une seule série : pas de légende');
-  // Une étiquette sur une pile se lirait comme son total : elle ne s'affiche que sur une barre simple
-  assert.ok(!V.weekBarsHTML([{ label: 'J', name: 'jeudi', pages: 2, reworked: 1, today: true }], 1).includes('wk-val'));
-  assert.ok(V.weekBarsHTML([{ label: 'J', name: 'jeudi', pages: 2, reworked: 0, today: true }], 1).includes('wk-val'));
   // Le rythme : la précision d'une semaine où l'on a coupé va dans l'infobulle
   assert.ok(V.paceBarsHTML([{ label: 'cette semaine', pages: 2.6, now: true, note: '6 écrites, 3,4 coupées' }], 0).includes('cette semaine : 2,6 p. (6 écrites, 3,4 coupées)'));
 }
@@ -1942,7 +1996,7 @@ console.log('work.js, humour.js : types d\'écrit OK');
   for (const bad of ['javascript:alert(1)', 'data:text/html,x', 'https://a b', 'https://a"onmouseover="x', '//exemple.org', '']) assert.equal(P.safeHref(bad), '', bad);
 
   // Mise en page : valeurs sûres, alinéas pour un livre
-  assert.deepEqual(P.cleanLayout({ font: 'Comic Sans', size: 13, line: 3, margin: 9, para: 'x', align: 'y' }), P.LAYOUT);
+  assert.deepEqual(P.cleanLayout({ font: 'Comic Sans', size: 17, line: 3, margin: 9, para: 'x', align: 'y' }), P.LAYOUT);
   assert.equal(P.cleanLayout(null, 'livre').para, 'indent');
   assert.equal(P.cleanLayout({ para: 'space' }, 'livre').para, 'space', 'un choix enregistré l\'emporte');
   assert.equal(P.sheetOf({ margin: 2 }).page.ml, 56.7);
@@ -2432,3 +2486,296 @@ console.log('paper.js : la feuille de l\'éditeur OK');
   assert.equal((await a.all()).size, 0);
 }
 console.log('texts.js : textes, versions et deux appareils OK');
+
+// ── La feuille : polices, tailles, couleurs, retraits, images (paper.js) ───
+{
+  const P = await import('../paper.js');
+  const { openZip } = await import('../zip.js');
+  const m = (type, attrs) => (attrs ? { type, attrs } : { type });
+  const t = (text, ...marks) => (marks.length ? { type: 'text', text, marks } : { type: 'text', text });
+  const p = (attrs, ...content) => ({ type: 'paragraph', attrs, content });
+  const doc = (...content) => P.cleanDoc({ type: 'doc', content });
+  const ID = 'abcdefgh12345678';
+  const fig = (attrs = {}, ...caption) => ({ type: 'figure', attrs: { id: ID, w: 60, align: null, nw: 800, nh: 400, alt: '', ...attrs }, ...(caption.length ? { content: caption } : {}) });
+  const lorem = n => Array.from({ length: n }, (_, i) => ['la', 'recherche', 'montre', 'que', 'les', 'données'][i % 6]).join(' ') + '.';
+
+  // Marques : seules les valeurs proposées passent, dans un ordre fixe
+  const marked = doc(p({ align: 'justify', ind: 2 },
+    t('a', m('strong'), m('font', { name: 'Garamond' }), m('size', { z: 14.2 }), m('color', { c: 'b3261e' }), m('highlight', { color: 'green' })),
+    t('b', m('font', { name: 'Comic Sans' }), m('size', { z: 900 }), m('color', { c: 'red' }), m('highlight', { color: 'x"y' })),
+    t('c', m('color', { c: '000000' }))));
+  assert.deepEqual(marked.content[0], { type: 'paragraph', attrs: { align: 'justify', ind: 2 }, content: [
+    t('a', m('font', { name: 'Garamond' }), m('size', { z: 14 }), m('color', { c: 'B3261E' }), m('strong'), m('highlight', { color: 'green' })),
+    t('b', m('highlight', { color: null })), t('c')] });
+  assert.deepEqual(P.cleanDoc(marked), marked, 'nettoyer deux fois ne change rien');
+  assert.deepEqual(doc(p({ align: null, ind: 99 }, t('x'))).content[0].attrs, { align: null, ind: P.MAX_IND });
+  assert.deepEqual(doc(p({ align: null, ind: 0 }, t('x'))).content[0].attrs, { align: null }, 'sans retrait, rien n\'est écrit');
+  assert.deepEqual(doc({ type: 'blockquote', content: [p({ align: null, ind: 3 }, t('x'))] }).content[0].content[0].attrs, { align: null }, 'le retrait se règle au niveau du texte');
+
+  // Images : un bloc à part, une légende d'une ligne ; ailleurs qu'au niveau du texte, il en reste la légende
+  const withFig = doc(p({ align: null }, t('Avant.')), fig({ align: 'middle', w: 300, alt: 'Une carte' }, t('Figure 1 : '), t('la ville', m('em')), { type: 'footnote', content: [t('non')] }), p({ align: null }, t('Après.')));
+  assert.deepEqual(withFig.content[1], { type: 'figure', attrs: { id: ID, w: 100, align: null, nw: 800, nh: 400, alt: 'Une carte' }, content: [t('Figure 1 : '), t('la ville', m('em'))] });
+  assert.deepEqual(P.imagesOf(withFig), [ID]);
+  assert.deepEqual(doc(fig({ id: '../x' }, t('Légende'))).content, [{ type: 'paragraph', attrs: { align: null }, content: [t('Légende')] }], 'image sans identifiant sûr');
+  assert.deepEqual(doc({ type: 'blockquote', content: [fig({}, t('Légende'))] }).content[0].content[0].content, [t('Légende')]);
+  assert.deepEqual(P.flat(withFig).map(x => x.kind), ['body', 'figure', 'body']);
+  assert.equal(P.count(withFig).words, 6, 'la légende compte (Figure, 1, la, ville)');
+
+  // Pages : la police, la taille et les images prennent leur vraie place
+  const base = P.measure(doc(...Array.from({ length: 30 }, () => p({ align: null }, t(lorem(80))))), P.LAYOUT).pages;
+  const big = P.measure(doc(...Array.from({ length: 30 }, () => p({ align: null }, t(lorem(80), m('size', { z: 18 }))))), P.LAYOUT).pages;
+  const small = P.measure(doc(...Array.from({ length: 30 }, () => p({ align: null }, t(lorem(80), m('font', { name: 'Garamond' }))))), P.LAYOUT).pages;
+  const inset = P.measure(doc(...Array.from({ length: 30 }, () => p({ align: null, ind: 4 }, t(lorem(80))))), P.LAYOUT).pages;
+  assert.ok(big > base * 1.9 && small < base && inset > base * 1.3, `${base} · corps 18 : ${big} · Garamond : ${small} · retrait : ${inset}`);
+  const only = P.measure(doc(fig({ w: 100, nw: 1000, nh: 1000 })), P.LAYOUT);
+  assert.ok(!only.empty && only.pages > 0.6 && only.pages < 0.75, `une image carrée de 16 cm : ${only.pages}`);
+  const capped = P.figSize(P.sheetOf(P.LAYOUT), { w: 100, nw: 100, nh: 1000 });
+  assert.ok(capped.h <= 700 * 0.86 + 1 && Math.abs(capped.h / capped.w - 10) < 0.01, 'une image très haute tient sur une page');
+  const two = P.measure(doc(fig({ w: 100, nw: 1000, nh: 1000 }), fig({ w: 100, nw: 1000, nh: 1000 }, t('Légende'))), P.LAYOUT);
+  assert.equal(two.total, 2, 'une image ne se coupe pas');
+
+  // Exports
+  const png = Uint8Array.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0, 1, 2, 3]);
+  const book = { title: '', chapters: [{ title: 'Carte', doc: doc(...marked.content, ...withFig.content, fig({ align: 'right' })) }], images: new Map([[ID, { bytes: png, type: 'image/png' }]]) };
+  assert.match(P.toText(book), /Avant\.\n\n\[Image : Figure 1 : la ville\]\n\nAprès\.\n\n\[Image\]/);
+  assert.match(P.toMarkdown(book), /!\[Figure 1 : \*la ville\*\]\(image-1\)\n\nAprès\.\n\n!\[\]\(image-2\)/);
+  const html = P.toHtmlBody(book, P.LAYOUT);
+  assert.match(html, /<p style="text-align:justify;margin-left:70\.8pt">/);
+  assert.match(html, /<span style="font-family:'Garamond', 'EB Garamond'[^"]*;font-size:14pt;color:#B3261E"><strong><mark style="background:#CFEFC7">a<\/mark><\/strong><\/span>|<span style="font-family:Garamond/, html);
+  assert.match(html, /<figure><img src="data:image\/png;base64,iVBORw0KGgo[^"]*" alt="Une carte" style="width:100%"><figcaption>Figure 1 : <em>la ville<\/em><\/figcaption><\/figure>/);
+  assert.match(html, /<figure style="text-align:right">/);
+  assert.match(P.toHtmlBody({ ...book, images: null }, P.LAYOUT), /<p class="image-manquante">\[Image\]<\/p>/);
+  // Chaque police proposée a son équivalent livré avec le site, ses métriques et ses fichiers
+  const { readFileSync, existsSync } = await import('node:fs');
+  const { fontOf } = await import('../pages.js');
+  const css = readFileSync(new URL('../polices.css', import.meta.url), 'utf8');
+  for (const f of P.FACES) {
+    assert.ok(P.fontStack(f.name).startsWith(`"${f.name}", `), f.name);
+    assert.ok(css.includes(`font-family: '${f.name}'`), `${f.name} : déclarée dans polices.css`);
+    assert.ok(fontOf(f.name).avg > 0 && fontOf(f.name).lh > 1, `${f.name} : métriques`);
+  }
+  for (const [, file] of css.matchAll(/url\('([^']+)'\)/g)) assert.ok(existsSync(new URL(`../${file}`, import.meta.url)), file);
+
+  const bytes = await P.toDocx(book, P.LAYOUT, new Date('2026-12-23T10:00:00Z'));
+  const zip = openZip(bytes);
+  const main = await zip.text('word/document.xml');
+  assert.match(main, /<w:ind w:left="1416"\/><w:jc w:val="both"\/>/);
+  assert.match(main, /<w:rFonts w:ascii="Garamond" w:hAnsi="Garamond" w:cs="Garamond"\/><w:b\/><w:color w:val="B3261E"\/><w:sz w:val="28"\/><w:szCs w:val="28"\/><w:shd w:val="clear" w:color="auto" w:fill="CFEFC7"\/>/);
+  assert.match(main, /<wp:extent cx="5\d{6}" cy="2\d{6}"\/><wp:docPr id="1" name="Image 1" descr="Une carte"\/>/);
+  assert.match(main, /<w:pStyle w:val="Caption"\/><\/w:pPr><w:r><w:t xml:space="preserve">Figure 1 : /);
+  assert.equal((main.match(/r:embed="rIdI1"/g) || []).length, 2, 'la même image, deux fois dans le texte, un seul fichier');
+  assert.match(await zip.text('word/_rels/document.xml.rels'), /Id="rIdI1"[^>]*relationships\/image" Target="media\/image1\.png"/);
+  assert.match(await zip.text('[Content_Types].xml'), /<Default Extension="png" ContentType="image\/png"\/>/);
+  assert.deepEqual(await zip.bytes('word/media/image1.png'), png);
+  assert.match(await zip.text('word/styles.xml'), /w:styleId="Figure".*w:styleId="Caption"/);
+
+  assert.equal(P.imageType(png), 'image/png');
+  assert.equal(P.imageType(Uint8Array.from({ length: 20 }, () => 1)), '', 'un format inconnu (EMF, TIFF) n\'est pas une image pour le navigateur');
+  assert.match(P.newImageId(), P.IMG_ID);
+  assert.deepEqual(['FFFF00', 'fff3a3', '00FF00', '#CFEFC7', 'CBE6FA', 'FBD5E5', 'FF0000', 'FFFFFF', 'D9D9D9', 'auto', null].map(v => { const h = P.hiliteNear(v); return h && (h[0] || 'yellow'); }),
+    ['yellow', 'yellow', 'green', 'green', 'blue', 'pink', 'pink', null, null, null, null], 'le surligneur de Google Docs et les trames de Word retrouvent la couleur la plus proche');
+  assert.deepEqual([P.inkOf6('#b3261e'), P.inkOf6('auto'), P.inkOf6('1A1A1A'), P.inkOf6('FFFFFF')], ['B3261E', '', '', ''], 'le noir et le blanc ne sont pas des couleurs de texte');
+}
+console.log('paper.js : polices, couleurs, images OK');
+
+// ── Les images des textes (images.js), et ce que texts.js en sait ──────────
+{
+  const P = await import('../paper.js');
+  const T = await import('../texts.js');
+  const I = await import('../images.js');
+  class Bytes { constructor(u) { this.u = u; } static fromUint8Array(u) { return new Bytes(u.slice()); } toUint8Array() { return this.u; } }
+  const cloud = new Map();
+  const deep = (a, b) => { const o = { ...a }; for (const [k, v] of Object.entries(b)) o[k] = v && typeof v === 'object' && !(v instanceof Bytes) && !Array.isArray(v) ? deep(o[k] || {}, v) : v; return o; };
+  const snapOf = p => ({ id: p.split('/').pop(), exists: () => cloud.has(p), data: () => cloud.get(p) });
+  let writes = 0;
+  const fs = {
+    Bytes,
+    doc: (db, ...segs) => ({ path: segs.join('/') }), collection: (db, ...segs) => ({ path: segs.join('/') }),
+    setDoc: async (ref, data, o) => { writes++; cloud.set(ref.path, o && o.merge ? deep(cloud.get(ref.path) || {}, data) : { ...data }); },
+    deleteDoc: async ref => { cloud.delete(ref.path); },
+    getDoc: async ref => snapOf(ref.path),
+    getDocs: async c => ({ docs: [...cloud.keys()].filter(p => p.startsWith(c.path + '/') && p.split('/').length === c.path.split('/').length + 1).map(snapOf) }),
+  };
+  let clock = 1e9;
+  const now = () => ++clock;
+  // Une « image » de n octets : une vraie en-tête PNG, puis du remplissage
+  const png = n => { const b = new Uint8Array(n); b.set([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]); b[n - 1] = n % 251; return b; };
+  const reduce = async blob => ({ bytes: png(blob.n), type: 'image/png', w: 800, h: 400 });
+  const make = (uid, more = {}) => { const im = I.createImages({ fs, db: {}, uid, now, reduce, ...more }); im.setMode('device'); return im; };
+
+  // Ce qu'un fichier dit de lui-même (lieu, date, appareil) est retiré : un PNG sans qu'un point change, un JPEG en le redessinant
+  const seg = (m, ...body) => [0xFF, m, 0, body.length + 2, ...body];
+  const jpg = (...segs) => new Uint8Array([0xFF, 0xD8, ...segs.flat(), 0xFF, 0xDA, 0, 4, 1, 2, 0xFF, 0xE1, 0, 2, 0xFF, 0xD9]);
+  const chunk = (name, n) => [0, 0, 0, n, ...[...name].map(x => x.charCodeAt(0)), ...Array(n).fill(7), 1, 2, 3, 4];
+  const pngOf = (...names) => new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, ...names.flatMap(n => chunk(n, 6))]);
+  const plain = jpg(seg(0xE0, 1, 2), seg(0xDB, 3));
+  assert.deepEqual(I.bare(plain, 'image/jpeg'), plain, 'rien à retirer : le fichier reste tel quel');
+  assert.equal(I.bare(jpg(seg(0xE0, 1, 2), seg(0xE1, 0x45, 0x78, 0x69, 0x66)), 'image/jpeg'), null, 'Exif : à redessiner');
+  assert.equal(I.bare(jpg(seg(0xED, 0x50)), 'image/jpeg'), null, 'IPTC : à redessiner');
+  const bareOf = (...names) => I.bare(pngOf(...names), 'image/png');
+  assert.deepEqual(bareOf('IHDR', 'PLTE', 'IDAT', 'IEND'), pngOf('IHDR', 'PLTE', 'IDAT', 'IEND'));
+  assert.deepEqual(bareOf('IHDR', 'tEXt', 'IDAT', 'eXIf', 'tIME', 'IEND'), pngOf('IHDR', 'IDAT', 'IEND'));
+  assert.deepEqual(bareOf('IHDR', 'iTXt', 'IDAT', 'IDAT', 'IEND', 'tEXt'), pngOf('IHDR', 'IDAT', 'IDAT', 'IEND'), 'rien après la fin de l\'image');
+  assert.equal(bareOf('IHDR', 'IDAT'), null, 'fichier incomplet');
+  assert.equal(I.bare(pngOf('IHDR', 'IDAT', 'IEND').subarray(0, 40), 'image/png'), null, 'fichier coupé');
+
+  // Sur l'appareil seulement
+  const a = make('moi');
+  const one = await a.add({ n: 1000 });
+  assert.match(one.id, P.IMG_ID);
+  assert.deepEqual([one.w, one.h, await one.state, cloud.size], [800, 400, 'device', 0]);
+  assert.match(await a.url(one.id), /^blob:/);
+  assert.equal(await a.url(one.id), await a.url(one.id), 'une seule adresse par image');
+  assert.equal(await a.url('inconnue12'), '');
+  assert.equal(await a.url('../x'), '');
+
+  // Dans le compte : ce qui était sur l'appareil part, une seule fois
+  a.setMode('account');
+  assert.equal(await a.sync(), 'saved');
+  assert.deepEqual(cloud.get('users/moi/images/_index').s, { [one.id]: 1000 });
+  assert.deepEqual([cloud.get(`users/moi/images/${one.id}`).t, cloud.get(`users/moi/images/${one.id}`).n], ['image/png', 1000]);
+  const before = writes;
+  await a.sync();
+  assert.equal(writes, before, 'déjà dans le compte : rien ne repart');
+  const two = await a.add({ n: 2000 });
+  assert.equal(await two.state, 'saved');
+  // Un autre appareil la retrouve
+  const b = make('moi');
+  assert.equal((await b.many([one.id])).size, 0, 'sans compte, elle n\'est pas là');
+  b.setMode('account');
+  const got = await b.many([one.id, two.id, one.id, 'absente123']);
+  assert.deepEqual([[...got.keys()], got.get(one.id).bytes.length, got.get(two.id).type], [[one.id, two.id], 1000, 'image/png']);
+
+  // La place du compte est comptée ; ce qui ne sert plus à aucun texte est retiré d'abord, jamais dans le doute
+  let used = null;
+  const c = make('plein', { budget: 5000, used: async () => used });
+  c.setMode('account');
+  const olds = [await c.add({ n: 2000 }), await c.add({ n: 2500 })];
+  for (const o of olds) assert.equal(await o.state, 'saved');
+  assert.equal(await (await c.add({ n: 1500 })).state, 'full', 'plus de place : elle reste sur l\'appareil');
+  assert.equal(cloud.has(`users/plein/images/${olds[0].id}`), true, 'une version illisible : on ne retire rien');
+  const c2 = make('plein', { budget: 5000, used: async () => new Set([olds[1].id]) });
+  c2.setMode('account');
+  clock += 25 * 3600000;
+  assert.equal(await (await c2.add({ n: 1500 })).state, 'saved');
+  assert.deepEqual([cloud.has(`users/plein/images/${olds[0].id}`), cloud.has(`users/plein/images/${olds[1].id}`)], [false, true]);
+  assert.equal(cloud.get('users/plein/images/_index').s[olds[0].id], 0);
+
+  // Le ménage : ce dont plus rien ne se sert part, ici et dans le compte ; ce qui peut encore servir attend
+  {
+    const HOUR = 3600000;
+    const keep = new Set();
+    let reads = 0;
+    const inCloud = (...l) => l.map(r => cloud.has(`users/net/images/${r.id}`));
+    const p = make('net', { used: async () => { reads++; return keep; } });
+    p.setMode('account');
+    assert.deepEqual([await p.tidy(), reads], [0, 0], 'aucune image : les textes ne sont même pas relus');
+    const put = async n => { const r = await p.add({ n }); assert.equal(await r.state, 'saved'); return r; };
+    const [kept, cut, seen] = [await put(100), await put(200), await put(300)];
+    keep.add(kept.id);
+    assert.equal(await p.tidy(), 0, 'insérées à l\'instant : leur texte n\'est peut-être pas encore enregistré');
+    clock += 2 * HOUR;
+    await p.url(seen.id);
+    assert.equal(await p.tidy(), 1, 'une image affichée dans cette séance peut encore être recollée');
+    assert.deepEqual(inCloud(kept, cut, seen), [true, true, true], 'le compte attend un jour : un autre appareil l\'a peut-être envoyée avant son texte');
+    clock += 24 * HOUR;
+    assert.equal(await p.tidy(), 1);
+    assert.deepEqual(inCloud(kept, cut, seen), [true, false, true]);
+    // Un texte ou une version viennent d'être supprimés : leurs images partent aussitôt, sauf celles qui servent ailleurs
+    const last = await put(400);
+    assert.equal(await p.tidy([last.id, seen.id, kept.id]), 2);
+    assert.deepEqual(inCloud(kept, seen, last), [true, false, false]);
+    assert.deepEqual([...(await p.many([kept.id, seen.id, last.id])).keys()], [kept.id]);
+    // Dans le doute (hors ligne, texte illisible), rien ne part
+    const doubt = make('net', { used: async () => { throw new Error('hors ligne'); } });
+    doubt.setMode('account');
+    const { warn } = console;
+    console.warn = () => {};
+    assert.equal(await doubt.tidy([kept.id]), -1);
+    console.warn = warn;
+    assert.deepEqual(inCloud(kept), [true]);
+    // Un appareil qui n'a pas encore reçu le texte où elle sert l'efface du compte : elle y retourne
+    const far = make('net', { used: async () => new Set() });
+    far.setMode('account');
+    assert.equal(await far.tidy(), 1);
+    assert.deepEqual(inCloud(kept), [false]);
+    p.setMode('device'); p.setMode('account');
+    assert.equal(await p.sync(), 'saved');
+    assert.deepEqual(inCloud(kept), [true]);
+  }
+
+  // Sauvegarde et restauration
+  const file = JSON.parse(JSON.stringify(await a.dump([one.id, 'absente123'])));
+  assert.deepEqual(Object.keys(file), [one.id]);
+  const d = make('neuf');
+  assert.equal(await d.restore({ ...file, 'mauvaise1': { t: 'image/png', b: btoa('<svg onload=alert(1)>') }, '../x': file[one.id] }), 1, 'une fausse image n\'entre pas');
+  assert.deepEqual((await d.many([one.id])).get(one.id).bytes, png(1000));
+
+  // Tout s'efface quand on le demande
+  await a.wipeCloud();
+  assert.deepEqual([...cloud.keys()].filter(k => k.startsWith('users/moi/')), []);
+  await a.wipeLocal();
+  a.setMode('device');
+  assert.equal((await a.many([one.id])).size, 0);
+
+  // Les textes : une image seule compte comme un texte ; les versions gardent leurs images ; « Enregistrer »
+  const tx = T.createTexts({ fs, db: {}, uid: 'moi', dev: 'appareila', now });
+  await tx.open();
+  await tx.setMode('account');
+  const fig = id => ({ type: 'figure', attrs: { id, w: 100, align: null, nw: 800, nh: 400, alt: '' } });
+  const para = text => ({ type: 'paragraph', attrs: { align: null }, content: [{ type: 'text', text }] });
+  const put = (content, w) => tx.save('c1', { doc: { type: 'doc', content }, w, c: w, title: 'Images' });
+  await put([fig('imageaaaaa')], 0);
+  assert.ok(await tx.snapshot('c1', 'auto'), 'un texte fait d\'une seule image a une version');
+  await tx.push('c1');
+  assert.equal(cloud.get('users/moi/texts/c1').v, 3, 'une version du site qui ne connaît pas les images n\'y touchera pas');
+  await put([para('Texte.')], 1);
+  await tx.push('c1');
+  assert.equal(cloud.get('users/moi/texts/c1').v, 1);
+  assert.deepEqual([...await tx.imagesUsed()], ['imageaaaaa'], 'retirée du texte, elle sert encore à une version');
+  assert.equal(await tx.snapshot('c1', 'save') === null, false);
+  assert.equal(await tx.snapshot('c1', 'save'), null, 'enregistrer deux fois le même texte ne fait pas deux versions');
+  assert.deepEqual((await tx.versions('c1')).map(v => v.k), ['save', 'auto']);
+  await put([para('Texte, encore.')], 2);
+  await tx.snapshot('c1', 'auto');
+  await tx.snapshot('c1', 'save');
+  assert.deepEqual((await tx.versions('c1')).map(v => v.k), ['save', 'save', 'auto'], 'une version automatique enregistrée à la main devient un enregistrement');
+  await tx.push('c1');
+  const other = T.createTexts({ fs, db: {}, uid: 'moi', dev: 'appareilb', now });
+  await other.open();
+  await other.setMode('account');
+  await other.refresh('c1');
+  assert.deepEqual((await other.versions('c1')).map(v => v.k), ['save', 'save', 'auto']);
+  assert.deepEqual([...await other.imagesUsed()], ['imageaaaaa'], 'les versions restées dans le compte comptent aussi');
+  // Un texte supprimé rend les images qu'il montrait, versions comprises ; une version supprimée, les siennes
+  const away = T.createTexts({ fs, db: {}, uid: 'parti', dev: 'appareila', now });
+  await away.open();
+  await away.setMode('account');
+  const put2 = (content, w) => away.save('c9', { doc: { type: 'doc', content }, w, c: w, title: 'Parti' });
+  await put2([para('Un.'), fig('imagebbbbb')], 1);
+  const v1 = await away.snapshot('c9', 'save');
+  await put2([para('Un, deux.'), fig('imageccccc')], 2);
+  await away.snapshot('c9', 'save');
+  await put2([para('Un, deux, trois.'), fig('imageddddd')], 3);
+  await away.push('c9');
+  assert.deepEqual(await away.removeVersion('c9', v1.id), ['imagebbbbb']);
+  assert.deepEqual((await away.remove('c9')).sort(), ['imageccccc', 'imageddddd']);
+  assert.deepEqual([...cloud.keys()].filter(k => k.startsWith('users/parti/')), []);
+  for (const [k, v] of cloud) if (/\/v\//.test(k)) cloud.set(k, { ...v, v: 99 });
+  const third = T.createTexts({ fs, db: {}, uid: 'moi', dev: 'appareilc', now });
+  await third.open();
+  await third.setMode('account');
+  assert.equal(await third.imagesUsed(), null, 'une version illisible : on ne sait pas, on ne retire rien');
+
+  // Dans chaque tranche de l'historique, un enregistrement passe avant une version automatique
+  const HOUR = 3600000;
+  const t0 = 1e12;
+  const list = [['auto', 5 * HOUR], ['save', 5 * HOUR + 60000], ['auto', 5 * HOUR + 120000]].map(([k, age], i) => ({ id: 'v' + String(i).padStart(8, '0'), t: t0 - age, w: 1, n: '', k }));
+  const gone = T.thinVersions(list, t0);
+  assert.ok(gone.length >= 1 && !gone.includes(list[1].id), 'l\'enregistrement reste');
+  const many = Array.from({ length: 60 }, (_, i) => ({ id: 'w' + String(i).padStart(8, '0'), t: t0 - i * 60000, w: 1, n: '', k: i % 3 ? 'auto' : 'save' }));
+  const left = many.filter(v => !T.thinVersions(many, t0).includes(v.id));
+  assert.equal(left.length, T.MAX_VERSIONS);
+  assert.equal(left.filter(v => v.k === 'save').length, 20, 'les enregistrements partent en dernier');
+}
+console.log('images.js : images des textes OK');
