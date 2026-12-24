@@ -18,10 +18,10 @@
 ============================================================ */
 import * as FS from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
 import { todayKey, isDayKey, diffDays, clamp } from './core.js';
-import { isoWeek, gradeFor, promoLead, rankTitle, randomPseudonym } from './humour.js';
+import { isoWeek, gradeFor, promoLead, rankTitle, randomPseudonym, typo } from './humour.js';
 import { initials } from './visuals.js';
 import { wordsFor } from './work.js';
-import { createSocial, KINDS, TAGS, REACTIONS, LIMITS, ago, cleanText } from './social.js';
+import { createSocial, KINDS, TAGS, LIMITS, ago, agoShort, cleanText } from './social.js';
 
 const { doc, getDoc, setDoc, deleteDoc, collection, getDocs, query, orderBy, limit } = FS;
 
@@ -40,6 +40,11 @@ const numIn = (v, min, max) => clamp(Number.isFinite(Number(v)) ? Number(v) : 0,
 const capFirst = t => (t ? t[0].toUpperCase() + t.slice(1) : '');
 const plural = (n, one, many) => `${n}\u00A0${n > 1 ? many : one}`;
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+/** La photo d'une salle (dossier photos/) : une par type d'écrit, une pour tout le monde. */
+const photo = kind => `photos/${KINDS.includes(kind) ? kind : 'promo'}`;
+/** Une teinte par membre, toujours la même : dans une discussion, on suit qui parle sans relire les noms. */
+const tone = id => { let h = 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 5; };
+const wait = ms => new Promise(r => setTimeout(r, ms));
 
 /** Une fiche lue dans Firestore est une donnée extérieure : on la remet au propre. */
 export function cleanProfile(id, d) {
@@ -112,13 +117,19 @@ export function createPromo(ctx) {
   let feed = { key: null, posts: [], last: '', more: false, at: 0, error: false, loading: false };
   let feedReq = 0;
   let moreBusy = false;
-  const threads = new Map();   // identifiant de publication → { list: réponses, ou null pendant la lecture }
+  const lists = new Map();     // publication → ses réponses déjà lues (la discussion se rouvre aussitôt)
+  const lasts = new Map();     // publication → { key, reply } : l'aperçu de sa dernière réponse
+  const drafts = new Map();    // publication → réponse commencée, pas encore envoyée
+  let talk = null;             // la discussion ouverte : { id, post, list (ou null), sure, sending, stop }
+  let composing = false;       // le champ « Publier » est déplié
+  let eye = null;              // ce qui entre à l'écran : aperçus à lire, suite du fil à charger
   let tag = '';
   let admin = false;
   let news = null;
   let newsAt = 0;
   let poll = null;
   let menuPost = null;
+  let menuReply = null;
   let reportOf = null;
   let modList = [];
   let busy = false;
@@ -148,7 +159,9 @@ export function createPromo(ctx) {
     clearInterval(poll); poll = null;
     available = null; mode = null; modeSure = false; me = null; list = []; listAt = 0; lastPublished = ''; myCheers = 0;
     room = ''; pane = 'fil'; feed = { key: null, posts: [], last: '', more: false, at: 0, error: false, loading: false }; feedReq++;
-    threads.clear(); tag = ''; admin = false; news = null; newsAt = 0; menuPost = null; reportOf = null; modList = []; busy = false;
+    if (talk) talk.sure = false;   // on s'en va : plus rien à retenir
+    ui.closeModal('talkModal'); closeTalk(); lists.clear(); lasts.clear(); drafts.clear(); composing = false;
+    tag = ''; admin = false; news = null; newsAt = 0; menuPost = null; menuReply = null; reportOf = null; modList = []; busy = false;
     social.reset();
     document.querySelectorAll('[data-view="promo"]').forEach(b => b.classList.remove('has-news'));
     ready = new Promise(r => { readyResolve = r; });
@@ -443,6 +456,7 @@ export function createPromo(ctx) {
     if (KINDS.includes(room) && room !== p.kind) return;
     if (!feed.posts.some(x => x.id === p.id)) feed.posts.unshift(p);
     renderFeed();
+    flash(p.id);
   }
 
   /**
@@ -479,7 +493,9 @@ export function createPromo(ctx) {
       const p = await social.publish({ text, tag, stats, profile: myProfile() });
       input.value = '';
       tag = '';
+      composing = false;
       $('promoStats').checked = false;
+      if (document.activeElement === input) input.blur();
       renderComposer();
       addToFeed(p);
       ui.toast('Publié dans le fil.', 'success');
@@ -609,8 +625,10 @@ export function createPromo(ctx) {
     if (available !== true) return;
     if (!modeSure) { await findMode(uid()); notify(); }
     render();
+    showRoom();
     await loadList(false);
     render();
+    showRoom();
     if (v2()) {
       loadFeed();
       loadNews(false);
@@ -639,6 +657,9 @@ export function createPromo(ctx) {
     return p.kind === room;
   }
 
+  /** Le visage d'un membre : ses initiales, sur sa teinte. */
+  const face = (id, name, cls = '') => `<span class="avatar tone-${tone(id)}${cls}" aria-hidden="true">${esc(initials(name))}</span>`;
+
   function renderMe() {
     const el = $('promoMe');
     if (!el) return;
@@ -647,8 +668,9 @@ export function createPromo(ctx) {
     $('promoCompose').classList.toggle('hidden', !(v2() ? canWrite() : m));
     el.classList.toggle('hidden', !m);
     if (!m) return;
+    ui.setHTML('promoFace', face(m.id, m.name));
     const cheers = myCheers > 0 ? ` · ${myCheers} encouragement${myCheers > 1 ? 's' : ''} cette semaine` : '';
-    el.innerHTML = `<div class="pm-top"><span class="avatar" aria-hidden="true">${esc(initials(m.name))}</span>
+    el.innerHTML = `<div class="pm-top">${face(m.id, m.name)}
         <div><div class="pm-who">${esc(m.name)}</div>
         <div class="pm-stats">${m.pct}\u00A0% · ${fmt1(m.weekPages)} p. cette semaine · ${m.streak} jour${m.streak > 1 ? 's' : ''} d'affilée${cheers}</div></div></div>
       <div class="pm-links">
@@ -664,6 +686,7 @@ export function createPromo(ctx) {
     if (el) el.classList.toggle('hidden', !(v2() && admin));
   }
 
+  /** Les salles, chacune avec sa photo, son nom et combien on y est. */
   function renderRooms(all) {
     $('promoRooms').classList.toggle('hidden', !v2());
     $('promoPanes').classList.toggle('hidden', !v2());
@@ -671,30 +694,68 @@ export function createPromo(ctx) {
     const counts = {};
     for (const p of all) counts[p.kind] = (counts[p.kind] || 0) + 1;
     const mineKind = ctx.kind();
-    const chips = [['', 'Tout le monde', all.length]];
-    for (const k of KINDS) if (counts[k] || k === mineKind) chips.push([k, wordsFor(k).room, counts[k] || 0]);
-    if (me) chips.push(['subs', 'Abonnements', Object.keys(following()).length]);
-    if (!chips.some(c => c[0] === room)) room = '';
-    ui.setHTML('promoRooms', chips.map(([k, label, n]) =>
-      `<button type="button" class="room${room === k ? ' active' : ''}" aria-pressed="${room === k}" onclick="promoDo('room', '${k}')">${esc(label)}${n ? ` <span class="room-n">${n}</span>` : ''}</button>`).join(''));
+    const rooms = [['', 'Tout le monde', all.length]];
+    for (const k of KINDS) if (counts[k] || k === mineKind) rooms.push([k, wordsFor(k).room, counts[k] || 0]);
+    if (me) rooms.push(['subs', 'Abonnements', Object.keys(following()).length]);
+    if (!rooms.some(c => c[0] === room)) room = '';
+    ui.setHTML('promoRooms', rooms.map(([k, label, n]) =>
+      `<button type="button" class="room${room === k ? ' active' : ''}" aria-pressed="${room === k}" onclick="promoDo('room', '${k}')">
+        <span class="room-ph">${k === 'subs' ? ui.icon('users') : `<img src="${photo(k)}-s.webp" alt="" width="240" height="240" loading="lazy" decoding="async" />`}</span>
+        <span class="room-t"><span class="room-name">${esc(label)}</span>${n ? ` <span class="room-n">${k === 'subs' ? plural(n, 'suivi', 'suivis') : plural(n, 'membre', 'membres')}</span>` : ''}</span></button>`).join(''));
     document.querySelectorAll('#promoPanes .seg-btn').forEach(b => {
       b.classList.toggle('active', b.dataset.pane === pane);
       b.setAttribute('aria-pressed', String(b.dataset.pane === pane));
     });
   }
+  /** Sur téléphone la rangée des salles défile : celle où l'on est reste sous les yeux. */
+  function showRoom() {
+    const row = $('promoRooms');
+    const on = row && row.querySelector('.room.active');
+    if (on && row.scrollWidth > row.clientWidth) row.scrollLeft = on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2;
+  }
 
+  /** En haut de la page : la photo de la salle, son nom, qui s'y trouve. */
+  function renderCover(all) {
+    const inKind = v2() && KINDS.includes(room);
+    ui.setText('promoTitle', inKind ? wordsFor(room).room : v2() && room === 'subs' ? 'Abonnements' : 'La promo');
+    const img = $('promoPhoto');
+    const src = `${photo(inKind ? room : '')}.webp`;
+    if (img.getAttribute('src') !== src) img.setAttribute('src', src);
+    const pages = all.reduce((s, p) => s + weekPagesOf(p), 0);
+    ui.setText('promoFacts', [
+      v2() && room === 'subs' ? plural(Object.keys(following()).length, 'membre suivi', 'membres suivis') : plural(all.length, 'membre', 'membres'),
+      pages > 0 ? `${fmt1(pages)}\u00A0page${pages >= 2 ? 's' : ''} cette semaine` : '',
+    ].filter(Boolean).join(' · '));
+  }
+
+  /** Le champ « Publier » : une ligne au repos, ses outils quand on s'en sert. */
   function renderComposer() {
     const input = $('promoText');
+    const open = !v2() || composing;
     input.maxLength = v2() ? LIMITS.post : 240;
-    input.rows = v2() ? 3 : 2;
-    $('promoTools').classList.toggle('hidden', !v2());
+    $('promoCompose').classList.toggle('open', open);
+    $('promoTools').classList.toggle('hidden', !v2() || !open);
+    $('promoSend').classList.toggle('hidden', !open);
     $('promoCharter').classList.toggle('hidden', !(v2() && me && me.cg !== 1));
+    grow(input);
     if (!v2()) return;
     document.querySelectorAll('#promoTags .tag-btn').forEach(b => {
       b.classList.toggle('active', b.dataset.tag === tag);
       b.setAttribute('aria-pressed', String(b.dataset.tag === tag));
     });
     ui.setText('promoCount', `${input.value.length}\u00A0/\u00A0${LIMITS.post}`);
+  }
+  /** Un champ de texte qui prend la hauteur de ce qu'on y écrit. */
+  function grow(t) {
+    t.style.height = 'auto';
+    if (t.scrollHeight) t.style.height = `${t.scrollHeight + t.offsetHeight - t.clientHeight}px`;
+  }
+  function compose(on) {
+    if (on === composing || !v2()) return;
+    // Un clic ailleurs ne replie que ce qui est vide
+    if (!on && ($('promoText').value.trim() || tag)) return;
+    composing = on;
+    renderComposer();
   }
 
   function render() {
@@ -703,6 +764,7 @@ export function createPromo(ctx) {
     const everybody = everyone();
     renderRooms(everybody);
     const all = everybody.filter(inRoom);
+    renderCover(all);
     const w = isoWeek();
     ui.setText('promoWeek', `semaine ${w.week}`);
     // Avant le fil, la phrase d'accueil reste celle des doctorant·es ; ensuite elle suit la salle
@@ -712,6 +774,10 @@ export function createPromo(ctx) {
     renderSide();
     renderComposer();
     renderBell();
+    // Fil ouvert : chaque publication est une carte ; dans la promo d'origine, les notes tiennent dans une seule
+    $('paneFil').classList.toggle('card', !v2());
+    $('paneFil').classList.toggle('open-feed', v2());
+    $('viewPromo').dataset.pane = v2() ? pane : 'all';
     $('paneFil').classList.toggle('hidden', v2() && pane !== 'fil');
     $('paneRank').classList.toggle('hidden', v2() && pane !== 'rank');
     $('paneMembers').classList.toggle('hidden', !(v2() && pane === 'members'));
@@ -725,7 +791,7 @@ export function createPromo(ctx) {
         const meta = profileMeta(p, v2() && !KINDS.includes(room));
         return `<li><button type="button" class="rank-item${i === 0 ? ' top1' : ''}${p.id === id ? ' me' : ''}" onclick="openFellow('${esc(p.id)}')">
             <span class="rk-pos" aria-hidden="true">${i + 1}</span>
-            <span class="avatar" aria-hidden="true">${esc(initials(p.name))}</span>
+            ${face(p.id, p.name)}
             <span class="rk-who"><span class="rk-name">${esc(p.name)}${p.id === id ? ' (vous)' : ''}</span>${meta ? `<span class="rk-meta">${esc(meta)}</span>` : ''}${title ? `<span class="rk-title">${title}</span>` : ''}</span>
             <span class="rk-pages">+${fmt1(weekPagesOf(p))}\u00A0p.</span>
             <span class="rk-bar meter"><span class="meter-fill" style="width:${Math.round((weekPagesOf(p) / max) * 100)}%"></span></span>
@@ -775,7 +841,7 @@ export function createPromo(ctx) {
     ui.setText('promoMembersSub', plural(sorted.length, 'membre', 'membres'));
     ui.setHTML('promoMembers', sorted.length ? sorted.map(p => `<li class="member">
         <button type="button" class="member-main" onclick="openFellow('${esc(p.id)}')">
-          <span class="avatar" aria-hidden="true">${esc(initials(p.name))}</span>
+          ${face(p.id, p.name)}
           <span class="member-who"><span class="member-name">${esc(p.name)}${p.id === id ? ' (vous)' : ''}</span>
             <span class="member-meta">${esc(profileMeta(p, true))}</span>${p.bio ? `<span class="member-bio">${esc(p.bio)}</span>` : ''}</span>
           <span class="member-pct">${p.pct}\u00A0%</span>
@@ -811,8 +877,15 @@ export function createPromo(ctx) {
     renderFeed();
   }
 
+  function refresh() {
+    $('promoNew').classList.add('hidden');
+    $('promoPanes').scrollIntoView({ block: 'start' });
+    loadFeed({ force: true });
+  }
+
   /** Y a-t-il du nouveau en tête du fil ? (une lecture par minute, promo affichée et onglet visible) */
   async function peek() {
+    tick();
     if (!v2() || !ctx.visible() || document.hidden || room === 'subs' || feed.key !== room || feed.error || feed.loading) return;
     try {
       const top = await social.newest(room);
@@ -820,218 +893,480 @@ export function createPromo(ctx) {
     } catch { /* la prochaine fois */ }
   }
 
+  /** Un message tel qu'il s'affiche : jamais interprété, et ses « ? » ne passent pas seuls à la ligne. */
+  const say = text => esc(typo(text));
   const nameOf = p => { const prof = byId(p.uid); return prof ? prof.name : p.name; };
-  function metaOf(p) {
-    const prof = byId(p.uid);
-    return [wordsFor(p.kind).Short, prof && prof.field].filter(Boolean).join(' · ');
+  const when = at => `<time data-at="${at}" title="${esc(ago(at, social.now()))}">${esc(agoShort(at, social.now()))}</time>`;
+  /** L'heure des publications avance avec la montre, sans relire le fil. */
+  function tick() {
+    document.querySelectorAll('#viewPromo [data-at], #talkModal [data-at]').forEach(t => {
+      const s = agoShort(Number(t.dataset.at), social.now());
+      if (t.textContent !== s) t.textContent = s;
+    });
   }
 
-  function postHTML(p) {
-    const id = uid();
-    const own = p.uid === id;
+  const likeLabel = p => `${p.mine ? 'Retirer mon cœur' : 'Mettre un cœur'}${p.total ? ` (${p.total})` : ''}`;
+  const talkLabel = p => (p.replies ? `Ouvrir la discussion : ${plural(p.replies, 'réponse', 'réponses')}` : 'Répondre');
+  /** Deux gestes, et deux seulement : le cœur et la bulle. */
+  const gestures = p => `<div class="post-foot">
+      <button type="button" class="post-like${p.mine ? ' on' : ''}" data-like="${p.id}" aria-pressed="${!!p.mine}" aria-label="${likeLabel(p)}" onclick="promoDo('like', '${p.id}')">${ui.icon('heart')}<span class="n">${p.total || ''}</span></button>
+      <button type="button" class="post-talk" data-talk="${p.id}" aria-label="${talkLabel(p)}" onclick="promoDo('talk', '${p.id}', true)">${ui.icon('bubble')}<span class="n">${p.replies || ''}</span></button>
+    </div>`;
+
+  function headHTML(p) {
+    const own = p.uid === uid();
+    const name = nameOf(p);
     const label = TAG_LABEL[p.tag];
+    return `<header class="post-head">
+        <button type="button" class="post-avatar" onclick="openFellow('${esc(p.uid)}')" aria-label="Fiche de ${esc(name)}">${face(p.uid, name)}</button>
+        <div class="post-who">
+          <p class="post-by"><button type="button" class="post-name" onclick="openFellow('${esc(p.uid)}')">${esc(name)}${own ? ' (vous)' : ''}</button> <span class="post-in">dans <button type="button" class="post-room" onclick="promoDo('room', '${p.kind}')">${esc(wordsFor(p.kind).room)}</button></span></p>
+          <p class="post-meta">${label ? `<span class="post-tag tag-${p.tag}">${label}</span> · ` : ''}${when(p.at)}</p>
+        </div>
+        <button type="button" class="post-more" aria-label="Autres actions pour cette publication" onclick="promoDo('menu', '${p.id}')">${ui.icon('more')}</button>
+      </header>`;
+  }
+  function statsHTML(p) {
     const st = p.stats ? [
       p.stats.pct !== null ? `${p.stats.pct}\u00A0%` : '',
       p.stats.pages ? `+${fmt1(p.stats.pages)}\u00A0p.` : '',
       p.stats.streak ? `${p.stats.streak} jour${p.stats.streak > 1 ? 's' : ''} d'affilée` : '',
     ].filter(Boolean) : [];
-    const open = threads.has(p.id);
-    const name = nameOf(p);
-    const reacts = REACTIONS.map(([code, text]) =>
-      `<button type="button" class="react${p.mine === code ? ' on' : ''}" aria-pressed="${p.mine === code}" data-react="${code}" onclick="promoDo('react', '${p.id}', '${code}')">${text}${p.reactions[code] ? ` <b>${p.reactions[code]}</b>` : ''}</button>`).join('');
-    return `<article class="post${own ? ' mine' : ''}" data-post="${p.id}">
-        <header class="post-head">
-          <button type="button" class="post-avatar" onclick="openFellow('${esc(p.uid)}')" aria-label="Fiche de ${esc(name)}"><span class="avatar" aria-hidden="true">${esc(initials(name))}</span></button>
-          <div class="post-who">
-            <button type="button" class="post-name" onclick="openFellow('${esc(p.uid)}')">${esc(name)}${own ? ' (vous)' : ''}</button>
-            <span class="post-meta">${esc(metaOf(p))} · ${esc(ago(p.at, social.now()))}</span>
-          </div>
-          <button type="button" class="post-more" aria-label="Autres actions pour cette publication" onclick="promoDo('menu', '${p.id}')">${ui.icon('more')}</button>
-        </header>
-        ${label ? `<span class="chip post-tag tag-${p.tag}">${label}</span>` : ''}
-        <p class="post-text">${esc(p.text)}</p>
-        ${st.length ? `<p class="post-stats">${st.map(s => `<span>${s}</span>`).join('')}</p>` : ''}
-        <footer class="post-foot">
-          <div class="reacts" role="group" aria-label="Réagir">${reacts}</div>
-          <button type="button" class="link-btn post-replies" aria-expanded="${open}" onclick="promoDo('thread', '${p.id}')">${p.replies ? plural(p.replies, 'réponse', 'réponses') : 'Répondre'}</button>
-        </footer>
-        <div class="thread${open ? '' : ' hidden'}">${open ? threadHTML(p) : ''}</div>
+    return st.length ? `<p class="post-stats">${st.map(s => `<span>${s}</span>`).join('')}</p>` : '';
+  }
+
+  /** La dernière réponse, en bulle, sous la publication : on voit qu'on se parle, et un geste ouvre la suite. */
+  function lastHTML(p) {
+    if (!p.replies) return '';
+    const got = lasts.get(p.id);
+    const r = got && got.key === lastKey(p) ? got.reply : undefined;
+    if (r === null || (r && isMuted(r.uid))) return p.replies > 1 || r === null ? `<button type="button" class="post-last bare" onclick="promoDo('talk', '${p.id}')"><span class="post-all">${plural(p.replies, 'réponse', 'réponses')}</span></button>` : '';
+    const name = r ? (byId(r.uid) || r).name : '';
+    return `<button type="button" class="post-last" aria-label="${talkLabel(p)}" onclick="promoDo('talk', '${p.id}')">
+        ${r ? face(r.uid, name, ' avatar-sm') : '<span class="avatar avatar-sm"></span>'}
+        <span class="bubble">${r ? `<b>${esc(name)}</b><span class="bubble-t">${say(r.text)}</span>` : '<span class="bubble-t wait">…</span>'}</span>
+        ${p.replies > 1 ? `<span class="post-all">Voir les ${p.replies} réponses</span>` : ''}
+      </button>`;
+  }
+  const lastKey = p => `${p.lc}/${p.replies}`;
+
+  function postHTML(p) {
+    return `<article class="post${p.uid === uid() ? ' mine' : ''}" data-post="${p.id}">
+        ${headHTML(p)}
+        <div class="post-body" onclick="promoDo('tap', '${p.id}', event)">
+          <p class="post-text">${say(p.text)}</p>
+          <button type="button" class="link-btn post-full hidden" onclick="promoDo('full', '${p.id}')">Lire la suite</button>
+          ${statsHTML(p)}
+        </div>
+        ${gestures(p)}
+        ${lastHTML(p)}
       </article>`;
   }
 
-  function threadHTML(p) {
-    const th = threads.get(p.id);
-    const id = uid();
-    const items = !th || th.list === null ? '<p class="thread-wait">Lecture des réponses…</p>'
-      : `<ul class="replies">${th.list.filter(r => !isMuted(r.uid)).map(r => {
-        const own = r.uid === id;
-        const prof = byId(r.uid);
-        const name = prof ? prof.name : r.name;
-        const drop = own || p.uid === id || admin;
-        return `<li class="reply" data-reply="${r.id}">
-            <span class="avatar avatar-sm" aria-hidden="true">${esc(initials(name))}</span>
-            <div class="reply-body">
-              <div class="reply-head"><button type="button" onclick="openFellow('${esc(r.uid)}')">${esc(name)}${own ? ' (vous)' : ''}</button> · ${esc(ago(r.at, social.now()))}</div>
-              <p class="reply-text">${esc(r.text)}</p>
-              <div class="reply-actions">${drop ? `<button type="button" class="link-btn" onclick="promoDo('dropReply', '${p.id}', '${r.id}')">Supprimer</button>` : ''}${own ? '' : `<button type="button" class="link-btn" onclick="promoDo('reportReply', '${p.id}', '${r.id}')">Signaler</button>`}</div>
-            </div>
-          </li>`;
-      }).join('')}</ul>`;
-    const form = canWrite()
-      ? `<div class="reply-form">
-           <textarea class="form-control" rows="1" maxlength="${LIMITS.reply}" placeholder="Votre réponse" aria-label="Répondre à ${esc(nameOf(p))}" data-reply-input="${p.id}"></textarea>
-           <button type="button" class="btn btn-dark btn-sm" onclick="promoDo('reply', '${p.id}')">Répondre</button>
-         </div>`
-      : `<p class="thread-join"><button type="button" class="link-btn" onclick="${me ? 'promoDo(\'charter\')' : 'openPromoProfile()'}">${me ? 'Acceptez la charte' : 'Rejoignez la promo'}</button> pour répondre.</p>`;
-    return items + form;
+  /** Un texte long s'arrête à quelques lignes ; « Lire la suite » n'apparaît que s'il en reste. */
+  function clampTexts(root) {
+    root.querySelectorAll('.post-body').forEach(b => {
+      const t = b.querySelector('.post-text');
+      b.querySelector('.post-full').classList.toggle('hidden', t.classList.contains('all') || t.scrollHeight <= t.clientHeight + 4);
+    });
+  }
+  function fullText(id) {
+    const el = document.querySelector(`#promoFeed [data-post="${id}"] .post-text`);
+    if (el) { el.classList.add('all'); clampTexts(el.closest('.post')); }
   }
 
-  /** Ce qui est en cours de saisie dans les réponses survit au réaffichage du fil. */
-  function drafts() {
-    const out = new Map();
-    document.querySelectorAll('#promoFeed [data-reply-input]').forEach(t => { if (t.value) out.set(t.dataset.replyInput, t.value); });
-    return out;
+  /** Ce qui entre à l'écran : l'aperçu de la dernière réponse d'une publication, la suite du fil. */
+  function watchScreen() {
+    if (eye) { eye.disconnect(); eye = null; }
+    if (typeof IntersectionObserver === 'undefined') { feed.posts.forEach(loadLast); return; }
+    eye = new IntersectionObserver(seen => {
+      for (const e of seen) {
+        if (!e.isIntersecting) continue;
+        if (e.target.id === 'promoMore') { loadFeed({ more: true }); continue; }
+        eye.unobserve(e.target);
+        loadLast(feed.posts.find(p => p.id === e.target.dataset.post));
+      }
+    }, { rootMargin: '300px 0px' });
+    document.querySelectorAll('#promoFeed .post').forEach(el => {
+      const p = feed.posts.find(x => x.id === el.dataset.post);
+      if (p && p.replies && (lasts.get(p.id) || {}).key !== lastKey(p)) eye.observe(el);
+    });
+    // (après un échec, la suite attend un geste : pas de nouvel essai en boucle)
+    if (feed.more && !feed.error) eye.observe($('promoMore'));
   }
-  function restore(saved) {
-    for (const [id, v] of saved) {
-      const t = document.querySelector(`#promoFeed [data-reply-input="${id}"]`);
-      if (t) t.value = v;
-    }
+  async function loadLast(p) {
+    if (!p || !p.replies) return;
+    const key = lastKey(p);
+    const got = lasts.get(p.id);
+    if (got && got.key === key) return;
+    lasts.set(p.id, { key, reply: undefined });
+    let reply = null;
+    try { reply = await social.lastReply(p); }
+    catch (e) { warn(e); }
+    if (!lasts.has(p.id)) return;
+    lasts.set(p.id, { key, reply });
+    paintLast(p);
+  }
+  function paintLast(p) {
+    const el = document.querySelector(`#promoFeed [data-post="${p.id}"]`);
+    if (!el) return;
+    const old = el.querySelector('.post-last');
+    if (old) old.remove();
+    el.insertAdjacentHTML('beforeend', lastHTML(p));
   }
 
   function renderFeed() {
     const el = $('promoFeed');
     if (!el || !v2()) return;
     const shown = feed.posts.filter(p => !isMuted(p.uid));
-    const saved = drafts();
-    ui.setText('promoFeedSub', room === 'subs' ? 'Abonnements' : room ? wordsFor(room).room : '');
     let html = shown.map(postHTML).join('');
     if (!html) {
-      html = feed.loading || feed.key === null ? '<p class="promo-empty">Lecture du fil…</p>'
-        : feed.error ? '<p class="promo-empty">Impossible de lire le fil pour le moment. <button type="button" class="link-btn" onclick="promoDo(\'refresh\')">Réessayer</button></p>'
-          : room === 'subs' ? '<p class="promo-empty">Rien ici pour l\'instant. Suivez des membres (bouton « Suivre » sur leur fiche) : leurs publications arriveront dans cette salle.</p>'
-            : `<p class="promo-empty">${canWrite() ? 'Le fil est encore vide ici. Une petite victoire, une question, un coup de mou : lancez-vous.' : me ? 'Le fil est encore vide ici. Acceptez la charte pour écrire la première publication.' : 'Le fil est encore vide ici. Rejoignez la promo pour écrire la première publication.'}</p>`;
+      const empty = feed.loading || feed.key === null ? 'Lecture du fil…'
+        : feed.error ? 'Impossible de lire le fil pour le moment. <button type="button" class="link-btn" onclick="promoDo(\'refresh\')">Réessayer</button>'
+          : room === 'subs' ? 'Rien ici pour l\'instant. Suivez des membres (bouton « Suivre » sur leur fiche) : leurs publications arriveront dans cette salle.'
+            : canWrite() ? 'Le fil est encore vide ici. Une petite victoire, une question, un coup de mou : lancez-vous.' : me ? 'Le fil est encore vide ici. Acceptez la charte pour écrire la première publication.' : 'Le fil est encore vide ici. Rejoignez la promo pour écrire la première publication.';
+      html = `<p class="promo-empty feed-empty">${empty}</p>`;
     }
     // Arrivé au bout du fil : les notes partagées du temps d'avant restent lisibles
     if (!feed.more && !feed.loading && !feed.error && feed.key !== null && room !== 'subs') {
       const old = notesHTML(everyone().filter(inRoom).filter(p => !isMuted(p.id)), uid());
-      if (old) html += `<h3 class="feed-sep">Avant le fil</h3>${old}`;
+      if (old) html += `<div class="feed-old"><h3 class="feed-sep">Avant le fil</h3>${old}</div>`;
     }
+    const long = new Set([...el.querySelectorAll('.post-text.all')].map(t => t.closest('.post').dataset.post));
     el.innerHTML = html;
-    restore(saved);
+    long.forEach(fullText);
+    clampTexts(el);
     $('promoMore').classList.toggle('hidden', !feed.more);
+    watchScreen();
   }
 
-  /** Une seule publication à réafficher (réaction, réponse) : le reste du fil ne bouge pas. */
+  /** Une seule publication à réafficher : le reste du fil ne bouge pas. */
   function renderPost(id) {
     const p = feed.posts.find(x => x.id === id);
     const el = document.querySelector(`#promoFeed [data-post="${id}"]`);
-    if (!p || !el) { renderFeed(); return; }
-    const saved = drafts();
+    if (!p || !el) { if (p) renderFeed(); return; }
+    const all = !!el.querySelector('.post-text.all');
+    const buttons = '.post-foot button, .post-last, .post-name, .post-more';
+    const at = el.contains(document.activeElement) ? [...el.querySelectorAll(buttons)].indexOf(document.activeElement) : -1;
     el.outerHTML = postHTML(p);
-    restore(saved);
+    const now = document.querySelector(`#promoFeed [data-post="${id}"]`);
+    if (all) fullText(id);
+    clampTexts(now);
+    if (at >= 0) { const b = now.querySelectorAll(buttons)[at]; if (b) b.focus({ preventScroll: true }); }
+    if ((lasts.get(id) || {}).key !== lastKey(p)) loadLast(p);
+  }
+  function flash(id) {
+    const el = document.querySelector(`#promoFeed [data-post="${id}"]`);
+    if (!el) return;
+    el.classList.add('flash');
+    setTimeout(() => el.classList.remove('flash'), 1600);
   }
 
   function dropFromFeed(id) {
     feed.posts = feed.posts.filter(p => p.id !== id);
-    threads.delete(id);
+    lists.delete(id); lasts.delete(id); drafts.delete(id);
+    if (talk && talk.id === id) ui.closeModal('talkModal');
     renderFeed();
   }
 
-  async function react(id, code) {
-    const p = feed.posts.find(x => x.id === id);
+  /** La publication, où qu'elle soit affichée : dans le fil, ou ouverte par un lien. */
+  const postOf = id => feed.posts.find(x => x.id === id) || (talk && talk.id === id ? talk.post : null);
+
+  /* ---------- Le cœur ---------- */
+
+  function paintLike(p, pop) {
+    document.querySelectorAll(`[data-like="${p.id}"]`).forEach(b => {
+      b.classList.toggle('on', !!p.mine);
+      b.classList.toggle('pop', !!pop && !!p.mine);
+      b.setAttribute('aria-pressed', String(!!p.mine));
+      b.setAttribute('aria-label', likeLabel(p));
+      b.querySelector('.n').textContent = p.total || '';
+    });
+  }
+  async function like(id) {
+    const p = postOf(id);
     if (!p) return;
     if (!canWrite()) { if (me) openCharter(); else { ui.toast('Rejoignez la promo pour réagir.', ''); openProfile(); } return; }
     const before = { mine: p.mine, reactions: { ...p.reactions }, total: p.total };
-    const next = p.mine === code ? '' : code;
-    if (p.mine) p.reactions[p.mine]--;
-    if (next) p.reactions[next]++;
+    // Un cœur, ou rien. Les « Courage » et « Merci » d'avant comptent comme des cœurs ; le mien se retire de même.
+    const next = p.mine ? '' : 'b';
+    if (p.mine) p.reactions[p.mine]--; else p.reactions.b++;
     p.mine = next;
     p.total = p.reactions.b + p.reactions.c + p.reactions.m;
-    renderPost(id);
+    paintLike(p, true);
     try { await social.react(id, next); }
     catch (e) {
       warn(e);
       if (e && e.code === 'social/gone') { ui.toast(whyNot(e), ''); dropFromFeed(id); return; }
       Object.assign(p, before);
-      renderPost(id);
+      paintLike(p);
       ui.toast(whyNot(e), 'warn');
     }
   }
 
-  async function toggleThread(id, { open = null } = {}) {
-    const p = feed.posts.find(x => x.id === id);
-    if (!p) return;
-    if (threads.has(id) && open !== true) { threads.delete(id); renderPost(id); return; }
-    if (threads.has(id)) return;
-    threads.set(id, { list: p.replies ? null : [] });
-    renderPost(id);
-    if (p.replies) {
-      try {
-        const got = await social.replies(id);
-        if (!threads.has(id)) return;
-        threads.set(id, { list: got });
-        p.replies = got.length;
-      } catch (e) {
-        warn(e);
-        threads.set(id, { list: [] });
-        ui.toast('Impossible de lire les réponses pour le moment.', 'warn');
-      }
-      renderPost(id);
-    }
-    const t = document.querySelector(`#promoFeed [data-reply-input="${id}"]`);
-    if (t && open === null) t.focus({ preventScroll: true });
+  /* ---------- La discussion : une publication, ses réponses en bulles, le champ en bas ---------- */
+
+  const wide = () => typeof matchMedia === 'function' && matchMedia('(hover: hover) and (pointer: fine)').matches;
+
+  /** Un geste sur le texte ouvre la discussion, sauf si l'on était en train de le sélectionner. */
+  function tap(id, e) {
+    if (e && e.target.closest('button, a')) return;
+    if (String(getSelection())) return;
+    openTalk(id);
   }
 
-  async function reply(id) {
-    const p = feed.posts.find(x => x.id === id);
-    const input = document.querySelector(`#promoFeed [data-reply-input="${id}"]`);
-    if (!p || !input) return;
-    const text = cleanText(input.value, LIMITS.reply);
-    if (!text) { input.focus(); return; }
-    if (busy) return;
-    busy = true;
+  async function openTalk(id, writing = false, atEnd = false) {
+    let p = postOf(id);
+    if (!p) { try { p = await social.getPost(id); } catch (e) { warn(e); } }
+    if (!p) { ui.toast(online() ? 'Cette publication n\'existe plus.' : 'Vous êtes hors ligne : la promo attend le réseau.', ''); return; }
+    closeTalk();
+    const known = lists.get(id);
+    talk = { id, post: p, list: known || (p.replies ? null : []), sure: false, sending: null, stop: null, atEnd };
+    renderTalk();
+    ui.openModal('talkModal');
+    const box = $('tkText');
+    box.value = drafts.get(id) || '';
+    grow(box);
+    $('tkBody').scrollTop = 0;
+    if (atEnd && known) toEnd();
+    if (writing && wide() && canWrite()) box.focus({ preventScroll: true });
+    fitTalk();
+    listen(talk);
+  }
+
+  /** La discussion ouverte se met à jour toute seule : les réponses des autres arrivent pendant qu'on lit. */
+  function listen(t) {
+    t.stop = social.watch(t.id, {
+      post(p) {
+        if (talk !== t) return;
+        if (!p) { ui.toast('Cette publication vient d\'être supprimée.', ''); dropFromFeed(t.id); return; }
+        // Le compteur ne recule pas pendant que ma réponse part
+        Object.assign(t.post, p);
+        paintLike(t.post);
+        paintCount(t.post);
+      },
+      replies(list, sure) {
+        if (talk !== t) return;
+        // L'appareil n'en connaît qu'une partie : en ligne, on attend la liste entière
+        if (!sure && !t.sure && list.length < t.post.replies && online()) return;
+        const had = t.sure;
+        const before = t.list ? t.list.length : 0;
+        const low = nearEnd();
+        t.list = list;
+        t.sure = t.sure || sure;
+        lists.set(t.id, list);
+        if (sure) t.post.replies = list.length;
+        renderReplies();
+        paintCount(t.post);
+        if (!had) { if (t.atEnd) toEnd(); }
+        else if (list.length > before) { if (low) toEnd(); else $('tkNew').classList.remove('hidden'); }
+        if (sure && !t.read) { t.read = true; markTalk(t); }
+      },
+      async error(e) {
+        warn(e);
+        if (talk !== t || t.list) return;
+        // Pas d'écoute possible : une lecture simple
+        try { t.list = await social.replies(t.id); lists.set(t.id, t.list); }
+        catch (x) { warn(x); t.failed = true; }
+        if (talk === t) renderReplies();
+      },
+    });
+  }
+
+  /** Ce que j'ai lu n'est plus une nouveauté. */
+  async function markTalk(t, joined = false) {
+    if (!me) return;
     try {
-      if (!await readyToWrite()) return;
-      const r = await social.reply(id, text, myProfile());
-      const th = threads.get(id) || { list: [] };
-      th.list = (th.list || []).concat(r);
-      threads.set(id, th);
-      p.replies = th.list.length;
-      if (p.uid === uid()) social.sawOwnReply(id);
-      const now = document.querySelector(`#promoFeed [data-reply-input="${id}"]`);
-      if (now) now.value = '';
-      renderPost(id);
+      const changed = await social.sawTalk(t.post, { joined });
+      if (changed && news) { news = { ...news, items: news.items.filter(it => !it.post || it.post.id !== t.id) }; renderBell(); }
+    } catch (e) { warn(e); }
+  }
+
+  function closeTalk() {
+    const t = talk;
+    if (!t) return;
+    talk = null;
+    if (t.stop) t.stop();
+    const box = $('tkText');
+    if (box) { const v = box.value; if (v.trim()) drafts.set(t.id, v); else drafts.delete(t.id); }
+    const m = $('talkModal');
+    if (m) { m.style.top = ''; m.style.height = ''; m.style.bottom = ''; }
+    // Le fil reprend ce que la discussion a changé : compteurs, dernière réponse
+    if (t.list && t.sure) lasts.set(t.id, { key: lastKey(t.post), reply: t.list.length ? t.list[t.list.length - 1] : null });
+    if (t.sure) markTalk(t);
+    if (feed.posts.some(p => p.id === t.id)) renderPost(t.id);
+  }
+
+  function renderTalk() {
+    const p = talk.post;
+    ui.setText('tkTitle', wordsFor(p.kind).room);
+    ui.setHTML('tkPost', `${headHTML(p)}<p class="post-text all">${say(p.text)}</p>${statsHTML(p)}${gestures(p)}`);
+    const can = canWrite();
+    $('tkForm').classList.toggle('hidden', !can);
+    $('tkJoin').classList.toggle('hidden', can);
+    if (!can) ui.setHTML('tkJoin', `<button type="button" class="link-btn" onclick="${me ? 'promoDo(\'charter\')' : 'openPromoProfile()'}">${me ? 'Acceptez la charte' : 'Rejoignez la promo'}</button> pour répondre.`);
+    $('tkNew').classList.add('hidden');
+    renderReplies();
+  }
+  function paintCount(p) {
+    document.querySelectorAll(`[data-talk="${p.id}"]`).forEach(b => { b.querySelector('.n').textContent = p.replies || ''; b.setAttribute('aria-label', talkLabel(p)); });
+  }
+
+  /** « @Marge Patiente » ressort dans le texte, quand la personne est dans la discussion. */
+  function withMentions(text, names) {
+    const safe = say(text);
+    if (!names.length || !text.includes('@')) return safe;
+    const alt = names.map(n => say(n).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).sort((a, b) => b.length - a.length).join('|');
+    return safe.replace(new RegExp(`@(?:${alt})(?![\\wÀ-ÿ])`, 'g'), m => `<b class="at">${m}</b>`);
+  }
+
+  function renderReplies() {
+    const t = talk;
+    if (!t) return;
+    const id = uid();
+    if (t.list === null) {
+      ui.setHTML('tkReplies', `<li class="tk-wait">${t.failed ? 'Impossible de lire les réponses pour le moment.' : 'Lecture des réponses…'}</li>`);
+      return;
+    }
+    const shown = t.list.filter(r => !isMuted(r.uid));
+    const names = [...new Set([nameOf(t.post), ...shown.map(r => (byId(r.uid) || r).name)])];
+    let prev = null;
+    let html = shown.map(r => {
+      const own = r.uid === id;
+      const name = (byId(r.uid) || r).name;
+      // Deux réponses de suite de la même personne se lisent d'un trait
+      const again = prev && prev.uid === r.uid && r.at - prev.at < 5 * 60000;
+      prev = r;
+      return `<li class="tk-r${own ? ' own' : ''}${again ? ' again' : ''}" data-reply="${r.id}">
+          ${own ? '' : `<button type="button" class="tk-face" onclick="openFellow('${esc(r.uid)}')" aria-label="Fiche de ${esc(name)}">${face(r.uid, name, ' avatar-sm')}</button>`}
+          <div class="tk-b">
+            <div class="bubble">${own || again ? '' : `<button type="button" class="tk-name" onclick="openFellow('${esc(r.uid)}')">${esc(name)}${r.uid === t.post.uid ? ' <span class="tk-op">a publié</span>' : ''}</button>`}<p class="bubble-t">${withMentions(r.text, names)}</p></div>
+            <p class="tk-meta">${when(r.at)}${!own && canWrite() ? ` · <button type="button" onclick="promoDo('answer', '${r.id}')">Répondre</button>` : ''} <button type="button" class="tk-more" aria-label="${own ? 'Autres actions pour ma réponse' : `Autres actions pour la réponse de ${esc(name)}`}" onclick="promoDo('replyMenu', '${r.id}')">${ui.icon('more')}</button></p>
+          </div>
+        </li>`;
+    }).join('');
+    const s = t.sending;
+    if (s && !shown.some(r => r.uid === id && r.text === s.text && r.at >= s.at - 2000)) {
+      html += `<li class="tk-r own sending"><div class="tk-b"><div class="bubble"><p class="bubble-t">${withMentions(s.text, names)}</p></div><p class="tk-meta">Envoi…</p></div></li>`;
+    }
+    if (!html) html = `<li class="tk-wait">${canWrite() ? 'Personne n\'a encore répondu. Un mot suffit.' : 'Personne n\'a encore répondu.'}</li>`;
+    ui.setHTML('tkReplies', html);
+  }
+
+  const nearEnd = () => { const b = $('tkBody'); return b.scrollHeight - b.scrollTop - b.clientHeight < 90; };
+  function toEnd() {
+    const b = $('tkBody');
+    b.scrollTop = b.scrollHeight;
+    $('tkNew').classList.add('hidden');
+  }
+
+  /** Sur téléphone, le clavier recouvre le bas de l'écran : la fenêtre s'arrête au-dessus de lui. */
+  function fitTalk() {
+    const vv = window.visualViewport;
+    const m = $('talkModal');
+    if (!vv || !talk || m.classList.contains('hidden')) return;
+    if (window.innerWidth > 899) { m.style.top = ''; m.style.height = ''; m.style.bottom = ''; return; }
+    const low = nearEnd();
+    m.style.top = `${vv.offsetTop}px`; m.style.bottom = 'auto'; m.style.height = `${vv.height}px`;
+    if (low) toEnd();
+  }
+
+  /** « Répondre » sous une bulle : le nom de la personne est déjà écrit. */
+  function answer(cid) {
+    const r = talk && talk.list && talk.list.find(x => x.id === cid);
+    if (!r) return;
+    const box = $('tkText');
+    const at = `@${(byId(r.uid) || r).name} `;
+    if (!box.value.includes(at.trim())) box.value = at + box.value;
+    grow(box);
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+  }
+
+  async function reply() {
+    const t = talk;
+    const box = $('tkText');
+    if (!t || t.sending) return;
+    const text = cleanText(box.value, LIMITS.reply);
+    if (!text) { box.focus(); return; }
+    // La réponse s'affiche aussitôt ; elle part pendant ce temps
+    t.sending = { text, at: social.now() };
+    box.value = '';
+    drafts.delete(t.id);
+    grow(box);
+    renderReplies();
+    toEnd();
+    const giveBack = () => {
+      t.sending = null;
+      if (talk === t) { if (!box.value.trim()) { box.value = text; grow(box); } renderReplies(); } else if (!drafts.has(t.id)) drafts.set(t.id, text);
+    };
+    try {
+      if (!await readyToWrite()) { giveBack(); return; }
+      let r;
+      try { r = await social.reply(t.id, text, myProfile()); }
+      catch (e) {
+        // Deux réponses coup sur coup : la seconde attend son tour, sans rien demander
+        if (!e || e.code !== 'social/too-fast' || !(e.wait <= LIMITS.replyGap + 1)) throw e;
+        await wait(e.wait * 1000 + 200);
+        r = await social.reply(t.id, text, myProfile());
+      }
+      t.sending = null;
+      const list = lists.get(t.id) || t.list || [];
+      if (r && !list.some(x => x.id === r.id)) { t.list = list.concat(r); lists.set(t.id, t.list); }
+      t.post.replies = Math.max(t.post.replies, (t.list || []).length);
+      if (r) t.post.lc = r.id;
+      if (talk === t) { renderReplies(); paintCount(t.post); toEnd(); }
+      else { lasts.set(t.id, { key: lastKey(t.post), reply: r }); if (feed.posts.some(p => p.id === t.id)) renderPost(t.id); }
+      markTalk(t, true);
     } catch (e) {
       warn(e);
+      giveBack();
       ui.toast(whyNot(e, 'reply'), 'warn');
-      if (e && e.code === 'social/gone') dropFromFeed(id);
-    } finally { busy = false; }
+      if (e && e.code === 'social/gone') dropFromFeed(t.id);
+    }
   }
 
-  async function dropReply(id, cid) {
-    const p = feed.posts.find(x => x.id === id);
-    const th = threads.get(id);
-    const r = th && th.list && th.list.find(x => x.id === cid);
-    if (!p || !r) return;
+  async function dropReply(r) {
+    const t = talk;
+    if (!t || !r) return;
     if (!confirm(r.uid === uid() ? 'Supprimer votre réponse ?' : `Supprimer la réponse de ${r.name} ?`)) return;
     try {
-      await social.removeReply(id, cid, { own: r.uid === uid() });
-      th.list = th.list.filter(x => x.id !== cid);
-      p.replies = th.list.length;
-      renderPost(id);
+      await social.removeReply(t.id, r.id, { own: r.uid === uid() });
+      if (t.list) { t.list = t.list.filter(x => x.id !== r.id); lists.set(t.id, t.list); t.post.replies = t.list.length; }
+      t.post.lc = r.id;
+      if (talk === t) { renderReplies(); paintCount(t.post); }
     } catch (e) {
       warn(e);
       ui.toast('Suppression impossible pour le moment.', 'warn');
     }
   }
 
-  /* ---------- Le menu d'une publication ---------- */
+  /* ---------- Le menu d'une publication, celui d'une réponse ---------- */
+
+  function showMenu(title, items) {
+    ui.setText('poTitle', title);
+    ui.setHTML('poList', items.map(([a, ic, label, cls]) =>
+      `<button type="button" class="cm-item ${cls}" onclick="promoDo('menuDo', '${a}')">${ui.icon(ic)}<span>${esc(label)}</span></button>`).join(''));
+    ui.openModal('postMenuModal');
+  }
+
+  function replyMenu(cid) {
+    const r = talk && talk.list && talk.list.find(x => x.id === cid);
+    if (!r) return;
+    menuPost = null; menuReply = r;
+    const own = r.uid === uid();
+    const name = nameOf(r);
+    const items = own ? [] : [['profile', 'cap', `Voir la fiche de ${name}`, ''], ['report', 'flag', 'Signaler cette réponse', ''], ['mute', 'x', `Masquer ${name}`, '']];
+    if (own) items.push(['delete', 'trash', 'Supprimer ma réponse', 'cm-danger']);
+    else if (talk.post.uid === uid() || admin) items.push(['delete', 'trash', 'Supprimer cette réponse', 'cm-danger']);
+    if (admin && !own) items.push(['ban', 'alert', `Exclure ${name}`, 'cm-danger']);
+    showMenu(own ? 'Ma réponse' : name, items);
+  }
 
   function postMenu(id) {
-    const p = feed.posts.find(x => x.id === id);
+    const p = postOf(id);
     if (!p) return;
-    menuPost = p;
+    menuPost = p; menuReply = null;
     const own = p.uid === uid();
     const name = nameOf(p);
     const items = [];
@@ -1046,22 +1381,21 @@ export function createPromo(ctx) {
         items.push(['ban', 'alert', `Exclure ${name}`, 'cm-danger']);
       }
     }
-    ui.setText('poTitle', own ? 'Ma publication' : name);
-    ui.setHTML('poList', items.map(([a, ic, label, cls]) =>
-      `<button type="button" class="cm-item ${cls}" onclick="promoDo('menuDo', '${a}')">${ui.icon(ic)}<span>${esc(label)}</span></button>`).join(''));
-    ui.openModal('postMenuModal');
+    showMenu(own ? 'Ma publication' : name, items);
   }
 
   async function menuDo(action) {
-    const p = menuPost;
+    const p = menuPost || menuReply;
+    const r = menuPost ? null : menuReply;
     ui.closeModal('postMenuModal');
     if (!p) return;
     if (action === 'profile') { openFellow(p.uid); return; }
     if (action === 'follow') { follow(p.uid, nameOf(p)); return; }
-    if (action === 'report') { openReport({ target: p.uid, name: p.name, text: p.text, post: p.id }); return; }
+    if (action === 'report') { openReport({ target: p.uid, name: p.name, text: p.text, ...(r ? { post: talk ? talk.id : '', c: r.id } : { post: p.id }) }); return; }
     if (action === 'mute') { mute(p.uid, nameOf(p)); return; }
     if (action === 'ban') { ban(p.uid, nameOf(p)); return; }
     if (action !== 'delete') return;
+    if (r) { dropReply(r); return; }
     if (!confirm(p.uid === uid() ? 'Supprimer votre publication et ses réponses ?' : `Supprimer la publication de ${p.name} et ses réponses ?`)) return;
     try {
       await social.removePost(p.id);
@@ -1107,6 +1441,7 @@ export function createPromo(ctx) {
     try { await social.mute(target, name); }
     catch (e) { warn(e); ui.toast('Impossible pour le moment.', 'warn'); return; }
     ui.toast(`${name} est masqué·e.`, '');
+    if (talk && talk.post.uid === target) ui.closeModal('talkModal'); else renderReplies();
     render();
   }
   async function unmute(target) {
@@ -1140,11 +1475,6 @@ export function createPromo(ctx) {
       warn(e);
       ui.toast('Signalement impossible pour le moment.', 'warn');
     }
-  }
-  function reportReply(id, cid) {
-    const th = threads.get(id);
-    const r = th && th.list && th.list.find(x => x.id === cid);
-    if (r) openReport({ target: r.uid, name: r.name, text: r.text, post: id, c: cid });
   }
   function reportProfile(id) {
     const p = byId(id);
@@ -1180,10 +1510,13 @@ export function createPromo(ctx) {
   async function openNews() {
     await loadNews(true);
     const items = news ? news.items : [];
-    const parts = it => [it.reactions ? plural(it.reactions, 'réaction', 'réactions') : '', it.replies ? plural(it.replies, 'réponse', 'réponses') : ''].filter(Boolean).join(' et ');
-    let html = items.map(it => (it.type === 'post'
-      ? `<button type="button" class="news-item" onclick="promoDo('goto', '${it.post.id}')">${ui.icon('heart')}<span><b>${parts(it)}</b> sur «\u00A0${esc(cut(it.post.text, 70))}\u00A0»</span></button>`
-      : `<button type="button" class="news-item" onclick="closeModal('newsModal'); openFellow('${esc(it.uid)}')">${ui.icon('users')}<span><b>${esc(it.name)}</b> suit maintenant vos publications</span></button>`)).join('');
+    const parts = it => [it.reactions ? plural(it.reactions, 'cœur', 'cœurs') : '', it.replies ? plural(it.replies, 'réponse', 'réponses') : ''].filter(Boolean).join(' et ');
+    const about = it => `«\u00A0${say(cut(it.post.text, 70))}\u00A0»`;
+    let html = items.map(it => (it.type === 'follow'
+      ? `<button type="button" class="news-item" onclick="closeModal('newsModal'); openFellow('${esc(it.uid)}')">${face(it.uid, it.name, ' avatar-sm')}<span><b>${esc(it.name)}</b> suit maintenant vos publications</span></button>`
+      : it.type === 'talk'
+        ? `<button type="button" class="news-item" onclick="promoDo('goto', '${it.post.id}')">${ui.icon('bubble')}<span><b>${plural(it.replies, 'réponse', 'réponses')} de plus</b> dans la discussion ${about(it)}</span></button>`
+        : `<button type="button" class="news-item" onclick="promoDo('goto', '${it.post.id}')">${ui.icon(it.replies ? 'bubble' : 'heart')}<span><b>${parts(it)}</b> sur ${about(it)}</span></button>`)).join('');
     if (!html) html = '<p class="promo-empty">Rien de nouveau depuis votre dernière visite. Le fil, lui, continue.</p>';
     const foot = [];
     if (news && news.followers) foot.push(plural(news.followers, 'abonné·e', 'abonné·es'));
@@ -1196,24 +1529,12 @@ export function createPromo(ctx) {
       renderBell();
     }
   }
-  /** Depuis « Pour vous » ou la modération : aller à une publication, où qu'elle soit dans le fil. */
+  /** Depuis « Pour vous » ou la modération : la discussion s'ouvre directement, sur ses dernières réponses. */
   async function goTo(id) {
     ui.closeModal('newsModal');
     ui.closeModal('modModal');
     ctx.setView('promo');
-    if (room !== '' || pane !== 'fil') { room = ''; pane = 'fil'; lsSet(ROOM_KEY, ''); render(); }
-    if (feed.key !== '') await loadFeed();
-    if (!feed.posts.some(p => p.id === id)) {
-      let p = null;
-      try { p = await social.getPost(id); } catch (e) { warn(e); }
-      if (!p) { ui.toast('Cette publication n\'existe plus.', ''); return; }
-      feed.posts.push(p);
-      feed.posts.sort((a, b) => (a.id < b.id ? -1 : 1));
-      renderFeed();
-    }
-    await toggleThread(id, { open: true });
-    const el = document.querySelector(`#promoFeed [data-post="${id}"]`);
-    if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600); }
+    await openTalk(id, false, true);
   }
 
   /* ---------- Modération (pour qui en a la charge) ---------- */
@@ -1253,9 +1574,10 @@ export function createPromo(ctx) {
     try {
       if (r.c) {
         await social.removeReply(r.post, r.c, { own: false });
-        const th = threads.get(r.post);
         const p = feed.posts.find(x => x.id === r.post);
-        if (th && th.list) { th.list = th.list.filter(x => x.id !== r.c); if (p) p.replies = th.list.length; } else if (p && p.replies) p.replies--;
+        const known = lists.get(r.post);
+        if (known) lists.set(r.post, known.filter(x => x.id !== r.c));
+        if (p) { p.replies = Math.max(0, p.replies - 1); p.lc = r.c; }
         renderFeed();
       } else {
         await social.removePost(r.post);
@@ -1311,7 +1633,9 @@ export function createPromo(ctx) {
         <button type="button" class="link-btn" onclick="closeModal('fellowModal'); promoDo('mute', '${esc(p.id)}')">Masquer ce membre</button>
         ${admin ? `<button type="button" class="link-btn" onclick="closeModal('fellowModal'); promoDo('ban', '${esc(p.id)}')">Exclure</button>` : ''}
       </p>` : '';
-    return `<p class="kicker fw-kicker">${guest ? 'Fiche partagée' : `${esc(capFirst(wordsFor(p.kind).who))} de la promo`}</p>
+    return `<div class="fw-cover"><img src="${photo(p.kind)}.webp" alt="" width="1200" height="480" decoding="async" /></div>
+      ${face(p.id, p.name, ' fw-face')}
+      <p class="kicker fw-kicker">${guest ? 'Fiche partagée' : `${esc(capFirst(wordsFor(p.kind).who))} de la promo`}</p>
       <h2 class="fw-name" id="fwName">${esc(p.name)}</h2>
       <p class="fw-meta">${esc([meta, seen].filter(Boolean).join(' · '))}</p>
       ${p.bio ? `<p class="fw-bio">${esc(p.bio)}</p>` : ''}
@@ -1364,7 +1688,7 @@ export function createPromo(ctx) {
       const el = $('fwPosts');
       if (!el || !stillOpen() || !r.posts.length) return;
       el.innerHTML = '<h3 class="box-title">Dernières publications</h3>' + r.posts.map(x =>
-        `<article class="feed-item"><div class="fd-head">${esc(ago(x.at, social.now()))}${TAG_LABEL[x.tag] ? ` · ${TAG_LABEL[x.tag]}` : ''}</div><p class="fd-text">${esc(x.text)}</p></article>`).join('');
+        `<button type="button" class="feed-item fw-post" onclick="closeModal('fellowModal'); promoDo('talk', '${x.id}')"><span class="fd-head">${esc(ago(x.at, social.now()))}${TAG_LABEL[x.tag] ? ` · ${TAG_LABEL[x.tag]}` : ''}</span><span class="fd-text">${esc(x.text)}</span></button>`).join('');
       el.classList.remove('hidden');
     } catch (e) { /* idem */ }
   }
@@ -1386,10 +1710,11 @@ export function createPromo(ctx) {
   /* ---------- Les gestes du fil, appelés depuis la page ---------- */
 
   function setRoom(r) {
+    if (talk) { ui.closeModal('talkModal'); pane = 'fil'; }
     room = KINDS.includes(r) || r === 'subs' ? r : '';
     lsSet(ROOM_KEY, room);
-    threads.clear();
     render();
+    showRoom();
     loadFeed();
   }
   function setPane(p) {
@@ -1404,13 +1729,26 @@ export function createPromo(ctx) {
 
   const ACTIONS = {
     room: setRoom, pane: setPane, tag: setTag, count: renderComposer,
-    refresh: () => loadFeed({ force: true }), more: () => loadFeed({ more: true }), peek,
-    react, thread: id => toggleThread(id), reply, dropReply, reportReply, reportProfile,
-    menu: postMenu, menuDo, follow: id => follow(id),
+    refresh, more: () => loadFeed({ more: true }), peek,
+    compose, like, talk: openTalk, tap, full: fullText, answer, reply, toEnd, reportProfile,
+    menu: postMenu, replyMenu, menuDo, follow: id => follow(id),
     mute: id => mute(id, nameIn(id)), unmute, ban: id => ban(id, nameIn(id)),
     sendReport, charter: openCharter, acceptCharter, news: openNews, goto: goTo,
     mod: openMod, modDismiss, modDrop, modBan,
   };
+  // La discussion : le champ s'ajuste, Entrée envoie (à l'ordinateur ; au téléphone, elle va à la ligne)
+  $('tkText').addEventListener('input', e => { grow(e.target); });
+  $('tkText').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && wide()) { e.preventDefault(); reply(); }
+  });
+  $('tkBody').addEventListener('scroll', () => { if (talk && nearEnd()) $('tkNew').classList.add('hidden'); }, { passive: true });
+  $('talkModal').addEventListener('modal-close', closeTalk);
+  if (window.visualViewport) for (const ev of ['resize', 'scroll']) window.visualViewport.addEventListener(ev, fitTalk);
+  // Le champ « Publier » s'ouvre quand on y entre, se replie quand on en sort sans rien avoir écrit
+  $('promoText').addEventListener('focus', () => compose(true));
+  // (au clic, et non à l'appui : la page ne bouge pas sous le doigt pendant le geste)
+  document.addEventListener('click', e => { if (composing && !$('promoCompose').contains(e.target)) compose(false); });
+
   /** Un geste de la page, par son nom (les boutons du fil n'ont que des noms et des identifiants). */
   function act(name, ...args) {
     return has(ACTIONS, name) ? ACTIONS[name](...args) : undefined;

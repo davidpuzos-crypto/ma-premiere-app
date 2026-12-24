@@ -121,7 +121,7 @@
   <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12.2 3c.6 3.4 4.800 5.200 4.800 10a5 5 0 0 1-10 0c0-2 .900-3.500 2-4.600.300 1.500.900 2.400 1.900 2.900.400-2.700-.300-5.300 1.300-8.300z"/></symbol>
   <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4.3"/><circle cx="12" cy="12" r=".8" class="ic-dot"/></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 10a6 6 0 0 1 12 0c0 4.500 2 6 2 6H4s2-1.500 2-6z"/><path d="M10 19.500a2 2 0 0 0 4 0"/></symbol>
-  <symbol id="i-message" viewBox="0 0 24 24"><path d="M4.500 5.500h15v10h-8.500L7 19v-3.500H4.500z"/></symbol>
+  <symbol id="i-bubble" viewBox="0 0 24 24"><path d="M12 4.500c4.700 0 8.200 3 8.200 7s-3.500 7-8.200 7c-1 0-2-.1-2.900-.4L4.800 19.800l1-3.700a6.500 6.500 0 0 1-2-4.600c0-4 3.500-7 8.200-7z"/></symbol>
   <symbol id="i-flag" viewBox="0 0 24 24"><path d="M6 21V4"/><path d="M6 5h11.5l-2.3 4 2.3 4H6"/></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7.8V12l3 2"/></symbol>
   <symbol id="i-pencil" viewBox="0 0 24 24"><path d="m4.5 19.5 1-4L16 5l3 3L8.5 18.5z"/><path d="m14 7 3 3"/></symbol>
@@ -482,41 +482,47 @@
 
     <!-- ══════════════════ ESPACE « LA PROMO » ══════════════════ -->
     <div class="page hidden" id="viewPromo">
-      <header class="page-head">
-        <div>
-          <h1 class="page-title">La promo</h1>
-          <p class="page-lead" id="promoLead"></p>
-        </div>
+      <header class="cover">
+        <img class="cover-ph" id="promoPhoto" src="photos/promo.webp" alt="" width="1200" height="480" loading="lazy" decoding="async" />
         <button type="button" class="promo-bell hidden" id="promoBell" onclick="promoDo('news')" aria-label="Pour vous">
           <svg class="ic" aria-hidden="true"><use href="#i-bell"/></svg><span>Pour vous</span><span class="bell-n hidden" id="promoBellN"></span></button>
+        <div class="cover-in">
+          <h1 class="cover-title" id="promoTitle">La promo</h1>
+          <p class="cover-facts" id="promoFacts"></p>
+          <!-- Pas encore inscrit·e -->
+          <div class="cover-join hidden" id="promoJoin">
+            <p>Posez vos questions, racontez vos séances, encouragez-vous. Vous apparaissez sous un <b>pseudonyme</b>&nbsp;: ni votre nom, ni votre sujet ne sont montrés.</p>
+            <button type="button" class="btn btn-primary" onclick="openPromoProfile()">Rejoindre la promo</button>
+          </div>
+        </div>
       </header>
 
-      <div class="promo-bar">
-        <div class="rooms hidden" id="promoRooms" role="group" aria-label="Salles de la promo"></div>
-        <div class="seg hidden" id="promoPanes" role="group" aria-label="Ce que la page affiche">
-          <button type="button" class="seg-btn active" data-pane="fil" aria-pressed="true" onclick="promoDo('pane', 'fil')">Le fil</button>
-          <button type="button" class="seg-btn" data-pane="rank" aria-pressed="false" onclick="promoDo('pane', 'rank')">Classement</button>
-          <button type="button" class="seg-btn" data-pane="members" aria-pressed="false" onclick="promoDo('pane', 'members')">Membres</button>
-        </div>
+      <div class="promo-sheet">
+      <div class="rooms hidden" id="promoRooms" role="group" aria-label="Salles de la promo"></div>
+      <div class="panes hidden" id="promoPanes" role="group" aria-label="Ce que la page affiche">
+        <button type="button" class="seg-btn active" data-pane="fil" aria-pressed="true" onclick="promoDo('pane', 'fil')">Le fil</button>
+        <button type="button" class="seg-btn" data-pane="rank" aria-pressed="false" onclick="promoDo('pane', 'rank')">Classement</button>
+        <button type="button" class="seg-btn" data-pane="members" aria-pressed="false" onclick="promoDo('pane', 'members')">Membres</button>
       </div>
 
       <div class="board">
         <div class="col-main">
           <section class="card promo-block" id="paneRank">
             <div class="card-head"><h2 class="card-title">Classement de la semaine</h2><span class="card-sub" id="promoWeek"></span></div>
+            <p class="rank-lead" id="promoLead"></p>
             <ol class="rank" id="promoRank"></ol>
             <p class="promo-idle" id="promoIdle"></p>
           </section>
 
-          <section class="card promo-block" id="paneFil">
-            <div class="card-head"><h2 class="card-title">Le fil de la promo</h2><span class="card-sub" id="promoFeedSub"></span></div>
+          <section class="card promo-block" id="paneFil" aria-label="Le fil de la promo">
+            <div class="card-head"><h2 class="card-title">Le fil de la promo</h2></div>
             <p class="promo-charter hidden" id="promoCharter">Le fil a une charte, courte. Acceptez-la pour publier, réagir et répondre.
               <button type="button" class="btn btn-dark btn-sm" onclick="promoDo('charter')">Lire la charte</button></p>
             <div class="promo-compose hidden" id="promoCompose">
-              <textarea id="promoText" class="form-control" rows="2" maxlength="240"
-                        placeholder="Une astuce, une petite victoire, un coup de mou ? Écrivez à la promo."
+              <button type="button" class="post-avatar" id="promoFace" onclick="openPromoProfile()" aria-label="Ma fiche"></button>
+              <textarea id="promoText" rows="1" maxlength="240"
+                        placeholder="Écrivez à la promo…"
                         aria-label="Message à la promo" oninput="promoDo('count')"></textarea>
-              <button type="button" class="btn btn-dark" id="promoSend" onclick="postToPromo()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-send"/></svg>Publier</button>
               <div class="compose-tools hidden" id="promoTools">
                 <div class="tags" id="promoTags" role="group" aria-label="De quoi s'agit-il ? (facultatif)">
                   <button type="button" class="tag-btn" data-tag="victoire" aria-pressed="false" onclick="promoDo('tag', 'victoire')">Victoire</button>
@@ -527,6 +533,7 @@
                 <label class="check-row compose-stats"><input type="checkbox" id="promoStats" /> Joindre mon avancée</label>
                 <span class="compose-count" id="promoCount" aria-hidden="true"></span>
               </div>
+              <button type="button" class="btn btn-dark" id="promoSend" onclick="postToPromo()">Publier</button>
             </div>
             <button type="button" class="feed-new hidden" id="promoNew" onclick="promoDo('refresh')">Nouvelles publications&nbsp;: afficher</button>
             <div class="feed" id="promoFeed"></div>
@@ -540,13 +547,6 @@
         </div>
 
         <div class="col-side">
-          <!-- Pas encore inscrit·e -->
-          <section class="card promo-join hidden" id="promoJoin">
-            <h2 class="card-title">Entrez dans la salle des <span data-w="whos">doctorant·es</span></h2>
-            <p>Voyez où en sont les autres, encouragez-vous, comparez vos semaines (sans rancune). Vous apparaissez sous un <b>pseudonyme</b>&nbsp;: ni votre nom, ni votre sujet, ni votre plan ne sont montrés.</p>
-            <button type="button" class="btn btn-primary btn-block" onclick="openPromoProfile()">Rejoindre la promo</button>
-          </section>
-
           <!-- Ma ligne -->
           <section class="card promo-me hidden" id="promoMe"></section>
 
@@ -564,6 +564,7 @@
           </section>
         </div>
       </div>
+      </div><!-- /promo-sheet -->
     </div><!-- /viewPromo -->
 
     <!-- ══════════════════ ESPACE « AGENDA » : ce qui est écrit, ce qui est prévu (agenda.js le remplit) ══════════════════ -->
@@ -918,6 +919,23 @@
       <button class="btn btn-neutral" onclick="closeModal('bingoModal')">Fermer</button>
       <button class="btn btn-primary" onclick="shareBingo()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-share"/></svg>Partager ma grille</button>
     </div>
+  </div>
+</div>
+
+<!-- La discussion : une publication et ses réponses -->
+<div class="modal-overlay hidden" id="talkModal" role="dialog" aria-modal="true" aria-labelledby="tkTitle">
+  <div class="modal talk">
+    <h2 id="tkTitle"></h2>
+    <div class="tk-body" id="tkBody">
+      <article class="tk-post" id="tkPost"></article>
+      <ul class="tk-list" id="tkReplies" aria-label="Réponses" aria-live="polite"></ul>
+    </div>
+    <button type="button" class="tk-new hidden" id="tkNew" onclick="promoDo('toEnd')">Nouvelle réponse</button>
+    <div class="tk-form hidden" id="tkForm">
+      <textarea id="tkText" rows="1" maxlength="400" placeholder="Votre réponse" aria-label="Votre réponse"></textarea>
+      <button type="button" class="tk-send" aria-label="Envoyer ma réponse" onclick="promoDo('reply')"><svg class="ic" aria-hidden="true"><use href="#i-send"/></svg></button>
+    </div>
+    <p class="tk-join hidden" id="tkJoin"></p>
   </div>
 </div>
 

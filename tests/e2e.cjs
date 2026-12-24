@@ -28,7 +28,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
 function startServer() {
   const ROOT = path.join(DIR, '..');
   const types = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-    '.json': 'application/json', '.png': 'image/png', '.woff2': 'font/woff2' };
+    '.json': 'application/json', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2' };
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
     let p = path.normalize(path.join(ROOT, decodeURIComponent(u.pathname)));
@@ -2771,6 +2771,10 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
   };
   const plain = async (page, sel) => (await page.textContent(sel)).replace(/\u00A0/g, ' ').replace(/\s+/g, ' ').trim();
   const stored = (page, key) => page.evaluate(k => window.__fbStore.get(k), key);
+  const labelOf = async (page, sel) => (await page.getAttribute(sel, 'aria-label')).replace(/\u00A0/g, ' ');
+  const heart = id => `#promoFeed [data-like="${id}"]`;
+  const bubble = id => `#promoFeed [data-talk="${id}"]`;
+  const rooms = page => page.$$eval('#promoRooms .room', els => els.map(e => e.textContent.replace(/\s+/g, ' ').trim()));
   const postsOf = (page, uid) => page.evaluate(u => Object.entries(window.__fbStore.all()).filter(([k, v]) => /^posts\/[^/]+$/.test(k) && v.uid === u).map(([k, v]) => ({ id: k.slice(6), ...v })), uid);
 
   await test('Le fil : salles par type d\'écrit, rejoindre avec la charte, publier, réagir, répondre, suivre, masquer, signaler, quitter', async () => {
@@ -2787,14 +2791,21 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     // Trois publications, la plus récente d'abord ; le texte n'est jamais interprété ; les notes d'avant restent lisibles
     assert.deepEqual(await page.$$eval('#promoFeed .post .post-name', els => els.map(e => e.textContent)), ['Hypothèse Fragile', 'Marge à gauche', 'Chapitre Un']);
     assert.equal(await page.locator('#promoFeed .post-text b').count(), 0, 'le texte est affiché tel quel');
-    assert.match(await plain(page, `[data-post="${ids.P1}"]`), /Thèse · Sociologie · il y a 1 h/);
-    assert.match(await plain(page, `[data-post="${ids.P1}"] .post-tag`), /Victoire/);
+    assert.match(await plain(page, `[data-post="${ids.P1}"] .post-head`), /Hypothèse Fragile dans Thèses Victoire · 1 h$/);
     assert.match(await plain(page, `[data-post="${ids.P1}"] .post-stats`), /62 %\s*\+4 p\.\s*9 jours d'affilée/);
-    assert.match(await plain(page, `[data-post="${ids.P1}"] .react[data-react="b"]`), /Bravo 1/);
-    assert.match(await plain(page, `[data-post="${ids.P1}"] .post-replies`), /1 réponse/);
+    assert.equal(await plain(page, heart(ids.P1)), '1');
+    assert.equal(await labelOf(page, heart(ids.P1)), 'Mettre un cœur (1)');
+    assert.equal(await plain(page, bubble(ids.P1)), '1');
+    assert.equal(await labelOf(page, bubble(ids.P1)), 'Ouvrir la discussion : 1 réponse');
+    // La dernière réponse se lit sous la publication, sans rien ouvrir ; elle ne coûte qu'une lecture
+    await page.waitForFunction(id => /Bravo, bien joué\s!/.test((document.querySelector(`[data-post="${id}"] .post-last`) || {}).textContent), ids.P1);
+    assert.match(await plain(page, `[data-post="${ids.P1}"] .post-last`), /Marge à gauche ?Bravo, bien joué !$/);
+    assert.equal(await page.locator(`[data-post="${ids.P2}"] .post-last`).count(), 0, 'personne n\'a répondu : pas d\'aperçu');
+    const readReplies = () => page.evaluate(() => window.__fbStore.reads.filter(p => /\/comments\//.test(p)).length);
+    assert.equal(await readReplies(), 1);
     assert.match(await plain(page, '#promoFeed'), /Avant le fil.*Une note du temps d'avant/);
-    assert.deepEqual(await page.$$eval('#promoRooms .room', els => els.map(e => e.textContent.replace(/\s+/g, ' ').trim())), ['Tout le monde 3', 'Thèses 1', 'Mémoires 1', 'Livres 1']);
-    assert.match(await plain(page, '#promoJoin'), /salle des étudiant·es/);
+    assert.deepEqual(await rooms(page), ['Tout le monde 3 membres', 'Thèses 1 membre', 'Mémoires 1 membre', 'Livres 1 membre']);
+    assert.match(await plain(page, '#promoJoin'), /pseudonyme : ni votre nom, ni votre sujet/);
     assert.equal(await page.isVisible('#promoCompose'), false, 'on ne publie pas sans fiche');
     assert.equal(await page.isVisible('#promoBell'), false);
     assert.equal(await page.isVisible('#paneRank'), false, 'le fil d\'abord ; le classement a son onglet');
@@ -2803,14 +2814,20 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     await page.click('#promoRooms >> text=Mémoires');
     await page.waitForFunction(() => document.querySelectorAll('#promoFeed .post').length === 1);
     assert.match(await plain(page, '#promoFeed .post'), /Marge à gauche.*annexes/);
-    assert.equal(await plain(page, '#promoFeedSub'), 'Mémoires');
+    assert.equal(await plain(page, '#promoTitle'), 'Mémoires');
+    assert.equal(await plain(page, '#promoFacts'), '1 membre · 4 pages cette semaine');
+    assert.equal(await page.getAttribute('#promoPhoto', 'src'), 'photos/memoire.webp');
     const leadRoom = await plain(page, '#promoLead');
     await page.click('#promoRooms >> text=Tout le monde');
     await page.waitForFunction(() => document.querySelectorAll('#promoFeed .post').length === 3);
     assert.notEqual(await plain(page, '#promoLead'), leadRoom, 'la phrase d\'accueil suit la salle');
+    assert.equal(await plain(page, '#promoTitle'), 'La promo');
+    assert.equal(await page.getAttribute('#promoPhoto', 'src'), 'photos/promo.webp');
+    assert.match(await plain(page, `[data-post="${ids.P1}"] .post-last`), /Bravo, bien joué !/);
+    assert.equal(await readReplies(), 1, 'de retour dans la salle : l\'aperçu n\'est pas relu');
 
     // Réagir sans fiche : on propose de rejoindre, rien n'est écrit
-    await page.click(`[data-post="${ids.P1}"] .react[data-react="b"]`);
+    await page.click(heart(ids.P1));
     await page.waitForSelector('#promoModal:not(.hidden)');
     assert.deepEqual((await stored(page, `posts/${ids.P1}`)).r, { b1: 'b' });
     assert.ok(await page.isVisible('#ppCharterRow'));
@@ -2836,8 +2853,15 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     assert.ok(!/fil@example|Vrai Nom|ponts|Introduction|Méthodologie/.test(JSON.stringify(prof)), 'ni adresse, ni nom, ni titre, ni plan');
     assert.match((await stored(page, `users/${uid}/social/main`)).cg, /^\d{4}-\d\d-\d\dT/, 'l\'accord est daté, en privé');
     await page.waitForSelector('#promoCompose:not(.hidden)');
+    assert.deepEqual(await rooms(page), ['Tout le monde 4 membres', 'Thèses 1 membre', 'Mémoires 2 membres', 'Livres 1 membre', 'Abonnements']);
+    // Le champ pour publier : une ligne au repos, ses outils quand on y entre ; il se replie si l'on n'a rien écrit
+    assert.equal(await page.isVisible('#promoTools'), false);
+    assert.equal(await page.isVisible('#promoSend'), false);
+    await page.click('#promoText');
     assert.ok(await page.isVisible('#promoTools'));
-    assert.deepEqual(await page.$$eval('#promoRooms .room', els => els.map(e => e.textContent.replace(/\s+/g, ' ').trim())), ['Tout le monde 4', 'Thèses 1', 'Mémoires 2', 'Livres 1', 'Abonnements']);
+    assert.ok(await page.isVisible('#promoSend'));
+    await page.click('#promoFacts');
+    assert.equal(await page.isVisible('#promoTools'), false);
 
     // Publier : un texte sur deux lignes, une étiquette, mon avancée jointe
     await page.fill('#promoText', 'Première question :\nvous relisez à voix haute <i>?</i>');
@@ -2859,8 +2883,9 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     assert.deepEqual(Object.keys(mine[0]).filter(k => !['id', 'v', 'uid', 'name', 'kind', 'tag', 't', 'at', 'st', 'r', 'nc'].includes(k)), []);
     const MINE = mine[0].id;
     assert.equal(await page.locator('#promoFeed .post-text i').count(), 0);
-    assert.match(await plain(page, `[data-post="${MINE}"]`), /Plan B \(vous\).*Mémoire.*à l'instant.*Question.*33 %.*\+2 p\./);
+    assert.match(await plain(page, `[data-post="${MINE}"]`), /Plan B \(vous\) dans Mémoires Question · à l'instant.*33 %.*\+2 p\./);
     assert.equal(await page.inputValue('#promoText'), '');
+    assert.equal(await page.isVisible('#promoTools'), false, 'le champ se replie une fois la publication partie');
     assert.equal(await page.isChecked('#promoStats'), false);
     assert.equal(await page.getAttribute('#promoTags [data-tag="question"]', 'aria-pressed'), 'false');
     assert.equal((await stored(page, `profiles/${uid}/meta/rate`)).pn, 1);
@@ -2872,50 +2897,95 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     assert.equal(await page.inputValue('#promoText'), 'Et une deuxième aussitôt');
     await page.fill('#promoText', '');
 
-    // Réagir : une réaction par personne, que l'on change ou retire
-    const react = c => `[data-post="${ids.P1}"] .react[data-react="${c}"]`;
-    await page.click(react('b'));
-    await page.waitForSelector(react('b') + '.on');
-    assert.match(await plain(page, react('b')), /Bravo 2/);
-    assert.equal((await stored(page, `posts/${ids.P1}`)).r[uid], 'b');
-    await page.click(react('c'));
-    await page.waitForSelector(react('c') + '.on');
-    assert.match(await plain(page, react('b')), /Bravo 1/);
-    assert.match(await plain(page, react('c')), /Courage 1/);
-    assert.equal((await stored(page, `posts/${ids.P1}`)).r[uid], 'c');
-    await page.click(react('c'));
-    await page.waitForFunction(sel => !document.querySelector(sel).classList.contains('on'), react('c'));
+    // Réagir : un cœur, que l'on retire du même geste
+    await page.click(heart(ids.P1));
+    await page.waitForSelector(heart(ids.P1) + '.on');
+    assert.equal(await plain(page, heart(ids.P1)), '2');
+    assert.equal(await page.getAttribute(heart(ids.P1), 'aria-pressed'), 'true');
+    await page.waitForFunction(([k, u]) => window.__fbStore.get(k).r[u] === 'b', [`posts/${ids.P1}`, uid]);
+    await page.click(heart(ids.P1));
     await page.waitForFunction(([k, u]) => !(u in window.__fbStore.get(k).r), [`posts/${ids.P1}`, uid]);
-    await page.click(react('m'));
-    await page.waitForSelector(react('m') + '.on');
+    assert.equal(await plain(page, heart(ids.P1)), '1');
+    assert.equal(await page.getAttribute(heart(ids.P1), 'aria-pressed'), 'false');
+    await page.click(heart(ids.P1));
+    await page.waitForFunction(([k, u]) => window.__fbStore.get(k).r[u] === 'b', [`posts/${ids.P1}`, uid]);
 
-    // Répondre
-    await page.click(`[data-post="${ids.P1}"] .post-replies`);
-    await page.waitForSelector(`[data-post="${ids.P1}"] .reply`);
-    assert.match(await plain(page, `[data-post="${ids.P1}"] .reply`), /Marge à gauche · il y a 30 min Bravo, bien joué !/);
-    await page.fill(`[data-reply-input="${ids.P1}"]`, 'Merci pour l\'exemple <u>!</u>');
-    await page.click(`[data-post="${ids.P1}"] .reply-form >> text=Répondre`);
-    await page.waitForFunction(id => document.querySelectorAll(`[data-post="${id}"] .reply`).length === 2, ids.P1);
-    assert.match(await plain(page, `[data-post="${ids.P1}"] .post-replies`), /2 réponses/);
-    assert.equal(await page.locator('#promoFeed .reply-text u').count(), 0);
+    // La discussion : la publication, ses réponses en bulles, le champ en bas
+    const quiet = await page.evaluate(() => window.__fbStore.listening());
+    const talkList = () => page.$$eval('#tkReplies .tk-r:not(.sending) .bubble-t', els => els.map(e => e.textContent.replace(/\u00A0/g, ' ')));
+    await page.click(bubble(ids.P1));
+    await page.waitForSelector('#talkModal:not(.hidden) .tk-r');
+    assert.equal(await plain(page, '#tkTitle'), 'Thèses');
+    assert.match(await plain(page, '#tkPost'), /Hypothèse Fragile dans Thèses.*Chapitre 3 envoyé à ma direction\. On respire\./);
+    assert.match(await plain(page, '#tkReplies .tk-r'), /Marge à gauche ?Bravo, bien joué ! ?30 min · Répondre/);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'tkText', 'par la bulle, on écrit tout de suite');
+    await page.fill('#tkText', 'Merci pour l\'exemple <u>!</u>');
+    await page.click('.tk-send');
+    await page.waitForFunction(() => document.querySelectorAll('#tkReplies .tk-r:not(.sending)').length === 2 && !document.querySelector('#tkReplies .sending'));
+    assert.equal(await page.inputValue('#tkText'), '');
+    assert.equal(await page.locator('#tkReplies .bubble-t u').count(), 0);
+    assert.equal(await plain(page, `#tkPost [data-talk="${ids.P1}"]`), '2');
     assert.equal((await stored(page, `posts/${ids.P1}`)).nc, 2);
-    const myReply = await page.evaluate(([id, u]) => Object.entries(window.__fbStore.all()).filter(([k, v]) => k.startsWith(`posts/${id}/comments/`) && v.uid === u).map(([k, v]) => ({ id: k.split('/')[3], ...v })), [ids.P1, uid]);
+    const repliesOf = () => page.evaluate(([id, u]) => Object.entries(window.__fbStore.all()).filter(([k, v]) => k.startsWith(`posts/${id}/comments/`) && v.uid === u).map(([k, v]) => ({ id: k.split('/')[3], ...v })), [ids.P1, uid]);
+    const myReply = await repliesOf();
     assert.equal(myReply.length, 1);
     assert.equal(myReply[0].t, 'Merci pour l\'exemple <u>!</u>');
     assert.equal(myReply[0].name, 'Plan B');
-    assert.equal(await page.inputValue(`[data-reply-input="${ids.P1}"]`), '');
-    // Une réponse aussitôt après : refusée poliment, le brouillon reste
-    await page.fill(`[data-reply-input="${ids.P1}"]`, 'Et encore');
-    await page.click(`[data-post="${ids.P1}"] .reply-form >> text=Répondre`);
-    await page.waitForSelector('.toast >> text=Une réponse toutes les 5 secondes');
-    assert.equal(await page.inputValue(`[data-reply-input="${ids.P1}"]`), 'Et encore');
-    await page.screenshot({ path: path.join(SHOTS, '6-02-le-fil.png') });
-    await page.fill(`[data-reply-input="${ids.P1}"]`, '');
-    // Supprimer ma réponse
-    await page.click(`[data-reply="${myReply[0].id}"] >> text=Supprimer`);
-    await page.waitForFunction(id => document.querySelectorAll(`[data-post="${id}"] .reply`).length === 1, ids.P1);
-    assert.equal((await stored(page, `posts/${ids.P1}`)).nc, 1);
+    // Une réponse aussitôt après : elle s'affiche, et part toute seule quelques secondes plus tard
+    await page.fill('#tkText', 'Et encore une chose.');
+    await page.press('#tkText', 'Enter');
+    await page.waitForSelector('#tkReplies .sending');
+    assert.match(await plain(page, '#tkReplies .sending'), /Et encore une chose\. ?Envoi…/);
+    assert.equal((await repliesOf()).length, 1);
+    await page.waitForFunction(() => document.querySelectorAll('#tkReplies .tk-r:not(.sending)').length === 3 && !document.querySelector('#tkReplies .sending'));
+    assert.deepEqual(await talkList(), ['Bravo, bien joué !', 'Merci pour l\'exemple <u>!</u>', 'Et encore une chose.']);
+    assert.equal((await repliesOf()).length, 2);
+    // Quelqu'un répond pendant que je lis : sa bulle arrive toute seule
+    const R9 = rid(0, 'zzzzzzzz');
+    await page.evaluate(([id, r]) => window.__fbStore.remoteAll({
+      [`posts/${id}/comments/${r}`]: { uid: 'c1', name: 'Chapitre Un', t: '@Plan B on fête ça ce soir ?', at: { __ts: Date.now() } },
+      [`posts/${id}`]: { ...window.__fbStore.get(`posts/${id}`), nc: 4, lc: r },
+    }), [ids.P1, R9]);
+    await page.waitForFunction(() => /on fête ça ce soir/.test(document.getElementById('tkReplies').textContent));
+    assert.equal(await plain(page, `#tkPost [data-talk="${ids.P1}"]`), '4');
+    assert.equal(await plain(page, `[data-reply="${R9}"] .at`), '@Plan B', 'le nom de la personne à qui l\'on parle ressort');
+    await page.screenshot({ path: path.join(SHOTS, '6-02-la-discussion.png') });
+    // « Répondre » sous une bulle : le nom est déjà écrit
+    await page.click(`[data-reply="${R9}"] >> text=Répondre`);
+    assert.equal(await page.inputValue('#tkText'), '@Chapitre Un ');
+    await page.fill('#tkText', '');
+    // Supprimer ma réponse, depuis son menu
+    await page.click(`[data-reply="${myReply[0].id}"] .tk-more`);
+    await page.waitForSelector('#postMenuModal:not(.hidden)');
+    assert.deepEqual(await page.$$eval('#poList .cm-item', els => els.map(e => e.textContent.trim())), ['Supprimer ma réponse']);
+    await page.click('#poList >> text=Supprimer ma réponse');
+    await page.waitForFunction(() => document.querySelectorAll('#tkReplies .tk-r').length === 3);
+    assert.equal((await stored(page, `posts/${ids.P1}`)).nc, 3);
     assert.equal(await stored(page, `posts/${ids.P1}/comments/${myReply[0].id}`), undefined);
+    // Celle de quelqu'un d'autre : voir la fiche, signaler, masquer
+    await page.click(`[data-reply="${ids.R1}"] .tk-more`);
+    await page.waitForSelector('#postMenuModal:not(.hidden)');
+    assert.deepEqual(await page.$$eval('#poList .cm-item', els => els.map(e => e.textContent.trim())), ['Voir la fiche de Marge à gauche', 'Signaler cette réponse', 'Masquer Marge à gauche']);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#postMenuModal.hidden', { state: 'attached' });
+    // Un brouillon attend dans la discussion que l'on ferme ; plus rien n'est écouté
+    await page.fill('#tkText', 'À finir plus tard');
+    assert.ok(await page.evaluate(() => window.__fbStore.listening()) > quiet);
+    await page.click('#talkModal .modal-x');
+    await page.waitForSelector('#talkModal.hidden', { state: 'attached' });
+    assert.equal(await page.evaluate(() => window.__fbStore.listening()), quiet, 'fenêtre fermée : plus d\'écoute');
+    assert.match(await plain(page, `[data-post="${ids.P1}"] .post-last`), /Chapitre Un ?@Plan B on fête ça ce soir \? ?Voir les 3 réponses/);
+    assert.equal(await plain(page, bubble(ids.P1)), '3');
+    await page.click(`[data-post="${ids.P1}"] .post-last`);
+    await page.waitForSelector('#talkModal:not(.hidden) .tk-r');
+    assert.equal(await page.inputValue('#tkText'), 'À finir plus tard');
+    await page.fill('#tkText', '');
+    await page.click('#talkModal .modal-x');
+    // Un toucher sur le texte ouvre aussi la discussion ; sans réponse, une phrase invite à écrire
+    await page.click(`[data-post="${ids.P2}"] .post-text`);
+    await page.waitForFunction(() => /Personne n'a encore répondu\. Un mot suffit\./.test(document.getElementById('tkReplies').textContent));
+    await page.click('#talkModal .modal-x');
+    await page.screenshot({ path: path.join(SHOTS, '6-02-le-fil.png') });
     await page.evaluate(u => window.__fbStore.later(u), uid);
 
     // Suivre : depuis le menu d'une publication ; la salle « Abonnements » se remplit
@@ -2929,13 +2999,17 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     await page.click('#promoRooms >> text=Abonnements');
     await page.waitForFunction(() => document.querySelectorAll('#promoFeed .post').length === 2);
     assert.deepEqual(await page.$$eval('#promoFeed .post .post-name', els => els.map(e => e.textContent)), ['Plan B (vous)', 'Hypothèse Fragile']);
-    assert.match(await plain(page, '#promoRooms .room.active'), /Abonnements 1/);
+    assert.match(await plain(page, '#promoRooms .room.active'), /Abonnements 1 suivi/);
 
-    // Les membres et le classement ont leur onglet
-    await page.click('#promoRooms >> text=Tout le monde');
+    // Les membres et le classement ont leur onglet, que l'on garde en changeant de salle
     await page.click('#promoPanes >> text=Membres');
     await page.waitForSelector('#paneMembers:not(.hidden)');
     assert.equal(await page.isVisible('#paneFil'), false);
+    await page.click('#promoRooms >> text=Thèses');
+    await page.waitForFunction(() => document.querySelectorAll('#promoMembers .member').length === 1);
+    assert.ok(await page.isVisible('#paneMembers'));
+    await page.click('#promoRooms >> text=Tout le monde');
+    await page.waitForFunction(() => document.querySelectorAll('#promoMembers .member').length === 4);
     assert.equal(await page.locator('#promoMembers .member').count(), 4);
     assert.match(await plain(page, '#promoMembers'), /Marge à gauche Mémoire\s*Mémoire de master en droit, rendu en juin\. 40 %/);
     assert.equal(await page.getAttribute('#promoMembers [data-follow="a1"]', 'aria-pressed'), 'true');
@@ -2950,8 +3024,13 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     await page.click(`[data-post="${ids.P2}"] .post-name`);
     await page.waitForSelector('#fellowModal:not(.hidden) #fwPosts:not(.hidden)');
     assert.match(await plain(page, '#fellowSheet'), /Étudiant·e de la promo Marge à gauche Mémoire.*Mémoire de master en droit.*Dernières publications.*annexes/);
+    assert.equal(await page.getAttribute('#fellowSheet .fw-cover img', 'src'), 'photos/memoire.webp');
     await page.screenshot({ path: path.join(SHOTS, '6-03-fiche.png') });
-    await page.click('#fellowSheet >> text=Fermer');
+    // De la fiche, une publication s'ouvre dans sa discussion
+    await page.click('#fwPosts .fw-post');
+    await page.waitForSelector('#talkModal:not(.hidden)');
+    assert.match(await plain(page, '#tkPost'), /annexes/);
+    await page.click('#talkModal .modal-x');
 
     // Signaler une publication, avec un motif
     await page.click(`[data-post="${ids.P2}"] .post-more`);
@@ -3063,7 +3142,7 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     assert.ok(await page.isVisible('#promoCharter'));
     assert.equal(await page.isVisible('#promoCompose'), false);
     assert.match(await plain(page, '#promoFeed'), /Avant le fil.*Une note partagée avant le fil/);
-    await page.click(`[data-post="${ids.P1}"] .react[data-react="b"]`);
+    await page.click(heart(ids.P1));
     await page.waitForSelector('#charterModal:not(.hidden)');
     assert.deepEqual((await stored(page, `posts/${ids.P1}`)).r, { b1: 'b' }, 'pas de réaction avant la charte');
     assert.match(await plain(page, '#charterModal'), /On s'encourage.*On reste sous pseudonyme.*On ne vend rien.*On respecte la loi.*On signale.*15 ans ou plus/);
@@ -3087,22 +3166,52 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     await page.click('#promoBell');
     await page.waitForSelector('#newsModal:not(.hidden)');
     assert.match(await plain(page, '#nwList'), /Marge à gauche suit maintenant vos publications/);
-    assert.match(await plain(page, '#nwList'), /2 réactions et 1 réponse sur « Qui relit son introduction en dernier \? »/);
+    assert.match(await plain(page, '#nwList'), /2 cœurs et 1 réponse sur « Qui relit son introduction en dernier \? »/);
     assert.match(await plain(page, '#nwFoot'), /1 abonné·e/);
     await page.waitForFunction(() => document.getElementById('promoBellN').classList.contains('hidden'));
     assert.equal(await page.locator('.view-tab[data-view="promo"].has-news').count(), 0);
     const seen = (await stored(page, `users/${uid}/social/main`)).seen;
     assert.deepEqual(seen.p[M1], { r: 2, n: 1 });
     assert.equal(seen.f, followedAt);
-    // De là, on va droit à la publication, réponses ouvertes
+    // De là, on va droit à la discussion
     await page.click('#nwList .news-item >> nth=1');
-    await page.waitForSelector(`[data-post="${M1}"] .reply`);
+    await page.waitForSelector('#talkModal:not(.hidden) .tk-r');
     assert.equal(await page.isVisible('#newsModal'), false);
-    assert.match(await plain(page, `[data-post="${M1}"] .reply`), /Hypothèse Fragile.*Toujours en dernier\./);
+    assert.match(await plain(page, '#tkReplies .tk-r'), /Hypothèse Fragile ?Toujours en dernier\./);
     // Je réponds sous ma propre publication : ce n'est pas une nouveauté pour moi
-    await page.fill(`[data-reply-input="${M1}"]`, 'Noté, merci.');
-    await page.click(`[data-post="${M1}"] .reply-form >> text=Répondre`);
-    await page.waitForFunction(id => document.querySelectorAll(`[data-post="${id}"] .reply`).length === 2, M1);
+    await page.fill('#tkText', 'Noté, merci.');
+    await page.click('.tk-send');
+    await page.waitForFunction(() => document.querySelectorAll('#tkReplies .tk-r:not(.sending)').length === 2 && !document.querySelector('#tkReplies .sending'));
+    // Sous ma publication, je peux retirer la réponse d'un autre
+    await page.click(`[data-reply="${R2}"] .tk-more`);
+    await page.waitForSelector('#postMenuModal:not(.hidden)');
+    assert.ok((await page.$$eval('#poList .cm-item', els => els.map(e => e.textContent.trim()))).includes('Supprimer cette réponse'));
+    await page.keyboard.press('Escape');
+    await page.click('#talkModal .modal-x');
+    await page.waitForSelector('#talkModal.hidden', { state: 'attached' });
+    await page.click('#promoBell');
+    await page.waitForSelector('#newsModal:not(.hidden)');
+    assert.match(await plain(page, '#nwList'), /Rien de nouveau/);
+    await page.click('#newsModal >> text=Fermer');
+    // Je réponds chez quelqu'un d'autre ; la discussion continue sans moi : je l'apprends, et la lire suffit
+    await page.evaluate(u => window.__fbStore.later(u), uid);
+    await page.click(bubble(ids.P2));
+    await page.waitForSelector('#talkModal:not(.hidden)');
+    await page.fill('#tkText', 'Annexe 1, annexe 2, tout simplement.');
+    await page.click('.tk-send');
+    await page.waitForFunction(() => document.querySelectorAll('#tkReplies .tk-r:not(.sending)').length === 1 && !document.querySelector('#tkReplies .sending'));
+    await page.waitForFunction(([u, id]) => ((window.__fbStore.get(`users/${u}/social/main`).seen.t || {})[id] || {}).n === 1, [uid, ids.P2]);
+    await page.click('#talkModal .modal-x');
+    await page.evaluate(([id, r]) => window.__fbStore.remoteAll({
+      [`posts/${id}/comments/${r}`]: { uid: 'b1', name: 'Marge à gauche', t: 'Adopté, merci !', at: { __ts: Date.now() } },
+      [`posts/${id}`]: { ...window.__fbStore.get(`posts/${id}`), nc: 2, lc: r },
+    }), [ids.P2, rid(0, 'yyyyyyyy')]);
+    await page.click('#promoBell');
+    await page.waitForSelector('#newsModal:not(.hidden)');
+    assert.match(await plain(page, '#nwList'), /^1 réponse de plus dans la discussion « Vous numérotez vos annexes comment \? »/);
+    await page.click('#nwList .news-item');
+    await page.waitForFunction(() => /Adopté, merci\s!/.test(document.getElementById('tkReplies').textContent));
+    await page.click('#talkModal .modal-x');
     await page.click('#promoBell');
     await page.waitForSelector('#newsModal:not(.hidden)');
     assert.match(await plain(page, '#nwList'), /Rien de nouveau/);
@@ -6118,10 +6227,20 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       await page.click('#tabPromo');
       await page.waitForSelector('#viewPromo:not(.hidden) .post');
       await check('fil');
-      for (const label of ['Classement', 'Membres']) {
-        await page.click(`#viewPromo button:has-text("${label}")`);
+      for (const label of ['Classement', 'Membres', 'Le fil']) {
+        await page.click(`#promoPanes button:has-text("${label}")`);
         await check(label);
       }
+      await page.click('#promoText');
+      await check('publier');
+      await page.click('#promoFacts');
+      // La discussion prend tout l'écran, le champ pour répondre reste en bas
+      await page.click('#promoFeed .post-talk');
+      await page.waitForSelector('#talkModal:not(.hidden) .tk-r');
+      await check('discussion');
+      const box = await page.evaluate(() => ['#talkModal .modal', '#tkForm'].map(sel => { const r = document.querySelector(sel).getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom].map(Math.round); }));
+      assert.deepEqual(box[0], [0, width, 0, 800], 'la discussion en plein écran');
+      assert.equal(box[1][3], 800, 'le champ au bas de l\'écran');
       assert.deepEqual(page._errors, []);
       await ctx.close();
     }

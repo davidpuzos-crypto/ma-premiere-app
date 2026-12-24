@@ -6,8 +6,11 @@
 // Les règles simulées ici ne remplacent pas les vraies : celles-ci sont testées sur l'émulateur (rules.test.mjs,
 // social.test.mjs). Elles reprennent ce qui dépend de l'application : qui écrit quoi, avec quoi, dans le même envoi.
 const KEY = '__fbstore';
-const subs = new Map(); // path -> [ {next} ]
+const subs = new Map(); // chemin d'un document -> [ {next} ]
+const lists = [];       // les listes écoutées : { q, next, error }
 const writes = [];
+const reads = [];       // ce que l'application a lu sur le « serveur » (un document compte pour un, comme sur la facture)
+const known = new Set();   // les documents déjà passés par cet appareil : getDocFromCache les retrouve
 function load() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } }
 function save(s) { localStorage.setItem(KEY, JSON.stringify(s)); }
 
@@ -247,17 +250,30 @@ function snap(path, pending, fromCache) {
   };
 }
 function notify(path, pending) {
+  known.add(path);
   (subs.get(path) || []).forEach(s => s.next(snap(path, pending, false)));
+  const parent = path.split('/').slice(0, -1).join('/');
+  for (const l of lists.slice()) if (l.q.path === parent) l.next(listSnap(run(l.q), pending, false));
 }
+const listSnap = (docs, pending, fromCache) => ({
+  docs, size: docs.length, empty: !docs.length, forEach: fn => docs.forEach(fn),
+  metadata: { hasPendingWrites: !!pending, fromCache: !!fromCache },
+});
+/** Une lecture sur le serveur : le document est désormais connu de l'appareil. */
+function readFrom(path) { reads.push(path); known.add(path); }
 window.__fbStore = {
   get: p => load()[p],
   set: (p, d) => { const s = load(); s[p] = d; save(s); },
   del: p => { const s = load(); delete s[p]; save(s); },
+  /** Un autre membre écrit (ou supprime) pendant que la page est ouverte : les écoutes sont prévenues. */
+  remoteAll(changes) { const s = load(); for (const [p, d] of Object.entries(changes)) { if (d === null) delete s[p]; else s[p] = d; } save(s); for (const p of Object.keys(changes)) notify(p, false); },
   all: () => load(),
   remoteSet(p, d, merge = true) { const s = load(); s[p] = merge ? deepMerge(s[p], d) : d; save(s); notify(p, false); },
   /** Le temps passe pour le compteur de rythme : les derniers envois de cette personne datent d'une minute et demie. */
   later(uid) { const s = load(); const r = s[`profiles/${uid}/meta/rate`]; if (r) { r.pa = { __ts: Date.now() - 90000 }; r.ca = { __ts: Date.now() - 90000 }; save(s); } },
-  writes,
+  writes, reads,
+  /** Combien d'écoutes sont en cours, en dehors du journal de la personne. */
+  listening: () => lists.length + [...subs.entries()].filter(([p, l]) => l.length && !p.startsWith('users/')).length,
 };
 export function initializeFirestore() { return { kind: 'db' }; }
 export function getFirestore() { return { kind: 'db' }; }
@@ -328,7 +344,6 @@ function commit(ops) {
     }
   } finally { _now = 0; }
   for (const op of ops) {
-    if (op.type === 'delete') continue;
     notify(op.path, true);
     setTimeout(() => notify(op.path, false), 40);
   }
@@ -362,8 +377,16 @@ export async function getDoc(ref) {
   if (window.__fbHang) await new Promise(() => {});
   if (cfg().offline) { const e = new Error('offline'); e.code = 'unavailable'; throw e; }
   checkRead('get', ref.path);
+  readFrom(ref.path);
   return snap(ref.path, false, false);
 }
+/** Sans réseau et sans rien compter : seulement ce que l'appareil a déjà lu. Comme le vrai SDK, une erreur sinon. */
+export async function getDocFromCache(ref) {
+  if (!known.has(ref.path)) { const e = new Error('Failed to get document from cache.'); e.code = 'unavailable'; throw e; }
+  return snap(ref.path, false, true);
+}
+/** Deux valeurs d'un même champ, dans l'ordre de Firestore (les horodatages se comparent par leur heure). */
+const cmp = v => (v instanceof Timestamp ? v.toMillis() : v);
 function run(q) {
   const cons = q.cons || [];
   const lim = cons.find(c => c.kind === 'limit');
@@ -376,11 +399,12 @@ function run(q) {
     if (c.kind === 'where') {
       if (c.op === '==') docs = docs.filter(d => d.data()[c.field] === c.value);
       else if (c.op === 'in') docs = docs.filter(d => c.value.includes(d.data()[c.field]));
+      else if (c.op === '>') docs = docs.filter(d => typeof cmp(d.data()[c.field]) === typeof cmp(c.value) && cmp(d.data()[c.field]) > cmp(c.value));
       else throw Object.assign(new Error('Bouchon : opérateur non géré ' + c.op), { code: 'invalid-argument' });
     }
     if (c.kind === 'orderBy') {
       const byId = c.field && c.field.kind === 'documentId';
-      docs.sort((a, b) => { const x = byId ? a.id : a.data()[c.field], y = byId ? b.id : b.data()[c.field]; return (x > y ? 1 : x < y ? -1 : 0) * (c.dir === 'desc' ? -1 : 1); });
+      docs.sort((a, b) => { const x = byId ? a.id : cmp(a.data()[c.field]), y = byId ? b.id : cmp(b.data()[c.field]); return (x > y ? 1 : x < y ? -1 : 0) * (c.dir === 'desc' ? -1 : 1); });
     }
     if (c.kind === 'startAfter') { const v = c.v && c.v.id ? c.v.id : c.v; docs = docs.filter(d => d.id > v); }
     if (c.kind === 'limit') docs = docs.slice(0, c.n);
@@ -389,7 +413,8 @@ function run(q) {
 }
 export async function getDocs(q) {
   const docs = run(q);
-  return { docs, size: docs.length, empty: !docs.length, forEach: fn => docs.forEach(fn) };
+  if (docs.length) docs.forEach(d => readFrom(d.ref.path)); else reads.push(q.path);
+  return listSnap(docs, false, false);
 }
 export async function getCountFromServer(q) {
   const n = run(q).length;
@@ -397,12 +422,34 @@ export async function getCountFromServer(q) {
 }
 export function onSnapshot(ref, opts, next, error) {
   if (typeof opts === 'function') { error = next; next = opts; }
+  if (ref.kind === 'collection') {
+    const l = { q: ref, next, error };
+    lists.push(l);
+    const stop = () => { const i = lists.indexOf(l); if (i >= 0) lists.splice(i, 1); };
+    if (cfg().failListen) { setTimeout(() => { stop(); error({ code: cfg().failListen }); }, 50); return stop; }
+    setTimeout(() => {
+      if (!lists.includes(l)) return;
+      let docs;
+      try { docs = run(ref); } catch (e) { stop(); error(e); return; }
+      // D'abord ce que l'appareil connaît déjà, puis la réponse du serveur
+      next(listSnap(docs.filter(d => known.has(d.ref.path)), false, true));
+      if (cfg().offline) return;
+      setTimeout(() => {
+        if (!lists.includes(l)) return;
+        const now = run(ref);
+        now.forEach(d => readFrom(d.ref.path));
+        next(listSnap(now, false, false));
+      }, cfg().serverDelay || 60);
+    }, 10);
+    return stop;
+  }
   const entry = { next };
   if (!subs.has(ref.path)) subs.set(ref.path, []);
   subs.get(ref.path).push(entry);
   const c = cfg();
   if (c.failListen) { setTimeout(() => error({ code: c.failListen }), 50); return () => {}; }
-  if (c.cacheFirst) setTimeout(() => next(snap(ref.path, false, true)), 20);
-  if (!c.offline) setTimeout(() => next(snap(ref.path, false, false)), c.serverDelay || 60);
+  const here = () => (subs.get(ref.path) || []).includes(entry);
+  if (c.cacheFirst) setTimeout(() => { if (here()) next(snap(ref.path, false, true)); }, 20);
+  if (!c.offline) setTimeout(() => { if (here()) { known.add(ref.path); next(snap(ref.path, false, false)); } }, c.serverDelay || 60);
   return () => { const arr = subs.get(ref.path) || []; const i = arr.indexOf(entry); if (i >= 0) arr.splice(i, 1); };
 }
