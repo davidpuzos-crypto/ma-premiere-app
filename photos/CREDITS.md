@@ -5,7 +5,7 @@ aucune n'est appelée chez un tiers. Aucune ne montre de visage ni de marque. Li
 
 | Fichiers | Photo | Auteur | Licence |
 | --- | --- | --- | --- |
-| `promo.webp`, `promo-s.webp` | [Four Students Study Flatlay](https://www.shopify.com/stock-photos/photos/four-students-study-flatlay) | Matthew Henry, Burst | [Burst Some Rights Reserved](https://www.shopify.com/stock-photos/licenses/shopify-some-rights-reserved) |
+| `promo.webp`, `promo-s.webp`, `promo-t.webp` | [Four Students Study Flatlay](https://www.shopify.com/stock-photos/photos/four-students-study-flatlay) | Matthew Henry, Burst | [Burst Some Rights Reserved](https://www.shopify.com/stock-photos/licenses/shopify-some-rights-reserved) |
 | `these.webp`, `these-s.webp`, `these-t.webp` | [Library Books](https://www.shopify.com/stock-photos/photos/library-books) | Matthew Henry, Burst | CC0 |
 | `memoire.webp`, `memoire-s.webp`, `memoire-t.webp` | [Reading Glasses Desk](https://negativespace.co/reading-glasses-notebook/) | Candace McDaniel, Negative Space | [CC0](https://negativespace.co/license/) |
 | `rapport.webp`, `rapport-s.webp`, `rapport-t.webp` | [Blank Notepad On A Desk](https://www.shopify.com/stock-photos/photos/blank-notepad-on-a-desk) | Sarah Pflug, Burst | [Burst Some Rights Reserved](https://www.shopify.com/stock-photos/licenses/shopify-some-rights-reserved) |
@@ -18,6 +18,7 @@ aucune n'est appelée chez un tiers. Aucune ne montre de visage ni de marque. Li
 La licence de Burst permet l'usage commercial, la copie et la modification, sans attribution obligatoire. Elle interdit
 de vendre ces photos telles quelles, de les réunir dans un service concurrent et de s'en attribuer la paternité.
 
-Trois tailles : la couverture d'une salle (`nom.webp`), sa vignette (`nom-s.webp`) et sa tuile au démarrage (`nom-t.webp`).
+Trois tailles : la couverture d'une salle (`nom.webp`), sa vignette (`nom-s.webp`) et sa tuile (`nom-t.webp`), au démarrage
+et dans la promo sur un grand écran.
 
 Une photo changée prend un **nouveau nom de fichier** : les anciennes restent en mémoire sur les appareils.

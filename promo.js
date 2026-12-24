@@ -700,7 +700,7 @@ export function createPromo(ctx) {
     if (!rooms.some(c => c[0] === room)) room = '';
     ui.setHTML('promoRooms', rooms.map(([k, label, n]) =>
       `<button type="button" class="room${room === k ? ' active' : ''}" aria-pressed="${room === k}" onclick="promoDo('room', '${k}')">
-        <span class="room-ph">${k === 'subs' ? ui.icon('users') : `<img src="${photo(k)}-s.webp" alt="" width="240" height="240" loading="lazy" decoding="async" />`}</span>
+        <span class="room-ph">${k === 'subs' ? ui.icon('users') : `<img src="${photo(k)}-s.webp" srcset="${photo(k)}-s.webp 240w, ${photo(k)}-t.webp 480w" sizes="(max-width: 1179px) 62px, 168px" alt="" width="240" height="240" loading="lazy" decoding="async" />`}</span>
         <span class="room-t"><span class="room-name">${esc(label)}</span>${n ? ` <span class="room-n">${k === 'subs' ? plural(n, 'suivi', 'suivis') : plural(n, 'membre', 'membres')}</span>` : ''}</span></button>`).join(''));
     document.querySelectorAll('#promoPanes .seg-btn').forEach(b => {
       b.classList.toggle('active', b.dataset.pane === pane);

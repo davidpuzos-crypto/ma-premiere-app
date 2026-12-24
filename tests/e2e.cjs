@@ -2821,6 +2821,15 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     assert.equal(await readReplies(), 1);
     assert.match(await plain(page, '#promoFeed'), /Avant le fil.*Une note du temps d'avant/);
     assert.deepEqual(await rooms(page), ['Tout le monde 3 membres', 'Thèses 1 membre', 'Mémoires 1 membre', 'Livres 1 membre']);
+    // Même au complet, les salles tiennent sur une ligne, noms entiers, à toutes les largeurs
+    const size = page.viewportSize();
+    await page.evaluate(() => { const row = document.getElementById('promoRooms'), last = row.lastElementChild; for (const t of ['Rapports et dossiers', 'Autres écrits', 'Abonnements']) { const c = last.cloneNode(true); c.dataset.plus = ''; c.querySelector('.room-name').textContent = t; row.append(c); } });
+    for (const width of [900, 1024, 1180, 1280, 1920]) {
+      await page.setViewportSize({ width, height: 800 });
+      assert.deepEqual(await page.$$eval('#promoRooms .room', l => [l.length, new Set(l.map(e => Math.round(e.getBoundingClientRect().top))).size, l.filter(e => { const n = e.querySelector('.room-name'); return n.scrollWidth > n.clientWidth + 1; }).length, document.documentElement.scrollWidth > innerWidth]), [7, 1, 0, false], `les salles à ${width} px`);
+    }
+    await page.setViewportSize(size);
+    await page.evaluate(() => document.querySelectorAll('[data-plus]').forEach(e => e.remove()));
     assert.match(await plain(page, '#promoJoin'), /pseudonyme : ni votre nom, ni votre sujet/);
     assert.equal(await page.isVisible('#promoCompose'), false, 'on ne publie pas sans fiche');
     assert.equal(await page.isVisible('#promoBell'), false);
@@ -6199,7 +6208,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await off.ctx.close();
     // Celles de la promo se voient dans ses propres scénarios
     const promo = fs.readFileSync(path.join(DIR, '..', 'promo.js'), 'utf8');
-    assert.deepEqual(files.filter(f => !seen.has(f) && !(/^(promo|these|memoire|rapport|livre|autre)(-s)?\.webp$/.test(f) && /photos\//.test(promo))), [], 'aucun fichier oublié');
+    assert.deepEqual(files.filter(f => !seen.has(f) && !(/^(promo|these|memoire|rapport|livre|autre)(-[st])?\.webp$/.test(f) && /photos\//.test(promo))), [], 'aucun fichier oublié');
   });
 
   await test('Ouverture : un mémoire et un livre, du premier écran au tableau de bord, sans un mot de doctorat', async () => {
