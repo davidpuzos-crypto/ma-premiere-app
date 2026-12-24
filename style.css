@@ -1193,8 +1193,9 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .tk-join .link-btn { font-size: inherit; }
 
 /* Écrire ensemble : qui est là, en une rangée */
-.sl-faces { flex: none; display: inline-flex; padding-left: 8px; }
-.sl-faces .avatar { margin-left: -8px; box-shadow: 0 0 0 2px var(--card); }
+.sl-faces { flex: none; display: inline-flex; padding-left: 4px; }
+.sl-faces .avatar { margin-left: -4px; box-shadow: 0 0 0 2px var(--card); }
+@media (max-width: 345px) { .sl-faces { display: none; } }        /* très petit écran : le nombre de personnes est écrit, la place va au texte */
 .sl-list { list-style: none; }
 .sl-row { display: flex; align-items: center; gap: 12px; }
 .sl-list .sl-row { padding: 11px 0; border-top: 1px solid var(--line); }

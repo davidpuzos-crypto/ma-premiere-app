@@ -602,7 +602,7 @@ export function createEnsemble(ctx) {
         : own ? act('hall', '', 'Voir', 'btn btn-neutral btn-sm')
           : `<button type="button" class="btn btn-neutral btn-sm${coming(p) ? ' is-on' : ''}" data-sl="come" data-v="${p.id}" aria-pressed="${coming(p)}">${coming(p) ? `${icon('check', 'ic-sm')}J'y serai` : 'Je viens'}</button>`;
       return `<div class="sl-card"><p class="sl-line">${esc(cap(sayRdv(p.room)))}, pendant ${fmtDuration(p.room.len)}</p>
-          <div class="sl-row">${faces(there)}<span class="sl-who"><span>${there.length > 1 ? `${there.length} personnes y viennent` : own ? 'Vous y serez.' : 'On s\'y retrouve, chacun chez soi.'}</span></span>${go}</div></div>`;
+          <div class="sl-row">${faces(there, 3)}<span class="sl-who"><span>${there.length > 1 ? `${there.length} personnes y viennent` : own ? 'Vous y serez.' : 'On s\'y retrouve, chacun chez soi.'}</span></span>${go}</div></div>`;
     }
     const n = wroteIn(p);
     if (ended(p)) return `<div class="sl-card done"><p class="sl-line">${n > 1 ? `${n} personnes ont écrit ensemble` : 'Écrit'} pendant ${fmtDuration(p.room.len)}</p></div>`;
@@ -610,7 +610,7 @@ export function createEnsemble(ctx) {
     const k = phaseOf(p);
     const what = k.phase === 'wait' ? `Commence dans ${mins(p.room.start - now())}` : `Encore ${mins(p.room.end - now())}`;
     return `<div class="sl-card live"><p class="sl-line">${p.room.of ? `Au rendez-vous de ${esc(p.room.of)}` : 'On écrit ensemble'}</p>
-        <div class="sl-row">${faces(there)}<span class="sl-who"><b>${what}</b><span>${there.length > 1 ? `${there.length} personnes` : 'Une personne'}</span></span>
+        <div class="sl-row">${faces(there, 3)}<span class="sl-who"><b>${what}</b><span>${there.length > 1 ? `${there.length} personnes` : 'Une personne'}</span></span>
         ${inside(p) ? act('back', '', 'Revenir', 'btn btn-primary btn-sm') : act('enter', p.id, 'Rejoindre', 'btn btn-primary btn-sm')}</div></div>`;
   }
   /** Le premier mot d'une discussion encore vide. */
