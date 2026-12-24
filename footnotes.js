@@ -89,8 +89,9 @@ export class FootnoteView {
       if (sheet) {
         const s = sheet.getBoundingClientRect();
         const b = box.getBoundingClientRect();
+        const k = s.width / sheet.offsetWidth || 1;          // la feuille peut être réduite à l'écran
         const over = b.right - (s.right - 12);
-        if (over > 0) box.style.left = `${-Math.min(over, b.left - s.left - 12)}px`;
+        if (over > 0) box.style.left = `${-Math.min(over, b.left - s.left - 12) / k}px`;
       }
       if (openNote === this) enterNote();
     });

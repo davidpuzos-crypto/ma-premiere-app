@@ -46,6 +46,7 @@ const ASSETS_TO_CACHE = [
   './ics.js',
   './write.js',
   './write.css',
+  './leaves.js',
   './polices.css',
   './schema.js',
   './toolbar.js',

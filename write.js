@@ -27,6 +27,7 @@ import * as F from './figures.js';
 import { N, M, toNode, toggle, enter, setStyle, setAlign, indent, insertLeaf, hardBreak, typoRules } from './schema.js';
 import { FootnoteView, insertFootnote, enterNote, outsideNote } from './footnotes.js';
 import { createToolbar } from './toolbar.js';
+import { createLeaves } from './leaves.js';
 import { ACCEPT } from './images.js';
 import { cleanPaste, fitCell } from './paste.js';
 import { comparePrints } from './prints.js';
@@ -90,21 +91,31 @@ export function createWriter(host) {
   let view = null;            // l'éditeur
   let cur = null;             // chapitre ouvert (objet du plan)
   let lastM = null;           // dernière mesure
+  let lastDoc = null;         // le texte qu'elle a mesuré
   let dirty = false;          // texte modifié depuis le dernier enregistrement sur l'appareil
   let refused = false;        // l'appareil vient de refuser d'enregistrer
   let pending = false;        // suivi et envoi au compte à faire
   let saveT = 0;
   let trackT = 0;
   let paintT = 0;
+  let unpainted = 0;          // depuis quand une frappe attend sa remise en page
+  let paintCost = 0;          // ce que coûte une remise en page, en millisecondes
+  let chase = false;          // après la prochaine, l'écran suit le curseur
   let countT = 0;
   let seenPages = 0;          // pages du chapitre au dernier passage du suivi (le compteur du jour avance en direct à partir de là)
   let paintedLk = '';         // la mise en page appliquée à l'écran
+  let noteList = [];          // le texte de chaque note de bas de page, dans l'ordre
+  let flow = false;           // téléphone : on écrit au fil de l'écran ; sinon la page A4 s'affiche, et l'on y touche pour écrire
+  let flipped = false;        // ce choix a été fait à la main depuis l'ouverture du texte
   let firstPending = 0;
   let lastSnap = 0;
   let span = null;            // moment d'écriture en cours : { a, b }
   let saveState = '';
   let shown = false;
   let place = '';             // ce que montre l'onglet : 'lib' (la page « Mes textes ») ou 'text' (la feuille)
+  let asked = 0;              // la dernière demande l'emporte : un texte qui finit de s'ouvrir ne chasse pas la page demandée entre-temps
+  let wish = false;           // ce qui est demandé pendant que l'éditeur démarre (voir show)
+  let up = false;             // il a démarré
   let kept = null;            // le texte tel que le bouton « Enregistrer » l'a gardé en dernier
   let findOpen = false;
   let busy = Promise.resolve();    // les écritures se suivent, jamais deux à la fois
@@ -155,18 +166,23 @@ export function createWriter(host) {
   <div class="wr-pop hidden" id="wrPop" role="group"></div>
   </div>
   <div class="wr-banner hidden" id="wrBanner"></div>
-  <div class="wr-sheet" id="wrSheet">
-    <div class="wr-doc">
-      <h1 class="wr-title" id="wrTitle"></h1>
-      <div id="wrEditor"></div>
+  <div class="wr-stage" id="wrStage">
+    <div class="wr-sheet" id="wrSheet">
+      <div class="wr-leaves" id="wrLeaves" aria-hidden="true"></div>
+      <div class="wr-doc" id="wrDoc">
+        <div class="wr-turns" id="wrTurns" aria-hidden="true"></div>
+        <h1 class="wr-title" id="wrTitle"></h1>
+        <div id="wrEditor"></div>
+      </div>
+      <div class="wr-notes hidden" id="wrNotes"></div>
+      <div class="wr-tops" id="wrTops" aria-hidden="true"></div>
     </div>
-    <div class="wr-notes hidden" id="wrNotes"></div>
-    <div class="wr-marks" id="wrMarks" aria-hidden="true"></div>
   </div>
   <div class="wr-status" id="wrStatus">
     <span id="wrCount"></span>
     <span class="wr-savedline"><span class="wr-saved" id="wrSaved" role="status" aria-live="polite"></span><span id="wrSavedAt"></span></span>
     <span class="wr-today" id="wrToday"></span>
+    <button type="button" class="btn btn-sm wr-flip" id="wrFlip" onclick="writeDo('flip')"></button>
     <button type="button" class="wr-focus-out" onclick="writeDo('focus', false)">Quitter le mode concentration</button>
   </div>
   <input type="file" id="wrImgFile" class="hidden" accept="${ACCEPT}" aria-label="Choisir une image" />
@@ -179,13 +195,33 @@ export function createWriter(host) {
     q.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); act(e.shiftKey ? 'findPrev' : 'findNext'); } else if (e.key === 'Escape') act('find', false); });
     $('wrFindR').addEventListener('input', () => applyFind());
     $('wrFindR').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); act('replaceOne'); } else if (e.key === 'Escape') act('find', false); });
-    if (typeof ResizeObserver === 'function') { ro = new ResizeObserver(() => { if (shown) drawMarks(); }); ro.observe($('wrSheet')); }
-    $('wrSheet').addEventListener('mousedown', e => {
-      if (e.target !== e.currentTarget || !view || locked) return;      // dans la marge ou sous le texte
-      e.preventDefault();
-      const end = view.state.doc.content.size;
-      view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(end), -1)));
+    // La fenêtre change de largeur, une police ou une image arrive : les pages se remettent en place
+    if (typeof ResizeObserver === 'function') {
+      let wide = 0;
+      let due = 0;
+      ro = new ResizeObserver(() => {
+        cancelAnimationFrame(due);
+        due = requestAnimationFrame(() => {
+          if (!shown || !view || place !== 'text') return;
+          const w = $('wrStage').clientWidth;
+          if (w && w !== wide) { wide = w; fit(); }
+          drawPages();
+        });
+      });
+      ro.observe($('wrStage'));
+      ro.observe($('wrEditor'));
+    }
+    if (document.fonts) on(document.fonts, 'loadingdone', () => { if (shown && place === 'text') drawPages(true); });
+    $('wrStage').addEventListener('mousedown', e => {
+      if (!view || locked || looking() || e.button || e.target.closest('.wr-text, button')) return;
+      e.preventDefault();                                  // dans une marge, entre deux feuilles ou sous le texte : au plus près
+      putCursor(leaves.posNear(e.clientX, e.clientY));
       view.focus();
+    });
+    $('wrStage').addEventListener('click', e => {
+      if (!view || !looking() || e.target.closest('button')) return;
+      e.preventDefault();                                  // un lien ne s'ouvre pas : on vient toucher le texte pour y écrire
+      if (getSelection().isCollapsed) flip(true, leaves.posNear(e.clientX, e.clientY));
     });
     on(document, 'visibilitychange', () => { if (document.hidden && shown) { rescue(); flush(); } });
     on(window, 'pagehide', () => { if (shown) { rescue(); flush(); } });
@@ -203,6 +239,7 @@ export function createWriter(host) {
   }
 
   /* ---------- barre d'outils ---------- */
+  const leaves = createLeaves({ $, view: () => view, sheet });
   const bar = createToolbar({ view: () => view, locked: () => locked, sheet, icon, esc, act: (...a) => act(...a), addImages: () => pickImages(), swapImage: () => pickImages(true), titles: titlesPanel });
 
   /** Les titres du texte ouvert, pour y aller directement. */
@@ -351,8 +388,12 @@ export function createWriter(host) {
         props: {
           decorations(state) {
             const d = state.doc;
-            if (d.childCount !== 1 || d.firstChild.type !== N.paragraph || d.firstChild.content.size) return null;
-            return DecorationSet.create(d, [Decoration.node(0, d.firstChild.nodeSize, { class: 'wr-empty', 'data-ph': 'Écrivez ici. Le Journal compte vos mots et vos pages pendant que vous avancez.' })]);
+            if (d.childCount === 1 && d.firstChild.type === N.paragraph && !d.firstChild.content.size) {
+              return DecorationSet.create(d, [Decoration.node(0, d.firstChild.nodeSize, { class: 'wr-empty', 'data-ph': 'Écrivez ici. Le Journal compte vos mots et vos pages pendant que vous avancez.' })]);
+            }
+            const voids = [];               // une ligne vide se signale : elle aussi doit passer à la page suivante (leaves.js)
+            d.descendants((node, pos) => { if (node.isTextblock && !node.content.size && node.type !== N.figure) voids.push(Decoration.node(pos, pos + node.nodeSize, { class: 'wr-void' })); return !node.isTextblock; });
+            return DecorationSet.create(d, voids);
           },
         },
       }),
@@ -395,7 +436,7 @@ export function createWriter(host) {
       handleTextInput: (v, from, to, text) => F.typeInCaption(v, text),
       attributes: { class: 'wr-text', spellcheck: 'true', lang: 'fr', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Texte du chapitre', 'aria-description': 'Échap, puis Tab, pour sortir du texte' },
       ...IN_SIGHT,
-      editable: () => !locked,
+      editable: () => !locked && !looking(),
       handleDOMEvents: {
         keydown: (v, e) => { const out = tabOut && e.key === 'Tab'; tabOut = e.key === 'Escape' || (tabOut && e.key === 'Shift'); return out; },
         // Une image est sélectionnée, et le texte arrive sans passer par une touche (accent composé, émoji, dictée) : dans la légende aussi
@@ -414,7 +455,7 @@ export function createWriter(host) {
       },
       dispatchTransaction(tr) {
         view.updateState(view.state.apply(tr));
-        if (tr.docChanged) onEdit();
+        if (tr.docChanged) onEdit(tr.scrolledIntoView);
         else if (tr.selectionSet) { clearTimeout(countT); countT = setTimeout(countLine, 120); }
         bar.refresh();
       },
@@ -428,7 +469,8 @@ export function createWriter(host) {
   }
 
   /* ---------- mesure, enregistrement, suivi ---------- */
-  function onEdit() {
+  /** Le texte vient de changer. typed : à l'endroit du curseur, que l'écran suit. */
+  function onEdit(typed) {
     const t = Date.now();
     dirty = true;
     if (!pending) { pending = true; firstPending = t; }
@@ -439,16 +481,29 @@ export function createWriter(host) {
     saveT = setTimeout(() => queue(saveLocal), IDLE_SAVE);
     clearTimeout(trackT);
     trackT = setTimeout(() => queue(track), t - firstPending > MAX_TRACK ? 0 : IDLE_TRACK);
-    // Les compteurs suivent la frappe de près (mots, pages, objectif du jour)
+    // Les pages et les compteurs suivent la frappe : tout de suite, ou à la première pause (sans attendre plus d'une demi-seconde) quand le texte est très long
     clearTimeout(paintT);
-    paintT = setTimeout(() => { if (view && cur) { measureNow(); paint(); } }, 180);
+    chase = chase || typed;
+    if (!unpainted) unpainted = t;
+    paintT = setTimeout(() => {
+      unpainted = 0;
+      if (!view || !cur) return;
+      const start = performance.now();
+      measureNow(); paint();
+      paintCost = paintCost * 0.6 + (performance.now() - start) * 0.4;
+      if (chase && leaves.paged) view.dispatch(view.state.tr.scrollIntoView());      // sa ligne a pu passer à la page suivante
+      chase = false;
+    }, Math.max(0, Math.min(paintCost < 14 ? 16 : 180, unpainted + 500 - t)));
   }
 
   function measureNow() {
     const json = view.state.doc.toJSON();
     lastM = P.measure(json, layout(), { title: cur ? cur.title : '' });
+    lastDoc = view.state.doc;
     return json;
   }
+  /** Les pages se dessinent d'après la mesure du texte affiché ; pas encore mesuré, il le sera dans un instant (onEdit). */
+  const drawPages = again => { if (lastM && view && lastDoc === view.state.doc) leaves.draw(lastM, noteList, again); };
 
   async function saveLocal() {
     if (!cur || !dirty) return;
@@ -683,7 +738,7 @@ export function createWriter(host) {
   }
   /** Sur un ordinateur, on tape tout de suite. Sur un téléphone, le clavier attend qu'on touche le texte : on vient aussi relire. */
   function ready() {
-    if (shown && !locked && view && !view.hasFocus() && window.matchMedia('(pointer: fine)').matches && !document.querySelector('.modal-overlay:not(.hidden)')) view.focus();
+    if (shown && !locked && view && !looking() && !view.hasFocus() && window.matchMedia('(pointer: fine)').matches && !document.querySelector('.modal-overlay:not(.hidden)')) view.focus();
   }
 
   /** Tout mettre à l'abri tout de suite (changement de chapitre, d'onglet, fermeture). */
@@ -745,58 +800,36 @@ export function createWriter(host) {
   /* ---------- affichage ---------- */
   function applyLayout() {
     const L = layout();
-    const S = sheet();
     let st = $('wrSheetCss');
     if (!st) { st = document.createElement('style'); st.id = 'wrSheetCss'; document.head.appendChild(st); }
     // Les mêmes règles que le fichier exporté ; celles de l'impression n'ont rien à faire à l'écran
     st.textContent = P.sheetCss(L, '#wrSheet .wr-doc').split('\n').filter(r => !r.startsWith('@')).join('\n');
     paintedLk = layoutKey();
-    const page = $('wrSheet');
-    page.style.setProperty('--wr-col', `${(S.page.w - S.page.ml - S.page.mr).toFixed(1)}pt`);
-    page.style.setProperty('--wr-margin', `${S.page.ml.toFixed(1)}pt`);
+    fit();
     F.repaintFigures();
   }
 
-  /** Les blocs du texte à l'écran, dans l'ordre de paper.flat() : un tableau ou une image compte pour un, avec ce qu'il contient. */
-  const blockEls = () => [...view.dom.querySelectorAll('p, h2, h3, h4, hr.wr-scene, div.wr-pb, div.wr-table, figure.wr-fig')].filter(el => !el.parentElement.closest('.wr-table'));
-
-  function lineTops(el) {
-    const r = document.createRange();
-    r.selectNodeContents(el);
-    const tops = [];
-    for (const rect of r.getClientRects()) {
-      if (rect.height < 4) continue;
-      if (!tops.length || Math.abs(rect.top - tops[tops.length - 1]) > rect.height * 0.5) tops.push(rect.top);
-    }
-    return tops.sort((a, b) => a - b);
+  /** Sur un téléphone, une page A4 entière tient à l'écran mais on n'y écrit pas : on la regarde, et un toucher ouvre l'écriture. */
+  const looking = () => leaves.small && leaves.paged;
+  function fit() {
+    leaves.fit(flow);
+    $('wrFlip').innerHTML = looking() ? `${icon('pencil', 'ic-sm')} Écrire` : `${icon('doc', 'ic-sm')} A4`;
+    $('wrFlip').setAttribute('aria-label', looking() ? 'Écrire dans ce texte' : 'Voir les pages A4');
+    if (view) view.setProps({ editable: () => !locked && !looking() });
   }
-
-  /** Les repères de page, posés là où la mise en page A4 ouvre chaque page. */
-  function drawMarks() {
-    const box = $('wrMarks');
-    if (!box || !lastM || !view || place !== 'text') return;
-    const els = blockEls();
-    const page = $('wrSheet').getBoundingClientRect();
-    let html = '';
-    lastM.breaks.forEach(([bi, li, n], i) => {
-      const el = els[bi];
-      if (!el) return;
-      const r = el.getBoundingClientRect();
-      let y = r.top;
-      if (li > 0 && el.classList.contains('wr-table')) {           // la page tourne entre deux lignes du tableau
-        const row = el.querySelectorAll('tr')[li];
-        if (row) y = row.getBoundingClientRect().top;
-      } else if (li > 0 && n > 0) {
-        const tops = lineTops(el);
-        if (tops.length === n) y = tops[li];
-        else {
-          const guess = r.top + (li / n) * r.height;
-          y = tops.length ? tops.reduce((best, t) => (Math.abs(t - guess) < Math.abs(best - guess) ? t : best), tops[0]) : guess;
-        }
-      }
-      html += `<div class="wr-mark" style="top:${Math.round(y - page.top - 1)}px"><span>page ${i + 2}</span></div>`;
-    });
-    box.innerHTML = html;
+  const putCursor = pos => { const { doc } = view.state; view.dispatch(view.state.tr.setSelection(TextSelection.near(doc.resolve(Math.max(0, Math.min(pos, doc.content.size))), -1))); };
+  /** Téléphone : de la page A4 à l'écriture (au point touché), et retour. */
+  function flip(write, pos = -1) {
+    bar.close();
+    flow = write;
+    flipped = true;
+    fit();
+    if (lastDoc !== view.state.doc) measureNow();
+    paint();
+    if (pos >= 0) putCursor(pos);
+    if (write && !locked) view.focus(); else view.dom.blur();
+    bar.refresh();
+    bring(write ? 0.2 : 0.35);
   }
 
   /** La page où se trouve le curseur. */
@@ -843,13 +876,10 @@ export function createWriter(host) {
     if (!tracking()) el.textContent = '';
     else if (day.goal > 0) el.innerHTML = `Aujourd'hui : <strong>${fmt1(done)}</strong> sur ${fmt1(day.goal)} p.${done >= day.goal ? ' Objectif atteint.' : ''}`;
     else el.innerHTML = `Aujourd'hui : <strong>${fmt1(done)}</strong> p.`;
-    // Les notes, rappelées sous le texte
-    const notes = [];
-    for (const p of P.paras(view.state.doc.toJSON())) for (const c of (p.node.content || [])) if (c.type === 'footnote') notes.push((c.content || []).map(x => x.text || '').join(''));
-    const nb = $('wrNotes');
-    nb.classList.toggle('hidden', !notes.length);
-    nb.innerHTML = notes.length ? `<p class="wr-notes-h">Notes de bas de page</p><ol>${notes.map((t, i) => `<li><button type="button" class="link-btn" onclick="writeDo('note', ${i})">${t ? esc(t) : '<em>Note vide</em>'}</button></li>`).join('')}</ol>` : '';
-    drawMarks();
+    // Les notes, au bas de leur page (ou sous le texte, au fil de l'écran)
+    noteList = [];
+    for (const p of P.paras(view.state.doc.toJSON())) for (const c of (p.node.content || [])) if (c.type === 'footnote') noteList.push(esc((c.content || []).map(x => x.text || '').join('')));
+    drawPages();
   }
 
   function banner() {
@@ -916,7 +946,7 @@ export function createWriter(host) {
 
   function setLocked(why) {
     locked = why;
-    if (view) view.setProps({ editable: () => !locked });
+    if (view) view.setProps({ editable: () => !locked && !looking() });
     for (const id of ['wrHist', 'wrTools']) if ($(id)) { $(id).classList.toggle('off', !!locked); $(id).inert = !!locked; }
     $('wrSave').disabled = !!locked;
     bar.refresh();
@@ -927,6 +957,7 @@ export function createWriter(host) {
     lastM = null; dirty = false; pending = false; span = null; kept = null; lastSnap = Date.now();
     $('wrChapT').textContent = ch.title;
     $('wrTitle').textContent = ch.title;
+    if (locked && !flipped) flow = !(rec && P.count(json).chars > 0);          // à l'ouverture, au téléphone : la page A4, sauf s'il n'y a encore rien à y voir
     applyLayout();
     setDoc(json);
     if (places[ch.id] > 1) {
@@ -946,14 +977,17 @@ export function createWriter(host) {
   async function openChapter(id, again = false) {
     const ch = chapterOf(id) || host.chapters()[0];
     if (!ch) return;
+    const turn = ++asked;
     await flush();
     let rec = await texts.load(ch.id);
     for (let i = 0; (dirty || pending) && i < 4; i++) await flush();        // une frappe pendant le chargement : elle appartient au chapitre qu'on quitte
     if (dirty && cur && cur.id !== ch.id && !confirm('Le texte de ce chapitre n\'a pas pu être enregistré sur cet appareil.\n\nLe quitter quand même ? Ce que vous venez d\'y écrire serait perdu.')) return;
+    if (turn !== asked) return;
     // À partir d'ici, plus rien n'attend : le chapitre affiché et le chapitre enregistré changent ensemble
     texts.stopWatch();
     cur = ch;
     go('text');
+    flipped = false;
     try { localStorage.setItem(lastKey, ch.id); } catch { /* ignoré */ }
     setLocked('check');
     showText(ch, rec && rec.doc ? rec.doc : P.skeleton(subsOf(ch)), rec);
@@ -1022,7 +1056,7 @@ export function createWriter(host) {
     if (conf().store !== 'account' || synced || !host.online()) return;
     synced = true;
     const run = texts.sync().then(() => { images.sync().then(st => { if (st === 'full') sayFull(); F.repaintFigures(true); weeklyClean(); }, e => console.warn('Images : envoi au compte', e)); },
-      e => { synced = false; console.warn('Écrire : textes du compte', e); }).finally(() => { if (syncing !== run) return; syncing = null; if (shown && place === 'lib') showLibrary(); });
+      e => { synced = false; console.warn('Écrire : textes du compte', e); }).finally(() => { if (syncing !== run) return; syncing = null; if (shown && place === 'lib') showLibrary(true); });
     syncing = run;
   }
 
@@ -1092,11 +1126,13 @@ export function createWriter(host) {
   const latest = all => host.chapters().reduce((best, ch) => { const r = all.get(ch.id); return filled(r) && (!best || r.at > all.get(best.id).at) ? ch : best; }, null);
   const sourceText = () => (tracking() ? 'ce que j\'écris ici' : host.linked() ? `mon document « ${host.linked()} »` : 'ce que je note à la main');
 
-  /** La page « Mes textes » : un texte par chapitre du plan, avec ce qui en est gardé. */
-  async function showLibrary() {
+  /** La page « Mes textes » : un texte par chapitre du plan, avec ce qui en est gardé. again : elle est déjà là et se met à jour ; un texte demandé entre-temps passe avant. */
+  async function showLibrary(again = false) {
+    const turn = again ? asked : ++asked;
     if (cur) await flush();
     bar.close();
     const all = await texts.all();
+    if (turn !== asked || (again && place !== 'lib')) return;
     const list = host.chapters();
     const recs = list.map(ch => all.get(ch.id) || null);
     // Un chapitre retiré du plan ne détruit jamais son texte : il reste ici, à remettre dans le plan ou à supprimer
@@ -1479,7 +1515,7 @@ export function createWriter(host) {
       images.setMode(account ? 'account' : 'device');
       texts.setMode(account ? 'account' : 'device').then(() => { if (account && cur) texts.watch(cur.id, onRemote); else texts.stopWatch(); }).catch(e => console.warn('Écrire :', e));
     }
-    if (place === 'lib') { if (libKey !== libraryKey()) showLibrary(); return; }
+    if (place === 'lib') { if (libKey !== libraryKey()) showLibrary(true); return; }
     if (!cur || !chapterOf(cur.id)) { showLibrary(); return; }                           // le chapitre ouvert a quitté le plan
     const ch = chapterOf(cur.id);
     if (ch !== cur) { cur = ch; }                                                        // même chapitre, objet du plan renouvelé
@@ -1521,7 +1557,7 @@ export function createWriter(host) {
       } else if (prev) toast('Vos textes restent sur cet appareil seulement.', '');
       if (!safe) toast('Pensez à exporter régulièrement : un navigateur peut effacer ce qu\'il garde quand la place manque ou après une longue absence.', 'warn', { duration: 9000 });
     }
-    if (place === 'lib') showLibrary(); else banner();
+    if (place === 'lib') showLibrary(true); else banner();
   }
 
   /* ---------- d'où viennent les pages du plan ---------- */
@@ -1544,7 +1580,7 @@ export function createWriter(host) {
       pending = true;
       queue(track);
     }
-    if (place === 'lib') showLibrary(); else { banner(); paint(); }
+    if (place === 'lib') showLibrary(true); else { banner(); paint(); }
   }
 
   /* ---------- actions (boutons de l'écran) ---------- */
@@ -1553,7 +1589,7 @@ export function createWriter(host) {
   const ACTIONS = {
     retry: () => openChapter(cur.id, true),
     save: saveAll,
-    library: showLibrary,
+    library: () => showLibrary(),
     open: i => { const ch = pick(i); if (ch) openChapter(ch.id); },
     resume: async () => openChapter((latest(await texts.all()) || host.chapters()[0]).id),
     last: () => openChapter(lastOpen()),                          // le bouton « Suivant » du navigateur
@@ -1572,7 +1608,7 @@ export function createWriter(host) {
       const title = ch && await ask({ title: 'Renommer ce texte', value: ch.title, hint: 'Son titre change aussi dans votre plan.' });
       if (!title || !host.renameChapter(ch.id, title)) return;
       if (cur && cur.id === ch.id) { $('wrChapT').textContent = title; $('wrTitle').textContent = title; dirty = true; queue(saveLocal); }
-      if (place === 'lib') showLibrary();
+      if (place === 'lib') showLibrary(true);
     },
     newText: async () => {
       const title = await ask({ title: 'Nouveau texte', hint: 'Son titre, à changer quand vous voulez. Il s\'ajoute à la fin de votre plan.', ok: 'Commencer' });
@@ -1599,7 +1635,7 @@ export function createWriter(host) {
       if (!r || !confirm(`Supprimer définitivement ce texte de ${fmtInt(r.w)} mots et toutes ses versions ?\n\n« ${r.title || 'Texte sans titre'} »`)) return;
       const pics = await queue(() => texts.remove(r.ch));
       cleanImages(pics);
-      showLibrary();
+      showLibrary(true);
     },
     find: (on, quiet) => {
       findOpen = on !== false;
@@ -1615,6 +1651,7 @@ export function createWriter(host) {
       let n = -1;
       let at = -1;
       view.state.doc.descendants((node, pos) => { if (node.type === N.footnote && ++n === Number(i)) at = pos; return at < 0; });
+      if (at >= 0 && looking()) flip(true);
       if (at >= 0) { view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, at)).scrollIntoView()); }
     },
     // Sans numéro : le texte ouvert, ou celui du petit menu de « Mes textes »
@@ -1677,21 +1714,28 @@ export function createWriter(host) {
       banner(); paint();
       toast(how === 'add' ? 'Ce que vous écrivez ici s\'ajoute maintenant à vos pages.' : how === 'only' ? 'Ce chapitre est maintenant compté d\'après le texte écrit ici.' : 'Vos pages restent comme vous les aviez notées. Ce texte n\'est pas compté.', yes ? 'success' : '');
     },
+    flip: () => flip(looking()),
     focus: on => {
       const next = on === undefined ? !document.body.classList.contains('wr-focus') : on === true;
       document.body.classList.toggle('wr-focus', next);
+      if (next && looking()) flip(true);
       if (next) toast('Mode concentration. Échap pour en sortir.', '');
       view.focus();
-      requestAnimationFrame(drawMarks);
     },
   };
-  function act(name, ...args) { const fn = ACTIONS[name]; return fn && view ? fn(...args) : undefined; }
+  function act(name, ...args) {
+    const fn = ACTIONS[name];
+    if (up) return fn && view ? fn(...args) : undefined;
+    if (name === 'library') wish = false;            // l'onglet « Écrire » touché pendant le démarrage : « Mes textes », pas le dernier texte
+    return undefined;
+  }
 
   /* ---------- cycle de vie ---------- */
   let started = null;
   /** Affiche l'onglet « Écrire » : le texte ouvert dans cette séance, sinon « Mes textes ». direct : le dernier texte tout de suite, ou celui d'un chapitre (son identifiant). */
   function show(root, direct = false) {
     shown = true;
+    wish = direct;
     const first = !started;
     if (first) {
       started = (async () => {
@@ -1701,9 +1745,11 @@ export function createWriter(host) {
         const mode = conf().store === 'account' ? 'account' : 'device';
         images.setMode(mode);
         await texts.setMode(mode);
+        up = true;
       })();
     }
     return started.then(async () => {
+      direct = wish;
       const c = conf();
       if (c.on === null && !host.linked() && c.store) { c.on = true; host.saveConf(); }
       // Pas encore de plan : on écrit quand même. Le premier texte se crée tout seul (à renommer quand on veut).
@@ -1715,9 +1761,11 @@ export function createWriter(host) {
       else if (open && place === 'text') { refresh(); arrive(); ready(); }
       else if (!direct && !blank) { syncAll(); await showLibrary(); }
       else {
+        const turn = asked;
         // Premier passage sur cet appareil : le texte en cours est peut-être encore dans le compte
         if (![...(await texts.all()).values()].some(filled)) { syncAll(); await Promise.race([syncing, new Promise(r => setTimeout(r, 4000))]); }
-        await openChapter((chapterOf(lastOpen()) || latest(await texts.all()) || host.chapters()[0]).id);
+        const id = (chapterOf(lastOpen()) || latest(await texts.all()) || host.chapters()[0]).id;
+        if (turn === asked) await openChapter(id);
       }
       if (first) queue(catchUp);
     });
@@ -1747,6 +1795,7 @@ export function createWriter(host) {
     document.body.classList.remove('wr-focus', 'wr-open', 'wr-printing');
     const st = $('wrSheetCss');
     if (st) st.remove();
+    leaves.destroy();
   }
 
   return { show, hide, flush, sent, act, reload, refresh, destroy, get current() { return cur && place === 'text' ? cur.id : null; } };

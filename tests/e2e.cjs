@@ -3966,6 +3966,26 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
   const edReady = page => page.waitForSelector('#viewWrite .wr-text[contenteditable="true"]');
   const edSave = async page => { await page.keyboard.press('Control+s'); await page.waitForTimeout(450); };
   const edText = page => page.$eval('#viewWrite .wr-text', el => el.innerText);
+  /** Les feuilles A4 affichées : leurs mesures, le nombre de lignes de chacune, et le texte qui tomberait à côté (entre deux feuilles, dans une marge). */
+  const edSheets = page => page.evaluate(() => {
+    const s = document.getElementById('wrSheet');
+    const box = s.getBoundingClientRect();
+    const k = box.width / s.offsetWidth;
+    const mt = parseFloat(s.style.getPropertyValue('--wr-mt'));
+    const leaves = [...document.querySelectorAll('.wr-leaf')].map(l => ({ top: l.offsetTop, end: l.offsetTop + l.offsetHeight, w: l.offsetWidth, h: l.offsetHeight, lines: new Set() }));
+    const out = [];
+    const r = document.createRange();
+    const w = document.createTreeWalker(document.getElementById('wrEditor'), NodeFilter.SHOW_TEXT);
+    while (w.nextNode()) {
+      r.selectNodeContents(w.currentNode);
+      for (const c of r.getClientRects()) {
+        const [a, b] = [(c.top - box.top) / k, (c.bottom - box.top) / k];
+        const leaf = leaves.find(l => a >= l.top + mt - 6 && b <= l.end - 40);
+        if (leaf) leaf.lines.add(Math.round(a / 4)); else out.push(`${Math.round(a)} : ${w.currentNode.data.slice(0, 30)}`);
+      }
+    }
+    return { k: Math.round(k * 1000) / 1000, sizes: [...new Set(leaves.map(l => `${l.w} × ${l.h}`))], pages: leaves.length, lines: leaves.map(l => l.lines.size), out, nos: [...document.querySelectorAll('.wr-no')].map(n => n.textContent).join(' ') };
+  });
   // Le texte tel qu'il est gardé dans le compte (compressé)
   const cloudBody = (page, uid, ch) => page.evaluate(async ([u, c]) => {
     const d = window.__fbStore.get(`users/${u}/texts/${c}`);
@@ -4844,8 +4864,9 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     await page.keyboard.press('Control+End');
     await edPaste(page, `<table>${Array.from({ length: 60 }, (_, i) => `<tr><td>${i + 1}</td><td>une ligne</td></tr>`).join('')}</table>`);
     await page.waitForTimeout(300);
-    const [marks, rows] = await page.evaluate(() => [[...document.querySelectorAll('.wr-mark')].map(m => m.getBoundingClientRect().top), [...document.querySelectorAll('#viewWrite .wr-table:last-of-type tr')].map(r => r.getBoundingClientRect().top)]);
-    assert.ok(marks.length >= 1 && marks.every(y => Math.min(...rows.map(r => Math.abs(r - y))) < 3), `repères ${marks} hors des lignes`);
+    const sheets = await edSheets(page);
+    assert.ok(sheets.pages >= 2 && !sheets.out.length, `à côté des feuilles : ${sheets.out}`);
+    assert.ok(await page.$$eval('.wr-cov.gap', c => c.length) >= 1, 'le tableau est coupé entre deux rangées');
 
     // 8. Tout revient du compte après un rechargement, puis d'un fichier Word exporté et relu
     await edSave(page);
@@ -4903,6 +4924,7 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     assert.equal(await page.evaluate(() => document.activeElement.classList.contains('wr-text')), true);
     await page.keyboard.press('Control+End');
     for (let i = 0; i < 4; i++) { await page.keyboard.press('Enter'); await page.keyboard.type('Une ligne de plus.'); }
+    await page.waitForTimeout(250);           // une ligne passée à la page suivante : l'écran la suit
     let c = await caret();
     assert.ok(c.y > 500 && c.bottom <= c.status, `sous les compteurs : ${JSON.stringify(c)}`);
     for (let i = 0; i < 45; i++) await page.keyboard.press('ArrowUp');
@@ -5730,6 +5752,86 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('Éditeur : de vraies feuilles A4 (grand écran, fenêtre étroite, téléphone), aucune ligne entre deux pages', async () => {
+    const uid = 'u_ed13';
+    const plan = ED_PLAN();
+    plan.writer = { store: 'account', dev: 'ordinateur1', on: true, typo: true, layout: {}, own: { c1: true } };
+    const para = (...content) => ({ type: 'paragraph', content: content.map(c => (typeof c === 'string' ? { type: 'text', text: c } : c)) });
+    const row = (type, ...cells) => ({ type: 'table_row', content: cells.map(c => ({ type, content: [para(c)] })) });
+    const body = { type: 'doc', content: [
+      { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'Le terrain' }] },
+      para(SENT.repeat(6), { type: 'footnote', content: [{ type: 'text', text: 'Carnet n° 2.' }] }),
+      ...Array.from({ length: 6 }, () => para(SENT.repeat(5))),
+      { type: 'table', content: [row('table_header', 'Commune', 'Entretiens'), ...Array.from({ length: 60 }, (_, i) => row('table_cell', `Commune ${i + 1}`, String(i)))] },
+      para('Après le tableau. ' + SENT.repeat(3)), { type: 'page_break' }, { type: 'page_break' },
+      para('Après deux sauts.'), ...Array.from({ length: 45 }, () => ({ type: 'paragraph' })), para('La toute fin.'),
+    ] };
+    const store = { [`users/${uid}/thesis/main`]: plan, [`users/${uid}/texts/c1`]: { v: 1, body: JSON.stringify(body), w: 900, c: 5000, at: Date.now() - 864e5, rev: 2, dev: 'autre', title: 'Introduction', vers: [] } };
+    const { ctx, page } = await newPage(browser, { viewport: { width: 1440, height: 900 }, user: { uid, email: 'feuilles@example.com' }, store });
+    await page.goto(BASE);
+    await goWrite(page);
+    await edOpen(page, 'Introduction');
+    await edReady(page);
+    await page.waitForSelector('.wr-leaf');
+    const shown = async () => { await page.waitForTimeout(250); return edSheets(page); };
+    // 1. À sa taille réelle sur un ordinateur : autant de feuilles que de pages, numérotées, et chaque ligne sur l'une d'elles
+    const wide = await shown();
+    assert.deepEqual([wide.k, wide.sizes, wide.out], [1, ['794 × 1123'], []]);
+    assert.equal(wide.nos, Array.from({ length: wide.pages }, (_, i) => i + 1).join(' '));
+    assert.match(await edCount(page), new RegExp(`page \\d+ sur ${wide.pages}$`));
+    // La note est au bas de la page où elle est appelée ; le tableau reprend sa ligne de titre en haut de la suivante
+    const spot = await page.evaluate(() => { const n = document.querySelector('.wr-pn').getBoundingClientRect(); const l = document.querySelector('.wr-leaf').getBoundingClientRect(); return [n.bottom - l.top, l.height]; });
+    assert.ok(spot[0] > spot[1] * 0.86 && spot[0] < spot[1] * 0.93, `note : ${spot}`);
+    assert.match(await page.textContent('.wr-again'), /CommuneEntretiens/);
+    const gapOf = () => page.evaluate(() => { const h = document.querySelector('.wr-again table').getBoundingClientRect(); const n = [...document.querySelectorAll('#wrEditor tr p')].map(p => p.getBoundingClientRect()).filter(r => r.top > h.top + 4)[0]; return n.top - h.bottom; });
+    assert.ok(Math.abs(await gapOf() - 4) < 3, `première rangée à ${await gapOf()} px de la ligne de titre répétée`);
+    // 2. On écrit en bas de la première page : la suite passe à la page suivante, le curseur reste sous les yeux
+    await page.evaluate(() => { const v = document.querySelector('#wrEditor .ProseMirror'); const p = v.querySelectorAll('p')[1]; p.scrollIntoView({ block: 'center' }); });
+    await page.click('#viewWrite .wr-text p >> nth=1');
+    await page.keyboard.press('End');
+    for (let i = 0; i < 14; i++) { await page.keyboard.press('Enter'); await page.keyboard.type(`Ligne ajoutée ${i + 1}.`); }
+    const typed = await shown();
+    assert.deepEqual(typed.out, []);
+    const caret = await page.evaluate(() => { const r = getSelection().getRangeAt(0).getBoundingClientRect(); return [r.top, innerHeight]; });
+    assert.ok(caret[0] > 100 && caret[0] < caret[1] - 40, `curseur à ${caret}`);
+    await page.keyboard.press('Control+z');
+    // 3. Un clic dans la marge, entre deux feuilles ou sous la fin : au plus près dans le texte
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const low = await page.evaluate(() => { const l = [...document.querySelectorAll('.wr-leaf')].pop().getBoundingClientRect(); return [l.left + 30, Math.min(l.bottom - 20, innerHeight - 70)]; });
+    await page.mouse.click(...low);
+    await page.keyboard.type(' Voilà.');
+    assert.match(await edText(page), /La toute fin\. Voilà\.\s*$/);
+    await edSave(page);
+    // 4. Fenêtre étroite : la même page, réduite d'un bloc, où l'on écrit toujours ; les lignes ne bougent pas
+    const full = await shown();
+    await page.setViewportSize({ width: 900, height: 700 });
+    const small = await shown();
+    assert.ok(small.k > 0.7 && small.k < 1, `échelle ${small.k}`);
+    assert.deepEqual([small.lines, small.out], [full.lines, []]);
+    assert.equal(await page.getAttribute('#viewWrite .wr-text', 'contenteditable'), 'true');
+    // 5. Téléphone : la page entière tient dans la largeur ; on la regarde, on la touche pour écrire, « A4 » y revient
+    await page.setViewportSize({ width: 390, height: 844 });
+    const phone = await shown();
+    assert.ok(phone.k > 0.4 && phone.k < 0.5, `échelle ${phone.k}`);
+    assert.deepEqual([phone.lines, phone.out], [full.lines, []]);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+    assert.equal(await page.isVisible('#wrTop .wr-tools'), false);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.click('#viewWrite .wr-text h2');
+    await edReady(page);
+    await page.keyboard.type('ici ');
+    assert.match(await page.textContent('#viewWrite .wr-text h2'), /ici /, 'on écrit là où l\'on a touché');
+    assert.ok(await page.isVisible('#wrTop .wr-tools'));
+    assert.equal(await page.$$eval('.wr-leaf', l => l.length), 0);
+    assert.ok(await page.$$eval('.wr-mark', l => l.length) >= 3, 'un repère à chaque page');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+    await page.click('#wrFlip');
+    await page.waitForSelector('#wr.paged .wr-leaf');
+    assert.deepEqual((await shown()).out, []);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Éditeur : au téléphone, texte resté sur un autre appareil, texte illisible ici', async () => {
     const uid = 'u_ed12';
     const key = `users/${uid}/thesis/main`;
@@ -5803,6 +5905,11 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading)');
     await page.click('.tabbar [data-view="write"], nav [data-view="write"]:visible');
     await edOpen(page);
+    // Déjà écrit, le texte s'ouvre sur sa page A4, tout entière à l'écran ; un toucher ouvre l'écriture
+    await page.waitForSelector('#wr.small.paged .wr-leaf');
+    assert.equal(await page.getAttribute('#viewWrite .wr-text', 'contenteditable'), 'false');
+    assert.ok(await overflow() <= 0, `débordement : ${await overflow()} px`);
+    await page.click('#viewWrite .wr-text p >> nth=0');
     await edReady(page);
     await edList(page);
     await edOpen(page, 'Méthodologie');
@@ -5816,9 +5923,13 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.match(await page.textContent('#wrBanner'), /ne peut pas être lu ici/);
     await page.evaluate(u => window.__fbStore.set(`users/${u}/texts/c3`, { v: 1, body: JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Le texte se lit de nouveau.' }] }] }), w: 6, c: 27, at: Date.now(), rev: 8, dev: 'autre', title: 'Méthodologie', vers: [] }), uid);
     if (await page.isVisible('#wrBanner >> text=Réessayer')) await page.click('#wrBanner >> text=Réessayer').catch(() => {});
-    await page.waitForFunction(() => { const t = document.querySelector('#viewWrite .wr-text'); return /se lit de nouveau/.test(t.textContent) && t.getAttribute('contenteditable') === 'true'; });
+    await page.waitForFunction(() => /se lit de nouveau/.test(document.querySelector('#viewWrite .wr-text').textContent));
+    await page.click('#wrFlip');
+    await edReady(page);
     assert.equal(await page.isVisible('#wrBanner >> text=ne peut pas être lu ici'), false);
-    await edChapter(page, 'Introduction');
+    await edList(page);
+    await edOpen(page, 'Introduction');
+    await page.waitForFunction(() => document.getElementById('wrTitle').textContent === 'Introduction');
     assert.match(await edText(page), /La construction des ponts suspendus/);
     assert.deepEqual(page._errors, []);
     await ctx.close();
