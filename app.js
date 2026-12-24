@@ -2140,20 +2140,19 @@ function renderPrimary() {
   const btn = document.getElementById('tdPrimary');
   const cap = document.getElementById('tdCap');
   const act = document.getElementById('tdAct');
-  const fabLbl = document.querySelector('.fab .fab-lbl');
   if (!btn || !cap || !act) return;
   const leaf = currentLeaf();
   const linked = hasAutoDocs();
   const writes = writerOn();
   const usable = linked || (!planBlank() && (!!leaf || writes));
   act.classList.toggle('hidden', !usable);
-  document.body.classList.toggle('no-plan', !usable);
+  // Les pages viennent du texte ou du document : le « + » du plan n'a plus à s'offrir en couleur, il en ajouterait que personne n'a écrites
+  document.getElementById('chaptersContainer').classList.toggle('by-hand', !linked && !writes);
   markCurrent(leaf);
   renderShelf();
   if (!usable) return;
   const label = writes ? 'Écrire' : linked ? 'Synchroniser' : '+1 page';
   btn.innerHTML = (writes ? icon('pencil') : linked ? icon('sync') : '') + `<span>${label}</span>`;
-  if (fabLbl) fabLbl.textContent = label;
   btn.title = writes ? 'Ouvrir l\'éditeur : le Journal compte ce que vous écrivez' : linked ? 'Relire mon document et mettre à jour mes pages' : 'Ajouter une page à la partie en cours';
   cap.classList.remove('alert');
   if (writes) {
@@ -2380,16 +2379,21 @@ function launchConfetti(count) {
    TOAST — message bref, avec action facultative (« Annuler »)
    opts : { key, action: { label, fn }, duration }
    Un seul à la fois : celui qui arrive prend la place du précédent, sauf si celui-ci attend un geste
-   (« Annuler ») ; un message de même « key » remplace toujours le sien.
+   (« Annuler ») ; un message de même « key » remplace toujours le sien. Et un seul « Annuler » : celui
+   du dernier geste, sinon on déferait l'avant-dernier et le dernier avec.
 ============================================================ */
 function toast(msg, type, opts = {}) {
   const box = document.getElementById('toastBox');
-  box.querySelectorAll('.toast').forEach(e => { if ((opts.key && e.dataset.key === opts.key) || !e.querySelector('.toast-act')) e.remove(); });
+  const back = !!opts.action && opts.action.label === 'Annuler';
+  box.querySelectorAll('.toast').forEach(e => {
+    if ((opts.key && e.dataset.key === opts.key) || !e.querySelector('.toast-act') || (back && e.dataset.back)) e.remove();
+  });
   const el = document.createElement('div');
   el.className = 'toast ' + (type || '');
   el.setAttribute('role', 'status');
   if (opts.key) el.dataset.key = opts.key;
   if (opts.undo) el.dataset.undo = '1';
+  if (back) el.dataset.back = '1';
   if (opts.news) el.dataset.news = '1';
   if (type === 'success' || type === 'warn') el.insertAdjacentHTML('afterbegin', icon(type === 'warn' ? 'alert' : 'check'));
   const span = document.createElement('span');
@@ -3258,6 +3262,8 @@ function floorToast(floor) {
 }
 /** Une saisie de pages : « 12 », « 12,5 » ou « 12.5 », au dixième. */
 const pagesTyped = raw => Math.max(0, tenth(parseFloat(String(raw).replace(',', '.'))) || 0);
+/** Dans « J'ai écrit », « −1 » se comprend : une page à retirer. */
+const pagesSigned = raw => { const s = String(raw).trim(); return /^[-−–]/.test(s) ? -pagesTyped(s.slice(1)) || 0 : pagesTyped(s); };
 
 function applyDelta(leaf, delta, count) {
   const obj  = leaf.ss || leaf.ch;
@@ -3283,7 +3289,9 @@ function applyDelta(leaf, delta, count) {
 function stepPages(leafId, delta) {
   if (!requireReady()) return;
   const leaf = leafSections().find(l => l.id === leafId);
-  if (leaf) applyDelta(leaf, delta, !inSetup());
+  const d = leaf ? applyDelta(leaf, delta, !inSetup()) : 0;
+  // Retirer une page ici la retire aussi de la journée : on le dit, pour que personne n'aille la retirer une seconde fois
+  if (d < 0 && !inSetup()) toast(`−${fmt1(-d)} ${pageWord(-d)} · ${trunc(leafTitle(leaf), 28)} (aujourd'hui : ${fmt1(Math.max(0, writtenOn(state, todayKey())))} p.)`, 'success', { key: 'quick' });
 }
 
 /** « +1 page » : un geste, sur la partie en cours. */
@@ -3383,14 +3391,24 @@ function fixEntry(day, leafId, diff) {
   state.journal[day] = list.map((e, j) => (j === i ? { ...e, p: tenth(e.p + diff) } : e));
   return list[i].s;
 }
-/** Depuis « Défis » : le nombre de pages d'un jour, corrigé. La partie visée par la saisie de ce jour-là suit, quand on la connaît. */
-function fixDay(day, value) {
+/**
+ * La partie du plan d'où viennent les pages d'un jour : la dernière que le journal y a notée ; aujourd'hui, la dernière touchée.
+ * null quand on ne sait pas, ou quand ses pages suivent un texte ou un document (elles ne se corrigent pas à la main).
+ */
+function fixAim(day) {
+  const noted = [...(state.journal[day] || [])].reverse().find(e => e && !e.k && e.p > 0 && e.s);
+  const id = noted ? noted.s : day === todayKey() && !hasAutoDocs() && (currentLeaf() || {}).id;
+  const leaf = id ? leafSections().find(l => l.id === id) : null;
+  return leaf && ((leaf.ss || leaf.ch).writtenPages || 0) > leafFloor(leaf) ? leaf : null;
+}
+/** Depuis « Défis » : le nombre de pages d'un jour, corrigé. plan : la partie d'où elles viennent est corrigée d'autant. */
+function fixDay(day, value, plan) {
   const diff = tenth(value - Math.max(0, writtenOn(state, day)));
   if (!diff) return;
   const snap = snapshotState();
+  const leaf = plan ? fixAim(day) : null;
   addActivity(diff, day);
-  const aim = fixEntry(day, null, diff);
-  const leaf = aim ? leafSections().find(l => l.id === aim) : null;
+  fixEntry(day, leaf ? leaf.id : null, diff);
   if (leaf) {
     const obj = leaf.ss || leaf.ch;
     const was = obj.writtenPages || 0;
@@ -3701,15 +3719,22 @@ function openLogModal(mode, day) {
   openModal('logModal');
 }
 
+const logLeaf = () => leafSections().find(l => l.id === document.getElementById('logSection').value);
 /** Ce que l'enregistrement va changer, avant de le faire : « Méthodologie passera de 12 à 13,5 pages. » */
 function logHint() {
   const el = document.getElementById('logHintTxt');
   if (!el) return;
-  const leaf = leafSections().find(l => l.id === document.getElementById('logSection').value);
-  const n = pagesTyped(document.getElementById('logPages').value);
+  const leaf = logLeaf();
+  const n = pagesSigned(document.getElementById('logPages').value);
+  if (_logMode === 'write') setText('logTitle', n < 0 ? 'Retirer des pages' : 'J\'ai écrit');
+  setText('logPagesLbl', n < 0 ? 'Pages à retirer' : 'Pages à ajouter');
   if (!leaf || !n) { el.textContent = ''; return; }
   const was = (leaf.ss || leaf.ch).writtenPages || 0;
-  el.textContent = typo(`« ${trunc(leafTitle(leaf), 42)} » passera de ${fmt1(was)} à ${fmt1(tenth(was + n))} ${pageWord(tenth(was + n))}.`);
+  const next = Math.max(leafFloor(leaf), tenth(was + n));
+  const day = logDayKey();
+  const did = Math.max(0, writtenOn(state, day));
+  const when = day === todayKey() ? 'aujourd\'hui' : day === addDays(todayKey(), -1) ? 'hier' : 'ce jour-là';
+  el.textContent = typo(`« ${trunc(leafTitle(leaf), 42)} » passera de ${fmt1(was)} à ${fmt1(next)} ${pageWord(next)}${n < 0 && did >= 0.05 ? `, et ${when} de ${fmt1(did)} à ${fmt1(Math.max(0, tenth(did - (was - next))))}` : ''}.`);
 }
 
 function setLogMode(mode) {
@@ -3747,6 +3772,7 @@ function setLogDay(d) {
     b.setAttribute('aria-pressed', String(on));
   });
   updateJokerRow();
+  logHint();
 }
 
 const logDayKey = () => _logDay || todayKey();
@@ -3784,10 +3810,37 @@ function putJoker(day) {
     { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Joker repris.') } });
 }
 
+/** Par demi-pages. Sous zéro, on retire : jusqu'aux pages qu'a cette partie, sans toucher à celles qui viennent de son texte. */
 function stepLog(d) {
   const el = document.getElementById('logPages');
-  el.value = pagesField(Math.max(0, pagesTyped(el.value) + d));
+  const leaf = logLeaf();
+  const floor = leaf ? leafFloor(leaf) : 0;
+  const least = leaf ? tenth(floor - ((leaf.ss || leaf.ch).writtenPages || 0)) : 0;
+  const v = Math.max(least, tenth(pagesSigned(el.value) + d));
+  if (d < 0 && v === least && floor > 0) floorToast(floor);
+  el.value = (v < 0 ? '−' : '') + pagesField(Math.abs(v));
   logHint();
+}
+
+/** Des pages notées par erreur : la partie et la journée baissent ensemble. La journée ne passe pas sous zéro : le reste datait d'avant. */
+function takeBack(leaf, pages, day, note) {
+  const obj = leaf.ss || leaf.ch;
+  const was = obj.writtenPages || 0;
+  const next = Math.max(leafFloor(leaf), tenth(was - pages));
+  const less = tenth(was - next);
+  if (!less) { if (next > 0) floorToast(next); else toast(`« ${trunc(leafTitle(leaf), 28)} » est déjà à 0 page.`, 'warn'); return; }
+  const snap = snapshotState();
+  obj.writtenPages = next;
+  noteManualPages(leaf, -less);
+  const off = Math.min(less, Math.max(0, writtenOn(state, day)));
+  addActivity(-off, day);
+  fixEntry(day, leaf.id, -off);
+  if (note) state.journal[day] = [...(state.journal[day] || []), { p: 0, s: leaf.id, n: note, m: 0, t: nowHHMM() }];
+  saveNow();
+  closeModal('logModal');
+  render();
+  toast(`${fmt1(less)} ${pageWord(less)} en moins sur « ${trunc(leafTitle(leaf), 28)} »${off ? ', et dans votre journée' : ''}.`, 'success',
+    { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Pages remises') } });
 }
 
 function nowHHMM() {
@@ -3813,11 +3866,11 @@ function saveLog() {
     checkDailyGoal();
     return;
   }
-  const pages = pagesTyped(document.getElementById('logPages').value);
-  const leafId = document.getElementById('logSection').value;
-  const leaf  = leafSections().find(l => l.id === leafId);
+  const pages = pagesSigned(document.getElementById('logPages').value);
+  const leaf  = logLeaf();
   if (!pages && !note) { toast('Indiquez des pages ou une petite note', 'warn'); return; }
   if (pages && !leaf) { toast('Choisissez une partie', 'warn'); return; }
+  if (pages < 0) { takeBack(leaf, -pages, day, note); return; }
   const snap = snapshotState();
   if (pages) {
     if (leaf.ss) leaf.ss.writtenPages = tenth((leaf.ss.writtenPages || 0) + pages);
@@ -3871,7 +3924,8 @@ const agenda = createAgenda({
   log(mode, day, note) { openLogModal(mode, day); if (note) document.getElementById('logNote').focus({ preventScroll: true }); },
   settings: () => openProjectModal(),
   deleteNote: (day, i) => deleteNote(day, i),
-  fixDay: (day, pages) => fixDay(day, pages),
+  fixDay: (day, pages, plan) => fixDay(day, pages, plan),
+  fixAim: day => { const leaf = fixAim(day); return leaf ? trunc(leafTitle(leaf), 40) : ''; },
   deposits: () => hasDocFiles() && !hasAutoDocs() && !writerOn(),
   ui: { esc, fmt1, typo, icon, toast, openModal, workBits, sectionLabel, download: downloadBlob },
 });
@@ -5105,11 +5159,19 @@ function renderDocxPreview() {
   const found = single
     ? (nSub ? `${nSub} sous-section${nSub > 1 ? 's' : ''} détectée${nSub > 1 ? 's' : ''}.` : 'Pas de titres : tout le texte est compté pour ce chapitre.')
     : `${nCh} partie${nCh > 1 ? 's' : ''} détectée${nCh > 1 ? 's' : ''}${nSub ? `, ${nSub} sous-section${nSub > 1 ? 's' : ''}` : ''}.`;
-  const frontP = Math.round(o.frontPages * m.k);
-  const front = !single && frontP >= 1 ? ` Pages liminaires non comptées : ${frontP} p.` : '';
+  const kept = tenth(m.rows.filter(r => r.include).reduce((s, r) => s + r.pg, 0));
+  const front = !single && kept && kept < total - 0.5 ? ` Comptées dans votre plan : ${fmt1(kept)} ${pageWord(kept)}, sans la page de titre, le sommaire ni la bibliographie.` : '';
   // « ≈ » quand le nombre de pages est calculé (mise en page simulée, densité) et non lu dans le document
   const firm = res.pageSource === 'pdf' || res.pageSource === 'word' || res.pageSource === 'meta' || Math.abs(m.k - 1) > 0.001;
   setHTML('docxSummary', `<b>${esc(m.name)}</b> : ${fmtInt(res.totalWords)} mots, <b>${firm ? '' : '≈ '}${fmtInt(total)} page${total > 1 ? 's' : ''}</b>. ${found}${front}`);
+  // Ce que le plan va devenir, en un nombre. Une grosse baisse vient souvent d'un document incomplet, ou du mauvais fichier
+  const now = writtenPages();
+  const then = tenth(now + (m.rows.some(r => r.include) ? docxPageDelta(m) : 0));
+  const falls = now - then >= 3 && now - then >= now * 0.15;
+  const note = document.getElementById('docxTotalNote');
+  note.classList.toggle('hidden', m.planEmpty || Math.abs(then - now) < 0.05);
+  note.classList.toggle('docx-suggest', falls);
+  note.innerHTML = `Votre plan passera de <b>${fmt1(now)}</b> à <b>${fmt1(then)} ${pageWord(then)}</b>.${falls && !single && !m.replace ? ' Si ce document ne contient qu\'une partie de votre texte, choisissez «\u00A0Un chapitre de mon plan\u00A0».' : ''}`;
   document.getElementById('docxSuggest').classList.toggle('hidden', !m.suggest);
   document.getElementById('docxRecount').classList.toggle('hidden', !m.recount);
   // Titres repérés à leur mise en forme (document sans styles de titre) : on le dit, le plan est à vérifier
@@ -5197,9 +5259,10 @@ function renderDocxPreview() {
   setHTML('docxMissing', absentNote);
 
   const delta = m.rows.some(r => r.include) ? docxActivityDelta(m) : 0;
-  document.getElementById('docxCountRow').classList.toggle('hidden', delta === 0);
+  // Un document vu pour la première fois et plus court que le plan : rien n'a été retiré aujourd'hui, il n'y a rien à noter
+  document.getElementById('docxCountRow').classList.toggle('hidden', delta === 0 || (delta < 0 && !docxComparable(m)));
   document.getElementById('docxCount').checked = m.count;
-  setText('docxCountLbl', `Ajouter ${delta > 0 ? '+' : ''}${fmt1(delta)} p. à mon journal ${ofDay(docxDay(m))}`);
+  setText('docxCountLbl', delta < 0 ? `Noter ${fmt1(-delta)} p. de moins dans mon journal ${ofDay(docxDay(m))}` : `Ajouter ${fmt1(delta)} p. à mon journal ${ofDay(docxDay(m))}`);
   setText('docxCountHint', docxComparable(m)
     ? 'C\'est ce qui a changé depuis la dernière synchro de ce document.'
     : 'Première synchro de ce document : laissez décoché, ces pages étaient déjà écrites.');
@@ -7718,24 +7781,6 @@ document.addEventListener('paste', e => {
   importPasted(cd.getData('text/html'), text);
 });
 onWider(() => { if (_loaded) scheduleJournalRender(); });
-
-// Bouton flottant (mobile) : visible seulement quand celui de la page ne l'est plus
-if ('IntersectionObserver' in window) {
-  const mainBtn = document.getElementById('tdPrimary');
-  if (mainBtn) {
-    new IntersectionObserver(entries => {
-      document.body.classList.toggle('fab-hidden', entries[0].isIntersecting);
-    }).observe(mainBtn);
-  }
-}
-// Le bouton flottant s'efface quand on descend lire la suite, et revient dès qu'on remonte : il ne cache rien
-let _scrolled = 0;
-window.addEventListener('scroll', () => {
-  const y = window.scrollY;
-  if (Math.abs(y - _scrolled) < 10) return;
-  document.body.classList.toggle('fab-away', y > _scrolled);
-  _scrolled = y;
-}, { passive: true });
 
 /* ============================================================
    INIT — driven by Firebase Auth state

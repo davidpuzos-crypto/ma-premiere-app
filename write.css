@@ -415,7 +415,7 @@ body.wr-focus .wr-status:is(:hover, :focus-within) > * { opacity: 1; }
    L'éditeur occupe exactement la partie visible de l'écran : ses barres n'y bougent jamais, le texte défile entre elles,
    et le clavier ne recouvre ni la ligne qu'on écrit ni un bouton. */
 html.wr-full, html.wr-full body { overflow: hidden; }
-html.wr-full :is(.sidebar, .topbar, .tabbar, .fab, .colophon, .chrono-pill, #iosInstallBanner) { visibility: hidden !important; }
+html.wr-full :is(.sidebar, .topbar, .tabbar, .colophon, .chrono-pill, #iosInstallBanner) { visibility: hidden !important; }
 html.wr-full .wr {
   --side: 12px;
   position: fixed; z-index: 170; top: var(--vv-top, 0px); left: 0; right: 0; height: 100vh; height: var(--vv-h, 100dvh); min-height: 0;
@@ -464,7 +464,6 @@ html.wr-full .wr-goal { display: block; position: absolute; z-index: 1; left: 0;
 
 /* ---------- téléphone : la barre d'outils en bas, au-dessus du clavier ---------- */
 @media (max-width: 899px) {
-  body.view-write .fab { opacity: 0; transform: translateY(16px); pointer-events: none; }
   /* La page « Mes textes » */
   .lib-h { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; }
   .lib-h > div:first-child { display: contents; }

@@ -609,8 +609,6 @@
   <!-- Le chrono du défi, quand il tourne et qu'on est ailleurs -->
   <button type="button" class="chrono-pill hidden" id="chronoPill" onclick="openAgenda()"></button>
 
-  <!-- Bouton flottant (téléphone) -->
-  <button type="button" class="fab btn btn-primary" onclick="primaryAction()" aria-label="Noter une page"><span class="fab-lbl">+1 page</span></button>
 
   <!-- Bannière iOS -->
   <div id="iosInstallBanner" class="ios-install-banner hidden">
@@ -719,7 +717,7 @@
           <select id="logSection" class="form-control" onchange="logHint()"></select>
         </div>
         <div class="form-group">
-          <label class="form-label" for="logPages">Pages à ajouter</label>
+          <label class="form-label" for="logPages" id="logPagesLbl">Pages à ajouter</label>
           <div class="stepper">
             <button type="button" onclick="stepLog(-0.5)" aria-label="Une demi-page de moins">−</button>
             <input type="text" id="logPages" value="1" inputmode="decimal" autocomplete="off" onfocus="this.select()"
@@ -923,6 +921,7 @@
     <div id="docxStep2" class="hidden">
       <h2>Le plan que je vous propose</h2>
       <p class="docx-summary" id="docxSummary"></p>
+      <p class="docx-total hidden" id="docxTotalNote" role="status"></p>
       <p class="docx-suggest hidden" id="docxRecount">Nouveau&nbsp;: le Journal lit maintenant la vraie pagination de votre document, au lieu d'une moyenne de mots par page. Vos pages rédigées sont recomptées en conséquence&nbsp;; votre journal, lui, ne change pas.</p>
       <p class="docx-suggest hidden" id="docxSuggest">Le Journal sait maintenant repérer vos chapitres même quand ils ne sont pas en «&nbsp;Titre 1&nbsp;». Voici le plan qu'il propose à la place de l'ancien&nbsp;: vérifiez-le, il sera retenu pour les prochaines fois.</p>
       <p class="docx-suggest hidden" id="docxHeadNote">Ce document n'utilise pas les styles «&nbsp;Titre 1&nbsp;», «&nbsp;Titre 2&nbsp;»&nbsp;: le Journal a repéré vos titres à leur mise en forme (gras, taille, numérotation). Vérifiez le plan ci-dessous. Avec les styles de titre, le repérage ne se trompe jamais, et votre traitement de texte peut générer la table des matières.</p>
@@ -1155,6 +1154,7 @@
       <details class="help-q">
         <summary>Comment mes pages sont-elles comptées&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
         <p>De trois façons, au choix. Vous écrivez ici, et le compte se fait tout seul. Vous restez dans Word ou Google Docs, et le Journal lit votre document. Ou vous notez vos pages avec «&nbsp;+1&nbsp;page&nbsp;».</p>
+        <p>Une image allonge votre texte, mais pas votre journée&nbsp;: seul ce que vous écrivez compte dans «&nbsp;Aujourd'hui&nbsp;».</p>
         <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('write')">Écrire ici</button><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('doc')">Suivre mon document</button></p>
       </details>
       <details class="help-q">

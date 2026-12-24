@@ -594,7 +594,9 @@ const round2 = v => Math.round(v * 100) / 100;
  *   solid   la même sans le blanc laissé par les sauts de page ni la hauteur des images : ce que le journal compte
  *           comme écrit (une photo allonge le chapitre, elle n'atteint pas l'objectif du jour à votre place)
  *   total   nombre de pages entières qu'il occupe
- *   heads   ses titres : [{ level, title, id, at: position en pages, block: rang du paragraphe }]
+ *   heads   ses titres : [{ level, title, id, at: position en pages, block: rang du paragraphe, off: hauteur non comptée }]
+ *           Un titre sous lequel rien n'est encore écrit (ceux du plan sont posés d'office) n'est pas une page écrite :
+ *           il est sur la feuille, ni « pages » ni « solid » ne le comptent. Un texte fait de seuls titres vaut 0 page.
  *   breaks  où s'ouvre chaque page à partir de la deuxième : [rang du paragraphe, ligne, lignes du paragraphe]
  *           (dans un tableau : la rangée et le nombre de rangées)
  * opts.title : le titre du chapitre, posé en tête comme dans le document exporté.
@@ -638,10 +640,21 @@ export function measure(doc, layout, opts = {}) {
   });
   const lay = layoutPages(blocks, heads.length, S.page);
   heads.forEach((h, i) => { h.at = lay.starts[i]; });
+  const says = p => p.kind === 'figure' || p.kind === 'table' || (p.kind !== 'scene' && p.kind !== 'page' && plain(p.node).some(x => (Array.isArray(x) ? x.length : x.trim())));
+  const full = new Set();                 // les titres qui ont du texte sous eux
+  let open = [];
+  let rank = -1;
+  let written = false;
+  for (const p of list) {
+    if (/^h\d$/.test(p.kind)) { rank++; open = open.filter(i => heads[i].level < heads[rank].level); open.push(rank); }
+    else if (p.kind === 'page' || says(p)) { open.forEach(i => full.add(i)); if (p.kind !== 'page') written = true; }
+  }
+  heads.forEach((h, i) => { h.off = full.has(i) ? 0 : Math.max(0, (i + 1 < heads.length ? heads[i + 1].at : lay.end) - h.at); });
+  const end = written ? lay.end - heads.reduce((sum, h) => sum + h.off, 0) : 0;
   const pics = list.reduce((sum, p) => sum + (p.kind === 'figure' ? figSize(S, p.node.attrs).h + S.figure.sb : 0), 0) / (S.page.h - S.page.mt - S.page.mb);
   return {
     words, chars, notes,
-    pages: round2(lay.end), solid: round2(Math.max(0, lay.end - lay.gap - pics)), total: lay.total, heads,
+    pages: round2(end), solid: round2(Math.max(0, end - lay.gap - pics)), total: lay.total, heads,
     breaks: lay.breaks.filter(b => b[0] >= lead).map(b => [b[0] - lead, b[1], b[2]]),
     empty: false,
   };
@@ -667,7 +680,8 @@ export function count(doc) {
  * Un titre de premier niveau est relié à une sous-partie par son identifiant, sinon par son titre. Le texte
  * placé sous un titre non relié va à la sous-partie qui précède ; le texte d'avant le premier titre relié va à
  * la première sous-partie reliée ; sans aucun titre relié, le texte remplit les sous-parties dans l'ordre,
- * chacune jusqu'à son objectif. Rien ne se perd : la somme est la longueur du texte.
+ * chacune jusqu'à son objectif. Une sous-partie qui n'a que son titre reste à 0. Rien ne se perd : la somme est la
+ * longueur du texte.
  * Renvoie { parts: Map(id → pages), links: [[rang du titre, id]] }.
  */
 export function shareOut(m, subs) {
@@ -676,14 +690,17 @@ export function shareOut(m, subs) {
   if (!subs.length || !(m.pages > 0)) return { parts, links: [] };
   const tops = m.heads.map((h, i) => ({ ...h, i })).filter(h => h.level === 1);
   meetHeads(tops, subs).forEach((met, k) => { if (met.id) links.set(tops[k].i, met.id); });
-  let loose = tops.length ? tops[0].at : m.pages;
+  const hollow = (a, b) => m.heads.slice(a, b).reduce((sum, h) => sum + (h.off || 0), 0);
+  let loose = tops.length ? tops[0].at - hollow(0, tops[0].i) : m.pages;
+  const justTitle = tops.length > 0 && tops[0].block === 0;          // avant le premier titre, il n'y a que celui du chapitre
   let last = null;
   let firstLinked = null;
   tops.forEach((h, k) => {
-    const end = k + 1 < tops.length ? tops[k + 1].at : m.pages;
-    const span = Math.max(0, end - h.at);
+    const next = tops[k + 1];
+    const end = next ? next.at : m.pages + hollow(0, m.heads.length);
+    const span = Math.max(0, end - h.at - hollow(h.i, next ? next.i : m.heads.length));
     const id = links.get(h.i);
-    if (id) { parts.set(id, parts.get(id) + span); last = id; if (!firstLinked) firstLinked = id; }
+    if (id) { parts.set(id, parts.get(id) + span); last = id; if (!firstLinked && (!justTitle || span > 0.001)) firstLinked = id; }
     else if (last) parts.set(last, parts.get(last) + span);
     else loose += span;
   });

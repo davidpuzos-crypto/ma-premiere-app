@@ -2146,6 +2146,28 @@ console.log('work.js, humour.js : types d\'écrit OK');
     const noted = { type: 'doc', content: [{ type: 'heading', attrs: { level: 1, id: 's2' }, content: [t('Méthode'), { type: 'footnote', content: [t('Une source.')] }] }] };
     assert.deepEqual(P.withPlanTitles(noted, now).content[0].content.map(c => c.type), ['text', 'footnote']);
   }
+  // Un titre sans une ligne dessous (ceux du plan sont posés d'office) est sur la feuille, mais ce n'est pas une page écrite
+  {
+    const opt = { title: 'Chapitre 2' };
+    const only = P.measure(P.skeleton(subs), P.LAYOUT, opt);
+    assert.deepEqual([only.pages, only.solid, only.total, only.empty, only.heads.length], [0, 0, 1, false, 3], 'des titres seuls : 0 page');
+    assert.equal(sumOf(P.shareOut(only, subs).parts), 0);
+    const doc = (...content) => P.measure(P.cleanDoc({ type: 'doc', content }), P.LAYOUT, opt);
+    const second = doc(h(1, 'Contexte', 's1'), p(), h(1, 'Méthode', 's2'), ...body(3), h(1, 'Résultats', 's3'), p());
+    const parts = P.shareOut(second, subs).parts;
+    assert.deepEqual([parts.get('s1'), parts.get('s3')], [0, 0], 'rien d\'écrit : 0');
+    assert.equal(parts.get('s2'), second.pages);
+    assert.ok(Math.abs(second.pages - doc(h(1, 'Méthode', 's2'), ...body(3)).pages) <= 0.04, `les titres vides ne changent pas le compte : ${second.pages}`);
+    assert.equal(second.solid, second.pages);
+    // Un titre qui n'ouvre que sur un sous-titre rempli compte ; un sous-titre vide, non
+    const deep = doc(h(1, 'Contexte', 's1'), h(2, 'Lieux'), ...body(2), h(2, 'Dates'), p(), h(1, 'Méthode', 's2'), p());
+    assert.deepEqual(deep.heads.map(x => x.off > 0), [false, false, true, true]);
+    assert.equal(P.shareOut(deep, subs).parts.get('s1'), deep.pages);
+    // Le texte écrit avant le premier titre reste à la première sous-partie, même si elle n'a que son titre
+    const before = doc(...body(2), h(1, 'Contexte', 's1'), p(), h(1, 'Méthode', 's2'), ...body(1));
+    assert.ok(P.shareOut(before, subs).parts.get('s1') > P.shareOut(before, subs).parts.get('s2'));
+    assert.equal(sumOf(P.shareOut(before, subs).parts), before.pages);
+  }
   // Sans aucun titre : les sous-parties se remplissent dans l'ordre, chacune jusqu'à son objectif
   const loose = P.measure(P.cleanDoc({ type: 'doc', content: body(20) }), P.LAYOUT);
   const sl = P.shareOut(loose, subs);

@@ -748,7 +748,7 @@ async function begin(page, type, way) {
     assert.ok(await page.isVisible('#docxRecount'), 'le nouveau comptage des pages est expliqué');
     assert.match(await page.textContent('#docxSummary'), /≈ 13 pages/);
     assert.equal(await page.isChecked('#docxCount'), true);
-    assert.match(await page.textContent('#docxCountLbl'), /Ajouter -0,1\sp\./, 'le journal suit les mots, pas le recomptage');
+    assert.match(await page.textContent('#docxCountLbl'), /Noter 0,1\sp\. de moins dans mon journal/, 'le journal suit les mots, pas le recomptage');
     assert.match(await page.textContent('#docxRows'), /3 → 2 p\./, 'chaque partie montre son ancien et son nouveau nombre de pages');
     await page.click('#docxApply');
     await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /synchronisé/.test(t.textContent)), null, { timeout: 15000 });
@@ -1148,7 +1148,7 @@ async function begin(page, type, way) {
     assert.deepEqual(page._requests.filter(u => /vendor\/pdfjs/.test(u)), [], 'le lecteur de PDF n\'est chargé que si l\'on ouvre un PDF');
     await sendPdf(page, 'memoire.pdf');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 30000 });
-    assert.match(await page.textContent('#docxSummary'), /memoire\.pdf : 3\s517 mots, 13 pages\. 6 parties détectées, 4 sous-sections\. Pages liminaires non comptées : 1 p\./, 'treize pages, sans « environ »');
+    assert.match(await page.textContent('#docxSummary'), /memoire\.pdf : 3\s517 mots, 13 pages\. 6 parties détectées, 4 sous-sections\. Comptées dans votre plan : \d+ pages, sans la page de titre, le sommaire ni la bibliographie\./, 'treize pages, sans « environ »');
     assert.equal(await page.inputValue('#docxPages'), '13');
     assert.match(await page.textContent('#docxPagesHint'), /pagination du PDF, exacte · plan lu dans ses signets/);
     const rows = () => page.$$eval('#docxRows .dx-row', rs => rs.map(r => [r.querySelector('.dx-title').textContent, r.querySelector('input').checked, r.querySelector('.dx-meta b').textContent]));
@@ -1211,7 +1211,7 @@ async function begin(page, type, way) {
     // Enregistré par LibreOffice, mise en page terminée : ses sauts de page sont dans le fichier
     await page.setInputFiles('#docxInput', { name: 'memoire.odt', mimeType: ODT, buffer: fs.readFileSync(FIX('memoire.odt')) });
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
-    assert.match(await page.textContent('#docxSummary'), /memoire\.odt : 3\s610 mots, 13 pages\. 6 parties détectées, 4 sous-sections\. Pages liminaires non comptées : 1 p\./, 'treize pages, comme dans LibreOffice, sans « environ »');
+    assert.match(await page.textContent('#docxSummary'), /memoire\.odt : 3\s610 mots, 13 pages\. 6 parties détectées, 4 sous-sections\. Comptées dans votre plan : \d+ pages, sans la page de titre/, 'treize pages, comme dans LibreOffice, sans « environ »');
     assert.match(await page.textContent('#docxPagesHint'), /pagination enregistrée par LibreOffice, exacte/);
     assert.deepEqual(await page.$$eval('#docxRows .dx-row', rs => rs.map(r => [r.querySelector('.dx-title').textContent, r.querySelector('.dx-meta b').textContent])), [
       ['Remerciements', '1 p.'], ['Introduction générale', '2 p.'],
@@ -1320,7 +1320,7 @@ async function begin(page, type, way) {
     await page.fill('#gdocUrl', `https://docs.google.com/document/d/${ID}/edit?tab=t.0#heading=h.abc123`);
     await page.press('#gdocUrl', 'Enter');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 20000 });
-    assert.match(await page.textContent('#docxSummary'), /^Ma thèse : 5\s270 mots, 15 pages\. 5 parties détectées, 4 sous-sections\. Pages liminaires non comptées : 1 p\.$/, 'le titre du document et sa vraie pagination');
+    assert.match(await page.textContent('#docxSummary'), /^Ma thèse : 5\s270 mots, 15 pages\. 5 parties détectées, 4 sous-sections\. Comptées dans votre plan : \d+ pages, sans la page de titre, le sommaire ni la bibliographie\.$/, 'le titre du document et sa vraie pagination');
     assert.equal(await page.inputValue('#docxPages'), '15');
     assert.match(await page.textContent('#docxPagesHint'), /pagination de Google Docs, exacte/);
     await page.screenshot({ path: path.join(SHOTS, '41-01-google-docs.png') });
@@ -2285,7 +2285,7 @@ async function begin(page, type, way) {
   });
 
   /* ------------------------------------------------------------ */
-  await test('Mobile : tout tient à l\'écran, bouton flottant +1 page', async () => {
+  await test('Mobile : tout tient à l\'écran, rien ne flotte sur le plan, « + » sur la partie en cours', async () => {
     const uid = 'u_mob';
     const doc = clone(V1_DOC);
     Object.assign(doc, { version: 2, deadline: addDays(TODAY, 90), trackedSince: addDays(TODAY, -30), activity: {} });
@@ -2303,14 +2303,13 @@ async function begin(page, type, way) {
     assert.ok(await overflow() <= 0, 'pas de défilement horizontal : ' + await overflow());
     await page.evaluate(() => document.querySelector('.workspace').scrollIntoView());
     await page.waitForTimeout(400);
-    // En descendant, rien ne cache le plan ; dès qu'on remonte un peu, « +1 page » est là
-    assert.equal(await page.$eval('.fab', el => getComputedStyle(el).pointerEvents), 'none');
+    // Rien ne cache le plan : « +1 page » s'y trouve sur la ligne de la partie en cours
+    assert.equal(await page.$('.fab'), null);
     await page.screenshot({ path: path.join(SHOTS, '21-10-mobile-plan.png') });
-    await page.evaluate(() => window.scrollBy(0, -60));
-    await page.waitForFunction(() => getComputedStyle(document.querySelector('.fab')).pointerEvents !== 'none');
     const touch = await page.$$eval('.pg-btn', bs => Math.min(...bs.filter(b => b.offsetParent).map(b => b.getBoundingClientRect().width)));
     assert.ok(touch >= 36, 'boutons − / + assez grands pour le doigt : ' + touch);
-    await page.click('.fab');
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.click('#tdPrimary');
     assert.match((await toasts(page)).join('|'), /\+1 page/);
     await flush(page);
     const d = await docOf(page, uid);
@@ -6656,7 +6655,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await tab('these');
     assert.equal(await text('#chronoPill'), '21 min');
     assert.equal(await text('#tdNextTxt'), 'Chrono en cours : 21 min sur 45 min');
-    const over = await page.evaluate(() => { const a = document.getElementById('chronoPill').getBoundingClientRect(); return [...document.querySelectorAll('.fab, .tabbar')].filter(e => e.offsetParent !== null || getComputedStyle(e).position === 'fixed').filter(e => { const b = e.getBoundingClientRect(); return b.width && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; }).map(e => e.className); });
+    const over = await page.evaluate(() => { const a = document.getElementById('chronoPill').getBoundingClientRect(); return [...document.querySelectorAll('.tabbar')].filter(e => e.offsetParent !== null || getComputedStyle(e).position === 'fixed').filter(e => { const b = e.getBoundingClientRect(); return b.width && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; }).map(e => e.className); });
     assert.deepEqual(over, [], 'la pastille ne couvre ni le bouton + ni la barre du bas');
     await page.click('#chronoPill');
     await page.waitForSelector('#viewAgenda:not(.hidden) .df-dial');
@@ -7386,21 +7385,13 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     }
   });
 
-  await test('Aide : dans le menu, une question à la fois, chacune mène au bon endroit ; le bouton « +1 page » ne cache rien', async () => {
+  await test('Aide : dans le menu, une question à la fois, chacune mène au bon endroit', async () => {
     const uid = 'u_aide';
     const { store } = feedStore();
     const { ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: 'aide@example.com' },
       store: { [`users/${uid}/thesis/main`]: clone(V1_DOC), ...store }, config: { promo: true, social: true } });
     await page.goto(BASE);
     await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card');
-    // Le bouton flottant s'efface quand on descend, et revient quand on remonte
-    const fab = () => page.$eval('.fab', el => getComputedStyle(el).pointerEvents !== 'none');
-    const scrollTo = async y => { await page.evaluate(to => window.scrollTo(0, to), y); await page.waitForTimeout(150); };
-    await scrollTo(900);
-    assert.equal(await fab(), false, 'en descendant');
-    await scrollTo(820);
-    assert.equal(await fab(), true, 'en remontant');
-    await scrollTo(0);
     // L'aide
     const help = async () => {
       await page.click('.hamburger-btn');
@@ -7729,6 +7720,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await openAgenda(page, Y);
     await page.tap('#agDay [data-ag="form"][data-v="pages"]');
     assert.equal(await page.inputValue('#agPages'), '1,2');
+    assert.match(await plain('#agDay .check-row'), /Corriger aussi « ?Méthode ?» dans mon plan/);
     await page.fill('#agPages', '3');
     await page.keyboard.press('Enter');
     await toastSeen(page, /^Journée corrigée, et «\sMéthode\s» aussi\./);
@@ -7738,6 +7730,88 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.tap('.toast .toast-act');
     d = await last();
     assert.deepEqual([d.activity[Y], d.journal[Y][0].p, d.chapters[2].writtenPages], [1.2, 1.2, 1.2]);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Corriger : un seul endroit pour la journée et le plan, des pages à retirer, un document plus court prévient', async () => {
+    const uid = 'u_corr';
+    const part = (id, title, targetPages, writtenPages) => ({ id, title, expanded: false, targetPages, writtenPages, subsections: [] });
+    const doc = { chapters: [part('c1', 'Introduction', 40, 20), part('c2', 'État de l\'art', 60, 55), part('c3', 'Méthodologie et terrain', 60, 48), part('c4', 'Discussion', 60, 5)],
+      activity: {}, journal: {}, trackedSince: addDays(TODAY, -40), deadline: addDays(TODAY, 200), daysPerWeek: 7 };
+    const { ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: 'corrige@example.com' }, store: { [`users/${uid}/thesis/main`]: doc } });
+    await page.goto(BASE);
+    await page.waitForSelector('.chapter-card');
+    const last = async () => { await flush(page); return docOf(page, uid); };
+    const plain = async sel => (await page.textContent(sel)).replace(/\s+/g, ' ').trim();
+    const now = async () => { const d = await last(); return [d.chapters[3].writtenPages, d.activity[TODAY] || 0]; };
+
+    // 1. Deux pages ajoutées d'un geste, une de trop : « Corriger » la retire de la journée et de sa partie, en une fois
+    await page.tap('#tdPrimary');
+    await page.tap('#tdPrimary');
+    assert.deepEqual(await now(), [7, 2]);
+    await openAgenda(page, TODAY);
+    await page.tap('#agDay [data-ag="form"][data-v="pages"]');
+    assert.equal(await plain('#agDay .check-row'), 'Corriger aussi « Discussion » dans mon plan');
+    assert.equal(await page.isChecked('#agPlan'), true);
+    await page.fill('#agPages', '1');
+    await page.keyboard.press('Enter');
+    await toastSeen(page, /^Journée corrigée, et «\sDiscussion\s» aussi\./);
+    assert.deepEqual(await now(), [6, 1]);
+    // Sans la case, la journée seule
+    await page.tap('#agDay [data-ag="form"][data-v="pages"]');
+    await page.uncheck('#agPlan');
+    await page.fill('#agPages', '2');
+    await page.keyboard.press('Enter');
+    await toastSeen(page, /^Journée corrigée\. Les pages de votre plan ne changent pas\./);
+    assert.deepEqual(await now(), [6, 2]);
+
+    // 2. Là où l'on ajoute, on retire aussi : « − » passe sous zéro, dit ce que cela change, et s'arrête aux pages qui existent
+    await backHome(page);
+    await page.tap('#tdCap');
+    await page.waitForSelector('#logModal:not(.hidden)');
+    for (let i = 0; i < 4; i++) await page.tap('#logModal .stepper button >> nth=0');
+    assert.equal(await page.inputValue('#logPages'), '−1');
+    assert.deepEqual([await plain('#logTitle'), await plain('#logPagesLbl')], ['Retirer des pages', 'Pages à retirer']);
+    assert.equal(await plain('#logHintTxt'), '« Discussion » passera de 6 à 5 pages, et aujourd\'hui de 2 à 1.');
+    await page.screenshot({ path: path.join(SHOTS, 'corriger-retirer.png') });
+    await page.tap('#logModal >> text=Enregistrer');
+    await toastSeen(page, /^1\spage en moins sur «\sDiscussion\s», et dans votre journée\./);
+    assert.deepEqual(await now(), [5, 1]);
+    await page.tap('.toast .toast-act');
+    assert.deepEqual(await now(), [6, 2]);
+    await page.tap('#tdCap');
+    await page.waitForSelector('#logModal:not(.hidden)');
+    assert.deepEqual([await plain('#logTitle'), await page.inputValue('#logPages')], ['J\'ai écrit', '1']);
+    await page.fill('#logPages', '-50');
+    assert.equal(await plain('#logHintTxt'), '« Discussion » passera de 6 à 0 page, et aujourd\'hui de 2 à 0.');
+    await page.fill('#logPages', '0');
+    for (let i = 0; i < 16; i++) await page.tap('#logModal .stepper button >> nth=0');
+    assert.equal(await page.inputValue('#logPages'), '−6');
+    await page.keyboard.press('Escape');
+
+    // 3. « − » dans le plan dit qu'il change aussi la journée : personne ne va la corriger une seconde fois
+    await page.tap('#ch-c4 .pg-btn >> nth=0');
+    await toastSeen(page, /^−1\spage · Discussion \(aujourd'hui\s:\s1\sp\.\)/);
+    assert.deepEqual(await now(), [5, 1]);
+
+    // 4. Un document de dix pages face à un plan qui en compte cent vingt-huit : on l'annonce avant de le faire
+    await sendDocx(page, 'these.docx');
+    await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
+    const note = await plain('#docxTotalNote');
+    const m = /^Votre plan passera de 128 à (\d+) pages\. Si ce document ne contient qu'une partie de votre texte, choisissez « Un chapitre de mon plan »\.$/.exec(note);
+    assert.ok(m && Number(m[1]) < 30, note);
+    assert.equal(await page.isVisible('#docxCountRow'), false, 'rien n\'a été retiré aujourd\'hui');
+    const pairs = await page.$$eval('#docxRows .dx-ch', rs => rs.map(r => [r.querySelector('.dx-title').textContent, r.querySelector('select') ? r.querySelector('select').selectedOptions[0].textContent : '']));
+    assert.equal(pairs.find(p => /Méthodologie/.test(p[0]))[1], '→ Méthodologie et terrain', JSON.stringify(pairs));
+    // Sur un téléphone, une seule chose défile : la feuille
+    assert.ok(await page.$eval('#docxRows', el => el.scrollHeight - el.clientHeight) <= 1);
+    await page.screenshot({ path: path.join(SHOTS, 'corriger-document.png') });
+    await page.click('#docxApply');
+    await page.waitForSelector('#docxModal.hidden', { state: 'attached' });
+    const d = await last();
+    assert.equal(written(d), Number(m[1]), 'le total annoncé est bien celui du plan');
+    assert.equal(d.activity[TODAY], 1, 'la journée n\'y perd rien');
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });

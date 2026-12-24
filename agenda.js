@@ -118,7 +118,7 @@ export function sayWhen(k, today = todayKey()) {
  *   words()                    les mots du type d'écrit ; kindName, pauseName, pauseChoices()
  *   today()                    le geste principal du jour : { label, icon, go }
  *   log(mode, day, note)       ouvre « J'ai écrit » sur ce jour (note : le curseur dans la note) ; settings() ; deleteNote(day, i) ;
- *                              fixDay(day, pages) corrige le nombre de pages d'un jour
+ *                              fixDay(day, pages, plan) corrige le nombre de pages d'un jour, et le plan avec ; fixAim(day) : la partie concernée, si on la connaît
  *   deposits()                 l'avancée vient-elle de documents que l'on redépose ?
  *   ui                         esc, fmt1, typo, icon, toast, openModal, workBits, sectionLabel, download
  */
@@ -316,6 +316,7 @@ export function createAgenda(ctx) {
       if (form === 'pages') rows.push(`<li class="ag-row ag-edit"><form data-ag="pages-set">
           <label class="form-label" for="agPages">Pages écrites ce jour-là</label>
           <input type="text" id="agPages" class="form-control ag-pages" inputmode="decimal" autocomplete="off" value="${fmt1(Math.max(0, c.written))}" />
+          ${ctx.fixAim(k) ? `<label class="check-row"><input type="checkbox" id="agPlan" checked /> <span>Corriger aussi «${NB}${esc(ctx.fixAim(k))}${NB}» dans mon plan</span></label>` : '<p class="form-hint">Votre plan ne changera pas : ses pages se corrigent dans le plan.</p>'}
           <div class="ag-links"><button type="submit" class="btn btn-dark btn-sm">Corriger</button>${link('form', 'Annuler')}</div></form></li>`);
       else if (c.written >= 0.05) rows.push(row(`<b>${fmt1(c.written)}${NB}p.</b>`, `${c.written >= 1.95 ? 'écrites' : 'écrite'}${more.length ? `<small>${esc(more.join(', '))}</small>` : ''}`, link('form', 'Corriger', 'pages'), 'ag-done'));
       else if (more.length) rows.push(row(icon('pencil', 'ic-sm'), esc(cap(more.join(', '))), '', 'ag-done'));
@@ -591,7 +592,7 @@ export function createAgenda(ctx) {
       const v = parseFloat($('agPages').value.replace(',', '.'));
       if (!(v >= 0)) { toast('Indiquez un nombre de pages.', 'warn'); return; }
       form = '';
-      ctx.fixDay(day, Math.min(999, Math.round(v * 10) / 10));
+      ctx.fixDay(day, Math.min(999, Math.round(v * 10) / 10), !!$('agPlan') && $('agPlan').checked);
       render('day');
       return;
     }

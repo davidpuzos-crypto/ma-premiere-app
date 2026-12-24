@@ -270,7 +270,7 @@ select.form-control, .docx-settings select, .dx-map select, .wr-style {
    contenu, onglets en bas (voir « écrans étroits »).
 ============================================================ */
 #appScreen { min-height: 100vh; }
-.topbar, .tabbar, .fab, .side-close { display: none; }
+.topbar, .tabbar, .side-close { display: none; }
 #mobileOverlay { position: fixed; inset: 0; z-index: 199; background: rgba(12,25,25,.5); opacity: 0; pointer-events: none; transition: opacity .2s; }
 
 .sidebar {
@@ -341,7 +341,6 @@ select.form-control, .docx-settings select, .dx-map select, .wr-style {
 /* Pas encore de plan : toute la place au démarrage */
 body.empty-plan :is(.hero.dashboard-banner, #viewThese .col-side, .toc-head, .shelf, .plan-more) { display: none; }
 body.empty-plan #viewThese .board { grid-template-columns: minmax(0, 1fr); max-width: 840px; margin: 0 auto; }
-body.no-plan .fab { display: none !important; }
 
 .colophon { margin-top: auto; padding: 36px 32px 24px; font-size: var(--f-xs); color: var(--ink-3); text-align: center; }
 .colophon a { color: inherit; }
@@ -550,9 +549,9 @@ button.book:hover .book-fill { background: var(--saf-400); }
   font-size: 1.1rem; line-height: 1; transition: opacity .12s, background .12s;
 }
 .pg-btn:hover { background: var(--paper-2); }
-/* le « + » de la partie en cours a la couleur du bouton « +1 page » : c'est le même geste */
-.is-current > .chapter-header .pg-btn.plus, .subsection.is-current .pg-btn.plus { border-color: var(--saf-400); background: var(--saf-400); }
-.is-current > .chapter-header .pg-btn.plus:hover, .subsection.is-current .pg-btn.plus:hover { background: var(--saf-500); }
+/* le « + » de la partie en cours a la couleur du bouton « +1 page » : c'est le même geste (sauf quand les pages viennent du texte) */
+.by-hand :is(.is-current > .chapter-header, .subsection.is-current) .pg-btn.plus { border-color: var(--saf-400); background: var(--saf-400); }
+.by-hand :is(.is-current > .chapter-header, .subsection.is-current) .pg-btn.plus:hover { background: var(--saf-500); }
 .pages-input, .target-input { width: calc(var(--c, 2) * 1ch + 8px); padding: 3px; border: 1px solid transparent; border-radius: 5px; background: transparent; font-variant-numeric: tabular-nums; }
 .pages-input { font-weight: 600; color: var(--ink); text-align: right; }
 .target-input { color: var(--ink-3); text-align: left; text-decoration: underline dotted var(--ink-3); text-underline-offset: 3px; }
@@ -567,12 +566,12 @@ button.book:hover .book-fill { background: var(--saf-400); }
 @media (hover: hover) {
   .pg-btn { opacity: 0; }
   .chapter-header:hover .pg-btn, .chapter-header:focus-within .pg-btn, .subsection:hover .pg-btn, .subsection:focus-within .pg-btn,
-  .is-current > .chapter-header .pg-btn, .subsection.is-current .pg-btn { opacity: 1; }
+  .by-hand :is(.is-current > .chapter-header, .subsection.is-current) .pg-btn { opacity: 1; }
 }
 @media (hover: none) {
   .with-keys { display: none; }
   .pg-btn { display: none; }
-  .is-current > .chapter-header .pg-btn, .subsection.is-current .pg-btn { display: inline-grid; }
+  .by-hand :is(.is-current > .chapter-header, .subsection.is-current) .pg-btn { display: inline-grid; }
 }
 
 .ch-drag-handle, .ss-drag-handle { flex: none; width: 18px; height: 30px; margin-left: -4px; display: grid; place-items: center; color: var(--ink-3); cursor: grab; user-select: none; touch-action: none; }
@@ -1224,7 +1223,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 /* Clavier du téléphone ouvert : la fenêtre tient dans ce qui reste de l'écran, ses boutons au-dessus de lui (ecran.js) */
 html.kb .modal-overlay { top: var(--vv-top, 0px); bottom: auto; height: var(--vv-h, 100%); }
 html.kb .modal-overlay .modal { max-height: 100%; }
-html.kb :is(.tabbar, .fab, #iosInstallBanner) { display: none; }
+html.kb :is(.tabbar, #iosInstallBanner) { display: none; }
 .modal-wide { max-width: 590px; }
 .modal-photo { display: block; width: calc(100% + 56px); max-width: none; height: 150px; margin: -26px -28px 20px; object-fit: cover; background: var(--teal-700); }
 .modal-xl { max-width: 800px; }
@@ -1346,6 +1345,8 @@ html.kb :is(.tabbar, .fab, #iosInstallBanner) { display: none; }
 .paste-label { display: flex; align-items: center; gap: 8px; margin: 16px 0 6px; font-weight: 600; }
 .paste-label .ic { color: var(--ink-3); }
 .paste-box { resize: none; min-height: 0; }
+.docx-total { margin: -4px 0 12px; line-height: 1.5; color: var(--ink-2); }
+.docx-total b { font-weight: 600; color: var(--ink); }
 .docx-suggest, .docx-count { margin: 0 0 12px; padding: 10px 13px; border-radius: var(--r); background: var(--saf-50); line-height: 1.45; color: var(--ink-2); }
 .docx-count { margin: 10px 0 0; padding: 6px 13px 8px; }
 #docxReplaceRow { margin: 0 0 12px; align-items: flex-start; }
@@ -1622,12 +1623,9 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .tab .ic { width: 22px; height: 22px; }
   .tab.active { color: var(--ink); font-weight: 700; }
   .tab.active .ic { stroke-width: 2; }
-  .fab { display: inline-flex; position: fixed; z-index: 160; right: 14px; bottom: calc(76px + env(safe-area-inset-bottom)); padding: 12px 20px; box-shadow: var(--shadow); transition: opacity .2s, transform .2s; }
-  body:is(.fab-hidden, .fab-away, .view-promo, .view-agenda) .fab { opacity: 0; transform: translateY(16px); pointer-events: none; }
-  body.has-ios-banner .fab { bottom: calc(150px + env(safe-area-inset-bottom)); }
-  #toastBox { left: 50%; bottom: calc(134px + env(safe-area-inset-bottom)); width: calc(100vw - 24px); max-width: none; align-items: stretch; }
-  /* Au plus bas quand rien ne flotte à cet endroit (ni « +1 page », ni la pastille du chrono) : plus haut, le message couvrirait le bouton du jour */
-  body:is(.fab-hidden, .no-plan, .view-promo, .view-agenda):not(.has-ios-banner):where(:not(:has(.chrono-pill:not(.hidden)))) #toastBox { bottom: calc(74px + env(safe-area-inset-bottom)); }
+  /* Au plus bas : plus haut, le message couvrirait le bouton du jour. Sauf quand la pastille du chrono ou le conseil d'installation occupe cette place */
+  #toastBox { left: 50%; bottom: calc(74px + env(safe-area-inset-bottom)); width: calc(100vw - 24px); max-width: none; align-items: stretch; }
+  :where(body:is(.has-ios-banner, :has(.chrono-pill:not(.hidden)))) #toastBox { bottom: calc(134px + env(safe-area-inset-bottom)); }
   body.signed-out #toastBox { bottom: 20px; }
   /* Une fenêtre s'ouvre par le bas : le message passe en haut, il cacherait son titre ou ses boutons */
   body:has(.modal-overlay:not(.hidden)) #toastBox { top: calc(12px + env(safe-area-inset-top)); bottom: auto; }
@@ -1783,6 +1781,7 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .word-tools { margin-left: auto; }
   .dx-row { grid-template-columns: 24px minmax(0, 1fr); }
   .dx-map { grid-column: 2; }
+  .dx-list { max-height: none; }        /* la feuille défile en entier : pas de petite liste à faire défiler dedans */
   /* Champs de saisie : 16 px au moins, sinon l'iPhone agrandit toute la page au moment d'écrire */
   .form-control, .cal-alarm .form-control, .cal-inline.form-control, .gdoc-row .form-control,
   .add-row .add-input, .add-row.sub .add-input, .pages-ctl .pages-input, .pages-ctl .target-input, .dl-set input,

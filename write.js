@@ -658,7 +658,7 @@ export function createWriter(host) {
   }
 
   const layoutKey = () => JSON.stringify(layout());
-  const RULE = 2;             // la façon de compter les pages écrites (2 : sans les images) ; un repère d'avant est refait sans toucher au journal
+  const RULE = 3;             // la façon de compter les pages écrites (sans les images, ni les titres sans texte) ; un repère d'avant est refait sans toucher au journal
   const titleOf = id => { const ch = chapterOf(id); return ch ? ch.title : ''; };
   const pagesOf = (doc, id, lay = layout()) => P.measure(doc, lay, { title: titleOf(id) }).solid;     // sans le blanc des sauts de page
   const r2 = v => Math.round(v * 100) / 100;
@@ -1097,7 +1097,7 @@ export function createWriter(host) {
       html = `<p><strong>Vos pages sont comptées dans votre document «&nbsp;${esc(linked)}&nbsp;».</strong> Compter plutôt ce que vous écrivez ici&nbsp;?</p>
         <div class="wr-banner-a"><button type="button" class="btn btn-primary btn-sm" onclick="writeDo('source', true)">Oui, compter ce que j'écris ici</button>
         <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('source', false)">Non, garder mon document</button></div>`;
-    } else if (tracking() && undecided(cur.id) && lastM && !lastM.empty && planPages(cur) >= 0.05) {
+    } else if (tracking() && undecided(cur.id) && lastM && lastM.pages > 0 && planPages(cur) >= 0.05) {       // des titres seuls ne posent pas de question
       // Chaque réponse dit ce qu'elle donne. La plus probable vient en premier : un texte presque aussi long que le chapitre EST le chapitre
       const had = planPages(cur);
       const here = lastM.pages;
