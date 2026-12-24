@@ -727,6 +727,52 @@ export function forecast(state, totals, today) {
 }
 
 /* ------------------------------------------------------------
+   LE CALENDRIER — « suis-je en retard ? », dès le premier jour
+   Un rythme met des semaines à s'établir, et une seule page le fait
+   bouger. Le calendrier, lui, se lit tout de suite : le jour où l'on
+   fixe sa date, on trace une ligne droite, d'un jour d'écriture à
+   l'autre, entre ce qui est écrit et la dernière page. Chaque jour a
+   sa part. On est à l'heure tant qu'on tient cette ligne ; sinon, on
+   a tant de pages d'avance, ou de retard.
+   state.route = { from, gap, total, days, end } :
+     from   le jour où la ligne a été tracée
+     gap    l'avance (positive) ou le retard qu'on avait ce matin-là
+     total, days, end   l'objectif, les jours d'écriture et la fin
+            d'alors. Quand l'un d'eux change (un chapitre de plus, des
+            congés notés), la ligne repart d'aujourd'hui en gardant
+            l'avance ou le retard : ce qui change, c'est la part de
+            chaque jour, pas ce qu'on doit déjà.
+   Le point de départ n'est pas enregistré : c'est ce qui est écrit,
+   moins les pages notées depuis. Corriger un total ou déclarer des
+   pages déjà là ne crée donc ni avance ni retard imaginaires.
+------------------------------------------------------------ */
+const cents = v => Math.round(v * 100) / 100;
+export function course(state, { total, written, writingEnd }, today) {
+  if (!writingEnd || !(total > 0)) return null;
+  const plus = plusDays(state);
+  const count = (a, b) => countWritingDays(a, b, state.writingDays, state.pauses, plus);
+  const morning = k => written - sumRange(state.activity, k, today);            // ce qui était écrit au matin de ce jour
+  const draw = gap => ({ from: today, gap: cents(gap), total: cents(total), days: count(today, writingEnd), end: writingEnd });
+  /** Ce qui devrait être écrit au matin du jour k. */
+  const due = (r, k) => {
+    const base = morning(r.from) - r.gap;
+    const gone = k > r.from ? count(r.from, addDays(k, -1)) : 0;
+    return base + Math.max(0, r.total - base) * (r.days > 0 ? Math.min(1, gone / r.days) : gone > 0 ? 1 : 0);
+  };
+  const s = state.route;
+  let route = s && isDayKey(s.from) && s.from <= today && [s.gap, s.total, s.days].every(Number.isFinite) && isDayKey(s.end) ? s : draw(0);
+  if (route.total !== cents(total) || route.end !== writingEnd || route.days !== count(route.from, writingEnd)) route = draw(morning(today) - due(route, today));
+  const low = due(route, today);                 // au matin
+  const high = due(route, addDays(today, 1));    // au soir : la part d'aujourd'hui est faite
+  // La journée n'est pas finie : tant que sa part n'est pas écrite, on n'est pas en retard pour autant ; et l'avance commence après elle
+  const gap = written < low ? written - low : written > high ? written - high : 0;
+  const share = Math.max(0, high - low) || (route.days > 0 ? Math.max(0, route.total - (morning(route.from) - route.gap)) / route.days : 0);
+  // Un jour ou deux sautés ne font pas un retard : cela se rattrape sans y penser
+  const loose = Math.max(1, share * 2);
+  return { route, due: cents(low), gap: cents(gap), share: cents(share), is: gap <= -loose ? 'late' : gap >= loose ? 'ahead' : 'ontime' };
+}
+
+/* ------------------------------------------------------------
    FINIR À TEMPS — une date, un temps pour relire, des jours où l'on
    peut écrire : combien de pages par jour d'écriture ?
    state porte les réponses en cours (elles ne sont pas forcément

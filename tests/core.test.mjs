@@ -189,6 +189,59 @@ assert.equal(fc.dailyGoal, Math.round(50 / fc.writingDaysLeft * 10) / 10, 'l\'ob
   assert.equal(C.streak(st, '2026-11-23').count, 3);
   assert.deepEqual(C.cleanDays(['2026-12-02', 'x', '2026-12-02', '2020-01-01', null, '2026-12-01'], '2026-11-25'), ['2026-12-01', '2026-12-02']);
 }
+// Le calendrier : en avance, à l'heure ou en retard dès le premier jour (cent jours d'écriture, du 28 décembre 2026 au 14 mai 2027)
+{
+  const end = '2027-05-14';
+  const base = { writingDays: [1, 2, 3, 4, 5], pauses: [], extraDays: [], sessions: [], activity: {}, route: null };
+  const at = (s, day, written, total = 112) => C.course(s, { total, written, writingEnd: end }, day);
+  assert.equal(C.countWritingDays('2026-12-28', end, base.writingDays), 100);
+  assert.equal(C.course(base, { total: 112, written: 12, writingEnd: null }, '2026-12-28'), null, 'sans date, pas de calendrier');
+  assert.equal(at(base, '2026-12-28', 0, 0), null, 'sans objectif non plus');
+
+  // Le jour où l'on fixe sa date : à l'heure, une page par jour
+  let c = at(base, '2026-12-28', 12);
+  assert.deepEqual([c.is, c.gap, c.share, c.due], ['ontime', 0, 1, 12]);
+  assert.deepEqual(c.route, { from: '2026-12-28', gap: 0, total: 112, days: 100, end });
+  const s = { ...base, route: c.route };
+
+  // La part du jour n'est pas une avance ; ce qui la dépasse, si
+  c = at({ ...s, activity: { '2026-12-28': 1 } }, '2026-12-28', 13);
+  assert.deepEqual([c.is, c.gap], ['ontime', 0]);
+  c = at({ ...s, activity: { '2026-12-28': 4 } }, '2026-12-28', 16);
+  assert.deepEqual([c.is, c.gap], ['ahead', 3]);
+
+  // Un jour ou deux sautés ne font pas un retard ; le week-end n'en fait jamais
+  assert.deepEqual([at(s, '2026-12-29', 12).is, at(s, '2026-12-29', 12).gap], ['ontime', -1]);
+  assert.equal(at(s, '2026-12-31', 12).is, 'late');
+  assert.deepEqual([at(s, '2027-01-02', 12).gap, at(s, '2027-01-04', 12).gap], [-5, -5], 'du samedi au lundi matin, rien ne bouge');
+
+  // Déclarer des pages déjà écrites, ou corriger un total : ni avance ni retard d'un jour à l'autre
+  c = at(s, '2026-12-28', 40);
+  assert.deepEqual([c.is, c.gap, c.share], ['ontime', 0, 0.72]);
+
+  // Dix pages de plus au plan au bout de dix jours : on garde son écart, la part de chaque jour change
+  const wrote = { '2026-12-28': 6 };                                    // six pages, puis plus rien : quatre de retard au matin du 11 janvier
+  c = at({ ...s, activity: wrote }, '2027-01-11', 18);
+  assert.deepEqual([c.gap, c.share, c.is], [-4, 1, 'late']);
+  c = at({ ...s, activity: wrote }, '2027-01-11', 18, 121);
+  assert.deepEqual([c.gap, c.share, c.is, c.route.from, c.route.days], [-4, 1.1, 'late', '2027-01-11', 90]);
+  assert.equal(at({ ...s, activity: wrote, route: c.route }, '2027-01-12', 18, 121).gap, -5.1, 'la nouvelle ligne se suit comme la première');
+
+  // Deux semaines de congés notées pour plus tard : pas de retard d'un coup. Une semaine de maladie notée après coup : elle ne compte plus
+  const off = { ...s, activity: wrote, pauses: [{ from: '2027-02-08', to: '2027-02-19', kind: 'conges' }] };
+  assert.deepEqual([at(off, '2027-01-11', 18).gap, at(off, '2027-01-11', 18).share], [-4, 1.13]);
+  c = at({ ...s, activity: wrote, pauses: [{ from: '2027-01-04', to: '2027-01-08', kind: 'autre' }] }, '2027-01-11', 18);
+  assert.deepEqual([c.is, c.gap, c.route.gap], ['ontime', 0, 1], 'cinq jours attendus au lieu de dix : une page de mieux que prévu ce matin-là, donc la part du jour est déjà là');
+
+  // Un réglage abîmé (autre version, fichier modifié) : on repart d'aujourd'hui, sans rien casser
+  for (const route of [{}, { from: 'x' }, { from: '2028-01-01', gap: 0, total: 1, days: 1, end }, { from: '2026-12-28', gap: null, total: 112, days: 100, end }, 'x', []]) {
+    assert.deepEqual([at({ ...base, route }, '2027-01-11', 18).is, at({ ...base, route }, '2027-01-11', 18).route.from], ['ontime', '2027-01-11']);
+  }
+  // Aucun jour d'écriture d'ici la fin, ou plus rien à écrire
+  assert.equal(at({ ...base, pauses: [{ from: '2026-12-28', to: end, kind: 'conges' }] }, '2026-12-28', 12).gap, 0);
+  assert.equal(at(s, '2027-05-14', 112).is, 'ontime');
+}
+
 {
   // Finir à temps : une date, un temps pour relire, des jours, et les pages par jour
   const s = { workType: 'memoire', trackedSince: '2026-11-20', activity: {}, deadline: '2027-01-29', marginDays: 7, writingDays: [1, 2, 3, 4, 5], pauses: [], extraDays: [], sessions: [], dailyGoal: 4 };
