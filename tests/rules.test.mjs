@@ -66,6 +66,7 @@ await ok('8 notes exactement', setDoc(doc(alice, 'profiles/alice'), profile({ no
 await no('calendrier démesuré', setDoc(doc(alice, 'profiles/alice'), profile({ heat: Object.fromEntries(Array.from({ length: 101 }, (_, i) => ['k' + i, 1])) })));
 await ok('calendrier de 84 jours', setDoc(doc(alice, 'profiles/alice'), profile({ heat: Object.fromEntries(Array.from({ length: 84 }, (_, i) => ['2026-09-' + i, 1])) })));
 await no('champ obligatoire manquant', setDoc(doc(alice, 'profiles/alice'), (() => { const p = profile(); delete p.updatedAt; return p; })()));
+await ok('je cache mon avancement par une mise à jour partielle (mise en file sans réseau)', updateDoc(doc(alice, 'profiles/alice'), { week: '', pct: 0, weekPages: 0, streak: 0, heat: {}, updatedAt: '2026-10-01T10:00:00.000Z' }));
 await no('mise à jour partielle qui casserait la fiche', updateDoc(doc(alice, 'profiles/alice'), { name: '' }));
 
 console.log('\nEncouragements');

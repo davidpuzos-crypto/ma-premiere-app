@@ -403,7 +403,8 @@ export async function getDoc(ref) {
 /** Le serveur, ou rien : jamais la copie gardée. */
 export async function getDocFromServer(ref) {
   if (window.__fbHang) await new Promise(() => {});
-  if (cfg().offline) { const e = new Error('Failed to get document from server.'); e.code = 'unavailable'; throw e; }
+  // noServer : « en ligne », mais le serveur ne répond pas
+  if (cfg().offline || cfg().noServer || navigator.onLine === false) { const e = new Error('Failed to get document from server.'); e.code = 'unavailable'; throw e; }
   checkRead('get', ref.path);
   readFrom(ref.path);
   return snap(ref.path, false, false);

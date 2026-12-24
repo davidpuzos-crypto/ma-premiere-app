@@ -27,7 +27,7 @@ import { createSocial, KINDS, TAGS, LIMITS, SHOWN, ago, agoShort, cleanText } fr
 import { createEnsemble } from './ensemble.js';
 import { sayRoom } from './salons.js';
 
-const { doc, getDoc, getDocFromServer, setDoc, deleteDoc, collection, getDocs, query, orderBy, limit } = FS;
+const { doc, getDoc, getDocFromServer, setDoc, updateDoc, deleteDoc, collection, getDocs, query, orderBy, limit } = FS;
 
 const MAX_NOTES = 8;
 const LIST_TTL = 60000;       // la liste est relue au plus une fois par minute
@@ -297,16 +297,32 @@ export function createPromo(ctx) {
     }
   }
 
-  /** Le choix « montrer ou garder » tel qu'il est maintenant sur le compte : un autre appareil a pu le changer. */
+  /**
+   * « Je le garde pour moi » part tout de suite, sans attendre le serveur : Firestore garde l'envoi même sans réseau,
+   * et updateDoc ne recrée jamais une fiche retirée ailleurs.
+   */
+  function hideNow() {
+    me = { ...me, week: '' };
+    lastPublished = '';
+    if (v2()) social.saveQuiet(true).catch(warn);
+    updateDoc(ref(uid()), { ...NO_STATS, week: '', updatedAt: new Date().toISOString() }).catch(warn);
+    $('promoStats').checked = ticked = false;
+  }
+
+  /**
+   * Le choix « montrer ou garder » tel qu'il est maintenant sur le compte : un autre appareil a pu le changer.
+   * Faux quand le serveur n'a pas répondu.
+   */
   async function refreshChoice() {
     const id = uid();
-    if (!id || !me || available !== true) return;
+    if (!id || !me || available !== true) return false;
     try {
       const [there] = await Promise.all([getDocFromServer(ref(id)), v2() ? social.loadMine(true) : null]);
-      if (uid() !== id || !me || !there.exists()) return;
+      if (uid() !== id || !me || !there.exists()) return false;
       const quiet = there.data().week === '' || (v2() && social.state().quiet);
       me = { ...me, week: quiet ? '' : week() };
-    } catch (e) { warn(e); }
+      return true;
+    } catch (e) { warn(e); return false; }
   }
 
   /** Appelé à chaque changement de mes chiffres : publication groupée, sans urgence. */
@@ -415,13 +431,16 @@ export function createPromo(ctx) {
     const accepting = v2() && !(me && me.cg === 1);
     if (joining && showing === null) { need('ppShow', 'Montrer votre avancement, ou le garder pour vous\u00A0? Choisissez, et c\'est fini.'); return; }
     if (accepting && joining && !$('ppCharter').checked) { need('ppCharterRow', 'Cochez cette case pour rejoindre la promo.'); return; }
+    const hiding = !joining && touched && showing === false;
+    if (hiding) hideNow();
     if (!joining) {
       // Retirée depuis un autre appareil : « Enregistrer » ne la recrée pas. Sans réponse du serveur, rien ne s'écrit.
       let gone;
       try { gone = !(await getDocFromServer(ref(uid()))).exists(); }
       catch (e) {
         warn(e);
-        ui.toast(online() ? 'Impossible d\'enregistrer votre fiche pour le moment.' : 'Vous êtes hors ligne : la promo attend le réseau.', 'warn');
+        ui.toast(hiding ? 'C\'est noté : votre avancement ne sera plus montré, dès que le réseau répondra.'
+          : online() ? 'Impossible d\'enregistrer votre fiche pour le moment.' : 'Vous êtes hors ligne : la promo attend le réseau.', 'warn', { duration: 8000 });
         return;
       }
       if (gone) {
@@ -447,7 +466,7 @@ export function createPromo(ctx) {
     }
     lastPublished = '';
     // Noté avant la fiche, sans l'attendre : si l'appli se ferme avant la réponse, le choix n'est pas perdu
-    if (chosen && v2()) social.saveQuiet(showing === false).catch(warn);
+    if (chosen && !hiding && v2()) social.saveQuiet(showing === false).catch(warn);
     const ok = await publishNow(chosen);
     if (!ok) {
       me = before;
@@ -626,8 +645,8 @@ export function createPromo(ctx) {
     try {
       if (!await readyToWrite()) return;
       if (ticked && $('promoStats').checked) {         // cochée d'avance : le choix a pu changer depuis, ou ailleurs
-        await refreshChoice();
-        if (keepsQuiet(me)) $('promoStats').checked = false;
+        // Sans réponse du serveur, rien ne le garantit : le message part sans les chiffres
+        if (!await refreshChoice() || keepsQuiet(me)) $('promoStats').checked = false;
       }
       const s = ctx.stats();
       const stats = $('promoStats').checked ? { pct: s.pct, p: s.todayPages, streak: s.streak } : null;
@@ -669,10 +688,12 @@ export function createPromo(ctx) {
     }
     const t = cut(text, 240);
     if (!t || !me || available !== true) return false;
+    const before = me;
     me = { ...me, notes: [{ d: todayKey(), t, p: numIn(pages, 0, 99) }].concat(me.notes || []).slice(0, MAX_NOTES) };
     lastPublished = '';
     const ok = await publishNow();
     if (ok) render();
+    else if (me) me = before;             // annoncée comme refusée : elle ne partira pas plus tard
     return ok;
   }
 

@@ -10305,6 +10305,78 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('Promo : « Je le garde pour moi » cache les chiffres même sans réseau, et ne recrée pas une fiche retirée', async () => {
+    for (const [how, uid] of [['hors ligne', 'u_cachecoupe'], ['réseau muet', 'u_cachemuet'], ['retirée ailleurs', 'u_cacheparti']]) {
+      const key = `profiles/${uid}`;
+      const { ctx, page } = await promoMember(browser, uid, 'Sous Tunnel');
+      assert.ok((await stored(page, key)).week, how + ' : la fiche montre la semaine');
+      await openMine(page);
+      await page.waitForFunction(() => document.querySelector('#ppShow [data-show="1"]').getAttribute('aria-checked') === 'true');
+      if (how === 'réseau muet') await page.evaluate(() => { window.__fbHang = true; });
+      else await ctx.setOffline(true);
+      if (how === 'retirée ailleurs') await page.evaluate(k => window.__fbStore.del(k), key);
+      await page.click('#ppShow [data-show="0"]');
+      await page.click('#ppSave');
+      await page.waitForFunction(u => (window.__fbStore.get(`users/${u}/social/main`) || {}).quiet === true, uid);
+      if (how === 'retirée ailleurs') {
+        await page.waitForTimeout(300);
+        assert.equal(await stored(page, key), undefined, 'la fiche retirée ne revient pas');
+      } else {
+        await page.waitForFunction(k => window.__fbStore.get(k).week === '', key);
+        const p = await stored(page, key);
+        assert.deepEqual([p.name, p.pct, p.weekPages, p.streak, p.heat], ['Sous Tunnel', 0, 0, 0, {}], how);
+      }
+      if (how === 'hors ligne') {
+        await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /C'est noté/.test(t.textContent)));
+        assert.ok(await page.isVisible('#promoModal'), 'la fenêtre reste ouverte : le reste de la fiche n\'est pas enregistré');
+      }
+      assert.deepEqual(page._errors, []);
+      await ctx.close();
+    }
+  });
+
+  await test('Promo : sans réponse du serveur, la case cochée d\'avance ne laisse pas partir les chiffres', async () => {
+    const uid = 'u_coupeenvol', key = `profiles/${uid}`;
+    const { ctx, page } = await promoMember(browser, uid, 'Connexion Coupée');
+    await page.evaluate(() => window.tellPromo());
+    await page.waitForSelector('#promoCompose.open');
+    assert.ok(await page.isChecked('#promoStats'), 'cochée d\'avance');
+    await page.waitForTimeout(300);
+    // « Pour moi » a été choisi sur un autre appareil ; celui-ci l'ignore et ne peut plus lire le serveur
+    await page.evaluate(([k, u]) => {
+      window.__fbStore.set(k, { ...window.__fbStore.get(k), week: '', pct: 0, weekPages: 0, streak: 0, heat: {} });
+      window.__fbStore.set(`users/${u}/social/main`, { ...window.__fbStore.get(`users/${u}/social/main`), quiet: true });
+      window.__fbConfig = { ...window.__fbConfig, noServer: true };
+    }, [key, uid]);
+    await page.click('#promoSend');
+    await page.waitForFunction(u => Object.entries(window.__fbStore.all()).some(([k, v]) => /^posts\/[^/]+$/.test(k) && v.uid === u), uid);
+    assert.equal((await postsOf(page, uid))[0].st, undefined, 'le message part sans chiffres');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Promo d\'origine hors ligne : une note annoncée comme refusée ne part pas plus tard, ni en double', async () => {
+    const uid = 'u_notev1', key = `profiles/${uid}`;
+    const profile = { v: 1, name: 'Une Seule Fois', field: '', year: 1, pct: 10, week: '', weekPages: 0, streak: 0, heat: {}, notes: [], updatedAt: '2026-10-01T00:00:00.000Z' };
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'v1@example.com' }, store: { [`users/${uid}/thesis/main`]: clone(V1_DOC), [key]: profile }, config: { promo: true } });
+    await page.goto(BASE);
+    await page.waitForSelector('#viewTabs:not(.hidden)');
+    await page.click('.sidebar [data-view="promo"]');
+    await page.waitForSelector('#promoCompose');
+    await ctx.setOffline(true);
+    await page.fill('#promoText', 'Ma note du soir.');
+    await page.click('#promoCompose >> text=Publier');
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Publication impossible/.test(t.textContent)));
+    assert.equal(await page.inputValue('#promoText'), 'Ma note du soir.', 'le texte reste dans le champ');
+    await ctx.setOffline(false);
+    await page.click('#promoCompose >> text=Publier');
+    await page.waitForFunction(k => window.__fbStore.get(k).notes.length > 0, key);
+    await page.waitForTimeout(300);
+    assert.deepEqual((await stored(page, key)).notes.map(n => n.t), ['Ma note du soir.']);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await browser.close();
   console.log(results.join('\n'));
   console.log(failures ? `\n${failures} échec(s)` : '\nTous les tests passent');
