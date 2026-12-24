@@ -135,6 +135,12 @@ const openAgenda = async (page, day = TODAY) => { await page.evaluate(k => windo
 const backHome = async page => { await page.evaluate(() => window.setView('these')); await page.waitForSelector('#viewThese:not(.hidden)'); };
 const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
 
+/** L'arrivée : ce qu'on écrit (« Une thèse », « Un mémoire »…), puis d'où l'on part (drop : un document, plan, model, here : l'éditeur). */
+async function begin(page, type, way) {
+  await page.click(`.ob-work-btn:has-text("${type}")`);
+  if (way) await page.click(`.onboarding .ob-${way}`);
+}
+
 (async () => {
   if (!BASE) BASE = await startServer();
   const browser = await chromium.launch();
@@ -145,9 +151,16 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     await page.goto(BASE);
     await page.waitForSelector('#authScreen:not(.hidden)');
     await page.fill('#authEmail', 'nouvelle@example.com');
-    await page.fill('#authPassword', 'secret123');
-    await page.fill('#authPasswordConfirm', 'secret123');
+    // Un seul mot de passe à taper, que l'on peut relire ; trop court, il est refusé avant d'être envoyé
+    await page.fill('#authPassword', 'secr');
     await page.click('#authSubmitBtn');
+    assert.match(await page.textContent('#authError'), /minimum 6 caractères/);
+    await page.fill('#authPassword', 'secret123');
+    await page.click('#authPwEye');
+    assert.deepEqual(await page.$eval('#authPassword', i => [i.type, i.value]), ['text', 'secret123']);
+    assert.equal(await page.getAttribute('#authPwEye', 'aria-label'), 'Masquer le mot de passe');
+    await page.click('#authSubmitBtn');
+    assert.equal(await page.getAttribute('#authPassword', 'type'), 'password', 'masqué au moment de l\'envoi');
     await page.waitForSelector('.onboarding');
     await page.waitForTimeout(300);
     assert.equal(await page.locator('.modal-overlay:not(.hidden)').count(), 0, 'aucune fenêtre imposée à l\'arrivée');
@@ -156,6 +169,7 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     const uid = 'u_nouvelleexamplecom';
 
     // Modèle : un clic, pas de confirmation
+    await begin(page, 'Une thèse', 'model');
     await page.click('.ob-choices >> text=Thèse SHS');
     await page.waitForSelector('.chapter-card');
     assert.equal(page._dialogs.length, 0, 'pas de confirmation sur un plan vide');
@@ -437,9 +451,9 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     const { ctx, page } = await newPage(browser, { user: { uid, email: 'plan@example.com' } });
     await page.goto(BASE);
     await page.waitForSelector('.onboarding');
-    await page.click('.ob-link');
+    await begin(page, 'Une thèse', 'plan');
     await page.fill('#planText', 'Introduction\nÉtat de l\'art\n   Contexte historique\n   Travaux récents\nMéthodologie (40)\nConclusion');
-    await page.fill('#planTotal', '200');
+    await page.fill('#obTotal', '200');
     await page.click('text=Créer mon plan');
     await page.waitForSelector('.chapter-card');
     let d = await docOf(page, uid);
@@ -608,7 +622,7 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     assert.ok(d.docFiles.these.wpp >= 450 && d.docFiles.these.wpp <= 475, 'mots par page de CE document : ' + d.docFiles.these.wpp);
     assert.deepEqual([d.docFiles.these.pv, d.docFiles.these.src, d.docFiles.these.pages, d.docFiles.these.k], [2, 'layout', 12, null]);
     assert.equal(d.chapters[1].docFile, 'these');
-    assert.equal(await page.textContent('#wordBtn'), 'Synchroniser mon document');
+    assert.equal(await page.textContent('#wordBtn'), 'Mettre à jour mes pages');
     // L'historique des synchros : la première y est, avec ce qu'elle a changé
     const logText = async () => (await page.textContent('#syncLogLast')).split(String.fromCharCode(160)).join(' ');
     assert.equal(d.syncLog.length, 1);
@@ -861,7 +875,8 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
       const fh = await window.__writeDocx(b);
       window.showOpenFilePicker = async () => [fh];
     }, b64('these.docx'));
-    await page.click('.ob-drop');
+    await begin(page, 'Une thèse', 'drop');
+    await page.click('#docxDrop');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
     await page.click('#docxApply');
     await page.waitForSelector('.chapter-card');
@@ -932,7 +947,8 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
       };
     });
     await page.evaluate(async b => { const fh = await window.__writeDocx(b); window.showOpenFilePicker = async () => [fh]; }, b64('these.docx'));
-    await page.click('.ob-drop');
+    await begin(page, 'Une thèse', 'drop');
+    await page.click('#docxDrop');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
     await page.click('#docxApply');
     await page.waitForSelector('.chapter-card');
@@ -1283,7 +1299,8 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     await page.evaluate(() => { window.showOpenFilePicker = undefined; }); // téléphone, Safari, Firefox : pas de fichier lié possible
     await page.evaluate(() => window.openDocxModal());
     await page.waitForSelector('#gdocUrl');
-    assert.equal(await page.textContent('#docxAddTitle'), 'Choisir mon document');
+    assert.equal(await page.textContent('#docxAddTitle'), 'Où est votre document\u00A0?');
+    assert.match(await page.textContent('#docxDropHow'), /vous le choisirez à nouveau ici/, 'ici, un fichier ne peut pas rester lié : c\'est dit avant');
     // Ce qui n'est pas un lien, ou pas un document texte : on dit quoi coller
     await page.fill('#gdocUrl', 'mon document');
     await page.click('#gdocBox button');
@@ -1670,7 +1687,7 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     assert.match(f.sig, /^\d+\.[a-z0-9]+$/, 'signature légère : la taille du fichier');
     assert.deepEqual(hits, { HEAD: 1, GET: 1 });
     const pages1 = written(d);
-    assert.equal(await page.textContent('#wordBtn'), 'Synchroniser mon document');
+    assert.equal(await page.textContent('#wordBtn'), 'Mettre à jour mes pages');
     await page.evaluate(() => window.openDocxModal());
     assert.match(await page.textContent('#linkedList .lk-meta'), /lié par son lien \(Dropbox\) · synchro : aujourd'hui · 12 p\./);
     assert.equal(await page.getAttribute('#linkedList a.lk-btn', 'href'), 'https://www.dropbox.com/scl/fi/m9glhahs4vqurgqr3tp7o/Ma%20th%C3%A8se.docx?rlkey=jeiam6bpfmw4ky2g5ndwbc6js&dl=0', '« Ouvrir » mène à la page Dropbox du fichier');
@@ -2380,7 +2397,7 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     await page.goto(BASE + '?action=log');
     await page.waitForSelector('#logModal:not(.hidden)');
     assert.equal(new URL(page.url()).search, '');
-    assert.equal(await page.textContent('#wordBtn'), 'Synchroniser mon document', 'ancien import reconnu');
+    assert.equal(await page.textContent('#wordBtn'), 'Mettre à jour mes pages', 'ancien import reconnu');
     await page.click('#logModal >> text=Enregistrer');
     await page.waitForTimeout(200);
     const d = await docOf(page, uid);
@@ -4071,6 +4088,7 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     assert.equal(await modalsOpen(page), 0);
     // Coller dans la fenêtre de synchro
     await page.evaluate(() => window.openDocxModal());
+    await page.click('#docxPasteBox summary');
     await page.waitForSelector('#docxPaste');
     await pasteInto(page, '#docxPaste', gdoc(0), 'texte brut');
     await page.waitForSelector('#docxStep2:not(.hidden)');
@@ -4118,8 +4136,7 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     const n = await newPage(browser, { user: { uid: 'u_colle2', email: 'colle2@example.com' } });
     await n.page.goto(BASE);
     await n.page.waitForSelector('.onboarding');
-    assert.match(await n.page.textContent('.ob-drop'), /Déposer mon document/);
-    await n.page.click('.ob-link');
+    await begin(n.page, 'Une thèse', 'plan');
     await pasteInto(n.page, '#planText', gdoc(0), words(1500));
     await n.page.waitForSelector('#docxStep2:not(.hidden)');
     assert.deepEqual(await rowTitles(n.page), ['Introduction', 'Chapitre 1 : Les câbles', 'Conclusion']);
@@ -4251,7 +4268,7 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     };
     const a = await mk('u_s9', 9);
     assert.match(await a.page.textContent('#tdSub'), /Dernière synchro de votre document il y a 9 jours\. Déposez-le dans la page \(ou collez votre texte\)/);
-    assert.equal(await a.page.textContent('#wordBtn'), 'Synchroniser mon document');
+    assert.equal(await a.page.textContent('#wordBtn'), 'Mettre à jour mes pages');
     // Une synchro, et le rappel disparaît
     await a.page.evaluate(() => { window.showOpenFilePicker = undefined; });
     await sendDocx(a.page, 'these.docx');
@@ -6708,9 +6725,10 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     // Le premier écran d'une personne connectée : les cinq tuiles, pas la photo de l'accueil
     const start = await look({ user: { uid: 'u_ph1', email: 'ph1@example.com' } }, async p => {
       await p.waitForSelector('.onboarding');
-      assert.deepEqual(await p.$$eval('.ob-work-btn', b => b.map(x => x.textContent.trim())), ['une thèse', 'un mémoire', 'un rapport ou un dossier', 'un livre', 'autre chose']);
-      await p.click('.ob-work-btn:has-text("un livre")');
-      assert.equal(await p.getAttribute('.ob-work-btn:has-text("un livre")', 'aria-pressed'), 'true');
+      assert.deepEqual(await p.$$eval('.ob-work-btn', b => b.map(x => x.textContent.trim())), ['Une thèse', 'Un mémoire', 'Un rapport ou un dossier', 'Un livre', 'Autre chose']);
+      await begin(p, 'Un livre');
+      await p.click('.onboarding .ob-lead >> text=Changer');
+      assert.equal(await p.getAttribute('.ob-work-btn:has-text("Un livre")', 'aria-pressed'), 'true');
     });
     // (celle de la note du jour peut partir pendant le chargement, avant que l'on sache que le plan est vide)
     assert.deepEqual([...new Set(start)].filter(f => f !== 'jour.webp').sort(), ['autre-t.webp', 'livre-t.webp', 'memoire-t.webp', 'rapport-t.webp', 'these-t.webp']);
@@ -6753,7 +6771,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       const walk = document.createTreeWalker(document.getElementById('appScreen'), NodeFilter.SHOW_TEXT);
       while (walk.nextNode()) {
         const el = walk.currentNode.parentElement;
-        if (!re.test(walk.currentNode.textContent) || el.closest('.ob-work, .colophon, script, style, option') || !el.getClientRects().length) continue;
+        if (!re.test(walk.currentNode.textContent) || el.closest('.ob-tiles, .colophon, script, style, option') || !el.getClientRects().length) continue;
         out.push(walk.currentNode.textContent.trim().slice(0, 120));
       }
       return out;
@@ -6763,10 +6781,11 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const m = await newPage(browser, { user: { uid: 'u_ouv1', email: 'master@example.com' } });
     await m.page.goto(BASE + '?type=memoire');
     await m.page.waitForSelector('.onboarding');
-    assert.equal(await m.page.getAttribute('.ob-work-btn:has-text("un mémoire")', 'aria-pressed'), 'true');
+    assert.match(await m.page.textContent('.onboarding'), /Où en êtes-vous\s\?\s+Vous écrivez un mémoire\. Changer/, 'la première question a sa réponse : on passe à la suivante');
     assert.equal(new URL(m.page.url()).search, '', 'le paramètre ne reste pas dans l\'adresse');
-    assert.deepEqual(await m.page.$$eval('.ob-choices .btn', b => b.map(x => x.textContent.trim())), ['Mémoire de recherche', 'Mémoire professionnel', 'Mémoire IMRAD']);
-    assert.deepEqual(await m.page.$$eval('.ob-paths .dz-main', b => b.map(x => x.textContent.trim())), ['Déposer mon document', 'Écrire ici']);
+    assert.deepEqual(await m.page.$$eval('.ob-path b', b => b.map(x => x.textContent.trim())), ['J\'ai déjà un document', 'J\'ai déjà un plan', 'Il me faut un plan', 'Je veux écrire ici']);
+    await m.page.click('.onboarding .ob-model');
+    assert.deepEqual(await m.page.$$eval('.ob-choices b', b => b.map(x => x.textContent.trim())), ['Mémoire de recherche', 'Mémoire professionnel', 'Mémoire IMRAD']);
     await m.page.click('.ob-choices >> text=Mémoire de recherche');
     await m.page.waitForSelector('.chapter-card');
     await m.page.click('.chapter-card .pg-btn.plus');
@@ -6790,8 +6809,9 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await l.page.goto(BASE);
     await l.page.waitForSelector('.onboarding');
     assert.equal(await l.page.$$eval('.ob-work-btn[aria-pressed="true"]', b => b.length), 0, 'rien n\'est choisi à la place de la personne');
-    await l.page.click('.ob-work-btn:has-text("un livre")');
-    await l.page.waitForSelector('.ob-choices >> text=Roman en trois actes');
+    assert.equal(await spaceName(l.page), 'Accueil', 'pas de « Ma thèse » avant d\'avoir répondu');
+    await begin(l.page, 'Un livre');
+    assert.match(await l.page.textContent('.ob-model'), /Roman en trois actes/);
     assert.equal(await spaceName(l.page), 'Mon livre');
     await l.page.click('.ob-here');
     await edReady(l.page);
@@ -6872,7 +6892,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       // 4. Un livre, pour de bon
       await pjWindow(page);
       await page.click('#pjModal >> text=Nouveau projet');
-      await page.click('.ob-work-btn:has-text("un livre")');
+      await begin(page, 'Un livre', 'model');
       await page.click('.ob-choices >> text=Roman en trois actes');
       await page.waitForSelector('.chapter-card');
       await page.evaluate(() => window.endSetup());        // rien n'était encore écrit
@@ -6978,7 +6998,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual(await pjTabs(page), []);
     await pjWindow(page);
     await page.click('#pjModal >> text=Nouveau projet');
-    await page.click('.ob-work-btn:has-text("un mémoire")');
+    await begin(page, 'Un mémoire', 'model');
     await page.click('.ob-choices >> text=Mémoire de recherche');
     await page.waitForSelector('.chapter-card');
     await flush(page);
@@ -7092,14 +7112,15 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     }, b64(n));
     const primary = re => page.waitForFunction(src => new RegExp(src).test(document.getElementById('tdPrimary').textContent), re.source, { timeout: 9000 });
     await write('these.docx');
-    await page.click('.ob-drop');
+    await begin(page, 'Une thèse', 'drop');
+    await page.click('#docxDrop');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
     await page.click('#docxApply');
     await primary(/Synchroniser/);
     // Un livre à côté : pas de document lié chez lui
     await pjWindow(page);
     await page.click('#pjModal >> text=Nouveau projet');
-    await page.click('.ob-work-btn:has-text("un livre")');
+    await begin(page, 'Un livre', 'model');
     await page.click('.ob-choices >> text=Roman en trois actes');
     await page.waitForSelector('.chapter-card');
     await primary(/\+1 page/);
@@ -7490,21 +7511,171 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  // ── L'arrivée : une question par écran, et rien à défaire ensuite ────────
+  await test('Arrivée : deux questions, une par écran, « Retour », un plan tapé au pouce ou au clavier, puis la date', async () => {
+    // 1. Au téléphone : chaque question tient sur l'écran, au-dessus des onglets
+    const uid = 'u_arr1';
+    const t = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: 'arrivee@example.com' }, store: {} });
+    const { page } = t;
+    await page.goto(BASE);
+    await page.waitForSelector('.onboarding');
+    const asked = () => page.textContent('.onboarding h3').then(x => x.replace(/\s/g, ' '));
+    const fits = () => page.evaluate(() => Math.round(document.querySelector('.tabbar').getBoundingClientRect().top - document.querySelector('.onboarding').getBoundingClientRect().bottom));
+    assert.equal(await asked(), 'Qu\'écrivez-vous ?');
+    assert.ok(await fits() >= 0, `la première question tient sur l'écran : ${await fits()} px`);
+    await begin(page, 'Un mémoire');
+    assert.equal(await asked(), 'Où en êtes-vous ?');
+    assert.ok(await fits() >= 0, `la seconde aussi : ${await fits()} px`);
+    assert.equal(await page.evaluate(() => document.activeElement.tagName), 'H3', 'un lecteur d\'écran reprend à la question');
+    // « Retour », celui du téléphone puis celui de la page, ramène à la question d'avant
+    await page.tap('.onboarding .ob-plan');
+    assert.deepEqual([await asked(), await page.evaluate(() => [location.hash, scrollY])], ['Votre plan', ['#debut', 0]]);
+    await page.goBack();
+    await page.waitForSelector('.onboarding .ob-plan');
+    await page.tap('.onboarding .ob-model');
+    assert.equal(await asked(), 'Choisissez un modèle');
+    await page.tap('.ob-back');
+    await page.waitForSelector('.onboarding .ob-plan');
+    assert.equal(await page.evaluate(() => location.hash), '');
+    // Une étape ne survit pas à un rechargement, la réponse si
+    await page.tap('.onboarding .ob-plan');
+    await flush(page);
+    await page.reload();
+    await page.waitForSelector('.onboarding');
+    assert.deepEqual([await asked(), await page.evaluate(() => location.hash)], ['Où en êtes-vous ?', '']);
+    // Le plan au pouce : le bouton décale la ligne, la suivante reste au même niveau, une ligne vide ramène aux chapitres
+    await page.tap('.onboarding .ob-plan');
+    await page.tap('#planText');
+    await page.keyboard.type('Introduction');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Revue de la littérature');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Les auteurs');
+    await page.tap('#obType >> text=Sous-partie');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'planText', 'le clavier reste ouvert');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Les débats');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Enquête');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Conclusion');
+    assert.deepEqual((await page.inputValue('#planText')).split('\n').filter(l => l.trim()), ['Introduction', 'Revue de la littérature', '   Les auteurs', '   Les débats', 'Enquête', 'Conclusion']);
+    await page.tap('#obType >> text=Créer mon plan');
+    await page.waitForSelector('.chapter-card');
+    await toastSeen(page, /Votre plan est prêt\s: 4 chapitres, 100\spages/);
+    // Sans total annoncé : la longueur courante d'un mémoire ; l'introduction et la conclusion pèsent moins qu'un chapitre
+    await flush(page);
+    const d = await docOf(page, uid);
+    const aim = c => (c.subsections.length ? c.subsections.reduce((n, x) => n + x.targetPages, 0) : c.targetPages);
+    assert.deepEqual([target(d), d.chapters.map(c => c.subsections.length)], [100, [0, 2, 0, 0]]);
+    const [intro, review, field, end] = d.chapters.map(aim);
+    assert.ok(intro === end && intro < field / 2 && Math.abs(review - field) <= 2, `répartition : ${[intro, review, field, end]}`);
+    // On arrive en haut du tableau de bord, et la date se demande à l'écran
+    const due = await page.evaluate(() => { const r = document.getElementById('dbDeadline').getBoundingClientRect(); return [scrollY, location.hash, r.top > 0, r.bottom < document.querySelector('.tabbar').getBoundingClientRect().top]; });
+    assert.deepEqual(due, [0, '', true, true]);
+    assert.match(await page.textContent('#dbDeadline'), /Quand rendez-vous votre travail/);
+    assert.deepEqual(page._errors, []);
+    await t.ctx.close();
+
+    // 2. Au clavier : Tab décale, Maj Tab ramène, Échap rend la touche Tab à la page
+    const c = await newPage(browser, { user: { uid: 'u_arr2', email: 'clavier@example.com' }, store: {} });
+    await c.page.goto(BASE);
+    await c.page.waitForSelector('.onboarding');
+    await begin(c.page, 'Une thèse', 'plan');
+    const box = () => c.page.inputValue('#planText');
+    await c.page.click('#planText');
+    await c.page.keyboard.type('Terrain');
+    await c.page.keyboard.press('Enter');
+    await c.page.keyboard.type('Entretiens');
+    await c.page.keyboard.press('Tab');
+    assert.equal(await box(), 'Terrain\n   Entretiens');
+    await c.page.keyboard.press('Shift+Tab');
+    assert.equal(await box(), 'Terrain\nEntretiens');
+    await c.page.keyboard.press('Control+z');
+    assert.equal(await box(), 'Terrain\n   Entretiens', '« Annuler » défait le décalage');
+    await c.page.keyboard.press('Escape');
+    await c.page.keyboard.press('Tab');
+    assert.notEqual(await c.page.evaluate(() => document.activeElement.id), 'planText', 'on sort du champ au clavier');
+    assert.deepEqual(c.page._errors, []);
+    await c.ctx.close();
+  });
+
+  await test('Arrivée : écrire d\'abord, importer ensuite : le texte ouvert d\'office ne laisse rien derrière lui', async () => {
+    const uid = 'u_arr3';
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'stage@example.com' }, store: {} });
+    await page.goto(BASE);
+    await page.waitForSelector('.onboarding');
+    await begin(page, 'Un rapport ou un dossier', 'here');
+    await edReady(page);
+    assert.equal(await page.textContent('#wrTitle'), 'Introduction');
+    // Rien d'écrit : le tableau de bord pose toujours sa question, au lieu d'un plan vide de vingt pages
+    await page.click('.sidebar [data-view="these"]');
+    await page.waitForSelector('#viewThese:not(.hidden) .onboarding .ob-drop');
+    await flush(page);
+    let d = await docOf(page, uid);
+    assert.deepEqual(d.chapters.map(c => [c.title, c.auto]), [['Introduction', true]]);
+    // Un manuscrit importé dans l'éditeur : ses chapitres, et eux seuls, avec des objectifs à leur mesure
+    await goWrite(page);
+    await edReady(page);
+    const md = ['# Introduction', '', SENT.repeat(20), '', '# Les missions', '', SENT.repeat(60), '', '# Bilan', '', SENT.repeat(20), ''].join('\n');
+    await edMenu(page, 'Importer un fichier');
+    await page.setInputFiles('#wrImpFile', { name: 'rapport.md', mimeType: 'text/markdown', buffer: Buffer.from(md) });
+    await page.waitForSelector('#wrImpStep2:not(.hidden)');
+    assert.match((await page.textContent('#wrImpModes')).replace(/\s+/g, ' '), /Introduction → nouveau texte.*Les missions → nouveau texte.*Bilan → nouveau texte/);
+    await page.click('#wrImpModal .btn-primary');
+    await toastSeen(page, /3 textes importés/);
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.deepEqual(d.chapters.map(c => [c.title, c.auto]), [['Introduction', undefined], ['Les missions', undefined], ['Bilan', undefined]]);
+    assert.equal(target(d), 30, 'la longueur courante d\'un rapport, répartie');
+    assert.ok(d.chapters.every(c => c.targetPages >= c.writtenPages && c.writtenPages > 0), JSON.stringify(d.chapters.map(c => [c.targetPages, c.writtenPages])));
+    assert.ok(d.chapters[1].targetPages > d.chapters[2].targetPages, 'à la mesure de chacun');
+    await page.click('.sidebar [data-view="these"]');
+    await page.waitForSelector('#viewThese:not(.hidden) .chapter-card');
+    assert.equal(await page.locator('.chapter-card').count(), 3);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+
+    // Même départ, puis le document suivi depuis le tableau de bord : pas de chapitre vide non plus
+    const w = await newPage(browser, { user: { uid: 'u_arr4', email: 'word@example.com' }, store: {} });
+    await w.page.goto(BASE);
+    await w.page.waitForSelector('.onboarding');
+    await w.page.evaluate(() => { window.showOpenFilePicker = undefined; });
+    await begin(w.page, 'Un mémoire', 'here');
+    await edReady(w.page);
+    await w.page.click('.sidebar [data-view="these"]');
+    await w.page.waitForSelector('#viewThese:not(.hidden) .onboarding .ob-drop');
+    await w.page.click('.onboarding .ob-drop');
+    await sendDocx(w.page, 'these.docx');
+    await w.page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
+    assert.equal(await w.page.inputValue('#docxTotal'), '100', 'douze pages écrites, un mémoire de cent pages : le total le plus plausible');
+    await w.page.click('#docxApply');
+    await w.page.waitForSelector('.chapter-card');
+    await flush(w.page);
+    const dw = await docOf(w.page, 'u_arr4');
+    assert.deepEqual([dw.chapters.length, dw.chapters.filter(c => c.auto).length, dw.chapters.filter(c => /^Introduction/.test(c.title)).length], [4, 0, 1], dw.chapters.map(c => c.title).join(', '));
+    assert.equal(target(dw), 100);
+    assert.deepEqual(w.page._errors, []);
+    await w.ctx.close();
+  });
+
   await test('Départ : le nombre de pages demandé au début vaut pour le modèle comme pour un plan collé', async () => {
     for (const paste of [false, true]) {
       const uid = paste ? 'u_total2' : 'u_total1';
       const { ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: 'total@example.com' }, store: {} });
       await page.goto(BASE);
-      await page.waitForSelector('.onboarding #obTotal');
+      await page.waitForSelector('.onboarding');
+      await begin(page, 'Un mémoire', 'model');
       await page.fill('#obTotal', '80');
-      await page.tap('.ob-work-btn:has-text("un mémoire")');
-      assert.equal(await page.inputValue('#obTotal'), '80', 'la réponse survit au choix du type d\'écrit');
+      assert.match(await page.textContent('.ob-choices small >> nth=0'), /^6 chapitres, 80\sp/, 'les modèles suivent la réponse');
       if (paste) {
-        await page.tap('.ob-link');
-        assert.equal(await page.inputValue('#planTotal'), '80');
+        await page.tap('.ob-back');
+        await page.tap('.onboarding .ob-plan');
+        assert.equal(await page.inputValue('#obTotal'), '80', 'la réponse vaut d\'un écran à l\'autre');
         await page.fill('#planText', 'Introduction\nÉtat de l\'art\nMéthode\nConclusion');
         await page.tap('#obType >> text=Créer mon plan');
-      } else await page.tap('.ob-choices .btn >> nth=0');
+      } else await page.tap('.ob-choices .ob-path >> nth=0');
       await page.waitForSelector('.chapter-card');
       assert.equal(await page.textContent('#sTotal'), '80');
       await flush(page);

@@ -114,7 +114,10 @@ export function fieldPaths(payload) {
 }
 
 /** Rien n'y a été fait : un projet créé puis quitté aussitôt ne laisse pas de trace. */
-export const isBlank = s => !s.chapters.length && !s.documentTitle && !Object.keys(s.activity).length && !Object.keys(s.journal).length && !Object.keys(s.docFiles).length;
+/** Rien n'est encore rangé au plan : pas de chapitre, ou seulement celui que l'éditeur a ouvert d'office et où rien n'est écrit. */
+export const blankPlan = chapters => !chapters.length
+  || (chapters.length === 1 && chapters[0].auto === true && !chapters[0].subsections.length && !(chapters[0].writtenPages > 0));
+export const isBlank = s => blankPlan(s.chapters) && !s.documentTitle && !Object.keys(s.activity).length && !Object.keys(s.journal).length && !Object.keys(s.docFiles).length;
 
 export function totalsOf(chapters) {
   let total = 0;

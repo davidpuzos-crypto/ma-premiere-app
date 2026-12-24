@@ -223,7 +223,7 @@
         </div>
       </div>
       <h1 class="lp-title">Le journal de bord de celles et ceux qui écrivent, et qui aimeraient bien finir un jour.</h1>
-      <p class="lp-lead">Thèse, mémoire, rapport de stage, roman ou essai&nbsp;: vos chapitres, vos pages et votre échéance sur un seul bureau. Avec ce qu'il faut d'humour pour tenir jusqu'au point final.</p>
+      <p class="lp-lead">Thèse, mémoire, rapport de stage, roman ou essai&nbsp;: écrivez ici, ou continuez dans Word, et vos pages se comptent toutes seules. Gratuit et sans publicité.</p>
 
       <ul class="lp-points">
         <li><b>Vos pages se comptent toutes seules</b> Word, LibreOffice, PDF, LaTeX ou Google Docs&nbsp;: le Journal lit votre document et suit vos chapitres.</li>
@@ -255,21 +255,17 @@
         </div>
 
         <div class="form-group">
-          <label class="form-label" for="authPassword">Mot de passe</label>
-          <input type="password" id="authPassword" class="form-control"
-                 autocomplete="current-password"
-                 onkeydown="if(event.key==='Enter') handleAuthSubmit()" />
+          <label class="form-label" for="authPassword">Mot de passe <span class="opt hidden" id="authPwRule">(6 caractères au moins)</span></label>
+          <div class="pw-box">
+            <input type="password" id="authPassword" class="form-control"
+                   autocomplete="current-password" autocapitalize="none" spellcheck="false"
+                   onkeydown="if(event.key==='Enter') handleAuthSubmit()" />
+            <button type="button" class="pw-eye" id="authPwEye" aria-label="Afficher le mot de passe" onclick="showPassword()">Afficher</button>
+          </div>
         </div>
 
         <div id="forgotPasswordRow">
           <button type="button" class="link-btn forgot-link" onclick="handleForgotPassword()">Mot de passe oublié&nbsp;?</button>
-        </div>
-
-        <div class="form-group" id="confirmPasswordRow" style="display:none">
-          <label class="form-label" for="authPasswordConfirm">Confirmer le mot de passe</label>
-          <input type="password" id="authPasswordConfirm" class="form-control"
-                 autocomplete="new-password"
-                 onkeydown="if(event.key==='Enter') handleAuthSubmit()" />
         </div>
 
         <button class="btn btn-primary btn-lg btn-block" id="authSubmitBtn" onclick="handleAuthSubmit()">Se connecter</button>
@@ -289,7 +285,7 @@
         <div class="auth-error" id="authError" role="alert"></div>
       </div>
 
-      <p class="auth-free">Gratuit et sans publicité. Vos données restent privées. <button type="button" class="link-btn" onclick="openPrivacy()">Confidentialité</button></p>
+      <p class="auth-free">Vos textes et vos pages restent privés. <button type="button" class="link-btn" onclick="openPrivacy()">Confidentialité</button></p>
     </main>
   </div>
 </div>
@@ -844,8 +840,8 @@
 <div class="modal-overlay hidden" id="docxModal" role="dialog" aria-modal="true" aria-labelledby="docxTitle">
   <div class="modal modal-xl">
     <div id="docxStep1">
-      <h2 id="docxTitle">Synchro avec mon document</h2>
-      <p class="modal-sub">Le Journal lit votre manuscrit, repère vos chapitres et compte vos pages comme votre traitement de texte, notes de bas de page comprises. Tout le manuscrit ou un fichier par chapitre, comme vous préférez.</p>
+      <h2 id="docxTitle">Mon document</h2>
+      <p class="modal-sub">Continuez d'écrire où vous en avez l'habitude. Le Journal lit votre document, reconnaît vos chapitres et compte vos pages, notes comprises. Vous vérifiez tout avant que votre plan change.</p>
 
       <div class="linked-box hidden" id="linkedBox">
         <h3 class="box-title">Mes documents</h3>
@@ -866,18 +862,19 @@
         <button type="button" class="dropzone" id="docxDrop" onclick="pickWordFile()">
           <svg class="ic ic-lg" aria-hidden="true"><use href="#i-upload"/></svg>
           <span class="dz-main">Choisir mon fichier</span>
-          <span class="dz-sub">Word (.docx), LibreOffice (.odt), PDF, LaTeX (.tex), Markdown, texte. Ou le déposer n'importe où dans la page.</span>
+          <span class="dz-sub">Word, LibreOffice, PDF, LaTeX, Markdown ou texte. Tout le manuscrit, ou un fichier par chapitre.</span>
+          <span class="dz-sub dz-how" id="docxDropHow"></span>
         </button>
         <div class="gdoc-box" id="gdocBox">
-          <label class="gdoc-title" for="gdocUrl"><svg class="ic" aria-hidden="true"><use href="#i-link"/></svg>Lier par un lien</label>
+          <label class="gdoc-title" for="gdocUrl"><svg class="ic" aria-hidden="true"><use href="#i-link"/></svg>Google Docs ou Dropbox</label>
           <div class="gdoc-row">
             <input type="url" id="gdocUrl" class="form-control" inputmode="url" autocomplete="off" spellcheck="false"
-                   placeholder="Lien Google Docs ou Dropbox" onkeydown="if (event.key === 'Enter') { event.preventDefault(); linkDocument(); }" />
+                   placeholder="Coller le lien de partage" onkeydown="if (event.key === 'Enter') { event.preventDefault(); linkDocument(); }" />
             <button type="button" class="btn btn-primary btn-sm" onclick="linkDocument()">Lier</button>
           </div>
-          <p class="form-hint">Google Docs ou fichier Dropbox (Word, LibreOffice, PDF…)&nbsp;: mis à jour tout seul, sur tous vos appareils.</p>
+          <p class="form-hint">Vos pages suivent ensuite toutes seules, sur tous vos appareils.</p>
           <details class="gdoc-how">
-            <summary>Comment faire, et ce que cela implique</summary>
+            <summary>Où trouver ce lien, et ce que cela implique</summary>
             <p><b>Google Docs</b></p>
             <ol>
               <li>Dans Google Docs, cliquez sur <b>Partager</b>.</li>
@@ -895,13 +892,16 @@
         </div>
       </div>
       <div class="docx-busy hidden" id="docxBusy"><div class="spinner"></div><p>Lecture du document…</p></div>
-      <label class="paste-label" for="docxPaste"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-paste"/></svg>Ou collez votre texte&nbsp;: dans votre document, tout sélectionner, copier, puis coller ici.</label>
-      <textarea id="docxPaste" class="form-control paste-box" rows="2" onpaste="handleDocPaste(event)"
-                placeholder="Coller ici (Word en ligne, Overleaf, Notion…) : les titres sont reconnus."></textarea>
       <p class="docx-error hidden" id="docxError" role="alert"></p>
       <p class="privacy-note"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-lock"/></svg>Votre document est lu sur votre appareil et n'est envoyé nulle part. Seuls les titres et les nombres de pages sont enregistrés.</p>
+      <details class="docx-tips" id="docxPasteBox">
+        <summary>Coller mon texte à la place</summary>
+        <label class="paste-label" for="docxPaste">Dans votre document, tout sélectionner, copier, puis coller ici.</label>
+        <textarea id="docxPaste" class="form-control paste-box" rows="2" onpaste="handleDocPaste(event)"
+                  placeholder="Coller ici (Word en ligne, Overleaf, Notion…) : les titres sont reconnus."></textarea>
+      </details>
       <details class="docx-tips">
-        <summary>Pour un résultat parfait, selon votre outil</summary>
+        <summary>Conseils selon votre outil</summary>
         <ul>
           <li><b>Word</b>&nbsp;: déposez votre .docx tel quel. Les pages sont celles que Word a enregistrées, et vos chapitres sont repérés par les styles «&nbsp;Titre 1&nbsp;», «&nbsp;Titre 2&nbsp;» (ceux qui font votre table des matières). Sans styles, le Journal reconnaît vos titres à leur mise en forme et vous les fait vérifier.</li>
           <li><b>LibreOffice</b>&nbsp;: déposez votre .odt, enregistré depuis LibreOffice&nbsp;: sa pagination est lue comme celle de Word.</li>

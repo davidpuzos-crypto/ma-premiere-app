@@ -66,7 +66,7 @@ import { createAgenda, fmtDuration, fmtHour, sayWhen } from './agenda.js';
 import { createDefis } from './defis.js';
 import {
   createProjects, FIRST, MAX_PROJECTS, MAX_BYTES, PROJECT_FIELDS, projectIds, lastOpen, openRaw, closeRaw, joinRaw, overlay, fieldPaths,
-  isBlank, totalsOf, projectNames, elsewhereOf,
+  isBlank, blankPlan, totalsOf, projectNames, elsewhereOf,
 } from './projets.js';
 import { watchScreen } from './ecran.js';
 import { cleanDaily, cleanChrono, daysOf, secondsOn } from './chrono.js';
@@ -80,7 +80,7 @@ import {
   milestoneLine, streakLine, ghostLines, isoWeek, bingoGrid, bingoScore, prognosisLine,
   setWorkType, bingoTitle,
 } from './humour.js';
-import { WORK_TYPES, workOf, wordsFor, kindLabel, kindChoices, pauseLabel, pauseChoices, PLAN_TEMPLATES, templatesFor } from './work.js';
+import { WORK_TYPES, workOf, wordsFor, kindLabel, kindChoices, pauseLabel, pauseChoices, PLAN_TEMPLATES, templatesFor, likelyTotal, likelyChapter } from './work.js';
 import {
   plantSVG, plantImgHTML, plantCaption, spiderSVG, shelfBooksHTML, updateBook, shareShelfHTML,
   weekDaysHTML, paceBarsHTML, initials,
@@ -158,6 +158,8 @@ function applyWork() {
   setWorkType(state.workType);
   const w = W();
   document.querySelectorAll('[data-w]').forEach(el => { if (w[el.dataset.w]) el.textContent = w[el.dataset.w]; });
+  // Avant d'avoir dit ce qu'on écrit, l'onglet ne parle pas de thèse
+  if (_loaded && !state.workType && planBlank()) document.querySelectorAll('[data-view="these"] [data-w="my"]').forEach(el => { el.textContent = 'Accueil'; });
   document.querySelectorAll('[data-w-title]').forEach(el => { if (w[el.dataset.wTitle]) el.title = w[el.dataset.wTitle]; });
   setText('pmMarginLbl', w.marginDl);
   document.body.dataset.work = w.type;
@@ -171,9 +173,16 @@ function applyWork() {
 /** Je rédige… : choisi au démarrage (ou dans « Réglages »). */
 function setWork(t) {
   if (!WORK_TYPES.includes(t) || !requireReady()) return;
+  if (state.workType !== t) _obTotal = 0;                  // cent pages pour un mémoire ne disent rien d'une thèse
   state.workType = t;
+  const first = planBlank();
+  if (first) state.chapters = [];        // le texte ouvert d'office, vide, renaîtra avec le nom qui convient
+  _start = '';
   saveNow();
   render();
+  if (location.hash === START_HASH) history.back();
+  if (!first) return;
+  if (_view === 'write') openWriter(true); else showStart();
 }
 
 // Lien du type « ?type=memoire » : le type d'écrit est proposé d'office à un compte tout neuf
@@ -323,6 +332,7 @@ function normalizeState(d) {
       if (isDayKey(c.reviewDate)) o.reviewDate = c.reviewDate;
     }
     if (c.moved === true && o.subsections.length > 1) o.moved = true; // sous-sections déplacées au plan : son texte n'a pas encore suivi
+    if (c.auto === true && !o.subsections.length && !o.writtenPages) o.auto = true; // ouvert d'office par l'éditeur, encore vide (planBlank)
     docRef(c, o);
     return o;
   }).filter(Boolean);
@@ -602,6 +612,8 @@ function resetProject() {
   _figure.shown = false;
   _shelfShown = false;
   _lastForecast = null;
+  _start = '';
+  _obTotal = 0;
   dropStaleUndo();
   agenda.reset();
   resetWriter();
@@ -825,10 +837,18 @@ function switchAuthTab(mode) {
   document.getElementById('tabSignup').classList.toggle('active', mode === 'signup');
   document.getElementById('authSubmitBtn').textContent = authBtnLabel();
   document.getElementById('forgotPasswordRow').style.display  = mode === 'signin' ? '' : 'none';
-  document.getElementById('confirmPasswordRow').style.display = mode === 'signup' ? '' : 'none';
+  document.getElementById('authPwRule').classList.toggle('hidden', mode !== 'signup');
   document.getElementById('authPassword').autocomplete = mode === 'signup' ? 'new-password' : 'current-password';
-  if (mode === 'signup') document.getElementById('authPasswordConfirm').value = '';
+  showPassword(false);
   clearAuthError();
+}
+
+/** Relire son mot de passe avant de l'envoyer : cela évite de le taper deux fois. */
+function showPassword(on = document.getElementById('authPassword').type === 'password') {
+  const eye = document.getElementById('authPwEye');
+  document.getElementById('authPassword').type = on ? 'text' : 'password';
+  eye.textContent = on ? 'Masquer' : 'Afficher';
+  eye.setAttribute('aria-label', `${eye.textContent} le mot de passe`);
 }
 
 async function handleForgotPassword() {
@@ -849,10 +869,9 @@ async function handleForgotPassword() {
 async function handleAuthSubmit() {
   const email    = document.getElementById('authEmail').value.trim();
   const password = document.getElementById('authPassword').value;
+  if (!email || !password) { showAuthError('Veuillez remplir tous les champs.'); return; }
   if (_authMode === 'signup') {
-    const confirmPw = document.getElementById('authPasswordConfirm').value;
-    if (!confirmPw) { showAuthError('Veuillez confirmer votre mot de passe.'); return; }
-    if (password !== confirmPw) { showAuthError('Les mots de passe ne correspondent pas.'); return; }
+    if (password.length < 6) { showAuthError(authErrorMsg('auth/weak-password')); return; }
     // Faute de frappe probable : on prévient une fois avant de créer le compte
     if (checkEmailTypo() && _typoWarnedFor !== email) {
       _typoWarnedFor = email;
@@ -860,8 +879,8 @@ async function handleAuthSubmit() {
       return;
     }
   }
-  if (!email || !password) { showAuthError('Veuillez remplir tous les champs.'); return; }
   clearAuthError();
+  showPassword(false);          // masqué à l'envoi : le navigateur le reconnaît, et personne ne le lit par-dessus l'épaule
   setAuthBtnLoading(true);
   try {
     if (_authMode === 'signin') {
@@ -1292,13 +1311,14 @@ function onFirstLoad(isNew) {
   render();
   syncTitleInput();
   if (viewOfHash(location.hash) !== 'these') goPlace(location.hash);   // rechargée : la page rouvre là où l'on était
+  else if (location.hash === START_HASH) notePlace('');
   handleUrlAction();
   initPrints();
   initLinkedFiles();
   handleIncoming();
   // Nouveau compte : aucune fenêtre. Compte existant : l'annonce de la mise à jour, une seule fois,
   // affichée quand on sait si la promo est ouverte (elle y est mentionnée seulement dans ce cas).
-  const fresh = isNew || (!_others.length && state.chapters.length === 0 && !state.startDate);
+  const fresh = isNew || (!_others.length && planBlank() && !state.startDate);
   if (fresh) { lsSet(WHATSNEW_KEY, WHATSNEW_VER); state.news = WHATSNEW_VER; }      // part avec le premier enregistrement
   const announce = () => {
     if (!currentUser || newsRead()) return;
@@ -2122,7 +2142,7 @@ function renderPrimary() {
   const leaf = currentLeaf();
   const linked = hasAutoDocs();
   const writes = writerOn();
-  const usable = !!leaf || linked || writes;
+  const usable = linked || (!planBlank() && (!!leaf || writes));
   act.classList.toggle('hidden', !usable);
   document.body.classList.toggle('no-plan', !usable);
   markCurrent(leaf);
@@ -2436,57 +2456,107 @@ function render() {
   if (_writer && _view === 'write') _writer.refresh();
 }
 
+/* ============================================================
+   L'ARRIVÉE — une question par écran : ce qu'on écrit, où l'on en
+   est, puis son plan. L'échéance se demande ensuite, en haut du
+   tableau de bord. Rien n'est choisi à la place de la personne.
+============================================================ */
+const START_HASH = '#debut';   // une étape de l'arrivée : « Retour » ramène à la question d'avant
+let _start = '';               // '' : la question en cours ; 'work' : revenir au type d'écrit ; 'plan' : taper son plan ; 'model' : choisir un modèle
+
+const planBlank = () => blankPlan(state.chapters);
+
+function startStep(step) {
+  if (!step && location.hash === START_HASH) { history.back(); return; }     // goPlace ramène la question d'avant
+  _start = step;
+  notePlace(step ? START_HASH : '', !!step);
+  showStart();
+}
+/** L'écran a changé : il se lit depuis le haut, et la lecture reprend à la question. */
+function showStart() {
+  renderChapters();
+  window.scrollTo(0, 0);
+  const h = document.querySelector('.onboarding h3');
+  if (h) h.focus({ preventScroll: true });
+}
+
+/** Le plan existe : on arrive en haut du tableau de bord, là où se pose la question de la date. */
+function planReady(message, opts) {
+  _start = '';
+  startSetup();
+  saveNow();
+  render();
+  window.scrollTo(0, 0);
+  if (location.hash === START_HASH) history.back();
+  toast(message, 'success', opts);
+}
+
+/** Ce qu'on écrit : les mots, les modèles et l'échéance en dépendent. Rien n'est choisi d'avance. */
+const workTiles = () => `
+        <div class="ob-tiles" role="group" aria-label="Ce que vous écrivez">${WORK_TYPES.map(t => `
+          <button type="button" class="ob-work-btn${state.workType === t ? ' on' : ''}" aria-pressed="${state.workType === t}" onclick="setWork('${t}')"><img src="photos/${t}-t.webp" alt="" width="480" height="360" decoding="async"><span>${esc(wordsFor(t).label)}</span></button>`).join('')}
+        </div>`;
+
+function startHTML() {
+  const back = `<button type="button" class="link-btn ob-back" onclick="startStep('')">${icon('chevron-left', 'ic-sm')}Retour</button>`;
+  const page = (title, lead, body, first = '') => `<div class="empty-state onboarding">${first}
+        <h3 tabindex="-1">${title}</h3>
+        <p class="ob-lead">${lead}</p>${body}
+      </div>`;
+  // 1. Ce qu'on écrit
+  if (!state.workType || _start === 'work') return page('Qu\'écrivez-vous&nbsp;?', 'Deux questions, et c\'est prêt.', workTiles());
+  const total = `<label class="ob-total">Combien de pages en tout, à peu près&nbsp;? <span class="opt">(facultatif)</span>
+          <input type="number" id="obTotal" min="1" inputmode="numeric" placeholder="${_start === 'model' ? '' : likelyTotal(state.workType)}" value="${_obTotal || ''}" oninput="keepObTotal(this.value)"></label>`;
+  const models = templatesFor(state.workType);
+  // 2 bis. Son plan, collé ou tapé
+  if (_start === 'plan') return page('Votre plan', 'Collez-le ou tapez-le, une ligne par chapitre.', `
+        <div id="obType">
+          <textarea id="planText" class="form-control" rows="8" aria-label="Votre plan, une ligne par chapitre" aria-describedby="planHint" spellcheck="true"
+            onkeydown="planKey(event)" oninput="planTyped(event)" onpaste="handlePlanPaste(event, true)"
+            placeholder="${esc([...models[0].chapters.slice(0, 2).map(c => c.title), '   Une sous-partie', '   Une autre', ...models[0].chapters.slice(2, 4).map(c => c.title)].join('\n'))}"></textarea>
+          <p class="ob-indent"><button type="button" class="btn btn-neutral btn-sm" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="planIndent()">${icon('indent', 'ic-sm')}Sous-partie</button>
+            <span class="form-hint" id="planHint">Décale la ligne où vous êtes. <span class="with-keys">Au clavier&nbsp;: Tab (Échap, puis Tab, pour sortir du champ).</span></span></p>
+          ${total}
+          <button type="button" class="btn btn-primary btn-lg" onclick="createPlanFromText()">Créer mon plan</button>
+        </div>`, back);
+  // 2 ter. Un modèle : on voit ce qu'il contient avant de le prendre
+  if (_start === 'model') return page('Choisissez un modèle', 'Vous pourrez renommer, ajouter et retirer des chapitres.', `
+        ${total}
+        <div class="ob-paths ob-choices">${models.map(t => `
+          <button type="button" class="ob-path" onclick="applyTemplate(${t.index})">
+            <b>${esc(t.short)}</b><small data-tpl="${t.index}">${templateSize(t)}</small>
+            <span>${t.chapters.map(c => esc(c.title)).join(' · ')}</span>
+          </button>`).join('')}
+        </div>`, back);
+  // 2. Où l'on en est : quatre départs, à égalité
+  const type = workOf(state.workType);
+  const list = models.map((t, i) => (i ? t.short.charAt(0).toLowerCase() + t.short.slice(1) : t.short));
+  const path = (cls, ico, act, title, text) => `
+          <button type="button" class="ob-path ${cls}" onclick="${act}">${icon(ico)}<b>${title}</b><span>${text}</span></button>`;
+  return page('Où en êtes-vous&nbsp;?', `Vous écrivez ${type === 'autre' ? 'un texte au long cours' : esc(wordsFor(type).label.toLowerCase())}. <button type="button" class="link-btn" onclick="startStep('work')">Changer</button>`, `
+        <div class="ob-paths">${path('ob-drop', 'upload', 'openDocxModal()', 'J\'ai déjà un document', 'Word, Google Docs, PDF, LaTeX… Continuez d\'y écrire&nbsp;: vos chapitres et vos pages se remplissent ici tout seuls.')
+          + path('ob-plan', 'list-ul', 'startStep(\'plan\')', 'J\'ai déjà un plan', 'Collez-le ou tapez-le, une ligne par chapitre.')
+          + path('ob-model', 'layout', 'startStep(\'model\')', 'Il me faut un plan', `${esc(list.length > 1 ? `${list.slice(0, -1).join(', ')} ou ${list[list.length - 1]}` : list[0])}&nbsp;: des modèles à adapter.`)
+          + path('ob-here', 'pencil', 'setView(\'write\')', 'Je veux écrire ici', 'L\'éditeur du Journal s\'ouvre sur une page blanche. Un texte commencé dans Word s\'y importe aussi.')}
+        </div>`);
+}
+
+/** « 6 chapitres, 100 pages » : le total annoncé par la personne l'emporte sur celui du modèle. */
+function templateSize(t) {
+  const n = t.chapters.length;
+  return `${n} chapitres, ${fmtInt(_obTotal ? Math.max(n, _obTotal) : t.chapters.reduce((s, c) => s + c.targetPages, 0))}&nbsp;pages`;
+}
+
 function renderChapters() {
   const c = document.getElementById('chaptersContainer');
-  const empty = state.chapters.length === 0;
+  const empty = planBlank();
   const addRow = document.getElementById('addChapterRow');
   if (addRow) addRow.classList.toggle('hidden', empty);
   document.getElementById('planMore').classList.toggle('hidden', empty);
   // Sans plan, la page de titre n'a rien à dire : on laisse toute la place au démarrage
   document.body.classList.toggle('empty-plan', empty);
   updateWordButton();
-  if (empty) {
-    // Deux chemins à égalité (son document, ou l'éditeur du Journal), puis les modèles et la saisie
-    c.innerHTML = `
-      <div class="empty-state onboarding">
-        <h3>Votre étagère est vide. Pour l'instant.</h3>
-        <p class="ob-lead">Trente secondes pour y ranger vos chapitres. Ensuite, chaque page écrite se voit.</p>
-        <div class="ob-work" role="group" aria-label="Ce que vous rédigez">
-          <p class="ob-work-label">Je rédige</p>
-          <div class="ob-tiles">${WORK_TYPES.map(t => `
-            <button type="button" class="ob-work-btn${workOf(state.workType) === t && state.workType ? ' on' : ''}" aria-pressed="${state.workType === t}" onclick="setWork('${t}')"><img src="photos/${t}-t.webp" alt="" width="480" height="360" loading="lazy" decoding="async"><span>${esc(wordsFor(t).label.toLowerCase())}</span></button>`).join('')}
-          </div>
-        </div>
-        <div class="ob-paths">
-          <button type="button" class="dropzone ob-drop" onclick="pickWordFile()">
-            ${icon('upload', 'ic-lg')}
-            <span class="dz-main">Déposer mon document</span>
-            <span class="dz-sub">Word, LibreOffice, PDF, LaTeX ou un texte collé. Vous gardez votre logiciel : le Journal lit le document sur votre appareil, sans l'envoyer, et remplit vos chapitres et vos pages.</span>
-          </button>
-          <button type="button" class="dropzone ob-here" onclick="setView('write')">
-            ${icon('pencil', 'ic-lg')}
-            <span class="dz-main">Écrire ici</span>
-            <span class="dz-sub">Dans l'éditeur du Journal : un texte par chapitre, vos pages comptées pendant que vous écrivez, vos versions gardées, l'export Word quand vous voulez.</span>
-          </button>
-        </div>
-        <button type="button" class="link-btn ob-gdoc" onclick="openDocxModal()">Mon texte est dans Google Docs : le lier par son lien</button>
-        <p class="ob-or">Ou partir d'un modèle de plan</p>
-        <label class="ob-total">Combien de pages en tout, à peu près&nbsp;? <input type="number" id="obTotal" min="1" inputmode="numeric" placeholder="${templatesFor(state.workType)[0].chapters.reduce((n, c) => n + c.targetPages, 0)}" value="${_obTotal || ''}" oninput="keepObTotal(this.value)"></label>
-        <div class="ob-choices">
-          ${templatesFor(state.workType).map(t => `<button type="button" class="btn btn-outline" onclick="applyTemplate(${t.index})">${esc(t.short)}</button>`).join('\n          ')}
-        </div>
-        <button type="button" class="link-btn ob-link" onclick="togglePlanTyping()">ou saisir (coller) mon propre plan</button>
-        <div class="ob-type hidden" id="obType">
-          <textarea id="planText" class="form-control" rows="7" aria-label="Votre plan, un chapitre par ligne" onpaste="handlePlanPaste(event, true)"
-            placeholder="Un chapitre par ligne. Décalez une ligne pour une sous-partie.&#10;&#10;Introduction&#10;État de l'art&#10;   Contexte historique&#10;   Travaux récents&#10;Méthodologie&#10;Conclusion"></textarea>
-          <div class="ob-type-row">
-            <label>Objectif total&nbsp;: <input type="number" id="planTotal" min="1" inputmode="numeric" placeholder="ex. 300" aria-label="Objectif total de pages"> pages</label>
-            <button type="button" class="btn btn-primary" onclick="createPlanFromText()">Créer mon plan</button>
-          </div>
-        </div>
-      </div>`;
-    return;
-  }
+  if (empty) { c.innerHTML = startHTML(); return; }
   c.innerHTML = state.chapters.map(ch => buildChapterHTML(ch)).join('');
 }
 
@@ -2750,7 +2820,7 @@ function addChapterInline() {
   if (!title) { input.focus(); return; }
   state.chapters.push({
     id: uid(), title: title.slice(0, 300), expanded: true,
-    targetPages: avgTarget(state.chapters.map(c => chapterStats(c).tP), 20),
+    targetPages: avgTarget(state.chapters.map(c => chapterStats(c).tP), likelyChapter(state.workType)),
     writtenPages: 0, subsections: [],
   });
   input.value = '';
@@ -2791,12 +2861,17 @@ function handlePlanPaste(e, inText) {
     { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Ajout annulé') } });
 }
 
-/** Plan saisi → chapitres. Les objectifs manquants sont répartis sur l'objectif total. */
+/** Le poids d'une partie quand on répartit des pages : une introduction ou une conclusion est plus courte qu'un chapitre. */
+const partWeight = title => (/^(introduction|conclusion|resume|abstract|avant propos|preface|prologue|epilogue|remerciements|bibliographie|sommaire|annexes?|glossaire)( generale?)?( |$)/.test(normalizeTitle(title)) ? .35 : 1);
+
+/** Plan saisi → chapitres. Les objectifs manquants sont répartis sur l'objectif total ; sans total, ils suivent la moyenne de ce qui existe. */
 function planToChapters(plan, total) {
   const free = [];
   let fixed = 0;
+  const each = avgTarget([...state.chapters.map(c => chapterStats(c).tP), ...plan.map(c => c.target)], likelyChapter(state.workType));
   const chapters = plan.map(c => {
     const ch = { id: uid(), title: c.title, expanded: true, targetPages: 0, writtenPages: 0, subsections: [] };
+    const w = partWeight(c.title);
     if (c.subs.length) {
       ch.subsections = c.subs.map(s => ({ id: uid(), title: s.title, targetPages: s.target || 0, writtenPages: 0 }));
       const given = ch.subsections.reduce((a, s) => a + s.targetPages, 0);
@@ -2807,32 +2882,67 @@ function planToChapters(plan, total) {
       }
       for (const s of ch.subsections) {
         if (s.targetPages) fixed += s.targetPages;
-        else { s.autoT = true; free.push({ node: s, fallback: 10 }); }
+        else { s.autoT = true; free.push({ node: s, w: w / ch.subsections.length, fallback: Math.max(1, Math.round(each / 2)) }); }
       }
     } else if (c.target) { ch.targetPages = c.target; fixed += c.target; }
-    else free.push({ node: ch, fallback: 20 });
+    else free.push({ node: ch, w, fallback: Math.max(1, Math.round(each * w)) });
     return ch;
   });
   if (free.length) {
     const pool = total > fixed ? total - fixed : 0;
-    const shares = pool ? distribute(pool, free.map(() => 1)) : null;
+    const shares = pool ? distribute(pool, free.map(f => f.w)) : null;
     free.forEach((f, i) => { f.node.targetPages = Math.max(1, shares ? shares[i] : f.fallback); });
   }
   return chapters;
 }
 
-/** La réponse survit au changement de type d'écrit, qui redessine l'écran de départ. */
+/** « Combien de pages en tout » : la réponse vaut pour le plan tapé comme pour les modèles, qui la suivent. */
 let _obTotal = 0;
-function keepObTotal(v) { const n = parseInt(v, 10); _obTotal = n > 0 && n <= 20000 ? n : 0; }
+function keepObTotal(v) {
+  const n = parseInt(v, 10);
+  _obTotal = n > 0 && n <= 20000 ? n : 0;
+  document.querySelectorAll('[data-tpl]').forEach(el => { el.innerHTML = templateSize(PLAN_TEMPLATES[Number(el.dataset.tpl)]); });
+}
 
-function togglePlanTyping() {
-  const box = document.getElementById('obType');
-  if (!box) return;
-  box.classList.toggle('hidden');
-  if (box.classList.contains('hidden')) return;
-  const total = document.getElementById('planTotal');
-  if (_obTotal && !total.value) total.value = String(_obTotal);
-  document.getElementById('planText').focus();
+/** La ligne du curseur (ou celles de la sélection) devient une sous-partie, ou redevient un chapitre. out : vrai ou faux au clavier, à bascule au bouton. */
+function planIndent(out) {
+  const t = document.getElementById('planText');
+  if (!t) return;
+  const [a, b] = [t.selectionStart, t.selectionEnd];
+  const from = t.value.lastIndexOf('\n', a - 1) + 1;
+  const end = t.value.indexOf('\n', Math.max(a, b - (b > a ? 1 : 0)));
+  const old = t.value.slice(from, end < 0 ? t.value.length : end);
+  const lines = old.split('\n');
+  const less = typeof out === 'boolean' ? out : lines.some(l => l.trim()) && lines.every(l => !l.trim() || /^\s/.test(l));
+  const next = lines.map(l => (less ? l.replace(/^(\t| {1,3})/, '') : l.trim() || lines.length === 1 ? `   ${l}` : l)).join('\n');
+  t.focus();
+  if (next === old) return;
+  planInsert(t, from, from + old.length, next);
+  if (lines.length > 1) t.setSelectionRange(from, from + next.length);
+  else { const at = Math.max(from, a + next.length - old.length); t.setSelectionRange(at, at); }
+}
+/** Remplace un passage du champ comme si on l'avait tapé : « Annuler » (Ctrl Z) le défait. */
+function planInsert(t, from, to, text) {
+  t.setSelectionRange(from, to);
+  let done = false;
+  try { done = text ? document.execCommand('insertText', false, text) : document.execCommand('delete'); } catch { /* navigateur sans cette commande */ }
+  if (!done) t.setRangeText(text, from, to, 'end');
+}
+/** Tab décale la ligne, Maj Tab la ramène ; après Échap, Tab quitte le champ comme partout ailleurs. */
+let _planTabOut = false;
+function planKey(e) {
+  if (e.key === 'Escape') { _planTabOut = true; return; }
+  if (e.key === 'Tab' && !_planTabOut && !e.altKey && !e.ctrlKey && !e.metaKey) { e.preventDefault(); planIndent(e.shiftKey); return; }
+  if (e.key !== 'Shift') _planTabOut = false;
+}
+/** À la ligne après une sous-partie : on reste au même niveau (deux fois à la ligne : retour aux chapitres). */
+function planTyped(e) {
+  if (e.inputType !== 'insertLineBreak') return;
+  const t = e.target;
+  const at = t.selectionStart;
+  const before = t.value.slice(0, at - 1).split('\n').pop();
+  const pad = /^\s*/.exec(before)[0];
+  if (pad && before.trim()) planInsert(t, at, at, pad);
 }
 
 function createPlanFromText() {
@@ -2841,12 +2951,11 @@ function createPlanFromText() {
   if (looksLikeDocument(raw)) { importPasted('', raw); return; }
   const plan = parsePlanText(raw);
   if (!plan.length) { toast('Écrivez au moins un chapitre (une ligne par chapitre)', 'warn'); return; }
-  const total = parseInt(document.getElementById('planTotal').value, 10) || 0;
-  state.chapters = planToChapters(plan, total);
-  startSetup();
-  saveNow();
-  render();
-  toast(`Plan créé : ${plan.length} chapitre${plan.length > 1 ? 's' : ''}. Ajustez les objectifs si besoin.`, 'success');
+  // Sans total annoncé : la longueur courante de ce type d'écrit, sauf si le plan donne lui-même des nombres de pages
+  const given = plan.some(c => c.target || c.subs.some(x => x.target));
+  state.chapters = planToChapters(plan, _obTotal || (given ? 0 : likelyTotal(state.workType)));
+  const n = plan.length;
+  planReady(`Votre plan est prêt : ${n} ${plural(n, 'chapitre', 'chapitres')}, ${fmtInt(totals().total)} pages.`);
 }
 
 /** Une partie retirée du plan se rattrape d'un toucher : le message laisse le temps de le lire. */
@@ -3860,6 +3969,9 @@ const REVISION_NOTE = 'Relecture et corrections (synchro Word)';
 const NEW_CHAPTER = '+';    // portée « ce document est un chapitre de plus »
 
 const canLink = () => typeof window.showOpenFilePicker === 'function' && 'indexedDB' in window;
+/** Un téléphone ou une tablette sans souris : on y choisit un fichier par le bouton de tous les sites, il n'y reste pas lié. */
+const touchOnly = () => matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches;
+const keepsLink = () => canLink() && !touchOnly();
 const hasDocFiles = () => Object.keys(state.docFiles).length > 0;
 /** Google Docs liés : [[clé, fiche]]. */
 /** Documents liés par un lien (Google Docs, Dropbox, lien direct) : relus sur tous les appareils. */
@@ -3876,7 +3988,7 @@ function updateWordButton() {
   // Les pages viennent de l'éditeur : le plan mène aux textes, l'import d'un document reste à côté
   const writes = writerOn();
   if (b) {
-    b.textContent = writes ? 'Mes textes' : known ? 'Synchroniser mon document' : 'Importer mon document';
+    b.textContent = writes ? 'Mes textes' : known ? 'Mettre à jour mes pages' : 'Suivre mon document';
     b.previousElementSibling.querySelector('use').setAttribute('href', writes ? '#i-doc' : known ? '#i-sync' : '#i-upload');
   }
   if (c) {
@@ -3906,7 +4018,7 @@ function openDocxModal() {
 /** Choix du fichier. Avec Chrome / Edge, on garde une référence pour le relire plus tard. */
 async function pickWordFile() {
   if (!requireReady()) return;
-  if (canLink()) {
+  if (keepsLink()) {
     try {
       const handles = await window.showOpenFilePicker({
         types: [{ description: 'Document (Word, LibreOffice, PDF, LaTeX, Markdown, texte)', accept: {
@@ -4170,7 +4282,7 @@ function docxDefaultTitle(m) {
  * ou un chapitre de plus (NEW_CHAPTER), pour celles et ceux qui rédigent un fichier par chapitre.
  */
 function detectScope(res, fileName) {
-  if (!state.chapters.length) return '';
+  if (planBlank()) return '';
   const tops = buildOutline(res.segments, res.frontWords, 'auto').chapters.filter(c => !DOCX_IGNORE.test(normalizeTitle(c.title)));
   if (tops.some(c => state.chapters.some(ch => titleScore(c.title, ch.title) >= 0.55))) return '';
   const base = String(fileName).replace(NAME_EXT, '');
@@ -4223,7 +4335,7 @@ function buildDocxModel(res, file, handle, extra = {}) {
     k: 1,              // correction du nombre de pages (« ce document fait N pages »)
     wpp: res.wpp,      // mots par page des parties suivies (recalculé à chaque évaluation)
     recount: false,    // document déjà suivi avec l'ancien calcul (mots par page) : on explique le changement
-    planEmpty: state.chapters.length === 0,
+    planEmpty: planBlank(),
     // Niveau de titre des chapitres : celui retenu pour ce fichier, sinon repéré automatiquement.
     // Un fichier synchronisé avant la 3.1 garde son ancien découpage tant qu'on ne le revoit pas.
     level: known ? (known.level || 'legacy') : 'auto',
@@ -4303,7 +4415,7 @@ function buildDocxRows(m) {
   if (!fresh) for (const r of m.rows) docxMatchChildren(r);
   if (m.planEmpty && !m.totalTarget) {
     const pages = m.rows.filter(r => r.include).reduce((s, r) => s + docxChapterPages(r), 0) * m.k;
-    m.totalTarget = Math.max(50, Math.ceil((pages * 1.5) / 10) * 10);
+    m.totalTarget = likelyTotal(state.workType, pages);
   }
   computeDocxTargets(m);
   evaluateDocx(m);
@@ -4712,7 +4824,10 @@ function applyDocx(m, quick) {
       const prev = old.find(o => o.review && titleScore(o.title, ch.title) >= 0.55);
       if (prev) { ch.review = prev.review; if (prev.reviewDate) ch.reviewDate = prev.reviewDate; }
     }
-  } else applyDocxModel(m, state.chapters);
+  } else {
+    if (planBlank()) state.chapters = [];
+    applyDocxModel(m, state.chapters);
+  }
   if (act > 0) followGrowth(byLeaf);   // le premier import n'écrit rien au journal : la partie en cours ne change pas
   if (act) addActivity(act, day);
   addWork('rework', reworkP, day);
@@ -5094,7 +5209,7 @@ function docxRefresh() {
   if (_dx.planEmpty && !_dx.totalTouched) {
     // L'objectif total proposé suit le nombre de pages du document tant qu'on ne l'a pas fixé soi-même
     const pages = _dx.rows.filter(r => r.include).reduce((s, r) => s + docxChapterPages(r), 0) * _dx.k;
-    _dx.totalTarget = Math.max(50, Math.ceil((pages * 1.5) / 10) * 10);
+    _dx.totalTarget = likelyTotal(state.workType, pages);
   }
   computeDocxTargets(_dx);
   evaluateDocx(_dx);
@@ -5307,7 +5422,10 @@ function renderLinkedList() {
     : hasAutoDocs()
     ? 'Les documents liés se mettent à jour tout seuls quand vous revenez sur cet onglet.'
     : 'Pour mettre à jour : déposez le fichier dans la page, collez votre texte, ou liez votre document par son lien (Google Docs, Dropbox).');
-  setText('docxAddTitle', all.length ? 'Ajouter un document, ou en changer' : 'Choisir mon document');
+  setText('docxAddTitle', all.length ? 'Ajouter un document, ou en changer' : 'Où est votre document\u00A0?');
+  setText('docxDropHow', keepsLink()
+    ? 'Il reste lié : à chaque enregistrement, vos pages se mettent à jour ici.'
+    : 'Pour mettre à jour vos pages, vous le choisirez à nouveau ici.');
   renderSyncLog();
 }
 
@@ -6402,7 +6520,7 @@ function applyTemplate(idx) {
   const tpl = PLAN_TEMPLATES[idx];
   if (!tpl || !requireReady()) return;
   closeModal('templateModal');
-  const wasEmpty = state.chapters.length === 0;
+  const wasEmpty = planBlank();
   const n = tpl.chapters.length;
   const own = tpl.chapters.reduce((s, c) => s + c.targetPages, 0);
   // Au départ, le total annoncé l'emporte sur celui du modèle : ses chapitres gardent leurs proportions
@@ -6412,6 +6530,7 @@ function applyTemplate(idx) {
     `Ajouter le plan "${tpl.name}" à la suite de votre plan actuel ?\n\n${n} chapitres · ${total} pages objectif`
   )) return;
   const snap = snapshotState();
+  if (wasEmpty) state.chapters = [];
   state.chapters.push(...tpl.chapters.map((ch, i) => ({
     id:           uid(),
     title:        ch.title,
@@ -6420,16 +6539,14 @@ function applyTemplate(idx) {
     expanded:     true,
     subsections:  [],
   })));
-  if (wasEmpty) startSetup();
+  const undo = { undo: true, action: { label: 'Annuler', fn: () => {
+    if (wasEmpty) lsSet(setupKey(), '');
+    restoreSnapshot(snap, 'Modèle retiré');
+  } } };
+  if (wasEmpty) { planReady(`Votre plan est prêt : ${n} chapitres, ${total} pages.`, undo); return; }
   saveNow();
   render();
-  toast(`Plan « ${tpl.name} » : ${n} chapitres, ${total} pages. Renommez et ajustez à votre guise.`, 'success', {
-    undo: true,
-    action: { label: 'Annuler', fn: () => {
-      if (wasEmpty) lsSet(setupKey(), '');
-      restoreSnapshot(snap, 'Modèle retiré');
-    } },
-  });
+  toast(`Plan « ${tpl.name} » ajouté : ${n} chapitres, ${total} pages.`, 'success', undo);
 }
 
 /* ============================================================
@@ -6742,6 +6859,7 @@ function notePlace(hash, step) {
 /** L'endroit demandé par l'adresse : au chargement, et avec les boutons « Retour » et « Suivant » du navigateur. */
 function goPlace(hash) {
   const v = viewOfHash(hash);
+  if (_start && hash !== START_HASH) { _start = ''; showStart(); }
   if (v === 'write' && _view === 'write' && _writer) _writer.act(hash === TEXT_HASH ? 'last' : 'library');
   else setView(v, hash === TEXT_HASH, true);
   _place = location.hash;
@@ -6887,6 +7005,8 @@ function loadWriter() {
       // La liste des textes ou la feuille : chacune a son adresse
       place: p => { if (_view === 'write') notePlace(p === 'text' ? TEXT_HASH : VIEW_HASH.write, !_arriving); _arriving = false; defis.render(); },
       pages: writerPages, keepPages: writerKeepPages, credit: writerCredit, time: addWritingTime,
+      blank: planBlank, begun: writerBegun, aims: writerAims,
+      dropBlank() { if (planBlank()) state.chapters = []; },
       addChapter: writerAddChapter, renameChapter: writerRenameChapter,
       renameSub: writerRenameSub, titlesMet: writerTitlesMet, orderMet: writerOrderMet,
       online: () => navigator.onLine !== false,
@@ -6903,6 +7023,11 @@ function loadWriter() {
 /** direct : le texte en cours tout de suite, sans passer par la page « Mes textes ». */
 function openWriter(direct) {
   const root = document.getElementById('viewWrite');
+  // Venu ici sans avoir dit ce qu'on écrit : la question se pose sur place, puis la page s'ouvre
+  if (!state.workType && planBlank()) {
+    root.innerHTML = `<div class="card ob-first"><div class="onboarding"><h2 class="ob-h">Qu'écrivez-vous&nbsp;?</h2><p class="ob-lead">Une question, et la page est à vous.</p>${workTiles()}</div></div>`;
+    return;
+  }
   if (!_writer) root.innerHTML = '<p class="wr-wait">Ouverture de l\'éditeur…</p>';
   const at = _writeAt;
   _writeAt = '';
@@ -6942,6 +7067,7 @@ function writerRenderSoon() {
 function writerPages(chId, parts, total) {
   const ch = findCh(chId);
   if (!ch) return;
+  if (total > 0) writerBegun(chId);
   const r1 = v => Math.max(0, tenth(v));
   const off = state.writer.off;
   const before = pagesByLeaf();
@@ -7010,16 +7136,43 @@ function addWritingTime(a, b) {
   return changed;
 }
 
-/** Un chapitre créé depuis l'éditeur (id : celui d'un texte resté sans chapitre, pour le lui rendre ; first : en tête du plan). */
-function writerAddChapter(title, id, first = false) {
+/** Il y a désormais quelque chose dans le chapitre ouvert d'office : c'est le premier du plan, comme un autre. */
+function writerBegun(chId) {
+  const ch = findCh(chId);
+  if (!ch || !ch.auto) return;
+  delete ch.auto;
+  saveNow();
+  writerRenderSoon();
+}
+
+/** Des textes importés dans un plan encore vide : leurs objectifs partagent un total plausible, à la mesure de chacun. */
+function writerAims(ids) {
+  const list = ids.map(findCh).filter(Boolean);
+  if (!list.length || list.length !== state.chapters.length) return;
+  const pages = list.map(ch => chapterStats(ch).wP);
+  const sum = pages.reduce((a, b) => a + b, 0);
+  const each = sum / list.length || 1;
+  const shares = distribute(likelyTotal(state.workType, sum), list.map((ch, i) => (pages[i] + each) * partWeight(ch.title)));
+  list.forEach((ch, i) => { if (!ch.subsections.length) ch.targetPages = Math.max(1, shares[i], Math.ceil(pages[i])); });
+  saveNow();
+  writerRenderSoon();
+}
+
+/**
+ * Un chapitre créé depuis l'éditeur. id : celui d'un texte resté sans chapitre, pour le lui rendre ; first : en tête du
+ * plan ; auto : ouvert d'office pour qu'on puisse écrire tout de suite. Tant que rien n'y est écrit, le plan est vide.
+ */
+function writerAddChapter(title, id, first = false, auto = false) {
   const t = String(title || '').trim().slice(0, 300);
   if (!t) return null;
   const wanted = cleanId(id);
   const taken = wanted && (findCh(wanted) || state.chapters.some(c => c.subsections.some(x => x.id === wanted)));
   const ch = {
     id: wanted && !taken ? wanted : uid(), title: t, expanded: true,
-    targetPages: avgTarget(state.chapters.map(c => chapterStats(c).tP), 20), writtenPages: 0, subsections: [],
+    targetPages: avgTarget(state.chapters.map(c => chapterStats(c).tP), likelyChapter(state.workType)), writtenPages: 0, subsections: [],
   };
+  if (auto) ch.auto = true;
+  else for (const c of state.chapters) delete c.auto;        // le plan commence : celui d'avant en fait partie
   if (first) state.chapters.unshift(ch); else state.chapters.push(ch);
   saveNow();
   writerRenderSoon();
@@ -7031,6 +7184,7 @@ function writerRenameChapter(id, title) {
   const t = String(title || '').trim().slice(0, 300);
   if (!ch || !t || t === ch.title) return false;
   ch.title = t;
+  delete ch.auto;
   saveNow();
   writerRenderSoon();
   return true;
@@ -7148,7 +7302,7 @@ const promo = createPromo({
  * (Pas le premier jour : on laisse d'abord créer son plan.)
  */
 function introducePromo() {
-  if (!currentUser || state.chapters.length === 0) return;
+  if (!currentUser || planBlank()) return;
   const key = 'jdb_promo_intro_' + currentUser.uid;
   if (lsGet(key)) return;
   lsSet(key, '1');
@@ -7459,7 +7613,7 @@ Object.assign(window, {
   openProjectModal, saveProject, setDeadlineMode,
   // Table des matières
   toggleChapter, updateChTitle, addChapterInline, handlePlanPaste,
-  togglePlanTyping, createPlanFromText, endSetup, setWork,
+  startStep, planIndent, planKey, planTyped, createPlanFromText, endSetup, setWork, showPassword,
   openChapterMenu, chapterMenuDo, chapterMenuMove, remindSupervisor,
   addSsInline, updateSsTitle,
   // Pages

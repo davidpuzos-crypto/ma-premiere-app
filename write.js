@@ -536,6 +536,7 @@ export function createWriter(host) {
   function onEdit(typed) {
     const t = Date.now();
     dirty = true;
+    if (cur && host.blank()) host.begun(cur.id);          // les premiers mots : ce chapitre ouvert d'office entre au plan pour de bon
     if (!pending) { pending = true; firstPending = t; }
     if (!span || t - span.b > SESSION_GAP) { if (span) host.time(span.a, span.b); span = { a: t, b: t + 20000 }; } else span.b = Math.max(span.b, t);
     setSaved('…');
@@ -1530,13 +1531,14 @@ export function createWriter(host) {
         const title = p.title || HEAD_PAGES;      // page de titre, résumé, remerciements… : ce qui précède le premier chapitre
         let best = null;
         let score = 0.6;
-        for (const ch of host.chapters()) { if (taken.has(ch.id)) continue; const sc = titleScore(title, ch.title); if (sc > score) { best = ch; score = sc; } }
+        // (le texte ouvert d'office et encore vide ne compte pas : l'import prend sa place)
+        for (const ch of host.blank() ? [] : host.chapters()) { if (taken.has(ch.id)) continue; const sc = titleScore(title, ch.title); if (sc > score) { best = ch; score = sc; } }
         if (best) taken.add(best.id);
         return { part: p, title, to: best ? best.id : null };
       });
       html = opt('split', `Un texte par chapitre (${named.length} titres trouvés)`, imported.plan.map(x => `${esc(x.part.title || 'Avant le premier titre')} → ${x.to ? esc(chapterOf(x.to).title) : `<em>nouveau texte${x.part.title ? '' : ` «&nbsp;${HEAD_PAGES}&nbsp;»`}</em>`}`).join('<br>'), true);
     }
-    const ch = chapterOf(impCh);
+    const ch = host.blank() ? null : chapterOf(impCh);
     if (ch) html += opt('replace', `Remplacer le texte de «&nbsp;${esc(ch.title)}&nbsp;»`, 'Le texte actuel est d\'abord gardé dans les versions.', !html) + opt('append', `Ajouter à la fin de «&nbsp;${esc(ch.title)}&nbsp;»`);
     else html += opt('new', `En faire un nouveau texte : «&nbsp;${esc(imported.title)}&nbsp;»`, 'Il s\'ajoute à la fin de votre plan.', !html);
     $('wrImpModes').innerHTML = html;
@@ -1564,25 +1566,32 @@ export function createWriter(host) {
     if (imp.images.length) toast('Import en cours…', '', { key: 'wr-imp', duration: 60000 });
     const bad = await takeImages(imp.images, mode === 'split' ? imp.plan.map(x => x.part.doc) : [imp.one.doc]);
     const said = (text, ok = 'success') => toast(`${text}${bad ? ` ${plural(bad, 'image')} non reprise${bad > 1 ? 's' : ''}.` : ''} Rien n'est compté comme écrit aujourd'hui.`, ok, { key: 'wr-imp', duration: 8000 });
+    const blank = host.blank();
+    const add = (...what) => { host.dropBlank(); return host.addChapter(...what); };
     if (mode === 'split') {
       let n = 0;
+      const made = [];
       for (const x of imp.plan) {
-        const id = x.to || host.addChapter(x.title, null, !x.part.title);
+        const id = x.to || add(x.title, null, !x.part.title);
         if (!id) continue;
         await openChapter(id);
         if (!cur || cur.id !== id || !(await replaceText(P.cleanDoc(x.part.doc), 'import'))) continue;      // ouvert dans un autre onglet : laissé tel quel
+        made.push(id);
         n++;
       }
-      if (home) await openChapter(home); else await showLibrary();
+      if (blank) host.aims(made);
+      if (home && chapterOf(home)) await openChapter(home); else await showLibrary();
       said(`${plural(n, 'texte')} importé${n > 1 ? 's' : ''}.`);
       return;
     }
-    const id = mode === 'new' ? host.addChapter(imp.title) : impCh;
+    const id = mode === 'new' ? add(imp.title) : impCh;
     if (!id) return;
     if (home !== id) await openChapter(id);
     if (!cur || cur.id !== id) return;
     const doc = mode === 'append' ? { type: 'doc', content: [...view.state.doc.toJSON().content, ...imp.one.doc.content] } : imp.one.doc;
-    if (await replaceText(P.cleanDoc(doc), 'import')) said('Texte importé.');
+    if (!(await replaceText(P.cleanDoc(doc), 'import'))) return;
+    if (blank && mode === 'new') host.aims([id]);
+    said('Texte importé.');
   }
 
   /* ---------- export ---------- */
@@ -1977,8 +1986,8 @@ export function createWriter(host) {
       const c = conf();
       if (c.on === null && !host.linked() && c.store) { c.on = true; host.saveConf(); }
       // Pas encore de plan : on écrit quand même. Le premier texte se crée tout seul (à renommer quand on veut).
-      const blank = !host.chapters().length;
-      if (blank) host.addChapter(host.kind() === 'livre' ? 'Chapitre 1' : 'Introduction');
+      const blank = host.blank();
+      if (!host.chapters().length) host.addChapter(host.kind() === 'livre' ? 'Chapitre 1' : 'Introduction', null, false, true);
       const open = cur && chapterOf(cur.id);
       const want = typeof direct === 'string' ? chapterOf(direct) : null;
       if (want && !(open && place === 'text' && cur.id === want.id)) await openChapter(want.id);

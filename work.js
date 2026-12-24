@@ -236,6 +236,16 @@ export const PLAN_TEMPLATES = [
   ] },
 ];
 
+/* Combien de pages en tout, quand personne ne l'a dit : la longueur courante du type d'écrit. */
+const USUAL_PAGES = { these: 300, memoire: 100, rapport: 30, livre: 240, autre: 40 };
+/** Un total plausible : la longueur courante, ou un peu plus que ce qui est déjà écrit si on l'a presque atteinte. */
+export function likelyTotal(type, written = 0) {
+  const usual = USUAL_PAGES[workOf(type)];
+  return usual >= written * 1.1 ? usual : Math.ceil((written * 1.25) / 10) * 10;
+}
+/** Un chapitre de plus dans un plan encore vide : vingt pages, moins pour un écrit court. */
+export const likelyChapter = type => Math.min(20, Math.round(likelyTotal(type) / 5));
+
 /** Les modèles d'un type d'écrit : [{ index, name, short, chapters }], l'index étant le rang dans PLAN_TEMPLATES. */
 export function templatesFor(type) {
   const t = workOf(type);

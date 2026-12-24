@@ -248,6 +248,11 @@ select.form-control, .docx-settings select, .dx-map select, .wr-style {
 #forgotPasswordRow { text-align: right; margin: -8px 0 16px; }
 .auth-separator { display: flex; align-items: center; gap: 12px; margin: 16px 0; font-size: var(--f-sm); color: var(--ink-3); }
 .auth-separator::before, .auth-separator::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+/* Relire son mot de passe */
+.pw-box { position: relative; }
+.pw-box .form-control { padding-right: 88px; }
+.pw-eye { position: absolute; inset: 1px 1px 1px auto; padding: 0 13px; border: none; background: transparent; font-size: var(--f-sm); font-weight: 600; color: var(--ink-2); }
+.pw-eye:hover { color: var(--ink); text-decoration: underline; }
 .auth-error { display: none; margin-top: 14px; padding: 10px 13px; border-radius: var(--r); background: var(--bord-bg); color: var(--bord); font-weight: 600; }
 .auth-error.show { display: block; }
 .auth-error.auth-success { background: var(--green-bg); color: var(--green); }
@@ -565,6 +570,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
   .is-current > .chapter-header .pg-btn, .subsection.is-current .pg-btn { opacity: 1; }
 }
 @media (hover: none) {
+  .with-keys { display: none; }
   .pg-btn { display: none; }
   .is-current > .chapter-header .pg-btn, .subsection.is-current .pg-btn { display: inline-grid; }
 }
@@ -610,10 +616,12 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .empty-state .spinner { margin: 0 auto 14px; }
 .empty-state.onboarding { padding: 14px 8px 10px; text-align: left; }
 .onboarding h3 { margin: 0 0 6px; font-size: clamp(1.55rem, 2.6vw, 1.95rem); }
+.onboarding h2.ob-h { margin: 0 0 6px; font-size: clamp(1.55rem, 2.6vw, 1.95rem); }
+.onboarding h3:focus { outline: none; }
 .onboarding p.ob-lead { max-width: none; margin: 0 0 22px; }
-/* Je rédige : une thèse, un mémoire, un rapport de stage, autre chose */
-.ob-work { margin: 0 0 24px; }
-.empty-state p.ob-work-label { max-width: none; margin: 0 0 9px; font-weight: 600; color: var(--ink); }
+.ob-first { max-width: 840px; margin: 0 auto; padding: 26px 24px; }
+.ob-back { display: inline-flex; align-items: center; gap: 2px; margin: 0 0 14px -4px; padding: 4px 6px 4px 0; }
+/* Ce qu'on écrit : une photo, un mot */
 .ob-tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
 .ob-work-btn { display: flex; flex-direction: column; padding: 0; overflow: hidden; border: 1px solid var(--line-2); border-radius: var(--r); background: var(--card); color: var(--ink); line-height: 1.25; text-align: left; transition: background .12s; }
 .ob-work-btn img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: cover; background: var(--teal-700); }
@@ -628,22 +636,22 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .dropzone > .ic { color: var(--saf-700); }
 .dz-main { font-size: var(--f-md); font-weight: 600; }
 .dz-sub { max-width: 520px; font-size: var(--f-sm); color: var(--ink-3); line-height: 1.45; }
-.ob-paths { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; }
-.ob-paths .dropzone { align-items: flex-start; justify-content: flex-start; padding: 20px; text-align: left; }
-.ob-paths .ob-here { border: 1px solid var(--line-2); background: var(--card); }
-.ob-paths .ob-here:hover { border-color: var(--ink-3); }
-.ob-here > .ic { color: var(--ink); }
-.ob-gdoc { display: block; margin-top: 12px; text-align: left; }
-.empty-state p.ob-or { margin: 26px 0 10px; font-weight: 600; color: var(--ink); }
-.ob-total { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; margin: 0 0 12px; color: var(--ink-2); }
+.dz-how { margin-top: 4px; font-weight: 600; color: var(--ink-2); }
+/* Où l'on en est, puis les modèles : des cartes à égalité */
+.ob-paths { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.ob-path { display: grid; grid-template-columns: auto 1fr; align-content: start; gap: 4px 13px; padding: 18px; border: 1px solid var(--line-2); border-radius: var(--r); background: var(--card); color: var(--ink); text-align: left; line-height: 1.45; transition: background .12s, border-color .12s; }
+.ob-path:hover { border-color: var(--ink-3); background: var(--paper); }
+.ob-path > .ic { grid-row: 1 / span 2; margin-top: 2px; color: var(--saf-700); }
+.ob-path b { font-size: var(--f-md); font-weight: 600; }
+.ob-path span, .ob-path small { grid-column: 2; font-size: var(--f-sm); color: var(--ink-3); }
+.ob-choices .ob-path { grid-template-columns: minmax(0, 1fr); }
+.ob-choices :is(span, small) { grid-column: 1; }
+.ob-choices small { color: var(--ink-2); font-weight: 600; }
+.ob-total { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 18px; color: var(--ink-2); }
 .ob-total input { width: 84px; padding: 7px 8px; text-align: center; border: 1px solid var(--line-2); border-radius: 7px; background: var(--card); }
-.ob-choices { display: flex; flex-wrap: wrap; gap: 8px; }
-.ob-choices .btn { font-weight: 400; }
-.ob-link { display: block; margin-top: 14px; }
-.ob-type { margin-top: 14px; }
-.ob-type textarea { min-height: 170px; }
-.ob-type-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 10px; }
-.ob-type-row input { width: 84px; padding: 7px 8px; text-align: center; border: 1px solid var(--line-2); border-radius: 7px; background: var(--card); }
+.empty-state p.ob-indent { display: flex; align-items: center; gap: 6px 12px; max-width: none; margin: 8px 0 20px; }
+.ob-indent .btn { flex: none; }
+.ob-indent .form-hint { margin: 0; }
 
 /* ---------- Six mois d'un coup d'œil, et les notes (page Agenda ; le calendrier sert aussi aux fiches de la promo) ---------- */
 .heatmap { max-width: 660px; }
@@ -1595,10 +1603,10 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .account > button, .account > label { padding: 10px; }
 
   .tabbar {
-    display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 150;
+    display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 150;
     padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line);
   }
-  .tab { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 1px 2px; border: none; border-radius: var(--r); background: none; font-size: clamp(.72rem, 3.2vw, .8rem); line-height: 1.25; white-space: nowrap; color: var(--ink-3); }
+  .tab { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 1px 2px; border: none; border-radius: var(--r); background: none; font-size: clamp(.72rem, 3.2vw, .8rem); line-height: 1.25; white-space: nowrap; color: var(--ink-3); }
   .tab .ic { width: 22px; height: 22px; }
   .tab.active { color: var(--ink); font-weight: 700; }
   .tab.active .ic { stroke-width: 2; }
@@ -1766,21 +1774,18 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   /* Champs de saisie : 16 px au moins, sinon l'iPhone agrandit toute la page au moment d'écrire */
   .form-control, .cal-alarm .form-control, .cal-inline.form-control, .gdoc-row .form-control,
   .add-row .add-input, .add-row.sub .add-input, .pages-ctl .pages-input, .pages-ctl .target-input, .dl-set input,
-  .docx-settings input, .docx-settings select, .dx-target input, .dx-map select, .ob-type-row input, .ob-total input, .dl-set select { font-size: 16px; }
+  .docx-settings input, .docx-settings select, .dx-target input, .dx-map select, .ob-total input, .dl-set select { font-size: 16px; }
   .bingo-cell { min-height: 88px; padding: 10px 6px; font-size: var(--f-sm); line-height: 1.25; }
 
   .onboarding p.ob-lead { margin-bottom: 14px; }
-  /* Deux tuiles, puis trois : pas de trou dans la grille */
-  .ob-work { margin-bottom: 18px; }
-  .ob-tiles { display: flex; flex-wrap: wrap; gap: 8px; }
-  .ob-work-btn { flex: 1 1 27%; }
-  .ob-work-btn:nth-child(-n+2) { flex-basis: calc(50% - 4px); }
-  .ob-work-btn:nth-child(3) { flex-basis: 36%; }        /* « un rapport ou un dossier », en deux lignes */
-  .ob-work-btn img { height: 78px; }
-  .ob-work-btn span { padding: 8px 10px 9px; font-size: var(--f-sm); }
-  .ob-paths { gap: 10px; }
-  .ob-paths .dropzone { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; align-items: center; padding: 14px; }
-  .ob-paths .dz-sub { grid-column: 1 / -1; }
+  /* Deux par deux, la dernière en large : pas de trou dans la grille */
+  .ob-tiles { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .ob-work-btn:last-child { grid-column: 1 / -1; }
+  .ob-work-btn img { height: clamp(72px, 13.5vh, 118px); }
+  .ob-work-btn span { padding: 8px 10px 9px; }
+  .ob-first { padding: 18px 14px; }
+  .ob-paths { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .ob-path { padding: 14px; }
 
   /* Accueil : une seule colonne, sur fond sombre */
   #authScreen { background: var(--teal-900); color: var(--cream); }
