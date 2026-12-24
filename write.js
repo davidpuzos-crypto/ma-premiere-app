@@ -31,8 +31,17 @@ import { createLeaves } from './leaves.js';
 import { ACCEPT } from './images.js';
 import { cleanPaste, fitCell } from './paste.js';
 import { comparePrints } from './prints.js';
-import { titleScore, isSidePart } from './core.js';
+import * as core from './core.js';
 import { onScreen } from './ecran.js';
+
+// Une page restée ouverte pendant la mise à jour a gardé l'ancien core.js en mémoire : cet éditeur-ci ne peut pas
+// s'ouvrir avec lui. Elle se recharge alors d'elle-même (le compteur est celui de la réparation d'app.js).
+const { titleScore, isSidePart } = core;
+if (!isSidePart) {
+  const n = Number(sessionStorage.getItem('jdb_heal') || 0);
+  if (n < 2) { sessionStorage.setItem('jdb_heal', String(n + 1)); location.reload(); }
+  throw new Error('Mise à jour en cours : la page va se recharger.');
+}
 
 const IDLE_SAVE = 700;            // enregistrement sur l'appareil après la dernière frappe
 const IDLE_TRACK = 12000;         // suivi et envoi au compte après une pause
@@ -506,8 +515,14 @@ export function createWriter(host) {
       editable: () => !locked && !looking(),
       handleDOMEvents: {
         keydown: (v, e) => { const out = tabOut && e.key === 'Tab'; tabOut = e.key === 'Escape' || (tabOut && e.key === 'Shift'); return out; },
-        // Une image est sélectionnée, et le texte arrive sans passer par une touche (accent composé, émoji, dictée) : dans la légende aussi
-        beforeinput: (v, e) => { if (e.inputType !== 'insertText' || !e.data || !F.typeInCaption(v, e.data)) return false; e.preventDefault(); return true; },
+        // Une image est sélectionnée, et le texte arrive sans passer par une touche (accent composé, émoji, dictée) : dans la légende aussi.
+        // Sur Android, Entrée arrive elle aussi par là : dans une légende, on continue d'écrire dessous.
+        beforeinput: (v, e) => {
+          const enter = e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak';
+          if (enter ? !F.figureKeys.Enter(v.state, v.dispatch) : e.inputType !== 'insertText' || !e.data || !F.typeInCaption(v, e.data)) return false;
+          e.preventDefault();
+          return true;
+        },
         compositionstart: v => { const f = F.figureAt(v.state); if (f && f.whole) F.toCaption(v.state, v.dispatch); return false; },
       },
       handleClick: (v, pos, e) => {
@@ -736,11 +751,11 @@ export function createWriter(host) {
     if (!rec) return;
     const m = lastM || P.measure(rec.doc, layout(), { title: ch.title });
     if (span) host.time(span.a, span.b);
-    if (tracking() && undecided(ch.id) && !m.empty) {
-      // Premier texte de ce chapitre : s'il n'avait encore aucune page au plan, l'éditeur prend la main sans rien demander
-      const st = planPages(ch);
-      if (st < 0.05) { conf().own[ch.id] = true; host.saveConf(); }
-    }
+    // Premier texte d'un chapitre qui n'avait encore aucune page au plan : il est compté sans rien demander. Venir
+    // voir l'éditeur ne suffit pas, et qui note déjà ses pages à la main est d'abord consulté (le bandeau).
+    const free = undecided(ch.id) && !m.empty && planPages(ch) < 0.05;
+    if (free && conf().on === null && !host.linked() && !host.noted()) { conf().on = true; conf().asked = true; host.moved(); host.saveConf(); }
+    if (free && tracking()) { conf().own[ch.id] = true; host.saveConf(); }
     if (owned(ch)) {
       const base = await ensureBase(rec);
       await creditSince({ ...rec, base }, m);
@@ -1097,7 +1112,11 @@ export function createWriter(host) {
       html = `<p><strong>Vos pages sont comptées dans votre document «&nbsp;${esc(linked)}&nbsp;».</strong> Compter plutôt ce que vous écrivez ici&nbsp;?</p>
         <div class="wr-banner-a"><button type="button" class="btn btn-primary btn-sm" onclick="writeDo('source', true)">Oui, compter ce que j'écris ici</button>
         <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('source', false)">Non, garder mon document</button></div>`;
-    } else if (tracking() && undecided(cur.id) && lastM && lastM.pages > 0 && planPages(cur) >= 0.05) {       // des titres seuls ne posent pas de question
+    } else if (c.on === null && !linked && host.noted() && lastM && !lastM.empty && undecided(cur.id) && planPages(cur) < 0.05) {
+      html = `<p><strong>Vous notez vos pages à la main.</strong> Compter aussi ce que vous écrivez ici&nbsp;?</p>
+        <div class="wr-banner-a"><button type="button" class="btn btn-primary btn-sm" onclick="writeDo('take', true)">Oui, compter ce que j'écris ici</button>
+        <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('take', false)">Non, je continue à la main</button></div>`;
+    } else if ((tracking() || (c.on === null && !linked)) && undecided(cur.id) && lastM && lastM.pages > 0 && planPages(cur) >= 0.05) {       // des titres seuls ne posent pas de question
       // Chaque réponse dit ce qu'elle donne. La plus probable vient en premier : un texte presque aussi long que le chapitre EST le chapitre
       const had = planPages(cur);
       const here = lastM.pages;
@@ -1122,7 +1141,7 @@ export function createWriter(host) {
     }
     el.innerHTML = html;
     el.classList.toggle('hidden', !html);
-    el.classList.toggle('ask', /writeDo\('(source|own|order)'/.test(html));
+    el.classList.toggle('ask', /writeDo\('(source|take|own|order)'/.test(html));
   }
   /** Une question attend une réponse au-dessus du texte. */
   const asking = () => $('wrBanner').classList.contains('ask');
@@ -1440,11 +1459,15 @@ export function createWriter(host) {
 
   /* ---------- recherche ---------- */
   function query() { return new SearchQuery({ search: $('wrFindQ').value, replace: $('wrFindR').value, caseSensitive: false }); }
+  const hits = q => {
+    let n = 0;
+    if (q.valid) for (let r = q.findNext(view.state, 0); r && n < 999; r = q.findNext(view.state, r.to)) n++;
+    return n;
+  };
   function applyFind() {
     const q = query();
     view.dispatch(setSearchState(view.state.tr, q));
-    let n = 0;
-    if (q.valid) for (let r = q.findNext(view.state, 0); r && n < 999; r = q.findNext(view.state, r.to)) n++;
+    const n = hits(q);
     $('wrFindN').textContent = !$('wrFindQ').value ? '' : n ? `${n} résultat${n > 1 ? 's' : ''}` : 'Aucun résultat';
   }
 
@@ -1656,7 +1679,8 @@ export function createWriter(host) {
     if (imp.plan) imp.plan = imp.plan.filter((x, i) => picked.has(i));
     imported = null;
     closeModal('wrImpModal');
-    if (!tracking() && host.linked() && $('wrImpSrc').checked) { conf().on = true; host.moved(); host.saveConf(); }
+    // Apporter son texte ici, c'est y travailler : le suivi vient de l'éditeur (avec un document lié, la case le demande)
+    if (!tracking() && (host.linked() ? $('wrImpSrc').checked : conf().on === null)) { conf().on = true; conf().asked = true; host.moved(); host.saveConf(); }
     if (imp.images.length) toast('Import en cours…', '', { key: 'wr-imp', duration: 60000 });
     const bad = await takeImages(imp.images, mode === 'split' ? imp.plan.map(x => x.part.doc) : [imp.one.doc]);
     const said = (text, ok = 'success') => toast(`${text}${bad ? ` ${plural(bad, 'image')} non reprise${bad > 1 ? 's' : ''}.` : ''} Rien n'est compté comme écrit aujourd'hui.`, ok, { key: 'wr-imp', duration: 8000 });
@@ -1841,7 +1865,6 @@ export function createWriter(host) {
     const prev = c.store;
     c.store = next;
     c.dev = host.dev;
-    if (c.on === null && !host.linked()) c.on = true;
     host.saveConf();
     tell(false);
     closeModal('wrStoreModal');
@@ -1894,6 +1917,7 @@ export function createWriter(host) {
   async function setSource(here) {
     if (here === tracking() && conf().on !== null) return;
     conf().on = here;
+    conf().asked = true;
     host.moved();
     if (here) { await flush(); await queue(adopt); }
     toast(here ? 'Le Journal suit maintenant ce que vous écrivez ici.' : 'Votre suivi reste comme avant. Vous pouvez écrire ici librement : rien n\'est compté.', here ? 'success' : '', { duration: 7000 });
@@ -1968,7 +1992,9 @@ export function createWriter(host) {
     orphanDrop: async i => {
       const r = orphans[Number(i)];
       if (!r || !confirm(`Supprimer définitivement ce texte de ${fmtInt(r.w)} mots et toutes ses versions ?\n\n« ${r.title || 'Texte sans titre'} »`)) return;
-      const pics = await queue(() => texts.remove(r.ch));
+      // La file avale les erreurs : « null » dit que rien n'a été supprimé (les versions du compte sont restées injoignables)
+      const pics = await queue(() => texts.remove(r.ch).catch(e => { console.warn('Suppression du texte :', e); return null; }));
+      if (!pics) { toast('Pour supprimer ce texte de votre compte, il faut une connexion. Réessayez.', 'warn'); return; }
       cleanImages(pics);
       showLibrary(true);
     },
@@ -1982,7 +2008,13 @@ export function createWriter(host) {
     findNext: () => { findNext(view.state, view.dispatch); },
     findPrev: () => { findPrev(view.state, view.dispatch); },
     replaceOne: () => { replaceNext(view.state, view.dispatch); applyFind(); },
-    replaceAll: () => { replaceAll(view.state, view.dispatch); applyFind(); },
+    replaceAll: () => {
+      const n = hits(query());
+      replaceAll(view.state, view.dispatch);
+      applyFind();
+      // « Aucun résultat » juste après avoir tout remplacé laisserait croire que rien ne s'est passé
+      if (n) $('wrFindN').textContent = `${n} remplacé${n > 1 ? 's' : ''}`;
+    },
     note: i => {
       let n = -1;
       let at = -1;
@@ -2037,11 +2069,25 @@ export function createWriter(host) {
       if (v) await setSource(v === 'here');
       if (v === 'doc') host.openDoc();
     },
+    take: async yes => {
+      conf().on = yes === true;
+      conf().asked = true;
+      host.saveConf();
+      if (yes === true) {
+        host.moved();
+        pending = true;                   // le repère du jour date d'avant la première frappe : ce qui vient d'être écrit compte
+        await queue(track);
+      }
+      banner(); paint(); ready();
+      toast(yes === true ? 'Le Journal suit maintenant ce que vous écrivez ici.' : 'Vos pages restent notées à la main. Vous pouvez écrire ici librement : rien n\'est compté.', yes === true ? 'success' : '', { duration: 6000 });
+    },
     own: async how => {
       const ch = cur;
       const yes = how === 'add' || how === 'only';
       host.keepPages(ch.id, how === 'add');
       conf().own[ch.id] = yes;
+      conf().asked = true;                 // « non » aussi est une réponse : on ne redemande pas tout le reste
+      if (yes && conf().on === null) { conf().on = true; host.moved(); }
       host.saveConf();
       // « add » : les pages déjà notées restent acquises et ce texte s'y ajoute ; ce qui a été écrit ici aujourd'hui est
       // donc bien du neuf, et entre au journal. « only » : ce texte EST le chapitre déjà compté (souvent un texte apporté
@@ -2100,8 +2146,6 @@ export function createWriter(host) {
     }
     return started.then(async () => {
       direct = wish;
-      const c = conf();
-      if (c.on === null && !host.linked() && c.store) { c.on = true; host.saveConf(); }
       // Pas encore de plan : on écrit quand même. Le premier texte se crée tout seul (à renommer quand on veut).
       const blank = host.blank();
       if (!host.chapters().length) host.addChapter(host.kind() === 'livre' ? 'Chapitre 1' : 'Introduction', null, false, true);

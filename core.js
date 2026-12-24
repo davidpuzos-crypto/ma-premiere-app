@@ -398,8 +398,8 @@ export function jokersInWeek(state, k) {
 }
 
 /** Cinq minutes d'écriture suffisent à faire vivre la journée : la série récompense l'habitude, pas la performance. */
-const ACTIVE_SECONDS = 300;
-function writingSeconds(state, k) {
+export const ACTIVE_SECONDS = 300;     // à partir de cinq minutes, une journée compte même sans page de plus
+export function writingSeconds(state, k) {
   const list = (state.time && state.time[k]) || [];
   let n = 0;
   for (let i = 0; i + 1 < list.length; i += 2) n += Math.max(0, list[i + 1] - list[i]);
@@ -427,6 +427,14 @@ function trackedFrom(state, today) {
   return there && there < here ? there : here;
 }
 
+/** « Ce jour-là était-il un jour d'écriture ? » Un jour de la semaine ajouté depuis (state.daysFrom) ne juge pas ce
+    qui le précède : sinon, ajouter le samedi effacerait une série de plusieurs semaines. */
+function expects(state, wd) {
+  const from = Array.isArray(state.daysFrom) ? state.daysFrom : [];
+  return k => wd.has(weekday(k)) && !(from[weekday(k)] && k < from[weekday(k)]);
+}
+export const dayExpected = (state, k) => expects(state, daySet(state.writingDays))(k);
+
 /**
  * Série de jours d'écriture consécutifs.
  * Les jours hors « jours d'écriture » ne cassent pas la série.
@@ -435,13 +443,14 @@ function trackedFrom(state, today) {
  */
 export function streak(state, today) {
   const wd = daySet(state.writingDays);
+  const expected = expects(state, wd);
   const since = trackedFrom(state, today);
   const includesToday = isActiveDay(state, today);
   let k = includesToday ? today : addDays(today, -1);
   let count = 0;
   for (let i = 0; i < 2000 && k >= since; i++) {
     if (isActiveDay(state, k)) count++;
-    else if (wd.has(weekday(k)) && !isExcusedDay(state, k)) break;
+    else if (expected(k) && !isExcusedDay(state, k)) break;
     k = addDays(k, -1);
   }
   return { count, includesToday };
@@ -450,12 +459,13 @@ export function streak(state, today) {
 /** Meilleure série jamais réalisée (pour le bilan). */
 export function bestStreak(state, today) {
   const wd = daySet(state.writingDays);
+  const expected = expects(state, wd);
   const since = trackedFrom(state, today);
   let best = 0;
   let cur = 0;
   for (let k = since, i = 0; k <= today && i < 5000; k = addDays(k, 1), i++) {
     if (isActiveDay(state, k)) { cur++; best = Math.max(best, cur); }
-    else if (wd.has(weekday(k)) && k !== today && !isExcusedDay(state, k)) cur = 0;
+    else if (expected(k) && k !== today && !isExcusedDay(state, k)) cur = 0;
   }
   return best;
 }
@@ -810,7 +820,8 @@ export function weeklyChallenge(state, today, fc) {
   const upTo = days.filter(k => k <= today);
   // Qui arrive un jeudi n'a que la fin de la semaine devant soi : le défi se mesure à ce qui reste
   const from = state.trackedSince && state.trackedSince > monday ? state.trackedSince : monday;
-  const open = days.filter(k => wd.has(weekday(k)) && !pauseOn(state.pauses, k));
+  const expected = expects(state, wd);
+  const open = days.filter(k => expected(k) && !pauseOn(state.pauses, k));
   const planned = open.filter(k => k >= from).length;
   if (!planned) return null;                                   // semaine entière hors rédaction, ou arrivée le week-end : pas de défi
   const goal = fc && fc.dailyGoal > 0 ? fc.dailyGoal : 1;
@@ -827,10 +838,10 @@ export function weeklyChallenge(state, today, fc) {
   let longest = 0;
   for (const k of upTo) {
     if (isActiveDay(state, k)) { run++; longest = Math.max(longest, run); }
-    else if (wd.has(weekday(k)) && !isExcusedDay(state, k)) run = 0;
+    else if (expected(k) && !isExcusedDay(state, k)) run = 0;
   }
   const pool = [];
-  pool.push({ id: 'seances', text: planned > 1 ? `Tenir mes ${planned} séances de la semaine` : 'Tenir ma séance de la semaine', target: planned, value: Math.min(planned, upTo.filter(k => wd.has(weekday(k)) && isActiveDay(state, k)).length) });
+  pool.push({ id: 'seances', text: planned > 1 ? `Tenir mes ${planned} séances de la semaine` : 'Tenir ma séance de la semaine', target: planned, value: Math.min(planned, upTo.filter(k => expected(k) && isActiveDay(state, k)).length) });
   const need = fc && fc.perWeek > 0 ? Math.max(2, Math.ceil(fc.perWeek * planned / open.length)) : Math.max(Math.min(3, planned + 1), Math.round(goal * planned));
   pool.push({ id: 'pages', text: `Écrire ${fmt(need)} pages cette semaine`, target: need, value: Math.min(need, weekPages) });
   if (planned >= 3) {

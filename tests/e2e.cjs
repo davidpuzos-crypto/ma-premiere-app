@@ -80,8 +80,8 @@ async function test(name, fn) {
   catch (e) { failures++; results.push(`❌ ${name}\n   ${e && e.stack ? e.stack.split('\n').slice(0, 24).join('\n   ') : e}`); }
 }
 
-async function newPage(browser, { viewport = { width: 1280, height: 900 }, touch = false, user = null, store = null, config = null, seenNews = true } = {}) {
-  const ctx = await browser.newContext({ viewport, ...(touch ? { hasTouch: true, isMobile: true } : {}), serviceWorkers: 'block', acceptDownloads: true, locale: 'fr-FR', timezoneId: 'Europe/Paris' });
+async function newPage(browser, { viewport = { width: 1280, height: 900 }, touch = false, user = null, store = null, config = null, seenNews = true, ua = null } = {}) {
+  const ctx = await browser.newContext({ viewport, ...(touch ? { hasTouch: true, isMobile: true } : {}), ...(ua ? { userAgent: ua } : {}), serviceWorkers: 'block', acceptDownloads: true, locale: 'fr-FR', timezoneId: 'Europe/Paris' });
   for (const n of ['app', 'auth', 'firestore']) {
     await ctx.route(`https://www.gstatic.com/firebasejs/10.8.1/firebase-${n}.js`, r => r.fulfill({ contentType: 'application/javascript', body: STUB(`firebase-${n}.js`) }));
   }
@@ -2090,6 +2090,7 @@ async function begin(page, type, way) {
     // 5. « Choisir mes jours » : les jours, l'heure, la durée, et un horaire par jour. Tout s'enregistre au fil des gestes
     const settle = async fn => { await page.click('#dfHero [data-df="settings"]'); await page.waitForSelector('#defiModal:not(.hidden)'); await fn(); await page.click('#defiModal .modal-actions .btn'); await page.waitForSelector('#defiModal.hidden', { state: 'attached' }); };
     await settle(() => page.click('#dfSet .day-chip[title="samedi"]'));
+    assert.doesNotMatch(await page.getAttribute(cell('2026-12-12'), 'class'), /\bmiss\b/, 'un samedi d\'avant ne devient pas un jour manqué');
     // Une séance retirée un mercredi, puis tous les mercredis, puis une séance remise ce jour-là : une seule réponse à l'écran
     await page.click(cell('2026-12-23'));
     await page.click('#agDay >> text=Modifier');
@@ -2107,6 +2108,7 @@ async function begin(page, type, way) {
       await page.click('#dfSet [data-df="dur"][data-v="120"]');
       d = await saved();
       assert.deepEqual([d.writingDays, d.sessionTime, d.sessionMinutes, d.slots], [[1, 2, 4, 5, 6], '08:30', 120, []]);
+      assert.deepEqual(d.daysFrom.map(Boolean), [false, false, false, false, false, false, true], 'le samedi ajouté ne compte qu\'à partir d\'aujourd\'hui');
       await page.click('#dfSet >> text=Un horaire différent selon les jours');
       assert.deepEqual(await page.$$eval('#dfSet .ag-slot-day', els => els.map(e => e.textContent)), ['Lundi', 'Mardi', 'Jeudi', 'Vendredi', 'Samedi']);
       await page.fill('#dfSet [data-set="time"][data-v="5"]', '14:00');
@@ -2655,9 +2657,11 @@ async function begin(page, type, way) {
     await page.waitForSelector('#promoModal:not(.hidden)');
     assert.equal(await page.inputValue('#ppLink'), BASE + '?p=u_promo');
     assert.equal(await page.inputValue('#ppName'), 'Plan B');
+    assert.ok(await page.evaluate(() => window.__fbStore.get('profiles/a1/cheers/u_promo')), 'l\'encouragement est là');
     await page.click('#ppLeave');
     await page.waitForFunction(() => window.__fbStore.get('profiles/u_promo') === undefined);
     assert.equal(page._dialogs.length, 2, 'quitter demande confirmation');
+    assert.equal(await page.evaluate(() => window.__fbStore.get('profiles/a1/cheers/u_promo')), undefined, 'l\'encouragement envoyé part avec la fiche');
     await page.click('.view-tab[data-view="promo"]');
     await page.waitForSelector('#promoJoin:not(.hidden)');
     assert.equal(await page.locator('.rank-item.me').count(), 0);
@@ -3317,6 +3321,107 @@ async function begin(page, type, way) {
   });
 
   /* ------------------------------------------------------------ */
+  await test('Promo : « pour moi » et « quitter » choisis sur un autre appareil ne sont pas défaits par cet onglet', async () => {
+    const uid = 'u_deux', key = `profiles/${uid}`;
+    const { store } = feedStore();
+    const doc = clone(V1_DOC);
+    Object.assign(doc, { version: 2, trackedSince: addDays(TODAY, -20), activity: { [addDays(TODAY, -1)]: 1 } });
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'deux@example.com' }, store: { [`users/${uid}/thesis/main`]: doc, ...store }, config: { promo: true, social: true } });
+    await page.goto(BASE);
+    await page.waitForSelector('#viewTabs:not(.hidden)');
+    await page.click('.sidebar [data-view="promo"]');
+    await page.click('#promoJoin >> text=Rejoindre la promo');
+    await page.waitForSelector('#promoModal:not(.hidden)');
+    await page.fill('#ppName', 'Deux Écrans');
+    await page.click('#ppShow [data-show="1"]');
+    await page.check('#ppCharter');
+    await page.click('#ppSave');
+    await page.waitForSelector('#promoModal.hidden', { state: 'attached' });
+    assert.notEqual((await stored(page, key)).week, '', 'la fiche montre l\'avancée');
+    // « Je le garde pour moi », choisi depuis le téléphone ; puis une page notée dans cet onglet resté ouvert
+    await page.evaluate(([k, u]) => {
+      const p = window.__fbStore.get(k);
+      window.__fbStore.remoteSet(k, { ...p, week: '', pct: 0, weekPages: 0, streak: 0, heat: {} }, false);
+      window.__fbStore.remoteSet(`users/${u}/social/main`, { quiet: true });
+    }, [key, uid]);
+    await page.click('.sidebar [data-view="these"]');
+    await page.click('#tdPrimary');
+    await page.waitForTimeout(5200);
+    let p = await stored(page, key);
+    assert.deepEqual([p.week, p.pct, p.weekPages, p.streak, p.heat], ['', 0, 0, 0, {}], 'les chiffres restent pour soi');
+    // La promo quittée sur l'autre appareil : la fiche n'est pas recréée
+    await page.evaluate(k => window.__fbStore.del(k), key);
+    await page.click('#tdPrimary');
+    await page.waitForTimeout(5200);
+    assert.equal(await stored(page, key), undefined, 'aucune fiche recréée');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Promo : « pour moi » choisi ailleurs tient aussi depuis « Ma fiche », une note partagée et le texte proposé', async () => {
+    // Chaque geste sur son propre compte : le précédent ne doit pas avoir fait relire le choix à l'onglet
+    for (const path of ['fiche', 'note', 'texte', 'quittee']) {
+      const uid = `u_vieux_${path}`, key = `profiles/${uid}`;
+      const { store } = feedStore();
+      const doc = clone(V1_DOC);
+      Object.assign(doc, { version: 2, trackedSince: addDays(TODAY, -20), activity: { [TODAY]: 1, [addDays(TODAY, -1)]: 1 } });
+      const { ctx, page } = await newPage(browser, { user: { uid, email: `${uid}@example.com` }, store: { [`users/${uid}/thesis/main`]: doc, ...store }, config: { promo: true, social: true } });
+      await page.goto(BASE);
+      await page.waitForSelector('#viewTabs:not(.hidden)');
+      await page.click('.sidebar [data-view="promo"]');
+      await page.click('#promoJoin >> text=Rejoindre la promo');
+      await page.waitForSelector('#promoModal:not(.hidden)');
+      await page.fill('#ppName', 'Vieil Onglet');
+      await page.click('#ppShow [data-show="1"]');
+      await page.check('#ppCharter');
+      await page.click('#ppSave');
+      await page.waitForSelector('#promoModal.hidden', { state: 'attached' });
+      // Le téléphone choisit « Je le garde pour moi » (ou quitte la promo) ; cet onglet, resté ouvert, ne le sait pas
+      await page.evaluate(([k, u]) => {
+        const p = window.__fbStore.get(k);
+        window.__fbStore.remoteSet(k, { ...p, week: '', pct: 0, weekPages: 0, streak: 0, heat: {} }, false);
+        window.__fbStore.remoteSet(`users/${u}/social/main`, { quiet: true });
+      }, [key, uid]);
+      const hidden = async () => { const p = await stored(page, key); assert.deepEqual([p.week, p.pct, p.weekPages, p.streak, p.heat], ['', 0, 0, 0, {}], path); };
+      const openMine = async () => { await page.click('#promoMe >> text=/^Ma fiche$/'); await page.waitForSelector('#promoModal:not(.hidden)'); };
+      const save = async () => { await page.click('#ppSave'); await page.waitForSelector('#promoModal.hidden', { state: 'attached' }); };
+      if (path === 'fiche') {
+        await openMine();
+        await page.waitForFunction(() => document.querySelector('#ppShow [data-show="0"]').getAttribute('aria-checked') === 'true');
+        await page.fill('#ppBio', 'Histoire des ponts.');
+        await save();
+        await hidden();
+        assert.equal((await stored(page, key)).bio, 'Histoire des ponts.');
+        assert.equal(await page.evaluate(u => window.__fbStore.get(`users/${u}/social/main`).quiet, uid), true);
+      } else if (path === 'note') {
+        // Une note sans page, partagée depuis le journal : rien ne change aux chiffres, le choix se relit quand même
+        await page.click('.sidebar [data-view="these"]');
+        await page.evaluate(() => window.openLogModal());
+        await page.waitForSelector('#logModal:not(.hidden)');
+        await page.fill('#logPages', '');                     // une note seule : les chiffres ne bougent pas
+        await page.fill('#logNote', 'Relu le chapitre deux.');
+        await page.check('#logShare');
+        await page.click('#logModal .btn-primary');
+        await page.waitForFunction(u => Object.entries(window.__fbStore.all()).some(([k, v]) => /^posts\/[^/]+$/.test(k) && v.uid === u), uid);
+        assert.equal((await postsOf(page, uid))[0].st, undefined, 'la note part sans chiffres');
+        await hidden();
+      } else if (path === 'texte') {
+        // « Le dire à la promo » ne coche pas l'avancement d'avance
+        await page.evaluate(() => { promoDo('pane', 'feed'); tellPromo(); });
+        await page.waitForSelector('#promoCompose.open');
+        await page.waitForFunction(() => !document.getElementById('promoStats').checked);
+      } else {
+        await openMine();
+        await page.evaluate(k => window.__fbStore.del(k), key);
+        await save();
+        assert.equal(await stored(page, key), undefined, 'aucune fiche recréée');
+        assert.match((await toasts(page)).join('|'), /retirée sur un autre appareil/);
+      }
+      assert.deepEqual(page._errors, []);
+      await ctx.close();
+    }
+  });
+
   await test('Promo : garder son avancement pour soi (ni chiffres ni classement), puis le montrer', async () => {
     const uid = 'u_discret', key = `profiles/${uid}`;
     const { store } = feedStore();
@@ -3348,6 +3453,10 @@ async function begin(page, type, way) {
     await page.evaluate(() => promoDo('pane', 'members'));
     const row = () => page.$$eval('#paneMembers .member', els => els.map(e => e.textContent.replace(/\s+/g, ' ')).find(t => /Plan B/.test(t)));
     assert.doesNotMatch(await row(), /%/);
+    await page.evaluate(() => { promoDo('pane', 'feed'); tellPromo(); });
+    await page.waitForSelector('#promoCompose.open');
+    assert.equal(await page.isChecked('#promoStats'), false, '« Joindre mon avancée » reste à cocher soi-même');
+    await page.fill('#promoText', '');
     // Noter des pages ne le trahit pas, ni une note partagée depuis le journal
     await page.evaluate(() => { setView('these'); window.openLogModal(); });
     await page.waitForSelector('#logModal:not(.hidden)');
@@ -3665,6 +3774,43 @@ async function begin(page, type, way) {
     await page.waitForSelector('#authScreen:not(.hidden)');
     const left = await page.evaluate(u => Object.entries(window.__fbStore.all()).filter(([k, v]) => k.includes(u) || (v && v.uid === u)).map(([k]) => k), uid);
     assert.deepEqual(left.filter(k => k !== `profiles/${uid}/meta/rate` && k !== `admins/${uid}`), [], 'plus rien de ce compte');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  /* ------------------------------------------------------------ */
+  await test('Mentions légales : qui publie, qui héberge, comment écrire ; à un toucher de chaque page, avec ou sans compte', async () => {
+    const g = await newPage(browser, { viewport: { width: 320, height: 640 } });
+    await g.page.goto(BASE);
+    await g.page.waitForSelector('#authScreen:not(.hidden)');
+    await g.page.click('.auth-free >> text=Mentions légales');
+    await g.page.waitForSelector('#legalModal:not(.hidden)');
+    const lines = await g.page.$$eval('#legalModal .pv-list > div', l => l.map(d => [d.querySelector('dt').textContent.trim(), d.querySelector('dd').textContent.trim()]));
+    const said = title => (lines.find(([t]) => t.startsWith(title)) || ['', ''])[1];
+    assert.ok(said('Édition').length > 10 && !/\[|\bnom\b/i.test(said('Édition')), 'une personne est nommée, pas un blanc à remplir');
+    assert.match(said('Hébergement du site'), /GitHub[\s\S]*San Francisco[\s\S]*\+1 415 735 4488/, 'nom, adresse et téléphone de l\'hébergeur');
+    assert.match(said('Hébergement des comptes'), /Google Cloud France[\s\S]*75009 Paris/);
+    assert.ok(!/@(?!journal\.dune)|gmail|\+33|\b0[67]\b/.test(lines.join(' ')), 'aucune coordonnée personnelle');
+    assert.ok(await g.page.$eval('#legalModal .modal', m => m.scrollWidth <= m.clientWidth), 'rien ne dépasse à 320 points');
+    await g.page.keyboard.press('Escape');
+    await g.page.waitForSelector('#legalModal.hidden', { state: 'attached' });
+    // Depuis la page Confidentialité, qui dit de qui vient la responsabilité des données, et les droits
+    await g.page.click('.auth-free >> text=Confidentialité');
+    await g.page.waitForSelector('#privacyModal:not(.hidden)');
+    const pv = await g.page.textContent('#privacyModal');
+    for (const re of [/Qui répond de vos données/, /États-Unis/, /180 jours/, /CNIL/, /facultatif/]) assert.match(pv, re);
+    assert.ok(await g.page.$eval('#privacyModal .modal', m => m.scrollWidth <= m.clientWidth), 'rien ne dépasse à 320 points');
+    await g.page.click('#privacyModal >> text=Mentions légales');
+    await g.page.waitForSelector('#legalModal:not(.hidden)');
+    assert.equal(await g.page.isVisible('#privacyModal'), false, 'une seule fenêtre à la fois');
+    assert.deepEqual(g.page._errors, []);
+    await g.ctx.close();
+
+    const { ctx, page } = await newPage(browser, { user: { uid: 'u_legal', email: 'l@example.com' }, store: { 'users/u_legal/thesis/main': V1_DOC } });
+    await page.goto(BASE);
+    await page.waitForSelector('.chapter-card');
+    await page.click('.colophon >> text=Mentions légales');
+    await page.waitForSelector('#legalModal:not(.hidden)');
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });
@@ -4444,6 +4590,15 @@ async function begin(page, type, way) {
     await page.click('.toast >> text=Annuler');
     await flush(page);
     assert.deepEqual([(await docOf(page, uid)).marginSet, (await docOf(page, uid)).pauses, (await docOf(page, uid)).extraDays], [false, [], []]);
+    // Enregistrer sans toucher au temps de relecture : il reste calculé sur l'échéance, il ne se fige pas
+    await page.click('#dbDeadline >> text=Modifier');                      // la date reste notée après « Annuler »
+    await page.waitForSelector('#dueModal:not(.hidden)');
+    const auto = Math.min(14, Math.floor(62 / 5));
+    assert.equal(await page.inputValue('#dueMargin'), String(auto), 'la valeur calculée, pas le choix le plus proche de la liste');
+    await page.click('#dueModal >> text=Enregistrer');
+    await flush(page);
+    const e = await docOf(page, uid);
+    assert.deepEqual([e.deadline, e.marginSet, e.marginDays], [due, false, null]);
     assert.deepEqual(page._errors, []);
     await ctx.close();
 
@@ -4665,6 +4820,137 @@ async function begin(page, type, way) {
   const edTables = page => page.$$eval('#viewWrite .wr-text .wr-table', ts => ts.map(t => [...t.querySelectorAll('tr')].map(r => [...r.cells].map(c =>
     (c.localName === 'th' ? '#' : '') + (c.colSpan > 1 || c.rowSpan > 1 ? `<${c.colSpan},${c.rowSpan}>` : '') + [...c.querySelectorAll('p')].map(x => x.textContent).join('/')).join(' | ')).join('\n')));
 
+  await test('Éditeur : venir voir ne change rien au suivi, et qui note ses pages à la main est d\'abord consulté', async () => {
+    const uid = 'u_voir', key = `users/${uid}/thesis/main`;
+    const manual = Object.assign(ED_PLAN(), { version: 2, activity: { [addDays(TODAY, -1)]: 2 } });
+    const plainCap = async page => (await page.textContent('#tdCap')).replace(/\u00A0/g, ' ').trim();
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'voir@example.com' }, store: { [key]: clone(manual) } });
+    await page.goto(BASE);
+    await page.waitForSelector('#tdPrimary');
+    assert.match(await page.textContent('#tdPrimary'), /1\s*page/);
+    await openEditor(page);
+    await edReady(page);
+    await flush(page);
+    let d = await docOf(page, uid);
+    assert.equal(d.writer.on ?? null, null, 'un simple passage ne confie pas le suivi à l\'éditeur');
+    assert.equal(d.writer.store, 'account');
+    await page.click('#wrTop .wr-back');
+    await page.click('.side-views [data-view="these"]');
+    assert.match(await page.textContent('#tdPrimary'), /1\s*page/, '« +1 page » est toujours là');
+    // Un chapitre vide : avant de compter, on demande
+    await openEditor(page);
+    await edReady(page);
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.insertText(SENT.repeat(3));
+    await edSave(page);
+    await page.waitForSelector('#wrBanner:not(.hidden)');
+    assert.match((await page.textContent('#wrBanner')).replace(/\u00A0/g, ' '), /Vous notez vos pages à la main\. Compter aussi ce que vous écrivez ici \?/);
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.deepEqual([d.writer.on ?? null, d.activity[TODAY] ?? 0, d.writer.own.c1], [null, 0, undefined]);
+    await page.click('#wrBanner button:has-text("Oui, compter")');
+    await toastSeen(page, /suit maintenant ce que vous écrivez ici/);
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.equal(d.writer.on, true);
+    assert.equal(d.writer.own.c1, true);
+    assert.ok(d.activity[TODAY] > 0.15, `ce qui vient d'être écrit compte : ${d.activity[TODAY]}`);
+    await page.click('#wrTop .wr-back');
+    await page.click('.side-views [data-view="these"]');
+    assert.equal(await plainCap(page), 'Noter à la main');
+    // La réponse reste, même si plus aucun chapitre n'est compté d'après son texte (celui-là est supprimé, par exemple)
+    assert.equal(d.writer.asked, true);
+    await page.evaluate(k => { const x = window.__fbStore.get(k); window.__fbStore.set(k, { ...x, writer: { ...x.writer, own: {} } }); }, key);
+    await page.reload();
+    await page.waitForSelector('#tdPrimary');
+    assert.equal(await plainCap(page), 'Noter à la main', 'le choix n\'est pas défait');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+
+    // Qui n'avait rien noté n'a aucune question à lire
+    const neuf = 'u_voir_neuf';
+    const b = await newPage(browser, { user: { uid: neuf, email: 'neuf@example.com' }, store: { [`users/${neuf}/thesis/main`]: Object.assign(ED_PLAN(), { version: 2 }) } });
+    await b.page.goto(BASE);
+    await b.page.waitForSelector('#tdPrimary');
+    await openEditor(b.page);
+    await edReady(b.page);
+    await b.page.click('#viewWrite .wr-text');
+    await b.page.keyboard.insertText(SENT.repeat(3));
+    await edSave(b.page);
+    await flush(b.page);
+    d = await docOf(b.page, neuf);
+    assert.deepEqual([d.writer.on, d.writer.own.c1], [true, true]);
+    await b.ctx.close();
+
+    // En 6.3, un simple passage avait suffi : sans rien de compté, le suivi à la main revient
+    const old = 'u_voir_63';
+    const c = await newPage(browser, { user: { uid: old, email: 'ancien@example.com' }, store: { [`users/${old}/thesis/main`]: Object.assign(clone(manual), { writer: { store: 'account', dev: '', on: true, typo: true, layout: {}, own: {} } }) } });
+    await c.page.goto(BASE);
+    await c.page.waitForSelector('#tdPrimary');
+    assert.match(await c.page.textContent('#tdPrimary'), /1\s*page/);
+    await c.ctx.close();
+  });
+
+  await test('Mise à jour : une page restée en 6.3.0 se recharge d\'elle-même pour ouvrir le nouvel éditeur', async () => {
+    const uid = 'u_maj63';
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'maj@example.com' }, store: { [`users/${uid}/thesis/main`]: Object.assign(ED_PLAN(), { version: 2 }) } });
+    // Premier chargement seulement : un core.js d'avant, sans la fonction que le nouvel éditeur lui demande
+    const file = n => fs.readFileSync(path.join(DIR, '..', n), 'utf8');
+    let old = 2;
+    await ctx.route(/\/(core|app)\.js$/, route => {
+      const name = new URL(route.request().url()).pathname.split('/').pop();
+      if (!old) return route.continue();
+      old--;
+      const body = name === 'core.js' ? file(name).replace('export const isSidePart', 'export const isSidePartPlusTard')
+        : file(name).replace('normalizeFull, isSidePart,', 'normalizeFull, isSidePartPlusTard as isSidePart,');
+      return route.fulfill({ contentType: 'application/javascript', body });
+    });
+    await page.goto(BASE);
+    await page.waitForSelector('#tdPrimary');
+    await page.evaluate(() => { window.avantRechargement = true; });
+    await page.click('.sidebar [data-view="write"]');
+    await page.waitForFunction(() => !window.avantRechargement, null, { timeout: 9000 });
+    await page.waitForSelector('#wrLib:not(.hidden) .lib-row, #wr:not(.hidden) .wr-text');
+    await ctx.close();
+  });
+
+  await test('Éditeur : sur Android, Entrée dans la légende d\'une image continue dessous', async () => {
+    const uid = 'u_android';
+    const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Avant.' }] }, { type: 'figure', attrs: { id: 'imgabcdef12', w: 60, nw: 800, nh: 500, align: null, alt: '' }, content: [{ type: 'text', text: 'Le magasin' }] }, { type: 'paragraph', content: [{ type: 'text', text: 'Après.' }] }] };
+    const store = {
+      [`users/${uid}/thesis/main`]: Object.assign(ED_PLAN(), { version: 2, writer: { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true } } }),
+      [`users/${uid}/texts/c1`]: { v: 1, body: JSON.stringify(doc), w: 4, c: 24, at: Date.now() - 100000, rev: 1, dev: 'x', title: 'Introduction', vers: [] },
+    };
+    const ua = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36';
+    const { ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, ua, user: { uid, email: 'android@example.com' }, store });
+    await page.goto(BASE);
+    await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading)');
+    await page.tap('.tabbar [data-view="write"]');
+    await edOpen(page);
+    await page.tap('#viewWrite .wr-text figcaption');   // au téléphone, un toucher sur la feuille ouvre l'écriture
+    await edReady(page);
+    // Le curseur au bout de la légende, puis la touche Entrée du clavier du téléphone
+    await page.evaluate(() => {
+      const c = document.querySelector('#viewWrite .wr-text figcaption');
+      c.closest('.wr-text').focus();
+      const r = document.createRange();
+      r.selectNodeContents(c);
+      r.collapse(false);
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+    });
+    await page.waitForTimeout(150);
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(150);
+    await page.keyboard.type('Suite');
+    await page.waitForTimeout(150);
+    assert.equal(await page.$eval('#viewWrite .wr-text figcaption', el => el.textContent), 'Le magasin');
+    assert.deepEqual(await page.$$eval('#viewWrite .wr-text > p', els => els.map(e => e.textContent).filter(Boolean)), ['Avant.', 'Suite', 'Après.']);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Éditeur : premier passage sans question, écrire, compter, retrouver son texte', async () => {
     const uid = 'u_ed1';
     const key = `users/${uid}/thesis/main`;
@@ -4715,7 +5001,7 @@ async function begin(page, type, way) {
     await page.click('.sidebar [data-view="these"]');
     await page.waitForSelector('#viewThese:not(.hidden)');
     assert.equal((await page.textContent('#tdPrimary')).trim(), 'Écrire');
-    assert.deepEqual([(await page.textContent('#tdPrimary')).trim(), await page.textContent('#tdCap')], ['Écrire', 'Noter autre chose']);
+    assert.deepEqual([(await page.textContent('#tdPrimary')).trim(), await page.textContent('#tdCap')], ['Écrire', 'Noter à la main']);
     await page.click('#tdPrimary');
     await page.waitForSelector('#viewWrite:not(.hidden) .wr-text[contenteditable="true"]');
     assert.match(await edText(page), /^Bonjour le monde\./);
@@ -4833,7 +5119,7 @@ async function begin(page, type, way) {
     assert.equal(await page.textContent('#wrFindN'), '1 résultat');
     await page.fill('#wrFindR', 'deuxième');
     await page.click('#wrFind button:has-text("Tout remplacer")');
-    assert.equal(await page.textContent('#wrFindN'), 'Aucun résultat');
+    assert.equal(await page.textContent('#wrFindN'), '1 remplacé');
     await page.keyboard.press('Escape');
     assert.match(await edText(page), /deuxième/);
     assert.deepEqual(page._errors, []);
@@ -6872,6 +7158,296 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
   const dfTotal = l => { let n = 0; for (let i = 0; i < l.length; i += 2) n += l[i + 1] - l[i]; return n; };
   const dfNear = (n, want, what, slack = 20) => assert.ok(Math.abs(n - want) <= slack, `${what} : ${n} au lieu de ${want}`);
 
+  await test('Sauvegarde d\'avant la 6.4 reprise : marge, jours et séances se déduisent du fichier, pas des réglages du jour', async () => {
+    const uid = 'u_reprise';
+    const { ctx, page } = await dfOpen(browser, uid, { plan: dfPlan({ marginDays: 10, marginSet: true, daysFrom: ['', '', '2026-12-14'], sessionsOn: false }) });
+    // Le fichier de la 6.3 : trois semaines de marge par défaut, ses jours, une séance à 14 h, aucun des nouveaux repères
+    const old = dfPlan({ marginDays: 21, writingDays: [2, 4], sessionTime: '14:00' });
+    await page.setInputFiles('#importInputMobile', { name: 'sauvegarde.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(old)) });
+    await page.clock.runFor(2000);
+    const d = await docOf(page, uid);
+    assert.deepEqual([d.writingDays, d.marginDays, d.marginSet, d.daysFrom, d.sessionsOn], [[2, 4], null, false, [], true], 'marge automatique, jours et séance du fichier');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('« Quoi de neuf » lu sur un autre appareil : l\'onglet resté ouvert ne l\'efface pas en enregistrant', async () => {
+    const uid = 'u_annonce', key = `users/${uid}/thesis/main`;
+    const { ctx, page } = await dfOpen(browser, uid, { plan: dfPlan({ news: '11' }) });
+    await page.evaluate(([k, n]) => window.__fbStore.remoteSet(k, { news: n }), [key, NEWS]);
+    await page.clock.runFor(500);
+    await page.click('#tdPrimary');
+    await page.clock.runFor(2000);
+    const d = await docOf(page, uid);
+    assert.equal(d.news, NEWS);
+    assert.ok(Object.values(d.activity || {}).some(v => v > 0), 'la page a bien été enregistrée');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Chrono rangé après coup : ce qui a été fait ailleurs reste, et la veille n\'est pas comptée', async () => {
+    const nine = Date.parse(`${DF_DAY}T09:00:00+01:00`);
+    const daily = { on: true, since: '2026-12-10', where: 'ailleurs', work: 0, rest: 0, sound: true, won: [] };
+    const chrono = { day: DF_DAY, at: nine, off: 0, goal: 3600, where: 'ailleurs', work: 0, rest: 0, dev: 'autre' };
+    // Ce qu'un autre appareil a changé depuis : un titre, des pages, un rendez-vous
+    const later = p => Object.assign(p, { updatedAt: '2026-12-16T09:40:00.000Z', clientId: 'telephone',
+      chapters: p.chapters.map((c, i) => (i ? c : { ...c, title: 'Introduction revue au téléphone' })), dates: [{ d: '2026-12-18', t: '', n: 'Point avec la directrice' }] });
+    const before = () => dfPlan({ daily: clone(daily), chrono: { ...chrono }, updatedAt: '2026-12-16T08:00:00.000Z', clientId: 'ordinateur' });
+    const after = later(before());
+    const kept = (d, what) => assert.deepEqual([d.chapters[0].title, (d.dates || []).map(x => x.n)], ['Introduction revue au téléphone', ['Point avec la directrice']], what);
+    const chapterWrites = page => page.evaluate(() => window.__fbStore.writes.filter(w => w.data && w.data.chapters).length);
+
+    // 1. Page rouverte à 11 h : l'appareil montre d'abord sa copie du matin, le serveur répond après
+    let uid = 'u_dfrange';
+    let o = await dfOpen(browser, uid, { plan: after, at: `${DF_DAY}T11:00:00+01:00`, config: { cacheFirst: true, serverDelay: 1500, stale: { [`users/${uid}/thesis/main`]: before() } } });
+    let { page } = o;
+    assert.equal(await chapterWrites(page), 0, 'rien n\'est écrit d\'après la copie de l\'appareil');
+    await page.waitForFunction(u => (window.__fbStore.get(`users/${u}/thesis/main`).daily.won || []).length === 1, uid);
+    let d = await o.saved();
+    kept(d, 'rouvert : le travail fait ailleurs reste');
+    assert.equal(d.chrono || null, null);
+    dfNear(dfTotal(d.time[DF_DAY]), 3600, 'le temps noté');
+    assert.deepEqual(page._errors, []);
+    await o.ctx.close();
+
+    // 2. Page restée ouverte pendant une veille : le serveur a avancé sans qu'on le sache
+    uid = 'u_dfveille';
+    o = await dfOpen(browser, uid, { plan: before(), at: `${DF_DAY}T09:10:00+01:00` });
+    ({ page } = o);
+    await page.evaluate(([k, doc]) => { const s = JSON.parse(localStorage.getItem('__fbstore')); s[k] = doc; localStorage.setItem('__fbstore', JSON.stringify(s)); }, [`users/${uid}/thesis/main`, after]);
+    await o.wait('02:00:00');
+    await page.waitForFunction(u => (window.__fbStore.get(`users/${u}/thesis/main`).daily.won || []).length === 1, uid);
+    d = await o.saved();
+    kept(d, 'sorti de veille : le travail fait ailleurs reste');
+    assert.deepEqual(page._errors, []);
+    await o.ctx.close();
+
+    // 3. Lancé sur le téléphone, repris ici dans l'éditeur, puis l'ordinateur s'endort : dix minutes, pas une heure
+    uid = 'u_dfdort';
+    const here = { ...daily, where: 'ici' };
+    o = await dfOpen(browser, uid, { plan: dfPlan({ daily: here, chrono: { ...chrono, at: 0, off: nine, where: 'ici', dev: 'telephone' }, writer: { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true } } }), store: { [`users/${uid}/texts/c1`]: dfText } });
+    ({ page } = o);
+    await openAgenda(page, DF_DAY);
+    await page.click('#dfHero >> text=Reprendre');
+    await page.waitForSelector('#wr:not(.hidden) .wr-text');
+    await page.clock.runFor('10:00');                 // le temps passe seconde après seconde : la page est bien là
+    d = await o.saved();
+    assert.notEqual(d.chrono.dev, 'telephone', 'le chrono repris appartient à cet appareil');
+    await o.wait('02:00:00');
+    await page.waitForFunction(u => (window.__fbStore.get(`users/${u}/thesis/main`).chrono || {}).at === 0, uid);
+    assert.match(await o.says(), /Chrono en pause depuis 9 h 1[01]/);
+    d = await o.saved();
+    dfNear(dfTotal(d.time[DF_DAY]), 600, 'la veille n\'est pas comptée', 90);
+    assert.deepEqual(d.daily.won, []);
+    assert.deepEqual(page._errors, []);
+    await o.ctx.close();
+  });
+
+  await test('Données : « Quoi de neuf » refermé avant la réponse du serveur ne réécrit pas le journal', async () => {
+    const uid = 'u_neuf_lent', key = `users/${uid}/thesis/main`;
+    const before = Object.assign(ED_PLAN(), { version: 2, updatedAt: '2026-12-01T08:00:00.000Z', clientId: 'ordinateur' });
+    const after = Object.assign(ED_PLAN(), { version: 2, updatedAt: '2026-12-02T08:00:00.000Z', clientId: 'telephone', documentTitle: 'Titre définitif' });
+    after.chapters[0] = { ...after.chapters[0], writtenPages: 14 };
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'lent@example.com' }, store: { [key]: after }, seenNews: false,
+      config: { cacheFirst: true, serverDelay: 3000, stale: { [key]: before } } });
+    await page.goto(BASE);
+    await page.waitForSelector('#whatsNewModal:not(.hidden)');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(k => window.__fbStore.get(k).news, key);
+    assert.equal(await page.evaluate(() => window.__fbStore.writes.filter(w => w.data && w.data.chapters).length), 0, 'seul le repère de l\'annonce est parti');
+    await page.waitForFunction(() => document.getElementById('document-title').value === 'Titre définitif');
+    const d = await docOf(page, uid);
+    assert.deepEqual([d.documentTitle, d.chapters[0].writtenPages, d.news], ['Titre définitif', 14, NEWS]);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Agenda : sans séances annoncées, une séance posée à 9 h reste, et s\'enlève sans rien changer d\'autre', async () => {
+    const uid = 'u_seance9';
+    const day = '2026-12-16';                                        // un mercredi, jour d'écriture
+    const plan = Object.assign(ED_PLAN(), { version: 2, workType: 'these', writingDays: [1, 2, 3, 4, 5], trackedSince: '2026-12-01' });
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 's9@example.com' }, store: { [`users/${uid}/thesis/main`]: plan } });
+    await page.clock.install({ time: new Date('2026-12-14T09:00:00+01:00') });      // à 9 h, l'heure proposée est celle par défaut
+    await page.goto(BASE);
+    await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card');
+    await openAgenda(page, day);
+    await page.click('#agDay [data-ag="session-on"]');
+    await page.clock.runFor(1500);
+    let d = await docOf(page, uid);
+    assert.deepEqual([d.sessions, d.sessionsOn], [[{ d: day, t: '09:00', m: 90 }], false]);
+    assert.doesNotMatch(await page.textContent('#agDay'), /Pas de séance/);
+    await page.click('#agDay >> text=Retirer la séance');              // ses réglages sont déjà ouverts
+    await page.clock.runFor(1500);
+    d = await docOf(page, uid);
+    assert.deepEqual([d.sessions, d.pauses || []], [[], []], 'ce jour reste un jour d\'écriture');
+    assert.ok((await toasts(page)).some(t => /^Séance retirée\.(\s*Annuler)?$/.test(t.trim())), 'le message ne parle pas de la série');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Tableau de bord : une heure au chrono sans page de plus se voit dans la semaine', async () => {
+    const uid = 'u_chronosem';
+    const nine = 9 * 3600;                                          // le temps est rangé en secondes depuis minuit
+    const plan = Object.assign(ED_PLAN(), { version: 2, workType: 'these', writingDays: [1, 2, 3, 4, 5], trackedSince: '2026-12-01',
+      time: { '2026-12-15': [nine, nine + 3600] }, activity: { '2026-12-11': 2 } });
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'cs@example.com' }, store: { [`users/${uid}/thesis/main`]: plan } });
+    await page.clock.install({ time: new Date('2026-12-16T10:00:00+01:00') });
+    await page.goto(BASE);
+    await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card');
+    const day = await page.$eval('#weekDays .wk-day:nth-child(2)', b => [b.getAttribute('aria-label'), b.querySelector('.wk-c').className, !!b.querySelector('use[href="#i-pencil"]')]);
+    assert.match(day[0], /mardi 15 décembre.*1\s*h d'écriture/i);
+    assert.deepEqual([/\bl1\b/.test(day[1]), /miss/.test(day[1]), day[2]], [true, false, true], day[1]);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Chrono rangé à l\'ouverture : ce qui attendait encore d\'être envoyé n\'est pas perdu, ni ce qu\'on note pendant la relecture', async () => {
+    const nine = Date.parse(`${DF_DAY}T09:00:00+01:00`);
+    const daily = { on: true, since: '2026-12-10', where: 'ailleurs', work: 0, rest: 0, sound: false, won: [] };
+    const chrono = { day: DF_DAY, at: nine - 3 * 3600 * 1000, off: 0, goal: 3600, where: 'ailleurs', work: 0, rest: 0, dev: 'autre' };
+    const sent = dfPlan({ daily, chrono, updatedAt: '2026-12-16T05:00:00.000Z', clientId: 'hier' });
+    // Hors ligne, quatre pages ont été notées puis la page fermée : l'appareil les a, le serveur pas encore
+    const here = JSON.parse(JSON.stringify(sent));
+    here.chapters[0].writtenPages += 4;
+    here.activity = { [DF_DAY]: 4 };
+    Object.assign(here, { updatedAt: '2026-12-16T06:30:00.000Z', clientId: 'hors-ligne' });
+    for (const [uid, config] of [['u_dfattente', { held: { 'users/u_dfattente/thesis/main': sent } }], ['u_dfvol', { txDelay: 3000 }]]) {
+      const held = uid === 'u_dfattente';
+      const { ctx, page, saved } = await dfOpen(browser, uid, { plan: held ? here : sent, config });
+      const pagesOf = d => d.chapters.reduce((n, c) => n + (c.subsections && c.subsections.length ? c.subsections.reduce((m, x) => m + x.writtenPages, 0) : c.writtenPages), 0);
+      const before = pagesOf(await docOf(page, uid));
+      if (held) {
+        await page.clock.runFor('00:12');                                   // la relecture attend l'envoi
+        assert.equal((await docOf(page, uid)).chrono.at, chrono.at, 'rien n\'est rangé tant que le serveur n\'a pas tout reçu');
+        await page.evaluate(() => { window.__fbConfig.held = null; });
+      } else {
+        // « +1 page » pendant que la relecture est en route : le serveur n'avait pas encore la page quand on l'a interrogé
+        await page.evaluate(([u, d]) => { window.__fbConfig.held = { [`users/${u}/thesis/main`]: d }; }, [uid, sent]);
+        await page.click('#tdPrimary');
+        await page.clock.runFor('00:04');
+        await page.evaluate(() => { window.__fbConfig.held = null; });
+      }
+      await page.clock.runFor('00:20');
+      const d = await saved();
+      assert.equal(d.chrono || null, null, 'le chrono est rangé');
+      assert.ok(d.daily.won.includes(DF_DAY));
+      assert.equal(pagesOf(d), held ? before : before + 1, held ? 'les quatre pages restent' : 'la page notée pendant la relecture reste');
+      assert.deepEqual(page._errors, []);
+      await ctx.close();
+    }
+  });
+
+  await test('Chrono dans l\'éditeur : mise en veille sans réseau, il se met en pause, et la suite compte', async () => {
+    const uid = 'u_dfveille';
+    const daily = { on: true, since: '2026-12-10', where: 'ici', work: 0, rest: 0, sound: false, won: [] };
+    const { ctx, page, text, saved, says } = await dfOpen(browser, uid, { plan: dfPlan({ daily, writer: { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true } } }), store: { [`users/${uid}/texts/c1`]: dfText } });
+    await openAgenda(page, DF_DAY);
+    await page.click('#dfHero >> text=Lancer le chrono');
+    await page.waitForSelector('#wr:not(.hidden) .wr-text');
+    await page.clock.runFor('10:00');
+    await saved();
+    await page.evaluate(() => { (window.__fbConfig ||= {}).offline = true; window.__fbStore.writes.length = 0; });
+    await page.clock.fastForward('30:00');            // l'ordinateur s'est endormi
+    await page.waitForSelector('.toast >> text=Compter ce temps');
+    assert.match(await says(), /Chrono en pause depuis 9 h 1[01]/);
+    const d = await saved();
+    assert.equal(d.chrono.at, 0);
+    dfNear(dfTotal(d.time[DF_DAY]), 600, 'la veille n\'est pas comptée', 60);
+    const writes = await page.evaluate(u => window.__fbStore.writes.filter(w => w.path === `users/${u}/thesis/main`).map(w => Object.keys(w.data).sort().join()), uid);
+    assert.equal(writes[0], 'chrono,clientId,time,updatedAt', 'sans avoir relu le compte, on n\'écrit que le chrono et ce jour');
+    // On reprend : la suite compte
+    await page.click('#wrChrono');
+    await page.clock.runFor('05:00');
+    assert.equal((await text('#wrChrono')).replace(/ ·$/, ''), '15 min');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Chrono : après des heures d\'absence, « Compter ce temps » compte encore', async () => {
+    const uid = 'u_dfloin';
+    const daily = { on: true, since: '2026-12-10', where: 'ici', work: 0, rest: 0, sound: false, won: [] };
+    const { ctx, page, saved, wait, says } = await dfOpen(browser, uid, { plan: dfPlan({ daily, sessionMinutes: 120, writer: { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true } } }), store: { [`users/${uid}/texts/c1`]: { rev: 1, doc: JSON.stringify({ type: 'doc', content: [{ type: 'paragraph' }] }), words: 0, chars: 0, pages: 0, updatedAt: '2026-12-15T08:00:00.000Z' } } });
+    await openAgenda(page, DF_DAY);
+    await page.click('#dfHero >> text=Lancer le chrono');
+    await page.waitForSelector('#wr:not(.hidden) .wr-text');
+    await page.clock.runFor('10:00');
+    await wait('05:00:00');                           // cinq heures sans être là
+    await page.click('.toast >> text=Compter ce temps');
+    await page.clock.runFor('00:05');
+    const d = await saved();
+    dfNear(dfTotal(d.time[DF_DAY]), 7200, 'le temps visé est compté à la demande', 60);
+    assert.ok(d.daily.won.includes(DF_DAY), 'et le défi est réussi');
+    assert.equal(d.chrono || null, null);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Chrono fini mais pas encore rangé : la carte le dit, et un geste s\'arrête à l\'heure où il s\'est terminé', async () => {
+    const nine = Date.parse(`${DF_DAY}T09:00:00+01:00`);
+    const daily = { on: true, since: '2026-12-10', where: 'ailleurs', work: 0, rest: 0, sound: false, won: [] };
+    const chrono = { day: DF_DAY, at: nine, off: 0, goal: 3600, where: 'ailleurs', work: 0, rest: 0, dev: 'autre' };
+    for (const by of ['carte', 'editeur']) {
+      const uid = `u_dffini${by}`;
+      const { ctx, page, saved, text } = await dfOpen(browser, uid, { at: `${DF_DAY}T15:00:00+01:00`, config: { offline: true, cacheFirst: true },
+        plan: dfPlan({ daily, chrono: { ...chrono }, writer: { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true } } }) });
+      await openAgenda(page, DF_DAY);
+      assert.match(await text('#dfHero'), /Temps atteint/);
+      assert.equal(await page.locator('#dfHero [data-df="pause"]').count(), 0, 'plus rien à mettre en pause');
+      assert.equal((await docOf(page, uid)).chrono.at, nine, 'sans réseau, rien n\'est rangé tout seul');
+      if (by === 'carte') await page.click('#dfHero >> text=Noter ce temps');
+      else {
+        await page.click('.sidebar [data-view="write"]');
+        await page.waitForSelector('#wrLib .lib-open, #wr:not(.hidden) .wr-text');
+        if (await page.locator('#wrLib .lib-open').count()) await page.click('#wrLib .lib-open >> nth=0');
+        await page.waitForSelector('#wr:not(.hidden) .wr-text');
+        await page.click('#wrChrono');
+      }
+      const d = await saved();
+      assert.equal(d.chrono || null, null, by);
+      dfNear(dfTotal(d.time[DF_DAY]), 3600, `${by} : une heure, pas six`);
+      assert.ok(d.daily.won.includes(DF_DAY), by);
+      assert.deepEqual(page._errors, []);
+      await ctx.close();
+    }
+  });
+
+  await test('Défi du jour : raccourcir la durée pendant que le chrono tourne garde les minutes écrites', async () => {
+    const daily = { on: true, since: '2026-12-10', where: 'ailleurs', work: 0, rest: 0, sound: false, won: [] };
+    const { ctx, page, saved } = await dfOpen(browser, 'u_dfcourt', { plan: dfPlan({ daily }) });
+    await openAgenda(page, DF_DAY);
+    await page.click('#dfHero [data-df="start"]');
+    await page.clock.runFor('20:00');                 // seconde après seconde : la page est bien là
+    // En plein chrono, les réglages s'ouvrent depuis « Méthodes d'écriture » → « Choisir mon heure »
+    await page.evaluate(() => window.openMethods('commencer', 'moment'));
+    await page.click('[data-mt="go"][data-v="moment"]');
+    await page.waitForSelector('#defiModal:not(.hidden)');
+    await page.click('#dfSet [data-df="dur"][data-v="15"]');
+    await page.click('#defiModal .modal-actions .btn');
+    await page.clock.runFor('00:02');
+    const d = await saved();
+    dfNear(dfTotal(d.time[DF_DAY]), 1200, 'les vingt minutes écrites restent', 40);
+    assert.ok(d.daily.won.includes(DF_DAY), 'quinze minutes visées, vingt écrites : la journée est réussie');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Défi du jour : « Changer les jours » avant d\'avoir dit oui garde la durée touchée', async () => {
+    const { ctx, page, text } = await dfOpen(browser, 'u_dfjours', { plan: dfPlan({ sessionsOn: false }) });
+    await page.click('.side-views [data-view="agenda"]');
+    await page.waitForSelector('#viewAgenda:not(.hidden) .df-invite');
+    await page.click('#dfHero >> text=10 min');
+    await page.click('#dfHero [data-df="settings"]');
+    await page.waitForSelector('#defiModal:not(.hidden)');
+    assert.equal(await text('#dfSet [data-df="dur"][aria-checked="true"]'), '10 min', 'les réglages s\'ouvrent sur la durée touchée');
+    await page.click('#dfSet .day-chip[title="samedi"]');
+    await page.click('#defiModal .modal-actions .btn');
+    await page.waitForSelector('#defiModal', { state: 'hidden' });
+    await page.click('#dfHero >> text=Je relève le défi');
+    assert.equal(await text('#dfHero .df-t'), 'Écrire 10 min');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   for (const tel of [false, true]) await test(`Défi du jour (${tel ? 'téléphone' : 'ordinateur'}) : relevé, chrono dans l'éditeur, pause, réussi, encore un peu, la semaine et la série`, async () => {
     const uid = tel ? 'u_dftel' : 'u_df';
     const { ctx, page, text, wait, saved, says, clear } = await dfOpen(browser, uid, { tel,
@@ -6907,7 +7483,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForFunction(() => /Metz/.test(document.querySelector('.wr-text').textContent));
     assert.ok(await page.isVisible(tel ? '#wrChapC' : '#wrChrono'));
     assert.equal(await page.isVisible('#chronoPill'), false, 'dans l\'éditeur, le chrono est avec le nombre de mots');
-    await wait('20:00');
+    await page.clock.runFor('20:00');                 // on écrit là, seconde après seconde : un saut de temps serait une mise en veille
     assert.equal(await clock(), '20 min');
     assert.match((await page.title()).replace(/\u00A0/g, ' '), /^20 min sur 45 min · /);
     await hold();
@@ -6934,7 +7510,8 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
 
     // 4. Le temps y est : le chrono s'arrête tout seul, la journée est réussie
     await clear();
-    await wait('26:00');
+    await page.clock.runFor('23:00');
+    await wait('02:00');                              // la fin, sans que le message ait le temps de s'effacer
     assert.match(await says(), /Défi réussi : 45 min d'écriture aujourd'hui\./);
     assert.equal(await page.isVisible('#chronoPill'), false);
     assert.equal(await text('#tdNextTxt'), 'Défi du jour réussi : 45 min d\'écriture');
@@ -6957,7 +7534,8 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await clear();
     await page.click('#dfHero >> text=Encore 15 min');
     await page.waitForSelector('#wr:not(.hidden) .wr-text');
-    await wait('16:00');
+    await page.clock.runFor('13:00');
+    await wait('03:00');
     assert.match(await says(), /1 h d'écriture : c'est noté\./);
     assert.equal(await clock(), tel ? '' : 'Défi réussi');
     d = await saved();
@@ -7054,12 +7632,13 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await openAgenda(page, DF_DAY);
     await page.click('#dfHero >> text=Lancer le chrono');
     await page.waitForSelector('#wr:not(.hidden) .wr-text');
-    await o.wait('10:00');
+    await page.clock.runFor('10:00');                 // on écrit là, seconde après seconde
     await o.saved();
     await page.goto(BASE + 'icon-192.png');
     await page.clock.fastForward('40:00');
     await page.goto(BASE + '#agenda');
     await page.waitForSelector('#dfHero .df-dial');
+    await page.waitForSelector('.toast >> text=Compter ce temps');        // le compte est relu sur le serveur avant de ranger
     assert.match(await o.says(), /Chrono en pause depuis 9 h 10 : la page était fermée\./);
     assert.deepEqual([await o.text('#dfHero .df-t'), await o.text('#dfHero .df-s')], ['En pause', '10 min d\'écriture, c\'est gardé.']);
     await page.click('.toast >> text=Compter ce temps');
@@ -7495,6 +8074,48 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     }
   });
 
+  await test('Écrire ensemble : un lien ne publie rien avant un geste, un salon déserté s\'efface, et masquer retire de ses rendez-vous', async () => {
+    const uid = 'u_slgeste';
+    const rdv = slPost('a1', slAt('10:00', '2026-12-10'), 'rdva1lie', 'Rendez-vous d\'écriture : du lundi au vendredi à 10 h 30 (Europe/Paris), pendant 1 h. Qui vient ?', { a2: 'c' });
+    const later = slPost('a1', slAt('10:00', '2026-12-11'), 'rdva1soi', 'Rendez-vous d\'écriture : du lundi au vendredi à 18 h (Europe/Paris), pendant 1 h. Qui vient ?', { a2: 'c' });
+    const laterId = Object.keys(later)[0].slice(6);
+    const empty = slPost('a2', slAt('10:00'), 'vide2222', slCall('1 h'), { a2: 'm' });
+    const talked = slPost('a3', slAt('10:05'), 'cause333', slCall('1 h'), { a3: 'm' }, { nc: 1 });
+    const [id, emptyId, talkedId] = [rdv, empty, talked].map(o => Object.keys(o)[0].slice(6));
+    const o = await newPage(browser, { user: { uid, email: `${uid}@example.com` }, store: { [`users/${uid}/thesis/main`]: dfPlan(), ...slWorld(uid, { ...rdv, ...later, ...empty, ...talked }) }, config: { promo: true, social: true } });
+    const { ctx, page } = o;
+    await page.clock.install({ time: new Date(slAt('10:25')) });
+    await page.goto(`${BASE}?salon=${id}`);
+    // 1. Le lien montre le rendez-vous : aucune publication, aucune inscription
+    await page.waitForSelector('#hallModal:not(.hidden)');
+    assert.match(await plain(page, '#hlBody'), /Marge Patiente/);
+    assert.equal((await postsOf(page, uid)).length, 0, 'rien n\'est publié sous mon nom');
+    assert.equal((await stored(page, `posts/${id}`)).r[uid], undefined);
+    await page.evaluate(() => closeModal('hallModal'));
+    // 2. Dans le fil : le salon que tout le monde a quitté sans rien dire n'y est plus ; l'autre le dit
+    await page.click('.sidebar [data-view="promo"]');
+    await page.waitForSelector(`[data-post="${talkedId}"] .sl-card`);
+    assert.equal(await page.locator(`[data-post="${emptyId}"]`).count(), 0);
+    assert.match(await plain(page, `[data-post="${talkedId}"] .sl-card`), /Encore 40 min ?Personne pour le moment/);
+    await page.clock.runFor(5 * 60000);
+    assert.match(await plain(page, `[data-post="${talkedId}"] .sl-card`), /Encore 3[45] min/, 'le temps restant suit');
+    // 3. Je viens au rendez-vous du soir, puis je masque la personne : je ne suis plus inscrit·e
+    await page.click(`[data-post="${laterId}"] .sl-card >> text=Je viens`);
+    await page.waitForFunction(([u, k]) => !!((window.__fbStore.get(`users/${u}/social/main`) || {}).rdv || {})[k], [uid, laterId]);
+    await page.evaluate(() => closeModal('hallModal'));
+    await page.click(`[data-post="${laterId}"] .post-more`);
+    await page.click('#poList >> text=Masquer Marge Patiente');
+    await page.waitForFunction(([u, k]) => !((window.__fbStore.get(`users/${u}/social/main`) || {}).rdv || {})[k], [uid, laterId]);
+    await page.waitForFunction(([u, k]) => !(window.__fbStore.get(`posts/${k}`).r || {})[u], [uid, laterId]);
+    // 4. L'annonce de mon salon s'efface pendant que j'y écris : le chrono continue, et on le dit
+    await page.click(`[data-post="${talkedId}"] .sl-card >> text=Rejoindre`);
+    await page.waitForSelector('#talkModal.is-salon:not(.hidden) [data-sl="leave"]');
+    await page.evaluate(k => window.__fbStore.remoteAll({ [`posts/${k}`]: null }), talkedId);
+    await toastSeen(page, /L'annonce de ce salon n'est plus là\. Votre chrono, lui, continue\./);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Photos : servies par le Journal, légères, décoratives, et le texte se lit sans elles', async () => {
     // Les fichiers : tous crédités, tous utilisés, aucun de lourd ; tous ceux que l'appli demande existent
     const dir = path.join(DIR, '..', 'photos');
@@ -7847,13 +8468,84 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('Projets : une sauvegarde reprise ne partage aucun texte, un projet supprimé n\'emporte que les siens, un ancien onglet n\'efface rien', async () => {
+    const uid = 'u_pjdonnees';
+    const key = `users/${uid}/thesis/main`;
+    const texts = `users/${uid}/texts/`;
+    const say = words => ({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: words }] }] });
+    const daily = { on: true, since: addDays(TODAY, -5), where: 'ailleurs', work: 0, rest: 0, sound: true, won: [] };
+    const account = twoProjects({ daily, news: NEWS, writer: { store: 'account', dev: '', on: true, asked: true, typo: true, layout: {}, own: { c1: true }, off: {} } });
+    const store = { [key]: account, [`${texts}c1`]: { v: 1, body: JSON.stringify(say('Le texte de la thèse.')), w: 5, c: 21, at: Date.now() - 60000, rev: 1, dev: 'autre', title: 'Introduction', vers: [] } };
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'pj3@example.com' }, store });
+    await page.goto(BASE);
+    await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card');
+    const paths = () => page.evaluate(p => Object.keys(JSON.parse(localStorage.getItem('__fbstore'))).filter(k => k.startsWith(p)).sort(), texts);
+    const bodyOf = path => page.evaluate(async k => {
+      const d = window.__fbStore.get(k);
+      if (!d || !d.z) return (d && d.body) || '';
+      const u8 = Uint8Array.from(atob(d.z.__bytes), c => c.charCodeAt(0));
+      return new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+    }, path);
+
+    // 1. La thèse, telle qu'elle est sauvegardée, reprise dans le second projet : ses chapitres y sont des nouveaux
+    const { projects, daily: _d, news: _n, ...copy } = clone(account);      // eslint-disable-line no-unused-vars — comme une sauvegarde d'avant la 6.4
+    const backup = { ...copy, documentTitle: 'La copie', writer: { on: true, asked: true, typo: true, layout: {}, own: { c1: true }, off: {} }, texts: { c1: { title: 'Introduction', doc: say('Le texte de la sauvegarde.') } } };
+    await pjOpen(page, 'La dune');
+    await page.setInputFiles('#importInputMobile', { name: 'sauvegarde.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) });
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /texte de l'éditeur restauré/.test(t.textContent)));
+    await flush(page);
+    let d = await docOf(page, uid);
+    const ids = d.projects[NOVEL].chapters.map(c => c.id);
+    assert.ok(ids.length === 4 && !ids.some(id => d.chapters.some(c => c.id === id)), 'aucun identifiant commun : ' + ids);
+    assert.deepEqual(Object.keys(d.projects[NOVEL].writer.own), [ids[0]]);
+    await page.waitForFunction(([k]) => !!window.__fbStore.get(k), [`${texts}${ids[0]}`]);
+    assert.match(await bodyOf(`${texts}${ids[0]}`), /de la sauvegarde/);
+    assert.match(await bodyOf(`${texts}c1`), /de la thèse/, 'le texte de la thèse ne change pas');
+    assert.deepEqual([d.daily && d.daily.since, d.news, d.writer.store], [daily.since, NEWS, 'account'], 'ce que la sauvegarde ignore reste : défi, nouveautés lues, choix du rangement');
+
+    // 2. Sans réseau, rien n'est supprimé ; avec, le projet part avec ses textes, versions jamais vues ici comprises
+    await page.evaluate(([k]) => { const s = JSON.parse(localStorage.getItem('__fbstore')); s[k] = { body: '{}', t: 1, w: 1 }; localStorage.setItem('__fbstore', JSON.stringify(s)); }, [`${texts}${ids[0]}/v/venue-d-ailleurs`]);
+    await page.evaluate(() => { window.__fbConfig = { ...window.__fbConfig, offline: true }; });
+    await pjWindow(page);
+    await page.click('#pjModal .pj-row:has-text("La copie") .pj-del');
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /il faut une connexion/.test(t.textContent)));
+    assert.ok((await docOf(page, uid)).projects[NOVEL], 'hors ligne : le projet reste');
+    await page.evaluate(() => { window.__fbConfig = { ...window.__fbConfig, offline: false }; });
+    const before = (await docOf(page, uid)).updatedAt;
+    await page.click('#pjModal .pj-row:has-text("La copie") .pj-del');
+    await page.waitForFunction(() => document.getElementById('pjTabs').classList.contains('hidden'));
+    await page.click('#pjModal .modal-actions button');
+    await page.waitForFunction(p => !Object.keys(JSON.parse(localStorage.getItem('__fbstore'))).some(k => k.startsWith(p)), `${texts}${ids[0]}`);
+    assert.deepEqual(await paths(), [`${texts}c1`], 'il ne reste que le texte de la thèse, sans version orpheline');
+    d = await docOf(page, uid);
+    assert.ok(!d.projects[NOVEL] && d.updatedAt > before && !!d.clientId, 'la suppression porte sa date : les autres appareils la reprennent');
+
+    // 3. Le premier projet supprimé à son tour, puis un onglet resté sur une ancienne version réécrit tout sans rien connaître
+    await ctx.close();
+    const own = { store: 'device', dev: '', on: true, asked: true, typo: true, layout: {}, own: {}, off: {} };
+    const left = { ...clone(twoProjects({ daily, news: NEWS, writer: own })), gone: true, chapters: [], activity: {}, documentTitle: '', proj: NOVEL };
+    const two = await newPage(browser, { user: { uid, email: 'pj3@example.com' }, store: { [key]: left } });
+    await two.page.goto(BASE);
+    await two.page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card');
+    const now = await docOf(two.page, uid);
+    const { projects: p, proj, gone, daily: dd, news, ...old } = now;      // eslint-disable-line no-unused-vars
+    delete old.writer.asked;
+    await two.page.evaluate(([k, x]) => window.__fbStore.remoteSet(k, x, false), [key, { ...old, updatedAt: new Date(Date.now() + 1000).toISOString(), clientId: 'vieil-onglet' }]);
+    await two.page.waitForFunction(([k, id]) => { const x = window.__fbStore.get(k); return !!(x.projects && x.projects[id] && x.daily); }, [key, NOVEL]);
+    d = await docOf(two.page, uid);
+    assert.deepEqual([d.gone, d.projects[NOVEL].documentTitle, d.daily.since, d.news, d.writer.asked], [true, 'La dune : roman', daily.since, NEWS, true], 'le livre, le défi, les nouveautés lues et le choix des pages sont remis');
+    assert.equal(await two.page.inputValue('#document-title'), 'La dune : roman');
+    assert.deepEqual(two.page._errors, []);
+    await two.ctx.close();
+  });
+
   await test('Projets : les textes de l\'éditeur suivent leur projet, la promo voit celui qu\'on choisit', async () => {
     const uid = 'u_pjtextes';
     const key = `users/${uid}/thesis/main`;
-    const writer = { store: 'account', dev: 'appareil1', typo: true, on: true, layout: {}, own: {}, off: {} };
+    const writer = { store: 'account', dev: 'appareil1', typo: true, on: true, asked: true, layout: {}, own: {}, off: {} };
     const { store } = feedStore();
     const { ctx, page } = await newPage(browser, { user: { uid, email: 'pj3@example.com' }, config: { promo: true, social: true },
-      store: { [key]: { ...twoProjects({ writer }, { writer: { on: true, layout: { size: 14 }, own: {}, off: {} }, chapters: [{ ...novelBlock().chapters[0], writtenPages: 0 }, { ...novelBlock().chapters[1], writtenPages: 30 }] }), chapters: ED_PLAN().chapters }, ...store, [`profiles/${uid}`]: fellow('Plume de Test', { v: 2, kind: 'these', cg: 1, pct: 11 }) } });
+      store: { [key]: { ...twoProjects({ writer }, { writer: { on: true, asked: true, layout: { size: 14 }, own: {}, off: {} }, chapters: [{ ...novelBlock().chapters[0], writtenPages: 0 }, { ...novelBlock().chapters[1], writtenPages: 30 }] }), chapters: ED_PLAN().chapters }, ...store, [`profiles/${uid}`]: fellow('Plume de Test', { v: 2, kind: 'these', cg: 1, pct: 11 }) } });
     await page.goto(BASE);
     await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card');
     // Un texte dans chaque projet
@@ -8084,6 +8776,20 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await mtOpen(page, '', 'milieu');
     await mtGo(page, 'milieu', 'Choisir une partie');
     await page.waitForSelector('#wrLib:not(.hidden) .lib-row');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Méthodes d\'écriture : presque tout est écrit, on ouvre sur « Relire »', async () => {
+    const uid = 'u_relire';
+    const plan = Object.assign(ED_PLAN(), { version: 2, workType: 'these', trackedSince: addDays(TODAY, -10), activity: { [addDays(TODAY, -1)]: 1 } });
+    plan.chapters = [{ id: 'c1', title: 'Tout', targetPages: 20, writtenPages: 19, subsections: [], expanded: false }];
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'rel@example.com' }, store: { [`users/${uid}/thesis/main`]: plan } });
+    await page.goto(BASE);
+    await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card');
+    await page.evaluate(() => window.openMethods());
+    await page.waitForSelector('#mtNeeds button');
+    assert.equal(await page.getAttribute('#mtNeeds button:text-is("Relire")', 'aria-pressed'), 'true');
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });
@@ -8334,6 +9040,48 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual((await kinds(t.page)).slice(0, 4), ['paragraph', 'table', 'paragraph', 'heading']);
     assert.deepEqual(t.page._errors, []);
     await t.ctx.close();
+  });
+
+  await test('Éditeur au téléphone : la page grossie par l\'iPhone garde ses outils, et couché le texte reste lisible', async () => {
+    const uid = 'u_kbz';
+    const plan = ED_PLAN();
+    plan.writer = { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true } };
+    for (const [width, height, kb, zoom] of [[390, 844, 335, 1.16], [915, 412, 195, 1]]) {
+      const { ctx, page } = await newPage(browser, { viewport: { width, height }, touch: true, user: { uid, email: 'zoom@example.com' }, store: { [`users/${uid}/thesis/main`]: clone(plan) } });
+      await page.addInitScript(([h, z]) => {
+        const real = window.visualViewport;
+        const fake = new EventTarget();
+        let up = false;
+        for (const k of ['width', 'offsetTop', 'offsetLeft', 'pageTop', 'pageLeft']) Object.defineProperty(fake, k, { get: () => real[k] });
+        Object.defineProperty(fake, 'scale', { get: () => (up ? z : 1) });
+        Object.defineProperty(fake, 'height', { get: () => (up ? (real.height - h) / z : real.height) });
+        Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => fake });
+        window.__board = on => { up = on; fake.dispatchEvent(new Event('resize')); };
+      }, [kb, zoom]);
+      await page.goto(BASE);
+      await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading)');
+      await page.click(width > 899 ? '.sidebar [data-view="write"]' : '.tabbar [data-view="write"]');
+      await edOpen(page);
+      await edReady(page);
+      // Aucun champ sous 16 px : l'iPhone n'a pas de raison de grossir la page
+      if (width < 900) {
+        await page.evaluate(() => writeDo('find', true));
+        for (const sel of ['#wrEditor', '.wr-find .form-control']) assert.ok(await page.$eval(sel, el => parseFloat(getComputedStyle(el).fontSize)) >= 16, `${sel} : 16 px au moins`);
+        await page.evaluate(() => writeDo('find', false));
+      }
+      await page.tap('#viewWrite .wr-text');
+      await board(page);
+      await page.keyboard.type('Une ligne.');
+      await page.waitForTimeout(150);
+      const free = Math.round((height - kb) / zoom);
+      const caret = await page.evaluate(() => { const r = getSelection().getRangeAt(0).getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)]; });
+      const head = await boxOf(page, '#wrTop .wr-line');
+      assert.ok((await boxOf(page, '#wrTools')).bottom <= free + 1, `les outils restent au-dessus du clavier (${width} × ${height})`);
+      assert.ok(caret[0] >= head.bottom - 1 && caret[1] <= free + 1, `la ligne en cours se voit : ${caret} entre ${head.bottom} et ${free}`);
+      if (height <= 480) assert.equal(await page.isVisible('.wr-status'), false, 'couché, les compteurs laissent leur place au texte');
+      assert.deepEqual(page._errors, []);
+      await ctx.close();
+    }
   });
 
   await test('Promo au téléphone, clavier ouvert : « Publier » et la réponse restent visibles, un seul message à la fois', async () => {

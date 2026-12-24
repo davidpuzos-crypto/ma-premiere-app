@@ -65,7 +65,7 @@ import {
   nthWritingDay, pagesOn, hasNotes, streak, bestStreak,
   forecast, PACE_DAYS, weeklyPages, bestWeek, spanWords, schedule, writeOrder, normalizeTitle, normalizeFull, isSidePart, titleScore, clamp, distribute,
   parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, hasJoker, jokerOn, jokersInWeek, entryKind, kindTag, isPauseKind,
-  isActiveDay, weeklyChallenge, writtenOn, elsewhereOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates, cleanDays, cleanSent, plusDays, worksOn, SESSION_MIN, SESSION_MAX,
+  isActiveDay, weeklyChallenge, writtenOn, writingSeconds, ACTIVE_SECONDS, dayExpected, elsewhereOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates, cleanDays, cleanSent, plusDays, worksOn, SESSION_MIN, SESSION_MAX,
 } from './core.js';
 import { createAgenda, fmtDuration, fmtHour, sayWhen } from './agenda.js';
 import { createDefis } from './defis.js';
@@ -247,6 +247,7 @@ function defaultState() {
     marginDays: null,        // jours gardés pour relire avant l'échéance ; null : proportionnés au temps qui reste (core.js, proofDays)
     marginSet: false,        // true : réglés à la main
     writingDays: [1, 2, 3, 4, 5],
+    daysFrom: [],            // par jour de la semaine : depuis quand il compte, s'il a été ajouté après coup
     dailyGoal: null,         // null = automatique
     introLast: true,         // rétroplanning : intro et conclusion à la fin
     sessionsOn: false,       // des séances à heure fixe ont été demandées ; sinon, aucune n'est annoncée
@@ -279,7 +280,7 @@ function defaultState() {
     // qui les garde en mode 'device', on = le suivi vient de l'éditeur (null : pas encore décidé), typo = typographie française à la
     // frappe, layout = mise en page (voir paper.js), own = chapitres comptés d'après leur texte ({ id: true | false })
     // off = pages écrites ailleurs avant l'éditeur, qui s'ajoutent au texte ({ id de chapitre ou de sous-partie : pages })
-    writer: { store: '', dev: '', on: null, typo: true, layout: {}, own: {}, off: {} },
+    writer: { store: '', dev: '', on: null, asked: false, typo: true, layout: {}, own: {}, off: {} },
   };
 }
 
@@ -366,6 +367,7 @@ function normalizeState(d) {
     const wd = [...new Set(d.writingDays.filter(x => Number.isInteger(x) && x >= 0 && x <= 6))];
     if (wd.length) s.writingDays = wd;
   }
+  s.daysFrom = Array.isArray(d.daysFrom) ? d.daysFrom.slice(0, 7).map(k => (isDayKey(k) ? k : '')) : [];
   s.dailyGoal = Number(d.dailyGoal) > 0 ? Math.min(50, Number(d.dailyGoal)) : null;
   s.introLast = d.introLast !== false;
   if (typeof d.sessionTime === 'string' && /^\d{2}:\d{2}$/.test(d.sessionTime)) s.sessionTime = d.sessionTime;
@@ -498,6 +500,7 @@ function normalizeState(d) {
     s.writer.store = w.store === 'account' || w.store === 'device' ? w.store : '';
     s.writer.dev = typeof w.dev === 'string' && /^[a-z0-9]{6,24}$/.test(w.dev) ? w.dev : '';
     s.writer.on = w.on === true ? true : w.on === false ? false : null;
+    s.writer.asked = w.asked === true;
     s.writer.typo = w.typo !== false;
     if (isObj(w.layout)) {
       for (const k of ['font', 'size', 'line', 'margin', 'para', 'align']) {
@@ -514,6 +517,11 @@ function normalizeState(d) {
       const leaves = new Set(s.chapters.flatMap(c => [c.id, ...c.subsections.map(x => x.id)]));
       for (const [k, v] of Object.entries(w.off)) if (leaves.has(k) && Number(v) > 0) s.writer.off[k] = Math.min(9999, Math.round(Number(v) * 10) / 10);
     }
+    // En 6.3, ouvrir l'éditeur suffisait à lui confier le suivi : « +1 page » disparaissait sans qu'une ligne ait été
+    // écrite. Sans décision de sa part (asked), ni chapitre compté d'après son texte, ni document suivi, qui notait
+    // ses pages à la main les note encore.
+    if (s.writer.on === true && !s.writer.asked && !Object.values(s.writer.own).includes(true) && !Object.keys(s.docFiles).length
+      && Object.values(s.activity).some(v => v > 0)) s.writer.on = null;
   }
   return s;
 }
@@ -532,6 +540,7 @@ function serializeState(of = state) {
     marginDays:     state.marginDays,
     marginSet:      state.marginSet,
     writingDays:    state.writingDays,
+    daysFrom:       state.daysFrom,
     dailyGoal:      state.dailyGoal,
     introLast:      state.introLast,
     sessionsOn:     state.sessionsOn,
@@ -706,6 +715,22 @@ async function removeProject(id) {
     if (!confirm('Dernière confirmation : ce projet ne pourra pas être retrouvé.\n\nPour en garder une copie, annulez, puis ouvrez Menu et « Exporter une sauvegarde ».')) return;
   }
   const user = currentUser;
+  // Les textes d'abord demandés au compte : sans réponse, rien ne s'efface. Ceux qu'un autre projet emploie aussi restent
+  let texts = null;
+  let there = [];
+  const shared = new Set([...(_proj === id ? [] : state.chapters), ..._others.filter(o => o.id !== id).flatMap(o => o.s.chapters)].map(c => c.id));
+  const mine = s.chapters.filter(c => !shared.has(c.id));
+  if (state.writer.store) {
+    try {
+      texts = await textsStore();
+      there = await Promise.all(mine.map(ch => texts.versionsThere(ch.id)));
+    } catch (e) {
+      console.warn('Textes du projet supprimé :', e);
+      toast('Pour supprimer ce projet et ses textes de votre compte, il faut une connexion. Réessayez.', 'warn', { duration: 8000 });
+      return;
+    }
+  }
+  if (currentUser !== user) return;
   if (id === _proj) {
     if (_writer) await _writer.flush().catch(() => {});
     if (_saveTimer) saveNow();
@@ -713,16 +738,23 @@ async function removeProject(id) {
     rememberOpen();
   }
   try {
-    if (state.writer.store) {
-      const [texts, images] = await Promise.all([textsStore(), imagesStore()]);
+    if (texts) {
+      const images = await imagesStore();
       const pics = [];
-      for (const ch of s.chapters) pics.push(...await texts.remove(ch.id));
+      for (let i = 0; i < mine.length; i++) pics.push(...await texts.remove(mine[i].id, there[i]));
       if (pics.length) images.tidy(pics).catch(e => console.warn('Images : ménage', e));
     }
   } catch (e) { console.warn('Textes du projet supprimé :', e); }
   if (currentUser !== user) return;
   eraseProject(id);
   toast(`« ${p.name} » est supprimé.`, '');
+}
+
+/** La date et l'auteur d'une écriture, pour que les autres appareils la reprennent. */
+function signed() {
+  const mark = { updatedAt: new Date().toISOString(), clientId: CLIENT_ID };
+  _lastStamp = stampOf(mark);
+  return mark;
 }
 
 /** Retire un projet du document du compte, et de cet appareil. */
@@ -732,9 +764,9 @@ function eraseProject(id) {
   if (id === FIRST) {
     // Le premier projet est en tête du document : on vide sa place, et le prochain projet la reprendra
     const none = serializeState(defaultState());
-    const data = { ...patch, gone: true, writer: {} };
+    const data = { ...patch, ...signed(), gone: true, writer: {} };
     for (const f of PROJECT_FIELDS) data[f] = none[f];
-    for (const f of ['on', 'layout', 'own', 'off']) data.writer[f] = none.writer[f];
+    for (const f of ['on', 'asked', 'layout', 'own', 'off']) data.writer[f] = none.writer[f];
     if (_account.lastDocImport) data.lastDocImport = FS.deleteField();
     const { lastDocImport, ...rest } = _account;    // eslint-disable-line no-unused-vars
     _account = { ...rest, ...data, writer: { ...(rest.writer || {}), ...data.writer } };
@@ -743,8 +775,9 @@ function eraseProject(id) {
   } else {
     const projects = { ..._account.projects };
     delete projects[id];
-    _account = { ..._account, ...patch, projects };
-    setDoc(userDocRef(), { ...patch, projects: { [id]: FS.deleteField() } }, { merge: true }).catch(e => console.error('Projet supprimé :', e));
+    const mark = signed();
+    _account = { ..._account, ...patch, ...mark, projects };
+    setDoc(userDocRef(), { ...patch, ...mark, projects: { [id]: FS.deleteField() } }, { merge: true }).catch(e => console.error('Projet supprimé :', e));
   }
   const owner = scope(id);
   forgetPrints(owner);
@@ -1042,6 +1075,8 @@ function requireReady() {
      d'un autre appareil n'est jamais effacé.
 ============================================================ */
 const CLIENT_ID = uid();
+/** Les réglages nés avec la 6.4 : une version d'avant ne les connaît pas, et ne doit pas les effacer. */
+const SINCE_64 = ['daily', 'chrono', 'extraDays', 'sessionsOn', 'marginSet', 'calSent', 'news', 'daysFrom'];
 let _loaded        = false;   // état fiable disponible (cache local ou serveur)
 let _serverSynced  = false;   // au moins une réponse du serveur reçue
 let _lastStamp     = '';      // empreinte du dernier état appliqué / écrit
@@ -1161,6 +1196,21 @@ function dropStaleUndo() {
 }
 
 function saveNow(replace = false) { dropStaleUndo(); clearTimeout(_saveTimer); _saveTimer = null; _doFirestoreSave(replace); }
+/** Ces réglages du compte, et rien d'autre : pour ce que l'application note d'elle-même, sur une copie qui peut dater. */
+function saveAlone(fields) {
+  if (_account) Object.assign(_account, fields);
+  setDoc(userDocRef(), fields, { merge: true }).catch(e => console.warn('Réglage :', e));
+}
+/**
+ * Le chrono et le temps d'un jour, rien d'autre : ce qu'on range sans avoir pu relire le compte. La marque est à part :
+ * au retour du serveur, cet appareil reprend ce qui a changé ailleurs au lieu de le croire écrit par lui.
+ */
+function saveChrono(day) {
+  const patch = { chrono: state.chrono, updatedAt: new Date().toISOString(), clientId: `${CLIENT_ID}-chrono` };
+  if (state.time[day]) patch.time = { [day]: state.time[day] };
+  if (_account) _account = { ..._account, chrono: patch.chrono, ...(patch.time ? { time: { ..._account.time, ...patch.time } } : {}) };
+  setDoc(userDocRef(), patch, { merge: true }).catch(e => console.warn('Chrono :', e));
+}
 function saveDebounced() { dropStaleUndo(); clearTimeout(_saveTimer); _saveTimer = setTimeout(() => _doFirestoreSave(false), 900); }
 
 // Ne rien perdre si l'app passe en arrière-plan pendant la temporisation
@@ -1216,6 +1266,8 @@ function startSync() {
       else if (data && data.version >= 2) backupV2();
     } else if (data && !snap.metadata.hasPendingWrites) {
       if (data.version >= 2) _account = { ...data, proj: _proj };      // les autres projets ont pu avancer ailleurs
+      // « Lu » se note tout seul, sans changer la marque : sans ceci, l'enregistrement suivant d'ici l'effacerait
+      if (Number(data.news) > Number(state.news)) state.news = data.news;
       const st = stampOf(data);
       if (st !== _lastStamp) {
         if (data.clientId === CLIENT_ID) _lastStamp = st;
@@ -1244,12 +1296,19 @@ function startSync() {
  * autres projets, qu'il ne connaît pas, disparaîtraient. On les remet d'après ce que cet appareil en sait.
  */
 function keepProjects(data, meta) {
-  if (!_loaded || !_account || meta.hasPendingWrites || !(data.version >= 2) || isObj(data.projects) || projectIds(_account).length < 2) return data;
+  if (!_loaded || !_account || meta.hasPendingWrites || !(data.version >= 2)) return data;
   const kept = {};
-  for (const k of ['projects', 'proj', 'shown', 'gone']) if (_account[k] !== undefined) kept[k] = _account[k];
-  console.warn('Projets remis en place après une écriture d\'une ancienne version.');
-  setDoc(userDocRef(), kept, { merge: true }).catch(e => console.error('Projets :', e));
-  return { ...data, ...kept };
+  if (!isObj(data.projects) && Object.keys(_account.projects || {}).length) {
+    for (const k of ['projects', 'proj', 'shown', 'gone']) if (_account[k] !== undefined) kept[k] = _account[k];
+  }
+  for (const k of SINCE_64) if (data[k] === undefined && _account[k] !== undefined && _account[k] !== null) kept[k] = _account[k];
+  // « J'ai choisi où compter mes pages » : sans ce repère, la réparation de la 6.3 referait la question
+  const asked = isObj(data.writer) && data.writer.asked === undefined && !!(_account.writer && _account.writer.asked);
+  if (asked) kept.writer = { asked: true };
+  if (!Object.keys(kept).length) return data;
+  console.warn('Remis en place après une écriture d\'une ancienne version :', Object.keys(kept).join(', '));
+  setDoc(userDocRef(), kept, { merge: true }).catch(e => console.error('Ancienne version :', e));
+  return { ...data, ...kept, ...(asked ? { writer: { ...data.writer, asked: true } } : {}) };
 }
 
 function isBusy() {
@@ -1273,6 +1332,33 @@ function applyRemote(data) {
   if (fixed.restored) saveNow();
   else if (data.version >= 2) backupV2();
   else if (Date.now() - _firstLoadAt > 6000) toast('Mis à jour depuis un autre appareil.', '');
+}
+
+/**
+ * Avant de ranger quelque chose que personne n'a demandé (un chrono laissé en route) : le compte tel qu'il est sur
+ * le serveur. Ce que cet appareil a en mémoire date peut-être d'hier ; l'écrire tel quel effacerait ce qu'on a fait
+ * ailleurs depuis. Une transaction lit toujours le serveur, jamais la copie gardée ici. Rend true (à jour), 'busy'
+ * (une saisie est en cours ici) ou false (serveur injoignable).
+ */
+async function freshAccount() {
+  const who = currentUser;
+  if (!who || !_loaded || navigator.onLine === false) return false;
+  const mine = _lastStamp;
+  let data;
+  try {
+    // La lecture directe du serveur ne voit pas ce que cet appareil garde encore à envoyer : on l'envoie d'abord
+    await withTimeout(FS.waitForPendingWrites(db), 8000);
+    data = await withTimeout(FS.runTransaction(db, async tx => { const s = await tx.get(userDocRef()); return s.exists() ? s.data() : null; }), 10000);
+  } catch { return false; }
+  if (currentUser !== who || !_loaded) return false;
+  if (_lastStamp !== mine || _saveTimer) return 'busy';   // noté ici pendant la lecture : elle ne le contient pas, on repassera
+  if (!data) return true;                             // rien sur le serveur : rien à écraser
+  if (data.clientId !== CLIENT_ID && stampOf(data) !== _lastStamp) {
+    if (isBusy()) return 'busy';                      // une saisie est en cours ici : on repassera
+    _pendingRemote = null;
+    applyRemote(keepProjects(data, { hasPendingWrites: false }));
+  }
+  return true;
 }
 
 // Applique une modification distante dès que l'utilisateur a fini de saisir
@@ -2022,6 +2108,7 @@ function idleDays(today) {
     for (const [k, v] of Object.entries(state[f])) if (v > 0 && k > last && k <= today) last = k;
   }
   for (const k of Object.keys(state.journal)) if (hasNotes(state.journal, k) && k > last && k <= today) last = k;
+  for (const k of Object.keys(state.time || {})) if (writingSeconds(state, k) >= ACTIVE_SECONDS && k > last && k <= today) last = k;   // chrono, éditeur
   if (!last) return 0;
   // Une période hors rédaction (terrain, congés…) n'est pas une panne : elle ne fait ni faner la plante ni venir l'araignée
   return Math.max(0, diffDays(last, today) - pausedDays(addDays(last, 1), today, state.pauses));
@@ -2186,13 +2273,15 @@ function renderWeek(today, goal, live = 0) {
     const joker = jokerOn(state, k);
     const pause = pauseOn(state.pauses, k);
     const session = k >= today ? sessionOn(state, k) : null;
-    const said = [...workBits(pages, rework, past ? cutOn(state, k) : 0), kind ? kindName(kind.k) : '', joker ? 'joker' : '',
+    const timed = past && writingSeconds(state, k) >= ACTIVE_SECONDS;     // une séance au chrono compte, même sans page de plus
+    const said = [...workBits(pages, rework, past ? cutOn(state, k) : 0), timed ? `${fmtDuration(Math.round(writingSeconds(state, k) / 60))} d'écriture` : '',
+      kind ? kindName(kind.k) : '', joker ? 'joker' : '',
       pause ? (pause.from === pause.to && pause.kind === 'autre' ? 'pas de séance' : pauseName(pause.kind)) : '', session ? `séance à ${fmtHour(session.time)}` : ''].filter(Boolean);
     days.push({
-      k, letter: WD_LETTERS[wd], pages, level: pages + rework > 0 ? heatLevel(pages + rework, false, goal) : kind ? 1 : 0,
-      icon: pages >= 0.05 ? '' : rework > 0 ? 'pencil' : kind ? 'book' : joker ? 'coffee' : '',
+      k, letter: WD_LETTERS[wd], pages, level: pages + rework > 0 ? heatLevel(pages + rework, false, goal) : kind || timed ? 1 : 0,
+      icon: pages >= 0.05 ? '' : rework > 0 || timed ? 'pencil' : kind ? 'book' : joker ? 'coffee' : '',
       today: k === today, plan: !!session,
-      miss: k < today && !pause && !joker && state.writingDays.includes(wd) && !!state.trackedSince && k >= state.trackedSince,
+      miss: k < today && !pause && !joker && dayExpected(state, k) && !!state.trackedSince && k >= state.trackedSince,
       label: typo(`${fmtDateLong(k)}${said.length ? ' : ' + said.join(', ') : ''}`),
     });
   }
@@ -2226,8 +2315,8 @@ function renderPrimary() {
     : over ? 'Noter une journée de relecture : elle compte dans votre série' : 'Ajouter une page à la partie en cours';
   cap.classList.remove('alert');
   if (writes) {
-    cap.innerHTML = '<u>Noter autre chose</u>';
-    cap.title = 'Une lecture, une réunion, une note : ce qui ne s\'écrit pas dans l\'éditeur';
+    cap.innerHTML = '<u>Noter à la main</u>';
+    cap.title = 'Des pages écrites ailleurs, une lecture, une réunion, une note';
   } else if (linked) renderSyncCaption();
   else if (over) {
     cap.innerHTML = '<u>Noter autre chose</u>';
@@ -3657,7 +3746,7 @@ function closeModal(id) {
   // Fermée d'un clic à côté ou avec Échap, l'annonce de mise à jour est lue quand même
   if (id === 'whatsNewModal') {
     lsSet(WHATSNEW_KEY, WHATSNEW_VER);
-    if (_loaded && currentUser && state.news !== WHATSNEW_VER) { state.news = WHATSNEW_VER; saveDebounced(); }
+    if (_loaded && currentUser && state.news !== WHATSNEW_VER) { state.news = WHATSNEW_VER; saveAlone({ news: WHATSNEW_VER }); }
   }
   if (id === 'docxModal') setTimeout(nextQueued, 600);     // d'autres fichiers déposés en même temps attendent leur tour
   const back = _modalReturn[id];
@@ -4068,6 +4157,9 @@ const defis = createDefis({
   state: () => state,
   changed(soon) { if (soon) saveDebounced(); else saveNow(); render(); },
   undo() { const snap = snapshotState(); return msg => restoreSnapshot(snap, msg); },
+  fresh: () => freshAccount(),
+  alone: day => saveChrono(day),
+  current: () => _serverSynced || !!_saveTimer,
   dev: () => deviceId(),
   uid: () => (_loaded && currentUser ? currentUser.uid : ''),
   where: () => (writesHere() ? 'ici' : 'ailleurs'),
@@ -4132,7 +4224,7 @@ function methodAct(name) {
 }
 const methods = createMethods({
   work: () => state.workType,
-  where: () => ({ ...totals(), idle: idleDays(todayKey()) }),
+  where: () => { const t = totals(); return { written: t.written, target: t.total, idle: idleDays(todayKey()) }; },
   act: methodAct,
   ui: { esc, typo, icon, openModal, closeModal },
 });
@@ -6616,6 +6708,26 @@ async function exportData() {
     texts ? { duration: 12000, action: { label: 'Mes textes en Word', fn: exportTexts } } : { duration: 8000 });
 }
 
+/** Une sauvegarde reprise dans un projet alors qu'un autre porte déjà ses identifiants (on l'a copiée) : les siens
+    sont renouvelés, sinon les deux projets partageraient leurs textes, et supprimer l'un effacerait ceux de l'autre. */
+function freshIds(p) {
+  const taken = new Set(_others.flatMap(o => o.s.chapters.flatMap(c => [c.id, ...c.subsections.map(x => x.id)])));
+  const map = new Map();
+  const renew = id => {
+    if (!taken.has(id)) return id;
+    if (!map.has(id)) map.set(id, uid());
+    return map.get(id);
+  };
+  const keys = o => (isObj(o) ? Object.fromEntries(Object.entries(o).map(([k, v]) => [renew(k), v])) : o);
+  const part = c => (isObj(c) ? { ...c, id: renew(c.id), ...(Array.isArray(c.subsections) ? { subsections: c.subsections.map(part) } : {}) } : c);
+  const out = { ...p, chapters: p.chapters.map(part) };
+  if (isObj(p.writer)) out.writer = { ...p.writer, own: keys(p.writer.own), off: keys(p.writer.off) };
+  if (isObj(p.journal)) out.journal = Object.fromEntries(Object.entries(p.journal).map(([d, l]) => [d, Array.isArray(l) ? l.map(e => (isObj(e) && e.s ? { ...e, s: renew(e.s) } : e)) : l]));
+  if (isObj(p.docFiles)) out.docFiles = Object.fromEntries(Object.entries(p.docFiles).map(([k, f]) => [k, isObj(f) && f.scope ? { ...f, scope: renew(f.scope) } : f]));
+  if (isObj(p.texts)) out.texts = keys(p.texts);
+  return out;
+}
+
 function importData(input) {
   const file = input.files[0];
   if (!file) return;
@@ -6626,28 +6738,40 @@ function importData(input) {
       const p = JSON.parse(e.target.result);
       if (!Array.isArray(p.chapters)) throw new Error('invalid');
       const several = projectIds(p).length > 1 || p.gone === true;
+      let restored = p;
+      // Où garder les textes, c'est le choix d'aujourd'hui, pas celui du jour de la sauvegarde
+      const { store, dev } = state.writer;
+      const chosen = store ? { store, dev } : {};
       if (!confirm(several ? 'Remplacer tous vos projets par ceux de ce fichier ?' : _others.length ? `Remplacer « ${projectList().find(x => x.on).name} » par le contenu de ce fichier ? Vos autres projets ne changent pas.`
         : 'Remplacer votre plan actuel par celui de ce fichier ?')) return;
       if (several) {
         // La sauvegarde d'un compte à plusieurs projets : elle les remet tous
         const { texts, images, exportedAt, app, ...whole } = p;      // eslint-disable-line no-unused-vars
-        _account = whole;
+        _account = { ...whole, writer: { ...(isObj(whole.writer) ? whole.writer : {}), ...chosen } };
         enterProject(lastOpen(whole));
         saveNow('all');
       } else {
-        // Sauvegarde d'une ancienne version (sans journal) : on garde l'historique actuel
+        // Sauvegarde d'une ancienne version : on garde ce qu'elle ne connaissait pas (journal, défis, réglages)
+        restored = freshIds(p);
+        const now = serializeState();
         adopt({
-          ...p,
-          activity: isObj(p.activity) ? p.activity : state.activity,
-          journal: isObj(p.journal) ? p.journal : state.journal,
-          trackedSince: p.trackedSince || state.trackedSince,
+          // Un repère qui qualifie une valeur de la sauvegarde ne se reprend pas d'aujourd'hui : il se déduit d'elle
+          ...Object.fromEntries(SINCE_64.filter(k => restored[k] === undefined
+            && !(k === 'marginSet' && restored.marginDays !== undefined)
+            && !(k === 'daysFrom' && restored.writingDays !== undefined)
+            && !(k === 'sessionsOn' && !now.sessionsOn)).map(k => [k, now[k]])),
+          ...restored,
+          activity: isObj(restored.activity) ? restored.activity : state.activity,
+          journal: isObj(restored.journal) ? restored.journal : state.journal,
+          trackedSince: restored.trackedSince || state.trackedSince,
+          writer: { ...(isObj(restored.writer) ? restored.writer : state.writer), ...chosen },
         });
         syncTitleInput();
         saveNow(true);
         render();
       }
       toast('Sauvegarde importée.', 'success');
-      if (isObj(p.texts) && Object.keys(p.texts).length) restoreTexts(p.texts, p.images);
+      if (isObj(restored.texts) && Object.keys(restored.texts).length) restoreTexts(restored.texts, restored.images);
     } catch { toast('Ce fichier n\'est pas une sauvegarde du Journal.', 'warn'); }
   };
   reader.readAsText(file);
@@ -7283,6 +7407,7 @@ function loadWriter() {
       conf: () => state.writer,
       saveConf() { saveDebounced(); renderPrimary(); renderLive(); },
       moved: sourceMoved,
+      noted: () => Object.values(state.activity).some(v => v > 0),
       today: todayKey,
       day: () => ({ done: writtenOn(state, todayKey()), goal: _lastForecast ? _lastForecast.dailyGoal : 0 }),
       // Le document d'où vient le suivi jusqu'ici, s'il y en a un
@@ -7751,6 +7876,7 @@ function helpGo(where) {
   else if (where === 'doc') openDocxModal();
   else if (where === 'due') openDue();
   else if (where === 'privacy') openPrivacy();
+  else if (where === 'log') openLogModal();
   else if (where === 'methods') openMethods();
   else setView(where);
 }
@@ -7761,6 +7887,12 @@ function newsRead() { return lsGet(WHATSNEW_KEY) === WHATSNEW_VER || Number(stat
 function openPrivacy() {
   document.getElementById('pvRights').classList.toggle('hidden', !currentUser);
   openModal('privacyModal');
+}
+
+/** Mentions légales : qui publie, qui héberge ; lisibles sans compte, depuis l'accueil et le bas de chaque page. */
+function openLegal() {
+  closeModal('privacyModal');
+  openModal('legalModal');
 }
 
 function closeWhatsNew(next) {
@@ -7994,7 +8126,7 @@ Object.assign(window, {
   cheerFellow: id => promo.cheer(id),
   openFellow: id => promo.openFellow(id),
   // Mises à jour
-  openWhatsNew, closeWhatsNew, openPrivacy,
+  openWhatsNew, closeWhatsNew, openPrivacy, openLegal,
   // Installation
   installApp, dismissIOSBanner,
 });

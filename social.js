@@ -216,6 +216,7 @@ export function cleanMine(d) {
     bio: cleanLine(o.bio, LIMITS.bio),
     following, muted, rdv,
     online: o.online === true,       // je me montre quand je suis là, et je vois les autres
+    quiet: o.quiet === true,         // mon avancement est pour moi (gardé ici aussi : un ancien onglet ne l'efface pas)
     // p : mes publications ; t : les discussions où j'ai répondu ; f : le dernier abonnement annoncé
     seen: { p: seenPosts, t: seenTalks, f: o.seen && typeof o.seen === 'object' ? cleanLine(o.seen.f, 30) : '' },
   };
@@ -418,6 +419,7 @@ export function createSocial({ fs: F, db, uid }) {
     await saveMine({ online: !!on });
     mine.online = !!on; mineOf = me();
   }
+  async function saveQuiet(on) { await saveMine({ quiet: !!on }); mine.quiet = !!on; mineOf = me(); }
   /** Je suis là : l'heure de ma fiche, rafraîchie de temps en temps. */
   const beat = () => F.updateDoc(F.doc(db, 'profiles', me()), { updatedAt: new Date(now()).toISOString() });
   /** Les membres actifs depuis dix minutes qui ont choisi de se montrer : [{ uid, name }]. */
@@ -813,7 +815,7 @@ export function createSocial({ fs: F, db, uid }) {
   return {
     probe, loadMine, state: myState, acceptCharter, saveBio,
     feed, feedOf, getPost, newest, publish, replies, lastReply, watch, reply, removeReply, removePost, react,
-    sessions, watchSessions, rdvs, keepRdv, syncClock, saveOnline, beat, online,
+    sessions, watchSessions, rdvs, keepRdv, syncClock, saveOnline, saveQuiet, beat, online,
     follow, unfollow, followerCount, mute, unmute,
     activity, markSeen, sawTalk,
     report, isAdmin, reports, dismissReport, ban, unban, removePostsOf,

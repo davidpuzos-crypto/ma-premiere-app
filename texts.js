@@ -502,8 +502,15 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     mem.docs.clear(); mem.vers.clear();
   }
 
-  /** Supprime le texte d'un chapitre retiré du plan, partout, versions comprises. Renvoie les images qu'il montrait. */
-  async function remove(ch) {
+  /** Les versions que le compte garde pour ce chapitre, demandées au serveur : cet appareil ne les a peut-être jamais
+      vues. Échoue sans réseau : on n'efface alors rien, plutôt que de laisser des textes orphelins dans le compte. */
+  const versionsThere = async ch => (mode === 'account'
+    ? (await (fs.getDocsFromServer || fs.getDocs)(fs.collection(db, 'users', uid, 'texts', ch, 'v'))).docs.map(d => d.id) : []);
+
+  /** Supprime le texte d'un chapitre retiré du plan, partout, versions comprises. Renvoie les images qu'il montrait.
+      there : ses versions dans le compte, si on les a déjà demandées. */
+  async function remove(ch, there = null) {
+    const listed = there || await versionsThere(ch);
     const rec = await load(ch);
     const pics = new Set(rec && rec.doc ? imagesOf(rec.doc) : []);
     for (const v of await range('vers', `${uid}:${ch}:`)) {
@@ -512,7 +519,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
       await del('vers', v.k);
     }
     await del('docs', dk(ch));
-    for (const v of cleanVers(rec && rec.vers)) dropVersion(ch, v.id);
+    for (const id of new Set([...cleanVers(rec && rec.vers).map(v => v.id), ...listed])) dropVersion(ch, id);
     if (mode === 'account') inLane(() => { fs.deleteDoc(cloudDoc(ch)).catch(() => {}); });
     await lane;                                        // la suppression est partie : on peut regarder ce qui reste
     return [...pics];
@@ -551,7 +558,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
 
   return {
     open, load, save, patch, snapshot, keep, versions, version, renameVersion, removeVersion,
-    push, merge, refresh, watch, stopWatch, sync, all, setMode, wipeCloud, wipeLocal, remove, persist, imagesUsed,
+    push, merge, refresh, watch, stopWatch, sync, all, setMode, wipeCloud, wipeLocal, remove, versionsThere, persist, imagesUsed,
     get mode() { return mode; },
     get volatile() { return volatile; },
   };

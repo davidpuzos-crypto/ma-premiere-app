@@ -264,15 +264,25 @@ export function createPromo(ctx) {
     return snap;
   }
 
-  async function publishNow() {
+  /** @param {boolean} chosen la fiche vient d'être réglée ici même : ce choix-là fait foi */
+  async function publishNow(chosen = false) {
     clearTimeout(timer);
     const id = uid();
     if (!id || !me || available !== true) return false;
-    const data = snapshotOf(me);
-    const sig = JSON.stringify(data);
+    let data = snapshotOf(me);
+    let sig = JSON.stringify(data);
     if (sig === lastPublished) return true;
-    data.updatedAt = new Date().toISOString();
     try {
+      if (chosen !== true) {
+        const [there] = await Promise.all([getDoc(ref(id)), v2() ? social.loadMine() : null]);
+        if (uid() !== id || !me) return false;
+        if (!there.exists()) { me = null; lastPublished = ''; notify(); return false; }        // promo quittée ailleurs : on ne recrée rien
+        const quiet = there.data().week === '' || (v2() && social.state().quiet);
+        me = { ...me, week: quiet ? '' : week() };
+        data = snapshotOf(me);
+        sig = JSON.stringify(data);
+      }
+      data.updatedAt = new Date().toISOString();
       await setDoc(ref(id), data);
       lastPublished = sig;
       me = data;
@@ -284,6 +294,18 @@ export function createPromo(ctx) {
       warn(e);
       return false;
     }
+  }
+
+  /** Le choix « montrer ou garder » tel qu'il est maintenant sur le compte : un autre appareil a pu le changer. */
+  async function refreshChoice() {
+    const id = uid();
+    if (!id || !me || available !== true) return;
+    try {
+      const [there] = await Promise.all([getDoc(ref(id)), v2() ? social.loadMine() : null]);
+      if (uid() !== id || !me || !there.exists()) return;
+      const quiet = there.data().week === '' || (v2() && social.state().quiet);
+      me = { ...me, week: quiet ? '' : week() };
+    } catch (e) { warn(e); }
   }
 
   /** Appelé à chaque changement de mes chiffres : publication groupée, sans urgence. */
@@ -326,7 +348,8 @@ export function createPromo(ctx) {
     $('ppBio').value = me ? (me.bio || '') : '';
     $('ppKindRow').classList.toggle('hidden', !v2());
     ui.setText('ppKind', w.room);
-    act('show', me ? !keepsQuiet(me) : null);
+    touched = false;
+    showProgress(me ? !keepsQuiet(me) : null);
     need('');
     $('ppCharterRow').classList.toggle('hidden', !v2() || (!!me && me.cg === 1));
     $('ppCharter').checked = false;
@@ -337,10 +360,13 @@ export function createPromo(ctx) {
     $('ppLink').value = me ? profileLink() : '';
     renderMuted();
     ui.openModal('promoModal');
+    // On montre le choix du compte, sans toucher à ce qui vient d'être choisi ici
+    if (me) refreshChoice().then(() => { if (!touched && me) showProgress(!keepsQuiet(me)); });
   }
 
   /** Montrer son avancement, ou le garder pour soi : la question est posée à l'entrée, et la réponse se change ici. */
   let showing = null;
+  let touched = false;      // la réponse a été touchée dans la fenêtre ouverte : elle fait foi
   function showProgress(v) {
     showing = v;
     document.querySelectorAll('#ppShow .seg-btn').forEach(b => {
@@ -387,6 +413,19 @@ export function createPromo(ctx) {
     const accepting = v2() && !(me && me.cg === 1);
     if (joining && showing === null) { need('ppShow', 'Montrer votre avancement, ou le garder pour vous\u00A0? Choisissez, et c\'est fini.'); return; }
     if (accepting && joining && !$('ppCharter').checked) { need('ppCharterRow', 'Cochez cette case pour rejoindre la promo.'); return; }
+    if (!joining) {
+      // Retirée depuis un autre appareil : « Enregistrer » ne la recrée pas
+      let gone = false;
+      try { gone = !(await getDoc(ref(uid()))).exists(); } catch { /* sans réponse, l'enregistrement le dira */ }
+      if (gone) {
+        me = null; lastPublished = '';
+        ui.closeModal('promoModal');
+        notify(); render();
+        ui.toast('Votre fiche a été retirée sur un autre appareil. Rejoignez la promo pour en refaire une.', 'warn', { duration: 8000 });
+        return;
+      }
+    }
+    const chosen = joining || touched;        // sinon le choix du compte reste, même fait ailleurs
     const before = me;
     me = {
       ...(me || {}),
@@ -400,7 +439,8 @@ export function createPromo(ctx) {
       if (accepting && $('ppCharter').checked) me.cg = 1;
     }
     lastPublished = '';
-    const ok = await publishNow();
+    const ok = await publishNow(chosen);
+    if (ok && chosen && v2()) { try { await social.saveQuiet(showing === false); } catch (e) { warn(e); } }
     if (!ok) {
       me = before;
       ui.toast('Impossible d\'enregistrer votre fiche pour le moment.', 'warn');
@@ -444,7 +484,20 @@ export function createPromo(ctx) {
     joined(go);
   }
 
-  /** Supprime ma fiche, ce que j'ai laissé dans le fil et les encouragements reçus. Lève une erreur si quelque chose est resté. */
+  /** Les encouragements que j'ai envoyés ne sont notés nulle part de mon côté : on les cherche sur chaque fiche. */
+  async function takeBackCheers(id) {
+    const targets = [];
+    try { (await getDocs(collection(db, 'profiles'))).forEach(d => { if (d.id !== id) targets.push(d.id); }); }
+    catch (e) { if (e && e.code === 'permission-denied') return; throw e; }       // promo fermée : rien à reprendre
+    for (let i = 0; i < targets.length; i += 10) {
+      await Promise.all(targets.slice(i, i + 10).map(async t => {
+        const sent = doc(db, 'profiles', t, 'cheers', id);
+        if ((await getDoc(sent)).exists()) await deleteDoc(sent);
+      }));
+    }
+  }
+
+  /** Supprime ma fiche, ce que j'ai laissé dans le fil, les encouragements reçus et envoyés. Lève une erreur si quelque chose est resté. */
   async function purge() {
     const id = uid();
     if (!id || available === false) return;
@@ -457,6 +510,7 @@ export function createPromo(ctx) {
       const out = await social.purge();
       if (out.failed) throw new Error('Promo : tout n\'a pas pu être retiré du fil');
     }
+    await takeBackCheers(id);
     try { await deleteDoc(ref(id)); }
     catch (e) { if (e && e.code === 'permission-denied') return; throw e; } // promo fermée : rien à supprimer
     // Les encouragements reçus partent avec la fiche (au mieux : la fiche, elle, est déjà supprimée)
@@ -587,6 +641,7 @@ export function createPromo(ctx) {
     if (v2()) {
       if (!canWrite() || !cleanText(text, LIMITS.post)) return false;
       try {
+        lastPublished = '';                   // relire le compte : le choix a pu changer ailleurs
         if (!await publishNow()) throw new Error('fiche');
         const s = ctx.stats();
         const stats = keepsQuiet(me) ? null : { pct: s.pct, p: numIn(pages, 0, 300), streak: s.streak };
@@ -892,7 +947,15 @@ export function createPromo(ctx) {
     if (!v2()) return;
     if (pane !== 'fil') act('pane', 'fil');
     const el = $('promoText');
-    if (!el.value.trim()) { el.value = text; tag = t; if (stats) $('promoStats').checked = true; }
+    // Qui garde ses chiffres pour soi ne trouve jamais la case cochée d'avance : elle reste à toucher
+    if (!el.value.trim()) {
+      el.value = text;
+      tag = t;
+      if (stats && !keepsQuiet(me)) {
+        $('promoStats').checked = true;
+        refreshChoice().then(() => { if (keepsQuiet(me)) $('promoStats').checked = false; });
+      }
+    }
     composing = true;
     renderComposer();
     el.focus({ preventScroll: true });
@@ -1290,7 +1353,13 @@ export function createPromo(ctx) {
     t.stop = social.watch(t.id, {
       post(p) {
         if (talk !== t) return;
-        if (!p) { ui.toast(t.post.room ? 'Ce salon vient de fermer.' : 'Cette publication vient d\'être supprimée.', ''); dropFromFeed(t.id); return; }
+        if (!p) {
+          const r = ctx.chrono.room();
+          ui.toast(r && r.id === t.id ? 'L\'annonce de ce salon n\'est plus là. Votre chrono, lui, continue.' : t.post.room ? 'Ce salon vient de fermer.' : 'Cette publication vient d\'être supprimée.', '');
+          ensemble.dropped(t.post);
+          dropFromFeed(t.id);
+          return;
+        }
         // Le compteur ne recule pas pendant que ma réponse part
         Object.assign(t.post, p);
         paintLike(t.post);
@@ -1612,6 +1681,7 @@ export function createPromo(ctx) {
     if (!confirm(`Masquer ${name} ?\n\nVous ne verrez plus ses publications ni ses réponses. ${name} n'en saura rien. Pour revenir en arrière : « Ma fiche », en bas.`)) return;
     try { await social.mute(target, name); }
     catch (e) { warn(e); ui.toast('Impossible pour le moment.', 'warn'); return; }
+    ensemble.muted(target).catch(warn);
     ui.toast(`${name} est masqué·e.`, '');
     if (talk && talk.post.uid === target) ui.closeModal('talkModal'); else renderReplies();
     render();
@@ -1917,7 +1987,7 @@ export function createPromo(ctx) {
   const nameIn = id => { const p = byId(id); return p ? p.name : 'ce membre'; };
 
   const ACTIONS = {
-    show: showProgress,
+    show: v => { touched = true; showProgress(v); },
     room: setRoom, pane: setPane, tag: setTag, count: renderComposer,
     refresh, more: () => loadFeed({ more: true }), peek,
     compose, like, talk: openTalk, tap, full: fullText, answer, reply, toEnd, reportProfile,

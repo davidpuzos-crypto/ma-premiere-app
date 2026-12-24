@@ -69,7 +69,7 @@ export function createDue(ctx) {
   function suggested() {
     const s = ctx.state();
     const want = proofDays({ ...s, deadline: d.deadline, marginDays: mine ? s.marginDays : null }, todayKey());
-    if (mine && want === s.marginDays) return want;
+    if (!mine || want === s.marginDays) return want;      // calculé : la valeur exacte, sans l'arrondir aux choix de la liste
     return MARGINS.filter(m => m === 0 || m < left()).reduce((best, m) => (Math.abs(m - want) < Math.abs(best - want) ? m : best), 0);
   }
 
@@ -254,8 +254,8 @@ export function createDue(ctx) {
     const [n, rest] = p.is === 'ok' ? dayPace(p.perDay, p.perWeek, d.writingDays.length, fmt1) : [];
     closeModal('dueModal');
     ctx.apply({
-      deadline: d.deadline, deadlineMonth: d.deadlineMonth, marginDays: d.marginDays, marginSet: true, dailyGoal: null,
-      writingDays: next.writingDays, slots: next.slots, sessionTime: next.sessionTime, sessionMinutes: next.sessionMinutes,
+      deadline: d.deadline, deadlineMonth: d.deadlineMonth, marginDays: mine ? d.marginDays : s.marginDays, marginSet: mine, dailyGoal: null,
+      writingDays: next.writingDays, daysFrom: next.daysFrom, slots: next.slots, sessionTime: next.sessionTime, sessionMinutes: next.sessionMinutes,
       pauses: next.pauses, extraDays: next.extraDays, sessions: next.sessions,
     }, n ? `C'est noté : ${n} ${rest}.` : `${ctx.words().dl.saved}.`);
   }

@@ -280,7 +280,7 @@ Le compte inscrit dans `admins` voit un bouton « Modération » dans la promo :
 | `users/{uid}/texts/{chapitre}` | Le texte d'un chapitre écrit dans l'éditeur, si la personne garde ses textes dans son compte | la personne | la personne |
 | `users/{uid}/texts/{chapitre}/v/{id}` | Une version gardée de ce texte (trente au plus par chapitre) | la personne | la personne |
 | `users/{uid}/images/{id}` | Une image d'un de ces textes (700 Ko au plus, 10 Mo par compte), et `_index`, la place qu'elles prennent | la personne | la personne |
-| `users/{uid}/social/…` | Abonnements, membres masqués, ce qui a déjà été vu, où l'on a répondu et réagi | la personne | la personne |
+| `users/{uid}/social/…` | Abonnements, membres masqués, ce qui a déjà été vu, où l'on a répondu et réagi, et les choix « pour moi » ou « en ligne » (un autre appareil les relit avant de republier la fiche) | la personne | la personne |
 | `profiles/{uid}` | La fiche publique de la promo | tout le monde par le lien, la liste pour les personnes connectées | la personne |
 | `profiles/{uid}/cheers/{from}` | Un encouragement reçu | personnes connectées | celle qui encourage |
 | `profiles/{uid}/followers/{from}` | Un abonnement reçu | personnes connectées | celle qui s'abonne |
@@ -326,6 +326,12 @@ cd tests && npm install && npm run rules
 ```
 
 Les règles de `firestore.rules` face au vrai moteur de règles, sur l'émulateur local de Firestore (Java requis), puis `social.js` lui-même face à ces règles : publier, répondre, réagir, suivre, signaler, modérer, partir. Si les tests de navigateur ont tourné juste avant, les écritures réellement faites par l'application y sont rejouées.
+
+## Mentions légales et confidentialité
+
+La fenêtre « Mentions légales » (`#legalModal` dans `index.html`) nomme la personne qui publie, à titre personnel, et les deux hébergeurs, avec leurs adresses et le téléphone de l'hébergeur du site (le numéro que GitHub a déclaré au bureau américain du droit d'auteur : GitHub n'a pas d'assistance par téléphone). La loi (LCEN, article 1-1) permet à une personne qui publie sans activité professionnelle de ne pas afficher son domicile ni son téléphone, à condition d'avoir donné son identité complète à l'hébergeur : vérifier que le compte GitHub qui héberge le site la porte bien. À revoir dès que le site devient une activité (vente, publicité, dons réguliers, société).
+
+La fenêtre « Confidentialité » (`#privacyModal`) dit qui répond des données, ce qui est enregistré, où, pourquoi, combien de temps et les droits de chacun. Elle doit rester vraie : tout ce qui est désormais enregistré dans un compte ou montré aux autres membres s'y ajoute.
 
 ## Référencement
 

@@ -295,7 +295,7 @@
         <div class="auth-error" id="authError" role="alert"></div>
       </div>
 
-      <p class="auth-free">Vos textes et vos pages restent privés. <button type="button" class="link-btn" onclick="openPrivacy()">Confidentialité</button></p>
+      <p class="auth-free">Vos textes et vos pages restent privés. <span class="nw"><button type="button" class="link-btn" onclick="openPrivacy()">Confidentialité</button> · <button type="button" class="link-btn" onclick="openLegal()">Mentions légales</button></span></p>
     </main>
   </div>
 </div>
@@ -608,7 +608,7 @@
 
     <footer class="colophon">
       <p>Le Journal de Bord. Pour écrire et voir avancer vos mémoires, thèses, rapports et livres, une page après l'autre.</p>
-      <p><a href="https://www.instagram.com/journal.dune.pdh.entrepreneuse/" target="_blank" rel="noopener noreferrer">@journal.dune.pdh.entrepreneuse</a> · <button type="button" class="link-btn" onclick="openPrivacy()">Confidentialité</button> · © 2026</p>
+      <p><a href="https://www.instagram.com/journal.dune.pdh.entrepreneuse/" target="_blank" rel="noopener noreferrer">@journal.dune.pdh.entrepreneuse</a> · <span class="nw"><button type="button" class="link-btn" onclick="openPrivacy()">Confidentialité</button> · <button type="button" class="link-btn" onclick="openLegal()">Mentions légales</button></span> · © 2026</p>
     </footer>
   </div><!-- /app-main -->
 
@@ -1202,7 +1202,7 @@
         <summary>Comment mes pages sont-elles comptées&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
         <p>De trois façons, au choix. Vous écrivez ici, et le compte se fait tout seul. Vous restez dans Word ou Google Docs, et le Journal lit votre document. Ou vous notez vos pages avec «&nbsp;+1&nbsp;page&nbsp;».</p>
         <p>Une image allonge votre texte, mais pas votre journée&nbsp;: seul ce que vous écrivez compte dans «&nbsp;Aujourd'hui&nbsp;».</p>
-        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('write')">Écrire ici</button><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('doc')">Suivre mon document</button></p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('write')">Écrire ici</button><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('doc')">Suivre mon document</button><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('log')">Noter des pages</button></p>
       </details>
       <details class="help-q">
         <summary>Combien de pages écrire par jour&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
@@ -1254,10 +1254,12 @@
     <h2 id="pvTitle">Confidentialité</h2>
     <p class="modal-sub">En clair, et sans note de bas de page.</p>
     <dl class="pv-list">
+      <div><dt>Qui répond de vos données</dt>
+        <dd>David Puzos, qui tient le Journal (voir les <button type="button" class="link-btn" onclick="openLegal()">mentions légales</button>). Pour toute demande, écrivez sur Instagram, en bas de cette fenêtre.</dd></div>
       <div><dt>Ce qui est enregistré</dt>
-        <dd>Votre adresse email (pour vous connecter), ce que vous rédigez (thèse, mémoire, livre…), les titres de votre plan, vos nombres de pages et de mots (pour chacun de vos projets), ce que vous mettez dans votre calendrier (échéance, séances, rendez-vous, pauses, notes), votre défi quotidien et les jours où il est réussi, les heures où vous avez écrit (quand vous lancez le chrono, écrivez ici ou que le Journal suit votre Google Doc en direct), et la date de votre dernière visite.</dd></div>
+        <dd>Votre adresse email (pour vous connecter), et votre nom et votre photo Google si vous passez par Google, ce que vous rédigez (thèse, mémoire, livre…), les titres de votre plan, vos nombres de pages et de mots (pour chacun de vos projets), ce que vous mettez dans votre calendrier (échéance, séances, rendez-vous, pauses, notes), votre défi quotidien et les jours où il est réussi, les heures où vous avez écrit (quand vous lancez le chrono, écrivez ici ou que le Journal suit votre Google Doc en direct), et la date de votre dernière visite.</dd></div>
       <div><dt>Où</dt>
-        <dd>Le site est hébergé par GitHub Pages. Vos données sont chez Firebase, un service de Google, dans un espace rattaché à votre compte&nbsp;: aucun autre membre ne peut l'ouvrir.</dd></div>
+        <dd>Le site est hébergé par GitHub Pages. Vos données sont chez Firebase, un service de Google, dans un espace rattaché à votre compte&nbsp;: aucun autre membre ne peut l'ouvrir. Comme sur tout site, les hébergeurs notent l'adresse IP des visiteurs, pour la sécurité. GitHub et Google sont des sociétés américaines&nbsp;: votre connexion, notamment, est traitée aux <span class="nw">États-Unis</span>, dans le cadre de protection reconnu par l'Union européenne (Data Privacy Framework).</dd></div>
       <div><dt>Les textes écrits ici</dt>
         <dd>L'éditeur est facultatif. Si vous l'utilisez, vos textes sont gardés dans votre compte&nbsp;: ils vous suivent d'un appareil à l'autre, avec leurs images et jusqu'à trente versions par chapitre. Vous pouvez à tout moment choisir de ne les garder que sur votre appareil («&nbsp;Écrire&nbsp;», sous la liste de vos textes)&nbsp;: ils ne sont alors envoyés nulle part. Ils servent à vous être rendus et à compter vos pages, à rien d'autre, et la promo ne les voit jamais. Comme dans tout service en ligne, la personne qui gère le Journal a un accès technique à ce qui est enregistré dans les comptes&nbsp;: elle ne lit pas vos textes, sauf si vous lui demandez de l'aide. Une image est réduite sur votre appareil, et le lieu ou la date qu'une photo garde en elle sont retirés. Un texte, une version ou un compte supprimés sont effacés de la base, avec leurs images.</dd></div>
       <div><dt>Votre document</dt>
@@ -1266,6 +1268,10 @@
         <dd>Elle est facultative, sous pseudonyme et réservée aux personnes de 15 ans ou plus. Si vous la rejoignez, les autres membres voient votre pseudonyme, votre type d'écrit, votre présentation, votre domaine et votre année si vous les indiquez, et ce que vous y laissez&nbsp;: publications, réponses, réactions, encouragements, abonnements. Si vous choisissez de montrer votre avancement, ils voient aussi votre pourcentage (celui du projet de votre choix si vous en avez plusieurs), vos pages de la semaine, vos jours de suite et votre calendrier de régularité. Si vous entrez dans un salon d'écriture, ou si vous vous inscrivez à un rendez-vous, ils voient que vous y êtes. Ils ne vous voient «&nbsp;en ligne&nbsp;» que si vous l'avez demandé, et cela s'arrête au même endroit. Jamais votre nom, votre adresse, votre titre, votre plan, vos textes ni vos notes privées. Votre fiche se consulte par son lien, même sans compte. Un signalement est lu par la personne qui gère le Journal, avec l'identifiant de votre compte. Vous pouvez supprimer chaque publication&nbsp;; quitter la promo supprime la fiche et tout ce que vous y avez laissé. Votre compte garde aussi, pour vous seul·e, les membres que vous avez masqués, vos rendez-vous d'écriture et les discussions où vous avez répondu, pour vous en montrer la suite.</dd></div>
       <div><dt>Sur votre appareil</dt>
         <dd>Quelques réglages (la dernière partie travaillée, l'endroit où vous en étiez dans vos textes, ce que vous écrivez, votre grille de bingo), une copie de votre journal, des textes écrits ici et de leurs images pour travailler sans réseau, les empreintes de votre document et, sur Chrome ou Edge, le lien vers votre document. Sur un ordinateur partagé, déconnectez-vous en cochant «&nbsp;Effacer cette copie&nbsp;». Les empreintes servent à distinguer ce que vous avez écrit, retravaillé ou coupé&nbsp;: ce sont des nombres, un par phrase, qui ne permettent pas de relire votre texte et ne quittent pas cet appareil.</dd></div>
+      <div><dt>Pourquoi, et combien de temps</dt>
+        <dd>Pour vous rendre le service que vous demandez, tant que votre compte existe. La promo repose sur votre accord, que vous reprenez en la quittant. Supprimer votre compte efface vos données&nbsp;; Google peut mettre jusqu'à 180 jours à les retirer de ses copies de secours. Un signalement envoyé à la modération reste jusqu'à ce qu'elle l'ait traité.</dd></div>
+      <div><dt>Vos droits</dt>
+        <dd>Voir, corriger, récupérer et effacer vos données&nbsp;: une fois connecté·e, les boutons en bas de cette fenêtre le font tout de suite pour l'essentiel. Pour le reste, y compris dire ce qu'elles deviendront après vous, écrivez&nbsp;: réponse sous un mois. Vous pouvez aussi saisir la CNIL (cnil.fr). Seul le compte est obligatoire (une adresse et un mot de passe, ou Google)&nbsp;; tout le reste est facultatif.</dd></div>
       <div><dt>Ce qu'il n'y a pas</dt>
         <dd>Ni publicité, ni revente de données, ni traceur publicitaire.</dd></div>
       <div><dt>Les photos</dt>
@@ -1282,6 +1288,27 @@
     <p class="form-hint pv-contact">Une question&nbsp;? Écrivez sur Instagram&nbsp;: <a href="https://www.instagram.com/journal.dune.pdh.entrepreneuse/" target="_blank" rel="noopener noreferrer">@journal.dune.pdh.entrepreneuse</a>.</p>
     <div class="modal-actions">
       <button type="button" class="btn btn-primary" onclick="closeModal('privacyModal')">Fermer</button>
+    </div>
+  </div>
+</div>
+
+<!-- Mentions légales : qui publie, qui héberge. Une personne seule, à titre personnel ; à revoir si le site devient une
+     activité (vente, publicité, société) : voir README, « Mentions légales ». -->
+<div class="modal-overlay hidden" id="legalModal" role="dialog" aria-modal="true" aria-labelledby="lgTitle">
+  <div class="modal">
+    <h2 id="lgTitle">Mentions légales</h2>
+    <dl class="pv-list">
+      <div><dt>Édition et direction de la publication</dt>
+        <dd>David Puzos, à titre personnel.</dd></div>
+      <div><dt>Hébergement du site</dt>
+        <dd>GitHub Pages, un service de GitHub, Inc.<br>88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, <span class="nw">États-Unis</span><br>Téléphone : <span class="nw">+1 415 735 4488</span></dd></div>
+      <div><dt>Hébergement des comptes et des données</dt>
+        <dd>Firebase, un service de Google Cloud France<br>8 rue de Londres, 75009 Paris</dd></div>
+      <div><dt>Contact</dt>
+        <dd>Sur Instagram, <a href="https://www.instagram.com/journal.dune.pdh.entrepreneuse/" target="_blank" rel="noopener noreferrer">@journal.dune.pdh.entrepreneuse</a>.</dd></div>
+    </dl>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-neutral" onclick="closeModal('legalModal')">Fermer</button>
     </div>
   </div>
 </div>

@@ -579,3 +579,11 @@ html.wr-full .wr-goal { display: block; position: absolute; z-index: 1; left: 0;
 
 /* ---------- divers ---------- */
 .wr-wait { margin: 18vh auto; text-align: center; color: var(--ink-3); }
+
+/* Téléphone : sous 16 px, Safari grossit toute la page au moment d'écrire, et ne la rétrécit plus */
+@media (max-width: 899px) {
+  .wr-link .form-control, html.wr-full .wr-find .form-control { font-size: 16px; }
+  .wr:not(.paged) .wr-doc .wr-text { font-size: max(1em, 16px); }
+}
+/* Téléphone couché, clavier ouvert : les compteurs du bas laissent leur place au texte */
+@media (max-height: 480px) { html.wr-full.kb .wr-status { display: none; } }

@@ -76,13 +76,76 @@ export function createDefis(ctx) {
     if (list.length) s.time[s.chrono.day] = list;
   }
 
+  /* Un chrono rangé après coup (page rouverte, ordinateur sorti de veille) se range sur le compte tel qu'il est
+     maintenant : ce que cet appareil gardait en mémoire peut dater, et l'écrire effacerait ce qu'on a fait ailleurs. */
+  let readAt = 0;
+  let reading = null;
+  let again = 0;
+  const upToDate = () => Date.now() - readAt < 60000;
+
+  /** Ce chrono attend d'être rangé sans que personne n'ait rien demandé. */
+  function overdue(now) {
+    const c = st().chrono;
+    if (!c) return false;
+    if (wakeUp(c, now, seen(), ctx.dev()).act !== 'keep') return true;
+    if (!c.at) return false;
+    const k = clockOf(st(), now);
+    return (k.phase === 'done' || k.phase === 'over') && now - k.since > 90000;
+  }
+
+  /** Relit le compte sur le serveur, puis range. Sans réseau on attend ; seule l'absence dans l'éditeur se décompte tout
+      de suite, en n'écrivant que le chrono et ce jour : sinon ce qu'on écrit au retour ne serait pas compté. */
+  function readBack() {
+    clearTimeout(again);
+    if (reading) return;
+    const who = ctx.uid();
+    reading = ctx.fresh().then(ok => {
+      reading = null;
+      if (ctx.uid() !== who) return;
+      if (ok === true) { readAt = Date.now(); wake(); render(); return; }
+      const w = wakeUp(st().chrono, Date.now(), seen(), ctx.dev());
+      if (ok === false && w.act === 'pause') { pauseAway(w.at, true); render(); return; }
+      again = setTimeout(() => { if (overdue(Date.now())) readBack(); }, 5000);
+    });
+  }
+
+  /** Plus personne n'écrivait ici depuis « at » : le temps jusque-là est noté, le chrono attend, et le délai au bout
+      duquel il s'oublie ne part que du retour. alone : le compte n'a pas pu être relu, seuls le chrono et ce jour sont
+      enregistrés. */
+  function pauseAway(at, alone) {
+    const s = st();
+    const was = { ...s.chrono };
+    keep(at);
+    s.chrono.at = 0;
+    s.chrono.off = Date.now();
+    const save = () => { if (alone) { ctx.alone(was.day); render(); } else ctx.changed(); };
+    save();
+    const d = new Date(at);
+    toast(typo(`Chrono en pause depuis ${fmtHour(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`)} : la page était fermée.`), '', {
+      key: 'chrono', duration: 12000,
+      action: { label: 'Compter ce temps', fn: () => { const c = st().chrono; if (c && !c.at && c.day === was.day) { c.at = at; c.off = 0; ctx.set(seenKey(), String(Date.now())); save(); } } },
+    });
+  }
+
+  /** Le chrono est arrivé au bout sans avoir pu être rangé (page rouverte, veille) : un geste le range à l'heure où il
+      s'est arrêté, jamais à maintenant. Rend true s'il vient de l'être. */
+  function settle() {
+    const c = st().chrono;
+    if (!c || !c.at || c.room) return false;
+    const k = clockOf(st(), Date.now());
+    if (k.phase !== 'done' && k.phase !== 'over') return false;
+    finish(k);
+    return true;
+  }
+
   /** Lance le chrono, ou le reprend. more : minutes en plus, une fois le défi réussi. */
   function start(more = 0) {
     const s = st();
     const now = Date.now();
     if (inRoom()) { ctx.room.open(); return; }
-    wake();
-    if (s.chrono && !s.chrono.at) { s.chrono.at = now; s.chrono.off = 0; }
+    wake(true);
+    settle();
+    if (s.chrono && !s.chrono.at) { s.chrono.at = now; s.chrono.off = 0; s.chrono.dev = ctx.dev(); }
     else if (!s.chrono) {
       const today = todayKey();
       const secs = secondsOn(s, today, now);
@@ -103,6 +166,8 @@ export function createDefis(ctx) {
   }
 
   function pause() {
+    wake(true);
+    if (settle()) return;
     const s = st();
     if (!s.chrono || !s.chrono.at) return;
     const now = Date.now();
@@ -115,6 +180,8 @@ export function createDefis(ctx) {
 
   /** On s'arrête là pour aujourd'hui : le temps écrit reste. */
   function stop() {
+    wake(true);
+    if (settle()) return;
     const s = st();
     if (!s.chrono) return;
     if (s.chrono.at) keep(Date.now());
@@ -131,9 +198,10 @@ export function createDefis(ctx) {
 
   /** J'entre dans un salon { id, name, start, len } : son chrono prend la place du mien, dont le temps reste noté. */
   function enter(room) {
+    wake(true);
     const s = st();
     const now = Date.now();
-    if (s.chrono && s.chrono.at) keep(now);
+    if (!settle() && s.chrono && s.chrono.at) keep(now);
     const today = todayKey();
     s.chrono = cleanChrono({ day: today, at: now, off: 0, goal: minutesOf(today) * 60, where: s.daily.where || ctx.where(), dev: ctx.dev(), room });
     fresh = false;
@@ -218,6 +286,7 @@ export function createDefis(ctx) {
     const s = st();
     const today = todayKey();
     if (!s.daily.on || s.chrono || isWon(today) || secondsOn(s, today, Date.now()) < minutesOf(today) * 60) return;
+    if (!ctx.current()) return;          // une copie qui date ne décide de rien
     win(today);
     ctx.changed(true);
     cheer(today);
@@ -226,26 +295,20 @@ export function createDefis(ctx) {
   /** Signe de vie : si la page se ferme pendant qu'on écrit ici, on saura jusqu'à quand compter. */
   function beat(now) {
     const c = st().chrono;
-    if (c && c.at && c.dev === ctx.dev()) ctx.set(seenKey(), String(now));
+    // Pas de signe de vie tant qu'une absence reste à décompter : elle passerait pour du temps écrit
+    if (c && c.at && c.dev === ctx.dev() && wakeUp(c, now, seen(), ctx.dev()).act === 'keep') ctx.set(seenKey(), String(now));
   }
 
-  /** Au retour sur la page : un chrono oublié est rangé, une absence n'est pas comptée (sauf si on le demande). */
-  function wake() {
+  /** Au retour sur la page : un chrono oublié est rangé, une absence n'est pas comptée (sauf si on le demande).
+      asked : un geste de la personne, qui n'attend pas la relecture du compte. */
+  function wake(asked) {
     if (!ctx.uid()) return;
     const s = st();
     const w = wakeUp(s.chrono, Date.now(), seen(), ctx.dev());
+    if (w.act === 'keep') return;
+    if (!asked && !upToDate()) { readBack(); return; }
     if (w.act === 'close') { s.chrono = null; ctx.changed(true); }
-    if (w.act !== 'pause') return;
-    const was = { ...s.chrono };
-    keep(w.at);
-    s.chrono.at = 0;
-    s.chrono.off = w.at;
-    ctx.changed();
-    const d = new Date(w.at);
-    toast(typo(`Chrono en pause depuis ${fmtHour(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`)} : la page était fermée.`), '', {
-      key: 'chrono', duration: 12000,
-      action: { label: 'Compter ce temps', fn: () => { const c = st().chrono; if (c && !c.at && c.day === was.day) { c.at = w.at; c.off = 0; beat(Date.now()); ctx.changed(); } } },
-    });
+    if (w.act === 'pause') pauseAway(w.at);
   }
 
   /** Un passage : chaque seconde quand on regarde, à l'heure des changements sinon. */
@@ -255,6 +318,17 @@ export function createDefis(ctx) {
     const c = st().chrono;
     if (!c) { phase = ''; paint(null); hold(false); return; }
     const now = Date.now();
+    // Page rouverte, ou minuterie en retard après une veille : avant de compter quoi que ce soit, on relit le compte
+    if (overdue(now)) {
+      if (!upToDate()) {
+        readBack();
+        const end = clockOf(st(), now);
+        if (wakeUp(c, now, seen(), ctx.dev()).act === 'keep' && (end.phase === 'done' || end.phase === 'over')) paint(end);
+        timer = setTimeout(tick, 5000);
+        return;
+      }
+      if (wakeUp(c, now, seen(), ctx.dev()).act !== 'keep') { wake(); return; }
+    }
     const k = clockOf(st(), now);
     if (k.phase === 'done' || k.phase === 'over') { if (c.room) roomOver(k); else finish(k); return; }
     beat(now);
@@ -383,16 +457,18 @@ export function createDefis(ctx) {
       const today = todayKey();
       wr.classList.toggle('hidden', !on && !d.on);
       wr.classList.toggle('is-on', on && k.phase === 'work');
-      wr.innerHTML = on ? `${icon(room ? 'users' : k.phase === 'work' ? 'pause' : 'play', 'ic-sm')}<span>${esc(typo(text))}</span>`
+      wr.innerHTML = on ? `${icon(room ? 'users' : k.phase === 'work' ? 'pause' : k.phase === 'done' || k.phase === 'over' ? 'check' : 'play', 'ic-sm')}<span>${esc(typo(text))}</span>`
         : isWon(today) ? `${icon('check', 'ic-sm')}<span>Défi réussi</span>` : `${icon('play', 'ic-sm')}<span>Chrono</span>`;
-      const act = !on ? (isWon(today) ? 'Voir le défi du jour' : 'Lancer le chrono du défi') : room ? 'Revenir au salon' : k.phase === 'work' ? 'Mettre le chrono en pause' : 'Reprendre le chrono';
+      const act = !on ? (isWon(today) ? 'Voir le défi du jour' : 'Lancer le chrono du défi') : room ? 'Revenir au salon'
+        : k.phase === 'work' ? 'Mettre le chrono en pause' : k.phase === 'done' || k.phase === 'over' ? 'Noter ce temps' : 'Reprendre le chrono';
       wr.setAttribute('aria-label', typo(on ? `${act}. ${text}` : act));
       wr.title = act;
       // En plein écran (téléphone), le temps est sous le titre du texte et un filet avance sous la barre
       $('wrChapC').textContent = on ? `${typo(text.replace('moins d\'une minute', `<${NB}1${NB}min`))} · ` : '';      // la place y est comptée
       $('wrGoal').style.setProperty('--part', clamp(part, 0, 1).toFixed(3));
     }
-    ctx.title(!on ? '' : k.phase === 'work' ? (room ? text : `${said(k.secs)} sur ${said(k.goal)}`) : k.phase === 'rest' ? 'Pause' : room ? 'Salon d\'écriture' : 'Chrono en pause');
+    ctx.title(!on ? '' : k.phase === 'work' ? (room ? text : `${said(k.secs)} sur ${said(k.goal)}`) : k.phase === 'rest' ? 'Pause' : room ? 'Salon d\'écriture'
+      : k.phase === 'done' || k.phase === 'over' ? 'Chrono terminé' : 'Chrono en pause');
     ctx.line();
   }
 
@@ -450,6 +526,11 @@ export function createDefis(ctx) {
     }
     if (c) {
       const eve = c.day !== today ? 'Cette soirée compte pour hier. ' : '';
+      if (k.phase === 'done' || k.phase === 'over') {
+        // Arrivé au bout pendant que la page était fermée ou en veille : il attend que le compte soit relu
+        const when = c.day === today ? "aujourd'hui" : `pour le ${new Date(c.day + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}`;
+        return { num: fmtClock(k.secs), unit: `sur ${goal}`, title: k.phase === 'done' ? 'Temps atteint' : 'Journée terminée', sub: `${said(k.secs)} d'écriture ${when}.`, acts: btn('stop', 'Noter ce temps', 'btn-primary btn-lg', 'check'), look: 'is-off' };
+      }
       if (k.phase === 'pause') {
         return { num: fmtClock(k.secs), unit: `sur ${goal}`, title: 'En pause', sub: `${eve}${said(k.secs)} d'écriture, c'est gardé.`, acts: btn('start', 'Reprendre', 'btn-primary btn-lg', 'play') + btn('stop', 'Terminer', 'btn-lg df-ghost'), look: 'is-off' };
       }
@@ -544,6 +625,7 @@ export function createDefis(ctx) {
     if (!s.daily.on) return null;
     if (k.phase === 'work') return { icon: 'clock', text: `Chrono en cours : ${said(k.secs)} sur ${said(k.goal)}` };
     if (k.phase === 'rest' || k.phase === 'pause') return { icon: 'pause', text: `Chrono en pause : ${said(k.secs)} sur ${said(k.goal)}` };
+    if (k.phase === 'done' || k.phase === 'over') return { icon: 'check', text: `Chrono terminé : ${said(k.secs)} d'écriture` };
     if (isWon(today)) return { icon: 'check', text: `Défi du jour réussi : ${said(k.secs)} d'écriture` };
     const slot = sessionOn(s, today);
     if (k.secs >= 60) return { icon: 'clock', text: `Défi du jour : ${said(k.secs)} sur ${said(k.goal)}` };
@@ -595,7 +677,7 @@ export function createDefis(ctx) {
   function plan(time) {
     const s = st();
     const g = sessionGroups(s)[0];
-    if (!s.sessionsOn || !g || g.time !== time) setSlots(s, 'all', time, g ? g.minutes : s.sessionMinutes);
+    if (!s.sessionsOn || !g || g.time !== time) setSlots(s, 'all', time, g ? g.minutes : s.sessionMinutes, true);
     s.sessionsOn = true;
     placeExtras(s);
   }
@@ -605,8 +687,11 @@ export function createDefis(ctx) {
     const v = clamp(Math.round(m), SESSION_MIN, SESSION_MAX);
     s.sessionMinutes = v;
     s.slots = s.slots.map(x => [x[0], x[1], v]).filter(x => x[1] !== s.sessionTime);
-    // Le chrono en route suit le nouveau temps visé
-    if (s.chrono && s.chrono.day === todayKey()) s.chrono.goal = minutesOf(s.chrono.day) * 60;
+    // Le chrono en route suit le nouveau temps visé, sans reprendre les minutes déjà écrites
+    if (s.chrono && s.chrono.day === todayKey()) {
+      if (s.chrono.at && !s.chrono.room) { wake(true); if (!settle() && s.chrono && s.chrono.at) { keep(Date.now()); s.chrono.at = Date.now(); } }
+      if (s.chrono) s.chrono.goal = minutesOf(s.chrono.day) * 60;
+    }
   }
 
   /* ---------- Les gestes ---------- */
@@ -631,7 +716,7 @@ export function createDefis(ctx) {
     more: () => start(15),
     room: () => ctx.room.open(),
     roomLeave: () => ctx.room.leave(),
-    skip: () => { const s = st(); if (s.chrono && s.chrono.at && !inRoom()) { keep(Date.now()); s.chrono.at = Date.now(); phase = 'work'; ctx.changed(); } },
+    skip: () => { wake(true); if (settle()) return; const s = st(); if (s.chrono && s.chrono.at && !inRoom()) { keep(Date.now()); s.chrono.at = Date.now(); phase = 'work'; ctx.changed(); } },
     pause: () => pause(),
     stop: () => stop(),
     write: () => ctx.write(),
@@ -640,7 +725,13 @@ export function createDefis(ctx) {
     joker: () => ctx.joker(),
     log: () => ctx.log().go(),
     share: () => { const k = clockOf(st(), Date.now()); const n = ctx.streak().count; ctx.share.go(typo(`Défi réussi : ${said(k.secs)} d'écriture aujourd'hui${n > 1 ? `, ${n} jours de suite` : ''}.`)); },
-    settings: () => openSettings(),
+    settings: () => {
+      // Pas encore de défi ni de séance : la durée choisie sur la carte suit dans les réglages
+      const s = st();
+      const on = !s.daily.on && !s.sessionsOn && $('dfHero') && $('dfHero').querySelector('.df-dur.on');
+      if (on) { setMinutes(wish || Number(on.dataset.v)); ctx.changed(true); }
+      openSettings();
+    },
     export: () => { if (!st().sessionsOn) { plan(hour || likelyHour(st())); ctx.changed(true); } closeModal('defiModal'); ctx.exportDays(); },
     dur: v => { setMinutes(Number(v)); if (!st().daily.on) wish = Number(v); ctx.changed(true); renderSettings(); },
     wd: v => {
@@ -665,6 +756,7 @@ export function createDefis(ctx) {
       const s = st();
       const restore = ctx.undo();
       if (!inRoom()) {
+        settle();
         if (s.chrono && s.chrono.at) keep(Date.now());
         s.chrono = null;
       }
@@ -680,6 +772,7 @@ export function createDefis(ctx) {
   /** Les pauses changent pendant que le chrono tourne : ce qui est écrit est noté, et on repart de maintenant. */
   function pace() {
     const s = st();
+    settle();
     if (s.chrono && !s.chrono.room) {
       if (s.chrono.at) { keep(Date.now()); s.chrono.at = Date.now(); }
       s.chrono.work = s.daily.work;
@@ -700,7 +793,7 @@ export function createDefis(ctx) {
       const box = el.closest('.ag-slot');
       const time = box.querySelector('[data-set="time"]').value;
       if (!/^\d{2}:\d{2}$/.test(time)) return;           // heure effacée : on garde la précédente
-      setSlots(s, el.dataset.v, time, clamp(parseInt(box.querySelector('[data-set="dur"]').value, 10) || 60, SESSION_MIN, SESSION_MAX));
+      setSlots(s, el.dataset.v, time, clamp(parseInt(box.querySelector('[data-set="dur"]').value, 10) || 60, SESSION_MIN, SESSION_MAX), true);
       s.sessionsOn = true;
       placeExtras(s);
       ctx.changed(true);
@@ -780,6 +873,7 @@ export function createDefis(ctx) {
   box.addEventListener('change', onSet);
   // Un champ que l'on règle n'est pas redessiné sous les doigts : la fenêtre se met à jour quand on en sort
   box.addEventListener('focusout', () => setTimeout(() => { if ($('dfSet')._late) renderSettings(); }, 0));
+  window.addEventListener('online', () => { if (ctx.uid() && overdue(Date.now())) readBack(); });
   document.addEventListener('visibilitychange', () => {
     if (!ctx.uid()) return;
     if (!document.hidden) { wake(); render(); } else { beat(Date.now()); tick(); }
@@ -795,6 +889,9 @@ export function createDefis(ctx) {
     /** Le compte se ferme : plus rien ne tourne ici. */
     reset() {
       clearTimeout(timer);
+      clearTimeout(again);
+      readAt = 0;
+      reading = null;
       if (worker) worker.postMessage(-1);
       hold(false);
       phase = '';

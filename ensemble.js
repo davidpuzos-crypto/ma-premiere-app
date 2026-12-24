@@ -178,6 +178,7 @@ export function createEnsemble(ctx) {
     if (!ctx.canWrite()) { ctx.joinFirst(() => enter(id), 'Rejoignez la promo : votre place dans le salon suit.'); return; }
     once(async () => {
       if (!await ctx.ready()) return;
+      await setClock();
       const p = await get(id, true);
       if (!p || !p.room) { ui.toast('Ce salon n\'existe plus.', ''); hall(); return; }
       if (p.room.type === 'rdv') { await sit(p); return; }
@@ -424,7 +425,7 @@ export function createEnsemble(ctx) {
     if (v === 'plan' && !plan) plan = { days: clock.days().days, time: clock.days().time, len: 60 };
     renderHall(true);
     ui.openModal('hallModal');
-    ask(true);
+    setClock().catch(warn).then(() => { ask(true); renderHall(); });
     loadRdvs();
     loadPeople();
     pulse();
@@ -452,7 +453,7 @@ export function createEnsemble(ctx) {
         ${lengths(len, 'len')}
         <p class="form-hint">${breaks(len)}</p>
         ${act('launch', '', 'C\'est parti', `btn ${more ? 'btn-dark' : 'btn-primary'} btn-lg btn-block`, 'play')}
-        <p class="form-hint">Les membres présents sont prévenus. Si personne ne vient, l'annonce s'efface.</p>
+        <p class="form-hint">Les membres présents sont prévenus. Si personne ne vient et qu'aucun message n'y est posté, l'annonce s'efface ; votre temps d'écriture reste compté.</p>
         <p class="hl-on">${line}</p>
       </section>`;
   }
@@ -539,7 +540,7 @@ export function createEnsemble(ctx) {
       more = `<button type="button" class="df-link" data-sl="leave">Quitter le salon</button>`;
     } else {
       title = k.phase === 'wait' ? 'Ça commence bientôt' : k.phase === 'rest' ? 'C\'est la pause' : 'On écrit';
-      sub = `${there.length ? cap(names(there)) : cap(names([p.uid]))}${p.room.of ? `, au rendez-vous de ${p.room.of}` : ''}. Il reste ${mins(p.room.end - Math.max(now(), p.room.start))}.`;
+      sub = `${there.length ? cap(names(there)) : 'Personne pour le moment'}${p.room.of ? `, au rendez-vous de ${p.room.of}` : ''}. Il reste ${mins(p.room.end - Math.max(now(), p.room.start))}.`;
       acts = big('enter', 'Rejoindre', 'play', p.id);
     }
     const unit = k.phase === 'wait' ? 'début dans' : k.phase === 'rest' ? 'reprise dans' : k.until < p.room.end ? 'pause dans' : 'fin dans';
@@ -610,7 +611,7 @@ export function createEnsemble(ctx) {
     const k = phaseOf(p);
     const what = k.phase === 'wait' ? `Commence dans ${mins(p.room.start - now())}` : `Encore ${mins(p.room.end - now())}`;
     return `<div class="sl-card live"><p class="sl-line">${p.room.of ? `Au rendez-vous de ${esc(p.room.of)}` : 'On écrit ensemble'}</p>
-        <div class="sl-row">${faces(there, 3)}<span class="sl-who"><b>${what}</b><span>${there.length > 1 ? `${there.length} personnes` : 'Une personne'}</span></span>
+        <div class="sl-row">${faces(there, 3)}<span class="sl-who"><b>${what}</b><span>${there.length > 1 ? `${there.length} personnes` : there.length ? 'Une personne' : 'Personne pour le moment'}</span></span>
         ${inside(p) ? act('back', '', 'Revenir', 'btn btn-primary btn-sm') : act('enter', p.id, 'Rejoindre', 'btn btn-primary btn-sm')}</div></div>`;
   }
   /** Le premier mot d'une discussion encore vide. */
@@ -649,8 +650,16 @@ export function createEnsemble(ctx) {
     if (!ctx.me() || !ctx.isOpen()) return;
     if (document.hidden && !tells()) return;
     remind();
-    if (rooms.some(p => !p.gone && ended(p))) { rooms.forEach(p => { p.gone = ended(p); }); changed(); } else ctx.line();
+    if (rooms.some(p => !p.gone && ended(p))) { rooms.forEach(p => { p.gone = ended(p); }); changed(); } else { ctx.line(); repaint(); }
     if (!clock.busy()) ask();
+  }
+
+  /** Les cartes de salon du fil : redessinées sur place, sans rien relire. */
+  function repaint() {
+    document.querySelectorAll('#promoFeed .sl-card').forEach(el => {
+      const p = ctx.find(el.closest('[data-post]').dataset.post);
+      if (p && p.room && !el.contains(document.activeElement)) el.outerHTML = typo(cardHTML(p));
+    });
   }
 
   /** La ligne du tableau de bord : { name, text, go }, ou null. */
@@ -681,7 +690,7 @@ export function createEnsemble(ctx) {
     if (!p || !p.room) { ui.toast('Ce salon n\'existe plus. En voici d\'autres.', ''); hall(); return true; }
     if (p.room.type === 'rdv') {
       const at = rdvNow(p.room, now());
-      if (at.state === 'soon' || at.state === 'open') enter(id); else { if (!(rdvs || []).some(x => x.id === id)) rdvs = [p, ...(rdvs || [])]; hall(); }
+      if (coming(p) && (at.state === 'soon' || at.state === 'open')) enter(id); else { if (!(rdvs || []).some(x => x.id === id)) rdvs = [p, ...(rdvs || [])]; hall(); }
     } else if (ended(p)) { ui.toast('Ce salon est terminé. Le prochain peut être le vôtre.', ''); hall(); } else ctx.talk.open(id);
     return true;
   }
@@ -739,10 +748,20 @@ export function createEnsemble(ctx) {
       rdvs = rdvs && rdvs.filter(x => x.id !== p.id);
       if (social.state().rdv[p.id]) social.keepRdv(p.id, null).catch(warn);
     },
+    /** Une personne masquée : je quitte les rendez-vous qu'elle tient. */
+    async muted(target) {
+      if (!Object.keys(social.state().rdv).length) return;
+      await loadRdvs(true);
+      for (const id of Object.keys(social.state().rdv)) {
+        const p = await get(id).catch(() => null);
+        if (p && p.uid === target) { await social.react(id, '').catch(warn); await social.keepRdv(id, null).catch(warn); }
+      }
+      changed();
+    },
     /** Un nom que l'on cherchait est arrivé. */
     named: () => { head = ''; changed(); },
     /** Le fil n'a pas à montrer deux fois un salon en cours, ni un salon où il ne s'est rien passé. */
-    hides: p => !!p.room && (live().some(x => x.id === p.id) || forgotten(p, now())),
+    hides: p => !!p.room && (live().some(x => x.id === p.id) || forgotten(p, now()) || (p.room.type === 'now' && !ended(p) && !inside(p) && !present(p).length && !p.replies)),
     showing: () => { const p = inTalk(); return !!p && inside(p); },
     start() { clearInterval(slow); slow = setInterval(minute, 20000); ask(true); remind(); },
     reset() {

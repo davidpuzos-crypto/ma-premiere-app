@@ -15,7 +15,7 @@
 import {
   dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, weekday, mondayOf,
   nthWritingDay, pauseOn, jokerOn, elsewhereOn, writtenOn, reworkedOn, cutOn, bestStreak,
-  slotOf, datedSession, sessionOn, nextSession, likelyHour, cleanSessions, cleanDates, clamp, isPauseKind, SESSION_MIN, SESSION_MAX,
+  slotOf, datedSession, sessionOn, nextSession, likelyHour, cleanSessions, cleanDates, clamp, isPauseKind, SESSION_MIN, SESSION_MAX, dayExpected,
 } from './core.js';
 import { buildICS, googleCalendarUrl, byDay } from './ics.js';
 import { shortHash } from './links.js';
@@ -69,8 +69,11 @@ const durOptions = sel => [...new Set([...DURATIONS, sel])].sort((a, b) => a - b
 export const slotInputs = (time, minutes, v, ids, name) => `<label><span class="ag-lbl">Heure</span><input type="time" class="form-control" ${ids ? `id="${ids[0]}"` : ''} data-set="time" data-v="${v}" value="${time}" required aria-label="Heure${name ? ', ' + name : ''}" /></label>
       <label><span class="ag-lbl">Durée</span><select class="form-control" ${ids ? `id="${ids[1]}"` : ''} data-set="dur" data-v="${v}" aria-label="Durée${name ? ', ' + name : ''}">${durOptions(minutes)}</select></label>`;
 
+/** La séance que la semaine type prévoit ce jour-là, [heure, minutes], ou null : tant qu'on n'en a pas demandé, il n'y en a pas. */
+const weekly = (s, k) => (s.sessionsOn !== false && s.writingDays.includes(weekday(k)) && !pauseOn(s.pauses, k) ? slotOf(s, weekday(k)) : null);
+
 /** L'horaire de la semaine type, pour un jour ou pour tous. Le premier horaire est le commun, les autres sont notés par jour. */
-export function setSlots(s, v, time, minutes) {
+export function setSlots(s, v, time, minutes, starting = false) {     // starting : les séances sont annoncées à partir de maintenant
   const slots = {};
   for (let d = 0; d < 7; d++) slots[d] = v === 'all' || Number(v) === d ? [time, minutes] : slotOf(s, d);
   const first = WEEK.find(d => s.writingDays.includes(d));
@@ -79,14 +82,28 @@ export function setSlots(s, v, time, minutes) {
   s.sessionMinutes = m0;
   s.slots = v === 'all' ? [] : WEEK.filter(d => slots[d][0] !== t0 || slots[d][1] !== m0).map(d => [d, slots[d][0], slots[d][1]]);
   // Une séance posée à une date, devenue l'horaire habituel de ce jour, n'a plus de raison d'être
-  s.sessions = (s.sessions || []).filter(x => { const u = s.writingDays.includes(weekday(x.d)) && !pauseOn(s.pauses, x.d) ? slotOf(s, weekday(x.d)) : null; return !(u && u[0] === x.t && u[1] === x.m); });
+  const said = starting ? { ...s, sessionsOn: true } : s;
+  s.sessions = (s.sessions || []).filter(x => { const u = weekly(said, x.d); return !(u && u[0] === x.t && u[1] === x.m); });
 }
+
+/* Un jour décoché puis recoché le même jour retrouve son passé : sinon deux touches effaceraient les jours manqués */
+const dropped = new WeakMap();
 
 /** Les jours de la semaine où l'on écrit. L'horaire commun est celui du premier jour : on le relit après ce changement, sans toucher aux horaires choisis. */
 export function setWritingDays(s, days) {
   const was = {};
   for (let i = 0; i < 7; i++) was[i] = slotOf(s, i);
+  const had = new Set(s.writingDays);
   s.writingDays = [...days].sort((a, b) => a - b);
+  // Un jour ajouté compte à partir d'aujourd'hui : les semaines passées ne sont pas rejugées (voir core.js, expects)
+  const before = Array.isArray(s.daysFrom) ? s.daysFrom : [];
+  const today = todayKey();
+  const gone = dropped.get(s) || {};
+  for (const d of had) if (!s.writingDays.includes(d)) gone[d] = { on: today, from: before[d] || '' };
+  dropped.set(s, gone);
+  const from = [0, 1, 2, 3, 4, 5, 6].map(d => (!s.writingDays.includes(d) ? '' : had.has(d) ? before[d] || ''
+    : gone[d] && gone[d].on === today ? gone[d].from : today));
+  s.daysFrom = from.some(Boolean) ? from : [];
   if (!s.slots.length) return;
   const [t0, m0] = was[WEEK.find(y => s.writingDays.includes(y))];
   s.sessionTime = t0;
@@ -210,7 +227,7 @@ export function createAgenda(ctx) {
     const c = look(k);
     const s = st();
     const work = c.written + c.rework + (c.away ? c.away.x : 0);
-    const planned = !c.pause && s.writingDays.includes(weekday(k));
+    const planned = !c.pause && dayExpected(s, k);
     const tracked = s.trackedSince && k >= s.trackedSince;
     const cls = ['ag-cell'];
     if (monthOf(k) !== month) cls.push('out');
@@ -508,7 +525,7 @@ export function createAgenda(ctx) {
   /** Une séance à cette date : l'horaire habituel n'a pas besoin d'être noté, un autre l'est. */
   function setSession(k, time, minutes) {
     const s = st();
-    const usual = s.writingDays.includes(weekday(k)) && !pauseOn(s.pauses, k) ? slotOf(s, weekday(k)) : null;
+    const usual = weekly(s, k);
     const rest = (s.sessions || []).filter(x => x.d !== k);
     s.sessions = usual && usual[0] === time && usual[1] === minutes ? rest : cleanSessions([...rest, { d: k, t: time, m: minutes }]);
   }
@@ -546,9 +563,10 @@ export function createAgenda(ctx) {
     },
     'session-off': () => {
       const s = st();
-      const say = undoable('Séance retirée. Ce jour-là ne comptera pas dans votre série.', 'Séance remise.');
+      const skip = !!weekly(s, day);           // une séance posée à la main s'enlève sans rien changer d'autre à ce jour
+      const say = undoable(skip ? 'Séance retirée. Ce jour-là ne comptera pas dans votre série.' : 'Séance retirée.', 'Séance remise.');
       s.sessions = (s.sessions || []).filter(x => x.d !== day);
-      if (s.writingDays.includes(weekday(day)) && !pauseOn(s.pauses, day)) addPause(day, day, 'autre');
+      if (skip) addPause(day, day, 'autre');
       form = '';
       ctx.changed();
       say();

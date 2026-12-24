@@ -2,6 +2,7 @@
 // Lancer : node tests/core.test.mjs
 import assert from 'node:assert/strict';
 import * as C from '../core.js';
+import * as A from '../agenda.js';
 
 // Dates
 assert.equal(C.addDays('2026-03-28', 2), '2026-03-30'); // passage heure d'été
@@ -27,6 +28,42 @@ assert.deepEqual(C.streak(st, '2026-11-25'), { count: 5, includesToday: true });
 st.journal['2026-11-18'] = [{ n: 'lecture' }];
 assert.equal(C.streak(st, '2026-11-25').count, 6);
 assert.equal(C.bestStreak(st, '2026-11-25'), 6);
+// Ajouter le samedi ne rejuge pas les samedis passés : la série ne retombe pas (state.daysFrom)
+{
+  const day = k => [k, 1];
+  const weeks = { writingDays: [1, 2, 3, 4, 5], trackedSince: '2026-12-07', pauses: [], rework: {}, cuts: {}, journal: {}, time: {},
+    activity: Object.fromEntries(['07', '08', '09', '10', '11', '14', '15', '16', '17', '18'].map(d => day(`2026-12-${d}`))) };
+  const before = C.streak(weeks, '2026-12-21').count;                                   // lundi 21, rien encore aujourd'hui
+  const added = { ...weeks, writingDays: [1, 2, 3, 4, 5, 6], daysFrom: ['', '', '', '', '', '', '2026-12-21'] };
+  assert.deepEqual([before, C.streak(added, '2026-12-21').count, C.bestStreak(added, '2026-12-21')], [10, 10, 10]);
+  assert.equal(C.streak({ ...added, daysFrom: [] }, '2026-12-21').count, 0, 'sans ce repère, le samedi 19 coupait la série');
+  assert.equal(C.streak({ ...added, activity: { ...weeks.activity, '2026-12-21': 1 } }, '2026-12-28').count, 0, 'le samedi 26 compte, lui');
+}
+// Décocher un jour puis le recocher aussitôt ne pardonne pas les jours manqués
+{
+  const s = { writingDays: [1, 2, 3, 4, 5], daysFrom: [], slots: [], sessionTime: '09:00', sessionMinutes: 60 };
+  A.setWritingDays(s, [2, 3, 4, 5]);
+  A.setWritingDays(s, [1, 2, 3, 4, 5]);
+  assert.deepEqual(s.daysFrom, [], 'le lundi retrouve son passé');
+  A.setWritingDays(s, [1, 2, 3, 4, 5, 6]);
+  A.setWritingDays(s, [1, 2, 3, 4, 5]);
+  A.setWritingDays(s, [1, 2, 3, 4, 5, 6]);
+  assert.equal(s.daysFrom[6], C.todayKey(), 'un jour jamais coché avant ne compte que d\'aujourd\'hui');
+}
+// Le défi « séances » ne compte pas un jour ajouté qui ne fait pas partie de la cible
+{
+  const days = ['21', '22', '23', '24', '26'];
+  const cs = { writingDays: [1, 2, 3, 4, 5, 6], daysFrom: ['', '', '', '', '', '', '2026-12-27'], trackedSince: '2026-12-07', pauses: [], rework: {}, cuts: {}, journal: {}, time: {},
+    activity: Object.fromEntries(days.map(d => [`2026-12-${d}`, 1])) };
+  let seen = null;
+  for (let w = 0; w < 12 && !seen; w++) {
+    const shift = k => C.addDays(k, 7 * w);
+    const moved = { ...cs, daysFrom: cs.daysFrom.map(k => k && shift(k)), activity: Object.fromEntries(Object.entries(cs.activity).map(([k, v]) => [shift(k), v])) };
+    const c = C.weeklyChallenge(moved, shift('2026-12-27'), { dailyGoal: 1, perWeek: 4.2 });
+    if (c && c.id === 'seances') seen = c;
+  }
+  assert.deepEqual([seen.target, seen.value, seen.done], [5, 4, false], 'le samedi coché le dimanche ne remplace pas le vendredi manqué');
+}
 
 // Rythme
 const p1 = C.pace({ trackedSince: '2026-11-20', startDate: '2026-01-01', activity: { '2026-11-21': 5 } }, '2026-11-25', 100);
@@ -3323,6 +3360,7 @@ console.log('salons.js : écrire à plusieurs OK');
   assert.equal(J.isBlank(flat()), true);
   assert.equal(J.isBlank(flat({ workType: 'livre' })), true, 'avoir choisi le genre ne suffit pas');
   assert.equal(J.isBlank(thesis), false);
+  assert.equal(J.isBlank(flat({ deadline: '2026-06-30' })), false, 'une date de rendu notée : le projet n\'est pas vide, on ne l\'efface pas en partant');
   assert.deepEqual(J.totalsOf([{ subsections: [{ targetPages: 10, writtenPages: 1.1 }, { targetPages: 5, writtenPages: 0.2 }], targetPages: 99 }, { subsections: [], targetPages: 3, writtenPages: 1 }]), { total: 18, written: 2.3 });
 }
 console.log('projets.js : plusieurs projets OK');

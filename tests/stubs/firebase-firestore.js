@@ -249,6 +249,9 @@ function snap(path, pending, fromCache) {
     metadata: { hasPendingWrites: !!pending, fromCache: !!fromCache },
   };
 }
+function cached(path, d) {
+  return { id: path.split('/').pop(), ref: { path }, exists: () => true, data: () => revive(JSON.parse(JSON.stringify(d))), metadata: { hasPendingWrites: false, fromCache: true } };
+}
 function notify(path, pending) {
   known.add(path);
   (subs.get(path) || []).forEach(s => s.next(snap(path, pending, false)));
@@ -277,7 +280,8 @@ window.__fbStore = {
 };
 export function initializeFirestore() { return { kind: 'db' }; }
 export function getFirestore() { return { kind: 'db' }; }
-export async function waitForPendingWrites() { await ack(); }
+/* held : { chemin: données } — ce que le serveur a encore, tant que les écritures de cet appareil attendent d'être envoyées */
+export async function waitForPendingWrites() { while (cfg().held) await new Promise(r => setTimeout(r, 50)); await ack(); }
 export async function terminate() { window.__fbClosed = true; }
 export async function clearIndexedDbPersistence() { localStorage.setItem('__fbcleared', '1'); }
 export function persistentLocalCache(o) { return o; }
@@ -391,6 +395,12 @@ export async function getDoc(ref) {
   readFrom(ref.path);
   return snap(ref.path, false, false);
 }
+/** Une transaction lit le serveur, jamais la copie de l'appareil ; sans réseau elle échoue. Ici : lecture seule. */
+export async function runTransaction(db, fn) {
+  if (cfg().offline) { const e = new Error('Failed to get document because the client is offline.'); e.code = 'unavailable'; throw e; }
+  await new Promise(r => setTimeout(r, cfg().txDelay || cfg().serverDelay || 30));
+  return fn({ get: async ref => { checkRead('get', ref.path); readFrom(ref.path); const h = cfg().held; return h && h[ref.path] ? cached(ref.path, h[ref.path]) : snap(ref.path, false, false); } });
+}
 /** Sans réseau et sans rien compter : seulement ce que l'appareil a déjà lu. Comme le vrai SDK, une erreur sinon. */
 export async function getDocFromCache(ref) {
   if (!known.has(ref.path)) { const e = new Error('Failed to get document from cache.'); e.code = 'unavailable'; throw e; }
@@ -427,6 +437,11 @@ function run(q) {
     if (c.kind === 'limit') docs = docs.slice(0, c.n);
   }
   return docs;
+}
+/** Comme le vrai SDK : sans réseau, une erreur plutôt que la copie de l'appareil. */
+export async function getDocsFromServer(q) {
+  if (cfg().offline) { const e = new Error('Failed to get documents from server.'); e.code = 'unavailable'; throw e; }
+  return getDocs(q);
 }
 export async function getDocs(q) {
   const docs = run(q);
@@ -466,7 +481,8 @@ export function onSnapshot(ref, opts, next, error) {
   const c = cfg();
   if (c.failListen) { setTimeout(() => error({ code: c.failListen }), 50); return () => {}; }
   const here = () => (subs.get(ref.path) || []).includes(entry);
-  if (c.cacheFirst) setTimeout(() => { if (here()) next(snap(ref.path, false, true)); }, 20);
+  // stale : la copie que l'appareil avait gardée, quand elle date (le serveur, lui, a avancé)
+  if (c.cacheFirst) setTimeout(() => { if (here()) next(c.stale && c.stale[ref.path] ? cached(ref.path, c.stale[ref.path]) : snap(ref.path, false, true)); }, 20);
   if (!c.offline) setTimeout(() => { if (here()) { known.add(ref.path); next(snap(ref.path, false, false)); } }, c.serverDelay || 60);
   return () => { const arr = subs.get(ref.path) || []; const i = arr.indexOf(entry); if (i >= 0) arr.splice(i, 1); };
 }

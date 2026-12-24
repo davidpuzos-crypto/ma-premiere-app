@@ -267,6 +267,7 @@ select.form-control, .docx-settings select, .dx-map select, .wr-style {
 .email-suggest button { background: none; border: none; padding: 0; font-weight: 600; color: var(--teal-600); text-decoration: underline; text-underline-offset: 3px; }
 .auth-free { font-size: var(--f-sm); color: var(--ink-3); text-align: center; }
 .auth-free .link-btn, .colophon .link-btn { font-size: inherit; color: inherit; }
+.nw { white-space: nowrap; }
 
 .guest-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 22px 24px; text-align: center; }
 .guest-cta { margin-top: 14px; color: var(--ink-2); }
@@ -1414,6 +1415,7 @@ button.due-day.on { border-color: var(--c2); background: var(--c2); font-weight:
 .pv-list > div { padding: 11px 0; border-bottom: 1px solid var(--line); }
 .pv-list dt { margin-bottom: 2px; font-weight: 600; }
 .pv-list dd { line-height: 1.5; color: var(--ink-2); }
+.pv-list .link-btn { font-size: inherit; }
 .pv-rights { margin-top: 14px; }
 .pv-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
 .pv-contact { margin-top: 14px; }
@@ -1925,7 +1927,7 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .dx-list { max-height: none; }        /* la feuille défile en entier : pas de petite liste à faire défiler dedans */
   /* Champs de saisie : 16 px au moins, sinon l'iPhone agrandit toute la page au moment d'écrire */
   .form-control, .cal-alarm .form-control, .cal-inline.form-control, .gdoc-row .form-control,
-  .add-row .add-input, .add-row.sub .add-input, .pages-ctl .pages-input, .pages-ctl .target-input, .dl-set input,
+  .add-row .add-input, .add-row.sub .add-input, .pages-ctl .pages-input, .pages-ctl .target-input, .dl-set input, .subsection .editable,
   .docx-settings input, .docx-settings select, .dx-target input, .dx-map select, .ob-total input, .dl-set select { font-size: 16px; }
   .bingo-cell { min-height: 88px; padding: 10px 6px; font-size: var(--f-sm); line-height: 1.25; }
 

@@ -31,7 +31,9 @@ function read() {
   const all = Math.max(window.innerHeight, root.clientHeight);
   if (window.innerWidth !== wide) { wide = window.innerWidth; tall = 0; }
   tall = Math.max(tall, all);
-  if (!vv || vv.scale > 1.05) return { h: all, top: 0, kb: 0 };             // page agrandie aux doigts : on n'y touche pas
+  // Page agrandie aux doigts : on n'y touche pas. En dessous, c'est l'iPhone qui a grossi la page de lui-même sur un
+  // petit champ, et la barre d'outils doit continuer de suivre le clavier.
+  if (!vv || vv.scale > 1.3) return { h: all, top: 0, kb: 0 };
   const h = Math.round(vv.height);
   const kb = tall - h > BOARD && typing() && window.matchMedia('(pointer: coarse)').matches ? Math.round(tall - h) : 0;
   // Clavier fermé, rien n'a glissé : certaines versions d'iOS oublient de le dire

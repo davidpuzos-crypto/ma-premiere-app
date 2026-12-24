@@ -28,7 +28,7 @@ export const PROJECT_FIELDS = [
   'introLast', 'meetWeeks', 'activity', 'rework', 'cuts', 'journal', 'trackedSince', 'docFiles', 'docIgnore', 'syncLog',
 ];
 /** Les réglages de l'éditeur propres au projet ; où sont gardés les textes et la typographie valent pour tous. */
-const WRITER_OWN = ['on', 'layout', 'own', 'off'];
+const WRITER_OWN = ['on', 'asked', 'layout', 'own', 'off'];
 const ACCOUNT_ONLY = ['projects', 'proj', 'shown', 'gone'];
 
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -117,7 +117,7 @@ export function fieldPaths(payload) {
 /** Rien n'est encore rangé au plan : pas de chapitre, ou seulement celui que l'éditeur a ouvert d'office et où rien n'est écrit. */
 export const blankPlan = chapters => !chapters.length
   || (chapters.length === 1 && chapters[0].auto === true && !chapters[0].subsections.length && !(chapters[0].writtenPages > 0));
-export const isBlank = s => blankPlan(s.chapters) && !s.documentTitle && !Object.keys(s.activity).length && !Object.keys(s.journal).length && !Object.keys(s.docFiles).length;
+export const isBlank = s => blankPlan(s.chapters) && !s.documentTitle && !s.deadline && !Object.keys(s.activity).length && !Object.keys(s.journal).length && !Object.keys(s.docFiles).length;
 
 export function totalsOf(chapters) {
   let total = 0;
