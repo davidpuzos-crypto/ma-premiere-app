@@ -69,6 +69,7 @@ function dayAfter(key) {
  *   date: 'AAAA-MM-JJ'            (évènement « journée entière » ; dateEnd = dernier jour inclus d'une période)
  *   | start: 'AAAA-MM-JJ', time: 'HH:MM', minutes: 90,
  *   rrule: 'FREQ=WEEKLY;…',
+ *   exdates: ['AAAA-MM-JJ'],      (jours où la série n'a pas lieu : pauses, séances déplacées)
  *   alarms: [{ trigger: '-PT10M', text }]
  * }]
  */
@@ -100,6 +101,8 @@ export function buildICS(calName, events) {
       L.push('DTEND:' + icsLocal(ev.start, `${pad(Math.floor(endMin / 60))}:${pad(endMin % 60)}`));
     }
     if (ev.rrule) L.push('RRULE:' + ev.rrule);
+    // Une ligne par jour retiré : la forme que tous les agendas comprennent. Même heure que la série, sinon elle est ignorée.
+    if (ev.rrule && !ev.date) for (const k of ev.exdates || []) L.push('EXDATE:' + icsLocal(k, ev.time));
     L.push('SUMMARY:' + escapeText(ev.title));
     if (ev.description) L.push('DESCRIPTION:' + escapeText(ev.description));
     if (ev.url) L.push('URL:' + ev.url);

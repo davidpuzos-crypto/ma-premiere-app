@@ -6,15 +6,20 @@
 
    Un texte est un arbre { type, attrs, content, marks, text } : le
    format JSON de ProseMirror, celui dans lequel il est enregistré.
-     blocs   paragraph { align }, heading { level 1..3, id, align },
+     blocs   paragraph { align, ind }, heading { level 1..3, id, align },
              blockquote [paragraph+], bullet_list / ordered_list
              { order } [list_item+], list_item [paragraph, bloc*],
              table [table_row [table_cell ou table_header
              { colspan, rowspan, colwidth } [paragraphes, listes]]],
+             figure { id, w, align, nw, nh, alt } [légende : text*],
              scene_break, page_break
      ligne   text (marks), hard_break, footnote [text*]
-     marques link { href }, strong, em, underline, strike, sup, sub,
-             highlight
+     marques link { href }, font { name }, size { z }, color { c },
+             strong, em, underline, strike, sup, sub, highlight { color }
+
+   Une image n'est pas dans l'arbre : figure n'en garde que
+   l'identifiant, la place et la légende ; les octets sont gardés à
+   part (images.js) et remis à l'export dans book.images.
 
    Les pages sont celles d'une feuille A4 mise en page comme le
    ferait Word (pages.js) : le compte ne dépend ni de l'écran ni des
@@ -32,8 +37,28 @@ import { openZip, makeZip } from './zip.js';
 /* ------------------------------------------------------------
    MISE EN PAGE — ce que l'utilisateur règle
 ------------------------------------------------------------ */
-export const FONTS = ['Times New Roman', 'Arial', 'Georgia', 'Calibri'];
-export const SIZES = [10, 11, 12, 14];
+/**
+ * Les polices proposées portent le nom qu'elles ont dans Word : le fichier exporté s'ouvre avec la bonne. Un téléphone
+ * ou une tablette ne les a pas toutes : le site déclare alors sous le même nom un équivalent libre, de mêmes chasses
+ * quand il existe (polices.css). `alt` : ce que prend un autre logiciel, dans une page exportée.
+ */
+export const FACES = [
+  { name: 'Times New Roman', group: 'Classiques', alt: 'Times, "Liberation Serif", Tinos, serif' },
+  { name: 'Garamond', group: 'Classiques', alt: '"EB Garamond", "Adobe Garamond Pro", Georgia, serif' },
+  { name: 'Georgia', group: 'Classiques', alt: 'Gelasio, "Times New Roman", serif' },
+  { name: 'Cambria', group: 'Classiques', alt: 'Caladea, Georgia, serif' },
+  { name: 'Arial', group: 'Modernes', alt: 'Helvetica, "Liberation Sans", Arimo, sans-serif' },
+  { name: 'Calibri', group: 'Modernes', alt: 'Carlito, "Segoe UI", Arial, sans-serif' },
+  { name: 'Verdana', group: 'Modernes', alt: '"DejaVu Sans", Geneva, sans-serif' },
+  { name: 'Courier New', group: 'Machine à écrire', alt: 'Courier, "Liberation Mono", Cousine, monospace' },
+  { name: 'Atkinson Hyperlegible', group: 'Lecture facilitée', alt: 'Verdana, Arial, sans-serif' },
+  { name: 'OpenDyslexic', group: 'Lecture facilitée', alt: 'Verdana, Arial, sans-serif' },
+];
+export const FONTS = FACES.map(f => f.name);
+export const SIZES = [8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 36];
+/** Couleurs du texte (la première : celle du papier imprimé, sans marque) et du surligneur (la première : jaune). */
+export const INKS = [['', 'Noir'], ['5F6368', 'Gris'], ['B3261E', 'Rouge'], ['B45309', 'Orange'], ['2E7D32', 'Vert'], ['1565C0', 'Bleu'], ['6A3FA0', 'Violet'], ['AD1457', 'Rose']];
+export const HILITES = [['', 'Jaune', 'FFF3A3'], ['green', 'Vert', 'CFEFC7'], ['blue', 'Bleu', 'CBE6FA'], ['pink', 'Rose', 'FBD5E5']];
 export const LINES = [1, 1.15, 1.5, 2];
 export const MARGINS = [2, 2.5, 3];
 export const LAYOUT = { font: 'Times New Roman', size: 12, line: 1.5, margin: 2.5, para: 'space', align: 'justify' };
@@ -53,8 +78,15 @@ export function cleanLayout(l, kind = '') {
   };
 }
 
+/** La pile CSS d'une police. */
+export function fontStack(name) {
+  const f = FACES.find(x => x.name === name) || FACES[0];
+  return `"${f.name}", ${f.alt}`;
+}
+
 const CM = 28.3465;
-const INDENT = 35.4;        // alinéa : 1,25 cm
+export const INDENT = 35.4; // alinéa, et chaque cran de retrait : 1,25 cm
+export const MAX_IND = 8;
 const QUOTE_IN = 28.35;     // citation : 1 cm de retrait de chaque côté
 const LIST_IN = 36;         // liste : 1,27 cm par niveau, puce dans le retrait
 const CELL_LIST = 14;       // liste dans une cellule : un retrait plus court
@@ -84,14 +116,29 @@ export function sheetOf(layout) {
     // Tableau : un point de moins que le corps, interligne serré, un peu d'air autour du texte de chaque cellule
     cell: { z: Math.max(9, z - 1), lv: 1.15 },
     table: { sb: 6, sa: 10, px: 5.4, py: 3 },
+    // Image : centrée sauf choix contraire, sa légende dessous, en plus petit
+    figure: { sb: 10, sa: 12, gap: 5 },
+    caption: { z: Math.max(8, z - 2), lv: 1 },
   };
 }
+
+/** Place d'une image sur la feuille, en points : la part de la largeur choisie, sans jamais dépasser une page. */
+export function figSize(S, a) {
+  const full = S.page.w - S.page.ml - S.page.mr;
+  const tall = (S.page.h - S.page.mt - S.page.mb) * 0.86;
+  const ratio = a && a.nw > 0 && a.nh > 0 ? a.nh / a.nw : 0.66;
+  let w = full * Math.max(MIN_W, Math.min(100, Number(a && a.w) || 100)) / 100;
+  if (w * ratio > tall) w = tall / ratio;
+  return { w, h: w * ratio, pct: Math.round((w / full) * 1000) / 10 };
+}
+export const MIN_W = 10;     // largeur minimale d'une image, en % du texte
 
 /* ------------------------------------------------------------
    NETTOYAGE — un texte enregistré redevient un arbre sûr
 ------------------------------------------------------------ */
-const MARK_ORDER = ['link', 'strong', 'em', 'underline', 'strike', 'sup', 'sub', 'highlight'];
-const ALIGNS = ['left', 'center', 'right'];
+const MARK_ORDER = ['link', 'font', 'size', 'color', 'strong', 'em', 'underline', 'strike', 'sup', 'sub', 'highlight'];
+const ALIGNS = ['left', 'center', 'right', 'justify'];
+export const IMG_ID = /^[a-z0-9]{8,40}$/;
 const MAX_DEPTH = 6;
 // Caractères que ni XML ni l'éditeur n'acceptent
 const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
@@ -108,11 +155,24 @@ function cleanMarks(marks) {
   for (const m of Array.isArray(marks) ? marks : []) {
     const t = m && m.type;
     if (!MARK_ORDER.includes(t) || seen.has(t)) continue;
+    const a = m.attrs || {};
     if (t === 'link') {
-      const href = safeHref(m.attrs && m.attrs.href);
+      const href = safeHref(a.href);
       if (!href) continue;
       out.push({ type: 'link', attrs: { href } });
-    } else out.push({ type: t });
+    } else if (t === 'font') {
+      if (!FONTS.includes(a.name)) continue;
+      out.push({ type: 'font', attrs: { name: a.name } });
+    } else if (t === 'size') {
+      const z = Math.round(Number(a.z) * 2) / 2;
+      if (!(z >= 6 && z <= 72)) continue;
+      out.push({ type: 'size', attrs: { z } });
+    } else if (t === 'color') {
+      const c = String(a.c || '').toUpperCase();
+      if (!/^[0-9A-F]{6}$/.test(c) || c === '000000') continue;
+      out.push({ type: 'color', attrs: { c } });
+    } else if (t === 'highlight') out.push({ type: 'highlight', attrs: { color: HILITES.some(h => h[0] && h[0] === a.color) ? a.color : null } });
+    else out.push({ type: t });
     seen.add(t);
   }
   if (seen.has('sup') && seen.has('sub')) return out.filter(m => m.type !== 'sub');
@@ -144,13 +204,16 @@ function cleanInline(list, inNote = false) {
 
 const withContent = (node, content) => (content.length ? { ...node, content } : node);
 const alignOf = n => (n.attrs && ALIGNS.includes(n.attrs.align) ? n.attrs.align : null);
+const indOf = n => Math.max(0, Math.min(MAX_IND, Math.round(Number(n.attrs && n.attrs.ind)) || 0));
 
 function cleanBlock(n, depth) {
   if (!n || typeof n !== 'object') return [];
   const kids = Array.isArray(n.content) ? n.content : [];
   switch (n.type) {
-    case 'paragraph':
-      return [withContent({ type: 'paragraph', attrs: { align: alignOf(n) } }, cleanInline(kids))];
+    case 'paragraph': {
+      const ind = depth ? 0 : indOf(n);        // le retrait se règle au niveau du texte ; dans une liste, c'est celui de la liste
+      return [withContent({ type: 'paragraph', attrs: ind ? { align: alignOf(n), ind } : { align: alignOf(n) } }, cleanInline(kids))];
+    }
     case 'heading': {
       const level = Math.max(1, Math.min(3, Math.round(Number(n.attrs && n.attrs.level)) || 1));
       const id = n.attrs && typeof n.attrs.id === 'string' ? n.attrs.id.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) : '';
@@ -185,6 +248,19 @@ function cleanBlock(n, depth) {
       // Un tableau se pose au niveau du texte : dans une liste, une citation ou une autre cellule, il devient des paragraphes
       return depth > 0 ? blocks.flatMap(flatParas).filter(b => b.content) : blocks;
     }
+    case 'figure': {
+      const a = n.attrs || {};
+      const caption = cleanInline(kids).filter(x => x.type === 'text');
+      const fig = withContent({
+        type: 'figure',
+        attrs: {
+          id: IMG_ID.test(String(a.id || '')) ? a.id : '', w: between(a.w || 100, MIN_W, 100), align: a.align === 'left' || a.align === 'right' ? a.align : null,
+          nw: between(a.nw, 1, 20000), nh: between(a.nh, 1, 20000), alt: String(a.alt || '').replace(CONTROL, '').slice(0, 300),
+        },
+      }, caption);
+      // Sans image connue, ou dans une liste, une citation, une cellule : il reste la légende
+      return fig.attrs.id && depth === 0 ? [fig] : flatParas(fig);
+    }
     case 'scene_break':
     case 'horizontal_rule':
       return [{ type: 'scene_break' }];
@@ -199,6 +275,7 @@ function cleanBlock(n, depth) {
 function flatParas(b) {
   if (b.type === 'paragraph') return [b];
   if (b.type === 'heading') return [withContent({ type: 'paragraph', attrs: { align: null } }, b.content || [])];
+  if (b.type === 'figure') return b.content ? [{ type: 'paragraph', attrs: { align: null }, content: b.content }] : [];
   if (b.type === 'scene_break' || b.type === 'page_break') return [];
   return (b.content || []).flatMap(flatParas);
 }
@@ -324,10 +401,11 @@ export function skeleton(subs) {
 ------------------------------------------------------------ */
 /**
  * Le texte paragraphe par paragraphe, dans l'ordre :
- *   { kind: 'body' | 'h1' | 'h2' | 'h3' | 'quote' | 'item' | 'table' | 'scene' | 'page', node, depth,
- *     list: 'ul' | 'ol' | '', num, align }
- * C'est aussi l'ordre des blocs de texte dans l'éditeur (paragraphes, titres, tableaux, séparateurs). Un tableau
- * compte pour un bloc : ses cellules se lisent avec gridOf, son texte avec paras. Accepte aussi une cellule.
+ *   { kind: 'body' | 'h1' | 'h2' | 'h3' | 'quote' | 'item' | 'table' | 'figure' | 'scene' | 'page', node, depth,
+ *     list: 'ul' | 'ol' | '', num, align, ind }
+ * C'est aussi l'ordre des blocs de texte dans l'éditeur (paragraphes, titres, tableaux, images, séparateurs). Un
+ * tableau compte pour un bloc : ses cellules se lisent avec gridOf, son texte avec paras. Une image aussi : son
+ * contenu est sa légende. Accepte aussi une cellule.
  */
 export function flat(doc) {
   const out = [];
@@ -337,7 +415,7 @@ export function flat(doc) {
       case 'paragraph':
         out.push({
           kind: ctx.quote ? 'quote' : ctx.depth ? 'item' : 'body', node: n, depth: ctx.depth,
-          list: ctx.first ? ctx.list : '', num: ctx.first ? ctx.num : 0, align: alignOf(n),
+          list: ctx.first ? ctx.list : '', num: ctx.first ? ctx.num : 0, align: alignOf(n), ind: ctx.quote || ctx.depth ? 0 : indOf(n),
         });
         break;
       case 'heading':
@@ -360,6 +438,7 @@ export function flat(doc) {
         break;
       }
       case 'table': out.push({ kind: 'table', node: n, depth: 0, list: '', num: 0, align: null }); break;
+      case 'figure': out.push({ kind: 'figure', node: n, depth: 0, list: '', num: 0, align: alignOf(n) }); break;
       case 'scene_break': out.push({ kind: 'scene', node: n, depth: 0, list: '', num: 0, align: null }); break;
       case 'page_break': out.push({ kind: 'page', node: n, depth: 0, list: '', num: 0, align: null }); break;
       default: break;
@@ -369,7 +448,7 @@ export function flat(doc) {
   return out;
 }
 
-/** Tous les paragraphes de texte dans l'ordre de lecture, cellules des tableaux comprises (sans séparateurs ni sauts). */
+/** Tous les paragraphes de texte dans l'ordre de lecture, cellules des tableaux et légendes comprises (sans séparateurs ni sauts). */
 export function paras(doc) {
   const out = [];
   for (const p of flat(doc)) {
@@ -379,7 +458,13 @@ export function paras(doc) {
   return out;
 }
 
+/** Les images d'un texte, dans l'ordre et sans doublon : [identifiant]. */
+export function imagesOf(doc) {
+  return [...new Set(((doc && doc.content) || []).filter(n => n && n.type === 'figure' && n.attrs && IMG_ID.test(String(n.attrs.id || ''))).map(n => n.attrs.id))];
+}
+
 const has = (n, type) => !!n.marks && n.marks.some(m => m.type === type);
+const markOf = (n, type, key) => { const m = n.marks && n.marks.find(x => x.type === type); return (m && m.attrs && m.attrs[key]) || ''; };
 const hrefOf = n => { const m = (n.marks || []).find(x => x.type === 'link'); return m ? safeHref(m.attrs && m.attrs.href) : ''; };
 
 /** Le texte d'un paragraphe (les notes à part : [texte, [texte de chaque note]]). */
@@ -415,7 +500,8 @@ function runs(node, st, font, notesOut) {
   for (const c of (node && node.content) || []) {
     if (c.type === 'text') {
       const small = has(c, 'sup') || has(c, 'sub');
-      out.push({ x: c.text, f: font, z: small ? st.z * SUP : st.z, b: !!st.b || has(c, 'strong') });
+      const z = markOf(c, 'size', 'z') || st.z;
+      out.push({ x: c.text, f: markOf(c, 'font', 'name') || font, z: small ? z * SUP : z, b: !!st.b || has(c, 'strong') });
     } else if (c.type === 'hard_break') out.push({ k: 'br' });
     else if (c.type === 'footnote' && notesOut) {
       notesOut.push(c);
@@ -471,14 +557,23 @@ function blockOf(p, S, heads, counter) {
   if (p.kind === 'page') return para(S.body, { r: [{ k: 'pb' }], sa: 0 });
   if (p.kind === 'scene') return para(S.scene, { r: [{ x: SCENE, f: font, z: S.scene.z }] });
   if (p.kind === 'table') return tableOf(p, S, counter);
+  if (p.kind === 'figure') {
+    // L'image et sa légende restent ensemble : un seul bloc, la légende sur les lignes qui suivent l'image
+    const { w, h } = figSize(S, p.node.attrs);
+    const cap = runs(p.node, S.caption, font, null);
+    return para(S.caption, {
+      lv: 1, mz: S.caption.z, sb: S.figure.sb, sa: S.figure.sa, kl: true,
+      r: [{ k: 'img', w, h: h + (cap.length ? S.figure.gap : 0), z: S.caption.z, f: font }, ...(cap.length ? [{ k: 'br' }, ...cap] : [])],
+    });
+  }
   const st = p.kind === 'item' ? S.item : S[p.kind];
   const { r, notes } = inkOf(p.node, st, S, counter);
   const b = para(st, { r, notes });
   // Justifié (sauf alignement choisi à la main) : les titres restent à gauche, les notes suivent le corps
   const just = S.body.jc === 'both';
-  if (just && !p.align && p.kind[0] !== 'h') b.jf = true;
+  if (p.align === 'justify' || (just && !p.align && p.kind[0] !== 'h')) b.jf = true;
   if (just) for (const n of notes) n[0].jf = true;
-  if (p.kind === 'body') b.fi = S.body.fi;
+  if (p.kind === 'body') { b.fi = S.body.fi; if (p.ind) b.il = INDENT * p.ind; }
   else if (p.kind === 'quote') { b.il = st.il; b.ir = st.ir; }
   else if (p.kind === 'item') {
     b.il = LIST_IN * p.depth;
@@ -515,7 +610,7 @@ export function measure(doc, layout, opts = {}) {
     chars += signs(text);
     for (const t of nts) { words += countWords(t); chars += signs(t); notes++; }
   }
-  const empty = words === 0 && chars === 0;
+  const empty = words === 0 && chars === 0 && !list.some(p => p.kind === 'figure');
   const heads = [];
   if (empty) return { words: 0, chars: 0, notes, pages: 0, solid: 0, total: 0, heads, breaks: [], empty: true };
 
@@ -666,6 +761,7 @@ export function toText(book) {
         out.push('');
         continue;
       }
+      if (p.kind === 'figure') { out.push(`[Image${p.node.content ? ` : ${inline(p.node, ' ')}` : ''}]`, ''); continue; }
       const line = inline(p.node, '\n');
       const lead = p.list === 'ol' ? `${p.num}. ` : p.list === 'ul' ? '- ' : '';
       out.push('  '.repeat(Math.max(0, p.depth - 1)) + lead + line, '');
@@ -728,6 +824,7 @@ export function toMarkdown(book) {
   if (book.title) out.push(`# ${mdEscape(String(book.title))}`, '');
   const shift = book.title ? 1 : 0;
   let n = 0;
+  let pics = 0;
   for (const ch of book.chapters) {
     const notes = [];
     if (ch.title) out.push(`${'#'.repeat(1 + shift)} ${mdEscape(ch.title)}`, '');
@@ -738,6 +835,7 @@ export function toMarkdown(book) {
       if (prevItem && !item && out[out.length - 1] !== '') out.push('');
       prevItem = item;
       if (p.kind === 'scene') { out.push(SCENE, ''); continue; }
+      if (p.kind === 'figure') { out.push(`![${mdInline(p.node, null).replace(/\n/g, ' ')}](image-${++pics})`, ''); continue; }
       const local = [];
       let text = p.kind === 'table' ? mdTable(p.node, local) : mdInline(p.node, local);
       // La numérotation des notes court sur tout le manuscrit
@@ -774,18 +872,38 @@ function htmlInline(node, notes) {
     }
     if (c.type !== 'text') continue;
     let t = esc(c.text);
-    if (has(c, 'highlight')) t = `<mark>${t}</mark>`;
+    if (has(c, 'highlight')) { const h = hiliteOf(c); t = h[0] ? `<mark style="background:#${h[2]}">${t}</mark>` : `<mark>${t}</mark>`; }
     if (has(c, 'sub')) t = `<sub>${t}</sub>`;
     if (has(c, 'sup')) t = `<sup>${t}</sup>`;
     if (has(c, 'strike')) t = `<s>${t}</s>`;
     if (has(c, 'underline')) t = `<u>${t}</u>`;
     if (has(c, 'em')) t = `<em>${t}</em>`;
     if (has(c, 'strong')) t = `<strong>${t}</strong>`;
+    const css = [markOf(c, 'font', 'name') && `font-family:${fontStack(markOf(c, 'font', 'name')).replace(/"/g, '\'')}`, markOf(c, 'size', 'z') && `font-size:${markOf(c, 'size', 'z')}pt`, markOf(c, 'color', 'c') && `color:#${markOf(c, 'color', 'c')}`].filter(Boolean).join(';');
+    if (css) t = `<span style="${css}">${t}</span>`;
     const href = hrefOf(c);
     if (href) t = `<a href="${esc(href)}">${t}</a>`;
     out += t;
   }
   return out;
+}
+
+const hiliteOf = c => HILITES.find(h => h[0] === markOf(c, 'highlight', 'color')) || HILITES[0];
+
+function base64(u8) {
+  let s = '';
+  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+/** Une image et sa légende en HTML ; les octets sont dans la page. */
+function htmlFigure(p, local) {
+  const a = p.node.attrs;
+  const img = local.images && local.images.get(a.id);
+  const { pct } = figSize(local.sheet, a);
+  const cap = htmlInline(p.node, local);
+  const pic = img ? `<img src="data:${esc(img.type)};base64,${base64(img.bytes)}" alt="${esc(a.alt || '')}" style="width:${pct}%">` : '<p class="image-manquante">[Image]</p>';
+  return `<figure${a.align ? ` style="text-align:${a.align}"` : ''}>${pic}${cap ? `<figcaption>${cap}</figcaption>` : ''}</figure>`;
 }
 
 /** Un tableau en HTML : colonnes à leur largeur, ligne de titre répétée en haut de chaque page à l'impression. */
@@ -810,8 +928,9 @@ function htmlBlocks(doc, out, local) {
   const close = to => { while (open.length > to) out.push(`</li></${open.pop()}>`); };
   let quote = false;
   for (const p of flat(doc)) {
-    const inner = p.kind === 'scene' || p.kind === 'page' || p.kind === 'table' ? '' : htmlInline(p.node, local);
-    const al = p.align ? ` style="text-align:${p.align}"` : '';
+    const inner = p.kind === 'scene' || p.kind === 'page' || p.kind === 'table' || p.kind === 'figure' ? '' : htmlInline(p.node, local);
+    const css = [p.align && `text-align:${p.align}`, p.ind && `margin-left:${(INDENT * p.ind).toFixed(1)}pt`].filter(Boolean).join(';');
+    const al = css ? ` style="${css}"` : '';
     if (p.kind !== 'quote' && quote) { out.push('</blockquote>'); quote = false; }
     if (p.kind === 'item') {
       if (p.list) {
@@ -830,6 +949,7 @@ function htmlBlocks(doc, out, local) {
     close(0);
     if (p.kind === 'quote') { if (!quote) { out.push('<blockquote>'); quote = true; } out.push(`<p${al}>${inner}</p>`); }
     else if (p.kind === 'table') out.push(htmlTable(p.node, local));
+    else if (p.kind === 'figure') out.push(htmlFigure(p, local));
     else if (p.kind === 'scene') out.push('<p class="separateur">* * *</p>');
     else if (p.kind === 'page') out.push('<div class="saut-de-page"></div>');
     else if (p.kind[0] === 'h') out.push(`<h${Number(p.kind[1]) + 1}${al}>${inner}</h${Number(p.kind[1]) + 1}>`);
@@ -840,8 +960,9 @@ function htmlBlocks(doc, out, local) {
 }
 
 /** Le corps HTML d'un manuscrit (sans <html> ni styles) : sert à l'impression et à la page exportée. */
-export function toHtmlBody(book) {
+export function toHtmlBody(book, layout) {
   const out = [];
+  const sheet = sheetOf(layout);
   if (book.title) out.push(`<h1 class="titre-ouvrage">${esc(book.title)}</h1>`);
   const notes = [];
   notes.base = 0;
@@ -849,7 +970,7 @@ export function toHtmlBody(book) {
     out.push('<section class="chapitre">');
     if (ch.title) out.push(`<h1>${esc(ch.title)}</h1>`);
     const local = [];
-    local.base = notes.base;
+    Object.assign(local, { base: notes.base, sheet, images: book.images });
     htmlBlocks(ch.doc, out, local);
     if (local.length) {
       out.push('<ol class="notes"' + (local.base ? ` start="${local.base + 1}"` : '') + '>');
@@ -862,11 +983,11 @@ export function toHtmlBody(book) {
   return out.join('\n');
 }
 
-/** Les règles CSS de la feuille (écran d'export et impression). */
+/** Les règles CSS de la feuille (éditeur, impression et page exportée). */
 export function sheetCss(layout, scope = 'body') {
   const S = sheetOf(layout);
   const L = S.layout;
-  const fam = { 'Times New Roman': '"Times New Roman", Times, "Liberation Serif", Tinos, serif', Arial: 'Arial, Helvetica, "Liberation Sans", Arimo, sans-serif', Georgia: 'Georgia, "Times New Roman", serif', Calibri: 'Calibri, Carlito, "Segoe UI", Arial, sans-serif' }[L.font];
+  const fam = fontStack(L.font);
   // L'interligne « simple » d'un traitement de texte dépend de la police (1,15 fois le corps en Times ou Arial)
   const lh = v => (v * fontOf(L.font).lh).toFixed(3);
   const h = (st, tag) => `${scope} ${tag}{font-size:${st.z}pt;line-height:${lh(st.lv)};margin:${st.sb}pt 0 ${st.sa}pt;font-weight:bold;${st.i ? 'font-style:italic;' : ''}text-align:left;break-after:avoid;page-break-after:avoid}`;
@@ -893,6 +1014,9 @@ export function sheetCss(layout, scope = 'body') {
     `${scope} .appel a{color:inherit;text-decoration:none}`,
     `${scope} .notes{font-size:${S.note.z}pt;line-height:${lh(1)};margin:18pt 0 0;padding:6pt 0 0 ${LIST_IN / 2}pt;border-top:0.5pt solid #000}`,
     `${scope} .notes .retour{text-decoration:none;color:inherit}`,
+    `${scope} figure{margin:${S.figure.sb}pt 0 ${S.figure.sa}pt;text-align:center;break-inside:avoid;page-break-inside:avoid}`,
+    `${scope} figure img{display:inline-block;max-width:100%;height:auto;vertical-align:bottom}`,
+    `${scope} figcaption{margin-top:${S.figure.gap}pt;font-size:${S.caption.z}pt;line-height:${lh(S.caption.lv)}}`,
     `${scope} mark{background:#fff3a3;color:inherit}`,
     `${scope} a{color:#0b4f6c}`,
     `@page{size:A4;margin:${L.margin}cm}`,
@@ -903,7 +1027,7 @@ export function sheetCss(layout, scope = 'body') {
 /** Une page HTML complète, autonome. */
 export function toHtml(book, layout) {
   const title = esc(book.title || (book.chapters[0] && book.chapters[0].title) || 'Texte');
-  return `<!DOCTYPE html>\n<html lang="fr">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${title}</title>\n<style>\nbody{max-width:16cm;margin:2.5cm auto;padding:0 1cm}\n${sheetCss(layout)}\n@media print{body{max-width:none;margin:0;padding:0}}\n</style>\n</head>\n<body>\n${toHtmlBody(book)}\n</body>\n</html>\n`;
+  return `<!DOCTYPE html>\n<html lang="fr">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${title}</title>\n<style>\nbody{max-width:16cm;margin:2.5cm auto;padding:0 1cm}\n${sheetCss(layout)}\n@media print{body{max-width:none;margin:0;padding:0}}\n</style>\n</head>\n<body>\n${toHtmlBody(book, layout)}\n</body>\n</html>\n`;
 }
 
 /* ------------------------------------------------------------
@@ -913,6 +1037,8 @@ const xml = s => String(s).replace(CONTROL, '').replace(/&/g, '&amp;').replace(/
 const tw = pt => Math.round(pt * 20);          // points → vingtièmes de point
 const W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
 const XML_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+
+const A_NS = 'http://schemas.openxmlformats.org/drawingml/2006';
 
 function docxRuns(node, ctx, inNote = false) {
   let out = '';
@@ -927,12 +1053,20 @@ function docxRuns(node, ctx, inNote = false) {
     if (c.type !== 'text' || !c.text) continue;
     const href = hrefOf(c);
     let rpr = '';
+    // L'ordre des éléments est celui du schéma de Word : il refuse un fichier où il n'est pas respecté
     if (href) rpr += '<w:rStyle w:val="Hyperlink"/>';
+    const face = xml(markOf(c, 'font', 'name'));
+    if (face) rpr += `<w:rFonts w:ascii="${face}" w:hAnsi="${face}" w:cs="${face}"/>`;
     if (has(c, 'strong')) rpr += '<w:b/>';
     if (has(c, 'em')) rpr += '<w:i/>';
     if (has(c, 'strike')) rpr += '<w:strike/>';
-    if (has(c, 'highlight')) rpr += '<w:highlight w:val="yellow"/>';
+    if (has(c, 'color')) rpr += `<w:color w:val="${markOf(c, 'color', 'c')}"/>`;
+    if (has(c, 'size')) { const h = Math.round(markOf(c, 'size', 'z') * 2); rpr += `<w:sz w:val="${h}"/><w:szCs w:val="${h}"/>`; }
+    // Le surligneur de Word n'a que des couleurs vives. Le jaune est le sien ; les autres gardent leur teinte douce, en trame de fond.
+    const hi = has(c, 'highlight') ? hiliteOf(c) : null;
+    if (hi && !hi[0]) rpr += '<w:highlight w:val="yellow"/>';
     if (has(c, 'underline')) rpr += '<w:u w:val="single"/>';
+    if (hi && hi[0]) rpr += `<w:shd w:val="clear" w:color="auto" w:fill="${hi[2]}"/>`;
     if (has(c, 'sup')) rpr += '<w:vertAlign w:val="superscript"/>';
     else if (has(c, 'sub')) rpr += '<w:vertAlign w:val="subscript"/>';
     // Une tabulation est un élément à part ; le reste du texte garde ses espaces
@@ -947,7 +1081,31 @@ function docxRuns(node, ctx, inNote = false) {
   return out;
 }
 
-const JC = { left: 'left', center: 'center', right: 'right' };
+const JC = { left: 'left', center: 'center', right: 'right', justify: 'both' };
+const EMU = 12700;             // unités de Word pour les dessins : 12 700 par point
+
+/** Une image : son paragraphe, puis sa légende. Sans les octets (image restée sur un autre appareil), un mot à sa place. */
+function docxFigure(p, ctx, S, gap) {
+  const a = p.node.attrs;
+  const img = ctx.images && ctx.images.get(a.id);
+  const jc = p.align && JC[p.align] ? `<w:jc w:val="${JC[p.align]}"/>` : '';
+  const cap = docxRuns(p.node, ctx, true);
+  const caption = cap ? `<w:p><w:pPr><w:pStyle w:val="Caption"/>${jc}</w:pPr>${cap}</w:p>` : '';
+  const head = `<w:pPr><w:pStyle w:val="Figure"/>${cap ? '<w:keepNext/>' : ''}${cap ? '' : gap}${jc}</w:pPr>`;
+  if (!img) return `<w:p>${head}<w:r><w:t>[Image]</w:t></w:r></w:p>${caption}`;
+  let k = ctx.pics.indexOf(a.id);
+  if (k < 0) { ctx.pics.push(a.id); k = ctx.pics.length - 1; }
+  const n = ++ctx.drawn;
+  const { w, h } = figSize(S, a);
+  const size = `cx="${Math.round(w * EMU)}" cy="${Math.round(h * EMU)}"`;
+  const pic = `<pic:pic xmlns:pic="${A_NS}/picture"><pic:nvPicPr><pic:cNvPr id="${n}" name="Image ${n}"/><pic:cNvPicPr/></pic:nvPicPr>`
+    + `<pic:blipFill><a:blip r:embed="rIdI${k + 1}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>`
+    + `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext ${size}/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>`;
+  const drawing = `<w:drawing><wp:inline xmlns:wp="${A_NS}/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0"><wp:extent ${size}/>`
+    + `<wp:docPr id="${n}" name="Image ${n}"${a.alt ? ` descr="${xml(a.alt)}"` : ''}/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="${A_NS}/main" noChangeAspect="1"/></wp:cNvGraphicFramePr>`
+    + `<a:graphic xmlns:a="${A_NS}/main"><a:graphicData uri="${A_NS}/picture">${pic}</a:graphicData></a:graphic></wp:inline></w:drawing>`;
+  return `<w:p>${head}<w:r>${drawing}</w:r></w:p>${caption}`;
+}
 
 /**
  * Les blocs d'un texte (ou d'une cellule de tableau) en XML de Word. `cell` : { head } dans une cellule.
@@ -974,6 +1132,7 @@ function docxBlocks(doc, ctx, S, cell = null) {
     const gapBefore = prev && prev.kind === 'table' && (st.sb || 0) < S.table.sa ? ` w:before="${tw(S.table.sa)}"` : '';
     const gapAfter = next && next.kind === 'table' && (st.sa || 0) < S.table.sb ? ` w:after="${tw(S.table.sb)}"` : '';
     const gap = gapBefore || gapAfter ? `<w:spacing${gapBefore}${gapAfter}/>` : '';
+    if (p.kind === 'figure') { out.push(docxFigure(p, ctx, S, gap)); return; }
     if (p.kind === 'scene') { out.push(`<w:p><w:pPr><w:pStyle w:val="Separateur"/>${gap}</w:pPr><w:r><w:t>* * *</w:t></w:r></w:p>`); return; }
     let ppr = '';
     let ind = '';
@@ -994,6 +1153,7 @@ function docxBlocks(doc, ctx, S, cell = null) {
         if (cell) ind = `<w:ind w:left="${tw(CELL_LIST * p.depth)}" w:hanging="${tw(CELL_LIST)}"/>`;
       } else ind = `<w:ind w:left="${tw((cell ? CELL_LIST : LIST_IN) * p.depth)}"/>`;
     }
+    if (p.ind) ind = `<w:ind w:left="${tw(INDENT * p.ind)}"/>`;
     ppr += gap + ind;
     if (p.align && JC[p.align]) ppr += `<w:jc w:val="${JC[p.align]}"/>`;
     out.push(`<w:p>${ppr ? `<w:pPr>${ppr}</w:pPr>` : ''}${docxRuns(p.node, ctx)}</w:p>`);
@@ -1057,6 +1217,8 @@ function docxStyles(S) {
     + '<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:uiPriority w:val="99"/><w:semiHidden/><w:unhideWhenUsed/><w:tblPr><w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>'
     + `<w:style w:type="table" w:customStyle="1" w:styleId="Grille"><w:name w:val="Tableau quadrillé"/><w:basedOn w:val="TableNormal"/><w:tblPr><w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(b => `<w:${b} w:val="single" w:sz="4" w:space="0" w:color="${TABLE_LINE}"/>`).join('')}</w:tblBorders>`
     + `<w:tblCellMar><w:top w:w="${tw(S.table.py)}" w:type="dxa"/><w:left w:w="${tw(S.table.px)}" w:type="dxa"/><w:bottom w:w="${tw(S.table.py)}" w:type="dxa"/><w:right w:w="${tw(S.table.px)}" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>`
+    + `<w:style w:type="paragraph" w:customStyle="1" w:styleId="Figure"><w:name w:val="Figure"/><w:basedOn w:val="Normal"/><w:next w:val="Caption"/><w:qFormat/><w:pPr><w:spacing w:before="${tw(S.figure.sb)}" w:after="${tw(S.figure.gap)}" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr></w:style>`
+    + `<w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="caption"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepLines/><w:spacing w:before="0" w:after="${tw(S.figure.sa)}" w:line="${line(S.caption.lv)}" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:rPr><w:sz w:val="${half(S.caption.z)}"/><w:szCs w:val="${half(S.caption.z)}"/></w:rPr></w:style>`
     + '<w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>'
     + '<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr></w:style>'
     + '<w:style w:type="paragraph" w:styleId="Footer"><w:name w:val="footer"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr></w:style>'
@@ -1077,12 +1239,13 @@ function docxNumbering(lists) {
 
 /**
  * Le manuscrit en .docx : chaque chapitre sur une nouvelle page, sous un « Titre 1 » ; les titres du texte en
- * « Titre 2 » à « Titre 4 » ; notes de bas de page, listes, citations, numéros de page.
+ * « Titre 2 » à « Titre 4 » ; notes de bas de page, listes, citations, images, numéros de page.
+ * book.images : Map(identifiant → { bytes, type }), les images du texte (images.js).
  * Renvoie Promise<Uint8Array>.
  */
 export async function toDocx(book, layout, now = new Date()) {
   const S = sheetOf(layout);
-  const ctx = { notes: [], links: [], lists: [] };
+  const ctx = { notes: [], links: [], lists: [], images: book.images || null, pics: [], drawn: 0 };
   const body = docxBody(book, ctx, S);
   const m = tw(S.page.mt);
   const sect = `<w:sectPr><w:footerReference w:type="default" r:id="rId5"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="${m}" w:right="${m}" w:bottom="${m}" w:left="${m}" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr>`;
@@ -1104,6 +1267,8 @@ export async function toDocx(book, layout, now = new Date()) {
     + `<Relationship Id="rId3" Type="${REL}/numbering" Target="numbering.xml"/><Relationship Id="rId4" Type="${REL}/footnotes" Target="footnotes.xml"/>`
     + `<Relationship Id="rId5" Type="${REL}/footer" Target="footer1.xml"/>`;
   ctx.links.forEach((href, i) => { rels += `<Relationship Id="rIdL${i + 1}" Type="${REL}/hyperlink" Target="${xml(href)}" TargetMode="External"/>`; });
+  const media = ctx.pics.map((id, i) => { const im = ctx.images.get(id); return [`image${i + 1}.${im.type === 'image/png' ? 'png' : 'jpeg'}`, im.bytes]; });
+  media.forEach(([name], i) => { rels += `<Relationship Id="rIdI${i + 1}" Type="${REL}/image" Target="media/${name}"/>`; });
   rels += '</Relationships>';
 
   // Les totaux, tels que Word les afficherait : le Journal les relit si le fichier lui est redonné à suivre
@@ -1123,6 +1288,7 @@ export async function toDocx(book, layout, now = new Date()) {
 
   const CT = 'application/vnd.openxmlformats-officedocument.wordprocessingml';
   const types = `${XML_HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>`
+    + `${media.some(m => /png$/.test(m[0])) ? '<Default Extension="png" ContentType="image/png"/>' : ''}${media.some(m => /jpeg$/.test(m[0])) ? '<Default Extension="jpeg" ContentType="image/jpeg"/>' : ''}`
     + `<Override PartName="/word/document.xml" ContentType="${CT}.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="${CT}.styles+xml"/>`
     + `<Override PartName="/word/settings.xml" ContentType="${CT}.settings+xml"/><Override PartName="/word/numbering.xml" ContentType="${CT}.numbering+xml"/>`
     + `<Override PartName="/word/footnotes.xml" ContentType="${CT}.footnotes+xml"/><Override PartName="/word/footer1.xml" ContentType="${CT}.footer+xml"/>`
@@ -1141,6 +1307,7 @@ export async function toDocx(book, layout, now = new Date()) {
     ['word/footer1.xml', footer],
     ['docProps/core.xml', core],
     ['docProps/app.xml', app],
+    ...media.map(([name, bytes]) => [`word/media/${name}`, bytes]),
   ], now);
 }
 
@@ -1351,6 +1518,61 @@ const kid = (el, name) => { for (let c = el && el.firstElementChild; c; c = c.ne
 const wval = el => (el ? el.getAttributeNS(WNS, 'val') || el.getAttribute('w:val') : null);
 const on = el => { if (!el) return false; const v = wval(el); return v === null || !/^(0|false|off|none)$/i.test(v); };
 
+/** La police et la taille écrites dans des propriétés de texte : { f, z } (vide et 0 quand rien n'est dit). */
+function faceOf(rPr) {
+  const fonts = kid(rPr, 'rFonts');
+  return {
+    f: (fonts && (fonts.getAttributeNS(WNS, 'ascii') || fonts.getAttribute('w:ascii') || fonts.getAttributeNS(WNS, 'hAnsi') || fonts.getAttribute('w:hAnsi'))) || '',
+    z: (Number(wval(kid(rPr, 'sz'))) || 0) / 2,
+  };
+}
+
+/**
+ * La mise en forme ordinaire d'un fichier : la police, la taille et l'alignement qui portent le plus de texte courant.
+ * À l'import, seul ce qui s'en écarte est gardé : le reste prend la mise en page choisie dans le Journal.
+ */
+function docxUsual(body, styles) {
+  const chain = (id, get) => { for (let k = 0, x = styles.get(id); x && k < 8; k++) { const v = get(x); if (v) return v; x = styles.get(x.base); } return ''; };
+  const tally = [new Map(), new Map(), new Map()];
+  const add = (m, key, n) => m.set(key, (m.get(key) || 0) + n);
+  for (const p of body.getElementsByTagNameNS(WNS, 'p')) {
+    const pPr = kid(p, 'pPr');
+    const id = wval(kid(pPr, 'pStyle')) || styles.normal || '';
+    const st = styles.get(id) || {};
+    if (st.head !== undefined || st.title || st.toc) continue;
+    let all = 0;
+    for (const r of p.getElementsByTagNameNS(WNS, 'r')) {
+      let n = 0;
+      for (const t of kidsOf(r, 't')) n += t.textContent.length;
+      if (!n) continue;
+      const own = faceOf(kid(r, 'rPr'));
+      add(tally[0], own.f || chain(id, x => x.face.f) || (styles.face || {}).f || '', n);
+      add(tally[1], own.z || chain(id, x => x.face.z) || (styles.face || {}).z || 10, n);
+      all += n;
+    }
+    if (all) add(tally[2], jcOf(wval(kid(pPr, 'jc')) || chain(id, x => x.jc)) || 'left', all);
+  }
+  const most = m => [...m].sort((a, b) => b[1] - a[1]).map(x => x[0])[0];
+  return { f: most(tally[0]) || '', z: most(tally[1]) || 0, jc: most(tally[2]) || 'left' };
+}
+const jcOf = v => ({ center: 'center', right: 'right', end: 'right', both: 'justify', distribute: 'justify', left: 'left', start: 'left' }[v] || '');
+
+/** Le type d'une image d'après ses premiers octets ('' : format que les navigateurs ne savent pas lire, comme EMF ou TIFF). */
+export function imageType(b) {
+  if (!b || b.length < 12) return '';
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47) return 'image/png';
+  if (b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF) return 'image/jpeg';
+  if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38) return 'image/gif';
+  if (b[0] === 0x42 && b[1] === 0x4D) return 'image/bmp';
+  if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return 'image/webp';
+  return '';
+}
+export function newImageId() {
+  const b = new Uint8Array(15);
+  globalThis.crypto.getRandomValues(b);
+  return [...b].map(x => (x % 36).toString(36)).join('');
+}
+
 function docxStyleMap(stylesDoc) {
   const map = new Map();       // styleId → { head: 1..9, quote, toc, title, em, strong }
   if (!stylesDoc) return map;
@@ -1365,11 +1587,16 @@ function docxStyleMap(stylesDoc) {
     if (/^(title|titre|titre principal)$/.test(name)) info.title = true;
     if (/quote|citation|block text/.test(name)) info.quote = true;
     if (/^(toc|tm)\s*\d|table des mati|table of contents|^toc heading|en-tête de table/.test(name)) info.toc = true;
+    if (/^(caption|légende|legende)$/.test(name)) info.caption = true;
     if (/^(emphasis|accentuation|emphase)/.test(name)) info.em = true;
     if (/^(strong|élevé|eleve)/.test(name)) info.strong = true;
     info.base = wval(kid(st, 'basedOn')) || '';
+    info.face = faceOf(kid(st, 'rPr'));
+    info.jc = wval(kid(kid(st, 'pPr'), 'jc')) || '';
+    if (st.getAttributeNS(WNS, 'type') === 'paragraph' && /^(1|true)$/.test(st.getAttributeNS(WNS, 'default') || '')) map.normal = id;
     map.set(id, info);
   }
+  map.face = faceOf(kid(kid(kid(stylesDoc.documentElement, 'docDefaults'), 'rPrDefault'), 'rPr'));
   // Un style « basé sur » un titre en est un aussi
   for (const [, info] of map) {
     let b = info.base;
@@ -1405,8 +1632,10 @@ function docxNumMap(numDoc) {
 }
 
 /**
- * Un fichier Word (.docx) → { content, lost }. Les tableaux gardent leurs colonnes, leurs largeurs et leurs cellules
- * fusionnées ; les images, les zones de texte et les commentaires sont laissés.
+ * Un fichier Word (.docx) → { content, lost, images }. Les tableaux gardent leurs colonnes, leurs largeurs et leurs
+ * cellules fusionnées ; les images leur taille et leur légende ; les zones de texte et les commentaires sont laissés.
+ * images : [{ id, bytes, type }], les images citées par les blocs figure, telles que dans le fichier (images.js les
+ * réduit avant de les garder). Celles que le navigateur ne sait pas lire sont comptées dans lost.images.
  */
 export async function fromDocx(buffer) {
   const zip = openZip(buffer);
@@ -1422,8 +1651,11 @@ export async function fromDocx(buffer) {
   if (!body) throw new Error('docx-empty');
   const styles = docxStyleMap(parse(stylesXml));
   const nums = docxNumMap(parse(numXml));
+  const usual = docxUsual(body, styles);
   const links = new Map();
+  const files = new Map();     // relation → fichier d'image de l'archive
   const relsDoc = parse(relsXml);
+  if (relsDoc) for (const r of relsDoc.getElementsByTagName('Relationship')) if (/\/image$/.test(r.getAttribute('Type') || '') && r.getAttribute('TargetMode') !== 'External') files.set(r.getAttribute('Id'), (r.getAttribute('Target') || '').replace(/^\/?(word\/)?/, 'word/'));
   if (relsDoc) for (const r of relsDoc.getElementsByTagName('Relationship')) if (/hyperlink$/.test(r.getAttribute('Type') || '')) links.set(r.getAttribute('Id'), r.getAttribute('Target'));
   const noteEls = new Map();
   const notesDoc = parse(notesXml);
@@ -1435,9 +1667,47 @@ export async function fromDocx(buffer) {
   }
   const lost = { images: 0 };
 
-  const marksOf = (rPr, base) => {
+  // Les images sont lues d'avance : le parcours du texte qui suit est d'une traite
+  const kept = new Map();      // fichier → { id, bytes, type }
+  let weight = 0;
+  for (const name of new Set(files.values())) {
+    const bytes = zip.has(name) && zip.size(name) < 40e6 && weight < 150e6 ? await zip.bytes(name) : null;
+    const type = imageType(bytes);
+    if (!type) continue;
+    weight += bytes.length;
+    kept.set(name, { id: newImageId(), bytes, type });
+  }
+  const used = new Set();
+  const sect = kid(body, 'sectPr') || body.getElementsByTagNameNS(WNS, 'sectPr')[0];
+  const num = (el, name) => (el ? Number(el.getAttributeNS(WNS, name) || el.getAttribute(`w:${name}`)) || 0 : 0);
+  const pgW = num(kid(sect, 'pgSz'), 'w') || 11906;
+  const textW = Math.max(100, (pgW - num(kid(sect, 'pgMar'), 'left') - num(kid(sect, 'pgMar'), 'right')) / 20);      // largeur du texte, en points
+  /** L'image d'un dessin de Word → un bloc figure, ou null. */
+  const figureOf = el => {
+    const deep = (name, from = el) => { for (const x of from.getElementsByTagName('*')) if (x.localName === name) return x; return null; };
+    const blip = deep('blip') || deep('imagedata');
+    const img = blip && kept.get(files.get(blip.getAttributeNS(RNS, 'embed') || blip.getAttribute('r:embed') || blip.getAttributeNS(RNS, 'id') || blip.getAttribute('r:id')));
+    if (!img) return null;
+    const ext = deep('extent');
+    let w = ext ? Number(ext.getAttribute('cx')) / EMU : 0;
+    let h = ext ? Number(ext.getAttribute('cy')) / EMU : 0;
+    if (!w) {
+      const shape = deep('shape');
+      const css = (shape && shape.getAttribute('style')) || '';
+      const pt = k => { const m = new RegExp(`(?:^|;)\\s*${k}:\\s*([\\d.]+)(pt|in|cm|px)?`).exec(css); return m ? Number(m[1]) * ({ in: 72, cm: CM, px: 0.75 }[m[2]] || 1) : 0; };
+      w = pt('width'); h = pt('height');
+    }
+    // Un filet, une puce, une image d'un pixel : rien à garder
+    if (w && h && (w < 8 || h < 8)) return null;
+    used.add(img);
+    const props = deep('docPr');
+    const alt = (props && props.getAttribute('descr')) || '';
+    return { type: 'figure', attrs: { id: img.id, w: w ? Math.round((w / textW) * 100) : 100, align: null, nw: Math.round((w || 400) * 2), nh: Math.round((h || 300) * 2), alt: /^(image|une image|a picture|picture)\b.*(généré|generated)/i.test(alt) ? '' : alt } };
+  };
+
+  const marksOf = (rPr, base, plain = false) => {
     const marks = [...base];
-    const add = t => { if (!marks.some(m => m.type === t)) marks.push({ type: t }); };
+    const add = (t, attrs) => { if (!marks.some(m => m.type === t)) marks.push(attrs ? { type: t, attrs } : { type: t }); };
     if (!rPr) return marks;
     const st = styles.get(wval(kid(rPr, 'rStyle')) || '');
     if (st && st.em) add('em');
@@ -1450,7 +1720,20 @@ export async function fromDocx(buffer) {
     const va = wval(kid(rPr, 'vertAlign'));
     if (va === 'superscript') add('sup'); else if (va === 'subscript') add('sub');
     const hl = wval(kid(rPr, 'highlight'));
-    if (hl && hl !== 'none') add('highlight');
+    if (hl && hl !== 'none') add('highlight', { color: /green/i.test(hl) ? 'green' : /cyan|blue/i.test(hl) ? 'blue' : /magenta|red/i.test(hl) ? 'pink' : null });
+    else {
+      const shd = kid(rPr, 'shd');                                    // la trame de fond : nos couleurs douces, et le surligneur de Google Docs
+      const near = shd && hiliteNear(shd.getAttributeNS(WNS, 'fill') || shd.getAttribute('w:fill'));
+      if (near) add('highlight', { color: near[0] || null });
+    }
+    if (!plain && !base.some(m => m.type === 'link')) {
+      const ink = inkOf6(wval(kid(rPr, 'color')));
+      if (ink) add('color', { c: ink });
+      const own = faceOf(rPr);
+      if (own.z && own.z !== usual.z) add('size', { z: own.z });
+      const name = own.f && own.f.toLowerCase() !== usual.f.toLowerCase() ? FONTS.find(f => f.toLowerCase() === own.f.toLowerCase()) : '';
+      if (name) add('font', { name });
+    }
     return marks;
   };
 
@@ -1459,7 +1742,7 @@ export async function fromDocx(buffer) {
     for (const c of kidsOf(el)) {
       switch (c.localName) {
         case 'r': {
-          const marks = marksOf(kid(c, 'rPr'), base);
+          const marks = marksOf(kid(c, 'rPr'), base, inNote);
           for (const t of kidsOf(c)) {
             if (t.localName === 'fldChar') {
               const ty = t.getAttributeNS(WNS, 'fldCharType') || t.getAttribute('w:fldCharType');
@@ -1488,7 +1771,10 @@ export async function fromDocx(buffer) {
               // L'espace que Word met après l'appel de note, en tête de la note
               if (content[0] && content[0].type === 'text') content[0] = { ...content[0], text: content[0].text.replace(/^\s+/, '') };
               out.push({ type: 'footnote', content: content.filter(x => x.type === 'text' && x.text) });
-            } else if (t.localName === 'drawing' || t.localName === 'pict' || t.localName === 'object') lost.images++;
+            } else if (t.localName === 'drawing' || t.localName === 'pict' || t.localName === 'object') {
+              const fig = inNote ? null : figureOf(t);
+              if (fig) out.push(fig); else lost.images++;
+            }
           }
           break;
         }
@@ -1519,19 +1805,41 @@ export async function fromDocx(buffer) {
     const st = styles.get(wval(kid(pPr, 'pStyle')) || '') || {};
     if (st.toc) return;
     const state = { field: 0, pageBreak: false };
-    const runsOut = [];
-    inline(p, [], runsOut, state, false);
+    const all = [];
+    inline(p, [], all, state, false);
     if (on(kid(pPr, 'pageBreakBefore')) && content.length) { closeList(); content.push({ type: 'page_break' }); }
+    const jc = jcOf(wval(kid(pPr, 'jc')) || st.jc);
+    const align = jc && jc !== usual.jc ? jc : null;
+    // Une image est un bloc à elle seule : ce qui la précède dans le paragraphe reste au-dessus, le reste passe dessous
+    const figs = all.filter(x => x.type === 'figure');
+    if (!figs.length) { textPara(pPr, st, all, align); }
+    else {
+      let part = [];
+      const inked = part2 => part2.some(x => (x.text && x.text.trim()) || x.type === 'footnote');
+      for (const x of all) {
+        if (x.type !== 'figure') { part.push(x); continue; }
+        if (inked(part)) textPara(pPr, st, part, align);
+        part = [];
+        closeList();
+        content.push({ ...x, attrs: { ...x.attrs, align: jc === 'right' ? 'right' : (jc === 'left' || jc === 'justify') && x.attrs.w < 90 ? 'left' : null } });
+      }
+      if (inked(part)) textPara(pPr, st, part, align);
+    }
+    if (state.pageBreak) { closeList(); content.push({ type: 'page_break' }); }
+  };
+
+  const textPara = (pPr, st, runsOut, align) => {
     const text = runsOut.map(x => x.text || '').join('');
-    const jc = wval(kid(pPr, 'jc'));
-    const align = jc === 'center' ? 'center' : jc === 'right' || jc === 'end' ? 'right' : null;
+    // La légende qui suit une image va avec elle
+    const above = content[content.length - 1];
+    if (st.caption && above && above.type === 'figure' && !above.content && text.trim()) { above.content = runsOut.filter(x => x.type === 'text'); return; }
     const numPr = kid(pPr, 'numPr');
     const numId = numPr ? wval(kid(numPr, 'numId')) : null;
     const head = st.title ? 1 : st.head;
     if (head !== undefined && text.trim()) {
       closeList();
       content.push(withContent({ type: 'heading', attrs: { level: head, id: null, align: null } }, runsOut.filter(x => x.type === 'text').map(x => {
-        const marks = (x.marks || []).filter(m => m.type !== 'strong');     // un titre est déjà gras
+        const marks = (x.marks || []).filter(m => m.type !== 'strong' && m.type !== 'size' && m.type !== 'font' && m.type !== 'color');     // un titre a déjà son style
         return txt(x.text, marks);
       })));
     } else if (numId && numId !== '0' && text.trim()) {
@@ -1550,9 +1858,14 @@ export async function fromDocx(buffer) {
     else if (text.trim() || runsOut.some(x => x.type === 'footnote')) {
       closeList();
       if (st.quote) pushBlock({ type: 'blockquote', content: [para(runsOut)] });
-      else content.push(para(runsOut, align));
+      else {
+        const b = para(runsOut, align);
+        const left = num(kid(pPr, 'ind'), 'left') || num(kid(pPr, 'ind'), 'start');
+        const ind = Math.round(left / tw(INDENT));
+        if (ind > 0) b.attrs.ind = Math.min(MAX_IND, ind);
+        content.push(b);
+      }
     }
-    if (state.pageBreak) { closeList(); content.push({ type: 'page_break' }); }
   };
 
   const attr = (el, name) => (el ? el.getAttributeNS(WNS, name) || el.getAttribute(`w:${name}`) : null);
@@ -1626,7 +1939,28 @@ export async function fromDocx(buffer) {
   walk(body);
   // Un saut de page en toute fin ne sert à rien
   while (content.length && content[content.length - 1].type === 'page_break') content.pop();
-  return { content, lost };
+  return { content, lost, images: [...used] };
+}
+
+/** Une couleur de texte lue dans un fichier ou une page → six chiffres hexadécimaux, ou '' quand c'est du noir ou presque. */
+export function inkOf6(v) {
+  const c = String(v || '').replace(/^#/, '').toUpperCase();
+  if (!/^[0-9A-F]{6}$/.test(c)) return '';
+  const [r, g, b] = [0, 2, 4].map(i => parseInt(c.slice(i, i + 2), 16));
+  if (Math.max(r, g, b) < 72 || Math.min(r, g, b) > 236) return '';        // noir, gris très foncé ; blanc : illisible sur la feuille
+  return c;
+}
+
+/** Le surligneur le plus proche d'une couleur de fond « RRGGBB » (l'une des HILITES), ou null : ni le blanc ni un gris n'en sont un. */
+export function hiliteNear(v) {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(v || '').trim());
+  if (!m) return null;
+  const [r, g, b] = m.slice(1).map(x => parseInt(x, 16));
+  const top = Math.max(r, g, b);
+  const span = top - Math.min(r, g, b);
+  if (span < 26 || top < 110) return null;
+  const hue = (top === r ? ((g - b) / span + 6) % 6 : top === g ? (b - r) / span + 2 : (r - g) / span + 4) * 60;
+  return HILITES[hue >= 18 && hue < 72 ? 0 : hue >= 72 && hue < 168 ? 1 : hue >= 168 && hue < 262 ? 2 : 3];
 }
 
 /* ------------------------------------------------------------

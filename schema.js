@@ -1,0 +1,372 @@
+/* ============================================================
+   LE TEXTE DANS L'ÉDITEUR — ce qu'il peut contenir et les commandes qui le changent (write.js, toolbar.js)
+   Le schéma est celui de ProseMirror, sur le même arbre que paper.js. Les tableaux ont leur module (tables.js), les
+   images aussi (figures.js), ce qui est collé passe d'abord par paste.js.
+
+   Ce qui vient d'ailleurs par le presse-papiers n'apporte ni police ni taille : le texte prend celles de la page. Seuls
+   les attributs data-… que l'éditeur écrit lui-même (ou que paste.js pose) sont relus.
+============================================================ */
+import {
+  Schema, TextSelection, NodeSelection, CellSelection, wrapIn, lift, wrapInList, liftListItem, sinkListItem,
+  InputRule, wrappingInputRule, textblockTypeInputRule,
+} from './vendor/prosemirror/pm.js';
+import * as P from './paper.js';
+import { tableNodes } from './tables.js';
+import { figureNode } from './figures.js';
+
+const NBSP = '\u00A0';
+const ID_RE = /^[A-Za-z0-9_-]{1,60}$/;
+
+/* ------------------------------------------------------------
+   SCHÉMA
+------------------------------------------------------------ */
+/** Centré ou à droite : repris d'où qu'il vienne. À gauche ou justifié : seulement si c'est un choix fait ici (data-a). */
+const alignOf = dom => { const a = dom.style ? dom.style.textAlign : ''; const own = dom.dataset ? dom.dataset.a : ''; return own === 'left' || own === 'justify' ? own : a === 'center' || a === 'right' ? a : null; };
+const indOf = dom => Math.max(0, Math.min(P.MAX_IND, Math.round(Number(dom.dataset && dom.dataset.i)) || 0));
+const blockDom = ({ align, ind }) => {
+  const css = [align && `text-align:${align}`, ind && `margin-left:min(${P.INDENT * ind}pt,${8 * ind}%)`].filter(Boolean).join(';');
+  return { ...(css ? { style: css } : {}), ...(align === 'left' || align === 'justify' ? { 'data-a': align } : {}), ...(ind ? { 'data-i': ind } : {}) };
+};
+const spanMark = (key, attr, ok, css) => ({
+  attrs: { [attr]: {} },
+  parseDOM: [{ tag: `span[data-${key}]`, getAttrs: dom => { const v = ok(dom.dataset[key]); return v ? { [attr]: v } : false; } }],
+  toDOM: m => ['span', { [`data-${key}`]: m.attrs[attr], style: css(m.attrs[attr]) }, 0],
+});
+
+export const schema = new Schema({
+  nodes: {
+    doc: { content: '(block | table | figure)+' },
+    ...tableNodes,
+    ...figureNode,
+    paragraph: {
+      content: 'inline*', group: 'block', attrs: { align: { default: null }, ind: { default: 0 } },
+      parseDOM: [{ tag: 'p', getAttrs: dom => ({ align: alignOf(dom), ind: indOf(dom) }) }],
+      toDOM: n => ['p', blockDom(n.attrs), 0],
+    },
+    heading: {
+      content: 'inline*', group: 'block', defining: true,
+      attrs: { level: { default: 1 }, id: { default: null }, align: { default: null } },
+      // Les titres du texte : niveau 1 affiché en h2 (le h1 est le titre du chapitre)
+      parseDOM: [
+        { tag: 'h2[data-l], h3[data-l], h4[data-l]', priority: 60, getAttrs: dom => ({ level: Math.max(1, Math.min(3, Number(dom.dataset.l) || 1)), id: ID_RE.test(dom.dataset.sid || '') ? dom.dataset.sid : null, align: alignOf(dom) }) },
+        { tag: 'h1', attrs: { level: 1 } }, { tag: 'h2', attrs: { level: 2 } }, { tag: 'h3', attrs: { level: 3 } },
+        { tag: 'h4', attrs: { level: 3 } }, { tag: 'h5', attrs: { level: 3 } }, { tag: 'h6', attrs: { level: 3 } },
+      ],
+      toDOM: n => ['h' + (n.attrs.level + 1), { 'data-l': n.attrs.level, ...(n.attrs.id ? { 'data-sid': n.attrs.id } : {}), ...blockDom(n.attrs) }, 0],
+    },
+    blockquote: { content: 'paragraph+', group: 'block', defining: true, parseDOM: [{ tag: 'blockquote' }], toDOM: () => ['blockquote', 0] },
+    bullet_list: { content: 'list_item+', group: 'block', parseDOM: [{ tag: 'ul' }], toDOM: () => ['ul', 0] },
+    ordered_list: {
+      content: 'list_item+', group: 'block', attrs: { order: { default: 1 } },
+      parseDOM: [{ tag: 'ol', getAttrs: dom => ({ order: Math.max(1, Number(dom.getAttribute('start')) || 1) }) }],
+      toDOM: n => (n.attrs.order === 1 ? ['ol', 0] : ['ol', { start: n.attrs.order }, 0]),
+    },
+    list_item: { content: 'paragraph block*', defining: true, parseDOM: [{ tag: 'li' }], toDOM: () => ['li', 0] },
+    scene_break: { group: 'block', parseDOM: [{ tag: 'hr' }], toDOM: () => ['hr', { class: 'wr-scene' }] },
+    page_break: { group: 'block', parseDOM: [{ tag: 'div.wr-pb' }], toDOM: () => ['div', { class: 'wr-pb' }, ['span', 'Saut de page']] },
+    text: { group: 'inline' },
+    hard_break: { inline: true, group: 'inline', selectable: false, parseDOM: [{ tag: 'br' }], toDOM: () => ['br'] },
+    footnote: { group: 'inline', content: 'text*', inline: true, atom: true, parseDOM: [{ tag: 'span.wr-fn' }], toDOM: () => ['span', { class: 'wr-fn' }, 0] },
+  },
+  marks: {
+    link: {
+      attrs: { href: {} }, inclusive: false,
+      parseDOM: [{ tag: 'a[href]', getAttrs: dom => { const href = P.safeHref(dom.getAttribute('href')); return href ? { href } : false; } }],
+      toDOM: m => ['a', { href: m.attrs.href, rel: 'noopener noreferrer nofollow', target: '_blank' }, 0],
+    },
+    font: spanMark('font', 'name', v => P.FONTS.includes(v) && v, v => `font-family:${P.fontStack(v).replace(/"/g, '\'')}`),
+    size: spanMark('z', 'z', v => { const z = Math.round(Number(v) * 2) / 2; return z >= 6 && z <= 72 && z; }, v => `font-size:${v}pt`),
+    color: spanMark('c', 'c', v => P.inkOf6(v), v => `color:#${v}`),
+    strong: {
+      parseDOM: [
+        { tag: 'strong' },
+        { tag: 'b', getAttrs: dom => dom.style.fontWeight !== 'normal' && null },       // Google Docs enveloppe tout dans un <b> « normal »
+        { style: 'font-weight=400', clearMark: m => m.type.name === 'strong' },
+        { style: 'font-weight', getAttrs: v => /^(bold(er)?|[5-9]\d{2,})$/.test(v) && null },
+      ],
+      toDOM: () => ['strong', 0],
+    },
+    em: { parseDOM: [{ tag: 'i' }, { tag: 'em' }, { style: 'font-style=italic' }, { style: 'font-style=normal', clearMark: m => m.type.name === 'em' }], toDOM: () => ['em', 0] },
+    underline: { parseDOM: [{ tag: 'u' }, { style: 'text-decoration', getAttrs: v => /underline/.test(v) && null }], toDOM: () => ['u', 0] },
+    strike: { parseDOM: [{ tag: 's' }, { tag: 'del' }, { tag: 'strike' }, { style: 'text-decoration', getAttrs: v => /line-through/.test(v) && null }], toDOM: () => ['s', 0] },
+    sup: { excludes: 'sub', parseDOM: [{ tag: 'sup' }, { style: 'vertical-align=super' }], toDOM: () => ['sup', 0] },
+    sub: { excludes: 'sup', parseDOM: [{ tag: 'sub' }, { style: 'vertical-align=sub' }], toDOM: () => ['sub', 0] },
+    highlight: {
+      attrs: { color: { default: null } },
+      parseDOM: [{ tag: 'mark', getAttrs: dom => ({ color: P.HILITES.some(h => h[0] && h[0] === dom.dataset.hl) ? dom.dataset.hl : null }) }],
+      toDOM: m => ['mark', m.attrs.color ? { 'data-hl': m.attrs.color, style: `background:#${P.HILITES.find(h => h[0] === m.attrs.color)[2]}` } : {}, 0],
+    },
+  },
+});
+export const N = schema.nodes;
+export const M = schema.marks;
+
+/** Un texte enregistré → un document de l'éditeur (jamais d'erreur : au pire, une page blanche). */
+export function toNode(json) {
+  try { return schema.nodeFromJSON(P.cleanDoc(json)); } catch (e) { console.warn('Écrire : texte illisible', e); return schema.nodeFromJSON(P.emptyDoc()); }
+}
+
+/* ------------------------------------------------------------
+   OÙ L'ON EST
+------------------------------------------------------------ */
+export const markActive = (state, type) => {
+  const { $from, empty, ranges } = state.selection;
+  return empty ? !!type.isInSet(state.storedMarks || $from.marks()) : ranges.some(r => state.doc.rangeHasMark(r.$from.pos, r.$to.pos, type));
+};
+export const ancestor = ($pos, type) => { for (let d = $pos.depth; d > 0; d--) if ($pos.node(d).type === type) return d; return 0; };
+const inTable = $pos => $pos.depth > 0 && $pos.node(1).type === N.table;
+
+/** Le style du bloc où se trouve le curseur : 'p' | 'h1' | 'h2' | 'h3' | 'quote'. */
+export function blockStyle(state) {
+  const { $from } = state.selection;
+  if ($from.parent.type === N.heading) return 'h' + $from.parent.attrs.level;
+  return ancestor($from, N.blockquote) ? 'quote' : 'p';
+}
+
+/** L'alignement réel du bloc où se trouve le curseur ; base : celui de la mise en page. */
+export function alignAt(state, base) {
+  const { $from } = state.selection;
+  const { parent } = $from;
+  return parent.attrs.align || (parent.type === N.heading || inTable($from) ? 'left' : parent.type === N.figure ? 'center' : base);
+}
+
+/** La police et la taille qu'a ce texte sans rien de réglé à la main ; S : la feuille (paper.sheetOf). */
+function plainFace($pos, S) {
+  const { parent } = $pos;
+  const z = parent.type === N.heading ? S['h' + parent.attrs.level].z : parent.type === N.figure ? S.caption.z : inTable($pos) ? S.cell.z : ancestor($pos, N.blockquote) ? S.quote.z : S.body.z;
+  return { font: S.font, size: z };
+}
+const FACE_KEY = { font: 'name', size: 'z' };
+const faceIn = (marks, what) => { const m = M[what].isInSet(marks); return m ? m.attrs[FACE_KEY[what]] : null; };
+
+/** La police ('font') ou la taille ('size') là où l'on est ; '' quand la sélection en mélange plusieurs. */
+export function faceAt(state, what, S) {
+  const { $from, empty, ranges } = state.selection;
+  if (empty || state.selection instanceof NodeSelection) return ($from.parent.isTextblock && faceIn(state.storedMarks || $from.marks(), what)) || plainFace($from, S)[what];
+  let seen = null;
+  let mixed = false;
+  for (const r of ranges) {
+    state.doc.nodesBetween(r.$from.pos, r.$to.pos, (n, pos) => {
+      if (mixed) return false;
+      if (!n.isText) return n.type !== N.footnote;
+      const v = faceIn(n.marks, what) || plainFace(state.doc.resolve(pos), S)[what];
+      if (seen !== null && seen !== v) mixed = true;
+      seen = v;
+      return false;
+    });
+  }
+  return mixed ? '' : seen || plainFace($from, S)[what];
+}
+
+/** Le passage qui porte cette marque autour du curseur : { from, to, mark } ou null. */
+export function runAt(state, type) {
+  const { $from, empty } = state.selection;
+  if (!empty || !$from.parent.isTextblock) return null;
+  const mark = type.isInSet($from.marks());
+  if (!mark) return null;
+  const { parent } = $from;
+  const start = $from.start();
+  const has = offset => { const n = parent.nodeAt(offset); return !!n && mark.isInSet(n.marks); };
+  let a = $from.parentOffset;
+  let b = a;
+  while (a > 0 && has(a - 1)) a--;
+  while (b < parent.content.size && has(b)) b++;
+  return { from: start + a, to: start + b, mark };
+}
+
+/** Le lien sous le curseur ou dans la sélection : { from, to, href } ou null. */
+export function linkAt(state) {
+  const { empty, from, to } = state.selection;
+  if (state.selection instanceof CellSelection || state.selection instanceof NodeSelection) return null;
+  if (!empty) { let href = ''; state.doc.nodesBetween(from, to, n => { const m = M.link.isInSet(n.marks); if (m && !href) href = m.attrs.href; }); return { from, to, href }; }
+  const run = runAt(state, M.link);
+  return run ? { from: run.from, to: run.to, href: run.mark.attrs.href } : null;
+}
+
+/** Tout le texte est sélectionné (Ctrl+A). */
+const coversAll = ({ doc, selection: { from, to } }) => {
+  const first = TextSelection.atStart(doc).from;
+  let last = doc.content.size;
+  doc.descendants((n, pos) => { if (n.isTextblock && n.content.size) last = pos + 1 + n.content.size; return !n.isTextblock; });
+  return from <= first && to >= last;
+};
+
+/**
+ * Ce que change un réglage de police ou de taille là où l'on est : { kind, ranges }.
+ *   words : les mots sélectionnés, ou le passage déjà mis à part où se trouve le curseur
+ *   block : le titre, la citation, la légende ou la cellule où se trouve le curseur (ils ont leur propre taille)
+ *   all   : tout le texte, par sa mise en page ; sweep : ce qui y avait été réglé à la main s'efface
+ */
+export function faceTarget(state, what) {
+  const { empty, ranges, $from } = state.selection;
+  if (state.selection instanceof NodeSelection) return { kind: 'all' };
+  if (!empty) return coversAll(state) ? { kind: 'all', sweep: true } : { kind: 'words', ranges: ranges.map(r => [r.$from.pos, r.$to.pos]) };
+  const run = runAt(state, M[what]);
+  if (run) return { kind: 'words', ranges: [[run.from, run.to]] };
+  const own = $from.parent.type === N.heading ? 'ce titre' : $from.parent.type === N.figure ? 'cette légende' : inTable($from) ? 'cette cellule' : ancestor($from, N.blockquote) ? 'cette citation' : '';
+  return own ? { kind: 'block', name: own, ranges: [[$from.start(), $from.end()]] } : { kind: 'all' };
+}
+
+/* ------------------------------------------------------------
+   COMMANDES
+------------------------------------------------------------ */
+/** Les paragraphes et les titres de la sélection changent de nature. Une image au milieu reste une image. */
+const setBlocks = (type, attrs = {}) => (state, dispatch) => {
+  const tr = state.tr;
+  eachBlock(tr, (node, pos) => {
+    if (node.type === type && (!attrs.level || node.attrs.level === attrs.level)) return;       // déjà en place : un titre garde le lien avec sa sous-partie
+    tr.setBlockType(pos + 1, pos + 1, type, { align: node.attrs.align, ...attrs });
+  });
+  if (dispatch && tr.docChanged) dispatch(tr.scrollIntoView());
+  return tr.docChanged;
+};
+
+export function setStyle(style) {
+  return (state, dispatch, view) => {
+    if (state.selection.$from.parent.type === N.figure || inTable(state.selection.$from) || (state.selection instanceof NodeSelection && state.selection.node.type === N.figure)) return false;
+    if (!dispatch) return true;
+    const run = cmd => cmd(view.state, view.dispatch);
+    // Sortir d'une citation avant de changer de style
+    for (let i = 0; i < 4 && ancestor(view.state.selection.$from, N.blockquote); i++) if (!run(lift)) break;
+    if (style === 'quote') { run(setBlocks(N.paragraph)); run(wrapIn(N.blockquote)); }
+    else if (style === 'p') run(setBlocks(N.paragraph));
+    else run(setBlocks(N.heading, { level: Number(style[1]) }));
+    return true;
+  };
+}
+
+export function toggleList(type) {
+  return (state, dispatch) => {
+    const { $from } = state.selection;
+    const d = Math.max(ancestor($from, N.bullet_list), ancestor($from, N.ordered_list));
+    if (d && $from.node(d).type === type) return liftListItem(N.list_item)(state, dispatch);
+    if (d) { if (dispatch) dispatch(state.tr.setNodeMarkup($from.before(d), type, type === N.ordered_list ? { order: 1 } : null)); return true; }
+    return wrapInList(type)(state, dispatch);
+  };
+}
+
+/** Chaque paragraphe et chaque titre touchés par la sélection (dans un tableau : ceux des cellules sélectionnées). */
+function eachBlock(tr, fn) {
+  for (const r of tr.selection.ranges) {
+    tr.doc.nodesBetween(r.$from.pos, r.$to.pos, (node, pos) => { if (node.type === N.paragraph || node.type === N.heading) fn(node, pos); });
+  }
+}
+
+/** align : 'left' | 'center' | 'right' | 'justify' ; base : l'alignement de la mise en page, qui ne s'inscrit pas dans le texte. */
+export const setAlign = (align, base) => (state, dispatch) => {
+  const tr = state.tr;
+  eachBlock(tr, (node, pos) => {
+    const own = node.type === N.heading || inTable(state.doc.resolve(pos)) ? 'left' : base;
+    const next = align === own ? null : align;
+    if (node.attrs.align !== next) tr.setNodeAttribute(pos, 'align', next);
+  });
+  if (dispatch && tr.docChanged) dispatch(tr);
+  return true;
+};
+
+/** Un cran de retrait en plus ou en moins : la liste où l'on est, sinon les paragraphes du texte. */
+export const indent = by => (state, dispatch) => {
+  if (ancestor(state.selection.$from, N.list_item)) return (by > 0 ? sinkListItem : liftListItem)(N.list_item)(state, dispatch);
+  const tr = state.tr;
+  eachBlock(tr, (node, pos) => {
+    if (node.type !== N.paragraph || state.doc.resolve(pos).depth) return;
+    const next = Math.max(0, Math.min(P.MAX_IND, node.attrs.ind + by));
+    if (next !== node.attrs.ind) tr.setNodeAttribute(pos, 'ind', next);
+  });
+  if (!tr.docChanged) return false;
+  if (dispatch) dispatch(tr);
+  return true;
+};
+
+/** Applique une police ou une taille à des passages ; revenir à celle de la page n'y laisse aucune marque. */
+export function setFace(what, value, ranges, S) {
+  return (state, dispatch) => {
+    const tr = state.tr;
+    for (const [from, to] of ranges) {
+      state.doc.nodesBetween(from, to, (n, pos) => {
+        if (!n.isText) return n.type !== N.footnote;
+        const a = Math.max(from, pos);
+        const b = Math.min(to, pos + n.nodeSize);
+        tr.removeMark(a, b, M[what]);
+        if (plainFace(state.doc.resolve(pos), S)[what] !== value) tr.addMark(a, b, M[what].create({ [FACE_KEY[what]]: value }));
+        return false;
+      });
+    }
+    if (dispatch && tr.docChanged) dispatch(tr);
+    return true;
+  };
+}
+
+/** Une marque sur la sélection, ou sur ce qu'on va taper ; attrs null : on l'enlève. */
+export const setMark = (type, attrs) => (state, dispatch) => {
+  const { empty, ranges } = state.selection;
+  const tr = state.tr;
+  if (empty) { if (attrs) tr.addStoredMark(type.create(attrs)); else tr.removeStoredMark(type); }
+  else for (const r of ranges) { if (attrs) tr.addMark(r.$from.pos, r.$to.pos, type.create(attrs)); else tr.removeMark(r.$from.pos, r.$to.pos, type); }
+  if (dispatch) dispatch(tr);
+  return true;
+};
+
+/** Le texte redevient ordinaire : ni gras, ni couleur, ni alignement, ni retrait. Les liens et les notes restent. */
+export function clearFormat(state, dispatch) {
+  const tr = state.tr;
+  eachBlock(tr, (node, pos) => { for (const [k, v] of [['align', null], ['ind', 0]]) if (k in node.attrs && node.attrs[k] !== v) tr.setNodeAttribute(pos, k, v); });
+  for (const r of state.selection.ranges) for (const m of Object.values(M)) if (m !== M.link) tr.removeMark(r.$from.pos, r.$to.pos, m);
+  if (state.selection.empty) tr.setStoredMarks([]);        // rien de sélectionné : c'est la suite de la frappe qui redevient ordinaire
+  if (dispatch) dispatch(tr);
+  return true;
+}
+
+export const insertLeaf = type => (state, dispatch) => {
+  const { $from } = state.selection;
+  if ($from.depth !== 1 || $from.parent.type === N.figure) return false;       // séparateurs et sauts de page : au niveau du texte seulement
+  if (dispatch) {
+    const empty = $from.parent.content.size === 0;
+    let tr = state.tr;
+    const at = empty ? $from.before() : $from.after();
+    if (empty) tr = tr.replaceWith($from.before(), $from.after(), [type.create(), N.paragraph.create()]);
+    else tr = tr.insert(at, [type.create(), N.paragraph.create()]);
+    tr = tr.setSelection(TextSelection.create(tr.doc, at + 2));
+    dispatch(tr.scrollIntoView());
+  }
+  return true;
+};
+
+export const hardBreak = (state, dispatch) => {
+  const { parent } = state.selection.$from;
+  if (!parent.type.spec.content.includes('inline')) return parent.type === N.figure;      // une légende tient en un paragraphe
+  if (dispatch) dispatch(state.tr.replaceSelectionWith(N.hard_break.create()).scrollIntoView());
+  return true;
+};
+
+/* ------------------------------------------------------------
+   SAISIE — typographie française et raccourcis
+------------------------------------------------------------ */
+export function typoRules(french, inlineOnly = false) {
+  const blocks = inlineOnly ? [] : [
+    textblockTypeInputRule(/^(#{1,3})\s$/, N.heading, m => ({ level: m[1].length })),
+    wrappingInputRule(/^\s*>\s$/, N.blockquote),
+    wrappingInputRule(/^\s*([-+*])\s$/, N.bullet_list),
+    wrappingInputRule(/^(\d+)[.)]\s$/, N.ordered_list, m => ({ order: Number(m[1]) }), (m, node) => node.childCount + node.attrs.order === Number(m[1])),
+    new InputRule(/^\*\*\*$/, (state, m, start) => {
+      const $s = state.doc.resolve(start);
+      if ($s.depth !== 1 || $s.parent.type !== N.paragraph) return null;
+      const tr = state.tr.replaceWith($s.before(), $s.after(), [N.scene_break.create(), N.paragraph.create()]);
+      return tr.setSelection(TextSelection.create(tr.doc, $s.before() + 2));
+    }),
+  ];
+  const rules = blocks.concat([new InputRule(/\.\.\.$/, '…'), new InputRule(/--$/, '—')]);
+  if (!french) return rules;
+  const charBefore = (state, pos) => { const $p = state.doc.resolve(pos); return $p.parentOffset > 0 ? $p.parent.textBetween($p.parentOffset - 1, $p.parentOffset, null, '\ufffc') : ''; };
+  return rules.concat([
+    // Guillemets : « ouvrant » après un blanc ou en début de ligne, fermant sinon ; l'espace insécable vient avec
+    new InputRule(/"$/, (state, m, start, end) => {
+      const before = charBefore(state, start);
+      if (!before || /[\s\u00A0([{—–-]/.test(before)) return state.tr.insertText('«' + NBSP, start, end);
+      return state.tr.insertText(NBSP + '»', start, end);
+    }),
+    // L'espace devant ; : ! ? devient insécable (elle n'est pas ajoutée à votre place)
+    new InputRule(/ ([;:!?»])$/, (state, m, start, end) => state.tr.insertText(NBSP + m[1], start, end)),
+    new InputRule(/'$/, '’'),
+  ]);
+}

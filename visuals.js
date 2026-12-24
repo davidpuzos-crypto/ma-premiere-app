@@ -5,7 +5,7 @@
      • l'étagère : un livre par chapitre, d'autant plus épais que le
        chapitre est long, surligné à hauteur de ce qui est écrit ;
      • la plante : elle pousse avec la série de jours d'écriture ;
-     • la semaine : sept barres fines sur une même base ;
+     • la semaine : sept cases, les mêmes que dans l'agenda ;
      • la vélocité : une barre par semaine, et le rythme à tenir en repère ;
      • le niveau : les grades franchis, et le prochain.
 ============================================================ */
@@ -196,37 +196,18 @@ export function shareShelfHTML(books, { width = 900, height = 190, plant = '' } 
 /* ---------- La semaine ---------- */
 
 /**
- * days : [{ label: 'L', name: 'lundi', pages, reworked, today, future, rest }], du lundi au dimanche
- * goal : objectif du jour, en pages écrites (0 : pas de repère)
- * Une colonne par jour : les pages écrites, posées sur l'axe (c'est elles que l'on compare à l'objectif), et
- * par-dessus les pages retravaillées, hachurées : deux natures de travail, jamais distinguées par la seule couleur.
- * La légende n'apparaît que si la semaine compte des pages retravaillées, et porte les deux totaux.
+ * days : [{ k, letter, pages, level, icon, today, plan, miss, label }], du lundi au dimanche
+ *   level : 0 à 4, le ton de la case (le travail du jour, comparé à l'objectif) ; icon : ce qui remplace un nombre de pages
+ *   plan : une séance est prévue ; miss : un jour d'écriture passé, sans rien
+ * Les mêmes cases que dans l'agenda. Chacune y mène : le jour touché s'ouvre dans le calendrier.
  */
-export function weekBarsHTML(days, goal = 0) {
-  const top = d => Math.max(0, d.pages || 0) + Math.max(0, d.reworked || 0);
-  const max = Math.max(goal, 1, ...days.map(top));
-  const summary = [];
-  let written = 0;
-  let reworked = 0;
-  const bars = days.map(d => {
-    const p = Math.max(0, d.pages || 0);
-    const r = Math.max(0, d.reworked || 0);
-    written += p;
-    reworked += r;
-    const h = p > 0 ? Math.max(0.08, p / max) : 0;
-    const hr = r > 0 ? Math.max(0.08, r / max) : 0;
-    const said = r > 0 ? `${fmtPages(p)} p. écrites, ${fmtPages(r)} p. retravaillées` : `${fmtPages(p)} p.`;
-    const tip = d.future ? `${d.name} : à venir` : `${d.name} : ${said}`;
-    if (!d.future) summary.push(`${d.name} ${r > 0 ? `${fmtPages(p)} écrites et ${fmtPages(r)} retravaillées` : fmtPages(p)}`);
-    return `<div class="wk-col${d.today ? ' is-today' : ''}${d.future ? ' future' : ''}${d.rest ? ' rest' : ''}" data-tip="${escHtml(tip)}">
-      <span class="wk-barbox">${d.today && p > 0 && !hr ? `<span class="wk-val">${fmtPages(p)}</span>` : ''}${hr ? `<i class="wk-bar wk-rw" style="--h:${hr.toFixed(3)}"></i>` : ''}<i class="wk-bar${hr ? ' under' : ''}" style="--h:${h.toFixed(3)}"></i></span>
-      <span class="wk-day">${escHtml(d.label)}</span>
-    </div>`;
-  }).join('');
-  const legend = reworked > 0
-    ? `<p class="wk-legend"><span><i class="wk-key"></i>écrit <b>${fmtPages(written)}\u00A0p.</b></span><span><i class="wk-key wk-rw"></i>retravaillé <b>${fmtPages(reworked)}\u00A0p.</b></span></p>`
-    : '';
-  return `<div class="wk-plot${written + reworked > 0 ? '' : ' is-empty'}" tabindex="0" role="img" aria-label="Pages par jour cette semaine : ${escHtml(summary.join(', '))}">${bars}</div>${legend}`;
+export function weekDaysHTML(days) {
+  return `<div class="wk" role="group" aria-label="Les jours de cette semaine">` + days.map(d => {
+    const cls = ['wk-c', d.level > 0 ? `l${d.level}` : d.plan ? 'plan' : d.miss ? 'miss' : '', d.today ? 'today' : ''].filter(Boolean).join(' ');
+    const val = d.pages >= 0.05 ? fmtPages(d.pages) : d.icon ? `<svg class="ic" aria-hidden="true"><use href="#i-${d.icon}"/></svg>` : '';
+    return `<button type="button" class="wk-day${d.today ? ' today' : ''}" onclick="openAgenda('${escHtml(d.k)}')" title="${escHtml(d.label)}" aria-label="${escHtml(d.label)}">`
+      + `<span class="wk-l">${escHtml(d.letter)}</span><span class="${cls}">${val}</span></button>`;
+  }).join('') + '</div>';
 }
 
 /* ---------- La vélocité ---------- */

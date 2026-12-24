@@ -19,15 +19,22 @@
    cours et l'autre est gardé dans l'historique, ici et dans le compte. Rien n'est jamais écrasé sans copie.
    Pour que ce cas reste rare, write.js interroge le compte à l'ouverture d'un chapitre, avant de laisser écrire.
 
+   Les images ne sont pas ici : le texte n'en porte que l'identifiant (voir images.js).
+
    Aucune interface ici : write.js s'en charge.
 ============================================================ */
-import { cleanDoc } from './paper.js';
+import { cleanDoc, imagesOf } from './paper.js';
 import { canInflate, canDeflate, inflateRaw, deflateRaw } from './zip.js';
 
 const DB_NAME = 'jdb-texts';
 // Forme des textes du compte. Un appareil resté sur une version du site qui ne la connaît pas laisse le texte tel quel.
-const FORMAT = 2;                 // 1 : texte sans tableau (lu par toutes les versions) ; 2 : texte avec tableaux
-const formatOf = body => (body.includes('"type":"table"') ? 2 : 1);      // entre guillemets : jamais dans le texte lui-même, où ils sont échappés
+// 1 : texte simple (lu par toutes les versions) ; 2 : avec tableaux ; 3 : avec images, polices, tailles, couleurs, retraits
+const FORMAT = 3;
+// Les noms cherchés sont entre guillemets : jamais dans le texte lui-même, où les guillemets sont échappés
+const NEW3 = /"type":"(figure|font|size|color)"|"ind":\d|"align":"(left|justify)"|"color":"[a-z]/;
+const formatOf = body => (NEW3.test(body) ? 3 : body.includes('"type":"table"') ? 2 : 1);
+/** Un texte a quelque chose à garder : des mots, ou au moins une image. */
+const filled = rec => !!rec && (rec.w > 0 || imagesOf(rec.doc).length > 0);
 const MAX_BODY = 900000;          // en octets : un document Firestore tient 1 Mio ; au-delà, le texte reste sur l'appareil
 export const MAX_VERSIONS = 30;
 const HOUR = 3600000;
@@ -35,11 +42,12 @@ const DAY = 24 * HOUR;
 
 /**
  * Les versions à retirer pour que l'historique reste lisible et léger : tout sur deux heures, une par heure sur la
- * journée, une par jour sur deux semaines, une par semaine ensuite. Les versions nommées restent.
+ * journée, une par jour sur deux semaines, une par semaine ensuite. Dans chaque tranche, une version gardée avec le
+ * bouton « Enregistrer » passe avant une version automatique. Les versions nommées restent.
  */
 export function thinVersions(list, now = Date.now(), cap = MAX_VERSIONS) {
   const drop = new Set();
-  const auto = list.filter(v => v.k !== 'named').sort((a, b) => b.t - a.t);
+  const auto = list.filter(v => v.k !== 'named').sort((a, b) => (b.k === 'save') - (a.k === 'save') || b.t - a.t);
   const seen = new Set();
   for (const v of auto) {
     const age = now - v.t;
@@ -47,17 +55,18 @@ export function thinVersions(list, now = Date.now(), cap = MAX_VERSIONS) {
     const slot = age < DAY ? 'h' + Math.floor(v.t / HOUR) : age < 14 * DAY ? 'j' + Math.floor(v.t / DAY) : 's' + Math.floor(v.t / (7 * DAY));
     if (seen.has(slot)) drop.add(v.id); else seen.add(slot);
   }
-  // Plafond : les plus anciennes versions automatiques partent d'abord, puis les plus anciennes tout court
+  // Plafond : les plus anciennes versions automatiques partent d'abord, puis les enregistrements, puis les plus anciennes tout court
   const left = list.filter(v => !drop.has(v.id)).sort((a, b) => a.t - b.t);
   let over = left.length - cap;
-  for (const v of left) { if (over <= 0) break; if (v.k !== 'named') { drop.add(v.id); over--; } }
-  for (const v of left) { if (over <= 0) break; if (!drop.has(v.id)) { drop.add(v.id); over--; } }
+  for (const spare of [v => v.k !== 'named' && v.k !== 'save', v => v.k !== 'named', () => true]) {
+    for (const v of left) { if (over <= 0) break; if (!drop.has(v.id) && spare(v)) { drop.add(v.id); over--; } }
+  }
   return [...drop];
 }
 
 const cleanVers = list => (Array.isArray(list) ? list : [])
   .filter(v => v && typeof v.id === 'string' && /^[a-z0-9]{6,24}$/.test(v.id) && Number.isFinite(v.t))
-  .map(v => ({ id: v.id, t: v.t, w: Math.max(0, Math.round(Number(v.w) || 0)), n: typeof v.n === 'string' ? v.n.slice(0, 80) : '', k: ['named', 'auto', 'open', 'restore', 'import', 'other'].includes(v.k) ? v.k : 'auto' }))
+  .map(v => ({ id: v.id, t: v.t, w: Math.max(0, Math.round(Number(v.w) || 0)), n: typeof v.n === 'string' ? v.n.slice(0, 80) : '', k: ['named', 'save', 'auto', 'open', 'restore', 'import', 'other'].includes(v.k) ? v.k : 'auto' }))
   .slice(0, 200);
 
 const mergeVers = (a, b) => {
@@ -230,15 +239,23 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     return v;
   }
 
+  /**
+   * Garde une version du texte en cours. Le même texte n'est jamais gardé deux fois de suite, sauf pour lui donner un
+   * nom ; « Enregistrer » sur un texte déjà gardé automatiquement en fait un enregistrement (il ne s'éclaircira plus).
+   */
   async function snapshot(ch, kind = 'auto', name = '') {
     const rec = await load(ch);
-    if (!rec || !rec.doc || !(rec.w > 0)) return null;
+    if (!rec || !rec.doc || !filled(rec)) return null;
     const body = JSON.stringify(rec.doc);
     const last = (rec.vers || [])[0];
     if (last && kind !== 'named') {
-      // Inutile de garder deux fois le même texte
       const prev = await get('vers', vk(ch, last.id));
-      if (prev && prev.body === body) return null;
+      if (prev && prev.body === body) {
+        if (kind === 'save' && (last.k === 'auto' || last.k === 'open')) await markVersion(ch, last.id, { k: 'save' });
+        return null;
+      }
+      // Sur un appareil neuf, la dernière version n'est encore que dans le compte : rien d'écrit depuis, pas de copie en plus à l'ouverture
+      if (!prev && kind === 'open' && last.t >= rec.at && last.w === Math.round(rec.w)) return null;
     }
     return addVersion(ch, versionOf(now(), rec.w, name, kind), body);
   }
@@ -262,23 +279,31 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     return parseBody(body);
   }
 
-  async function renameVersion(ch, id, name) {
-    const n = String(name || '').trim().slice(0, 80);
+  /** Change le nom ou la nature d'une version, dans la liste, sur l'appareil et dans le compte. */
+  async function markVersion(ch, id, fields) {
     const local = await get('vers', vk(ch, id));
     const rec = await change(ch, (old, vers) => {
       if (!old) return null;
-      if (local) vers.put({ ...local, n });
-      return { ...old, vers: cleanVers(old.vers).map(v => (v.id === id ? { ...v, n, k: n ? 'named' : v.k === 'named' ? 'auto' : v.k } : v)), vd: old.vd || mode === 'account' };
+      if (local) vers.put({ ...local, ...(fields.n === undefined ? {} : { n: fields.n }), kind: fields.k });
+      return { ...old, vers: cleanVers(old.vers).map(v => (v.id === id ? { ...v, ...fields } : v)), vd: old.vd || mode === 'account' };
     });
-    if (rec && mode === 'account') inLane(() => { fs.setDoc(cloudVer(ch, id), { n, k: n ? 'named' : 'auto' }, { merge: true }).catch(() => {}); });
+    if (rec && mode === 'account') inLane(() => { fs.setDoc(cloudVer(ch, id), fields, { merge: true }).catch(() => {}); });
   }
+  const renameVersion = (ch, id, name) => {
+    const n = String(name || '').trim().slice(0, 80);
+    return markVersion(ch, id, { n, k: n ? 'named' : 'save' });
+  };
 
+  /** Supprime une version. Renvoie les images qu'elle montrait. */
   async function removeVersion(ch, id) {
+    const v = await get('vers', vk(ch, id));           // celle qu'on supprime vient d'être affichée : elle est ici
     await change(ch, (old, vers) => {
       vers.del(vk(ch, id));
       return old ? { ...old, vers: cleanVers(old.vers).filter(v => v.id !== id), vd: old.vd || mode === 'account' } : null;
     });
     dropVersion(ch, id);
+    await lane;
+    return imagesOf(v && parseBody(v.body));
   }
 
   /* ---------- dans le compte ---------- */
@@ -357,7 +382,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
         if (d.rev <= lrev && !local.dirty && vers.length === cleanVers(local.vers).length && seen === local.seen) return null;
         return { ...local, rev: Math.max(lrev, d.rev), dirty: false, vers, seen };
       }
-      if (!(local.w > 0)) { kind = 'remote'; return { ...fresh, rev: Math.max(lrev, d.rev) }; }   // rien à perdre ici
+      if (!filled(local)) { kind = 'remote'; return { ...fresh, rev: Math.max(lrev, d.rev) }; }   // rien à perdre ici
       if (d.dev === dev && d.rev <= lrev) return null;                       // l'écho d'un de nos propres envois
       if (known(local)) return null;                                         // déjà repris, ou ce conflit-là est déjà réglé
       if (d.rev > lrev && !local.dirty) { kind = 'remote'; return fresh; }
@@ -434,7 +459,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     }
     // Tous les envois partent d'un coup : si le réseau tombe au milieu, ils sont déjà dans la file de Firestore
     const sent = [];
-    for (const rec of (await all()).values()) if ((rec.dirty || rec.vd) && rec.w > 0) sent.push(push(rec.ch));
+    for (const rec of (await all()).values()) if ((rec.dirty || rec.vd) && filled(rec)) sent.push(push(rec.ch));
     await Promise.all(sent);
     return n;
   }
@@ -453,7 +478,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
   async function setMode(next, { all: every = false } = {}) {
     mode = next === 'account' ? 'account' : 'device';
     if (!every || mode !== 'account') return;
-    for (const rec of (await all()).values()) if (rec.w > 0) await patch(rec.ch, { dirty: true });
+    for (const rec of (await all()).values()) if (filled(rec)) await patch(rec.ch, { dirty: true });
   }
 
   /** Retire les textes du compte (ils restent sur l'appareil). */
@@ -475,13 +500,46 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     mem.docs.clear(); mem.vers.clear();
   }
 
-  /** Supprime le texte d'un chapitre retiré du plan, partout. */
+  /** Supprime le texte d'un chapitre retiré du plan, partout, versions comprises. Renvoie les images qu'il montrait. */
   async function remove(ch) {
     const rec = await load(ch);
-    for (const v of await range('vers', `${uid}:${ch}:`)) await del('vers', v.k);
+    const pics = new Set(rec && rec.doc ? imagesOf(rec.doc) : []);
+    for (const v of await range('vers', `${uid}:${ch}:`)) {
+      const doc = parseBody(v.body);
+      if (doc) for (const id of imagesOf(doc)) pics.add(id);
+      await del('vers', v.k);
+    }
     await del('docs', dk(ch));
     for (const v of cleanVers(rec && rec.vers)) dropVersion(ch, v.id);
     if (mode === 'account') inLane(() => { fs.deleteDoc(cloudDoc(ch)).catch(() => {}); });
+    await lane;                                        // la suppression est partie : on peut regarder ce qui reste
+    return [...pics];
+  }
+
+  /**
+   * Tous les identifiants d'images dont un texte ou une version a encore besoin, ici et dans le compte.
+   * null : une version n'a pas pu être lue. Dans le doute, on ne retire aucune image.
+   * Le compte est lu au serveur : hors ligne, la copie locale peut ignorer un texte écrit sur un autre appareil.
+   */
+  async function imagesUsed() {
+    const ids = new Set();
+    const add = doc => { for (const id of imagesOf(doc)) ids.add(id); };
+    const read1 = async d => { const body = await unpack(d); const doc = body === null ? null : parseBody(body); if (!doc) return false; add(doc); return true; };
+    for (const rec of (await all()).values()) add(rec.doc);
+    const here = new Set();
+    for (const v of await range('vers', `${uid}:`)) { const doc = parseBody(v.body); if (!doc) return null; add(doc); here.add(v.k); }
+    if (mode === 'account') {
+      const snap = await (fs.getDocsFromServer || fs.getDocs)(fs.collection(db, 'users', uid, 'texts'));
+      for (const d of snap.docs) {
+        if (!(await read1(d.data()))) return null;
+        for (const v of cleanVers(d.data().vers)) {
+          if (here.has(vk(d.id, v.id))) continue;
+          const one = await (fs.getDocFromServer || fs.getDoc)(cloudVer(d.id, v.id));
+          if (one.exists() && !(await read1(one.data()))) return null;
+        }
+      }
+    }
+    return ids;
   }
 
   /** Demande au navigateur de ne pas effacer les textes quand la place manque. */
@@ -491,7 +549,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
 
   return {
     open, load, save, patch, snapshot, keep, versions, version, renameVersion, removeVersion,
-    push, merge, refresh, watch, stopWatch, sync, all, setMode, wipeCloud, wipeLocal, remove, persist,
+    push, merge, refresh, watch, stopWatch, sync, all, setMode, wipeCloud, wipeLocal, remove, persist, imagesUsed,
     get mode() { return mode; },
     get volatile() { return volatile; },
   };

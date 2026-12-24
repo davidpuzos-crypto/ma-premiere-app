@@ -131,7 +131,7 @@ export function createPromo(ctx) {
   const v2 = () => mode === 'v2';
   /** Publier, réagir, répondre, suivre : il faut une fiche et la charte acceptée. */
   const canWrite = () => v2() && !!me && me.cg === 1;
-  const notify = () => ctx.onChange(available === true, !!me, v2() ? canWrite() : !!me);
+  const notify = () => ctx.onChange(available === true, !!me, v2() ? canWrite() : !!me, v2());
   const muted = () => (v2() ? social.state().muted : {});
   const isMuted = id => has(muted(), id);
   const following = () => (v2() ? social.state().following : {});
