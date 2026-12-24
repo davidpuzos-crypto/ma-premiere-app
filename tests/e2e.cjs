@@ -9203,6 +9203,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
 
     // 1. Le nombre total, là où on le lit. Les chapitres suivent en proportion, et cela s'annule
     await page.tap('#sTotalBtn');
+    await page.waitForSelector('#totalModal:not(.hidden)');        // le clic du doigt peut arriver un instant plus tard
     assert.equal(await page.inputValue('#totalInput'), '120');
     await page.fill('#totalInput', '90');
     await page.tap('#totalModal >> text=Enregistrer');
