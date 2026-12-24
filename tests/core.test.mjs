@@ -3066,6 +3066,108 @@ console.log('images.js : images des textes OK');
 }
 console.log('chrono.js : défi quotidien OK');
 
+// ── Écrire à plusieurs : l'horloge commune (chrono.js), les salons et les rendez-vous (salons.js) ──
+{
+  const H = await import('../chrono.js');
+  const S = await import('../salons.js');
+  const { cleanPost, postIdAt, sittingId, cleanMine } = await import('../social.js');
+  const D = '2026-12-22';
+  const at = (d, t) => new Date(`${d}T${t}:00`).getTime();
+  const min = n => n * 60;
+  const hm = ms => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  const spans = len => H.roomSpans({ start: at(D, '14:00'), len }).map(s => s.map(hm).join('-'));
+
+  // D'une traite jusqu'à quarante minutes ; au-delà, cinq minutes de pause toutes les vingt-cinq
+  assert.deepEqual(spans(25), ['14:00-14:25']);
+  assert.deepEqual(spans(40), ['14:00-14:40']);
+  assert.deepEqual(spans(60), ['14:00-14:25', '14:30-15:00']);
+  assert.deepEqual(spans(120), ['14:00-14:25', '14:30-14:55', '15:00-15:25', '15:30-16:00']);
+  const room = { id: postIdAt(at(D, '14:00'), 'abcdefgh'), name: 'Marge Patiente', start: at(D, '14:00'), len: 60 };
+  const phase = t => { const k = H.roomClock(room, at(D, t)); return [k.phase, k.until ? hm(k.until) : '']; };
+  assert.deepEqual(['13:55', '14:00', '14:24', '14:25', '14:30', '14:59', '15:00', '18:00'].map(phase),
+    [['wait', '14:00'], ['work', '14:25'], ['work', '14:25'], ['rest', '14:30'], ['work', '15:00'], ['work', '15:00'], ['done', ''], ['done', '']]);
+
+  // Arrivée en cours de route, et en avance : seul le temps d'écriture passé dans le salon compte, pauses retirées
+  const base = more => ({ writingDays: [1, 2, 3, 4, 5], sessionTime: '09:00', sessionMinutes: 60, slots: [], sessions: [], pauses: [], journal: {},
+    activity: {}, rework: {}, cuts: {}, time: {}, trackedSince: '2026-12-01', daily: H.cleanDaily({ on: true, since: '2026-12-01' }), chrono: null, ...more });
+  const run = (t, more) => H.cleanChrono({ day: D, at: at(D, t), off: 0, goal: 3600, where: 'ici', work: 25, rest: 5, dev: 'a', room, ...more });
+  assert.equal(run('14:10').work, 0, 'les pauses sont celles du salon');
+  let s = base({ chrono: run('14:10') });
+  let k = H.clockOf(s, at(D, '14:20'));
+  assert.deepEqual([k.phase, k.secs, hm(k.until), k.room.name], ['work', min(10), '14:25', 'Marge Patiente']);
+  k = H.clockOf(s, at(D, '14:28'));
+  assert.deepEqual([k.phase, k.secs, hm(k.until)], ['rest', min(15), '14:30']);
+  k = H.clockOf(s, at(D, '15:40'));
+  assert.deepEqual([k.phase, k.secs, hm(k.since)], ['done', min(45), '15:00']);
+  k = H.clockOf(base({ chrono: run('13:52') }), at(D, '13:55'));
+  assert.deepEqual([k.phase, k.secs, hm(k.until)], ['wait', 0, '14:00']);
+  assert.equal(H.clockOf(base({ chrono: run('13:52') }), at(D, '16:00')).secs, min(55), 'en avance : le salon entier, sans sa pause');
+  // Le temps passé dans ce salon, et lui seul : ce que l'on dit en partant
+  assert.deepEqual(['14:05', '14:10', '14:20', '14:28', '14:40', '16:00'].map(t => H.roomSecs(run('14:10', { goal: 60 }), at(D, t)) / 60), [0, 0, 10, 15, 25, 45]);
+  // Le temps visé est déjà atteint : le salon va quand même à son terme
+  k = H.clockOf(base({ chrono: run('14:00'), time: { [D]: [0, 7200] } }), at(D, '14:10'));
+  assert.deepEqual([k.phase, k.secs], ['work', min(130)]);
+  // La page fermée ne l'arrête pas ; un salon illisible n'est pas pris pour un chrono ordinaire
+  assert.deepEqual(H.wakeUp(run('14:00'), at(D, '14:50'), at(D, '14:05'), 'a'), { act: 'keep', at: 0 });
+  assert.deepEqual([{ ...room, id: 'x' }, { ...room, len: 33 }, { ...room, start: 'a' }, 'salon'].map(r => run('14:00', { room: r })), [null, null, null, null]);
+
+  // Ce que l'on publie se relit : l'instant, la séance d'un rendez-vous, le rendez-vous
+  const post = (text, more = {}) => cleanPost(more.id || postIdAt(at(D, '14:00'), 'abcdefgh'), { uid: 'a1', name: 'Marge Patiente', kind: 'these', tag: 'seance', t: text, r: {}, nc: 0, ...more }, 'moi');
+  assert.equal(S.callText(60), "Salon d'écriture : 1 h, c'est parti. Qui vient écrire ?");
+  for (const len of H.ROOM_LENGTHS) {
+    assert.deepEqual(post(S.callText(len)).room, { type: 'now', start: at(D, '14:00'), end: at(D, '14:00') + len * 60000, len, of: '' });
+    assert.equal(post(S.sittingText(len, 'Et al.')).room.of, 'Et al.');
+  }
+  const zone = 'Europe/Paris';
+  const rdv = { days: [1, 2, 3, 4, 5], time: 540, len: 60, zone };
+  assert.equal(S.rdvText(rdv), "Rendez-vous d'écriture : du lundi au vendredi à 9 h (Europe/Paris), pendant 1 h. Qui vient ?");
+  assert.equal(S.sayRoom(post(S.rdvText(rdv))), "Rendez-vous d'écriture : du lundi au vendredi à 9 h, pendant 1 h. Qui vient ?");
+  for (let mask = 1; mask < 128; mask++) {
+    const r = { days: [0, 1, 2, 3, 4, 5, 6].filter(d => mask & (1 << d)), time: (mask * 11) % 1440, len: H.ROOM_LENGTHS[mask % 4], zone: ['America/Montreal', 'Etc/GMT+5', 'UTC', 'America/Argentina/Buenos_Aires'][mask % 4] };
+    assert.deepEqual(post(S.rdvText(r)).room, { type: 'rdv', ...r }, S.rdvText(r));
+  }
+  // Une phrase ordinaire, une autre étiquette, une durée ou un fuseau inventés : une publication comme les autres
+  for (const t of ["Salon d'écriture : 3 h, c'est parti.", "Salon d'écriture demain ?", "Rendez-vous d'écriture : le lundi à 25 h (UTC), pendant 1 h.",
+    "Rendez-vous d'écriture : le lundi à 9 h (Lune/Tycho), pendant 1 h.", "Rendez-vous d'écriture : le jeudi et le lundi à 9 h (UTC), pendant 1 h."]) assert.equal(post(t).room, undefined, t);
+  assert.equal(post(S.callText(25), { tag: '' }).room, undefined);
+
+  // Neuf heures chez l'hôte, même quand l'heure change là-bas : le 28 mars 2027 à Paris
+  const utc = (y, m, d, h, mi = 0) => Date.UTC(y, m - 1, d, h, mi);
+  const iso = list => list.map(t => new Date(t).toISOString().slice(0, 16));
+  const daily = { days: [0, 1, 2, 3, 4, 5, 6], time: 540, len: 60, zone };
+  assert.deepEqual(iso(S.sittings(daily, utc(2027, 3, 26, 12), 4)), ['2027-03-27T08:00', '2027-03-28T07:00', '2027-03-29T07:00', '2027-03-30T07:00']);
+  assert.deepEqual(iso(S.sittings({ ...daily, zone: 'America/Montreal' }, utc(2027, 3, 12, 20), 3)), ['2027-03-13T14:00', '2027-03-14T13:00', '2027-03-15T13:00']);
+  assert.deepEqual(iso(S.sittings({ ...daily, zone: 'Asia/Kolkata', time: 1410 }, utc(2026, 12, 22, 18, 30), 2)), ['2026-12-22T18:00', '2026-12-23T18:00'], 'celle qui est en cours est la première');
+  assert.deepEqual(iso(S.sittings({ ...daily, days: [1] }, utc(2026, 12, 22, 9), 2)), ['2026-12-28T08:00', '2027-01-04T08:00']);
+  // Le même rendez-vous, à l'heure de cet appareil
+  const mine = S.atMyTime(rdv, utc(2026, 12, 22, 12));
+  const first = new Date(S.sittings(rdv, utc(2026, 12, 22, 12))[0]);
+  assert.deepEqual([mine.time, mine.days.length, mine.days.includes(first.getDay())], [hm(first.getTime()), 5, true]);
+
+  // Où il en est, et l'identifiant de sa séance : calculé de la même façon par tout le monde
+  const nine = utc(2026, 12, 23, 8);
+  const state = m => S.rdvNow(rdv, nine + m * 60000);
+  assert.deepEqual([-11, -9, 0, 13, 15, 59].map(m => state(m).state), ['far', 'soon', 'open', 'open', 'late', 'late']);
+  assert.ok([-11, 0, 59].every(m => state(m).start === nine));
+  assert.equal(state(60).start, nine + 86400000);
+  const rid = postIdAt(utc(2026, 11, 2, 10), 'k3k3k3k3');
+  assert.equal(sittingId(rid, nine), postIdAt(nine, 'k3k3k3k3'));
+
+  // Qui est là : l'hôte tant qu'il ou elle n'est pas parti·e, puis les autres ; un salon resté vide s'oublie
+  const now = post(S.callText(25), { r: { b2: 'c', c3: 'm', d4: 'b', 'x y': 'c' }, nc: 0 });
+  assert.deepEqual([S.present(now), S.wroteIn(now)], [['a1', 'b2'], 3]);
+  assert.deepEqual(S.present(post(S.callText(25), { r: { a1: 'm', b2: 'c' } })), ['b2']);
+  const alone = post(S.callText(25), { r: { a1: 'c' } });
+  assert.deepEqual([S.forgotten(alone, at(D, '14:20')), S.forgotten(alone, at(D, '14:25')), S.forgotten({ ...alone, replies: 1 }, at(D, '15:00')), S.forgotten(now, at(D, '15:00'))], [false, true, false, false]);
+  assert.equal(S.forgotten(post('Trois pages.'), at(D, '20:00')), false);
+
+  // Mes rendez-vous retenus : ce qui est abîmé est laissé de côté
+  const kept = { name: 'Marge  Patiente', days: [5, 1, 1, 9], time: 540, len: 60, zone };
+  assert.deepEqual(cleanMine({ rdv: { [rid]: kept, x: kept, [postIdAt(1, 'zzzzzzzz')]: { ...kept, zone: 'Lune/Tycho' }, [postIdAt(2, 'zzzzzzzz')]: { ...kept, len: 33 } } }).rdv,
+    { [rid]: { name: 'Marge Patiente', days: [1, 5], time: 540, len: 60, zone } });
+}
+console.log('salons.js : écrire à plusieurs OK');
+
 // ── Plusieurs projets dans le même compte (projets.js) ─────────────────────
 {
   const J = await import('../projets.js');

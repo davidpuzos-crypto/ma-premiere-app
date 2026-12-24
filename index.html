@@ -87,6 +87,9 @@
   <link rel="modulepreload" href="links.js" />
   <link rel="modulepreload" href="formats.js" />
   <link rel="modulepreload" href="promo.js" />
+  <link rel="modulepreload" href="social.js" />
+  <link rel="modulepreload" href="ensemble.js" />
+  <link rel="modulepreload" href="salons.js" />
   <link rel="modulepreload" href="docx.js" />
   <link rel="modulepreload" href="agenda.js" />
   <link rel="modulepreload" href="rendu.js" />
@@ -238,6 +241,10 @@
     <main class="auth">
       <!-- Fiche d'un·e doctorant·e, ouverte depuis un lien partagé -->
       <section class="guest-card hidden" id="guestProfile" aria-label="Fiche partagée"></section>
+      <!-- Invitation à un salon d'écriture, ouverte sans être connecté·e -->
+      <section class="guest-card guest-salon hidden" id="guestSalon">
+        <p><b>On vous attend pour écrire.</b> Chacun chez soi, chacun son texte, sur le même chrono. Connectez-vous ou créez votre compte, c'est gratuit : le salon s'ouvre juste après.</p>
+      </section>
 
       <div class="auth-card">
         <div class="auth-tabs" role="tablist">
@@ -483,9 +490,9 @@
                 <span title="Jours d'écriture consécutifs (les jours de repos ne cassent pas la série)"><b><span id="tdStreak">0</span> <span id="tdStreakLbl">jour</span></b> <span id="tdStreakSub">de suite</span></span>
               </p>
               <div id="weekDays"></div>
-              <button type="button" class="today-next hidden" id="tdNext" onclick="openAgenda()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdNextIc" href="#i-target"/></svg><span id="tdNextTxt"></span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
+              <button type="button" class="today-next hidden" id="tdNext" onclick="openChrono()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdNextIc" href="#i-target"/></svg><span id="tdNextTxt"></span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
               <button type="button" class="today-next hidden" id="tdSoon" onclick="openNextDate()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-bookmark"/></svg><span id="tdSoonTxt">Prochain rendez-vous</span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
-              <button type="button" class="today-next hidden" id="tdPromo" onclick="openPromoLine()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-bubble"/></svg><span id="tdPromoTxt">La promo</span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
+              <button type="button" class="today-next hidden" id="tdPromo" onclick="openPromoLine()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdPromoIc" href="#i-bubble"/></svg><span id="tdPromoTxt">La promo</span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
             </div>
           </section>
 
@@ -510,6 +517,7 @@
         <div class="cover-in">
           <h1 class="cover-title" id="promoTitle">La promo</h1>
           <p class="cover-facts" id="promoFacts"></p>
+          <button type="button" class="btn btn-primary cover-go hidden" id="promoTogether" onclick="promoDo('together')"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-clock"/></svg><span id="promoTogetherTxt">Écrire ensemble</span></button>
           <!-- Pas encore inscrit·e -->
           <div class="cover-join hidden" id="promoJoin">
             <p>Posez vos questions, racontez vos séances, encouragez-vous. Vous apparaissez sous un <b>pseudonyme</b>&nbsp;: ni votre nom, ni votre sujet ne sont montrés.</p>
@@ -611,7 +619,7 @@
   </nav>
 
   <!-- Le chrono du défi, quand il tourne et qu'on est ailleurs -->
-  <button type="button" class="chrono-pill hidden" id="chronoPill" onclick="openAgenda()"></button>
+  <button type="button" class="chrono-pill hidden" id="chronoPill" onclick="openChrono()"></button>
 
 
   <!-- Bannière iOS -->
@@ -993,6 +1001,8 @@
 <div class="modal-overlay hidden" id="talkModal" role="dialog" aria-modal="true" aria-labelledby="tkTitle">
   <div class="modal talk">
     <h2 id="tkTitle"></h2>
+    <!-- Un salon d'écriture : le chrono commun, les personnes présentes (ensemble.js) -->
+    <div class="tk-room hidden" id="tkRoom"></div>
     <div class="tk-body" id="tkBody">
       <article class="tk-post" id="tkPost"></article>
       <ul class="tk-list" id="tkReplies" aria-label="Réponses" aria-live="polite"></ul>
@@ -1003,6 +1013,14 @@
       <button type="button" class="tk-send" aria-label="Envoyer ma réponse" onclick="promoDo('reply')"><svg class="ic" aria-hidden="true"><use href="#i-send"/></svg></button>
     </div>
     <p class="tk-join hidden" id="tkJoin"></p>
+  </div>
+</div>
+
+<!-- Écrire ensemble : les salons du moment, en ouvrir un, les rendez-vous (ensemble.js le remplit) -->
+<div class="modal-overlay hidden" id="hallModal" role="dialog" aria-modal="true" aria-labelledby="hlTitle">
+  <div class="modal hall">
+    <h2 id="hlTitle">Écrire ensemble</h2>
+    <div id="hlBody"></div>
   </div>
 </div>
 
@@ -1190,6 +1208,11 @@
         <p>À écrire un peu chaque jour. Vous choisissez un temps, vous lancez le chrono, et votre série avance. C'est facultatif&nbsp;: le Journal compte vos pages sans eux.</p>
         <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('agenda')">Voir les défis</button></p>
       </details>
+      <details class="help-q hidden" id="helpSalon">
+        <summary>Peut-on écrire à plusieurs&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
+        <p>Oui, dans la promo. «&nbsp;Écrire ensemble&nbsp;» ouvre un salon, ou vous fait rejoindre celui de quelqu'un. Chacun reste sur son texte, tout le monde suit le même chrono.</p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('promo')">Aller à la promo</button></p>
+      </details>
       <details class="help-q">
         <summary>Comment recevoir un rappel&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
         <p>Par l'agenda de votre téléphone. Envoyez-lui une fois vos séances et vos dates&nbsp;: il vous préviendra ensuite, même quand le Journal est fermé.</p>
@@ -1220,7 +1243,7 @@
       <div><dt>Votre document</dt>
         <dd>Fichier ou texte collé, il est lu sur votre appareil et n'est envoyé nulle part&nbsp;; un fichier reçu par le menu «&nbsp;Partager&nbsp;» est gardé sur l'appareil le temps d'être lu, puis effacé. Seuls son nom, vos titres, vos nombres de mots et de pages, et ce que vos dernières synchros ont changé sont gardés. Si vous liez un Google Doc ou un fichier Dropbox, votre navigateur le télécharge directement chez Google ou Dropbox, grâce au lien de partage que vous avez créé&nbsp;: il ne passe par aucun serveur du Journal. Ce lien (pour Google Docs, l'identifiant du document) est gardé avec votre compte, pour relire le document depuis vos autres appareils. Vous pouvez le délier à tout moment. Pendant une séance d'écriture, votre navigateur relit le texte de votre Google Doc toutes les dix secondes environ, toujours directement chez Google.</dd></div>
       <div><dt>La promo</dt>
-        <dd>Elle est facultative, sous pseudonyme et réservée aux personnes de 15 ans ou plus. Si vous la rejoignez, les autres membres voient votre pseudonyme, votre type d'écrit, votre présentation, votre discipline et votre année si vous les indiquez, et ce que vous y laissez&nbsp;: publications, réponses, réactions, encouragements, abonnements. Si vous choisissez de montrer votre avancement, ils voient aussi votre pourcentage (celui du projet de votre choix si vous en avez plusieurs), vos pages de la semaine, vos jours de suite et votre calendrier de régularité. Jamais votre nom, votre adresse, votre titre, votre plan, vos textes ni vos notes privées. Votre fiche se consulte par son lien, même sans compte. Un signalement est lu par la personne qui gère le Journal, avec l'identifiant de votre compte. Vous pouvez supprimer chaque publication&nbsp;; quitter la promo supprime la fiche et tout ce que vous y avez laissé. Votre compte garde aussi, pour vous seul·e, les membres que vous avez masqués et les discussions où vous avez répondu, pour vous en montrer la suite.</dd></div>
+        <dd>Elle est facultative, sous pseudonyme et réservée aux personnes de 15 ans ou plus. Si vous la rejoignez, les autres membres voient votre pseudonyme, votre type d'écrit, votre présentation, votre discipline et votre année si vous les indiquez, et ce que vous y laissez&nbsp;: publications, réponses, réactions, encouragements, abonnements. Si vous choisissez de montrer votre avancement, ils voient aussi votre pourcentage (celui du projet de votre choix si vous en avez plusieurs), vos pages de la semaine, vos jours de suite et votre calendrier de régularité. Si vous entrez dans un salon d'écriture, ou si vous vous inscrivez à un rendez-vous, ils voient que vous y êtes. Ils ne vous voient «&nbsp;en ligne&nbsp;» que si vous l'avez demandé, et cela s'arrête au même endroit. Jamais votre nom, votre adresse, votre titre, votre plan, vos textes ni vos notes privées. Votre fiche se consulte par son lien, même sans compte. Un signalement est lu par la personne qui gère le Journal, avec l'identifiant de votre compte. Vous pouvez supprimer chaque publication&nbsp;; quitter la promo supprime la fiche et tout ce que vous y avez laissé. Votre compte garde aussi, pour vous seul·e, les membres que vous avez masqués, vos rendez-vous d'écriture et les discussions où vous avez répondu, pour vous en montrer la suite.</dd></div>
       <div><dt>Sur votre appareil</dt>
         <dd>Quelques réglages (la dernière partie travaillée, l'endroit où vous en étiez dans vos textes, votre grille de bingo), une copie de votre journal, des textes écrits ici et de leurs images pour travailler sans réseau, les empreintes de votre document et, sur Chrome ou Edge, le lien vers votre document. Sur un ordinateur partagé, déconnectez-vous en cochant «&nbsp;Effacer cette copie&nbsp;». Les empreintes servent à distinguer ce que vous avez écrit, retravaillé ou coupé&nbsp;: ce sont des nombres, un par phrase, qui ne permettent pas de relire votre texte et ne quittent pas cet appareil.</dd></div>
       <div><dt>Ce qu'il n'y a pas</dt>
@@ -1416,7 +1439,7 @@
       if (n >= 2) return;
       sessionStorage.setItem('jdb_heal', String(n + 1));
     } catch (e) { return; }
-    var files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'live.js', 'agenda.js', 'rendu.js', 'ics.js'];
+    var files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'live.js', 'agenda.js', 'rendu.js', 'ics.js'];
     Promise.all(files.map(function (u) { return fetch(u, { cache: 'reload' }).catch(function () {}); }))
       .then(function () { location.reload(); });
   });

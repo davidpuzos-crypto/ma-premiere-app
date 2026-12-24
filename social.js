@@ -11,6 +11,7 @@
      posts/{id}                        une publication (texte, étiquette, avancée jointe,
                                        réactions, nombre de réponses)
      posts/{id}/comments/{cid}         une réponse
+                                       (un salon d'écriture est une publication comme une autre : voir salons.js)
      profiles/{uid}/followers/{from}   « from » suit « uid »
      profiles/{uid}/meta/rate          le compteur de rythme (anti-abus), lu par les règles
      reports/{id}                      un signalement
@@ -25,6 +26,8 @@
    sans index à créer. Ceux des réponses commencent par l'heure : elles
    se lisent dans l'ordre où elles ont été écrites.
 ============================================================ */
+import { readRoom, isZone, RDV } from './salons.js';
+import { ROOM_LENGTHS } from './chrono.js';
 
 export const KINDS = ['these', 'memoire', 'rapport', 'livre', 'autre'];
 export const TAGS = [['victoire', 'Victoire'], ['question', 'Question'], ['astuce', 'Astuce'], ['mou', 'Coup de mou'], ['seance', 'Séance']];
@@ -53,6 +56,8 @@ function rand8() {
 }
 export const postIdAt = (ms, r = rand8()) => String(MAX - Math.floor(ms)).padStart(13, '0') + '-' + r;
 export const replyIdAt = (ms, r = rand8()) => String(Math.floor(ms)).padStart(13, '0') + '-' + r;
+/** L'identifiant de la séance d'un rendez-vous qui commence à « start » : le même pour tout le monde, sans se parler. */
+export const sittingId = (rdvId, start) => postIdAt(start, String(rdvId).slice(14));
 export const timeOfPost = id => { const m = ID.exec(String(id)); return m ? MAX - Number(m[1]) : 0; };
 export const timeOfReply = id => { const m = ID.exec(String(id)); return m ? Number(m[1]) : 0; };
 export const isPostId = id => ID.test(String(id));
@@ -88,11 +93,13 @@ export function cleanPost(id, d, me) {
   const text = cleanText(d.t, LIMITS.post);
   if (!UID.test(uid) || name.length < 2 || !text) return null;
   const reactions = { b: 0, c: 0, m: 0 };
+  const who = { b: [], c: [], m: [] };
   let mine = '';
   if (d.r && typeof d.r === 'object') {
     for (const [k, v] of Object.entries(d.r)) {
       if (v !== 'b' && v !== 'c' && v !== 'm') continue;
       reactions[v]++;
+      if (UID.test(k)) who[v].push(k);
       if (k === me) mine = v;
     }
   }
@@ -103,7 +110,7 @@ export function cleanPost(id, d, me) {
       stats = { pct: pct === null ? null : Math.round(pct), pages: pages === null ? null : Math.round(pages * 10) / 10, streak: streak === null ? null : Math.round(streak) };
     }
   }
-  return {
+  const post = {
     id: String(id), uid, name, text,
     kind: KINDS.includes(d.kind) ? d.kind : 'these',
     tag: TAG_KEYS.includes(d.tag) ? d.tag : '',
@@ -112,6 +119,9 @@ export function cleanPost(id, d, me) {
     replies: Math.round(num(d.nc, 0, LIMITS.repliesPerPost) || 0),
     lc: ID.test(String(d.lc || '')) ? String(d.lc) : '',   // la dernière réponse écrite (ou la dernière supprimée)
   };
+  // Un salon d'écriture : qui y est (ou qui viendra), qui y a écrit puis est parti·e
+  const room = readRoom(post);
+  return room ? { ...post, room, here: who.c, went: who.m } : post;
 }
 
 export function cleanReply(id, d) {
@@ -192,14 +202,28 @@ export function cleanMine(d) {
   for (const [k, v] of Object.entries(tk).slice(0, TALKS)) {
     if (ID.test(k) && v && typeof v === 'object') seenTalks[k] = { n: count(v.n), at: count(v.at) };
   }
+  // Mes rendez-vous d'écriture : une copie, pour les rappeler sans relire le fil
+  const rdv = {};
+  if (o.rdv && typeof o.rdv === 'object') {
+    for (const [k, v] of Object.entries(o.rdv).slice(0, 20)) {
+      const r = v && typeof v === 'object' ? { name: cleanLine(v.name, 30), days: Array.isArray(v.days) ? [...new Set(v.days)].filter(d => Number.isInteger(d) && d >= 0 && d <= 6).sort() : [],
+        time: Math.round(num(v.time, 0, 1439) || 0), len: Number(v.len), zone: cleanLine(v.zone, 40) } : null;
+      if (ID.test(k) && r && r.days.length && ROOM_LENGTHS.includes(r.len) && isZone(r.zone)) rdv[k] = r;
+    }
+  }
   return {
     cg: typeof o.cg === 'string' ? cleanLine(o.cg, 30) : '',
     bio: cleanLine(o.bio, LIMITS.bio),
-    following, muted,
+    following, muted, rdv,
+    online: o.online === true,       // je me montre quand je suis là, et je vois les autres
     // p : mes publications ; t : les discussions où j'ai répondu ; f : le dernier abonnement annoncé
     seen: { p: seenPosts, t: seenTalks, f: o.seen && typeof o.seen === 'object' ? cleanLine(o.seen.f, 30) : '' },
   };
 }
+
+const ONLINE_FOR = 10 * 60000;
+/** Le numéro de version d'une fiche dont la personne veut bien être vue en ligne. */
+export const SHOWN = 3;
 
 const fail = (code, extra) => Object.assign(new Error('social/' + code), { code: 'social/' + code }, extra || {});
 const denied = e => !!e && e.code === 'permission-denied';
@@ -218,7 +242,7 @@ async function pool(items, size, fn) {
 }
 
 /**
- * fs : les fonctions de Firestore (doc, collection, query, where, orderBy, documentId, startAfter, limit,
+ * fs : les fonctions de Firestore (doc, collection, query, where, orderBy, documentId, startAt, startAfter, endAt, limit,
  *      getDoc, getDocFromCache, getDocs, onSnapshot, setDoc, updateDoc, deleteDoc, writeBatch, serverTimestamp, deleteField, increment,
  *      arrayUnion, arrayRemove, getCountFromServer, FieldPath, Timestamp)
  * db : la base ; uid() : l'identifiant du compte connecté (ou null)
@@ -229,6 +253,7 @@ export function createSocial({ fs: F, db, uid }) {
   let mineOf = null;       // à qui appartient « mine »
   let roomFallback = false;
   let inFallback = false;
+  let tagFallback = false;
 
   const me = () => uid();
   const now = () => Date.now() + offset;
@@ -343,6 +368,71 @@ export function createSocial({ fs: F, db, uid }) {
     return r.posts.length ? r.posts[0].id : '';
   }
 
+  /* ---------- Les salons d'écriture (salons.js) ---------- */
+
+  /** Les publications « Séance » depuis « since » : les salons du moment en font partie. */
+  const recent = (since, narrow = !tagFallback) => [...(narrow ? [F.where('tag', '==', 'seance')] : []), F.orderBy(F.documentId()), F.endAt(postIdAt(since, 'zzzzzzzz'))];
+  const roomsIn = list => list.filter(p => p.room && p.room.type === 'now');
+  /** Les salons commencés depuis « since ». Une lecture par séance racontée ou commencée depuis, une seule s'il n'y a rien. */
+  async function sessions(since) {
+    if (!tagFallback) {
+      try { return roomsIn((await page(recent(since), 20)).posts); }
+      catch (e) { if (!e || e.code !== 'failed-precondition') throw e; tagFallback = true; }
+    }
+    return roomsIn((await page(recent(since), 40)).posts);
+  }
+  /** La même chose en direct. on : { rooms(liste), error(e) }. Rend la fonction qui arrête l'écoute. */
+  function watchSessions(since, on) {
+    let alive = true, stop = () => {};
+    const start = () => {
+      stop = F.onSnapshot(F.query(posts(), ...recent(since), F.limit(tagFallback ? 40 : 20)), s => {
+        if (!alive) return;
+        const list = [];
+        s.forEach(d => { const p = cleanPost(d.id, d.data(), me()); if (p) list.push(p); });
+        on.rooms(roomsIn(list));
+      }, e => {
+        if (!alive) return;
+        if (e && e.code === 'failed-precondition' && !tagFallback) { tagFallback = true; start(); return; }
+        on.error(e);
+      });
+    };
+    start();
+    return () => { alive = false; stop(); };
+  }
+  /** Les rendez-vous réguliers : ils se retrouvent par leurs premiers mots, où qu'ils soient dans le fil. */
+  async function rdvs() {
+    return (await page([F.orderBy('t'), F.startAt(RDV), F.endAt(`${RDV}\uf8ff`)], 60)).posts.filter(p => p.room && p.room.type === 'rdv');
+  }
+  /** Retient (r) ou oublie (null) un rendez-vous dans mon document privé. */
+  async function keepRdv(id, r) {
+    await saveMine({ rdv: { [id]: r ? { name: cleanLine(r.name, 30), days: r.days, time: r.time, len: r.len, zone: r.zone } : F.deleteField() } });
+    if (r) mine.rdv[id] = { name: cleanLine(r.name, 30), days: r.days, time: r.time, len: r.len, zone: r.zone };
+    else delete mine.rdv[id];
+    mineOf = me();
+  }
+
+  /* ---------- Qui est en ligne : entre membres qui l'ont choisi ---------- */
+
+  /** Je me montre (ou plus). Le choix est privé ; ma fiche porte alors SHOWN (voir promo.js). */
+  async function saveOnline(on) {
+    await saveMine({ online: !!on });
+    mine.online = !!on; mineOf = me();
+  }
+  /** Je suis là : l'heure de ma fiche, rafraîchie de temps en temps. */
+  const beat = () => F.updateDoc(F.doc(db, 'profiles', me()), { updatedAt: new Date(now()).toISOString() });
+  /** Les membres actifs depuis dix minutes qui ont choisi de se montrer : [{ uid, name }]. */
+  async function online() {
+    const since = new Date(now() - ONLINE_FOR).toISOString();
+    const snap = await F.getDocs(F.query(F.collection(db, 'profiles'), F.where('updatedAt', '>', since), F.orderBy('updatedAt', 'desc'), F.limit(40)));
+    const out = [];
+    snap.forEach(d => {
+      const x = d.data() || {};
+      const name = cleanLine(x.name, 30);
+      if (x.v === SHOWN && UID.test(d.id) && d.id !== me() && name.length > 1) out.push({ uid: d.id, name });
+    });
+    return out;
+  }
+
   /* ---------- Publier, répondre ---------- */
 
   /**
@@ -366,8 +456,11 @@ export function createSocial({ fs: F, db, uid }) {
     throw denied(last) ? fail('denied') : last;
   }
 
-  /** profile : { name, kind } tels que publiés sur ma fiche. stats : { pct, p, streak } facultatif. */
-  async function publish({ text, tag = '', stats = null, profile }) {
+  /**
+   * profile : { name, kind } tels que publiés sur ma fiche. stats : { pct, p, streak } facultatif.
+   * id : pour la séance d'un rendez-vous seulement (voir sittingId) ; refusé si quelqu'un l'a déjà ouverte.
+   */
+  async function publish({ text, tag = '', stats = null, profile, id: fixed = '' }) {
     const t = cleanText(text, LIMITS.post);
     if (!t) throw fail('empty');
     const data = {
@@ -383,7 +476,7 @@ export function createSocial({ fs: F, db, uid }) {
       if (Object.keys(st).length) data.st = st;
     }
     return paced('post', at => {
-      const id = postIdAt(at);
+      const id = fixed || postIdAt(at);
       return { key: id, write: b => b.set(P(id), data), result: cleanPost(id, data, me()) };
     });
   }
@@ -720,6 +813,7 @@ export function createSocial({ fs: F, db, uid }) {
   return {
     probe, loadMine, state: myState, acceptCharter, saveBio,
     feed, feedOf, getPost, newest, publish, replies, lastReply, watch, reply, removeReply, removePost, react,
+    sessions, watchSessions, rdvs, keepRdv, syncClock, saveOnline, beat, online,
     follow, unfollow, followerCount, mute, unmute,
     activity, markSeen, sawTalk,
     report, isAdmin, reports, dismissReport, ban, unban, removePostsOf,

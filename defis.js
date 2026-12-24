@@ -6,6 +6,7 @@
        une fois le temps atteint ;
      • des pauses quand on veut, ou régulières ;
      • la semaine, la série, et le défi de la semaine.
+     • à plusieurs, dans un salon de la promo : le chrono est alors celui de tout le monde (voir ensemble.js).
    Le chrono suit partout : dans l'éditeur, sur les autres pages, dans le titre de l'onglet.
 
    Les calculs sont dans chrono.js. Ce module ne connaît ni la base ni le reste de l'application : app.js lui donne
@@ -16,7 +17,7 @@ import { WEEK, WD_NAMES, WD_LETTERS, fillBlock, fmtDuration, fmtHour, sayDays, s
 import { timeFit } from './live.js';
 import {
   DAILY_CHOICES, WORK_CHOICES, REST_CHOICES, MILESTONES, cleanChrono, clockOf, secondsOn, settled, goalOf, wakeUp, weekOf,
-  nextMilestone, fmtClock,
+  nextMilestone, fmtClock, roomSecs,
 } from './chrono.js';
 
 const NB = '\u00A0';
@@ -38,6 +39,7 @@ const said = secs => (secs < 60 ? (secs > 0 ? 'moins d\'une minute' : `0${NB}min
  *   streak()                         { count, includesToday }          weekly() : le défi de la semaine, ou null
  *   joker()                          pose un joker aujourd'hui ; canJoker()
  *   share                            { can(), go(texte) }
+ *   room                             le salon où l'on écrit à plusieurs : { open(), leave(), showing(), ended({ room, secs, won, undo }) }
  *   exportDays()                     « Envoyer vers mon agenda » ; sent() : ses séances y sont-elles déjà ? (une phrase, ou '')
  *   title(texte)                     le titre de l'onglet ('' : celui d'origine)
  *   line()                           la ligne du tableau de bord est à redessiner
@@ -77,6 +79,7 @@ export function createDefis(ctx) {
   function start(more = 0) {
     const s = st();
     const now = Date.now();
+    if (inRoom()) { ctx.room.open(); return; }
     wake();
     if (s.chrono && !s.chrono.at) { s.chrono.at = now; s.chrono.off = 0; }
     else if (!s.chrono) {
@@ -119,6 +122,61 @@ export function createDefis(ctx) {
     ctx.changed();
     const secs = secondsOn(s, day, Date.now());
     if (secs >= 60) toast(typo(`${said(secs)} d'écriture : c'est noté.`), 'success', { key: 'chrono' });
+  }
+
+  /* ---------- À plusieurs : le chrono du salon est celui de tout le monde, on le suit sans le régler ---------- */
+
+  const inRoom = () => { const c = st().chrono; return !!(c && c.room); };
+
+  /** J'entre dans un salon { id, name, start, len } : son chrono prend la place du mien, dont le temps reste noté. */
+  function enter(room) {
+    const s = st();
+    const now = Date.now();
+    if (s.chrono && s.chrono.at) keep(now);
+    const today = todayKey();
+    s.chrono = cleanChrono({ day: today, at: now, off: 0, goal: minutesOf(today) * 60, where: s.daily.where || ctx.where(), dev: ctx.dev(), room });
+    fresh = false;
+    phase = '';
+    tune();
+    ctx.changed();
+  }
+
+  /** Je le quitte avant la fin : le temps écrit reste. Rend ce que j'y ai écrit, en secondes. */
+  function exit() {
+    if (!inRoom()) return 0;
+    const now = Date.now();
+    const c = st().chrono;
+    const secs = roomSecs(c, now);
+    keep(now);
+    st().chrono = null;
+    ctx.changed();
+    return secs;
+  }
+
+  /** Le salon est terminé. Le défi du jour l'est peut-être aussi ; une seule annonce pour les deux. */
+  function roomOver(k) {
+    const s = st();
+    const c = s.chrono;
+    const late = Date.now() - k.since > 90000;             // la page était fermée à la fin
+    const before = s.time[c.day] ? [...s.time[c.day]] : null;
+    const secs = roomSecs(c, k.since);
+    keep(k.since);
+    s.chrono = null;
+    const won = s.daily.on && !isWon(c.day) && secondsOn(s, c.day, k.since) >= minutesOf(c.day) * 60;
+    if (won) { win(c.day); fresh = true; }
+    ctx.changed();
+    if (!late && (c.dev === ctx.dev() || !document.hidden)) ring('end');
+    const text = `Salon terminé : ${said(secs)} d'écriture.${won ? ' Défi du jour réussi.' : ''}`;
+    say(text);
+    if (!late) notify(text, 'salon', ctx.room.open);
+    // Resté ouvert sans qu'on y écrive : ce temps peut se retirer
+    const undo = !late ? null : () => {
+      const x = st();
+      x.time[c.day] = before || [];          // une journée retirée resterait dans le compte : on l'envoie vide
+      if (won) x.daily.won = x.daily.won.filter(d => d !== c.day);
+      ctx.changed();
+    };
+    ctx.room.ended({ room: c.room, secs, won, undo });
   }
 
   /** Le temps visé est atteint (ou la nuit est finie) : le chrono s'arrête tout seul. */
@@ -197,18 +255,18 @@ export function createDefis(ctx) {
     if (!c) { phase = ''; paint(null); hold(false); return; }
     const now = Date.now();
     const k = clockOf(st(), now);
-    if (k.phase === 'done' || k.phase === 'over') { finish(k); return; }
+    if (k.phase === 'done' || k.phase === 'over') { if (c.room) roomOver(k); else finish(k); return; }
     beat(now);
-    if (phase && k.phase !== phase && (k.phase === 'rest' || (phase === 'rest' && k.phase === 'work'))) {
+    if (phase && k.phase !== phase && (k.phase === 'rest' || ((phase === 'rest' || phase === 'wait') && k.phase === 'work'))) {
       if (c.dev === ctx.dev() || !document.hidden) ring(k.phase);
-      say(k.phase === 'rest' ? `Pause de ${c.rest} minutes.` : 'On reprend.');
+      say(k.phase === 'rest' ? `Pause de ${Math.round((k.until - k.since) / 60000)} minutes.` : phase === 'wait' ? 'C\'est parti.' : 'On reprend.');
       phase = k.phase;
       render();
       return;
     }
     phase = k.phase;
     paint(k);
-    hold(k.phase === 'work' && ctx.showing());
+    hold(k.phase === 'work' && (ctx.showing() || ctx.room.showing()));
     const next = k.until ? Math.max(200, k.until - now) : 60000;
     if (!document.hidden) timer = setTimeout(tick, k.phase === 'pause' ? 20000 : 1000 - (now % 1000) + 5);
     else if (k.phase !== 'pause') { alarm(Math.min(next, 30000)); timer = setTimeout(tick, Math.min(next, 60000)); }
@@ -262,12 +320,18 @@ export function createDefis(ctx) {
   const NOTIF = 'jdb_notif';
   const canNotify = () => 'Notification' in window && !!(window.matchMedia && window.matchMedia('(pointer: fine)').matches);
   const notifies = () => canNotify() && Notification.permission === 'granted' && ctx.get(NOTIF) === '1';
-  function notify(text) {
-    if (!document.hidden || !notifies()) return;
+  function notify(text, tag = 'defi', go = ctx.open, on = notifies()) {
+    if (!document.hidden || !on) return;
     try {
-      const n = new Notification('Le Journal de Bord', { body: text, icon: 'icon-192.png', tag: 'defi' });
-      n.onclick = () => { window.focus(); ctx.open(); n.close(); };
+      const n = new Notification('Le Journal de Bord', { body: typo(text), icon: 'icon-192.png', tag });
+      n.onclick = () => { window.focus(); go(); n.close(); };
     } catch { /* refusée par le système */ }
+  }
+  /** Le navigateur accepte-t-il que le site envoie des notifications ? On le lui demande, et on dit pourquoi si c'est non. */
+  async function askNotify() {
+    const p = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission().catch(() => 'denied');
+    if (p !== 'granted') toast('Votre navigateur bloque les notifications de ce site. Elles s\'autorisent dans ses réglages.', 'warn');
+    return p === 'granted';
   }
 
   /** Le téléphone posé à côté sert de minuteur : son écran reste allumé tant que le chrono est affiché. */
@@ -286,15 +350,20 @@ export function createDefis(ctx) {
 
   /* ---------- Ce qui bouge chaque seconde ---------- */
 
+  /** Dans un salon, on compte à rebours jusqu'au prochain changement : le même nombre chez tout le monde. */
+  const roomSays = (k, left) => (k.phase === 'work' ? `Encore ${said(Math.ceil(left / 60) * 60)}` : `${k.phase === 'rest' ? 'Pause' : 'Début dans'}${k.phase === 'rest' ? ', ' : ' '}${fmtClock(left)}`);
   function paint(k) {
     const on = !!k && k.phase !== 'off';
-    const text = !on ? '' : k.phase === 'rest' ? `Pause, ${fmtClock((k.until - Date.now()) / 1000 + 0.99)}` : k.phase === 'pause' ? `En pause, ${said(k.secs)}` : said(k.secs);
+    const room = on && k.room;
+    const left = on && k.until ? (k.until - Date.now()) / 1000 + 0.99 : 0;
+    const part = !on ? 0 : !room ? k.secs / k.goal : k.since ? 1 - left * 1000 / (k.until - k.since) : 0;
+    const text = !on ? '' : room ? roomSays(k, left) : k.phase === 'rest' ? `Pause, ${fmtClock(left)}` : k.phase === 'pause' ? `En pause, ${said(k.secs)}` : said(k.secs);
     // La carte du défi
     const num = $('dfNum');
     if (num && ctx.showing() && on) {
-      const v = k.phase === 'rest' ? fmtClock((k.until - Date.now()) / 1000 + 0.99) : fmtClock(k.secs);
+      const v = fmtClock(room || k.phase === 'rest' ? left : k.secs);
       if (num.textContent !== v) num.textContent = v;
-      turn(k.secs / k.goal);
+      turn(part);
     }
     // La pastille, sur les autres pages ; dans l'éditeur, le chrono est avec le nombre de mots
     const key = [on, on && k.phase, text, ctx.showing(), ctx.writing(), st().daily.on, isWon(todayKey())].join('|');
@@ -304,8 +373,8 @@ export function createDefis(ctx) {
     if (pill) {
       pill.classList.toggle('hidden', !on || ctx.showing() || ctx.writing());
       pill.classList.toggle('is-off', on && k.phase !== 'work');
-      pill.innerHTML = `${icon(on && k.phase === 'pause' ? 'pause' : 'clock', 'ic-sm')}<span>${esc(typo(text))}</span>`;
-      pill.setAttribute('aria-label', typo(`Chrono : ${text}. Ouvrir le défi du jour`));
+      pill.innerHTML = `${icon(room ? 'users' : on && k.phase === 'pause' ? 'pause' : 'clock', 'ic-sm')}<span>${esc(typo(text))}</span>`;
+      pill.setAttribute('aria-label', typo(room ? `Salon d'écriture : ${text}. Revenir au salon` : `Chrono : ${text}. Ouvrir le défi du jour`));
     }
     const wr = $('wrChrono');
     if (wr) {
@@ -313,16 +382,16 @@ export function createDefis(ctx) {
       const today = todayKey();
       wr.classList.toggle('hidden', !on && !d.on);
       wr.classList.toggle('is-on', on && k.phase === 'work');
-      wr.innerHTML = on ? `${icon(k.phase === 'work' ? 'pause' : 'play', 'ic-sm')}<span>${esc(typo(text))}</span>`
+      wr.innerHTML = on ? `${icon(room ? 'users' : k.phase === 'work' ? 'pause' : 'play', 'ic-sm')}<span>${esc(typo(text))}</span>`
         : isWon(today) ? `${icon('check', 'ic-sm')}<span>Défi réussi</span>` : `${icon('play', 'ic-sm')}<span>Chrono</span>`;
-      const act = !on ? (isWon(today) ? 'Voir le défi du jour' : 'Lancer le chrono du défi') : k.phase === 'work' ? 'Mettre le chrono en pause' : 'Reprendre le chrono';
+      const act = !on ? (isWon(today) ? 'Voir le défi du jour' : 'Lancer le chrono du défi') : room ? 'Revenir au salon' : k.phase === 'work' ? 'Mettre le chrono en pause' : 'Reprendre le chrono';
       wr.setAttribute('aria-label', typo(on ? `${act}. ${text}` : act));
       wr.title = act;
       // En plein écran (téléphone), le temps est sous le titre du texte et un filet avance sous la barre
       $('wrChapC').textContent = on ? `${typo(text.replace('moins d\'une minute', `<${NB}1${NB}min`))} · ` : '';      // la place y est comptée
-      $('wrGoal').style.setProperty('--part', on ? clamp(k.secs / k.goal, 0, 1).toFixed(3) : '0');
+      $('wrGoal').style.setProperty('--part', clamp(part, 0, 1).toFixed(3));
     }
-    ctx.title(!on ? '' : k.phase === 'work' ? `${said(k.secs)} sur ${said(k.goal)}` : k.phase === 'rest' ? 'Pause' : 'Chrono en pause');
+    ctx.title(!on ? '' : k.phase === 'work' ? (room ? text : `${said(k.secs)} sur ${said(k.goal)}`) : k.phase === 'rest' ? 'Pause' : room ? 'Salon d\'écriture' : 'Chrono en pause');
     ctx.line();
   }
 
@@ -370,6 +439,14 @@ export function createDefis(ctx) {
     const k = clockOf(s, now);
     const c = s.chrono;
     const goal = said(k.goal);
+    if (c && c.room) {
+      return {
+        num: '', unit: k.phase === 'rest' ? 'de pause' : k.phase === 'wait' ? 'avant le début' : 'à écrire', title: 'Salon d\'écriture', look: k.phase === 'work' ? 'is-on' : 'is-off',
+        sub: k.phase === 'rest' ? 'On souffle, tout le monde en même temps.' : `Vous écrivez avec d'autres, sur le même chrono. ${k.secs >= 60 ? `${said(k.secs)} aujourd'hui.` : ''}`.trim(),
+        acts: btn('room', 'Revenir au salon', 'btn-primary btn-lg', 'users') + (c.where === 'ici' ? btn('write', 'Ouvrir mon texte', 'btn-lg df-ghost', 'pencil') : ctx.doc() ? btn('doc', 'Ouvrir mon document', 'btn-lg df-ghost', 'external') : ''),
+        links: link('roomLeave', 'Quitter le salon'),
+      };
+    }
     if (c) {
       const eve = c.day !== today ? 'Cette soirée compte pour hier. ' : '';
       if (k.phase === 'pause') {
@@ -460,9 +537,10 @@ export function createDefis(ctx) {
   /** Une ligne, pas plus : { icon, text } ; null si aucun défi n'a été accepté. */
   function line() {
     const s = st();
-    if (!s.daily.on) return null;
     const today = todayKey();
     const k = clockOf(s, Date.now());
+    if (k.room) return { icon: 'users', text: `Salon d'écriture : ${roomSays(k, (k.until - Date.now()) / 1000 + 0.99).replace(/^./, c => c.toLowerCase())}` };
+    if (!s.daily.on) return null;
     if (k.phase === 'work') return { icon: 'clock', text: `Chrono en cours : ${said(k.secs)} sur ${said(k.goal)}` };
     if (k.phase === 'rest' || k.phase === 'pause') return { icon: 'pause', text: `Chrono en pause : ${said(k.secs)} sur ${said(k.goal)}` };
     if (isWon(today)) return { icon: 'check', text: `Défi du jour réussi : ${said(k.secs)} d'écriture` };
@@ -550,7 +628,9 @@ export function createDefis(ctx) {
     },
     start: () => start(),
     more: () => start(15),
-    skip: () => { const s = st(); if (s.chrono && s.chrono.at) { keep(Date.now()); s.chrono.at = Date.now(); phase = 'work'; ctx.changed(); } },
+    room: () => ctx.room.open(),
+    roomLeave: () => ctx.room.leave(),
+    skip: () => { const s = st(); if (s.chrono && s.chrono.at && !inRoom()) { keep(Date.now()); s.chrono.at = Date.now(); phase = 'work'; ctx.changed(); } },
     pause: () => pause(),
     stop: () => stop(),
     write: () => ctx.write(),
@@ -583,8 +663,10 @@ export function createDefis(ctx) {
     quit: () => {
       const s = st();
       const restore = ctx.undo();
-      if (s.chrono && s.chrono.at) keep(Date.now());
-      s.chrono = null;
+      if (!inRoom()) {
+        if (s.chrono && s.chrono.at) keep(Date.now());
+        s.chrono = null;
+      }
       const was = s.daily.on;
       s.daily.on = false;
       s.sessionsOn = false;                               // ses rendez-vous s'en vont avec lui : plus rien n'est attendu à cette heure-là
@@ -597,7 +679,7 @@ export function createDefis(ctx) {
   /** Les pauses changent pendant que le chrono tourne : ce qui est écrit est noté, et on repart de maintenant. */
   function pace() {
     const s = st();
-    if (s.chrono) {
+    if (s.chrono && !s.chrono.room) {
       if (s.chrono.at) { keep(Date.now()); s.chrono.at = Date.now(); }
       s.chrono.work = s.daily.work;
       s.chrono.rest = s.daily.rest;
@@ -637,10 +719,7 @@ export function createDefis(ctx) {
       ctx.changed(true);
       if (el.checked) { tune(); ring('end'); }
     } else if (what === 'notif') {
-      if (el.checked && Notification.permission !== 'granted') {
-        const p = await Notification.requestPermission().catch(() => 'denied');
-        if (p !== 'granted') { el.checked = false; toast('Votre navigateur bloque les notifications de ce site. Elles s\'autorisent dans ses réglages.', 'warn'); }
-      }
+      if (el.checked && !await askNotify()) el.checked = false;
       ctx.set(NOTIF, el.checked ? '1' : '');
     }
   }
@@ -690,6 +769,7 @@ export function createDefis(ctx) {
   /** Le bouton du chrono dans la barre de l'éditeur : lancer, mettre en pause, reprendre. */
   function toggle() {
     const c = st().chrono;
+    if (inRoom()) { ctx.room.open(); return; }
     if (!c && isWon(todayKey())) { ctx.open(); return; }
     if (c && c.at) { if (clockOf(st(), Date.now()).phase === 'rest') DO.skip(); else pause(); } else start();
   }
@@ -706,7 +786,9 @@ export function createDefis(ctx) {
   window.addEventListener('pagehide', () => { if (ctx.uid()) beat(Date.now()); });
 
   return {
-    mount, render, line, toggle, openSettings, wake,
+    mount, render, line, toggle, openSettings, wake, enter, exit, inRoom, canNotify, askNotify, notify,
+    /** La pastille du chrono, la ligne du tableau de bord : là où se passe ce que l'on a en cours. */
+    go() { if (inRoom()) ctx.room.open(); else ctx.open(); },
     /** Le compte se ferme : plus rien ne tourne ici. */
     reset() {
       clearTimeout(timer);

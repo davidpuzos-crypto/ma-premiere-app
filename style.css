@@ -969,6 +969,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .cover-title { font-size: 2.1rem; }
 .cover-facts { margin-top: 3px; line-height: 1.45; }
 .cover-facts:empty { display: none; }
+.cover-go { margin-top: 12px; }
 .cover-join { display: flex; align-items: center; justify-content: space-between; gap: 14px 28px; flex-wrap: wrap; margin-top: 12px; }
 .cover-join p { flex: 1 1 340px; max-width: 620px; line-height: 1.5; }
 .cover :focus-visible { outline-color: var(--saf-400); }
@@ -1189,6 +1190,55 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .tk-join { flex: none; padding: 16px 24px 18px; border-top: 1px solid var(--line); color: var(--ink-2); }
 .tk-join .link-btn { font-size: inherit; }
 
+/* Écrire ensemble : qui est là, en une rangée */
+.sl-faces { flex: none; display: inline-flex; padding-left: 8px; }
+.sl-faces .avatar { margin-left: -8px; box-shadow: 0 0 0 2px var(--card); }
+.sl-list { list-style: none; }
+.sl-row { display: flex; align-items: center; gap: 12px; }
+.sl-list .sl-row { padding: 11px 0; border-top: 1px solid var(--line); }
+.sl-list .sl-row:first-child { border-top: none; }
+.sl-who { flex: 1; min-width: 0; line-height: 1.4; }
+.sl-who b { display: block; font-weight: 600; }
+.sl-who span { font-size: var(--f-sm); color: var(--ink-2); }
+.sl-row > .btn, .sl-row > .link-btn { flex: none; }
+.btn.is-on { border-color: var(--teal-100); background: var(--teal-100); color: var(--teal-700); }
+/* Dans le fil : un salon ou un rendez-vous tient en deux lignes */
+.sl-line { font-size: 1.06rem; line-height: 1.5; }
+.sl-card .sl-row { margin-top: 12px; padding: 12px 14px; border-radius: var(--r); background: var(--paper); }
+.sl-card .sl-faces .avatar { box-shadow: 0 0 0 2px var(--paper); }
+.sl-card.done .sl-line { color: var(--ink-2); }
+.tk-post .sl-card { margin-top: 12px; }
+/* La fenêtre */
+.hall section + section { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--line); }
+.hl-t { margin-bottom: 10px; font-family: var(--sans); font-size: var(--f-md); font-weight: 600; }
+.hl-now .hl-t { margin-bottom: 0; }
+.hl-open .form-hint { margin: 8px 0 14px; }
+.hl-open .btn-lg + .form-hint { margin: 10px 0 0; }
+.hl-on { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 16px; font-size: var(--f-sm); color: var(--ink-2); }
+.hl-on .link-btn { margin-left: auto; }
+.hl-on .link-btn:only-child { margin-left: 0; }
+.hl-more { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 10px; }
+.hl-tell { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); font-size: var(--f-sm); color: var(--ink-2); }
+.hl-big { font-family: var(--serif); font-size: var(--f-lg); line-height: 1.4; text-wrap: balance; }
+.hl-cal { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin: 16px 0; }
+/* Le salon : la discussion, avec le chrono de tout le monde en tête */
+.is-salon .talk h2 { margin: 0; border-bottom: none; background: var(--teal-900); color: var(--cream); }
+.is-salon .talk .modal-x { color: var(--cream-2); }
+.is-salon .talk .modal-x:hover { background: rgba(251,243,226,.12); color: var(--cream); }
+.is-salon .tk-list { border-top: none; padding-top: 0; }
+.tk-room { flex: none; display: grid; grid-template-columns: 132px minmax(0, 1fr); align-items: center; gap: 0 22px; padding: 4px 24px 22px; background: var(--teal-900); color: var(--cream); }
+.tk-room :focus-visible { outline-color: var(--saf-400); }
+.tk-room.is-off .df-fi { stroke: var(--cream-3); }
+.sl-dial { grid-row: auto; width: 132px; height: 132px; }
+.sl-dial .df-num { font-size: var(--f-xs); }
+.sl-dial .df-num b { font-size: 1.6rem; }
+.sl-dial .df-num b .ic { width: 38px; height: 38px; }
+.sl-title { font-family: var(--serif); font-size: var(--f-xl); line-height: 1.25; }
+.sl-sub { margin-top: 4px; line-height: 1.45; color: var(--cream-2); }
+.sl-say .df-acts { margin-top: 14px; }
+.sl-say .df-link { margin-top: 10px; }
+.guest-salon p { line-height: 1.5; }
+
 .members { list-style: none; display: flex; flex-direction: column; margin: 0 -8px; }
 .member { display: flex; align-items: center; gap: 8px; padding: 2px 8px 2px 0; border-radius: var(--r); }
 .member-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 10px 8px; border: none; background: none; text-align: left; }
@@ -1234,6 +1284,13 @@ button.book:hover .book-fill { background: var(--saf-400); }
 html.kb .modal-overlay { top: var(--vv-top, 0px); bottom: auto; height: var(--vv-h, 100%); }
 html.kb .modal-overlay .modal { max-height: 100%; }
 html.kb :is(.tabbar, #iosInstallBanner) { display: none; }
+/* On écrit aux autres depuis un téléphone : le salon se réduit à une ligne, le temps qui reste et où l'on en est */
+html.kb .tk-room { display: flex; align-items: baseline; gap: 10px; padding: 0 16px 10px; }
+html.kb .tk-room :is(.df-ring, .sl-sub, .df-acts, .df-link) { display: none; }
+html.kb .sl-dial { width: auto; height: auto; }
+html.kb .sl-dial .df-num { position: static; flex-direction: row; align-items: baseline; gap: 5px; }
+html.kb .sl-dial .df-num b { font-size: var(--f-lg); }
+html.kb .sl-title { order: -1; font-size: var(--f); }
 .modal-wide { max-width: 590px; }
 .modal-photo { display: block; width: calc(100% + 56px); max-width: none; height: 150px; margin: -26px -28px 20px; object-fit: cover; background: var(--teal-700); }
 .modal-xl { max-width: 800px; }
@@ -1778,6 +1835,7 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .df-day.free .df-o { margin: 14px 0; }
   .df-chips { grid-template-columns: repeat(3, 1fr); }
   .df-chip { padding: 11px 8px; }
+  .hall .df-chips { grid-template-columns: repeat(4, 1fr); }
   .chrono-pill { right: auto; left: 14px; bottom: calc(76px + env(safe-area-inset-bottom)); padding: 13px 17px; }
   .form-grid { grid-template-columns: 1fr; }
   .page-head { margin: 2px 4px 14px; }
@@ -1814,6 +1872,19 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .talk h2 { padding: calc(15px + env(safe-area-inset-top)) 56px 13px 16px; }
   .talk .modal-x { top: calc(9px + env(safe-area-inset-top)); right: 8px; width: 40px; height: 40px; }
   .tk-body { padding: 16px 16px 14px; }
+  /* Le salon : le chrono à gauche, ce qui se passe à droite, les gestes dessous, sur toute la largeur */
+  .tk-room { grid-template-columns: 106px minmax(0, 1fr); gap: 0 16px; padding: 2px 16px 16px; }
+  .sl-dial { width: 106px; height: 106px; }
+  .sl-dial .df-num b { font-size: 1.34rem; }
+  .sl-dial .df-num b .ic { width: 28px; height: 28px; }
+  .sl-say { display: contents; }
+  .sl-title { align-self: end; font-size: var(--f-lg); }
+  .sl-sub { align-self: start; margin-top: 2px; font-size: var(--f-sm); }
+  .sl-dial { grid-row: 1 / span 2; }
+  .sl-say .df-acts { grid-column: 1 / -1; flex-direction: row; margin-top: 14px; }
+  .sl-say .df-acts .btn { flex: 1 1 0; width: auto; padding: 12px 10px; }
+  .sl-say .df-link { grid-column: 1 / -1; justify-self: center; margin-top: 6px; padding: 6px 0; }
+  .cover-go { width: 100%; padding: 12px 18px; }
   .tk-r { margin-right: 12px; }
   .tk-r.own { margin-left: 44px; }
   .tk-meta button { min-height: 34px; }

@@ -288,6 +288,8 @@ export function orderBy(field, dir = 'asc') { return { kind: 'orderBy', field, d
 export function limit(n) { return { kind: 'limit', n }; }
 export function where(field, op, value) { return { kind: 'where', field, op, value }; }
 export function startAfter(v) { return { kind: 'startAfter', v }; }
+export function startAt(v) { return { kind: 'startAt', v }; }
+export function endAt(v) { return { kind: 'endAt', v }; }
 export function query(col, ...cons) { return { ...col, cons: (col.cons || []).concat(cons) }; }
 /* Ce que la vraie bibliothèque refuse avant tout envoi, et qu'un bouchon trop tolérant laisserait passer en test
    pour échouer en ligne : un tableau placé directement dans un tableau (« Nested arrays are not supported »),
@@ -416,6 +418,12 @@ function run(q) {
       docs.sort((a, b) => { const x = byId ? a.id : cmp(a.data()[c.field]), y = byId ? b.id : cmp(b.data()[c.field]); return (x > y ? 1 : x < y ? -1 : 0) * (c.dir === 'desc' ? -1 : 1); });
     }
     if (c.kind === 'startAfter') { const v = c.v && c.v.id ? c.v.id : c.v; docs = docs.filter(d => d.id > v); }
+    if (c.kind === 'startAt' || c.kind === 'endAt') {
+      // La borne porte sur le champ du tri, comprise
+      const by = cons.find(x => x.kind === 'orderBy');
+      const at = d => (by.field && by.field.kind === 'documentId' ? d.id : cmp(d.data()[by.field]));
+      docs = docs.filter(d => (c.kind === 'startAt' ? at(d) >= c.v : at(d) <= c.v));
+    }
     if (c.kind === 'limit') docs = docs.slice(0, c.n);
   }
   return docs;

@@ -23,7 +23,9 @@
      live.js     le suivi en direct d'un Google Doc : séance, rythme des relectures, temps d'écriture
      work.js     le type d'écrit (thèse, mémoire, rapport, livre) : mots, activités, modèles de plan
      promo.js    la promo : la page (fiches, classement, salles, fil, modération)
-     social.js   le moteur du fil (publications, réactions, réponses, abonnements)
+     social.js   le moteur du fil (publications, réactions, réponses, abonnements, salons)
+     ensemble.js écrire à plusieurs : la fenêtre « Écrire ensemble », le salon, les rendez-vous, qui est en ligne
+     salons.js   les calculs des salons : ce que dit une publication, les heures d'un rendez-vous, qui est là
      write.js    l'éditeur de texte (page « Écrire »), chargé à la demande avec write.css, polices.css et :
        schema.js     ce qu'un texte peut contenir, et les commandes qui le changent
        toolbar.js    la barre d'outils, ses menus
@@ -106,7 +108,7 @@ window.__jdbVersion = APP_VERSION;
     sessionStorage.setItem('jdb_heal', String(n + 1));
   } catch { return; }
   window.__jdbHealing = true;
-  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'rendu.js', 'ics.js'];
+  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'rendu.js', 'ics.js'];
   Promise.all(files.map(u => fetch(u, { cache: 'reload' }).catch(() => {}))).then(() => location.reload());
   throw new Error('Mise à jour en cours : la page va se recharger.');
 })();
@@ -184,6 +186,7 @@ function setWork(t) {
   if (location.hash === START_HASH) history.back();
   if (!first) return;
   if (_view === 'write') openWriter(true); else showStart();
+  openInvitation();
 }
 
 // Lien du type « ?type=memoire » : le type d'écrit est proposé d'office à un compte tout neuf
@@ -2058,17 +2061,23 @@ function renderNextDate(today = todayKey()) {
 }
 function openNextDate() { const x = nextDate(); openAgenda(x ? x.d : undefined); }
 
-/** Ce qui s'est dit dans la promo depuis la dernière visite : une ligne, et seulement s'il y a du nouveau. Elle mène à la discussion. */
+/** Là où se passe ce que l'on a en cours : le salon si l'on y écrit, sinon le défi du jour. */
+function openChrono() { if (requireReady()) defis.go(); }
+
+/** La promo, en une ligne, et seulement s'il y a de quoi : un salon ouvert, un rendez-vous qui approche, sinon ce qui s'y est dit. */
 function renderPromoLine() {
   const line = promo.line();
   const show = !!line && state.chapters.length > 0;
   document.getElementById('tdPromo').classList.toggle('hidden', !show);
-  if (show) setHTML('tdPromoTxt', `<b>${esc(line.name)}</b>, dans la promo : ${esc(typo(line.text.replace(/\s+/g, ' ')))}`);
+  if (!show) return;
+  const html = `<b>${esc(typo(line.name))}</b>, ${esc(typo(line.text.replace(/\s+/g, ' ')))}`;
+  const el = document.getElementById('tdPromoTxt');
+  if (el._html !== html) { el._html = html; el.innerHTML = html; }
+  document.getElementById('tdPromoIc').setAttribute('href', `#i-${line.icon}`);
 }
 function openPromoLine() {
   const line = promo.line();
-  setView('promo');
-  if (line) promo.act('talk', line.id);
+  if (line) line.go(); else setView('promo');
 }
 
 /** Objectif tenu ? On compare ce qui se lit à l'écran : 0,46 page s'affiche « 0,5 », et « 0,5 sur 0,5 » est un objectif atteint. */
@@ -2546,7 +2555,7 @@ function startHTML() {
         <p class="ob-lead">${lead}</p>${body}
       </div>`;
   // 1. Ce qu'on écrit
-  if (!state.workType || _start === 'work') return page('Qu\'écrivez-vous&nbsp;?', 'Deux questions, et c\'est prêt.', workTiles());
+  if (!state.workType || _start === 'work') return page('Qu\'écrivez-vous&nbsp;?', promo.salon.pending() ? 'Une question, et le salon d\'écriture s\'ouvre.' : 'Deux questions, et c\'est prêt.', workTiles());
   const total = `<label class="ob-total">Combien de pages en tout, à peu près&nbsp;? <span class="opt">(facultatif)</span>
           <input type="number" id="obTotal" min="1" inputmode="numeric" placeholder="${_start === 'model' ? '' : likelyTotal(state.workType)}" value="${_obTotal || ''}" oninput="keepObTotal(this.value)"></label>`;
   const models = templatesFor(state.workType);
@@ -3978,6 +3987,12 @@ function everyDay(field) {
 /* ============================================================
    DÉFIS — le défi du jour et son chrono sont dans defis.js ; ici, ce qu'ils empruntent à l'application.
 ============================================================ */
+/** Le Google Doc suivi, s'il y en a un : le chrono l'ouvre avec lui. */
+function trackedDoc() {
+  const a = document.getElementById('tdWrite');
+  return a && a.dataset.key && !a.classList.contains('hidden') ? { url: a.href, go: () => { window.open(a.href, '_blank', 'noopener'); liveStart(a.dataset.key); } } : null;
+}
+
 const defis = createDefis({
   state: () => state,
   changed(soon) { if (soon) saveDebounced(); else saveNow(); render(); },
@@ -3990,11 +4005,7 @@ const defis = createDefis({
   open: () => openAgenda(),
   showing: () => _view === 'agenda',
   writing: () => _view === 'write' && document.body.classList.contains('wr-open'),
-  // Le Google Doc suivi, s'il y en a un : le chrono l'ouvre avec lui
-  doc() {
-    const a = document.getElementById('tdWrite');
-    return a && a.dataset.key && !a.classList.contains('hidden') ? { url: a.href, go: () => { window.open(a.href, '_blank', 'noopener'); liveStart(a.dataset.key); } } : null;
-  },
+  doc: () => trackedDoc(),
   // null : les pages du jour sont déjà notées
   log: () => (hasAutoDocs() ? { label: 'Synchroniser', go: primaryAction } : writtenOn(state, todayKey()) > 0 ? null : { label: 'Noter mes pages', go: () => openLogModal('write') }),
   streak: () => streak(state, todayKey()),
@@ -4002,6 +4013,8 @@ const defis = createDefis({
   canJoker: () => canJoker(todayKey()),
   joker: () => putJoker(todayKey()),
   share: { can: () => promo.hasFeed() && promo.canShare(), go: text => { setView('promo'); promo.draft(text, 'seance'); } },
+  // Écrire à plusieurs : le chrono suit celui du salon (ensemble.js)
+  room: { open: () => promo.salon.back(), leave: () => promo.salon.leave(), showing: () => promo.salon.showing(), ended: fin => promo.salon.ended(fin) },
   exportDays: () => agenda.openExport(),
   sent: () => agenda.sentText(),
   title(text) { _chronoTitle = text; renderTitle(); },
@@ -7453,7 +7466,21 @@ const promo = createPromo({
   visible: () => _view === 'promo',
   setView: v => { if (_view !== v) setView(v); },
   heatmap: (heat, weeks) => heatmapHTML(heat, {}, { weeks, today: todayKey(), goal: 1, since: null }),
-  ui: { esc, fmt1, relDay, setText, setHTML, toast, announce, openModal, closeModal, icon },
+  ui: { esc, fmt1, relDay, setText, setHTML, toast, announce, openModal, closeModal, icon, download: downloadBlob },
+  chrono: {
+    room: () => (state.chrono && state.chrono.room) || null,
+    busy: () => !!(state.chrono && state.chrono.at) || (_view === 'write' && document.body.classList.contains('wr-open')),
+    enter: room => defis.enter(room),
+    exit: () => defis.exit(),
+    // Où l'on écrit : dans l'éditeur, ou dans le document suivi
+    text() {
+      if (state.chrono && state.chrono.where !== 'ici') { const d = trackedDoc(); return d && { label: 'Ouvrir mon document', icon: 'external', go: d.go }; }
+      const open = _view === 'write' && document.body.classList.contains('wr-open');
+      return { label: open ? 'Revenir à mon texte' : 'Ouvrir mon texte', icon: 'pencil', go: () => { if (!open) setView('write', true); } };
+    },
+    days: () => ({ days: state.writingDays.length ? [...state.writingDays].sort((a, b) => a - b) : [1, 2, 3, 4, 5], time: state.sessionsOn ? state.sessionTime : '09:00' }),
+    canNotify: () => defis.canNotify(), askNotify: () => defis.askNotify(), notify: (text, tag, go, on) => defis.notify(text, tag, go, on),
+  },
   // La promo n'apparaît que si elle est ouverte (règles de sécurité en place)
   onChange(available, member, canShare, feed) {
     document.getElementById('viewTabs').classList.toggle('hidden', !available);
@@ -7595,7 +7622,7 @@ function openWhatsNew() { openModal('whatsNewModal'); }
 
 /** L'aide : les questions des premiers jours, chacune avec le bouton qui mène au bon endroit. */
 function openHelp() {
-  document.getElementById('helpPromo').classList.toggle('hidden', !promo.isAvailable());
+  for (const id of ['helpPromo', 'helpSalon']) document.getElementById(id).classList.toggle('hidden', !promo.isAvailable());
   openModal('helpModal');
 }
 function helpGo(where) {
@@ -7620,16 +7647,29 @@ function closeWhatsNew(next) {
   if (next === 'project') openProjectModal();
 }
 
-/** ?action=log (raccourci d'app, rappel d'agenda) ouvre directement « J'ai écrit » ; ?p=… ouvre une fiche. */
+/**
+ * Invité·e à écrire avec d'autres (lien ?salon=…) : le salon s'ouvre dès que la promo répond, même si le lien a été
+ * suivi avant d'avoir un compte. Tout juste arrivé·e, on dit d'abord ce qu'on écrit : la promo en a besoin.
+ */
+function openInvitation() {
+  if (!promo.salon.pending() || (!state.workType && planBlank())) return;
+  _urlIntent = true;
+  promo.whenReady().then(ok => { if (ok) promo.salon.openInvite(); });
+}
+
+/** ?action=log (raccourci d'app, rappel d'agenda) ouvre directement « J'ai écrit » ; ?p=… ouvre une fiche, ?salon=… un salon d'écriture. */
 function handleUrlAction() {
   const params = new URLSearchParams(location.search);
   const action = params.get('action');
   const fellow = cleanId(params.get('p'));
   const incoming = params.has('shared') || params.has('open');   // document partagé ou ouvert avec l'application : voir handleIncoming
-  if (!action && !fellow && !incoming) return;
+  if (params.has('salon')) promo.salon.invited(params.get('salon'));
+  openInvitation();
+  if (!action && !fellow && !incoming && !params.has('salon')) return;
   if (incoming) _urlIntent = true;
   params.delete('action');
   params.delete('p');
+  params.delete('salon');
   params.delete('shared');
   params.delete('open');
   const qs = params.toString();
@@ -7805,7 +7845,7 @@ Object.assign(window, {
   // Journal
   openLogModal, setLogDay, toggleLogMode, setLogKind, useJoker, stepLog, logHint, saveLog,
   // Agenda, textes
-  openAgenda, openCalendar, openNextDate, openText,
+  openAgenda, openCalendar, openNextDate, openText, openChrono,
   // Synchro Word
   wordAction, openDocxModal, pickWordFile, handleDocxFile, unlinkFile,
   docxToggle, docxMap, docxTarget, docxSetScope, docxSetLevel, docxSetMode, docxSetNewTitle, docxSetPages, docxResetPages, docxSetTotal,
@@ -7905,7 +7945,10 @@ onAuthStateChanged(auth, (user) => {
     switchAuthTab(lsGet('jdb_known') ? 'signin' : 'signup');
     document.getElementById('authScreen').classList.toggle('returning', !!lsGet('jdb_known')); // déjà venu·e : le formulaire d'abord
     showScreen('authScreen');
-    const shared = cleanId(new URLSearchParams(location.search).get('p'));
+    const link = new URLSearchParams(location.search);
+    const shared = cleanId(link.get('p'));
     if (shared) promo.showGuest(shared);
+    if (link.has('salon')) promo.salon.invited(link.get('salon'));
+    document.getElementById('guestSalon').classList.toggle('hidden', !promo.salon.pending());
   }
 });
