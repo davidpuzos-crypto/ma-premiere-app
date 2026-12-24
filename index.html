@@ -318,7 +318,7 @@
       <button type="button" class="side-item view-tab" data-view="write" onclick="setView('write')">
         <svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg><span>Écrire</span></button>
       <button type="button" class="side-item view-tab" data-view="agenda" onclick="setView('agenda')">
-        <svg class="ic" aria-hidden="true"><use href="#i-target"/></svg><span>Défis</span></button>
+        <svg class="ic" aria-hidden="true"><use href="#i-target"/></svg><span>Défis et agenda</span></button>
       <div class="views hidden" id="viewTabs">
         <button type="button" class="side-item view-tab" data-view="promo" onclick="setView('promo')">
           <svg class="ic" aria-hidden="true"><use href="#i-users"/></svg><span>La promo</span></button>
@@ -326,6 +326,7 @@
     </div>
 
     <div class="menu-group">
+      <button type="button" class="side-item tel-item" onclick="menuDo('openCalendar')"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg><span>Mon agenda</span></button>
       <button type="button" class="side-item" onclick="menuDo('openBingo')"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg><span>Bingo de la semaine</span></button>
       <button type="button" class="side-item" onclick="menuDo('openShareModal')"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg><span>Partager mon avancée</span></button>
       <button type="button" class="side-item" onclick="menuDo('openProjects')"><svg class="ic" aria-hidden="true"><use href="#i-stack"/></svg><span>Mes projets</span></button>
@@ -478,10 +479,11 @@
             <div class="week">
               <p class="week-head">
                 <span title="Pages écrites depuis lundi (ce que vous avez coupé ne les efface pas)"><b><span id="tdWeek">0</span> <span id="tdWeekLbl">page</span></b> cette semaine</span>
-                <span title="Jours d'écriture consécutifs (les jours de repos ne cassent pas la série)"><b><span id="tdStreak">0</span> <span id="tdStreakLbl">jour</span></b> <span id="tdStreakSub">de série</span></span>
+                <span title="Jours d'écriture consécutifs (les jours de repos ne cassent pas la série)"><b><span id="tdStreak">0</span> <span id="tdStreakLbl">jour</span></b> <span id="tdStreakSub">de suite</span></span>
               </p>
               <div id="weekDays"></div>
               <button type="button" class="today-next hidden" id="tdNext" onclick="openAgenda()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdNextIc" href="#i-target"/></svg><span id="tdNextTxt"></span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
+              <button type="button" class="today-next hidden" id="tdSoon" onclick="openNextDate()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-bookmark"/></svg><span id="tdSoonTxt"></span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
               <button type="button" class="today-next hidden" id="tdPromo" onclick="openPromoLine()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-bubble"/></svg><span id="tdPromoTxt">La promo</span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
             </div>
           </section>
@@ -798,6 +800,7 @@
 <div class="modal-overlay hidden" id="calendarModal" role="dialog" aria-modal="true" aria-labelledby="calTitle">
   <div class="modal">
     <h2 id="calTitle">Envoyer vers mon agenda</h2>
+    <div class="cal-state hidden" id="calState"></div>
     <div class="cal-what" id="calWhat">
       <label class="check-row" id="calSesRow"><input type="checkbox" id="calIncSessions" checked /> <span id="calSummary"></span></label>
       <label class="check-row" id="calDatesRow"><input type="checkbox" id="calIncDates" checked /> <span id="calDatesLbl">Mes dates</span></label>
@@ -808,14 +811,15 @@
       <a class="btn btn-primary btn-lg" id="calGoogle" target="_blank" rel="noopener noreferrer">Google Agenda</a>
       <button type="button" class="btn btn-neutral btn-lg" id="calFile">iPhone, Mac, Outlook</button>
     </div>
-    <p class="form-hint" id="calHint" role="status"></p>
+    <div class="cal-step hidden" id="calStep" role="status"></div>
+    <p class="form-hint" id="calHint"></p>
     <div class="cal-more hidden" id="calMore">
-      <h3 class="box-title">À ajouter aussi dans Google Agenda</h3>
+      <h3 class="box-title">Dans Google Agenda, un par un</h3>
       <ul class="cal-glist" id="calGoogleList"></ul>
     </div>
     <details class="pm-adv" id="calOpts">
       <summary>Rappel et autres choix</summary>
-      <label class="cal-alarm">Rappel avant chaque séance
+      <label class="cal-alarm">Rappel avant chaque séance, dans le fichier
         <select id="calAlarm" class="form-control">
           <option value="0">aucun</option>
           <option value="10">10 min avant</option>

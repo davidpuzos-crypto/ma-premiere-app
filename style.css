@@ -281,6 +281,7 @@ select.form-control, .docx-settings select, .dx-map select, .wr-style {
 .side-brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 20px; }
 .side-brand img, .brand img { border-radius: 20%; flex: none; }
 .side-views, .views, .menu-group { display: flex; flex-direction: column; gap: 1px; }
+.side-item.tel-item { display: none; }
 .menu-group { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--on-dark); }
 .side-item {
   display: flex; align-items: center; gap: 11px; width: 100%; padding: 8px 10px;
@@ -832,6 +833,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .ag-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
 .ag-tools .ag-form { flex: 1 1 100%; max-width: 420px; margin: 0; padding: 0; border: none; }
 .ag-tools .btn .ic { color: var(--teal-600); }
+.ag-sent { flex: 1 1 100%; margin-top: 4px; font-size: var(--f-sm); color: var(--ink-2); }
 .ag-win .ag-when .ic { color: var(--green); stroke-width: 2.4; }
 
 /* L'heure et la durée d'une séance */
@@ -919,6 +921,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .df-wk { margin-top: 14px; padding-top: 13px; border-top: 1px solid var(--line); }
 .card-head + .df-wk { margin-top: 0; padding-top: 0; border-top: none; }
 .df-wk-t { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; font-size: var(--f-sm); line-height: 1.45; color: var(--ink-2); }
+.df-wk-t > span:first-child { flex: 1; }
 .df-wk-t b { display: block; font-weight: 600; color: var(--ink); }
 .df-wk-t .ic { float: left; margin: 2px 6px 0 0; color: var(--green); }
 .df-wk-n { flex: none; font-weight: 600; color: var(--ink); }
@@ -1258,8 +1261,16 @@ html.kb :is(.tabbar, #iosInstallBanner) { display: none; }
 .joker-row .form-hint { margin: 0; flex: 1; min-width: 180px; }
 /* Ajouter à mon agenda : deux boutons, le reste replié */
 .cal-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 4px 0 10px; }
-.cal-pick + .form-hint { margin-bottom: 16px; }
+#calHint { margin-bottom: 16px; }
 .cal-what { margin: 2px 0 14px; }
+/* Ce qui y est déjà, puis l'étape qui manque : en clair, sous les deux boutons */
+.cal-state { margin: 2px 0 16px; padding-bottom: 14px; border-bottom: 1px solid var(--line); line-height: 1.5; color: var(--ink-2); }
+.cal-state p + p { margin-top: 6px; }
+.cal-state .ic, .cal-step-ok .ic, .ag-sent .ic { margin-right: 6px; vertical-align: -2px; color: var(--green); }
+.cal-step { margin: 2px 0 16px; padding: 14px 16px; border-radius: var(--r); background: var(--saf-50); line-height: 1.5; color: var(--ink-2); }
+.cal-step b { font-weight: 600; color: var(--ink); }
+.cal-step-n { margin-bottom: 2px; font-size: var(--f-sm); }
+.cal-step-go { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .cal-none { margin: 2px 0 16px; color: var(--ink-2); }
 .cal-more { margin-bottom: 14px; }
 .cal-more .box-title { margin-top: 14px; }
@@ -1612,6 +1623,7 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   #mobileOverlay.show { opacity: 1; pointer-events: auto; }
   .side-close { display: grid; place-items: center; width: 38px; height: 38px; margin-left: auto; border: none; border-radius: var(--r); background: none; color: var(--cream); }
   .side-views { display: none; }                /* les quatre endroits sont déjà dans la barre du bas */
+  .side-item.tel-item { display: flex; }        /* l'agenda, qu'on ne chercherait pas sous « Défis » */
   .side-views + .menu-group { margin-top: 0; padding-top: 0; border-top: none; }
   .side-item { padding: 11px 10px; }
   .side-account summary { padding: 11px 10px; }

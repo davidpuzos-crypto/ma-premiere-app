@@ -1420,13 +1420,20 @@ console.log('formats.js : autres formats OK');
   assert.deepEqual(C.cleanSessions([
     { d: '2026-12-30', t: '14:00', m: 120 }, { d: '2026-12-26', t: '10:00', m: 5 }, { d: '2026-12-30', t: '15:00', m: 9999 },
     { d: '2026-02-30', t: '10:00', m: 60 }, { d: '2026-12-27', t: '25:00', m: 60 }, { d: '2026-01-05', t: '09:00', m: 60 }, null, 'x', { d: '2026-12-28', t: '08:00' },
-  ], '2026-12-23'), [{ d: '2026-12-26', t: '10:00', m: 15 }, { d: '2026-12-28', t: '08:00', m: 90 }, { d: '2026-12-30', t: '15:00', m: 480 }]);
+  ], '2026-12-23'), [{ d: '2026-12-26', t: '10:00', m: 10 }, { d: '2026-12-28', t: '08:00', m: 90 }, { d: '2026-12-30', t: '15:00', m: 480 }]);
   assert.deepEqual(C.cleanSessions(undefined), []);
   assert.deepEqual(C.cleanDates([
     { d: '2027-01-14', t: '14:00', n: '  Comité   de suivi ' }, { d: '2027-01-14', t: '', n: 'Rendu du chapitre 2' }, { d: '2026-12-30', t: 'midi', n: 'Appel' },
     { d: 'demain', t: '', n: 'x' }, { d: '2027-01-02', t: '', n: '   ' }, { d: '2027-01-02' }, 3,
   ]), [{ d: '2026-12-30', t: '', n: 'Appel' }, { d: '2027-01-14', t: '', n: 'Rendu du chapitre 2' }, { d: '2027-01-14', t: '14:00', n: 'Comité de suivi' }]);
   assert.deepEqual(C.cleanDates('x'), []);
+  // Ce qui est déjà dans l'agenda de la personne : des empreintes, un jour, un chemin ; le reste est écarté
+  const none2 = { d: '', v: '', s: [], k: [], w: null };
+  assert.deepEqual([C.cleanSent(null), C.cleanSent('x'), C.cleanSent([1])], [none2, none2, none2]);
+  assert.deepEqual(C.cleanSent({ d: '2026-12-24', v: 'google', s: ['abc12', 'PAS BON', 4], k: ['-z9', '<b>'], w: { d: '2026-12-24', v: 'fichier', k: ['q1'], n: 'x'.repeat(300) }, autre: 1 }),
+    { d: '2026-12-24', v: 'google', s: ['abc12'], k: ['-z9'], w: { d: '2026-12-24', v: 'fichier', k: ['q1'], n: 'x'.repeat(200) } });
+  assert.equal(C.cleanSent({ d: '2026-12-24', v: 'google', w: { d: '2026-12-24', v: 'google', k: [] } }).w, null, 'rien d\'ouvert : rien à attendre');
+  assert.equal(C.cleanSent({ d: 'hier', v: 'pigeon' }).d + C.cleanSent({ d: 'hier', v: 'pigeon' }).v, '');
   // En toutes lettres
   assert.equal(A.sayDays([1, 2, 3, 4, 5]), 'du lundi au vendredi');
   assert.equal(A.sayDays([0, 1, 2, 3, 4, 5, 6]), 'tous les jours');

@@ -19,7 +19,7 @@
 import { isDayKey, parseDay, addDays, dayKey, sessionOn, weekday, mondayOf, isExcusedDay, clamp } from './core.js';
 import { timeAdd, timeTotal, DAY_MAX } from './live.js';
 
-export const DAILY_CHOICES = [15, 30, 45, 60, 90, 120];
+export const DAILY_CHOICES = [10, 15, 30, 45, 60, 120];
 export const WORK_CHOICES = [25, 30, 45, 50, 60, 90];
 export const REST_CHOICES = [5, 10, 15, 20];
 export const MILESTONES = [3, 7, 14, 21, 30, 50, 75, 100, 150, 200, 365];

@@ -200,6 +200,10 @@ export function nextSession(state, now = new Date(), done = false) {
   return null;
 }
 
+/** La plus courte et la plus longue séance que l'on peut se donner, en minutes. */
+export const SESSION_MIN = 10;
+export const SESSION_MAX = 480;
+
 /** Séances posées à une date, remises d'aplomb : une par jour, dans l'ordre, sans les très anciennes. */
 export function cleanSessions(list, today = todayKey()) {
   const seen = new Map();
@@ -207,7 +211,7 @@ export function cleanSessions(list, today = todayKey()) {
   for (const x of Array.isArray(list) ? list : []) {
     if (!x || typeof x !== 'object' || !isDayKey(x.d) || !isHour(x.t) || x.d < old) continue;
     const m = Math.round(Number(x.m));
-    seen.set(x.d, { d: x.d, t: x.t, m: Number.isFinite(m) ? Math.min(480, Math.max(15, m)) : 90 });
+    seen.set(x.d, { d: x.d, t: x.t, m: Number.isFinite(m) ? Math.min(SESSION_MAX, Math.max(SESSION_MIN, m)) : 90 });
   }
   return [...seen.values()].sort((a, b) => (a.d < b.d ? -1 : 1)).slice(0, 200);
 }
@@ -221,6 +225,30 @@ export function cleanDates(list) {
     if (n) out.push({ d: x.d, t: isHour(x.t) ? x.t : '', n });
   }
   return out.sort((a, b) => (a.d !== b.d ? (a.d < b.d ? -1 : 1) : a.t < b.t ? -1 : a.t > b.t ? 1 : 0)).slice(-300);
+}
+
+/**
+ * Ce qui est déjà dans l'agenda de la personne (Google Agenda, iPhone, Outlook…). Le site ne peut pas y regarder :
+ * il retient ce qu'elle lui a dit.
+ *   d : le jour où ses séances y ont été mises, v : 'google' ou 'fichier'
+ *   s : les empreintes de ces séances ; si elles changent ensuite, elles sont de nouveau à envoyer
+ *   k : celles des autres événements (rendez-vous, échéance…) et des pauses que le fichier connaissait
+ *   w : ce qui est ouvert et attend sa réponse, { d, v, k, n } (n : son nom), ou null
+ */
+export function cleanSent(raw) {
+  const obj = o => (o && typeof o === 'object' && !Array.isArray(o) ? o : {});
+  const marks = (l, max) => (Array.isArray(l) ? l : []).filter(x => typeof x === 'string' && /^-?[a-z0-9]{1,8}$/.test(x)).slice(-max);
+  const via = v => (v === 'google' || v === 'fichier' ? v : '');
+  const o = obj(raw);
+  const w = obj(o.w);
+  const wk = marks(w.k, 600);
+  return {
+    d: isDayKey(o.d) ? o.d : '',
+    v: via(o.v),
+    s: marks(o.s, 220),
+    k: marks(o.k, 400),
+    w: isDayKey(w.d) && via(w.v) && wk.length ? { d: w.d, v: w.v, k: wk, n: typeof w.n === 'string' ? w.n.slice(0, 200) : '' } : null,
+  };
 }
 
 /* ------------------------------------------------------------
@@ -733,7 +761,7 @@ export function weeklyChallenge(state, today, fc) {
     pool.push({ id: 'suite', text: `Travailler ${n} jours de suite`, target: n, value: Math.min(n, longest) });
   }
   if (best >= 2) pool.push({ id: 'record', text: `Battre ma meilleure semaine (${fmt(best)} p.)`, target: Math.floor(best * 10 + 1) / 10, value: Math.min(Math.floor(best * 10 + 1) / 10, weekPages) });
-  if (from < sunday) pool.push({ id: 'journal', text: 'Écrire une ligne dans mon journal deux jours cette semaine', target: 2, value: Math.min(2, upTo.filter(k => Array.isArray(state.journal && state.journal[k]) && state.journal[k].some(e => e && e.n && e.k !== 'joker')).length) });
+  if (from < sunday) pool.push({ id: 'journal', text: 'Ajouter une note à deux de mes journées', target: 2, value: Math.min(2, upTo.filter(k => Array.isArray(state.journal && state.journal[k]) && state.journal[k].some(e => e && e.n && e.k !== 'joker')).length) });
   const week = weekId(today);
   const pick = pool[(parseInt(week.slice(-2), 10) + parseInt(week.slice(0, 4), 10)) % pool.length];
   return { ...pick, week, done: pick.value >= pick.target, worked };

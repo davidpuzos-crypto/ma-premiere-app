@@ -60,7 +60,7 @@ import {
   nthWritingDay, pagesOn, hasNotes, streak, bestStreak,
   forecast, proofDays, PACE_DAYS, weeklyPages, bestWeek, spanWords, schedule, writeOrder, normalizeTitle, normalizeFull, isSidePart, titleScore, clamp, distribute,
   parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, hasJoker, jokerOn, jokersInWeek, entryKind, kindTag, isPauseKind,
-  isActiveDay, weeklyChallenge, writtenOn, elsewhereOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates,
+  isActiveDay, weeklyChallenge, writtenOn, elsewhereOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates, cleanSent, SESSION_MIN, SESSION_MAX,
 } from './core.js';
 import { createAgenda, fmtDuration, fmtHour, sayWhen } from './agenda.js';
 import { createDefis } from './defis.js';
@@ -241,6 +241,7 @@ function defaultState() {
     sessionMinutes: 90,
     slots: [],               // horaire propre à un jour : [[jour, 'HH:MM', minutes]] en mémoire, [{ d, t, m }] dans la base ; les autres jours suivent sessionTime
     alarmMin: 10,            // rappel avant la séance, en minutes (0 = aucun)
+    calSent: cleanSent(null), // ce qui est déjà dans l'agenda de la personne (voir core.js)
     meetWeeks: 0,            // rappel « envoyer mes pages à ma direction » toutes les n semaines (0 = non)
     pauses: [],              // périodes hors rédaction : [{ from, to, kind }] ; un jour seul sans motif = la séance de ce jour a été retirée
     sessions: [],            // séances posées à une date : [{ d, t, m }] (un autre horaire ce jour-là, ou une séance en plus)
@@ -354,7 +355,7 @@ function normalizeState(d) {
   s.dailyGoal = Number(d.dailyGoal) > 0 ? Math.min(50, Number(d.dailyGoal)) : null;
   s.introLast = d.introLast !== false;
   if (typeof d.sessionTime === 'string' && /^\d{2}:\d{2}$/.test(d.sessionTime)) s.sessionTime = d.sessionTime;
-  if (Number.isFinite(d.sessionMinutes)) s.sessionMinutes = clamp(Math.round(d.sessionMinutes), 15, 480);
+  if (Number.isFinite(d.sessionMinutes)) s.sessionMinutes = clamp(Math.round(d.sessionMinutes), SESSION_MIN, SESSION_MAX);
   if (isObj(d.activity)) {
     for (const [k, v] of Object.entries(d.activity)) {
       if (isDayKey(k) && Number.isFinite(Number(v))) s.activity[k] = Number(v);
@@ -401,9 +402,10 @@ function normalizeState(d) {
     // Enregistrés sous la forme { d, t, m } ; l'ancienne forme [jour, heure, minutes] (copie locale d'avant la 5.0) est lue aussi
     s.slots = d.slots.map(x => (Array.isArray(x) ? x : isObj(x) ? [x.d, x.t, x.m] : null))
       .filter(x => x && Number.isInteger(x[0]) && x[0] >= 0 && x[0] <= 6 && /^\d{2}:\d{2}$/.test(x[1]) && Number.isFinite(x[2]))
-      .map(x => [x[0], x[1], clamp(Math.round(x[2]), 15, 480)]).slice(0, 7);
+      .map(x => [x[0], x[1], clamp(Math.round(x[2]), SESSION_MIN, SESSION_MAX)]).slice(0, 7);
   }
   if (Number.isFinite(d.alarmMin)) s.alarmMin = clamp(Math.round(d.alarmMin), 0, 1440);
+  s.calSent = cleanSent(d.calSent);
   if (Number.isFinite(d.meetWeeks)) s.meetWeeks = clamp(Math.round(d.meetWeeks), 0, 12);
   if (Array.isArray(d.pauses)) {
     s.pauses = d.pauses.filter(p => isObj(p) && isDayKey(p.from) && isDayKey(p.to) && p.to >= p.from)
@@ -522,6 +524,7 @@ function serializeState(of = state) {
     sessionMinutes: state.sessionMinutes,
     slots:          state.slots.map(x => ({ d: x[0], t: x[1], m: x[2] })),   // jamais de tableau dans un tableau : Firestore le refuse
     alarmMin:       state.alarmMin,
+    calSent:        state.calSent,
     meetWeeks:      state.meetWeeks,
     pauses:         state.pauses,
     sessions:       state.sessions,
@@ -1040,7 +1043,7 @@ const stampOf = d => `${(d && d.updatedAt) || ''}|${(d && d.clientId) || ''}`;
    entier sans les champs v2. Chaque appareil garde donc une copie
    locale de ces champs et les restaure si besoin. */
 const V2_FIELDS = ['deadline', 'deadlineMonth', 'marginDays', 'marginSet', 'writingDays', 'dailyGoal', 'introLast', 'sessionsOn', 'sessionTime',
-  'sessionMinutes', 'activity', 'rework', 'cuts', 'time', 'journal', 'trackedSince', 'docFiles', 'docIgnore', 'syncLog', 'slots', 'alarmMin', 'meetWeeks', 'pauses', 'sessions', 'dates', 'defis', 'daily'];
+  'sessionMinutes', 'activity', 'rework', 'cuts', 'time', 'journal', 'trackedSince', 'docFiles', 'docIgnore', 'syncLog', 'slots', 'alarmMin', 'calSent', 'meetWeeks', 'pauses', 'sessions', 'dates', 'defis', 'daily'];
 const backupKey = () => 'jdb_v2_' + (currentUser && currentUser.uid);
 
 function backupV2() {
@@ -2016,6 +2019,7 @@ function renderToday(fc) {
   const { today, goal } = renderTodayFigures(fc);
   renderPrimary();
   renderNext(today);
+  renderNextDate(today);
   renderPromoLine();
   return goal;
 }
@@ -2036,6 +2040,20 @@ function renderNext(today = todayKey()) {
   if (document.getElementById('tdNextTxt').textContent !== text) setText('tdNextTxt', text);
   document.getElementById('tdNextIc').setAttribute('href', `#i-${line.icon}`);
 }
+
+/** Le prochain rendez-vous, rendu ou colloque noté dans l'agenda, s'il est dans le mois : une ligne, qui mène à ce jour. */
+function nextDate(today = todayKey()) {
+  const now = nowHHMM();
+  return state.dates.find(x => x.d >= today && diffDays(today, x.d) <= 30 && !(x.d === today && x.t && x.t < now)) || null;
+}
+function renderNextDate(today = todayKey()) {
+  const x = state.chapters.length ? nextDate(today) : null;
+  document.getElementById('tdSoon').classList.toggle('hidden', !x);
+  if (!x) return;
+  const when = diffDays(today, x.d) < 7 ? sayWhen(x.d, today) : `le ${parseDay(x.d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}`;
+  setText('tdSoonTxt', typo(`${x.n}, ${when}${x.t ? ` à ${fmtHour(x.t)}` : ''}`));
+}
+function openNextDate() { const x = nextDate(); openAgenda(x ? x.d : undefined); }
 
 /** Ce qui s'est dit dans la promo depuis la dernière visite : une ligne, et seulement s'il y a du nouveau. Elle mène à la discussion. */
 function renderPromoLine() {
@@ -2094,7 +2112,7 @@ function renderTodayFigures(fc) {
     }));
   setText('tdStreak', s.count);
   setText('tdStreakLbl', plural(s.count, 'jour', 'jours'));
-  setText('tdStreakSub', s.count === 0 || s.includesToday ? 'de série' : 'à prolonger');
+  setText('tdStreakSub', s.count === 0 || s.includesToday ? 'de suite' : 'à prolonger');
   const also = document.getElementById('tdWork');
   if (also) {
     const away = elsewhereOn(state, today);
@@ -3897,7 +3915,7 @@ function saveLog() {
     render();
     if (shareIt && note) promo.addNote(note, 0);
     const s = streak(state, todayKey());
-    toast(`${kindName(_logKind)} : noté dans votre journal${s.count > 1 ? ` · série de ${s.count} jours` : ''}`, 'success');
+    toast(`${kindName(_logKind)} : noté dans votre journal${s.count > 1 ? ` · ${s.count} jours de suite` : ''}`, 'success');
     checkDailyGoal();
     return;
   }
@@ -3923,7 +3941,7 @@ function saveLog() {
   const s = streak(state, todayKey());
   // Une note partagée avec la promo se retire là-bas : on n'annonce pas d'« Annuler » qui n'en déferait que la moitié
   toast(pages
-    ? `+${fmt1(pages)} ${pageWord(pages)} notée${pages >= 2 ? 's' : ''}${s.count > 1 ? ` · série de ${s.count} jours` : ''}`
+    ? `+${fmt1(pages)} ${pageWord(pages)} notée${pages >= 2 ? 's' : ''}${s.count > 1 ? ` · ${s.count} jours de suite` : ''}`
     : (shareIt ? 'Note ajoutée au journal et partagée avec la promo.' : 'Note ajoutée au journal.'), 'success',
   shareIt && note ? {} : { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, pages ? 'Pages retirées' : 'Note retirée') } });
   checkDailyGoal();
@@ -4006,6 +4024,7 @@ const defis = createDefis({
   joker: () => putJoker(todayKey()),
   share: { can: () => promo.hasFeed() && promo.canShare(), go: text => { setView('promo'); promo.draft(text, 'seance'); } },
   exportDays: () => agenda.openExport(),
+  sent: () => agenda.sentText(),
   title(text) { _chronoTitle = text; renderTitle(); },
   line: () => renderNext(),
   confetti: n => launchConfetti(n),
@@ -4027,11 +4046,13 @@ const projects = createProjects({
 });
 function openProjects() { if (requireReady()) projects.openWindow(); }
 
-/** Ouvre la page « Défis », sur un jour donné de l'agenda ou sur aujourd'hui. */
+/** Ouvre la page « Défis et agenda », sur un jour donné du calendrier ou, sans jour, sur le défi. */
 function openAgenda(day) {
   if (!requireReady()) return;
   setView('agenda', day);
 }
+/** « Mon agenda », dans le menu du téléphone : la même page, à la hauteur du calendrier. */
+function openCalendar() { openAgenda(todayKey()); }
 
 /* ============================================================
    SYNCHRO DU DOCUMENT — le tracker qui se remplit tout seul
@@ -7751,7 +7772,7 @@ Object.assign(window, {
   // Journal
   openLogModal, setLogDay, toggleLogMode, setLogKind, useJoker, stepLog, logHint, saveLog,
   // Agenda, textes
-  openAgenda, openText,
+  openAgenda, openCalendar, openNextDate, openText,
   // Synchro Word
   wordAction, openDocxModal, pickWordFile, handleDocxFile, unlinkFile,
   docxToggle, docxMap, docxTarget, docxSetScope, docxSetLevel, docxSetMode, docxSetNewTitle, docxSetPages, docxResetPages, docxSetTotal,

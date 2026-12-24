@@ -1835,7 +1835,7 @@ async function begin(page, type, way) {
     await page.fill('#logNote', 'Entretiens à Tournon');
     await page.click('#logModal >> text=Enregistrer');
     await page.waitForSelector('#logModal.hidden', { state: 'attached' });
-    assert.match((await toasts(page)).join('|'), /Terrain : noté dans votre journal · série de 3 jours/);
+    assert.match((await toasts(page)).join('|'), /Terrain : noté dans votre journal · 3 jours de suite/);
     assert.equal(await page.textContent('#tdStreak'), '3', 'la journée de terrain prolonge la série');
     assert.match(await page.textContent('#tdSub'), /Terrain\s: c'est noté/);
     assert.match(await page.getAttribute('#weekDays .wk-day.today', 'aria-label'), /terrain/i, 'la semaine le montre');
@@ -1955,7 +1955,7 @@ async function begin(page, type, way) {
     let ch = expected();
     const norm = s => s.replace(/[\u00A0\u202F]/g, ' ');
     await openAgenda(page);
-    assert.equal(norm(await page.textContent('#dfWeek .df-wk-t > span')), `Le défi de la semaine ${ch.text}`);
+    assert.deepEqual([norm(await page.textContent('#dfWeek .card-title')), norm(await page.textContent('#dfWeek .df-wk-t > span'))], ['Le défi de la semaine', ch.text]);
     await backHome(page);
     // Trois pages et une note aujourd'hui : selon le défi de cette semaine, il est relevé ou non (même calcul que l'application)
     await page.click('#tdCap');
@@ -2143,10 +2143,13 @@ async function begin(page, type, way) {
     await page.evaluate(() => document.querySelectorAll('.toast').forEach(x => x.remove()));
     await page.click('#agTools >> text=Envoyer vers mon agenda');
     await page.waitForSelector('#calendarModal:not(.hidden)');
-    assert.equal(await text('#calSummary'), 'Vos séances reviennent chaque semaine, avec un rappel dix minutes avant : le lundi, le mardi, le jeudi et le samedi à 8 h 30 ; le vendredi à 14 h.');
-    assert.equal(await page.isVisible('#calMore'), false, 'la suite ne s\'affiche qu\'après le premier événement');
+    assert.equal(await text('#calSummary'), 'Vos séances reviennent chaque semaine : le lundi, le mardi, le jeudi et le samedi à 8 h 30 ; le vendredi à 14 h.');
+    assert.deepEqual([await page.isVisible('#calMore'), await page.isVisible('#calStep'), await page.isVisible('#calState')], [false, false, false], 'la suite ne s\'affiche qu\'après le premier événement');
+    // Le rappel n'est promis que là où il est sûr : dans le fichier
+    assert.equal(await text('#calHint'), 'Google Agenda ouvre un événement déjà rempli, et vous prévient comme pour vos autres événements. Le fichier contient tout, avec un rappel dix minutes avant.');
     await page.click('#calOpts summary');
     await page.selectOption('#calAlarm', '30');
+    assert.match(await text('#calHint'), /Le fichier contient tout, avec un rappel une demi-heure avant\.$/);
     await page.check('#calIncSync');
     await page.selectOption('#calMeetWeeks', '6');
     assert.equal(await page.isChecked('#calIncMeet'), true, 'choisir un intervalle coche le rappel');
@@ -2159,8 +2162,9 @@ async function begin(page, type, way) {
     await page.$eval('#calGoogle', a => { a.addEventListener('click', e => e.preventDefault()); a.click(); });
     assert.ok(await page.isVisible('#calMore'));
     const more = await page.$$eval('#calGoogleList li:not(.cal-gnote)', ls => ls.map(l => [l.querySelector('span').textContent.replace(/[\u00A0\u202F]/g, ' '), l.querySelector('a').href]));
-    assert.deepEqual(more.map(x => x[0]), ['Séances le vendredi à 14 h', 'Séance du 17 déc.', 'Séance du 19 déc.', 'Rendre le chapitre 2, 12 janv. 2027', 'Dépôt, 30 sept. 2027', 'Bilan de la semaine', 'Mes pages à ma direction, toutes les 6 semaines']);
-    const q = i => new URL(more[i][1]).searchParams;
+    assert.deepEqual(more.map(x => x[0]), ['Séances le lundi, le mardi, le jeudi et le samedi à 8 h 30', 'Séances le vendredi à 14 h', 'Séance du 17 déc.', 'Séance du 19 déc.', 'Rendre le chapitre 2, 12 janv. 2027', 'Dépôt, 30 sept. 2027', 'Bilan de la semaine', 'Mes pages à ma direction, toutes les 6 semaines']);
+    assert.match(await text('#calMore'), /Google garde les séances pendant vos pauses ; le fichier, lui, les saute\./);
+    const q = i => new URL(more[i + 1][1]).searchParams;
     assert.match(q(0).get('recur'), /^RRULE:FREQ=WEEKLY;BYDAY=FR;UNTIL=\d{8}T235959Z$/);
     assert.equal(q(1).get('dates'), '20261217T143000/20261217T153000');
     assert.match(q(5).get('recur'), /;BYDAY=SA;/, 'le bilan suit la dernière séance de la semaine');
@@ -4190,7 +4194,7 @@ async function begin(page, type, way) {
       await page.waitForSelector('#calendarModal:not(.hidden)');
     };
     await toCalendar();
-    assert.match(await page.textContent('#calSummary'), /^Vos séances reviennent chaque semaine, du lundi au vendredi à 9\sh, avec un rappel dix minutes avant\.$/);
+    assert.match(await page.textContent('#calSummary'), /^Vos séances reviennent chaque semaine, du lundi au vendredi à 9\sh\.$/);
     assert.match(await page.textContent('#calDlLbl'), new RegExp(`^Dépôt\\s: septembre ${year}$`));
     assert.equal(await page.isChecked('#calIncSync'), true, 'proposé à qui synchronise son document');
     const g = new URL(await page.getAttribute('#calGoogle', 'href'));
@@ -6535,7 +6539,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const tab = v => page.click(tel ? `.tabbar [data-view="${v}"]` : `.side-views [data-view="${v}"]`);
     const active = () => page.$$eval(tel ? '.tabbar [aria-current="page"]' : '.side-views [aria-current="page"]', els => els.map(e => e.dataset.view));
     // Les mêmes endroits, dans le même ordre, sur les deux écrans (la promo n'est pas ouverte ici)
-    assert.deepEqual(await page.$$eval(tel ? '.tabbar > *' : '.side-views > *', els => els.filter(e => e.offsetParent).map(e => e.textContent.trim())), tel ? ['Ma thèse', 'Écrire', 'Défis', 'Menu'] : ['Ma thèse', 'Écrire', 'Défis']);
+    assert.deepEqual(await page.$$eval(tel ? '.tabbar > *' : '.side-views > *', els => els.filter(e => e.offsetParent).map(e => e.textContent.trim())), tel ? ['Ma thèse', 'Écrire', 'Défis', 'Menu'] : ['Ma thèse', 'Écrire', 'Défis et agenda']);
     assert.deepEqual([await hash(), await active()], ['', ['these']]);
 
     // 1. Le crayon d'un chapitre ouvre son texte ; « Retour » ramène au plan, « Suivant » au texte
@@ -6632,7 +6636,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.click('#tdNext');
     await page.waitForSelector('#viewAgenda:not(.hidden) .df-invite');
     assert.equal(await text('#dfHero .df-t'), 'Un temps d\'écriture par jour');
-    assert.deepEqual(await page.$$eval('#dfHero .df-dur', els => els.map(e => e.textContent.replace(/\u00A0/g, ' '))), ['15 min', '30 min', '45 min', '1 h', '1 h 30', '2 h']);
+    assert.deepEqual(await page.$$eval('#dfHero .df-dur', els => els.map(e => e.textContent.replace(/\u00A0/g, ' '))), ['10 min', '15 min', '30 min', '45 min', '1 h', '2 h']);
     assert.equal(await text('#dfHero .df-dur[aria-checked="true"]'), '1 h', 'la durée de ses séances, si elle fait partie du choix');
     assert.equal(await page.isVisible('#dfWeek .df-days'), false, 'pas de semaine à remplir avant d\'avoir dit oui');
     // Un seul bouton en couleur à l'écran
@@ -6860,7 +6864,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     o = await dfOpen(browser, uid, { plan: dfPlan({ daily, activity: { '2026-12-15': 1 } }) });
     ({ page } = o);
     await openAgenda(page, DF_DAY);
-    await page.click('#dfHero >> text=Poser un joker');
+    await page.click('#dfHero >> text=Sauter aujourd\'hui');
     assert.deepEqual([await o.text('#dfHero .df-t'), await o.text('#dfHero .df-s')], ['Joker posé', 'Votre série est à l\'abri.']);
     assert.equal(await page.textContent('#tdStreak'), '1');
 
@@ -8073,18 +8077,79 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     // 4. Les séances partent alors aussi, et la fenêtre ne prétend pas qu'elles sont enregistrées chez Google
     await page.tap('#agTools >> text=Envoyer vers mon agenda');
     await page.waitForSelector('#calSesRow:not(.hidden)');
-    assert.equal(await text('#calSummary'), 'Vos séances reviennent chaque semaine, du lundi au vendredi à 21 h, avec un rappel dix minutes avant.');
+    assert.equal(await text('#calSummary'), 'Vos séances reviennent chaque semaine, du lundi au vendredi à 21 h.');
     await page.evaluate(() => document.getElementById('calendarModal').addEventListener('click', e => { if (e.target.closest('a')) e.preventDefault(); }, true));
     await page.tap('#calGoogle');
-    await page.waitForFunction(() => /est ouvert dans Google Agenda\. Touchez «.Enregistrer.» là-bas/.test(document.getElementById('calHint').textContent));
-    const rows = () => page.$$eval('#calGoogleList li:not(.cal-gnote) a', l => l.map(e => e.textContent));
-    assert.deepEqual(await rows(), ['Ouvrir', 'Ouvrir']);
-    await page.tap('#calGoogleList a >> nth=0');
-    await until(async () => (await rows()).join() === 'Rouvrir,Ouvrir', 'la ligne se souvient');
-    assert.match(await text('#calHint'), /^Rendez-vous avec ma directrice, 14 janv\. 2027/);
-    await page.uncheck('#calIncSessions');
-    assert.match(new URL(await page.getAttribute('#calGoogle', 'href')).searchParams.get('text'), /^Rendez-vous/, 'séances décochées : elles ne partent pas');
+    await page.waitForSelector('#calStep:not(.hidden)');
+    assert.match(await text('#calStep'), /^Séances du lundi au vendredi à 21 h ?Dernière étape, dans Google Agenda : touchez « Enregistrer »\. Sans cela, rien n'y est ajouté\./);
+    const rows = () => page.$$eval('#calGoogleList li:not(.cal-gnote)', l => l.map(e => (e.querySelector('a') || { textContent: 'fait' }).textContent));
+    assert.deepEqual(await rows(), ['Rouvrir', 'Ouvrir', 'Ouvrir'], 'ouvrir n\'est pas enregistrer : rien n\'est coché tant qu\'elle ne l\'a pas dit');
+    // Elle revient de Google, et touche « C'est fait »
+    await page.tap('#calStep >> text=C\'est fait');
+    await until(async () => (await rows()).join() === 'fait,Ouvrir,Ouvrir', 'la ligne se souvient');
+    assert.match(await text('#calStep'), /^Vos séances y sont\. Google Agenda vous préviendra comme pour vos autres événements\. Il reste 2 événements à ouvrir\.$/);
+    assert.match(new URL(await page.getAttribute('#calGoogle', 'href')).searchParams.get('text'), /^Rendez-vous/, 'le bouton passe au suivant');
+    await page.screenshot({ path: path.join(SHOTS, '64-07-vers-mon-agenda.png') });
+    await page.tap('#calGoogle');
+    await until(async () => /^Rendez-vous avec ma directrice, 14 janv\. 2027/.test(await text('#calStep')), 'l\'étape suivante');
     await page.tap('#calendarModal >> text=Fermer');
+
+    // 5. Plus tard : la page dit où l'on en est, et la fenêtre ne recoche pas ce qui est parti
+    assert.equal(await text('.ag-sent'), 'Vos séances sont dans votre agenda depuis aujourd\'hui.');
+    d = await saved();
+    assert.deepEqual([d.calSent.d, d.calSent.v, d.calSent.s.length, d.calSent.k.length, d.calSent.w.n.replace(/\s/g, ' ')], ['2026-12-17', 'google', 1, 0, 'Rendez-vous avec ma directrice, 14 janv. 2027']);
+    await page.tap('#agTools >> text=Envoyer vers mon agenda');
+    await page.waitForSelector('#calState:not(.hidden)');
+    assert.match(await text('#calState'), /^Vos séances sont dans votre agenda depuis aujourd'hui\. Voir Google Agenda$/);
+    assert.deepEqual([await page.isChecked('#calIncSessions'), await page.isChecked('#calIncDates'), await page.isChecked('#calIncDeadline')], [false, true, true]);
+    assert.match(await text('#calStep'), /^Rendez-vous avec ma directrice/, 'la question restée sans réponse');
+    await page.tap('#calStep >> text=C\'est fait');
+    assert.match(new URL(await page.getAttribute('#calGoogle', 'href')).searchParams.get('text'), /^\S+ : /, 'il ne reste que l\'échéance');
+    // Le fichier : lui aussi dit ce qui manque ; puis il n'y a plus rien à envoyer, sauf à recocher
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.tap('#calFile')]);
+    assert.equal((fs.readFileSync(await dl.path(), 'utf8').match(/BEGIN:VEVENT/g) || []).length, 1, 'ce qui y est déjà n\'est pas envoyé deux fois');
+    assert.match(await text('#calStep'), /^Dernière étape : ouvrez le fichier téléchargé\. Votre agenda propose alors de tout ajouter\./);
+    await page.tap('#calStep >> text=C\'est fait');
+    await page.tap('#calendarModal >> text=Fermer');
+    await page.tap('#agTools >> text=Envoyer vers mon agenda');
+    await page.waitForSelector('#calNone:not(.hidden)');
+    assert.deepEqual([await page.isVisible('#calPick'), await text('#calNone')], [false, 'Rien de nouveau à envoyer. Cochez une ligne pour l\'envoyer encore.']);
+    await page.check('#calIncSessions');
+    assert.match(new URL(await page.getAttribute('#calGoogle', 'href')).searchParams.get('recur'), /BYDAY=MO,TU,WE,TH,FR/, 'recochées : elles repartent');
+    await page.uncheck('#calIncSessions');
+    await page.tap('#calendarModal >> text=Fermer');
+
+    // 6. Une pause, puis une autre heure : l'agenda d'ailleurs ne le sait pas, on le lui dit
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach(x => x.remove()));
+    await page.tap('#agTools >> text=Prévoir une pause');
+    await page.fill('#agPauseFrom', '2026-12-24');
+    await page.fill('#agPauseTo', '2027-01-03');
+    await page.tap('#agTools .ag-form button[type="submit"]');
+    await page.tap('#agTools >> text=Envoyer vers mon agenda');
+    await page.waitForSelector('#calState:not(.hidden)');
+    assert.match(await text('#calState'), /Il vous préviendra quand même pendant votre pause, du 24 déc\. au 3 janv\. 2027 : supprimez-y les séances de ces jours-là\.$/);
+    await page.tap('#calendarModal >> text=Fermer');
+    await page.tap('#dfHero [data-df="settings"]');
+    await page.waitForSelector('#defiModal:not(.hidden)');
+    assert.match(await text('#dfSet'), /Elles y sont depuis aujourd'hui\./);
+    await page.fill('#dfTime', '08:00');
+    await page.dispatchEvent('#dfTime', 'change');
+    await page.focus('#dfSet .df-chip');                  // en quittant le champ : rien ne bouge pendant qu'elle le règle
+    await until(async () => /Elles ont changé depuis l'envoi d'aujourd'hui : renvoyez-les\./.test(await text('#dfSet')), 'les séances ont changé');
+    await page.keyboard.press('Escape');
+    assert.equal(await text('.ag-sent'), 'Vos séances ont changé depuis l\'envoi d\'aujourd\'hui.');
+
+    // 7. Le tableau de bord annonce le rendez-vous du mois, et y mène ; le menu a sa ligne pour le calendrier
+    await backHome(page);
+    assert.equal(await text('#tdSoonTxt'), 'Rendez-vous avec ma directrice, le 14 janvier à 10 h');
+    await page.tap('#tdSoon');
+    await page.waitForSelector('#agDay .ag-list');
+    assert.match(await text('#agDay'), /^Jeudi 14 janvier/);
+    await page.tap('.tabbar >> text=Menu');
+    await page.tap('.menu-group >> text=Mon agenda');
+    await page.waitForFunction(() => /^Aujourd/.test(document.getElementById('agDay').textContent.trim()));
+    const shown = await page.evaluate(() => { const r = document.getElementById('agDay').getBoundingClientRect(); return [r.top, r.bottom, document.querySelector('.tabbar').getBoundingClientRect().top]; });
+    assert.ok(shown[0] >= 0 && shown[1] <= shown[2] + 1, `le calendrier est à l'écran : ${shown}`);
     assert.deepEqual(page._errors, []);
     await o.ctx.close();
   });

@@ -1,6 +1,6 @@
 /* ============================================================
    AGENDA — un seul calendrier : ce qui est écrit, ce qui est prévu
-   La page « Défis » commence par le défi du jour (defis.js). En dessous, l'agenda :
+   La page « Défis et agenda » commence par le défi du jour (defis.js). En dessous, l'agenda :
      • le mois : une case par jour. Les jours passés montrent les pages écrites et les défis réussis, les jours
        à venir la séance prévue ; s'y ajoutent les dates (dépôt, rendez-vous…) et les pauses ;
      • le jour choisi : ce qu'on y a noté, ce qui y est prévu, et le geste qui va avec ;
@@ -15,7 +15,7 @@
 import {
   dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, weekday, mondayOf,
   nthWritingDay, pauseOn, jokerOn, elsewhereOn, writtenOn, reworkedOn, cutOn, bestStreak,
-  slotOf, datedSession, sessionOn, nextSession, likelyHour, cleanSessions, cleanDates, clamp, isPauseKind,
+  slotOf, datedSession, sessionOn, nextSession, likelyHour, cleanSessions, cleanDates, clamp, isPauseKind, SESSION_MIN, SESSION_MAX,
 } from './core.js';
 import { buildICS, googleCalendarUrl, byDay } from './ics.js';
 import { shortHash } from './links.js';
@@ -174,7 +174,7 @@ export function createAgenda(ctx) {
       pause: pauseOn(s.pauses, k),
       secs: past ? ctx.seconds(k) : 0,
       won: past && ctx.won(k),
-      session: k >= today ? sessionOn(s, k) : null,
+      session: k > today || (k === today && !ctx.won(k)) ? sessionOn(s, k) : null,      // le défi du jour réussi, il n'y a plus rien à faire
       marks: marks.get(k) || [],
     };
   }
@@ -251,7 +251,7 @@ export function createAgenda(ctx) {
     const kinds = new Set(days.map(k => strongest(marks.get(k) || [])).filter(Boolean).map(m => m.kind));
     const key = (cls, text, more = '') => `<span${more}><i class="ag-k ${cls}"></i>${text}</span>`;
     const tel = ' class="only-tel"';                   // sur ordinateur, ces marques ont leur texte dans la case
-    return `<p class="ag-legend">${key('l3', 'pages écrites')}${days.some(k => k >= todayKey() && sessionOn(s, k)) ? key('plan', 'séance prévue') : ''}${paused ? key('pause', 'pause') : ''}${days.some(k => k <= todayKey() && ctx.won(k)) ? `<span>${icon('check', 'ag-won')}défi réussi</span>` : ''}${noted ? key('note', 'note') : ''}${
+    return `<p class="ag-legend">${key('l3', 'pages écrites')}${days.some(k => k >= todayKey() && sessionOn(s, k)) ? key('plan', 'séance prévue') : ''}${paused ? key('pause', 'pause') : ''}${days.some(k => k <= todayKey() && ctx.won(k)) ? `<span>${icon('check', 'ag-won')}défi réussi</span>` : ''}${days.some(k => jokerOn(s, k)) ? `<span>${icon('coffee', 'ic-sm')}joker</span>` : ''}${noted ? key('note', 'note') : ''}${
       kinds.has('date') ? key('date', 'date', tel) : ''}${kinds.has('chapter') ? key('chap', 'chapitre à boucler', tel) : ''}</p>`;
   }
 
@@ -287,7 +287,7 @@ export function createAgenda(ctx) {
         <div class="ag-links"><button type="submit" class="btn btn-dark btn-sm">Ajouter</button>${link('pausing', 'Annuler')}</div>
       </form>`;
     return add || `<button type="button" class="btn btn-neutral btn-sm" data-ag="export">${icon('calendar', 'ic-sm')}Envoyer vers mon agenda</button>
-      <button type="button" class="btn btn-neutral btn-sm" data-ag="pausing">${icon('coffee', 'ic-sm')}Prévoir une pause</button>`;
+      <button type="button" class="btn btn-neutral btn-sm" data-ag="pausing">${icon('coffee', 'ic-sm')}Prévoir une pause</button>${sentHTML()}`;
   }
 
   /* ---------- Le jour choisi ---------- */
@@ -327,7 +327,7 @@ export function createAgenda(ctx) {
         const meta = [e.p ? `+${fmt1(e.p)}${NB}p.` : '', e.s && !e.k ? sectionLabel(e.s) : ''].filter(Boolean).join(' · ');
         const what = e.k ? (e.k === 'joker' ? 'Supprimer le joker' : 'Supprimer cette journée') : 'Supprimer la note';
         rows.push(row(icon(e.k ? (e.k === 'joker' ? 'coffee' : 'book') : 'note', 'ic-sm'),
-          `${e.k ? `<b>${esc(ctx.kindName(e.k))}</b>` : ''}${e.n ? `<span class="ag-note">${esc(e.n)}</span>` : ''}${meta ? `<small>${esc(meta)}</small>` : ''}`, cross('note-off', i, what)));
+          `${e.k ? `<b>${esc(ctx.kindName(e.k))}</b>${e.k === 'joker' ? '<small>Une journée off. Votre série continue ; un joker par semaine.</small>' : ''}` : ''}${e.n ? `<span class="ag-note">${esc(e.n)}</span>` : ''}${meta ? `<small>${esc(meta)}</small>` : ''}`, cross('note-off', i, what)));
       });
     }
     // Ce qui est prévu
@@ -399,7 +399,7 @@ export function createAgenda(ctx) {
     const s = st();
     const w = ctx.words();
     const today = todayKey();
-    const nx = nextSession(s, new Date(), ctx.won(today));
+    const nx = nextSession(s, new Date(), ctx.won(today) || !!s.chrono);      // le chrono tourne : la séance du jour est commencée
     const bits = [];
     if (nx) bits.push(`Prochaine séance ${sayWhen(nx.day)} à ${fmtHour(nx.time)}.`);
     if (s.deadline && s.deadline >= today) {
@@ -439,7 +439,7 @@ export function createAgenda(ctx) {
     root = el;
     root.innerHTML = `
       <header class="page-head"><div>
-        <h1 class="page-title">Mes défis</h1>
+        <h1 class="page-title">Défis et agenda</h1>
         <p class="page-lead" id="agLead"></p>
       </div></header>
       <div class="board ag-board">
@@ -554,6 +554,7 @@ export function createAgenda(ctx) {
     },
     'all-notes': () => { allNotes = !allNotes; render(); },
     export: () => openExport(),
+    'sent-yes': () => { confirmSent(); render('tools'); },
   };
 
   function addPause(from, to, kind) {
@@ -577,7 +578,7 @@ export function createAgenda(ctx) {
     const v = el.dataset.v;
     const box = el.closest('.ag-slot');
     const time = box.querySelector('[data-set="time"]').value;
-    const minutes = clamp(parseInt(box.querySelector('[data-set="dur"]').value, 10) || 90, 15, 480);
+    const minutes = clamp(parseInt(box.querySelector('[data-set="dur"]').value, 10) || 90, SESSION_MIN, SESSION_MAX);
     if (!/^\d{2}:\d{2}$/.test(time)) return;             // heure effacée : on garde la précédente
     if (!isDayKey(v)) return;
     setSession(v, time, minutes);
@@ -638,9 +639,106 @@ export function createAgenda(ctx) {
 
   /* ============================================================
      ENVOYER VERS MON AGENDA
+     Le site ne voit pas l'agenda de la personne : ouvrir un événement chez Google, ou télécharger un fichier, n'y met
+     encore rien. La fenêtre dit donc l'étape qui manque et retient la réponse (calSent, voir core.js) : on sait
+     ensuite si les séances y sont, ou si elles ont changé depuis.
   ============================================================ */
   const on = id => { const el = $(id); return !!el && el.checked && !el.disabled; };
-  const opened = new Set();                               // les événements déjà ouverts dans Google Agenda depuis cette fenêtre
+  const opened = new Set();                               // les événements ouverts dans Google Agenda depuis cette fenêtre
+  const again = new Set();                                // ceux qui y sont déjà, mais que l'on recoche pour les renvoyer
+  let fine = null;                                        // ce qui vient d'être confirmé : [en gras, la suite]
+
+  /* ---------- Ce qui y est déjà ---------- */
+
+  const GOOGLE = 'https://calendar.google.com/calendar/';
+  const sessionUid = i => (i ? `jdb-sessions-${i}@lejournaldebord.org` : 'jdb-sessions@lejournaldebord.org');
+  const sessionRule = g => `FREQ=WEEKLY;BYDAY=${byDay(g.days)}`;
+  /** L'empreinte d'un événement : s'il change de jour, d'heure ou de durée, il est de nouveau à envoyer. */
+  const markOf = e => shortHash([e.uid, e.rrule ? e.rrule.replace(/;UNTIL=[^;]*/, '') : e.date || e.start, e.time || '', e.minutes || ''].join('|'));
+  const pauseMark = p => '-' + shortHash(`${p.from}/${p.to}`);
+  const kept = e => { const m = markOf(e); const c = st().calSent; return !again.has(m) && (c.s.includes(m) || c.k.includes(m)); };
+
+  /** Les empreintes des séances telles qu'elles sont réglées aujourd'hui. */
+  function sessionMarks() {
+    const s = st();
+    const today = todayKey();
+    return [
+      ...(s.sessionsOn ? sessionGroups(s) : []).map((g, i) => markOf({ uid: sessionUid(i), rrule: sessionRule(g), time: g.time, minutes: g.minutes })),
+      ...(s.sessions || []).filter(x => x.d >= today).map(x => markOf({ uid: `jdb-s-${x.d}@lejournaldebord.org`, start: x.d, time: x.t, minutes: x.m })),
+    ];
+  }
+  /** Où en sont les séances : '' (jamais envoyées), 'wait' (ouvertes, sans réponse), 'in' (elles y sont) ou 'old' (elles ont changé depuis). */
+  function sentState() {
+    const c = st().calSent;
+    const now = sessionMarks();
+    if (!now.length) return '';
+    if (now.every(m => c.s.includes(m))) return 'in';
+    if (c.w && c.w.k.some(m => now.includes(m))) return 'wait';
+    return c.d ? 'old' : '';
+  }
+  const sentToday = () => st().calSent.d === todayKey();
+  const sinceSent = () => (sentToday() ? 'aujourd\'hui' : `le ${fmtShort(st().calSent.d)}`);
+  const ofSent = () => (sentToday() ? 'd\'aujourd\'hui' : `du ${fmtShort(st().calSent.d)}`);
+
+  /** En une phrase, pour « Régler » (defis.js) : '' tant que rien n'est parti. */
+  function sentText() {
+    const now = sentState();
+    return now === 'in' ? `Elles y sont depuis ${sinceSent()}.` : now === 'old' ? `Elles ont changé depuis l'envoi ${ofSent()} : renvoyez-les.` : '';
+  }
+  /** Une ligne sous le calendrier. */
+  function sentHTML() {
+    const now = sentState();
+    const c = st().calSent;
+    const html = now === 'in' ? `${icon('check', 'ic-sm')}Vos séances sont dans votre agenda depuis ${sinceSent()}.`
+      : now === 'old' ? `Vos séances ont changé depuis l'envoi ${ofSent()}.`
+      : now === 'wait' ? `${typo(c.w.v === 'google' ? 'Vos séances sont-elles enregistrées dans Google Agenda ?' : 'Avez-vous ajouté le fichier à votre agenda ?')} ${link('sent-yes', 'Oui')}` : '';
+    return html && `<p class="ag-sent">${html}</p>`;
+  }
+
+  /** Une pause, ou une séance retirée, que l'autre agenda ne connaît pas : il préviendra quand même ces jours-là. */
+  function unknownPause() {
+    const s = st();
+    const today = todayKey();
+    const works = p => { for (let k = p.from < today ? today : p.from, n = 0; k <= p.to && n < 400; k = addDays(k, 1), n++) if (s.writingDays.includes(weekday(k))) return true; return false; };
+    return s.pauses.find(p => p.to >= today && !s.calSent.k.includes(pauseMark(p)) && works(p)) || null;
+  }
+  function stateHTML(now) {
+    if (now === 'old') return `<p>${typo(`Vos séances ont changé depuis l'envoi ${ofSent()}. Renvoyez-les, puis supprimez les anciennes dans votre agenda.`)}</p>`;
+    if (now !== 'in') return '';
+    const p = unknownPause();
+    const google = st().calSent.v === 'google';
+    return `<p>${icon('check', 'ic-sm')}<b>Vos séances sont dans votre agenda</b> depuis ${sinceSent()}.${google ? ` <a href="${GOOGLE}r" target="_blank" rel="noopener noreferrer">Voir Google Agenda</a>` : ''}</p>${
+      !p ? '' : `<p>${typo(isDayOff(p) ? `Il vous préviendra quand même ${pauseSpan(p)}, où vous avez retiré la séance : supprimez-la aussi là-bas.`
+        : `Il vous préviendra quand même pendant votre pause, ${pauseSpan(p)} : supprimez-y les séances de ces jours-là.`)}</p>`}`;
+  }
+
+  /** Ce qui est ouvert, ou téléchargé : on attend de savoir si c'est dans l'agenda. */
+  function wait(v, k, n) {
+    st().calSent.w = { d: todayKey(), v, k, n };
+    fine = null;
+    updateExport();
+    ctx.changed(true);
+  }
+  /** « C'est fait » : ce qui attendait y est. Les séances y sont quand toutes y sont. */
+  function confirmSent() {
+    const c = st().calSent;
+    if (!c.w) return;
+    const { v, k } = c.w;
+    const now = sessionMarks();
+    const mine = k.filter(m => now.includes(m));
+    if (mine.length) {
+      c.s = [...new Set([...c.s.filter(m => now.includes(m)), ...mine])];
+      if (now.every(m => c.s.includes(m))) { c.d = todayKey(); c.v = v; }
+      if (v === 'google') c.k = c.k.filter(m => m[0] !== '-');          // une séance de Google revient aussi pendant les pauses
+    }
+    c.k = [...new Set([...c.k, ...k.filter(m => !now.includes(m))])].slice(-400);
+    c.w = null;
+    k.forEach(m => again.delete(m));
+    fine = !mine.length ? ['C\'est dans votre agenda.', ''] : ['Vos séances y sont.', v === 'google' ? 'Google Agenda vous préviendra comme pour vos autres événements.' : ''];
+    ctx.changed(true);
+  }
+
+  /* ---------- La fenêtre ---------- */
 
   function openExport() {
     const s = st();
@@ -649,18 +747,27 @@ export function createAgenda(ctx) {
     const today = todayKey();
     const has = !!s.deadline;
     const planned = s.sessionsOn || (s.sessions || []).some(x => x.d >= today);
-    $('calIncSessions').checked = planned;
+    const now = sentState();
+    opened.clear();
+    again.clear();
+    fine = null;
+    // Ce qui y est déjà n'est pas recoché : rien n'arrive en double
+    $('calState').innerHTML = stateHTML(now);
+    $('calState').classList.toggle('hidden', !$('calState').innerHTML);
+    $('calIncSessions').checked = planned && now !== 'in';
     $('calSesRow').classList.toggle('hidden', !planned);
-    $('calIncDeadline').checked = has;
+    $('calIncDeadline').checked = has && !kept(deadlineEvent());
     $('calDlRow').classList.toggle('hidden', !has);
     $('calIncChapters').checked = false;
     $('calIncChapters').disabled = !has;
     // Chaque date est nommée : on sait ce qui part
     const soon = (s.dates || []).filter(x => x.d >= today);
-    $('calIncDates').checked = soon.length > 0;
+    const fresh = soon.filter(x => !kept(dateEvent(x)));
+    $('calIncDates').checked = fresh.length > 0;
     $('calDatesRow').classList.toggle('hidden', !soon.length);
-    const named = soon.slice(0, 3).map(x => `${x.n}, ${sayWhen(x.d)}${x.t ? ` à ${fmtHour(x.t)}` : ''}`);
-    $('calDatesLbl').textContent = typo(named.join(' ; ') + (soon.length > 3 ? ` ; et ${soon.length - 3} autre${soon.length > 4 ? 's' : ''}` : ''));
+    const list = fresh.length ? fresh : soon;
+    const named = list.slice(0, 3).map(x => `${x.n}, ${sayWhen(x.d)}${x.t ? ` à ${fmtHour(x.t)}` : ''}`);
+    $('calDatesLbl').textContent = typo(named.join(' ; ') + (list.length > 3 ? ` ; et ${list.length - 3} autre${list.length > 4 ? 's' : ''}` : ''));
     if (has) $('calDlLbl').textContent = typo(`${w.dl.N} : ${s.deadlineMonth ? parseDay(s.deadline).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }) : fmtShort(s.deadline)}`);
     $('calSyncLbl').textContent = ctx.deposits()
       ? 'Point d\'étape chaque semaine, pour redéposer mon document'
@@ -669,7 +776,6 @@ export function createAgenda(ctx) {
     $('calIncMeet').checked = s.meetWeeks > 0;
     $('calMeetWeeks').value = String(s.meetWeeks || 4);
     $('calOpts').open = false;
-    opened.clear();
     updateExport();
     openModal('calendarModal');
   }
@@ -693,13 +799,13 @@ export function createAgenda(ctx) {
     const s = st();
     const o = options();
     const ev = events(o);
+    const w = s.calSent.w;
     const groups = s.sessionsOn ? sessionGroups(s) : [];
-    const bell = ALARM_TEXT[o.alarm] || 'avec un rappel';
     const single = (s.sessions || []).filter(x => x.d >= todayKey()).map(x => `${sayWhen(x.d)} à ${fmtHour(x.t)}`);
-    $('calSummary').textContent = typo(!groups.length ? `Séance${single.length > 1 ? 's' : ''} d'écriture ${single.join(' ; ')}, ${bell}.`
+    $('calSummary').textContent = typo(!groups.length ? `Séance${single.length > 1 ? 's' : ''} d'écriture ${single.join(' ; ')}.`
       : groups.length === 1
-        ? `Vos séances reviennent chaque semaine, ${sayDays(groups[0].days)} à ${fmtHour(groups[0].time)}, ${bell}.`
-        : `Vos séances reviennent chaque semaine, ${bell} : ${groups.map(g => `${sayDays(g.days)} à ${fmtHour(g.time)}`).join(' ; ')}.`);
+        ? `Vos séances reviennent chaque semaine, ${sayDays(groups[0].days)} à ${fmtHour(groups[0].time)}.`
+        : `Vos séances reviennent chaque semaine : ${groups.map(g => `${sayDays(g.days)} à ${fmtHour(g.time)}`).join(' ; ')}.`);
     // Google Agenda associe un fuseau à l'événement : la fin de la récurrence doit alors être donnée en temps universel
     const url = e => googleCalendarUrl(e.rrule ? { ...e, rrule: e.rrule + 'Z' } : e);
     const g = $('calGoogle');
@@ -711,33 +817,79 @@ export function createAgenda(ctx) {
       ...(ev.sync ? [[ev.sync, ev.sync.short, 'calGoogleSync']] : []),
       ...(ev.meet ? [[ev.meet, typo(`${ctx.words().reader.pagesTo}, toutes les ${o.meet} semaines`), 'calGoogleMeet']] : []),
     ];
-    // Google n'ajoute qu'un événement à la fois : le bouton ouvre le premier, la liste propose les suivants
-    const [first, ...rest] = all;
+    const todo = all.filter(x => !kept(x[0]));
+    // Google n'ajoute qu'un événement à la fois : le bouton ouvre le premier qui manque, la liste dit où en sont les autres
+    const first = todo[0];
     // Les échéances des chapitres ne partent que par le fichier : cochées seules, elles laissent ce bouton-là
-    const file = !!first || ev.chapters.length > 0;
+    const file = !!first || ev.chapters.some(e => !kept(e));
     $('calPick').classList.toggle('hidden', !file);
     g.classList.toggle('hidden', !first);
-    $('calNone').classList.toggle('hidden', file);
-    if (!file) $('calNone').textContent = typo(['calSesRow', 'calDatesRow', 'calDlRow'].some(id => !$(id).classList.contains('hidden')) ? 'Cochez ce que vous voulez envoyer.' : 'Rien à envoyer pour l\'instant. Relevez un défi ou ajoutez une date : ils pourront partir d\'ici.');
-    if (first) { g.href = url(first[0]); g.dataset.name = first[1]; }
-    const named = [...opened].filter(n => all.some(x => x[1] === n));
-    $('calHint').textContent = typo(!file ? '' : !first ? 'Les échéances des chapitres sont dans le fichier, à ouvrir ou à importer d\'un coup.' : !named.length ? 'Google ouvre un événement déjà rempli : il ne reste qu\'à l\'enregistrer. Pour les autres agendas, un fichier à ouvrir contient tout.'
-      : `${named[named.length - 1]} : l'événement est ouvert dans Google Agenda. Touchez « Enregistrer » là-bas${ev.sessions.length && opened.has(first[1]) && named.length === 1 ? ', et vos séances y reviendront chaque semaine' : ''}.`);
-    $('calMore').classList.toggle('hidden', !(first && opened.has(first[1]) && (rest.length || ev.sessions.some(e => e.exdates.length))));
-    $('calGoogleList').innerHTML = rest.slice(0, 30).map(([e, label, id]) => `<li><span>${opened.has(label) ? icon('check', 'ic-sm') : ''}${esc(label)}</span><a class="btn btn-neutral btn-sm" ${id ? `id="${id}"` : ''} data-name="${esc(label)}" href="${esc(url(e))}" target="_blank" rel="noopener noreferrer">${opened.has(label) ? 'Rouvrir' : 'Ouvrir'}</a></li>`).join('')
+    if (first) { g.href = url(first[0]); g.dataset.name = first[1]; g.dataset.mark = markOf(first[0]); }
+    const rows = ['calSesRow', 'calDatesRow', 'calDlRow'].some(id => !$(id).classList.contains('hidden'));
+    $('calNone').classList.toggle('hidden', file || !!fine);
+    if (!file) $('calNone').textContent = typo(!rows ? 'Rien à envoyer pour l\'instant. Relevez un défi ou ajoutez une date : ils pourront partir d\'ici.'
+      : s.calSent.d || s.calSent.k.length ? 'Rien de nouveau à envoyer. Cochez une ligne pour l\'envoyer encore.' : 'Cochez ce que vous voulez envoyer.');
+
+    // L'étape qui manque, puis la confirmation
+    const same = w && all.find(x => w.k.includes(markOf(x[0])));
+    const byFile = w && w.v === 'fichier';
+    const step = !w ? (fine && `<p class="cal-step-ok">${icon('check', 'ic-sm')}<b>${esc(typo(fine[0]))}</b> ${esc(typo([fine[1], !opened.size || !todo.length ? '' : todo.length > 1 ? `Il reste ${todo.length} événements à ouvrir.` : 'Il reste un événement à ouvrir.'].filter(Boolean).join(' ')))}</p>`)
+      : `${w.n ? `<p class="cal-step-n">${esc(w.n)}</p>` : ''}<p><b>${typo(byFile ? 'Dernière étape : ouvrez le fichier téléchargé.' : 'Dernière étape, dans Google Agenda : touchez « Enregistrer ».')}</b> ${typo(byFile ? 'Votre agenda propose alors de tout ajouter.' : 'Sans cela, rien n\'y est ajouté.')}</p>
+        <div class="cal-step-go"><button type="button" class="btn btn-dark btn-sm" data-cal="saved">C'est fait</button>${byFile ? '<button type="button" class="btn btn-neutral btn-sm" data-cal="file">Télécharger de nouveau</button>'
+          : same ? `<a class="btn btn-neutral btn-sm" data-name="${esc(same[1])}" data-mark="${markOf(same[0])}" href="${esc(url(same[0]))}" target="_blank" rel="noopener noreferrer">Rouvrir</a>` : ''}</div>`;
+    fillBlock($('calStep'), step || '', true);
+    $('calStep').classList.toggle('hidden', !step);
+
+    // Avant de choisir : ce que chacun fait. Un lien vers Google ne peut pas fixer le rappel, c'est l'agenda qui décide
+    $('calHint').textContent = typo(!file || step ? '' : !first ? 'Les échéances des chapitres sont dans le fichier, à ouvrir ou à importer d\'un coup.'
+      : `Google Agenda ouvre un événement déjà rempli, et vous prévient comme pour vos autres événements. Le fichier contient tout, ${ALARM_TEXT[o.alarm] || 'avec un rappel'}.`);
+    $('calHint').classList.toggle('hidden', !$('calHint').textContent);
+    const google = opened.size > 0 || (w && w.v === 'google');
+    $('calMore').classList.toggle('hidden', !google || !(all.length > 1 || ev.sessions.some(e => e.exdates.length)));
+    $('calGoogleList').innerHTML = all.slice(0, 30).map(([e, label, id]) => (kept(e) ? `<li><span>${icon('check', 'ic-sm')}${esc(label)}</span></li>`
+      : `<li><span>${esc(label)}</span><a class="btn btn-neutral btn-sm" ${id ? `id="${id}"` : ''} data-name="${esc(label)}" data-mark="${markOf(e)}" href="${esc(url(e))}" target="_blank" rel="noopener noreferrer">${opened.has(label) ? 'Rouvrir' : 'Ouvrir'}</a></li>`)).join('')
       + (ev.sessions.some(e => e.exdates.length) ? '<li class="cal-gnote"><span>Google garde les séances pendant vos pauses ; le fichier, lui, les saute.</span></li>' : '')
       + (ev.chapters.length ? `<li class="cal-gnote"><span>Les échéances des chapitres sont dans le fichier, à ouvrir ou à importer d'un coup.</span></li>` : '');
   }
 
-  /** Les événements, décrits une fois pour le fichier comme pour les liens Google. */
+  /* ---------- Les événements, décrits une fois pour le fichier comme pour les liens Google ---------- */
+
+  const lastWritingDay = today => { const fc = ctx.forecast(); return fc && fc.writingEnd && fc.writingEnd > today ? fc.writingEnd : addDays(today, 365); };
+  const titleOf = s => s.documentTitle || ctx.words().myl;
+
+  function dateEvent(x) {
+    return {
+      uid: `jdb-d-${x.d}-${shortHash(x.n)}@lejournaldebord.org`, title: x.n,
+      ...(x.t ? { start: x.d, time: x.t, minutes: 60 } : { date: x.d }),
+      description: `Noté dans Le Journal de Bord : ${ctx.url}`, details: `Noté dans Le Journal de Bord : ${ctx.url}`,
+      alarms: x.t ? [{ trigger: '-PT60M', text: x.n }] : [{ trigger: '-PT15H', text: `Demain : ${x.n}` }],
+    };
+  }
+
+  function deadlineEvent() {
+    const s = st();
+    const w = ctx.words();
+    const title = titleOf(s);
+    const about = `${s.deadlineMonth ? w.dl.period : w.dl.Date}, suivie dans Le Journal de Bord : ${ctx.url}`;
+    const when = parseDay(s.deadline).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+    return s.deadlineMonth ? {
+      uid: 'jdb-deadline@lejournaldebord.org', title: `${w.dl.aimed} (${when}) : ${title}`, short: `${w.dl.aimed}, ${when}`,
+      date: s.deadline.slice(0, 8) + '01', dateEnd: s.deadline, description: about, details: about,
+      alarms: [{ trigger: '-P6DT15H', text: `La ${w.dl.period.toLowerCase()} commence dans une semaine` }],
+    } : {
+      uid: 'jdb-deadline@lejournaldebord.org', title: `${w.dl.N} : ${title}`, date: s.deadline, description: about, details: about,
+      alarms: [{ trigger: '-P6DT15H', text: `${w.dl.N} dans une semaine` }, { trigger: '-PT15H', text: `${w.dl.N} demain !` }],
+    };
+  }
+
   function events(o) {
     const s = st();
     const w = ctx.words();
     const today = todayKey();
     const url = ctx.url;
     const fc = ctx.forecast();
-    const until = fc && fc.writingEnd && fc.writingEnd > today ? fc.writingEnd : addDays(today, 365);
-    const title = s.documentTitle || w.myl;
+    const until = lastWritingDay(today);
+    const title = titleOf(s);
     const stamp = until.replace(/-/g, '');
     const dared = s.daily.on;
     const log = `${url}?action=${dared ? 'defi' : 'log'}`;
@@ -755,9 +907,9 @@ export function createAgenda(ctx) {
         if (g.days.includes(weekday(k)) && (pauseOn(s.pauses, k) || datedSession(s, k))) exdates.push(k);
       }
       return {
-        uid: i === 0 ? 'jdb-sessions@lejournaldebord.org' : `jdb-sessions-${i}@lejournaldebord.org`,
+        uid: sessionUid(i),
         title: `Écriture : ${title}`, start, time: g.time, minutes: g.minutes, exdates,
-        rrule: `FREQ=WEEKLY;BYDAY=${byDay(g.days)};UNTIL=${stamp}T235959`,
+        rrule: `${sessionRule(g)};UNTIL=${stamp}T235959`,
         description: said, details: said, url: log, alarms,
       };
     });
@@ -765,12 +917,7 @@ export function createAgenda(ctx) {
       uid: `jdb-s-${x.d}@lejournaldebord.org`, title: `Écriture : ${title}`, start: x.d, time: x.t, minutes: x.m,
       description: said, details: said, url: log, alarms,
     }));
-    const dates = !on('calIncDates') ? [] : (s.dates || []).filter(x => x.d >= today).map(x => ({
-      uid: `jdb-d-${x.d}-${shortHash(x.n)}@lejournaldebord.org`, title: x.n,
-      ...(x.t ? { start: x.d, time: x.t, minutes: 60 } : { date: x.d }),
-      description: `Noté dans Le Journal de Bord : ${url}`, details: `Noté dans Le Journal de Bord : ${url}`,
-      alarms: x.t ? [{ trigger: '-PT60M', text: x.n }] : [{ trigger: '-PT15H', text: `Demain : ${x.n}` }],
-    }));
+    const dates = !on('calIncDates') ? [] : (s.dates || []).filter(x => x.d >= today).map(dateEvent);
     // Le dernier jour d'écriture de la semaine, à la fin de sa séance
     const days = WEEK.filter(d => s.writingDays.includes(d));
     const last = days[days.length - 1];
@@ -805,19 +952,7 @@ export function createAgenda(ctx) {
         description: text, details: text, url, alarms: [{ trigger: 'PT0M', text: w.reader.sendPages }],
       };
     }
-    let deadline = null;
-    if (s.deadline && on('calIncDeadline')) {
-      const about = `${s.deadlineMonth ? w.dl.period : w.dl.Date}, suivie dans Le Journal de Bord : ${url}`;
-      const when = parseDay(s.deadline).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
-      deadline = s.deadlineMonth ? {
-        uid: 'jdb-deadline@lejournaldebord.org', title: `${w.dl.aimed} (${when}) : ${title}`, short: `${w.dl.aimed}, ${when}`,
-        date: s.deadline.slice(0, 8) + '01', dateEnd: s.deadline, description: about, details: about,
-        alarms: [{ trigger: '-P6DT15H', text: `La ${w.dl.period.toLowerCase()} commence dans une semaine` }],
-      } : {
-        uid: 'jdb-deadline@lejournaldebord.org', title: `${w.dl.N} : ${title}`, date: s.deadline, description: about, details: about,
-        alarms: [{ trigger: '-P6DT15H', text: `${w.dl.N} dans une semaine` }, { trigger: '-PT15H', text: `${w.dl.N} demain !` }],
-      };
-    }
+    const deadline = s.deadline && on('calIncDeadline') ? deadlineEvent() : null;
     const chapters = [];
     if (on('calIncChapters')) {
       const sch = ctx.schedule() || {};
@@ -840,27 +975,38 @@ export function createAgenda(ctx) {
 
   function downloadFile() {
     keepOptions();
+    const s = st();
     const ev = events(options());
-    const list = [...ev.sessions, ...ev.dated, ...ev.dates, ev.sync, ev.meet, ev.deadline, ...ev.chapters].filter(Boolean);
+    const list = [...ev.sessions, ...ev.dated, ...ev.dates, ev.sync, ev.meet, ev.deadline, ...ev.chapters].filter(e => e && !kept(e));
     download(new Blob([buildICS('Le Journal de Bord', list)], { type: 'text/calendar;charset=utf-8' }), 'journal-de-bord.ics');
-    toast('Fichier téléchargé : ouvrez-le pour l\'ajouter à votre agenda.', 'success');
+    // Le fichier saute les pauses qu'il connaît
+    const known = ev.sessions.length ? s.pauses.filter(p => p.to >= todayKey()).map(pauseMark) : [];
+    wait('fichier', [...list.map(markOf), ...known], '');
   }
 
   /** La fenêtre « Envoyer vers mon agenda » : ses boutons et ses options. */
   function bindExport(box) {
     box.addEventListener('change', e => {
       if (e.target.id === 'calMeetWeeks') $('calIncMeet').checked = true;
+      // Une ligne que l'on recoche est à renvoyer, même si elle est déjà partie
+      const list = { calIncSessions: ev => [...ev.sessions, ...ev.dated], calIncDates: ev => ev.dates, calIncDeadline: ev => (ev.deadline ? [ev.deadline] : []) }[e.target.id];
+      if (list) { fine = null; if (e.target.checked) list(events(options())).map(markOf).forEach(m => again.add(m)); }
       updateExport();
       keepOptions();
     });
     box.addEventListener('click', e => {
-      if (e.target.closest('#calFile')) { downloadFile(); return; }
-      const a = e.target.closest('a[href^="https://calendar.google.com/"]');
+      if (e.target.closest('#calFile, [data-cal="file"]')) { downloadFile(); return; }
+      if (e.target.closest('[data-cal="saved"]')) {
+        confirmSent();
+        updateExport();
+        ($('calGoogleList').offsetParent && $('calGoogleList').querySelector('a') || box.querySelector('.modal-actions .btn')).focus({ preventScroll: true });
+        return;
+      }
+      const a = e.target.closest(`a[href^="${GOOGLE}render"]`);
       if (!a) return;
       keepOptions();
-      // L'événement s'ouvre rempli chez Google, où il reste à l'enregistrer : on le dit, sans prétendre que c'est fait
-      const name = a.dataset.name;
-      setTimeout(() => { opened.delete(name); opened.add(name); updateExport(); }, 0);
+      const { name, mark } = a.dataset;
+      setTimeout(() => { opened.add(name); wait('google', [mark], name); }, 0);        // après l'ouverture : le lien a encore son adresse
     });
   }
 
@@ -869,6 +1015,7 @@ export function createAgenda(ctx) {
     render,
     bindExport,
     openExport,
+    sentText,
     reveal,
     /** Montre la page, sur un jour donné ou sur aujourd'hui. */
     show(k) {
