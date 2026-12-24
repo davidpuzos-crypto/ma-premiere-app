@@ -179,9 +179,9 @@ export function insertTable(rows, cols) {
       const here = empty && $to.depth === 1 && $to.parent.type === n.paragraph && $to.parent.content.size === 0;
       let at = here ? $to.before(1) : $to.depth ? $to.after(1) : to;
       const tr = here ? state.tr.replaceWith(at, $to.after(1), table) : state.tr.insert(at, table);
-      // Deux tableaux ne se touchent pas : il reste une ligne pour écrire entre eux
+      // Il reste toujours une ligne pour écrire dessous : au bout du texte, avant un titre, entre deux tableaux
       const next = tr.doc.resolve(at + table.nodeSize).nodeAfter;
-      if (next && next.type === n.table) tr.insert(at + table.nodeSize, n.paragraph.create());
+      if (!next || next.type !== n.paragraph) tr.insert(at + table.nodeSize, n.paragraph.create());
       const prev = tr.doc.resolve(at).nodeBefore;
       if (prev && prev.type === n.table) { tr.insert(at, n.paragraph.create()); at += 2; }
       dispatch(tr.setSelection(TextSelection.create(tr.doc, at + 4)).scrollIntoView());

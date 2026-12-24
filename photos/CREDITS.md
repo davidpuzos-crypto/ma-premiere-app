@@ -1,6 +1,6 @@
 # Les photos du Journal de Bord
 
-Neuf photos libres de droits, recadrées, réduites et enregistrées en WebP. Elles sont servies par le site lui-même :
+Dix photos libres de droits, recadrées, réduites et enregistrées en WebP. Elles sont servies par le site lui-même :
 aucune n'est appelée chez un tiers. Aucune ne montre de visage ni de marque. Licences relues le 24 décembre 2026.
 
 | Fichiers | Photo | Auteur | Licence |
@@ -14,6 +14,7 @@ aucune n'est appelée chez un tiers. Aucune ne montre de visage ni de marque. Li
 | `accueil.webp`, `accueil-m.webp` | [Student Writing On Paper](https://www.shopify.com/stock-photos/photos/student-writing-on-paper) | Thought Catalog, Burst | [Burst Some Rights Reserved](https://www.shopify.com/stock-photos/licenses/shopify-some-rights-reserved) |
 | `ecrire.webp` | [Hands Hold And Write In A Yellow Notebook](https://www.shopify.com/stock-photos/photos/hands-hold-and-write-in-a-yellow-notebook) | Farah, Burst | [Burst Some Rights Reserved](https://www.shopify.com/stock-photos/licenses/shopify-some-rights-reserved) |
 | `jour.webp` | [Dark Wooden Table With Notebooks, A Leaf And A Yellow Pen](https://www.shopify.com/stock-photos/photos/dark-wooden-table-with-notebooks-a-leaf-and-a-yellow-pen) | Farah, Burst | [Burst Some Rights Reserved](https://www.shopify.com/stock-photos/licenses/shopify-some-rights-reserved) |
+| `defi.webp` | [Digital Clock Desk Notepad Plant](https://negativespace.co/digital-clock-desk-notepad-plant/) | Julian Bachlet, Negative Space | [CC0](https://negativespace.co/license/) |
 
 La licence de Burst permet l'usage commercial, la copie et la modification, sans attribution obligatoire. Elle interdit
 de vendre ces photos telles quelles, de les réunir dans un service concurrent et de s'en attribuer la paternité.

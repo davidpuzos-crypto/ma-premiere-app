@@ -29,6 +29,19 @@
   ],
   "shortcuts": [
     {
+      "name": "Lancer le défi du jour",
+      "short_name": "Défi du jour",
+      "description": "Ouvrir le chrono du défi quotidien",
+      "url": "./?action=defi",
+      "icons": [
+        {
+          "src": "icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
       "name": "Noter mes pages",
       "short_name": "Noter mes pages",
       "description": "Noter les pages rédigées aujourd'hui",

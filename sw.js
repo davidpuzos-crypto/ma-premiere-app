@@ -18,7 +18,7 @@
    APP_VERSION dans app.js et data-app-version dans index.html).
 ============================================================ */
 
-const VERSION = '6.3.0';
+const VERSION = '6.4.0';
 const CACHE_NAME = 'journal-de-bord-' + VERSION;
 const SHARE_CACHE = 'journal-de-bord-partage';   // document reçu par « Partager », en attente de la page
 const PHOTO_CACHE = 'journal-de-bord-photos';    // les photos déjà vues, indépendamment de la version
@@ -31,6 +31,7 @@ const ASSETS_TO_CACHE = [
   './core.js',
   './outline.js',
   './humour.js',
+  './phrases.js',
   './visuals.js',
   './pages.js',
   './zip.js',
@@ -43,8 +44,16 @@ const ASSETS_TO_CACHE = [
   './work.js',
   './promo.js',
   './social.js',
+  './ensemble.js',
+  './salons.js',
+  './methodes.js',
   './docx.js',
   './agenda.js',
+  './rendu.js',
+  './defis.js',
+  './chrono.js',
+  './projets.js',
+  './ecran.js',
   './ics.js',
   './write.js',
   './write.css',
@@ -60,6 +69,7 @@ const ASSETS_TO_CACHE = [
   './texts.js',
   './images.js',
   './vendor/prosemirror/pm.js',
+  './vendor/sortable/Sortable.min.js',
   './manifest.json',
   './icon-192.png',
   './icon-512.png',

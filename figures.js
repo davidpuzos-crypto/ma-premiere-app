@@ -201,6 +201,16 @@ export function typeInCaption(view, text) {
   return true;
 }
 
+/**
+ * On touche une légende encore vide : des navigateurs sélectionnent aussi le saut de ligne qui la suit, et la première
+ * lettre tapée y ferait entrer le paragraphe suivant. Le curseur reste dans la légende. (createSelectionBetween)
+ */
+export function stayInCaption($anchor, $head) {
+  const cap = $anchor.parent;
+  const over = cap.type.name === 'figure' && !cap.content.size && $head.depth && !$head.parentOffset && $head.before(1) === $anchor.after(1);
+  return over ? TextSelection.create($anchor.doc, $anchor.pos) : null;
+}
+
 /** Le clavier autour d'une image. À placer avant les autres raccourcis. */
 export const figureKeys = {
   // Entrée : on continue d'écrire dessous

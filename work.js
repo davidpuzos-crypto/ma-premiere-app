@@ -59,10 +59,11 @@ const WORDS = {
   these: {
     label: 'Une thèse', short: 'thèse', Short: 'Thèse', room: 'Thèses',
     my: 'Ma thèse', myl: 'ma thèse', your: 'votre thèse', a: 'une thèse', titleOf: 'Titre de la thèse', title: 'Titre de votre thèse',
-    proj: 'Mon projet de thèse', other: 'Autre travail de thèse', day: 'Ma journée de thèse', dayLine: 'Une journée de thèse',
+    proj: 'Mon projet de thèse', day: 'Ma journée de thèse', dayLine: 'Une journée de thèse',
     noPages: 'Une thèse, ce n\'est pas que des pages.', advance: 'Ma thèse avance', file: 'these',
     who: 'doctorant·e', whos: 'doctorant·es', among: 'Entre doctorant·es', manuscript: 'manuscrit',
-    idle: 'Terrain, lectures, colloque… ou joker', breaks: 'terrain, colloque, congés…',
+    idle: 'Terrain, lectures, colloque… ou joker', breaks: 'terrain, colloque, congés…', dates: 'Rendez-vous, rendu, colloque…',
+    field: 'Discipline', fieldEx: 'ex. Histoire, Biologie…',
     report: 'Un bilan d\'une page pour le comité de suivi (CSI) ou un rendez-vous avec la direction',
     bye: 'Bonne route, et bonne soutenance.', end: 'la soutenance',
     dl: 'depot', reader: 'direction',
@@ -70,10 +71,11 @@ const WORDS = {
   memoire: {
     label: 'Un mémoire', short: 'mémoire', Short: 'Mémoire', room: 'Mémoires',
     my: 'Mon mémoire', myl: 'mon mémoire', your: 'votre mémoire', a: 'un mémoire', titleOf: 'Titre du mémoire', title: 'Titre de votre mémoire',
-    proj: 'Mon mémoire', other: 'Autre travail pour mon mémoire', day: 'Ma journée de travail', dayLine: 'Une journée de travail',
+    proj: 'Mon mémoire', day: 'Ma journée de travail', dayLine: 'Une journée de travail',
     noPages: 'Un mémoire, ce n\'est pas que des pages.', advance: 'Mon mémoire avance', file: 'memoire',
     who: 'étudiant·e', whos: 'étudiant·es', among: 'Entre étudiant·es', manuscript: 'mémoire',
-    idle: 'Lectures, terrain, analyse… ou joker', breaks: 'examens, stage, congés…',
+    idle: 'Lectures, terrain, analyse… ou joker', breaks: 'examens, stage, congés…', dates: 'Rendez-vous, rendu, soutenance…',
+    field: 'Discipline', fieldEx: 'ex. Droit, Sociologie…',
     report: 'Un bilan d\'une page pour un rendez-vous avec votre direction de mémoire',
     bye: 'Bonne route, et bonne soutenance.', end: 'la soutenance',
     dl: 'rendu', reader: 'direction',
@@ -81,10 +83,11 @@ const WORDS = {
   rapport: {
     label: 'Un rapport ou un dossier', short: 'rapport', Short: 'Rapport', room: 'Rapports et dossiers',
     my: 'Mon rapport', myl: 'mon rapport', your: 'votre rapport', a: 'un rapport', titleOf: 'Titre du rapport', title: 'Titre de votre rapport',
-    proj: 'Mon rapport', other: 'Autre travail pour mon rapport', day: 'Ma journée de travail', dayLine: 'Une journée de travail',
+    proj: 'Mon rapport', day: 'Ma journée de travail', dayLine: 'Une journée de travail',
     noPages: 'Un rapport, ce n\'est pas que des pages.', advance: 'Mon rapport avance', file: 'rapport',
     who: 'étudiant·e', whos: 'étudiant·es', among: 'Entre étudiant·es', manuscript: 'rapport',
-    idle: 'Stage, recherches, plan… ou joker', breaks: 'examens, stage, congés…',
+    idle: 'Stage, recherches, plan… ou joker', breaks: 'examens, stage, congés…', dates: 'Rendez-vous, rendu, oral…',
+    field: 'Filière', fieldEx: 'ex. Commerce, Soins infirmiers…',
     report: 'Un bilan d\'une page pour un point avec votre tuteur ou votre tutrice',
     bye: 'Bonne route, et bon rendu.', end: 'le rendu',
     dl: 'rendu', reader: 'tuteur',
@@ -92,10 +95,11 @@ const WORDS = {
   livre: {
     label: 'Un livre', short: 'livre', Short: 'Livre', room: 'Livres',
     my: 'Mon livre', myl: 'mon livre', your: 'votre livre', a: 'un livre', titleOf: 'Titre du livre', title: 'Titre de votre livre',
-    proj: 'Mon livre', other: 'Autre travail pour mon livre', day: 'Ma journée de travail', dayLine: 'Une journée de travail',
+    proj: 'Mon livre', day: 'Ma journée de travail', dayLine: 'Une journée de travail',
     noPages: 'Un livre, ce n\'est pas que des pages.', advance: 'Mon livre avance', file: 'livre',
     who: 'auteur·e', whos: 'auteur·es', among: 'Entre auteur·es', manuscript: 'manuscrit',
-    idle: 'Recherches, plan, relecture… ou joker', breaks: 'travail, congés, santé…',
+    idle: 'Recherches, plan, relecture… ou joker', breaks: 'travail, congés, santé…', dates: 'Rendez-vous, concours, envoi…',
+    field: 'Genre littéraire', fieldEx: 'ex. Roman noir, Récit de vie…',
     report: 'Un bilan d\'une page, pour faire le point ou le montrer à qui vous relit',
     bye: 'Bonne route, et bon point final.', end: 'le point final',
     dl: 'echeance', reader: 'lecteurs',
@@ -103,10 +107,11 @@ const WORDS = {
   autre: {
     label: 'Autre chose', short: 'projet', Short: 'Projet', room: 'Autres écrits',
     my: 'Mon projet', myl: 'mon projet', your: 'votre projet', a: 'un projet', titleOf: 'Titre du projet', title: 'Titre de votre projet',
-    proj: 'Mon projet d\'écriture', other: 'Autre travail pour mon projet', day: 'Ma journée de travail', dayLine: 'Une journée de travail',
+    proj: 'Mon projet d\'écriture', day: 'Ma journée de travail', dayLine: 'Une journée de travail',
     noPages: 'Écrire, ce n\'est pas que des pages.', advance: 'Mon projet avance', file: 'projet',
     who: 'auteur·e', whos: 'auteur·es', among: 'Entre celles et ceux qui écrivent', manuscript: 'texte',
-    idle: 'Recherches, lectures, relecture… ou joker', breaks: 'travail, congés, santé…',
+    idle: 'Recherches, lectures, relecture… ou joker', breaks: 'travail, congés, santé…', dates: 'Rendez-vous, envoi, lecture…',
+    field: 'Type de texte', fieldEx: 'ex. Scénario, Blog, Discours…',
     report: 'Un bilan d\'une page, pour faire le point ou le montrer à qui vous relit',
     bye: 'Bonne route, et bon point final.', end: 'le point final',
     dl: 'echeance', reader: 'lecteurs',
@@ -114,7 +119,7 @@ const WORDS = {
 };
 
 /**
- * Tous les mots d'un type d'écrit : w.my, w.dl.the, w.reader.sentLabel, w.marginDl…
+ * Tous les mots d'un type d'écrit : w.my, w.dl.the, w.reader.sentLabel…
  * Un type inconnu ou vide donne les mots de la thèse.
  */
 export function wordsFor(type) {
@@ -125,7 +130,6 @@ export function wordsFor(type) {
   return {
     ...w, type: t, dl, reader,
     // Les libellés composés, écrits ici une fois pour toutes (ils servent tels quels dans la page)
-    marginDl: `Marge avant ${dl.the}`,
     dlN: dl.N,
     sentTo: reader.sentTo,
     sendPages: reader.sendPages,
@@ -235,6 +239,16 @@ export const PLAN_TEMPLATES = [
     ch('Introduction', 3), ch('Première partie', 12), ch('Deuxième partie', 12), ch('Troisième partie', 12), ch('Conclusion', 3),
   ] },
 ];
+
+/* Combien de pages en tout, quand personne ne l'a dit : la longueur courante du type d'écrit. */
+const USUAL_PAGES = { these: 300, memoire: 100, rapport: 30, livre: 240, autre: 40 };
+/** Un total plausible : la longueur courante, ou un peu plus que ce qui est déjà écrit si on l'a presque atteinte. */
+export function likelyTotal(type, written = 0) {
+  const usual = USUAL_PAGES[workOf(type)];
+  return usual >= written * 1.1 ? usual : Math.ceil((written * 1.25) / 10) * 10;
+}
+/** Un chapitre de plus dans un plan encore vide : vingt pages, moins pour un écrit court. */
+export const likelyChapter = type => Math.min(20, Math.round(likelyTotal(type) / 5));
 
 /** Les modèles d'un type d'écrit : [{ index, name, short, chapters }], l'index étant le rang dans PLAN_TEMPLATES. */
 export function templatesFor(type) {

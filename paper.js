@@ -591,9 +591,12 @@ const round2 = v => Math.round(v * 100) / 100;
 /**
  * La mesure d'un texte : { words, chars, notes, pages, solid, total, heads, breaks, empty }.
  *   pages   longueur du texte en pages (2,6 : il s'arrête aux six dixièmes de la troisième page)
- *   solid   la même sans le blanc laissé par les sauts de page : ce que le journal compte comme écrit
+ *   solid   la même sans le blanc laissé par les sauts de page ni la hauteur des images : ce que le journal compte
+ *           comme écrit (une photo allonge le chapitre, elle n'atteint pas l'objectif du jour à votre place)
  *   total   nombre de pages entières qu'il occupe
- *   heads   ses titres : [{ level, title, id, at: position en pages, block: rang du paragraphe }]
+ *   heads   ses titres : [{ level, title, id, at: position en pages, block: rang du paragraphe, off: hauteur non comptée }]
+ *           Un titre sous lequel rien n'est encore écrit (ceux du plan sont posés d'office) n'est pas une page écrite :
+ *           il est sur la feuille, ni « pages » ni « solid » ne le comptent. Un texte fait de seuls titres vaut 0 page.
  *   breaks  où s'ouvre chaque page à partir de la deuxième : [rang du paragraphe, ligne, lignes du paragraphe]
  *           (dans un tableau : la rangée et le nombre de rangées)
  * opts.title : le titre du chapitre, posé en tête comme dans le document exporté.
@@ -637,9 +640,21 @@ export function measure(doc, layout, opts = {}) {
   });
   const lay = layoutPages(blocks, heads.length, S.page);
   heads.forEach((h, i) => { h.at = lay.starts[i]; });
+  const says = p => p.kind === 'figure' || p.kind === 'table' || (p.kind !== 'scene' && p.kind !== 'page' && plain(p.node).some(x => (Array.isArray(x) ? x.length : x.trim())));
+  const full = new Set();                 // les titres qui ont du texte sous eux
+  let open = [];
+  let rank = -1;
+  let written = false;
+  for (const p of list) {
+    if (/^h\d$/.test(p.kind)) { rank++; open = open.filter(i => heads[i].level < heads[rank].level); open.push(rank); }
+    else if (p.kind === 'page' || says(p)) { open.forEach(i => full.add(i)); if (p.kind !== 'page') written = true; }
+  }
+  heads.forEach((h, i) => { h.off = full.has(i) ? 0 : Math.max(0, (i + 1 < heads.length ? heads[i + 1].at : lay.end) - h.at); });
+  const end = written ? lay.end - heads.reduce((sum, h) => sum + h.off, 0) : 0;
+  const pics = list.reduce((sum, p) => sum + (p.kind === 'figure' ? figSize(S, p.node.attrs).h + S.figure.sb : 0), 0) / (S.page.h - S.page.mt - S.page.mb);
   return {
     words, chars, notes,
-    pages: round2(lay.end), solid: round2(Math.max(0, lay.end - lay.gap)), total: lay.total, heads,
+    pages: round2(end), solid: round2(Math.max(0, end - lay.gap - pics)), total: lay.total, heads,
     breaks: lay.breaks.filter(b => b[0] >= lead).map(b => [b[0] - lead, b[1], b[2]]),
     empty: false,
   };
@@ -665,7 +680,8 @@ export function count(doc) {
  * Un titre de premier niveau est relié à une sous-partie par son identifiant, sinon par son titre. Le texte
  * placé sous un titre non relié va à la sous-partie qui précède ; le texte d'avant le premier titre relié va à
  * la première sous-partie reliée ; sans aucun titre relié, le texte remplit les sous-parties dans l'ordre,
- * chacune jusqu'à son objectif. Rien ne se perd : la somme est la longueur du texte.
+ * chacune jusqu'à son objectif. Une sous-partie qui n'a que son titre reste à 0. Rien ne se perd : la somme est la
+ * longueur du texte.
  * Renvoie { parts: Map(id → pages), links: [[rang du titre, id]] }.
  */
 export function shareOut(m, subs) {
@@ -673,27 +689,18 @@ export function shareOut(m, subs) {
   const links = new Map();
   if (!subs.length || !(m.pages > 0)) return { parts, links: [] };
   const tops = m.heads.map((h, i) => ({ ...h, i })).filter(h => h.level === 1);
-  const taken = new Set();
-  for (const h of tops) if (h.id && parts.has(h.id) && !taken.has(h.id)) { links.set(h.i, h.id); taken.add(h.id); }
-  for (const h of tops) {
-    if (links.has(h.i) || !h.title) continue;
-    let best = null;
-    let score = 0.6;
-    for (const s of subs) {
-      if (taken.has(s.id)) continue;
-      const sc = titleScore(h.title, s.title);
-      if (sc > score) { best = s; score = sc; }
-    }
-    if (best) { links.set(h.i, best.id); taken.add(best.id); }
-  }
-  let loose = tops.length ? tops[0].at : m.pages;
+  meetHeads(tops, subs).forEach((met, k) => { if (met.id) links.set(tops[k].i, met.id); });
+  const hollow = (a, b) => m.heads.slice(a, b).reduce((sum, h) => sum + (h.off || 0), 0);
+  let loose = tops.length ? tops[0].at - hollow(0, tops[0].i) : m.pages;
+  const justTitle = tops.length > 0 && tops[0].block === 0;          // avant le premier titre, il n'y a que celui du chapitre
   let last = null;
   let firstLinked = null;
   tops.forEach((h, k) => {
-    const end = k + 1 < tops.length ? tops[k + 1].at : m.pages;
-    const span = Math.max(0, end - h.at);
+    const next = tops[k + 1];
+    const end = next ? next.at : m.pages + hollow(0, m.heads.length);
+    const span = Math.max(0, end - h.at - hollow(h.i, next ? next.i : m.heads.length));
     const id = links.get(h.i);
-    if (id) { parts.set(id, parts.get(id) + span); last = id; if (!firstLinked) firstLinked = id; }
+    if (id) { parts.set(id, parts.get(id) + span); last = id; if (!firstLinked && (!justTitle || span > 0.001)) firstLinked = id; }
     else if (last) parts.set(last, parts.get(last) + span);
     else loose += span;
   });
@@ -716,6 +723,46 @@ export function shareOut(m, subs) {
   const drift = round2(m.pages - sum);
   if (drift && parts.get(big) + drift >= 0) parts.set(big, round2(parts.get(big) + drift));
   return { parts, links: [...links] };
+}
+
+/**
+ * Le plan et le texte portent les mêmes titres.
+ *   heads  [{ title, id }] les titres de premier niveau du texte, dans son ordre
+ *   subs   [{ id, title, was }] les sous-parties du plan ; was : le nom que le texte connaît encore, quand le plan vient d'en changer
+ * Relie chaque titre à une sous-partie : par son identifiant, sinon par ressemblance. Renvoie, pour chaque titre,
+ * { id: la sous-partie ou '', title: le nouveau nom à lui donner, ou null }.
+ */
+export function meetHeads(heads, subs) {
+  const out = heads.map(() => ({ id: '', title: null }));
+  const free = new Map(subs.map(s => [s.id, s]));
+  const link = (i, s) => {
+    free.delete(s.id);
+    // Seul un titre resté à l'ancien nom suit le plan : celui qu'on a changé dans le texte est laissé tranquille
+    out[i] = { id: s.id, title: s.was && heads[i].title === s.was && s.title !== s.was ? s.title : null };
+  };
+  heads.forEach((h, i) => { if (h.id && free.has(h.id)) link(i, free.get(h.id)); });
+  heads.forEach((h, i) => {
+    if (out[i].id || !h.title) return;
+    let best = null;
+    let score = 0.6;
+    for (const s of free.values()) {
+      const sc = s.was === h.title ? 2 : titleScore(h.title, s.title);
+      if (sc > score) { best = s; score = sc; }
+    }
+    if (best) link(i, best);
+  });
+  return out;
+}
+
+/** Un texte enregistré, avec les titres que le plan leur donne aujourd'hui (pour l'exporter sans l'ouvrir). */
+export function withPlanTitles(doc, subs) {
+  if (!subs.some(s => s.was)) return doc;
+  const at = (doc.content || []).map((n, i) => (n.type === 'heading' && n.attrs && n.attrs.level === 1 ? i : -1)).filter(i => i >= 0);
+  const met = meetHeads(at.map(i => ({ title: plain(doc.content[i])[0].trim(), id: doc.content[i].attrs.id || '' })), subs);
+  if (!met.some(m => m.title)) return doc;
+  const content = [...doc.content];
+  met.forEach((m, k) => { if (m.title) content[at[k]] = { ...content[at[k]], content: [{ type: 'text', text: m.title }, ...content[at[k]].content.filter(c => c.type === 'footnote')] }; });
+  return { ...doc, content };
 }
 
 /** Les empreintes du texte, phrase par phrase (prints.js) : pour dire ce qui a été écrit, retravaillé, coupé. */
@@ -1837,7 +1884,7 @@ export async function fromDocx(buffer) {
     if (st.caption && above && above.type === 'figure' && !above.content && text.trim()) { above.content = runsOut.filter(x => x.type === 'text'); return; }
     const numPr = kid(pPr, 'numPr');
     const numId = numPr ? wval(kid(numPr, 'numId')) : null;
-    const head = st.title ? 1 : st.head;
+    const head = st.title ? 0 : st.head;                 // 0 : le titre de l'ouvrage (voir bookTitle)
     if (head !== undefined && text.trim()) {
       closeList();
       content.push(withContent({ type: 'heading', attrs: { level: head, id: null, align: null } }, runsOut.filter(x => x.type === 'text').map(x => {
@@ -1941,7 +1988,20 @@ export async function fromDocx(buffer) {
   walk(body);
   // Un saut de page en toute fin ne sert à rien
   while (content.length && content[content.length - 1].type === 'page_break') content.pop();
-  return { content, lost, images: [...used] };
+  return { content: bookTitle(content), lost, images: [...used] };
+}
+
+/**
+ * Le style « Titre » de Word sert au titre de l'ouvrage : une fois, parfois sur deux lignes. Il passe alors au-dessus des
+ * chapitres (niveau 0). Employé à plusieurs endroits, c'est celui des chapitres : ses titres sont de premier niveau.
+ */
+export function bookTitle(content) {
+  const at = content.map((b, i) => (b.type === 'heading' && b.attrs.level === 0 ? i : -1)).filter(i => i >= 0);
+  if (!at.length) return content;
+  if (at[at.length - 1] - at[0] !== at.length - 1) return content.map((b, i) => (at.includes(i) ? { ...b, attrs: { ...b.attrs, level: 1 } } : b));
+  const lines = at.map(i => content[i].content || []);
+  const whole = { ...content[at[0]], content: lines.flatMap((l, i) => (i ? [{ type: 'text', text: ' ' }, ...l] : l)) };
+  return [...content.slice(0, at[0]), whole, ...content.slice(at[at.length - 1] + 1)];
 }
 
 /** Une couleur de texte lue dans un fichier ou une page → six chiffres hexadécimaux, ou '' quand c'est du noir ou presque. */

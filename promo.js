@@ -5,6 +5,7 @@
    (facultatives), une courte présentation, l'avancement en
    pourcentage, les pages de la semaine, la série, le calendrier de
    régularité, et ce que l'on décide d'écrire dans le fil.
+   Écrire à plusieurs (salons, rendez-vous) est dans ensemble.js.
    Ne sont jamais publiés : le nom, l'adresse email, le titre du
    travail, le plan, le texte, les notes privées.
 
@@ -18,19 +19,25 @@
 ============================================================ */
 import * as FS from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
 import { todayKey, isDayKey, diffDays, clamp } from './core.js';
-import { isoWeek, gradeFor, promoLead, rankTitle, randomPseudonym, typo } from './humour.js';
+import { isoWeek, gradeFor, promoLead, rankTitle, randomPseudonym, postIdea, typo } from './humour.js';
 import { initials } from './visuals.js';
 import { wordsFor } from './work.js';
-import { createSocial, KINDS, TAGS, LIMITS, ago, agoShort, cleanText } from './social.js';
+import { onScreen, screenNow } from './ecran.js';
+import { createSocial, KINDS, TAGS, LIMITS, SHOWN, ago, agoShort, cleanText } from './social.js';
+import { createEnsemble } from './ensemble.js';
+import { sayRoom } from './salons.js';
 
-const { doc, getDoc, setDoc, deleteDoc, collection, getDocs, query, orderBy, limit } = FS;
+const { doc, getDoc, getDocFromServer, setDoc, updateDoc, deleteDoc, collection, getDocs, query, orderBy, limit } = FS;
 
 const MAX_NOTES = 8;
 const LIST_TTL = 60000;       // la liste est relue au plus une fois par minute
+const LINE_TTL = 30 * 60000;            // la ligne du tableau de bord : relue au plus une fois par demi-heure
+const LINE_DAYS = 14;                   // au-delà, ce n'est plus une nouvelle
 const PUBLISH_DELAY = 4000;   // les statistiques sont publiées après quelques secondes de calme
 const FEED_TTL = 60000;       // le fil aussi
 const NEWS_TTL = 120000;
 const POLL = 60000;           // y a-t-il du nouveau ? une question par minute, promo ouverte
+const ONLINE_BEAT = 5 * 60000;          // je me montre en ligne : ma fiche le redit toutes les cinq minutes
 const ROOM_KEY = 'jdb_promo_room';
 const TAG_LABEL = Object.fromEntries(TAGS);
 const REPORT_WHY = ['Insulte ou harcèlement', 'Publicité ou démarchage', 'Contenu illégal ou choquant', 'Données personnelles', 'Autre raison'];
@@ -71,6 +78,7 @@ export function cleanProfile(id, d) {
     year: numIn(d.year, 0, 6),
     pct: Math.round(numIn(d.pct, 0, 100)),
     week: cut(d.week, 10),
+    shown: !!cut(d.week, 10),          // sans semaine, la personne garde son avancement pour elle (voir snapshotOf)
     weekPages: Math.round(numIn(d.weekPages, 0, 300) * 10) / 10,
     streak: Math.round(numIn(d.streak, 0, 9999)),
     heat,
@@ -93,7 +101,8 @@ export function profileMeta(p, withKind = false) {
 /**
  * ctx : { db, user(), stats(), kind(), visible(), setView(v), heatmap(heat, weeks),
  *         ui: { esc, fmt1, relDay, setText, setHTML, toast, openModal, closeModal, icon },
- *         onChange(available, member, canShare) }
+ *         onChange(available, member, canShare), onLine(),
+ *         chrono : le chrono du jour, pour écrire à plusieurs (voir « clock » dans ensemble.js) }
  */
 export function createPromo(ctx) {
   const { db, ui } = ctx;
@@ -133,6 +142,11 @@ export function createPromo(ctx) {
   let reportOf = null;
   let modList = [];
   let busy = false;
+  let wish = null;             // ce que l'on faisait quand il a fallu rejoindre la promo : un cœur, une réponse, suivre quelqu'un
+  let line = null;             // la publication annoncée d'une ligne sur le tableau de bord
+  let lineAt = 0;
+  let pulse = null;            // « je suis là », quand j'ai choisi de me montrer en ligne
+  const names = new Map();     // les noms des membres croisés dans un salon et absents de la liste
 
   const uid = () => { const u = ctx.user(); return u ? u.uid : null; };
   const social = createSocial({ fs: FS, db, uid });
@@ -162,7 +176,10 @@ export function createPromo(ctx) {
     if (talk) talk.sure = false;   // on s'en va : plus rien à retenir
     ui.closeModal('talkModal'); closeTalk(); lists.clear(); lasts.clear(); drafts.clear(); composing = false;
     tag = ''; admin = false; news = null; newsAt = 0; menuPost = null; menuReply = null; reportOf = null; modList = []; busy = false;
+    wish = null; line = null; lineAt = 0;
+    clearInterval(pulse); pulse = null; names.clear();
     social.reset();
+    ensemble.reset();
     document.querySelectorAll('[data-view="promo"]').forEach(b => b.classList.remove('has-news'));
     ready = new Promise(r => { readyResolve = r; });
   }
@@ -204,20 +221,32 @@ export function createPromo(ctx) {
       await findMode(id);
       if (uid() !== id) return;
       if (me) { publishSoon(); loadMyCheers(); loadNews(false); }
+      if (v2()) { ensemble.start(); pulse = setInterval(alive, ONLINE_BEAT); }
     }
     notify();
     readyResolve(available === true);
+    loadLine();
   }
 
+  /** Je me montre en ligne : ma fiche dit que je suis là, tant que le Journal est sous mes yeux ou que j'écris dans un salon. */
+  function alive() {
+    if (canWrite() && social.state().online && online() && (!document.hidden || ctx.chrono.room())) social.beat().catch(warn);
+  }
+
+  /** Mon avancement gardé pour moi : une fiche sans semaine ni chiffres, que les règles admettent comme les autres. */
+  const NO_STATS = { pct: 0, weekPages: 0, streak: 0, heat: {} };
+  const keepsQuiet = base => !!base && base.week === '';
+
   function snapshotOf(base) {
-    const s = ctx.stats();
+    const quiet = keepsQuiet(base);
+    const s = quiet ? NO_STATS : ctx.stats();
     const snap = {
       v: 1,
       name: cut(base.name, 30),
       field: cut(base.field, 30),
       year: numIn(base.year, 0, 6),
       pct: s.pct,
-      week: week(),
+      week: quiet ? '' : week(),
       weekPages: s.weekPages,
       streak: s.streak,
       heat: s.heat,
@@ -226,7 +255,7 @@ export function createPromo(ctx) {
     };
     // Les règles d'origine refusent tout champ en plus : ceux du fil ne partent que s'il est ouvert
     if (v2()) {
-      snap.v = 2;
+      snap.v = social.state().online ? SHOWN : 2;
       snap.kind = ctx.kind();
       const bio = cut(base.bio, LIMITS.bio);
       if (bio) snap.bio = bio;
@@ -235,15 +264,26 @@ export function createPromo(ctx) {
     return snap;
   }
 
-  async function publishNow() {
+  /** @param {boolean} chosen la fiche vient d'être réglée ici même : ce choix-là fait foi */
+  async function publishNow(chosen = false) {
     clearTimeout(timer);
     const id = uid();
     if (!id || !me || available !== true) return false;
-    const data = snapshotOf(me);
-    const sig = JSON.stringify(data);
+    let data = snapshotOf(me);
+    let sig = JSON.stringify(data);
     if (sig === lastPublished) return true;
-    data.updatedAt = new Date().toISOString();
     try {
+      if (chosen !== true) {
+        // Le serveur, pas la copie de l'appareil : hors ligne, elle peut montrer ce qu'on a caché ailleurs
+        const [there] = await Promise.all([getDocFromServer(ref(id)), v2() ? social.loadMine(true) : null]);
+        if (uid() !== id || !me) return false;
+        if (!there.exists()) { me = null; lastPublished = ''; notify(); return false; }        // promo quittée ailleurs : on ne recrée rien
+        const quiet = there.data().week === '' || (v2() && social.state().quiet);
+        me = { ...me, week: quiet ? '' : week() };
+        data = snapshotOf(me);
+        sig = JSON.stringify(data);
+      }
+      data.updatedAt = new Date().toISOString();
       await setDoc(ref(id), data);
       lastPublished = sig;
       me = data;
@@ -257,6 +297,34 @@ export function createPromo(ctx) {
     }
   }
 
+  /**
+   * « Je le garde pour moi » part tout de suite, sans attendre le serveur : Firestore garde l'envoi même sans réseau,
+   * et updateDoc ne recrée jamais une fiche retirée ailleurs.
+   */
+  function hideNow() {
+    me = { ...me, week: '' };
+    lastPublished = '';
+    if (v2()) social.saveQuiet(true).catch(warn);
+    updateDoc(ref(uid()), { ...NO_STATS, week: '', updatedAt: new Date().toISOString() }).catch(warn);
+    $('promoStats').checked = ticked = false;
+  }
+
+  /**
+   * Le choix « montrer ou garder » tel qu'il est maintenant sur le compte : un autre appareil a pu le changer.
+   * Faux quand le serveur n'a pas répondu.
+   */
+  async function refreshChoice() {
+    const id = uid();
+    if (!id || !me || available !== true) return false;
+    try {
+      const [there] = await Promise.all([getDocFromServer(ref(id)), v2() ? social.loadMine(true) : null]);
+      if (uid() !== id || !me || !there.exists()) return false;
+      const quiet = there.data().week === '' || (v2() && social.state().quiet);
+      me = { ...me, week: quiet ? '' : week() };
+      return true;
+    } catch (e) { warn(e); return false; }
+  }
+
   /** Appelé à chaque changement de mes chiffres : publication groupée, sans urgence. */
   function publishSoon() {
     if (!me || available !== true) return;
@@ -265,6 +333,19 @@ export function createPromo(ctx) {
   }
 
   /* ---------- Ma fiche : rejoindre, modifier, quitter ---------- */
+
+  /** Il faut d'abord rejoindre la promo, ou accepter sa charte ; le geste reprend ensuite là où il s'était arrêté. */
+  function joinFirst(go, why = '') {
+    if (me) openCharter();
+    else { if (why) ui.toast(why, ''); openProfile(); }
+    wish = go;
+  }
+  /** C'est fait : la discussion ouverte le sait aussitôt, et le geste en attente s'accomplit. */
+  function joined(go) {
+    render();
+    if (talk) renderTalk();
+    if (go) go();
+  }
 
   function profileLink() {
     return `${location.origin}${location.pathname}?p=${encodeURIComponent(uid() || '')}`;
@@ -276,24 +357,59 @@ export function createPromo(ctx) {
     const w = wordsFor(kind);
     $('ppName').value = me ? me.name : randomPseudonym('', kind);
     $('ppField').value = me ? (me.field || '') : '';
+    $('ppField').placeholder = w.fieldEx;
+    ui.setText('ppFieldLbl', w.field);
     $('ppYear').value = me && me.year ? String(me.year) : '';
     $('ppYearGroup').classList.toggle('hidden', kind !== 'these');
     $('ppBioGroup').classList.toggle('hidden', !v2());
     $('ppBio').value = me ? (me.bio || '') : '';
     $('ppKindRow').classList.toggle('hidden', !v2());
     ui.setText('ppKind', w.room);
-    ui.setText('ppSub', v2()
-      ? 'Les autres membres voient votre pseudonyme, votre type d\'écrit, votre avancement en pourcentage, vos pages de la semaine, votre série, votre calendrier de régularité et ce que vous publiez dans le fil. Jamais votre nom, votre adresse, votre sujet ni votre plan.'
-      : `Les autres ${w.whos} voient votre pseudonyme, votre avancement en pourcentage, vos pages de la semaine, votre série et votre calendrier de régularité. Jamais votre nom, votre adresse, votre sujet ni votre plan.`);
+    touched = false;
+    showProgress(me ? !keepsQuiet(me) : null);
+    need('');
     $('ppCharterRow').classList.toggle('hidden', !v2() || (!!me && me.cg === 1));
     $('ppCharter').checked = false;
+    $('ppMore').open = !!me;      // pour entrer, un pseudonyme suffit
     ui.setText('ppTitle', me ? 'Ma fiche dans la promo' : 'Rejoindre la promo');
     ui.setText('ppSave', me ? 'Enregistrer' : 'Rejoindre');
     $('ppLeave').classList.toggle('hidden', !me);
-    $('ppLinkRow').classList.toggle('hidden', !me);
     $('ppLink').value = me ? profileLink() : '';
     renderMuted();
     ui.openModal('promoModal');
+    // On montre le choix du compte, sans toucher à ce qui vient d'être choisi ici
+    if (me) refreshChoice().then(() => { if (!touched && me) showProgress(!keepsQuiet(me)); });
+  }
+
+  /** Montrer son avancement, ou le garder pour soi : la question est posée à l'entrée, et la réponse se change ici. */
+  let showing = null;
+  let touched = false;      // la réponse a été touchée dans la fenêtre ouverte : elle fait foi
+  let ticked = false;       // « Joindre mon avancée » cochée par le Journal, pas par la personne
+  function showProgress(v) {
+    showing = v;
+    document.querySelectorAll('#ppShow .seg-btn').forEach(b => {
+      const on = v !== null && b.dataset.show === (v ? '1' : '0');
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-checked', String(on));
+    });
+    ui.setText('ppShowHint', v === null ? 'À vous de choisir. Vous pourrez changer d\'avis.'
+      : v ? 'Les membres voient votre pourcentage, vos pages de la semaine, vos jours de suite et votre calendrier. Vous êtes au classement.'
+      : 'Personne ne voit vos chiffres, et vous n\'êtes pas au classement. Vous publiez, répondez et encouragez comme tout le monde.');
+    $('ppLinkRow').classList.toggle('hidden', !me || v === false);        // une fiche sans chiffres n'a rien à montrer à la famille
+    if (v !== null) need('');
+  }
+
+  /** Ce qui manque pour entrer : dit juste à côté, et montré du doigt. */
+  function need(id, msg = '') {
+    document.querySelectorAll('#promoModal .need').forEach(e => e.classList.remove('need'));
+    ui.setText('ppNeed', msg);
+    $('ppNeed').classList.toggle('hidden', !msg);
+    if (!id) return;
+    const row = $(id);
+    row.classList.add('need');
+    row.after($('ppNeed'));
+    row.scrollIntoView({ block: 'center' });
+    row.querySelector('input, .seg-btn').focus({ preventScroll: true });
   }
 
   function renderMuted() {
@@ -313,24 +429,45 @@ export function createPromo(ctx) {
     if (name.length < 2) { ui.toast('Choisissez un pseudonyme (2 caractères au moins).', 'warn'); return; }
     const joining = !me;
     const accepting = v2() && !(me && me.cg === 1);
-    if (accepting && joining && !$('ppCharter').checked) {
-      ui.toast('Pour rejoindre la promo, cochez la case de la charte (15 ans ou plus).', 'warn');
-      $('ppCharter').focus();
-      return;
+    if (joining && showing === null) { need('ppShow', 'Montrer votre avancement, ou le garder pour vous\u00A0? Choisissez, et c\'est fini.'); return; }
+    if (accepting && joining && !$('ppCharter').checked) { need('ppCharterRow', 'Cochez cette case pour rejoindre la promo.'); return; }
+    const hiding = !joining && touched && showing === false;
+    if (hiding) hideNow();
+    if (!joining) {
+      // Retirée depuis un autre appareil : « Enregistrer » ne la recrée pas. Sans réponse du serveur, rien ne s'écrit.
+      let gone;
+      try { gone = !(await getDocFromServer(ref(uid()))).exists(); }
+      catch (e) {
+        warn(e);
+        ui.toast(hiding ? 'C\'est noté : votre avancement ne sera plus montré, dès que le réseau répondra.'
+          : online() ? 'Impossible d\'enregistrer votre fiche pour le moment.' : 'Vous êtes hors ligne : la promo attend le réseau.', 'warn', { duration: 8000 });
+        return;
+      }
+      if (gone) {
+        me = null; lastPublished = '';
+        ui.closeModal('promoModal');
+        notify(); render();
+        ui.toast('Votre fiche a été retirée sur un autre appareil. Rejoignez la promo pour en refaire une.', 'warn', { duration: 8000 });
+        return;
+      }
     }
+    const chosen = joining || touched;        // sinon le choix du compte reste, même fait ailleurs
     const before = me;
     me = {
       ...(me || {}),
       name,
       field: cut($('ppField').value, 30),
       year: ctx.kind() === 'these' ? numIn($('ppYear').value, 0, 6) : 0,
+      week: showing === false ? '' : week(),
     };
     if (v2()) {
       me.bio = cut($('ppBio').value, LIMITS.bio);
       if (accepting && $('ppCharter').checked) me.cg = 1;
     }
     lastPublished = '';
-    const ok = await publishNow();
+    // Noté avant la fiche, sans l'attendre : si l'appli se ferme avant la réponse, le choix n'est pas perdu
+    if (chosen && !hiding && v2()) social.saveQuiet(showing === false).catch(warn);
+    const ok = await publishNow(chosen);
     if (!ok) {
       me = before;
       ui.toast('Impossible d\'enregistrer votre fiche pour le moment.', 'warn');
@@ -343,10 +480,13 @@ export function createPromo(ctx) {
         if ((me.bio || '') !== social.state().bio) await social.saveBio(me.bio || '');
       } catch (e) { warn(e); }
     }
+    // Des chiffres désormais gardés pour soi ne partent pas avec un message préparé avant
+    if (keepsQuiet(me) && !keepsQuiet(before)) { $('promoStats').checked = false; ticked = false; }
+    const go = wish;
     ui.closeModal('promoModal');
     notify();
     ui.toast(joining ? `Bienvenue dans la promo, ${name}.` : 'Fiche mise à jour.', 'success');
-    render();
+    joined(canWrite() || !v2() ? go : null);
     if (joining && v2()) loadFeed({ force: true });
   }
 
@@ -366,17 +506,32 @@ export function createPromo(ctx) {
     lastPublished = '';
     if (!await publishNow()) { me = before; ui.toast('Impossible d\'enregistrer pour le moment.', 'warn'); return; }
     try { await social.acceptCharter(); } catch (e) { warn(e); }
+    const go = wish;
     ui.closeModal('charterModal');
     notify();
     ui.toast('Charte acceptée. Le fil est à vous.', 'success');
-    render();
+    joined(go);
   }
 
-  /** Supprime ma fiche, ce que j'ai laissé dans le fil et les encouragements reçus. Lève une erreur si quelque chose est resté. */
+  /** Les encouragements que j'ai envoyés ne sont notés nulle part de mon côté : on les cherche sur chaque fiche. */
+  async function takeBackCheers(id) {
+    const targets = [];
+    try { (await getDocs(collection(db, 'profiles'))).forEach(d => { if (d.id !== id) targets.push(d.id); }); }
+    catch (e) { if (e && e.code === 'permission-denied') return; throw e; }       // promo fermée : rien à reprendre
+    for (let i = 0; i < targets.length; i += 10) {
+      await Promise.all(targets.slice(i, i + 10).map(async t => {
+        const sent = doc(db, 'profiles', t, 'cheers', id);
+        if ((await getDoc(sent)).exists()) await deleteDoc(sent);
+      }));
+    }
+  }
+
+  /** Supprime ma fiche, ce que j'ai laissé dans le fil, les encouragements reçus et envoyés. Lève une erreur si quelque chose est resté. */
   async function purge() {
     const id = uid();
     if (!id || available === false) return;
     clearTimeout(timer);
+    if (ctx.chrono.room()) ctx.chrono.exit();
     // Sans savoir si le fil est ouvert, on ne peut pas affirmer que tout est parti : on s'en assure d'abord
     if (!modeSure) await findMode(id);
     if (!modeSure) throw new Error('Promo : le fil ne répond pas');
@@ -384,6 +539,7 @@ export function createPromo(ctx) {
       const out = await social.purge();
       if (out.failed) throw new Error('Promo : tout n\'a pas pu être retiré du fil');
     }
+    await takeBackCheers(id);
     try { await deleteDoc(ref(id)); }
     catch (e) { if (e && e.code === 'permission-denied') return; throw e; } // promo fermée : rien à supprimer
     // Les encouragements reçus partent avec la fiche (au mieux : la fiche, elle, est déjà supprimée)
@@ -477,8 +633,13 @@ export function createPromo(ctx) {
     if (!v2()) {
       const t = cut(input.value, 240);
       if (!t) { input.focus(); return; }
+      const notes = me && me.notes;
       if (await addNote(t, 0)) { input.value = ''; ui.toast('Publié dans le fil de la promo.', 'success'); }
-      else ui.toast('Publication impossible pour le moment.', 'warn');
+      else {
+        // Annoncée comme refusée : elle ne partira pas plus tard. Une note du journal, elle, attend le réseau.
+        if (me) me = { ...me, notes };
+        ui.toast('Publication impossible pour le moment.', 'warn');
+      }
       return;
     }
     const text = cleanText(input.value, LIMITS.post);
@@ -488,13 +649,17 @@ export function createPromo(ctx) {
     $('promoSend').disabled = true;
     try {
       if (!await readyToWrite()) return;
+      if (ticked && $('promoStats').checked) {         // cochée d'avance : le choix a pu changer depuis, ou ailleurs
+        // Sans réponse du serveur, rien ne le garantit : le message part sans les chiffres
+        if (!await refreshChoice() || keepsQuiet(me)) $('promoStats').checked = false;
+      }
       const s = ctx.stats();
       const stats = $('promoStats').checked ? { pct: s.pct, p: s.todayPages, streak: s.streak } : null;
       const p = await social.publish({ text, tag, stats, profile: myProfile() });
       input.value = '';
       tag = '';
       composing = false;
-      $('promoStats').checked = false;
+      $('promoStats').checked = ticked = false;
       if (document.activeElement === input) input.blur();
       renderComposer();
       addToFeed(p);
@@ -507,15 +672,18 @@ export function createPromo(ctx) {
 
   /**
    * Une note du journal partagée avec la promo (case cochée dans « J'ai écrit »).
-   * Fil ouvert : une publication « Séance », avec les pages du jour. Promo d'origine : une note sur ma fiche.
+   * Fil ouvert : une publication « Séance », avec les pages du jour, sauf si l'on garde son avancement pour soi.
+   * Promo d'origine : une note sur ma fiche.
    */
   async function addNote(text, pages) {
     if (v2()) {
       if (!canWrite() || !cleanText(text, LIMITS.post)) return false;
       try {
+        lastPublished = '';                   // relire le compte : le choix a pu changer ailleurs
         if (!await publishNow()) throw new Error('fiche');
         const s = ctx.stats();
-        addToFeed(await social.publish({ text, tag: 'seance', stats: { pct: s.pct, p: numIn(pages, 0, 300), streak: s.streak }, profile: myProfile() }));
+        const stats = keepsQuiet(me) ? null : { pct: s.pct, p: numIn(pages, 0, 300), streak: s.streak };
+        addToFeed(await social.publish({ text, tag: 'seance', stats, profile: myProfile() }));
         return true;
       } catch (e) {
         warn(e);
@@ -534,11 +702,13 @@ export function createPromo(ctx) {
 
   async function removeNote(index) {
     if (!me || !Array.isArray(me.notes) || !me.notes[index]) return;
+    const before = me;
     me = { ...me, notes: me.notes.filter((_, i) => i !== index) };
     lastPublished = '';
-    await publishNow();
+    const ok = await publishNow();
+    if (!ok && me) me = before;
     render();
-    ui.toast('Note retirée du fil.', '');
+    ui.toast(ok ? 'Note retirée du fil.' : 'Impossible de retirer la note pour le moment.', ok ? '' : 'warn');
   }
 
   /** Signaler une note partagée (les notes d'avant le fil). */
@@ -585,7 +755,7 @@ export function createPromo(ctx) {
         const who = fresh.length === 1 ? `${fresh[0]} vous encourage`
           : fresh.length === 2 ? `${fresh[0]} et ${fresh[1]} vous encouragent`
             : `${fresh[0]}, ${fresh[1]} et ${fresh.length - 2} autre${fresh.length > 3 ? 's' : ''} vous encouragent`;
-        ui.toast(`${who}. La promo croit en vous (elle, au moins).`, 'success', { key: 'cheers', duration: 8000 });
+        ui.announce(`${who}. La promo croit en vous (elle, au moins).`, 'success', { key: 'cheers', duration: 8000 });
       }
     } catch (e) { warn(e); }
   }
@@ -593,7 +763,7 @@ export function createPromo(ctx) {
   async function cheer(targetId) {
     const id = uid();
     if (!id || targetId === id) return;
-    if (!me) { ui.toast('Rejoignez la promo pour encourager les autres.', ''); openProfile(); return; }
+    if (!me) { joinFirst(() => cheer(targetId), 'Rejoignez la promo pour encourager les autres.'); return; }
     try {
       await setDoc(doc(db, 'profiles', targetId, 'cheers', id), { w: week(), at: new Date().toISOString(), name: cut(me.name, 30) });
       ui.toast('Encouragement envoyé. Ça compte plus qu\'on ne croit.', 'success');
@@ -602,6 +772,35 @@ export function createPromo(ctx) {
       warn(e);
       ui.toast('Encouragement impossible pour le moment.', 'warn');
     }
+  }
+
+  /* ---------- Une ligne sur le tableau de bord : ce qui s'est dit depuis ma dernière visite ---------- */
+
+  const SEEN_KEY = () => `jdb_fil_vu_${uid()}`;
+  /**
+   * La publication la plus récente que je n'ai pas vue, de préférence de quelqu'un qui écrit la même chose que moi.
+   * Rien de nouveau, rien à l'écran. Cinq lectures au plus, une fois par demi-heure.
+   */
+  async function loadLine() {
+    const id = uid();
+    if (!v2() || !id || ctx.visible() || Date.now() - lineAt < LINE_TTL) return;
+    lineAt = Date.now();
+    try {
+      const { posts } = await social.feed({ n: 5 });
+      if (uid() !== id || ctx.visible()) return;
+      const since = Math.max(Number(lsGet(SEEN_KEY())) || 0, social.now() - LINE_DAYS * 86400000);
+      // Un salon en cours a sa propre annonce ; terminé, il n'est plus une nouvelle
+      const fresh = posts.filter(p => p.uid !== id && !isMuted(p.uid) && p.at > since && !(p.room && p.room.type === 'now'));
+      line = fresh.find(p => p.kind === ctx.kind()) || fresh[0] || null;
+    } catch (e) { warn(e); }
+    ctx.onLine();
+  }
+  /** La promo est à l'écran : ce qui s'y trouve n'est plus nouveau. */
+  function sawFeed() {
+    lsSet(SEEN_KEY(), String(social.now()));
+    line = null;
+    lineAt = 0;
+    ctx.onLine();
   }
 
   /* ---------- La page « La promo » ---------- */
@@ -630,8 +829,10 @@ export function createPromo(ctx) {
     render();
     showRoom();
     if (v2()) {
+      if (ctx.visible()) ensemble.watch(true);
       loadFeed();
       loadNews(false);
+      sawFeed();
       if (!poll) poll = setInterval(peek, POLL);
     }
     if (me) loadMyCheers();
@@ -640,7 +841,8 @@ export function createPromo(ctx) {
   function mine() {
     const id = uid();
     if (!me || !id) return null;
-    return cleanProfile(id, { ...me, ...ctx.stats(), week: week(), ...(v2() ? { kind: ctx.kind() } : {}) });
+    const quiet = keepsQuiet(me);
+    return cleanProfile(id, { ...me, ...(quiet ? NO_STATS : ctx.stats()), week: quiet ? '' : week(), ...(v2() ? { kind: ctx.kind() } : {}) });
   }
 
   function everyone() {
@@ -655,6 +857,17 @@ export function createPromo(ctx) {
     if (!v2() || !room) return true;
     if (room === 'subs') return p.id === uid() || follows(p.id);
     return p.kind === room;
+  }
+
+  /** Des membres que la liste ne contient pas : leur nom arrive un peu après, et ce qui l'attendait se redessine. */
+  async function fetchNames(uids) {
+    const missing = uids.filter(u => !byId(u) && !names.has(u)).slice(0, 12);
+    if (!missing.length) return;
+    missing.forEach(u => names.set(u, ''));
+    await Promise.all(missing.map(async u => {
+      try { const s = await getDoc(ref(u)); const p = s.exists() ? cleanProfile(u, s.data()) : null; names.set(u, p ? p.name : ''); } catch (e) { warn(e); }
+    }));
+    ensemble.named();
   }
 
   /** Le visage d'un membre : ses initiales, sur sa teinte. */
@@ -672,10 +885,10 @@ export function createPromo(ctx) {
     const cheers = myCheers > 0 ? ` · ${myCheers} encouragement${myCheers > 1 ? 's' : ''} cette semaine` : '';
     el.innerHTML = `<div class="pm-top">${face(m.id, m.name)}
         <div><div class="pm-who">${esc(m.name)}</div>
-        <div class="pm-stats">${m.pct}\u00A0% · ${fmt1(m.weekPages)} p. cette semaine · ${m.streak} jour${m.streak > 1 ? 's' : ''} d'affilée${cheers}</div></div></div>
+        <div class="pm-stats">${m.shown ? `${m.pct}\u00A0% · ${fmt1(m.weekPages)} p. cette semaine · ${m.streak} jour${m.streak > 1 ? 's' : ''} de suite` : 'Avancement gardé pour vous'}${cheers}</div></div></div>
       <div class="pm-links">
         <button type="button" class="link-btn" onclick="openPromoProfile()">Ma fiche</button>
-        <button type="button" class="link-btn" onclick="copyProfileLink()">Copier le lien de ma fiche</button>
+        ${m.shown ? '<button type="button" class="link-btn" onclick="copyProfileLink()">Copier le lien de ma fiche</button>' : ''}
         ${v2() ? '<button type="button" class="link-btn" onclick="promoDo(\'charter\')">La charte</button>' : ''}
       </div>`;
   }
@@ -726,6 +939,13 @@ export function createPromo(ctx) {
       v2() && room === 'subs' ? plural(Object.keys(following()).length, 'membre suivi', 'membres suivis') : plural(all.length, 'membre', 'membres'),
       pages > 0 ? `${fmt1(pages)}\u00A0page${pages >= 2 ? 's' : ''} cette semaine` : '',
     ].filter(Boolean).join(' · '));
+    renderTogether();
+  }
+  /** Le bouton « Écrire ensemble » : il ramène au salon quand on y est. */
+  function renderTogether() {
+    const b = $('promoTogether');
+    b.classList.toggle('hidden', !canWrite());
+    ui.setText('promoTogetherTxt', ctx.chrono.room() ? 'Revenir au salon' : 'Écrire ensemble');
   }
 
   /** Le champ « Publier » : une ligne au repos, ses outils quand on s'en sert. */
@@ -737,6 +957,7 @@ export function createPromo(ctx) {
     $('promoTools').classList.toggle('hidden', !v2() || !open);
     $('promoSend').classList.toggle('hidden', !open);
     $('promoCharter').classList.toggle('hidden', !(v2() && me && me.cg !== 1));
+    input.placeholder = postIdea(todayKey());
     grow(input);
     if (!v2()) return;
     document.querySelectorAll('#promoTags .tag-btn').forEach(b => {
@@ -744,6 +965,9 @@ export function createPromo(ctx) {
       b.setAttribute('aria-pressed', String(b.dataset.tag === tag));
     });
     ui.setText('promoCount', `${input.value.length}\u00A0/\u00A0${LIMITS.post}`);
+    $('promoCount').classList.toggle('hidden', input.value.length < LIMITS.post * 0.8);   // utile quand la place vient à manquer
+    ui.setHTML('promoAs', me ? `Publié sous le nom <b>${esc(me.name)}</b>` : '');
+    if (open) composerInSight();
   }
   /** Un champ de texte qui prend la hauteur de ce qu'on y écrit. */
   function grow(t) {
@@ -756,6 +980,28 @@ export function createPromo(ctx) {
     if (!on && ($('promoText').value.trim() || tag)) return;
     composing = on;
     renderComposer();
+  }
+
+  /** Un texte proposé d'ailleurs (« Défi réussi… ») : posé dans le champ, à relire avant de publier. */
+  function draft(text, t = '', stats = false) {
+    if (!v2()) return;
+    if (pane !== 'fil') act('pane', 'fil');
+    const el = $('promoText');
+    // Qui garde ses chiffres pour soi ne trouve jamais la case cochée d'avance : elle reste à toucher
+    if (!el.value.trim()) {
+      el.value = text;
+      tag = t;
+      if (stats) {
+        const box = $('promoStats');
+        box.checked = ticked = !keepsQuiet(me);
+        if (ticked) refreshChoice().then(() => { if (ticked && keepsQuiet(me)) box.checked = ticked = false; });
+      }
+    }
+    composing = true;
+    renderComposer();
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(el.value.length, el.value.length);
+    $('promoCompose').scrollIntoView({ block: 'center' });
   }
 
   function render() {
@@ -782,12 +1028,13 @@ export function createPromo(ctx) {
     $('paneRank').classList.toggle('hidden', v2() && pane !== 'rank');
     $('paneMembers').classList.toggle('hidden', !(v2() && pane === 'members'));
 
-    const active = all.filter(p => weekPagesOf(p) > 0).sort((a, b) => weekPagesOf(b) - weekPagesOf(a) || b.streak - a.streak);
-    const idle = all.filter(p => !(weekPagesOf(p) > 0));
+    const ranked = all.filter(p => p.shown);
+    const active = ranked.filter(p => weekPagesOf(p) > 0).sort((a, b) => weekPagesOf(b) - weekPagesOf(a) || b.streak - a.streak);
+    const idle = ranked.filter(p => !(weekPagesOf(p) > 0));
     const max = active.length ? weekPagesOf(active[0]) : 1;
     ui.setHTML('promoRank', active.length
       ? active.slice(0, 30).map((p, i) => {
-        const title = rankTitle(i + 1, weekPagesOf(p));
+        const title = rankTitle(i + 1, weekPagesOf(p), roomKind);
         const meta = profileMeta(p, v2() && !KINDS.includes(room));
         return `<li><button type="button" class="rank-item${i === 0 ? ' top1' : ''}${p.id === id ? ' me' : ''}" onclick="openFellow('${esc(p.id)}')">
             <span class="rk-pos" aria-hidden="true">${i + 1}</span>
@@ -844,7 +1091,7 @@ export function createPromo(ctx) {
           ${face(p.id, p.name)}
           <span class="member-who"><span class="member-name">${esc(p.name)}${p.id === id ? ' (vous)' : ''}</span>
             <span class="member-meta">${esc(profileMeta(p, true))}</span>${p.bio ? `<span class="member-bio">${esc(p.bio)}</span>` : ''}</span>
-          <span class="member-pct">${p.pct}\u00A0%</span>
+          ${p.shown ? `<span class="member-pct">${p.pct}\u00A0%</span>` : ''}
         </button>
         ${p.id !== id && canWrite() ? followBtn(p.id, 'btn-sm') : ''}
       </li>`).join('') : `<li class="promo-empty">${room === 'subs' ? 'Vous ne suivez encore personne. Le bouton « Suivre » est sur chaque fiche.' : 'Personne dans cette salle pour l\'instant.'}</li>`);
@@ -896,6 +1143,8 @@ export function createPromo(ctx) {
   /** Un message tel qu'il s'affiche : jamais interprété, et ses « ? » ne passent pas seuls à la ligne. */
   const say = text => esc(typo(text));
   const nameOf = p => { const prof = byId(p.uid); return prof ? prof.name : p.name; };
+  /** Le texte d'une publication, tel qu'on le cite : un rendez-vous s'y lit sans son fuseau. */
+  const textOf = p => (p.room ? sayRoom(p) : p.text);
   const when = at => `<time data-at="${at}" title="${esc(ago(at, social.now()))}">${esc(agoShort(at, social.now()))}</time>`;
   /** L'heure des publications avance avec la montre, sans relire le fil. */
   function tick() {
@@ -909,14 +1158,14 @@ export function createPromo(ctx) {
   const talkLabel = p => (p.replies ? `Ouvrir la discussion : ${plural(p.replies, 'réponse', 'réponses')}` : 'Répondre');
   /** Deux gestes, et deux seulement : le cœur et la bulle. */
   const gestures = p => `<div class="post-foot">
-      <button type="button" class="post-like${p.mine ? ' on' : ''}" data-like="${p.id}" aria-pressed="${!!p.mine}" aria-label="${likeLabel(p)}" onclick="promoDo('like', '${p.id}')">${ui.icon('heart')}<span class="n">${p.total || ''}</span></button>
+      ${p.room ? '' : `<button type="button" class="post-like${p.mine ? ' on' : ''}" data-like="${p.id}" aria-pressed="${!!p.mine}" aria-label="${likeLabel(p)}" onclick="promoDo('like', '${p.id}')">${ui.icon('heart')}<span class="n">${p.total || ''}</span></button>`}
       <button type="button" class="post-talk" data-talk="${p.id}" aria-label="${talkLabel(p)}" onclick="promoDo('talk', '${p.id}', true)">${ui.icon('bubble')}<span class="n">${p.replies || ''}</span></button>
     </div>`;
 
   function headHTML(p) {
     const own = p.uid === uid();
     const name = nameOf(p);
-    const label = TAG_LABEL[p.tag];
+    const label = p.room ? ensemble.labelOf(p) : TAG_LABEL[p.tag];
     return `<header class="post-head">
         <button type="button" class="post-avatar" onclick="openFellow('${esc(p.uid)}')" aria-label="Fiche de ${esc(name)}">${face(p.uid, name)}</button>
         <div class="post-who">
@@ -930,7 +1179,7 @@ export function createPromo(ctx) {
     const st = p.stats ? [
       p.stats.pct !== null ? `${p.stats.pct}\u00A0%` : '',
       p.stats.pages ? `+${fmt1(p.stats.pages)}\u00A0p.` : '',
-      p.stats.streak ? `${p.stats.streak} jour${p.stats.streak > 1 ? 's' : ''} d'affilée` : '',
+      p.stats.streak ? `${p.stats.streak} jour${p.stats.streak > 1 ? 's' : ''} de suite` : '',
     ].filter(Boolean) : [];
     return st.length ? `<p class="post-stats">${st.map(s => `<span>${s}</span>`).join('')}</p>` : '';
   }
@@ -954,9 +1203,9 @@ export function createPromo(ctx) {
     return `<article class="post${p.uid === uid() ? ' mine' : ''}" data-post="${p.id}">
         ${headHTML(p)}
         <div class="post-body" onclick="promoDo('tap', '${p.id}', event)">
-          <p class="post-text">${say(p.text)}</p>
+          ${p.room ? typo(ensemble.cardHTML(p)) : `<p class="post-text">${say(p.text)}</p>
           <button type="button" class="link-btn post-full hidden" onclick="promoDo('full', '${p.id}')">Lire la suite</button>
-          ${statsHTML(p)}
+          ${statsHTML(p)}`}
         </div>
         ${gestures(p)}
         ${lastHTML(p)}
@@ -967,7 +1216,7 @@ export function createPromo(ctx) {
   function clampTexts(root) {
     root.querySelectorAll('.post-body').forEach(b => {
       const t = b.querySelector('.post-text');
-      b.querySelector('.post-full').classList.toggle('hidden', t.classList.contains('all') || t.scrollHeight <= t.clientHeight + 4);
+      if (t) b.querySelector('.post-full').classList.toggle('hidden', t.classList.contains('all') || t.scrollHeight <= t.clientHeight + 4);
     });
   }
   function fullText(id) {
@@ -978,17 +1227,17 @@ export function createPromo(ctx) {
   /** Ce qui entre à l'écran : l'aperçu de la dernière réponse d'une publication, la suite du fil. */
   function watchScreen() {
     if (eye) { eye.disconnect(); eye = null; }
-    if (typeof IntersectionObserver === 'undefined') { feed.posts.forEach(loadLast); return; }
+    if (typeof IntersectionObserver === 'undefined') { [...ensemble.live(), ...feed.posts].forEach(loadLast); return; }
     eye = new IntersectionObserver(seen => {
       for (const e of seen) {
         if (!e.isIntersecting) continue;
         if (e.target.id === 'promoMore') { loadFeed({ more: true }); continue; }
         eye.unobserve(e.target);
-        loadLast(feed.posts.find(p => p.id === e.target.dataset.post));
+        loadLast(postOf(e.target.dataset.post));
       }
     }, { rootMargin: '300px 0px' });
     document.querySelectorAll('#promoFeed .post').forEach(el => {
-      const p = feed.posts.find(x => x.id === el.dataset.post);
+      const p = postOf(el.dataset.post);
       if (p && p.replies && (lasts.get(p.id) || {}).key !== lastKey(p)) eye.observe(el);
     });
     // (après un échec, la suite attend un geste : pas de nouvel essai en boucle)
@@ -1018,8 +1267,10 @@ export function createPromo(ctx) {
   function renderFeed() {
     const el = $('promoFeed');
     if (!el || !v2()) return;
-    const shown = feed.posts.filter(p => !isMuted(p.uid));
-    let html = shown.map(postHTML).join('');
+    // On écrit en ce moment : c'est en tête, quelle que soit la salle affichée
+    const now = ensemble.live();
+    const shown = feed.posts.filter(p => !isMuted(p.uid) && !ensemble.hides(p));
+    let html = now.concat(shown).map(postHTML).join('');
     if (!html) {
       const empty = feed.loading || feed.key === null ? 'Lecture du fil…'
         : feed.error ? 'Impossible de lire le fil pour le moment. <button type="button" class="link-btn" onclick="promoDo(\'refresh\')">Réessayer</button>'
@@ -1042,9 +1293,9 @@ export function createPromo(ctx) {
 
   /** Une seule publication à réafficher : le reste du fil ne bouge pas. */
   function renderPost(id) {
-    const p = feed.posts.find(x => x.id === id);
+    const p = postOf(id);
     const el = document.querySelector(`#promoFeed [data-post="${id}"]`);
-    if (!p || !el) { if (p) renderFeed(); return; }
+    if (!p || !el) { if (feed.posts.includes(p)) renderFeed(); return; }
     const all = !!el.querySelector('.post-text.all');
     const buttons = '.post-foot button, .post-last, .post-name, .post-more';
     const at = el.contains(document.activeElement) ? [...el.querySelectorAll(buttons)].indexOf(document.activeElement) : -1;
@@ -1070,7 +1321,7 @@ export function createPromo(ctx) {
   }
 
   /** La publication, où qu'elle soit affichée : dans le fil, ou ouverte par un lien. */
-  const postOf = id => feed.posts.find(x => x.id === id) || (talk && talk.id === id ? talk.post : null);
+  const postOf = id => feed.posts.find(x => x.id === id) || ensemble.listed(id) || (talk && talk.id === id ? talk.post : null);
 
   /* ---------- Le cœur ---------- */
 
@@ -1086,7 +1337,7 @@ export function createPromo(ctx) {
   async function like(id) {
     const p = postOf(id);
     if (!p) return;
-    if (!canWrite()) { if (me) openCharter(); else { ui.toast('Rejoignez la promo pour réagir.', ''); openProfile(); } return; }
+    if (!canWrite()) { joinFirst(() => { const x = postOf(id); if (x && !x.mine) like(id); }, 'Rejoignez la promo : votre cœur sera posé ensuite.'); return; }
     const before = { mine: p.mine, reactions: { ...p.reactions }, total: p.total };
     // Un cœur, ou rien. Les « Courage » et « Merci » d'avant comptent comme des cœurs ; le mien se retire de même.
     const next = p.mine ? '' : 'b';
@@ -1118,7 +1369,11 @@ export function createPromo(ctx) {
   async function openTalk(id, writing = false, atEnd = false) {
     let p = postOf(id);
     if (!p) { try { p = await social.getPost(id); } catch (e) { warn(e); } }
-    if (!p) { ui.toast(online() ? 'Cette publication n\'existe plus.' : 'Vous êtes hors ligne : la promo attend le réseau.', ''); return; }
+    if (!p) {
+      const r = ctx.chrono.room();
+      ui.toast(!online() ? 'Vous êtes hors ligne : la promo attend le réseau.' : r && r.id === id ? 'L\'annonce de ce salon n\'est plus là. Votre chrono, lui, continue.' : 'Cette publication n\'existe plus.', '');
+      return;
+    }
     closeTalk();
     const known = lists.get(id);
     talk = { id, post: p, list: known || (p.replies ? null : []), sure: false, sending: null, stop: null, atEnd };
@@ -1130,7 +1385,7 @@ export function createPromo(ctx) {
     $('tkBody').scrollTop = 0;
     if (atEnd && known) toEnd();
     if (writing && wide() && canWrite()) box.focus({ preventScroll: true });
-    fitTalk();
+    ensemble.talkOpened();
     listen(talk);
   }
 
@@ -1139,11 +1394,18 @@ export function createPromo(ctx) {
     t.stop = social.watch(t.id, {
       post(p) {
         if (talk !== t) return;
-        if (!p) { ui.toast('Cette publication vient d\'être supprimée.', ''); dropFromFeed(t.id); return; }
+        if (!p) {
+          const r = ctx.chrono.room();
+          ui.toast(r && r.id === t.id ? 'L\'annonce de ce salon n\'est plus là. Votre chrono, lui, continue.' : t.post.room ? 'Ce salon vient de fermer.' : 'Cette publication vient d\'être supprimée.', '');
+          ensemble.dropped(t.post);
+          dropFromFeed(t.id);
+          return;
+        }
         // Le compteur ne recule pas pendant que ma réponse part
         Object.assign(t.post, p);
         paintLike(t.post);
         paintCount(t.post);
+        if (t.post.room) ensemble.talkChanged(t.post);
       },
       replies(list, sure) {
         if (talk !== t) return;
@@ -1194,17 +1456,21 @@ export function createPromo(ctx) {
     // Le fil reprend ce que la discussion a changé : compteurs, dernière réponse
     if (t.list && t.sure) lasts.set(t.id, { key: lastKey(t.post), reply: t.list.length ? t.list[t.list.length - 1] : null });
     if (t.sure) markTalk(t);
-    if (feed.posts.some(p => p.id === t.id)) renderPost(t.id);
+    if (ensemble.live().concat(feed.posts).some(p => p.id === t.id)) renderPost(t.id);
+    if (t.post.room) ensemble.talkClosed();
   }
 
   function renderTalk() {
     const p = talk.post;
-    ui.setText('tkTitle', wordsFor(p.kind).room);
-    ui.setHTML('tkPost', `${headHTML(p)}<p class="post-text all">${say(p.text)}</p>${statsHTML(p)}${gestures(p)}`);
+    const salon = p.room && p.room.type === 'now';       // son en-tête, avec le chrono, est dans ensemble.js
+    ui.setText('tkTitle', p.room ? (p.room.type === 'rdv' ? 'Rendez-vous d\'écriture' : 'Salon d\'écriture') : wordsFor(p.kind).room);
+    $('tkPost').classList.toggle('hidden', !!salon);
+    ui.setHTML('tkPost', salon ? '' : `${headHTML(p)}${p.room ? typo(ensemble.cardHTML(p)) : `<p class="post-text all">${say(p.text)}</p>`}${statsHTML(p)}${gestures(p)}`);
+    if (!salon) { $('tkText').placeholder = 'Votre réponse'; $('tkText').setAttribute('aria-label', 'Votre réponse'); }
     const can = canWrite();
     $('tkForm').classList.toggle('hidden', !can);
     $('tkJoin').classList.toggle('hidden', can);
-    if (!can) ui.setHTML('tkJoin', `<button type="button" class="link-btn" onclick="${me ? 'promoDo(\'charter\')' : 'openPromoProfile()'}">${me ? 'Acceptez la charte' : 'Rejoignez la promo'}</button> pour répondre.`);
+    if (!can) ui.setHTML('tkJoin', `<button type="button" class="link-btn" onclick="promoDo('joinTalk')">${me ? 'Acceptez la charte' : 'Rejoignez la promo'}</button> pour répondre.`);
     $('tkNew').classList.add('hidden');
     renderReplies();
   }
@@ -1240,7 +1506,7 @@ export function createPromo(ctx) {
       return `<li class="tk-r${own ? ' own' : ''}${again ? ' again' : ''}" data-reply="${r.id}">
           ${own ? '' : `<button type="button" class="tk-face" onclick="openFellow('${esc(r.uid)}')" aria-label="Fiche de ${esc(name)}">${face(r.uid, name, ' avatar-sm')}</button>`}
           <div class="tk-b">
-            <div class="bubble">${own || again ? '' : `<button type="button" class="tk-name" onclick="openFellow('${esc(r.uid)}')">${esc(name)}${r.uid === t.post.uid ? ' <span class="tk-op">a publié</span>' : ''}</button>`}<p class="bubble-t">${withMentions(r.text, names)}</p></div>
+            <div class="bubble">${own || again ? '' : `<button type="button" class="tk-name" onclick="openFellow('${esc(r.uid)}')">${esc(name)}${r.uid === t.post.uid ? ' <span class="tk-op">a lancé la discussion</span>' : ''}</button>`}<p class="bubble-t">${withMentions(r.text, names)}</p></div>
             <p class="tk-meta">${when(r.at)}${!own && canWrite() ? ` · <button type="button" onclick="promoDo('answer', '${r.id}')">Répondre</button>` : ''} <button type="button" class="tk-more" aria-label="${own ? 'Autres actions pour ma réponse' : `Autres actions pour la réponse de ${esc(name)}`}" onclick="promoDo('replyMenu', '${r.id}')">${ui.icon('more')}</button></p>
           </div>
         </li>`;
@@ -1249,26 +1515,41 @@ export function createPromo(ctx) {
     if (s && !shown.some(r => r.uid === id && r.text === s.text && r.at >= s.at - 2000)) {
       html += `<li class="tk-r own sending"><div class="tk-b"><div class="bubble"><p class="bubble-t">${withMentions(s.text, names)}</p></div><p class="tk-meta">Envoi…</p></div></li>`;
     }
-    if (!html) html = `<li class="tk-wait">${canWrite() ? 'Personne n\'a encore répondu. Un mot suffit.' : 'Personne n\'a encore répondu.'}</li>`;
+    if (!html) html = `<li class="tk-wait">${t.post.room ? typo(ensemble.quietText(t.post)) : canWrite() ? 'Personne n\'a encore répondu. Un mot suffit.' : 'Personne n\'a encore répondu.'}</li>`;
     ui.setHTML('tkReplies', html);
   }
 
-  const nearEnd = () => { const b = $('tkBody'); return b.scrollHeight - b.scrollTop - b.clientHeight < 90; };
+  const nearEnd = (more = 0) => { const b = $('tkBody'); return b.scrollHeight - b.scrollTop - b.clientHeight < 90 + more; };
   function toEnd() {
     const b = $('tkBody');
     b.scrollTop = b.scrollHeight;
     $('tkNew').classList.add('hidden');
   }
 
-  /** Sur téléphone, le clavier recouvre le bas de l'écran : la fenêtre s'arrête au-dessus de lui. */
-  function fitTalk() {
-    const vv = window.visualViewport;
-    const m = $('talkModal');
-    if (!vv || !talk || m.classList.contains('hidden')) return;
-    if (window.innerWidth > 899) { m.style.top = ''; m.style.height = ''; m.style.bottom = ''; return; }
-    const low = nearEnd();
-    m.style.top = `${vv.offsetTop}px`; m.style.bottom = 'auto'; m.style.height = `${vv.height}px`;
-    if (low) toEnd();
+  /** On écrit à la promo sur un téléphone : le message et son bouton « Publier » restent au-dessus du clavier. */
+  function composerInSight() {
+    const box = $('promoCompose');
+    const s = screenNow();
+    if (!s.kb || !box.contains(document.activeElement)) return;
+    const r = box.getBoundingClientRect();
+    const hidden = r.bottom + 10 - (s.top + s.h);
+    if (hidden > 0) window.scrollBy(0, Math.min(hidden, r.top - s.top - 10));
+  }
+
+  /** Le clavier du téléphone vient de s'ouvrir : on lisait les dernières réponses, on les a encore sous les yeux. */
+  function boardMoved(s, was) {
+    if (s.kb && !was.kb) requestAnimationFrame(composerInSight);
+    if (talk && !$('talkModal').classList.contains('hidden') && s.h < was.h && nearEnd(was.h - s.h)) toEnd();
+  }
+
+  /** Un mot proposé dans la discussion ouverte (« Fini : 52 min d'écriture. »), à relire avant de l'envoyer. */
+  function suggest(text) {
+    const box = $('tkText');
+    if (!talk) return;
+    if (!box.value.trim()) box.value = text;
+    grow(box);
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
   }
 
   /** « Répondre » sous une bulle : le nom de la personne est déjà écrit. */
@@ -1391,7 +1672,7 @@ export function createPromo(ctx) {
     if (!p) return;
     if (action === 'profile') { openFellow(p.uid); return; }
     if (action === 'follow') { follow(p.uid, nameOf(p)); return; }
-    if (action === 'report') { openReport({ target: p.uid, name: p.name, text: p.text, ...(r ? { post: talk ? talk.id : '', c: r.id } : { post: p.id }) }); return; }
+    if (action === 'report') { openReport({ target: p.uid, name: p.name, text: textOf(p), ...(r ? { post: talk ? talk.id : '', c: r.id } : { post: p.id }) }); return; }
     if (action === 'mute') { mute(p.uid, nameOf(p)); return; }
     if (action === 'ban') { ban(p.uid, nameOf(p)); return; }
     if (action !== 'delete') return;
@@ -1399,6 +1680,7 @@ export function createPromo(ctx) {
     if (!confirm(p.uid === uid() ? 'Supprimer votre publication et ses réponses ?' : `Supprimer la publication de ${p.name} et ses réponses ?`)) return;
     try {
       await social.removePost(p.id);
+      ensemble.dropped(p);
       dropFromFeed(p.id);
       ui.toast('Publication supprimée.', '');
     } catch (e) {
@@ -1415,7 +1697,7 @@ export function createPromo(ctx) {
   }
 
   async function follow(target, name) {
-    if (!canWrite()) { if (me) openCharter(); else openProfile(); return; }
+    if (!canWrite()) { joinFirst(() => { if (!follows(target)) follow(target, name); }, 'Rejoignez la promo pour suivre des membres.'); return; }
     const prof = byId(target);
     const label = name || (prof && prof.name) || 'ce membre';
     try {
@@ -1440,6 +1722,7 @@ export function createPromo(ctx) {
     if (!confirm(`Masquer ${name} ?\n\nVous ne verrez plus ses publications ni ses réponses. ${name} n'en saura rien. Pour revenir en arrière : « Ma fiche », en bas.`)) return;
     try { await social.mute(target, name); }
     catch (e) { warn(e); ui.toast('Impossible pour le moment.', 'warn'); return; }
+    ensemble.muted(target).catch(warn);
     ui.toast(`${name} est masqué·e.`, '');
     if (talk && talk.post.uid === target) ui.closeModal('talkModal'); else renderReplies();
     render();
@@ -1510,13 +1793,15 @@ export function createPromo(ctx) {
   async function openNews() {
     await loadNews(true);
     const items = news ? news.items : [];
-    const parts = it => [it.reactions ? plural(it.reactions, 'cœur', 'cœurs') : '', it.replies ? plural(it.replies, 'réponse', 'réponses') : ''].filter(Boolean).join(' et ');
-    const about = it => `«\u00A0${say(cut(it.post.text, 70))}\u00A0»`;
+    const felt = it => (!it.post.room ? plural(it.reactions, 'cœur', 'cœurs')
+      : it.post.room.type === 'rdv' ? plural(it.reactions, 'personne vient', 'personnes viennent') : `${plural(it.reactions, 'personne a écrit', 'personnes ont écrit')} avec vous`);
+    const parts = it => [it.reactions ? felt(it) : '', it.replies ? plural(it.replies, 'réponse', 'réponses') : ''].filter(Boolean).join(' et ');
+    const about = it => `«\u00A0${say(cut(textOf(it.post), 70))}\u00A0»`;
     let html = items.map(it => (it.type === 'follow'
       ? `<button type="button" class="news-item" onclick="closeModal('newsModal'); openFellow('${esc(it.uid)}')">${face(it.uid, it.name, ' avatar-sm')}<span><b>${esc(it.name)}</b> suit maintenant vos publications</span></button>`
       : it.type === 'talk'
         ? `<button type="button" class="news-item" onclick="promoDo('goto', '${it.post.id}')">${ui.icon('bubble')}<span><b>${plural(it.replies, 'réponse', 'réponses')} de plus</b> dans la discussion ${about(it)}</span></button>`
-        : `<button type="button" class="news-item" onclick="promoDo('goto', '${it.post.id}')">${ui.icon(it.replies ? 'bubble' : 'heart')}<span><b>${parts(it)}</b> sur ${about(it)}</span></button>`)).join('');
+        : `<button type="button" class="news-item" onclick="promoDo('goto', '${it.post.id}')">${ui.icon(it.replies ? 'bubble' : it.post.room ? 'users' : 'heart')}<span><b>${parts(it)}</b> ${it.post.room ? 'pour' : 'sur'} ${about(it)}</span></button>`)).join('');
     if (!html) html = '<p class="promo-empty">Rien de nouveau depuis votre dernière visite. Le fil, lui, continue.</p>';
     const foot = [];
     if (news && news.followers) foot.push(plural(news.followers, 'abonné·e', 'abonné·es'));
@@ -1639,16 +1924,16 @@ export function createPromo(ctx) {
       <h2 class="fw-name" id="fwName">${esc(p.name)}</h2>
       <p class="fw-meta">${esc([meta, seen].filter(Boolean).join(' · '))}</p>
       ${p.bio ? `<p class="fw-bio">${esc(p.bio)}</p>` : ''}
-      <p class="fw-pct">${p.pct}\u00A0%</p>
+      ${p.shown ? `<p class="fw-pct">${p.pct}\u00A0%</p>
       <div class="meter fw-meter"><div class="meter-fill" style="width:${p.pct}%"></div></div>
-      <p class="grade fw-grade">${esc(gradeFor(p.pct, p.kind))}</p>
+      <p class="grade fw-grade">${esc(gradeFor(p.pct, p.kind))}</p>` : own ? '<p class="fw-quiet">Vous gardez votre avancement pour vous.</p>' : ''}
       <div class="fw-stats">
-        <span><b>${fmt1(wkPages)}</b> p. cette semaine</span>
-        <span><b>${p.streak}</b> jour${p.streak > 1 ? 's' : ''} d'affilée</span>
+        ${p.shown ? `<span><b>${fmt1(wkPages)}</b> p. cette semaine</span>
+        <span><b>${p.streak}</b> jour${p.streak > 1 ? 's' : ''} de suite</span>` : ''}
         <span class="fw-cheers" id="fwCheers"></span>
         <span class="fw-cheers" id="fwFollowers"></span>
       </div>
-      <div class="heatmap fw-heat">${ctx.heatmap(p.heat, 12)}</div>
+      ${p.shown ? `<div class="heatmap fw-heat">${ctx.heatmap(p.heat, 12)}</div>` : ''}
       ${feedOpen ? '<div class="fw-notes fw-posts hidden" id="fwPosts"></div>' : ''}
       ${notes ? `<div class="fw-notes">${notes}</div>` : ''}
       ${actions}${more}`;
@@ -1688,7 +1973,7 @@ export function createPromo(ctx) {
       const el = $('fwPosts');
       if (!el || !stillOpen() || !r.posts.length) return;
       el.innerHTML = '<h3 class="box-title">Dernières publications</h3>' + r.posts.map(x =>
-        `<button type="button" class="feed-item fw-post" onclick="closeModal('fellowModal'); promoDo('talk', '${x.id}')"><span class="fd-head">${esc(ago(x.at, social.now()))}${TAG_LABEL[x.tag] ? ` · ${TAG_LABEL[x.tag]}` : ''}</span><span class="fd-text">${esc(x.text)}</span></button>`).join('');
+        `<button type="button" class="feed-item fw-post" onclick="closeModal('fellowModal'); promoDo('talk', '${x.id}')"><span class="fd-head">${esc(ago(x.at, social.now()))}${TAG_LABEL[x.tag] && !x.room ? ` · ${TAG_LABEL[x.tag]}` : ''}</span><span class="fd-text">${say(textOf(x))}</span></button>`).join('');
       el.classList.remove('hidden');
     } catch (e) { /* idem */ }
   }
@@ -1706,6 +1991,21 @@ export function createPromo(ctx) {
       el.classList.remove('hidden');
     } catch (e) { /* fiche indisponible : l'accueil s'affiche normalement */ }
   }
+
+  /* ---------- Écrire à plusieurs (ensemble.js) ---------- */
+
+  const ensemble = createEnsemble({
+    social, clock: ctx.chrono,
+    me: uid, canWrite, isOpen: v2, showing: () => ctx.visible(),
+    joinFirst, ready: readyToWrite, profile: () => myProfile(), publish: publishNow,
+    who: u => { const p = byId(u); return p ? p.name : names.get(u) || ''; },
+    need: fetchNames, face, isMuted, whyNot,
+    find: postOf, drop: dropFromFeed,
+    redraw() { if (ctx.visible()) { renderTogether(); renderFeed(); } ctx.onLine(); },
+    line: () => ctx.onLine(),
+    talk: { id: () => (talk ? talk.id : ''), post: () => (talk ? talk.post : null), open: (id, atEnd) => openTalk(id, false, atEnd), write: suggest },
+    get: lsGet, set: lsSet, ui,
+  });
 
   /* ---------- Les gestes du fil, appelés depuis la page ---------- */
 
@@ -1728,13 +2028,17 @@ export function createPromo(ctx) {
   const nameIn = id => { const p = byId(id); return p ? p.name : 'ce membre'; };
 
   const ACTIONS = {
+    show: v => { touched = true; showProgress(v); },
     room: setRoom, pane: setPane, tag: setTag, count: renderComposer,
     refresh, more: () => loadFeed({ more: true }), peek,
     compose, like, talk: openTalk, tap, full: fullText, answer, reply, toEnd, reportProfile,
     menu: postMenu, replyMenu, menuDo, follow: id => follow(id),
     mute: id => mute(id, nameIn(id)), unmute, ban: id => ban(id, nameIn(id)),
+    joinTalk: () => joinFirst(() => { if (wide()) $('tkText').focus({ preventScroll: true }); }),
     sendReport, charter: openCharter, acceptCharter, news: openNews, goto: goTo,
     mod: openMod, modDismiss, modDrop, modBan,
+    together: () => { if (ctx.chrono.room()) ensemble.back(); else ensemble.act('hall'); },
+    salon: (name, v) => ensemble.act(name, v),
   };
   // La discussion : le champ s'ajuste, Entrée envoie (à l'ordinateur ; au téléphone, elle va à la ligne)
   $('tkText').addEventListener('input', e => { grow(e.target); });
@@ -1743,9 +2047,12 @@ export function createPromo(ctx) {
   });
   $('tkBody').addEventListener('scroll', () => { if (talk && nearEnd()) $('tkNew').classList.add('hidden'); }, { passive: true });
   $('talkModal').addEventListener('modal-close', closeTalk);
-  if (window.visualViewport) for (const ev of ['resize', 'scroll']) window.visualViewport.addEventListener(ev, fitTalk);
+  // Fenêtre refermée sans rejoindre : le geste est abandonné avec elle
+  for (const m of ['promoModal', 'charterModal']) $(m).addEventListener('modal-close', () => { wish = null; });
+  onScreen(boardMoved);
   // Le champ « Publier » s'ouvre quand on y entre, se replie quand on en sort sans rien avoir écrit
   $('promoText').addEventListener('focus', () => compose(true));
+  $('promoStats').addEventListener('change', () => { ticked = false; });      // touchée : la réponse est la sienne
   // (au clic, et non à l'appui : la page ne bouge pas sous le doigt pendant le geste)
   document.addEventListener('click', e => { if (composing && !$('promoCompose').contains(e.target)) compose(false); });
 
@@ -1756,7 +2063,18 @@ export function createPromo(ctx) {
 
   return {
     init, reset, open, render, openProfile, rollPseudonym, saveProfile, leave, purge, copyLink,
-    addNote, post, removeNote, report, cheer, openFellow, showGuest, publishSoon, act,
+    addNote, post, draft, removeNote, report, cheer, openFellow, showGuest, publishSoon, act,
+    /** La ligne du tableau de bord : un salon ou un rendez-vous d'abord, sinon ce qui s'est dit dans le fil. { name, text, go, icon } */
+    line() {
+      const s = ensemble.line();
+      if (s) return { ...s, icon: 'users' };
+      const p = line;
+      return p ? { name: p.name, text: `dans la promo : ${textOf(p)}`, icon: 'bubble', go() { ctx.setView('promo'); openTalk(p.id); } } : null;
+    },
+    /** On quitte la page (ou on n'y est pas) : plus d'écoute en direct, une ligne à jour. */
+    refreshLine() { ensemble.watch(false); loadLine(); },
+    /** Le salon d'écriture : { back(), leave(), showing(), ended(fin), invited(id), openInvite(), pending() }. */
+    salon: { back: ensemble.back, leave: () => ensemble.leave(), showing: ensemble.showing, ended: ensemble.finished, invited: ensemble.invited, openInvite: ensemble.openInvite, pending: ensemble.pending },
     isAvailable: () => available === true,
     isMember: () => !!me,
     canShare: () => (v2() ? canWrite() : !!me),

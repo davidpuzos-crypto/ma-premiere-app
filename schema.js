@@ -8,7 +8,7 @@
 ============================================================ */
 import {
   Schema, TextSelection, NodeSelection, CellSelection, wrapIn, lift, wrapInList, liftListItem, sinkListItem, splitListItem,
-  splitBlock, createParagraphNear, liftEmptyBlock, chainCommands, InputRule, wrappingInputRule, textblockTypeInputRule,
+  splitBlock, createParagraphNear, liftEmptyBlock, chainCommands, InputRule, wrappingInputRule, textblockTypeInputRule, closeHistory,
 } from './vendor/prosemirror/pm.js';
 import * as P from './paper.js';
 import { tableNodes } from './tables.js';
@@ -366,11 +366,21 @@ export const hardBreak = (state, dispatch) => {
 /* ------------------------------------------------------------
    SAISIE — typographie française et raccourcis
 ------------------------------------------------------------ */
-export function typoRules(french, inlineOnly = false) {
-  const blocks = inlineOnly ? [] : [
+/** Ce qui change la forme d'un paragraphe s'annule à part, sans emporter ce qu'on a tapé avant ou après (write.js, undoIt). */
+export const AUTO = 'jdb-auto';
+const around = (rule, f) => { const { handler } = rule; rule.handler = (...a) => f(() => handler(...a)); return rule; };
+const apart = rule => around(rule, run => { const tr = run(); return tr && closeHistory(tr.setMeta(AUTO, true)); });
+const onlyIf = (ok, rule) => around(rule, run => (ok() ? run() : null));
+/**
+ * Les corrections pendant la frappe. inline : dans une note, rien qui touche au paragraphe.
+ * dash() : ce que devient « - » en début de ligne, 'puce', 'replique' (un roman : tiret de dialogue) ou '' (il reste un tiret).
+ */
+export function typoRules(french, { inline = false, dash = () => 'puce' } = {}) {
+  const blocks = inline ? [] : [
     textblockTypeInputRule(/^(#{1,3})\s$/, N.heading, m => ({ level: m[1].length })),
     wrappingInputRule(/^\s*>\s$/, N.blockquote),
-    wrappingInputRule(/^\s*([-+*])\s$/, N.bullet_list),
+    onlyIf(() => dash() === 'puce', wrappingInputRule(/^\s*-\s$/, N.bullet_list)),
+    wrappingInputRule(/^\s*[+*]\s$/, N.bullet_list),
     wrappingInputRule(/^(\d+)[.)]\s$/, N.ordered_list, m => ({ order: Number(m[1]) }), (m, node) => node.childCount + node.attrs.order === Number(m[1])),
     new InputRule(/^\*\*\*$/, (state, m, start) => {
       const $s = state.doc.resolve(start);
@@ -378,8 +388,8 @@ export function typoRules(french, inlineOnly = false) {
       const tr = state.tr.replaceWith($s.before(), $s.after(), [N.scene_break.create(), N.paragraph.create()]);
       return tr.setSelection(TextSelection.create(tr.doc, $s.before() + 2));
     }),
-  ];
-  const rules = blocks.concat([new InputRule(/\.\.\.$/, '…'), new InputRule(/--$/, '—')]);
+  ].map(apart);
+  const rules = blocks.concat([onlyIf(() => dash() === 'replique', new InputRule(/^\s*-\s$/, '—' + NBSP)), new InputRule(/\.\.\.$/, '…'), new InputRule(/--$/, '—')]);
   if (!french) return rules;
   const charBefore = (state, pos) => { const $p = state.doc.resolve(pos); return $p.parentOffset > 0 ? $p.parent.textBetween($p.parentOffset - 1, $p.parentOffset, null, '\ufffc') : ''; };
   return rules.concat([

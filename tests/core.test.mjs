@@ -2,6 +2,7 @@
 // Lancer : node tests/core.test.mjs
 import assert from 'node:assert/strict';
 import * as C from '../core.js';
+import * as A from '../agenda.js';
 
 // Dates
 assert.equal(C.addDays('2026-03-28', 2), '2026-03-30'); // passage heure d'été
@@ -27,6 +28,42 @@ assert.deepEqual(C.streak(st, '2026-11-25'), { count: 5, includesToday: true });
 st.journal['2026-11-18'] = [{ n: 'lecture' }];
 assert.equal(C.streak(st, '2026-11-25').count, 6);
 assert.equal(C.bestStreak(st, '2026-11-25'), 6);
+// Ajouter le samedi ne rejuge pas les samedis passés : la série ne retombe pas (state.daysFrom)
+{
+  const day = k => [k, 1];
+  const weeks = { writingDays: [1, 2, 3, 4, 5], trackedSince: '2026-12-07', pauses: [], rework: {}, cuts: {}, journal: {}, time: {},
+    activity: Object.fromEntries(['07', '08', '09', '10', '11', '14', '15', '16', '17', '18'].map(d => day(`2026-12-${d}`))) };
+  const before = C.streak(weeks, '2026-12-21').count;                                   // lundi 21, rien encore aujourd'hui
+  const added = { ...weeks, writingDays: [1, 2, 3, 4, 5, 6], daysFrom: ['', '', '', '', '', '', '2026-12-21'] };
+  assert.deepEqual([before, C.streak(added, '2026-12-21').count, C.bestStreak(added, '2026-12-21')], [10, 10, 10]);
+  assert.equal(C.streak({ ...added, daysFrom: [] }, '2026-12-21').count, 0, 'sans ce repère, le samedi 19 coupait la série');
+  assert.equal(C.streak({ ...added, activity: { ...weeks.activity, '2026-12-21': 1 } }, '2026-12-28').count, 0, 'le samedi 26 compte, lui');
+}
+// Décocher un jour puis le recocher aussitôt ne pardonne pas les jours manqués
+{
+  const s = { writingDays: [1, 2, 3, 4, 5], daysFrom: [], slots: [], sessionTime: '09:00', sessionMinutes: 60 };
+  A.setWritingDays(s, [2, 3, 4, 5]);
+  A.setWritingDays(s, [1, 2, 3, 4, 5]);
+  assert.deepEqual(s.daysFrom, [], 'le lundi retrouve son passé');
+  A.setWritingDays(s, [1, 2, 3, 4, 5, 6]);
+  A.setWritingDays(s, [1, 2, 3, 4, 5]);
+  A.setWritingDays(s, [1, 2, 3, 4, 5, 6]);
+  assert.equal(s.daysFrom[6], C.todayKey(), 'un jour jamais coché avant ne compte que d\'aujourd\'hui');
+}
+// Le défi « séances » ne compte pas un jour ajouté qui ne fait pas partie de la cible
+{
+  const days = ['21', '22', '23', '24', '26'];
+  const cs = { writingDays: [1, 2, 3, 4, 5, 6], daysFrom: ['', '', '', '', '', '', '2026-12-27'], trackedSince: '2026-12-07', pauses: [], rework: {}, cuts: {}, journal: {}, time: {},
+    activity: Object.fromEntries(days.map(d => [`2026-12-${d}`, 1])) };
+  let seen = null;
+  for (let w = 0; w < 12 && !seen; w++) {
+    const shift = k => C.addDays(k, 7 * w);
+    const moved = { ...cs, daysFrom: cs.daysFrom.map(k => k && shift(k)), activity: Object.fromEntries(Object.entries(cs.activity).map(([k, v]) => [shift(k), v])) };
+    const c = C.weeklyChallenge(moved, shift('2026-12-27'), { dailyGoal: 1, perWeek: 4.2 });
+    if (c && c.id === 'seances') seen = c;
+  }
+  assert.deepEqual([seen.target, seen.value, seen.done], [5, 4, false], 'le samedi coché le dimanche ne remplace pas le vendredi manqué');
+}
 
 // Rythme
 const p1 = C.pace({ trackedSince: '2026-11-20', startDate: '2026-01-01', activity: { '2026-11-21': 5 } }, '2026-11-25', 100);
@@ -113,7 +150,64 @@ assert.ok(fc.trend > 2, 'on accélère : il y a quatre semaines le rythme était
 assert.equal(fc.gainToday, 0, 'rien écrit aujourd\'hui');
 assert.ok(fc.gainPerPage >= 3 && fc.gainPerPage <= 8, 'une page de plus aujourd\'hui avance la fin de quelques jours : ' + fc.gainPerPage);
 assert.equal(fc.writingDaysLeft, C.countWritingDays('2026-11-25', '2027-01-01', [1,2,3,4,5]));
-assert.equal(fc.dailyGoal, Math.max(0.5, Math.ceil(50 / fc.writingDaysLeft * 2) / 2));
+assert.equal(fc.dailyGoal, Math.round(50 / fc.writingDaysLeft * 10) / 10, 'l\'objectif du jour est le rythme à tenir, au dixième');
+{
+  // La part du jour se compte sur ce qui restait ce matin : elle ne fond pas à mesure qu'on écrit
+  const base = { trackedSince: '2026-11-20', activity: {}, deadline: '2026-12-31', marginDays: 0, writingDays: [1, 2, 3, 4, 5] };
+  const goal = (written, day) => C.forecast({ ...base, activity: { '2026-11-25': day } }, { total: 60, written: 20 + written }, '2026-11-25').dailyGoal;
+  assert.deepEqual([goal(0, 0), goal(1, 1), goal(2.4, 2.4)], [1.5, 1.5, 1.5], '40 pages, 27 jours');
+  // Un jour où l'on n'écrit pas d'habitude, tout ce qui est écrit allège les suivants
+  const off = day => C.forecast({ ...base, activity: { '2026-11-28': day } }, { total: 60, written: 20 + day }, '2026-11-28').perWritingDay;
+  assert.ok(off(5) < off(0) - 0.19, 'un samedi : ' + off(5));
+  // Très peu par jour : une demi-page, moins souvent
+  assert.equal(C.forecast({ ...base, deadline: '2027-12-31' }, { total: 60, written: 20 }, '2026-11-25').dailyGoal, 0.5);
+}
+{
+  // Les jours où l'on écrit, un par un : la semaine type, moins les pauses, plus les jours cochés
+  const s = { writingDays: [1, 2, 3, 4, 5], pauses: [{ from: '2026-12-21', to: '2026-12-31', kind: 'conges' }], extraDays: [], sessions: [] };
+  const n = () => C.countWritingDays('2026-11-25', '2026-12-31', s.writingDays, s.pauses, C.plusDays(s));
+  assert.equal(n(), 18);
+  assert.deepEqual([C.worksOn(s, '2026-11-25'), C.worksOn(s, '2026-11-28'), C.worksOn(s, '2026-12-22')], [true, false, false]);
+  assert.equal(C.toggleDay(s, '2026-11-28'), true, 'un samedi en plus');
+  assert.equal(C.toggleDay(s, '2026-12-22'), true, 'un jour au milieu des congés');
+  assert.deepEqual([n(), s.extraDays, s.pauses.length], [20, ['2026-11-28', '2026-12-22'], 1], 'les congés restent');
+  assert.equal(C.toggleDay(s, '2026-11-26'), false, 'un jeudi en moins');
+  assert.deepEqual([n(), s.pauses[0]], [19, { from: '2026-11-26', to: '2026-11-26', kind: 'autre' }]);
+  assert.equal(C.nthWritingDay('2026-11-26', 2, s.writingDays, s.pauses, C.plusDays(s)), '2026-11-28', 'vendredi, puis ce samedi-là');
+  C.toggleDay(s, '2026-11-26'); C.toggleDay(s, '2026-11-28'); C.toggleDay(s, '2026-12-22');
+  assert.deepEqual([n(), s.extraDays, s.pauses.length], [18, [], 1], 'tout revient');
+  // Une séance posée à une date compte aussi, une seule fois, et s'en va avec le jour
+  s.sessions = [{ d: '2026-11-29', t: '10:00', m: 60 }, { d: '2026-11-27', t: '18:00', m: 60 }];
+  s.extraDays = ['2026-11-29'];
+  assert.deepEqual([n(), C.plusDays(s)], [19, ['2026-11-29']], 'le vendredi compte déjà');
+  C.toggleDay(s, '2026-11-29');
+  assert.deepEqual([n(), s.sessions.map(x => x.d)], [18, ['2026-11-27']]);
+  C.toggleDay(s, '2026-11-27');
+  assert.deepEqual([n(), s.sessions.length, C.worksOn(s, '2026-11-27')], [17, 0, false], 'un vendredi à son heure à soi, décoché');
+  // Un jour en plus ne se retourne jamais contre la série
+  const st = { writingDays: [1, 2, 3, 4, 5], pauses: [], journal: {}, trackedSince: '2026-11-02', activity: { '2026-11-19': 1, '2026-11-20': 1, '2026-11-23': 1 }, extraDays: ['2026-11-21'] };
+  assert.equal(C.streak(st, '2026-11-23').count, 3);
+  assert.deepEqual(C.cleanDays(['2026-12-02', 'x', '2026-12-02', '2020-01-01', null, '2026-12-01'], '2026-11-25'), ['2026-12-01', '2026-12-02']);
+}
+{
+  // Finir à temps : une date, un temps pour relire, des jours, et les pages par jour
+  const s = { workType: 'memoire', trackedSince: '2026-11-20', activity: {}, deadline: '2027-01-29', marginDays: 7, writingDays: [1, 2, 3, 4, 5], pauses: [], extraDays: [], sessions: [], dailyGoal: 4 };
+  const t = { total: 80, written: 30 };
+  let p = C.duePlan(s, t, '2026-11-25');
+  assert.deepEqual([p.is, p.end, p.proof, p.pages, p.days, p.tip], ['ok', '2027-01-22', 7, 50, 43, null]);
+  assert.ok(Math.abs(p.perDay - 50 / 43) < 1e-9);
+  // Peu de jours : la journée est lourde, et le samedi l'allège
+  p = C.duePlan({ ...s, writingDays: [3] }, t, '2026-11-25');
+  assert.deepEqual([p.days, p.tip.day], [9, 6]);
+  assert.ok(p.perDay > 5 && p.tip.perDay < 3);
+  // Tous les jours sont pris : il reste le temps de relecture
+  p = C.duePlan({ ...s, deadline: '2026-12-09', writingDays: [0, 1, 2, 3, 4, 5, 6] }, t, '2026-11-25');
+  assert.deepEqual([p.days, p.tip.margin], [8, 3]);
+  assert.equal(C.duePlan({ ...s, deadline: '2026-12-09', marginDays: 3, writingDays: [0, 1, 2, 3, 4, 5, 6] }, t, '2026-11-25').tip.margin, 1, 'puis la veille');
+  const is = extra => C.duePlan({ ...s, ...extra }, t, '2026-11-25').is;
+  assert.deepEqual([is({ deadline: null }), is({ deadline: '2026-11-01' }), is({ deadline: '2026-11-29', marginDays: 0, writingDays: [1] })], ['none', 'past', 'nodays']);
+  assert.deepEqual([C.duePlan(s, { total: 0, written: 0 }, '2026-11-25').is, C.duePlan(s, { total: 80, written: 80 }, '2026-11-25').is], ['empty', 'done']);
+}
 {
   // Trois pages aujourd'hui : la fin avance d'autant de jours que le dit « gainToday »
   const base = { trackedSince: '2026-10-01', activity: { '2026-11-21': 14, '2026-11-01': 14 } };
@@ -150,6 +244,48 @@ assert.equal(fcDone.status, 'done');
 const fcOver = C.forecast({ deadline: '2026-11-01', marginDays: 0 }, { total: 10, written: 2 }, '2026-11-25');
 assert.equal(fcOver.status, 'overdue');
 
+// Pas de verdict sans recul : ni date de fin, ni rythme annoncé, seulement ce qu'il faut tenir
+{
+  const today = '2026-11-25';
+  const T = { total: 150, written: 10 };
+  const st = (days, pages, more = {}) => ({ trackedSince: C.addDays(today, -(days - 1)), activity: { [C.addDays(today, -1)]: pages }, deadline: '2027-11-30', writingDays: [1, 2, 3, 4, 5], ...more });
+  const early = C.forecast(st(4, 10), T, today);
+  assert.deepEqual([early.pace.basis, early.status, early.projectedEnd, early.velocity, early.margin], ['early', 'nopace', null, 0, null], 'dix pages le quatrième jour ne font pas une prévision');
+  assert.ok(Math.abs(early.perWeek - 2.8) < 0.01, 'mais on dit ce qu\'il faut tenir, 140 pages en cinquante semaines : ' + early.perWeek);
+  assert.equal(C.forecast({ ...st(4, 10), deadline: null }, T, today).status, 'none');
+  assert.equal(C.forecast(st(13, 10), T, today).pace.basis, 'early', 'treize jours : pas encore');
+  assert.equal(C.forecast(st(14, 10), T, today).pace.basis, 'recent', 'deux semaines et quelques pages : oui');
+  assert.equal(C.forecast(st(14, 2), T, today).pace.basis, 'early', 'deux semaines, mais deux pages seulement');
+  assert.equal(C.forecast(st(28, 2), T, today).pace.basis, 'recent', 'un mois : on a le recul, même en écrivant peu');
+  // Qui a donné sa date de début a déjà un rythme moyen
+  assert.equal(C.forecast(st(4, 10, { startDate: '2026-03-01' }), { total: 150, written: 60 }, today).pace.basis, 'average');
+  assert.equal(C.forecast(st(4, 10, { startDate: '2026-11-15' }), { total: 150, written: 60 }, today).pace.basis, 'early', 'commencé il y a dix jours : trop court pour une moyenne');
+}
+// Le temps gardé pour relire suit le temps qui reste, sans dépasser l'usage du type d'écrit
+{
+  const today = '2026-11-25';
+  const proof = (left, more = {}) => C.proofDays({ deadline: C.addDays(today, left), ...more }, today);
+  assert.deepEqual([proof(400), proof(105), proof(50), proof(20), proof(4), proof(0), proof(-9)], [21, 21, 10, 4, 0, 0, 0]);
+  assert.deepEqual(['these', 'memoire', 'rapport', 'livre', 'autre'].map(workType => proof(400, { workType })), [21, 14, 7, 21, 7]);
+  assert.equal(proof(400, { marginDays: 42 }), 42, 'réglé à la main : respecté');
+  assert.equal(proof(400, { marginDays: 0 }), 0);
+  assert.equal(proof(20, { marginDays: 42 }), 4, 'réglé à la main, mais plus long que ce qui reste : on garde ce qui est possible');
+  assert.equal(C.proofDays({}, today), 0, 'sans échéance');
+  // Un rapport de 25 pages à rendre dans vingt jours : un rythme tenable, pas « 54 pages par jour »
+  const court = C.forecast({ workType: 'rapport', deadline: C.addDays(today, 20), writingDays: [1, 2, 3, 4, 5] }, { total: 25, written: 0 }, today);
+  assert.deepEqual([court.proof, court.writingEnd, court.status], [4, '2026-12-11', 'nopace']);
+  assert.ok(court.dailyGoal <= 2.5, 'objectif du jour : ' + court.dailyGoal);
+}
+// Le retard se dit par rapport à la date affichée ; mordre sur la relecture n'est pas être en retard
+{
+  const today = '2026-11-25';
+  const base = { trackedSince: '2026-10-01', activity: { '2026-11-21': 14, '2026-11-01': 14 }, writingDays: [1, 2, 3, 4, 5] };   // fin estimée : 19 février 2027
+  const at = deadline => { const f = C.forecast({ ...base, deadline, marginDays: 14 }, { total: 150, written: 100 }, today); return [f.status, f.margin, f.slack, f.late]; };
+  assert.deepEqual(at('2027-04-05'), ['ontrack', 31, 45, false]);
+  assert.deepEqual(at('2027-02-26'), ['behind', -7, 7, false], 'à temps, avec une semaine pour relire au lieu de deux');
+  assert.deepEqual(at('2027-01-29'), ['behind', -35, -21, true], 'trois semaines de retard sur le dépôt, pas cinq');
+}
+
 // Rétroplanning : intro & conclusion à la fin
 const chs = [
   { id: 'a', title: 'Introduction générale', remaining: 10 },
@@ -175,6 +311,10 @@ assert.ok(C.titleScore('Article 1', 'Article 12') < 0.55);
 assert.ok(C.titleScore('Article 1', 'Article 1 : Les effets du sommeil') >= 0.8);
 assert.ok(C.titleScore('Chapitre 3 - Méthodologie et terrain', 'Méthodologie et terrain') >= 0.95);
 assert.ok(C.titleScore('Revue de la littérature', 'Cadre théorique') < 0.3);
+assert.equal(C.titleScore('Chapitre 2 : Méthodologie', 'Méthodologie et terrain'), 0.75, 'la numérotation d\'un côté, un titre plus long de l\'autre');
+assert.ok(C.titleScore('Chapitre 2 : Méthodologie', 'Chapitre 2 : Résultats') < 0.55);
+for (const t of ['Bibliographie', 'VI. Bibliographie générale', 'Remerciements', 'Table des matières', 'Annexe A : guide d\'entretien', 'Résumé']) assert.equal(C.isSidePart(t), true, t);
+for (const t of ['Introduction', 'Les sources du droit', 'Notes de terrain : une méthode', 'Résultats']) assert.equal(C.isSidePart(t), t.startsWith('Notes'), t);
 
 // Répartition
 assert.deepEqual(C.distribute(10, [1, 1, 1]), [4, 3, 3]);
@@ -239,7 +379,7 @@ const sumWords = o => o.front + o.chapters.reduce((s, c) => s + c.words, 0);
   assert.equal(o.chapters[2].children[0].words, 1200, 'les sous-sous-titres comptent dans leur section');
   assert.equal(o.front, 40, 'le texte sous le titre de la thèse rejoint les pages liminaires');
   assert.equal(sumWords(o), s.reduce((a, x) => a + x.words, 0));
-  // Ancien découpage (fichiers déjà synchronisés avant la 3.1) : un seul chapitre, tout en sous-sections
+  // Ancien découpage (fichiers déjà synchronisés avant la 3.1) : un seul chapitre, tout en sous-parties
   const old = O.buildOutline(s, 0, 'legacy');
   assert.deepEqual(titles(old), ['Les ponts suspendus au XIXe siècle']);
   assert.equal(old.chapters[0].children.length, 4);
@@ -376,7 +516,7 @@ console.log('outline.js : plan de document OK');
   assert.match(V.plantSVG(5, { width: 130 }), /class="sc-plant"[^>]* width="130" height="173"/, 'taille écrite en clair pour les images');
   assert.match(V.plantImgHTML(5, 130), /^<img class="sc-plant" alt="" width="130" height="173" src="data:image\/svg\+xml,/);
   assert.match(V.plantCaption(0, true), /soif/);
-  assert.match(V.plantCaption(1, false), /^1 jour d'affilée/);
+  assert.match(V.plantCaption(1, false), /^1 jour de suite/);
   assert.match(V.plantCaption(30, false), /en fleur/);
   // Les livres : épaisseur bornée, proportionnelle à l'objectif
   assert.equal(V.bookWidth(0), 30);
@@ -447,12 +587,14 @@ console.log('visuals.js : dessins OK');
 ------------------------------------------------------------ */
 {
   const H = await import('../humour.js');
+  const { PROGNOSIS } = await import('../phrases.js');
   const base = { hasEnd: true, basis: 'recent', daysToEnd: 300, velocity: 4, trend: 0, gainToday: 0 };
   const moods = c => H.prognosisMoods({ ...base, ...c }).join('+');
   assert.equal(moods({ status: 'done' }), 'done');
   assert.equal(moods({ status: 'behind', margin: -40, paused: true }), 'paused', 'en pause, on ne parle pas de retard');
   assert.equal(moods({ status: 'nopace', hasEnd: false }), 'none');
-  assert.equal(moods({ status: 'behind', margin: -40, basis: 'early' }), 'early', 'les premiers jours, l\'estimation reste modeste');
+  assert.equal(moods({ status: 'nopace', hasEnd: false, basis: 'early' }), 'early', 'les premiers jours, le Journal observe');
+  assert.equal(moods({ status: 'behind', margin: -9, tight: true }), 'tight', 'à temps, mais juste');
   assert.equal(moods({ status: 'ontrack', margin: 90 }), 'ahead_big');
   assert.equal(moods({ status: 'ontrack', margin: 12 }), 'ahead');
   assert.equal(moods({ status: 'ontrack', margin: 0 }), 'exact');
@@ -471,7 +613,7 @@ console.log('visuals.js : dessins OK');
   assert.equal(moods({ status: 'behind', margin: -62, trend: -1.2, gainToday: 9 }), 'gain');
   assert.equal(moods({ status: 'ontrack', margin: 12, trend: 1.2, gainToday: 9 }), 'gain+ahead+faster');
   // Une phrase pour chaque registre, la même toute la journée, typographiée, sans tiret d'incise
-  for (const [mood, lines] of Object.entries(H.PROGNOSIS)) {
+  for (const [mood, lines] of Object.values(PROGNOSIS).flatMap(Object.entries)) {
     assert.ok(lines.length >= 1, mood);
     for (const l of lines) {
       assert.ok(l.length > 20 && l.length <= 110, `${mood} : « ${l} » (${l.length} signes)`);
@@ -481,7 +623,7 @@ console.log('visuals.js : dessins OK');
   const c = { ...base, status: 'behind', margin: -62 };
   const line = H.prognosisLine(c, '2026-11-26');
   assert.equal(line, H.prognosisLine(c, '2026-11-26'));
-  assert.ok(H.PROGNOSIS.behind.map(H.typo).includes(line));
+  assert.ok(H.prognosisPool(['behind']).includes(line));
   const week = new Set(Array.from({ length: 14 }, (_, i) => H.prognosisLine(c, C.addDays('2026-11-26', i))));
   assert.ok(week.size >= 2, 'la phrase change d\'un jour à l\'autre');
   assert.match(H.prognosisLine({ ...base, status: 'none' }, '2026-11-27'), /\u00A0[:?»]|^[^:?»]*$/, 'espaces insécables à la française');
@@ -530,8 +672,8 @@ console.log('humour.js : pronostic OK');
   assert.equal(C.isActiveDay(jk, '2026-11-25'), false);
   assert.equal(C.isExcusedDay(jk, '2026-11-25'), true);
   assert.deepEqual(C.streak(jk, '2026-11-26'), { count: 2, includesToday: true });
-  assert.equal(C.jokersInWeek(jk.journal, '2026-11-27'), 1);
-  assert.equal(C.jokersInWeek(jk.journal, '2026-11-30'), 0, 'un joker par semaine : le compteur repart le lundi');
+  assert.equal(C.jokersInWeek(jk, '2026-11-27'), 1);
+  assert.equal(C.jokersInWeek(jk, '2026-11-30'), 0, 'un joker par semaine : le compteur repart le lundi');
   // Le genre voyage aussi dans « s » : une ancienne version, qui efface « k », ne le fait pas perdre
   assert.equal(C.kindTag('joker'), '~joker');
   assert.equal(C.entryKind({ p: 0, k: 'terrain' }), 'terrain');
@@ -577,6 +719,14 @@ console.log('humour.js : pronostic OK');
   assert.equal(find('suite', full, '2026-11-25').done, true);
   assert.equal(find('journal', full, '2026-11-27').done, true);
   assert.equal(find('record', full, '2026-11-27'), null, 'pas de record à battre sans semaine passée');
+  // Arrivée un jeudi : le défi se mesure à ce qui reste de la semaine, et peut toujours être tenu
+  for (let w = 0; w < 14; w++) {
+    const thu = C.addDays('2026-11-26', 7 * w);
+    const c = C.weeklyChallenge({ writingDays: WD, trackedSince: thu, activity: {}, journal: {} }, thu, { dailyGoal: 1, perWeek: 5 });
+    assert.ok(['seances', 'pages', 'journal'].includes(c.id) && c.target === 2, `${c.id} : ${c.target}`);
+    assert.equal(C.weeklyChallenge({ writingDays: WD, trackedSince: thu, activity: {}, journal: {} }, C.addDays(thu, 1), { dailyGoal: 1, perWeek: 5 }).id, c.id, 'le même le lendemain');
+  }
+  assert.equal(C.weeklyChallenge({ writingDays: WD, trackedSince: '2026-11-28', activity: {}, journal: {} }, '2026-11-28', null), null, 'arrivée le samedi, sans écrire le week-end : à lundi');
   // Semaine entière de terrain : pas de défi
   assert.equal(C.weeklyChallenge({ ...cs, pauses: [{ from: '2026-11-23', to: '2026-11-29', kind: 'terrain' }] }, '2026-11-25', null), null);
 }
@@ -986,7 +1136,7 @@ console.log('zip.js : projet zippé OK');
   assert.deepEqual(O.guessHeadings(restart).filter(Boolean), [1, 2, 2, 2, 1, 2, 1],
     'la numérotation qui repart à 1 dans chaque chapitre désigne ses sections ; une conclusion entre deux chapitres appartient au premier, la dernière est générale');
 
-  // Styles posés au hasard (« Titre 1 » sur les sous-sections) : la numérotation rétablit la hiérarchie
+  // Styles posés au hasard (« Titre 1 » sur les sous-parties) : la numérotation rétablit la hiérarchie
   const messy = [{ level: 2, title: 'I. Bibliographie' }, { level: 3, title: 'I.1 Les microalgues' }, { level: 1, title: 'I.1.1 Définition' }, { level: 1, title: 'I.1.2 Classification' },
     { level: 4, title: 'Transfert cyclique' }, { level: 3, title: 'I.2 Réactions' }, { level: 2, title: 'II. Matériel et méthodes' }, { level: 3, title: 'II.1 Souche' }];
   assert.deepEqual(O.relevelByNumbering(messy), [1, 2, 3, 3, 4, 2, 1, 2]);
@@ -1347,17 +1497,38 @@ console.log('formats.js : autres formats OK');
   assert.equal(C.nextSession(st, at('2026-12-23', 10, 30)).day, '2026-12-23', 'pas encore finie');
   assert.equal(C.nextSession(st, at('2026-12-23', 10, 31)).day, '2026-12-26', 'finie : la suivante, par-dessus la pause');
   assert.equal(C.nextSession({ ...st, sessions: [], pauses: [{ from: '2026-12-20', to: '2027-06-30', kind: 'autre' }] }, at('2026-12-23', 8)), null, 'une longue pause : rien à annoncer');
+  assert.equal(C.nextSession(st, at('2026-12-23', 8), true).day, '2026-12-26', 'déjà faite ce matin : on annonce la suivante');
+  // Tant que personne n'a demandé de séances, aucune n'est annoncée à 9 h ; celles posées à une date restent
+  const none = { ...st, sessionsOn: false };
+  assert.deepEqual([C.sessionOn(none, '2026-12-21'), C.sessionOn(none, '2026-12-26').time], [null, '10:00']);
+  assert.equal(C.nextSession(none, at('2026-12-21', 8)).day, '2026-12-26');
+  assert.equal(C.nextSession({ ...none, sessions: [] }, at('2026-12-21', 8)), null);
+  // L'heure proposée avec un défi : la sienne, sinon celle où l'on commence d'habitude, sinon maintenant
+  assert.equal(C.likelyHour({ ...st, sessionsOn: true }, at('2026-12-21', 20, 12)), '09:00');
+  assert.equal(C.likelyHour(none, at('2026-12-21', 20, 12)), '20:30');
+  assert.equal(C.likelyHour(none, at('2026-12-21', 20, 0)), '20:00');
+  assert.deepEqual([C.likelyHour(none, at('2026-12-21', 3, 40)), C.likelyHour(none, at('2026-12-21', 23, 50))], ['07:00', '22:00'], 'jamais au milieu de la nuit');
+  const night = { ...none, time: { '2026-12-01': [77000, 79000], '2026-12-02': [75900, 78000], '2026-12-03': [36000, 37000], '2026-12-04': [77400, 80000] } };
+  assert.equal(C.likelyHour(night, at('2026-12-21', 14, 5)), '21:30', 'on écrit le soir : on propose le soir');
+  assert.equal(C.likelyHour({ ...none, time: { '2026-12-01': [77000, 79000] } }, at('2026-12-21', 14, 5)), '14:30', 'une seule fois ne fait pas une habitude');
   // Ce qui est lu dans la base est remis d'aplomb : une séance par jour, dans l'ordre, des durées raisonnables
   assert.deepEqual(C.cleanSessions([
     { d: '2026-12-30', t: '14:00', m: 120 }, { d: '2026-12-26', t: '10:00', m: 5 }, { d: '2026-12-30', t: '15:00', m: 9999 },
     { d: '2026-02-30', t: '10:00', m: 60 }, { d: '2026-12-27', t: '25:00', m: 60 }, { d: '2026-01-05', t: '09:00', m: 60 }, null, 'x', { d: '2026-12-28', t: '08:00' },
-  ], '2026-12-23'), [{ d: '2026-12-26', t: '10:00', m: 15 }, { d: '2026-12-28', t: '08:00', m: 90 }, { d: '2026-12-30', t: '15:00', m: 480 }]);
+  ], '2026-12-23'), [{ d: '2026-12-26', t: '10:00', m: 10 }, { d: '2026-12-28', t: '08:00', m: 90 }, { d: '2026-12-30', t: '15:00', m: 480 }]);
   assert.deepEqual(C.cleanSessions(undefined), []);
   assert.deepEqual(C.cleanDates([
     { d: '2027-01-14', t: '14:00', n: '  Comité   de suivi ' }, { d: '2027-01-14', t: '', n: 'Rendu du chapitre 2' }, { d: '2026-12-30', t: 'midi', n: 'Appel' },
     { d: 'demain', t: '', n: 'x' }, { d: '2027-01-02', t: '', n: '   ' }, { d: '2027-01-02' }, 3,
   ]), [{ d: '2026-12-30', t: '', n: 'Appel' }, { d: '2027-01-14', t: '', n: 'Rendu du chapitre 2' }, { d: '2027-01-14', t: '14:00', n: 'Comité de suivi' }]);
   assert.deepEqual(C.cleanDates('x'), []);
+  // Ce qui est déjà dans l'agenda de la personne : des empreintes, un jour, un chemin ; le reste est écarté
+  const none2 = { d: '', v: '', s: [], k: [], w: null };
+  assert.deepEqual([C.cleanSent(null), C.cleanSent('x'), C.cleanSent([1])], [none2, none2, none2]);
+  assert.deepEqual(C.cleanSent({ d: '2026-12-24', v: 'google', s: ['abc12', 'PAS BON', 4], k: ['-z9', '<b>'], w: { d: '2026-12-24', v: 'fichier', k: ['q1'], n: 'x'.repeat(300) }, autre: 1 }),
+    { d: '2026-12-24', v: 'google', s: ['abc12'], k: ['-z9'], w: { d: '2026-12-24', v: 'fichier', k: ['q1'], n: 'x'.repeat(200) } });
+  assert.equal(C.cleanSent({ d: '2026-12-24', v: 'google', w: { d: '2026-12-24', v: 'google', k: [] } }).w, null, 'rien d\'ouvert : rien à attendre');
+  assert.equal(C.cleanSent({ d: 'hier', v: 'pigeon' }).d + C.cleanSent({ d: 'hier', v: 'pigeon' }).v, '');
   // En toutes lettres
   assert.equal(A.sayDays([1, 2, 3, 4, 5]), 'du lundi au vendredi');
   assert.equal(A.sayDays([0, 1, 2, 3, 4, 5, 6]), 'tous les jours');
@@ -1728,7 +1899,8 @@ console.log('prints.js : empreintes OK');
   assert.deepEqual(day, [32400, 33600, 50400, 51000]);
   assert.deepEqual(L.timeAdd(day, 32500, 33000), day, 'le même moment, vu par un autre appareil');
   assert.equal(L.timeTotal(day), 1800);
-  assert.deepEqual(L.timeAdd([50400, 51000, 32400, 'x', 10, 5, 3600, 7200], 90000, 99999), [3600, 7200, 50400, 51000], 'liste abîmée : ce qui est lisible, remis en ordre');
+  assert.deepEqual(L.timeAdd([50400, 51000, 32400, 'x', 10, 5, 3600, 7200], 110000, 119999), [3600, 7200, 50400, 51000], 'liste abîmée : ce qui est lisible, remis en ordre');
+  assert.deepEqual(L.timeAdd([84600, 86400], 86400, 119999), [84600, 108000], 'une soirée peut déborder après minuit, jusqu\'à six heures');
   assert.deepEqual(L.timeAdd(null, 10, 10), []);
   // ── Parties hors suivi : la bibliographie ne compte pas, la fin du dernier chapitre si
   {
@@ -1824,10 +1996,9 @@ console.log('prints.js : empreintes OK');
 }
 console.log('live.js : suivi en direct OK');
 
-// ── Le type d'écrit : mots, activités, modèles (work.js) et humour par public (humour.js) ──────────
+// ── Le type d'écrit : mots, activités, modèles (work.js) ──────────────────────────────────────────
 {
   const Wk = await import('../work.js');
-  const H = await import('../humour.js');
   const C = await import('../core.js');
 
   assert.deepEqual(Wk.WORK_TYPES, ['these', 'memoire', 'rapport', 'livre', 'autre']);
@@ -1838,7 +2009,6 @@ console.log('live.js : suivi en direct OK');
   assert.equal(th.dl.date, 'date de dépôt');
   assert.equal(th.reader.sentLabel, 'Chez la direction');
   assert.equal(th.reader.sendPages, 'Envoyer mes pages à ma direction');
-  assert.equal(th.marginDl, 'Marge avant le dépôt');
   // Chaque type a tous les mots, et aucun mot de thèse là où il n'a rien à faire
   const keys = Object.keys(th);
   for (const t of Wk.WORK_TYPES) {
@@ -1854,7 +2024,6 @@ console.log('live.js : suivi en direct OK');
   assert.equal(Wk.wordsFor('memoire').dl.n, 'rendu');
   assert.equal(Wk.wordsFor('rapport').reader.my, 'mon tuteur ou ma tutrice');
   assert.equal(Wk.wordsFor('livre').dl.the, 'l\'échéance');
-  assert.equal(Wk.wordsFor('livre').marginDl, 'Marge avant l\'échéance');
 
   // Activités : la thèse garde sa liste, à l'identique ; les autres ont la leur, sans genre inconnu de core.js
   assert.deepEqual(Wk.kindChoices('these', C.ENTRY_KINDS).map(x => x[1]),
@@ -1890,52 +2059,119 @@ console.log('live.js : suivi en direct OK');
   }
   assert.deepEqual(Wk.templatesFor('').map(t => t.index), [0, 1, 2]);
 
-  // Humour : la thèse ne change pas d'une virgule
-  H.setWorkType('');
-  assert.equal(H.footnotesFor().length, H.QUOTES.length + H.DICTIONARY.length);
-  assert.deepEqual(H.bingoCases(), H.BINGO);
-  assert.equal(H.gradeFor(0), "Doctorant·e en phase d'incubation");
-  assert.equal(H.gradeFor(100), 'Docteur·e en puissance (restent les corrections)');
-  assert.equal(H.bingoTitle(), 'Le bingo du doctorant');
-  assert.equal(H.milestoneLine(75), 'Trois quarts. On commence à entendre le pot de thèse.');
-  assert.equal(H.bingoScore([0, 1, 2, 3, 4, 5, 6, 7, 8]).text, 'Grille complète. Semaine de doctorat parfaitement normale.');
-  assert.match(H.todayLine({ done: 0, goal: 2, hasDeadline: true, weekday: 2 }), /tenir votre dépôt/);
-  assert.match(H.promoLead(12, 96), /^12 doctorant·es sont inscrit·es dans la promo\. Cette semaine, 96 pages ont été noircies\. Soit 0,4 thèse, à peu près\.$/);
-  assert.equal(H.promoLead(0, 0), 'La salle des doctorants est encore vide. Il faut bien que quelqu\'un allume la lumière.');
-  assert.deepEqual(H.pseudonymsFor(), H.PSEUDONYMS);
-  const gridThese = H.bingoGrid('2026-S48');
+}
+console.log('work.js : types d\'écrit OK');
 
+// ── Les phrases (phrases.js) et leur choix (humour.js) : selon ce que l'on écrit, et où l'on en est ─────
+{
+  const H = await import('../humour.js');
+  const T = await import('../phrases.js');
+  const { WORK_TYPES: TYPES, wordsFor } = await import('../work.js');
+  const C = await import('../core.js');
+  // Les mots qui ne parlent qu'aux thèses, puis qu'à l'université
   const DOCT = /(?:^|[^a-zà-ÿ])th[èe]se|doctora|docteur|thésard|pot de thèse/i;
-  const UNIV = /direct(?:eur|rice|ion)|soutenance|(?:^|[^a-zà-ÿ])labo|colloque|jury/i;
-  for (const t of ['memoire', 'rapport', 'livre', 'autre']) {
-    H.setWorkType(t);
-    const notes = H.footnotesFor();
-    assert.ok(notes.length >= 30, `${t} : au moins trente notes (${notes.length})`);
-    const cases = H.bingoCases();
-    assert.ok(cases.length >= 24, `${t} : au moins vingt-quatre cases de bingo (${cases.length})`);
-    assert.equal(new Set(cases).size, cases.length, `${t} : pas de case en double`);
-    assert.equal(new Set(notes).size, notes.length, `${t} : pas de note en double`);
-    for (const x of notes.concat(cases)) {
-      assert.ok(!DOCT.test(x), `${t} : rien qui ne parle que de thèse (« ${x} »)`);
-      if (t !== 'memoire') assert.ok(!UNIV.test(x), `${t} : rien qui ne parle que d'université (« ${x} »)`);
+  const UNIV = /direct(?:eur|rice|ion)|soutenance|(?:^|[^a-zà-ÿ])labo(?![a-z])|colloque|séminaire|jury|Zotero|(?:^|[^A-Za-zÀ-ÿ])BU(?![A-Za-z])|partiel/i;
+  const every = (x, at = '') => (typeof x === 'string' ? [[at, x]] : Object.entries(x).flatMap(([k, v]) => every(v, `${at}.${k}`)));
+
+  // Chaque phrase est rangée pour des gens qui la comprendront
+  const byWho = { NOTES: 150, CAPTIONS: 75, PROGNOSIS: 110, GHOSTS: 150, BINGO: 50, MILESTONES: 110, STREAKS: 110, GRADES: 60, PSEUDONYMS: 30, RANKS: 40 };
+  for (const [name, most] of Object.entries(byWho)) {
+    for (const [who, book] of Object.entries(T[name])) {
+      assert.ok(['tous', 'fac', '', ...TYPES].includes(who), `${name}.${who} : quelqu'un que l'on connaît`);
+      for (const [at, t] of every(book, `${name}.${who}`)) {
+        assert.ok(t.length > 1 && t.length <= most, `${at} : ${t.length} signes, « ${t} »`);
+        assert.ok(!/[—–]| - |[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(t), `ni tiret ni émoji : « ${t} »`);
+        if (who !== 'these' && who !== 'fac') assert.ok(!DOCT.test(t), `${at}, rien qui ne parle que de thèse : « ${t} »`);
+        if (!['these', 'fac', 'memoire'].includes(who)) assert.ok(!UNIV.test(t), `${at}, rien qui ne parle que d'université : « ${t} »`);
+      }
     }
-    const grid = H.bingoGrid('2026-S48');
-    assert.equal(grid.length, 9);
-    assert.equal(new Set(grid).size, 9);
-    assert.deepEqual(H.bingoGrid('2026-S48'), grid, 'même grille pour tout le monde, toute la semaine');
-    assert.notDeepEqual(grid, gridThese);
-    for (const p of [0, 1, 10, 25, 40, 50, 65, 80, 95, 100]) assert.ok(!DOCT.test(H.gradeFor(p)) && H.gradeFor(p).length > 8, `${t} : grade à ${p} %`);
-    for (const ms of [25, 50, 75, 100]) assert.ok(H.milestoneLine(ms) && !DOCT.test(H.milestoneLine(ms)), `${t} : palier ${ms}`);
-    for (const n of [3, 7, 14, 30, 45]) assert.ok(!/labo/.test(H.streakLine(n)));
-    assert.ok(!DOCT.test(H.todayLine({ restDay: true, done: 0, goal: 1 })));
-    assert.ok(!/dépôt/.test(H.todayLine({ done: 0, goal: 2, hasDeadline: true, weekday: 2 })));
-    assert.ok(!DOCT.test(H.bingoTitle()) && !/doctor/i.test(H.bingoTitle()));
-    assert.ok(!/doctor/i.test(H.bingoScore([0, 1, 2, 3, 4, 5, 6, 7, 8]).text));
-    assert.ok(H.ghostLines().length >= 3 && H.ghostLines().every(x => !/colloque/.test(x)));
-    assert.ok(H.pseudonymsFor().length >= 18 && H.pseudonymsFor().every(x => x.length >= 2 && x.length <= 30), `${t} : pseudonymes admis par les règles`);
-    assert.ok(!/doctor/i.test(H.promoLead(3, 12, t)) && !/doctor/i.test(H.promoLead(0, 0, t)));
-    // Le pronostic a une phrase pour chaque situation, sans mot de thèse
-    const cases2 = [
+  }
+  for (const [at, t] of [...every(T.DAY_LINES, 'DAY_LINES'), ...every(T.IDEAS, 'IDEAS')]) assert.ok(!DOCT.test(t) && !UNIV.test(t) && t.length <= (at.startsWith('.') || at.startsWith('IDEAS') ? 30 : 110), `${at} : « ${t} »`);
+
+  // L'étape se lit comme à l'écran : « 80 pages sur 80 », tout est écrit
+  for (const [w, t, stage] of [[0, 100, 'depart'], [0, 0, 'depart'], [5, 0, 'debut'], [0.5, 100, 'debut'], [24.9, 100, 'debut'], [25, 100, 'milieu'], [74.9, 100, 'milieu'], [75, 100, 'fin'],
+    [99.9, 100, 'fin'], [99.96, 100, 'relecture'], [100, 100, 'relecture'], [120, 100, 'relecture'], [NaN, 100, 'depart']]) assert.equal(H.stageOf(w, t), stage, `${w} sur ${t}`);
+  H.setMoment({ stage: 'ailleurs' });
+  assert.equal(H.stageNow(), 'depart');
+
+  const days = n => Array.from({ length: n }, (_, i) => C.addDays('2026-12-16', i));
+  const weeks = ['2026-S51', '2026-S52', '2026-S53', '2027-S01', '2027-S02', '2027-S03'];
+  const grids = {};
+  for (const t of TYPES) {
+    H.setWorkType(t);
+    const nows = [];
+    for (const stage of H.STAGES) {
+      H.setMoment({ stage });
+      const on = `${t}, ${stage}`;
+      // La note du jour : assez de choix, jamais deux fois la même en un mois, une phrase de l'étape un jour sur deux
+      const { now, always } = H.notesFor();
+      assert.ok(now.length >= 15 && always.length >= 28, `${on} : ${now.length} notes de l'étape, ${always.length} autres`);
+      assert.equal(new Set([...now, ...always]).size, now.length + always.length, `${on} : pas de note en double`);
+      const month = days(30).map(H.footnoteOfDay);
+      assert.equal(new Set(month).size, 30, `${on} : trente jours, trente notes`);
+      assert.deepEqual(days(30).map(H.footnoteOfDay), month, 'la même pour tout le monde');
+      assert.equal(month.filter(x => now.map(H.typo).includes(x)).length, 15);
+      nows.push(...now);
+      const other = H.otherFootnote(month[0]);
+      assert.ok(other !== month[0] && now.concat(always).map(H.typo).includes(other));
+      // Le bingo : deux cases pour tout le monde, quatre du type d'écrit, trois de l'étape. D'une semaine à l'autre, aucune ne revient.
+      const { all, mine, now: here } = H.bingoCases();
+      const cells = [...all, ...mine, ...here];
+      assert.equal(new Set(cells).size, cells.length, `${on} : pas de case en double (${cells.filter((x, i) => cells.indexOf(x) !== i)})`);
+      const six = weeks.map(w => H.bingoGrid(w));
+      grids[on] = six[0];
+      six.forEach((g, i) => {
+        assert.equal(new Set(g).size, 9, `${on} : neuf cases différentes`);
+        assert.deepEqual([all, mine, here].map(l => g.filter(x => l.map(H.typo).includes(x)).length), [2, 4, 3], on);
+        assert.deepEqual(H.bingoGrid(weeks[i], t, stage), g, 'même grille pour qui écrit la même chose, au même point');
+        if (i) assert.deepEqual(g.filter(x => six[i - 1].includes(x)), [], `${on} : ${weeks[i]} ne répète pas ${weeks[i - 1]}`);
+      });
+      // L'image à partager : une autre phrase à chaque fois, et qui va avec l'avancée
+      const share = { depart: 0, debut: 10, milieu: 40, fin: 80, relecture: 100 }[stage];
+      const said = Array.from({ length: 6 }, () => H.captionFor(share, 100));
+      assert.equal(new Set(said).size, 6, `${on} : six légendes de suite, six phrases`);
+      assert.ok(H.postIdea('2026-12-16').length > 5);
+    }
+    assert.equal(new Set(nows).size, nows.length, `${t} : une étape ne reprend pas les notes d'une autre`);
+    // Après une absence, un mot de retour ; à trois semaines de l'échéance, elle s'invite
+    H.setMoment({ stage: 'milieu', back: true });
+    const back = H.notesFor().now;
+    assert.ok(back.length >= 8 && !back.some(x => nows.includes(x)) && days(8).every(d => back.map(H.typo).includes(H.footnoteOfDay(d))), `${t} : de retour`);
+    const keyBack = H.noteKey();
+    H.setMoment({ stage: 'milieu', soon: true });
+    assert.ok(H.notesFor().now.length >= 25 && H.noteKey() !== keyBack);
+
+    // La ligne du jour
+    H.setMoment({ stage: 'milieu' });
+    const day = { done: 0, goal: 2, restDay: false, idleDays: 0, streak: 0, hasDeadline: false, weekday: 3, day: '2026-12-16' };
+    assert.equal(H.todayLine(day), '', 'rien à dire : la jauge suffit');
+    assert.equal(H.todayLine({ ...day, hasDeadline: true }), `Objectif calculé pour ${wordsFor(t).dl.keep}.`);
+    assert.match(H.todayLine({ ...day, done: 2 }), /^Objectif du jour atteint\. .{10,}/);
+    assert.match(H.todayLine({ ...day, idleDays: 5 }), /5 jours/);
+    assert.match(H.todayLine({ ...day, idleDays: 20 }), /20 jours/);
+    assert.match(H.todayLine({ ...day, streak: 6 }), /6 jours/);
+    for (const x of [day, { ...day, restDay: true }, { ...day, done: 2 }, { ...day, idleDays: 20 }, { ...day, streak: 9 }]) for (const d of days(6)) assert.ok(!/[{}]|undefined/.test(H.todayLine({ ...x, day: d })), 'aucun trou dans la phrase');
+    H.setMoment({ stage: 'depart' });
+    assert.ok(H.todayLine(day).length > 15, 'un mot pour commencer');
+    H.setMoment({ stage: 'relecture' });
+    for (const x of [day, { ...day, done: 3 }, { ...day, idleDays: 20 }, { ...day, restDay: true, hasDeadline: true }]) assert.match(H.todayLine(x), /relecture/, 'tout est écrit : on ne demande plus de pages');
+
+    // Grades, paliers, séries, pseudonymes, promo
+    assert.equal(new Set(T.GRADES[t]).size, T.GRADE_STEPS.length);
+    for (const ms of [25, 50, 75, 100]) assert.ok(H.milestoneLine(ms).length > 20);
+    for (const n of [3, 7, 14, 30, 45]) assert.match(H.streakLine(n), new RegExp(`^${n} jours de suite\\.`));
+    assert.ok(H.ghostLines().length >= 3);
+    const names = H.pseudonymsFor();
+    assert.ok(names.length >= 18 && new Set(names).size === names.length && names.every(x => x.length >= 2 && x.length <= 30), `${t} : pseudonymes admis par les règles`);
+    assert.deepEqual([H.rankTitle(1, 5, t), H.rankTitle(4, 5, t), H.rankTitle(1, 0, t)], ['major de promo cette semaine', '', '']);
+    assert.ok(H.rankTitle(2, 5, t));
+    if (t !== 'these') {
+      const loose = [H.bingoTitle(), H.bingoScore([0, 1, 2, 3, 4, 5, 6, 7, 8]).text, H.promoLead(3, 12, t), H.promoLead(0, 0, t)];
+      assert.ok(loose.every(x => !DOCT.test(x) && !/doctor/i.test(x)), loose.join(' | '));
+    }
+
+    // Le pronostic a une phrase pour chaque situation, qui change d'un jour à l'autre
+    for (const c of [
       { status: 'done' }, { paused: true }, { hasEnd: false }, { status: 'ontrack', hasEnd: true, basis: 'early' },
       { status: 'ontrack', hasEnd: true, margin: 5, daysToEnd: 200 }, { status: 'ontrack', hasEnd: true, margin: 90, daysToEnd: 200 },
       { status: 'ontrack', hasEnd: true, margin: 0, daysToEnd: 200 }, { status: 'behind', hasEnd: true, margin: -10, daysToEnd: 200 },
@@ -1943,23 +2179,38 @@ console.log('live.js : suivi en direct OK');
       { status: 'overdue', hasEnd: true, margin: -10, daysToEnd: 100 }, { status: 'nopace', hasEnd: true, daysToEnd: 300 },
       { status: 'nopace', hasEnd: true, daysToEnd: 2000 }, { status: 'behind', hasEnd: true, margin: -10, daysToEnd: 20, gainToday: 2 },
       { status: 'ontrack', hasEnd: true, margin: 5, daysToEnd: 200, velocity: 5, trend: 2 }, { status: 'behind', hasEnd: true, margin: -50, daysToEnd: 200, velocity: 2, trend: -2 },
-    ];
-    for (const c of cases2) for (let d = 1; d <= 14; d++) {
-      const line = H.prognosisLine({ gainToday: 0, ...c }, `2027-02-${String(d).padStart(2, '0')}`);
-      assert.ok(line, `${t} : une phrase pour ${JSON.stringify(c)}`);
-      assert.ok(!DOCT.test(line), `${t} : « ${line} »`);
-      if (t !== 'memoire') assert.ok(!UNIV.test(line) && !/TD/.test(line), `${t} : « ${line} »`);
+    ]) {
+      const said = days(14).map(d => H.prognosisLine({ gainToday: 0, ...c }, d));
+      const pool = H.prognosisPool(H.prognosisMoods({ gainToday: 0, ...c }));
+      assert.ok(said.every(x => pool.includes(x)), `${t} : une phrase pour ${JSON.stringify(c)}`);
+      assert.equal(new Set(said).size, Math.min(14, new Set(pool).size), 'toutes passent avant qu\'une revienne');
     }
   }
+  // Rien n'est écrit : pas de sommaire, pas de chapitre supprimé, pas de faute à corriger
+  for (const t of TYPES) {
+    const { all, mine, now } = H.bingoCases(t, 'depart');
+    for (const x of [...all, ...mine, ...now]) assert.ok(!/sommaire|supprimé|chapitre|coquille|annexes|relu trois/.test(x), `${t}, au départ : « ${x} »`);
+    for (const x of [...H.bingoCases(t, 'relecture').all, ...H.bingoCases(t, 'relecture').mine]) assert.ok(!/au lieu d'écrire|page de garde|plan détaillé/.test(x), `${t}, en relecture : « ${x} »`);
+  }
+  assert.equal(new Set(Object.values(grids).map(g => g.slice().sort().join('|'))).size, 25, 'une grille par type d\'écrit et par étape');
+
+  // Les mots de la thèse n'ont pas bougé
+  H.setWorkType('');
+  H.setMoment({ stage: 'milieu' });
+  assert.equal(H.gradeFor(0), "Doctorant·e en phase d'incubation");
+  assert.equal(H.gradeFor(100), 'Docteur·e en puissance (restent les corrections)');
+  assert.equal(H.gradeFor(100, 'livre'), 'Premier jet terminé (restent les réécritures)', 'le grade d\'une autre personne se lit avec son type d\'écrit à elle');
+  assert.deepEqual([H.nextGrade(12).min, H.nextGrade(100)], [25, null]);
+  assert.equal(H.bingoTitle(), 'Le bingo du doctorant');
+  assert.equal(H.milestoneLine(75), 'Trois quarts. On commence à entendre le pot de thèse.');
+  assert.equal(H.bingoScore([0, 1, 2, 3, 4, 5, 6, 7, 8]).text, 'Grille complète. Semaine de doctorat parfaitement normale.');
+  assert.match(H.promoLead(12, 96), /^12 personnes sont inscrites dans la promo\. Cette semaine, 96 pages ont été noircies\. Soit 0,3 roman, à peu près\.$/);
+  assert.match(H.promoLead(12, 96, 'these'), /^12 doctorant·es sont inscrit·es dans la promo\. Cette semaine, 96 pages ont été noircies\. Soit 0,4 thèse, à peu près\.$/);
+  assert.equal(H.promoLead(0, 0, 'these'), 'La salle des doctorants est encore vide. Il faut bien que quelqu\'un allume la lumière.');
   assert.match(H.promoLead(12, 96, 'rapport'), /Soit 3,2 rapports de stage/);
   assert.match(H.promoLead(5, 40, ''), /^5 personnes sont inscrites dans la promo\./);
-  // Le grade d'une autre personne se lit avec son type d'écrit à elle
-  H.setWorkType('these');
-  assert.equal(H.gradeFor(100, 'livre'), 'Premier jet terminé (restent les réécritures)');
-  assert.equal(H.gradeFor(100), 'Docteur·e en puissance (restent les corrections)');
-  assert.deepEqual(H.bingoGrid('2026-S48'), gridThese);
 }
-console.log('work.js, humour.js : types d\'écrit OK');
+console.log('phrases.js, humour.js : une phrase pour chacun, à chaque étape OK');
 
 // ── La feuille : un texte de l'éditeur (paper.js) ──────────────────────────
 {
@@ -2060,6 +2311,44 @@ console.log('work.js, humour.js : types d\'écrit OK');
   assert.equal(st.parts.get('s1'), 0);
   assert.ok(st.parts.get('s2') > st.parts.get('s3') * 3, 'le texte d\'avant et la digression vont à « Méthode »');
   assert.equal(sumOf(st.parts), mt.pages);
+  // Une sous-partie renommée au plan : le texte la reconnaît à son ancien nom, et porte le nouveau
+  {
+    const now = [{ id: 's1', title: 'Contexte', target: 3 }, { id: 's2', title: 'Enquête', was: 'Méthode', target: 4 }, { id: 's3', title: 'Résultats', target: 5 }];
+    assert.deepEqual(P.shareOut(mt, now).links, [[0, 's2'], [2, 's3']], 'ses pages restent les siennes, même sans identifiant dans le texte');
+    assert.deepEqual(P.shareOut(mt, now.map(s => ({ ...s, was: '' }))).links, [[2, 's3']], 'sans mémoire de l\'ancien nom, elles seraient perdues');
+    const names = d => d.content.filter(b => b.type === 'heading').map(b => P.plain(b)[0]);
+    assert.deepEqual(names(P.withPlanTitles(byTitle, now)), ['Enquête', 'Digression', 'Résultats'], 'un texte exporté sans être ouvert porte les titres du plan');
+    assert.equal(P.withPlanTitles(byTitle, subs), byTitle, 'rien à changer : le même objet');
+    assert.deepEqual(names(byTitle), ['Méthode', 'Digression', 'Résultats'], 'le texte gardé n\'est pas touché');
+    // Un titre déjà changé dans le texte est laissé tranquille ; un titre ne sert qu'une fois
+    assert.deepEqual(P.meetHeads([{ title: 'Mon enquête à moi', id: 's2' }, { title: 'Méthode', id: '' }], now), [{ id: 's2', title: null }, { id: '', title: null }]);
+    assert.deepEqual(P.meetHeads([{ title: 'Méthode', id: 's2' }], now), [{ id: 's2', title: 'Enquête' }]);
+    // Une note posée dans le titre y reste
+    const noted = { type: 'doc', content: [{ type: 'heading', attrs: { level: 1, id: 's2' }, content: [t('Méthode'), { type: 'footnote', content: [t('Une source.')] }] }] };
+    assert.deepEqual(P.withPlanTitles(noted, now).content[0].content.map(c => c.type), ['text', 'footnote']);
+  }
+  // Un titre sans une ligne dessous (ceux du plan sont posés d'office) est sur la feuille, mais ce n'est pas une page écrite
+  {
+    const opt = { title: 'Chapitre 2' };
+    const only = P.measure(P.skeleton(subs), P.LAYOUT, opt);
+    assert.deepEqual([only.pages, only.solid, only.total, only.empty, only.heads.length], [0, 0, 1, false, 3], 'des titres seuls : 0 page');
+    assert.equal(sumOf(P.shareOut(only, subs).parts), 0);
+    const doc = (...content) => P.measure(P.cleanDoc({ type: 'doc', content }), P.LAYOUT, opt);
+    const second = doc(h(1, 'Contexte', 's1'), p(), h(1, 'Méthode', 's2'), ...body(3), h(1, 'Résultats', 's3'), p());
+    const parts = P.shareOut(second, subs).parts;
+    assert.deepEqual([parts.get('s1'), parts.get('s3')], [0, 0], 'rien d\'écrit : 0');
+    assert.equal(parts.get('s2'), second.pages);
+    assert.ok(Math.abs(second.pages - doc(h(1, 'Méthode', 's2'), ...body(3)).pages) <= 0.04, `les titres vides ne changent pas le compte : ${second.pages}`);
+    assert.equal(second.solid, second.pages);
+    // Un titre qui n'ouvre que sur un sous-titre rempli compte ; un sous-titre vide, non
+    const deep = doc(h(1, 'Contexte', 's1'), h(2, 'Lieux'), ...body(2), h(2, 'Dates'), p(), h(1, 'Méthode', 's2'), p());
+    assert.deepEqual(deep.heads.map(x => x.off > 0), [false, false, true, true]);
+    assert.equal(P.shareOut(deep, subs).parts.get('s1'), deep.pages);
+    // Le texte écrit avant le premier titre reste à la première sous-partie, même si elle n'a que son titre
+    const before = doc(...body(2), h(1, 'Contexte', 's1'), p(), h(1, 'Méthode', 's2'), ...body(1));
+    assert.ok(P.shareOut(before, subs).parts.get('s1') > P.shareOut(before, subs).parts.get('s2'));
+    assert.equal(sumOf(P.shareOut(before, subs).parts), before.pages);
+  }
   // Sans aucun titre : les sous-parties se remplissent dans l'ordre, chacune jusqu'à son objectif
   const loose = P.measure(P.cleanDoc({ type: 'doc', content: body(20) }), P.LAYOUT);
   const sl = P.shareOut(loose, subs);
@@ -2120,6 +2409,15 @@ console.log('work.js, humour.js : types d\'écrit OK');
   assert.deepEqual(chs.map(c => c.title), ['', 'Introduction', 'Méthode'], 'le titre de l\'ouvrage n\'est pas un chapitre');
   assert.deepEqual(chs[1].doc.content.map(b => [b.type, b.attrs.level || 0]), [['paragraph', 0], ['heading', 1], ['paragraph', 0]]);
   assert.equal(P.asChapters([p(t('seul'))]).length, 1);
+  // Le titre de l'ouvrage (style « Titre » de Word, niveau 0) n'est pas un chapitre, même suivi d'un long texte ou écrit sur deux lignes
+  const H = (level, s) => ({ type: 'heading', attrs: { level, id: null, align: null }, content: [t(s)] });
+  const whole = [H(0, 'Les ponts'), H(0, 'suspendus'), p(t('Mémoire de Camille')), H(1, 'Introduction'), p(t('un')), H(1, 'Terrain'), p(t('deux'))];
+  const underTitle = P.asChapters(P.bookTitle(whole));
+  assert.deepEqual(underTitle.map(c => c.title), ['', 'Introduction', 'Terrain']);
+  assert.equal(P.asChapter(P.bookTitle([...whole.slice(0, 3), H(1, 'Seul'), p(t('x'))])).title, 'Les ponts suspendus');
+  // Employé pour chaque chapitre, c'est un titre comme les autres
+  assert.deepEqual(P.asChapters(P.bookTitle([H(0, 'Un'), p(t('a')), H(0, 'Deux'), p(t('b')), H(0, 'Trois'), p(t('c'))])).map(c => c.title), ['Un', 'Deux', 'Trois']);
+  assert.deepEqual(P.bookTitle([H(1, 'Un')]), [H(1, 'Un')]);
   const single = P.asChapter([h(2, 'Titre du chapitre'), p(t('a')), h(3, 'Partie'), p(t('b'))]);
   assert.equal(single.title, 'Titre du chapitre');
   assert.deepEqual(single.doc.content.map(b => b.type + (b.attrs.level || '')), ['paragraph', 'heading1', 'paragraph']);
@@ -2529,6 +2827,11 @@ console.log('texts.js : textes, versions et deux appareils OK');
   assert.ok(big > base * 1.9 && small < base && inset > base * 1.3, `${base} · corps 18 : ${big} · Garamond : ${small} · retrait : ${inset}`);
   const only = P.measure(doc(fig({ w: 100, nw: 1000, nh: 1000 })), P.LAYOUT);
   assert.ok(!only.empty && only.pages > 0.6 && only.pages < 0.75, `une image carrée de 16 cm : ${only.pages}`);
+  assert.ok(only.solid < 0.05, `elle allonge le chapitre, elle ne compte pas comme écrite : ${only.solid}`);
+  const said = [p({ align: null }, t(lorem(120))), fig({ w: 50, nw: 1000, nh: 1000 }, t('Légende')), p({ align: null }, t(lorem(120)))];
+  const bare = P.measure(doc(said[0], said[2]), P.LAYOUT);
+  const lit = P.measure(doc(...said), P.LAYOUT);
+  assert.ok(lit.pages - bare.pages > 0.3 && Math.abs(lit.solid - bare.solid) < 0.07, `avec une image : ${lit.pages} pages, ${lit.solid} écrites ; sans : ${bare.pages}`);
   const capped = P.figSize(P.sheetOf(P.LAYOUT), { w: 100, nw: 100, nh: 1000 });
   assert.ok(capped.h <= 700 * 0.86 + 1 && Math.abs(capped.h / capped.w - 10) < 0.01, 'une image très haute tient sur une page');
   const two = P.measure(doc(fig({ w: 100, nw: 1000, nh: 1000 }), fig({ w: 100, nw: 1000, nh: 1000 }, t('Légende'))), P.LAYOUT);
@@ -2777,5 +3080,345 @@ console.log('paper.js : polices, couleurs, images OK');
   const left = many.filter(v => !T.thinVersions(many, t0).includes(v.id));
   assert.equal(left.length, T.MAX_VERSIONS);
   assert.equal(left.filter(v => v.k === 'save').length, 20, 'les enregistrements partent en dernier');
+  // Une version prise avant un passage retiré garde sa place à côté de celle de la même heure, puis du même jour : elle seule contient ce passage
+  const twice = [['cut', 5 * HOUR], ['save', 5 * HOUR + 60000], ['cut', 60 * HOUR], ['auto', 60 * HOUR + 60000], ['auto', 60 * HOUR + 120000]].map(([k, age], i) => ({ id: 'x' + String(i).padStart(8, '0'), t: t0 - age, w: 1, n: '', k }));
+  assert.deepEqual(T.thinVersions(twice, t0), [twice[4].id]);
 }
 console.log('images.js : images des textes OK');
+
+// ── Le chrono du défi quotidien (chrono.js) ────────────────────────────────
+{
+  const H = await import('../chrono.js');
+  const C = await import('../core.js');
+  const L = await import('../live.js');
+  const at = (d, t) => new Date(`${d}T${t}:00`).getTime();
+  const D = '2026-12-22';                                        // un mardi
+  const base = more => ({ writingDays: [1, 2, 3, 4, 5], sessionTime: '09:00', sessionMinutes: 60, slots: [], sessions: [], pauses: [], journal: {},
+    activity: {}, rework: {}, cuts: {}, time: {}, trackedSince: '2026-12-01', daily: H.cleanDaily({ on: true, since: '2026-12-01' }), chrono: null, ...more });
+  const run = more => H.cleanChrono({ day: D, at: at(D, '09:00'), off: 0, goal: 3600, where: 'ici', work: 0, rest: 0, dev: 'a', ...more });
+  const min = n => n * 60;
+
+  // Sans chrono : ce que le journal connaît, et la durée de la séance du jour (à défaut, l'habituelle)
+  assert.deepEqual(H.clockOf(base({ time: { [D]: [100, 700] } }), at(D, '12:00')), { phase: 'off', day: D, secs: 600, goal: 3600, since: 0, until: 0 });
+  assert.equal(H.goalOf(base({ slots: [[2, '14:00', 120]] }), D), 120);
+  assert.equal(H.goalOf(base(), '2026-12-26'), 60, 'un samedi, sans séance');
+
+  // Il tourne : le temps est celui des repères, pas d'un compteur
+  let s = base({ chrono: run() });
+  let k = H.clockOf(s, at(D, '09:20'));
+  assert.deepEqual([k.phase, k.secs, k.goal, k.until], ['work', min(20), 3600, at(D, '10:00')]);
+  assert.equal(H.secondsOn(s, D, at(D, '09:20')), min(20));
+  // L'éditeur a déjà noté une partie du même moment, et dix minutes plus tôt dans la matinée : rien ne compte deux fois
+  s = base({ chrono: run(), time: { [D]: [...L.timeAdd([], 8.5 * 3600, 8.5 * 3600 + 600), 9 * 3600, 9 * 3600 + min(15)] } });
+  k = H.clockOf(s, at(D, '09:20'));
+  assert.deepEqual([k.secs, k.until], [min(30), at(D, '09:50')], 'dix minutes de moins à faire');
+  assert.deepEqual(H.settled(s, s.chrono, at(D, '09:20')), [30600, 31200, 32400, 33600]);
+
+  // Le temps visé atteint, il s'arrête là, même si la page était fermée
+  k = H.clockOf(base({ chrono: run() }), at(D, '18:00'));
+  assert.deepEqual([k.phase, k.secs, k.since], ['done', 3600, at(D, '10:00')]);
+  assert.equal(H.clockOf(base({ chrono: run(), time: { [D]: [0, 4000] } }), at(D, '09:01')).phase, 'done', 'déjà fait avant de commencer');
+
+  // En pause : rien ne court
+  k = H.clockOf(base({ chrono: run({ at: 0, off: at(D, '09:30') }), time: { [D]: [32400, 34200] } }), at(D, '11:00'));
+  assert.deepEqual([k.phase, k.secs, k.since, k.until], ['pause', 1800, at(D, '09:30'), 0]);
+
+  // Des pauses prévues : cinq minutes toutes les vingt-cinq, retirées du compte
+  s = base({ chrono: run({ work: 25, rest: 5 }) });
+  k = H.clockOf(s, at(D, '09:27'));
+  assert.deepEqual([k.phase, k.secs, k.since, k.until], ['rest', min(25), at(D, '09:25'), at(D, '09:30')]);
+  k = H.clockOf(s, at(D, '09:31'));
+  assert.deepEqual([k.phase, k.secs, k.since, k.until], ['work', min(26), at(D, '09:30'), at(D, '09:55')]);
+  assert.equal(H.reachedAt(s, s.chrono), at(D, '10:10'), 'une heure écrite, deux pauses');
+  assert.equal(H.clockOf(s, at(D, '10:05')).until, at(D, '10:10'), 'la fin du défi vient avant la pause suivante');
+
+  // Lancé tard : passé minuit, la soirée compte d'un seul tenant pour la veille
+  const N = '2026-12-23';
+  s = base({ chrono: run({ at: at(D, '23:30') }) });
+  k = H.clockOf(s, at(N, '00:10'));
+  assert.deepEqual([k.day, k.phase, k.secs, k.until], [D, 'work', min(40), at(N, '00:30')]);
+  assert.deepEqual(H.daysOf(at(N, '00:05'), at(N, '00:10'), s.chrono), [[D, 86700, 87000]]);
+  assert.deepEqual(H.daysOf(at(D, '23:50'), at(N, '00:10'), s.chrono), [[D, 85800, 86400], [D, 86400, 87000]]);
+  assert.deepEqual(H.daysOf(at(D, '23:50'), at(N, '00:10'), null), [[D, 85800, 86400], [N, 0, 600]], 'sans chrono, chaque jour a sa part');
+  assert.deepEqual(H.daysOf(at(N, '09:00'), at(N, '09:10'), s.chrono), [[N, 32400, 33000]], 'le lendemain matin est un autre jour');
+  k = H.clockOf(base({ chrono: run({ at: at(D, '23:30'), goal: 10 * 3600 }) }), at(N, '09:00'));
+  assert.deepEqual([k.phase, k.secs, k.since], ['over', 6.5 * 3600, at(N, '06:00')], 'à six heures, la nuit est finie');
+  assert.deepEqual([H.dayOver(run(), at(N, '05:59')), H.dayOver(run(), at(N, '06:00'))], [false, true], 'la journée d\'un chrono finit à six heures');
+
+  // Page fermée, chrono oublié
+  const c = run();
+  assert.deepEqual(H.wakeUp(c, at(D, '09:40'), at(D, '09:12'), 'a'), { act: 'pause', at: at(D, '09:12') }, 'écrire ici, page fermée : en pause depuis');
+  assert.equal(H.wakeUp(c, at(D, '09:18'), at(D, '09:12'), 'a').act, 'keep', 'une absence courte');
+  assert.equal(H.wakeUp(c, at(D, '09:40'), at(D, '09:12'), 'b').act, 'keep', 'un autre appareil ne sait rien de cette page');
+  assert.equal(H.wakeUp({ ...c, where: 'ailleurs' }, at(D, '09:40'), at(D, '09:12'), 'a').act, 'keep', 'dans son logiciel, la page peut être fermée');
+  assert.equal(H.wakeUp(run({ at: 0, off: at(D, '09:30') }), at(D, '14:00'), 0, 'a').act, 'close');
+  assert.equal(H.wakeUp(run({ at: 0, off: at(D, '09:30') }), at(D, '10:00'), 0, 'a').act, 'keep');
+
+  // La semaine, le palier, les écritures
+  s = base({ time: { '2026-12-22': [32400, 32400 + min(15)], '2026-12-23': [0, 30] }, pauses: [{ from: '2026-12-25', to: '2026-12-25', kind: 'conges' }] });
+  s.daily.won = ['2026-12-21'];
+  assert.deepEqual(H.weekOf(s, '2026-12-23', at('2026-12-23', '10:00')).map(x => x.state), ['won', 'part', 'plan', 'plan', 'off', 'free', 'free']);
+  assert.equal(H.weekOf(s, '2026-12-23', at('2026-12-23', '10:00'))[1].ratio, 0.25);
+  assert.equal(H.weekOf(base(), '2026-12-23', at('2026-12-23', '10:00'))[0].state, 'none', 'un jour prévu, passé sans écrire');
+  assert.deepEqual([H.nextMilestone(0), H.nextMilestone(7), H.nextMilestone(365)], [{ at: 3, left: 3 }, { at: 14, left: 7 }, { at: 730, left: 365 }]);
+  assert.deepEqual([0, 59.9, 2112, 3912].map(H.fmtClock), ['0:00', '0:59', '35:12', '1:05:12']);
+
+  // Des données abîmées ne cassent rien
+  assert.deepEqual([null, {}, { day: 'x' }, { day: D }, { day: D, at: 1, goal: 'a' }].map(H.cleanChrono), [null, null, null, null, null]);
+  assert.deepEqual(H.cleanDaily('?'), { on: false, since: '', where: '', work: 0, rest: 0, sound: true, won: [] });
+  assert.deepEqual(H.cleanDaily({ on: true, since: D, where: 'ailleurs', work: 25, rest: 7, sound: false, won: [D, 'x', D, '2026-12-01'] }),
+    { on: true, since: D, where: 'ailleurs', work: 25, rest: 5, sound: false, won: ['2026-12-01', D] });
+
+  // La série : cinq minutes d'écriture font vivre la journée, quatre non
+  s = base({ time: { '2026-12-21': [0, 300], '2026-12-22': [0, 240] } });
+  assert.deepEqual([C.isActiveDay(s, '2026-12-21'), C.isActiveDay(s, '2026-12-22')], [true, false]);
+  assert.deepEqual(C.streak(base({ time: { '2026-12-21': [0, 300], '2026-12-22': [0, 900] } }), '2026-12-22'), { count: 2, includesToday: true });
+
+  // Trop de moments pour une journée : les plus proches se rejoignent, rien n'est oublié ni mis dans le désordre
+  const many = Array.from({ length: 60 }, (_, i) => [i * 1000, i * 1000 + (i === 30 ? 990 : 500)]).flat();
+  const fit = L.timeFit(many, 96);
+  assert.equal(fit.length, 96);
+  assert.ok(L.timeTotal(fit) >= L.timeTotal(many), 'aucune seconde perdue');
+  assert.deepEqual([fit[0], fit[95]], [0, 59500]);
+  assert.ok(fit.every((x, i) => !i || x >= fit[i - 1]));
+  assert.ok(!fit.includes(30990) && !fit.includes(31000), 'dix secondes d\'écart : c\'était le même moment');
+  assert.deepEqual([L.timeFit([10, 20]), L.timeFit(null)], [[10, 20], []]);
+}
+console.log('chrono.js : défi quotidien OK');
+
+// ── Écrire à plusieurs : l'horloge commune (chrono.js), les salons et les rendez-vous (salons.js) ──
+{
+  const H = await import('../chrono.js');
+  const S = await import('../salons.js');
+  const { cleanPost, postIdAt, sittingId, cleanMine } = await import('../social.js');
+  const D = '2026-12-22';
+  const at = (d, t) => new Date(`${d}T${t}:00`).getTime();
+  const min = n => n * 60;
+  const hm = ms => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  const spans = len => H.roomSpans({ start: at(D, '14:00'), len }).map(s => s.map(hm).join('-'));
+
+  // D'une traite jusqu'à quarante minutes ; au-delà, cinq minutes de pause toutes les vingt-cinq
+  assert.deepEqual(spans(25), ['14:00-14:25']);
+  assert.deepEqual(spans(40), ['14:00-14:40']);
+  assert.deepEqual(spans(60), ['14:00-14:25', '14:30-15:00']);
+  assert.deepEqual(spans(120), ['14:00-14:25', '14:30-14:55', '15:00-15:25', '15:30-16:00']);
+  const room = { id: postIdAt(at(D, '14:00'), 'abcdefgh'), name: 'Marge Patiente', start: at(D, '14:00'), len: 60 };
+  const phase = t => { const k = H.roomClock(room, at(D, t)); return [k.phase, k.until ? hm(k.until) : '']; };
+  assert.deepEqual(['13:55', '14:00', '14:24', '14:25', '14:30', '14:59', '15:00', '18:00'].map(phase),
+    [['wait', '14:00'], ['work', '14:25'], ['work', '14:25'], ['rest', '14:30'], ['work', '15:00'], ['work', '15:00'], ['done', ''], ['done', '']]);
+
+  // Arrivée en cours de route, et en avance : seul le temps d'écriture passé dans le salon compte, pauses retirées
+  const base = more => ({ writingDays: [1, 2, 3, 4, 5], sessionTime: '09:00', sessionMinutes: 60, slots: [], sessions: [], pauses: [], journal: {},
+    activity: {}, rework: {}, cuts: {}, time: {}, trackedSince: '2026-12-01', daily: H.cleanDaily({ on: true, since: '2026-12-01' }), chrono: null, ...more });
+  const run = (t, more) => H.cleanChrono({ day: D, at: at(D, t), off: 0, goal: 3600, where: 'ici', work: 25, rest: 5, dev: 'a', room, ...more });
+  assert.equal(run('14:10').work, 0, 'les pauses sont celles du salon');
+  let s = base({ chrono: run('14:10') });
+  let k = H.clockOf(s, at(D, '14:20'));
+  assert.deepEqual([k.phase, k.secs, hm(k.until), k.room.name], ['work', min(10), '14:25', 'Marge Patiente']);
+  k = H.clockOf(s, at(D, '14:28'));
+  assert.deepEqual([k.phase, k.secs, hm(k.until)], ['rest', min(15), '14:30']);
+  k = H.clockOf(s, at(D, '15:40'));
+  assert.deepEqual([k.phase, k.secs, hm(k.since)], ['done', min(45), '15:00']);
+  k = H.clockOf(base({ chrono: run('13:52') }), at(D, '13:55'));
+  assert.deepEqual([k.phase, k.secs, hm(k.until)], ['wait', 0, '14:00']);
+  assert.equal(H.clockOf(base({ chrono: run('13:52') }), at(D, '16:00')).secs, min(55), 'en avance : le salon entier, sans sa pause');
+  // Le temps passé dans ce salon, et lui seul : ce que l'on dit en partant
+  assert.deepEqual(['14:05', '14:10', '14:20', '14:28', '14:40', '16:00'].map(t => H.roomSecs(run('14:10', { goal: 60 }), at(D, t)) / 60), [0, 0, 10, 15, 25, 45]);
+  // Le temps visé est déjà atteint : le salon va quand même à son terme
+  k = H.clockOf(base({ chrono: run('14:00'), time: { [D]: [0, 7200] } }), at(D, '14:10'));
+  assert.deepEqual([k.phase, k.secs], ['work', min(130)]);
+  // La page fermée ne l'arrête pas ; un salon illisible n'est pas pris pour un chrono ordinaire
+  assert.deepEqual(H.wakeUp(run('14:00'), at(D, '14:50'), at(D, '14:05'), 'a'), { act: 'keep', at: 0 });
+  assert.deepEqual([{ ...room, id: 'x' }, { ...room, len: 33 }, { ...room, start: 'a' }, 'salon'].map(r => run('14:00', { room: r })), [null, null, null, null]);
+
+  // Ce que l'on publie se relit : l'instant, la séance d'un rendez-vous, le rendez-vous
+  const post = (text, more = {}) => cleanPost(more.id || postIdAt(at(D, '14:00'), 'abcdefgh'), { uid: 'a1', name: 'Marge Patiente', kind: 'these', tag: 'seance', t: text, r: {}, nc: 0, ...more }, 'moi');
+  assert.equal(S.callText(60), "Salon d'écriture : 1 h, c'est parti. Qui vient écrire ?");
+  for (const len of H.ROOM_LENGTHS) {
+    assert.deepEqual(post(S.callText(len)).room, { type: 'now', start: at(D, '14:00'), end: at(D, '14:00') + len * 60000, len, of: '' });
+    assert.equal(post(S.sittingText(len, 'Et al.')).room.of, 'Et al.');
+  }
+  const zone = 'Europe/Paris';
+  const rdv = { days: [1, 2, 3, 4, 5], time: 540, len: 60, zone };
+  assert.equal(S.rdvText(rdv), "Rendez-vous d'écriture : du lundi au vendredi à 9 h (Europe/Paris), pendant 1 h. Qui vient ?");
+  assert.equal(S.sayRoom(post(S.rdvText(rdv))), "Rendez-vous d'écriture : du lundi au vendredi à 9 h, pendant 1 h. Qui vient ?");
+  for (let mask = 1; mask < 128; mask++) {
+    const r = { days: [0, 1, 2, 3, 4, 5, 6].filter(d => mask & (1 << d)), time: (mask * 11) % 1440, len: H.ROOM_LENGTHS[mask % 4], zone: ['America/Montreal', 'Etc/GMT+5', 'UTC', 'America/Argentina/Buenos_Aires'][mask % 4] };
+    assert.deepEqual(post(S.rdvText(r)).room, { type: 'rdv', ...r }, S.rdvText(r));
+  }
+  // Une phrase ordinaire, une autre étiquette, une durée ou un fuseau inventés : une publication comme les autres
+  for (const t of ["Salon d'écriture : 3 h, c'est parti.", "Salon d'écriture demain ?", "Rendez-vous d'écriture : le lundi à 25 h (UTC), pendant 1 h.",
+    "Rendez-vous d'écriture : le lundi à 9 h (Lune/Tycho), pendant 1 h.", "Rendez-vous d'écriture : le jeudi et le lundi à 9 h (UTC), pendant 1 h."]) assert.equal(post(t).room, undefined, t);
+  assert.equal(post(S.callText(25), { tag: '' }).room, undefined);
+
+  // Neuf heures chez l'hôte, même quand l'heure change là-bas : le 28 mars 2027 à Paris
+  const utc = (y, m, d, h, mi = 0) => Date.UTC(y, m - 1, d, h, mi);
+  const iso = list => list.map(t => new Date(t).toISOString().slice(0, 16));
+  const daily = { days: [0, 1, 2, 3, 4, 5, 6], time: 540, len: 60, zone };
+  assert.deepEqual(iso(S.sittings(daily, utc(2027, 3, 26, 12), 4)), ['2027-03-27T08:00', '2027-03-28T07:00', '2027-03-29T07:00', '2027-03-30T07:00']);
+  assert.deepEqual(iso(S.sittings({ ...daily, zone: 'America/Montreal' }, utc(2027, 3, 12, 20), 3)), ['2027-03-13T14:00', '2027-03-14T13:00', '2027-03-15T13:00']);
+  assert.deepEqual(iso(S.sittings({ ...daily, zone: 'Asia/Kolkata', time: 1410 }, utc(2026, 12, 22, 18, 30), 2)), ['2026-12-22T18:00', '2026-12-23T18:00'], 'celle qui est en cours est la première');
+  assert.deepEqual(iso(S.sittings({ ...daily, days: [1] }, utc(2026, 12, 22, 9), 2)), ['2026-12-28T08:00', '2027-01-04T08:00']);
+  // Le même rendez-vous, à l'heure de cet appareil
+  const mine = S.atMyTime(rdv, utc(2026, 12, 22, 12));
+  const first = new Date(S.sittings(rdv, utc(2026, 12, 22, 12))[0]);
+  assert.deepEqual([mine.time, mine.days.length, mine.days.includes(first.getDay())], [hm(first.getTime()), 5, true]);
+
+  // Où il en est, et l'identifiant de sa séance : calculé de la même façon par tout le monde
+  const nine = utc(2026, 12, 23, 8);
+  const state = m => S.rdvNow(rdv, nine + m * 60000);
+  assert.deepEqual([-11, -9, 0, 13, 15, 59].map(m => state(m).state), ['far', 'soon', 'open', 'open', 'late', 'late']);
+  assert.ok([-11, 0, 59].every(m => state(m).start === nine));
+  assert.equal(state(60).start, nine + 86400000);
+  const rid = postIdAt(utc(2026, 11, 2, 10), 'k3k3k3k3');
+  assert.equal(sittingId(rid, nine), postIdAt(nine, 'k3k3k3k3'));
+
+  // Qui est là : l'hôte tant qu'il ou elle n'est pas parti·e, puis les autres ; un salon resté vide s'oublie
+  const now = post(S.callText(25), { r: { b2: 'c', c3: 'm', d4: 'b', 'x y': 'c' }, nc: 0 });
+  assert.deepEqual([S.present(now), S.wroteIn(now)], [['a1', 'b2'], 3]);
+  assert.deepEqual(S.present(post(S.callText(25), { r: { a1: 'm', b2: 'c' } })), ['b2']);
+  const alone = post(S.callText(25), { r: { a1: 'c' } });
+  assert.deepEqual([S.forgotten(alone, at(D, '14:20')), S.forgotten(alone, at(D, '14:25')), S.forgotten({ ...alone, replies: 1 }, at(D, '15:00')), S.forgotten(now, at(D, '15:00'))], [false, true, false, false]);
+  assert.equal(S.forgotten(post('Trois pages.'), at(D, '20:00')), false);
+
+  // Mes rendez-vous retenus : ce qui est abîmé est laissé de côté
+  const kept = { name: 'Marge  Patiente', days: [5, 1, 1, 9], time: 540, len: 60, zone };
+  assert.deepEqual(cleanMine({ rdv: { [rid]: kept, x: kept, [postIdAt(1, 'zzzzzzzz')]: { ...kept, zone: 'Lune/Tycho' }, [postIdAt(2, 'zzzzzzzz')]: { ...kept, len: 33 } } }).rdv,
+    { [rid]: { name: 'Marge Patiente', days: [1, 5], time: 540, len: 60, zone } });
+}
+console.log('salons.js : écrire à plusieurs OK');
+
+// ── Plusieurs projets dans le même compte (projets.js) ─────────────────────
+{
+  const J = await import('../projets.js');
+  const flat = (x = {}) => ({
+    version: 2, workType: '', chapters: [], startDate: null, milestones: {}, documentTitle: '', deadline: null, deadlineMonth: false, marginDays: 21,
+    dailyGoal: null, introLast: true, meetWeeks: 0, activity: {}, rework: {}, cuts: {}, journal: {}, trackedSince: null, docFiles: {}, docIgnore: [], syncLog: [],
+    writingDays: [1, 2, 3], daily: { on: true }, time: { '2026-12-01': [10, 20] }, pauses: [],
+    writer: { store: 'account', dev: 'abcdef', typo: true, on: null, layout: {}, own: {}, off: {} }, ...x,
+  });
+  const thesis = flat({ workType: 'these', documentTitle: 'Habiter la frontière', chapters: [{ id: 'c1', subsections: [], targetPages: 40, writtenPages: 12.5 }], activity: { '2026-12-01': 2 }, writer: { store: 'account', dev: 'abcdef', typo: true, on: true, layout: { size: 12 }, own: { c1: true }, off: {} } });
+
+  // Un compte à un seul projet se lit et s'écrit comme avant : rien n'y est ajouté
+  assert.deepEqual(J.projectIds(null), ['main']);
+  assert.deepEqual(J.projectIds(thesis), ['main']);
+  assert.equal(J.lastOpen(thesis), 'main');
+  assert.deepEqual(J.openRaw(thesis, 'main'), thesis);
+  assert.deepEqual(J.closeRaw(thesis, 'main'), thesis);
+  assert.deepEqual(J.joinRaw([{ id: 'main', flat: thesis }], 'main', flat()), thesis);
+
+  // Un deuxième projet : son plan et son journal à part, les réglages de la personne en commun
+  const novel = flat({ workType: 'livre', documentTitle: 'La dune', chapters: [{ id: 'n1', subsections: [], targetPages: 200, writtenPages: 3 }], activity: { '2026-12-02': 3 }, writingDays: [1, 2, 3, 4], writer: { store: 'account', dev: 'abcdef', typo: false, on: true, layout: { size: 14 }, own: { n1: true }, off: {} } });
+  const id = 'mj2k3l4abcde';
+  const put = J.closeRaw(novel, id);
+  assert.deepEqual(Object.keys(put.projects), [id]);
+  assert.equal(put.chapters, undefined, 'le plan du roman ne va jamais à la place de celui de la thèse');
+  assert.deepEqual(put.writer, { store: 'account', dev: 'abcdef', typo: false });
+  assert.deepEqual(put.projects[id].writer, { on: true, layout: { size: 14 }, own: { n1: true }, off: {} });
+  const account = J.overlay(thesis, put);
+  assert.deepEqual(J.projectIds(account), ['main', id]);
+  assert.deepEqual(account.chapters, thesis.chapters);
+  assert.deepEqual(account.writer, { store: 'account', dev: 'abcdef', typo: false, on: true, layout: { size: 12 }, own: { c1: true }, off: {} }, 'la mise en page de la thèse reste');
+  assert.deepEqual(J.openRaw(account, id), novel);
+  const back = J.openRaw(account, 'main');
+  assert.equal(back.projects, undefined);
+  assert.deepEqual([back.documentTitle, back.writingDays, back.writer.layout], ['Habiter la frontière', [1, 2, 3, 4], { size: 12 }], 'les jours changés depuis le roman valent pour tout');
+  assert.equal(J.lastOpen({ ...account, proj: id }), id);
+  assert.equal(J.lastOpen({ ...account, proj: 'inconnu1' }), 'main');
+
+  // « Annuler » et la sauvegarde relue remplacent en entier ce projet et les réglages communs, jamais les autres projets
+  assert.deepEqual(J.fieldPaths(put).filter(p => /projects|writer|chapters/.test(p)).sort(), [`projects.${id}`, 'writer.dev', 'writer.store', 'writer.typo']);
+  assert.ok(J.fieldPaths({ ...thesis, news: undefined }).includes('chapters') && !J.fieldPaths({ ...thesis, news: undefined }).includes('news'));
+
+  // La sauvegarde complète se relit telle quelle, y compris quand le premier projet a été supprimé
+  const all = J.joinRaw([{ id: 'main', flat: thesis }, { id, flat: novel }], id, flat());
+  assert.deepEqual(J.openRaw(all, id), novel);
+  assert.deepEqual(J.openRaw(all, 'main').chapters, thesis.chapters);
+  const alone = J.joinRaw([{ id, flat: novel }], id, flat());
+  assert.deepEqual([alone.gone, J.projectIds(alone), J.lastOpen(alone), alone.chapters], [true, [id], id, []]);
+  assert.deepEqual(J.projectIds({ gone: true }), ['main'], 'il reste toujours un projet');
+  assert.deepEqual(J.projectIds({ projects: { 'pas/bon': {}, main: {}, [id]: 3, mj2k3l4abcdz: {} } }), ['main', 'mj2k3l4abcdz']);
+
+  // Les noms : le titre avant les deux-points, sinon « Ma thèse », « Mon livre 2 »
+  assert.deepEqual(J.projectNames([{ id: 'a', title: 'Habiter la frontière : mobilités et appartenance' }, { id: 'b', type: 'livre' }, { id: 'c', type: 'livre' }, { id: 'd', type: '', blank: true }, { id: 'e', type: '' }]),
+    { a: 'Habiter la frontière', b: 'Mon livre', c: 'Mon livre 2', d: 'Nouveau projet', e: 'Ma thèse' });
+
+  // Ce qui se fait ailleurs compte dans la série de la personne ; un joker aussi
+  const else1 = J.elsewhereOf([{ id, name: 'La dune', s: { ...novel, trackedSince: '2026-12-01', activity: { '2026-12-02': 3, '2026-12-03': -1 }, rework: { '2026-12-02': 1 }, journal: { '2026-12-04': [{ k: 'joker', s: '~joker' }] } } }]);
+  assert.equal(else1.since, '2026-12-01');
+  assert.deepEqual(else1.days['2026-12-02'], { w: 3, x: 4, on: true, j: false, by: [{ name: 'La dune', w: 3 }] });
+  assert.equal(else1.days['2026-12-03'], undefined, 'une page retirée ne fait pas une journée');
+  assert.deepEqual([else1.days['2026-12-04'].on, else1.days['2026-12-04'].j], [false, true]);
+  assert.equal(J.elsewhereOf([]), null);
+  const mine = { writingDays: [1, 2, 3, 4, 5], trackedSince: '2026-12-04', activity: { '2026-12-01': 0, '2026-12-07': 1 }, rework: {}, cuts: {}, journal: {}, pauses: [], time: {} };
+  assert.equal(C.streak(mine, '2026-12-07').count, 1);
+  // mardi : temps sur la thèse, mercredi : trois pages du roman, jeudi : rien, donc la série repart du joker de vendredi
+  assert.equal(C.streak({ ...mine, elsewhere: else1 }, '2026-12-07').count, 1);
+  assert.equal(C.streak({ ...mine, elsewhere: { ...else1, days: { ...else1.days, '2026-12-03': { w: 1, x: 1, on: true, j: false, by: [] } } } }, '2026-12-07').count, 3, 'trois journées travaillées, un joker entre les deux');
+  assert.equal(C.jokersInWeek({ ...mine, elsewhere: else1 }, '2026-12-03'), 1);
+  assert.equal(C.isActiveDay({ ...mine, elsewhere: else1 }, '2026-12-02'), true);
+
+  assert.equal(J.isBlank(flat()), true);
+  assert.equal(J.isBlank(flat({ workType: 'livre' })), true, 'avoir choisi le genre ne suffit pas');
+  assert.equal(J.isBlank(thesis), false);
+  assert.equal(J.isBlank(flat({ deadline: '2026-06-30' })), false, 'une date de rendu notée : le projet n\'est pas vide, on ne l\'efface pas en partant');
+  assert.deepEqual(J.totalsOf([{ subsections: [{ targetPages: 10, writtenPages: 1.1 }, { targetPages: 5, writtenPages: 0.2 }], targetPages: 99 }, { subsections: [], targetPages: 3, writtenPages: 1 }]), { total: 18, written: 2.3 });
+}
+console.log('projets.js : plusieurs projets OK');
+
+// ── Les méthodes d'écriture : des données propres, dites pour tout le monde (methodes.js) ──
+{
+  const M = await import('../methodes.js');
+  const ids = M.METHODS.map(m => m.id);
+  assert.equal(new Set(ids).size, ids.length, 'pas deux fois la même');
+  for (const [need, tab] of M.NEEDS) {
+    assert.equal(M.METHODS.filter(m => m.need === need).length, 3, `${need} : trois méthodes, pas plus`);
+    assert.ok(tab.length <= 10, 'quatre onglets tiennent sur un téléphone');
+  }
+  const TIRET = /[\u2013\u2014]|\s-\s/;
+  for (const m of M.METHODS) {
+    assert.ok(M.NEEDS.some(([id]) => id === m.need), m.id);
+    assert.ok(m.name.length <= 40 && m.line.length <= 70, `${m.id} : le nom et la ligne restent courts`);
+    assert.ok(M.PROOF[m.proof], `${m.id} : on dit ce que ça vaut`);
+    assert.ok(m.know.length <= 260, `${m.id} : ce qu'on en sait, en peu de mots`);
+    for (const work of ['', 'these', 'memoire', 'rapport', 'livre', 'autre']) {
+      const steps = M.stepsFor(m, work);
+      assert.equal(steps.length, 3, `${m.id} : trois gestes`);
+      for (const x of steps) assert.ok(x.length <= 100 && /[.»]$/.test(x), `${m.id} : ${x}`);
+      // Personne n'est oublié : rien qui ne parle qu'aux thèses (les études, elles, disent qui elles ont suivi)
+      assert.doesNotMatch([m.name, m.line, m.go[1], ...steps].join(' '), /thèse|doctor|soutenance|jury|directeur|directrice|mémoire(?!,)|chercheu/i, m.id);
+      assert.doesNotMatch([m.name, m.line, m.know, ...steps].join(' '), TIRET, m.id);
+    }
+    const links = M.linksOf(m);
+    assert.ok(links.length >= 1 && links.length <= 3, m.id);
+    assert.equal(new Set(links.map(l => l.url)).size, links.length);
+    for (const l of links) assert.ok(/^https:\/\/[^\s"<>]+$/.test(l.url) && l.title && l.by, `${m.id} : ${l.url}`);
+    const foreign = links.map(l => /anglais/.test(l.note));
+    assert.deepEqual(foreign, [...foreign].sort(), `${m.id} : les pages en français d'abord`);
+  }
+  assert.equal(M.stepsFor(M.METHODS.find(m => m.id === 'milieu'), 'livre')[0], 'Choisissez la scène que vous avez le plus envie d\'écrire.');
+  assert.equal(M.linksOf(M.METHODS.find(m => m.id === 'moment'))[1].note, 'en anglais, PDF');
+  // Le premier onglet suit l'avancée
+  assert.equal(M.needFor({}), 'commencer');
+  assert.equal(M.needFor({ written: 0.4, target: 80, idle: 9 }), 'commencer');
+  assert.equal(M.needFor({ written: 20, target: 80, idle: 1 }), 'tenir');
+  assert.equal(M.needFor({ written: 20, target: 80, idle: 4 }), 'avancer');
+  assert.equal(M.needFor({ written: 74, target: 80, idle: 9 }), 'relire');
+  assert.equal(M.needFor({ written: 20, target: 0, idle: 0 }), 'tenir', 'sans objectif de pages');
+}
+console.log('methodes.js : méthodes d\'écriture OK');
+
+// ── Les boutons appellent ces actions par leur nom ─────────────────────────
+{
+  const { readFileSync } = await import('node:fs');
+  for (const [file, open] of [['write.js', '  const ACTIONS = {'], ['promo.js', '  const ACTIONS = {'], ['ensemble.js', '  const DO = {'], ['defis.js', '  const DO = {'], ['agenda.js', '  const DO = {'], ['rendu.js', '  const DO = {']]) {
+    const src = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+    const at = src.indexOf(open);
+    assert.ok(at > 0, `${file} : ses actions`);
+    const names = [...src.slice(at, src.indexOf('\n  };', at)).matchAll(/^ {4}(?:async )?([\w$]+)(?=[:,(])/gm)].map(m => m[1]);
+    assert.ok(names.length > 5, `${file} : ${names.length} actions lues`);
+    // Deux fois le même nom : la seconde efface la première, sans un mot, et un bouton ne répond plus
+    assert.deepEqual(names.filter((n, i) => names.indexOf(n) !== i), [], `${file} : une action définie deux fois`);
+  }
+}
+console.log('actions : chacune son nom OK');
