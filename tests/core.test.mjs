@@ -3368,3 +3368,18 @@ console.log('projets.js : plusieurs projets OK');
   assert.equal(M.needFor({ written: 20, target: 0, idle: 0 }), 'tenir', 'sans objectif de pages');
 }
 console.log('methodes.js : méthodes d\'écriture OK');
+
+// ── Les boutons appellent ces actions par leur nom ─────────────────────────
+{
+  const { readFileSync } = await import('node:fs');
+  for (const [file, open] of [['write.js', '  const ACTIONS = {'], ['promo.js', '  const ACTIONS = {'], ['ensemble.js', '  const DO = {'], ['defis.js', '  const DO = {'], ['agenda.js', '  const DO = {'], ['rendu.js', '  const DO = {']]) {
+    const src = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+    const at = src.indexOf(open);
+    assert.ok(at > 0, `${file} : ses actions`);
+    const names = [...src.slice(at, src.indexOf('\n  };', at)).matchAll(/^ {4}(?:async )?([\w$]+)(?=[:,(])/gm)].map(m => m[1]);
+    assert.ok(names.length > 5, `${file} : ${names.length} actions lues`);
+    // Deux fois le même nom : la seconde efface la première, sans un mot, et un bouton ne répond plus
+    assert.deepEqual(names.filter((n, i) => names.indexOf(n) !== i), [], `${file} : une action définie deux fois`);
+  }
+}
+console.log('actions : chacune son nom OK');

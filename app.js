@@ -4102,7 +4102,7 @@ const defis = createDefis({
 function methodAct(name) {
   const doc = trackedDoc();
   const inText = _view === 'write' && document.body.classList.contains('wr-open');
-  const resume = () => _writer.act('resume');
+  const resume = () => _writer.act('refocus');
   // Le chrono part, et l'on se retrouve là où l'on écrit ; ailleurs que dans l'éditeur, devant le chrono
   const minutes = n => ({ go() { defis.launch(n); if (inText) resume(); else if (_view !== 'write' && !defis.inRoom()) openAgenda(); } });
   const text = inText ? { label: 'Revenir à mon texte', go: resume }

@@ -2061,7 +2061,7 @@ export function createWriter(host) {
     },
     flip: () => flip(looking()),
     stuck: () => host.stuck(),                                     // « Je bloque » : les méthodes d'écriture
-    resume: () => { if (view) view.focus(); },
+    refocus: () => { if (view) view.focus(); },                    // on revient d'une fenêtre : le clavier reprend dans le texte
     focus: on => {
       const next = on === undefined ? !document.body.classList.contains('wr-focus') : on === true;
       document.body.classList.toggle('wr-focus', next);

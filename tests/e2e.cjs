@@ -5020,6 +5020,11 @@ async function begin(page, type, way) {
     // 2. « Mes textes » : tout ce qui est enregistré, avec les versions de chacun
     await edList(page);
     assert.match((await page.textContent('#wrLib .lib-go')).replace(/\s+/g, ' '), /Reprendre ?Introduction/);
+    await page.click('#wrLib .lib-go');
+    await page.waitForFunction(() => document.getElementById('wrTitle') && document.getElementById('wrTitle').textContent === 'Introduction');
+    await edReady(page);
+    assert.match(await edText(page), /Une deuxième\./, '« Reprendre » rouvre le dernier texte');
+    await edList(page);
     const row = t => `#wrLib .lib-row:has(.lib-t:text-is("${t}"))`;
     assert.match((await page.textContent(row('Introduction'))).replace(/\s+/g, ' '), /7 mots.*2 versions/);
     assert.match(await page.textContent(row('Revue de la littérature')), /Pas encore de texte/);
