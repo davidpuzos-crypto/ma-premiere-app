@@ -422,7 +422,7 @@ console.log('outline.js : plan de document OK');
   assert.match(V.plantSVG(5, { width: 130 }), /class="sc-plant"[^>]* width="130" height="173"/, 'taille écrite en clair pour les images');
   assert.match(V.plantImgHTML(5, 130), /^<img class="sc-plant" alt="" width="130" height="173" src="data:image\/svg\+xml,/);
   assert.match(V.plantCaption(0, true), /soif/);
-  assert.match(V.plantCaption(1, false), /^1 jour d'affilée/);
+  assert.match(V.plantCaption(1, false), /^1 jour de suite/);
   assert.match(V.plantCaption(30, false), /en fleur/);
   // Les livres : épaisseur bornée, proportionnelle à l'objectif
   assert.equal(V.bookWidth(0), 30);

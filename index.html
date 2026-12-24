@@ -374,7 +374,7 @@
 
             <div class="hero-main">
               <p class="hero-figure" id="gaugePct">0&nbsp;%</p>
-              <p class="hero-pages"><b id="sWritten">0</b> pages rédigées sur&nbsp;<button type="button" class="num-edit" id="sTotalBtn" onclick="askTotal()" title="Modifier l'objectif total"><span id="sTotal">0</span></button></p>
+              <p class="hero-pages"><b id="sWritten">0</b> <span id="sWrittenLbl">pages rédigées</span> sur&nbsp;<button type="button" class="num-edit" id="sTotalBtn" onclick="askTotal()" title="Modifier l'objectif total"><span id="sTotal">0</span></button></p>
             </div>
 
             <!-- L'avancement et le grade du moment ; à droite, ce que la journée a fait gagner (sinon ce qui sépare du grade suivant) -->
@@ -483,7 +483,7 @@
               </p>
               <div id="weekDays"></div>
               <button type="button" class="today-next hidden" id="tdNext" onclick="openAgenda()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdNextIc" href="#i-target"/></svg><span id="tdNextTxt"></span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
-              <button type="button" class="today-next hidden" id="tdSoon" onclick="openNextDate()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-bookmark"/></svg><span id="tdSoonTxt"></span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
+              <button type="button" class="today-next hidden" id="tdSoon" onclick="openNextDate()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-bookmark"/></svg><span id="tdSoonTxt">Prochain rendez-vous</span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
               <button type="button" class="today-next hidden" id="tdPromo" onclick="openPromoLine()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-bubble"/></svg><span id="tdPromoTxt">La promo</span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
             </div>
           </section>
@@ -866,7 +866,7 @@
         <button type="button" class="dropzone" id="docxDrop" onclick="pickWordFile()">
           <svg class="ic ic-lg" aria-hidden="true"><use href="#i-upload"/></svg>
           <span class="dz-main">Choisir mon fichier</span>
-          <span class="dz-sub">Word, LibreOffice, PDF, LaTeX, Markdown ou texte. Tout le manuscrit, ou un fichier par chapitre.</span>
+          <span class="dz-sub">Word, PDF, LibreOffice et d'autres. Tout votre texte, ou un fichier par chapitre.</span>
           <span class="dz-sub dz-how" id="docxDropHow"></span>
         </button>
         <div class="gdoc-box" id="gdocBox">
@@ -898,24 +898,28 @@
       <div class="docx-busy hidden" id="docxBusy"><div class="spinner"></div><p>Lecture du document…</p></div>
       <p class="docx-error hidden" id="docxError" role="alert"></p>
       <p class="privacy-note"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-lock"/></svg>Votre document est lu sur votre appareil et n'est envoyé nulle part. Seuls les titres et les nombres de pages sont enregistrés.</p>
+      <details class="docx-tips" id="docxElsewhere">
+        <summary>Mon document est sur un autre appareil</summary>
+        <p>Ouvrez <b>lejournaldebord.org</b> sur cet appareil, connectez-vous avec la même adresse<span id="docxMail"></span>, et choisissez-y votre document. Votre plan et vos pages arriveront ici aussi.</p>
+        <p>Rien ne presse&nbsp;: vous pouvez <button type="button" class="link-btn" onclick="closeModal('docxModal')">commencer sans lui</button>.</p>
+      </details>
       <details class="docx-tips" id="docxPasteBox">
         <summary>Coller mon texte à la place</summary>
         <label class="paste-label" for="docxPaste">Dans votre document, tout sélectionner, copier, puis coller ici.</label>
         <textarea id="docxPaste" class="form-control paste-box" rows="2" onpaste="handleDocPaste(event)"
-                  placeholder="Coller ici (Word en ligne, Overleaf, Notion…) : les titres sont reconnus."></textarea>
+                  placeholder="Coller ici : les titres sont reconnus."></textarea>
       </details>
       <details class="docx-tips">
         <summary>Conseils selon votre outil</summary>
         <ul>
-          <li><b>Word</b>&nbsp;: déposez votre .docx tel quel. Les pages sont celles que Word a enregistrées, et vos chapitres sont repérés par les styles «&nbsp;Titre 1&nbsp;», «&nbsp;Titre 2&nbsp;» (ceux qui font votre table des matières). Sans styles, le Journal reconnaît vos titres à leur mise en forme et vous les fait vérifier.</li>
-          <li><b>LibreOffice</b>&nbsp;: déposez votre .odt, enregistré depuis LibreOffice&nbsp;: sa pagination est lue comme celle de Word.</li>
-          <li><b>Google Docs</b>&nbsp;: liez le document par son lien. Pages exactes, mises à jour toutes seules.</li>
-          <li><b>LaTeX, Overleaf, Typst, Pages</b>&nbsp;: déposez le PDF de votre manuscrit, ses pages sont exactes et son plan est lu dans ses signets. Vous pouvez aussi déposer le .tex, plusieurs fichiers d'un coup, ou le .zip du projet (Overleaf&nbsp;: «&nbsp;Menu&nbsp;», «&nbsp;Source&nbsp;»).</li>
-          <li><b>Dropbox</b>&nbsp;: collez le lien de partage du fichier, quel que soit son format.</li>
-          <li><b>Un fichier par chapitre</b>&nbsp;: déposez-les ensemble, ou l'un après l'autre en choisissant «&nbsp;Ajouter un chapitre&nbsp;».</li>
+          <li><b>Word</b>&nbsp;: choisissez votre fichier tel quel. Les pages sont celles que Word a enregistrées, et vos chapitres sont repérés par les styles «&nbsp;Titre 1&nbsp;», «&nbsp;Titre 2&nbsp;». Sans ces styles, le Journal reconnaît vos titres à leur mise en forme et vous les fait vérifier.</li>
+          <li><b>Google Docs, Dropbox</b>&nbsp;: collez le lien de partage. Pages exactes, mises à jour toutes seules.</li>
+          <li><b>Un fichier par chapitre</b>&nbsp;: choisissez-les ensemble, ou l'un après l'autre avec «&nbsp;Ajouter un chapitre&nbsp;».</li>
+          <li><b>LibreOffice</b>&nbsp;: choisissez votre fichier, enregistré depuis LibreOffice.</li>
+          <li><b>Pages, Scrivener, ancien Word (.doc)</b>&nbsp;: exportez en Word ou en PDF.</li>
+          <li><b>LaTeX, Overleaf, Typst</b>&nbsp;: choisissez le PDF, ses pages sont exactes et son plan est lu dans ses signets. Le .tex, plusieurs fichiers ou le .zip du projet conviennent aussi.</li>
           <li><b>Texte collé</b>&nbsp;: le Journal ne voit pas la mise en page. Indiquez-lui le nombre de pages, il s'en souviendra.</li>
-          <li><b>Ancien Word (.doc), Scrivener</b>&nbsp;: exportez en .docx ou en PDF.</li>
-          <li><b>Pour que tout se mette à jour seul</b>&nbsp;: un lien (Google Docs, Dropbox), ou, sur Chrome et Edge (ordinateur), le fichier choisi une fois, qui reste lié. Application installée&nbsp;: «&nbsp;Partager&nbsp;» vers le Journal depuis votre téléphone, «&nbsp;Ouvrir avec&nbsp;» sur ordinateur.</li>
+          <li><b>Application installée</b>&nbsp;: «&nbsp;Partager&nbsp;» vers le Journal depuis votre téléphone, «&nbsp;Ouvrir avec&nbsp;» sur ordinateur.</li>
         </ul>
       </details>
       <div class="modal-actions">
@@ -968,6 +972,7 @@
       <button type="button" class="seg-btn" data-format="story" onclick="setShareFormat('story')">Story</button>
     </div>
     <div class="share-preview" id="sharePreview"></div>
+    <p class="share-words" id="shareWords"><button type="button" class="link-btn" onclick="otherWords()">Une autre phrase</button> <button type="button" class="link-btn" onclick="otherWords(false)" id="shareNoWords">Sans phrase</button></p>
     <p class="form-hint share-report hidden" id="sharePromo"><button type="button" class="link-btn" onclick="tellPromo()">Le dire à la promo</button></p>
     <p class="form-hint share-report" id="shareReport"><button type="button" class="link-btn" onclick="closeModal('shareModal'); printReport()">Imprimer mon bilan</button> <span data-w="report">Un bilan d'une page pour le comité de suivi (CSI) ou un rendez-vous avec la direction</span>.</p>
     <div class="modal-actions" id="shareActions"></div>
@@ -1010,13 +1015,21 @@
 <div class="modal-overlay hidden" id="promoModal" role="dialog" aria-modal="true" aria-labelledby="ppTitle">
   <div class="modal modal-wide">
     <h2 id="ppTitle">Ma fiche dans la promo</h2>
-    <p class="modal-sub" id="ppSub">Les autres doctorant·es voient votre pseudonyme, votre avancement en pourcentage, vos pages de la semaine, votre série et votre calendrier de régularité. Jamais votre nom, votre adresse, votre sujet ni votre plan.</p>
+    <p class="modal-sub" id="ppSub">Vous y êtes sous un pseudonyme. Personne n'y voit votre nom, votre adresse, votre sujet ni votre plan.</p>
     <div class="form-group">
       <label class="form-label" for="ppName">Pseudonyme</label>
       <div class="input-row">
         <input type="text" id="ppName" class="form-control" maxlength="30" autocomplete="off" />
         <button type="button" class="btn btn-neutral" onclick="rollPseudonym()">Au hasard</button>
       </div>
+    </div>
+    <div class="form-group" id="ppShow">
+      <p class="form-label" id="ppShowLbl">Mon avancement</p>
+      <div class="seg" role="radiogroup" aria-labelledby="ppShowLbl">
+        <button type="button" role="radio" class="seg-btn" data-show="1" aria-checked="false" onclick="promoDo('show', true)">Je le montre</button>
+        <button type="button" role="radio" class="seg-btn" data-show="0" aria-checked="false" onclick="promoDo('show', false)">Je le garde pour moi</button>
+      </div>
+      <p class="form-hint" id="ppShowHint" role="status"></p>
     </div>
     <details class="pm-adv" id="ppMore">
     <summary>Me présenter <span class="opt">(facultatif)</span></summary>
@@ -1046,6 +1059,7 @@
     </details>
     <label class="check-row hidden" id="ppCharterRow"><input type="checkbox" id="ppCharter" />
       <span>J'ai 15&nbsp;ans ou plus et j'accepte <button type="button" class="link-btn" onclick="promoDo('charter')">la charte de la promo</button>.</span></label>
+    <p class="need-msg hidden" id="ppNeed" role="alert"></p>
     <div class="pp-link hidden" id="ppLinkRow">
       <label class="form-label" for="ppLink">Lien de ma fiche</label>
       <div class="input-row">
@@ -1164,7 +1178,7 @@
       </details>
       <details class="help-q">
         <summary>Où sont mes textes&nbsp;? Peuvent-ils se perdre&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
-        <p>Dans «&nbsp;Écrire&nbsp;». Ils s'enregistrent tout seuls, et «&nbsp;Enregistrer&nbsp;» garde en plus une version que vous pouvez rouvrir et restaurer. Pour en avoir une copie chez vous, exportez-les en Word.</p>
+        <p>Dans «&nbsp;Écrire&nbsp;». Ils s'enregistrent tout seuls, et «&nbsp;Enregistrer&nbsp;» garde en plus une version que vous pouvez rouvrir et restaurer. Pour en avoir une copie lisible chez vous, exportez-les en Word.</p>
         <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('write')">Voir mes textes</button></p>
       </details>
       <details class="help-q">
@@ -1177,8 +1191,13 @@
         <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('agenda')">Voir les défis</button></p>
       </details>
       <details class="help-q">
+        <summary>Comment recevoir un rappel&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
+        <p>Par l'agenda de votre téléphone. Envoyez-lui une fois vos séances et vos dates&nbsp;: il vous préviendra ensuite, même quand le Journal est fermé.</p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('reminder')">Envoyer vers mon agenda</button></p>
+      </details>
+      <details class="help-q">
         <summary>Qui peut lire ce que j'écris&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
-        <p>Aucun autre membre. Si vous rejoignez la promo, on y voit votre pseudonyme, votre avancement et ce que vous choisissez d'y publier. Jamais votre nom, votre titre ni vos textes.</p>
+        <p>Aucun autre membre. Si vous rejoignez la promo, on y voit votre pseudonyme, ce que vous choisissez d'y publier et, si vous le voulez bien, votre avancement. Jamais votre nom, votre titre ni vos textes.</p>
         <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('privacy')">Confidentialité</button></p>
       </details>
     </div>
@@ -1201,7 +1220,7 @@
       <div><dt>Votre document</dt>
         <dd>Fichier ou texte collé, il est lu sur votre appareil et n'est envoyé nulle part&nbsp;; un fichier reçu par le menu «&nbsp;Partager&nbsp;» est gardé sur l'appareil le temps d'être lu, puis effacé. Seuls son nom, vos titres, vos nombres de mots et de pages, et ce que vos dernières synchros ont changé sont gardés. Si vous liez un Google Doc ou un fichier Dropbox, votre navigateur le télécharge directement chez Google ou Dropbox, grâce au lien de partage que vous avez créé&nbsp;: il ne passe par aucun serveur du Journal. Ce lien (pour Google Docs, l'identifiant du document) est gardé avec votre compte, pour relire le document depuis vos autres appareils. Vous pouvez le délier à tout moment. Pendant une séance d'écriture, votre navigateur relit le texte de votre Google Doc toutes les dix secondes environ, toujours directement chez Google.</dd></div>
       <div><dt>La promo</dt>
-        <dd>Elle est facultative, sous pseudonyme et réservée aux personnes de 15 ans ou plus. Si vous la rejoignez, les autres membres voient votre pseudonyme, votre type d'écrit, votre présentation, votre discipline et votre année si vous les indiquez, votre pourcentage d'avancement (celui du projet de votre choix si vous en avez plusieurs), vos pages de la semaine, votre série, votre calendrier de régularité, et ce que vous y laissez&nbsp;: publications, réponses, réactions, encouragements, abonnements. Jamais votre nom, votre adresse, votre titre, votre plan, vos textes ni vos notes privées. Votre fiche se consulte par son lien, même sans compte. Un signalement est lu par la personne qui gère le Journal, avec l'identifiant de votre compte. Vous pouvez supprimer chaque publication&nbsp;; quitter la promo supprime la fiche et tout ce que vous y avez laissé. Votre compte garde aussi, pour vous seul·e, les membres que vous avez masqués et les discussions où vous avez répondu, pour vous en montrer la suite.</dd></div>
+        <dd>Elle est facultative, sous pseudonyme et réservée aux personnes de 15 ans ou plus. Si vous la rejoignez, les autres membres voient votre pseudonyme, votre type d'écrit, votre présentation, votre discipline et votre année si vous les indiquez, et ce que vous y laissez&nbsp;: publications, réponses, réactions, encouragements, abonnements. Si vous choisissez de montrer votre avancement, ils voient aussi votre pourcentage (celui du projet de votre choix si vous en avez plusieurs), vos pages de la semaine, vos jours de suite et votre calendrier de régularité. Jamais votre nom, votre adresse, votre titre, votre plan, vos textes ni vos notes privées. Votre fiche se consulte par son lien, même sans compte. Un signalement est lu par la personne qui gère le Journal, avec l'identifiant de votre compte. Vous pouvez supprimer chaque publication&nbsp;; quitter la promo supprime la fiche et tout ce que vous y avez laissé. Votre compte garde aussi, pour vous seul·e, les membres que vous avez masqués et les discussions où vous avez répondu, pour vous en montrer la suite.</dd></div>
       <div><dt>Sur votre appareil</dt>
         <dd>Quelques réglages (la dernière partie travaillée, l'endroit où vous en étiez dans vos textes, votre grille de bingo), une copie de votre journal, des textes écrits ici et de leurs images pour travailler sans réseau, les empreintes de votre document et, sur Chrome ou Edge, le lien vers votre document. Sur un ordinateur partagé, déconnectez-vous en cochant «&nbsp;Effacer cette copie&nbsp;». Les empreintes servent à distinguer ce que vous avez écrit, retravaillé ou coupé&nbsp;: ce sont des nombres, un par phrase, qui ne permettent pas de relire votre texte et ne quittent pas cet appareil.</dd></div>
       <div><dt>Ce qu'il n'y a pas</dt>

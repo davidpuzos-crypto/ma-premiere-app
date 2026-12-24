@@ -42,6 +42,7 @@ console.log('\nFiches de la promo');
 await ok('je crée ma fiche', setDoc(doc(alice, 'profiles/alice'), profile()));
 await ok('je mets ma fiche à jour', setDoc(doc(alice, 'profiles/alice'), profile({ pct: 42, weekPages: 9.5 })));
 await ok('fiche minimale (sans discipline ni année)', setDoc(doc(bob, 'profiles/bob'), (() => { const p = profile({ name: 'Et al.', notes: [], heat: {} }); delete p.field; delete p.year; delete p.joinedAt; delete p.v; return p; })()));
+await ok('fiche sans avancement (la personne le garde pour elle)', setDoc(doc(bob, 'profiles/bob'), profile({ name: 'Et al.', week: '', pct: 0, weekPages: 0, streak: 0, heat: {}, notes: [] })));
 await ok('une fiche se lit sans compte, par son lien', getDoc(doc(anon, 'profiles/alice')));
 await ok('une fiche inexistante se demande sans erreur (sert à savoir si la promo est ouverte)', getDoc(doc(alice, 'profiles/personne')));
 await no('sans compte : pas de liste des fiches', getDocs(collection(anon, 'profiles')));

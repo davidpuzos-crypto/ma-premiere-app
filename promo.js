@@ -74,6 +74,7 @@ export function cleanProfile(id, d) {
     year: numIn(d.year, 0, 6),
     pct: Math.round(numIn(d.pct, 0, 100)),
     week: cut(d.week, 10),
+    shown: !!cut(d.week, 10),          // sans semaine, la personne garde son avancement pour elle (voir snapshotOf)
     weekPages: Math.round(numIn(d.weekPages, 0, 300) * 10) / 10,
     streak: Math.round(numIn(d.streak, 0, 9999)),
     heat,
@@ -217,15 +218,20 @@ export function createPromo(ctx) {
     loadLine();
   }
 
+  /** Mon avancement gardé pour moi : une fiche sans semaine ni chiffres, que les règles admettent comme les autres. */
+  const NO_STATS = { pct: 0, weekPages: 0, streak: 0, heat: {} };
+  const keepsQuiet = base => !!base && base.week === '';
+
   function snapshotOf(base) {
-    const s = ctx.stats();
+    const quiet = keepsQuiet(base);
+    const s = quiet ? NO_STATS : ctx.stats();
     const snap = {
       v: 1,
       name: cut(base.name, 30),
       field: cut(base.field, 30),
       year: numIn(base.year, 0, 6),
       pct: s.pct,
-      week: week(),
+      week: quiet ? '' : week(),
       weekPages: s.weekPages,
       streak: s.streak,
       heat: s.heat,
@@ -303,19 +309,46 @@ export function createPromo(ctx) {
     $('ppBio').value = me ? (me.bio || '') : '';
     $('ppKindRow').classList.toggle('hidden', !v2());
     ui.setText('ppKind', w.room);
-    ui.setText('ppSub', v2()
-      ? 'Les autres membres voient votre pseudonyme, votre type d\'écrit, votre avancement en pourcentage, vos pages de la semaine, votre série, votre calendrier de régularité et ce que vous publiez dans le fil. Jamais votre nom, votre adresse, votre sujet ni votre plan.'
-      : `Les autres ${w.whos} voient votre pseudonyme, votre avancement en pourcentage, vos pages de la semaine, votre série et votre calendrier de régularité. Jamais votre nom, votre adresse, votre sujet ni votre plan.`);
+    act('show', me ? !keepsQuiet(me) : null);
+    need('');
     $('ppCharterRow').classList.toggle('hidden', !v2() || (!!me && me.cg === 1));
     $('ppCharter').checked = false;
     $('ppMore').open = !!me;      // pour entrer, un pseudonyme suffit
     ui.setText('ppTitle', me ? 'Ma fiche dans la promo' : 'Rejoindre la promo');
     ui.setText('ppSave', me ? 'Enregistrer' : 'Rejoindre');
     $('ppLeave').classList.toggle('hidden', !me);
-    $('ppLinkRow').classList.toggle('hidden', !me);
     $('ppLink').value = me ? profileLink() : '';
     renderMuted();
     ui.openModal('promoModal');
+  }
+
+  /** Montrer son avancement, ou le garder pour soi : la question est posée à l'entrée, et la réponse se change ici. */
+  let showing = null;
+  function showProgress(v) {
+    showing = v;
+    document.querySelectorAll('#ppShow .seg-btn').forEach(b => {
+      const on = v !== null && b.dataset.show === (v ? '1' : '0');
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-checked', String(on));
+    });
+    ui.setText('ppShowHint', v === null ? 'À vous de choisir. Vous pourrez changer d\'avis.'
+      : v ? 'Les membres voient votre pourcentage, vos pages de la semaine, vos jours de suite et votre calendrier. Vous êtes au classement.'
+      : 'Personne ne voit vos chiffres, et vous n\'êtes pas au classement. Vous publiez, répondez et encouragez comme tout le monde.');
+    $('ppLinkRow').classList.toggle('hidden', !me || v === false);        // une fiche sans chiffres n'a rien à montrer à la famille
+    if (v !== null) need('');
+  }
+
+  /** Ce qui manque pour entrer : dit juste à côté, et montré du doigt. */
+  function need(id, msg = '') {
+    document.querySelectorAll('#promoModal .need').forEach(e => e.classList.remove('need'));
+    ui.setText('ppNeed', msg);
+    $('ppNeed').classList.toggle('hidden', !msg);
+    if (!id) return;
+    const row = $(id);
+    row.classList.add('need');
+    row.after($('ppNeed'));
+    row.scrollIntoView({ block: 'center' });
+    row.querySelector('input, .seg-btn').focus({ preventScroll: true });
   }
 
   function renderMuted() {
@@ -335,17 +368,15 @@ export function createPromo(ctx) {
     if (name.length < 2) { ui.toast('Choisissez un pseudonyme (2 caractères au moins).', 'warn'); return; }
     const joining = !me;
     const accepting = v2() && !(me && me.cg === 1);
-    if (accepting && joining && !$('ppCharter').checked) {
-      ui.toast('Pour rejoindre la promo, cochez la case de la charte (15 ans ou plus).', 'warn');
-      $('ppCharter').focus();
-      return;
-    }
+    if (joining && showing === null) { need('ppShow', 'Montrer votre avancement, ou le garder pour vous\u00A0? Choisissez, et c\'est fini.'); return; }
+    if (accepting && joining && !$('ppCharter').checked) { need('ppCharterRow', 'Cochez cette case pour rejoindre la promo.'); return; }
     const before = me;
     me = {
       ...(me || {}),
       name,
       field: cut($('ppField').value, 30),
       year: ctx.kind() === 'these' ? numIn($('ppYear').value, 0, 6) : 0,
+      week: showing === false ? '' : week(),
     };
     if (v2()) {
       me.bio = cut($('ppBio').value, LIMITS.bio);
@@ -531,7 +562,8 @@ export function createPromo(ctx) {
 
   /**
    * Une note du journal partagée avec la promo (case cochée dans « J'ai écrit »).
-   * Fil ouvert : une publication « Séance », avec les pages du jour. Promo d'origine : une note sur ma fiche.
+   * Fil ouvert : une publication « Séance », avec les pages du jour, sauf si l'on garde son avancement pour soi.
+   * Promo d'origine : une note sur ma fiche.
    */
   async function addNote(text, pages) {
     if (v2()) {
@@ -539,7 +571,8 @@ export function createPromo(ctx) {
       try {
         if (!await publishNow()) throw new Error('fiche');
         const s = ctx.stats();
-        addToFeed(await social.publish({ text, tag: 'seance', stats: { pct: s.pct, p: numIn(pages, 0, 300), streak: s.streak }, profile: myProfile() }));
+        const stats = keepsQuiet(me) ? null : { pct: s.pct, p: numIn(pages, 0, 300), streak: s.streak };
+        addToFeed(await social.publish({ text, tag: 'seance', stats, profile: myProfile() }));
         return true;
       } catch (e) {
         warn(e);
@@ -693,7 +726,8 @@ export function createPromo(ctx) {
   function mine() {
     const id = uid();
     if (!me || !id) return null;
-    return cleanProfile(id, { ...me, ...ctx.stats(), week: week(), ...(v2() ? { kind: ctx.kind() } : {}) });
+    const quiet = keepsQuiet(me);
+    return cleanProfile(id, { ...me, ...(quiet ? NO_STATS : ctx.stats()), week: quiet ? '' : week(), ...(v2() ? { kind: ctx.kind() } : {}) });
   }
 
   function everyone() {
@@ -725,10 +759,10 @@ export function createPromo(ctx) {
     const cheers = myCheers > 0 ? ` · ${myCheers} encouragement${myCheers > 1 ? 's' : ''} cette semaine` : '';
     el.innerHTML = `<div class="pm-top">${face(m.id, m.name)}
         <div><div class="pm-who">${esc(m.name)}</div>
-        <div class="pm-stats">${m.pct}\u00A0% · ${fmt1(m.weekPages)} p. cette semaine · ${m.streak} jour${m.streak > 1 ? 's' : ''} d'affilée${cheers}</div></div></div>
+        <div class="pm-stats">${m.shown ? `${m.pct}\u00A0% · ${fmt1(m.weekPages)} p. cette semaine · ${m.streak} jour${m.streak > 1 ? 's' : ''} de suite` : 'Avancement gardé pour vous'}${cheers}</div></div></div>
       <div class="pm-links">
         <button type="button" class="link-btn" onclick="openPromoProfile()">Ma fiche</button>
-        <button type="button" class="link-btn" onclick="copyProfileLink()">Copier le lien de ma fiche</button>
+        ${m.shown ? '<button type="button" class="link-btn" onclick="copyProfileLink()">Copier le lien de ma fiche</button>' : ''}
         ${v2() ? '<button type="button" class="link-btn" onclick="promoDo(\'charter\')">La charte</button>' : ''}
       </div>`;
   }
@@ -851,8 +885,9 @@ export function createPromo(ctx) {
     $('paneRank').classList.toggle('hidden', v2() && pane !== 'rank');
     $('paneMembers').classList.toggle('hidden', !(v2() && pane === 'members'));
 
-    const active = all.filter(p => weekPagesOf(p) > 0).sort((a, b) => weekPagesOf(b) - weekPagesOf(a) || b.streak - a.streak);
-    const idle = all.filter(p => !(weekPagesOf(p) > 0));
+    const ranked = all.filter(p => p.shown);
+    const active = ranked.filter(p => weekPagesOf(p) > 0).sort((a, b) => weekPagesOf(b) - weekPagesOf(a) || b.streak - a.streak);
+    const idle = ranked.filter(p => !(weekPagesOf(p) > 0));
     const max = active.length ? weekPagesOf(active[0]) : 1;
     ui.setHTML('promoRank', active.length
       ? active.slice(0, 30).map((p, i) => {
@@ -913,7 +948,7 @@ export function createPromo(ctx) {
           ${face(p.id, p.name)}
           <span class="member-who"><span class="member-name">${esc(p.name)}${p.id === id ? ' (vous)' : ''}</span>
             <span class="member-meta">${esc(profileMeta(p, true))}</span>${p.bio ? `<span class="member-bio">${esc(p.bio)}</span>` : ''}</span>
-          <span class="member-pct">${p.pct}\u00A0%</span>
+          ${p.shown ? `<span class="member-pct">${p.pct}\u00A0%</span>` : ''}
         </button>
         ${p.id !== id && canWrite() ? followBtn(p.id, 'btn-sm') : ''}
       </li>`).join('') : `<li class="promo-empty">${room === 'subs' ? 'Vous ne suivez encore personne. Le bouton « Suivre » est sur chaque fiche.' : 'Personne dans cette salle pour l\'instant.'}</li>`);
@@ -999,7 +1034,7 @@ export function createPromo(ctx) {
     const st = p.stats ? [
       p.stats.pct !== null ? `${p.stats.pct}\u00A0%` : '',
       p.stats.pages ? `+${fmt1(p.stats.pages)}\u00A0p.` : '',
-      p.stats.streak ? `${p.stats.streak} jour${p.stats.streak > 1 ? 's' : ''} d'affilée` : '',
+      p.stats.streak ? `${p.stats.streak} jour${p.stats.streak > 1 ? 's' : ''} de suite` : '',
     ].filter(Boolean) : [];
     return st.length ? `<p class="post-stats">${st.map(s => `<span>${s}</span>`).join('')}</p>` : '';
   }
@@ -1712,16 +1747,16 @@ export function createPromo(ctx) {
       <h2 class="fw-name" id="fwName">${esc(p.name)}</h2>
       <p class="fw-meta">${esc([meta, seen].filter(Boolean).join(' · '))}</p>
       ${p.bio ? `<p class="fw-bio">${esc(p.bio)}</p>` : ''}
-      <p class="fw-pct">${p.pct}\u00A0%</p>
+      ${p.shown ? `<p class="fw-pct">${p.pct}\u00A0%</p>
       <div class="meter fw-meter"><div class="meter-fill" style="width:${p.pct}%"></div></div>
-      <p class="grade fw-grade">${esc(gradeFor(p.pct, p.kind))}</p>
+      <p class="grade fw-grade">${esc(gradeFor(p.pct, p.kind))}</p>` : own ? '<p class="fw-quiet">Vous gardez votre avancement pour vous.</p>' : ''}
       <div class="fw-stats">
-        <span><b>${fmt1(wkPages)}</b> p. cette semaine</span>
-        <span><b>${p.streak}</b> jour${p.streak > 1 ? 's' : ''} d'affilée</span>
+        ${p.shown ? `<span><b>${fmt1(wkPages)}</b> p. cette semaine</span>
+        <span><b>${p.streak}</b> jour${p.streak > 1 ? 's' : ''} de suite</span>` : ''}
         <span class="fw-cheers" id="fwCheers"></span>
         <span class="fw-cheers" id="fwFollowers"></span>
       </div>
-      <div class="heatmap fw-heat">${ctx.heatmap(p.heat, 12)}</div>
+      ${p.shown ? `<div class="heatmap fw-heat">${ctx.heatmap(p.heat, 12)}</div>` : ''}
       ${feedOpen ? '<div class="fw-notes fw-posts hidden" id="fwPosts"></div>' : ''}
       ${notes ? `<div class="fw-notes">${notes}</div>` : ''}
       ${actions}${more}`;
@@ -1801,6 +1836,7 @@ export function createPromo(ctx) {
   const nameIn = id => { const p = byId(id); return p ? p.name : 'ce membre'; };
 
   const ACTIONS = {
+    show: showProgress,
     room: setRoom, pane: setPane, tag: setTag, count: renderComposer,
     refresh, more: () => loadFeed({ more: true }), peek,
     compose, like, talk: openTalk, tap, full: fullText, answer, reply, toEnd, reportProfile,

@@ -1369,9 +1369,11 @@ export function createWriter(host) {
         <button type="button" class="wr-btn" onclick="writeDo('textMenu', ${i})" aria-haspopup="dialog" aria-label="Autres actions pour « ${esc(ch.title)} »" title="Autres actions">${icon('more')}</button></li>`;
     };
     // Même organisation que les autres pages : le contenu à gauche, le geste du moment à droite (en premier sur un téléphone)
+    const tabs = host.projectTabs();
     $('wrLib').innerHTML = `
+      ${tabs ? `<div class="pj-tabs" role="group" aria-label="Mes projets">${tabs}</div>` : ''}
       <header class="page-head lib-h"><div><h1 class="page-title">Mes textes</h1>
-          <p class="page-lead">${host.project() ? `<b>${esc(host.project())}</b>. ` : ''}${last || syncing ? 'Un texte pour chaque partie de votre plan.' : !tracking() && host.linked() ? 'Vous écrivez dans votre document. Pour continuer ici, importez-le : chaque chapitre retrouvera sa place.' : 'Chaque partie de votre plan a son texte. Choisissez par laquelle commencer.'}</p></div>
+          <p class="page-lead">${last || syncing ? 'Un texte pour chaque partie de votre plan.' : !tracking() && host.linked() ? 'Vous écrivez dans votre document. Pour continuer ici, importez-le : chaque chapitre retrouvera sa place.' : 'Chaque partie de votre plan a son texte. Choisissez par laquelle commencer.'}</p></div>
         <div class="lib-a"><button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('import')">Importer</button>
           ${last ? '<button type="button" class="btn btn-neutral btn-sm" onclick="writeDo(\'export\', \'all\')">Exporter</button>' : ''}</div></header>
       <div class="board lib-board">
@@ -1409,7 +1411,7 @@ export function createWriter(host) {
             <span class="lib-go-b"><span><small>${verb}</small><strong>${esc(title)}</strong></span>${icon('arrow-right')}</span></button>`;
   }
   /** Ce qui, dans l'appli, change la page « Mes textes ». */
-  const libraryKey = () => JSON.stringify([host.chapters().map(c => [c.id, c.title]), conf().store, sourceText()]);
+  const libraryKey = () => JSON.stringify([host.chapters().map(c => [c.id, c.title]), conf().store, sourceText(), host.projectTabs()]);
 
   /** Téléphone, tablette : le texte ouvert prend tout l'écran, le reste du site attend derrière. */
   function spread() {

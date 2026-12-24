@@ -1302,7 +1302,15 @@ async function begin(page, type, way) {
     await page.evaluate(() => window.openDocxModal());
     await page.waitForSelector('#gdocUrl');
     assert.equal(await page.textContent('#docxAddTitle'), 'Où est votre document\u00A0?');
-    assert.match(await page.textContent('#docxDropHow'), /vous le choisirez à nouveau ici/, 'ici, un fichier ne peut pas rester lié : c\'est dit avant');
+    assert.match(await page.textContent('#docxDropHow'), /Avec Chrome ou Edge, il resterait lié .* vous le choisirez à nouveau/, 'ici, un fichier ne peut pas rester lié : c\'est dit avant');
+    // Le document est resté sur un autre appareil : quoi faire, avec quelle adresse. Tout se replie en refermant
+    assert.equal(await page.isVisible('#docxElsewhere p'), false);
+    await page.click('#docxElsewhere summary');
+    assert.match((await page.textContent('#docxElsewhere')).replace(/\s+/g, ' '), /connectez-vous avec la même adresse, gdoc@example\.com, et choisissez-y votre document/);
+    await page.click('#docxElsewhere >> text=commencer sans lui');
+    await page.waitForSelector('#docxModal', { state: 'hidden' });
+    await page.evaluate(() => window.openDocxModal());
+    assert.equal(await page.isVisible('#docxElsewhere p'), false, 'la fenêtre se rouvre repliée');
     // Ce qui n'est pas un lien, ou pas un document texte : on dit quoi coller
     await page.fill('#gdocUrl', 'mon document');
     await page.click('#gdocBox button');
@@ -2556,6 +2564,7 @@ async function begin(page, type, way) {
     await page.click('#ppMore summary');
     await page.fill('#ppField', 'Histoire');
     await page.selectOption('#ppYear', '3');
+    await page.click('#ppShow [data-show="1"]');
     await page.screenshot({ path: path.join(SHOTS, '3-01-rejoindre.png') });
     await page.click('#ppSave');
     await page.waitForSelector('#promoModal.hidden', { state: 'attached' });
@@ -2866,7 +2875,7 @@ async function begin(page, type, way) {
     assert.deepEqual(await page.$$eval('#promoFeed .post .post-name', els => els.map(e => e.textContent)), ['Hypothèse Fragile', 'Marge à gauche', 'Chapitre Un']);
     assert.equal(await page.locator('#promoFeed .post-text b').count(), 0, 'le texte est affiché tel quel');
     assert.match(await plain(page, `[data-post="${ids.P1}"] .post-head`), /Hypothèse Fragile dans Thèses Victoire · 1 h$/);
-    assert.match(await plain(page, `[data-post="${ids.P1}"] .post-stats`), /62 %\s*\+4 p\.\s*9 jours d'affilée/);
+    assert.match(await plain(page, `[data-post="${ids.P1}"] .post-stats`), /62 %\s*\+4 p\.\s*9 jours de suite/);
     assert.equal(await plain(page, heart(ids.P1)), '1');
     assert.equal(await labelOf(page, heart(ids.P1)), 'Mettre un cœur (1)');
     assert.equal(await plain(page, bubble(ids.P1)), '1');
@@ -2921,9 +2930,16 @@ async function begin(page, type, way) {
     assert.equal(await page.textContent('#ppKind'), 'Mémoires');
     await page.fill('#ppName', 'Plan B');
     await page.fill('#ppBio', 'Mémoire de M2, rendu en juin.');
+    // Montrer son avancement est une question, sans réponse déjà cochée ; ce qui manque est dit juste à côté
+    assert.deepEqual(await page.$$eval('#ppShow .seg-btn', els => els.map(e => e.getAttribute('aria-checked'))), ['false', 'false']);
+    await page.click('#ppSave');
+    assert.match(await plain(page, '#ppShow + #ppNeed'), /^Montrer votre avancement, ou le garder pour vous \?/);
+    await page.click('#ppShow [data-show="1"]');
+    assert.equal(await page.isVisible('#ppNeed'), false);
     // Sans la case de la charte (15 ans ou plus), on ne rejoint pas
     await page.click('#ppSave');
-    await page.waitForSelector('.toast >> text=cochez la case de la charte');
+    assert.equal(await plain(page, '#ppCharterRow.need + #ppNeed'), 'Cochez cette case pour rejoindre la promo.');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'ppCharter');
     assert.equal(await stored(page, `profiles/${uid}`), undefined);
     await page.check('#ppCharter');
     await page.screenshot({ path: path.join(SHOTS, '6-01-rejoindre-le-fil.png') });
@@ -3223,6 +3239,7 @@ async function begin(page, type, way) {
       await page.waitForSelector('#promoModal:not(.hidden)');
       assert.equal(await page.isVisible('#ppField'), false, 'un pseudonyme suffit : le reste est replié');
       if (name) await page.fill('#ppName', name);
+      await page.tap('#ppShow [data-show="1"]');
       await page.check('#ppCharter');
       await page.tap('#ppSave');
       await page.waitForSelector('#promoModal.hidden', { state: 'attached' });
@@ -3263,6 +3280,7 @@ async function begin(page, type, way) {
     await b.page.tap('#promoModal >> text=Annuler');
     await b.page.evaluate(() => openPromoProfile());
     await b.page.waitForSelector('#promoModal:not(.hidden)');
+    await b.page.tap('#ppShow [data-show="1"]');
     await b.page.check('#ppCharter');
     await b.page.tap('#ppSave');
     await b.page.waitForSelector('#promoModal.hidden', { state: 'attached' });
@@ -3275,12 +3293,89 @@ async function begin(page, type, way) {
     await c.page.waitForSelector(heart(c.ids.P1));
     await c.page.tap(heart(c.ids.P1));
     await c.page.waitForSelector('#promoModal:not(.hidden)');
+    await c.page.tap('#ppShow [data-show="0"]');
     await c.page.check('#ppCharter');
     await c.page.tap('#ppSave');
     await c.page.waitForSelector(heart(c.ids.P1) + '.on');
     await c.page.waitForFunction(k => window.__fbStore.get(k).r.u_garde === 'b', `posts/${c.ids.P1}`);
     assert.deepEqual(c.page._errors, []);
     await c.ctx.close();
+  });
+
+  /* ------------------------------------------------------------ */
+  await test('Promo : garder son avancement pour soi (ni chiffres ni classement), puis le montrer', async () => {
+    const uid = 'u_discret', key = `profiles/${uid}`;
+    const { store } = feedStore();
+    const doc = clone(V1_DOC);
+    Object.assign(doc, { version: 2, trackedSince: addDays(TODAY, -20), activity: { [TODAY]: 3, [addDays(TODAY, -1)]: 1 } });
+    const { ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: 'discret@example.com' },
+      store: { [`users/${uid}/thesis/main`]: doc, ...store }, config: { promo: true, social: true } });
+    await page.goto(BASE);
+    await page.waitForSelector('#tabPromo:not(.hidden)');
+    await page.tap('#tabPromo');
+    await page.waitForSelector('#promoFeed .post');
+    await page.tap('#promoJoin >> text=Rejoindre la promo');
+    await page.waitForSelector('#promoModal:not(.hidden)');
+    await page.fill('#ppName', 'Plan B');
+    await page.tap('#ppShow [data-show="0"]');
+    assert.match(await plain(page, '#ppShowHint'), /Personne ne voit vos chiffres, et vous n'êtes pas au classement/);
+    await page.check('#ppCharter');
+    await page.tap('#ppSave');
+    await page.waitForSelector('#promoModal.hidden', { state: 'attached' });
+    const hidden = async () => {
+      const p = await stored(page, key);
+      assert.deepEqual([p.week, p.pct, p.weekPages, p.streak, p.heat], ['', 0, 0, 0, {}], 'aucun chiffre ne quitte le journal');
+    };
+    await hidden();
+    assert.match(await plain(page, '#promoMe .pm-stats'), /^Avancement gardé pour vous/);
+    // Ni au classement, ni parmi ceux qui « réfléchissent » ; dans la liste des membres, sans pourcentage
+    await page.evaluate(() => promoDo('pane', 'rank'));
+    assert.doesNotMatch(await plain(page, '#paneRank'), /Plan B/);
+    await page.evaluate(() => promoDo('pane', 'members'));
+    const row = () => page.$$eval('#paneMembers .member', els => els.map(e => e.textContent.replace(/\s+/g, ' ')).find(t => /Plan B/.test(t)));
+    assert.doesNotMatch(await row(), /%/);
+    // Noter des pages ne le trahit pas, ni une note partagée depuis le journal
+    await page.evaluate(() => { setView('these'); window.openLogModal(); });
+    await page.waitForSelector('#logModal:not(.hidden)');
+    await page.fill('#logPages', '2');
+    await page.fill('#logNote', 'Deux pages ce matin.');
+    await page.check('#logShare');
+    await page.tap('#logModal .btn-primary');
+    await page.waitForFunction(u => Object.entries(window.__fbStore.all()).some(([k, v]) => /^posts\/[^/]+$/.test(k) && v.uid === u), uid);
+    assert.equal((await postsOf(page, uid))[0].st, undefined, 'une note partagée part sans chiffres');
+    await page.waitForTimeout(300);
+    await hidden();
+
+    // Vu par quelqu'un d'autre : le pseudonyme, la présentation, et rien de l'avancement
+    const mine = await stored(page, key);
+    const other = await newPage(browser, { user: { uid: 'u_voisine', email: 'voisine@example.com' }, store: { 'users/u_voisine/thesis/main': clone(V1_DOC), ...store, [key]: mine }, config: { promo: true, social: true } });
+    await other.page.goto(BASE);
+    await other.page.waitForSelector('#viewTabs:not(.hidden)');
+    await other.page.click('.view-tab[data-view="promo"]');
+    await other.page.waitForSelector('#promoFeed .post');
+    await other.page.evaluate(id => openFellow(id), uid);
+    await other.page.waitForSelector('#fellowModal:not(.hidden)');
+    assert.match(await plain(other.page, '#fellowSheet'), /Plan B/);
+    assert.doesNotMatch(await plain(other.page, '#fellowSheet'), /%|cette semaine|de suite|garde/);
+    assert.equal(await other.page.locator('#fellowSheet .heatmap').count(), 0);
+    assert.deepEqual(other.page._errors, []);
+    await other.ctx.close();
+
+    // On change d'avis dans « Ma fiche »
+    await page.evaluate(() => { setView('promo'); openPromoProfile(); });
+    await page.waitForSelector('#promoModal:not(.hidden)');
+    assert.equal(await page.getAttribute('#ppShow [data-show="0"]', 'aria-checked'), 'true');
+    assert.equal(await page.isVisible('#ppLinkRow'), false, 'une fiche sans chiffres n\'a rien à montrer par son lien');
+    await page.tap('#ppShow [data-show="1"]');
+    assert.ok(await page.isVisible('#ppLinkRow'));
+    await page.tap('#ppSave');
+    await page.waitForSelector('#promoModal.hidden', { state: 'attached' });
+    const open = await stored(page, key);
+    assert.ok(/^\d{4}-S\d\d$/.test(open.week) && open.pct > 0 && open.weekPages > 0 && open.streak > 0, JSON.stringify(open));
+    await page.evaluate(() => promoDo('pane', 'rank'));
+    assert.match(await plain(page, '#promoRank'), /Plan B \(vous\)/);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
   });
 
   /* ------------------------------------------------------------ */
@@ -3316,6 +3411,20 @@ async function begin(page, type, way) {
       const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-share="download"]')]);
       assert.equal(dl.suggestedFilename(), 'mon-avancement-these.png');
       assert.ok(!page._requests.some(u => /cdnjs|jsdelivr/.test(u)), 'tout vient du site lui-même');
+      // La phrase de l'image : une autre, ou aucune ; elle ne change pas quand on change de format
+      const words = () => page.evaluate(() => document.getElementById('igpFooter').textContent);
+      const first = await words();
+      assert.ok(first.length > 5);
+      await page.click('#shareSeg >> text=Story');
+      await page.waitForSelector('#sharePreview img.story', { timeout: 25000 });
+      assert.equal(await words(), first);
+      await page.click('#shareWords >> text=Une autre phrase');
+      await image(page);
+      assert.notEqual(await words(), first);
+      await page.click('#shareNoWords');
+      await image(page);
+      assert.equal(await words(), '');
+      assert.equal(await page.isVisible('#shareNoWords'), false);
       // Sans la bibliothèque de dessin : on le dit, et le même message part en mots
       await page.evaluate(() => { closeModal('shareModal'); window.html2canvas = undefined; });
       await page.route('**/vendor/html2canvas/*', r => r.abort());
@@ -6249,6 +6358,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await dl.saveAs(file);
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.match(JSON.stringify(saved.texts.c1.doc), /Texte de la première personne\./);
+    assert.match(dl.suggestedFilename(), /^sauvegarde-journal-de-bord-\d{4}-\d\d-\d\d\.json$/);
+    await toastSeen(page, /Elle ne se lit qu'ici/);
+    await page.click('.toast >> text=Mes textes en Word');
+    await page.waitForSelector('#wrExpModal:not(.hidden)');
+    assert.equal(await page.isChecked('input[name="wrExpScope"][value="all"]'), true);
+    await page.keyboard.press('Escape');
     await typeAtEnd(page, ' Phrase écrite après la sauvegarde.');
     await flush(page);                // enregistrée toute seule, sans passer par le bouton
     const beforeRestore = dayOf(await docOf(page, uid));
@@ -7104,7 +7219,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       // « Mes textes » : ceux du projet ouvert, nommé en tête
       await page.click(tel ? '.tabbar [data-view="write"]' : '.sidebar [data-view="write"]');
       await page.waitForSelector('#wrLib:not(.hidden) .lib-row');
-      assert.match(flatLabel(await page.textContent('#wrLib .page-lead')), /^Thèse sur les ponts\. /);
+      assert.equal((await page.textContent('#wrLib .pj-tab.on')).trim(), 'Thèse sur les ponts');
       await page.screenshot({ path: path.join(SHOTS, `projets-textes-${tel ? 'tel' : 'ordi'}.png`) });
       await backHome(page);
       await openAgenda(page);
@@ -7255,6 +7370,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await pjOpen(page, 'La dune');
     await goWrite(page);
     assert.deepEqual(await page.$$eval('#wrLib .lib-t', els => els.map(e => e.textContent)), ['Le départ', 'La route'], 'chaque projet a ses textes, sans ceux de l\'autre');
+    // Les mêmes onglets que sur le tableau de bord : on change de projet sans quitter ses textes
+    await page.click('#wrLib .pj-tab:has-text("Thèse")');
+    await page.waitForFunction(() => /Thèse/.test((document.querySelector('#wrLib .pj-tab.on') || {}).textContent) && (document.querySelector('#wrLib .lib-t') || {}).textContent === 'Introduction');
+    assert.ok(await page.isVisible('#viewWrite'));
+    await page.click('#wrLib .pj-tab:has-text("La dune")');
+    await page.waitForFunction(() => (document.querySelector('#wrLib .lib-t') || {}).textContent === 'Le départ');
     await edOpen(page, 'Le départ');
     await edReady(page);
     await page.click('#viewWrite .wr-text');
@@ -7431,6 +7552,10 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await help();
     await ask('À quoi servent les défis', 'Voir les défis');
     await page.waitForSelector('#viewAgenda:not(.hidden)');
+    await help();
+    await ask('Comment recevoir un rappel', 'Envoyer vers mon agenda');
+    await page.waitForSelector('#calendarModal:not(.hidden)');
+    await page.keyboard.press('Escape');
     await help();
     await ask('Qui peut lire', 'Confidentialité');
     await page.waitForSelector('#privacyModal:not(.hidden)');
@@ -8019,6 +8144,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
         await page.tap('#obType >> text=Créer mon plan');
       } else await page.tap('.ob-choices .ob-path >> nth=0');
       await page.waitForSelector('.chapter-card');
+      assert.equal(await page.evaluate(() => scrollY), 0, 'le tableau de bord s\'ouvre par le haut');
       assert.equal(await page.textContent('#sTotal'), '80');
       await flush(page);
       assert.equal(target(await docOf(page, uid)), 80);

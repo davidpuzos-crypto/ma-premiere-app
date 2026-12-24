@@ -179,13 +179,16 @@ export function elsewhereOf(others) {
    LA PAGE : les onglets du tableau de bord (à partir de deux projets) et la fenêtre « Mes projets »
    ctx, donné par app.js :
      list()                [{ id, name, type, written, total, deadline, blank, on }], le projet ouvert porte on
-     open(id), add(), remove(id)
+     open(id, stay), add(), remove(id)      stay : on change de projet depuis « Mes textes », et l'on y reste
      shown()               le projet que voit la promo, ou null si la question ne se pose pas ; show(id)
      ui                    esc, fmt1, typo, icon, openModal, closeModal
 ============================================================ */
 export function createProjects(ctx) {
   const { esc, fmt1, typo, icon, openModal, closeModal } = ctx.ui;
   const tabs = () => document.getElementById('pjTabs');
+  /** Les onglets : un par projet, rien quand il n'y en a qu'un. Les mêmes sur le tableau de bord et sur « Mes textes ». */
+  const tabsHTML = list => (list.length < 2 ? '' : list.map(p => `<button type="button" class="pj-tab${p.on ? ' on' : ''}" data-pj="open" data-v="${p.id}"${p.on ? ' aria-current="true"' : ''} title="${esc(p.name)}"><span>${esc(p.name)}</span></button>`).join('')
+    + `<button type="button" class="pj-more" data-pj="window" aria-label="Gérer mes projets" title="Gérer mes projets">${icon('more')}</button>`);
   const body = () => document.getElementById('pjBody');
 
   function render() {
@@ -194,8 +197,7 @@ export function createProjects(ctx) {
     const list = ctx.list();
     const many = list.length > 1;
     box.classList.toggle('hidden', !many);
-    const html = !many ? '' : list.map(p => `<button type="button" class="pj-tab${p.on ? ' on' : ''}" data-pj="open" data-v="${p.id}"${p.on ? ' aria-current="true"' : ''} title="${esc(p.name)}"><span>${esc(p.name)}</span></button>`).join('')
-      + `<button type="button" class="pj-more" data-pj="window" aria-label="Gérer mes projets" title="Gérer mes projets">${icon('more')}</button>`;
+    const html = tabsHTML(list);
     if (box._html !== html) {
       const had = box.contains(document.activeElement);
       box._html = html;
@@ -234,13 +236,14 @@ export function createProjects(ctx) {
     if (!el || el.tagName === 'SELECT') return;
     const v = el.dataset.v;
     if (el.dataset.pj === 'window') openWindow();
-    else if (el.dataset.pj === 'open') { closeModal('pjModal'); ctx.open(v); }
+    else if (el.dataset.pj === 'open') { closeModal('pjModal'); ctx.open(v, !!el.closest('#viewWrite')); }
     else if (el.dataset.pj === 'add') { closeModal('pjModal'); ctx.add(); }
     else if (el.dataset.pj === 'remove') ctx.remove(v);
   }
 
   tabs().addEventListener('click', act);
+  document.getElementById('viewWrite').addEventListener('click', act);
   body().addEventListener('click', act);
   body().addEventListener('change', e => { if (e.target.dataset.pj === 'shown') ctx.show(e.target.value); });
-  return { render, openWindow };
+  return { render, openWindow, tabs: () => tabsHTML(ctx.list()) };
 }

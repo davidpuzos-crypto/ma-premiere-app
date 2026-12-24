@@ -623,9 +623,9 @@ function resetProject() {
 }
 
 /** Range le projet ouvert, puis ouvre celui-ci. Un projet resté vide ne laisse pas de trace. */
-async function openProject(id) {
+async function openProject(id, stay = false) {
   if (!requireReady()) return;
-  if (id === _proj) { setView('these'); return; }
+  if (id === _proj) { if (!stay) setView('these'); return; }
   const user = currentUser;
   if (_writer) await _writer.flush().catch(e => console.warn('Éditeur :', e));
   if (currentUser !== user || !_loaded || !projectIds(_account).includes(id)) return;
@@ -634,6 +634,7 @@ async function openProject(id) {
   enterProject(id);
   if (blank) eraseProject(blank);
   rememberOpen();
+  if (stay) setView('write');
 }
 
 /** Le projet ouvert est celui qu'on retrouvera la prochaine fois, ici ou sur un autre appareil. */
@@ -1582,6 +1583,7 @@ function updateDashboard() {
   fill.style.width = progress + '%';
   fill.classList.toggle('zero', progress === 0);
   animNum('sWritten',   fmt1(written));
+  setText('sWrittenLbl', writtenLabel(written));
   animNum('sTotal',     fmt1(total));
   renderLevel(progress, total, written);
 
@@ -1664,6 +1666,9 @@ function fmtPace(v) {
 }
 /** « page » ou « pages », d'après le nombre tel qu'il est affiché (1,5 page, 2 pages). */
 const pageWord = n => plural(Math.round(n * 10) / 10, 'page', 'pages');
+/** « 1 page rédigée », « 12,5 pages rédigées ». */
+const writtenLabel = n => (Math.round(n * 10) / 10 >= 2 ? 'pages rédigées' : 'page rédigée');
+const writtenWords = n => `${fmt1(n)} ${writtenLabel(n)}`;
 
 /* Tant que le rythme repose sur peu de pages (suivi de moins de quatre semaines, ou moins d'une douzaine de pages
    en mémoire), une seule page déplace la date de plusieurs mois : on l'affiche, mais on ne chiffre pas encore ce
@@ -1676,12 +1681,13 @@ function ownPaceWhen(p) {
   return !state.trackedSince ? 'après deux semaines de suivi' : left > 0 ? inWords(left).replace(/(\d) /, '$1\u00A0') : 'après quelques pages de plus';
 }
 
-/** Ce qu'il faut tenir, ramené à la journée : « soit 1,2 page par jour d'écriture », « soit une demi-page 3 fois par semaine ». */
+/** Ce qu'il faut tenir, ramené à la journée : « soit 1,2 page par jour d'écriture », « soit une demi-page 3 jours sur 5 ». */
 function perDayWords(fc) {
   const d = fc.perWritingDay || 0;
   if (d >= 0.45) return `soit ${fmt1(d)}\u00A0${pageWord(d)} par jour d'écriture`;
   const times = Math.max(1, Math.ceil((fc.perWeek || 0) * 2 - 0.05));
-  return `soit une demi-page ${times === 1 ? 'par semaine' : times >= state.writingDays.length ? 'par jour d\'écriture' : `${times}\u00A0fois par semaine`}`;
+  const days = state.writingDays.length;
+  return `soit une demi-page ${times === 1 ? 'par semaine' : times >= days ? 'par jour d\'écriture' : `${times}\u00A0jours sur\u00A0${days}`}`;
 }
 
 /**
@@ -2573,7 +2579,7 @@ function startHTML() {
   const path = (cls, ico, act, title, text) => `
           <button type="button" class="ob-path ${cls}" onclick="${act}">${icon(ico)}<b>${title}</b><span>${text}</span></button>`;
   return page('Où en êtes-vous&nbsp;?', `Vous écrivez ${type === 'autre' ? 'un texte au long cours' : esc(wordsFor(type).label.toLowerCase())}. <button type="button" class="link-btn" onclick="startStep('work')">Changer</button>`, `
-        <div class="ob-paths">${path('ob-drop', 'upload', 'openDocxModal()', 'J\'ai déjà un document', 'Word, Google Docs, PDF, LaTeX… Continuez d\'y écrire&nbsp;: vos chapitres et vos pages se remplissent ici tout seuls.')
+        <div class="ob-paths">${path('ob-drop', 'upload', 'openDocxModal()', 'J\'ai déjà un document', 'Word, Google Docs, PDF… Continuez d\'y écrire&nbsp;: vos chapitres et vos pages se remplissent ici tout seuls.')
           + path('ob-plan', 'list-ul', 'startStep(\'plan\')', 'J\'ai déjà un plan', 'Collez-le ou tapez-le, une ligne par chapitre.')
           + path('ob-model', 'layout', 'startStep(\'model\')', 'Il me faut un plan', `${esc(list.length > 1 ? `${list.slice(0, -1).join(', ')} ou ${list[list.length - 1]}` : list[0])}&nbsp;: des modèles à adapter.`)
           + path('ob-here', 'pencil', 'setView(\'write\')', 'Je veux écrire ici', 'L\'éditeur du Journal s\'ouvre sur une page blanche. Un texte commencé dans Word s\'y importe aussi.')}
@@ -2593,7 +2599,9 @@ function renderChapters() {
   if (addRow) addRow.classList.toggle('hidden', empty);
   document.getElementById('planMore').classList.toggle('hidden', empty);
   // Sans plan, la page de titre n'a rien à dire : on laisse toute la place au démarrage
+  const arrived = !empty && document.body.classList.contains('empty-plan') && _view === 'these';
   document.body.classList.toggle('empty-plan', empty);
+  if (arrived) window.scrollTo(0, 0);        // le plan vient d'être fait : on commence par le haut du tableau de bord
   updateWordButton();
   if (empty) { c.innerHTML = startHTML(); return; }
   c.innerHTML = state.chapters.map(ch => buildChapterHTML(ch)).join('');
@@ -3550,10 +3558,12 @@ const dropNews = () => document.querySelectorAll('#toastBox .toast[data-news]').
 function openModal(id) {
   dropNews();
   const m = document.getElementById(id);
-  if (m.classList.contains('hidden')) _modalReturn[id] = document.activeElement;
+  const _modalFresh = m.classList.contains('hidden');
+  if (_modalFresh) _modalReturn[id] = document.activeElement;
   m.classList.remove('hidden');
   const box = m.querySelector('.modal');
   if (!box) return;
+  if (_modalFresh) { m.scrollTop = 0; box.scrollTop = 0; }        // elle se lit depuis le haut, même si on l'avait quittée plus bas
   // Toute fenêtre a sa croix, en haut à droite
   if (!box.querySelector(':scope > .modal-x')) {
     box.insertAdjacentHTML('afterbegin', `<button type="button" class="modal-x" aria-label="Fermer" onclick="closeModal('${id}')">${icon('x')}</button>`);
@@ -3561,6 +3571,12 @@ function openModal(id) {
   box.setAttribute('tabindex', '-1');
   box.focus({ preventScroll: true });
 }
+
+/** Un volet qu'on ouvre dans une fenêtre se montre en entier : rien à faire défiler pour lire la réponse. */
+document.addEventListener('click', e => {
+  const s = e.target.closest && e.target.closest('.modal summary');
+  if (s) setTimeout(() => { if (s.parentElement.open) s.parentElement.scrollIntoView({ block: 'nearest' }); }, 0);
+});
 
 /** Ferme une fenêtre et rend le focus à l'endroit d'où l'on venait. */
 function closeModal(id) {
@@ -4126,6 +4142,8 @@ function openDocxModal() {
   showDocxStep(1);
   setDocxError('');
   renderLinkedList();
+  document.querySelectorAll('#docxStep1 details[open]').forEach(d => { d.open = false; });
+  setText('docxMail', currentUser.email ? `, ${currentUser.email}` : '');
   openModal('docxModal');
 }
 
@@ -5548,8 +5566,9 @@ function renderLinkedList() {
     : 'Pour mettre à jour : déposez le fichier dans la page, collez votre texte, ou liez votre document par son lien (Google Docs, Dropbox).');
   setText('docxAddTitle', all.length ? 'Ajouter un document, ou en changer' : 'Où est votre document\u00A0?');
   setText('docxDropHow', keepsLink()
-    ? 'Il reste lié : à chaque enregistrement, vos pages se mettent à jour ici.'
-    : 'Pour mettre à jour vos pages, vous le choisirez à nouveau ici.');
+    ? 'Il reste lié : à chaque enregistrement, vos pages se mettent à jour ici toutes seules.'
+    : touchOnly() ? 'Sur un ordinateur, avec Chrome ou Edge, il reste lié et vos pages se mettent à jour toutes seules. Ici, vous le choisirez à nouveau.'
+    : 'Avec Chrome ou Edge, il resterait lié et vos pages se mettraient à jour toutes seules. Ici, vous le choisirez à nouveau.');
   renderSyncLog();
 }
 
@@ -6480,8 +6499,10 @@ async function exportData() {
       if (!confirm('Les textes de l\'éditeur n\'ont pas pu être lus sur cet appareil.\n\nExporter quand même la sauvegarde du plan et du journal, sans les textes ?')) return;
     }
   }
-  downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `these-${todayKey()}.json`);
-  toast(texts ? `Sauvegarde exportée, avec ${texts} texte${texts > 1 ? 's' : ''} de l'éditeur.` : 'Sauvegarde exportée.', 'success');
+  downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `sauvegarde-journal-de-bord-${todayKey()}.json`);
+  // Ce fichier ne s'ouvre qu'ici : qui veut lire ses textes ailleurs a besoin d'un Word
+  toast(texts ? `Sauvegarde exportée, avec ${texts} texte${texts > 1 ? 's' : ''} de l'éditeur. Elle ne se lit qu'ici, avec « Importer une sauvegarde ».` : 'Sauvegarde exportée. Elle ne se lit qu\'ici, avec « Importer une sauvegarde ».', 'success',
+    texts ? { duration: 12000, action: { label: 'Mes textes en Word', fn: exportTexts } } : { duration: 8000 });
 }
 
 function importData(input) {
@@ -6749,6 +6770,8 @@ function openShareModal(mode) {
   setText('shareSub', _shareMode === 'bingo'
     ? 'Une image à envoyer à quelqu\'un ou à publier. La grille est la même pour tout le monde cette semaine.'
     : 'Une image à envoyer à quelqu\'un ou à publier. Seuls vos chiffres apparaissent, jamais votre sujet.');
+  _shareWords = null;
+  document.getElementById('shareWords').classList.toggle('hidden', _shareMode === 'bingo');
   document.getElementById('shareReport').classList.toggle('hidden', _shareMode === 'bingo');
   document.getElementById('sharePromo').classList.toggle('hidden', _shareMode === 'bingo' || !(promo.hasFeed() && promo.canShare()));
   openModal('shareModal');
@@ -6761,6 +6784,17 @@ function setShareFormat(f) {
   renderShareImage();
 }
 
+/** La phrase de l'image : une autre au hasard, ou aucune. */
+let _shareWords = null;
+function otherWords(some = true) {
+  const { total, written } = totals();
+  const pct = total === 0 ? 0 : Math.min(100, Math.round(written / total * 100));
+  const before = _shareWords;
+  _shareWords = '';
+  for (let i = 0; some && i < 12 && (!_shareWords || _shareWords === before); i++) _shareWords = plain(getFunnyCaption(pct));
+  renderShareImage();
+}
+
 function fillShareCard() {
   const { total, written } = totals();
   const pct = total === 0 ? 0 : Math.min(100, Math.round(written / total * 100));
@@ -6770,14 +6804,15 @@ function fillShareCard() {
   const fill = document.getElementById('igpFill');
   fill.style.width = pct + '%';
   fill.style.display = pct ? '' : 'none';
-  setText('igpMessage', total > 0 ? `${fmt1(written)} pages rédigées sur ${fmt1(total)}` : '');
+  setText('igpMessage', total > 0 ? `${writtenWords(written)} sur ${fmt1(total)}` : '');
   setText('igpGrade', gradeFor(pct));
-  setText('igpFooter', plain(getFunnyCaption(pct)));
+  if (_shareWords === null) _shareWords = plain(getFunnyCaption(pct));
+  setText('igpFooter', _shareWords);
   const s = streak(state, today);
   const wk = writtenRange(state, mondayOf(today), today);
   const bits = [];
-  if (s.count >= 2) bits.push(`${s.count} jours d'affilée`);
-  if (wk > 0) bits.push(`+${fmt1(wk)} pages cette semaine`);
+  if (s.count >= 2) bits.push(`${s.count} jours de suite`);
+  if (wk > 0) bits.push(`+${fmt1(wk)} ${pageWord(wk)} cette semaine`);
   const streakEl = document.getElementById('igpStreak');
   streakEl.textContent = bits.join(' · ');
   streakEl.classList.toggle('hidden', !bits.length);
@@ -6796,6 +6831,7 @@ const SHARE_DO = {
   text:     ['Envoyer un message', 'send', 'shareMessage()'],
 };
 function shareButtons(names, ready = true) {
+  document.getElementById('shareNoWords').classList.toggle('hidden', _shareWords === '');
   setHTML('shareActions', names.map((n, i) => {
     const [label, ic, act] = SHARE_DO[n];
     return `<button type="button" class="btn ${i === names.length - 1 ? 'btn-primary' : 'btn-neutral'}" data-share="${n}" onclick="${act}"${ready ? '' : ' disabled'}>${icon(ic, 'ic-sm')}${label}</button>`;
@@ -7048,6 +7084,14 @@ function usesWriter() { return writerOn() || !!state.writer.store; }
 /** Du plan au texte : ouvre l'éditeur sur ce chapitre, au passage d'une de ses sous-parties s'il y en a une. */
 function openText(chId, ssId = '') { if (!requireReady()) return; _writeAt = ssId; setView('write', chId || true); }
 let _writeAt = '';
+/** Mes textes en Word : la page « Écrire », avec la fenêtre d'export ouverte. */
+function exportTexts() {
+  if (!requireReady()) return;
+  if (_view === 'write' && _writer) { _writer.act('export', 'all'); return; }
+  _writeExport = true;
+  setView('write');
+}
+let _writeExport = false;
 let _texts = null;         // { uid, load } : les textes de ce compte (texts.js)
 let _images = null;        // { uid, load } : leurs images (images.js)
 let _writer = null;        // l'écran « Écrire » de ce compte
@@ -7119,7 +7163,7 @@ function loadWriter() {
       chapters: () => state.chapters,
       away: ch => _others.some(o => o.s.chapters.some(c => c.id === ch)),      // il est dans le plan d'un autre projet
       bookTitle: () => state.documentTitle || '',
-      project: () => { const l = projectList(); return l.length > 1 ? l.find(x => x.on).name : ''; },
+      projectTabs: () => projects.tabs(),
       kind: () => W().type,
       clock: () => defis.toggle(),
       conf: () => state.writer,
@@ -7158,11 +7202,14 @@ function openWriter(direct) {
   }
   if (!_writer) root.innerHTML = '<p class="wr-wait">Ouverture de l\'éditeur…</p>';
   const at = _writeAt;
+  const out = _writeExport;
   _writeAt = '';
+  _writeExport = false;
   loadWriter().then(async w => {
     if (_view !== 'write') return;
     await w.show(root, direct);
     if (at && _view === 'write') w.act('part', at);
+    if (out && _view === 'write') w.act('export', 'all');
   }).catch(e => {
     console.error('Éditeur :', e);
     if (_view !== 'write') return;
@@ -7506,7 +7553,7 @@ function buildReportHTML() {
   <p class="pr-who">${esc(currentUser ? (currentUser.displayName || currentUser.email) : '')}</p>
   <div class="pr-kpis">
     <div><b>${prog} %</b><span>avancement</span></div>
-    <div><b>${fmt1(t.written)} / ${fmt1(t.total)}</b><span>pages rédigées</span></div>
+    <div><b>${fmt1(t.written)} / ${fmt1(t.total)}</b><span>${writtenLabel(t.written)}</span></div>
     <div><b>${fc.velocity > 0 ? fmt1(fc.velocity) : '—'}</b><span>pages par semaine</span></div>
     <div><b>${fc.projectedEnd ? fmtDateShort(fc.projectedEnd) : (fc.status === 'done' ? 'Terminé' : '—')}</b><span>fin estimée</span></div>
   </div>
@@ -7569,7 +7616,8 @@ function openHelp() {
 }
 function helpGo(where) {
   closeModal('helpModal');
-  if (where === 'doc') openDocxModal();
+  if (where === 'reminder') { openAgenda(); agenda.openExport(); }
+  else if (where === 'doc') openDocxModal();
   else if (where === 'privacy') openPrivacy();
   else setView(where);
 }
@@ -7785,7 +7833,7 @@ Object.assign(window, {
   // Données
   exportData, importData, confirmReset, deleteAccount,
   // Partage, bingo, bilan
-  openShareModal, setShareFormat, renderShareImage, downloadShareImage, copyShareImage, shareNative, shareMessage, tellPromo, openPromoLine, printReport, togglePaceHow,
+  openShareModal, setShareFormat, renderShareImage, otherWords, downloadShareImage, copyShareImage, shareNative, shareMessage, tellPromo, openPromoLine, printReport, togglePaceHow,
   openBingo, toggleBingo, shareBingo, openProjects,
   // La promo
   openPromoProfile: () => promo.openProfile(),
