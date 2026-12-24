@@ -211,15 +211,21 @@ select.form-control, .docx-settings select, .dx-map select, .wr-style {
 #authScreen { min-height: 100vh; }
 .landing { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(400px, .85fr); min-height: 100vh; }
 .landing-pitch {
-  display: flex; flex-direction: column; gap: 28px;
-  padding: 36px clamp(28px, 5vw, 76px) 48px; background: var(--teal-900); color: var(--cream);
+  --lp-x: clamp(28px, 5vw, 76px);
+  display: flex; flex-direction: column; gap: 24px;
+  padding: 0 var(--lp-x) 44px; background: var(--teal-900); color: var(--cream);
 }
-.lp-brand { display: flex; align-items: center; gap: 11px; margin-bottom: auto; }
+/* En haut : quelqu'un qui écrit ; posé dessus, ce que le Journal en fait */
+.lp-top { position: relative; flex: 1 0 clamp(300px, 42vh, 460px); margin: 0 calc(-1 * var(--lp-x)) 26px; }
+.lp-photo { position: absolute; inset: 0; overflow: hidden; }
+.lp-photo img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 100% 100%; }
+.lp-photo::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(18,36,35,.94) 0, rgba(18,36,35,.72) 62px, rgba(18,36,35,0) 156px); }
+.lp-brand { position: absolute; left: var(--lp-x); top: 30px; display: flex; align-items: center; gap: 11px; }
 .brand-name { font-family: var(--serif); font-size: 1.1rem; font-weight: 600; line-height: 1.1; white-space: nowrap; }
-.lp-title { margin-top: 12px; font-size: clamp(1.9rem, 2.9vw, 2.7rem); line-height: 1.16; letter-spacing: -.012em; max-width: 15em; text-wrap: balance; }
-.lp-lead { max-width: 34em; margin-top: -10px; font-size: 1.14rem; line-height: 1.5; color: var(--cream-2); }
+.lp-title { font-size: clamp(1.9rem, 2.9vw, 2.7rem); line-height: 1.16; letter-spacing: -.012em; max-width: 15em; text-wrap: balance; }
+.lp-lead { max-width: 34em; margin-top: -8px; font-size: 1.14rem; line-height: 1.5; color: var(--cream-2); }
 /* Aperçu : le tableau de bord en petit */
-.lp-demo { width: min(100%, 500px); padding: 20px 22px 22px; border-radius: var(--r-lg); background: var(--card); color: var(--ink); }
+.lp-demo { position: absolute; right: var(--lp-x); bottom: -26px; width: 340px; padding: 16px 18px 18px; border-radius: var(--r-lg); background: var(--card); color: var(--ink); box-shadow: var(--shadow); }
 .lp-demo-top { display: flex; align-items: baseline; gap: 14px; }
 .lp-demo-pct { font-size: 2.3rem; font-weight: 600; letter-spacing: -.02em; line-height: 1; white-space: nowrap; }
 .lp-demo-meta { font-size: var(--f-sm); color: var(--ink-2); line-height: 1.4; }
@@ -304,7 +310,7 @@ select.form-control, .docx-settings select, .dx-map select, .wr-style {
 .app-loading.new-account :is(.hero, .col-side, .toc-head) { visibility: hidden; }  /* un autre compte se charge : l'écran de la personne précédente ne se voit pas */
 
 /* Pas encore de plan : toute la place au démarrage */
-body.empty-plan :is(.hero.dashboard-banner, #viewThese .col-side, .toc-head, .shelf, .plan-more, .footnote) { display: none; }
+body.empty-plan :is(.hero.dashboard-banner, #viewThese .col-side, .toc-head, .shelf, .plan-more) { display: none; }
 body.empty-plan #viewThese .board { grid-template-columns: minmax(0, 1fr); max-width: 840px; margin: 0 auto; }
 body.no-plan .fab { display: none !important; }
 
@@ -415,13 +421,15 @@ body.no-plan .fab { display: none !important; }
 .rv-item .link-btn { flex: none; color: var(--terra); text-decoration-color: rgba(158,72,18,.4); font-weight: 600; }
 .rv-more { font-size: var(--f-sm); color: var(--ink-2); padding-left: 30px; }
 
-/* La note de bas de page du jour, à sa place : en bas de la page */
-.footnote { max-width: 620px; margin-top: 34px; padding-top: 11px; font-size: var(--f-sm); line-height: 1.5; color: var(--ink-2); position: relative; }
-.footnote::before { content: ''; position: absolute; left: 0; top: 0; width: 150px; border-top: 1px solid var(--ink-3); opacity: .55; }
-.fn-text { font-family: var(--serif); }
-.fn-text sup { margin-right: 3px; font-family: var(--sans); font-size: .74em; line-height: 0; }
-#crystalQuote { margin-right: 6px; }
-.footnote .link-btn { font-family: var(--sans); font-size: var(--f-xs); }
+/* La note de bas de page du jour : une photo qui se fond dans le texte, jamais dessous (il reste lisible sans elle) */
+.footnote { position: relative; overflow: hidden; border-radius: var(--r-lg); background: var(--teal-900); color: var(--cream); }
+.footnote > img { display: block; width: 100%; height: 148px; object-fit: cover; object-position: 50% 40%; }
+.footnote::before { content: ''; position: absolute; inset: 0 0 auto; height: 149px; background: linear-gradient(180deg, rgba(18,36,35,0) 48%, var(--teal-900) 100%); }
+.fn-in { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 13px; padding: 4px 20px 20px; }
+.fn-text { font-family: var(--serif); font-size: var(--f-md); line-height: 1.45; }
+.fn-text sup { margin-right: 3px; font-family: var(--sans); font-size: .7em; line-height: 0; color: var(--saf-400); }
+.fn-more { padding: 6px 15px; border: 1px solid rgba(255,255,255,.32); border-radius: 17px; background: transparent; font-size: var(--f-sm); color: var(--cream); }
+.fn-more:hover { background: rgba(255,255,255,.1); }
 
 /* ============================================================
    6. L'ÉTAGÈRE ET LE PLAN
@@ -573,11 +581,14 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .onboarding h3 { margin: 0 0 6px; font-size: clamp(1.55rem, 2.6vw, 1.95rem); }
 .onboarding p.ob-lead { max-width: none; margin: 0 0 22px; }
 /* Je rédige : une thèse, un mémoire, un rapport de stage, autre chose */
-.ob-work { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 22px; }
-.ob-work-label { margin-right: 4px; font-weight: 600; color: var(--ink); }
-.ob-work-btn { padding: 7px 14px; border-radius: 7px; border: 1px solid var(--line-2); background: var(--card); color: var(--ink); transition: background .12s; }
-.ob-work-btn:hover { background: var(--paper); }
-.ob-work-btn.on { background: var(--ink); border-color: var(--ink); color: var(--cream); font-weight: 600; }
+.ob-work { margin: 0 0 24px; }
+.empty-state p.ob-work-label { max-width: none; margin: 0 0 9px; font-weight: 600; color: var(--ink); }
+.ob-tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+.ob-work-btn { display: flex; flex-direction: column; padding: 0; overflow: hidden; border: 1px solid var(--line-2); border-radius: var(--r); background: var(--card); color: var(--ink); line-height: 1.25; text-align: left; transition: background .12s; }
+.ob-work-btn img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: cover; background: var(--teal-700); }
+.ob-work-btn span { flex: 1; display: flex; align-items: center; width: 100%; padding: 9px 11px 10px; }
+.ob-work-btn:hover { border-color: var(--ink-3); background: var(--paper); }
+.ob-work-btn.on { border-color: var(--ink); background: var(--ink); color: var(--cream); font-weight: 600; }
 .dropzone {
   display: flex; flex-direction: column; align-items: center; gap: 5px; width: 100%; padding: 24px 20px;
   border: 1px dashed var(--saf-500); border-radius: var(--r); background: var(--saf-50); color: var(--ink); text-align: center; transition: background .12s, border-color .12s;
@@ -1390,6 +1401,18 @@ body.signed-out #toastBox { left: 50%; max-width: calc(100vw - 28px); }
   .today-strip .card-head { grid-column: 1 / -1; justify-content: flex-start; }
   .today-strip > * { grid-column: 1; }
   .today-strip .week { grid-column: 2; grid-row: 2 / span 8; align-self: start; margin-top: 0; padding: 0 0 0 32px; border-top: none; border-left: 1px solid var(--line); }
+  .footnote { order: 9; }
+}
+/* L'accueil sur un petit ordinateur : l'aperçu se fait plus petit, la main qui écrit reste visible */
+@media (min-width: 900px) and (max-width: 1399px) {
+  .lp-demo { transform: scale(.78); transform-origin: 100% 100%; }
+}
+/* Sur une tablette, la photo de la note se place à côté du texte */
+@media (min-width: 600px) and (max-width: 1199px) {
+  .footnote { display: grid; grid-template-columns: 250px minmax(0, 1fr); align-items: center; min-height: 132px; }
+  .footnote > img { position: absolute; left: 0; top: 0; width: 250px; height: 100%; }
+  .footnote::before { inset: 0 auto 0 0; width: 251px; height: auto; background: linear-gradient(90deg, rgba(18,36,35,0) 45%, var(--teal-900) 100%); }
+  .fn-in { grid-column: 2; padding: 20px 24px 20px 12px; }
 }
 
 /* ---------- Téléphone : bandeau, contenu, onglets en bas ---------- */
@@ -1451,7 +1474,6 @@ body.signed-out #toastBox { left: 50%; max-width: calc(100vw - 28px); }
   .today-strip .card-head { justify-content: space-between; margin-bottom: 10px; }
   .today-strip .week { margin-top: 16px; padding: 14px 0 0; border-left: none; border-top: 1px solid var(--line); }
   .toc-head { flex-wrap: wrap; }
-  .footnote { margin: 22px 4px 0; }
 
   .shelf-row { min-height: 146px; }
   /* Une partie sur deux lignes : son titre et son avancée, puis ses pages (et les boutons de la partie en cours, au bord droit) */
@@ -1559,23 +1581,32 @@ body.signed-out #toastBox { left: 50%; max-width: calc(100vw - 28px); }
   .bingo-cell { min-height: 88px; padding: 10px 6px; font-size: var(--f-sm); line-height: 1.25; }
 
   .onboarding p.ob-lead { margin-bottom: 14px; }
-  .ob-work { margin-bottom: 14px; gap: 6px; }
-  .ob-work-label { flex-basis: 100%; }
+  /* Deux tuiles, puis trois : pas de trou dans la grille */
+  .ob-work { margin-bottom: 18px; }
+  .ob-tiles { display: flex; flex-wrap: wrap; gap: 8px; }
+  .ob-work-btn { flex: 1 1 27%; }
+  .ob-work-btn:nth-child(-n+2) { flex-basis: calc(50% - 4px); }
+  .ob-work-btn:nth-child(3) { flex-basis: 36%; }        /* « un rapport ou un dossier », en deux lignes */
+  .ob-work-btn img { height: 78px; }
+  .ob-work-btn span { padding: 8px 10px 9px; font-size: var(--f-sm); }
   .ob-paths { gap: 10px; }
   .ob-paths .dropzone { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; align-items: center; padding: 14px; }
   .ob-paths .dz-sub { grid-column: 1 / -1; }
 
   /* Accueil : une seule colonne, sur fond sombre */
   #authScreen { background: var(--teal-900); color: var(--cream); }
-  .landing { display: flex; flex-direction: column; gap: 14px; min-height: 100vh; padding: 18px 16px 30px; }
-  .landing-pitch { display: contents; }
-  .lp-brand { order: 1; margin-bottom: 0; }
-  .lp-title { order: 2; margin-top: 10px; font-size: 1.62rem; }
+  .landing { position: relative; display: flex; flex-direction: column; gap: 14px; min-height: 100vh; padding: 18px 16px 30px; }
+  .landing-pitch, .lp-top { display: contents; }
+  .lp-photo { inset: 0 0 auto; height: 250px; }
+  .lp-photo img { object-position: 0 40%; }
+  .lp-photo::after { background: linear-gradient(180deg, rgba(18,36,35,.86) 0, rgba(18,36,35,.5) 52px, rgba(18,36,35,.08) 98px, rgba(18,36,35,.52) 56%, var(--teal-900) 100%); }
+  .lp-brand { position: relative; left: auto; top: auto; order: 1; }
+  .lp-title { position: relative; order: 2; margin-top: 92px; font-size: 1.62rem; }
   .lp-lead { order: 3; margin-top: 0; font-size: var(--f); }
   .auth { order: 4; padding: 0; max-width: 520px; }
   .auth-card { padding: 20px 18px; border: none; color: var(--ink); }
   .guest-card { border: none; color: var(--ink); }
-  .lp-demo { order: 5; align-self: center; margin: 14px 0 4px; }
+  .lp-demo { position: static; order: 5; align-self: center; width: min(100%, 500px); margin: 14px 0 4px; box-shadow: none; }
   .lp-points { order: 6; grid-template-columns: 1fr; gap: 14px; margin: 0; }
   .auth-free { color: var(--cream-3); }
   #authScreen.returning .lp-lead { display: none; }

@@ -1168,7 +1168,7 @@ export function createWriter(host) {
             <button type="button" class="wr-btn" onclick="writeDo('orphanDrop', ${i})" aria-label="Supprimer ce texte" title="Supprimer">${icon('trash')}</button></li>`).join('')}</ul></div>` : ''}
         </div>
         <div class="col-side">
-          ${last ? `<button type="button" class="lib-go" onclick="writeDo('resume')"><span><small>Reprendre</small><strong>${esc(last.title)}</strong></span>${icon('arrow-right')}</button>` : ''}
+          ${last ? goTile('Reprendre', last.title, "'resume'") : !syncing && list.length ? goTile('Commencer', list[0].title, "'open', 0") : ''}
           ${conf().store ? `<ul class="lib-info">
             <li>Mes textes sont gardés <strong>${conf().store === 'account' ? 'dans mon compte' : 'sur cet appareil seulement'}</strong>. <button type="button" class="link-btn" onclick="writeDo('store')">Changer</button></li>
             <li>Mes pages viennent de <strong>${esc(sourceText())}</strong>. <button type="button" class="link-btn" onclick="writeDo('source')">Changer</button></li>
@@ -1186,6 +1186,11 @@ export function createWriter(host) {
       const el = $('wrLib').querySelector(`[data-pages="${i}"]`);
       if (el) el.textContent = ` · ${pagesText(P.measure(recs[i].doc, layout(), { title: list[i].title }).pages)}`;
     }
+  }
+  /** Le geste du moment, en grand : reprendre le dernier texte, ou commencer le premier. */
+  function goTile(verb, title, what) {
+    return `<button type="button" class="lib-go" onclick="writeDo(${what})"><img src="photos/ecrire.webp" alt="" width="900" height="600" loading="lazy" decoding="async">
+            <span class="lib-go-b"><span><small>${verb}</small><strong>${esc(title)}</strong></span>${icon('arrow-right')}</span></button>`;
   }
   /** Ce qui, dans l'appli, change la page « Mes textes ». */
   const libraryKey = () => JSON.stringify([host.chapters().map(c => [c.id, c.title]), conf().store, sourceText()]);

@@ -188,29 +188,36 @@
 
     <!-- Présentation : ce que c'est, à quoi ça ressemble -->
     <section class="landing-pitch" aria-label="Présentation">
-      <div class="lp-brand">
-        <img class="brand-mark" src="icon-192.png" alt="" width="36" height="36" />
-        <span class="brand-name">Le Journal de Bord</span>
+      <div class="lp-top">
+        <!-- Elle ne se charge que si l'accueil s'affiche : une personne déjà connectée ne la télécharge pas -->
+        <picture class="lp-photo">
+          <source media="(max-width: 899px)" srcset="photos/accueil-m.webp" width="860" height="478" />
+          <img src="photos/accueil.webp" alt="" width="1190" height="616" loading="lazy" decoding="async" />
+        </picture>
+        <div class="lp-brand">
+          <img class="brand-mark" src="icon-192.png" alt="" width="36" height="36" />
+          <span class="brand-name">Le Journal de Bord</span>
+        </div>
+
+        <!-- Aperçu (décoratif) : la thèse en rayon -->
+        <div class="lp-demo" aria-hidden="true">
+          <div class="lp-demo-top">
+            <span class="lp-demo-pct">62&nbsp;%</span>
+            <span class="lp-demo-meta"><b>186</b> pages rédigées sur 300<br /><span class="chip chip-ok"><svg class="ic"><use href="#i-check"/></svg>dans les temps</span></span>
+          </div>
+          <div class="demo-shelf">
+            <span class="book is-done" style="--w:40px;--h:124px;--p:100"><span class="book-fill"></span><span class="book-title"><span>Introduction</span></span></span>
+            <span class="book" style="--w:62px;--h:138px;--p:88"><span class="book-fill"></span><span class="book-title"><span>État de l'art</span></span></span>
+            <span class="book" style="--w:52px;--h:120px;--p:70"><span class="book-fill"></span><span class="book-title"><span>Méthodologie</span></span></span>
+            <span class="book is-current" style="--w:76px;--h:144px;--p:46"><span class="book-fill"></span><span class="book-title"><span>Résultats</span></span><span class="book-mark"></span></span>
+            <span class="book" style="--w:48px;--h:128px;--p:18"><span class="book-fill"></span><span class="book-title"><span>Discussion</span></span></span>
+            <span class="book is-empty" style="--w:34px;--h:116px;--p:0"><span class="book-fill"></span><span class="book-title"><span>Conclusion</span></span></span>
+            <svg class="plant-svg" viewBox="0 0 90 120"><path d="M45 80C45 60 48 54 48 36" fill="none" stroke="#2F7350" stroke-width="3" stroke-linecap="round"/><path d="M0 0C4-9 16-13 24-7C18 2 7 5 0 0Z" transform="translate(46.200 62) rotate(-22) scale(.9)" fill="#3E8A62"/><path d="M0 0C4-9 16-13 24-7C18 2 7 5 0 0Z" transform="translate(46.200 62) scale(-1 1) rotate(-22) scale(.9)" fill="#2F7350"/><path d="M0 0C4-9 16-13 24-7C18 2 7 5 0 0Z" transform="translate(47.200 47) rotate(-22) scale(.7)" fill="#3E8A62"/><path d="M0 0C4-9 16-13 24-7C18 2 7 5 0 0Z" transform="translate(47.200 47) scale(-1 1) rotate(-22) scale(.7)" fill="#2F7350"/><circle cx="48" cy="33" r="4.500" fill="#F0AE3C"/><path d="M24 86h42l-5 34H29z" fill="#C4683A"/><rect x="20" y="79" width="50" height="9" rx="3" fill="#B85C30"/></svg>
+          </div>
+        </div>
       </div>
       <h1 class="lp-title">Le journal de bord de celles et ceux qui écrivent, et qui aimeraient bien finir un jour.</h1>
       <p class="lp-lead">Thèse, mémoire, rapport de stage, roman ou essai&nbsp;: vos chapitres, vos pages et votre échéance sur un seul bureau. Avec ce qu'il faut d'humour pour tenir jusqu'au point final.</p>
-
-      <!-- Aperçu (décoratif) : la thèse en rayon -->
-      <div class="lp-demo" aria-hidden="true">
-        <div class="lp-demo-top">
-          <span class="lp-demo-pct">62&nbsp;%</span>
-          <span class="lp-demo-meta"><b>186</b> pages rédigées sur 300<br /><span class="chip chip-ok"><svg class="ic"><use href="#i-check"/></svg>dans les temps</span></span>
-        </div>
-        <div class="demo-shelf">
-          <span class="book is-done" style="--w:40px;--h:124px;--p:100"><span class="book-fill"></span><span class="book-title"><span>Introduction</span></span></span>
-          <span class="book" style="--w:62px;--h:138px;--p:88"><span class="book-fill"></span><span class="book-title"><span>État de l'art</span></span></span>
-          <span class="book" style="--w:52px;--h:120px;--p:70"><span class="book-fill"></span><span class="book-title"><span>Méthodologie</span></span></span>
-          <span class="book is-current" style="--w:76px;--h:144px;--p:46"><span class="book-fill"></span><span class="book-title"><span>Résultats</span></span><span class="book-mark"></span></span>
-          <span class="book" style="--w:48px;--h:128px;--p:18"><span class="book-fill"></span><span class="book-title"><span>Discussion</span></span></span>
-          <span class="book is-empty" style="--w:34px;--h:116px;--p:0"><span class="book-fill"></span><span class="book-title"><span>Conclusion</span></span></span>
-          <svg class="plant-svg" viewBox="0 0 90 120"><path d="M45 80C45 60 48 54 48 36" fill="none" stroke="#2F7350" stroke-width="3" stroke-linecap="round"/><path d="M0 0C4-9 16-13 24-7C18 2 7 5 0 0Z" transform="translate(46.200 62) rotate(-22) scale(.9)" fill="#3E8A62"/><path d="M0 0C4-9 16-13 24-7C18 2 7 5 0 0Z" transform="translate(46.200 62) scale(-1 1) rotate(-22) scale(.9)" fill="#2F7350"/><path d="M0 0C4-9 16-13 24-7C18 2 7 5 0 0Z" transform="translate(47.200 47) rotate(-22) scale(.7)" fill="#3E8A62"/><path d="M0 0C4-9 16-13 24-7C18 2 7 5 0 0Z" transform="translate(47.200 47) scale(-1 1) rotate(-22) scale(.7)" fill="#2F7350"/><circle cx="48" cy="33" r="4.500" fill="#F0AE3C"/><path d="M24 86h42l-5 34H29z" fill="#C4683A"/><rect x="20" y="79" width="50" height="9" rx="3" fill="#B85C30"/></svg>
-        </div>
-      </div>
 
       <ul class="lp-points">
         <li><b>Vos pages se comptent toutes seules</b> Word, LibreOffice, PDF, LaTeX ou Google Docs&nbsp;: le Journal lit votre document et suit vos chapitres.</li>
@@ -471,13 +478,16 @@
             </div>
           </section>
 
+          <!-- La note de bas de page du jour (la même pour toutes les personnes qui écrivent la même chose) -->
+          <aside class="footnote" aria-label="Note de bas de page du jour">
+            <img src="photos/jour.webp" alt="" width="900" height="494" loading="lazy" decoding="async" />
+            <div class="fn-in">
+              <p class="fn-text"><sup>1</sup><span id="crystalQuote"></span></p>
+              <button type="button" class="fn-more" onclick="nextQuote()">Une autre</button>
+            </div>
+          </aside>
         </div>
       </div>
-
-      <!-- La note de bas de page du jour (la même pour tout le monde), à sa place -->
-      <aside class="footnote" aria-label="Note de bas de page du jour">
-        <p class="fn-text"><sup>1</sup><span id="crystalQuote"></span> <button type="button" class="link-btn" onclick="nextQuote()">Une autre</button></p>
-      </aside>
     </div><!-- /viewThese -->
 
     <!-- ══════════════════ ESPACE « LA PROMO » ══════════════════ -->
@@ -1100,6 +1110,8 @@
         <dd>Quelques réglages (la dernière partie travaillée, l'endroit où vous en étiez dans vos textes, votre grille de bingo), une copie de votre journal, des textes écrits ici et de leurs images pour travailler sans réseau, les empreintes de votre document et, sur Chrome ou Edge, le lien vers votre document. Sur un ordinateur partagé, déconnectez-vous en cochant «&nbsp;Effacer cette copie&nbsp;». Les empreintes servent à distinguer ce que vous avez écrit, retravaillé ou coupé&nbsp;: ce sont des nombres, un par phrase, qui ne permettent pas de relire votre texte et ne quittent pas cet appareil.</dd></div>
       <div><dt>Ce qu'il n'y a pas</dt>
         <dd>Ni publicité, ni revente de données, ni traceur publicitaire.</dd></div>
+      <div><dt>Les photos</dt>
+        <dd>Elles sont libres de droits, et servies par le Journal lui-même&nbsp;: Matthew Henry, Sarah Pflug, Farah et Thought Catalog (Burst), Candace McDaniel, Rawpixel et Artsy Crafty (Negative Space).</dd></div>
     </dl>
     <div class="pv-rights hidden" id="pvRights">
       <p class="menu-label">Vos données vous appartiennent</p>

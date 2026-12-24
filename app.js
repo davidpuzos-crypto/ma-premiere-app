@@ -2068,8 +2068,10 @@ function renderChapters() {
         <h3>Votre étagère est vide. Pour l'instant.</h3>
         <p class="ob-lead">Trente secondes pour y ranger vos chapitres. Ensuite, chaque page écrite se voit.</p>
         <div class="ob-work" role="group" aria-label="Ce que vous rédigez">
-          <span class="ob-work-label">Je rédige</span>
-          ${WORK_TYPES.map(t => `<button type="button" class="ob-work-btn${workOf(state.workType) === t && state.workType ? ' on' : ''}" aria-pressed="${state.workType === t}" onclick="setWork('${t}')">${esc(wordsFor(t).label.toLowerCase())}</button>`).join('')}
+          <p class="ob-work-label">Je rédige</p>
+          <div class="ob-tiles">${WORK_TYPES.map(t => `
+            <button type="button" class="ob-work-btn${workOf(state.workType) === t && state.workType ? ' on' : ''}" aria-pressed="${state.workType === t}" onclick="setWork('${t}')"><img src="photos/${t}-t.webp" alt="" width="480" height="360" loading="lazy" decoding="async"><span>${esc(wordsFor(t).label.toLowerCase())}</span></button>`).join('')}
+          </div>
         </div>
         <div class="ob-paths">
           <button type="button" class="dropzone ob-drop" onclick="pickWordFile()">

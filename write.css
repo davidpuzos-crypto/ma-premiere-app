@@ -28,12 +28,11 @@ body.view-write .colophon { display: none; }
 body.wr-open #viewWrite { max-width: 1040px; }
 .lib-h { align-items: center; }
 .lib-a { display: flex; flex: none; gap: 8px; }
-.lib-go {
-  display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; padding: 17px 20px;
-  border: none; border-radius: var(--r); background: var(--saf-400); color: var(--ink); text-align: left;
-}
+.lib-go { display: block; width: 100%; padding: 0; overflow: hidden; border: none; border-radius: var(--r-lg); background: var(--saf-400); color: var(--ink); text-align: left; }
 .lib-go:hover { background: var(--saf-500); }
-.lib-go > span { min-width: 0; }
+.lib-go img { display: block; width: 100%; height: 150px; object-fit: cover; object-position: 50% 78%; background: var(--teal-700); }
+.lib-go-b { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 15px 20px 16px; }
+.lib-go-b > span { min-width: 0; }
 .lib-go small { display: block; font-size: var(--f-sm); }
 .lib-go strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--serif); font-size: var(--f-lg); font-weight: 600; line-height: 1.35; }
 .lib-s { margin: 0 0 10px; font-size: var(--f-lg); }
@@ -372,6 +371,12 @@ body.wr-focus .wr-status:is(:hover, :focus-within) > * { opacity: 1; }
   .wr-btn.on-s { display: none; }
 }
 
+/* ---------- une seule colonne, mais large (tablette) : la photo à côté du texte ---------- */
+@media (min-width: 600px) and (max-width: 1199px) {
+  .lib-go { display: grid; grid-template-columns: 230px minmax(0, 1fr); align-items: center; }
+  .lib-go img { height: 104px; }
+}
+
 /* ---------- téléphone ---------- */
 @media (max-width: 1099px) {
   .wr-vers { display: none; }          /* reste dans « … » et sous « Enregistrer » */
@@ -380,6 +385,8 @@ body.wr-focus .wr-status:is(:hover, :focus-within) > * { opacity: 1; }
   body.view-write .fab { opacity: 0; transform: translateY(16px); pointer-events: none; }
   /* La page « Mes textes » */
   .lib-h { align-items: flex-start; }
+  .lib-go img { height: 112px; }
+  .lib-go-b { padding: 12px 16px 13px; }
   .lib-open { padding: 12px 4px 12px 15px; }
   .lib-row .btn { flex: none; }
   /* Le texte ouvert prend tout l'écran, entre ses barres et celle du bas */

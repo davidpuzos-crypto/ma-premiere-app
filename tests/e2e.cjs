@@ -1030,6 +1030,19 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     await page.reload();
     await page.waitForSelector('.onboarding');
     assert.equal(await page.evaluate(() => !!navigator.serviceWorker.controller), true, 'la page est servie par le service worker');
+    // Une photo demandée est gardée à part des versions, et resservie sans réseau ; rien d'autre n'est téléchargé d'avance
+    assert.deepEqual(await page.evaluate(async () => {
+      const get = async () => { const r = await fetch('photos/jour.webp'); return [r.ok, (await r.arrayBuffer()).byteLength > 1000]; };
+      const first = await get();
+      const box = await caches.open('journal-de-bord-photos');
+      for (let i = 0; i < 40 && !(await box.match('photos/jour.webp')); i++) await new Promise(r => setTimeout(r, 50));
+      const names = (await caches.keys()).filter(n => /^journal-de-bord-\d/.test(n));
+      const versioned = (await Promise.all(names.map(async n => (await (await caches.open(n)).keys()).filter(r => /photos\//.test(r.url)).length))).reduce((a, b) => a + b, 0);
+      return [first, (await box.keys()).some(r => /jour\.webp$/.test(r.url)), (await box.keys()).some(r => /accueil/.test(r.url)), names.length, versioned];
+    }), [[true, true], true, false, 1, 0]);
+    await ctx.setOffline(true);
+    assert.deepEqual(await page.evaluate(async () => { const r = await fetch('photos/jour.webp', { cache: 'no-store' }); return [r.ok, r.headers.get('content-type')]; }), [true, 'image/webp'], 'hors ligne aussi');
+    await ctx.setOffline(false);
     const manifest = JSON.parse(fs.readFileSync(path.join(DIR, '..', 'manifest.json'), 'utf8'));
     assert.deepEqual([manifest.share_target.action, manifest.share_target.method, manifest.share_target.enctype, manifest.share_target.params.files[0].name], ['./?share=1', 'POST', 'multipart/form-data', 'doc']);
     assert.ok(manifest.file_handlers[0].accept['application/pdf'].includes('.pdf'));
@@ -6118,6 +6131,72 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual(await active(), ['these']);
     assert.deepEqual(page._errors, []);
     await ctx.close();
+  });
+
+  await test('Photos : servies par le Journal, légères, décoratives, et le texte se lit sans elles', async () => {
+    // Les fichiers : tous crédités, tous utilisés, aucun de lourd ; tous ceux que l'appli demande existent
+    const dir = path.join(DIR, '..', 'photos');
+    const files = fs.readdirSync(dir).filter(f => f.endsWith('.webp'));
+    const credits = fs.readFileSync(path.join(dir, 'CREDITS.md'), 'utf8');
+    for (const f of files) {
+      assert.ok(credits.includes('`' + f + '`'), `${f} a son crédit`);
+      assert.ok(fs.statSync(path.join(dir, f)).size < 60 * 1024, `${f} reste légère`);
+    }
+    const seen = new Set();
+    const look = async (opts, go) => {
+      const r = await newPage(browser, opts);
+      await r.page.goto(BASE);
+      await go(r.page);
+      await r.page.waitForFunction(() => [...document.querySelectorAll('img')].filter(i => i.getClientRects().length).every(i => i.complete));
+      const bad = await r.page.$$eval('img', l => l.filter(i => /photos\//.test(i.currentSrc || i.src)).filter(i => i.getAttribute('alt') !== '' || (i.getClientRects().length && !i.naturalWidth)).map(i => i.src));
+      assert.deepEqual(bad, [], 'chaque photo se charge, et ne dit rien aux lecteurs d\'écran');
+      const urls = r.page._requests.map(u => new URL(u));
+      assert.deepEqual(urls.filter(u => /^http/.test(u.protocol) && u.host !== new URL(BASE).host && /\.(webp|jpe?g|png|gif|avif|svg)$/i.test(u.pathname)).map(String), [], 'aucune image n\'est demandée ailleurs');
+      const got = urls.filter(u => /\/photos\//.test(u.pathname)).map(u => u.pathname.split('/').pop());
+      got.forEach(f => seen.add(f));
+      assert.deepEqual(r.page._errors, []);
+      await r.ctx.close();
+      return got;
+    };
+    // L'accueil : la photo de l'écran où l'on est, et elle seule
+    assert.deepEqual(await look({}, p => p.waitForSelector('#authScreen:not(.hidden)')), ['accueil.webp']);
+    assert.deepEqual(await look({ viewport: { width: 390, height: 844 }, touch: true }, p => p.waitForSelector('#authScreen:not(.hidden)')), ['accueil-m.webp']);
+    // Le premier écran d'une personne connectée : les cinq tuiles, pas la photo de l'accueil
+    const start = await look({ user: { uid: 'u_ph1', email: 'ph1@example.com' } }, async p => {
+      await p.waitForSelector('.onboarding');
+      assert.deepEqual(await p.$$eval('.ob-work-btn', b => b.map(x => x.textContent.trim())), ['une thèse', 'un mémoire', 'un rapport ou un dossier', 'un livre', 'autre chose']);
+      await p.click('.ob-work-btn:has-text("un livre")');
+      assert.equal(await p.getAttribute('.ob-work-btn:has-text("un livre")', 'aria-pressed'), 'true');
+    });
+    // (celle de la note du jour peut partir pendant le chargement, avant que l'on sache que le plan est vide)
+    assert.deepEqual([...new Set(start)].filter(f => f !== 'jour.webp').sort(), ['autre-t.webp', 'livre-t.webp', 'memoire-t.webp', 'rapport-t.webp', 'these-t.webp']);
+    // Le tableau de bord, puis « Mes textes » : la note du jour, et le premier texte à commencer
+    const store = { 'users/u_ph2/thesis/main': V1_DOC };
+    const board = await look({ user: { uid: 'u_ph2', email: 'ph2@example.com' }, store }, async p => {
+      await p.waitForSelector('.chapter-card');
+      await p.evaluate(() => document.querySelector('.footnote').scrollIntoView());
+      await p.waitForFunction(() => document.querySelector('.footnote img').naturalWidth > 0);
+      await p.click('.sidebar [data-view="write"]');
+      await p.waitForSelector('.lib-go');
+      assert.match((await p.textContent('.lib-go')).replace(/\s+/g, ' '), /Commencer ?Introduction Générale/);
+    });
+    assert.deepEqual([...new Set(board)].sort(), ['ecrire.webp', 'jour.webp']);
+    // Sans les photos (réseau coupé, blocage) : les blocs gardent leur fond, le texte et les gestes restent
+    const off = await newPage(browser, { user: { uid: 'u_ph3', email: 'ph3@example.com' }, store: { 'users/u_ph3/thesis/main': V1_DOC } });
+    await off.ctx.route('**/photos/**', r => r.abort());
+    await off.page.goto(BASE);
+    await off.page.waitForSelector('.chapter-card');
+    const bg = await off.page.$eval('.footnote', e => [getComputedStyle(e).backgroundColor, getComputedStyle(e.querySelector('.fn-text')).color]);
+    assert.deepEqual(bg, ['rgb(18, 36, 35)', 'rgb(251, 243, 226)'], 'clair sur foncé, avec ou sans photo');
+    await off.page.click('.footnote >> text=Une autre');
+    await off.page.click('.sidebar [data-view="write"]');
+    await off.page.click('.lib-go');
+    await off.page.waitForSelector('#wr:not(.hidden) .ProseMirror');
+    assert.deepEqual(off.page._errors, []);
+    await off.ctx.close();
+    // Celles de la promo se voient dans ses propres scénarios
+    const promo = fs.readFileSync(path.join(DIR, '..', 'promo.js'), 'utf8');
+    assert.deepEqual(files.filter(f => !seen.has(f) && !(/^(promo|these|memoire|rapport|livre|autre)(-s)?\.webp$/.test(f) && /photos\//.test(promo))), [], 'aucun fichier oublié');
   });
 
   await test('Ouverture : un mémoire et un livre, du premier écran au tableau de bord, sans un mot de doctorat', async () => {
