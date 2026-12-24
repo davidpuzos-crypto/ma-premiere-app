@@ -151,6 +151,8 @@ export function pausedDays(from, to, pauses) {
    ce jour-là, ou une séance en plus un jour où l'on n'écrit pas d'habitude.
    Un jour dont on a retiré la séance est une période sans rédaction d'un seul jour (state.pauses) : on
    n'attend rien de lui, ni pour le rythme à tenir ni pour la série.
+   Tant que personne n'a demandé de séances (state.sessionsOn), la semaine type n'en prévoit aucune : ses jours
+   servent au rythme à tenir, et rien ne s'annonce à une heure que l'on n'a pas choisie.
 ------------------------------------------------------------ */
 const isHour = t => typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
 
@@ -169,13 +171,22 @@ export function datedSession(state, k) {
 export function sessionOn(state, k) {
   const own = datedSession(state, k);
   if (own) return { time: own.t, minutes: own.m, own: true };
-  if (!daySet(state.writingDays).has(weekday(k)) || pauseOn(state.pauses, k)) return null;
+  if (state.sessionsOn === false || !daySet(state.writingDays).has(weekday(k)) || pauseOn(state.pauses, k)) return null;
   const [time, minutes] = slotOf(state, weekday(k));
   return { time, minutes, own: false };
 }
 
-/** Prochaine séance (celle d'aujourd'hui tant qu'elle n'est pas finie) : { day, time, minutes }, ou null. */
-export function nextSession(state, now = new Date()) {
+/** L'heure à proposer pour ses séances : celle déjà choisie, sinon celle où l'on commence d'habitude, sinon maintenant, puisqu'on est là. */
+export function likelyHour(state, now = new Date()) {
+  if (state.sessionsOn !== false) { const d = [1, 2, 3, 4, 5, 6, 0].find(x => daySet(state.writingDays).has(x)); return slotOf(state, d === undefined ? 1 : d)[0]; }
+  const starts = Object.keys(state.time || {}).sort().slice(-14).map(k => (state.time[k] || [])[0] / 60).filter(Number.isFinite).sort((a, b) => a - b);
+  const at = starts.length > 2 ? Math.round(starts[Math.floor(starts.length / 2)] / 30) : Math.ceil((now.getHours() * 60 + now.getMinutes()) / 30);
+  const half = clamp(at, 14, 44);                                  // entre 7 h et 22 h
+  return `${String(Math.floor(half / 2)).padStart(2, '0')}:${half % 2 ? '30' : '00'}`;
+}
+
+/** Prochaine séance (celle d'aujourd'hui tant qu'elle n'est ni passée ni déjà faite) : { day, time, minutes }, ou null. */
+export function nextSession(state, now = new Date(), done = false) {
   const today = dayKey(now);
   const mins = now.getHours() * 60 + now.getMinutes();
   for (let i = 0; i < 90; i++) {
@@ -183,7 +194,7 @@ export function nextSession(state, now = new Date()) {
     const s = sessionOn(state, k);
     if (!s) continue;
     const [h, mi] = s.time.split(':').map(Number);
-    if (i === 0 && mins > h * 60 + mi + s.minutes) continue;   // la séance du jour est passée
+    if (i === 0 && (done || mins > h * 60 + mi + s.minutes)) continue;   // la séance du jour est passée, ou réussie
     return { day: k, time: s.time, minutes: s.minutes };
   }
   return null;
@@ -695,8 +706,11 @@ export function weeklyChallenge(state, today, fc) {
   const days = [];
   for (let i = 0; i < 7; i++) days.push(addDays(monday, i));
   const upTo = days.filter(k => k <= today);
-  const planned = days.filter(k => wd.has(weekday(k)) && !pauseOn(state.pauses, k)).length;
-  if (!planned) return null;                                   // semaine entière hors rédaction : pas de défi
+  // Qui arrive un jeudi n'a que la fin de la semaine devant soi : le défi se mesure à ce qui reste
+  const from = state.trackedSince && state.trackedSince > monday ? state.trackedSince : monday;
+  const open = days.filter(k => wd.has(weekday(k)) && !pauseOn(state.pauses, k));
+  const planned = open.filter(k => k >= from).length;
+  if (!planned) return null;                                   // semaine entière hors rédaction, ou arrivée le week-end : pas de défi
   const goal = fc && fc.dailyGoal > 0 ? fc.dailyGoal : 1;
   const weekPages = writtenRange(state, monday, sunday);
   const worked = upTo.filter(k => isActiveDay(state, k)).length;
@@ -715,7 +729,7 @@ export function weeklyChallenge(state, today, fc) {
   }
   const pool = [];
   pool.push({ id: 'seances', text: planned > 1 ? `Tenir mes ${planned} séances de la semaine` : 'Tenir ma séance de la semaine', target: planned, value: Math.min(planned, upTo.filter(k => wd.has(weekday(k)) && isActiveDay(state, k)).length) });
-  const need = fc && fc.perWeek > 0 ? Math.max(2, Math.ceil(fc.perWeek)) : Math.max(3, Math.round(goal * planned));
+  const need = fc && fc.perWeek > 0 ? Math.max(2, Math.ceil(fc.perWeek * planned / open.length)) : Math.max(Math.min(3, planned + 1), Math.round(goal * planned));
   pool.push({ id: 'pages', text: `Écrire ${fmt(need)} pages cette semaine`, target: need, value: Math.min(need, weekPages) });
   if (planned >= 3) {
     const n = Math.min(3, planned);
@@ -723,7 +737,7 @@ export function weeklyChallenge(state, today, fc) {
     pool.push({ id: 'suite', text: `Travailler ${n} jours de suite`, target: n, value: Math.min(n, longest) });
   }
   if (best >= 2) pool.push({ id: 'record', text: `Battre ma meilleure semaine (${fmt(best)} p.)`, target: Math.floor(best * 10 + 1) / 10, value: Math.min(Math.floor(best * 10 + 1) / 10, weekPages) });
-  pool.push({ id: 'journal', text: 'Écrire une ligne dans mon journal deux jours cette semaine', target: 2, value: Math.min(2, upTo.filter(k => Array.isArray(state.journal && state.journal[k]) && state.journal[k].some(e => e && e.n && e.k !== 'joker')).length) });
+  if (from < sunday) pool.push({ id: 'journal', text: 'Écrire une ligne dans mon journal deux jours cette semaine', target: 2, value: Math.min(2, upTo.filter(k => Array.isArray(state.journal && state.journal[k]) && state.journal[k].some(e => e && e.n && e.k !== 'joker')).length) });
   const week = weekId(today);
   const pick = pool[(parseInt(week.slice(-2), 10) + parseInt(week.slice(0, 4), 10)) % pool.length];
   return { ...pick, week, done: pick.value >= pick.target, worked };

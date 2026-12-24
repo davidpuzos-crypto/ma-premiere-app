@@ -882,8 +882,9 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .df-dur { padding: 11px 2px; border: 1px solid rgba(251,243,226,.32); border-radius: var(--r); background: rgba(18,36,35,.62); font-weight: 600; color: var(--cream); white-space: nowrap; }
 .df-dur:hover { border-color: var(--cream-2); }
 .df-dur.on { background: var(--cream); border-color: var(--cream); color: var(--ink); }
-.df-note .df-link { margin-left: 4px; }
-.df-note { margin-top: 12px; font-size: var(--f-sm); line-height: 1.45; color: var(--cream-2); }
+.df-when { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 18px; color: var(--cream); }
+.df-when .form-control { width: auto; padding: 7px 10px; border-color: rgba(251,243,226,.32); background: rgba(18,36,35,.62); font-weight: 600; color: var(--cream); color-scheme: dark; }
+.df-when .df-link { margin-left: 4px; }
 
 /* Ma semaine : sept ronds, comme sept petites victoires */
 .df-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
@@ -1245,6 +1246,8 @@ html.kb :is(.tabbar, .fab, #iosInstallBanner) { display: none; }
 /* Ajouter à mon agenda : deux boutons, le reste replié */
 .cal-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 4px 0 10px; }
 .cal-pick + .form-hint { margin-bottom: 16px; }
+.cal-what { margin: 2px 0 14px; }
+.cal-none { margin: 2px 0 16px; color: var(--ink-2); }
 .cal-more { margin-bottom: 14px; }
 .cal-more .box-title { margin-top: 14px; }
 .cal-alarm { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-bottom: 10px; }
@@ -1254,7 +1257,7 @@ html.kb :is(.tabbar, .fab, #iosInstallBanner) { display: none; }
 .cal-glist li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); color: var(--ink-2); }
 .cal-glist li span { min-width: 0; }
 .cal-glist a.btn { flex: none; }
-.cal-glist a.done { background: var(--green-bg); color: var(--green); border-color: transparent; }
+.cal-glist li .ic { margin-right: 6px; color: var(--green); }
 .cal-glist .cal-gnote { font-size: var(--f-sm); color: var(--ink-3); }
 .log-day { margin: 0 0 14px; font-weight: 600; }
 .pm-agenda { margin-top: 14px; }
@@ -1660,7 +1663,7 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .ag-cell { align-items: center; height: 56px; padding: 3px 2px; border-radius: 7px; }
   .ag-cell.today .ag-num { margin-left: 0; }
   .ag-val { font-size: var(--f-sm); line-height: 1.3; }
-  .ag-val.ag-hour { font-size: var(--f-xs); }
+  .ag-val.ag-hour { font-size: var(--f-xs); word-spacing: -.2em; letter-spacing: -.02em; }        /* « 20 h 30 » tient dans une case de 40 pixels */
   .ag-u, .ag-tag > span { display: none; }
   .ag-foot { margin: 12px 4px 0; }
   .ag-legend { gap: 4px 11px; font-size: var(--f-xs); }
@@ -1691,6 +1694,7 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .df-links { justify-content: center; gap: 4px 26px; margin-top: 10px; }
   .df-link { padding: 7px 0; }
   .df-durs { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 18px 0 14px; }
+  .df-when { justify-content: center; margin-bottom: 16px; }
   .df-dur { padding: 14px 2px; }
   .df-invite .btn { width: 100%; padding: 14px 18px; }
   .df-o { width: 36px; height: 36px; }

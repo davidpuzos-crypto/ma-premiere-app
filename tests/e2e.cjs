@@ -1977,7 +1977,7 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
   const agFlat = x => x.replace(/[\s\u00A0\u202F]+/g, ' ').trim();
   // Un mercredi, en fin de matinée : la séance du jour est passée
   const AG_DAY = '2026-12-16';
-  const agPlan = () => Object.assign(clone(V1_DOC), { version: 2, trackedSince: '2026-11-20', deadline: '2027-09-30', writingDays: [1, 2, 3, 4, 5],
+  const agPlan = () => Object.assign(clone(V1_DOC), { version: 2, trackedSince: '2026-11-20', deadline: '2027-09-30', writingDays: [1, 2, 3, 4, 5], sessionsOn: true,
     activity: { '2026-12-14': 2, '2026-12-15': 1.5 }, journal: { '2026-12-14': [{ p: 2, s: 's2', n: 'Bonne séance à la BU', m: 0, t: '10:00' }] } });
   for (const tel of [false, true]) await test(`Agenda sur ${tel ? 'téléphone' : 'ordinateur'} : un seul calendrier, séances d'un geste, dates, pauses, notes, clavier, Google Agenda et fichier`, async () => {
     const uid = tel ? 'u_agtel' : 'u_agenda';
@@ -1991,7 +1991,7 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     const hash = () => page.evaluate(() => location.hash);
 
     // 1. L'accueil y mène : une ligne sous la semaine, et chaque jour de la semaine
-    assert.equal(await text('#tdNextTxt'), 'Se donner un défi : écrire un peu chaque jour', 'rien n\'a encore été choisi : une idée, sur une ligne');
+    assert.equal(await text('#tdNextTxt'), 'Prochaine séance demain à 9 h');
     await page.click('#weekDays .wk-day >> nth=0');
     await page.waitForSelector(cell('2026-12-14'));
     assert.equal(await text('#agDay'), 'Lundi 14 décembre 2 p. écrites Corriger Bonne séance à la BU +2 p. · Revue de la littérature › 2.2 Débats Compléter ce jour');
@@ -2122,7 +2122,7 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
 
     // 8. Vers l'agenda du téléphone ou de l'ordinateur (les messages de passage s'effacent d'abord)
     await page.evaluate(() => document.querySelectorAll('.toast').forEach(x => x.remove()));
-    await page.click('#agTools >> text=Ajouter à mon agenda');
+    await page.click('#agTools >> text=Envoyer vers mon agenda');
     await page.waitForSelector('#calendarModal:not(.hidden)');
     assert.equal(await text('#calSummary'), 'Vos séances reviennent chaque semaine, avec un rappel dix minutes avant : le lundi, le mardi, le jeudi et le samedi à 8 h 30 ; le vendredi à 14 h.');
     assert.equal(await page.isVisible('#calMore'), false, 'la suite ne s\'affiche qu\'après le premier événement');
@@ -3938,7 +3938,7 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
   await test('Dépôt en « période visée » (un mois), agenda : séances récurrentes, point d\'étape, période dans l\'agenda', async () => {
     const uid = 'u_periode';
     const doc = clone(V1_DOC);
-    Object.assign(doc, { version: 2, trackedSince: addDays(TODAY, -30), activity: {}, docFiles: { these: { name: 'these.docx', at: addDays(TODAY, -2), inclWords: 4000, wpp: 380, scope: '' } } });
+    Object.assign(doc, { version: 2, trackedSince: addDays(TODAY, -30), activity: {}, sessionsOn: true, docFiles: { these: { name: 'these.docx', at: addDays(TODAY, -2), inclWords: 4000, wpp: 380, scope: '' } } });
     for (let i = 1; i < 28; i++) doc.activity[addDays(TODAY, -i)] = 1;
     const { ctx, page } = await newPage(browser, { user: { uid, email: 'periode@example.com' }, store: { [`users/${uid}/thesis/main`]: doc } });
     await page.goto(BASE);
@@ -6436,6 +6436,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual(d.daily.won, [DF_DAY]);
     await openAgenda(page, DF_DAY);
     assert.equal(await o.text('#dfHero .df-t'), 'Défi réussi');
+    assert.match(await o.text('#agLead'), /^Prochaine séance demain à 9 h\./, 'celle d\'aujourd\'hui est faite, même avant 9 h');
     // Le dire à la promo : le message est prêt, rien n'est publié sans elle
     await page.click('#dfHero >> text=Le dire à la promo');
     await page.waitForSelector('#viewPromo:not(.hidden) #promoCompose');
@@ -6466,10 +6467,11 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForSelector('#defiModal:not(.hidden)');
     await page.click('#dfSet >> text=Arrêter ce défi');
     await page.waitForSelector('#dfHero .df-invite');
+    assert.doesNotMatch(await o.text('#agLead'), /séance/, 'ses rendez-vous partent avec lui');
     await page.click('.toast >> text=Annuler');
     await page.waitForSelector('#dfHero .df-dial');
     d = await o.saved();
-    assert.equal(d.daily.on, true);
+    assert.deepEqual([d.daily.on, d.sessionsOn], [true, true]);
     assert.deepEqual(page._dialogs, []);
     assert.deepEqual(page._errors, []);
     await o.ctx.close();
@@ -7310,6 +7312,72 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       assert.deepEqual(page._errors, []);
       await ctx.close();
     }
+  });
+
+  // ── Les séances : jamais annoncées sans avoir été demandées ────────
+  await test('Défis, premiers pas : rien de prévu sans qu\'on le demande, l\'heure se choisit avec le défi, l\'envoi dit ce qui part', async () => {
+    const uid = 'u_df_heure';
+    const at = '2026-12-17T20:12:00+01:00';             // un jeudi soir ; elle est arrivée ce matin
+    const plan = Object.assign(ED_PLAN(), { version: 2, trackedSince: '2026-12-17', deadline: '2027-06-03', writingDays: [1, 2, 3, 4, 5], activity: { '2026-12-17': 1 }, dates: [{ d: '2027-01-14', t: '10:00', n: 'Rendez-vous avec ma directrice' }] });
+    const o = await dfOpen(browser, uid, { tel: true, at, plan });
+    const { page, text, saved } = o;
+    const cellOf = k => page.locator(`.ag-cell[data-v="${k}"]`);
+    assert.equal(await text('#tdNextTxt'), 'Se donner un défi : écrire un peu chaque jour', 'aucune séance de 9 h inventée');
+
+    // 1. Un jour touché dans la semaine arrive à l'écran avec son calendrier
+    await page.tap('#weekDays .wk-day >> nth=3');
+    await page.waitForSelector('#agDay .ag-list');
+    const seen = await page.evaluate(() => { const r = document.getElementById('agDay').getBoundingClientRect(); return [r.top, r.bottom, document.querySelector('.tabbar').getBoundingClientRect().top]; });
+    assert.ok(seen[0] >= 0 && seen[1] <= seen[2] + 1, `le jour demandé est visible en entier : ${seen}`);
+    assert.match(await text('#agDay'), /^Aujourd'hui/);
+    assert.match(await text('#agLead'), /^\S+ dans 168 jours\.$/, 'pas de séance annoncée');
+    assert.doesNotMatch(await cellOf('2026-12-18').getAttribute('aria-label'), /séance/);
+    assert.doesNotMatch(await text('#agGrid'), /9 h/);
+    // Le défi de la semaine tient compte du jour d'arrivée : deux jours, pas cinq
+    assert.match(await text('#dfWeek .df-wk'), / \/ 2( |$)/);
+
+    // 2. Sans séance ni défi, l'envoi ne propose que ses dates, par leur nom
+    await page.tap('#agTools >> text=Envoyer vers mon agenda');
+    await page.waitForSelector('#calendarModal:not(.hidden)');
+    assert.deepEqual([await page.isVisible('#calSesRow'), await page.isVisible('#calDatesRow'), await page.isVisible('#calDlRow')], [false, true, true]);
+    assert.equal(await text('#calDatesLbl'), 'Rendez-vous avec ma directrice, le 14 janv. 2027 à 10 h');
+    assert.match(new URL(await page.getAttribute('#calGoogle', 'href')).searchParams.get('text'), /^Rendez-vous avec ma directrice$/);
+    await page.uncheck('#calIncDates');
+    await page.uncheck('#calIncDeadline');
+    assert.deepEqual([await page.isVisible('#calPick'), await text('#calNone')], [false, 'Cochez ce que vous voulez envoyer.']);
+    await page.tap('#calendarModal >> text=Fermer');
+
+    // 3. Le défi : une durée, une heure, déjà proposée puisqu'elle est là, et modifiable
+    assert.equal(await page.inputValue('#dfHour'), '20:30');
+    await page.fill('#dfHour', '21:00');
+    await page.tap('#dfHero >> text=45 min');
+    assert.equal(await page.inputValue('#dfHour'), '21:00', 'l\'heure choisie reste quand on change de durée');
+    await page.tap('#dfHero >> text=Je relève le défi');
+    assert.equal(await text('#dfHero .df-s'), 'Prévu à 21 h, ou maintenant.');
+    assert.match(await text('#agLead'), /^Prochaine séance aujourd'hui à 21 h\./);
+    assert.match(await cellOf('2026-12-18').getAttribute('aria-label'), /séance à 21/);
+    const fits = await page.$$eval('.ag-hour', l => l.every(e => e.getBoundingClientRect().width <= e.closest('.ag-cell').getBoundingClientRect().width));
+    assert.ok(fits, 'l\'heure tient dans sa case');
+    let d = await saved();
+    assert.deepEqual([d.sessionsOn, d.sessionTime, d.sessionMinutes, d.daily.on], [true, '21:00', 45, true]);
+
+    // 4. Les séances partent alors aussi, et la fenêtre ne prétend pas qu'elles sont enregistrées chez Google
+    await page.tap('#agTools >> text=Envoyer vers mon agenda');
+    await page.waitForSelector('#calSesRow:not(.hidden)');
+    assert.equal(await text('#calSummary'), 'Vos séances reviennent chaque semaine, du lundi au vendredi à 21 h, avec un rappel dix minutes avant.');
+    await page.evaluate(() => document.getElementById('calendarModal').addEventListener('click', e => { if (e.target.closest('a')) e.preventDefault(); }, true));
+    await page.tap('#calGoogle');
+    await page.waitForFunction(() => /est ouvert dans Google Agenda\. Touchez «.Enregistrer.» là-bas/.test(document.getElementById('calHint').textContent));
+    const rows = () => page.$$eval('#calGoogleList li:not(.cal-gnote) a', l => l.map(e => e.textContent));
+    assert.deepEqual(await rows(), ['Ouvrir', 'Ouvrir']);
+    await page.tap('#calGoogleList a >> nth=0');
+    await until(async () => (await rows()).join() === 'Rouvrir,Ouvrir', 'la ligne se souvient');
+    assert.match(await text('#calHint'), /^Rendez-vous avec ma directrice, 14 janv\. 2027/);
+    await page.uncheck('#calIncSessions');
+    assert.match(new URL(await page.getAttribute('#calGoogle', 'href')).searchParams.get('text'), /^Rendez-vous/, 'séances décochées : elles ne partent pas');
+    await page.tap('#calendarModal >> text=Fermer');
+    assert.deepEqual(page._errors, []);
+    await o.ctx.close();
   });
 
   // ── Le plan : l'ordre, la suppression, les objectifs ───────────────

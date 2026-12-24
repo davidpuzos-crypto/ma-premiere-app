@@ -11,7 +11,7 @@
    Les calculs sont dans chrono.js. Ce module ne connaît ni la base ni le reste de l'application : app.js lui donne
    l'état, l'enregistre et redessine ce qui en dépend (voir « ctx »).
 ============================================================ */
-import { todayKey, slotOf, sessionOn, pauseOn, jokerOn, clamp } from './core.js';
+import { todayKey, slotOf, sessionOn, pauseOn, jokerOn, likelyHour, clamp } from './core.js';
 import { WEEK, WD_NAMES, WD_LETTERS, fillBlock, fmtDuration, fmtHour, sayDays, sayWhen, sessionGroups, setSlots, slotInputs } from './agenda.js';
 import { timeFit } from './live.js';
 import {
@@ -37,7 +37,7 @@ const said = secs => (secs < 60 ? (secs > 0 ? 'moins d\'une minute' : `0${NB}min
  *   log()                            le geste pour noter ses pages quand on écrit ailleurs : { label, go }
  *   streak()                         { count, includesToday }          weekly() : le défi de la semaine, ou null
  *   joker()                          pose un joker aujourd'hui ; canJoker()
- *   share                            { can(), go(texte) }              exportDays() : « Ajouter à mon agenda »
+ *   share                            { can(), go(texte) }              exportDays() : « Envoyer vers mon agenda »
  *   title(texte)                     le titre de l'onglet ('' : celui d'origine)
  *   line()                           la ligne du tableau de bord est à redessiner
  *   confetti(n), get(clé), set(clé, valeur)
@@ -54,6 +54,7 @@ export function createDefis(ctx) {
   let phase = '';            // celle du dernier passage : sonner au changement
   let shown = '';            // ce que montre la pastille, pour ne redessiner que ce qui change
   let wish = 0;              // la durée touchée avant d'accepter le défi
+  let hour = '';             // l'heure choisie avant de l'accepter
   let perDay = null;         // un horaire par jour (null : d'après ce qui est enregistré)
   let fresh = false;         // le défi vient d'être réussi : la carte le fête une fois
 
@@ -340,12 +341,15 @@ export function createDefis(ctx) {
   function inviteHTML() {
     const s = st();
     const mine = DAILY_CHOICES.includes(wish) ? wish : DAILY_CHOICES.includes(s.sessionMinutes) && s.sessionMinutes !== 90 ? s.sessionMinutes : 30;
+    const days = esc(cap(sayDays(s.writingDays)));
+    const when = s.sessionsOn && sessionGroups(s).length > 1 ? `<span>${days}, à vos horaires</span>`
+      : `<label for="dfHour">${days}, à</label><input type="time" class="form-control" id="dfHour" value="${hour || likelyHour(s)}" required />`;
     return `<div class="df-in df-invite">
       <h2 class="df-t">Un temps d'écriture par jour</h2>
       <p class="df-s">Choisissez une durée, lancez le chrono et écrivez, ici ou dans votre logiciel. Le Journal compte pour vous.</p>
       <div class="df-durs" role="radiogroup" aria-label="Combien de temps par jour">${DAILY_CHOICES.map(m => `<button type="button" role="radio" aria-checked="${m === mine}" class="df-dur${m === mine ? ' on' : ''}" data-df="wish" data-v="${m}">${fmtDuration(m)}</button>`).join('')}</div>
+      <p class="df-when">${when}${link('settings', 'Changer les jours')}</p>
       ${btn('accept', 'Je relève le défi', 'btn-primary btn-lg')}
-      <p class="df-note">${esc(cap(sayDays(s.writingDays)))}. ${link('settings', 'Choisir mes jours')}</p>
     </div>`;
   }
   const cap = t => (t ? t[0].toUpperCase() + t.slice(1) : '');
@@ -473,7 +477,7 @@ export function createDefis(ctx) {
     const opt = (list, sel) => list.map(m => `<option value="${m}"${m === sel ? ' selected' : ''}>${fmtDuration(m)}</option>`).join('');
     const hours = each
       ? days.map(x => { const [t, m] = slotOf(s, x); return `<div class="ag-slot ag-slot-row"><span class="ag-slot-day">${cap(WD_NAMES[x])}</span>${slotInputs(t, m, x, null, WD_NAMES[x])}</div>`; }).join('')
-      : `<label class="df-hour"><span class="visually-hidden">Heure</span><input type="time" class="form-control" id="dfTime" data-df-set="time" value="${groups[0] ? groups[0].time : s.sessionTime}" required /></label>`;
+      : `<label class="df-hour"><span class="visually-hidden">Heure</span><input type="time" class="form-control" id="dfTime" data-df-set="time" value="${!s.sessionsOn ? hour || likelyHour(s) : groups[0] ? groups[0].time : s.sessionTime}" required /></label>`;
     return `
       <fieldset class="df-set"><legend>Combien de temps par jour</legend>
         <div class="df-chips" role="radiogroup" aria-label="Combien de temps par jour">${durs.map(m => `<button type="button" role="radio" aria-checked="${m === one}" class="df-chip${m === one ? ' on' : ''}" data-df="dur" data-v="${m}">${fmtDuration(m)}</button>`).join('')}</div></fieldset>
@@ -492,12 +496,20 @@ export function createDefis(ctx) {
         ${canNotify() ? `<label class="check-row"><input type="checkbox" data-df-set="notif"${notifies() ? ' checked' : ''} /> M'envoyer une notification si je suis dans un autre logiciel</label>` : ''}</fieldset>
       <button type="button" class="btn btn-neutral btn-block" data-df="export">${icon('calendar', 'ic-sm')}Mettre ces séances dans mon agenda</button>
       <p class="form-hint">Google Agenda, iPhone, Mac ou Outlook : elles y reviennent chaque semaine, avec un rappel.</p>
-      ${d.on ? '<p class="df-quit"><button type="button" class="link-btn" data-df="quit">Arrêter ce défi</button></p>' : ''}`;
+      ${d.on || s.sessionsOn ? `<p class="df-quit"><button type="button" class="link-btn" data-df="quit">${d.on ? 'Arrêter ce défi' : 'Ne plus prévoir ces séances'}</button></p>` : ''}`;
   }
 
   function renderSettings(force) {
     const box = $('dfSet');
     if (box && !$('defiModal').classList.contains('hidden')) fillBlock(box, settingsHTML(), force);
+  }
+
+  /** Des séances à cette heure-là : à partir de maintenant, le calendrier les annonce. L'horaire propre à un jour est gardé si l'heure commune ne change pas. */
+  function plan(time) {
+    const s = st();
+    const g = sessionGroups(s)[0];
+    if (!s.sessionsOn || !g || g.time !== time) setSlots(s, 'all', time, g ? g.minutes : s.sessionMinutes);
+    s.sessionsOn = true;
   }
 
   function setMinutes(m) {
@@ -516,10 +528,13 @@ export function createDefis(ctx) {
     accept: () => {
       const s = st();
       setMinutes(wish || Number($('dfHero').querySelector('.df-dur.on').dataset.v));
+      const at = $('dfHour');
+      if (at) plan(/^\d{2}:\d{2}$/.test(at.value) ? at.value : likelyHour(s));
       s.daily.on = true;
       s.daily.since = todayKey();
       if (!s.daily.where) s.daily.where = ctx.where();
       wish = 0;
+      hour = '';
       ctx.changed();
       check();
       const b = $('dfHero').querySelector('.btn');
@@ -537,7 +552,7 @@ export function createDefis(ctx) {
     log: () => ctx.log().go(),
     share: () => { const k = clockOf(st(), Date.now()); const n = ctx.streak().count; ctx.share.go(typo(`Défi réussi : ${said(k.secs)} d'écriture aujourd'hui${n > 1 ? `, ${n} jours de suite` : ''}.`)); },
     settings: () => openSettings(),
-    export: () => { closeModal('defiModal'); ctx.exportDays(); },
+    export: () => { if (!st().sessionsOn) { plan(hour || likelyHour(st())); ctx.changed(true); } closeModal('defiModal'); ctx.exportDays(); },
     dur: v => { setMinutes(Number(v)); if (!st().daily.on) wish = Number(v); ctx.changed(true); renderSettings(); },
     wd: v => {
       const s = st();
@@ -561,6 +576,7 @@ export function createDefis(ctx) {
       const s = st();
       const each = perDay === null ? sessionGroups(s).length > 1 : perDay;
       perDay = !each;
+      if (!each && !s.sessionsOn) setSlots(s, 'all', hour || likelyHour(s), s.sessionMinutes);     // chaque jour part de l'heure affichée
       if (each && s.slots.length) { const g = sessionGroups(s)[0]; setSlots(s, 'all', g.time, g.minutes); ctx.changed(true); }
       renderSettings(true);
     },
@@ -570,10 +586,12 @@ export function createDefis(ctx) {
       const restore = ctx.undo();
       if (s.chrono && s.chrono.at) keep(Date.now());
       s.chrono = null;
+      const was = s.daily.on;
       s.daily.on = false;
+      s.sessionsOn = false;                               // ses rendez-vous s'en vont avec lui : plus rien n'est attendu à cette heure-là
       closeModal('defiModal');
       ctx.changed();
-      toast('Défi arrêté. Vos séances et votre série restent.', '', { undo: true, action: { label: 'Annuler', fn: () => restore('Défi repris.') } });
+      toast(was ? 'Défi arrêté : plus de séance prévue. Votre série reste.' : 'Plus de séance prévue. Vos jours d\'écriture restent.', '', { undo: true, action: { label: 'Annuler', fn: () => restore(was ? 'Défi repris.' : 'Séances remises.') } });
     },
   };
 
@@ -601,13 +619,15 @@ export function createDefis(ctx) {
       const time = box.querySelector('[data-set="time"]').value;
       if (!/^\d{2}:\d{2}$/.test(time)) return;           // heure effacée : on garde la précédente
       setSlots(s, el.dataset.v, time, clamp(parseInt(box.querySelector('[data-set="dur"]').value, 10) || 60, 15, 480));
+      s.sessionsOn = true;
       ctx.changed(true);
       return;
     }
     const what = el.dataset.dfSet;
     if (what === 'time') {
       if (!/^\d{2}:\d{2}$/.test(el.value)) return;
-      setSlots(s, 'all', el.value, (sessionGroups(s)[0] || { minutes: s.sessionMinutes }).minutes);
+      if (!s.daily.on && !s.sessionsOn) { hour = el.value; ctx.changed(true); return; }       // retenue pour le défi que l'on s'apprête à relever
+      plan(el.value);
       ctx.changed(true);
     } else if (what === 'work' || what === 'rest') {
       s.daily[what] = Number(el.value);
@@ -638,6 +658,7 @@ export function createDefis(ctx) {
     if (root === el) return;
     root = el;
     root.addEventListener('click', onClick);
+    root.addEventListener('change', e => { if (e.target.id === 'dfHour' && /^\d{2}:\d{2}$/.test(e.target.value)) hour = e.target.value; });
   }
 
   /** Redessine ce qui est à l'écran, et remet le chrono en marche s'il tourne. */
@@ -692,6 +713,7 @@ export function createDefis(ctx) {
       phase = '';
       shown = '';
       wish = 0;
+      hour = '';
       perDay = null;
       fresh = false;
       $('chronoPill').classList.add('hidden');

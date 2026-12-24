@@ -227,6 +227,7 @@ function defaultState() {
     writingDays: [1, 2, 3, 4, 5],
     dailyGoal: null,         // null = automatique
     introLast: true,         // rétroplanning : intro et conclusion à la fin
+    sessionsOn: false,       // des séances à heure fixe ont été demandées ; sinon, aucune n'est annoncée
     sessionTime: '09:00',    // séances d'écriture (agenda)
     sessionMinutes: 90,
     slots: [],               // horaire propre à un jour : [[jour, 'HH:MM', minutes]] en mémoire, [{ d, t, m }] dans la base ; les autres jours suivent sessionTime
@@ -364,6 +365,9 @@ function normalizeState(d) {
   }
   if (typeof d.news === 'string' && /^\d{1,4}$/.test(d.news)) s.news = d.news;
   s.daily = cleanDaily(d.daily);
+  // Avant la 6.4, rien ne disait si les séances de 9 h avaient été choisies : un horaire à soi, une durée à soi ou un défi le montrent
+  s.sessionsOn = typeof d.sessionsOn === 'boolean' ? d.sessionsOn
+    : s.daily.on || s.sessionTime !== '09:00' || s.sessionMinutes !== 90 || (Array.isArray(d.slots) && d.slots.length > 0);
   s.chrono = cleanChrono(d.chrono);
   if (isObj(d.journal)) {
     for (const [k, arr] of Object.entries(d.journal)) {
@@ -503,6 +507,7 @@ function serializeState(of = state) {
     writingDays:    state.writingDays,
     dailyGoal:      state.dailyGoal,
     introLast:      state.introLast,
+    sessionsOn:     state.sessionsOn,
     sessionTime:    state.sessionTime,
     sessionMinutes: state.sessionMinutes,
     slots:          state.slots.map(x => ({ d: x[0], t: x[1], m: x[2] })),   // jamais de tableau dans un tableau : Firestore le refuse
@@ -1015,7 +1020,7 @@ const stampOf = d => `${(d && d.updatedAt) || ''}|${(d && d.clientId) || ''}`;
    appareils jusqu'à leur prochaine ouverture) réécrit le document
    entier sans les champs v2. Chaque appareil garde donc une copie
    locale de ces champs et les restaure si besoin. */
-const V2_FIELDS = ['deadline', 'deadlineMonth', 'marginDays', 'marginSet', 'writingDays', 'dailyGoal', 'introLast', 'sessionTime',
+const V2_FIELDS = ['deadline', 'deadlineMonth', 'marginDays', 'marginSet', 'writingDays', 'dailyGoal', 'introLast', 'sessionsOn', 'sessionTime',
   'sessionMinutes', 'activity', 'rework', 'cuts', 'time', 'journal', 'trackedSince', 'docFiles', 'docIgnore', 'syncLog', 'slots', 'alarmMin', 'meetWeeks', 'pauses', 'sessions', 'dates', 'defis', 'daily'];
 const backupKey = () => 'jdb_v2_' + (currentUser && currentUser.uid);
 
@@ -2002,8 +2007,7 @@ function renderNext(today = todayKey()) {
   if (!show) return;
   let line = defis.line();
   if (!line) {
-    const planned = state.sessionTime !== '09:00' || state.sessionMinutes !== 90 || state.slots.length > 0 || state.sessions.length > 0;
-    const nx = planned ? nextSession(state) : null;
+    const nx = nextSession(state);
     line = nx ? { icon: 'calendar', text: `Prochaine séance ${sayWhen(nx.day, today)} à ${fmtHour(nx.time)}` } : { icon: 'target', text: 'Se donner un défi : écrire un peu chaque jour' };
   }
   const text = typo(line.text);
@@ -3771,7 +3775,8 @@ const defis = createDefis({
     const a = document.getElementById('tdWrite');
     return a && a.dataset.key && !a.classList.contains('hidden') ? { url: a.href, go: () => { window.open(a.href, '_blank', 'noopener'); liveStart(a.dataset.key); } } : null;
   },
-  log: () => (hasAutoDocs() ? { label: 'Synchroniser', go: primaryAction } : { label: 'Noter mes pages', go: () => openLogModal('write') }),
+  // null : les pages du jour sont déjà notées
+  log: () => (hasAutoDocs() ? { label: 'Synchroniser', go: primaryAction } : writtenOn(state, todayKey()) > 0 ? null : { label: 'Noter mes pages', go: () => openLogModal('write') }),
   streak: () => streak(state, todayKey()),
   weekly() { const d = currentDefi(); return d && { ...d, done: d.done || state.defis.won.includes(d.week) }; },
   canJoker: () => canJoker(todayKey()),
@@ -6711,7 +6716,7 @@ function setView(v, direct = false, quiet = false) {
   _arriving = _view === 'write' && before !== 'write';
   if (!quiet && before !== _view) notePlace(_view === 'write' && direct ? TEXT_HASH : VIEW_HASH[_view], true);
   if (_view === 'promo') promo.open();
-  if (_view === 'agenda') { const el = document.getElementById('viewAgenda'); agenda.mount(el); defis.mount(el); agenda.show(direct || ''); stickSide(); } else if (before === 'agenda') defis.leave();
+  if (_view === 'agenda') { const el = document.getElementById('viewAgenda'); agenda.mount(el); defis.mount(el); agenda.show(direct || ''); stickSide(); if (direct) agenda.reveal(); } else if (before === 'agenda') defis.leave();
   if (_view === 'write') openWriter(direct);
   else if (leaving && _writer) _writer.hide().then(() => { if (_loaded) render(); }).catch(e => console.warn('Éditeur :', e));
   if (ready) defis.render();

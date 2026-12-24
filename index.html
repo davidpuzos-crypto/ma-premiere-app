@@ -800,19 +800,24 @@
 <!-- Envoyer mes séances vers l'agenda de mon téléphone ou de mon ordinateur (agenda.js) -->
 <div class="modal-overlay hidden" id="calendarModal" role="dialog" aria-modal="true" aria-labelledby="calTitle">
   <div class="modal">
-    <h2 id="calTitle">Ajouter à mon agenda</h2>
-    <p class="modal-sub" id="calSummary" role="status"></p>
-    <div class="cal-pick">
+    <h2 id="calTitle">Envoyer vers mon agenda</h2>
+    <div class="cal-what" id="calWhat">
+      <label class="check-row" id="calSesRow"><input type="checkbox" id="calIncSessions" checked /> <span id="calSummary"></span></label>
+      <label class="check-row" id="calDatesRow"><input type="checkbox" id="calIncDates" checked /> <span id="calDatesLbl">Mes dates</span></label>
+      <label class="check-row" id="calDlRow"><input type="checkbox" id="calIncDeadline" /> <span id="calDlLbl">Date de dépôt</span></label>
+    </div>
+    <p class="cal-none hidden" id="calNone"></p>
+    <div class="cal-pick" id="calPick">
       <a class="btn btn-primary btn-lg" id="calGoogle" target="_blank" rel="noopener noreferrer">Google Agenda</a>
       <button type="button" class="btn btn-neutral btn-lg" id="calFile">iPhone, Mac, Outlook</button>
     </div>
-    <p class="form-hint">Google ouvre un événement déjà rempli&nbsp;: il ne reste qu'à l'enregistrer. Pour les autres agendas, un fichier à ouvrir contient tout.</p>
+    <p class="form-hint" id="calHint" role="status"></p>
     <div class="cal-more hidden" id="calMore">
       <h3 class="box-title">À ajouter aussi dans Google Agenda</h3>
       <ul class="cal-glist" id="calGoogleList"></ul>
     </div>
     <details class="pm-adv" id="calOpts">
-      <summary>Choisir ce qui est ajouté</summary>
+      <summary>Rappel et autres choix</summary>
       <label class="cal-alarm">Rappel avant chaque séance
         <select id="calAlarm" class="form-control">
           <option value="0">aucun</option>
@@ -821,8 +826,6 @@
           <option value="60">1 h avant</option>
           <option value="1440">la veille</option>
         </select></label>
-      <label class="check-row" id="calDatesRow"><input type="checkbox" id="calIncDates" checked /> <span id="calDatesLbl">Mes dates</span></label>
-      <label class="check-row"><input type="checkbox" id="calIncDeadline" /> <span id="calDlLbl">Date de dépôt</span></label>
       <label class="check-row"><input type="checkbox" id="calIncChapters" /> Fin visée de chaque chapitre</label>
       <label class="check-row"><input type="checkbox" id="calIncSync" /> <span id="calSyncLbl">Bilan de la semaine</span></label>
       <label class="check-row"><input type="checkbox" id="calIncMeet" /> <span><span data-w="sendPages">Envoyer mes pages à ma direction</span>, toutes les

@@ -620,6 +620,14 @@ console.log('humour.js : pronostic OK');
   assert.equal(find('suite', full, '2026-11-25').done, true);
   assert.equal(find('journal', full, '2026-11-27').done, true);
   assert.equal(find('record', full, '2026-11-27'), null, 'pas de record à battre sans semaine passée');
+  // Arrivée un jeudi : le défi se mesure à ce qui reste de la semaine, et peut toujours être tenu
+  for (let w = 0; w < 14; w++) {
+    const thu = C.addDays('2026-11-26', 7 * w);
+    const c = C.weeklyChallenge({ writingDays: WD, trackedSince: thu, activity: {}, journal: {} }, thu, { dailyGoal: 1, perWeek: 5 });
+    assert.ok(['seances', 'pages', 'journal'].includes(c.id) && c.target === 2, `${c.id} : ${c.target}`);
+    assert.equal(C.weeklyChallenge({ writingDays: WD, trackedSince: thu, activity: {}, journal: {} }, C.addDays(thu, 1), { dailyGoal: 1, perWeek: 5 }).id, c.id, 'le même le lendemain');
+  }
+  assert.equal(C.weeklyChallenge({ writingDays: WD, trackedSince: '2026-11-28', activity: {}, journal: {} }, '2026-11-28', null), null, 'arrivée le samedi, sans écrire le week-end : à lundi');
   // Semaine entière de terrain : pas de défi
   assert.equal(C.weeklyChallenge({ ...cs, pauses: [{ from: '2026-11-23', to: '2026-11-29', kind: 'terrain' }] }, '2026-11-25', null), null);
 }
@@ -1390,6 +1398,20 @@ console.log('formats.js : autres formats OK');
   assert.equal(C.nextSession(st, at('2026-12-23', 10, 30)).day, '2026-12-23', 'pas encore finie');
   assert.equal(C.nextSession(st, at('2026-12-23', 10, 31)).day, '2026-12-26', 'finie : la suivante, par-dessus la pause');
   assert.equal(C.nextSession({ ...st, sessions: [], pauses: [{ from: '2026-12-20', to: '2027-06-30', kind: 'autre' }] }, at('2026-12-23', 8)), null, 'une longue pause : rien à annoncer');
+  assert.equal(C.nextSession(st, at('2026-12-23', 8), true).day, '2026-12-26', 'déjà faite ce matin : on annonce la suivante');
+  // Tant que personne n'a demandé de séances, aucune n'est annoncée à 9 h ; celles posées à une date restent
+  const none = { ...st, sessionsOn: false };
+  assert.deepEqual([C.sessionOn(none, '2026-12-21'), C.sessionOn(none, '2026-12-26').time], [null, '10:00']);
+  assert.equal(C.nextSession(none, at('2026-12-21', 8)).day, '2026-12-26');
+  assert.equal(C.nextSession({ ...none, sessions: [] }, at('2026-12-21', 8)), null);
+  // L'heure proposée avec un défi : la sienne, sinon celle où l'on commence d'habitude, sinon maintenant
+  assert.equal(C.likelyHour({ ...st, sessionsOn: true }, at('2026-12-21', 20, 12)), '09:00');
+  assert.equal(C.likelyHour(none, at('2026-12-21', 20, 12)), '20:30');
+  assert.equal(C.likelyHour(none, at('2026-12-21', 20, 0)), '20:00');
+  assert.deepEqual([C.likelyHour(none, at('2026-12-21', 3, 40)), C.likelyHour(none, at('2026-12-21', 23, 50))], ['07:00', '22:00'], 'jamais au milieu de la nuit');
+  const night = { ...none, time: { '2026-12-01': [77000, 79000], '2026-12-02': [75900, 78000], '2026-12-03': [36000, 37000], '2026-12-04': [77400, 80000] } };
+  assert.equal(C.likelyHour(night, at('2026-12-21', 14, 5)), '21:30', 'on écrit le soir : on propose le soir');
+  assert.equal(C.likelyHour({ ...none, time: { '2026-12-01': [77000, 79000] } }, at('2026-12-21', 14, 5)), '14:30', 'une seule fois ne fait pas une habitude');
   // Ce qui est lu dans la base est remis d'aplomb : une séance par jour, dans l'ordre, des durées raisonnables
   assert.deepEqual(C.cleanSessions([
     { d: '2026-12-30', t: '14:00', m: 120 }, { d: '2026-12-26', t: '10:00', m: 5 }, { d: '2026-12-30', t: '15:00', m: 9999 },
