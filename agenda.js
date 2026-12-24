@@ -155,7 +155,9 @@ export function sayWhen(k, today = todayKey()) {
  *   words()                    les mots du type d'écrit ; kindName, pauseName, pauseChoices()
  *   today()                    le geste principal du jour : { label, icon, go }
  *   log(mode, day, note)       ouvre « J'ai écrit » sur ce jour (note : le curseur dans la note) ; due() : « Finir à temps » ; deleteNote(day, i) ;
- *                              fixDay(day, pages, plan) corrige le nombre de pages d'un jour, et le plan avec ; fixAim(day) : la partie concernée, si on la connaît
+ *   fixDay(day, pages, part)   corrige les pages d'un jour, et avec elles la partie choisie ('' : le plan ne bouge pas) ; fixAim(day) : la partie proposée ;
+ *                              fixParts(day) : le choix, [{ id, title, ch }] (vide quand le plan suit un texte) ; fixSaid(…) : ce que cela changera, en une phrase
+ *   moveDay(from, to)          les pages d'un jour passent à un autre ; parts(day) : les parties écrites ce jour-là, [{ title, p }]
  *   deposits()                 l'avancée vient-elle de documents que l'on redépose ?
  *   ui                         esc, fmt1, typo, icon, toast, openModal, workBits, sectionLabel, download
  */
@@ -165,7 +167,7 @@ export function createAgenda(ctx) {
   let month = '';            // mois affiché, 'AAAA-MM'
   let day = '';              // jour choisi
   let half = false;          // les six derniers mois au lieu du mois
-  let form = '';             // ce qui est ouvert dans le jour choisi : 'date' | 'session' | 'pages'
+  let form = '';             // ce qui est ouvert dans le jour choisi : 'date' | 'session' | 'pages' | 'move'
   let pausing = false;       // l'ajout d'une pause est ouvert
   let allNotes = false;
   let marks = new Map();     // { jour : [{ kind, text, time }] }
@@ -340,6 +342,44 @@ export function createAgenda(ctx) {
     return near ? `<h2 class="card-title">${near}</h2><span class="card-sub">${long.toLowerCase()}</span>` : `<h2 class="card-title">${long}</h2>`;
   }
 
+  /** Corriger un jour : le nombre, la partie d'où viennent les pages, et ce que cela changera, dit avant. Un seul geste. */
+  function fixHTML(k, c) {
+    const parts = ctx.fixParts(k);
+    const aim = ctx.fixAim(k);
+    const opt = p => `<option value="${esc(p.id)}"${p.id === aim ? ' selected' : ''}>${esc(p.title.length > 60 ? p.title.slice(0, 59) + '…' : p.title)}</option>`;
+    let html = '';
+    for (let i = 0; i < parts.length;) {
+      let j = i + 1;
+      while (parts[i].ch && j < parts.length && parts[j].ch === parts[i].ch) j++;
+      const own = parts.slice(i, j).map(opt).join('');
+      html += parts[i].ch ? `<optgroup label="${esc(parts[i].ch)}">${own}</optgroup>` : own;
+      i = j;
+    }
+    return `<li class="ag-row ag-edit"><form data-ag="pages-set">
+        <label class="form-label" for="agPages">Pages écrites ce jour-là</label>
+        <input type="text" id="agPages" class="form-control ag-pages" inputmode="decimal" autocomplete="off" value="${fmt1(Math.max(0, c.written))}" aria-describedby="agFixSaid" />
+        ${html ? `<label class="form-label" for="agPart">Dans quelle partie ?</label>
+        <select id="agPart" class="form-control">${html}<option value=""${aim ? '' : ' selected'}>Ne pas toucher au plan</option></select>` : ''}
+        <p class="form-hint" id="agFixSaid" aria-live="polite">${html ? '' : esc(typo(ctx.fixSaid(k, 0, '')))}</p>
+        <div class="ag-links"><button type="submit" class="btn btn-dark btn-sm">Corriger</button>${link('form', 'Annuler')}</div>
+        <p class="ag-other">${link('form', 'Ces pages sont d\'un autre jour', 'move')}</p></form></li>`;
+  }
+  const typedPages = () => { const v = parseFloat($('agPages').value.replace(',', '.')); return v >= 0 ? Math.min(999, Math.round(v * 10) / 10) : null; };
+  function sayFix() {
+    const el = $('agFixSaid');
+    if (!el || !$('agPart')) return;
+    const v = typedPages();
+    el.textContent = v === null ? '' : typo(ctx.fixSaid(day, v, $('agPart').value));
+  }
+
+  /** Écrites hier, comptées aujourd'hui (un document relu le lendemain) : les pages passent au bon jour. */
+  function moveHTML(k) {
+    return `<li class="ag-row ag-edit"><form data-ag="pages-move">
+        <label class="form-label" for="agMoveTo">Ces pages ont été écrites le</label>
+        <input type="date" id="agMoveTo" class="form-control ag-date" max="${todayKey()}" value="${addDays(k, -1)}" required />
+        <div class="ag-links"><button type="submit" class="btn btn-dark btn-sm">Déplacer</button>${link('form', 'Annuler')}</div></form></li>`;
+  }
+
   function dayHTML() {
     const k = day;
     const s = st();
@@ -350,13 +390,12 @@ export function createAgenda(ctx) {
     if (!future) {
       // Ce qui a été fait
       const more = workBits(0, c.rework, c.cut);
-      if (form === 'pages') rows.push(`<li class="ag-row ag-edit"><form data-ag="pages-set">
-          <label class="form-label" for="agPages">Pages écrites ce jour-là</label>
-          <input type="text" id="agPages" class="form-control ag-pages" inputmode="decimal" autocomplete="off" value="${fmt1(Math.max(0, c.written))}" />
-          ${ctx.fixAim(k) ? `<label class="check-row"><input type="checkbox" id="agPlan" checked /> <span>Corriger aussi «${NB}${esc(ctx.fixAim(k))}${NB}» dans mon plan</span></label>` : '<p class="form-hint">Votre plan ne changera pas : ses pages se corrigent dans le plan.</p>'}
-          <div class="ag-links"><button type="submit" class="btn btn-dark btn-sm">Corriger</button>${link('form', 'Annuler')}</div></form></li>`);
-      else if (c.written >= 0.05) rows.push(row(`<b>${fmt1(c.written)}${NB}p.</b>`, `${c.written >= 1.95 ? 'écrites' : 'écrite'}${more.length ? `<small>${esc(more.join(', '))}</small>` : ''}`, link('form', 'Corriger', 'pages'), 'ag-done'));
-      else if (more.length) rows.push(row(icon('pencil', 'ic-sm'), esc(cap(more.join(', '))), '', 'ag-done'));
+      const where = ctx.parts(k);
+      const told = [where.length === 1 ? where[0].title : where.slice(0, 3).map(x => `${fmt1(x.p)} «${NB}${x.title}${NB}»`).join(', '), ...more].filter(Boolean);
+      if (form === 'pages') rows.push(fixHTML(k, c));
+      else if (form === 'move') rows.push(moveHTML(k));
+      else if (c.written >= 0.05) rows.push(row(`<b>${fmt1(c.written)}${NB}p.</b>`, `${c.written >= 1.95 ? 'écrites' : 'écrite'}${told.map(t => `<small>${esc(t)}</small>`).join('')}`, link('form', 'Corriger', 'pages'), 'ag-done'));
+      else if (more.length) rows.push(row(icon('pencil', 'ic-sm'), esc(cap(more.join(', '))), link('form', 'Changer de jour', 'move'), 'ag-done'));
       if (c.away) for (const x of c.away.by) rows.push(row(x.w >= 0.05 ? `<b>${fmt1(x.w)}${NB}p.</b>` : icon('pencil', 'ic-sm'), `${x.w >= 0.05 ? (x.w >= 1.95 ? 'écrites' : 'écrite') : 'Texte repris'}<small>${esc(x.name)}</small>`, '', 'ag-done'));
       if (c.secs >= 60 || c.won) rows.push(row(icon(c.won ? 'check' : 'clock', 'ic-sm'), `${c.secs >= 60 ? `${fmtDuration(Math.floor(c.secs / 60))} d'écriture` : 'Défi réussi'}${c.won && c.secs >= 60 ? '<small>défi réussi</small>' : ''}`, '', c.won ? 'ag-win' : ''));
       c.entries.forEach((e, i) => {
@@ -456,7 +495,7 @@ export function createAgenda(ctx) {
     const today = todayKey();
     if (!day) day = today;
     if (!month) month = monthOf(day);
-    if (form && form !== 'pages' && day < today) form = '';   // une date ou une séance ne s'ajoute pas au passé ; des pages s'y corrigent
+    if (form && form !== 'pages' && form !== 'move' && day < today) form = '';   // une date ou une séance ne s'ajoute pas au passé ; des pages s'y corrigent, ou changent de jour
     readMarks();
     const lead = $('agLead');
     if (lead) lead.textContent = typo(leadText());
@@ -492,6 +531,7 @@ export function createAgenda(ctx) {
       </div>`;
     root.addEventListener('click', onClick);
     root.addEventListener('change', onChange);
+    root.addEventListener('input', e => { if (e.target.id === 'agPages' || e.target.id === 'agPart') sayFix(); });
     root.addEventListener('submit', onSubmit);
     root.addEventListener('keydown', onKey);
     root.addEventListener('focusout', () => setTimeout(() => { if (['agDay', 'agTools'].some(id => $(id) && $(id)._late)) render(); }, 0));
@@ -544,8 +584,11 @@ export function createAgenda(ctx) {
     form: v => {
       form = v || '';
       render('day');
-      const f = $(form === 'date' ? 'agDateName' : form === 'pages' ? 'agPages' : 'agSesTime');
-      if (form && f) { f.focus({ preventScroll: true }); if (form === 'pages') f.select(); }
+      const f = $({ date: 'agDateName', pages: 'agPages', move: 'agMoveTo' }[form] || 'agSesTime');
+      if (!form || !f) return;
+      f.focus({ preventScroll: true });
+      if (form === 'pages') f.select();
+      reveal(true);                            // le bouton « Corriger » ne reste pas sous la barre du bas
     },
     go: () => ctx.today().go(),
     log: v => ctx.log('write', day, v === 'note'),
@@ -628,11 +671,20 @@ export function createAgenda(ctx) {
     e.preventDefault();
     const s = st();
     if (f.dataset.ag === 'pages-set') {
-      const v = parseFloat($('agPages').value.replace(',', '.'));
-      if (!(v >= 0)) { toast('Indiquez un nombre de pages.', 'warn'); return; }
+      const v = typedPages();
+      if (v === null) { toast('Indiquez un nombre de pages.', 'warn'); return; }
+      const part = $('agPart') ? $('agPart').value : '';
       form = '';
-      ctx.fixDay(day, Math.min(999, Math.round(v * 10) / 10), !!$('agPlan') && $('agPlan').checked);
+      ctx.fixDay(day, v, part);
       render('day');
+      return;
+    }
+    if (f.dataset.ag === 'pages-move') {
+      const to = $('agMoveTo').value;
+      if (!isDayKey(to) || to > todayKey()) { toast('Choisissez un jour passé.', 'warn'); return; }
+      form = '';
+      if (to !== day && ctx.moveDay(day, to)) pick(to);
+      else render('day');
       return;
     }
     if (f.dataset.ag === 'date-add') {

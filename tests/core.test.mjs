@@ -3476,6 +3476,95 @@ console.log('projets.js : plusieurs projets OK');
 }
 console.log('methodes.js : méthodes d\'écriture OK');
 
+// ── Pages notées à la main : chacune a son jour et sa partie ───────────────
+{
+  const fresh = () => ({ writingDays: [1, 2, 3, 4, 5, 6, 0], activity: {}, rework: {}, cuts: {}, journal: {}, syncLog: [] });
+  const add = (s, k, id, p, t = '10:00') => { s.activity[k] = Math.round(((s.activity[k] || 0) + p) * 100) / 100; return C.notePart(s, k, id, p, t); };
+  const [MO, TU, WE, TH] = ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24'];
+
+  // « +1 page » trois fois sur la même partie : une seule entrée ; une autre partie, une autre entrée
+  const s = fresh();
+  for (const id of ['a', 'a', 'b', 'a']) add(s, MO, id, 1);
+  assert.deepEqual(s.journal[MO].map(e => [e.s, e.p, e.n]), [['b', 1, ''], ['a', 3, '']]);
+  assert.deepEqual(C.partsOn(s, MO), [{ s: 'a', p: 3 }, { s: 'b', p: 1 }], 'la dernière touchée d\'abord');
+  assert.equal(C.looseOn(s, MO), 0);
+  // On ne retire pas plus que ce qui a été noté pour cette partie, et une saisie vidée s'en va
+  assert.equal(C.notePart(s, MO, 'b', -2.5), -1);
+  assert.deepEqual(s.journal[MO].map(e => [e.s, e.p]), [['a', 3]]);
+  assert.equal(C.notePart(s, MO, 'b', -1), 0, 'plus rien à reprendre');
+  assert.equal(C.notePart(s, MO, 'a', 0), 0);
+  assert.equal(C.notePart(s, MO, '', 1), 0, 'sans partie, rien à noter');
+  // Une note garde ses pages : la saisie suivante ne s'y mêle pas, et ses mots restent quand on les retire
+  s.journal[TU] = [{ p: 2, s: 'a', n: 'Bonne séance', m: 0, t: '09:00' }, { p: 0, s: '#lecture', n: '', m: 0, t: '11:00', k: 'lecture' }];
+  s.activity[TU] = 2;
+  add(s, TU, 'a', 1);
+  assert.deepEqual(C.partsOn(s, TU), [{ s: 'a', p: 3 }], 'lectures et joker n\'ont pas de pages');
+  assert.equal(C.notePart(s, TU, 'a', -3), -3);
+  assert.deepEqual(s.journal[TU].map(e => [e.p, e.n, e.k || '']), [[0, 'Bonne séance', ''], [0, '', 'lecture']]);
+
+  // Une journée corrigée jusqu'à zéro n'est plus une journée d'écriture
+  const z = fresh();
+  add(z, MO, 'a', 2);
+  assert.equal(C.isActiveDay(z, MO), true);
+  z.activity[MO] = 0; C.fitParts(z, MO);
+  assert.deepEqual([z.journal[MO], C.isActiveDay(z, MO), C.hasNotes(z.journal, MO)], [[], false, false]);
+  // Corrigée de moitié : les dernières saisies cèdent d'abord
+  add(z, TU, 'a', 2); add(z, TU, 'b', 2);
+  z.activity[TU] = 1.5; C.fitParts(z, TU);
+  assert.deepEqual(C.partsOn(z, TU), [{ s: 'a', p: 1.5 }]);
+
+  // Les jours où une partie a reçu des pages, du plus récent au plus ancien
+  const d = fresh();
+  add(d, MO, 'a', 3); add(d, TU, 'b', 1); add(d, WE, 'a', 1); add(d, TH, 'a', 5);
+  assert.deepEqual(C.notedDays(d, 'a', TH), [{ day: WE, p: 1 }, { day: MO, p: 3 }], 'aujourd\'hui n\'y est pas');
+  assert.deepEqual(C.notedDays(d, 'c', TH), []);
+
+  // La semaine affichée est la somme de ses cases, même quand un jour d'avant la 6.5 est resté sous zéro
+  const w = { ...fresh(), activity: { [MO]: 1, [TU]: 2, [WE]: 1, [TH]: -2 }, cuts: {} };
+  assert.deepEqual([C.writtenWeek(w, TH), C.writtenRange(w, MO, TH)], [4, 2]);
+  assert.equal(C.writtenWeek({ ...w, cuts: { [TH]: 2.5 } }, TH), 4.5, 'ce qu\'on coupe n\'efface pas ce qu\'on écrit');
+
+  // Un jour entier passe à un autre : pages, reprises, coupes et parties ; les notes restent
+  const m = { ...fresh(), rework: { [TH]: 0.5 }, cuts: { [TH]: 0.3 } };
+  add(m, TH, 'a', 2); add(m, WE, 'a', 1);
+  m.journal[TH].push({ p: 0, s: null, n: 'Relu', m: 0, t: '12:00' });
+  assert.equal(C.movePages(m, TH, WE), true);
+  assert.deepEqual([m.activity, m.rework, m.cuts], [{ [TH]: 0, [WE]: 3 }, { [TH]: 0, [WE]: 0.5 }, { [TH]: 0, [WE]: 0.3 }]);
+  assert.deepEqual([C.partsOn(m, WE), C.partsOn(m, TH), m.journal[TH].map(e => e.n)], [[{ s: 'a', p: 3 }], [], ['Relu']]);
+  assert.equal(C.movePages(m, TH, WE), false, 'rien à déplacer');
+  assert.equal(C.movePages(m, WE, WE), false);
+
+  // Notées au téléphone, puis relues dans le fichier : comptées une fois. Les parties d'un autre document ne sont pas concernées
+  const n = fresh();
+  add(n, TU, 'a', 1); add(n, TU, 'z', 4);
+  n.journal[WE] = [{ p: 0.5, s: null, n: '', m: 0, t: '20:00' }];
+  const covers = id => !id || id === 'a';
+  assert.equal(C.notedMeanwhile(n, covers), 1.5);
+  assert.equal(C.notedMeanwhile(n, covers, WE), 0.5, 'à partir d\'un jour');
+  assert.equal(C.notedMeanwhile(n, covers, '', true), 1.5);
+  assert.equal(C.notedMeanwhile(n, covers), 0, 'une fois vues, elles ne servent plus');
+  assert.equal(C.notedMeanwhile(n, () => true), 4, 'l\'autre partie attend son document');
+  add(n, TU, 'a', 1);
+  assert.deepEqual(n.journal[TU].filter(e => e.s === 'a').map(e => [e.p, e.c || 0]), [[1, 1], [1, 0]], 'une nouvelle saisie ne se mêle pas à celle déjà vue');
+  assert.equal(C.notedMeanwhile(n, covers), 1);
+
+  // Écrites mardi, lues mercredi : compléter mardi les reprend à mercredi
+  const l = { ...fresh(), activity: { [WE]: 2.5 }, syncLog: [
+    { t: `${MO}T21:00`, k: 'doc', d: MO, a: 1 }, { t: `${WE}T19:00`, k: 'doc', d: WE, a: 2.5 }] };
+  assert.deepEqual(C.creditedLater(l, TU), { day: WE, p: 2.5 });
+  assert.equal(C.creditedLater(l, WE), null, 'pas de lecture plus tard');
+  assert.equal(C.creditedLater(l, '2026-12-20'), null, 'avant la première lecture connue, on n\'en sait rien');
+  assert.equal(C.creditedLater({ ...l, activity: { [WE]: 0 } }, TU), null, 'déjà reprises');
+  // « C'était hier » : ce que la synchro avait porté, et rien d'autre
+  const y = { ...fresh(), activity: { [TH]: 3 }, rework: { [TH]: 1 }, cuts: { [TH]: 0.4 } };
+  const e = { t: `${TH}T09:00`, k: 'doc', d: TH, a: 1.8, r: 0.6, u: 0.4, b: 0 };
+  C.moveSync(y, e, WE);
+  assert.deepEqual([y.activity, y.rework, y.cuts, e.d], [{ [TH]: 1.2, [WE]: 1.8 }, { [TH]: 0.4, [WE]: 0.6 }, { [TH]: 0, [WE]: 0.4 }, WE]);
+  C.moveSync(y, e, WE);
+  assert.equal(y.activity[WE], 1.8, 'deux fois le même geste ne compte qu\'une');
+}
+console.log('core.js : corriger juste, compter une fois OK');
+
 // ── Les boutons appellent ces actions par leur nom ─────────────────────────
 {
   const { readFileSync } = await import('node:fs');

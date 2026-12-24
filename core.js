@@ -340,6 +340,15 @@ export function writtenRange(state, from, to) {
   for (const [k, v] of Object.entries(state.cuts || {})) if (k >= from && k <= to) cuts += Math.max(0, Number(v) || 0);
   return Math.max(0, Math.round((sumRange(state.activity, from, to) + cuts) * 100) / 100);
 }
+/**
+ * Pages écrites depuis le lundi : la somme exacte des cases affichées, jour par jour. (writtenRange, elle, déduit les
+ * corrections qu'une version d'avant avait prises à un autre jour : juste pour un rythme, déroutant sous sept cases.)
+ */
+export function writtenWeek(state, today) {
+  let n = 0;
+  for (let k = mondayOf(today); k <= today; k = addDays(k, 1)) n += Math.max(0, writtenOn(state, k));
+  return Math.round(n * 100) / 100;
+}
 /** Pages retravaillées sur une période. */
 export function reworkedRange(state, from, to) {
   let n = 0;
@@ -348,7 +357,7 @@ export function reworkedRange(state, from, to) {
 }
 
 export function hasNotes(journal, k) {
-  return Array.isArray(journal && journal[k]) && journal[k].length > 0;
+  return Array.isArray(journal && journal[k]) && journal[k].some(e => e && (e.p > 0 || !!e.n || !!entryKind(e)));
 }
 
 /* Le journal ne note pas que des pages : une journée de terrain, de lecture ou de colloque est une
@@ -412,7 +421,148 @@ export function isActiveDay(state, k) {
   const other = elsewhereOn(state, k);
   if (other && other.on) return true;
   const arr = state.journal && state.journal[k];
-  return Array.isArray(arr) && arr.some(e => e && entryKind(e) !== 'joker');
+  // Une saisie corrigée jusqu'à zéro, sans un mot, ne dit plus rien de la journée
+  return Array.isArray(arr) && arr.some(e => e && entryKind(e) !== 'joker' && (e.p > 0 || !!e.n || !!entryKind(e)));
+}
+
+/* ------------------------------------------------------------
+   LES PAGES NOTÉES À LA MAIN : chacune a son jour et sa partie
+   « +1 page », le plan et « J'ai écrit » laissent au journal, sans rien
+   demander, la partie touchée : { p: pages, s: id de la partie }.
+   C'est ce qui permet de corriger un jour sans deviner, et de retirer
+   une page du plan sans la prendre à une journée qui n'y est pour rien.
+   Ce qui vient d'un document ou de l'éditeur n'a pas d'entrée ici. c: 1 dit
+   qu'une lecture du document contenait déjà ces pages (notedMeanwhile).
+------------------------------------------------------------ */
+const hundredth = v => Math.round((Number(v) || 0) * 100) / 100;
+const isNoted = e => !!e && e.p > 0 && !entryKind(e);
+
+/** Ce qui a été noté à la main ce jour-là, partie par partie, la dernière touchée d'abord : [{ s, p }]. */
+export function partsOn(state, k) {
+  const out = new Map();
+  for (const e of [...((state.journal && state.journal[k]) || [])].reverse()) {
+    if (isNoted(e) && e.s) out.set(e.s, hundredth((out.get(e.s) || 0) + e.p));
+  }
+  return [...out].map(([s, p]) => ({ s, p }));
+}
+
+/** Pages de ce jour dont la partie n'est pas connue : notées avant la 6.5, ou venues d'un texte. */
+export function looseOn(state, k) {
+  return Math.max(0, hundredth(writtenOn(state, k) - partsOn(state, k).reduce((n, x) => n + x.p, 0)));
+}
+
+/**
+ * Au journal d'un jour, des pages de plus (ou de moins) pour une partie. On ne retire pas plus que ce qui y est.
+ * Renvoie ce qui a vraiment changé.
+ */
+export function notePart(state, k, id, diff, t = '') {
+  const d = hundredth(diff);
+  if (!d || !id) return 0;
+  const list = ((state.journal && state.journal[k]) || []).slice();
+  if (d > 0) {
+    // Une saisie sans note se complète ; celle qui porte une note garde ses pages à elle, comme celle qu'un document a déjà montrée
+    const i = list.findIndex(e => isNoted(e) && e.s === id && !e.n && !e.c);
+    const e = i >= 0 ? list.splice(i, 1)[0] : { p: 0, s: id, n: '', m: 0, t: '' };
+    list.push({ ...e, p: hundredth(e.p + d), t: t || e.t });
+    state.journal[k] = list;
+    return d;
+  }
+  let left = -d;
+  for (let i = list.length - 1; i >= 0 && left > 0.004; i--) {
+    const e = list[i];
+    if (!isNoted(e) || e.s !== id) continue;
+    const off = Math.min(left, e.p);
+    left = hundredth(left - off);
+    list[i] = { ...e, p: hundredth(e.p - off) };
+  }
+  if (hundredth(-d - left)) state.journal[k] = list.filter(e => e && (e.p > 0 || e.n || entryKind(e)));   // vidée et sans note, elle s'en va
+  return hundredth(d + left);
+}
+
+/** Un jour corrigé à la baisse : ses saisies ne disent pas plus de pages que lui. Les dernières cèdent d'abord. */
+export function fitParts(state, k) {
+  let over = hundredth(partsOn(state, k).reduce((n, x) => n + x.p, 0) - Math.max(0, writtenOn(state, k)));
+  for (const { s, p } of partsOn(state, k)) {
+    if (over <= 0.004) break;
+    over = hundredth(over + notePart(state, k, s, -Math.min(over, p)));
+  }
+}
+
+/** Les derniers jours où cette partie a reçu des pages notées à la main, du plus récent au plus ancien : [{ day, p }]. */
+export function notedDays(state, id, today, span = 90) {
+  const out = [];
+  for (let i = 1; i <= span; i++) {
+    const day = addDays(today, -i);
+    const x = partsOn(state, day).find(y => y.s === id);
+    if (x) out.push({ day, p: x.p });
+  }
+  return out;
+}
+
+/**
+ * Un document relu contient aussi ce qu'on avait noté à la main en attendant (« +1 page » au téléphone, le fichier sur
+ * l'ordinateur) : ces pages ne comptent pas deux fois. Renvoie leur nombre, à partir du jour from ; mark les pointe, et
+ * elles ne serviront plus. covers(id) : cette partie vient-elle du document (id vide : partie inconnue) ?
+ */
+export function notedMeanwhile(state, covers, from = '', mark = false) {
+  let n = 0;
+  for (const [k, arr] of Object.entries(state.journal || {})) {
+    if (!isDayKey(k) || k < from || !Array.isArray(arr)) continue;
+    const mine = e => isNoted(e) && !e.c && covers(e.s || '');
+    if (!arr.some(mine)) continue;
+    for (const e of arr) if (mine(e)) n += e.p;
+    if (mark) state.journal[k] = arr.map(e => (mine(e) ? { ...e, c: 1 } : e));
+  }
+  return hundredth(n);
+}
+
+/**
+ * Le jour où une lecture faite plus tard a rangé ce qui avait été écrit ce jour-là : { day, p }, ou null. Écrites mardi,
+ * lues mercredi, ces pages sont au journal de mercredi : compléter mardi doit les y reprendre, pas les ajouter.
+ */
+export function creditedLater(state, k) {
+  const log = state.syncLog || [];
+  for (let i = 0; i < log.length; i++) {
+    const e = log[i];
+    if (!(e.a > 0) || !(e.d > k)) continue;
+    const before = log.slice(0, i).reverse().find(x => x.k === e.k);
+    const p = Math.min(e.a, looseOn(state, e.d));
+    if (before && before.t.slice(0, 10) <= k && p >= 0.05) return { day: e.d, p: hundredth(p) };
+  }
+  return null;
+}
+
+/** Ce qu'une synchro a porté à un jour passe à un autre : pages écrites, reprises et coupes. */
+export function moveSync(state, e, to) {
+  if (e.d === to) return;
+  for (const [f, v] of [['activity', e.a], ['rework', e.r], ['cuts', hundredth((e.u || 0) - (e.b || 0))]]) {
+    if (!v) continue;
+    const least = f === 'activity' ? -Infinity : 0;
+    state[f][e.d] = Math.max(least, hundredth(pagesOn(state[f], e.d) - v));
+    state[f][to] = Math.max(least, hundredth(pagesOn(state[f], to) + v));
+  }
+  e.d = to;
+}
+
+/**
+ * Ce qui a été écrit un jour passe à un autre : pages, reprises, coupes, et leurs parties. Les notes, et le temps
+ * compté au chrono, restent à leur jour. Renvoie false s'il n'y avait rien à déplacer.
+ */
+export function movePages(state, from, to) {
+  if (from === to) return false;
+  let moved = false;
+  for (const f of ['activity', 'rework', 'cuts']) {
+    const v = pagesOn(state[f], from);
+    if (!v) continue;
+    state[f][to] = hundredth(pagesOn(state[f], to) + v);
+    state[f][from] = 0;                  // zéro plutôt qu'effacer : l'enregistrement se fait en fusion
+    moved = true;
+  }
+  for (const { s, p } of partsOn(state, from)) {
+    notePart(state, from, s, -p);
+    notePart(state, to, s, p);
+  }
+  return moved;
 }
 
 /** Jour où l'on n'attend rien : joker posé, ou période hors rédaction. */

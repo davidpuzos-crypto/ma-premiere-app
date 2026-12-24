@@ -132,6 +132,8 @@ const V1_DOC = {
 const clone = o => JSON.parse(JSON.stringify(o));
 /** L'agenda, sur un jour donné (aujourd'hui par défaut) ; et le retour au plan. */
 const openAgenda = async (page, day = TODAY) => { await page.evaluate(k => window.openAgenda(k), day); await page.waitForSelector('#agGrid .ag-cell'); };
+/** Une image de l'écran posé : fenêtre arrivée, message parti. */
+const still = async (page, name) => { await page.waitForTimeout(450); await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove())); await page.screenshot({ path: path.join(SHOTS, name) }); };
 const backHome = async page => { await page.evaluate(() => window.setView('these')); await page.waitForSelector('#viewThese:not(.hidden)'); };
 const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
 
@@ -9341,15 +9343,19 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     d = await last();
     assert.deepEqual([d.chapters[2].writtenPages, d.activity[TODAY] || 0, (d.journal[TODAY] || []).length], [12, 0, 0]);
 
-    // 3. Beaucoup de pages en moins : coupées, ou une erreur ? Une erreur se corrige au jour où elle a été notée, pas aujourd'hui
+    // 3. Beaucoup de pages en moins : d'où viennent-elles ? La personne le dit, le Journal ne devine pas
+    const answers = () => page.$$eval('#whenActs button', bs => bs.map(b => b.textContent.replace(/\s+/g, ' ').trim()));
+    const answer = text => page.tap(`#whenActs button:has-text("${text}")`);
     await type('c3', '1,2');
     await page.waitForSelector('#whenModal:not(.hidden)');
-    assert.deepEqual([await plain('#whenTitle'), await plain('#whenA'), await plain('#whenB')], ['10,8 pages de moins : que s\'est-il passé ?', 'Je les ai coupées', 'Je corrige une erreur']);
-    await seen('#whenB');
-    await page.tap('#whenB');
-    await toastSeen(page, /^C'est corrigé\s: le .+ compte maintenant 1,2\spage\.$/);
+    assert.equal(await plain('#whenTitle'), '10,8 pages de moins : que s\'est-il passé ?');
+    assert.deepEqual(await answers(), ['C\'était une erreur d\'hier12 pages notées ce jour-là', 'Je les ai coupées aujourd\'hui', 'Une erreur plus ancienneVos journées ne changent pas'],
+      'les jours d\'une demi-page ne peuvent pas être l\'erreur : ils ne sont pas proposés');
+    await seen('#whenActs button >> nth=2');
+    await answer('C\'était une erreur d\'hier');
+    await toastSeen(page, /^Hier passe de 12 à 1,2\spage\./);
     d = await last();
-    assert.deepEqual([d.chapters[2].writtenPages, d.activity[Y], d.journal[Y][0].p, d.activity[TODAY] || 0], [1.2, 1.2, 1.2, 0]);
+    assert.deepEqual([d.chapters[2].writtenPages, d.activity[Y], d.journal[Y][0].p, d.journal[Y][0].n, d.activity[TODAY] || 0], [1.2, 1.2, 1.2, 'Grande journée', 0]);
     assert.ok(!(d.cuts || {})[TODAY], 'rien n\'a été coupé');
 
     // 4. Une saisie ordinaire ne demande rien ; dix pages d'un coup, si : écrites aujourd'hui, ou avant ?
@@ -9359,35 +9365,37 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual([d.chapters[0].writtenPages, d.activity[TODAY]], [7.5, 1.5]);
     await type('c1', '17,5');
     await page.waitForSelector('#whenModal:not(.hidden)');
-    assert.deepEqual([await plain('#whenTitle'), await plain('#whenA'), await plain('#whenB')], ['Quand avez-vous écrit ces 10 pages ?', 'Aujourd\'hui', 'Avant']);
-    await page.tap('#whenB');
+    assert.deepEqual([await plain('#whenTitle'), await answers()], ['Quand avez-vous écrit ces 10 pages ?', ['Aujourd\'hui', 'Avant']]);
+    await answer('Avant');
     await toastSeen(page, /^10\spages dans votre plan, sans compter pour aujourd'hui\.$/);
     d = await last();
     assert.deepEqual([d.chapters[0].writtenPages, d.activity[TODAY]], [17.5, 1.5], 'le plan suit, pas la journée');
-    // Fenêtre fermée sans répondre : la première réponse, « Aujourd'hui »
+    // Fenêtre fermée sans répondre : rien de plus, les pages restent à aujourd'hui
     await type('c2', '40');
     await page.waitForSelector('#whenModal:not(.hidden)');
     await page.keyboard.press('Escape');
     d = await last();
     assert.deepEqual([d.chapters[1].writtenPages, d.activity[TODAY]], [40, 13.5]);
-    // Coupées : la journée le dit, sans devenir négative
+    // Vingt en moins : la journée rend les douze qu'elle venait de recevoir ; les huit autres, coupées, se disent à part
     await type('c2', '20');
     await page.waitForSelector('#whenModal:not(.hidden)');
-    await page.tap('#whenA');
+    assert.deepEqual([await plain('#whenTitle'), await answers()], ['8 pages de moins : que s\'est-il passé ?', ['Je les ai coupées aujourd\'hui', 'Une erreur plus ancienneVos journées ne changent pas']]);
+    await answer('Je les ai coupées');
     d = await last();
-    assert.deepEqual([d.chapters[1].writtenPages, d.activity[TODAY], d.cuts[TODAY]], [20, -6.5, 6.5]);
-    assert.match(await plain('#tdVal'), /^0 page/);
+    assert.deepEqual([d.chapters[1].writtenPages, d.activity[TODAY], d.cuts[TODAY]], [20, -6.5, 8]);
+    assert.match(await plain('#tdVal'), /^1,5 page/, 'ce qu\'on coupe n\'efface pas ce qu\'on a écrit');
 
-    // 5. Un jour passé se corrige depuis « Défis », et la partie notée ce jour-là suit ; cela s'annule aussi
+    // 5. Un jour passé se corrige depuis « Défis » : la partie notée ce jour-là est proposée, l'effet se lit avant, et cela s'annule
     await openAgenda(page, Y);
     await page.tap('#agDay [data-ag="form"][data-v="pages"]');
     assert.equal(await page.inputValue('#agPages'), '1,2');
-    assert.match(await plain('#agDay .check-row'), /Corriger aussi « ?Méthode ?» dans mon plan/);
+    assert.deepEqual(await page.$eval('#agPart', s => [s.selectedOptions[0].textContent, s.options.length]), ['Méthode', 4], 'les trois parties, et « ne pas toucher au plan »');
     await page.fill('#agPages', '3');
+    assert.equal(await plain('#agFixSaid'), '« Méthode » passera de 1,2 à 3 pages, et le total de 38,7 à 40,5.');
     await page.keyboard.press('Enter');
-    await toastSeen(page, /^Journée corrigée, et «\sMéthode\s» aussi\./);
+    await toastSeen(page, /^Hier passe de 1,2 à 3\spages, «\sMéthode\s» de 1,2 à 3\./);
     d = await last();
-    assert.deepEqual([d.activity[Y], d.journal[Y][0].p, d.chapters[2].writtenPages], [3, 3, 3]);
+    assert.deepEqual([d.activity[Y], d.journal[Y].reduce((n, e) => n + e.p, 0), d.chapters[2].writtenPages], [3, 3, 3]);
     assert.match(await plain('#agDay'), /3 p\. ?écrites/);
     await page.tap('.toast .toast-act');
     d = await last();
@@ -9414,18 +9422,18 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual(await now(), [7, 2]);
     await openAgenda(page, TODAY);
     await page.tap('#agDay [data-ag="form"][data-v="pages"]');
-    assert.equal(await plain('#agDay .check-row'), 'Corriger aussi « Discussion » dans mon plan');
-    assert.equal(await page.isChecked('#agPlan'), true);
+    assert.equal(await page.$eval('#agPart', s => s.selectedOptions[0].textContent), 'Discussion');
     await page.fill('#agPages', '1');
     await page.keyboard.press('Enter');
-    await toastSeen(page, /^Journée corrigée, et «\sDiscussion\s» aussi\./);
+    await toastSeen(page, /^Aujourd'hui passe de 2 à 1\spage, «\sDiscussion\s» de 7 à 6\./);
     assert.deepEqual(await now(), [6, 1]);
-    // Sans la case, la journée seule
+    // La journée seule, si on le demande
     await page.tap('#agDay [data-ag="form"][data-v="pages"]');
-    await page.uncheck('#agPlan');
+    await page.selectOption('#agPart', '');
     await page.fill('#agPages', '2');
+    assert.equal(await plain('#agFixSaid'), 'Votre plan ne change pas.');
     await page.keyboard.press('Enter');
-    await toastSeen(page, /^Journée corrigée\. Les pages de votre plan ne changent pas\./);
+    await toastSeen(page, /^Aujourd'hui passe de 1 à 2\spages\. Votre plan ne change pas\./);
     assert.deepEqual(await now(), [6, 2]);
 
     // 2. Là où l'on ajoute, on retire aussi : « − » passe sous zéro, dit ce que cela change, et s'arrête aux pages qui existent
@@ -9476,6 +9484,204 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.equal(d.activity[TODAY], 1, 'la journée n\'y perd rien');
     assert.deepEqual(page._errors, []);
     await ctx.close();
+  });
+
+  // Trois profils simulés sur sept ont faussé leur semaine en corrigeant une page : le plan reprenait la page à aujourd'hui
+  await test('Corriger une page d\'un autre jour : la semaine, le jour, la partie et le total restent d\'accord', async () => {
+    const uid = 'u_juste';
+    const [MO, TU, WE, TH] = ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17'];
+    const part = (id, title, targetPages, writtenPages) => ({ id, title, expanded: false, targetPages, writtenPages, subsections: [] });
+    const doc = { chapters: [part('c1', 'Introduction', 8, 5), part('c2', 'Cadre théorique', 25, 12), part('c3', 'Terrain', 20, 4)],
+      activity: { [MO]: 1, [TU]: 3, [WE]: 1 }, trackedSince: '2026-12-01', daysPerWeek: 7,
+      journal: { [MO]: [{ p: 1, s: 'c2', n: '', m: 0, t: '18:00' }], [TU]: [{ p: 3, s: 'c2', n: '', m: 0, t: '18:00' }], [WE]: [{ p: 1, s: 'c3', n: '', m: 0, t: '18:00' }] } };
+    const { ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: 'juste@example.com' }, store: { [`users/${uid}/thesis/main`]: doc } });
+    await page.clock.install({ time: new Date(`${TH}T10:00:00+01:00`) });
+    await page.goto(BASE);
+    await page.waitForSelector('.chapter-card');
+    const last = async () => { await page.clock.runFor(1200); await flush(page); return docOf(page, uid); };
+    const plain = async sel => (await page.textContent(sel)).replace(/\s+/g, ' ').trim();
+    const facts = async () => { const d = await last(); return [d.chapters.map(c => c.writtenPages), [MO, TU, WE, TH].map(k => d.activity[k] || 0), await plain('#tdWeek')]; };
+    const cells = () => page.$$eval('#weekDays .wk-day', ds => ds.map(x => parseFloat(((x.textContent.match(/\d+(,\d)?/g) || ['0'])[0]).replace(',', '.'))));
+    assert.deepEqual(await facts(), [[5, 12, 4], [1, 3, 1, 0], '5']);
+    const aim = await plain('#tdCap');
+
+    const answers = () => page.$$eval('#whenActs button', bs => bs.map(b => b.textContent.replace(/\s+/g, ' ').trim()));
+    const type = async (id, value) => { await page.tap(`#win-${id}`); await page.keyboard.type(value); await page.keyboard.press('Tab'); };
+
+    // 1. « − » dans le plan : le total baisse, aucune journée ne bouge sans qu'on le demande
+    await page.tap('#ch-c3 .pg-btn >> nth=0');
+    await toastSeen(page, /^«\sTerrain\s»\s: 3\spages\. Vos journées ne changent pas\./);
+    assert.deepEqual(await facts(), [[5, 12, 3], [1, 3, 1, 0], '5'], 'rien n\'est repris à aujourd\'hui');
+    // Le jour de l'erreur, en deux touchers
+    await page.tap('.toast >> text=Corriger un jour');
+    await page.waitForSelector('#whenModal:not(.hidden)');
+    assert.equal(await plain('#whenTitle'), '1 page de moins : que s\'est-il passé ?');
+    assert.deepEqual(await answers(), ['C\'était une erreur d\'hier1 page notée ce jour-là', 'Je l\'ai coupée aujourd\'hui', 'Une erreur plus ancienneVos journées ne changent pas']);
+    await page.tap('#whenActs button >> nth=0');
+    await toastSeen(page, /^Hier passe de 1 à 0\spage\./);
+    assert.deepEqual(await facts(), [[5, 12, 3], [1, 3, 0, 0], '4']);
+    // Un nombre tapé dans une autre partie : seul mardi avait reçu au moins deux pages pour elle
+    await type('c2', '10');
+    await page.waitForSelector('#whenModal:not(.hidden)');
+    assert.equal(await plain('#whenTitle'), '2 pages de moins : que s\'est-il passé ?');
+    assert.equal((await answers())[0], 'C\'était une erreur du mardi 15 décembre3 pages notées ce jour-là');
+    assert.equal((await answers()).length, 3, 'lundi n\'en avait reçu qu\'une');
+    await still(page, 'corriger-quel-jour.png');
+    await page.tap('#whenActs button >> nth=0');
+    await toastSeen(page, /^Mardi 15 décembre passe de 3 à 1\spage\./);
+    assert.deepEqual(await facts(), [[5, 10, 3], [1, 1, 0, 0], '2']);
+    const shown = await cells();
+    assert.equal(shown.reduce((a, b) => a + b, 0), 2, `la semaine est la somme de ses cases : ${shown}`);
+    assert.equal(await plain('#tdCap'), aim, '« +1 page » vise toujours la partie que l\'on écrit, pas celle que l\'on corrige');
+
+    // 2. Depuis le calendrier : un seul geste, et l'on sait avant ce qu'il fait
+    await openAgenda(page, TU);
+    assert.match(await plain('#agDay .ag-done'), /^1 p\. ?écrite ?Cadre théorique/, 'le jour dit où l\'on a écrit');
+    await page.tap('#agDay [data-ag="form"][data-v="pages"]');
+    assert.equal(await page.$eval('#agPart', s => s.selectedOptions[0].textContent), 'Cadre théorique');
+    await page.fill('#agPages', '2');
+    assert.equal(await plain('#agFixSaid'), '« Cadre théorique » passera de 10 à 11 pages, et le total de 18 à 19.');
+    await page.selectOption('#agPart', 'c1');
+    assert.equal(await plain('#agFixSaid'), '« Introduction » passera de 5 à 6 pages, et le total de 18 à 19.');
+    await page.selectOption('#agPart', 'c2');
+    await still(page, 'corriger-un-jour.png');
+    const nav = await boxOf(page, '.tabbar');
+    assert.ok((await boxOf(page, '#agDay form .btn-dark')).bottom <= nav.top, '« Corriger » est à l\'écran, au-dessus de la barre du bas');
+    await page.tap('#agDay >> text=Corriger >> nth=-1');
+    await toastSeen(page, /^Mardi 15 décembre passe de 1 à 2\spages, «\sCadre théorique\s» de 10 à 11\./);
+    assert.deepEqual(await facts(), [[5, 11, 3], [1, 2, 0, 0], '3']);
+
+    // 3. Le bon nombre, le mauvais jour : les pages déménagent, le plan ne bouge pas
+    await page.tap('#agDay [data-ag="form"][data-v="pages"]');
+    await page.tap('#agDay >> text=Ces pages sont d\'un autre jour');
+    await still(page, 'changer-de-jour.png');
+    assert.equal(await page.inputValue('#agMoveTo'), MO, 'la veille est proposée');
+    await page.tap('#agDay >> text=Déplacer');
+    await toastSeen(page, /^Lun\. 14 déc\.\s: 3\spages\. Votre plan ne change pas\./);
+    assert.deepEqual(await facts(), [[5, 11, 3], [3, 0, 0, 0], '3']);
+    await page.tap('.toast >> text=Annuler');
+    assert.deepEqual(await facts(), [[5, 11, 3], [1, 2, 0, 0], '3']);
+
+    // 4. « 1 », puis « 12 » : la journée reçoit l'écart, pas les étapes de la frappe
+    await backHome(page);
+    await type('c2', '12');
+    assert.deepEqual(await facts(), [[5, 12, 3], [1, 2, 0, 1], '4']);
+    // Trois de moins : aujourd'hui rend la page qu'il venait de recevoir, le reste se demande. Fermer sans répondre ne change aucun jour
+    await type('c2', '9');
+    await page.waitForSelector('#whenModal:not(.hidden)');
+    assert.equal(await plain('#whenTitle'), '2 pages de moins : que s\'est-il passé ?');
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await facts(), [[5, 9, 3], [1, 2, 0, 0], '3']);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Compter une fois : noté au téléphone puis relu dans le fichier, trouvé à l\'ouverture d\'un Google Doc (« C\'était hier »), un jour complété après coup', async () => {
+    // 1. Une page notée à la main dans une partie que le fichier contient, deux dans une autre qu'il ne contient pas
+    const uid = 'u_unefois';
+    const Y = addDays(TODAY, -1);
+    const a = await newPage(browser, { user: { uid, email: 'unefois@example.com' } });
+    {
+      const { ctx, page } = a;
+      await page.goto(BASE);
+      await page.waitForSelector('.onboarding');
+      await page.evaluate(() => { window.showOpenFilePicker = undefined; });
+      await sendDocx(page, 'these.docx');
+      await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
+      await page.click('#docxApply');
+      await page.waitForSelector('.chapter-card');
+      await page.fill('#addChapterInput', 'Annexes');
+      await page.press('#addChapterInput', 'Enter');
+      await flush(page);
+      let d = await docOf(page, uid);
+      const terrain = d.chapters[2].subsections[0].id;
+      const annexes = d.chapters[4].id;
+      await page.evaluate(([t, x]) => { window.stepPages(t, 1); window.stepPages(x, 1); window.stepPages(x, 1); }, [terrain, annexes]);
+      await flush(page);
+      d = await docOf(page, uid);
+      assert.equal(d.activity[TODAY], 3);
+      await sendDocx(page, 'these_v2.docx', 'these.docx');
+      await toastSeen(page, /these\.docx synchronisé\s: \+0,3\sp\. aujourd'hui \(et 1\sp\. déjà notée à la main\)/, 15000);
+      await flush(page);
+      d = await docOf(page, uid);
+      assert.equal(d.activity[TODAY], 3.3, 'les 600 mots font 1,3 page, dont une déjà notée ; les annexes ne sont pas dans ce fichier');
+      assert.equal(written(d), 13, 'le plan suit le fichier (11), et garde les annexes (2)');
+      // Une fois vues, ces pages ne servent plus : la suite compte entière
+      await sendDocx(page, 'these_v3.docx', 'these.docx');
+      await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
+      await page.click('#docxApply');
+      await page.waitForSelector('#docxModal.hidden', { state: 'attached' });
+      await flush(page);
+      d = await docOf(page, uid);
+      assert.equal(d.activity[TODAY], 4.39);
+      assert.deepEqual(page._errors, []);
+      await ctx.close();
+    }
+
+    // 2. Un Google Doc, écrit hier soir pendant que le Journal était fermé
+    const ID = '1ZyXwVuTsRqPoNmLkJiHgFeDcBa9876543210-_ZyXw';
+    const KEY = 'g_' + ID.toLowerCase().replace(/[^a-z0-9]/g, '_');
+    const who = { uid: 'u_hier', email: 'hier@example.com' };
+    const { remote, serve } = gdocRemote(ID);
+    const b = await newPage(browser, { user: who });
+    await serve(b.ctx);
+    await b.page.goto(BASE);
+    await b.page.waitForSelector('.onboarding');
+    await b.page.evaluate(() => { window.showOpenFilePicker = undefined; });
+    await b.page.evaluate(() => window.openDocxModal());
+    await b.page.fill('#gdocUrl', `https://docs.google.com/document/d/${ID}/edit`);
+    await b.page.click('#gdocBox button');
+    await b.page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 20000 });
+    await b.page.click('#docxApply');
+    await b.page.waitForSelector('.chapter-card');
+    await flush(b.page);
+    const before = await docOf(b.page, who.uid);
+    await b.ctx.close();
+    before.docFiles[KEY].at = Y;
+    for (const e of before.syncLog) { e.t = `${Y}T18:00`; e.d = Y; }
+    before.trackedSince = addDays(TODAY, -9);
+    before.activity = { [Y]: 0.5 };
+    Object.assign(remote, { file: 'these_v2.docx', pages: 16, shift: 1 });
+    const c = await newPage(browser, { user: who, store: { [`users/${who.uid}/thesis/main`]: before }, viewport: { width: 390, height: 844 }, touch: true });
+    await serve(c.ctx);
+    await c.page.goto(BASE);
+    await c.page.waitForSelector('#tdFound:not(.hidden)', { timeout: 25000 });
+    const plain = async sel => (await c.page.textContent(sel)).replace(/\s+/g, ' ').trim();
+    assert.equal(await plain('#tdFoundTxt'), '1,5 page de plus depuis votre dernier passage, comptée aujourd\'hui.');
+    await flush(c.page);
+    let d = await docOf(c.page, who.uid);
+    assert.deepEqual([d.activity[Y], d.activity[TODAY]], [0.5, 1.49]);
+    await still(c.page, 'trouve-a-l-ouverture.png');
+    await c.page.tap('#tdFound button');
+    await toastSeen(c.page, /^Hier\s: 2\spages\./);
+    await flush(c.page);
+    d = await docOf(c.page, who.uid);
+    assert.deepEqual([d.activity[Y], d.activity[TODAY], d.syncLog[d.syncLog.length - 1].d], [1.99, 0, Y]);
+    assert.equal(await c.page.isVisible('#tdFound'), false);
+    // Compléter un jour passé : ces pages étaient déjà comptées plus tard, elles en reviennent. Rien n'entre deux fois au journal
+    const D2 = addDays(TODAY, -2);
+    d.docFiles[KEY].at = Y; d.syncLog[0].t = `${addDays(TODAY, -3)}T18:00`; d.syncLog[0].d = addDays(TODAY, -3);
+    await c.ctx.close();
+    const e = await newPage(browser, { user: who, store: { [`users/${who.uid}/thesis/main`]: d }, viewport: { width: 390, height: 844 }, touch: true });
+    await serve(e.ctx);
+    await e.page.goto(BASE);
+    await e.page.waitForSelector('.chapter-card');
+    const total = written(d);
+    await openAgenda(e.page, D2);
+    await e.page.tap('#agDay >> text=Compléter ce jour');
+    await e.page.waitForSelector('#logModal:not(.hidden)');
+    const said = async () => (await e.page.textContent('#logHintTxt')).replace(/\s+/g, ' ').trim();
+    assert.equal(await e.page.isChecked('#logInText'), true);
+    assert.equal(await e.page.isVisible('#logSection'), false, 'le document dit déjà dans quelle partie');
+    await e.page.fill('#logPages', '1');
+    assert.match(await said(), / passera de 0 à 1 page, hier de 2 à 1\. Votre plan ne change pas\.$/);
+    await still(e.page, 'completer-un-jour.png');
+    await e.page.tap('#logModal >> text=Enregistrer');
+    await flush(e.page);
+    d = await docOf(e.page, who.uid);
+    assert.deepEqual([d.activity[D2], d.activity[Y], written(d)], [1, 0.99, total]);
+    assert.deepEqual(e.page._errors.filter(x => !/Failed to load resource|net::ERR/.test(x)), []);
+    await e.ctx.close();
   });
 
   // ── L'arrivée : une question par écran, et rien à défaire ensuite ────────

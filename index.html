@@ -486,6 +486,7 @@
             </div>
             <!-- Sous le bouton : une phrase qui apparaît ne doit pas le déplacer sous le doigt -->
             <p class="today-sub" id="tdSub"></p>
+            <p class="live-ask hidden" id="tdFound"><span id="tdFoundTxt"></span><button type="button" class="lk-btn" onclick="wasYesterday()">C'était hier</button></p>
             <p class="today-work hidden" id="tdWork"></p>
             <div class="week">
               <p class="week-head">
@@ -721,7 +722,7 @@
     <h2 id="logTitle">J'ai écrit</h2>
     <div id="logForm">
       <div id="logWrite">
-        <div class="form-group">
+        <div class="form-group" id="logSectionGrp">
           <label class="form-label" for="logSection">Partie travaillée</label>
           <select id="logSection" class="form-control" onchange="logHint()"></select>
         </div>
@@ -735,6 +736,7 @@
           </div>
           <p class="form-hint" id="logHintTxt" aria-live="polite"></p>
         </div>
+        <label class="check-row hidden" id="logInTextRow"><input type="checkbox" id="logInText" checked onchange="logHint()" /> <span id="logInTextLbl">Déjà dans mon document : seule la journée change</span></label>
       </div>
       <div id="logOther" class="hidden">
         <p class="form-hint log-other-hint"><span data-w="noPages">Écrire, ce n'est pas que des pages.</span> Ces journées comptent dans votre journal et prolongent votre série.</p>
@@ -769,10 +771,7 @@
   <div class="modal modal-sheet">
     <h2 id="whenTitle" class="cm-title">Quand avez-vous écrit ces pages&nbsp;?</h2>
     <p class="modal-sub">Pour que votre rythme et votre date de fin restent justes.</p>
-    <div class="when-acts">
-      <button type="button" class="btn btn-neutral btn-block" id="whenA" onclick="pagesAnswer(false)">Aujourd'hui</button>
-      <button type="button" class="btn btn-neutral btn-block" id="whenB" onclick="pagesAnswer(true)">Avant</button>
-    </div>
+    <div class="when-acts" id="whenActs"></div>
   </div>
 </div>
 

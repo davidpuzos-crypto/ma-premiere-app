@@ -67,6 +67,7 @@ import {
   parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, hasJoker, jokerOn, jokersInWeek, entryKind, kindTag, isPauseKind,
   isActiveDay, weeklyChallenge, writtenOn, writingSeconds, ACTIVE_SECONDS, dayExpected, elsewhereOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates, cleanDays, cleanSent, plusDays, worksOn, SESSION_MIN, SESSION_MAX,
 } from './core.js';
+import { partsOn, looseOn, notePart, fitParts, notedDays, movePages, moveSync, notedMeanwhile, creditedLater, writtenWeek } from './core.js';
 import { createAgenda, fmtDuration, fmtHour, sayWhen } from './agenda.js';
 import { createDefis } from './defis.js';
 import { createDue, dayPace } from './rendu.js';
@@ -409,6 +410,7 @@ function normalizeState(d) {
           t: typeof e.t === 'string' ? e.t.slice(0, 5) : '',
         };
         if (kind) o.k = kind;
+        if (e.c) o.c = 1;                          // pages déjà vues dans le document suivi
         return o;
       });
     }
@@ -460,7 +462,7 @@ function normalizeState(d) {
     sig: typeof f.sig === 'string' && /^[a-z0-9.]{1,40}$/.test(f.sig) ? f.sig : null,
     // Identifiant des empreintes du texte à la dernière synchro (elles-mêmes restent sur l'appareil qui a lu le document)
     fp: typeof f.fp === 'string' && /^[a-z0-9-]{1,24}$/.test(f.fp) ? f.fp : null,
-    // Depuis la 6.5 : les pages qui ne portent qu'un titre ne sont plus comptées
+    // Lu depuis la 6.5 : les pages qui ne portent qu'un titre ne sont plus comptées, et les saisies à la main vues alors sont pointées
     bare: f.bare === 1 ? 1 : null,
   });
   if (isObj(d.docFiles)) {
@@ -484,6 +486,7 @@ function normalizeState(d) {
       d: isDayKey(e.d) ? e.d : e.t.slice(0, 10),
       a: num(e.a),
       p: num(e.p),
+      o: e.o ? 1 : 0,                              // trouvé à l'ouverture, dans un document qui ne dit pas de quand
       w: Number.isFinite(e.w) ? Math.round(e.w) : null,
       c: (Array.isArray(e.c) ? e.c : []).filter(x => isObj(x) && typeof x.n === 'string' && Number.isFinite(x.d)).slice(0, SYNC_PARTS).map(x => ({ n: x.n.slice(0, 60), d: num(x.d) })),
       x: ['new', 'plan'].includes(e.x) ? e.x : '',
@@ -2246,7 +2249,8 @@ function renderTodayFigures(fc) {
     also.classList.toggle('hidden', !bits.length);
     also.textContent = bits.length ? typo(`Aussi aujourd'hui : ${bits.join(', ')}.`) : '';
   }
-  const wk = Math.round((writtenRange(state, mondayOf(today), today) + live) * 100) / 100;
+  renderFound();
+  const wk = Math.round((writtenWeek(state, today) + live) * 100) / 100;
   setText('tdWeek', fmt1(wk));
   setText('tdWeekLbl', pageWord(wk));
   renderLive();
@@ -2795,10 +2799,9 @@ function pagesOk(el) {
   fitNum(el);
   return /\d/.test(clean);
 }
-let _pagesBefore = null;   // { id, v } : ce que la partie comptait avant la saisie en cours
 function pagesFocus(el) {
   const leaf = leafSections().find(l => 'win-' + l.id === el.id);
-  _pagesBefore = leaf ? { id: leaf.id, v: (leaf.ss || leaf.ch).writtenPages || 0, day: todayKey() } : null;
+  if (leaf) startTyping(leaf);
   el.select();
 }
 function pagesBlur(el) {
@@ -3460,7 +3463,6 @@ function _findSs(chId, ssId) {
   return ss ? { ch, ss } : null;
 }
 
-/** Applique une variation de pages à une partie et met à jour l'écran sans tout redessiner. */
 /**
  * Une partie comptée d'après son texte (éditeur) : ce qu'on y ajoute ou retire à la main compte comme des pages écrites
  * ailleurs, qui s'ajoutent au texte. Sans cela, le prochain passage du suivi effacerait la saisie.
@@ -3485,16 +3487,37 @@ const pagesTyped = raw => Math.max(0, tenth(parseFloat(String(raw).replace(',', 
 /** Dans « J'ai écrit », « −1 » se comprend : une page à retirer. */
 const pagesSigned = raw => { const s = String(raw).trim(); return /^[-−–]/.test(s) ? -pagesTyped(s.slice(1)) || 0 : pagesTyped(s); };
 
+/** Les pages du plan viennent-elles d'un texte (éditeur, document suivi) ? Sinon, elles sont notées à la main. */
+const tracksText = () => writerOn() || hasDocFiles();
+const leafById = id => leafSections().find(l => l.id === id) || null;
+
+/** Ce qu'une journée peut rendre pour cette partie : ce qu'on y a noté, et ce dont on ignore la partie quand tout se note à la main. */
+const heldOn = (day, id) => tenth((partsOn(state, day).find(x => x.s === id) || { p: 0 }).p + (tracksText() ? 0 : looseOn(state, day)));
+
+/**
+ * Des pages ajoutées ou retirées à la main, portées à une journée. Retirées, on ne reprend à ce jour que ce qu'il avait
+ * reçu pour cette partie : le reste date d'un autre jour, ou d'avant le suivi, et aucune journée ne change sans qu'on
+ * l'ait demandé. Renvoie ce que la journée a pris (moins que zéro : ce qu'elle a rendu).
+ */
+function noteDay(leafId, diff, day = todayKey()) {
+  const took = diff > 0 ? diff : -Math.min(-diff, heldOn(day, leafId));
+  if (!took) return 0;
+  addActivity(took, day);
+  notePart(state, day, leafId, took, day === todayKey() ? nowHHMM() : '');
+  return took;
+}
+
+/** Une variation de pages dans une partie, à l'écran sans tout redessiner. Renvoie { d: la variation, took: ce que la journée a pris }. */
 function applyDelta(leaf, delta, count) {
   const obj  = leaf.ss || leaf.ch;
   const old  = obj.writtenPages || 0;
   const floor = leafFloor(leaf);
   const next = tenth(Math.max(floor, old + delta));
-  if (next === old) { if (delta < 0 && floor > 0) floorToast(floor); return 0; }
+  if (next === old) { if (delta < 0 && floor > 0) floorToast(floor); return { d: 0, took: 0 }; }
   obj.writtenPages = next;
   noteManualPages(leaf, next - old);
-  if (count) addActivity(next - old);
-  setCurrentLeaf(leaf.id);
+  const took = count ? noteDay(leaf.id, tenth(next - old)) : 0;
+  if (next > old) setCurrentLeaf(leaf.id);          // corriger une vieille partie ne change pas celle que l'on écrit
   const input = document.getElementById('win-' + leaf.id);
   if (input && document.activeElement !== input) { input.value = pagesField(next); fitNum(input); }
   if (leaf.ss) _refreshSsBar(leaf.ss);
@@ -3502,16 +3525,31 @@ function applyDelta(leaf, delta, count) {
   saveDebounced();
   updateDashboard();
   if (count) checkDailyGoal();
-  return next - old;
+  return { d: tenth(next - old), took };
 }
 
 /** Boutons − / + d'une partie du plan. */
 function stepPages(leafId, delta) {
   if (!requireReady()) return;
-  const leaf = leafSections().find(l => l.id === leafId);
-  const d = leaf ? applyDelta(leaf, delta, !inSetup()) : 0;
-  // Retirer une page ici la retire aussi de la journée : on le dit, pour que personne n'aille la retirer une seconde fois
-  if (d < 0 && !inSetup()) toast(`−${fmt1(-d)} ${pageWord(-d)} · ${trunc(leafTitle(leaf), 28)} (aujourd'hui : ${fmt1(Math.max(0, writtenOn(state, todayKey())))} p.)`, 'success', { key: 'quick' });
+  const leaf = leafById(leafId);
+  const { d, took } = leaf ? applyDelta(leaf, delta, !inSetup()) : { d: 0, took: 0 };
+  if (d < 0 && !inSetup()) saidLess(leaf, -d, tenth(-d + took));
+}
+
+let _less = null;   // { id, n, at } : des « − » de suite sur une partie, et les pages qu'aucune journée n'a rendues
+/** Des pages retirées du plan : le message dit ce que deviennent les journées, et permet d'en corriger une. */
+function saidLess(leaf, n, rest) {
+  const name = `« ${trunc(leafTitle(leaf), 28)} »`;
+  if (rest < 0.05) {
+    _less = null;
+    toast(`−${fmt1(n)} ${pageWord(n)} · ${trunc(leafTitle(leaf), 28)} (aujourd'hui : ${fmt1(Math.max(0, writtenOn(state, todayKey())))} p.)`, 'success', { key: 'quick' });
+    return;
+  }
+  const again = _less && _less.id === leaf.id && Date.now() - _less.at < 9000 ? _less.n : 0;
+  _less = { id: leaf.id, n: tenth(again + rest), at: Date.now() };
+  toast(`${name} : ${fmt1(leafPages(leaf))} ${pageWord(leafPages(leaf))}. Vos journées ne changent pas.`, 'success', {
+    key: 'quick', action: lessDays(leaf.id, _less.n).length ? { label: 'Corriger un jour', fn() { const all = _less ? _less.n : rest; _less = null; askLess(leaf.id, all); } } : null,
+  });
 }
 
 /** « +1 page » : un geste, sur la partie en cours. */
@@ -3519,7 +3557,7 @@ function quickAdd(delta = 1) {
   if (!requireReady()) return;
   const leaf = currentLeaf();
   if (!leaf) { toast('Créez d\'abord votre plan.', 'warn'); return; }
-  const d = applyDelta(leaf, delta, true);
+  const { d } = applyDelta(leaf, delta, true);
   if (!d) return;
   const day = writtenOn(state, todayKey());
   const leafId = leaf.id;
@@ -3527,119 +3565,208 @@ function quickAdd(delta = 1) {
   toast(`${d > 0 ? '+' : '−'}${fmt1(Math.abs(d))} ${pageWord(Math.abs(d))} · ${trunc(leafTitle(leaf), 28)}${bravo ? '. ' + bravo : ` (aujourd'hui : ${fmt1(day)} p.)`}`, 'success', {
     key: 'quick',
     action: d > 0 ? { label: 'Annuler', fn: () => {
-      const l = leafSections().find(x => x.id === leafId);
-      if (l && applyDelta(l, -d, true)) toast('Page retirée.', '', { key: 'quick' });
+      const l = leafById(leafId);
+      if (l && applyDelta(l, -d, true).d) toast('Page retirée.', '', { key: 'quick' });
     } } : null,
   });
 }
 
-function updateWritten(chId, ssId, rawVal) {
-  const found = _findSs(chId, ssId);
-  if (!found) return;
-  const old = found.ss.writtenPages || 0;
-  const floor = leafFloor({ id: ssId, ch: found.ch, ss: found.ss });
+/**
+ * Un nombre de pages tapé dans le plan. Il change à chaque frappe (« 1 », puis « 12 ») : la journée suit l'écart avec ce
+ * que la partie comptait avant la saisie, jamais la somme des étapes.
+ */
+let _typing = null;   // { id, day, v: pages avant, held: ce que la journée peut rendre, gave: ce qu'elle a déjà pris }
+function startTyping(leaf) {
+  _typing = { id: leaf.id, day: todayKey(), v: leafPages(leaf), held: heldOn(todayKey(), leaf.id), gave: 0 };
+}
+function typePages(leaf, rawVal) {
+  const obj = leaf.ss || leaf.ch;
+  const old = obj.writtenPages || 0;
+  const floor = leafFloor(leaf);
   if (pagesTyped(rawVal) < floor) floorToast(floor);
-  found.ss.writtenPages = Math.max(floor, pagesTyped(rawVal));
-  noteManualPages({ id: ssId, ch: found.ch }, found.ss.writtenPages - old);
+  if (!_typing || _typing.id !== leaf.id || _typing.day !== todayKey()) startTyping(leaf);
+  obj.writtenPages = Math.max(floor, pagesTyped(rawVal));
+  noteManualPages(leaf, obj.writtenPages - old);
+  const t = _typing;
+  const net = tenth(obj.writtenPages - t.v);
   const count = !inSetup();
-  if (count) addActivity(found.ss.writtenPages - old);
-  setCurrentLeaf(ssId);
-  _refreshSsBar(found.ss);
-  _refreshChCard(found.ch);
-  saveDebounced(); // debounced — user may still be typing
+  if (count) {
+    const take = net >= 0 ? net : -Math.min(-net, t.held);
+    const diff = tenth(take - t.gave);
+    addActivity(diff, t.day);
+    notePart(state, t.day, leaf.id, diff, nowHHMM());
+    t.gave = take;
+  }
+  if (net > 0) setCurrentLeaf(leaf.id);
+  if (leaf.ss) _refreshSsBar(leaf.ss);
+  _refreshChCard(leaf.ch);
+  saveDebounced();                 // la personne tape peut-être encore
   updateDashboard();
   if (count) checkDailyGoal();
+}
+
+function updateWritten(chId, ssId, rawVal) {
+  const f = _findSs(chId, ssId);
+  if (f) typePages({ id: ssId, ch: f.ch, ss: f.ss }, rawVal);
 }
 
 /**
  * Une saisie finie dans le plan, quand elle ne peut pas être le seul travail du jour :
  *   · bien plus de pages que l'objectif du jour : écrites aujourd'hui, ou avant ?
- *   · plus de pages retirées que la journée n'en compte : coupées dans le texte, ou une erreur de saisie à corriger ?
- * Fermer la question garde la première réponse.
+ *   · plus de pages retirées que la journée n'en avait reçu : coupées, ou l'erreur d'un autre jour ?
  */
-let _pagesAsk = null;   // { add } ou { cut }, et la partie
 function pagesDone(leafId) {
-  const was = _pagesBefore;
-  _pagesBefore = null;
-  const leaf = leafSections().find(l => l.id === leafId);
-  if (!leaf || !was || was.id !== leafId || was.day !== todayKey() || inSetup()) return;
-  const added = tenth(((leaf.ss || leaf.ch).writtenPages || 0) - was.v);
-  const over = tenth(-writtenOn(state, todayKey()));
-  if (added >= Math.max(5, 3 * ((_lastForecast && _lastForecast.dailyGoal) || 1))) {
-    _pagesAsk = { add: added, leafId };
-    askPages(`Quand avez-vous écrit ces ${fmt1(added)}\u00A0${pageWord(added)} ?`, 'Aujourd\'hui', 'Avant');
-  } else if (added <= -2 && over > 0) {
-    _pagesAsk = { cut: Math.min(-added, over), leafId };
-    askPages(`${fmt1(-added)}\u00A0${pageWord(-added)} de moins : que s'est-il passé ?`, 'Je les ai coupées', 'Je corrige une erreur');
+  const t = _typing;
+  _typing = null;
+  const leaf = leafById(leafId);
+  if (!leaf || !t || t.id !== leafId || t.day !== todayKey() || inSetup()) return;
+  const net = tenth(leafPages(leaf) - t.v);
+  if (net >= Math.max(5, 3 * ((_lastForecast && _lastForecast.dailyGoal) || 1))) askMore(leafId, net);
+  else if (net < 0) {
+    const rest = tenth(-net + t.gave);
+    if (rest >= 2) askLess(leafId, rest);
+    else saidLess(leaf, -net, rest);
   }
 }
-function askPages(title, first, second) {
+
+/** Une question, ses réponses en boutons : [{ label, sub, fn }]. fn renvoie ce qu'il faut dire ensuite. Fermée sans répondre, rien ne change. */
+let _answers = [];
+function askPages(title, answers) {
+  _answers = answers;
   setText('whenTitle', typo(title));
-  setText('whenA', first);
-  setText('whenB', second);
+  setHTML('whenActs', answers.map((a, i) => `<button type="button" class="btn btn-neutral btn-block" onclick="pagesAnswer(${i})"><span>${esc(typo(a.label))}${a.sub ? `<small>${esc(typo(a.sub))}</small>` : ''}</span></button>`).join(''));
   openModal('whenModal');
 }
-/** Réponse à la question ; sans réponse (fenêtre fermée), c'est la première. */
-function pagesAnswer(second) {
-  const ask = _pagesAsk;
-  _pagesAsk = null;
+function pagesAnswer(i) {
+  const a = _answers[i];
+  _answers = [];
   closeModal('whenModal');
-  if (!ask || (ask.add && !second)) return;
-  if (ask.add) {
-    addActivity(-ask.add);
-    toast(`${fmt1(ask.add)}\u00A0${pageWord(ask.add)} dans votre plan, sans compter pour aujourd'hui.`, 'success');
-  } else if (second) {
-    // L'erreur vient d'un jour passé, le dernier qui compte assez de pages pour la contenir (d'abord sur cette partie).
-    // Aucun ? Ces pages dataient d'avant le suivi : aucune journée n'a à changer.
-    const days = Array.from({ length: 60 }, (_, i) => addDays(todayKey(), -1 - i)).filter(k => writtenOn(state, k) >= ask.cut - 0.05);
-    const day = days.find(k => (state.journal[k] || []).some(e => e && !e.k && e.s === ask.leafId && e.p >= ask.cut)) || days[0];
-    addActivity(ask.cut);
-    if (day) {
-      addActivity(-ask.cut, day);
-      fixEntry(day, ask.leafId, -ask.cut);
-    }
-    toast(day ? `C'est corrigé : le ${fmtDateShort(day)} compte maintenant ${fmt1(Math.max(0, writtenOn(state, day)))}\u00A0${pageWord(Math.max(0, writtenOn(state, day)))}.`
-      : 'C\'est corrigé. Vos journées ne changent pas.', 'success');
-  } else addWork('cuts', ask.cut);
+  if (!a || !a.fn) return;
+  const say = a.fn();
   saveNow();
   render();
+  if (say) say();                  // après l'enregistrement, qui périme les « Annuler » précédents
 }
-/** La dernière saisie de ce jour-là sur cette partie suit la correction (elle affiche son nombre de pages dans le journal). */
-function fixEntry(day, leafId, diff) {
-  const list = state.journal[day] || [];
-  const i = list.map(e => !!e && !e.k && e.p > 0 && e.p + diff >= 0 && (!leafId || e.s === leafId)).lastIndexOf(true);
-  if (i < 0) return null;
-  state.journal[day] = list.map((e, j) => (j === i ? { ...e, p: tenth(e.p + diff) } : e));
-  return list[i].s;
+
+function askMore(leafId, n) {
+  askPages(`Quand avez-vous écrit ces ${fmt1(n)}\u00A0${pageWord(n)} ?`, [
+    { label: 'Aujourd\'hui' },
+    { label: 'Avant', fn() {
+      noteDay(leafId, -n);
+      return () => toast(`${fmt1(n)}\u00A0${pageWord(n)} dans votre plan, sans compter pour aujourd'hui.`, 'success');
+    } },
+  ]);
 }
+
 /**
- * La partie du plan d'où viennent les pages d'un jour : la dernière que le journal y a notée ; aujourd'hui, la dernière touchée.
- * null quand on ne sait pas, ou quand ses pages suivent un texte ou un document (elles ne se corrigent pas à la main).
+ * Les jours d'où peuvent venir n pages notées par erreur, trois au plus : ceux où cette partie en a reçu au moins autant, puis
+ * ceux dont la partie n'est pas connue. Aucun n'en a autant : les derniers jours de cette partie.
  */
-function fixAim(day) {
-  const noted = [...(state.journal[day] || [])].reverse().find(e => e && !e.k && e.p > 0 && e.s);
-  const id = noted ? noted.s : day === todayKey() && !hasAutoDocs() && (currentLeaf() || {}).id;
-  const leaf = id ? leafSections().find(l => l.id === id) : null;
-  return leaf && ((leaf.ss || leaf.ch).writtenPages || 0) > leafFloor(leaf) ? leaf : null;
+function lessDays(leafId, n, max = 3) {
+  const today = todayKey();
+  const mine = notedDays(state, leafId, today);
+  const out = mine.filter(x => x.p >= n - 0.05).slice(0, max);
+  for (let i = 1; !tracksText() && out.length < max && i <= 30; i++) {
+    const day = addDays(today, -i);
+    const p = looseOn(state, day);
+    if (p >= Math.max(0.05, n - 0.05) && !out.some(x => x.day === day)) out.push({ day, p });
+  }
+  return out.length ? out : mine.slice(0, max);
 }
-/** Depuis « Défis » : le nombre de pages d'un jour, corrigé. plan : la partie d'où elles viennent est corrigée d'autant. */
-function fixDay(day, value, plan) {
+const theDay = day => (day === addDays(todayKey(), -1) ? 'd\'hier' : `du ${parseDay(day).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}`);
+
+/** Des pages en moins qu'aujourd'hui n'avait pas ajoutées : d'où viennent-elles ? La personne le dit, le Journal ne devine pas. */
+function askLess(leafId, n) {
+  const leaf = leafById(leafId);
+  if (!leaf) return;
+  askPages(`${fmt1(n)}\u00A0${pageWord(n)} de moins : que s'est-il passé ?`, [
+    ...lessDays(leafId, n).map(({ day, p }) => ({
+      label: `C'était une erreur ${theDay(day)}`, sub: `${fmt1(p)} ${pageWord(p)} notée${p >= 2 ? 's' : ''} ce jour-là`,
+      fn() {
+        const snap = snapshotState();
+        const was = Math.max(0, writtenOn(state, day));
+        noteDay(leafId, -n, day);
+        fitParts(state, day);
+        return () => toast(`${daySaid(day, was)}.`, 'success', { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Journée remise') } });
+      },
+    })),
+    { label: plural(n, 'Je l\'ai coupée aujourd\'hui', 'Je les ai coupées aujourd\'hui'), fn() { addActivity(-n); addWork('cuts', n); } },
+    { label: 'Une erreur plus ancienne', sub: 'Vos journées ne changent pas' },
+  ]);
+}
+
+/** « Hier passe de 3 à 1 page » */
+const daySaid = (day, was) => {
+  const now = Math.max(0, writtenOn(state, day));
+  const name = day === todayKey() ? 'Aujourd\'hui' : day === addDays(todayKey(), -1) ? 'Hier' : capFirst(parseDay(day).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }));
+  return `${name} passe de ${fmt1(was)} à ${fmt1(now)}\u00A0${pageWord(now)}`;
+};
+
+/**
+ * Les parties que la correction d'un jour peut changer : toutes, quand les pages se notent à la main. Quand le plan suit un
+ * texte ou un document, seulement celles que l'on a notées à la main ce jour-là : le reste, lui seul le change.
+ */
+function fixLeaves(day) {
+  const noted = new Set(partsOn(state, day).map(x => x.s));
+  return leafSections().filter(l => !tracksText() || (noted.has(l.id) && leafPages(l) > leafFloor(l)));
+}
+/** La partie d'où viennent sans doute les pages d'un jour : la dernière qu'on y a notée, sinon celle que vise « +1 page ». */
+function fixAim(day) {
+  const open = fixLeaves(day).filter(l => leafPages(l) > 0);
+  const last = partsOn(state, day).map(x => open.find(l => l.id === x.s)).find(Boolean);
+  const cur = last || tracksText() ? null : currentLeaf();
+  return last || (cur && open.some(l => l.id === cur.id) ? cur : null);
+}
+
+/** Ce que la correction d'un jour va faire, dit avant : le plan suit d'un même geste, ou l'on sait pourquoi il ne suit pas. */
+function fixSaid(day, value, leafId) {
   const diff = tenth(value - Math.max(0, writtenOn(state, day)));
+  const leaf = leafId ? leafById(leafId) : null;
+  if (!leaf) return tracksText() && !fixLeaves(day).length ? `Votre plan suit votre ${writerOn() ? 'texte' : 'document'} : il ne change pas.` : 'Votre plan ne change pas.';
+  if (!diff) return '';
+  const was = leafPages(leaf);
+  const next = Math.max(leafFloor(leaf), tenth(was + diff));
+  const all = writtenPages();
+  return `« ${trunc(leafTitle(leaf), 42)} » passera de ${fmt1(was)} à ${fmt1(next)} ${pageWord(next)}${leafSections().length > 1 ? `, et le total de ${fmt1(all)} à ${fmt1(tenth(all + next - was))}` : ''}.`;
+}
+
+/** Un jour corrigé depuis l'agenda : la journée, la semaine, la partie et le total suivent d'un même geste. */
+function fixDay(day, value, leafId) {
+  const was = Math.max(0, writtenOn(state, day));
+  const diff = tenth(value - was);
   if (!diff) return;
   const snap = snapshotState();
-  const leaf = plan ? fixAim(day) : null;
+  const leaf = leafId ? fixLeaves(day).find(l => l.id === leafId) : null;
+  let said = '';
   addActivity(diff, day);
-  fixEntry(day, leaf ? leaf.id : null, diff);
   if (leaf) {
+    notePart(state, day, leaf.id, diff);
     const obj = leaf.ss || leaf.ch;
-    const was = obj.writtenPages || 0;
-    obj.writtenPages = Math.max(leafFloor(leaf), tenth(was + diff));
-    noteManualPages(leaf, obj.writtenPages - was);
+    const old = obj.writtenPages || 0;
+    obj.writtenPages = Math.max(leafFloor(leaf), tenth(old + diff));
+    noteManualPages(leaf, obj.writtenPages - old);
+    said = `, « ${trunc(leafTitle(leaf), 28)} » de ${fmt1(old)} à ${fmt1(obj.writtenPages)}`;
   }
+  fitParts(state, day);
   saveNow();
   render();
-  toast(leaf ? `Journée corrigée, et « ${trunc(leafTitle(leaf), 28)} » aussi.` : 'Journée corrigée. Les pages de votre plan ne changent pas.', 'success',
+  toast(`${daySaid(day, was)}${said}.${leaf ? '' : ' Votre plan ne change pas.'}`, 'success',
     { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Correction annulée') } });
+}
+
+/** Ces pages sont d'un autre jour : elles y passent, sans rien changer au plan ni au total. */
+function moveDay(from, to) {
+  if (!isDayKey(to) || to > todayKey() || to === from) return false;
+  const snap = snapshotState();
+  if (!movePages(state, from, to)) return false;
+  trackFrom(to);
+  for (const e of state.syncLog) if (e.d === from) e.d = to;      // l'historique des synchros dit le même jour
+  saveNow();
+  render();
+  const n = Math.max(0, writtenOn(state, to));
+  toast(`${relDay(to)} : ${fmt1(n)}\u00A0${pageWord(n)}. ${relDay(from) === 'Aujourd\'hui' ? 'Aujourd\'hui repart de zéro' : 'Votre plan ne change pas'}.`, 'success',
+    { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Pages remises à leur jour') } });
+  return true;
 }
 
 function updateTarget(chId, ssId, rawVal) {
@@ -3655,19 +3782,7 @@ function updateTarget(chId, ssId, rawVal) {
 
 function updateChWritten(chId, rawVal) {
   const ch = findCh(chId);
-  if (!ch || ch.subsections.length > 0) return;
-  const old = ch.writtenPages || 0;
-  const floor = leafFloor({ id: chId, ch, ss: null });
-  if (pagesTyped(rawVal) < floor) floorToast(floor);
-  ch.writtenPages = Math.max(floor, pagesTyped(rawVal));
-  noteManualPages({ id: chId, ch }, ch.writtenPages - old);
-  const count = !inSetup();
-  if (count) addActivity(ch.writtenPages - old);
-  setCurrentLeaf(chId);
-  _refreshChCard(ch);
-  saveDebounced();
-  updateDashboard();
-  if (count) checkDailyGoal();
+  if (ch && !ch.subsections.length) typePages({ id: chId, ch, ss: null }, rawVal);
 }
 
 function updateChTarget(chId, rawVal) {
@@ -3903,6 +4018,8 @@ function openLogModal(mode, day) {
   document.getElementById('logPages').value = isDayKey(day) ? '0' : '1';      // depuis l'agenda, on vient d'abord pour une note
   document.getElementById('logNote').value = '';
   document.getElementById('logShare').checked = false;
+  document.getElementById('logInText').checked = !writerOn();     // un carnet se recopie : le texte d'ici ne contient pas encore ces pages
+  setText('logInTextLbl', `Déjà dans mon ${writerOn() ? 'texte' : 'document'} : seule la journée change`);
   _logKind = '';
   setHTML('logKinds', kindChoices(state.workType, ENTRY_KINDS)
     .map(([k, label]) => `<button type="button" class="kind-chip" role="radio" aria-checked="false" data-kind="${k}" onclick="setLogKind('${k}')">${esc(label)}</button>`).join(''));
@@ -3914,7 +4031,12 @@ function openLogModal(mode, day) {
   openModal('logModal');
 }
 
-const logLeaf = () => leafSections().find(l => l.id === document.getElementById('logSection').value);
+const logLeaf = () => leafById(document.getElementById('logSection').value);
+/** Les pages d'un jour passé sont déjà comptées par le texte suivi : seule la journée est à compléter, le plan ne bouge pas. */
+const logInText = () => tracksText() && logDayKey() < todayKey();
+const logDayOnly = () => logInText() && document.getElementById('logInText').checked;
+/** Ces pages, une lecture du document les a déjà comptées un jour suivant : elles en reviennent. { day, p }, ou null. */
+const logFrom = n => { const x = n > 0 && !writerOn() ? creditedLater(state, logDayKey()) : null; return x ? { day: x.day, p: Math.min(n, x.p) } : null; };
 /** Ce que l'enregistrement va changer, avant de le faire : « Méthodologie passera de 12 à 13,5 pages. » */
 function logHint() {
   const el = document.getElementById('logHintTxt');
@@ -3923,13 +4045,23 @@ function logHint() {
   const n = pagesSigned(document.getElementById('logPages').value);
   if (_logMode === 'write') setText('logTitle', n < 0 ? 'Retirer des pages' : 'J\'ai écrit');
   setText('logPagesLbl', n < 0 ? 'Pages à retirer' : 'Pages à ajouter');
+  document.getElementById('logInTextRow').classList.toggle('hidden', !logInText());
+  document.getElementById('logSectionGrp').classList.toggle('hidden', logDayOnly());
+  const day = logDayKey();
+  const did = Math.max(0, writtenOn(state, day));
+  if (logDayOnly()) {
+    const then = Math.max(0, tenth(did + n));
+    const from = logFrom(n);
+    const was = from ? writtenOn(state, from.day) : 0;
+    el.textContent = n ? typo(`${relDay(day)} passera de ${fmt1(did)} à ${fmt1(then)} ${pageWord(then)}${from ? `, ${relDay(from.day).toLowerCase()} de ${fmt1(was)} à ${fmt1(was - from.p)}` : ''}. Votre plan ne change pas.`) : '';
+    return;
+  }
   if (!leaf || !n) { el.textContent = ''; return; }
   const was = (leaf.ss || leaf.ch).writtenPages || 0;
   const next = Math.max(leafFloor(leaf), tenth(was + n));
-  const day = logDayKey();
-  const did = Math.max(0, writtenOn(state, day));
   const when = day === todayKey() ? 'aujourd\'hui' : day === addDays(todayKey(), -1) ? 'hier' : 'ce jour-là';
-  el.textContent = typo(`« ${trunc(leafTitle(leaf), 42)} » passera de ${fmt1(was)} à ${fmt1(next)} ${pageWord(next)}${n < 0 && did >= 0.05 ? `, et ${when} de ${fmt1(did)} à ${fmt1(Math.max(0, tenth(did - (was - next))))}` : ''}.`);
+  const off = n < 0 ? Math.min(tenth(was - next), heldOn(day, leaf.id)) : 0;      // ce que la journée rend : seulement ce qu'elle avait reçu pour cette partie
+  el.textContent = typo(`« ${trunc(leafTitle(leaf), 42)} » passera de ${fmt1(was)} à ${fmt1(next)} ${pageWord(next)}${off >= 0.05 ? `, et ${when} de ${fmt1(did)} à ${fmt1(Math.max(0, tenth(did - off)))}` : ''}.`);
 }
 
 function setLogMode(mode) {
@@ -4032,14 +4164,12 @@ function takeBack(leaf, pages, day, note) {
   const snap = snapshotState();
   obj.writtenPages = next;
   noteManualPages(leaf, -less);
-  const off = Math.min(less, Math.max(0, writtenOn(state, day)));
-  addActivity(-off, day);
-  fixEntry(day, leaf.id, -off);
+  const off = -noteDay(leaf.id, -less, day);
   if (note) state.journal[day] = [...(state.journal[day] || []), { p: 0, s: leaf.id, n: note, m: 0, t: nowHHMM() }];
   saveNow();
   closeModal('logModal');
   render();
-  toast(`${fmt1(less)} ${pageWord(less)} en moins sur « ${trunc(leafTitle(leaf), 28)} »${off ? ', et dans votre journée' : ''}.`, 'success',
+  toast(`${fmt1(less)} ${pageWord(less)} en moins sur « ${trunc(leafTitle(leaf), 28)} »${off ? ', et dans votre journée' : '. Vos journées ne changent pas'}.`, 'success',
     { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Pages remises') } });
 }
 
@@ -4066,17 +4196,27 @@ function saveLog() {
   const pages = pagesSigned(document.getElementById('logPages').value);
   const leaf  = logLeaf();
   if (!pages && !note) { toast('Indiquez des pages ou une petite note', 'warn'); return; }
-  if (pages && !leaf) { toast('Choisissez une partie', 'warn'); return; }
-  if (pages < 0) { takeBack(leaf, -pages, day, note); return; }
+  const only = logDayOnly();
+  if (pages && !leaf && !only) { toast('Choisissez une partie', 'warn'); return; }
+  if (pages < 0 && !only) { takeBack(leaf, -pages, day, note); return; }
   const snap = snapshotState();
-  if (pages) {
+  const from = only ? logFrom(pages) : null;
+  if (only) {
+    // Le texte suivi a ces pages : la journée se complète (ou se corrige), le plan ne bouge pas. Déjà comptées un jour
+    // suivant, elles en reviennent ; pas encore lues, l'entrée du journal dira à la prochaine lecture qu'elles sont notées.
+    addActivity(Math.max(-Math.max(0, writtenOn(state, day)), pages), day);
+    if (from) addActivity(-from.p, from.day);
+    else if (pages > 0 && !note) state.journal[day] = [...(state.journal[day] || []), { p: pages, s: null, n: '', m: 0, t: nowHHMM() }];
+    fitParts(state, day);
+  } else if (pages) {
     if (leaf.ss) leaf.ss.writtenPages = tenth((leaf.ss.writtenPages || 0) + pages);
     else leaf.ch.writtenPages = tenth((leaf.ch.writtenPages || 0) + pages);
     noteManualPages(leaf, pages);
     addActivity(pages, day);
+    if (!note) notePart(state, day, leaf.id, pages, nowHHMM());
   }
-  state.journal[day] = [...(state.journal[day] || []), { p: pages, s: leaf ? leaf.id : null, n: note, m: 0, t: nowHHMM() }];
-  if (leaf && pages) lsSet(curKey(), leaf.id);
+  if (note) state.journal[day] = [...(state.journal[day] || []), { p: only && (from || pages < 0) ? 0 : pages, s: leaf && !only ? leaf.id : null, n: note, m: 0, t: nowHHMM() }];
+  if (leaf && pages && !only) lsSet(curKey(), leaf.id);
   trackFrom(day);
   saveNow();
   closeModal('logModal');
@@ -4084,7 +4224,7 @@ function saveLog() {
   if (shareIt && note) promo.addNote(note, pages);
   const s = streak(state, todayKey());
   // Une note partagée avec la promo se retire là-bas : on n'annonce pas d'« Annuler » qui n'en déferait que la moitié
-  toast(pages
+  toast(pages < 0 ? `${relDay(day)} : ${fmt1(Math.max(0, writtenOn(state, day)))} ${pageWord(Math.max(0, writtenOn(state, day)))}. Votre plan ne change pas.` : pages
     ? `+${fmt1(pages)} ${pageWord(pages)} notée${pages >= 2 ? 's' : ''}${s.count > 1 ? ` · ${s.count} jours de suite` : ''}`
     : (shareIt ? 'Note ajoutée au journal et partagée avec la promo.' : 'Note ajoutée au journal.'), 'success',
   shareIt && note ? {} : { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, pages ? 'Pages retirées' : 'Note retirée') } });
@@ -4122,12 +4262,17 @@ const agenda = createAgenda({
   log(mode, day, note) { openLogModal(mode, day); if (note) document.getElementById('logNote').focus({ preventScroll: true }); },
   due: () => openDue(),
   deleteNote: (day, i) => deleteNote(day, i),
-  fixDay: (day, pages, plan) => fixDay(day, pages, plan),
-  fixAim: day => { const leaf = fixAim(day); return leaf ? trunc(leafTitle(leaf), 40) : ''; },
+  // Corriger un jour : la partie proposée, le choix, ce que cela changera, le geste ; ou le déplacer
+  fixAim: day => { const leaf = fixAim(day); return leaf ? leaf.id : ''; },
+  fixParts: day => fixLeaves(day).map(l => ({ id: l.id, title: leafTitle(l), ch: l.ss ? l.ch.title : '' })),
+  fixSaid, fixDay, moveDay,
+  // Les parties écrites ce jour-là, sans celles qu'une note du journal nomme déjà
+  parts: day => partsOn({ journal: { [day]: (state.journal[day] || []).filter(e => e && !e.n) } }, day)
+    .map(x => ({ p: x.p, leaf: leafById(x.s) })).filter(x => x.leaf).map(x => ({ p: x.p, title: trunc(leafTitle(x.leaf), 40) })),
   deposits: () => hasDocFiles() && !hasAutoDocs() && !writerOn(),
   ui: { esc, fmt1, typo, icon, toast, openModal, workBits, sectionLabel, download: downloadBlob },
 });
-document.getElementById('whenModal').addEventListener('modal-close', () => pagesAnswer(false));   // fermée sans répondre : la première réponse
+document.getElementById('whenModal').addEventListener('modal-close', () => { _answers = []; });     // fermée sans répondre : rien ne change
 agenda.bindExport(document.getElementById('calendarModal'));
 
 /** Les pages de chaque jour, tous projets confondus ('activity' : écrites, 'rework' : retravaillées). */
@@ -4962,6 +5107,26 @@ function docxActivityDelta(m) {
   return docxPageDelta(m);
 }
 
+/** Les parties du plan dont les pages viennent de ce document, d'après ses correspondances : id => bool (vide : partie inconnue, oui). */
+function docxCovers(m) {
+  const ids = new Set();
+  for (const r of m.rows) {
+    const ch = r.include ? findCh(r.map || r.createdId) : null;
+    if (!ch) continue;
+    const kids = r.children.filter(c => c.include);
+    if (!ch.subsections.length) ids.add(ch.id);
+    else if (!kids.length) for (const ss of ch.subsections) ids.add(ss.id);
+    else for (const c of kids) if (c.map) ids.add(c.map);
+  }
+  return id => !id || ids.has(id);
+}
+/** Pages notées à la main depuis la lecture précédente : ce document les contient, elles sont déjà au journal. mark : elles sont vues. */
+function docxNoted(m, mark = false) {
+  if (!m.known) return mark ? notedMeanwhile(state, docxCovers(m), '', true) : 0;
+  // Avant la 6.5, rien ne disait quelles saisies une lecture avait déjà vues : on s'en tient aux jours suivants
+  return notedMeanwhile(state, docxCovers(m), m.known.bare || !isDayKey(m.known.at) ? '' : addDays(m.known.at, 1), mark);
+}
+
 /**
  * Jour auquel porter ce qui a été écrit. Un fichier garde la date de son dernier enregistrement : écrit mardi
  * soir et synchronisé mercredi matin, il a été écrit mardi. On s'y fie quand elle tombe entre la synchro
@@ -5147,7 +5312,7 @@ function applyDocx(m, quick) {
   const parts = partPages();
   const byLeaf = pagesByLeaf();
   const pageDelta = docxPageDelta(m);
-  const act = m.count ? docxActivityDelta(m) : 0;
+  const grown = m.count ? docxActivityDelta(m) : 0;
   const day = docxDay(m);
   const wordsChanged = !m.known || m.known.inclWords !== m.inclWords;
   // Ce qu'on a fait du texte : pages retravaillées et coupées (en deçà d'une vingtaine de mots, on ne retient rien)
@@ -5161,7 +5326,11 @@ function applyDocx(m, quick) {
   // Un passage coupé plus tôt dans la journée et remis en place : ce n'est pas du texte écrit, et il n'est plus coupé
   const backW = meas && prevBase && cur ? Math.min(meas.written, restoredWords(cutLedger(m.key, day), prevBase, cur)) : 0;
   const backP = Math.min(inPages(backW), Math.round(pagesOn(state.cuts, day) * 100) / 100);
-  const same = quick && pageDelta === 0 && act === 0 && !reworkP && !cutP;
+  // Ce que l'on avait noté à la main depuis la lecture précédente est déjà au journal, à son jour
+  const already = m.count && docxComparable(m) ? Math.min(docxNoted(m), Math.max(0, grown + cutP - backP)) : 0;
+  docxNoted(m, true);
+  const act = Math.round((grown - already) * 100) / 100;
+  const same = quick && pageDelta === 0 && grown === 0 && !reworkP && !cutP;
 
   if (m.replace) {
     // Plan refait à partir du document : les statuts de relecture suivent les chapitres de même titre
@@ -5176,7 +5345,7 @@ function applyDocx(m, quick) {
     if (planBlank()) state.chapters = [];
     applyDocxModel(m, state.chapters);
   }
-  if (act > 0) followGrowth(byLeaf);   // le premier import n'écrit rien au journal : la partie en cours ne change pas
+  if (grown > 0) followGrowth(byLeaf);   // le premier import n'écrit rien au journal : la partie en cours ne change pas
   if (act) addActivity(act, day);
   addWork('rework', reworkP, day);
   addWork('cuts', cutP, day);
@@ -5236,8 +5405,10 @@ function applyDocx(m, quick) {
   const lastLog = state.syncLog[state.syncLog.length - 1];
   const into = sess && sess.log && lastLog && lastLog.t === sess.log.t && lastLog.f === sess.log.f && lastLog.k === m.key
     && lastLog.d === day && !lastLog.x && !m.replace && m.known && lastLog.f === m.known.fp ? lastLog : null;
+  // Trouvé à l'ouverture, dans un document qui ne dit pas de quand datent ses pages : peut-être d'hier (renderFound)
+  const opened = !sess && !m.mtime && !!(m.gdoc || m.url) && !!m.known && m.known.at < todayKey() && day === todayKey();
   const logged = same ? null : logSync(m, {
-    day, act, pageDelta, changes, reworkP, cutP, backP, fp, into,
+    day, act, pageDelta, changes, reworkP, cutP, backP, fp, into, opened,
     // En mots : ce qu'un autre appareil devra retirer de sa propre mesure (null : synchro non portée au journal)
     words: !counted ? null : meas ? [meas.written, meas.reworked, meas.cut] : [Math.max(0, netWords), 0, Math.max(0, -netWords)],
   });
@@ -5270,7 +5441,8 @@ function applyDocx(m, quick) {
   // Où : la partie qui a bougé, ou leur nombre (le détail est dans l'historique des synchros)
   const where = m.replace || !m.known ? '' : changes.length === 1 ? ` · ${trunc(changes[0][0], 30)}` : changes.length > 1 ? ` · ${changes.length} parties` : '';
   if (!m.quiet) {
-    toast(`${trunc(m.name, 28)} synchronisé : ${detail}${where}`, 'success', {
+    const told = already >= 0.05 ? ` (et ${fmt1(already)} p. déjà notée${already >= 1.95 ? 's' : ''} à la main)` : '';
+    toast(`${trunc(m.name, 28)} synchronisé : ${detail}${told}${where}`, 'success', {
       key: 'docx', undo: true, action: { label: 'Annuler', fn: undo },
     });
   }
@@ -5311,7 +5483,7 @@ function partChanges(before) {
  * Inscrit une synchro dans l'historique (les SYNC_KEEP dernières sont gardées).
  * into : la ligne à compléter au lieu d'en ajouter une (les relectures d'une même séance suivie en direct).
  */
-function logSync(m, { day, act, pageDelta, changes, reworkP = 0, cutP = 0, backP = 0, fp = null, words = null, into = null }) {
+function logSync(m, { day, act, pageDelta, changes, reworkP = 0, cutP = 0, backP = 0, fp = null, words = null, into = null, opened = false }) {
   const r2 = v => Math.round(v * 100) / 100;
   let entry = {
     t: `${todayKey()}T${nowHHMM()}`,
@@ -5321,6 +5493,7 @@ function logSync(m, { day, act, pageDelta, changes, reworkP = 0, cutP = 0, backP
     d: day,
     a: Math.round(act * 100) / 100,
     p: Math.round(pageDelta * 100) / 100,
+    o: opened ? 1 : 0,
     w: docxComparable(m) ? Math.round(m.inclWords - m.known.inclWords) : null,
     c: changes.slice(0, SYNC_PARTS).map(c => ({ n: String(c[0]).slice(0, 60), d: c[1] })),
     x: m.replace ? 'plan' : !m.known ? 'new' : '',
@@ -5556,13 +5729,15 @@ function renderDocxPreview() {
   }
   setHTML('docxMissing', absentNote);
 
-  const delta = m.rows.some(r => r.include) ? docxActivityDelta(m) : 0;
+  const grown = m.rows.some(r => r.include) ? docxActivityDelta(m) : 0;
+  const already = grown > 0 && docxComparable(m) ? Math.min(grown, docxNoted(m)) : 0;
+  const delta = Math.round((grown - already) * 100) / 100;
   // Un document vu pour la première fois et plus court que le plan : rien n'a été retiré aujourd'hui, il n'y a rien à noter
   document.getElementById('docxCountRow').classList.toggle('hidden', delta === 0 || (delta < 0 && !docxComparable(m)));
   document.getElementById('docxCount').checked = m.count;
   setText('docxCountLbl', delta < 0 ? `Noter ${fmt1(-delta)} p. de moins dans mon journal ${ofDay(docxDay(m))}` : `Ajouter ${fmt1(delta)} p. à mon journal ${ofDay(docxDay(m))}`);
   setText('docxCountHint', docxComparable(m)
-    ? 'C\'est ce qui a changé depuis la dernière synchro de ce document.'
+    ? `C'est ce qui a changé depuis la dernière synchro de ce document${already >= 0.05 ? `, sans les ${fmt1(already)}\u00A0p. déjà notées à la main` : ''}.`
     : 'Première synchro de ce document : laissez décoché, ces pages étaient déjà écrites.');
   setText('docxApply', m.replace ? 'Refaire mon plan' : mode === 'add' ? 'Ajouter ce chapitre' : m.planEmpty ? 'Créer mon plan' : 'Mettre à jour mon plan');
   document.getElementById('docxApply').disabled = !m.rows.some(r => r.include);
@@ -6551,6 +6726,36 @@ function syncOutcome(a, g, manual) {
 }
 
 /** État de la synchro, sous le bouton : document, heure de la dernière vérification, ou ce qui bloque. */
+/** Ce qu'une relecture a trouvé à l'ouverture, tant que rien d'autre n'a suivi : écrit aujourd'hui, ou avant ? */
+function foundAtOpening() {
+  const today = todayKey();
+  const out = [];
+  for (let i = state.syncLog.length - 1; i >= 0; i--) {
+    const e = state.syncLog[i];
+    if (!e.o || e.t.slice(0, 10) !== today) break;
+    if (e.d === today && e.a >= 0.2) out.push(e);
+  }
+  return out;
+}
+function renderFound() {
+  const list = foundAtOpening();
+  const n = list.reduce((s, e) => s + e.a, 0);
+  document.getElementById('tdFound').classList.toggle('hidden', !list.length);
+  if (list.length) setText('tdFoundTxt', typo(`${fmt1(n)} ${pageWord(n)} de plus depuis votre dernier passage, comptée${n >= 1.95 ? 's' : ''} aujourd'hui.`));
+}
+function wasYesterday() {
+  const list = foundAtOpening();
+  if (!list.length) return;
+  const snap = snapshotState();
+  const day = addDays(todayKey(), -1);
+  for (const e of list) moveSync(state, e, day);
+  trackFrom(day);
+  saveNow();
+  render();
+  const n = writtenOn(state, day);
+  toast(`Hier : ${fmt1(n)}\u00A0${pageWord(n)}.`, 'success', { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Pages remises à aujourd\'hui') } });
+}
+
 function renderSyncCaption() {
   const cap = document.getElementById('tdCap');
   if (!cap || !hasAutoDocs()) return;
@@ -7061,7 +7266,7 @@ function fillShareCard() {
   if (_shareWords === null) _shareWords = captionFor(written, total);
   setText('igpFooter', _shareWords);
   const s = streak(state, today);
-  const wk = writtenRange(state, mondayOf(today), today);
+  const wk = writtenWeek(state, today);
   const bits = [];
   if (s.count >= 2) bits.push(`${s.count} jours de suite`);
   if (wk > 0) bits.push(`+${fmt1(wk)} ${pageWord(wk)} cette semaine`);
@@ -7709,7 +7914,7 @@ function publicStats() {
   // (tous projets confondus : la semaine et la régularité sont celles de la personne)
   const away = state.elsewhere ? state.elsewhere.days : {};
   const there = Object.keys(away).filter(k => k >= mondayOf(today) && k <= today).reduce((n, k) => n + away[k].w, 0);
-  const weekPages = clamp(Math.round((writtenRange(state, mondayOf(today), today) + there) * 10) / 10, 0, 300);
+  const weekPages = clamp(Math.round((writtenWeek(state, today) + there) * 10) / 10, 0, 300);
   const heat = {};
   const from = addDays(mondayOf(today), -7 * 11);
   for (const k of new Set([...Object.keys(state.activity), ...Object.keys(state.rework), ...Object.keys(away)])) {
@@ -8114,7 +8319,7 @@ Object.assign(window, {
   openChapterMenu, chapterMenuDo, chapterMenuMove, remindSupervisor,
   addSsInline, updateSsTitle,
   // Pages
-  stepPages, pagesTap, pagesOk, pagesFocus, pagesBlur, pagesDone, pagesAnswer, keepObTotal, updateWritten, updateTarget, updateChWritten, updateChTarget,
+  stepPages, pagesTap, pagesOk, pagesFocus, pagesBlur, pagesDone, pagesAnswer, wasYesterday, keepObTotal, updateWritten, updateTarget, updateChWritten, updateChTarget,
   // Journal
   openLogModal, setLogDay, toggleLogMode, setLogKind, useJoker, stepLog, logHint, saveLog,
   // Agenda, textes
