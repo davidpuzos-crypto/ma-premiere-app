@@ -12,9 +12,9 @@
    Les calculs sont dans chrono.js. Ce module ne connaît ni la base ni le reste de l'application : app.js lui donne
    l'état, l'enregistre et redessine ce qui en dépend (voir « ctx »).
 ============================================================ */
-import { todayKey, slotOf, sessionOn, pauseOn, jokerOn, likelyHour, clamp, SESSION_MIN, SESSION_MAX } from './core.js';
+import { todayKey, parseDay, slotOf, sessionOn, pauseOn, jokerOn, likelyHour, clamp, SESSION_MIN, SESSION_MAX } from './core.js';
 import { WEEK, WD_NAMES, WD_LETTERS, fillBlock, fmtDuration, fmtHour, sayDays, sayWhen, sessionGroups, setSlots, setWritingDays, placeExtras, slotInputs } from './agenda.js';
-import { timeFit } from './live.js';
+import { timeFit, timeTotal } from './live.js';
 import {
   DAILY_CHOICES, WORK_CHOICES, REST_CHOICES, MILESTONES, cleanChrono, clockOf, secondsOn, settled, goalOf, wakeUp, weekOf,
   nextMilestone, fmtClock, roomSecs, reachedAt, dayOver,
@@ -76,6 +76,13 @@ export function createDefis(ctx) {
     if (list.length) s.time[s.chrono.day] = list;
   }
 
+  /** Le compte tel qu'à l'heure « at » pour ce jour-là : ce qu'on a écrit ensuite, ailleurs, n'y est pas. */
+  function asOf(s, day, at) {
+    const end = (at - parseDay(day).getTime()) / 1000, list = s.time[day] || [], cut = [];
+    for (let i = 0; i + 1 < list.length; i += 2) if (list[i] < end) cut.push(list[i], Math.min(list[i + 1], end));
+    return { ...s, time: { ...s.time, [day]: cut } };
+  }
+
   /* Un chrono rangé après coup (page rouverte, ordinateur sorti de veille) se range sur le compte tel qu'il est
      maintenant : ce que cet appareil gardait en mémoire peut dater, et l'écrire effacerait ce qu'on a fait ailleurs. */
   let readAt = 0;
@@ -127,14 +134,14 @@ export function createDefis(ctx) {
   function pauseAway(at, alone) {
     const s = st();
     const was = { ...s.chrono };
-    const full = reachedAt(s, s.chrono);
+    const full = reachedAt(asOf(s, was.day, at), s.chrono);     // ce qui est écrit depuis ne raccourcit pas ce chrono
     keep(Math.min(at, full));
     const save = () => {
       if (alone && !upToDate()) { pending = { day: was.day, mark: mark(was.day) }; render(); } else ctx.changed();
     };
-    if (full <= at) {                    // le temps visé était atteint avant qu'on parte : il s'est arrêté là
+    const secs = timeTotal(s.time[was.day]);
+    if (full <= at || secs >= was.goal) {      // le temps visé est atteint, ici ou depuis ailleurs : il s'arrête
       s.chrono = null;
-      const secs = secondsOn(s, was.day, full);
       const won = !isWon(was.day) && secs >= minutesOf(was.day) * 60;
       if (won) win(was.day);
       save();
@@ -326,7 +333,8 @@ export function createDefis(ctx) {
     if (!s.daily.on || pending || (s.chrono && s.chrono.at) || isWon(today) || secondsOn(s, today, Date.now()) < minutesOf(today) * 60) return;
     if (!ctx.current()) return;          // une copie qui date ne décide de rien
     win(today);
-    if (s.chrono && s.chrono.day === today) s.chrono = null;      // il n'a plus rien à faire
+    // Un chrono en pause qui a fait son temps n'a plus rien à faire ; un sprint en cours de route reste à reprendre
+    if (s.chrono && s.chrono.day === today && secondsOn(s, today, Date.now()) >= s.chrono.goal) s.chrono = null;
     ctx.changed(true);
     cheer(today);
   }

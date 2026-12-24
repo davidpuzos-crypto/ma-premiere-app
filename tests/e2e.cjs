@@ -10378,6 +10378,72 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('Chrono : ce qu\'on a écrit ensuite, ailleurs, ne rogne pas le temps d\'avant la fermeture', async () => {
+    // Une heure au téléphone à 9 h 30, puis (autre cas) trente minutes à 14 h
+    for (const [mins, phone, total] of [[20, [34200, 37800], 4800], [40, [50400, 52200], 4200]]) {
+      const uid = `u_dfapres${mins}`, key = `users/${uid}/thesis/main`;
+      const { ctx, page, saved } = await dfOpen(browser, uid, { plan: dfIci(), store: { [`users/${uid}/texts/c1`]: dfText } });
+      await dfRun(page, DF_DAY, saved, `${mins}:00`);
+      await page.goto(BASE + 'icon-192.png');           // la page est fermée
+      await page.evaluate(([k, day, span]) => {
+        const s = JSON.parse(localStorage.getItem('__fbstore'));
+        s[k] = { ...s[k], clientId: 'telephone', updatedAt: new Date().toISOString(), time: { ...s[k].time, [day]: [...((s[k].time || {})[day] || []), ...span] } };
+        localStorage.setItem('__fbstore', JSON.stringify(s));
+      }, [key, DF_DAY, phone]);
+      await page.clock.fastForward('06:00:00');
+      await page.goto(BASE);
+      await page.waitForSelector('.chapter-card');
+      await page.clock.runFor('00:06');
+      const d = await saved();
+      dfNear(dfTotal(d.time[DF_DAY]), total, mins + ' min avant la fermeture, et ce qui a été fait au téléphone', 30);
+      assert.equal(d.chrono || null, null, 'le temps visé est dépassé : plus rien à reprendre');
+      assert.equal(await page.locator('.toast >> text=Compter ce temps').count(), 0, 'et rien n\'est proposé à recompter');
+      assert.ok(d.daily.won.includes(DF_DAY));
+      assert.deepEqual(page._errors, []);
+      await ctx.close();
+    }
+  });
+
+  await test('Chrono : un sprint de dix minutes reste à reprendre, même une fois le défi du jour atteint', async () => {
+    const daily = { on: true, since: '2026-12-10', where: 'ailleurs', work: 0, rest: 0, sound: false, won: [] };
+    // 25 minutes écrites sur 30 visées : le sprint passe le défi en route. Ici : mis en pause
+    const a = await dfOpen(browser, 'u_dfsprint', { plan: dfPlan({ sessionMinutes: 30, daily, time: { [DF_DAY]: [25200, 26700] } }) });
+    await a.page.evaluate(() => window.openMethods('avancer', 'libre'));
+    await a.page.click('[data-mt="go"][data-v="libre"]');
+    await a.page.clock.runFor('06:00');
+    await a.page.click('#dfHero >> text=Pause');
+    await a.page.clock.runFor('00:02');
+    let d = await a.saved();
+    assert.ok(d.daily.won.includes(DF_DAY), 'plus de trente minutes : la journée est réussie');
+    assert.deepEqual([d.chrono && d.chrono.at, d.chrono && d.chrono.goal], [0, 2100], 'le sprint attend ses quatre dernières minutes');
+    await a.page.click('#dfHero >> text=Reprendre');
+    await a.page.clock.runFor('06:00');
+    d = await a.saved();
+    dfNear(dfTotal(d.time[DF_DAY]), 2100, 'vingt-cinq minutes, puis les dix du sprint');
+    assert.equal(d.chrono || null, null);
+    assert.deepEqual(a.page._errors, []);
+    await a.ctx.close();
+
+    // Ici : page fermée après sept minutes dans l'éditeur, puis « Compter ce temps »
+    const uid = 'u_dfsprintferme';
+    const b = await dfOpen(browser, uid, { plan: dfIci({ sessionMinutes: 30, time: { [DF_DAY]: [25200, 26700] } }), store: { [`users/${uid}/texts/c1`]: dfText } });
+    await b.page.evaluate(() => window.openMethods('avancer', 'libre'));
+    await b.page.click('[data-mt="go"][data-v="libre"]');
+    await b.page.waitForSelector('#wr:not(.hidden) .wr-text');
+    await b.page.clock.runFor('07:00');
+    await b.page.goto(BASE + 'icon-192.png');
+    await b.page.clock.fastForward('20:00');
+    await b.page.goto(BASE);
+    await b.page.waitForSelector('.chapter-card');
+    await b.page.click('.toast >> text=Compter ce temps');
+    await b.page.clock.runFor('00:06');
+    d = await b.saved();
+    dfNear(dfTotal(d.time[DF_DAY]), 2100, 'les dix minutes du sprint, comptées jusqu\'au bout', 30);
+    assert.equal(d.chrono || null, null);
+    assert.deepEqual(b.page._errors, []);
+    await b.ctx.close();
+  });
+
   await browser.close();
   console.log(results.join('\n'));
   console.log(failures ? `\n${failures} échec(s)` : '\nTous les tests passent');
