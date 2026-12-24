@@ -3011,6 +3011,26 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
   });
 
   /* ------------------------------------------------------------ */
+  await test('Le fil : encore vide, la phrase d\'accueil dit la bonne chose à faire', async () => {
+    const cases = {
+      visiteur: [null, /Rejoignez la promo pour écrire/],
+      avant: [{}, /Acceptez la charte pour écrire/],
+      membre: [{ v: 2, kind: 'these', cg: 1 }, /lancez-vous/],
+    };
+    await Promise.all(Object.entries(cases).map(async ([uid, [fiche, phrase]]) => {
+      const store = { [`users/${uid}/thesis/main`]: V1_DOC };
+      if (fiche) store[`profiles/${uid}`] = fellow('Plan B', fiche);
+      const { ctx, page } = await newPage(browser, { user: { uid, email: uid + '@example.com' }, store, config: { promo: true, social: true } });
+      await page.goto(BASE);
+      await page.waitForSelector('#viewTabs:not(.hidden)');
+      await page.click('.view-tab[data-view="promo"]');
+      await page.waitForFunction(() => /encore vide ici/.test(document.getElementById('promoFeed').textContent));
+      assert.match(await plain(page, '#promoFeed'), phrase, uid);
+      assert.deepEqual(page._errors, []);
+      await ctx.close();
+    }));
+  });
+
   await test('Le fil : charte pour les membres d\'avant, « Pour vous », note du journal partagée, modération, suppression du compte', async () => {
     const uid = 'u_ancien';
     const { ids, store } = feedStore();

@@ -910,7 +910,7 @@ export function createPromo(ctx) {
       html = feed.loading || feed.key === null ? '<p class="promo-empty">Lecture du fil…</p>'
         : feed.error ? '<p class="promo-empty">Impossible de lire le fil pour le moment. <button type="button" class="link-btn" onclick="promoDo(\'refresh\')">Réessayer</button></p>'
           : room === 'subs' ? '<p class="promo-empty">Rien ici pour l\'instant. Suivez des membres (bouton « Suivre » sur leur fiche) : leurs publications arriveront dans cette salle.</p>'
-            : `<p class="promo-empty">${canWrite() ? 'Le fil est encore vide ici. Une petite victoire, une question, un coup de mou : lancez-vous.' : 'Le fil est encore vide ici. Rejoignez la promo pour écrire la première publication.'}</p>`;
+            : `<p class="promo-empty">${canWrite() ? 'Le fil est encore vide ici. Une petite victoire, une question, un coup de mou : lancez-vous.' : me ? 'Le fil est encore vide ici. Acceptez la charte pour écrire la première publication.' : 'Le fil est encore vide ici. Rejoignez la promo pour écrire la première publication.'}</p>`;
     }
     // Arrivé au bout du fil : les notes partagées du temps d'avant restent lisibles
     if (!feed.more && !feed.loading && !feed.error && feed.key !== null && room !== 'subs') {
