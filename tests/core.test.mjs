@@ -1728,7 +1728,8 @@ console.log('prints.js : empreintes OK');
   assert.deepEqual(day, [32400, 33600, 50400, 51000]);
   assert.deepEqual(L.timeAdd(day, 32500, 33000), day, 'le même moment, vu par un autre appareil');
   assert.equal(L.timeTotal(day), 1800);
-  assert.deepEqual(L.timeAdd([50400, 51000, 32400, 'x', 10, 5, 3600, 7200], 90000, 99999), [3600, 7200, 50400, 51000], 'liste abîmée : ce qui est lisible, remis en ordre');
+  assert.deepEqual(L.timeAdd([50400, 51000, 32400, 'x', 10, 5, 3600, 7200], 110000, 119999), [3600, 7200, 50400, 51000], 'liste abîmée : ce qui est lisible, remis en ordre');
+  assert.deepEqual(L.timeAdd([84600, 86400], 86400, 119999), [84600, 108000], 'une soirée peut déborder après minuit, jusqu\'à six heures');
   assert.deepEqual(L.timeAdd(null, 10, 10), []);
   // ── Parties hors suivi : la bibliographie ne compte pas, la fin du dernier chapitre si
   {
@@ -2779,3 +2780,102 @@ console.log('paper.js : polices, couleurs, images OK');
   assert.equal(left.filter(v => v.k === 'save').length, 20, 'les enregistrements partent en dernier');
 }
 console.log('images.js : images des textes OK');
+
+// ── Le chrono du défi quotidien (chrono.js) ────────────────────────────────
+{
+  const H = await import('../chrono.js');
+  const C = await import('../core.js');
+  const L = await import('../live.js');
+  const at = (d, t) => new Date(`${d}T${t}:00`).getTime();
+  const D = '2026-12-22';                                        // un mardi
+  const base = more => ({ writingDays: [1, 2, 3, 4, 5], sessionTime: '09:00', sessionMinutes: 60, slots: [], sessions: [], pauses: [], journal: {},
+    activity: {}, rework: {}, cuts: {}, time: {}, trackedSince: '2026-12-01', daily: H.cleanDaily({ on: true, since: '2026-12-01' }), chrono: null, ...more });
+  const run = more => H.cleanChrono({ day: D, at: at(D, '09:00'), off: 0, goal: 3600, where: 'ici', work: 0, rest: 0, dev: 'a', ...more });
+  const min = n => n * 60;
+
+  // Sans chrono : ce que le journal connaît, et la durée de la séance du jour (à défaut, l'habituelle)
+  assert.deepEqual(H.clockOf(base({ time: { [D]: [100, 700] } }), at(D, '12:00')), { phase: 'off', day: D, secs: 600, goal: 3600, since: 0, until: 0 });
+  assert.equal(H.goalOf(base({ slots: [[2, '14:00', 120]] }), D), 120);
+  assert.equal(H.goalOf(base(), '2026-12-26'), 60, 'un samedi, sans séance');
+
+  // Il tourne : le temps est celui des repères, pas d'un compteur
+  let s = base({ chrono: run() });
+  let k = H.clockOf(s, at(D, '09:20'));
+  assert.deepEqual([k.phase, k.secs, k.goal, k.until], ['work', min(20), 3600, at(D, '10:00')]);
+  assert.equal(H.secondsOn(s, D, at(D, '09:20')), min(20));
+  // L'éditeur a déjà noté une partie du même moment, et dix minutes plus tôt dans la matinée : rien ne compte deux fois
+  s = base({ chrono: run(), time: { [D]: [...L.timeAdd([], 8.5 * 3600, 8.5 * 3600 + 600), 9 * 3600, 9 * 3600 + min(15)] } });
+  k = H.clockOf(s, at(D, '09:20'));
+  assert.deepEqual([k.secs, k.until], [min(30), at(D, '09:50')], 'dix minutes de moins à faire');
+  assert.deepEqual(H.settled(s, s.chrono, at(D, '09:20')), [30600, 31200, 32400, 33600]);
+
+  // Le temps visé atteint, il s'arrête là, même si la page était fermée
+  k = H.clockOf(base({ chrono: run() }), at(D, '18:00'));
+  assert.deepEqual([k.phase, k.secs, k.since], ['done', 3600, at(D, '10:00')]);
+  assert.equal(H.clockOf(base({ chrono: run(), time: { [D]: [0, 4000] } }), at(D, '09:01')).phase, 'done', 'déjà fait avant de commencer');
+
+  // En pause : rien ne court
+  k = H.clockOf(base({ chrono: run({ at: 0, off: at(D, '09:30') }), time: { [D]: [32400, 34200] } }), at(D, '11:00'));
+  assert.deepEqual([k.phase, k.secs, k.since, k.until], ['pause', 1800, at(D, '09:30'), 0]);
+
+  // Des pauses prévues : cinq minutes toutes les vingt-cinq, retirées du compte
+  s = base({ chrono: run({ work: 25, rest: 5 }) });
+  k = H.clockOf(s, at(D, '09:27'));
+  assert.deepEqual([k.phase, k.secs, k.since, k.until], ['rest', min(25), at(D, '09:25'), at(D, '09:30')]);
+  k = H.clockOf(s, at(D, '09:31'));
+  assert.deepEqual([k.phase, k.secs, k.since, k.until], ['work', min(26), at(D, '09:30'), at(D, '09:55')]);
+  assert.equal(H.reachedAt(s, s.chrono), at(D, '10:10'), 'une heure écrite, deux pauses');
+  assert.equal(H.clockOf(s, at(D, '10:05')).until, at(D, '10:10'), 'la fin du défi vient avant la pause suivante');
+
+  // Lancé tard : passé minuit, la soirée compte d'un seul tenant pour la veille
+  const N = '2026-12-23';
+  s = base({ chrono: run({ at: at(D, '23:30') }) });
+  k = H.clockOf(s, at(N, '00:10'));
+  assert.deepEqual([k.day, k.phase, k.secs, k.until], [D, 'work', min(40), at(N, '00:30')]);
+  assert.deepEqual(H.daysOf(at(N, '00:05'), at(N, '00:10'), s.chrono), [[D, 86700, 87000]]);
+  assert.deepEqual(H.daysOf(at(D, '23:50'), at(N, '00:10'), s.chrono), [[D, 85800, 86400], [D, 86400, 87000]]);
+  assert.deepEqual(H.daysOf(at(D, '23:50'), at(N, '00:10'), null), [[D, 85800, 86400], [N, 0, 600]], 'sans chrono, chaque jour a sa part');
+  assert.deepEqual(H.daysOf(at(N, '09:00'), at(N, '09:10'), s.chrono), [[N, 32400, 33000]], 'le lendemain matin est un autre jour');
+  k = H.clockOf(base({ chrono: run({ at: at(D, '23:30'), goal: 10 * 3600 }) }), at(N, '09:00'));
+  assert.deepEqual([k.phase, k.secs, k.since], ['over', 6.5 * 3600, at(N, '06:00')], 'à six heures, la nuit est finie');
+
+  // Page fermée, chrono oublié
+  const c = run();
+  assert.deepEqual(H.wakeUp(c, at(D, '09:40'), at(D, '09:12'), 'a'), { act: 'pause', at: at(D, '09:12') }, 'écrire ici, page fermée : en pause depuis');
+  assert.equal(H.wakeUp(c, at(D, '09:18'), at(D, '09:12'), 'a').act, 'keep', 'une absence courte');
+  assert.equal(H.wakeUp(c, at(D, '09:40'), at(D, '09:12'), 'b').act, 'keep', 'un autre appareil ne sait rien de cette page');
+  assert.equal(H.wakeUp({ ...c, where: 'ailleurs' }, at(D, '09:40'), at(D, '09:12'), 'a').act, 'keep', 'dans son logiciel, la page peut être fermée');
+  assert.equal(H.wakeUp(run({ at: 0, off: at(D, '09:30') }), at(D, '14:00'), 0, 'a').act, 'close');
+  assert.equal(H.wakeUp(run({ at: 0, off: at(D, '09:30') }), at(D, '10:00'), 0, 'a').act, 'keep');
+
+  // La semaine, le palier, les écritures
+  s = base({ time: { '2026-12-22': [32400, 32400 + min(15)], '2026-12-23': [0, 30] }, pauses: [{ from: '2026-12-25', to: '2026-12-25', kind: 'conges' }] });
+  s.daily.won = ['2026-12-21'];
+  assert.deepEqual(H.weekOf(s, '2026-12-23', at('2026-12-23', '10:00')).map(x => x.state), ['won', 'part', 'plan', 'plan', 'off', 'free', 'free']);
+  assert.equal(H.weekOf(s, '2026-12-23', at('2026-12-23', '10:00'))[1].ratio, 0.25);
+  assert.equal(H.weekOf(base(), '2026-12-23', at('2026-12-23', '10:00'))[0].state, 'none', 'un jour prévu, passé sans écrire');
+  assert.deepEqual([H.nextMilestone(0), H.nextMilestone(7), H.nextMilestone(365)], [{ at: 3, left: 3 }, { at: 14, left: 7 }, { at: 730, left: 365 }]);
+  assert.deepEqual([0, 59.9, 2112, 3912].map(H.fmtClock), ['0:00', '0:59', '35:12', '1:05:12']);
+
+  // Des données abîmées ne cassent rien
+  assert.deepEqual([null, {}, { day: 'x' }, { day: D }, { day: D, at: 1, goal: 'a' }].map(H.cleanChrono), [null, null, null, null, null]);
+  assert.deepEqual(H.cleanDaily('?'), { on: false, since: '', where: '', work: 0, rest: 0, sound: true, won: [] });
+  assert.deepEqual(H.cleanDaily({ on: true, since: D, where: 'ailleurs', work: 25, rest: 7, sound: false, won: [D, 'x', D, '2026-12-01'] }),
+    { on: true, since: D, where: 'ailleurs', work: 25, rest: 5, sound: false, won: ['2026-12-01', D] });
+
+  // La série : cinq minutes d'écriture font vivre la journée, quatre non
+  s = base({ time: { '2026-12-21': [0, 300], '2026-12-22': [0, 240] } });
+  assert.deepEqual([C.isActiveDay(s, '2026-12-21'), C.isActiveDay(s, '2026-12-22')], [true, false]);
+  assert.deepEqual(C.streak(base({ time: { '2026-12-21': [0, 300], '2026-12-22': [0, 900] } }), '2026-12-22'), { count: 2, includesToday: true });
+
+  // Trop de moments pour une journée : les plus proches se rejoignent, rien n'est oublié ni mis dans le désordre
+  const many = Array.from({ length: 60 }, (_, i) => [i * 1000, i * 1000 + (i === 30 ? 990 : 500)]).flat();
+  const fit = L.timeFit(many, 96);
+  assert.equal(fit.length, 96);
+  assert.ok(L.timeTotal(fit) >= L.timeTotal(many), 'aucune seconde perdue');
+  assert.deepEqual([fit[0], fit[95]], [0, 59500]);
+  assert.ok(fit.every((x, i) => !i || x >= fit[i - 1]));
+  assert.ok(!fit.includes(30990) && !fit.includes(31000), 'dix secondes d\'écart : c\'était le même moment');
+  assert.deepEqual([L.timeFit([10, 20]), L.timeFit(null)], [[10, 20], []]);
+}
+console.log('chrono.js : défi quotidien OK');

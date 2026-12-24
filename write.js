@@ -179,6 +179,7 @@ export function createWriter(host) {
     </div>
   </div>
   <div class="wr-status" id="wrStatus">
+    <button type="button" class="wr-chrono hidden" id="wrChrono" onclick="chronoToggle()"></button>
     <span id="wrCount"></span>
     <span class="wr-savedline"><span class="wr-saved" id="wrSaved" role="status" aria-live="polite"></span><span id="wrSavedAt"></span></span>
     <span class="wr-today" id="wrToday"></span>

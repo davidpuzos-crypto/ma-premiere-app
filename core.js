@@ -315,9 +315,18 @@ export function jokersInWeek(journal, k) {
   return n;
 }
 
-/** Jour travaillé : des pages écrites, retravaillées ou coupées, ou une entrée de journal autre qu'un joker. */
+/** Cinq minutes d'écriture suffisent à faire vivre la journée : la série récompense l'habitude, pas la performance. */
+const ACTIVE_SECONDS = 300;
+function writingSeconds(state, k) {
+  const list = (state.time && state.time[k]) || [];
+  let n = 0;
+  for (let i = 0; i + 1 < list.length; i += 2) n += Math.max(0, list[i + 1] - list[i]);
+  return n;
+}
+
+/** Jour travaillé : des pages écrites, retravaillées ou coupées, du temps d'écriture, ou une entrée de journal autre qu'un joker. */
 export function isActiveDay(state, k) {
-  if (writtenOn(state, k) > 0 || reworkedOn(state, k) > 0 || cutOn(state, k) > 0) return true;
+  if (writtenOn(state, k) > 0 || reworkedOn(state, k) > 0 || cutOn(state, k) > 0 || writingSeconds(state, k) >= ACTIVE_SECONDS) return true;
   const arr = state.journal && state.journal[k];
   return Array.isArray(arr) && arr.some(e => e && entryKind(e) !== 'joker');
 }

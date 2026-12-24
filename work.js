@@ -59,7 +59,7 @@ const WORDS = {
   these: {
     label: 'Une thèse', short: 'thèse', Short: 'Thèse', room: 'Thèses',
     my: 'Ma thèse', myl: 'ma thèse', your: 'votre thèse', a: 'une thèse', titleOf: 'Titre de la thèse', title: 'Titre de votre thèse',
-    proj: 'Mon projet de thèse', other: 'Autre travail de thèse', day: 'Ma journée de thèse', dayLine: 'Une journée de thèse',
+    proj: 'Mon projet de thèse', day: 'Ma journée de thèse', dayLine: 'Une journée de thèse',
     noPages: 'Une thèse, ce n\'est pas que des pages.', advance: 'Ma thèse avance', file: 'these',
     who: 'doctorant·e', whos: 'doctorant·es', among: 'Entre doctorant·es', manuscript: 'manuscrit',
     idle: 'Terrain, lectures, colloque… ou joker', breaks: 'terrain, colloque, congés…',
@@ -70,7 +70,7 @@ const WORDS = {
   memoire: {
     label: 'Un mémoire', short: 'mémoire', Short: 'Mémoire', room: 'Mémoires',
     my: 'Mon mémoire', myl: 'mon mémoire', your: 'votre mémoire', a: 'un mémoire', titleOf: 'Titre du mémoire', title: 'Titre de votre mémoire',
-    proj: 'Mon mémoire', other: 'Autre travail pour mon mémoire', day: 'Ma journée de travail', dayLine: 'Une journée de travail',
+    proj: 'Mon mémoire', day: 'Ma journée de travail', dayLine: 'Une journée de travail',
     noPages: 'Un mémoire, ce n\'est pas que des pages.', advance: 'Mon mémoire avance', file: 'memoire',
     who: 'étudiant·e', whos: 'étudiant·es', among: 'Entre étudiant·es', manuscript: 'mémoire',
     idle: 'Lectures, terrain, analyse… ou joker', breaks: 'examens, stage, congés…',
@@ -81,7 +81,7 @@ const WORDS = {
   rapport: {
     label: 'Un rapport ou un dossier', short: 'rapport', Short: 'Rapport', room: 'Rapports et dossiers',
     my: 'Mon rapport', myl: 'mon rapport', your: 'votre rapport', a: 'un rapport', titleOf: 'Titre du rapport', title: 'Titre de votre rapport',
-    proj: 'Mon rapport', other: 'Autre travail pour mon rapport', day: 'Ma journée de travail', dayLine: 'Une journée de travail',
+    proj: 'Mon rapport', day: 'Ma journée de travail', dayLine: 'Une journée de travail',
     noPages: 'Un rapport, ce n\'est pas que des pages.', advance: 'Mon rapport avance', file: 'rapport',
     who: 'étudiant·e', whos: 'étudiant·es', among: 'Entre étudiant·es', manuscript: 'rapport',
     idle: 'Stage, recherches, plan… ou joker', breaks: 'examens, stage, congés…',
@@ -92,7 +92,7 @@ const WORDS = {
   livre: {
     label: 'Un livre', short: 'livre', Short: 'Livre', room: 'Livres',
     my: 'Mon livre', myl: 'mon livre', your: 'votre livre', a: 'un livre', titleOf: 'Titre du livre', title: 'Titre de votre livre',
-    proj: 'Mon livre', other: 'Autre travail pour mon livre', day: 'Ma journée de travail', dayLine: 'Une journée de travail',
+    proj: 'Mon livre', day: 'Ma journée de travail', dayLine: 'Une journée de travail',
     noPages: 'Un livre, ce n\'est pas que des pages.', advance: 'Mon livre avance', file: 'livre',
     who: 'auteur·e', whos: 'auteur·es', among: 'Entre auteur·es', manuscript: 'manuscrit',
     idle: 'Recherches, plan, relecture… ou joker', breaks: 'travail, congés, santé…',
@@ -103,7 +103,7 @@ const WORDS = {
   autre: {
     label: 'Autre chose', short: 'projet', Short: 'Projet', room: 'Autres écrits',
     my: 'Mon projet', myl: 'mon projet', your: 'votre projet', a: 'un projet', titleOf: 'Titre du projet', title: 'Titre de votre projet',
-    proj: 'Mon projet d\'écriture', other: 'Autre travail pour mon projet', day: 'Ma journée de travail', dayLine: 'Une journée de travail',
+    proj: 'Mon projet d\'écriture', day: 'Ma journée de travail', dayLine: 'Une journée de travail',
     noPages: 'Écrire, ce n\'est pas que des pages.', advance: 'Mon projet avance', file: 'projet',
     who: 'auteur·e', whos: 'auteur·es', among: 'Entre celles et ceux qui écrivent', manuscript: 'texte',
     idle: 'Recherches, lectures, relecture… ou joker', breaks: 'travail, congés, santé…',

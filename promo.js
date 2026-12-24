@@ -758,6 +758,19 @@ export function createPromo(ctx) {
     renderComposer();
   }
 
+  /** Un texte proposé d'ailleurs (« Défi réussi… ») : posé dans le champ, à relire avant de publier. */
+  function draft(text, t = '') {
+    if (!v2()) return;
+    if (pane !== 'fil') act('pane', 'fil');
+    const el = $('promoText');
+    if (!el.value.trim()) { el.value = text; tag = t; }
+    composing = true;
+    renderComposer();
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(el.value.length, el.value.length);
+    $('promoCompose').scrollIntoView({ block: 'center' });
+  }
+
   function render() {
     if (available !== true || !$('promoRank')) return;
     const id = uid();
@@ -1756,7 +1769,7 @@ export function createPromo(ctx) {
 
   return {
     init, reset, open, render, openProfile, rollPseudonym, saveProfile, leave, purge, copyLink,
-    addNote, post, removeNote, report, cheer, openFellow, showGuest, publishSoon, act,
+    addNote, post, draft, removeNote, report, cheer, openFellow, showGuest, publishSoon, act,
     isAvailable: () => available === true,
     isMember: () => !!me,
     canShare: () => (v2() ? canWrite() : !!me),

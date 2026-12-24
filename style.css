@@ -701,25 +701,21 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .wk-c.l2, .ag-cell.l2 { background: var(--c2); }
 .wk-c.l3, .ag-cell.l3 { background: var(--c3); }
 .wk-c.l4, .ag-cell.l4 { background: var(--c4); }
-/* La prochaine séance, et le défi : une ligne chacun */
+/* Le défi du jour, ou la prochaine séance : une ligne, qui mène à la page « Défis » */
 .today-next { display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 12px; padding: 7px 0; border: none; background: none; font-size: var(--f-sm); line-height: 1.4; color: var(--ink-2); text-align: left; }
 .today-next .ic { flex: none; color: var(--teal-600); }
 .today-next .ic:last-child { margin-left: auto; color: var(--ink-3); }
 .today-next:hover { color: var(--ink); }
-.td-defi { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 7px 0 0; border-top: 1px solid var(--line); font-size: var(--f-sm); line-height: 1.45; color: var(--ink-2); }
-.td-defi b { font-weight: 600; color: var(--ink); }
-.td-defi .ic { margin-right: 5px; vertical-align: -3px; color: var(--green); }
-.td-defi-n { flex: none; font-weight: 600; color: var(--ink); }
-.td-defi.won .td-defi-n { color: var(--green); }
 
 /* ============================================================
-   7 bis. L'AGENDA — ce qui est écrit, ce qui est prévu
+   7 bis. L'AGENDA — ce qui est écrit, ce qui est prévu (sur la page « Défis »)
 ============================================================ */
 .ag-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; min-height: 34px; margin-bottom: 12px; }
 .ag-title { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.ag-month { white-space: nowrap; }
+.ag-month { min-width: 112px; font-size: var(--f-sm); font-weight: 600; text-align: center; white-space: nowrap; }
 .ag-nav { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border: none; border-radius: 7px; background: none; color: var(--ink-2); }
-.ag-nav:first-child { margin-left: -9px; }
+.ag-title .link-btn { margin-right: 8px; }
+.ag-title .ag-nav:last-child { margin-right: -9px; }
 .ag-nav:hover { background: var(--paper-2); color: var(--ink); }
 .ag-row7 { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .ag-row7 + .ag-row7 { margin-top: 4px; }
@@ -740,7 +736,10 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .ag-val.ag-hour { font-size: var(--f-sm); font-weight: 400; color: var(--ink-2); }
 .ag-ico { display: block; }
 .ag-ico .ic { display: block; width: 16px; height: 16px; margin-top: 3px; }
-.ag-dot { position: absolute; top: 11px; right: 9px; width: 6px; height: 6px; border-radius: 50%; background: var(--ink-2); }
+.ag-marks { position: absolute; top: 7px; right: 7px; display: flex; align-items: center; gap: 4px; height: 14px; }
+.ag-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-2); }
+.ic.ag-won { width: 14px; height: 14px; stroke-width: 3; color: var(--teal-700); }
+.ag-val.ag-time { font-size: var(--f-sm); }
 .ag-tag { display: flex; align-items: center; gap: 4px; width: 100%; min-width: 0; margin-top: auto; font-size: var(--f-xs); line-height: 1.3; color: var(--ink); }
 .ag-tag > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ag-tag .ic { width: 13px; height: 13px; stroke-width: 2; }
@@ -784,7 +783,13 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .ag-links { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-top: 10px; }
 .ag-form { margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
 
-/* Mes séances : les jours, l'heure, la durée */
+/* Sous le mois : l'envoi vers son propre agenda, une pause à prévoir */
+.ag-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.ag-tools .ag-form { flex: 1 1 100%; max-width: 420px; margin: 0; padding: 0; border: none; }
+.ag-tools .btn .ic { color: var(--teal-600); }
+.ag-win .ag-when .ic { color: var(--green); stroke-width: 2.4; }
+
+/* L'heure et la durée d'une séance */
 .ag-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .ag-days .day-chip { width: 100%; }
 .ag-slots { display: flex; flex-direction: column; gap: 7px; margin-top: 14px; }
@@ -798,13 +803,101 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .ag-slot-row .ag-lbl { display: none; }
 .ag-slot-day { font-size: var(--f-sm); }
 .ag-perday { margin-top: 10px; }
-.ag-pauses { margin: 14px 0; padding: 12px 0 2px; border-top: 1px solid var(--line); font-size: var(--f-sm); line-height: 1.5; }
-.ag-pauses .ag-form { margin-top: 4px; padding: 0 0 8px; border-top: none; }
-.ag-pause { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 6px; color: var(--ink-2); }
-.ag-pause b { margin-right: 4px; font-weight: 600; color: var(--ink); }
-.ag-hint { margin-top: 8px; }
 .ag-notes .je:first-of-type { border-top: none; padding-top: 0; }
 .ag-allnotes { margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+
+/* ============================================================
+   7 ter. LES DÉFIS — écrire un peu chaque jour
+============================================================ */
+.df { position: relative; isolation: isolate; overflow: hidden; border-radius: var(--r-lg); background: var(--teal-900); color: var(--cream); }
+.df-ph { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; }
+/* Le voile : plein sous le texte, la photo respire à droite */
+.df::before { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(96deg, rgba(18,36,35,.96) 0%, rgba(18,36,35,.93) 52%, rgba(18,36,35,.62) 100%); }
+.df :focus-visible { outline-color: var(--saf-400); }
+.df-in { display: grid; grid-template-columns: 172px minmax(0, 1fr); align-items: center; gap: 0 30px; padding: 28px 30px; }
+.df-dial { grid-row: 1 / span 2; position: relative; width: 172px; height: 172px; }
+.df-say { align-self: end; }
+.df-go { align-self: start; }
+.df-ring { display: block; width: 100%; height: 100%; transform: rotate(-90deg); }
+.df-ring circle { fill: none; stroke-width: 7; }
+.df-tr { stroke: rgba(251,243,226,.17); }
+.df-fi { stroke: var(--saf-400); stroke-linecap: round; stroke-dasharray: 100 100; stroke-dashoffset: 100; transition: stroke-dashoffset .9s linear; }
+.df.is-off .df-fi { stroke: var(--cream-3); }
+.df-num { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; font-size: var(--f-sm); color: var(--cream-2); }
+.df-num b { font-size: 2.05rem; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; font-variant-numeric: tabular-nums; color: var(--cream); }
+.df-num b .ic { display: block; width: 52px; height: 52px; margin-bottom: 2px; stroke-width: 2.2; color: var(--saf-400); }
+.df-t { font-size: 1.62rem; }
+.df-s { max-width: 520px; margin-top: 6px; line-height: 1.5; color: var(--cream-2); }
+.df-acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+.df-acts:empty { display: none; }
+.df-ghost { background: rgba(251,243,226,.08); border-color: rgba(251,243,226,.32); color: var(--cream); }
+.df-ghost:hover:not(:disabled) { background: rgba(251,243,226,.16); }
+/* Où j'écris : ici, ou dans mon logiciel */
+.df-where { display: inline-flex; gap: 2px; margin-top: 14px; padding: 3px; border-radius: var(--r); background: rgba(18,36,35,.72); box-shadow: inset 0 0 0 1px rgba(251,243,226,.16); }
+.df-where button { padding: 6px 13px; border: none; border-radius: 6px; background: none; font-size: var(--f-sm); font-weight: 600; color: var(--cream-2); }
+.df-where button.on { background: rgba(251,243,226,.17); color: var(--cream); }
+.df-links { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 12px; }
+.df-link { padding: 3px 0; border: none; background: none; font-size: var(--f-sm); color: var(--cream-2); text-decoration: underline; text-decoration-color: rgba(251,243,226,.35); text-underline-offset: 3px; }
+.df-link:hover { color: var(--cream); text-decoration-color: currentColor; }
+/* Le défi vient d'être réussi : la coche arrive, une fois */
+.df.is-fresh .df-num b .ic { animation: df-pop .5s var(--ease); }
+@keyframes df-pop { 0% { transform: scale(.3); opacity: 0; } 60% { transform: scale(1.14); opacity: 1; } 100% { transform: none; } }
+
+/* Pas encore de défi : une durée, un engagement */
+.df-in.df-invite { display: block; justify-items: normal; }
+.df-durs { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 7px; max-width: 520px; margin: 18px 0; }
+.df-dur { padding: 11px 2px; border: 1px solid rgba(251,243,226,.32); border-radius: var(--r); background: rgba(18,36,35,.62); font-weight: 600; color: var(--cream); white-space: nowrap; }
+.df-dur:hover { border-color: var(--cream-2); }
+.df-dur.on { background: var(--cream); border-color: var(--cream); color: var(--ink); }
+.df-note .df-link { margin-left: 4px; }
+.df-note { margin-top: 12px; font-size: var(--f-sm); line-height: 1.45; color: var(--cream-2); }
+
+/* Ma semaine : sept ronds, comme sept petites victoires */
+.df-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.df-day { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 2px 0 4px; border: none; border-radius: 8px; background: none; }
+.df-l { font-size: var(--f-xs); line-height: 1.4; color: var(--ink-3); }
+.df-day.today .df-l { font-weight: 700; color: var(--ink); }
+.df-o { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--paper-2); color: var(--ink-3); }
+.df-day.plan .df-o { background: none; box-shadow: inset 0 0 0 1.5px var(--line-2); }
+.df-day.free .df-o { width: 8px; height: 8px; margin: 13px 0; }
+.df-day.part .df-o { background: radial-gradient(closest-side, var(--card) 76%, transparent 78%), conic-gradient(var(--saf-400) var(--p, 0%), var(--meter-track) 0); }
+.df-day.won .df-o { background: var(--saf-400); color: var(--ink); }
+.df-day.won .df-o .ic { stroke-width: 2.8; }
+.df-day.today:not(.won, .part) .df-o { box-shadow: inset 0 0 0 1.5px var(--ink); }
+.df-day:hover .df-l { color: var(--ink); }
+.df-week .card-sub { display: inline-flex; align-items: center; gap: 5px; }
+.df-week .card-sub .ic { color: var(--saf-600); }
+.df-up, .df-wk-t { text-wrap: pretty; }
+.df-up { margin-top: 12px; font-size: var(--f-sm); line-height: 1.45; color: var(--ink-2); }
+.df-up b { font-weight: 600; color: var(--ink); }
+.df-wk { margin-top: 14px; padding-top: 13px; border-top: 1px solid var(--line); }
+.card-head + .df-wk { margin-top: 0; padding-top: 0; border-top: none; }
+.df-wk-t { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; font-size: var(--f-sm); line-height: 1.45; color: var(--ink-2); }
+.df-wk-t b { display: block; font-weight: 600; color: var(--ink); }
+.df-wk-t .ic { float: left; margin: 2px 6px 0 0; color: var(--green); }
+.df-wk-n { flex: none; font-weight: 600; color: var(--ink); }
+.df-wk.won .meter { background: var(--green-bg); }
+.df-wk.won .meter-fill { background: var(--green); }
+
+/* Régler mon défi */
+#dfSet { margin-top: 16px; }
+.df-set { margin: 0 0 18px; border: none; min-width: 0; }
+.df-set legend { margin-bottom: 7px; font-size: var(--f-sm); font-weight: 600; }
+.df-set .ag-slots { margin-top: 0; }
+.df-chips { display: grid; grid-template-columns: repeat(auto-fit, minmax(56px, 1fr)); gap: 6px; }
+.df-chip { padding: 8px 4px; text-align: center; border: 1px solid var(--line-2); border-radius: 7px; background: var(--card); font-size: var(--f-sm); font-weight: 600; color: var(--ink-2); white-space: nowrap; }
+.df-chip.on { background: var(--ink); border-color: var(--ink); color: var(--cream); }
+.df-hour .form-control { width: 150px; }
+.df-breaks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 11px; font-size: var(--f-sm); color: var(--ink-2); }
+.df-breaks .form-control { width: auto; padding-top: 7px; padding-bottom: 7px; }
+.df-set .check-row { margin: 6px 0; }
+.df-quit { margin-top: 16px; text-align: center; }
+
+/* Le chrono, quand on est ailleurs dans l'appli */
+.chrono-pill { position: fixed; z-index: 155; right: 24px; bottom: 24px; display: inline-flex; align-items: center; gap: 8px; padding: 11px 17px; border: none; border-radius: 99px; background: var(--teal-800); font-size: var(--f-sm); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--cream); box-shadow: var(--shadow); }
+.chrono-pill:hover { background: var(--teal-700); }
+.chrono-pill .ic { color: var(--saf-400); }
+.chrono-pill.is-off .ic { color: var(--cream-3); }
 
 /* ============================================================
    8. LA PROMO
@@ -1102,9 +1195,8 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .log-row { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; margin-bottom: 4px; }
 .log-row .form-group { margin-bottom: 12px; }
 .log-row .seg { margin-bottom: 14px; }
-.log-mode { display: flex; margin: 12px 0 16px; }
-.log-mode .seg-btn { flex: 1; }
-.log-mode .seg-btn:disabled { opacity: .5; cursor: not-allowed; }
+.log-alt { margin: 14px 0 -4px; font-size: var(--f-sm); }
+#logForm { margin-top: 14px; }
 #logDaySeg { margin-bottom: 14px; }
 .log-other-hint { margin: 0 0 10px; }
 .kind-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
@@ -1405,9 +1497,10 @@ body.signed-out #toastBox { left: 50%; max-width: calc(100vw - 28px); }
   #viewPromo[data-pane="fil"] .col-side > :not(#promoMod) { display: none; }
   #promoMod { order: -1; }
   .lib-go { order: -1; }
-  .ag-cal { order: -3; }
-  .ag-day { order: -2; }
-  .ag-ses { order: -1; }
+  .df { order: -4; }
+  .df-week { order: -3; }
+  .ag-cal { order: -2; }
+  .ag-day { order: -1; }
   /* Aujourd'hui, à plat : l'objectif à gauche, la semaine à droite */
   .today-strip { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-auto-rows: min-content; column-gap: 32px; }
   .today-strip .card-head { grid-column: 1 / -1; justify-content: flex-start; }
@@ -1522,11 +1615,37 @@ body.signed-out #toastBox { left: 50%; max-width: calc(100vw - 28px); }
   .ag-legend span, .ag-legend .only-tel { display: inline-flex; gap: 5px; }
   .ag-tag { justify-content: center; margin-top: 0; }
   .ag-ico .ic { margin-top: 1px; }
-  .ag-dot { top: 6px; right: 6px; width: 5px; height: 5px; }
+  .ag-marks { top: auto; bottom: 2px; right: 4px; gap: 2px; height: 11px; }
+  .ag-dot { width: 5px; height: 5px; }
+  .ic.ag-won { width: 11px; height: 11px; }
+  .ag-val.ag-time { font-size: var(--f-xs); }
+  .ag-tools { margin: 14px 4px 0; }
+  .ag-tools .btn { flex: 1 1 auto; padding: 10px 12px; }
   .ag-nav { width: 40px; height: 40px; }
   .wk-c { height: 40px; }
   .today-next { padding: 10px 0; }
-  .td-defi { padding-top: 10px; }
+  /* Défis : tout au centre, le bouton sous le pouce */
+  .df-in { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 16px 0; padding: 24px 18px 20px; text-align: center; }
+  .df-dial { grid-row: auto; width: 184px; height: 184px; }
+  .df-ph { object-position: 14% 30%; }        /* la plante et la lampe : l'heure affichée brouillerait le chrono */
+  .df::before { background: linear-gradient(to bottom, rgba(18,36,35,.78), rgba(18,36,35,.93) 46%, rgba(18,36,35,.96)); }
+  .df-num b { font-size: 2.25rem; }
+  .df-t { font-size: 1.5rem; }
+  .df-go { width: 100%; }
+  .df-acts { flex-direction: column; margin-top: 2px; }
+  .df-acts .btn { width: 100%; padding: 14px 18px; }
+  .df-where { display: flex; }
+  .df-where button { flex: 1; padding: 10px 8px; }
+  .df-links { justify-content: center; gap: 4px 26px; margin-top: 10px; }
+  .df-link { padding: 7px 0; }
+  .df-durs { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 18px 0 14px; }
+  .df-dur { padding: 14px 2px; }
+  .df-invite .btn { width: 100%; padding: 14px 18px; }
+  .df-o { width: 36px; height: 36px; }
+  .df-day.free .df-o { margin: 14px 0; }
+  .df-chips { grid-template-columns: repeat(3, 1fr); }
+  .df-chip { padding: 11px 8px; }
+  .chrono-pill { right: auto; left: 14px; bottom: calc(76px + env(safe-area-inset-bottom)); padding: 13px 17px; }
   .form-grid { grid-template-columns: 1fr; }
   .page-head { margin: 2px 4px 14px; }
   .page-title { font-size: 1.6rem; }
@@ -1618,6 +1737,12 @@ body.signed-out #toastBox { left: 50%; max-width: calc(100vw - 28px); }
   .auth-free { color: var(--cream-3); }
   #authScreen.returning .lp-lead { display: none; }
   #authScreen.returning .lp-title { font-size: 1.36rem; }
+  /* L'auteur sur sa ligne, en entier ; la salle passe dessous, avec le reste */
+  .post-who { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 5px; }
+  .post-by { display: contents; }
+  .post-name { flex: 0 1 100%; text-align: left; line-height: 1.35; white-space: nowrap; }
+  .post-in { font-size: var(--f-sm); line-height: 1.4; color: var(--ink-3); }
+  .post-in::after { content: '\00a0·'; }
 }
 @media (max-width: 380px) {
   .hero-figure { font-size: 2.6rem; }

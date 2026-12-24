@@ -299,6 +299,12 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 }
 .wr-status strong { font-weight: 600; color: var(--ink); }
 .wr-today { margin-left: auto; }
+/* Le chrono du défi : le même qu'à la page « Défis », sous la main pendant qu'on écrit */
+.wr-chrono { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px 4px 8px; border: 1px solid var(--line-2); border-radius: 99px; background: var(--card); font-size: inherit; font-weight: 600; line-height: 1.4; font-variant-numeric: tabular-nums; color: var(--ink-2); white-space: nowrap; }
+.wr-chrono:hover { border-color: var(--ink-3); color: var(--ink); }
+.wr-chrono .ic { color: var(--saf-600); }
+.wr-chrono.is-on { border-color: var(--teal-600); background: var(--teal-100); color: var(--teal-700); }
+.wr-chrono.is-on .ic { color: var(--teal-700); }
 .wr-flip { display: none; flex: none; padding: 5px 10px; border-color: var(--line-2); background: var(--card); color: var(--ink); }
 .wr.small .wr-flip { display: inline-flex; align-items: center; gap: 5px; }
 .wr.small.paged .wr-flip { margin-left: auto; border-color: transparent; background: var(--ink); color: var(--cream); }

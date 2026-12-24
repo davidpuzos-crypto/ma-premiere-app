@@ -90,6 +90,8 @@
   <link rel="modulepreload" href="promo.js" />
   <link rel="modulepreload" href="docx.js" />
   <link rel="modulepreload" href="agenda.js" />
+  <link rel="modulepreload" href="defis.js" />
+  <link rel="modulepreload" href="chrono.js" />
   <link rel="modulepreload" href="ics.js" />
 </head>
 <body>
@@ -123,6 +125,8 @@
   <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 10a6 6 0 0 1 12 0c0 4.500 2 6 2 6H4s2-1.500 2-6z"/><path d="M10 19.500a2 2 0 0 0 4 0"/></symbol>
   <symbol id="i-bubble" viewBox="0 0 24 24"><path d="M12 4.500c4.700 0 8.200 3 8.200 7s-3.500 7-8.200 7c-1 0-2-.1-2.900-.4L4.800 19.800l1-3.700a6.500 6.500 0 0 1-2-4.600c0-4 3.500-7 8.200-7z"/></symbol>
   <symbol id="i-flag" viewBox="0 0 24 24"><path d="M6 21V4"/><path d="M6 5h11.5l-2.3 4 2.3 4H6"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8.5 6v12l10-6z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6.500v11M15 6.500v11"/></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7.8V12l3 2"/></symbol>
   <symbol id="i-pencil" viewBox="0 0 24 24"><path d="m4.5 19.5 1-4L16 5l3 3L8.5 18.5z"/><path d="m14 7 3 3"/></symbol>
   <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v15H7.5A2.5 2.5 0 0 0 5 20.5z"/><path d="M5 20.5A2.5 2.5 0 0 0 7.5 21H19v-3"/></symbol>
@@ -316,7 +320,7 @@
       <button type="button" class="side-item view-tab" data-view="write" onclick="setView('write')">
         <svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg><span>Écrire</span></button>
       <button type="button" class="side-item view-tab" data-view="agenda" onclick="setView('agenda')">
-        <svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg><span>Agenda</span></button>
+        <svg class="ic" aria-hidden="true"><use href="#i-target"/></svg><span>Défis</span></button>
       <div class="views hidden" id="viewTabs">
         <button type="button" class="side-item view-tab" data-view="promo" onclick="setView('promo')">
           <svg class="ic" aria-hidden="true"><use href="#i-users"/></svg><span>La promo</span></button>
@@ -473,8 +477,7 @@
                 <span title="Jours d'écriture consécutifs (les jours de repos ne cassent pas la série)"><b><span id="tdStreak">0</span> <span id="tdStreakLbl">jour</span></b> <span id="tdStreakSub">de série</span></span>
               </p>
               <div id="weekDays"></div>
-              <button type="button" class="today-next hidden" id="tdNext" onclick="openAgenda()" title="Voir mon agenda"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-calendar"/></svg><span id="tdNextTxt"></span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
-              <p class="td-defi hidden" id="tdDefi"></p>
+              <button type="button" class="today-next hidden" id="tdNext" onclick="openAgenda()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdNextIc" href="#i-target"/></svg><span id="tdNextTxt"></span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
             </div>
           </section>
 
@@ -577,7 +580,7 @@
       </div><!-- /promo-sheet -->
     </div><!-- /viewPromo -->
 
-    <!-- ══════════════════ ESPACE « AGENDA » : ce qui est écrit, ce qui est prévu (agenda.js le remplit) ══════════════════ -->
+    <!-- ══════════════════ ESPACE « DÉFIS » : le défi du jour (defis.js), puis l'agenda (agenda.js) ══════════════════ -->
     <div class="page hidden" id="viewAgenda"></div>
 
     <!-- ══════════════════ ESPACE « ÉCRIRE » : l'éditeur de texte (write.js le remplit à la première visite) ══════════════════ -->
@@ -593,10 +596,13 @@
   <nav class="tabbar" aria-label="Navigation">
     <button type="button" class="tab active" data-view="these" onclick="setView('these')"><svg class="ic" aria-hidden="true"><use href="#i-home"/></svg><span data-w="my">Ma thèse</span></button>
     <button type="button" class="tab" data-view="write" onclick="setView('write')"><svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg><span>Écrire</span></button>
-    <button type="button" class="tab" data-view="agenda" onclick="setView('agenda')"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg><span>Agenda</span></button>
+    <button type="button" class="tab" data-view="agenda" onclick="setView('agenda')"><svg class="ic" aria-hidden="true"><use href="#i-target"/></svg><span>Défis</span></button>
     <button type="button" class="tab hidden" id="tabPromo" data-view="promo" onclick="setView('promo')"><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg><span>La promo</span></button>
     <button type="button" class="tab hamburger-btn" onclick="toggleMobileMenu()" aria-expanded="false" aria-controls="mobileMenu"><svg class="ic" aria-hidden="true"><use href="#i-menu"/></svg><span>Menu</span></button>
   </nav>
+
+  <!-- Le chrono du défi, quand il tourne et qu'on est ailleurs -->
+  <button type="button" class="chrono-pill hidden" id="chronoPill" onclick="openAgenda()"></button>
 
   <!-- Bouton flottant (téléphone) -->
   <button type="button" class="fab btn btn-primary" onclick="primaryAction()" aria-label="Noter une page"><span class="fab-lbl">+1 page</span></button>
@@ -687,7 +693,7 @@
       <label class="check-row"><input type="checkbox" id="pmDefi" checked />
         Me proposer un défi chaque semaine</label>
     </details>
-    <p class="form-hint pm-agenda">Vos jours d'écriture, vos horaires et vos pauses se règlent dans <button type="button" class="link-btn" onclick="closeModal('projectModal'); openAgenda()">l'agenda</button>.</p>
+    <p class="form-hint pm-agenda">Vos jours d'écriture, vos horaires et vos pauses se règlent dans <button type="button" class="link-btn" onclick="closeModal('projectModal'); openAgenda()">Défis</button>.</p>
 
     <div class="modal-actions">
       <button class="btn btn-neutral" onclick="closeModal('projectModal')">Annuler</button>
@@ -701,10 +707,6 @@
   <div class="modal">
     <h2 id="logTitle">J'ai écrit</h2>
     <div id="logForm">
-      <div class="seg log-mode" id="logModeSeg" role="group" aria-label="Ce que je note">
-        <button type="button" class="seg-btn active" data-mode="write" aria-pressed="true" onclick="setLogMode('write')">Des pages</button>
-        <button type="button" class="seg-btn" data-mode="other" aria-pressed="false" onclick="setLogMode('other')" data-w="other">Autre travail de thèse</button>
-      </div>
       <div id="logWrite">
         <div class="form-group">
           <label class="form-label" for="logSection">Partie travaillée</label>
@@ -739,10 +741,22 @@
         <button type="button" class="btn btn-neutral btn-sm" id="logJokerBtn" onclick="useJoker()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-coffee"/></svg>Poser un joker</button>
         <span class="form-hint" id="logJokerHint"></span>
       </div>
+      <p class="log-alt" id="logAlt"><button type="button" class="link-btn" id="logAltBtn" onclick="toggleLogMode()">Autre chose que des pages ?</button></p>
       <div class="modal-actions">
         <button class="btn btn-neutral" onclick="closeModal('logModal')">Annuler</button>
         <button class="btn btn-primary" onclick="saveLog()">Enregistrer</button>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- Régler mon défi : la durée, les jours, l'heure, les pauses (defis.js le remplit) -->
+<div class="modal-overlay hidden" id="defiModal" role="dialog" aria-modal="true" aria-labelledby="defiTitle">
+  <div class="modal">
+    <h2 id="defiTitle">Régler mon défi</h2>
+    <div id="dfSet"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-primary" onclick="closeModal('defiModal')">C'est bon</button>
     </div>
   </div>
 </div>
@@ -1097,7 +1111,7 @@
     <p class="modal-sub">En clair, et sans note de bas de page.</p>
     <dl class="pv-list">
       <div><dt>Ce qui est enregistré</dt>
-        <dd>Votre adresse email (pour vous connecter), ce que vous rédigez (thèse, mémoire, livre…), les titres de votre plan, vos nombres de pages et de mots, ce que vous mettez dans l'agenda (échéance, séances, rendez-vous, pauses, notes), les heures où vous avez écrit quand vous écrivez ici ou que le Journal suit votre Google Doc en direct, et la date de votre dernière visite.</dd></div>
+        <dd>Votre adresse email (pour vous connecter), ce que vous rédigez (thèse, mémoire, livre…), les titres de votre plan, vos nombres de pages et de mots, ce que vous mettez dans l'agenda (échéance, séances, rendez-vous, pauses, notes), votre défi quotidien et les jours où il est réussi, les heures où vous avez écrit (quand vous lancez le chrono, écrivez ici ou que le Journal suit votre Google Doc en direct), et la date de votre dernière visite.</dd></div>
       <div><dt>Où</dt>
         <dd>Le site est hébergé par GitHub Pages. Vos données sont chez Firebase, un service de Google, dans un espace rattaché à votre compte&nbsp;: aucun autre membre ne peut l'ouvrir.</dd></div>
       <div><dt>Les textes écrits ici</dt>
@@ -1271,7 +1285,7 @@
       if (n >= 2) return;
       sessionStorage.setItem('jdb_heal', String(n + 1));
     } catch (e) { return; }
-    var files = ['./', 'style.css', 'app.js', 'core.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'live.js', 'agenda.js', 'ics.js'];
+    var files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'live.js', 'agenda.js', 'ics.js'];
     Promise.all(files.map(function (u) { return fetch(u, { cache: 'reload' }).catch(function () {}); }))
       .then(function () { location.reload(); });
   });
