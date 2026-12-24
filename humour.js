@@ -493,7 +493,7 @@ export function streakLine(n) {
 export const PROGNOSIS = {
   none: [
     'Le pronostic attend vos premières pages. Lui aussi sait procrastiner.',
-    'Pas encore de date : il faut un peu de suivi pour faire une règle de trois.',
+    'Pas encore de pronostic : il faut un peu de suivi pour faire une règle de trois.',
     'Deux semaines de suivi, et le Journal osera une date. Pas avant : il a sa déontologie.',
   ],
   early: [

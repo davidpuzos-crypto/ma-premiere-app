@@ -393,6 +393,7 @@ body.empty-plan #viewThese .board { grid-template-columns: minmax(0, 1fr); max-w
 .fact > .prog-date.is-hypo { color: var(--cream-2); }
 .prog-date.bump { animation: bump 1s var(--ease); }
 @keyframes bump { 30% { color: var(--cream); } }
+.dl-soon { display: block; }
 .dl-verdict.warn, .dl-verdict.late { color: var(--saf-300); font-weight: 600; }
 .dl-set input { display: block; width: min(100%, 210px); margin: 5px 0 6px; padding: 8px 10px; border: 1px solid transparent; border-radius: 7px; background: var(--cream); color: var(--ink); font-size: 1rem; font-weight: 400; letter-spacing: 0; }
 .dl-set input:focus, .dl-set select:focus { outline: 2px solid var(--saf-400); outline-offset: 1px; }
@@ -536,7 +537,8 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .ch-badge.st-ok { color: var(--green); }
 .due-chip { font-size: var(--f-sm); color: var(--ink-2); white-space: nowrap; }
 .ch-pages-txt { flex: none; color: var(--ink-3); white-space: nowrap; }
-.ch-pages-txt b { font-weight: 600; color: var(--ink); }
+.ch-written { margin: -6px -3px; padding: 6px 3px; border: none; border-radius: 5px; background: none; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ch-written:hover { background: var(--paper-2); }
 .ch-total { margin: -6px -3px; padding: 6px 3px; border: none; border-radius: 5px; background: none; color: inherit; font-variant-numeric: tabular-nums; text-decoration: underline dotted var(--ink-3); text-underline-offset: 3px; }
 .ch-total:hover { background: var(--paper-2); color: var(--ink); }
 .ch-pct, .prog-pct { flex: none; min-width: 46px; text-align: right; font-weight: 600; white-space: nowrap; }

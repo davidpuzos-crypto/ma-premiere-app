@@ -279,17 +279,17 @@ export function createToolbar(env) {
   /* ---------- police et taille ---------- */
   const forWhat = () => (pen().state.selection.empty ? 'Pour ce que vous allez écrire' : 'Pour les mots sélectionnés');
   const setLook = (what, value) => { const v = pen(); setFace(what, value, env.sheet())(v.state, v.dispatch); refresh(); };
-  /** Au bas des panneaux : le réglage de tout le texte, qui est une autre fenêtre. */
-  const wholeItem = () => `<span class="wr-pop-sep" aria-hidden="true"></span><button type="button" class="wr-item wr-whole" data-tool="layout"><span class="wr-item-i">${icon('doc')}</span><span class="wr-item-l">Changer tout le texte</span></button>`;
+  /** En tête des panneaux : à quoi le choix s'applique, et le chemin vers le réglage de tout le texte (une autre fenêtre). */
+  const headRow = () => `<div class="wr-pop-top"><p class="wr-pop-h">${forWhat()}</p><button type="button" class="linklike wr-whole" data-tool="layout">Changer tout le texte</button></div>`;
   const css = name => P.fontStack(name).replace(/"/g, '\'');
 
   function fontPanel() {
     let group = '';
-    const el = make('wr-fonts', `<p class="wr-pop-h">${forWhat()}</p>${P.FACES.map(f => {
+    const el = make('wr-fonts', `${headRow()}${P.FACES.map(f => {
       const head = f.group === group ? '' : `<p class="wr-pop-g">${f.group}</p>`;
       group = f.group;
       return `${head}<button type="button" class="wr-item" data-font="${f.name}" aria-pressed="false" style="font-family:${css(f.name)}">${f.name}</button>`;
-    }).join('')}${wholeItem()}`);
+    }).join('')}`);
     el.addEventListener('click', e => { const b = e.target.closest('[data-font]'); if (b) { setLook('font', b.dataset.font); done(); } });
     const now = faceAt(pen().state, 'font', env.sheet());
     for (const b of el.querySelectorAll('[data-font]')) b.setAttribute('aria-pressed', String(b.dataset.font === now));
@@ -298,7 +298,7 @@ export function createToolbar(env) {
 
   function sizePanel() {
     const now = faceAt(pen().state, 'size', env.sheet());
-    const el = make('wr-sizes', `<p class="wr-pop-h">${forWhat()}</p><div>${P.SIZES.map(z => `<button type="button" data-z="${z}" aria-pressed="${z === now}">${z}</button>`).join('')}</div>${wholeItem()}`);
+    const el = make('wr-sizes', `${headRow()}<div>${P.SIZES.map(z => `<button type="button" data-z="${z}" aria-pressed="${z === now}">${z}</button>`).join('')}</div>`);
     el.addEventListener('click', e => { const b = e.target.closest('[data-z]'); if (b) { setLook('size', Number(b.dataset.z)); done(); } });
     return el;
   }
@@ -349,11 +349,10 @@ export function createToolbar(env) {
 
   /** « Aa » sur un écran étroit : la police, la taille, les autres mises en forme et les couleurs, d'un seul tenant. */
   function textPanel() {
-    const el = make('wr-text-p wr-keep', `<p class="wr-pop-h"></p>
+    const el = make('wr-text-p wr-keep', `${headRow()}
       <div class="wr-row"><button type="button" class="wr-btn wr-field wr-t-font" data-tool="font" aria-label="Police"><span class="wr-face" aria-hidden="true"></span>${icon('chevron-down', 'ic-sm')}</button>
         <span class="wr-step"><button type="button" data-by="-1" aria-label="Texte plus petit">${icon('minus')}</button><output aria-label="Taille"></output><button type="button" data-by="1" aria-label="Texte plus grand">${icon('plus')}</button></span></div>
-      <div class="wr-row">${['underline', 'strike', 'sup', 'sub', 'clear'].map(id => `<button type="button" class="wr-btn wr-t-${id}" data-tool="${id}" aria-label="${esc(TOOLS[id].label)}" title="${esc(TOOLS[id].label)}"${pressed(TOOLS[id])}>${face(TOOLS[id])}</button>`).join('')}</div>${inkRows()}
-      ${wholeItem()}`);
+      <div class="wr-row">${['underline', 'strike', 'sup', 'sub', 'clear'].map(id => `<button type="button" class="wr-btn wr-t-${id}" data-tool="${id}" aria-label="${esc(TOOLS[id].label)}" title="${esc(TOOLS[id].label)}"${pressed(TOOLS[id])}>${face(TOOLS[id])}</button>`).join('')}</div>${inkRows()}`);
     inkClicks(el);
     const size = () => faceAt(pen().state, 'size', env.sheet());
     el.addEventListener('click', e => {

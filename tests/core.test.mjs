@@ -285,7 +285,7 @@ const sumWords = o => o.front + o.chapters.reduce((s, c) => s + c.words, 0);
   assert.equal(o.chapters[2].children[0].words, 1200, 'les sous-sous-titres comptent dans leur section');
   assert.equal(o.front, 40, 'le texte sous le titre de la thèse rejoint les pages liminaires');
   assert.equal(sumWords(o), s.reduce((a, x) => a + x.words, 0));
-  // Ancien découpage (fichiers déjà synchronisés avant la 3.1) : un seul chapitre, tout en sous-sections
+  // Ancien découpage (fichiers déjà synchronisés avant la 3.1) : un seul chapitre, tout en sous-parties
   const old = O.buildOutline(s, 0, 'legacy');
   assert.deepEqual(titles(old), ['Les ponts suspendus au XIXe siècle']);
   assert.equal(old.chapters[0].children.length, 4);
@@ -1041,7 +1041,7 @@ console.log('zip.js : projet zippé OK');
   assert.deepEqual(O.guessHeadings(restart).filter(Boolean), [1, 2, 2, 2, 1, 2, 1],
     'la numérotation qui repart à 1 dans chaque chapitre désigne ses sections ; une conclusion entre deux chapitres appartient au premier, la dernière est générale');
 
-  // Styles posés au hasard (« Titre 1 » sur les sous-sections) : la numérotation rétablit la hiérarchie
+  // Styles posés au hasard (« Titre 1 » sur les sous-parties) : la numérotation rétablit la hiérarchie
   const messy = [{ level: 2, title: 'I. Bibliographie' }, { level: 3, title: 'I.1 Les microalgues' }, { level: 1, title: 'I.1.1 Définition' }, { level: 1, title: 'I.1.2 Classification' },
     { level: 4, title: 'Transfert cyclique' }, { level: 3, title: 'I.2 Réactions' }, { level: 2, title: 'II. Matériel et méthodes' }, { level: 3, title: 'II.1 Souche' }];
   assert.deepEqual(O.relevelByNumbering(messy), [1, 2, 3, 3, 4, 2, 1, 2]);

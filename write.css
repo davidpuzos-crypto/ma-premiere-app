@@ -125,6 +125,10 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 .wr-item kbd { font: 400 var(--f-xs)/1 var(--sans); color: var(--ink-3); }
 .wr-pop-sep { display: block; height: 1px; margin: 6px 10px; background: var(--line); }
 .wr-pop-h { max-width: 260px; padding: 5px 10px 7px; font-size: var(--f-sm); line-height: 1.4; color: var(--ink-3); }
+.wr-pop-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 14px; padding-bottom: 4px; }
+.wr-pop-top .wr-whole { padding: 5px 10px 7px; font-size: var(--f-sm); }
+.wr-ask-p { display: flex; align-items: center; gap: 10px; margin-top: 14px; color: var(--ink-2); }
+.wr-ask-p .form-control { width: 92px; text-align: center; }
 .wr-pop-g { padding: 8px 10px 4px; font-size: var(--f-xs); font-weight: 600; color: var(--ink-3); }
 .wr-pop-g:first-child { padding-top: 4px; }
 /* Sous le titre : le compte de ce texte, ses titres en escalier, les autres textes */

@@ -532,7 +532,6 @@ export function createDefis(ctx) {
       if (at) plan(/^\d{2}:\d{2}$/.test(at.value) ? at.value : likelyHour(s));
       s.daily.on = true;
       s.daily.since = todayKey();
-      if (!s.daily.where) s.daily.where = ctx.where();
       wish = 0;
       hour = '';
       ctx.changed();

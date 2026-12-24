@@ -71,7 +71,7 @@
   <!-- Firebase (connexion, données) : la liaison est préparée pendant le chargement de la page -->
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin />
 
-  <!-- SortableJS : glisser-déposer des chapitres et des sous-sections (hébergé ici, voir vendor/sortable) -->
+  <!-- SortableJS : glisser-déposer des chapitres et des sous-parties (hébergé ici, voir vendor/sortable) -->
   <script src="vendor/sortable/Sortable.min.js" defer></script>
 
   <link rel="stylesheet" href="style.css" />
@@ -466,14 +466,15 @@
             </div>
             <p class="today-val" id="tdVal"><b>0</b> page sur 1</p>
             <div class="meter today-meter" aria-hidden="true"><div class="meter-fill" id="tdFill"></div></div>
-            <p class="today-sub" id="tdSub"></p>
-            <p class="today-work hidden" id="tdWork"></p>
             <div class="today-live hidden" id="tdLive"></div>
             <div class="today-act hidden" id="tdAct">
               <button type="button" class="btn btn-primary btn-lg btn-block btn-log" id="tdPrimary" onclick="primaryAction()">+1 page</button>
               <button type="button" class="today-cap" id="tdCap" onclick="captionAction()"></button>
               <a class="today-write hidden" id="tdWrite" target="_blank" rel="noopener" onclick="liveStart(this.dataset.key)" title="Ouvre votre Google Doc dans un nouvel onglet. Le Journal suit ce que vous écrivez, en direct."><svg class="ic ic-sm" aria-hidden="true"><use href="#i-pencil"/></svg><span>Écrire maintenant</span><svg class="ic ic-sm tw-out" aria-hidden="true"><use href="#i-external"/></svg></a>
             </div>
+            <!-- Sous le bouton : une phrase qui apparaît ne doit pas le déplacer sous le doigt -->
+            <p class="today-sub" id="tdSub"></p>
+            <p class="today-work hidden" id="tdWork"></p>
             <div class="week">
               <p class="week-head">
                 <span title="Pages écrites depuis lundi (ce que vous avez coupé ne les efface pas)"><b><span id="tdWeek">0</span> <span id="tdWeekLbl">page</span></b> cette semaine</span>
@@ -1263,7 +1264,7 @@
   </div>
 </div>
 
-<!-- Menu d'un chapitre ou d'une sous-section (⋯) -->
+<!-- Menu d'un chapitre ou d'une sous-partie (⋯) -->
 <div class="modal-overlay hidden" id="chapterMenuModal" role="dialog" aria-modal="true" aria-labelledby="cmTitle">
   <div class="modal modal-sheet">
     <h2 id="cmTitle" class="cm-title"></h2>
@@ -1286,7 +1287,8 @@
     </div>
     <div class="cm-list cm-sep">
       <button type="button" class="cm-item" id="cmWrite" onclick="chapterMenuDo('write')"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg><span>Ouvrir son texte dans l'éditeur</span></button>
-      <button type="button" class="cm-item" id="cmAddSs" onclick="chapterMenuDo('addss')"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg><span>Découper en sous-sections</span></button>
+      <button type="button" class="cm-item" onclick="chapterMenuDo('rename')"><svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg><span>Renommer</span></button>
+      <button type="button" class="cm-item" id="cmAddSs" onclick="chapterMenuDo('addss')"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg><span>Découper en sous-parties</span></button>
       <button type="button" class="cm-item cm-danger" onclick="chapterMenuDo('delete')"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg><span id="cmDelT">Supprimer ce chapitre</span></button>
     </div>
     <div class="modal-actions">

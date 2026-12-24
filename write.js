@@ -1073,7 +1073,7 @@ export function createWriter(host) {
     const live = owned(cur) ? m.solid - seenPages : 0;
     const done = Math.max(0, Math.round((day.done + live) * 10) / 10);
     if (!tracking()) el.textContent = '';
-    else if (day.goal > 0) el.innerHTML = `Aujourd'hui : <strong>${fmt1(done)}</strong> sur ${fmt1(day.goal)} p.${done >= day.goal ? ' Objectif atteint.' : ''}`;
+    else if (day.goal > 0) el.innerHTML = `Aujourd'hui : <strong>${fmt1(done)}</strong> sur ${fmt1(day.goal)} p.${done > 0 && done >= Math.round(day.goal * 10) / 10 ? ' Objectif atteint.' : ''}`;
     else el.innerHTML = `Aujourd'hui : <strong>${fmt1(done)}</strong> p.`;
     // Les notes, au bas de leur page (ou sous le texte, au fil de l'écran)
     noteList = [];
@@ -1448,7 +1448,8 @@ export function createWriter(host) {
 
   /* ---------- demander un nom ---------- */
   /** Une petite fenêtre du site, avec une ligne à remplir. Renvoie ce qui est écrit, ou null si l'on referme sans répondre. */
-  function ask({ title, value = '', hint = '', ok = 'Enregistrer' }) {
+  /** Une question, une ligne à remplir. pages : un nombre de pages prévues est demandé avec ; la réponse est alors { title, pages }. */
+  function ask({ title, value = '', hint = '', ok = 'Enregistrer', pages = 0 }) {
     return new Promise(resolve => {
       const box = $('wrAskModal');
       const input = $('wrAskV');
@@ -1457,7 +1458,15 @@ export function createWriter(host) {
       $('wrAskHint').textContent = hint;
       $('wrAskOk').textContent = ok;
       input.value = value;
-      $('wrAskForm').onsubmit = e => { e.preventDefault(); answer = input.value.trim(); closeModal('wrAskModal'); };
+      const goal = $('wrAskP');
+      $('wrAskPRow').classList.toggle('hidden', !pages);
+      goal.value = pages || 1;                       // un champ caché et invalide bloquerait l'envoi
+      $('wrAskForm').onsubmit = e => {
+        e.preventDefault();
+        const text = input.value.trim();
+        answer = pages && text ? { title: text, pages: Number(goal.value) || pages } : text;
+        closeModal('wrAskModal');
+      };
       openModal('wrAskModal');
       const seen = new MutationObserver(() => { if (box.classList.contains('hidden')) { seen.disconnect(); resolve(answer); } });
       seen.observe(box, { attributes: true, attributeFilter: ['class'] });
@@ -1645,7 +1654,7 @@ export function createWriter(host) {
     if (imp.plan) imp.plan = imp.plan.filter((x, i) => picked.has(i));
     imported = null;
     closeModal('wrImpModal');
-    if (!tracking() && host.linked() && $('wrImpSrc').checked) { conf().on = true; host.saveConf(); }
+    if (!tracking() && host.linked() && $('wrImpSrc').checked) { conf().on = true; host.moved(); host.saveConf(); }
     if (imp.images.length) toast('Import en cours…', '', { key: 'wr-imp', duration: 60000 });
     const bad = await takeImages(imp.images, mode === 'split' ? imp.plan.map(x => x.part.doc) : [imp.one.doc]);
     const said = (text, ok = 'success') => toast(`${text}${bad ? ` ${plural(bad, 'image')} non reprise${bad > 1 ? 's' : ''}.` : ''} Rien n'est compté comme écrit aujourd'hui.`, ok, { key: 'wr-imp', duration: 8000 });
@@ -1883,6 +1892,7 @@ export function createWriter(host) {
   async function setSource(here) {
     if (here === tracking() && conf().on !== null) return;
     conf().on = here;
+    host.moved();
     if (here) { await flush(); await queue(adopt); }
     toast(here ? 'Le Journal suit maintenant ce que vous écrivez ici.' : 'Votre suivi reste comme avant. Vous pouvez écrire ici librement : rien n\'est compté.', here ? 'success' : '', { duration: 7000 });
     host.saveConf();
@@ -1934,8 +1944,8 @@ export function createWriter(host) {
     },
     newText: async () => {
       bar.close();
-      const title = await ask({ title: 'Nouveau texte', hint: 'Son titre, à changer quand vous voulez. Il s\'ajoute à la fin de votre plan.', ok: 'Commencer' });
-      const id = title ? host.addChapter(title) : null;
+      const is = await ask({ title: 'Nouveau texte', hint: 'Son titre, à changer quand vous voulez. Il s\'ajoute à la fin de votre plan.', ok: 'Commencer', pages: host.likelyPages() });
+      const id = is ? host.addChapter(is.title, '', false, false, is.pages) : null;
       if (id) openChapter(id);
     },
     textMenu: async i => {
@@ -2281,6 +2291,7 @@ const MODALS = `
     <h2 id="wrAskH"></h2>
     <input type="text" class="form-control" id="wrAskV" maxlength="160" autocomplete="off" aria-labelledby="wrAskH" aria-describedby="wrAskHint" />
     <p class="form-hint" id="wrAskHint"></p>
+    <label class="wr-ask-p hidden" id="wrAskPRow">Pages prévues <input type="number" class="form-control" id="wrAskP" min="1" max="999" inputmode="numeric" /></label>
     <div class="modal-actions">
       <span class="spacer"></span>
       <button type="button" class="btn btn-neutral" onclick="closeModal('wrAskModal')">Annuler</button>

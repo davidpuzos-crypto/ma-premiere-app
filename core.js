@@ -655,22 +655,18 @@ export function forecast(state, totals, today) {
    chapters : [{ id, title, remaining }] dans l'ordre du plan
    Retourne { [id]: 'AAAA-MM-JJ' }
 ------------------------------------------------------------ */
+/** L'ordre dans lequel on rédige : le corps (0), puis la conclusion (1), et l'introduction pour finir (2). */
+export function writeOrder(title) {
+  const t = normalizeTitle(title);
+  return /^introduction\b/.test(t) ? 2 : /^conclusion\b/.test(t) ? 1 : 0;
+}
+
 export function schedule(chapters, state, today, fc) {
   const out = {};
   if (!fc || !fc.writingEnd || !(fc.daysLeft > 0) || !(fc.writingDaysLeft > 0)) return out;
   let list = chapters.filter(c => c.remaining > 0);
   if (state.introLast !== false) {
-    const kind = c => {
-      const t = normalizeTitle(c.title);
-      if (/^introduction\b/.test(t)) return 2;
-      if (/^conclusion\b/.test(t)) return 1;
-      return 0;
-    };
-    list = [
-      ...list.filter(c => kind(c) === 0),
-      ...list.filter(c => kind(c) === 1),
-      ...list.filter(c => kind(c) === 2),
-    ];
+    list = [0, 1, 2].flatMap(rank => list.filter(c => writeOrder(c.title) === rank));
   }
   const R = list.reduce((s, c) => s + c.remaining, 0);
   if (R <= 0) return out;
