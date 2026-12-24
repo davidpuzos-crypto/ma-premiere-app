@@ -2,7 +2,9 @@
    ÉCRIRE — l'éditeur de texte (chargé avec write.js, au premier passage sur l'onglet)
 
    La feuille : de vraies pages A4 (leaves.js), pour que les lignes tombent comme dans le fichier exporté ; sur un
-   téléphone, on écrit au fil de l'écran. La police, le corps, l'interligne et les espacements du texte viennent de
+   téléphone, on écrit au fil de l'écran, et les pages A4 se regardent à la demande.
+   Sur un téléphone ou une tablette, le texte ouvert prend tout l'écran visible, clavier ouvert ou non (html.wr-full,
+   posée par write.js ; --vv-h et --vv-top viennent d'ecran.js). La police, le corps, l'interligne et les espacements du texte viennent de
    paper.js (sheetCss), injectés dans <style id="wrSheetCss"> ; les polices proposées pour les textes, de polices.css.
 ============================================================ */
 
@@ -54,6 +56,8 @@ button.lib-open:hover .lib-t { text-decoration: underline; text-decoration-color
 /* ---------- la feuille et ses barres ---------- */
 .wr { display: flex; flex-direction: column; min-height: calc(100vh - 26px); }
 body.wr-open #viewWrite { padding-bottom: 0; }
+.wr-scroll { display: contents; }          /* le cadre où défile le texte, en plein écran seulement */
+.wr-chap-n, .wr-goal, .wr-cap, .wr-item-c, .wr-btn.on-h { display: none; }
 
 /* Deux lignes : le texte où l'on est et ce qu'on fait de lui, puis la mise en forme. Rien ne passe à la ligne : le titre
    se raccourcit, et ce qui ne tient pas à côté se réunit sous un seul bouton (.on-l grand écran, .on-s les autres). */
@@ -68,9 +72,10 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 .wr-chap .ic-sm { width: 12px; height: 12px; stroke-width: 2.2; opacity: .7; }
 .wr-chap-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wr-hist { flex: none; display: flex; margin-left: auto; }
+/* Même largeur dans ses deux états : le bouton ne fait pas bouger la ligne pendant qu'on écrit */
 .wr-save { flex: none; min-width: 116px; height: 34px; padding: 0 12px; }
-.wr-save.done { border-color: var(--line-2); background: transparent; color: var(--ink-2); }
-.wr-save.done:hover:not(:disabled) { background: var(--card); }
+.wr-save.done { border-color: transparent; background: transparent; color: var(--ink-3); }
+.wr-save.done:hover:not(:disabled) { border-color: var(--line-2); background: var(--card); color: var(--ink-2); }
 .wr-tools { display: flex; align-items: center; gap: 1px; margin-top: 4px; }
 .wr-hist.off, .wr-tools.off { opacity: .4; pointer-events: none; }
 .wr-sep { flex: none; width: 1px; height: 20px; margin: 0 6px; background: var(--line-2); }
@@ -84,13 +89,13 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 .wr-btn[aria-expanded] .ic-sm { width: 12px; height: 12px; margin-left: -1px; stroke-width: 2.2; opacity: .7; }
 .wr-btn[aria-expanded="true"] { background: var(--paper-2); color: var(--ink); }
 .wr-small { display: none; }
-.wr-btn:hover:not(:disabled) { background: var(--paper-2); color: var(--ink); }
+@media (hover: hover) { .wr-btn:hover:not(:disabled) { background: var(--paper-2); color: var(--ink); } }      /* au doigt, un bouton touché ne reste pas allumé */
 .wr-btn:disabled { opacity: .35; cursor: default; }
 .wr-btn[aria-pressed="true"], .wr-btn[aria-pressed="true"]:hover:not(:disabled) { background: var(--teal-100); color: var(--teal-800); }
-.wr-t-strong [aria-hidden] { font-weight: 800; }
-.wr-t-em [aria-hidden] { font-family: var(--serif); font-style: italic; font-size: 1.05rem; }
-.wr-t-underline [aria-hidden] { text-decoration: underline; text-underline-offset: 3px; }
-.wr-t-strike [aria-hidden] { text-decoration: line-through; }
+.wr-t-strong [aria-hidden]:not(.wr-cap) { font-weight: 800; }
+.wr-t-em [aria-hidden]:not(.wr-cap) { font-family: var(--serif); font-style: italic; font-size: 1.05rem; }
+.wr-t-underline [aria-hidden]:not(.wr-cap) { text-decoration: underline; text-underline-offset: 3px; }
+.wr-t-strike [aria-hidden]:not(.wr-cap) { text-decoration: line-through; }
 .wr-t-ink > [aria-hidden]:first-child { padding: 0 1px 1px; border-bottom: 3px solid var(--saf-500); }
 .wr-t-sup sup, .wr-t-sub sub { font-size: .62em; }
 .wr-style, .wr-field { height: 34px; border: 1px solid var(--line-2); border-radius: 6px; background-color: var(--card); color: var(--ink); font-size: var(--f-sm); font-weight: 400; }
@@ -122,7 +127,10 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 .wr-pop-h { max-width: 260px; padding: 5px 10px 7px; font-size: var(--f-sm); line-height: 1.4; color: var(--ink-3); }
 .wr-pop-g { padding: 8px 10px 4px; font-size: var(--f-xs); font-weight: 600; color: var(--ink-3); }
 .wr-pop-g:first-child { padding-top: 4px; }
-/* Les titres du texte, en escalier */
+/* Sous le titre : le compte de ce texte, ses titres en escalier, les autres textes */
+.wr-pop-n { padding: 5px 10px 1px; font-size: var(--f-sm); font-variant-numeric: tabular-nums; color: var(--ink-3); }
+.wr-pop-n strong { font-weight: 600; color: var(--ink); }
+.wr-item[aria-current] { background: var(--paper); font-weight: 600; color: var(--ink); }
 .wr-head { max-width: 340px; color: var(--ink-2); }
 .wr-head .wr-item-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wr-head.l2 { padding-left: 26px; }
@@ -133,6 +141,14 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 .wr-sizes button { height: 36px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--card); font-size: var(--f-sm); font-variant-numeric: tabular-nums; }
 .wr-sizes button:hover { border-color: var(--ink-3); }
 .wr-sizes button[aria-pressed="true"] { border-color: var(--teal-600); background: var(--teal-100); font-weight: 600; }
+/* Le style du paragraphe, au téléphone : chacun a son allure */
+.wr-styles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.wr-styles button { min-height: 48px; padding: 4px 1px; font-size: .92rem; white-space: nowrap; border: 1px solid var(--line-2); border-radius: 8px; background: var(--card); color: var(--ink); line-height: 1.2; }
+.wr-styles button[aria-pressed="true"] { border-color: var(--teal-600); background: var(--teal-100); }
+.wr-styles .wr-st-h1 { font-size: 1.1rem; font-weight: 700; }
+.wr-styles .wr-st-h2 { font-size: 1rem; font-weight: 700; }
+.wr-styles .wr-st-h3 { font-size: .9rem; font-weight: 700; }
+.wr-styles .wr-st-quote { font-family: var(--serif); font-style: italic; }
 /* Les couleurs du texte (une lettre d'encre) et du surligneur (un trait) */
 .wr-inks { display: flex; gap: 6px; padding: 2px 10px 6px; }
 .wr-inks button { position: relative; width: 32px; height: 32px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--card); color: var(--c); font-weight: 700; line-height: 1; }
@@ -257,6 +273,7 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 .wr-text figcaption { min-height: 1.3em; }
 .wr-text .wr-fig.bare figcaption::before { content: 'Ajouter une légende'; font-style: italic; color: var(--ink-3); opacity: .75; }
 .wr-text .wr-fig.bare figcaption { cursor: text; }
+@media (pointer: coarse) { .wr:not(.paged) .wr-text .wr-fig.bare figcaption { padding: 6px 0 12px; } }      /* assez haute pour le doigt */
 
 /* Notes de bas de page : l'appel est numéroté par le navigateur, la note s'ouvre dessous */
 .wr-text { counter-reset: wr-fn; }
@@ -278,7 +295,7 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 .wr-notes { margin-top: 30px; padding-top: 12px; border-top: 1px solid var(--line-2); font-family: var(--sans); }
 .wr-notes-h { margin: 0 0 6px; font-size: var(--f-sm); font-weight: 600; color: var(--ink-2); }
 .wr-notes ol { margin: 0; padding-left: 22px; font-size: var(--f-sm); line-height: 1.5; color: var(--ink-2); }
-.wr-notes .link-btn { font-weight: 400; text-align: left; text-decoration: none; color: inherit; }
+.wr-notes .link-btn { vertical-align: top; font-weight: 400; text-align: left; text-decoration: none; color: inherit; }
 .wr-notes .link-btn:hover { text-decoration: underline; }
 /* Sur la feuille, chaque note est au bas de sa page, comme elle s'imprimera */
 .wr.paged .wr-notes { margin: 0; padding: 0; border: none; }
@@ -308,7 +325,8 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 .wr-flip { display: none; flex: none; padding: 5px 10px; border-color: var(--line-2); background: var(--card); color: var(--ink); }
 .wr.small .wr-flip { display: inline-flex; align-items: center; gap: 5px; }
 .wr.small.paged .wr-flip { margin-left: auto; border-color: transparent; background: var(--ink); color: var(--cream); }
-.wr.small.paged :is(.wr-tools, .wr-hist, .wr-today, .wr-tbar) { display: none; }      /* la page A4 se regarde : rien à mettre en forme ici */
+.wr.small.paged .wr-hist { visibility: hidden; }
+.wr.small.paged :is(.wr-tools, .wr-today, .wr-tbar) { display: none !important; }      /* la page A4 se regarde : rien à mettre en forme ici */
 .wr-focus-out { display: none; padding: 5px 10px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--card); font-size: var(--f-xs); font-weight: 600; color: var(--ink-2); }
 
 /* Mode concentration : le texte seul */
@@ -383,68 +401,159 @@ body.wr-focus .wr-status:is(:hover, :focus-within) > * { opacity: 1; }
   .lib-go img { height: 104px; }
 }
 
-/* ---------- téléphone ---------- */
+/* ---------- plein écran : téléphone et tablette ----------
+   L'éditeur occupe exactement la partie visible de l'écran : ses barres n'y bougent jamais, le texte défile entre elles,
+   et le clavier ne recouvre ni la ligne qu'on écrit ni un bouton. */
+html.wr-full, html.wr-full body { overflow: hidden; }
+html.wr-full :is(.sidebar, .topbar, .tabbar, .fab, .colophon, .chrono-pill, #iosInstallBanner) { visibility: hidden !important; }
+html.wr-full .wr {
+  --side: 12px;
+  position: fixed; z-index: 170; top: var(--vv-top, 0px); left: 0; right: 0; height: 100vh; height: var(--vv-h, 100dvh); min-height: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); overflow: clip; background: var(--paper);
+}
+/* Un message passe sous la première ligne : en bas, il cacherait la barre d'outils et ce qu'on écrit */
+html.wr-full #toastBox { left: 50%; top: calc(var(--vv-top, 0px) + 60px + env(safe-area-inset-top)); bottom: auto; }
+html.wr-full .wr-top { position: relative; flex: none; margin: 0; padding: 6px var(--side); }
+html.wr-full .wr-top::after { left: 0; right: 0; }
+html.wr-full .wr-scroll { display: flex; flex-direction: column; position: relative; flex: 1 1 0; min-height: 0; padding: 0 var(--side); overflow: hidden auto; overscroll-behavior: contain; }
+html.wr-full .wr-scroll > * { flex: none; }
+html.wr-full .wr-stage { flex: 1 0 auto; }
+html.wr-full .wr.paged .wr-stage { margin-bottom: 40px; }
+html.wr-full .wr-status { position: static; margin: 0; padding: 8px var(--side) calc(8px + env(safe-area-inset-bottom)); }
+html.wr-full.kb .wr-status { padding-bottom: 8px; }
+html.wr-full .wr-line { gap: 4px; }
+html.wr-full .wr-back { width: 40px; height: 44px; justify-content: center; margin-left: -8px; padding: 0; }
+html.wr-full .wr-back span { display: none; }
+html.wr-full .wr-chap { display: grid; grid-template-columns: minmax(0, auto) 12px; flex: 0 1 auto; align-content: center; gap: 0 5px; height: 44px; padding: 0 6px; }
+html.wr-full .wr-chap-n { display: block; grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--f-xs); font-weight: 400; font-variant-numeric: tabular-nums; line-height: 1.3; color: var(--ink-3); }
+html.wr-full .wr-chap-t { line-height: 1.25; }
+#wrChapC:not(:empty) ~ #wrChapN .wr-chap-p { display: none; }        /* le chrono tourne : le temps et les mots, les pages sont dans le panneau du titre */
+/* La note de bas de page que l'on écrit : au-dessus de la barre, jamais sous le clavier */
+.wr-fntray { flex: none; order: 5; border-top: 1px solid var(--line-2); background: var(--card); }
+.wr-fntray:empty { display: none; }
+.wr-fntray .wr-fnbox { display: block; position: static; width: auto; max-height: calc(var(--vv-h, 100vh) * .38); padding: 10px 16px 4px; overflow: hidden auto; border: none; border-radius: 0; box-shadow: none; font-size: 1rem; }
+.wr-fntray .wr-fnact { margin-top: 4px; padding-top: 0; }
+.wr-fntray .wr-fnact button { min-height: 44px; }
+html.wr-full .wr-save { min-width: 108px; height: 38px; padding: 0 8px; }
+html.wr-full .wr-line .wr-btn { min-width: 38px; height: 44px; }
+html.wr-full .wr-hist .spare { display: none; }
+html.wr-full .wr-item { min-height: 44px; }
+html.wr-full .wr-item kbd { display: none; }
+/* Le défi en cours : un filet sous la première ligne, à la mesure du temps déjà écrit */
+html.wr-full .wr-goal { display: block; position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; height: 3px; transform: scaleX(var(--part, 0)); transform-origin: 0 50%; background: var(--teal-600); transition: transform .4s var(--ease); }
+/* Un tableau garde des colonnes lisibles : il défile sur le côté quand il n'y a pas la place */
+.wr:not(.paged) .wr-table { overflow-x: auto; }
+.wr:not(.paged) .wr-table:has(.wr-fnbox) { padding-bottom: 110px; }
+.wr:not(.paged) #wrSheet .wr-doc .wr-table table { min-width: calc(var(--wr-cols, 1) * 108px); }
+
 @media (max-width: 1099px) {
   .wr-vers { display: none; }          /* reste dans « … » et sous « Enregistrer » */
 }
+
+/* ---------- téléphone : la barre d'outils en bas, au-dessus du clavier ---------- */
 @media (max-width: 899px) {
   body.view-write .fab { opacity: 0; transform: translateY(16px); pointer-events: none; }
   /* La page « Mes textes » */
-  .lib-h { align-items: flex-start; }
+  .lib-h { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; }
+  .lib-h > div:first-child { display: contents; }
+  .lib-h .page-lead { grid-column: 1 / -1; grid-row: 2; }
+  .lib-a { grid-column: 2; grid-row: 1; }
   .lib-go img { height: 112px; }
   .lib-go-b { padding: 12px 16px 13px; }
   .lib-open { padding: 12px 4px 12px 15px; }
   .lib-row .btn { flex: none; }
-  /* Le texte ouvert prend tout l'écran, entre ses barres et celle du bas */
-  body.view-write.wr-open .topbar { display: none; }
-  body.view-write.wr-open .app-main { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
-  body.wr-open #viewWrite { padding-left: 8px; padding-right: 8px; }
-  .wr { min-height: calc(100vh - 80px); min-height: calc(100dvh - 80px); }
-  .wr-line { gap: 3px; }
-  .wr-back { margin-left: 0; padding: 0 6px; }
-  .wr-back span { display: none; }
-  .wr-chap { padding: 0 6px; }
-  .wr-save { min-width: 112px; margin-left: 3px; padding: 0 8px; }
-  .wr-tools { justify-content: space-between; overflow-x: auto; scrollbar-width: none; }
-  .wr-tools::-webkit-scrollbar { display: none; }
-  .wr-tools .wr-sep { display: none; }
-  .wr-tools .wr-btn, .wr-style { height: 38px; }
-  .wr-style { width: 84px; padding-left: 8px; }
-  .wr-t-image .wr-word, .wr-t-insert > span, .wr-t-insert > .ic-sm, .wr-item kbd { display: none; }
+
+  /* De haut en bas : la première ligne, la recherche, le texte, puis ce qu'un bouton ouvre, puis la barre */
+  html.wr-full .wr-top { display: contents; }
+  html.wr-full .wr-top::after { display: none; }
+  html.wr-full .wr-line { order: 1; flex: none; height: 52px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--line); touch-action: none; }
+  html.wr-full .wr-goal { top: calc(env(safe-area-inset-top) + 50px); bottom: auto; }
+  /* Rechercher sur une ligne, remplacer sur l'autre */
+  html.wr-full .wr-find { order: 2; flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 6px; margin: 0; padding: 8px 10px; border: none; border-bottom: 1px solid var(--line); border-radius: 0; }
+  html.wr-full .wr-find.hidden { display: none; }
+  html.wr-full .wr-find .form-control { min-height: 42px; }
+  html.wr-full .wr-find :is(#wrFindQ, .wr-find-n) { grid-area: 1 / 1; }
+  html.wr-full #wrFindQ::-webkit-search-cancel-button { display: none; }
+  html.wr-full .wr-find-n { align-self: center; justify-self: end; min-width: 0; padding-right: 11px; pointer-events: none; }
+  html.wr-full .wr-find :is(#wrFindR, [data-find]) { grid-row: 2; }
+  html.wr-full .wr-find [data-find="one"] { grid-column: 2 / 4; }
+  html.wr-full .wr-find [data-find="all"] span { display: none; }
+  html.wr-full .wr-find :is(.btn, .wr-btn) { min-width: 42px; height: 42px; padding: 0 10px; }
+  html.wr-full .wr-scroll { order: 3; padding: 0; background: #fffefb; }
+  html.wr-full .wr.paged .wr-scroll { padding: 0 8px; background: var(--paper); }
+  html.wr-full .wr-status { order: 4; padding-left: 14px; padding-right: 14px; font-size: var(--f-sm); }
+  html.wr-full .wr:not(.small.paged) .wr-status.calm, .wr-savedline, html.wr-full .wr-chars, html.wr-full .wr-status .wr-chrono, html.wr-full .wr-today { display: none; }
+  html.wr-full .wr-status:not(.calm) .wr-savedline { display: block; }
+  html.wr-full .wr:not(.small.paged) .wr-status #wrCount { display: none; }
+
+  html.wr-full .wr-banner { margin: 0; border-radius: 0; }
+  html.wr-full .wr:not(.paged) .wr-stage { display: flex; flex-direction: column; margin: 0; }
+  html.wr-full .wr:not(.paged) .wr-sheet { flex: 1 0 auto; min-height: 0; padding: 22px clamp(18px, 5.4vw, 60px) 38vh; border: none; }
+
+  html.wr-full .wr-tools {
+    order: 7; flex: none; justify-content: space-between; gap: 0; margin: 0; padding: 3px 4px calc(3px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line); background: var(--card); touch-action: none;
+  }
+  html.wr-full.kb .wr-tools { padding-bottom: 3px; }
+  .wr-tools > :is(.wr-sep, .wr-style), .wr-tools .wr-btn > :is(.ic-sm, .wr-word), .wr-t-insert > [aria-hidden]:first-child { display: none; }
   .wr-t-insert > .wr-small { display: block; }
-  .wr-tools .wr-btn.wide { padding: 0 5px; }
-  .wr-item { min-height: 42px; }
-  .wr-size-g { grid-template-columns: repeat(8, 30px); }
-  .wr-size-g button { height: 30px; }
-  /* Un tableau garde des colonnes lisibles : il défile sur le côté quand il n'y a pas la place */
-  .wr:not(.paged) .wr-table { overflow-x: auto; }
-  .wr:not(.paged) .wr-table:has(.wr-fnbox) { padding-bottom: 110px; }
-  .wr:not(.paged) #wrSheet .wr-doc .wr-table table { min-width: calc(var(--wr-cols, 1) * 108px); }
+  .wr-tools .wr-btn.on-h { display: inline-flex; }
+  .wr-tools .wr-btn, .wr-tools .wr-btn.wide { flex: 1 1 0; min-width: 0; height: 48px; flex-direction: column; gap: 4px; padding: 0; font-size: 1.06rem; }
+  .wr-tools .wr-btn > :first-child { height: 20px; line-height: 20px; }
+  .wr-tools .wr-btn[aria-expanded="true"] { background: var(--paper-2); }
+  .wr-cap { display: block; max-width: 100%; overflow: hidden; font: 500 clamp(.65rem, 2.95vw, .76rem)/1.2 var(--sans); white-space: nowrap; }
+  .wr-t-styles > [aria-hidden]:first-child { font-family: var(--serif); font-weight: 600; font-size: 1.2rem; }
+  .wr.finding :is(.wr-tools, .wr-tbar), .wr.small.paged .wr-tools { display: none !important; }
+
+  /* Ce qu'un bouton ouvre pousse le texte au lieu de le recouvrir ; depuis la première ligne, il en descend */
+  html.wr-full .wr-pop { position: static; order: 5; flex: none; width: auto; max-width: none; max-height: 44%; padding: 10px; border: none; border-top: 1px solid var(--line); border-radius: 0; background: var(--card); box-shadow: none; }
+  html.wr-full .wr-pop.from-top { position: absolute; z-index: 8; top: calc(env(safe-area-inset-top) + 52px); left: 0; right: 0; max-height: calc(100% - 52px - env(safe-area-inset-top)); padding: 6px; border-top: none; border-bottom: 1px solid var(--line-2); box-shadow: var(--shadow); }
+  html.wr-full.kb .wr-pop:not(.from-top) { max-height: 40%; }
+  .wr-pop:is([data-of="para"], [data-of="insert"]) { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .wr-pop[data-of="insert"] { grid-template-columns: repeat(3, 1fr); }
+  .wr-pop.hidden { display: none !important; }
+  .wr-pop:is([data-of="para"], [data-of="insert"]) :is(.wr-pop-sep, .wr-item-l) { display: none; }
+  .wr-pop:is([data-of="para"], [data-of="insert"]) .wr-item { flex-direction: column; justify-content: center; gap: 4px; min-height: 58px; padding: 4px 2px; border: 1px solid var(--line); border-radius: 8px; }
+  .wr-pop:is([data-of="para"], [data-of="insert"]) .wr-item-c { display: block; font-size: var(--f-xs); line-height: 1.2; text-align: center; }
+  .wr-pop:is([data-of="para"], [data-of="insert"]) .wr-item[aria-pressed="true"] { border-color: var(--teal-600); }
+  .wr-pop :is(.wr-text-p, .wr-signs, .wr-link) { width: auto; }
+  .wr-pop-h { max-width: none; }
+  .wr-head { max-width: none; }
   .wr-sizes > div { grid-template-columns: repeat(5, 1fr); }
-  .wr-tools .wr-t-note { gap: 3px; }
-  /* Barre du bas : les compteurs et l'objectif sur une ligne ; dessous, l'enregistrement s'il a un problème (sinon, le bouton suffit) */
-  .wr-savedline { order: 3; flex: 1 0 100%; }
-  .wr-savedline.calm { display: none; }
-  .wr-chars { display: none; }
-  .wr-today { margin-left: auto; }
-  .wr-status { bottom: calc(57px + env(safe-area-inset-bottom)); gap: 2px 12px; margin: 10px -8px 0; padding: 7px 12px; font-size: var(--f-xs); }
-  body.wr-focus .wr-status { bottom: 0; }
+  .wr-inks { gap: 8px; }
+  .wr-inks button { flex: 1 1 0; max-width: 52px; height: 38px; }
+  .wr-size { padding: 0; }
+  .wr-size-g { grid-template-columns: repeat(8, 34px); }
+  .wr-size-g button { height: 28px; }
+  .wr-size-g button:nth-child(n+41) { display: none; }      /* cinq lignes : le reste s'ajoute depuis le tableau */
+
+  /* Les barres d'un tableau et d'une image, juste au-dessus de la barre d'outils */
+  html.wr-full .wr-tbar { position: static; order: 6; flex: none; max-width: none; transform: none; justify-content: space-between; gap: 0; padding: 2px 6px; border: none; border-top: 1px solid var(--line); border-radius: 0; background: var(--card); box-shadow: none; }
+  html.wr-full .wr-tbar .wr-btn { height: 42px; }
+  .wr-tbar .wr-sep { display: none; }
+
+  /* Les pages A4 se regardent : pour écrire, un grand bouton ou un toucher sur le texte */
+  html.wr-full .wr.small.paged .wr-status { flex-wrap: nowrap; }
+  html.wr-full .wr-flip { min-height: 42px; padding: 0 20px; font-size: var(--f); }
   .wr-grid { grid-template-columns: 1fr; }
 }
-
-@media (max-width: 480px) {
-  .wr-tbar { gap: 0; }
-  .wr-tbar .wr-sep, .wr-t-figSwap { display: none; }
+/* Téléphone couché : les barres s'amincissent, le texte garde la place */
+@media (max-width: 899px) and (max-height: 480px) {
+  html.wr-full .wr-line { height: 42px; }
+  html.wr-full .wr-goal { top: calc(env(safe-area-inset-top) + 40px); }
+  html.wr-full .wr-pop.from-top { top: 42px; max-height: calc(100% - 42px); }
+  html.wr-full .wr-line :is(.wr-btn, .wr-back, .wr-chap) { height: 38px; }
+  html.wr-full .wr-chap-n, .wr-cap { display: none; }
+  .wr-tools .wr-btn, .wr-tools .wr-btn.wide { height: 36px; }
 }
-/* Petits téléphones : les flèches des menus s'effacent, pour que chaque commande reste à l'écran */
-@media (max-width: 400px) {
-  .wr-tools .wr-btn[aria-expanded] { padding: 0 5px; }
-  .wr-tools .wr-btn[aria-expanded] > .ic-sm { display: none; }
+/* Petits téléphones : la première ligne se serre pour laisser le titre lisible */
+@media (max-width: 380px) {
+  html.wr-full .wr-line { gap: 0; padding: 0 6px 0 8px; }
+  html.wr-full .wr-save { min-width: 98px; padding: 0 4px; font-size: var(--f-sm); }
+  html.wr-full .wr-line .wr-btn { min-width: 34px; }
+  .wr-tbar .wr-t-figSwap { display: none; }
 }
-@media (max-width: 350px) {
-  .wr-t-note .wr-word { display: none; }
-  .wr-style { width: 76px; }
-}
+@media (max-width: 340px) { html.wr-full .wr-chap-p { display: none; } }
 
 /* ---------- impression du texte (Exporter, PDF ou impression) ---------- */
 #wrPrint { display: none; }

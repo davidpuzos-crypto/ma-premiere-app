@@ -5,6 +5,7 @@
      outline.js  du document au plan : où sont les chapitres ?
      docx.js     lecture locale des documents (Word, LibreOffice, LaTeX, texte collé)
      defis.js    la page « Défis » : le défi du jour, son chrono, la semaine, les réglages
+     ecran.js    la partie visible de l'écran quand le clavier du téléphone est ouvert
      projets.js  plusieurs écrits dans le même compte : où chacun se range, les onglets, « Mes projets »
      chrono.js   les calculs du chrono et du défi quotidien
      agenda.js   plus bas sur cette page : le mois, le jour choisi, les pauses, l'envoi vers un autre agenda
@@ -58,7 +59,7 @@ import {
   dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, weekday, mondayOf,
   nthWritingDay, pagesOn, hasNotes, streak, bestStreak,
   forecast, weeklyPages, bestWeek, spanWords, schedule, normalizeTitle, normalizeFull, titleScore, clamp, distribute,
-  parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, hasJoker, jokerOn, jokersInWeek, elsewhereOn, entryKind, kindTag, isPauseKind,
+  parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, hasJoker, jokerOn, jokersInWeek, entryKind, kindTag, isPauseKind,
   isActiveDay, weeklyChallenge, writtenOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates,
 } from './core.js';
 import { createAgenda, fmtDuration, fmtHour, sayWhen } from './agenda.js';
@@ -67,6 +68,7 @@ import {
   createProjects, FIRST, MAX_PROJECTS, MAX_BYTES, PROJECT_FIELDS, projectIds, lastOpen, openRaw, closeRaw, joinRaw, overlay, fieldPaths,
   isBlank, totalsOf, projectNames, elsewhereOf,
 } from './projets.js';
+import { watchScreen } from './ecran.js';
 import { cleanDaily, cleanChrono, daysOf, secondsOn } from './chrono.js';
 import { parseDocumentFile, parsePasted, analyzePdf, parseProjectFiles } from './docx.js';
 import { parseLink, gdocKey, dispositionName, shortHash } from './links.js';
@@ -102,7 +104,7 @@ window.__jdbVersion = APP_VERSION;
     sessionStorage.setItem('jdb_heal', String(n + 1));
   } catch { return; }
   window.__jdbHealing = true;
-  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'projets.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'ics.js'];
+  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'ics.js'];
   Promise.all(files.map(u => fetch(u, { cache: 'reload' }).catch(() => {}))).then(() => location.reload());
   throw new Error('Mise à jour en cours : la page va se recharger.');
 })();
@@ -2204,14 +2206,13 @@ function checkMilestones(progress) {
   // Pas d'annonce (ni d'écriture) sur la base d'un cache local peut-être périmé :
   // on attend la confirmation du serveur (onServerSynced relance la vérification).
   if (!_serverSynced) return;
-  [25, 50, 75, 100].forEach(ms => {
-    if (progress >= ms && !state.milestones[ms]) {
-      state.milestones[ms] = true;
-      saveNow();
-      if (ms === 100) launchConfetti(160);
-      toast(milestoneLine(ms), 'success', { duration: 6500 });
-    }
-  });
+  const fresh = [25, 50, 75, 100].filter(ms => progress >= ms && !state.milestones[ms]);
+  if (!fresh.length) return;
+  for (const ms of fresh) state.milestones[ms] = true;
+  saveNow();
+  const top = fresh[fresh.length - 1];           // plusieurs d'un coup (un document importé) : seule la plus haute se dit
+  if (top === 100) launchConfetti(160);
+  announce(milestoneLine(top), 'success', { duration: 6500 });
 }
 
 /** Objectif du jour atteint, paliers de série : une seule annonce par jour. */
@@ -2227,11 +2228,11 @@ function checkDailyGoal() {
   // (déjà visible dans le bandeau « Aujourd'hui »).
   if (done > 0 && done >= _lastForecast.dailyGoal && !lsGet(goalKey)) {
     lsSet(goalKey, '1');
-    if (!streakStep) toast('Objectif du jour atteint.', 'success', { key: 'cheer' });
+    if (!streakStep) announce('Objectif du jour atteint.', 'success', { key: 'cheer' });
   }
   if (streakStep) {
     lsSet(streakKey, '1');
-    toast(streakLine(s.count), 'success', { key: 'cheer', duration: 6000 });
+    announce(streakLine(s.count), 'success', { key: 'cheer', duration: 6000 });
   }
   checkDefi();
 }
@@ -2259,16 +2260,18 @@ function launchConfetti(count) {
 /* ============================================================
    TOAST — message bref, avec action facultative (« Annuler »)
    opts : { key, action: { label, fn }, duration }
-   Un message de même « key » remplace le précédent.
+   Un seul à la fois : celui qui arrive prend la place du précédent, sauf si celui-ci attend un geste
+   (« Annuler ») ; un message de même « key » remplace toujours le sien.
 ============================================================ */
 function toast(msg, type, opts = {}) {
   const box = document.getElementById('toastBox');
-  if (opts.key) box.querySelectorAll('.toast').forEach(e => { if (e.dataset.key === opts.key) e.remove(); });
+  box.querySelectorAll('.toast').forEach(e => { if ((opts.key && e.dataset.key === opts.key) || !e.querySelector('.toast-act')) e.remove(); });
   const el = document.createElement('div');
   el.className = 'toast ' + (type || '');
   el.setAttribute('role', 'status');
   if (opts.key) el.dataset.key = opts.key;
   if (opts.undo) el.dataset.undo = '1';
+  if (opts.news) el.dataset.news = '1';
   if (type === 'success' || type === 'warn') el.insertAdjacentHTML('afterbegin', icon(type === 'warn' ? 'alert' : 'check'));
   const span = document.createElement('span');
   span.textContent = typo(msg); // pas de « : » ni de « ? » rejeté seul à la ligne
@@ -2287,6 +2290,26 @@ function toast(msg, type, opts = {}) {
     setTimeout(() => el.remove(), 300);
   }, opts.duration || (opts.action ? 7000 : 3200));
   return el;
+}
+
+/**
+ * Une nouvelle que personne n'a demandée (étape franchie, encouragement reçu, promo ouverte) : elle attend son tour.
+ * Jamais deux à la fois, jamais par-dessus une fenêtre ni pendant que l'on écrit en plein écran sur un téléphone.
+ */
+const _news = [];
+let _newsT = null;
+function announce(msg, type, opts = {}) {
+  const same = opts.key ? _news.findIndex(n => n.opts.key === opts.key) : -1;
+  if (same >= 0) _news.splice(same, 1);
+  _news.push({ msg, type, opts });
+  tellNext();
+}
+function tellNext() {
+  clearTimeout(_newsT);
+  if (!_news.length) return;
+  const busy = document.querySelector('#toastBox .toast, .modal-overlay:not(.hidden)') || document.documentElement.classList.contains('wr-full');
+  if (!busy) { const n = _news.shift(); toast(n.msg, n.type, { ...n.opts, news: true }); }
+  if (_news.length) _newsT = setTimeout(tellNext, 900);
 }
 
 /** Charge un script externe à la demande (image de partage…). */
@@ -2551,7 +2574,7 @@ function checkDefi() {
   state.defis.won = [...state.defis.won, d.week].slice(-120);
   saveDebounced();
   defis.render();
-  toast(typo(`Défi de la semaine relevé : ${d.text.charAt(0).toLowerCase()}${d.text.slice(1)}.`), 'success', { key: 'defi', duration: 6000 });
+  announce(`Défi de la semaine relevé : ${d.text.charAt(0).toLowerCase()}${d.text.slice(1)}.`, 'success', { key: 'defi', duration: 6000 });
 }
 
 function deleteNote(k, i) {
@@ -3556,7 +3579,8 @@ async function handleDocxFile(file, handle = null) {
   _reading++;
   setDocxError('');
   setDocxBusy(true);
-  const busy = toast(`Lecture de ${trunc(file.name, 40)}…`, '', { key: 'docx', duration: 300000 });
+  const rank = _fileCount > 1 ? `${_fileCount - _fileQueue.length} sur ${_fileCount} : lecture` : 'Lecture';
+  const busy = toast(`${rank} de ${trunc(file.name, 40)}…`, '', { key: 'docx', duration: 300000 });
   try {
     routeDocument(await readDocument(file, readOptions(file.name, busy)), file, handle);
   } catch (e) {
@@ -3571,6 +3595,7 @@ async function handleDocxFile(file, handle = null) {
     showDocxFailure(DOC_ERRORS[e && e.code] || 'Lecture impossible de ce fichier.');
   } finally {
     _reading--;
+    if (!_fileQueue.length) _fileCount = 0;
     setDocxBusy(false);
     busy.remove();
     setTimeout(nextQueued, 600);
@@ -3581,6 +3606,7 @@ async function handleDocxFile(file, handle = null) {
    chapitres Markdown), ils sont assemblés en un seul document. Sinon ce sont des documents distincts
    (un fichier par chapitre) : ils sont lus l'un après l'autre, chacun avec son aperçu s'il en faut un. */
 let _fileQueue = [];
+let _fileCount = 0;  // documents déposés ensemble : « 1 sur 3 » pendant qu'on les lit
 let _reading = 0;    // lectures en cours : la file n'avance pas tant qu'un fichier est encore en train d'être lu
 
 /** list : FileList, ou [{ file, handle }]. */
@@ -3600,7 +3626,7 @@ async function handleDocxFiles(list) {
     return;
   }
   _fileQueue = items.slice(1);
-  toast(`${items.length} fichiers : ils sont lus l'un après l'autre.`, '', { duration: 5000 });
+  _fileCount = items.length;
   handleDocxFile(items[0].file, items[0].handle);
 }
 
@@ -4371,7 +4397,7 @@ function applyDocx(m, quick) {
   // Le suivi venait de l'éditeur : un document synchronisé à la main redevient la source (une seule à la fois)
   if (writerOn()) {
     state.writer.on = false;
-    toast('Votre suivi vient de nouveau de votre document. Pour compter ce que vous écrivez dans le Journal : onglet « Écrire », bouton « … », « D\'où vient mon suivi ».', '', { key: 'src-doc', duration: 12000 });
+    announce('Vos pages viennent de nouveau de votre document. Pour compter ce que vous écrivez ici : « Écrire », puis « Changer » sous la liste de vos textes.', '', { key: 'src-doc', duration: 12000 });
   }
   saveNow();
   _syncUndo = logged ? { t: logged.t, fn: undo } : null;   // après l'enregistrement, qui périme les annulations précédentes
@@ -6407,6 +6433,7 @@ function loadWriter() {
       away: ch => _others.some(o => o.s.chapters.some(c => c.id === ch)),      // il est dans le plan d'un autre projet
       bookTitle: () => state.documentTitle || '',
       kind: () => W().type,
+      clock: () => defis.toggle(),
       conf: () => state.writer,
       saveConf() { saveDebounced(); renderPrimary(); renderLive(); },
       today: todayKey,
@@ -6649,7 +6676,7 @@ const promo = createPromo({
   visible: () => _view === 'promo',
   setView: v => { if (_view !== v) setView(v); },
   heatmap: (heat, weeks) => heatmapHTML(heat, {}, { weeks, today: todayKey(), goal: 1, since: null }),
-  ui: { esc, fmt1, relDay, setText, setHTML, toast, openModal, closeModal, icon },
+  ui: { esc, fmt1, relDay, setText, setHTML, toast, announce, openModal, closeModal, icon },
   // La promo n'apparaît que si elle est ouverte (règles de sécurité en place)
   onChange(available, member, canShare, feed) {
     document.getElementById('viewTabs').classList.toggle('hidden', !available);
@@ -6673,8 +6700,8 @@ function introducePromo() {
   if (lsGet(key)) return;
   lsSet(key, '1');
   if (!newsRead()) return; // l'annonce de mise à jour va la présenter
-  toast(`La promo est ouverte : voyez où en sont les autres ${W().whos}.`, '', {
-    key: 'promo-intro', duration: 10000, action: { label: 'Découvrir', fn: () => setView('promo') },
+  announce(`Voyez où en sont les autres ${W().whos}. Personne ne vous voit tant que vous ne rejoignez pas la promo.`, '', {
+    key: 'promo-intro', duration: 10000, action: { label: 'Aller voir', fn: () => setView('promo') },
   });
 }
 
@@ -7037,7 +7064,11 @@ function stickSide() {
   });
 }
 stickSide();
-window.addEventListener('resize', () => { stickSide(); fitTitle(); });
+watchScreen();
+/* Le clavier d'un téléphone change la hauteur de la page, jamais sa largeur : rien à redessiner dans ce cas. */
+const onWider = fn => { let w = window.innerWidth; window.addEventListener('resize', () => { if (window.innerWidth !== w) { w = window.innerWidth; fn(); } }); };
+window.addEventListener('resize', stickSide);
+onWider(fitTitle);
 
 /* Coller son document n'importe où dans la page (hors d'un champ de saisie) : même effet que le déposer.
    En dessous de 150 mots, ce n'est pas un manuscrit : on laisse le navigateur faire. */
@@ -7053,7 +7084,7 @@ document.addEventListener('paste', e => {
   e.preventDefault();
   importPasted(cd.getData('text/html'), text);
 });
-window.addEventListener('resize', () => { if (_loaded) scheduleJournalRender(); });
+onWider(() => { if (_loaded) scheduleJournalRender(); });
 
 // Bouton flottant (mobile) : visible seulement quand celui de la page ne l'est plus
 if ('IntersectionObserver' in window) {
@@ -7082,6 +7113,7 @@ onAuthStateChanged(auth, (user) => {
   } else {
     stopSync();
     currentUser = null;
+    _news.length = 0;
     state = defaultState();
     if (_lastUid) notePlace('', false);          // déconnexion, compte supprimé : la personne suivante arrive sur l'accueil
     document.getElementById('authEmail').value    = '';

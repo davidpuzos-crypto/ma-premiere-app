@@ -591,7 +591,8 @@ const round2 = v => Math.round(v * 100) / 100;
 /**
  * La mesure d'un texte : { words, chars, notes, pages, solid, total, heads, breaks, empty }.
  *   pages   longueur du texte en pages (2,6 : il s'arrête aux six dixièmes de la troisième page)
- *   solid   la même sans le blanc laissé par les sauts de page : ce que le journal compte comme écrit
+ *   solid   la même sans le blanc laissé par les sauts de page ni la hauteur des images : ce que le journal compte
+ *           comme écrit (une photo allonge le chapitre, elle n'atteint pas l'objectif du jour à votre place)
  *   total   nombre de pages entières qu'il occupe
  *   heads   ses titres : [{ level, title, id, at: position en pages, block: rang du paragraphe }]
  *   breaks  où s'ouvre chaque page à partir de la deuxième : [rang du paragraphe, ligne, lignes du paragraphe]
@@ -637,9 +638,10 @@ export function measure(doc, layout, opts = {}) {
   });
   const lay = layoutPages(blocks, heads.length, S.page);
   heads.forEach((h, i) => { h.at = lay.starts[i]; });
+  const pics = list.reduce((sum, p) => sum + (p.kind === 'figure' ? figSize(S, p.node.attrs).h + S.figure.sb : 0), 0) / (S.page.h - S.page.mt - S.page.mb);
   return {
     words, chars, notes,
-    pages: round2(lay.end), solid: round2(Math.max(0, lay.end - lay.gap)), total: lay.total, heads,
+    pages: round2(lay.end), solid: round2(Math.max(0, lay.end - lay.gap - pics)), total: lay.total, heads,
     breaks: lay.breaks.filter(b => b[0] >= lead).map(b => [b[0] - lead, b[1], b[2]]),
     empty: false,
   };

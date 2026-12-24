@@ -1195,6 +1195,10 @@ button.book:hover .book-fill { background: var(--saf-400); }
   padding: 26px 28px 22px; border-radius: var(--r-lg); background: var(--card); text-align: left; box-shadow: var(--shadow); animation: pop .18s var(--ease);
 }
 @keyframes pop { from { opacity: 0; transform: translateY(8px); } }
+/* Clavier du téléphone ouvert : la fenêtre tient dans ce qui reste de l'écran, ses boutons au-dessus de lui (ecran.js) */
+html.kb .modal-overlay { top: var(--vv-top, 0px); bottom: auto; height: var(--vv-h, 100%); }
+html.kb .modal-overlay .modal { max-height: 100%; }
+html.kb :is(.tabbar, .fab, #iosInstallBanner) { display: none; }
 .modal-wide { max-width: 590px; }
 .modal-photo { display: block; width: calc(100% + 56px); max-width: none; height: 150px; margin: -26px -28px 20px; object-fit: cover; background: var(--teal-700); }
 .modal-xl { max-width: 800px; }
@@ -1396,6 +1400,7 @@ body.signed-out #toastBox { left: 50%; max-width: calc(100vw - 28px); }
 .toast.warn { background: var(--bord); }
 .toast.warn > .ic { color: #fff; }
 .toast.out { animation: toastOut .2s ease forwards; }
+html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en plein écran : la nouvelle s'efface */
 .toast-act { pointer-events: auto; flex: none; margin-left: 4px; padding: 4px 11px; border-radius: 6px; border: 1px solid rgba(251,243,226,.4); background: transparent; color: var(--cream); font-size: var(--f-sm); font-weight: 600; }
 .toast-act:hover { background: rgba(251,243,226,.14); }
 @keyframes toastIn { from { opacity: 0; transform: translateY(10px); } }
@@ -1572,6 +1577,7 @@ body.signed-out #toastBox { left: 50%; max-width: calc(100vw - 28px); }
   body.has-ios-banner .fab { bottom: calc(150px + env(safe-area-inset-bottom)); }
   #toastBox { left: 50%; bottom: calc(134px + env(safe-area-inset-bottom)); width: calc(100vw - 24px); max-width: none; align-items: stretch; }
   body.signed-out #toastBox { bottom: 20px; }
+  html.kb #toastBox { top: calc(var(--vv-top, 0px) + 60px); bottom: auto; }        /* en haut : en bas, il couvrirait le champ où l'on écrit */
   .toast { max-width: none; }
   .colophon { padding: 28px 16px 18px; }
   .ios-install-banner { left: 10px; right: 10px; bottom: calc(70px + env(safe-area-inset-bottom)); }

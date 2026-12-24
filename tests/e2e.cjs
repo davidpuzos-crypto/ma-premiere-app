@@ -1939,7 +1939,9 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     await flush(page);
     d = await docOf(page, 'u_vie2');
     ch = expected();
-    assert.equal((await toasts(page)).some(t => /Défi de la semaine relevé/.test(t)), ch.done);
+    // La confirmation d'abord ; la nouvelle du défi attend son tour
+    if (ch.done) await page.waitForFunction(() => /Défi de la semaine relevé/.test(document.getElementById('toastBox').textContent));
+    else assert.equal((await toasts(page)).some(t => /Défi de la semaine relevé/.test(t)), false);
     assert.deepEqual(d.defis.won, ch.done ? [ch.week] : []);
     await openAgenda(page);
     assert.equal(await page.locator('#dfWeek .df-wk.won').count(), ch.done ? 1 : 0);
@@ -2754,7 +2756,7 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     const txt = (await toasts(m.page)).join('|');
     assert.match(txt, /Hypothèse Fragile et <i>Note<\/i> de bas de page vous encouragent/, 'les pseudonymes sont affichés tels quels');
     assert.equal(await m.page.locator('.toast i').count(), 0);
-    assert.ok(!/La promo est ouverte/.test(txt), 'pas de présentation pour quelqu\'un qui y est déjà');
+    assert.ok(!/Voyez où en sont/.test(txt), 'pas de présentation pour quelqu\'un qui y est déjà');
     await m.page.click('.view-tab[data-view="promo"]');
     await m.page.waitForFunction(() => /2 encouragements cette semaine/.test(document.getElementById('promoMe').textContent));
     await m.page.goto(BASE);
@@ -2771,14 +2773,14 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     // Pas encore dans la promo : son ouverture est signalée, une seule fois
     const n = await newPage(browser, { user: { uid: 'u_curieux', email: 'curieux@example.com' }, store: { 'users/u_curieux/thesis/main': V1_DOC, ...PROMO_STORE }, config: { promo: true } });
     await n.page.goto(BASE);
-    await n.page.waitForSelector('.toast >> text=La promo est ouverte');
-    await n.page.click('.toast >> text=Découvrir');
+    await n.page.waitForSelector('.toast >> text=Personne ne vous voit tant que');
+    await n.page.click('.toast >> text=Aller voir');
     await n.page.waitForSelector('#viewPromo:not(.hidden)');
     await n.page.waitForSelector('.rank-item');
     await n.page.goto(BASE);
     await n.page.waitForSelector('#viewTabs:not(.hidden)');
     await n.page.waitForTimeout(700);
-    assert.ok(!/La promo est ouverte/.test((await toasts(n.page)).join('|')));
+    assert.ok(!/Personne ne vous voit/.test((await toasts(n.page)).join('|')));
     assert.deepEqual(n.page._errors, []);
     await n.ctx.close();
   });
@@ -3818,10 +3820,10 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
       first.arrayBuffer = () => new Promise(done => setTimeout(() => done(read()), 1300));
       window.handleDocxFiles([first, new File([bin(b)], 'discussion.docx')]);
     }, { a: fs.readFileSync(FIX('these.docx')).toString('base64'), b: fs.readFileSync(FIX('discussion.docx')).toString('base64') });
+    await page.waitForFunction(() => /1\s+sur\s+2\s*: lecture de these\.docx/.test(document.getElementById('toastBox').textContent));
     [sum] = await preview();
     assert.equal(await page.textContent('#docxError'), '', 'le second fichier n\'a pas été lu avant la fin du premier');
     assert.match(sum, /^these\.docx : /);
-    assert.match((await toasts(page)).join('|'), /2 fichiers : ils sont lus l'un après l'autre/);
     await page.click('#docxApply');
     await page.waitForSelector('.chapter-card');
     await page.waitForFunction(() => /^discussion\.docx/.test(document.getElementById('docxSummary').textContent) && !document.getElementById('docxStep2').classList.contains('hidden') && !document.getElementById('docxModal').classList.contains('hidden'), null, { timeout: 15000 });
@@ -4196,7 +4198,7 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
   const edTables = page => page.$$eval('#viewWrite .wr-text .wr-table', ts => ts.map(t => [...t.querySelectorAll('tr')].map(r => [...r.cells].map(c =>
     (c.localName === 'th' ? '#' : '') + (c.colSpan > 1 || c.rowSpan > 1 ? `<${c.colSpan},${c.rowSpan}>` : '') + [...c.querySelectorAll('p')].map(x => x.textContent).join('/')).join(' | ')).join('\n')));
 
-  await test('Éditeur : premier passage, choix du stockage, écrire, compter, retrouver son texte', async () => {
+  await test('Éditeur : premier passage sans question, écrire, compter, retrouver son texte', async () => {
     const uid = 'u_ed1';
     const key = `users/${uid}/thesis/main`;
     const { ctx, page } = await newPage(browser, { user: { uid, email: 'ecrit@example.com' }, store: { [key]: ED_PLAN() } });
@@ -4204,12 +4206,13 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     await page.waitForSelector('#appScreen:not(.hidden)');
     await page.waitForSelector('#tdPrimary');
     await openEditor(page);
-    // Premier passage : une seule question, où garder les textes
-    await page.waitForSelector('#wrStoreModal:not(.hidden)');
-    assert.equal(await page.$eval('input[name="wrStore"]:checked', el => el.value), 'account');
-    await page.click('#wrStoreModal .btn-primary');
+    // Premier passage : aucune fenêtre, on peut écrire ; un bandeau dit où va le texte, et comment le garder ailleurs
     await edReady(page);
+    assert.equal(await page.isVisible('#wrStoreModal'), false);
+    assert.match(await page.textContent('#wrBanner'), /s'enregistre tout seul, dans votre compte\. Aucun autre membre n'y a accès\./);
     await page.screenshot({ path: path.join(SHOTS, 'editeur-vide.png') });
+    await page.click('#wrBanner button:has-text("D\'accord")');
+    assert.equal(await page.isVisible('#wrBanner'), false);
     assert.equal(await page.$eval('#wrTitle', el => el.textContent), 'Introduction');
     await page.click('#viewWrite .wr-text');
     await page.keyboard.type('Bonjour le monde.');
@@ -4774,7 +4777,7 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
       assert.match(JSON.stringify(await block(0)), /É/);
 
       // Une note de bas de page : la touche se voit, on écrit, on termine ; elle s'ouvre et se supprime depuis le bas du texte
-      assert.equal((await page.textContent('#wrTools [data-tool="note"]')).trim(), 'Note');
+      assert.match(await page.textContent('#wrTools [data-tool="note"]'), /Note/);
       await edSelect(page, 2, 'paragraphe', true);
       await tool('note');
       await page.waitForSelector('.wr-fnbox');
@@ -5093,7 +5096,7 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
 
     // 3. Les titres du texte, sous son nom : on y va d'un clic, et on y revient plus tard
     await page.click('#wrChap');
-    assert.equal(await page.locator('#wrPop .wr-head').count(), 12);
+    assert.equal(await page.locator('#wrPop').locator('.wr-head.l1, .wr-head.l2, .wr-head.l3').count(), 12);
     await page.click('.wr-head:has-text("Point 4.1")');
     assert.equal(await line(), 'Point 4.1');
     c = await caret();
@@ -5325,6 +5328,8 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.goto(BASE);
     await page.waitForSelector('#tdPrimary');
     await openEditor(page);
+    await edReady(page);
+    await page.click('#wrBanner button:has-text("Le garder ailleurs")');
     await page.waitForSelector('#wrStoreModal:not(.hidden)');
     await page.check('input[name="wrStore"][value="device"]');
     await page.screenshot({ path: path.join(SHOTS, 'editeur-stockage.png') });
@@ -5482,8 +5487,6 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const plan0 = written(await docOf(page, uid));
     // L'éditeur s'ouvre sans rien changer au suivi : il pose la question
     await openEditor(page);
-    await page.waitForSelector('#wrStoreModal:not(.hidden)');
-    await page.click('#wrStoreModal .btn-primary');
     await edReady(page);
     assert.match((await page.textContent('#wrBanner')).replace(/\u00A0/g, ' '), /Votre suivi vient aujourd'hui de votre document « these\.docx »/);
     await page.screenshot({ path: path.join(SHOTS, 'editeur-source.png') });
@@ -5499,6 +5502,9 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await flush(page);
     d = await docOf(page, uid);
     assert.deepEqual([d.writer.on, written(d), dayOf(d)], [false, plan0, 0]);
+    // La question réglée, le bandeau dit une fois où va le texte
+    assert.match(await page.textContent('#wrBanner'), /s'enregistre tout seul, dans votre compte/);
+    await page.click('#wrBanner button:has-text("D\'accord")');
     assert.equal(await page.isVisible('#wrBanner'), false);
 
     // Plus tard, depuis « Mes textes » : le suivi passe aux textes écrits ici
@@ -5529,7 +5535,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
 
     // Un document synchronisé à la main redevient la source : une seule à la fois, jamais les deux
     await sendDocx(page, 'these_v2.docx', 'these.docx');
-    await toastSeen(page, /Votre suivi vient de nouveau de votre document/);
+    await toastSeen(page, /Vos pages viennent de nouveau de votre document/);      // après le bilan de la synchro
     await flush(page);
     d = await docOf(page, uid);
     assert.equal(d.writer.on, false);
@@ -5683,11 +5689,11 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.evaluate(() => { window.__fbHang = true; });
     await typeAtEnd(page, ' Première phrase sans réponse.');
     await page.keyboard.press('Control+s');
-    await toastSeen(page, /Enregistré sur cet appareil/);
+    await toastSeen(page, /Enregistré ici, envoi en cours/);
     await typeAtEnd(page, ' Seconde phrase sans réponse.');
     await page.waitForTimeout(950);
     assert.match(JSON.stringify((await edRec(page, uid, 'c1')).doc), /Première phrase sans réponse\..*Seconde phrase sans réponse\./);
-    assert.equal((await page.textContent('#wrSaved')).trim(), 'Enregistré sur cet appareil');
+    assert.equal((await page.textContent('#wrSaved')).trim(), 'Enregistré');
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });
@@ -5968,8 +5974,15 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.ok(small.k > 0.7 && small.k < 1, `échelle ${small.k}`);
     assert.deepEqual([small.lines, small.out], [full.lines, []]);
     assert.equal(await page.getAttribute('#viewWrite .wr-text', 'contenteditable'), 'true');
-    // 5. Téléphone : la page entière tient dans la largeur ; on la regarde, on la touche pour écrire, « A4 » y revient
+    // 5. Téléphone : le texte coule à la largeur de l'écran, prêt à écrire, avec un repère à chaque page
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForFunction(() => !document.querySelector('.wr-leaf') && document.querySelectorAll('.wr-mark').length >= 3);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+    assert.ok(await page.isVisible('#wrTop .wr-tools'));
+    assert.ok(await page.$eval('#viewWrite .wr-text p', p => parseFloat(getComputedStyle(p).fontSize)) >= 16, 'lisible sans agrandir');
+    // Les vraies feuilles sont à un geste : la page entière tient dans la largeur, avec les mêmes lignes ; on la touche pour écrire là
+    await edMenu(page, 'Voir les pages A4');
+    await page.waitForSelector('#wr.paged .wr-leaf');
     const phone = await shown();
     assert.ok(phone.k > 0.4 && phone.k < 0.5, `échelle ${phone.k}`);
     assert.deepEqual([phone.lines, phone.out], [full.lines, []]);
@@ -5982,11 +5995,6 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.match(await page.textContent('#viewWrite .wr-text h2'), /ici /, 'on écrit là où l\'on a touché');
     assert.ok(await page.isVisible('#wrTop .wr-tools'));
     assert.equal(await page.$$eval('.wr-leaf', l => l.length), 0);
-    assert.ok(await page.$$eval('.wr-mark', l => l.length) >= 3, 'un repère à chaque page');
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
-    await page.click('#wrFlip');
-    await page.waitForSelector('#wr.paged .wr-leaf');
-    assert.deepEqual((await shown()).out, []);
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });
@@ -6062,13 +6070,13 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     }, [uid, key]);
     await page.reload();
     await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading)');
-    await page.click('.tabbar [data-view="write"], nav [data-view="write"]:visible');
-    await edOpen(page);
-    // Déjà écrit, le texte s'ouvre sur sa page A4, tout entière à l'écran ; un toucher ouvre l'écriture
+    // Rechargée, la page rouvre le texte où l'on était, prêt à écrire ; la page A4, tout entière à l'écran, est à un geste
+    await edReady(page);
+    await edMenu(page, 'Voir les pages A4');
     await page.waitForSelector('#wr.small.paged .wr-leaf');
     assert.equal(await page.getAttribute('#viewWrite .wr-text', 'contenteditable'), 'false');
     assert.ok(await overflow() <= 0, `débordement : ${await overflow()} px`);
-    await page.click('#viewWrite .wr-text p >> nth=0');
+    await page.click('#wrFlip');
     await edReady(page);
     await edList(page);
     await edOpen(page, 'Méthodologie');
@@ -6083,7 +6091,6 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.evaluate(u => window.__fbStore.set(`users/${u}/texts/c3`, { v: 1, body: JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Le texte se lit de nouveau.' }] }] }), w: 6, c: 27, at: Date.now(), rev: 8, dev: 'autre', title: 'Méthodologie', vers: [] }), uid);
     if (await page.isVisible('#wrBanner >> text=Réessayer')) await page.click('#wrBanner >> text=Réessayer').catch(() => {});
     await page.waitForFunction(() => /se lit de nouveau/.test(document.querySelector('#viewWrite .wr-text').textContent));
-    await page.click('#wrFlip');
     await edReady(page);
     assert.equal(await page.isVisible('#wrBanner >> text=ne peut pas être lu ici'), false);
     await edList(page);
@@ -6132,13 +6139,17 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.click('#cmWrite');
     await reads(/gare de Metz/);
     assert.equal(await page.isVisible('#chapterMenuModal'), false);
-    await tab('write');
+    // Au téléphone, le texte prend tout l'écran : la flèche du haut ramène à « Mes textes », où les onglets sont de nouveau là
+    if (tel) assert.equal(await page.isVisible('.tabbar'), false);
+    const toList = () => (tel ? page.click('#wrTop .wr-back') : tab('write'));
+    await toList();
     await page.waitForSelector('#wrLib:not(.hidden) .lib-row');
     assert.deepEqual([await hash(), await page.textContent('#wrLib h1')], ['#ecrire', 'Mes textes']);
     await page.goBack();
     await reads(/gare de Metz/);
 
     // 3. Une fenêtre ouverte : « Retour » la ferme, et l'on reste où l'on était
+    if (tel) { await toList(); await page.waitForSelector('#wrLib:not(.hidden) .lib-row'); }
     await tab('agenda');
     await page.waitForSelector('#viewAgenda:not(.hidden) .ag-cell');
     assert.deepEqual([await hash(), await active()], ['#agenda', ['agenda']]);
@@ -6149,6 +6160,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForSelector('#calendarModal', { state: 'hidden' });
     assert.deepEqual([await hash(), await page.isVisible('#viewAgenda')], ['#agenda', true]);
     await page.goBack();
+    if (tel) { await page.waitForSelector('#wrLib:not(.hidden) .lib-row'); await page.goBack(); }
     await reads(/gare de Metz/);
 
     // 4. Rechargée, la page rouvre le texte où l'on était ; une adresse inconnue ouvre l'accueil
@@ -6192,7 +6204,10 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const uid = tel ? 'u_dftel' : 'u_df';
     const { ctx, page, text, wait, saved, says, clear } = await dfOpen(browser, uid, { tel,
       plan: dfPlan({ writer: { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true } } }), store: { [`users/${uid}/texts/c1`]: dfText } });
-    const tab = v => page.click(tel ? `.tabbar [data-view="${v}"]` : `.side-views [data-view="${v}"]`);
+    // Au téléphone, le texte prend tout l'écran : on en sort par la flèche ; le chrono est sous le titre, et se met en pause dans son panneau
+    const tab = async v => { if (tel && await page.isVisible('#wrTop .wr-back')) await page.click('#wrTop .wr-back'); await page.click(tel ? `.tabbar [data-view="${v}"]` : `.side-views [data-view="${v}"]`); };
+    const clock = async () => (await text(tel ? '#wrChapC' : '#wrChrono')).replace(/ ·$/, '');
+    const hold = async () => { if (!tel) return page.click('#wrChrono'); await page.click('#wrChap'); return page.click('#wrPop .wr-item[onclick*="clock"]'); };
 
     // 1. Rien n'est imposé : une ligne sur le tableau de bord, une invitation sur la page, aucun chrono dans l'éditeur
     assert.equal(await text('#tdNextTxt'), 'Prochaine séance aujourd\'hui à 9 h', 'ses séances sont réglées : on les rappelle, sans pousser');
@@ -6218,19 +6233,19 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.click('#dfHero >> text=Lancer le chrono');
     await page.waitForSelector('#wr:not(.hidden) .wr-text');
     await page.waitForFunction(() => /Metz/.test(document.querySelector('.wr-text').textContent));
-    assert.ok(await page.isVisible('#wrChrono'));
+    assert.ok(await page.isVisible(tel ? '#wrChapC' : '#wrChrono'));
     assert.equal(await page.isVisible('#chronoPill'), false, 'dans l\'éditeur, le chrono est avec le nombre de mots');
     await wait('20:00');
-    assert.equal(await text('#wrChrono'), '20 min');
+    assert.equal(await clock(), '20 min');
     assert.match((await page.title()).replace(/\u00A0/g, ' '), /^20 min sur 45 min · /);
-    await page.click('#wrChrono');
-    assert.equal(await text('#wrChrono'), 'En pause, 20 min');
+    await hold();
+    assert.equal(await clock(), 'En pause, 20 min');
     await page.screenshot({ path: path.join(SHOTS, `63-01-editeur${tel ? '-tel' : ''}.png`) });
     await wait('05:00');
-    assert.equal(await text('#wrChrono'), 'En pause, 20 min', 'une pause ne compte pas');
-    await page.click('#wrChrono');
+    assert.equal(await clock(), 'En pause, 20 min', 'une pause ne compte pas');
+    await hold();
     await wait('01:00');
-    assert.equal(await text('#wrChrono'), '21 min');
+    assert.equal(await clock(), '21 min');
 
     // 3. Ailleurs sur le site : une pastille, et la ligne du tableau de bord
     await tab('these');
@@ -6272,7 +6287,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForSelector('#wr:not(.hidden) .wr-text');
     await wait('16:00');
     assert.match(await says(), /1 h d'écriture : c'est noté\./);
-    assert.equal(await text('#wrChrono'), 'Défi réussi');
+    assert.equal(await clock(), tel ? '' : 'Défi réussi');
     d = await saved();
     assert.deepEqual(d.daily.won, [DF_DAY]);
     dfNear(dfTotal(d.time[DF_DAY]), 3600, 'le temps noté');
@@ -6561,9 +6576,6 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await l.page.waitForSelector('.ob-choices >> text=Roman en trois actes');
     assert.equal(await spaceName(l.page), 'Mon livre');
     await l.page.click('.ob-here');
-    await l.page.waitForSelector('#wrStoreModal:not(.hidden)');
-    await l.page.check('input[name="wrStore"][value="account"]');
-    await l.page.click('#wrStoreModal .btn-primary');
     await edReady(l.page);
     assert.match(await l.page.textContent('#wrChap'), /Chapitre 1/);
     await l.page.click('#viewWrite .wr-text');
@@ -6932,6 +6944,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       await edOpen(page);
       await edReady(page);
       await check('éditeur');
+      await edList(page);
       await page.click('#tabPromo');
       await page.waitForSelector('#viewPromo:not(.hidden) .post');
       await check('fil');
@@ -6952,6 +6965,169 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       assert.deepEqual(page._errors, []);
       await ctx.close();
     }
+  });
+
+  /** Un clavier de téléphone, façon iPhone : il recouvre le bas de l'écran sans redimensionner la page. À poser avant d'ouvrir le site ; board(page, true) l'ouvre. */
+  const withBoard = (page, height) => page.addInitScript(h => {
+    const real = window.visualViewport;
+    const fake = new EventTarget();
+    let up = false;
+    for (const k of ['width', 'offsetTop', 'offsetLeft', 'pageTop', 'pageLeft', 'scale']) Object.defineProperty(fake, k, { get: () => real[k] });
+    Object.defineProperty(fake, 'height', { get: () => real.height - (up ? h : 0) });
+    Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => fake });
+    window.__board = on => { up = on; fake.dispatchEvent(new Event('resize')); };
+  }, height);
+  const board = async (page, on = true) => { await page.evaluate(v => window.__board(v), on); await page.waitForTimeout(200); };
+  const boxOf = (page, sel) => page.$eval(sel, el => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right }; });
+
+  for (const [width, height, kb] of [[390, 844, 335], [360, 640, 260]]) await test(`Éditeur au téléphone, clavier ouvert (${width} × ${height}) : la ligne, les outils, une note, une photo et sa légende restent visibles`, async () => {
+    const uid = `u_kb${width}`;
+    const plan = ED_PLAN();
+    plan.writer = { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true } };
+    const { ctx, page } = await newPage(browser, { viewport: { width, height }, touch: true, user: { uid, email: 'clavier@example.com' }, store: { [`users/${uid}/thesis/main`]: plan } });
+    await withBoard(page, kb);
+    await page.goto(BASE);
+    await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading)');
+    await page.tap('.tabbar [data-view="write"]');
+    await edOpen(page);
+    await edReady(page);
+    const free = height - kb;                                                   // ce que le clavier laisse voir
+    assert.equal(await page.isVisible('.tabbar'), false, 'le texte prend tout l\'écran');
+    await page.tap('#viewWrite .wr-text');
+    await board(page);
+    assert.ok((await boxOf(page, '#wrTools')).bottom <= free + 1, 'les outils sont posés sur le clavier');
+    for (const h of await page.$$eval('#wrTools [data-tool]', els => els.filter(e => e.offsetParent).map(e => Math.round(e.getBoundingClientRect().height)))) assert.ok(h >= 40, `une touche de ${h} px`);
+
+    // 1. On tape longtemps : la ligne en cours reste entre le titre et les outils
+    for (let i = 0; i < 14; i++) { await page.keyboard.type('Une ligne de plus.'); await page.keyboard.press('Enter'); }
+    await page.keyboard.type('Dernière ligne.');
+    await page.waitForTimeout(150);
+    const caret = await page.evaluate(() => { const r = getSelection().getRangeAt(0).getBoundingClientRect(); return [r.top, r.bottom]; });
+    const [head, tools] = [await boxOf(page, '#wrTop .wr-line'), await boxOf(page, '#wrTools')];
+    assert.ok(caret[0] >= head.bottom - 1 && caret[1] <= tools.top + 1, `ligne ${caret} entre ${head.bottom} et ${tools.top}`);
+
+    // 2. Un panneau s'ouvre dans la place qui reste, sans rien cacher de lui-même
+    await page.tap('#wrTools [data-tool="insert"]');
+    await page.waitForSelector('#wrPop:not(.hidden)');
+    const panel = await boxOf(page, '#wrPop');
+    assert.ok(panel.top >= 0 && panel.bottom <= free + 1 && panel.left >= 0 && panel.right <= width, `panneau ${JSON.stringify(panel)}`);
+    await page.keyboard.press('Escape');
+
+    // 3. Une note de bas de page s'écrit au-dessus du clavier, et l'appel reste en vue
+    await page.tap('#wrTools [data-tool="note"]');
+    await page.waitForSelector('#wrFnTray .wr-fnbox');
+    await page.keyboard.type('Voir Dupont, 2021.');
+    const note = await boxOf(page, '#wrFnTray .wr-fnbox');
+    assert.ok(note.top >= head.bottom && note.bottom <= free + 1, `note ${JSON.stringify(note)}`);
+    assert.ok((await boxOf(page, '.wr-fnact button:has-text("Terminer")')).bottom <= free + 1);
+    await page.tap('.wr-fnact button:has-text("Terminer")');
+    await page.waitForSelector('#wrFnTray .wr-fnbox', { state: 'detached' });
+    assert.match(JSON.stringify(await edDoc(page)), /Voir Dupont, 2021/);
+
+    // 4. Une photo entre deux paragraphes : toucher sa légende et taper n'avale pas le paragraphe suivant ; elle allonge le chapitre, pas la journée
+    await edSave(page);
+    await flush(page);
+    const before = await docOf(page, uid);
+    await edSelect(page, 6, 'Une ligne', true);
+    await page.keyboard.press('End');
+    const [fc] = await Promise.all([page.waitForEvent('filechooser'), page.tap('#wrTools [data-tool="image"]')]);
+    await fc.setFiles([picture('photo.png', 1200, 900)]);
+    await page.waitForFunction(() => [...document.querySelectorAll('#wrEditor .wr-fig img')].some(i => i.naturalWidth > 0));
+    await page.waitForTimeout(150);
+    await page.tap('.wr-fig figcaption');
+    await page.keyboard.type('Vue du pont');
+    const doc = await edDoc(page);
+    const at = doc.findIndex(b => b.type === 'figure');
+    assert.deepEqual([doc[at].content.map(t => t.text).join(''), doc[at + 1].content[0].text], ['Vue du pont', 'Une ligne de plus.']);
+    await edSave(page);
+    await flush(page);
+    const after = await docOf(page, uid);
+    assert.ok(pagesIn(after, 'c1') >= pagesIn(before, 'c1') + 0.2, `chapitre : ${pagesIn(before, 'c1')} puis ${pagesIn(after, 'c1')} p.`);
+    near(dayOf(after), dayOf(before), 0.1, 'la photo n\'est pas une page écrite');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'rien ne déborde');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Éditeur : dialogue d\'un livre, puce refusée, annuler à part, une ligne après un tableau', async () => {
+    const open = async (uid, workType) => {
+      const plan = Object.assign(ED_PLAN(), { version: 2, workType, writer: { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true } } });
+      const o = await newPage(browser, { user: { uid, email: 'tirets@example.com' }, store: { [`users/${uid}/thesis/main`]: plan } });
+      await o.page.goto(BASE);
+      await openEditor(o.page);
+      await edReady(o.page);
+      await o.page.click('#viewWrite .wr-text');
+      return o;
+    };
+    const kinds = async page => (await edDoc(page)).map(b => b.type);
+    // Un livre : « - » en début de ligne ouvre une réplique, et la suivante aussi
+    const l = await open('u_tir1', 'livre');
+    await l.page.keyboard.type('- Tu viens ?');
+    await l.page.keyboard.press('Enter');
+    await l.page.keyboard.type('- Non.');
+    assert.deepEqual(await kinds(l.page), ['paragraph', 'paragraph']);
+    assert.match(await edText(l.page), /^—\s?Tu viens\s\?\s+—\s?Non\.\s*$/);
+    assert.deepEqual(l.page._errors, []);
+    await l.ctx.close();
+    // Ailleurs : une puce ; annulée, elle rend le tiret, et la suite de la phrase n'est pas perdue
+    const t = await open('u_tir2', 'these');
+    await t.page.keyboard.type('- ');
+    assert.equal((await kinds(t.page))[0], 'bullet_list');
+    await t.page.keyboard.press('Control+z');
+    assert.deepEqual([await kinds(t.page), (await edText(t.page)).trimEnd()], [['paragraph'], '-']);
+    await t.page.keyboard.type('Oui, disait-il.');
+    assert.match(await edText(t.page), /^-\s?Oui, disait-il\./);
+    // Un tableau collé au titre suivant : il reste une ligne pour écrire entre les deux
+    await t.page.keyboard.press('Enter');
+    await t.page.keyboard.type('## La suite');
+    await edSelect(t.page, 0, 'il.', true);
+    await t.page.keyboard.press('End');
+    await t.page.click('#wrTools [data-tool="insert"]');
+    await t.page.click('#wrPop [data-tool="table"]');
+    await t.page.click('.wr-size-g button:nth-child(11)');
+    await t.page.waitForSelector('#viewWrite .wr-table');
+    assert.deepEqual((await kinds(t.page)).slice(0, 4), ['paragraph', 'table', 'paragraph', 'heading']);
+    assert.deepEqual(t.page._errors, []);
+    await t.ctx.close();
+  });
+
+  await test('Promo au téléphone, clavier ouvert : « Publier » et la réponse restent visibles, un seul message à la fois', async () => {
+    const { store } = feedStore();
+    const uid = 'u_kbp';
+    const doc = clone(V1_DOC);
+    Object.assign(doc, { version: 2, workType: 'memoire', trackedSince: addDays(TODAY, -20), activity: { [TODAY]: 2 } });
+    const { ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: 'tel@example.com' },
+      store: { [`users/${uid}/thesis/main`]: doc, ...store, [`profiles/${uid}`]: fellow('Virgule Tenace', { v: 2, kind: 'memoire', cg: 1, pct: 37, weekPages: 4, streak: 5 }) }, config: { promo: true, social: true } });
+    await withBoard(page, 335);
+    await page.goto(BASE);
+    await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card');
+    await page.tap('#tabPromo');
+    await page.waitForSelector('#viewPromo:not(.hidden) .post');
+    await page.tap('#promoText');
+    await board(page);
+    const seen = async sel => { const b = await boxOf(page, sel); assert.ok(b.top >= 0 && b.bottom <= 844 - 335, `${sel} : ${JSON.stringify(b)}`); };
+    await seen('#promoText'); await seen('#promoSend');
+    // Le message s'allonge : le bouton ne repasse pas sous le clavier
+    await page.keyboard.type('Première semaine ici. '.repeat(9));
+    await seen('#promoSend');
+    await page.tap('#promoSend');
+    await toastSeen(page, /Publié dans le fil/);
+    // Une autre aussitôt : refusée ; un seul message à la fois, et il ne couvre pas le champ où l'on écrit
+    await page.tap('#promoText');
+    await page.keyboard.type('Et encore une.');
+    await page.tap('#promoSend');
+    await toastSeen(page, /secondes/);
+    assert.equal((await toasts(page)).length, 1);
+    const [msg, form] = [await boxOf(page, '.toast'), await boxOf(page, '#promoCompose')];
+    assert.ok(msg.bottom <= form.top || msg.top >= form.bottom, `message ${JSON.stringify(msg)}, champ ${JSON.stringify(form)}`);
+    await board(page, false);
+    await page.tap('#promoFeed .post >> nth=1 >> .post-talk');
+    await page.waitForSelector('#talkModal:not(.hidden) #tkForm');
+    await page.tap('#tkForm textarea');
+    await board(page);
+    await seen('#tkForm');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
   });
 
   await browser.close();

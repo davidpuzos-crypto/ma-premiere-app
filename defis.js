@@ -316,6 +316,9 @@ export function createDefis(ctx) {
       const act = !on ? (isWon(today) ? 'Voir le défi du jour' : 'Lancer le chrono du défi') : k.phase === 'work' ? 'Mettre le chrono en pause' : 'Reprendre le chrono';
       wr.setAttribute('aria-label', typo(on ? `${act}. ${text}` : act));
       wr.title = act;
+      // En plein écran (téléphone), le temps est sous le titre du texte et un filet avance sous la barre
+      $('wrChapC').textContent = on ? `${typo(text)} · ` : '';
+      $('wrGoal').style.setProperty('--part', on ? clamp(k.secs / k.goal, 0, 1).toFixed(3) : '0');
     }
     ctx.title(!on ? '' : k.phase === 'work' ? `${said(k.secs)} sur ${said(k.goal)}` : k.phase === 'rest' ? 'Pause' : 'Chrono en pause');
     ctx.line();

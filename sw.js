@@ -48,6 +48,7 @@ const ASSETS_TO_CACHE = [
   './defis.js',
   './chrono.js',
   './projets.js',
+  './ecran.js',
   './ics.js',
   './write.js',
   './write.css',

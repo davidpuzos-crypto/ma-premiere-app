@@ -21,6 +21,7 @@ import { todayKey, isDayKey, diffDays, clamp } from './core.js';
 import { isoWeek, gradeFor, promoLead, rankTitle, randomPseudonym, typo } from './humour.js';
 import { initials } from './visuals.js';
 import { wordsFor } from './work.js';
+import { onScreen, screenNow } from './ecran.js';
 import { createSocial, KINDS, TAGS, LIMITS, ago, agoShort, cleanText } from './social.js';
 
 const { doc, getDoc, setDoc, deleteDoc, collection, getDocs, query, orderBy, limit } = FS;
@@ -585,7 +586,7 @@ export function createPromo(ctx) {
         const who = fresh.length === 1 ? `${fresh[0]} vous encourage`
           : fresh.length === 2 ? `${fresh[0]} et ${fresh[1]} vous encouragent`
             : `${fresh[0]}, ${fresh[1]} et ${fresh.length - 2} autre${fresh.length > 3 ? 's' : ''} vous encouragent`;
-        ui.toast(`${who}. La promo croit en vous (elle, au moins).`, 'success', { key: 'cheers', duration: 8000 });
+        ui.announce(`${who}. La promo croit en vous (elle, au moins).`, 'success', { key: 'cheers', duration: 8000 });
       }
     } catch (e) { warn(e); }
   }
@@ -744,6 +745,7 @@ export function createPromo(ctx) {
       b.setAttribute('aria-pressed', String(b.dataset.tag === tag));
     });
     ui.setText('promoCount', `${input.value.length}\u00A0/\u00A0${LIMITS.post}`);
+    if (open) composerInSight();
   }
   /** Un champ de texte qui prend la hauteur de ce qu'on y écrit. */
   function grow(t) {
@@ -1143,7 +1145,6 @@ export function createPromo(ctx) {
     $('tkBody').scrollTop = 0;
     if (atEnd && known) toEnd();
     if (writing && wide() && canWrite()) box.focus({ preventScroll: true });
-    fitTalk();
     listen(talk);
   }
 
@@ -1266,22 +1267,27 @@ export function createPromo(ctx) {
     ui.setHTML('tkReplies', html);
   }
 
-  const nearEnd = () => { const b = $('tkBody'); return b.scrollHeight - b.scrollTop - b.clientHeight < 90; };
+  const nearEnd = (more = 0) => { const b = $('tkBody'); return b.scrollHeight - b.scrollTop - b.clientHeight < 90 + more; };
   function toEnd() {
     const b = $('tkBody');
     b.scrollTop = b.scrollHeight;
     $('tkNew').classList.add('hidden');
   }
 
-  /** Sur téléphone, le clavier recouvre le bas de l'écran : la fenêtre s'arrête au-dessus de lui. */
-  function fitTalk() {
-    const vv = window.visualViewport;
-    const m = $('talkModal');
-    if (!vv || !talk || m.classList.contains('hidden')) return;
-    if (window.innerWidth > 899) { m.style.top = ''; m.style.height = ''; m.style.bottom = ''; return; }
-    const low = nearEnd();
-    m.style.top = `${vv.offsetTop}px`; m.style.bottom = 'auto'; m.style.height = `${vv.height}px`;
-    if (low) toEnd();
+  /** On écrit à la promo sur un téléphone : le message et son bouton « Publier » restent au-dessus du clavier. */
+  function composerInSight() {
+    const box = $('promoCompose');
+    const s = screenNow();
+    if (!s.kb || !box.contains(document.activeElement)) return;
+    const r = box.getBoundingClientRect();
+    const hidden = r.bottom + 10 - (s.top + s.h);
+    if (hidden > 0) window.scrollBy(0, Math.min(hidden, r.top - s.top - 10));
+  }
+
+  /** Le clavier du téléphone vient de s'ouvrir : on lisait les dernières réponses, on les a encore sous les yeux. */
+  function boardMoved(s, was) {
+    if (s.kb && !was.kb) requestAnimationFrame(composerInSight);
+    if (talk && !$('talkModal').classList.contains('hidden') && s.h < was.h && nearEnd(was.h - s.h)) toEnd();
   }
 
   /** « Répondre » sous une bulle : le nom de la personne est déjà écrit. */
@@ -1756,7 +1762,7 @@ export function createPromo(ctx) {
   });
   $('tkBody').addEventListener('scroll', () => { if (talk && nearEnd()) $('tkNew').classList.add('hidden'); }, { passive: true });
   $('talkModal').addEventListener('modal-close', closeTalk);
-  if (window.visualViewport) for (const ev of ['resize', 'scroll']) window.visualViewport.addEventListener(ev, fitTalk);
+  onScreen(boardMoved);
   // Le champ « Publier » s'ouvre quand on y entre, se replie quand on en sort sans rien avoir écrit
   $('promoText').addEventListener('focus', () => compose(true));
   // (au clic, et non à l'appui : la page ne bouge pas sous le doigt pendant le geste)

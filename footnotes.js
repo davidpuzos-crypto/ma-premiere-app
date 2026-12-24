@@ -1,6 +1,7 @@
 /* ============================================================
    NOTES DE BAS DE PAGE — la partie « écran » (write.js)
    Un appel numéroté dans le texte ; la note s'ouvre dessous dans un petit cadre, où l'on écrit, puis « Terminer ».
+   Sur un téléphone, elle s'ouvre au-dessus de la barre d'outils : sous l'appel, le clavier la couvrirait.
    La numérotation vient du navigateur (compteur CSS) ; ce que les notes prennent sur la page et leurs exports sont
    dans paper.js.
 ============================================================ */
@@ -21,7 +22,7 @@ export function enterNote() {
 export const noteView = () => (openNote ? openNote.inner : null);
 
 /** Une note est ouverte et cet élément n'en fait pas partie. */
-export const outsideNote = el => !!openNote && !openNote.dom.contains(el);
+export const outsideNote = el => !!openNote && !openNote.dom.contains(el) && !(openNote.box && openNote.box.contains(el));
 
 export function insertFootnote(state, dispatch) {
   const { $to } = state.selection;
@@ -35,9 +36,10 @@ export function insertFootnote(state, dispatch) {
 }
 
 export class FootnoteView {
-  /** env : french() → typographie française pendant la frappe ; sight : ce que les barres de l'éditeur couvrent ; changed() : la note ou sa sélection a changé. */
+  /** env : french() → typographie française pendant la frappe ; sight : ce que les barres de l'éditeur couvrent ; changed() : la note ou sa sélection a changé ;
+      tray() → la place des notes en plein écran sur un téléphone, sinon null ; show(el) : fait défiler le texte jusqu'à lui. */
   constructor(node, view, getPos, env) {
-    this.node = node; this.outer = view; this.getPos = getPos; this.inner = null; this.env = env;
+    this.node = node; this.outer = view; this.getPos = getPos; this.inner = null; this.box = null; this.env = env;
     this.dom = document.createElement('span');
     this.dom.className = 'wr-fnref';
     this.dom.setAttribute('role', 'button');
@@ -54,14 +56,16 @@ export class FootnoteView {
     return true;
   }
   open() {
-    const box = this.dom.appendChild(document.createElement('span'));
+    const tray = this.env.tray();
+    const box = (tray || this.dom).appendChild(document.createElement('span'));
     box.className = 'wr-fnbox';
+    this.box = box;
     openNote = this;
     const leave = () => this.leave();
     this.inner = new EditorView(box, {
       state: EditorState.create({
         doc: this.node,
-        plugins: [inputRules({ rules: typoRules(this.env.french(), true) }), keymap({
+        plugins: [inputRules({ rules: typoRules(this.env.french(), { inline: true }) }), keymap({
           Backspace: undoInputRule,
           'Mod-z': () => undo(this.outer.state, this.outer.dispatch), 'Mod-y': () => redo(this.outer.state, this.outer.dispatch),
           'Shift-Mod-z': () => redo(this.outer.state, this.outer.dispatch),
@@ -86,7 +90,8 @@ export class FootnoteView {
     requestAnimationFrame(() => {
       if (!this.inner) return;
       const sheet = this.dom.closest('.wr-sheet');
-      if (sheet) {
+      if (tray) this.env.show(this.dom);       // l'appel reste en vue au-dessus
+      else if (sheet) {
         const s = sheet.getBoundingClientRect();
         const b = box.getBoundingClientRect();
         const k = s.width / sheet.offsetWidth || 1;          // la feuille peut être réduite à l'écran
@@ -101,7 +106,7 @@ export class FootnoteView {
     this.outer.dispatch(this.outer.state.tr.delete(pos, pos + this.node.nodeSize));
     this.outer.focus();
   }
-  close() { if (openNote === this) openNote = null; this.inner.destroy(); this.inner = null; const box = this.dom.querySelector('.wr-fnbox'); if (box) box.remove(); }
+  close() { if (openNote === this) openNote = null; this.inner.destroy(); this.inner = null; if (this.box) this.box.remove(); this.box = null; }
   dispatchInner(tr) {
     const { state, transactions } = this.inner.state.applyTransaction(tr);
     this.inner.updateState(state);
@@ -129,6 +134,6 @@ export class FootnoteView {
     return true;
   }
   destroy() { if (this.inner) this.close(); }
-  stopEvent(event) { const box = this.dom.querySelector('.wr-fnbox'); return !!box && box.contains(event.target); }
+  stopEvent(event) { return !!this.box && this.box.contains(event.target); }
   ignoreMutation() { return true; }
 }

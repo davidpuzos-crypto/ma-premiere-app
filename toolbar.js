@@ -6,11 +6,15 @@
    Tout tient sur une ligne, notes et images comprises. Sur un grand écran, la police, la taille et les couleurs ont leur
    bouton ; ailleurs elles se réunissent sous « Aa », les alignements et les listes sous un seul bouton (classes l et s).
 
+   Au téléphone (env.hand()), huit commandes, chacune avec son nom, juste au-dessus du clavier : la barre d'une seule
+   ligne au ras du clavier est la plus rapide à utiliser. Ce qu'un bouton ouvre prend place entre le texte et elle : rien
+   ne recouvre la ligne qu'on écrit, et rien ne tremble quand le texte défile.
+
    La mise en forme des mots ne touche que ceux qui sont sélectionnés (schema.js) ; la police de tout le texte se choisit
    dans « Mise en page ».
 ============================================================ */
 import {
-  CellSelection, undo, redo, undoDepth, redoDepth, isInTable, mergeCells, splitCell, deleteTable,
+  CellSelection, redo, undoDepth, redoDepth, isInTable, mergeCells, splitCell, deleteTable,
 } from './vendor/prosemirror/pm.js';
 import * as P from './paper.js';
 import * as T from './tables.js';
@@ -38,7 +42,10 @@ const SIGNS = [
 /**
  * env : view() → l'éditeur ou null, locked() → pourquoi on ne peut pas écrire, sheet() → la feuille (paper.sheetOf),
  *       addImages(), swapImage(),
- *       titles() → le panneau des titres du texte, act(nom, …) : les actions de write.js, icon(nom), esc(texte).
+ *       titles() → le panneau des titres du texte, act(nom, …) : les actions de write.js, icon(nom), esc(texte),
+ *       full() → le texte prend-il tout l'écran (téléphone, tablette) ?, hand() → et la barre est-elle en bas (téléphone) ?,
+ *       small() → l'écran est-il trop étroit pour écrire sur une page A4 ?, sight() : la place vient de changer, garder la
+ *       ligne qu'on écrit sous les yeux.
  */
 export function createToolbar(env) {
   const { icon, esc } = env;
@@ -50,7 +57,7 @@ export function createToolbar(env) {
   const inFigure = st => !!F.figureAt(st);
   const align = a => (st, dispatch) => setAlign(a, env.sheet().layout.align === 'justify' ? 'justify' : 'left')(st, dispatch);
   const alignNow = st => alignAt(st, env.sheet().layout.align === 'justify' ? 'justify' : 'left');
-  const alignTool = (a, label, key) => ({ label, key, ic: `align-${a}`, run: align(a), active: st => alignNow(st) === a, able: st => !inFigure(st) });
+  const alignTool = (a, label, cap, key) => ({ label, cap, key, ic: `align-${a}`, run: align(a), active: st => alignNow(st) === a, able: st => !inFigure(st) });
   const place = a => ({ run: F.setFigure({ align: a }), active: st => { const f = F.figureAt(st); return !!f && f.node.attrs.align === a; } });
   const width = (label, w) => ({ label, run: F.setFigure({ w }), active: st => { const f = F.figureAt(st); return !!f && f.node.attrs.w === w; } });
 
@@ -58,53 +65,57 @@ export function createToolbar(env) {
    * Les commandes, par nom (data-tool). mark : une mise en forme ; run : une commande ; menu : un petit menu sous le
    * bouton ; panel : un panneau à la place du menu ; able : utilisable ici ; active : déjà en place ; when : affichée
    * seulement quand elle a un sens ; face(state) : ce que le bouton affiche là où l'on est ; on : 'l' (grand écran) ou
-   * 's' (les autres) ; small : l'icône qui remplace le mot sur un téléphone ; away : ouvre une fenêtre, le curseur y va ;
-   * words : la commande porte sur des mots, donc aussi sur ceux d'une note ouverte.
+   * 's' (les autres) ou 'h' (téléphone) ; cap : son nom en un mot, écrit sous l'icône au téléphone ; away : ouvre une fenêtre, le curseur y va ;
+   * words : la commande porte sur des mots, donc aussi sur ceux d'une note ouverte ; shown() : a-t-elle sa place dans le
+   * menu, ici ? ; spare : au téléphone, le bouton n'est là que lorsqu'il sert.
    */
   const words = st => { const f = F.figureAt(st); return !f || !f.whole; };       // une image sélectionnée n'a pas de mots
   const page = (label, ic, ...what) => ({ label, ic, away: true, run: () => env.act(...what) });
   const TOOLS = {
     // Première ligne : le texte ouvert
     title: { label: 'Les titres de ce texte', panel: () => env.titles() },
-    page: { label: 'Autres actions', menu: ['versions', 'find', 'layout', '-', 'export', 'import', '-', 'focus'] },
+    page: { label: 'Autres actions', menu: ['versions', 'find', 'layout', 'sheets', '-', 'export', 'import', 'focus'] },
     versions: page('Versions enregistrées', 'clock', 'history'),
     find: { ...page('Rechercher et remplacer', 'search', 'find', true), key: 'Ctrl+F' },
     layout: page('Mise en page', 'doc', 'layout'),
     export: page('Exporter', 'download', 'export'),
     import: page('Importer un fichier', 'upload', 'import'),
-    focus: page('Mode concentration', 'target', 'focus', true),
-    undo: { label: 'Annuler', key: 'Ctrl+Z', ic: 'undo', run: undo, able: st => undoDepth(st) > 0 },
-    redo: { label: 'Rétablir', key: 'Ctrl+Y', ic: 'redo', run: redo, able: st => redoDepth(st) > 0 },
+    focus: { ...page('Mode concentration', 'target', 'focus', true), shown: () => !env.full() },
+    sheets: { ...page('Voir les pages A4', 'layout', 'flip'), shown: () => env.small() },
+    undo: { label: 'Annuler', key: 'Ctrl+Z', ic: 'undo', run: env.undo, able: st => undoDepth(st) > 0 },
+    redo: { label: 'Rétablir', key: 'Ctrl+Y', ic: 'redo', run: redo, able: st => redoDepth(st) > 0, spare: true },
+    styles: { label: 'Style du paragraphe', on: 'h', text: 'T', cap: st => STYLES.find(x => x[0] === blockStyle(st))[1], panel: stylePanel, able: st => !isInTable(st) && !inFigure(st) },
     font: { label: 'Police', on: 'l', field: true, words: true, able: words, panel: fontPanel, face: st => faceAt(st, 'font', env.sheet()) || 'Plusieurs polices' },
     size: { label: 'Taille', on: 'l', field: true, words: true, able: words, panel: sizePanel, face: st => numText(faceAt(st, 'size', env.sheet())) || '…' },
-    strong: { label: 'Gras', key: 'Ctrl+B', text: 'G', words: true, able: words, mark: M.strong },
-    em: { label: 'Italique', key: 'Ctrl+I', text: 'I', words: true, able: words, mark: M.em },
+    strong: { label: 'Gras', cap: 'Gras', key: 'Ctrl+B', text: 'G', words: true, able: words, mark: M.strong },
+    em: { label: 'Italique', cap: 'Italique', key: 'Ctrl+I', text: 'I', words: true, able: words, mark: M.em },
     underline: { label: 'Souligné', on: 'l', key: 'Ctrl+U', text: 'S', words: true, able: words, mark: M.underline },
     ink: { label: 'Couleur et surligneur', on: 'l', text: 'A', words: true, able: words, panel: inkPanel },
     more: { label: 'Autres mises en forme', on: 'l', text: 'Aa', words: true, able: words, menu: ['strike', 'sup', 'sub', '-', 'clear'] },
-    text: { label: 'Police, taille et couleur', on: 's', text: 'Aa', words: true, able: words, panel: textPanel },
+    text: { label: 'Police, taille et couleur', cap: 'Police', on: 's', text: 'Aa', words: true, able: words, panel: textPanel },
     strike: { label: 'Barré', text: 'ab', words: true, mark: M.strike },
     sup: { label: 'Exposant', key: 'Ctrl+.', text: 'x<sup>2</sup>', words: true, mark: M.sup },
     sub: { label: 'Indice', key: 'Ctrl+,', text: 'x<sub>2</sub>', words: true, mark: M.sub },
     clear: { label: 'Effacer la mise en forme', ic: 'clear', words: true, run: clearFormat },
     align: { label: 'Alignement et retrait', on: 'l', icon: st => `align-${alignNow(st)}`, menu: ['left', 'center', 'right', 'justify', '-', 'indent', 'outdent'], able: st => !inFigure(st) },
-    para: { label: 'Alignement, retrait et listes', on: 's', icon: st => `align-${alignNow(st)}`, menu: ['ul', 'ol', '-', 'left', 'center', 'right', 'justify', '-', 'indent', 'outdent'], able: st => !inFigure(st) },
-    left: alignTool('left', 'Aligner à gauche', 'Ctrl+Maj+L'),
-    center: alignTool('center', 'Centrer', 'Ctrl+Maj+E'),
-    right: alignTool('right', 'Aligner à droite', 'Ctrl+Maj+R'),
-    justify: alignTool('justify', 'Justifier', 'Ctrl+Maj+J'),
-    indent: { label: 'Augmenter le retrait', key: 'Tab', ic: 'indent', run: indent(1), able: indent(1) },
-    outdent: { label: 'Diminuer le retrait', key: 'Maj+Tab', ic: 'outdent', run: indent(-1), able: indent(-1) },
-    ul: { label: 'Liste à puces', on: 'l', ic: 'list-ul', run: toggleList(N.bullet_list), active: inside(N.bullet_list), able: st => !inFigure(st) },
-    ol: { label: 'Liste numérotée', on: 'l', ic: 'list-ol', run: toggleList(N.ordered_list), active: inside(N.ordered_list), able: st => !inFigure(st) },
-    note: { label: 'Note de bas de page', key: 'Ctrl+Alt+F', ic: 'footnote', word: 'Note', run: insertFootnote, able: insertFootnote },
-    image: { label: 'Image', ic: 'image', word: 'Image', run: () => env.addImages() },
-    insert: { label: 'Insérer', text: 'Insérer', small: 'plus', menu: ['table', 'link', 'scene', 'pb', 'signs'] },
-    table: { label: 'Tableau', ic: 'table', panel: gridPanel, able: st => !isInTable(st) && !inFigure(st) },
-    link: { label: 'Lien', key: 'Ctrl+K', ic: 'link', words: true, panel: linkPanel, active: st => { const l = linkAt(st); return !!(l && l.href); }, able: st => !(st.selection instanceof CellSelection) && !inFigure(st) },
-    scene: { label: 'Séparateur * * *', ic: 'scene', run: insertLeaf(N.scene_break), able: insertLeaf(N.scene_break) },
-    pb: { label: 'Saut de page', key: 'Ctrl+Entrée', ic: 'pagebreak', run: insertLeaf(N.page_break), able: insertLeaf(N.page_break) },
-    signs: { label: 'Caractères spéciaux', text: 'Ω', panel: signsPanel },
+    para: { label: 'Listes, alignement et retrait', cap: 'Liste', on: 's', icon: st => (env.hand() ? 'list-ul' : `align-${alignNow(st)}`), menu: ['ul', 'ol', '-', 'left', 'center', 'right', 'justify', '-', 'indent', 'outdent'], able: st => !inFigure(st) },
+    left: alignTool('left', 'Aligner à gauche', 'À gauche', 'Ctrl+Maj+L'),
+    center: alignTool('center', 'Centrer', 'Centré', 'Ctrl+Maj+E'),
+    right: alignTool('right', 'Aligner à droite', 'À droite', 'Ctrl+Maj+R'),
+    justify: alignTool('justify', 'Justifier', 'Justifié', 'Ctrl+Maj+J'),
+    indent: { label: 'Augmenter le retrait', cap: 'Retrait +', key: 'Tab', ic: 'indent', run: indent(1), able: indent(1) },
+    outdent: { label: 'Diminuer le retrait', cap: 'Retrait −', key: 'Maj+Tab', ic: 'outdent', run: indent(-1), able: indent(-1) },
+    ul: { label: 'Liste à puces', cap: 'Puces', on: 'l', ic: 'list-ul', run: toggleList(N.bullet_list), active: inside(N.bullet_list), able: st => !inFigure(st) },
+    ol: { label: 'Liste numérotée', cap: 'Numéros', on: 'l', ic: 'list-ol', run: toggleList(N.ordered_list), active: inside(N.ordered_list), able: st => !inFigure(st) },
+    note: { label: 'Note de bas de page', key: 'Ctrl+Alt+F', ic: 'footnote', word: 'Note', cap: 'Note', run: insertFootnote, able: insertFootnote },
+    image: { label: 'Image', ic: 'image', word: 'Image', cap: 'Image', run: () => env.addImages() },
+    insert: { label: 'Insérer', text: 'Insérer', small: 'plus', cap: 'Insérer', menu: ['table', 'link', 'quote', 'scene', 'pb', 'signs'] },
+    table: { label: 'Tableau', cap: 'Tableau', ic: 'table', panel: gridPanel, able: st => !isInTable(st) && !inFigure(st) },
+    link: { label: 'Lien', cap: 'Lien', key: 'Ctrl+K', ic: 'link', words: true, panel: linkPanel, active: st => { const l = linkAt(st); return !!(l && l.href); }, able: st => !(st.selection instanceof CellSelection) && !inFigure(st) },
+    quote: { label: 'Citation', cap: 'Citation', text: '«\u00A0»', run: (st, d, v) => setStyle(blockStyle(st) === 'quote' ? 'p' : 'quote')(st, d, v), active: st => blockStyle(st) === 'quote', able: st => !isInTable(st) && !inFigure(st) },
+    scene: { label: 'Séparateur * * *', cap: 'Séparateur', ic: 'scene', run: insertLeaf(N.scene_break), able: insertLeaf(N.scene_break) },
+    pb: { label: 'Saut de page', cap: 'Saut de page', key: 'Ctrl+Entrée', ic: 'pagebreak', run: insertLeaf(N.page_break), able: insertLeaf(N.page_break) },
+    signs: { label: 'Caractères spéciaux', cap: 'Signes', text: 'Ω', panel: signsPanel },
     // La barre d'un tableau
     row: { label: 'Ligne', text: 'Ligne', menu: ['rowAbove', 'rowBelow', '-', 'rowDrop'] },
     rowAbove: { label: 'Ajouter au-dessus', run: T.rowAbove, able: T.rowAbove },
@@ -131,7 +142,7 @@ export function createToolbar(env) {
   };
   const BARS = {
     wrHist: ['undo', 'redo'],
-    wrTools: ['style', 'font', 'size', '-', 'strong', 'em', 'underline', 'ink', 'more', 'text', '-', 'align', 'para', 'ul', 'ol', '-', 'note', 'image', 'insert'],
+    wrTools: ['style', 'styles', 'font', 'size', '-', 'strong', 'em', 'underline', 'ink', 'more', 'text', '-', 'align', 'para', 'ul', 'ol', '-', 'note', 'image', 'insert'],
     wrTbar: ['row', 'col', 'head', 'merge', 'split', '-', 'tableDrop'],
     wrIbar: ['figSize', '-', 'figLeft', 'figCenter', 'figRight', '-', 'figCaption', 'figSwap', 'figDrop'],
   };
@@ -145,7 +156,7 @@ export function createToolbar(env) {
     const opens = t.menu || t.panel;
     const wide = (t.text && t.text.length > 3 && !t.mark) || t.word ? ' wide' : '';
     return `<button type="button" class="wr-btn wr-t-${name}${wide}${t.on ? ` on-${t.on}` : ''}${t.field ? ' wr-field' : ''}" data-tool="${name}" aria-label="${esc(titleOf(t))}" title="${esc(titleOf(t))}"${pressed(t)}${opens ? ' aria-expanded="false" aria-controls="wrPop"' : ''}>`
-      + `${t.icon ? icon('align-left') : t.face ? '<span class="wr-face" aria-hidden="true"></span>' : face(t)}${t.word ? `<span class="wr-word">${t.word}</span>` : ''}${t.small ? icon(t.small, 'wr-small') : ''}${opens ? icon('chevron-down', 'ic-sm') : ''}</button>`;
+      + `${t.icon ? icon('align-left') : t.face ? '<span class="wr-face" aria-hidden="true"></span>' : face(t)}${t.word ? `<span class="wr-word">${t.word}</span>` : ''}${t.small ? icon(t.small, 'wr-small') : ''}${opens ? icon('chevron-down', 'ic-sm') : ''}${t.cap ? `<span class="wr-cap" aria-hidden="true">${typeof t.cap === 'string' ? t.cap : ''}</span>` : ''}</button>`;
   }
 
   /** Dessine les barres dans la page et pose les écoutes. */
@@ -214,12 +225,13 @@ export function createToolbar(env) {
     el.setAttribute('aria-label', t.label);
     if (t.panel) el.replaceChildren(t.panel());
     else {
-      el.innerHTML = t.menu.map(id => {
+      el.innerHTML = t.menu.filter(id => id === '-' || !TOOLS[id].shown || TOOLS[id].shown()).map(id => {
         if (id === '-') return '<span class="wr-pop-sep" aria-hidden="true"></span>';
         const x = TOOLS[id];
-        return `<button type="button" class="wr-item wr-t-${id}" data-tool="${id}"${pressed(x)}>${face(x) ? `<span class="wr-item-i">${face(x)}</span>` : ''}<span class="wr-item-l">${esc(x.label)}</span>${x.key ? `<kbd>${esc(keyText(x.key))}</kbd>` : ''}</button>`;
+        return `<button type="button" class="wr-item wr-t-${id}" data-tool="${id}"${pressed(x)}>${face(x) ? `<span class="wr-item-i">${face(x)}</span>` : ''}<span class="wr-item-l">${esc(x.label)}</span>${typeof x.cap === 'string' ? `<span class="wr-item-c" aria-hidden="true">${esc(x.cap)}</span>` : ''}${x.key ? `<kbd>${esc(keyText(x.key))}</kbd>` : ''}</button>`;
       }).join('');
     }
+    el.dataset.of = name;
     el.classList.remove('hidden');
     els = null;
     refresh();
@@ -230,13 +242,22 @@ export function createToolbar(env) {
   }
   function put() {
     const el = $('wrPop');
+    const on = el.querySelector('.wr-fonts [aria-pressed="true"]');
+    el.classList.toggle('from-top', !!pop.btn.closest('.wr-line'));
+    // Au téléphone, il prend place au-dessus de la barre, ou descend de la première ligne (write.css)
+    if (env.hand()) {
+      el.style.top = el.style.left = el.style.maxHeight = '';
+      el.scrollTop = on ? Math.max(0, on.offsetTop - 90) : 0;
+      env.sight();
+      return;
+    }
     const top = $('wrTop').getBoundingClientRect();
     const b = pop.btn.getBoundingClientRect();
-    const seen = window.visualViewport ? window.visualViewport.height : window.innerHeight;     // sans le clavier du téléphone
+    const vv = window.visualViewport;
+    const seen = vv ? vv.offsetTop + vv.height : window.innerHeight;     // sans le clavier d'une tablette
     el.style.top = `${b.bottom - top.top + 6}px`;
     el.style.maxHeight = `${Math.max(150, seen - b.bottom - 16)}px`;
     el.style.left = `${Math.max(8, Math.min(b.left - top.left, top.width - el.offsetWidth - 8))}px`;
-    const on = el.querySelector('.wr-fonts [aria-pressed="true"]');
     if (on) el.scrollTop = Math.max(0, on.offsetTop - 90);
   }
   function close(back) {
@@ -279,6 +300,20 @@ export function createToolbar(env) {
     const now = faceAt(pen().state, 'size', env.sheet());
     const el = make('wr-sizes', `<p class="wr-pop-h">${forWhat()}</p><div>${P.SIZES.map(z => `<button type="button" data-z="${z}" aria-pressed="${z === now}">${z}</button>`).join('')}</div>${wholeItem()}`);
     el.addEventListener('click', e => { const b = e.target.closest('[data-z]'); if (b) { setLook('size', Number(b.dataset.z)); done(); } });
+    return el;
+  }
+
+  /** Le style du paragraphe, au téléphone : chacun s'affiche comme il sera, d'un toucher. */
+  function stylePanel() {
+    const now = blockStyle(view().state);
+    const el = make('wr-styles', STYLES.map(([v, l]) => `<button type="button" class="wr-st-${v}" data-style="${v}" aria-pressed="${v === now}">${l}</button>`).join(''));
+    el.addEventListener('click', e => {
+      const b = e.target.closest('[data-style]');
+      if (!b) return;
+      close();
+      setStyle(b.dataset.style)(view().state, view().dispatch, view());
+      view().focus();
+    });
     return el;
   }
 
@@ -419,9 +454,10 @@ export function createToolbar(env) {
       if (t.when) b.classList.toggle('hidden', !table || !t.when(s));
       if (t.mark) b.setAttribute('aria-pressed', String(markActive(w, t.mark)));
       else if (t.active) b.setAttribute('aria-pressed', String(!!t.active(t.words ? w : s)));
-      if (t.able) b.disabled = !t.able(t.words ? w : s);
+      if (t.able) { const can = !!t.able(t.words ? w : s); b.disabled = !can; if (t.spare) b.classList.toggle('spare', !can); }
+      if (typeof t.cap === 'function') { const el = b.querySelector('.wr-cap'); const txt = t.cap(s); if (el.textContent !== txt) { el.textContent = txt; b.setAttribute('aria-label', `${t.label} : ${txt}`); } }
       if (t.face) { const el = b.querySelector('.wr-face'); const txt = t.face(w); if (el && el.textContent !== txt) el.textContent = txt; }
-      if (t.icon) { const el = b.querySelector('use'); const href = `#i-${t.icon(s)}`; if (el.getAttribute('href') !== href) { el.setAttribute('href', href); b.title = `${t.label} (${ALIGN_NAMES[alignNow(s)]})`; } }
+      if (t.icon) { const el = b.querySelector('use'); const href = `#i-${t.icon(s)}`; if (el.getAttribute('href') !== href) { el.setAttribute('href', href); b.title = env.hand() ? t.label : `${t.label} (${ALIGN_NAMES[alignNow(s)]})`; } }
     }
     $('wrStyle').value = blockStyle(s);
     $('wrStyle').disabled = table || fig;             // un titre ou une citation n'ont pas leur place dans une cellule ou une légende
