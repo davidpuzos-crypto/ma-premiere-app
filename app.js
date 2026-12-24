@@ -22,6 +22,7 @@
      write.js    l'éditeur de texte (page « Écrire »), chargé à la demande avec write.css, polices.css et :
        schema.js     ce qu'un texte peut contenir, et les commandes qui le changent
        toolbar.js    la barre d'outils, ses menus
+       leaves.js     les feuilles A4 à l'écran
        footnotes.js, figures.js, tables.js    notes de bas de page, images, tableaux
        paste.js      ce qui est collé : Word, LibreOffice, Google Docs, tableur, web
        paper.js      un texte vu comme une feuille : mots, pages, export (Word, Markdown, HTML), import
@@ -76,7 +77,7 @@ import {
 import { createPromo } from './promo.js';
 
 /* Version de l'application : la même que VERSION dans sw.js et que data-app-version dans index.html */
-const APP_VERSION = '6.2.0';
+const APP_VERSION = '6.3.0';
 const APP_URL = 'https://lejournaldebord.org/';
 
 /* Garde-fou de mise à jour (son jumeau est dans index.html) : ce script et la page doivent être de la même
@@ -92,7 +93,7 @@ window.__jdbVersion = APP_VERSION;
     sessionStorage.setItem('jdb_heal', String(n + 1));
   } catch { return; }
   window.__jdbHealing = true;
-  const files = ['./', 'style.css', 'app.js', 'core.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'ics.js'];
+  const files = ['./', 'style.css', 'app.js', 'core.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'ics.js'];
   Promise.all(files.map(u => fetch(u, { cache: 'reload' }).catch(() => {}))).then(() => location.reload());
   throw new Error('Mise à jour en cours : la page va se recharger.');
 })();
@@ -186,7 +187,7 @@ const MONTHS_SHORT = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.',
 const WHATSNEW_KEY = 'jdb_whatsnew';
 const SYNC_KEEP = 20;   // synchros gardées dans l'historique
 const SYNC_PARTS = 6;   // parties détaillées pour chacune
-const WHATSNEW_VER = '10'; // à augmenter pour annoncer une mise à jour à la connexion
+const WHATSNEW_VER = '11'; // à augmenter pour annoncer une mise à jour à la connexion
 
 /** Une icône du jeu défini en tête de index.html (<symbol id="i-…">). */
 function icon(name, cls = '') {
@@ -2067,8 +2068,10 @@ function renderChapters() {
         <h3>Votre étagère est vide. Pour l'instant.</h3>
         <p class="ob-lead">Trente secondes pour y ranger vos chapitres. Ensuite, chaque page écrite se voit.</p>
         <div class="ob-work" role="group" aria-label="Ce que vous rédigez">
-          <span class="ob-work-label">Je rédige</span>
-          ${WORK_TYPES.map(t => `<button type="button" class="ob-work-btn${workOf(state.workType) === t && state.workType ? ' on' : ''}" aria-pressed="${state.workType === t}" onclick="setWork('${t}')">${esc(wordsFor(t).label.toLowerCase())}</button>`).join('')}
+          <p class="ob-work-label">Je rédige</p>
+          <div class="ob-tiles">${WORK_TYPES.map(t => `
+            <button type="button" class="ob-work-btn${workOf(state.workType) === t && state.workType ? ' on' : ''}" aria-pressed="${state.workType === t}" onclick="setWork('${t}')"><img src="photos/${t}-t.webp" alt="" width="480" height="360" loading="lazy" decoding="async"><span>${esc(wordsFor(t).label.toLowerCase())}</span></button>`).join('')}
+          </div>
         </div>
         <div class="ob-paths">
           <button type="button" class="dropzone ob-drop" onclick="pickWordFile()">
@@ -2776,6 +2779,7 @@ function closeModal(id) {
   const back = _modalReturn[id];
   delete _modalReturn[id];
   if (back && back !== document.body && document.contains(back) && typeof back.focus === 'function') back.focus({ preventScroll: true });
+  m.dispatchEvent(new Event('modal-close'));
 }
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';

@@ -35,6 +35,7 @@ export const LIMITS = {
   postGap: 30, replyGap: 5, postsPerDay: 20, repliesPerDay: 150, repliesPerPost: 100,
   following: 300, page: 15,
 };
+const TALKS = 30;   // les discussions suivies (celles où j'ai répondu) : les plus récentes
 
 const MAX = 9999999999999;
 const ID = /^(\d{13})-[a-z0-9]{8}$/;
@@ -109,6 +110,7 @@ export function cleanPost(id, d, me) {
     at: timeOfPost(id),
     stats, reactions, total: reactions.b + reactions.c + reactions.m, mine,
     replies: Math.round(num(d.nc, 0, LIMITS.repliesPerPost) || 0),
+    lc: ID.test(String(d.lc || '')) ? String(d.lc) : '',   // la dernière réponse écrite (ou la dernière supprimée)
   };
 }
 
@@ -134,6 +136,9 @@ export function ago(ms, now = Date.now()) {
   const sameYear = d.getFullYear() === new Date(now).getFullYear();
   return d.toLocaleDateString('fr-FR', sameYear ? { day: 'numeric', month: 'long' } : { day: 'numeric', month: 'long', year: 'numeric' });
 }
+
+/** La même chose en plus court, pour le fil : « à l'instant », « 12 min », « 3 h », « hier », « 4 j », puis la date. */
+export const agoShort = (ms, now = Date.now()) => ago(ms, now).replace(/^il y a /, '');
 
 const millis = x => (x && typeof x.toMillis === 'function' ? x.toMillis() : 0);
 const count = v => (Number.isInteger(v) && v > 0 ? v : 0);
@@ -182,11 +187,17 @@ export function cleanMine(d) {
   for (const [k, v] of Object.entries(sp).slice(0, 60)) {
     if (ID.test(k) && v && typeof v === 'object') seenPosts[k] = { r: count(v.r), n: count(v.n) };
   }
+  const seenTalks = {};
+  const tk = o.seen && typeof o.seen === 'object' && o.seen.t && typeof o.seen.t === 'object' ? o.seen.t : {};
+  for (const [k, v] of Object.entries(tk).slice(0, TALKS)) {
+    if (ID.test(k) && v && typeof v === 'object') seenTalks[k] = { n: count(v.n), at: count(v.at) };
+  }
   return {
     cg: typeof o.cg === 'string' ? cleanLine(o.cg, 30) : '',
     bio: cleanLine(o.bio, LIMITS.bio),
     following, muted,
-    seen: { p: seenPosts, f: o.seen && typeof o.seen === 'object' ? cleanLine(o.seen.f, 30) : '' },
+    // p : mes publications ; t : les discussions où j'ai répondu ; f : le dernier abonnement annoncé
+    seen: { p: seenPosts, t: seenTalks, f: o.seen && typeof o.seen === 'object' ? cleanLine(o.seen.f, 30) : '' },
   };
 }
 
@@ -208,7 +219,7 @@ async function pool(items, size, fn) {
 
 /**
  * fs : les fonctions de Firestore (doc, collection, query, where, orderBy, documentId, startAfter, limit,
- *      getDoc, getDocs, setDoc, updateDoc, deleteDoc, writeBatch, serverTimestamp, deleteField, increment,
+ *      getDoc, getDocFromCache, getDocs, onSnapshot, setDoc, updateDoc, deleteDoc, writeBatch, serverTimestamp, deleteField, increment,
  *      arrayUnion, arrayRemove, getCountFromServer, FieldPath, Timestamp)
  * db : la base ; uid() : l'identifiant du compte connecté (ou null)
  */
@@ -384,6 +395,45 @@ export function createSocial({ fs: F, db, uid }) {
     return out;
   }
 
+  /** La dernière réponse d'une publication, pour l'aperçu du fil. Déjà sur l'appareil, elle ne coûte aucune lecture. */
+  async function lastReply(post) {
+    if (!post.replies) return null;
+    if (post.lc) {
+      const ref = C(post.id, post.lc);
+      let snap = null;
+      try { snap = await F.getDocFromCache(ref); } catch { /* pas encore lue ici */ }
+      if (!snap || !snap.exists()) snap = await F.getDoc(ref);
+      if (snap.exists()) return cleanReply(post.lc, snap.data());
+    }
+    // « lc » était une réponse supprimée : on demande la plus récente de celles qui restent
+    const got = await F.getDocs(F.query(F.collection(db, 'posts', post.id, 'comments'), F.orderBy('at', 'desc'), F.limit(1)));
+    let out = null;
+    got.forEach(d => { out = cleanReply(d.id, d.data()); });
+    return out;
+  }
+
+  /**
+   * Suivre une discussion en direct : la publication et ses réponses, à chaque changement.
+   * on : { post(p, ou null si elle a disparu), replies(liste, sûre), error(e) } ; « sûre » : la liste vient du serveur.
+   * Rend la fonction qui arrête l'écoute.
+   */
+  function watch(postId, on) {
+    let alive = true;
+    const wrong = e => { if (alive) on.error(e); };
+    const a = F.onSnapshot(P(postId), s => {
+      if (!alive) return;
+      if (s.exists()) { const p = cleanPost(postId, s.data(), me()); if (p) on.post(p); }
+      else if (!s.metadata.fromCache) on.post(null);
+    }, wrong);
+    const b = F.onSnapshot(F.query(F.collection(db, 'posts', postId, 'comments'), F.limit(LIMITS.repliesPerPost + 50)), { includeMetadataChanges: true }, s => {
+      if (!alive) return;
+      const list = [];
+      s.forEach(d => { const r = cleanReply(d.id, d.data()); if (r) list.push(r); });
+      on.replies(list, !s.metadata.fromCache);
+    }, wrong);
+    return () => { alive = false; a(); b(); };
+  }
+
   async function reply(postId, text, profile) {
     const t = cleanText(text, LIMITS.reply);
     if (!t) throw fail('empty');
@@ -488,46 +538,78 @@ export function createSocial({ fs: F, db, uid }) {
 
   /* ---------- Ce qui s'est passé pour moi ---------- */
 
-  /** Réactions et réponses reçues depuis ma dernière visite, nouveaux abonnements. */
+  /** Réactions et réponses reçues depuis ma dernière visite, suite des discussions où j'ai répondu, nouveaux abonnements. */
   async function activity() {
     const id = me();
-    const mineNow = myState();
+    const { seen } = myState();
     const { posts: own } = await page([F.where('uid', '==', id), F.orderBy(F.documentId())], 20);
     const items = [];
     for (const p of own) {
-      const s = mineNow.seen.p[p.id] || { r: 0, n: 0 };
+      const s = seen.p[p.id] || { r: 0, n: 0 };
       const reactions = Math.max(0, p.total - (p.mine ? 1 : 0) - s.r);
       const answers = Math.max(0, p.replies - s.n);
       if (reactions || answers) items.push({ type: 'post', post: p, reactions, replies: answers, at: p.at });
     }
+    const talks = [];
+    const recent = Object.entries(seen.t).sort((a, b) => b[1].at - a[1].at).slice(0, 8);
+    await pool(recent, 8, async ([postId, s]) => {
+      const p = await getPost(postId);
+      if (!p || p.uid === id) return;
+      talks.push(p);
+      if (p.replies > s.n) items.push({ type: 'talk', post: p, reactions: 0, replies: p.replies - s.n, at: timeOfReply(p.lc) || p.at });
+    });
     let followers = 0;
     try {
-      const snap = await F.getDocs(F.query(F.collection(db, 'profiles', id, 'followers'), F.limit(200)));
-      followers = snap.size;
+      // Les nouveaux seulement ; le total se compte à part, sans lire toute la liste
+      const [snap, n] = await Promise.all([
+        F.getDocs(F.query(F.collection(db, 'profiles', id, 'followers'), F.where('at', '>', seen.f), F.limit(200))),
+        followerCount(id),
+      ]);
+      followers = n || 0;
       snap.forEach(d => {
         const x = d.data() || {};
         const at = cleanLine(x.at, 30);
-        if (isUid(d.id) && at && at > mineNow.seen.f) items.push({ type: 'follow', uid: d.id, name: cleanLine(x.name, 30) || 'Quelqu\'un', at: Date.parse(at) || 0, iso: at });
+        if (isUid(d.id) && at && at > seen.f) items.push({ type: 'follow', uid: d.id, name: cleanLine(x.name, 30) || 'Quelqu\'un', at: Date.parse(at) || 0, iso: at });
       });
     } catch { /* les abonnements sont un plus */ }
     items.sort((a, b) => b.at - a.at);
-    return { items, posts: own, followers };
+    return { items, posts: own, talks, followers };
   }
 
-  /** J'ai vu : on retient où en étaient mes publications et mes abonné·es. */
+  async function saveSeen(seen) {
+    // « seen » est remplacé en entier : ce qui est sorti des listes n'y reste pas
+    await F.setDoc(priv('main'), { seen }, { mergeFields: ['seen'] });
+    mine.seen = seen; mineOf = me();
+  }
+  /** J'ai vu : on retient où en étaient mes publications, les discussions où j'ai répondu et mes abonné·es. */
   async function markSeen(act) {
+    const { seen } = myState();
     const p = {};
     for (const post of act.posts) p[post.id] = { r: post.total - (post.mine ? 1 : 0), n: post.replies };
-    let f = myState().seen.f;
+    const t = { ...seen.t };
+    for (const post of act.talks || []) if (t[post.id]) t[post.id] = { n: post.replies, at: t[post.id].at };
+    let f = seen.f;
     for (const it of act.items) if (it.type === 'follow' && it.iso > f) f = it.iso;
-    // « p » est remplacé en entier (les publications sorties des vingt dernières n'y restent pas)
-    await F.setDoc(priv('main'), { seen: { p, f } }, { mergeFields: ['seen'] });
-    mine.seen = { p, f }; mineOf = me();
+    await saveSeen({ p, t, f });
   }
-  /** Ma propre réponse sous ma publication n'est pas une nouvelle : on avance le compteur déjà vu. */
-  function sawOwnReply(postId) {
-    const s = mine.seen.p[postId];
-    if (s) s.n++;
+  /**
+   * J'ai lu cette discussion jusqu'ici. On ne le retient que pour mes publications et pour les discussions où j'ai
+   * répondu (joined : je viens de le faire) : les autres n'annoncent rien. Rend vrai s'il y avait quelque chose à retenir.
+   */
+  async function sawTalk(post, { joined = false } = {}) {
+    const { seen } = myState();
+    if (post.uid === me()) {
+      const r = post.total - (post.mine ? 1 : 0), old = seen.p[post.id];
+      if (old ? old.r === r && old.n === post.replies : !r && !post.replies) return false;
+      await saveSeen({ ...seen, p: { ...seen.p, [post.id]: { r, n: post.replies } } });
+      return true;
+    }
+    const old = seen.t[post.id];
+    if (!joined && (!old || old.n === post.replies)) return false;
+    const all = { ...seen.t, [post.id]: { n: post.replies, at: joined ? Math.floor(now()) : old.at } };
+    const t = Object.fromEntries(Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, TALKS));
+    await saveSeen({ ...seen, t });
+    return true;
   }
 
   /* ---------- Signaler, modérer ---------- */
@@ -637,9 +719,9 @@ export function createSocial({ fs: F, db, uid }) {
 
   return {
     probe, loadMine, state: myState, acceptCharter, saveBio,
-    feed, feedOf, getPost, newest, publish, replies, reply, removeReply, removePost, react,
+    feed, feedOf, getPost, newest, publish, replies, lastReply, watch, reply, removeReply, removePost, react,
     follow, unfollow, followerCount, mute, unmute,
-    activity, markSeen, sawOwnReply,
+    activity, markSeen, sawTalk,
     report, isAdmin, reports, dismissReport, ban, unban, removePostsOf,
     purge, reset,
     now,

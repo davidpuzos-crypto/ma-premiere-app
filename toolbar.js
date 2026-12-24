@@ -5,18 +5,21 @@
 
    Tout tient sur une ligne, notes et images comprises. Sur un grand écran, la police, la taille et les couleurs ont leur
    bouton ; ailleurs elles se réunissent sous « Aa », les alignements et les listes sous un seul bouton (classes l et s).
+
+   La mise en forme des mots ne touche que ceux qui sont sélectionnés (schema.js) ; la police de tout le texte se choisit
+   dans « Mise en page ».
 ============================================================ */
 import {
-  CellSelection, undo, redo, undoDepth, redoDepth, toggleMark, isInTable, mergeCells, splitCell, deleteTable,
+  CellSelection, undo, redo, undoDepth, redoDepth, isInTable, mergeCells, splitCell, deleteTable,
 } from './vendor/prosemirror/pm.js';
 import * as P from './paper.js';
 import * as T from './tables.js';
 import * as F from './figures.js';
 import {
-  N, M, schema, blockStyle, alignAt, ancestor, faceAt, faceTarget, linkAt, markActive, setStyle, setAlign, setFace, setMark,
+  N, M, schema, blockStyle, alignAt, ancestor, faceAt, linkAt, markActive, toggle, setStyle, setAlign, setFace, setMark,
   toggleList, indent, clearFormat, insertLeaf,
 } from './schema.js';
-import { insertFootnote } from './footnotes.js';
+import { insertFootnote, noteView } from './footnotes.js';
 
 const MAC = typeof navigator !== 'undefined' && /Mac|iP(hone|ad|od)/.test(navigator.platform || '');
 const keyText = k => (MAC ? k.replace('Ctrl+Alt+', '⌥⌘').replace('Ctrl+Maj+', '⇧⌘').replace('Ctrl+', '⌘') : k);
@@ -34,13 +37,15 @@ const SIGNS = [
 
 /**
  * env : view() → l'éditeur ou null, locked() → pourquoi on ne peut pas écrire, sheet() → la feuille (paper.sheetOf),
- *       whole(what, value) : la police ou la taille de tout le texte (sa mise en page), addImages(), swapImage(),
+ *       addImages(), swapImage(),
  *       titles() → le panneau des titres du texte, act(nom, …) : les actions de write.js, icon(nom), esc(texte).
  */
 export function createToolbar(env) {
   const { icon, esc } = env;
   const $ = id => document.getElementById(id);
   const view = () => env.view();
+  /** Là où l'on écrit : la note ouverte, sinon le texte. */
+  const pen = () => noteView() || view();
   const inside = type => st => !!ancestor(st.selection.$from, type);
   const inFigure = st => !!F.figureAt(st);
   const align = a => (st, dispatch) => setAlign(a, env.sheet().layout.align === 'justify' ? 'justify' : 'left')(st, dispatch);
@@ -53,8 +58,10 @@ export function createToolbar(env) {
    * Les commandes, par nom (data-tool). mark : une mise en forme ; run : une commande ; menu : un petit menu sous le
    * bouton ; panel : un panneau à la place du menu ; able : utilisable ici ; active : déjà en place ; when : affichée
    * seulement quand elle a un sens ; face(state) : ce que le bouton affiche là où l'on est ; on : 'l' (grand écran) ou
-   * 's' (les autres) ; small : l'icône qui remplace le mot sur un téléphone ; away : ouvre une fenêtre, le curseur y va.
+   * 's' (les autres) ; small : l'icône qui remplace le mot sur un téléphone ; away : ouvre une fenêtre, le curseur y va ;
+   * words : la commande porte sur des mots, donc aussi sur ceux d'une note ouverte.
    */
+  const words = st => { const f = F.figureAt(st); return !f || !f.whole; };       // une image sélectionnée n'a pas de mots
   const page = (label, ic, ...what) => ({ label, ic, away: true, run: () => env.act(...what) });
   const TOOLS = {
     // Première ligne : le texte ouvert
@@ -68,18 +75,18 @@ export function createToolbar(env) {
     focus: page('Mode concentration', 'target', 'focus', true),
     undo: { label: 'Annuler', key: 'Ctrl+Z', ic: 'undo', run: undo, able: st => undoDepth(st) > 0 },
     redo: { label: 'Rétablir', key: 'Ctrl+Y', ic: 'redo', run: redo, able: st => redoDepth(st) > 0 },
-    font: { label: 'Police', on: 'l', field: true, panel: fontPanel, face: st => faceAt(st, 'font', env.sheet()) || 'Plusieurs polices' },
-    size: { label: 'Taille', on: 'l', field: true, panel: sizePanel, face: st => numText(faceAt(st, 'size', env.sheet())) || '…' },
-    strong: { label: 'Gras', key: 'Ctrl+B', text: 'G', mark: M.strong },
-    em: { label: 'Italique', key: 'Ctrl+I', text: 'I', mark: M.em },
-    underline: { label: 'Souligné', on: 'l', key: 'Ctrl+U', text: 'S', mark: M.underline },
-    ink: { label: 'Couleur et surligneur', on: 'l', text: 'A', panel: inkPanel },
-    more: { label: 'Autres mises en forme', on: 'l', text: 'Aa', menu: ['strike', 'sup', 'sub', '-', 'clear'] },
-    text: { label: 'Police, taille et couleur', on: 's', text: 'Aa', panel: textPanel },
-    strike: { label: 'Barré', text: 'ab', mark: M.strike },
-    sup: { label: 'Exposant', key: 'Ctrl+.', text: 'x<sup>2</sup>', mark: M.sup },
-    sub: { label: 'Indice', key: 'Ctrl+,', text: 'x<sub>2</sub>', mark: M.sub },
-    clear: { label: 'Effacer la mise en forme', ic: 'clear', run: clearFormat },
+    font: { label: 'Police', on: 'l', field: true, words: true, able: words, panel: fontPanel, face: st => faceAt(st, 'font', env.sheet()) || 'Plusieurs polices' },
+    size: { label: 'Taille', on: 'l', field: true, words: true, able: words, panel: sizePanel, face: st => numText(faceAt(st, 'size', env.sheet())) || '…' },
+    strong: { label: 'Gras', key: 'Ctrl+B', text: 'G', words: true, able: words, mark: M.strong },
+    em: { label: 'Italique', key: 'Ctrl+I', text: 'I', words: true, able: words, mark: M.em },
+    underline: { label: 'Souligné', on: 'l', key: 'Ctrl+U', text: 'S', words: true, able: words, mark: M.underline },
+    ink: { label: 'Couleur et surligneur', on: 'l', text: 'A', words: true, able: words, panel: inkPanel },
+    more: { label: 'Autres mises en forme', on: 'l', text: 'Aa', words: true, able: words, menu: ['strike', 'sup', 'sub', '-', 'clear'] },
+    text: { label: 'Police, taille et couleur', on: 's', text: 'Aa', words: true, able: words, panel: textPanel },
+    strike: { label: 'Barré', text: 'ab', words: true, mark: M.strike },
+    sup: { label: 'Exposant', key: 'Ctrl+.', text: 'x<sup>2</sup>', words: true, mark: M.sup },
+    sub: { label: 'Indice', key: 'Ctrl+,', text: 'x<sub>2</sub>', words: true, mark: M.sub },
+    clear: { label: 'Effacer la mise en forme', ic: 'clear', words: true, run: clearFormat },
     align: { label: 'Alignement et retrait', on: 'l', icon: st => `align-${alignNow(st)}`, menu: ['left', 'center', 'right', 'justify', '-', 'indent', 'outdent'], able: st => !inFigure(st) },
     para: { label: 'Alignement, retrait et listes', on: 's', icon: st => `align-${alignNow(st)}`, menu: ['ul', 'ol', '-', 'left', 'center', 'right', 'justify', '-', 'indent', 'outdent'], able: st => !inFigure(st) },
     left: alignTool('left', 'Aligner à gauche', 'Ctrl+Maj+L'),
@@ -94,7 +101,7 @@ export function createToolbar(env) {
     image: { label: 'Image', ic: 'image', word: 'Image', run: () => env.addImages() },
     insert: { label: 'Insérer', text: 'Insérer', small: 'plus', menu: ['table', 'link', 'scene', 'pb', 'signs'] },
     table: { label: 'Tableau', ic: 'table', panel: gridPanel, able: st => !isInTable(st) && !inFigure(st) },
-    link: { label: 'Lien', key: 'Ctrl+K', ic: 'link', panel: linkPanel, active: st => { const l = linkAt(st); return !!(l && l.href); }, able: st => !(st.selection instanceof CellSelection) && !inFigure(st) },
+    link: { label: 'Lien', key: 'Ctrl+K', ic: 'link', words: true, panel: linkPanel, active: st => { const l = linkAt(st); return !!(l && l.href); }, able: st => !(st.selection instanceof CellSelection) && !inFigure(st) },
     scene: { label: 'Séparateur * * *', ic: 'scene', run: insertLeaf(N.scene_break), able: insertLeaf(N.scene_break) },
     pb: { label: 'Saut de page', key: 'Ctrl+Entrée', ic: 'pagebreak', run: insertLeaf(N.page_break), able: insertLeaf(N.page_break) },
     signs: { label: 'Caractères spéciaux', text: 'Ω', panel: signsPanel },
@@ -150,8 +157,16 @@ export function createToolbar(env) {
     }
     const top = $('wrTop');
     const el = $('wrPop');
-    // Un bouton de la barre ne prend pas le curseur au texte
+    // Un bouton de la barre ne prend pas le curseur au texte. Certains téléphones défont quand même ce qui était
+    // sélectionné : les mots le redeviennent, pour que la commande porte sur eux et sur rien d'autre.
+    let held = null;
+    top.addEventListener('pointerdown', () => { const v = pen(); held = v && !v.state.selection.empty ? { v, doc: v.state.doc, sel: v.state.selection } : null; }, true);
     top.addEventListener('mousedown', e => { if (e.target.closest('button[data-tool], .wr-pop') && !e.target.closest('input')) e.preventDefault(); });
+    top.addEventListener('click', e => {
+      const h = held;
+      held = null;
+      if (h && h.v === pen() && h.v.state.selection.empty && h.v.state.doc === h.doc) h.v.dispatch(h.v.state.tr.setSelection(h.sel));
+    }, true);
     top.addEventListener('click', e => {
       const b = e.target.closest('button[data-tool]');
       if (b && view()) use(b.dataset.tool, b, e.detail === 0);
@@ -172,18 +187,18 @@ export function createToolbar(env) {
   /** byKey : le bouton a été actionné au clavier, qui reste alors dans le petit menu. */
   function use(name, btn, byKey) {
     const t = TOOLS[name];
-    const v = view();
+    const v = t.words ? pen() : view();
     if (t.menu || t.panel) {
       const deeper = !!pop && $('wrPop').contains(btn);         // un panneau ouvert depuis un autre : il prend sa place
       if (!deeper && pop && pop.name === name) close(byKey);
       else open(name, deeper ? pop.btn : btn, byKey);
       return;
     }
-    const stay = !!pop && !!btn && !!btn.closest('.wr-keep');   // on règle souvent plusieurs choses d'un coup
+    const stay = !t.away && !!pop && !!btn && !!btn.closest('.wr-keep');   // on règle souvent plusieurs choses d'un coup
     const from = pop && pop.btn;
     if (!stay) close();
     if (t.away && byKey && from) from.focus();                  // la fenêtre qui s'ouvre y rendra le clavier
-    if (t.mark) toggleMark(t.mark)(v.state, v.dispatch);
+    if (t.mark) toggle(t.mark)(v.state, v.dispatch);
     else t.run(v.state, v.dispatch, v);
     if (name !== 'note' && !t.away && !(stay && byKey)) v.focus();
   }
@@ -235,43 +250,34 @@ export function createToolbar(env) {
     el.replaceChildren();
     els = null;
     if (back && held && byKey) btn.focus();       // venu au clavier depuis la barre, on y revient ; sinon, au texte
-    else if (back && view()) view().focus();
+    else if (back && view()) pen().focus();
   }
-  const done = () => { close(); view().focus(); };
+  const done = () => { close(); pen().focus(); };
   const make = (cls, html) => { const el = document.createElement('div'); el.className = cls; el.innerHTML = html; return el; };
 
   /* ---------- police et taille ---------- */
-  const forWhat = what => { const t = faceTarget(view().state, what); return t.kind === 'all' ? 'tout le texte' : t.kind === 'block' ? t.name : 'les mots sélectionnés'; };
-  /** Pour les mots sélectionnés ; sans sélection, pour tout le texte. */
-  function setLook(what, value) {
-    const v = view();
-    const t = faceTarget(v.state, what);
-    if (t.kind === 'all') {
-      if (t.sweep) v.dispatch(v.state.tr.removeMark(0, v.state.doc.content.size, M[what]));
-      env.whole(what, value);
-    } else if (t.ranges.every(([a, b]) => a === b)) setMark(M[what], { [what === 'font' ? 'name' : 'z']: value })(v.state, v.dispatch);
-    else setFace(what, value, t.ranges, env.sheet())(v.state, v.dispatch);
-    refresh();
-  }
+  const forWhat = () => (pen().state.selection.empty ? 'Pour ce que vous allez écrire' : 'Pour les mots sélectionnés');
+  const setLook = (what, value) => { const v = pen(); setFace(what, value, env.sheet())(v.state, v.dispatch); refresh(); };
+  /** Au bas des panneaux : le réglage de tout le texte, qui est une autre fenêtre. */
+  const wholeItem = () => `<span class="wr-pop-sep" aria-hidden="true"></span><button type="button" class="wr-item wr-whole" data-tool="layout"><span class="wr-item-i">${icon('doc')}</span><span class="wr-item-l">Changer tout le texte</span></button>`;
   const css = name => P.fontStack(name).replace(/"/g, '\'');
 
   function fontPanel() {
     let group = '';
-    const el = make('wr-fonts', `<p class="wr-pop-h"></p>${P.FACES.map(f => {
+    const el = make('wr-fonts', `<p class="wr-pop-h">${forWhat()}</p>${P.FACES.map(f => {
       const head = f.group === group ? '' : `<p class="wr-pop-g">${f.group}</p>`;
       group = f.group;
       return `${head}<button type="button" class="wr-item" data-font="${f.name}" aria-pressed="false" style="font-family:${css(f.name)}">${f.name}</button>`;
-    }).join('')}`);
+    }).join('')}${wholeItem()}`);
     el.addEventListener('click', e => { const b = e.target.closest('[data-font]'); if (b) { setLook('font', b.dataset.font); done(); } });
-    const now = faceAt(view().state, 'font', env.sheet());
-    el.querySelector('.wr-pop-h').textContent = `Pour ${forWhat('font')}`;
+    const now = faceAt(pen().state, 'font', env.sheet());
     for (const b of el.querySelectorAll('[data-font]')) b.setAttribute('aria-pressed', String(b.dataset.font === now));
     return el;
   }
 
   function sizePanel() {
-    const now = faceAt(view().state, 'size', env.sheet());
-    const el = make('wr-sizes', `<p class="wr-pop-h">Pour ${forWhat('size')}</p><div>${P.SIZES.map(z => `<button type="button" data-z="${z}" aria-pressed="${z === now}">${z}</button>`).join('')}</div>`);
+    const now = faceAt(pen().state, 'size', env.sheet());
+    const el = make('wr-sizes', `<p class="wr-pop-h">${forWhat()}</p><div>${P.SIZES.map(z => `<button type="button" data-z="${z}" aria-pressed="${z === now}">${z}</button>`).join('')}</div>${wholeItem()}`);
     el.addEventListener('click', e => { const b = e.target.closest('[data-z]'); if (b) { setLook('size', Number(b.dataset.z)); done(); } });
     return el;
   }
@@ -282,7 +288,7 @@ export function createToolbar(env) {
     <p class="wr-pop-g">Surligneur</p><div class="wr-inks wr-his"><button type="button" data-hi="none" class="none" aria-label="Aucun" title="Aucun" aria-pressed="false"></button>${P.HILITES.map(([k, n, c]) => `<button type="button" data-hi="${k || 'yellow'}" aria-label="${n}" title="${n}" aria-pressed="false" style="--c:#${c}"></button>`).join('')}</div>`;
   function inkClicks(el) {
     el.addEventListener('click', e => {
-      const v = view();
+      const v = pen();
       const b = e.target.closest('[data-ink], [data-hi]');
       if (!b) return;
       if (b.dataset.hi) setMark(M.highlight, b.dataset.hi === 'none' ? null : { color: b.dataset.hi === 'yellow' ? null : b.dataset.hi })(v.state, v.dispatch);
@@ -300,7 +306,7 @@ export function createToolbar(env) {
     for (const b of el.querySelectorAll('[data-hi]')) b.setAttribute('aria-pressed', String(b.dataset.hi === hiKey(h)));
   }
   function inkPanel() {
-    const el = make('wr-ink', `<p class="wr-pop-h">Pour ${view().state.selection.empty ? 'ce que vous allez écrire' : 'les mots sélectionnés'}</p>${inkRows()}`);
+    const el = make('wr-ink', `<p class="wr-pop-h">${forWhat()}</p>${inkRows()}`);
     inkClicks(el);
     pop.sync = st => inkSync(el, st);
     return el;
@@ -311,9 +317,10 @@ export function createToolbar(env) {
     const el = make('wr-text-p wr-keep', `<p class="wr-pop-h"></p>
       <div class="wr-row"><button type="button" class="wr-btn wr-field wr-t-font" data-tool="font" aria-label="Police"><span class="wr-face" aria-hidden="true"></span>${icon('chevron-down', 'ic-sm')}</button>
         <span class="wr-step"><button type="button" data-by="-1" aria-label="Texte plus petit">${icon('minus')}</button><output aria-label="Taille"></output><button type="button" data-by="1" aria-label="Texte plus grand">${icon('plus')}</button></span></div>
-      <div class="wr-row">${['underline', 'strike', 'sup', 'sub', 'clear'].map(id => `<button type="button" class="wr-btn wr-t-${id}" data-tool="${id}" aria-label="${esc(TOOLS[id].label)}" title="${esc(TOOLS[id].label)}"${pressed(TOOLS[id])}>${face(TOOLS[id])}</button>`).join('')}</div>${inkRows()}`);
+      <div class="wr-row">${['underline', 'strike', 'sup', 'sub', 'clear'].map(id => `<button type="button" class="wr-btn wr-t-${id}" data-tool="${id}" aria-label="${esc(TOOLS[id].label)}" title="${esc(TOOLS[id].label)}"${pressed(TOOLS[id])}>${face(TOOLS[id])}</button>`).join('')}</div>${inkRows()}
+      ${wholeItem()}`);
     inkClicks(el);
-    const size = () => faceAt(view().state, 'size', env.sheet());
+    const size = () => faceAt(pen().state, 'size', env.sheet());
     el.addEventListener('click', e => {
       const b = e.target.closest('[data-by]');
       if (!b) return;
@@ -322,7 +329,7 @@ export function createToolbar(env) {
       if (next) setLook('size', next);
     });
     pop.sync = st => {
-      el.querySelector('.wr-pop-h').textContent = `Pour ${forWhat('size')}`;
+      el.querySelector('.wr-pop-h').textContent = forWhat();
       el.querySelector('output').textContent = numText(size()) || '…';
       inkSync(el, st);
     };
@@ -339,7 +346,7 @@ export function createToolbar(env) {
     el.addEventListener('click', e => {
       const b = e.target.closest('[data-sign]');
       if (!b) return;
-      const v = view();
+      const v = pen();
       if (v.state.selection.$from.parent.inlineContent) v.dispatch(v.state.tr.insertText(b.dataset.sign).scrollIntoView());
       done();
     });
@@ -348,7 +355,8 @@ export function createToolbar(env) {
 
   /** L'adresse d'un lien : sur le texte sélectionné, sur le lien où l'on est, ou écrite telle quelle si rien n'est sélectionné. */
   function linkPanel() {
-    const l = linkAt(view().state);
+    const v = pen();
+    const l = linkAt(v.state);
     const form = document.createElement('form');
     form.className = 'wr-link';
     form.noValidate = true;
@@ -360,7 +368,7 @@ export function createToolbar(env) {
         <button type="submit" class="btn btn-primary btn-sm">Appliquer</button></div>`;
     const input = form.querySelector('input');
     input.value = l ? l.href : '';
-    const drop = () => { if (l) view().dispatch(view().state.tr.removeMark(l.from, l.to, M.link)); done(); };
+    const drop = () => { if (l) v.dispatch(v.state.tr.removeMark(l.from, l.to, M.link)); done(); };
     form.addEventListener('click', e => {
       const what = e.target.dataset.do;
       if (what === 'drop') drop();
@@ -374,20 +382,19 @@ export function createToolbar(env) {
       const safe = P.safeHref(href);
       if (!safe) { form.querySelector('.wr-link-e').textContent = 'Cette adresse n\'est pas un lien web ou un courriel valide.'; return; }
       const mark = M.link.create({ href: safe });
-      const { state } = view();
+      const { state } = v;
       const { from, to } = l || state.selection;
       const tr = state.tr;
       if (from === to) tr.insert(from, schema.text(input.value.trim(), [mark]));
       else tr.removeMark(from, to, M.link).addMark(from, to, mark);
-      view().dispatch(tr);
+      v.dispatch(tr);
       done();
     });
     return form;
   }
   /** Ctrl+K : directement l'adresse du lien, sous « Insérer ». */
   function openLink() {
-    const { state } = view();
-    if (TOOLS.link.able(state)) open('link', $('wrTools').querySelector('[data-tool="insert"]'));
+    if (TOOLS.link.able(pen().state)) open('link', $('wrTools').querySelector('[data-tool="insert"]'));
     return true;
   }
 
@@ -398,6 +405,7 @@ export function createToolbar(env) {
     const v = view();
     if (!v) return;
     const s = v.state;
+    const w = pen().state;          // les mots où l'on est : ceux d'une note ouverte, sinon ceux du texte
     if (!els) els = [...$('wrTop').querySelectorAll('[data-tool]')].map(b => [b, TOOLS[b.dataset.tool]]);
     const free = !env.locked();
     const table = free && isInTable(s);
@@ -409,15 +417,15 @@ export function createToolbar(env) {
     }
     for (const [b, t] of els) {
       if (t.when) b.classList.toggle('hidden', !table || !t.when(s));
-      if (t.mark) b.setAttribute('aria-pressed', String(markActive(s, t.mark)));
-      else if (t.active) b.setAttribute('aria-pressed', String(!!t.active(s)));
-      if (t.able) b.disabled = !t.able(s);
-      if (t.face) { const el = b.querySelector('.wr-face'); const txt = t.face(s); if (el && el.textContent !== txt) el.textContent = txt; }
+      if (t.mark) b.setAttribute('aria-pressed', String(markActive(w, t.mark)));
+      else if (t.active) b.setAttribute('aria-pressed', String(!!t.active(t.words ? w : s)));
+      if (t.able) b.disabled = !t.able(t.words ? w : s);
+      if (t.face) { const el = b.querySelector('.wr-face'); const txt = t.face(w); if (el && el.textContent !== txt) el.textContent = txt; }
       if (t.icon) { const el = b.querySelector('use'); const href = `#i-${t.icon(s)}`; if (el.getAttribute('href') !== href) { el.setAttribute('href', href); b.title = `${t.label} (${ALIGN_NAMES[alignNow(s)]})`; } }
     }
     $('wrStyle').value = blockStyle(s);
     $('wrStyle').disabled = table || fig;             // un titre ou une citation n'ont pas leur place dans une cellule ou une légende
-    if (pop && pop.sync) pop.sync(s);
+    if (pop && pop.sync) pop.sync(w);
   }
 
   return { build, refresh, close, openLink, get isOpen() { return !!pop; } };

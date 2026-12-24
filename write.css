@@ -1,10 +1,9 @@
 /* ============================================================
    ÉCRIRE — l'éditeur de texte (chargé avec write.js, au premier passage sur l'onglet)
 
-   La feuille : une colonne de texte de la largeur exacte d'une page A4 moins ses marges (quand l'écran le
-   permet), pour que les lignes tombent comme dans le fichier exporté. La police, le corps, l'interligne et
-   les espacements du texte viennent de paper.js (sheetCss), injectés dans <style id="wrSheetCss"> ; les polices
-   proposées pour les textes, de polices.css.
+   La feuille : de vraies pages A4 (leaves.js), pour que les lignes tombent comme dans le fichier exporté ; sur un
+   téléphone, on écrit au fil de l'écran. La police, le corps, l'interligne et les espacements du texte viennent de
+   paper.js (sheetCss), injectés dans <style id="wrSheetCss"> ; les polices proposées pour les textes, de polices.css.
 ============================================================ */
 
 /* ---------- le moteur d'édition (ProseMirror) ---------- */
@@ -29,12 +28,11 @@ body.view-write .colophon { display: none; }
 body.wr-open #viewWrite { max-width: 1040px; }
 .lib-h { align-items: center; }
 .lib-a { display: flex; flex: none; gap: 8px; }
-.lib-go {
-  display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; padding: 17px 20px;
-  border: none; border-radius: var(--r); background: var(--saf-400); color: var(--ink); text-align: left;
-}
+.lib-go { display: block; width: 100%; padding: 0; overflow: hidden; border: none; border-radius: var(--r-lg); background: var(--saf-400); color: var(--ink); text-align: left; }
 .lib-go:hover { background: var(--saf-500); }
-.lib-go > span { min-width: 0; }
+.lib-go img { display: block; width: 100%; height: 150px; object-fit: cover; object-position: 50% 78%; background: var(--teal-700); }
+.lib-go-b { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 15px 20px 16px; }
+.lib-go-b > span { min-width: 0; }
 .lib-go small { display: block; font-size: var(--f-sm); }
 .lib-go strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--serif); font-size: var(--f-lg); font-weight: 600; line-height: 1.35; }
 .lib-s { margin: 0 0 10px; font-size: var(--f-lg); }
@@ -60,6 +58,7 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 /* Deux lignes : le texte où l'on est et ce qu'on fait de lui, puis la mise en forme. Rien ne passe à la ligne : le titre
    se raccourcit, et ce qui ne tient pas à côté se réunit sous un seul bouton (.on-l grand écran, .on-s les autres). */
 .wr-top { position: sticky; top: 0; z-index: 30; margin: 0 -8px; padding: 6px 8px; background: var(--paper); }
+.wr-top :is(button, .wr-pop, .wr-pop-h) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }        /* toucher un bouton ne sélectionne pas son nom, et laisse le texte sélectionné tel quel */
 .wr-top::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: 0; border-bottom: 1px solid var(--line); }
 .wr-line { display: flex; align-items: center; gap: 6px; }
 .wr-back, .wr-chap { display: flex; align-items: center; height: 36px; border: none; border-radius: 7px; background: transparent; }
@@ -100,7 +99,7 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 .wr-btn.wr-field { justify-content: space-between; margin-left: 5px; padding: 0 8px 0 10px; }
 .wr-btn.wr-field:hover:not(:disabled) { border-color: var(--ink-3); background: var(--card); }
 .wr-face { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.wr-tools .wr-t-font { width: 148px; }
+.wr-tools .wr-t-font { width: 158px; }
 .wr-tools .wr-t-size { width: 56px; }
 .wr-btn.on-l { display: none; }
 
@@ -192,25 +191,42 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 .wr-banner p { margin: 0; }
 .wr-banner-a { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 
-/* La feuille */
-.wr-sheet {
-  --wr-side: clamp(18px, 6vw, var(--wr-margin, 71pt));
-  position: relative; box-sizing: content-box; width: var(--wr-col, 453pt); max-width: calc(100% - 2 * var(--wr-side) - 2px);
-  margin: 16px auto 0; padding: 54px var(--wr-side) 96px; flex: 1;
-  background: #fffefb; border: 1px solid var(--line); border-radius: 2px;
-  cursor: text;
-}
+/* Les feuilles A4 : leur place, leur hauteur et l'échelle sont posées par leaves.js */
+.wr-stage { position: relative; flex: 1 0 auto; margin-top: 16px; }
+.wr-sheet { position: relative; isolation: isolate; cursor: text; }
+.wr.paged .wr-sheet { box-sizing: border-box; width: var(--wr-w); margin: 0 auto; padding: var(--wr-mt) var(--wr-mr) 0 var(--wr-ml); transform-origin: 0 0; }
+.wr.paged #wrDoc { display: flow-root; }
+.wr-leaves { position: absolute; inset: 0; z-index: -1; }
+.wr-leaf { position: absolute; left: 0; right: 0; border: 1px solid var(--line); border-radius: 2px; background: #fffefb; }
+.wr-turns { pointer-events: none; }
+.wr-turns :is(i, b) { float: left; clear: left; width: 0; }
+.wr-turns b { width: 100%; }
+.wr.laying .wr-turns { display: none; }
+.wr.paged .wr-void::before { content: ''; display: inline-block; width: 1px; }      /* sans largeur, une ligne vide resterait entre deux feuilles */
+.wr-tops { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.wr-no { position: absolute; left: 0; right: 0; font: 400 10pt/18px var(--wr-font); color: var(--ink-3); text-align: center; }
+/* Un tableau qui passe d'une page à l'autre : le bas d'une feuille et le haut de la suivante, redessinés par-dessus */
+.wr-cov { position: absolute; background: #fffefb; }
+.wr-cov.gap { box-sizing: border-box; border: solid var(--line); border-width: 1px 0; background: var(--paper); }
+.wr-cov-l { position: absolute; border-top: 0.5pt solid #a6a6a6; }
+#wrSheet .wr-again { position: absolute; }
+#wrSheet .wr-again.wr-doc table { margin: 0; }
+/* Au fil de l'écran (téléphone) : une seule longue feuille, de la largeur de l'écran */
+.wr:not(.paged) .wr-stage { margin-top: 10px; }
+.wr:not(.paged) .wr-sheet { box-sizing: border-box; min-height: 100%; padding: 30px clamp(18px, 6vw, 60px) 70px; border: solid var(--line); border-width: 1px 0; background: #fffefb; }
+.wr:not(.paged) #wrSheet .wr-doc :is(p, li) { text-align: left; }      /* sur une colonne étroite, un texte justifié se troue ; le compte des pages, lui, ne change pas */
 #wrSheet.wr-sheet .wr-doc { color: #1b2526; }
 .wr-doc :is(h1, h2, h3, h4), .wr-verbody :is(h2, h3, h4) { font-family: inherit; letter-spacing: 0; }      /* la police choisie pour le texte */
 .wr-doc h1.wr-title { cursor: default; }
-.wr-text { min-height: 46vh; }
+.wr:not(.paged) .wr-text { min-height: 46vh; }
 .wr-text ::selection { background: rgba(58,111,108,.26); }
 .wr-text a { cursor: pointer; }
 .wr-text p.wr-empty::before { content: attr(data-ph); float: left; height: 0; pointer-events: none; color: var(--ink-3); font-style: italic; text-indent: 0; }
 .wr-text hr.wr-scene { height: auto; margin: 12pt 0; border: none; text-align: center; color: inherit; overflow: visible; }
 .wr-text hr.wr-scene::after { content: '*  *  *'; white-space: pre; }
-.wr-text div.wr-pb { display: flex; align-items: center; gap: 10px; margin: 6pt 0; color: var(--ink-3); font: 400 var(--f-xs)/1 var(--sans); user-select: none; }
-.wr-text div.wr-pb::before, .wr-text div.wr-pb::after { content: ''; flex: 1; border-top: 1px dashed var(--line-2); }
+.wr-text div.wr-pb { margin: 6pt 0; color: var(--ink-3); font: 400 var(--f-xs)/1 var(--sans); text-align: center; user-select: none; }
+.wr-text div.wr-pb::before, .wr-text div.wr-pb::after { content: ''; display: inline-block; width: calc(50% - 54px); border-top: 1px dashed var(--line-2); vertical-align: middle; }
+.wr-text div.wr-pb span { display: inline-block; width: 100px; }
 
 /* Tableaux : filets, marges et corps viennent de paper.js ; ici, la sélection de cellules et le réglage des colonnes */
 .wr-table td, .wr-table th { position: relative; }
@@ -220,6 +236,7 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 
 /* Images : une ligne à elles, la légende dessous. Un toucher la sélectionne ; son coin règle sa taille. */
 .wr-fig { position: relative; }
+.wr.paged .wr-fig { display: flow-root; width: 100%; }        /* une image passe à la page suivante d'un seul tenant, sa légende avec elle */
 .wr-fig-i { position: relative; display: block; margin: 0 auto; max-width: 100%; border-radius: 2px; background: var(--paper); cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 #wrSheet .wr-fig.to-left { text-align: left; }         /* la légende suit l'image, comme dans le fichier exporté */
 #wrSheet .wr-fig.to-right { text-align: right; }
@@ -263,9 +280,14 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 .wr-notes ol { margin: 0; padding-left: 22px; font-size: var(--f-sm); line-height: 1.5; color: var(--ink-2); }
 .wr-notes .link-btn { font-weight: 400; text-align: left; text-decoration: none; color: inherit; }
 .wr-notes .link-btn:hover { text-decoration: underline; }
+/* Sur la feuille, chaque note est au bas de sa page, comme elle s'imprimera */
+.wr.paged .wr-notes { margin: 0; padding: 0; border: none; }
+.wr.paged .wr-pn { position: absolute; left: var(--wr-ml); right: var(--wr-mr); padding: 9px 0 0; list-style: none; font-family: var(--wr-font); font-size: var(--wr-note); line-height: 1.17; color: #1b2526; }
+.wr-pn::before { content: ''; display: block; width: 34%; margin-bottom: 6px; border-top: 0.5pt solid #1b2526; }
+.wr-pn .link-btn { display: block; width: 100%; font: inherit; }
+.wr-pn .link-btn::before { content: attr(data-n) ' '; position: relative; top: -.4em; font-size: .7em; line-height: 0; }
 
-/* Repères de page : là où la mise en page A4 ouvre chaque page */
-.wr-marks { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+/* Repères de page, au fil de l'écran : là où la mise en page A4 ouvre chaque page */
 .wr-mark { position: absolute; left: 0; right: 0; border-top: 1px dashed rgba(22,40,42,.16); }
 .wr-mark span { position: absolute; right: 6px; top: -8px; padding: 0 6px; background: #fffefb; font: 400 var(--f-xs)/16px var(--sans); color: var(--ink-3); }
 
@@ -277,16 +299,21 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 }
 .wr-status strong { font-weight: 600; color: var(--ink); }
 .wr-today { margin-left: auto; }
+.wr-flip { display: none; flex: none; padding: 5px 10px; border-color: var(--line-2); background: var(--card); color: var(--ink); }
+.wr.small .wr-flip { display: inline-flex; align-items: center; gap: 5px; }
+.wr.small.paged .wr-flip { margin-left: auto; border-color: transparent; background: var(--ink); color: var(--cream); }
+.wr.small.paged :is(.wr-tools, .wr-hist, .wr-today, .wr-tbar) { display: none; }      /* la page A4 se regarde : rien à mettre en forme ici */
 .wr-focus-out { display: none; padding: 5px 10px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--card); font-size: var(--f-xs); font-weight: 600; color: var(--ink-2); }
 
 /* Mode concentration : le texte seul */
-body.wr-focus .sidebar, body.wr-focus .tabbar, body.wr-focus .topbar, body.wr-focus .wr-top, body.wr-focus .wr-banner, body.wr-focus .wr-find, body.wr-focus .wr-notes, body.wr-focus #iosInstallBanner { display: none !important; }
+body.wr-focus .sidebar, body.wr-focus .tabbar, body.wr-focus .topbar, body.wr-focus .wr-top, body.wr-focus .wr-banner, body.wr-focus .wr-find, body.wr-focus .wr-flip, body.wr-focus #iosInstallBanner { display: none !important; }
 body.wr-focus .app-main { margin-left: 0; padding-bottom: 0; }
-body.wr-focus .wr-sheet { padding-bottom: 50vh; border-color: transparent; box-shadow: none; background: transparent; }
+body.wr-focus .wr-stage { margin-bottom: 40vh; }
+body.wr-focus .wr:not(.paged) .wr-sheet { border-color: transparent; background: transparent; }
 body.wr-focus .wr-mark span { background: var(--paper); }
 body.wr-focus .wr-focus-out { display: inline-block; }
-body.wr-focus .wr-status { opacity: .55; transition: opacity .2s; }
-body.wr-focus .wr-status:hover, body.wr-focus .wr-status:focus-within { opacity: 1; }
+body.wr-focus .wr-status > * { opacity: .6; transition: opacity .2s; }
+body.wr-focus .wr-status:is(:hover, :focus-within) > * { opacity: 1; }
 
 /* ---------- fenêtres de l'éditeur ---------- */
 #wrAskV { margin-top: 14px; }
@@ -344,6 +371,12 @@ body.wr-focus .wr-status:hover, body.wr-focus .wr-status:focus-within { opacity:
   .wr-btn.on-s { display: none; }
 }
 
+/* ---------- une seule colonne, mais large (tablette) : la photo à côté du texte ---------- */
+@media (min-width: 600px) and (max-width: 1199px) {
+  .lib-go { display: grid; grid-template-columns: 230px minmax(0, 1fr); align-items: center; }
+  .lib-go img { height: 104px; }
+}
+
 /* ---------- téléphone ---------- */
 @media (max-width: 1099px) {
   .wr-vers { display: none; }          /* reste dans « … » et sous « Enregistrer » */
@@ -352,6 +385,8 @@ body.wr-focus .wr-status:hover, body.wr-focus .wr-status:focus-within { opacity:
   body.view-write .fab { opacity: 0; transform: translateY(16px); pointer-events: none; }
   /* La page « Mes textes » */
   .lib-h { align-items: flex-start; }
+  .lib-go img { height: 112px; }
+  .lib-go-b { padding: 12px 16px 13px; }
   .lib-open { padding: 12px 4px 12px 15px; }
   .lib-row .btn { flex: none; }
   /* Le texte ouvert prend tout l'écran, entre ses barres et celle du bas */
@@ -376,9 +411,9 @@ body.wr-focus .wr-status:hover, body.wr-focus .wr-status:focus-within { opacity:
   .wr-size-g { grid-template-columns: repeat(8, 30px); }
   .wr-size-g button { height: 30px; }
   /* Un tableau garde des colonnes lisibles : il défile sur le côté quand il n'y a pas la place */
-  .wr-table { overflow-x: auto; }
-  .wr-table:has(.wr-fnbox) { padding-bottom: 110px; }
-  #wrSheet .wr-doc .wr-table table { min-width: calc(var(--wr-cols, 1) * 108px); }
+  .wr:not(.paged) .wr-table { overflow-x: auto; }
+  .wr:not(.paged) .wr-table:has(.wr-fnbox) { padding-bottom: 110px; }
+  .wr:not(.paged) #wrSheet .wr-doc .wr-table table { min-width: calc(var(--wr-cols, 1) * 108px); }
   .wr-sizes > div { grid-template-columns: repeat(5, 1fr); }
   .wr-tools .wr-t-note { gap: 3px; }
   /* Barre du bas : les compteurs et l'objectif sur une ligne ; dessous, l'enregistrement s'il a un problème (sinon, le bouton suffit) */
@@ -386,9 +421,6 @@ body.wr-focus .wr-status:hover, body.wr-focus .wr-status:focus-within { opacity:
   .wr-savedline.calm { display: none; }
   .wr-chars { display: none; }
   .wr-today { margin-left: auto; }
-  /* Sur une colonne étroite, un texte justifié se troue : il s'aligne à gauche à l'écran (le compte des pages, lui, ne change pas) */
-  #wrSheet.wr-sheet .wr-doc p, #wrSheet.wr-sheet .wr-doc li { text-align: left; }
-  .wr-sheet { margin-top: 10px; padding-top: 30px; padding-bottom: 70px; border-left: none; border-right: none; border-radius: 0; max-width: calc(100% - 2 * var(--wr-side)); }
   .wr-status { bottom: calc(57px + env(safe-area-inset-bottom)); gap: 2px 12px; margin: 10px -8px 0; padding: 7px 12px; font-size: var(--f-xs); }
   body.wr-focus .wr-status { bottom: 0; }
   .wr-grid { grid-template-columns: 1fr; }
