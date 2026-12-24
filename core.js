@@ -307,11 +307,16 @@ export function hasJoker(journal, k) {
   return Array.isArray(journal && journal[k]) && journal[k].some(e => entryKind(e) === 'joker');
 }
 
+/** Ce qui a été fait ce jour-là dans les autres projets du compte (state.elsewhere, calculé par projets.js), ou null. */
+export const elsewhereOn = (state, k) => (state.elsewhere && state.elsewhere.days[k]) || null;
+/** Un joker vaut pour la personne, quel que soit le projet où elle l'a posé. */
+export function jokerOn(state, k) { const e = elsewhereOn(state, k); return hasJoker(state.journal, k) || !!(e && e.j); }
+
 /** Jokers posés dans la semaine (du lundi au dimanche) qui contient k. */
-export function jokersInWeek(journal, k) {
+export function jokersInWeek(state, k) {
   const monday = mondayOf(k);
   let n = 0;
-  for (let i = 0; i < 7; i++) if (hasJoker(journal, addDays(monday, i))) n++;
+  for (let i = 0; i < 7; i++) if (jokerOn(state, addDays(monday, i))) n++;
   return n;
 }
 
@@ -327,13 +332,22 @@ function writingSeconds(state, k) {
 /** Jour travaillé : des pages écrites, retravaillées ou coupées, du temps d'écriture, ou une entrée de journal autre qu'un joker. */
 export function isActiveDay(state, k) {
   if (writtenOn(state, k) > 0 || reworkedOn(state, k) > 0 || cutOn(state, k) > 0 || writingSeconds(state, k) >= ACTIVE_SECONDS) return true;
+  const other = elsewhereOn(state, k);
+  if (other && other.on) return true;
   const arr = state.journal && state.journal[k];
   return Array.isArray(arr) && arr.some(e => e && entryKind(e) !== 'joker');
 }
 
 /** Jour où l'on n'attend rien : joker posé, ou période hors rédaction. */
 export function isExcusedDay(state, k) {
-  return hasJoker(state.journal, k) || !!pauseOn(state.pauses, k);
+  return jokerOn(state, k) || !!pauseOn(state.pauses, k);
+}
+
+/** Depuis quand la personne tient son journal, tous projets confondus. */
+function trackedFrom(state, today) {
+  const here = state.trackedSince || today;
+  const there = (state.elsewhere && state.elsewhere.since) || '';
+  return there && there < here ? there : here;
 }
 
 /**
@@ -344,7 +358,7 @@ export function isExcusedDay(state, k) {
  */
 export function streak(state, today) {
   const wd = daySet(state.writingDays);
-  const since = state.trackedSince || today;
+  const since = trackedFrom(state, today);
   const includesToday = isActiveDay(state, today);
   let k = includesToday ? today : addDays(today, -1);
   let count = 0;
@@ -359,7 +373,7 @@ export function streak(state, today) {
 /** Meilleure série jamais réalisée (pour le bilan). */
 export function bestStreak(state, today) {
   const wd = daySet(state.writingDays);
-  const since = state.trackedSince || today;
+  const since = trackedFrom(state, today);
   let best = 0;
   let cur = 0;
   for (let k = since, i = 0; k <= today && i < 5000; k = addDays(k, 1), i++) {

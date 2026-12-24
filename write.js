@@ -67,7 +67,7 @@ const KIND_LABEL = { save: 'Enregistré par vous', auto: 'Automatique', open: '�
 
 /**
  * host : ce que l'appli prête à l'éditeur.
- *   uid, dev, texts (texts.js), images (images.js), chapters(), bookTitle(), kind(), conf() (state.writer, modifiable),
+ *   uid, dev, texts (texts.js), images (images.js), chapters(), away(ch) (il est dans un autre projet), bookTitle(), kind(), conf() (state.writer, modifiable),
  *   saveConf(), today() → 'AAAA-MM-JJ', day() → { done, goal } pages du jour, linked() → nom du document suivi ou '',
  *   openDoc() : la fenêtre du document suivi (Word, Google Docs…),
  *   pages(chId, parts, total) : les pages du plan viennent du texte ; keepPages(chId, keep) : ce qui était noté avant
@@ -1139,7 +1139,7 @@ export function createWriter(host) {
     const recs = list.map(ch => all.get(ch.id) || null);
     // Un chapitre retiré du plan ne détruit jamais son texte : il reste ici, à remettre dans le plan ou à supprimer
     const ids = new Set(list.map(c => c.id));
-    orphans = [...all.values()].filter(r => !ids.has(r.ch) && filled(r) && ID_RE.test(r.ch));
+    orphans = [...all.values()].filter(r => !ids.has(r.ch) && filled(r) && ID_RE.test(r.ch) && !(host.away && host.away(r.ch)));
     const last = latest(all);
     // Sur un appareil neuf, les textes sont encore dans le compte : ne pas laisser croire qu'il n'y en a pas
     const nothing = syncing ? 'Recherche dans votre compte…' : conf().store === 'account' && !host.online() ? 'Pas de texte sur cet appareil (hors connexion)' : 'Pas encore de texte';

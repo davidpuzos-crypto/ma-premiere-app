@@ -530,8 +530,8 @@ console.log('humour.js : pronostic OK');
   assert.equal(C.isActiveDay(jk, '2026-11-25'), false);
   assert.equal(C.isExcusedDay(jk, '2026-11-25'), true);
   assert.deepEqual(C.streak(jk, '2026-11-26'), { count: 2, includesToday: true });
-  assert.equal(C.jokersInWeek(jk.journal, '2026-11-27'), 1);
-  assert.equal(C.jokersInWeek(jk.journal, '2026-11-30'), 0, 'un joker par semaine : le compteur repart le lundi');
+  assert.equal(C.jokersInWeek(jk, '2026-11-27'), 1);
+  assert.equal(C.jokersInWeek(jk, '2026-11-30'), 0, 'un joker par semaine : le compteur repart le lundi');
   // Le genre voyage aussi dans « s » : une ancienne version, qui efface « k », ne le fait pas perdre
   assert.equal(C.kindTag('joker'), '~joker');
   assert.equal(C.entryKind({ p: 0, k: 'terrain' }), 'terrain');
@@ -2879,3 +2879,80 @@ console.log('images.js : images des textes OK');
   assert.deepEqual([L.timeFit([10, 20]), L.timeFit(null)], [[10, 20], []]);
 }
 console.log('chrono.js : défi quotidien OK');
+
+// ── Plusieurs projets dans le même compte (projets.js) ─────────────────────
+{
+  const J = await import('../projets.js');
+  const flat = (x = {}) => ({
+    version: 2, workType: '', chapters: [], startDate: null, milestones: {}, documentTitle: '', deadline: null, deadlineMonth: false, marginDays: 21,
+    dailyGoal: null, introLast: true, meetWeeks: 0, activity: {}, rework: {}, cuts: {}, journal: {}, trackedSince: null, docFiles: {}, docIgnore: [], syncLog: [],
+    writingDays: [1, 2, 3], daily: { on: true }, time: { '2026-12-01': [10, 20] }, pauses: [],
+    writer: { store: 'account', dev: 'abcdef', typo: true, on: null, layout: {}, own: {}, off: {} }, ...x,
+  });
+  const thesis = flat({ workType: 'these', documentTitle: 'Habiter la frontière', chapters: [{ id: 'c1', subsections: [], targetPages: 40, writtenPages: 12.5 }], activity: { '2026-12-01': 2 }, writer: { store: 'account', dev: 'abcdef', typo: true, on: true, layout: { size: 12 }, own: { c1: true }, off: {} } });
+
+  // Un compte à un seul projet se lit et s'écrit comme avant : rien n'y est ajouté
+  assert.deepEqual(J.projectIds(null), ['main']);
+  assert.deepEqual(J.projectIds(thesis), ['main']);
+  assert.equal(J.lastOpen(thesis), 'main');
+  assert.deepEqual(J.openRaw(thesis, 'main'), thesis);
+  assert.deepEqual(J.closeRaw(thesis, 'main'), thesis);
+  assert.deepEqual(J.joinRaw([{ id: 'main', flat: thesis }], 'main', flat()), thesis);
+
+  // Un deuxième projet : son plan et son journal à part, les réglages de la personne en commun
+  const novel = flat({ workType: 'livre', documentTitle: 'La dune', chapters: [{ id: 'n1', subsections: [], targetPages: 200, writtenPages: 3 }], activity: { '2026-12-02': 3 }, writingDays: [1, 2, 3, 4], writer: { store: 'account', dev: 'abcdef', typo: false, on: true, layout: { size: 14 }, own: { n1: true }, off: {} } });
+  const id = 'mj2k3l4abcde';
+  const put = J.closeRaw(novel, id);
+  assert.deepEqual(Object.keys(put.projects), [id]);
+  assert.equal(put.chapters, undefined, 'le plan du roman ne va jamais à la place de celui de la thèse');
+  assert.deepEqual(put.writer, { store: 'account', dev: 'abcdef', typo: false });
+  assert.deepEqual(put.projects[id].writer, { on: true, layout: { size: 14 }, own: { n1: true }, off: {} });
+  const account = J.overlay(thesis, put);
+  assert.deepEqual(J.projectIds(account), ['main', id]);
+  assert.deepEqual(account.chapters, thesis.chapters);
+  assert.deepEqual(account.writer, { store: 'account', dev: 'abcdef', typo: false, on: true, layout: { size: 12 }, own: { c1: true }, off: {} }, 'la mise en page de la thèse reste');
+  assert.deepEqual(J.openRaw(account, id), novel);
+  const back = J.openRaw(account, 'main');
+  assert.equal(back.projects, undefined);
+  assert.deepEqual([back.documentTitle, back.writingDays, back.writer.layout], ['Habiter la frontière', [1, 2, 3, 4], { size: 12 }], 'les jours changés depuis le roman valent pour tout');
+  assert.equal(J.lastOpen({ ...account, proj: id }), id);
+  assert.equal(J.lastOpen({ ...account, proj: 'inconnu1' }), 'main');
+
+  // « Annuler » et la sauvegarde relue remplacent en entier ce projet et les réglages communs, jamais les autres projets
+  assert.deepEqual(J.fieldPaths(put).filter(p => /projects|writer|chapters/.test(p)).sort(), [`projects.${id}`, 'writer.dev', 'writer.store', 'writer.typo']);
+  assert.ok(J.fieldPaths({ ...thesis, news: undefined }).includes('chapters') && !J.fieldPaths({ ...thesis, news: undefined }).includes('news'));
+
+  // La sauvegarde complète se relit telle quelle, y compris quand le premier projet a été supprimé
+  const all = J.joinRaw([{ id: 'main', flat: thesis }, { id, flat: novel }], id, flat());
+  assert.deepEqual(J.openRaw(all, id), novel);
+  assert.deepEqual(J.openRaw(all, 'main').chapters, thesis.chapters);
+  const alone = J.joinRaw([{ id, flat: novel }], id, flat());
+  assert.deepEqual([alone.gone, J.projectIds(alone), J.lastOpen(alone), alone.chapters], [true, [id], id, []]);
+  assert.deepEqual(J.projectIds({ gone: true }), ['main'], 'il reste toujours un projet');
+  assert.deepEqual(J.projectIds({ projects: { 'pas/bon': {}, main: {}, [id]: 3, mj2k3l4abcdz: {} } }), ['main', 'mj2k3l4abcdz']);
+
+  // Les noms : le titre avant les deux-points, sinon « Ma thèse », « Mon livre 2 »
+  assert.deepEqual(J.projectNames([{ id: 'a', title: 'Habiter la frontière : mobilités et appartenance' }, { id: 'b', type: 'livre' }, { id: 'c', type: 'livre' }, { id: 'd', type: '', blank: true }, { id: 'e', type: '' }]),
+    { a: 'Habiter la frontière', b: 'Mon livre', c: 'Mon livre 2', d: 'Nouveau projet', e: 'Ma thèse' });
+
+  // Ce qui se fait ailleurs compte dans la série de la personne ; un joker aussi
+  const else1 = J.elsewhereOf([{ id, name: 'La dune', s: { ...novel, trackedSince: '2026-12-01', activity: { '2026-12-02': 3, '2026-12-03': -1 }, rework: { '2026-12-02': 1 }, journal: { '2026-12-04': [{ k: 'joker', s: '~joker' }] } } }]);
+  assert.equal(else1.since, '2026-12-01');
+  assert.deepEqual(else1.days['2026-12-02'], { w: 3, x: 4, on: true, j: false, by: [{ name: 'La dune', w: 3 }] });
+  assert.equal(else1.days['2026-12-03'], undefined, 'une page retirée ne fait pas une journée');
+  assert.deepEqual([else1.days['2026-12-04'].on, else1.days['2026-12-04'].j], [false, true]);
+  assert.equal(J.elsewhereOf([]), null);
+  const mine = { writingDays: [1, 2, 3, 4, 5], trackedSince: '2026-12-04', activity: { '2026-12-01': 0, '2026-12-07': 1 }, rework: {}, cuts: {}, journal: {}, pauses: [], time: {} };
+  assert.equal(C.streak(mine, '2026-12-07').count, 1);
+  // mardi : temps sur la thèse, mercredi : trois pages du roman, jeudi : rien, donc la série repart du joker de vendredi
+  assert.equal(C.streak({ ...mine, elsewhere: else1 }, '2026-12-07').count, 1);
+  assert.equal(C.streak({ ...mine, elsewhere: { ...else1, days: { ...else1.days, '2026-12-03': { w: 1, x: 1, on: true, j: false, by: [] } } } }, '2026-12-07').count, 3, 'trois journées travaillées, un joker entre les deux');
+  assert.equal(C.jokersInWeek({ ...mine, elsewhere: else1 }, '2026-12-03'), 1);
+  assert.equal(C.isActiveDay({ ...mine, elsewhere: else1 }, '2026-12-02'), true);
+
+  assert.equal(J.isBlank(flat()), true);
+  assert.equal(J.isBlank(flat({ workType: 'livre' })), true, 'avoir choisi le genre ne suffit pas');
+  assert.equal(J.isBlank(thesis), false);
+  assert.deepEqual(J.totalsOf([{ subsections: [{ targetPages: 10, writtenPages: 1.1 }, { targetPages: 5, writtenPages: 0.2 }], targetPages: 99 }, { subsections: [], targetPages: 3, writtenPages: 1 }]), { total: 18, written: 2.3 });
+}
+console.log('projets.js : plusieurs projets OK');

@@ -5,6 +5,7 @@
      outline.js  du document au plan : où sont les chapitres ?
      docx.js     lecture locale des documents (Word, LibreOffice, LaTeX, texte collé)
      defis.js    la page « Défis » : le défi du jour, son chrono, la semaine, les réglages
+     projets.js  plusieurs écrits dans le même compte : où chacun se range, les onglets, « Mes projets »
      chrono.js   les calculs du chrono et du défi quotidien
      agenda.js   plus bas sur cette page : le mois, le jour choisi, les pauses, l'envoi vers un autre agenda
      ics.js      le fichier et les liens que lisent les autres agendas
@@ -57,11 +58,15 @@ import {
   dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, weekday, mondayOf,
   nthWritingDay, pagesOn, hasNotes, streak, bestStreak,
   forecast, weeklyPages, bestWeek, spanWords, schedule, normalizeTitle, normalizeFull, titleScore, clamp, distribute,
-  parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, hasJoker, jokersInWeek, entryKind, kindTag, isPauseKind,
+  parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, hasJoker, jokerOn, jokersInWeek, elsewhereOn, entryKind, kindTag, isPauseKind,
   isActiveDay, weeklyChallenge, writtenOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates,
 } from './core.js';
 import { createAgenda, fmtDuration, fmtHour, sayWhen } from './agenda.js';
 import { createDefis } from './defis.js';
+import {
+  createProjects, FIRST, MAX_PROJECTS, MAX_BYTES, PROJECT_FIELDS, projectIds, lastOpen, openRaw, closeRaw, joinRaw, overlay, fieldPaths,
+  isBlank, totalsOf, projectNames, elsewhereOf,
+} from './projets.js';
 import { cleanDaily, cleanChrono, daysOf, secondsOn } from './chrono.js';
 import { parseDocumentFile, parsePasted, analyzePdf, parseProjectFiles } from './docx.js';
 import { parseLink, gdocKey, dispositionName, shortHash } from './links.js';
@@ -97,7 +102,7 @@ window.__jdbVersion = APP_VERSION;
     sessionStorage.setItem('jdb_heal', String(n + 1));
   } catch { return; }
   window.__jdbHealing = true;
-  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'ics.js'];
+  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'projets.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'ics.js'];
   Promise.all(files.map(u => fetch(u, { cache: 'reload' }).catch(() => {}))).then(() => location.reload());
   throw new Error('Mise à jour en cours : la page va se recharger.');
 })();
@@ -250,8 +255,11 @@ function defaultState() {
   };
 }
 
-let state        = defaultState();
+let state        = defaultState();   // le projet ouvert, avec ce qui est commun à tous (voir projets.js)
 let currentUser  = null;     // Firebase User object
+let _account     = null;     // le document du compte, tel qu'on le connaît : tous les projets
+let _proj        = FIRST;    // le projet ouvert
+let _others      = [];       // les autres : [{ id, name, s }], relus à chaque arrivée de données
 let _saveTimer   = null;     // debounce timer for Firestore writes
 let _authMode    = 'signin'; // 'signin' | 'signup'
 let _lastForecast = null;    // dernière prévision calculée (objectif du jour…)
@@ -470,7 +478,8 @@ function normalizeState(d) {
   return s;
 }
 
-function serializeState() {
+function serializeState(of = state) {
+  const state = of;
   return {
     version:        2,
     workType:       state.workType,
@@ -507,6 +516,203 @@ function serializeState() {
     syncLog:        state.syncLog,
     writer:         state.writer,
   };
+}
+
+/* ============================================================
+   PROJETS — ce que le compte range, et ce que l'application en ouvre (voir projets.js)
+============================================================ */
+/** Installe un état lu dans la base, dans une sauvegarde ou dans la copie d'un « Annuler ». */
+function adopt(raw) {
+  state = normalizeState(raw);
+  readOthers();
+}
+
+/** Les autres projets : leurs noms, et ce qu'ils ajoutent à la série, à l'agenda et à la fiche de la promo. */
+function readOthers() {
+  _others = projectIds(_account).filter(id => id !== _proj).map(id => ({ id, s: normalizeState(openRaw(_account, id)) }));
+  const names = projectNames(projectStates().map(x => ({ id: x.id, title: x.s.documentTitle, type: x.s.workType, blank: isBlank(x.s) })));
+  for (const o of _others) o.name = names[o.id];
+  state.elsewhere = elsewhereOf(_others);
+}
+
+/** Tous les projets, dans leur ordre de création, celui qui est ouvert compris. */
+function projectStates() {
+  return [{ id: _proj, s: state }, ..._others].sort((a, b) => (a.id === FIRST ? -1 : b.id === FIRST ? 1 : a.id < b.id ? -1 : 1));
+}
+
+function projectList() {
+  const all = projectStates();
+  const names = projectNames(all.map(x => ({ id: x.id, title: x.s.documentTitle, type: x.s.workType, blank: isBlank(x.s) })));
+  return all.map(({ id, s }) => ({ id, name: names[id], type: workOf(s.workType), deadline: s.deadline, blank: isBlank(s), on: id === _proj, ...totalsOf(s.chapters) }));
+}
+
+/** Ce que l'appareil garde pour un projet porte le nom du compte, suivi de celui du projet à partir du deuxième. */
+const scope = (proj = _proj) => (currentUser ? currentUser.uid : '') + (proj === FIRST ? '' : '.' + proj);
+
+/** Celui dont la promo montre l'avancement : le premier, sauf choix contraire. */
+function shownProject() {
+  const ids = projectIds(_account);
+  const id = _account && ids.includes(_account.shown) ? _account.shown : ids[0];
+  return id === _proj ? { id, s: state } : _others.find(o => o.id === id) || { id: _proj, s: state };
+}
+
+/** Le document du compte en entier, remis au propre : pour une sauvegarde complète, ou pour en réécrire une. */
+function wholeAccount() {
+  const parts = projectStates().map(x => ({ id: x.id, flat: serializeState(x.s) }));
+  const out = joinRaw(parts, _proj, serializeState(defaultState()));
+  if (parts.length > 1) {
+    out.proj = _proj;
+    const shown = shownProject().id;
+    if (shown !== parts[0].id) out.shown = shown;
+  }
+  return out;
+}
+
+/** Le compte et le projet ouverts maintenant. Une lecture qui aboutit après un changement n'écrit nulle part. */
+function stillHere() {
+  const at = scope();
+  return () => _loaded && !!currentUser && scope() === at;
+}
+
+/** Oublie ce qui tenait au projet précédent : suivi en direct, documents liés, éditeur, jour choisi dans l'agenda. */
+function resetProject() {
+  _linked = [];
+  _prints.clear();
+  liveReset();
+  _pendingReview = null;
+  Object.assign(_syncState, { at: 0, refused: 0, failed: 0, error: '' });
+  _linkChecked.clear();
+  _autoSkip.clear();
+  _forceReview.clear();
+  _figure.shown = false;
+  _shelfShown = false;
+  _lastForecast = null;
+  dropStaleUndo();
+  agenda.reset();
+  resetWriter();
+}
+
+/** Range le projet ouvert, puis ouvre celui-ci. Un projet resté vide ne laisse pas de trace. */
+async function openProject(id) {
+  if (!requireReady()) return;
+  if (id === _proj) { setView('these'); return; }
+  const user = currentUser;
+  if (_writer) await _writer.flush().catch(e => console.warn('Éditeur :', e));
+  if (currentUser !== user || !_loaded || !projectIds(_account).includes(id)) return;
+  const blank = isBlank(state) ? _proj : '';
+  if (_saveTimer) saveNow();
+  enterProject(id);
+  if (blank) eraseProject(blank);
+  rememberOpen();
+}
+
+/** Le projet ouvert est celui qu'on retrouvera la prochaine fois, ici ou sur un autre appareil. */
+function rememberOpen() {
+  setDoc(userDocRef(), { proj: _proj }, { merge: true }).catch(e => console.warn('Projet ouvert :', e));
+}
+
+function enterProject(id) {
+  resetProject();
+  setView('these', false, true);
+  _pendingRemote = null;
+  _proj = id;
+  if (_account) _account.proj = id;
+  adopt(openRaw(_account, id));
+  if (!state.trackedSince) state.trackedSince = todayKey();
+  notePlace('', false);
+  const dl = document.getElementById('dbDeadline');
+  if (dl) dl.dataset.mode = '';
+  render();
+  syncTitleInput();
+  initPrints();
+  initLinkedFiles();
+}
+
+/** Un projet de plus : le tableau de bord s'ouvre sur « Je rédige… », comme au premier jour. */
+async function addProject() {
+  if (!requireReady()) return;
+  if (isBlank(state)) { setView('these'); return; }
+  const user = currentUser;
+  if (_writer) await _writer.flush().catch(e => console.warn('Éditeur :', e));
+  if (currentUser !== user || !_loaded) return;
+  if (_saveTimer || !_account) saveNow();
+  if (projectIds(_account).length >= MAX_PROJECTS || JSON.stringify(_account).length > MAX_BYTES) {
+    toast('Votre compte est plein : supprimez un projet terminé (après l\'avoir exporté) pour en commencer un autre.', 'warn', { duration: 8000 });
+    return;
+  }
+  const id = _account.gone ? FIRST : uid();          // la place du premier projet est libre s'il a été supprimé
+  _account = id === FIRST ? { ..._account, gone: false } : overlay(_account, { projects: { [id]: {} } });
+  enterProject(id);
+  saveNow(true);
+  rememberOpen();
+}
+
+/** Supprime un projet : son plan, son journal, ses textes. Les autres, les défis et l'agenda ne bougent pas. */
+async function removeProject(id) {
+  if (!requireReady()) return;
+  const list = projectList();
+  const p = list.find(x => x.id === id);
+  if (!p || list.length < 2) return;
+  const s = id === _proj ? state : _others.find(o => o.id === id).s;
+  if (!isBlank(s)) {
+    if (!confirm(`Supprimer « ${p.name} » ?\n\nSon plan, ses ${fmt1(p.written)} pages notées, son journal et ses textes seront effacés. Vos autres projets, vos défis et votre agenda ne bougent pas.`)) return;
+    if (!confirm('Dernière confirmation : ce projet ne pourra pas être retrouvé.\n\nPour en garder une copie, annulez, puis ouvrez Menu et « Exporter une sauvegarde ».')) return;
+  }
+  const user = currentUser;
+  if (id === _proj) {
+    if (_writer) await _writer.flush().catch(() => {});
+    if (_saveTimer) saveNow();
+    enterProject(list.find(x => x.id !== id).id);
+    rememberOpen();
+  }
+  try {
+    if (state.writer.store) {
+      const [texts, images] = await Promise.all([textsStore(), imagesStore()]);
+      const pics = [];
+      for (const ch of s.chapters) pics.push(...await texts.remove(ch.id));
+      if (pics.length) images.tidy(pics).catch(e => console.warn('Images : ménage', e));
+    }
+  } catch (e) { console.warn('Textes du projet supprimé :', e); }
+  if (currentUser !== user) return;
+  eraseProject(id);
+  toast(`« ${p.name} » est supprimé.`, '');
+}
+
+/** Retire un projet du document du compte, et de cet appareil. */
+function eraseProject(id) {
+  if (!_account || !currentUser) return;
+  const patch = _account.shown === id ? { shown: '' } : {};
+  if (id === FIRST) {
+    // Le premier projet est en tête du document : on vide sa place, et le prochain projet la reprendra
+    const none = serializeState(defaultState());
+    const data = { ...patch, gone: true, writer: {} };
+    for (const f of PROJECT_FIELDS) data[f] = none[f];
+    for (const f of ['on', 'layout', 'own', 'off']) data.writer[f] = none.writer[f];
+    if (_account.lastDocImport) data.lastDocImport = FS.deleteField();
+    const { lastDocImport, ...rest } = _account;    // eslint-disable-line no-unused-vars
+    _account = { ...rest, ...data, writer: { ...(rest.writer || {}), ...data.writer } };
+    delete _account.lastDocImport;
+    setDoc(userDocRef(), data, { mergeFields: Object.keys(data).flatMap(k => (k === 'writer' ? Object.keys(data.writer).map(x => `writer.${x}`) : [k])) }).catch(e => console.error('Projet supprimé :', e));
+  } else {
+    const projects = { ..._account.projects };
+    delete projects[id];
+    _account = { ..._account, ...patch, projects };
+    setDoc(userDocRef(), { ...patch, projects: { [id]: FS.deleteField() } }, { merge: true }).catch(e => console.error('Projet supprimé :', e));
+  }
+  const owner = scope(id);
+  forgetPrints(owner);
+  for (const k of ['jdb_lastSection_', 'jdb_setup_', 'jdb_live_']) { try { localStorage.removeItem(k + owner); } catch { /* ignoré */ } }
+  if (canLink()) { _linkedAway = _linkedAway.filter(l => (l.proj || FIRST) !== id); saveLinked(); }
+  readOthers();
+  render();
+}
+
+/** Le projet que voit la promo. */
+function showProject(id) {
+  if (!_account || !projectIds(_account).includes(id)) return;
+  _account.shown = id;
+  setDoc(userDocRef(), { shown: id }, { merge: true }).catch(e => console.warn('Projet montré :', e));
+  promo.publishSoon();
 }
 
 /* ============================================================
@@ -804,7 +1010,7 @@ const V2_FIELDS = ['deadline', 'deadlineMonth', 'marginDays', 'writingDays', 'da
 const backupKey = () => 'jdb_v2_' + (currentUser && currentUser.uid);
 
 function backupV2() {
-  if (!currentUser) return;
+  if (!currentUser || _proj !== FIRST) return;       // les autres projets sont nés bien après ces versions
   if (!_slotsChecked && lostSlotsBackup()) return;   // copie d'avant la 5.0 à reprendre d'abord : voir recoverLostSlots
   const b = {};
   for (const f of V2_FIELDS) b[f] = state[f];
@@ -840,13 +1046,13 @@ function lostSlotsBackup() {
   return isObj(b) && Array.isArray(b.slots) && b.slots.some(Array.isArray) ? b : null;
 }
 function recoverLostSlots(server) {
-  if (_slotsChecked || !currentUser) return;
+  if (_slotsChecked || !currentUser || _proj !== FIRST) return;
   _slotsChecked = true;
   const b = lostSlotsBackup();
   if (!b) return;
   if (!server || !(server.version >= 2) || (Array.isArray(server.slots) && server.slots.length)) { backupV2(); return; }
   const cur = serializeState();
-  state = normalizeState({
+  adopt({
     ...cur,
     slots: b.slots,
     activity: { ...(isObj(b.activity) ? b.activity : {}), ...cur.activity },
@@ -857,23 +1063,35 @@ function recoverLostSlots(server) {
   toast('Votre horaire par jour et les journées notées depuis ont été retrouvés sur cet appareil et enregistrés. Vérifiez vos pages par chapitre.', 'success', { duration: 12000 });
 }
 
+/**
+ * replace : false, on fusionne avec ce que le serveur connaît ; true, ce projet et les réglages communs sont remplacés
+ * en entier (« Annuler », sauvegarde relue) ; 'all', tout le document du compte l'est (remise à zéro).
+ */
 async function _doFirestoreSave(replace = false) {
   _saveTimer = null;
   if (!currentUser || !_loaded) return; // jamais d'écriture sans chargement fiable
   _pendingRemote = null;                // la modification locale l'emporte
-  const payload = serializeState();
+  const payload = replace === 'all' ? wholeAccount() : closeRaw(serializeState(), _proj);
   payload.updatedAt = new Date().toISOString();
   payload.clientId  = CLIENT_ID;
+  if (replace === 'all' && !payload.projects) payload.projects = {};     // « plus aucun autre projet » se dit : voir keepProjects
+  if (replace !== 'all' && _proj === FIRST && _account && _account.gone !== undefined) payload.gone = false;
   _lastStamp = stampOf(payload);
+  _account = replace === 'all' ? payload : overlay(_account, payload);
   backupV2();
   try {
-    if (replace) await setDoc(userDocRef(), payload);
+    if (replace === 'all') await setDoc(userDocRef(), payload);
+    else if (replace) await setDoc(userDocRef(), payload, { mergeFields: fieldPaths(payload) });
     else {
       // En fusion, une table vide remplacerait celle du serveur : on ne l'envoie pas
-      for (const k of ['activity', 'rework', 'cuts', 'time', 'journal', 'docFiles']) {
-        if (isObj(payload[k]) && !Object.keys(payload[k]).length) delete payload[k];
+      const lean = { ...payload };
+      if (lean.projects) lean.projects = { [_proj]: { ...lean.projects[_proj] } };
+      for (const part of lean.projects ? [lean, lean.projects[_proj]] : [lean]) {
+        for (const k of ['activity', 'rework', 'cuts', 'time', 'journal', 'docFiles']) {
+          if (isObj(part[k]) && !Object.keys(part[k]).length) delete part[k];
+        }
       }
-      await setDoc(userDocRef(), payload, { merge: true });
+      await setDoc(userDocRef(), lean, { merge: true });
     }
   } catch (e) {
     console.error('Firestore save error:', e);
@@ -904,18 +1122,14 @@ function stopSync() {
   _loaded = false;
   _serverSynced = false;
   _pendingRemote = null;
-  _linked = [];
-  _prints.clear();
-  liveReset();
-  _pendingReview = null;
-  Object.assign(_syncState, { at: 0, refused: 0, failed: 0, error: '' });
   _slotsChecked = false;
-  _figure.shown = false;
-  _shelfShown = false;
+  _account = null;
+  _proj = FIRST;
+  _others = [];
+  _linkedAway = [];
   promo.reset();
-  agenda.reset();
   defis.reset();
-  resetWriter();
+  resetProject();
   setView('these', false, true);
 }
 
@@ -928,7 +1142,7 @@ function startSync() {
   _loadTimer = setTimeout(() => { if (!_loaded) renderLoadingState('slow'); }, 9000);
 
   _unsub = onSnapshot(userDocRef(), { includeMetadataChanges: true }, snap => {
-    const data = snap.exists() ? snap.data() : null;
+    const data = snap.exists() ? keepProjects(snap.data(), snap.metadata) : null;
     const fromServer = !snap.metadata.fromCache;
 
     if (!_loaded) {
@@ -939,13 +1153,16 @@ function startSync() {
       clearTimeout(_loadTimer);
       setDataLoading(false);
       const fixed = withV2Backup(data);
-      state = normalizeState(fixed.data);
+      _account = fixed.data;
+      _proj = lastOpen(_account);
+      adopt(openRaw(_account, _proj));
       _lastStamp = stampOf(data);
       onFirstLoad(!data);
       // Restauration écrite seulement à partir de données confirmées par le serveur
       if (fixed.restored && fromServer) saveNow();
       else if (data && data.version >= 2) backupV2();
     } else if (data && !snap.metadata.hasPendingWrites) {
+      if (data.version >= 2) _account = { ...data, proj: _proj };      // les autres projets ont pu avancer ailleurs
       const st = stampOf(data);
       if (st !== _lastStamp) {
         if (data.clientId === CLIENT_ID) _lastStamp = st;
@@ -969,6 +1186,19 @@ function startSync() {
   });
 }
 
+/**
+ * Un onglet resté sur une version d'avant les projets réécrit tout le document en annulant une modification : les
+ * autres projets, qu'il ne connaît pas, disparaîtraient. On les remet d'après ce que cet appareil en sait.
+ */
+function keepProjects(data, meta) {
+  if (!_loaded || !_account || meta.hasPendingWrites || !(data.version >= 2) || isObj(data.projects) || projectIds(_account).length < 2) return data;
+  const kept = {};
+  for (const k of ['projects', 'proj', 'shown', 'gone']) if (_account[k] !== undefined) kept[k] = _account[k];
+  console.warn('Projets remis en place après une écriture d\'une ancienne version.');
+  setDoc(userDocRef(), kept, { merge: true }).catch(e => console.error('Projets :', e));
+  return { ...data, ...kept };
+}
+
 function isBusy() {
   const a = document.activeElement;
   if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.closest('#appScreen, .modal-overlay')) return true;
@@ -977,8 +1207,14 @@ function isBusy() {
 
 function applyRemote(data) {
   const fixed = withV2Backup(data);
-  state = normalizeState(fixed.data);
+  _account = { ...fixed.data, proj: _proj };
   _lastStamp = stampOf(data);
+  if (!projectIds(_account).includes(_proj)) {
+    enterProject(projectIds(_account)[0]);
+    toast('Ce projet a été supprimé sur un autre appareil.', '');
+    return;
+  }
+  adopt(openRaw(_account, _proj));
   render();
   syncTitleInput();
   if (fixed.restored) saveNow();
@@ -1000,7 +1236,10 @@ function onServerSynced() {
   if (!currentUser) return;
   const today = todayKey();
   const patch = {};
-  if (!state.trackedSince) { state.trackedSince = today; patch.trackedSince = today; }
+  if (!state.trackedSince) {
+    state.trackedSince = today;
+    if (_proj === FIRST) patch.trackedSince = today; else patch.projects = { [_proj]: { trackedSince: today } };
+  }
   const seenKey = 'jdb_seen_' + currentUser.uid;
   if (lsGet(seenKey) !== today) {
     patch.lastSeenAt = today;
@@ -1044,7 +1283,7 @@ function onFirstLoad(isNew) {
   handleIncoming();
   // Nouveau compte : aucune fenêtre. Compte existant : l'annonce de la mise à jour, une seule fois,
   // affichée quand on sait si la promo est ouverte (elle y est mentionnée seulement dans ce cas).
-  const fresh = isNew || (state.chapters.length === 0 && !state.startDate);
+  const fresh = isNew || (!_others.length && state.chapters.length === 0 && !state.startDate);
   if (fresh) { lsSet(WHATSNEW_KEY, WHATSNEW_VER); state.news = WHATSNEW_VER; }      // part avec le premier enregistrement
   const announce = () => {
     if (!currentUser || newsRead()) return;
@@ -1233,7 +1472,7 @@ function workBits(written, reworked, cut, back = 0) {
 
 /* Partie « en cours » : la dernière sur laquelle des pages ont été notées.
    C'est elle que vise le bouton « +1 page ». */
-const curKey = () => 'jdb_lastSection_' + (currentUser && currentUser.uid);
+const curKey = () => 'jdb_lastSection_' + scope();
 
 function leafProgress(l) { return l.ss ? ssProgress(l.ss) : chapterStats(l.ch).prog; }
 function leafTitle(l) { return l.ss ? l.ss.title : l.ch.title; }
@@ -1254,7 +1493,7 @@ function setCurrentLeaf(id) {
 /* Mise à jour initiale : le jour où l'on crée son plan, les pages saisies
    dans le plan sont « déjà écrites » et ne comptent pas comme le travail du jour
    (sinon : objectif du jour explosé et date de fin fantaisiste dès le premier soir). */
-const setupKey = () => 'jdb_setup_' + (currentUser && currentUser.uid);
+const setupKey = () => 'jdb_setup_' + scope();
 function inSetup() { return !!currentUser && lsGet(setupKey()) === todayKey(); }
 function startSetup() { lsSet(setupKey(), todayKey()); }
 function endSetup() {
@@ -1722,7 +1961,7 @@ function renderTodayFigures(fc) {
     ? typo(`${workBits(0, rw, ct).join(', ')} aujourd'hui. ${rw > 0 ? 'Réécrire, c\'est écrire' : 'Un texte qui maigrit avance aussi'} : la journée compte, la série aussi.`)
     : !reached && pause
     ? typo(`${pauseName(pause.kind)} jusqu'au ${fmtDateShort(pause.to)} : le Journal n'attend pas de pages. Votre série est à l'abri.`)
-    : !reached && hasJoker(state.journal, today) ? 'Joker posé : journée off assumée, la série est préservée.'
+    : !reached && jokerOn(state, today) ? 'Joker posé : journée off assumée, la série est préservée.'
     : !reached && other && !done ? typo(`${kindName(other.k)} : c'est noté. ${W().dayLine}, même sans une ligne écrite.`)
     : stale && !reached
     ? typo(`Dernière synchro de votre document il y a ${stale} jours. Déposez-le dans la page (ou collez votre texte) : le Journal fait le calcul.`)
@@ -1762,7 +2001,7 @@ function renderWeek(today, goal, live = 0) {
     const pages = past ? Math.max(0, Math.round((writtenOn(state, k) + (k === today ? live : 0)) * 100) / 100) : 0;
     const rework = past ? reworkedOn(state, k) : 0;
     const kind = (state.journal[k] || []).find(e => e.k && e.k !== 'joker');
-    const joker = hasJoker(state.journal, k);
+    const joker = jokerOn(state, k);
     const pause = pauseOn(state.pauses, k);
     const session = k >= today ? sessionOn(state, k) : null;
     const said = [...workBits(pages, rework, past ? cutOn(state, k) : 0), kind ? kindName(kind.k) : '', joker ? 'joker' : '',
@@ -1980,7 +2219,7 @@ function checkDailyGoal() {
   if (!currentUser || !_lastForecast) return;
   const today = todayKey();
   const done = writtenOn(state, today);
-  const goalKey = `jdb_goal_${currentUser.uid}_${today}`;
+  const goalKey = `jdb_goal_${scope()}_${today}`;
   const streakKey = `jdb_streak_${currentUser.uid}_${today}`;
   const s = streak(state, today);
   const streakStep = s.includesToday && [3, 7, 14, 21, 30, 50, 75, 100, 150, 200, 365].includes(s.count) && !lsGet(streakKey);
@@ -2074,6 +2313,7 @@ function render() {
   initSortable(); // must come after renderChapters() so DOM elements exist
   agenda.render();
   defis.render();
+  projects.render();
   fitTitle();
   // L'éditeur ouvert suit l'état de l'appli (plan renommé, réglage changé sur un autre appareil)
   if (_writer && _view === 'write') _writer.refresh();
@@ -2355,7 +2595,7 @@ function avgTarget(list, fallback) {
 
 /** Restaure un état antérieur (bouton « Annuler »). */
 function restoreSnapshot(snapshot, msg) {
-  state = normalizeState(JSON.parse(snapshot));
+  adopt(JSON.parse(snapshot));
   syncTitleInput();
   saveNow(true);
   render();
@@ -3002,8 +3242,8 @@ function updateJokerRow() {
   if (!row) return;
   const day = logDayKey();
   row.classList.toggle('hidden', _logMode !== 'other');
-  const used = jokersInWeek(state.journal, day);
-  const taken = hasJoker(state.journal, day);
+  const used = jokersInWeek(state, day);
+  const taken = jokerOn(state, day);
   const busy = isActiveDay(state, day);
   const btn = document.getElementById('logJokerBtn');
   btn.disabled = taken || busy || used >= JOKERS_PER_WEEK;
@@ -3013,7 +3253,7 @@ function updateJokerRow() {
     : 'Une journée pour souffler, sans casser votre série. Un par semaine.');
 }
 
-const canJoker = day => !hasJoker(state.journal, day) && !isActiveDay(state, day) && jokersInWeek(state.journal, day) < JOKERS_PER_WEEK;
+const canJoker = day => !jokerOn(state, day) && !isActiveDay(state, day) && jokersInWeek(state, day) < JOKERS_PER_WEEK;
 
 function useJoker() { if (requireReady()) putJoker(logDayKey()); }
 
@@ -3096,10 +3336,11 @@ const agenda = createAgenda({
   level: (pages, note) => heatLevel(pages, note, (_lastForecast && _lastForecast.dailyGoal) || 1),
   seconds: day => secondsOn(state, day, Date.now()),
   won: day => state.daily.won.includes(day),
-  heatmap: day => heatmapHTML(state.activity, state.journal, {
+  heatmap: day => heatmapHTML(everyDay('activity'), state.journal, {
     weeks: 26, today: todayKey(), goal: (_lastForecast && _lastForecast.dailyGoal) || 1, since: state.trackedSince,
-    pauses: state.pauses, rework: state.rework, cuts: state.cuts, pick: day,
+    pauses: state.pauses, rework: everyDay('rework'), cuts: state.cuts, pick: day,
   }),
+  others: () => _others.map(o => ({ name: o.name, deadline: o.s.deadline, words: wordsFor(o.s.workType) })),
   words: () => W(),
   kindName: k => kindName(k),
   pauseName: k => pauseName(k),
@@ -3115,6 +3356,17 @@ const agenda = createAgenda({
   ui: { esc, fmt1, typo, icon, toast, openModal, workBits, sectionLabel, download: downloadBlob },
 });
 agenda.bindExport(document.getElementById('calendarModal'));
+
+/** Les pages de chaque jour, tous projets confondus ('activity' : écrites, 'rework' : retravaillées). */
+function everyDay(field) {
+  if (!state.elsewhere) return state[field];
+  const out = { ...state[field] };
+  for (const [k, e] of Object.entries(state.elsewhere.days)) {
+    const v = field === 'activity' ? e.w : e.x - e.w;
+    if (v > 0) out[k] = Math.round(((Number(out[k]) || 0) + v) * 100) / 100;
+  }
+  return out;
+}
 
 /* ============================================================
    DÉFIS — le défi du jour et son chrono sont dans defis.js ; ici, ce qu'ils empruntent à l'application.
@@ -3149,6 +3401,20 @@ const defis = createDefis({
   get: lsGet, set: lsSet,
   ui: { esc, typo, fmt1, icon, toast, openModal, closeModal },
 });
+
+/* ============================================================
+   PROJETS — les onglets du tableau de bord et la fenêtre « Mes projets » (projets.js)
+============================================================ */
+const projects = createProjects({
+  list: projectList,
+  open: openProject,
+  add: addProject,
+  remove: removeProject,
+  shown: () => (promo.isMember() ? shownProject().id : null),
+  show: showProject,
+  ui: { esc, fmt1, typo, icon, openModal, closeModal },
+});
+function openProjects() { if (requireReady()) projects.openWindow(); }
 
 /** Ouvre la page « Défis », sur un jour donné de l'agenda ou sur aujourd'hui. */
 function openAgenda(day) {
@@ -3876,7 +4142,7 @@ function printsDb() {
 
 function initPrints() {
   _prints.clear();
-  const owner = currentUser && currentUser.uid;
+  const owner = scope();
   if (!owner || !('indexedDB' in window)) { _printsReady = Promise.resolve(); return; }
   _printsReady = (async () => {
     try {
@@ -3887,7 +4153,7 @@ function initPrints() {
           const c = req.result;
           if (!c) { resolve(); return; }
           const v = c.value;
-          const mine = currentUser && currentUser.uid === owner;
+          const mine = scope() === owner;
           if (mine && v && v.h instanceof Uint32Array && v.w instanceof Uint16Array && v.h.length === v.w.length) _prints.set(String(c.key).slice(owner.length + 1), v);
           c.continue();
         };
@@ -3900,7 +4166,7 @@ function initPrints() {
 /** Retient (ou oublie, val = null) les empreintes d'un document. */
 function savePrints(key, val) {
   if (val) _prints.set(key, val); else _prints.delete(key);
-  const owner = currentUser && currentUser.uid;
+  const owner = scope();
   if (!owner || !('indexedDB' in window)) return;
   printsDb().then(pdb => {
     const st = pdb.transaction('docs', 'readwrite').objectStore('docs');
@@ -3908,9 +4174,14 @@ function savePrints(key, val) {
   }).catch(e => console.warn('Empreintes :', e));
 }
 
-function forgetPrints(owner) {
+/** all : ceux de tous les projets de ce compte. */
+function forgetPrints(owner, all = false) {
   if (!owner || !('indexedDB' in window)) return;
-  printsDb().then(pdb => pdb.transaction('docs', 'readwrite').objectStore('docs').delete(IDBKeyRange.bound(`${owner}:`, `${owner}:\uffff`))).catch(() => {});
+  printsDb().then(pdb => {
+    const st = pdb.transaction('docs', 'readwrite').objectStore('docs');
+    st.delete(IDBKeyRange.bound(`${owner}:`, `${owner}:\uffff`));
+    if (all) st.delete(IDBKeyRange.bound(`${owner}.`, `${owner}.\uffff`));
+  }).catch(() => {});
 }
 
 /** Lit un document ; les empreintes gardées sur cet appareil sont prêtes quand il l'est. */
@@ -4546,22 +4817,27 @@ async function filesSet(key, val) {
   });
 }
 
+let _linkedAway = [];      // ceux des autres projets, gardés tels quels
 function saveLinked() {
   if (!currentUser) return;
-  filesSet(currentUser.uid, _linked).catch(e => console.warn('Fichiers liés :', e));
+  const mine = _proj === FIRST ? _linked : _linked.map(l => ({ ...l, proj: _proj }));
+  filesSet(currentUser.uid, mine.concat(_linkedAway)).catch(e => console.warn('Fichiers liés :', e));
 }
 
 async function initLinkedFiles() {
   _linked = [];
   _pendingReview = null;
-  const owner = currentUser && currentUser.uid;
+  const owner = scope();
   if (!owner) return;
   await _printsReady;
+  if (scope() !== owner) return;
   if (canLink()) {
     try {
-      const list = await filesGet(owner);
-      if (!currentUser || currentUser.uid !== owner) return;
-      if (Array.isArray(list)) _linked = list.filter(x => x && x.key && x.handle && typeof x.handle.getFile === 'function');
+      const list = await filesGet(currentUser.uid);
+      if (scope() !== owner) return;
+      const good = (Array.isArray(list) ? list : []).filter(x => x && x.key && x.handle && typeof x.handle.getFile === 'function');
+      _linked = good.filter(x => (x.proj || FIRST) === _proj);
+      _linkedAway = good.filter(x => (x.proj || FIRST) !== _proj);
     } catch (e) { console.warn('Fichiers liés :', e); }
   }
   renderPrimary();
@@ -4910,6 +5186,7 @@ async function syncRemoteDocs({ manual, only, sigs, quiet, day }) {
   if (!docs.length || _gsyncing || !_loaded || !currentUser) return null;
   if (!manual && (isBusy() || navigator.onLine === false)) return null;
   _gsyncing = true;
+  const here = stillHere();
   const out = { applied: 0, upToDate: 0, failed: 0, review: null, error: '', bytes: 0 };
   let busy = null;
   let tried = 0;
@@ -4927,16 +5204,17 @@ async function syncRemoteDocs({ manual, only, sigs, quiet, day }) {
         let sig = given;
         if (!sig && f.gdoc) {
           const text = await gdocText(f.gdoc);
+          if (!here()) return null;
           sig = textSignature(text);
           liveSeen(key, text, sig);        // le suivi en direct profite de cette lecture
         } else if (!sig) sig = await linkSignature(f.url);
-        if (!currentUser || !_loaded) return null;
+        if (!here()) return null;
         const light = f.gdoc || !manual;
         if (light && sig && !_forceReview.has(key) && f.pv === 2 && f.sig && sig === f.sig) { out.upToDate++; _linkFail.delete(key); continue; }
         if (!manual && sig && _autoSkip.get(key) === sig) continue;                // synchro annulée par l'utilisateur
         if (manual && !busy) busy = toast(`Lecture de ${trunc(f.name, 30)}…`, '', { key: 'docx', duration: 300000 });
         const { res, file, sig: read, bytes } = f.gdoc ? await readGoogleDoc(f.gdoc, f.name, sig) : await readLinkedFile(f.url, f.name, sig, busy);
-        if (!currentUser || !_loaded) return null;
+        if (!here()) return null;
         out.bytes += bytes || file.size || 0;
         _linkFail.delete(key);
         if (!f.gdoc && !sig && read && f.pv === 2 && read === f.sig && !_forceReview.has(key)) { out.upToDate++; continue; }
@@ -4950,6 +5228,7 @@ async function syncRemoteDocs({ manual, only, sigs, quiet, day }) {
           else if (r) out.applied++;
         }
       } catch (e) {
+        if (!here()) return null;
         console.warn('Synchro du document lié', f.name, e);
         out.failed++;
         out.error = (e && e.code) || (f.gdoc ? 'gdoc-busy' : 'link-busy');
@@ -5015,7 +5294,7 @@ const liveDocs = () => (writerOn() ? [] : Object.entries(state.docFiles).filter(
 
 /* Le dernier changement vu de chaque document (signature du texte et heure, jamais le texte) reste sur l'appareil :
    si le Journal est refermé avant la relecture complète, on saura quand même de quel jour datent ces pages. */
-const liveSeenKey = () => `jdb_live_${currentUser ? currentUser.uid : ''}`;
+const liveSeenKey = () => `jdb_live_${scope()}`;
 function liveSeenAll() {
   try {
     const v = JSON.parse(localStorage.getItem(liveSeenKey()) || '{}');
@@ -5157,8 +5436,7 @@ async function liveTick(force = false) {
   if (!docs.length) { if (_liveShown || _liveTitle) renderLive(); return; }
   if (navigator.onLine === false) { renderLive(); return; }
   _liveBusy = true;
-  const uid = currentUser.uid;
-  const mine = () => !!currentUser && currentUser.uid === uid && _loaded;
+  const mine = stillHere();
   const saver = !!(navigator.connection && navigator.connection.saveData);
   try {
     for (const [key, f] of docs) {
@@ -5345,8 +5623,10 @@ function liveMetronome(on) {
 async function syncAll({ manual, only }) {
   if (!_loaded || !currentUser) return;
   if (writerOn() && !manual) return;      // le suivi vient de l'éditeur : les documents liés ne sont plus relus d'office
+  const here = stillHere();
   const a = _linked.length ? await syncLinked({ manual, only }) : null;
-  const g = await syncRemoteDocs({ manual, only });
+  const g = here() ? await syncRemoteDocs({ manual, only }) : null;
+  if (!here()) return;
   if (manual) liveAfterManual();
   syncOutcome(a, g, manual);
 }
@@ -5415,6 +5695,7 @@ async function syncLinked({ manual, only }) {
     _lastAutoSync = Date.now();
   }
   _syncing = true;
+  const here = stillHere();
   const out = { applied: 0, upToDate: 0, refused: 0, review: null };
   let retry = false;
   try {
@@ -5434,12 +5715,14 @@ async function syncLinked({ manual, only }) {
       let file;
       try { file = await lf.handle.getFile(); }
       catch (e) {
+        if (!here()) return null;
         if (e && e.name === 'NotFoundError') {
           unlinkFile(lf.key, true);
           toast(`${trunc(lf.name, 30)} est introuvable (déplacé ou renommé ?). Choisissez-le à nouveau.`, 'warn', { duration: 7000 });
         }
         continue;
       }
+      if (!here()) return null;
       const known = state.docFiles[lf.key];
       if (known && known.pv === 2 && known.mtime === file.lastModified && known.size === file.size) { out.upToDate++; continue; }
       if (!manual) {
@@ -5455,7 +5738,7 @@ async function syncLinked({ manual, only }) {
         else if (Date.now() - file.lastModified < 20000) retry = true;
         continue;
       }
-      if (!currentUser || !_loaded) return null;
+      if (!here()) return null;
       if (!m.clean) out.review = m;
       else {
         const r = applyDocx(m, true);
@@ -5529,7 +5812,7 @@ setInterval(() => {
    EXPORT / IMPORT (JSON portability — independent of Firestore)
 ============================================================ */
 async function exportData() {
-  const data = { ...serializeState(), exportedAt: new Date().toISOString(), app: 'Le Journal de Bord ' + APP_VERSION };
+  const data = { ...wholeAccount(), exportedAt: new Date().toISOString(), app: 'Le Journal de Bord ' + APP_VERSION };
   let texts = 0;
   if (state.writer.store) {
     // Les textes écrits dans l'éditeur font partie de la sauvegarde, avec leurs images
@@ -5556,16 +5839,27 @@ function importData(input) {
     try {
       const p = JSON.parse(e.target.result);
       if (!Array.isArray(p.chapters)) throw new Error('invalid');
-      if (!confirm('Remplacer votre plan actuel par celui de ce fichier ?')) return;
-      const next = normalizeState(p);
-      // Sauvegarde d'une ancienne version (sans journal) : on garde l'historique actuel
-      if (!isObj(p.activity)) next.activity = state.activity;
-      if (!isObj(p.journal)) next.journal = state.journal;
-      if (!p.trackedSince) next.trackedSince = state.trackedSince;
-      state = next;
-      syncTitleInput();
-      saveNow(true);
-      render();
+      const several = projectIds(p).length > 1 || p.gone === true;
+      if (!confirm(several ? 'Remplacer tous vos projets par ceux de ce fichier ?' : _others.length ? `Remplacer « ${projectList().find(x => x.on).name} » par le contenu de ce fichier ? Vos autres projets ne changent pas.`
+        : 'Remplacer votre plan actuel par celui de ce fichier ?')) return;
+      if (several) {
+        // La sauvegarde d'un compte à plusieurs projets : elle les remet tous
+        const { texts, images, exportedAt, app, ...whole } = p;      // eslint-disable-line no-unused-vars
+        _account = whole;
+        enterProject(lastOpen(whole));
+        saveNow('all');
+      } else {
+        // Sauvegarde d'une ancienne version (sans journal) : on garde l'historique actuel
+        adopt({
+          ...p,
+          activity: isObj(p.activity) ? p.activity : state.activity,
+          journal: isObj(p.journal) ? p.journal : state.journal,
+          trackedSince: p.trackedSince || state.trackedSince,
+        });
+        syncTitleInput();
+        saveNow(true);
+        render();
+      }
       toast('Sauvegarde importée.', 'success');
       if (isObj(p.texts) && Object.keys(p.texts).length) restoreTexts(p.texts, p.images);
     } catch { toast('Ce fichier n\'est pas une sauvegarde du Journal.', 'warn'); }
@@ -5579,17 +5873,23 @@ function importData(input) {
 ============================================================ */
 function confirmReset() {
   if (!requireReady()) return;
-  if (!confirm('Effacer TOUTES les données ?\n\nChapitres, progression, journal, dates : tout sera supprimé.\nCette action est irréversible.')) return;
+  if (!confirm(`Effacer TOUTES les données ?\n\n${_others.length ? `Vos ${_others.length + 1} projets : chapitres` : 'Chapitres'}, progression, journal, dates : tout sera supprimé.\nCette action est irréversible.`)) return;
   if (!confirm('Dernière confirmation : vraiment tout effacer ?')) return;
   const kept = state.writer;
+  const read = state.news;
+  resetProject();
+  _account = null;
+  _proj = FIRST;
+  _others = [];
   state = defaultState();
+  state.news = read;
   // Les réglages de l'éditeur restent (où sont gardés les textes, mise en page) : ses textes ne sont pas effacés ici
   Object.assign(state.writer, { store: kept.store, dev: kept.dev, typo: kept.typo, layout: kept.layout });
   state.trackedSince = todayKey();
   const dl = document.getElementById('dbDeadline');
   if (dl) dl.dataset.mode = '';
   syncTitleInput();
-  saveNow(true);
+  saveNow('all');
   render();
   toast('Tout est effacé. Une vraie page blanche, cette fois.', '');
 }
@@ -5615,7 +5915,7 @@ function forgetDevice(uidToForget) {
     }
   } catch { /* ignoré */ }
   if (canLink()) filesSet(uidToForget, []).catch(() => {});
-  forgetPrints(uidToForget);
+  forgetPrints(uidToForget, true);
 }
 
 async function deleteAccount() {
@@ -6104,6 +6404,7 @@ function loadWriter() {
     _writer = mod.createWriter({
       uid: u.uid, dev: deviceId(), texts, images,
       chapters: () => state.chapters,
+      away: ch => _others.some(o => o.s.chapters.some(c => c.id === ch)),      // il est dans le plan d'un autre projet
       bookTitle: () => state.documentTitle || '',
       kind: () => W().type,
       conf: () => state.writer,
@@ -6322,18 +6623,21 @@ async function wipeTexts() {
 
 /** Ce que je montre à la promo : des chiffres, jamais le contenu. */
 function publicStats() {
-  const t = totals();
+  const t = totalsOf(shownProject().s.chapters);
   const today = todayKey();
   const pct = t.total ? Math.min(100, Math.round((t.written / t.total) * 100)) : 0;
   // Les mêmes chiffres que sur mon tableau de bord : pages écrites cette semaine, journées de travail
-  const weekPages = clamp(Math.round(writtenRange(state, mondayOf(today), today) * 10) / 10, 0, 300);
+  // (tous projets confondus : la semaine et la régularité sont celles de la personne)
+  const away = state.elsewhere ? state.elsewhere.days : {};
+  const there = Object.keys(away).filter(k => k >= mondayOf(today) && k <= today).reduce((n, k) => n + away[k].w, 0);
+  const weekPages = clamp(Math.round((writtenRange(state, mondayOf(today), today) + there) * 10) / 10, 0, 300);
   const heat = {};
   const from = addDays(mondayOf(today), -7 * 11);
-  for (const k of new Set([...Object.keys(state.activity), ...Object.keys(state.rework)])) {
-    const v = k >= from && k <= today ? workedOn(state, k) : 0;
+  for (const k of new Set([...Object.keys(state.activity), ...Object.keys(state.rework), ...Object.keys(away)])) {
+    const v = k >= from && k <= today ? workedOn(state, k) + (away[k] ? away[k].x : 0) : 0;
     if (v > 0) heat[k] = Math.min(99, Math.round(v * 10) / 10);
   }
-  const todayPages = clamp(Math.round(writtenOn(state, today) * 10) / 10, 0, 300);
+  const todayPages = clamp(Math.round((writtenOn(state, today) + (away[today] ? away[today].w : 0)) * 10) / 10, 0, 300);
   return { pct, weekPages, todayPages, streak: streak(state, today).count, heat };
 }
 
@@ -6341,7 +6645,7 @@ const promo = createPromo({
   db,
   user: () => currentUser,
   stats: publicStats,
-  kind: () => W().type,
+  kind: () => workOf(shownProject().s.workType),
   visible: () => _view === 'promo',
   setView: v => { if (_view !== v) setView(v); },
   heatmap: (heat, weeks) => heatmapHTML(heat, {}, { weeks, today: todayKey(), goal: 1, since: null }),
@@ -6696,7 +7000,7 @@ Object.assign(window, {
   exportData, importData, confirmReset, deleteAccount,
   // Partage, bingo, bilan
   openShareModal, setShareFormat, downloadShareImage, shareNative, printReport, togglePaceHow,
-  openBingo, toggleBingo, shareBingo,
+  openBingo, toggleBingo, shareBingo, openProjects,
   // La promo
   openPromoProfile: () => promo.openProfile(),
   rollPseudonym: () => promo.rollPseudonym(),

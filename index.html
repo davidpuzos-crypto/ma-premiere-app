@@ -92,6 +92,7 @@
   <link rel="modulepreload" href="agenda.js" />
   <link rel="modulepreload" href="defis.js" />
   <link rel="modulepreload" href="chrono.js" />
+  <link rel="modulepreload" href="projets.js" />
   <link rel="modulepreload" href="ics.js" />
 </head>
 <body>
@@ -141,6 +142,7 @@
   <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M9.500 7V4.500h5V7"/><path d="m7 7 .900 12.500h8.200L17 7"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+  <symbol id="i-stack" viewBox="0 0 24 24"><path d="M4 8.500 12 4.500l8 4-8 4z"/><path d="m4 12.300 8 4 8-4"/><path d="m4 16 8 4 8-4"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2.2"/><path d="M5 15V6a1.500 1.500 0 0 1 1.500-1.500H15"/></symbol>
   <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7.500-4.600-7.500-10.200a4.200 4.200 0 0 1 7.500-2.600 4.200 4.200 0 0 1 7.500 2.600C19.500 15.400 12 20 12 20z"/></symbol>
   <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M8 4.500h8V9a4 4 0 0 1-8 0z"/><path d="M8 6.500H5.200A2.800 2.800 0 0 0 8 10M16 6.500h2.800A2.800 2.800 0 0 1 16 10"/><path d="M12 13v3.500M8.500 20h7M9.800 16.500h4.400"/></symbol>
@@ -330,6 +332,7 @@
     <div class="menu-group">
       <button type="button" class="side-item" onclick="menuDo('openBingo')"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg><span>Bingo de la semaine</span></button>
       <button type="button" class="side-item" onclick="menuDo('openShareModal')"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg><span>Partager mon avancée</span></button>
+      <button type="button" class="side-item" onclick="menuDo('openProjects')"><svg class="ic" aria-hidden="true"><use href="#i-stack"/></svg><span>Mes projets</span></button>
       <button type="button" class="side-item" onclick="menuDo('openProjectModal')"><svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg><span>Réglages</span></button>
     </div>
 
@@ -356,6 +359,9 @@
 
     <!-- ══════════════════ ESPACE « MA THÈSE » ══════════════════ -->
     <div class="page" id="viewThese">
+
+      <!-- Mes projets : rien tant qu'il n'y en a qu'un (projets.js) -->
+      <div class="pj-tabs hidden" id="pjTabs" role="group" aria-label="Mes projets"></div>
 
       <div class="board">
         <div class="col-main">
@@ -1111,7 +1117,7 @@
     <p class="modal-sub">En clair, et sans note de bas de page.</p>
     <dl class="pv-list">
       <div><dt>Ce qui est enregistré</dt>
-        <dd>Votre adresse email (pour vous connecter), ce que vous rédigez (thèse, mémoire, livre…), les titres de votre plan, vos nombres de pages et de mots, ce que vous mettez dans l'agenda (échéance, séances, rendez-vous, pauses, notes), votre défi quotidien et les jours où il est réussi, les heures où vous avez écrit (quand vous lancez le chrono, écrivez ici ou que le Journal suit votre Google Doc en direct), et la date de votre dernière visite.</dd></div>
+        <dd>Votre adresse email (pour vous connecter), ce que vous rédigez (thèse, mémoire, livre…), les titres de votre plan, vos nombres de pages et de mots (pour chacun de vos projets), ce que vous mettez dans l'agenda (échéance, séances, rendez-vous, pauses, notes), votre défi quotidien et les jours où il est réussi, les heures où vous avez écrit (quand vous lancez le chrono, écrivez ici ou que le Journal suit votre Google Doc en direct), et la date de votre dernière visite.</dd></div>
       <div><dt>Où</dt>
         <dd>Le site est hébergé par GitHub Pages. Vos données sont chez Firebase, un service de Google, dans un espace rattaché à votre compte&nbsp;: aucun autre membre ne peut l'ouvrir.</dd></div>
       <div><dt>Les textes écrits ici</dt>
@@ -1119,7 +1125,7 @@
       <div><dt>Votre document</dt>
         <dd>Fichier ou texte collé, il est lu sur votre appareil et n'est envoyé nulle part&nbsp;; un fichier reçu par le menu «&nbsp;Partager&nbsp;» est gardé sur l'appareil le temps d'être lu, puis effacé. Seuls son nom, vos titres, vos nombres de mots et de pages, et ce que vos dernières synchros ont changé sont gardés. Si vous liez un Google Doc ou un fichier Dropbox, votre navigateur le télécharge directement chez Google ou Dropbox, grâce au lien de partage que vous avez créé&nbsp;: il ne passe par aucun serveur du Journal. Ce lien (pour Google Docs, l'identifiant du document) est gardé avec votre compte, pour relire le document depuis vos autres appareils. Vous pouvez le délier à tout moment. Pendant une séance d'écriture, votre navigateur relit le texte de votre Google Doc toutes les dix secondes environ, toujours directement chez Google.</dd></div>
       <div><dt>La promo</dt>
-        <dd>Elle est facultative, sous pseudonyme et réservée aux personnes de 15 ans ou plus. Si vous la rejoignez, les autres membres voient votre pseudonyme, votre type d'écrit, votre présentation, votre discipline et votre année si vous les indiquez, votre pourcentage d'avancement, vos pages de la semaine, votre série, votre calendrier de régularité, et ce que vous y laissez&nbsp;: publications, réponses, réactions, encouragements, abonnements. Jamais votre nom, votre adresse, votre titre, votre plan, vos textes ni vos notes privées. Votre fiche se consulte par son lien, même sans compte. Un signalement est lu par la personne qui gère le Journal, avec l'identifiant de votre compte. Vous pouvez supprimer chaque publication&nbsp;; quitter la promo supprime la fiche et tout ce que vous y avez laissé. Votre compte garde aussi, pour vous seul·e, les membres que vous avez masqués et les discussions où vous avez répondu, pour vous en montrer la suite.</dd></div>
+        <dd>Elle est facultative, sous pseudonyme et réservée aux personnes de 15 ans ou plus. Si vous la rejoignez, les autres membres voient votre pseudonyme, votre type d'écrit, votre présentation, votre discipline et votre année si vous les indiquez, votre pourcentage d'avancement (celui du projet de votre choix si vous en avez plusieurs), vos pages de la semaine, votre série, votre calendrier de régularité, et ce que vous y laissez&nbsp;: publications, réponses, réactions, encouragements, abonnements. Jamais votre nom, votre adresse, votre titre, votre plan, vos textes ni vos notes privées. Votre fiche se consulte par son lien, même sans compte. Un signalement est lu par la personne qui gère le Journal, avec l'identifiant de votre compte. Vous pouvez supprimer chaque publication&nbsp;; quitter la promo supprime la fiche et tout ce que vous y avez laissé. Votre compte garde aussi, pour vous seul·e, les membres que vous avez masqués et les discussions où vous avez répondu, pour vous en montrer la suite.</dd></div>
       <div><dt>Sur votre appareil</dt>
         <dd>Quelques réglages (la dernière partie travaillée, l'endroit où vous en étiez dans vos textes, votre grille de bingo), une copie de votre journal, des textes écrits ici et de leurs images pour travailler sans réseau, les empreintes de votre document et, sur Chrome ou Edge, le lien vers votre document. Sur un ordinateur partagé, déconnectez-vous en cochant «&nbsp;Effacer cette copie&nbsp;». Les empreintes servent à distinguer ce que vous avez écrit, retravaillé ou coupé&nbsp;: ce sont des nombres, un par phrase, qui ne permettent pas de relire votre texte et ne quittent pas cet appareil.</dd></div>
       <div><dt>Ce qu'il n'y a pas</dt>
@@ -1143,6 +1149,18 @@
 </div>
 
 <!-- Se déconnecter, quand des textes ont une copie sur cet appareil -->
+<!-- Mes projets : passer de l'un à l'autre, en ajouter un (projets.js le remplit) -->
+<div class="modal-overlay hidden" id="pjModal" role="dialog" aria-modal="true" aria-labelledby="pjTitle">
+  <div class="modal">
+    <h2 id="pjTitle">Mes projets</h2>
+    <p class="modal-sub">Chaque projet a son plan, ses pages et ses textes. Vos défis et votre agenda sont communs à tous.</p>
+    <div id="pjBody"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-neutral" onclick="closeModal('pjModal')">Fermer</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay hidden" id="outModal" role="dialog" aria-modal="true" aria-labelledby="outTitle">
   <div class="modal">
     <h2 id="outTitle">Se déconnecter</h2>
@@ -1285,7 +1303,7 @@
       if (n >= 2) return;
       sessionStorage.setItem('jdb_heal', String(n + 1));
     } catch (e) { return; }
-    var files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'live.js', 'agenda.js', 'ics.js'];
+    var files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'projets.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'live.js', 'agenda.js', 'ics.js'];
     Promise.all(files.map(function (u) { return fetch(u, { cache: 'reload' }).catch(function () {}); }))
       .then(function () { location.reload(); });
   });

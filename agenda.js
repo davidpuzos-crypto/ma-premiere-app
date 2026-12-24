@@ -14,7 +14,7 @@
 ============================================================ */
 import {
   dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, weekday, mondayOf,
-  nthWritingDay, pauseOn, hasJoker, writtenOn, reworkedOn, cutOn, bestStreak,
+  nthWritingDay, pauseOn, jokerOn, elsewhereOn, writtenOn, reworkedOn, cutOn, bestStreak,
   slotOf, datedSession, sessionOn, nextSession, cleanSessions, cleanDates, clamp, isPauseKind,
 } from './core.js';
 import { buildICS, googleCalendarUrl, byDay } from './ics.js';
@@ -114,6 +114,7 @@ export function sayWhen(k, today = todayKey()) {
  *   level(pages, note)         le ton d'une case (0 à 4)
  *   seconds(day)               temps d'écriture de ce jour, chrono en cours compris ; won(day) : défi réussi ce jour-là
  *   heatmap(day)               le calendrier des 26 dernières semaines
+ *   others()                   les autres projets du compte : [{ name, deadline, words }]
  *   words()                    les mots du type d'écrit ; kindName, pauseName, pauseChoices()
  *   today()                    le geste principal du jour : { label, icon, go }
  *   log(mode, day, note)       ouvre « J'ai écrit » sur ce jour (note : le curseur dans la note) ; settings() ; deleteNote(day, i)
@@ -144,6 +145,7 @@ export function createAgenda(ctx) {
     marks = new Map();
     const put = (k, m) => { if (!k) return; if (!marks.has(k)) marks.set(k, []); marks.get(k).push(m); };
     if (s.deadline) put(s.deadline, { kind: 'deadline', text: s.deadlineMonth ? w.dl.aimed : w.dl.N });
+    for (const o of ctx.others()) put(o.deadline, { kind: 'deadline', text: `${o.words.dl.N} · ${o.name}` });
     (s.dates || []).forEach((x, i) => put(x.d, { kind: 'date', text: x.n, time: x.t, i }));
     const fc = ctx.forecast();
     if (fc && fc.remaining > 0 && fc.projectedEnd && fc.projectedEnd > today) put(fc.projectedEnd, { kind: 'end', text: 'Dernière page, à ce rythme' });
@@ -157,14 +159,16 @@ export function createAgenda(ctx) {
     const past = k <= today;
     const live = k === today ? ctx.live() : 0;
     const entries = s.journal[k] || [];
+    const away = past ? elsewhereOn(s, k) : null;
     return {
-      k, today: k === today, past: k < today,
+      k, today: k === today, past: k < today, away,
+      total: past ? Math.max(0, Math.round((writtenOn(s, k) + live + (away ? away.w : 0)) * 100) / 100) : 0,   // tous projets confondus
       written: past ? Math.max(0, Math.round((writtenOn(s, k) + live) * 100) / 100) : 0,
       rework: past ? reworkedOn(s, k) : 0,
       cut: past ? cutOn(s, k) : 0,
       entries,
       kind: entries.find(e => e && e.k && e.k !== 'joker') || null,
-      joker: hasJoker(s.journal, k),
+      joker: jokerOn(s, k),
       notes: entries.some(e => e && e.n),
       pause: pauseOn(s.pauses, k),
       secs: past ? ctx.seconds(k) : 0,
@@ -184,7 +188,7 @@ export function createAgenda(ctx) {
   function cellHTML(k) {
     const c = look(k);
     const s = st();
-    const work = c.written + c.rework;
+    const work = c.written + c.rework + (c.away ? c.away.x : 0);
     const planned = !c.pause && s.writingDays.includes(weekday(k));
     const tracked = s.trackedSince && k >= s.trackedSince;
     const cls = ['ag-cell'];
@@ -192,7 +196,7 @@ export function createAgenda(ctx) {
     if (c.today) cls.push('today');
     if (k === day) cls.push('sel');
     if (work > 0) cls.push('l' + ctx.level(work, false));
-    else if (c.kind || c.secs >= 300) cls.push('l1');
+    else if (c.kind || c.secs >= 300 || (c.away && c.away.on)) cls.push('l1');
     else if (c.session) cls.push('plan');
     else if (c.past && planned && tracked && !c.joker) cls.push('miss');
     if (c.pause && !isDayOff(c.pause)) {
@@ -201,8 +205,8 @@ export function createAgenda(ctx) {
       if (k === c.pause.to || weekday(k) === 0) cls.push('p-to');
     }
     // Une seule valeur par case : les pages écrites, sinon ce qui a été fait, sinon l'heure de la séance
-    const val = c.written >= 0.05 ? `<span class="ag-val">${fmt1(c.written)}<span class="ag-u">${NB}p.</span></span>`
-      : c.rework > 0 ? `<span class="ag-val ag-ico">${icon('pencil')}</span>`
+    const val = c.total >= 0.05 ? `<span class="ag-val">${fmt1(c.total)}<span class="ag-u">${NB}p.</span></span>`
+      : c.rework > 0 || (c.away && c.away.x > 0) ? `<span class="ag-val ag-ico">${icon('pencil')}</span>`
       : c.kind ? `<span class="ag-val ag-ico">${icon('book')}</span>`
       : c.secs >= 300 ? `<span class="ag-val ag-time">${fmtDuration(Math.floor(c.secs / 60))}</span>`
       : c.joker ? `<span class="ag-val ag-ico">${icon('coffee')}</span>`
@@ -218,6 +222,7 @@ export function createAgenda(ctx) {
   function cellLabel(c) {
     const bits = [fmtLong(c.k) + (c.today ? ', aujourd\'hui' : '')];
     bits.push(...workBits(c.written, c.rework, c.cut));
+    if (c.away) bits.push(...c.away.by.filter(x => x.w >= 0.05).map(x => `${fmt1(x.w)} p. dans ${x.name}`));
     if (c.secs >= 60) bits.push(`${fmtDuration(Math.floor(c.secs / 60))} d'écriture`);
     if (c.won) bits.push('défi réussi');
     if (c.kind) bits.push(ctx.kindName(c.kind.k));
@@ -309,6 +314,7 @@ export function createAgenda(ctx) {
       const more = workBits(0, c.rework, c.cut);
       if (c.written >= 0.05) rows.push(row(`<b>${fmt1(c.written)}${NB}p.</b>`, `${c.written >= 1.95 ? 'écrites' : 'écrite'}${more.length ? `<small>${esc(more.join(', '))}</small>` : ''}`, '', 'ag-done'));
       else if (more.length) rows.push(row(icon('pencil', 'ic-sm'), esc(cap(more.join(', '))), '', 'ag-done'));
+      if (c.away) for (const x of c.away.by) rows.push(row(x.w >= 0.05 ? `<b>${fmt1(x.w)}${NB}p.</b>` : icon('pencil', 'ic-sm'), `${x.w >= 0.05 ? (x.w >= 1.95 ? 'écrites' : 'écrite') : 'Texte repris'}<small>${esc(x.name)}</small>`, '', 'ag-done'));
       if (c.secs >= 60 || c.won) rows.push(row(icon(c.won ? 'check' : 'clock', 'ic-sm'), `${c.secs >= 60 ? `${fmtDuration(Math.floor(c.secs / 60))} d'écriture` : 'Défi réussi'}${c.won && c.secs >= 60 ? '<small>défi réussi</small>' : ''}`, '', c.won ? 'ag-win' : ''));
       c.entries.forEach((e, i) => {
         if (!e || (!e.n && !e.k)) return;

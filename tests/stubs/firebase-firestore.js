@@ -330,7 +330,16 @@ function commit(ops) {
       } else if (op.opts && op.opts.merge) after[op.path] = deepMerge(prev, op.data);
       else if (op.opts && op.opts.mergeFields) {
         const next = isMap(prev) ? { ...prev } : {};
-        for (const f of op.opts.mergeFields) { if (op.data[f] === undefined) delete next[f]; else next[f] = enc(op.data[f], next[f]); }
+        for (const f of op.opts.mergeFields) {
+          // « a.b.c » : seul ce champ-là est remplacé (comme la vraie base, un champ annoncé et absent est refusé)
+          const keys = f.split('.');
+          const leaf = keys.pop();
+          let to = next;
+          let from = op.data;
+          for (const k of keys) { to = to[k] = isMap(to[k]) ? { ...to[k] } : {}; from = isMap(from) ? from[k] : undefined; }
+          if (!isMap(from) || from[leaf] === undefined) throw Object.assign(new Error(`Field '${f}' is specified in your field mask but missing from your input data.`), { code: 'invalid-argument', name: 'FirebaseError' });
+          if (from[leaf] instanceof Op && from[leaf].kind === 'del') delete to[leaf]; else to[leaf] = enc(from[leaf], to[leaf]);
+        }
         after[op.path] = next;
       } else after[op.path] = enc(op.data);
       kinds.push({ kind: before[op.path] === undefined ? 'create' : 'update', path: op.path, before: before[op.path], after: after[op.path] });

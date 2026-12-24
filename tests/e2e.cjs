@@ -6591,6 +6591,322 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await l.ctx.close();
   });
 
+  // ── Plusieurs projets dans le même compte ──────────────────────────────────
+  const NOVEL = 'mj2k3l4abcde';
+  /** Le bloc d'un deuxième projet, tel qu'il est rangé dans le compte. */
+  const novelBlock = (more = {}) => ({
+    workType: 'livre', documentTitle: 'La dune : roman', startDate: addDays(TODAY, -60), trackedSince: addDays(TODAY, -60), deadline: null, deadlineMonth: false, marginDays: 21,
+    dailyGoal: null, introLast: false, meetWeeks: 0, milestones: { 25: false, 50: false, 75: false, 100: false },
+    chapters: [{ id: 'n1', title: 'Le départ', targetPages: 40, writtenPages: 10, subsections: [], expanded: false }, { id: 'n2', title: 'La route', targetPages: 60, writtenPages: 0, subsections: [], expanded: false }],
+    activity: { [addDays(TODAY, -1)]: 2 }, rework: {}, cuts: {}, journal: {}, docFiles: {}, docIgnore: [], syncLog: [], writer: { on: null, layout: {}, own: {}, off: {} }, ...more,
+  });
+  const twoProjects = (more = {}, novel = {}) => ({ ...clone(V1_DOC), version: 2, workType: 'these', trackedSince: addDays(TODAY, -30), writingDays: [0, 1, 2, 3, 4, 5, 6], activity: { [addDays(TODAY, -2)]: 1.5 }, ...more, projects: { [NOVEL]: novelBlock(novel) } });
+  const pjTabs = page => page.$$eval('#pjTabs:not(.hidden) .pj-tab', els => els.map(e => (e.classList.contains('on') ? '* ' : '') + e.textContent.trim()));
+  const pjOpen = async (page, name) => { await page.click(`#pjTabs .pj-tab:has-text("${name}")`); await page.waitForFunction(n => (document.querySelector('.pj-tab.on') || {}).textContent === n, name); };
+  const pjWindow = async page => { await page.evaluate(() => window.openProjects()); await page.waitForSelector('#pjModal:not(.hidden) .pj-row'); };
+
+  await test('Projets : en ajouter un depuis le menu, passer de l\'un à l\'autre, chacun son plan et ses pages', async () => {
+    for (const tel of [false, true]) {
+      const uid = tel ? 'u_pjtel' : 'u_pjordi';
+      const first = { ...clone(V1_DOC), version: 2, workType: 'these', trackedSince: addDays(TODAY, -30), writingDays: [0, 1, 2, 3, 4, 5, 6], activity: { [addDays(TODAY, -1)]: 1.5 } };
+      const { ctx, page } = await newPage(browser, { ...(tel ? { viewport: { width: 390, height: 844 }, touch: true } : {}), user: { uid, email: 'pj@example.com' }, store: { [`users/${uid}/thesis/main`]: first } });
+      await page.goto(BASE);
+      await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card');
+
+      // 1. Un seul projet : ni onglets, ni rien de plus dans les données
+      assert.deepEqual(await pjTabs(page), []);
+      await page.click('.chapter-card .pg-btn.plus');
+      await flush(page);
+      let d = await docOf(page, uid);
+      assert.deepEqual(['projects', 'proj', 'shown', 'gone'].filter(k => k in d), []);
+      assert.equal(d.activity[TODAY], 1);
+
+      // 2. Le menu, « Mes projets », « Nouveau projet » : le tableau de bord repart sur « Je rédige »
+      if (tel) await page.click('.tabbar [onclick*="toggleMobileMenu"]');
+      await page.click('.side-item:has-text("Mes projets")');
+      await page.waitForSelector('#pjModal:not(.hidden) .pj-row');
+      assert.deepEqual(await page.$$eval('#pjModal .pj-row', r => r.map(x => x.innerText.replace(/\s+/g, ' ').trim())), ['Thèse sur les ponts Thèse · 39 p. sur 115 ouvert']);
+      assert.equal(await page.locator('#pjModal .pj-del').count(), 0, 'le seul projet ne se supprime pas d\'ici');
+      await page.click('#pjModal >> text=Nouveau projet');
+      await page.waitForSelector('.onboarding .ob-work-btn');
+      assert.deepEqual(await pjTabs(page), ['Thèse sur les ponts', '* Nouveau projet']);
+
+      // 3. Quitté sans rien y faire : il ne laisse pas de trace
+      await page.click('#pjTabs .pj-tab:has-text("Thèse")');
+      await page.waitForSelector('.chapter-card');
+      assert.deepEqual(await pjTabs(page), []);
+      await flush(page);
+      d = await docOf(page, uid);
+      assert.deepEqual([d.projects, d.proj, d.chapters.length, d.documentTitle], [{}, 'main', 4, 'Thèse sur les ponts']);
+
+      // 4. Un livre, pour de bon
+      await pjWindow(page);
+      await page.click('#pjModal >> text=Nouveau projet');
+      await page.click('.ob-work-btn:has-text("un livre")');
+      await page.click('.ob-choices >> text=Roman en trois actes');
+      await page.waitForSelector('.chapter-card');
+      await page.evaluate(() => window.endSetup());        // rien n'était encore écrit
+      await page.click('.chapter-card .pg-btn.plus');
+      await page.click('.chapter-card .pg-btn.plus');
+      assert.deepEqual(await pjTabs(page), ['Thèse sur les ponts', '* Mon livre']);
+      assert.equal((await page.textContent(tel ? '.tabbar [data-view="these"]' : '.sidebar [data-view="these"]')).trim(), 'Mon livre');
+      await flush(page);
+      d = await docOf(page, uid);
+      const id = Object.keys(d.projects)[0];
+      assert.deepEqual([d.proj, d.projects[id].workType, d.projects[id].activity[TODAY], written(d.projects[id])], [id, 'livre', 2, 2]);
+      assert.deepEqual([d.workType, d.activity[TODAY], written(d), d.documentTitle], ['these', 1, 39, 'Thèse sur les ponts'], 'la thèse n\'a pas bougé');
+
+      // 5. Retour à la thèse : ses pages à elle ; la série et l'agenda comptent les deux
+      await pjOpen(page, 'Thèse sur les ponts');
+      assert.match((await page.textContent('#tdVal')).trim(), /^1/);
+      assert.equal(await page.textContent('#tdStreak'), '2');
+      await openAgenda(page);
+      assert.match(flatLabel(await page.getAttribute(cell(TODAY), 'aria-label')), /\+1 p\. écrite, 2 p\. dans Mon livre/);
+      assert.match(flatLabel(await page.textContent(`${cell(TODAY)} .ag-val`)), /^3/);
+      assert.match(flatLabel(await page.textContent('#agDay')), /2 p\. ?écrites ?Mon livre/);
+
+      // 6. On retrouve le dernier projet ouvert, et « Annuler » ne touche que le sien
+      await backHome(page);
+      await pjOpen(page, 'Mon livre');
+      await page.waitForTimeout(150);
+      await page.reload();
+      await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card');
+      assert.deepEqual(await pjTabs(page), ['Thèse sur les ponts', '* Mon livre']);
+      await page.click('#tdPrimary');
+      await page.click('.toast >> text=Annuler');
+      await page.waitForTimeout(200);
+      d = await docOf(page, uid);
+      assert.deepEqual([d.projects[id].activity[TODAY], d.activity[TODAY], written(d), d.chapters.length], [2, 1, 39, 4]);
+
+      // 7. Supprimer le livre : deux confirmations, il ne reste que la thèse
+      await pjWindow(page);
+      await page.click('#pjModal .pj-row:has-text("Mon livre") .pj-del');
+      await page.waitForFunction(() => document.getElementById('pjTabs').classList.contains('hidden'));
+      assert.equal(page._dialogs.length, 2);
+      assert.match(page._dialogs[0], /^Supprimer « Mon livre » \?[\s\S]*ses 2 pages notées/);
+      await page.waitForTimeout(200);
+      d = await docOf(page, uid);
+      assert.deepEqual([d.projects, d.proj, written(d), d.documentTitle], [{}, 'main', 39, 'Thèse sur les ponts']);
+      assert.deepEqual(page._errors, []);
+      await ctx.close();
+    }
+  });
+
+  await test('Projets : deux appareils, une ancienne version, sauvegarde relue, premier projet supprimé, tout effacer', async () => {
+    const uid = 'u_pjdeux';
+    const key = `users/${uid}/thesis/main`;
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'pj2@example.com' }, store: { [key]: twoProjects() } });
+    await page.goto(BASE);
+    await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card');
+    const remote = (d, merge = true) => page.evaluate(([k, x, m]) => window.__fbStore.remoteSet(k, x, m), [key, { ...d, updatedAt: new Date(Date.now() + Math.random() * 1000).toISOString(), clientId: 'autre-appareil' }, merge]);
+
+    // 1. Le livre avance sur le téléphone pendant que la thèse est ouverte ici
+    assert.deepEqual(await pjTabs(page), ['* Thèse sur les ponts', 'La dune']);
+    await remote({ projects: { [NOVEL]: { activity: { [TODAY]: 3 }, chapters: novelBlock().chapters.map(c => (c.id === 'n1' ? { ...c, writtenPages: 13 } : c)) } }, proj: NOVEL });
+    await page.waitForTimeout(150);
+    assert.deepEqual(await pjTabs(page), ['* Thèse sur les ponts', 'La dune'], 'on reste sur le projet ouvert ici');
+    assert.equal(await page.textContent('#tdStreak'), '3', 'les pages du livre font aussi la série');
+    await page.click('.chapter-card .pg-btn.plus');
+    await flush(page);
+    let d = await docOf(page, uid);
+    assert.deepEqual([d.activity[TODAY], d.projects[NOVEL].activity[TODAY], written(d.projects[NOVEL])], [1, 3, 13], 'chacun garde les siennes');
+
+    // 2. Un onglet resté sur une ancienne version annule une modification : il réécrit tout le document, sans les projets
+    const { projects, proj, shown, gone, ...old } = d;      // eslint-disable-line no-unused-vars
+    await remote(old, false);
+    await page.waitForTimeout(200);
+    d = await docOf(page, uid);
+    assert.equal(written(d.projects[NOVEL]), 13, 'le livre est remis en place');
+    assert.deepEqual(await pjTabs(page), ['* Thèse sur les ponts', 'La dune']);
+
+    // 3. Le projet ouvert ici est supprimé ailleurs : on revient à celui qui reste
+    await pjOpen(page, 'La dune');
+    await remote({ ...d, projects: {}, proj: 'main' }, false);
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /supprimé sur un autre appareil/.test(t.textContent)));
+    assert.equal(await page.inputValue('#document-title'), 'Thèse sur les ponts');
+    assert.deepEqual(await pjTabs(page), []);
+
+    // 4. La sauvegarde complète : les deux projets y sont, et elle les remet
+    await remote({ projects: { [NOVEL]: novelBlock() } });
+    await page.waitForTimeout(150);
+    assert.deepEqual(await pjTabs(page), ['* Thèse sur les ponts', 'La dune']);
+    const save = async () => { const [dl] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => window.exportData())]); return fs.readFileSync(await dl.path()); };
+    const both = await save();
+    const kept = JSON.parse(both);
+    assert.deepEqual([kept.documentTitle, kept.chapters.length, Object.keys(kept.projects), kept.projects[NOVEL].documentTitle, kept.projects[NOVEL].chapters.length], ['Thèse sur les ponts', 4, [NOVEL], 'La dune : roman', 2]);
+    // Le premier projet supprimé, le livre reste seul ; puis un nouveau prend la place libre
+    await pjWindow(page);
+    await page.click('#pjModal .pj-row:has-text("Thèse") .pj-del');
+    await page.waitForFunction(() => document.getElementById('pjTabs').classList.contains('hidden'));
+    await page.click('#pjModal .modal-actions button');
+    await page.waitForTimeout(200);
+    d = await docOf(page, uid);
+    assert.deepEqual([d.gone, d.chapters, d.activity, d.documentTitle, d.proj, Object.keys(d.projects)], [true, [], {}, '', NOVEL, [NOVEL]]);
+    await page.reload();
+    await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card');
+    assert.equal((await page.textContent('.sidebar [data-view="these"]')).trim(), 'Mon livre');
+    assert.deepEqual(await pjTabs(page), []);
+    await pjWindow(page);
+    await page.click('#pjModal >> text=Nouveau projet');
+    await page.click('.ob-work-btn:has-text("un mémoire")');
+    await page.click('.ob-choices >> text=Mémoire de recherche');
+    await page.waitForSelector('.chapter-card');
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.deepEqual([d.gone, d.workType, d.chapters.length > 3, d.projects[NOVEL].documentTitle], [false, 'memoire', true, 'La dune : roman']);
+    assert.deepEqual(await pjTabs(page), ['* Mon mémoire', 'La dune']);
+    // Relue : les deux projets de la sauvegarde remplacent tout, après confirmation
+    page._dialogs.length = 0;
+    const read = buffer => page.setInputFiles('#importInputMobile', { name: 'sauvegarde.json', mimeType: 'application/json', buffer });
+    await read(both);
+    await page.waitForFunction(() => /Thèse sur les ponts/.test(document.getElementById('pjTabs').textContent));
+    assert.deepEqual(page._dialogs, ['Remplacer tous vos projets par ceux de ce fichier ?']);
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.deepEqual([d.workType, written(d), d.projects[NOVEL].documentTitle, written(d.projects[NOVEL]), d.gone], ['these', written(kept), 'La dune : roman', 10, undefined]);
+    // Une sauvegarde d'un seul projet ne remplace que celui qui est ouvert
+    await pjOpen(page, 'La dune');
+    page._dialogs.length = 0;
+    await read(Buffer.from(JSON.stringify({ ...clone(V1_DOC), documentTitle: 'Le rivage', activity: { [TODAY]: 5 } })));
+    await page.waitForFunction(() => /Le rivage/.test(document.getElementById('pjTabs').textContent));
+    assert.match(page._dialogs[0], /^Remplacer « La dune » par le contenu de ce fichier \? Vos autres projets ne changent pas\.$/);
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.deepEqual([d.documentTitle, written(d), d.projects[NOVEL].documentTitle, d.projects[NOVEL].activity[TODAY]], ['Thèse sur les ponts', written(kept), 'Le rivage', 5]);
+
+    // 5. Tout effacer : les deux, et la fenêtre le dit
+    page._dialogs.length = 0;
+    page._promptAnswer = 'EFFACER';
+    await page.evaluate(() => window.confirmReset());
+    await page.waitForSelector('.onboarding');
+    assert.match(page._dialogs[0], /Vos 2 projets/);
+    await page.waitForTimeout(200);
+    d = await docOf(page, uid);
+    assert.deepEqual([d.projects, d.chapters, d.documentTitle], [{}, [], '']);
+    assert.deepEqual(await pjTabs(page), []);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Projets : les textes de l\'éditeur suivent leur projet, la promo voit celui qu\'on choisit', async () => {
+    const uid = 'u_pjtextes';
+    const key = `users/${uid}/thesis/main`;
+    const writer = { store: 'account', dev: 'appareil1', typo: true, on: true, layout: {}, own: {}, off: {} };
+    const { store } = feedStore();
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'pj3@example.com' }, config: { promo: true, social: true },
+      store: { [key]: { ...twoProjects({ writer }, { writer: { on: true, layout: { size: 14 }, own: {}, off: {} }, chapters: [{ ...novelBlock().chapters[0], writtenPages: 0 }, { ...novelBlock().chapters[1], writtenPages: 30 }] }), chapters: ED_PLAN().chapters }, ...store, [`profiles/${uid}`]: fellow('Plume de Test', { v: 2, kind: 'these', cg: 1, pct: 11 }) } });
+    await page.goto(BASE);
+    await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card');
+    // Un texte dans chaque projet
+    await goWrite(page);
+    await edOpen(page, 'Introduction');
+    await edReady(page);
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.type('Les ponts relient deux rives.');
+    await edSave(page);
+    await backHome(page);
+    await pjOpen(page, 'La dune');
+    await goWrite(page);
+    assert.deepEqual(await page.$$eval('#wrLib .lib-t', els => els.map(e => e.textContent)), ['Le départ', 'La route'], 'chaque projet a ses textes, sans ceux de l\'autre');
+    await edOpen(page, 'Le départ');
+    await edReady(page);
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.type('Le sable avait tout recouvert, même le nom du village.');
+    await edSave(page);
+    await until(async () => /Le sable/.test(await cloudBody(page, uid, 'n1')) && /Les ponts/.test(await cloudBody(page, uid, 'c1')), 'les deux textes dans le compte');
+    await flush(page);
+    let d = await docOf(page, uid);
+    assert.deepEqual([Object.keys(d.projects[NOVEL].writer.own), Object.keys(d.writer.own), d.projects[NOVEL].writer.layout.size, d.writer.store], [['n1'], ['c1'], 14, 'account']);
+    // Retour à la thèse sans enregistrer : la dernière phrase n'est pas perdue
+    await page.keyboard.type(' On creusa.');
+    await backHome(page);
+    await pjOpen(page, 'Thèse sur les ponts');
+    await goWrite(page);
+    assert.deepEqual(await page.$$eval('#wrLib .lib-t', els => els.map(e => e.textContent)), ['Introduction', 'Revue de la littérature', 'Méthodologie']);
+    await until(async () => /On creusa/.test(await cloudBody(page, uid, 'n1')), 'la phrase tapée juste avant de changer de projet');
+
+    // La promo montre le premier projet, sauf choix contraire ; les pages de la semaine sont celles de la personne
+    const mine = () => page.evaluate(u => window.__fbStore.get(`profiles/${u}`), uid);
+    await pjWindow(page);
+    assert.deepEqual(await page.$$eval('#pjShown option', o => o.map(x => x.textContent + (x.selected ? ' *' : ''))), ['Thèse sur les ponts *', 'La dune']);
+    await page.selectOption('#pjShown', { label: 'La dune' });
+    await until(async () => (await mine()).kind === 'livre', 'la fiche suit le projet choisi', 9000);
+    assert.equal((await mine()).pct, Math.round(written((await docOf(page, uid)).projects[NOVEL])));
+    assert.equal((await docOf(page, uid)).shown, NOVEL);
+
+    // Supprimer le livre supprime aussi ses textes, pas ceux de la thèse
+    await page.click('#pjModal .pj-row:has-text("La dune") .pj-del');
+    await page.waitForFunction(() => document.getElementById('pjTabs').classList.contains('hidden'));
+    await until(async () => !(await page.evaluate(u => window.__fbStore.get(`users/${u}/texts/n1`), uid)), 'le texte du livre retiré du compte');
+    assert.match(await cloudBody(page, uid, 'c1'), /Les ponts/);
+    d = await docOf(page, uid);
+    assert.deepEqual([d.projects, d.shown], [{}, '']);
+    await until(async () => (await mine()).kind === 'these', 'la fiche revient à la thèse', 9000);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Projets : le document lié reste à son projet, même relu pendant qu\'on en change', async () => {
+    const uid = 'u_pjlien';
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'pj4@example.com' } });
+    await page.goto(BASE);
+    await page.waitForSelector('.onboarding');
+    const b64 = n => fs.readFileSync(FIX(n)).toString('base64');
+    const write = n => page.evaluate(async b => {
+      const root = await navigator.storage.getDirectory();
+      const fh = await root.getFileHandle('these.docx', { create: true });
+      const w = await fh.createWritable();
+      await w.write(Uint8Array.from(atob(b), c => c.charCodeAt(0)));
+      await w.close();
+      window.showOpenFilePicker = async () => [fh];
+    }, b64(n));
+    const primary = re => page.waitForFunction(src => new RegExp(src).test(document.getElementById('tdPrimary').textContent), re.source, { timeout: 9000 });
+    await write('these.docx');
+    await page.click('.ob-drop');
+    await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
+    await page.click('#docxApply');
+    await primary(/Synchroniser/);
+    // Un livre à côté : pas de document lié chez lui
+    await pjWindow(page);
+    await page.click('#pjModal >> text=Nouveau projet');
+    await page.click('.ob-work-btn:has-text("un livre")');
+    await page.click('.ob-choices >> text=Roman en trois actes');
+    await page.waitForSelector('.chapter-card');
+    await primary(/\+1 page/);
+    const id = Object.keys((await docOf(page, uid)).projects)[0];
+    const [first] = (await pjTabs(page)).map(t => t.replace('* ', ''));
+    // Le document change pendant qu'on est sur le livre : rien ne s'y applique
+    await page.waitForTimeout(1100);
+    await write('these_v2.docx');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.waitForTimeout(900);
+    let d = await docOf(page, uid);
+    assert.deepEqual([d.projects[id].docFiles, written(d.projects[id]), written(d)], [{}, 0, 10]);
+    // De retour sur la thèse : la lecture part, et on change de projet avant qu'elle n'aboutisse
+    await pjOpen(page, first);
+    await primary(/Synchroniser/);
+    await page.evaluate(() => { document.getElementById('tdPrimary').click(); document.querySelector('.pj-tab:not(.on)').click(); });
+    await page.waitForFunction(() => document.querySelector('.pj-tab.on').textContent === 'Mon livre');
+    await page.waitForTimeout(1500);
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.deepEqual([d.projects[id].docFiles, written(d.projects[id]), d.projects[id].activity], [{}, 0, {}], 'rien n\'arrive dans le livre');
+    // Rechargé sur le livre, puis retour : le lien n'est pas perdu, et les pages du jour vont à la thèse
+    await page.reload();
+    await page.waitForSelector('.chapter-card');
+    await primary(/\+1 page/);
+    await pjOpen(page, first);
+    await primary(/Synchroniser/);
+    if (written(await docOf(page, uid)) === 10) {
+      await page.click('#tdPrimary');
+      await until(async () => written(await docOf(page, uid)) === 11, 'la thèse synchronisée', 12000);
+    }
+    d = await docOf(page, uid);
+    assert.deepEqual([d.activity[TODAY], d.projects[id].activity, d.projects[id].docFiles], [1.3, {}, {}]);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Téléphone : aucun écran ne déborde (tableau de bord, éditeur, fil, classement, membres), de 320 à 414 pixels', async () => {
     const { store } = feedStore();
     const doc = clone(V1_DOC);

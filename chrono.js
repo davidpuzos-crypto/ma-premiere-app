@@ -16,7 +16,7 @@
      work, rest   une pause de rest minutes toutes les work minutes (0 : on se met en pause quand on veut)
      dev    l'appareil qui l'a lancé
 ============================================================ */
-import { isDayKey, parseDay, addDays, dayKey, sessionOn, weekday, mondayOf, pauseOn, hasJoker, clamp } from './core.js';
+import { isDayKey, parseDay, addDays, dayKey, sessionOn, weekday, mondayOf, isExcusedDay, clamp } from './core.js';
 import { timeAdd, timeTotal, DAY_MAX } from './live.js';
 
 export const DAILY_CHOICES = [15, 30, 45, 60, 90, 120];
@@ -174,7 +174,7 @@ export function weekOf(state, today, now) {
     const goal = goalOf(state, k) * 60;
     const planned = !!sessionOn(state, k);
     const s = won.has(k) ? 'won' : secs >= 60 ? 'part'
-      : pauseOn(state.pauses, k) || hasJoker(state.journal, k) ? 'off'
+      : isExcusedDay(state, k) ? 'off'
       : k >= today ? (planned ? 'plan' : 'free') : planned && state.daily.since && k >= state.daily.since ? 'none' : 'free';
     return { k, wd: weekday(k), today: k === today, state: s, secs, ratio: s === 'won' ? 1 : Math.min(0.94, secs / goal) };
   });

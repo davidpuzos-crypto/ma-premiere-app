@@ -11,7 +11,7 @@
    Les calculs sont dans chrono.js. Ce module ne connaît ni la base ni le reste de l'application : app.js lui donne
    l'état, l'enregistre et redessine ce qui en dépend (voir « ctx »).
 ============================================================ */
-import { todayKey, slotOf, sessionOn, pauseOn, hasJoker, clamp } from './core.js';
+import { todayKey, slotOf, sessionOn, pauseOn, jokerOn, clamp } from './core.js';
 import { WEEK, WD_NAMES, WD_LETTERS, fillBlock, fmtDuration, fmtHour, sayDays, sayWhen, sessionGroups, setSlots, slotInputs } from './agenda.js';
 import { timeFit } from './live.js';
 import {
@@ -388,10 +388,10 @@ export function createDefis(ctx) {
     const free = !sessionOn(s, today);
     const off = pauseOn(s.pauses, today);
     if (free && !begun) {
-      return { num: goal, unit: 'si ça vous dit', title: hasJoker(s.journal, today) || off ? 'Journée off' : 'Jour de repos', sub: off && off.to > today ? `Jusqu'au ${fmtEnd(off.to)}. ${PAUSE_NOTE}` : `Rien de prévu aujourd'hui. ${PAUSE_NOTE}`,
+      return { num: goal, unit: 'si ça vous dit', title: jokerOn(s, today) || off ? 'Journée off' : 'Jour de repos', sub: off && off.to > today ? `Jusqu'au ${fmtEnd(off.to)}. ${PAUSE_NOTE}` : `Rien de prévu aujourd'hui. ${PAUSE_NOTE}`,
         acts: btn('start', 'Écrire quand même', 'btn-lg df-ghost', 'play'), where, links: link('settings', 'Régler'), look: 'is-free' };
     }
-    if (hasJoker(s.journal, today) && !begun) {
+    if (jokerOn(s, today) && !begun) {
       return { num: goal, unit: 'si ça vous dit', title: 'Joker posé', sub: PAUSE_NOTE, acts: btn('start', 'Écrire quand même', 'btn-lg df-ghost', 'play'), where, links: link('settings', 'Régler'), look: 'is-free' };
     }
     const slot = sessionOn(s, today);
@@ -453,7 +453,7 @@ export function createDefis(ctx) {
     if (isWon(today)) return { icon: 'check', text: `Défi du jour réussi : ${said(k.secs)} d'écriture` };
     const slot = sessionOn(s, today);
     if (k.secs >= 60) return { icon: 'clock', text: `Défi du jour : ${said(k.secs)} sur ${said(k.goal)}` };
-    if (!slot || hasJoker(s.journal, today)) return { icon: 'coffee', text: 'Pas de défi aujourd\'hui' };
+    if (!slot || jokerOn(s, today)) return { icon: 'coffee', text: 'Pas de défi aujourd\'hui' };
     return { icon: 'clock', text: `Défi du jour : écrire ${said(k.goal)}` };
   }
 

@@ -28,6 +28,7 @@ On passe de l'une à l'autre là où l'on en a besoin : un chapitre du plan ouvr
 - **Écrit, retravaillé, coupé** : à chaque synchro, le Journal compare les phrases du document à celles de la fois précédente et dit ce qui a été écrit, retravaillé et coupé. Les pages écrites restent écrites même si l'on coupe ailleurs le même jour, et une journée passée à réécrire compte dans la série.
 - **Suivi en direct d'un Google Doc** : « Écrire maintenant » ouvre le document dans un autre onglet. Pendant qu'on écrit, le Journal affiche les mots de la séance, ce qu'il reste pour l'objectif du jour, et fait entrer les pages au journal quand on pose le stylo. L'historique garde une ligne par séance, avec ses heures.
 - **Bilan imprimable** pour le comité de suivi (CSI) ou la direction.
+- **Plusieurs projets** (menu, « Mes projets ») : une thèse et un roman, un mémoire puis un rapport. Chacun a son plan, ses pages, son journal, ses documents et ses textes ; les défis, l'agenda et la série sont ceux de la personne. À partir de deux, des onglets au-dessus du tableau de bord passent de l'un à l'autre. Avec un seul, rien ne change.
 - **Hors ligne et multi-appareils** : cache local, synchronisation en temps réel.
 
 **Écrire (l'éditeur, facultatif)**
@@ -43,9 +44,11 @@ On passe de l'une à l'autre là où l'on en a besoin : un chapitre du plan ouvr
 - **Entrer et sortir** : import et export Word (`.docx`), Markdown et texte, par chapitre ou pour tout le manuscrit ; impression et PDF par le navigateur. Ce qu'on colle depuis Word, LibreOffice, Google Docs ou un tableur garde ses listes, ses notes, ses tableaux et ses images.
 - **Pas encore** : l'écriture à plusieurs ou sur deux appareils au même instant (le second qui ouvre le chapitre est prévenu, et les deux versions sont gardées).
 
-**Agenda**
+**Défis**
 
-- **Un seul calendrier** : les jours passés montrent les pages écrites (la couleur suit la quantité), les jours à venir l'heure de la séance. S'y ajoutent les dates, le dépôt et les pauses. On touche un jour, son détail s'ouvre à côté, avec ce qu'on peut y faire : noter ses pages, écrire une note, ajouter une date, une séance.
+- **Le défi du jour** : un temps d'écriture par jour (15 minutes à 2 heures), sur les jours de son choix. « Lancer le chrono » le fait partir et ouvre l'éditeur, ou laisse la personne dans son logiciel. On peut couper, reprendre, régler des pauses régulières ; le temps passé à écrire ici ou dans un Google Doc suivi compte aussi, sans rien lancer. Le chrono suit d'un appareil à l'autre et survit à une page fermée.
+- **Ma semaine et ma série** : un jour réussi se coche, la série additionne les jours d'écriture, un joker par semaine et les pauses prévues la protègent. Un défi réussi peut se raconter à la promo, si on le veut.
+- **L'agenda, dessous : un seul calendrier** : les jours passés montrent les pages écrites (la couleur suit la quantité), les jours à venir l'heure de la séance. S'y ajoutent les dates, le dépôt et les pauses. On touche un jour, son détail s'ouvre à côté, avec ce qu'on peut y faire : noter ses pages, écrire une note, ajouter une date, une séance.
 - **Mes séances** : on touche les jours où l'on écrit, on choisit l'heure et la durée. Un jour peut avoir son propre horaire, une séance se déplace ou se retire pour un seul jour. Tout s'enregistre au fil des changements.
 - **Pauses** (terrain, colloque, congés…) : pendant ces périodes, le rythme à tenir se recalcule sur les autres jours, la vélocité ne baisse pas, la fin estimée recule d'autant, et la série ne casse pas.
 - **Mes notes** : les notes du jour et les journées de travail sans pages (terrain, lectures, colloque, plan, recherches… selon le type d'écrit), qui comptent dans la série. Un joker par semaine pour souffler sans la casser.
@@ -67,7 +70,10 @@ On passe de l'une à l'autre là où l'on en a besoin : un chapitre du plan ouvr
 | `style.css` | Styles : couleurs et polices en tête de fichier, puis un sommaire des sections |
 | `app.js` | Application : connexion, synchronisation, interface |
 | `work.js` | Le type d'écrit : mots de l'interface, échéance, personne qui relit, activités, modèles de plan (pur et testé) |
-| `agenda.js` | La page « Agenda » : le mois, le jour choisi, les séances, les pauses, les notes, l'envoi vers un autre agenda |
+| `projets.js` | Plusieurs écrits dans le même compte : où chacun se range (pur et testé), les onglets du tableau de bord, la fenêtre « Mes projets » |
+| `defis.js` | La page « Défis » : le défi du jour, son chrono, la semaine, les réglages |
+| `chrono.js` | Les calculs du chrono et du défi quotidien : temps écrit, pauses, jours réussis, séries (pur et testé) |
+| `agenda.js` | Le calendrier de la page « Défis » : le mois, le jour choisi, les séances, les pauses, les notes, l'envoi vers un autre agenda |
 | `write.js`, `write.css` | L'éditeur : « Mes textes », la feuille, l'enregistrement, les versions, les fenêtres, le lien avec le suivi. Chargé, avec les modules qui suivent, au premier passage sur « Écrire » |
 | `schema.js` | Ce qu'un texte peut contenir, et les commandes qui le changent (styles, polices, alignements, listes) |
 | `toolbar.js` | La barre d'outils : une seule description des commandes pour le texte, les tableaux et les images |
@@ -231,7 +237,7 @@ Le compte inscrit dans `admins` voit un bouton « Modération » dans la promo :
 
 | Emplacement | Contenu | Qui lit | Qui écrit |
 | --- | --- | --- | --- |
-| `users/{uid}/thesis/main` | Le journal : plan, pages, dates, notes | la personne | la personne |
+| `users/{uid}/thesis/main` | Le journal : plan, pages, dates, notes. Le premier projet occupe la tête du document, les suivants sont dans son champ `projects` (voir l'en-tête de `projets.js`) | la personne | la personne |
 | `users/{uid}/texts/{chapitre}` | Le texte d'un chapitre écrit dans l'éditeur, si la personne garde ses textes dans son compte | la personne | la personne |
 | `users/{uid}/texts/{chapitre}/v/{id}` | Une version gardée de ce texte (trente au plus par chapitre) | la personne | la personne |
 | `users/{uid}/images/{id}` | Une image d'un de ces textes (700 Ko au plus, 10 Mo par compte), et `_index`, la place qu'elles prennent | la personne | la personne |
