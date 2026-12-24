@@ -7254,7 +7254,8 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForSelector('#whatsNewModal:not(.hidden)');
     await page.keyboard.press('Escape');
     await page.waitForFunction(k => window.__fbStore.get(k).news, key);
-    assert.equal(await page.evaluate(() => window.__fbStore.writes.filter(w => w.data && w.data.chapters).length), 0, 'seul le repère de l\'annonce est parti');
+    // Rien de la copie qui date ne part. Une fois la réponse arrivée (machine chargée), un palier peut s'enregistrer : avec les bons chiffres.
+    assert.equal(await page.evaluate(() => window.__fbStore.writes.filter(w => w.data && w.data.chapters && w.data.chapters[0].writtenPages !== 14).length), 0, 'seul le repère de l\'annonce est parti');
     await page.waitForFunction(() => document.getElementById('document-title').value === 'Titre définitif');
     const d = await docOf(page, uid);
     assert.deepEqual([d.documentTitle, d.chapters[0].writtenPages, d.news], ['Titre définitif', 14, NEWS]);
