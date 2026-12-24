@@ -1249,6 +1249,31 @@ html.kb :is(.tabbar, #iosInstallBanner) { display: none; }
   position: sticky; bottom: -22px; z-index: 1; display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap;
   margin: 8px -28px -22px; padding: 18px 28px 22px; background: linear-gradient(rgba(255,253,248,0), var(--card) 16px);
 }
+/* Finir à temps : la réponse reste à l'écran pendant qu'on coche ses jours */
+.due-alt { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; margin-top: 7px; font-size: var(--f-sm); }
+.due-one { margin-top: 11px; font-size: var(--f-sm); }
+.due-out { flex: 1 1 100%; margin-bottom: 6px; padding: 12px 16px 13px; border-radius: var(--r); background: var(--teal-900); font-size: var(--f-sm); line-height: 1.5; color: var(--cream-2); }
+.due-n { font-size: var(--f); color: var(--cream); }
+.due-n b { font-family: var(--serif); font-size: 1.75rem; font-weight: 600; line-height: 1.25; letter-spacing: -.01em; }
+.due-tip { margin-top: 5px; }
+.due-tip .link-btn { color: var(--saf-300); text-decoration-color: currentColor; }
+.due-cal { margin-top: 10px; }
+.due-head { display: flex; align-items: center; justify-content: space-between; margin: 0 -6px 4px; font-size: var(--f-sm); color: var(--ink-2); }
+.due-head b { font-weight: 600; color: var(--ink); }
+.due-head .ag-nav[disabled] { visibility: hidden; }
+.due-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.due-wd { font-size: var(--f-xs); text-align: center; color: var(--ink-3); }
+.due-day { display: grid; place-items: center; height: 38px; border: 1px solid transparent; border-radius: 7px; background: none; font-size: var(--f-sm); color: var(--ink-3); }
+button.due-day { border-color: var(--line-2); background: var(--card); color: var(--ink-2); }
+button.due-day:hover { border-color: var(--ink-3); }
+button.due-day.on { border-color: var(--c2); background: var(--c2); font-weight: 600; color: var(--ink); }
+.due-day.past { opacity: .5; }
+.due-day.read, .due-key i { background: var(--saf-100); }
+.due-day.dead { background: var(--bord); font-weight: 600; color: var(--cream); }
+.due-key { white-space: nowrap; }
+.due-key i { display: inline-block; width: 11px; height: 11px; margin: 0 5px -1px 8px; border-radius: 3px; }
+.pm-due { padding: 9px 0; line-height: 1.4; }
+.pm-due .link-btn { margin-left: 8px; font-size: var(--f-sm); }
 /* Titre d'un bloc dans une fenêtre */
 .box-title { margin: 18px 0 8px; font-family: var(--sans); font-size: var(--f); font-weight: 600; letter-spacing: 0; color: var(--ink); }
 .log-row { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; margin-bottom: 4px; }

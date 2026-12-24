@@ -89,6 +89,7 @@
   <link rel="modulepreload" href="promo.js" />
   <link rel="modulepreload" href="docx.js" />
   <link rel="modulepreload" href="agenda.js" />
+  <link rel="modulepreload" href="rendu.js" />
   <link rel="modulepreload" href="defis.js" />
   <link rel="modulepreload" href="chrono.js" />
   <link rel="modulepreload" href="projets.js" />
@@ -632,7 +633,7 @@
 <div class="modal-overlay hidden" id="projectModal" role="dialog" aria-modal="true" aria-labelledby="pmTitle">
   <div class="modal modal-wide">
     <h2 id="pmTitle">Réglages</h2>
-    <p class="modal-sub">Trois réglages suffisent. Le reste se calcule tout seul.</p>
+    <p class="modal-sub">Le reste se calcule tout seul.</p>
     <div class="form-group">
       <label class="form-label" for="pmWork">Je rédige</label>
       <select id="pmWork" class="form-control">
@@ -650,51 +651,29 @@
     </div>
     <div class="form-grid">
       <div class="form-group">
-        <span class="form-label" id="pmDlLabel" data-w="dlN">Dépôt</span>
-        <div class="seg seg-sm" id="pmDlSeg" role="group" aria-labelledby="pmDlLabel">
-          <button type="button" class="seg-btn active" data-mode="date" aria-pressed="true" onclick="setDeadlineMode('date')">Date précise</button>
-          <button type="button" class="seg-btn" data-mode="month" aria-pressed="false" onclick="setDeadlineMode('month')">Période visée</button>
-        </div>
-        <input type="date" id="pmDeadline" class="form-control" aria-label="Date" />
-        <div class="input-row hidden" id="pmDlMonthRow">
-          <select id="pmDlMonth" class="form-control" aria-label="Mois visé"></select>
-          <select id="pmDlYear" class="form-control" aria-label="Année visée"></select>
-        </div>
+        <span class="form-label" data-w="dlN">Dépôt</span>
+        <p class="pm-due"><span id="pmDue"></span> <button type="button" class="link-btn" id="pmDueBtn" onclick="openDue()">Modifier</button></p>
       </div>
       <div class="form-group" id="pmTotalRow">
         <label class="form-label" for="pmTotal">Objectif total (pages)</label>
         <input type="number" id="pmTotal" class="form-control" min="1" inputmode="numeric" />
       </div>
     </div>
-    <p class="form-hint pm-hint"><span id="pmDlHint"></span> Changer l'objectif total ajuste tous vos chapitres en proportion.</p>
+    <p class="form-hint pm-hint">Changer l'objectif total ajuste tous vos chapitres en proportion.</p>
 
     <details class="pm-adv" id="pmAdv">
       <summary>Options avancées</summary>
       <div class="form-grid">
         <div class="form-group">
-          <label class="form-label" for="pmMargin" id="pmMarginLbl">Temps pour relire avant le dépôt</label>
-          <select id="pmMargin" class="form-control">
-            <option value="">Automatique</option>
-            <option value="0">Aucun</option>
-            <option value="7">1 semaine</option>
-            <option value="14">2 semaines</option>
-            <option value="21">3 semaines</option>
-            <option value="28">4 semaines</option>
-            <option value="42">6 semaines</option>
-            <option value="56">8 semaines</option>
-          </select>
+          <label class="form-label" for="pmGoal">Objectif du jour <span class="opt">(pages)</span></label>
+          <input type="number" id="pmGoal" class="form-control" min="0.5" step="0.1" inputmode="decimal" placeholder="Automatique" />
         </div>
         <div class="form-group">
-          <label class="form-label" for="pmGoal">Objectif quotidien</label>
-          <input type="number" id="pmGoal" class="form-control" min="0.5" step="0.5" inputmode="decimal" placeholder="Automatique" />
+          <label class="form-label" for="pmStart">Début de la rédaction</label>
+          <input type="date" id="pmStart" class="form-control" />
         </div>
       </div>
-      <p class="form-hint">Le temps gardé pour la relecture finale et la mise en forme. Objectif quotidien&nbsp;: <span id="pmGoalHint"></span></p>
-      <div class="form-group">
-        <label class="form-label" for="pmStart">Début de la rédaction <span class="opt">(facultatif)</span></label>
-        <input type="date" id="pmStart" class="form-control" />
-        <p class="form-hint">Si vous écriviez déjà avant d'utiliser le Journal&nbsp;: sert à estimer votre rythme moyen.</p>
-      </div>
+      <p class="form-hint">Objectif du jour&nbsp;: <span id="pmGoalHint"></span> Le début de la rédaction sert à estimer votre rythme moyen, si vous écriviez déjà avant le Journal.</p>
       <label class="check-row"><input type="checkbox" id="pmIntroLast" checked />
         Échéances des chapitres&nbsp;: prévoir l'introduction et la conclusion en dernier</label>
       <label class="check-row"><input type="checkbox" id="pmDefi" checked />
@@ -705,6 +684,22 @@
     <div class="modal-actions">
       <button class="btn btn-neutral" onclick="closeModal('projectModal')">Annuler</button>
       <button class="btn btn-primary" onclick="saveProject()">Enregistrer</button>
+    </div>
+  </div>
+</div>
+
+<!-- Finir à temps : la date de rendu, le temps pour relire, les jours d'écriture ; les pages par jour restent à l'écran (rendu.js) -->
+<div class="modal-overlay hidden" id="dueModal" role="dialog" aria-modal="true" aria-labelledby="dueTitle">
+  <div class="modal">
+    <h2 id="dueTitle">Finir à temps</h2>
+    <p class="modal-sub">Votre date, vos jours&nbsp;: le Journal calcule vos pages.</p>
+    <div class="form-group" id="dueWhen"></div>
+    <div class="form-group"><div id="dueRead"></div><p class="form-hint" id="dueEnd"></p></div>
+    <div class="form-group" id="dueDays"></div>
+    <div class="modal-actions">
+      <div class="due-out" id="dueOut" role="status"></div>
+      <button type="button" class="btn btn-neutral" onclick="closeModal('dueModal')">Fermer</button>
+      <button type="button" class="btn btn-primary" data-du="save">Enregistrer</button>
     </div>
   </div>
 </div>
@@ -1177,6 +1172,11 @@
         <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('write')">Écrire ici</button><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('doc')">Suivre mon document</button></p>
       </details>
       <details class="help-q">
+        <summary>Combien de pages écrire par jour&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
+        <p>Donnez votre date de rendu et cochez les jours où vous pouvez écrire&nbsp;: le Journal fait le calcul, et le refait chaque jour d'après ce que vous avez écrit.</p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('due')">Calculer mes pages par jour</button></p>
+      </details>
+      <details class="help-q">
         <summary>Où sont mes textes&nbsp;? Peuvent-ils se perdre&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
         <p>Dans «&nbsp;Écrire&nbsp;». Ils s'enregistrent tout seuls, et «&nbsp;Enregistrer&nbsp;» garde en plus une version que vous pouvez rouvrir et restaurer. Pour en avoir une copie lisible chez vous, exportez-les en Word.</p>
         <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('write')">Voir mes textes</button></p>
@@ -1416,7 +1416,7 @@
       if (n >= 2) return;
       sessionStorage.setItem('jdb_heal', String(n + 1));
     } catch (e) { return; }
-    var files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'live.js', 'agenda.js', 'ics.js'];
+    var files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'live.js', 'agenda.js', 'rendu.js', 'ics.js'];
     Promise.all(files.map(function (u) { return fetch(u, { cache: 'reload' }).catch(function () {}); }))
       .then(function () { location.reload(); });
   });

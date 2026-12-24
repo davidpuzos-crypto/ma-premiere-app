@@ -233,6 +233,11 @@ async function begin(page, type, way) {
     // Date de dépôt : directement dans le tableau de bord
     await page.fill('#dlInline', addDays(TODAY, 300));
     await page.waitForSelector('#dbDeadline .dl-when');
+    // … et la suite vient avec sa réponse : les jours où l'on écrit, et combien de pages chaque jour
+    await page.waitForSelector('#dueModal:not(.hidden)');
+    assert.equal(await page.inputValue('#dueDate'), addDays(TODAY, 300));
+    assert.match(await page.textContent('#dueOut'), /^\s*\d+(,\d)?\spages? par jour d'écriture\s+\d+\spages à écrire, \d+\sjours d'écriture d'ici là\.\s*$/);
+    await page.click('#dueModal .modal-actions >> text=Fermer');
     assert.equal(await page.textContent('#dbDeadline .fact-l'), 'Dépôt');
     assert.match(await page.textContent('#dbDeadline .dl-when'), /^\d{1,2} \S+ \d{4}$/);
     assert.match(await page.textContent('#dbDeadline'), /dans 300\sjours/, 'compte à rebours');
@@ -241,8 +246,8 @@ async function begin(page, type, way) {
     assert.match(await page.textContent('#dbDeadline .dl-soon'), /^En retard\s\? Réponse dans 13\sjours$/, 'la question qu\'on se pose, et le jour de la réponse');
     assert.deepEqual([await page.textContent('#sEndKicker'), await page.textContent('#sEndIn')], ['À finir pour le', 'puis 3 semaines pour relire']);
     assert.equal(await page.textContent('#paceFactLbl'), 'Rythme à tenir');
-    assert.match(await page.textContent('#paceFact'), /^\d+(,\d)?\spages? par semaine$/);
-    assert.match(await page.textContent('#paceFactSub'), /^soit \d+(,\d)?\spages? par jour d'écriture$/);
+    assert.match(await page.textContent('#paceFact'), /^\d+(,\d)?\spages? par jour d'écriture$/);
+    assert.match(await page.textContent('#paceFactSub'), /^soit \d+(,\d)?\spages? par semaine$/);
     // L'étagère : un livre par chapitre, celui de la partie en cours porte le marque-page
     assert.equal(await page.locator('#shelfBooks .book').count(), 7);
     assert.match(await page.getAttribute('#shelfBooks .book.is-current', 'aria-label'), /Introduction/);
@@ -367,7 +372,7 @@ async function begin(page, type, way) {
     assert.match(how, /une semaine vieille de (deux|trois|quatre|cinq|six|sept) mois compte moitié moins/);
     assert.match(how, new RegExp(`il reste 77 pages ; à ${one(fc.velocity)} pages? par semaine, cela fait \\d+ semaines`));
     assert.match(how, /C'est un pronostic, pas une promesse : comptez un tiers de marge, en plus ou en moins\. Ici, (entre .+ et .+ \d{4}|courant .+ \d{4})\./);
-    assert.match(how, /À tenir : le rythme pour écrire la dernière page le .+ et garder 3 semaines pour relire avant le dépôt\. Ce temps se règle dans « Modifier », puis « Options avancées »\./);
+    assert.match(how, /À tenir : le rythme pour écrire la dernière page le .+ et garder 3 semaines pour relire avant le dépôt\. Ce temps se règle avec « Modifier », à côté de la date\./);
     await page.screenshot({ path: path.join(SHOTS, '50-02-pronostic-calcul.png') });
     await page.click('#paceHowBtn');
     assert.equal(await page.isVisible('#paceHow'), false);
@@ -4283,7 +4288,11 @@ async function begin(page, type, way) {
     await page.selectOption('#dlYear', String(year));
     await page.screenshot({ path: path.join(SHOTS, '31-03-periode-visee.png') });
     await page.click('#dbDeadline >> text=Enregistrer');
-    await toastSeen(page, new RegExp(`^Dépôt visé\\s: septembre ${year}, soit \\d+(,\\d)?\\spages? par semaine à tenir\\.$`));
+    // « Finir à temps » s'ouvre sur ce mois : le calcul va jusqu'à son dernier jour
+    await page.waitForSelector('#dueModal:not(.hidden)');
+    assert.deepEqual([await page.inputValue('#dueMonth'), await page.inputValue('#dueYear')], ['8', String(year)]);
+    assert.match(await page.textContent('#dueOut'), /par jour d'écriture/);
+    await page.keyboard.press('Escape');
     await flush(page);
     let d = await docOf(page, uid);
     assert.equal(d.deadline, `${year}-09-30`, 'le calcul va jusqu\'à la fin du mois visé');
@@ -4293,9 +4302,8 @@ async function begin(page, type, way) {
     assert.ok(await page.locator('.due-chip:not(:empty)').count() >= 3, 'les échéances des chapitres suivent');
     // La fenêtre se rouvre sur le mois ; l'agenda parle de période
     await page.click('#dbDeadline >> text=Modifier');
-    await page.waitForSelector('#projectModal:not(.hidden)');
-    assert.equal(await page.inputValue('#pmDlMonth'), '8');
-    assert.equal(await page.inputValue('#pmDlYear'), String(year));
+    await page.waitForSelector('#dueModal:not(.hidden)');
+    assert.deepEqual([await page.inputValue('#dueMonth'), await page.inputValue('#dueYear')], ['8', String(year)]);
     await page.keyboard.press('Escape');
     const toCalendar = async () => {
       await openAgenda(page);
@@ -4350,11 +4358,15 @@ async function begin(page, type, way) {
     // Bilan imprimable
     await page.evaluate(() => { window.print = () => {}; window.printReport(); });
     assert.match(await page.textContent('#printReport'), new RegExp(`Dépôt visé\\s*septembre ${year}`));
-    // Une date précise remplace la période
+    // Une date précise remplace la période, depuis les réglages : la fenêtre s'ouvre par-dessus, et la ligne suit
     await page.evaluate(() => window.openProjectModal());
-    await page.click('#pmDlSeg >> text=Date précise');
-    await page.fill('#pmDeadline', `${year}-10-15`);
-    await page.click('#projectModal >> text=Enregistrer');
+    assert.equal((await page.textContent('#pmDue')).replace(/\s/g, ' '), `septembre ${year}`);
+    await page.click('#pmDueBtn');
+    await page.click('#dueModal >> text=Je connais la date');
+    await page.fill('#dueDate', `${year}-10-15`);
+    await page.click('#dueModal >> text=Enregistrer');
+    assert.match(await page.textContent('#pmDue'), /^15\soct\.\s\d{4}$/);
+    await page.keyboard.press('Escape');
     await flush(page);
     d = await docOf(page, uid);
     assert.equal(d.deadline, `${year}-10-15`);
@@ -4362,6 +4374,115 @@ async function begin(page, type, way) {
     assert.match(await page.textContent('#dbDeadline .dl-when'), /^15\soct\.\s\d{4}$/);
     assert.deepEqual(page._errors, []);
     await ctx.close();
+  });
+
+  /* ------------------------------------------------------------ */
+  await test('Finir à temps : la date de rendu, le temps pour relire, les jours cochés, et les pages de chaque jour d\'écriture', async () => {
+    // Le compte à la main : les jours où l'on écrit, du jour même au dernier jour d'écriture
+    const daysTo = (end, days, plus = [], minus = []) => { let n = 0; for (let k = TODAY; k <= end; k = addDays(k, 1)) if ((days.includes(new Date(k + 'T12:00:00').getDay()) || plus.includes(k)) && !minus.includes(k)) n++; return n; };
+    const f1 = x => (Math.round(x * 10) / 10).toLocaleString('fr-FR');
+    const week = [1, 2, 3, 4, 5];
+    const memo = (extra = {}) => ({ version: 2, workType: 'memoire', documentTitle: 'Les haies du bocage', writingDays: week, sessionsOn: false, journal: {}, activity: {}, trackedSince: addDays(TODAY, -3), updatedAt: new Date().toISOString(),
+      chapters: [['c1', 'Introduction', 8, 0], ['c2', 'Contexte', 22, 9], ['c3', 'Méthode', 14, 3], ['c4', 'Résultats', 26, 0], ['c5', 'Conclusion', 6, 0]].map(([id, title, targetPages, writtenPages]) => ({ id, title, targetPages, writtenPages, subsections: [], expanded: false })), ...extra });
+    const out = page => plain(page, '#dueOut');
+    const says = (left, n) => `${f1(left / n)} page${Math.round(left / n * 10) / 10 >= 2 ? 's' : ''} par jour d'écriture ${left} pages à écrire, ${n} jours d'écriture d'ici là.`;
+
+    // ── Au téléphone : la question du tableau de bord ouvre la fenêtre, qui répond aussitôt
+    const uid = 'u_rendu';
+    const { ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: 'rendu@example.com' }, store: { [`users/${uid}/thesis/main`]: memo() } });
+    await page.goto(BASE);
+    const due = addDays(TODAY, 62);
+    await page.fill('#dlInline', due);
+    await page.waitForSelector('#dueModal:not(.hidden)');
+    assert.equal(await page.textContent('#dueWhen .form-label'), 'Quand rendez-vous votre travail\u00A0?');
+    // Une semaine avant le rendu, comme on le dit
+    await page.selectOption('#dueMargin', '7');
+    const end = addDays(due, -7);
+    assert.equal(await out(page), says(64, daysTo(end, week)));
+    assert.match(await plain(page, '#dueEnd'), /, puis 7 jours pour relire\.$/);
+    // Les jours de la semaine
+    await page.click('#dueDays [data-du="wd"][data-v="6"]');
+    assert.equal(await out(page), says(64, daysTo(end, [...week, 6])));
+    await page.click('#dueDays [data-du="wd"][data-v="6"]');
+    // … et les jours un par un : un en moins, un en plus. Le calendrier commence à cette semaine et tient au-dessus du résultat
+    await page.click('#dueModal >> text=Cocher les jours un par un');
+    await page.waitForTimeout(350);
+    const [cal, foot] = await page.evaluate(() => [document.querySelector('.due-cal').getBoundingClientRect(), document.getElementById('dueOut').getBoundingClientRect()].map(r => [r.top, r.bottom]));
+    assert.ok(cal[1] <= foot[0] + 1, `le calendrier n'est pas couvert par le résultat (${cal[1]} ≤ ${foot[0]})`);
+    if (await page.locator('.due-grid button').count() < 7) await page.click('#dueModal [data-du="month"][data-v="1"]');
+    const picks = await page.$$eval('.due-grid button', l => l.map(b => [b.dataset.v, b.getAttribute('aria-pressed') === 'true']));
+    const minus = picks.filter(x => x[1]).pop()[0];
+    const plus = picks.filter(x => !x[1]).pop()[0];
+    await page.click(`.due-grid [data-v="${minus}"]`);
+    await page.click(`.due-grid [data-v="${plus}"]`);
+    assert.deepEqual([await page.getAttribute(`.due-grid [data-v="${minus}"]`, 'aria-pressed'), await page.getAttribute(`.due-grid [data-v="${plus}"]`, 'aria-pressed')], ['false', 'true']);
+    const n = daysTo(end, week, [plus], [minus]);
+    assert.equal(await out(page), says(64, n));
+    await page.screenshot({ path: path.join(SHOTS, '64-01-finir-a-temps.png') });
+    // Rien n'est enregistré avant le bouton
+    await flush(page);
+    assert.deepEqual([(await docOf(page, uid)).marginSet, (await docOf(page, uid)).extraDays], [false, []]);
+    await page.click('#dueModal >> text=Enregistrer');
+    await toastSeen(page, new RegExp(`^C'est noté\\s: ${f1(64 / n)}\\spages? par jour d'écriture\\.`));
+    // Le même chiffre partout : le bandeau, la carte du jour
+    assert.equal(await plain(page, '#paceFact'), says(64, n).replace(/ 64 pages à écrire.*$/, ''));
+    if (daysTo(TODAY, week, [plus], [minus])) assert.equal(await plain(page, '#tdVal'), `0 page sur ${f1(64 / n)}`);
+    await flush(page);
+    const d = await docOf(page, uid);
+    assert.deepEqual([d.deadline, d.marginDays, d.marginSet, d.dailyGoal, d.extraDays], [due, 7, true, null, [plus]]);
+    assert.deepEqual(d.pauses, [{ from: minus, to: minus, kind: 'autre' }], 'le jour enlevé se voit dans l\'agenda');
+    // « Annuler » rend tout ce qu'il y avait
+    await page.click('.toast >> text=Annuler');
+    await flush(page);
+    assert.deepEqual([(await docOf(page, uid)).marginSet, (await docOf(page, uid)).pauses, (await docOf(page, uid)).extraDays], [false, [], []]);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+
+    // ── Sur ordinateur : une date trop proche propose un jour de plus, puis moins de relecture ; on peut retirer la date
+    const uid2 = 'u_rendu2';
+    const soon = addDays(TODAY, 24);
+    const o = await newPage(browser, { user: { uid: uid2, email: 'rendu2@example.com' }, store: { [`users/${uid2}/thesis/main`]: memo({ deadline: soon, marginDays: 7, marginSet: true, sessionsOn: true, sessionTime: '09:00', sessionMinutes: 60 }) } });
+    await o.page.goto(BASE);
+    await o.page.click('#dbDeadline >> text=Modifier');
+    await o.page.waitForSelector('#dueModal:not(.hidden)');
+    const near = addDays(soon, -7);
+    const heavy = 64 / daysTo(near, week);
+    assert.ok(heavy > 3);
+    assert.equal(await plain(o.page, '#dueOut .due-tip'), `Ajouter le samedi : ${f1(64 / daysTo(near, [...week, 6]))} par jour`);
+    await o.page.click('#dueOut [data-du="tip"]');
+    assert.equal(await o.page.getAttribute('#dueDays [data-v="6"]', 'aria-pressed'), 'true');
+    await o.page.click('#dueOut [data-du="tip"]');
+    assert.equal(await o.page.getAttribute('#dueDays [data-v="0"]', 'aria-pressed'), 'true', 'le dimanche en dernier');
+    assert.match(await plain(o.page, '#dueOut .due-tip'), /^Avoir tout écrit 3 jours avant : /);
+    // Tous les jours enlevés sauf un : il en faut au moins un
+    for (const x of [1, 2, 3, 4, 5, 6]) await o.page.click(`#dueDays [data-du="wd"][data-v="${x}"]`);
+    await o.page.click('#dueDays [data-du="wd"][data-v="0"]');
+    await toastSeen(o.page, /^Gardez au moins un jour par semaine\.$/);
+    for (const x of week) await o.page.click(`#dueDays [data-du="wd"][data-v="${x}"]`);
+    // Un samedi de plus : comme des séances sont prévues, il en reçoit une, à l'heure habituelle
+    await o.page.click('#dueModal >> text=Cocher les jours un par un');
+    if (await o.page.locator('.due-grid button').count() < 7) await o.page.click('#dueModal [data-du="month"][data-v="1"]');
+    const sat = await o.page.$$eval('.due-grid button', l => l.filter(b => b.getAttribute('aria-pressed') === 'false').map(b => b.dataset.v)[0]);
+    await o.page.click(`.due-grid [data-v="${sat}"]`);
+    await o.page.click('#dueModal >> text=Enregistrer');
+    await flush(o.page);
+    let d2 = await docOf(o.page, uid2);
+    assert.deepEqual([d2.writingDays, d2.extraDays, d2.sessions], [[0, ...week], [], [{ d: sat, t: '09:00', m: 60 }]]);
+    // Fermer sans enregistrer ne change rien
+    await o.page.click('#dbDeadline >> text=Modifier');
+    await o.page.selectOption('#dueMargin', '0');
+    await o.page.keyboard.press('Escape');
+    await flush(o.page);
+    assert.equal((await docOf(o.page, uid2)).marginDays, 7);
+    // Retirer la date : le plan et les pages restent
+    await o.page.click('#dbDeadline >> text=Modifier');
+    await o.page.click('#dueModal >> text=Retirer la date');
+    await o.page.waitForSelector('#dlInline');
+    await flush(o.page);
+    d2 = await docOf(o.page, uid2);
+    assert.deepEqual([d2.deadline, d2.chapters.length], [null, 5]);
+    assert.deepEqual(o.page._errors, []);
+    await o.ctx.close();
   });
 
   /* ------------------------------------------------------------ */

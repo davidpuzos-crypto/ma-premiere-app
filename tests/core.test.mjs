@@ -113,7 +113,64 @@ assert.ok(fc.trend > 2, 'on accélère : il y a quatre semaines le rythme était
 assert.equal(fc.gainToday, 0, 'rien écrit aujourd\'hui');
 assert.ok(fc.gainPerPage >= 3 && fc.gainPerPage <= 8, 'une page de plus aujourd\'hui avance la fin de quelques jours : ' + fc.gainPerPage);
 assert.equal(fc.writingDaysLeft, C.countWritingDays('2026-11-25', '2027-01-01', [1,2,3,4,5]));
-assert.equal(fc.dailyGoal, Math.max(0.5, Math.ceil(50 / fc.writingDaysLeft * 2) / 2));
+assert.equal(fc.dailyGoal, Math.round(50 / fc.writingDaysLeft * 10) / 10, 'l\'objectif du jour est le rythme à tenir, au dixième');
+{
+  // La part du jour se compte sur ce qui restait ce matin : elle ne fond pas à mesure qu'on écrit
+  const base = { trackedSince: '2026-11-20', activity: {}, deadline: '2026-12-31', marginDays: 0, writingDays: [1, 2, 3, 4, 5] };
+  const goal = (written, day) => C.forecast({ ...base, activity: { '2026-11-25': day } }, { total: 60, written: 20 + written }, '2026-11-25').dailyGoal;
+  assert.deepEqual([goal(0, 0), goal(1, 1), goal(2.4, 2.4)], [1.5, 1.5, 1.5], '40 pages, 27 jours');
+  // Un jour où l'on n'écrit pas d'habitude, tout ce qui est écrit allège les suivants
+  const off = day => C.forecast({ ...base, activity: { '2026-11-28': day } }, { total: 60, written: 20 + day }, '2026-11-28').perWritingDay;
+  assert.ok(off(5) < off(0) - 0.19, 'un samedi : ' + off(5));
+  // Très peu par jour : une demi-page, moins souvent
+  assert.equal(C.forecast({ ...base, deadline: '2027-12-31' }, { total: 60, written: 20 }, '2026-11-25').dailyGoal, 0.5);
+}
+{
+  // Les jours où l'on écrit, un par un : la semaine type, moins les pauses, plus les jours cochés
+  const s = { writingDays: [1, 2, 3, 4, 5], pauses: [{ from: '2026-12-21', to: '2026-12-31', kind: 'conges' }], extraDays: [], sessions: [] };
+  const n = () => C.countWritingDays('2026-11-25', '2026-12-31', s.writingDays, s.pauses, C.plusDays(s));
+  assert.equal(n(), 18);
+  assert.deepEqual([C.worksOn(s, '2026-11-25'), C.worksOn(s, '2026-11-28'), C.worksOn(s, '2026-12-22')], [true, false, false]);
+  assert.equal(C.toggleDay(s, '2026-11-28'), true, 'un samedi en plus');
+  assert.equal(C.toggleDay(s, '2026-12-22'), true, 'un jour au milieu des congés');
+  assert.deepEqual([n(), s.extraDays, s.pauses.length], [20, ['2026-11-28', '2026-12-22'], 1], 'les congés restent');
+  assert.equal(C.toggleDay(s, '2026-11-26'), false, 'un jeudi en moins');
+  assert.deepEqual([n(), s.pauses[0]], [19, { from: '2026-11-26', to: '2026-11-26', kind: 'autre' }]);
+  assert.equal(C.nthWritingDay('2026-11-26', 2, s.writingDays, s.pauses, C.plusDays(s)), '2026-11-28', 'vendredi, puis ce samedi-là');
+  C.toggleDay(s, '2026-11-26'); C.toggleDay(s, '2026-11-28'); C.toggleDay(s, '2026-12-22');
+  assert.deepEqual([n(), s.extraDays, s.pauses.length], [18, [], 1], 'tout revient');
+  // Une séance posée à une date compte aussi, une seule fois, et s'en va avec le jour
+  s.sessions = [{ d: '2026-11-29', t: '10:00', m: 60 }, { d: '2026-11-27', t: '18:00', m: 60 }];
+  s.extraDays = ['2026-11-29'];
+  assert.deepEqual([n(), C.plusDays(s)], [19, ['2026-11-29']], 'le vendredi compte déjà');
+  C.toggleDay(s, '2026-11-29');
+  assert.deepEqual([n(), s.sessions.map(x => x.d)], [18, ['2026-11-27']]);
+  C.toggleDay(s, '2026-11-27');
+  assert.deepEqual([n(), s.sessions.length, C.worksOn(s, '2026-11-27')], [17, 0, false], 'un vendredi à son heure à soi, décoché');
+  // Un jour en plus ne se retourne jamais contre la série
+  const st = { writingDays: [1, 2, 3, 4, 5], pauses: [], journal: {}, trackedSince: '2026-11-02', activity: { '2026-11-19': 1, '2026-11-20': 1, '2026-11-23': 1 }, extraDays: ['2026-11-21'] };
+  assert.equal(C.streak(st, '2026-11-23').count, 3);
+  assert.deepEqual(C.cleanDays(['2026-12-02', 'x', '2026-12-02', '2020-01-01', null, '2026-12-01'], '2026-11-25'), ['2026-12-01', '2026-12-02']);
+}
+{
+  // Finir à temps : une date, un temps pour relire, des jours, et les pages par jour
+  const s = { workType: 'memoire', trackedSince: '2026-11-20', activity: {}, deadline: '2027-01-29', marginDays: 7, writingDays: [1, 2, 3, 4, 5], pauses: [], extraDays: [], sessions: [], dailyGoal: 4 };
+  const t = { total: 80, written: 30 };
+  let p = C.duePlan(s, t, '2026-11-25');
+  assert.deepEqual([p.is, p.end, p.proof, p.pages, p.days, p.tip], ['ok', '2027-01-22', 7, 50, 43, null]);
+  assert.ok(Math.abs(p.perDay - 50 / 43) < 1e-9);
+  // Peu de jours : la journée est lourde, et le samedi l'allège
+  p = C.duePlan({ ...s, writingDays: [3] }, t, '2026-11-25');
+  assert.deepEqual([p.days, p.tip.day], [9, 6]);
+  assert.ok(p.perDay > 5 && p.tip.perDay < 3);
+  // Tous les jours sont pris : il reste le temps de relecture
+  p = C.duePlan({ ...s, deadline: '2026-12-09', writingDays: [0, 1, 2, 3, 4, 5, 6] }, t, '2026-11-25');
+  assert.deepEqual([p.days, p.tip.margin], [8, 3]);
+  assert.equal(C.duePlan({ ...s, deadline: '2026-12-09', marginDays: 3, writingDays: [0, 1, 2, 3, 4, 5, 6] }, t, '2026-11-25').tip.margin, 1, 'puis la veille');
+  const is = extra => C.duePlan({ ...s, ...extra }, t, '2026-11-25').is;
+  assert.deepEqual([is({ deadline: null }), is({ deadline: '2026-11-01' }), is({ deadline: '2026-11-29', marginDays: 0, writingDays: [1] })], ['none', 'past', 'nodays']);
+  assert.deepEqual([C.duePlan(s, { total: 0, written: 0 }, '2026-11-25').is, C.duePlan(s, { total: 80, written: 80 }, '2026-11-25').is], ['empty', 'done']);
+}
 {
   // Trois pages aujourd'hui : la fin avance d'autant de jours que le dit « gainToday »
   const base = { trackedSince: '2026-10-01', activity: { '2026-11-21': 14, '2026-11-01': 14 } };
@@ -1915,7 +1972,6 @@ console.log('live.js : suivi en direct OK');
   assert.equal(th.dl.date, 'date de dépôt');
   assert.equal(th.reader.sentLabel, 'Chez la direction');
   assert.equal(th.reader.sendPages, 'Envoyer mes pages à ma direction');
-  assert.equal(th.marginDl, 'Temps pour relire avant le dépôt');
   // Chaque type a tous les mots, et aucun mot de thèse là où il n'a rien à faire
   const keys = Object.keys(th);
   for (const t of Wk.WORK_TYPES) {
@@ -1931,7 +1987,6 @@ console.log('live.js : suivi en direct OK');
   assert.equal(Wk.wordsFor('memoire').dl.n, 'rendu');
   assert.equal(Wk.wordsFor('rapport').reader.my, 'mon tuteur ou ma tutrice');
   assert.equal(Wk.wordsFor('livre').dl.the, 'l\'échéance');
-  assert.equal(Wk.wordsFor('livre').marginDl, 'Temps pour relire avant l\'échéance');
 
   // Activités : la thèse garde sa liste, à l'identique ; les autres ont la leur, sans genre inconnu de core.js
   assert.deepEqual(Wk.kindChoices('these', C.ENTRY_KINDS).map(x => x[1]),

@@ -82,13 +82,33 @@ export function setSlots(s, v, time, minutes) {
   s.sessions = (s.sessions || []).filter(x => { const u = s.writingDays.includes(weekday(x.d)) && !pauseOn(s.pauses, x.d) ? slotOf(s, weekday(x.d)) : null; return !(u && u[0] === x.t && u[1] === x.m); });
 }
 
+/** Les jours de la semaine où l'on écrit. L'horaire commun est celui du premier jour : on le relit après ce changement, sans toucher aux horaires choisis. */
+export function setWritingDays(s, days) {
+  const was = {};
+  for (let i = 0; i < 7; i++) was[i] = slotOf(s, i);
+  s.writingDays = [...days].sort((a, b) => a - b);
+  if (!s.slots.length) return;
+  const [t0, m0] = was[WEEK.find(y => s.writingDays.includes(y))];
+  s.sessionTime = t0;
+  s.sessionMinutes = m0;
+  s.slots = WEEK.filter(y => was[y][0] !== t0 || was[y][1] !== m0).map(y => [y, was[y][0], was[y][1]]);
+}
+
+/** Dès que des séances sont prévues, les jours cochés en plus en ont une aussi, à l'heure habituelle : ils se voient dans le calendrier et partent avec les autres. */
+export function placeExtras(s) {
+  if (!s.sessionsOn || !s.extraDays.length) return;
+  const more = s.extraDays.filter(k => k >= todayKey() && !datedSession(s, k)).map(k => ({ d: k, t: s.sessionTime, m: s.sessionMinutes }));
+  s.sessions = cleanSessions([...s.sessions, ...more]);
+  s.extraDays = [];
+}
+
 /** Remplit un bloc s'il a changé. Un champ en cours de saisie n'est jamais remplacé sous les doigts : le bloc attend. */
 export function fillBlock(el, html, force) {
   if (!el || (el._html === html && !force)) return;
   const a = document.activeElement;
   const inside = a && a !== el && el.contains(a) ? a : null;
   if (inside && !force && /^(INPUT|SELECT|TEXTAREA)$/.test(inside.tagName) && inside.type !== 'checkbox') { el._late = true; return; }
-  const name = !inside ? '' : inside.dataset.ag ? 'ag' : inside.dataset.df ? 'df' : '';
+  const name = !inside ? '' : inside.dataset.ag ? 'ag' : inside.dataset.df ? 'df' : inside.dataset.du ? 'du' : '';
   const key = !inside ? '' : inside.id ? '#' + inside.id : name ? `[data-${name}="${inside.dataset[name]}"]${inside.dataset.v !== undefined ? `[data-v="${inside.dataset.v}"]` : ''}` : '';
   el.innerHTML = html;
   el._html = html;
@@ -117,7 +137,7 @@ export function sayWhen(k, today = todayKey()) {
  *   others()                   les autres projets du compte : [{ name, deadline, words }]
  *   words()                    les mots du type d'écrit ; kindName, pauseName, pauseChoices()
  *   today()                    le geste principal du jour : { label, icon, go }
- *   log(mode, day, note)       ouvre « J'ai écrit » sur ce jour (note : le curseur dans la note) ; settings() ; deleteNote(day, i) ;
+ *   log(mode, day, note)       ouvre « J'ai écrit » sur ce jour (note : le curseur dans la note) ; due() : « Finir à temps » ; deleteNote(day, i) ;
  *                              fixDay(day, pages, plan) corrige le nombre de pages d'un jour, et le plan avec ; fixAim(day) : la partie concernée, si on la connaît
  *   deposits()                 l'avancée vient-elle de documents que l'on redépose ?
  *   ui                         esc, fmt1, typo, icon, toast, openModal, workBits, sectionLabel, download
@@ -146,7 +166,7 @@ export function createAgenda(ctx) {
     marks = new Map();
     const put = (k, m) => { if (!k) return; if (!marks.has(k)) marks.set(k, []); marks.get(k).push(m); };
     if (s.deadline) put(s.deadline, { kind: 'deadline', text: s.deadlineMonth ? w.dl.aimed : w.dl.N });
-    for (const o of ctx.others()) put(o.deadline, { kind: 'deadline', text: `${o.words.dl.N} · ${o.name}` });
+    for (const o of ctx.others()) put(o.deadline, { kind: 'deadline', other: true, text: `${o.words.dl.N} · ${o.name}` });
     (s.dates || []).forEach((x, i) => put(x.d, { kind: 'date', text: x.n, time: x.t, i }));
     const fc = ctx.forecast();
     if (fc && fc.remaining > 0 && fc.projectedEnd && fc.projectedEnd > today) put(fc.projectedEnd, { kind: 'end', text: 'Dernière page, à ce rythme' });
@@ -345,7 +365,7 @@ export function createAgenda(ctx) {
     for (const m of c.marks) {
       if (m.kind === 'date') rows.push(row(m.time ? fmtHour(m.time) : icon('bookmark', 'ic-sm'), esc(m.text), cross('date-off', m.i, 'Supprimer cette date')));
       else if (m.kind === 'chapter') rows.push(row(icon('flag', 'ic-sm'), `${esc(m.text)}<small>fin visée, pour tenir votre échéance</small>`));
-      else if (m.kind === 'deadline') rows.push(row(icon('flag', 'ic-sm'), `<b>${esc(m.text)}</b>`, link('settings', 'Modifier'), 'ag-dead'));
+      else if (m.kind === 'deadline') rows.push(row(icon('flag', 'ic-sm'), `<b>${esc(m.text)}</b>`, k === s.deadline && !m.other ? link('due', 'Modifier') : '', 'ag-dead'));
       else rows.push(row(icon('flag', 'ic-sm'), esc(m.text)));
     }
 
@@ -512,7 +532,7 @@ export function createAgenda(ctx) {
     },
     go: () => ctx.today().go(),
     log: v => ctx.log('write', day, v === 'note'),
-    settings: () => ctx.settings(),
+    due: () => ctx.due(),
     'note-off': v => ctx.deleteNote(day, Number(v)),
     'session-on': () => {
       const s = st();

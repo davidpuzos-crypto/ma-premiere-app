@@ -9,6 +9,7 @@
      projets.js  plusieurs écrits dans le même compte : où chacun se range, les onglets, « Mes projets »
      chrono.js   les calculs du chrono et du défi quotidien
      agenda.js   plus bas sur cette page : le mois, le jour choisi, les pauses, l'envoi vers un autre agenda
+     rendu.js    la fenêtre « Finir à temps » : la date de rendu, les jours où l'on peut écrire, les pages par jour
      ics.js      le fichier et les liens que lisent les autres agendas
      humour.js   les textes : notes du jour, grades, bingo
      visuals.js  les dessins : étagère, plante, cases de la semaine
@@ -58,12 +59,13 @@ import * as FS from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestor
 import {
   dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, weekday, mondayOf,
   nthWritingDay, pagesOn, hasNotes, streak, bestStreak,
-  forecast, proofDays, PACE_DAYS, weeklyPages, bestWeek, spanWords, schedule, writeOrder, normalizeTitle, normalizeFull, isSidePart, titleScore, clamp, distribute,
+  forecast, PACE_DAYS, weeklyPages, bestWeek, spanWords, schedule, writeOrder, normalizeTitle, normalizeFull, isSidePart, titleScore, clamp, distribute,
   parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, hasJoker, jokerOn, jokersInWeek, entryKind, kindTag, isPauseKind,
-  isActiveDay, weeklyChallenge, writtenOn, elsewhereOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates, cleanSent, SESSION_MIN, SESSION_MAX,
+  isActiveDay, weeklyChallenge, writtenOn, elsewhereOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates, cleanDays, cleanSent, plusDays, worksOn, SESSION_MIN, SESSION_MAX,
 } from './core.js';
 import { createAgenda, fmtDuration, fmtHour, sayWhen } from './agenda.js';
 import { createDefis } from './defis.js';
+import { createDue, dayPace } from './rendu.js';
 import {
   createProjects, FIRST, MAX_PROJECTS, MAX_BYTES, PROJECT_FIELDS, projectIds, lastOpen, openRaw, closeRaw, joinRaw, overlay, fieldPaths,
   isBlank, blankPlan, totalsOf, projectNames, elsewhereOf,
@@ -104,7 +106,7 @@ window.__jdbVersion = APP_VERSION;
     sessionStorage.setItem('jdb_heal', String(n + 1));
   } catch { return; }
   window.__jdbHealing = true;
-  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'ics.js'];
+  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'rendu.js', 'ics.js'];
   Promise.all(files.map(u => fetch(u, { cache: 'reload' }).catch(() => {}))).then(() => location.reload());
   throw new Error('Mise à jour en cours : la page va se recharger.');
 })();
@@ -161,7 +163,6 @@ function applyWork() {
   // Avant d'avoir dit ce qu'on écrit, l'onglet ne parle pas de thèse
   if (_loaded && !state.workType && planBlank()) document.querySelectorAll('[data-view="these"] [data-w="my"]').forEach(el => { el.textContent = 'Accueil'; });
   document.querySelectorAll('[data-w-title]').forEach(el => { if (w[el.dataset.wTitle]) el.title = w[el.dataset.wTitle]; });
-  setText('pmMarginLbl', w.marginDl);
   document.body.dataset.work = w.type;
   const t = document.getElementById('document-title');
   if (t) { t.placeholder = `${w.title} (provisoire, comme tous les titres)`; t.setAttribute('aria-label', w.title); }
@@ -244,6 +245,7 @@ function defaultState() {
     calSent: cleanSent(null), // ce qui est déjà dans l'agenda de la personne (voir core.js)
     meetWeeks: 0,            // rappel « envoyer mes pages à ma direction » toutes les n semaines (0 = non)
     pauses: [],              // périodes hors rédaction : [{ from, to, kind }] ; un jour seul sans motif = la séance de ce jour a été retirée
+    extraDays: [],           // jours où l'on écrit en plus de sa semaine, sans heure : ['AAAA-MM-JJ'] (« Finir à temps »)
     sessions: [],            // séances posées à une date : [{ d, t, m }] (un autre horaire ce jour-là, ou une séance en plus)
     dates: [],               // mes dates (rendez-vous, rendu, colloque…) : [{ d, t, n }], t vide pour la journée entière
     defis: { won: [], off: false }, // défis de la semaine relevés, ou proposition désactivée
@@ -412,6 +414,7 @@ function normalizeState(d) {
       .map(p => ({ from: p.from, to: p.to, kind: isPauseKind(p.kind) ? p.kind : 'autre' }))
       .sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0)).slice(-120);
   }
+  s.extraDays = cleanDays(d.extraDays);
   s.sessions = cleanSessions(d.sessions);
   s.dates = cleanDates(d.dates);
   if (isObj(d.defis)) {
@@ -527,6 +530,7 @@ function serializeState(of = state) {
     calSent:        state.calSent,
     meetWeeks:      state.meetWeeks,
     pauses:         state.pauses,
+    extraDays:      state.extraDays,
     sessions:       state.sessions,
     dates:          state.dates,
     defis:          state.defis,
@@ -1044,7 +1048,7 @@ const stampOf = d => `${(d && d.updatedAt) || ''}|${(d && d.clientId) || ''}`;
    entier sans les champs v2. Chaque appareil garde donc une copie
    locale de ces champs et les restaure si besoin. */
 const V2_FIELDS = ['deadline', 'deadlineMonth', 'marginDays', 'marginSet', 'writingDays', 'dailyGoal', 'introLast', 'sessionsOn', 'sessionTime',
-  'sessionMinutes', 'activity', 'rework', 'cuts', 'time', 'journal', 'trackedSince', 'docFiles', 'docIgnore', 'syncLog', 'slots', 'alarmMin', 'calSent', 'meetWeeks', 'pauses', 'sessions', 'dates', 'defis', 'daily'];
+  'sessionMinutes', 'activity', 'rework', 'cuts', 'time', 'journal', 'trackedSince', 'docFiles', 'docIgnore', 'syncLog', 'slots', 'alarmMin', 'calSent', 'meetWeeks', 'pauses', 'extraDays', 'sessions', 'dates', 'defis', 'daily'];
 const backupKey = () => 'jdb_v2_' + (currentUser && currentUser.uid);
 
 function backupV2() {
@@ -1681,13 +1685,9 @@ function ownPaceWhen(p) {
   return !state.trackedSince ? 'après deux semaines de suivi' : left > 0 ? inWords(left).replace(/(\d) /, '$1\u00A0') : 'après quelques pages de plus';
 }
 
-/** Ce qu'il faut tenir, ramené à la journée : « soit 1,2 page par jour d'écriture », « soit une demi-page 3 jours sur 5 ». */
+/** Ce qu'il faut tenir, ramené à la journée : « 1,2 page par jour d'écriture », « une demi-page 3 jours sur 5 ». */
 function perDayWords(fc) {
-  const d = fc.perWritingDay || 0;
-  if (d >= 0.45) return `soit ${fmt1(d)}\u00A0${pageWord(d)} par jour d'écriture`;
-  const times = Math.max(1, Math.ceil((fc.perWeek || 0) * 2 - 0.05));
-  const days = state.writingDays.length;
-  return `soit une demi-page ${times === 1 ? 'par semaine' : times >= days ? 'par jour d\'écriture' : `${times}\u00A0jours sur\u00A0${days}`}`;
+  return dayPace(fc.perWritingDay || 0, fc.perWeek, state.writingDays.length, fmt1).join(' ');
 }
 
 /**
@@ -1732,7 +1732,7 @@ function renderPrognosis(fc) {
     // Ni rythme, ni échéance : une hypothèse plutôt qu'un vide, à raison d'une page par jour d'écriture
     hypo = true;
     kicker = 'Fin, à une page par jour';
-    date = fmtDateShort(nthWritingDay(today, Math.max(1, Math.ceil(fc.remaining)), state.writingDays, state.pauses));
+    date = fmtDateShort(nthWritingDay(today, Math.max(1, Math.ceil(fc.remaining)), state.writingDays, state.pauses, plusDays(state)));
     sub = `votre date à vous s'affichera ${ownPaceWhen(p)}`;
   }
   setText('sEndKicker', kicker);
@@ -1832,7 +1832,7 @@ function renderVelocity(fc) {
       const m = Math.max(0.1, Math.round(fc.missing * 10) / 10);
       bits.push(`Il manque <b>${fmt1(m)}\u00A0${pageWord(m)} par semaine</b> pour ${fc.late ? 'arriver à l\'heure' : 'avoir le temps de relire'}.`);
     } else if (fc.status === 'nopace') {
-      bits.push(`Pour ${W().dl.inf} à temps : <b>${fmt1(need)}\u00A0${pageWord(need)} par semaine</b>, ${perDayWords(fc)}.`);
+      bits.push(`Pour ${W().dl.inf} à temps : <b>${perDayWords(fc)}</b>, soit ${fmt1(need)}\u00A0${pageWord(need)} par semaine.`);
     }
     if (!(fc.gainToday > 0) && fc.projectedEnd) {
       if (!steady) bits.push('Une page aujourd\'hui, et l\'estimation se précise.');
@@ -1859,8 +1859,9 @@ function renderPaceFact(fc, show) {
     else sub = 'en ce moment';
   } else {
     label = 'Rythme à tenir';
-    fact = perWeek(need);
-    sub = perDayWords(fc);
+    fact = perDayWords(fc);
+    fact = fact.charAt(0).toUpperCase() + fact.slice(1);
+    sub = `soit ${perWeek(need)}`;
   }
   setText('paceFactLbl', label);
   setText('paceFact', typo(fact));
@@ -1905,7 +1906,7 @@ function paceHowHTML(fc) {
     out.push(`C'est un pronostic, pas une promesse : comptez un tiers de marge, en plus ou en moins. Ici, ${span}.`);
   }
   if (fc.writingEnd && fc.status !== 'done') {
-    out.push(`<b>À tenir</b> : le rythme pour écrire la dernière page le ${fmtDateShort(fc.writingEnd)}${fc.proof > 0 ? ` et garder ${spanWords(fc.proof)} pour relire avant ${W().dl.the}. Ce temps se règle dans « Modifier », puis « Options avancées »` : ''}.`);
+    out.push(`<b>À tenir</b> : le rythme pour écrire la dernière page le ${fmtDateShort(fc.writingEnd)}${fc.proof > 0 ? ` et garder ${spanWords(fc.proof)} pour relire avant ${W().dl.the}. Ce temps se règle avec « Modifier », à côté de la date` : ''}.`);
   }
   return out.map(t => `<p>${typo(t)}</p>`).join('');
 }
@@ -1954,7 +1955,7 @@ function renderDeadline(fc) {
   el.innerHTML = `<span class="fact-l">${esc(state.deadlineMonth ? W().dl.aimed : W().dl.N)}</span>
     <b class="fact-v dl-when">${esc(typo(fmtDeadline()))}</b>
     <span class="fact-s"><span title="Jours restants avant ${state.deadlineMonth ? 'la fin du mois visé' : esc(W().dl.the)}">${count}${verdict ? ',' : ''}</span>${verdict ? ` <span class="dl-verdict ${cls}">${esc(typo(verdict))}</span>` : wait ? ` <span class="dl-soon">${esc(typo(wait))}</span>` : ''}</span>
-    <button type="button" class="link-btn fact-a" onclick="openProjectModal()" title="Modifier ${esc(what)}">Modifier</button>`;
+    <button type="button" class="link-btn fact-a" onclick="openDue()" title="Modifier ${esc(what)}">Modifier</button>`;
 }
 
 /** On ne connaît parfois que le mois du rendu : deux listes, au même endroit que la date. */
@@ -1988,11 +1989,7 @@ function setDeadline(day, month) {
   state.deadlineMonth = month;
   saveNow();
   render();
-  const fc = _lastForecast;
-  const when = month ? fmtMonthYear(day) : fmtDateShort(day);
-  toast(fc && fc.perWeek
-    ? `${month ? W().dl.aimed : W().dl.N}${month ? ' :' : ' le'} ${when}, soit ${fmt1(fc.perWeek)} ${pageWord(fc.perWeek)} par semaine à tenir.`
-    : `${W().dl.saved} : ${when}.`, 'success');
+  openDue();         // la date est notée ; la suite vient avec sa réponse : quels jours, et combien de pages par jour
 }
 
 /** Nombre de jours depuis la dernière page notée (0 si l'on vient de commencer). */
@@ -2096,7 +2093,7 @@ function renderTodayFigures(fc) {
   setText('tdDate', parseDay(today).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }));
   const s = streak(state, today);
   const stale = staleSyncDays(today);
-  const pause = pauseOn(state.pauses, today);
+  const pause = worksOn(state, today) ? null : pauseOn(state.pauses, today);      // un jour coché au milieu d'une pause : on y écrit
   const other = (state.journal[today] || []).find(e => e.k && e.k !== 'joker');
   // Une journée passée à reprendre son texte : pas de pages en plus, mais du travail, et il se voit
   const reworkDay = !(done > 0) && (rw > 0 || ct > 0);
@@ -2110,7 +2107,7 @@ function renderTodayFigures(fc) {
     ? typo(`Dernière synchro de votre document il y a ${stale} jours. Déposez-le dans la page (ou collez votre texte) : le Journal fait le calcul.`)
     : todayLine({
       done: reached ? Math.max(done, goal) : done, goal,
-      restDay: !state.writingDays.includes(weekday(today)),
+      restDay: !worksOn(state, today),
       idleDays: idleDays(today),
       streak: s.includesToday ? 0 : s.count,
       hasDeadline: !!state.deadline && fc.goalIsAuto,
@@ -3623,54 +3620,33 @@ document.addEventListener('keydown', e => {
 });
 
 /* ============================================================
-   MON PROJET — l'essentiel (nom, dépôt, objectif total),
-   le reste dans « Options avancées ».
+   MON PROJET — l'essentiel (type, titre, objectif total), le reste dans « Options avancées ».
+   La date de rendu a sa fenêtre, « Finir à temps » (rendu.js).
 ============================================================ */
-function openProjectModal(mode) {
+function openProjectModal() {
   if (!requireReady()) return;
   document.getElementById('pmName').value = state.documentTitle || '';
   document.getElementById('pmWork').value = state.workType || 'these';
-  // Dépôt : une date précise, ou seulement le mois visé
-  const now = new Date();
-  const ref = state.deadline ? parseDay(state.deadline) : new Date(now.getFullYear() + 1, now.getMonth(), 1);
-  document.getElementById('pmDeadline').value = state.deadline && !state.deadlineMonth ? state.deadline : '';
-  document.getElementById('pmDlMonth').innerHTML = MONTHS_LONG.map((n, i) => `<option value="${i}"${i === ref.getMonth() ? ' selected' : ''}>${n}</option>`).join('');
-  const years = [];
-  for (let y = Math.min(now.getFullYear(), ref.getFullYear()); y <= Math.max(now.getFullYear() + 8, ref.getFullYear()); y++) years.push(y);
-  document.getElementById('pmDlYear').innerHTML = years.map(y => `<option value="${y}"${y === ref.getFullYear() ? ' selected' : ''}>${y}</option>`).join('');
-  setDeadlineMode(mode === 'month' || (mode !== 'date' && state.deadline && state.deadlineMonth) ? 'month' : 'date');
+  fillProjectDate();
   const total = totalPages();
   document.getElementById('pmTotalRow').classList.toggle('hidden', leafSections().length === 0);
   document.getElementById('pmTotal').value = total || '';
   document.getElementById('pmStart').value = state.startDate || '';
-  const margin = document.getElementById('pmMargin');
-  const proof = proofDays({ ...state, marginDays: null }, todayKey());
-  margin.options[0].textContent = state.deadline && proof > 0 ? `Automatique (${spanWords(proof)})` : 'Automatique';
-  margin.value = state.marginDays === null ? '' : String(state.marginDays);
-  if (state.marginDays !== null && margin.selectedIndex < 0) margin.value = '';
-  document.getElementById('pmGoal').value = state.dailyGoal || '';
   document.getElementById('pmIntroLast').checked = state.introLast !== false;
   document.getElementById('pmDefi').checked = !state.defis.off;
   document.getElementById('pmAdv').open = false;
+  openModal('projectModal');
+}
+
+/** La date et l'objectif du jour, dans les réglages : la date se lit ici, elle se change dans « Finir à temps », qui calcule aussi l'objectif. */
+function fillProjectDate() {
+  setText('pmDue', state.deadline ? fmtDeadline() : 'pas encore de date');
+  setText('pmDueBtn', state.deadline ? 'Modifier' : 'Choisir');
+  document.getElementById('pmGoal').value = state.dailyGoal || '';
   const fc = _lastForecast;
   setText('pmGoalHint', fc && fc.goalIsAuto && state.deadline
     ? `vide, il est automatique (en ce moment ${fmt1(fc.dailyGoal)} p. par jour d'écriture).`
     : `vide, il se calcule d'après ${W().dl.yourDate}.`);
-  openModal('projectModal');
-}
-
-/** Dépôt : « date précise » ou « période visée » (un mois). */
-function setDeadlineMode(mode) {
-  const month = mode === 'month';
-  document.querySelectorAll('#pmDlSeg .seg-btn').forEach(b => {
-    b.classList.toggle('active', (b.dataset.mode === 'month') === month);
-    b.setAttribute('aria-pressed', String((b.dataset.mode === 'month') === month));
-  });
-  document.getElementById('pmDeadline').classList.toggle('hidden', month);
-  document.getElementById('pmDlMonthRow').classList.toggle('hidden', !month);
-  setText('pmDlHint', month
-    ? 'Le Journal compte jusqu\'à la fin de ce mois. Vous préciserez la date quand vous la connaîtrez.'
-    : 'Pas encore de date officielle ? Choisissez « Période visée ».');
 }
 
 /**
@@ -3717,16 +3693,10 @@ function rescaleTargets(total, leaves = leafSections()) {
 function saveProject() {
   const name     = document.getElementById('pmName').value.trim();
   const start    = document.getElementById('pmStart').value;
-  const byMonth  = !document.getElementById('pmDlMonthRow').classList.contains('hidden');
-  const deadline = byMonth
-    ? monthEnd(parseInt(document.getElementById('pmDlYear').value, 10), parseInt(document.getElementById('pmDlMonth').value, 10))
-    : document.getElementById('pmDeadline').value;
-  const margin   = document.getElementById('pmMargin').value;
   const goalRaw  = document.getElementById('pmGoal').value.trim();
   const totalRaw = document.getElementById('pmTotal').value.trim();
   if (start && !isDayKey(start)) { toast('Date de début invalide', 'warn'); return; }
-  if (deadline && !isDayKey(deadline)) { toast(`${W().dl.Date} invalide`, 'warn'); return; }
-  if (deadline && start && deadline <= start) { toast(`${W().dl.The} doit venir après le début de la rédaction`, 'warn'); return; }
+  if (state.deadline && start && state.deadline <= start) { toast(`${W().dl.The} doit venir après le début de la rédaction`, 'warn'); return; }
   const goal = goalRaw ? Number(goalRaw.replace(',', '.')) : null;
   if (goalRaw && !(goal > 0)) { toast('Objectif quotidien invalide', 'warn'); return; }
   const total = totalRaw ? parseInt(totalRaw, 10) : 0;
@@ -3735,22 +3705,15 @@ function saveProject() {
   const work = document.getElementById('pmWork').value;
   if (WORK_TYPES.includes(work)) state.workType = work;
   state.startDate  = start || null;
-  state.deadline   = deadline || null;
-  state.deadlineMonth = byMonth && !!deadline;
-  state.marginSet  = margin !== '';
-  state.marginDays = state.marginSet ? clamp(Number(margin) || 0, 0, 180) : null;
   state.dailyGoal  = goal ? Math.min(50, goal) : null;
   state.introLast  = document.getElementById('pmIntroLast').checked;
   state.defis.off  = !document.getElementById('pmDefi').checked;
   if (total > 0 && total !== totalPages()) rescaleTargets(total);
-  const dl = document.getElementById('dbDeadline');
-  if (dl) dl.dataset.mode = ''; // la ligne « dépôt » du tableau de bord sera redessinée
   saveNow();
   closeModal('projectModal');
   syncTitleInput();
   render();
   toast('Projet mis à jour.', 'success');
-  if (deadline && deadline < todayKey()) toast(byMonth ? 'Ce mois est déjà passé.' : 'Cette date est déjà passée.', 'warn');
 }
 
 /* ============================================================
@@ -3991,7 +3954,7 @@ const agenda = createAgenda({
     : hasAutoDocs() ? { label: 'Synchroniser', icon: 'sync', go: primaryAction }
     : { label: 'Noter mes pages', icon: '', go: () => openLogModal('write') }),
   log(mode, day, note) { openLogModal(mode, day); if (note) document.getElementById('logNote').focus({ preventScroll: true }); },
-  settings: () => openProjectModal(),
+  due: () => openDue(),
   deleteNote: (day, i) => deleteNote(day, i),
   fixDay: (day, pages, plan) => fixDay(day, pages, plan),
   fixAim: day => { const leaf = fixAim(day); return leaf ? trunc(leafTitle(leaf), 40) : ''; },
@@ -4047,6 +4010,27 @@ const defis = createDefis({
   get: lsGet, set: lsSet,
   ui: { esc, typo, fmt1, icon, toast, openModal, closeModal },
 });
+
+/* ============================================================
+   FINIR À TEMPS — la date de rendu, les jours où l'on peut écrire, les pages par jour (rendu.js)
+============================================================ */
+const due = createDue({
+  state: () => state,
+  totals: () => totals(),
+  words: () => W(),
+  apply(fields, said) {
+    const snap = snapshotState();
+    Object.assign(state, fields);
+    const line = document.getElementById('dbDeadline');
+    if (line) line.dataset.mode = '';                 // la ligne du tableau de bord sera redessinée
+    saveNow();
+    render();
+    fillProjectDate();
+    toast(said, 'success', { undo: true, action: { label: 'Annuler', fn: () => { restoreSnapshot(snap, 'Date et jours rétablis'); fillProjectDate(); } } });
+  },
+  ui: { esc, fmt1, typo, icon, toast, openModal, closeModal },
+});
+function openDue() { if (requireReady()) due.open(); }
 
 /* ============================================================
    PROJETS — les onglets du tableau de bord et la fenêtre « Mes projets » (projets.js)
@@ -7618,6 +7602,7 @@ function helpGo(where) {
   closeModal('helpModal');
   if (where === 'reminder') { openAgenda(); agenda.openExport(); }
   else if (where === 'doc') openDocxModal();
+  else if (where === 'due') openDue();
   else if (where === 'privacy') openPrivacy();
   else setView(where);
 }
@@ -7809,7 +7794,7 @@ Object.assign(window, {
   // Page de titre
   primaryAction, captionAction, setDeadlineInline, askMonth, setMonthInline, askTotal, saveTotal, nextQuote, liveStart,
   // Projet
-  openProjectModal, saveProject, setDeadlineMode,
+  openProjectModal, saveProject, openDue,
   // Table des matières
   toggleChapter, openSubs, updateChTitle, addChapterInline, handlePlanPaste,
   startStep, planIndent, planKey, planTyped, createPlanFromText, endSetup, setWork, showPassword, openHelp, helpGo,

@@ -12,7 +12,7 @@
    l'état, l'enregistre et redessine ce qui en dépend (voir « ctx »).
 ============================================================ */
 import { todayKey, slotOf, sessionOn, pauseOn, jokerOn, likelyHour, clamp, SESSION_MIN, SESSION_MAX } from './core.js';
-import { WEEK, WD_NAMES, WD_LETTERS, fillBlock, fmtDuration, fmtHour, sayDays, sayWhen, sessionGroups, setSlots, slotInputs } from './agenda.js';
+import { WEEK, WD_NAMES, WD_LETTERS, fillBlock, fmtDuration, fmtHour, sayDays, sayWhen, sessionGroups, setSlots, setWritingDays, placeExtras, slotInputs } from './agenda.js';
 import { timeFit } from './live.js';
 import {
   DAILY_CHOICES, WORK_CHOICES, REST_CHOICES, MILESTONES, cleanChrono, clockOf, secondsOn, settled, goalOf, wakeUp, weekOf,
@@ -518,6 +518,7 @@ export function createDefis(ctx) {
     const g = sessionGroups(s)[0];
     if (!s.sessionsOn || !g || g.time !== time) setSlots(s, 'all', time, g ? g.minutes : s.sessionMinutes);
     s.sessionsOn = true;
+    placeExtras(s);
   }
 
   function setMinutes(m) {
@@ -566,16 +567,7 @@ export function createDefis(ctx) {
       const x = Number(v);
       const on = s.writingDays.includes(x);
       if (on && s.writingDays.length === 1) { toast('Gardez au moins un jour d\'écriture.', 'warn'); return; }
-      const was = {};
-      for (let i = 0; i < 7; i++) was[i] = slotOf(s, i);
-      s.writingDays = (on ? s.writingDays.filter(y => y !== x) : [...s.writingDays, x]).sort((a, b) => a - b);
-      // L'horaire commun est celui du premier jour : on le relit après ce changement, sans toucher aux horaires choisis
-      if (s.slots.length) {
-        const [t0, m0] = was[WEEK.find(y => s.writingDays.includes(y))];
-        s.sessionTime = t0;
-        s.sessionMinutes = m0;
-        s.slots = WEEK.filter(y => was[y][0] !== t0 || was[y][1] !== m0).map(y => [y, was[y][0], was[y][1]]);
-      }
+      setWritingDays(s, on ? s.writingDays.filter(y => y !== x) : [...s.writingDays, x]);
       ctx.changed(true);
       renderSettings();
     },
@@ -627,6 +619,7 @@ export function createDefis(ctx) {
       if (!/^\d{2}:\d{2}$/.test(time)) return;           // heure effacée : on garde la précédente
       setSlots(s, el.dataset.v, time, clamp(parseInt(box.querySelector('[data-set="dur"]').value, 10) || 60, SESSION_MIN, SESSION_MAX));
       s.sessionsOn = true;
+      placeExtras(s);
       ctx.changed(true);
       return;
     }

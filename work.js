@@ -114,7 +114,7 @@ const WORDS = {
 };
 
 /**
- * Tous les mots d'un type d'écrit : w.my, w.dl.the, w.reader.sentLabel, w.marginDl…
+ * Tous les mots d'un type d'écrit : w.my, w.dl.the, w.reader.sentLabel…
  * Un type inconnu ou vide donne les mots de la thèse.
  */
 export function wordsFor(type) {
@@ -125,7 +125,6 @@ export function wordsFor(type) {
   return {
     ...w, type: t, dl, reader,
     // Les libellés composés, écrits ici une fois pour toutes (ils servent tels quels dans la page)
-    marginDl: `Temps pour relire avant ${dl.the}`,
     dlN: dl.N,
     sentTo: reader.sentTo,
     sendPages: reader.sendPages,

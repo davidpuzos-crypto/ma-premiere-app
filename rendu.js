@@ -1,0 +1,276 @@
+/* ============================================================
+   FINIR À TEMPS — la fenêtre de la date de rendu
+   Trois réponses : quand rendre, combien de temps avant avoir tout écrit, quels jours on peut écrire.
+   Le nombre de pages par jour d'écriture s'affiche à mesure, et reste visible pendant qu'on coche.
+   Rien n'est enregistré avant le bouton « Enregistrer ».
+   Les calculs sont dans core.js (duePlan, toggleDay), et testés.
+============================================================ */
+import {
+  todayKey, dayKey, isDayKey, parseDay, addDays, diffDays, mondayOf, spanWords,
+  proofDays, duePlan, worksOn, toggleDay, STEEP, MARGINS,
+} from './core.js';
+import { WEEK, WD_NAMES, WD_LETTERS, fillBlock, placeExtras, setWritingDays } from './agenda.js';
+
+const NB = '\u00A0';
+const MONTHS = Array.from({ length: 12 }, (_, i) => new Date(2026, i, 1).toLocaleDateString('fr-FR', { month: 'long' }));
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+const monthOf = k => k.slice(0, 7);
+const shiftMonth = (m, n) => { const d = parseDay(m + '-01'); return monthOf(dayKey(new Date(d.getFullYear(), d.getMonth() + n, 1))); };
+const monthEnd = (y, m) => dayKey(new Date(y, m + 1, 0));
+const sayMonth = m => { const d = parseDay(m + '-01'); return `${cap(MONTHS[d.getMonth()])} ${d.getFullYear()}`; };
+const sayDay = (k, today = todayKey()) => parseDay(k).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', ...(k.slice(0, 4) !== today.slice(0, 4) ? { year: 'numeric' } : {}) });
+
+/** « le jour même », « une semaine avant », « 10 jours avant ». */
+const sayMargin = n => (n === 0 ? 'le jour même' : n === 1 ? 'la veille' : n === 7 ? 'une semaine avant' : n === 56 ? '2 mois avant' : n % 7 ? `${n} jours avant` : `${n / 7} semaines avant`);
+
+/**
+ * Ce qu'il faut tenir, ramené à la journée : ['1,4', 'page par jour d\'écriture'], ou ['une demi-page', '2 jours sur 5']
+ * quand la part de chaque jour serait trop petite pour vouloir dire quelque chose. days : jours d'écriture par semaine.
+ */
+export function dayPace(perDay, perWeek, days, fmt1) {
+  if (perDay >= 0.45) return [fmt1(perDay), `${Math.round(perDay * 10) / 10 >= 2 ? 'pages' : 'page'} par jour d'écriture`];
+  const times = Math.max(1, Math.ceil((perWeek || 0) * 2 - 0.05));
+  return ['une demi-page', times === 1 ? 'par semaine' : times >= days ? 'par jour d\'écriture' : `${times}${NB}jours sur${NB}${days}`];
+}
+
+/**
+ * ctx, donné par app.js :
+ *   state(), totals()   l'état en cours et ses pages ; words() : les mots du type d'écrit
+ *   apply(fields, said) enregistre ces champs, redessine, et propose d'annuler
+ *   ui                  esc, fmt1, typo, icon, toast, openModal, closeModal
+ */
+export function createDue(ctx) {
+  const { esc, fmt1, typo, icon, toast, openModal, closeModal } = ctx.ui;
+  const $ = id => document.getElementById(id);
+  let d = null;              // les réponses en cours
+  let mine = false;          // le temps pour relire a été choisi (réglé avant, ou dans cette fenêtre)
+  let month = '';            // mois du calendrier, 'AAAA-MM'
+  let one = false;           // le calendrier est ouvert
+  let exact = null;          // la date précise, si l'on passe au mois puis qu'on revient
+
+  /** Une copie des réglages : on peut tout essayer, rien ne bouge avant « Enregistrer ». */
+  function take() {
+    const s = ctx.state();
+    d = {
+      deadline: s.deadline, deadlineMonth: s.deadlineMonth, byMonth: !!s.deadline && s.deadlineMonth, marginDays: 0,
+      writingDays: [...s.writingDays], pauses: s.pauses.map(p => ({ ...p })), extraDays: [...s.extraDays], sessions: s.sessions.map(x => ({ ...x })),
+    };
+    mine = s.marginSet;
+    exact = d.byMonth ? null : d.deadline;
+    d.marginDays = suggested();
+    month = monthOf(todayKey());
+    one = false;
+  }
+
+  const left = () => (d.deadline ? diffDays(todayKey(), d.deadline) : 0);
+  /** Les temps de relecture qui tiennent avant le rendu ; celui qui est déjà choisi en fait partie. */
+  const margins = () => [...new Set([...MARGINS, d.marginDays])].filter(m => m === 0 || m < left()).sort((a, b) => a - b);
+  /** Le temps pour relire à proposer : celui que la personne a réglé, sinon le plus proche de celui que le Journal calcule. */
+  function suggested() {
+    const s = ctx.state();
+    const want = proofDays({ ...s, deadline: d.deadline, marginDays: mine ? s.marginDays : null }, todayKey());
+    if (mine && want === s.marginDays) return want;
+    return MARGINS.filter(m => m === 0 || m < left()).reduce((best, m) => (Math.abs(m - want) < Math.abs(best - want) ? m : best), 0);
+  }
+
+  const draft = () => ({ ...ctx.state(), ...d, marginSet: true });
+  const plan = () => duePlan(draft(), ctx.totals(), todayKey());
+
+  /* ---------- La fenêtre ---------- */
+
+  function whenHTML() {
+    const today = todayKey();
+    const w = ctx.words();
+    if (!d.byMonth) {
+      return `<label class="form-label" for="dueDate">${esc(typo(w.dl.ask))}</label>
+        <input type="date" id="dueDate" class="form-control" min="${addDays(today, 1)}" value="${d.deadline && !d.deadlineMonth ? d.deadline : ''}" data-du-set="date" />
+        <p class="due-alt"><button type="button" class="link-btn" data-du="mode" data-v="1">Je ne connais que le mois</button>${drop()}</p>`;
+    }
+    const y0 = parseDay(today).getFullYear();
+    const at = parseDay(d.deadline || addDays(today, 183));
+    const years = [...new Set([...Array.from({ length: 9 }, (_, i) => y0 + i), at.getFullYear()])].sort((a, b) => a - b);
+    return `<span class="form-label" id="dueMonthLbl">${esc(typo(w.dl.ask))}</span>
+      <div class="input-row" role="group" aria-labelledby="dueMonthLbl">
+        <select id="dueMonth" class="form-control" aria-label="Mois" data-du-set="month">${MONTHS.map((n, i) => `<option value="${i}"${i === at.getMonth() ? ' selected' : ''}>${n}</option>`).join('')}</select>
+        <select id="dueYear" class="form-control" aria-label="Année" data-du-set="month">${years.map(y => `<option value="${y}"${y === at.getFullYear() ? ' selected' : ''}>${y}</option>`).join('')}</select>
+      </div>
+      <p class="due-alt"><button type="button" class="link-btn" data-du="mode" data-v="0">Je connais la date</button>${drop()}</p>`;
+  }
+  const drop = () => (ctx.state().deadline ? '<button type="button" class="link-btn" data-du="drop">Retirer la date</button>' : '');
+
+  const marginHTML = on => `<label class="form-label" for="dueMargin">Je veux avoir tout écrit</label>
+    <select id="dueMargin" class="form-control" data-du-set="margin"${on ? '' : ' disabled'}>${margins().map(m => `<option value="${m}">${sayMargin(m)}</option>`).join('')}</select>`;
+  const endText = p => (p.is === 'none' || p.is === 'past' ? '' : `${cap(sayDay(p.end))}, ${p.proof > 0 ? `puis ${spanWords(p.proof)} pour relire` : 'sans temps pour relire'}.`);
+
+  function daysHTML(p) {
+    return `<span class="form-label" id="dueDaysLbl">Les jours où je peux écrire</span>
+      <div class="day-chips ag-days" role="group" aria-labelledby="dueDaysLbl">${WEEK.map(x => {
+        const on = d.writingDays.includes(x);
+        return `<button type="button" class="day-chip${on ? ' on' : ''}" data-du="wd" data-v="${x}" aria-pressed="${on}" title="${WD_NAMES[x]}" aria-label="${WD_NAMES[x]}">${WD_LETTERS[x]}</button>`;
+      }).join('')}</div>
+      ${!p.end || p.is === 'past' ? '' : `<button type="button" class="link-btn due-one" data-du="one" aria-expanded="${one}">${one ? 'Fermer le calendrier' : 'Cocher les jours un par un'}</button>${one ? calHTML(p) : ''}`}`;
+  }
+
+  /** Un mois, un bouton par jour. Les jours gardés pour relire et le jour du rendu s'y voient, sans se cocher. */
+  function calHTML(p) {
+    const today = todayKey();
+    const s = draft();
+    const last = monthOf(d.deadline);
+    if (month > last) month = last;
+    // Le mois en cours commence à cette semaine : les précédentes sont passées
+    const first = mondayOf(month === monthOf(today) ? today : month + '-01');
+    const weeks = Math.ceil((diffDays(first, monthEnd(...month.split('-').map((x, i) => Number(x) - i))) + 1) / 7);
+    let n = 0;
+    let cells = WEEK.map(x => `<span class="due-wd" aria-hidden="true">${WD_LETTERS[x]}</span>`).join('');
+    for (let i = 0; i < weeks * 7; i++) {
+      const k = addDays(first, i);
+      if (monthOf(k) !== month) { cells += '<span></span>'; continue; }
+      const num = Number(k.slice(8));
+      if (k < today) cells += `<span class="due-day past">${num}</span>`;
+      else if (k === d.deadline && !d.byMonth && k > p.end) cells += `<span class="due-day dead" title="${esc(ctx.words().dl.N)}">${num}</span>`;
+      else if (k > p.end) cells += k <= d.deadline ? `<span class="due-day read">${num}</span>` : `<span class="due-day past">${num}</span>`;
+      else {
+        const on = worksOn(s, k);
+        if (on) n++;
+        cells += `<button type="button" class="due-day${on ? ' on' : ''}" data-du="day" data-v="${k}" aria-pressed="${on}" aria-label="${esc(sayDay(k, today))}">${num}</button>`;
+      }
+    }
+    const nav = (v, name, off) => `<button type="button" class="ag-nav" data-du="month" data-v="${v}" aria-label="${name}"${off ? ' disabled' : ''}>${icon(v < 0 ? 'chevron-left' : 'chevron-right')}</button>`;
+    return `<div class="due-cal"><div class="due-head">${nav(-1, 'Mois précédent', month <= monthOf(today))}
+        <p aria-live="polite"><b>${sayMonth(month)}</b> ${n}${NB}jour${n > 1 ? 's' : ''}</p>${nav(1, 'Mois suivant', month >= last)}</div>
+      <div class="due-grid">${cells}</div>
+      <p class="form-hint">Touchez un jour pour l'ajouter ou l'enlever.${p.proof > 0 && month >= monthOf(p.end) ? ' <span class="due-key"><i></i>pour relire</span>' : ''}</p></div>`;
+  }
+
+  function outHTML(p) {
+    const line = t => `<p>${esc(typo(t))}</p>`;
+    if (p.is === 'none') return line('Donnez une date : vos pages par jour s\'affichent ici.');
+    if (p.is === 'past') return line(d.byMonth ? 'Ce mois est déjà passé : vérifiez l\'année.' : 'Cette date est déjà passée : vérifiez l\'année.');
+    if (p.is === 'empty') return line('Donnez un nombre de pages à vos chapitres : le calcul suivra.');
+    if (p.is === 'done') return line('Tout est écrit. Il ne reste plus qu\'à relire.');
+    if (p.is === 'nodays') return line('Aucun jour d\'écriture d\'ici là : ajoutez-en un.');
+    const [n, rest] = dayPace(p.perDay, p.perWeek, d.writingDays.length, fmt1);
+    const pages = Math.round(p.pages * 10) / 10;
+    let html = `<p class="due-n"><b>${esc(cap(n))}</b> ${esc(typo(rest))}</p>
+      <p>${esc(typo(`${fmt1(pages)}${NB}page${pages >= 2 ? 's' : ''} à écrire, ${p.days}${NB}jour${p.days > 1 ? 's' : ''} d'écriture d'ici là.`))}</p>`;
+    if (p.perDay > STEEP) {
+      html += p.tip ? `<p class="due-tip"><button type="button" class="link-btn" data-du="tip">${esc(typo(p.tip.day !== undefined
+        ? `Ajouter le ${WD_NAMES[p.tip.day]} : ${fmt1(p.tip.perDay)} par jour`
+        : `${p.tip.margin === 0 ? 'Écrire jusqu\'au dernier jour' : `Avoir tout écrit ${sayMargin(p.tip.margin)}`} : ${fmt1(p.tip.perDay)} par jour`))}</button></p>`
+        : `<p class="due-tip">${esc(typo('C\'est beaucoup pour une journée : visez moins de pages, ou demandez un délai.'))}</p>`;
+    }
+    return html;
+  }
+
+  /** Redessine ce qui dépend des réponses. Le champ où l'on écrit n'est jamais remplacé sous les doigts. */
+  function render(all) {
+    const p = plan();
+    if (all) fillBlock($('dueWhen'), whenHTML(), true);
+    fillBlock($('dueRead'), marginHTML(p.is !== 'none' && p.is !== 'past'));
+    $('dueMargin').value = String(d.marginDays);
+    $('dueEnd').textContent = typo(endText(p));
+    fillBlock($('dueDays'), daysHTML(p));
+    fillBlock($('dueOut'), outHTML(p));
+    return p;
+  }
+
+  /** Le calendrier entier à l'écran : le bas de la fenêtre, qui reste en place, ne doit pas le couvrir. */
+  function show() {
+    const cal = $('dueDays').querySelector('.due-cal');
+    if (!cal) return;
+    cal.style.scrollMarginBottom = `${$('dueOut').parentElement.offsetHeight}px`;
+    cal.scrollIntoView({ block: 'nearest' });
+  }
+
+  /* ---------- Les gestes ---------- */
+
+  function setDate(k, byMonth) {
+    d.deadline = k;
+    d.deadlineMonth = byMonth;
+    if (!mine || d.marginDays >= left()) d.marginDays = suggested();
+    month = monthOf(todayKey());
+  }
+  const readMonth = () => monthEnd(Number($('dueYear').value), Number($('dueMonth').value));
+
+  const DO = {
+    mode: v => {
+      d.byMonth = v === '1';
+      render(true);
+      if (d.byMonth) setDate(readMonth(), true); else if (d.deadlineMonth) setDate(exact, false);
+      render(true);
+      $(d.byMonth ? 'dueMonth' : 'dueDate').focus({ preventScroll: true });
+    },
+    drop: () => {
+      const w = ctx.words();
+      closeModal('dueModal');
+      ctx.apply({ deadline: null, deadlineMonth: false }, `Plus de ${w.dl.date} : votre plan et vos pages ne changent pas.`);
+    },
+    wd: v => {
+      const x = Number(v);
+      const on = d.writingDays.includes(x);
+      if (on && d.writingDays.length === 1) { toast('Gardez au moins un jour par semaine.', 'warn'); return; }
+      d.writingDays = on ? d.writingDays.filter(y => y !== x) : [...d.writingDays, x].sort((a, b) => a - b);
+      render();
+    },
+    one: () => { one = !one; render(); show(); },
+    month: v => { month = shiftMonth(month, Number(v)); render(); show(); },
+    day: v => { toggleDay(d, v); render(); },
+    tip: () => {
+      const { tip } = plan();
+      if (!tip) return;
+      if (tip.day !== undefined) d.writingDays = [...d.writingDays, tip.day].sort((a, b) => a - b);
+      else { d.marginDays = tip.margin; mine = true; }
+      render();
+    },
+    save: () => save(),
+  };
+
+  function onSet(e) {
+    const what = e.target.dataset.duSet;
+    if (what === 'date') {
+      const v = e.target.value;
+      if (v && (!isDayKey(v) || v < '1900')) return;            // l'année est en cours de frappe
+      exact = v || null;
+      setDate(exact, false);
+    } else if (what === 'month') setDate(readMonth(), true);
+    else if (what === 'margin') { d.marginDays = Number(e.target.value); mine = true; }
+    else return;
+    render();
+  }
+
+  function save() {
+    const p = plan();
+    if (p.is === 'none' || p.is === 'past') {
+      toast(p.is === 'past' ? 'Cette date est déjà passée : vérifiez l\'année.' : 'Donnez d\'abord une date.', 'warn');
+      const f = $(d.byMonth ? 'dueYear' : 'dueDate');
+      if (f) f.focus({ preventScroll: true });
+      return;
+    }
+    // Les jours choisis valent pour tout le Journal : les horaires des séances suivent
+    const s = ctx.state();
+    const next = { ...s, slots: s.slots.map(x => [...x]), pauses: d.pauses, extraDays: d.extraDays, sessions: d.sessions };
+    setWritingDays(next, d.writingDays);
+    placeExtras(next);
+    const [n, rest] = p.is === 'ok' ? dayPace(p.perDay, p.perWeek, d.writingDays.length, fmt1) : [];
+    closeModal('dueModal');
+    ctx.apply({
+      deadline: d.deadline, deadlineMonth: d.deadlineMonth, marginDays: d.marginDays, marginSet: true, dailyGoal: null,
+      writingDays: next.writingDays, slots: next.slots, sessionTime: next.sessionTime, sessionMinutes: next.sessionMinutes,
+      pauses: next.pauses, extraDays: next.extraDays, sessions: next.sessions,
+    }, n ? `C'est noté : ${n} ${rest}.` : `${ctx.words().dl.saved}.`);
+  }
+
+  function open() {
+    take();
+    render(true);
+    openModal('dueModal');
+  }
+
+  $('dueModal').addEventListener('click', e => {
+    const b = e.target.closest('[data-du]');
+    if (b && DO[b.dataset.du]) DO[b.dataset.du](b.dataset.v);
+  });
+  $('dueModal').addEventListener('change', onSet);
+
+  return { open };
+}
