@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr" data-app-version="6.3.0">
+<html lang="fr" data-app-version="6.4.0">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
@@ -330,6 +330,7 @@
       <button type="button" class="side-item" onclick="menuDo('openShareModal')"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg><span>Partager mon avancée</span></button>
       <button type="button" class="side-item" onclick="menuDo('openProjects')"><svg class="ic" aria-hidden="true"><use href="#i-stack"/></svg><span>Mes projets</span></button>
       <button type="button" class="side-item" onclick="menuDo('openProjectModal')"><svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg><span>Réglages</span></button>
+      <button type="button" class="side-item" onclick="menuDo('openHelp')"><svg class="ic" aria-hidden="true"><use href="#i-question"/></svg><span>Aide</span></button>
     </div>
 
     <!-- Mon compte et mes données : repliés derrière l'adresse -->
@@ -1146,6 +1147,41 @@
 </div>
 
 <!-- Confidentialité et compte -->
+<!-- Aide : les questions des premiers jours, et où écrire -->
+<div class="modal-overlay hidden" id="helpModal" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+  <div class="modal">
+    <h2 id="helpTitle">Aide</h2>
+    <div class="help-list">
+      <details class="help-q">
+        <summary>Comment mes pages sont-elles comptées&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
+        <p>De trois façons, au choix. Vous écrivez ici, et le compte se fait tout seul. Vous restez dans Word ou Google Docs, et le Journal lit votre document. Ou vous notez vos pages avec «&nbsp;+1&nbsp;page&nbsp;».</p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('write')">Écrire ici</button><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('doc')">Suivre mon document</button></p>
+      </details>
+      <details class="help-q">
+        <summary>Où sont mes textes&nbsp;? Peuvent-ils se perdre&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
+        <p>Dans «&nbsp;Écrire&nbsp;». Ils s'enregistrent tout seuls, et «&nbsp;Enregistrer&nbsp;» garde en plus une version que vous pouvez rouvrir et restaurer. Pour en avoir une copie chez vous, exportez-les en Word.</p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('write')">Voir mes textes</button></p>
+      </details>
+      <details class="help-q">
+        <summary>Et sur mon téléphone, ou un autre ordinateur&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
+        <p>Connectez-vous avec la même adresse&nbsp;: votre plan, vos pages et les textes gardés dans votre compte vous y attendent.</p>
+      </details>
+      <details class="help-q">
+        <summary>À quoi servent les défis&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
+        <p>À écrire un peu chaque jour. Vous choisissez un temps, vous lancez le chrono, et votre série avance. C'est facultatif&nbsp;: le Journal compte vos pages sans eux.</p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('agenda')">Voir les défis</button></p>
+      </details>
+      <details class="help-q">
+        <summary>Qui peut lire ce que j'écris&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
+        <p>Aucun autre membre. Si vous rejoignez la promo, on y voit votre pseudonyme, votre avancement et ce que vous choisissez d'y publier. Jamais votre nom, votre titre ni vos textes.</p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('privacy')">Confidentialité</button></p>
+      </details>
+    </div>
+    <p class="help-end">Une autre question, un problème, une idée&nbsp;? Écrivez sur Instagram, <a href="https://www.instagram.com/journal.dune.pdh.entrepreneuse/" target="_blank" rel="noopener noreferrer">@journal.dune.pdh.entrepreneuse</a><span id="helpPromo" class="hidden">, ou <button type="button" class="link-btn" onclick="helpGo('promo')">dans la promo</button></span>.</p>
+    <div class="modal-actions"><button type="button" class="btn btn-neutral" onclick="closeModal('helpModal')">Fermer</button></div>
+  </div>
+</div>
+
 <div class="modal-overlay hidden" id="privacyModal" role="dialog" aria-modal="true" aria-labelledby="pvTitle">
   <div class="modal modal-wide">
     <h2 id="pvTitle">Confidentialité</h2>
@@ -1211,14 +1247,14 @@
 <!-- Quoi de neuf (affiché une fois après chaque mise à jour) -->
 <div class="modal-overlay hidden" id="whatsNewModal" role="dialog" aria-modal="true" aria-labelledby="wnTitle">
   <div class="modal modal-wide">
-    <img class="modal-photo" src="photos/promo.webp" alt="" width="1200" height="480" loading="lazy" decoding="async" />
+    <img class="modal-photo" src="photos/defi.webp" alt="" width="1068" height="708" loading="lazy" decoding="async" />
     <p class="kicker">Mise à jour</p>
-    <h2 id="wnTitle">De vraies feuilles, et des photos</h2>
+    <h2 id="wnTitle">Un défi par jour, si vous voulez</h2>
     <ol class="wn-list">
-      <li class="hidden" id="wnPromo"><b>La promo se lit comme une conversation.</b> Chaque publication est une carte&nbsp;: un cœur, une réponse, et la discussion s'ouvre en direct. Une salle par type d'écrit, toujours sous pseudonyme.</li>
-      <li><b>Vos textes s'écrivent sur des feuilles A4.</b> Avec leurs marges, leur numéro et les notes au bas de la page. Sur un téléphone, touchez la feuille pour écrire en grand.</li>
-      <li><b>La mise en forme suit votre sélection.</b> Gras, police, taille, couleur&nbsp;: seuls les mots sélectionnés changent. Pour tout le texte d'un coup, ouvrez «&nbsp;Mise en page&nbsp;».</li>
-      <li><b>Des photos, ici et là.</b> À l'accueil, dans «&nbsp;Mes textes&nbsp;» et dans la promo. La note de bas de page du jour a maintenant sa carte, sur «&nbsp;<span data-w="my">Ma thèse</span>&nbsp;».</li>
+      <li><b>«&nbsp;Défis&nbsp;» remplace «&nbsp;Agenda&nbsp;».</b> Un temps d'écriture par jour, de quinze minutes à deux heures, un chrono, des pauses, une série. Votre calendrier est juste en dessous, avec tout ce que vous y aviez mis.</li>
+      <li><b>On écrit bien mieux sur un téléphone.</b> Le texte s'ouvre en grand, et les outils se posent au-dessus du clavier.</li>
+      <li><b>«&nbsp;<span data-w="my">Ma thèse</span>&nbsp;» va droit au but.</b> Votre avance ou votre retard se lisent en clair, et le chapitre en cours dit pour quand le finir.</li>
+      <li><b>Un autre écrit en cours&nbsp;?</b> Ouvrez «&nbsp;Mes projets&nbsp;», dans le menu&nbsp;: chacun a son plan, ses pages et ses textes.</li>
     </ol>
     <p class="form-hint wn-more">Vos chapitres, vos textes, vos notes et vos dates sont conservés.</p>
     <div class="modal-actions">

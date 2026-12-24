@@ -60,7 +60,7 @@ import {
   nthWritingDay, pagesOn, hasNotes, streak, bestStreak,
   forecast, proofDays, PACE_DAYS, weeklyPages, bestWeek, spanWords, schedule, normalizeTitle, normalizeFull, titleScore, clamp, distribute,
   parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, hasJoker, jokerOn, jokersInWeek, entryKind, kindTag, isPauseKind,
-  isActiveDay, weeklyChallenge, writtenOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates,
+  isActiveDay, weeklyChallenge, writtenOn, elsewhereOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates,
 } from './core.js';
 import { createAgenda, fmtDuration, fmtHour, sayWhen } from './agenda.js';
 import { createDefis } from './defis.js';
@@ -88,7 +88,7 @@ import {
 import { createPromo } from './promo.js';
 
 /* Version de l'application : la même que VERSION dans sw.js et que data-app-version dans index.html */
-const APP_VERSION = '6.3.0';
+const APP_VERSION = '6.4.0';
 const APP_URL = 'https://lejournaldebord.org/';
 
 /* Garde-fou de mise à jour (son jumeau est dans index.html) : ce script et la page doivent être de la même
@@ -207,7 +207,7 @@ const MONTHS_SHORT = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.',
 const WHATSNEW_KEY = 'jdb_whatsnew';
 const SYNC_KEEP = 20;   // synchros gardées dans l'historique
 const SYNC_PARTS = 6;   // parties détaillées pour chacune
-const WHATSNEW_VER = '11'; // à augmenter pour annoncer une mise à jour à la connexion
+const WHATSNEW_VER = '12'; // à augmenter pour annoncer une mise à jour à la connexion
 
 /** Une icône du jeu défini en tête de index.html (<symbol id="i-…">). */
 function icon(name, cls = '') {
@@ -1375,7 +1375,6 @@ function esc(str) {
 
 const NF1 = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 });
 const NF2 = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const NF1F = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const NF0 = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 });
 function fmt1(n) { return NF1.format(Math.round((Number(n) || 0) * 10) / 10); }
 function fmtInt(n) { return NF0.format(Math.round(Number(n) || 0)); }
@@ -1658,7 +1657,7 @@ function byWords(days) {
 /** Un rythme en pages par semaine, lisible même quand il est faible (« 0,9 », jamais « < 1 »). */
 function fmtPace(v) {
   if (!(v > 0)) return '0';
-  return v < 0.05 ? '<\u00A00,1' : NF1F.format(v);
+  return v < 0.05 ? '<\u00A00,1' : fmt1(v);
 }
 /** « page » ou « pages », d'après le nombre tel qu'il est affiché (1,5 page, 2 pages). */
 const pageWord = n => plural(Math.round(n * 10) / 10, 'page', 'pages');
@@ -1725,7 +1724,7 @@ function renderPrognosis(fc) {
     hypo = true;
     kicker = 'Fin, à une page par jour';
     date = fmtDateShort(nthWritingDay(today, Math.max(1, Math.ceil(fc.remaining)), state.writingDays, state.pauses));
-    sub = `votre propre estimation ${ownPaceWhen(p)}`;
+    sub = `la date suivra votre propre rythme ${ownPaceWhen(p)}`;
   }
   setText('sEndKicker', kicker);
   dateEl.textContent = date;
@@ -2093,7 +2092,11 @@ function renderTodayFigures(fc) {
   setText('tdStreakSub', s.count === 0 || s.includesToday ? 'de série' : 'à prolonger');
   const also = document.getElementById('tdWork');
   if (also) {
-    const bits = done > 0 ? workBits(0, rw, ct) : [];
+    const away = elsewhereOn(state, today);
+    const bits = [
+      ...(done > 0 ? workBits(0, rw, ct) : []),
+      ...(away ? away.by.filter(x => x.w >= 0.05).map(x => `${fmt1(x.w)} ${pageWord(x.w)} dans « ${trunc(x.name, 32)} »`) : []),
+    ];
     also.classList.toggle('hidden', !bits.length);
     also.textContent = bits.length ? typo(`Aussi aujourd'hui : ${bits.join(', ')}.`) : '';
   }
@@ -3677,8 +3680,11 @@ function openLogModal(mode, day) {
   const leaves = leafSections();
   if (leaves.length) {
     const chosen = currentLeaf().id;
-    document.getElementById('logSection').innerHTML = leaves
-      .map(l => `<option value="${l.id}"${l.id === chosen ? ' selected' : ''}>${esc(trunc(l.label, 70))}</option>`).join('');
+    const option = l => `<option value="${l.id}"${l.id === chosen ? ' selected' : ''}>${esc(trunc(l.ss ? l.ss.title : l.ch.title, 90))}</option>`;
+    document.getElementById('logSection').innerHTML = state.chapters.map(ch => {
+      const own = leaves.filter(l => l.ch === ch).map(option).join('');
+      return ch.subsections.length ? `<optgroup label="${esc(trunc(ch.title, 90))}">${own}</optgroup>` : own;
+    }).join('');
   }
   const other = isDayKey(day) && day < todayKey();
   document.getElementById('logPages').value = isDayKey(day) ? '0' : '1';      // depuis l'agenda, on vient d'abord pour une note
@@ -6993,6 +6999,7 @@ function loadWriter() {
       chapters: () => state.chapters,
       away: ch => _others.some(o => o.s.chapters.some(c => c.id === ch)),      // il est dans le plan d'un autre projet
       bookTitle: () => state.documentTitle || '',
+      project: () => { const l = projectList(); return l.length > 1 ? l.find(x => x.on).name : ''; },
       kind: () => W().type,
       clock: () => defis.toggle(),
       conf: () => state.writer,
@@ -7287,7 +7294,6 @@ const promo = createPromo({
   onChange(available, member, canShare, feed) {
     document.getElementById('viewTabs').classList.toggle('hidden', !available);
     document.getElementById('tabPromo').classList.toggle('hidden', !available);
-    document.getElementById('wnPromo').classList.toggle('hidden', !(available && feed));      // son fil ne s'annonce qu'une fois ouvert
     document.getElementById('logShareRow').classList.toggle('hidden', !(available && canShare));
     if (!available && _view === 'promo') setView('these');
     else if (available && _view === 'these' && location.hash === VIEW_HASH.promo) goPlace(VIEW_HASH.promo);
@@ -7422,6 +7428,18 @@ function closeMenu() {
    NOUVEAUTÉS & ACTIONS PAR URL
 ============================================================ */
 function openWhatsNew() { openModal('whatsNewModal'); }
+
+/** L'aide : les questions des premiers jours, chacune avec le bouton qui mène au bon endroit. */
+function openHelp() {
+  document.getElementById('helpPromo').classList.toggle('hidden', !promo.isAvailable());
+  openModal('helpModal');
+}
+function helpGo(where) {
+  closeModal('helpModal');
+  if (where === 'doc') openDocxModal();
+  else if (where === 'privacy') openPrivacy();
+  else setView(where);
+}
 /** L'annonce a été lue sur cet appareil, ou par ce compte sur un autre. */
 function newsRead() { return lsGet(WHATSNEW_KEY) === WHATSNEW_VER || Number(state.news) >= Number(WHATSNEW_VER); }
 
@@ -7613,7 +7631,7 @@ Object.assign(window, {
   openProjectModal, saveProject, setDeadlineMode,
   // Table des matières
   toggleChapter, updateChTitle, addChapterInline, handlePlanPaste,
-  startStep, planIndent, planKey, planTyped, createPlanFromText, endSetup, setWork, showPassword,
+  startStep, planIndent, planKey, planTyped, createPlanFromText, endSetup, setWork, showPassword, openHelp, helpGo,
   openChapterMenu, chapterMenuDo, chapterMenuMove, remindSupervisor,
   addSsInline, updateSsTitle,
   // Pages
@@ -7703,6 +7721,14 @@ if ('IntersectionObserver' in window) {
     }).observe(mainBtn);
   }
 }
+// Le bouton flottant s'efface quand on descend lire la suite, et revient dès qu'on remonte : il ne cache rien
+let _scrolled = 0;
+window.addEventListener('scroll', () => {
+  const y = window.scrollY;
+  if (Math.abs(y - _scrolled) < 10) return;
+  document.body.classList.toggle('fab-away', y > _scrolled);
+  _scrolled = y;
+}, { passive: true });
 
 /* ============================================================
    INIT — driven by Firebase Auth state

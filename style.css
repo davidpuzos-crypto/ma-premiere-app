@@ -1277,6 +1277,16 @@ html.kb :is(.tabbar, .fab, #iosInstallBanner) { display: none; }
 
 .pm-hint { margin: -8px 0 14px; }
 .gdoc-box, .linked-box { min-width: 0; padding: 14px 16px; border-radius: var(--r); background: var(--card); border: 1px solid var(--line-2); }
+/* Aide : une question par ligne, la réponse dessous */
+.help-list { margin: 6px 0 18px; }
+.help-q { border-bottom: 1px solid var(--line); }
+.help-q summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 50px; padding: 8px 0; font-weight: 600; line-height: 1.35; cursor: pointer; list-style: none; }
+.help-q summary::-webkit-details-marker { display: none; }
+.help-q summary .ic { color: var(--ink-3); transition: transform .15s; }
+.help-q[open] summary .ic { transform: rotate(180deg); }
+.help-q p { max-width: 62ch; margin: 0 0 12px; color: var(--ink-2); }
+.help-q .help-go { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.help-end { color: var(--ink-2); }
 .pm-adv { border-top: 1px solid var(--line); padding-top: 12px; }
 .pm-adv summary, .docx-tips summary, .gdoc-how summary { cursor: pointer; font-weight: 600; color: var(--ink-2); }
 .pm-adv[open] summary { margin-bottom: 14px; }
@@ -1611,7 +1621,7 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .tab.active { color: var(--ink); font-weight: 700; }
   .tab.active .ic { stroke-width: 2; }
   .fab { display: inline-flex; position: fixed; z-index: 160; right: 14px; bottom: calc(76px + env(safe-area-inset-bottom)); padding: 12px 20px; box-shadow: var(--shadow); transition: opacity .2s, transform .2s; }
-  body.fab-hidden .fab, body:is(.view-promo, .view-agenda) .fab { opacity: 0; transform: translateY(16px); pointer-events: none; }
+  body:is(.fab-hidden, .fab-away, .view-promo, .view-agenda) .fab { opacity: 0; transform: translateY(16px); pointer-events: none; }
   body.has-ios-banner .fab { bottom: calc(150px + env(safe-area-inset-bottom)); }
   #toastBox { left: 50%; bottom: calc(134px + env(safe-area-inset-bottom)); width: calc(100vw - 24px); max-width: none; align-items: stretch; }
   /* Au plus bas quand le bouton flottant n'est pas là : plus haut, le message couvrirait le bouton du jour */

@@ -378,6 +378,9 @@ body.wr-focus .wr-status:is(:hover, :focus-within) > * { opacity: 1; }
 .wr-verbody figure img { display: inline-block; max-width: 100%; height: auto; }
 .wr-verbody figcaption { font-size: .86em; }
 .wr-verbody:focus { outline: none; }
+/* Ce que le texte actuel n'a plus */
+.is-lost { background: var(--saf-100); box-shadow: 0 0 0 3px var(--saf-100); border-radius: 1px; }
+.wr-ver-lost { margin: -4px 0 8px; }
 .wr-opts { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 14px; }
 .wr-opt { display: flex; align-items: flex-start; gap: 10px; padding: 11px 13px; border: 1px solid var(--line-2); border-radius: 9px; font-size: var(--f); line-height: 1.4; cursor: pointer; }
 .wr-opt:has(input:checked) { border-color: var(--teal-600); background: var(--teal-100); }

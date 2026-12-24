@@ -1327,7 +1327,7 @@ export function createWriter(host) {
     // Même organisation que les autres pages : le contenu à gauche, le geste du moment à droite (en premier sur un téléphone)
     $('wrLib').innerHTML = `
       <header class="page-head lib-h"><div><h1 class="page-title">Mes textes</h1>
-          <p class="page-lead">${last || syncing ? 'Un texte pour chaque partie de votre plan.' : 'Chaque partie de votre plan a son texte. Choisissez par laquelle commencer.'}</p></div>
+          <p class="page-lead">${host.project() ? `<b>${esc(host.project())}</b>. ` : ''}${last || syncing ? 'Un texte pour chaque partie de votre plan.' : 'Chaque partie de votre plan a son texte. Choisissez par laquelle commencer.'}</p></div>
         <div class="lib-a"><button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('import')">Importer</button>
           ${last ? '<button type="button" class="btn btn-neutral btn-sm" onclick="writeDo(\'export\', \'all\')">Exporter</button>' : ''}</div></header>
       <div class="board lib-board">
@@ -1462,8 +1462,24 @@ export function createWriter(host) {
     $('wrVerBody').innerHTML = P.toHtmlBody(await withImages({ title: '', chapters: [{ title: '', doc }] }), layout());
     $('wrVerAll').classList.add('hidden');
     $('wrVerView').classList.remove('hidden');
-    $('wrVerBody').scrollTop = 0;
+    // Ce que le texte actuel n'a plus est en couleur, et c'est là que la version s'ouvre
+    const lost = lostBlocks($('wrVerBody'), rec && rec.doc);
+    for (const el of lost) el.classList.add('is-lost');
+    $('wrVerLost').classList.toggle('hidden', !lost.length);
     $('wrVerBody').focus();
+    $('wrVerBody').scrollTop = lost.length ? lost[0].getBoundingClientRect().top - $('wrVerBody').getBoundingClientRect().top - 24 : 0;
+  }
+  /** Les paragraphes d'une version (affichée dans box) que le texte actuel n'a plus. Tout est différent : rien à montrer en particulier. */
+  function lostBlocks(box, doc) {
+    const inner = 'p,h1,h2,h3,h4,h5,h6,li,td,th,figcaption';
+    const blocks = root => [...root.querySelectorAll(inner)].filter(el => !el.querySelector(inner) && el.textContent.trim());
+    const said = el => el.textContent.replace(/\s+/g, ' ').trim();
+    const now = document.createElement('template');
+    now.innerHTML = doc ? P.toHtmlBody({ title: '', chapters: [{ title: '', doc }] }, layout()) : '';
+    const kept = new Set(blocks(now.content).map(said));
+    const all = blocks(box);
+    const lost = all.filter(el => !kept.has(said(el)));
+    return lost.length < all.length ? lost : [];
   }
 
   /** Remplace le texte du chapitre sans que cela compte comme de l'écriture. */
@@ -1691,7 +1707,7 @@ export function createWriter(host) {
     if (before === JSON.stringify(layout())) return;
     applyLayout();
     await relayout();
-    toast('Mise en page appliquée. Les pages de votre plan suivent ; votre journal ne change pas.', 'success', { duration: 7000 });
+    toast('Mise en page appliquée, vos pages sont recomptées.', 'success', { duration: 7000 });
   }
 
   /** La mise en page a changé : les pages de tous les chapitres suivent ; le journal, lui, ne bouge pas (pas un mot n'a été écrit). */
@@ -2063,6 +2079,7 @@ const MODALS = `
     </div>
     <div class="hidden" id="wrVerView">
       <p class="wr-ver-meta"><button type="button" class="wr-ver-back" onclick="writeDo('verBack')"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-left"/></svg>Toutes les versions</button><span id="wrVerMeta"></span></p>
+      <p class="form-hint wr-ver-lost hidden" id="wrVerLost"><span class="is-lost">En couleur</span>&nbsp;: ce que votre texte actuel n'a plus.</p>
       <div class="wr-verbody" id="wrVerBody" tabindex="-1" aria-label="Texte de cette version"></div>
       <div class="wr-ver-a">
         <button type="button" class="link-btn" onclick="writeDo('verName')">Nommer</button>

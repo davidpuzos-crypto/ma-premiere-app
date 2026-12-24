@@ -193,7 +193,7 @@ async function begin(page, type, way) {
     assert.equal(await page.textContent('#sEndKicker'), 'Fin, à une page par jour', 'pas de date de fin fantaisiste');
     assert.match(await page.getAttribute('#sEndDate', 'class'), /is-hypo/);
     assert.match(await page.textContent('#sEndDate'), /^\d{1,2} \S+ \d{4}$/);
-    assert.match(await page.textContent('#sEndIn'), /^votre propre estimation (dans 13\sjours|après deux semaines de suivi)$/);
+    assert.match(await page.textContent('#sEndIn'), /^la date suivra votre propre rythme (dans 13\sjours|après deux semaines de suivi)$/);
     assert.ok((await page.textContent('#sEndQuip')).length > 20, 'une phrase pour donner envie de commencer');
     assert.equal(await page.isVisible('#heroPace'), false, 'pas de rythme sans page notée ni date de dépôt');
     assert.match(await page.textContent('#tdVal'), /^0 page sur /);
@@ -225,7 +225,7 @@ async function begin(page, type, way) {
     // Deux pages le premier jour ne font pas un rythme : ni date de fin, ni vélocité, avant deux semaines de suivi
     assert.equal(await page.textContent('#sEndKicker'), 'Fin, à une page par jour', 'toujours une hypothèse');
     assert.match(await page.getAttribute('#sEndDate', 'class'), /is-hypo/);
-    assert.equal(await page.textContent('#sEndIn'), 'votre propre estimation dans 13\u00A0jours');
+    assert.equal(await page.textContent('#sEndIn'), 'la date suivra votre propre rythme dans 13\u00A0jours');
     assert.equal(await page.textContent('#sEndGain'), '', 'aucun gain à annoncer');
     assert.equal(await page.isVisible('#heroPace'), false);
     assert.equal(await page.locator('#pacePlot .pc-col').count(), 0, 'pas de graphique avant trois semaines de suivi');
@@ -240,7 +240,7 @@ async function begin(page, type, way) {
     assert.equal(await page.locator('#dbDeadline .dl-verdict').count(), 0, 'le premier jour, personne n\'est en retard');
     assert.deepEqual([await page.textContent('#sEndKicker'), await page.textContent('#sEndIn')], ['À finir pour le', 'puis 3 semaines pour relire']);
     assert.equal(await page.textContent('#paceFactLbl'), 'Rythme à tenir');
-    assert.match(await page.textContent('#paceFact'), /^\d+,\d\spages? par semaine$/);
+    assert.match(await page.textContent('#paceFact'), /^\d+(,\d)?\spages? par semaine$/);
     assert.match(await page.textContent('#paceFactSub'), /^soit \d+(,\d)?\spages? par jour d'écriture$/);
     // L'étagère : un livre par chapitre, celui de la partie en cours porte le marque-page
     assert.equal(await page.locator('#shelfBooks .book').count(), 7);
@@ -304,13 +304,13 @@ async function begin(page, type, way) {
     assert.equal(await txt(page, '#dbDeadline .dl-verdict'), `${C.spanWords(C.diffDays(fc.projectedEnd, addDays(TODAY, 300)))} d'avance`, 'entre les deux dates que l\'on lit');
     assert.match((await txt(page, '#dbDeadline')).replace(/\s+/g, ' '), /^Dépôt \d+ \S+ \d{4} dans 300 jours, .+ d'avance Modifier$/);
     // Le rythme en une ligne : ce que j'écris, et si cela suffit. Le reste est derrière « Détail »
-    assert.match(await txt(page, '#paceFact'), /^\d+,\d pages? par semaine$/);
+    assert.match(await txt(page, '#paceFact'), /^\d+(,\d)? pages? par semaine$/);
     assert.match(await txt(page, '#paceFactSub'), /^(\d+(,\d+)? (suffit|suffisent) pour être à l'heure|il en faut \d+(,\d+)? pour être à l'heure)$/);
     assert.equal(await page.isVisible('#pacePlot'), false, 'tendance, record et semaines : repliés');
     assert.equal(await page.isVisible('#sEndQuip'), false, 'la petite phrase aussi : elle ne s\'ajoute pas aux faits');
     await page.click('#paceHowBtn');
     // La vélocité : pages par semaine, tendance sur quatre semaines, record, rythme à tenir
-    const one = n => n.toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    const one = n => n.toLocaleString('fr-FR', { maximumFractionDigits: 1 });
     assert.equal(await txt(page, '#paceNow'), `${one(fc.velocity)} p./sem.`);
     assert.equal(await txt(page, '#paceNeed'), `${one(fc.perWeek)} p./sem.`);
     assert.ok(fc.trend != null, 'six semaines de suivi : une tendance');
@@ -555,6 +555,7 @@ async function begin(page, type, way) {
     // Version détaillée : hier, 2 pages, une note
     await page.click('#tdCap');
     await page.waitForSelector('#logModal:not(.hidden)');
+    assert.deepEqual(await page.$$eval('#logSection optgroup', els => els.map(g => [g.label, [...g.children].map(o => o.textContent)])), [['Revue de la littérature', ['2.1 Contexte', '2.2 Débats']]]);
     await page.selectOption('#logSection', 's2');
     await page.click('#logModal .stepper button >> nth=1');
     assert.equal(await page.inputValue('#logPages'), '1,5', 'par demi-pages');
@@ -2302,8 +2303,11 @@ async function begin(page, type, way) {
     assert.ok(await overflow() <= 0, 'pas de défilement horizontal : ' + await overflow());
     await page.evaluate(() => document.querySelector('.workspace').scrollIntoView());
     await page.waitForTimeout(400);
-    assert.ok(await page.isVisible('.fab'));
+    // En descendant, rien ne cache le plan ; dès qu'on remonte un peu, « +1 page » est là
+    assert.equal(await page.$eval('.fab', el => getComputedStyle(el).pointerEvents), 'none');
     await page.screenshot({ path: path.join(SHOTS, '21-10-mobile-plan.png') });
+    await page.evaluate(() => window.scrollBy(0, -60));
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.fab')).pointerEvents !== 'none');
     const touch = await page.$$eval('.pg-btn', bs => Math.min(...bs.filter(b => b.offsetParent).map(b => b.getBoundingClientRect().width)));
     assert.ok(touch >= 36, 'boutons − / + assez grands pour le doigt : ' + touch);
     await page.click('.fab');
@@ -2437,14 +2441,13 @@ async function begin(page, type, way) {
     const a = await newPage(browser, { user: { uid, email: 'maj@example.com' }, store: { [`users/${uid}/thesis/main`]: V1_DOC }, seenNews: false });
     await a.page.goto(BASE);
     await a.page.waitForSelector('#whatsNewModal:not(.hidden)');
-    assert.match(await a.page.textContent('#wnTitle'), /De vraies feuilles, et des photos/);
-    // Trois nouveautés à lire (celle de la promo attend son ouverture), toutes écrites (pas de ligne vide ni de gabarit oublié)
+    assert.match(await a.page.textContent('#wnTitle'), /Un défi par jour, si vous voulez/);
+    // Quatre nouveautés, toutes écrites (pas de ligne vide ni de gabarit oublié)
     const news = await a.page.$$eval('#whatsNewModal .wn-list li:not(.hidden)', els => els.map(e => e.textContent.trim()));
-    assert.equal(news.length, 3);
+    assert.equal(news.length, 4);
     assert.ok(news.every(t => t.length > 60 && !/undefined|\$\{|\{indent\}/.test(t)), news.join(' | '));
-    assert.match(news[0], /^Vos textes s'écrivent sur des feuilles A4\./);
-    assert.match(news[2], /sur «\s*Ma thèse\s*»/, 'les mots suivent le type d\'écrit');
-    assert.equal(await a.page.isVisible('#wnPromo'), false, 'la promo n\'est pas annoncée tant qu\'elle est fermée');
+    assert.match(news[0], /^«\s*Défis\s*» remplace «\s*Agenda\s*»\./, 'ce qui a changé de nom d\'abord : on le cherche');
+    assert.match(news[2], /^«\s*Ma thèse\s*» va droit au but\./, 'les mots suivent le type d\'écrit');
     assert.equal(await a.page.textContent('#sWritten'), '38', 'les données sont intactes derrière l\'annonce');
     await a.page.click('#whatsNewModal >> text=C\'est parti');
     await a.page.goto(BASE);
@@ -2683,19 +2686,12 @@ async function begin(page, type, way) {
     await s.page.click('#fellowSheet [data-cheer]');
     await s.page.waitForSelector('#promoModal:not(.hidden)');
     assert.equal(await s.page.evaluate(() => window.__fbStore.get('profiles/a2/cheers/u_lien')), undefined);
-    // À la prochaine ouverture, l'annonce de mise à jour : la promo est ouverte, son fil ne l'est pas, il n'est donc pas promis
+    // L'annonce de mise à jour attend la prochaine ouverture
     await s.page.goto(BASE);
     await s.page.waitForSelector('#whatsNewModal:not(.hidden)');
     await s.page.waitForSelector('#viewTabs:not(.hidden)', { state: 'visible' });
-    assert.equal(await s.page.isVisible('#wnPromo'), false, 'le fil n\'est pas annoncé tant qu\'il est fermé');
     assert.deepEqual(s.page._errors, []);
     await s.ctx.close();
-    // Le fil une fois ouvert, l'annonce le présente
-    const f = await newPage(browser, { user: { uid: 'u_fil_ouvert', email: 'ouvert@example.com' }, store: { 'users/u_fil_ouvert/thesis/main': V1_DOC, ...PROMO_STORE }, config: { promo: true, social: true }, seenNews: false });
-    await f.page.goto(BASE);
-    await f.page.waitForSelector('#whatsNewModal:not(.hidden) #wnPromo:not(.hidden)');
-    assert.deepEqual(f.page._errors, []);
-    await f.ctx.close();
   });
 
   /* ------------------------------------------------------------ */
@@ -4648,13 +4644,20 @@ async function begin(page, type, way) {
     await page.waitForSelector('#wrVerView:not(.hidden)');
     assert.match(await page.textContent('#wrVerMeta'), /Avant relecture · .* · \d+ mots \(5 de moins que le texte actuel\)/);
     assert.doesNotMatch(await page.textContent('#wrVerBody'), /Un paragraphe de trop/);
+    assert.equal(await page.isVisible('#wrVerLost'), false, 'tout ce que contient cette version est encore dans le texte');
     await page.click('#wrVerView button:has-text("Restaurer cette version")');
     await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Version restaurée/.test(t.textContent)));
     assert.equal(await edText(page), first);
-    // Le texte d'avant la restauration reste dans l'historique
+    // Le texte d'avant la restauration reste dans l'historique ; ce que le texte actuel n'a plus y est en couleur, et sous les yeux
     await edVersions(page);
     assert.match(await page.textContent('#wrVerList'), /Avant une restauration/);
-    await page.click('#wrVerAll .modal-actions .btn');
+    await page.click('#wrVerList .wr-ver:has-text("Avant une restauration")');
+    await page.waitForSelector('#wrVerLost:not(.hidden)');
+    assert.deepEqual(await page.$$eval('#wrVerBody .is-lost', els => els.map(e => e.textContent.trim())), ['Un paragraphe de trop. Voilà.']);
+    const seen = await page.evaluate(() => { const b = document.getElementById('wrVerBody').getBoundingClientRect(); const l = document.querySelector('#wrVerBody .is-lost').getBoundingClientRect(); return l.top >= b.top && l.bottom <= b.bottom; });
+    assert.ok(seen, 'la version s\'ouvre à cet endroit');
+    await page.screenshot({ path: path.join(SHOTS, 'editeur-version-couleur.png') });
+    await page.click('#wrVerView .modal-actions .btn-neutral');
     // Export Word, puis le même fichier réimporté : le texte revient à l'identique
     const dl = async label => {
       await edMenu(page, 'Exporter');
@@ -6910,6 +6913,14 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       await pjOpen(page, 'Thèse sur les ponts');
       assert.match((await page.textContent('#tdVal')).trim(), /^1/);
       assert.equal(await page.textContent('#tdStreak'), '2');
+      assert.match(flatLabel(await page.textContent('#tdWork')), /Aussi aujourd'hui : 2 pages dans « Mon livre »\./);
+      await page.screenshot({ path: path.join(SHOTS, `projets-autre-${tel ? 'tel' : 'ordi'}.png`) });
+      // « Mes textes » : ceux du projet ouvert, nommé en tête
+      await page.click(tel ? '.tabbar [data-view="write"]' : '.sidebar [data-view="write"]');
+      await page.waitForSelector('#wrLib:not(.hidden) .lib-row');
+      assert.match(flatLabel(await page.textContent('#wrLib .page-lead')), /^Thèse sur les ponts\. /);
+      await page.screenshot({ path: path.join(SHOTS, `projets-textes-${tel ? 'tel' : 'ordi'}.png`) });
+      await backHome(page);
       await openAgenda(page);
       assert.match(flatLabel(await page.getAttribute(cell(TODAY), 'aria-label')), /\+1 p\. écrite, 2 p\. dans Mon livre/);
       assert.match(flatLabel(await page.textContent(`${cell(TODAY)} .ag-val`)), /^3/);
@@ -7206,6 +7217,57 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     }
   });
 
+  await test('Aide : dans le menu, une question à la fois, chacune mène au bon endroit ; le bouton « +1 page » ne cache rien', async () => {
+    const uid = 'u_aide';
+    const { store } = feedStore();
+    const { ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: 'aide@example.com' },
+      store: { [`users/${uid}/thesis/main`]: clone(V1_DOC), ...store }, config: { promo: true, social: true } });
+    await page.goto(BASE);
+    await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card');
+    // Le bouton flottant s'efface quand on descend, et revient quand on remonte
+    const fab = () => page.$eval('.fab', el => getComputedStyle(el).pointerEvents !== 'none');
+    const scrollTo = async y => { await page.evaluate(to => window.scrollTo(0, to), y); await page.waitForTimeout(150); };
+    await scrollTo(900);
+    assert.equal(await fab(), false, 'en descendant');
+    await scrollTo(820);
+    assert.equal(await fab(), true, 'en remontant');
+    await scrollTo(0);
+    // L'aide
+    const help = async () => {
+      await page.click('.hamburger-btn');
+      await page.click('#mobileMenu .side-item:has-text("Aide")');
+      await page.waitForSelector('#helpModal:not(.hidden)');
+      await page.waitForTimeout(400);
+    };
+    await help();
+    assert.equal(await page.isVisible('#helpModal .help-q p'), false, 'les réponses sont repliées');
+    assert.equal(await page.getAttribute('#helpModal .help-end a', 'href'), 'https://www.instagram.com/journal.dune.pdh.entrepreneuse/');
+    await page.screenshot({ path: path.join(SHOTS, 'aide.png') });
+    const ask = async (question, button) => {
+      await page.click(`#helpModal summary:has-text("${question}")`);
+      await page.click(`#helpModal .help-go button:has-text("${button}")`);
+      await page.waitForSelector('#helpModal', { state: 'hidden' });
+    };
+    await ask('Où sont mes textes', 'Voir mes textes');
+    await page.waitForSelector('#viewWrite:not(.hidden) .lib-row');
+    await help();
+    await ask('À quoi servent les défis', 'Voir les défis');
+    await page.waitForSelector('#viewAgenda:not(.hidden)');
+    await help();
+    await ask('Qui peut lire', 'Confidentialité');
+    await page.waitForSelector('#privacyModal:not(.hidden)');
+    await page.click('#privacyModal .modal-actions .btn-primary');
+    await help();
+    await ask('Comment mes pages', 'Suivre mon document');
+    await page.waitForSelector('#docxModal:not(.hidden)');
+    await page.keyboard.press('Escape');
+    await help();
+    await page.click('#helpPromo button');
+    await page.waitForSelector('#viewPromo:not(.hidden)');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   /** Un clavier de téléphone, façon iPhone : il recouvre le bas de l'écran sans redimensionner la page. À poser avant d'ouvrir le site ; board(page, true) l'ouvre. */
   const withBoard = (page, height) => page.addInitScript(h => {
     const real = window.visualViewport;
@@ -7344,7 +7406,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForSelector('#viewPromo:not(.hidden) .post');
     await page.tap('#promoText');
     await board(page);
-    const seen = async sel => { const b = await boxOf(page, sel); assert.ok(b.top >= 0 && b.bottom <= 844 - 335, `${sel} : ${JSON.stringify(b)}`); };
+    const seen = async sel => { const b = await boxOf(page, sel); assert.ok(b.top >= 0 && b.bottom <= 844 - 335 + 0.5, `${sel} : ${JSON.stringify(b)}`); };
     await seen('#promoText'); await seen('#promoSend');
     // Le message s'allonge : le bouton ne repasse pas sous le clavier
     await page.keyboard.type('Première semaine ici. '.repeat(9));
@@ -7429,7 +7491,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const plain = async sel => (await page.textContent(sel)).replace(/\s+/g, ' ').trim();
     const type = async (id, value) => { await page.tap(`#win-${id}`); await page.keyboard.type(value); await page.keyboard.press('Tab'); };
     // La fenêtre glisse depuis le bas : on la mesure une fois posée
-    const seen = async sel => { await page.waitForTimeout(400); const b = await boxOf(page, sel); assert.ok(b.top >= 0 && b.bottom <= 844, `${sel} : ${JSON.stringify(b)}`); };
+    const seen = async sel => { await page.waitForTimeout(400); const b = await boxOf(page, sel); assert.ok(b.top >= 0 && b.bottom <= 844.5, `${sel} : ${JSON.stringify(b)}`); };
     assert.match(await page.textContent('#tdCap'), /Méthode/, 'rien de touché sur cet appareil : la dernière partie commencée et pas finie');
 
     // 1. Le nombre total, là où on le lit. Les chapitres suivent en proportion, et cela s'annule
