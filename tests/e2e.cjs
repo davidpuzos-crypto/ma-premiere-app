@@ -4433,7 +4433,7 @@ async function begin(page, type, way) {
     // Premier passage : aucune fenêtre, on peut écrire ; un bandeau dit où va le texte, et comment le garder ailleurs
     await edReady(page);
     assert.equal(await page.isVisible('#wrStoreModal'), false);
-    assert.match(await page.textContent('#wrBanner'), /s'enregistre tout seul, dans votre compte\. Aucun autre membre n'y a accès\./);
+    assert.match(await page.textContent('#wrBanner'), /s'enregistre tout seul, dans votre compte\. Personne d'autre n'y a accès\. Un passage effacé se retrouve dans «\s*Versions enregistrées/);
     await page.screenshot({ path: path.join(SHOTS, 'editeur-vide.png') });
     await page.click('#wrBanner button:has-text("D\'accord")');
     assert.equal(await page.isVisible('#wrBanner'), false);
@@ -5430,7 +5430,10 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     for (let i = 0; i < 4; i++) { await page.keyboard.insertText(SENT.repeat(4)); await page.keyboard.press('Enter'); }
     await edSave(page);
     await page.waitForSelector('#wrBanner:not(.hidden)');
-    assert.match((await page.textContent('#wrBanner')).replace(/\u00A0/g, ' '), /Ce chapitre compte déjà 12 p\. dans votre plan/);
+    // Chaque réponse dit ce qu'elle donne, la plus probable en premier : une page écrite face à douze déjà comptées, elle s'ajoute
+    assert.match((await page.textContent('#wrBanner')).replace(/\u00A0/g, ' '), /Ce chapitre compte déjà 12 p\. dans votre plan\. Le texte écrit ici \(1,\d p\.\) s'y ajoute-t-il \?/);
+    assert.deepEqual(await page.$$eval('#wrBanner button', els => els.map(e => [e.textContent.replace(/\u00A0/g, ' ').replace(/1[13]?,\d/g, 'N'), e.classList.contains('btn-primary')])),
+      [['Oui, l\'ajouter : N p. en tout', true], ['Non, ce texte est tout le chapitre : N p.', false], ['Ne pas le compter', false]]);
     await flush(page);
     let d = await docOf(page, uid);
     assert.deepEqual([pagesIn(d, 'c3'), dayOf(d), d.writer.own.c3], [12, 0, undefined]);
@@ -5544,7 +5547,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForSelector('#viewThese:not(.hidden)');
     assert.equal(await page.inputValue('#win-c1'), String(intro).replace('.', ','));
     await page.click('#ch-c1 .pg-btn:not(.plus)');
-    await toastSeen(page, /p\. viennent du texte\s: pour en retirer, coupez dans l'éditeur\. Pour changer l'objectif, touchez le nombre souligné/);
+    await toastSeen(page, /p\. (vient|viennent) de votre texte\s: pour en retirer, coupez dans l'éditeur\. Pour changer l'objectif, touchez le nombre souligné/);
     await flush(page);
     d2 = await docOf(page, uid);
     assert.equal(pagesIn(d2, 'c1'), intro);
@@ -5722,7 +5725,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     // L'éditeur s'ouvre sans rien changer au suivi : il pose la question
     await openEditor(page);
     await edReady(page);
-    assert.match((await page.textContent('#wrBanner')).replace(/\u00A0/g, ' '), /Votre suivi vient aujourd'hui de votre document « these\.docx »/);
+    assert.match((await page.textContent('#wrBanner')).replace(/\u00A0/g, ' '), /Vos pages sont comptées dans votre document « these\.docx »\. Compter plutôt ce que vous écrivez ici \?/);
     await page.screenshot({ path: path.join(SHOTS, 'editeur-source.png') });
     await page.click('#viewWrite .wr-text');
     await page.keyboard.insertText(SENT.repeat(10));
@@ -5731,8 +5734,8 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     let d = await docOf(page, uid);
     assert.deepEqual([d.writer.on, written(d), dayOf(d)], [null, plan0, 0], 'rien n\'est compté tant qu\'on n\'a pas choisi');
     assert.equal(await page.textContent('#wrToday'), '');
-    // « Garder le suivi sur mon document »
-    await page.click('#wrBanner button:has-text("Garder le suivi sur mon document")');
+    // « Non, garder mon document »
+    await page.click('#wrBanner button:has-text("garder mon document")');
     await flush(page);
     d = await docOf(page, uid);
     assert.deepEqual([d.writer.on, written(d), dayOf(d)], [false, plan0, 0]);
@@ -5950,13 +5953,17 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await edMenu(page, 'Importer un fichier');
     await page.setInputFiles('#wrImpFile', { name: 'manuscrit.md', mimeType: 'text/markdown', buffer: Buffer.from(md) });
     await page.waitForSelector('#wrImpStep2:not(.hidden)');
-    const map = (await page.textContent('#wrImpModes')).replace(/\s+/g, ' ');
-    assert.match(map, /\(3 titres trouvés\)/);
-    assert.match(map, /Avant le premier titre → nouveau texte « Pages de début »/);
-    assert.match(map, /Introduction → Introduction.*Méthodologie → Méthodologie.*Terrain et résultats → nouveau texte/);
+    const parts = () => page.$$eval('#wrImpParts li', els => els.map(e => [e.querySelector('input').checked, e.textContent.replace(/\s+/g, ' ').trim()]));
+    assert.deepEqual(await parts(), [[false, 'Pages de début pas dans votre plan'], [true, 'Introduction'], [true, 'Méthodologie'], [true, 'Terrain et résultats nouveau chapitre']]);
+    assert.equal(await page.isVisible('#wrImpSrcRow'), false, 'aucun document suivi : rien à changer');
+    // Rien de coché : on le dit, au lieu de ne rien faire
+    for (const box of await page.$$('#wrImpParts input')) await box.uncheck();
+    await page.click('#wrImpModal .btn-primary');
+    await toastSeen(page, /Cochez au moins un chapitre à importer/);
+    for (const box of await page.$$('#wrImpParts input')) await box.check();
     await page.screenshot({ path: path.join(SHOTS, 'editeur-import.png') });
     await page.click('#wrImpModal .btn-primary');
-    await toastSeen(page, /4 textes importés/);
+    await toastSeen(page, /4 textes importés\. 2 chapitres ajoutés à votre plan\. Rien n'est compté comme écrit aujourd'hui\./);
     await flush(page);
     let d = await docOf(page, uid);
     assert.deepEqual(titles(d), ['Pages de début', 'Introduction', 'Revue de la littérature', 'Méthodologie', 'Terrain et résultats']);
@@ -6038,6 +6045,168 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.match(await edText(tab), /Écrit dans le premier onglet\./);
     assert.equal(await tab.isVisible('#wrBanner'), false);
     assert.deepEqual([page._errors, tab._errors], [[], []]);
+    await ctx.close();
+  });
+
+  await test('Éditeur : importer ici le document déjà suivi, sans question, sans pages en double, sans objectif gonflé', async () => {
+    const uid = 'u_ed14';
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'double@example.com' } });
+    await page.goto(BASE);
+    await page.waitForSelector('.onboarding');
+    await page.evaluate(() => { window.showOpenFilePicker = undefined; });
+    await sendDocx(page, 'these.docx');
+    await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
+    await page.click('#docxApply');
+    await page.waitForSelector('.chapter-card');
+    await flush(page);
+    const plan0 = await docOf(page, uid);
+    const pages0 = written(plan0);
+    const titles = d => d.chapters.map(c => c.title);
+
+    // « Mes textes » ne dit pas que rien n'existe : ces chapitres sont dans le document
+    await goWrite(page);
+    await edList(page);
+    assert.match(await page.textContent('#wrLib .lib-list'), /pages dans votre document/);
+    await page.click('#wrLib button:has-text("Importer")');
+    await page.setInputFiles('#wrImpFile', { name: 'these.docx', mimeType: DOCX, buffer: fs.readFileSync(FIX('these.docx')) });
+    await page.waitForSelector('#wrImpStep2:not(.hidden)');
+    // La page de titre et la bibliographie ne sont pas au plan : laissées de côté, sauf si on les coche
+    const parts = await page.$$eval('#wrImpParts li', els => els.map(e => [e.querySelector('input').checked, e.textContent.replace(/\s+/g, ' ').trim()]));
+    assert.deepEqual(parts.filter(p => p[0]).length, plan0.chapters.length, JSON.stringify(parts));
+    assert.ok(parts.filter(p => !p[0]).every(p => /(Pages de début|Bibliographie|Ma thèse de test) pas dans votre plan/.test(p[1])), JSON.stringify(parts));
+    assert.equal(await page.isChecked('#wrImpSrc'), true);
+    assert.match(await page.textContent('#wrImpSrcRow'), /Compter mes pages d'après ces textes.*Votre document « these\.docx » ne sera plus relu/s);
+    await page.screenshot({ path: path.join(SHOTS, 'editeur-import-suivi.png') });
+    await page.click('#wrImpModal .btn-primary');
+    await toastSeen(page, new RegExp(`${plan0.chapters.length} textes importés\\. Rien n'est compté`));
+    await flush(page);
+    let d = await docOf(page, uid);
+    assert.deepEqual([titles(d), target(d), dayOf(d)], [titles(plan0), target(plan0), 0], 'même plan, même objectif, rien au journal');
+    assert.equal(d.writer.on, true, 'le suivi vient maintenant des textes');
+    assert.ok(Math.abs(written(d) - pages0) <= pages0 * 0.25, `${written(d)} p. au lieu de ${pages0} : les pages ne s'additionnent pas`);
+    // Aucune question à l'ouverture d'un chapitre importé : on écrit, et cela compte
+    await edOpen(page, plan0.chapters[2].title);
+    await edReady(page);
+    assert.equal(await page.isVisible('#wrBanner button:has-text("tout le chapitre")'), false);
+    const before = written(d);
+    await typeAtEnd(page, ' ' + SENT.repeat(12));
+    await edSave(page);
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.ok(dayOf(d) >= 0.5 && dayOf(d) <= 1.2, `écrit aujourd'hui : ${dayOf(d)}`);
+    near(written(d) - before, dayOf(d), 0.15, 'le plan et le journal avancent du même pas');
+    // Le même fichier donné une seconde fois retrouve chaque chapitre : ni chapitre ni page en plus
+    const again = written(d);
+    await edList(page);
+    await page.click('#wrLib button:has-text("Importer")');
+    await page.setInputFiles('#wrImpFile', { name: 'these.docx', mimeType: DOCX, buffer: fs.readFileSync(FIX('these.docx')) });
+    await page.waitForSelector('#wrImpStep2:not(.hidden)');
+    assert.equal(await page.isVisible('#wrImpSrcRow'), false);
+    await page.click('#wrImpModal .btn-primary');
+    await toastSeen(page, /textes importés\. Rien n'est compté/);
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.deepEqual([titles(d), target(d)], [titles(plan0), target(plan0)]);
+    assert.ok(written(d) <= again + 0.05, `${written(d)} p. après un second import, ${again} avant`);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Éditeur : un passage effacé se retrouve, « Écrire » rouvre le dernier texte écrit, la question du plan est en vue', async () => {
+    const uid = 'u_ed15';
+    const key = `users/${uid}/thesis/main`;
+    const plan = ED_PLAN();
+    plan.writer = { store: 'device', dev: '', on: true, typo: true, layout: {}, own: {} };
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'efface@example.com' }, store: { [key]: plan } });
+    await page.goto(BASE);
+    await page.waitForSelector('#tdPrimary');
+    await openEditor(page);
+    await edReady(page);
+    const versions = async () => { await edVersions(page); const out = await page.$$eval('#wrVerList .wr-ver', els => els.map(e => e.textContent.replace(/\s+/g, ' ').trim())); return out; };
+
+    // 1. Trois paragraphes, puis celui du milieu disparaît d'un coup, sans « Enregistrer » ni attendre dix minutes
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.insertText(`Premier paragraphe. ${SENT.repeat(2)}`);
+    await page.keyboard.press('Enter');
+    await page.keyboard.insertText(`Le paragraphe du milieu, celui qu'on regrettera. ${SENT.repeat(3)}`);
+    await page.keyboard.press('Enter');
+    await page.keyboard.insertText('Dernier paragraphe.');
+    await flush(page);
+    await page.waitForTimeout(1200);                     // l'enregistrement automatique
+    await page.evaluate(() => {
+      const p = document.querySelectorAll('#viewWrite .wr-text p')[1];
+      const r = document.createRange(); r.selectNodeContents(p);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    });
+    await page.waitForTimeout(150);
+    await page.keyboard.press('Delete');
+    await flush(page);
+    await page.waitForTimeout(1200);
+    assert.doesNotMatch(await edText(page), /qu'on regrettera/);
+    let list = await versions();
+    assert.ok(list.some(t => /Avant un passage retiré/.test(t)), JSON.stringify(list));
+    await page.click('#wrVerList .wr-ver:has-text("Avant un passage retiré")');
+    await page.waitForSelector('#wrVerView:not(.hidden)');
+    assert.match(await page.textContent('#wrVerBody'), /qu'on regrettera/);
+    await page.click('#wrVerView button:has-text("Restaurer cette version")');
+    await page.waitForFunction(() => /qu'on regrettera/.test(document.querySelector('#viewWrite .wr-text').textContent));
+    if (await page.isVisible('#wrVerModal')) await page.keyboard.press('Escape');
+    const kept = (await versions()).filter(t => /Avant un passage retiré/.test(t)).length;
+    await page.keyboard.press('Escape');
+
+    // 2. Effacé mot à mot : c'est l'écart entre deux enregistrements qui le dit
+    await typeAtEnd(page, '');
+    await page.keyboard.press('Control+End');
+    for (let i = 0; i < 40; i++) await page.keyboard.press('Control+Backspace');
+    await flush(page);
+    await page.waitForTimeout(1200);
+    list = await versions();
+    assert.ok(list.filter(t => /Avant un passage retiré/.test(t)).length >= kept, JSON.stringify(list));
+    await page.click('#wrVerList .wr-ver >> nth=0');
+    await page.waitForSelector('#wrVerView:not(.hidden)');
+    await page.keyboard.press('Escape');
+    if (await page.isVisible('#wrVerModal')) await page.keyboard.press('Escape');
+    // Un mot retiré ne remplit pas l'historique
+    const n = (await versions()).length;
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.press('Control+Backspace');
+    await flush(page);
+    await page.waitForTimeout(1200);
+    assert.equal((await versions()).length, n);
+    await page.keyboard.press('Escape');
+
+    // 3. Un chapitre vide ouvert par curiosité ne prend pas la place du texte où l'on a écrit
+    await edChapter(page, 'Méthodologie');
+    await page.click('.sidebar [data-view="these"]');
+    await page.waitForSelector('#viewThese:not(.hidden)');
+    await page.reload();
+    await page.waitForSelector('#tdPrimary');
+    assert.match(await page.textContent('#tdPrimary'), /Écrire/);
+    await page.click('#tdPrimary');
+    await page.waitForFunction(() => document.getElementById('wrTitle') && document.getElementById('wrTitle').textContent === 'Introduction');
+
+    // 4. L'ordre du plan a changé pendant qu'on lisait la fin d'un long texte : on revient sur la question, pas dessous
+    await edReady(page);
+    await edChapter(page, 'Revue de la littérature');
+    await typeAtEnd(page, SENT.repeat(90));
+    await edSave(page);
+    await page.click('#wrBanner button:has-text("tout le chapitre")').catch(() => {});
+    await flush(page);
+    await page.click('.sidebar [data-view="these"]');
+    await page.waitForSelector('#ss-s2');
+    await page.click('#ss-s2 .btn-more');
+    await page.click('#cmUp');
+    await page.keyboard.press('Escape');
+    await flush(page);
+    await page.reload();
+    await page.waitForSelector('#tdPrimary');
+    await page.click('#tdPrimary');
+    await page.waitForSelector('#wrBanner:not(.hidden) >> text=Vous avez changé l\'ordre de votre plan');
+    await edReady(page);
+    const asked = await page.$eval('#wrBanner', el => { const b = el.getBoundingClientRect(); return [Math.round(b.top), Math.round(b.bottom), innerHeight]; });
+    assert.ok(asked[0] >= 0 && asked[1] <= asked[2], `la question est à l'écran : ${asked}`);
+    assert.deepEqual(page._errors, []);
     await ctx.close();
   });
 
@@ -7684,7 +7853,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await edMenu(page, 'Importer un fichier');
     await page.setInputFiles('#wrImpFile', { name: 'rapport.md', mimeType: 'text/markdown', buffer: Buffer.from(md) });
     await page.waitForSelector('#wrImpStep2:not(.hidden)');
-    assert.match((await page.textContent('#wrImpModes')).replace(/\s+/g, ' '), /Introduction → nouveau texte.*Les missions → nouveau texte.*Bilan → nouveau texte/);
+    assert.deepEqual(await page.$$eval('#wrImpParts li', els => els.map(e => [e.querySelector('input').checked, e.textContent.trim()])), [[true, 'Introduction'], [true, 'Les missions'], [true, 'Bilan']]);
     await page.click('#wrImpModal .btn-primary');
     await toastSeen(page, /3 textes importés/);
     await flush(page);

@@ -1867,7 +1867,7 @@ export async function fromDocx(buffer) {
     if (st.caption && above && above.type === 'figure' && !above.content && text.trim()) { above.content = runsOut.filter(x => x.type === 'text'); return; }
     const numPr = kid(pPr, 'numPr');
     const numId = numPr ? wval(kid(numPr, 'numId')) : null;
-    const head = st.title ? 1 : st.head;
+    const head = st.title ? 0 : st.head;                 // 0 : le titre de l'ouvrage (voir bookTitle)
     if (head !== undefined && text.trim()) {
       closeList();
       content.push(withContent({ type: 'heading', attrs: { level: head, id: null, align: null } }, runsOut.filter(x => x.type === 'text').map(x => {
@@ -1971,7 +1971,20 @@ export async function fromDocx(buffer) {
   walk(body);
   // Un saut de page en toute fin ne sert à rien
   while (content.length && content[content.length - 1].type === 'page_break') content.pop();
-  return { content, lost, images: [...used] };
+  return { content: bookTitle(content), lost, images: [...used] };
+}
+
+/**
+ * Le style « Titre » de Word sert au titre de l'ouvrage : une fois, parfois sur deux lignes. Il passe alors au-dessus des
+ * chapitres (niveau 0). Employé à plusieurs endroits, c'est celui des chapitres : ses titres sont de premier niveau.
+ */
+export function bookTitle(content) {
+  const at = content.map((b, i) => (b.type === 'heading' && b.attrs.level === 0 ? i : -1)).filter(i => i >= 0);
+  if (!at.length) return content;
+  if (at[at.length - 1] - at[0] !== at.length - 1) return content.map((b, i) => (at.includes(i) ? { ...b, attrs: { ...b.attrs, level: 1 } } : b));
+  const lines = at.map(i => content[i].content || []);
+  const whole = { ...content[at[0]], content: lines.flatMap((l, i) => (i ? [{ type: 'text', text: ' ' }, ...l] : l)) };
+  return [...content.slice(0, at[0]), whole, ...content.slice(at[at.length - 1] + 1)];
 }
 
 /** Une couleur de texte lue dans un fichier ou une page → six chiffres hexadécimaux, ou '' quand c'est du noir ou presque. */

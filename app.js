@@ -58,7 +58,7 @@ import * as FS from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestor
 import {
   dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, weekday, mondayOf,
   nthWritingDay, pagesOn, hasNotes, streak, bestStreak,
-  forecast, proofDays, PACE_DAYS, weeklyPages, bestWeek, spanWords, schedule, normalizeTitle, normalizeFull, titleScore, clamp, distribute,
+  forecast, proofDays, PACE_DAYS, weeklyPages, bestWeek, spanWords, schedule, normalizeTitle, normalizeFull, isSidePart, titleScore, clamp, distribute,
   parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, hasJoker, jokerOn, jokersInWeek, entryKind, kindTag, isPauseKind,
   isActiveDay, weeklyChallenge, writtenOn, elsewhereOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates,
 } from './core.js';
@@ -3254,7 +3254,7 @@ function leafFloor(leaf) {
   return Math.max(0, tenth((obj.writtenPages || 0) - (state.writer.off[leaf.id] || 0)));
 }
 function floorToast(floor) {
-  toast(`Ces ${fmt1(floor)}\u00A0p. viennent du texte : pour en retirer, coupez dans l'éditeur. Pour changer l'objectif, touchez le nombre souligné.`, '', { key: 'floor', duration: 8000 });
+  toast(`${fmt1(floor)}\u00A0p. ${floor >= 2 ? 'viennent' : 'vient'} de votre texte : pour en retirer, coupez dans l'éditeur. Pour changer l'objectif, touchez le nombre souligné.`, '', { key: 'floor', duration: 8000 });
 }
 /** Une saisie de pages : « 12 », « 12,5 » ou « 12.5 », au dixième. */
 const pagesTyped = raw => Math.max(0, tenth(parseFloat(String(raw).replace(',', '.'))) || 0);
@@ -3969,8 +3969,6 @@ const _syncState = { at: 0, refused: 0, failed: 0, error: '' };
 const _autoSkip = new Map(); // synchros annulées : ne pas les rejouer automatiquement
 const _forceReview = new Set(); // documents dont on veut revoir le plan à la prochaine lecture
 
-// Parties ignorées par défaut (titres normalisés : minuscules, sans accents)
-const DOCX_IGNORE = /^(bibliograph|references|sources\b|annexe|appendi|table des|sommaire|index\b|remerciement|acknowledg|resume\b|abstract|glossaire|liste des|sigles|abreviation|dedicace|avant propos|preface|notes\b)/;
 const REVISION_NOTE = 'Relecture et corrections (synchro Word)';
 const NEW_CHAPTER = '+';    // portée « ce document est un chapitre de plus »
 
@@ -4275,7 +4273,7 @@ function docxMatchChildren(r) {
 
 /** Titre proposé pour le chapitre que forme un document : son titre unique, sinon le nom du fichier. */
 function docxDefaultTitle(m) {
-  const tops = buildOutline(m.res.segments, m.res.frontWords, 'auto').chapters.filter(c => !DOCX_IGNORE.test(normalizeTitle(c.title)));
+  const tops = buildOutline(m.res.segments, m.res.frontWords, 'auto').chapters.filter(c => !isSidePart(c.title));
   const roots = m.res.segments.filter(s => s.level === Math.min(...m.res.segments.map(x => x.level)));
   if (roots.length === 1 && roots[0].title) return roots[0].title;
   if (tops.length === 1) return tops[0].title;
@@ -4289,7 +4287,7 @@ function docxDefaultTitle(m) {
  */
 function detectScope(res, fileName) {
   if (planBlank()) return '';
-  const tops = buildOutline(res.segments, res.frontWords, 'auto').chapters.filter(c => !DOCX_IGNORE.test(normalizeTitle(c.title)));
+  const tops = buildOutline(res.segments, res.frontWords, 'auto').chapters.filter(c => !isSidePart(c.title));
   if (tops.some(c => state.chapters.some(ch => titleScore(c.title, ch.title) >= 0.55))) return '';
   const base = String(fileName).replace(NAME_EXT, '');
   const named = fileName !== PASTE_NAME; // un texte collé n'a pas de nom qui renseigne
@@ -4320,7 +4318,7 @@ function defaultInclude(m, r, c) {
   if (state.docIgnore.includes('+' + k)) return true;
   if (state.docIgnore.includes(k)) return false;
   const firstLevel = !c || !!m.scope; // premier niveau de titres du fichier
-  return !(firstLevel && DOCX_IGNORE.test(normalizeTitle((c || r).title)));
+  return !(firstLevel && isSidePart((c || r).title));
 }
 
 /** La pagination vient-elle du document lui-même (et non d'une estimation) ? */
@@ -4361,7 +4359,7 @@ function buildDocxModel(res, file, handle, extra = {}) {
     }
     m.scope = findCh(known.scope) ? known.scope : '';
   } else m.scope = detectScope(res, file.name);
-  const body = o => o.chapters.filter(c => !DOCX_IGNORE.test(normalizeTitle(c.title))).length;
+  const body = o => o.chapters.filter(c => !isSidePart(c.title)).length;
   m.autoLevel = buildOutline(res.segments, res.frontWords, 'auto').chapterLevel;
   if (m.level === 'legacy' && !m.scope
       && body(buildOutline(res.segments, res.frontWords, 'legacy')) <= 1
@@ -4847,7 +4845,7 @@ function applyDocx(m, quick) {
   const remember = (r, c) => {
     const n = c || r;
     const k = ignoreKey(m, r, c);
-    const byDefault = (!c || !!m.scope) && DOCX_IGNORE.test(normalizeTitle(n.title));
+    const byDefault = (!c || !!m.scope) && isSidePart(n.title);
     ig.delete(k);
     ig.delete('+' + k);
     if (!n.include && !byDefault) ig.add(k);
@@ -7012,7 +7010,7 @@ function loadWriter() {
       // La liste des textes ou la feuille : chacune a son adresse
       place: p => { if (_view === 'write') notePlace(p === 'text' ? TEXT_HASH : VIEW_HASH.write, !_arriving); _arriving = false; defis.render(); },
       pages: writerPages, keepPages: writerKeepPages, credit: writerCredit, time: addWritingTime,
-      blank: planBlank, begun: writerBegun, aims: writerAims,
+      blank: planBlank, begun: writerBegun, aims: writerAims, aim: writerAim,
       dropBlank() { if (planBlank()) state.chapters = []; },
       addChapter: writerAddChapter, renameChapter: writerRenameChapter,
       renameSub: writerRenameSub, titlesMet: writerTitlesMet, orderMet: writerOrderMet,
@@ -7148,6 +7146,15 @@ function writerBegun(chId) {
   const ch = findCh(chId);
   if (!ch || !ch.auto) return;
   delete ch.auto;
+  saveNow();
+  writerRenderSoon();
+}
+
+/** Une partie venue d'un import qui ne demande rien de plus (sommaire, bibliographie) : son objectif est ce qu'elle contient déjà. */
+function writerAim(id, pages) {
+  const ch = findCh(id);
+  if (!ch) return;
+  ch.targetPages = Math.max(1, Math.ceil(pages - 0.05));
   saveNow();
   writerRenderSoon();
 }

@@ -217,6 +217,10 @@ assert.ok(C.titleScore('Article 1', 'Article 12') < 0.55);
 assert.ok(C.titleScore('Article 1', 'Article 1 : Les effets du sommeil') >= 0.8);
 assert.ok(C.titleScore('Chapitre 3 - Méthodologie et terrain', 'Méthodologie et terrain') >= 0.95);
 assert.ok(C.titleScore('Revue de la littérature', 'Cadre théorique') < 0.3);
+assert.equal(C.titleScore('Chapitre 2 : Méthodologie', 'Méthodologie et terrain'), 0.75, 'la numérotation d\'un côté, un titre plus long de l\'autre');
+assert.ok(C.titleScore('Chapitre 2 : Méthodologie', 'Chapitre 2 : Résultats') < 0.55);
+for (const t of ['Bibliographie', 'VI. Bibliographie générale', 'Remerciements', 'Table des matières', 'Annexe A : guide d\'entretien', 'Résumé']) assert.equal(C.isSidePart(t), true, t);
+for (const t of ['Introduction', 'Les sources du droit', 'Notes de terrain : une méthode', 'Résultats']) assert.equal(C.isSidePart(t), t.startsWith('Notes'), t);
 
 // Répartition
 assert.deepEqual(C.distribute(10, [1, 1, 1]), [4, 3, 3]);
@@ -2202,6 +2206,15 @@ console.log('work.js, humour.js : types d\'écrit OK');
   assert.deepEqual(chs.map(c => c.title), ['', 'Introduction', 'Méthode'], 'le titre de l\'ouvrage n\'est pas un chapitre');
   assert.deepEqual(chs[1].doc.content.map(b => [b.type, b.attrs.level || 0]), [['paragraph', 0], ['heading', 1], ['paragraph', 0]]);
   assert.equal(P.asChapters([p(t('seul'))]).length, 1);
+  // Le titre de l'ouvrage (style « Titre » de Word, niveau 0) n'est pas un chapitre, même suivi d'un long texte ou écrit sur deux lignes
+  const H = (level, s) => ({ type: 'heading', attrs: { level, id: null, align: null }, content: [t(s)] });
+  const whole = [H(0, 'Les ponts'), H(0, 'suspendus'), p(t('Mémoire de Camille')), H(1, 'Introduction'), p(t('un')), H(1, 'Terrain'), p(t('deux'))];
+  const underTitle = P.asChapters(P.bookTitle(whole));
+  assert.deepEqual(underTitle.map(c => c.title), ['', 'Introduction', 'Terrain']);
+  assert.equal(P.asChapter(P.bookTitle([...whole.slice(0, 3), H(1, 'Seul'), p(t('x'))])).title, 'Les ponts suspendus');
+  // Employé pour chaque chapitre, c'est un titre comme les autres
+  assert.deepEqual(P.asChapters(P.bookTitle([H(0, 'Un'), p(t('a')), H(0, 'Deux'), p(t('b')), H(0, 'Trois'), p(t('c'))])).map(c => c.title), ['Un', 'Deux', 'Trois']);
+  assert.deepEqual(P.bookTitle([H(1, 'Un')]), [H(1, 'Un')]);
   const single = P.asChapter([h(2, 'Titre du chapitre'), p(t('a')), h(3, 'Partie'), p(t('b'))]);
   assert.equal(single.title, 'Titre du chapitre');
   assert.deepEqual(single.doc.content.map(b => b.type + (b.attrs.level || '')), ['paragraph', 'heading1', 'paragraph']);
@@ -2864,6 +2877,9 @@ console.log('paper.js : polices, couleurs, images OK');
   const left = many.filter(v => !T.thinVersions(many, t0).includes(v.id));
   assert.equal(left.length, T.MAX_VERSIONS);
   assert.equal(left.filter(v => v.k === 'save').length, 20, 'les enregistrements partent en dernier');
+  // Une version prise avant un passage retiré garde sa place à côté de celle de la même heure, puis du même jour : elle seule contient ce passage
+  const twice = [['cut', 5 * HOUR], ['save', 5 * HOUR + 60000], ['cut', 60 * HOUR], ['auto', 60 * HOUR + 60000], ['auto', 60 * HOUR + 120000]].map(([k, age], i) => ({ id: 'x' + String(i).padStart(8, '0'), t: t0 - age, w: 1, n: '', k }));
+  assert.deepEqual(T.thinVersions(twice, t0), [twice[4].id]);
 }
 console.log('images.js : images des textes OK');
 

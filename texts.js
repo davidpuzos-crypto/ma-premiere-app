@@ -43,7 +43,8 @@ const DAY = 24 * HOUR;
 /**
  * Les versions à retirer pour que l'historique reste lisible et léger : tout sur deux heures, une par heure sur la
  * journée, une par jour sur deux semaines, une par semaine ensuite. Dans chaque tranche, une version gardée avec le
- * bouton « Enregistrer » passe avant une version automatique. Les versions nommées restent.
+ * bouton « Enregistrer » passe avant une version automatique. Les versions nommées restent. Celles prises avant un passage
+ * retiré ont leurs propres tranches pendant deux semaines : elles seules contiennent encore ce passage.
  */
 export function thinVersions(list, now = Date.now(), cap = MAX_VERSIONS) {
   const drop = new Set();
@@ -52,7 +53,8 @@ export function thinVersions(list, now = Date.now(), cap = MAX_VERSIONS) {
   for (const v of auto) {
     const age = now - v.t;
     if (age < 2 * HOUR) continue;
-    const slot = age < DAY ? 'h' + Math.floor(v.t / HOUR) : age < 14 * DAY ? 'j' + Math.floor(v.t / DAY) : 's' + Math.floor(v.t / (7 * DAY));
+    const own = v.k === 'cut' ? 'c' : '';
+    const slot = age < DAY ? own + 'h' + Math.floor(v.t / HOUR) : age < 14 * DAY ? own + 'j' + Math.floor(v.t / DAY) : 's' + Math.floor(v.t / (7 * DAY));
     if (seen.has(slot)) drop.add(v.id); else seen.add(slot);
   }
   // Plafond : les plus anciennes versions automatiques partent d'abord, puis les enregistrements, puis les plus anciennes tout court
@@ -66,7 +68,7 @@ export function thinVersions(list, now = Date.now(), cap = MAX_VERSIONS) {
 
 const cleanVers = list => (Array.isArray(list) ? list : [])
   .filter(v => v && typeof v.id === 'string' && /^[a-z0-9]{6,24}$/.test(v.id) && Number.isFinite(v.t))
-  .map(v => ({ id: v.id, t: v.t, w: Math.max(0, Math.round(Number(v.w) || 0)), n: typeof v.n === 'string' ? v.n.slice(0, 80) : '', k: ['named', 'save', 'auto', 'open', 'restore', 'import', 'other'].includes(v.k) ? v.k : 'auto' }))
+  .map(v => ({ id: v.id, t: v.t, w: Math.max(0, Math.round(Number(v.w) || 0)), n: typeof v.n === 'string' ? v.n.slice(0, 80) : '', k: ['named', 'save', 'auto', 'open', 'cut', 'restore', 'import', 'other'].includes(v.k) ? v.k : 'auto' }))
   .slice(0, 200);
 
 const mergeVers = (a, b) => {
@@ -262,8 +264,8 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
 
   const versions = ch => load(ch).then(rec => cleanVers(rec && rec.vers));
 
-  /** Garde dans l'historique une copie d'un texte donné (ce qui était à l'écran quand le compte a pris le dessus). */
-  const keep = (ch, doc, w, name) => addVersion(ch, versionOf(now(), w, name, 'other'), JSON.stringify(cleanDoc(doc)));
+  /** Garde dans l'historique une copie d'un texte donné (à l'écran quand le compte a pris le dessus, ou d'avant un passage retiré). */
+  const keep = (ch, doc, w, name, kind = 'other') => addVersion(ch, versionOf(now(), w, name, kind), JSON.stringify(cleanDoc(doc)));
 
   /** Le texte d'une version : sur l'appareil, sinon dans le compte. */
   async function version(ch, id) {

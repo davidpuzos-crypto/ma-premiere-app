@@ -778,6 +778,11 @@ export function normalizeTitle(s) {
   return cleanPunct(t);
 }
 
+// Ce qui entoure le texte sans en être un chapitre (titres normalisés : minuscules, sans accents)
+const SIDE_PART = /^(bibliograph|references|sources\b|annexe|appendi|table des|sommaire|index\b|remerciement|acknowledg|resume\b|abstract|glossaire|liste des|sigles|abreviation|dedicace|avant propos|preface|notes\b)/;
+/** Bibliographie, sommaire, annexes, remerciements… : une partie laissée de côté par défaut quand un document fait le plan. */
+export const isSidePart = title => SIDE_PART.test(normalizeTitle(title));
+
 /** Titre normalisé AVEC la numérotation (pour distinguer « Article 1 » et « Article 2 »). */
 export function normalizeFull(s) { return cleanPunct(basicNorm(s)); }
 
@@ -790,11 +795,10 @@ export function titleScore(a, b) {
   if (!fa || !fb) return 0;
   if (fa === fb) return 1;
   if (ka && ka === kb) return 0.95;
-  const ta = new Set(tokens(fa)), tb = new Set(tokens(fb));
-  const [small, big] = ta.size <= tb.size ? [ta, tb] : [tb, ta];
-  const contained = small.size > 0 && [...small].every(t => big.has(t)) && [...small].some(t => t.length >= 4);
-  if (contained) return 0.8;
+  const within = (x, y) => { const [small, big] = x.size <= y.size ? [x, y] : [y, x]; return small.size > 0 && [...small].every(t => big.has(t)) && [...small].some(t => t.length >= 4); };
+  if (within(new Set(tokens(fa)), new Set(tokens(fb)))) return 0.8;
   const sa = new Set(tokens(ka)), sb = new Set(tokens(kb));
+  if (within(sa, sb)) return 0.75;               // « Chapitre 2 : Méthodologie » et « Méthodologie et terrain »
   const inter = [...sa].filter(t => sb.has(t)).length;
   const union = new Set([...sa, ...sb]).size;
   return union ? (inter / union) * 0.9 : 0;

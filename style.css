@@ -1442,6 +1442,8 @@ html.kb :is(.tabbar, .fab, #iosInstallBanner) { display: none; }
 ============================================================ */
 #toastBox { position: fixed; left: calc(50% + var(--side-w) / 2); bottom: 24px; z-index: 9000; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; width: max-content; max-width: calc(100vw - var(--side-w) - 40px); pointer-events: none; }
 body.signed-out #toastBox { left: 50%; max-width: calc(100vw - 28px); }
+body:has(.modal-overlay:not(.hidden)) #toastBox { top: 20px; bottom: auto; }        /* une fenêtre est ouverte : ses boutons sont en bas */
+body.wr-open #toastBox { bottom: 58px; }        /* au-dessus de la ligne des mots et des pages */
 /* Un message ne bloque jamais le bouton qu'il recouvre : seul le sien se touche */
 .toast { pointer-events: none; display: flex; align-items: center; gap: 10px; max-width: 480px; padding: 11px 14px; border-radius: var(--r); background: var(--ink); color: var(--cream); line-height: 1.4; box-shadow: var(--shadow); animation: toastIn .22s var(--ease); }
 .toast > .ic { color: var(--saf-300); }
@@ -1624,8 +1626,8 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   body:is(.fab-hidden, .fab-away, .view-promo, .view-agenda) .fab { opacity: 0; transform: translateY(16px); pointer-events: none; }
   body.has-ios-banner .fab { bottom: calc(150px + env(safe-area-inset-bottom)); }
   #toastBox { left: 50%; bottom: calc(134px + env(safe-area-inset-bottom)); width: calc(100vw - 24px); max-width: none; align-items: stretch; }
-  /* Au plus bas quand le bouton flottant n'est pas là : plus haut, le message couvrirait le bouton du jour */
-  body:is(.fab-hidden, .no-plan, .view-promo, .view-agenda):not(.has-ios-banner) #toastBox { bottom: calc(74px + env(safe-area-inset-bottom)); }
+  /* Au plus bas quand rien ne flotte à cet endroit (ni « +1 page », ni la pastille du chrono) : plus haut, le message couvrirait le bouton du jour */
+  body:is(.fab-hidden, .no-plan, .view-promo, .view-agenda):not(.has-ios-banner):where(:not(:has(.chrono-pill:not(.hidden)))) #toastBox { bottom: calc(74px + env(safe-area-inset-bottom)); }
   body.signed-out #toastBox { bottom: 20px; }
   /* Une fenêtre s'ouvre par le bas : le message passe en haut, il cacherait son titre ou ses boutons */
   body:has(.modal-overlay:not(.hidden)) #toastBox { top: calc(12px + env(safe-area-inset-top)); bottom: auto; }

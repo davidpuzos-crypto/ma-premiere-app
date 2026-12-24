@@ -318,7 +318,7 @@ export function createDefis(ctx) {
       wr.setAttribute('aria-label', typo(on ? `${act}. ${text}` : act));
       wr.title = act;
       // En plein écran (téléphone), le temps est sous le titre du texte et un filet avance sous la barre
-      $('wrChapC').textContent = on ? `${typo(text)} · ` : '';
+      $('wrChapC').textContent = on ? `${typo(text.replace('moins d\'une minute', `<${NB}1${NB}min`))} · ` : '';      // la place y est comptée
       $('wrGoal').style.setProperty('--part', on ? clamp(k.secs / k.goal, 0, 1).toFixed(3) : '0');
     }
     ctx.title(!on ? '' : k.phase === 'work' ? `${said(k.secs)} sur ${said(k.goal)}` : k.phase === 'rest' ? 'Pause' : 'Chrono en pause');

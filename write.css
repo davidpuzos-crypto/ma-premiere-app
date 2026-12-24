@@ -386,6 +386,13 @@ body.wr-focus .wr-status:is(:hover, :focus-within) > * { opacity: 1; }
 .wr-opt:has(input:checked) { border-color: var(--teal-600); background: var(--teal-100); }
 .wr-opt input { width: 18px; height: 18px; margin-top: 2px; flex: none; accent-color: var(--teal-600); }
 .wr-opt-d { display: block; margin-top: 3px; font-size: var(--f-sm); color: var(--ink-2); }
+/* Les chapitres trouvés dans le fichier, sous « Un texte par chapitre » */
+.wr-parts { max-height: min(38vh, 300px); margin: -2px 0 4px; padding: 2px 13px; list-style: none; overflow-y: auto; border: 1px solid var(--line); border-radius: 9px; }
+.wr-parts li + li { border-top: 1px solid var(--line); }
+.wr-parts label { display: flex; align-items: flex-start; gap: 10px; padding: 9px 0; font-size: var(--f); line-height: 1.4; cursor: pointer; }
+.wr-parts input { flex: none; width: 18px; height: 18px; margin-top: 2px; accent-color: var(--teal-600); }
+.wr-parts small { display: block; font-size: var(--f-sm); color: var(--ink-3); }
+.wr-opts:has(input[value="split"]:not(:checked)) .wr-parts { display: none; }
 .wr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
 .wr-grid .form-group:last-child { grid-column: 1 / -1; }
 .wr-check { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 10px; font-size: var(--f); line-height: 1.4; cursor: pointer; }
@@ -416,6 +423,8 @@ html.wr-full .wr {
 }
 /* Un message passe sous la première ligne : en bas, il cacherait la barre d'outils et ce qu'on écrit */
 html.wr-full #toastBox { left: 50%; top: calc(var(--vv-top, 0px) + 60px + env(safe-area-inset-top)); bottom: auto; }
+/* Une question est posée au-dessus du texte : c'est elle qu'on lit, le message passe en bas, au-dessus de la barre d'outils */
+html.wr-full:has(#wrBanner:not(.hidden)) #toastBox { top: calc(var(--vv-top, 0px) + var(--vv-h, 100dvh) - 66px); transform: translate(-50%, -100%); }
 html.wr-full .wr-top { position: relative; flex: none; margin: 0; padding: 6px var(--side); }
 html.wr-full .wr-top::after { left: 0; right: 0; }
 html.wr-full .wr-scroll { display: flex; flex-direction: column; position: relative; flex: 1 1 0; min-height: 0; padding: 0 var(--side); overflow: hidden auto; overscroll-behavior: contain; }
