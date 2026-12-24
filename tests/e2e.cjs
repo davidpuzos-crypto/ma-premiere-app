@@ -8221,6 +8221,17 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const caret = await page.evaluate(() => { const r = getSelection().getRangeAt(0).getBoundingClientRect(); return [r.top, r.bottom]; });
     const [head, tools] = [await boxOf(page, '#wrTop .wr-line'), await boxOf(page, '#wrTools')];
     assert.ok(caret[0] >= head.bottom - 1 && caret[1] <= tools.top + 1, `ligne ${caret} entre ${head.bottom} et ${tools.top}`);
+    // Un message ne cache ni la ligne en cours, ni les outils
+    const said = async how => {
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+      await how();
+      await page.waitForSelector('#toastBox .toast');
+      await page.waitForTimeout(300);
+      return boxOf(page, '#toastBox .toast');
+    };
+    const high = await said(() => page.tap('#wrSave'));
+    assert.ok(high.top >= head.bottom - 1 && high.bottom <= caret[0] + 1, `message ${JSON.stringify(high)}, ligne à ${caret[0]}`);
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
 
     // 2. Un panneau s'ouvre dans la place qui reste, sans rien cacher de lui-même
     await page.tap('#wrTools [data-tool="insert"]');
@@ -8261,6 +8272,19 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.ok(pagesIn(after, 'c1') >= pagesIn(before, 'c1') + 0.2, `chapitre : ${pagesIn(before, 'c1')} puis ${pagesIn(after, 'c1')} p.`);
     near(dayOf(after), dayOf(before), 0.1, 'la photo n\'est pas une page écrite');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'rien ne déborde');
+
+    // 5. Une question est posée en haut du texte : tant qu'on la voit, le message passe sous elle, au-dessus des outils
+    await board(page, false);
+    await edChapter(page, 'Méthodologie');
+    await page.tap('#viewWrite .wr-text');
+    await page.keyboard.insertText(SENT.repeat(2));
+    await page.tap('#wrSave');
+    await page.waitForSelector('#wrBanner.ask');
+    await page.evaluate(() => { document.getElementById('wrScroll').scrollTop = 0; });
+    await page.waitForTimeout(150);
+    const [asks, bar] = [await boxOf(page, '#wrBanner'), await boxOf(page, '#wrTools')];
+    const low = await said(() => page.tap('#wrSave'));
+    assert.ok(asks.bottom > head.bottom && low.top >= asks.bottom - 1 && low.bottom <= bar.top + 1, `message ${JSON.stringify(low)}, question ${JSON.stringify(asks)}`);
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });

@@ -2486,6 +2486,9 @@ function toast(msg, type, opts = {}) {
     // Une nouvelle à peine affichée, chassée par le message du geste qui l'a provoquée : elle reprend sa place dans la file
     if (e._news && !opts.news && performance.now() - e._news.at < 500) { _news.unshift(e._news.n); clearTimeout(_newsT); _newsT = setTimeout(tellNext, 900); }
   });
+  // Éditeur en plein écran : le message se pose en haut, loin de la ligne que l'on écrit ; en bas tant qu'une question y est affichée
+  const ask = document.getElementById('wrBanner');
+  box.classList.toggle('low', !!ask && ask.getBoundingClientRect().bottom > 60 + (window.visualViewport ? window.visualViewport.offsetTop : 0));
   const el = document.createElement('div');
   el.className = 'toast ' + (type || '');
   el.setAttribute('role', 'status');

@@ -427,8 +427,8 @@ html.wr-full .wr {
 }
 /* Un message passe sous la première ligne : en bas, il cacherait la barre d'outils et ce qu'on écrit */
 html.wr-full #toastBox { left: 50%; top: calc(var(--vv-top, 0px) + 60px + env(safe-area-inset-top)); bottom: auto; }
-/* Une question est posée au-dessus du texte : c'est elle qu'on lit, le message passe en bas, au-dessus de la barre d'outils */
-html.wr-full:has(#wrBanner:not(.hidden)) #toastBox { top: calc(var(--vv-top, 0px) + var(--vv-h, 100dvh) - 66px); transform: translate(-50%, -100%); }
+/* Une question est affichée au-dessus du texte : c'est elle qu'on lit, le message passe en bas, au-dessus de la barre d'outils (toast(), app.js) */
+html.wr-full #toastBox.low { top: calc(var(--vv-top, 0px) + var(--vv-h, 100dvh) - 66px); transform: translate(-50%, -100%); }
 html.wr-full .wr-top { position: relative; flex: none; margin: 0; padding: 6px var(--side); }
 html.wr-full .wr-top::after { left: 0; right: 0; }
 html.wr-full .wr-scroll { display: flex; flex-direction: column; position: relative; flex: 1 1 0; min-height: 0; padding: 0 var(--side); overflow: hidden auto; overscroll-behavior: contain; }
