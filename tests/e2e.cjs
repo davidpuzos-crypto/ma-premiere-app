@@ -10374,6 +10374,21 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForFunction(k => window.__fbStore.get(k).notes.length > 0, key);
     await page.waitForTimeout(300);
     assert.deepEqual((await stored(page, key)).notes.map(n => n.t), ['Ma note du soir.']);
+    // Une note partagée depuis le journal, elle, attend le réseau et part avec l'envoi suivant
+    await ctx.setOffline(true);
+    await page.click('.sidebar [data-view="these"]');
+    await page.evaluate(() => window.openLogModal());
+    await page.waitForSelector('#logModal:not(.hidden)');
+    await page.fill('#logNote', 'Note prise sans réseau.');
+    await page.check('#logShare');
+    await page.click('#logModal >> text=Enregistrer');
+    await page.waitForTimeout(300);
+    await ctx.setOffline(false);
+    await page.click('.sidebar [data-view="promo"]');
+    await page.fill('#promoText', 'De retour.');
+    await page.click('#promoCompose >> text=Publier');
+    await page.waitForFunction(k => window.__fbStore.get(k).notes.some(n => n.t === 'De retour.'), key);
+    assert.deepEqual((await stored(page, key)).notes.map(n => n.t), ['De retour.', 'Note prise sans réseau.', 'Ma note du soir.']);
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });

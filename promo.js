@@ -633,8 +633,13 @@ export function createPromo(ctx) {
     if (!v2()) {
       const t = cut(input.value, 240);
       if (!t) { input.focus(); return; }
+      const notes = me && me.notes;
       if (await addNote(t, 0)) { input.value = ''; ui.toast('Publié dans le fil de la promo.', 'success'); }
-      else ui.toast('Publication impossible pour le moment.', 'warn');
+      else {
+        // Annoncée comme refusée : elle ne partira pas plus tard. Une note du journal, elle, attend le réseau.
+        if (me) me = { ...me, notes };
+        ui.toast('Publication impossible pour le moment.', 'warn');
+      }
       return;
     }
     const text = cleanText(input.value, LIMITS.post);
@@ -688,12 +693,10 @@ export function createPromo(ctx) {
     }
     const t = cut(text, 240);
     if (!t || !me || available !== true) return false;
-    const before = me;
     me = { ...me, notes: [{ d: todayKey(), t, p: numIn(pages, 0, 99) }].concat(me.notes || []).slice(0, MAX_NOTES) };
     lastPublished = '';
     const ok = await publishNow();
     if (ok) render();
-    else if (me) me = before;             // annoncée comme refusée : elle ne partira pas plus tard
     return ok;
   }
 
