@@ -739,6 +739,9 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .today-next .ic { flex: none; color: var(--teal-600); }
 .today-next .ic:last-child { margin-left: auto; color: var(--ink-3); }
 .today-next:hover { color: var(--ink); }
+.today-next + .today-next { margin-top: 0; }
+#tdPromoTxt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+#tdPromoTxt b { font-weight: 600; color: var(--ink); }
 
 /* ============================================================
    7 bis. L'AGENDA — ce qui est écrit, ce qui est prévu (sur la page « Défis »)
@@ -1069,6 +1072,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .compose-stats { margin: 0; font-size: var(--f-sm); align-items: center; }
 .compose-stats input { margin-top: 0; }
 .compose-count { font-size: var(--f-xs); color: var(--ink-3); }
+.compose-as { min-width: 0; font-size: var(--f-sm); color: var(--ink-2); overflow-wrap: anywhere; }
 
 /* Fil ouvert : le champ, puis chaque publication, chacun sa carte */
 .open-feed { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
@@ -1269,6 +1273,7 @@ html.kb :is(.tabbar, .fab, #iosInstallBanner) { display: none; }
 .pm-adv summary, .docx-tips summary, .gdoc-how summary { cursor: pointer; font-weight: 600; color: var(--ink-2); }
 .pm-adv[open] summary { margin-bottom: 14px; }
 .pm-adv .form-hint { margin-bottom: 12px; }
+#ppMore { margin-bottom: 14px; }
 .pp-link { margin-top: 4px; }
 
 /* Confidentialité : une liste de définitions */
@@ -1728,6 +1733,8 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .promo-compose .tags { flex: 1 1 100%; gap: 4px; }
   .tag-btn { min-height: 34px; padding: 4px 9px; }
   .compose-stats { min-height: 42px; }
+  .compose-count { order: 1; }
+  .compose-as { order: 2; flex: 1 1 100%; max-width: calc(100% - 112px); }   /* le bouton « Publier » est à droite */
   #promoSend { grid-area: 2 / 3 / 3 / 4; align-self: end; }
   .post { padding: 16px 16px 2px; }
   /* La discussion prend tout l'écran, comme une conversation */

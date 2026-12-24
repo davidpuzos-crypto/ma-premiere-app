@@ -1995,6 +1995,7 @@ function renderToday(fc) {
   const { today, goal } = renderTodayFigures(fc);
   renderPrimary();
   renderNext(today);
+  renderPromoLine();
   return goal;
 }
 
@@ -2008,11 +2009,24 @@ function renderNext(today = todayKey()) {
   let line = defis.line();
   if (!line) {
     const nx = nextSession(state);
-    line = nx ? { icon: 'calendar', text: `Prochaine séance ${sayWhen(nx.day, today)} à ${fmtHour(nx.time)}` } : { icon: 'target', text: 'Se donner un défi : écrire un peu chaque jour' };
+    line = nx ? { icon: 'calendar', text: `Prochaine séance ${sayWhen(nx.day, today)} à ${fmtHour(nx.time)}` } : { icon: 'target', text: 'Se donner un défi d\'écriture' };
   }
   const text = typo(line.text);
   if (document.getElementById('tdNextTxt').textContent !== text) setText('tdNextTxt', text);
   document.getElementById('tdNextIc').setAttribute('href', `#i-${line.icon}`);
+}
+
+/** Ce qui s'est dit dans la promo depuis la dernière visite : une ligne, et seulement s'il y a du nouveau. Elle mène à la discussion. */
+function renderPromoLine() {
+  const line = promo.line();
+  const show = !!line && state.chapters.length > 0;
+  document.getElementById('tdPromo').classList.toggle('hidden', !show);
+  if (show) setHTML('tdPromoTxt', `<b>${esc(line.name)}</b>, dans la promo : ${esc(typo(line.text.replace(/\s+/g, ' ')))}`);
+}
+function openPromoLine() {
+  const line = promo.line();
+  setView('promo');
+  if (line) promo.act('talk', line.id);
 }
 
 /** Les chiffres du jour : la jauge, la phrase, la série, la semaine. Redessinés seuls pendant une séance en direct. */
@@ -2281,6 +2295,9 @@ function updateDueChips(fc) {
    ÉTAPES — quelques mots au bon moment, pas de feu d'artifice
    (sauf le jour où la dernière page est écrite).
 ============================================================ */
+/** Une belle étape se partage tout de suite, ou jamais : le geste est proposé dans le message, sans insister. */
+const SHARE_ACTION = { label: 'Partager', fn: () => openShareModal() };
+
 function checkMilestones(progress) {
   // Pas d'annonce (ni d'écriture) sur la base d'un cache local peut-être périmé :
   // on attend la confirmation du serveur (onServerSynced relance la vérification).
@@ -2291,7 +2308,7 @@ function checkMilestones(progress) {
   saveNow();
   const top = fresh[fresh.length - 1];           // plusieurs d'un coup (un document importé) : seule la plus haute se dit
   if (top === 100) launchConfetti(160);
-  announce(milestoneLine(top), 'success', { duration: 6500 });
+  announce(milestoneLine(top), 'success', { duration: 9000, action: SHARE_ACTION });
 }
 
 /** Objectif du jour atteint, paliers de série : une seule annonce par jour. */
@@ -2311,7 +2328,7 @@ function checkDailyGoal() {
   }
   if (streakStep) {
     lsSet(streakKey, '1');
-    announce(streakLine(s.count), 'success', { key: 'cheer', duration: 6000 });
+    announce(streakLine(s.count), 'success', s.count >= 7 ? { key: 'cheer', duration: 9000, action: SHARE_ACTION } : { key: 'cheer', duration: 6000 });
   }
   checkDefi();
 }
@@ -2391,13 +2408,11 @@ function tellNext() {
   if (_news.length) _newsT = setTimeout(tellNext, 900);
 }
 
-/** Charge un script externe à la demande (image de partage…). */
-function loadScript(src, integrity) {
+/** Charge une bibliothèque du site à la demande (image de partage). */
+function loadScript(src) {
   return new Promise((resolve, reject) => {
     const s = document.createElement('script');
     s.src = src;
-    if (integrity) { s.integrity = integrity; s.crossOrigin = 'anonymous'; }
-    s.referrerPolicy = 'no-referrer';
     s.onload = () => resolve();
     s.onerror = () => { s.remove(); reject(new Error('script')); };
     document.head.appendChild(s);
@@ -3346,7 +3361,11 @@ function _refreshChCard(ch) {
 const _modalReturn = {}; // l'élément qui avait le focus avant l'ouverture de chaque fenêtre
 
 /** Ouvre une fenêtre : le clavier (et les lecteurs d'écran) y entrent aussitôt. */
+/** Une nouvelle que l'on n'a pas demandée a été vue : elle ne suit pas dans la page ou la fenêtre d'après. */
+const dropNews = () => document.querySelectorAll('#toastBox .toast[data-news]').forEach(t => t.remove());
+
 function openModal(id) {
+  dropNews();
   const m = document.getElementById(id);
   if (m.classList.contains('hidden')) _modalReturn[id] = document.activeElement;
   m.classList.remove('hidden');
@@ -6184,7 +6203,7 @@ function initGlobalDrop() {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') { syncAll({ manual: false }); liveWake(); }
+  if (document.visibilityState === 'visible') { syncAll({ manual: false }); liveWake(); if (currentUser && _loaded) promo.refreshLine(); }
   else liveAway();
 });
 window.addEventListener('focus', () => { syncAll({ manual: false }); liveWake(); });
@@ -6475,8 +6494,7 @@ function initSortable() {
    L'image est préparée d'abord, puis partagée d'un geste :
    Safari exige que navigator.share() suive directement un clic.
 ============================================================ */
-const H2C_URL = 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js';
-const H2C_SRI = 'sha512-BNaRQnYJYiPSqHHDb58B0yaPfCu+Wgds8Gp/gU33kqBtgNS4tSPHuGibyoeqMV/TJlSKda6FXzoEyYGjTe+vXA==';
+const H2C_URL = './vendor/html2canvas/html2canvas.min.js';
 let _shareFormat = 'post';
 let _shareMode   = 'progress'; // 'progress' | 'bingo'
 let _shareBlob   = null;
@@ -6488,9 +6506,10 @@ function openShareModal(mode) {
   _shareMode = mode === 'bingo' ? 'bingo' : 'progress';
   setText('shareTitle', _shareMode === 'bingo' ? 'Partager ma grille' : 'Partager mon avancée');
   setText('shareSub', _shareMode === 'bingo'
-    ? 'Une image à publier en post ou en story. À comparer avec celles des autres : la grille est la même pour tout le monde.'
-    : 'Une image à publier en post ou en story. Seuls vos chiffres apparaissent, jamais votre sujet.');
+    ? 'Une image à envoyer à quelqu\'un ou à publier. La grille est la même pour tout le monde cette semaine.'
+    : 'Une image à envoyer à quelqu\'un ou à publier. Seuls vos chiffres apparaissent, jamais votre sujet.');
   document.getElementById('shareReport').classList.toggle('hidden', _shareMode === 'bingo');
+  document.getElementById('sharePromo').classList.toggle('hidden', _shareMode === 'bingo' || !(promo.hasFeed() && promo.canShare()));
   openModal('shareModal');
   setShareFormat(_shareFormat);
 }
@@ -6527,25 +6546,38 @@ function fillShareCard() {
   }));
 }
 
+/** Ce que l'appareil sait faire de l'image. Toujours deux boutons au plus : à l'ordinateur on la copie, au téléphone on l'envoie. */
+const SHARE_DO = {
+  download: ['Télécharger', 'download', 'downloadShareImage()'],
+  copy:     ['Copier l\'image', 'copy', 'copyShareImage()'],
+  native:   ['Partager…', 'share', 'shareNative()'],
+  retry:    ['Réessayer', 'redo', 'renderShareImage()'],
+  text:     ['Envoyer un message', 'send', 'shareMessage()'],
+};
+function shareButtons(names, ready = true) {
+  setHTML('shareActions', names.map((n, i) => {
+    const [label, ic, act] = SHARE_DO[n];
+    return `<button type="button" class="btn ${i === names.length - 1 ? 'btn-primary' : 'btn-neutral'}" data-share="${n}" onclick="${act}"${ready ? '' : ' disabled'}>${icon(ic, 'ic-sm')}${label}</button>`;
+  }).join(''));
+}
+function shareWays() {
+  const probe = new File([new Blob(['x'], { type: 'image/png' })], 'essai.png', { type: 'image/png' });
+  if (navigator.share && navigator.canShare && navigator.canShare({ files: [probe] })) return ['download', 'native'];
+  return window.ClipboardItem && navigator.clipboard && navigator.clipboard.write ? ['copy', 'download'] : ['download'];
+}
+
 async function renderShareImage() {
   const token = ++_shareToken;
   const preview = document.getElementById('sharePreview');
   preview.innerHTML = '<div class="spinner"></div>';
-  document.getElementById('shareDownloadBtn').disabled = true;
-  document.getElementById('shareNativeBtn').classList.add('hidden');
-  if (!window.html2canvas) {
-    // Chargé seulement au moment du partage : 200 Ko de moins à chaque ouverture de l'app
-    try { await loadScript(H2C_URL, H2C_SRI); }
-    catch {
-      if (token === _shareToken) preview.innerHTML = '<p class="share-err">Impossible de préparer l\'image : vérifiez votre connexion.</p>';
-      return;
-    }
-    if (token !== _shareToken) return;
-  }
-  const card = document.getElementById(_shareMode === 'bingo' ? 'bingoCard' : 'igPostCard');
-  if (_shareMode === 'bingo') fillBingoCard(); else fillShareCard();
-  card.classList.toggle('story', _shareFormat === 'story');
+  shareButtons(shareWays(), false);
   try {
+    // Chargé seulement au moment du partage : 200 Ko de moins à chaque ouverture de l'app
+    if (!window.html2canvas) await loadScript(H2C_URL);
+    if (token !== _shareToken) return;
+    const card = document.getElementById(_shareMode === 'bingo' ? 'bingoCard' : 'igPostCard');
+    if (_shareMode === 'bingo') fillBingoCard(); else fillShareCard();
+    card.classList.toggle('story', _shareFormat === 'story');
     await document.fonts.ready;
     await new Promise(r => setTimeout(r, 150));
     const h = _shareFormat === 'story' ? 1920 : 1080;
@@ -6553,18 +6585,18 @@ async function renderShareImage() {
       width: 1080, height: h, scale: 1, useCORS: true, backgroundColor: '#122423', logging: false,
     });
     const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
-    if (token !== _shareToken || !blob) return; // un autre format a été demandé entre-temps
+    if (token !== _shareToken) return; // un autre format a été demandé entre-temps
+    if (!blob) throw new Error('image vide');
     _shareBlob = blob;
     if (_shareUrl) URL.revokeObjectURL(_shareUrl);
     _shareUrl = URL.createObjectURL(blob);
     preview.innerHTML = `<img src="${_shareUrl}" alt="Aperçu de l'image à partager" class="${_shareFormat}">`;
-    document.getElementById('shareDownloadBtn').disabled = false;
-    const file = new File([blob], shareFileName(), { type: 'image/png' });
-    const canShare = !!(navigator.canShare && navigator.canShare({ files: [file] }));
-    document.getElementById('shareNativeBtn').classList.toggle('hidden', !canShare);
+    shareButtons(shareWays());
   } catch (err) {
-    console.error('html2canvas error:', err);
-    if (token === _shareToken) preview.innerHTML = '<p class="share-err">L\'image n\'a pas pu être préparée.</p>';
+    console.error('Image à partager :', err);
+    if (token !== _shareToken) return;
+    preview.innerHTML = '<p class="share-err">L\'image n\'a pas pu être préparée. Réessayez, ou envoyez le même message en mots.</p>';
+    shareButtons(['text', 'retry']);
   }
 }
 
@@ -6573,23 +6605,61 @@ function shareFileName() {
   return `${base}${_shareFormat === 'story' ? '-story' : ''}.png`;
 }
 
+/** Où j'en suis, en une phrase : des chiffres, jamais le sujet. */
+function progressText() {
+  const { total, written } = totals();
+  if (!(total > 0 && written > 0)) return `Je commence ${W().myl}.`;
+  return typo(`J'en suis à ${Math.min(100, Math.round(written / total * 100))} % de ${W().myl} : ${fmt1(written)} ${pageWord(written)} sur ${fmt1(total)}.`);
+}
+/** Le message qui accompagne l'image, ou qui part sans elle. */
+const shareText = () => (_shareMode === 'bingo'
+  ? `Mon ${bingoTitle().replace(/^Le /, '')} de la semaine. Le vôtre : ${APP_URL}`
+  : `${progressText()} Je suis mon avancée avec Le Journal de Bord : ${APP_URL}`);
+
 function downloadShareImage() {
   if (!_shareBlob) return;
   downloadBlob(_shareBlob, shareFileName());
-  toast('Image téléchargée. Il ne reste qu\'à la publier.', 'success');
+  toast('Image téléchargée. Il ne reste qu\'à l\'envoyer ou à la publier.', 'success');
+}
+
+async function copyShareImage() {
+  if (!_shareBlob) return;
+  try {
+    await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': _shareBlob })]);
+    toast('Image copiée : collez-la dans votre message.', 'success');
+  } catch (e) {
+    console.warn(e);
+    toast('La copie est refusée par ce navigateur : téléchargez l\'image.', 'warn');
+  }
 }
 
 async function shareNative() {
   if (!_shareBlob) return;
   const file = new File([_shareBlob], shareFileName(), { type: 'image/png' });
-  const text = _shareMode === 'bingo'
-    ? `Mon ${bingoTitle().replace(/^Le /, '')} de la semaine. Le vôtre : ${APP_URL}`
-    : `J'avance dans ${W().myl} avec Le Journal de Bord : ${APP_URL}`;
   try {
-    await navigator.share({ files: [file], text });
+    await navigator.share({ files: [file], text: shareText() });
   } catch (e) {
     if (e && e.name !== 'AbortError') { console.warn(e); downloadShareImage(); }
   }
+}
+
+/** Sans image : le message part par le menu de partage du téléphone, ou se copie. */
+async function shareMessage() {
+  const text = shareText();
+  if (navigator.share) {
+    try { await navigator.share({ text }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  try { await navigator.clipboard.writeText(text); toast('Message copié : collez-le où vous voulez.', 'success'); }
+  catch { toast('La copie est refusée par ce navigateur.', 'warn'); }
+}
+
+/** « Le dire à la promo » : le message est posé dans le champ, avec l'avancée jointe ; rien ne part sans relecture. */
+function tellPromo() {
+  const same = shownProject().id === _proj;      // l'avancée jointe est celle du projet montré dans la promo
+  const text = progressText();
+  closeModal('shareModal');
+  setView('promo');
+  promo.draft(text, 'victoire', same);
 }
 
 /* ============================================================
@@ -6698,6 +6768,7 @@ function setView(v, direct = false, quiet = false) {
   // Déjà là : l'onglet ramène à la liste des textes
   if (next === 'write' && _view === 'write' && _writer && !direct) { closeMenu(); _writer.act('library'); return; }
   const before = _view;
+  if (before !== next) dropNews();
   _view = next;
   document.getElementById('viewThese').classList.toggle('hidden', _view !== 'these');
   document.getElementById('viewPromo').classList.toggle('hidden', _view !== 'promo');
@@ -6715,7 +6786,7 @@ function setView(v, direct = false, quiet = false) {
   window.scrollTo(0, 0);
   _arriving = _view === 'write' && before !== 'write';
   if (!quiet && before !== _view) notePlace(_view === 'write' && direct ? TEXT_HASH : VIEW_HASH[_view], true);
-  if (_view === 'promo') promo.open();
+  if (_view === 'promo') promo.open(); else promo.refreshLine();
   if (_view === 'agenda') { const el = document.getElementById('viewAgenda'); agenda.mount(el); defis.mount(el); agenda.show(direct || ''); stickSide(); if (direct) agenda.reveal(); } else if (before === 'agenda') defis.leave();
   if (_view === 'write') openWriter(direct);
   else if (leaving && _writer) _writer.hide().then(() => { if (_loaded) render(); }).catch(e => console.warn('Éditeur :', e));
@@ -7066,9 +7137,10 @@ const promo = createPromo({
     document.getElementById('logShareRow').classList.toggle('hidden', !(available && canShare));
     if (!available && _view === 'promo') setView('these');
     else if (available && _view === 'these' && location.hash === VIEW_HASH.promo) goPlace(VIEW_HASH.promo);
-    if (available && !member) introducePromo();
+    if (available && !member && !feed) introducePromo();      // le fil ouvert se présente tout seul, d'une ligne sur le tableau de bord
     if (_view === 'agenda') defis.render();      // « Le dire à la promo » n'attend que sa réponse
   },
+  onLine: () => renderPromoLine(),
 });
 
 /**
@@ -7408,7 +7480,7 @@ Object.assign(window, {
   // Données
   exportData, importData, confirmReset, deleteAccount,
   // Partage, bingo, bilan
-  openShareModal, setShareFormat, downloadShareImage, shareNative, printReport, togglePaceHow,
+  openShareModal, setShareFormat, renderShareImage, downloadShareImage, copyShareImage, shareNative, shareMessage, tellPromo, openPromoLine, printReport, togglePaceHow,
   openBingo, toggleBingo, shareBingo, openProjects,
   // La promo
   openPromoProfile: () => promo.openProfile(),

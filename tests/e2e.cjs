@@ -1892,7 +1892,7 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     await ctx.close();
 
     // Une période hors rédaction (colloque) : le rythme à tenir se recalcule, le jour est « off »
-    ({ ctx, page } = await newPage(browser, { user: { uid: 'u_vie2', email: 'vie2@example.com' }, store: { 'users/u_vie2/thesis/main': base() } }));
+    ({ ctx, page } = await newPage(browser, { user: { uid: 'u_vie2', email: 'vie2@example.com' }, store: { 'users/u_vie2/thesis/main': { ...base(), sessionsOn: true } } }));
     await page.goto(BASE);
     await page.waitForSelector('.chapter-card');
     const paceBefore = await page.textContent('#paceNeed');
@@ -2244,7 +2244,16 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     await page.waitForSelector('#calendarModal:not(.hidden)');
     const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#calFile')]);
     const ics = fs.readFileSync(await dl.path(), 'utf8');
-    assert.equal((ics.match(/BEGIN:VEVENT/g) || []).length, 1 + 1, 'les séances et le dépôt : le reste se coche');
+    assert.equal((ics.match(/BEGIN:VEVENT/g) || []).length, 1, 'le dépôt seul : aucune séance n\'a été demandée, et le reste se coche');
+    // Les échéances des chapitres seules : le fichier les contient, Google non
+    await page.click('#calDlRow input');
+    assert.equal(await page.isVisible('#calPick'), false);
+    await page.click('#calOpts summary');
+    await page.check('#calIncChapters');
+    assert.ok(await page.isVisible('#calFile'));
+    assert.equal(await page.isVisible('#calGoogle'), false);
+    const [dl2] = await Promise.all([page.waitForEvent('download'), page.click('#calFile')]);
+    assert.match(fs.readFileSync(await dl2.path(), 'utf8'), /BEGIN:VEVENT/);
     await page.click('#calendarModal >> text=Fermer');
     await backHome(page);
     await page.evaluate(() => { window.print = () => { window.__printed = true; }; });
@@ -2518,6 +2527,9 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     await page.click('#promoModal >> text=Au hasard');
     assert.notEqual(await page.inputValue('#ppName'), proposed);
     await page.fill('#ppName', '  Plan   B  ');
+    // Un pseudonyme suffit pour entrer : le reste est facultatif, et replié
+    assert.equal(await page.isVisible('#ppField'), false);
+    await page.click('#ppMore summary');
     await page.fill('#ppField', 'Histoire');
     await page.selectOption('#ppYear', '3');
     await page.screenshot({ path: path.join(SHOTS, '3-01-rejoindre.png') });
@@ -2711,7 +2723,7 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     await a.page.waitForSelector('#sharePreview img', { timeout: 20000 });
     assert.match(await a.page.textContent('#shareTitle'), /grille/);
     assert.match(await a.page.textContent('#bcScore'), /3 cases sur 9 · bingo/);
-    const [dl] = await Promise.all([a.page.waitForEvent('download'), a.page.click('#shareDownloadBtn')]);
+    const [dl] = await Promise.all([a.page.waitForEvent('download'), a.page.click('#shareActions [data-share="download"]')]);
     assert.equal(dl.suggestedFilename(), 'bingo-du-doctorant.png');
     assert.ok(fs.statSync(await dl.path()).size > 20000);
     assert.deepEqual(a.page._errors, []);
@@ -2885,6 +2897,8 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     await page.waitForSelector('#promoModal:not(.hidden)');
     assert.deepEqual((await stored(page, `posts/${ids.P1}`)).r, { b1: 'b' });
     assert.ok(await page.isVisible('#ppCharterRow'));
+    assert.equal(await page.isVisible('#ppBioGroup'), false, 'la présentation est facultative : repliée');
+    await page.click('#ppMore summary');
     assert.ok(await page.isVisible('#ppBioGroup'));
     assert.equal(await page.isVisible('#ppYearGroup'), false, 'pas d\'année de thèse pour un mémoire');
     assert.equal(await page.textContent('#ppKind'), 'Mémoires');
@@ -2919,7 +2933,12 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
 
     // Publier : un texte sur deux lignes, une étiquette, mon avancée jointe
     await page.fill('#promoText', 'Première question :\nvous relisez à voix haute <i>?</i>');
-    assert.match(await plain(page, '#promoCount'), /^54 \/ 600$/);
+    assert.equal(await plain(page, '#promoAs'), 'Publié sous le nom Plan B', 'on voit sous quel nom on parle');
+    assert.equal(await page.isVisible('#promoCount'), false, 'le compteur n\'apparaît que près de la limite');
+    await page.fill('#promoText', 'x'.repeat(480));
+    assert.match(await plain(page, '#promoCount'), /^480 \/ 600$/);
+    assert.ok(await page.isVisible('#promoCount'));
+    await page.fill('#promoText', 'Première question :\nvous relisez à voix haute <i>?</i>');
     await page.click('#promoTags >> text=Question');
     assert.equal(await page.getAttribute('#promoTags [data-tag="question"]', 'aria-pressed'), 'true');
     await page.check('#promoStats');
@@ -2951,8 +2970,7 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     assert.equal(await page.inputValue('#promoText'), 'Et une deuxième aussitôt');
     await page.fill('#promoText', '');
 
-    // Réagir : un cœur, que l'on retire du même geste
-    await page.click(heart(ids.P1));
+    // Le cœur donné avant de s'inscrire a été posé aussitôt après ; on le retire et on le remet du même geste
     await page.waitForSelector(heart(ids.P1) + '.on');
     assert.equal(await plain(page, heart(ids.P1)), '2');
     assert.equal(await page.getAttribute(heart(ids.P1), 'aria-pressed'), 'true');
@@ -3141,6 +3159,188 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     assert.equal(await page.isVisible('#promoCompose'), false);
     assert.deepEqual(page._errors, []);
     await ctx.close();
+  });
+
+  /* ------------------------------------------------------------ */
+  await test('Promo, premiers pas : une ligne sur le tableau de bord s\'il y a du nouveau, et le geste reprend une fois inscrit', async () => {
+    const day = 864e5;
+    const visit = async (uid, extra = {}, seen = 0) => {
+      const { ids, store } = feedStore();
+      const s = { [`users/${uid}/thesis/main`]: clone(V1_DOC), ...store };
+      for (const [k, v] of Object.entries(extra)) { const key = k.replace(/P(\d)/, (_, n) => ids['P' + n]); if (v === null) delete s[key]; else s[key] = { ...(s[key] || {}), ...v }; }
+      const o = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: `${uid}@example.com` }, store: s, config: { promo: true, social: true } });
+      if (seen) await o.ctx.addInitScript(([k, t]) => { if (!localStorage.getItem(k)) localStorage.setItem(k, String(t)); }, [`jdb_fil_vu_${uid}`, Date.now() - seen]);
+      await o.page.goto(BASE);
+      await o.page.waitForSelector('.chapter-card');
+      return { ...o, ids };
+    };
+    const lineOf = async (uid, extra, seen) => {
+      const { ctx, page } = await visit(uid, extra, seen);
+      await page.waitForTimeout(700);
+      const text = (await page.isVisible('#tdPromo')) ? await plain(page, '#tdPromoTxt') : null;
+      assert.deepEqual(page._errors, []);
+      await ctx.close();
+      return text;
+    };
+    // Ce qui s'est dit depuis ma visite, d'abord chez ceux qui écrivent la même chose que moi ; sinon, rien
+    const lines = await Promise.all([
+      lineOf('l_these'),
+      lineOf('l_memoire', { 'users/l_memoire/thesis/main': { version: 2, workType: 'memoire' } }),
+      lineOf('l_vu', {}, 60e3),
+      lineOf('l_masque', { 'users/l_masque/social/main': { muted: { a1: 'Hypothèse Fragile' } } }),
+      lineOf('l_moi', { 'posts/P1': { uid: 'l_moi' }, 'posts/P2': null, 'posts/P3': null }),
+      lineOf('l_vieux', { 'posts/P1': null, 'posts/P2': null, 'posts/P3': null, [`posts/${pid(20 * day, 'dddddddd')}`]: { v: 1, uid: 'a1', name: 'Hypothèse Fragile', kind: 'these', tag: '', t: 'Une nouvelle du mois dernier.', at: ts(20 * day), r: {}, nc: 0 } }),
+    ]);
+    assert.deepEqual(lines, [
+      'Hypothèse Fragile, dans la promo : Chapitre 3 envoyé à ma direction. On respire.',
+      'Marge à gauche, dans la promo : Vous numérotez vos annexes comment ?',
+      null,
+      'Marge à gauche, dans la promo : Vous numérotez vos annexes comment ?',
+      null,
+      null,
+    ]);
+
+    // De la ligne à la discussion, de la discussion à l'inscription, et la réponse s'écrit aussitôt
+    const { ctx, page, ids } = await visit('u_pas');
+    const signUp = async name => {
+      await page.waitForSelector('#promoModal:not(.hidden)');
+      assert.equal(await page.isVisible('#ppField'), false, 'un pseudonyme suffit : le reste est replié');
+      if (name) await page.fill('#ppName', name);
+      await page.check('#ppCharter');
+      await page.tap('#ppSave');
+      await page.waitForSelector('#promoModal.hidden', { state: 'attached' });
+    };
+    await page.waitForSelector('#tdPromo:not(.hidden)');
+    assert.ok(!/Personne ne vous voit/.test((await toasts(page)).join('|')), 'le fil se présente tout seul : pas de message en plus');
+    await page.tap('#tdPromo');
+    await page.waitForSelector('#talkModal:not(.hidden)');
+    assert.equal(await plain(page, '#tkJoin'), 'Rejoignez la promo pour répondre.');
+    assert.equal(await page.isVisible('#tkForm'), false);
+    // Refermer sans rejoindre n'engage à rien
+    await page.tap('#tkJoin button');
+    await page.waitForSelector('#promoModal:not(.hidden)');
+    await page.tap('#promoModal >> text=Annuler');
+    assert.equal(await stored(page, 'profiles/u_pas'), undefined);
+    assert.ok(await page.isVisible('#tkJoin'));
+    await page.tap('#tkJoin button');
+    await signUp('Plan B');
+    assert.ok(await page.isVisible('#tkForm'), 'la discussion est restée ouverte, le champ est là');
+    assert.equal(await page.isVisible('#tkJoin'), false);
+    await page.fill('#tkText', 'Ça donne du courage.');
+    await page.tap('.tk-send');
+    await page.waitForFunction(() => /Ça donne du courage/.test(document.getElementById('tkReplies').textContent));
+    // La ligne a fait son office : elle s'en va
+    await page.evaluate(() => { closeModal('talkModal'); setView('these'); });
+    await page.waitForTimeout(500);
+    assert.equal(await page.isVisible('#tdPromo'), false);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+
+    // Un cœur, un abonnement : posés après l'inscription, oubliés si l'on renonce
+    const b = await visit('u_coeur');
+    await b.page.evaluate(() => setView('promo'));
+    await b.page.waitForSelector(heart(b.ids.P1));
+    await b.page.tap(heart(b.ids.P1));
+    await b.page.waitForSelector('#promoModal:not(.hidden)');
+    await b.page.waitForSelector('.toast >> text=votre cœur sera posé ensuite');
+    await b.page.tap('#promoModal >> text=Annuler');
+    await b.page.evaluate(() => openPromoProfile());
+    await b.page.waitForSelector('#promoModal:not(.hidden)');
+    await b.page.check('#ppCharter');
+    await b.page.tap('#ppSave');
+    await b.page.waitForSelector('#promoModal.hidden', { state: 'attached' });
+    await b.page.waitForTimeout(400);
+    assert.deepEqual((await stored(b.page, `posts/${b.ids.P1}`)).r, { b1: 'b' }, 'le geste abandonné ne revient pas plus tard');
+    assert.deepEqual(b.page._errors, []);
+    await b.ctx.close();
+    const c = await visit('u_garde');
+    await c.page.evaluate(() => setView('promo'));
+    await c.page.waitForSelector(heart(c.ids.P1));
+    await c.page.tap(heart(c.ids.P1));
+    await c.page.waitForSelector('#promoModal:not(.hidden)');
+    await c.page.check('#ppCharter');
+    await c.page.tap('#ppSave');
+    await c.page.waitForSelector(heart(c.ids.P1) + '.on');
+    await c.page.waitForFunction(k => window.__fbStore.get(k).r.u_garde === 'b', `posts/${c.ids.P1}`);
+    assert.deepEqual(c.page._errors, []);
+    await c.ctx.close();
+  });
+
+  /* ------------------------------------------------------------ */
+  await test('Partager : l\'image ou le message, à l\'ordinateur et au téléphone, une panne rattrapée, « Le dire à la promo »', async () => {
+    const doc = clone(V1_DOC);
+    Object.assign(doc, { version: 2, trackedSince: addDays(TODAY, -20), activity: { [addDays(TODAY, -1)]: 2 }, milestones: { 25: true } });
+    doc.chapters[1].subsections[1].writtenPages = 30; doc.chapters[2].writtenPages = 1;         // 57 pages sur 115 : la suivante passe la moitié
+    const TEXT = 'J\'en suis à 50 % de ma thèse : 58 pages sur 115.';
+    const PUB = ' Je suis mon avancée avec Le Journal de Bord : https://lejournaldebord.org/';
+    const flat = t => t.replace(/[\u00A0\u202F]/g, ' ');
+    const ways = page => page.$$eval('#shareActions button', els => els.map(e => e.textContent));
+    const image = page => page.waitForSelector('#sharePreview img', { timeout: 25000 });
+    const member = uid => ({ [`users/${uid}/thesis/main`]: clone(doc), [`profiles/${uid}`]: fellow('Plan B', { v: 2, kind: 'these', cg: 1 }), ...feedStore().store });
+
+    const ordi = async () => {
+      const uid = 'u_part_o';
+      const { ctx, page } = await newPage(browser, { user: { uid, email: 'o@example.com' }, store: member(uid), config: { promo: true, social: true } });
+      await ctx.grantPermissions(['clipboard-read', 'clipboard-write']);
+      await page.goto(BASE);
+      await page.waitForSelector('.chapter-card');
+      // La moitié passée : le message propose de partager, et s'efface devant la fenêtre
+      await page.click('#tdPrimary');
+      const said = page.locator('.toast', { has: page.locator('text=Partager') });
+      await said.waitFor();
+      await said.locator('text=Partager').click();
+      await page.waitForSelector('#shareModal:not(.hidden)');
+      assert.equal(await said.count(), 0);
+      await image(page);
+      assert.deepEqual(await ways(page), ['Copier l\'image', 'Télécharger']);
+      await page.click('[data-share="copy"]');
+      await page.waitForSelector('.toast >> text=Image copiée');
+      assert.deepEqual(await page.evaluate(async () => (await navigator.clipboard.read()).flatMap(x => x.types)), ['image/png']);
+      const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-share="download"]')]);
+      assert.equal(dl.suggestedFilename(), 'mon-avancement-these.png');
+      assert.ok(!page._requests.some(u => /cdnjs|jsdelivr/.test(u)), 'tout vient du site lui-même');
+      // Sans la bibliothèque de dessin : on le dit, et le même message part en mots
+      await page.evaluate(() => { closeModal('shareModal'); window.html2canvas = undefined; });
+      await page.route('**/vendor/html2canvas/*', r => r.abort());
+      await page.click('#mobileMenu >> text=Partager mon avancée');
+      await page.waitForSelector('.share-err');
+      assert.deepEqual(await ways(page), ['Envoyer un message', 'Réessayer']);
+      await page.click('[data-share="text"]');
+      await page.waitForSelector('.toast >> text=Message copié');
+      assert.equal(flat(await page.evaluate(() => navigator.clipboard.readText())), TEXT + PUB);
+      await page.unroute('**/vendor/html2canvas/*');
+      await page.click('[data-share="retry"]');
+      await image(page);
+      // La promo : le message est posé dans le champ, avec l'avancée ; rien n'est publié sans relecture
+      const before = (await postsOf(page, uid)).length;
+      await page.click('#sharePromo button');
+      await page.waitForSelector('#promoCompose.open');
+      assert.equal(flat(await page.inputValue('#promoText')), TEXT);
+      assert.ok(await page.isChecked('#promoStats'));
+      assert.equal(await page.getAttribute('#promoTags [data-tag="victoire"]', 'aria-pressed'), 'true');
+      assert.equal((await postsOf(page, uid)).length, before);
+      assert.deepEqual(page._errors.filter(e => !/Image à partager/.test(e)), []);
+      await ctx.close();
+    };
+    const tel = async () => {
+      const uid = 'u_part_t';
+      const { ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: 't@example.com' }, store: { [`users/${uid}/thesis/main`]: clone(doc) } });
+      await ctx.addInitScript(() => { navigator.canShare = () => true; navigator.share = async d => { window.__sent = { text: d.text, files: (d.files || []).map(f => f.name) }; }; });
+      await page.goto(BASE);
+      await page.waitForSelector('.chapter-card');
+      await page.evaluate(() => openShareModal());
+      await image(page);
+      assert.deepEqual(await ways(page), ['Télécharger', 'Partager…']);
+      assert.equal(await page.isVisible('#sharePromo'), false, 'la promo est fermée : on n\'en parle pas');
+      await page.tap('[data-share="native"]');
+      await page.waitForFunction(() => window.__sent);
+      const sent = await page.evaluate(() => window.__sent);
+      assert.deepEqual(sent.files, ['mon-avancement-these.png']);
+      assert.equal(flat(sent.text), 'J\'en suis à 50 % de ma thèse : 57 pages sur 115.' + PUB);
+      assert.deepEqual(page._errors, []);
+      await ctx.close();
+    };
+    await Promise.all([ordi(), tel()]);
   });
 
   /* ------------------------------------------------------------ */
@@ -7218,7 +7418,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.tap('#totalModal >> text=Enregistrer');
     await toastSeen(page, /^Objectif\s: 90 pages\. Vos chapitres suivent en proportion\./);
     assert.deepEqual((await last()).chapters.map(c => c.targetPages), [15, 45, 30]);
-    await page.tap('.toast .toast-act');
+    await page.tap('.toast .toast-act >> text=Annuler');
     assert.deepEqual((await last()).chapters.map(c => c.targetPages), [20, 60, 40]);
 
     // 2. « J'ai écrit » : par demi-pages, on voit d'avance ce que cela change ; l'enregistrement s'annule
@@ -7322,7 +7522,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const o = await dfOpen(browser, uid, { tel: true, at, plan });
     const { page, text, saved } = o;
     const cellOf = k => page.locator(`.ag-cell[data-v="${k}"]`);
-    assert.equal(await text('#tdNextTxt'), 'Se donner un défi : écrire un peu chaque jour', 'aucune séance de 9 h inventée');
+    assert.equal(await text('#tdNextTxt'), 'Se donner un défi d\'écriture', 'aucune séance de 9 h inventée');
 
     // 1. Un jour touché dans la semaine arrive à l'écran avec son calendrier
     await page.tap('#weekDays .wk-day >> nth=3');

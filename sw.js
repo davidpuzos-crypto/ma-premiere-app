@@ -64,6 +64,7 @@ const ASSETS_TO_CACHE = [
   './texts.js',
   './images.js',
   './vendor/prosemirror/pm.js',
+  './vendor/sortable/Sortable.min.js',
   './manifest.json',
   './icon-192.png',
   './icon-512.png',

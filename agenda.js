@@ -712,12 +712,15 @@ export function createAgenda(ctx) {
     ];
     // Google n'ajoute qu'un événement à la fois : le bouton ouvre le premier, la liste propose les suivants
     const [first, ...rest] = all;
-    $('calPick').classList.toggle('hidden', !first);
-    $('calNone').classList.toggle('hidden', !!first);
-    if (!first) $('calNone').textContent = typo(['calSesRow', 'calDatesRow', 'calDlRow'].some(id => !$(id).classList.contains('hidden')) ? 'Cochez ce que vous voulez envoyer.' : 'Rien à envoyer pour l\'instant. Relevez un défi ou ajoutez une date : ils pourront partir d\'ici.');
+    // Les échéances des chapitres ne partent que par le fichier : cochées seules, elles laissent ce bouton-là
+    const file = !!first || ev.chapters.length > 0;
+    $('calPick').classList.toggle('hidden', !file);
+    g.classList.toggle('hidden', !first);
+    $('calNone').classList.toggle('hidden', file);
+    if (!file) $('calNone').textContent = typo(['calSesRow', 'calDatesRow', 'calDlRow'].some(id => !$(id).classList.contains('hidden')) ? 'Cochez ce que vous voulez envoyer.' : 'Rien à envoyer pour l\'instant. Relevez un défi ou ajoutez une date : ils pourront partir d\'ici.');
     if (first) { g.href = url(first[0]); g.dataset.name = first[1]; }
     const named = [...opened].filter(n => all.some(x => x[1] === n));
-    $('calHint').textContent = typo(!first ? '' : !named.length ? 'Google ouvre un événement déjà rempli : il ne reste qu\'à l\'enregistrer. Pour les autres agendas, un fichier à ouvrir contient tout.'
+    $('calHint').textContent = typo(!file ? '' : !first ? 'Les échéances des chapitres sont dans le fichier, à ouvrir ou à importer d\'un coup.' : !named.length ? 'Google ouvre un événement déjà rempli : il ne reste qu\'à l\'enregistrer. Pour les autres agendas, un fichier à ouvrir contient tout.'
       : `${named[named.length - 1]} : l'événement est ouvert dans Google Agenda. Touchez « Enregistrer » là-bas${ev.sessions.length && opened.has(first[1]) && named.length === 1 ? ', et vos séances y reviendront chaque semaine' : ''}.`);
     $('calMore').classList.toggle('hidden', !(first && opened.has(first[1]) && (rest.length || ev.sessions.some(e => e.exdates.length))));
     $('calGoogleList').innerHTML = rest.slice(0, 30).map(([e, label, id]) => `<li><span>${opened.has(label) ? icon('check', 'ic-sm') : ''}${esc(label)}</span><a class="btn btn-neutral btn-sm" ${id ? `id="${id}"` : ''} data-name="${esc(label)}" href="${esc(url(e))}" target="_blank" rel="noopener noreferrer">${opened.has(label) ? 'Rouvrir' : 'Ouvrir'}</a></li>`).join('')
