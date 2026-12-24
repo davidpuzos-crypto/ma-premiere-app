@@ -100,7 +100,7 @@ export function createWriter(host) {
   let paintT = 0;
   let unpainted = 0;          // depuis quand une frappe attend sa remise en page
   let paintCost = 0;          // ce que coûte une remise en page, en millisecondes
-  let chase = false;          // après la prochaine, l'écran suit le curseur
+  let chase = NaN;            // où en était l'écran à la dernière frappe : il suit le curseur, sauf si on a fait défiler la page depuis
   let countT = 0;
   let seenPages = 0;          // pages du chapitre au dernier passage du suivi (le compteur du jour avance en direct à partir de là)
   let paintedLk = '';         // la mise en page appliquée à l'écran
@@ -483,16 +483,17 @@ export function createWriter(host) {
     trackT = setTimeout(() => queue(track), t - firstPending > MAX_TRACK ? 0 : IDLE_TRACK);
     // Les pages et les compteurs suivent la frappe : tout de suite, ou à la première pause (sans attendre plus d'une demi-seconde) quand le texte est très long
     clearTimeout(paintT);
-    chase = chase || typed;
+    if (typed) chase = window.scrollY;
     if (!unpainted) unpainted = t;
     paintT = setTimeout(() => {
       unpainted = 0;
       if (!view || !cur) return;
+      const follow = leaves.paged && Math.abs(window.scrollY - chase) < 3;
+      chase = NaN;
       const start = performance.now();
       measureNow(); paint();
       paintCost = paintCost * 0.6 + (performance.now() - start) * 0.4;
-      if (chase && leaves.paged) view.dispatch(view.state.tr.scrollIntoView());      // sa ligne a pu passer à la page suivante
-      chase = false;
+      if (follow) view.dispatch(view.state.tr.scrollIntoView());      // sa ligne a pu passer à la page suivante
     }, Math.max(0, Math.min(paintCost < 14 ? 16 : 180, unpainted + 500 - t)));
   }
 

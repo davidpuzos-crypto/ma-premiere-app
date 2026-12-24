@@ -5794,7 +5794,14 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual(typed.out, []);
     const caret = await page.evaluate(() => { const r = getSelection().getRangeAt(0).getBoundingClientRect(); return [r.top, innerHeight]; });
     assert.ok(caret[0] > 100 && caret[0] < caret[1] - 40, `curseur à ${caret}`);
-    await page.keyboard.press('Control+z');
+    // Qui fait défiler juste après avoir tapé n'est pas ramené au curseur
+    const kept = await page.evaluate(async () => {
+      document.querySelector('#wrEditor .ProseMirror').dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', keyCode: 90, ctrlKey: true, bubbles: true, cancelable: true }));
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      await new Promise(r => setTimeout(r, 700));
+      return [scrollY, document.documentElement.scrollHeight - innerHeight];
+    });
+    assert.ok(kept[0] > 3000 && kept[1] - kept[0] < 60, `défilement gardé : ${kept}`);
     // 3. Un clic dans la marge, entre deux feuilles ou sous la fin : au plus près dans le texte
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     const low = await page.evaluate(() => { const l = [...document.querySelectorAll('.wr-leaf')].pop().getBoundingClientRect(); return [l.left + 30, Math.min(l.bottom - 20, innerHeight - 70)]; });
