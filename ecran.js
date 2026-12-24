@@ -9,6 +9,8 @@
      --kb      ce que le clavier recouvre
    et la classe « kb » sur <html> tant que le clavier est ouvert.
 
+   Dans une fenêtre, le champ que l'on vient de toucher est ramené en vue : elle rétrécit quand le clavier s'ouvre.
+
    L'éditeur s'en sert pour tenir tout entier dans cette place (write.css) : seul le texte y défile, ses barres ne
    bougent pas. Une barre que l'on replacerait à chaque défilement tremblerait sur iPhone.
 ============================================================ */
@@ -40,6 +42,16 @@ function read() {
   return { h, top: kb ? Math.max(0, Math.round(vv.offsetTop)) : 0, kb };
 }
 
+/** Le clavier est là, la fenêtre a rétréci : le champ où l'on écrit a pu passer sous ses boutons, ou plus bas qu'elle. */
+function keepField() {
+  const a = document.activeElement;
+  if (!state.kb || !typing() || !a.closest('.modal')) return;
+  const r = a.getBoundingClientRect();
+  if (r.height > state.h / 2) return;                                   // un grand champ se défile lui-même
+  const seen = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  if (seen !== a && !a.contains(seen)) a.scrollIntoView({ block: 'center' });
+}
+
 function sync() {
   const s = read();
   const key = [s.h, s.top, s.kb].join();
@@ -52,6 +64,7 @@ function sync() {
   root.style.setProperty('--kb', `${Math.max(0, Math.max(window.innerHeight, root.clientHeight) - s.h - s.top)}px`);
   root.classList.toggle('kb', s.kb > 0);
   for (const fn of watchers) fn(s, was);
+  if (s.kb && (!was.kb || s.h < was.h - 40)) requestAnimationFrame(() => requestAnimationFrame(keepField));
 }
 
 /** À lancer une fois, au démarrage. */
@@ -63,7 +76,7 @@ export function watchScreen() {
   if (window.visualViewport) for (const type of ['resize', 'scroll']) window.visualViewport.addEventListener(type, soon);
   window.addEventListener('resize', soon);
   // Le clavier s'ouvre et se ferme un peu après le champ
-  for (const type of ['focusin', 'focusout']) document.addEventListener(type, () => { soon(); setTimeout(soon, 350); });
+  for (const type of ['focusin', 'focusout']) document.addEventListener(type, () => { soon(); setTimeout(() => { soon(); if (type === 'focusin') keepField(); }, 350); });
 }
 
 /** fn(maintenant, avant) à chaque changement ; renvoie de quoi ne plus être prévenu. */

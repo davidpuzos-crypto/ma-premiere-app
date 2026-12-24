@@ -455,6 +455,21 @@ const sumWords = o => o.front + o.chapters.reduce((s, c) => s + c.words, 0);
   assert.equal(O.buildOutline([], 50).front, 50);
 }
 
+// G bis. Parties encore vides : un titre seul en haut de sa page n'est pas une page écrite
+{
+  const b = (level, body, fig) => ({ level, body, fig });
+  const bare = list => O.bareParts(list).map(Number).join('');
+  assert.equal(bare([b(1, 600), b(1, 0), b(2, 1400), b(1, 0), b(2, 0), b(2, 3), b(1, 0)]), '0001111', 'un chapitre vide avec ses sous-titres, et une conclusion vide');
+  assert.equal(bare([b(1, 0), b(2, 0), b(3, 200), b(2, 0)]), '0001', 'le titre d\'un chapitre commencé garde sa place, la sous-partie vide non');
+  assert.equal(bare([b(1, O.BARE_WORDS), b(1, O.BARE_WORDS + 1)]), '10', '« à rédiger » ne remplit pas une page');
+  assert.equal(bare([b(1, 0, true), b(1, 0)]), '01', 'une figure ou un tableau remplit sa partie');
+  assert.equal(bare([b(2, 0), b(1, 300)]), '10', 'un titre plus haut ne remplit pas celui d\'avant');
+  // Deux titres qui se suivent au-dessus du même texte : leurs lignes font partie de la page écrite
+  const at = (level, body, pages) => ({ level, body, pages });
+  assert.equal(bare([at(3, 0, 0.04), at(3, 0, 0.05), at(3, 200, 0.6), at(3, 0, 0.04), at(3, 0, 0.9)]), '00011');
+  assert.deepEqual(O.bareParts([]), []);
+}
+
 // H. Texte collé ou fichier texte : LaTeX
 {
   const tex = `\\documentclass{book}

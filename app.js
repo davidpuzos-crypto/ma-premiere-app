@@ -460,6 +460,8 @@ function normalizeState(d) {
     sig: typeof f.sig === 'string' && /^[a-z0-9.]{1,40}$/.test(f.sig) ? f.sig : null,
     // Identifiant des empreintes du texte à la dernière synchro (elles-mêmes restent sur l'appareil qui a lu le document)
     fp: typeof f.fp === 'string' && /^[a-z0-9-]{1,24}$/.test(f.fp) ? f.fp : null,
+    // Depuis la 6.5 : les pages qui ne portent qu'un titre ne sont plus comptées
+    bare: f.bare === 1 ? 1 : null,
   });
   if (isObj(d.docFiles)) {
     for (const [k, f] of Object.entries(d.docFiles)) {
@@ -4769,6 +4771,19 @@ function docxChapterPages(r) {
   return r.ownPages + r.children.filter(x => x.include).reduce((s, x) => s + x.pages, 0);
 }
 
+/** Pages du document où il n'y a encore qu'un titre, parmi les parties suivies : elles ne comptent pas comme écrites. */
+function docxBarePages(m) {
+  const bare = m.res.bare || [];
+  const sum = segs => (segs || []).reduce((s, i) => s + (bare[i] || 0), 0);
+  const whole = (c, r) => sum(c.segs) + c.children.reduce((s, k, j) => s + (!r || (r.children[j] && r.children[j].include) ? sum(k.segs) : 0), 0);
+  const { chapters, frontSegs } = m.outline;
+  if (m.scope) {
+    const r = m.rows[0];
+    return r && r.include ? chapters.reduce((s, c, j) => s + (r.children[j] && r.children[j].include ? whole(c) : 0), sum(frontSegs)) : 0;
+  }
+  return chapters.reduce((s, c, i) => s + (m.rows[i] && m.rows[i].include ? whole(c, m.rows[i]) : 0), 0);
+}
+
 /**
  * Bilan du rapprochement. « clean » = fichier déjà connu, rien de nouveau, rien de disparu :
  * la synchro peut alors s'appliquer sans aperçu.
@@ -4821,6 +4836,7 @@ function evaluateDocx(m) {
   m.missing = missing;
   m.inclWords = m.rows.filter(r => r.include).reduce((s, r) => s + docxChapterWords(r), 0);
   m.inclPages = inclPages;
+  m.bare = Math.round(docxBarePages(m) * m.k);
   m.wpp = inclPages > 0 && m.inclWords > 0 ? m.inclWords / inclPages : (m.res.wpp || 380) / m.k;
   m.clean = !!m.known && !m.replace && !m.review && !m.suggest && !m.recount
     && news === 0 && missing.length === 0 && m.rows.some(r => r.include);
@@ -5187,12 +5203,13 @@ function applyDocx(m, quick) {
   // Un chapitre de plus : la prochaine fois, ce fichier sera reconnu comme ce chapitre-là
   const scope = m.scope === NEW_CHAPTER ? ((m.rows[0] && m.rows[0].createdId) || '') : (m.scope || '');
   const wpp = Math.round(m.wpp);
+  const lighter = m.known && m.known.pv === 2 && !m.known.bare && !m.replace ? m.bare : 0;   // pages d'un titre seul, comptées jusqu'ici
   state.docFiles[m.key] = {
     name: m.name.slice(0, 200), at: todayKey(), inclWords: m.inclWords, wpp: wpp >= 80 && wpp <= 1500 ? wpp : null, scope,
     level: m.level === 'legacy' ? null : m.level, mtime: m.mtime, size: m.size,
     pv: 2, src: m.res.pageSource, pages: Math.round(m.res.totalPages * m.k * 10) / 10,
     k: Math.abs(m.k - 1) > 0.001 ? Math.round(m.k * 10000) / 10000 : null,
-    gdoc: m.gdoc || null, url: m.url || null, sig: m.sig || null, fp,
+    gdoc: m.gdoc || null, url: m.url || null, sig: m.sig || null, fp, bare: 1,
   };
   if (cur) { if (!prevBase || prevBase.id !== fp) savePrints(m.key, { id: fp, words: m.inclWords, h: cur.h, w: cur.w }); }
   else if (prevBase) savePrints(m.key, null);
@@ -5238,6 +5255,9 @@ function applyDocx(m, quick) {
   closeModal('docxModal');
   render();
   updateWordButton();
+  if (lighter > 0) {
+    announce(`${lighter > 1 ? `${lighter} pages de « ${trunc(m.name, 28)} » n'ont encore qu'un titre : elles ne comptent` : `Une page de « ${trunc(m.name, 28)} » n'a encore qu'un titre : elle ne compte`} plus comme écrite${lighter > 1 ? 's' : ''}. Dès que vous y écrirez, ${lighter > 1 ? 'elles compteront' : 'elle comptera'}.`, '', { key: 'bare', duration: 12000 });
+  }
   if (same) return 'same'; // fichier réenregistré sans changement
 
   // Les pages vont au jour où le fichier a été enregistré : on le dit quand ce n'est pas aujourd'hui
@@ -5386,6 +5406,7 @@ function docxRowHTML(m, node, i, j, r) {
   const fresh = m.planEmpty || m.replace; // plan créé à partir du document : rien à rapprocher
   const words = isCh ? docxChapterWords(node) : docxKidWords(r, node);
   const pages = node.pg;
+  const bare = words > 0 && !(isCh ? docxChapterPages(node) : docxKidPages(r, node));   // rien encore sous le titre
   let ctl = '';
   if (!node.include) ctl = '<span class="dx-ign">ignoré</span>';
   else if (isCh) {
@@ -5417,7 +5438,7 @@ function docxRowHTML(m, node, i, j, r) {
   return `<div class="dx-row ${isCh ? 'dx-ch' : 'dx-ss'}${node.include ? '' : ' off'}">
     <label class="dx-check"><input type="checkbox" ${node.include ? 'checked' : ''} ${node.locked ? 'disabled' : ''}
       onchange="docxToggle(${i},${j},this.checked)" aria-label="Inclure cette partie"></label>
-    <div class="dx-main"><div class="dx-title">${esc(node.title)}</div><div class="dx-meta">${fmtInt(words)} mots · <b>${pages} p.</b></div></div>
+    <div class="dx-main"><div class="dx-title">${esc(node.title)}</div><div class="dx-meta">${bare ? 'Titre seul' : `${fmtInt(words)} mot${words > 1 ? 's' : ''}`} · <b>${pages} p.</b></div></div>
     <div class="dx-map">${ctl}</div>
   </div>`;
 }
@@ -5436,9 +5457,11 @@ function renderDocxPreview() {
     : `${nCh} partie${nCh > 1 ? 's' : ''} détectée${nCh > 1 ? 's' : ''}${nSub ? `, ${nSub} sous-partie${nSub > 1 ? 's' : ''}` : ''}.`;
   const kept = tenth(m.rows.filter(r => r.include).reduce((s, r) => s + r.pg, 0));
   const front = !single && kept && kept < total - 0.5 ? ` Comptées dans votre plan : ${fmt1(kept)} ${pageWord(kept)}, sans la page de titre, le sommaire ni la bibliographie.` : '';
+  const bare = m.bare > 1 ? ` ${m.bare} pages n'ont encore qu'un titre : elles compteront quand vous y écrirez.`
+    : m.bare === 1 ? ' Une page n\'a encore qu\'un titre : elle comptera quand vous y écrirez.' : '';
   // « ≈ » quand le nombre de pages est calculé (mise en page simulée, densité) et non lu dans le document
   const firm = res.pageSource === 'pdf' || res.pageSource === 'word' || res.pageSource === 'meta' || Math.abs(m.k - 1) > 0.001;
-  setHTML('docxSummary', `<b>${esc(m.name)}</b> : ${fmtInt(res.totalWords)} mots, <b>${firm ? '' : '≈ '}${fmtInt(total)} page${total > 1 ? 's' : ''}</b>. ${found}${front}`);
+  setHTML('docxSummary', `<b>${esc(m.name)}</b> : ${fmtInt(res.totalWords)} mots, <b>${firm ? '' : '≈ '}${fmtInt(total)} page${total > 1 ? 's' : ''}</b>. ${found}${front}${bare}`);
   // Ce que le plan va devenir, en un nombre. Une grosse baisse vient souvent d'un document incomplet, ou du mauvais fichier
   const now = writtenPages();
   const then = tenth(now + (m.rows.some(r => r.include) ? docxPageDelta(m) : 0));

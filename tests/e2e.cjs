@@ -4252,6 +4252,80 @@ async function begin(page, type, way) {
   });
 
   /* ------------------------------------------------------------ */
+  await test('Import : un plan préparé dans Word, un titre seul sur sa page n\'est pas une page écrite', async () => {
+    const uid = 'u_nu';
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'nu@example.com' } });
+    await page.goto(BASE);
+    await page.waitForSelector('.onboarding');
+    await page.evaluate(() => { window.showOpenFilePicker = undefined; });
+    await sendDocx(page, 'plan-a-remplir.docx');
+    await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
+    const summary = async () => (await page.textContent('#docxSummary')).replace(/\u00A0/g, ' ');
+    assert.match(await summary(), /9 pages/, 'le document fait toujours neuf pages');
+    assert.match(await summary(), /Comptées dans votre plan : 4 pages/);
+    assert.match(await summary(), /3 pages n'ont encore qu'un titre : elles compteront quand vous y écrirez/);
+    const rows = await page.$$eval('#docxRows .dx-row', els => els.map(e => `${e.querySelector('.dx-title').textContent} : ${e.querySelector('.dx-meta').textContent}`.replace(/\s/g, ' ')));
+    assert.deepEqual(rows.slice(1), [
+      'Manger local : 1 023 mots · 2 p.', 'Une notion floue : 1 013 mots · 2 p.', 'Ce que dit la loi : Titre seul · 0 p.',
+      'Deux cantines : Titre seul · 0 p.', 'Le terrain : Titre seul · 0 p.', 'Les entretiens : Titre seul · 0 p.',
+      'Conclusion : Titre seul · 0 p.', 'Bibliographie : Titre seul · 0 p.',
+    ]);
+    await page.click('#docxApply');
+    await page.waitForSelector('.chapter-card');
+    await flush(page);
+    let d = await docOf(page, uid);
+    assert.equal(written(d), 4);
+    assert.equal(d.chapters.find(c => c.title === 'Conclusion').writtenPages, 0);
+    assert.equal(d.docFiles.plan_a_remplir.bare, 1);
+    assert.ok(!(await toasts(page)).some(t => /encore qu'un titre/.test(t)), 'premier import : rien à expliquer après coup');
+    // La conclusion s'écrit : sa page compte, et la journée reçoit ce qui a été écrit
+    await sendDocx(page, 'plan-a-remplir_v2.docx', 'plan-a-remplir.docx');
+    await page.waitForFunction(() => /synchronisé/.test(document.getElementById('toastBox').textContent));
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.equal(d.chapters.find(c => c.title === 'Conclusion').writtenPages, 1);
+    assert.equal(written(d), 5);
+    assert.ok(d.activity[TODAY] > 0.7 && d.activity[TODAY] < 1.05, 'presque une page dans la journée : ' + d.activity[TODAY]);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  /* ------------------------------------------------------------ */
+  await test('Import : un document déjà suivi perd ses pages de titre seul, et on dit pourquoi, une fois', async () => {
+    const uid = 'u_nu2';
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'nu2@example.com' } });
+    await page.goto(BASE);
+    await page.waitForSelector('.onboarding');
+    await page.evaluate(() => { window.showOpenFilePicker = undefined; });
+    await sendDocx(page, 'plan-a-remplir.docx');
+    await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
+    await page.click('#docxApply');
+    await page.waitForSelector('.chapter-card');
+    await flush(page);
+    // Comme une synchro d'avant : ces pages-là étaient comptées
+    await page.evaluate(u => {
+      const p = `users/${u}/thesis/main`;
+      const d = window.__fbStore.get(p);
+      d.chapters.find(c => c.title === 'Conclusion').writtenPages = 1;
+      d.chapters.find(c => c.title === 'Deux cantines').subsections[1].writtenPages = 1;
+      delete d.docFiles.plan_a_remplir.bare;
+      window.__fbStore.set(p, d);
+    }, uid);
+    await page.reload();
+    await page.waitForSelector('.chapter-card');
+    await page.evaluate(() => { window.showOpenFilePicker = undefined; });
+    await sendDocx(page, 'plan-a-remplir_v2.docx', 'plan-a-remplir.docx');
+    await page.waitForFunction(() => /synchronisé/.test(document.getElementById('toastBox').textContent));
+    await page.waitForFunction(() => /2 pages de « plan-a-remplir\.docx » n'ont encore qu'un titre : elles ne comptent plus comme écrites/.test(document.getElementById('toastBox').textContent.replace(/\u00A0/g, ' ')), null, { timeout: 15000 });
+    await flush(page);
+    const d = await docOf(page, uid);
+    assert.equal(written(d), 5, 'la conclusion est écrite, les entretiens non');
+    assert.equal(d.docFiles.plan_a_remplir.bare, 1, 'on ne le redira pas');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  /* ------------------------------------------------------------ */
   await test('Autres formats : projet LaTeX en .zip ou en plusieurs fichiers, RTF, Typst, plusieurs documents à la suite, raccourci Google Drive', async () => {
     const uid = 'u_formats';
     const { ctx, page } = await newPage(browser, { user: { uid, email: 'formats@example.com' } });
@@ -9093,6 +9167,35 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       assert.deepEqual(page._errors, []);
       await ctx.close();
     }
+  });
+
+  for (const [width, height, kb] of [[390, 844, 335], [360, 640, 260]]) await test(`Fenêtres au téléphone, clavier ouvert (${width} × ${height}) : le champ que l'on touche reste en vue`, async () => {
+    const uid = 'u_kbf';
+    const doc = clone(V1_DOC);
+    Object.assign(doc, { version: 2, workType: 'memoire', trackedSince: addDays(TODAY, -20), activity: { [TODAY]: 2 } });
+    const { ctx, page } = await newPage(browser, { viewport: { width, height }, touch: true, user: { uid, email: 'champ@example.com' }, store: { [`users/${uid}/thesis/main`]: doc } });
+    await withBoard(page, kb);
+    await page.goto(BASE);
+    await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card');
+    for (const [open, fields] of [['openDocxModal', ['#gdocUrl']], ['openLogModal', ['#logPages', '#logNote']], ['openProjectModal', ['#pmName', '#pmTotal', '#pmGoal']]]) {
+      await page.evaluate(f => { window[f](); }, open);
+      for (const sel of fields) {
+        await page.$eval(sel, el => { for (let d = el.closest('details'); d; d = d.parentElement.closest('details')) d.open = true; el.scrollIntoView({ block: 'end' }); el.focus(); });
+        await board(page);
+        await page.waitForTimeout(450);
+        const b = await page.$eval(sel, el => {
+          const r = el.getBoundingClientRect();
+          const at = y => document.elementFromPoint(r.left + r.width / 2, y);
+          return { top: r.top, bottom: r.bottom, clear: [r.top + 3, (r.top + r.bottom) / 2, r.bottom - 3].every(y => at(y) === el || el.contains(at(y))) };
+        });
+        assert.ok(b.top >= 0 && b.bottom <= height - kb + 0.5 && b.clear, `${sel} : ${JSON.stringify(b)}`);
+        await board(page, false);
+      }
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('.modal-overlay:not(.hidden)'));
+    }
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
   });
 
   await test('Promo au téléphone, clavier ouvert : « Publier » et la réponse restent visibles, un seul message à la fois', async () => {

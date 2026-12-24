@@ -16,7 +16,7 @@
    Les pages viennent de la meilleure source disponible (pages.js) :
    pagination réelle du fichier, sinon simulation de sa mise en page.
 ============================================================ */
-import { countWords, parseTextDocument, signs, guessHeadings } from './outline.js';
+import { countWords, parseTextDocument, signs, guessHeadings, bareParts, BARE_WORDS } from './outline.js';
 import { paginate, spans, readPdf, byBreaks } from './pages.js';
 import { openZip, canInflate } from './zip.js';
 import { readPdfDocument } from './pdfread.js';
@@ -98,7 +98,8 @@ export async function analyzePdf(source, opts = {}) {
   let r;
   try { r = await readPdfDocument(source, { planTitles: opts.planTitles, onProgress: opts.onProgress, lib: opts.pdfLib }); }
   catch (e) { throw new DocxError(e && e.code ? e.code : 'pdf-broken'); }
-  const res = finish('pdf', r.segments.map(s => ({ ...s, bodyWords: 0 })), r.frontWords, null, DEFAULT_WPP,
+  // Les mots d'une partie comprennent ici ceux de son titre. Au-delà d'une page sans texte, il y a autre chose (des images)
+  const res = finish('pdf', r.segments.map(s => ({ ...s, bodyWords: Math.max(0, s.words - countWords(s.title)), fig: s.pages > 1.1 })), r.frontWords, null, DEFAULT_WPP,
     { total: r.totalPages, front: r.frontPages, pages: r.segments.map(s => s.pages), source: 'pdf', layout: null, gen: 'pdf' }, r.frontChars,
     printsOf(r.segments, r.frontT));
   res.headingSource = r.headingSource;   // 'outline' (signets), 'tags' (titres balisés), 'layout' (mise en forme), 'plan', ''
@@ -865,7 +866,7 @@ export function analyzeDocx({ docXml, stylesXml, appXml, footXml, endXml, themeX
   L.colW = colWidth(0);
   const blocks = [];
 
-  const segments = []; // { level, title, words, bodyWords }
+  const segments = []; // { level, title, words, bodyWords, fig: image ou tableau sous le titre }
   let front = 0;
   const add = n => {
     if (!n) return;
@@ -900,7 +901,7 @@ export function analyzeDocx({ docXml, stylesXml, appXml, footXml, endXml, themeX
     const acc = { text: [], notes: 0, noteText: [] };
     collect(p, acc, notes);
     const text = acc.text.join('').replace(/\s+/g, ' ').trim();
-    recs.push({ level: level > 0 && text ? level : 0, text, words: countWords(text), notes: acc.notes, noteText: acc.noteText, block });
+    recs.push({ level: level > 0 && text ? level : 0, text, words: countWords(text), notes: acc.notes, noteText: acc.noteText, block, el: p });
   };
 
   const handleBlock = el => {
@@ -947,7 +948,10 @@ export function analyzeDocx({ docXml, stylesXml, appXml, footXml, endXml, themeX
     }
   }
   const pr = printer();
+  const drawn = p => ['drawing', 'pict', 'object'].some(n => p.getElementsByTagNameNS(W_NS, n).length > 0);
   for (const r of recs) {
+    const s = segments[segments.length - 1];
+    if (s && !s.fig && s.bodyWords <= BARE_WORDS && !(r.level > 0 && r.text) && (r.table || drawn(r.el))) s.fig = true;
     if (r.table) add(r.words);
     else if (r.level > 0 && r.text) {
       const before = segments.length;
@@ -1018,11 +1022,12 @@ function paraLook(r, styles) {
 /* ------------------------------------------------------------
    Communs à tous les formats
 ------------------------------------------------------------ */
+const LABEL_RE = /^(chapitre|chap\.?|partie|article|section)\s+[\divxlc]+\.?$/i;
 function pushHeading(segments, level, text, words) {
   const prev = segments[segments.length - 1];
-  // « CHAPITRE 1 » sur une ligne + titre sur la suivante : on fusionne
-  if (prev && prev.level === level && prev.bodyWords === 0 &&
-      /^(chapitre|chap\.?|partie|article|section)\s+[\divxlc]+\.?$/i.test(prev.title)) {
+  // « CHAPITRE 1 » sur une ligne + titre sur la suivante : on fusionne (« Partie 2 », puis « Partie 3 » : non)
+  if (prev && prev.level === level && prev.bodyWords === 0 && LABEL_RE.test(prev.title)
+      && !LABEL_RE.test(text) && !/^(introduction|conclusion)\b/i.test(text)) {
     prev.title = `${prev.title} : ${text}`.slice(0, 200);
     prev.words += words;
     prev.chars += text.length + 1;
@@ -1033,6 +1038,8 @@ function pushHeading(segments, level, text, words) {
 
 /**
  * Résultat commun : titres bruts, mots et pages.
+ * Une partie encore vide (un titre seul) ne compte pas de page, même si le document lui en réserve une : totalPages
+ * reste le nombre de pages du document, bare dit combien de pages chaque titre seul y occupe.
  * paged : pagination calculée par pages.js ({ total, front, pages: [par titre], source, layout }) ;
  * sans elle, les pages se déduisent de la longueur du texte : densité du fichier s'il donne son nombre de pages,
  * sinon nombre de signes d'une page courante (frontChars et segments[].chars), sinon mots par page.
@@ -1051,10 +1058,13 @@ function finish(kind, segments, frontWords, pagesMeta, defaultWpp = DEFAULT_WPP,
   let frontPages;
   let pageSource;
   let pages;
+  let bare = segments.map(() => 0);
   if (paged && paged.total > 0 && paged.pages.length === segments.length) {
     totalPages = paged.total;
     frontPages = paged.front;
-    pages = paged.pages;
+    const empty = totalWords > 0 ? bareParts(segments.map((x, i) => ({ level: x.level, body: x.bodyWords || 0, fig: x.fig, pages: paged.pages[i] }))) : [];
+    bare = paged.pages.map((p, i) => (empty[i] ? p : 0));
+    pages = paged.pages.map((p, i) => (empty[i] ? 0 : p));
     pageSource = paged.source;
     if (totalWords > 0) wpp = Math.max(1, Math.round(totalWords / totalPages));
   } else {
@@ -1074,7 +1084,7 @@ function finish(kind, segments, frontWords, pagesMeta, defaultWpp = DEFAULT_WPP,
   }
   return {
     kind, totalWords, frontWords, pagesMeta: pagesMeta || null, wpp, wppSource, legacyWpp,
-    totalPages, frontPages, pageSource, layout: paged ? paged.layout : null, gen: paged ? paged.gen : '',
+    totalPages, frontPages, bare, pageSource, layout: paged ? paged.layout : null, gen: paged ? paged.gen : '',
     segments: segments.map((x, i) => ({ level: x.level, title: x.title, words: x.words, pages: pages[i] })),
     headingCount: segments.length,
     prints: checkedPrints(prints, segments, frontWords),
@@ -1281,7 +1291,7 @@ export function analyzeOdt({ contentXml, stylesXml, metaXml, planTitles, doc: gi
     let bold = 0;
     let pieceW = 0;
     const sizes = new Map();
-    const rec = { level: 0, text: '', words: 0, chars: 0, look: null, counted };
+    const rec = { level: 0, text: '', words: 0, chars: 0, look: null, counted, el };
     let first = true;
     const flush = () => { weigh(pieceW + (first ? 60 : 0), first ? rec : null); first = false; pieceW = 0; };
     read(el, st, {
@@ -1380,6 +1390,8 @@ export function analyzeOdt({ contentXml, stylesXml, metaXml, planTitles, doc: gi
       pr.add(r.text, segments.length - 1);
       continue;
     }
+    const seg = segments[segments.length - 1];
+    if (seg && !seg.fig && seg.bodyWords <= BARE_WORDS && (r.table || (r.el && r.el.getElementsByTagNameNS(ODF_DRAW, 'frame').length > 0))) seg.fig = true;
     if (!r.words) continue;
     if (segments.length) { const s = segments[segments.length - 1]; s.words += r.words; s.bodyWords += r.words; s.chars += r.chars; }
     else { front += r.words; frontChars += r.chars; }
