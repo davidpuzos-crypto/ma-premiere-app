@@ -60,6 +60,7 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 /* Deux lignes : le texte où l'on est et ce qu'on fait de lui, puis la mise en forme. Rien ne passe à la ligne : le titre
    se raccourcit, et ce qui ne tient pas à côté se réunit sous un seul bouton (.on-l grand écran, .on-s les autres). */
 .wr-top { position: sticky; top: 0; z-index: 30; margin: 0 -8px; padding: 6px 8px; background: var(--paper); }
+.wr-top :is(button, .wr-pop, .wr-pop-h) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }        /* toucher un bouton ne sélectionne que lui… et ne défait pas ce qui l'était */
 .wr-top::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: 0; border-bottom: 1px solid var(--line); }
 .wr-line { display: flex; align-items: center; gap: 6px; }
 .wr-back, .wr-chap { display: flex; align-items: center; height: 36px; border: none; border-radius: 7px; background: transparent; }
@@ -100,7 +101,7 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 .wr-btn.wr-field { justify-content: space-between; margin-left: 5px; padding: 0 8px 0 10px; }
 .wr-btn.wr-field:hover:not(:disabled) { border-color: var(--ink-3); background: var(--card); }
 .wr-face { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.wr-tools .wr-t-font { width: 148px; }
+.wr-tools .wr-t-font { width: 158px; }
 .wr-tools .wr-t-size { width: 56px; }
 .wr-btn.on-l { display: none; }
 

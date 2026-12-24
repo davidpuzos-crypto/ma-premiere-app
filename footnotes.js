@@ -4,8 +4,8 @@
    La numérotation vient du navigateur (compteur CSS) ; ce que les notes prennent sur la page et leurs exports sont
    dans paper.js.
 ============================================================ */
-import { EditorState, EditorView, TextSelection, NodeSelection, StepMap, toggleMark, keymap, undo, redo, inputRules, undoInputRule } from './vendor/prosemirror/pm.js';
-import { N, M, typoRules } from './schema.js';
+import { EditorState, EditorView, TextSelection, NodeSelection, StepMap, keymap, undo, redo, inputRules, undoInputRule } from './vendor/prosemirror/pm.js';
+import { N, M, toggle, typoRules } from './schema.js';
 
 let openNote = null;               // la note ouverte sous son appel
 
@@ -16,6 +16,9 @@ export function enterNote() {
   if (!inner.hasFocus()) inner.focus();
   return true;
 }
+
+/** L'éditeur de la note ouverte, ou null : la barre d'outils met en forme ce qui y est sélectionné. */
+export const noteView = () => (openNote ? openNote.inner : null);
 
 /** Une note est ouverte et cet élément n'en fait pas partie. */
 export const outsideNote = el => !!openNote && !openNote.dom.contains(el);
@@ -32,7 +35,7 @@ export function insertFootnote(state, dispatch) {
 }
 
 export class FootnoteView {
-  /** env : french() → typographie française pendant la frappe ; sight : ce que les barres de l'éditeur couvrent. */
+  /** env : french() → typographie française pendant la frappe ; sight : ce que les barres de l'éditeur couvrent ; changed() : la note ou sa sélection a changé. */
   constructor(node, view, getPos, env) {
     this.node = node; this.outer = view; this.getPos = getPos; this.inner = null; this.env = env;
     this.dom = document.createElement('span');
@@ -62,7 +65,7 @@ export class FootnoteView {
           Backspace: undoInputRule,
           'Mod-z': () => undo(this.outer.state, this.outer.dispatch), 'Mod-y': () => redo(this.outer.state, this.outer.dispatch),
           'Shift-Mod-z': () => redo(this.outer.state, this.outer.dispatch),
-          'Mod-b': toggleMark(M.strong), 'Mod-i': toggleMark(M.em), Enter: leave, Escape: leave,
+          'Mod-b': toggle(M.strong), 'Mod-i': toggle(M.em), 'Mod-u': toggle(M.underline), Enter: leave, Escape: leave,
         })],
       }),
       ...this.env.sight,
@@ -102,6 +105,7 @@ export class FootnoteView {
     const { state, transactions } = this.inner.state.applyTransaction(tr);
     this.inner.updateState(state);
     if (tr.getMeta('fromOutside')) return;
+    if (!tr.docChanged) this.env.changed();
     const outerTr = this.outer.state.tr;
     const offset = StepMap.offset(this.getPos() + 1);
     for (const t of transactions) for (const step of t.steps) outerTr.step(step.map(offset));

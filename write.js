@@ -17,14 +17,14 @@
    restaurer une version ne compte pas comme de l'écriture.
 ============================================================ */
 import {
-  EditorState, Plugin, TextSelection, NodeSelection, EditorView, Decoration, DecorationSet, baseKeymap, toggleMark, keymap,
-  history, undo, redo, splitListItem, liftListItem, sinkListItem, inputRules, undoInputRule, dropCursor, gapCursor, search,
+  EditorState, Plugin, TextSelection, NodeSelection, EditorView, Decoration, DecorationSet, baseKeymap, keymap,
+  history, undo, redo, liftListItem, sinkListItem, inputRules, undoInputRule, dropCursor, gapCursor, search,
   SearchQuery, findNext, findPrev, replaceNext, replaceAll, setSearchState, tableEditing, chainCommands,
 } from './vendor/prosemirror/pm.js';
 import * as P from './paper.js';
 import * as T from './tables.js';
 import * as F from './figures.js';
-import { N, M, toNode, setStyle, setAlign, indent, insertLeaf, hardBreak, typoRules } from './schema.js';
+import { N, M, toNode, toggle, enter, setStyle, setAlign, indent, insertLeaf, hardBreak, typoRules } from './schema.js';
 import { FootnoteView, insertFootnote, enterNote, outsideNote } from './footnotes.js';
 import { createToolbar } from './toolbar.js';
 import { ACCEPT } from './images.js';
@@ -203,7 +203,7 @@ export function createWriter(host) {
   }
 
   /* ---------- barre d'outils ---------- */
-  const bar = createToolbar({ view: () => view, locked: () => locked, sheet, icon, esc, act: (...a) => act(...a), whole: (what, v) => setWhole({ [what]: v }), addImages: () => pickImages(), swapImage: () => pickImages(true), titles: titlesPanel });
+  const bar = createToolbar({ view: () => view, locked: () => locked, sheet, icon, esc, act: (...a) => act(...a), addImages: () => pickImages(), swapImage: () => pickImages(true), titles: titlesPanel });
 
   /** Les titres du texte ouvert, pour y aller directement. */
   function titlesPanel() {
@@ -214,32 +214,6 @@ export function createWriter(host) {
       <span class="wr-pop-sep" aria-hidden="true"></span>
       <button type="button" class="wr-item" onclick="writeDo('rename')"><span class="wr-item-i">${icon('pencil')}</span><span class="wr-item-l">Renommer ce texte</span></button>`;
     return el;
-  }
-
-  /**
-   * La police ou la taille de tout le texte : c'est sa mise en page, la même pour tous les chapitres. L'écran change
-   * tout de suite ; les pages sont recomptées une fois le choix arrêté, et l'on peut revenir en arrière.
-   */
-  let wholeT = 0;
-  let wholeWas = null;
-  function setWhole(patch) {
-    const before = layout();
-    conf().layout = P.cleanLayout({ ...before, ...patch }, host.kind());
-    if (JSON.stringify(before) === JSON.stringify(layout())) return;
-    wholeWas = wholeWas || before;
-    host.saveConf();
-    applyLayout();
-    bar.refresh();
-    clearTimeout(wholeT);
-    wholeT = setTimeout(async () => {
-      const was = wholeWas;
-      const L = layout();
-      wholeWas = null;
-      await relayout();
-      if (JSON.stringify(was) === JSON.stringify(L)) return;
-      const text = [was.font !== L.font && `en ${L.font}`, was.size !== L.size && `en taille ${L.size}`].filter(Boolean).join(', ');
-      toast(`Tout votre texte est maintenant ${text}. Pour quelques mots seulement, sélectionnez-les d'abord.`, '', { key: 'wr-whole', duration: 7000, action: { label: 'Annuler', fn: () => setWhole(was) } });
-    }, 500);
   }
 
   /* ---------- images ---------- */
@@ -352,12 +326,11 @@ export function createWriter(host) {
   let tabOut = false;
 
   function plugins() {
-    const li = N.list_item;
     const keys = {
       'Mod-z': undo, 'Shift-Mod-z': redo, 'Mod-y': redo, Backspace: chainCommands(undoInputRule, unindent),
-      'Mod-b': toggleMark(M.strong), 'Mod-i': toggleMark(M.em), 'Mod-u': toggleMark(M.underline),
-      'Mod-.': toggleMark(M.sup), 'Mod-,': toggleMark(M.sub),
-      Enter: splitListItem(li), Tab: tab(1), 'Shift-Tab': tab(-1),
+      'Mod-b': toggle(M.strong), 'Mod-i': toggle(M.em), 'Mod-u': toggle(M.underline),
+      'Mod-.': toggle(M.sup), 'Mod-,': toggle(M.sub),
+      Enter: enter, Tab: tab(1), 'Shift-Tab': tab(-1),
       'Shift-Enter': hardBreak, 'Mod-Enter': insertLeaf(N.page_break),
       'Mod-Alt-0': setStyle('p'), 'Mod-Alt-1': setStyle('h1'), 'Mod-Alt-2': setStyle('h2'), 'Mod-Alt-3': setStyle('h3'),
       'Shift-Mod-l': align('left'), 'Shift-Mod-e': align('center'), 'Shift-Mod-r': align('right'), 'Shift-Mod-j': align('justify'),
@@ -392,7 +365,7 @@ export function createWriter(host) {
     view = new EditorView($('wrEditor'), {
       state: EditorState.create({ doc: toNode(null), plugins: plugins() }),
       nodeViews: {
-        footnote: (node, v, getPos) => new FootnoteView(node, v, getPos, { french: () => conf().typo !== false, sight: IN_SIGHT }),
+        footnote: (node, v, getPos) => new FootnoteView(node, v, getPos, { french: () => conf().typo !== false, sight: IN_SIGHT, changed: () => bar.refresh() }),
         table: (node, v, getPos) => new T.TableView(node, v, getPos),
         figure: (node, v, getPos) => new F.FigureView(node, v, getPos, figureEnv),
       },
@@ -1460,6 +1433,11 @@ export function createWriter(host) {
     $('wrLayPara').value = L.para;
     $('wrLayAlign').checked = L.align === 'justify';
     $('wrLayTypo').checked = conf().typo !== false;
+    // Des mots ont leur propre police ou leur propre taille : ils la gardent, sauf si on le demande
+    const { doc } = view.state;
+    const own = !!cur && !locked && [M.font, M.size].some(m => doc.rangeHasMark(0, doc.content.size, m));
+    $('wrLayAllRow').classList.toggle('hidden', !own);
+    $('wrLayAll').checked = false;
     openModal('wrLayModal');
   }
   async function saveLayout() {
@@ -1469,6 +1447,7 @@ export function createWriter(host) {
     conf().typo = $('wrLayTypo').checked;
     host.saveConf();
     closeModal('wrLayModal');
+    if ($('wrLayAll').checked) { const { tr, doc } = view.state; view.dispatch(tr.removeMark(0, doc.content.size, M.font).removeMark(0, doc.content.size, M.size)); }
     if (typoBefore !== conf().typo) { const json = view.state.doc.toJSON(); setDoc(json); }
     if (before === JSON.stringify(layout())) return;
     applyLayout();
@@ -1867,15 +1846,16 @@ const MODALS = `
 <div class="modal-overlay hidden" id="wrLayModal" role="dialog" aria-modal="true" aria-labelledby="wrLayH">
   <div class="modal">
     <h2 id="wrLayH">Mise en page</h2>
-    <p class="modal-sub">Les pages sont comptées sur une feuille A4 mise en page ainsi, la même sur tous vos appareils et dans le fichier Word exporté.</p>
+    <p class="modal-sub">Pour tout votre texte, dans tous les chapitres. Vos pages sont comptées sur une feuille A4 mise en page ainsi, la même dans le fichier Word exporté.</p>
     <div class="wr-grid">
       <div class="form-group"><label class="form-label" for="wrLayFont">Police</label><select id="wrLayFont" class="form-control"></select></div>
-      <div class="form-group"><label class="form-label" for="wrLaySize">Corps</label><select id="wrLaySize" class="form-control"></select></div>
+      <div class="form-group"><label class="form-label" for="wrLaySize">Taille</label><select id="wrLaySize" class="form-control"></select></div>
       <div class="form-group"><label class="form-label" for="wrLayLine">Interligne</label><select id="wrLayLine" class="form-control"></select></div>
       <div class="form-group"><label class="form-label" for="wrLayMargin">Marges</label><select id="wrLayMargin" class="form-control"></select></div>
       <div class="form-group"><label class="form-label" for="wrLayPara">Paragraphes</label>
         <select id="wrLayPara" class="form-control"><option value="space">Séparés par un espace</option><option value="indent">Avec un alinéa (roman, essai)</option></select></div>
     </div>
+    <label class="wr-check hidden" id="wrLayAllRow"><input type="checkbox" id="wrLayAll" /> <span>Aussi pour les mots de ce texte dont vous avez changé la police ou la taille à la main</span></label>
     <label class="wr-check"><input type="checkbox" id="wrLayAlign" /> <span>Texte justifié</span></label>
     <label class="wr-check"><input type="checkbox" id="wrLayTypo" /> <span>Typographie française pendant la frappe (« guillemets », espaces insécables, apostrophes)</span></label>
     <div class="modal-actions">

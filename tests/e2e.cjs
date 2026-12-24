@@ -4426,6 +4426,107 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
   });
 
   for (const [where, viewport] of [['ordinateur', { width: 1280, height: 900 }], ['téléphone', { width: 390, height: 844 }]]) {
+    await test(`Éditeur : la mise en forme ne touche que les mots sélectionnés, ou la suite de la frappe (${where})`, async () => {
+      const uid = viewport.width > 900 ? 'u_ed31' : 'u_ed32';
+      const big = viewport.width > 900;
+      const plan = ED_PLAN();
+      plan.writer = { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true } };
+      const { ctx, page } = await newPage(browser, { viewport, touch: !big, user: { uid, email: 'selection@example.com' }, store: { [`users/${uid}/thesis/main`]: plan } });
+      await page.goto(BASE);
+      await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading)');
+      await page.click(`${big ? '.sidebar' : '.tabbar'} [data-view="write"]`);
+      await edOpen(page);
+      await edReady(page);
+      await page.click('#viewWrite .wr-text');
+      await page.keyboard.type('Un mot en gras et rien autour.');
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('La suite reste comme avant.');
+      const hit = sel => (big ? page.click(sel) : page.tap(sel));
+      const tool = name => hit(`#wrTools [data-tool="${name}"]`);
+      const pop = sel => hit(`#wrPop ${sel}`);
+      const fonts = async () => { if (big) await tool('font'); else { await tool('text'); await pop('[data-tool="font"]'); } };
+      const doc = async () => JSON.stringify(await edDoc(page));
+      const on = name => page.getAttribute(`#wrTools [data-tool="${name}"]`, 'aria-pressed');
+      const look = () => page.$eval('#wrEditor .wr-text', p => `${getComputedStyle(p).fontFamily} ${getComputedStyle(p).fontSize}`);
+      const plain = await look();
+
+      // Un mot sélectionné : lui seul passe en gras, l'espace pris avec lui n'en est pas
+      await edSelect(page, 0, 'mot ');
+      await tool('strong');
+      let d = await edDoc(page);
+      assert.deepEqual(d[0].content.map(n => [n.text, (n.marks || []).map(m => m.type).join()]), [['Un ', ''], ['mot', 'strong'], [' en gras et rien autour.', '']]);
+      assert.equal(await on('strong'), 'true');
+      // Une sélection en partie en gras : toute la sélection le devient ; une seconde fois, elle ne l'est plus
+      await edSelect(page, 0, 'mot');
+      await page.evaluate(() => { const w = document.createTreeWalker(document.querySelector('#wrEditor .wr-text > p'), NodeFilter.SHOW_TEXT); const a = w.nextNode(); w.nextNode(); const c = w.nextNode(); getSelection().setBaseAndExtent(a, 0, c, 8); });
+      await page.waitForTimeout(90);
+      assert.equal(await on('strong'), 'false', 'une partie seulement est en gras');
+      await tool('strong');
+      d = await edDoc(page);
+      assert.deepEqual(d[0].content.map(n => [n.text, (n.marks || []).length]), [['Un mot en gras', 1], [' et rien autour.', 0]]);
+      await tool('strong');
+      assert.equal(edMarks((await edDoc(page))[0], 'Un mot'), '');
+
+      // Rien de sélectionné : ni le gras ni la police ne changent ce qui est écrit…
+      const before = await doc();
+      await edSelect(page, 0, 'rien', true);
+      await tool('strong');
+      assert.equal(await doc(), before);
+      await tool('strong');
+      await edSelect(page, 1, 'avant', true);
+      await page.keyboard.press('End');
+      await fonts();
+      assert.match(await page.textContent('#wrPop .wr-pop-h'), /ce que vous allez écrire/);
+      await pop('[data-font="Georgia"]');
+      assert.equal(await doc(), before, 'aucun mot écrit ne change');
+      assert.equal(await look(), plain, 'la page non plus');
+      // … ils valent pour ce qu'on tape ensuite, paragraphe suivant compris
+      await page.keyboard.type(' Ceci est neuf.');
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('Et ceci aussi.');
+      d = await edDoc(page);
+      assert.equal(edMarks(d[1], 'comme avant'), '');
+      assert.equal(edMarks(d[1], 'Ceci est neuf'), 'font:Georgia');
+      assert.equal(edMarks(d[2], 'Et ceci aussi'), 'font:Georgia');
+
+      // Tout sélectionner : tout ce texte change, et lui seul ; la mise en page des autres textes ne bouge pas
+      await page.keyboard.press('Control+a');
+      await fonts();
+      assert.match(await page.textContent('#wrPop .wr-pop-h'), /les mots sélectionnés/);
+      await pop('[data-font="Arial"]');
+      d = await edDoc(page);
+      assert.ok(d.every(b => (b.content || []).every(n => (n.marks || []).some(m => m.type === 'font' && m.attrs.name === 'Arial'))));
+      assert.equal(await look(), plain);
+      await page.click('#wrHist [data-tool="undo"]');
+      assert.equal(edMarks((await edDoc(page))[0], 'Un mot'), '');
+
+      // Un téléphone qui défait la sélection quand on touche la barre : la commande porte quand même sur le mot
+      await edSelect(page, 0, 'autour');
+      await page.evaluate(() => document.querySelector('#wrTools [data-tool="em"]').addEventListener('pointerup', () => {
+        const v = document.querySelector('#wrEditor .ProseMirror').pmViewDesc;
+        const s = getSelection();
+        if (v) s.collapse(s.anchorNode, s.anchorOffset);
+      }, { once: true }));
+      await tool('em');
+      assert.equal(edMarks((await edDoc(page))[0], 'autour'), 'em');
+      assert.equal(edMarks((await edDoc(page))[0], 'Un mot'), '');
+
+      // Dans une note de bas de page, la barre met en forme les mots de la note
+      await edSelect(page, 0, 'autour', true);
+      await tool('note');
+      await page.waitForSelector('.wr-fnbox');
+      await page.waitForTimeout(120);
+      await page.keyboard.type('Dupont, Les ponts, 2021');
+      await page.evaluate(() => { const t = document.querySelector('.wr-fnedit').firstChild; getSelection().setBaseAndExtent(t, 8, t, 17); });
+      await page.waitForTimeout(90);
+      await tool('em');
+      const note = (await edDoc(page))[0].content.find(n => n.type === 'footnote');
+      assert.deepEqual(note.content.map(n => [n.text, (n.marks || []).map(m => m.type).join()]), [['Dupont, ', ''], ['Les ponts', 'em'], [', 2021', '']]);
+      assert.equal(await on('em'), 'true');
+      assert.deepEqual(page._errors, []);
+      await ctx.close();
+    });
+
     await test(`Éditeur : polices, tailles, couleurs, alignement, retrait, listes, caractères spéciaux, notes (${where})`, async () => {
       const uid = viewport.width > 900 ? 'u_ed21' : 'u_ed22';
       const big = viewport.width > 900;
@@ -4455,17 +4556,25 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
       assert.equal(edMarks(await block(1), 'deuxième'), 'font:Garamond size:14');
       await page.waitForFunction(() => document.fonts.check('16px Garamond'));      // la police du site, téléchargée à la demande
 
-      // Sans sélection : tout le texte change, et le message permet de revenir
+      // Tout le texte se change dans « Mise en page », que propose le même panneau
       const before = await look();
-      await edSelect(page, 0, 'texte', true);
       if (big) await tool('font'); else { await tool('text'); await pop('[data-tool="font"]'); }
-      assert.match(await page.textContent('#wrPop .wr-pop-h'), /Pour tout le texte/);
-      await pop('[data-font="Arial"]');
-      await toastSeen(page, /Arial/);
+      await pop('[data-tool="layout"]');
+      await page.waitForSelector('#wrLayModal:not(.hidden)');
+      await page.selectOption('#wrLayFont', 'Arial');
+      await page.click('#wrLayModal .btn-primary');
+      await toastSeen(page, /Mise en page appliquée/);
       assert.match(await look(), /Arial/);
-      await page.click('.toast .toast-act');
-      await page.waitForTimeout(150);
+      assert.notEqual(await look(), before);
+      assert.equal(edMarks(await block(1), 'deuxième'), 'font:Garamond size:14', 'un mot réglé à la main garde sa police');
+      if (big) await tool('font'); else { await tool('text'); await pop('[data-tool="font"]'); }
+      await pop('[data-tool="layout"]');
+      await page.selectOption('#wrLayFont', 'Times New Roman');
+      await page.check('#wrLayAll');                     // … sauf si on demande qu'il suive
+      await page.click('#wrLayModal .btn-primary');
+      await page.waitForTimeout(250);
       assert.equal(await look(), before);
+      assert.equal(edMarks(await block(1), 'deuxième'), '');
 
       // Couleur, surligneur
       await edSelect(page, 2, 'troisième');

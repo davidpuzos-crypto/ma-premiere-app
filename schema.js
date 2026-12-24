@@ -7,8 +7,8 @@
    les attributs data-… que l'éditeur écrit lui-même (ou que paste.js pose) sont relus.
 ============================================================ */
 import {
-  Schema, TextSelection, NodeSelection, CellSelection, wrapIn, lift, wrapInList, liftListItem, sinkListItem,
-  InputRule, wrappingInputRule, textblockTypeInputRule,
+  Schema, TextSelection, NodeSelection, CellSelection, wrapIn, lift, wrapInList, liftListItem, sinkListItem, splitListItem,
+  splitBlock, createParagraphNear, liftEmptyBlock, chainCommands, InputRule, wrappingInputRule, textblockTypeInputRule,
 } from './vendor/prosemirror/pm.js';
 import * as P from './paper.js';
 import { tableNodes } from './tables.js';
@@ -109,9 +109,22 @@ export function toNode(json) {
 /* ------------------------------------------------------------
    OÙ L'ON EST
 ------------------------------------------------------------ */
+/** Cette mise en forme est-elle en place : sur tous les mots sélectionnés (les blancs ne comptent pas), ou pour la suite de la frappe. */
 export const markActive = (state, type) => {
   const { $from, empty, ranges } = state.selection;
-  return empty ? !!type.isInSet(state.storedMarks || $from.marks()) : ranges.some(r => state.doc.rangeHasMark(r.$from.pos, r.$to.pos, type));
+  if (empty) return !!type.isInSet(state.storedMarks || $from.marks());
+  let seen = false;
+  let all = true;
+  for (const r of ranges) {
+    state.doc.nodesBetween(r.$from.pos, r.$to.pos, (n, pos) => {
+      if (!n.isText) return all && n.type !== N.footnote;
+      if (!n.text.slice(Math.max(0, r.$from.pos - pos), r.$to.pos - pos).trim()) return false;
+      seen = true;
+      if (!type.isInSet(n.marks)) all = false;
+      return false;
+    });
+  }
+  return seen && all;
 };
 export const ancestor = ($pos, type) => { for (let d = $pos.depth; d > 0; d--) if ($pos.node(d).type === type) return d; return 0; };
 const inTable = $pos => $pos.depth > 0 && $pos.node(1).type === N.table;
@@ -133,7 +146,8 @@ export function alignAt(state, base) {
 /** La police et la taille qu'a ce texte sans rien de réglé à la main ; S : la feuille (paper.sheetOf). */
 function plainFace($pos, S) {
   const { parent } = $pos;
-  const z = parent.type === N.heading ? S['h' + parent.attrs.level].z : parent.type === N.figure ? S.caption.z : inTable($pos) ? S.cell.z : ancestor($pos, N.blockquote) ? S.quote.z : S.body.z;
+  const z = parent.type === N.heading ? S['h' + parent.attrs.level].z : parent.type === N.figure ? S.caption.z : parent.type === N.footnote ? S.note.z
+    : inTable($pos) ? S.cell.z : ancestor($pos, N.blockquote) ? S.quote.z : S.body.z;
   return { font: S.font, size: z };
 }
 const FACE_KEY = { font: 'name', size: 'z' };
@@ -159,7 +173,7 @@ export function faceAt(state, what, S) {
 }
 
 /** Le passage qui porte cette marque autour du curseur : { from, to, mark } ou null. */
-export function runAt(state, type) {
+function runAt(state, type) {
   const { $from, empty } = state.selection;
   if (!empty || !$from.parent.isTextblock) return null;
   const mark = type.isInSet($from.marks());
@@ -181,30 +195,6 @@ export function linkAt(state) {
   if (!empty) { let href = ''; state.doc.nodesBetween(from, to, n => { const m = M.link.isInSet(n.marks); if (m && !href) href = m.attrs.href; }); return { from, to, href }; }
   const run = runAt(state, M.link);
   return run ? { from: run.from, to: run.to, href: run.mark.attrs.href } : null;
-}
-
-/** Tout le texte est sélectionné (Ctrl+A). */
-const coversAll = ({ doc, selection: { from, to } }) => {
-  const first = TextSelection.atStart(doc).from;
-  let last = doc.content.size;
-  doc.descendants((n, pos) => { if (n.isTextblock && n.content.size) last = pos + 1 + n.content.size; return !n.isTextblock; });
-  return from <= first && to >= last;
-};
-
-/**
- * Ce que change un réglage de police ou de taille là où l'on est : { kind, ranges }.
- *   words : les mots sélectionnés, ou le passage déjà mis à part où se trouve le curseur
- *   block : le titre, la citation, la légende ou la cellule où se trouve le curseur (ils ont leur propre taille)
- *   all   : tout le texte, par sa mise en page ; sweep : ce qui y avait été réglé à la main s'efface
- */
-export function faceTarget(state, what) {
-  const { empty, ranges, $from } = state.selection;
-  if (state.selection instanceof NodeSelection) return { kind: 'all' };
-  if (!empty) return coversAll(state) ? { kind: 'all', sweep: true } : { kind: 'words', ranges: ranges.map(r => [r.$from.pos, r.$to.pos]) };
-  const run = runAt(state, M[what]);
-  if (run) return { kind: 'words', ranges: [[run.from, run.to]] };
-  const own = $from.parent.type === N.heading ? 'ce titre' : $from.parent.type === N.figure ? 'cette légende' : inTable($from) ? 'cette cellule' : ancestor($from, N.blockquote) ? 'cette citation' : '';
-  return own ? { kind: 'block', name: own, ranges: [[$from.start(), $from.end()]] } : { kind: 'all' };
 }
 
 /* ------------------------------------------------------------
@@ -278,24 +268,58 @@ export const indent = by => (state, dispatch) => {
   return true;
 };
 
-/** Applique une police ou une taille à des passages ; revenir à celle de la page n'y laisse aucune marque. */
-export function setFace(what, value, ranges, S) {
-  return (state, dispatch) => {
-    const tr = state.tr;
-    for (const [from, to] of ranges) {
-      state.doc.nodesBetween(from, to, (n, pos) => {
-        if (!n.isText) return n.type !== N.footnote;
-        const a = Math.max(from, pos);
-        const b = Math.min(to, pos + n.nodeSize);
-        tr.removeMark(a, b, M[what]);
-        if (plainFace(state.doc.resolve(pos), S)[what] !== value) tr.addMark(a, b, M[what].create({ [FACE_KEY[what]]: value }));
-        return false;
-      });
-    }
-    if (dispatch && tr.docChanged) dispatch(tr);
-    return true;
-  };
-}
+/*
+ * La mise en forme des mots (gras, police, taille, couleur…) suit une seule règle : ce qui est sélectionné change, et rien
+ * d'autre. Sans sélection, le texte déjà écrit ne bouge pas : c'est la suite de la frappe qui la prend.
+ */
+
+/** Met ou enlève une mise en forme. Une partie des mots sélectionnés l'a déjà : tous la prennent. */
+export const toggle = type => (state, dispatch) => {
+  const { empty, ranges, $cursor } = state.selection;
+  if (empty && !$cursor) return false;
+  const on = markActive(state, type);
+  const tr = state.tr;
+  if (empty) { if (on) tr.removeStoredMark(type); else tr.addStoredMark(type.create()); }
+  else for (const { $from, $to } of ranges) {
+    if (on) { tr.removeMark($from.pos, $to.pos, type); continue; }
+    // Les blancs au bord n'en sont pas : un double clic prend souvent l'espace qui suit le mot
+    const head = $from.nodeAfter && $from.nodeAfter.isText ? /^\s*/.exec($from.nodeAfter.text)[0].length : 0;
+    const tail = $to.nodeBefore && $to.nodeBefore.isText ? /\s*$/.exec($to.nodeBefore.text)[0].length : 0;
+    const whole = $from.pos + head >= $to.pos - tail;
+    tr.addMark($from.pos + (whole ? 0 : head), $to.pos - (whole ? 0 : tail), type.create());
+  }
+  if (dispatch) dispatch(tr);
+  return true;
+};
+
+/** Une police ou une taille ; revenir à celle de la page ne laisse aucune marque. S : la feuille (paper.sheetOf). */
+export const setFace = (what, value, S) => (state, dispatch) => {
+  const { empty, ranges, $from } = state.selection;
+  const mark = M[what].create({ [FACE_KEY[what]]: value });
+  const tr = state.tr;
+  if (empty) { if (plainFace($from, S)[what] === value) tr.removeStoredMark(M[what]); else tr.addStoredMark(mark); }
+  else for (const r of ranges) {
+    state.doc.nodesBetween(r.$from.pos, r.$to.pos, (n, pos) => {
+      if (!n.isText) return n.type !== N.footnote;
+      const a = Math.max(r.$from.pos, pos);
+      const b = Math.min(r.$to.pos, pos + n.nodeSize);
+      tr.removeMark(a, b, M[what]);
+      if (plainFace(state.doc.resolve(pos), S)[what] !== value) tr.addMark(a, b, mark);
+      return false;
+    });
+  }
+  if (dispatch) dispatch(tr);
+  return true;
+};
+
+/** Entrée : la mise en forme en cours continue au paragraphe suivant, sauf après un titre (et un lien s'arrête là). */
+const keepLook = cmd => (state, dispatch, view) => cmd(state, dispatch && (tr => {
+  const { $from, $to } = state.selection;
+  const marks = $from.parent.type === N.heading ? null : state.storedMarks || ($to.parentOffset ? $from.marks() : null);
+  if (marks) tr.ensureMarks(marks.filter(m => m.type !== M.link));
+  dispatch(tr);
+}), view);
+export const enter = chainCommands(keepLook(splitListItem(N.list_item)), createParagraphNear, liftEmptyBlock, keepLook(splitBlock));
 
 /** Une marque sur la sélection, ou sur ce qu'on va taper ; attrs null : on l'enlève. */
 export const setMark = (type, attrs) => (state, dispatch) => {
