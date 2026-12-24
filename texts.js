@@ -43,7 +43,8 @@ const DAY = 24 * HOUR;
 /**
  * Les versions à retirer pour que l'historique reste lisible et léger : tout sur deux heures, une par heure sur la
  * journée, une par jour sur deux semaines, une par semaine ensuite. Dans chaque tranche, une version gardée avec le
- * bouton « Enregistrer » passe avant une version automatique. Les versions nommées restent.
+ * bouton « Enregistrer » passe avant une version automatique. Les versions nommées restent. Celles prises avant un passage
+ * retiré ont leurs propres tranches pendant deux semaines : elles seules contiennent encore ce passage.
  */
 export function thinVersions(list, now = Date.now(), cap = MAX_VERSIONS) {
   const drop = new Set();
@@ -52,7 +53,8 @@ export function thinVersions(list, now = Date.now(), cap = MAX_VERSIONS) {
   for (const v of auto) {
     const age = now - v.t;
     if (age < 2 * HOUR) continue;
-    const slot = age < DAY ? 'h' + Math.floor(v.t / HOUR) : age < 14 * DAY ? 'j' + Math.floor(v.t / DAY) : 's' + Math.floor(v.t / (7 * DAY));
+    const own = v.k === 'cut' ? 'c' : '';
+    const slot = age < DAY ? own + 'h' + Math.floor(v.t / HOUR) : age < 14 * DAY ? own + 'j' + Math.floor(v.t / DAY) : 's' + Math.floor(v.t / (7 * DAY));
     if (seen.has(slot)) drop.add(v.id); else seen.add(slot);
   }
   // Plafond : les plus anciennes versions automatiques partent d'abord, puis les enregistrements, puis les plus anciennes tout court
@@ -66,7 +68,7 @@ export function thinVersions(list, now = Date.now(), cap = MAX_VERSIONS) {
 
 const cleanVers = list => (Array.isArray(list) ? list : [])
   .filter(v => v && typeof v.id === 'string' && /^[a-z0-9]{6,24}$/.test(v.id) && Number.isFinite(v.t))
-  .map(v => ({ id: v.id, t: v.t, w: Math.max(0, Math.round(Number(v.w) || 0)), n: typeof v.n === 'string' ? v.n.slice(0, 80) : '', k: ['named', 'save', 'auto', 'open', 'restore', 'import', 'other'].includes(v.k) ? v.k : 'auto' }))
+  .map(v => ({ id: v.id, t: v.t, w: Math.max(0, Math.round(Number(v.w) || 0)), n: typeof v.n === 'string' ? v.n.slice(0, 80) : '', k: ['named', 'save', 'auto', 'open', 'cut', 'restore', 'import', 'other'].includes(v.k) ? v.k : 'auto' }))
   .slice(0, 200);
 
 const mergeVers = (a, b) => {
@@ -262,8 +264,8 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
 
   const versions = ch => load(ch).then(rec => cleanVers(rec && rec.vers));
 
-  /** Garde dans l'historique une copie d'un texte donné (ce qui était à l'écran quand le compte a pris le dessus). */
-  const keep = (ch, doc, w, name) => addVersion(ch, versionOf(now(), w, name, 'other'), JSON.stringify(cleanDoc(doc)));
+  /** Garde dans l'historique une copie d'un texte donné (à l'écran quand le compte a pris le dessus, ou d'avant un passage retiré). */
+  const keep = (ch, doc, w, name, kind = 'other') => addVersion(ch, versionOf(now(), w, name, kind), JSON.stringify(cleanDoc(doc)));
 
   /** Le texte d'une version : sur l'appareil, sinon dans le compte. */
   async function version(ch, id) {
@@ -500,8 +502,15 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     mem.docs.clear(); mem.vers.clear();
   }
 
-  /** Supprime le texte d'un chapitre retiré du plan, partout, versions comprises. Renvoie les images qu'il montrait. */
-  async function remove(ch) {
+  /** Les versions que le compte garde pour ce chapitre, demandées au serveur : cet appareil ne les a peut-être jamais
+      vues. Échoue sans réseau : on n'efface alors rien, plutôt que de laisser des textes orphelins dans le compte. */
+  const versionsThere = async ch => (mode === 'account'
+    ? (await (fs.getDocsFromServer || fs.getDocs)(fs.collection(db, 'users', uid, 'texts', ch, 'v'))).docs.map(d => d.id) : []);
+
+  /** Supprime le texte d'un chapitre retiré du plan, partout, versions comprises. Renvoie les images qu'il montrait.
+      there : ses versions dans le compte, si on les a déjà demandées. */
+  async function remove(ch, there = null) {
+    const listed = there || await versionsThere(ch);
     const rec = await load(ch);
     const pics = new Set(rec && rec.doc ? imagesOf(rec.doc) : []);
     for (const v of await range('vers', `${uid}:${ch}:`)) {
@@ -510,7 +519,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
       await del('vers', v.k);
     }
     await del('docs', dk(ch));
-    for (const v of cleanVers(rec && rec.vers)) dropVersion(ch, v.id);
+    for (const id of new Set([...cleanVers(rec && rec.vers).map(v => v.id), ...listed])) dropVersion(ch, id);
     if (mode === 'account') inLane(() => { fs.deleteDoc(cloudDoc(ch)).catch(() => {}); });
     await lane;                                        // la suppression est partie : on peut regarder ce qui reste
     return [...pics];
@@ -549,7 +558,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
 
   return {
     open, load, save, patch, snapshot, keep, versions, version, renameVersion, removeVersion,
-    push, merge, refresh, watch, stopWatch, sync, all, setMode, wipeCloud, wipeLocal, remove, persist, imagesUsed,
+    push, merge, refresh, watch, stopWatch, sync, all, setMode, wipeCloud, wipeLocal, remove, versionsThere, persist, imagesUsed,
     get mode() { return mode; },
     get volatile() { return volatile; },
   };

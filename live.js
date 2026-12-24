@@ -373,11 +373,13 @@ export function wordsToGoal(goal, done, wpp) {
 
 /* ---------- Le temps d'écriture d'une journée ----------
    Une liste plate de secondes depuis minuit : [début, fin, début, fin, …], triée, sans chevauchement.
-   Ajouter deux fois le même moment (deux appareils qui suivent la même séance) ne le compte qu'une fois. */
+   Ajouter deux fois le même moment (deux appareils qui suivent la même séance) ne le compte qu'une fois.
+   Une soirée lancée au chrono peut déborder après minuit : la journée va donc jusqu'à six heures du matin. */
+export const DAY_MAX = 108000;
 
 /** Ajoute le moment [from, to] (secondes depuis minuit) à la liste ; renvoie une nouvelle liste. */
 export function timeAdd(list, from, to) {
-  const sec = v => Math.max(0, Math.min(86400, Math.round(v)));
+  const sec = v => Math.max(0, Math.min(DAY_MAX, Math.round(v)));
   const a = sec(from);
   const b = sec(to);
   const spans = [];
@@ -393,6 +395,17 @@ export function timeAdd(list, from, to) {
     const n = out.length;
     if (n && s <= out[n - 1]) out[n - 1] = Math.max(out[n - 1], e);
     else out.push(s, e);
+  }
+  return out;
+}
+
+/** Une journée très hachée tient dans la place prévue : les moments les plus proches se rejoignent, aucun ne se perd. */
+export function timeFit(list, max = 96) {
+  const out = [...(list || [])];
+  while (out.length > max) {
+    let at = 1;
+    for (let i = 1; i + 1 < out.length; i += 2) if (out[i + 1] - out[i] < out[at + 1] - out[at]) at = i;
+    out.splice(at, 2);
   }
   return out;
 }

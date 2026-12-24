@@ -18,44 +18,82 @@
 ============================================================ */
 import {
   EditorState, Plugin, TextSelection, NodeSelection, EditorView, Decoration, DecorationSet, baseKeymap, keymap,
-  history, undo, redo, liftListItem, sinkListItem, inputRules, undoInputRule, dropCursor, gapCursor, search,
+  history, closeHistory, undo, redo, liftListItem, sinkListItem, inputRules, undoInputRule, dropCursor, gapCursor, search,
   SearchQuery, findNext, findPrev, replaceNext, replaceAll, setSearchState, tableEditing, chainCommands,
 } from './vendor/prosemirror/pm.js';
 import * as P from './paper.js';
 import * as T from './tables.js';
 import * as F from './figures.js';
-import { N, M, toNode, toggle, enter, setStyle, setAlign, indent, insertLeaf, hardBreak, typoRules } from './schema.js';
+import { schema, N, M, toNode, toggle, enter, setStyle, setAlign, indent, insertLeaf, hardBreak, typoRules, AUTO } from './schema.js';
 import { FootnoteView, insertFootnote, enterNote, outsideNote } from './footnotes.js';
 import { createToolbar } from './toolbar.js';
 import { createLeaves } from './leaves.js';
 import { ACCEPT } from './images.js';
 import { cleanPaste, fitCell } from './paste.js';
 import { comparePrints } from './prints.js';
-import { titleScore } from './core.js';
+import * as core from './core.js';
+import { onScreen } from './ecran.js';
+
+// Une page restée ouverte pendant la mise à jour a gardé l'ancien core.js en mémoire : cet éditeur-ci ne peut pas
+// s'ouvrir avec lui. Elle se recharge alors d'elle-même (le compteur est celui de la réparation d'app.js).
+const { titleScore, isSidePart } = core;
+if (!isSidePart) {
+  const n = Number(sessionStorage.getItem('jdb_heal') || 0);
+  if (n < 2) { sessionStorage.setItem('jdb_heal', String(n + 1)); location.reload(); }
+  throw new Error('Mise à jour en cours : la page va se recharger.');
+}
 
 const IDLE_SAVE = 700;            // enregistrement sur l'appareil après la dernière frappe
 const IDLE_TRACK = 12000;         // suivi et envoi au compte après une pause
 const MAX_TRACK = 120000;         // … ou toutes les deux minutes d'écriture continue
 const SNAP_EVERY = 10 * 60000;    // une version automatique toutes les dix minutes d'écriture
+const CUT_WORDS = 25;             // un passage de cette longueur qui disparaît : le texte d'avant entre dans les versions
 const SESSION_GAP = 5 * 60000;    // au-delà de cinq minutes sans frappe, le moment d'écriture est terminé
 const ID_RE = /^[A-Za-z0-9_-]{1,60}$/;
+const QUIET = 'jdb-quiet';        // ce que l'éditeur ajuste de lui-même (titres repris du plan) : ni écriture, ni temps passé
 
 /* ------------------------------------------------------------
-   LE CURSEUR À L'ÉCRAN — jamais sous la barre d'outils ni sous les compteurs
+   LE CURSEUR À L'ÉCRAN — jamais sous la barre d'outils, les compteurs ou le clavier du téléphone
+
+   Sur un ordinateur, la page défile et les barres se collent à ses bords. Sur un téléphone ou une tablette, le texte
+   ouvert prend tout l'écran visible, clavier ouvert ou non (ecran.js) : ses barres ne bougent pas, et seul le texte
+   défile, dans son cadre (#wrScroll).
 ------------------------------------------------------------ */
-/** Ce que les barres de l'éditeur couvrent en haut et en bas de l'écran, en pixels. */
+const HAND = window.matchMedia('(max-width: 899px), (pointer: coarse)');
+const THIN = window.matchMedia('(max-width: 899px)');         // la barre d'outils passe en bas, près des pouces
+/** Le cadre où défile le texte, en plein écran ; null quand c'est la page qui défile. */
+const pane = () => (document.documentElement.classList.contains('wr-full') ? document.getElementById('wrScroll') : null);
+const hand = () => !!pane() && THIN.matches;
+/** Ce que les barres de l'éditeur couvrent en haut et en bas de ce qui défile, en pixels. */
 function covered() {
-  const all = window.innerHeight;
-  const seen = window.visualViewport ? window.visualViewport.height : all;
+  if (pane()) return { top: 0, bottom: 0 };             // en plein écran, rien ne passe par-dessus son cadre
   const box = id => { const el = document.getElementById(id); return el && el.getClientRects().length ? el.getBoundingClientRect() : null; };
   const [bar, status, ...tools] = ['wrTop', 'wrStatus', 'wrTbar', 'wrIbar'].map(box);       // la barre du tableau ou de l'image flotte sous la première
-  let bottom = all - seen > 120 || !status ? 0 : Math.max(0, all - status.top);       // le clavier du téléphone couvre déjà les compteurs
+  const all = window.innerHeight;
+  let bottom = status ? Math.max(0, all - status.top) : 0;
   // Mode concentration : la ligne qu'on écrit reste vers le milieu, la feuille monte sous elle
-  if (document.body.classList.contains('wr-focus')) bottom = Math.max(bottom, seen * 0.45);
+  if (document.body.classList.contains('wr-focus')) bottom = Math.max(bottom, all * 0.45);
   return { top: Math.max(0, bar ? bar.bottom : 0, ...tools.map(t => (t ? t.bottom : 0))), bottom };
 }
+/** Le haut et le bas de la partie de l'écran où l'on voit le texte. */
+function frame() {
+  const p = pane();
+  if (p) { const r = p.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; }
+  const c = covered();
+  return { top: c.top, bottom: window.innerHeight - c.bottom };
+}
+const slid = () => { const p = pane(); return p ? p.scrollTop : window.scrollY; };
+const slideTo = y => { const p = pane(); if (p) p.scrollTop = y; else window.scrollTo(0, y); };
+const slideBy = dy => slideTo(slid() + dy);
+/** Fait défiler juste ce qu'il faut pour que cet élément du texte se voie. */
+function bringTo(el) {
+  const f = frame();
+  const r = el.getBoundingClientRect();
+  if (r.bottom > f.bottom - 12) slideBy(r.bottom - f.bottom + 22);
+  else if (r.top < f.top + 8) slideBy(r.top - f.top - 22);
+}
 const IN_SIGHT = {
-  scrollThreshold: { left: 0, right: 0, get top() { return covered().top; }, get bottom() { return covered().bottom; } },
+  scrollThreshold: { left: 0, right: 0, get top() { return covered().top; }, get bottom() { return covered().bottom + 18; } },       // la ligne en cours ne colle pas à la barre
   scrollMargin: { left: 5, right: 5, get top() { return covered().top + 14; }, get bottom() { return covered().bottom + 34; } },
 };
 
@@ -63,16 +101,17 @@ const IN_SIGHT = {
    L'ÉCRAN
 ------------------------------------------------------------ */
 const HEAD_PAGES = 'Pages de début';      // chapitre qui reçoit ce qui précède le premier titre d'un fichier importé
-const KIND_LABEL = { save: 'Enregistré par vous', auto: 'Automatique', open: 'À l\'ouverture', restore: 'Avant une restauration', import: 'Avant un import', other: 'Autre appareil', named: 'Version nommée' };
+const KIND_LABEL = { save: 'Enregistré par vous', auto: 'Automatique', open: 'À l\'ouverture', cut: 'Avant un passage retiré', restore: 'Avant une restauration', import: 'Avant un import', other: 'Autre appareil', named: 'Version nommée' };
 
 /**
  * host : ce que l'appli prête à l'éditeur.
- *   uid, dev, texts (texts.js), images (images.js), chapters(), bookTitle(), kind(), conf() (state.writer, modifiable),
+ *   uid, dev, texts (texts.js), images (images.js), chapters(), away(ch) (il est dans un autre projet), bookTitle(), kind(), conf() (state.writer, modifiable),
  *   saveConf(), today() → 'AAAA-MM-JJ', day() → { done, goal } pages du jour, linked() → nom du document suivi ou '',
  *   openDoc() : la fenêtre du document suivi (Word, Google Docs…),
  *   pages(chId, parts, total) : les pages du plan viennent du texte ; keepPages(chId, keep) : ce qui était noté avant
  *   reste acquis et le texte s'y ajoute (ou non) ; credit(net, rework, cut) : journal du jour ; time(a, b) : un moment
- *   d'écriture ; addChapter(title, id?, en tête ?) → id ; renameChapter(id, title) ; online() ;
+ *   d'écriture ; addChapter(title, id?, en tête ?) → id ; renameChapter(id, title) ; renameSub(chId, id, title) ;
+ *   titlesMet(chId), orderMet(chId) : le texte a suivi les titres, ou l'ordre, du plan ; online() ;
  *   ui { esc, fmt1, fmtInt, toast, openModal, closeModal, icon, downloadBlob }
  */
 export function createWriter(host) {
@@ -105,10 +144,12 @@ export function createWriter(host) {
   let seenPages = 0;          // pages du chapitre au dernier passage du suivi (le compteur du jour avance en direct à partir de là)
   let paintedLk = '';         // la mise en page appliquée à l'écran
   let noteList = [];          // le texte de chaque note de bas de page, dans l'ordre
-  let flow = false;           // téléphone : on écrit au fil de l'écran ; sinon la page A4 s'affiche, et l'on y touche pour écrire
-  let flipped = false;        // ce choix a été fait à la main depuis l'ouverture du texte
+  let flow = true;            // téléphone : on écrit au fil de l'écran ; sinon la page A4 s'affiche, et l'on y touche pour écrire
   let firstPending = 0;
   let lastSnap = 0;
+  let peak = null;            // { doc, w } le texte le plus long depuis la dernière version, et low : le plus court. Leur écart est ce qu'aucune version n'a encore
+  let low = 0;
+  let gone = null;            // { doc, w } le texte juste avant qu'un geste en ait remplacé ou retiré un gros passage d'un coup
   let span = null;            // moment d'écriture en cours : { a, b }
   let saveState = '';
   let shown = false;
@@ -130,10 +171,13 @@ export function createWriter(host) {
 
   const queue = fn => { busy = busy.then(fn, fn).catch(e => console.warn('Écrire :', e)); return busy; };
   const chapterOf = id => host.chapters().find(c => c.id === id) || null;
-  const subsOf = ch => (ch.subsections || []).map(s => ({ id: s.id, title: s.title, target: s.targetPages }));
+  const formerly = new Map();       // sous-partie → le nom qu'elle portait avant d'être renommée au plan : un texte plus ancien peut encore arriver du compte
+  const subsOf = ch => (ch.subsections || []).map(s => ({ id: s.id, title: s.title, was: s.was || formerly.get(s.id) || '', target: s.targetPages }));
   const tracking = () => conf().on === true;
   const owned = ch => tracking() && conf().own[ch.id] === true;
   const undecided = id => conf().own[id] !== true && conf().own[id] !== false;     // compter ce chapitre d'après son texte : pas encore décidé
+  /** Autant de pages dans ce texte qu'au plan, à peu de chose près : c'est le même chapitre, il n'y a rien à demander ni à ajouter. */
+  const alike = (had, pages) => had < 0.05 || (pages >= 0.6 && pages > had * 0.6 && pages < Math.max(had + 1, had * 1.6));
 
   /* ---------- gabarit ---------- */
   function mount(root) {
@@ -143,13 +187,14 @@ export function createWriter(host) {
   <div class="wr-top" id="wrTop">
     <div class="wr-line">
       <button type="button" class="wr-back" onclick="writeDo('library')" aria-label="Mes textes" title="Tous mes textes">${icon('chevron-left')}<span>Mes textes</span></button>
-      <button type="button" class="wr-chap" id="wrChap" data-tool="title" aria-expanded="false" aria-controls="wrPop" title="Les titres de ce texte">
-        <span class="wr-chap-t" id="wrChapT"></span>${icon('chevron-down', 'ic-sm')}</button>
+      <button type="button" class="wr-chap" id="wrChap" data-tool="title" aria-expanded="false" aria-controls="wrPop" title="Ce texte et les autres">
+        <span class="wr-chap-t" id="wrChapT"></span>${icon('chevron-down', 'ic-sm')}<span class="wr-chap-n"><span id="wrChapC"></span><span id="wrChapN"></span></span></button>
       <div class="wr-hist" id="wrHist"></div>
       <button type="button" class="btn btn-neutral btn-sm wr-vers" onclick="writeDo('history')" title="Tout ce qui a été enregistré de ce texte">Versions</button>
       <button type="button" class="wr-btn" data-tool="page" aria-expanded="false" aria-controls="wrPop" aria-label="Autres actions" title="Autres actions">${icon('more')}</button>
-      <button type="button" class="btn btn-primary btn-sm wr-save" id="wrSave" onclick="writeDo('save')">Enregistrer</button>
+      <button type="button" class="btn btn-neutral btn-sm wr-save" id="wrSave" onclick="writeDo('save')" title="Votre texte s'enregistre tout seul. Ce bouton en garde en plus une version, à laquelle vous pourrez revenir.">Enregistrer</button>
     </div>
+    <i class="wr-goal" id="wrGoal" aria-hidden="true"></i>
     <div class="wr-tools" id="wrTools" role="toolbar" aria-label="Mise en forme"></div>
   <div class="wr-find hidden" id="wrFind" role="search">
     <input type="search" id="wrFindQ" class="form-control" placeholder="Rechercher" aria-label="Rechercher dans le texte" autocomplete="off" />
@@ -157,14 +202,15 @@ export function createWriter(host) {
     <span class="wr-find-n" id="wrFindN" aria-live="polite"></span>
     <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('findPrev')" aria-label="Résultat précédent">↑</button>
     <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('findNext')" aria-label="Résultat suivant">↓</button>
-    <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('replaceOne')">Remplacer</button>
-    <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('replaceAll')">Tout remplacer</button>
+    <button type="button" class="btn btn-neutral btn-sm" data-find="one" onclick="writeDo('replaceOne')">Remplacer</button>
+    <button type="button" class="btn btn-neutral btn-sm" data-find="all" onclick="writeDo('replaceAll')" aria-label="Tout remplacer">Tout<span> remplacer</span></button>
     <button type="button" class="wr-btn" onclick="writeDo('find', false)" aria-label="Fermer la recherche">${icon('x')}</button>
   </div>
   <div class="wr-tbar hidden" id="wrTbar" role="toolbar" aria-label="Tableau"></div>
   <div class="wr-tbar hidden" id="wrIbar" role="toolbar" aria-label="Image"></div>
   <div class="wr-pop hidden" id="wrPop" role="group"></div>
   </div>
+  <div class="wr-scroll" id="wrScroll">
   <div class="wr-banner hidden" id="wrBanner"></div>
   <div class="wr-stage" id="wrStage">
     <div class="wr-sheet" id="wrSheet">
@@ -178,7 +224,10 @@ export function createWriter(host) {
       <div class="wr-tops" id="wrTops" aria-hidden="true"></div>
     </div>
   </div>
+  </div>
+  <div class="wr-fntray" id="wrFnTray"></div>
   <div class="wr-status" id="wrStatus">
+    <button type="button" class="wr-chrono hidden" id="wrChrono" onclick="chronoToggle()"></button>
     <span id="wrCount"></span>
     <span class="wr-savedline"><span class="wr-saved" id="wrSaved" role="status" aria-live="polite"></span><span id="wrSavedAt"></span></span>
     <span class="wr-today" id="wrToday"></span>
@@ -223,6 +272,10 @@ export function createWriter(host) {
       e.preventDefault();                                  // un lien ne s'ouvre pas : on vient toucher le texte pour y écrire
       if (getSelection().isCollapsed) flip(true, leaves.posNear(e.clientX, e.clientY));
     });
+    // Le clavier du téléphone s'ouvre : la place se réduit, la ligne qu'on écrit reste au-dessus de lui
+    const off = onScreen((s, was) => { if (shown && place === 'text' && pane() && s.h < was.h - 40) requestAnimationFrame(keepSight); });
+    ac.signal.addEventListener('abort', off);
+    on(HAND, 'change', spread);
     on(document, 'visibilitychange', () => { if (document.hidden && shown) { rescue(); flush(); } });
     on(window, 'pagehide', () => { if (shown) { rescue(); flush(); } });
     on(window, 'online', () => {              // ce qui attendait le réseau part, ce qui manquait arrive
@@ -240,16 +293,24 @@ export function createWriter(host) {
 
   /* ---------- barre d'outils ---------- */
   const leaves = createLeaves({ $, view: () => view, sheet });
-  const bar = createToolbar({ view: () => view, locked: () => locked, sheet, icon, esc, act: (...a) => act(...a), addImages: () => pickImages(), swapImage: () => pickImages(true), titles: titlesPanel });
+  const bar = createToolbar({ view: () => view, locked: () => locked, sheet, icon, esc, act: (...a) => act(...a), undo: (...a) => undoIt(...a), addImages: () => pickImages(), swapImage: () => pickImages(true), titles: titlesPanel, full: () => !!pane(), hand, small: () => leaves.small, sight: () => keepSight() });
 
-  /** Les titres du texte ouvert, pour y aller directement. */
+  /** Sous le titre : où en est ce texte (en plein écran), ses titres pour y aller directement, et les autres textes. */
   function titlesPanel() {
     const el = document.createElement('div');
+    const item = (does, ic, label, cls = '', more = '') => `<button type="button" class="wr-item${cls}" onclick="${does}"${more}>${ic ? `<span class="wr-item-i">${icon(ic)}</span>` : ''}<span class="wr-item-l">${esc(label)}</span></button>`;
+    const sep = '<span class="wr-pop-sep" aria-hidden="true"></span>';
     const heads = headings();
-    el.innerHTML = `<p class="wr-pop-h">${heads.length ? 'Aller à' : 'Les titres que vous mettrez dans ce texte s\'afficheront ici, pour y aller directement.'}</p>
-      ${heads.map((h, k) => `<button type="button" class="wr-item wr-head l${h.level}" onclick="writeDo('goto', ${k})"><span class="wr-item-l">${esc(h.text)}</span></button>`).join('')}
-      <span class="wr-pop-sep" aria-hidden="true"></span>
-      <button type="button" class="wr-item" onclick="writeDo('rename')"><span class="wr-item-i">${icon('pencil')}</span><span class="wr-item-l">Renommer ce texte</span></button>`;
+    const list = host.chapters();
+    const clock = $('wrChrono');
+    const parts = [];
+    if (pane()) {
+      parts.push(`<p class="wr-pop-n">${$('wrCount').innerHTML}</p>${$('wrToday').innerHTML ? `<p class="wr-pop-n">${$('wrToday').innerHTML}</p>` : ''}${clock.classList.contains('hidden') ? '' : item('writeDo(\'clock\')', clock.querySelector('use').getAttribute('href').slice(3), clock.title)}`);
+    }
+    if (heads.length) parts.push(`<p class="wr-pop-g">Dans ce texte</p>${heads.map((h, k) => item(`writeDo('goto', ${k})`, '', h.text, ` wr-head l${h.level}`)).join('')}`);
+    parts.push(`<p class="wr-pop-g">Mes textes</p>${list.map((c, i) => item(`writeDo('open', ${i})`, '', c.title, ' wr-head', cur && c.id === cur.id ? ' aria-current="true"' : '')).join('')}${item('writeDo(\'newText\')', 'plus', 'Nouveau texte')}`);
+    parts.push(item('writeDo(\'rename\')', 'pencil', 'Renommer ce texte'));
+    el.innerHTML = parts.join(sep);
     return el;
   }
 
@@ -362,9 +423,23 @@ export function createWriter(host) {
   const align = a => (st, d) => setAlign(a, sheet().layout.align === 'justify' ? 'justify' : 'left')(st, d);
   let tabOut = false;
 
+  let auto = false;             // la dernière frappe vient de changer la forme du paragraphe (une puce, un titre…)
+  let plain = false;            // on a refusé une puce : « - » reste un tiret jusqu'à la fin de la séance
+  /** « Annuler ». Juste après une puce mise d'office, le tiret et son espace reviennent, et la suite s'écrit normalement. */
+  const undoIt = (st, d, v) => {
+    const again = auto;
+    if (!undo(st, d)) return false;
+    if (d && v) {
+      const { $cursor } = v.state.selection;
+      if ($cursor && $cursor.depth === 1 && /^\s*-$/.test($cursor.parent.textContent)) plain = true;
+      if (again) v.dispatch(v.state.tr.insertText(' '));
+    }
+    return true;
+  };
+
   function plugins() {
     const keys = {
-      'Mod-z': undo, 'Shift-Mod-z': redo, 'Mod-y': redo, Backspace: chainCommands(undoInputRule, unindent),
+      'Mod-z': undoIt, 'Shift-Mod-z': redo, 'Mod-y': redo, Backspace: chainCommands(undoInputRule, unindent),
       'Mod-b': toggle(M.strong), 'Mod-i': toggle(M.em), 'Mod-u': toggle(M.underline),
       'Mod-.': toggle(M.sup), 'Mod-,': toggle(M.sub),
       Enter: enter, Tab: tab(1), 'Shift-Tab': tab(-1),
@@ -377,7 +452,7 @@ export function createWriter(host) {
       'Mod-s': () => { act('save'); return true; },
     };
     return [
-      inputRules({ rules: typoRules(conf().typo !== false) }),
+      inputRules({ rules: typoRules(conf().typo !== false, { dash: () => (plain ? '' : conf().typo !== false && host.kind() === 'livre' ? 'replique' : 'puce') }) }),
       keymap(F.figureKeys), keymap(T.tableKeys), keymap(keys), keymap(baseKeymap), history(), dropCursor({ color: 'var(--teal-600)' }), gapCursor(), search(),
       new Plugin({
         // Le texte se termine toujours par un paragraphe : on peut écrire après une image, un tableau ou un saut de page
@@ -389,7 +464,7 @@ export function createWriter(host) {
           decorations(state) {
             const d = state.doc;
             if (d.childCount === 1 && d.firstChild.type === N.paragraph && !d.firstChild.content.size) {
-              return DecorationSet.create(d, [Decoration.node(0, d.firstChild.nodeSize, { class: 'wr-empty', 'data-ph': 'Écrivez ici. Le Journal compte vos mots et vos pages pendant que vous avancez.' })]);
+              return DecorationSet.create(d, [Decoration.node(0, d.firstChild.nodeSize, { class: 'wr-empty', 'data-ph': 'Écrivez ici. Tout s\'enregistre tout seul, et vos pages se comptent pendant que vous avancez.' })]);
             }
             const voids = [];               // une ligne vide se signale : elle aussi doit passer à la page suivante (leaves.js)
             d.descendants((node, pos) => { if (node.isTextblock && !node.content.size && node.type !== N.figure) voids.push(Decoration.node(pos, pos + node.nodeSize, { class: 'wr-void' })); return !node.isTextblock; });
@@ -406,7 +481,7 @@ export function createWriter(host) {
     view = new EditorView($('wrEditor'), {
       state: EditorState.create({ doc: toNode(null), plugins: plugins() }),
       nodeViews: {
-        footnote: (node, v, getPos) => new FootnoteView(node, v, getPos, { french: () => conf().typo !== false, sight: IN_SIGHT, changed: () => bar.refresh() }),
+        footnote: (node, v, getPos) => new FootnoteView(node, v, getPos, { french: () => conf().typo !== false, sight: IN_SIGHT, changed: () => bar.refresh(), tray: () => (pane() && $('wrFnTray')) || null, show: bringTo }),
         table: (node, v, getPos) => new T.TableView(node, v, getPos),
         figure: (node, v, getPos) => new F.FigureView(node, v, getPos, figureEnv),
       },
@@ -434,13 +509,20 @@ export function createWriter(host) {
       },
       // Une image est sélectionnée : ce qu'on tape est sa légende
       handleTextInput: (v, from, to, text) => F.typeInCaption(v, text),
+      createSelectionBetween: (v, $anchor, $head) => F.stayInCaption($anchor, $head),
       attributes: { class: 'wr-text', spellcheck: 'true', lang: 'fr', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Texte du chapitre', 'aria-description': 'Échap, puis Tab, pour sortir du texte' },
       ...IN_SIGHT,
       editable: () => !locked && !looking(),
       handleDOMEvents: {
         keydown: (v, e) => { const out = tabOut && e.key === 'Tab'; tabOut = e.key === 'Escape' || (tabOut && e.key === 'Shift'); return out; },
-        // Une image est sélectionnée, et le texte arrive sans passer par une touche (accent composé, émoji, dictée) : dans la légende aussi
-        beforeinput: (v, e) => { if (e.inputType !== 'insertText' || !e.data || !F.typeInCaption(v, e.data)) return false; e.preventDefault(); return true; },
+        // Une image est sélectionnée, et le texte arrive sans passer par une touche (accent composé, émoji, dictée) : dans la légende aussi.
+        // Sur Android, Entrée arrive elle aussi par là : dans une légende, on continue d'écrire dessous.
+        beforeinput: (v, e) => {
+          const enter = e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak';
+          if (enter ? !F.figureKeys.Enter(v.state, v.dispatch) : e.inputType !== 'insertText' || !e.data || !F.typeInCaption(v, e.data)) return false;
+          e.preventDefault();
+          return true;
+        },
         compositionstart: v => { const f = F.figureAt(v.state); if (f && f.whole) F.toCaption(v.state, v.dispatch); return false; },
       },
       handleClick: (v, pos, e) => {
@@ -454,8 +536,11 @@ export function createWriter(host) {
         return false;
       },
       dispatchTransaction(tr) {
+        if (auto && tr.docChanged && !tr.getMeta(AUTO)) closeHistory(tr);          // ce qu'on tape après une puce s'annule sans elle
+        if (tr.docChanged || tr.selectionSet) auto = !!tr.getMeta(AUTO);
+        if (tr.docChanged && !tr.getMeta(QUIET)) noteCut(tr);
         view.updateState(view.state.apply(tr));
-        if (tr.docChanged) onEdit(tr.scrolledIntoView);
+        if (tr.docChanged && !tr.getMeta(QUIET)) onEdit(tr.scrolledIntoView);
         else if (tr.selectionSet) { clearTimeout(countT); countT = setTimeout(countLine, 120); }
         bar.refresh();
       },
@@ -468,27 +553,51 @@ export function createWriter(host) {
     bar.refresh();
   }
 
+  /* ---------- un passage retiré se retrouve dans les versions ---------- */
+  const wordsIn = s => (s.match(/[\p{L}\p{N}]+/gu) || []).length;
+  /** Un geste qui remplace ou retire un gros passage d'un coup (sélection écrasée, collage par-dessus) : le texte d'avant est mis de côté. */
+  function noteCut(tr) {
+    if (gone) return;
+    let n = 0;
+    tr.steps.forEach((step, i) => step.getMap().forEach((from, to) => { if (to - from > CUT_WORDS * 2) n += wordsIn(tr.docs[i].textBetween(from, to, ' ', ' ')); }));
+    if (n >= CUT_WORDS) { const doc = tr.before.toJSON(); gone = { doc, w: P.count(doc).words }; }
+  }
+  /** On repart de ce texte-là. held : une version le contient déjà (elle vient d'être prise). */
+  function afresh(doc, w, held = true) { peak = { doc, w }; low = held ? w : 0; gone = null; }
+  /**
+   * Après chaque enregistrement : si un gros passage a disparu, d'un coup ou mot à mot, et qu'aucune version ne le contient,
+   * le texte d'avant y entre. On retrouve ainsi un paragraphe effacé par erreur, même quand on s'en aperçoit plus tard.
+   */
+  async function guard(id, doc, w) {
+    const was = gone || (peak && peak.w - w >= CUT_WORDS ? peak : null);
+    if (was) {
+      if (was.w - low >= CUT_WORDS) await texts.keep(id, was.doc, was.w, '', 'cut');
+      afresh(doc, w);
+    } else if (!peak || w >= peak.w) peak = { doc, w };
+    low = Math.min(low, w);
+  }
+
   /* ---------- mesure, enregistrement, suivi ---------- */
   /** Le texte vient de changer. typed : à l'endroit du curseur, que l'écran suit. */
   function onEdit(typed) {
     const t = Date.now();
     dirty = true;
+    if (cur && host.blank()) host.begun(cur.id);          // les premiers mots : ce chapitre ouvert d'office entre au plan pour de bon
     if (!pending) { pending = true; firstPending = t; }
     if (!span || t - span.b > SESSION_GAP) { if (span) host.time(span.a, span.b); span = { a: t, b: t + 20000 }; } else span.b = Math.max(span.b, t);
     setSaved('…');
-    paintSave();
     clearTimeout(saveT);
     saveT = setTimeout(() => queue(saveLocal), IDLE_SAVE);
     clearTimeout(trackT);
     trackT = setTimeout(() => queue(track), t - firstPending > MAX_TRACK ? 0 : IDLE_TRACK);
     // Les pages et les compteurs suivent la frappe : tout de suite, ou à la première pause (sans attendre plus d'une demi-seconde) quand le texte est très long
     clearTimeout(paintT);
-    if (typed) chase = window.scrollY;
+    if (typed) chase = slid();
     if (!unpainted) unpainted = t;
     paintT = setTimeout(() => {
       unpainted = 0;
       if (!view || !cur) return;
-      const follow = leaves.paged && Math.abs(window.scrollY - chase) < 3;
+      const follow = leaves.paged && Math.abs(slid() - chase) < 3;
       chase = NaN;
       const start = performance.now();
       measureNow(); paint();
@@ -557,12 +666,14 @@ export function createWriter(host) {
       await settle(old);
       await texts.patch(cur.id, { base: baseFrom(old && old.doc ? old.doc : openJson || P.emptyDoc(), cur.id) });
     }
-    if (Date.now() - lastSnap > SNAP_EVERY) { lastSnap = Date.now(); await texts.snapshot(cur.id, 'auto'); }
-    setSaved(texts.volatile ? 'Non enregistré : stockage du navigateur indisponible' : 'Enregistré sur cet appareil');
+    await guard(cur.id, json, lastM.words);
+    if (Date.now() - lastSnap > SNAP_EVERY) { lastSnap = Date.now(); await texts.snapshot(cur.id, 'auto'); afresh(json, lastM.words); }
+    setSaved(texts.volatile ? 'Non enregistré : stockage du navigateur indisponible' : conf().store === 'account' ? 'Enregistré' : 'Enregistré sur cet appareil');
     paint();
   }
 
   const layoutKey = () => JSON.stringify(layout());
+  const RULE = 3;             // la façon de compter les pages écrites (sans les images, ni les titres sans texte) ; un repère d'avant est refait sans toucher au journal
   const titleOf = id => { const ch = chapterOf(id); return ch ? ch.title : ''; };
   const pagesOf = (doc, id, lay = layout()) => P.measure(doc, lay, { title: titleOf(id) }).solid;     // sans le blanc des sauts de page
   const r2 = v => Math.round(v * 100) / 100;
@@ -573,7 +684,7 @@ export function createWriter(host) {
    * et le plan disent donc toujours la même chose.
    */
   function baseFrom(doc, id) {
-    return { d: host.today(), p: P.printsOf(doc), w: P.count(doc).words, pg: pagesOf(doc, id), lk: layoutKey(), a: 0, r: 0, c: 0 };
+    return { d: host.today(), p: P.printsOf(doc), w: P.count(doc).words, pg: pagesOf(doc, id), lk: layoutKey(), m: RULE, a: 0, r: 0, c: 0 };
   }
   async function ensureBase(rec, reset = false) {
     if (!reset && rec && rec.base && rec.base.d === host.today()) return rec.base;
@@ -606,12 +717,12 @@ export function createWriter(host) {
   /** La mise en page a changé depuis le repère (ici ou sur un autre appareil) : les pages du repère suivent, le journal ne bouge pas. */
   async function rebaseLayout(base, rec) {
     const lk = layoutKey();
-    if (base.lk === lk || !Number.isFinite(base.pg)) return base;
+    if ((base.lk === lk && base.m === RULE) || !Number.isFinite(base.pg)) return base;
     let was = null;
-    try { was = base.lk ? pagesOf(rec.doc, rec.ch, P.cleanLayout(JSON.parse(base.lk), host.kind())) : null; } catch { was = null; }
+    try { was = base.lk && base.m === RULE ? pagesOf(rec.doc, rec.ch, P.cleanLayout(JSON.parse(base.lk), host.kind())) : null; } catch { was = null; }
     const now = pagesOf(rec.doc, rec.ch);
     // pg peut devenir négatif : un chapitre écrit en entier aujourd'hui (repère 0) que l'on resserre garde ses pages du jour
-    const next = { ...base, lk, pg: was === null ? r2(now - base.a) : r2(base.pg + now - was) };
+    const next = { ...base, lk, m: RULE, pg: was === null ? r2(now - base.a) : r2(base.pg + now - was) };
     await texts.patch(rec.ch, { base: next });
     return next;
   }
@@ -640,14 +751,15 @@ export function createWriter(host) {
     if (!rec) return;
     const m = lastM || P.measure(rec.doc, layout(), { title: ch.title });
     if (span) host.time(span.a, span.b);
-    if (tracking() && undecided(ch.id) && !m.empty) {
-      // Premier texte de ce chapitre : s'il n'avait encore aucune page au plan, l'éditeur prend la main sans rien demander
-      const st = planPages(ch);
-      if (st < 0.05) { conf().own[ch.id] = true; host.saveConf(); }
-    }
+    // Premier texte d'un chapitre qui n'avait encore aucune page au plan : il est compté sans rien demander. Venir
+    // voir l'éditeur ne suffit pas, et qui note déjà ses pages à la main est d'abord consulté (le bandeau).
+    const free = undecided(ch.id) && !m.empty && planPages(ch) < 0.05;
+    if (free && conf().on === null && !host.linked() && !host.noted()) { conf().on = true; conf().asked = true; host.moved(); host.saveConf(); }
+    if (free && tracking()) { conf().own[ch.id] = true; host.saveConf(); }
     if (owned(ch)) {
       const base = await ensureBase(rec);
       await creditSince({ ...rec, base }, m);
+      tellPlan(ch);
       applyPlan(ch, m);
     }
     await texts.patch(ch.id, { tr: rec.at });       // jusqu'où le suivi est passé (repris à l'ouverture si l'onglet se ferme avant)
@@ -685,6 +797,97 @@ export function createWriter(host) {
     if (own[ch.id] === true && has) applyPlan(ch, lastM);
   }
 
+  /* ---------- mêmes titres, même ordre que le plan ---------- */
+  let names = new Map();                  // sous-partie → le titre qu'elle porte dans le texte, la dernière fois qu'on a regardé
+  /** Les titres de premier niveau du texte ouvert, reliés aux sous-parties : [{ pos, node, title, id, to }]. */
+  function heads() {
+    const out = [];
+    view.state.doc.forEach((node, pos) => {
+      if (node.type === N.heading && node.attrs.level === 1) out.push({ pos, node, title: P.plain(node.toJSON())[0].trim(), id: node.attrs.id || '' });
+    });
+    P.meetHeads(out, subsOf(cur)).forEach((m, i) => { out[i].to = m.id; out[i].next = m.title; });
+    return out;
+  }
+  /**
+   * Une sous-partie renommée dans le plan l'est aussi dans le texte ouvert. Chaque titre relié reçoit l'identifiant de
+   * sa sous-partie : on pourra le renommer dans le texte sans qu'il perde ses pages.
+   */
+  function meetPlan() {
+    if (!cur || !view || locked || !subsOf(cur).length) return;
+    const tr = view.state.tr.setMeta('addToHistory', false);
+    let renamed = false;
+    for (const h of heads().reverse()) {              // de la fin vers le début : les positions d'avant ne bougent pas
+      if (h.to && h.to !== h.id) tr.setNodeAttribute(h.pos, 'id', h.to);
+      if (!h.next) continue;
+      renamed = true;
+      const notes = [];
+      h.node.forEach(n => { if (n.type === N.footnote) notes.push(n); });
+      tr.replaceWith(h.pos + 1, h.pos + 1 + h.node.content.size, [schema.text(h.next), ...notes]);
+    }
+    if (tr.docChanged) view.dispatch(tr.setMeta(QUIET, true));
+    for (const s of cur.subsections) if (s.was) formerly.set(s.id, s.was);
+    host.titlesMet(cur.id);
+    names = new Map(heads().filter(h => h.to).map(h => [h.to, h.title]));
+    if (!renamed) return;
+    dirty = true;
+    measureNow(); paint();
+    queue(keepTitles);
+  }
+  /** Des titres repris du plan partent sur l'appareil et dans le compte ; un jour où rien n'a été écrit, le journal n'en dit rien. */
+  async function keepTitles() {
+    if (!cur || locked) return;
+    const { id } = cur;
+    await saveLocal();
+    const rec = await texts.load(id);
+    if (!rec || dirty) return;
+    const b = rec.base;
+    if (pending || (b && b.d === host.today() && (b.a || b.r || b.c))) { pending = true; await track(); return; }
+    await ensureBase(rec, true);
+    await texts.patch(id, { tr: rec.at });
+    pushNow(id);
+  }
+  /** Un titre changé dans le texte change aussi dans le plan (à la pause, comme les pages). */
+  function tellPlan(ch) {
+    if (!cur || cur.id !== ch.id || !subsOf(ch).length) return;
+    for (const h of heads()) {
+      if (!h.to || !h.title) continue;
+      if (names.has(h.to) && names.get(h.to) !== h.title) { formerly.delete(h.to); host.renameSub(ch.id, h.to, h.title); }
+      names.set(h.to, h.title);
+    }
+  }
+
+  /** Les passages du texte, un par sous-partie reliée ; un titre que le plan ne connaît pas reste avec le passage d'avant. */
+  function passages() {
+    const h = heads().filter(x => x.to);
+    return h.map((x, i) => ({ id: x.to, from: x.pos, to: i + 1 < h.length ? h[i + 1].pos : view.state.doc.content.size }));
+  }
+  /** Les mêmes, dans l'ordre du plan, s'il n'est plus celui du texte ; sinon null. */
+  function reordered() {
+    const now = passages();
+    const rank = new Map(subsOf(cur).map((s, i) => [s.id, i]));
+    const want = [...now].sort((a, b) => rank.get(a.id) - rank.get(b.id));
+    return want.some((p, i) => p !== now[i]) ? { now, want } : null;
+  }
+  /** Déplace les passages dans l'ordre du plan : un seul geste, qui s'annule comme les autres. Le curseur reste dans sa phrase. */
+  function movePassages() {
+    const r = reordered();
+    if (!r) return;
+    const { doc, selection } = view.state;
+    const at = selection.head;
+    const start = r.now[0].from;
+    const nodes = [];
+    let head = at;
+    let pos = start;
+    for (const p of r.want) {
+      doc.slice(p.from, p.to).content.forEach(n => nodes.push(n));
+      if (at >= p.from && at < p.to) head = pos + at - p.from;
+      pos += p.to - p.from;
+    }
+    const tr = view.state.tr.replaceWith(start, doc.content.size, nodes);
+    tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(head, tr.doc.content.size)))).scrollIntoView();
+    view.dispatch(closeHistory(tr));
+  }
+
   function applyPlan(ch, m) {
     const subs = subsOf(ch);
     const parts = subs.length ? P.shareOut(m, subs).parts : null;
@@ -714,7 +917,7 @@ export function createWriter(host) {
     sending.add(p);
   }
   /** Attend que le compte ait tout reçu, ms millisecondes au plus (Ctrl+S, déconnexion). */
-  const sent = ms => Promise.race([Promise.all([...sending]), new Promise(resolve => setTimeout(resolve, ms))]);
+  const sent = ms => Promise.race([Promise.all([...sending]).then(() => true), new Promise(resolve => setTimeout(resolve, ms, false))]);
 
   /* Où l'on en était dans chaque chapitre : on s'y retrouve en le rouvrant */
   let places = {};
@@ -726,16 +929,20 @@ export function createWriter(host) {
   }
   /** Le chapitre s'ouvre : le haut de la page, ou l'endroit où l'on en était s'il est plus bas. */
   function arrive() {
-    window.scrollTo(0, 0);
+    slideTo(0);
     const r = view.coordsAtPos(view.state.selection.head);
-    if (r.bottom > window.innerHeight - covered().bottom - 40) bring(0.3);
+    if (r.bottom > frame().bottom - 40) bring(0.3);
   }
   /** Amène la ligne du curseur à cette hauteur de l'écran (0 : juste sous les barres). */
   function bring(part) {
     for (let i = 0; i < 2; i++) {             // la barre d'outils se colle en haut en cours de route : la seconde fois tombe juste
-      const c = covered();
-      window.scrollBy(0, view.coordsAtPos(view.state.selection.head).top - c.top - 22 - part * (window.innerHeight - c.top - c.bottom));
+      const f = frame();
+      slideBy(view.coordsAtPos(view.state.selection.head).top - f.top - 22 - part * (f.bottom - f.top));
     }
+  }
+  /** La place vient de changer (clavier, petit panneau) : la ligne qu'on écrit reste sous les yeux. */
+  function keepSight() {
+    if (view && !looking() && view.hasFocus()) view.dispatch(view.state.tr.scrollIntoView());
   }
   /** Sur un ordinateur, on tape tout de suite. Sur un téléphone, le clavier attend qu'on touche le texte : on vient aussi relire. */
   function ready() {
@@ -762,18 +969,23 @@ export function createWriter(host) {
     saveState = text === '…' ? '' : text;
     if (!$('wrSaved')) return;
     $('wrSaved').textContent = text === '…' ? 'Modifié' : text;
-    // Rien à signaler : sur un téléphone, le bouton « Enregistrer » suffit
-    $('wrSaved').parentElement.classList.toggle('calm', !text || text === '…' || /^(Enregistré( (sur|dans) .*)?|Vérification.*)$/.test(text));
+    // Rien à signaler : sur un téléphone, le bouton « Enregistré » suffit
+    $('wrStatus').classList.toggle('calm', !text || text === '…' || /^(Enregistré( (sur|dans) .*)?|Vérification.*)$/.test(text));
     $('wrSavedAt').textContent = /^Enregistré/.test(text) ? ` à ${clockText(Date.now())}` : '';
+    paintSave();
   }
-  /** Le bouton « Enregistrer » dit s'il y a du nouveau depuis la dernière fois qu'on s'en est servi. */
+  /**
+   * Le bouton dit où en est l'enregistrement, qui se fait tout seul : « Enregistré » dès que les dernières frappes sont
+   * à l'abri. Le toucher garde en plus une version, à laquelle on peut revenir.
+   */
   function paintSave() {
     const b = $('wrSave');
     if (!b || !view) return;
-    const same = !!kept && kept.eq(view.state.doc);
-    if (b.classList.contains('done') === same) return;
-    b.classList.toggle('done', same);
-    b.innerHTML = same ? `${icon('check', 'ic-sm')} Enregistré` : 'Enregistrer';
+    const safe = !dirty && !refused && /^(Enregistré|Vérification)/.test(saveState);
+    if (b.dataset.safe === String(safe)) return;
+    b.dataset.safe = String(safe);
+    b.classList.toggle('done', safe);
+    b.innerHTML = safe ? `${icon('check', 'ic-sm')} Enregistré` : 'Enregistrer';
   }
   /**
    * « Enregistrer » : tout part tout de suite (appareil, compte, suivi) et le texte tel qu'il est entre dans les versions,
@@ -792,9 +1004,9 @@ export function createWriter(host) {
     await queue(() => texts.snapshot(id, 'save'));
     if (!cur || cur.id !== id) return;
     kept = doc;
-    paintSave();
+    if (!dirty) afresh(doc.toJSON(), lastM.words);
     pushNow(id);
-    await sent(2500);
+    if (!(await sent(2500)) && cur && cur.id === id && !dirty) setSaved('Enregistré ici, envoi en cours');   // un réseau qui ne répond pas
     if (cur && cur.id === id) toast(`${saveState || 'Enregistré'}.`, 'success', { key: 'wr-saved', duration: 5000, action: { label: 'Voir les versions', fn: () => act('history') } });
   }
 
@@ -823,7 +1035,6 @@ export function createWriter(host) {
   function flip(write, pos = -1) {
     bar.close();
     flow = write;
-    flipped = true;
     fit();
     if (lastDoc !== view.state.doc) measureNow();
     paint();
@@ -858,9 +1069,11 @@ export function createWriter(host) {
     if (!s.empty && !(s instanceof NodeSelection)) {
       const c = P.count({ type: 'doc', content: s.ranges.flatMap(r => view.state.doc.slice(r.$from.pos, r.$to.pos, true).content.toJSON() || []) });
       $('wrCount').innerHTML = `Sélection : ${wordsTxt(c.words)}<span class="wr-chars"> · ${fmtInt(c.chars)} signes</span>`;
+      $('wrChapN').textContent = `Sélection : ${plural(c.words, 'mot')}`;
       return;
     }
     const pagesTxt = m.empty ? '0 page' : `${fmt1(m.pages)} page${m.pages >= 1.95 ? 's' : ''}`;
+    $('wrChapN').innerHTML = `${plural(m.words, 'mot')}<span class="wr-chap-p"> · ${esc(pagesTxt)}</span>`;      // en plein écran, sous le titre
     $('wrCount').innerHTML = `${wordsTxt(m.words)} · <strong>${pagesTxt}</strong><span class="wr-chars"> · ${fmtInt(m.chars)} signes${m.total > 1 ? ` · page ${cursorPage()} sur ${m.total}` : ''}</span>`;
   }
 
@@ -875,7 +1088,7 @@ export function createWriter(host) {
     const live = owned(cur) ? m.solid - seenPages : 0;
     const done = Math.max(0, Math.round((day.done + live) * 10) / 10);
     if (!tracking()) el.textContent = '';
-    else if (day.goal > 0) el.innerHTML = `Aujourd'hui : <strong>${fmt1(done)}</strong> sur ${fmt1(day.goal)} p.${done >= day.goal ? ' Objectif atteint.' : ''}`;
+    else if (day.goal > 0) el.innerHTML = `Aujourd'hui : <strong>${fmt1(done)}</strong> sur ${fmt1(day.goal)} p.${done > 0 && done >= Math.round(day.goal * 10) / 10 ? ' Objectif atteint.' : ''}`;
     else el.innerHTML = `Aujourd'hui : <strong>${fmt1(done)}</strong> p.`;
     // Les notes, au bas de leur page (ou sous le texte, au fil de l'écran)
     noteList = [];
@@ -896,23 +1109,42 @@ export function createWriter(host) {
       html = `<p><strong>Le texte de ce chapitre, gardé dans votre compte, ne peut pas être lu ici.</strong> Rechargez la page ; si cela ne suffit pas, mettez ce navigateur à jour ou ouvrez le Journal sur un autre appareil. Rien n'est effacé.</p>
         <div class="wr-banner-a"><button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('retry')">Réessayer</button></div>`;
     } else if (c.on === null && linked) {
-      html = `<p><strong>Votre suivi vient aujourd'hui de votre document «&nbsp;${esc(linked)}&nbsp;».</strong> Écrire ici n'y change rien tant que vous ne le décidez pas.</p>
-        <div class="wr-banner-a"><button type="button" class="btn btn-primary btn-sm" onclick="writeDo('source', true)">Suivre ce que j'écris ici</button>
-        <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('source', false)">Garder le suivi sur mon document</button></div>`;
-    } else if (tracking() && undecided(cur.id) && lastM && !lastM.empty && planPages(cur) >= 0.05) {
-      const had = fmt1(planPages(cur));
-      html = `<p><strong>Ce chapitre compte déjà ${had}&nbsp;p. dans votre plan.</strong> Comment compter ce que vous écrivez ici (${fmt1(lastM.pages)}&nbsp;p. pour l'instant)&nbsp;?</p>
-        <div class="wr-banner-a"><button type="button" class="btn btn-primary btn-sm" onclick="writeDo('own', 'add')">L'ajouter à mes ${had}&nbsp;p.</button>
-        <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('own', 'only')">Ce texte est tout le chapitre</button>
-        <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('own', 'no')">Ne pas le compter</button></div>`;
+      html = `<p><strong>Vos pages sont comptées dans votre document «&nbsp;${esc(linked)}&nbsp;».</strong> Compter plutôt ce que vous écrivez ici&nbsp;?</p>
+        <div class="wr-banner-a"><button type="button" class="btn btn-primary btn-sm" onclick="writeDo('source', true)">Oui, compter ce que j'écris ici</button>
+        <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('source', false)">Non, garder mon document</button></div>`;
+    } else if (c.on === null && !linked && host.noted() && lastM && !lastM.empty && undecided(cur.id) && planPages(cur) < 0.05) {
+      html = `<p><strong>Vous notez vos pages à la main.</strong> Compter aussi ce que vous écrivez ici&nbsp;?</p>
+        <div class="wr-banner-a"><button type="button" class="btn btn-primary btn-sm" onclick="writeDo('take', true)">Oui, compter ce que j'écris ici</button>
+        <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('take', false)">Non, je continue à la main</button></div>`;
+    } else if ((tracking() || (c.on === null && !linked)) && undecided(cur.id) && lastM && lastM.pages > 0 && planPages(cur) >= 0.05) {       // des titres seuls ne posent pas de question
+      // Chaque réponse dit ce qu'elle donne. La plus probable vient en premier : un texte presque aussi long que le chapitre EST le chapitre
+      const had = planPages(cur);
+      const here = lastM.pages;
+      const same = here > had * 0.6;
+      const b = (how, label, main) => `<button type="button" class="btn ${main ? 'btn-primary' : 'btn-neutral'} btn-sm" onclick="writeDo('own', '${how}')">${label}</button>`;
+      const only = b('only', `${same ? 'Oui' : 'Non'}, ce texte est tout le chapitre&nbsp;: ${fmt1(here)}&nbsp;p.`, same);
+      const add = b('add', `${same ? 'Non' : 'Oui'}, l'ajouter&nbsp;: ${fmt1(had + here)}&nbsp;p. en tout`, !same);
+      html = `<p><strong>Ce chapitre compte déjà ${fmt1(had)}&nbsp;p. dans votre plan.</strong> Le texte écrit ici (${fmt1(here)}&nbsp;p.) ${same ? 'en fait-il partie' : 's\'y ajoute-t-il'}&nbsp;?</p>
+        <div class="wr-banner-a">${same ? only + add : add + only}${b('no', 'Ne pas le compter')}</div>`;
+    } else if (cur.moved && !locked && reordered()) {
+      html = `<p><strong>Vous avez changé l'ordre de votre plan.</strong> Déplacer aussi les passages de ce texte&nbsp;?</p>
+        <div class="wr-banner-a"><button type="button" class="btn btn-primary btn-sm" onclick="writeDo('order', true)">Les déplacer</button>
+        <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('order', false)">Laisser le texte ainsi</button></div>`;
     } else if (c.store === 'device' && c.dev && c.dev !== host.dev && !(lastM && !lastM.empty)) {
       html = '<p><strong>Vos textes sont gardés sur un autre appareil.</strong> Ce que vous écrivez ici restera sur celui-ci. Pour les retrouver partout, choisissez «&nbsp;Dans mon compte&nbsp;» sur la page «&nbsp;Mes textes&nbsp;» de l\'appareil qui les contient.</p>';
     } else if (texts.volatile) {
       html = '<p><strong>Ce navigateur ne peut rien garder sur l\'appareil</strong> (navigation privée, peut-être). Exportez votre texte avant de fermer la page.</p>';
+    } else if (c.store === 'account' && untold()) {
+      html = `<p><strong>Votre texte s'enregistre tout seul, dans votre compte.</strong> Personne d'autre n'y a accès. Un passage effacé se retrouve dans «&nbsp;Versions enregistrées&nbsp;».</p>
+        <div class="wr-banner-a"><button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('storeOk')">D'accord</button>
+        <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('store')">Le garder ailleurs</button></div>`;
     }
     el.innerHTML = html;
     el.classList.toggle('hidden', !html);
+    el.classList.toggle('ask', /writeDo\('(source|take|own|order)'/.test(html));
   }
+  /** Une question attend une réponse au-dessus du texte. */
+  const asking = () => $('wrBanner').classList.contains('ask');
 
   /* ---------- chapitres ---------- */
   /**
@@ -955,21 +1187,20 @@ export function createWriter(host) {
 
   function showText(ch, json, rec) {
     openJson = json;
-    lastM = null; dirty = false; pending = false; span = null; kept = null; lastSnap = Date.now();
+    lastM = null; dirty = false; pending = false; span = null; kept = null; names = new Map(); lastSnap = Date.now();
     $('wrChapT').textContent = ch.title;
     $('wrTitle').textContent = ch.title;
-    if (locked && !flipped) flow = !(rec && P.count(json).chars > 0);          // à l'ouverture, au téléphone : la page A4, sauf s'il n'y a encore rien à y voir
     applyLayout();
     setDoc(json);
-    if (places[ch.id] > 1) {
-      const doc = view.state.doc;
-      view.dispatch(view.state.tr.setSelection(TextSelection.near(doc.resolve(Math.min(places[ch.id], doc.content.size)), -1)));
-    }
+    // Où l'on en était ; sinon (texte importé, écrit sur un autre appareil), là où il s'arrête
+    const { doc } = view.state;
+    const at = places[ch.id] > 0 ? Math.min(places[ch.id], doc.content.size) : doc.content.size;
+    view.dispatch(view.state.tr.setSelection(TextSelection.near(doc.resolve(at), -1)));
     measureNow();
     seenPages = lastM.solid;
+    afresh(json, lastM.words, !!rec);                    // l'ouverture en garde une version ; un chapitre neuf n'en a aucune
     setSaved(rec ? (conf().store === 'account' ? 'Enregistré' : 'Enregistré sur cet appareil') : '');
     $('wrSavedAt').textContent = rec ? ` ${dayText(rec.at)}` : '';
-    paintSave();
   }
 
   /** Le dernier texte ouvert sur cet appareil. */
@@ -988,7 +1219,7 @@ export function createWriter(host) {
     texts.stopWatch();
     cur = ch;
     go('text');
-    flipped = false;
+    flow = true;                                      // un texte s'ouvre prêt à écrire ; ses pages A4 se regardent à la demande
     try { localStorage.setItem(lastKey, ch.id); } catch { /* ignoré */ }
     setLocked('check');
     showText(ch, rec && rec.doc ? rec.doc : P.skeleton(subsOf(ch)), rec);
@@ -1019,9 +1250,10 @@ export function createWriter(host) {
       if (rec.tr !== rec.at) { pending = true; queue(track); }
     }
     if (conf().store === 'account') texts.watch(ch.id, onRemote);
+    meetPlan();
     banner(); paint();
+    if (asking() && !dirty) slideTo(0);               // la question d'abord : la ligne où l'on s'était arrêté la laisserait hors de l'écran
     syncAll();
-    if (!conf().store && $('wrStoreModal').classList.contains('hidden')) showStore(true);      // premier texte : où les garder
   }
 
   /**
@@ -1090,6 +1322,7 @@ export function createWriter(host) {
       const fresh = await texts.load(ch.id);
       if (fresh) await ensureBase(fresh, true);                           // rien de tout cela n'a été écrit ici aujourd'hui
       if (cur && cur.id === ch.id && owned(ch)) applyPlan(ch, lastM);
+      if (cur && cur.id === ch.id) meetPlan();
     });
     banner(); paint();
     if (kind === 'took' || copied) { pending = true; queue(track); }       // la copie gardée ici part aussi vers le compte
@@ -1138,24 +1371,28 @@ export function createWriter(host) {
     const recs = list.map(ch => all.get(ch.id) || null);
     // Un chapitre retiré du plan ne détruit jamais son texte : il reste ici, à remettre dans le plan ou à supprimer
     const ids = new Set(list.map(c => c.id));
-    orphans = [...all.values()].filter(r => !ids.has(r.ch) && filled(r) && ID_RE.test(r.ch));
+    orphans = [...all.values()].filter(r => !ids.has(r.ch) && filled(r) && ID_RE.test(r.ch) && !(host.away && host.away(r.ch)));
     const last = latest(all);
     // Sur un appareil neuf, les textes sont encore dans le compte : ne pas laisser croire qu'il n'y en a pas
     const nothing = syncing ? 'Recherche dans votre compte…' : conf().store === 'account' && !host.online() ? 'Pas de texte sur cet appareil (hors connexion)' : 'Pas encore de texte';
+    // Un chapitre compté ailleurs (document suivi, pages notées à la main) n'est pas un chapitre vide
+    const none = ch => (planPages(ch) >= 0.05 && !syncing ? `${pagesText(planPages(ch))} ${!tracking() && host.linked() ? 'dans votre document' : 'au plan, pas de texte ici'}` : nothing);
     const row = (ch, i) => {
       const r = recs[i];
       const n = filled(r) ? (r.vers || []).length : 0;
       return `<li class="lib-row${filled(r) ? '' : ' none'}">
         <button type="button" class="lib-open" onclick="writeDo('open', ${i})">
           <span class="lib-t">${esc(ch.title)}</span>
-          <span class="lib-m">${filled(r) ? `${plural(r.w, 'mot')}<span data-pages="${i}"></span> · ${shortDay(r.at)}` : nothing}</span></button>
+          <span class="lib-m">${filled(r) ? `${plural(r.w, 'mot')}<span data-pages="${i}"></span> · ${shortDay(r.at)}` : none(ch)}</span></button>
         ${n ? `<button type="button" class="link-btn lib-v" onclick="writeDo('history', ${i})" title="Tout ce qui a été enregistré de ce texte">${plural(n, 'version')}</button>` : ''}
         <button type="button" class="wr-btn" onclick="writeDo('textMenu', ${i})" aria-haspopup="dialog" aria-label="Autres actions pour « ${esc(ch.title)} »" title="Autres actions">${icon('more')}</button></li>`;
     };
     // Même organisation que les autres pages : le contenu à gauche, le geste du moment à droite (en premier sur un téléphone)
+    const tabs = host.projectTabs();
     $('wrLib').innerHTML = `
+      ${tabs ? `<div class="pj-tabs" role="group" aria-label="Mes projets">${tabs}</div>` : ''}
       <header class="page-head lib-h"><div><h1 class="page-title">Mes textes</h1>
-          <p class="page-lead">${last || syncing ? 'Un texte pour chaque partie de votre plan.' : 'Chaque partie de votre plan a son texte. Choisissez par laquelle commencer.'}</p></div>
+          <p class="page-lead">${last || syncing ? 'Un texte pour chaque partie de votre plan.' : !tracking() && host.linked() ? 'Vous écrivez dans votre document. Pour continuer ici, importez-le : chaque chapitre retrouvera sa place.' : 'Chaque partie de votre plan a son texte. Choisissez par laquelle commencer.'}</p></div>
         <div class="lib-a"><button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('import')">Importer</button>
           ${last ? '<button type="button" class="btn btn-neutral btn-sm" onclick="writeDo(\'export\', \'all\')">Exporter</button>' : ''}</div></header>
       <div class="board lib-board">
@@ -1193,7 +1430,18 @@ export function createWriter(host) {
             <span class="lib-go-b"><span><small>${verb}</small><strong>${esc(title)}</strong></span>${icon('arrow-right')}</span></button>`;
   }
   /** Ce qui, dans l'appli, change la page « Mes textes ». */
-  const libraryKey = () => JSON.stringify([host.chapters().map(c => [c.id, c.title]), conf().store, sourceText()]);
+  const libraryKey = () => JSON.stringify([host.chapters().map(c => [c.id, c.title]), conf().store, sourceText(), host.projectTabs()]);
+
+  /** Téléphone, tablette : le texte ouvert prend tout l'écran, le reste du site attend derrière. */
+  function spread() {
+    const full = shown && place === 'text' && HAND.matches;
+    if (document.documentElement.classList.contains('wr-full') === full) return;
+    bar.close();
+    if (full && document.body.classList.contains('wr-focus')) document.body.classList.remove('wr-focus');
+    document.documentElement.classList.toggle('wr-full', full);
+    if (view && place === 'text') { fit(); drawPages(); }
+    bar.refresh();
+  }
 
   /** Passe d'un écran à l'autre : la liste des textes, ou la feuille. */
   function go(where) {
@@ -1201,6 +1449,7 @@ export function createWriter(host) {
     $('wrLib').classList.toggle('hidden', where !== 'lib');
     $('wr').classList.toggle('hidden', where !== 'text');
     document.body.classList.toggle('wr-open', where === 'text');
+    spread();
     if (shown) host.place(where);
     if (where !== 'lib') return;
     document.body.classList.remove('wr-focus');
@@ -1210,17 +1459,22 @@ export function createWriter(host) {
 
   /* ---------- recherche ---------- */
   function query() { return new SearchQuery({ search: $('wrFindQ').value, replace: $('wrFindR').value, caseSensitive: false }); }
+  const hits = q => {
+    let n = 0;
+    if (q.valid) for (let r = q.findNext(view.state, 0); r && n < 999; r = q.findNext(view.state, r.to)) n++;
+    return n;
+  };
   function applyFind() {
     const q = query();
     view.dispatch(setSearchState(view.state.tr, q));
-    let n = 0;
-    if (q.valid) for (let r = q.findNext(view.state, 0); r && n < 999; r = q.findNext(view.state, r.to)) n++;
+    const n = hits(q);
     $('wrFindN').textContent = !$('wrFindQ').value ? '' : n ? `${n} résultat${n > 1 ? 's' : ''}` : 'Aucun résultat';
   }
 
   /* ---------- demander un nom ---------- */
   /** Une petite fenêtre du site, avec une ligne à remplir. Renvoie ce qui est écrit, ou null si l'on referme sans répondre. */
-  function ask({ title, value = '', hint = '', ok = 'Enregistrer' }) {
+  /** Une question, une ligne à remplir. pages : un nombre de pages prévues est demandé avec ; la réponse est alors { title, pages }. */
+  function ask({ title, value = '', hint = '', ok = 'Enregistrer', pages = 0 }) {
     return new Promise(resolve => {
       const box = $('wrAskModal');
       const input = $('wrAskV');
@@ -1229,7 +1483,15 @@ export function createWriter(host) {
       $('wrAskHint').textContent = hint;
       $('wrAskOk').textContent = ok;
       input.value = value;
-      $('wrAskForm').onsubmit = e => { e.preventDefault(); answer = input.value.trim(); closeModal('wrAskModal'); };
+      const goal = $('wrAskP');
+      $('wrAskPRow').classList.toggle('hidden', !pages);
+      goal.value = pages || 1;                       // un champ caché et invalide bloquerait l'envoi
+      $('wrAskForm').onsubmit = e => {
+        e.preventDefault();
+        const text = input.value.trim();
+        answer = pages && text ? { title: text, pages: Number(goal.value) || pages } : text;
+        closeModal('wrAskModal');
+      };
       openModal('wrAskModal');
       const seen = new MutationObserver(() => { if (box.classList.contains('hidden')) { seen.disconnect(); resolve(answer); } });
       seen.observe(box, { attributes: true, attributeFilter: ['class'] });
@@ -1278,12 +1540,31 @@ export function createWriter(host) {
     $('wrVerBody').innerHTML = P.toHtmlBody(await withImages({ title: '', chapters: [{ title: '', doc }] }), layout());
     $('wrVerAll').classList.add('hidden');
     $('wrVerView').classList.remove('hidden');
-    $('wrVerBody').scrollTop = 0;
+    // Ce que le texte actuel n'a plus est en couleur, et c'est là que la version s'ouvre
+    const lost = lostBlocks($('wrVerBody'), rec && rec.doc);
+    for (const el of lost) el.classList.add('is-lost');
+    $('wrVerLost').classList.toggle('hidden', !lost.length);
     $('wrVerBody').focus();
+    $('wrVerBody').scrollTop = lost.length ? lost[0].getBoundingClientRect().top - $('wrVerBody').getBoundingClientRect().top - 24 : 0;
+  }
+  /** Les paragraphes d'une version (affichée dans box) que le texte actuel n'a plus. Tout est différent : rien à montrer en particulier. */
+  function lostBlocks(box, doc) {
+    const inner = 'p,h1,h2,h3,h4,h5,h6,li,td,th,figcaption';
+    const blocks = root => [...root.querySelectorAll(inner)].filter(el => !el.querySelector(inner) && el.textContent.trim());
+    const said = el => el.textContent.replace(/\s+/g, ' ').trim();
+    const now = document.createElement('template');
+    now.innerHTML = doc ? P.toHtmlBody({ title: '', chapters: [{ title: '', doc }] }, layout()) : '';
+    const kept = new Set(blocks(now.content).map(said));
+    const all = blocks(box);
+    const lost = all.filter(el => !kept.has(said(el)));
+    return lost.length < all.length ? lost : [];
   }
 
-  /** Remplace le texte du chapitre sans que cela compte comme de l'écriture. */
-  async function replaceText(json, kind) {
+  /**
+   * Remplace le texte du chapitre sans que cela compte comme de l'écriture. whole : le chapitre entier vient d'un fichier
+   * (la fiche le retient : ses pages sont celles que le plan compte déjà, pas des pages en plus).
+   */
+  async function replaceText(json, kind, whole = false) {
     if (locked) { toast('Ce texte n\'est pas modifiable ici pour l\'instant.', 'warn'); return false; }
     await flush();
     const ch = cur;
@@ -1294,11 +1575,13 @@ export function createWriter(host) {
       setDoc(json);
       dirty = false; pending = false;
       measureNow();
+      afresh(view.state.doc.toJSON(), lastM.words, kind === 'restore');
       await texts.save(ch.id, { doc: view.state.doc.toJSON(), w: lastM.words, c: lastM.chars, title: ch.title });
       await ensureBase(await texts.load(ch.id), true);
+      if (whole) await texts.patch(ch.id, { imp: true });
     });
     const had = planPages(ch);
-    if (tracking() && undecided(ch.id) && (had < 0.05 || Math.abs(had - lastM.pages) <= Math.max(1, lastM.pages * 0.2))) { conf().own[ch.id] = true; host.saveConf(); }
+    if (tracking() && undecided(ch.id) && ((whole && alike(had, lastM.pages)) || Math.abs(had - lastM.pages) <= Math.max(1, lastM.pages * 0.2))) { conf().own[ch.id] = true; host.saveConf(); }
     if (owned(ch)) applyPlan(ch, lastM);
     banner(); paint(); paintSave();
     pushNow(ch.id);
@@ -1343,20 +1626,35 @@ export function createWriter(host) {
     let html = '';
     if (named.length >= 2) {
       const taken = new Set();
-      imported.plan = parts.map(p => {
+      const blank = host.blank();
+      imported.plan = parts.map((p, i) => {
         const title = p.title || HEAD_PAGES;      // page de titre, résumé, remerciements… : ce qui précède le premier chapitre
         let best = null;
         let score = 0.6;
-        for (const ch of host.chapters()) { if (taken.has(ch.id)) continue; const sc = titleScore(title, ch.title); if (sc > score) { best = ch; score = sc; } }
+        // (le texte ouvert d'office et encore vide ne compte pas : l'import prend sa place)
+        for (const ch of blank ? [] : host.chapters()) { if (taken.has(ch.id)) continue; const sc = titleScore(title, ch.title); if (sc > score) { best = ch; score = sc; } }
         if (best) taken.add(best.id);
-        return { part: p, title, to: best ? best.id : null };
+        // Titre de l'ouvrage, sommaire, bibliographie… : un plan déjà fait n'en a pas voulu, l'import ne les y met pas sans qu'on le demande
+        const side = !best && (!p.title || isSidePart(title) || (i === 0 && P.count(p.doc).words < 60));
+        return { part: p, title, to: best ? best.id : null, side };
       });
-      html = opt('split', `Un texte par chapitre (${named.length} titres trouvés)`, imported.plan.map(x => `${esc(x.part.title || 'Avant le premier titre')} → ${x.to ? esc(chapterOf(x.to).title) : `<em>nouveau texte${x.part.title ? '' : ` «&nbsp;${HEAD_PAGES}&nbsp;»`}</em>`}`).join('<br>'), true);
+      const known = imported.plan.some(x => x.to);
+      const where = x => {
+        if (x.to) { const t = chapterOf(x.to).title; return t === x.part.title ? '' : `dans «&nbsp;${esc(t)}&nbsp;»`; }
+        return known && x.side ? 'pas dans votre plan' : blank ? '' : 'nouveau chapitre';
+      };
+      html = opt('split', 'Un texte par chapitre', '', true)
+        + `<ul class="wr-parts" id="wrImpParts" aria-label="Chapitres à importer">${imported.plan.map((x, i) => `<li><label><input type="checkbox" value="${i}"${known && x.side ? '' : ' checked'} /> <span>${esc(x.part.title || HEAD_PAGES)}${where(x) ? ` <small>${where(x)}</small>` : ''}</span></label></li>`).join('')}</ul>`;
     }
-    const ch = chapterOf(impCh);
+    const ch = host.blank() ? null : chapterOf(impCh);
     if (ch) html += opt('replace', `Remplacer le texte de «&nbsp;${esc(ch.title)}&nbsp;»`, 'Le texte actuel est d\'abord gardé dans les versions.', !html) + opt('append', `Ajouter à la fin de «&nbsp;${esc(ch.title)}&nbsp;»`);
     else html += opt('new', `En faire un nouveau texte : «&nbsp;${esc(imported.title)}&nbsp;»`, 'Il s\'ajoute à la fin de votre plan.', !html);
     $('wrImpModes').innerHTML = html;
+    // Les pages venaient d'un document relu : une fois son texte ici, c'est ici qu'on compte, sauf avis contraire
+    const doc = !tracking() ? host.linked() : '';
+    $('wrImpSrcRow').classList.toggle('hidden', !doc);
+    $('wrImpSrc').checked = true;
+    if (doc) $('wrImpSrcD').textContent = `Votre document « ${doc} » ne sera plus relu.`;
     $('wrImpStep2').classList.remove('hidden');
     $('wrImpGo').disabled = false;
   }
@@ -1376,30 +1674,46 @@ export function createWriter(host) {
     const imp = imported;
     const mode = (document.querySelector('input[name="wrImpMode"]:checked') || {}).value || 'new';
     const home = place === 'text' && cur ? cur.id : '';
+    const picked = new Set([...document.querySelectorAll('#wrImpParts input:checked')].map(i => Number(i.value)));
+    if (mode === 'split' && !picked.size) { toast('Cochez au moins un chapitre à importer.', 'warn'); return; }
+    if (imp.plan) imp.plan = imp.plan.filter((x, i) => picked.has(i));
     imported = null;
     closeModal('wrImpModal');
+    // Apporter son texte ici, c'est y travailler : le suivi vient de l'éditeur (avec un document lié, la case le demande)
+    if (!tracking() && (host.linked() ? $('wrImpSrc').checked : conf().on === null)) { conf().on = true; conf().asked = true; host.moved(); host.saveConf(); }
     if (imp.images.length) toast('Import en cours…', '', { key: 'wr-imp', duration: 60000 });
     const bad = await takeImages(imp.images, mode === 'split' ? imp.plan.map(x => x.part.doc) : [imp.one.doc]);
     const said = (text, ok = 'success') => toast(`${text}${bad ? ` ${plural(bad, 'image')} non reprise${bad > 1 ? 's' : ''}.` : ''} Rien n'est compté comme écrit aujourd'hui.`, ok, { key: 'wr-imp', duration: 8000 });
+    const spare = !host.blank() && imp.plan ? new Set(imp.plan.filter(x => x.side)) : new Set();      // sommaire, bibliographie… gardés : ils ne réclament pas de pages en plus
+    const blank = host.blank();
+    const add = (...what) => { host.dropBlank(); return host.addChapter(...what); };
     if (mode === 'split') {
       let n = 0;
+      let fresh = 0;
+      const made = [];
       for (const x of imp.plan) {
-        const id = x.to || host.addChapter(x.title, null, !x.part.title);
+        const id = x.to || add(x.title, null, !x.part.title);
         if (!id) continue;
         await openChapter(id);
-        if (!cur || cur.id !== id || !(await replaceText(P.cleanDoc(x.part.doc), 'import'))) continue;      // ouvert dans un autre onglet : laissé tel quel
+        if (!cur || cur.id !== id || !(await replaceText(P.cleanDoc(x.part.doc), 'import', true))) continue;      // ouvert dans un autre onglet : laissé tel quel
+        made.push(id);
+        if (!x.to) fresh++;
+        if (spare.has(x)) host.aim(id, lastM.pages);
         n++;
       }
-      if (home) await openChapter(home); else await showLibrary();
-      said(`${plural(n, 'texte')} importé${n > 1 ? 's' : ''}.`);
+      if (blank) host.aims(made);
+      if (home && chapterOf(home)) await openChapter(home); else await showLibrary();
+      said(`${plural(n, 'texte')} importé${n > 1 ? 's' : ''}.${!blank && fresh ? ` ${plural(fresh, 'chapitre')} ajouté${fresh > 1 ? 's' : ''} à votre plan.` : ''}`);
       return;
     }
-    const id = mode === 'new' ? host.addChapter(imp.title) : impCh;
+    const id = mode === 'new' ? add(imp.title) : impCh;
     if (!id) return;
     if (home !== id) await openChapter(id);
     if (!cur || cur.id !== id) return;
     const doc = mode === 'append' ? { type: 'doc', content: [...view.state.doc.toJSON().content, ...imp.one.doc.content] } : imp.one.doc;
-    if (await replaceText(P.cleanDoc(doc), 'import')) said('Texte importé.');
+    if (!(await replaceText(P.cleanDoc(doc), 'import', mode !== 'append'))) return;
+    if (blank && mode === 'new') host.aims([id]);
+    said('Texte importé.');
   }
 
   /* ---------- export ---------- */
@@ -1420,7 +1734,7 @@ export function createWriter(host) {
     for (const ch of id ? [chapterOf(id)] : host.chapters()) {
       if (!ch) continue;
       const doc = cur && cur.id === ch.id && !locked ? view.state.doc.toJSON() : (all.get(ch.id) || {}).doc;
-      if (doc && filled({ w: P.count(doc).words, doc })) chapters.push({ title: ch.title, doc: P.cleanDoc(doc) });
+      if (doc && filled({ w: P.count(doc).words, doc })) chapters.push({ title: ch.title, doc: P.withPlanTitles(P.cleanDoc(doc), subsOf(ch)) });
     }
     return withImages({ title: id ? '' : host.bookTitle(), chapters });
   }
@@ -1460,8 +1774,13 @@ export function createWriter(host) {
       txt: ['text/plain;charset=utf-8', () => P.toText(book)],
       html: ['text/html;charset=utf-8', () => P.toHtml(book, layout())],
     }[fmt];
-    ui.downloadBlob(new Blob([await body()], { type }), P.fileName(name, fmt));
-    toast('Fichier exporté.', 'success');
+    const file = P.fileName(name, fmt);
+    const blob = new Blob([await body()], { type });
+    ui.downloadBlob(blob, file);
+    // Sur un téléphone, un fichier téléchargé se perd : on dit où il est, et on propose de l'envoyer tout de suite
+    let send = null;
+    try { send = new File([blob], file, { type }); if (!window.matchMedia('(pointer: coarse)').matches || !navigator.canShare({ files: [send] })) send = null; } catch { send = null; }
+    toast(`« ${file} » est dans vos téléchargements.`, 'success', send ? { duration: 12000, action: { label: 'L\'envoyer', fn: () => navigator.share({ files: [send] }).catch(() => {}) } } : { duration: 6000 });
   }
 
   /* ---------- mise en page, stockage ---------- */
@@ -1494,7 +1813,7 @@ export function createWriter(host) {
     if (before === JSON.stringify(layout())) return;
     applyLayout();
     await relayout();
-    toast('Mise en page appliquée. Les pages de votre plan suivent ; votre journal ne change pas.', 'success', { duration: 7000 });
+    toast('Mise en page appliquée, vos pages sont recomptées.', 'success', { duration: 7000 });
   }
 
   /** La mise en page a changé : les pages de tous les chapitres suivent ; le journal, lui, ne bouge pas (pas un mot n'a été écrit). */
@@ -1527,15 +1846,17 @@ export function createWriter(host) {
     if (ch !== cur) { cur = ch; }                                                        // même chapitre, objet du plan renouvelé
     if ($('wrTitle').textContent !== cur.title) { $('wrChapT').textContent = cur.title; $('wrTitle').textContent = cur.title; lastM = null; }
     if (paintedLk !== layoutKey()) { lastM = null; relayout(); }
+    if ((cur.subsections || []).some(s => s.was)) meetPlan();
     banner(); paint();
   }
 
-  function showStore(first = false) {
-    const c = conf();
-    const pick = c.store || 'account';
+  /** Reste-t-il à dire où le texte est gardé ? Retenu sur cet appareil jusqu'à ce qu'on ait répondu. */
+  const toldKey = `jdb_wr_tell_${host.uid}`;
+  const untold = () => { try { return localStorage.getItem(toldKey) === '1'; } catch { return false; } };
+  function tell(due) { try { if (due) localStorage.setItem(toldKey, '1'); else localStorage.removeItem(toldKey); } catch { /* ignoré */ } }
+  function showStore() {
+    const pick = conf().store || 'account';
     document.querySelectorAll('input[name="wrStore"]').forEach(i => { i.checked = i.value === pick; });
-    $('wrStoreFirst').classList.toggle('hidden', !first);
-    $('wrStoreCancel').classList.toggle('hidden', first);
     openModal('wrStoreModal');
   }
   async function saveStore() {
@@ -1544,9 +1865,10 @@ export function createWriter(host) {
     const prev = c.store;
     c.store = next;
     c.dev = host.dev;
-    if (c.on === null && !host.linked()) c.on = true;
     host.saveConf();
+    tell(false);
     closeModal('wrStoreModal');
+    if (place === 'text') banner();
     images.setMode(next);
     if (next === 'account') {
       await texts.setMode('account', { all: prev !== 'account' });
@@ -1557,11 +1879,12 @@ export function createWriter(host) {
     } else {
       await texts.setMode('device');
       texts.stopWatch();
-      const safe = await texts.persist();
+      // Un seul message, conseil compris : deux de suite se remplaceraient l'un l'autre
+      const care = (await texts.persist()) ? '' : ' Pensez à exporter régulièrement : un navigateur peut effacer ce qu\'il garde quand la place manque ou après une longue absence.';
+      const say = (msg, type) => toast(msg + care, type, care ? { duration: 9000 } : {});
       if (prev === 'account' && confirm('Retirer aussi vos textes de votre compte ?\n\nIls restent sur cet appareil. Sur vos autres appareils, ils ne seront plus mis à jour.')) {
-        try { await texts.wipeCloud(); await images.wipeCloud(); toast('Vos textes ont été retirés de votre compte. Ils restent sur cet appareil.', 'success'); } catch { toast('Vos textes n\'ont pas pu être retirés du compte pour l\'instant. Réessayez en ligne.', 'warn'); }
-      } else if (prev) toast('Vos textes restent sur cet appareil seulement.', '');
-      if (!safe) toast('Pensez à exporter régulièrement : un navigateur peut effacer ce qu\'il garde quand la place manque ou après une longue absence.', 'warn', { duration: 9000 });
+        try { await texts.wipeCloud(); await images.wipeCloud(); say('Vos textes ont été retirés de votre compte. Ils restent sur cet appareil.', 'success'); } catch { toast('Vos textes n\'ont pas pu être retirés du compte pour l\'instant. Réessayez en ligne.', 'warn'); }
+      } else if (prev) say('Vos textes restent sur cet appareil seulement.', '');
     }
     if (place === 'lib') showLibrary(true); else banner();
   }
@@ -1576,9 +1899,27 @@ export function createWriter(host) {
       + (doc ? '' : opt('hand', 'Ce que je note à la main', 'Avec le bouton «&nbsp;+ 1 page&nbsp;» de la page d\'accueil.'));
     openModal('wrSrcModal');
   }
+  /** Les pages se comptent maintenant ici : un texte qui est déjà son chapitre est compté tel quel, sans question et sans rien porter au journal. */
+  async function adopt() {
+    const ms = await measureAll();
+    for (const ch of host.chapters()) {
+      const m = ms.get(ch.id);
+      if (!m || m.empty || !undecided(ch.id)) continue;
+      const rec = await texts.load(ch.id);
+      const had = planPages(ch);
+      if (!rec || !(Math.abs(had - m.pages) <= 0.15 || (rec.imp ? alike(had, m.pages) : had < 0.05))) continue;       // un texte tapé ici et des pages écrites ailleurs : c'est à la personne de dire s'ils s'ajoutent
+      await ensureBase(rec, true);
+      conf().own[ch.id] = true;
+      applyPlan(ch, m);
+    }
+    host.saveConf();
+  }
   async function setSource(here) {
     if (here === tracking() && conf().on !== null) return;
     conf().on = here;
+    conf().asked = true;
+    host.moved();
+    if (here) { await flush(); await queue(adopt); }
     toast(here ? 'Le Journal suit maintenant ce que vous écrivez ici.' : 'Votre suivi reste comme avant. Vous pouvez écrire ici librement : rien n\'est compté.', here ? 'success' : '', { duration: 7000 });
     host.saveConf();
     if (cur) {
@@ -1596,7 +1937,8 @@ export function createWriter(host) {
     retry: () => openChapter(cur.id, true),
     save: saveAll,
     library: () => showLibrary(),
-    open: i => { const ch = pick(i); if (ch) openChapter(ch.id); },
+    open: i => { const ch = pick(i); bar.close(); if (ch && !(place === 'text' && cur && ch.id === cur.id)) openChapter(ch.id); },
+    clock: () => { bar.close(); host.clock(); },
     resume: async () => openChapter((latest(await texts.all()) || host.chapters()[0]).id),
     last: () => openChapter(lastOpen()),                          // le bouton « Suivant » du navigateur
     goto: k => {
@@ -1606,6 +1948,16 @@ export function createWriter(host) {
       view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, h.pos + 1)));
       ready();
       bring(0);
+    },
+    part: id => {                                                  // le passage d'une sous-partie, depuis le plan
+      const h = place === 'text' && !locked ? heads().find(x => x.to === id) : null;
+      if (!h) return;
+      if (looking()) flip(true);
+      const next = view.state.doc.nodeAt(h.pos + h.node.nodeSize);           // au début de son texte ; à la fin du titre s'il n'y en a pas
+      const at = next && next.isTextblock && next.type !== N.heading ? h.pos + h.node.nodeSize + 1 : h.pos + h.node.nodeSize - 1;
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at)));
+      ready();
+      bring(.15);                                                  // le titre reste en vue au-dessus
     },
     rename: async () => {
       const ch = place === 'lib' ? menuCh : cur;
@@ -1617,8 +1969,9 @@ export function createWriter(host) {
       if (place === 'lib') showLibrary(true);
     },
     newText: async () => {
-      const title = await ask({ title: 'Nouveau texte', hint: 'Son titre, à changer quand vous voulez. Il s\'ajoute à la fin de votre plan.', ok: 'Commencer' });
-      const id = title ? host.addChapter(title) : null;
+      bar.close();
+      const is = await ask({ title: 'Nouveau texte', hint: 'Son titre, à changer quand vous voulez. Il s\'ajoute à la fin de votre plan.', ok: 'Commencer', pages: host.likelyPages() });
+      const id = is ? host.addChapter(is.title, '', false, false, is.pages) : null;
       if (id) openChapter(id);
     },
     textMenu: async i => {
@@ -1639,20 +1992,29 @@ export function createWriter(host) {
     orphanDrop: async i => {
       const r = orphans[Number(i)];
       if (!r || !confirm(`Supprimer définitivement ce texte de ${fmtInt(r.w)} mots et toutes ses versions ?\n\n« ${r.title || 'Texte sans titre'} »`)) return;
-      const pics = await queue(() => texts.remove(r.ch));
+      // La file avale les erreurs : « null » dit que rien n'a été supprimé (les versions du compte sont restées injoignables)
+      const pics = await queue(() => texts.remove(r.ch).catch(e => { console.warn('Suppression du texte :', e); return null; }));
+      if (!pics) { toast('Pour supprimer ce texte de votre compte, il faut une connexion. Réessayez.', 'warn'); return; }
       cleanImages(pics);
       showLibrary(true);
     },
     find: (on, quiet) => {
       findOpen = on !== false;
       $('wrFind').classList.toggle('hidden', !findOpen);
+      $('wr').classList.toggle('finding', findOpen);
       if (findOpen) { const sel = view.state.doc.textBetween(view.state.selection.from, view.state.selection.to, ' '); if (sel && sel.length < 80) $('wrFindQ').value = sel; applyFind(); $('wrFindQ').focus(); $('wrFindQ').select(); }
       else { $('wrFindQ').value = ''; applyFind(); if (!quiet) view.focus(); }
     },
     findNext: () => { findNext(view.state, view.dispatch); },
     findPrev: () => { findPrev(view.state, view.dispatch); },
     replaceOne: () => { replaceNext(view.state, view.dispatch); applyFind(); },
-    replaceAll: () => { replaceAll(view.state, view.dispatch); applyFind(); },
+    replaceAll: () => {
+      const n = hits(query());
+      replaceAll(view.state, view.dispatch);
+      applyFind();
+      // « Aucun résultat » juste après avoir tout remplacé laisserait croire que rien ne s'est passé
+      if (n) $('wrFindN').textContent = `${n} remplacé${n > 1 ? 's' : ''}`;
+    },
     note: i => {
       let n = -1;
       let at = -1;
@@ -1697,7 +2059,8 @@ export function createWriter(host) {
     exportAs,
     layout: showLayout,
     layoutSave: saveLayout,
-    store: () => showStore(false),
+    store: showStore,
+    storeOk: () => { tell(false); banner(); ready(); },
     storeSave: saveStore,
     source: on => (on === undefined ? showSource() : setSource(on === true)),
     sourceSave: async () => {
@@ -1706,21 +2069,45 @@ export function createWriter(host) {
       if (v) await setSource(v === 'here');
       if (v === 'doc') host.openDoc();
     },
+    take: async yes => {
+      conf().on = yes === true;
+      conf().asked = true;
+      host.saveConf();
+      if (yes === true) {
+        host.moved();
+        pending = true;                   // le repère du jour date d'avant la première frappe : ce qui vient d'être écrit compte
+        await queue(track);
+      }
+      banner(); paint(); ready();
+      toast(yes === true ? 'Le Journal suit maintenant ce que vous écrivez ici.' : 'Vos pages restent notées à la main. Vous pouvez écrire ici librement : rien n\'est compté.', yes === true ? 'success' : '', { duration: 6000 });
+    },
     own: async how => {
       const ch = cur;
       const yes = how === 'add' || how === 'only';
       host.keepPages(ch.id, how === 'add');
       conf().own[ch.id] = yes;
+      conf().asked = true;                 // « non » aussi est une réponse : on ne redemande pas tout le reste
+      if (yes && conf().on === null) { conf().on = true; host.moved(); }
       host.saveConf();
       // « add » : les pages déjà notées restent acquises et ce texte s'y ajoute ; ce qui a été écrit ici aujourd'hui est
       // donc bien du neuf, et entre au journal. « only » : ce texte EST le chapitre déjà compté (souvent un texte apporté
       // d'ailleurs) : rien de ce qu'il contient ne compte comme écrit aujourd'hui, le journal repart de là.
       await queue(async () => { const rec = await texts.load(ch.id); if (rec) await ensureBase(rec, how !== 'add'); });
       if (yes) { pending = true; await queue(track); }
-      banner(); paint();
+      banner(); paint(); ready();
       toast(how === 'add' ? 'Ce que vous écrivez ici s\'ajoute maintenant à vos pages.' : how === 'only' ? 'Ce chapitre est maintenant compté d\'après le texte écrit ici.' : 'Vos pages restent comme vous les aviez notées. Ce texte n\'est pas compté.', yes ? 'success' : '');
     },
+    order: move => {
+      if (looking()) flip(true);
+      if (move) movePassages();
+      host.orderMet(cur.id);
+      banner();
+      ready();                                                     // le bouton touché a disparu : le clavier revient au texte (Ctrl+Z annule)
+      if (move) toast('Vos passages suivent l\'ordre du plan. « Annuler », dans la barre d\'outils, les remet en place.', 'success', { duration: 7000 });
+    },
     flip: () => flip(looking()),
+    stuck: () => host.stuck(),                                     // « Je bloque » : les méthodes d'écriture
+    refocus: () => { if (view) view.focus(); },                    // on revient d'une fenêtre : le clavier reprend dans le texte
     focus: on => {
       const next = on === undefined ? !document.body.classList.contains('wr-focus') : on === true;
       document.body.classList.toggle('wr-focus', next);
@@ -1748,29 +2135,33 @@ export function createWriter(host) {
         mount(root);
         makeView();
         await texts.open();
+        // Premier texte : il est gardé dans le compte, et le bandeau le dit avant qu'on écrive (banner). Un geste suffit pour en changer.
+        const fresh = !conf().store;
+        if (fresh) { conf().store = 'account'; conf().dev = host.dev; host.saveConf(); tell(true); }
         const mode = conf().store === 'account' ? 'account' : 'device';
         images.setMode(mode);
-        await texts.setMode(mode);
+        await texts.setMode(mode, { all: fresh });
         up = true;
       })();
     }
     return started.then(async () => {
       direct = wish;
-      const c = conf();
-      if (c.on === null && !host.linked() && c.store) { c.on = true; host.saveConf(); }
       // Pas encore de plan : on écrit quand même. Le premier texte se crée tout seul (à renommer quand on veut).
-      const blank = !host.chapters().length;
-      if (blank) host.addChapter('Chapitre 1');
+      const blank = host.blank();
+      if (!host.chapters().length) host.addChapter(host.kind() === 'livre' ? 'Chapitre 1' : 'Introduction', null, false, true);
       const open = cur && chapterOf(cur.id);
       const want = typeof direct === 'string' ? chapterOf(direct) : null;
       if (want && !(open && place === 'text' && cur.id === want.id)) await openChapter(want.id);
-      else if (open && place === 'text') { refresh(); arrive(); ready(); }
+      else if (open && place === 'text') { spread(); refresh(); arrive(); ready(); }
       else if (!direct && !blank) { syncAll(); await showLibrary(); }
       else {
         const turn = asked;
         // Premier passage sur cet appareil : le texte en cours est peut-être encore dans le compte
         if (![...(await texts.all()).values()].some(filled)) { syncAll(); await Promise.race([syncing, new Promise(r => setTimeout(r, 4000))]); }
-        const id = (chapterOf(lastOpen()) || latest(await texts.all()) || host.chapters()[0]).id;
+        // Le dernier texte ouvert, sauf s'il est encore vide alors qu'on a écrit ailleurs : on veut retrouver ses phrases, pas une page blanche
+        const all = await texts.all();
+        const before = chapterOf(lastOpen());
+        const id = ((before && filled(all.get(before.id)) ? before : latest(all) || before) || host.chapters()[0]).id;
         if (turn === asked) await openChapter(id);
       }
       if (first) queue(catchUp);
@@ -1781,6 +2172,7 @@ export function createWriter(host) {
     if (!shown) return Promise.resolve();
     shown = false;
     document.body.classList.remove('wr-focus');
+    spread();
     return flush();
   }
 
@@ -1799,6 +2191,7 @@ export function createWriter(host) {
     if (view) { view.destroy(); view = null; }
     images.forget();
     document.body.classList.remove('wr-focus', 'wr-open', 'wr-printing');
+    document.documentElement.classList.remove('wr-full');
     const st = $('wrSheetCss');
     if (st) st.remove();
     leaves.destroy();
@@ -1834,6 +2227,7 @@ const MODALS = `
     </div>
     <div class="hidden" id="wrVerView">
       <p class="wr-ver-meta"><button type="button" class="wr-ver-back" onclick="writeDo('verBack')"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-left"/></svg>Toutes les versions</button><span id="wrVerMeta"></span></p>
+      <p class="form-hint wr-ver-lost hidden" id="wrVerLost"><span class="is-lost">En couleur</span>&nbsp;: ce que votre texte actuel n'a plus.</p>
       <div class="wr-verbody" id="wrVerBody" tabindex="-1" aria-label="Texte de cette version"></div>
       <div class="wr-ver-a">
         <button type="button" class="link-btn" onclick="writeDo('verName')">Nommer</button>
@@ -1858,6 +2252,7 @@ const MODALS = `
     <div class="hidden" id="wrImpStep2">
       <p class="form-hint" id="wrImpInfo"></p>
       <div class="wr-opts" id="wrImpModes" role="radiogroup" aria-label="Où mettre ce texte"></div>
+      <label class="wr-opt hidden" id="wrImpSrcRow"><input type="checkbox" id="wrImpSrc" checked /> <span><strong>Compter mes pages d'après ces textes</strong><span class="wr-opt-d" id="wrImpSrcD"></span></span></label>
     </div>
     <div class="modal-actions">
       <span class="spacer"></span>
@@ -1924,7 +2319,6 @@ const MODALS = `
 <div class="modal-overlay hidden" id="wrStoreModal" role="dialog" aria-modal="true" aria-labelledby="wrStoreH">
   <div class="modal">
     <h2 id="wrStoreH">Où garder vos textes&nbsp;?</h2>
-    <p class="modal-sub" id="wrStoreFirst">Avant d'écrire, un seul choix. Vous pourrez en changer quand vous voulez, sur la page «&nbsp;Mes textes&nbsp;».</p>
     <div class="wr-opts" role="radiogroup" aria-label="Où garder vos textes">
       <label class="wr-opt"><input type="radio" name="wrStore" value="account" /> <span><strong>Dans mon compte</strong> (recommandé)
         <span class="wr-opt-d">Vos textes vous suivent sur tous vos appareils et restent à l'abri si celui-ci tombe en panne. Aucun autre membre n'y a accès.</span></span></label>
@@ -1934,7 +2328,7 @@ const MODALS = `
     <p class="form-hint">Dans les deux cas, vos textes ne sont montrés à personne, et la promo ne les voit jamais. <button type="button" class="link-btn" onclick="openPrivacy()">Confidentialité</button></p>
     <div class="modal-actions">
       <span class="spacer"></span>
-      <button type="button" class="btn btn-neutral" id="wrStoreCancel" onclick="closeModal('wrStoreModal')">Annuler</button>
+      <button type="button" class="btn btn-neutral" onclick="closeModal('wrStoreModal')">Annuler</button>
       <button type="button" class="btn btn-primary" onclick="writeDo('storeSave')">Valider</button>
     </div>
   </div>
@@ -1945,6 +2339,7 @@ const MODALS = `
     <h2 id="wrAskH"></h2>
     <input type="text" class="form-control" id="wrAskV" maxlength="160" autocomplete="off" aria-labelledby="wrAskH" aria-describedby="wrAskHint" />
     <p class="form-hint" id="wrAskHint"></p>
+    <label class="wr-ask-p hidden" id="wrAskPRow">Pages prévues <input type="number" class="form-control" id="wrAskP" min="1" max="999" inputmode="numeric" /></label>
     <div class="modal-actions">
       <span class="spacer"></span>
       <button type="button" class="btn btn-neutral" onclick="closeModal('wrAskModal')">Annuler</button>

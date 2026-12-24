@@ -249,6 +249,9 @@ function snap(path, pending, fromCache) {
     metadata: { hasPendingWrites: !!pending, fromCache: !!fromCache },
   };
 }
+function cached(path, d) {
+  return { id: path.split('/').pop(), ref: { path }, exists: () => true, data: () => revive(JSON.parse(JSON.stringify(d))), metadata: { hasPendingWrites: false, fromCache: true } };
+}
 function notify(path, pending) {
   known.add(path);
   (subs.get(path) || []).forEach(s => s.next(snap(path, pending, false)));
@@ -277,7 +280,8 @@ window.__fbStore = {
 };
 export function initializeFirestore() { return { kind: 'db' }; }
 export function getFirestore() { return { kind: 'db' }; }
-export async function waitForPendingWrites() { await ack(); }
+/* held : { chemin: données } — ce que le serveur a encore, tant que les écritures de cet appareil attendent d'être envoyées */
+export async function waitForPendingWrites() { while (cfg().held) await new Promise(r => setTimeout(r, 50)); await ack(); }
 export async function terminate() { window.__fbClosed = true; }
 export async function clearIndexedDbPersistence() { localStorage.setItem('__fbcleared', '1'); }
 export function persistentLocalCache(o) { return o; }
@@ -288,6 +292,8 @@ export function orderBy(field, dir = 'asc') { return { kind: 'orderBy', field, d
 export function limit(n) { return { kind: 'limit', n }; }
 export function where(field, op, value) { return { kind: 'where', field, op, value }; }
 export function startAfter(v) { return { kind: 'startAfter', v }; }
+export function startAt(v) { return { kind: 'startAt', v }; }
+export function endAt(v) { return { kind: 'endAt', v }; }
 export function query(col, ...cons) { return { ...col, cons: (col.cons || []).concat(cons) }; }
 /* Ce que la vraie bibliothèque refuse avant tout envoi, et qu'un bouchon trop tolérant laisserait passer en test
    pour échouer en ligne : un tableau placé directement dans un tableau (« Nested arrays are not supported »),
@@ -330,7 +336,16 @@ function commit(ops) {
       } else if (op.opts && op.opts.merge) after[op.path] = deepMerge(prev, op.data);
       else if (op.opts && op.opts.mergeFields) {
         const next = isMap(prev) ? { ...prev } : {};
-        for (const f of op.opts.mergeFields) { if (op.data[f] === undefined) delete next[f]; else next[f] = enc(op.data[f], next[f]); }
+        for (const f of op.opts.mergeFields) {
+          // « a.b.c » : seul ce champ-là est remplacé (comme la vraie base, un champ annoncé et absent est refusé)
+          const keys = f.split('.');
+          const leaf = keys.pop();
+          let to = next;
+          let from = op.data;
+          for (const k of keys) { to = to[k] = isMap(to[k]) ? { ...to[k] } : {}; from = isMap(from) ? from[k] : undefined; }
+          if (!isMap(from) || from[leaf] === undefined) throw Object.assign(new Error(`Field '${f}' is specified in your field mask but missing from your input data.`), { code: 'invalid-argument', name: 'FirebaseError' });
+          if (from[leaf] instanceof Op && from[leaf].kind === 'del') delete to[leaf]; else to[leaf] = enc(from[leaf], to[leaf]);
+        }
         after[op.path] = next;
       } else after[op.path] = enc(op.data);
       kinds.push({ kind: before[op.path] === undefined ? 'create' : 'update', path: op.path, before: before[op.path], after: after[op.path] });
@@ -345,7 +360,8 @@ function commit(ops) {
   } finally { _now = 0; }
   for (const op of ops) {
     notify(op.path, true);
-    setTimeout(() => notify(op.path, false), 40);
+    // Le vrai SDK ne rappelle pas une écoute ordinaire quand le serveur confirme : quietAck l'imite
+    if (!cfg().quietAck) setTimeout(() => notify(op.path, false), 40);
   }
 }
 /* Pour le relevé des écritures, on garde ce que l'application a envoyé (sans les suppressions de champ) */
@@ -375,10 +391,29 @@ export function writeBatch() {
 }
 export async function getDoc(ref) {
   if (window.__fbHang) await new Promise(() => {});
-  if (cfg().offline) { const e = new Error('offline'); e.code = 'unavailable'; throw e; }
+  if (cfg().offline) {
+    // Le vrai SDK rend alors la copie gardée par l'appareil ; il n'échoue que s'il n'en a pas. kept : cette copie
+    if (cfg().kept && cfg().kept[ref.path]) return cached(ref.path, cfg().kept[ref.path]);
+    const e = new Error('offline'); e.code = 'unavailable'; throw e;
+  }
   checkRead('get', ref.path);
   readFrom(ref.path);
   return snap(ref.path, false, false);
+}
+/** Le serveur, ou rien : jamais la copie gardée. */
+export async function getDocFromServer(ref) {
+  if (window.__fbHang) await new Promise(() => {});
+  // noServer : « en ligne », mais le serveur ne répond pas
+  if (cfg().offline || cfg().noServer || navigator.onLine === false) { const e = new Error('Failed to get document from server.'); e.code = 'unavailable'; throw e; }
+  checkRead('get', ref.path);
+  readFrom(ref.path);
+  return snap(ref.path, false, false);
+}
+/** Une transaction lit le serveur, jamais la copie de l'appareil ; sans réseau elle échoue. Ici : lecture seule. */
+export async function runTransaction(db, fn) {
+  if (cfg().offline) { const e = new Error('Failed to get document because the client is offline.'); e.code = 'unavailable'; throw e; }
+  await new Promise(r => setTimeout(r, cfg().txDelay || cfg().serverDelay || 30));
+  return fn({ get: async ref => { checkRead('get', ref.path); readFrom(ref.path); const h = cfg().held; return h && h[ref.path] ? cached(ref.path, h[ref.path]) : snap(ref.path, false, false); } });
 }
 /** Sans réseau et sans rien compter : seulement ce que l'appareil a déjà lu. Comme le vrai SDK, une erreur sinon. */
 export async function getDocFromCache(ref) {
@@ -407,9 +442,20 @@ function run(q) {
       docs.sort((a, b) => { const x = byId ? a.id : cmp(a.data()[c.field]), y = byId ? b.id : cmp(b.data()[c.field]); return (x > y ? 1 : x < y ? -1 : 0) * (c.dir === 'desc' ? -1 : 1); });
     }
     if (c.kind === 'startAfter') { const v = c.v && c.v.id ? c.v.id : c.v; docs = docs.filter(d => d.id > v); }
+    if (c.kind === 'startAt' || c.kind === 'endAt') {
+      // La borne porte sur le champ du tri, comprise
+      const by = cons.find(x => x.kind === 'orderBy');
+      const at = d => (by.field && by.field.kind === 'documentId' ? d.id : cmp(d.data()[by.field]));
+      docs = docs.filter(d => (c.kind === 'startAt' ? at(d) >= c.v : at(d) <= c.v));
+    }
     if (c.kind === 'limit') docs = docs.slice(0, c.n);
   }
   return docs;
+}
+/** Comme le vrai SDK : sans réseau, une erreur plutôt que la copie de l'appareil. */
+export async function getDocsFromServer(q) {
+  if (cfg().offline) { const e = new Error('Failed to get documents from server.'); e.code = 'unavailable'; throw e; }
+  return getDocs(q);
 }
 export async function getDocs(q) {
   const docs = run(q);
@@ -449,7 +495,8 @@ export function onSnapshot(ref, opts, next, error) {
   const c = cfg();
   if (c.failListen) { setTimeout(() => error({ code: c.failListen }), 50); return () => {}; }
   const here = () => (subs.get(ref.path) || []).includes(entry);
-  if (c.cacheFirst) setTimeout(() => { if (here()) next(snap(ref.path, false, true)); }, 20);
+  // stale : la copie que l'appareil avait gardée, quand elle date (le serveur, lui, a avancé)
+  if (c.cacheFirst) setTimeout(() => { if (here()) next(c.stale && c.stale[ref.path] ? cached(ref.path, c.stale[ref.path]) : snap(ref.path, false, true)); }, 20);
   if (!c.offline) setTimeout(() => { if (here()) { known.add(ref.path); next(snap(ref.path, false, false)); } }, c.serverDelay || 60);
   return () => { const arr = subs.get(ref.path) || []; const i = arr.indexOf(entry); if (i >= 0) arr.splice(i, 1); };
 }

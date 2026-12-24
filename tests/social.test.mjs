@@ -10,7 +10,8 @@ import * as F from 'firebase/firestore';
 F.setLogLevel('silent');
 
 const SOCIAL = process.env.SOCIAL || fileURLToPath(new URL('../social.js', import.meta.url));
-const { createSocial, LIMITS, timeOfPost, postIdAt, cleanText } = await import(SOCIAL);
+const { createSocial, LIMITS, timeOfPost, postIdAt, sittingId, cleanText } = await import(SOCIAL);
+const { callText, sittingText, rdvText, present, sittings } = await import(new URL('./salons.js', new URL(SOCIAL, 'file://')));
 const RULES = process.env.RULES || fileURLToPath(new URL('../firestore.rules', import.meta.url));
 const env = await initializeTestEnvironment({
   projectId: 'demo-jdb',
@@ -305,6 +306,95 @@ assert.equal((await S.zoe.getPost(p1.id)).replies, 3);
 assert.notEqual(await code(S.dave.removePost(p3.id)), 'ok');
 assert.ok(await S.zoe.getPost(p3.id), 'on ne supprime pas la publication de quelqu\'un d\'autre');
 step('retirer sa réponse ; pas la publication d\'un autre');
+
+console.log('\nÉcrire à plusieurs : les salons passent par le fil, sans règle de plus');
+{
+  const uniq = 3 * 3600000;
+  await later('carol');
+  const salon = await S.carol.publish({ text: callText(60), tag: 'seance', profile: profileOf('carol') });
+  assert.equal(salon.room.type, 'now');
+  await S.carol.react(salon.id, 'c');
+  await S.dave.react(salon.id, 'c');
+  await S.erin.react(salon.id, 'c');
+  assert.equal(await code(S.zoe.react(salon.id, 'c')), 'social/denied', 'sans fiche ni charte, on n\'entre pas');
+  // Erin s'en va après avoir écrit ; Frank n'est pas venu
+  await S.erin.react(salon.id, 'm');
+  let got = (await S.frank.sessions(Date.now() - uniq)).find(p => p.id === salon.id);
+  assert.deepEqual([present(got).sort(), got.went], [['carol', 'dave'], ['erin']]);
+  assert.equal((await S.frank.sessions(Date.now() + 60000)).length, 0, 'seulement les salons commencés depuis l\'heure demandée');
+  step('ouvrir un salon, y entrer, en partir ; le retrouver parmi ceux du moment');
+
+  // En direct : quelqu'un arrive, tout le monde le voit
+  const seen = [];
+  const stop = S.frank.watchSessions(Date.now() - uniq, { rooms: l => seen.push(l), error: e => seen.push(e.code) });
+  const wait = async (ok, ms = 4000) => { const t = Date.now(); while (!ok() && Date.now() - t < ms) await new Promise(r => setTimeout(r, 40)); return ok(); };
+  await wait(() => seen.length);
+  await S.dave.react(salon.id, '');
+  assert.ok(await wait(() => seen.length > 1 && !present(seen.at(-1).find(p => p.id === salon.id)).includes('dave')), 'son départ se voit aussitôt');
+  stop();
+  step('la liste des salons du moment suit en direct');
+
+  // Un rendez-vous régulier : on le retrouve parmi des publications ordinaires, on s'y inscrit, on le retient
+  await later('dave');
+  const r = { days: [0, 1, 2, 3, 4, 5, 6], time: 540, len: 60, zone: 'Europe/Paris' };
+  const rdv = await S.dave.publish({ text: rdvText(r), tag: 'seance', profile: profileOf('dave') });
+  await later('erin');
+  await S.erin.publish({ text: 'Rendez-vous d\'écriture : on en propose un ?', tag: 'seance', profile: profileOf('erin') });
+  await S.carol.react(rdv.id, 'c');
+  await S.carol.keepRdv(rdv.id, { name: 'Ibid.', ...r });
+  const all = await S.frank.rdvs();
+  assert.deepEqual(all.map(p => [p.id, p.room, present(p)]), [[rdv.id, { type: 'rdv', ...r }, ['dave', 'carol']]]);
+  const again = createSocial({ fs: F, db: dbs.carol, uid: () => 'carol' });
+  assert.deepEqual((await again.loadMine()).rdv, { [rdv.id]: { name: 'Ibid.', ...r } });
+  await S.carol.keepRdv(rdv.id, null);
+  assert.deepEqual((await again.loadMine()).rdv, {});
+  step('un rendez-vous régulier se retrouve par ses premiers mots ; s\'y inscrire ; s\'en souvenir');
+
+  // Sa séance : la première personne arrivée l'ouvre, la suivante la trouve. Trop tôt, trop tard : refusé
+  const soon = Date.now() + 6 * 60000;
+  const id = sittingId(rdv.id, soon);
+  await later('frank'); await later('carol'); await later('erin');
+  const open = who => S[who].publish({ id, text: sittingText(60, 'Ibid.'), tag: 'seance', profile: profileOf(who) });
+  const both = await Promise.allSettled([open('frank'), open('erin')]);
+  assert.deepEqual(both.map(x => x.status).sort(), ['fulfilled', 'rejected'], 'deux personnes arrivent en même temps : une seule publication');
+  assert.equal(both.find(x => x.status === 'rejected').reason.code, 'social/denied');
+  const sitting = await S.carol.getPost(id);
+  assert.deepEqual([sitting.room.start, sitting.room.of], [soon, 'Ibid.']);
+  assert.equal(await code(S.carol.publish({ id: sittingId(rdv.id, Date.now() + 20 * 60000), text: sittingText(60, 'Ibid.'), tag: 'seance', profile: profileOf('carol') })), 'social/denied');
+  assert.equal(await code(S.carol.publish({ id: sittingId(rdv.id, Date.now() - 20 * 60000), text: sittingText(60, 'Ibid.'), tag: 'seance', profile: profileOf('carol') })), 'social/denied');
+  assert.ok(sittings(r, Date.now()).length, 'la prochaine séance se calcule');
+  step('la séance d\'un rendez-vous s\'ouvre une seule fois, autour de son heure');
+
+  // Tout ceci s'en va comme le reste
+  for (const [who, pid] of [['carol', salon.id], ['dave', rdv.id], [sitting.uid, id]]) await S[who].removePost(pid);
+  for (const p of (await S.zoe.feedOf(['erin'], {})).posts.filter(x => x.tag === 'seance')) await S.erin.removePost(p.id);
+}
+
+console.log('\nEn ligne');
+{
+  // Dave se montre et il est là ; Erin s'est montrée, mais il y a vingt minutes ; Frank est là, sans se montrer
+  const since = m => new Date(Date.now() - m * 60000).toISOString();
+  const card = (who, over) => F.setDoc(F.doc(dbs[who], 'profiles', who), fiche(who, over));
+  await card('carol', { v: 3, updatedAt: since(90) });
+  await card('dave', { v: 3, updatedAt: since(2) });
+  await card('erin', { v: 3, updatedAt: since(20) });
+  await card('frank', { updatedAt: since(1) });
+  assert.deepEqual(await S.frank.online(), [{ uid: 'dave', name: NAMES.dave }]);
+  assert.deepEqual(await S.dave.online(), [], 'on ne se compte pas soi-même');
+  await S.carol.beat();
+  assert.deepEqual((await S.frank.online()).map(p => p.uid), ['carol', 'dave'], 'de retour sur le site : visible');
+  await assert.rejects(S.zoe.beat(), 'sans fiche, il n\'y a rien à montrer');
+  // Le choix est privé, et suit d'un appareil à l'autre
+  const other = () => createSocial({ fs: F, db: dbs.carol, uid: () => 'carol' });
+  assert.equal((await other().loadMine()).online, false, 'personne n\'est visible sans l\'avoir choisi');
+  await S.carol.saveOnline(true);
+  assert.equal((await other().loadMine()).online, true);
+  await S.carol.saveOnline(false);
+  assert.equal((await other().loadMine()).online, false);
+  await assert.rejects(F.getDoc(F.doc(dbs.dave, 'users/carol/social/main')), 'son choix ne se lit pas');
+  for (const who of ['carol', 'dave', 'erin', 'frank']) await card(who);
+  step('qui est en ligne : seulement les membres qui l\'ont choisi, et qui étaient là il y a moins de dix minutes');
+}
 
 console.log('\nTout retirer en partant');
 // Dave a publié deux fois, répondu sous la publication de Carol, réagi, et suit Carol. Carol le suit aussi.
