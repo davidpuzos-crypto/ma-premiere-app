@@ -506,7 +506,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 /* ---------- Le plan : une ligne par partie. Le trait du bas est sa jauge ---------- */
 .chapter-header, .subsection { position: relative; display: flex; align-items: center; gap: 4px; min-height: 50px; padding: 6px 0 8px; }
 .chapter-card.has-subs > .chapter-header { cursor: pointer; }
-.chapter-card.flash > .chapter-header { animation: flash 1.4s ease; }
+.chapter-card.flash > .chapter-header, .subsection.flash { animation: flash 1.4s ease; }
 @keyframes flash { 0%, 55% { background: var(--saf-100); } }
 .toc-main { flex: 1; min-width: 0; }
 .toc-line { display: flex; align-items: center; gap: 2px 14px; }
@@ -524,15 +524,17 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .subsection .editable { font-size: var(--f); font-weight: 400; }
 .toc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; }
 .toc-meta > :not(:empty) { margin: -1px 0 3px; }
-.ch-badge-slot:empty, .due-chip:empty, .due-chip:not(.soon) { display: none; }   /* une échéance lointaine reste lisible dans le menu ⋯ du chapitre */
+.ch-badge-slot:empty, .due-chip:empty, .chapter-card:not(.at-work) .due-chip { display: none; }   /* seul le chapitre en cours dit sa date ; les autres la gardent dans leur menu ⋯ */
 .ch-badge { padding: 0; cursor: pointer; }
 .ch-badge:hover { text-decoration: underline; text-underline-offset: 3px; }
 .ch-badge.st-sent { color: var(--terra); }
 .ch-badge.st-revise { color: var(--bord); }
 .ch-badge.st-ok { color: var(--green); }
-.due-chip { font-size: var(--f-xs); font-weight: 600; color: var(--bord); white-space: nowrap; }
+.due-chip { font-size: var(--f-sm); color: var(--ink-2); white-space: nowrap; }
 .ch-pages-txt { flex: none; color: var(--ink-3); white-space: nowrap; }
 .ch-pages-txt b { font-weight: 600; color: var(--ink); }
+.ch-total { margin: -6px -3px; padding: 6px 3px; border: none; border-radius: 5px; background: none; color: inherit; font-variant-numeric: tabular-nums; text-decoration: underline dotted var(--ink-3); text-underline-offset: 3px; }
+.ch-total:hover { background: var(--paper-2); color: var(--ink); }
 .ch-pct, .prog-pct { flex: none; min-width: 46px; text-align: right; font-weight: 600; white-space: nowrap; }
 .prog-pct { font-weight: 400; }
 
@@ -567,18 +569,16 @@ button.book:hover .book-fill { background: var(--saf-400); }
   .is-current > .chapter-header .pg-btn, .subsection.is-current .pg-btn { display: inline-grid; }
 }
 
-.ch-drag-handle, .ss-drag-handle { flex: none; width: 18px; height: 30px; margin-left: -4px; display: grid; place-items: center; color: var(--line-2); cursor: grab; user-select: none; touch-action: none; }
+.ch-drag-handle, .ss-drag-handle { flex: none; width: 18px; height: 30px; margin-left: -4px; display: grid; place-items: center; color: var(--ink-3); cursor: grab; user-select: none; touch-action: none; }
 .ch-drag-handle .ic, .ss-drag-handle .ic { width: 15px; height: 15px; }
 @media (hover: hover) {
   .ch-drag-handle, .ss-drag-handle { position: absolute; left: -19px; margin: 0; opacity: 0; transition: opacity .12s; }
   .chapter-header:hover .ch-drag-handle, .subsection:hover .ss-drag-handle { opacity: 1; }
 }
-.btn-more, .btn-x { flex: none; width: 32px; height: 32px; display: grid; place-items: center; margin-right: -7px; border-radius: 7px; background: transparent; border: none; color: var(--ink-3); }
-.btn-more:hover, .btn-x:hover { background: var(--paper-2); color: var(--ink); }
-.btn-x:hover { color: var(--bord); }
+.btn-more { flex: none; width: 32px; height: 32px; display: grid; place-items: center; margin-right: -7px; border-radius: 7px; background: transparent; border: none; color: var(--ink-3); }
+.btn-more:hover { background: var(--paper-2); color: var(--ink); }
 .btn-text { margin-right: -4px; color: var(--teal-600); }
 .btn-text .ic { width: 17px; height: 17px; }
-.btn-x .ic { width: 15px; height: 15px; }
 /* Le bouton « … » reste sur la ligne du titre, même quand une mention s'ajoute dessous */
 .chapter-header > .btn-more { align-self: flex-start; margin-top: 1px; }
 
@@ -1281,6 +1281,15 @@ html.kb :is(.tabbar, .fab, #iosInstallBanner) { display: none; }
 .cm-title { overflow-wrap: anywhere; }
 .cm-due { color: var(--ink-2); margin: -2px 0 12px; }
 .cm-due:empty { display: none; }
+.cm-sure-d { margin: 0; line-height: 1.55; color: var(--ink-2); }
+/* Changer l'ordre sans glisser : un cran à la fois, avec la place dans le plan */
+.cm-order { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 4px 0 6px; padding: 3px; border: 1px solid var(--line-2); border-radius: 9px; }
+.cm-order button { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 13px; border: none; border-radius: 7px; background: none; color: var(--ink); font-weight: 600; }
+.cm-order button:hover { background: var(--paper); }
+.cm-order button:disabled { background: none; color: var(--ink-3); opacity: .55; }
+.cm-order button .ic { width: 16px; height: 16px; stroke-width: 2; color: var(--ink-3); }
+#cmUp .ic { transform: rotate(180deg); }
+.cm-order span { font-size: var(--f-sm); color: var(--ink-3); white-space: nowrap; }
 .modal .menu-label { margin: 10px 0 4px; }
 .cm-list { display: flex; flex-direction: column; margin: 0 -10px; }
 .cm-sep { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
@@ -1636,7 +1645,7 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .chapter-header { padding: 9px 0 10px; }
   .pg-btn { width: 38px; height: 36px; font-size: 1.2rem; }
   .chapter-body { padding-left: 14px; }
-  .btn-more, .btn-x { width: 38px; height: 38px; }
+  .btn-more { width: 38px; height: 38px; }
   .chapter-header > .btn-more { align-self: center; margin-top: 0; }
 
   .je { grid-template-columns: minmax(0, 1fr); gap: 3px; }

@@ -24,7 +24,7 @@ import {
 import * as P from './paper.js';
 import * as T from './tables.js';
 import * as F from './figures.js';
-import { N, M, toNode, toggle, enter, setStyle, setAlign, indent, insertLeaf, hardBreak, typoRules, AUTO } from './schema.js';
+import { schema, N, M, toNode, toggle, enter, setStyle, setAlign, indent, insertLeaf, hardBreak, typoRules, AUTO } from './schema.js';
 import { FootnoteView, insertFootnote, enterNote, outsideNote } from './footnotes.js';
 import { createToolbar } from './toolbar.js';
 import { createLeaves } from './leaves.js';
@@ -40,6 +40,7 @@ const MAX_TRACK = 120000;         // … ou toutes les deux minutes d'écriture 
 const SNAP_EVERY = 10 * 60000;    // une version automatique toutes les dix minutes d'écriture
 const SESSION_GAP = 5 * 60000;    // au-delà de cinq minutes sans frappe, le moment d'écriture est terminé
 const ID_RE = /^[A-Za-z0-9_-]{1,60}$/;
+const QUIET = 'jdb-quiet';        // ce que l'éditeur ajuste de lui-même (titres repris du plan) : ni écriture, ni temps passé
 
 /* ------------------------------------------------------------
    LE CURSEUR À L'ÉCRAN — jamais sous la barre d'outils, les compteurs ou le clavier du téléphone
@@ -99,7 +100,8 @@ const KIND_LABEL = { save: 'Enregistré par vous', auto: 'Automatique', open: '�
  *   openDoc() : la fenêtre du document suivi (Word, Google Docs…),
  *   pages(chId, parts, total) : les pages du plan viennent du texte ; keepPages(chId, keep) : ce qui était noté avant
  *   reste acquis et le texte s'y ajoute (ou non) ; credit(net, rework, cut) : journal du jour ; time(a, b) : un moment
- *   d'écriture ; addChapter(title, id?, en tête ?) → id ; renameChapter(id, title) ; online() ;
+ *   d'écriture ; addChapter(title, id?, en tête ?) → id ; renameChapter(id, title) ; renameSub(chId, id, title) ;
+ *   titlesMet(chId), orderMet(chId) : le texte a suivi les titres, ou l'ordre, du plan ; online() ;
  *   ui { esc, fmt1, fmtInt, toast, openModal, closeModal, icon, downloadBlob }
  */
 export function createWriter(host) {
@@ -156,7 +158,8 @@ export function createWriter(host) {
 
   const queue = fn => { busy = busy.then(fn, fn).catch(e => console.warn('Écrire :', e)); return busy; };
   const chapterOf = id => host.chapters().find(c => c.id === id) || null;
-  const subsOf = ch => (ch.subsections || []).map(s => ({ id: s.id, title: s.title, target: s.targetPages }));
+  const formerly = new Map();       // sous-partie → le nom qu'elle portait avant d'être renommée au plan : un texte plus ancien peut encore arriver du compte
+  const subsOf = ch => (ch.subsections || []).map(s => ({ id: s.id, title: s.title, was: s.was || formerly.get(s.id) || '', target: s.targetPages }));
   const tracking = () => conf().on === true;
   const owned = ch => tracking() && conf().own[ch.id] === true;
   const undecided = id => conf().own[id] !== true && conf().own[id] !== false;     // compter ce chapitre d'après son texte : pas encore décidé
@@ -515,7 +518,7 @@ export function createWriter(host) {
         if (auto && tr.docChanged && !tr.getMeta(AUTO)) closeHistory(tr);          // ce qu'on tape après une puce s'annule sans elle
         if (tr.docChanged || tr.selectionSet) auto = !!tr.getMeta(AUTO);
         view.updateState(view.state.apply(tr));
-        if (tr.docChanged) onEdit(tr.scrolledIntoView);
+        if (tr.docChanged && !tr.getMeta(QUIET)) onEdit(tr.scrolledIntoView);
         else if (tr.selectionSet) { clearTimeout(countT); countT = setTimeout(countLine, 120); }
         bar.refresh();
       },
@@ -708,6 +711,7 @@ export function createWriter(host) {
     if (owned(ch)) {
       const base = await ensureBase(rec);
       await creditSince({ ...rec, base }, m);
+      tellPlan(ch);
       applyPlan(ch, m);
     }
     await texts.patch(ch.id, { tr: rec.at });       // jusqu'où le suivi est passé (repris à l'ouverture si l'onglet se ferme avant)
@@ -743,6 +747,97 @@ export function createWriter(host) {
       host.saveConf();
     }
     if (own[ch.id] === true && has) applyPlan(ch, lastM);
+  }
+
+  /* ---------- mêmes titres, même ordre que le plan ---------- */
+  let names = new Map();                  // sous-partie → le titre qu'elle porte dans le texte, la dernière fois qu'on a regardé
+  /** Les titres de premier niveau du texte ouvert, reliés aux sous-parties : [{ pos, node, title, id, to }]. */
+  function heads() {
+    const out = [];
+    view.state.doc.forEach((node, pos) => {
+      if (node.type === N.heading && node.attrs.level === 1) out.push({ pos, node, title: P.plain(node.toJSON())[0].trim(), id: node.attrs.id || '' });
+    });
+    P.meetHeads(out, subsOf(cur)).forEach((m, i) => { out[i].to = m.id; out[i].next = m.title; });
+    return out;
+  }
+  /**
+   * Une sous-partie renommée dans le plan l'est aussi dans le texte ouvert. Chaque titre relié reçoit l'identifiant de
+   * sa sous-partie : on pourra le renommer dans le texte sans qu'il perde ses pages.
+   */
+  function meetPlan() {
+    if (!cur || !view || locked || !subsOf(cur).length) return;
+    const tr = view.state.tr.setMeta('addToHistory', false);
+    let renamed = false;
+    for (const h of heads().reverse()) {              // de la fin vers le début : les positions d'avant ne bougent pas
+      if (h.to && h.to !== h.id) tr.setNodeAttribute(h.pos, 'id', h.to);
+      if (!h.next) continue;
+      renamed = true;
+      const notes = [];
+      h.node.forEach(n => { if (n.type === N.footnote) notes.push(n); });
+      tr.replaceWith(h.pos + 1, h.pos + 1 + h.node.content.size, [schema.text(h.next), ...notes]);
+    }
+    if (tr.docChanged) view.dispatch(tr.setMeta(QUIET, true));
+    for (const s of cur.subsections) if (s.was) formerly.set(s.id, s.was);
+    host.titlesMet(cur.id);
+    names = new Map(heads().filter(h => h.to).map(h => [h.to, h.title]));
+    if (!renamed) return;
+    dirty = true;
+    measureNow(); paint();
+    queue(keepTitles);
+  }
+  /** Des titres repris du plan partent sur l'appareil et dans le compte ; un jour où rien n'a été écrit, le journal n'en dit rien. */
+  async function keepTitles() {
+    if (!cur || locked) return;
+    const { id } = cur;
+    await saveLocal();
+    const rec = await texts.load(id);
+    if (!rec || dirty) return;
+    const b = rec.base;
+    if (pending || (b && b.d === host.today() && (b.a || b.r || b.c))) { pending = true; await track(); return; }
+    await ensureBase(rec, true);
+    await texts.patch(id, { tr: rec.at });
+    pushNow(id);
+  }
+  /** Un titre changé dans le texte change aussi dans le plan (à la pause, comme les pages). */
+  function tellPlan(ch) {
+    if (!cur || cur.id !== ch.id || !subsOf(ch).length) return;
+    for (const h of heads()) {
+      if (!h.to || !h.title) continue;
+      if (names.has(h.to) && names.get(h.to) !== h.title) { formerly.delete(h.to); host.renameSub(ch.id, h.to, h.title); }
+      names.set(h.to, h.title);
+    }
+  }
+
+  /** Les passages du texte, un par sous-partie reliée ; un titre que le plan ne connaît pas reste avec le passage d'avant. */
+  function passages() {
+    const h = heads().filter(x => x.to);
+    return h.map((x, i) => ({ id: x.to, from: x.pos, to: i + 1 < h.length ? h[i + 1].pos : view.state.doc.content.size }));
+  }
+  /** Les mêmes, dans l'ordre du plan, s'il n'est plus celui du texte ; sinon null. */
+  function reordered() {
+    const now = passages();
+    const rank = new Map(subsOf(cur).map((s, i) => [s.id, i]));
+    const want = [...now].sort((a, b) => rank.get(a.id) - rank.get(b.id));
+    return want.some((p, i) => p !== now[i]) ? { now, want } : null;
+  }
+  /** Déplace les passages dans l'ordre du plan : un seul geste, qui s'annule comme les autres. Le curseur reste dans sa phrase. */
+  function movePassages() {
+    const r = reordered();
+    if (!r) return;
+    const { doc, selection } = view.state;
+    const at = selection.head;
+    const start = r.now[0].from;
+    const nodes = [];
+    let head = at;
+    let pos = start;
+    for (const p of r.want) {
+      doc.slice(p.from, p.to).content.forEach(n => nodes.push(n));
+      if (at >= p.from && at < p.to) head = pos + at - p.from;
+      pos += p.to - p.from;
+    }
+    const tr = view.state.tr.replaceWith(start, doc.content.size, nodes);
+    tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(head, tr.doc.content.size)))).scrollIntoView();
+    view.dispatch(closeHistory(tr));
   }
 
   function applyPlan(ch, m) {
@@ -974,6 +1069,10 @@ export function createWriter(host) {
         <div class="wr-banner-a"><button type="button" class="btn btn-primary btn-sm" onclick="writeDo('own', 'add')">L'ajouter à mes ${had}&nbsp;p.</button>
         <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('own', 'only')">Ce texte est tout le chapitre</button>
         <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('own', 'no')">Ne pas le compter</button></div>`;
+    } else if (cur.moved && !locked && reordered()) {
+      html = `<p><strong>Vous avez changé l'ordre de votre plan.</strong> Déplacer aussi les passages de ce texte&nbsp;?</p>
+        <div class="wr-banner-a"><button type="button" class="btn btn-primary btn-sm" onclick="writeDo('order', true)">Les déplacer</button>
+        <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('order', false)">Laisser le texte ainsi</button></div>`;
     } else if (c.store === 'device' && c.dev && c.dev !== host.dev && !(lastM && !lastM.empty)) {
       html = '<p><strong>Vos textes sont gardés sur un autre appareil.</strong> Ce que vous écrivez ici restera sur celui-ci. Pour les retrouver partout, choisissez «&nbsp;Dans mon compte&nbsp;» sur la page «&nbsp;Mes textes&nbsp;» de l\'appareil qui les contient.</p>';
     } else if (texts.volatile) {
@@ -1028,7 +1127,7 @@ export function createWriter(host) {
 
   function showText(ch, json, rec) {
     openJson = json;
-    lastM = null; dirty = false; pending = false; span = null; kept = null; lastSnap = Date.now();
+    lastM = null; dirty = false; pending = false; span = null; kept = null; names = new Map(); lastSnap = Date.now();
     $('wrChapT').textContent = ch.title;
     $('wrTitle').textContent = ch.title;
     applyLayout();
@@ -1090,6 +1189,7 @@ export function createWriter(host) {
       if (rec.tr !== rec.at) { pending = true; queue(track); }
     }
     if (conf().store === 'account') texts.watch(ch.id, onRemote);
+    meetPlan();
     banner(); paint();
     syncAll();
   }
@@ -1160,6 +1260,7 @@ export function createWriter(host) {
       const fresh = await texts.load(ch.id);
       if (fresh) await ensureBase(fresh, true);                           // rien de tout cela n'a été écrit ici aujourd'hui
       if (cur && cur.id === ch.id && owned(ch)) applyPlan(ch, lastM);
+      if (cur && cur.id === ch.id) meetPlan();
     });
     banner(); paint();
     if (kind === 'took' || copied) { pending = true; queue(track); }       // la copie gardée ici part aussi vers le compte
@@ -1502,7 +1603,7 @@ export function createWriter(host) {
     for (const ch of id ? [chapterOf(id)] : host.chapters()) {
       if (!ch) continue;
       const doc = cur && cur.id === ch.id && !locked ? view.state.doc.toJSON() : (all.get(ch.id) || {}).doc;
-      if (doc && filled({ w: P.count(doc).words, doc })) chapters.push({ title: ch.title, doc: P.cleanDoc(doc) });
+      if (doc && filled({ w: P.count(doc).words, doc })) chapters.push({ title: ch.title, doc: P.withPlanTitles(P.cleanDoc(doc), subsOf(ch)) });
     }
     return withImages({ title: id ? '' : host.bookTitle(), chapters });
   }
@@ -1614,6 +1715,7 @@ export function createWriter(host) {
     if (ch !== cur) { cur = ch; }                                                        // même chapitre, objet du plan renouvelé
     if ($('wrTitle').textContent !== cur.title) { $('wrChapT').textContent = cur.title; $('wrTitle').textContent = cur.title; lastM = null; }
     if (paintedLk !== layoutKey()) { lastM = null; relayout(); }
+    if ((cur.subsections || []).some(s => s.was)) meetPlan();
     banner(); paint();
   }
 
@@ -1698,6 +1800,16 @@ export function createWriter(host) {
       view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, h.pos + 1)));
       ready();
       bring(0);
+    },
+    part: id => {                                                  // le passage d'une sous-partie, depuis le plan
+      const h = place === 'text' && !locked ? heads().find(x => x.to === id) : null;
+      if (!h) return;
+      if (looking()) flip(true);
+      const next = view.state.doc.nodeAt(h.pos + h.node.nodeSize);           // au début de son texte ; à la fin du titre s'il n'y en a pas
+      const at = next && next.isTextblock && next.type !== N.heading ? h.pos + h.node.nodeSize + 1 : h.pos + h.node.nodeSize - 1;
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at)));
+      ready();
+      bring(.15);                                                  // le titre reste en vue au-dessus
     },
     rename: async () => {
       const ch = place === 'lib' ? menuCh : cur;
@@ -1792,7 +1904,7 @@ export function createWriter(host) {
     layout: showLayout,
     layoutSave: saveLayout,
     store: showStore,
-    storeOk: () => { tell(false); banner(); },
+    storeOk: () => { tell(false); banner(); ready(); },
     storeSave: saveStore,
     source: on => (on === undefined ? showSource() : setSource(on === true)),
     sourceSave: async () => {
@@ -1812,8 +1924,16 @@ export function createWriter(host) {
       // d'ailleurs) : rien de ce qu'il contient ne compte comme écrit aujourd'hui, le journal repart de là.
       await queue(async () => { const rec = await texts.load(ch.id); if (rec) await ensureBase(rec, how !== 'add'); });
       if (yes) { pending = true; await queue(track); }
-      banner(); paint();
+      banner(); paint(); ready();
       toast(how === 'add' ? 'Ce que vous écrivez ici s\'ajoute maintenant à vos pages.' : how === 'only' ? 'Ce chapitre est maintenant compté d\'après le texte écrit ici.' : 'Vos pages restent comme vous les aviez notées. Ce texte n\'est pas compté.', yes ? 'success' : '');
+    },
+    order: move => {
+      if (looking()) flip(true);
+      if (move) movePassages();
+      host.orderMet(cur.id);
+      banner();
+      ready();                                                     // le bouton touché a disparu : le clavier revient au texte (Ctrl+Z annule)
+      if (move) toast('Vos passages suivent l\'ordre du plan. « Annuler », dans la barre d\'outils, les remet en place.', 'success', { duration: 7000 });
     },
     flip: () => flip(looking()),
     focus: on => {

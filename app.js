@@ -303,6 +303,7 @@ function normalizeState(d) {
     if (!isObj(x)) return null;
     const o = { id: uniq(x.id), title: title(x.title, 'Sans titre'), targetPages: num(x.targetPages), writtenPages: pagesOf(x.writtenPages) };
     if (x.autoT === true) o.autoT = true; // objectif réparti automatiquement, pas encore retouché
+    if (typeof x.was === 'string' && x.was.trim() && x.was !== o.title) o.was = x.was.slice(0, 300); // renommée au plan : le nom que son texte porte encore
     docRef(x, o);
     return o;
   };
@@ -320,6 +321,7 @@ function normalizeState(d) {
       o.review = c.review;
       if (isDayKey(c.reviewDate)) o.reviewDate = c.reviewDate;
     }
+    if (c.moved === true && o.subsections.length > 1) o.moved = true; // sous-sections déplacées au plan : son texte n'a pas encore suivi
     docRef(c, o);
     return o;
   }).filter(Boolean);
@@ -2127,7 +2129,10 @@ function renderPrimary() {
 /** Repère de la partie en cours (celle que vise « +1 page ») : sa ligne dans le plan. */
 function markCurrent(leaf) {
   document.querySelectorAll('.chapter-card.is-current, .subsection.is-current').forEach(e => e.classList.remove('is-current'));
+  document.querySelectorAll('.chapter-card.at-work').forEach(e => e.classList.remove('at-work'));
   if (!leaf) return;
+  const card = document.getElementById('ch-' + leaf.ch.id);
+  if (card) card.classList.add('at-work');
   const row = document.getElementById((leaf.ss ? 'ss-' : 'ch-') + leaf.id);
   if (row) row.classList.add('is-current');
 }
@@ -2259,15 +2264,12 @@ function currentSchedule(fc) {
 
 function updateDueChips(fc) {
   const sch = currentSchedule(fc);
-  const today = todayKey();
   for (const c of state.chapters) {
     const el = document.getElementById('due-' + c.id);
     if (!el) continue;
     const k = sch[c.id];
-    if (!k) { el.textContent = ''; el.className = 'due-chip'; el.removeAttribute('title'); continue; }
-    el.textContent = `pour le ${fmtDue(k)}`;
-    el.className = 'due-chip' + (diffDays(today, k) <= 7 ? ' soon' : '');
-    el.title = `À finir pour cette date si vous voulez ${W().dl.keep}`;
+    el.textContent = k ? `à finir pour le ${fmtDue(k)}` : '';
+    if (k) el.title = `Pour ${W().dl.keep}, au rythme prévu`; else el.removeAttribute('title');
   }
 }
 
@@ -2526,8 +2528,9 @@ function badgeHTML(ch) {
             onclick="event.stopPropagation(); openChapterMenu('${ch.id}')">${icon(ico)}${txt}</button>`;
 }
 
-/** Le total d'un chapitre à sous-sections : « 24 / 70 p. » (il ne se saisit pas, il s'additionne). */
-const chPagesHTML = (w, t) => `<b>${fmt1(w)}</b> / ${fmt1(t)} p.`;
+/** Le total d'un chapitre à sous-sections : « 24 / 70 p. ». Les pages s'additionnent ; l'objectif se touche, et se partage entre elles. */
+const chPagesHTML = (ch, w, t) => `<b>${fmt1(w)}</b> / <button type="button" class="ch-total" title="Changer l'objectif de ce chapitre" aria-label="Objectif : ${fmt1(t)} pages, à modifier"
+  onclick="event.stopPropagation(); askTotal('${ch.id}')">${fmt1(t)}</button> p.`;
 
 function buildChapterHTML(ch) {
   const { tP, wP, prog } = chapterStats(ch);
@@ -2536,7 +2539,7 @@ function buildChapterHTML(ch) {
   const showBody = hasS ? ch.expanded !== false : _addOpen.has(ch.id);
   // Chapitre sans sous-section : ses pages se règlent directement sur sa ligne, sans rien déplier
   const pages = hasS
-    ? `<span class="ch-pages-txt">${chPagesHTML(wP, tP)}</span>`
+    ? `<span class="ch-pages-txt">${chPagesHTML(ch, wP, tP)}</span>`
     : pagesCtlHTML(ch.id, ch.id, '', wP, tP);
   return `
 <div class="chapter-card${isDone ? ' completed' : ''}${showBody ? ' expanded' : ''}${hasS ? ' has-subs' : ' leaf'}" id="ch-${ch.id}">
@@ -2558,7 +2561,7 @@ function buildChapterHTML(ch) {
     </div>
     ${usesWriter() ? `<button type="button" class="btn-more btn-text" aria-label="Ouvrir le texte de ce chapitre" title="Ouvrir son texte"
             onclick="event.stopPropagation(); openText('${ch.id}')">${icon('pencil')}</button>` : ''}
-    <button type="button" class="btn-more" aria-label="Actions du chapitre" title="Statut, texte, sous-sections, suppression"
+    <button type="button" class="btn-more" aria-label="Actions du chapitre" title="Statut, ordre, texte, suppression"
             onclick="event.stopPropagation(); openChapterMenu('${ch.id}')">${icon('more')}</button>
   </div>
   <div class="chapter-body">
@@ -2590,7 +2593,7 @@ function buildSsHTML(ss, chId) {
     </div>
     <div class="meter"><div class="meter-fill${isDone ? ' done' : ''}" id="bar-${ss.id}" style="width:${prog}%"></div></div>
   </div>
-  <button type="button" class="btn-x" title="Supprimer" aria-label="Supprimer la sous-section" onclick="deleteSs('${chId}','${ss.id}')">${icon('x')}</button>
+  <button type="button" class="btn-more" title="Ordre, texte, suppression" aria-label="Actions de la sous-section" onclick="openChapterMenu('${chId}','${ss.id}')">${icon('more')}</button>
 </div>`;
 }
 
@@ -2827,6 +2830,10 @@ function createPlanFromText() {
   toast(`Plan créé : ${plan.length} chapitre${plan.length > 1 ? 's' : ''}. Ajustez les objectifs si besoin.`, 'success');
 }
 
+/** Une partie retirée du plan se rattrape d'un toucher : le message laisse le temps de le lire. */
+const saidDeleted = (title, snap, back) => toast(`« ${trunc(title, 30)} » supprimé`, '',
+  { undo: true, duration: 12000, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, back) } });
+
 function deleteChapter(id) {
   const ch = findCh(id);
   if (!ch) return;
@@ -2835,8 +2842,7 @@ function deleteChapter(id) {
   _addOpen.delete(id);
   saveNow();
   render();
-  toast(`« ${trunc(ch.title, 30)} » supprimé`, '',
-    { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Chapitre rétabli') } });
+  saidDeleted(ch.title, snap, 'Chapitre rétabli');
 }
 
 function updateChTitle(id, val) {
@@ -2845,33 +2851,112 @@ function updateChTitle(id, val) {
 }
 
 /* ============================================================
-   MENU D'UN CHAPITRE (⋯) — statut de relecture, sous-sections,
-   suppression. Garde la ligne du chapitre légère.
+   MENU D'UNE PARTIE (⋯) — l'ordre, le texte, la suppression, et,
+   pour un chapitre, son statut de relecture et son découpage.
+   Garde les lignes du plan légères.
 ============================================================ */
 let _menuChId = null;
+let _menuSsId = null;      // une sous-section de ce chapitre, ou null
+let _menuMoved = false;    // déplacée depuis l'ouverture : sa ligne se signale quand la fenêtre se ferme
 
-function openChapterMenu(id) {
+function openChapterMenu(id, ssId = null) {
   const ch = findCh(id);
-  if (!ch) return;
+  const ss = ch && ssId ? ch.subsections.find(s => s.id === ssId) : null;
+  if (!ch || (ssId && !ss)) return;
   _menuChId = id;
-  setText('cmTitle', ch.title);
-  const due = _lastForecast ? currentSchedule(_lastForecast)[id] : null;
+  _menuSsId = ss ? ss.id : null;
+  _menuMoved = false;
+  const show = (el, on) => document.getElementById(el).classList.toggle('hidden', !on);
+  setText('cmTitle', (ss || ch).title);
+  const due = _lastForecast && !ss ? currentSchedule(_lastForecast)[id] : null;
   setText('cmDue', due ? `À boucler pour le ${formatDateFr(due)} si vous voulez ${W().dl.keep}.` : '');
   document.querySelectorAll('#chapterMenuModal [data-review]').forEach(b => {
     b.classList.toggle('on', b.dataset.review === ch.review);
   });
-  document.getElementById('cmClear').classList.toggle('hidden', !ch.review);
-  document.getElementById('cmRemind').classList.toggle('hidden', ch.review !== 'sent');
-  document.getElementById('cmAddSs').classList.toggle('hidden', ch.subsections.length > 0);
+  show('cmReview', !ss);
+  show('cmClear', !!ch.review);
+  show('cmRemind', ch.review === 'sent');
+  show('cmAddSs', !ss && !ch.subsections.length);
+  setText('cmDelT', ss ? 'Supprimer cette sous-section' : 'Supprimer ce chapitre');
+  show('cmMain', true);
+  show('cmSure', false);
+  paintRank();
   openModal('chapterMenuModal');
+}
+
+/** La place de la partie dans son plan : « 3e sur 7 ». */
+function paintRank() {
+  const ch = findCh(_menuChId);
+  if (!ch) return;
+  const list = _menuSsId ? ch.subsections : state.chapters;
+  const i = list.findIndex(x => x.id === (_menuSsId || ch.id));
+  document.getElementById('cmOrder').classList.toggle('hidden', list.length < 2);
+  setText('cmRank', `${i ? `${i + 1}e` : _menuSsId ? '1re' : '1er'} sur ${list.length}`);
+  document.getElementById('cmUp').disabled = i === 0;
+  document.getElementById('cmDown').disabled = i === list.length - 1;
+}
+
+/** Monter ou descendre d'un cran. La fenêtre reste ouverte : on touche autant de fois qu'il faut. */
+function chapterMenuMove(by) {
+  const ch = findCh(_menuChId);
+  if (!ch) return;
+  const list = _menuSsId ? ch.subsections : state.chapters;
+  const i = list.findIndex(x => x.id === (_menuSsId || ch.id));
+  if (i < 0 || !list[i + by]) return;
+  [list[i], list[i + by]] = [list[i + by], list[i]];
+  if (_menuSsId) partsMoved(ch);
+  _menuMoved = true;
+  saveDebounced();
+  render();
+  paintRank();
+  const btn = document.getElementById(by < 0 ? 'cmUp' : 'cmDown');
+  (btn.disabled ? document.getElementById(by < 0 ? 'cmDown' : 'cmUp') : btn).focus({ preventScroll: true });
+}
+
+/** Les sous-sections ont changé d'ordre au plan : l'éditeur proposera de déplacer aussi leurs passages. */
+function partsMoved(ch) { if (usesWriter()) ch.moved = true; }
+
+/** Une partie du plan se signale un instant : elle vient de bouger, ou on vient la chercher. */
+function flashPart(id) {
+  const el = document.getElementById('ss-' + id) || document.getElementById('ch-' + id);
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  if (r.top < 70 || r.bottom > innerHeight - 90) el.scrollIntoView({ behavior: calmMotion() ? 'auto' : 'smooth', block: 'center' });
+  el.classList.remove('flash');
+  void el.offsetWidth; // relance l'animation
+  el.classList.add('flash');
+}
+document.getElementById('chapterMenuModal').addEventListener('modal-close', () => { if (_menuMoved) flashPart(_menuSsId || _menuChId); _menuMoved = false; });
+
+/** Ce qu'une suppression emporte, dit avant de la faire. Rien à perdre : elle se fait tout de suite (« Annuler » la rattrape). */
+function askDelete() {
+  const ch = findCh(_menuChId);
+  const ss = ch && _menuSsId ? ch.subsections.find(s => s.id === _menuSsId) : null;
+  if (!ch) return;
+  const part = ss || ch;
+  const pages = ss ? Number(ss.writtenPages) || 0 : chapterStats(ch).wP;
+  const text = writerOn() && state.writer.own[ch.id] === true;
+  if (pages < 0.05 && !text) { closeModal('chapterMenuModal'); if (ss) deleteSs(ch.id, ss.id); else deleteChapter(ch.id); return; }
+  const gone = pages < 0.05 ? '' : `${fmt1(pages)}\u00A0${pageWord(pages)} ne compter${pages >= 2 ? 'ont' : 'a'} plus dans votre total. `;
+  const next = ss && text ? heirOf(ch, ss) : null;
+  setText('cmTitle', typo(`Supprimer « ${trunc(part.title, 60)} » de votre plan ?`));
+  setText('cmSureD', typo(
+    next ? `Le texte écrit sous ce titre reste dans l'éditeur${pages < 0.05 ? '.' : ` : ses pages iront à « ${trunc(next.title, 40)} ».`}`
+      : text && !ss ? `${gone}Son texte n'est pas effacé : vous le retrouverez dans « Écrire », sous « Hors du plan ».`
+        : `${gone}Vos journées, elles, ne changent pas.`));
+  document.getElementById('cmMain').classList.add('hidden');
+  document.getElementById('cmSure').classList.remove('hidden');
+  document.getElementById('cmSureNo').focus({ preventScroll: true });
 }
 
 function chapterMenuDo(action) {
   const id = _menuChId;
+  const ssId = _menuSsId;
+  if (action === 'delete') { askDelete(); return; }
   closeModal('chapterMenuModal');
   if (!id || !findCh(id)) return;
-  if (action === 'delete') deleteChapter(id);
-  else if (action === 'write') openText(id);
+  if (action === 'sure') { if (ssId) deleteSs(id, ssId); else deleteChapter(id); }
+  else if (action === 'write') openText(id, ssId || '');
   else if (action === 'remind') remindSupervisor(id);
   else if (action === 'addss') {
     _addOpen.add(id);
@@ -2942,12 +3027,21 @@ function addSsInline(chId, input) {
   if (next) next.focus();
 }
 
+/** Celle qui hérite du texte d'une sous-section retirée du plan : la précédente, sinon la suivante (comme le fera l'éditeur). */
+function heirOf(ch, ss) {
+  const i = ch.subsections.indexOf(ss);
+  return ch.subsections[i - 1] || ch.subsections[i + 1] || null;
+}
+
 function deleteSs(chId, ssId) {
   const ch = findCh(chId);
   if (!ch) return;
   const ss = ch.subsections.find(s => s.id === ssId);
   if (!ss) return;
   const snap = snapshotState();
+  // Écrite dans l'éditeur : son texte y reste, et ses pages passent à la voisine
+  const next = writerOn() && state.writer.own[ch.id] === true ? heirOf(ch, ss) : null;
+  if (next) next.writtenPages = tenth((next.writtenPages || 0) + Math.max(0, (ss.writtenPages || 0) - (state.writer.off[ss.id] || 0)));
   ch.subsections = ch.subsections.filter(s => s.id !== ssId);
   if (!ch.subsections.length) {
     // Dernière sous-section retirée : le chapitre redevient une seule partie et garde ses chiffres
@@ -2956,15 +3050,47 @@ function deleteSs(chId, ssId) {
   }
   saveNow();
   render();
-  toast(`« ${trunc(ss.title, 30)} » supprimé`, '',
-    { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Sous-section rétablie') } });
+  saidDeleted(ss.title, snap, 'Sous-section rétablie');
 }
 
 function updateSsTitle(chId, ssId, val) {
   const ch = findCh(chId);
   if (!ch) return;
   const ss = ch.subsections.find(s => s.id === ssId);
-  if (ss && val.trim() && val.trim() !== ss.title) { ss.title = val.trim().slice(0, 300); saveNow(); renderPrimary(); }
+  const title = val.trim().slice(0, 300);
+  if (!ss || !title || title === ss.title) return;
+  if (usesWriter() && !ss.was) ss.was = ss.title;      // son texte porte encore l'ancien nom : il suivra à son ouverture
+  ss.title = title;
+  if (ss.was === title) delete ss.was;
+  saveNow();
+  renderPrimary();
+}
+
+/* Le texte et le plan se répondent (write.js) : un titre changé dans l'un l'est dans l'autre. */
+/** Un titre changé dans le texte : le plan suit. */
+function writerRenameSub(chId, ssId, title) {
+  const f = _findSs(chId, ssId);
+  const t = String(title || '').trim().slice(0, 300);
+  if (!f || !t) return;
+  delete f.ss.was;
+  if (f.ss.title === t) return;
+  f.ss.title = t;
+  saveDebounced();
+  writerRenderSoon();
+}
+/** Le texte porte maintenant les titres du plan. */
+function writerTitlesMet(chId) {
+  const ch = findCh(chId);
+  if (!ch || !ch.subsections.some(s => s.was)) return;
+  for (const s of ch.subsections) delete s.was;
+  saveDebounced();
+}
+/** Le texte a suivi l'ordre du plan, ou la personne a préféré le laisser tel quel. */
+function writerOrderMet(chId) {
+  const ch = findCh(chId);
+  if (!ch || !ch.moved) return;
+  delete ch.moved;
+  saveDebounced();
 }
 
 /* ============================================================
@@ -2997,7 +3123,7 @@ function leafFloor(leaf) {
   return Math.max(0, tenth((obj.writtenPages || 0) - (state.writer.off[leaf.id] || 0)));
 }
 function floorToast(floor) {
-  toast(`Cette partie est comptée d'après son texte (${fmt1(floor)}\u00A0p.). Pour en retirer, coupez dans le texte.`, '', { key: 'floor', duration: 6000 });
+  toast(`Ces ${fmt1(floor)}\u00A0p. viennent du texte : pour en retirer, coupez dans l'éditeur. Pour changer l'objectif, touchez le nombre souligné.`, '', { key: 'floor', duration: 8000 });
 }
 /** Une saisie de pages : « 12 », « 12,5 » ou « 12.5 », au dixième. */
 const pagesTyped = raw => Math.max(0, tenth(parseFloat(String(raw).replace(',', '.'))) || 0);
@@ -3203,7 +3329,7 @@ function _refreshChCard(ch) {
   const fill = card.querySelector('.ch-progress-fill');
   if (fill) { fill.style.width = prog + '%'; fill.classList.toggle('done', isDone); }
   const txt = card.querySelector('.ch-pages-txt');
-  if (txt) txt.innerHTML = chPagesHTML(wP, tP);
+  if (txt) txt.innerHTML = chPagesHTML(ch, wP, tP);
   const pct = card.querySelector('.ch-pct');
   if (pct) { pct.textContent = prog + '\u00A0%'; pct.classList.toggle('done', isDone); }
   const slot = document.getElementById('bd-' + ch.id);
@@ -3325,10 +3451,18 @@ function setDeadlineMode(mode) {
     : 'Pas encore de date officielle ? Choisissez « Période visée ».');
 }
 
-/** « … sur 300 » se touche : le total se change là, sans passer par les réglages. */
-function askTotal() {
+/**
+ * « … sur 300 » se touche : le total se change là, sans passer par les réglages.
+ * chId : l'objectif d'un chapitre découpé, partagé de même entre ses sous-sections.
+ */
+let _totalFor = '';
+function askTotal(chId = '') {
   if (!requireReady() || !leafSections().length) { openProjectModal(); return; }
-  document.getElementById('totalInput').value = String(Math.round(totalPages()));
+  const ch = chId ? findCh(chId) : null;
+  _totalFor = ch ? ch.id : '';
+  setText('totalTitle', ch ? typo(`Combien de pages pour « ${trunc(ch.title, 60)} » ?`) : 'Combien de pages en tout\u00A0?');
+  setText('totalHint', ch ? 'À peu près suffit. L\'objectif de ses sous-sections suit en proportion.' : 'À peu près suffit. Les objectifs de vos chapitres suivent en proportion.');
+  document.getElementById('totalInput').value = String(Math.round(ch ? chapterStats(ch).tP : totalPages()));
   openModal('totalModal');
   document.getElementById('totalInput').select();
 }
@@ -3336,18 +3470,19 @@ function saveTotal() {
   const total = Math.round(Number(String(document.getElementById('totalInput').value).replace(',', '.')));
   if (!(total > 0) || total > 20000) { toast('Indiquez un nombre de pages.', 'warn'); return; }
   closeModal('totalModal');
-  if (total === Math.round(totalPages())) return;
+  const ch = _totalFor ? findCh(_totalFor) : null;
+  if (_totalFor && !ch) return;
+  if (total === Math.round(ch ? chapterStats(ch).tP : totalPages())) return;
   const snap = snapshotState();
-  rescaleTargets(total);
+  rescaleTargets(total, ch ? leafSections().filter(l => l.ch === ch) : leafSections());
   saveNow();
   render();
-  toast(`Objectif : ${fmtInt(total)} pages. Vos chapitres suivent en proportion.`, 'success',
+  toast(ch ? `« ${trunc(ch.title, 30)} » : ${fmtInt(chapterStats(ch).tP)} pages visées, partagées entre ses sous-sections.` : `Objectif : ${fmtInt(total)} pages. Vos chapitres suivent en proportion.`, 'success',
     { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Objectif rétabli') } });
 }
 
-/** Change l'objectif total en gardant les proportions entre les parties. */
-function rescaleTargets(total) {
-  const leaves = leafSections();
+/** Change un objectif total en gardant les proportions entre ses parties. */
+function rescaleTargets(total, leaves = leafSections()) {
   if (!leaves.length || !(total > 0)) return;
   const weights = leaves.map(l => (l.ss ? l.ss.targetPages : l.ch.targetPages) || 0);
   const even = weights.every(w => w === 0);
@@ -6322,6 +6457,7 @@ function initSortable() {
         if (!chapter) return;
         const moved = chapter.subsections.splice(evt.oldIndex, 1)[0];
         chapter.subsections.splice(evt.newIndex, 0, moved);
+        partsMoved(chapter);
         saveDebounced();
       },
     });
@@ -6589,8 +6725,9 @@ function setView(v, direct = false, quiet = false) {
 function writerOn() { return state.writer.on === true; }
 /** L'éditeur a déjà servi : le plan montre alors le chemin vers chaque texte. */
 function usesWriter() { return writerOn() || !!state.writer.store; }
-/** Du plan au texte : ouvre l'éditeur sur ce chapitre. */
-function openText(chId) { if (requireReady()) setView('write', chId || true); }
+/** Du plan au texte : ouvre l'éditeur sur ce chapitre, au passage d'une de ses sous-sections s'il y en a une. */
+function openText(chId, ssId = '') { if (!requireReady()) return; _writeAt = ssId; setView('write', chId || true); }
+let _writeAt = '';
 let _texts = null;         // { uid, load } : les textes de ce compte (texts.js)
 let _images = null;        // { uid, load } : leurs images (images.js)
 let _writer = null;        // l'écran « Écrire » de ce compte
@@ -6675,6 +6812,7 @@ function loadWriter() {
       place: p => { if (_view === 'write') notePlace(p === 'text' ? TEXT_HASH : VIEW_HASH.write, !_arriving); _arriving = false; defis.render(); },
       pages: writerPages, keepPages: writerKeepPages, credit: writerCredit, time: addWritingTime,
       addChapter: writerAddChapter, renameChapter: writerRenameChapter,
+      renameSub: writerRenameSub, titlesMet: writerTitlesMet, orderMet: writerOrderMet,
       online: () => navigator.onLine !== false,
       ui: { esc, fmt1, fmtInt, toast, openModal, closeModal, icon, downloadBlob },
     });
@@ -6690,7 +6828,13 @@ function loadWriter() {
 function openWriter(direct) {
   const root = document.getElementById('viewWrite');
   if (!_writer) root.innerHTML = '<p class="wr-wait">Ouverture de l\'éditeur…</p>';
-  loadWriter().then(w => (_view === 'write' ? w.show(root, direct) : null)).catch(e => {
+  const at = _writeAt;
+  _writeAt = '';
+  loadWriter().then(async w => {
+    if (_view !== 'write') return;
+    await w.show(root, direct);
+    if (at && _view === 'write') w.act('part', at);
+  }).catch(e => {
     console.error('Éditeur :', e);
     if (_view !== 'write') return;
     root.innerHTML = '';
@@ -7239,8 +7383,8 @@ Object.assign(window, {
   // Table des matières
   toggleChapter, updateChTitle, addChapterInline, handlePlanPaste,
   togglePlanTyping, createPlanFromText, endSetup, setWork,
-  openChapterMenu, chapterMenuDo, remindSupervisor,
-  addSsInline, deleteSs, updateSsTitle,
+  openChapterMenu, chapterMenuDo, chapterMenuMove, remindSupervisor,
+  addSsInline, updateSsTitle,
   // Pages
   stepPages, pagesTap, pagesOk, pagesFocus, pagesBlur, pagesDone, pagesAnswer, keepObTotal, updateWritten, updateTarget, updateChWritten, updateChTarget,
   // Journal

@@ -675,19 +675,7 @@ export function shareOut(m, subs) {
   const links = new Map();
   if (!subs.length || !(m.pages > 0)) return { parts, links: [] };
   const tops = m.heads.map((h, i) => ({ ...h, i })).filter(h => h.level === 1);
-  const taken = new Set();
-  for (const h of tops) if (h.id && parts.has(h.id) && !taken.has(h.id)) { links.set(h.i, h.id); taken.add(h.id); }
-  for (const h of tops) {
-    if (links.has(h.i) || !h.title) continue;
-    let best = null;
-    let score = 0.6;
-    for (const s of subs) {
-      if (taken.has(s.id)) continue;
-      const sc = titleScore(h.title, s.title);
-      if (sc > score) { best = s; score = sc; }
-    }
-    if (best) { links.set(h.i, best.id); taken.add(best.id); }
-  }
+  meetHeads(tops, subs).forEach((met, k) => { if (met.id) links.set(tops[k].i, met.id); });
   let loose = tops.length ? tops[0].at : m.pages;
   let last = null;
   let firstLinked = null;
@@ -718,6 +706,46 @@ export function shareOut(m, subs) {
   const drift = round2(m.pages - sum);
   if (drift && parts.get(big) + drift >= 0) parts.set(big, round2(parts.get(big) + drift));
   return { parts, links: [...links] };
+}
+
+/**
+ * Le plan et le texte portent les mêmes titres.
+ *   heads  [{ title, id }] les titres de premier niveau du texte, dans son ordre
+ *   subs   [{ id, title, was }] les sous-parties du plan ; was : le nom que le texte connaît encore, quand le plan vient d'en changer
+ * Relie chaque titre à une sous-partie : par son identifiant, sinon par ressemblance. Renvoie, pour chaque titre,
+ * { id: la sous-partie ou '', title: le nouveau nom à lui donner, ou null }.
+ */
+export function meetHeads(heads, subs) {
+  const out = heads.map(() => ({ id: '', title: null }));
+  const free = new Map(subs.map(s => [s.id, s]));
+  const link = (i, s) => {
+    free.delete(s.id);
+    // Seul un titre resté à l'ancien nom suit le plan : celui qu'on a changé dans le texte est laissé tranquille
+    out[i] = { id: s.id, title: s.was && heads[i].title === s.was && s.title !== s.was ? s.title : null };
+  };
+  heads.forEach((h, i) => { if (h.id && free.has(h.id)) link(i, free.get(h.id)); });
+  heads.forEach((h, i) => {
+    if (out[i].id || !h.title) return;
+    let best = null;
+    let score = 0.6;
+    for (const s of free.values()) {
+      const sc = s.was === h.title ? 2 : titleScore(h.title, s.title);
+      if (sc > score) { best = s; score = sc; }
+    }
+    if (best) link(i, best);
+  });
+  return out;
+}
+
+/** Un texte enregistré, avec les titres que le plan leur donne aujourd'hui (pour l'exporter sans l'ouvrir). */
+export function withPlanTitles(doc, subs) {
+  if (!subs.some(s => s.was)) return doc;
+  const at = (doc.content || []).map((n, i) => (n.type === 'heading' && n.attrs && n.attrs.level === 1 ? i : -1)).filter(i => i >= 0);
+  const met = meetHeads(at.map(i => ({ title: plain(doc.content[i])[0].trim(), id: doc.content[i].attrs.id || '' })), subs);
+  if (!met.some(m => m.title)) return doc;
+  const content = [...doc.content];
+  met.forEach((m, k) => { if (m.title) content[at[k]] = { ...content[at[k]], content: [{ type: 'text', text: m.title }, ...content[at[k]].content.filter(c => c.type === 'footnote')] }; });
+  return { ...doc, content };
 }
 
 /** Les empreintes du texte, phrase par phrase (prints.js) : pour dire ce qui a été écrit, retravaillé, coupé. */

@@ -4914,7 +4914,10 @@ const cell = day => `#agGrid .ag-cell[data-v="${day}"]`;
     await until(async () => (await inCloud()) === 2, 'les images dans le compte');
     await page.click('.sidebar [data-view="these"]');
     await page.waitForSelector('#ch-c1');
-    await page.evaluate(() => { window.openChapterMenu('c1'); window.chapterMenuDo('delete'); });
+    await page.click('#ch-c1 .chapter-header .btn-more:last-child');
+    await page.click('#chapterMenuModal .cm-danger');
+    assert.match(await page.textContent('#cmSureD'), /Son texte n'est pas effacé/, 'la question dit ce que devient le texte');
+    await page.click('#cmSureGo');
     await flush(page);
     await goWrite(page);
     await page.waitForSelector('#wrLib:not(.hidden) .lib-out');
@@ -5321,7 +5324,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForSelector('#viewThese:not(.hidden)');
     assert.equal(await page.inputValue('#win-c1'), String(intro).replace('.', ','));
     await page.click('#ch-c1 .pg-btn:not(.plus)');
-    await toastSeen(page, /comptée d'après son texte/);
+    await toastSeen(page, /p\. viennent du texte\s: pour en retirer, coupez dans l'éditeur\. Pour changer l'objectif, touchez le nombre souligné/);
     await flush(page);
     d2 = await docOf(page, uid);
     assert.equal(pagesIn(d2, 'c1'), intro);
@@ -5777,7 +5780,9 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     // 3. Un chapitre retiré du plan ne perd pas son texte : il se retrouve dans la liste, et revient avec lui
     await page.click('.sidebar [data-view="these"]');
     await page.waitForSelector(`#ch-${concl.id}`);
-    await page.evaluate(id => window.deleteChapter ? window.deleteChapter(id) : (window.openChapterMenu(id), window.chapterMenuDo('delete')), concl.id);
+    await page.click(`#ch-${concl.id} .chapter-header .btn-more:last-child`);
+    await page.click('#chapterMenuModal .cm-danger');
+    await page.click('#cmSureGo');
     await flush(page);
     assert.equal((await docOf(page, uid)).chapters.length, 5);
     await goWrite(page);
@@ -7305,6 +7310,203 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       assert.deepEqual(page._errors, []);
       await ctx.close();
     }
+  });
+
+  // ── Le plan : l'ordre, la suppression, les objectifs ───────────────
+  await test('Plan au téléphone : monter, descendre, supprimer en deux temps, objectif d\'un chapitre découpé', async () => {
+    const uid = 'u_plan_tel';
+    const doc = shelfPlan([6, 28, 12], { trackedSince: addDays(TODAY, -30), deadline: addDays(TODAY, 200) });
+    doc.chapters[1].expanded = true;
+    doc.chapters[1].subsections = [
+      { id: 's1', title: 'Auteurs', targetPages: 30, writtenPages: 20 }, { id: 's2', title: 'Débats', targetPages: 20, writtenPages: 8 }, { id: 's3', title: 'Angles morts', targetPages: 10, writtenPages: 0 }];
+    const { ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: 'plan@example.com' }, store: { [`users/${uid}/thesis/main`]: doc } });
+    await page.goto(BASE);
+    await page.waitForSelector('#ss-s2');
+    const last = async () => { await flush(page); return docOf(page, uid); };
+    const subs = d => d.chapters[1].subsections.map(s => s.id);
+    const more = id => page.tap(id.startsWith('s') ? `#ss-${id} .btn-more` : `#ch-${id} .chapter-header .btn-more:last-child`);
+    const hidden = sel => page.waitForSelector(`${sel}.hidden`, { state: 'attached' });
+
+    // 1. Seul le chapitre en cours dit sa date
+    await page.tap('#ss-s2 .pages-input');
+    await page.keyboard.type('9');
+    await page.keyboard.press('Tab');
+    assert.deepEqual(await page.$$eval('.due-chip', l => l.filter(e => e.getClientRects().length).map(e => e.id)), ['due-c2']);
+    assert.match(await page.textContent('#due-c2'), /^à finir pour le \d/);
+
+    // 2. Un cran à la fois, sans fermer la fenêtre ; la ligne se signale ensuite
+    await more('s3');
+    assert.equal(await page.textContent('#cmTitle'), 'Angles morts');
+    assert.equal(await page.isVisible('#cmReview'), false, 'une sous-section n\'a pas de statut de relecture');
+    assert.equal(await page.textContent('#cmRank'), '3e sur 3');
+    assert.equal(await page.isDisabled('#cmDown'), true);
+    await page.tap('#cmUp');
+    await page.tap('#cmUp');
+    assert.equal(await page.textContent('#cmRank'), '1re sur 3');
+    assert.equal(await page.isDisabled('#cmUp'), true);
+    await page.tap('#chapterMenuModal .modal-actions >> text=Fermer');
+    await page.waitForSelector('#ss-s3.flash');
+    let d = await last();
+    assert.deepEqual(subs(d), ['s3', 's1', 's2']);
+    assert.equal(d.chapters[1].moved, undefined, 'sans texte dans l\'éditeur, rien d\'autre à déplacer');
+    await more('c1');
+    assert.equal(await page.textContent('#cmRank'), '1er sur 3');
+    await page.tap('#cmDown');
+    await page.keyboard.press('Escape');
+    assert.deepEqual((await last()).chapters.map(c => c.id), ['c2', 'c1', 'c3']);
+    await more('c1');
+    await page.tap('#cmUp');
+    await page.keyboard.press('Escape');
+
+    // 3. Rien à perdre : supprimée tout de suite. Des pages : une question d'abord
+    await more('s3');
+    await page.tap('#chapterMenuModal .cm-danger');
+    await hidden('#chapterMenuModal');
+    await toastSeen(page, /«\sAngles morts\s» supprimé/);
+    assert.deepEqual(subs(await last()), ['s1', 's2']);
+    await more('s1');
+    await page.tap('#chapterMenuModal .cm-danger');
+    assert.match(await page.textContent('#cmTitle'), /Supprimer «\sAuteurs\s» de votre plan\s\?/);
+    assert.match(await page.textContent('#cmSureD'), /^20\spages ne compteront plus dans votre total\. Vos journées, elles, ne changent pas\.$/);
+    await page.tap('#cmSureNo');
+    await hidden('#chapterMenuModal');
+    assert.deepEqual(subs(await last()), ['s1', 's2'], '« Annuler » n\'a rien retiré');
+    await more('s1');
+    await page.tap('#chapterMenuModal .cm-danger');
+    await page.tap('#cmSureGo');
+    assert.deepEqual(subs(await last()), ['s2']);
+    await page.waitForTimeout(8000);
+    await page.tap('.toast .toast-act');                       // encore là après huit secondes : le temps de lire et de se raviser
+    d = await last();
+    assert.deepEqual([subs(d), d.chapters[1].subsections[0].writtenPages], [['s1', 's2'], 20]);
+    await more('c3');                                           // la question ne reste pas d'une fois sur l'autre
+    assert.equal(await page.isVisible('#cmMain'), true);
+    assert.equal(await page.isVisible('#cmSure'), false);
+    await page.keyboard.press('Escape');
+
+    // 4. L'objectif d'un chapitre découpé se touche, et se partage entre ses sous-sections
+    await page.tap('#ch-c2 .ch-total');
+    assert.match(await page.textContent('#totalTitle'), /Combien de pages pour «\sÉtat de l'art\s»\s\?/);
+    assert.equal(await page.inputValue('#totalInput'), '50');
+    await page.fill('#totalInput', '100');
+    await page.tap('#totalModal >> text=Enregistrer');
+    await toastSeen(page, /État de l'art.*100 pages visées/);
+    d = await last();
+    assert.deepEqual(d.chapters[1].subsections.map(s => s.targetPages), [60, 40]);
+    assert.deepEqual([d.chapters[0].targetPages, d.chapters[2].targetPages], [20, 40], 'les autres chapitres ne bougent pas');
+    assert.equal(await page.$eval('#ch-c2', e => e.classList.contains('expanded')), true, 'toucher le nombre ne replie pas le chapitre');
+    await page.tap('#sTotalBtn');
+    assert.match(await page.textContent('#totalTitle'), /en tout/, 'le total du projet garde sa question');
+    await ctx.close();
+  });
+
+  await test('Plan et texte : un titre changé dans l\'un l\'est dans l\'autre, l\'ordre suit, un passage retiré du plan reste écrit', async () => {
+    const uid = 'u_plan_texte';
+    const doc = shelfPlan([0, 0, 0], { trackedSince: addDays(TODAY, -30) });
+    doc.chapters[1].expanded = true;
+    doc.chapters[1].subsections = [['s1', 'Terrain'], ['s2', 'Entretiens'], ['s3', 'Limites']].map(([id, title]) => ({ id, title, targetPages: 20, writtenPages: 0 }));
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'texte@example.com' }, store: { [`users/${uid}/thesis/main`]: doc } });
+    await page.goto(BASE);
+    await page.waitForSelector('#ss-s2');
+    const last = async () => { await flush(page); return docOf(page, uid); };
+    const sub = (d, id) => d.chapters[1].subsections.find(s => s.id === id);
+    const heads = () => page.$$eval('.ProseMirror h1, .ProseMirror h2', l => l.map(e => e.textContent));
+    const plan = async () => { await page.click('.sidebar [data-view="these"]'); await page.waitForSelector('#ss-s3'); };
+    const text = async () => { await page.evaluate(() => window.openText('c2')); await edReady(page); };
+    const under = async (title, words) => {
+      await page.evaluate(x => {
+        const h = [...document.querySelectorAll('.ProseMirror h1, .ProseMirror h2')].find(e => e.textContent === x);
+        const r = document.createRange();
+        r.setStart(h.nextElementSibling, 0);
+        r.collapse(true);
+        const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      }, title);
+      await page.waitForTimeout(80);
+      await page.keyboard.insertText(words);
+    };
+    await text();
+    assert.deepEqual(await heads(), ['Terrain', 'Entretiens', 'Limites']);
+    await under('Terrain', `Le passage du terrain. ${SENT.repeat(8)}`);
+    await under('Entretiens', `Le passage des entretiens. ${SENT.repeat(16)}`);
+    await under('Limites', `Le passage des limites. ${SENT.repeat(4)}`);
+    await edSave(page);
+    await plan();
+    let d = await last();
+    const wrote = ['s1', 's2', 's3'].map(id => sub(d, id).writtenPages);
+    assert.ok(wrote[1] > wrote[0] && wrote[0] > wrote[2] && wrote[2] > 0, JSON.stringify(wrote));
+    const today = dayOf(d);
+
+    // 1. Renommée au plan : son titre suit dans le texte, sans que la journée y gagne ou y perde
+    await page.fill('#ss-s1 .editable', 'Enquête par questionnaire');
+    await page.keyboard.press('Enter');
+    assert.equal(sub(await last(), 's1').was, 'Terrain');
+    await page.click('#ss-s2 .btn-more');
+    await page.click('#cmWrite');
+    await edReady(page);
+    await until(async () => (await heads())[0] === 'Enquête par questionnaire', 'le titre du texte');
+    assert.match(await page.evaluate(() => getSelection().anchorNode.textContent), /^Le passage des entretiens/, 'on arrive au passage demandé');
+    await until(async () => sub(await last(), 's1').was === undefined, 'l\'ancien nom oublié une fois le texte à jour');
+    assert.equal(dayOf(await last()), today);
+    await until(async () => /Enquête par questionnaire/.test(await cloudBody(page, uid, 'c2')), 'le texte du compte');
+
+    // 2. Changé dans le texte : le plan suit, et les pages restent à la même sous-section
+    await page.click('.ProseMirror h2:text-is("Entretiens"), .ProseMirror h1:text-is("Entretiens")', { clickCount: 3 });
+    await page.keyboard.insertText('Paroles d\'enquêtés');
+    await edSave(page);
+    d = await last();
+    assert.deepEqual(d.chapters[1].subsections.map(s => s.title), ['Enquête par questionnaire', 'Paroles d\'enquêtés', 'Limites']);
+    near(sub(d, 's2').writtenPages, wrote[1], 0.11, 'ses pages');
+
+    // 3. L'ordre changé au plan : l'éditeur le propose, un geste déplace les passages, « Annuler » les remet
+    await plan();
+    await page.click('#ss-s3 .btn-more');
+    await page.click('#cmUp');
+    await page.click('#cmUp');
+    await page.keyboard.press('Escape');
+    assert.equal((await last()).chapters[1].moved, true);
+    await text();
+    await page.waitForSelector('#wrBanner:not(.hidden) >> text=Vous avez changé l\'ordre de votre plan');
+    await page.click('#wrBanner >> text=Les déplacer');
+    const before = ['Enquête par questionnaire', 'Paroles d\'enquêtés', 'Limites'];
+    const after = ['Limites', 'Enquête par questionnaire', 'Paroles d\'enquêtés'];
+    assert.deepEqual(await heads(), after);
+    assert.match(await edText(page), /Limites\s*Le passage des limites[\s\S]*Enquête par questionnaire\s*Le passage du terrain[\s\S]*Paroles d'enquêtés\s*Le passage des entretiens/);
+    assert.equal(await page.isVisible('#wrBanner >> text=Vous avez changé'), false, 'la question ne revient pas');
+    await page.keyboard.press('Control+z');
+    assert.deepEqual(await heads(), before);
+    await page.keyboard.press('Control+y');
+    assert.deepEqual(await heads(), after);
+    await edSave(page);
+    d = await last();
+    assert.equal(d.chapters[1].moved, undefined);
+    near(sub(d, 's2').writtenPages, wrote[1], 0.11, 'chaque passage garde ses pages');
+    near(dayOf(d), today, 0.11, 'déplacer n\'est pas écrire');
+
+    // 4. Retirée du plan : la question dit où vont ses pages, et le texte reste entier
+    await plan();
+    await page.click('#ss-s2 .btn-more');
+    await page.click('#chapterMenuModal .cm-danger');
+    assert.match(await page.textContent('#cmSureD'), /reste dans l'éditeur\s: ses pages iront à «\sEnquête par questionnaire\s»/);
+    await page.click('#cmSureGo');
+    d = await last();
+    near(sub(d, 's1').writtenPages, wrote[0] + wrote[1], 0.21, 'ses pages chez la voisine');
+    await text();
+    assert.match(await edText(page), /Le passage des entretiens/);
+    await edSave(page);
+    near(sub(await last(), 's1').writtenPages, wrote[0] + wrote[1], 0.21, 'et l\'éditeur dit la même chose');
+
+    // 5. Exporté sans être rouvert : le fichier porte les titres du plan
+    await edList(page);
+    await plan();
+    await page.fill('#ss-s3 .editable', 'Ce que l\'enquête ne dit pas');
+    await page.keyboard.press('Enter');
+    await flush(page);
+    await goWrite(page);
+    await page.click('#wrLib .lib-row:has-text("État de l\'art") [aria-label^="Autres actions"]');
+    await page.click('#wrTextModal >> text=Exporter');
+    const [file] = await Promise.all([page.waitForEvent('download'), page.click('#wrExpModal >> text=Texte brut')]);
+    assert.match(fs.readFileSync(await file.path(), 'utf8'), /Ce que l'enquête ne dit pas/);
+    await ctx.close();
   });
 
   await browser.close();

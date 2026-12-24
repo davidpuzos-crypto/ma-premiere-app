@@ -2104,6 +2104,22 @@ console.log('work.js, humour.js : types d\'écrit OK');
   assert.equal(st.parts.get('s1'), 0);
   assert.ok(st.parts.get('s2') > st.parts.get('s3') * 3, 'le texte d\'avant et la digression vont à « Méthode »');
   assert.equal(sumOf(st.parts), mt.pages);
+  // Une sous-partie renommée au plan : le texte la reconnaît à son ancien nom, et porte le nouveau
+  {
+    const now = [{ id: 's1', title: 'Contexte', target: 3 }, { id: 's2', title: 'Enquête', was: 'Méthode', target: 4 }, { id: 's3', title: 'Résultats', target: 5 }];
+    assert.deepEqual(P.shareOut(mt, now).links, [[0, 's2'], [2, 's3']], 'ses pages restent les siennes, même sans identifiant dans le texte');
+    assert.deepEqual(P.shareOut(mt, now.map(s => ({ ...s, was: '' }))).links, [[2, 's3']], 'sans mémoire de l\'ancien nom, elles seraient perdues');
+    const names = d => d.content.filter(b => b.type === 'heading').map(b => P.plain(b)[0]);
+    assert.deepEqual(names(P.withPlanTitles(byTitle, now)), ['Enquête', 'Digression', 'Résultats'], 'un texte exporté sans être ouvert porte les titres du plan');
+    assert.equal(P.withPlanTitles(byTitle, subs), byTitle, 'rien à changer : le même objet');
+    assert.deepEqual(names(byTitle), ['Méthode', 'Digression', 'Résultats'], 'le texte gardé n\'est pas touché');
+    // Un titre déjà changé dans le texte est laissé tranquille ; un titre ne sert qu'une fois
+    assert.deepEqual(P.meetHeads([{ title: 'Mon enquête à moi', id: 's2' }, { title: 'Méthode', id: '' }], now), [{ id: 's2', title: null }, { id: '', title: null }]);
+    assert.deepEqual(P.meetHeads([{ title: 'Méthode', id: 's2' }], now), [{ id: 's2', title: 'Enquête' }]);
+    // Une note posée dans le titre y reste
+    const noted = { type: 'doc', content: [{ type: 'heading', attrs: { level: 1, id: 's2' }, content: [t('Méthode'), { type: 'footnote', content: [t('Une source.')] }] }] };
+    assert.deepEqual(P.withPlanTitles(noted, now).content[0].content.map(c => c.type), ['text', 'footnote']);
+  }
   // Sans aucun titre : les sous-parties se remplissent dans l'ordre, chacune jusqu'à son objectif
   const loose = P.measure(P.cleanDoc({ type: 'doc', content: body(20) }), P.LAYOUT);
   const sl = P.shareOut(loose, subs);
