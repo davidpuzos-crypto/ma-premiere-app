@@ -92,11 +92,13 @@ export function createEnsemble(ctx) {
   /** Ma réaction, telle qu'elle vient d'être enregistrée. */
   function mark(p, code) {
     const id = ctx.me();
-    p.here = p.here.filter(u => u !== id);
-    p.went = p.went.filter(u => u !== id);
-    if (code === 'c') p.here.push(id);
-    if (code === 'm') p.went.push(id);
-    p.mine = code;
+    for (const x of new Set([p, ctx.find(p.id) || p])) {       // le fil dessine sa propre copie
+      x.here = x.here.filter(u => u !== id);
+      x.went = x.went.filter(u => u !== id);
+      if (code === 'c') x.here.push(id);
+      if (code === 'm') x.went.push(id);
+      x.mine = code;
+    }
   }
   function changed() {
     ctx.redraw();
@@ -168,7 +170,7 @@ export function createEnsemble(ctx) {
     renderHall();
     try { await fn(); }
     catch (e) { warn(e); ui.toast(e && e.code === 'social/gone' ? 'Ce salon vient de fermer.' : ctx.whyNot(e), 'warn'); }
-    finally { busy = false; renderHall(); }
+    finally { busy = false; changed(); }       // le fil aussi : ses boutons ont été grisés pendant le geste
   }
 
   /** J'entre : dans un salon ouvert, ou à la séance d'un rendez-vous. */

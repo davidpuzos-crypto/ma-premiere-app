@@ -642,6 +642,9 @@ function resetProject() {
   _lastForecast = null;
   _start = '';
   _obTotal = 0;
+  _obPlan = '';
+  const typing = document.getElementById('planText');
+  if (typing) typing.value = '';
   dropStaleUndo();
   agenda.reset();
   resetWriter();
@@ -2687,6 +2690,7 @@ function showStart() {
 /** Le plan existe : on arrive en haut du tableau de bord, là où se pose la question de la date. */
 function planReady(message, opts) {
   _start = '';
+  _obPlan = '';
   startSetup();
   saveNow();
   render();
@@ -2717,7 +2721,7 @@ function startHTML() {
         <div id="obType">
           <textarea id="planText" class="form-control" rows="8" aria-label="Votre plan, une ligne par chapitre" aria-describedby="planHint" spellcheck="true"
             onkeydown="planKey(event)" oninput="planTyped(event)" onpaste="handlePlanPaste(event, true)"
-            placeholder="${esc([...models[0].chapters.slice(0, 2).map(c => c.title), '   Une sous-partie', '   Une autre', ...models[0].chapters.slice(2, 4).map(c => c.title)].join('\n'))}"></textarea>
+            placeholder="${esc([...models[0].chapters.slice(0, 2).map(c => c.title), '   Une sous-partie', '   Une autre', ...models[0].chapters.slice(2, 4).map(c => c.title)].join('\n'))}">${esc(_obPlan)}</textarea>
           <p class="ob-indent"><button type="button" class="btn btn-neutral btn-sm" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="planIndent()">${icon('indent', 'ic-sm')}Sous-partie</button>
             <span class="form-hint" id="planHint">Décale la ligne où vous êtes. <span class="with-keys">Au clavier&nbsp;: Tab (Échap, puis Tab, pour sortir du champ).</span></span></p>
           ${total}
@@ -2762,6 +2766,9 @@ function renderChapters() {
   document.body.classList.toggle('empty-plan', empty);
   if (arrived) window.scrollTo(0, 0);        // le plan vient d'être fait : on commence par le haut du tableau de bord
   updateWordButton();
+  // Le plan qu'on tape ne se perd pas : ni sur « Retour », ni quand l'écran se redessine
+  const typed = empty && document.getElementById('planText');
+  if (typed) _obPlan = typed.value;
   if (empty) { c.innerHTML = startHTML(); return; }
   c.innerHTML = state.chapters.map(ch => buildChapterHTML(ch)).join('');
 }
@@ -3115,6 +3122,7 @@ function planToChapters(plan, total) {
 
 /** « Combien de pages en tout » : la réponse vaut pour le plan tapé comme pour les modèles, qui la suivent. */
 let _obTotal = 0;
+let _obPlan = '';          // le plan en train d'être tapé au démarrage
 function keepObTotal(v) {
   const n = parseInt(v, 10);
   _obTotal = n > 0 && n <= 20000 ? n : 0;

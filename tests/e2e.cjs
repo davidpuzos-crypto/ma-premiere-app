@@ -8082,7 +8082,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const empty = slPost('a2', slAt('10:00'), 'vide2222', slCall('1 h'), { a2: 'm' });
     const talked = slPost('a3', slAt('10:05'), 'cause333', slCall('1 h'), { a3: 'm' }, { nc: 1 });
     const [id, emptyId, talkedId] = [rdv, empty, talked].map(o => Object.keys(o)[0].slice(6));
-    const o = await newPage(browser, { user: { uid, email: `${uid}@example.com` }, store: { [`users/${uid}/thesis/main`]: dfPlan(), ...slWorld(uid, { ...rdv, ...later, ...empty, ...talked }) }, config: { promo: true, social: true } });
+    const o = await newPage(browser, { user: { uid, email: `${uid}@example.com` }, store: { [`users/${uid}/thesis/main`]: dfPlan(), ...slWorld(uid, { ...rdv, ...later, ...empty, ...talked }) }, config: { promo: true, social: true, quietAck: true } });
     const { ctx, page } = o;
     await page.clock.install({ time: new Date(slAt('10:25')) });
     await page.goto(`${BASE}?salon=${id}`);
@@ -8100,9 +8100,16 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.clock.runFor(5 * 60000);
     assert.match(await plain(page, `[data-post="${talkedId}"] .sl-card`), /Encore 3[45] min/, 'le temps restant suit');
     // 3. Je viens au rendez-vous du soir, puis je masque la personne : je ne suis plus inscrit·e
+    // La liste des rendez-vous vient d'être relue : rien d'autre ne redessinera le fil après le geste
+    await page.click('.sidebar [data-view="these"]');
+    await page.click('.sidebar [data-view="promo"]');
+    await page.waitForTimeout(500);
     await page.click(`[data-post="${laterId}"] .sl-card >> text=Je viens`);
     await page.waitForFunction(([u, k]) => !!((window.__fbStore.get(`users/${u}/social/main`) || {}).rdv || {})[k], [uid, laterId]);
     await page.evaluate(() => closeModal('hallModal'));
+    // La carte du fil suit le geste, et les autres boutons répondent toujours
+    await page.waitForSelector(`[data-post="${laterId}"] .sl-card [data-sl="come"][aria-pressed="true"]`);
+    assert.equal(await page.locator('#promoFeed .sl-card button:disabled').count(), 0);
     await page.click(`[data-post="${laterId}"] .post-more`);
     await page.click('#poList >> text=Masquer Marge Patiente');
     await page.waitForFunction(([u, k]) => !((window.__fbStore.get(`users/${u}/social/main`) || {}).rdv || {})[k], [uid, laterId]);
@@ -9454,6 +9461,14 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await c.page.keyboard.press('Escape');
     await c.page.keyboard.press('Tab');
     assert.notEqual(await c.page.evaluate(() => document.activeElement.id), 'planText', 'on sort du champ au clavier');
+    // Ce qu'on a tapé reste là : quand l'écran se redessine (un autre appareil), et après « Retour »
+    await c.page.fill('#planText', 'Terrain\nEntretiens\nRésultats');
+    await c.page.evaluate(() => { document.activeElement.blur(); window.__fbStore.remoteSet('users/u_arr2/thesis/main', { workType: 'these', updatedAt: new Date().toISOString(), clientId: 'un-autre-appareil' }); });
+    await c.page.waitForTimeout(300);
+    assert.equal(await box(), 'Terrain\nEntretiens\nRésultats', 'un écran redessiné garde le plan tapé');
+    await c.page.click('.ob-back');
+    await c.page.click('.onboarding .ob-plan');
+    assert.equal(await box(), 'Terrain\nEntretiens\nRésultats', '« Retour » ne l\'efface pas');
     assert.deepEqual(c.page._errors, []);
     await c.ctx.close();
   });

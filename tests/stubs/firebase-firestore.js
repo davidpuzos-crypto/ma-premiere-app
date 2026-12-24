@@ -360,7 +360,8 @@ function commit(ops) {
   } finally { _now = 0; }
   for (const op of ops) {
     notify(op.path, true);
-    setTimeout(() => notify(op.path, false), 40);
+    // Le vrai SDK ne rappelle pas une écoute ordinaire quand le serveur confirme : quietAck l'imite
+    if (!cfg().quietAck) setTimeout(() => notify(op.path, false), 40);
   }
 }
 /* Pour le relevé des écritures, on garde ce que l'application a envoyé (sans les suppressions de champ) */
