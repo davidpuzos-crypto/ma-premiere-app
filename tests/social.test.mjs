@@ -128,6 +128,63 @@ assert.equal(await code(S.dave.reply(p4.id, 'Une de trop.', profileOf('dave'))),
 await admin(a => F.updateDoc(F.doc(a, 'posts', p4.id), { nc: 0 }));
 step('des réponses dans l\'ordre, le compteur à jour, les refus expliqués');
 
+console.log('\nLa dernière réponse, la discussion en direct');
+{
+  const post = await S.zoe.getPost(p1.id);
+  const last = await S.zoe.lastReply(post);
+  assert.deepEqual([last.id, last.name, last.text], [r3.id, 'Page Blanche', 'Merci à vous deux.']);
+  assert.equal(await S.zoe.lastReply(await S.zoe.getPost(p2.id)), null, 'personne n\'a répondu : rien à lire');
+  step('l\'aperçu du fil montre la dernière réponse');
+
+  const got = { posts: [], lists: [], errors: [] };
+  let wake = () => {};
+  const until = (ok, what) => new Promise((yes, no) => {
+    const late = setTimeout(() => no(new Error(`toujours rien : ${what}`)), 8000);
+    wake = () => { if (ok()) { clearTimeout(late); wake = () => {}; yes(); } };
+    wake();
+  });
+  const note = (list, v) => { list.push(v); wake(); };
+  const stop = S.zoe.watch(p1.id, { post: p => note(got.posts, p), replies: (l, sure) => note(got.lists, { l, sure }), error: e => note(got.errors, e) });
+  const list = () => (got.lists.length ? got.lists[got.lists.length - 1] : { l: [], sure: false });
+  const now = () => got.posts[got.posts.length - 1];
+  await until(() => list().sure && list().l.length === 3 && now(), 'la discussion');
+  assert.deepEqual(list().l.map(r => r.name), ['Ibid.', 'Erratum', 'Page Blanche']);
+  await later('erin');
+  const live = await S.erin.reply(p1.id, 'Je passe en direct.', profileOf('erin'));
+  await until(() => list().l.length === 4 && now().replies === 4, 'la réponse arrivée pendant la lecture');
+  assert.deepEqual([list().l[3].id, list().l[3].text], [live.id, 'Je passe en direct.']);
+  assert.ok(Math.abs(list().l[3].at - Date.now()) < 8000);
+  await S.erin.removeReply(p1.id, live.id, { own: true });
+  await until(() => list().l.length === 3 && now().replies === 3, 'la réponse retirée');
+  // Le compteur de la publication désigne encore la réponse retirée : on retrouve celle d'avant
+  assert.equal(now().lc, live.id);
+  assert.equal((await S.zoe.lastReply(now())).id, r3.id);
+  step('une réponse arrive, puis repart, sous les yeux de qui lit');
+
+  stop();
+  const seenPosts = got.posts.length;
+  await S.dave.react(p1.id, 'b');
+  await new Promise(r => setTimeout(r, 400));
+  assert.equal(got.posts.length, seenPosts, 'fenêtre fermée : plus d\'écoute');
+  await S.dave.react(p1.id, 'c');
+  assert.deepEqual(got.errors, []);
+
+  // Une publication supprimée pendant qu'on la lit
+  await later('frank');
+  const gone = await S.frank.publish({ text: 'Je vais changer d\'avis.', profile: profileOf('frank') });
+  let out;
+  const vanished = new Promise(r => { out = r; });
+  const stop2 = S.zoe.watch(gone.id, { post: p => { if (p === null) out(); }, replies() {}, error: out });
+  await new Promise(r => setTimeout(r, 300));
+  await S.frank.removePost(gone.id);
+  assert.equal(await Promise.race([vanished, new Promise(r => setTimeout(() => r('trop long'), 8000))]), undefined);
+  stop2();
+  const shut = createSocial({ fs: F, db: env.unauthenticatedContext().firestore(), uid: () => null });
+  const refused = await new Promise(r => { const s3 = shut.watch(p1.id, { post() {}, replies() {}, error: e => { r(e.code); s3 && s3(); } }); });
+  assert.equal(refused, 'permission-denied');
+  step('publication supprimée pendant la lecture, lecture sans compte : annoncées');
+}
+
 console.log('\nCe qui s\'est passé pour moi');
 await S.carol.loadMine();
 let act = await S.carol.activity();
@@ -145,6 +202,38 @@ const again = createSocial({ fs: F, db: dbs.carol, uid: () => 'carol' });
 await again.loadMine();
 assert.deepEqual((await again.activity()).items.map(i => [i.reactions, i.replies]), [[1, 1]], 'retenu d\'une session à l\'autre');
 step('réactions et réponses reçues depuis la dernière visite');
+
+// Une discussion où j'ai répondu continue sans moi : je l'apprends ; les autres ne m'annoncent rien
+{
+  await later('dave');
+  const mine2 = await S.dave.reply(p1.id, 'Je repasserai lire la suite.', profileOf('dave'));
+  await S.dave.loadMine();
+  let post = await S.dave.getPost(p1.id);
+  assert.equal(await S.dave.sawTalk(post), false, 'simple lecture d\'une discussion où rien n\'est retenu');
+  assert.equal(await S.dave.sawTalk(post, { joined: true }), true);
+  assert.deepEqual((await S.dave.activity()).items.filter(i => i.type === 'talk'), [], 'ma propre réponse n\'est pas une nouveauté');
+  await later('erin');
+  const more = await S.erin.reply(p1.id, 'Et moi donc.', profileOf('erin'));
+  let got = (await S.dave.activity()).items.filter(i => i.type === 'talk');
+  assert.deepEqual(got.map(i => [i.post.id, i.replies]), [[p1.id, 1]]);
+  const other = createSocial({ fs: F, db: dbs.dave, uid: () => 'dave' });
+  await other.loadMine();
+  assert.equal((await other.activity()).items.filter(i => i.type === 'talk').length, 1, 'retenu d\'un appareil à l\'autre');
+  // Lue jusqu'au bout : le compteur retombe, une seule fois
+  post = await S.dave.getPost(p1.id);
+  assert.equal(await S.dave.sawTalk(post), true);
+  assert.equal(await S.dave.sawTalk(post), false);
+  assert.deepEqual((await S.dave.activity()).items.filter(i => i.type === 'talk'), []);
+  assert.deepEqual((await S.erin.activity()).items.filter(i => i.type === 'talk'), [], 'Erin n\'a rien demandé à retenir ici');
+  // Sous ma propre publication : la lecture suffit
+  post = await S.carol.getPost(p1.id);
+  assert.equal(await S.carol.sawTalk(post), true);
+  assert.deepEqual((await S.carol.activity()).items.filter(i => i.type === 'post'), []);
+  assert.equal(await S.carol.sawTalk(post), false, 'rien n\'est réécrit quand rien n\'a changé');
+  await S.dave.removeReply(p1.id, mine2.id, { own: true });
+  await S.erin.removeReply(p1.id, more.id, { own: true });
+}
+step('la suite des discussions où j\'ai répondu');
 
 console.log('\nAbonnements');
 await S.dave.loadMine();
