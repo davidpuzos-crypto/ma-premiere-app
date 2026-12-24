@@ -19,7 +19,7 @@
 ============================================================ */
 import * as FS from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
 import { todayKey, isDayKey, diffDays, clamp } from './core.js';
-import { isoWeek, gradeFor, promoLead, rankTitle, randomPseudonym, typo } from './humour.js';
+import { isoWeek, gradeFor, promoLead, rankTitle, randomPseudonym, postIdea, typo } from './humour.js';
 import { initials } from './visuals.js';
 import { wordsFor } from './work.js';
 import { onScreen, screenNow } from './ecran.js';
@@ -318,6 +318,8 @@ export function createPromo(ctx) {
     const w = wordsFor(kind);
     $('ppName').value = me ? me.name : randomPseudonym('', kind);
     $('ppField').value = me ? (me.field || '') : '';
+    $('ppField').placeholder = w.fieldEx;
+    ui.setText('ppFieldLbl', w.field);
     $('ppYear').value = me && me.year ? String(me.year) : '';
     $('ppYearGroup').classList.toggle('hidden', kind !== 'these');
     $('ppBioGroup').classList.toggle('hidden', !v2());
@@ -860,6 +862,7 @@ export function createPromo(ctx) {
     $('promoTools').classList.toggle('hidden', !v2() || !open);
     $('promoSend').classList.toggle('hidden', !open);
     $('promoCharter').classList.toggle('hidden', !(v2() && me && me.cg !== 1));
+    input.placeholder = postIdea(todayKey());
     grow(input);
     if (!v2()) return;
     document.querySelectorAll('#promoTags .tag-btn').forEach(b => {
@@ -927,7 +930,7 @@ export function createPromo(ctx) {
     const max = active.length ? weekPagesOf(active[0]) : 1;
     ui.setHTML('promoRank', active.length
       ? active.slice(0, 30).map((p, i) => {
-        const title = rankTitle(i + 1, weekPagesOf(p));
+        const title = rankTitle(i + 1, weekPagesOf(p), roomKind);
         const meta = profileMeta(p, v2() && !KINDS.includes(room));
         return `<li><button type="button" class="rank-item${i === 0 ? ' top1' : ''}${p.id === id ? ' me' : ''}" onclick="openFellow('${esc(p.id)}')">
             <span class="rk-pos" aria-hidden="true">${i + 1}</span>

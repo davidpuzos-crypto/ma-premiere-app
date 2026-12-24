@@ -36,6 +36,7 @@ const said = secs => (secs < 60 ? (secs > 0 ? 'moins d\'une minute' : `0${NB}min
  *   open()                           ouvre la page « Défis et agenda »
  *   showing()                        cette page est-elle à l'écran ?   writing() : et l'éditeur ?
  *   log()                            le geste pour noter ses pages quand on écrit ailleurs : { label, go }
+ *   rereading()                      tout est écrit : le temps du défi est un temps de relecture
  *   streak()                         { count, includesToday }          weekly() : le défi de la semaine, ou null
  *   joker()                          pose un joker aujourd'hui ; canJoker()
  *   share                            { can(), go(texte) }
@@ -491,7 +492,7 @@ export function createDefis(ctx) {
     const later = slot && `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` < slot.time;
     return begun
       ? { num: said(k.secs), unit: `sur ${goal}`, title: `Encore ${said(Math.ceil((k.goal - k.secs) / 60) * 60)}`, sub: `${said(k.secs)} déjà écrites aujourd'hui.`.replace('minute déjà écrites', 'minute déjà écrite'), acts: btn('start', 'Reprendre le chrono', 'btn-primary btn-lg', 'play'), where, links: link('settings', 'Régler') }
-      : { num: goal, unit: 'aujourd\'hui', title: `Écrire ${goal}`, sub: later ? `Prévu à ${fmtHour(slot.time)}, ou maintenant.` : 'Quand vous êtes prêt·e.', acts: btn('start', 'Lancer le chrono', 'btn-primary btn-lg', 'play'), where, links: link('settings', 'Régler') + joker };
+      : { num: goal, unit: 'aujourd\'hui', title: `${ctx.rereading() ? 'Relire' : 'Écrire'} ${goal}`, sub: later ? `Prévu à ${fmtHour(slot.time)}, ou maintenant.` : 'Quand vous êtes prêt·e.', acts: btn('start', 'Lancer le chrono', 'btn-primary btn-lg', 'play'), where, links: link('settings', 'Régler') + joker };
   }
   const fmtEnd = k => new Date(k + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
 
@@ -547,7 +548,7 @@ export function createDefis(ctx) {
     const slot = sessionOn(s, today);
     if (k.secs >= 60) return { icon: 'clock', text: `Défi du jour : ${said(k.secs)} sur ${said(k.goal)}` };
     if (!slot || jokerOn(s, today)) return { icon: 'coffee', text: 'Pas de défi aujourd\'hui' };
-    return { icon: 'clock', text: `Défi du jour : écrire ${said(k.goal)}` };
+    return { icon: 'clock', text: `Défi du jour : ${ctx.rereading() ? 'relire' : 'écrire'} ${said(k.goal)}` };
   }
 
   /* ---------- Régler mon défi ---------- */

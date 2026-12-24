@@ -11,7 +11,8 @@
      agenda.js   plus bas sur cette page : le mois, le jour choisi, les pauses, l'envoi vers un autre agenda
      rendu.js    la fenêtre « Finir à temps » : la date de rendu, les jours où l'on peut écrire, les pages par jour
      ics.js      le fichier et les liens que lisent les autres agendas
-     humour.js   les textes : notes du jour, grades, bingo
+     phrases.js  les phrases : notes du jour, bingo, images à partager… par type d'écrit et par étape
+     humour.js   laquelle dire, à qui, et quel jour
      visuals.js  les dessins : étagère, plante, cases de la semaine
      pages.js    la pagination d'un document (polices, lignes, pages, PDF de Google Docs)
      zip.js      l'ouverture des archives (docx, odt, projets zippés), sans bibliothèque
@@ -82,9 +83,9 @@ import { buildOutline } from './outline.js';
 import { comparePrints, pickPrints, printsId, printWords, restoredWords } from './prints.js';
 import { LIVE, createWatch, setTracked, feed as liveFeed, failed as liveFailed, markSynced, accountSynced, markTried, needsSync, noteSyncCost, arm as liveArm, touch as liveTouch, isDue, isLive, sessionStats, pendingPages, closeIfOver, timeAdd, timeFit, wordsToGoal } from './live.js';
 import {
-  getFunnyCaption, plain, typo, footnoteOfDay, randomFootnote, gradeFor, nextGrade, todayLine,
-  milestoneLine, streakLine, ghostLines, isoWeek, bingoGrid, bingoScore, prognosisLine,
-  setWorkType, bingoTitle,
+  typo, footnoteOfDay, otherFootnote, noteKey, captionFor, gradeFor, nextGrade, todayLine, reachedLine, firstLine,
+  milestoneLine, streakLine, ghostLines, isoWeek, bingoGrid, bingoScore, bingoTitle, prognosisLine,
+  setWorkType, setMoment, stageOf, stageNow, STAGES,
 } from './humour.js';
 import { WORK_TYPES, workOf, wordsFor, kindLabel, kindChoices, pauseLabel, pauseChoices, PLAN_TEMPLATES, templatesFor, likelyTotal, likelyChapter } from './work.js';
 import {
@@ -110,7 +111,7 @@ window.__jdbVersion = APP_VERSION;
     sessionStorage.setItem('jdb_heal', String(n + 1));
   } catch { return; }
   window.__jdbHealing = true;
-  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'rendu.js', 'ics.js'];
+  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'rendu.js', 'ics.js'];
   Promise.all(files.map(u => fetch(u, { cache: 'reload' }).catch(() => {}))).then(() => location.reload());
   throw new Error('Mise à jour en cours : la page va se recharger.');
 })();
@@ -163,17 +164,23 @@ const pauseName = k => (k !== 'autre' && pauseLabel(state.workType, k, PAUSE_KIN
 function applyWork() {
   setWorkType(state.workType);
   const w = W();
-  document.querySelectorAll('[data-w]').forEach(el => { if (w[el.dataset.w]) el.textContent = w[el.dataset.w]; });
+  putWords(w);
   // Avant d'avoir dit ce qu'on écrit, l'onglet ne parle pas de thèse
-  if (_loaded && !state.workType && planBlank()) document.querySelectorAll('[data-view="these"] [data-w="my"]').forEach(el => { el.textContent = 'Accueil'; });
-  document.querySelectorAll('[data-w-title]').forEach(el => { if (w[el.dataset.wTitle]) el.title = w[el.dataset.wTitle]; });
+  const fresh = !state.workType && planBlank();
+  if (fresh) document.querySelectorAll('[data-view="these"] [data-w="my"]').forEach(el => { el.textContent = 'Accueil'; });
+  if (_loaded && !fresh) lsSet(WORK_KEY, w.type);
   document.body.dataset.work = w.type;
-  const t = document.getElementById('document-title');
-  if (t) { t.placeholder = `${w.title} (provisoire, comme tous les titres)`; t.setAttribute('aria-label', w.title); }
   setText('bgTitle', bingoTitle());
   setText('bcTitle', bingoTitle());
-  renderFootnote();
 }
+function putWords(w) {
+  document.querySelectorAll('[data-w]').forEach(el => { if (w[el.dataset.w]) el.textContent = w[el.dataset.w]; });
+  document.querySelectorAll('[data-w-title]').forEach(el => { if (w[el.dataset.wTitle]) el.title = w[el.dataset.wTitle]; });
+  const t = document.getElementById('document-title');
+  if (t) { t.placeholder = `${w.title} (provisoire, comme tous les titres)`; t.setAttribute('aria-label', w.title); }
+}
+/* Les mots de la dernière visite, le temps que le compte se charge : « Mon livre » ne passe pas par « Accueil » */
+const WORK_KEY = 'jdb_work';
 
 /** Je rédige… : choisi au démarrage (ou dans « Réglages »). */
 function setWork(t) {
@@ -999,14 +1006,13 @@ function populateAppHeader(user) {
   const name = user.displayName || user.email || '';
   setText('userEmailMobile', name);
   setText('userAvatar', initials(user.displayName || String(user.email || '').split('@')[0]));
-  renderFootnote();
 }
 
-/** La note de bas de page du jour : elle suit le type d'écrit et la date. */
+/** La note de bas de page du jour : elle suit le type d'écrit, l'étape où l'on en est, et la date. */
 let _noteFor = '';
 function renderFootnote() {
-  const key = [W().type, todayKey()].join(' ');
-  if (key === _noteFor) return;
+  const key = [noteKey(), todayKey()].join(' ');
+  if (!_loaded || key === _noteFor) return;
   _noteFor = key;
   showFootnote(footnoteOfDay(todayKey()));
 }
@@ -1308,7 +1314,7 @@ function pruneLocalMarks() {
       const k = localStorage.key(i);
       if (!k) continue;
       const stale = ((k.startsWith('jdb_goal_') || k.startsWith('jdb_streak_')) && !k.endsWith('_' + today))
-        || (k.startsWith('jdb_bingo_') && !k.endsWith('_' + week));
+        || (k.startsWith('jdb_bingo_') && !k.includes('_' + week));
       if (stale) localStorage.removeItem(k);
     }
   } catch { /* ignoré */ }
@@ -1338,7 +1344,7 @@ function onFirstLoad(isNew) {
     // Arrivée par un raccourci (rappel d'agenda, lien de fiche) ou fenêtre déjà ouverte :
     // on ne dérange pas, l'annonce attendra la prochaine ouverture.
     if (_urlIntent || document.querySelector('.modal-overlay:not(.hidden)')) return;
-    openModal('whatsNewModal');
+    openWhatsNew();
   };
   promo.init();
   Promise.race([promo.whenReady(), new Promise(r => setTimeout(r, 2500))]).then(announce);
@@ -1585,6 +1591,7 @@ function updateDashboard() {
   const total     = t.total;
   const written   = t.written;
   const progress  = total === 0 ? 0 : Math.min(100, Math.round((written / total) * 100));
+  noteMoment(fc, today);
 
   // Le chiffre, la piste d'avancement, les pages
   setHeroFigure(progress);
@@ -1606,6 +1613,17 @@ function updateDashboard() {
   scheduleJournalRender();
   if (typeof onStatsChanged === 'function') onStatsChanged();
 }
+
+/** Où en est le texte : la note du jour, les petites phrases, le bingo et la promo en tiennent compte (humour.js). */
+function noteMoment(fc, today) {
+  const stage = stageOf(fc.written, fc.total);
+  const busy = stage !== 'relecture';
+  const left = state.deadline && busy ? diffDays(today, state.deadline) : -1;
+  setMoment({ stage, back: busy && fc.written > 0 && idleDays(today) >= 7, soon: left >= 0 && left <= 21 });
+  renderFootnote();
+}
+/** Tout ce qui était prévu est écrit : le Journal ne demande plus de pages, il propose de relire. */
+const allWritten = () => stageNow() === 'relecture';
 
 /* Le grand chiffre : à la première ouverture, il monte de zéro à sa valeur (une fois, pas à chaque page notée). */
 const _figure = { raf: 0, target: -1, shown: false };
@@ -2103,10 +2121,12 @@ function renderTodayFigures(fc) {
   const rw    = reworkedOn(state, today);
   const ct    = cutOn(state, today);
   const goal  = fc.dailyGoal;
+  const over  = allWritten();
   const reached = goalMet(done, goal);
-  const pct   = reached ? 100 : goal > 0 ? clamp(done / goal, 0, 1) * 100 : 0;
-  setHTML('tdVal', `<b>${fmt1(Math.max(0, done))}</b> ${pageWord(Math.max(0, done))} sur ${fmt1(goal)}`);
-  document.getElementById('tdVal').classList.toggle('done', reached);
+  const pct   = reached || over ? 100 : goal > 0 ? clamp(done / goal, 0, 1) * 100 : 0;
+  setHTML('tdVal', over && !(done >= 0.05) ? '<b>Tout est écrit</b>'
+    : `<b>${fmt1(Math.max(0, done))}</b> ${pageWord(Math.max(0, done))} ${over ? 'aujourd\'hui' : `sur ${fmt1(goal)}`}`);
+  document.getElementById('tdVal').classList.toggle('done', reached || over);
   document.getElementById('tdFill').style.width = `${pct.toFixed(1)}%`;
   setText('tdDate', parseDay(today).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }));
   const s = streak(state, today);
@@ -2121,7 +2141,7 @@ function renderTodayFigures(fc) {
     ? typo(`${pauseName(pause.kind)} jusqu'au ${fmtDateShort(pause.to)} : le Journal n'attend pas de pages. Votre série est à l'abri.`)
     : !reached && jokerOn(state, today) ? 'Joker posé : journée off assumée, la série est préservée.'
     : !reached && other && !done ? typo(`${kindName(other.k)} : c'est noté. ${W().dayLine}, même sans une ligne écrite.`)
-    : stale && !reached
+    : stale && !reached && !over
     ? typo(`Dernière synchro de votre document il y a ${stale} jours. Déposez-le dans la page (ou collez votre texte) : le Journal fait le calcul.`)
     : todayLine({
       done: reached ? Math.max(done, goal) : done, goal,
@@ -2129,7 +2149,7 @@ function renderTodayFigures(fc) {
       idleDays: idleDays(today),
       streak: s.includesToday ? 0 : s.count,
       hasDeadline: !!state.deadline && fc.goalIsAuto,
-      weekday: weekday(today),
+      weekday: weekday(today), day: today,
     }));
   setText('tdStreak', s.count);
   setText('tdStreakLbl', plural(s.count, 'jour', 'jours'));
@@ -2195,15 +2215,24 @@ function renderPrimary() {
   markCurrent(leaf);
   renderShelf();
   if (!usable) return;
-  const label = writes ? 'Écrire' : linked ? 'Synchroniser' : '+1 page';
-  btn.innerHTML = (writes ? icon('pencil') : linked ? icon('sync') : '') + `<span>${label}</span>`;
-  btn.title = writes ? 'Ouvrir l\'éditeur : le Journal compte ce que vous écrivez' : linked ? 'Relire mon document et mettre à jour mes pages' : 'Ajouter une page à la partie en cours';
+  // Tout est écrit : une journée passée à relire compte, elle aussi
+  const over = allWritten();
+  const read = over && !writes && !linked && (state.journal[todayKey()] || []).some(e => entryKind(e) === 'relecture');
+  const label = writes ? (over ? 'Relire mon texte' : 'Écrire') : linked ? 'Synchroniser' : read ? 'Relecture notée' : over ? 'J\'ai relu aujourd\'hui' : '+1 page';
+  btn.innerHTML = (writes ? icon('pencil') : linked ? icon('sync') : read ? icon('check') : '') + `<span>${label}</span>`;
+  btn.disabled = read;
+  btn.classList.toggle('is-done', read);
+  btn.title = writes ? 'Ouvrir l\'éditeur : le Journal compte ce que vous écrivez' : linked ? 'Relire mon document et mettre à jour mes pages'
+    : over ? 'Noter une journée de relecture : elle compte dans votre série' : 'Ajouter une page à la partie en cours';
   cap.classList.remove('alert');
   if (writes) {
     cap.innerHTML = '<u>Noter autre chose</u>';
     cap.title = 'Une lecture, une réunion, une note : ce qui ne s\'écrit pas dans l\'éditeur';
   } else if (linked) renderSyncCaption();
-  else {
+  else if (over) {
+    cap.innerHTML = '<u>Noter autre chose</u>';
+    cap.title = 'Des pages en plus, une lecture, une réunion, une note';
+  } else {
     // « détailler » est souligné : c'est lui qui ouvre la saisie complète (autre partie, plusieurs pages, hier, une note)
     cap.innerHTML = `sur «\u00A0${esc(trunc(leafTitle(leaf), 20))}\u00A0» · <u>détailler</u>`;
     cap.title = 'Autre partie, plusieurs pages, hier, ou une note';
@@ -2312,7 +2341,18 @@ function primaryAction() {
   if (!requireReady()) return;
   if (writerOn()) setView('write', true);
   else if (hasAutoDocs()) syncAll({ manual: true });
+  else if (allWritten()) noteReading();
   else quickAdd(1);
+}
+
+/** Tout est écrit : la journée passée à relire est notée d'un geste. */
+function noteReading() {
+  const snap = snapshotState();
+  noteKind('relecture', todayKey());
+  const s = streak(state, todayKey());
+  toast(`Relecture notée${s.count > 1 ? ` · ${s.count} jours de suite` : ''}`, 'success',
+    { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Relecture retirée') } });
+  checkDailyGoal();
 }
 
 /** Clic sur la légende du bouton : détailler la saisie, ou gérer les fichiers liés. */
@@ -2399,7 +2439,9 @@ function checkDailyGoal() {
   // (déjà visible dans le bandeau « Aujourd'hui »).
   if (goalMet(done, _lastForecast.dailyGoal) && !lsGet(goalKey)) {
     lsSet(goalKey, '1');
-    if (!streakStep) announce('Objectif du jour atteint.', 'success', { key: 'cheer' });
+    // Rien n'était écrit avant aujourd'hui : c'est la première page qu'on salue. Sur le tableau de bord, la carte dit déjà la suite.
+    const first = done >= 0.95 && totals().written <= done + 0.05;
+    if (!streakStep) announce(first ? firstLine(done) : _view === 'these' ? 'Objectif du jour atteint.' : reachedLine(today), 'success', { key: 'cheer' });
   }
   if (streakStep) {
     lsSet(streakKey, '1');
@@ -2439,7 +2481,10 @@ function toast(msg, type, opts = {}) {
   const box = document.getElementById('toastBox');
   const back = !!opts.action && opts.action.label === 'Annuler';
   box.querySelectorAll('.toast').forEach(e => {
-    if ((opts.key && e.dataset.key === opts.key) || !e.querySelector('.toast-act') || (back && e.dataset.back)) e.remove();
+    if (!((opts.key && e.dataset.key === opts.key) || !e.querySelector('.toast-act') || (back && e.dataset.back))) return;
+    e.remove();
+    // Une nouvelle à peine affichée, chassée par le message du geste qui l'a provoquée : elle reprend sa place dans la file
+    if (e._news && !opts.news && performance.now() - e._news.at < 500) { _news.unshift(e._news.n); clearTimeout(_newsT); _newsT = setTimeout(tellNext, 900); }
   });
   const el = document.createElement('div');
   el.className = 'toast ' + (type || '');
@@ -2484,8 +2529,15 @@ function tellNext() {
   clearTimeout(_newsT);
   if (!_news.length) return;
   const busy = document.querySelector('#toastBox .toast, .modal-overlay:not(.hidden)') || document.documentElement.classList.contains('wr-full');
-  if (!busy) { const n = _news.shift(); toast(n.msg, n.type, { ...n.opts, news: true }); }
+  if (!busy) { const n = _news.shift(); toast(n.msg, n.type, { ...n.opts, news: true })._news = { n, at: performance.now() }; }
   if (_news.length) _newsT = setTimeout(tellNext, 900);
+}
+/** Le bravo que le geste en cours vient de provoquer : son propre message le dit, une seule bulle suffit. '' s'il n'y en a pas, ou s'il a un bouton. */
+function takeCheer() {
+  const el = document.querySelector('#toastBox .toast[data-news][data-key="cheer"]');
+  if (!el || !el._news || el._news.n.opts.action || performance.now() - el._news.at > 500) return '';
+  el.remove();
+  return el._news.n.msg;
 }
 
 /** Charge une bibliothèque du site à la demande (image de partage). */
@@ -2800,7 +2852,7 @@ function heatmapHTML(activity, journal, opts) {
       const off  = !p && !ct && !kind && (hasJoker(journal, k) || (opts.pauses && pauseOn(opts.pauses, k)));
       const note = (hasNotes(journal, k) || ct > 0) && !off;
       const pre  = since && k < since;
-      const said = rw || ct ? plain(workBits(wr, rw, ct).join(', ')) : `${fmt1(p)} p.`;
+      const said = rw || ct ? typo(workBits(wr, rw, ct).join(', ')) : `${fmt1(p)} p.`;
       const lbl  = p || ct ? `${said}${kind ? ` · ${kindName(kind.k).toLowerCase()}` : ''}` : kind ? kindName(kind.k).toLowerCase()
         : off ? (hasJoker(journal, k) ? 'joker' : pauseName(pauseOn(opts.pauses, k).kind).toLowerCase()) : note ? 'note' : 'rien';
       cells += `<rect class="hm l${heatLevel(p, note, goal)}${k === today ? ' today' : ''}${pre ? ' pre' : ''}${off ? ' off' : ''}${!p && kind ? ' kind' : ''}${k === opts.pick ? ' sel' : ''}"${opts.pick ? ` data-k="${k}"` : ''} x="${w * P}" y="${d * P}" width="${C}" height="${C}" rx="2.5"><title>${fmtDateLong(k)} : ${lbl}</title></rect>`;
@@ -3379,7 +3431,8 @@ function quickAdd(delta = 1) {
   if (!d) return;
   const day = writtenOn(state, todayKey());
   const leafId = leaf.id;
-  toast(`${d > 0 ? '+' : '−'}${fmt1(Math.abs(d))} ${pageWord(Math.abs(d))} · ${trunc(leafTitle(leaf), 28)} (aujourd'hui : ${fmt1(day)} p.)`, 'success', {
+  const bravo = takeCheer();
+  toast(`${d > 0 ? '+' : '−'}${fmt1(Math.abs(d))} ${pageWord(Math.abs(d))} · ${trunc(leafTitle(leaf), 28)}${bravo ? '. ' + bravo : ` (aujourd'hui : ${fmt1(day)} p.)`}`, 'success', {
     key: 'quick',
     action: d > 0 ? { label: 'Annuler', fn: () => {
       const l = leafSections().find(x => x.id === leafId);
@@ -3848,14 +3901,19 @@ const canJoker = day => !jokerOn(state, day) && !isActiveDay(state, day) && joke
 
 function useJoker() { if (requireReady()) putJoker(logDayKey()); }
 
+/** Une journée sans pages, d'un certain genre (lectures, relecture, joker…) : elle entre au journal. */
+function noteKind(kind, day, note = '') {
+  state.journal[day] = [...(state.journal[day] || []), { p: 0, s: kindTag(kind), n: note, m: 0, t: nowHHMM(), k: kind }];
+  trackFrom(day);
+  saveNow();
+  render();
+}
+
 function putJoker(day) {
   if (!canJoker(day)) return;
   const snap = snapshotState();
-  state.journal[day] = [...(state.journal[day] || []), { p: 0, s: kindTag('joker'), n: '', m: 0, t: nowHHMM(), k: 'joker' }];
-  trackFrom(day);
-  saveNow();
   closeModal('logModal');
-  render();
+  noteKind('joker', day);
   toast('Joker posé : journée off, votre série est préservée.', 'success',
     { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Joker repris.') } });
 }
@@ -3905,11 +3963,8 @@ function saveLog() {
   if (_logMode === 'other') {
     // Une journée de thèse sans pages : elle compte dans le journal et dans la série
     if (!_logKind) { toast('Choisissez ce que vous avez fait', 'warn'); return; }
-    state.journal[day] = [...(state.journal[day] || []), { p: 0, s: kindTag(_logKind), n: note, m: 0, t: nowHHMM(), k: _logKind }];
-    trackFrom(day);
-    saveNow();
     closeModal('logModal');
-    render();
+    noteKind(_logKind, day, note);
     if (shareIt && note) promo.addNote(note, 0);
     const s = streak(state, todayKey());
     toast(`${kindName(_logKind)} : noté dans votre journal${s.count > 1 ? ` · ${s.count} jours de suite` : ''}`, 'success');
@@ -3970,6 +4025,7 @@ const agenda = createAgenda({
   // Le geste du jour, le même que sur le tableau de bord
   today: () => (writerOn() ? { label: 'Écrire', icon: 'pencil', go: () => setView('write', true) }
     : hasAutoDocs() ? { label: 'Synchroniser', icon: 'sync', go: primaryAction }
+    : allWritten() ? { label: 'Noter ma journée', icon: '', go: () => openLogModal('other') }
     : { label: 'Noter mes pages', icon: '', go: () => openLogModal('write') }),
   log(mode, day, note) { openLogModal(mode, day); if (note) document.getElementById('logNote').focus({ preventScroll: true }); },
   due: () => openDue(),
@@ -4018,7 +4074,8 @@ const defis = createDefis({
   writing: () => _view === 'write' && document.body.classList.contains('wr-open'),
   doc: () => trackedDoc(),
   // null : les pages du jour sont déjà notées
-  log: () => (hasAutoDocs() ? { label: 'Synchroniser', go: primaryAction } : writtenOn(state, todayKey()) > 0 ? null : { label: 'Noter mes pages', go: () => openLogModal('write') }),
+  log: () => (hasAutoDocs() ? { label: 'Synchroniser', go: primaryAction } : writtenOn(state, todayKey()) > 0 || allWritten() ? null : { label: 'Noter mes pages', go: () => openLogModal('write') }),
+  rereading: () => allWritten(),
   streak: () => streak(state, todayKey()),
   weekly() { const d = currentDefi(); return d && { ...d, done: d.done || state.defis.won.includes(d.week) }; },
   canJoker: () => canJoker(todayKey()),
@@ -6819,7 +6876,7 @@ function openShareModal(mode) {
   _shareMode = mode === 'bingo' ? 'bingo' : 'progress';
   setText('shareTitle', _shareMode === 'bingo' ? 'Partager ma grille' : 'Partager mon avancée');
   setText('shareSub', _shareMode === 'bingo'
-    ? 'Une image à envoyer à quelqu\'un ou à publier. La grille est la même pour tout le monde cette semaine.'
+    ? 'Une image à envoyer à quelqu\'un ou à publier. À comparer sans modération.'
     : 'Une image à envoyer à quelqu\'un ou à publier. Seuls vos chiffres apparaissent, jamais votre sujet.');
   _shareWords = null;
   document.getElementById('shareWords').classList.toggle('hidden', _shareMode === 'bingo');
@@ -6839,10 +6896,7 @@ function setShareFormat(f) {
 let _shareWords = null;
 function otherWords(some = true) {
   const { total, written } = totals();
-  const pct = total === 0 ? 0 : Math.min(100, Math.round(written / total * 100));
-  const before = _shareWords;
-  _shareWords = '';
-  for (let i = 0; some && i < 12 && (!_shareWords || _shareWords === before); i++) _shareWords = plain(getFunnyCaption(pct));
+  _shareWords = some ? captionFor(written, total) : '';
   renderShareImage();
 }
 
@@ -6857,7 +6911,7 @@ function fillShareCard() {
   fill.style.display = pct ? '' : 'none';
   setText('igpMessage', total > 0 ? `${writtenWords(written)} sur ${fmt1(total)}` : '');
   setText('igpGrade', gradeFor(pct));
-  if (_shareWords === null) _shareWords = plain(getFunnyCaption(pct));
+  if (_shareWords === null) _shareWords = captionFor(written, total);
   setText('igpFooter', _shareWords);
   const s = streak(state, today);
   const wk = writtenRange(state, mondayOf(today), today);
@@ -6929,7 +6983,7 @@ async function renderShareImage() {
 }
 
 function shareFileName() {
-  const base = _shareMode === 'bingo' ? (state.workType && state.workType !== 'these' ? 'bingo-de-la-redaction' : 'bingo-du-doctorant') : `mon-avancement-${W().file}`;
+  const base = _shareMode === 'bingo' ? normalizeTitle(bingoTitle()).replace(/^le /, '').replace(/[^a-z0-9]+/g, '-') : `mon-avancement-${W().file}`;
   return `${base}${_shareFormat === 'story' ? '-story' : ''}.png`;
 }
 
@@ -6991,34 +7045,40 @@ function tellPromo() {
 }
 
 /* ============================================================
-   LE BINGO DE LA SEMAINE — neuf cases, les mêmes pour tout le monde
-   (les cases cochées restent sur l'appareil)
+   LE BINGO DE LA SEMAINE — neuf cases, selon ce que l'on écrit et où l'on en est.
+   Ouverte, la grille ne change plus de la semaine, même si l'on passe à l'étape suivante.
+   (elle et ses cases cochées restent sur l'appareil)
 ============================================================ */
-const bingoKey = () => `jdb_bingo_${(currentUser && currentUser.uid) || 'x'}_${isoWeek().id}`;
+const bingoKey = () => `jdb_bingo_${(currentUser && currentUser.uid) || 'x'}_${isoWeek().id}_${W().type}`;
 
-function bingoTicks() {
-  try { return JSON.parse(lsGet(bingoKey()) || '[]').filter(i => Number.isInteger(i) && i >= 0 && i < 9); }
-  catch { return []; }
+/** La grille de la semaine : { stage, cells, ticks }. */
+function myBingo() {
+  let kept = null;
+  try { kept = JSON.parse(lsGet(bingoKey()) || 'null'); } catch { /* illisible : une grille neuve */ }
+  const stage = isObj(kept) && STAGES.includes(kept.e) ? kept.e : stageNow();
+  const ticks = isObj(kept) && Array.isArray(kept.t) ? kept.t.filter(i => Number.isInteger(i) && i >= 0 && i < 9) : [];
+  return { stage, ticks: new Set(ticks), cells: bingoGrid(isoWeek().id, W().type, stage) };
 }
+const keepBingo = b => lsSet(bingoKey(), JSON.stringify({ e: b.stage, t: [...b.ticks] }));
 
 function openBingo() {
   setText('bgKicker', `Semaine ${isoWeek().week}`);
+  keepBingo(myBingo());
   renderBingo();
   openModal('bingoModal');
 }
 
 function renderBingo() {
-  const grid  = bingoGrid(isoWeek().id);
-  const ticks = new Set(bingoTicks());
-  setHTML('bingoGrid', grid.map((t, i) =>
+  const { cells, ticks } = myBingo();
+  setHTML('bingoGrid', cells.map((t, i) =>
     `<button type="button" class="bingo-cell${ticks.has(i) ? ' on' : ''}" aria-pressed="${ticks.has(i)}" onclick="toggleBingo(${i})">${esc(t)}</button>`).join(''));
   setText('bingoScore', bingoScore([...ticks]).text);
 }
 
 function toggleBingo(i) {
-  const ticks = new Set(bingoTicks());
-  if (ticks.has(i)) ticks.delete(i); else ticks.add(i);
-  lsSet(bingoKey(), JSON.stringify([...ticks]));
+  const b = myBingo();
+  if (b.ticks.has(i)) b.ticks.delete(i); else b.ticks.add(i);
+  keepBingo(b);
   renderBingo();
 }
 
@@ -7028,10 +7088,9 @@ function shareBingo() {
 }
 
 function fillBingoCard() {
-  const w = isoWeek();
-  const ticks = new Set(bingoTicks());
-  setText('bcKicker', `Semaine ${w.week}`);
-  setHTML('bcGrid', bingoGrid(w.id).map((t, i) => `<div class="bc-cell${ticks.has(i) ? ' on' : ''}">${esc(t)}</div>`).join(''));
+  const { cells, ticks } = myBingo();
+  setText('bcKicker', `Semaine ${isoWeek().week}`);
+  setHTML('bcGrid', cells.map((t, i) => `<div class="bc-cell${ticks.has(i) ? ' on' : ''}">${esc(t)}</div>`).join(''));
   const sc = bingoScore([...ticks]);
   setText('bcScore', `${sc.n} case${sc.n > 1 ? 's' : ''} sur 9${sc.lines ? ' · bingo !' : ''}`);
 }
@@ -7044,7 +7103,7 @@ function showFootnote(text) {
 }
 
 function nextQuote() {
-  showFootnote(randomFootnote(document.getElementById('crystalQuote').textContent));
+  showFootnote(otherFootnote(document.getElementById('crystalQuote').textContent));
 }
 
 /* ============================================================
@@ -7673,7 +7732,10 @@ function closeMenu() {
 /* ============================================================
    NOUVEAUTÉS & ACTIONS PAR URL
 ============================================================ */
-function openWhatsNew() { openModal('whatsNewModal'); }
+function openWhatsNew() {
+  document.getElementById('wnTogether').classList.toggle('hidden', !promo.hasFeed());     // pas un mot des salons tant que la promo est fermée
+  openModal('whatsNewModal');
+}
 
 /** L'aide : les questions des premiers jours, chacune avec le bouton qui mène au bon endroit. */
 function openHelp() {
@@ -7985,6 +8047,7 @@ onAuthStateChanged(auth, (user) => {
     _lastUid = user.uid;
     lsSet('jdb_known', '1');
     populateAppHeader(user);
+    if (WORK_TYPES.includes(lsGet(WORK_KEY))) putWords(wordsFor(lsGet(WORK_KEY)));
     state = defaultState();
     showScreen('appScreen');
     startSync();
@@ -7993,7 +8056,7 @@ onAuthStateChanged(auth, (user) => {
     currentUser = null;
     _news.length = 0;
     state = defaultState();
-    if (_lastUid) notePlace('', false);          // déconnexion, compte supprimé : la personne suivante arrive sur l'accueil
+    if (_lastUid) { notePlace('', false); lsSet(WORK_KEY, ''); }      // déconnexion, compte supprimé : la personne suivante arrive sur l'accueil
     document.getElementById('authEmail').value    = '';
     document.getElementById('authPassword').value = '';
     clearAuthError();

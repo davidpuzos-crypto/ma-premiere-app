@@ -79,6 +79,7 @@
   <link rel="modulepreload" href="core.js" />
   <link rel="modulepreload" href="outline.js" />
   <link rel="modulepreload" href="humour.js" />
+  <link rel="modulepreload" href="phrases.js" />
   <link rel="modulepreload" href="visuals.js" />
   <link rel="modulepreload" href="pages.js" />
   <link rel="modulepreload" href="zip.js" />
@@ -240,7 +241,7 @@
 
     <!-- Connexion -->
     <main class="auth">
-      <!-- Fiche d'un·e doctorant·e, ouverte depuis un lien partagé -->
+      <!-- Fiche d'un membre, ouverte depuis un lien partagé -->
       <section class="guest-card hidden" id="guestProfile" aria-label="Fiche partagée"></section>
       <!-- Invitation à un salon d'écriture, ouverte sans être connecté·e -->
       <section class="guest-card guest-salon hidden" id="guestSalon">
@@ -323,7 +324,7 @@
 
     <div class="side-views">
       <button type="button" class="side-item view-tab active" data-view="these" onclick="setView('these')">
-        <svg class="ic" aria-hidden="true"><use href="#i-home"/></svg><span data-w="my">Ma thèse</span></button>
+        <svg class="ic" aria-hidden="true"><use href="#i-home"/></svg><span data-w="my">Accueil</span></button>
       <button type="button" class="side-item view-tab" data-view="write" onclick="setView('write')">
         <svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg><span>Écrire</span></button>
       <button type="button" class="side-item view-tab" data-view="agenda" onclick="setView('agenda')">
@@ -377,8 +378,8 @@
           <!-- Où j'en suis, quand j'aurai fini, suis-je dans les temps -->
           <section class="hero dashboard-banner" aria-label="Avancement">
             <textarea id="document-title" class="doc-title" rows="1"
-                      placeholder="Titre de votre thèse (provisoire, comme tous les titres)"
-                      aria-label="Titre de votre thèse" maxlength="200"
+                      placeholder="Titre (provisoire, comme tous les titres)"
+                      aria-label="Titre" maxlength="200"
                       oninput="updateDocumentTitle(this.value)"
                       onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}"></textarea>
 
@@ -498,7 +499,7 @@
             </div>
           </section>
 
-          <!-- La note de bas de page du jour (la même pour toutes les personnes qui écrivent la même chose) -->
+          <!-- La note de bas de page du jour (la même pour toutes les personnes qui écrivent la même chose et en sont au même point) -->
           <aside class="footnote" aria-label="Note de bas de page du jour">
             <img src="photos/jour.webp" alt="" width="900" height="494" loading="lazy" decoding="async" />
             <div class="fn-in">
@@ -591,7 +592,7 @@
 
           <section class="card promo-side">
             <h2 class="card-title">Le bingo de la semaine</h2>
-            <p>La même grille pour toute la promo. À comparer sans modération.</p>
+            <p>Neuf petites choses qui arrivent quand on écrit. À comparer sans modération.</p>
             <button type="button" class="btn btn-neutral btn-sm" onclick="openBingo()">Jouer</button>
           </section>
         </div>
@@ -613,7 +614,7 @@
 
   <!-- Navigation du bas (téléphone) -->
   <nav class="tabbar" aria-label="Navigation">
-    <button type="button" class="tab active" data-view="these" onclick="setView('these')"><svg class="ic" aria-hidden="true"><use href="#i-home"/></svg><span data-w="my">Ma thèse</span></button>
+    <button type="button" class="tab active" data-view="these" onclick="setView('these')"><svg class="ic" aria-hidden="true"><use href="#i-home"/></svg><span data-w="my">Accueil</span></button>
     <button type="button" class="tab" data-view="write" onclick="setView('write')"><svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg><span>Écrire</span></button>
     <button type="button" class="tab" data-view="agenda" onclick="setView('agenda')"><svg class="ic" aria-hidden="true"><use href="#i-target"/></svg><span>Défis</span></button>
     <button type="button" class="tab hidden" id="tabPromo" data-view="promo" onclick="setView('promo')"><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg><span>La promo</span></button>
@@ -656,12 +657,12 @@
       <p class="form-hint">Le Journal adapte ses mots, ses modèles de plan et son humour.</p>
     </div>
     <div class="form-group">
-      <label class="form-label" for="pmName" data-w="titleOf">Titre de la thèse</label>
+      <label class="form-label" for="pmName" data-w="titleOf">Titre du projet</label>
       <input type="text" id="pmName" class="form-control" maxlength="200" placeholder="Titre provisoire accepté (ils le sont tous)" />
     </div>
     <div class="form-grid">
       <div class="form-group">
-        <span class="form-label" data-w="dlN">Dépôt</span>
+        <span class="form-label" data-w="dlN">Échéance</span>
         <p class="pm-due"><span id="pmDue"></span> <button type="button" class="link-btn" id="pmDueBtn" onclick="openDue()">Modifier</button></p>
       </div>
       <div class="form-group" id="pmTotalRow">
@@ -736,7 +737,7 @@
         </div>
       </div>
       <div id="logOther" class="hidden">
-        <p class="form-hint log-other-hint"><span data-w="noPages">Une thèse, ce n'est pas que des pages.</span> Ces journées comptent dans votre journal et prolongent votre série.</p>
+        <p class="form-hint log-other-hint"><span data-w="noPages">Écrire, ce n'est pas que des pages.</span> Ces journées comptent dans votre journal et prolongent votre série.</p>
         <div class="kind-chips" id="logKinds" role="radiogroup" aria-label="Ce que j'ai fait"></div>
       </div>
       <div class="seg" id="logDaySeg" role="group" aria-label="Jour">
@@ -834,7 +835,7 @@
         </select></label>
       <label class="check-row"><input type="checkbox" id="calIncChapters" /> Fin visée de chaque chapitre</label>
       <label class="check-row"><input type="checkbox" id="calIncSync" /> <span id="calSyncLbl">Bilan de la semaine</span></label>
-      <label class="check-row"><input type="checkbox" id="calIncMeet" /> <span><span data-w="sendPages">Envoyer mes pages à ma direction</span>, toutes les
+      <label class="check-row"><input type="checkbox" id="calIncMeet" /> <span><span data-w="sendPages">Faire lire mes pages</span>, toutes les
         <select id="calMeetWeeks" class="form-control cal-inline" aria-label="Nombre de semaines entre deux envois">
           <option value="2">2</option><option value="3">3</option><option value="4" selected>4</option><option value="6">6</option><option value="8">8</option>
         </select> semaines</span></label>
@@ -979,7 +980,7 @@
     <div class="share-preview" id="sharePreview"></div>
     <p class="share-words" id="shareWords"><button type="button" class="link-btn" onclick="otherWords()">Une autre phrase</button> <button type="button" class="link-btn" onclick="otherWords(false)" id="shareNoWords">Sans phrase</button></p>
     <p class="form-hint share-report hidden" id="sharePromo"><button type="button" class="link-btn" onclick="tellPromo()">Le dire à la promo</button></p>
-    <p class="form-hint share-report" id="shareReport"><button type="button" class="link-btn" onclick="closeModal('shareModal'); printReport()">Imprimer mon bilan</button> <span data-w="report">Un bilan d'une page pour le comité de suivi (CSI) ou un rendez-vous avec la direction</span>.</p>
+    <p class="form-hint share-report" id="shareReport"><button type="button" class="link-btn" onclick="closeModal('shareModal'); printReport()">Imprimer mon bilan</button> <span data-w="report">Un bilan d'une page, pour faire le point ou le montrer à qui vous relit</span>.</p>
     <div class="modal-actions" id="shareActions"></div>
   </div>
 </div>
@@ -988,8 +989,8 @@
 <div class="modal-overlay hidden" id="bingoModal" role="dialog" aria-modal="true" aria-labelledby="bgTitle">
   <div class="modal modal-wide">
     <p class="kicker" id="bgKicker"></p>
-    <h2 id="bgTitle">Le bingo du doctorant</h2>
-    <p class="modal-sub">La même grille pour tout le monde cette semaine. Cochez ce qui vous est arrivé.</p>
+    <h2 id="bgTitle">Le bingo de la rédaction</h2>
+    <p class="modal-sub">Neuf petites choses qui arrivent quand on écrit. Cochez celles de votre semaine.</p>
     <div class="bingo-grid" id="bingoGrid"></div>
     <p class="bingo-score" id="bingoScore" role="status"></p>
     <div class="modal-actions">
@@ -1050,7 +1051,7 @@
     <summary>Me présenter <span class="opt">(facultatif)</span></summary>
     <div class="form-grid">
       <div class="form-group">
-        <label class="form-label" for="ppField">Discipline</label>
+        <label class="form-label" for="ppField" id="ppFieldLbl">Discipline</label>
         <input type="text" id="ppField" class="form-control" maxlength="30" placeholder="ex. Histoire, Biologie…" />
       </div>
       <div class="form-group" id="ppYearGroup">
@@ -1081,7 +1082,7 @@
         <input type="text" id="ppLink" class="form-control" readonly onfocus="this.select()" />
         <button type="button" class="btn btn-neutral" onclick="copyProfileLink()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-copy"/></svg>Copier</button>
       </div>
-      <p class="form-hint">À envoyer à qui vous voulez (famille, binôme, direction)&nbsp;: la fiche se consulte sans compte.</p>
+      <p class="form-hint">À envoyer à qui vous voulez (famille, amis, binôme)&nbsp;: la fiche se consulte sans compte.</p>
     </div>
     <div class="pp-muted hidden" id="ppMutedRow">
       <p class="menu-label">Membres masqués</p>
@@ -1262,9 +1263,9 @@
       <div><dt>Votre document</dt>
         <dd>Fichier ou texte collé, il est lu sur votre appareil et n'est envoyé nulle part&nbsp;; un fichier reçu par le menu «&nbsp;Partager&nbsp;» est gardé sur l'appareil le temps d'être lu, puis effacé. Seuls son nom, vos titres, vos nombres de mots et de pages, et ce que vos dernières synchros ont changé sont gardés. Si vous liez un Google Doc ou un fichier Dropbox, votre navigateur le télécharge directement chez Google ou Dropbox, grâce au lien de partage que vous avez créé&nbsp;: il ne passe par aucun serveur du Journal. Ce lien (pour Google Docs, l'identifiant du document) est gardé avec votre compte, pour relire le document depuis vos autres appareils. Vous pouvez le délier à tout moment. Pendant une séance d'écriture, votre navigateur relit le texte de votre Google Doc toutes les dix secondes environ, toujours directement chez Google.</dd></div>
       <div><dt>La promo</dt>
-        <dd>Elle est facultative, sous pseudonyme et réservée aux personnes de 15 ans ou plus. Si vous la rejoignez, les autres membres voient votre pseudonyme, votre type d'écrit, votre présentation, votre discipline et votre année si vous les indiquez, et ce que vous y laissez&nbsp;: publications, réponses, réactions, encouragements, abonnements. Si vous choisissez de montrer votre avancement, ils voient aussi votre pourcentage (celui du projet de votre choix si vous en avez plusieurs), vos pages de la semaine, vos jours de suite et votre calendrier de régularité. Si vous entrez dans un salon d'écriture, ou si vous vous inscrivez à un rendez-vous, ils voient que vous y êtes. Ils ne vous voient «&nbsp;en ligne&nbsp;» que si vous l'avez demandé, et cela s'arrête au même endroit. Jamais votre nom, votre adresse, votre titre, votre plan, vos textes ni vos notes privées. Votre fiche se consulte par son lien, même sans compte. Un signalement est lu par la personne qui gère le Journal, avec l'identifiant de votre compte. Vous pouvez supprimer chaque publication&nbsp;; quitter la promo supprime la fiche et tout ce que vous y avez laissé. Votre compte garde aussi, pour vous seul·e, les membres que vous avez masqués, vos rendez-vous d'écriture et les discussions où vous avez répondu, pour vous en montrer la suite.</dd></div>
+        <dd>Elle est facultative, sous pseudonyme et réservée aux personnes de 15 ans ou plus. Si vous la rejoignez, les autres membres voient votre pseudonyme, votre type d'écrit, votre présentation, votre domaine et votre année si vous les indiquez, et ce que vous y laissez&nbsp;: publications, réponses, réactions, encouragements, abonnements. Si vous choisissez de montrer votre avancement, ils voient aussi votre pourcentage (celui du projet de votre choix si vous en avez plusieurs), vos pages de la semaine, vos jours de suite et votre calendrier de régularité. Si vous entrez dans un salon d'écriture, ou si vous vous inscrivez à un rendez-vous, ils voient que vous y êtes. Ils ne vous voient «&nbsp;en ligne&nbsp;» que si vous l'avez demandé, et cela s'arrête au même endroit. Jamais votre nom, votre adresse, votre titre, votre plan, vos textes ni vos notes privées. Votre fiche se consulte par son lien, même sans compte. Un signalement est lu par la personne qui gère le Journal, avec l'identifiant de votre compte. Vous pouvez supprimer chaque publication&nbsp;; quitter la promo supprime la fiche et tout ce que vous y avez laissé. Votre compte garde aussi, pour vous seul·e, les membres que vous avez masqués, vos rendez-vous d'écriture et les discussions où vous avez répondu, pour vous en montrer la suite.</dd></div>
       <div><dt>Sur votre appareil</dt>
-        <dd>Quelques réglages (la dernière partie travaillée, l'endroit où vous en étiez dans vos textes, votre grille de bingo), une copie de votre journal, des textes écrits ici et de leurs images pour travailler sans réseau, les empreintes de votre document et, sur Chrome ou Edge, le lien vers votre document. Sur un ordinateur partagé, déconnectez-vous en cochant «&nbsp;Effacer cette copie&nbsp;». Les empreintes servent à distinguer ce que vous avez écrit, retravaillé ou coupé&nbsp;: ce sont des nombres, un par phrase, qui ne permettent pas de relire votre texte et ne quittent pas cet appareil.</dd></div>
+        <dd>Quelques réglages (la dernière partie travaillée, l'endroit où vous en étiez dans vos textes, ce que vous écrivez, votre grille de bingo), une copie de votre journal, des textes écrits ici et de leurs images pour travailler sans réseau, les empreintes de votre document et, sur Chrome ou Edge, le lien vers votre document. Sur un ordinateur partagé, déconnectez-vous en cochant «&nbsp;Effacer cette copie&nbsp;». Les empreintes servent à distinguer ce que vous avez écrit, retravaillé ou coupé&nbsp;: ce sont des nombres, un par phrase, qui ne permettent pas de relire votre texte et ne quittent pas cet appareil.</dd></div>
       <div><dt>Ce qu'il n'y a pas</dt>
         <dd>Ni publicité, ni revente de données, ni traceur publicitaire.</dd></div>
       <div><dt>Les photos</dt>
@@ -1317,10 +1318,11 @@
     <p class="kicker">Mise à jour</p>
     <h2 id="wnTitle">Un défi par jour, si vous voulez</h2>
     <ol class="wn-list">
-      <li><b>«&nbsp;Défis&nbsp;» remplace «&nbsp;Agenda&nbsp;».</b> Un temps d'écriture par jour, de quinze minutes à deux heures, un chrono, des pauses, une série. Votre calendrier est juste en dessous, avec tout ce que vous y aviez mis.</li>
+      <li><b>«&nbsp;Défis&nbsp;» remplace «&nbsp;Agenda&nbsp;».</b> Un temps d'écriture par jour, de dix minutes à deux heures, un chrono, des pauses, une série. Votre calendrier est juste en dessous, avec tout ce que vous y aviez mis.</li>
       <li><b>On écrit bien mieux sur un téléphone.</b> Le texte s'ouvre en grand, et les outils se posent au-dessus du clavier.</li>
-      <li><b>«&nbsp;<span data-w="my">Ma thèse</span>&nbsp;» va droit au but.</b> Votre avance ou votre retard se lisent en clair, et le chapitre en cours dit pour quand le finir.</li>
-      <li><b>Un autre écrit en cours&nbsp;?</b> Ouvrez «&nbsp;Mes projets&nbsp;», dans le menu&nbsp;: chacun a son plan, ses pages et ses textes.</li>
+      <li><b>Finir à temps.</b> Touchez «&nbsp;Modifier&nbsp;» à côté de votre date, cochez vos jours&nbsp;: le Journal dit combien de pages écrire à chaque fois.</li>
+      <li id="wnTogether"><b>Écrire ensemble.</b> Dans la promo, ouvrez un salon ou entrez dans un autre&nbsp;: le même chrono, les mêmes pauses, chacun son texte.</li>
+      <li><b>Dans le menu.</b> «&nbsp;Méthodes d'écriture&nbsp;», pour les jours où l'on bloque, et «&nbsp;Mes projets&nbsp;», pour suivre un autre écrit.</li>
     </ol>
     <p class="form-hint wn-more">Vos chapitres, vos textes, vos notes et vos dates sont conservés.</p>
     <div class="modal-actions">
@@ -1343,7 +1345,7 @@
     <div id="cmReview">
     <p class="menu-label">Où en est ce chapitre&nbsp;?</p>
     <div class="cm-list">
-      <button type="button" class="cm-item" data-review="sent" onclick="chapterMenuDo('sent')"><svg class="ic" aria-hidden="true"><use href="#i-send"/></svg><span data-w="sentTo">Envoyé à ma direction</span></button>
+      <button type="button" class="cm-item" data-review="sent" onclick="chapterMenuDo('sent')"><svg class="ic" aria-hidden="true"><use href="#i-send"/></svg><span data-w="sentTo">Envoyé en relecture</span></button>
       <button type="button" class="cm-item" data-review="revise" onclick="chapterMenuDo('revise')"><svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg><span>Retours reçus, à corriger</span></button>
       <button type="button" class="cm-item" data-review="ok" onclick="chapterMenuDo('ok')"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Validé</span></button>
       <button type="button" class="cm-item hidden" id="cmRemind" onclick="chapterMenuDo('remind')"><svg class="ic" aria-hidden="true"><use href="#i-mail"/></svg><span>Préparer un mail de relance</span></button>
@@ -1413,7 +1415,7 @@
 <div id="igPostCard" class="share-card" aria-hidden="true">
   <div class="sc-frame">
     <p class="sc-brand"><img src="icon-192.png" alt="" /> <span>Le Journal de Bord</span></p>
-    <p class="sc-kicker" data-w="advance">Ma thèse avance</p>
+    <p class="sc-kicker" data-w="advance">Mon projet avance</p>
     <p class="sc-pct" id="igpPct">0&nbsp;%</p>
     <div class="sc-rule"><div class="sc-rule-fill" id="igpFill"></div></div>
     <p class="sc-pages" id="igpMessage"></p>
@@ -1432,7 +1434,7 @@
   <div class="sc-frame">
     <p class="sc-brand"><img src="icon-192.png" alt="" /> <span>Le Journal de Bord</span></p>
     <p class="sc-kicker" id="bcKicker"></p>
-    <p class="sc-title" id="bcTitle">Le bingo du doctorant</p>
+    <p class="sc-title" id="bcTitle">Le bingo de la rédaction</p>
     <div class="bc-grid" id="bcGrid"></div>
     <p class="sc-grade" id="bcScore"></p>
     <div class="sc-foot">
@@ -1458,7 +1460,7 @@
       if (n >= 2) return;
       sessionStorage.setItem('jdb_heal', String(n + 1));
     } catch (e) { return; }
-    var files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'live.js', 'agenda.js', 'rendu.js', 'ics.js'];
+    var files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'live.js', 'agenda.js', 'rendu.js', 'ics.js'];
     Promise.all(files.map(function (u) { return fetch(u, { cache: 'reload' }).catch(function () {}); }))
       .then(function () { location.reload(); });
   });

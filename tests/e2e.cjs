@@ -269,7 +269,7 @@ async function begin(page, type, way) {
     const NB = String.fromCharCode(160);
     const txt = async (page, sel) => (await page.textContent(sel)).split(NB).join(' ');
     const fr = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }); };
-    const pool = moods => moods.flatMap(m => H.PROGNOSIS[m]).map(l => H.typo(l).split(NB).join(' '));
+    const pool = moods => H.prognosisPool(moods).map(l => l.split(NB).join(' '));
     const by = n => (n === 1 ? 'd\'un jour' : `de ${C.spanWords(n)}`);
     const uid = 'u_fin';
     const key = `users/${uid}/thesis/main`;
@@ -2464,7 +2464,8 @@ async function begin(page, type, way) {
     assert.equal(news.length, 4);
     assert.ok(news.every(t => t.length > 60 && !/undefined|\$\{|\{indent\}/.test(t)), news.join(' | '));
     assert.match(news[0], /^«\s*Défis\s*» remplace «\s*Agenda\s*»\./, 'ce qui a changé de nom d\'abord : on le cherche');
-    assert.match(news[2], /^«\s*Ma thèse\s*» va droit au but\./, 'les mots suivent le type d\'écrit');
+    assert.match(news[2], /^Finir à temps\./);
+    assert.ok(!news.some(t => /salon|promo/.test(t)), 'la promo est fermée : pas un mot des salons');
     assert.equal(await a.page.textContent('#sWritten'), '38', 'les données sont intactes derrière l\'annonce');
     await a.page.click('#whatsNewModal >> text=C\'est parti');
     await a.page.goto(BASE);
@@ -2501,6 +2502,14 @@ async function begin(page, type, way) {
     await b.page.waitForSelector('#whatsNewModal:not(.hidden)');
     assert.deepEqual(b.page._errors, []);
     await b.ctx.close();
+
+    // La promo est ouverte : les salons sont annoncés aussi
+    const o = await newPage(browser, { user: { uid, email: 'maj@example.com' }, store: { [`users/${uid}/thesis/main`]: V1_DOC }, config: { promo: true, social: true }, seenNews: false });
+    await o.page.goto(BASE);
+    await o.page.waitForSelector('#whatsNewModal:not(.hidden)');
+    assert.match((await o.page.$$eval('#whatsNewModal .wn-list li:not(.hidden)', els => els.map(e => e.textContent.trim()))).join('|'), /\|Écrire ensemble\. Dans la promo, .+\|Dans le menu\./);
+    assert.deepEqual(o.page._errors, []);
+    await o.ctx.close();
   });
 
   /* ------------------------------------------------------------ */
@@ -2724,7 +2733,7 @@ async function begin(page, type, way) {
     const b = await mk('u_h2');
     const noteA = await a.page.textContent('#crystalQuote');
     assert.ok(noteA.length > 20);
-    assert.equal(await b.page.textContent('#crystalQuote'), noteA, 'la même note pour tout le monde');
+    assert.equal(await b.page.textContent('#crystalQuote'), noteA, 'la même note pour qui écrit la même chose et en est au même point');
     assert.ok(!/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(noteA), 'sans émoji');
     await a.page.click('.footnote >> text=Une autre');
     assert.notEqual(await a.page.textContent('#crystalQuote'), noteA);
@@ -2743,7 +2752,7 @@ async function begin(page, type, way) {
     assert.match(await a.page.textContent('#bingoScore'), /2 cases sur 9/);
     await a.page.click('.bingo-cell >> nth=2');
     await b.page.evaluate(() => window.openBingo());
-    assert.deepEqual(await b.page.$$eval('.bingo-cell', els => els.map(e => e.textContent)), gridA, 'la même grille pour tout le monde');
+    assert.deepEqual(await b.page.$$eval('.bingo-cell', els => els.map(e => e.textContent)), gridA, 'la même grille, pour la même raison');
     assert.equal(await b.page.locator('.bingo-cell.on').count(), 0, 'les cases cochées sont personnelles');
     await a.page.goto(BASE);
     await a.page.waitForSelector('.chapter-card');
@@ -9101,6 +9110,149 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.click('#wrTextModal >> text=Exporter');
     const [file] = await Promise.all([page.waitForEvent('download'), page.click('#wrExpModal >> text=Texte brut')]);
     assert.match(fs.readFileSync(await file.path(), 'utf8'), /Ce que l'enquête ne dit pas/);
+    await ctx.close();
+  });
+
+  /* ------------------------------------------------------------ */
+  // Les phrases suivent ce que l'on écrit et où l'on en est (phrases.js, humour.js). Un vendredi matin.
+  const PH_DAY = '2026-12-18';
+  const phPlan = (type, written, more = {}) => {
+    const p = shelfPlan(written, { workType: type, documentTitle: 'Les marées hautes', trackedSince: '2026-11-20', writingDays: [1, 2, 3, 4, 5], dailyGoal: 1, activity: { '2026-12-16': 1, '2026-12-17': 2 }, ...more });
+    ['Premier acte', 'Deuxième acte', 'Troisième acte'].forEach((t, i) => { p.chapters[i].title = t; });
+    return p;
+  };
+  const phOpen = (uid, plan, more = {}) => dfOpen(browser, uid, { plan, at: `${PH_DAY}T10:00:00+01:00`, ...more });
+  // Ce qui ne parle qu'à l'université, et n'a rien à faire devant un livre ou un rapport de stage
+  const CAMPUS = /.{0,40}(?:th[èe]se|doctor|docteur|soutenance|colloque|jury|Zotero|direction|(?:^|[^A-Za-zÀ-ÿ])(?:BU|labo)(?![A-Za-zÀ-ÿ])).{0,40}/i;
+  // (le pied de page, lui, dit à qui s'adresse le site : « vos mémoires, thèses, rapports et livres »)
+  const campusWords = async (page, sel = 'body') => ((await page.innerText(sel)).replace(/Pour écrire et voir avancer.*/, '').match(CAMPUS) || [''])[0];
+
+  await test('Phrases et bingo selon l\'écrit et l\'avancée : un livre sans un mot de fac, une autre étape, une grille gardée la semaine, un retour', async () => {
+    const H = await import(path.join(DIR, '..', 'humour.js'));
+    H.setWorkType('livre');
+    const flat = l => l.map(flatLabel);
+    const cellsOf = page => page.$$eval('.bingo-cell', els => els.map(e => e.textContent)).then(flat);
+    const { ctx, page, text, wait } = await phOpen('u_phlivre', phPlan('livre', [20, 60, 0]));
+    // Au milieu : la note du jour est celle de cette étape, et rien à l'écran ne vient de l'université
+    H.setMoment({ stage: 'milieu' });
+    assert.equal(await text('#crystalQuote'), flatLabel(H.footnoteOfDay(PH_DAY)));
+    assert.equal(await text('#gradeLine'), H.gradeFor(67, 'livre'));
+    assert.equal(await campusWords(page), '');
+    // Le bingo : la grille du livre, à cette étape
+    await page.evaluate(() => window.openBingo());
+    const grid = await cellsOf(page);
+    assert.deepEqual(grid, flat(H.bingoGrid('2026-S51', 'livre', 'milieu')));
+    assert.equal(await text('#bgTitle'), 'Le bingo de l\'écrivain·e');
+    assert.equal(await campusWords(page, '#bingoModal'), '');
+    await page.click('.bingo-cell >> nth=4');
+    await page.click('#bingoModal .modal-x');
+    // Quinze pages plus loin : dernière ligne droite. La note change, la grille commencée reste
+    await page.fill('#win-c3', '15');
+    await page.keyboard.press('Enter');
+    H.setMoment({ stage: 'fin' });
+    await page.waitForFunction(want => document.getElementById('crystalQuote').textContent.replace(/\s+/g, ' ').trim() === want, flatLabel(H.footnoteOfDay(PH_DAY)));
+    await page.evaluate(() => window.openBingo());
+    assert.deepEqual(await cellsOf(page), grid, 'une grille ouverte ne change plus de la semaine');
+    assert.deepEqual(await page.$$eval('.bingo-cell', els => els.map(e => e.getAttribute('aria-pressed') === 'true')), [0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => i === 4));
+    await page.click('#bingoModal .modal-x');
+    // Le lundi suivant : une grille neuve, celle de la dernière ligne droite
+    await wait(3 * 864e5);
+    await page.evaluate(() => window.openBingo());
+    const next = await cellsOf(page);
+    assert.deepEqual(next, flat(H.bingoGrid('2026-S52', 'livre', 'fin')));
+    assert.ok(next.filter(x => grid.includes(x)).length <= 2, 'une autre grille');
+    assert.equal(await page.locator('.bingo-cell.on').count(), 0);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+
+    // Douze jours sans une page : un mot de retour, sans reproche
+    H.setMoment({ stage: 'milieu', back: true });
+    const o = await phOpen('u_phretour', phPlan('livre', [20, 60, 0], { activity: { '2026-12-06': 2 } }));
+    assert.equal(await o.text('#crystalQuote'), flatLabel(H.footnoteOfDay(PH_DAY)));
+    assert.ok(flat(H.notesFor().now).includes(await o.text('#crystalQuote')));
+    assert.match(await o.text('#tdSub'), /12 jours/);
+    assert.deepEqual(o.page._errors, []);
+    await o.ctx.close();
+  });
+
+  await test('Tout est écrit : plus de pages demandées, « J\'ai relu aujourd\'hui » compte dans la série, et s\'annule', async () => {
+    const uid = 'u_phfini';
+    const daily = { on: true, since: '2026-12-10', where: 'ailleurs', work: 0, rest: 0, sound: true, won: [] };
+    const { ctx, page, text, saved, says, clear } = await phOpen(uid, phPlan('rapport', [20, 60, 40], { daily, dailyMinutes: 30 }));
+    assert.deepEqual([await text('#tdVal'), await page.$eval('#tdFill', e => e.style.width)], ['Tout est écrit', '100%']);
+    assert.deepEqual([await text('#tdPrimary'), await text('#tdCap')], ['J\'ai relu aujourd\'hui', 'Noter autre chose']);
+    assert.match(await text('#tdSub'), /^Place à la relecture/);
+    assert.match(await text('#tdNextTxt'), /relire/, 'le défi du jour devient un temps de relecture');
+    assert.equal(await campusWords(page), '');
+    await clear();
+    await page.click('#tdPrimary');
+    assert.match(await says(), /Relecture notée · 3 jours de suite/);
+    assert.deepEqual([await text('#tdPrimary'), await page.isDisabled('#tdPrimary'), await text('#tdStreak')], ['Relecture notée', true, '3']);
+    let d = await saved();
+    assert.deepEqual(d.journal[PH_DAY].map(e => [e.k, e.p]), [['relecture', 0]]);
+    assert.ok(!(d.activity || {})[PH_DAY], 'aucune page inventée');
+    // « Annuler », puis de nouveau
+    await page.click('.toast .toast-act');
+    assert.deepEqual([await text('#tdPrimary'), await page.isDisabled('#tdPrimary')], ['J\'ai relu aujourd\'hui', false]);
+    d = await saved();
+    assert.deepEqual(d.journal[PH_DAY] || [], []);
+    await page.click('#tdPrimary');
+    await saved();
+    await page.reload();
+    await page.waitForSelector('.chapter-card');
+    assert.equal(await text('#tdPrimary'), 'Relecture notée', 'gardé au rechargement');
+    await page.click('#tdCap');
+    await page.waitForSelector('#logModal:not(.hidden)');
+    await page.click('#logModal .modal-x');
+    // Une page de plus était nécessaire : le plan s'allonge, le Journal recompte les pages
+    await page.fill('.pages-ctl:has(#win-c3) .target-input', '50');
+    assert.equal(await text('#tdPrimary'), '+1 page');
+    assert.match(await text('#tdVal'), /^0 page sur /);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Premiers mots : la première page saluée, les bons mots dès l\'ouverture, l\'image et le bingo d\'un rapport', async () => {
+    const T = await import(path.join(DIR, '..', 'phrases.js'));
+    const uid = 'u_phneuf';
+    const { ctx, page } = await newPage(browser, { user: { uid, email: `${uid}@example.com` }, store: { [`users/${uid}/thesis/main`]: phPlan('rapport', [0, 0, 0], { trackedSince: null, activity: {} }) } });
+    // Ce que dit l'onglet, image par image, du premier affichage à la fin du chargement
+    await ctx.addInitScript(() => {
+      window.__said = [];
+      const look = () => { const e = document.querySelector('.view-tab[data-view="these"] [data-w="my"]'); if (e && e.textContent !== window.__said[window.__said.length - 1]) window.__said.push(e.textContent); requestAnimationFrame(look); };
+      requestAnimationFrame(look);
+    });
+    await page.goto(BASE);
+    await page.waitForSelector('.chapter-card');
+    assert.deepEqual((await page.evaluate(() => window.__said)).filter(x => !['Accueil', 'Mon rapport'].includes(x)), [], 'jamais « Ma thèse », même un instant');
+    assert.equal(await page.textContent('.view-tab[data-view="these"] [data-w="my"]'), 'Mon rapport');
+    assert.ok(T.DAY_LINES.depart.includes((await page.textContent('#tdSub')).replace(/\u00A0/g, ' ')), 'un mot pour commencer');
+    await page.click('#tdPrimary');
+    assert.deepEqual(await toasts(page), ['+1 page · Premier acte. Première page écrite. C\'était la plus dure.Annuler'], 'un seul message, et il s\'annule');
+    await flush(page);
+    await page.reload();
+    await page.waitForSelector('.chapter-card');
+    assert.ok((await page.evaluate(() => window.__said)).slice(-1)[0] === 'Mon rapport');
+    // L'image à partager : une légende de rapport, pour les premières pages
+    await page.evaluate(() => window.openShareModal());
+    await page.waitForSelector('#sharePreview img', { timeout: 20000 });
+    const debut = [...T.CAPTIONS.tous.debut, ...T.CAPTIONS.rapport.debut].map(flatLabel);
+    const said = new Set();
+    for (let i = 0; i < 4; i++) {
+      const w = flatLabel(await page.textContent('#igpFooter'));
+      assert.ok(debut.includes(w), `« ${w} » va avec les premières pages d'un rapport`);
+      said.add(w);
+      await page.click('#shareWords >> text=Une autre phrase');
+      await page.waitForFunction(old => document.getElementById('igpFooter').textContent.replace(/\s+/g, ' ').trim() !== old, w);
+    }
+    assert.equal(said.size, 4, 'une autre à chaque fois');
+    await page.click('#shareModal .modal-x');
+    await page.evaluate(() => { window.openBingo(); });
+    await page.click('#bingoModal >> text=Partager ma grille');
+    await page.waitForSelector('#sharePreview img', { timeout: 20000 });
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#shareActions [data-share="download"]')]);
+    assert.equal(dl.suggestedFilename(), 'bingo-du-rapport.png');
+    assert.deepEqual(page._errors, []);
     await ctx.close();
   });
 

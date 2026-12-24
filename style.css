@@ -129,6 +129,8 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 600; letter-spacing: -.005e
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 .btn-primary { background: var(--saf-400); color: var(--ink); }
 .btn-primary:hover:not(:disabled) { background: var(--saf-500); }
+/* Fait pour aujourd'hui : le bouton ne demande plus rien */
+.btn-primary.is-done { background: var(--green-bg); border-color: transparent; color: var(--green); opacity: 1; cursor: default; }
 .btn-dark { background: var(--ink); color: var(--cream); }
 .btn-dark:hover:not(:disabled) { background: var(--teal-700); }
 .btn-neutral, .btn-outline { background: var(--card); color: var(--ink); border-color: var(--line-2); }

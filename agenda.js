@@ -381,7 +381,7 @@ export function createAgenda(ctx) {
 
     const add = form === 'date' && !c.past ? `<form class="ag-form" data-ag="date-add">
         <label class="form-label" for="agDateName">Ajouter une date</label>
-        <input type="text" id="agDateName" class="form-control" maxlength="120" autocomplete="off" placeholder="Rendez-vous, rendu, colloque…" />
+        <input type="text" id="agDateName" class="form-control" maxlength="120" autocomplete="off" placeholder="${esc(ctx.words().dates)}" />
         <div class="ag-slot"><label><span class="ag-lbl">Heure <span class="opt">(facultative)</span></span><input type="time" id="agDateTime" class="form-control" /></label></div>
         <div class="ag-links"><button type="submit" class="btn btn-dark btn-sm">Ajouter</button>${link('form', 'Annuler')}</div>
       </form>` : '';

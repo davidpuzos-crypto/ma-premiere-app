@@ -31,6 +31,7 @@ const ASSETS_TO_CACHE = [
   './core.js',
   './outline.js',
   './humour.js',
+  './phrases.js',
   './visuals.js',
   './pages.js',
   './zip.js',

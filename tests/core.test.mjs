@@ -550,6 +550,7 @@ console.log('visuals.js : dessins OK');
 ------------------------------------------------------------ */
 {
   const H = await import('../humour.js');
+  const { PROGNOSIS } = await import('../phrases.js');
   const base = { hasEnd: true, basis: 'recent', daysToEnd: 300, velocity: 4, trend: 0, gainToday: 0 };
   const moods = c => H.prognosisMoods({ ...base, ...c }).join('+');
   assert.equal(moods({ status: 'done' }), 'done');
@@ -575,7 +576,7 @@ console.log('visuals.js : dessins OK');
   assert.equal(moods({ status: 'behind', margin: -62, trend: -1.2, gainToday: 9 }), 'gain');
   assert.equal(moods({ status: 'ontrack', margin: 12, trend: 1.2, gainToday: 9 }), 'gain+ahead+faster');
   // Une phrase pour chaque registre, la même toute la journée, typographiée, sans tiret d'incise
-  for (const [mood, lines] of Object.entries(H.PROGNOSIS)) {
+  for (const [mood, lines] of Object.values(PROGNOSIS).flatMap(Object.entries)) {
     assert.ok(lines.length >= 1, mood);
     for (const l of lines) {
       assert.ok(l.length > 20 && l.length <= 110, `${mood} : « ${l} » (${l.length} signes)`);
@@ -585,7 +586,7 @@ console.log('visuals.js : dessins OK');
   const c = { ...base, status: 'behind', margin: -62 };
   const line = H.prognosisLine(c, '2026-11-26');
   assert.equal(line, H.prognosisLine(c, '2026-11-26'));
-  assert.ok(H.PROGNOSIS.behind.map(H.typo).includes(line));
+  assert.ok(H.prognosisPool(['behind']).includes(line));
   const week = new Set(Array.from({ length: 14 }, (_, i) => H.prognosisLine(c, C.addDays('2026-11-26', i))));
   assert.ok(week.size >= 2, 'la phrase change d\'un jour à l\'autre');
   assert.match(H.prognosisLine({ ...base, status: 'none' }, '2026-11-27'), /\u00A0[:?»]|^[^:?»]*$/, 'espaces insécables à la française');
@@ -1958,10 +1959,9 @@ console.log('prints.js : empreintes OK');
 }
 console.log('live.js : suivi en direct OK');
 
-// ── Le type d'écrit : mots, activités, modèles (work.js) et humour par public (humour.js) ──────────
+// ── Le type d'écrit : mots, activités, modèles (work.js) ──────────────────────────────────────────
 {
   const Wk = await import('../work.js');
-  const H = await import('../humour.js');
   const C = await import('../core.js');
 
   assert.deepEqual(Wk.WORK_TYPES, ['these', 'memoire', 'rapport', 'livre', 'autre']);
@@ -2022,52 +2022,119 @@ console.log('live.js : suivi en direct OK');
   }
   assert.deepEqual(Wk.templatesFor('').map(t => t.index), [0, 1, 2]);
 
-  // Humour : la thèse ne change pas d'une virgule
-  H.setWorkType('');
-  assert.equal(H.footnotesFor().length, H.QUOTES.length + H.DICTIONARY.length);
-  assert.deepEqual(H.bingoCases(), H.BINGO);
-  assert.equal(H.gradeFor(0), "Doctorant·e en phase d'incubation");
-  assert.equal(H.gradeFor(100), 'Docteur·e en puissance (restent les corrections)');
-  assert.equal(H.bingoTitle(), 'Le bingo du doctorant');
-  assert.equal(H.milestoneLine(75), 'Trois quarts. On commence à entendre le pot de thèse.');
-  assert.equal(H.bingoScore([0, 1, 2, 3, 4, 5, 6, 7, 8]).text, 'Grille complète. Semaine de doctorat parfaitement normale.');
-  assert.match(H.todayLine({ done: 0, goal: 2, hasDeadline: true, weekday: 2 }), /tenir votre dépôt/);
-  assert.match(H.promoLead(12, 96), /^12 doctorant·es sont inscrit·es dans la promo\. Cette semaine, 96 pages ont été noircies\. Soit 0,4 thèse, à peu près\.$/);
-  assert.equal(H.promoLead(0, 0), 'La salle des doctorants est encore vide. Il faut bien que quelqu\'un allume la lumière.');
-  assert.deepEqual(H.pseudonymsFor(), H.PSEUDONYMS);
-  const gridThese = H.bingoGrid('2026-S48');
+}
+console.log('work.js : types d\'écrit OK');
 
+// ── Les phrases (phrases.js) et leur choix (humour.js) : selon ce que l'on écrit, et où l'on en est ─────
+{
+  const H = await import('../humour.js');
+  const T = await import('../phrases.js');
+  const { WORK_TYPES: TYPES, wordsFor } = await import('../work.js');
+  const C = await import('../core.js');
+  // Les mots qui ne parlent qu'aux thèses, puis qu'à l'université
   const DOCT = /(?:^|[^a-zà-ÿ])th[èe]se|doctora|docteur|thésard|pot de thèse/i;
-  const UNIV = /direct(?:eur|rice|ion)|soutenance|(?:^|[^a-zà-ÿ])labo|colloque|jury/i;
-  for (const t of ['memoire', 'rapport', 'livre', 'autre']) {
-    H.setWorkType(t);
-    const notes = H.footnotesFor();
-    assert.ok(notes.length >= 30, `${t} : au moins trente notes (${notes.length})`);
-    const cases = H.bingoCases();
-    assert.ok(cases.length >= 24, `${t} : au moins vingt-quatre cases de bingo (${cases.length})`);
-    assert.equal(new Set(cases).size, cases.length, `${t} : pas de case en double`);
-    assert.equal(new Set(notes).size, notes.length, `${t} : pas de note en double`);
-    for (const x of notes.concat(cases)) {
-      assert.ok(!DOCT.test(x), `${t} : rien qui ne parle que de thèse (« ${x} »)`);
-      if (t !== 'memoire') assert.ok(!UNIV.test(x), `${t} : rien qui ne parle que d'université (« ${x} »)`);
+  const UNIV = /direct(?:eur|rice|ion)|soutenance|(?:^|[^a-zà-ÿ])labo(?![a-z])|colloque|séminaire|jury|Zotero|(?:^|[^A-Za-zÀ-ÿ])BU(?![A-Za-z])|partiel/i;
+  const every = (x, at = '') => (typeof x === 'string' ? [[at, x]] : Object.entries(x).flatMap(([k, v]) => every(v, `${at}.${k}`)));
+
+  // Chaque phrase est rangée pour des gens qui la comprendront
+  const byWho = { NOTES: 150, CAPTIONS: 75, PROGNOSIS: 110, GHOSTS: 150, BINGO: 50, MILESTONES: 110, STREAKS: 110, GRADES: 60, PSEUDONYMS: 30, RANKS: 40 };
+  for (const [name, most] of Object.entries(byWho)) {
+    for (const [who, book] of Object.entries(T[name])) {
+      assert.ok(['tous', 'fac', '', ...TYPES].includes(who), `${name}.${who} : quelqu'un que l'on connaît`);
+      for (const [at, t] of every(book, `${name}.${who}`)) {
+        assert.ok(t.length > 1 && t.length <= most, `${at} : ${t.length} signes, « ${t} »`);
+        assert.ok(!/[—–]| - |[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(t), `ni tiret ni émoji : « ${t} »`);
+        if (who !== 'these' && who !== 'fac') assert.ok(!DOCT.test(t), `${at}, rien qui ne parle que de thèse : « ${t} »`);
+        if (!['these', 'fac', 'memoire'].includes(who)) assert.ok(!UNIV.test(t), `${at}, rien qui ne parle que d'université : « ${t} »`);
+      }
     }
-    const grid = H.bingoGrid('2026-S48');
-    assert.equal(grid.length, 9);
-    assert.equal(new Set(grid).size, 9);
-    assert.deepEqual(H.bingoGrid('2026-S48'), grid, 'même grille pour tout le monde, toute la semaine');
-    assert.notDeepEqual(grid, gridThese);
-    for (const p of [0, 1, 10, 25, 40, 50, 65, 80, 95, 100]) assert.ok(!DOCT.test(H.gradeFor(p)) && H.gradeFor(p).length > 8, `${t} : grade à ${p} %`);
-    for (const ms of [25, 50, 75, 100]) assert.ok(H.milestoneLine(ms) && !DOCT.test(H.milestoneLine(ms)), `${t} : palier ${ms}`);
-    for (const n of [3, 7, 14, 30, 45]) assert.ok(!/labo/.test(H.streakLine(n)));
-    assert.ok(!DOCT.test(H.todayLine({ restDay: true, done: 0, goal: 1 })));
-    assert.ok(!/dépôt/.test(H.todayLine({ done: 0, goal: 2, hasDeadline: true, weekday: 2 })));
-    assert.ok(!DOCT.test(H.bingoTitle()) && !/doctor/i.test(H.bingoTitle()));
-    assert.ok(!/doctor/i.test(H.bingoScore([0, 1, 2, 3, 4, 5, 6, 7, 8]).text));
-    assert.ok(H.ghostLines().length >= 3 && H.ghostLines().every(x => !/colloque/.test(x)));
-    assert.ok(H.pseudonymsFor().length >= 18 && H.pseudonymsFor().every(x => x.length >= 2 && x.length <= 30), `${t} : pseudonymes admis par les règles`);
-    assert.ok(!/doctor/i.test(H.promoLead(3, 12, t)) && !/doctor/i.test(H.promoLead(0, 0, t)));
-    // Le pronostic a une phrase pour chaque situation, sans mot de thèse
-    const cases2 = [
+  }
+  for (const [at, t] of [...every(T.DAY_LINES, 'DAY_LINES'), ...every(T.IDEAS, 'IDEAS')]) assert.ok(!DOCT.test(t) && !UNIV.test(t) && t.length <= (at.startsWith('.') || at.startsWith('IDEAS') ? 30 : 110), `${at} : « ${t} »`);
+
+  // L'étape se lit comme à l'écran : « 80 pages sur 80 », tout est écrit
+  for (const [w, t, stage] of [[0, 100, 'depart'], [0, 0, 'depart'], [5, 0, 'debut'], [0.5, 100, 'debut'], [24.9, 100, 'debut'], [25, 100, 'milieu'], [74.9, 100, 'milieu'], [75, 100, 'fin'],
+    [99.9, 100, 'fin'], [99.96, 100, 'relecture'], [100, 100, 'relecture'], [120, 100, 'relecture'], [NaN, 100, 'depart']]) assert.equal(H.stageOf(w, t), stage, `${w} sur ${t}`);
+  H.setMoment({ stage: 'ailleurs' });
+  assert.equal(H.stageNow(), 'depart');
+
+  const days = n => Array.from({ length: n }, (_, i) => C.addDays('2026-12-16', i));
+  const weeks = ['2026-S51', '2026-S52', '2026-S53', '2027-S01', '2027-S02', '2027-S03'];
+  const grids = {};
+  for (const t of TYPES) {
+    H.setWorkType(t);
+    const nows = [];
+    for (const stage of H.STAGES) {
+      H.setMoment({ stage });
+      const on = `${t}, ${stage}`;
+      // La note du jour : assez de choix, jamais deux fois la même en un mois, une phrase de l'étape un jour sur deux
+      const { now, always } = H.notesFor();
+      assert.ok(now.length >= 15 && always.length >= 28, `${on} : ${now.length} notes de l'étape, ${always.length} autres`);
+      assert.equal(new Set([...now, ...always]).size, now.length + always.length, `${on} : pas de note en double`);
+      const month = days(30).map(H.footnoteOfDay);
+      assert.equal(new Set(month).size, 30, `${on} : trente jours, trente notes`);
+      assert.deepEqual(days(30).map(H.footnoteOfDay), month, 'la même pour tout le monde');
+      assert.equal(month.filter(x => now.map(H.typo).includes(x)).length, 15);
+      nows.push(...now);
+      const other = H.otherFootnote(month[0]);
+      assert.ok(other !== month[0] && now.concat(always).map(H.typo).includes(other));
+      // Le bingo : deux cases pour tout le monde, quatre du type d'écrit, trois de l'étape. D'une semaine à l'autre, aucune ne revient.
+      const { all, mine, now: here } = H.bingoCases();
+      const cells = [...all, ...mine, ...here];
+      assert.equal(new Set(cells).size, cells.length, `${on} : pas de case en double (${cells.filter((x, i) => cells.indexOf(x) !== i)})`);
+      const six = weeks.map(w => H.bingoGrid(w));
+      grids[on] = six[0];
+      six.forEach((g, i) => {
+        assert.equal(new Set(g).size, 9, `${on} : neuf cases différentes`);
+        assert.deepEqual([all, mine, here].map(l => g.filter(x => l.map(H.typo).includes(x)).length), [2, 4, 3], on);
+        assert.deepEqual(H.bingoGrid(weeks[i], t, stage), g, 'même grille pour qui écrit la même chose, au même point');
+        if (i) assert.deepEqual(g.filter(x => six[i - 1].includes(x)), [], `${on} : ${weeks[i]} ne répète pas ${weeks[i - 1]}`);
+      });
+      // L'image à partager : une autre phrase à chaque fois, et qui va avec l'avancée
+      const share = { depart: 0, debut: 10, milieu: 40, fin: 80, relecture: 100 }[stage];
+      const said = Array.from({ length: 6 }, () => H.captionFor(share, 100));
+      assert.equal(new Set(said).size, 6, `${on} : six légendes de suite, six phrases`);
+      assert.ok(H.postIdea('2026-12-16').length > 5);
+    }
+    assert.equal(new Set(nows).size, nows.length, `${t} : une étape ne reprend pas les notes d'une autre`);
+    // Après une absence, un mot de retour ; à trois semaines de l'échéance, elle s'invite
+    H.setMoment({ stage: 'milieu', back: true });
+    const back = H.notesFor().now;
+    assert.ok(back.length >= 8 && !back.some(x => nows.includes(x)) && days(8).every(d => back.map(H.typo).includes(H.footnoteOfDay(d))), `${t} : de retour`);
+    const keyBack = H.noteKey();
+    H.setMoment({ stage: 'milieu', soon: true });
+    assert.ok(H.notesFor().now.length >= 25 && H.noteKey() !== keyBack);
+
+    // La ligne du jour
+    H.setMoment({ stage: 'milieu' });
+    const day = { done: 0, goal: 2, restDay: false, idleDays: 0, streak: 0, hasDeadline: false, weekday: 3, day: '2026-12-16' };
+    assert.equal(H.todayLine(day), '', 'rien à dire : la jauge suffit');
+    assert.equal(H.todayLine({ ...day, hasDeadline: true }), `Objectif calculé pour ${wordsFor(t).dl.keep}.`);
+    assert.match(H.todayLine({ ...day, done: 2 }), /^Objectif du jour atteint\. .{10,}/);
+    assert.match(H.todayLine({ ...day, idleDays: 5 }), /5 jours/);
+    assert.match(H.todayLine({ ...day, idleDays: 20 }), /20 jours/);
+    assert.match(H.todayLine({ ...day, streak: 6 }), /6 jours/);
+    for (const x of [day, { ...day, restDay: true }, { ...day, done: 2 }, { ...day, idleDays: 20 }, { ...day, streak: 9 }]) for (const d of days(6)) assert.ok(!/[{}]|undefined/.test(H.todayLine({ ...x, day: d })), 'aucun trou dans la phrase');
+    H.setMoment({ stage: 'depart' });
+    assert.ok(H.todayLine(day).length > 15, 'un mot pour commencer');
+    H.setMoment({ stage: 'relecture' });
+    for (const x of [day, { ...day, done: 3 }, { ...day, idleDays: 20 }, { ...day, restDay: true, hasDeadline: true }]) assert.match(H.todayLine(x), /relecture/, 'tout est écrit : on ne demande plus de pages');
+
+    // Grades, paliers, séries, pseudonymes, promo
+    assert.equal(new Set(T.GRADES[t]).size, T.GRADE_STEPS.length);
+    for (const ms of [25, 50, 75, 100]) assert.ok(H.milestoneLine(ms).length > 20);
+    for (const n of [3, 7, 14, 30, 45]) assert.match(H.streakLine(n), new RegExp(`^${n} jours de suite\\.`));
+    assert.ok(H.ghostLines().length >= 3);
+    const names = H.pseudonymsFor();
+    assert.ok(names.length >= 18 && new Set(names).size === names.length && names.every(x => x.length >= 2 && x.length <= 30), `${t} : pseudonymes admis par les règles`);
+    assert.deepEqual([H.rankTitle(1, 5, t), H.rankTitle(4, 5, t), H.rankTitle(1, 0, t)], ['major de promo cette semaine', '', '']);
+    assert.ok(H.rankTitle(2, 5, t));
+    if (t !== 'these') {
+      const loose = [H.bingoTitle(), H.bingoScore([0, 1, 2, 3, 4, 5, 6, 7, 8]).text, H.promoLead(3, 12, t), H.promoLead(0, 0, t)];
+      assert.ok(loose.every(x => !DOCT.test(x) && !/doctor/i.test(x)), loose.join(' | '));
+    }
+
+    // Le pronostic a une phrase pour chaque situation, qui change d'un jour à l'autre
+    for (const c of [
       { status: 'done' }, { paused: true }, { hasEnd: false }, { status: 'ontrack', hasEnd: true, basis: 'early' },
       { status: 'ontrack', hasEnd: true, margin: 5, daysToEnd: 200 }, { status: 'ontrack', hasEnd: true, margin: 90, daysToEnd: 200 },
       { status: 'ontrack', hasEnd: true, margin: 0, daysToEnd: 200 }, { status: 'behind', hasEnd: true, margin: -10, daysToEnd: 200 },
@@ -2075,23 +2142,38 @@ console.log('live.js : suivi en direct OK');
       { status: 'overdue', hasEnd: true, margin: -10, daysToEnd: 100 }, { status: 'nopace', hasEnd: true, daysToEnd: 300 },
       { status: 'nopace', hasEnd: true, daysToEnd: 2000 }, { status: 'behind', hasEnd: true, margin: -10, daysToEnd: 20, gainToday: 2 },
       { status: 'ontrack', hasEnd: true, margin: 5, daysToEnd: 200, velocity: 5, trend: 2 }, { status: 'behind', hasEnd: true, margin: -50, daysToEnd: 200, velocity: 2, trend: -2 },
-    ];
-    for (const c of cases2) for (let d = 1; d <= 14; d++) {
-      const line = H.prognosisLine({ gainToday: 0, ...c }, `2027-02-${String(d).padStart(2, '0')}`);
-      assert.ok(line, `${t} : une phrase pour ${JSON.stringify(c)}`);
-      assert.ok(!DOCT.test(line), `${t} : « ${line} »`);
-      if (t !== 'memoire') assert.ok(!UNIV.test(line) && !/TD/.test(line), `${t} : « ${line} »`);
+    ]) {
+      const said = days(14).map(d => H.prognosisLine({ gainToday: 0, ...c }, d));
+      const pool = H.prognosisPool(H.prognosisMoods({ gainToday: 0, ...c }));
+      assert.ok(said.every(x => pool.includes(x)), `${t} : une phrase pour ${JSON.stringify(c)}`);
+      assert.equal(new Set(said).size, Math.min(14, new Set(pool).size), 'toutes passent avant qu\'une revienne');
     }
   }
+  // Rien n'est écrit : pas de sommaire, pas de chapitre supprimé, pas de faute à corriger
+  for (const t of TYPES) {
+    const { all, mine, now } = H.bingoCases(t, 'depart');
+    for (const x of [...all, ...mine, ...now]) assert.ok(!/sommaire|supprimé|chapitre|coquille|annexes|relu trois/.test(x), `${t}, au départ : « ${x} »`);
+    for (const x of [...H.bingoCases(t, 'relecture').all, ...H.bingoCases(t, 'relecture').mine]) assert.ok(!/au lieu d'écrire|page de garde|plan détaillé/.test(x), `${t}, en relecture : « ${x} »`);
+  }
+  assert.equal(new Set(Object.values(grids).map(g => g.slice().sort().join('|'))).size, 25, 'une grille par type d\'écrit et par étape');
+
+  // Les mots de la thèse n'ont pas bougé
+  H.setWorkType('');
+  H.setMoment({ stage: 'milieu' });
+  assert.equal(H.gradeFor(0), "Doctorant·e en phase d'incubation");
+  assert.equal(H.gradeFor(100), 'Docteur·e en puissance (restent les corrections)');
+  assert.equal(H.gradeFor(100, 'livre'), 'Premier jet terminé (restent les réécritures)', 'le grade d\'une autre personne se lit avec son type d\'écrit à elle');
+  assert.deepEqual([H.nextGrade(12).min, H.nextGrade(100)], [25, null]);
+  assert.equal(H.bingoTitle(), 'Le bingo du doctorant');
+  assert.equal(H.milestoneLine(75), 'Trois quarts. On commence à entendre le pot de thèse.');
+  assert.equal(H.bingoScore([0, 1, 2, 3, 4, 5, 6, 7, 8]).text, 'Grille complète. Semaine de doctorat parfaitement normale.');
+  assert.match(H.promoLead(12, 96), /^12 personnes sont inscrites dans la promo\. Cette semaine, 96 pages ont été noircies\. Soit 0,3 roman, à peu près\.$/);
+  assert.match(H.promoLead(12, 96, 'these'), /^12 doctorant·es sont inscrit·es dans la promo\. Cette semaine, 96 pages ont été noircies\. Soit 0,4 thèse, à peu près\.$/);
+  assert.equal(H.promoLead(0, 0, 'these'), 'La salle des doctorants est encore vide. Il faut bien que quelqu\'un allume la lumière.');
   assert.match(H.promoLead(12, 96, 'rapport'), /Soit 3,2 rapports de stage/);
   assert.match(H.promoLead(5, 40, ''), /^5 personnes sont inscrites dans la promo\./);
-  // Le grade d'une autre personne se lit avec son type d'écrit à elle
-  H.setWorkType('these');
-  assert.equal(H.gradeFor(100, 'livre'), 'Premier jet terminé (restent les réécritures)');
-  assert.equal(H.gradeFor(100), 'Docteur·e en puissance (restent les corrections)');
-  assert.deepEqual(H.bingoGrid('2026-S48'), gridThese);
 }
-console.log('work.js, humour.js : types d\'écrit OK');
+console.log('phrases.js, humour.js : une phrase pour chacun, à chaque étape OK');
 
 // ── La feuille : un texte de l'éditeur (paper.js) ──────────────────────────
 {
