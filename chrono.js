@@ -102,6 +102,9 @@ export function roomClock(room, now) {
 
 const midnight = k => parseDay(k).getTime();
 
+/** La journée de ce chrono est finie : il ne peut plus compter pour elle. */
+export const dayOver = (c, now) => now >= midnight(c.day) + DAY_MAX * 1000;
+
 /** Minutes visées ce jour-là : celles de sa séance, sinon la durée habituelle. */
 export const goalOf = (state, k) => (sessionOn(state, k) || { minutes: state.sessionMinutes }).minutes;
 

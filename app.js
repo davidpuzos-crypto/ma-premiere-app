@@ -1204,16 +1204,6 @@ function saveAlone(fields) {
   if (_account) Object.assign(_account, fields);
   setDoc(userDocRef(), fields, { merge: true }).catch(e => console.warn('Réglage :', e));
 }
-/**
- * Le chrono et le temps d'un jour, rien d'autre : ce qu'on range sans avoir pu relire le compte. La marque est à part :
- * au retour du serveur, cet appareil reprend ce qui a changé ailleurs au lieu de le croire écrit par lui.
- */
-function saveChrono(day) {
-  const patch = { chrono: state.chrono, updatedAt: new Date().toISOString(), clientId: `${CLIENT_ID}-chrono` };
-  if (state.time[day]) patch.time = { [day]: state.time[day] };
-  if (_account) _account = { ..._account, chrono: patch.chrono, ...(patch.time ? { time: { ..._account.time, ...patch.time } } : {}) };
-  setDoc(userDocRef(), patch, { merge: true }).catch(e => console.warn('Chrono :', e));
-}
 function saveDebounced() { dropStaleUndo(); clearTimeout(_saveTimer); _saveTimer = setTimeout(() => _doFirestoreSave(false), 900); }
 
 // Ne rien perdre si l'app passe en arrière-plan pendant la temporisation
@@ -4166,7 +4156,6 @@ const defis = createDefis({
   changed(soon) { if (soon) saveDebounced(); else saveNow(); render(); },
   undo() { const snap = snapshotState(); return msg => restoreSnapshot(snap, msg); },
   fresh: () => freshAccount(),
-  alone: day => saveChrono(day),
   current: () => _serverSynced || !!_saveTimer,
   dev: () => deviceId(),
   uid: () => (_loaded && currentUser ? currentUser.uid : ''),

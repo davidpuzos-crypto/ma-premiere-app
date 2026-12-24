@@ -244,7 +244,7 @@ async function pool(items, size, fn) {
 
 /**
  * fs : les fonctions de Firestore (doc, collection, query, where, orderBy, documentId, startAt, startAfter, endAt, limit,
- *      getDoc, getDocFromCache, getDocs, onSnapshot, setDoc, updateDoc, deleteDoc, writeBatch, serverTimestamp, deleteField, increment,
+ *      getDoc, getDocFromCache, getDocFromServer, getDocs, onSnapshot, setDoc, updateDoc, deleteDoc, writeBatch, serverTimestamp, deleteField, increment,
  *      arrayUnion, arrayRemove, getCountFromServer, FieldPath, Timestamp)
  * db : la base ; uid() : l'identifiant du compte connecté (ou null)
  */
@@ -273,9 +273,9 @@ export function createSocial({ fs: F, db, uid }) {
 
   /* ---------- Mon document privé ---------- */
 
-  async function loadMine() {
+  async function loadMine(fresh = false) {
     const id = me();
-    const snap = await F.getDoc(priv('main'));
+    const snap = await (fresh ? F.getDocFromServer : F.getDoc)(priv('main'));
     if (me() !== id) return mine;
     mine = cleanMine(snap.exists() ? snap.data() : {});
     mineOf = id;
@@ -419,7 +419,8 @@ export function createSocial({ fs: F, db, uid }) {
     await saveMine({ online: !!on });
     mine.online = !!on; mineOf = me();
   }
-  async function saveQuiet(on) { await saveMine({ quiet: !!on }); mine.quiet = !!on; mineOf = me(); }
+  /** « Garder pour moi » vaut tout de suite, sans attendre la réponse du serveur. */
+  async function saveQuiet(on) { if (mineOf === me()) mine.quiet = !!on; await saveMine({ quiet: !!on }); mine.quiet = !!on; mineOf = me(); }
   /** Je suis là : l'heure de ma fiche, rafraîchie de temps en temps. */
   const beat = () => F.updateDoc(F.doc(db, 'profiles', me()), { updatedAt: new Date(now()).toISOString() });
   /** Les membres actifs depuis dix minutes qui ont choisi de se montrer : [{ uid, name }]. */

@@ -249,7 +249,7 @@ export function createDue(ctx) {
     // Les jours choisis valent pour tout le Journal : les horaires des séances suivent
     const s = ctx.state();
     const next = { ...s, slots: s.slots.map(x => [...x]), pauses: d.pauses, extraDays: d.extraDays, sessions: d.sessions };
-    setWritingDays(next, d.writingDays);
+    setWritingDays(next, d.writingDays, s);
     placeExtras(next);
     const [n, rest] = p.is === 'ok' ? dayPace(p.perDay, p.perWeek, d.writingDays.length, fmt1) : [];
     closeModal('dueModal');

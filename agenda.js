@@ -90,7 +90,7 @@ export function setSlots(s, v, time, minutes, starting = false) {     // startin
 const dropped = new WeakMap();
 
 /** Les jours de la semaine où l'on écrit. L'horaire commun est celui du premier jour : on le relit après ce changement, sans toucher aux horaires choisis. */
-export function setWritingDays(s, days) {
+export function setWritingDays(s, days, memo = s) {
   const was = {};
   for (let i = 0; i < 7; i++) was[i] = slotOf(s, i);
   const had = new Set(s.writingDays);
@@ -98,9 +98,9 @@ export function setWritingDays(s, days) {
   // Un jour ajouté compte à partir d'aujourd'hui : les semaines passées ne sont pas rejugées (voir core.js, expects)
   const before = Array.isArray(s.daysFrom) ? s.daysFrom : [];
   const today = todayKey();
-  const gone = dropped.get(s) || {};
+  const gone = dropped.get(memo) || {};
   for (const d of had) if (!s.writingDays.includes(d)) gone[d] = { on: today, from: before[d] || '' };
-  dropped.set(s, gone);
+  dropped.set(memo, gone);
   const from = [0, 1, 2, 3, 4, 5, 6].map(d => (!s.writingDays.includes(d) ? '' : had.has(d) ? before[d] || ''
     : gone[d] && gone[d].on === today ? gone[d].from : today));
   s.daysFrom = from.some(Boolean) ? from : [];

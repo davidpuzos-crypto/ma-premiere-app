@@ -27,7 +27,7 @@ import { createSocial, KINDS, TAGS, LIMITS, SHOWN, ago, agoShort, cleanText } fr
 import { createEnsemble } from './ensemble.js';
 import { sayRoom } from './salons.js';
 
-const { doc, getDoc, setDoc, deleteDoc, collection, getDocs, query, orderBy, limit } = FS;
+const { doc, getDoc, getDocFromServer, setDoc, deleteDoc, collection, getDocs, query, orderBy, limit } = FS;
 
 const MAX_NOTES = 8;
 const LIST_TTL = 60000;       // la liste est relue au plus une fois par minute
@@ -274,7 +274,8 @@ export function createPromo(ctx) {
     if (sig === lastPublished) return true;
     try {
       if (chosen !== true) {
-        const [there] = await Promise.all([getDoc(ref(id)), v2() ? social.loadMine() : null]);
+        // Le serveur, pas la copie de l'appareil : hors ligne, elle peut montrer ce qu'on a caché ailleurs
+        const [there] = await Promise.all([getDocFromServer(ref(id)), v2() ? social.loadMine(true) : null]);
         if (uid() !== id || !me) return false;
         if (!there.exists()) { me = null; lastPublished = ''; notify(); return false; }        // promo quittée ailleurs : on ne recrée rien
         const quiet = there.data().week === '' || (v2() && social.state().quiet);
@@ -301,7 +302,7 @@ export function createPromo(ctx) {
     const id = uid();
     if (!id || !me || available !== true) return;
     try {
-      const [there] = await Promise.all([getDoc(ref(id)), v2() ? social.loadMine() : null]);
+      const [there] = await Promise.all([getDocFromServer(ref(id)), v2() ? social.loadMine(true) : null]);
       if (uid() !== id || !me || !there.exists()) return;
       const quiet = there.data().week === '' || (v2() && social.state().quiet);
       me = { ...me, week: quiet ? '' : week() };
@@ -367,6 +368,7 @@ export function createPromo(ctx) {
   /** Montrer son avancement, ou le garder pour soi : la question est posée à l'entrée, et la réponse se change ici. */
   let showing = null;
   let touched = false;      // la réponse a été touchée dans la fenêtre ouverte : elle fait foi
+  let ticked = false;       // « Joindre mon avancée » cochée par le Journal, pas par la personne
   function showProgress(v) {
     showing = v;
     document.querySelectorAll('#ppShow .seg-btn').forEach(b => {
@@ -414,9 +416,14 @@ export function createPromo(ctx) {
     if (joining && showing === null) { need('ppShow', 'Montrer votre avancement, ou le garder pour vous\u00A0? Choisissez, et c\'est fini.'); return; }
     if (accepting && joining && !$('ppCharter').checked) { need('ppCharterRow', 'Cochez cette case pour rejoindre la promo.'); return; }
     if (!joining) {
-      // Retirée depuis un autre appareil : « Enregistrer » ne la recrée pas
-      let gone = false;
-      try { gone = !(await getDoc(ref(uid()))).exists(); } catch { /* sans réponse, l'enregistrement le dira */ }
+      // Retirée depuis un autre appareil : « Enregistrer » ne la recrée pas. Sans réponse du serveur, rien ne s'écrit.
+      let gone;
+      try { gone = !(await getDocFromServer(ref(uid()))).exists(); }
+      catch (e) {
+        warn(e);
+        ui.toast(online() ? 'Impossible d\'enregistrer votre fiche pour le moment.' : 'Vous êtes hors ligne : la promo attend le réseau.', 'warn');
+        return;
+      }
       if (gone) {
         me = null; lastPublished = '';
         ui.closeModal('promoModal');
@@ -439,8 +446,9 @@ export function createPromo(ctx) {
       if (accepting && $('ppCharter').checked) me.cg = 1;
     }
     lastPublished = '';
+    // Noté avant la fiche, sans l'attendre : si l'appli se ferme avant la réponse, le choix n'est pas perdu
+    if (chosen && v2()) social.saveQuiet(showing === false).catch(warn);
     const ok = await publishNow(chosen);
-    if (ok && chosen && v2()) { try { await social.saveQuiet(showing === false); } catch (e) { warn(e); } }
     if (!ok) {
       me = before;
       ui.toast('Impossible d\'enregistrer votre fiche pour le moment.', 'warn');
@@ -453,6 +461,8 @@ export function createPromo(ctx) {
         if ((me.bio || '') !== social.state().bio) await social.saveBio(me.bio || '');
       } catch (e) { warn(e); }
     }
+    // Des chiffres désormais gardés pour soi ne partent pas avec un message préparé avant
+    if (keepsQuiet(me) && !keepsQuiet(before)) { $('promoStats').checked = false; ticked = false; }
     const go = wish;
     ui.closeModal('promoModal');
     notify();
@@ -615,13 +625,17 @@ export function createPromo(ctx) {
     $('promoSend').disabled = true;
     try {
       if (!await readyToWrite()) return;
+      if (ticked && $('promoStats').checked) {         // cochée d'avance : le choix a pu changer depuis, ou ailleurs
+        await refreshChoice();
+        if (keepsQuiet(me)) $('promoStats').checked = false;
+      }
       const s = ctx.stats();
       const stats = $('promoStats').checked ? { pct: s.pct, p: s.todayPages, streak: s.streak } : null;
       const p = await social.publish({ text, tag, stats, profile: myProfile() });
       input.value = '';
       tag = '';
       composing = false;
-      $('promoStats').checked = false;
+      $('promoStats').checked = ticked = false;
       if (document.activeElement === input) input.blur();
       renderComposer();
       addToFeed(p);
@@ -664,11 +678,13 @@ export function createPromo(ctx) {
 
   async function removeNote(index) {
     if (!me || !Array.isArray(me.notes) || !me.notes[index]) return;
+    const before = me;
     me = { ...me, notes: me.notes.filter((_, i) => i !== index) };
     lastPublished = '';
-    await publishNow();
+    const ok = await publishNow();
+    if (!ok && me) me = before;
     render();
-    ui.toast('Note retirée du fil.', '');
+    ui.toast(ok ? 'Note retirée du fil.' : 'Impossible de retirer la note pour le moment.', ok ? '' : 'warn');
   }
 
   /** Signaler une note partagée (les notes d'avant le fil). */
@@ -951,9 +967,10 @@ export function createPromo(ctx) {
     if (!el.value.trim()) {
       el.value = text;
       tag = t;
-      if (stats && !keepsQuiet(me)) {
-        $('promoStats').checked = true;
-        refreshChoice().then(() => { if (keepsQuiet(me)) $('promoStats').checked = false; });
+      if (stats) {
+        const box = $('promoStats');
+        box.checked = ticked = !keepsQuiet(me);
+        if (ticked) refreshChoice().then(() => { if (ticked && keepsQuiet(me)) box.checked = ticked = false; });
       }
     }
     composing = true;
@@ -2011,6 +2028,7 @@ export function createPromo(ctx) {
   onScreen(boardMoved);
   // Le champ « Publier » s'ouvre quand on y entre, se replie quand on en sort sans rien avoir écrit
   $('promoText').addEventListener('focus', () => compose(true));
+  $('promoStats').addEventListener('change', () => { ticked = false; });      // touchée : la réponse est la sienne
   // (au clic, et non à l'appui : la page ne bouge pas sous le doigt pendant le geste)
   document.addEventListener('click', e => { if (composing && !$('promoCompose').contains(e.target)) compose(false); });
 

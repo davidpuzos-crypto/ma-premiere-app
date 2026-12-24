@@ -391,7 +391,19 @@ export function writeBatch() {
 }
 export async function getDoc(ref) {
   if (window.__fbHang) await new Promise(() => {});
-  if (cfg().offline) { const e = new Error('offline'); e.code = 'unavailable'; throw e; }
+  if (cfg().offline) {
+    // Le vrai SDK rend alors la copie gardée par l'appareil ; il n'échoue que s'il n'en a pas. kept : cette copie
+    if (cfg().kept && cfg().kept[ref.path]) return cached(ref.path, cfg().kept[ref.path]);
+    const e = new Error('offline'); e.code = 'unavailable'; throw e;
+  }
+  checkRead('get', ref.path);
+  readFrom(ref.path);
+  return snap(ref.path, false, false);
+}
+/** Le serveur, ou rien : jamais la copie gardée. */
+export async function getDocFromServer(ref) {
+  if (window.__fbHang) await new Promise(() => {});
+  if (cfg().offline) { const e = new Error('Failed to get document from server.'); e.code = 'unavailable'; throw e; }
   checkRead('get', ref.path);
   readFrom(ref.path);
   return snap(ref.path, false, false);

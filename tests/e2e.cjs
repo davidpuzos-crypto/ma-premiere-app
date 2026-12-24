@@ -7350,11 +7350,14 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.clock.fastForward('30:00');            // l'ordinateur s'est endormi
     await page.waitForSelector('.toast >> text=Compter ce temps');
     assert.match(await says(), /Chrono en pause depuis 9 h 1[01]/);
+    await saved();
+    assert.equal(await page.evaluate(u => window.__fbStore.writes.filter(w => w.path === `users/${u}/thesis/main`).length, uid), 0, 'sans avoir relu le compte, rien ne s\'écrit');
+    // Le réseau revient : le compte est relu, rien n'y a bougé, la pause s'écrit
+    await page.evaluate(() => { window.__fbConfig.offline = false; window.dispatchEvent(new Event('online')); });
+    await page.clock.runFor('00:06');
     const d = await saved();
     assert.equal(d.chrono.at, 0);
     dfNear(dfTotal(d.time[DF_DAY]), 600, 'la veille n\'est pas comptée', 60);
-    const writes = await page.evaluate(u => window.__fbStore.writes.filter(w => w.path === `users/${u}/thesis/main`).map(w => Object.keys(w.data).sort().join()), uid);
-    assert.equal(writes[0], 'chrono,clientId,time,updatedAt', 'sans avoir relu le compte, on n\'écrit que le chrono et ce jour');
     // On reprend : la suite compte
     await page.click('#wrChrono');
     await page.clock.runFor('05:00');
@@ -10045,6 +10048,259 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForSelector('#sharePreview img', { timeout: 20000 });
     const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#shareActions [data-share="download"]')]);
     assert.equal(dl.suggestedFilename(), 'bingo-du-rapport.png');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  /* ------------------------------------------------------------ */
+  // Relecture de la 6.4.0 : le chrono hors ligne ou d'un autre jour, la date de rendu, le choix « pour moi »
+  const dfIci = (more = {}) => dfPlan(Object.assign({ daily: { on: true, since: '2026-12-10', where: 'ici', work: 0, rest: 0, sound: false, won: [] },
+    writer: { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true } } }, more));
+  /** Lance le chrono dans l'éditeur, écrit dix minutes, et attend l'enregistrement. */
+  const dfRun = async (page, day, saved, run = '10:00') => {
+    await openAgenda(page, day);
+    await page.click('#dfHero >> text=Lancer le chrono');
+    await page.waitForSelector('#wr:not(.hidden) .wr-text');
+    await page.clock.runFor(run);
+    await saved();
+  };
+  const dfWrites = (page, uid) => page.evaluate(u => window.__fbStore.writes.filter(w => w.path === `users/${u}/thesis/main`).length, uid);
+  const goOffline = page => page.evaluate(() => { window.__fbConfig = { ...window.__fbConfig, offline: true }; window.__fbStore.writes.length = 0; });
+  const goOnline = page => page.evaluate(() => { window.__fbConfig = { ...window.__fbConfig, offline: false }; window.dispatchEvent(new Event('online')); });
+
+  await test('Chrono hors ligne : ce que le téléphone a noté entre-temps reste, rien n\'est écrit d\'après une copie qui date', async () => {
+    for (const phone of ['ecrit', 'arrete']) {
+      const uid = `u_dfdeux${phone}`, key = `users/${uid}/thesis/main`;
+      const { ctx, page, saved } = await dfOpen(browser, uid, { plan: dfIci(), store: { [`users/${uid}/texts/c1`]: dfText } });
+      await dfRun(page, DF_DAY, saved);
+      // L'ordinateur perd le réseau et s'endort ; le téléphone écrit vingt minutes (ou arrête aussi le chrono)
+      await goOffline(page);
+      await page.evaluate(([k, how, day]) => {
+        const d = window.__fbStore.get(k);
+        const theirs = { ...d, clientId: 'telephone', updatedAt: new Date(Date.now() + 1000).toISOString(), time: { ...d.time, [day]: [25200, 26400] } };
+        if (how === 'arrete') theirs.chrono = null;
+        window.__fbStore.set(k, theirs);
+      }, [key, phone, DF_DAY]);
+      await page.clock.fastForward('30:00');
+      await page.waitForSelector('.toast >> text=Compter ce temps');
+      await saved();
+      assert.equal(await dfWrites(page, uid), 0, phone + ' : rien ne s\'écrit sans réseau');
+      await goOnline(page);
+      await page.clock.runFor('00:06');
+      const d = await saved();
+      if (phone === 'ecrit') {
+        assert.equal(d.chrono.at, 0, 'le chrono, resté en route, se met en pause');
+        dfNear(dfTotal(d.time[DF_DAY]), 1800, 'les vingt minutes du téléphone et les dix de l\'ordinateur', 60);
+      } else {
+        assert.equal(d.chrono || null, null, 'arrêté au téléphone : il le reste');
+        assert.deepEqual(d.time[DF_DAY], [25200, 26400], 'et son temps aussi');
+      }
+      assert.deepEqual(page._errors, []);
+      await ctx.close();
+    }
+  });
+
+  await test('Chrono : celui d\'hier, laissé en route ou en pause, ne barre pas le défi du jour', async () => {
+    const YEST = '2026-12-15';
+    // Laissé en route hier soir, page fermée ; ce matin une heure est écrite au téléphone
+    const uid = 'u_dfhier', key = `users/${uid}/thesis/main`;
+    const o = await dfOpen(browser, uid, { at: `${YEST}T20:00:00+01:00`, plan: dfIci(), store: { [`users/${uid}/texts/c1`]: dfText } });
+    const { page, saved } = o;
+    await dfRun(page, YEST, saved);
+    await page.goto(BASE + 'icon-192.png');
+    await page.clock.fastForward('13:00:00');
+    await page.evaluate(([k, day]) => {
+      const s = JSON.parse(localStorage.getItem('__fbstore'));
+      s[k] = { ...s[k], clientId: 'telephone', updatedAt: new Date(Date.now()).toISOString(), time: { ...s[k].time, [day]: [25200, 28800] } };
+      localStorage.setItem('__fbstore', JSON.stringify(s));
+    }, [key, DF_DAY]);
+    await page.goto(BASE + '#agenda');
+    await page.waitForSelector('#dfHero .df-dial');
+    await page.waitForSelector('.toast >> text=Compter ce temps');
+    assert.match(await o.says(), /Chrono arrêté à 20 h 10 : la page était fermée\./);
+    let d = await saved();
+    assert.equal(d.chrono || null, null, 'la journée d\'hier est finie : le chrono ne reste pas en pause');
+    dfNear(dfTotal(d.time[YEST]), 600, 'hier, dix minutes', 40);
+    assert.ok(d.daily.won.includes(DF_DAY), 'l\'heure de ce matin réussit le défi');
+    assert.deepEqual(page._errors, []);
+    await o.ctx.close();
+
+    // Mis en pause à la main ce matin, et le reste de l'heure écrit ailleurs : le défi est réussi quand même
+    const chrono = { day: DF_DAY, at: 0, off: Date.parse(`${DF_DAY}T08:50:00+01:00`), goal: 3600, where: 'ailleurs', work: 0, rest: 0, dev: 'autre' };
+    const p = await dfOpen(browser, 'u_dfpause', { plan: dfIci({ chrono, time: { [DF_DAY]: [25200, 28800] } }) });
+    await openAgenda(p.page, DF_DAY);
+    d = await p.saved();
+    assert.ok(d.daily.won.includes(DF_DAY), 'le chrono en pause ne l\'empêche pas');
+    assert.equal(d.chrono || null, null, 'et il n\'a plus rien à faire');
+    assert.deepEqual(p.page._errors, []);
+    await p.ctx.close();
+  });
+
+  await test('Chrono : « Reprendre » celui d\'une journée finie en lance un neuf, sans erreur', async () => {
+    const YEST = '2026-12-15';
+    const chrono = { day: YEST, at: 0, off: Date.parse(`${DF_DAY}T05:00:00+01:00`), goal: 3600, where: 'ailleurs', work: 0, rest: 0, dev: 'autre' };
+    const daily = { on: true, since: '2026-12-10', where: 'ailleurs', work: 0, rest: 0, sound: false, won: [] };
+    const { ctx, page, saved } = await dfOpen(browser, 'u_dfvieux', { at: `${DF_DAY}T07:00:00+01:00`, plan: dfPlan({ daily, chrono, time: { [YEST]: [72000, 72600] } }) });
+    await openAgenda(page, DF_DAY);
+    await page.click('#dfHero >> text=Reprendre');
+    const d = await saved();
+    assert.deepEqual(page._errors, []);
+    assert.equal(d.chrono.day, DF_DAY);
+    assert.ok(d.chrono.at > 0, 'un chrono d\'aujourd\'hui tourne');
+    dfNear(dfTotal(d.time[YEST]), 600, 'hier ne change pas');
+    await ctx.close();
+  });
+
+  await test('Chrono hors ligne : le temps visé passé pendant une courte veille, la page ouverte n\'est pas prise pour fermée et rien ne dépasse', async () => {
+    for (const how of ['ouverte', 'fermee']) {
+      const uid = `u_dfcourte${how}`;
+      const { ctx, page, saved } = await dfOpen(browser, uid, { plan: dfIci({ sessionMinutes: 20 }), store: { [`users/${uid}/texts/c1`]: dfText } });
+      await dfRun(page, DF_DAY, saved);
+      await goOffline(page);
+      await page.clock.runFor('08:00');            // 9 h 18
+      await page.clock.fastForward('05:00');       // une courte veille enjambe le temps visé (9 h 20)
+      await page.clock.runFor('12:00');            // la page reste ouverte, sans réseau
+      if (how === 'ouverte') {
+        await goOnline(page);
+        await page.clock.runFor('00:06');
+      } else {
+        await page.goto(BASE + 'icon-192.png');
+        await page.clock.fastForward('01:00:00');
+        await page.goto(BASE + '#agenda');
+        await page.waitForSelector('#dfHero .df-dial');
+      }
+      const d = await saved();
+      dfNear(dfTotal(d.time[DF_DAY]), 1200, how + ' : vingt minutes, pas plus', 20);
+      assert.equal(d.chrono || null, null, how);
+      assert.ok(d.daily.won.includes(DF_DAY), how);
+      assert.deepEqual(page._errors, []);
+      await ctx.close();
+    }
+  });
+
+  await test('Finir à temps : décocher puis recocher un jour ne pardonne pas les jours manqués', async () => {
+    const { ctx, page, saved } = await dfOpen(browser, 'u_dfrecoche', { plan: dfPlan({ deadline: '2027-03-01', daysFrom: [] }) });
+    const toggle = async () => {
+      await page.evaluate(() => window.openDue());
+      await page.click('#dueDays [data-du="wd"][data-v="1"]');
+      await page.click('#dueModal [data-du="save"]');
+      await page.waitForSelector('#dueModal.hidden', { state: 'attached' });
+      return saved();
+    };
+    let d = await toggle();
+    assert.deepEqual(d.writingDays, [2, 3, 4, 5]);
+    d = await toggle();
+    assert.deepEqual([d.writingDays, d.daysFrom], [[1, 2, 3, 4, 5], []], 'le lundi retrouve son passé');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  /** Un membre de la promo qui montre son avancement, inscrit par la fenêtre. */
+  const promoMember = async (browser, uid, name) => {
+    const { store } = feedStore();
+    const doc = clone(V1_DOC);
+    Object.assign(doc, { version: 2, trackedSince: addDays(TODAY, -20), activity: { [TODAY]: 1, [addDays(TODAY, -1)]: 1 } });
+    const o = await newPage(browser, { user: { uid, email: `${uid}@example.com` }, store: { [`users/${uid}/thesis/main`]: doc, ...store }, config: { promo: true, social: true } });
+    await o.page.goto(BASE);
+    await o.page.waitForSelector('#viewTabs:not(.hidden)');
+    await o.page.click('.sidebar [data-view="promo"]');
+    await o.page.click('#promoJoin >> text=Rejoindre la promo');
+    await o.page.waitForSelector('#promoModal:not(.hidden)');
+    await o.page.fill('#ppName', name);
+    await o.page.click('#ppShow [data-show="1"]');
+    await o.page.check('#ppCharter');
+    await o.page.click('#ppSave');
+    await o.page.waitForSelector('#promoModal.hidden', { state: 'attached' });
+    return o;
+  };
+  const openMine = async page => { await page.click('#promoMe >> text=/^Ma fiche$/'); await page.waitForSelector('#promoModal:not(.hidden)'); };
+
+  await test('Promo : « Joindre mon avancée » cochée d\'avance suit le choix « pour moi », fait ici ou ailleurs', async () => {
+    for (const where of ['ici', 'ailleurs']) {
+      const uid = `u_coche${where}`, key = `profiles/${uid}`;
+      const { ctx, page } = await promoMember(browser, uid, 'Case Cochée');
+      await page.evaluate(() => window.tellPromo());
+      await page.waitForSelector('#promoCompose.open');
+      assert.ok(await page.isChecked('#promoStats'), where + ' : cochée d\'avance');
+      if (where === 'ici') {
+        await openMine(page);
+        await page.click('#ppShow [data-show="0"]');
+        await page.click('#ppSave');
+        await page.waitForSelector('#promoModal.hidden', { state: 'attached' });
+        assert.equal(await page.isChecked('#promoStats'), false, 'ne reste pas cochée');
+      } else {
+        await page.waitForTimeout(300);
+        await page.evaluate(([k, u]) => {
+          window.__fbStore.set(k, { ...window.__fbStore.get(k), week: '', pct: 0, weekPages: 0, streak: 0, heat: {} });
+          window.__fbStore.set(`users/${u}/social/main`, { ...window.__fbStore.get(`users/${u}/social/main`), quiet: true });
+        }, [key, uid]);
+      }
+      await page.click('#promoSend');
+      await page.waitForFunction(u => Object.entries(window.__fbStore.all()).some(([k, v]) => /^posts\/[^/]+$/.test(k) && v.uid === u), uid);
+      assert.equal((await postsOf(page, uid))[0].st, undefined, where + ' : le message part sans chiffres');
+      assert.deepEqual(page._errors, []);
+      await ctx.close();
+    }
+  });
+
+  await test('Promo hors ligne : une copie qui date ne republie rien et ne recrée rien', async () => {
+    for (const path of ['cachee', 'quittee', 'fiche']) {
+      const uid = `u_horsligne${path}`, key = `profiles/${uid}`;
+      const { ctx, page } = await promoMember(browser, uid, 'Copie Ancienne');
+      const stale = await stored(page, key);
+      // Ailleurs, la fiche est cachée (ou retirée) ; cet appareil garde l'ancienne copie et perd le réseau
+      await page.evaluate(([k, u, how, stale]) => {
+        const mine = window.__fbStore.get(`users/${u}/social/main`);
+        if (how === 'quittee') window.__fbStore.del(k);
+        else {
+          window.__fbStore.set(k, { ...stale, week: '', pct: 0, weekPages: 0, streak: 0, heat: {} });
+          window.__fbStore.set(`users/${u}/social/main`, { ...mine, quiet: true });
+        }
+        window.__fbConfig = { ...window.__fbConfig, offline: true, kept: { [k]: stale, [`users/${u}/social/main`]: { ...mine, quiet: false } } };
+      }, [key, uid, path, stale]);
+      const after = await stored(page, key);
+      if (path === 'fiche') {
+        await openMine(page);
+        await page.fill('#ppBio', 'Histoire des ponts.');
+        await page.click('#ppSave');
+        await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Impossible d’enregistrer|Impossible d'enregistrer/.test(t.textContent)));
+      } else {
+        await page.click('.sidebar [data-view="these"]');
+        await page.click('#tdPrimary');
+        await page.waitForTimeout(5500);             // la publication automatique, quatre secondes après
+      }
+      assert.deepEqual(await stored(page, key), after, path + ' : la fiche du serveur ne change pas');
+      assert.deepEqual(page._errors.filter(e => !/offline|unavailable|server/i.test(e)), []);
+      await ctx.close();
+    }
+  });
+
+  await test('Promo hors ligne : une note qu\'on ne peut pas retirer reste, et le Journal le dit', async () => {
+    const uid = 'u_noteloin', key = `profiles/${uid}`;
+    const note = { d: TODAY, t: 'Plan refait, enfin.', p: 0 };
+    const profile = { v: 1, name: 'Note Gardée', field: '', year: 1, pct: 10, week: '', weekPages: 0, streak: 0, heat: {}, notes: [note], updatedAt: '2026-10-01T00:00:00.000Z' };
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'note@example.com' }, store: { [`users/${uid}/thesis/main`]: clone(V1_DOC), [key]: profile }, config: { promo: true } });
+    await page.goto(BASE);
+    await page.waitForSelector('#viewTabs:not(.hidden)');
+    await page.click('.sidebar [data-view="promo"]');
+    await page.waitForSelector('#promoFeed >> text=Plan refait, enfin.');
+    await page.evaluate(() => { window.__fbConfig = { ...window.__fbConfig, offline: true }; });
+    await page.click('#promoFeed >> text=Retirer');
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Impossible de retirer la note/.test(t.textContent)));
+    assert.ok(await page.isVisible('#promoFeed >> text=Plan refait, enfin.'), 'elle reste affichée');
+    assert.deepEqual((await stored(page, key)).notes, [note]);
+    await ctx.close();
+  });
+
+  await test('Promo : « Je le garde pour moi » est noté aussitôt, même si le serveur tarde à répondre', async () => {
+    const uid = 'u_tarde';
+    const { ctx, page } = await promoMember(browser, uid, 'Réseau Lent');
+    await openMine(page);
+    await page.waitForFunction(() => document.querySelector('#ppShow [data-show="1"]').getAttribute('aria-checked') === 'true');
+    await ctx.setOffline(true);             // les envois partent, les réponses n'arrivent pas
+    await page.click('#ppShow [data-show="0"]');
+    await page.click('#ppSave');
+    await page.waitForFunction(u => (window.__fbStore.get(`users/${u}/social/main`) || {}).quiet === true, uid);
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });

@@ -3143,6 +3143,7 @@ console.log('images.js : images des textes OK');
   assert.deepEqual(H.daysOf(at(N, '09:00'), at(N, '09:10'), s.chrono), [[N, 32400, 33000]], 'le lendemain matin est un autre jour');
   k = H.clockOf(base({ chrono: run({ at: at(D, '23:30'), goal: 10 * 3600 }) }), at(N, '09:00'));
   assert.deepEqual([k.phase, k.secs, k.since], ['over', 6.5 * 3600, at(N, '06:00')], 'à six heures, la nuit est finie');
+  assert.deepEqual([H.dayOver(run(), at(N, '05:59')), H.dayOver(run(), at(N, '06:00'))], [false, true], 'la journée d\'un chrono finit à six heures');
 
   // Page fermée, chrono oublié
   const c = run();

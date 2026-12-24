@@ -17,7 +17,7 @@ import { WEEK, WD_NAMES, WD_LETTERS, fillBlock, fmtDuration, fmtHour, sayDays, s
 import { timeFit } from './live.js';
 import {
   DAILY_CHOICES, WORK_CHOICES, REST_CHOICES, MILESTONES, cleanChrono, clockOf, secondsOn, settled, goalOf, wakeUp, weekOf,
-  nextMilestone, fmtClock, roomSecs,
+  nextMilestone, fmtClock, roomSecs, reachedAt, dayOver,
 } from './chrono.js';
 
 const NB = '\u00A0';
@@ -81,7 +81,9 @@ export function createDefis(ctx) {
   let readAt = 0;
   let reading = null;
   let again = 0;
+  let pending = null;        // une pause décidée sans avoir pu relire le compte : gardée ici, écrite après relecture
   const upToDate = () => Date.now() - readAt < 60000;
+  const mark = day => JSON.stringify([st().chrono, st().time[day] || null, isWon(day)]);
 
   /** Ce chrono attend d'être rangé sans que personne n'ait rien demandé. */
   function overdue(now) {
@@ -94,7 +96,7 @@ export function createDefis(ctx) {
   }
 
   /** Relit le compte sur le serveur, puis range. Sans réseau on attend ; seule l'absence dans l'éditeur se décompte tout
-      de suite, en n'écrivant que le chrono et ce jour : sinon ce qu'on écrit au retour ne serait pas compté. */
+      de suite, en mémoire : sinon ce qu'on écrit au retour ne serait pas compté. Rien ne s'écrit avant la relecture. */
   function readBack() {
     clearTimeout(again);
     if (reading) return;
@@ -102,28 +104,59 @@ export function createDefis(ctx) {
     reading = ctx.fresh().then(ok => {
       reading = null;
       if (ctx.uid() !== who) return;
-      if (ok === true) { readAt = Date.now(); wake(); render(); return; }
-      const w = wakeUp(st().chrono, Date.now(), seen(), ctx.dev());
-      if (ok === false && w.act === 'pause') { pauseAway(w.at, true); render(); return; }
-      again = setTimeout(() => { if (overdue(Date.now())) readBack(); }, 5000);
+      if (ok === true) {
+        readAt = Date.now();
+        const p = pending;
+        pending = null;
+        // Rien n'a changé ailleurs : la pause s'écrit. Sinon le compte relu a pris sa place, et il fait foi (un chrono
+        // qui y tourne encore est décompté par wake()).
+        if (p && mark(p.day) === p.mark) ctx.changed();
+        wake(); render(); return;
+      }
+      if (ok === false) {
+        const w = wakeUp(st().chrono, Date.now(), seen(), ctx.dev());
+        if (w.act === 'pause') { pauseAway(w.at, true); render(); }
+      }
+      again = setTimeout(() => { if (pending || overdue(Date.now())) readBack(); }, 5000);
     });
   }
 
-  /** Plus personne n'écrivait ici depuis « at » : le temps jusque-là est noté, le chrono attend, et le délai au bout
-      duquel il s'oublie ne part que du retour. alone : le compte n'a pas pu être relu, seuls le chrono et ce jour sont
-      enregistrés. */
+  /** Plus personne n'écrivait ici depuis « at » : le temps jusque-là est noté et le chrono attend ; le délai au bout duquel
+      il s'oublie ne part que du retour. Journée finie ou temps visé atteint : il s'arrête.
+      alone : le compte n'a pas pu être relu, rien ne s'écrit encore. */
   function pauseAway(at, alone) {
     const s = st();
     const was = { ...s.chrono };
-    keep(at);
-    s.chrono.at = 0;
-    s.chrono.off = Date.now();
-    const save = () => { if (alone) { ctx.alone(was.day); render(); } else ctx.changed(); };
+    const full = reachedAt(s, s.chrono);
+    keep(Math.min(at, full));
+    const save = () => {
+      if (alone && !upToDate()) { pending = { day: was.day, mark: mark(was.day) }; render(); } else ctx.changed();
+    };
+    if (full <= at) {                    // le temps visé était atteint avant qu'on parte : il s'est arrêté là
+      s.chrono = null;
+      const secs = secondsOn(s, was.day, full);
+      const won = !isWon(was.day) && secs >= minutesOf(was.day) * 60;
+      if (won) win(was.day);
+      save();
+      if (won) cheer(was.day); else toast(typo(`${said(secs)} d'écriture : c'est noté.`), 'success', { key: 'chrono' });
+      return;
+    }
+    const past = dayOver(was, Date.now());
+    if (past) s.chrono = null;
+    else { s.chrono.at = 0; s.chrono.off = Date.now(); }
     save();
     const d = new Date(at);
-    toast(typo(`Chrono en pause depuis ${fmtHour(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`)} : la page était fermée.`), '', {
+    const hm = fmtHour(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`);
+    toast(typo(`${past ? `Chrono arrêté à ${hm}` : `Chrono en pause depuis ${hm}`} : la page était fermée.`), '', {
       key: 'chrono', duration: 12000,
-      action: { label: 'Compter ce temps', fn: () => { const c = st().chrono; if (c && !c.at && c.day === was.day) { c.at = at; c.off = 0; ctx.set(seenKey(), String(Date.now())); save(); } } },
+      action: { label: 'Compter ce temps', fn: () => {
+        const c = st().chrono;
+        if (past && !c) st().chrono = cleanChrono({ ...was, at, off: 0 });
+        else if (c && !c.at && c.day === was.day) { c.at = at; c.off = 0; }
+        else return;
+        ctx.set(seenKey(), String(Date.now()));
+        save();
+      } },
     });
   }
 
@@ -145,6 +178,8 @@ export function createDefis(ctx) {
     if (inRoom()) { ctx.room.open(); return; }
     wake(true);
     settle();
+    // En pause, mais sa journée est finie ou son temps visé déjà fait : on en repart d'un neuf
+    if (s.chrono && !s.chrono.at && (dayOver(s.chrono, now) || secondsOn(s, s.chrono.day, now) >= s.chrono.goal)) s.chrono = null;
     if (s.chrono && !s.chrono.at) { s.chrono.at = now; s.chrono.off = 0; s.chrono.dev = ctx.dev(); }
     else if (!s.chrono) {
       const today = todayKey();
@@ -161,7 +196,9 @@ export function createDefis(ctx) {
     tune();
     ctx.changed();
     say('Chrono lancé.');
-    if (st().chrono.where === 'ici') { if (!ctx.writing()) ctx.write(); }
+    const c = st().chrono;
+    if (!c) return;
+    if (c.where === 'ici') { if (!ctx.writing()) ctx.write(); }
     else if (ctx.doc()) ctx.doc().go();
   }
 
@@ -285,9 +322,11 @@ export function createDefis(ctx) {
   function check() {
     const s = st();
     const today = todayKey();
-    if (!s.daily.on || s.chrono || isWon(today) || secondsOn(s, today, Date.now()) < minutesOf(today) * 60) return;
+    // En pause, le chrono n'empêche rien ; tant que le compte n'a pas été relu, rien ne s'écrit
+    if (!s.daily.on || pending || (s.chrono && s.chrono.at) || isWon(today) || secondsOn(s, today, Date.now()) < minutesOf(today) * 60) return;
     if (!ctx.current()) return;          // une copie qui date ne décide de rien
     win(today);
+    if (s.chrono && s.chrono.day === today) s.chrono = null;      // il n'a plus rien à faire
     ctx.changed(true);
     cheer(today);
   }
@@ -322,6 +361,7 @@ export function createDefis(ctx) {
     if (overdue(now)) {
       if (!upToDate()) {
         readBack();
+        beat(now);      // la page est ouverte : sans ce signe de vie, elle passerait bientôt pour fermée
         const end = clockOf(st(), now);
         if (wakeUp(c, now, seen(), ctx.dev()).act === 'keep' && (end.phase === 'done' || end.phase === 'over')) paint(end);
         timer = setTimeout(tick, 5000);
@@ -873,10 +913,10 @@ export function createDefis(ctx) {
   box.addEventListener('change', onSet);
   // Un champ que l'on règle n'est pas redessiné sous les doigts : la fenêtre se met à jour quand on en sort
   box.addEventListener('focusout', () => setTimeout(() => { if ($('dfSet')._late) renderSettings(); }, 0));
-  window.addEventListener('online', () => { if (ctx.uid() && overdue(Date.now())) readBack(); });
+  window.addEventListener('online', () => { if (ctx.uid() && (pending || overdue(Date.now()))) readBack(); });
   document.addEventListener('visibilitychange', () => {
     if (!ctx.uid()) return;
-    if (!document.hidden) { wake(); render(); } else { beat(Date.now()); tick(); }
+    if (!document.hidden) { wake(); render(); if (pending) readBack(); } else { beat(Date.now()); tick(); }
   });
   window.addEventListener('pagehide', () => { if (ctx.uid()) beat(Date.now()); });
 
@@ -892,6 +932,7 @@ export function createDefis(ctx) {
       clearTimeout(again);
       readAt = 0;
       reading = null;
+      pending = null;
       if (worker) worker.postMessage(-1);
       hold(false);
       phase = '';
