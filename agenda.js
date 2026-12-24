@@ -117,7 +117,8 @@ export function sayWhen(k, today = todayKey()) {
  *   others()                   les autres projets du compte : [{ name, deadline, words }]
  *   words()                    les mots du type d'écrit ; kindName, pauseName, pauseChoices()
  *   today()                    le geste principal du jour : { label, icon, go }
- *   log(mode, day, note)       ouvre « J'ai écrit » sur ce jour (note : le curseur dans la note) ; settings() ; deleteNote(day, i)
+ *   log(mode, day, note)       ouvre « J'ai écrit » sur ce jour (note : le curseur dans la note) ; settings() ; deleteNote(day, i) ;
+ *                              fixDay(day, pages) corrige le nombre de pages d'un jour
  *   deposits()                 l'avancée vient-elle de documents que l'on redépose ?
  *   ui                         esc, fmt1, typo, icon, toast, openModal, workBits, sectionLabel, download
  */
@@ -127,7 +128,7 @@ export function createAgenda(ctx) {
   let month = '';            // mois affiché, 'AAAA-MM'
   let day = '';              // jour choisi
   let half = false;          // les six derniers mois au lieu du mois
-  let form = '';             // ce qui est ouvert dans le jour choisi : 'date' | 'session'
+  let form = '';             // ce qui est ouvert dans le jour choisi : 'date' | 'session' | 'pages'
   let pausing = false;       // l'ajout d'une pause est ouvert
   let allNotes = false;
   let marks = new Map();     // { jour : [{ kind, text, time }] }
@@ -312,7 +313,11 @@ export function createAgenda(ctx) {
     if (!future) {
       // Ce qui a été fait
       const more = workBits(0, c.rework, c.cut);
-      if (c.written >= 0.05) rows.push(row(`<b>${fmt1(c.written)}${NB}p.</b>`, `${c.written >= 1.95 ? 'écrites' : 'écrite'}${more.length ? `<small>${esc(more.join(', '))}</small>` : ''}`, '', 'ag-done'));
+      if (form === 'pages') rows.push(`<li class="ag-row ag-edit"><form data-ag="pages-set">
+          <label class="form-label" for="agPages">Pages écrites ce jour-là</label>
+          <input type="text" id="agPages" class="form-control ag-pages" inputmode="decimal" autocomplete="off" value="${fmt1(Math.max(0, c.written))}" />
+          <div class="ag-links"><button type="submit" class="btn btn-dark btn-sm">Corriger</button>${link('form', 'Annuler')}</div></form></li>`);
+      else if (c.written >= 0.05) rows.push(row(`<b>${fmt1(c.written)}${NB}p.</b>`, `${c.written >= 1.95 ? 'écrites' : 'écrite'}${more.length ? `<small>${esc(more.join(', '))}</small>` : ''}`, link('form', 'Corriger', 'pages'), 'ag-done'));
       else if (more.length) rows.push(row(icon('pencil', 'ic-sm'), esc(cap(more.join(', '))), '', 'ag-done'));
       if (c.away) for (const x of c.away.by) rows.push(row(x.w >= 0.05 ? `<b>${fmt1(x.w)}${NB}p.</b>` : icon('pencil', 'ic-sm'), `${x.w >= 0.05 ? (x.w >= 1.95 ? 'écrites' : 'écrite') : 'Texte repris'}<small>${esc(x.name)}</small>`, '', 'ag-done'));
       if (c.secs >= 60 || c.won) rows.push(row(icon(c.won ? 'check' : 'clock', 'ic-sm'), `${c.secs >= 60 ? `${fmtDuration(Math.floor(c.secs / 60))} d'écriture` : 'Défi réussi'}${c.won && c.secs >= 60 ? '<small>défi réussi</small>' : ''}`, '', c.won ? 'ag-win' : ''));
@@ -413,7 +418,7 @@ export function createAgenda(ctx) {
     const today = todayKey();
     if (!day) day = today;
     if (!month) month = monthOf(day);
-    if (form && day < today) form = '';
+    if (form && form !== 'pages' && day < today) form = '';   // une date ou une séance ne s'ajoute pas au passé ; des pages s'y corrigent
     readMarks();
     const lead = $('agLead');
     if (lead) lead.textContent = typo(leadText());
@@ -487,8 +492,8 @@ export function createAgenda(ctx) {
     form: v => {
       form = v || '';
       render('day');
-      const f = $(form === 'date' ? 'agDateName' : 'agSesTime');
-      if (form && f) f.focus({ preventScroll: true });
+      const f = $(form === 'date' ? 'agDateName' : form === 'pages' ? 'agPages' : 'agSesTime');
+      if (form && f) { f.focus({ preventScroll: true }); if (form === 'pages') f.select(); }
     },
     go: () => ctx.today().go(),
     log: v => ctx.log('write', day, v === 'note'),
@@ -568,6 +573,14 @@ export function createAgenda(ctx) {
     const f = e.target;
     e.preventDefault();
     const s = st();
+    if (f.dataset.ag === 'pages-set') {
+      const v = parseFloat($('agPages').value.replace(',', '.'));
+      if (!(v >= 0)) { toast('Indiquez un nombre de pages.', 'warn'); return; }
+      form = '';
+      ctx.fixDay(day, Math.min(999, Math.round(v * 10) / 10));
+      render('day');
+      return;
+    }
     if (f.dataset.ag === 'date-add') {
       const n = $('agDateName').value.trim();
       if (!n) { $('agDateName').focus(); return; }

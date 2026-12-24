@@ -125,7 +125,7 @@ export function wordsFor(type) {
   return {
     ...w, type: t, dl, reader,
     // Les libellés composés, écrits ici une fois pour toutes (ils servent tels quels dans la page)
-    marginDl: `Marge avant ${dl.the}`,
+    marginDl: `Temps pour relire avant ${dl.the}`,
     dlN: dl.N,
     sentTo: reader.sentTo,
     sendPages: reader.sendPages,

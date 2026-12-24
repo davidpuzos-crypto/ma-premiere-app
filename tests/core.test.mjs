@@ -150,6 +150,48 @@ assert.equal(fcDone.status, 'done');
 const fcOver = C.forecast({ deadline: '2026-11-01', marginDays: 0 }, { total: 10, written: 2 }, '2026-11-25');
 assert.equal(fcOver.status, 'overdue');
 
+// Pas de verdict sans recul : ni date de fin, ni rythme annoncé, seulement ce qu'il faut tenir
+{
+  const today = '2026-11-25';
+  const T = { total: 150, written: 10 };
+  const st = (days, pages, more = {}) => ({ trackedSince: C.addDays(today, -(days - 1)), activity: { [C.addDays(today, -1)]: pages }, deadline: '2027-11-30', writingDays: [1, 2, 3, 4, 5], ...more });
+  const early = C.forecast(st(4, 10), T, today);
+  assert.deepEqual([early.pace.basis, early.status, early.projectedEnd, early.velocity, early.margin], ['early', 'nopace', null, 0, null], 'dix pages le quatrième jour ne font pas une prévision');
+  assert.ok(Math.abs(early.perWeek - 2.8) < 0.01, 'mais on dit ce qu\'il faut tenir, 140 pages en cinquante semaines : ' + early.perWeek);
+  assert.equal(C.forecast({ ...st(4, 10), deadline: null }, T, today).status, 'none');
+  assert.equal(C.forecast(st(13, 10), T, today).pace.basis, 'early', 'treize jours : pas encore');
+  assert.equal(C.forecast(st(14, 10), T, today).pace.basis, 'recent', 'deux semaines et quelques pages : oui');
+  assert.equal(C.forecast(st(14, 2), T, today).pace.basis, 'early', 'deux semaines, mais deux pages seulement');
+  assert.equal(C.forecast(st(28, 2), T, today).pace.basis, 'recent', 'un mois : on a le recul, même en écrivant peu');
+  // Qui a donné sa date de début a déjà un rythme moyen
+  assert.equal(C.forecast(st(4, 10, { startDate: '2026-03-01' }), { total: 150, written: 60 }, today).pace.basis, 'average');
+  assert.equal(C.forecast(st(4, 10, { startDate: '2026-11-15' }), { total: 150, written: 60 }, today).pace.basis, 'early', 'commencé il y a dix jours : trop court pour une moyenne');
+}
+// Le temps gardé pour relire suit le temps qui reste, sans dépasser l'usage du type d'écrit
+{
+  const today = '2026-11-25';
+  const proof = (left, more = {}) => C.proofDays({ deadline: C.addDays(today, left), ...more }, today);
+  assert.deepEqual([proof(400), proof(105), proof(50), proof(20), proof(4), proof(0), proof(-9)], [21, 21, 10, 4, 0, 0, 0]);
+  assert.deepEqual(['these', 'memoire', 'rapport', 'livre', 'autre'].map(workType => proof(400, { workType })), [21, 14, 7, 21, 7]);
+  assert.equal(proof(400, { marginDays: 42 }), 42, 'réglé à la main : respecté');
+  assert.equal(proof(400, { marginDays: 0 }), 0);
+  assert.equal(proof(20, { marginDays: 42 }), 4, 'réglé à la main, mais plus long que ce qui reste : on garde ce qui est possible');
+  assert.equal(C.proofDays({}, today), 0, 'sans échéance');
+  // Un rapport de 25 pages à rendre dans vingt jours : un rythme tenable, pas « 54 pages par jour »
+  const court = C.forecast({ workType: 'rapport', deadline: C.addDays(today, 20), writingDays: [1, 2, 3, 4, 5] }, { total: 25, written: 0 }, today);
+  assert.deepEqual([court.proof, court.writingEnd, court.status], [4, '2026-12-11', 'nopace']);
+  assert.ok(court.dailyGoal <= 2.5, 'objectif du jour : ' + court.dailyGoal);
+}
+// Le retard se dit par rapport à la date affichée ; mordre sur la relecture n'est pas être en retard
+{
+  const today = '2026-11-25';
+  const base = { trackedSince: '2026-10-01', activity: { '2026-11-21': 14, '2026-11-01': 14 }, writingDays: [1, 2, 3, 4, 5] };   // fin estimée : 19 février 2027
+  const at = deadline => { const f = C.forecast({ ...base, deadline, marginDays: 14 }, { total: 150, written: 100 }, today); return [f.status, f.margin, f.slack, f.late]; };
+  assert.deepEqual(at('2027-04-05'), ['ontrack', 31, 45, false]);
+  assert.deepEqual(at('2027-02-26'), ['behind', -7, 7, false], 'à temps, avec une semaine pour relire au lieu de deux');
+  assert.deepEqual(at('2027-01-29'), ['behind', -35, -21, true], 'trois semaines de retard sur le dépôt, pas cinq');
+}
+
 // Rétroplanning : intro & conclusion à la fin
 const chs = [
   { id: 'a', title: 'Introduction générale', remaining: 10 },
@@ -452,7 +494,8 @@ console.log('visuals.js : dessins OK');
   assert.equal(moods({ status: 'done' }), 'done');
   assert.equal(moods({ status: 'behind', margin: -40, paused: true }), 'paused', 'en pause, on ne parle pas de retard');
   assert.equal(moods({ status: 'nopace', hasEnd: false }), 'none');
-  assert.equal(moods({ status: 'behind', margin: -40, basis: 'early' }), 'early', 'les premiers jours, l\'estimation reste modeste');
+  assert.equal(moods({ status: 'nopace', hasEnd: false, basis: 'early' }), 'early', 'les premiers jours, le Journal observe');
+  assert.equal(moods({ status: 'behind', margin: -9, tight: true }), 'tight', 'à temps, mais juste');
   assert.equal(moods({ status: 'ontrack', margin: 90 }), 'ahead_big');
   assert.equal(moods({ status: 'ontrack', margin: 12 }), 'ahead');
   assert.equal(moods({ status: 'ontrack', margin: 0 }), 'exact');
@@ -1839,7 +1882,7 @@ console.log('live.js : suivi en direct OK');
   assert.equal(th.dl.date, 'date de dépôt');
   assert.equal(th.reader.sentLabel, 'Chez la direction');
   assert.equal(th.reader.sendPages, 'Envoyer mes pages à ma direction');
-  assert.equal(th.marginDl, 'Marge avant le dépôt');
+  assert.equal(th.marginDl, 'Temps pour relire avant le dépôt');
   // Chaque type a tous les mots, et aucun mot de thèse là où il n'a rien à faire
   const keys = Object.keys(th);
   for (const t of Wk.WORK_TYPES) {
@@ -1855,7 +1898,7 @@ console.log('live.js : suivi en direct OK');
   assert.equal(Wk.wordsFor('memoire').dl.n, 'rendu');
   assert.equal(Wk.wordsFor('rapport').reader.my, 'mon tuteur ou ma tutrice');
   assert.equal(Wk.wordsFor('livre').dl.the, 'l\'échéance');
-  assert.equal(Wk.wordsFor('livre').marginDl, 'Marge avant l\'échéance');
+  assert.equal(Wk.wordsFor('livre').marginDl, 'Temps pour relire avant l\'échéance');
 
   // Activités : la thèse garde sa liste, à l'identique ; les autres ont la leur, sans genre inconnu de core.js
   assert.deepEqual(Wk.kindChoices('these', C.ENTRY_KINDS).map(x => x[1]),

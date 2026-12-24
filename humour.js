@@ -493,13 +493,13 @@ export function streakLine(n) {
 export const PROGNOSIS = {
   none: [
     'Le pronostic attend vos premières pages. Lui aussi sait procrastiner.',
-    'Pas encore de date : il faut au moins une page pour faire une règle de trois.',
-    'Une page notée, et le Journal ose une date. Pas avant : il a sa déontologie.',
+    'Pas encore de date : il faut un peu de suivi pour faire une règle de trois.',
+    'Deux semaines de suivi, et le Journal osera une date. Pas avant : il a sa déontologie.',
   ],
   early: [
-    'Première estimation. À lire comme un résumé de colloque : avec bienveillance.',
     'Quelques jours de données, c\'est mince. On a vu des articles publiés avec moins.',
-    'Estimation de début de suivi : elle se précise à chaque page, comme une problématique.',
+    'Pronostic en préparation. Comme un résumé de colloque, il arrivera juste à temps.',
+    'Les premiers jours, le Journal observe et ne juge pas. Profitez-en : au doctorat, c\'est rare.',
   ],
   done: [
     'Dernière page écrite. Il reste la bibliographie, mais ça, personne ne le compte.',
@@ -536,6 +536,10 @@ export const PROGNOSIS = {
   ],
   exact: [
     'Pile à l\'heure. Les astres ou la méthode, on ne saura jamais.',
+  ],
+  tight: [
+    'À temps, de justesse. La relecture se fera dans le train, comme les meilleures.',
+    'Vous arrivez à l\'heure, mais essoufflé·e. Un peu plus chaque semaine, et la relecture respire.',
   ],
   behind_small: [
     'Quelques jours de retard : à l\'échelle d\'une thèse, une note de bas de page.',
@@ -576,8 +580,8 @@ export const PROGNOSIS = {
 /* Hors thèse : ces phrases s'ajoutent à celles qui valent pour tout le monde, pour que chaque registre en ait. */
 const PROGNOSIS_MORE = {
   early: [
-    'Première estimation : elle vaut ce que valent quelques jours de suivi. Elle se précise à chaque page.',
-    'Début de suivi : la date va bouger. C\'est son métier.',
+    'Les premiers jours, le Journal observe et ne juge pas. Écrivez, il prend des notes.',
+    'Une page ne fait pas un rythme. Deux semaines, si : le pronostic arrive.',
   ],
   done: ['Dernière page écrite. Prenez une minute : ça n\'arrive pas tous les jours.'],
   overdue: ['La date prévue est passée. Une date, ça se déplace ; un texte, ça s\'écrit toujours page par page.'],
@@ -594,17 +598,18 @@ const PROGNOSIS_MORE = {
 
 /**
  * Les registres qui conviennent à la situation.
- * c : { status, basis, hasEnd, paused, margin, daysToEnd, gainToday, velocity, trend }
+ * c : { status, basis, hasEnd, paused, margin, tight, daysToEnd, gainToday, velocity, trend }
  *   status    'done' | 'overdue' | 'ontrack' | 'behind' | 'nopace' | 'none'
- *   margin    jours d'avance (positif) ou de retard (négatif) sur la fin de rédaction visée
+ *   margin    jours d'avance (positif) ou de retard (négatif)
+ *   tight     on arrive avant l'échéance, mais en mordant sur le temps gardé pour relire
  *   daysToEnd jours d'ici la fin estimée
  *   trend     évolution du rythme en quatre semaines (pages par semaine), ou null
  */
 export function prognosisMoods(c) {
   if (c.status === 'done') return ['done'];
   if (c.paused) return ['paused'];
-  if (!c.hasEnd) return ['none'];
   if (c.basis === 'early') return ['early'];
+  if (!c.hasEnd) return ['none'];
   // Le jour où l'on a écrit, on fête : pas de remarque sur le retard
   const happy = c.gainToday > 0;
   const moods = happy ? ['gain'] : [];
@@ -612,7 +617,7 @@ export function prognosisMoods(c) {
   if (c.status === 'ontrack') moods.push(c.margin >= 60 ? 'ahead_big' : c.margin > 0 ? 'ahead' : 'exact');
   else if (!happy) {
     if (c.status === 'overdue') moods.push('overdue');
-    else if (c.status === 'behind') moods.push(-c.margin <= 30 ? 'behind_small' : -c.margin <= 180 ? 'behind' : 'behind_far');
+    else if (c.status === 'behind') moods.push(c.tight ? 'tight' : -c.margin <= 30 ? 'behind_small' : -c.margin <= 180 ? 'behind' : 'behind_far');
     else moods.push(c.daysToEnd > 1095 ? 'far' : 'free');
   }
   if (c.trend != null && c.velocity > 0) {

@@ -193,6 +193,10 @@ select.form-control, .docx-settings select, .dx-map select, .wr-style {
 .stepper button:hover { background: var(--paper-2); }
 .stepper input { width: 74px; text-align: center; border: none; border-left: 1px solid var(--line-2); border-right: 1px solid var(--line-2); font-size: 1.4rem; font-weight: 600; background: transparent; padding: 7px 0; }
 .stepper input:focus { outline: none; background: var(--saf-50); }
+.stepper + .form-hint:empty { display: none; }
+.when-acts { display: grid; gap: 8px; }
+.total-input { max-width: 140px; font-size: 1.3rem; font-weight: 600; }
+.ag-pages { max-width: 120px; }
 .spinner { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--teal-600); animation: spin .8s linear infinite; margin: 0 auto; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .spacer { flex: 1; }
@@ -358,6 +362,9 @@ body.no-plan .fab { display: none !important; }
 .hero-figure { font-size: 3.9rem; font-weight: 600; line-height: 1; letter-spacing: -.03em; font-variant-numeric: proportional-nums; white-space: nowrap; }
 .hero-pages { color: var(--cream-2); }
 .hero-pages b { font-weight: 600; color: var(--cream); }
+/* Un nombre qui se touche pour le changer : souligné de points, partout pareil (le total ici, les objectifs dans le plan) */
+.num-edit { padding: 0; border: 0; border-bottom: 1px dotted currentColor; background: none; font: inherit; color: inherit; cursor: pointer; }
+.num-edit:hover { color: var(--cream); }
 .level { margin-top: 12px; }
 .level-track { position: relative; height: 8px; border-radius: 4px; background: rgba(240,174,60,.22); overflow: hidden; }
 .level-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; min-width: 8px; border-radius: 4px; background: var(--saf-400); transition: width .9s var(--ease); }
@@ -384,7 +391,10 @@ body.no-plan .fab { display: none !important; }
 @keyframes bump { 30% { color: var(--cream); } }
 .dl-verdict.warn, .dl-verdict.late { color: var(--saf-300); font-weight: 600; }
 .dl-set input { display: block; width: min(100%, 210px); margin: 5px 0 6px; padding: 8px 10px; border: 1px solid transparent; border-radius: 7px; background: var(--cream); color: var(--ink); font-size: 1rem; font-weight: 400; letter-spacing: 0; }
-.dl-set input:focus { outline: 2px solid var(--saf-400); outline-offset: 1px; }
+.dl-set input:focus, .dl-set select:focus { outline: 2px solid var(--saf-400); outline-offset: 1px; }
+.fact-v.dl-month { display: flex; flex-wrap: wrap; gap: 6px; margin: 5px 0 6px; }
+.dl-ok { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 2px; }
+.dl-month select { min-width: 0; padding: 8px 6px; border: 1px solid transparent; border-radius: 7px; background: var(--cream); color: var(--ink); font-size: 1rem; font-weight: 400; letter-spacing: 0; }
 
 /* « Détail » : la vélocité semaine après semaine, et la règle de calcul */
 .pace-detail { margin-top: 16px; padding-top: 18px; border-top: 1px solid var(--on-dark); font-size: var(--f-sm); line-height: 1.5; color: var(--cream-2); }
@@ -538,7 +548,8 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .is-current > .chapter-header .pg-btn.plus:hover, .subsection.is-current .pg-btn.plus:hover { background: var(--saf-500); }
 .pages-input, .target-input { width: calc(var(--c, 2) * 1ch + 8px); padding: 3px; border: 1px solid transparent; border-radius: 5px; background: transparent; font-variant-numeric: tabular-nums; }
 .pages-input { font-weight: 600; color: var(--ink); text-align: right; }
-.target-input { color: var(--ink-3); text-align: left; }
+.target-input { color: var(--ink-3); text-align: left; text-decoration: underline dotted var(--ink-3); text-underline-offset: 3px; }
+.target-input:focus { text-decoration: none; }
 /* Le champ prend la largeur exacte de son nombre : « 41 / 45 p. » s'espace comme une phrase (ailleurs, la largeur est estimée) */
 @supports (field-sizing: content) { .pages-input, .target-input { width: auto; min-width: 17px; field-sizing: content; } }
 .pages-input:hover, .target-input:hover { border-color: var(--line-2); }
@@ -624,6 +635,8 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .ob-here > .ic { color: var(--ink); }
 .ob-gdoc { display: block; margin-top: 12px; text-align: left; }
 .empty-state p.ob-or { margin: 26px 0 10px; font-weight: 600; color: var(--ink); }
+.ob-total { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; margin: 0 0 12px; color: var(--ink-2); }
+.ob-total input { width: 84px; padding: 7px 8px; text-align: center; border: 1px solid var(--line-2); border-radius: 7px; background: var(--card); }
 .ob-choices { display: flex; flex-wrap: wrap; gap: 8px; }
 .ob-choices .btn { font-weight: 400; }
 .ob-link { display: block; margin-top: 14px; }
@@ -1576,7 +1589,11 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   body.fab-hidden .fab, body:is(.view-promo, .view-agenda) .fab { opacity: 0; transform: translateY(16px); pointer-events: none; }
   body.has-ios-banner .fab { bottom: calc(150px + env(safe-area-inset-bottom)); }
   #toastBox { left: 50%; bottom: calc(134px + env(safe-area-inset-bottom)); width: calc(100vw - 24px); max-width: none; align-items: stretch; }
+  /* Au plus bas quand le bouton flottant n'est pas là : plus haut, le message couvrirait le bouton du jour */
+  body:is(.fab-hidden, .no-plan, .view-promo, .view-agenda):not(.has-ios-banner) #toastBox { bottom: calc(74px + env(safe-area-inset-bottom)); }
   body.signed-out #toastBox { bottom: 20px; }
+  /* Une fenêtre s'ouvre par le bas : le message passe en haut, il cacherait son titre ou ses boutons */
+  body:has(.modal-overlay:not(.hidden)) #toastBox { top: calc(12px + env(safe-area-inset-top)); bottom: auto; }
   html.kb #toastBox { top: calc(var(--vv-top, 0px) + 60px); bottom: auto; }        /* en haut : en bas, il couvrirait le champ où l'on écrit */
   .toast { max-width: none; }
   .colophon { padding: 28px 16px 18px; }
@@ -1729,7 +1746,7 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   /* Champs de saisie : 16 px au moins, sinon l'iPhone agrandit toute la page au moment d'écrire */
   .form-control, .cal-alarm .form-control, .cal-inline.form-control, .gdoc-row .form-control,
   .add-row .add-input, .add-row.sub .add-input, .pages-ctl .pages-input, .pages-ctl .target-input, .dl-set input,
-  .docx-settings input, .docx-settings select, .dx-target input, .dx-map select, .ob-type-row input { font-size: 16px; }
+  .docx-settings input, .docx-settings select, .dx-target input, .dx-map select, .ob-type-row input, .ob-total input, .dl-set select { font-size: 16px; }
   .bingo-cell { min-height: 88px; padding: 10px 6px; font-size: var(--f-sm); line-height: 1.25; }
 
   .onboarding p.ob-lead { margin-bottom: 14px; }

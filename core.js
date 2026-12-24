@@ -409,13 +409,15 @@ const PACE_HALF_LIFE = 56;   // demi-vie de la mémoire, en jours, quand on écr
 const PACE_HALF_MAX = 224;   // demi-vie la plus longue, quand on écrit peu
 const PACE_PAGES = 30;       // pages qu'on cherche à garder « en mémoire »
 const PACE_PRIOR = 28;       // poids, en jours, du rythme d'avant le suivi au premier jour
+export const PACE_DAYS = 14; // jours de suivi avant d'annoncer une date de fin…
+const PACE_FEW = 4;          // … s'ils contiennent au moins ces pages ; sinon, le double
 
 /**
  * Rythme d'écriture (pages par jour calendaire).
  *  forecast : le rythme retenu pour le pronostic (moyenne pondérée décrite ci-dessus)
  *  basis    : 'recent'  d'après les pages notées ces dernières semaines
  *             'average' surtout d'après le rythme moyen depuis la date de début (suivi encore jeune)
- *             'early'   premiers jours de suivi, estimation provisoire
+ *             'early'   pas encore assez de recul : ni rythme, ni date à annoncer
  *             'none'    rien pour l'estimer
  *  recent   : moyenne brute des 28 derniers jours (ou depuis le début du suivi)
  *  half     : demi-vie de la mémoire utilisée (jours)
@@ -478,9 +480,23 @@ export function pace(state, today, written) {
     }
   }
   const forecast = m.wd > 0 ? Math.max(0, m.wp / m.wd) : 0;
+  // Assez de recul pour annoncer une date ? Deux semaines de suivi et quelques pages, ou un mois ; ou bien les pages
+  // d'avant, quand on sait depuis quand on écrit. Sinon (« early »), une seule page déplacerait la fin de plusieurs mois.
+  const enough = tracked >= PACE_DAYS * 2 || (tracked >= PACE_DAYS && m.wp >= PACE_FEW);
+  const known = before > 0 && startDays >= PACE_DAYS;
   let basis = 'none';
-  if (forecast > 0) basis = n0 > m.wd - n0 ? 'average' : tracked < 14 ? 'early' : 'recent';
+  if (forecast > 0) basis = known && (n0 > m.wd - n0 || !enough) ? 'average' : enough ? 'recent' : 'early';
   return { recent, recentWindow: win, tracked, average, forecast, basis, half: Math.round(m.half), pages: Math.max(0, m.wp) };
+}
+
+/* Jours gardés pour relire avant l'échéance, tant que la personne ne les a pas réglés : un cinquième du temps qui reste,
+   sans dépasser ce que demande ce type d'écrit. À trois semaines d'un rendu, on en garde quatre jours, pas vingt et un.
+   Un temps réglé à la main, mais plus long que ce qui reste, ne peut plus être tenu : on revient au même calcul. */
+const PROOF_DAYS = { these: 21, memoire: 14, rapport: 7, livre: 21, autre: 7 };
+export function proofDays(state, today) {
+  const left = state.deadline ? diffDays(today, state.deadline) : 0;
+  if (Number.isFinite(state.marginDays) && (state.marginDays < left || !state.deadline)) return state.marginDays;
+  return Math.max(0, Math.min(PROOF_DAYS[state.workType] || PROOF_DAYS.these, Math.floor(left / 5)));
 }
 
 /** Date à laquelle la dernière page serait écrite, à ce rythme (pages par jour) ; les périodes sans rédaction à venir la repoussent. */
@@ -544,6 +560,10 @@ export function spanWords(days) {
  *   gainToday    jours gagnés sur la date de fin grâce aux pages d'aujourd'hui (0 si rien écrit)
  *   gainPerPage  jours que ferait gagner une page de plus aujourd'hui
  *   missing      pages par semaine qui manquent pour arriver à l'heure (0 si l'on y est)
+ *   proof        jours gardés pour relire : la fin de rédaction visée (writingEnd) est l'échéance moins ces jours
+ *   margin       jours d'avance (positif) ou de retard sur la fin de rédaction visée
+ *   slack, late  les mêmes sur l'échéance elle-même : c'est ce qu'on dit à l'écran, où les deux dates se lisent côte à côte
+ * Sans assez de recul (pace.basis 'early'), il n'y a ni date de fin, ni rythme, ni verdict : seulement ce qu'il faut tenir.
  *   pause        la période sans rédaction en cours aujourd'hui ({ from, to, kind }), ou null
  */
 export function forecast(state, totals, today) {
@@ -556,12 +576,15 @@ export function forecast(state, totals, today) {
     deadline: state.deadline || null,
     writingEnd: null, daysLeft: null, writingDaysLeft: null,
     perWritingDay: null, perWeek: null,
-    projectedEnd: null, status: 'none', margin: null,
+    projectedEnd: null, status: 'none', margin: null, slack: null, late: false, proof: 0,
     dailyGoal: 1, goalIsAuto: true,
-    velocity: p.forecast * 7, trend: null, gainToday: 0, gainPerPage: null, missing: 0,
+    velocity: 0, trend: null, gainToday: 0, gainPerPage: null, missing: 0,
     pause: pauseOn(state.pauses, today),
   };
-  res.projectedEnd = endAt(state, today, remaining, p.forecast);
+  if (p.basis !== 'early') {
+    res.velocity = p.forecast * 7;
+    res.projectedEnd = endAt(state, today, remaining, p.forecast);
+  }
   if (res.projectedEnd) {
     // Ce que change une page : le même calcul, avec une page de plus aujourd'hui, puis sans les pages d'aujourd'hui
     const day = Number(state.activity && state.activity[today]) || 0;
@@ -581,8 +604,8 @@ export function forecast(state, totals, today) {
   }
   if (total > 0 && remaining <= 0) res.status = 'done';
   if (state.deadline) {
-    const margin = Number.isFinite(state.marginDays) ? state.marginDays : 21;
-    res.writingEnd = addDays(state.deadline, -margin);
+    res.proof = proofDays(state, today);
+    res.writingEnd = addDays(state.deadline, -res.proof);
     res.daysLeft = diffDays(today, res.writingEnd) + 1;
     res.writingDaysLeft = countWritingDays(today, res.writingEnd, state.writingDays, state.pauses);
     if (res.status !== 'done') {
@@ -596,7 +619,10 @@ export function forecast(state, totals, today) {
         if (!res.projectedEnd) res.status = 'nopace';
         else {
           res.margin = diffDays(res.projectedEnd, res.writingEnd);
-          res.status = res.margin >= 0 ? 'ontrack' : 'behind';
+          // Un ou deux jours pris sur trois semaines de relecture ne font pas un retard
+          res.status = res.margin >= -Math.floor(res.proof / 5) ? 'ontrack' : 'behind';
+          res.slack = diffDays(res.projectedEnd, state.deadline);
+          res.late = res.slack < 0;
         }
       }
     }
