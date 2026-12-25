@@ -405,6 +405,10 @@ body.wr-focus .wr-status:is(:hover, :focus-within) > * { opacity: 1; }
 .wr-parts input { flex: none; width: 18px; height: 18px; margin-top: 2px; accent-color: var(--teal-600); }
 .wr-parts small { display: block; font-size: var(--f-sm); color: var(--ink-3); }
 .wr-opts:has(input[value="split"]:not(:checked)) .wr-parts { display: none; }
+/* « Tout remplacer » : les passages, sous le nom de leur texte */
+.wr-find [data-find="all"] { gap: .28em; }
+.wr-parts .wr-rep-h { padding: 10px 0 2px; border-top: none; font-size: var(--f-sm); font-weight: 600; color: var(--ink-2); }
+.wr-parts .wr-rep-h + li { border-top: none; }
 .wr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
 .wr-grid .form-group:last-child { grid-column: 1 / -1; }
 .wr-check { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 10px; font-size: var(--f); line-height: 1.4; cursor: pointer; }

@@ -8,7 +8,7 @@
    ensemble, sans qu'un passage se perde ni se retrouve en double. write.js les enregistre.
 ============================================================ */
 
-import { meetHeads, paras, plain, skeleton, printsOf, imagesOf } from './paper.js';
+import { meetHeads, paras, plain, skeleton, printsOf, imagesOf, count } from './paper.js';
 import { find, partsIn, rows } from './plan.js';
 import * as Texts from './texts.js';       // en bloc : une page restée à la version d'avant doit pouvoir lire ce fichier, et se recharger (write.js)
 
@@ -119,7 +119,7 @@ const twin = (a, b) => { const x = within(a, b); const y = within(b, a); return 
 function phrases(blocks) {
   const doc = docOf(blocks);
   const said = paras(doc).flatMap(p => { const [text, notes] = plain(p.node); return [text, ...notes]; });
-  return [...imagesOf(doc), ...said.flatMap(t => t.split(/(?<=[.!?…;:])\s+|\n+/)).map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean)];
+  return [...imagesOf(doc), ...said.flatMap(t => t.replace(/([.!?…;:])\s+/g, '$1\n').split(/\n+/)).map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean)];
 }
 /** Tout ce que dit ce passage est dans cet autre : le jeter ne perdrait rien. La dernière phrase a pu y être finie. */
 function covered(blocks, other) {
@@ -267,6 +267,13 @@ export function regain(chapters, { id, as, to }, { from, doc: old }, text, all =
   if (id === from && at.ch.id === id) return { id, doc };
   const move = { id, from: name === from ? name : '~', ...(as ? { as } : {}), ...(to ? { to } : {}) };       // '~' : un texte qui ne contient que lui
   return settle(chapters, [move, ...[...own.keys()].map(x => ({ id: x, from: '~' }))], move, x => (x === move.from ? doc : text(x))).texts.find(t => t.id !== move.from) || null;
+}
+
+/** Ce que dit le passage d'une partie dans le texte home : { words, some } ; some : quelque chose y est, même une image seule. */
+export function sizeOf(chapters, moves, doc, home, id) {
+  const got = isEmptyDoc(doc) ? null : id === home ? { blocks: doc.content } : take(doc.content, bounds(chapters, doc, partsIn(chapters, moves, home)), id, false);
+  const blocks = got ? got.blocks.filter(n => !isMark(n)) : [];
+  return { words: count(docOf(blocks)).words, some: said(blocks) };
 }
 
 /** Le passage que désigne le titre de cette partie dans un texte : { all : ses blocs ; said : quelque chose y est écrit ; rest : le texte sans lui }, ou null. */

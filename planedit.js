@@ -19,6 +19,7 @@ const NB = '\u00A0';
  *   changed({ moves, pass }) le plan vient de changer : les passages qui changent de chapitre, les pages qui changent de partie
  *   rename(id, title)     donne un titre (le texte et le document lié suivent) ; remove(id) : retire une partie
  *   stake(id)             ce qu'une suppression emporte : '' si rien n'est écrit, sinon la phrase à lire avant
+ *   keeps(id)             l'éditeur a un texte pour cette partie : il reste quand elle quitte le plan
  *   counted(id)           ses pages sont-elles comptées dans son texte (éditeur) ?
  *   load(total)           ce que demande un plan de tant de pages : { dated, perDay, perWeek } ; pace(avant, après) : la phrase
  *   due(id)               pour quand finir ce chapitre, en une phrase, ou '' ; openText(id) : son texte, dans l'éditeur
@@ -477,13 +478,14 @@ export function createPlanEdit(ctx) {
   function gone() {
     const id = on;
     const { title } = rowOf(id);
-    if (!act('', () => ctx.remove(id), { gone: true, said: `« ${short(title)} » supprimé.` })) return;
+    const kept = ctx.keeps(id) ? ', son texte est gardé' : '';
+    if (!act('', () => ctx.remove(id), { gone: true, said: `« ${short(title)} » supprimé${kept}.` })) return;
     on = '';
     leave();
     render();
     refocus('#peUndo');
-    say(`« ${title} » supprimé. Le bouton « Annuler » le remet.`);
-    toast(`« ${short(title)} » supprimé.`, '', { key: 'pe', undo: true, duration: 9000, action: { label: 'Annuler', fn: () => { if (isOpen()) undo(); } } });
+    say(`« ${title} » supprimé${kept}. Le bouton « Annuler » le remet.`);
+    toast(`« ${short(title)} » supprimé${kept}.`, '', { key: 'pe', undo: true, duration: 9000, action: { label: 'Annuler', fn: () => { if (isOpen()) undo(); } } });
   }
   function stepBy(id, by) {
     const n = num(id) ? step(num(id), by) : 1;
@@ -644,7 +646,7 @@ export function createPlanEdit(ctx) {
     } else if (t.classList.contains('pe-have')) shares([...box.querySelectorAll('.pe-have')].indexOf(t));
   });
   box.addEventListener('focusin', e => {
-    if (e.target.classList.contains('pe-have')) { base = have.slice(); e.target.select(); }
+    if (e.target.classList.contains('pe-have')) base = have.slice();
     if (screenNow().kb) requestAnimationFrame(fit);
   });
   box.addEventListener('change', e => {

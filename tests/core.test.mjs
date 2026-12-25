@@ -5219,6 +5219,75 @@ console.log('passages.js : le texte suit la partie OK');
 }
 console.log('actions : chacune son nom OK');
 
+// ── Rechercher et remplacer (remplacer.js) ───────────────────────
+{
+  const R = await import('../remplacer.js');
+  const { schema } = await import('../schema.js');
+  const { Transform } = await import('../vendor/prosemirror/pm.js');
+  const t = (text, ...marks) => schema.text(text, marks.map(m => schema.marks[m].create()));
+  const p = (...kids) => schema.nodes.paragraph.create(null, kids);
+  const h = (...kids) => schema.nodes.heading.create({ level: 1 }, kids);
+  const note = (...kids) => schema.nodes.footnote.create(null, kids);
+  const doc = (...kids) => schema.nodes.doc.create(null, kids);
+  const says = d => d.content.content.map(n => { let s = ''; n.forEach(c => { s += c.type.name === 'footnote' ? `<${c.textContent}>` : c.textContent; }); return s; });
+  const words = (d, q) => R.passages(d, q).map(x => (x.exact ? x.word : `(${x.word})`));
+  const swap = (d, q, by, keep = x => x.exact && !x.fixed) => says(R.swapIn(new Transform(d), R.passages(d, q).filter(keep), q, by).doc);
+
+  // Un nom : le mot entier, avec sa majuscule, ou tout en capitales
+  const story = doc(h(t('Marchand ferme')), p(t('Chez Marchand, le marchand de vin range la marchandise.')), p(t('MARCHAND ! Jean-Marchand et Marchand-t-il, « Marchand » et l’Marchand.')));
+  assert.deepEqual(words(story, 'Marchand'), ['Marchand', 'Marchand', '(marchand)', '(marchandise)', 'MARCHAND', '(Jean-Marchand)', 'Marchand-t-il', 'Marchand', 'Marchand']);
+  assert.deepEqual(swap(story, 'Marchand', 'Simonhand'), ['Simonhand ferme', 'Chez Simonhand, le marchand de vin range la marchandise.', 'SIMONHAND ! Jean-Marchand et Simonhand-t-il, « Simonhand » et l’Simonhand.']);
+  // Tout ce que la recherche trouve, chacun avec la majuscule qu'il avait
+  assert.equal(swap(story, 'Marchand', 'Vendeur', () => true)[1], 'Chez Vendeur, le vendeur de vin range la vendeurise.');
+  // Sans majuscule, les deux conviennent, et le début d'une phrase garde la sienne
+  const calm = doc(p(t('Vendeur ? Un vendeur, des vendeurs. Vendeur-né.')));
+  assert.deepEqual(words(calm, 'vendeur'), ['Vendeur', 'vendeur', '(vendeurs)', '(Vendeur-né)']);
+  assert.deepEqual(swap(calm, 'vendeur', 'libraire'), ['Libraire ? Un libraire, des vendeurs. Vendeur-né.']);
+  assert.deepEqual(swap(doc(p(t('paris, Paris'))), 'paris', 'Lyon'), ['Lyon, Lyon'], 'la majuscule qu\'on donne reste');
+  // « dit-il » contient le mot « dit »
+  assert.deepEqual(words(doc(p(t('Il dit. Dit-il, dit-on, a-t-il dit ? Un dit-lettre ; redit ; midit.'))), 'dit'), ['dit', 'Dit-il', 'dit-on', 'dit', '(dit-lettre)', '(redit)', '(midit)']);
+  // Les signes du clavier trouvent ceux de l'éditeur
+  const signs = doc(p(t('L’auteur d’Artagnan\u00A0? Oui\u202F: (a+b)*c.')));
+  assert.deepEqual(words(signs, 'd\'Artagnan ?'), ['d’Artagnan\u00A0?']);
+  assert.deepEqual(words(signs, 'Oui :'), ['Oui\u202F:']);
+  assert.deepEqual(swap(signs, '(a+b)*c', '$1 & $$'), ['L’auteur d’Artagnan\u00A0? Oui\u202F: $1 & $$.'], 'ce qu\'on tape reste ce qu\'on a tapé');
+  // Une note se lit et se remplace, sans que son texte se mêle à la phrase ; une mise en forme reste
+  const rich = doc(p(t('Voir '), t('Marchand', 'strong'), note(t('Marchand père.')), t(' et Marchand fils.')));
+  assert.deepEqual(R.passages(rich, 'Marchand').map(x => [x.at, x.before, x.after]), [['', 'Voir ', ' et Marchand fils.'], ['note', '', ' père.'], ['', 'Voir Marchand et ', ' fils.']]);
+  const after = R.swapIn(new Transform(rich), R.passages(rich, 'Marchand'), 'Marchand', 'Simonhand').doc;
+  assert.deepEqual(says(after), ['Voir Simonhand<Simonhand père.> et Simonhand fils.']);
+  assert.deepEqual(after.firstChild.child(1).marks.map(m => m.type.name), ['strong']);
+  // Le texte d'une citation et une entrée de la bibliographie viennent de leur source : ils ne changent pas
+  const bib = doc(p(t('Dupont le dit.')), schema.nodes.paragraph.create({ bib: true }, [t('Dupont, J. (2020).')]));
+  assert.deepEqual(R.passages(bib, 'Dupont').map(x => x.fixed), [false, true]);
+  // Supprimer un mot emporte une des deux espaces
+  const drop = doc(p(t('Il est vraiment tard, vraiment. Vraiment ?')), p(t('Vraiment tard')));
+  assert.deepEqual(swap(drop, 'vraiment', ''), ['Il est tard,. ?', 'tard']);
+  // Les titres du plan
+  const title = 'Le retour de Marchand, marchand';
+  assert.equal(R.retitled(title, R.inTitle(title, 'Marchand').filter(x => x.exact), 'Marchand', 'Simonhand'), 'Le retour de Simonhand, marchand');
+  assert.equal(R.retitled(title, R.inTitle(title, 'de Marchand'), 'de Marchand', ''), 'Le retour , marchand');
+  // Ce que montre la liste
+  const long = { before: 'Il avait descendu le rideau de fer de la petite boutique de ', is: 'Marchand', after: ', qui grinçait depuis des années sans que personne ne s\'en plaigne.' };
+  assert.deepEqual(R.around(long), ['…fer de la petite boutique de ', 'Marchand', ', qui grinçait depuis des années sans que…']);
+  assert.deepEqual(R.around({ before: 'Chez ', is: 'Marchand', after: '.' }), ['Chez ', 'Marchand', '.']);
+}
+console.log('remplacer.js : rechercher, remplacer OK');
+
+// ── Les vieux iPhone : avant iOS 16.4, Safari refuse de lire un fichier qui contient un regard en arrière, et le site ne démarre pas ──
+{
+  const { readdirSync, readFileSync } = await import('node:fs');
+  const root = new URL('../', import.meta.url);
+  const all = dir => readdirSync(new URL(dir, root), { withFileTypes: true })
+    .flatMap(f => (f.isDirectory() ? all(`${dir}${f.name}/`) : [`${dir}${f.name}`]));
+  const files = [...readdirSync(root).filter(f => /\.(js|html)$/.test(f)), ...all('vendor/').filter(f => /\.m?js$/.test(f))];
+  assert.ok(files.length > 50, 'tous les fichiers du site sont lus');
+  assert.deepEqual(files.filter(f => /\(\?<[=!]/.test(readFileSync(new URL(f, root), 'utf8'))), []);
+  const { sentences } = await import('../prints.js');
+  assert.equal(sentences('Un premier point. Un deuxième\u00A0! Un troisième ; un quatrième : un cinquième… Un sixième').length, 6);
+}
+console.log('Vieux iPhone : rien que Safari ne sache lire OK');
+
 // ── Les parties d'un document relié, la mise en forme des citations et la liaison avec Zotero ont leurs fichiers ──
 await import('./parties.test.mjs');
 await import('./bib.test.mjs');
