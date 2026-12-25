@@ -14757,6 +14757,53 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('Le texte suit la partie : une version enregistrée avant que ses titres aient rencontré le plan ne remet rien en double, et rend un passage effacé', async () => {
+    const uid = 'u_suit9b';
+    const head = t => ({ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: t }] });       // sans identifiant : arrivés d'un fichier, jamais rouverts depuis
+    const doc = { type: 'doc', content: [head('Terrain'), cP(mvSay('Le terrain', 14)), head('Entretiens'), cP(mvSay('Les entretiens', 6))] };
+    const plan = mvPlan({ writer: { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c2: true, c3: true } } });
+    const { ctx, page } = await mvOpen(uid, { plan, store: { [`users/${uid}/texts/c2`]: inCloud(doc, { title: plan.chapters[1].title }) } });
+    const restore = async () => {
+      await mvText(page, uid, 'c2');
+      await edVersions(page);
+      await page.click('#wrVerList .wr-ver:has-text("Avant un changement du plan")');
+      await page.waitForSelector('#wrVerView:not(.hidden)');
+      await page.click('#wrVerView button:has-text("Restaurer cette version")');
+      await page.waitForSelector('#wrVerModal.hidden', { state: 'attached' });
+    };
+    const all = async () => [await mvCloud(page, uid, 'c2'), await mvCloud(page, uid, 'c3')];
+    await mvDo(page, 's1', 'into', 'goto:c3');
+    await mvSettled(page, uid);
+    const apart = [['# Entretiens', 'Les entretiens 1-6'], ['# Méthode, début', '# Terrain', 'Le terrain 1-14']];
+    assert.deepEqual(await all(), apart);
+
+    // 1. Ses titres ne portent pas l'identifiant de leur partie : on les reconnaît à leur nom, celui qui est parti comme celui qui est resté
+    await restore();
+    await toastSeen(page, /Version restaurée\. «\sTerrain\s» reste dans «\sMéthode\s», comme dans votre plan\./);
+    await mvSettled(page, uid);
+    assert.deepEqual(await all(), apart);
+
+    // 2. Effacé là où il était arrivé, il n'est plus que dans cette version : elle le rend, à sa place au plan
+    await mvText(page, uid, 'c3');
+    await page.evaluate(() => {
+      const el = [...document.querySelectorAll('.ProseMirror h1, .ProseMirror h2')].find(h => h.textContent === 'Terrain').nextElementSibling;
+      const r = document.createRange(); r.selectNodeContents(el);
+      document.querySelector('.ProseMirror').focus();
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    });
+    await page.waitForTimeout(80);
+    await page.keyboard.press('Backspace');
+    await edSave(page);
+    await flush(page);
+    await until(async () => JSON.stringify(await mvCloud(page, uid, 'c3')) === JSON.stringify(['# Méthode, début', '# Terrain']), 'le passage effacé');
+    await restore();
+    await toastSeen(page, /«\sTerrain\s» est maintenant dans «\sMéthode\s», comme dans votre plan/);
+    await mvSettled(page, uid);
+    assert.deepEqual(await all(), apart);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Le texte suit la partie, au téléphone : un texte écrit la veille, gardé sur l\'appareil seulement, change de place et d\'ordre sans que la journée y gagne une page', async () => {
     const uid = 'u_suit10';
     const eve = addDays(TODAY, -1);
