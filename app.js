@@ -7332,6 +7332,7 @@ function loadWriter() {
       chapters: () => state.chapters,
       away: ch => _others.some(o => o.s.chapters.some(c => c.id === ch)),      // il est dans le plan d'un autre projet
       bookTitle: () => state.documentTitle || '',
+      bookName: () => W().my,
       projectTabs: () => projects.tabs(),
       kind: () => W().type,
       clock: () => defis.toggle(),

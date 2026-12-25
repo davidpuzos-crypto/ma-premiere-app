@@ -536,8 +536,10 @@ export function createDefis(ctx) {
         : k.phase === 'work' ? 'Mettre le chrono en pause' : k.phase === 'done' || k.phase === 'over' ? 'Noter ce temps' : 'Reprendre le chrono';
       wr.setAttribute('aria-label', typo(on ? `${act}. ${text}` : act));
       wr.title = act;
-      // En plein écran (téléphone), le temps est sous le titre du texte et un filet avance sous la barre
-      $('wrChapC').textContent = on ? `${typo(text.replace('moins d\'une minute', `<${NB}1${NB}min`))} · ` : '';      // la place y est comptée
+      // En plein écran (téléphone), le temps suit les mots, sous le titre du texte, et un filet avance sous la barre. La place
+      // y est comptée : s'il en manque, c'est le temps qui est coupé, jamais le nombre de mots
+      $('wrChapC').textContent = on ? ` · ${typo(text.replace('moins d\'une minute', `<${NB}1${NB}min`)).replace(/^./, c => c.toLowerCase())}` : '';
+      $('wrChapC').parentElement.classList.toggle('timed', on);
       $('wrGoal').style.setProperty('--part', clamp(part, 0, 1).toFixed(3));
     }
     ctx.title(!on ? '' : k.phase === 'work' ? (room ? text : `${said(run(k))} sur ${said(aim(k))}`) : k.phase === 'rest' ? 'Pause' : room ? 'Salon d\'écriture'

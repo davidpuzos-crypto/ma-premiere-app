@@ -105,7 +105,7 @@ const KIND_LABEL = { save: 'Enregistré par vous', auto: 'Automatique', open: '�
 
 /**
  * host : ce que l'appli prête à l'éditeur.
- *   uid, dev, texts (texts.js), images (images.js), chapters(), away(ch) (il est dans un autre projet), bookTitle(), kind(), conf() (state.writer, modifiable),
+ *   uid, dev, texts (texts.js), images (images.js), chapters(), away(ch) (il est dans un autre projet), bookTitle(), bookName() (« Mon mémoire »), kind(), conf() (state.writer, modifiable),
  *   saveConf(), today() → 'AAAA-MM-JJ', day() → { done, goal } pages du jour, linked() → nom du document suivi ou '',
  *   openDoc() : la fenêtre du document suivi (Word, Google Docs…),
  *   pages(chId, parts, total) : les pages du plan viennent du texte ; keepPages(chId, keep) : ce qui était noté avant
@@ -188,7 +188,7 @@ export function createWriter(host) {
     <div class="wr-line">
       <button type="button" class="wr-back" onclick="writeDo('library')" aria-label="Mes textes" title="Tous mes textes">${icon('chevron-left')}<span>Mes textes</span></button>
       <button type="button" class="wr-chap" id="wrChap" data-tool="title" aria-expanded="false" aria-controls="wrPop" title="Ce texte et les autres">
-        <span class="wr-chap-t" id="wrChapT"></span>${icon('chevron-down', 'ic-sm')}<span class="wr-chap-n"><span id="wrChapC"></span><span id="wrChapN"></span></span></button>
+        <span class="wr-chap-t" id="wrChapT"></span>${icon('chevron-down', 'ic-sm')}<span class="wr-chap-n"><span id="wrChapN"></span><span id="wrChapC"></span></span></button>
       <div class="wr-hist" id="wrHist"></div>
       <button type="button" class="btn btn-neutral btn-sm wr-vers" onclick="writeDo('history')" title="Tout ce qui a été enregistré de ce texte">Versions</button>
       <button type="button" class="wr-btn" data-tool="page" aria-expanded="false" aria-controls="wrPop" aria-label="Autres actions" title="Autres actions">${icon('more')}</button>
@@ -1717,13 +1717,21 @@ export function createWriter(host) {
   }
 
   /* ---------- export ---------- */
-  let expCh = '';             // le texte que propose la fenêtre « Exporter » ; '' : tout le manuscrit seulement
-  function showExport(ch) {
+  let expCh = '';             // le texte que propose la fenêtre « Exporter » ; '' : tous les textes seulement
+  async function showExport(ch) {
     expCh = ch ? ch.id : '';
     $('wrExpWhat').classList.toggle('hidden', !ch);
     $('wrExpOne').textContent = ch ? ch.title : '';
     for (const i of document.querySelectorAll('input[name="wrExpScope"]')) i.checked = i.value === (ch ? 'one' : 'all');
+    $('wrExpMore').open = false;
+    $('wrExpMiss').textContent = '';
     openModal('wrExpModal');
+    // Les parties du plan qui n'ont pas de texte ici : on le dit avant, pour ne pas envoyer dix pages en croyant en envoyer trente
+    const all = await texts.all();
+    const none = host.chapters().filter(c => !(cur && cur.id === c.id ? lastM && !lastM.empty : filled(all.get(c.id)))).map(c => `« ${c.title} »`);
+    $('wrExpMiss').textContent = !none.length || none.length === host.chapters().length ? ''
+      : none.length === 1 ? `${none[0]} n'a pas encore de texte ici, et n'y sera pas.`
+      : `Sans texte ici, ${none.length <= 3 ? `${none.slice(0, -1).join(', ')} et ${none[none.length - 1]}` : `${none[0]} et ${none.length - 1} autres parties`} n'y seront pas.`;
   }
   const withImages = async book => ({ ...book, images: await images.many(book.chapters.flatMap(c => P.imagesOf(c.doc))) });
   /** Un texte (id), ou tout le manuscrit. Le texte ouvert est pris à l'écran : même un appareil qui refuse d'enregistrer le laisse sortir. */
@@ -1751,7 +1759,7 @@ export function createWriter(host) {
     const id = scope === 'one' ? expCh : '';
     const book = await bookOf(id);
     if (!book.chapters.length) { toast('Il n\'y a pas encore de texte à exporter.', ''); return; }
-    const name = id ? chapterOf(id).title : host.bookTitle() || 'manuscrit';
+    const name = id ? chapterOf(id).title : host.bookTitle() || host.bookName();       // sans titre : « Mon memoire.docx »
     if (fmt === 'print') {
       closeModal('wrExpModal');
       let box = $('wrPrint');
@@ -2267,15 +2275,21 @@ const MODALS = `
     <h2 id="wrExpH">Exporter</h2>
     <div class="wr-opts" id="wrExpWhat" role="radiogroup" aria-label="Quoi exporter">
       <label class="wr-opt"><input type="radio" name="wrExpScope" value="one" checked /> <span><strong id="wrExpOne"></strong></span></label>
-      <label class="wr-opt"><input type="radio" name="wrExpScope" value="all" /> <span><strong>Tout le manuscrit</strong><span class="wr-opt-d">Tous vos textes dans l'ordre du plan, chacun sur une nouvelle page.</span></span></label>
+      <label class="wr-opt"><input type="radio" name="wrExpScope" value="all" /> <span><strong>Tous mes textes</strong><span class="wr-opt-d">Dans l'ordre du plan, chacun sur une nouvelle page.</span></span></label>
     </div>
+    <p class="form-hint" id="wrExpMiss" role="status"></p>
     <div class="wr-menu">
       <button type="button" onclick="writeDo('exportAs', 'docx')">Word (.docx)<span>Images, tableaux, notes de bas de page et numéros de page compris</span></button>
       <button type="button" onclick="writeDo('exportAs', 'print')">PDF ou impression<span>Choisissez « Enregistrer au format PDF » ; les notes sont regroupées en fin de chapitre</span></button>
-      <button type="button" onclick="writeDo('exportAs', 'html')">Page web (.html)</button>
-      <button type="button" onclick="writeDo('exportAs', 'md')">Markdown (.md)</button>
-      <button type="button" onclick="writeDo('exportAs', 'txt')">Texte brut (.txt)</button>
     </div>
+    <details class="pm-adv" id="wrExpMore">
+      <summary>Autres formats</summary>
+      <div class="wr-menu">
+        <button type="button" onclick="writeDo('exportAs', 'txt')">Texte brut (.txt)</button>
+        <button type="button" onclick="writeDo('exportAs', 'html')">Page web (.html)</button>
+        <button type="button" onclick="writeDo('exportAs', 'md')">Markdown (.md)</button>
+      </div>
+    </details>
     <div class="modal-actions"><span class="spacer"></span><button type="button" class="btn btn-neutral" onclick="closeModal('wrExpModal')">Fermer</button></div>
   </div>
 </div>

@@ -5398,6 +5398,7 @@ async function begin(page, type, way) {
     const dl = async label => {
       await edMenu(page, 'Exporter');
       await page.waitForSelector('#wrExpModal:not(.hidden)');
+      if (!/^Word|^PDF/.test(label)) await page.click('#wrExpMore summary');
       const [download] = await Promise.all([page.waitForEvent('download'), page.click(`#wrExpModal .wr-menu button:has-text("${label}")`)]);
       const file = path.join(TMP, 'ed-' + download.suggestedFilename());
       await download.saveAs(file);
@@ -6992,6 +6993,8 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.click('.toast >> text=Mes textes en Word');
     await page.waitForSelector('#wrExpModal:not(.hidden)');
     assert.equal(await page.isChecked('input[name="wrExpScope"][value="all"]'), true);
+    await page.waitForFunction(() => /^Sans texte ici, « .+ » (et « .+ »|et \d+ autres parties) n'y seront pas\.$/.test(document.getElementById('wrExpMiss').textContent));
+    await page.screenshot({ path: path.join(SHOTS, 'editeur-exporter.png') });
     await page.keyboard.press('Escape');
     await typeAtEnd(page, ' Phrase écrite après la sauvegarde.');
     await flush(page);                // enregistrée toute seule, sans passer par le bouton
@@ -7784,7 +7787,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       plan: dfPlan({ writer: { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true } } }), store: { [`users/${uid}/texts/c1`]: dfText } });
     // Au téléphone, le texte prend tout l'écran : on en sort par la flèche ; le chrono est sous le titre, et se met en pause dans son panneau
     const tab = async v => { if (tel && await page.isVisible('#wrTop .wr-back')) await page.click('#wrTop .wr-back'); await page.click(tel ? `.tabbar [data-view="${v}"]` : `.side-views [data-view="${v}"]`); };
-    const clock = async () => (await text(tel ? '#wrChapC' : '#wrChrono')).replace(/ ·$/, '');
+    const clock = async () => (await text(tel ? '#wrChapC' : '#wrChrono')).replace(/^· /, '').replace(/^e(?=n pause)/, 'E');
     const hold = async () => { if (!tel) return page.click('#wrChrono'); await page.click('#wrChap'); return page.click('#wrPop .wr-item[onclick*="clock"]'); };
 
     // 1. Rien n'est imposé : une ligne sur le tableau de bord, une durée à choisir sur la page, et le rendez-vous quotidien pour qui le demande
@@ -7822,6 +7825,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.equal(await page.isVisible('#chronoPill'), false, 'dans l\'éditeur, le chrono est avec le nombre de mots');
     await page.clock.runFor('20:01');                 // on écrit là, seconde après seconde : un saut de temps serait une mise en veille
     assert.equal(await clock(), '20 min');
+    if (tel) assert.match(await text('.wr-chap-n'), /^\d+ mots · 20 min$/, 'les mots d\'abord : s\'il manque de la place, c\'est le temps qui est coupé');
     assert.match((await page.title()).replace(/\u00A0/g, ' '), /^20 min sur 45 min · /);
     await hold();
     assert.equal(await clock(), 'En pause, 20 min');
@@ -8124,7 +8128,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForSelector('#wr:not(.hidden) .wr-text');
     await wait('10:00');
     await tick(1500);
-    assert.match(await text(tel ? '#wrChapC' : '#wrChrono'), /^Encore 1[45] min/);
+    assert.match(await text(tel ? '#wrChapC' : '#wrChrono'), tel ? /^· encore 1[45] min/ : /^Encore 1[45] min/);
     await tab('these');
     assert.match(await text('#chronoPill'), /^Encore 1[45] min$/);
     assert.match(await text('#tdNextTxt'), /^Salon d'écriture : encore 1[45] min$/);
@@ -10650,6 +10654,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await goWrite(page);
     await page.click('#wrLib .lib-row:has-text("État de l\'art") [aria-label^="Autres actions"]');
     await page.click('#wrTextModal >> text=Exporter');
+    await page.click('#wrExpMore summary');
     const [file] = await Promise.all([page.waitForEvent('download'), page.click('#wrExpModal >> text=Texte brut')]);
     assert.match(fs.readFileSync(await file.path(), 'utf8'), /Ce que l'enquête ne dit pas/);
     await ctx.close();
