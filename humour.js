@@ -2,23 +2,24 @@
    HUMOUR — quelle phrase, pour qui, et quel jour.
    Les textes sont dans phrases.js, rangés par type d'écrit et par étape ; ce module choisit.
 
-   Trois règles :
+   Quatre règles :
    · on ne parle de soutenance qu'à qui en aura une : chaque type d'écrit a ses phrases ;
    · on ne dit pas la même chose à la première page et à la dernière : chaque étape a les siennes ;
-   · une phrase ne revient qu'une fois les autres passées (voir deck).
+   · une phrase ne revient qu'une fois les autres passées (voir deck) ;
+   · pas de plaisanterie à côté d'un retard, d'une date passée, ni au retour d'une absence : on encourage, ou l'on se tait.
 
    Ce qui se partage est le même pour toutes les personnes qui écrivent la même chose et en sont
    au même point : la note du jour, la grille de bingo de la semaine.
    Module pur : aucun accès à la page.
 ============================================================ */
 import { workOf, wordsFor } from './work.js';
-import { NOTES, CAPTIONS, DAY_LINES, MILESTONES, STREAKS, PROGNOSIS, GHOSTS, BINGO, GRADE_STEPS, GRADES, IDEAS, PSEUDONYMS, RANKS } from './phrases.js';
+import { NOTES, CAPTIONS, DAY_LINES, MILESTONES, PLAIN_MILESTONES, STREAKS, PROGNOSIS, GHOSTS, BINGO, GRADE_STEPS, GRADES, IDEAS, PSEUDONYMS, RANKS } from './phrases.js';
 
 /* ============================================================
    À QUI L'ON PARLE, ET OÙ CETTE PERSONNE EN EST
 ============================================================ */
 let work = 'these';
-let moment = { stage: 'depart', back: false, soon: false };
+let moment = { stage: 'depart', back: false, soon: false, hard: false };
 
 export function setWorkType(t) { work = workOf(t); }
 
@@ -31,9 +32,9 @@ export function stageOf(written, total) {
   const part = written / total;
   return part >= 0.75 ? 'fin' : part >= 0.25 ? 'milieu' : 'debut';
 }
-/** back : plus une page depuis une semaine ; soon : l'échéance est dans les trois semaines. */
-export function setMoment({ stage = 'depart', back = false, soon = false } = {}) {
-  moment = { stage: STAGES.includes(stage) ? stage : 'depart', back: !!back, soon: !!soon };
+/** back : plus une page depuis une semaine ; soon : l'échéance est dans les trois semaines ; hard : il y a du retard, ou la date est passée. */
+export function setMoment({ stage = 'depart', back = false, soon = false, hard = false } = {}) {
+  moment = { stage: STAGES.includes(stage) ? stage : 'depart', back: !!back, soon: !!soon, hard: !!hard };
 }
 export const stageNow = () => moment.stage;
 
@@ -53,6 +54,8 @@ export function typo(text) {
     .replace(/ »/g, '\u00A0»')
     .replace(/ ([?!:;])/g, '\u00A0$1')
     .replace(/(\d) (h|p\.|%|cm|signes)(?![A-Za-zÀ-ÿ])/g, '$1\u00A0$2')
+    .replace(/(\d|1er) (janv|févr|mars|avr|mai|juin|juil|août|sept|oct|nov|déc)/g, '$1\u00A0$2')
+    .replace(/(janv|févr|avr|juil|sept|oct|nov|déc)\.\.(?!\.)/g, '$1.')            // « le 28 déc. » en fin de phrase : un seul point
     .replace(/n° /g, 'n°\u00A0');
 }
 
@@ -91,21 +94,22 @@ const turnCaption = browser();
 /* ============================================================
    LA NOTE DE BAS DE PAGE
 ============================================================ */
-/** Les notes d'un moment : { now } celles de l'étape (ou du retour), { always } les autres qui conviennent. */
-export function notesFor({ type = work, stage = moment.stage, back = moment.back, soon = moment.soon } = {}) {
+/** Les notes d'un moment : { now } celles de l'étape (ou du retour, ou celles qui encouragent), { always } les autres qui conviennent, s'il y en a. */
+export function notesFor({ type = work, stage = moment.stage, back = moment.back, soon = moment.soon, hard = moment.hard } = {}) {
+  if (back || hard) return { now: from(NOTES, type, back ? 'retour' : 'courage'), always: [] };
   return {
-    now: back ? from(NOTES, type, 'retour') : from(NOTES, type, stage, ...(soon && stage !== 'relecture' ? ['bientot'] : [])),
+    now: from(NOTES, type, stage, ...(soon && stage !== 'relecture' ? ['bientot'] : [])),
     always: from(NOTES, type, ...lasting(stage)),
   };
 }
 /** Ce dont dépend la note du jour, en un mot : s'il change, elle change. */
-export const noteKey = () => ['note', work, moment.back ? 'retour' : moment.stage, moment.soon ? 'bientot' : ''].join('-');
+export const noteKey = () => ['note', work, moment.back ? 'retour' : moment.hard ? 'courage' : moment.stage, moment.soon ? 'bientot' : ''].join('-');
 
-/** La note du jour : une phrase de l'étape un jour sur deux ; après une absence, une phrase de retour. */
+/** La note du jour : une phrase de l'étape un jour sur deux ; après une absence, une phrase de retour ; en retard, de quoi reprendre courage. */
 export function footnoteOfDay(day) {
   const { now, always } = notesFor();
   const n = dayNumber(day);
-  if (moment.back) return typo(at(deck(now, noteKey()), n));
+  if (!always.length) return typo(at(deck(now, noteKey()), n));
   return typo(n % 2 ? at(deck(now, noteKey()), (n - 1) / 2) : at(deck(always, `note-${work}-${always.length}`), n / 2));
 }
 
@@ -148,6 +152,8 @@ const THE = { these: 'La thèse', memoire: 'Le mémoire', rapport: 'Le rapport',
 
 const ofDay = (list, day) => typo(at(list, dayNumber(day)));
 
+/** Le moment ne se prête pas à la plaisanterie : du retard, une date passée, le retour d'une absence. */
+const quiet = () => moment.hard || moment.back;
 /** L'objectif du jour est atteint. */
 export const reachedLine = day => `Objectif du jour atteint. ${ofDay(from({ tous: DAY_LINES.reached }, work, 'toujours', moment.stage), day)}`;
 /** Les toutes premières pages. */
@@ -166,14 +172,14 @@ export function todayLine({ done, goal, restDay, idleDays, streak, hasDeadline, 
   return moment.stage === 'depart' && !(done > 0) ? line(DAY_LINES.depart) : '';
 }
 
-/** La phrase d'un palier (25, 50, 75, 100 %), avec les mots du type d'écrit. */
-export const milestoneLine = ms => typo(MILESTONES[work][ms]);
+/** La phrase d'un palier (25, 50, 75, 100 %), avec les mots du type d'écrit ; dite simplement quand le moment est difficile. */
+export const milestoneLine = ms => (quiet() && PLAIN_MILESTONES[ms]) || typo(MILESTONES[work][ms]);
 
 /** Les jours d'écriture de suite. */
-export const streakLine = n => typo((STREAKS[work] || {})[n] || STREAKS.tous[n] || `${n} jours de suite. On s'incline.`);
+export const streakLine = n => (quiet() ? `${n} jours de suite.` : typo((STREAKS[work] || {})[n] || STREAKS.tous[n] || `${n} jours de suite. On s'incline.`));
 
-/** L'attente, quand un chapitre est depuis longtemps chez la personne qui le relit. */
-export const ghostLines = () => GHOSTS.tous.concat(GHOSTS[work] || []).map(typo);
+/** L'attente, quand un chapitre est depuis longtemps chez la personne qui le relit ; aucune quand le moment est difficile. */
+export const ghostLines = () => (quiet() ? [] : GHOSTS.tous.concat(GHOSTS[work] || []).map(typo));
 
 /** Dans le champ vide de la promo : de quoi lancer la conversation, selon l'étape. Une autre idée chaque jour. */
 export const postIdea = day => typo(at(IDEAS[moment.stage], dayNumber(day)));
@@ -259,7 +265,7 @@ export function bingoGrid(weekId, type = work, stage = moment.stage) {
 
 /** Le nom du bingo, selon ce que l'on écrit. */
 export function bingoTitle(type = work) {
-  return { these: 'Le bingo du doctorant', memoire: 'Le bingo du mémoire', rapport: 'Le bingo du rapport', livre: 'Le bingo de l\'écrivain·e' }[workOf(type)] || 'Le bingo de la rédaction';
+  return { these: 'Le bingo de la thèse', memoire: 'Le bingo du mémoire', rapport: 'Le bingo du rapport', livre: 'Le bingo de l\'écrivain·e' }[workOf(type)] || 'Le bingo de la rédaction';
 }
 
 const BINGO_LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
@@ -309,7 +315,7 @@ export function promoLead(count, pages, room = '') {
   const all = !room;
   const t = all ? 'autre' : workOf(room);
   if (count === 0) {
-    return t === 'these' ? 'La salle des doctorants est encore vide. Il faut bien que quelqu\'un allume la lumière.'
+    return t === 'these' ? 'La salle des thèses est encore vide. Il faut bien que quelqu\'un allume la lumière.'
       : 'La salle est encore vide. Il faut bien que quelqu\'un allume la lumière.';
   }
   const [one, many] = all ? ['1 personne est inscrite', n => `${n} personnes sont inscrites`] : ROOM_WHO[t];

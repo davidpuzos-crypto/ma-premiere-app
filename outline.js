@@ -24,6 +24,30 @@ export function countWords(text) {
   return n;
 }
 
+/* Une partie dont il n'existe encore que le titre, ou quelques mots (« à rédiger », « en cours »). */
+export const BARE_WORDS = 12;
+
+/**
+ * Parties encore vides. Un chapitre commence souvent en haut d'une page : quand on prépare son plan dans Word,
+ * chaque titre seul occupe donc une page entière, sans que rien n'y soit écrit. Ces pages-là ne comptent pas.
+ * Le titre d'un chapitre ou d'une partie dont une sous-partie est écrite n'est pas vide : sa place est la leur. De
+ * même pour un titre posé juste au-dessus d'une partie écrite, sur la même page.
+ * segments : [{ level, body: mots sous le titre, fig: image ou tableau sous le titre, pages: place occupée }],
+ * dans l'ordre du document. Renvoie, pour chacun, vrai s'il est encore vide.
+ */
+export function bareParts(segments) {
+  const n = segments.length;
+  const out = new Array(n).fill(false);
+  for (let i = n - 1; i >= 0; i--) {
+    const s = segments[i];
+    if (s.fig || !(s.body <= BARE_WORDS)) continue;
+    let j = i + 1;
+    while (j < n && segments[j].level > s.level && out[j]) j++;
+    out[i] = (j >= n || segments[j].level <= s.level) && !(s.pages < 0.15 && i + 1 < n && !out[i + 1]);
+  }
+  return out;
+}
+
 const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
 // « Partie I », « Première partie », « Titre II », « Part 2 »… : un étage au-dessus des chapitres

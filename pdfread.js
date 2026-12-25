@@ -7,9 +7,11 @@
 
    Un gros PDF (des centaines de pages, des dizaines de Mo d'images)
    est lu par morceaux : seules les parties utiles au texte sont
-   chargées, pas les images.
+   chargées, pas les images. Une exception : une page qui n'a qu'un
+   titre, pour savoir si elle porte une image ou si elle est vide.
 ============================================================ */
 import { linesFromItems, analyzePdfModel } from './pdfdoc.js';
+import { countWords, BARE_WORDS } from './outline.js';
 
 const LIB_URL = './vendor/pdfjs/pdf.min.js';
 const WORKER_URL = './vendor/pdfjs/pdf.worker.min.js';
@@ -94,6 +96,49 @@ function taggedHeadings(tree) {
   };
   walk(tree, null);
   return ids;
+}
+
+const PICTURE = 142;       // cinq centimètres : en deçà, une image est un logo ou un ornement
+const PATHS = 40;          // une carte ou un schéma dessiné : beaucoup de tracés. Un cadre ou un filet : quelques-uns
+const LOOK_MAX = 60;       // pages regardées, au plus
+
+/** Cette page porte-t-elle une vraie image, ou un dessin ? Une page qui n'a qu'un titre n'en porte pas. */
+async function pictured(lib, doc, i) {
+  const { OPS } = lib;
+  const page = await doc.getPage(i + 1);
+  const { fnArray, argsArray } = await page.getOperatorList();
+  const times = (m, t) => [m[0] * t[0] + m[2] * t[1], m[1] * t[0] + m[3] * t[1], m[0] * t[2] + m[2] * t[3], m[1] * t[2] + m[3] * t[3], 0, 0];
+  const kept = [];
+  let m = [1, 0, 0, 1, 0, 0];
+  let paths = 0;
+  let found = false;
+  for (let k = 0; k < fnArray.length && !found; k++) {
+    const f = fnArray[k];
+    const a = argsArray[k];
+    if (f === OPS.save || f === OPS.paintFormXObjectBegin) {
+      kept.push(m);
+      if (f === OPS.paintFormXObjectBegin && a && a[0]) m = times(m, a[0]);
+    } else if (f === OPS.restore || f === OPS.paintFormXObjectEnd) m = kept.pop() || m;
+    else if (f === OPS.transform) m = times(m, a);
+    else if (f === OPS.constructPath) paths++;
+    else if (f === OPS.paintImageXObject || f === OPS.paintImageMaskXObject || f === OPS.paintInlineImageXObject) {
+      found = Math.min(Math.hypot(m[0], m[1]), Math.hypot(m[2], m[3])) >= PICTURE;    // une image se dessine dans un carré d'un point de côté
+    }
+  }
+  page.cleanup();
+  return found || paths >= PATHS;
+}
+
+/** Les parties qui n'ont qu'un titre, sur une page à elles : celles qui portent une image ne sont pas vides (fig). */
+async function lookForPictures(lib, doc, segments, total) {
+  const lone = segments.map((s, i) => ({ s, end: i + 1 < segments.length ? segments[i + 1].at : total }))
+    .filter(({ s }) => s.pages >= 0.3 && s.pages <= 1.1 && s.words - countWords(s.title) <= BARE_WORDS).slice(0, LOOK_MAX);
+  for (const { s, end } of lone) {
+    for (let p = Math.floor(s.at); p < Math.min(total, Math.ceil(end)) && !s.fig; p++) {
+      if (p + 1 - s.at < 0.1 || end - p < 0.1) continue;                 // à peine une marge de cette page : elle est à la partie d'à côté
+      try { s.fig = await pictured(lib, doc, p); } catch { /* page illisible : on s'en tient au texte */ }
+    }
+  }
 }
 
 /**
@@ -197,6 +242,7 @@ export async function readPdfDocument(source, opts = {}) {
       tags = tags.filter(t => t.title);
     }
     const res = analyzePdfModel({ pages, outline, tags, info }, { planTitles: opts.planTitles });
+    if (!res.scanned) await lookForPictures(lib, doc, res.segments, n);
     res.producer = String(info.Producer || info.Creator || '').slice(0, 80);
     res.docTitle = String(info.Title || '').slice(0, 200);
     return res;

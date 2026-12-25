@@ -208,10 +208,10 @@ export function toggleDay(s, k) {
   return true;
 }
 
-/** Jours cochés, remis d'aplomb : uniques, dans l'ordre, sans les anciens. */
+/** Jours cochés, remis d'aplomb : uniques, dans l'ordre, sans ceux d'il y a plus de deux mois. */
 export function cleanDays(list, today = todayKey()) {
   const old = addDays(today, -60);
-  return [...new Set((Array.isArray(list) ? list : []).filter(k => isDayKey(k) && k >= old))].sort().slice(0, 200);
+  return [...new Set((Array.isArray(list) ? list : []).filter(k => isDayKey(k) && k >= old))].sort().slice(-400);
 }
 
 /** L'heure à proposer pour ses séances : celle déjà choisie, sinon celle où l'on commence d'habitude, sinon maintenant, puisqu'on est là. */
@@ -251,7 +251,7 @@ export function cleanSessions(list, today = todayKey()) {
     const m = Math.round(Number(x.m));
     seen.set(x.d, { d: x.d, t: x.t, m: Number.isFinite(m) ? Math.min(SESSION_MAX, Math.max(SESSION_MIN, m)) : 90 });
   }
-  return [...seen.values()].sort((a, b) => (a.d < b.d ? -1 : 1)).slice(0, 200);
+  return [...seen.values()].sort((a, b) => (a.d < b.d ? -1 : 1)).slice(-400);
 }
 
 /** Mes dates (rendez-vous, rendu, colloque…), remises d'aplomb et dans l'ordre : [{ d, t, n }], t vide pour la journée entière. */
@@ -340,6 +340,17 @@ export function writtenRange(state, from, to) {
   for (const [k, v] of Object.entries(state.cuts || {})) if (k >= from && k <= to) cuts += Math.max(0, Number(v) || 0);
   return Math.max(0, Math.round((sumRange(state.activity, from, to) + cuts) * 100) / 100);
 }
+/**
+ * Pages écrites d'un jour à l'autre, telles qu'on les lit : la somme des cases affichées, chacune au dixième. (writtenRange, elle,
+ * déduit les corrections qu'une version d'avant avait prises à un autre jour : juste pour un rythme, déroutant sous sept cases.)
+ */
+export function writtenDays(state, from, to) {
+  let n = 0;
+  for (let k = from; k <= to; k = addDays(k, 1)) n += Math.round(Math.max(0, writtenOn(state, k)) * 10);
+  return n / 10;
+}
+/** … depuis le lundi. */
+export const writtenWeek = (state, today) => writtenDays(state, mondayOf(today), today);
 /** Pages retravaillées sur une période. */
 export function reworkedRange(state, from, to) {
   let n = 0;
@@ -348,7 +359,7 @@ export function reworkedRange(state, from, to) {
 }
 
 export function hasNotes(journal, k) {
-  return Array.isArray(journal && journal[k]) && journal[k].length > 0;
+  return Array.isArray(journal && journal[k]) && journal[k].some(e => e && (e.p > 0 || !!e.n || !!entryKind(e)));
 }
 
 /* Le journal ne note pas que des pages : une journée de terrain, de lecture ou de colloque est une
@@ -412,7 +423,186 @@ export function isActiveDay(state, k) {
   const other = elsewhereOn(state, k);
   if (other && other.on) return true;
   const arr = state.journal && state.journal[k];
-  return Array.isArray(arr) && arr.some(e => e && entryKind(e) !== 'joker');
+  // Une saisie corrigée jusqu'à zéro, sans un mot, ne dit plus rien de la journée
+  return Array.isArray(arr) && arr.some(e => e && entryKind(e) !== 'joker' && (e.p > 0 || !!e.n || !!entryKind(e)));
+}
+
+/* ------------------------------------------------------------
+   LES PAGES NOTÉES À LA MAIN : chacune a son jour et sa partie
+   « +1 page », le plan et « J'ai écrit » laissent au journal, sans rien
+   demander, la partie touchée : { p: pages, s: id de la partie }.
+   C'est ce qui permet de corriger un jour sans deviner, et de retirer
+   une page du plan sans la prendre à une journée qui n'y est pour rien.
+   Ce qui vient d'un document ou de l'éditeur n'a pas d'entrée ici. c : les
+   pages de cette saisie qu'une lecture du document a déjà trouvées (markFound).
+------------------------------------------------------------ */
+const hundredth = v => Math.round((Number(v) || 0) * 100) / 100;
+const isNoted = e => !!e && e.p > 0 && !entryKind(e);
+/** Une saisie réduite : le document n'en a pas trouvé plus qu'il n'en reste. */
+const seenAtMost = e => {
+  if (!(e.c > e.p)) return e;
+  const less = { ...e, c: e.p };
+  if (!(e.p > 0)) delete less.c;
+  return less;
+};
+
+/** Ce qui a été noté à la main ce jour-là, partie par partie, la dernière touchée d'abord : [{ s, p }]. */
+export function partsOn(state, k) {
+  const out = new Map();
+  for (const e of [...((state.journal && state.journal[k]) || [])].reverse()) {
+    if (isNoted(e) && e.s) out.set(e.s, hundredth((out.get(e.s) || 0) + e.p));
+  }
+  return [...out].map(([s, p]) => ({ s, p }));
+}
+
+/** Pages de ce jour dont la partie n'est pas connue : notées avant la 6.5, ou venues d'un texte. */
+export function looseOn(state, k) {
+  return Math.max(0, hundredth(writtenOn(state, k) - partsOn(state, k).reduce((n, x) => n + x.p, 0)));
+}
+
+/**
+ * Au journal d'un jour, des pages de plus (ou de moins) pour une partie. On ne retire pas plus que ce qui y est.
+ * Renvoie ce qui a vraiment changé.
+ */
+export function notePart(state, k, id, diff, t = '') {
+  const d = hundredth(diff);
+  if (!d || !id) return 0;
+  const list = ((state.journal && state.journal[k]) || []).slice();
+  if (d > 0) {
+    // Une saisie sans note se complète ; celle qui porte une note garde ses pages à elle
+    const i = list.findIndex(e => isNoted(e) && e.s === id && !e.n);
+    const e = i >= 0 ? list.splice(i, 1)[0] : { p: 0, s: id, n: '', m: 0, t: '' };
+    list.push({ ...e, p: hundredth(e.p + d), t: t || e.t });
+    state.journal[k] = list;
+    return d;
+  }
+  let left = -d;
+  for (let i = list.length - 1; i >= 0 && left > 0.004; i--) {
+    const e = list[i];
+    if (!isNoted(e) || e.s !== id) continue;
+    const off = Math.min(left, e.p);
+    left = hundredth(left - off);
+    list[i] = seenAtMost({ ...e, p: hundredth(e.p - off) });
+  }
+  if (hundredth(-d - left)) state.journal[k] = list.filter(e => e && (e.p > 0 || e.n || entryKind(e)));   // vidée et sans note, elle s'en va
+  return hundredth(d + left);
+}
+
+/** Un jour corrigé à la baisse : ses saisies ne disent pas plus de pages que lui. Les dernières cèdent d'abord. */
+export function fitParts(state, k) {
+  let over = hundredth(partsOn(state, k).reduce((n, x) => n + x.p, 0) - Math.max(0, writtenOn(state, k)));
+  for (const { s, p } of partsOn(state, k)) {
+    if (over <= 0.004) break;
+    over = hundredth(over + notePart(state, k, s, -Math.min(over, p)));
+  }
+}
+
+/** Les derniers jours où cette partie a reçu des pages notées à la main, du plus récent au plus ancien : [{ day, p }]. */
+export function notedDays(state, id, today, span = 90) {
+  const out = [];
+  for (let i = 1; i <= span; i++) {
+    const day = addDays(today, -i);
+    const x = partsOn(state, day).find(y => y.s === id);
+    if (x) out.push({ day, p: x.p });
+  }
+  return out;
+}
+
+/** Les pages d'une saisie que son document n'a pas encore montrées. covers(id) : cette partie vient-elle de lui (id vide : partie inconnue) ? */
+const unseen = (e, covers) => (isNoted(e) && covers(e.s || '') ? Math.max(0, hundredth(e.p - (e.c || 0))) : 0);
+/**
+ * Jour par jour, du plus ancien au plus récent : ce que les saisies disent de plus que le document (said), et ce que la journée
+ * en compte (left). Elle n'en donne pas plus que ce qu'elle a : une version d'avant la baissait sans toucher à ses saisies.
+ */
+function awaited(state, covers) {
+  const days = Object.keys(state.journal || {}).filter(k => isDayKey(k) && Array.isArray(state.journal[k])).sort();
+  return days.map(k => {
+    const said = hundredth(state.journal[k].reduce((n, e) => n + unseen(e, covers), 0));
+    return { k, said, left: state.activity && state.activity[k] !== undefined ? Math.min(said, Math.max(0, writtenOn(state, k))) : said };
+  }).filter(x => x.said > 0);
+}
+/**
+ * Un document relu contient aussi ce qu'on avait noté à la main en attendant (« +1 page » au téléphone, le fichier sur
+ * l'ordinateur) : ces pages ne comptent pas deux fois. Renvoie celles qu'on n'y a pas encore trouvées, à partir du jour from.
+ */
+export function notedMeanwhile(state, covers, from = '') {
+  return hundredth(awaited(state, covers).reduce((n, x) => n + (x.k < from ? 0 : x.left), 0));
+}
+/**
+ * Le document vient d'en montrer autant (pages) : les plus anciennes d'abord. Les autres attendent la lecture qui les aura : on note
+ * parfois une page avant d'enregistrer son fichier. Ce qui date d'avant le jour from est tenu pour déjà vu.
+ */
+export function markFound(state, covers, pages = Infinity, from = '') {
+  let found = pages;
+  for (const { k, said, left } of awaited(state, covers)) {
+    const now = k < from ? left : Math.min(left, found);
+    if (k >= from) found = hundredth(found - now);
+    let mark = hundredth(said - left + now);
+    state.journal[k] = state.journal[k].map(e => {
+      const n = Math.min(mark, unseen(e, covers));
+      if (!(n > 0)) return e;
+      mark = hundredth(mark - n);
+      return { ...e, c: hundredth((e.c || 0) + n) };
+    });
+  }
+}
+
+/**
+ * Le jour où une lecture faite plus tard a rangé ce qui avait été écrit ce jour-là : { day, p }, ou null. Écrites mardi,
+ * lues mercredi, ces pages sont au journal de mercredi : compléter mardi doit les y reprendre, pas les ajouter.
+ */
+export function creditedLater(state, k) {
+  const log = state.syncLog || [];
+  for (let i = 0; i < log.length; i++) {
+    const e = log[i];
+    if (!(e.a > 0) || !(e.d > k)) continue;
+    const before = log.slice(0, i).reverse().find(x => x.k === e.k);
+    const p = Math.min(e.a, looseOn(state, e.d));
+    if (before && before.t.slice(0, 10) <= k && p >= 0.05) return { day: e.d, p: hundredth(p) };
+  }
+  return null;
+}
+
+/** Ce qu'une synchro a porté à un jour passe à un autre : pages écrites, reprises et coupes. */
+export function moveSync(state, e, to) {
+  if (e.d === to) return;
+  for (const [f, v] of [['activity', e.a], ['rework', e.r], ['cuts', hundredth((e.u || 0) - (e.b || 0))]]) {
+    if (!v) continue;
+    const least = f === 'activity' ? -Infinity : 0;
+    state[f][e.d] = Math.max(least, hundredth(pagesOn(state[f], e.d) - v));
+    state[f][to] = Math.max(least, hundredth(pagesOn(state[f], to) + v));
+  }
+  e.d = to;
+}
+
+/**
+ * Ce qui a été écrit un jour passe à un autre : pages, reprises, coupes, et les saisies telles quelles (leur partie, et
+ * ce qu'un document en a déjà vu). Les notes, et le temps compté au chrono, restent à leur jour. Renvoie false s'il n'y
+ * avait rien à déplacer.
+ */
+export function movePages(state, from, to) {
+  if (from === to) return false;
+  let moved = false;
+  for (const f of ['activity', 'rework', 'cuts']) {
+    const v = pagesOn(state[f], from);
+    if (!v) continue;
+    state[f][to] = hundredth(pagesOn(state[f], to) + v);
+    state[f][from] = 0;                  // zéro plutôt qu'effacer : l'enregistrement se fait en fusion
+    moved = true;
+  }
+  const list = (state.journal && state.journal[from]) || [];
+  if (list.some(isNoted)) {
+    const there = (state.journal[to] || []).slice();
+    for (const e of list.filter(isNoted)) {
+      const i = there.findIndex(x => isNoted(x) && (x.s || '') === (e.s || '') && !x.n);
+      const c = hundredth((e.c || 0) + (i >= 0 ? there[i].c || 0 : 0));
+      if (i >= 0) there[i] = { ...there[i], p: hundredth(there[i].p + e.p), ...(c ? { c } : {}) };
+      else there.push({ p: e.p, s: e.s || '', n: '', m: 0, t: '', ...(c ? { c } : {}) });
+    }
+    state.journal[to] = there;
+    state.journal[from] = list.map(e => (isNoted(e) ? seenAtMost({ ...e, p: 0 }) : e)).filter(e => e && (e.p > 0 || e.n || entryKind(e)));
+  }
+  return moved;
 }
 
 /** Jour où l'on n'attend rien : joker posé, ou période hors rédaction. */
@@ -456,18 +646,20 @@ export function streak(state, today) {
   return { count, includesToday };
 }
 
-/** Meilleure série jamais réalisée (pour le bilan). */
-export function bestStreak(state, today) {
-  const wd = daySet(state.writingDays);
-  const expected = expects(state, wd);
-  const since = trackedFrom(state, today);
-  let best = 0;
-  let cur = 0;
-  for (let k = since, i = 0; k <= today && i < 5000; k = addDays(k, 1), i++) {
-    if (isActiveDay(state, k)) { cur++; best = Math.max(best, cur); }
-    else if (expected(k) && k !== today && !isExcusedDay(state, k)) cur = 0;
+/**
+ * Un seul jour manqué, et la série est coupée : celui où un joker la rendrait. { day, count }, count étant la série
+ * retrouvée ; null si rien ne vaut la peine d'être sauvé, ou si le joker de cette semaine-là est déjà posé.
+ */
+export function rescue(state, today) {
+  // Trois jours en arrière, le temps d'un week-end : ensuite, une autre série a commencé
+  for (let k = addDays(today, -1), i = 0; i < 3; k = addDays(k, -1), i++) {
+    if (isActiveDay(state, k) || isExcusedDay(state, k) || !dayExpected(state, k)) continue;
+    if (jokersInWeek(state, k) >= JOKERS_PER_WEEK) return null;
+    const saved = { ...state, journal: { ...state.journal, [k]: [...((state.journal && state.journal[k]) || []), { k: 'joker', p: 0, n: '' }] } };
+    const count = streak(saved, today).count;
+    return count >= 3 && count - streak(state, today).count >= 2 ? { day: k, count } : null;
   }
-  return best;
+  return null;
 }
 
 /* ------------------------------------------------------------
@@ -521,15 +713,19 @@ export function pace(state, today, written) {
   const startDays = priorStart ? Math.max(1, diffDays(state.startDate, today) + 1) : 0;
   const average = priorStart && written > 0 ? written / startDays : 0;
 
-  // Les jours de suivi, du plus récent au plus ancien, sans les périodes sans rédaction
+  // Les jours de suivi, du plus récent au plus ancien, sans les périodes sans rédaction. Les sept jours d'une semaine se partagent
+  // entre les jours d'écriture : qui n'écrit que le samedi a le même rythme le vendredi et le dimanche
   const ranges = pauseRanges(state.pauses);
+  const usual = daySet(state.writingDays);
   const ages = [];
   const pages = [];
+  const parts = [];
   for (let age = 0, max = Math.min(tracked, PACE_HALF_MAX * 4); age < max; age++) {
     const k = addDays(today, -age);
     if (ranges.length && ranges.some(r => r[0] <= k && k <= r[1])) continue;
     ages.push(age);
     pages.push(Number(state.activity && state.activity[k]) || 0);
+    parts.push(usual.has(weekday(k)) ? 7 / usual.size : 0);
   }
   // Rythme d'avant le suivi : les pages qui existaient déjà, sur les jours écoulés depuis la date de début
   let n0 = 0;
@@ -539,14 +735,14 @@ export function pace(state, today, written) {
     before = Math.max(0, written - trackedPages) / Math.max(1, diffDays(state.startDate, since));
     if (before > 0) n0 = PACE_PRIOR * Math.pow(0.5, (tracked - 1) / PACE_HALF_LIFE);
   }
-  // Moyenne pondérée pour une demi-vie donnée : { wp : pages en mémoire, wd : jours en mémoire }
-  const weigh = half => {
+  // Moyenne pondérée pour une demi-vie donnée : { wp : pages en mémoire, wd : jours en mémoire }, depuis aujourd'hui (0) ou hier (1)
+  const weigh = (half, since0 = 0) => {
     const span = Math.max(365, half * 4);
     let wp = before * n0;
     let wd = n0;
-    for (let i = 0; i < ages.length && ages[i] < span; i++) {
+    for (let i = ages[0] < since0 ? 1 : 0; i < ages.length && ages[i] < span; i++) {
       const w = Math.pow(0.5, ages[i] / half);
-      wd += w;
+      wd += w * parts[i];
       wp += w * pages[i];
     }
     return { wp, wd, half };
@@ -566,7 +762,9 @@ export function pace(state, today, written) {
       m = weigh(hi);
     }
   }
-  const forecast = m.wd > 0 ? Math.max(0, m.wp / m.wd) : 0;
+  // La journée n'est pas finie : elle ne compte que si elle relève le rythme
+  const rate = x => (x.wd > 0 ? Math.max(0, x.wp / x.wd) : 0);
+  const forecast = Math.max(rate(m), rate(weigh(m.half, 1)));
   // Assez de recul pour annoncer une date ? Deux semaines de suivi et quelques pages, ou un mois ; ou bien les pages
   // d'avant, quand on sait depuis quand on écrit. Sinon (« early »), une seule page déplacerait la fin de plusieurs mois.
   const enough = tracked >= PACE_DAYS * 2 || (tracked >= PACE_DAYS && m.wp >= PACE_FEW);
@@ -576,14 +774,23 @@ export function pace(state, today, written) {
   return { recent, recentWindow: win, tracked, average, forecast, basis, half: Math.round(m.half), pages: Math.max(0, m.wp) };
 }
 
-/* Jours gardés pour relire avant l'échéance, tant que la personne ne les a pas réglés : un cinquième du temps qui reste,
-   sans dépasser ce que demande ce type d'écrit. À trois semaines d'un rendu, on en garde quatre jours, pas vingt et un.
-   Un temps réglé à la main, mais plus long que ce qui reste, ne peut plus être tenu : on revient au même calcul. */
+/* Jours gardés pour relire avant l'échéance, tant que la personne ne les a pas réglés : un cinquième du temps qui restait
+   le jour où elle a donné sa date (state.dueFrom), sans dépasser ce que demande ce type d'écrit. À trois semaines d'un rendu,
+   on en garde quatre jours, pas vingt et un. Ce temps ne fond pas ensuite : la fin visée ne recule pas de jour en jour.
+   Quand il ne laisse plus un seul jour pour écrire, il cède d'un coup, au cinquième de lui-même : trois semaines, puis quatre
+   jours, puis un, puis rien. Il en va de même du temps qu'on a réglé : mieux vaut une dernière page que trois semaines pour relire. */
 const PROOF_DAYS = { these: 21, memoire: 14, rapport: 7, livre: 21, autre: 7 };
 export function proofDays(state, today) {
-  const left = state.deadline ? diffDays(today, state.deadline) : 0;
-  if (Number.isFinite(state.marginDays) && (state.marginDays < left || !state.deadline)) return state.marginDays;
-  return Math.max(0, Math.min(PROOF_DAYS[state.workType] || PROOF_DAYS.these, Math.floor(left / 5)));
+  const own = Number.isFinite(state.marginDays) ? state.marginDays : null;
+  if (!state.deadline) return own ?? 0;
+  const left = diffDays(today, state.deadline);
+  const plus = plusDays(state);
+  const holds = m => m < left && countWritingDays(today, addDays(state.deadline, -m), state.writingDays, state.pauses, plus) > 0;
+  if (own !== null && holds(own)) return own;
+  const span = isDayKey(state.dueFrom) && state.dueFrom < today ? diffDays(state.dueFrom, state.deadline) : left;
+  let m = Math.max(0, Math.min(PROOF_DAYS[state.workType] || PROOF_DAYS.these, Math.floor(span / 5)));
+  while (m > 0 && !holds(m)) m = Math.floor((m + 1) / 5);
+  return m;
 }
 
 /** Date à laquelle la dernière page serait écrite, à ce rythme (pages par jour) ; les périodes sans rédaction à venir la repoussent. */
@@ -613,6 +820,18 @@ export function weeklyPages(state, today, n = 12) {
   return out;
 }
 
+/** Une durée en mots, arrondie comme on la dirait : « 5 jours », « 3 semaines », « 14 mois », « 2 ans et demi ». */
+export function spanWords(days) {
+  const n = Math.max(0, Math.round(Number(days) || 0));
+  if (n < 2) return n === 1 ? '1 jour' : 'moins d\'un jour';
+  if (n < 14) return `${n} jours`;
+  if (n < 60) return `${Math.round(n / 7)} semaines`;
+  const months = Math.round(n / 30.44);
+  if (months < 24) return `${months} mois`;
+  const half = Math.round((n / 365.25) * 2) / 2;
+  return Number.isInteger(half) ? `${half} ans` : `${Math.floor(half)} ans et demi`;
+}
+
 /** La meilleure semaine de tout le suivi : { monday, pages }, ou null. */
 export function bestWeek(state) {
   const by = new Map();
@@ -627,18 +846,6 @@ export function bestWeek(state) {
   return best;
 }
 
-/** Une durée en mots, arrondie comme on la dirait : « 5 jours », « 3 semaines », « 14 mois », « 2 ans et demi ». */
-export function spanWords(days) {
-  const n = Math.max(0, Math.round(Number(days) || 0));
-  if (n < 2) return n === 1 ? '1 jour' : 'moins d\'un jour';
-  if (n < 14) return `${n} jours`;
-  if (n < 60) return `${Math.round(n / 7)} semaines`;
-  const months = Math.round(n / 30.44);
-  if (months < 24) return `${months} mois`;
-  const half = Math.round((n / 365.25) * 2) / 2;
-  return Number.isInteger(half) ? `${half} ans` : `${Math.floor(half)} ans et demi`;
-}
-
 /**
  * Tableau de bord prévisionnel : date de fin estimée, rythme requis pour tenir l'échéance,
  * statut (dans les temps / en retard), objectif du jour ; et de quoi donner envie d'écrire :
@@ -646,6 +853,10 @@ export function spanWords(days) {
  *   trend        son évolution en quatre semaines (pages par semaine, positive = on accélère) ; null avant six semaines de suivi
  *   gainToday    jours gagnés sur la date de fin grâce aux pages d'aujourd'hui (0 si rien écrit)
  *   gainPerPage  jours que ferait gagner une page de plus aujourd'hui
+ *   perWritingDay, perWeek   ce que la date demande à un jour d'écriture, et à une semaine (dueShare)
+ *   need         pages par semaine à mettre en face du rythme : perWeek, ou ce que demande le temps qui reste, selon ce qui s'accorde
+ *                avec le statut. En milieu de semaine, les deux diffèrent un peu ; à l'écran, le rythme, ce nombre et le verdict se
+ *                lisent côte à côte, et doivent dire la même chose
  *   missing      pages par semaine qui manquent pour arriver à l'heure (0 si l'on y est)
  *   proof        jours gardés pour relire : la fin de rédaction visée (writingEnd) est l'échéance moins ces jours
  *   margin       jours d'avance (positif) ou de retard sur la fin de rédaction visée
@@ -662,7 +873,7 @@ export function forecast(state, totals, today) {
     total, written, remaining, pace: p,
     deadline: state.deadline || null,
     writingEnd: null, daysLeft: null, writingDaysLeft: null,
-    perWritingDay: null, perWeek: null,
+    perWritingDay: null, perWeek: null, need: null,
     projectedEnd: null, status: 'none', margin: null, slack: null, late: false, proof: 0,
     dailyGoal: 1, goalIsAuto: true,
     velocity: 0, trend: null, gainToday: 0, gainPerPage: null, missing: 0,
@@ -699,12 +910,6 @@ export function forecast(state, totals, today) {
       if (res.daysLeft <= 0) {
         res.status = 'overdue';
       } else {
-        const free = Math.max(1, res.daysLeft - pausedDays(today, res.writingEnd, state.pauses));
-        // La part d'aujourd'hui ne fond pas à mesure qu'on l'écrit : elle se compte sur ce qui restait ce matin
-        const todays = worksOn(state, today) ? Math.max(0, Number(state.activity && state.activity[today]) || 0) : 0;
-        res.perWritingDay = Math.min(total, remaining + todays) / Math.max(1, res.writingDaysLeft);
-        res.perWeek = remaining / (free / 7);
-        res.missing = Math.max(0, res.perWeek - res.velocity);
         if (!res.projectedEnd) res.status = 'nopace';
         else {
           res.margin = diffDays(res.projectedEnd, res.writingEnd);
@@ -713,6 +918,11 @@ export function forecast(state, totals, today) {
           res.slack = diffDays(res.projectedEnd, state.deadline);
           res.late = res.slack < 0;
         }
+        res.perWritingDay = dueShare(state, res, today).each;
+        res.perWeek = res.perWritingDay * state.writingDays.length;
+        const now = remaining / (Math.max(1, res.daysLeft - pausedDays(today, res.writingEnd, state.pauses)) / 7);
+        res.need = res.status === 'behind' ? Math.max(res.perWeek, now) : res.status === 'ontrack' ? Math.min(res.perWeek, now) : res.perWeek;
+        res.missing = Math.max(0, res.need - res.velocity);
       }
     }
   }
@@ -726,6 +936,37 @@ export function forecast(state, totals, today) {
   return res;
 }
 
+/** Le rythme de la personne est-il connu ? Il faut assez de pages notées, ou une date de début. */
+export const hasOwnPace = fc => fc.pace.basis !== 'early' && fc.pace.basis !== 'none';
+/** … et vient-il de ses semaines, et non d'une moyenne depuis ses débuts ? */
+export const knowsHabits = fc => fc.pace.basis === 'recent' && fc.pace.pages >= PACE_FEW;
+/** Le jour d'où se compte ce que la semaine demande : lundi, ou celui où le suivi a commencé, ou la date a été donnée, s'il est plus récent. */
+const weekStart = (state, today) => [mondayOf(today), state.trackedSince, state.deadline && state.dueFrom].filter(k => isDayKey(k) && k <= today).sort().pop();
+/** Ce qui restait à écrire le matin du jour « day ». */
+const leftOn = (state, fc, day, today) => Math.min(fc.total, fc.remaining + Math.max(0, sumRange(state.activity, day, today)));
+
+/**
+ * Ce que la date demande à chaque jour d'écriture : { at, left, each }, à partir du jour « at », où il restait « left » pages.
+ * Un seul nombre du lundi au dimanche : « 3,7 pages par semaine » et « 3,7 pages à écrire cette semaine » disent la même chose, et
+ * une journée creuse ne change pas la suivante. La dernière semaine, il se recompte chaque matin : il n'y en a plus d'autre pour rattraper.
+ */
+function dueShare(state, fc, today) {
+  const count = (a, b) => countWritingDays(a, b, state.writingDays, state.pauses, plusDays(state));
+  const at = count(today, fc.writingEnd) <= state.writingDays.length ? today : weekStart(state, today);
+  const left = leftOn(state, fc, at, today);
+  return { at, left, each: left / Math.max(1, count(at, fc.writingEnd)) };
+}
+
+/** Une date en français, telle qu'on l'écrit : « 1er février » (le navigateur dit « 1 février »). d : un jour (AAAA-MM-JJ) ou une date. */
+export const frDate = (d, opts) => (typeof d === 'string' ? parseDay(d) : d).toLocaleDateString('fr-FR', opts).replace(/(^|\s)1(?=\s[^\d\s])/, (_, sp) => `${sp}1er`);
+
+const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+/** Une date donnée par la personne : « 28 mai », « 1er mars 2028 » ; « mai 2027 » quand elle n'a dit que le mois. */
+export function sayDate(day, today, monthOnly = false) {
+  const [y, m, d] = day.split('-').map(Number);
+  if (monthOnly) return `${MONTHS[m - 1]} ${y}`;
+  return `${d === 1 ? '1er' : d} ${MONTHS[m - 1]}${day.slice(0, 4) !== today.slice(0, 4) ? ` ${y}` : ''}`;
+}
 /* ------------------------------------------------------------
    FINIR À TEMPS — une date, un temps pour relire, des jours où l'on
    peut écrire : combien de pages par jour d'écriture ?
@@ -764,6 +1005,40 @@ export function duePlan(state, totals, today) {
 }
 
 /* ------------------------------------------------------------
+   VOIR MES OPTIONS — la date demande bien plus que ce qu'on écrit :
+   trois façons d'y arriver, chacune avec les pages par semaine
+   qu'elle demande vraiment.
+     keep    { perWeek }            garder la date et les pages : le nombre qu'on lit déjà sur le tableau de bord (need)
+     later   { perWeek, deadline }  deux fois moins par semaine, et rendre plus tard, à la fin d'un mois
+     fewer   { perWeek, total }     deux fois moins par semaine, et viser moins de pages
+     real    pages par semaine écrites ces temps-ci (null : pas assez de recul) ; sure : elles viennent de ses dernières semaines
+   later et fewer valent null quand ils ne soulageraient presque rien, ou mèneraient trop loin.
+   totals.least : le plus petit objectif possible, chaque partie gardant au moins ce qu'elle contient.
+------------------------------------------------------------ */
+export function waysOut(state, totals, today) {
+  const at = (over = {}, t = totals) => forecast({ ...state, dailyGoal: null, ...over }, t, today);
+  const now = at();
+  if (!state.deadline || !(now.perWritingDay > 0) || !(now.writingDaysLeft > 0)) return null;
+  const real = hasOwnPace(now) ? now.velocity : null;
+  const out = { keep: { perWeek: now.need }, later: null, fewer: null, real, sure: knowsHabits(now) };
+  // La moitié de l'effort, à la demi-page près ; jamais moins que ce qu'on écrit déjà
+  const pace = Math.max(0.5, Math.round(now.perWeek) / 2, Math.ceil((real || 0) * 2) / 2);
+  if (pace > now.perWeek * 0.8) return out;
+  const day = pace / state.writingDays.length;
+  const proof = state.marginSet && Number.isFinite(state.marginDays) ? state.marginDays : now.proof;
+  const end = addDays(nthWritingDay(today, Math.ceil(now.remaining / day), state.writingDays, state.pauses, plusDays(state)), proof);
+  const [y, m] = end.split('-').map(Number);
+  const deadline = dayKey(new Date(y, m, 0));
+  // Comme la fenêtre « Finir à temps » le proposera : une date nouvelle compte d'aujourd'hui, et le temps pour relire avec elle, sauf s'il a été réglé
+  if (diffDays(today, deadline) < 3650) out.later = { deadline, perWeek: at({ deadline, deadlineMonth: true, dueFrom: today }).need };
+  const written = Math.max(0, now.total - now.remaining);
+  const step = now.total >= 60 ? 5 : 1;
+  const total = Math.round((written + day * now.writingDaysLeft) / step) * step;
+  if (total >= Math.max(written + 1, totals.least || 0) && total <= now.total * 0.95) out.fewer = { total, perWeek: at({}, { ...totals, total }).need };
+  return out;
+}
+
+/* ------------------------------------------------------------
    RÉTROPLANNING — échéance proposée pour chaque chapitre
    Les pages restantes sont réparties sur les jours d'écriture
    disponibles jusqu'à la fin de rédaction visée. Option :
@@ -796,12 +1071,6 @@ export function schedule(chapters, state, today, fc) {
   return out;
 }
 
-/* ------------------------------------------------------------
-   DÉFI DE LA SEMAINE — un seul, simple, vérifié tout seul
-   Choisi d'après la semaine (il change chaque lundi) parmi ceux
-   qui ont un sens pour la personne. Renvoie
-   { id, week, text, target, value, done } ou null.
------------------------------------------------------------- */
 /** Numéro de semaine ISO : 'AAAA-Snn'. */
 export function weekId(k) {
   const d = parseDay(k);
@@ -809,51 +1078,6 @@ export function weekId(k) {
   const jan4 = new Date(thursday.getFullYear(), 0, 4);
   const n = 1 + Math.round(((thursday - jan4) / 86400000 - 3 + ((jan4.getDay() + 6) % 7)) / 7);
   return `${thursday.getFullYear()}-S${String(n).padStart(2, '0')}`;
-}
-
-export function weeklyChallenge(state, today, fc) {
-  const monday = mondayOf(today);
-  const sunday = addDays(monday, 6);
-  const wd = daySet(state.writingDays);
-  const days = [];
-  for (let i = 0; i < 7; i++) days.push(addDays(monday, i));
-  const upTo = days.filter(k => k <= today);
-  // Qui arrive un jeudi n'a que la fin de la semaine devant soi : le défi se mesure à ce qui reste
-  const from = state.trackedSince && state.trackedSince > monday ? state.trackedSince : monday;
-  const expected = expects(state, wd);
-  const open = days.filter(k => expected(k) && !pauseOn(state.pauses, k));
-  const planned = open.filter(k => k >= from).length;
-  if (!planned) return null;                                   // semaine entière hors rédaction, ou arrivée le week-end : pas de défi
-  const goal = fc && fc.dailyGoal > 0 ? fc.dailyGoal : 1;
-  const weekPages = writtenRange(state, monday, sunday);
-  const worked = upTo.filter(k => isActiveDay(state, k)).length;
-  const fmt = v => String(Math.round(v * 10) / 10).replace('.', ',');
-  // Meilleure semaine passée
-  let best = 0;
-  const since = state.trackedSince || today;
-  for (let m = mondayOf(since), i = 0; m < monday && i < 520; m = addDays(m, 7), i++) {
-    best = Math.max(best, writtenRange(state, m, addDays(m, 6)));
-  }
-  let run = 0;
-  let longest = 0;
-  for (const k of upTo) {
-    if (isActiveDay(state, k)) { run++; longest = Math.max(longest, run); }
-    else if (expected(k) && !isExcusedDay(state, k)) run = 0;
-  }
-  const pool = [];
-  pool.push({ id: 'seances', text: planned > 1 ? `Tenir mes ${planned} séances de la semaine` : 'Tenir ma séance de la semaine', target: planned, value: Math.min(planned, upTo.filter(k => expected(k) && isActiveDay(state, k)).length) });
-  const need = fc && fc.perWeek > 0 ? Math.max(2, Math.ceil(fc.perWeek * planned / open.length)) : Math.max(Math.min(3, planned + 1), Math.round(goal * planned));
-  pool.push({ id: 'pages', text: `Écrire ${fmt(need)} pages cette semaine`, target: need, value: Math.min(need, weekPages) });
-  if (planned >= 3) {
-    const n = Math.min(3, planned);
-    pool.push({ id: 'objectif', text: `Atteindre mon objectif du jour ${n} fois`, target: n, value: Math.min(n, upTo.filter(k => writtenOn(state, k) >= goal).length) });
-    pool.push({ id: 'suite', text: `Travailler ${n} jours de suite`, target: n, value: Math.min(n, longest) });
-  }
-  if (best >= 2) pool.push({ id: 'record', text: `Battre ma meilleure semaine (${fmt(best)} p.)`, target: Math.floor(best * 10 + 1) / 10, value: Math.min(Math.floor(best * 10 + 1) / 10, weekPages) });
-  if (from < sunday) pool.push({ id: 'journal', text: 'Ajouter une note à deux de mes journées', target: 2, value: Math.min(2, upTo.filter(k => Array.isArray(state.journal && state.journal[k]) && state.journal[k].some(e => e && e.n && e.k !== 'joker')).length) });
-  const week = weekId(today);
-  const pick = pool[(parseInt(week.slice(-2), 10) + parseInt(week.slice(0, 4), 10)) % pool.length];
-  return { ...pick, week, done: pick.value >= pick.target, worked };
 }
 
 /* ------------------------------------------------------------
@@ -892,9 +1116,19 @@ export function normalizeTitle(s) {
 }
 
 // Ce qui entoure le texte sans en être un chapitre (titres normalisés : minuscules, sans accents)
-const SIDE_PART = /^(bibliograph|references|sources\b|annexe|appendi|table des|sommaire|index\b|remerciement|acknowledg|resume\b|abstract|glossaire|liste des|sigles|abreviation|dedicace|avant propos|preface|notes\b)/;
+const SIDE_PART = new RegExp(`^(${[
+  '(bibliograph|webograph|sitograph|filmograph|appendi|remerciement|acknowledg|preface|dedicace|glossaire|sommaire|avant propos).*',
+  '(table (des|of)|annexes?|abstract|sigles|abreviations|acronymes)( .*)?',
+  'references( (bibliographiques?|citees?|et (sources|notes)|electroniques))*',
+  // « Sources et méthodes », « Notes de terrain », « Résumé des entretiens », « Liste des enquêtés » : du texte, à compter
+  'sources( (et (references|bibliographie)|primaires|secondaires|citees|consultees|imprimees|manuscrites|orales))*',
+  'notes( (de fin|de bas de page|bibliographiques|et references))?',
+  'resumes?( (et mots cles|(en )?(francais|anglais|english)|substantiel|court|long|executif|(de la|de ma) these|(du|de mon) (memoire|rapport)))*',
+  'liste des (figures|tableaux|illustrations|images|cartes|graphiques|schemas|encadres|planches|photographies|documents|annexes|sigles|abreviations|acronymes|symboles|notations|publications).*',
+  'index( (des |general|thematique|nominum|rerum|locorum|alphabetique).*)?',
+].join('|')})$`);
 /** Bibliographie, sommaire, annexes, remerciements… : une partie laissée de côté par défaut quand un document fait le plan. */
-export const isSidePart = title => SIDE_PART.test(normalizeTitle(title));
+export const isSidePart = title => SIDE_PART.test(normalizeTitle(title)) || /^annexes? /.test(normalizeFull(title));    // « Annexe 2 : grille d'entretien »
 
 /** Titre normalisé AVEC la numérotation (pour distinguer « Article 1 » et « Article 2 »). */
 export function normalizeFull(s) { return cleanPunct(basicNorm(s)); }
@@ -920,6 +1154,12 @@ export function titleScore(a, b) {
 /* ------------------------------------------------------------
    DIVERS
 ------------------------------------------------------------ */
+/** L'avancement, en pour cent. 100 % veut dire « tout est écrit » : tant qu'il manque un dixième de page, c'est 99. */
+export function percent(written, total) {
+  if (!(total > 0)) return 0;
+  const p = Math.max(0, Math.round((written / total) * 100));
+  return p < 100 ? p : Math.round(written * 10) >= Math.round(total * 10) ? 100 : 99;
+}
 export function clamp(v, min, max) { return Math.min(max, Math.max(min, v)); }
 
 /** Répartit un total entier proportionnellement à des poids (somme exacte). */
@@ -934,18 +1174,51 @@ export function distribute(total, weights) {
   return out;
 }
 
+/**
+ * La même répartition, quand ces parties avaient déjà un nombre (before) : chacune garde le sien s'il est encore à moins d'une
+ * page de sa longueur. La page de différence va d'abord à une partie dont le texte a changé (still : celles où il n'a pas bougé).
+ * À partir de trois pages, une page et demie passe encore : mieux vaut cela qu'un chapitre qui bouge sans qu'on y ait touché.
+ */
+export function settle(total, parts, before = [], still = []) {
+  const room = p => (p >= 3 ? 1.5 : 1);
+  const keeps = i => Number.isInteger(before[i]) && before[i] >= 0 && Math.abs(before[i] - parts[i]) < (still[i] ? room(parts[i]) : 1);
+  if (!parts.some((p, i) => keeps(i))) return distribute(total, parts);
+  const out = parts.map((p, i) => (keeps(i) ? before[i] : Math.round(p)));
+  const gap = total - out.reduce((s, v) => s + v, 0);
+  const step = Math.sign(gap);
+  // La partie dont le nombre s'éloigne le plus de sa longueur ; changed : parmi celles qui ont changé, et sans trop s'en écarter
+  const pick = changed => parts.reduce((far, p, i) => {
+    if ((step < 0 && out[i] <= 0) || (changed && (still[i] || Math.abs(out[i] + step - p) >= room(p)))) return far;
+    return far < 0 || (p - out[i]) * step > (parts[far] - out[far]) * step ? i : far;
+  }, -1);
+  for (let rest = Math.abs(gap); rest > 0; rest--) {
+    const i = still.length && pick(true) >= 0 ? pick(true) : pick(false);
+    if (i < 0) break;
+    out[i] += step;
+  }
+  return out;
+}
+
 /* ------------------------------------------------------------
    PLAN SAISI OU COLLÉ — une ligne par partie
    Sous-partie : ligne décalée, précédée d'une puce ou d'un tiret,
    ou numérotée à deux niveaux (« 1.2 … »).
    Objectif facultatif en fin de ligne : « (30) », « 30 p », « 30 pages ».
    Les pointillés et numéros de page d'une table des matières
-   collée telle quelle sont ignorés.
+   collée telle quelle sont ignorés. Un nombre après une tabulation
+   est un numéro de page s'ils montent de ligne en ligne, et un
+   objectif sinon (deux colonnes d'un tableur).
    Retourne [{ title, target, subs: [{ title, target }] }]
 ------------------------------------------------------------ */
 export function parsePlanText(text) {
   const lines = [];
-  for (const raw of String(text || '').split(/\r?\n/)) {
+  const rows = String(text || '').split(/\r?\n/).map(raw => {
+    const m = /\S(\t+ *(\d{1,4})\s*)$/.exec(raw);
+    return m ? [raw.slice(0, -m[1].length), Number(m[2])] : [raw, 0];
+  });
+  const nums = rows.map(r => r[1]).filter(Boolean);
+  const isToc = nums.every((n, i) => !i || n >= nums[i - 1]);
+  for (const [raw, num] of rows) {
     if (!raw.trim()) continue;
     const expanded = raw.replace(/\t/g, '    ').replace(/\u00A0/g, ' ');
     const indent = expanded.length - expanded.trimStart().length;
@@ -954,9 +1227,10 @@ export function parsePlanText(text) {
     const mb = /^([-–—•*·◦▪>]+)\s+/.exec(line);
     if (mb) { bullet = true; line = line.slice(mb[0].length); }
     line = line.replace(/\s*[.·…_]{3,}\s*\d+\s*$/, '');
-    let target = 0;
+    let target = isToc ? 0 : num;
     const mt = /\s*[([]?\s*(\d{1,3})\s*(?:p\.?|pages?)\s*[)\]]?\s*$/i.exec(line) || /\s*[([]\s*(\d{1,3})\s*[)\]]\s*$/.exec(line);
-    if (mt && mt.index > 0) { target = parseInt(mt[1], 10); line = line.slice(0, mt.index).trim(); }
+    if (mt && mt.index > 0) { target = parseInt(mt[1], 10); line = line.slice(0, mt.index).replace(/[\s,;:–—-]+$/, ''); }
+    line = line.replace(/\s+/g, ' ');
     if (!line) continue;
     const mnum = /^(\d+(?:\.\d+)*)[.)]?\s+\S/.exec(line);
     const depth = mnum ? mnum[1].split('.').length : 0;

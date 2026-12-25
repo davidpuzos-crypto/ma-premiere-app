@@ -27,7 +27,6 @@ assert.deepEqual(C.streak(st, '2026-11-25'), { count: 5, includesToday: true });
 // note seule = jour actif
 st.journal['2026-11-18'] = [{ n: 'lecture' }];
 assert.equal(C.streak(st, '2026-11-25').count, 6);
-assert.equal(C.bestStreak(st, '2026-11-25'), 6);
 // Ajouter le samedi ne rejuge pas les samedis passés : la série ne retombe pas (state.daysFrom)
 {
   const day = k => [k, 1];
@@ -35,7 +34,7 @@ assert.equal(C.bestStreak(st, '2026-11-25'), 6);
     activity: Object.fromEntries(['07', '08', '09', '10', '11', '14', '15', '16', '17', '18'].map(d => day(`2026-12-${d}`))) };
   const before = C.streak(weeks, '2026-12-21').count;                                   // lundi 21, rien encore aujourd'hui
   const added = { ...weeks, writingDays: [1, 2, 3, 4, 5, 6], daysFrom: ['', '', '', '', '', '', '2026-12-21'] };
-  assert.deepEqual([before, C.streak(added, '2026-12-21').count, C.bestStreak(added, '2026-12-21')], [10, 10, 10]);
+  assert.deepEqual([before, C.streak(added, '2026-12-21').count], [10, 10]);
   assert.equal(C.streak({ ...added, daysFrom: [] }, '2026-12-21').count, 0, 'sans ce repère, le samedi 19 coupait la série');
   assert.equal(C.streak({ ...added, activity: { ...weeks.activity, '2026-12-21': 1 } }, '2026-12-28').count, 0, 'le samedi 26 compte, lui');
 }
@@ -50,19 +49,10 @@ assert.equal(C.bestStreak(st, '2026-11-25'), 6);
   A.setWritingDays(s, [1, 2, 3, 4, 5, 6]);
   assert.equal(s.daysFrom[6], C.todayKey(), 'un jour jamais coché avant ne compte que d\'aujourd\'hui');
 }
-// Le défi « séances » ne compte pas un jour ajouté qui ne fait pas partie de la cible
+// Un jour ajouté ne s'attend qu'à partir du moment où on l'a coché
 {
-  const days = ['21', '22', '23', '24', '26'];
-  const cs = { writingDays: [1, 2, 3, 4, 5, 6], daysFrom: ['', '', '', '', '', '', '2026-12-27'], trackedSince: '2026-12-07', pauses: [], rework: {}, cuts: {}, journal: {}, time: {},
-    activity: Object.fromEntries(days.map(d => [`2026-12-${d}`, 1])) };
-  let seen = null;
-  for (let w = 0; w < 12 && !seen; w++) {
-    const shift = k => C.addDays(k, 7 * w);
-    const moved = { ...cs, daysFrom: cs.daysFrom.map(k => k && shift(k)), activity: Object.fromEntries(Object.entries(cs.activity).map(([k, v]) => [shift(k), v])) };
-    const c = C.weeklyChallenge(moved, shift('2026-12-27'), { dailyGoal: 1, perWeek: 4.2 });
-    if (c && c.id === 'seances') seen = c;
-  }
-  assert.deepEqual([seen.target, seen.value, seen.done], [5, 4, false], 'le samedi coché le dimanche ne remplace pas le vendredi manqué');
+  const s = { writingDays: [1, 2, 3, 4, 5, 6], daysFrom: ['', '', '', '', '', '', '2026-12-27'] };
+  assert.deepEqual(['2026-12-25', '2026-12-26', '2027-01-02'].map(k => C.dayExpected(s, k)), [true, false, true], 'le samedi coché le dimanche ne reproche pas la veille');
 }
 
 // Rythme
@@ -96,7 +86,19 @@ assert.ok(p2.forecast * 7 > 3.3 && p2.forecast * 7 < 3.7, 'rythme retenu : ' + p
   assert.ok(Math.abs((v('2026-11-23') - v('2026-11-24')) - drop) < 0.01, 'et pas plus le jour où la page a vingt-huit jours');
   // Une page aujourd'hui : le rythme monte, sans bondir
   const up = C.pace({ ...st, activity: { ...st.activity, '2026-11-25': 1 } }, '2026-11-25', 0).forecast * 7 - v('2026-11-25');
-  assert.ok(up > 0.05 && up < 0.15, 'une page de plus : +' + up + ' page par semaine');
+  assert.ok(up > 0.04 && up < 0.15, 'une page de plus : +' + up + ' page par semaine');
+  // La journée n'est pas finie : elle ne fait pas baisser le rythme, qu'on n'ait rien écrit ce matin ou une demi-page à midi
+  const daily = { trackedSince: '2026-11-02', writingDays: [1, 2, 3, 4, 5], activity: {} };
+  for (let k = '2026-11-02'; k < '2026-11-25'; k = C.addDays(k, 1)) if (![0, 6].includes(C.weekday(k))) daily.activity[k] = 1;
+  const noon = n => C.pace({ ...daily, activity: { ...daily.activity, '2026-11-25': n } }, '2026-11-25', 0).forecast * 7;
+  assert.deepEqual([0, 0.5, 1].map(n => Math.round(noon(n) * 1000) / 1000), [5, 5, 5]);
+  assert.ok(noon(2) > 5.2);
+  // Une page par jour du lundi au vendredi, deux le samedi seulement : le même rythme tous les jours de la semaine, dès la deuxième
+  const pace7 = (s, k) => Math.round(C.pace(s, k, 0).forecast * 700) / 100;
+  const sat = { trackedSince: '2026-11-02', writingDays: [6], activity: { '2026-11-07': 2, '2026-11-14': 2, '2026-11-21': 2, '2026-11-28': 2, '2026-12-05': 2 } };
+  assert.deepEqual(['2026-11-20', '2026-11-21', '2026-11-22', '2026-11-25', '2026-11-28', '2026-12-04', '2026-12-11'].map(k => pace7({ ...sat, activity: Object.fromEntries(Object.entries(sat.activity).filter(([d]) => d <= k)) }, k)), Array(7).fill(2));
+  assert.deepEqual(['2026-11-20', '2026-11-22', '2026-11-23'].map(k => pace7({ ...daily, activity: Object.fromEntries(Object.entries(daily.activity).filter(([d]) => d <= k)) }, k)), [5, 5, 5]);
+  assert.ok(pace7(sat, '2026-12-13') < 1.75, 'un samedi sauté se voit le lendemain, pas avant');
   // Six semaines de terrain déclarées : ni pages ni jours, le rythme d'avant reste le rythme
   const before = v('2026-11-25');
   const paused = C.pace({ ...st, pauses: [{ from: '2026-11-26', to: '2027-01-06', kind: 'terrain' }] }, '2027-01-06', 0).forecast * 7;
@@ -136,16 +138,19 @@ assert.ok(p2.forecast * 7 > 3.3 && p2.forecast * 7 < 3.7, 'rythme retenu : ' + p
   assert.equal(prior('2027-02-01').basis, 'recent');
 }
 
+// 100 % veut dire « tout est écrit »
+assert.deepEqual([[0, 0], [0, 80], [40, 80], [79.6, 80], [79.96, 80], [80, 80], [90, 80]].map(a => C.percent(...a)), [0, 0, 50, 99, 100, 100, 100]);
+
 // Prévision avec échéance
-const fc = C.forecast({ trackedSince: '2026-10-01', startDate: '2026-01-01', activity: { '2026-11-21': 14, '2026-11-01': 14 }, deadline: '2027-01-15', marginDays: 14, writingDays: [1,2,3,4,5] }, { total: 150, written: 100 }, '2026-11-25');
+const fc = C.forecast({ trackedSince: '2026-10-01', startDate: '2026-01-01', activity: { '2026-11-21': 14, '2026-11-01': 14 }, deadline: '2027-01-15', dueFrom: '2026-11-25', marginDays: 14, writingDays: [1,2,3,4,5] }, { total: 150, written: 100 }, '2026-11-25');
 assert.equal(fc.writingEnd, '2027-01-01');
 assert.equal(fc.daysLeft, 38);
-assert.equal(fc.projectedEnd, '2027-03-05', '50 pages à 3,5 pages par semaine : cent jours');
+assert.equal(fc.projectedEnd, '2027-03-03', '50 pages à 3,6 pages par semaine : quatre-vingt-dix-huit jours');
 assert.equal(fc.status, 'behind');
-assert.equal(fc.margin, -63);
+assert.equal(fc.margin, -61);
 assert.ok(Math.abs(fc.velocity - 3.5) < 0.1);
-assert.ok(Math.abs(fc.perWeek - 9.21) < 0.01, 'à tenir : 50 pages en 38 jours');
-assert.ok(Math.abs(fc.missing - (fc.perWeek - fc.velocity)) < 1e-9 && fc.missing > 5, 'ce qu\'il manque par semaine pour arriver à l\'heure');
+assert.ok(Math.abs(fc.perWeek - 50 / 28 * 5) < 0.01, 'à tenir : 50 pages en 28 jours d\'écriture, cinq par semaine');
+assert.ok(Math.abs(fc.missing - Math.max(0, fc.need - fc.velocity)) < 0.06 && fc.missing > 3, 'ce qu\'il manque par semaine pour arriver à l\'heure : ' + fc.missing);
 assert.ok(fc.trend > 2, 'on accélère : il y a quatre semaines le rythme était bien plus bas (' + fc.trend + ')');
 assert.equal(fc.gainToday, 0, 'rien écrit aujourd\'hui');
 assert.ok(fc.gainPerPage >= 3 && fc.gainPerPage <= 8, 'une page de plus aujourd\'hui avance la fin de quelques jours : ' + fc.gainPerPage);
@@ -153,12 +158,13 @@ assert.equal(fc.writingDaysLeft, C.countWritingDays('2026-11-25', '2027-01-01', 
 assert.equal(fc.dailyGoal, Math.round(50 / fc.writingDaysLeft * 10) / 10, 'l\'objectif du jour est le rythme à tenir, au dixième');
 {
   // La part du jour se compte sur ce qui restait ce matin : elle ne fond pas à mesure qu'on écrit
-  const base = { trackedSince: '2026-11-20', activity: {}, deadline: '2026-12-31', marginDays: 0, writingDays: [1, 2, 3, 4, 5] };
+  const base = { trackedSince: '2026-11-20', activity: {}, deadline: '2026-12-31', dueFrom: '2026-11-25', marginDays: 0, writingDays: [1, 2, 3, 4, 5] };
   const goal = (written, day) => C.forecast({ ...base, activity: { '2026-11-25': day } }, { total: 60, written: 20 + written }, '2026-11-25').dailyGoal;
   assert.deepEqual([goal(0, 0), goal(1, 1), goal(2.4, 2.4)], [1.5, 1.5, 1.5], '40 pages, 27 jours');
-  // Un jour où l'on n'écrit pas d'habitude, tout ce qui est écrit allège les suivants
-  const off = day => C.forecast({ ...base, activity: { '2026-11-28': day } }, { total: 60, written: 20 + day }, '2026-11-28').perWritingDay;
-  assert.ok(off(5) < off(0) - 0.19, 'un samedi : ' + off(5));
+  // Un jour où l'on n'écrit pas d'habitude, le nombre ne bouge pas non plus ; tout ce qui est écrit allège la semaine d'après
+  const off = (day, on) => C.forecast({ ...base, activity: { '2026-11-28': day } }, { total: 60, written: 20 + day }, on).perWritingDay;
+  assert.equal(off(5, '2026-11-28'), off(0, '2026-11-28'), 'le samedi même');
+  assert.ok(off(5, '2026-11-30') < off(0, '2026-11-30') - 0.19, 'le lundi : ' + off(5, '2026-11-30'));
   // Très peu par jour : une demi-page, moins souvent
   assert.equal(C.forecast({ ...base, deadline: '2027-12-31' }, { total: 60, written: 20 }, '2026-11-25').dailyGoal, 0.5);
 }
@@ -189,9 +195,25 @@ assert.equal(fc.dailyGoal, Math.round(50 / fc.writingDaysLeft * 10) / 10, 'l\'ob
   assert.equal(C.streak(st, '2026-11-23').count, 3);
   assert.deepEqual(C.cleanDays(['2026-12-02', 'x', '2026-12-02', '2020-01-01', null, '2026-12-01'], '2026-11-25'), ['2026-12-01', '2026-12-02']);
 }
+// Le temps pour relire : il ne fond pas de jour en jour, et il cède quand il ne laisse plus un seul jour pour écrire
+{
+  const s = { workType: 'these', writingDays: [1, 2, 3, 4, 5], pauses: [], extraDays: [], sessions: [], deadline: '2027-10-30', dueFrom: '2027-01-04', marginDays: null };      // un samedi
+  const on = (day, more = {}) => C.proofDays({ ...s, ...more }, day);
+  assert.deepEqual([on('2027-03-01'), on('2027-09-01'), on('2027-10-08'), on('2027-10-09'), on('2027-10-20')], [21, 21, 21, 4, 4], 'trois semaines, puis quatre jours dès qu\'il ne reste qu\'un samedi');
+  assert.deepEqual([on('2027-10-25'), on('2027-10-26'), on('2027-10-28'), on('2027-10-29'), on('2027-10-30')], [4, 1, 1, 0, 0]);
+  assert.deepEqual([on('2027-10-08', { marginDays: 7 }), on('2027-10-25', { marginDays: 7 }), on('2027-10-09', { marginDays: 0 })], [7, 4, 0], 'celui qu\'on a réglé tient tant qu\'il peut');
+  // Un dépôt donné à trois semaines : quatre jours, comptés du jour où la date est donnée
+  assert.deepEqual([on('2027-10-09', { dueFrom: '2027-10-09' }), on('2027-10-12', { dueFrom: '2027-10-09' })], [4, 4]);
+  // Jamais « aucun jour d'écriture » tant qu'il en reste un avant le rendu
+  for (let day = '2027-09-01'; day < '2027-10-30'; day = C.addDays(day, 1)) {
+    const fc = C.forecast({ ...s, activity: {}, trackedSince: '2027-01-04' }, { total: 200, written: 180 }, day);
+    if (C.countWritingDays(day, '2027-10-30', s.writingDays, [])) assert.ok(fc.writingDaysLeft > 0, day);
+  }
+}
+
 {
   // Finir à temps : une date, un temps pour relire, des jours, et les pages par jour
-  const s = { workType: 'memoire', trackedSince: '2026-11-20', activity: {}, deadline: '2027-01-29', marginDays: 7, writingDays: [1, 2, 3, 4, 5], pauses: [], extraDays: [], sessions: [], dailyGoal: 4 };
+  const s = { workType: 'memoire', trackedSince: '2026-11-20', activity: {}, deadline: '2027-01-29', dueFrom: '2026-11-25', marginDays: 7, writingDays: [1, 2, 3, 4, 5], pauses: [], extraDays: [], sessions: [], dailyGoal: 4 };
   const t = { total: 80, written: 30 };
   let p = C.duePlan(s, t, '2026-11-25');
   assert.deepEqual([p.is, p.end, p.proof, p.pages, p.days, p.tip], ['ok', '2027-01-22', 7, 50, 43, null]);
@@ -248,7 +270,7 @@ assert.equal(fcOver.status, 'overdue');
 {
   const today = '2026-11-25';
   const T = { total: 150, written: 10 };
-  const st = (days, pages, more = {}) => ({ trackedSince: C.addDays(today, -(days - 1)), activity: { [C.addDays(today, -1)]: pages }, deadline: '2027-11-30', writingDays: [1, 2, 3, 4, 5], ...more });
+  const st = (days, pages, more = {}) => ({ trackedSince: C.addDays(today, -(days - 1)), activity: { [C.addDays(today, -1)]: pages }, deadline: '2027-11-30', dueFrom: today, writingDays: [1, 2, 3, 4, 5], ...more });
   const early = C.forecast(st(4, 10), T, today);
   assert.deepEqual([early.pace.basis, early.status, early.projectedEnd, early.velocity, early.margin], ['early', 'nopace', null, 0, null], 'dix pages le quatrième jour ne font pas une prévision');
   assert.ok(Math.abs(early.perWeek - 2.8) < 0.01, 'mais on dit ce qu\'il faut tenir, 140 pages en cinquante semaines : ' + early.perWeek);
@@ -279,11 +301,11 @@ assert.equal(fcOver.status, 'overdue');
 // Le retard se dit par rapport à la date affichée ; mordre sur la relecture n'est pas être en retard
 {
   const today = '2026-11-25';
-  const base = { trackedSince: '2026-10-01', activity: { '2026-11-21': 14, '2026-11-01': 14 }, writingDays: [1, 2, 3, 4, 5] };   // fin estimée : 19 février 2027
+  const base = { trackedSince: '2026-10-01', activity: { '2026-11-21': 14, '2026-11-01': 14 }, writingDays: [1, 2, 3, 4, 5] };   // fin estimée : 16 février 2027
   const at = deadline => { const f = C.forecast({ ...base, deadline, marginDays: 14 }, { total: 150, written: 100 }, today); return [f.status, f.margin, f.slack, f.late]; };
-  assert.deepEqual(at('2027-04-05'), ['ontrack', 31, 45, false]);
-  assert.deepEqual(at('2027-02-26'), ['behind', -7, 7, false], 'à temps, avec une semaine pour relire au lieu de deux');
-  assert.deepEqual(at('2027-01-29'), ['behind', -35, -21, true], 'trois semaines de retard sur le dépôt, pas cinq');
+  assert.deepEqual(at('2027-04-05'), ['ontrack', 34, 48, false]);
+  assert.deepEqual(at('2027-02-26'), ['behind', -4, 10, false], 'à temps, avec dix jours pour relire au lieu de deux semaines');
+  assert.deepEqual(at('2027-01-29'), ['behind', -32, -18, true], 'deux semaines et demie de retard sur le dépôt, pas cinq');
 }
 
 // Rétroplanning : intro & conclusion à la fin
@@ -313,12 +335,41 @@ assert.ok(C.titleScore('Chapitre 3 - Méthodologie et terrain', 'Méthodologie e
 assert.ok(C.titleScore('Revue de la littérature', 'Cadre théorique') < 0.3);
 assert.equal(C.titleScore('Chapitre 2 : Méthodologie', 'Méthodologie et terrain'), 0.75, 'la numérotation d\'un côté, un titre plus long de l\'autre');
 assert.ok(C.titleScore('Chapitre 2 : Méthodologie', 'Chapitre 2 : Résultats') < 0.55);
-for (const t of ['Bibliographie', 'VI. Bibliographie générale', 'Remerciements', 'Table des matières', 'Annexe A : guide d\'entretien', 'Résumé']) assert.equal(C.isSidePart(t), true, t);
-for (const t of ['Introduction', 'Les sources du droit', 'Notes de terrain : une méthode', 'Résultats']) assert.equal(C.isSidePart(t), t.startsWith('Notes'), t);
+for (const t of ['Bibliographie', 'VI. Bibliographie générale', 'Remerciements', 'Table des matières', 'Annexe A : guide d\'entretien', 'Annexe 2 : grille', 'Annexes', 'Résumé', 'Abstract',
+  'Références', 'Références bibliographiques', 'Sources et bibliographie', 'Notes', 'Notes de fin', 'Liste des figures', 'Index des noms', 'Glossaire', 'Avant-propos']) assert.equal(C.isSidePart(t), true, t);
+// Un chapitre qui commence par le même mot n'est pas une annexe : ses pages comptent
+for (const t of ['Introduction', 'Les sources du droit', 'Notes de terrain : une méthode', 'Notes de terrain', 'Sources et méthodes', 'Résumé des entretiens', 'Références théoriques',
+  'Liste des enquêtés', 'Abstraction et figuration', 'Résultats']) assert.equal(C.isSidePart(t), false, t);
 
 // Répartition
 assert.deepEqual(C.distribute(10, [1, 1, 1]), [4, 3, 3]);
 assert.equal(C.distribute(300, [5, 0, 12, 3]).reduce((a, b) => a + b, 0), 300);
+// Arrondir sans faire bouger les parties auxquelles on n'a pas touché
+assert.deepEqual(C.settle(10, [3.4, 3.3, 3.3]), C.distribute(10, [3.4, 3.3, 3.3]), 'sans rien avant, la répartition ordinaire');
+assert.deepEqual(C.settle(11, [3.4, 3.3, 4.3], [4, 3, 3], [true, true, false]), [4, 3, 4], 'la page de plus va à la partie qui a grandi');
+assert.deepEqual(C.settle(11, [3.6, 3.5, 3.9], [4, 3, 3], [true, true, false]), [4, 3, 4]);
+assert.deepEqual(C.settle(9, [2.3, 3.3, 3.4], [4, 3, 3], [false, true, true]), [3, 3, 3], 'la page en moins, à celle qui a raccourci');
+{
+  // 1,58 page de plus dans le troisième chapitre : lui seul bouge, et il en garde le compte quand un autre grandit ensuite
+  const still = [true, true, false, true, true];
+  assert.deepEqual(C.settle(15, [1.63, 5.52, 4.001, 3.09, 0.85], [2, 6, 2, 3, 1], still), [2, 6, 3, 3, 1]);
+  assert.deepEqual(C.settle(16, [1.63, 5.52, 4.001, 4.09, 0.85], [2, 6, 3, 3, 1], [true, true, true, false, true]), [2, 6, 3, 4, 1]);
+  // Du texte passé de l'un à l'autre se voit, même si le total ne change pas
+  assert.deepEqual(C.settle(8, [4.4, 3.6], [3, 5], [false, false]), [4, 4]);
+}
+{
+  let r = 5;
+  const rnd = () => (r = (r * 1103515245 + 12345) % 2147483648) / 2147483648;
+  for (let i = 0; i < 4000; i++) {
+    const n = 1 + Math.floor(rnd() * 7);
+    const parts = Array.from({ length: n }, () => rnd() * 12);
+    const total = Math.round(parts.reduce((a, b) => a + b, 0));
+    const before = parts.map(p => (rnd() < 0.15 ? undefined : Math.max(0, Math.round(p + (rnd() - 0.5) * 3))));
+    const out = C.settle(total, parts, before, parts.map(() => rnd() < 0.6));
+    assert.equal(out.reduce((a, b) => a + b, 0), total);
+    out.forEach((v, j) => assert.ok(Number.isInteger(v) && v >= 0 && Math.abs(v - parts[j]) <= (parts[j] >= 3 ? 1.5 : 1.0001), `${v} pour ${parts[j]}`));
+  }
+}
 console.log('core.js : tous les tests passent');
 
 // Plan saisi ou collé
@@ -342,6 +393,11 @@ assert.deepEqual(C.parsePlanText('- Introduction\n- Chapitre 1\n- Conclusion').m
 // Puces mélangées : les puces sont des sous-parties
 assert.deepEqual(C.parsePlanText('Partie 1\n• A\n• B\nPartie 2').map(c => c.subs.length), [2, 0]);
 assert.deepEqual(C.parsePlanText('Article 1\nArticle 2').map(c => [c.title, c.target]), [['Article 1', 0], ['Article 2', 0]]);
+assert.deepEqual(C.parsePlanText('Méthode, 12 p.\nRésultats : 30 pages\nDiscussion - 8 p').map(c => [c.title, c.target]), [['Méthode', 12], ['Résultats', 30], ['Discussion', 8]]);
+// La table des matières de Word, ou deux colonnes d'un tableur : le nombre qui suit une tabulation
+assert.deepEqual(C.parsePlanText('1.\tIntroduction\t3\n2.\tCadre\t9\n2.1\tNotions\t9\n3.\tMéthode\t41').map(c => [c.title, c.target, c.subs.map(s => [s.title, s.target])]),
+  [['1. Introduction', 0, []], ['2. Cadre', 0, [['2.1 Notions', 0]]], ['3. Méthode', 0, []]]);
+assert.deepEqual(C.parsePlanText('Introduction\t10\nCadre\t40\nMéthode\t25').map(c => [c.title, c.target]), [['Introduction', 10], ['Cadre', 40], ['Méthode', 25]]);
 assert.deepEqual(C.parsePlanText('   \n'), []);
 console.log('core.js : plan saisi OK');
 
@@ -455,6 +511,21 @@ const sumWords = o => o.front + o.chapters.reduce((s, c) => s + c.words, 0);
   assert.equal(O.buildOutline([], 50).front, 50);
 }
 
+// G bis. Parties encore vides : un titre seul en haut de sa page n'est pas une page écrite
+{
+  const b = (level, body, fig) => ({ level, body, fig });
+  const bare = list => O.bareParts(list).map(Number).join('');
+  assert.equal(bare([b(1, 600), b(1, 0), b(2, 1400), b(1, 0), b(2, 0), b(2, 3), b(1, 0)]), '0001111', 'un chapitre vide avec ses sous-titres, et une conclusion vide');
+  assert.equal(bare([b(1, 0), b(2, 0), b(3, 200), b(2, 0)]), '0001', 'le titre d\'un chapitre commencé garde sa place, la sous-partie vide non');
+  assert.equal(bare([b(1, O.BARE_WORDS), b(1, O.BARE_WORDS + 1)]), '10', '« à rédiger » ne remplit pas une page');
+  assert.equal(bare([b(1, 0, true), b(1, 0)]), '01', 'une figure ou un tableau remplit sa partie');
+  assert.equal(bare([b(2, 0), b(1, 300)]), '10', 'un titre plus haut ne remplit pas celui d\'avant');
+  // Deux titres qui se suivent au-dessus du même texte : leurs lignes font partie de la page écrite
+  const at = (level, body, pages) => ({ level, body, pages });
+  assert.equal(bare([at(3, 0, 0.04), at(3, 0, 0.05), at(3, 200, 0.6), at(3, 0, 0.04), at(3, 0, 0.9)]), '00011');
+  assert.deepEqual(O.bareParts([]), []);
+}
+
 // H. Texte collé ou fichier texte : LaTeX
 {
   const tex = `\\documentclass{book}
@@ -516,7 +587,8 @@ console.log('outline.js : plan de document OK');
   assert.match(V.plantSVG(5, { width: 130 }), /class="sc-plant"[^>]* width="130" height="173"/, 'taille écrite en clair pour les images');
   assert.match(V.plantImgHTML(5, 130), /^<img class="sc-plant" alt="" width="130" height="173" src="data:image\/svg\+xml,/);
   assert.match(V.plantCaption(0, true), /soif/);
-  assert.match(V.plantCaption(1, false), /^1 jour de suite/);
+  assert.equal(V.plantCaption(1, false), 'Un premier jour d\'écriture : elle pousse.');
+  assert.match(V.plantCaption(2, false), /^2 jours de suite : elle pousse/);
   assert.match(V.plantCaption(30, false), /en fleur/);
   // Les livres : épaisseur bornée, proportionnelle à l'objectif
   assert.equal(V.bookWidth(0), 30);
@@ -549,15 +621,14 @@ console.log('outline.js : plan de document OK');
     { k: '2026-12-21', letter: 'L', pages: 1.5, level: 3, label: 'lundi : 1,5 p. écrites', plan: true },
     { k: '2026-12-22', letter: 'M', pages: 0, level: 1, icon: 'cup', label: 'mardi : lectures' },
     { k: '2026-12-23', letter: 'M', pages: 0, level: 0, today: true, plan: true, label: 'mercredi : aujourd\'hui' },
-    { k: '2026-12-24', letter: 'J', pages: 0, level: 0, miss: true, label: 'jeudi <"rien">' },
+    { k: '2026-12-24', letter: 'J', pages: 0, level: 0, label: 'jeudi <"rien">' },
     { k: '2026-12-25', letter: 'V', pages: 0, level: 0, label: 'vendredi' },
   ]);
   assert.equal((wk.match(/class="wk-day/g) || []).length, 5);
   assert.match(wk, /class="wk-day" onclick="openAgenda\('2026-12-21'\)" title="lundi : 1,5 p\. écrites" aria-label="lundi : 1,5 p\. écrites"><span class="wk-l">L<\/span><span class="wk-c l3">1,5<\/span>/, 'ce qui est écrit passe devant ce qui était prévu');
   assert.match(wk, /<span class="wk-c l1"><svg class="ic" aria-hidden="true"><use href="#i-cup"\/>/, 'une journée de travail sans page se voit quand même');
   assert.match(wk, /class="wk-day today"[^>]*>.*?<span class="wk-c plan today"><\/span>/);
-  assert.match(wk, /<span class="wk-c miss"><\/span>/);
-  assert.match(wk, /<span class="wk-c"><\/span><\/button><\/div>$/, 'un jour ordinaire reste vide');
+  assert.equal((wk.match(/<span class="wk-c"><\/span>/g) || []).length, 2, 'un jour sans rien reste vide, sans reproche, même un jour d\'écriture');
   assert.ok(!wk.includes('<"rien">'), 'les libellés sont échappés');
   // La vélocité : une barre par semaine, la semaine en cours en avant, le rythme à tenir en repère
   const weeks = [0, 3, 0, 6, 1.5].map((pages, i) => ({ label: 'semaine ' + i, pages, now: i === 4, off: i === 0 }));
@@ -666,7 +737,6 @@ console.log('humour.js : pronostic OK');
   assert.deepEqual(C.streak({ ...st, pauses: [] }, '2026-12-21'), { count: 1, includesToday: true });
   st.journal['2026-12-09'] = [{ p: 0, n: '', k: 'terrain' }];
   assert.equal(C.streak(st, '2026-12-21').count, 4, 'une journée de terrain est une journée de thèse');
-  assert.equal(C.bestStreak(st, '2026-12-21'), 4);
   // Joker : il ne prolonge pas la série, il l'empêche de tomber
   const jk = { writingDays: WD, trackedSince: '2026-11-01', activity: { '2026-11-24': 1, '2026-11-26': 1 }, journal: { '2026-11-25': [{ p: 0, n: '', k: 'joker' }] } };
   assert.equal(C.isActiveDay(jk, '2026-11-25'), false);
@@ -695,42 +765,23 @@ console.log('humour.js : pronostic OK');
   assert.equal(C.weekId('2027-01-01'), '2026-S53');
   assert.equal(C.weekId('2027-01-04'), '2027-S01');
   assert.equal(C.weekId('2024-12-30'), '2025-S01');
-  // Défi de la semaine : le même toute la semaine, vérifié d'après les données
-  const cs = { writingDays: WD, trackedSince: '2026-10-01', activity: { '2026-11-23': 2, '2026-11-24': 1 }, journal: {} };
-  const ch = C.weeklyChallenge(cs, '2026-11-25', { dailyGoal: 1, perWeek: 4.2 });
-  assert.equal(ch.week, '2026-S48');
-  assert.equal(C.weeklyChallenge(cs, '2026-11-27', { dailyGoal: 1, perWeek: 4.2 }).id, ch.id, 'un seul défi par semaine');
-  assert.ok(ch.target > 0 && ch.value >= 0 && ch.value <= ch.target && typeof ch.text === 'string');
-  const seen = new Set();
-  for (let w = 0; w < 12; w++) {
-    const c = C.weeklyChallenge(cs, C.addDays('2026-11-25', 7 * w), { dailyGoal: 1, perWeek: 4.2 });
-    seen.add(c.id);
-    assert.equal(c.done, c.value >= c.target);
-  }
-  assert.ok(seen.size >= 4, 'les défis tournent : ' + [...seen].join(', '));
-  // Chaque défi se vérifie
-  const find = (id, state, day, fc = { dailyGoal: 1, perWeek: 4.2 }) => { for (let w = 0; w < 12; w++) { const k = C.addDays(day, 7 * w); const shifted = JSON.parse(JSON.stringify(state)); for (const key of ['activity', 'journal']) { shifted[key] = {}; for (const [d, v] of Object.entries(state[key])) shifted[key][C.addDays(d, 7 * w)] = v; } const c = C.weeklyChallenge(shifted, k, fc); if (c.id === id) return c; } return null; };
-  const full = { writingDays: WD, trackedSince: '2026-10-01', journal: { '2026-11-23': [{ p: 2, n: 'Bonne séance' }], '2026-11-24': [{ p: 0, n: 'Relu le plan', k: 'lecture' }] },
-    activity: { '2026-11-23': 2, '2026-11-24': 1, '2026-11-25': 1, '2026-11-26': 1, '2026-11-27': 1 } };
-  assert.deepEqual([find('seances', full, '2026-11-27').value, find('seances', full, '2026-11-27').target, find('seances', full, '2026-11-27').done], [5, 5, true]);
-  assert.deepEqual([find('pages', full, '2026-11-27').target, find('pages', full, '2026-11-27').done], [5, true], '4,2 pages par semaine à tenir : cinq pages');
-  assert.equal(find('objectif', full, '2026-11-27').done, true);
-  assert.equal(find('suite', full, '2026-11-24').done, false, 'deux jours seulement mardi soir');
-  assert.equal(find('suite', full, '2026-11-25').done, true);
-  assert.equal(find('journal', full, '2026-11-27').done, true);
-  assert.equal(find('record', full, '2026-11-27'), null, 'pas de record à battre sans semaine passée');
-  // Arrivée un jeudi : le défi se mesure à ce qui reste de la semaine, et peut toujours être tenu
-  for (let w = 0; w < 14; w++) {
-    const thu = C.addDays('2026-11-26', 7 * w);
-    const c = C.weeklyChallenge({ writingDays: WD, trackedSince: thu, activity: {}, journal: {} }, thu, { dailyGoal: 1, perWeek: 5 });
-    assert.ok(['seances', 'pages', 'journal'].includes(c.id) && c.target === 2, `${c.id} : ${c.target}`);
-    assert.equal(C.weeklyChallenge({ writingDays: WD, trackedSince: thu, activity: {}, journal: {} }, C.addDays(thu, 1), { dailyGoal: 1, perWeek: 5 }).id, c.id, 'le même le lendemain');
-  }
-  assert.equal(C.weeklyChallenge({ writingDays: WD, trackedSince: '2026-11-28', activity: {}, journal: {} }, '2026-11-28', null), null, 'arrivée le samedi, sans écrire le week-end : à lundi');
-  // Semaine entière de terrain : pas de défi
-  assert.equal(C.weeklyChallenge({ ...cs, pauses: [{ from: '2026-11-23', to: '2026-11-29', kind: 'terrain' }] }, '2026-11-25', null), null);
+  // Un seul jour a coupé la série : le joker qui la rendrait se propose, trois jours durant
+  const five = Object.fromEntries(['23', '24', '25', '26', '27'].map(d => [`2026-11-${d}`, 1]));       // du lundi au vendredi
+  const cutOne = more => ({ writingDays: WD, trackedSince: '2026-11-01', pauses: [], activity: { ...five, ...more }, journal: {} });
+  assert.deepEqual(C.rescue(cutOne(), '2026-12-01'), { day: '2026-11-30', count: 5 }, 'le lundi manqué, dès le mardi');
+  assert.deepEqual(C.rescue(cutOne({ '2026-12-01': 1 }), '2026-12-01'), { day: '2026-11-30', count: 6 }, 'même après avoir écrit le jour même');
+  assert.deepEqual(C.rescue(cutOne({ '2026-12-01': 1, '2026-12-02': 1 }), '2026-12-03'), { day: '2026-11-30', count: 7 });
+  assert.equal(C.rescue(cutOne({ '2026-12-01': 1, '2026-12-02': 1, '2026-12-03': 1 }), '2026-12-04'), null, 'après trois jours, on n\'en parle plus');
+  assert.equal(C.rescue(cutOne(), '2026-11-30'), null, 'la journée n\'est pas finie : rien n\'est coupé');
+  assert.equal(C.rescue(cutOne(), '2026-12-02'), null, 'deux jours manqués : un joker ne suffit plus');
+  const friday = { ...cutOne(), activity: { ...five, '2026-11-27': 0 } };
+  assert.deepEqual(C.rescue(friday, '2026-11-30'), { day: '2026-11-27', count: 4 }, 'le vendredi manqué se rattrape encore le lundi');
+  assert.equal(C.rescue({ ...friday, journal: { '2026-11-25': [{ p: 0, n: '', k: 'joker' }] } }, '2026-11-30'), null, 'le joker de cette semaine-là est déjà posé');
+  assert.equal(C.rescue({ ...cutOne(), activity: { '2026-11-26': 1, '2026-11-27': 1 } }, '2026-12-01'), null, 'deux jours ne font pas une série à sauver');
+  assert.equal(C.rescue({ ...cutOne(), pauses: [{ from: '2026-11-30', to: '2026-11-30', kind: 'autre' }] }, '2026-12-01'), null, 'une pause ne coupe rien');
+  assert.equal(C.rescue({ writingDays: WD, journal: {} }, '2026-12-01'), null);
 }
-console.log('core.js : périodes, joker, défi OK');
+console.log('core.js : périodes, joker OK');
 
 /* ------------------------------------------------------------
    pages.js — pagination : polices, lignes, pages, PDF
@@ -1646,6 +1697,12 @@ console.log('core.js : écrit, retravaillé, coupé OK');
   }
   // Document sans rapport : presque rien en commun
   assert.ok(P.comparePrints(a, doc(mk(40, 'ailleurs'))).similar < 0.05);
+  // Deux passages, sans regarder l'ordre : ce qu'ils ont en commun, vu de chacun
+  const like = (x, y) => { const l = P.likeness(P.tally(x), P.tally(y)); return [l.kept, l.from].map(v => Math.round(v * 100) / 100); };
+  assert.deepEqual(like(a, doc([...base].reverse())), [1, 1]);
+  assert.deepEqual(like(doc(base.slice(0, 20)), a), [1, Math.round((P.printWords(doc(base.slice(0, 20))) / P.printWords(a)) * 100) / 100], 'un chapitre, dans le document entier');
+  assert.deepEqual(like(a, doc(mk(40, 'ailleurs'))).map(v => v < 0.05), [true, true]);
+  assert.deepEqual(like(doc([]), a), [0, 0]);
   // Phrases identiques répétées (« Voir plus haut. ») : appariées une à une
   d = P.comparePrints(doc(['Voir plus haut.', ...base.slice(0, 3), 'Voir plus haut.']), doc(['Voir plus haut.', ...base.slice(0, 3), 'Voir plus haut.', 'Voir plus haut.']));
   assert.deepEqual([d.written, d.cut, d.moved], [3, 0, 0]);
@@ -1678,6 +1735,20 @@ console.log('core.js : écrit, retravaillé, coupé OK');
   // Identifiant d'un jeu d'empreintes : stable, sensible au contenu
   assert.equal(P.printsId(a), P.printsId(doc(base)));
   assert.notEqual(P.printsId(a), P.printsId(doc(base.slice(1))));
+  // Une signature par partie : elle ne change que si le texte de cette partie change, où qu'elle soit dans le document
+  const ids = (list) => P.partIds(parted(list));
+  const three = [...base.slice(0, 5).map(t => [t, 0]), ...base.slice(5, 9).map(t => [t, 1]), ...base.slice(9, 12).map(t => [t, 2])];
+  const one = ids(three);
+  assert.deepEqual([...one.keys()], [0, 1, 2]);
+  assert.deepEqual([...ids([...three.slice(5, 9), ...three.slice(0, 5), ...three.slice(9)])].sort((x, y) => x[0] - y[0]), [...one], 'deux parties échangées');
+  const two = ids(three.map(([t, s], i) => [i === 6 ? 'Une phrase tout à fait neuve ici.' : t, s]));
+  assert.deepEqual([0, 1, 2].map(s => two.get(s) === one.get(s)), [true, false, true]);
+  // Ce qui est suivi et ce qui est laissé de côté, mis bout à bout : le document entier, chaque phrase avec sa partie
+  const kept = P.pickPrints(parted(three), [-1, 0, -1, 2]), rest = P.pickPrints(parted(three), [-1, -1, 1, -1]);
+  const all = P.joinPrints(kept, rest);
+  assert.deepEqual([P.printWords(kept) + P.printWords(rest), all.h.length], [P.printWords(parted(three)), 12]);
+  assert.deepEqual([...P.partIds(all)].sort((x, y) => x[0] - y[0]), [...one]);
+  assert.deepEqual([P.joinPrints(kept, P.pickPrints(kept, [-1, -1, -1, -1])).h, [...P.partIds(P.printer().done())]], [kept.h, []]);
   // Deux titres fusionnés : leurs phrases changent de partie
   const mv = P.printer(); mv.add(base[0], 0); mv.add(base[1], 1); mv.add(base[2], 1); mv.move(1, 0);
   assert.deepEqual([...mv.done().seg], [0, 0, 0]);
@@ -2086,7 +2157,8 @@ console.log('work.js : types d\'écrit OK');
       }
     }
   }
-  for (const [at, t] of [...every(T.DAY_LINES, 'DAY_LINES'), ...every(T.IDEAS, 'IDEAS')]) assert.ok(!DOCT.test(t) && !UNIV.test(t) && t.length <= (at.startsWith('.') || at.startsWith('IDEAS') ? 30 : 110), `${at} : « ${t} »`);
+  for (const [at, t] of every(T.DAY_LINES, 'DAY_LINES')) assert.ok(!DOCT.test(t) && !UNIV.test(t) && t.length <= 110, `${at} : « ${t} »`);
+  for (const [at, t] of every(T.IDEAS, 'IDEAS')) assert.ok(!DOCT.test(t) && !UNIV.test(t) && t.length <= 22, `${at} : « ${t} »`);
 
   // L'étape se lit comme à l'écran : « 80 pages sur 80 », tout est écrit
   for (const [w, t, stage] of [[0, 100, 'depart'], [0, 0, 'depart'], [5, 0, 'debut'], [0.5, 100, 'debut'], [24.9, 100, 'debut'], [25, 100, 'milieu'], [74.9, 100, 'milieu'], [75, 100, 'fin'],
@@ -2140,6 +2212,21 @@ console.log('work.js : types d\'écrit OK');
     const keyBack = H.noteKey();
     H.setMoment({ stage: 'milieu', soon: true });
     assert.ok(H.notesFor().now.length >= 25 && H.noteKey() !== keyBack);
+
+    // Du retard, une date passée, un retour : on encourage ou l'on se tait. Ni trait d'esprit, ni la phrase d'un jour ordinaire
+    const usual = [25, 50, 75].map(H.milestoneLine);
+    H.setMoment({ stage: 'milieu', hard: true, soon: true });
+    const brave = H.notesFor();
+    assert.ok(brave.now.length >= 10 && !brave.always.length && !brave.now.some(x => nows.includes(x) || /retard/.test(x)), `${t} : de quoi reprendre courage`);
+    assert.ok(days(20).every(d => brave.now.map(H.typo).includes(H.footnoteOfDay(d))) && ![keyBack, H.noteKey()].includes('') && H.noteKey() !== keyBack);
+    assert.ok(brave.now.map(H.typo).includes(H.otherFootnote('')));
+    for (const over of [{ hard: true }, { back: true }]) {
+      H.setMoment({ stage: 'milieu', ...over });
+      assert.deepEqual([H.streakLine(7), H.ghostLines(), [25, 50, 75].map(H.milestoneLine)],
+        ['7 jours de suite.', [], ['Un quart est écrit.', 'La moitié est écrite.', 'Les trois quarts sont écrits.']]);
+      assert.match(H.milestoneLine(100), /bravo/i, 'la dernière page se fête quoi qu\'il arrive');
+    }
+    assert.ok(usual.every(x => !/^(Un quart est|La moitié est écrite\.$)/.test(x)));
 
     // La ligne du jour
     H.setMoment({ stage: 'milieu' });
@@ -2201,12 +2288,12 @@ console.log('work.js : types d\'écrit OK');
   assert.equal(H.gradeFor(100), 'Docteur·e en puissance (restent les corrections)');
   assert.equal(H.gradeFor(100, 'livre'), 'Premier jet terminé (restent les réécritures)', 'le grade d\'une autre personne se lit avec son type d\'écrit à elle');
   assert.deepEqual([H.nextGrade(12).min, H.nextGrade(100)], [25, null]);
-  assert.equal(H.bingoTitle(), 'Le bingo du doctorant');
+  assert.equal(H.bingoTitle(), 'Le bingo de la thèse');
   assert.equal(H.milestoneLine(75), 'Trois quarts. On commence à entendre le pot de thèse.');
   assert.equal(H.bingoScore([0, 1, 2, 3, 4, 5, 6, 7, 8]).text, 'Grille complète. Semaine de doctorat parfaitement normale.');
   assert.match(H.promoLead(12, 96), /^12 personnes sont inscrites dans la promo\. Cette semaine, 96 pages ont été noircies\. Soit 0,3 roman, à peu près\.$/);
   assert.match(H.promoLead(12, 96, 'these'), /^12 doctorant·es sont inscrit·es dans la promo\. Cette semaine, 96 pages ont été noircies\. Soit 0,4 thèse, à peu près\.$/);
-  assert.equal(H.promoLead(0, 0, 'these'), 'La salle des doctorants est encore vide. Il faut bien que quelqu\'un allume la lumière.');
+  assert.equal(H.promoLead(0, 0, 'these'), 'La salle des thèses est encore vide. Il faut bien que quelqu\'un allume la lumière.');
   assert.match(H.promoLead(12, 96, 'rapport'), /Soit 3,2 rapports de stage/);
   assert.match(H.promoLead(5, 40, ''), /^5 personnes sont inscrites dans la promo\./);
 }
@@ -2579,6 +2666,29 @@ console.log('phrases.js, humour.js : une phrase pour chacun, à chaque étape OK
 }
 console.log('paper.js : la feuille de l\'éditeur OK');
 
+/** paper.js et texts.js de la version 6.4.0, la dernière sans citations, tirés de l'historique du dépôt (null s'il n'y est pas : copie partielle). */
+const version640 = await (async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { fileURLToPath, pathToFileURL } = await import('node:url');
+  const dir = mkdtempSync(join(tmpdir(), 'jdb-6.4.0-'));
+  const seen = new Set();
+  const take = file => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    const src = execFileSync('git', ['show', `283cc4d:${file}`], { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8', maxBuffer: 1e8, stdio: ['ignore', 'pipe', 'ignore'] });
+    writeFileSync(join(dir, file), src);
+    for (const [, next] of src.matchAll(/from '\.\/([\w.-]+\.js)'/g)) take(next);
+  };
+  try {
+    writeFileSync(join(dir, 'package.json'), '{"type":"module"}');
+    take('texts.js');
+    return { paper: await import(pathToFileURL(join(dir, 'paper.js'))), texts: await import(pathToFileURL(join(dir, 'texts.js'))) };
+  } catch (e) { console.log(`(sans la version 6.4.0 : ${String(e.message).split('\n')[0]})`); return null; }
+})();
+
 // ── Les textes : appareil, compte, versions, deux appareils (texts.js) ─────
 {
   const T = await import('../texts.js');
@@ -2760,6 +2870,162 @@ console.log('paper.js : la feuille de l\'éditeur OK');
     assert.equal(cloud.get('users/moi/texts/ct').v, 1, 'le tableau retiré, toutes les versions le lisent');
   }
 
+  // Un texte qui cite, qui porte une bibliographie ou des petites capitales prend la forme 4. Les autres gardent la leur :
+  // un appareil resté sur la version 6.4.0 les ouvre comme avant
+  {
+    const csl = JSON.stringify({ citationID: 'aaaaaaaa', properties: {}, citationItems: [{ id: 1, uris: ['http://zotero.org/users/1/items/A'], itemData: { id: 1, type: 'book', title: 'Les ponts' } }] });
+    const cited = { type: 'text', text: '(Dupont, 2020)', marks: [{ type: 'cite', attrs: { csl } }] };
+    const inPara = (content, attrs = {}) => ({ type: 'doc', content: [{ type: 'paragraph', attrs: { align: null, ...attrs }, content }] });
+    const word = (text, ...marks) => ({ type: 'text', text, ...(marks.length ? { marks } : {}) });
+    const shapes = [
+      ['une citation', inPara([word('Un fait '), cited]), 4],
+      ['une citation dans une note', inPara([word('Un fait'), { type: 'footnote', content: [cited] }]), 4],
+      ['des petites capitales', inPara([word('Dupont', { type: 'smallcaps' })]), 4],
+      ['une bibliographie', inPara([word('Dupont, A. (2020). Les ponts.')], { bib: true }), 4],
+      ['un texte qui en parle', inPara([word('"type":"cite", "type":"smallcaps" et "bib":true')]), 1],
+      ['du gras et une note', inPara([word('Un mot', { type: 'strong' }), { type: 'footnote', content: [word('Une note.')] }]), 1],
+      ['un tableau', { type: 'doc', content: [{ type: 'table', content: [{ type: 'table_row', content: ['a', 'b'].map(x => ({ type: 'table_cell', attrs: { colspan: 1, rowspan: 1, colwidth: null }, content: [{ type: 'paragraph', attrs: { align: null }, content: [word(x)] }] })) }] }, { type: 'paragraph', attrs: { align: null } }] }, 2],
+      ['une police', inPara([word('Un mot', { type: 'font', attrs: { name: 'Garamond' } })]), 3],
+      ['un retrait', inPara([word('Un mot')], { ind: 2 }), 3],
+    ];
+    const late = version640 && version640.texts.createTexts({ fs, db: {}, uid: 'moi', dev: 'appareil640', now: () => ++clock });
+    if (late) { await late.open(); await late.setMode('account'); }
+    for (const [name, doc, v] of shapes) {
+      await a.save('cf', { doc, w: 3, c: 20, title: 'T' });
+      await a.push('cf');
+      assert.equal(cloud.get('users/moi/texts/cf').v, v, `${name} : forme ${v}`);
+      if (!late) continue;
+      const r = await late.refresh('cf');
+      if (v === 4) assert.equal(r.kind, 'blocked', `${name} : la 6.4.0 n'y touche pas`);
+      else assert.deepEqual((await late.load('cf')).doc, (await a.load('cf')).doc, `${name} : la 6.4.0 le lit à l'identique`);
+    }
+
+    // La version 6.4.0 face à un texte qui cite : rien n'est écrit par-dessus, aucune image n'est effacée
+    await a.save('cc', { doc: inPara([word('Un fait '), cited, word('.')]), w: 4, c: 23, title: 'T' });
+    await a.push('cc');
+    const mine = cloud.get('users/moi/texts/cc');
+    assert.equal(mine.v, 4);
+    if (late) {
+      await save(late, 'cc', 'Une vieille copie de ce texte.');
+      assert.equal((await late.refresh('cc')).kind, 'blocked');
+      assert.equal(await late.push('cc'), 'blocked');
+      await late.sync();
+      assert.equal(cloud.get('users/moi/texts/cc'), mine, 'le texte du compte n\'a pas bougé');
+      assert.equal(await late.imagesUsed(), null, 'elle ne sait pas quelles images il montre : elle n\'en efface aucune');
+      // Hors connexion, elle ne peut rien vérifier : sa vieille copie finit par arriver dans le compte. Ici, rien ne se perd
+      const blind = version640.texts.createTexts({ fs, db: {}, uid: 'moi', dev: 'horsligne640', now: () => ++clock });
+      await blind.open();
+      await blind.setMode('account');
+      for (let i = 1; i <= mine.rev + 2; i++) { await save(blind, 'cc', `Une vieille copie, reprise ${i} fois.`); await blind.push('cc'); }
+      assert.ok(cloud.get('users/moi/texts/cc').rev > mine.rev);
+      assert.equal((await a.refresh('cc')).kind, 'took');
+      const [copy] = await a.versions('cc');
+      assert.equal(copy.n, 'Cet appareil, avant la mise à jour');
+      assert.deepEqual((await a.version('cc', copy.id)).content[0].content[1], cited, 'le texte et ses références sont dans l\'historique');
+      await a.push('cc');
+      assert.ok(cloud.has(`users/moi/texts/cc/v/${copy.id}`), 'et dans celui du compte');
+    }
+
+    // Des citations remises en forme changent la longueur du texte, pas ce qui a été écrit : le repère du jour suit, dans le même geste
+    await a.save('cb', { doc: docOf('Un texte.'), w: 2, c: 9, title: 'T' });
+    await a.patch('cb', { base: { d: '2026-12-24', pg: 2, w: 500, a: 1, r: 0, c: 0 } });
+    await a.save('cb', { doc: docOf('Un texte plus long.'), w: 4, c: 19, title: 'T', by: { pg: 0.5, w: -20 } });
+    assert.deepEqual((await a.load('cb')).base, { d: '2026-12-24', pg: 2.5, w: 480, a: 1, r: 0, c: 0 });
+    await a.save('cb', { doc: docOf('Un texte encore plus long.'), w: 5, c: 26, title: 'T' });
+    assert.equal((await a.load('cb')).base.pg, 2.5, 'écrire, ensuite, ne le touche plus');
+    for (const ch of ['cf', 'cc', 'cb']) await a.remove(ch);
+  }
+
+  // Un passage va d'un texte à l'autre : les deux s'enregistrent ensemble, ou aucun
+  {
+    const rec = async (t, ch) => (await t.load(ch)) || null;
+    const put = (ch, was, text, title) => ({ ch, was, doc: docOf(text), w: words(docOf(text)), c: text.length, title, base: { d: '2026-12-20', w: 1 } });
+    await save(a, 'm1', 'Ce qui part et ce qui reste.');
+    await a.push('m1');
+    const from = await rec(a, 'm1');
+    assert.equal(await a.together([put('m2', null, 'Ce qui part.', 'Arrivée'), put('m1', from, 'Ce qui reste.', 'Départ')]), true);
+    assert.deepEqual([textIn(await rec(a, 'm1')), textIn(await rec(a, 'm2')), (await rec(a, 'm2')).title], ['Ce qui reste.', 'Ce qui part.', 'Arrivée']);
+    const moved = await rec(a, 'm2');
+    assert.deepEqual([moved.dirty, moved.tr === moved.at, moved.base.w], [true, true, 1], 'à envoyer, et déjà suivi : ce n\'est pas de l\'écriture');
+    // L'un des deux a changé depuis qu'on l'a lu : rien ne s'écrit
+    await save(a, 'm1', 'Ce qui reste, retouché.');
+    assert.equal(await a.together([put('m2', moved, 'Autre chose.', 'Arrivée'), put('m1', from, 'Écrasé.', 'Départ')]), false);
+    assert.equal(await a.together([put('m2', null, 'Autre chose.', 'Arrivée')]), false, 'un texte que l\'on croyait absent');
+    assert.deepEqual([textIn(await rec(a, 'm1')), textIn(await rec(a, 'm2'))], ['Ce qui reste, retouché.', 'Ce qui part.']);
+    // Vidé exprès : il part vers le compte, et le compte ne le remplit pas de nouveau
+    const sent = await a.post('m1');
+    assert.deepEqual([Object.keys(sent), await sent.sent], [['sent'], 'saved'], 'l\'envoi est lancé, puis fait');
+    const full = cloud.get('users/moi/texts/m1');
+    const last = await rec(a, 'm1');
+    assert.equal(await a.together([put('m2', await rec(a, 'm2'), 'Ce qui part. Ce qui reste, retouché.', 'Arrivée'), { ...put('m1', last, '', 'Départ'), doc: { type: 'doc', content: [{ type: 'paragraph', attrs: { align: null } }] }, w: 0, c: 0 }]), true);
+    assert.equal((await rec(a, 'm1')).out, true);
+    assert.equal((await a.merge('m1', full)).kind, 'none', 'le texte d\'avant ne revient pas');
+    await a.sync();
+    await a.push('m1');
+    await a.push('m2');
+    assert.deepEqual([cloud.get('users/moi/texts/m1').w, cloud.get('users/moi/texts/m2').w > 0], [0, true]);
+    // Un texte écrit sans savoir qu'un passage l'avait quitté, ou rejoint : la reprise le dit, une fois, et rien ne se perd
+    {
+      const near = device('appareilm');
+      const farther = device('appareiln');
+      const said = [];
+      near.onMerge(mv => said.push(mv));
+      for (const t of [near, farther]) { await t.open(); await t.setMode('account'); }
+      await save(near, 'n1', 'Contexte et suite.');
+      await near.push('n1');
+      await farther.refresh('n1');
+      const old = await near.load('n1');
+      assert.equal(await near.together([put('n2', null, 'Contexte.', 'Arrivée'), put('n1', old, 'Suite.', 'Départ')], { ids: ['s1'], froms: ['n1'] }), true);
+      await near.push('n2');
+      await near.push('n1');
+      const { mv } = cloud.get('users/moi/texts/n1');
+      assert.deepEqual([mv.s1[1], T.movedAt(mv, 's1') > 0, T.movedAt(mv, 's2'), cloud.get('users/moi/texts/n2').mv], ['n1', true, 0, mv], 'le même moment dans les deux textes');
+      // L'autre appareil a écrit hors ligne, et ses envois passent par-dessus
+      for (const text of ['Contexte et suite, encore.', 'Contexte et suite, encore un peu.']) { await save(farther, 'n1', text); await farther.push('n1'); }
+      assert.equal(cloud.get('users/moi/texts/n1').mv, undefined);
+      assert.equal((await near.refresh('n1')).kind, 'took');
+      assert.deepEqual([(await near.load('n1')).mv, said], [{}, [mv]], 'une version dit ce qu\'elle sait, pas plus');
+      assert.deepEqual((await near.versions('n1')).map(v => v.n), ['Cet appareil, avant la mise à jour'], 'ce que ce texte-là ignorait se garde');
+      await near.refresh('n1');
+      assert.equal(said.length, 1, 'une seule fois');
+      const heard = [];
+      farther.onMerge(x => heard.push(x));
+      assert.equal((await farther.refresh('n2')).kind, 'first');
+      assert.deepEqual(heard, [mv]);
+      // Un texte retouché par un appareil qui le savait : rien à en dire
+      await save(farther, 'n2', 'Tout autre chose.');
+      await farther.push('n2');
+      assert.equal((await near.refresh('n2')).kind, 'remote');
+      assert.deepEqual([said.length, T.latest({ a: [2, 'x'] }, { a: [1, 'y'], b: [3, 'z'], c: 4 })], [1, { a: [2, 'x'], b: [3, 'z'] }]);
+      // Entre les reprises et les envois, ce qui reste à remettre en place
+      await save(near, 'n1', 'Suite, ici.');
+      await save(near, 'n9', 'Un autre.');
+      let seen = null;
+      await near.sync(async () => { seen = cloud.has('users/moi/texts/n9'); });
+      assert.deepEqual([seen, cloud.has('users/moi/texts/n9')], [false, true]);
+      // Avant un changement du plan : la version gardée à l'ouverture le devient, sans copie de plus
+      await near.snapshot('n9', 'open');
+      await near.snapshot('n9', 'plan');
+      assert.deepEqual((await near.versions('n9')).map(v => v.k), ['plan']);
+      for (const x of ['n1', 'n2', 'n9']) await near.remove(x);
+    }
+    // Sur l'autre appareil, il se vide aussi ; et dès qu'on y écrit, il redevient un texte comme un autre
+    const far = device('appareilz');
+    await far.open();
+    await far.setMode('account');
+    await far.refresh('m2');
+    assert.equal(textIn(await rec(far, 'm2')), 'Ce qui part. Ce qui reste, retouché.');
+    await save(a, 'm1', 'On recommence ici.');
+    assert.equal((await rec(a, 'm1')).out, undefined);
+    // La version prise avant a sa place dans l'historique ; un texte trop long pour le compte se voit avant d'y toucher
+    const before = await a.snapshot('m2', 'plan');
+    assert.equal((await a.versions('m2')).find(v => v.id === before.id).k, 'plan');
+    const at = Date.UTC(2026, 11, 20, 12, 0);
+    const old = [['va', 'auto', 0], ['vp', 'plan', 4 * 60000], ['vb', 'auto', 8 * 60000]].map(([id, k, m]) => ({ id: id.padEnd(9, '0'), t: at - 5 * HOUR - 10 * 60000 - m, w: 5, n: '', k }));
+    assert.deepEqual(T.thinVersions(old, at).map(id => id.slice(0, 2)), ['vb'], 'elle ne laisse pas sa place à une version automatique');
+    assert.equal(await a.fits(docOf(long)), true);
+  }
+
   // Un texte du compte illisible ici (site plus récent ailleurs, contenu abîmé) n'est jamais remplacé
   for (const bad of [{ v: 99, body: '{}' }, { v: 1, z: Bytes.fromUint8Array(new Uint8Array([1, 2, 3])) }, { v: 1, body: 'pas du JSON' }]) {
     const doc = { ...bad, rev: 50, at: 1, w: 9, c: 9, dev: 'x', title: 'T', vers: [] };
@@ -2782,6 +3048,188 @@ console.log('paper.js : la feuille de l\'éditeur OK');
   await a.wipeLocal();
   assert.deepEqual([...cloud.keys()], ['users/toi/texts/c1'], 'versions comprises, et rien de l\'autre compte');
   assert.equal((await a.all()).size, 0);
+}
+// ── Un appareil resté sans réseau écrit par-dessus les autres : rien ne disparaît (texts.js) ──
+{
+  const T = await import('../texts.js');
+  class Bytes { constructor(u) { this.u = u; } static fromUint8Array(u) { return new Bytes(u.slice()); } toUint8Array() { return this.u; } }
+  const KEY = 'users/moi/texts/c1';
+  /** Un compte et ses appareils. Sans réseau, les envois d'un appareil attendent ; ils partent à la file à son retour, sans qu'il ait relu le compte, comme le fait Firestore. */
+  const world = () => {
+    const cloud = new Map();
+    let clock = 1e6;
+    const snapOf = p => ({ id: p.split('/').pop(), exists: () => cloud.has(p), data: () => cloud.get(p) });
+    const device = async (dev, make = T.createTexts) => {
+      const net = { off: false, queue: [] };
+      const send = fn => (net.off ? new Promise(r => net.queue.push(() => { fn(); r(); })) : Promise.resolve(fn()));
+      const fs = {
+        Bytes,
+        doc: (db, ...segs) => ({ path: segs.join('/') }),
+        collection: (db, ...segs) => ({ path: segs.join('/') }),
+        setDoc: (ref, data, opts) => send(() => { cloud.set(ref.path, opts && opts.merge ? { ...cloud.get(ref.path), ...data } : { ...data }); }),
+        deleteDoc: ref => send(() => { cloud.delete(ref.path); }),
+        getDoc: async ref => { if (net.off) throw new Error('sans réseau'); return snapOf(ref.path); },
+        getDocs: async c => ({ docs: [...cloud.keys()].filter(p => p.startsWith(c.path + '/') && p.split('/').length === c.path.split('/').length + 1).map(snapOf) }),
+      };
+      const t = make({ fs, db: {}, uid: 'moi', dev, now: () => ++clock });
+      await t.open();
+      await t.setMode('account');
+      const text = async () => { const r = await t.load('c1'); return r ? r.doc.content.map(b => (b.content || []).map(x => x.text).join('')).join(' ') : ''; };
+      const me = {
+        t, net, text,
+        /** Écrire un paragraphe de plus, et l'envoyer. */
+        async write(line) {
+          const r = await t.load('c1');
+          const doc = { type: 'doc', content: [...(r ? r.doc.content : []), { type: 'paragraph', attrs: { align: null }, content: [{ type: 'text', text: line }] }] };
+          await t.save('c1', { doc, w: 5 * doc.content.length, c: 30, title: 'T' });
+          const had = net.queue.length;
+          const done = t.push('c1');
+          if (!net.off) await done;
+          // Sans réseau, l'envoi prend sa place dans la file une fois le texte comprimé : un moment, sur une machine chargée
+          for (let i = 0; net.off && net.queue.length === had && i < 2000; i++) await new Promise(r => setTimeout(r, 2));
+          await t.snapshot('ailleurs').catch(() => {});             // laisse partir la file d'attente
+        },
+        /** Retrouver le réseau ou rouvrir l'éditeur : les envois en attente partent, puis l'appareil lit le compte et lui rend ce qu'il doit. */
+        async back() {
+          await new Promise(r => setTimeout(r, 0));
+          net.off = false;
+          for (const go of net.queue.splice(0)) go();
+          const r = await t.refresh('c1');
+          await t.push('c1');
+          return r ? r.kind : null;
+        },
+      };
+      return me;
+    };
+    /** Tout ce que le compte sait rendre : le texte, et les versions de sa liste. */
+    const kept = async () => {
+      const reader = await device('lecteur');
+      await reader.t.refresh('c1');
+      const all = [await reader.text()];
+      for (const v of await reader.t.versions('c1')) { const d = await reader.t.version('c1', v.id); if (d) all.push(d.content.map(b => (b.content || []).map(x => x.text).join('')).join(' ')); }
+      return all;
+    };
+    return { cloud, device, kept };
+  };
+
+  // Le matin à l'ordinateur, qu'on ferme ; le téléphone, sans réseau, écrit aussi ; son envoi arrive ensuite avec un numéro plus grand
+  for (const [name, make] of [['à jour', T.createTexts], ...(version640 ? [['resté en 6.4.0', version640.texts.createTexts]] : [])]) {
+    const { cloud, device, kept } = world();
+    const pc = await device('ordinateur');
+    await pc.write('Le début du chapitre.');
+    const tel = await device('telephone', make);
+    await tel.back();
+    tel.net.off = true;
+    await pc.write('Toute la page du matin.');
+    await tel.write('Dans le train, un passage.');
+    await tel.write('Dans le train, un second passage.');
+    await tel.back();
+    assert.ok(cloud.get(KEY).rev > 2 && cloud.get(KEY).dev === 'telephone', 'le compte n\'a plus que le texte du téléphone');
+    assert.equal(await pc.back(), 'took', `un téléphone ${name} : la page du matin est gardée`);
+    assert.match(await pc.text(), /second passage/);
+    const [copy] = await pc.t.versions('c1');
+    assert.equal(copy.n, 'Cet appareil, avant la mise à jour');
+    assert.ok((await kept()).some(x => /Toute la page du matin/.test(x)), 'dans le compte aussi, et dans sa liste');
+    // Le téléphone reçoit la suite sans autre message, et rien ne tourne en rond
+    assert.equal(await tel.back(), 'none');
+    assert.equal(await pc.back(), 'none');
+  }
+  // L'inverse : l'ordinateur a écrit après le téléphone. Son texte reste, celui du téléphone est dans l'historique
+  {
+    const { device, kept } = world();
+    const pc = await device('ordinateur');
+    await pc.write('Le début du chapitre.');
+    const tel = await device('telephone');
+    await tel.back();
+    tel.net.off = true;
+    await tel.write('Dans le train.');
+    await tel.write('Encore dans le train.');
+    await pc.write('Le soir, au bureau.');
+    await tel.back();
+    assert.equal(await pc.back(), 'kept');
+    assert.match(await pc.text(), /Le soir, au bureau/);
+    assert.ok((await kept()).some(x => /Encore dans le train/.test(x)));
+    assert.equal(await tel.back(), 'remote', 'le téléphone reprend le texte sans faux conflit : ce qu\'il a écrit est déjà dans l\'historique');
+  }
+  // Un relais ordinaire entre trois appareils, chacun ouvert après l'autre : jamais de conflit, même en coupant ou en corrigeant une phrase
+  {
+    const { device } = world();
+    const [a, b, c] = [await device('appareila'), await device('appareilb'), await device('appareilc')];
+    const edit = async (d, from, to) => {
+      const r = await d.t.load('c1');
+      await d.t.save('c1', { doc: JSON.parse(JSON.stringify(r.doc).replace(from, to)), w: 9, c: 9, title: 'T' });
+      await d.t.push('c1');
+    };
+    await a.write('Une phrase du bureau.');
+    const kinds = [];
+    for (let i = 0; i < 4; i++) {
+      kinds.push(await b.back()); await edit(b, 'phrase', 'ligne'); await b.write(`Au téléphone ${'x'.repeat(i + 1)}.`);
+      kinds.push(await c.back()); await edit(c, 'ligne', 'phrase'); await c.write(`À la maison ${'y'.repeat(i + 1)}.`);
+      kinds.push(await a.back()); await a.write(`Au bureau ${'z'.repeat(i + 1)}.`);
+    }
+    assert.deepEqual([...new Set(kinds)].sort(), ['first', 'remote'], kinds.join(' '));
+    for (const d of [a, b, c]) assert.equal((await d.t.versions('c1')).length, 0, 'rien n\'encombre l\'historique');
+    // Un envoi qui ne porte que sur la liste des versions ne fait pas passer le texte pour neuf
+    await b.back(); await c.back();
+    c.net.off = true;
+    await a.t.snapshot('c1', 'named', 'Rendu'); await a.t.push('c1');
+    await b.back();
+    await c.write('Sans avoir vu cette liste.');
+    await c.back();
+    assert.deepEqual([await a.back(), await b.back()], ['remote', 'remote']);
+  }
+  // Un texte reçu d'un appareil qu'on n'a plus (effacé, perdu) : celui qui l'a encore le met à l'abri quand un autre écrit par-dessus
+  {
+    const { device, kept } = world();
+    const [a, b, c] = [await device('appareila'), await device('appareilb'), await device('appareilc')];
+    await a.write('Le début.');
+    await b.back(); await c.back();
+    c.net.off = true;
+    await b.write('Écrit à la bibliothèque, puis l\'ordinateur est rendu.');
+    assert.equal(await a.back(), 'remote');
+    await c.write('Hors ligne.'); await c.write('Toujours hors ligne.');
+    await c.back();
+    assert.equal(await a.back(), 'took');
+    assert.ok((await kept()).some(x => /bibliothèque/.test(x)));
+  }
+  // La fiche vient d'une page restée ouverte dans une version d'avant : sa lignée date, ce sont les phrases qui font foi
+  {
+    const { device } = world();
+    const [a, b] = [await device('appareila'), await device('appareilb')];
+    await a.write('Le début.');
+    const { line } = await a.t.load('c1');
+    await b.back();
+    b.net.off = true;
+    await a.write('Une page écrite dans l\'ancienne version.');
+    await a.t.patch('c1', { line });
+    await b.write('Hors ligne.'); await b.write('Encore.');
+    await b.back();
+    assert.equal(await a.back(), 'took');
+  }
+  // Au hasard : trois appareils, chacun avec ou sans réseau. Quand tous ont retrouvé le réseau, chaque ligne écrite se lit encore depuis le compte
+  let seed = 7;
+  const rnd = n => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
+  let clashes = 0;
+  for (let run = 0; run < 60; run++) {
+    const { device, kept } = world();
+    const all = [await device('appareila'), await device('appareilb'), await device('appareilc')];
+    const lines = [];
+    const add = async d => { const l = `Ligne ${'abcdefghij'[rnd(10)]}${'klmnopqrst'[rnd(10)]}${'uvwxyzabcd'[rnd(10)]}${String.fromCharCode(97 + (lines.length % 26))}${String.fromCharCode(97 + Math.floor(lines.length / 26))} écrite.`; lines.push(l); await d.write(l); };
+    await add(all[0]);
+    for (const d of all) await d.back();
+    for (let i = 0; i < 16; i++) {
+      const d = all[rnd(3)];
+      const what = rnd(10);
+      if (what < 5) await add(d);
+      else if (what < 7) d.net.off = true;
+      else if (/took|kept/.test(await d.back())) clashes++;
+    }
+    for (let i = 0; i < 3; i++) for (const d of all) if (/took|kept/.test(await d.back())) clashes++;
+    const texts = await kept();
+    for (const l of lines) assert.ok(texts.some(x => x.includes(l)), `tirage ${run} : « ${l} » a disparu`);
+    assert.equal(new Set(await Promise.all(all.map(d => d.text()))).size, 1, `tirage ${run} : les trois appareils montrent le même texte`);
+  }
+  assert.ok(clashes > 20, `des conflits ont bien eu lieu : ${clashes}`);
 }
 console.log('texts.js : textes, versions et deux appareils OK');
 
@@ -3099,7 +3547,7 @@ console.log('images.js : images des textes OK');
   const min = n => n * 60;
 
   // Sans chrono : ce que le journal connaît, et la durée de la séance du jour (à défaut, l'habituelle)
-  assert.deepEqual(H.clockOf(base({ time: { [D]: [100, 700] } }), at(D, '12:00')), { phase: 'off', day: D, secs: 600, goal: 3600, since: 0, until: 0 });
+  assert.deepEqual(H.clockOf(base({ time: { [D]: [100, 700] } }), at(D, '12:00')), { phase: 'off', day: D, secs: 600, goal: 3600, from: 0, since: 0, until: 0 });
   assert.equal(H.goalOf(base({ slots: [[2, '14:00', 120]] }), D), 120);
   assert.equal(H.goalOf(base(), '2026-12-26'), 60, 'un samedi, sans séance');
 
@@ -3118,6 +3566,14 @@ console.log('images.js : images des textes OK');
   k = H.clockOf(base({ chrono: run() }), at(D, '18:00'));
   assert.deepEqual([k.phase, k.secs, k.since], ['done', 3600, at(D, '10:00')]);
   assert.equal(H.clockOf(base({ chrono: run(), time: { [D]: [0, 4000] } }), at(D, '09:01')).phase, 'done', 'déjà fait avant de commencer');
+
+  // Une durée à soi, lancée quand une demi-heure est déjà écrite : le compte montré part de zéro, celui de la journée continue
+  s = base({ chrono: run({ goal: min(45), from: min(30) }), time: { [D]: [28800, 30600] } });
+  k = H.clockOf(s, at(D, '09:10'));
+  assert.deepEqual([k.phase, k.secs, k.from, k.secs - k.from, k.goal - k.from, k.until], ['work', min(40), min(30), min(10), min(15), at(D, '09:15')]);
+  k = H.clockOf(s, at(D, '11:00'));
+  assert.deepEqual([k.phase, k.secs - k.from, k.since], ['done', min(15), at(D, '09:15')], 'quinze minutes, et il s\'arrête');
+  assert.deepEqual([run({ from: min(30) }).from, run({ from: 3600 }).from, run({ from: -5 }).from, run({ from: 'x' }).from, run().from], [min(30), 0, 0, 0, 0], 'un départ qui dépasse le but ne vaut rien');
 
   // En pause : rien ne court
   k = H.clockOf(base({ chrono: run({ at: 0, off: at(D, '09:30') }), time: { [D]: [32400, 34200] } }), at(D, '11:00'));
@@ -3199,6 +3655,7 @@ console.log('chrono.js : défi quotidien OK');
 
   // D'une traite jusqu'à quarante minutes ; au-delà, cinq minutes de pause toutes les vingt-cinq
   assert.deepEqual(spans(25), ['14:00-14:25']);
+  assert.deepEqual(spans(30), ['14:00-14:30']);
   assert.deepEqual(spans(40), ['14:00-14:40']);
   assert.deepEqual(spans(60), ['14:00-14:25', '14:30-15:00']);
   assert.deepEqual(spans(120), ['14:00-14:25', '14:30-14:55', '15:00-15:25', '15:30-16:00']);
@@ -3212,6 +3669,11 @@ console.log('chrono.js : défi quotidien OK');
     activity: {}, rework: {}, cuts: {}, time: {}, trackedSince: '2026-12-01', daily: H.cleanDaily({ on: true, since: '2026-12-01' }), chrono: null, ...more });
   const run = (t, more) => H.cleanChrono({ day: D, at: at(D, t), off: 0, goal: 3600, where: 'ici', work: 25, rest: 5, dev: 'a', room, ...more });
   assert.equal(run('14:10').work, 0, 'les pauses sont celles du salon');
+  // Trente minutes s'enregistrent en vingt-cinq, qu'un appareil resté en 6.4 sait lire, et se relisent trente
+  const short = H.packChrono(run('14:10', { room: { ...room, len: 30 } }));
+  assert.deepEqual([short.room.len, short.room.half, H.cleanChrono(short).room.len], [25, room.id, 30]);
+  assert.equal(H.cleanChrono({ ...short, room: { ...short.room, id: room.id.replace(/.$/, 'z'), len: 40 } }).room.len, 40, 'le repère d\'un salon fini ne vaut pas pour le suivant');
+  assert.deepEqual([H.packChrono(run('14:10')).room.half, H.packChrono(null)], ['', null]);
   let s = base({ chrono: run('14:10') });
   let k = H.clockOf(s, at(D, '14:20'));
   assert.deepEqual([k.phase, k.secs, hm(k.until), k.room.name], ['work', min(10), '14:25', 'Marge Patiente']);
@@ -3246,6 +3708,31 @@ console.log('chrono.js : défi quotidien OK');
     const r = { days: [0, 1, 2, 3, 4, 5, 6].filter(d => mask & (1 << d)), time: (mask * 11) % 1440, len: H.ROOM_LENGTHS[mask % 4], zone: ['America/Montreal', 'Etc/GMT+5', 'UTC', 'America/Argentina/Buenos_Aires'][mask % 4] };
     assert.deepEqual(post(S.rdvText(r)).room, { type: 'rdv', ...r }, S.rdvText(r));
   }
+  // La durée proposée d'office suffit au défi du jour, et l'on ne propose que des durées qui se relisent
+  assert.deepEqual([0, 10, 30, 45, 60, 120, 180].map(H.roomFor), [30, 30, 30, 60, 60, 120, 120]);
+  assert.ok(H.ROOM_CHOICES.every(m => H.ROOM_LENGTHS.includes(m)));
+
+  // D'un seul jour : la date se lit et se range toute seule, avant les rendez-vous de chaque semaine
+  const once = { on: '2026-12-25', days: [], time: 1290, len: 30, zone };
+  assert.equal(S.rdvText(once), "Rendez-vous d'écriture : 2026-12-25 à 21 h 30 (Europe/Paris), pendant 30 min. Qui vient ?");
+  assert.deepEqual(post(S.rdvText(once)).room, { type: 'rdv', ...once });
+  assert.equal(S.sayRoom(post(S.rdvText(once))).replace(/\u00A0/g, ' '), "Rendez-vous d'écriture : le vendredi 25 décembre à 21 h 30, pendant 30 min. Qui vient ?");
+  assert.equal(post(S.rdvText({ ...once, on: '2026-02-30' })).room, undefined, 'un jour qui n\'existe pas');
+  assert.ok([1, 2, 5].every(d => S.rdvText({ ...once, on: '2099-12-31' }) < S.rdvText({ ...rdv, days: [d] })) && S.rdvText(once) < S.rdvText({ ...once, on: '2026-12-26' }));
+  {
+    const start = Date.UTC(2026, 11, 25, 20, 30);
+    const at = m => S.rdvNow(once, start + m * 60000);
+    assert.deepEqual([-60 * 24 * 40, -11, -9, 0, 15, 29, 30, 60 * 24].map(m => at(m).state), ['far', 'far', 'soon', 'open', 'late', 'late', 'past', 'past']);
+    assert.ok([-60 * 24 * 40, 0, 60 * 24].every(m => at(m).start === start), 'son heure ne change pas, avant comme après');
+    assert.deepEqual([S.sittings(once, start - 60000, 3), S.sittings(once, start + 30 * 60000)], [[start], []]);
+    const d = new Date(start);
+    assert.deepEqual(S.atMyTime(once, start + 864e5), { on: C.dayKey(d), days: [], time: hm(start) });
+    // Passé, il quitte le fil, sauf si l'on s'y est parlé
+    const p = more => post(S.rdvText(once), more);
+    assert.deepEqual([S.forgotten(p(), start), S.forgotten(p(), start + 31 * 60000), S.forgotten(p({ nc: 2 }), start + 31 * 60000)], [false, true, false]);
+    assert.equal(S.forgotten(post(S.rdvText(rdv)), start), false, 'celui de chaque semaine reste');
+  }
+
   // Une phrase ordinaire, une autre étiquette, une durée ou un fuseau inventés : une publication comme les autres
   for (const t of ["Salon d'écriture : 3 h, c'est parti.", "Salon d'écriture demain ?", "Rendez-vous d'écriture : le lundi à 25 h (UTC), pendant 1 h.",
     "Rendez-vous d'écriture : le lundi à 9 h (Lune/Tycho), pendant 1 h.", "Rendez-vous d'écriture : le jeudi et le lundi à 9 h (UTC), pendant 1 h."]) assert.equal(post(t).room, undefined, t);
@@ -3285,6 +3772,10 @@ console.log('chrono.js : défi quotidien OK');
   const kept = { name: 'Marge  Patiente', days: [5, 1, 1, 9], time: 540, len: 60, zone };
   assert.deepEqual(cleanMine({ rdv: { [rid]: kept, x: kept, [postIdAt(1, 'zzzzzzzz')]: { ...kept, zone: 'Lune/Tycho' }, [postIdAt(2, 'zzzzzzzz')]: { ...kept, len: 33 } } }).rdv,
     { [rid]: { name: 'Marge Patiente', days: [1, 5], time: 540, len: 60, zone } });
+  assert.deepEqual(cleanMine({ rdv: { [rid]: { name: 'Ibid', on: '2026-12-25', days: [], time: 1290, len: 30, zone }, [postIdAt(1, 'zzzzzzzz')]: { name: 'Ibid', on: 'demain', days: [], time: 1290, len: 30, zone } } }).rdv,
+    { [rid]: { name: 'Ibid', on: '2026-12-25', days: [], time: 1290, len: 30, zone } });
+  // Le calendrier demande un mois d'avance ; à l'heure près, même quand elle change
+  assert.equal(S.sittings(rdv, utc(2026, 12, 1, 0), 99, 31).length, 23);
 }
 console.log('salons.js : écrire à plusieurs OK');
 
@@ -3408,10 +3899,1117 @@ console.log('projets.js : plusieurs projets OK');
 }
 console.log('methodes.js : méthodes d\'écriture OK');
 
+// ── Pages notées à la main : chacune a son jour et sa partie ───────────────
+{
+  const fresh = () => ({ writingDays: [1, 2, 3, 4, 5, 6, 0], activity: {}, rework: {}, cuts: {}, journal: {}, syncLog: [] });
+  const add = (s, k, id, p, t = '10:00') => { s.activity[k] = Math.round(((s.activity[k] || 0) + p) * 100) / 100; return C.notePart(s, k, id, p, t); };
+  const [MO, TU, WE, TH] = ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24'];
+
+  // « +1 page » trois fois sur la même partie : une seule entrée ; une autre partie, une autre entrée
+  const s = fresh();
+  for (const id of ['a', 'a', 'b', 'a']) add(s, MO, id, 1);
+  assert.deepEqual(s.journal[MO].map(e => [e.s, e.p, e.n]), [['b', 1, ''], ['a', 3, '']]);
+  assert.deepEqual(C.partsOn(s, MO), [{ s: 'a', p: 3 }, { s: 'b', p: 1 }], 'la dernière touchée d\'abord');
+  assert.equal(C.looseOn(s, MO), 0);
+  // On ne retire pas plus que ce qui a été noté pour cette partie, et une saisie vidée s'en va
+  assert.equal(C.notePart(s, MO, 'b', -2.5), -1);
+  assert.deepEqual(s.journal[MO].map(e => [e.s, e.p]), [['a', 3]]);
+  assert.equal(C.notePart(s, MO, 'b', -1), 0, 'plus rien à reprendre');
+  assert.equal(C.notePart(s, MO, 'a', 0), 0);
+  assert.equal(C.notePart(s, MO, '', 1), 0, 'sans partie, rien à noter');
+  // Une note garde ses pages : la saisie suivante ne s'y mêle pas, et ses mots restent quand on les retire
+  s.journal[TU] = [{ p: 2, s: 'a', n: 'Bonne séance', m: 0, t: '09:00' }, { p: 0, s: '#lecture', n: '', m: 0, t: '11:00', k: 'lecture' }];
+  s.activity[TU] = 2;
+  add(s, TU, 'a', 1);
+  assert.deepEqual(C.partsOn(s, TU), [{ s: 'a', p: 3 }], 'lectures et joker n\'ont pas de pages');
+  assert.equal(C.notePart(s, TU, 'a', -3), -3);
+  assert.deepEqual(s.journal[TU].map(e => [e.p, e.n, e.k || '']), [[0, 'Bonne séance', ''], [0, '', 'lecture']]);
+
+  // Une journée corrigée jusqu'à zéro n'est plus une journée d'écriture
+  const z = fresh();
+  add(z, MO, 'a', 2);
+  assert.equal(C.isActiveDay(z, MO), true);
+  z.activity[MO] = 0; C.fitParts(z, MO);
+  assert.deepEqual([z.journal[MO], C.isActiveDay(z, MO), C.hasNotes(z.journal, MO)], [[], false, false]);
+  // Corrigée de moitié : les dernières saisies cèdent d'abord
+  add(z, TU, 'a', 2); add(z, TU, 'b', 2);
+  z.activity[TU] = 1.5; C.fitParts(z, TU);
+  assert.deepEqual(C.partsOn(z, TU), [{ s: 'a', p: 1.5 }]);
+
+  // Les jours où une partie a reçu des pages, du plus récent au plus ancien
+  const d = fresh();
+  add(d, MO, 'a', 3); add(d, TU, 'b', 1); add(d, WE, 'a', 1); add(d, TH, 'a', 5);
+  assert.deepEqual(C.notedDays(d, 'a', TH), [{ day: WE, p: 1 }, { day: MO, p: 3 }], 'aujourd\'hui n\'y est pas');
+  assert.deepEqual(C.notedDays(d, 'c', TH), []);
+
+  // La semaine affichée est la somme de ses cases, même quand un jour d'avant la 6.5 est resté sous zéro
+  const w = { ...fresh(), activity: { [MO]: 1, [TU]: 2, [WE]: 1, [TH]: -2 }, cuts: {} };
+  assert.deepEqual([C.writtenWeek(w, TH), C.writtenRange(w, MO, TH)], [4, 2]);
+  assert.equal(C.writtenWeek({ ...w, cuts: { [TH]: 2.5 } }, TH), 4.5, 'ce qu\'on coupe n\'efface pas ce qu\'on écrit');
+
+  // Un jour entier passe à un autre : pages, reprises, coupes et parties ; les notes restent
+  const m = { ...fresh(), rework: { [TH]: 0.5 }, cuts: { [TH]: 0.3 } };
+  add(m, TH, 'a', 2); add(m, WE, 'a', 1);
+  m.journal[TH].push({ p: 0, s: null, n: 'Relu', m: 0, t: '12:00' });
+  assert.equal(C.movePages(m, TH, WE), true);
+  assert.deepEqual([m.activity, m.rework, m.cuts], [{ [TH]: 0, [WE]: 3 }, { [TH]: 0, [WE]: 0.5 }, { [TH]: 0, [WE]: 0.3 }]);
+  assert.deepEqual([C.partsOn(m, WE), C.partsOn(m, TH), m.journal[TH].map(e => e.n)], [[{ s: 'a', p: 3 }], [], ['Relu']]);
+  assert.equal(C.movePages(m, TH, WE), false, 'rien à déplacer');
+  // Ce qu'un document a déjà vu, ou ce qui n'a pas de partie, le reste à son nouveau jour
+  const v = fresh();
+  add(v, TH, 'a', 2);
+  v.journal[TH] = [{ ...v.journal[TH][0], c: 2 }, { p: 1, s: null, n: '', m: 0, t: '12:00' }];
+  v.activity[TH] = 3;
+  assert.equal(C.movePages(v, TH, WE), true);
+  assert.deepEqual([v.journal[WE].map(e => [e.p, e.s, e.c || 0]), v.journal[TH], v.activity], [[[2, 'a', 2], [1, '', 0]], [], { [TH]: 0, [WE]: 3 }]);
+  assert.equal(C.notedMeanwhile(v, () => true), 1, 'les deux pages déjà vues ne redeviennent pas nouvelles');
+  assert.equal(C.movePages(m, WE, WE), false);
+
+  // Notées au téléphone, puis relues dans le fichier : comptées une fois. Les parties d'un autre document ne sont pas concernées
+  const n = fresh();
+  add(n, TU, 'a', 1); add(n, TU, 'z', 4);
+  n.journal[WE] = [{ p: 0.5, s: null, n: '', m: 0, t: '20:00' }];
+  const covers = id => !id || id === 'a';
+  assert.equal(C.notedMeanwhile(n, covers), 1.5);
+  assert.equal(C.notedMeanwhile(n, covers, WE), 0.5, 'à partir d\'un jour');
+  // Le document n'en montre encore qu'une partie : le reste attend la lecture qui l'aura
+  C.markFound(n, covers, 1.2);
+  assert.deepEqual([n.journal[TU].find(e => e.s === 'a').c, n.journal[WE][0].c], [1, 0.2], 'les plus anciennes d\'abord');
+  assert.equal(C.notedMeanwhile(n, covers), 0.3);
+  C.markFound(n, covers, 0);
+  assert.equal(C.notedMeanwhile(n, covers), 0.3, 'une lecture qui ne trouve rien ne les efface pas');
+  C.markFound(n, covers);
+  assert.equal(C.notedMeanwhile(n, covers), 0, 'une fois vues, elles ne servent plus');
+  assert.equal(C.notedMeanwhile(n, () => true), 4, 'l\'autre partie attend son document');
+  add(n, TU, 'a', 1);
+  assert.deepEqual(n.journal[TU].filter(e => e.s === 'a').map(e => [e.p, e.c || 0]), [[2, 1]], 'une page de plus sur la même ligne : une seule est nouvelle');
+  assert.equal(C.notedMeanwhile(n, covers), 1);
+  C.notePart(n, TU, 'a', -1.5);
+  assert.deepEqual(n.journal[TU].filter(e => e.s === 'a').map(e => [e.p, e.c || 0]), [[0.5, 0.5]], 'retirées : celles que le document n\'avait pas d\'abord');
+  // Tout ce qui date d'avant ce jour est tenu pour vu ; ensuite, seulement ce qui vient d'être trouvé
+  const old = fresh();
+  add(old, MO, 'a', 2); add(old, WE, 'a', 1);
+  C.markFound(old, covers, 0.4, TU);
+  assert.deepEqual([old.journal[MO][0].c, old.journal[WE][0].c, C.notedMeanwhile(old, covers)], [2, 0.4, 0.6]);
+  // Un jour déplacé sur un autre garde le compte de ce qui a été vu
+  assert.equal(C.movePages(old, MO, WE), true);
+  assert.deepEqual([old.journal[WE].map(e => [e.p, e.c]), old.journal[MO], C.notedMeanwhile(old, covers)], [[[3, 2.4]], [], 0.6]);
+  // Une version d'avant a repris la journée sans toucher à ses saisies : elles ne valent pas plus que la journée
+  const low = fresh();
+  add(low, TU, 'a', 2);
+  low.activity[TU] = 0.5;
+  assert.equal(C.notedMeanwhile(low, covers), 0.5);
+  low.activity[TU] = 0;
+  C.markFound(low, covers, 0);
+  assert.equal(low.journal[TU][0].c, 2, 'et ce que la journée ne compte plus n\'attend rien');
+  assert.equal(C.notedMeanwhile(low, covers), 0);
+
+  // Écrites mardi, lues mercredi : compléter mardi les reprend à mercredi
+  const l = { ...fresh(), activity: { [WE]: 2.5 }, syncLog: [
+    { t: `${MO}T21:00`, k: 'doc', d: MO, a: 1 }, { t: `${WE}T19:00`, k: 'doc', d: WE, a: 2.5 }] };
+  assert.deepEqual(C.creditedLater(l, TU), { day: WE, p: 2.5 });
+  assert.equal(C.creditedLater(l, WE), null, 'pas de lecture plus tard');
+  assert.equal(C.creditedLater(l, '2026-12-20'), null, 'avant la première lecture connue, on n\'en sait rien');
+  assert.equal(C.creditedLater({ ...l, activity: { [WE]: 0 } }, TU), null, 'déjà reprises');
+  // « C'était hier » : ce que la synchro avait porté, et rien d'autre
+  const y = { ...fresh(), activity: { [TH]: 3 }, rework: { [TH]: 1 }, cuts: { [TH]: 0.4 } };
+  const e = { t: `${TH}T09:00`, k: 'doc', d: TH, a: 1.8, r: 0.6, u: 0.4, b: 0 };
+  C.moveSync(y, e, WE);
+  assert.deepEqual([y.activity, y.rework, y.cuts, e.d], [{ [TH]: 1.2, [WE]: 1.8 }, { [TH]: 0.4, [WE]: 0.6 }, { [TH]: 0, [WE]: 0.4 }, WE]);
+  C.moveSync(y, e, WE);
+  assert.equal(y.activity[WE], 1.8, 'deux fois le même geste ne compte qu\'une');
+}
+console.log('core.js : corriger juste, compter une fois OK');
+
+// ── Citations : ne rien perdre (paper.js, cites.js, schema.js) ─────────────
+{
+  const { readFileSync } = await import('node:fs');
+  const P = await import('../paper.js');
+  const S = await import('../schema.js');
+  const K = await import('../cites.js');
+  const { openZip } = await import('../zip.js');
+  const { comparePrints } = await import('../prints.js');
+  const { EditorState, TextSelection, NodeSelection, Fragment, Slice, inputRules, history, undo } = await import('../vendor/prosemirror/pm.js');
+  const m = (type, attrs) => (attrs ? { type, attrs } : { type });
+  const t = (text, ...marks) => (marks.length ? { type: 'text', text, marks } : { type: 'text', text });
+  const p = (...content) => ({ type: 'paragraph', attrs: { align: null }, ...(content.length ? { content } : {}) });
+  const note = (...content) => ({ type: 'footnote', content });
+  const doc = (...content) => P.cleanDoc({ type: 'doc', content });
+  const item = (key = 'ABCD1234', more = {}) => ({ id: `u1-${key}`, uris: [`http://zotero.org/users/1/items/${key}`], itemData: { id: `u1-${key}`, type: 'book', title: 'Les ponts', author: [{ family: 'Dupont', given: 'A.' }], issued: { 'date-parts': [[2020]] } }, ...more });
+  const csl = (citationID, properties = {}, ...items) => JSON.stringify({ citationID, properties, citationItems: items.length ? items : [item('ABCD1234', { locator: '45', label: 'page' })] });
+  const cite = c => m('cite', { csl: c });
+  const [A, B, C1] = ['aaaaaaaa', 'bbbbbbbb', 'cccccccc'].map(id => csl(id));
+  const cell = (...content) => ({ type: 'table_cell', attrs: { colspan: 1, rowspan: 1, colwidth: null }, content: [p(...content)] });
+  // Des citations partout où il peut y en avoir : titre, paragraphe, note, côte à côte, légende, cellule, bloc cité, passage en italique
+  const everywhere = doc(
+    { type: 'heading', attrs: { level: 1, id: 's1', align: null }, content: [t('Contexte '), t('(Dupont, 2020)', cite(A))] },
+    p(t('Un fait '), t('(Dupont, ', cite(A)), t('Les ponts', m('em'), cite(A)), t(', p. 45)', cite(A)), t(', puis un autre'), note(t('Voir '), t('Dupont', m('smallcaps'), cite(B)), t(', p. 45.', cite(B)), t(' Et la suite.')), t('.')),
+    p(t('Côte à côte '), t('(a)', cite(A)), t('(b)', cite(B))),
+    { type: 'figure', attrs: { id: 'abcdefgh12345678', w: 60, align: null, nw: 800, nh: 400, alt: '' }, content: [t('Figure 1, d\'après '), t('Dupont', cite(C1))] },
+    { type: 'table', content: [{ type: 'table_row', content: [cell(t('Un pont '), t('(Dupont, 2020)', cite(A))), cell(t('1920'))] }] },
+    { type: 'blockquote', content: [p(t('Cité. '), t('(Dupont, 2020)', cite(B)))] },
+    p(t('En italique ', m('em')), t('(Dupont, 2020)', m('em'), cite(A)), t(' jusqu\'au bout.', m('em'))),
+    p(t('En gras et surligné : '), t('(Dupont, ', m('strong'), m('highlight', { color: 'green' }), cite(B)), t('2020)', m('strong'), m('em'), m('highlight', { color: 'green' }), cite(B))),
+    { type: 'paragraph', attrs: { align: null, bib: true }, content: [t('Dupont, A. (2020). '), t('Les ponts', m('em')), t('.')] },
+    p(t('Fin.')),
+  );
+  const citesIn = root => { const out = []; root.descendants((n, pos) => { if (n.type.name === 'citation') out.push({ n, pos }); }); return out; };
+  const saved = node => P.cleanDoc(K.citesToMarks(node.toJSON()));
+
+  // Nettoyage : la référence, les petites capitales et la bibliographie restent ; nettoyer deux fois ne change rien
+  assert.deepEqual(P.cleanDoc(everywhere), everywhere);
+  assert.deepEqual(everywhere.content[1].content[2], t('Les ponts', m('em'), cite(A)));
+  assert.equal(everywhere.content[8].attrs.bib, true);
+  // Une référence illisible : la marque part, les mots restent
+  for (const bad of ['pas du JSON', '{"citationItems":[]}', '{"citationItems":[null]}', '[]', '', undefined, 12]) assert.deepEqual(doc(p(t('Vu '), t('(Dupont, 2020)', m('em'), cite(bad)))).content[0].content, [t('Vu '), t('(Dupont, 2020)', m('em'))], String(bad));
+  assert.deepEqual(doc({ type: 'bullet_list', content: [{ type: 'list_item', content: [{ ...p(t('a')), attrs: { bib: true } }] }] }, { type: 'blockquote', content: [{ ...p(t('b')), attrs: { bib: true } }] }), doc({ type: 'bullet_list', content: [{ type: 'list_item', content: [p(t('a'))] }] }, { type: 'blockquote', content: [p(t('b'))] }), 'une entrée de bibliographie est un paragraphe du texte');
+  // Un bloc citation arrivé tel quel dans un texte à enregistrer (lecture oubliée quelque part) : ses mots, sa référence et sa mise en forme restent
+  assert.deepEqual(doc(p(t('Vu '), { type: 'citation', attrs: { csl: A }, marks: [m('strong')], content: [t('(Dupont, '), t('Les ponts', m('em')), t(')')] })).content[0].content,
+    [t('Vu '), t('(Dupont, ', m('strong'), cite(A)), t('Les ponts', m('strong'), m('em'), cite(A)), t(')', m('strong'), cite(A))]);
+  assert.equal(P.plain(doc(p({ type: 'citation', attrs: { csl: A } })).content[0])[0], '(…)', 'jamais une citation sans texte : elle disparaîtrait');
+
+  // Du texte enregistré à l'éditeur, et retour : le même texte, une citation par bloc, jamais une page blanche
+  const opened = S.toNode(everywhere);
+  opened.check();
+  // Titre, paragraphe, note, deux côte à côte, légende, cellule, bloc cité, passage en italique, gras et surligné
+  assert.equal(citesIn(opened).length, 10);
+  assert.deepEqual(saved(opened), everywhere, 'l\'aller-retour ne change rien');
+  assert.equal(opened.textContent, everywhere.content.map(b => P.paras({ type: 'doc', content: [b] }).map(x => (x.node.content || []).map(c => (c.content || [c]).map(y => y.text).join('')).join('')).join('')).join(''));
+  const wears = citesIn(opened).map(x => x.n.marks.map(y => y.type.name).join());
+  assert.deepEqual(wears.slice(0, 8), Array(8).fill(''), 'l\'italique ou les petites capitales d\'un bout de citation viennent de son style');
+  assert.equal(wears[8], 'em', 'au milieu d\'un passage en italique, l\'italique est celui du passage');
+  assert.equal(wears[9], 'strong,highlight', 'ce que l\'on a donné à la citation entière est aussi sur le bloc');
+  const bare = doc(p(t('Un texte '), t('sans', m('strong')), t(' citation'), note(t('ni dans ses notes'))));
+  assert.equal(K.citesToNodes(bare), bare, 'rien à changer : le même objet');
+  const plainJson = S.toNode(bare).toJSON();
+  assert.equal(K.citesToMarks(plainJson), plainJson);
+
+  // Mots et pages : une citation compte comme dans Word. Ce qui a été écrit, retravaillé ou coupé ne la regarde pas
+  const lorem = 'La recherche avance par petites touches, et chaque journée ajoute quelques lignes au texte ';
+  const styled = (text, ...marks) => doc(...Array.from({ length: 30 }, (_, i) => p(t(lorem.repeat(3)), t(text, ...marks, cite(csl(`id${i}`))), t('.'))));
+  const bareText = doc(...Array.from({ length: 30 }, () => p(t(`${lorem.repeat(3)}(Dupont, 2020, p. 45).`))));
+  assert.deepEqual(P.count(styled('(Dupont, 2020, p. 45)')), P.count(bareText));
+  assert.equal(P.measure(styled('(Dupont, 2020, p. 45)'), P.LAYOUT).pages, P.measure(bareText, P.LAYOUT).pages);
+  const longer = styled('(Dupont, Martin et Durand, Les ponts suspendus, 2020, p. 45, cité par Roux, 2022, p. 12)');
+  assert.ok(P.measure(longer, P.LAYOUT).words > P.count(bareText).words + 300);
+  const restyled = comparePrints(P.printsOf(styled('(Dupont, 2020, p. 45)')), P.printsOf(longer));
+  assert.deepEqual([restyled.written, restyled.reworked, restyled.cut], [0, 0, 0], 'changer de style n\'est pas écrire');
+  const noted = n => doc(p(t(lorem), note(t(n, cite(A)))));
+  assert.deepEqual(P.printsOf(noted('Dupont, Les ponts, p. 45.')), P.printsOf(noted('Ibid.')), 'dans une note non plus');
+  const listed = doc(p(t(lorem)), ...Array.from({ length: 20 }, () => ({ ...p(t('Dupont, A. (2020). Les ponts. Éditions du Quai.')), attrs: { align: null, bib: true } })));
+  assert.deepEqual(P.printsOf(listed), P.printsOf(doc(p(t(lorem)))), 'ni la bibliographie');
+  assert.ok(P.count(listed).words > 150 && P.measure(listed, P.LAYOUT).pages > 0.6, 'elle a ses mots et ses pages');
+  const caps = f => P.measure(doc(...Array.from({ length: 40 }, () => p(f(lorem.repeat(4))))), P.LAYOUT).pages;
+  const [low, small, up] = [caps(x => t(x)), caps(x => t(x, m('smallcaps'))), caps(x => t(x.toUpperCase()))];
+  assert.ok(low < small && small < up, `minuscules ${low}, petites capitales ${small}, majuscules ${up}`);
+
+  // Le nom d'une partie est celui de son titre sans la citation ; renommée au plan, elle garde sa citation
+  assert.equal(P.titleOf(everywhere.content[0]), 'Contexte');
+  assert.equal(P.measure(everywhere, P.LAYOUT).heads[0].title, 'Contexte');
+  assert.deepEqual(P.withPlanTitles(everywhere, [{ id: 's1', title: 'Cadre', was: 'Contexte', target: 2 }]).content[0].content, [t('Cadre '), t('(Dupont, 2020)', cite(A))]);
+
+  // Export : la page web et l'impression ont les petites capitales et le retrait suspendu de la bibliographie
+  const book = { title: '', chapters: [{ title: 'Chapitre 1', doc: everywhere }] };
+  const html = P.toHtml(book, P.LAYOUT);
+  assert.match(html, /<span style="font-variant:small-caps">Dupont<\/span>/);
+  assert.match(html, /<p class="bib">Dupont, A\. \(2020\)\. <em>Les ponts<\/em>\.<\/p>/);
+  assert.match(html, /body \.bib\{margin:0pt 0 8pt 36pt;text-indent:-36pt;text-align:left\}/);
+  assert.ok(!html.includes('citationID') && !P.toMarkdown(book).includes('citationID') && !P.toText(book).includes('citationID'), 'la référence n\'est que pour Word');
+  assert.match(P.toText(book), /Un fait \(Dupont, Les ponts, p\. 45\), puis un autre/);
+
+  // Export Word : chaque citation est un champ de Zotero, avec sa référence et le texte affiché
+  const zotero = { style: 'http://www.zotero.org/styles/chicago-fullnote-bibliography', locale: 'fr-FR', noteType: 1, bibl: '{"uncited":[["http://zotero.org/users/1/items/ZZZZ9999"]],"omitted":[],"custom":[]}' };
+  const read = async bytes => openZip(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+  const un = s => s.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&apos;/g, '\'').replace(/&amp;/g, '&');
+  const fields = xml => [...xml.matchAll(/<w:fldChar w:fldCharType="begin"\/><\/w:r><w:r><w:instrText xml:space="preserve"> (.*?) <\/w:instrText><\/w:r><w:r><w:fldChar w:fldCharType="separate"\/><\/w:r>(.*?)<w:r><w:fldChar w:fldCharType="end"\/><\/w:r>/gs)].map(([, code, shown]) => ({ code: un(code), text: un([...shown.matchAll(/<w:t [^>]*>(.*?)<\/w:t>/g)].map(x => x[1]).join('')) }));
+  const zip = await read(await P.toDocx({ ...book, zotero }, P.LAYOUT));
+  const main = await zip.text('word/document.xml');
+  const all = fields(main);
+  assert.deepEqual(all.map(f => f.code.slice(0, 31)), [...Array(9).fill('ADDIN ZOTERO_ITEM CSL_CITATION '), 'ADDIN ZOTERO_BIBL {"uncited":[['], 'neuf dans le texte, la dixième est dans la note');
+  assert.deepEqual(all.slice(0, 4).map(f => f.text), ['(Dupont, 2020)', '(Dupont, Les ponts, p. 45)', '(a)', '(b)']);
+  const code = JSON.parse(all[1].code.slice(31));
+  assert.deepEqual([code.citationID, code.citationItems, code.properties], ['aaaaaaaa', JSON.parse(A).citationItems, { noteIndex: 0 }], 'sans « plainCitation », Zotero remet en forme sans rien demander');
+  assert.match(all[9].code, / CSL_BIBLIOGRAPHY$/);
+  assert.match(main, /<w:pStyle w:val="Bibliography"\/>/);
+  assert.match(await zip.text('word/styles.xml'), /w:styleId="Bibliography".*?<w:ind w:left="720" w:hanging="720"\/>/);
+  const [inNote] = fields(await zip.text('word/footnotes.xml'));
+  assert.deepEqual([inNote.text, JSON.parse(inNote.code.slice(31)).properties.noteIndex], ['Dupont, p. 45.', 1], 'dans une note : son numéro');
+  assert.match(await zip.text('word/footnotes.xml'), /<w:smallCaps\/>/);
+  // Le style de citation du document : en morceaux de 255 signes au plus, là où Zotero le lit
+  const custom = await zip.text('docProps/custom.xml');
+  const parts = [...custom.matchAll(/name="ZOTERO_PREF_(\d+)"><vt:lpwstr>(.*?)<\/vt:lpwstr>/gs)].map(x => [Number(x[1]), un(x[2])]);
+  assert.ok(parts.length > 1 && parts.every(([n, x], i) => n === i + 1 && x.length <= 255), `${parts.length} morceaux`);
+  assert.match(parts.map(x => x[1]).join(''), /^<data data-version="3".*<style id="http:\/\/www\.zotero\.org\/styles\/chicago-fullnote-bibliography" locale="fr-FR".*<pref name="noteType" value="1"\/>.*<\/data>$/);
+  assert.match(await zip.text('[Content_Types].xml'), /PartName="\/docProps\/custom\.xml"/);
+  assert.match(await zip.text('_rels/.rels'), /custom-properties" Target="docProps\/custom\.xml"/);
+  // Sans style connu, on n'en invente pas un : Zotero le demandera
+  assert.equal(await (await read(await P.toDocx(book, P.LAYOUT))).text('docProps/custom.xml'), null);
+  // Une source sans adresse en reçoit une, toujours la même ; sans adresse ni fiche, la citation sort en texte ordinaire
+  const uriOf = async c => { const [f] = fields(await (await read(await P.toDocx({ chapters: [{ title: '', doc: doc(p(t('(x)', cite(c)))) }] }, P.LAYOUT))).text('word/document.xml')); return f ? JSON.parse(f.code.slice(31)).citationItems[0].uris[0] : null; };
+  const noUri = csl('dddddddd', {}, { id: 7, itemData: item().itemData });
+  assert.match(await uriOf(noUri), /^urn:ref:\w+$/);
+  assert.equal(await uriOf(noUri), await uriOf(csl('eeeeeeee', {}, { id: 8, itemData: item().itemData })));
+  assert.equal(await uriOf(csl('ffffffff', {}, { id: 9 })), null);
+  // Un texte retouché à la main dans Word : ce que Zotero avait écrit part avec, il demandera avant de le remettre
+  const [kept] = fields(await (await read(await P.toDocx({ chapters: [{ title: '', doc: doc(p(t('(retouché)', cite(csl('gggggggg', { plainCitation: '(Dupont, 2020)' }))))) }] }, P.LAYOUT))).text('word/document.xml'));
+  assert.equal(JSON.parse(kept.code.slice(31)).properties.plainCitation, '(Dupont, 2020)');
+
+  // Les textes d'aujourd'hui : même nettoyage, mêmes mesures, mêmes fichiers qu'en 6.4.0, à l'octet près
+  if (version640) {
+    const O = version640.paper;
+    const today = { type: 'doc', content: [
+      { type: 'heading', attrs: { level: 1, id: 's1', align: null }, content: [t('Contexte'), note(t('Une source.'))] },
+      p(t('Du '), t('gras', m('strong')), t(' et une '), t('police', m('font', { name: 'Garamond' }), m('size', { z: 14 })), note(t('Voir '), t('Dupont', m('em')), t('.')), t(', H'), t('2', m('sub')), t('O.')),
+      { type: 'paragraph', attrs: { align: 'center', ind: 2 }, content: [t('En retrait.')] },
+      { type: 'bullet_list', content: [{ type: 'list_item', content: [p(t('un'))] }, { type: 'list_item', content: [p(t('deux'))] }] },
+      { type: 'table', content: [{ type: 'table_row', content: [cell(t('a')), cell(t('b'))] }] },
+      { type: 'blockquote', content: [p(t('Cité.'))] }, { type: 'scene_break' }, ...bareText.content, { type: 'page_break' }, p(t('Fin.')),
+    ] };
+    const now = P.cleanDoc(today);
+    const at = new Date('2026-12-24T10:00:00Z');
+    assert.deepEqual(now, O.cleanDoc(today));
+    assert.deepEqual(P.cleanDoc(K.citesToMarks(S.toNode(today).toJSON())), now, 'et passé par l\'éditeur aussi');
+    for (const f of ['count', 'printsOf', 'plain', 'imagesOf']) assert.deepEqual(P[f](now), O[f](now), f);
+    assert.deepEqual(P.measure(now, P.LAYOUT), O.measure(now, O.LAYOUT));
+    const b = { title: 'Mémoire', chapters: [{ title: 'Chapitre 1', doc: now }] };
+    for (const f of ['toText', 'toMarkdown', 'toHtmlBody']) assert.equal(P[f](b, P.LAYOUT), O[f](b, O.LAYOUT), f);
+    assert.ok(Buffer.from(await P.toDocx(b, P.LAYOUT, at)).equals(Buffer.from(await O.toDocx(b, O.LAYOUT, at))), 'le fichier Word');
+    // Et la 6.4.0 devant un texte qui cite (gardé sur l'appareil, vieil onglet) : elle perd les références, jamais les mots
+    assert.equal(O.toText({ title: '', chapters: [{ title: '', doc: O.cleanDoc(everywhere) }] }), P.toText({ title: '', chapters: [{ title: '', doc: everywhere }] }));
+  }
+
+  // ── Dans l'éditeur ──
+  const stateOf = (json, ...plugins) => EditorState.create({ doc: S.toNode({ type: 'doc', content: [].concat(json) }), plugins: [K.wholeCites(), ...plugins] });
+  const recite = (state, texts) => { const tr = K.reciteOn(state.tr, texts); return tr.docChanged ? tr : null; };
+  const at = (state, pos) => state.apply(state.tr.setSelection(TextSelection.create(state.doc, pos)));
+  const run = (state, cmd) => { let next = null; cmd(state, tr => { next = state.apply(tr); }); return next; };
+  const pick = state => state.apply(state.tr.setSelection(NodeSelection.create(state.doc, citesIn(state.doc)[0].pos)));
+  /** Une frappe : les corrections d'abord, sinon la lettre telle quelle. */
+  const type = (state, text) => {
+    let next = null;
+    const view = { state, composing: false, dispatch: tr => { next = state.apply(tr); } };
+    for (const pl of state.plugins) if (!next && pl.props.handleTextInput) pl.props.handleTextInput.call(pl, view, state.selection.from, state.selection.to, text);
+    return next || state.apply(state.tr.insertText(text));
+  };
+  const shown = state => state.doc.firstChild.content.content.map(n => (n.isText ? n.text : `[${n.textContent}]`)).join('');
+
+  // Collée deux fois, une citation a chaque fois un numéro à elle : côte à côte, elles restent deux
+  {
+    const c = S.toNode(doc(p(t('(Dupont, 2020)', cite(A))))).firstChild.firstChild;
+    const twice = K.renewCites(new Slice(Fragment.from([c, c]), 0, 0)).content.content;
+    const ids = twice.map(n => JSON.parse(n.attrs.csl).citationID);
+    assert.ok(ids.every(id => /^\w{8}$/.test(id) && id !== 'aaaaaaaa') && ids[0] !== ids[1], ids.join());
+    assert.deepEqual(JSON.parse(twice[0].attrs.csl).citationItems, JSON.parse(A).citationItems);
+    const back = saved(S.toNode({ type: 'doc', content: [{ type: 'paragraph', content: K.citesToMarks({ content: twice.map(n => n.toJSON()) }).content }] }));
+    assert.equal(back.content[0].content.length, 2);
+    const inside = K.renewCites(new Slice(S.toNode(doc(p(t('a'), note(t('Ibid.', cite(A)))))).content, 1, 1));
+    assert.notEqual(JSON.parse(citesIn(inside.content)[0].n.attrs.csl).citationID, 'aaaaaaaa', 'dans une note aussi');
+    const none = new Slice(S.toNode(bare).content, 0, 0);
+    assert.equal(K.renewCites(none), none);
+    // Venue de Google Docs, elle n'est que du texte : le lien vers zotero.org s'en va, dans le texte comme dans une note, les autres restent
+    const link = href => ({ type: 'link', attrs: { href } });
+    const docs = p(t('Vu '), t('(Koh, ', link('https://www.zotero.org/google-docs/?aB3')), t('2015', link('https://www.google.com/url?q=https://www.zotero.org/google-docs/?aB3&sa=D'), { type: 'em' }), t(' ici', link('https://www.zotero.org/support/')));
+    for (const inNote of [false, true]) assert.deepEqual(JSON.parse(JSON.stringify(K.renewCites(new Slice(S.toNode(doc(docs)).content, 0, 0), inNote).content))[0].content, [t('Vu (Koh, '), t('2015', { type: 'em' }), t(' ici', link('https://www.zotero.org/support/'))]);
+  }
+
+  // Les corrections de la frappe ne franchissent pas le bord d'une citation ou d'une note
+  {
+    const rules = () => inputRules({ rules: S.typoRules(true) });
+    const end = json => { const s = stateOf(json, rules()); return at(s, s.doc.content.size - 1); };
+    assert.equal(shown(type(end(p(t('Il dit'), note(t('Ibid.')), t('.'))), '.')), 'Il dit[Ibid.]..', 'le point de la note n\'est pas celui de la phrase');
+    assert.equal(shown(type(end(p(t('Il dit '), t('Dupont, op. cit.', cite(A)), t('.'))), '.')), 'Il dit [Dupont, op. cit.]..');
+    assert.equal(shown(type(end(p(t('Vu '), t('a-', cite(A)))), '-')), 'Vu [a-]-');
+    assert.equal(shown(type(end(p(t('« Oui » '), t('(Dupont, 2020)', cite(A)))), '"')), '« Oui » [(Dupont, 2020)]\u00A0»', 'après une citation, le guillemet se ferme');
+    assert.equal(shown(type(end(p(t('Il dit..'))), '.')), 'Il dit…');
+    assert.equal(shown(type(end(p(t('Il dit '))), '"')), 'Il dit «\u00A0');
+    assert.equal(shown(type(end(p(t('('), t('Dupont', cite(A)), t(' et fin '))), ';')), '([Dupont] et fin\u00A0;');
+    // Une frappe qui remplace une sélection : une note entière, ou la fin d'un paragraphe et le début du suivant, n'empêchent rien
+    const pickOut = (json, from, to) => { const s = stateOf(json, rules()); return s.apply(s.tr.setSelection(TextSelection.create(s.doc, from, to(s.doc)))); };
+    const over = k => shown(type(pickOut(p(t('Avant '), note(t('Une note.')), t(' après.')), 7, d => 7 + d.firstChild.child(1).nodeSize + 1), k));
+    assert.deepEqual(['"', '\''].map(over), ['Avant «\u00A0après.', 'Avant ’après.'], 'par-dessus un appel de note');
+    const across = k => shown(type(pickOut([p(t('Premier paragraphe.')), p(t('Second paragraphe.'))], 9, d => d.firstChild.nodeSize + 8), k));
+    assert.deepEqual(['"', '\''].map(across), ['Premier «\u00A0paragraphe.', 'Premier ’paragraphe.'], 'sur deux paragraphes');
+    // Mais ce qui est corrigé avant la sélection ne franchit toujours aucun bord, et ses deux bouts restent dehors
+    assert.equal(shown(type(pickOut(p(t('12'), note(t('3')), t(') suite')), 7, () => 9), ' ')), '12[3]) uite', 'ni la note ni le chiffre ne partent');
+    // *** devant un paragraphe écrit : il passe sous la ligne, il ne disparaît pas
+    const stars = (json, from, to = () => from) => type(pickOut(json, from, to), '*').doc.content.content.map(n => (n.type.name === 'scene_break' ? '***' : n.textContent));
+    assert.deepEqual(stars(p(t('**Le deuxième paragraphe, écrit hier.')), 3), ['***', 'Le deuxième paragraphe, écrit hier.']);
+    assert.deepEqual(stars(p(t('**')), 3), ['***', '']);
+    assert.deepEqual(stars(p(t('**un deux')), 3, () => 6), ['***', 'deux'], 'seul ce qui était sélectionné est remplacé');
+    assert.deepEqual(stars([p(t('**un')), p(t('deux trois'))], 3, () => 11), ['*** trois']);
+  }
+
+  // La bibliographie est refaite d'un bloc (par Zotero dans Word, ou ici) : rien de ce que l'on écrit soi-même ne s'y trouve
+  {
+    const { splitBlock, joinBackward, joinForward, deleteSelection } = await import('../vendor/prosemirror/pm.js');
+    const entry = (...content) => ({ ...p(...content), attrs: { align: null, bib: true } });
+    const LIST = [p(t('Avant.')), entry(t('Dupont, J. (2020). '), t('Les ponts', m('em')), t('.')), entry(t('Martin, J. (2019). Les câbles.')), p(t('Une annexe.'))];
+    const list = state => state.doc.content.content.map(n => (n.attrs.bib ? '§ ' : '') + n.textContent);
+    const start = () => stateOf(LIST, K.ownBib('jdb-quiet'), history());
+    const find = (state, s, after = false) => { let at = -1; state.doc.descendants((n, pos) => { if (at < 0 && n.isText && n.text.includes(s)) at = pos + n.text.indexOf(s) + (after ? s.length : 0); }); return at; };
+    const caret = (state, s, after) => at(state, find(state, s, after));
+    const write = (state, text) => state.apply(state.tr.insertText(text));
+    const paste = (state, slice) => state.apply(state.tr.replaceSelection(K.renewCites(slice)));
+    const s = start();
+    const [D, M2] = ['§ Dupont, J. (2020). Les ponts.', '§ Martin, J. (2019). Les câbles.'];
+    assert.deepEqual(list(s), ['Avant.', D, M2, 'Une annexe.']);
+    // Entrée au début de la première entrée, puis écrire sur la ligne du dessus
+    const above = run(caret(s, 'Dupont, J.'), splitBlock);
+    assert.deepEqual(list(above), ['Avant.', '', D, M2, 'Une annexe.'], 'la ligne vide est ordinaire, l\'entrée reste une entrée');
+    assert.deepEqual(list(write(at(above, above.doc.firstChild.nodeSize + 1), 'Mes sources.')), ['Avant.', 'Mes sources.', D, M2, 'Une annexe.']);
+    // Écrire par-dessus la bibliographie, ou l'effacer puis écrire
+    const all = s.apply(s.tr.setSelection(TextSelection.create(s.doc, find(s, 'Dupont'), find(s, 'Les câbles.', true))));
+    assert.deepEqual(list(write(all, 'De ma main.')), ['Avant.', 'De ma main.', 'Une annexe.']);
+    const wiped = run(all, deleteSelection);
+    assert.deepEqual(list(wiped), ['Avant.', '', 'Une annexe.']);
+    assert.deepEqual(list(write(wiped, 'De ma main.')), ['Avant.', 'De ma main.', 'Une annexe.']);
+    // Réunie au paragraphe qui suit, de l'un ou de l'autre côté
+    const joined = ['Avant.', D, 'Martin, J. (2019). Les câbles.Une annexe.'];
+    assert.deepEqual(list(run(caret(s, 'Une annexe'), joinBackward)), joined);
+    assert.deepEqual(list(run(caret(s, 'Les câbles.', true), joinForward)), joined);
+    // Coupée, complétée ; un mot mis en gras n'y change rien
+    const cut = run(caret(s, ' Les câbles.'), splitBlock);
+    assert.deepEqual(list(cut), ['Avant.', D, 'Martin, J. (2019).', ' Les câbles.', 'Une annexe.']);
+    assert.deepEqual(list(write(caret(s, 'câbles', true), ' tendus')), ['Avant.', D, 'Martin, J. (2019). Les câbles tendus.', 'Une annexe.']);
+    assert.deepEqual(list(s.apply(s.tr.addMark(find(s, 'Martin'), find(s, 'Les câbles.', true), S.M.strong.create()))), list(s));
+    // Coller à la fin d'une entrée ; recopier une entrée ailleurs, où elle est un paragraphe comme un autre
+    const pasted = paste(caret(s, 'Les câbles.', true), new Slice(S.toNode(doc(p(t(' Lu deux fois.')), p(t('Et relu.')))).content, 1, 1));
+    assert.deepEqual(list(pasted), ['Avant.', D, 'Martin, J. (2019). Les câbles. Lu deux fois.', 'Et relu.', 'Une annexe.']);
+    assert.deepEqual(list(paste(caret(s, 'Avant.', true), s.doc.slice(find(s, 'Avant.', true), find(s, 'Les ponts', true) + 1))).slice(0, 4), ['Avant.', 'Dupont, J. (2020). Les ponts.', D, M2]);
+    // « Annuler » rend la bibliographie telle qu'elle était ; ce qui est refait par le Journal reste à elle
+    for (const x of [above, wiped, cut, pasted]) assert.deepEqual(saved(run(x, undo).doc), saved(s.doc));
+    const redone = s.apply(s.tr.insertText('Dupond', find(s, 'Dupont'), find(s, 'Dupont', true)).setMeta('jdb-quiet', true));
+    assert.deepEqual(list(redone), ['Avant.', '§ Dupond, J. (2020). Les ponts.', M2, 'Une annexe.']);
+    assert.deepEqual(list(write(caret(redone, 'Avant.', true), ' Oui.')), ['Avant. Oui.', '§ Dupond, J. (2020). Les ponts.', M2, 'Une annexe.']);
+    // Pendant un mot composé (accent, clavier d'un téléphone), le paragraphe ne change pas sous les doigts : la règle attend
+    const composing = caret(s, 'câbles', true);
+    assert.deepEqual(list(composing.apply(composing.tr.insertText('é').setMeta('composition', 3))), ['Avant.', D, '§ Martin, J. (2019). Les câblesé.', 'Une annexe.']);
+    // Une entrée où l'on a mis une note n'est plus une entrée ; une ligne vide non plus
+    assert.deepEqual(doc(entry(t('Dupont'), note(t('Lu.'))), entry(), entry(t('Martin'))).content.map(b => !!b.attrs.bib), [false, false, true]);
+
+    // Export Word : une ligne écrite au milieu ne fait pas deux bibliographies, que Zotero remettrait chacune en entier
+    const parts = [entry(t('Dupont.')), entry(t('Martin.')), p(t('Une ligne à moi.')), entry(t('Roux.')), { type: 'page_break' }, entry(t('Zola.'))];
+    const xml = await (await openZip((await P.toDocx({ title: '', chapters: [{ title: 'Un', doc: doc(...parts) }, { title: 'Deux', doc: doc(entry(t('Zweig.'))) }] }, P.LAYOUT)).buffer)).text('word/document.xml');
+    assert.equal(xml.split('ZOTERO_BIBL').length - 1, 1);
+    for (const type of ['begin', 'separate', 'end']) assert.equal(xml.split(`fldCharType="${type}"`).length - 1, 1, type);
+    const inside = xml.slice(xml.indexOf('"separate"'), xml.indexOf('"end"'));
+    assert.deepEqual(['Dupont.', 'Martin.', 'Une ligne à moi.', 'Roux.', 'Zola.', 'Zweig.'].map(x => [xml.includes(x), inside.includes(x)]), [[true, true], [true, true], [true, false], [true, false], [true, false], [true, false]]);
+  }
+
+  // Une sélection prend une citation entière, ou pas du tout ; « Retour arrière » l'enlève d'un bloc, « Annuler » la rend
+  {
+    const s = stateOf(p(t('Un fait '), t('(Dupont, 2020)', cite(A)), t(' et la suite.')), history());
+    const { pos, n } = citesIn(s.doc)[0];
+    const inner = s.apply(s.tr.setSelection(TextSelection.create(s.doc, pos + 3, pos + 6)));
+    assert.ok(inner.selection instanceof NodeSelection && inner.selection.from === pos);
+    const across = s.apply(s.tr.setSelection(TextSelection.create(s.doc, 3, pos + 6)));
+    assert.deepEqual([across.selection.from, across.selection.to], [3, pos + n.nodeSize]);
+    const back = s.apply(s.tr.setSelection(TextSelection.create(s.doc, pos + n.nodeSize + 4, pos + 6)));
+    assert.deepEqual([back.selection.anchor, back.selection.head], [pos + n.nodeSize + 4, pos], 'dans l\'autre sens aussi');
+    const gone = run(at(s, pos + n.nodeSize), K.dropBlock);
+    assert.equal(shown(gone), 'Un fait  et la suite.');
+    assert.equal(shown(run(gone, undo)), 'Un fait [(Dupont, 2020)] et la suite.');
+    assert.deepEqual(saved(run(gone, undo).doc), saved(s.doc));
+    assert.equal(K.dropBlock(at(s, 4)), false);
+  }
+
+  // Mise en forme : la citation entière la prend, et la garde quand son texte est refait ; « Effacer la mise en forme » laisse sa référence et l'italique de son style
+  {
+    const text = p(t('Un fait '), t('(Dupont, ', cite(A)), t('Les ponts', m('em'), cite(A)), t(')', cite(A)), t('.'));
+    const s = stateOf(text);
+    const whole = s.apply(s.tr.setSelection(TextSelection.create(s.doc, 1, s.doc.content.size - 1)));
+    const bold = run(pick(s), S.toggle(S.M.strong));
+    assert.deepEqual(saved(bold.doc).content[0].content.slice(1, 4), [t('(Dupont, ', m('strong'), cite(A)), t('Les ponts', m('strong'), m('em'), cite(A)), t(')', m('strong'), cite(A))]);
+    assert.deepEqual(saved(run(pick(bold), S.toggle(S.M.strong)).doc), saved(s.doc), 'et retour');
+    const faced = run(whole, S.setFace('font', 'Garamond', P.sheetOf(P.LAYOUT)));
+    assert.ok(saved(faced.doc).content[0].content.every(c => c.marks.some(x => x.type === 'font')));
+    const reopened = S.toNode(saved(bold.doc));
+    assert.deepEqual(citesIn(reopened)[0].n.marks.map(x => x.type.name), ['strong'], 'rouvert, le bloc est toujours en gras');
+    // Recalculée : le nouveau texte garde le gras, et l'italique que donne le style
+    const again = EditorState.create({ doc: reopened });
+    const tr = recite(again, new Map([['aaaaaaaa', [t('Dupont, '), t('Les ponts', m('em')), t(', 2020')]]]));
+    assert.deepEqual(saved(tr.doc).content[0].content.slice(1, 4), [t('Dupont, ', m('strong'), cite(A)), t('Les ponts', m('strong'), m('em'), cite(A)), t(', 2020', m('strong'), cite(A))]);
+    assert.equal(tr.doc.lastChild.lastChild.text, '.', 'rien d\'autre n\'a bougé');
+    assert.equal(recite(again.apply(tr), new Map([['aaaaaaaa', [t('Dupont, '), t('Les ponts', m('em')), t(', 2020')]]])), null, 'le même texte : rien à faire');
+    const messy = run(whole, (st, d) => d(st.tr.addMark(1, st.doc.content.size - 1, S.M.strong.create()).addMark(1, st.doc.content.size - 1, S.M.highlight.create()).addMark(1, st.doc.content.size - 1, S.M.color.create({ c: 'B3261E' }))));
+    assert.deepEqual(saved(run(messy, S.clearFormat).doc), saved(s.doc), 'tout est effacé, sauf la référence et l\'italique du titre');
+  }
+
+  // Ce qui a été retouché à la main ne se recalcule pas, ni une source venue sans fiche ; une citation ne devient jamais vide
+  {
+    const texts = new Map(['aaaaaaaa', 'bbbbbbbb', 'cccccccc'].map(id => [id, [t('[1]')]]));
+    const fixed = [csl('aaaaaaaa', { custom: '(à ma façon)' }), csl('aaaaaaaa', { dontUpdate: true }), csl('aaaaaaaa', { plainCitation: '(Dupont, 2020)' }), csl('aaaaaaaa', {}, { id: 1, uris: ['http://zotero.org/users/1/items/A'] })];
+    for (const c of fixed) { assert.ok(K.isFixed(c)); assert.equal(recite(stateOf(p(t('(vu)', cite(c)))), texts), null, c.slice(0, 80)); }
+    const s = stateOf(everywhere.content);
+    const tr = recite(s, texts);
+    assert.ok(citesIn(tr.doc).every(({ n }) => n.textContent === '[1]'));
+    assert.deepEqual(citesIn(tr.doc).map(({ n }) => n.attrs.csl), citesIn(s.doc).map(({ n }) => n.attrs.csl));
+    const strip = root => saved(root).content.map(b => JSON.stringify(b, (k, v) => (Array.isArray(v) ? v.filter(x => !(x && x.marks && x.marks.some(y => y.type === 'cite'))) : v)));
+    assert.deepEqual(strip(tr.doc), strip(s.doc), 'le texte autour est intact');
+    assert.equal(recite(s, new Map([['aaaaaaaa', []], ['bbbbbbbb', [t('')]]])), null);
+  }
+
+  // Une note placée dans un titre : gardée à l'import, et, quand ce titre devient celui d'un chapitre, en tête de son texte
+  {
+    const md = 'Texte avec appel[^1].\n\n## Un titre[^2] annoté\n\nSuite.\n\nSouligné[^3]\n---\n\n[^1]: Du paragraphe.\n[^2]: Du titre.\n[^3]: Du titre souligné.\n';
+    const { content } = P.fromMarkdown(md);
+    const calls = list => list.flatMap(b => (b.content || []).filter(x => x.type === 'footnote').map(x => [b.type, x.content.map(y => y.text).join('')]));
+    assert.deepEqual(calls(content), [['paragraph', 'Du paragraphe.'], ['heading', 'Du titre.'], ['heading', 'Du titre souligné.']]);
+    assert.deepEqual(calls(P.asChapter(content).doc.content), calls(content), 'dans un seul chapitre, les titres gardent les leurs');
+    const back = P.fromMarkdown(P.toMarkdown({ title: '', chapters: [{ title: '', doc: P.asChapter(content).doc }] })).content;
+    assert.deepEqual(calls(back), calls(content), 'et l\'aller-retour aussi');
+    const h = (level, ...c) => ({ type: 'heading', attrs: { level, id: null, align: null }, content: c });
+    const book = [h(1, t('Ma thèse'), note(t('Financée.'))), h(2, t('Introduction'), note(t('Parue en 2024.')), note(t('Revue.'))), p(t('Début.')), h(2, t('Méthode')), p(t('Suite.')), h(2, t('Annexes'), note(t('En ligne.')))];
+    const parts = P.asChapters(book);
+    assert.deepEqual(parts.map(c => [c.title, calls(c.doc.content).map(x => x[1])]), [['Introduction', ['Financée.', 'Parue en 2024.', 'Revue.']], ['Méthode', []], ['Annexes', ['En ligne.']]]);
+    assert.deepEqual(parts[0].doc.content.map(b => P.paras({ content: [b] }).map(x => (x.node.content || []).map(c => c.text || '¹').join('')).join()), ['¹ ¹ ¹', 'Début.']);
+    const one = P.asChapter([h(1, t('Introduction'), note(t('Parue en 2024.'))), p(t('Début.'))]);
+    assert.deepEqual([one.title, calls(one.doc.content), one.doc.content.length], ['Introduction', [['paragraph', 'Parue en 2024.']], 2]);
+    assert.deepEqual(P.asChapters([h(1, t('Un')), p(t('a')), h(1, t('Deux')), p(t('b'))]).map(c => [c.title, c.doc.content.length]), [['Un', 1], ['Deux', 1]], 'sans note, rien ne s\'ajoute');
+  }
+
+  // write.js ne lit ce que contient l'éditeur que par docJSON() : lu autrement, un export ou une mesure oublierait les citations
+  const reads = readFileSync(new URL('../write.js', import.meta.url), 'utf8').split('\n').filter(l => /toJSON\(/.test(l)).map(l => l.trim());
+  assert.deepEqual(reads, ['const docJSON = (node = view.state.doc) => citesToMarks(node.toJSON());']);
+}
+console.log('cites.js : citations, sans rien perdre OK');
+
+// ── Changer son plan : rien ne se perd (plan.js) ─────────────────────────
+const planOf = () => [
+  { id: 'c1', title: 'Introduction', targetPages: 10, writtenPages: 4, subsections: [] },
+  { id: 'c2', title: 'Cadre', targetPages: 30, writtenPages: 0, subsections: [
+    { id: 's1', title: 'Contexte', targetPages: 10, writtenPages: 3 }, { id: 's2', title: 'Débats', targetPages: 20, writtenPages: 5.5 }] },
+  { id: 'c3', title: 'Méthode', targetPages: 20, writtenPages: 0, subsections: [] },
+  { id: 'c4', title: 'Conclusion', targetPages: 8, writtenPages: 0, subsections: [] },
+];
+{
+  const P = await import('../plan.js');
+  const { totalsOf } = await import('../projets.js');
+  let n = 0;
+  const uid = () => `n${++n}`;
+  const names = l => l.map(c => (c.subsections.length ? `${c.title}(${c.subsections.map(x => x.title).join(',')})` : c.title)).join(' ');
+  const written = l => totalsOf(l).written;
+
+  // Lire le plan, trouver une partie
+  let l = planOf();
+  assert.deepEqual(P.rows(l).map(r => [r.n, r.title, r.target, r.written]).slice(0, 4), [['1', 'Introduction', 10, 4], ['2', 'Cadre', 30, 8.5], ['2.1', 'Contexte', 10, 3], ['2.2', 'Débats', 20, 5.5]]);
+  assert.equal(P.find(l, 's2').ch.id, 'c2');
+  assert.equal(P.find(l, 'rien'), null);
+
+  // Ajouter : après une partie, dans un chapitre, à la fin ; le nombre de pages est celui qu'on a dit
+  assert.ok(P.add(l, { id: 'a1', title: '  État de  l\'art ', target: 12 }, { after: 'c1' }).ok);
+  assert.equal(names(l), 'Introduction État de l\'art Cadre(Contexte,Débats) Méthode Conclusion');
+  assert.equal(P.find(l, 'a1').ch.targetPages, 12);
+  assert.deepEqual(P.add(l, { id: 'a2', title: 'Limites', target: 4 }, { after: 's1' }).moves, [{ id: 'a2', from: '' }], 'son titre entrera dans le texte du chapitre');
+  assert.equal(names(l), 'Introduction État de l\'art Cadre(Contexte,Limites,Débats) Méthode Conclusion');
+  // Le premier morceau d'un chapitre reprend ses pages, et ce qui y est déjà écrit
+  const first = P.add(l, { id: 'a3', title: 'Accroche' }, { in: 'c1' });
+  assert.deepEqual([first.moves, first.pass], [[{ id: 'a3', from: 'c1', was: 'Accroche', lead: true }], [['c1', 'a3']]]);
+  assert.deepEqual([P.find(l, 'a3').ss.writtenPages, P.find(l, 'a3').ss.targetPages, written(l)], [4, 10, 12.5]);
+  assert.ok(!P.add(l, { id: 'x', title: '   ', target: 3 }).ok, 'sans titre, rien');
+
+  // Déplacer : un chapitre, une sous-partie dans son chapitre, vers un autre, un cran à la fois
+  l = planOf();
+  P.placeChapter(l, 'c4', 0);
+  assert.equal(names(l), 'Conclusion Introduction Cadre(Contexte,Débats) Méthode');
+  l = planOf();
+  assert.deepEqual(P.placeSub(l, 's2', 'c2', 0, uid).moves, [{ id: 's2', from: 'c2', was: 'Débats' }]);
+  assert.equal(names(l), 'Introduction Cadre(Débats,Contexte) Méthode Conclusion');
+  // Vers un chapitre déjà écrit et pas encore découpé : ce qu'il contient devient sa première sous-partie
+  const born = P.placeSub(l, 's2', 'c1', Infinity, uid);
+  const b1 = P.find(l, 'c1').ch.subsections[0].id;
+  assert.equal(names(l), 'Introduction(Introduction, début,Débats) Cadre(Contexte) Méthode Conclusion');
+  assert.deepEqual([born.moves, born.pass], [[{ id: b1, from: 'c1', was: 'Introduction, début', lead: true }, { id: 's2', from: 'c2', was: 'Débats' }], [['c1', b1]]]);
+  assert.equal(written(l), 12.5, 'pas une page de plus, pas une de moins');
+  // Pas encore écrit, mais prévu : ses vingt pages prévues restent chez lui. La dernière sous-partie s'en va : le chapitre est vide
+  P.placeSub(l, 's1', 'c3', Infinity, uid);
+  assert.deepEqual([names(l), P.find(l, 'c2').ch.writtenPages, P.find(l, 'c2').ch.targetPages], ['Introduction(Introduction, début,Débats) Cadre Méthode(Méthode, début,Contexte) Conclusion', 0, 0]);
+  assert.deepEqual(P.find(l, 'c3').ch.subsections.map(x => [x.targetPages, x.writtenPages]), [[20, 0], [10, 3]]);
+  assert.deepEqual([P.totalOf(l), written(l)], [68, 12.5], 'déplacer ne change aucun total');
+  P.placeSub(l, 's1', 'c2', Infinity, uid);      // un chapitre vide reçoit une sous-partie : rien d'autre à y ranger
+  assert.equal(names(l), 'Introduction(Introduction, début,Débats) Cadre(Contexte) Méthode(Méthode, début) Conclusion');
+  // Un cran à la fois, dans son chapitre
+  l = planOf();
+  assert.ok(P.nudge(l, 's1', 1).ok);
+  assert.equal(names(l), 'Introduction Cadre(Débats,Contexte) Méthode Conclusion');
+  assert.ok(!P.nudge(l, 's1', 1).ok, 'au bout du chapitre, elle n\'en sort pas sans qu\'on le demande');
+  assert.ok(P.nudge(l, 'c4', -1).ok);
+  assert.equal(names(l), 'Introduction Cadre(Débats,Contexte) Conclusion Méthode');
+  assert.deepEqual([P.canNudge(l, 'c1', -1), P.canNudge(l, 'c1', 1), P.canNudge(l, 'c3', 1), P.canNudge(l, 's1', -1), P.canNudge(l, 's1', 1), P.canNudge(l, 'rien', 1)], [false, true, false, true, false, false]);
+
+  // Une sous-partie devient un chapitre, un chapitre devient une sous-partie (ses morceaux le suivent)
+  l = planOf();
+  assert.deepEqual(P.toChapter(l, 's1').moves, [{ id: 's1', from: 'c2', was: 'Contexte' }]);
+  assert.equal(names(l), 'Introduction Cadre(Débats) Contexte Méthode Conclusion');
+  assert.deepEqual([P.find(l, 's1').ch.writtenPages, P.find(l, 's1').ch.targetPages], [3, 10]);
+  assert.deepEqual(P.toSub(l, 's1', 'c2', uid).moves, [{ id: 's1', from: 's1', was: 'Contexte' }]);
+  assert.equal(names(l), 'Introduction Cadre(Débats,Contexte) Méthode Conclusion');
+  const under = P.toSub(l, 'c2', 'c3', uid);
+  const b3 = P.find(l, 'c3').ch.subsections[0].id;
+  assert.deepEqual([under.moves, under.pass], [[{ id: b3, from: 'c3', was: 'Méthode, début', lead: true }, { id: 's2', from: 'c2', was: 'Débats', lead: true }, { id: 's1', from: 'c2', was: 'Contexte' }], [['c3', b3]]]);
+  assert.deepEqual([names(l), written(l), P.totalOf(l)], ['Introduction Méthode(Méthode, début,Débats,Contexte) Conclusion', 12.5, 68]);
+  // Au hasard, deux cents déplacements de suite, ceux que la fenêtre propose : ni les pages écrites ni les pages prévues ne changent de total
+  {
+    let seed = 11;
+    const rnd = k => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % k; };
+    l = planOf();
+    for (let step = 0; step < 200; step++) {
+      const x = P.rows(l)[rnd(P.rows(l).length)];
+      const c = l[rnd(l.length)];
+      [() => P.nudge(l, x.id, rnd(2) ? 1 : -1), () => (x.level ? P.placeSub(l, x.id, c.id, rnd(4), uid) : P.placeChapter(l, x.id, rnd(l.length))),
+        () => (x.level ? P.toChapter(l, x.id) : !x.subs && P.toSub(l, x.id, c.id, uid))][rnd(3)]();
+      assert.deepEqual([P.totalOf(l), written(l)], [68, 12.5], `déplacement ${step}`);
+      assert.ok(['c1', 'c4', 's1', 's2'].every(id => P.find(l, id)), `déplacement ${step} : personne ne manque`);
+    }
+  }
+
+  // Découper : les pages prévues se partagent, les pages écrites vont où on le dit, et leur somme ne change pas
+  l = planOf();
+  const cut = P.split(l, 'c1', ['Un', '', 'Deux', 'Trois'], uid);
+  assert.deepEqual(P.find(l, 'c1').ch.subsections.map(x => [x.title, x.targetPages, x.writtenPages]), [['Un', 4, 4], ['Deux', 3, 0], ['Trois', 3, 0]]);
+  assert.deepEqual(cut.moves.map(m => [m.from, !!m.lead]), [['c1', true], ['', false], ['', false]]);
+  l = planOf();
+  P.split(l, 'c1', ['Un', 'Deux', 'Trois'], uid, [1.5, 9]);
+  assert.deepEqual(P.find(l, 'c1').ch.subsections.map(x => x.writtenPages), [0, 1.5, 2.5], 'jamais plus qu\'il n\'y en a');
+  assert.equal(written(l), 12.5);
+  assert.ok(!P.split(l, 'c3', ['Une seule'], uid).ok);
+
+  // Renommer, changer les pages prévues d'un chapitre découpé : les proportions restent
+  P.rename(l, 's1', 'Contexte historique');
+  assert.equal(P.find(l, 's1').ss.title, 'Contexte historique');
+  assert.ok(!P.rename(l, 's1', '').ok);
+  P.setTarget(l, 'c2', 60);
+  assert.deepEqual(P.find(l, 'c2').ch.subsections.map(x => x.targetPages), [20, 40]);
+  assert.equal(P.find(l, 'c2').ch.targetPages, 60, 'le nombre choisi pour le chapitre, s\'il perd un jour ses morceaux');
+
+  // Un plan collé s'ajoute : ce qui existe déjà n'est ni remplacé ni doublé
+  l = planOf();
+  const more = [
+    { id: 'p1', title: 'Résultats', targetPages: 15, writtenPages: 0, subsections: [] },
+    { id: 'p2', title: 'cadre', targetPages: 9, writtenPages: 0, subsections: [{ id: 'p3', title: 'Contexte', targetPages: 4, writtenPages: 0 }, { id: 'p4', title: 'Hypothèses', targetPages: 5, writtenPages: 0 }] },
+    { id: 'p5', title: 'Conclusion', targetPages: 9, writtenPages: 0, subsections: [] }];
+  const got = P.graft(l, more);
+  assert.deepEqual([names(l), got.fresh, written(l)], ['Introduction Cadre(Contexte,Débats,Hypothèses) Méthode Résultats Conclusion', ['p1', 'p4'], 12.5]);
+  assert.ok(!P.graft(l, [{ id: 'q', title: 'Conclusion', targetPages: 9, writtenPages: 0, subsections: [] }]).ok, 'tout y était déjà');
+  // Ses premières sous-parties se partagent l'objectif d'un chapitre qui n'était pas découpé, et reprennent ses pages
+  l = planOf();
+  const all = P.totalOf(l);
+  P.graft(l, [{ id: 'p6', title: 'Introduction', targetPages: 0, writtenPages: 0, subsections: ['p7', 'p8', 'p9'].map((id, i) => ({ id, title: `Morceau ${i}`, targetPages: 12, writtenPages: 0, autoT: true })) }]);
+  assert.deepEqual(P.find(l, 'c1').ch.subsections.map(x => [x.targetPages, x.writtenPages]), [[4, 4], [3, 0], [3, 0]]);
+  assert.deepEqual([P.totalOf(l), written(l)], [all, 12.5]);
+
+  // La place habituelle d'un chapitre de plus : avant ce qui ferme l'écrit, sauf s'il en fait partie
+  const plan = (...t) => t.map((title, i) => ({ id: `k${i}`, title, targetPages: 10, writtenPages: 0, subsections: [] }));
+  assert.equal(P.usualPlace(plan('Introduction', 'Cadre', '5. Conclusion générale', 'Bibliographie', 'Annexe 1 : Questionnaire'), 'Discussion'), 2);
+  assert.equal(P.usualPlace(plan('Introduction', 'Cadre', 'Conclusion', 'Références'), 'Annexes'), 4);
+  assert.equal(P.usualPlace(plan('Remerciements', 'Introduction', 'Cadre'), 'Discussion'), 3, 'ce qui ouvre l\'écrit ne compte pas');
+  assert.deepEqual([P.usualPlace(plan('Conclusion'), 'Cadre'), P.usualPlace([], 'Cadre')], [0, 0]);
+  l = planOf();
+  assert.ok(P.add(l, { id: 'z1', title: 'Avant-propos', target: 3 }, { index: 0 }).ok);
+  assert.ok(P.add(l, { id: 'z2', title: 'Discussion', target: 9 }, { index: P.usualPlace(l, 'Discussion') }).ok);
+  assert.equal(names(l), 'Avant-propos Introduction Cadre(Contexte,Débats) Méthode Discussion Conclusion');
+
+  // Garder le total : ce qui reste à écrire se partage la différence, jamais sous ce qui est écrit
+  const goals = x => P.rows(x).filter(r => !r.subs).map(r => r.target);
+  l = planOf();                                                                     // 10, 10 + 20, 20, 8 : 68 pages, dont 12,5 écrites
+  assert.equal(P.totalOf(l), 68);
+  P.add(l, { id: 'n', title: 'Discussion', target: 14 }, { after: 'c3' });
+  const kept = P.fitTotal(l, 68, ['n']);
+  assert.ok(kept.ok);
+  assert.deepEqual([P.totalOf(l), written(l), P.find(l, 'n').ch.targetPages], [68, 12.5, 14], 'le chapitre ajouté garde les pages qu\'on lui a données');
+  for (const r of P.rows(l).filter(x => !x.subs)) assert.ok(r.target >= Math.max(1, Math.ceil(r.written)), `${r.title} : ${r.target} pour ${r.written} écrites`);
+  assert.ok(kept.changed.includes('c3') && !kept.changed.includes('n'));
+  // Le plan a rétréci : ce qui est fini ne grandit pas, le reste reprend les pages
+  l = planOf();
+  Object.assign(P.find(l, 'c1').ch, { writtenPages: 10 });
+  Object.assign(P.find(l, 'c4').ch, { review: 'ok', writtenPages: 7 });
+  l.splice(2, 1);                                                                   // la méthode s'en va : 20 pages de moins
+  assert.ok(P.fitTotal(l, 68).ok);
+  assert.deepEqual([goals(l), P.totalOf(l)], [[10, 17, 33, 8], 68]);
+  // Trop peu à prendre ailleurs : ce qu'on vient de choisir cède le reste ; et si le total est hors d'atteinte, rien ne bouge
+  l = plan('Un', 'Deux');
+  Object.assign(l[0], { targetPages: 12, writtenPages: 9.5 });
+  l[1].targetPages = 30;
+  assert.ok(P.fitTotal(l, 22, ['k1']).ok);
+  assert.deepEqual(goals(l), [10, 12]);
+  assert.deepEqual([P.fitTotal(l, 10).ok, goals(l)], [false, [10, 12]], 'moins que ce qui est écrit : refusé');
+  assert.ok(!P.fitTotal(l, 22).ok, 'il y est déjà');
+  Object.assign(l[0], { writtenPages: 10 });
+  Object.assign(l[1], { writtenPages: 12 });
+  assert.ok(!P.fitTotal(l, 40).ok, 'tout est écrit : personne pour prendre ces pages');
+  // Le plus petit objectif possible est bien celui auquel le plan peut se ramener, et rien en dessous
+  for (const [parts, least] of [[[[10, 0], [12, 0]], 2], [[[10, 4.2], [12, 12]], 17], [[[10, 14], [12, 3.05]], 14], [[[0, 0], [8, 8.4]], 8]]) {
+    const plan = () => parts.map(([targetPages, writtenPages], i) => ({ id: `p${i}`, title: '', targetPages, writtenPages, subsections: [] }));
+    const sum = parts.reduce((n, [t]) => n + t, 0);
+    assert.equal(P.leastTotal(plan()), least, JSON.stringify(parts));
+    if (least < sum) assert.ok(P.fitTotal(plan(), least).ok, `${least} est possible`);
+    assert.ok(!P.fitTotal(plan(), least - 1).ok, `${least - 1} ne l'est pas`);
+  }
+  // Un nombre plus petit que ce qui est déjà écrit dans une partie n'est pas relevé
+  l = plan('Un', 'Deux');
+  Object.assign(l[0], { targetPages: 5, writtenPages: 9 });
+  assert.ok(P.fitTotal(l, 11).ok);
+  assert.deepEqual(goals(l), [5, 6]);
+
+  // Les passages en attente : de A vers B puis de B vers C, le passage est toujours dans A
+  l = planOf();
+  for (const c of l.slice(2)) c.targetPages = 0;                                   // deux chapitres encore vides
+  let moves = P.follow([], P.placeSub(l, 's1', 'c3', Infinity, uid).moves);
+  moves = P.follow(moves, P.placeSub(l, 's1', 'c4', Infinity, uid).moves);
+  assert.deepEqual(moves, [{ id: 's1', from: 'c2', was: 'Contexte' }, { id: 'c3', from: 'c3' }], 'c3, où elle n\'a fait que passer, est à recompter');
+  assert.deepEqual(P.follow([{ id: 'z', from: '' }], [{ id: 'z', from: 'c2', was: 'Limites' }]), [{ id: 'z', from: 'c2', was: 'Limites' }], 'à peine créée, déjà déplacée');
+  assert.deepEqual([P.homeOf(l, moves, 's1'), P.homeOf(l, moves, 's2'), P.homeOf(l, moves, 'c1')], ['c2', 'c2', 'c1']);
+  assert.deepEqual(P.partsIn(l, moves, 'c2').map(x => x.id), ['s2', 's1']);
+  assert.deepEqual(P.partsIn(l, moves, 'c4'), [], 'il n\'y est pas encore');
+
+  // D'où viennent ses pages : d'un texte compté vers un chapitre noté à la main, et l'inverse
+  const w = { own: { c2: true }, off: {}, moves };
+  P.find(l, 's1').ch.subsections.push({ id: 'h', title: 'Bilan', targetPages: 3, writtenPages: 2 });
+  assert.ok(P.beforeMove(l, w, moves[0], true));
+  assert.deepEqual(w, { own: { c2: true, c4: true }, off: { h: 2 }, moves });
+  P.afterMove(l, w, moves[0], 3.1);
+  assert.deepEqual(w.off, { h: 2 }, 'ses pages venaient déjà de son texte');
+  const w2 = { own: { c4: true }, off: {}, moves };
+  P.beforeMove(l, w2, moves[0], false);
+  assert.equal(w2.off.s1, 3, 'tant que son passage n\'est pas là, rien ne bouge');
+  P.afterMove(l, w2, moves[0], 2.2);
+  assert.equal(w2.off.s1, 0.8, 'trois pages notées, 2,2 dans le texte : 0,8 écrite ailleurs');
+  const w3 = { own: { c2: true, c4: false }, off: { s1: 0.5 }, moves };
+  assert.ok(!P.beforeMove(l, w3, moves[0], true), 'un texte que l\'on a dit de ne pas compter le reste');
+  P.afterMove(l, w3, moves[0], 2.5);
+  assert.equal(w3.off.s1, 0, 'arrivée dans un texte non compté : toutes ses pages sont notées à la main');
+
+  // Le texte qui compte ses pages : celui où est son passage, même deux déplacements plus loin
+  const on = (own, list = [], off = {}) => ({ on: true, own, off, moves: list });
+  l = planOf();
+  assert.ok(P.counted(l, on({ c2: true }), 's1') && !P.counted(l, on({ c2: true }), 'c1') && !P.counted(l, { ...on({ c2: true }), on: false }, 's1'));
+  let far = P.follow([], P.toChapter(l, 's1').moves);
+  far = P.follow(far, P.split(l, 's1', ['Un', 'Deux'], uid).moves);
+  assert.ok(P.counted(l, on({ c2: true }, far), P.find(l, 's1').ch.subsections[0].id), 's1 est devenue un chapitre, puis a été découpée : son texte est toujours dans celui de c2');
+
+  // Retirer : notées à la main, les pages partent avec la partie ; écrites dans l'éditeur, elles restent avec le texte
+  l = planOf();
+  let r = P.remove(l, on({}), 's1');
+  assert.deepEqual([names(l), r.lost, r.heir, written(l)], ['Introduction Cadre(Débats) Méthode Conclusion', 3, null, 9.5]);
+  l = planOf();
+  let k = on({ c2: true }, [{ id: 's2', from: 'c2', was: 'Débats' }], { s2: 1.5 });
+  r = P.remove(l, k, 's2');
+  assert.deepEqual([r.lost, r.heir.id, P.find(l, 's1').ss.writtenPages, k.off.s1, k.off.s2, k.moves], [0, 's1', 8.5, 1.5, 0, []], 'la partie d\'avant garde son texte, et les pages écrites ailleurs');
+  l = planOf();
+  assert.equal(P.remove(l, on({ c2: true }), 's1').heir.id, 's2', 'sinon celle d\'après');
+  // La dernière rend tout à son chapitre
+  k = on({ c2: true }, [], { s2: 2 });
+  P.remove(l, k, 's1');
+  r = P.remove(l, k, 's2');
+  assert.deepEqual([names(l), r.lost, r.heir.id, P.find(l, 'c2').ch.writtenPages, k.off.c2, written(l)], ['Introduction Cadre Méthode Conclusion', 0, 'c2', 8.5, 2, 12.5]);
+  // Déplacée au plan, son passage encore dans l'autre texte : il y reste, et ses pages aussi
+  l = planOf();
+  l[2].targetPages = 0;
+  k = on({ c2: true }, P.follow([], P.placeSub(l, 's2', 'c3', Infinity, uid).moves));
+  r = P.remove(l, k, 's2');
+  assert.deepEqual([r.lost, r.heir.id, P.find(l, 'c3').ch.writtenPages, P.find(l, 's1').ss.writtenPages, written(l), k.moves.some(m => m.id === 's2')], [0, 's1', 0, 8.5, 12.5, false]);
+  l = planOf();
+  k = on({ c2: true, c3: true }, P.follow([], P.placeSub(l, 's2', 'c3', Infinity, uid).moves));
+  P.add(l, { id: 'm1', title: 'Terrain', target: 3 }, { in: 'c3' });
+  P.find(l, 'm1').ss.writtenPages = 2;
+  r = P.remove(l, k, 'c3');
+  assert.deepEqual([r.lost, P.find(l, 's1').ss.writtenPages, written(l)], [2, 8.5, 12.5], 'le chapitre part avec son texte, pas avec celui qui est encore ailleurs');
+  l = planOf();
+  k = on({ c2: true }, P.follow([], P.toChapter(l, 's2').moves));
+  assert.deepEqual([P.remove(l, k, 's2').heir.id, written(l)], ['s1', 12.5], 'devenue un chapitre, même chose');
+  // Seule dans ce texte, les autres étant encore en route : il reviendra à la première d'entre elles, rien n'est perdu
+  l = planOf();
+  k = on({ c1: true, c2: true, c3: true }, P.follow([], P.toSub(l, 'c3', 'c1', uid).moves));
+  const [start, next] = P.find(l, 'c1').ch.subsections;
+  assert.deepEqual([start.title, start.writtenPages, next.id], ['Introduction, début', 4, 'c3']);
+  r = P.remove(l, k, start.id);
+  assert.deepEqual([r.lost, r.heir.id, P.find(l, 'c3').ss.writtenPages, written(l)], [0, 'c3', 4, 12.5]);
+
+  // Mille gestes au hasard : le total ne change que de ce que la suppression annonce
+  let seed = 7;
+  const rnd = m => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % m; };
+  for (let run = 0; run < 60; run++) {
+    l = planOf();
+    k = on({ c1: rnd(2) === 1, c2: rnd(2) === 1, c3: rnd(3) === 1 }, [], { s1: rnd(3), c1: rnd(4) });
+    for (let step = 0; step < 25 && l.length; step++) {
+      const all = P.rows(l).map(x => x.id);
+      const any = () => all[rnd(all.length)];
+      const before = written(l);
+      const id = any();
+      let out = 0;
+      let done = { moves: [], pass: [] };
+      if (rnd(4) === 0) { const gone = P.remove(l, k, id); out = gone.lost; assert.ok(!P.find(l, id) && k.moves.every(m => P.find(l, m.id))); }
+      else {
+        done = [() => P.placeSub(l, id, any(), rnd(3), uid), () => P.toChapter(l, id), () => P.toSub(l, id, any(), uid), () => P.split(l, id, ['A', 'B'], uid), () => P.add(l, { id: uid(), title: 'Z', target: 3 }, { in: id })][rnd(5)]();
+        k.moves = P.follow(k.moves, done.moves);
+        for (const [a, b] of done.pass) if (k.off[a]) { k.off[b] = k.off[a]; k.off[a] = 0; }
+      }
+      assert.ok(Math.abs(written(l) + out - before) < 0.06, `course ${run}, geste ${step} : ${before} pages, puis ${written(l)} et ${out} retirées`);
+    }
+  }
+}
+console.log('plan.js : changer son plan sans rien perdre OK');
+
+// ── Un plan plus long ou plus court : ce que cela change au rythme (rendu.js) ─────────────────────────
+{
+  const { paceShift } = await import('../rendu.js');
+  const fmt1 = v => String(Math.round(v * 10) / 10).replace('.', ',');
+  const say = (was, now, days = 5) => paceShift(was, now, days, fmt1).replace(/\u00A0/g, ' ');
+  const p = (perDay, perWeek = perDay * 5) => ({ perDay, perWeek });
+  assert.equal(say(p(3.2), p(3.8)), 'Il en faut 3,8 par jour au lieu de 3,2.');
+  assert.equal(say(p(3.2), p(3.22)), '', 'le même chiffre à l\'écran : rien à dire');
+  assert.equal(say(p(null), p(null)), '', 'sans date, pas de rythme');
+  assert.equal(say(p(0), p(1.2)), 'Il en faut 1,2 par jour.', 'tout était écrit');
+  assert.equal(say(p(1.2), p(0)), '', 'plus rien à écrire');
+  // Moins d'une demi-page par jour : on compte en demi-pages, comme au tableau de bord
+  assert.equal(say(p(0.2), p(0.3)), 'Il faut une demi-page 3 jours sur 5 au lieu de 2.');
+  assert.equal(say(p(0.1), p(0.3)), 'Il faut une demi-page 3 jours sur 5 au lieu d\'une par semaine.');
+  assert.equal(say(p(0.3), p(0.6)), 'Il en faut 0,6 par jour au lieu d\'une demi-page 3 jours sur 5.');
+  assert.equal(say(p(0.6), p(0.3)), 'Il faut une demi-page 3 jours sur 5 au lieu de 0,6 par jour.');
+}
+console.log('rendu.js : ce que le plan change au rythme OK');
+
+// ── Le texte suit la partie (passages.js) ─────────────────────────
+const wholePlan = planOf;
+{
+  // Les deux derniers chapitres sont encore vides, sans pages prévues : rien à y ranger quand une partie y arrive
+  const planOf = () => wholePlan().map(c => (c.subsections.length || c.writtenPages ? c : { ...c, targetPages: 0 }));
+  const P = await import('../plan.js');
+  const S = await import('../passages.js');
+  const paper = await import('../paper.js');
+  const pg = d => paper.count(d).words / 5;                             // pour ces essais : cinq mots par page
+  const para = t => ({ type: 'paragraph', attrs: { align: null }, content: t ? [{ type: 'text', text: t }] : undefined });
+  const p = t => (t ? para(t) : { type: 'paragraph', attrs: { align: null } });
+  const h = (title, id = null, level = 1, notes = []) => ({ type: 'heading', attrs: { level, id, align: null }, content: [{ type: 'text', text: title }, ...notes] });
+  const doc = (...content) => ({ type: 'doc', content });
+  const show = d => (d ? d.content.map(n => (n.type === 'heading' ? `${'#'.repeat(n.attrs.level)}${n.content.map(c => c.text || '*').join('')}${n.attrs.id ? `[${n.attrs.id}]` : ''}` : (n.content || []).map(c => c.text || '*').join(''))).join('|') : null);
+  let n = 0;
+  const uid = () => `n${++n}`;
+  /** Applique un geste du plan, puis fait suivre les textes. */
+  const run = (l, texts, ...gestes) => {
+    const w = { on: true, own: { c1: true, c2: true, c3: true }, off: {}, moves: [] };
+    for (const g of gestes) { const { moves } = g(l, w); w.moves = P.follow(w.moves, moves); }
+    const out = { ...texts };
+    for (const [id, d] of S.settleAll(l, w.moves, id => texts[id] || null)) out[id] = d;
+    return Object.fromEntries(Object.entries(out).map(([k, d]) => [k, show(d)]));
+  };
+  const T = () => ({ c1: doc(p('Intro.')), c2: doc(p('Avant.'), h('Contexte', 's1'), p('Un.'), h('Détail', null, 2), p('Deux.'), h('Débats', 's2'), p('Trois.')), c3: doc(h('Libre'), p('Quatre.')) });
+
+  // Une sous-partie change de chapitre : son titre et tout ce qui le suit y vont, le reste ne bouge pas
+  assert.deepEqual(run(planOf(), T(), l => P.placeSub(l, 's1', 'c4', Infinity, uid)),
+    { ...T(), c1: 'Intro.', c2: 'Avant.|#Débats[s2]|Trois.', c3: '#Libre|Quatre.', c4: '#Contexte[s1]|Un.|##Détail|Deux.' });
+  // Vers un chapitre qui a un texte sans titres : ce qui y était prend le sien, et rien ne se mélange
+  let l = planOf();
+  l[2].writtenPages = 2;
+  let r = run(l, T(), x => P.placeSub(x, 's1', 'c3', 0, uid));
+  const start = P.find(l, 'c3').ch.subsections.find(s => /début/.test(s.title)).id;
+  assert.equal(r.c3, `#Contexte[s1]|Un.|##Détail|Deux.|#Méthode, début[${start}]|##Libre|Quatre.`);
+  // Dans son chapitre, seul l'ordre change
+  assert.equal(run(planOf(), T(), x => P.placeSub(x, 's2', 'c2', 0, uid)).c2, 'Avant.|#Débats[s2]|Trois.|#Contexte[s1]|Un.|##Détail|Deux.');
+
+  // Elle devient un chapitre : son titre est celui du chapitre, les titres du dessous remontent ; et l'inverse
+  assert.equal(run(planOf(), T(), x => P.toChapter(x, 's1')).s1, 'Un.|#Détail|Deux.');
+  assert.deepEqual(run(planOf(), T(), x => P.toSub(x, 'c1', 'c2', uid)), { c1: '', c2: 'Avant.|#Contexte[s1]|Un.|##Détail|Deux.|#Débats[s2]|Trois.|#Introduction[c1]|Intro.', c3: '#Libre|Quatre.' });
+  // Un chapitre découpé qui en rejoint un autre emporte tout, même ce qu'il disait avant son premier titre
+  assert.deepEqual(run(planOf(), T(), x => P.toSub(x, 'c2', 'c3', uid)), { c1: 'Intro.', c2: '', c3: '#Libre|Quatre.|#Contexte[s1]|Avant.|Un.|##Détail|Deux.|#Débats[s2]|Trois.' });
+  // Aller et retour : le texte est comme avant
+  assert.deepEqual(run(planOf(), T(), x => P.placeSub(x, 's1', 'c4', 0, uid), x => P.placeSub(x, 's1', 'c2', 0, uid)), { c1: show(T().c1), c2: show(T().c2), c3: show(T().c3) });
+  assert.equal(run(planOf(), T(), x => P.toSub(x, 'c1', 'c2', uid), x => P.toChapter(x, 'c1')).c1, 'Intro.');
+
+  // Une partie retirée du plan pendant qu'une autre attend de quitter le même texte : ce qui est écrit sous son titre y reste
+  const goes = x => P.placeSub(x, 's1', 'c4', Infinity, uid);
+  const apart = { c1: 'Intro.', c2: 'Avant.|#Débats[s2]|Trois.', c3: '#Libre|Quatre.', c4: '#Contexte[s1]|Un.|##Détail|Deux.' };
+  assert.deepEqual(run(planOf(), T(), goes, (x, w) => P.remove(x, w, 's2')), apart, 'la dernière d\'un chapitre lui rend tout, son texte aussi');
+  assert.deepEqual(run(planOf(), T(), goes, (x, w) => P.remove(x, w, 'c2')), apart, 'le chapitre supprimé garde le reste, hors du plan');
+  assert.deepEqual(run(planOf(), { c2: doc(h('Contexte'), p('Un.'), h('Débats'), p('Trois.')) }, goes, (x, w) => P.remove(x, w, 'c2')), { c2: '#Débats|Trois.', c4: '#Contexte[s1]|Un.' }, 'reconnue à son titre seulement');
+  // … sauf si elle revient à celle qui part : ses pages sont à elle, son texte la suit
+  assert.deepEqual(run(planOf(), T(), (x, w) => P.remove(x, w, 's2'), goes), { ...apart, c2: 'Avant.', c4: `${apart.c4}|#Débats[s2]|Trois.` });
+  assert.deepEqual(run(planOf(), T(), goes, x => P.placeSub(x, 's2', 'c3', Infinity, uid), (x, w) => P.remove(x, w, 's2')), { ...apart, c2: 'Avant.', c4: `${apart.c4}|#Débats[s2]|Trois.` });
+
+  // Découper un chapitre : ce qui est écrit va sous le premier titre, les autres titres arrivent vides
+  r = run(planOf(), T(), x => P.split(x, 'c1', ['Un', 'Deux'], uid));
+  assert.match(r.c1, /^#Un\[n\d+\]\|Intro\.\|#Deux\[n\d+\]\|$/);
+  // Les titres sont déjà dans le texte : ils sont reconnus, rien ne s'ajoute
+  l = planOf();
+  P.split(l, 'c3', ['Libre', 'Suite'], uid);
+  assert.deepEqual(S.settle(l, [{ id: l[2].subsections[0].id, from: 'c3', lead: true }], { id: l[2].subsections[0].id, from: 'c3', lead: true }, id => T()[id]), { texts: [], found: true, said: true });
+  // Une partie de plus : son titre se pose à sa place, si le texte porte les titres du plan ; sinon le texte est laissé tel quel
+  assert.equal(run(planOf(), T(), x => P.add(x, { id: 'z', title: 'Limites', target: 3 }, { after: 's1' })).c2, 'Avant.|#Contexte[s1]|Un.|##Détail|Deux.|#Limites[z]||#Débats[s2]|Trois.');
+  assert.equal(run(planOf(), { c2: doc(p('Sans titres.')) }, x => P.add(x, { id: 'z', title: 'Limites', target: 3 }, { after: 's1' })).c2, 'Sans titres.');
+
+  // Renommée au plan avant d'y aller : elle arrive avec son nouveau titre, sans perdre la note posée dans l'ancien
+  const note = { type: 'footnote', content: [{ type: 'text', text: 'Une note.' }] };
+  r = run(planOf(), { c2: doc(h('Contexte', null, 1, [note]), p('Un.'), h('Débats'), p('Trois.')) }, x => { P.rename(x, 's1', 'Contexte historique'); P.find(x, 's1').ss.was = 'Contexte'; return P.placeSub(x, 's1', 'c4', 0, uid); });
+  assert.deepEqual(r, { c2: '#Débats|Trois.', c4: '#Contexte historique*[s1]|Un.' });
+  r = run(planOf(), { c2: doc(h('Contexte', 's1', 1, [note]), p('Un.')) }, x => P.toChapter(x, 's1'));
+  assert.equal(r.s1, '*|Un.', 'la note du titre devient le premier paragraphe du chapitre');
+
+  // Refaire un déplacement déjà fait ne change rien ; fait à moitié, il se termine sans rien doubler
+  l = planOf();
+  const moves = P.follow([], P.placeSub(l, 's1', 'c3', Infinity, uid).moves);
+  const texts = T();
+  const one = S.settle(l, moves, moves[0], id => texts[id]);
+  assert.deepEqual(one.texts.map(t => t.id), ['c3', 'c2'], 'celui qui reçoit s\'écrit d\'abord');
+  const after = { ...texts, c3: one.texts[0].doc, c2: one.texts[1].doc };
+  assert.deepEqual(S.settle(l, moves, moves[0], id => after[id]), { texts: [], found: false });
+  const half = S.settle(l, moves, moves[0], id => ({ ...texts, c3: after.c3 })[id]);         // la page s'est fermée avant de vider l'autre
+  assert.deepEqual(half.texts.map(t => [t.id, show(t.doc)]), [['c3', show(after.c3)], ['c2', show(after.c2)]], 'celui qui reçoit est là même s\'il disait déjà tout : il retient que ce passage y est arrivé');
+  // Il est revenu vide, ou un autre passage porte déjà ce titre : ce qui arrive le rejoint, rien ne s'écrase
+  assert.equal(show(S.settle(l, moves, moves[0], id => ({ ...texts, c3: doc(h('Contexte', 's1'), p('')) })[id]).texts[0].doc), '#Contexte[s1]|Un.|##Détail|Deux.');
+  assert.equal(show(S.settle(l, moves, moves[0], id => ({ ...texts, c3: doc(h('Contexte', 's1'), p('Tout autre chose.')) })[id]).texts[0].doc), '#Contexte[s1]|Tout autre chose.|Un.|##Détail|Deux.');
+  // Le même passage, continué entre-temps sur un autre appareil : c'est le plus complet qui reste, d'où qu'il vienne
+  const longer = [h('Contexte', 's1'), p('Un.'), h('Détail', null, 2), p('Deux.'), p('Deux et demi.')];
+  assert.equal(show(S.settle(l, moves, moves[0], id => ({ ...texts, c2: doc(p('Avant.'), ...longer), c3: after.c3 })[id]).texts[0].doc), show(after.c3) + '|Deux et demi.');
+  assert.deepEqual(S.settle(l, moves, moves[0], id => ({ ...texts, c3: doc(...longer) })[id]).texts.map(t => [t.id, show(t.doc)]), [['c3', show(doc(...longer))], ['c2', 'Avant.|#Débats[s2]|Trois.']]);
+  // Écrit des deux côtés : le plus long reste, l'autre est rendu à part. Une phrase finie entre-temps, elle, n'est pas « autre chose »
+  const both = (here, comes) => S.settle(l, moves, moves[0], id => ({ ...texts, c2: doc(p('Avant.'), h('Contexte', 's1'), ...comes), c3: doc(h('Contexte', 's1'), ...here) })[id]);
+  let two = both([p('Un. Deux. Trois.')], [p('Un. Deux. Quatre. Cinq.')]);
+  assert.deepEqual([show(two.texts[0].doc), show(two.spare)], ['#Contexte[s1]|Un. Deux. Quatre. Cinq.', '#Contexte[s1]|Un. Deux. Trois.']);
+  two = both([p('Un. Deux. Trois. Quatre.')], [p('Un. Deux. Cinq.')]);
+  assert.deepEqual([show(two.texts[0].doc), show(two.spare)], ['#Contexte[s1]|Un. Deux. Trois. Quatre.', '#Contexte[s1]|Un. Deux. Cinq.']);
+  two = both([p('Sur 40 personnes, douze. Deux.')], [p('Sur 38 personnes, douze. Deux.')]);
+  assert.deepEqual([show(two.texts[0].doc), show(two.spare)], ['#Contexte[s1]|Sur 40 personnes, douze. Deux.', '#Contexte[s1]|Sur 38 personnes, douze. Deux.'], 'un nombre corrigé est une différence');
+  two = both([p('Un. Deux'), p('Trois.')], [p('Un. Deux et demi. Trois. Quatre.')]);
+  assert.deepEqual([show(two.texts[0].doc), two.spare], ['#Contexte[s1]|Un. Deux et demi. Trois. Quatre.', undefined]);
+  two = both([p('Un. Un. Un.')], [p('Un. Un. Un. Un. Un.')]);
+  assert.deepEqual([show(two.texts[0].doc), two.spare], ['#Contexte[s1]|Un. Un. Un. Un. Un.', undefined]);
+  // Un texte pas encore là : on n'invente rien
+  assert.deepEqual(S.settle(l, moves, moves[0], id => (id === 'c3' ? T().c3 : null)).found, false);
+
+  // Les passages d'un texte, d'après leurs identifiants ; et ce qu'un autre appareil avait effacé en écrivant par-dessus
+  assert.deepEqual([S.idsIn(T().c2), S.idsIn(T().c2, 'c2'), S.idsIn(doc(p('')), 'c2'), S.idsIn(null, 'x')], [['s1', 's2'], ['c2', 's1', 's2'], [], []]);
+  l = planOf();
+  P.placeSub(l, 's1', 'c4', Infinity, uid);
+  P.add(l, { id: 'z', title: 'Bilan', target: 2 }, { in: 'c4' });
+  const without = { ...T(), c2: doc(p('Avant.'), h('Débats', 's2'), p('Trois.')), c4: doc(h('Bilan', 'z'), p('Cinq.')) };
+  const back = S.regain(l, { id: 's1' }, { from: 'c2', doc: T().c2 }, id => without[id] || null);
+  assert.deepEqual([back.id, show(back.doc)], ['c4', '#Contexte[s1]|Un.|##Détail|Deux.|#Bilan[z]|Cinq.'], 'il revient là où le plan le range');
+  P.placeSub(l, 's1', 'c2', 0, uid);
+  assert.equal(show(S.regain(l, { id: 's1' }, { from: 'c4', doc: after.c3 }, id => without[id] || null).doc), 'Avant.|#Contexte[s1]|Un.|##Détail|Deux.|#Débats[s2]|Trois.');
+  P.toChapter(l, 's1');
+  assert.deepEqual([S.regain(l, { id: 's1' }, { from: 'c2', doc: T().c2 }, () => null).id, show(S.regain(l, { id: 's1' }, { from: 'c2', doc: T().c2 }, () => null).doc)], ['s1', 'Un.|#Détail|Deux.']);
+  P.toSub(l, 'c1', 'c2', uid);
+  assert.equal(show(S.regain(l, { id: 'c1' }, { from: 'c1', doc: T().c1 }, id => without[id] || null).doc), 'Avant.|#Débats[s2]|Trois.|#Introduction[c1]|Intro.', 'un chapitre entier, devenu une sous-partie');
+  assert.equal(S.regain(l, { id: 's2' }, { from: 'c1', doc: T().c1 }, () => null), null);
+  assert.equal(S.regain(l, { id: 'parti' }, { from: 'c2', doc: T().c2 }, () => null), null);
+
+  // Un passage à part : pour restaurer une version d'avant sans remettre en double ce que le plan a mis ailleurs
+  const cut = S.apart(T().c2, 's1');
+  assert.deepEqual([show(cut.rest), show(doc(...cut.all)), cut.said], ['Avant.|#Débats[s2]|Trois.', '#Contexte[s1]|Un.|##Détail|Deux.', true]);
+  assert.deepEqual([S.apart(doc(h('Bilan', 'z'), p('')), 'z').said, show(S.apart(doc(h('Bilan', 'z'), p('')), 'z').rest)], [false, '']);
+  assert.equal(S.apart(T().c2, 'z'), null);
+  assert.equal(show(S.apart(doc(h('Contexte', 's1'), p('Un.'), h('Retirée du plan', 'vieux'), p('Vieux.')), 's1').rest), '#Retirée du plan[vieux]|Vieux.', 'ce qui suit n\'est pas emporté, même hors du plan');
+
+  // L'ordre des départs : un passage attend que le texte d'où il part soit arrivé
+  l = planOf();
+  let m = P.follow([], P.toChapter(l, 's1').moves);
+  m = P.follow(m, P.split(l, 's1', ['Un', 'Deux'], uid).moves);
+  assert.deepEqual(m.map(x => S.waits(l, m, x)), [false, true, true]);
+  l = planOf();
+  m = P.follow([], P.placeSub(l, 's1', 'c4', 0, uid).moves);
+  P.placeSub(l, 's2', 'c4', 1, uid).moves.forEach(x => { m = P.follow(m, [x]); });
+  m = P.follow(m, P.toSub(l, 'c2', 'c3', uid).moves);
+  assert.deepEqual(m.map(x => [x.id, S.waits(l, m, x)]), [['s1', false], ['s2', false], ['c2', true]]);
+
+  // Au hasard : quarante gestes de suite sur des plans et des textes tirés au sort. Pas une phrase ne se perd ni ne se
+  // double, chaque passage finit dans le texte de son chapitre, à sa place, et le total des pages ne bouge que de ce
+  // qu'une suppression annonce (un tour sur trois) ; ce qui était dans le texte d'un chapitre supprimé y est toujours.
+  let seed = 7;
+  const rnd = k => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % k; };
+  const { totalsOf } = await import('../projets.js');
+  for (let turn = 0; turn < 300; turn++) {
+    const chapters = [];
+    let docs = {};
+    let k = 0;
+    const said = new Map();                  // phrase → la partie à laquelle elle appartient
+    const phrase = id => { const t = `Phrase ${String.fromCharCode(97 + (k % 26), 97 + (Math.floor(k / 26) % 26), 97 + Math.floor(k / 676))} écrite ici.`; k++; said.set(t, id); return p(t); };
+    for (let i = 0; i < 2 + rnd(4); i++) {
+      const c = { id: `c${i}`, title: `Chapitre ${'ABCDEF'[i]}`, targetPages: 10, writtenPages: 0, subsections: [] };
+      const body = [];
+      const subs = rnd(4);
+      if (!subs) { c.writtenPages = rnd(5); for (let j = 0; j < rnd(3); j++) body.push(phrase(c.id)); }
+      for (let j = 0; j < subs; j++) {
+        const s = { id: `s${i}${j}`, title: `Partie ${'ABCDEF'[i]}${'xyz'[j]}`, targetPages: 5, writtenPages: rnd(6) };
+        c.subsections.push(s);
+        body.push(h(s.title, rnd(3) ? s.id : null));
+        for (let q = 0; q < rnd(3); q++) body.push(phrase(s.id));
+      }
+      chapters.push(c);
+      if (rnd(5)) docs[c.id] = doc(...(body.length ? body : [p('')]));
+      else for (const [t, id] of said) if (id === c.id || c.subsections.some(s => s.id === id)) said.delete(t);
+    }
+    let total = totalsOf(chapters).written;
+    let left = [];
+    const loose = new Map();                 // phrase d'une partie supprimée → le texte où elle doit rester, ou '' si elle revient à une autre
+    const read = id => docs[id] || null;
+    for (let step = 0; step < 40; step++) {
+      const rows = P.rows(chapters);
+      const x = rows[rnd(rows.length)];
+      const c = chapters[rnd(chapters.length)];
+      const g = [
+        () => P.nudge(chapters, x.id, rnd(2) ? 1 : -1, uid),
+        () => (x.level ? P.placeSub(chapters, x.id, c.id, rnd(4), uid) : P.placeChapter(chapters, x.id, rnd(chapters.length))),
+        () => (x.level ? P.toChapter(chapters, x.id) : chapters.length > 1 ? P.toSub(chapters, x.id, '', uid) : { ok: false, moves: [] }),
+        () => (rows.length < 14 ? P.split(chapters, x.id, ['Un', 'Deux'].map(t => `${t} ${uid()}`), uid) : { ok: false, moves: [] }),
+        () => (rows.length < 14 ? P.add(chapters, { id: uid(), title: `Neuve ${uid()}`, target: 3 }, rnd(2) ? { after: x.id } : { in: c.id }) : { ok: false, moves: [] }),
+      ][rnd(5)]();
+      left = P.follow(left, g.moves);
+      // Un chapitre où rien n'était noté reçoit les parties d'un autre : ce qu'il disait est à la première d'entre elles, qui peut repartir avec
+      for (const [t, id] of said) { const at = P.find(chapters, id); if (at && !at.ss && at.ch.subsections.length) { said.delete(t); loose.set(t, ''); } }
+      if (turn % 3 === 0 && step % 6 === 5) {
+        const y = P.rows(chapters)[rnd(P.rows(chapters).length)];
+        if (y.level || chapters.length > 2) {
+          const home = new Map(P.rows(chapters).map(z => [z.id, P.homeOf(chapters, left, z.id)]));
+          const w = { on: true, own: new Proxy({}, { get: () => true }), off: {}, moves: left };
+          total -= P.remove(chapters, w, y.id).lost;
+          left = w.moves;
+          for (const [t, id] of said) if (!P.find(chapters, id)) { said.delete(t); loose.set(t, !y.level && home.get(id) === y.id ? y.id : ''); }
+        }
+      }
+      for (const y of g.moves) if (y.lead) for (const [t, id] of said) if (id === y.from) said.set(t, y.id);      // ce que le chapitre disait avant son premier titre
+      // De temps en temps, un ou deux passages seulement ont le temps de suivre
+      for (let q = rnd(3); q > 0 && left.length; q--) {
+        const free = left.filter(y => !S.waits(chapters, left, y));
+        assert.ok(free.length, 'il y en a toujours un qui peut partir');
+        const y = free[rnd(free.length)];
+        const all = S.settle(chapters, left, y, read).texts;
+        for (const t of rnd(3) ? all : all.slice(0, 1)) docs = { ...docs, [t.id]: t.doc };                       // parfois la page se ferme entre les deux
+        for (const t of S.settle(chapters, left, y, read).texts) docs = { ...docs, [t.id]: t.doc };              // … et tout recommence au retour
+        left = left.filter(z => z !== y);
+      }
+    }
+    assert.equal(totalsOf(chapters).written, total, `tour ${turn} : le total des pages`);
+    for (const [id, d] of S.settleAll(chapters, left, read)) docs[id] = d;
+    const seen = new Map();
+    for (const [id, d] of Object.entries(docs)) {
+      let under = id;
+      const order = [];
+      for (const b of d.content) {
+        const t = b.content ? b.content.map(z => z.text).join('') : '';
+        if (b.type === 'heading' && b.attrs.id && P.find(chapters, b.attrs.id)) { under = b.attrs.id; order.push(under); }
+        else if (said.has(t) || loose.has(t)) { assert.ok(!seen.has(t), `tour ${turn} : « ${t} » deux fois`); seen.set(t, [id, under]); }
+      }
+      const c = chapters.find(z => z.id === id);
+      const want = c ? c.subsections.map(z => z.id).filter(z => order.includes(z)) : [];
+      if (c) assert.deepEqual(order, want, `tour ${turn} : l'ordre du plan dans ${id}`);
+    }
+    assert.equal(seen.size, said.size + loose.size, `tour ${turn} : toutes les phrases sont là`);
+    for (const [t, id] of loose) if (id) assert.equal(seen.get(t)[0], id, `tour ${turn} : « ${t} » est restée dans le texte de son chapitre supprimé`);
+    for (const [t, part] of said) {
+      const at = P.find(chapters, part);
+      assert.ok(at, part);
+      assert.equal(seen.get(t)[0], at.ch.id, `tour ${turn} : « ${t} » est dans le texte de son chapitre`);
+      if (at.ss) assert.equal(seen.get(t)[1], part, `tour ${turn} : « ${t} » est sous son titre`);
+    }
+  }
+
+  {
+    // Un appareil resté hors ligne renvoie son texte, ou son plan : quel passage remettre en place, et d'où. « Contexte » (s1) est
+    // allé du chapitre c2 au chapitre c4, au moment 50 ; c2 et c4 le savent
+    const at4 = () => { const x = planOf(); P.placeSub(x, 's1', 'c4', 0, uid); return x; };
+    const mv = { s1: [50, 'c2'] };
+    const has = (known = mv) => ({ doc: doc(h('Contexte', 's1'), p('Un.')), mv: known });
+    const not = (known = mv) => ({ doc: doc(h('Débats', 's2'), p('Trois.')), mv: known });
+    const stray = (plan, texts, known, moves = []) => S.strays(plan, { moves }, new Map(Object.entries(texts)), known, pg).map(x => `${x.id} ${x.from || '?'} > ${x.to}`);
+    assert.deepEqual(stray(at4(), { c2: not(), c4: has() }), [], 'chacun à sa place');
+    assert.deepEqual(stray(at4(), { c2: has({}), c4: has() }), ['s1 c2 > c4'], 'son ancien texte : il l\'a gardé');
+    assert.deepEqual(stray(at4(), { c2: not(), c4: not({}) }), ['s1 ? > c4'], 'ou ne l\'a pas reçu : il n\'est plus nulle part');
+    assert.deepEqual(stray(planOf(), { c2: not(), c4: has() }), ['s1 c4 > c2'], 'son ancien plan seul : il y revient');
+    assert.deepEqual(stray(planOf(), { c2: has({}), c4: has() }), ['s1 c4 > c2'], 'avec le texte qu\'il a quitté : une seule copie reste');
+    assert.deepEqual(stray(planOf(), { c2: not(), c4: not({}) }), ['s1 ? > c2'], 'avec celui où il était arrivé : perdu, même si le texte où il va sait qu\'il en est parti');
+    assert.deepEqual(stray(planOf(), { c4: not({}) }, mv), ['s1 ? > c2'], 'ce qu\'on sait par ailleurs compte aussi');
+    // Nulle part, et le texte où il est arrivé le sait : effacé exprès, ou donné à une autre partie. Il ne revient pas
+    assert.deepEqual(stray(at4(), { c2: not(), c4: not() }), []);
+    const on3 = at4(); P.placeSub(on3, 's1', 'c3', 0, uid);
+    assert.deepEqual(stray(on3, { c2: not(), c4: not(), c3: not({}) }), [], 'même quand la partie change encore de chapitre');
+    // Déplacé deux fois : c'est le dernier endroit qui compte
+    const twice = { s1: [80, 'c4', 'c2'] };
+    assert.deepEqual(stray(on3, { c2: not(), c4: has(), c3: has(twice) }), ['s1 c4 > c3']);
+    assert.deepEqual(stray(on3, { c2: not(), c4: not(twice), c3: not({}) }), ['s1 ? > c3']);
+    // Il revient parce qu'un autre plan le range ailleurs : une partie que ce plan ignore (créée depuis, « Méthode, début ») reste là, avec
+    // ce qu'il y a dessous. Venue du même texte que lui, elle repart avec lui
+    const mixed = { doc: doc(h('Contexte', 's1'), p('Un.'), h('Méthode, début', 'z'), p('Quatre.')), mv };
+    const back = texts => S.strays(planOf(), {}, new Map(Object.entries(texts)), {}, pg)[0];
+    assert.deepEqual(back({ c2: not(), c4: mixed }).but, [{ id: 'z', title: 'Méthode, début' }]);
+    assert.equal(back({ c2: not(), c4: { ...mixed, mv: { ...mv, z: [50, 'c2'] } } }).but, undefined);
+    assert.equal(back({ c2: not(), c4: { ...mixed, doc: doc(h('Contexte', 's1'), p('Un.'), h('Débats', 's2'), p('Trois.')) } }).but, undefined, 'connue du plan : elle revient avec lui');
+    const go = { id: 's1', from: 'c4', but: [{ id: 'z', title: 'Méthode, début' }] };
+    const ways = S.settle(planOf(), [go], go, id => ({ c2: not().doc, c4: mixed.doc })[id] || null).texts;
+    assert.deepEqual(ways.map(x => [x.id, show(x.doc)]), [['c2', '#Contexte[s1]|Un.|#Débats[s2]|Trois.'], ['c4', '#Méthode, début[z]|Quatre.']]);
+    // Retrouvé dans une version : ce que le texte d'où elle vient dit encore aujourd'hui ne revient pas avec lui, le reste si
+    const regained = now => show(S.regain(planOf(), { id: 's1' }, { from: 'c4', doc: mixed.doc }, id => ({ c2: not().doc, c4: now })[id] || null, [now]).doc);
+    assert.equal(regained(doc(p('Quatre. Cinq.'))), '#Contexte[s1]|Un.|#Débats[s2]|Trois.');
+    assert.equal(regained(doc(p('Cinq.'))), '#Contexte[s1]|Un.|#Méthode, début[z]|Quatre.|#Débats[s2]|Trois.');
+    // Une partie créée après coup (« Introduction, début ») avait reçu le texte de c1, et l'avait emmené dans c3. Le plan d'avant, qui
+    // l'ignore, est revenu : c1 retrouve son texte, s'il le dit encore ou si ce plan y compte toujours des pages
+    const taken = { z: [50, 'c1'] };
+    const away = { doc: doc(p('Quatre.'), h('Introduction, début', 'z'), p('Il était une fois un texte.'), h('Suite', null, 2), p('Fin.')), mv: taken };
+    const alien = (c1, { own = { c1: true }, off = {}, pages = 4 } = {}) => {
+      const plan = planOf(); plan[0].writtenPages = pages;
+      return S.strays(plan, { own, off }, new Map(Object.entries({ c1, c3: away })), {}, pg).map(x => [x.as, x.from, x.id]);
+    };
+    const emptied = { doc: doc(p('')), mv: taken };
+    assert.deepEqual(alien(emptied), [['z', 'c3', 'c1']], 'vidé par le départ, et le plan y compte encore quatre pages');
+    assert.deepEqual([alien(emptied, { pages: 0 }), alien(emptied, { own: {} }), alien(emptied, { off: { c1: 4 } })], [[], [], []], 'retirée du plan exprès, ou des pages notées à la main : rien ne bouge');
+    assert.deepEqual(alien({ doc: doc(p('Il était une fois un texte. Et la suite.'), h('Suite'), p('Fin.')) }), [['z', 'c3', 'c1']], 'son ancienne copie est revenue');
+    assert.deepEqual(alien({ doc: doc(p('Tout autre chose, écrit depuis.')) }), [], 'autre chose y est écrit : rien ne bouge');
+    const home = { id: 'c1', as: 'z', from: 'c3' };
+    const settled = c1 => S.settle(planOf(), [home], home, id => ({ c1, c3: away.doc })[id] || null).texts.map(x => [x.id, show(x.doc)]);
+    assert.deepEqual(settled(emptied.doc), [['c1', 'Il était une fois un texte.|#Suite|Fin.'], ['c3', 'Quatre.']], 'il redevient le texte du chapitre');
+    assert.deepEqual(settled(doc(p('Il était une fois un texte. Et la suite.'), h('Suite'), p('Fin.'))), [['c1', 'Il était une fois un texte. Et la suite.|#Suite|Fin.'], ['c3', 'Quatre.']], 'il y est déjà : la copie s\'en va');
+    // Elle était devenue un chapitre, retiré depuis ou ignoré de ce plan : son passage est tout ce texte-là, sans titre pour le désigner
+    const whole = { doc: doc(p('Il était une fois un texte.'), h('Suite'), p('Fin.')), mv: taken };
+    const asChapter = (c1, pages) => { const plan = planOf(); plan[0].writtenPages = pages; return S.strays(plan, { own: { c1: true } }, new Map([['c1', c1], ['z', whole]]), {}, pg).map(x => [x.from, x.to]); };
+    assert.deepEqual([asChapter(emptied, 4), asChapter(emptied, 0)], [[['z', 'c1']], []]);
+    const again = { id: 'c1', as: 'z', from: 'z' };
+    assert.deepEqual(S.settle(planOf(), [again], again, id => ({ c1: emptied.doc, z: whole.doc })[id] || null).texts.map(x => [x.id, show(x.doc)]), [['c1', 'Il était une fois un texte.|#Suite|Fin.'], ['z', '']]);
+    assert.ok(!S.waits(planOf(), [home], home) && S.waits(planOf(), [home, { id: 'c1', from: 'c2' }], home));
+    // Le même, quand la partie d'où il vient était devenue un chapitre et que ce plan d'avant la range encore dans un autre
+    const third = () => { const x = planOf(); P.find(x, 's1').ss.writtenPages = 2; return x; };
+    const sub = c2 => { const all = { c2: { doc: c2, mv: {} }, z: { doc: doc(p('Il était une fois.')), mv: { z: [50, 's1'] } } };
+      const [m] = S.strays(third(), { own: { c2: true } }, new Map(Object.entries(all)), {}, pg);
+      return S.settle(third(), [m], m, id => (all[id] || {}).doc || null).texts.map(x => [x.id, show(x.doc)]); };
+    assert.deepEqual(sub(doc(h('Contexte', 's1'), p('Il était une fois. Encore.'), h('Débats', 's2'), p('Trois.'))), [['c2', '#Contexte[s1]|Il était une fois. Encore.|#Débats[s2]|Trois.'], ['z', '']], 'une seule copie, la plus longue');
+    assert.deepEqual(sub(doc(h('Débats', 's2'), p('Trois.'))), [['c2', '#Contexte[s1]|Il était une fois.|#Débats[s2]|Trois.'], ['z', '']]);
+    // Une ancienne copie du texte revient, et une autre partie en avait reçu ce passage depuis : elle la rejoint, sous le nouveau titre
+    const heir = planOf(); P.toChapter(heir, 's1'); P.split(heir, 's1', ['Début', 'Suite'], uid);
+    const [first] = P.find(heir, 's1').ch.subsections;
+    P.toChapter(heir, first.id);
+    const old = { c2: { doc: doc(h('Contexte', 's1'), p('Il était une fois un texte. Encore.'), h('Débats', 's2'), p('Trois.')), mv: {} }, s1: { doc: doc(p('')), mv: { s1: [40, 'c2'] } }, [first.id]: { doc: doc(p('Il était une fois un texte.')), mv: { [first.id]: [50, 's1'] } } };
+    const [late, ...rest] = S.strays(heir, { own: {} }, new Map(Object.entries(old)), {}, pg);
+    assert.deepEqual([late.id, late.as, late.from, rest], [first.id, 's1', 'c2', []]);
+    assert.deepEqual(S.settle(heir, [late], late, id => (old[id] || {}).doc || null).texts.map(x => [x.id, show(x.doc)]), [[first.id, 'Il était une fois un texte. Encore.'], ['c2', '#Débats[s2]|Trois.']]);
+    // Dans le même texte, sous l'ancien titre et sous le nouveau
+    const both = planOf(); P.find(both, 's1').ss.title = 'Nouveau';
+    const same = { id: 's1', as: 'x', from: 'c2' };
+    assert.deepEqual(S.settle(both, [same], same, () => doc(h('Nouveau', 's1'), p('Il était une fois un texte.'), h('Débats', 's2'), p('Trois.'), h('Ancien', 'x'), p('Il était une fois un texte. Encore.'))).texts.map(x => [x.id, show(x.doc)]), [['c2', '#Nouveau[s1]|Il était une fois un texte. Encore.|#Débats[s2]|Trois.']]);
+    // Dit ailleurs, sous un autre titre : le remettre le doublerait
+    const echo = (...d) => S.echoed(planOf(), doc(h('Contexte', 's1'), p('Un. Deux.')), 'c2', 's1', d);
+    assert.deepEqual([echo(doc(h('Autre'), p('Un. Deux. Trois.'))), echo(doc(p('Un.')), doc(p('Deux.'))), echo(null)], [true, false, false]);
+    // Le plan change encore pendant ce temps : la partie elle-même part de son propre texte
+    const again2 = P.follow([same], [{ id: 's1', from: 'c2' }]);
+    assert.deepEqual([again2, P.homeOf(both, [same], 's1'), P.partsIn(both, [{ ...same, from: 'c4' }], 'c4').map(x => x.id)], [[{ id: 's1', from: 'c2' }], 'c2', []]);
+
+    // En attente : rien à remettre
+    assert.deepEqual(stray(at4(), { c2: has({}), c4: has() }, {}, [{ id: 's1', from: 'c2' }]), []);
+    // Retirée du plan, une partie vit dans le texte où elle est arrivée en dernier : une ancienne copie l'y rejoint, sous son titre
+    const out4 = at4(); P.remove(out4, { own: {}, off: {}, moves: [] }, 's1');
+    assert.deepEqual(stray(out4, { c2: not(), c4: has() }), []);
+    assert.deepEqual(stray(out4, { c2: has({}), c4: has() }), ['s1 c2 > c4']);
+    const gone = { id: 's1', from: 'c2', to: 'c4' };
+    const joined = c4 => S.settle(out4, [gone], gone, id => ({ c2: doc(h('Contexte', 's1'), p('Un. Deux.'), h('Débats', 's2'), p('Trois.')), c4 })[id] || null).texts.map(x => [x.id, show(x.doc)]);
+    assert.deepEqual(joined(doc(p('Avant.'), h('Contexte', 's1'), p('Un.'))), [['c4', 'Avant.|#Contexte[s1]|Un. Deux.'], ['c2', '#Débats[s2]|Trois.']]);
+    assert.deepEqual(joined(doc(p('Avant.'))), [['c4', 'Avant.|#Contexte[s1]|Un. Deux.'], ['c2', '#Débats[s2]|Trois.']]);
+    assert.deepEqual(stray(out4, { c2: not(), c4: not({}) }), ['s1 ? > '], 'perdue : le texte de la version où on la retrouve la reprendra');
+    assert.equal(show(S.regain(out4, { id: 's1', to: 'c4' }, { from: 'c4', doc: has().doc }, () => doc(p('Avant.'))).doc), 'Avant.|#Contexte[s1]|Un.');
+  }
+}
+console.log('passages.js : le texte suit la partie OK');
+
 // ── Les boutons appellent ces actions par leur nom ─────────────────────────
 {
   const { readFileSync } = await import('node:fs');
-  for (const [file, open] of [['write.js', '  const ACTIONS = {'], ['promo.js', '  const ACTIONS = {'], ['ensemble.js', '  const DO = {'], ['defis.js', '  const DO = {'], ['agenda.js', '  const DO = {'], ['rendu.js', '  const DO = {']]) {
+  for (const [file, open] of [['write.js', '  const ACTIONS = {'], ['promo.js', '  const ACTIONS = {'], ['ensemble.js', '  const DO = {'], ['defis.js', '  const DO = {'], ['agenda.js', '  const DO = {'], ['rendu.js', '  const DO = {'], ['planedit.js', '  const DO = {']]) {
     const src = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
     const at = src.indexOf(open);
     assert.ok(at > 0, `${file} : ses actions`);
@@ -3422,3 +5020,9 @@ console.log('methodes.js : méthodes d\'écriture OK');
   }
 }
 console.log('actions : chacune son nom OK');
+
+// ── Les parties d'un document relié, la mise en forme des citations et la liaison avec Zotero ont leurs fichiers ──
+await import('./parties.test.mjs');
+await import('./bib.test.mjs');
+await import('./zotero.test.mjs');
+await import('./sources.test.mjs');

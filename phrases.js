@@ -11,6 +11,7 @@
      ecriture   tant qu'il reste des pages à écrire : partout, sauf en relecture
      texte      dès qu'il y a des pages : partout, sauf au départ
      retour     plus une page depuis une semaine    bientot    l'échéance est dans les trois semaines
+     courage    la date est serrée, ou passée : on encourage, sans plaisanter et sans parler de retard
    Une ligne dans la bonne liste, et c'est fait. Dans « tous », rien qui ne parle que d'université.
 
    Ton : pince-sans-rire, tendre, jamais moqueur. On rit avec celles et ceux qui écrivent, pas d'eux.
@@ -135,6 +136,18 @@ export const NOTES = {
       "Vos pages sont toutes là. On les a gardées au chaud.",
       "Dix minutes suffisent pour aujourd'hui. Demain sera déjà plus facile.",
       "Tous les textes longs ont des trous dans leur calendrier. Personne ne les voit à la lecture.",
+    ],
+    courage: [
+      "Une page aujourd'hui vaut mieux que dix pages promises pour dimanche.",
+      "La partie la plus facile d'abord : elle donne l'élan pour les autres.",
+      "Un passage imparfait se corrige. Il suffit qu'il existe.",
+      "Vingt-cinq minutes, le téléphone dans une autre pièce : c'est déjà une vraie séance.",
+      "Ce qui est écrit est écrit. Personne ne vous reprendra ces pages.",
+      "Un texte plus court et fini vaut mieux qu'un long texte en attente.",
+      "Dites à quelqu'un ce que vous écrirez aujourd'hui. À deux, on s'y tient mieux.",
+      "Arrêtez-vous au milieu d'une idée : demain, vous saurez par où commencer.",
+      "Relisez votre dernière phrase : elle sait souvent quelle est la suivante.",
+      "Dix lignes comptent. Elles comptent même un peu plus les jours difficiles.",
     ],
     bientot: [
       "La date approche. Elle a toujours fait ça, mais maintenant ça se voit.",
@@ -747,6 +760,8 @@ export const DAY_LINES = {
 /* ============================================================
    LES ÉTAPES CLÉS — un quart, la moitié, trois quarts, la dernière page
 ============================================================ */
+/* Quand il y a du retard, ou que la date est passée : le fait, et rien d'autre. */
+export const PLAIN_MILESTONES = { 25: "Un quart est écrit.", 50: "La moitié est écrite.", 75: "Les trois quarts sont écrits." };
 export const MILESTONES = {
   these: {
     25: "Premier quart rédigé. Le jury prend note.",
@@ -1259,11 +1274,11 @@ export const GRADES = {
 ============================================================ */
 /** Dans le champ vide de la promo : une idée de message, selon l'étape. 30 signes au plus, pour tenir sur une ligne de téléphone. */
 export const IDEAS = {
-  depart: ["Dites bonjour à la promo", "Demandez par où commencer", "Présentez-vous en deux mots"],
-  debut: ["Racontez votre séance", "Une première page à fêter ?", "Demandez un avis"],
-  milieu: ["Racontez votre séance", "Dites ce qui coince", "Partagez une astuce"],
-  fin: ["Dites ce qu'il vous reste", "Une petite victoire à fêter ?", "Demandez un coup de main"],
-  relecture: ["Tout est écrit : dites-le !", "Partagez une astuce", "Racontez comment c'était"],
+  depart: ["Dites bonjour", "Par où commencer ?", "Présentez-vous"],
+  debut: ["Posez une question", "Une page à fêter ?", "Demandez un avis"],
+  milieu: ["Posez une question", "Qu'est-ce qui coince ?", "Partagez une astuce"],
+  fin: ["Que vous reste-t-il ?", "Une victoire à fêter ?", "Demandez un avis"],
+  relecture: ["Fini ? Dites-le !", "Partagez une astuce", "Posez une question"],
 };
 
 export const PSEUDONYMS = {

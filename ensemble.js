@@ -1,17 +1,18 @@
 /* ============================================================
    ENSEMBLE — écrire à plusieurs, chacun chez soi, sur le même chrono
    Un seul bouton sur la page de la promo, « Écrire ensemble ». Tout le reste est derrière lui :
-     • la fenêtre : les salons du moment, en ouvrir un, les rendez-vous réguliers, qui est en ligne ;
+     • la fenêtre : les salons du moment, en ouvrir un, les rendez-vous (ce soir, demain ou chaque semaine), qui est en ligne ;
      • le salon : la discussion d'une publication, avec en tête le chrono commun et les personnes présentes ;
      • dans le fil, la carte d'un salon ou d'un rendez-vous ;
-     • ailleurs dans le Journal : un message quand un salon s'ouvre, une ligne sur le tableau de bord.
+     • ailleurs dans le Journal : un message quand un salon s'ouvre, une ligne sur le tableau de bord, mes rendez-vous
+       dans le calendrier.
    Les calculs sont dans salons.js et chrono.js, la base dans social.js. Le chrono qui tourne est celui du défi du
    jour (defis.js) : le temps écrit ici compte pour la journée.
 ============================================================ */
-import { dayKey } from './core.js';
+import { dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, frDate } from './core.js';
 import { WEEK, WD_NAMES, WD_LETTERS, fillBlock, fmtDuration, fmtHour, sayDays } from './agenda.js';
-import { ROOM_LENGTHS, roomClock, fmtClock } from './chrono.js';
-import { callText, sittingText, rdvText, sittings, atMyTime, rdvNow, present, wroteIn, forgotten, LONGEST } from './salons.js';
+import { ROOM_CHOICES, roomFor, roomClock, fmtClock } from './chrono.js';
+import { callText, sittingText, rdvText, sittings, atMyTime, rdvNow, present, wroteIn, forgotten, isZone, LONGEST } from './salons.js';
 import { sittingId, isPostId } from './social.js';
 import { buildICS, googleCalendarUrl, byDay } from './ics.js';
 import { typo } from './humour.js';
@@ -19,15 +20,19 @@ import { typo } from './humour.js';
 const MIN = 60000;
 const ASK_EVERY = 4 * MIN;           // hors de la promo : une question de temps en temps, pas d'écoute
 const RDV_TTL = 5 * MIN;
+const CREW_TTL = 30 * MIN;           // qui vient à mon rendez-vous : relu de temps en temps pour le tableau de bord
 const QUIET = 10 * MIN;              // jamais deux annonces de salon à moins de dix minutes
 const SOON = 60 * MIN;               // mon rendez-vous s'annonce une heure avant sur le tableau de bord
 const SEEN_WRITING = 300;            // cinq minutes d'écriture : on a vraiment écrit avec les autres
 const RDV_AGE = 45 * 24 * 60 * MIN;  // un rendez-vous où personne ne s'est inscrit s'efface de la liste au bout de ce temps
 const PENDING = 'jdb_salon';         // l'invitation ouverte avant d'avoir un compte
+const FAR = 90;                      // un rendez-vous d'un seul jour se propose jusqu'à trois mois à l'avance
+const WHEN = [['today', 'Aujourd\'hui'], ['tomorrow', 'Demain'], ['date', 'Un autre jour'], ['weekly', 'Chaque semaine']];
 
 const said = secs => (secs < 60 ? 'moins d\'une minute' : fmtDuration(Math.floor(secs / 60)));
 const mins = ms => fmtDuration(Math.max(1, Math.ceil(ms / MIN)));
 const cap = t => (t ? t[0].toUpperCase() + t.slice(1) : '');
+const hhmm = d => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 
 /**
  * ctx, donné par promo.js :
@@ -37,10 +42,12 @@ const cap = t => (t ? t[0].toUpperCase() + t.slice(1) : '');
  *   joinFirst(go, why)     rejoindre d'abord ; ready()  ma fiche est prête à publier (dit pourquoi sinon) ; profile()
  *   who(uid)               le nom d'un membre, '' si on ne le connaît pas encore ; need(uids)  va chercher ceux qui manquent
  *   face(uid, nom, cls)    ses initiales ; isMuted(uid) ; whyNot(e)
- *   find(id)               la publication, si le fil la montre ; drop(id)  elle n'existe plus
+ *   find(id)               la publication, si le fil la montre ; add(publication)  je viens de la publier ; drop(id)  elle n'existe plus
  *   redraw()               le fil, la couverture et la ligne du tableau de bord sont à redessiner
- *   talk                   la fenêtre de discussion : { open(id, àLaFin), id(), write(texte) }
- *   clock                  le chrono (app.js) : { room(), busy(), enter(salon), exit(), text(), days(), canNotify(), askNotify(), notify(texte, nom, go) }
+ *   talk                   la fenêtre de discussion : { open(id, àLaFin), id(), write(texte), quiet()  le mot d'une discussion vide a changé }
+ *   clock                  le chrono (app.js) : { room(), busy(), enter(salon), exit(), text(), canNotify(), askNotify(), notify(texte, nom, go),
+ *                          habits()  { time, goal } : l'heure où l'on écrit d'habitude, et la durée de son défi du jour (0 : pas de défi) ;
+ *                          log({ day, had })  noter les pages d'une séance, si elles ne se comptent pas toutes seules : { label, go(ensuite) }, ou null }
  *   get(clé), set(clé, valeur)
  *   ui                     esc, icon, toast, announce, openModal, closeModal, download
  */
@@ -54,14 +61,15 @@ export function createEnsemble(ctx) {
 
   let rooms = [];              // les salons du moment (des publications, voir salons.js)
   let roomsAt = 0;
-  let rdvs = null;             // les rendez-vous réguliers ; null : pas encore lus
+  let rdvs = null;             // les rendez-vous ; null : pas encore lus
   let rdvsAt = 0;
+  const crews = new Map();     // les miens, relus un à un pour dire qui y vient : { p, at }
   let stop = null;             // l'écoute en direct, promo affichée
   let view = 'hall';           // ce que montre la fenêtre : 'hall' ; 'plan', proposer un rendez-vous ; 'noted', c'est noté
-  let len = 60;
-  let plan = null;             // le rendez-vous que l'on prépare : { days, time, len }
+  let len = 0;                 // la durée choisie ; 0 : de quoi réussir son défi du jour
+  let plan = null;             // le rendez-vous que l'on prépare : { when, on, days, time, own (l'heure est choisie), len }
   let noted = null;            // celui auquel on vient de s'inscrire
-  let over = null;             // le salon que je viens de finir : { id, secs, won }
+  let over = null;             // le salon que je viens de finir : { id, secs, won, day, had (pages de ce jour-là, alors), pages (notées depuis ; null : pas encore) }
   let sweep = '';              // mon salon où personne n'est venu : son annonce s'efface quand je referme la fenêtre
   let busy = false;
   let people = null;           // les membres en ligne ; null : pas encore lus
@@ -76,7 +84,7 @@ export function createEnsemble(ctx) {
 
   /* ---------- Les publications ---------- */
 
-  const listed = id => rooms.find(p => p.id === id) || (rdvs || []).find(p => p.id === id) || null;
+  const listed = id => rooms.find(p => p.id === id) || (rdvs || []).find(p => p.id === id) || (crews.get(id) || {}).p || null;
   /** La publication d'un salon : la même partout où elle est affichée. fresh : relue dans la base. */
   async function get(id, fresh = false) {
     const k = listed(id) || ctx.find(id);
@@ -87,8 +95,10 @@ export function createEnsemble(ctx) {
   const inside = p => { const r = clock.room(); return !!r && r.id === p.id; };
   const phaseOf = p => roomClock({ start: p.room.start, len: p.room.len }, now());
   const ended = p => now() >= p.room.end;
+  /** Les personnes présentes, moi compris ; jamais celles que j'ai masquées. */
+  const around = p => present(p).filter(u => u === ctx.me() || !ctx.isMuted(u));
   /** Les salons où l'on peut entrer maintenant, les plus récents d'abord. */
-  const live = () => rooms.filter(p => !ended(p) && !ctx.isMuted(p.uid) && (present(p).length > 0 || inside(p)));
+  const live = () => rooms.filter(p => !ended(p) && !ctx.isMuted(p.uid) && (around(p).length > 0 || inside(p)));
   /** Ma réaction, telle qu'elle vient d'être enregistrée. */
   function mark(p, code) {
     const id = ctx.me();
@@ -140,21 +150,47 @@ export function createEnsemble(ctx) {
       const list = await social.rdvs();
       if (ctx.me() !== id) return;
       const old = now() - RDV_AGE;
-      rdvs = list.filter(p => !ctx.isMuted(p.uid) && (p.at > old || p.uid === id || present(p).length > 1));
+      rdvs = list.filter(p => !ctx.isMuted(p.uid) && (p.room.on || p.at > old || p.uid === id || around(p).length > 1));
       forget(list);
       changed();
     } catch (e) { warn(e); if (!rdvs) { rdvs = []; renderHall(); } }
   }
-  /** Un rendez-vous retiré par la personne qui l'avait proposé : on ne l'attend plus. */
+  /** Mes rendez-vous : ceux qui sont passés se rangent ; celui que son hôte a retiré, on ne l'attend plus. */
   async function forget(list) {
     for (const [id, r] of Object.entries(social.state().rdv)) {
-      if (list.some(p => p.id === id)) continue;
       try {
-        if (await social.getPost(id)) continue;
-        await social.keepRdv(id, null);
-        ui.announce(`Le rendez-vous d'écriture de ${r.name} n'a plus lieu.`, '', { key: 'rdv' });
+        if (rdvNow(r, now()).state === 'past') { await tidy(id); continue; }
+        if (!list.some(p => p.id === id) && !await social.getPost(id)) await called(id, r);
       } catch (e) { warn(e); }
     }
+  }
+  /** D'un seul jour, et passé : je ne le retiens plus. Le mien quitte aussi le fil, sauf si l'on s'y est parlé. */
+  async function tidy(id) {
+    await social.keepRdv(id, null);
+    const p = await get(id, true);
+    if (p && p.uid === ctx.me() && !p.replies) await social.removePost(id);
+  }
+  /** Son hôte l'a retiré. */
+  async function called(id, r) {
+    await social.keepRdv(id, null);
+    crews.delete(id);
+    ui.announce(`Le rendez-vous d'écriture de ${r.name} n'a plus lieu.`, '', { key: 'rdv' });
+    ctx.line();
+  }
+  /** Qui vient à ce rendez-vous (le mien) ? Une lecture de temps en temps, quand il est à l'écran hors de la promo. */
+  async function crew(id, r) {
+    const got = crews.get(id);
+    if (Date.now() - (got ? got.at : 0) < CREW_TTL || (rdvs && Date.now() - rdvsAt < RDV_TTL && rdvs.some(p => p.id === id))) return;
+    crews.set(id, { p: got ? got.p : null, at: Date.now() });
+    const mine = ctx.me();
+    try {
+      const p = await get(id, true);             // la liste déjà lue s'en trouve à jour aussi
+      if (ctx.me() !== mine) return;
+      if (!p) { await called(id, r); return; }
+      crews.set(id, { p, at: Date.now() });
+      await ctx.need(present(p));
+      ctx.line();
+    } catch (e) { warn(e); }
   }
 
   /* ---------- Entrer, écrire, partir ---------- */
@@ -208,7 +244,7 @@ export function createEnsemble(ctx) {
     once(async () => {
       if (!await ctx.ready()) return;
       await setClock();
-      const p = await social.publish({ text: callText(len), tag: 'seance', profile: ctx.profile() });
+      const p = await social.publish({ text: callText(length()), tag: 'seance', profile: ctx.profile() });
       if (p) await join(p);
     });
   }
@@ -219,7 +255,11 @@ export function createEnsemble(ctx) {
     const at = rdvNow(r.room, now());
     const id = sittingId(r.id, at.start);
     let p = await social.getPost(id);
-    if (!p && at.state !== 'soon' && at.state !== 'open') { ui.toast(`Prochaine séance ${sayStart(at.start)}.`, ''); hall(); return; }
+    if (!p && at.state !== 'soon' && at.state !== 'open') {
+      ui.toast(at.state === 'past' ? 'Ce rendez-vous est passé.' : at.state === 'late' ? 'Personne n\'a ouvert cette séance, et il est trop tard pour la commencer.' : `Prochaine séance ${sayStart(at.start)}.`, '');
+      hall();
+      return;
+    }
     if (!p) {
       try { p = await social.publish({ id, text: sittingText(r.room.len, r.name), tag: 'seance', profile: ctx.profile() }); }
       catch (e) {
@@ -261,8 +301,8 @@ export function createEnsemble(ctx) {
   }
 
   /** Le chrono est au bout (defis.js). undo : la page était fermée, ce temps peut se retirer. */
-  async function finished({ room, secs, won, undo }) {
-    over = { id: room.id, secs, won };
+  async function finished({ room, secs, won, undo, day, had }) {
+    over = { id: room.id, secs, won, day, had, pages: null };
     const seen = ctx.talk.id() === room.id && !document.hidden;
     changed();
     let p = null;
@@ -288,7 +328,7 @@ export function createEnsemble(ctx) {
     else hall();
   }
 
-  /* ---------- Les rendez-vous réguliers ---------- */
+  /* ---------- Les rendez-vous ---------- */
 
   const coming = p => p.uid === ctx.me() || p.here.includes(ctx.me());
   function come(id) {
@@ -308,7 +348,7 @@ export function createEnsemble(ctx) {
   async function cancel(id) {
     const p = await get(id);
     if (!p) return;
-    const n = present(p).length - 1;
+    const n = others(present(p)).length;
     if (!confirm(`Retirer ce rendez-vous ?${n > 0 ? `\n\n${n > 1 ? `${n} personnes y viennent` : 'Une personne y vient'} : elle${n > 1 ? 's' : ''} ne le verr${n > 1 ? 'ont' : 'a'} plus.` : ''}`)) return;
     once(async () => {
       await social.removePost(id);
@@ -319,46 +359,86 @@ export function createEnsemble(ctx) {
       changed();
     });
   }
+  /** L'heure proposée pour aujourd'hui : celle où l'on écrit d'habitude s'il reste une heure, sinon dans une heure ou deux ; '' : il est trop tard. */
+  function todayAt() {
+    const usual = clock.habits().time;
+    const d = new Date(now());
+    const soon = hhmm(new Date(d.getTime() + 60 * MIN));
+    if (soon > hhmm(d) && usual > soon) return usual;
+    const h = d.getHours() + (d.getMinutes() ? 2 : 1);
+    return h < 24 ? `${String(h).padStart(2, '0')}:00` : '';
+  }
+  /** Un rendez-vous à proposer : aujourd'hui s'il est encore temps qu'on le voie, sinon demain. */
+  function newPlan() {
+    const at = todayAt();
+    const today = at && at <= '22:00';
+    return { when: today ? 'today' : 'tomorrow', on: '', days: [], time: today ? at : clock.habits().time, own: false, len: length() };
+  }
+  /** Ce que l'on prépare, prêt à publier : { room }, ou { wrong, at } : ce qui manque, et où. */
+  function planned() {
+    const { when, days, time } = plan;
+    const on = when === 'today' ? todayKey() : when === 'tomorrow' ? addDays(todayKey(), 1) : when === 'date' ? plan.on : '';
+    if (when === 'date' && !(isDayKey(on) && on >= todayKey() && diffDays(todayKey(), on) <= FAR)) return { wrong: 'Choisissez un jour, dans les trois mois.', at: 'hlDate' };
+    if (when === 'weekly' && !days.length) return { wrong: 'Choisissez au moins un jour.', at: '' };
+    if (!/^\d{2}:\d{2}$/.test(time)) return { wrong: 'Choisissez une heure.', at: 'hlTime' };
+    const [h, m] = time.split(':').map(Number);
+    const own = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const room = { ...(on ? { on } : {}), days: on ? [] : days, time: h * 60 + m, len: plan.len, zone: own && isZone(own) ? own : 'Europe/Paris' };
+    if (on && rdvNow(room, now()).start <= now()) return { wrong: 'Cette heure est déjà passée.', at: 'hlTime' };
+    return { room };
+  }
   function propose() {
-    const at = $('hlTime').value;
-    if (!/^\d{2}:\d{2}$/.test(at)) { $('hlTime').focus(); return; }
-    plan.time = at;
+    keepPlan();
+    const { room, wrong, at } = planned();
+    if (wrong) { ui.toast(wrong, 'warn'); if (at) $(at).focus(); return; }
     if (!ctx.canWrite()) { ctx.joinFirst(() => { show('plan'); }, 'Rejoignez la promo : vous proposerez ce rendez-vous ensuite.'); return; }
     once(async () => {
       if (!await ctx.ready()) return;
-      const [h, m] = plan.time.split(':').map(Number);
-      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Paris';
-      const p = await social.publish({ text: rdvText({ days: plan.days, time: h * 60 + m, len: plan.len, zone }), tag: 'seance', profile: ctx.profile() });
+      const p = await social.publish({ text: rdvText(room), tag: 'seance', profile: ctx.profile() });
       if (!p || !p.room) return;
       await social.keepRdv(p.id, { name: p.name, ...p.room });
       rdvs = [p, ...(rdvs || [])];
+      ctx.add(p);
       noted = p;
       plan = null;
       show('noted');
       changed();
     });
   }
-  /** « aujourd'hui à 9 h », « lundi à 9 h ». */
+  /** « ce soir à 21 h », « demain à 9 h », « lundi à 9 h », « le 3 janvier à 9 h ». */
   function sayStart(ms) {
     const d = new Date(ms);
-    const gap = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000);
-    return `${gap === 0 ? 'aujourd\'hui' : gap === 1 ? 'demain' : WD_NAMES[d.getDay()]} à ${fmtHour(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`)}`;
+    const k = dayKey(d);
+    const gap = diffDays(todayKey(), k);
+    const day = gap === 0 ? (d.getHours() >= 18 ? 'ce soir' : 'aujourd\'hui') : gap === 1 ? 'demain' : gap > 1 && gap < 7 ? WD_NAMES[d.getDay()] : `le ${frDate(k, { day: 'numeric', month: 'long' })}`;
+    return `${day} à ${fmtHour(hhmm(d))}`;
   }
-  const sayRdv = r => { const m = atMyTime(r, now()); return `${sayDays(m.days)} à ${fmtHour(m.time)}`; };
-  /** Mon prochain rendez-vous : { id, name, len, start, state }, ou null. */
+  /** Quand : « ce soir à 21 h », ou « du lundi au vendredi à 9 h ». */
+  const sayRdv = r => { if (r.on) return sayStart(rdvNow(r, now()).start); const m = atMyTime(r, now()); return `${sayDays(m.days)} à ${fmtHour(m.time)}`; };
+  /** Mon prochain rendez-vous : { id, r, name, len, start, state }, ou null. */
   function nextRdv() {
-    return Object.entries(social.state().rdv).map(([id, r]) => ({ id, name: r.name, len: r.len, ...rdvNow(r, now()) }))
-      .filter(x => x.state !== 'late' && !quit.has(sittingId(x.id, x.start))).sort((a, b) => a.start - b.start)[0] || null;
+    return Object.entries(social.state().rdv).map(([id, r]) => ({ id, r, name: r.name, len: r.len, ...rdvNow(r, now()) }))
+      .filter(x => x.state !== 'late' && x.state !== 'past' && !quit.has(sittingId(x.id, x.start))).sort((a, b) => a.start - b.start)[0] || null;
+  }
+  const isMine = (id, r) => { const p = listed(id); return p ? p.uid === ctx.me() : r.name === ctx.who(ctx.me()); };
+  /** « au rendez-vous de Marge Patiente », ou « à votre rendez-vous » : on ne parle pas de soi par son pseudonyme. */
+  const atWhose = (host, mine = host === ctx.who(ctx.me())) => (mine ? 'à votre rendez-vous' : `au rendez-vous de ${host}`);
+  /** Avec qui : les inscrits que l'on connaît, sinon la personne qui l'a proposé ; '' : c'est le mien, et personne encore. */
+  function withWhom(id, r) {
+    const p = listed(id) || ctx.find(id);
+    const there = p ? others(present(p)) : [];
+    return there.length ? names(there) : isMine(id, r) ? '' : r.name;
   }
 
   const link = id => `${location.origin}${location.pathname}?salon=${id}`;
   /** Le rendez-vous dans son propre agenda : c'est lui qui prévient, même téléphone verrouillé. */
   function eventOf(p) {
-    const next = sittings(p.room, now(), 2).find(t => t > now());
+    const { start } = rdvNow(p.room, now());
+    const next = p.room.on ? start : sittings(p.room, now(), 2).find(t => t > now());
     const about = `Rendez-vous d'écriture de ${p.name}, dans Le Journal de Bord. Le salon ouvre dix minutes avant : ${link(p.id)}`;
     const m = atMyTime(p.room, now());
     return { uid: `jdb-r-${p.id}@lejournaldebord.org`, title: 'Écrire ensemble', start: dayKey(new Date(next)), time: m.time, minutes: p.room.len,
-      rrule: `FREQ=WEEKLY;BYDAY=${byDay(m.days)}`, description: about, details: about, url: link(p.id), alarms: [{ trigger: '-PT10M', text: 'On écrit ensemble dans dix minutes' }] };
+      ...(p.room.on ? {} : { rrule: `FREQ=WEEKLY;BYDAY=${byDay(m.days)}` }), description: about, details: about, url: link(p.id), alarms: [{ trigger: '-PT10M', text: 'On écrit ensemble dans dix minutes' }] };
   }
   function saveEvent() {
     ui.download(new Blob([buildICS('Écrire ensemble', [eventOf(noted)])], { type: 'text/calendar;charset=utf-8' }), 'rendez-vous-ecriture.ics');
@@ -369,8 +449,10 @@ export function createEnsemble(ctx) {
   async function invite(id) {
     const p = await get(id).catch(() => null);
     if (!p || !p.room) return;
+    // Une invitation se lit parfois le lendemain : la date y est en toutes lettres, pas « ce soir »
+    const day = p.room.on ? atMyTime(p.room, now()) : null;
     const text = p.room.type === 'rdv'
-      ? `On écrit ensemble ${sayRdv(p.room)}, chacun chez soi, sur le même chrono. Tu viens ?`
+      ? `On écrit ensemble ${day ? `${frDate(day.on, { weekday: 'long', day: 'numeric', month: 'long' })} à ${fmtHour(day.time)}` : sayRdv(p.room)}, chacun chez soi, sur le même chrono. Tu viens ?`
       : `J'écris pendant ${fmtDuration(p.room.len)}, avec un chrono partagé. Chacun chez soi, chacun son texte. Tu viens ?`;
     const url = link(id);
     if (navigator.share && matchMedia('(pointer: coarse)').matches) {
@@ -421,10 +503,11 @@ export function createEnsemble(ctx) {
 
   /* ---------- La fenêtre « Écrire ensemble » ---------- */
 
-  function show(v) { view = v; if (visible('hallModal')) { renderHall(true); $('hallModal').querySelector('.modal').scrollTop = 0; } else hall(v); }
+  const length = () => len || roomFor(clock.habits().goal);
+  function show(v) { view = v; if (v === 'plan' && !plan) plan = newPlan(); if (visible('hallModal')) { renderHall(true); $('hallModal').querySelector('.modal').scrollTop = 0; } else hall(v); }
   function hall(v = 'hall') {
     view = v;
-    if (v === 'plan' && !plan) plan = { days: clock.days().days, time: clock.days().time, len: 60 };
+    if (v === 'plan' && !plan) plan = newPlan();
     renderHall(true);
     ui.openModal('hallModal');
     setClock().catch(warn).then(() => { ask(true); renderHall(); });
@@ -433,7 +516,7 @@ export function createEnsemble(ctx) {
     pulse();
   }
 
-  const lengths = (sel, name) => `<div class="df-chips" role="radiogroup" aria-label="Combien de temps">${ROOM_LENGTHS.map(m =>
+  const lengths = (sel, name) => `<div class="df-chips" role="radiogroup" aria-label="Combien de temps">${ROOM_CHOICES.map(m =>
     `<button type="button" role="radio" aria-checked="${m === sel}" class="df-chip${m === sel ? ' on' : ''}" data-sl="${name}" data-v="${m}">${fmtDuration(m)}</button>`).join('')}</div>`;
   const breaks = m => (m < 60 ? 'D\'une traite, sans pause.' : m === 60 ? 'Avec cinq minutes de pause au milieu.' : 'Avec cinq minutes de pause toutes les vingt-cinq minutes.');
 
@@ -441,7 +524,7 @@ export function createEnsemble(ctx) {
   function roomRow(p) {
     const there = others(present(p));
     const k = phaseOf(p);
-    return `<li class="sl-row">${faces(there.length ? there : present(p), 3)}
+    return `<li class="sl-row">${faces(there.length ? there : around(p), 3)}
         <span class="sl-who"><b>${esc(there.length ? cap(names(there)) : 'Votre salon')}</b><span>${k.phase === 'wait' ? `commence dans ${mins(p.room.start - now())}` : `encore ${mins(p.room.end - now())}`}</span></span>
         ${inside(p) ? act('back', '', 'Revenir', 'btn btn-primary btn-sm') : act('enter', p.id, 'Rejoindre', 'btn btn-primary btn-sm')}</li>`;
   }
@@ -452,8 +535,8 @@ export function createEnsemble(ctx) {
       : `${on.length ? `${faces(on.map(x => x.uid), 5)}<span><b>${on.length === 1 ? esc(on[0].name) : `${on.length} membres`}</b> en ligne</span>` : `<span>${people ? 'Personne d\'autre en ligne pour l\'instant.' : 'Lecture…'}</span>`}
         <button type="button" class="link-btn" data-sl="seen" data-v="">Ne plus me montrer</button>`;
     return `<section class="hl-open"><h3 class="hl-t">${more ? 'Ou en ouvrir un' : 'Ouvrir un salon'}</h3>
-        ${lengths(len, 'len')}
-        <p class="form-hint">${breaks(len)}</p>
+        ${lengths(length(), 'len')}
+        <p class="form-hint">${breaks(length())}</p>
         ${act('launch', '', 'C\'est parti', `btn ${more ? 'btn-dark' : 'btn-primary'} btn-lg btn-block`, 'play')}
         <p class="form-hint">Les membres présents sont prévenus. Si personne ne vient et qu'aucun message n'y est posté, l'annonce s'efface ; votre temps d'écriture reste compté.</p>
         <p class="hl-on">${line}</p>
@@ -474,11 +557,13 @@ export function createEnsemble(ctx) {
   }
   let all = false;
   function rdvHTML() {
-    const list = [...(rdvs || [])].sort((a, b) => coming(b) - coming(a) || sittings(a.room, now())[0] - sittings(b.room, now())[0]);
+    const list = (rdvs || []).map(p => ({ p, at: rdvNow(p.room, now()) })).filter(x => x.at.state !== 'past')
+      .sort((a, b) => coming(b.p) - coming(a.p) || a.at.start - b.at.start).map(x => x.p);
     const shown = all ? list : list.slice(0, 5);
     return `<section class="hl-rdv"><h3 class="hl-t">Les rendez-vous</h3>
-        ${list.length ? `<ul class="sl-list">${shown.map(rdvRow).join('')}</ul>` : `<p class="form-hint">${rdvs ? 'Une heure fixe, chaque jour ou chaque semaine, et on s\'y retrouve. Il n\'y en a pas encore.' : 'Lecture…'}</p>`}
-        <p class="hl-more">${list.length > shown.length ? '<button type="button" class="link-btn" data-sl="all">Voir les autres</button>' : ''}<button type="button" class="link-btn" data-sl="plan">Proposer un rendez-vous</button></p>
+        ${list.length ? `<ul class="sl-list">${shown.map(rdvRow).join('')}</ul>` : `<p class="form-hint">${rdvs ? 'Ce soir, demain ou chaque semaine : on fixe une heure, et on s\'y retrouve. Il n\'y en a pas encore.' : 'Lecture…'}</p>`}
+        ${list.length > shown.length ? '<p class="hl-more"><button type="button" class="link-btn" data-sl="all">Voir les autres</button></p>' : ''}
+        <button type="button" class="btn btn-neutral btn-block hl-plan" data-sl="plan">${icon('calendar', 'ic-sm')}Proposer un rendez-vous</button>
       </section>`;
   }
   function hallHTML() {
@@ -490,13 +575,19 @@ export function createEnsemble(ctx) {
       ${clock.canNotify() ? `<label class="check-row hl-tell"><input type="checkbox" data-sl-set="tell"${tells() ? ' checked' : ''} /> Me prévenir quand un salon s'ouvre, même si je suis dans un autre logiciel</label>` : ''}`;
   }
   function planHTML() {
+    const { when } = plan;
+    const days = `<div class="day-chips ag-days hl-days" role="group" aria-label="Quels jours">${WEEK.map(d => {
+      const on = plan.days.includes(d);
+      return `<button type="button" class="day-chip${on ? ' on' : ''}" data-sl="day" data-v="${d}" aria-pressed="${on}" aria-label="${WD_NAMES[d]}" title="${WD_NAMES[d]}">${WD_LETTERS[d]}</button>`;
+    }).join('')}</div>`;
+    const date = `<input type="date" class="form-control hl-date" id="hlDate" value="${plan.on}" min="${todayKey()}" max="${addDays(todayKey(), FAR)}" aria-label="Quel jour" required />`;
     return `<p class="modal-sub">Les membres s'y inscrivent, et le salon ouvre tout seul à l'heure dite, même sans vous.</p>
-      <fieldset class="df-set"><legend>Quels jours</legend><div class="day-chips ag-days" role="group" aria-label="Quels jours">${WEEK.map(d => {
-        const on = plan.days.includes(d);
-        return `<button type="button" class="day-chip${on ? ' on' : ''}" data-sl="day" data-v="${d}" aria-pressed="${on}" aria-label="${WD_NAMES[d]}" title="${WD_NAMES[d]}">${WD_LETTERS[d]}</button>`;
-      }).join('')}</div></fieldset>
+      <fieldset class="df-set"><legend>Quand</legend><div class="df-chips hl-when" role="radiogroup" aria-label="Quand">${WHEN.map(([v, label]) =>
+        `<button type="button" role="radio" aria-checked="${v === when}" class="df-chip${v === when ? ' on' : ''}" data-sl="when" data-v="${v}">${label}</button>`).join('')}</div>
+        ${when === 'weekly' ? days : when === 'date' ? date : ''}</fieldset>
       <fieldset class="df-set df-hour"><legend>À quelle heure</legend><input type="time" class="form-control" id="hlTime" value="${plan.time}" aria-label="À quelle heure" required /></fieldset>
       <fieldset class="df-set"><legend>Combien de temps</legend>${lengths(plan.len, 'planlen')}</fieldset>
+      <p class="hl-say" id="hlSay" aria-live="polite">${esc(sayPlan())}</p>
       <div class="modal-actions">${act('hall', '', 'Retour', 'btn btn-neutral')}${act('propose', '', 'Proposer', 'btn btn-primary')}</div>`;
   }
   function notedHTML() {
@@ -504,10 +595,15 @@ export function createEnsemble(ctx) {
     const google = `<a class="btn btn-neutral" href="${esc(googleCalendarUrl(e))}" target="_blank" rel="noopener noreferrer">${icon('calendar', 'ic-sm')}Google Agenda</a>`;
     const file = act('file', '', 'iPhone, Mac ou Outlook', 'btn btn-neutral', 'calendar');
     return `<p class="hl-big">${esc(cap(sayRdv(noted.room)))}, pendant ${fmtDuration(noted.room.len)}.</p>
-      <p class="modal-sub">Le salon ouvre dix minutes avant. Pour que votre téléphone vous prévienne, mettez-le dans votre agenda.</p>
+      <p class="modal-sub">Il est dans votre Agenda, et votre tableau de bord le rappelle une heure avant. Le salon ouvre dix minutes avant le début. Pour que votre téléphone vous prévienne, mettez-le aussi dans le sien.</p>
       <div class="hl-cal">${/iphone|ipad|macintosh/i.test(navigator.userAgent) ? file + google : google + file}</div>
       <p class="hl-more"><button type="button" class="link-btn" data-sl="invite" data-v="${noted.id}">Inviter quelqu'un</button></p>
       <div class="modal-actions">${act('close', '', 'Fermer', 'btn btn-primary')}</div>`;
+  }
+  /** Le rendez-vous que l'on prépare, en une phrase ; ou ce qui manque. */
+  function sayPlan() {
+    const { room, wrong } = planned();
+    return wrong || `${cap(sayRdv(room))}, pendant ${fmtDuration(room.len)}.`;
   }
   function renderHall(force) {
     if (!force && !visible('hallModal')) return;
@@ -533,7 +629,12 @@ export function createEnsemble(ctx) {
       const n = wroteIn(p);
       title = mine ? 'C\'est fini' : 'Salon terminé';
       sub = mine ? `${said(mine.secs)} d'écriture${with_.length ? `, avec ${names(with_)}` : ''}.${mine.won ? ' Défi du jour réussi.' : ''}` : n > 1 ? `${n} personnes y ont écrit.` : `${cap(names([p.uid]))} y a écrit.`;
-      acts = mine && ctx.canWrite() ? big('report', 'Dire ce que j\'ai fait', 'bubble') + ghost('again', 'Encore un salon') : big('again', 'Ouvrir un salon', 'users');
+      // Des pages qui ne se comptent pas toutes seules : on les note d'abord, on le raconte ensuite
+      const log = mine && mine.pages === null ? clock.log(mine) : null;
+      acts = !mine || !ctx.canWrite() ? big('again', 'Ouvrir un salon', 'users')
+        : log ? big('log', log.label, 'pencil') + ghost('report', 'Dire ce que j\'ai fait', 'bubble')
+          : big('report', 'Dire ce que j\'ai fait', 'bubble') + ghost('again', 'Encore un salon');
+      if (log && ctx.canWrite()) more = '<button type="button" class="df-link" data-sl="again">Encore un salon</button>';
     } else if (r) {
       const t = clock.text();
       title = k.phase === 'wait' ? 'On commence bientôt' : k.phase === 'rest' ? 'On souffle' : 'On écrit';
@@ -542,7 +643,7 @@ export function createEnsemble(ctx) {
       more = `<button type="button" class="df-link" data-sl="leave">Quitter le salon</button>`;
     } else {
       title = k.phase === 'wait' ? 'Ça commence bientôt' : k.phase === 'rest' ? 'C\'est la pause' : 'On écrit';
-      sub = `${there.length ? cap(names(there)) : 'Personne pour le moment'}${p.room.of ? `, au rendez-vous de ${p.room.of}` : ''}. Il reste ${mins(p.room.end - Math.max(now(), p.room.start))}.`;
+      sub = `${there.length ? cap(names(there)) : 'Personne pour le moment'}${p.room.of ? `, ${atWhose(p.room.of)}` : ''}. Il reste ${mins(p.room.end - Math.max(now(), p.room.start))}.`;
       acts = big('enter', 'Rejoindre', 'play', p.id);
     }
     const unit = k.phase === 'wait' ? 'début dans' : k.phase === 'rest' ? 'reprise dans' : k.until < p.room.end ? 'pause dans' : 'fin dans';
@@ -561,7 +662,7 @@ export function createEnsemble(ctx) {
     if (!p) { head = ''; return; }
     const k = phaseOf(p);
     const done = k.phase === 'done';
-    const key = [p.id, k.phase, inside(p), present(p).join(), wroteIn(p), busy, over && over.id, others(present(p)).map(ctx.who).join(), !inside(p) && !done && mins(p.room.end - now())].join('|');
+    const key = [p.id, k.phase, inside(p), present(p).join(), wroteIn(p), busy, over && `${over.id}/${over.pages}/${!!clock.log(over)}`, others(present(p)).map(ctx.who).join(), !inside(p) && !done && mins(p.room.end - now())].join('|');
     if (key !== head) {
       head = key;
       box.classList.toggle('is-off', k.phase === 'rest' || k.phase === 'wait');
@@ -570,6 +671,7 @@ export function createEnsemble(ctx) {
       const [ask1, label] = done ? ['Qu\'avez-vous écrit ?', 'Un mot sur ce salon'] : k.phase === 'rest' ? ['Alors, ça avance ?', 'Un mot aux autres'] : ['Qu\'allez-vous écrire ?', 'Dire aux autres ce que vous allez écrire'];
       input.placeholder = typo(ask1);
       input.setAttribute('aria-label', label);
+      ctx.talk.quiet();
     }
     const left = k.until ? (k.until - now()) / 1000 + 0.99 : 0;
     const num = $('slNum');
@@ -597,8 +699,9 @@ export function createEnsemble(ctx) {
   /** Le corps de la carte, à la place du texte. */
   function cardHTML(p) {
     if (p.room.type === 'rdv') {
-      const there = present(p);
+      const there = around(p);
       const at = rdvNow(p.room, now());
+      if (at.state === 'past') return `<div class="sl-card done"><p class="sl-line">C'était ${esc(sayRdv(p.room))}, pendant ${fmtDuration(p.room.len)}</p></div>`;
       const open = at.state === 'soon' || at.state === 'open' || rooms.some(x => x.id === sittingId(p.id, at.start) && !ended(x));
       const own = p.uid === ctx.me();
       const go = open ? act('enter', p.id, 'Rejoindre', 'btn btn-primary btn-sm')
@@ -609,10 +712,10 @@ export function createEnsemble(ctx) {
     }
     const n = wroteIn(p);
     if (ended(p)) return `<div class="sl-card done"><p class="sl-line">${n > 1 ? `${n} personnes ont écrit ensemble` : 'Écrit'} pendant ${fmtDuration(p.room.len)}</p></div>`;
-    const there = present(p);
+    const there = around(p);
     const k = phaseOf(p);
     const what = k.phase === 'wait' ? `Commence dans ${mins(p.room.start - now())}` : `Encore ${mins(p.room.end - now())}`;
-    return `<div class="sl-card live"><p class="sl-line">${p.room.of ? `Au rendez-vous de ${esc(p.room.of)}` : 'On écrit ensemble'}</p>
+    return `<div class="sl-card live"><p class="sl-line">${p.room.of ? esc(cap(atWhose(p.room.of))) : 'On écrit ensemble'}</p>
         <div class="sl-row">${faces(there, 3)}<span class="sl-who"><b>${what}</b><span>${there.length > 1 ? `${there.length} personnes` : there.length ? 'Une personne' : 'Personne pour le moment'}</span></span>
         ${inside(p) ? act('back', '', 'Revenir', 'btn btn-primary btn-sm') : act('enter', p.id, 'Rejoindre', 'btn btn-primary btn-sm')}</div></div>`;
   }
@@ -627,9 +730,9 @@ export function createEnsemble(ctx) {
   function tell(p) {
     if (told.has(p.id)) return;
     const left = p.room.end - now();
-    if (p.uid === ctx.me() || ctx.isMuted(p.uid) || !ctx.canWrite() || inside(p) || left < 10 * MIN || now() - p.room.start > 15 * MIN || !present(p).length) { told.add(p.id); return; }
+    if (p.uid === ctx.me() || ctx.isMuted(p.uid) || !ctx.canWrite() || inside(p) || left < 10 * MIN || now() - p.room.start > 15 * MIN || !around(p).length) { told.add(p.id); return; }
     if (clock.busy() || Date.now() - toldAt < QUIET) return;      // on y reviendra au prochain passage, s'il est encore temps
-    const text = p.room.of ? `Le rendez-vous d'écriture de ${p.room.of} commence.` : `${p.name} ouvre un salon d'écriture, pour ${fmtDuration(p.room.len)}.`;
+    const text = p.room.of ? (p.room.of === ctx.who(ctx.me()) ? 'Votre rendez-vous d\'écriture commence.' : `Le rendez-vous d'écriture de ${p.room.of} commence.`) : `${p.name} ouvre un salon d'écriture, pour ${fmtDuration(p.room.len)}.`;
     if (document.hidden) { if (!tells()) return; clock.notify(text, 'salon', () => enter(p.id), true); } else if (!ctx.showing()) {
       ui.announce(text, '', { key: 'salon', duration: 12000, action: { label: 'Rejoindre', fn: () => enter(p.id) } });
     }
@@ -643,7 +746,7 @@ export function createEnsemble(ctx) {
     if (clock.busy() && !document.hidden) return;
     told.add(`${r.id}/${r.start}`);
     const wait = r.start - now();
-    const text = wait > MIN ? `On écrit ensemble dans ${mins(wait)}, au rendez-vous de ${r.name}.` : `On écrit ensemble, au rendez-vous de ${r.name}.`;
+    const text = `On écrit ensemble${wait > MIN ? ` dans ${mins(wait)}` : ''}, ${atWhose(r.name, isMine(r.id, r.r))}.`;
     if (document.hidden) clock.notify(text, 'salon', () => enter(r.id), tells());
     else ui.announce(text, '', { key: 'salon', duration: 15000, action: { label: 'Rejoindre', fn: () => enter(r.id) } });
   }
@@ -664,16 +767,43 @@ export function createEnsemble(ctx) {
     });
   }
 
-  /** La ligne du tableau de bord : { name, text, go }, ou null. */
-  function line() {
-    if (!ctx.isOpen() || !ctx.canWrite() || clock.room()) return null;
-    const r = nextRdv();
-    if (r && r.start - now() < SOON) {
-      const soon = r.state !== 'far';
-      return { name: r.start > now() ? `On écrit ensemble dans ${mins(r.start - now())}` : 'On écrit ensemble', text: `au rendez-vous de ${r.name}`, go: () => (soon ? enter(r.id) : hall()) };
-    }
-    const p = live().find(x => x.uid !== ctx.me());
+  /* Trois lignes possibles sur le tableau de bord : { name, text, go }, ou null. promo.js choisit celle qui presse le plus. */
+  const ready = () => ctx.isOpen() && ctx.canWrite() && !clock.room();
+  /** Mon rendez-vous, dans l'heure ou commencé. */
+  function lineSoon() {
+    const r = ready() ? nextRdv() : null;
+    if (!r || r.start - now() >= SOON) return null;
+    crew(r.id, r.r);
+    const soon = r.state !== 'far';
+    const who = withWhom(r.id, r.r);
+    return { name: r.start > now() ? `On écrit ensemble dans ${mins(r.start - now())}` : 'On écrit ensemble', text: isMine(r.id, r.r) && who ? `avec ${who}` : atWhose(r.name, isMine(r.id, r.r)), go: () => (soon ? enter(r.id) : ctx.talk.open(r.id)) };
+  }
+  /** Un salon que quelqu'un d'autre a ouvert. */
+  function lineOpen() {
+    const p = ready() ? live().find(x => x.uid !== ctx.me() && others(present(x)).length) : null;
     return p ? { name: names(others(present(p))), text: `dans un salon d'écriture, encore ${mins(p.room.end - now())}`, go: () => ctx.talk.open(p.id) } : null;
+  }
+  /** Mon rendez-vous, plus tard aujourd'hui ; le soir, celui de demain. */
+  function lineLater() {
+    const r = ready() ? nextRdv() : null;
+    const gap = r ? diffDays(todayKey(), dayKey(new Date(r.start))) : -1;
+    if (gap < 0 || gap > (new Date().getHours() >= 18 ? 1 : 0)) return null;
+    crew(r.id, r.r);
+    const who = withWhom(r.id, r.r);
+    return { name: cap(sayStart(r.start)), text: who ? `vous écrivez avec ${who}` : 'votre rendez-vous d\'écriture', go: () => ctx.talk.open(r.id) };
+  }
+
+  /* ---------- Dans le calendrier ---------- */
+
+  /** Mes rendez-vous entre deux jours : [{ id, day, time, len, open (on peut y entrer), who }]. */
+  function meets(from, to) {
+    if (!ctx.isOpen()) return [];
+    const a = Math.max(now(), +parseDay(from));
+    const z = +parseDay(addDays(to, 1));
+    return Object.entries(social.state().rdv).flatMap(([id, r]) => sittings(r, a, 99, 45).filter(t => t < z).map(t => {
+      const d = new Date(t);
+      return { id, day: dayKey(d), time: hhmm(d), len: r.len, open: now() >= t - 10 * MIN && !quit.has(sittingId(id, t)), who: withWhom(id, r) };
+    }));
   }
 
   /* ---------- Une invitation reçue ---------- */
@@ -692,6 +822,7 @@ export function createEnsemble(ctx) {
     if (!p || !p.room) { ui.toast('Ce salon n\'existe plus. En voici d\'autres.', ''); hall(); return true; }
     if (p.room.type === 'rdv') {
       const at = rdvNow(p.room, now());
+      if (at.state === 'past') { ui.toast('Ce rendez-vous est passé. En voici d\'autres.', ''); hall(); return true; }
       if (coming(p) && (at.state === 'soon' || at.state === 'open')) enter(id); else { if (!(rdvs || []).some(x => x.id === id)) rdvs = [p, ...(rdvs || [])]; hall(); }
     } else if (ended(p)) { ui.toast('Ce salon est terminé. Le prochain peut être le vôtre.', ''); hall(); } else ctx.talk.open(id);
     return true;
@@ -700,26 +831,45 @@ export function createEnsemble(ctx) {
   /* ---------- Les gestes ---------- */
 
   const DO = {
-    hall: () => show('hall'), close: () => ui.closeModal('hallModal'), plan: () => { plan = plan || { ...clock.days(), len: 60 }; show('plan'); }, propose, launch,
+    hall: () => show('hall'), close: () => ui.closeModal('hallModal'), plan: () => show('plan'), propose, launch,
     enter, back, leave: () => leave(), come, cancel, invite, file: saveEvent,
     all: () => { all = true; renderHall(true); },
     len: v => { len = Number(v); renderHall(true); focusOn('len', v); },
-    planlen: v => { keepTime(); plan.len = Number(v); renderHall(true); focusOn('planlen', v); },
+    planlen: v => { keepPlan(); plan.len = Number(v); renderHall(true); focusOn('planlen', v); },
+    when: v => {
+      keepPlan();
+      plan.when = v;
+      // Une heure que l'on n'a pas choisie suit le jour : tout à l'heure aujourd'hui, l'heure habituelle les autres jours
+      if (!plan.own) plan.time = v === 'today' ? todayAt() : clock.habits().time;
+      renderHall(true);
+      focusOn('when', v);
+    },
     day: v => {
-      keepTime();
+      keepPlan();
       const d = Number(v);
-      const on = plan.days.includes(d);
-      if (on && plan.days.length === 1) { ui.toast('Gardez au moins un jour.', 'warn'); return; }
-      plan.days = on ? plan.days.filter(x => x !== d) : [...plan.days, d].sort();
+      plan.days = plan.days.includes(d) ? plan.days.filter(x => x !== d) : [...plan.days, d].sort();
       renderHall(true);
       focusOn('day', v);
     },
     seen: v => setSeen(!!v),
     text: () => { const t = clock.text(); ui.closeModal('talkModal'); if (t) t.go(); },
-    report: () => { ctx.talk.write(`Fini : ${said(over ? over.secs : 0)} d'écriture. `); },
+    report: () => { ctx.talk.write(`Fini : ${said(over ? over.secs : 0)} d'écriture${over && over.pages > 0 ? `, ${sayPages(over.pages)}` : ''}. `); },
+    // Noter ses pages, puis revenir au salon : on y raconte ce que l'on vient d'écrire
+    log: () => {
+      const log = over && clock.log(over);
+      const id = sweep ? '' : ctx.talk.id();             // personne n'est venu : cette annonce s'efface, on n'y revient pas
+      ui.closeModal('talkModal');
+      if (log) log.go(pages => { if (over && pages > 0) over.pages = pages; if (id) ctx.talk.open(id, true); });
+    },
     again: () => { ui.closeModal('talkModal'); hall(); },
   };
-  const keepTime = () => { const t = $('hlTime'); if (t && /^\d{2}:\d{2}$/.test(t.value)) plan.time = t.value; };
+  const sayPages = n => `${String(Math.round(n * 10) / 10).replace('.', ',')} ${n >= 2 ? 'pages' : 'page'}`;
+  /** Ce qui est écrit dans les champs, avant de redessiner la fenêtre. */
+  function keepPlan() {
+    const t = $('hlTime'), d = $('hlDate');
+    if (t && t.value !== plan.time) { plan.time = t.value; plan.own = true; }
+    if (d) plan.on = d.value;
+  }
   const focusOn = (name, v) => { const b = $('hlBody').querySelector(`[data-sl="${name}"][data-v="${v}"]`); if (b) b.focus({ preventScroll: true }); };
   function onClick(e) {
     const b = e.target.closest('[data-sl]');
@@ -727,6 +877,11 @@ export function createEnsemble(ctx) {
   }
   $('hallModal').addEventListener('click', onClick);
   $('hallModal').addEventListener('modal-close', () => { clearTimeout(beat); plan = null; noted = null; all = false; pulse(); });
+  $('hallModal').addEventListener('input', e => {
+    if (!plan || !['hlTime', 'hlDate'].includes(e.target.id)) return;
+    keepPlan();
+    $('hlSay').textContent = typo(sayPlan());
+  });
   $('hallModal').addEventListener('change', async e => {
     if (e.target.dataset.slSet !== 'tell') return;
     const on = e.target.checked && await clock.askNotify();
@@ -740,7 +895,13 @@ export function createEnsemble(ctx) {
 
   return {
     act: (name, v) => (DO[name] ? DO[name](v) : undefined),
-    watch, ask, live, line, listed, cardHTML, labelOf, quietText, finished, back, leave, invited, openInvite, pending: () => !!pending(),
+    watch, ask, live, listed, meets, cardHTML,
+    /** Ce qui peut s'afficher sur le tableau de bord, du plus pressé au moins pressé (promo.js y mêle les réponses reçues). */
+    lines: { soon: lineSoon, open: lineOpen, later: lineLater },
+    /** Un de mes rendez-vous, depuis le calendrier : j'y entre si c'est l'heure, sinon je vois qui y vient. */
+    openRdv(id) { const r = social.state().rdv[id]; const at = r ? rdvNow(r, now()).state : ''; if (at === 'soon' || at === 'open') enter(id); else ctx.talk.open(id); },
+    crew(id) { const r = social.state().rdv[id]; if (r) crew(id, r); },
+    labelOf, quietText, finished, back, leave, invited, openInvite, pending: () => !!pending(),
     /** La discussion d'un salon s'ouvre, change, se referme. */
     talkOpened: pulse, talkClosed, talkChanged(p) { const k = listed(p.id); if (k && k !== p) Object.assign(k, p); paintHead(); },
     /** Une publication supprimée depuis le fil : un salon, un rendez-vous n'est plus à annoncer. */
@@ -748,6 +909,7 @@ export function createEnsemble(ctx) {
       if (!p.room) return;
       rooms = rooms.filter(x => x.id !== p.id);
       rdvs = rdvs && rdvs.filter(x => x.id !== p.id);
+      crews.delete(p.id);
       if (social.state().rdv[p.id]) social.keepRdv(p.id, null).catch(warn);
     },
     /** Une personne masquée : je quitte les rendez-vous qu'elle tient. */
@@ -763,14 +925,14 @@ export function createEnsemble(ctx) {
     /** Un nom que l'on cherchait est arrivé. */
     named: () => { head = ''; changed(); },
     /** Le fil n'a pas à montrer deux fois un salon en cours, ni un salon où il ne s'est rien passé. */
-    hides: p => !!p.room && (live().some(x => x.id === p.id) || forgotten(p, now()) || (p.room.type === 'now' && !ended(p) && !inside(p) && !present(p).length && !p.replies)),
+    hides: p => !!p.room && (live().some(x => x.id === p.id) || forgotten(p, now()) || (p.room.type === 'now' && !ended(p) && !inside(p) && !around(p).length && !p.replies)),
     showing: () => { const p = inTalk(); return !!p && inside(p); },
     start() { clearInterval(slow); slow = setInterval(minute, 20000); ask(true); remind(); },
     reset() {
       watch(false);
       clearTimeout(beat);
       clearInterval(slow);
-      rooms = []; roomsAt = 0; rdvs = null; rdvsAt = 0; view = 'hall'; plan = null; noted = null; over = null; sweep = ''; busy = false;
+      rooms = []; roomsAt = 0; rdvs = null; rdvsAt = 0; crews.clear(); len = 0; view = 'hall'; plan = null; noted = null; over = null; sweep = ''; busy = false;
       people = null; peopleAt = 0; clockAt = 0; head = ''; toldAt = 0; told.clear();
       ui.closeModal('hallModal');
     },

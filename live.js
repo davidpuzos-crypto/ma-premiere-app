@@ -339,7 +339,7 @@ export function isDue(w, opts) {
  * Bilan de la séance en cours (ou null) : mots écrits, retravaillés, coupés depuis son début ; secondes
  * d'écriture ; mots par minute ; pages qui ne sont pas encore au journal.
  */
-export function sessionStats(w, at) {
+export function sessionStats(w) {
   const s = w && w.session;
   if (!s) return null;
   const seconds = Math.round(s.spans.reduce((n, [a, b]) => n + (b - a), 0) / 1000);

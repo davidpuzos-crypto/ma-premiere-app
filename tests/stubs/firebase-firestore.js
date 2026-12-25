@@ -458,6 +458,7 @@ export async function getDocsFromServer(q) {
   return getDocs(q);
 }
 export async function getDocs(q) {
+  if (cfg().listDelay) await new Promise(r => setTimeout(r, cfg().listDelay));       // un serveur lent
   const docs = run(q);
   if (docs.length) docs.forEach(d => readFrom(d.ref.path)); else reads.push(q.path);
   return listSnap(docs, false, false);

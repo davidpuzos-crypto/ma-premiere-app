@@ -4,15 +4,19 @@
 
    Un salon est une publication du fil comme une autre (étiquette « Séance ») : sa première phrase dit ce qu'il est,
    et son heure est celle du départ. Rien de neuf côté base, donc rien à changer dans les règles de sécurité, et une
-   version plus ancienne du site montre simplement la phrase. Trois phrases :
+   version plus ancienne du site montre simplement la phrase. Quatre phrases :
      « Salon d'écriture : 1 h, c'est parti. … »                  ouvert à l'instant
-     « Salon d'écriture : 1 h, au rendez-vous de Marge Patiente. »  la séance d'un rendez-vous régulier
-     « Rendez-vous d'écriture : tous les jours à 9 h (Europe/Paris), pendant 1 h. … »  le rendez-vous lui-même
+     « Salon d'écriture : 1 h, au rendez-vous de Marge Patiente. »  la séance d'un rendez-vous
+     « Rendez-vous d'écriture : tous les jours à 9 h (Europe/Paris), pendant 1 h. … »  un rendez-vous de chaque semaine
+     « Rendez-vous d'écriture : 2026-12-25 à 21 h 30 (Europe/Paris), pendant 30 min. … »  un rendez-vous d'un seul jour
+   La date est écrite année, mois, jour : rangés par leur texte, les rendez-vous d'un seul jour se suivent dans l'ordre
+   et précèdent ceux de chaque semaine. On demande donc ceux qui restent à venir sans relire les anciens.
 
    Y être, c'est y réagir : 'c' j'y suis (ou je viens, pour un rendez-vous), 'm' j'y ai écrit et je suis parti·e.
    La séance d'un rendez-vous a un identifiant que tout le monde calcule pareil : la première personne qui arrive la
    publie, les suivantes la trouvent. L'hôte n'a pas besoin d'être là.
 ============================================================ */
+import { isDayKey, dayKey, frDate } from './core.js';
 import { sayDays, fmtDuration, fmtHour } from './agenda.js';
 import { ROOM_LENGTHS } from './chrono.js';
 
@@ -45,13 +49,13 @@ const hhmm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 6
 export const callText = len => `${NOW}${plain(fmtDuration(len))}, c'est parti. Qui vient écrire ?`;
 /** Ce que publie la première personne arrivée à un rendez-vous. */
 export const sittingText = (len, host) => `${NOW}${plain(fmtDuration(len))}, au rendez-vous de ${host}.`;
-/** Ce que publie « Proposer un rendez-vous ». time : minutes depuis minuit, à l'heure de zone. */
-export const rdvText = ({ days, time, len, zone }) =>
-  `${RDV}${sayDays(days)} à ${plain(fmtHour(hhmm(time)))} (${zone}), pendant ${plain(fmtDuration(len))}. Qui vient ?`;
+/** Ce que publie « Proposer un rendez-vous ». on : un seul jour, 'AAAA-MM-JJ' ; sinon days. time : minutes depuis minuit, à l'heure de zone. */
+export const rdvText = ({ on, days, time, len, zone }) =>
+  `${RDV}${on || sayDays(days)} à ${plain(fmtHour(hhmm(time)))} (${zone}), pendant ${plain(fmtDuration(len))}. Qui vient ?`;
 
 /**
  * Ce que dit une publication, si c'est un salon : { type: 'now', start, end, len, of } (of : l'hôte du rendez-vous,
- * ou '') ou { type: 'rdv', days, time, len, zone }. null : une publication ordinaire.
+ * ou '') ou { type: 'rdv', days, time, len, zone } (d'un seul jour : on: 'AAAA-MM-JJ', et days vide). null : une publication ordinaire.
  */
 export function readRoom(post) {
   if (!post || post.tag !== 'seance') return null;
@@ -63,15 +67,17 @@ export function readRoom(post) {
   }
   m = /^Rendez-vous d'écriture : (.{4,90}) à (\d{1,2}) h(?: (\d{2}))? \(([A-Za-z0-9_+\-/]{2,40})\), pendant ([^.]{2,8})\./.exec(t);
   if (!m) return null;
-  const days = daysOf(m[1]);
+  const on = isDayKey(m[1]) ? m[1] : '';
+  const days = on ? [] : daysOf(m[1]);
   const time = Number(m[2]) * 60 + Number(m[3] || 0);
   const len = lengthOf(m[5]);
   if (!days || !len || Number(m[2]) > 23 || Number(m[3] || 0) > 59 || !isZone(m[4])) return null;
-  return { type: 'rdv', days, time, len, zone: m[4] };
+  return { type: 'rdv', ...(on ? { on } : {}), days, time, len, zone: m[4] };
 }
 
-/** La même chose, dite à qui la lit : sans le fuseau, qui ne sert qu'au calcul. */
-export const sayRoom = post => post.text.replace(/ \([A-Za-z0-9_+\-/]{2,40}\)(?=, pendant )/, '');
+/** La même chose, dite à qui la lit : sans le fuseau, qui ne sert qu'au calcul, et avec une date en toutes lettres. */
+export const sayRoom = post => post.text.replace(/ \([A-Za-z0-9_+\-/]{2,40}\)(?=, pendant )/, '')
+  .replace(/^(Rendez-vous d'écriture : )(\d{4}-\d{2}-\d{2})(?= à )/, (_, a, k) => `${a}le ${frDate(k, { weekday: 'long', day: 'numeric', month: 'long' })}`);
 
 /* ---------- Les heures : un rendez-vous est à neuf heures chez son hôte, et à trois heures à Montréal ---------- */
 
@@ -102,11 +108,15 @@ function instant(zone, day, time) {
   return t;
 }
 
-/** Les prochaines séances d'un rendez-vous, celle qui est en cours comprise : leurs heures de début. */
-export function sittings(r, now, n = 1) {
+/** Le début d'un rendez-vous d'un seul jour. */
+const onceAt = r => instant(r.zone, Date.parse(`${r.on}T00:00:00Z`), r.time);
+
+/** Les prochaines séances d'un rendez-vous, celle qui est en cours comprise : leurs heures de début (chaque semaine : dans les « within » jours qui viennent). */
+export function sittings(r, now, n = 1, within = 16) {
+  if (r.on) { const t = onceAt(r); return t + r.len * MIN > now ? [t] : []; }
   const out = [];
   const today = Math.floor(wall(r.zone, now) / DAY) * DAY;
-  for (let i = -1; i < 16 && out.length < n; i++) {
+  for (let i = -1; i < within && out.length < n; i++) {
     const day = today + i * DAY;
     if (!r.days.includes(new Date(day).getUTCDay())) continue;
     const start = instant(r.zone, day, r.time);
@@ -115,8 +125,9 @@ export function sittings(r, now, n = 1) {
   return out;
 }
 
-/** Le rendez-vous à l'heure de qui le lit : { days, time: 'HH:MM' }, d'après les sept prochains jours. */
+/** Le rendez-vous à l'heure de qui le lit : { days, time: 'HH:MM' }, d'après les sept prochains jours ; d'un seul jour : on, 'AAAA-MM-JJ'. */
 export function atMyTime(r, now) {
+  if (r.on) { const d = new Date(onceAt(r)); return { on: dayKey(d), days: [], time: hhmm(d.getHours() * 60 + d.getMinutes()) }; }
   const next = sittings(r, now, 7).filter(t => t < now + 7 * DAY + r.len * MIN);
   const days = [...new Set(next.map(t => new Date(t).getDay()))].sort();
   const first = new Date(next[0]);
@@ -126,10 +137,11 @@ export function atMyTime(r, now) {
 /**
  * Où en est un rendez-vous : { start, state } de sa prochaine séance.
  *   'far' plus tard   'soon' dans dix minutes ou moins   'open' commencée, on peut encore l'ouvrir   'late' commencée sans
- *   qu'on puisse encore l'ouvrir (on la rejoint seulement si quelqu'un l'a fait)
+ *   qu'on puisse encore l'ouvrir (on la rejoint seulement si quelqu'un l'a fait)   'past' d'un seul jour, et ce jour est passé
  */
 export function rdvNow(r, now) {
-  const start = sittings(r, now)[0];
+  const start = r.on ? onceAt(r) : sittings(r, now)[0];
+  if (r.on && now >= start + r.len * MIN) return { start, state: 'past' };
   return { start, state: now < start - EARLY ? 'far' : now < start ? 'soon' : now < start + LATE ? 'open' : 'late' };
 }
 
@@ -144,5 +156,6 @@ export function present(post) {
 /** Combien de personnes ont écrit dans ce salon, parties ou restées. */
 export const wroteIn = post => new Set([post.uid, ...post.here, ...post.went]).size;
 
-/** Un salon terminé où personne n'est venu et où rien ne s'est dit : le fil l'oublie. */
-export const forgotten = (post, now) => !!post.room && post.room.type === 'now' && now >= post.room.end && wroteIn(post) < 2 && !post.replies;
+/** Un salon terminé où personne n'est venu, un rendez-vous d'un seul jour qui est passé : si rien ne s'y est dit, le fil l'oublie. */
+export const forgotten = (post, now) => !!post.room && !post.replies
+  && (post.room.type === 'now' ? now >= post.room.end && wroteIn(post) < 2 : rdvNow(post.room, now).state === 'past');

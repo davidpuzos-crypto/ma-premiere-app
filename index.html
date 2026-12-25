@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr" data-app-version="6.4.0">
+<html lang="fr" data-app-version="6.5.0">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
@@ -95,6 +95,9 @@
   <link rel="modulepreload" href="docx.js" />
   <link rel="modulepreload" href="agenda.js" />
   <link rel="modulepreload" href="rendu.js" />
+  <link rel="modulepreload" href="plan.js" />
+  <link rel="modulepreload" href="planedit.js" />
+  <link rel="modulepreload" href="parties.js" />
   <link rel="modulepreload" href="defis.js" />
   <link rel="modulepreload" href="chrono.js" />
   <link rel="modulepreload" href="projets.js" />
@@ -211,18 +214,18 @@
           <span class="brand-name">Le Journal de Bord</span>
         </div>
 
-        <!-- Aperçu (décoratif) : la thèse en rayon -->
+        <!-- Aperçu (décoratif) : un écrit en rayon, d'une taille où chacun se retrouve -->
         <div class="lp-demo" aria-hidden="true">
           <div class="lp-demo-top">
             <span class="lp-demo-pct">62&nbsp;%</span>
-            <span class="lp-demo-meta"><b>186</b> pages rédigées sur 300<br /><span class="chip chip-ok"><svg class="ic"><use href="#i-check"/></svg>dans les temps</span></span>
+            <span class="lp-demo-meta"><b>31</b> pages rédigées sur 50<br /><span class="chip chip-ok"><svg class="ic"><use href="#i-check"/></svg>dans les temps</span></span>
           </div>
           <div class="demo-shelf">
             <span class="book is-done" style="--w:40px;--h:124px;--p:100"><span class="book-fill"></span><span class="book-title"><span>Introduction</span></span></span>
-            <span class="book" style="--w:62px;--h:138px;--p:88"><span class="book-fill"></span><span class="book-title"><span>État de l'art</span></span></span>
-            <span class="book" style="--w:52px;--h:120px;--p:70"><span class="book-fill"></span><span class="book-title"><span>Méthodologie</span></span></span>
-            <span class="book is-current" style="--w:76px;--h:144px;--p:46"><span class="book-fill"></span><span class="book-title"><span>Résultats</span></span><span class="book-mark"></span></span>
-            <span class="book" style="--w:48px;--h:128px;--p:18"><span class="book-fill"></span><span class="book-title"><span>Discussion</span></span></span>
+            <span class="book" style="--w:62px;--h:138px;--p:88"><span class="book-fill"></span><span class="book-title"><span>Contexte</span></span></span>
+            <span class="book" style="--w:52px;--h:120px;--p:70"><span class="book-fill"></span><span class="book-title"><span>Méthode</span></span></span>
+            <span class="book is-current" style="--w:76px;--h:144px;--p:46"><span class="book-fill"></span><span class="book-title"><span>Enquête</span></span><span class="book-mark"></span></span>
+            <span class="book" style="--w:48px;--h:128px;--p:18"><span class="book-fill"></span><span class="book-title"><span>Analyse</span></span></span>
             <span class="book is-empty" style="--w:34px;--h:116px;--p:0"><span class="book-fill"></span><span class="book-title"><span>Conclusion</span></span></span>
             <svg class="plant-svg" viewBox="0 0 90 120"><path d="M45 80C45 60 48 54 48 36" fill="none" stroke="#2F7350" stroke-width="3" stroke-linecap="round"/><path d="M0 0C4-9 16-13 24-7C18 2 7 5 0 0Z" transform="translate(46.200 62) rotate(-22) scale(.9)" fill="#3E8A62"/><path d="M0 0C4-9 16-13 24-7C18 2 7 5 0 0Z" transform="translate(46.200 62) scale(-1 1) rotate(-22) scale(.9)" fill="#2F7350"/><path d="M0 0C4-9 16-13 24-7C18 2 7 5 0 0Z" transform="translate(47.200 47) rotate(-22) scale(.7)" fill="#3E8A62"/><path d="M0 0C4-9 16-13 24-7C18 2 7 5 0 0Z" transform="translate(47.200 47) scale(-1 1) rotate(-22) scale(.7)" fill="#2F7350"/><circle cx="48" cy="33" r="4.500" fill="#F0AE3C"/><path d="M24 86h42l-5 34H29z" fill="#C4683A"/><rect x="20" y="79" width="50" height="9" rx="3" fill="#B85C30"/></svg>
           </div>
@@ -233,9 +236,9 @@
 
       <ul class="lp-points">
         <li><b>Vos pages se comptent toutes seules</b> Word, LibreOffice, PDF, LaTeX ou Google Docs&nbsp;: le Journal lit votre document et suit vos chapitres.</li>
-        <li><b>Vous pouvez aussi écrire ici</b> Un éditeur de texte, un texte par chapitre, vos versions gardées, et l'export Word.</li>
+        <li><b>Vous pouvez aussi écrire ici</b> Un éditeur de texte, vos sources Zotero, vos versions gardées, et l'export Word.</li>
         <li><b>Vous savez quand vous aurez fini</b> La date de votre dernière page, à votre rythme, et votre échéance en face.</li>
-        <li><b>Vous n'êtes pas seul·e</b> Une promo sous pseudonyme pour s'encourager, et le bingo de la semaine.</li>
+        <li><b>Vous n'êtes pas seul·e</b> Une promo sous pseudonyme, pour s'encourager et écrire ensemble.</li>
       </ul>
     </section>
 
@@ -328,7 +331,7 @@
       <button type="button" class="side-item view-tab" data-view="write" onclick="setView('write')">
         <svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg><span>Écrire</span></button>
       <button type="button" class="side-item view-tab" data-view="agenda" onclick="setView('agenda')">
-        <svg class="ic" aria-hidden="true"><use href="#i-target"/></svg><span>Défis et agenda</span></button>
+        <svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg><span>Agenda</span></button>
       <div class="views hidden" id="viewTabs">
         <button type="button" class="side-item view-tab" data-view="promo" onclick="setView('promo')">
           <svg class="ic" aria-hidden="true"><use href="#i-users"/></svg><span>La promo</span></button>
@@ -336,11 +339,12 @@
     </div>
 
     <div class="menu-group">
-      <button type="button" class="side-item tel-item" onclick="menuDo('openCalendar')"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg><span>Mon agenda</span></button>
-      <button type="button" class="side-item" onclick="menuDo('openMethods')"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg><span>Méthodes d'écriture</span></button>
-      <button type="button" class="side-item" onclick="menuDo('openBingo')"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg><span>Bingo de la semaine</span></button>
+      <button type="button" class="side-item" onclick="menuDo('openReport')"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg><span>Mon bilan</span></button>
+      <button type="button" class="side-item" onclick="menuDo('openDocxModal')"><svg class="ic" aria-hidden="true"><use href="#i-sync"/></svg><span>Suivre mon document</span></button>
       <button type="button" class="side-item" onclick="menuDo('openShareModal')"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg><span>Partager mon avancée</span></button>
       <button type="button" class="side-item" onclick="menuDo('openProjects')"><svg class="ic" aria-hidden="true"><use href="#i-stack"/></svg><span>Mes projets</span></button>
+      <button type="button" class="side-item" onclick="menuDo('openMethods')"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg><span>Méthodes d'écriture</span></button>
+      <button type="button" class="side-item" onclick="menuDo('openBingo')"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg><span>Bingo de la semaine</span></button>
       <button type="button" class="side-item" onclick="menuDo('openProjectModal')"><svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg><span>Réglages</span></button>
       <button type="button" class="side-item" onclick="menuDo('openHelp')"><svg class="ic" aria-hidden="true"><use href="#i-question"/></svg><span>Aide</span></button>
     </div>
@@ -375,8 +379,8 @@
       <div class="board">
         <div class="col-main">
 
-          <!-- Où j'en suis, quand j'aurai fini, suis-je dans les temps -->
-          <section class="hero dashboard-banner" aria-label="Avancement">
+          <!-- Où j'en suis : le pourcentage et les pages ; puis la dernière page à ce rythme, la date de rendu, le rythme -->
+          <section class="hero dashboard-banner" id="hero" aria-label="Avancement">
             <textarea id="document-title" class="doc-title" rows="1"
                       placeholder="Titre (provisoire, comme tous les titres)"
                       aria-label="Titre" maxlength="200"
@@ -385,7 +389,7 @@
 
             <div class="hero-main">
               <p class="hero-figure" id="gaugePct">0&nbsp;%</p>
-              <p class="hero-pages"><b id="sWritten">0</b> <span id="sWrittenLbl">pages rédigées</span> sur&nbsp;<button type="button" class="num-edit" id="sTotalBtn" onclick="askTotal()" title="Modifier l'objectif total"><span id="sTotal">0</span></button></p>
+              <p class="hero-pages"><b id="sWritten">0</b> <span id="sWrittenLbl">pages rédigées</span> <span id="sOf">sur&nbsp;</span><button type="button" class="num-edit" id="sTotalBtn" onclick="askTotal()" title="Modifier l'objectif total"><span id="sTotal">0</span></button></p>
             </div>
 
             <!-- L'avancement et le grade du moment ; à droite, ce que la journée a fait gagner (sinon ce qui sépare du grade suivant) -->
@@ -430,10 +434,11 @@
           <!-- Mon plan : l'étagère, puis le suivi partie par partie -->
           <main class="card toc workspace" id="planCard">
             <div class="card-head toc-head">
-              <div>
+              <div class="toc-name">
                 <h2 class="card-title">Mon plan</h2>
                 <p class="card-sub shelf-readout" id="shelfReadout"></p>
               </div>
+              <button type="button" class="btn btn-neutral btn-sm plan-edit" id="planEditBtn" onclick="openPlanEdit()" title="Ajouter, renommer, déplacer, découper ou supprimer une partie ; changer ses pages prévues ; coller un plan"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-pencil"/></svg>Modifier</button>
               <div class="word-tools">
                 <button type="button" class="btn btn-neutral btn-sm" onclick="wordAction()"
                         title="Mettre à jour mon plan et mes pages depuis mon document : Word, LibreOffice, PDF, LaTeX, Google Docs, Dropbox, ou texte collé (vous pouvez aussi le déposer ou le coller n'importe où dans la page)">
@@ -463,7 +468,6 @@
                      onkeydown="if(event.key==='Enter')addChapterInline()" onpaste="handlePlanPaste(event)" />
               <button type="button" class="add-btn" onclick="addChapterInline()">Ajouter</button>
             </div>
-            <p class="plan-more hidden" id="planMore"><button type="button" class="link-btn" onclick="openTemplateModal()">Repartir d'un modèle de plan</button></p>
           </main>
 
         </div>
@@ -486,6 +490,7 @@
             </div>
             <!-- Sous le bouton : une phrase qui apparaît ne doit pas le déplacer sous le doigt -->
             <p class="today-sub" id="tdSub"></p>
+            <p class="live-ask hidden" id="tdFound"><span id="tdFoundTxt"></span><button type="button" class="lk-btn" onclick="wasYesterday()">C'était hier</button></p>
             <p class="today-work hidden" id="tdWork"></p>
             <div class="week">
               <p class="week-head">
@@ -498,6 +503,12 @@
               <button type="button" class="today-next hidden" id="tdPromo" onclick="openPromoLine()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdPromoIc" href="#i-bubble"/></svg><span id="tdPromoTxt">La promo</span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
             </div>
           </section>
+
+          <!-- Sur un iPhone, au bout de quelques jours : comment installer l'application -->
+          <div id="iosInstallBanner" class="card ios-install-banner hidden">
+            <p><b>Installer l'application</b><br />Touchez Partager, puis «&nbsp;Sur l'écran d'accueil&nbsp;».</p>
+            <button type="button" class="link-btn" onclick="dismissIOSBanner()">Fermer</button>
+          </div>
 
           <!-- La note de bas de page du jour (la même pour toutes les personnes qui écrivent la même chose et en sont au même point) -->
           <aside class="footnote" aria-label="Note de bas de page du jour">
@@ -518,8 +529,10 @@
         <button type="button" class="promo-bell hidden" id="promoBell" onclick="promoDo('news')" aria-label="Pour vous">
           <svg class="ic" aria-hidden="true"><use href="#i-bell"/></svg><span>Pour vous</span><span class="bell-n hidden" id="promoBellN"></span></button>
         <div class="cover-in">
-          <h1 class="cover-title" id="promoTitle">La promo</h1>
-          <p class="cover-facts" id="promoFacts"></p>
+          <div class="cover-say">
+            <h1 class="cover-title" id="promoTitle">La promo</h1>
+            <p class="cover-facts" id="promoFacts"></p>
+          </div>
           <button type="button" class="btn btn-primary cover-go hidden" id="promoTogether" onclick="promoDo('together')"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-clock"/></svg><span id="promoTogetherTxt">Écrire ensemble</span></button>
           <!-- Pas encore inscrit·e -->
           <div class="cover-join hidden" id="promoJoin">
@@ -531,11 +544,6 @@
 
       <div class="promo-sheet">
       <div class="rooms hidden" id="promoRooms" role="group" aria-label="Salles de la promo"></div>
-      <div class="panes hidden" id="promoPanes" role="group" aria-label="Ce que la page affiche">
-        <button type="button" class="seg-btn active" data-pane="fil" aria-pressed="true" onclick="promoDo('pane', 'fil')">Le fil</button>
-        <button type="button" class="seg-btn" data-pane="rank" aria-pressed="false" onclick="promoDo('pane', 'rank')">Classement</button>
-        <button type="button" class="seg-btn" data-pane="members" aria-pressed="false" onclick="promoDo('pane', 'members')">Membres</button>
-      </div>
 
       <div class="board">
         <div class="col-main">
@@ -562,7 +570,8 @@
                   <button type="button" class="tag-btn" data-tag="astuce" aria-pressed="false" onclick="promoDo('tag', 'astuce')">Astuce</button>
                   <button type="button" class="tag-btn" data-tag="mou" aria-pressed="false" onclick="promoDo('tag', 'mou')">Coup de mou</button>
                 </div>
-                <label class="check-row compose-stats"><input type="checkbox" id="promoStats" /> Joindre mon avancée</label>
+                <label class="check-row compose-stats" id="promoStatsRow"><input type="checkbox" id="promoStats" /> Joindre mon avancée</label>
+                <div class="figs hidden" id="promoFigures" role="group" aria-label="Ce qui est joint"></div>
                 <p class="compose-as" id="promoAs"></p>
                 <span class="compose-count" id="promoCount" aria-hidden="true"></span>
               </div>
@@ -574,7 +583,8 @@
           </section>
 
           <section class="card promo-block hidden" id="paneMembers">
-            <div class="card-head"><h2 class="card-title">Les membres</h2><span class="card-sub" id="promoMembersSub"></span></div>
+            <div class="card-head"><h2 class="card-title">Les membres</h2><button type="button" class="link-btn" onclick="promoDo('pane', 'fil')">Retour au fil</button></div>
+            <div class="crew" id="promoCrew"></div>
             <ul class="members" id="promoMembers"></ul>
           </section>
         </div>
@@ -600,7 +610,7 @@
       </div><!-- /promo-sheet -->
     </div><!-- /viewPromo -->
 
-    <!-- ══════════════════ ESPACE « DÉFIS » : le défi du jour (defis.js), puis l'agenda (agenda.js) ══════════════════ -->
+    <!-- ══════════════════ ESPACE « AGENDA » : le temps d'écriture (defis.js), puis le calendrier (agenda.js) ══════════════════ -->
     <div class="page hidden" id="viewAgenda"></div>
 
     <!-- ══════════════════ ESPACE « ÉCRIRE » : l'éditeur de texte (write.js le remplit à la première visite) ══════════════════ -->
@@ -616,7 +626,7 @@
   <nav class="tabbar" aria-label="Navigation">
     <button type="button" class="tab active" data-view="these" onclick="setView('these')"><svg class="ic" aria-hidden="true"><use href="#i-home"/></svg><span data-w="my">Accueil</span></button>
     <button type="button" class="tab" data-view="write" onclick="setView('write')"><svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg><span>Écrire</span></button>
-    <button type="button" class="tab" data-view="agenda" onclick="setView('agenda')"><svg class="ic" aria-hidden="true"><use href="#i-target"/></svg><span>Défis</span></button>
+    <button type="button" class="tab" data-view="agenda" onclick="setView('agenda')"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg><span>Agenda</span></button>
     <button type="button" class="tab hidden" id="tabPromo" data-view="promo" onclick="setView('promo')"><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg><span>La promo</span></button>
     <button type="button" class="tab hamburger-btn" onclick="toggleMobileMenu()" aria-expanded="false" aria-controls="mobileMenu"><svg class="ic" aria-hidden="true"><use href="#i-menu"/></svg><span>Menu</span></button>
   </nav>
@@ -624,15 +634,6 @@
   <!-- Le chrono du défi, quand il tourne et qu'on est ailleurs -->
   <button type="button" class="chrono-pill hidden" id="chronoPill" onclick="openChrono()"></button>
 
-
-  <!-- Bannière iOS -->
-  <div id="iosInstallBanner" class="ios-install-banner hidden">
-    <div class="ios-banner-text">
-      <strong>Installer l'application</strong>
-      <span>Touchez Partager, puis «&nbsp;Sur l'écran d'accueil&nbsp;»</span>
-    </div>
-    <button class="link-btn" onclick="dismissIOSBanner()" aria-label="Fermer">Fermer</button>
-  </div>
 
 </div><!-- /appScreen -->
 
@@ -687,10 +688,8 @@
       <p class="form-hint">Objectif du jour&nbsp;: <span id="pmGoalHint"></span> Le début de la rédaction sert à estimer votre rythme moyen, si vous écriviez déjà avant le Journal.</p>
       <label class="check-row"><input type="checkbox" id="pmIntroLast" checked />
         Échéances des chapitres&nbsp;: prévoir l'introduction et la conclusion en dernier</label>
-      <label class="check-row"><input type="checkbox" id="pmDefi" checked />
-        Me proposer un défi chaque semaine</label>
     </details>
-    <p class="form-hint pm-agenda">Vos jours d'écriture, vos horaires et vos pauses se règlent dans <button type="button" class="link-btn" onclick="closeModal('projectModal'); openAgenda()">Défis</button>.</p>
+    <p class="form-hint pm-agenda">Vos jours d'écriture, vos horaires et vos pauses se règlent dans <button type="button" class="link-btn" onclick="closeModal('projectModal'); openAgenda()">Agenda</button>.</p>
 
     <div class="modal-actions">
       <button class="btn btn-neutral" onclick="closeModal('projectModal')">Annuler</button>
@@ -715,13 +714,25 @@
   </div>
 </div>
 
+<!-- « Voir mes options » : la date demande bien plus que ce qu'on écrit, trois façons d'y arriver (rendu.js, core.js waysOut) -->
+<div class="modal-overlay hidden" id="waysModal" role="dialog" aria-modal="true" aria-labelledby="waysTitle">
+  <div class="modal">
+    <h2 id="waysTitle">Comment y arriver</h2>
+    <p class="modal-sub" id="waysSub"></p>
+    <div class="ob-paths ob-choices ways" id="waysList"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-neutral" onclick="closeModal('waysModal')">Ne rien changer</button>
+    </div>
+  </div>
+</div>
+
 <!-- J'ai écrit (version détaillée de « +1 page ») -->
 <div class="modal-overlay hidden" id="logModal" role="dialog" aria-modal="true" aria-labelledby="logTitle">
   <div class="modal">
     <h2 id="logTitle">J'ai écrit</h2>
     <div id="logForm">
       <div id="logWrite">
-        <div class="form-group">
+        <div class="form-group" id="logSectionGrp">
           <label class="form-label" for="logSection">Partie travaillée</label>
           <select id="logSection" class="form-control" onchange="logHint()"></select>
         </div>
@@ -735,6 +746,7 @@
           </div>
           <p class="form-hint" id="logHintTxt" aria-live="polite"></p>
         </div>
+        <label class="check-row hidden" id="logInTextRow"><input type="checkbox" id="logInText" checked onchange="logHint()" /> <span id="logInTextLbl">Déjà dans mon document : seule la journée change</span></label>
       </div>
       <div id="logOther" class="hidden">
         <p class="form-hint log-other-hint"><span data-w="noPages">Écrire, ce n'est pas que des pages.</span> Ces journées comptent dans votre journal et prolongent votre série.</p>
@@ -769,10 +781,7 @@
   <div class="modal modal-sheet">
     <h2 id="whenTitle" class="cm-title">Quand avez-vous écrit ces pages&nbsp;?</h2>
     <p class="modal-sub">Pour que votre rythme et votre date de fin restent justes.</p>
-    <div class="when-acts">
-      <button type="button" class="btn btn-neutral btn-block" id="whenA" onclick="pagesAnswer(false)">Aujourd'hui</button>
-      <button type="button" class="btn btn-neutral btn-block" id="whenB" onclick="pagesAnswer(true)">Avant</button>
-    </div>
+    <div class="when-acts" id="whenActs"></div>
   </div>
 </div>
 
@@ -805,7 +814,7 @@
 <!-- Envoyer mes séances vers l'agenda de mon téléphone ou de mon ordinateur (agenda.js) -->
 <div class="modal-overlay hidden" id="calendarModal" role="dialog" aria-modal="true" aria-labelledby="calTitle">
   <div class="modal">
-    <h2 id="calTitle">Envoyer vers mon agenda</h2>
+    <h2 id="calTitle">Envoyer vers Google Agenda ou mon téléphone</h2>
     <div class="cal-state hidden" id="calState"></div>
     <div class="cal-what" id="calWhat">
       <label class="check-row" id="calSesRow"><input type="checkbox" id="calIncSessions" checked /> <span id="calSummary"></span></label>
@@ -851,7 +860,7 @@
   <div class="modal modal-xl">
     <div id="docxStep1">
       <h2 id="docxTitle">Mon document</h2>
-      <p class="modal-sub">Continuez d'écrire où vous en avez l'habitude. Le Journal lit votre document, reconnaît vos chapitres et compte vos pages, notes comprises. Vous vérifiez tout avant que votre plan change.</p>
+      <p class="modal-sub">Continuez d'écrire où vous en avez l'habitude. Le Journal lit votre document, reconnaît vos chapitres et compte vos pages, notes comprises. Vous vérifiez le plan une première fois, puis il suit votre document.</p>
 
       <div class="linked-box hidden" id="linkedBox">
         <h3 class="box-title">Mes documents</h3>
@@ -882,6 +891,7 @@
                    placeholder="Coller le lien de partage" onkeydown="if (event.key === 'Enter') { event.preventDefault(); linkDocument(); }" />
             <button type="button" class="btn btn-primary btn-sm" onclick="linkDocument()">Lier</button>
           </div>
+          <p class="docx-error hidden" id="gdocError" role="alert"></p>
           <p class="form-hint">Vos pages suivent ensuite toutes seules, sur tous vos appareils.</p>
           <details class="gdoc-how">
             <summary>Où trouver ce lien, et ce que cela implique</summary>
@@ -920,7 +930,8 @@
         <ul>
           <li><b>Word</b>&nbsp;: choisissez votre fichier tel quel. Les pages sont celles que Word a enregistrées, et vos chapitres sont repérés par les styles «&nbsp;Titre 1&nbsp;», «&nbsp;Titre 2&nbsp;». Sans ces styles, le Journal reconnaît vos titres à leur mise en forme et vous les fait vérifier.</li>
           <li><b>Google Docs, Dropbox</b>&nbsp;: collez le lien de partage. Pages exactes, mises à jour toutes seules.</li>
-          <li><b>Un fichier par chapitre</b>&nbsp;: choisissez-les ensemble, ou l'un après l'autre avec «&nbsp;Ajouter un chapitre&nbsp;».</li>
+          <li><b>Un fichier par chapitre</b>&nbsp;: choisissez-les ensemble, ou l'un après l'autre. Le Journal reconnaît le chapitre, et vous le fait vérifier.</li>
+          <li><b>Une nouvelle version</b> («&nbsp;memoire_v2&nbsp;», «&nbsp;memoire (1)&nbsp;»)&nbsp;: donnez le dernier fichier. Le Journal reconnaît votre texte, et compte ce que vous avez écrit depuis.</li>
           <li><b>LibreOffice</b>&nbsp;: choisissez votre fichier, enregistré depuis LibreOffice.</li>
           <li><b>Pages, Scrivener, ancien Word (.doc)</b>&nbsp;: exportez en Word ou en PDF.</li>
           <li><b>LaTeX, Overleaf, Typst</b>&nbsp;: choisissez le PDF, ses pages sont exactes et son plan est lu dans ses signets. Le .tex, plusieurs fichiers ou le .zip du projet conviennent aussi.</li>
@@ -940,26 +951,33 @@
       <p class="docx-suggest hidden" id="docxRecount">Nouveau&nbsp;: le Journal lit maintenant la vraie pagination de votre document, au lieu d'une moyenne de mots par page. Vos pages rédigées sont recomptées en conséquence&nbsp;; votre journal, lui, ne change pas.</p>
       <p class="docx-suggest hidden" id="docxSuggest">Le Journal sait maintenant repérer vos chapitres même quand ils ne sont pas en «&nbsp;Titre 1&nbsp;». Voici le plan qu'il propose à la place de l'ancien&nbsp;: vérifiez-le, il sera retenu pour les prochaines fois.</p>
       <p class="docx-suggest hidden" id="docxHeadNote">Ce document n'utilise pas les styles «&nbsp;Titre 1&nbsp;», «&nbsp;Titre 2&nbsp;»&nbsp;: le Journal a repéré vos titres à leur mise en forme (gras, taille, numérotation). Vérifiez le plan ci-dessous. Avec les styles de titre, le repérage ne se trompe jamais, et votre traitement de texte peut générer la table des matières.</p>
-      <div class="dx-modes" id="docxModes" role="radiogroup" aria-label="Que faire de ce document"></div>
+      <p class="dx-ask" id="docxAsk">Ce document contient</p>
+      <div class="dx-modes" id="docxModes" role="radiogroup" aria-labelledby="docxAsk"></div>
       <div class="docx-settings">
-        <label id="docxScopeRow" class="hidden">Lequel&nbsp;?
-          <select id="docxScope" onchange="docxSetScope(this.value)" aria-label="Chapitre du plan auquel correspond ce document"></select></label>
+        <label id="docxScopeRow" class="hidden">Laquelle&nbsp;?
+          <select id="docxScope" onchange="docxSetScope(this.value)" aria-label="La partie de votre texte que contient ce document"></select></label>
         <label id="docxNewTitleRow" class="hidden dx-wide">Titre du chapitre
           <input type="text" id="docxNewTitle" maxlength="300" oninput="docxSetNewTitle(this.value)" aria-label="Titre du nouveau chapitre" /></label>
-        <label id="docxLevelRow" class="hidden">Mes chapitres sont
-          <select id="docxLevel" onchange="docxSetLevel(this.value)" aria-label="Niveau de titre des chapitres"></select></label>
         <label class="hidden" id="docxTotalRow">Objectif total&nbsp;: <input type="number" id="docxTotal" min="1" inputmode="numeric" oninput="docxSetTotal(this.value)" /> pages
-          <span class="form-hint">(réparti, ajustable ligne par ligne)</span></label>
-        <label class="dx-pages">Ce document fait <input type="number" id="docxPages" min="1" max="99999" step="1" inputmode="numeric" oninput="docxSetPages(this.value)" aria-describedby="docxPagesHint" /> pages
-          <span class="form-hint" id="docxPagesHint"></span></label>
+          <span class="form-hint">(répartis entre vos parties, à ajuster ensuite)</span></label>
       </div>
+      <details class="docx-tips docx-more" id="docxMore">
+        <summary>Corriger le nombre de pages, ou les chapitres</summary>
+        <div class="docx-settings">
+          <label class="dx-pages">Ce document fait <input type="number" id="docxPages" min="1" max="99999" step="1" inputmode="numeric" oninput="docxSetPages(this.value)" aria-describedby="docxPagesHint" /> pages
+            <span class="form-hint" id="docxPagesHint"></span></label>
+          <label id="docxLevelRow" class="hidden">Mes chapitres sont
+            <select id="docxLevel" onchange="docxSetLevel(this.value)" aria-label="Niveau de titre des chapitres"></select></label>
+        </div>
+      </details>
       <div class="dx-list" id="docxRows"></div>
       <p class="docx-missing" id="docxMissing"></p>
+      <label class="check-row docx-keep hidden" id="docxKeepRow"><input type="checkbox" id="docxKeep" onchange="docxSetKeep(this.checked)" /> <span id="docxKeepLbl"></span></label>
       <div class="docx-count" id="docxCountRow">
         <label class="check-row"><input type="checkbox" id="docxCount" onchange="docxCountChanged(this.checked)" /> <span id="docxCountLbl"></span></label>
         <p class="form-hint" id="docxCountHint"></p>
       </div>
-      <p class="form-hint docx-next">Cet aperçu n'apparaît qu'une fois par document&nbsp;: vos choix sont retenus, les prochaines synchros se feront en un geste.</p>
+      <p class="form-hint docx-next">Cet aperçu n'apparaît qu'une fois par document, sauf grand changement&nbsp;: vos choix sont retenus.</p>
       <div class="modal-actions">
         <button class="btn btn-neutral" onclick="docxBack()" title="Ce n'est pas le bon document ? Choisissez-en un autre, liez un Google Doc ou collez votre texte.">Changer de document</button>
         <button class="btn btn-primary" id="docxApply" onclick="applyDocxImport()">Mettre à jour mon plan</button>
@@ -980,8 +998,20 @@
     <div class="share-preview" id="sharePreview"></div>
     <p class="share-words" id="shareWords"><button type="button" class="link-btn" onclick="otherWords()">Une autre phrase</button> <button type="button" class="link-btn" onclick="otherWords(false)" id="shareNoWords">Sans phrase</button></p>
     <p class="form-hint share-report hidden" id="sharePromo"><button type="button" class="link-btn" onclick="tellPromo()">Le dire à la promo</button></p>
-    <p class="form-hint share-report" id="shareReport"><button type="button" class="link-btn" onclick="closeModal('shareModal'); printReport()">Imprimer mon bilan</button> <span data-w="report">Un bilan d'une page, pour faire le point ou le montrer à qui vous relit</span>.</p>
+    <p class="form-hint share-report" id="shareReport"><button type="button" class="link-btn" onclick="closeModal('shareModal'); openReport()">Voir mon bilan</button> <span data-w="report">Un bilan d'une page, pour faire le point ou le montrer à qui vous relit</span>.</p>
     <div class="modal-actions" id="shareActions"></div>
+  </div>
+</div>
+
+<!-- Mon bilan : une page, à lire, à imprimer ou à envoyer (app.js, reportFacts) -->
+<div class="modal-overlay hidden" id="bilanModal" role="dialog" aria-modal="true" aria-labelledby="blTitle">
+  <div class="modal">
+    <h2 id="blTitle">Mon bilan</h2>
+    <div class="rp" id="bilanBody"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-neutral" onclick="printReport()">Imprimer, ou garder en PDF</button>
+      <button type="button" class="btn btn-primary" id="blSend" onclick="sendReport()">Copier</button>
+    </div>
   </div>
 </div>
 
@@ -1206,7 +1236,7 @@
       </details>
       <details class="help-q">
         <summary>Combien de pages écrire par jour&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
-        <p>Donnez votre date de rendu et cochez les jours où vous pouvez écrire&nbsp;: le Journal fait le calcul, et le refait chaque jour d'après ce que vous avez écrit.</p>
+        <p>Donnez votre date de rendu et cochez les jours où vous pouvez écrire&nbsp;: le Journal fait le calcul, et le refait chaque semaine d'après ce que vous avez écrit.</p>
         <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('due')">Calculer mes pages par jour</button></p>
       </details>
       <details class="help-q">
@@ -1215,13 +1245,19 @@
         <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('write')">Voir mes textes</button></p>
       </details>
       <details class="help-q">
+        <summary>Comment citer mes sources&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
+        <p>Ouvrez votre texte, puis choisissez «&nbsp;Insérer&nbsp;» et «&nbsp;Citer une source&nbsp;». Le Journal prend vos sources dans Zotero, un logiciel gratuit, et prépare la bibliographie.</p>
+        <p>Sans Zotero, choisissez «&nbsp;Note&nbsp;» et écrivez la référence vous-même.</p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('write')">Ouvrir un texte</button></p>
+      </details>
+      <details class="help-q">
         <summary>Et sur mon téléphone, ou un autre ordinateur&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
         <p>Connectez-vous avec la même adresse&nbsp;: votre plan, vos pages et les textes gardés dans votre compte vous y attendent.</p>
       </details>
       <details class="help-q">
         <summary>À quoi servent les défis&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
         <p>À écrire un peu chaque jour. Vous choisissez un temps, vous lancez le chrono, et votre série avance. C'est facultatif&nbsp;: le Journal compte vos pages sans eux.</p>
-        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('agenda')">Voir les défis</button></p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('defi')">Voir les défis</button></p>
       </details>
       <details class="help-q">
         <summary>Comment m'y mettre, ou m'y remettre&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
@@ -1236,7 +1272,7 @@
       <details class="help-q">
         <summary>Comment recevoir un rappel&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
         <p>Par l'agenda de votre téléphone. Envoyez-lui une fois vos séances et vos dates&nbsp;: il vous préviendra ensuite, même quand le Journal est fermé.</p>
-        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('reminder')">Envoyer vers mon agenda</button></p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('reminder')">Envoyer vers Google Agenda ou mon téléphone</button></p>
       </details>
       <details class="help-q">
         <summary>Qui peut lire ce que j'écris&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
@@ -1257,13 +1293,15 @@
       <div><dt>Qui répond de vos données</dt>
         <dd>David Puzos, qui tient le Journal (voir les <button type="button" class="link-btn" onclick="openLegal()">mentions légales</button>). Pour toute demande, écrivez sur Instagram, en bas de cette fenêtre.</dd></div>
       <div><dt>Ce qui est enregistré</dt>
-        <dd>Votre adresse email (pour vous connecter), et votre nom et votre photo Google si vous passez par Google, ce que vous rédigez (thèse, mémoire, livre…), les titres de votre plan, vos nombres de pages et de mots (pour chacun de vos projets), ce que vous mettez dans votre calendrier (échéance, séances, rendez-vous, pauses, notes), votre défi quotidien et les jours où il est réussi, les heures où vous avez écrit (quand vous lancez le chrono, écrivez ici ou que le Journal suit votre Google Doc en direct), et la date de votre dernière visite.</dd></div>
+        <dd>Votre adresse email (pour vous connecter), et votre nom et votre photo Google si vous passez par Google, ce que vous rédigez (thèse, mémoire, livre…), les titres de votre plan, vos nombres de pages et de mots (pour chacun de vos projets), ce que vous mettez dans votre calendrier (échéance, avec le point de départ qui sert à dire si vous êtes à l'heure, séances, rendez-vous, pauses, notes), votre défi quotidien et les jours où il est réussi, les heures où vous avez écrit (quand vous lancez le chrono, écrivez ici ou que le Journal suit votre Google Doc en direct), et la date de votre dernière visite.</dd></div>
       <div><dt>Où</dt>
         <dd>Le site est hébergé par GitHub Pages. Vos données sont chez Firebase, un service de Google, dans un espace rattaché à votre compte&nbsp;: aucun autre membre ne peut l'ouvrir. Comme sur tout site, les hébergeurs notent l'adresse IP des visiteurs, pour la sécurité. GitHub et Google sont des sociétés américaines&nbsp;: votre connexion, notamment, est traitée aux <span class="nw">États-Unis</span>, dans le cadre de protection reconnu par l'Union européenne (Data Privacy Framework).</dd></div>
       <div><dt>Les textes écrits ici</dt>
         <dd>L'éditeur est facultatif. Si vous l'utilisez, vos textes sont gardés dans votre compte&nbsp;: ils vous suivent d'un appareil à l'autre, avec leurs images et jusqu'à trente versions par chapitre. Vous pouvez à tout moment choisir de ne les garder que sur votre appareil («&nbsp;Écrire&nbsp;», sous la liste de vos textes)&nbsp;: ils ne sont alors envoyés nulle part. Ils servent à vous être rendus et à compter vos pages, à rien d'autre, et la promo ne les voit jamais. Comme dans tout service en ligne, la personne qui gère le Journal a un accès technique à ce qui est enregistré dans les comptes&nbsp;: elle ne lit pas vos textes, sauf si vous lui demandez de l'aide. Une image est réduite sur votre appareil, et le lieu ou la date qu'une photo garde en elle sont retirés. Un texte, une version ou un compte supprimés sont effacés de la base, avec leurs images.</dd></div>
       <div><dt>Votre document</dt>
         <dd>Fichier ou texte collé, il est lu sur votre appareil et n'est envoyé nulle part&nbsp;; un fichier reçu par le menu «&nbsp;Partager&nbsp;» est gardé sur l'appareil le temps d'être lu, puis effacé. Seuls son nom, vos titres, vos nombres de mots et de pages, et ce que vos dernières synchros ont changé sont gardés. Si vous liez un Google Doc ou un fichier Dropbox, votre navigateur le télécharge directement chez Google ou Dropbox, grâce au lien de partage que vous avez créé&nbsp;: il ne passe par aucun serveur du Journal. Ce lien (pour Google Docs, l'identifiant du document) est gardé avec votre compte, pour relire le document depuis vos autres appareils. Vous pouvez le délier à tout moment. Pendant une séance d'écriture, votre navigateur relit le texte de votre Google Doc toutes les dix secondes environ, toujours directement chez Google.</dd></div>
+      <div id="pvZotero"><dt>Zotero (facultatif)</dt>
+        <dd>Si vous reliez Zotero, vous créez vous-même sur zotero.org une clé qui permet seulement de lire votre bibliothèque&nbsp;: le Journal ne peut rien y changer. Cette clé est gardée sur cet appareil et, si vos textes sont gardés dans votre compte, dans votre compte aussi, pour vos autres appareils. Votre navigateur télécharge votre bibliothèque directement depuis api.zotero.org (Zotero, édité par la Corporation for Digital Scholarship, aux <span class="nw">États-Unis</span>), qui reçoit donc la clé et votre adresse IP. La copie de la bibliothèque reste sur cet appareil et la recherche s'y fait&nbsp;: ce que vous tapez pour chercher n'est envoyé à personne. Les références que vous citez sont copiées dans votre texte, avec de quoi les afficher et les exporter sans Zotero&nbsp;; elles le suivent dans vos exports et vos sauvegardes. Un document Word que vous importez garde aussi ses citations Zotero ou Mendeley, et les fiches citées. «&nbsp;Oublier Zotero&nbsp;» efface la clé, ici et dans votre compte, et la copie de la bibliothèque. Pour couper tout à fait le lien, sur tous vos appareils, <a href="https://www.zotero.org/settings/keys" target="_blank" rel="noopener noreferrer">supprimez aussi la clé sur zotero.org</a>. Supprimer votre compte efface la clé, et la copie de la bibliothèque sur cet appareil. Zotero est une marque de la Corporation for Digital Scholarship&nbsp;; le Journal n'y est pas affilié.</dd></div>
       <div><dt>La promo</dt>
         <dd>Elle est facultative, sous pseudonyme et réservée aux personnes de 15 ans ou plus. Si vous la rejoignez, les autres membres voient votre pseudonyme, votre type d'écrit, votre présentation, votre domaine et votre année si vous les indiquez, et ce que vous y laissez&nbsp;: publications, réponses, réactions, encouragements, abonnements. Si vous choisissez de montrer votre avancement, ils voient aussi votre pourcentage (celui du projet de votre choix si vous en avez plusieurs), vos pages de la semaine, vos jours de suite et votre calendrier de régularité. Si vous entrez dans un salon d'écriture, ou si vous vous inscrivez à un rendez-vous, ils voient que vous y êtes. Ils ne vous voient «&nbsp;en ligne&nbsp;» que si vous l'avez demandé, et cela s'arrête au même endroit. Jamais votre nom, votre adresse, votre titre, votre plan, vos textes ni vos notes privées. Votre fiche se consulte par son lien, même sans compte. Un signalement est lu par la personne qui gère le Journal, avec l'identifiant de votre compte. Vous pouvez supprimer chaque publication&nbsp;; quitter la promo supprime la fiche et tout ce que vous y avez laissé. Votre compte garde aussi, pour vous seul·e, les membres que vous avez masqués, vos rendez-vous d'écriture et les discussions où vous avez répondu, pour vous en montrer la suite.</dd></div>
       <div><dt>Sur votre appareil</dt>
@@ -1276,6 +1314,9 @@
         <dd>Ni publicité, ni revente de données, ni traceur publicitaire.</dd></div>
       <div><dt>Les photos</dt>
         <dd>Elles sont libres de droits, et servies par le Journal lui-même&nbsp;: Matthew Henry, Sarah Pflug, Farah et Thought Catalog (Burst), Candace McDaniel, Rawpixel et Artsy Crafty (Negative Space).</dd></div>
+      <!-- Exigé par leurs licences ; vérifié par tests/bib.test.mjs -->
+      <div><dt>Les citations</dt>
+        <dd>Elles sont mises en forme avec citeproc-js, ©&nbsp;2009-2019 Frank Bennett, licence CPAL&nbsp;1.0. Code source sous licence CPAL&nbsp;1.0&nbsp;: <a href="https://github.com/juris-m/citeproc-js" target="_blank" rel="noopener noreferrer">github.com/juris-m/citeproc-js</a>. Styles et langue&nbsp;: projet <a href="https://citationstyles.org" target="_blank" rel="noopener noreferrer">Citation Style Language</a> (citationstyles.org), licence <span class="nw">CC BY-SA 3.0</span>.</dd></div>
     </dl>
     <div class="pv-rights hidden" id="pvRights">
       <p class="menu-label">Vos données vous appartiennent</p>
@@ -1341,61 +1382,46 @@
 <!-- Quoi de neuf (affiché une fois après chaque mise à jour) -->
 <div class="modal-overlay hidden" id="whatsNewModal" role="dialog" aria-modal="true" aria-labelledby="wnTitle">
   <div class="modal modal-wide">
-    <img class="modal-photo" src="photos/defi.webp" alt="" width="1068" height="708" loading="lazy" decoding="async" />
-    <p class="kicker">Mise à jour</p>
-    <h2 id="wnTitle">Un défi par jour, si vous voulez</h2>
+    <img class="modal-photo" src="photos/ecrire.webp" alt="" width="900" height="600" loading="lazy" decoding="async" />
+    <h2 id="wnTitle">Un plan qui se change du bout du doigt</h2>
     <ol class="wn-list">
-      <li><b>«&nbsp;Défis&nbsp;» remplace «&nbsp;Agenda&nbsp;».</b> Un temps d'écriture par jour, de dix minutes à deux heures, un chrono, des pauses, une série. Votre calendrier est juste en dessous, avec tout ce que vous y aviez mis.</li>
-      <li><b>On écrit bien mieux sur un téléphone.</b> Le texte s'ouvre en grand, et les outils se posent au-dessus du clavier.</li>
-      <li><b>Finir à temps.</b> Touchez «&nbsp;Modifier&nbsp;» à côté de votre date, cochez vos jours&nbsp;: le Journal dit combien de pages écrire à chaque fois.</li>
-      <li id="wnTogether"><b>Écrire ensemble.</b> Dans la promo, ouvrez un salon ou entrez dans un autre&nbsp;: le même chrono, les mêmes pauses, chacun son texte.</li>
-      <li><b>Dans le menu.</b> «&nbsp;Méthodes d'écriture&nbsp;», pour les jours où l'on bloque, et «&nbsp;Mes projets&nbsp;», pour suivre un autre écrit.</li>
+      <li><b>«&nbsp;Modifier mon plan&nbsp;».</b> Ajouter au milieu, déplacer, renommer, découper&nbsp;: tout au même endroit, même sur un téléphone, avec un «&nbsp;−&nbsp;» et un «&nbsp;+&nbsp;» sur chaque ligne pour vos pages.</li>
+      <li><b>Un document mieux suivi.</b> Un chapitre renommé, déplacé ou découpé dans Word ou Google Docs garde sa place dans votre plan&nbsp;: ses pages ne comptent qu'une fois, et votre objectif ne bouge pas. Un fichier enregistré sous un autre nom («&nbsp;memoire_v2&nbsp;») continue le précédent.</li>
+      <li><b>Citer depuis Zotero.</b> Dans «&nbsp;Écrire&nbsp;», reliez votre bibliothèque une fois&nbsp;: vous cherchez une source, vous la citez avec sa page, et la bibliographie se fait toute seule.</li>
+      <li><b>Un agenda plus simple.</b> Vos jours d'écriture, vos rendez-vous, le chrono et le défi quotidien, sur une seule page.</li>
+      <li id="wnTogether"><b>Dans la promo.</b> Des rendez-vous pour écrire ensemble, ce soir ou chaque semaine. Il n'y a plus de classement&nbsp;: chacun son rythme.</li>
     </ol>
     <p class="form-hint wn-more">Vos chapitres, vos textes, vos notes et vos dates sont conservés.</p>
     <div class="modal-actions">
-      <button class="btn btn-primary" onclick="closeWhatsNew()">C'est parti</button>
+      <button class="btn btn-primary" onclick="closeModal('whatsNewModal')">Fermer</button>
     </div>
   </div>
 </div>
 
-<!-- Menu d'un chapitre ou d'une sous-partie (⋯) -->
-<div class="modal-overlay hidden" id="chapterMenuModal" role="dialog" aria-modal="true" aria-labelledby="cmTitle">
-  <div class="modal modal-sheet">
-    <h2 id="cmTitle" class="cm-title"></h2>
-    <div id="cmMain">
-    <p class="cm-due" id="cmDue"></p>
-    <div class="cm-order" id="cmOrder">
-      <button type="button" id="cmUp" onclick="chapterMenuMove(-1)"><svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg>Monter</button>
-      <span id="cmRank" aria-live="polite"></span>
-      <button type="button" id="cmDown" onclick="chapterMenuMove(1)">Descendre<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
+<!-- Modifier mon plan : la liste, et tout ce qu'on peut changer à une partie (planedit.js) -->
+<div class="modal-overlay hidden" id="planModal" role="dialog" aria-modal="true" aria-labelledby="peTitle">
+  <div class="modal pe">
+    <div class="pe-head">
+      <h2 id="peTitle">Modifier mon plan</h2>
+      <p class="pe-hint" id="peHint">Touchez une partie pour la changer.</p>
+      <p class="pe-note hidden" id="peNote"></p>
     </div>
-    <div id="cmReview">
-    <p class="menu-label">Où en est ce chapitre&nbsp;?</p>
-    <div class="cm-list">
-      <button type="button" class="cm-item" data-review="sent" onclick="chapterMenuDo('sent')"><svg class="ic" aria-hidden="true"><use href="#i-send"/></svg><span data-w="sentTo">Envoyé en relecture</span></button>
-      <button type="button" class="cm-item" data-review="revise" onclick="chapterMenuDo('revise')"><svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg><span>Retours reçus, à corriger</span></button>
-      <button type="button" class="cm-item" data-review="ok" onclick="chapterMenuDo('ok')"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Validé</span></button>
-      <button type="button" class="cm-item hidden" id="cmRemind" onclick="chapterMenuDo('remind')"><svg class="ic" aria-hidden="true"><use href="#i-mail"/></svg><span>Préparer un mail de relance</span></button>
-      <button type="button" class="cm-item cm-muted hidden" id="cmClear" onclick="chapterMenuDo('clear')"><svg class="ic" aria-hidden="true"><use href="#i-undo"/></svg><span>Retirer ce statut</span></button>
-    </div>
-    </div>
-    <div class="cm-list cm-sep">
-      <button type="button" class="cm-item" id="cmWrite" onclick="chapterMenuDo('write')"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg><span>Ouvrir son texte dans l'éditeur</span></button>
-      <button type="button" class="cm-item" onclick="chapterMenuDo('rename')"><svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg><span>Renommer</span></button>
-      <button type="button" class="cm-item" id="cmAddSs" onclick="chapterMenuDo('addss')"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg><span>Découper en sous-parties</span></button>
-      <button type="button" class="cm-item cm-danger" onclick="chapterMenuDo('delete')"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg><span id="cmDelT">Supprimer ce chapitre</span></button>
-    </div>
-    <div class="modal-actions">
-      <button class="btn btn-neutral" onclick="closeModal('chapterMenuModal')">Fermer</button>
-    </div>
-    </div>
-    <!-- Avant de retirer du plan une partie qui a des pages : ce que cela change, et deux boutons -->
-    <div id="cmSure" class="hidden">
-      <p class="cm-sure-d" id="cmSureD"></p>
-      <div class="modal-actions">
-        <button type="button" class="btn btn-neutral" id="cmSureNo" aria-describedby="cmSureD" onclick="closeModal('chapterMenuModal')">Annuler</button>
-        <button type="button" class="btn btn-neutral danger" id="cmSureGo" onclick="chapterMenuDo('sure')">Supprimer</button>
+    <ol class="pe-list" id="peList"></ol>
+    <button type="button" class="pe-add" id="peAdd" data-pe="add"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg><span>Ajouter une partie</span></button>
+    <p class="pe-more" id="peMore">
+      <button type="button" class="link-btn" data-pe="paste">Coller un plan</button>
+      <button type="button" class="link-btn" data-pe="template">Ajouter un modèle de plan</button>
+    </p>
+    <p class="visually-hidden" id="peSay" aria-live="polite"></p>
+    <!-- Le total reste sous les yeux ; ce qu'un changement lui fait s'y lit aussitôt -->
+    <div class="modal-actions" id="peFoot">
+      <div class="pe-load">
+        <p class="pe-sum" id="peSum" role="status"></p>
+        <button type="button" class="btn btn-neutral hidden" id="peKeep" data-pe="hold">Garder le total</button>
+        <p class="pe-pace hidden" id="pePace" role="status"></p>
       </div>
+      <button type="button" class="btn btn-neutral" id="peUndo" data-pe="undo" disabled><svg class="ic ic-sm" aria-hidden="true"><use href="#i-undo"/></svg>Annuler</button>
+      <button type="button" class="btn btn-primary" id="peDone" data-pe="done">Terminé</button>
     </div>
   </div>
 </div>
@@ -1487,7 +1513,7 @@
       if (n >= 2) return;
       sessionStorage.setItem('jdb_heal', String(n + 1));
     } catch (e) { return; }
-    var files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'live.js', 'agenda.js', 'rendu.js', 'ics.js'];
+    var files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'live.js', 'agenda.js', 'rendu.js', 'plan.js', 'planedit.js', 'parties.js', 'ics.js'];
     Promise.all(files.map(function (u) { return fetch(u, { cache: 'reload' }).catch(function () {}); }))
       .then(function () { location.reload(); });
   });
