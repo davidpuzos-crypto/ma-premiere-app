@@ -2973,7 +2973,7 @@ function pagesCtlHTML(leafId, chId, ssId, written, target) {
              onfocus="pagesFocus(this)" onblur="pagesBlur(this)" onchange="pagesDone('${leafId}')" oninput="if(pagesOk(this)){${onW}}" title="Pages rédigées" aria-label="Pages rédigées" />
       <span class="pg-sep">/</span>
       <input type="number" class="target-input" ${size(target || 0)} value="${target || 0}" min="1" inputmode="numeric"
-             onfocus="this.select()" oninput="${onT}" title="Objectif de pages (modifiable)" aria-label="Objectif de pages" />
+             oninput="${onT}" title="Objectif de pages (modifiable)" aria-label="Objectif de pages" />
       <span class="pg-unit">p.</span>
     </span>`;
 }
@@ -2990,7 +2990,6 @@ function pagesOk(el) {
 function pagesFocus(el) {
   const leaf = leafSections().find(l => 'win-' + l.id === el.id);
   if (leaf) startTyping(leaf);
-  el.select();
 }
 function pagesBlur(el) {
   const leaf = leafSections().find(l => 'win-' + l.id === el.id);
@@ -4066,6 +4065,20 @@ function openModal(id) {
   box.focus({ preventScroll: true });
 }
 
+/* Un nombre que l'on touche se remplace : tout est sélectionné, sinon le premier chiffre tapé s'ajoute aux autres. Au téléphone,
+   le doigt pose le curseur après l'arrivée du focus : on sélectionne donc encore une fois, après lui. Un second toucher place le curseur. */
+let _numAt = 0;
+const isNumField = el => el instanceof HTMLInputElement && ['numeric', 'decimal'].includes(el.inputMode);
+document.addEventListener('focusin', e => { if (isNumField(e.target)) { _numAt = performance.now(); e.target.select(); } });
+document.addEventListener('click', e => {
+  const el = e.target;
+  if (!isNumField(el) || performance.now() - _numAt > 700) return;
+  _numAt = 0;
+  const { value } = el;
+  el.select();
+  setTimeout(() => { if (document.activeElement === el && el.value === value) el.select(); }, 0);
+});
+
 /** Un volet qu'on ouvre dans une fenêtre se montre en entier : rien à faire défiler pour lire la réponse. */
 document.addEventListener('click', e => {
   const s = e.target.closest && e.target.closest('.modal summary');
@@ -4348,15 +4361,18 @@ function setLogKind(kind) {
   });
 }
 
-/** Le jour noté : 0 (aujourd'hui), -1 (hier), ou une date. Un jour plus ancien s'affiche en toutes lettres. */
+/** Le jour noté : 0 (aujourd'hui), -1 (hier), ou une date, jamais à venir. Un jour plus ancien se nomme là où on l'a choisi. */
 function setLogDay(d) {
+  if (isDayKey(d) && d < '2000') return;      // au clavier, l'année s'écrit chiffre après chiffre
   const today = todayKey();
-  _logDay = isDayKey(d) ? d : addDays(today, Number(d) === -1 ? -1 : 0);
+  _logDay = isDayKey(d) ? (d > today ? today : d) : addDays(today, Number(d) === -1 ? -1 : 0);
   const old = _logDay < addDays(today, -1);
-  document.getElementById('logDaySeg').classList.toggle('hidden', old);
-  document.getElementById('logDayOther').classList.toggle('hidden', !old);
-  if (old) setText('logDayOther', capFirst(fmtDateLong(_logDay)));
-  document.querySelectorAll('#logDaySeg .seg-btn').forEach(b => {
+  const date = document.getElementById('logDate');
+  date.max = today;
+  date.value = old ? _logDay : '';
+  date.parentElement.classList.toggle('active', old);
+  setText('logDayOther', old ? frDate(_logDay, { weekday: 'short', day: 'numeric', month: 'short', ...(_logDay < addDays(today, -300) ? { year: 'numeric' } : {}) }) : 'Autre jour');
+  document.querySelectorAll('#logDaySeg button').forEach(b => {
     const on = addDays(today, Number(b.dataset.day)) === _logDay;
     b.classList.toggle('active', on);
     b.setAttribute('aria-pressed', String(on));
@@ -4409,13 +4425,20 @@ function putJoker(day) {
     { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Joker repris.') } });
 }
 
-/** Par demi-pages. Sous zéro, on retire : jusqu'aux pages qu'a cette partie, sans toucher à celles qui viennent de son texte. */
+/** Le calendrier du navigateur s'ouvre au premier toucher, même à la souris. */
+function pickDate(el) { try { el.showPicker(); } catch (e) { /* le navigateur s'en charge */ } }
+
+/**
+ * Par pages entières ; entre une page et zéro, il y a la demi-page. Sous zéro, on retire : jusqu'aux pages qu'a cette partie,
+ * sans toucher à celles qui viennent de son texte.
+ */
 function stepLog(d) {
   const el = document.getElementById('logPages');
   const leaf = logLeaf();
   const floor = leaf ? leafFloor(leaf) : 0;
   const least = leaf ? tenth(floor - ((leaf.ss || leaf.ch).writtenPages || 0)) : 0;
-  const v = Math.max(least, tenth(pagesSigned(el.value) + d));
+  const was = pagesSigned(el.value);
+  const v = Math.max(least, d > 0 ? (was < 0 ? Math.min(0, tenth(was + 1)) : was < 1 ? 1 : tenth(was + 1)) : was > 1 ? tenth(was - 1) : was > 0.5 ? 0.5 : was > 0 ? 0 : tenth(was - 1));
   if (d < 0 && v === least && floor > 0) floorToast(floor);
   el.value = (v < 0 ? '−' : '') + pagesField(Math.abs(v));
   logHint();
@@ -9282,7 +9305,7 @@ Object.assign(window, {
   // Pages
   stepPages, stepChapter, pagesTap, pagesOk, pagesFocus, pagesBlur, pagesDone, pagesAnswer, wasYesterday, keepObTotal, updateWritten, updateTarget, updateChWritten, updateChTarget,
   // Journal
-  openLogModal, setLogDay, toggleLogMode, setLogKind, useJoker, stepLog, logHint, saveLog,
+  openLogModal, setLogDay, pickDate, toggleLogMode, setLogKind, useJoker, stepLog, logHint, saveLog,
   // Agenda, textes
   openAgenda, openNextDate, openText, openChrono, openNext, openMethods,
   // Synchro Word

@@ -646,7 +646,7 @@ export function createPlanEdit(ctx) {
     } else if (t.classList.contains('pe-have')) shares([...box.querySelectorAll('.pe-have')].indexOf(t));
   });
   box.addEventListener('focusin', e => {
-    if (e.target.classList.contains('pe-have')) { base = have.slice(); e.target.select(); }
+    if (e.target.classList.contains('pe-have')) base = have.slice();
     if (screenNow().kb) requestAnimationFrame(fit);
   });
   box.addEventListener('change', e => {

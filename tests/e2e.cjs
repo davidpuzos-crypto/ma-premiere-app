@@ -590,9 +590,9 @@ async function begin(page, type, way) {
     await page.waitForSelector('#logModal:not(.hidden)');
     assert.deepEqual(await page.$$eval('#logSection optgroup', els => els.map(g => [g.label, [...g.children].map(o => o.textContent)])), [['Revue de la littérature', ['2.1 Contexte', '2.2 Débats']]]);
     await page.selectOption('#logSection', 's2');
-    await page.click('#logModal .stepper button >> nth=1');
-    assert.equal(await page.inputValue('#logPages'), '1,5', 'par demi-pages');
-    await page.click('#logModal .stepper button >> nth=1');
+    const steps = [];
+    for (const i of [1, 0, 0, 0, 1, 1]) { await page.click(`#logModal .stepper button >> nth=${i}`); steps.push(await page.inputValue('#logPages')); }
+    assert.deepEqual(steps, ['2', '1', '0,5', '0', '1', '2'], 'par pages entières ; entre une page et zéro, la demi-page');
     assert.match(await page.textContent('#logHintTxt'), /^«\s2\.2 Débats\s» passera de \d+ à \d+ pages\.$/, 'ce que l\'enregistrement va changer');
     await page.click('#logDaySeg >> text=Hier');
     await page.fill('#logNote', 'Bonne séance à la BU');
@@ -2172,7 +2172,7 @@ async function begin(page, type, way) {
     await page.click(cell('2026-12-11'));
     await page.click('#agDay >> text=Compléter ce jour');
     await page.waitForSelector('#logModal:not(.hidden)');
-    assert.deepEqual([await text('#logDayOther'), await page.inputValue('#logPages'), await page.isVisible('#logDaySeg')], ['Vendredi 11 décembre', '0', false]);
+    assert.deepEqual([await text('#logDaySeg .active'), await page.inputValue('#logPages')], ['ven. 11 déc.', '0']);
     await page.fill('#logPages', '2');
     await page.fill('#logNote', 'Oublié de noter.');
     await page.click('#logModal .btn-primary');
@@ -13168,11 +13168,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.tap('.toast .toast-act >> text=Annuler');
     assert.deepEqual((await last()).chapters.map(c => c.targetPages), [20, 60, 40]);
 
-    // 2. « J'ai écrit » : par demi-pages, on voit d'avance ce que cela change ; l'enregistrement s'annule
+    // 2. « J'ai écrit » : on voit d'avance ce que cela change ; l'enregistrement s'annule
     await page.tap('#tdCap');
     await page.waitForSelector('#logModal:not(.hidden)');
-    await page.tap('#logModal .stepper button >> nth=1');
-    assert.equal(await page.inputValue('#logPages'), '1,5');
+    await page.tap('#logPages');
+    await page.keyboard.type('1,5');
+    assert.equal(await page.inputValue('#logPages'), '1,5', 'le nombre touché se remplace');
     assert.equal(await plain('#logHintTxt'), '« Méthode » passera de 12 à 13,5 pages.');
     await page.tap('#logModal >> text=Enregistrer');
     await toastSeen(page, /^\+1,5\spage notée/);
@@ -13244,6 +13245,53 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('Au doigt : un nombre touché se remplace, le toucher suivant y pose le curseur ; « J\'ai écrit » pour un autre jour', async () => {
+    const uid = 'u_nombres';
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'nombres@example.com' }, store: { [`users/${uid}/thesis/main`]: shelfPlan(12) }, viewport: { width: 390, height: 780 }, touch: true });
+    await page.goto(BASE);
+    await page.waitForSelector('#tdPrimary');
+    const type = async (sel, keys) => { await page.tap(sel); await page.waitForTimeout(30); await page.keyboard.type(keys); return page.inputValue(sel); };
+    // La fenêtre « J'ai écrit », le total, « Modifier mon plan », la liste : partout la même règle
+    await page.tap('#tdCap');
+    await page.waitForSelector('#logModal:not(.hidden)');
+    assert.equal(await type('#logPages', '2'), '2');
+    await page.waitForTimeout(750);
+    await page.tap('#logPages');                                       // déjà ouvert : le curseur se pose, rien n'est plus sélectionné
+    await page.keyboard.press('End');
+    await page.keyboard.type(',5');
+    assert.equal(await page.inputValue('#logPages'), '2,5');
+    // Un autre jour que hier : son nom s'affiche à la place du mot, et la page y est notée
+    const day = addDays(TODAY, -6);
+    assert.equal(await plain(page, '#logDaySeg'), 'Aujourd\'hui Hier Autre jour');
+    await page.fill('#logDate', day);
+    const name = new Date(`${day}T12:00:00`).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }).replace(/(^|\s)1(?=\s)/, '$11er');
+    assert.equal(await plain(page, '#logDaySeg .active'), name);
+    await page.screenshot({ path: path.join(SHOTS, 'jai-ecrit-autre-jour.png') });
+    await page.tap('#logModal >> text=Enregistrer');
+    await page.waitForSelector('#logModal', { state: 'hidden' });
+    await flush(page);
+    let d = await docOf(page, uid);
+    assert.deepEqual([d.activity[day], (d.activity || {})[TODAY] || 0], [2.5, 0]);
+    await page.tap('#sTotalBtn');
+    await page.waitForSelector('#totalInput');
+    assert.equal(await type('#totalInput', '150'), '150');
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => window.openPlanEdit('c1'));
+    await page.waitForSelector('#peTarget');
+    assert.equal(await type('#peTarget', '24'), '24');
+    await page.tap('#peDone');
+    await page.waitForSelector('#planModal', { state: 'hidden' });
+    assert.equal(await type('#ch-c3 .target-input', '45'), '45');
+    assert.equal(await type('#ch-c3 .pages-input', '3'), '3');
+    await page.keyboard.press('Enter');
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.deepEqual(d.chapters.map(c => c.targetPages), [24, 60, 45]);
+    assert.equal(d.chapters[2].writtenPages, 3);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Corriger : un seul endroit pour la journée et le plan, des pages à retirer, un document plus court prévient', async () => {
     const uid = 'u_corr';
     const part = (id, title, targetPages, writtenPages) => ({ id, title, expanded: false, targetPages, writtenPages, subsections: [] });
@@ -13280,7 +13328,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await backHome(page);
     await page.tap('#tdCap');
     await page.waitForSelector('#logModal:not(.hidden)');
-    for (let i = 0; i < 4; i++) await page.tap('#logModal .stepper button >> nth=0');
+    for (let i = 0; i < 3; i++) await page.tap('#logModal .stepper button >> nth=0');
     assert.equal(await page.inputValue('#logPages'), '−1');
     assert.deepEqual([await plain('#logTitle'), await plain('#logPagesLbl')], ['Retirer des pages', 'Pages à retirer']);
     assert.equal(await plain('#logHintTxt'), '« Discussion » passera de 6 à 5 pages, et aujourd\'hui de 2 à 1.');

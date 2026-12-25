@@ -741,10 +741,10 @@
         <div class="form-group">
           <label class="form-label" for="logPages" id="logPagesLbl">Pages à ajouter</label>
           <div class="stepper">
-            <button type="button" onclick="stepLog(-0.5)" aria-label="Une demi-page de moins">−</button>
-            <input type="text" id="logPages" value="1" inputmode="decimal" autocomplete="off" onfocus="this.select()"
+            <button type="button" onclick="stepLog(-1)" aria-label="Moins de pages">−</button>
+            <input type="text" id="logPages" value="1" inputmode="decimal" autocomplete="off"
                    oninput="logHint()" onkeydown="if(event.key==='Enter') saveLog()" aria-describedby="logHintTxt" />
-            <button type="button" onclick="stepLog(0.5)" aria-label="Une demi-page de plus">+</button>
+            <button type="button" onclick="stepLog(1)" aria-label="Une page de plus">+</button>
           </div>
           <p class="form-hint" id="logHintTxt" aria-live="polite"></p>
         </div>
@@ -757,8 +757,8 @@
       <div class="seg" id="logDaySeg" role="group" aria-label="Jour">
         <button type="button" class="seg-btn active" data-day="0" onclick="setLogDay(0)">Aujourd'hui</button>
         <button type="button" class="seg-btn" data-day="-1" onclick="setLogDay(-1)">Hier</button>
+        <label class="seg-btn seg-date"><span id="logDayOther">Autre jour</span><input type="date" id="logDate" aria-label="Un autre jour" onclick="pickDate(this)" onchange="setLogDay(this.value)" /></label>
       </div>
-      <p class="log-day hidden" id="logDayOther"></p>
       <div class="form-group">
         <label class="form-label" for="logNote"><span id="logNoteLbl">Une note pour mon journal</span> <span class="opt">(facultatif)</span></label>
         <textarea id="logNote" class="form-control" rows="2" maxlength="240"
