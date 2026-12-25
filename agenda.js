@@ -462,7 +462,7 @@ export function createAgenda(ctx) {
       : c.past ? '<button type="button" class="btn btn-neutral btn-block" data-ag="log">Compléter ce jour</button>' : '';
 
     return `<div class="card-head">${dayTitle(k)}</div>
-      ${rows.length ? `<ul class="ag-list">${rows.join('')}</ul>` : `<p class="ag-empty">${future || c.today ? 'Rien de prévu.' : 'Rien de noté ce jour-là.'}</p>`}
+      ${rows.length ? `<ul class="ag-list">${rows.join('')}</ul>` : `<p class="ag-empty">${c.today && ctx.todaySaid() ? esc(typo(ctx.todaySaid())) : future || c.today ? 'Rien de prévu.' : 'Rien de noté ce jour-là.'}</p>`}
       ${main || acts.length ? `<div class="ag-acts">${main}${acts.join('')}</div>` : ''}`;
   }
 

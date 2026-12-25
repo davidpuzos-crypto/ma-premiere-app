@@ -1905,6 +1905,7 @@ function nextWriting(today) {
 }
 
 /** La journée en une phrase, la semaine en cases. Redessinées seules pendant une séance en direct. */
+let _todaySaid = '';        // la même phrase dans l'agenda, quand rien d'autre n'est prévu ce jour-là
 function renderTodayFigures(fc) {
   const today = todayKey();
   // Pages écrites : ce qu'on a coupé le même jour ne les efface pas. Pendant une séance suivie en direct, s'y
@@ -1927,6 +1928,7 @@ function renderTodayFigures(fc) {
     joker: jokerOn(state, today), other: other ? kindName(other.k) : '',
     full: aimsPages() && !!fc.week && !rest && fc.week.today === 0, idle: idleDays(today),
   });
+  _todaySaid = say.main;
   setText('tdSay', typo(say.main));
   document.getElementById('tdSay').classList.toggle('ok', say.ok);
   const stale = say.ok || over ? 0 : staleSyncDays(today);
@@ -3977,6 +3979,7 @@ const agenda = createAgenda({
     if (act.read) return { label: 'Noter autre chose', icon: '', go: () => openLogModal('other') };
     return act.label === '+1 page' ? { label: 'Noter mes pages', icon: '', go: () => openLogModal('write') } : { ...act, go: primaryAction };
   },
+  todaySaid: () => _todaySaid,
   log(mode, day, note) { openLogModal(mode, day); if (note) document.getElementById('logNote').focus({ preventScroll: true }); },
   due: () => openDue(),
   // Mes rendez-vous d'écriture avec la promo ; go(id) : y entrer si c'est l'heure, sinon voir qui y vient
@@ -7352,6 +7355,7 @@ function loadWriter() {
       blank: planBlank, begun: writerBegun, aims: writerAims, aim: writerAim,
       dropBlank() { if (planBlank()) state.chapters = []; },
       addChapter: writerAddChapter, likelyPages, renameChapter: writerRenameChapter,
+      atWork: () => { const l = currentLeaf(); return l ? l.ch.id : ''; },
       renameSub: writerRenameSub, titlesMet: writerTitlesMet, orderMet: writerOrderMet,
       online: () => navigator.onLine !== false,
       ui: { esc, fmt1, fmtInt, toast, openModal, closeModal, icon, downloadBlob },

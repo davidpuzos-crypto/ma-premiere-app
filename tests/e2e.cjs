@@ -8671,13 +8671,18 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const store = { 'users/u_ph2/thesis/main': V1_DOC };
     const board = await look({ user: { uid: 'u_ph2', email: 'ph2@example.com' }, store }, async p => {
       await p.waitForSelector('.chapter-card');
+      // L'éditeur propose le chapitre où en est le travail, celui de la partie que vise « +1 page »
+      assert.match(await plain(p, '#tdCap'), /^sur « 2\.2 Débats »/);
+      const say = await plain(p, '#tdSay');
       await p.evaluate(() => document.querySelector('.footnote').scrollIntoView());
       await p.waitForFunction(() => document.querySelector('.footnote img').naturalWidth > 0);
       await p.click('.sidebar [data-view="write"]');
       await p.waitForSelector('.lib-go');
-      assert.match((await p.textContent('.lib-go')).replace(/\s+/g, ' '), /Commencer ?Introduction Générale/);
+      assert.match(await plain(p, '.lib-go'), /^Écrire ?Revue de la littérature/);
+      assert.match(await plain(p, '.lib-row:has-text("Revue de la littérature") .lib-m'), /^\d+(,\d)? pages écrites ailleurs$/);
       await p.click('.sidebar [data-view="agenda"]');
       await p.waitForFunction(() => document.querySelector('#dfHero img').naturalWidth > 0);
+      assert.equal(await plain(p, '#agDay .ag-empty'), say, 'rien d\'autre de prévu : l\'agenda dit la même chose que le tableau de bord');
     });
     assert.deepEqual([...new Set(board)].sort(), ['defi.webp', 'ecrire.webp', 'jour.webp']);
     // Sans les photos (réseau coupé, blocage) : les blocs gardent leur fond, le texte et les gestes restent

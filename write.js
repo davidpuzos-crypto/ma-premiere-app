@@ -1373,10 +1373,12 @@ export function createWriter(host) {
     const ids = new Set(list.map(c => c.id));
     orphans = [...all.values()].filter(r => !ids.has(r.ch) && filled(r) && ID_RE.test(r.ch) && !(host.away && host.away(r.ch)));
     const last = latest(all);
+    // Rien d'écrit ici : on propose la partie où en est le travail, la même que sur le tableau de bord
+    const first = Math.max(0, list.findIndex(ch => ch.id === host.atWork()));
     // Sur un appareil neuf, les textes sont encore dans le compte : ne pas laisser croire qu'il n'y en a pas
     const nothing = syncing ? 'Recherche dans votre compte…' : conf().store === 'account' && !host.online() ? 'Pas de texte sur cet appareil (hors connexion)' : 'Pas encore de texte';
     // Un chapitre compté ailleurs (document suivi, pages notées à la main) n'est pas un chapitre vide
-    const none = ch => (planPages(ch) >= 0.05 && !syncing ? `${pagesText(planPages(ch))} ${!tracking() && host.linked() ? 'dans votre document' : 'au plan, pas de texte ici'}` : nothing);
+    const none = ch => (planPages(ch) >= 0.05 && !syncing ? `${pagesText(planPages(ch))} ${!tracking() && host.linked() ? 'dans votre document' : `écrite${planPages(ch) >= 1.95 ? 's' : ''} ailleurs`}` : nothing);
     const row = (ch, i) => {
       const r = recs[i];
       const n = filled(r) ? (r.vers || []).length : 0;
@@ -1405,7 +1407,7 @@ export function createWriter(host) {
             <button type="button" class="wr-btn" onclick="writeDo('orphanDrop', ${i})" aria-label="Supprimer ce texte" title="Supprimer">${icon('trash')}</button></li>`).join('')}</ul></div>` : ''}
         </div>
         <div class="col-side">
-          ${last ? goTile('Reprendre', last.title, "'resume'") : !syncing && list.length ? goTile('Commencer', list[0].title, "'open', 0") : ''}
+          ${last ? goTile('Reprendre', last.title, "'resume'") : !syncing && list.length ? goTile('Écrire', list[first].title, `'open', ${first}`) : ''}
           ${conf().store ? `<ul class="lib-info">
             <li>Mes textes sont gardés <strong>${conf().store === 'account' ? 'dans mon compte' : 'sur cet appareil seulement'}</strong>. <button type="button" class="link-btn" onclick="writeDo('store')">Changer</button></li>
             <li>Mes pages viennent de <strong>${esc(sourceText())}</strong>. <button type="button" class="link-btn" onclick="writeDo('source')">Changer</button></li>
