@@ -2156,6 +2156,7 @@ console.log('live.js : suivi en direct OK');
   assert.equal(Wk.wordsFor('memoire').dl.n, 'rendu');
   assert.equal(Wk.wordsFor('rapport').reader.my, 'mon tuteur ou ma tutrice');
   assert.equal(Wk.wordsFor('livre').dl.the, 'l\'échéance');
+  assert.equal(Wk.wordsFor('livre').report, 'Pour qui vous relit');
 
   // Activités : la thèse garde sa liste, à l'identique ; les autres ont la leur, sans genre inconnu de core.js
   assert.deepEqual(Wk.kindChoices('these', C.ENTRY_KINDS).map(x => x[1]),

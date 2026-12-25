@@ -2315,6 +2315,13 @@ async function begin(page, type, way) {
     await page.waitForSelector('#sharePreview img.story', { timeout: 25000 });
     assert.deepEqual(await size(), [1080, 1920]);
     await page.click('#shareModal', { position: { x: 5, y: 5 } });
+    // Pour la personne qui encadre, une image ne suffit pas : une ligne mène au bilan
+    await page.click('#mobileMenu >> text=Partager mon avancée');
+    assert.equal((await page.textContent('#shareReport')).replace(/\u00A0/g, ' '), 'Pour votre direction, « Mon bilan » est plus clair.');
+    await page.click('#shareReport button');
+    await page.waitForSelector('#bilanModal:not(.hidden)');
+    assert.equal(await page.isVisible('#shareModal'), false);
+    await page.keyboard.press('Escape');
     await openAgenda(page);
     await page.click('#agTools [data-ag="export"]');
     await page.waitForSelector('#calendarModal:not(.hidden)');
@@ -5764,6 +5771,111 @@ async function begin(page, type, way) {
     const words = SENT.trim().split(/\s+/).length * 3;
     for (const [title, n] of kept) near(n, { Introduction: 14, 'Revue de la littérature': 24, Méthodologie: 0 }[title] * words, title === 'Revue de la littérature' ? 12 : 4, title);
     await third.ctx.close();
+  });
+
+  await test('Éditeur : « Envoyer à quelqu\'un » et « Imprimer », dans les trois points ; le fichier part du téléphone, ou se télécharge ; un seul texte, rien à choisir', async () => {
+    const plan = { ...ED_PLAN(), author: 'Camille Roux' };
+    plan.writer = { store: 'account', dev: '', on: true, asked: true, typo: true, layout: {}, own: { c1: true, c2: true } };
+    const text = (title, ...content) => ({ v: 1, body: JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content }] }), w: 3, c: 14, at: Date.now() - 864e5, rev: 1, dev: 'x', title, vers: [] });
+    const texts = uid => ({ [`users/${uid}/texts/c1`]: text('Introduction', { type: 'text', text: 'Le pont tient.' }, { type: 'footnote', content: [{ type: 'text', text: 'Cote 12.' }] }), [`users/${uid}/texts/c2`]: text('Revue de la littérature', { type: 'text', text: 'Les livres aussi.' }) });
+    /** La fenêtre : son titre, ce qu'elle dit, son bouton ; les formats n'y sont pas. */
+    const says = async page => {
+      await page.waitForSelector('#wrExpModal:not(.hidden)');
+      assert.equal(await page.isVisible('#wrExpForms') || await page.isVisible('#wrExpMore'), false);
+      return page.evaluate(() => ['wrExpH', 'wrExpHow', 'wrExpGo'].map(id => document.getElementById(id).textContent));
+    };
+    const loaded = async (page, act) => { const [dl] = await Promise.all([page.waitForEvent('download'), act()]); return dl.suggestedFilename(); };
+    const open = async (opts, uid, p) => {
+      const { ctx, page } = await newPage(browser, { ...opts, user: { uid, email: `${uid}@example.com` }, store: { [`users/${uid}/thesis/main`]: p, ...texts(uid) } });
+      // Le menu d'envoi : __no est le nom de l'erreur qu'il rend, __late dit que le geste est déjà loin
+      await ctx.addInitScript(phone => {
+        window.__sent = [];
+        window.print = () => { window.__paper = [document.title, document.querySelectorAll('#wrPrint .chapitre').length]; };
+        if (!phone) return;
+        navigator.canShare = () => true;
+        navigator.share = async d => { if (window.__no) throw new DOMException('non', window.__no); window.__sent.push(...d.files.map(f => [f.name, f.size > 3000])); };
+        Object.defineProperty(navigator, 'userActivation', { get: () => ({ isActive: !window.__late }) });
+      }, !!opts.touch);
+      await page.goto(BASE);
+      await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading)');
+      await page.click('.tabbar [data-view="write"], .sidebar [data-view="write"]:visible');
+      await edOpen(page);
+      await edReady(page);
+      return { ctx, page };
+    };
+    const NO_NUM = 'Le sommaire sera sans numéros de page.';
+
+    // 1. Au téléphone : le menu d'envoi. Refermé sans envoyer, il ne se passe rien ; refusé (Chrome sur Android ne prend pas les .docx), le fichier est téléchargé et l'on dit quoi en faire
+    const tel = async () => {
+      const { ctx, page } = await open({ viewport: { width: 390, height: 844 }, touch: true }, 'u_ed_env_t', plan);
+      const set = (k, v) => page.evaluate(([a, b]) => { window[a] = b; }, [k, v]);
+      await edMenu(page, 'Envoyer à quelqu');
+      assert.deepEqual(await says(page), ['Envoyer à quelqu\'un', 'Un fichier Word, à joindre à un message.', 'Envoyer']);
+      await set('__no', 'AbortError');
+      await page.tap('#wrExpGo');
+      await page.waitForTimeout(700);
+      assert.ok(await page.isVisible('#wrExpModal'), 'on a refermé le menu d\'envoi : la fenêtre attend');
+      assert.deepEqual([await page.evaluate(() => window.__sent), await toasts(page)], [[], []]);
+      await set('__no', '');
+      await page.screenshot({ path: path.join(SHOTS, 'editeur-envoyer.png') });
+      await page.tap('#wrExpGo');
+      await page.waitForSelector('#wrExpModal', { state: 'hidden' });
+      assert.deepEqual([await page.evaluate(() => window.__sent.splice(0)), await toasts(page)], [[['Introduction.docx', true]], []]);
+      // Tous les textes ; le fichier a été long à faire : il est téléchargé, et un second geste l'envoie
+      await edMenu(page, 'Envoyer à quelqu');
+      await page.check('#wrExpModal input[value="all"]');
+      await page.waitForFunction(() => document.getElementById('wrExpCover').checked);
+      await set('__late', true);
+      assert.equal(await loaded(page, () => page.tap('#wrExpGo')), 'These sur les ponts.docx');
+      await toastSeen(page, /These sur les ponts\.docx.» est dans vos téléchargements\./);
+      await set('__late', false);
+      await page.tap('.toast >> text=L\'envoyer');
+      await page.waitForFunction(() => window.__sent.length);
+      assert.deepEqual(await page.evaluate(() => window.__sent.splice(0)), [['These sur les ponts.docx', true]]);
+      await set('__no', 'NotAllowedError');
+      await edMenu(page, 'Envoyer à quelqu');
+      assert.equal(await loaded(page, () => page.tap('#wrExpGo')), 'Introduction.docx');
+      await toastSeen(page, /Introduction\.docx.» est dans vos téléchargements\. Joignez-le à un message\.$/);
+      assert.equal(await page.locator('.toast-act').count(), 0, 'on ne propose pas ce que ce téléphone refuse');
+      await edMenu(page, 'Envoyer à quelqu');
+      assert.equal((await says(page))[2], 'Télécharger');
+      await page.tap('#wrExpModal >> text=Fermer');
+      // Imprimer : on dit ce que le papier n'aura pas
+      await edMenu(page, 'Imprimer');
+      await page.waitForFunction(() => document.getElementById('wrExpHow').textContent);
+      assert.deepEqual(await says(page), ['Imprimer', 'Les notes seront en fin de chapitre.', 'Imprimer']);
+      await page.check('#wrExpModal input[value="all"]');
+      assert.equal((await says(page))[1], `Les notes seront en fin de chapitre. ${NO_NUM}`);
+      await page.tap('#wrExpGo');
+      await page.waitForFunction(() => window.__paper);
+      assert.deepEqual(await page.evaluate(() => window.__paper), ['Thèse sur les ponts', 2]);
+      // « Exporter » retrouve ses formats
+      await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+      await edMenu(page, 'Exporter');
+      await page.waitForSelector('#wrExpModal:not(.hidden) #wrExpForms:not(.hidden)');
+      assert.deepEqual([await page.textContent('#wrExpH'), await page.isVisible('#wrExpGo'), await page.isVisible('#wrExpHow')], ['Exporter', false, false]);
+      assert.deepEqual(page._errors, []);
+      await ctx.close();
+    };
+    // 2. À l'ordinateur, le fichier se télécharge, et se joint à un message. Avec un seul texte, les deux gestes agissent tout de suite
+    const ordi = async () => {
+      const a = await open({}, 'u_ed_env_o', plan);
+      await edMenu(a.page, 'Envoyer à quelqu');
+      assert.equal((await says(a.page))[2], 'Télécharger');
+      assert.equal(await loaded(a.page, () => a.page.click('#wrExpGo')), 'Introduction.docx');
+      await toastSeen(a.page, /est dans vos téléchargements\. Joignez-le à un message\.$/);
+      assert.deepEqual(a.page._errors, []);
+      await a.ctx.close();
+      const b = await open({}, 'u_ed_env_s', { ...plan, chapters: plan.chapters.slice(0, 1) });
+      assert.equal(await loaded(b.page, () => edMenu(b.page, 'Envoyer à quelqu')), 'Introduction.docx');
+      await toastSeen(b.page, /Joignez-le à un message/);
+      await edMenu(b.page, 'Imprimer');
+      await b.page.waitForFunction(() => window.__paper);
+      assert.deepEqual([await b.page.evaluate(() => window.__paper), await b.page.isVisible('#wrExpModal')], [['Introduction', 1], false]);
+      assert.deepEqual(b.page._errors, []);
+      await b.ctx.close();
+    };
+    await Promise.all([tel(), ordi()]);
   });
 
   await test('Éditeur : le bouton « Enregistrer », les versions, et « Mes textes » (ouvrir, renommer, en commencer un autre)', async () => {
@@ -16044,6 +16156,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.ok((await page.evaluate(() => window.__said)).slice(-1)[0] === 'Mon rapport');
     // L'image à partager : une légende de rapport, pour les premières pages
     await page.evaluate(() => window.openShareModal());
+    assert.match(await page.textContent('#shareReport'), /^Pour votre tuteur ou votre tutrice, /);
     await page.waitForSelector('#sharePreview img', { timeout: 20000 });
     const debut = [...T.CAPTIONS.tous.debut, ...T.CAPTIONS.rapport.debut].map(flatLabel);
     const lines = new Set();

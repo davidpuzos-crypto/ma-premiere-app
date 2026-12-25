@@ -353,7 +353,7 @@ body.wr-focus .wr-status:is(:hover, :focus-within) > * { opacity: 1; }
 #wrAskV { margin-top: 14px; }
 #wrAskHint:empty { display: none; }
 .wr-menu { display: flex; flex-direction: column; margin: 6px -10px 0; }
-#wrExpMiss:empty { display: none; }
+:is(#wrExpMiss, #wrExpHow):empty { display: none; }
 #wrExpMore { margin-top: 10px; }
 /* Ce que portera la page de titre, sous sa case : replié, on le lit ; déplié, on le corrige */
 #wrExpFront { margin: -4px 0 14px 27px; }

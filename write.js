@@ -2483,7 +2483,10 @@ export function createWriter(host) {
 
   /* ---------- export ---------- */
   let expCh = '';             // le texte que propose la fenêtre « Exporter » ; '' : tous les textes seulement
+  let expTo = '';             // ce qu'on vient y faire : 'send' (envoyer à quelqu'un), 'print' (imprimer) ; '' : exporter, dans le format qu'on veut
   let expCites = [];          // les textes dont la bibliographie partira avec eux
+  let expNotes = [];          // les textes qui ont des notes de bas de page
+  let expBusy = false;        // un fichier se prépare
   const expOne = () => (document.querySelector('input[name="wrExpScope"]:checked') || {}).value === 'one';
   /** Ce que contiendra le fichier, selon ce qui est choisi : un texte, ou tous, avec leur page de titre. */
   const exportWhat = () => {
@@ -2494,12 +2497,21 @@ export function createWriter(host) {
     $('wrExpFrontT').textContent = [host.bookTitle(), host.author()].filter(Boolean).join(', ') || 'Titre et nom';
     $('wrExpWord').textContent = `Images, tableaux, notes de bas de page${expCites.some(id => !one || id === expCh) ? ', bibliographie' : ''} et numéros de page compris`;
     $('wrExpPdf').textContent = `Choisissez «\u00A0Enregistrer au format PDF\u00A0»\u00A0; ${cover ? 'notes en fin de chapitre, sommaire sans numéros de page' : 'les notes sont regroupées en fin de chapitre'}`;
+    $('wrExpHow').textContent = expTo === 'send' ? 'Un fichier Word, à joindre à un message.'
+      : expTo === 'print' ? [expNotes.some(id => !one || id === expCh) ? 'Les notes seront en fin de chapitre.' : '', cover ? 'Le sommaire sera sans numéros de page.' : ''].join(' ').trim() : '';
   };
-  async function showExport(ch) {
+  /** to : « Envoyer à quelqu'un » et « Imprimer » ouvrent la même fenêtre, sans les formats ; avec un seul texte, il n'y a rien à y choisir. */
+  async function showExport(ch, to = '') {
     expCh = ch ? ch.id : '';
+    expTo = to;
     $('wrExpWhat').classList.toggle('hidden', !ch);
     $('wrExpOne').textContent = ch ? ch.title : '';
     for (const i of document.querySelectorAll('input[name="wrExpScope"]')) i.checked = i.value === (ch ? 'one' : 'all');
+    if (to && ch && host.chapters().length === 1) { ACTIONS.exportGo(); return; }
+    $('wrExpH').textContent = { send: 'Envoyer à quelqu\'un', print: 'Imprimer' }[to] || 'Exporter';
+    for (const id of ['wrExpForms', 'wrExpMore']) $(id).classList.toggle('hidden', !!to);
+    $('wrExpGo').classList.toggle('hidden', !to);
+    $('wrExpGo').textContent = to === 'print' ? 'Imprimer' : canPass('docx') ? 'Envoyer' : 'Télécharger';
     $('wrExpMore').open = false;
     $('wrExpMiss').textContent = '';
     $('wrExpTodo').checked = false;
@@ -2511,6 +2523,7 @@ export function createWriter(host) {
     $('wrExpFront').open = !host.bookTitle() || !host.author();
     $('wrExpCover').checked = !!conf().cover.on;
     expCites = [];
+    expNotes = [];
     exportWhat();
     openModal('wrExpModal');
     // Les parties du plan qui n'ont pas de texte ici : on le dit avant, pour ne pas envoyer dix pages en croyant en envoyer trente
@@ -2523,8 +2536,9 @@ export function createWriter(host) {
     $('wrExpMiss').textContent = !none.length || none.length === host.chapters().length ? ''
       : none.length === 1 ? `${none[0]} n'a pas encore de texte ici, et n'y sera pas.`
       : `Sans texte ici, ${none.length <= 3 ? `${none.slice(0, -1).join(', ')} et ${none[none.length - 1]}` : `${none[0]} et ${none.length - 1} autres parties`} n'y seront pas.`;
-    if (!(conf().cite || {}).style) return;
-    expCites = host.chapters().map(c => [c.id, cur && cur.id === c.id && !locked ? docJSON() : (all.get(c.id) || {}).doc]).filter(([, doc]) => doc && refsOf(doc).length).map(([id]) => id);
+    const those = test => host.chapters().map(c => [c.id, cur && cur.id === c.id && !locked ? docJSON() : (all.get(c.id) || {}).doc]).filter(([, doc]) => doc && test(doc)).map(([id]) => id);
+    if (to === 'print') expNotes = those(doc => P.paras(doc).some(p => P.plain(p.node)[1].length));
+    if ((conf().cite || {}).style) expCites = those(doc => refsOf(doc).length);
     exportWhat();
   }
   const withImages = async book => ({ ...book, images: await images.many(book.chapters.flatMap(c => P.imagesOf(c.doc))) });
@@ -2570,7 +2584,7 @@ export function createWriter(host) {
     const id = expOne() ? expCh : '';
     const cover = !id && $('wrExpCover').checked;
     const book = await bookOf(id, !id && $('wrExpTodo').checked);
-    if (!book.chapters.some(c => !c.todo)) { toast('Il n\'y a pas encore de texte à exporter.', ''); return; }
+    if (!book.chapters.some(c => !c.todo)) { toast(`Il n'y a pas encore de texte à ${{ send: 'envoyer', print: 'imprimer' }[expTo] || 'exporter'}.`, ''); return; }
     const name = id ? chapterOf(id).title : host.bookTitle() || host.bookName();       // sans titre : « Mon memoire.docx »
     if (cover) book.cover = { line: conf().cover.line.trim(), date: core.frDate(host.today(), { day: 'numeric', month: 'long', year: 'numeric' }) };
     else if (fmt !== 'md' && fmt !== 'txt') Object.assign(book, { name: book.title, title: '' });        // sans page de titre, il reste dans les propriétés du fichier
@@ -2589,10 +2603,21 @@ export function createWriter(host) {
       window.print();
       return;
     }
-    await saveFile(fmt, book, name);
-    closeModal('wrExpModal');
+    if (await saveFile(fmt, book, name, expTo === 'send')) closeModal('wrExpModal');
   }
-  async function saveFile(fmt, book, name) {
+  const barred = new Set();   // les formats que ce téléphone a refusés : Chrome, sur Android, ne prend ni les .docx ni les .md, et ne le dit qu'après coup
+  /** Un fichier peut-il partir d'ici par le menu d'envoi ? Celui d'un ordinateur ne sert à rien : le fichier s'y joint à un message. */
+  const canPass = fmt => { try { return !barred.has(fmt) && touch() && navigator.canShare({ files: [new File(['.'], `a.${fmt}`)] }); } catch { return false; } };
+  /** Ouvre le menu d'envoi. 'sent' : parti ; 'kept' : refermé sans envoyer ; '' : refusé. */
+  async function pass(fmt, file) {
+    try { await navigator.share({ files: [file] }); return 'sent'; } catch (e) {
+      if (e && e.name === 'AbortError') return 'kept';
+      barred.add(fmt);
+      return '';
+    }
+  }
+  /** Le fichier est téléchargé ; send : il part par le menu d'envoi, si ce téléphone le veut bien. Renvoie false quand on a refermé ce menu. */
+  async function saveFile(fmt, book, name, send = false) {
     const [type, body] = {
       docx: ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', () => P.toDocx({ zotero: (conf().cite || {}).word, ...book }, layout())],
       md: ['text/markdown;charset=utf-8', () => P.toMarkdown(book)],
@@ -2601,12 +2626,22 @@ export function createWriter(host) {
     }[fmt];
     const file = P.fileName(name, fmt);
     const blob = new Blob([await body()], { type });
+    const more = book.said || book.list || '';
+    const tone = book.said ? 'warn' : 'success';
+    const parcel = canPass(fmt) ? new File([blob], file, { type }) : null;
+    // Ce menu ne s'ouvre que juste après un geste : un fichier long à faire est téléchargé, et un second geste l'envoie
+    if (send && parcel && (!navigator.userActivation || navigator.userActivation.isActive)) {
+      const how = await pass(fmt, parcel);
+      if (how === 'sent' && more) toast(more, tone, { duration: 10000 });
+      if (how) return how === 'sent';
+    }
     ui.downloadBlob(blob, file);
     // Sur un téléphone, un fichier téléchargé se perd : on dit où il est, et on propose de l'envoyer tout de suite
-    let send = null;
-    try { send = new File([blob], file, { type }); if (!window.matchMedia('(pointer: coarse)').matches || !navigator.canShare({ files: [send] })) send = null; } catch { send = null; }
-    const more = book.said || book.list || '';
-    toast(`« ${file} » est dans vos téléchargements.${more && ` ${more}`}`, book.said ? 'warn' : 'success', send ? { duration: 12000, action: { label: 'L\'envoyer', fn: () => navigator.share({ files: [send] }).catch(() => {}) } } : { duration: more.length > 30 ? 10000 : 6000 });
+    const there = `« ${file} » est dans vos téléchargements.`;
+    const join = `${there} Joignez-le à un message.`;
+    if (canPass(fmt)) toast(`${there}${more && ` ${more}`}`, tone, { duration: 12000, action: { label: 'L\'envoyer', fn: async () => { if (!await pass(fmt, parcel)) toast(join, '', { duration: 10000 }); } } });
+    else toast(`${send ? join : there}${more && ` ${more}`}`, tone, { duration: more.length > 30 || send ? 10000 : 6000 });
+    return true;
   }
 
   /* ---------- mise en page, stockage ---------- */
@@ -2919,8 +2954,13 @@ export function createWriter(host) {
     importHere: () => { closeModal('wrTextModal'); showImport(menuCh); },
     importFile: () => { const f = $('wrImpFile').files[0]; if (f) readImport(f); },
     importGo: applyImport,
-    export: what => { closeModal('wrTextModal'); showExport(what === 'all' ? null : place === 'lib' ? menuCh : cur); },
+    export: (what, to) => { closeModal('wrTextModal'); showExport(what === 'all' ? null : place === 'lib' ? menuCh : cur, to); },
     exportAs,
+    exportGo: async () => {
+      if (expBusy) return;                           // un second appui, pendant que le fichier se fait
+      expBusy = true;
+      try { await exportAs(expTo === 'print' ? 'print' : 'docx'); } finally { expBusy = false; }
+    },
     exportWhat,
     /** Ce que porte la page de titre. Le titre et le nom sont ceux du projet et du bilan. */
     cover: (what, v) => {
@@ -3176,7 +3216,7 @@ const MODALS = `
 <div class="modal-overlay hidden" id="wrExpModal" role="dialog" aria-modal="true" aria-labelledby="wrExpH">
   <div class="modal">
     <h2 id="wrExpH">Exporter</h2>
-    <div class="wr-opts" id="wrExpWhat" role="radiogroup" aria-label="Quoi exporter">
+    <div class="wr-opts" id="wrExpWhat" role="radiogroup" aria-label="Quels textes">
       <label class="wr-opt"><input type="radio" name="wrExpScope" value="one" onchange="writeDo('exportWhat')" checked /> <span><strong id="wrExpOne"></strong></span></label>
       <label class="wr-opt"><input type="radio" name="wrExpScope" value="all" onchange="writeDo('exportWhat')" /> <span><strong>Tous mes textes</strong><span class="wr-opt-d">Dans l'ordre du plan, chacun sur une nouvelle page.</span></span></label>
     </div>
@@ -3193,7 +3233,8 @@ const MODALS = `
         </div>
       </details>
     </div>
-    <div class="wr-menu">
+    <p class="form-hint" id="wrExpHow"></p>
+    <div class="wr-menu" id="wrExpForms">
       <button type="button" onclick="writeDo('exportAs', 'docx')">Word (.docx)<span id="wrExpWord"></span></button>
       <button type="button" onclick="writeDo('exportAs', 'print')">PDF ou impression<span id="wrExpPdf"></span></button>
     </div>
@@ -3205,7 +3246,7 @@ const MODALS = `
         <button type="button" onclick="writeDo('exportAs', 'md')">Markdown (.md)</button>
       </div>
     </details>
-    <div class="modal-actions"><span class="spacer"></span><button type="button" class="btn btn-neutral" onclick="closeModal('wrExpModal')">Fermer</button></div>
+    <div class="modal-actions"><span class="spacer"></span><button type="button" class="btn btn-neutral" onclick="closeModal('wrExpModal')">Fermer</button><button type="button" class="btn btn-primary hidden" id="wrExpGo" onclick="writeDo('exportGo')"></button></div>
   </div>
 </div>
 
