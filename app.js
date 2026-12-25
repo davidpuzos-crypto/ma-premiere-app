@@ -69,7 +69,7 @@ import {
   isActiveDay, writtenOn, writingSeconds, ACTIVE_SECONDS, rescue, elsewhereOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates, cleanDays, cleanSent, worksOn, SESSION_MIN, SESSION_MAX,
 } from './core.js';
 import { partsOn, looseOn, notePart, fitParts, notedDays, movePages, moveSync, notedMeanwhile, creditedLater, writtenWeek } from './core.js';
-import { createAgenda, fmtDuration, fmtHour, sayWhen } from './agenda.js';
+import { createAgenda, fmtDuration, fmtHour, placeOf, sayWhen } from './agenda.js';
 import { createDefis } from './defis.js';
 import { createDue, paceShift } from './rendu.js';
 import { answer, changed, todayWords, weekWords, whyWords, OPTIONS } from './reponse.js';
@@ -3551,7 +3551,7 @@ function openModal(id) {
   dropNews();
   const m = document.getElementById(id);
   const _modalFresh = m.classList.contains('hidden');
-  if (_modalFresh) _modalReturn[id] = document.activeElement;
+  if (_modalFresh) _modalReturn[id] = placeOf(document.activeElement);
   m.classList.remove('hidden');
   const box = m.querySelector('.modal');
   if (!box) return;
@@ -3583,9 +3583,23 @@ function closeModal(id) {
   if (id === 'docxModal') setTimeout(nextQueued, 600);     // d'autres fichiers déposés en même temps attendent leur tour
   const back = _modalReturn[id];
   delete _modalReturn[id];
-  if (back && back !== document.body && document.contains(back) && typeof back.focus === 'function') back.focus({ preventScroll: true });
+  const to = back && back();
+  if (to) to.focus({ preventScroll: true });
   m.dispatchEvent(new Event('modal-close'));
 }
+
+/* Au clavier, un bouton qui disparaît quand on l'actionne (la liste se redessine, la fenêtre se ferme) fait perdre sa place : la touche
+   suivante repartirait du haut de la page. On la lui rend, sauf si autre chose l'a prise entre-temps. */
+document.addEventListener('click', e => {
+  if (e.detail) return;                                                    // à la souris, au doigt
+  const b = e.target.closest && e.target.closest('button, a[href], summary');
+  if (!b) return;
+  const back = placeOf(b);
+  const lost = () => { const a = document.activeElement; return !a || a === document.body || !a.isConnected || !a.getClientRects().length; };
+  const marks = [60, 400, 1200].map(ms => setTimeout(() => { const to = lost() && back(); if (to) to.focus({ preventScroll: true }); }, ms));
+  const off = () => { marks.forEach(clearTimeout); ['keydown', 'pointerdown'].forEach(t => document.removeEventListener(t, off, true)); };
+  ['keydown', 'pointerdown'].forEach(t => document.addEventListener(t, off, true));
+}, true);
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
 
@@ -3727,8 +3741,8 @@ let _logDay = ''; // le jour noté ('' : aujourd'hui)
 let _logMode = 'write'; // 'write' : des pages ; 'other' : une journée de travail sans pages (terrain, lectures, colloque…)
 let _logKind = '';
 
-/** mode : 'other' pour ouvrir directement sur une journée sans pages. day : un jour passé, choisi dans l'agenda. */
-function openLogModal(mode, day) {
+/** mode : 'other' pour ouvrir directement sur une journée sans pages. day : un jour passé, choisi dans l'agenda. Renvoie true si elle s'ouvre. */
+function openLogModal(mode, day, pages = isDayKey(day) ? '0' : '1') {
   if (!requireReady()) return;
   const leaves = leafSections();
   if (leaves.length) {
@@ -3740,7 +3754,7 @@ function openLogModal(mode, day) {
     }).join('');
   }
   const other = isDayKey(day) && day < todayKey();
-  document.getElementById('logPages').value = isDayKey(day) ? '0' : '1';      // depuis l'agenda, on vient d'abord pour une note
+  document.getElementById('logPages').value = pages;      // depuis l'agenda, on vient d'abord pour une note
   document.getElementById('logNote').value = '';
   document.getElementById('logShare').checked = false;
   document.getElementById('logInText').checked = !writerOn();     // un carnet se recopie : le texte d'ici ne contient pas encore ces pages
@@ -3754,13 +3768,15 @@ function openLogModal(mode, day) {
   setLogMode(mode === 'other' || !leaves.length ? 'other' : 'write');
   logHint();
   openModal('logModal');
+  return true;
 }
 
-/** « Noter mes pages », puis la suite : back reçoit le nombre de pages que l'on vient d'ajouter à la journée. */
-function noteThen(back) {
-  const before = writtenOn(state, todayKey());
-  openLogModal('write');
-  if (typeof back === 'function') document.getElementById('logModal').addEventListener('modal-close', () => back(Math.max(0, tenth(writtenOn(state, todayKey()) - before))), { once: true });
+/** « Noter mes pages » au jour de la séance, puis la suite : back reçoit le nombre de pages que l'on vient d'ajouter, quel que soit le jour choisi. */
+function noteThen(back, day = todayKey()) {
+  const all = () => Object.keys(state.activity).reduce((n, k) => n + writtenOn(state, k), 0);
+  const before = all();
+  if (!openLogModal('write', day === todayKey() ? '' : day, '1') || typeof back !== 'function') return;
+  document.getElementById('logModal').addEventListener('modal-close', () => back(Math.max(0, tenth(all() - before))), { once: true });
 }
 
 const logLeaf = () => leafById(document.getElementById('logSection').value);
@@ -4043,9 +4059,10 @@ const defis = createDefis({
   showing: () => _view === 'agenda',
   writing: () => _view === 'write' && document.body.classList.contains('wr-open'),
   doc: () => trackedDoc(),
-  // null : les pages du jour sont déjà notées (more : on en a peut-être écrit d'autres depuis)
-  log: (more = false) => (hasAutoDocs() ? { label: 'Mettre à jour mes pages', go: () => primaryAction() }
-    : (!more && writtenOn(state, todayKey()) > 0) || allWritten() ? null : { label: 'Noter mes pages', go: noteThen }),
+  pages: day => writtenOn(state, day),
+  // Les pages d'une séance ; null quand sa journée en a reçu depuis qu'elle a fini (had : ce qu'elle comptait alors)
+  log: ({ day, had }) => (hasAutoDocs() ? { label: 'Mettre à jour mes pages', go: () => primaryAction() }
+    : writtenOn(state, day) > had || allWritten() ? null : { label: 'Noter mes pages', go: back => noteThen(back, day) }),
   rereading: () => allWritten(),
   streak: () => streak(state, todayKey()),
   canJoker: () => canJoker(todayKey()),
@@ -7696,7 +7713,7 @@ const promo = createPromo({
       return { label: open ? 'Revenir à mon texte' : 'Ouvrir mon texte', icon: 'pencil', go: () => { if (!open) setView('write', true); } };
     },
     habits: () => ({ time: state.sessionsOn ? state.sessionTime : '09:00', goal: state.daily.on ? goalOf(state, todayKey()) : 0 }),
-    log: () => defis.pagesLeft(true),
+    log: fin => defis.pagesLeft(fin),
     canNotify: () => defis.canNotify(), askNotify: () => defis.askNotify(), notify: (text, tag, go, on) => defis.notify(text, tag, go, on),
   },
   // La promo n'apparaît que si elle est ouverte (règles de sécurité en place)
@@ -7897,12 +7914,18 @@ function openHelp() {
 function helpGo(where) {
   closeModal('helpModal');
   if (where === 'reminder') { openAgenda(); agenda.openExport(); }
+  else if (where === 'defi') openDefi();
   else if (where === 'doc') openDocxModal();
   else if (where === 'due') openDue();
   else if (where === 'privacy') openPrivacy();
   else if (where === 'log') openLogModal();
   else if (where === 'methods') openMethods();
   else setView(where);
+}
+/** Le défi du jour ; pour qui n'en a pas encore, ce qu'il propose. */
+function openDefi() {
+  openAgenda();
+  if (!state.daily.on) defis.ask();
 }
 /** L'annonce a été lue sur cet appareil, ou par ce compte sur un autre. */
 function newsRead() { return lsGet(WHATSNEW_KEY) === WHATSNEW_VER || Number(state.news) >= Number(WHATSNEW_VER); }
@@ -7952,7 +7975,7 @@ function handleUrlAction() {
   const qs = params.toString();
   history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
   if (action === 'log') { _urlIntent = true; setTimeout(openLogModal, 300); }
-  if (action === 'defi') { _urlIntent = true; setTimeout(() => openAgenda(), 300); }   // rappel de l'agenda, raccourci de l'appli : le chrono est là
+  if (action === 'defi') { _urlIntent = true; setTimeout(openDefi, 300); }   // rappel de l'agenda, raccourci de l'appli : le chrono est là
   if (action === 'sync') { _urlIntent = true; setTimeout(openDocxModal, 300); } // point d'étape de l'agenda
   // Lien de fiche ouvert en étant connecté·e : la fiche s'affiche dès que la promo répond
   if (fellow) { _urlIntent = true; promo.whenReady().then(ok => { if (ok) promo.openFellow(fellow); }); }

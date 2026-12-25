@@ -77,7 +77,7 @@ export function answer(state, fc, today, words, { pause = '' } = {}) {
     case 'done': return out('Tout est écrit.', left > 1 ? `Il reste ${spanWords(left)} pour relire.` : 'Place à la relecture.');
     case 'pause': return out(`En pause jusqu'au ${sayDate(fc.pause.to, today)}.`, `${pause ? `${pause} : rien` : 'Rien'} n'est attendu d'ici là, et votre série est gardée.`);
     case 'past': return out(state.deadlineMonth ? `${cap(due.it)}, c'est passé.` : `La date du ${sayDate(state.deadline, today)} est passée.`,
-      `Il reste ${pagesOf(fc.remaining)} à écrire. Une autre date, et on repart.`, { go: 'Choisir une autre date' });
+      'Une autre date, et on repart.', { go: 'Choisir une autre date' });
     case 'nodays': return out(`Aucun jour d'écriture d'ici ${due.it}.`, 'Choisissez les jours où vous pouvez écrire.', { go: 'Choisir mes jours' });
     // La date a été gardée deux fois de suite, en le sachant : on ne le répète pas, on dit ce qui reste et ce qu'il faut
     case 'short': return out(c.route.again && c.is === 'ontime' ? `Il reste ${roundPages(fc.remaining)} pour ${due.it}.` : `À ce rythme, ${due.it} ne suffira pas.`, both(), { go: OPTIONS, why: true });

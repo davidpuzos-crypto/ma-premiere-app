@@ -217,7 +217,7 @@ export function bingoGrid(weekId, type = work, stage = moment.stage) {
 
 /** Le nom du bingo, selon ce que l'on écrit. */
 export function bingoTitle(type = work) {
-  return { these: 'Le bingo du doctorant', memoire: 'Le bingo du mémoire', rapport: 'Le bingo du rapport', livre: 'Le bingo de l\'écrivain·e' }[workOf(type)] || 'Le bingo de la rédaction';
+  return { these: 'Le bingo de la thèse', memoire: 'Le bingo du mémoire', rapport: 'Le bingo du rapport', livre: 'Le bingo de l\'écrivain·e' }[workOf(type)] || 'Le bingo de la rédaction';
 }
 
 const BINGO_LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
@@ -267,7 +267,7 @@ export function promoLead(count, pages, room = '') {
   const all = !room;
   const t = all ? 'autre' : workOf(room);
   if (count === 0) {
-    return t === 'these' ? 'La salle des doctorants est encore vide. Il faut bien que quelqu\'un allume la lumière.'
+    return t === 'these' ? 'La salle des thèses est encore vide. Il faut bien que quelqu\'un allume la lumière.'
       : 'La salle est encore vide. Il faut bien que quelqu\'un allume la lumière.';
   }
   const [one, many] = all ? ['1 personne est inscrite', n => `${n} personnes sont inscrites`] : ROOM_WHO[t];

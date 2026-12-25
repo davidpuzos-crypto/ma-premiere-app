@@ -13,7 +13,7 @@
    Les calculs sont dans chrono.js. Ce module ne connaît ni la base ni le reste de l'application : app.js lui donne
    l'état, l'enregistre et redessine ce qui en dépend (voir « ctx »).
 ============================================================ */
-import { todayKey, parseDay, frDate, slotOf, sessionOn, pauseOn, jokerOn, likelyHour, clamp, SESSION_MIN, SESSION_MAX } from './core.js';
+import { todayKey, parseDay, addDays, frDate, slotOf, sessionOn, pauseOn, jokerOn, likelyHour, clamp, SESSION_MIN, SESSION_MAX } from './core.js';
 import { WEEK, WD_NAMES, WD_LETTERS, fillBlock, fmtDuration, fmtHour, sayDays, sayWhen, sessionGroups, setSlots, setWritingDays, placeExtras, slotInputs } from './agenda.js';
 import { timeFit, timeTotal } from './live.js';
 import { sayPart } from './reponse.js';
@@ -66,8 +66,9 @@ export function createDefis(ctx) {
   let perDay = null;         // un horaire par jour (null : d'après ce qui est enregistré)
   let paceWas = 0;           // les pages par jour d'écriture à l'ouverture des réglages
   let fresh = false;         // le défi vient d'être réussi : la carte le fête une fois
-  let asking = false;        // la carte propose d'en faire un rendez-vous quotidien
+  let asking = false;        // la carte propose d'en faire un défi quotidien
   let after = null;          // la séance sans défi qui vient de finir : { day, secs }
+  let last = null;           // la dernière séance finie, défi ou non : { day, had, on } ; had : ce que sa journée comptait alors de pages, on : le jour où elle a fini
 
   /** Met le doigt (ou le lecteur d'écran) sur ce qui vient de changer dans la carte. */
   const focusHero = sel => { const b = $('dfHero').querySelector(sel); if (b) b.focus({ preventScroll: true }); };
@@ -154,7 +155,7 @@ export function createDefis(ctx) {
     const secs = timeTotal(s.time[was.day]);
     if (full <= at || secs >= was.goal) {      // le temps visé est atteint, ici ou depuis ailleurs : il s'arrête
       s.chrono = null;
-      const won = !isWon(was.day) && secs >= minutesOf(was.day) * 60;
+      const won = s.daily.on && !isWon(was.day) && secs >= minutesOf(was.day) * 60;
       if (won) win(was.day);
       save();
       if (won) cheer(was.day); else noted(was.day, secs - was.from);
@@ -190,16 +191,26 @@ export function createDefis(ctx) {
     return true;
   }
 
-  /** Une séance s'arrête sans que le défi du jour soit en jeu : c'est noté, et la carte propose la suite. */
+  /** Une séance s'arrête sans que le défi du jour soit en jeu : c'est noté, et la suite est proposée, sur la carte ou dans un message. */
   function noted(day, secs) {
     if (secs < 60) return;
-    if (!st().daily.on && day === todayKey()) after = { day, secs };
-    if (ctx.showing()) { fresh = true; say(`${said(secs)} d'écriture : c'est noté.`); render(); return; }
+    const today = todayKey();
+    const free = !st().daily.on;
+    ends(day);
+    if (free) after = { day, secs };
+    const text = `${said(secs)} d'écriture${day === today ? '' : ` ${dayWords(day)}`} : c'est noté.`;
     const log = pagesLeft();
-    toast(typo(`${said(secs)} d'écriture : c'est noté.`), 'success', { key: 'chrono', ...(log ? { duration: 9000, action: { label: log.label, fn: log.go } } : {}) });
+    if (ctx.showing() && (free || (day === today && (!log || isWon(day))))) { fresh = true; say(text); render(); return; }
+    toast(typo(text), 'success', { key: 'chrono', ...(log ? { duration: 9000, action: { label: log.label, fn: log.go } } : {}) });
   }
-  /** On a écrit dans son logiciel (ou rien ne compte ses pages tout seul) et rien n'est noté pour aujourd'hui : le geste pour le faire, ou null. */
-  const pagesLeft = more => ((st().daily.where || ctx.where()) === 'ailleurs' || !ctx.counts() ? ctx.log(more) : null);
+  const ends = day => { last = { day, had: ctx.pages(day), on: todayKey() }; };
+  /** Le jour d'une séance : celui où l'on a commencé, même minuit passé. */
+  const dayWords = k => (k === todayKey() ? 'aujourd\'hui' : k === addDays(todayKey(), -1) ? 'hier' : `le ${frDate(k, { day: 'numeric', month: 'long' })}`);
+  /**
+   * On a écrit dans son logiciel, ou rien ne compte ses pages tout seul : le geste pour noter celles de la séance qui vient de finir,
+   * ou null. Il s'efface dès que la journée de cette séance en a reçu.
+   */
+  const pagesLeft = (fin = last || { day: todayKey(), had: 0 }) => ((st().daily.where || ctx.where()) === 'ailleurs' || !ctx.counts() ? ctx.log(fin) : null);
 
   /** Lance le chrono, ou le reprend. more : une durée à soi, en minutes, à partir de maintenant (sans défi du jour, c'est toujours le cas). */
   function start(more = 0) {
@@ -208,6 +219,7 @@ export function createDefis(ctx) {
     if (inRoom()) { ctx.room.open(); return; }
     wake(true);
     settle();
+    if (more && s.chrono && !s.chrono.at) s.chrono = null;           // « Lancer dix minutes » : celui qui attendait est déjà noté, il ne reprend pas à sa place
     // En pause, mais sa journée est finie ou son temps visé déjà fait : on en repart d'un neuf
     if (s.chrono && !s.chrono.at && (dayOver(s.chrono, now) || secondsOn(s, s.chrono.day, now) >= s.chrono.goal)) s.chrono = null;
     if (s.chrono && !s.chrono.at) { s.chrono.at = now; s.chrono.off = 0; s.chrono.dev = ctx.dev(); }
@@ -303,6 +315,7 @@ export function createDefis(ctx) {
     s.chrono = null;
     const won = s.daily.on && !isWon(c.day) && secondsOn(s, c.day, k.since) >= minutesOf(c.day) * 60;
     if (won) { win(c.day); fresh = true; }
+    ends(c.day);
     ctx.changed();
     if (!late && (c.dev === ctx.dev() || !document.hidden)) ring('end');
     const text = `Salon terminé : ${said(secs)} d'écriture.${won ? ' Défi du jour réussi.' : ''}`;
@@ -315,7 +328,7 @@ export function createDefis(ctx) {
       if (won) x.daily.won = x.daily.won.filter(d => d !== c.day);
       ctx.changed();
     };
-    ctx.room.ended({ room: c.room, secs, won, undo });
+    ctx.room.ended({ room: c.room, secs, won, undo, day: c.day, had: last.had });
   }
 
   /** Le temps visé est atteint (ou la nuit est finie) : le chrono s'arrête tout seul. */
@@ -341,14 +354,16 @@ export function createDefis(ctx) {
 
   /** Le défi réussi : la carte le fête si on la voit, sinon un message y mène. */
   function cheer(k) {
-    const text = `Défi réussi : ${fmtDuration(minutesOf(k))} d'écriture${k === todayKey() ? ' aujourd\'hui' : ''}.`;
+    const text = `Défi réussi : ${fmtDuration(minutesOf(k))} d'écriture ${dayWords(k)}.`;
+    const card = ctx.showing() && k === todayKey();        // fini après minuit : la carte parle déjà du jour qui commence
     fresh = true;
+    ends(k);
     say(text);
     const row = ctx.streak();
     if (row.includesToday && row.count >= 7 && MILESTONES.includes(row.count)) ctx.confetti(70);
-    const log = k === todayKey() ? pagesLeft() : null;
-    if (ctx.showing()) render();
-    else toast(typo(text), 'success', { key: 'defi-jour', duration: 9000, action: log ? { label: log.label, fn: log.go } : { label: 'Voir', fn: () => { fresh = true; ctx.open(); } } });
+    const log = pagesLeft();
+    if (card) render();
+    else toast(typo(text), 'success', { key: 'defi-jour', duration: 9000, action: log ? { label: log.label, fn: log.go } : ctx.showing() ? null : { label: 'Voir', fn: () => { fresh = true; ctx.open(); } } });
     notify(text);
   }
 
@@ -585,7 +600,7 @@ export function createDefis(ctx) {
       <p class="df-s">${esc(typo(secs >= 60 ? `Déjà ${said(secs)} aujourd'hui.` : 'Choisissez une durée : le chrono s\'arrête tout seul.'))}</p>
       ${dursHTML('Combien de temps')}
       <div class="df-acts df-begin">${whereHTML()}${btn('start', 'Commencer', 'btn-primary btn-lg', 'play')}</div>
-      <div class="df-links">${link('ask', 'En faire un rendez-vous quotidien')}${st().sessionsOn ? link('settings', 'Régler mes séances') : ''}</div>
+      <div class="df-links">${link('ask', 'En faire un défi quotidien')}${st().sessionsOn ? link('settings', 'Régler mes séances') : ''}</div>
     </div>`;
   }
 
@@ -596,7 +611,7 @@ export function createDefis(ctx) {
     const when = s.sessionsOn && sessionGroups(s).length > 1 ? `<span>${days}, à vos horaires</span>`
       : `<label for="dfHour">${days}, à</label><input type="time" class="form-control" id="dfHour" value="${hour || likelyHour(s)}" required />`;
     return `<div class="df-in df-invite">
-      <h2 class="df-t">Un temps d'écriture par jour</h2>
+      <h2 class="df-t">Votre défi quotidien</h2>
       <p class="df-s">Une durée, des jours, une heure. Chaque jour réussi allonge votre série.</p>
       ${dursHTML('Combien de temps par jour')}
       <p class="df-when">${when}${link('settings', 'Changer les jours')}</p>
@@ -644,10 +659,11 @@ export function createDefis(ctx) {
     if (!s.daily.on) {
       // La séance vient de finir : ses pages s'il y en a à noter, puis l'idée d'y revenir
       const log = pagesLeft();
+      const eve = after.day !== today;
       return {
         num: icon('check', 'ic-lg'), html: true, unit: said(after.secs), title: `${said(after.secs)} d'écriture`, look: fresh ? 'is-won is-fresh' : 'is-won',
-        sub: 'C\'est noté pour aujourd\'hui. Et demain ?',
-        acts: (log ? btn('log', log.label, 'btn-primary btn-lg') : '') + btn('ask', 'Recommencer demain', log ? 'btn-lg df-ghost' : 'btn-primary btn-lg'), links: link('more', `Encore 15${NB}min`),
+        sub: `C'est noté pour ${dayWords(after.day)}.${eve ? '' : ' Et demain ?'}`,
+        acts: (log ? btn('log', log.label, 'btn-primary btn-lg') : '') + btn('ask', eve ? 'En faire un défi quotidien' : 'Recommencer demain', log ? 'btn-lg df-ghost' : 'btn-primary btn-lg'), links: link('more', `Encore 15${NB}min`),
       };
     }
     const joker = ctx.canJoker() ? link('joker', 'Sauter aujourd\'hui') : '';
@@ -676,7 +692,7 @@ export function createDefis(ctx) {
     const d = new Date(now);
     const later = slot && `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` < slot.time;
     return begun
-      ? { num: said(k.secs), unit: `sur ${goal}`, title: `Encore ${said(Math.ceil((k.goal - k.secs) / 60) * 60)}`, sub: `${said(k.secs)} déjà écrites aujourd'hui.`.replace('minute déjà écrites', 'minute déjà écrite'), acts: btn('start', 'Reprendre le chrono', 'btn-primary btn-lg', 'play'), where, links: link('settings', 'Régler') }
+      ? { num: said(k.secs), unit: `sur ${goal}`, title: `Encore ${said(Math.ceil((k.goal - k.secs) / 60) * 60)}`, sub: `Déjà ${said(k.secs)} d'écriture aujourd'hui.`, acts: btn('start', 'Reprendre le chrono', 'btn-primary btn-lg', 'play'), where, links: link('settings', 'Régler') }
       : { num: goal, unit: 'aujourd\'hui', title: `${ctx.rereading() ? 'Relire' : 'Écrire'} ${goal}`, sub: later ? `Prévu à ${fmtHour(slot.time)}, ou maintenant.` : 'Quand vous êtes prêt·e.', acts: btn('start', 'Lancer le chrono', 'btn-primary btn-lg', 'play'), where, links: link('settings', 'Régler') + joker };
   }
   const fmtEnd = k => frDate(k, { day: 'numeric', month: 'long' });
@@ -709,7 +725,7 @@ export function createDefis(ctx) {
       const mark = d.state === 'won' ? icon('check', 'ic-sm') : d.state === 'off' ? icon('coffee', 'ic-sm') : '';
       return `<button type="button" class="df-day ${d.state}${d.today ? ' today' : ''}" data-ag="goto" data-v="${d.k}" title="${esc(label)}" aria-label="${esc(label)}"><span class="df-l">${WD_LETTERS[d.wd]}</span><span class="df-o"${d.state === 'part' ? ` style="--p:${Math.round(d.ratio * 100)}%"` : ''}>${mark}</span></button>`;
     }).join('')}</div>
-      <p class="df-up">${lost ? `${cap(lost.name)} a coupé une série de ${lost.count}${NB}jours. <button type="button" class="link-btn" data-df="save">Poser mon joker</button>`
+      <p class="df-up">${lost ? `Un joker pour ${esc(lost.name)}, et votre série de ${lost.count}${NB}jours revient. <button type="button" class="link-btn" data-df="save">Poser mon joker</button>`
         : row.count ? `Encore <b>${up.left}${NB}jour${up.left > 1 ? 's' : ''}</b> pour atteindre ${up.at} jours de suite.` : 'Le premier jour lance votre série.'}</p>
       ${s.sessionsOn && !ctx.sent() ? `<p class="df-up df-bell"><button type="button" class="link-btn" data-df="export">${icon('bell', 'ic-sm')}Recevoir un rappel à l'heure prévue</button></p>` : ''}`;
     return `<div class="card-head"><h2 class="card-title">Ma semaine</h2>${row.count > 1 ? `<span class="card-sub">${icon('flame', 'ic-sm')} ${row.count}${NB}jours de suite</span>` : ''}</div>${days}`;
@@ -820,7 +836,7 @@ export function createDefis(ctx) {
       check();
       focusHero('.btn');
     },
-    // Le rendez-vous quotidien : la durée que l'on vient de tenir est déjà choisie
+    // Le défi quotidien : la durée que l'on vient de tenir est déjà choisie
     ask: () => { if (after && !wish) wish = DAILY_CHOICES.filter(m => m * 60 <= after.secs + 30).pop() || 0; asking = true; render(); focusHero('.btn'); },
     later: () => { asking = false; after = null; render(); focusHero('.btn'); },
     start: () => start(),
@@ -835,7 +851,7 @@ export function createDefis(ctx) {
     where: v => { st().daily.where = v; ctx.changed(true); focusHero(`[data-df="where"][data-v="${v}"]`); },
     joker: () => ctx.joker(),
     save: () => { const x = ctx.lost(); if (x) ctx.joker(x.day); },
-    log: () => ctx.log().go(),
+    log: () => { const log = pagesLeft(); if (log) log.go(); },
     share: () => { const k = clockOf(st(), Date.now()); const n = ctx.streak().count; ctx.share.go(typo(`Défi réussi : ${said(k.secs)} d'écriture aujourd'hui${n > 1 ? `, ${n} jours de suite` : ''}.`)); },
     settings: () => {
       // Pas encore de défi ni de séance : la durée choisie sur la carte suit dans les réglages
@@ -954,7 +970,7 @@ export function createDefis(ctx) {
     check();
     if (root && ctx.showing()) {
       const hero = $('dfHero');
-      if (after && after.day !== todayKey()) after = null;
+      if (last && last.on !== todayKey()) last = after = null;           // page restée ouverte jusqu'au lendemain
       if (!s.daily.on && !s.chrono && (asking || !after)) {
         hero.className = 'df';
         fillBlock($('dfBody'), asking ? inviteHTML() : nowHTML());
@@ -996,7 +1012,7 @@ export function createDefis(ctx) {
 
   return {
     mount, render, line, toggle,
-    /** Les pages d'une séance, à noter si l'on écrit ailleurs qu'ici. more : même si la journée en a déjà. */
+    /** Les pages d'une séance { day, had }, à noter si l'on écrit ailleurs qu'ici. */
     pagesLeft,
     /** La durée proposée sur la carte, en toutes lettres. */
     wish: () => fmtDuration(chosen()),
@@ -1021,12 +1037,12 @@ export function createDefis(ctx) {
       perDay = null;
       fresh = false;
       asking = false;
-      after = null;
+      after = last = null;
       $('chronoPill').classList.add('hidden');
     },
     /** On quitte la page : la fête est finie. */
-    leave() { fresh = false; asking = false; after = null; },
-    /** Ouvre la carte sur le rendez-vous quotidien, pour qui n'en a pas encore. */
+    leave() { fresh = false; asking = false; after = last = null; },
+    /** Ouvre la carte sur le défi quotidien, pour qui n'en a pas encore. */
     ask() { if (!st().daily.on && !st().chrono) DO.ask(); },
     say: sayWhen,
   };

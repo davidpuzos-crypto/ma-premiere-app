@@ -1,6 +1,6 @@
 /* ============================================================
    LA PROMO — le volet communautaire
-   Chacun·e choisit d'y apparaître, sous pseudonyme. Sont publiés :
+   Chacun choisit d'y apparaître, sous pseudonyme. Sont publiés :
    le pseudonyme, le type d'écrit, la discipline et l'année
    (facultatives), une courte présentation, l'avancement en
    pourcentage, les pages de la semaine, la série, le calendrier de
@@ -987,7 +987,7 @@ export function createPromo(ctx) {
     // « 7 membres » mène à la liste, et ramène au fil
     ui.setHTML('promoFacts', [
       v2() ? `<button type="button" class="cover-link" aria-pressed="${pane === 'members'}" onclick="promoDo('pane', '${pane === 'members' ? 'fil' : 'members'}')">${who}</button>` : who,
-      pages > 0 ? `<span>${inPages(pages, fmt1)} cette semaine</span>` : '',
+      pages > 0 ? `<span>${inPages(pages, fmt1)} ${pages >= 1.95 ? 'écrites' : 'écrite'} cette semaine</span>` : '',
     ].filter(Boolean).join(v2() ? ' ' : ' · '));
     renderTogether();
   }
@@ -1083,7 +1083,7 @@ export function createPromo(ctx) {
   function render() {
     if (available !== true || !$('promoRank')) return;
     const id = uid();
-    const everybody = everyone();
+    const everybody = v2() ? everyone().filter(p => !isMuted(p.id)) : everyone();        // une personne masquée ne se voit ni ne se compte
     renderRooms(everybody);
     const all = everybody.filter(inRoom);
     renderCover(all);
@@ -1161,25 +1161,27 @@ export function createPromo(ctx) {
 
   /**
    * Ce que l'on écrit ensemble, sans classer personne. À dix, un objectif commun : la dizaine de pages au-dessus de ce
-   * que les mêmes membres ont écrit la semaine d'avant (lu dans leur calendrier, déjà là : aucune lecture de plus).
+   * que les mêmes membres ont fait la semaine d'avant. Les deux semaines se lisent dans leur calendrier, déjà là (aucune
+   * lecture de plus) : il compte les pages écrites et les pages relues, d'un côté comme de l'autre.
    */
   function crewHTML(all) {
     const writers = all.filter(p => p.shown && weekPagesOf(p) > 0);
     if (writers.length < 2) return '';
     const said = `<p>${writers.length} membres ont écrit cette semaine.</p>`;
     const monday = mondayKey();
-    const last = all.filter(p => p.shown).reduce((s, p) => s + Object.entries(p.heat).reduce((t, [d, n]) => (d >= addDays(monday, -7) && d < monday ? t + n : t), 0), 0);
+    const did = (from, to) => Math.round(all.filter(p => p.shown).reduce((s, p) => s + Object.entries(p.heat).reduce((t, [d, n]) => (d >= from && d < to ? t + n : t), 0), 0) * 10) / 10;
+    const last = did(addDays(monday, -7), monday);
     if (writers.length < CROWD || last < 10) return said;
     const goal = (Math.floor(last / 10) + 1) * 10;
-    const done = writers.reduce((s, p) => s + weekPagesOf(p), 0);
+    const done = did(monday, addDays(monday, 7));
     const left = goal - done;
     return `${said}<div class="meter" role="img" aria-label="${Math.min(100, Math.round(done / goal * 100))} % de l'objectif commun"><div class="meter-fill" style="width:${Math.min(100, Math.round(done / goal * 100))}%"></div></div>
-      <p>${left > 0.04 ? `Objectif commun : ${goal} pages d'ici dimanche. Encore ${inPages(Math.round(left * 10) / 10, fmt1)}, à nous tous.` : `Objectif commun atteint : ${goal} pages, à nous tous.`}</p>`;
+      <p>${left > 0.04 ? `Objectif commun : ${goal} pages écrites ou relues d'ici dimanche. Encore ${inPages(Math.round(left * 10) / 10, fmt1)}, à nous tous.` : `Objectif commun atteint : ${goal} pages écrites ou relues, à nous tous.`}</p>`;
   }
 
   function renderMembers(all) {
     const id = uid();
-    const sorted = all.filter(p => !isMuted(p.id)).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
+    const sorted = [...all].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
     ui.setHTML('promoCrew', typo(crewHTML(all)));
     ui.setHTML('promoMembers', sorted.length ? sorted.map(p => `<li class="member">
         <button type="button" class="member-main" onclick="openFellow('${esc(p.id)}')">
@@ -1630,7 +1632,7 @@ export function createPromo(ctx) {
     if (s && !shown.some(r => r.uid === id && r.text === s.text && r.at >= s.at - 2000)) {
       html += `<li class="tk-r own sending"><div class="tk-b"><div class="bubble"><p class="bubble-t">${withMentions(s.text, names)}</p></div><p class="tk-meta">Envoi…</p></div></li>`;
     }
-    if (!html) html = `<li class="tk-wait">${t.post.room ? typo(ensemble.quietText(t.post)) : canWrite() ? 'Personne n\'a encore répondu. Un mot suffit.' : 'Personne n\'a encore répondu.'}</li>`;
+    if (!html) html = `<li class="tk-wait"${t.post.room ? ' data-quiet' : ''}>${t.post.room ? typo(ensemble.quietText(t.post)) : canWrite() ? 'Personne n\'a encore répondu. Un mot suffit.' : 'Personne n\'a encore répondu.'}</li>`;
     ui.setHTML('tkReplies', html);
   }
 
@@ -1883,17 +1885,21 @@ export function createPromo(ctx) {
 
   /* ---------- Pour vous : ce qui s'est passé depuis la dernière visite ---------- */
 
-  async function loadNews(force) {
+  let newsRead = null;       // la lecture en cours : l'ouverture la demande deux fois, pour la cloche et pour la ligne du tableau de bord
+  function loadNews(force) {
     const id = uid();
-    if (!v2() || !me || !id) return;
-    if (!force && news && Date.now() - newsAt < NEWS_TTL) return;
-    try {
-      const got = await social.activity();
+    if (!v2() || !me || !id || (!force && news && Date.now() - newsAt < NEWS_TTL)) return Promise.resolve();
+    if (newsRead && newsRead.id === id) return newsRead.done;
+    const read = newsRead = { id };
+    read.done = social.activity().then(got => {
       if (uid() !== id) return;
-      news = got; newsAt = Date.now();
-    } catch (e) { warn(e); return; }
-    renderBell();
-    loadHeard();
+      // Une personne masquée qui me suit : lu, mais pas annoncé
+      news = { ...got, all: got.items, items: got.items.filter(it => it.type !== 'follow' || !isMuted(it.uid)) };
+      newsAt = Date.now();
+      renderBell();
+      loadHeard();
+    }).catch(warn).finally(() => { if (newsRead === read) newsRead = null; });
+    return read.done;
   }
   function renderBell() {
     const bell = $('promoBell');
@@ -1926,7 +1932,7 @@ export function createPromo(ctx) {
     ui.setText('nwFoot', foot.join(' · '));
     ui.openModal('newsModal');
     if (items.length) {
-      try { await social.markSeen(news); news = { ...news, items: [] }; } catch (e) { warn(e); }
+      try { await social.markSeen({ ...news, items: news.all }); news = { ...news, items: [], all: [] }; } catch (e) { warn(e); }
       renderBell();
       ctx.onLine();
     }
@@ -2119,7 +2125,8 @@ export function createPromo(ctx) {
     find: postOf, add: addToFeed, drop: dropFromFeed,
     redraw() { if (ctx.visible()) { renderTogether(); renderFeed(); } ctx.onLine(); },
     line: () => ctx.onLine(),
-    talk: { id: () => (talk ? talk.id : ''), post: () => (talk ? talk.post : null), open: (id, atEnd) => openTalk(id, false, atEnd), write: suggest },
+    talk: { id: () => (talk ? talk.id : ''), post: () => (talk ? talk.post : null), open: (id, atEnd) => openTalk(id, false, atEnd), write: suggest,
+      quiet: () => { const el = talk && !talk.sending && $('tkReplies').querySelector('.tk-wait[data-quiet]'); if (el) el.textContent = typo(ensemble.quietText(talk.post)); } },
     get: lsGet, set: lsSet, ui,
   });
 

@@ -2286,12 +2286,12 @@ console.log('work.js : types d\'écrit OK');
   assert.equal(H.gradeFor(100), 'Docteur·e en puissance (restent les corrections)');
   assert.equal(H.gradeFor(100, 'livre'), 'Premier jet terminé (restent les réécritures)', 'le grade d\'une autre personne se lit avec son type d\'écrit à elle');
   assert.deepEqual([H.nextGrade(12).min, H.nextGrade(100)], [25, null]);
-  assert.equal(H.bingoTitle(), 'Le bingo du doctorant');
+  assert.equal(H.bingoTitle(), 'Le bingo de la thèse');
   assert.equal(H.milestoneLine(75), 'Trois quarts. On commence à entendre le pot de thèse.');
   assert.equal(H.bingoScore([0, 1, 2, 3, 4, 5, 6, 7, 8]).text, 'Grille complète. Semaine de doctorat parfaitement normale.');
   assert.match(H.promoLead(12, 96), /^12 personnes sont inscrites dans la promo\. Cette semaine, 96 pages ont été noircies\. Soit 0,3 roman, à peu près\.$/);
   assert.match(H.promoLead(12, 96, 'these'), /^12 doctorant·es sont inscrit·es dans la promo\. Cette semaine, 96 pages ont été noircies\. Soit 0,4 thèse, à peu près\.$/);
-  assert.equal(H.promoLead(0, 0, 'these'), 'La salle des doctorants est encore vide. Il faut bien que quelqu\'un allume la lumière.');
+  assert.equal(H.promoLead(0, 0, 'these'), 'La salle des thèses est encore vide. Il faut bien que quelqu\'un allume la lumière.');
   assert.match(H.promoLead(12, 96, 'rapport'), /Soit 3,2 rapports de stage/);
   assert.match(H.promoLead(5, 40, ''), /^5 personnes sont inscrites dans la promo\./);
 }
@@ -3793,7 +3793,7 @@ console.log('core.js : corriger juste, compter une fois OK');
   assert.deepEqual(says(see({ deadline: '', trackedSince: '2026-03-03', activity: { '2026-03-03': 4 } })).slice(1, 4), ['Il reste 60 pages à écrire.', 'Donnez votre date de rendu, et le Journal vous dira combien en écrire par semaine.', 'Donner ma date']);
   assert.deepEqual(says(see({}, 80)), ['done', 'Tout est écrit.', 'Il reste 4 mois pour relire.', '', false]);
   assert.deepEqual(says(see({ pauses: [{ from: '2027-01-11', to: '2027-01-17', kind: 'stage' }] }, 20, 80, 'Stage')), ['pause', 'En pause jusqu\'au 17 janvier.', 'Stage : rien n\'est attendu d\'ici là, et votre série est gardée.', '', false]);
-  assert.deepEqual(says(see({ deadline: '2027-01-10' })), ['past', 'La date du 10 janvier est passée.', 'Il reste 60 pages à écrire. Une autre date, et on repart.', 'Choisir une autre date', false]);
+  assert.deepEqual(says(see({ deadline: '2027-01-10' })), ['past', 'La date du 10 janvier est passée.', 'Une autre date, et on repart.', 'Choisir une autre date', false]);
   assert.equal(see({ deadline: '2027-01-17', marginDays: 0, writingDays: [1] }).go, 'Choisir mes jours');
   assert.equal(see({}, 0, 0).main, 'Votre plan est posé.');
   // Sans date : une invitation, puis une estimation dite en gros

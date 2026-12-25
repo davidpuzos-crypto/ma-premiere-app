@@ -17,14 +17,14 @@
   <link rel="apple-touch-icon" href="icon-192.png" />
 
   <!-- Référencement -->
-  <meta name="description" content="Gratuit, sans publicité : écrivez votre mémoire, votre thèse, votre rapport ou votre livre, le Journal de Bord compte vos pages et calcule quand vous finirez." />
+  <meta name="description" content="Gratuit, sans publicité : écrivez votre mémoire, votre thèse, votre rapport ou votre livre, le Journal de Bord compte vos pages et vous dit si vous êtes à l'heure." />
   <meta name="keywords" content="mémoire, thèse, rapport de stage, livre, roman, rédaction, rétroplanning, planning de rédaction, compter les pages, éditeur de texte, TFE, master, doctorat, BTS" />
   <meta name="robots" content="index, follow, max-image-preview:large" />
   <meta name="author" content="Le Journal de Bord" />
   <link rel="canonical"           href="https://lejournaldebord.org/" />
   <!-- Aperçu dans les réseaux sociaux et les messageries -->
   <meta property="og:title"       content="Le Journal de Bord : votre mémoire, votre thèse, votre livre, page après page" />
-  <meta property="og:description" content="Écrivez ici ou déposez votre document : le Journal compte vos pages, calcule votre date de fin et vous aide à tenir le rythme. Gratuit, sans publicité." />
+  <meta property="og:description" content="Écrivez ici ou déposez votre document : le Journal compte vos pages, vous dit si vous êtes à l'heure et vous aide à tenir le rythme. Gratuit, sans publicité." />
   <meta property="og:type"        content="website" />
   <meta property="og:site_name"   content="Le Journal de Bord" />
   <meta property="og:locale"      content="fr_FR" />
@@ -52,7 +52,7 @@
         "@id": "https://lejournaldebord.org/#app",
         "name": "Le Journal de Bord",
         "url": "https://lejournaldebord.org/",
-        "description": "Suivi de rédaction de mémoire, de thèse, de rapport de stage et de livre : éditeur de texte avec historique des versions, ou pages comptées dans le document (Word, LibreOffice, PDF, LaTeX, Google Docs), date de fin calculée à votre rythme, séances dans l'agenda.",
+        "description": "Suivi de rédaction de mémoire, de thèse, de rapport de stage et de livre : éditeur de texte avec historique des versions, ou pages comptées dans le document (Word, LibreOffice, PDF, LaTeX, Google Docs), avance ou retard sur votre date de rendu, séances dans l'agenda.",
         "applicationCategory": "EducationalApplication",
         "operatingSystem": "Navigateur web (téléphone, tablette, ordinateur)",
         "inLanguage": "fr",
@@ -385,7 +385,7 @@
                       aria-label="Titre" maxlength="200"
                       oninput="updateDocumentTitle(this.value)"
                       onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}"></textarea>
-            <p class="hero-say" id="heroSay"></p>
+            <h2 class="hero-say" id="heroSay"></h2>
             <p class="hero-sub" id="heroSub"></p>
             <p class="hero-was hidden" id="heroWas"></p>
             <div class="hero-acts">
@@ -1223,7 +1223,7 @@
       </details>
       <details class="help-q">
         <summary>Combien de pages écrire par jour&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
-        <p>Donnez votre date de rendu et cochez les jours où vous pouvez écrire&nbsp;: le Journal fait le calcul, et le refait chaque jour d'après ce que vous avez écrit.</p>
+        <p>Donnez votre date de rendu et cochez les jours où vous pouvez écrire&nbsp;: le Journal fait le calcul, et le refait chaque semaine d'après ce que vous avez écrit.</p>
         <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('due')">Calculer mes pages par jour</button></p>
       </details>
       <details class="help-q">
@@ -1238,7 +1238,7 @@
       <details class="help-q">
         <summary>À quoi servent les défis&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
         <p>À écrire un peu chaque jour. Vous choisissez un temps, vous lancez le chrono, et votre série avance. C'est facultatif&nbsp;: le Journal compte vos pages sans eux.</p>
-        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('agenda')">Voir les défis</button></p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('defi')">Voir les défis</button></p>
       </details>
       <details class="help-q">
         <summary>Comment m'y mettre, ou m'y remettre&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
@@ -1366,7 +1366,7 @@
       <li><b>«&nbsp;Modifier mon plan&nbsp;».</b> Ajouter au milieu, déplacer, renommer, découper&nbsp;: tout au même endroit, même sur un téléphone. Votre objectif total ne change plus sans votre accord.</li>
       <li><b>Citer depuis Zotero.</b> Dans «&nbsp;Écrire&nbsp;», reliez votre bibliothèque une fois&nbsp;: vous cherchez une source, vous la citez avec sa page, et la bibliographie se fait toute seule.</li>
       <li><b>Un agenda plus simple.</b> Vos jours d'écriture, vos rendez-vous, le chrono et le défi quotidien, sur une seule page.</li>
-      <li id="wnTogether"><b>Dans la promo.</b> Des rendez-vous pour écrire ensemble, ce soir ou chaque semaine. Et plus de classement&nbsp;: chacun son rythme.</li>
+      <li id="wnTogether"><b>Dans la promo.</b> Des rendez-vous pour écrire ensemble, ce soir ou chaque semaine. Il n'y a plus de classement&nbsp;: chacun son rythme.</li>
     </ol>
     <p class="form-hint wn-more">Vos chapitres, vos textes, vos notes et vos dates sont conservés.</p>
     <div class="modal-actions">
