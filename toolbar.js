@@ -86,7 +86,7 @@ export function createToolbar(env) {
     stuck: page('Je bloque', 'sprout', 'stuck'),
     sheets: { ...page('Voir les pages A4', 'layout', 'flip'), shown: () => env.small() },
     undo: { label: 'Annuler', key: 'Ctrl+Z', ic: 'undo', run: env.undo, able: st => undoDepth(st) > 0 },
-    redo: { label: 'Rétablir', key: 'Ctrl+Y', ic: 'redo', run: redo, able: st => redoDepth(st) > 0, spare: true },
+    redo: { label: 'Rétablir', key: 'Ctrl+Y', ic: 'redo', run: env.redo, able: st => redoDepth(st) > 0, spare: true },
     styles: { label: 'Style du paragraphe', on: 'h', text: 'T', cap: st => STYLES.find(x => x[0] === blockStyle(st))[1], panel: stylePanel, able: st => !isInTable(st) && !inFigure(st) },
     font: { label: 'Police', on: 'l', field: true, words: true, able: words, panel: fontPanel, face: st => faceAt(st, 'font', env.sheet()) || 'Plusieurs polices' },
     size: { label: 'Taille', on: 'l', field: true, words: true, able: words, panel: sizePanel, face: st => numText(faceAt(st, 'size', env.sheet())) || '…' },

@@ -5386,6 +5386,8 @@ async function begin(page, type, way) {
     assert.equal(await page.textContent('#wrFindN'), '1 résultat');
     await page.fill('#wrFindR', 'deuxième');
     await page.click('#wrFind button:has-text("Tout remplacer")');
+    await page.click('#wrRepModal:not(.hidden) #wrRepGo');
+    await page.waitForSelector('#wrRepModal', { state: 'hidden' });
     assert.equal(await page.textContent('#wrFindN'), '1 remplacé');
     await page.keyboard.press('Escape');
     assert.match(await edText(page), /deuxième/);
@@ -8372,8 +8374,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
 
     await page.fill('#wrFindR', 'Durand');
     await swap('Tout remplacer');
-    assert.equal(await count(), '3 remplacés');
-    assert.deepEqual(await cLines(page), ['Un fait établi {(Dupont, 2020, p. 45)} et la suite.', 'Durand l\'a dit, Durand le redit.', 'Deux d\'affilée {(Martin, 2019)}{(Roux, 2021)}.', 'Une note<Voir {J. Dupont, Les ponts.} Et la suite.> pour finir.', 'Durand, J. (2020). Les ponts.']);
+    await page.waitForSelector('#wrRepModal:not(.hidden)');
+    assert.equal(await plain(page, '#wrRepNote'), '3 passages sont dans une citation ou la bibliographie : ce texte vient de sa source, il ne change pas.');
+    await page.click('#wrRepGo');
+    await page.waitForSelector('#wrRepModal', { state: 'hidden' });
+    assert.equal(await count(), '2 remplacés');
+    assert.deepEqual(await cLines(page), ['Un fait établi {(Dupont, 2020, p. 45)} et la suite.', 'Durand l\'a dit, Durand le redit.', 'Deux d\'affilée {(Martin, 2019)}{(Roux, 2021)}.', 'Une note<Voir {J. Dupont, Les ponts.} Et la suite.> pour finir.', 'Dupont, J. (2020). Les ponts.']);
     assert.equal(JSON.stringify(citesOf(await edDoc(page))), cites);
     // Il ne reste que les citations : rien ne change, et on dit pourquoi
     for (const name of ['Tout remplacer', 'Remplacer']) {
@@ -8381,12 +8387,14 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       await toastSeen(page, /Rien n'a été remplacé\s: ce passage touche une citation ou une note\./);
       assert.equal(JSON.stringify(citesOf(await edDoc(page))), cites, name);
     }
-    // « Remplacer », un par un, saute par-dessus
+    // « Remplacer », un par un, saute par-dessus ; la bibliographie non plus ne change pas
     await page.fill('#wrFindQ', 'p');
     await page.fill('#wrFindR', 'P');
-    for (let i = 0; i < 40 && (await cLines(page)).some(l => /p/.test(l.replace(/\{[^}]*\}/g, ''))); i++) await swap('Remplacer');
+    const own = async () => (await cLines(page)).slice(0, -1).map(l => l.replace(/\{[^}]*\}/g, ''));
+    for (let i = 0; i < 40 && (await own()).some(l => /p/.test(l)); i++) await swap('Remplacer');
     assert.equal(JSON.stringify(citesOf(await edDoc(page))), cites);
-    assert.ok((await cLines(page)).every(l => !/p/.test(l.replace(/\{[^}]*\}/g, ''))));
+    assert.ok((await own()).every(l => !/p/.test(l)));
+    assert.equal((await cLines(page)).pop(), 'Dupont, J. (2020). Les ponts.');
     await page.focus('#wrFindQ');
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('#wrEditor .wr-cite.found').count(), 0);
@@ -8410,6 +8418,222 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.equal(JSON.stringify(citesOf((await edDoc(page)))), cites);
     assert.deepEqual(page._errors, []);
     await ctx.close();
+  });
+
+  await test('Tout remplacer : chaque passage se montre d\'abord, dans tous les textes et les titres du plan ; « Annuler » et « Rétablir » valent partout', async () => {
+    const h = (title, id) => ({ type: 'heading', attrs: { level: 1, id, align: null }, content: [{ type: 'text', text: title }] });
+    const PLAN = () => Object.assign(ED_PLAN(), { workType: 'livre', documentTitle: 'La boutique', chapters: [
+      { id: 'c1', title: 'Marchand ouvre', expanded: true, targetPages: 20, writtenPages: 0, subsections: [] },
+      { id: 'c2', title: 'Le retour', expanded: true, subsections: [{ id: 's1', title: 'Chez Marchand', targetPages: 20, writtenPages: 0 }, { id: 's2', title: 'La marchandise', targetPages: 20, writtenPages: 0 }] },
+      { id: 'c3', title: 'Marchand s\'en va', expanded: true, targetPages: 20, writtenPages: 0, subsections: [] },
+      { id: 'c4', title: 'La mer', expanded: true, targetPages: 20, writtenPages: 0, subsections: [] },
+    ], writer: { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true, c2: true, c4: true } } });
+    const doc = (...content) => ({ type: 'doc', content });
+    const ONE = doc(cP('Marchand baissa le rideau.'), cP('Le marchand de vin rangeait la marchandise de Marchand.', { type: 'footnote', content: [{ type: 'text', text: 'Marchand père.' }] }));
+    const TWO = doc(h('Chez Marchand', 's1'), cP('On entrait chez MARCHAND par la cour.'), h('La marchandise', 's2'), cP('Elle venait de loin.'));
+    const SEA = doc(cP('La mer, sans personne.'));
+    const world = uid => ({ [`users/${uid}/thesis/main`]: PLAN(), [`users/${uid}/texts/c1`]: inCloud(ONE, { title: 'Marchand ouvre' }), [`users/${uid}/texts/c2`]: inCloud(TWO, { title: 'Le retour' }), [`users/${uid}/texts/c4`]: inCloud(SEA, { title: 'La mer' }) });
+    const titles = d => d.chapters.flatMap(c => [c.title, ...c.subsections.map(s => s.title)]);
+    const lines = body => JSON.parse(body).content.map(cLine);
+    const rows = page => page.$$eval('#wrRepL li', els => els.map(e => (e.classList.contains('wr-rep-h') ? `# ${e.textContent}` : `${e.querySelector('input').checked ? '' : '(non) '}${e.textContent}`).replace(/[\s\u00A0]+/g, ' ').trim()));
+    const open = async (page, tap) => {
+      await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading)');
+      await page[tap](tap === 'tap' ? '.tabbar [data-view="write"]' : '.sidebar [data-view="write"]');
+      await page.waitForFunction(() => document.querySelectorAll('#wrLib:not(.hidden) .lib-row .lib-m').length > 3);
+      await page.waitForTimeout(400);                    // les textes du compte arrivent
+      await edOpen(page, 'Marchand ouvre');
+      await edReady(page);
+    };
+    const NOW = { c1: ['Simonhand baissa le rideau.', 'Le marchand de vin rangeait la marchandise de Simonhand.<Simonhand père.>'], c2: ['Chez Simonhand', 'On entrait chez SIMONHAND par la cour.', 'La marchandise', 'Elle venait de loin.'] };
+    const WAS = { c1: ONE.content.map(cLine), c2: TWO.content.map(cLine) };
+    const cloud = async (page, uid, want, what) => { for (const c of ['c1', 'c2']) await until(async () => JSON.stringify(lines(await cloudBody(page, uid, c))) === JSON.stringify(want[c]), `${what}, ${c}`); };
+
+    // 1. Au téléphone
+    {
+      const uid = 'u_swap1';
+      const { ctx, page } = await newPage(browser, { user: { uid, email: 'nom@example.com' }, store: world(uid), viewport: { width: 390, height: 780 }, touch: true });
+      await page.goto(BASE);
+      await open(page, 'tap');
+      await page.tap('#wrTop [data-tool="page"]');
+      await page.tap('#wrPop:not(.hidden) .wr-item:has-text("Rechercher et remplacer")');
+      await page.waitForSelector('#wrFind:not(.hidden)');
+      assert.deepEqual(await page.$$eval('#wrFind input', els => els.map(e => e.getAttribute('autocapitalize'))), ['off', 'off'], 'le clavier ne met pas de majuscule à ma place');
+      await page.fill('#wrFindQ', 'Marchand');
+      assert.equal(await plain(page, '#wrFindN'), '5 résultats');
+      await page.fill('#wrFindR', 'Simonhand');
+      await page.tap('#wrFind [data-find="all"]');
+      await page.waitForSelector('#wrRepModal:not(.hidden)');
+      await page.waitForTimeout(400);
+      assert.equal(await plain(page, '#wrRepWhat'), '« Marchand » devient « Simonhand ».');
+      assert.deepEqual([await plain(page, '#wrRepAllD'), await plain(page, '#wrRepOne'), await plain(page, '#wrRepOneD')], ['7 passages, dans 3 textes', '« Marchand ouvre » seulement', '4 passages']);
+      assert.equal(await plain(page, '#wrRepExactD'), '3 autres restent tels quels, comme « marchand » et « marchandise ».');
+      const LIST = ['# Marchand ouvre', 'Marchand ouvreTitre', 'Marchand baissa le rideau.', '…rangeait la marchandise de Marchand.', 'Marchand père.Note de bas de page', '# Le retour', 'Chez MarchandTitre', 'On entrait chez MARCHAND par la cour.', '# Marchand s\'en va', 'Marchand s\'en vaTitre'];
+      assert.deepEqual(await rows(page), LIST);
+      assert.equal(await plain(page, '#wrRepGo'), 'Remplacer les 7 passages');
+      assert.equal(await page.evaluate(() => { const m = document.querySelector('#wrRepModal .modal'); return m.scrollWidth <= m.clientWidth + 1; }), true, 'rien ne dépasse');
+      await page.screenshot({ path: path.join(SHOTS, 'editeur-tout-remplacer-mobile.png') });
+      // Le nombre suit ce qu'on coche ; « seulement ici » et le mot exact aussi
+      await page.tap('#wrRepL li:nth-child(5) label');
+      assert.equal(await plain(page, '#wrRepGo'), 'Remplacer les 6 passages');
+      await page.tap('#wrRepIn label:has([value="one"])');
+      assert.equal(await plain(page, '#wrRepGo'), 'Remplacer les 3 passages');
+      assert.deepEqual(await rows(page), LIST.slice(1, 5).map((t, i) => (i === 3 ? `(non) ${t}` : t)), 'un seul texte, celui qu\'on a sous les yeux : son nom ne se répète pas');
+      await page.tap('#wrRepExactRow');
+      assert.equal(await plain(page, '#wrRepExactD'), '');
+      assert.equal(await plain(page, '#wrRepGo'), 'Remplacer les 5 passages');
+      await page.tap('#wrRepExactRow');
+      await page.tap('#wrRepIn label:has([value="all"])');
+      await page.tap('#wrRepL li:nth-child(5) label');
+      assert.equal(await plain(page, '#wrRepGo'), 'Remplacer les 7 passages');
+      const before = await docOf(page, uid);
+      await page.tap('#wrRepGo');
+      await toastSeen(page, /7 passages remplacés dans 3 textes\./);
+      assert.equal(await page.isVisible('#wrRepModal'), false);
+      assert.equal(await plain(page, '#wrFindN'), '7 remplacés');
+      assert.deepEqual(await cLines(page), [...NOW.c1]);
+      assert.equal(await page.textContent('#wrTitle'), 'Simonhand ouvre');
+      await cloud(page, uid, NOW, 'remplacé dans le compte');
+      await flush(page);
+      const d = await docOf(page, uid);
+      assert.deepEqual(titles(d), ['Simonhand ouvre', 'Le retour', 'Chez Simonhand', 'La marchandise', 'Simonhand s\'en va', 'La mer']);
+      const day = x => [x.activity, x.rework, x.cuts, x.wrote].map(v => v || {});
+      assert.deepEqual(day(d), day(before), 'personne n\'a récrit ces phrases : la journée ne bouge pas');
+      // Un autre texte ouvert, la recherche se relit ; le texte d'avant est dans les versions
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+      await page.evaluate(() => window.openText('c4'));
+      await page.waitForFunction(() => document.getElementById('wrTitle').textContent === 'La mer');
+      await edReady(page);
+      assert.deepEqual(await cLines(page), ['La mer, sans personne.']);
+      if (await page.isVisible('#wrFind')) assert.equal(await plain(page, '#wrFindN'), 'Aucun résultat');
+      await page.evaluate(() => window.openText('c2'));
+      await page.waitForFunction(() => document.getElementById('wrTitle').textContent === 'Le retour');
+      await edReady(page);
+      assert.deepEqual(await cLines(page), NOW.c2);
+      await page.evaluate(() => window.writeDo('history'));
+      await page.waitForSelector('#wrVerModal:not(.hidden) .wr-ver');
+      assert.match((await page.$$eval('#wrVerList .wr-ver', els => els.map(e => e.textContent))).join('|'), /Avant un remplacement/);
+      assert.deepEqual(page._errors, []);
+      await ctx.close();
+    }
+
+    // 2. À l'ordinateur : le bouton du message, puis le clavier
+    {
+      const uid = 'u_swap2';
+      const { ctx, page } = await newPage(browser, { user: { uid, email: 'nom2@example.com' }, store: world(uid) });
+      await page.goto(BASE);
+      await open(page, 'click');
+      const go = async (find, by) => {
+        await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+        await page.keyboard.press('Control+f');
+        await page.fill('#wrFindQ', find);
+        await page.fill('#wrFindR', by);
+        await page.click('#wrFind button:has-text("Tout remplacer")');
+        await page.waitForSelector('#wrRepModal:not(.hidden)');
+      };
+      const swapped = async (want, what) => { assert.deepEqual(await cLines(page), want.c1, what); await cloud(page, uid, want, what); };
+      await go('Marchand', 'Simonhand');
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: path.join(SHOTS, 'editeur-tout-remplacer.png') });
+      await page.click('#wrRepGo');
+      await toastSeen(page, /7 passages remplacés dans 3 textes\./);
+      await swapped(NOW, 'remplacé');
+      await page.click('.toast button:has-text("Annuler")');
+      await toastSeen(page, /Les 7 passages sont revenus comme avant\./);
+      await swapped(WAS, 'annulé');
+      await flush(page);
+      assert.deepEqual(titles(await docOf(page, uid)), titles(PLAN()));
+      // Au clavier : rétablir, puis annuler, partout à la fois
+      await page.click('#viewWrite .wr-text');
+      await page.keyboard.press('Control+y');
+      await toastSeen(page, /7 passages remplacés de nouveau\./);
+      await swapped(NOW, 'rétabli');
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+      await page.keyboard.press('Control+z');
+      await toastSeen(page, /Les 7 passages sont revenus comme avant\./);
+      await swapped(WAS, 'annulé au clavier');
+      await flush(page);
+      assert.deepEqual(titles(await docOf(page, uid)), titles(PLAN()));
+
+      // Deux de suite : chaque « Annuler » en défait un, partout ; une frappe entre-temps se défait d'abord, seule
+      await go('Marchand', 'Simonhand');
+      await page.click('#wrRepGo');
+      await toastSeen(page, /7 passages remplacés dans 3 textes\./);
+      await go('de', 'du');
+      await page.click('#wrRepGo');
+      await toastSeen(page, /3 passages remplacés dans 2 textes\./);
+      const DU = Object.fromEntries(Object.entries(NOW).map(([c, l]) => [c, l.map(t => t.replace(/ de /g, ' du '))]));
+      await swapped(DU, 'deux de suite');
+      await page.waitForTimeout(560);
+      await typeAtEnd(page, 'z');
+      await page.keyboard.press('Control+z');
+      await swapped(DU, 'la frappe seule');
+      await page.keyboard.press('Control+z');
+      await toastSeen(page, /Les 3 passages sont revenus comme avant\./);
+      await swapped(NOW, 'le second, partout');
+      await page.keyboard.press('Control+z');
+      await toastSeen(page, /Les 7 passages sont revenus comme avant\./);
+      await swapped(WAS, 'le premier, partout');
+
+      // Annulé depuis « Mes textes » : la liste suit. Un texte récrit entre-temps garde ses passages, et on le dit
+      const names = () => page.$$eval('#wrLib .lib-t', els => els.map(e => e.textContent));
+      await go('Marchand', 'Simonhand');
+      await page.click('#wrRepGo');
+      await toastSeen(page, /7 passages remplacés dans 3 textes\./);
+      await edList(page);
+      assert.deepEqual(await names(), ['Simonhand ouvre', 'Le retour', 'Simonhand s\'en va', 'La mer']);
+      await page.click('.toast button:has-text("Annuler")');
+      await toastSeen(page, /Les 7 passages sont revenus comme avant\./);
+      await until(async () => (await names())[0] === 'Marchand ouvre', 'la liste relue');
+      await edChapter(page, 'Marchand ouvre');
+      await swapped(WAS, 'annulé depuis la liste');
+      await go('Marchand', 'Simonhand');
+      await page.click('#wrRepGo');
+      await toastSeen(page, /7 passages remplacés dans 3 textes\./);
+      await edChapter(page, 'Le retour');
+      await typeAtEnd(page, ' Très loin.');
+      await edChapter(page, 'Simonhand ouvre');
+      await page.click('.toast button:has-text("Annuler")');
+      await toastSeen(page, /«\sLe retour\s» a changé depuis\s: ses passages restent remplacés\. Le texte d'avant est dans ses versions\./);
+      const FAR = NOW.c2.map(l => l.replace('de loin.', 'de loin. Très loin.'));
+      await swapped({ c1: WAS.c1, c2: FAR }, 'un texte a changé depuis');
+      await flush(page);
+      assert.deepEqual(titles(await docOf(page, uid)), titles(PLAN()).map(t => t.replace('Chez Marchand', 'Chez Simonhand')));
+      await edChapter(page, 'Le retour');
+      for (let i = 0; i < 2; i++) { await go(i ? ' Très loin.' : 'Simonhand', i ? '' : 'Marchand'); await page.click('#wrRepGo'); await page.waitForSelector('#wrRepModal', { state: 'hidden' }); }
+      await edChapter(page, 'Marchand ouvre');
+      await swapped(WAS, 'comme au début');
+
+      // Ce qu'on écrit après, avant de se raviser, reste
+      await go('Marchand', 'Simonhand');
+      await page.click('#wrRepGo');
+      await toastSeen(page, /7 passages remplacés dans 3 textes\./);
+      await typeAtEnd(page, ' Il pleuvait.');
+      await page.click('.toast button:has-text("Annuler")');
+      await toastSeen(page, /Les 7 passages sont revenus comme avant\./);
+      const [a, b] = WAS.c1;
+      await swapped({ c1: [a, `${b} Il pleuvait.`], c2: WAS.c2 }, 'annulé après avoir écrit');
+      // Un mot absent, un mot déjà écrit ainsi : rien ne s'ouvre, et on le dit
+      for (const [find, by, says] of [['Zanzibar', 'x', /«\sZanzibar\s» n'est dans aucun de vos textes\./], ['rideau', 'rideau', /Rien à changer\s: c'est déjà écrit ainsi\./]]) {
+        await page.keyboard.press('Control+f');
+        await page.fill('#wrFindQ', find);
+        await page.fill('#wrFindR', by);
+        await page.click('#wrFind button:has-text("Tout remplacer")');
+        await toastSeen(page, says);
+        assert.equal(await page.isVisible('#wrRepModal'), false);
+      }
+      // Un seul texte est concerné : pas de question sur l'endroit, et « Annuler » n'a rien de plus à dire
+      await go('rideau', 'store');
+      assert.equal(await page.isVisible('#wrRepIn'), false);
+      assert.equal(await plain(page, '#wrRepGo'), 'Remplacer ce passage');
+      await page.click('#wrRepGo');
+      await toastSeen(page, /1 passage remplacé\./);
+      assert.match(await edText(page), /baissa le store/);
+      await page.click('#viewWrite .wr-text');
+      await page.keyboard.press('Control+z');
+      await page.waitForFunction(() => /baissa le rideau/.test(document.querySelector('#viewWrite .wr-text').innerText));
+      assert.deepEqual(page._errors, []);
+      await ctx.close();
+    }
   });
 
   await test('Citations : un appareil resté en 6.4.0 ne touche pas à un texte qui cite ; à jour, il le retrouve vivant', async () => {

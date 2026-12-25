@@ -22,12 +22,12 @@
 import {
   EditorState, Plugin, TextSelection, NodeSelection, EditorView, Decoration, DecorationSet, baseKeymap, keymap,
   history, closeHistory, undo, redo, liftListItem, sinkListItem, inputRules, undoInputRule, dropCursor, gapCursor, search,
-  SearchQuery, findNext, findPrev, replaceNext, replaceAll, setSearchState, tableEditing, CellSelection, chainCommands,
+  findNext, findPrev, setSearchState, tableEditing, CellSelection, chainCommands, Mapping, Transform,
 } from './vendor/prosemirror/pm.js';
 import * as P from './paper.js';
 import * as T from './tables.js';
 import * as F from './figures.js';
-import { schema, N, M, toNode, toggle, enter, setStyle, setAlign, indent, insertLeaf, hardBreak, typoRules, onePiece, AUTO } from './schema.js';
+import { schema, N, M, toNode, toggle, enter, setStyle, setAlign, indent, insertLeaf, hardBreak, typoRules, AUTO } from './schema.js';
 import { FootnoteView, insertFootnote, enterNote, noteView, outsideNote } from './footnotes.js';
 import { citesToMarks, reciteOn, renewCites, citeViews, citeEvents, dropBlock, enterCite, ownBib, pastCite, typePastCite, whileAway, wholeCites } from './cites.js';
 import { createToolbar } from './toolbar.js';
@@ -35,6 +35,7 @@ import { createLeaves } from './leaves.js';
 import { ACCEPT } from './images.js';
 import { cleanPaste, fitCell } from './paste.js';
 import { comparePrints } from './prints.js';
+import * as Swap from './remplacer.js';
 import * as core from './core.js';
 import * as Plan from './plan.js';
 import * as Passages from './passages.js';
@@ -61,6 +62,7 @@ const SNAP_EVERY = 10 * 60000;    // une version automatique toutes les dix minu
 const CUT_WORDS = 25;             // un passage de cette longueur qui disparaît : le texte d'avant entre dans les versions
 const SESSION_GAP = 5 * 60000;    // au-delà de cinq minutes sans frappe, le moment d'écriture est terminé
 const ID_RE = /^[A-Za-z0-9_-]{1,60}$/;
+const SWAP = 'jdb-swap';          // un « Tout remplacer », ou son annulation : lequel
 const QUIET = 'jdb-quiet';        // ce que l'éditeur ajuste de lui-même (titres repris du plan) : ni écriture, ni temps passé
 
 /* ------------------------------------------------------------
@@ -112,7 +114,7 @@ const IN_SIGHT = {
    L'ÉCRAN
 ------------------------------------------------------------ */
 const HEAD_PAGES = 'Pages de début';      // chapitre qui reçoit ce qui précède le premier titre d'un fichier importé
-const KIND_LABEL = { save: 'Enregistré par vous', auto: 'Automatique', open: 'À l\'ouverture', cut: 'Avant un passage retiré', restore: 'Avant une restauration', import: 'Avant un import', plan: 'Avant un changement du plan', other: 'Autre appareil', named: 'Version nommée' };
+const KIND_LABEL = { save: 'Enregistré par vous', auto: 'Automatique', open: 'À l\'ouverture', cut: 'Avant un passage retiré', restore: 'Avant une restauration', import: 'Avant un import', plan: 'Avant un changement du plan', replace: 'Avant un remplacement', other: 'Autre appareil', named: 'Version nommée' };
 
 /**
  * host : ce que l'appli prête à l'éditeur.
@@ -240,8 +242,8 @@ export function createWriter(host) {
     <i class="wr-goal" id="wrGoal" aria-hidden="true"></i>
     <div class="wr-tools" id="wrTools" role="toolbar" aria-label="Mise en forme"></div>
   <div class="wr-find hidden" id="wrFind" role="search">
-    <input type="search" id="wrFindQ" class="form-control" placeholder="Rechercher" aria-label="Rechercher dans le texte" autocomplete="off" />
-    <input type="text" id="wrFindR" class="form-control" placeholder="Remplacer par" aria-label="Remplacer par" autocomplete="off" />
+    <input type="search" id="wrFindQ" class="form-control" placeholder="Rechercher" aria-label="Rechercher dans le texte" autocomplete="off" autocapitalize="off" />
+    <input type="text" id="wrFindR" class="form-control" placeholder="Remplacer par" aria-label="Remplacer par" autocomplete="off" autocapitalize="off" />
     <span class="wr-find-n" id="wrFindN" aria-live="polite"></span>
     <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('findPrev')" aria-label="Résultat précédent">↑</button>
     <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('findNext')" aria-label="Résultat suivant">↓</button>
@@ -339,7 +341,7 @@ export function createWriter(host) {
 
   /* ---------- barre d'outils ---------- */
   const leaves = createLeaves({ $, view: () => view, sheet });
-  const bar = createToolbar({ view: () => view, locked: () => locked, sheet, icon, esc, act: (...a) => act(...a), undo: (...a) => undoIt(...a), addImages: () => pickImages(), swapImage: () => pickImages(true), titles: titlesPanel, full: () => !!pane(), hand, small: () => leaves.small, sight: () => keepSight(), cites: () => !!(conf().cite || {}).style || refsOf(docJSON()).length > 0 });
+  const bar = createToolbar({ view: () => view, locked: () => locked, sheet, icon, esc, act: (...a) => act(...a), undo: (...a) => undoIt(...a), redo: (...a) => redoIt(...a), addImages: () => pickImages(), swapImage: () => pickImages(true), titles: titlesPanel, full: () => !!pane(), hand, small: () => leaves.small, sight: () => keepSight(), cites: () => !!(conf().cite || {}).style || refsOf(docJSON()).length > 0 });
 
   /** Sous le titre : où en est ce texte (en plein écran), ses titres pour y aller directement, et les autres textes. */
   function titlesPanel() {
@@ -473,6 +475,7 @@ export function createWriter(host) {
   let plain = false;            // on a refusé une puce : « - » reste un tiret jusqu'à la fin de la séance
   /** « Annuler ». Juste après une puce mise d'office, le tiret et son espace reviennent, et la suite s'écrit normalement. */
   const undoIt = (st, d, v) => {
+    if (d && v && turnHere(true)) return true;
     const again = auto;
     if (!undo(st, d)) return false;
     if (d && v) {
@@ -485,10 +488,11 @@ export function createWriter(host) {
     }
     return true;
   };
+  const redoIt = (st, d, v) => (d && v && turnHere(false)) || redo(st, d);
 
   function plugins() {
     const keys = {
-      'Mod-z': undoIt, 'Shift-Mod-z': redo, 'Mod-y': redo, Backspace: chainCommands(undoInputRule, unindent, dropBlock),
+      'Mod-z': undoIt, 'Shift-Mod-z': redoIt, 'Mod-y': redoIt, Backspace: chainCommands(undoInputRule, unindent, dropBlock),
       'Mod-b': toggle(M.strong), 'Mod-i': toggle(M.em), 'Mod-u': toggle(M.underline),
       'Mod-.': toggle(M.sup), 'Mod-,': toggle(M.sub),
       Enter: enter, Tab: tab(1), 'Shift-Tab': tab(-1),
@@ -603,6 +607,7 @@ export function createWriter(host) {
         if (auto && tr.docChanged && !tr.getMeta(AUTO)) closeHistory(tr);          // ce qu'on tape après une puce s'annule sans elle
         if (tr.docChanged || tr.selectionSet) auto = !!tr.getMeta(AUTO);
         if (tr.docChanged && !tr.getMeta(QUIET)) noteCut(tr);
+        if (tr.docChanged) for (const s of swaps) if (s.live && tr.getMeta(SWAP) !== s) s.map.appendMapping(tr.mapping);
         view.updateState(view.state.apply(tr));
         if (tr.docChanged && tr.getMeta(QUIET)) whileAway(view);
         if (tr.docChanged && !tr.getMeta(QUIET)) { onEdit(tr.scrolledIntoView); recheck(); }
@@ -1075,15 +1080,16 @@ export function createWriter(host) {
 
   /* ---------- mêmes titres, même ordre que le plan ---------- */
   let names = new Map();                  // sous-partie → le titre qu'elle porte dans le texte, la dernière fois qu'on a regardé
-  /** Les titres de premier niveau du texte ouvert, reliés aux sous-parties : [{ pos, node, title, id, to }]. */
-  function heads() {
+  /** Les titres de premier niveau d'un texte, reliés aux sous-parties de son chapitre : [{ pos, node, title, id, to }]. */
+  function headsIn(doc, ch) {
     const out = [];
-    view.state.doc.forEach((node, pos) => {
+    doc.forEach((node, pos) => {
       if (node.type === N.heading && node.attrs.level === 1) out.push({ pos, node, title: P.titleOf(docJSON(node)), id: node.attrs.id || '' });
     });
-    P.meetHeads(out, subsOf(cur)).forEach((m, i) => { out[i].to = m.id; out[i].next = m.title; });
+    P.meetHeads(out, subsOf(ch)).forEach((m, i) => { out[i].to = m.id; out[i].next = m.title; });
     return out;
   }
+  const heads = () => headsIn(view.state.doc, cur);
   /**
    * Une sous-partie renommée dans le plan l'est aussi dans le texte ouvert. Chaque titre relié reçoit l'identifiant de
    * sa sous-partie : on pourra le renommer dans le texte sans qu'il perde ses pages.
@@ -1510,6 +1516,7 @@ export function createWriter(host) {
 
   function showText(ch, json, rec) {
     openJson = json;
+    for (const s of swaps) s.live = false;
     lastM = null; dirty = false; edited = false; pending = false; drift = []; span = null; brought = 0; typed = typedHere(rec); kept = null; names = new Map(); lastSnap = Date.now(); wiped = null;
     $('wrChapT').textContent = ch.title;
     $('wrTitle').textContent = ch.title;
@@ -1522,6 +1529,7 @@ export function createWriter(host) {
     afresh(json, lastM.words, !!rec);                    // l'ouverture en garde une version ; un chapitre neuf n'en a aucune
     setSaved(rec ? (conf().store === 'account' ? 'Enregistré' : 'Enregistré sur cet appareil') : '');
     $('wrSavedAt').textContent = rec ? ` ${dayText(rec.at)}` : '';
+    if (findOpen) applyFind();
   }
 
   /** Le dernier texte ouvert sur cet appareil. */
@@ -1808,9 +1816,19 @@ export function createWriter(host) {
   function shifted(was, doc, id) {
     const base = { ...baseFrom(doc, id), t: Date.now() };
     const b = was && was.base;
-    return b && b.d === base.d && b.m === base.m && b.lk === base.lk && Number.isFinite(b.pg) ? { ...base, pg: r2(base.pg - (pagesOf(was.doc, id) - b.pg - b.a)) } : base;
+    return b && b.d === base.d && b.m === base.m && b.lk === base.lk && Number.isFinite(b.pg) ? { ...base, pg: r2(base.pg - (pagesOf(was.doc, id) - b.pg - b.a)), ...(b.got ? { got: b.got } : {}) } : base;
   }
-  /** Le texte ouvert devient celui-ci, sans que personne ait écrit. Le curseur reste dans sa phrase, et l'écran où il en est. */
+  /** Le texte ouvert change sans que personne ait écrit : les comptes repartent de là. */
+  function calmly(tr, json) {
+    view.dispatch(tr.setMeta(QUIET, true));
+    measureNow();
+    seenPages = lastM.pages;
+    drift = [];
+    kept = null;
+    afresh(json, lastM.words);
+    if (place === 'text') drawPages();
+  }
+  /** Le texte ouvert devient celui-ci. Le curseur reste dans sa phrase, et l'écran où il en est. */
   function morph(json) {
     const { doc, selection } = view.state;
     const next = toNode(json);
@@ -1831,18 +1849,12 @@ export function createWriter(host) {
       const k = nodes.findIndex(n => n.eq(doc.child(i)));
       return k < 0 ? from : at(next, a + k) + pos - at(doc, i);
     };
-    const tr = view.state.tr.replaceWith(from, to, nodes).setMeta(QUIET, true).setMeta('addToHistory', false);
+    const tr = view.state.tr.replaceWith(from, to, nodes).setMeta('addToHistory', false);
     tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(goes(selection.head), tr.doc.content.size))));
     const box = shown && place === 'text' ? view.dom.getBoundingClientRect() : null;
     const top = box && box.top < frame().top ? view.posAtCoords({ left: box.left + box.width / 2, top: frame().top + 24 }) : null;        // la ligne du haut, si l'on a déjà fait défiler
     const y = top ? view.coordsAtPos(top.pos).top : 0;
-    view.dispatch(tr);
-    measureNow();
-    seenPages = lastM.pages;
-    drift = [];
-    kept = null;
-    afresh(json, lastM.words);
-    if (place === 'text') drawPages();
+    calmly(tr, json);
     if (top) slideBy(view.coordsAtPos(Math.min(goes(top.pos), view.state.doc.content.size)).top - y);
   }
 
@@ -2152,16 +2164,13 @@ export function createWriter(host) {
   }
 
   /* ---------- recherche ---------- */
-  /** Ce qui peut être remplacé : pas le texte d'une citation (son style le réécrirait), ni un passage à cheval sur le bord d'une note. */
-  const replaceable = ({ doc }, { from, to }) => doc.resolve(from).parent.type !== N.citation && onePiece(doc, from, to);
-  function query(swap = false) { return new SearchQuery({ search: $('wrFindQ').value, replace: $('wrFindR').value, caseSensitive: false, filter: swap ? replaceable : null }); }
   const hits = q => {
     let n = 0;
     if (q.valid) for (let r = q.findNext(view.state, 0); r && n < 999; r = q.findNext(view.state, r.to)) n++;
     return n;
   };
   function applyFind() {
-    const q = query();
+    const q = Swap.query($('wrFindQ').value);
     view.dispatch(setSearchState(view.state.tr, q));
     const n = hits(q);
     $('wrFindN').textContent = !$('wrFindQ').value ? '' : n ? `${n} résultat${n > 1 ? 's' : ''}` : 'Aucun résultat';
@@ -2186,14 +2195,236 @@ export function createWriter(host) {
     note.dispatch(tr.setSelection(whole ? NodeSelection.create(doc, a) : TextSelection.create(doc, a, b)));
     enterNote();
   }
-  /** « Remplacer » (run : replaceNext ou replaceAll) : le temps du geste, la recherche ne voit que ce qui peut l'être. Renvoie le nombre de ces résultats. */
-  function replaceWith(run) {
-    const q = query(true);
-    const n = hits(q);
-    view.dispatch(setSearchState(view.state.tr, q));
-    if (n) run(view.state, view.dispatch);
-    if (applyFind() && !n) toast('Rien n\'a été remplacé : ce passage touche une citation ou une note.', '');
-    return n;
+  const newWord = () => (conf().typo === false ? $('wrFindR').value : $('wrFindR').value.replace(/'/g, '’'));
+  const UNTOUCHED = 'Rien n\'a été remplacé : ce passage touche une citation ou une note.';
+  /** « Remplacer » : le passage sélectionné, puis le suivant se sélectionne ; si aucun ne l'est, le premier après le curseur. */
+  function replaceHere() {
+    const find = $('wrFindQ').value;
+    if (!find || locked) return;
+    const { state } = view;
+    const { from, to } = state.selection;
+    const list = Swap.passages(state.doc, find).filter(x => !x.fixed);
+    if (!list.length) { if (applyFind()) toast(UNTOUCHED, ''); return; }
+    const i = list.findIndex(x => x.from === from && x.to === to);
+    const tr = state.tr;
+    const next = i < 0 ? list.find(x => x.from >= from) || list[0] : list[(i + 1) % list.length];
+    if (i >= 0) Swap.swapIn(tr, [list[i]], find, newWord());
+    tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(next.from, next === list[i] ? -1 : 1), tr.mapping.map(next.to, next === list[i] ? 1 : -1)));
+    view.dispatch(tr.scrollIntoView());
+    applyFind();
+  }
+
+  /* ---------- tout remplacer ---------- */
+  // Chaque passage se montre d'abord, dans ce texte et dans les autres ; puis ils changent tous ensemble, ou aucun. Personne
+  // ne les a récrits un par un : le journal n'en dit rien. « Annuler » les remet tous, dans tous les textes.
+  const SHOWN = 300;          // au-delà, la liste ne se lit plus : la suite est dite d'un mot
+  let swap = null;            // ce que montre la fenêtre : { find, by, able, fixed, off }
+  let swaps = [];             // les derniers « Tout remplacer » : [{ n, names, texts, done, live, map, busy }], live : le texte ouvert peut encore l'annuler de lui-même
+
+  /** Ce que l'on cherche dans un texte, et dans les titres qu'il ne porte pas lui-même : le sien, et ceux des parties pas encore écrites. */
+  function lookIn(ch, rec, find) {
+    const here = cur.id === ch.id;
+    const doc = !rec || !rec.doc ? null : here ? view.state.doc : toNode(P.withPlanTitles(rec.doc, subsOf(ch)));
+    const inText = new Set(doc ? headsIn(doc, ch).map(h => h.to) : []);
+    const names = [{ id: ch.id, title: ch.title }, ...subsOf(ch).filter(s => !inText.has(s.id)).map(s => ({ id: s.id, title: s.title, sub: true }))];
+    const of = { ch: ch.id, title: ch.title, doc, here, raw: doc ? JSON.stringify(rec.doc) : '' };
+    return [...names.flatMap(name => Swap.inTitle(name.title, find).map(x => ({ ...x, name, of }))), ...(doc ? Swap.passages(doc, find) : []).map(x => ({ ...x, of }))];
+  }
+
+  /** Ouvre la fenêtre, et renvoie vrai ; ou dit pourquoi il n'y a rien à remplacer. */
+  async function openSwap() {
+    const find = $('wrFindQ').value;
+    const by = newWord();
+    if (!cur) return false;
+    if (locked) { toast('Ce texte ne peut pas être modifié ici pour l\'instant.', 'warn'); return false; }
+    if (!find.trim()) { $('wrFindQ').focus(); return false; }
+    const { id } = cur;
+    await flush();
+    const all = await texts.all();
+    if (!cur || cur.id !== id || locked) return false;
+    if (dirty) { toast(SWAP_STOP.fail, 'warn', { duration: 7000 }); return false; }
+    const found = host.chapters().flatMap(ch => lookIn(ch, all.get(ch.id), find));
+    const bare = x => x.name && !Swap.retitled(x.name.title, found.filter(y => y.name === x.name), find, by);         // un titre ne peut pas disparaître
+    const able = found.filter(x => !x.fixed && Swap.becomes(x.is, find, by) !== x.is && !bare(x));
+    able.forEach((x, k) => { x.k = k; });
+    if (!able.length) {
+      toast(!found.length ? `« ${short(find)} » n'est dans aucun de vos textes.` : found.every(x => x.fixed) ? UNTOUCHED : 'Rien à changer : c\'est déjà écrit ainsi.', '');
+      return false;
+    }
+    swap = { find, by, able, fixed: found.filter(x => x.fixed), off: new Set() };
+    const [near, far] = [able.some(x => x.of.here), able.some(x => !x.of.here)];
+    document.querySelector('[name="wrRepIn"][value="all"]').checked = true;
+    $('wrRepIn').classList.toggle('hidden', !near || !far);
+    const some = able.some(x => x.exact);
+    $('wrRepExact').checked = some;
+    $('wrRepExactRow').classList.toggle('hidden', !some || able.every(x => x.exact));
+    const q = s => `<strong>«\u00A0${esc(short(s))}\u00A0»</strong>`;
+    $('wrRepWhat').innerHTML = by ? `${q(find)} devient ${q(by)}.` : `${q(find)} disparaît.`;
+    paintSwap();
+    openModal('wrRepModal');
+    return true;
+  }
+
+  const repIn = () => (document.querySelector('[name="wrRepIn"]:checked') || {}).value || 'all';
+  /** Les passages dont il est question, là où l'on remplace ; le mot exact seulement, si on l'a voulu. */
+  function inQuestion(where = repIn()) {
+    const exact = $('wrRepExact').checked;
+    return swap.able.filter(x => (where === 'all' || x.of.here) && (!exact || x.exact));
+  }
+  function paintSwap() {
+    const where = repIn();
+    const exact = $('wrRepExact').checked;
+    const [all, one] = [inQuestion('all'), inQuestion('one')];
+    $('wrRepAllD').textContent = `${plural(all.length, 'passage')}, dans ${plural(new Set(all.map(x => x.of)).size, 'texte')}`;
+    $('wrRepOne').textContent = `« ${short(cur.title)} » seulement`;
+    $('wrRepOneD').textContent = one.length ? plural(one.length, 'passage') : 'Aucun passage';
+    const left = exact ? swap.able.filter(x => (where === 'all' || x.of.here) && !x.exact) : [];
+    const like = [...new Set(left.map(x => x.word))].slice(0, 2).map(w => `«\u00A0${short(w)}\u00A0»`).join(' et ');
+    $('wrRepExactD').textContent = left.length ? `${left.length > 1 ? `${fmtInt(left.length)} autres restent tels quels` : 'Un autre reste tel quel'}, comme ${like}.` : '';
+    const rows = where === 'all' ? all : one;
+    const named = rows.some(x => !x.of.here);
+    let last = null;
+    $('wrRepL').innerHTML = rows.slice(0, SHOWN).map(x => {
+      const [a, is, z] = Swap.around(x);
+      const h = named && x.of !== last ? `<li class="wr-rep-h">${esc(x.of.title)}</li>` : '';
+      last = x.of;
+      return `${h}<li><label><input type="checkbox" value="${x.k}"${swap.off.has(x.k) ? '' : ' checked'} /> <span>${esc(a)}<strong>${esc(is)}</strong>${esc(z)}${x.at ? `<small>${x.at === 'head' ? 'Titre' : 'Note de bas de page'}</small>` : ''}</span></label></li>`;
+    }).join('') + (rows.length > SHOWN ? `<li class="wr-rep-h">Et ${plural(rows.length - SHOWN, 'autre passage', 'autres passages')}</li>` : '');
+    $('wrRepL').classList.toggle('hidden', !rows.length);
+    $('wrRepL').scrollTop = 0;
+    const still = swap.fixed.filter(x => where === 'all' || x.of.here).length;
+    $('wrRepNote').textContent = still ? `${still > 1 ? `${fmtInt(still)} passages sont` : 'Un passage est'} dans une citation ou la bibliographie : ce texte vient de sa source, il ne change pas.` : '';
+    countSwap();
+  }
+  function countSwap() {
+    const n = inQuestion().filter(x => !swap.off.has(x.k)).length;
+    $('wrRepGo').disabled = !n;
+    $('wrRepGo').textContent = !n ? 'Aucun passage coché' : `${swap.by ? 'Remplacer' : 'Supprimer'} ${n > 1 ? `les ${fmtInt(n)} passages` : 'ce passage'}`;
+  }
+
+  /** Ces passages, en gestes : pour chaque texte et chaque titre, ce qu'il était et ce qu'il devient. */
+  function planSwap(list) {
+    const { find, by } = swap;
+    const names = [...new Set(list.map(x => x.name).filter(Boolean))].map(n => ({ id: n.id, sub: !!n.sub, was: n.title, now: Swap.retitled(n.title, list.filter(x => x.name === n), find, by) })).filter(n => n.now);
+    const docs = [...new Set(list.filter(x => !x.name).map(x => x.of))].map(of => {
+      const mine = list.filter(x => x.of === of && !x.name);
+      const make = tr => Swap.swapIn(tr, mine, find, by);
+      return { ch: of.ch, raw: of.raw, was: of.doc, now: make(new Transform(of.doc)).doc, make };
+    });
+    return { n: list.length, names, texts: docs, done: false, live: true, map: new Mapping() };
+  }
+  /** Le geste à faire dans le texte ouvert : { tr }, ou { json } s'il a été rouvert depuis ; null s'il n'est plus tel qu'on l'a laissé. */
+  function turnOpen(s, x, back) {
+    const { state } = view;
+    const [here, there] = back ? [x.now, x.was] : [x.was, x.now];
+    const same = state.doc.eq(here);
+    if (!back && !x.steps) return same ? { tr: closeHistory(x.make(state.tr)) } : null;
+    let tr = null;
+    if (s.live && same) (back ? undo : redo)(state, t => { tr = t; });
+    if (tr && tr.doc.eq(there)) return { tr };
+    if (same) return { json: docJSON(there) };
+    if (!back || !s.live) return null;
+    // On a écrit depuis : chaque passage revient à sa place d'aujourd'hui, et ce qu'on a écrit reste
+    const path = new Mapping([...x.steps.map(y => y.step.getMap()), ...s.map.maps]);
+    tr = closeHistory(state.tr);
+    x.steps.forEach(({ step, doc }, i) => { const inv = step.invert(doc).map(path.slice(i + 1)); if (inv) tr.maybeStep(inv); });
+    return tr.docChanged ? { tr } : null;
+  }
+  /**
+   * Remplace tous ces passages, ou aucun ; back : ils reviennent. Dans la file : rien d'autre n'écrit pendant ce temps. Un texte
+   * qui a changé depuis garde ses passages remplacés (s.left). Renvoie '' quand c'est fait, sinon ce qui l'a empêché.
+   */
+  async function turnSwap(s, back) {
+    const open = cur && s.texts.some(x => x.ch === cur.id) ? cur.id : '';
+    if (open) {
+      if (!lock.ok || locked) return 'tab';
+      await saveLocal();
+      await track();
+      if (dirty) return 'fail';
+    }
+    return alone(s.texts.map(x => x.ch).filter(x => x !== open), async () => {
+      const list = [];
+      const left = [];
+      let mine = null;
+      for (const x of s.texts) {
+        if (x.ch !== open) await takeRescue({ id: x.ch, title: titleOf(x.ch) || undefined });
+        let rec = await texts.load(x.ch);
+        if (x.ch !== open && behind(rec)) { await tally(rec); rec = await texts.load(x.ch); }
+        const go = !rec || !chapterOf(x.ch) ? null : x.ch === open ? turnOpen(s, x, back)
+          : JSON.stringify(rec.doc) === (back ? x.put : x.raw) ? { json: docJSON(back ? x.was : x.now) } : null;
+        if (!go) { if (!back) return 'again'; left.push(x); continue; }
+        const doc = P.cleanDoc(go.tr ? docJSON(go.tr.doc) : go.json);
+        if (!(await texts.fits(doc))) return 'big';
+        const c = P.count(doc);
+        const name = s.names.find(n => n.id === x.ch);
+        list.push({ ch: x.ch, was: rec, doc, w: c.words, c: c.chars, title: name ? (back ? name.was : name.now) : titleOf(x.ch), base: shifted(rec, doc, x.ch), x });
+        if (x.ch === open) mine = { go, doc, eye: view.state.doc, ch: x };
+      }
+      if (!back) for (const x of list) await texts.snapshot(x.ch, 'replace');        // le texte d'avant se retrouve dans les versions
+      if (mine && (dirty || view.composing || !view.state.doc.eq(mine.eye))) return 'again';
+      if (mine) {
+        if (!back && !mine.ch.steps) mine.ch.steps = mine.go.tr.steps.map((step, i) => ({ step, doc: mine.go.tr.docs[i] }));
+        s.map = new Mapping();
+        if (mine.go.tr) calmly(mine.go.tr.setMeta(SWAP, s), mine.doc); else { s.live = false; morph(mine.doc); }
+      }
+      const ok = list.length ? await texts.together(list).catch(e => { console.warn('Écrire : remplacement', e); return null; }) : true;
+      if (!ok) {                                                     // un texte vient de changer, ou l'appareil refuse d'enregistrer : rien n'a bougé
+        const saved = mine && await texts.load(open);
+        if (saved) onRemote({ kind: 'remote', rec: saved });
+        return ok === null ? 'fail' : 'again';
+      }
+      for (const { id, sub, was, now } of s.names) {
+        if (back && titleOf(id) !== now) continue;                   // renommé depuis
+        (sub ? host.renameSub : host.renameChapter)(id, back ? was : now);
+        if (!sub && !list.some(x => x.ch === id)) await texts.patch(id, { title: back ? was : now });
+      }
+      for (const { ch, doc, x } of list) {
+        x[back ? 'raw' : 'put'] = JSON.stringify(doc);
+        const [a, b] = [back ? x.now : x.was, back ? x.was : x.now].map(d => headsIn(d, { id: ch }));
+        a.forEach((h, i) => { if (h.to && b[i] && b[i].title && b[i].title !== h.title) host.renameSub(h.to, b[i].title); });
+        if (tracked(ch)) applyPlan({ id: ch }, P.measure(doc, layout(), { title: titleOf(ch) }), true);
+        await pushNow(ch);
+      }
+      if (cur) {
+        $('wrChapT').textContent = $('wrTitle').textContent = titleOf(cur.id) || cur.title;
+        if (!open && !dirty && !(await texts.load(cur.id))) showText(cur, P.skeleton(subsOf(cur)), null);         // rien d'écrit ici : seulement les titres du plan
+        names = new Map(heads().filter(h => h.to).map(h => [h.to, h.title]));
+        if (place === 'text') { banner(); paint(); }
+      }
+      s.done = !back;
+      s.left = left;
+      return '';
+    });
+  }
+  const SWAP_STOP = {
+    tab: 'Rien n\'a changé : un de ces textes est ouvert dans un autre onglet. Fermez-le, puis recommencez.',
+    big: 'Rien n\'a changé : un de ces textes deviendrait trop long pour votre compte.',
+    fail: 'Rien n\'a changé : cet appareil refuse d\'enregistrer (plus de place, peut-être).',
+    again: 'Rien n\'a changé : un de ces textes vient d\'être modifié. Recommencez.',
+  };
+  /** Le dernier « Tout remplacer » s'annule, ou se refait. */
+  async function turnBack(s, back) {
+    if (!s || s.busy || s.done !== back) return;
+    s.busy = true;
+    let why = 'fail';
+    await queue(async () => { why = await turnSwap(s, back); });
+    s.busy = false;
+    if (why) { toast(SWAP_STOP[why] || SWAP_STOP.fail, 'warn', { duration: 7000 }); return; }
+    if (place === 'lib') showLibrary(true); else if (findOpen && cur) applyFind();
+    if (s.left.length) toast(`« ${short(titleOf(s.left[0].ch))} » a changé depuis : ses passages restent remplacés. Le texte d'avant est dans ses versions.`, 'warn', { duration: 9000 });
+    else if (s.texts.length + s.names.length > 1) toast(back ? `Les ${plural(s.n, 'passage')} sont revenus comme avant.` : `${plural(s.n, 'passage')} remplacés de nouveau.`, '');
+  }
+  /** Annuler (back) ou rétablir, quand le geste à défaire dans ce texte est un « Tout remplacer » : c'est partout, pas seulement ici. */
+  function turnHere(back) {
+    const live = swaps.filter(s => s.live).map(s => [s, s.texts.find(t => cur && t.ch === cur.id && t.steps)]).filter(([, x]) => x);
+    if (live.some(([s]) => s.busy)) return true;
+    let next = null;
+    if (live.length) (back ? undo : redo)(view.state, tr => { next = tr.doc; });
+    if (!next) return false;
+    const [s] = live.reverse().find(([y, x]) => y.done === back && view.state.doc.eq(back ? x.now : x.was) && next.eq(back ? x.was : x.now)) || [];
+    if (!s) return false;
+    turnBack(s, back);
+    return true;
   }
 
   /* ---------- demander un nom ---------- */
@@ -2821,11 +3052,28 @@ export function createWriter(host) {
     },
     findNext: () => { findNext(view.state, view.dispatch); },
     findPrev: () => { findPrev(view.state, view.dispatch); },
-    replaceOne: () => { replaceWith(replaceNext); },
-    replaceAll: () => {
-      const n = replaceWith(replaceAll);
+    replaceOne: () => { replaceHere(); },
+    replaceAll: () => openSwap(),
+    swapWhere: () => { if (swap) paintSwap(); },
+    swapPick: (k, on) => { if (!swap) return; if (on) swap.off.delete(Number(k)); else swap.off.add(Number(k)); countSwap(); },
+    swapGo: async () => {
+      const list = swap ? inQuestion().filter(x => !swap.off.has(x.k)) : [];
+      if (!list.length || $('wrRepGo').disabled) return;
+      $('wrRepGo').disabled = true;
+      const s = planSwap(list);
+      swaps = [...swaps.slice(-4), s];
+      let why = 'fail';
+      await queue(async () => { why = await turnSwap(s, false); });
+      if (why) swaps = swaps.filter(x => x !== s);
+      closeModal('wrRepModal');
+      swap = null;
+      if (why === 'again') { if (await openSwap()) toast('Un de vos textes vient de changer : voici la liste à jour.', 'warn'); return; }
+      if (why) { toast(SWAP_STOP[why] || SWAP_STOP.fail, 'warn', { duration: 7000 }); return; }
+      if (findOpen && cur) applyFind();
       // « Aucun résultat » juste après avoir tout remplacé laisserait croire que rien ne s'est passé
-      if (n) $('wrFindN').textContent = `${n} remplacé${n > 1 ? 's' : ''}`;
+      $('wrFindN').textContent = `${fmtInt(s.n)} remplacé${s.n > 1 ? 's' : ''}`;
+      const where = new Set(list.map(x => x.of)).size;
+      toast(`${plural(s.n, 'passage')} ${s.n > 1 ? 'remplacés' : 'remplacé'}${where > 1 ? ` dans ${plural(where, 'texte')}` : ''}.`, 'success', { duration: 12000, key: 'wr-swap', action: { label: 'Annuler', fn: () => turnBack(s, true) } });
     },
     note: i => {
       let n = -1;
@@ -3136,6 +3384,25 @@ const MODALS = `
       <span class="spacer"></span>
       <button type="button" class="btn btn-neutral" onclick="closeModal('wrImpModal')">Annuler</button>
       <button type="button" class="btn btn-primary" id="wrImpGo" onclick="writeDo('importGo')">Importer</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay hidden" id="wrRepModal" role="dialog" aria-modal="true" aria-labelledby="wrRepH">
+  <div class="modal">
+    <h2 id="wrRepH">Tout remplacer</h2>
+    <p class="modal-sub" id="wrRepWhat"></p>
+    <div class="wr-opts" id="wrRepIn" role="radiogroup" aria-label="Où remplacer">
+      <label class="wr-opt"><input type="radio" name="wrRepIn" value="all" onchange="writeDo('swapWhere')" checked /> <span><strong>Dans tous mes textes</strong><span class="wr-opt-d" id="wrRepAllD"></span></span></label>
+      <label class="wr-opt"><input type="radio" name="wrRepIn" value="one" onchange="writeDo('swapWhere')" /> <span><strong id="wrRepOne"></strong><span class="wr-opt-d" id="wrRepOneD"></span></span></label>
+    </div>
+    <label class="wr-check" id="wrRepExactRow"><input type="checkbox" id="wrRepExact" onchange="writeDo('swapWhere')" checked /> <span>Seulement le mot exact<span class="wr-opt-d" id="wrRepExactD"></span></span></label>
+    <ul class="wr-parts" id="wrRepL" aria-label="Passages à remplacer" onchange="writeDo('swapPick', event.target.value, event.target.checked)"></ul>
+    <p class="form-hint" id="wrRepNote"></p>
+    <div class="modal-actions">
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-neutral" onclick="closeModal('wrRepModal')">Annuler</button>
+      <button type="button" class="btn btn-primary" id="wrRepGo" onclick="writeDo('swapGo')"></button>
     </div>
   </div>
 </div>

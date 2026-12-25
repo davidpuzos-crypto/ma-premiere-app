@@ -64,7 +64,7 @@ export function thinVersions(list, now = Date.now(), cap = MAX_VERSIONS) {
   for (const v of auto) {
     const age = now - v.t;
     if (age < 2 * HOUR) continue;
-    const own = { cut: 'c', plan: 'p' }[v.k] || '';
+    const own = { cut: 'c', plan: 'p', replace: 'r' }[v.k] || '';
     const slot = age < DAY ? own + 'h' + Math.floor(v.t / HOUR) : age < 14 * DAY ? own + 'j' + Math.floor(v.t / DAY) : 's' + Math.floor(v.t / (7 * DAY));
     if (seen.has(slot)) drop.add(v.id); else seen.add(slot);
   }
@@ -79,7 +79,7 @@ export function thinVersions(list, now = Date.now(), cap = MAX_VERSIONS) {
 
 const cleanVers = list => (Array.isArray(list) ? list : [])
   .filter(v => v && typeof v.id === 'string' && /^[a-z0-9]{6,24}$/.test(v.id) && Number.isFinite(v.t))
-  .map(v => ({ id: v.id, t: v.t, w: Math.max(0, Math.round(Number(v.w) || 0)), n: typeof v.n === 'string' ? v.n.slice(0, 80) : '', k: ['named', 'save', 'auto', 'open', 'cut', 'plan', 'restore', 'import', 'other'].includes(v.k) ? v.k : 'auto' }))
+  .map(v => ({ id: v.id, t: v.t, w: Math.max(0, Math.round(Number(v.w) || 0)), n: typeof v.n === 'string' ? v.n.slice(0, 80) : '', k: ['named', 'save', 'auto', 'open', 'cut', 'plan', 'replace', 'restore', 'import', 'other'].includes(v.k) ? v.k : 'auto' }))
   .slice(0, 200);
 
 const mergeVers = (a, b) => {
@@ -333,7 +333,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     if (last && kind !== 'named') {
       const prev = await get('vers', vk(ch, last.id));
       if (prev && prev.body === body) {
-        if ((kind === 'save' || kind === 'plan') && (last.k === 'auto' || last.k === 'open')) await markVersion(ch, last.id, { k: kind });
+        if (['save', 'plan', 'replace'].includes(kind) && (last.k === 'auto' || last.k === 'open')) await markVersion(ch, last.id, { k: kind });
         return null;
       }
       // Sur un appareil neuf, la dernière version n'est encore que dans le compte : rien d'écrit depuis, pas de copie en plus à l'ouverture
