@@ -6,6 +6,7 @@
      • dans le fil, la carte d'un salon ou d'un rendez-vous ;
      • ailleurs dans le Journal : un message quand un salon s'ouvre, une ligne sur le tableau de bord, mes rendez-vous
        dans le calendrier.
+   Qui le veut peut aussi se montrer en train d'écrire, sans micro : cameras.js, chargé en entrant dans un salon.
    Les calculs sont dans salons.js et chrono.js, la base dans social.js. Le chrono qui tourne est celui du défi du
    jour (defis.js) : le temps écrit ici compte pour la journée.
 ============================================================ */
@@ -42,6 +43,7 @@ const hhmm = d => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinute
  *   joinFirst(go, why)     rejoindre d'abord ; ready()  ma fiche est prête à publier (dit pourquoi sinon) ; profile()
  *   who(uid)               le nom d'un membre, '' si on ne le connaît pas encore ; need(uids)  va chercher ceux qui manquent
  *   face(uid, nom, cls)    ses initiales ; isMuted(uid) ; whyNot(e)
+ *   mute(uid, nom), unmute(uid), report({ target, name, post }), admin()     masquer, signaler, modérer : voir cameras.js
  *   find(id)               la publication, si le fil la montre ; add(publication)  je viens de la publier ; drop(id)  elle n'existe plus
  *   redraw()               le fil, la couverture et la ligne du tableau de bord sont à redessiner
  *   talk                   la fenêtre de discussion : { open(id, àLaFin), id(), write(texte), quiet()  le mot d'une discussion vide a changé }
@@ -209,6 +211,22 @@ export function createEnsemble(ctx) {
     finally { busy = false; changed(); }       // le fil aussi : ses boutons ont été grisés pendant le geste
   }
 
+  /* Se voir travailler (cameras.js). Chargé quand on est dans un salon, si l'appareil sait le faire ; sans lui, le salon est le même. */
+  const canSee = typeof RTCPeerConnection === 'function' && !!navigator.mediaDevices && !!navigator.mediaDevices.getUserMedia;
+  let cams = null, loading = null;
+  const roomNow = () => { const r = clock.room(); return r && { id: r.id, phase: roomClock(r, Date.now()).phase }; };
+  function openEyes() {
+    if (!canSee) return Promise.resolve(null);
+    loading = loading || import('./cameras.js').then(m => {
+      cams = cams || m.createCameras({ social, ui, me: ctx.me, admin: ctx.admin, room: roomNow, showing, back, who: ctx.who, need: ctx.need, names, face: ctx.face, isMuted: ctx.isMuted, mute: ctx.mute, unmute: ctx.unmute, report: ctx.report, get: ctx.get, set: ctx.set });
+      cams.tick();
+      return cams;
+    }).catch(e => { warn(e); return null; });          // hors ligne : on réessaie à la prochaine ouverture du salon
+    return loading;
+  }
+  /** Ma caméra se coupe. On laisse à la base le temps d'en effacer la trace, une seconde et demie au plus. */
+  const camOff = () => (cams ? Promise.race([cams.off(), new Promise(ok => { setTimeout(ok, 1500); })]) : Promise.resolve());
+
   /** J'entre : dans un salon ouvert, ou à la séance d'un rendez-vous. */
   function enter(id) {
     const r = clock.room();
@@ -276,12 +294,14 @@ export function createEnsemble(ctx) {
     const r = clock.room();
     if (!r) return;
     quit.add(r.id);
+    const dark = camOff();
     const secs = clock.exit();
     if (!quiet) {
       if (ctx.talk.id() === r.id) ui.closeModal('talkModal');
       ui.toast(secs >= 60 ? `Vous avez quitté le salon. ${said(secs)} d'écriture : c'est noté.` : 'Vous avez quitté le salon.', secs >= 60 ? 'success' : '', { key: 'salon' });
     }
     try {
+      await dark;                              // avant l'annonce, que « clear » efface peut-être
       const p = await get(r.id, true);
       if (p && p.room && !await clear(p)) {
         const code = p.uid === ctx.me() || secs >= SEEN_WRITING ? 'm' : '';
@@ -304,14 +324,18 @@ export function createEnsemble(ctx) {
   async function finished({ room, secs, won, undo, day, had }) {
     over = { id: room.id, secs, won, day, had, pages: null };
     const seen = ctx.talk.id() === room.id && !document.hidden;
+    const cut = cams && cams.on() ? ' Votre caméra est coupée.' : '';
+    const dark = camOff();
+    if (cut && seen && !undo) ui.toast(cut.trim(), '', { key: 'cam' });
     changed();
+    await dark;
     let p = null;
     try { p = await get(room.id, true); if (p) await ctx.need(company(p)); } catch (e) { warn(e); }
     if (p && p.uid === ctx.me() && wroteIn(p) < 2 && !p.replies) { if (ctx.talk.id() === p.id) sweep = p.id; else { try { await clear(p); p = null; } catch (e) { warn(e); } } }
     changed();
     const text = `${said(secs)} d'écriture${p && company(p).length ? `, avec ${names(company(p))}` : ''}`;
-    if (undo) ui.toast(`Votre salon est terminé : ${text}.`, '', { key: 'salon', duration: 14000, action: { label: 'Ne pas compter', fn: () => { undo(); over = null; changed(); ui.toast('Ce temps n\'est pas compté.', ''); } } });
-    else if (!seen) ui.toast(`Salon terminé : ${text}.${won ? ' Défi du jour réussi.' : ''}`, 'success', { key: 'salon', duration: 9000, ...(p ? { action: { label: 'Voir', fn: () => ctx.talk.open(room.id, true) } } : {}) });
+    if (undo) ui.toast(`Votre salon est terminé : ${text}.${cut}`, '', { key: 'salon', duration: 14000, action: { label: 'Ne pas compter', fn: () => { undo(); over = null; changed(); ui.toast('Ce temps n\'est pas compté.', ''); } } });
+    else if (!seen) ui.toast(`Salon terminé : ${text}.${won ? ' Défi du jour réussi.' : ''}${cut}`, 'success', { key: 'salon', duration: 9000, ...(p ? { action: { label: 'Voir', fn: () => ctx.talk.open(room.id, true) } } : {}) });
   }
   function talkClosed() {
     const id = sweep;
@@ -682,9 +706,11 @@ export function createEnsemble(ctx) {
     fill.style.strokeDashoffset = String(100 - Math.max(0, Math.min(1, part)) * 100);
     fill.style.opacity = part > 0.002 ? '1' : '0';
   }
+  const showing = () => { const p = inTalk(); return !!p && inside(p); };
   /** Le salon ou la fenêtre sont ouverts : on suit la seconde. Sinon, rien ne tourne. */
   function pulse() {
     clearTimeout(beat);
+    if (cams) cams.tick(); else if (showing() && roomNow()) openEyes();
     const talk = !!inTalk();
     if (!talk && !visible('hallModal')) return;
     if (talk) paintHead();
@@ -903,7 +929,7 @@ export function createEnsemble(ctx) {
     crew(id) { const r = social.state().rdv[id]; if (r) crew(id, r); },
     labelOf, quietText, finished, back, leave, invited, openInvite, pending: () => !!pending(),
     /** La discussion d'un salon s'ouvre, change, se referme. */
-    talkOpened: pulse, talkClosed, talkChanged(p) { const k = listed(p.id); if (k && k !== p) Object.assign(k, p); paintHead(); },
+    talkOpened() { if (!cams) loading = null; pulse(); }, talkClosed, talkChanged(p) { const k = listed(p.id); if (k && k !== p) Object.assign(k, p); paintHead(); },
     /** Une publication supprimée depuis le fil : un salon, un rendez-vous n'est plus à annoncer. */
     dropped(p) {
       if (!p.room) return;
@@ -912,6 +938,9 @@ export function createEnsemble(ctx) {
       crews.delete(p.id);
       if (social.state().rdv[p.id]) social.keepRdv(p.id, null).catch(warn);
     },
+    camOff,
+    /** Une personne masquée, ou qui ne l'est plus : son image aussi. */
+    seen: () => { if (cams) cams.refresh(); },
     /** Une personne masquée : je quitte les rendez-vous qu'elle tient. */
     async muted(target) {
       if (!Object.keys(social.state().rdv).length) return;
@@ -923,12 +952,16 @@ export function createEnsemble(ctx) {
       changed();
     },
     /** Un nom que l'on cherchait est arrivé. */
-    named: () => { head = ''; changed(); },
+    named: () => { head = ''; if (cams) cams.named(); changed(); },
     /** Le fil n'a pas à montrer deux fois un salon en cours, ni un salon où il ne s'est rien passé. */
     hides: p => !!p.room && (live().some(x => x.id === p.id) || forgotten(p, now()) || (p.room.type === 'now' && !ended(p) && !inside(p) && !around(p).length && !p.replies)),
-    showing: () => { const p = inTalk(); return !!p && inside(p); },
-    start() { clearInterval(slow); slow = setInterval(minute, 20000); ask(true); remind(); },
+    showing,
+    start() {
+      clearInterval(slow); slow = setInterval(minute, 20000); ask(true); remind();
+      if (ctx.get('jdb_cam')) openEyes().then(c => c && c.tidy());       // la page s'était fermée caméra allumée
+    },
     reset() {
+      if (cams) cams.reset();
       watch(false);
       clearTimeout(beat);
       clearInterval(slow);

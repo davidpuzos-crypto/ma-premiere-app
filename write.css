@@ -342,6 +342,10 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 /* Mode concentration : le texte seul */
 body.wr-focus .sidebar, body.wr-focus .tabbar, body.wr-focus .topbar, body.wr-focus .wr-top, body.wr-focus .wr-banner, body.wr-focus .wr-find, body.wr-focus .wr-flip, body.wr-focus #iosInstallBanner { display: none !important; }
 body.wr-focus .app-main { margin-left: 0; padding-bottom: 0; }
+/* Sans barre latérale, il reste de ma caméra une pastille, dans le coin (cameras.js) */
+body.wr-focus .cam-dock { top: 14px; left: 16px; bottom: auto; width: auto; padding: 2px 10px; border: none; border-radius: 99px; background: var(--teal-800); }
+body.wr-focus .cam-bar { margin: 0; }
+body.wr-focus :is(.cam-fold, .cam-dock .cam-grid) { display: none; }
 body.wr-focus .wr-stage { margin-bottom: 40vh; }
 body.wr-focus .wr:not(.paged) .wr-sheet { border-color: transparent; background: transparent; }
 body.wr-focus .wr-mark span { background: var(--paper); }
@@ -437,6 +441,13 @@ html.wr-full .wr {
 html.wr-full #toastBox { left: 50%; top: calc(var(--vv-top, 0px) + 60px + env(safe-area-inset-top)); bottom: auto; }
 /* Une question est affichée au-dessus du texte : c'est elle qu'on lit, le message passe en bas, au-dessus de la barre d'outils (toast(), app.js) */
 html.wr-full #toastBox.low { top: calc(var(--vv-top, 0px) + var(--vv-h, 100dvh) - 66px); transform: translate(-50%, -100%); }
+/* Ma caméra allumée (cameras.js) : un bandeau tout en haut de l'écran, et l'éditeur commence dessous */
+html.wr-full .cam-dock { z-index: 171; top: var(--vv-top, 0px); left: 0; right: 0; bottom: auto; width: auto; padding: env(safe-area-inset-top) 6px 0; border: none; border-radius: 0; background: var(--teal-900); box-shadow: none; }
+html.wr-full .cam-bar { margin: 0; }
+html.wr-full .cam-bar button { padding: 9px 10px; }
+html.wr-full :is(.cam-fold, .cam-dock .cam-grid) { display: none; }
+html.wr-full.cam-on .wr { top: calc(var(--vv-top, 0px) + var(--cam-h, 0px)); height: calc(var(--vv-h, 100dvh) - var(--cam-h, 0px)); padding-top: 0; }
+html.wr-full.cam-on #toastBox:not(.low) { top: calc(var(--vv-top, 0px) + var(--cam-h, 0px) + 60px); }
 html.wr-full .wr-top { position: relative; flex: none; margin: 0; padding: 6px var(--side); }
 html.wr-full .wr-top::after { left: 0; right: 0; }
 html.wr-full .wr-scroll { display: flex; flex-direction: column; position: relative; flex: 1 1 0; min-height: 0; padding: 0 var(--side); overflow: hidden auto; overscroll-behavior: contain; }
@@ -491,6 +502,7 @@ html.wr-full .wr-goal { display: block; position: absolute; z-index: 1; left: 0;
   html.wr-full .wr-top::after { display: none; }
   html.wr-full .wr-line { order: 1; flex: none; height: 52px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--line); touch-action: none; }
   html.wr-full .wr-goal { top: calc(env(safe-area-inset-top) + 50px); bottom: auto; }
+  html.wr-full.cam-on .wr-goal { top: 50px; }
   /* Rechercher sur une ligne, remplacer sur l'autre */
   html.wr-full .wr-find { order: 2; flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 6px; margin: 0; padding: 8px 10px; border: none; border-bottom: 1px solid var(--line); border-radius: 0; }
   html.wr-full .wr-find.hidden { display: none; }

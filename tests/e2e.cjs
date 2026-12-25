@@ -11486,6 +11486,247 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  /* ------------------------------------------------------------ */
+  // Se voir travailler : deux pages, une caméra factice, une vraie liaison de l'une à l'autre. Ce que l'une écrit dans la base est
+  // rejoué chez l'autre ; aucun serveur extérieur (les deux pages sont sur la même machine). Une liaison ne suit pas l'horloge des
+  // essais : l'heure est la vraie, et l'on avance d'une minute quand il le faut.
+  const vuOpen = async (eyes, uid, { tel = false, world, cams = true, plan = SL_WRITER }) => {
+    const o = await newPage(eyes, { ...(tel ? { viewport: { width: 390, height: 844 }, touch: true } : {}), user: { uid, email: `${uid}@example.com` }, config: { promo: true, social: true, cams },
+      store: { ...world, [`users/${uid}/thesis/main`]: dfPlan(plan), [`users/${uid}/texts/c1`]: dfText, [`users/${uid}/social/main`]: { cg: '2026-12-01T10:00:00.000Z', following: {}, muted: {}, seen: { p: {}, f: '' } } } });
+    const { ctx, page } = o;
+    await ctx.grantPermissions(['camera'], { origin: new URL(BASE).origin });
+    await ctx.addInitScript(() => {
+      const RTC = window.RTCPeerConnection, media = navigator.mediaDevices, ask = media.getUserMedia.bind(media), now = Date.now;
+      const vu = window.__vu = { asked: [], tracks: [], late: 0 };
+      window.RTCPeerConnection = class extends RTC { constructor(c) { super({ ...c, iceServers: [] }); } };
+      media.getUserMedia = async c => { vu.asked.push(c); const s = await ask(c); vu.tracks.push(...s.getTracks()); return s; };
+      Date.now = () => now() + vu.late;
+    });
+    return { ...o, uid, tel,
+      text: async sel => (await page.innerText(sel)).replace(/[\s\u00A0\u202F]+/g, ' ').trim(),
+      tab: async v => { if (tel && await page.isVisible('#wrTop .wr-back')) await page.click('#wrTop .wr-back'); await page.click(tel ? `.tabbar [data-view="${v}"]` : `.side-views [data-view="${v}"]`); },
+      lit: () => page.evaluate(() => window.__vu.tracks.filter(t => t.readyState === 'live').length),       // le voyant de l'appareil
+      later: ms => page.evaluate(n => { window.__vu.late += n; }, ms),
+      /** Les images d'un endroit : « Vous », « Marge Patiente », avec « · » pour celles qui n'en sont pas encore. */
+      faces: where => page.$$eval(`${where} .cam-tile`, els => els.map(e => e.title + (e.classList.contains('is-live') ? '' : ' ·'))),
+      sees: (where, name) => page.waitForFunction(([w, n]) => [...document.querySelectorAll(`${w} .cam-tile.is-live`)].some(e => e.title === n && e.querySelector('video').videoWidth === 320 && e.querySelector('video').currentTime > 0.2), [where, name]),
+      cards: () => page.evaluate(() => Object.keys(window.__fbStore.all()).filter(k => /\/cams\/[^/]+$/.test(k)).map(k => k.split('/')[3]).sort()),
+      feed: async () => { await page.goto(BASE); await page.waitForSelector('.chapter-card'); await page.click(tel ? '.tabbar [data-view="promo"]' : '.side-views [data-view="promo"]'); await page.waitForSelector('#promoFeed .sl-card.live'); },
+      join: async () => { await page.click('#promoFeed .sl-card.live >> text=Rejoindre'); await page.waitForSelector('#talkModal.is-salon:not(.hidden) [data-sl="leave"]'); },
+    };
+  };
+  /** Un salon d'une heure ouvert par Encre Sèche il y a tant de minutes, et trois membres qui ont déjà publié. */
+  const vuWorld = ago => ({
+    ...Object.fromEntries(Object.entries(SL).map(([k, name]) => [`profiles/${k}`, fellow(name, { v: 2, kind: 'these', cg: 1 })])),
+    ...slPost('a3', Date.now() - ago * 60000, 'salonvu1', slCall('1 h')),
+    ...Object.fromEntries(Object.keys(SL).map((k, i) => { const at = Date.now() - (3 + i) * 86400000; return [`posts/${slId(at, 'ancienn' + i)}`, { v: 1, uid: k, name: SL[k], kind: 'these', tag: 'astuce', t: 'Relire à voix haute.', at: { __ts: at }, r: {}, nc: 0 }]; })),
+  });
+  const vuRelay = (a, b) => a.page.exposeFunction('__fbRelay', all => {
+    const out = Object.fromEntries(Object.entries(all).filter(([k]) => !k.startsWith('users/')));
+    return b.page.evaluate(x => { if (window.__fbStore) window.__fbStore.remoteAll(x); }, out).catch(() => {});
+  });
+
+  await test('Se voir travailler : son image d\'abord pour soi, puis deux personnes se voient, en écrivant et pendant la pause', async () => {
+    const eyes = await chromium.launch({ channel: 'chromium', args: ['--use-fake-device-for-media-stream'] });      // la version sans fenêtre n'a pas de caméra
+    try {
+      const world = vuWorld(24);                                       // la pause est dans une minute
+      const a = await vuOpen(eyes, 'a1', { world }), b = await vuOpen(eyes, 'a2', { world, tel: true });
+      await vuRelay(a, b); await vuRelay(b, a);
+      await a.feed(); await b.feed();
+      await a.join(); await b.join();
+      await b.page.waitForFunction(() => /^Avec Encre\sSèche et Marge\sPatiente\.$|^Avec Marge\sPatiente et Encre\sSèche\.$/.test(document.querySelector('.sl-sub').textContent));
+
+      // 1. Une ligne, et rien d'autre : la caméra est éteinte, personne ne la demande
+      await a.page.waitForSelector('#tkCams:not(.hidden)');
+      assert.equal(await a.text('#camLine'), 'Se voir travailler Facultatif, sans micro. Rien n\'est enregistré. Allumer ma caméra');
+      assert.deepEqual(await a.page.evaluate(() => window.__vu.asked), []);
+      // La première fois : ce que l'on montre, à qui, et la case à cocher soi-même
+      await a.page.click('#camLine >> text=Allumer ma caméra');
+      await a.page.waitForSelector('#camModal:not(.hidden) #camOk');
+      assert.match(await a.text('#camBody'), /Le Journal ne la voit pas et n'enregistre rien.*leurs appareils reçoivent votre adresse IP\..*80 Mo par heure/);
+      await a.page.click('#camModal >> text=Voir mon image');
+      await toastSeen(a.page, /Cochez la case pour confirmer que vous avez 18\sans ou plus\./);
+      await a.page.check('#camOk');
+      await a.page.click('#camModal >> text=Voir mon image');
+      // Mon image, pour moi : rien n'est écrit dans le salon, et renoncer éteint la caméra
+      await a.page.waitForFunction(() => { const v = document.querySelector('.cam-look video'); return v && v.videoWidth === 320; });
+      assert.match(await a.text('#camBody'), /^Personne ne vous voit encore\./);
+      assert.deepEqual([await a.lit(), await a.cards()], [1, []]);
+      await a.page.click('#camModal >> text=Annuler');
+      assert.deepEqual([await a.lit(), await a.cards(), await a.page.isVisible('#camGrid')], [0, [], false]);
+      // La fois d'après, on se voit tout de suite, et l'on choisit d'apparaître
+      await a.page.click('#camLine >> text=Allumer ma caméra');
+      await a.page.click('#camModal [data-cam="appear"]:not(:disabled)');
+      await a.sees('#camGrid', 'Vous');
+      assert.deepEqual([await a.faces('#camGrid'), await a.cards()], [['Vous'], ['a1']]);
+      assert.equal(await a.text('#camLine'), 'Personne d\'autre n\'a allumé la sienne pour l\'instant. Couper Cacher mon image');
+
+      // 2. L'autre lit qui se montre, sans image ; elle allume la sienne : elles se voient toutes les deux
+      await b.page.waitForFunction(() => /Marge Patiente a allumé sa caméra\./.test(document.getElementById('camLine').textContent));
+      assert.deepEqual([await b.faces('#camGrid'), await b.page.evaluate(() => window.__vu.asked)], [[], []], 'pour voir, on se montre');
+      await b.page.click('#camLine >> text=Allumer ma caméra');
+      await b.page.check('#camOk');
+      await b.page.click('#camModal >> text=Voir mon image');
+      await b.page.click('#camModal [data-cam="appear"]:not(:disabled)');
+      await Promise.all([a.sees('#camGrid', 'Note de Bas'), b.sees('#camGrid', 'Marge Patiente')]);
+      assert.deepEqual([await a.faces('#camGrid'), await b.faces('#camGrid')], [['Vous', 'Note de Bas'], ['Vous', 'Marge Patiente']]);
+      await a.page.waitForFunction(() => !Object.keys(window.__fbStore.all()).some(k => k.includes('/mail/')), null, { polling: 200 });      // le courrier lu est effacé
+      for (const x of [a, b]) {
+        assert.ok((await x.page.evaluate(() => window.__vu.asked)).every(c => c.audio === false && c.video), 'le micro n\'est jamais demandé');
+        assert.ok(await x.page.evaluate(() => [...document.querySelectorAll('#camGrid video')].every(v => v.muted && v.offsetWidth < document.querySelector('.sl-dial').offsetWidth)), 'muettes, et plus petites que le chrono');
+        assert.ok(await x.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      }
+      await still(a.page, '64-visages-01.png'); await still(b.page, '64-visages-01-tel.png');
+      // Mon image se cache à mes yeux, pas à ceux des autres
+      await b.page.click('#camLine >> text=Cacher mon image');
+      assert.deepEqual([await b.faces('#camGrid'), await b.lit()], [['Vous ·', 'Marge Patiente'], 1]);
+      await b.page.click('#camLine >> text=Voir mon image');
+
+      // 3. On ferme le salon pour écrire. À l'ordinateur, les images au pied de la barre ; au téléphone, un bandeau au-dessus du texte
+      await a.page.click('#tkRoom >> text=Ouvrir mon texte');
+      await a.sees('#camStrip', 'Note de Bas');
+      await a.page.waitForSelector('#wr:not(.hidden) .wr-text');
+      const [side, sheet] = await a.page.evaluate(() => ['#camDock', '#wrSheet'].map(q => { const r = document.querySelector(q).getBoundingClientRect(); return [r.left, r.right]; }));
+      assert.ok(side[1] <= sheet[0], 'la bande ne couvre pas la feuille');
+      await a.page.click('#camFold');
+      assert.deepEqual([await a.faces('#camStrip'), await a.text('#camDock'), await a.lit()], [[], 'Caméra allumée Couper', 1]);
+      await a.page.click('#camFold');
+      await b.page.click('#tkRoom >> text=Ouvrir mon texte');
+      await b.page.waitForSelector('#wr:not(.hidden) .wr-text');
+      assert.equal(await b.text('#camDock'), 'Caméra allumée Couper');
+      const [strip, bar] = await b.page.evaluate(() => ['#camDock', '#wrTop .wr-line'].map(q => { const r = document.querySelector(q).getBoundingClientRect(); return [r.top, r.bottom]; }));
+      assert.ok(strip[0] === 0 && strip[1] <= bar[0], 'le bandeau est au-dessus de la première ligne');
+      await still(a.page, '64-visages-02-editeur.png'); await still(b.page, '64-visages-02-editeur-tel.png');
+
+      // 4. La pause : les images restent, et l'on rappelle que la caméra tourne
+      await Promise.all([a.later(61000), b.later(61000)]);
+      await toastSeen(b.page, /C'est la pause\. Votre caméra est toujours allumée\./);
+      await b.tab('these');
+      await b.page.click('#camDock [data-cam="back"]');
+      await b.page.waitForSelector('#talkModal.is-salon:not(.hidden) #camGrid .is-live');
+      assert.match(await b.text('#camLine'), /^C'est la pause\. Votre caméra est toujours allumée\. Couper/);
+
+      // 5. Toucher une image : ne plus se voir, tout de suite et dans les deux sens ; un bouton pour revenir en arrière
+      await a.page.click('#camStrip button.cam-tile');
+      assert.equal(await a.text('#camTitle'), 'Note de Bas');
+      await a.page.click('#camBody >> text=Ne plus voir Note de Bas');
+      await a.page.waitForFunction(() => ((window.__fbStore.get('users/a1/social/main') || {}).muted || {}).a2 === 'Note de Bas');
+      assert.deepEqual([await a.faces('#camStrip'), a.page._dialogs], [['Vous'], []]);
+      await b.page.waitForFunction(() => /ne se laissent pas relier\. Vous restez ensemble dans la discussion\./.test(document.getElementById('camLine').textContent));
+      assert.deepEqual(await b.faces('#camGrid'), ['Vous', 'Marge Patiente ·'], 'son initiale, sans rien en dire');
+      await a.page.click('.toast >> text=Annuler');
+      await Promise.all([a.sees('#camStrip', 'Note de Bas'), b.sees('#camGrid', 'Marge Patiente')]);
+
+      // 6. Couper, quitter le salon : la caméra s'éteint, et il ne reste rien dans la base
+      await b.page.click('#camLine >> text=Couper');
+      assert.deepEqual([await b.lit(), await b.faces('#camGrid')], [0, []]);
+      await a.page.waitForFunction(() => document.querySelectorAll('#camStrip .cam-tile').length === 1);
+      assert.match(await b.text('#camLine'), /^Marge Patiente a allumé sa caméra\./);
+      await a.page.click('#camDock [data-cam="back"]');
+      await a.page.click('#tkRoom >> text=Quitter le salon');
+      await toastSeen(a.page, /Vous avez quitté le salon\./);
+      await a.page.waitForFunction(() => !Object.keys(window.__fbStore.all()).some(k => k.includes('/cams/')), null, { polling: 200 });
+      assert.deepEqual([await a.lit(), await a.page.isVisible('#camDock'), await a.page.evaluate(() => localStorage.getItem('jdb_cam'))], [0, false, '']);
+      for (const x of [a, b]) { assert.deepEqual(x.page._errors, []); await x.ctx.close(); }
+    } finally { await eyes.close(); }
+  });
+
+  await test('Se voir travailler : rien ne s\'affiche sans les règles ; trop tôt, caméra refusée, salon plein, signaler, modérer, et la fin du chrono', async () => {
+    const eyes = await chromium.launch({ channel: 'chromium', args: ['--use-fake-device-for-media-stream'] });
+    try {
+      const base = vuWorld(57), room = Object.keys(base).find(k => k.endsWith('salonvu1'));
+      const card = (uid, ago = 60000) => ({ [`${room}/cams/${uid}`]: { at: { __ts: Date.now() - ago }, n: uid.padEnd(8, '0'), y: 18, p: slId(Date.now() - 5 * 86400000, 'ancienn9') } });
+      const line = o => o.text('#camLine');
+
+      // 1. Les règles ne sont pas posées, ou le navigateur ne sait pas faire : le salon est celui d'avant
+      for (const blind of [false, true]) {
+        const o = await vuOpen(eyes, 'a1', { world: base, cams: blind });
+        if (blind) await o.ctx.addInitScript(() => { delete window.RTCPeerConnection; });
+        await o.feed(); await o.join();
+        await o.page.waitForTimeout(1600);
+        assert.equal(o.page._requests.some(u => /cameras\.js/.test(u)), !blind, 'rien à charger si l\'appareil ne sait pas');
+        assert.deepEqual([await o.page.isVisible('#tkCams'), await o.page.isVisible('#camDock'), await o.page.isVisible('#camModal')], [false, false, false]);
+        await o.page.fill('#tkText', 'Je finis la page 4.');
+        await o.page.click('.tk-send');
+        await o.page.waitForSelector('.tk-r.own');
+        await o.page.click('#tkRoom >> text=Quitter le salon');
+        await toastSeen(o.page, /Vous avez quitté le salon\./);
+        assert.deepEqual([(await toasts(o.page)).length, o.page._errors], [1, []], 'aucun message d\'erreur');
+        await o.ctx.close();
+      }
+
+      // 2. Un premier message trop récent : on le dit, sans demander la caméra
+      const young = { ...base, ...slPost('a1', Date.now() - 2 * 3600000, 'recent11', 'Bonjour à tout le monde.', {}, { tag: 'astuce' }) };
+      delete young[Object.keys(young).find(k => k.endsWith('ancienn0'))];
+      const y = await vuOpen(eyes, 'a1', { world: young, tel: true });
+      await y.feed(); await y.join();
+      await y.page.click('#camLine >> text=Allumer ma caméra');
+      await y.page.waitForFunction(() => /vingt-quatre heures après votre premier message/.test(document.getElementById('camLine').textContent));
+      assert.equal(await line(y), 'Se voir travailler La caméra s\'ouvre vingt-quatre heures après votre premier message dans la promo.');
+      assert.deepEqual([await y.page.evaluate(() => window.__vu.asked), y.page._errors], [[], []]);
+      await y.ctx.close();
+
+      // 3. Six personnes se voient : pas de bouton, jusqu'à ce qu'une place se libère. Aucune image, aucune caméra demandée
+      const six = ['b1', 'b2', 'b3', 'b4', 'b5', 'b6'];
+      const names = ['Plan Bis', 'Marge Large', 'Virgule Lente', 'Page Blanche', 'Point Final', 'Encre Bleue'];
+      const world = Object.assign({ ...base, 'admins/a1': { at: 1 } }, ...six.map((u, i) => ({ [`profiles/${u}`]: fellow(names[i], { v: 2, kind: 'these', cg: 1 }), ...card(u) })));
+      const o = await vuOpen(eyes, 'a1', { world });
+      await o.feed(); await o.join();
+      const all = changes => o.page.evaluate(c => window.__fbStore.remoteAll(c), changes);
+      await o.page.waitForFunction(() => /se voient travailler/.test(document.getElementById('camLine').textContent));
+      assert.match(await line(o), /^Plan Bis.* se voient travailler\. Les six places sont prises\. Vous restez dans la discussion\.$/);
+      assert.deepEqual([await o.page.locator('#camLine button').count(), await o.faces('#camGrid')], [0, []]);
+      await all(Object.fromEntries(six.slice(2).map(u => [`${room}/cams/${u}`, null])));
+      await o.page.waitForSelector('#camLine >> text=Allumer ma caméra');
+      assert.match(await line(o), /^Plan Bis et Marge Large se voient travailler\. Facultatif/);
+
+      // 4. La caméra refusée : une phrase, et de quoi réessayer
+      await o.page.evaluate(() => { const m = navigator.mediaDevices, ask = m.getUserMedia; m.getUserMedia = () => { m.getUserMedia = ask; return Promise.reject(new DOMException('', 'NotAllowedError')); }; });
+      await o.page.click('#camLine >> text=Allumer ma caméra');
+      await o.page.check('#camOk');
+      await o.page.click('#camModal >> text=Voir mon image');
+      await o.page.waitForSelector('#camBody >> text=Autorisez-la dans les réglages du site');
+      await o.page.click('#camModal >> text=Réessayer');
+      await o.page.click('#camModal [data-cam="appear"]:not(:disabled)');
+      await o.sees('#camGrid', 'Vous');
+      assert.deepEqual(await o.faces('#camGrid'), ['Vous', 'Plan Bis ·', 'Marge Large ·'], 'leur initiale, dès le début');
+
+      // 5. Signaler l'image de quelqu'un : elle se cache aussitôt, et le signalement dit de quel salon il s'agit
+      await o.page.click('#camGrid button[title="Plan Bis"]');
+      await o.page.click('#camBody >> text=Signaler');
+      await o.page.waitForSelector('#reportModal:not(.hidden)');
+      assert.deepEqual(await o.faces('#camGrid'), ['Vous', 'Marge Large ·']);
+      await o.page.click('#reportModal .btn-primary');
+      await toastSeen(o.page, /Signalement envoyé/);
+      const [sent] = await o.page.evaluate(() => Object.entries(window.__fbStore.all()).filter(([k]) => k.startsWith('reports/')).map(([, v]) => [v.by, v.target, v.post, v.c]));
+      assert.deepEqual(sent, ['a1', 'b1', room.slice(6), 'camera']);
+      // La modération coupe la caméra de quelqu'un
+      await o.page.click('#camGrid button[title="Marge Large"]');
+      await o.page.click('#camBody >> text=Couper sa caméra');
+      await toastSeen(o.page, /La caméra de Marge Large est coupée\./);
+      assert.deepEqual([await o.cards(), await o.faces('#camGrid')], [['a1', 'b1'], ['Vous']]);
+      // Et si c'est la mienne : elle s'éteint, on le dit, et elle ne se rallume pas toute seule
+      await all({ [`${room}/cams/a1`]: null });
+      await o.page.waitForFunction(() => /Votre caméra s'est coupée\./.test(document.getElementById('camLine').textContent));
+      assert.equal(await o.lit(), 0);
+      await o.page.waitForTimeout(1500);
+      assert.equal(await o.lit(), 0);
+
+      // 6. Je la rallume moi-même, je vais écrire ; à la fin du chrono, elle se coupe et rien ne reste
+      await o.page.click('#camLine >> text=Rallumer');
+      await o.page.click('#camModal [data-cam="appear"]:not(:disabled)');
+      await o.sees('#camGrid', 'Vous');
+      await o.page.click('#talkModal .modal-x');
+      assert.equal(await o.page.isVisible('#camDock'), true);
+      for (let i = 0; i < 3; i++) { await o.later(70000); await o.page.waitForTimeout(1300); }                 // par petits pas : après un saut, on la croirait en veille
+      await toastSeen(o.page, /Salon terminé\s: .* Votre caméra est coupée\./);
+      assert.deepEqual([await o.lit(), await o.page.isVisible('#camDock')], [0, false]);
+      assert.deepEqual(await o.page.evaluate(() => Object.keys(window.__fbStore.all()).filter(k => /\/cams\/.*\ba1/.test(k))), [], 'ni ma carte, ni ce que j\'ai envoyé');
+      assert.deepEqual([o.page._dialogs, o.page._errors], [[], []]);
+      await o.ctx.close();
+    } finally { await eyes.close(); }
+  });
+
   await test('Écrire ensemble : le lien d\'un salon, avec un compte, sans compte, ou trop tard', async () => {
     const live = slPost('a1', slAt('08:50'), 'salona1a', slCall('1 h'), { a2: 'c' });
     const id = Object.keys(live)[0].slice(6);

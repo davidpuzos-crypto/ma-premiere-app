@@ -545,6 +545,7 @@ export function createPromo(ctx) {
     const id = uid();
     if (!id || available === false) return;
     clearTimeout(timer);
+    await ensemble.camOff();
     if (ctx.chrono.room()) ctx.chrono.exit();
     // Sans savoir si le fil est ouvert, on ne peut pas affirmer que tout est parti : on s'en assure d'abord
     if (!modeSure) await findMode(id);
@@ -1835,19 +1836,24 @@ export function createPromo(ctx) {
     if (room === 'subs') { render(); loadFeed({ force: true }); }
   }
 
-  async function mute(target, name) {
-    if (!confirm(`Masquer ${name} ?\n\nVous ne verrez plus ses publications ni ses réponses. ${name} n'en saura rien. Pour revenir en arrière : « Ma fiche », en bas.`)) return;
+  /** quiet : depuis son image, dans un salon. Le geste s'annule d'un bouton, on ne pose pas de question, et le salon reste ouvert. */
+  async function mute(target, name, quiet = false) {
+    if (!quiet && !confirm(`Masquer ${name} ?\n\nVous ne verrez plus ses publications ni ses réponses. ${name} n'en saura rien. Pour revenir en arrière : « Ma fiche », en bas.`)) return false;
     try { await social.mute(target, name); }
-    catch (e) { warn(e); ui.toast('Impossible pour le moment.', 'warn'); return; }
+    catch (e) { warn(e); ui.toast('Impossible pour le moment.', 'warn'); return false; }
+    ensemble.seen();
     ensemble.muted(target).catch(warn);
-    ui.toast(`${name} est masqué·e.`, '');
-    if (talk && talk.post.uid === target) ui.closeModal('talkModal'); else renderReplies();
+    if (!quiet) ui.toast(`${name} est masqué·e.`, '');
+    if (!quiet && talk && talk.post.uid === target) ui.closeModal('talkModal'); else renderReplies();
     render();
+    return true;
   }
   async function unmute(target) {
     try { await social.unmute(target); }
     catch (e) { warn(e); ui.toast('Impossible pour le moment.', 'warn'); return; }
+    ensemble.seen();
     renderMuted();
+    renderReplies();
     render();
   }
 
@@ -1950,12 +1956,12 @@ export function createPromo(ctx) {
   function renderMod() {
     // Les identifiants des signalements sont libres : les boutons ne portent que leur rang dans la liste
     ui.setHTML('mdList', modList.length ? modList.map((r, i) => `<article class="mod-item">
-        <div class="fd-head">${esc(r.at.slice(0, 10))} · <button type="button" onclick="closeModal('modModal'); openFellow('${esc(r.target)}')">${esc(r.name || 'Membre')}</button>${r.c ? ' · une réponse' : r.post ? ' · une publication' : ' · une fiche ou une note'}</div>
+        <div class="fd-head">${esc(r.at.slice(0, 10))} · <button type="button" onclick="closeModal('modModal'); openFellow('${esc(r.target)}')">${esc(r.name || 'Membre')}</button>${r.cam ? ' · sa caméra, dans un salon' : r.c ? ' · une réponse' : r.post ? ' · une publication' : ' · une fiche ou une note'}</div>
         <p class="fd-text">${esc(r.text) || '<i>Sans texte</i>'}</p>
         ${r.why ? `<p class="mod-why">Motif : ${esc(r.why)}</p>` : ''}
         <div class="fd-actions">
-          ${r.post ? `<button type="button" class="link-btn" onclick="promoDo('goto', '${r.post}')">Voir</button>
-          <button type="button" class="link-btn" onclick="promoDo('modDrop', ${i})">Supprimer ${r.c ? 'la réponse' : 'la publication'}</button>` : ''}
+          ${r.post ? `<button type="button" class="link-btn" onclick="promoDo('goto', '${r.post}')">Voir${r.cam ? ' le salon' : ''}</button>
+          ${r.cam ? '' : `<button type="button" class="link-btn" onclick="promoDo('modDrop', ${i})">Supprimer ${r.c ? 'la réponse' : 'la publication'}</button>`}` : ''}
           <button type="button" class="link-btn" onclick="promoDo('modBan', ${i})">Exclure</button>
           <button type="button" class="link-btn" onclick="promoDo('modDismiss', ${i})">Classer</button>
         </div>
@@ -2003,6 +2009,7 @@ export function createPromo(ctx) {
     if (!admin || target === uid()) return;
     const why = prompt(`Exclure ${name || 'ce membre'} du fil ?\n\nSa fiche est retirée ; il ou elle ne peut plus publier, répondre ni réagir. Motif (gardé avec l'exclusion) :`, 'Contenu contraire à la charte');
     if (why === null) return;
+    if (fromReport && fromReport.cam) social.cutCam(fromReport.post, target).catch(warn);
     try {
       await social.ban(target, why);
       if (confirm('Membre exclu. Retirer aussi ses publications du fil ?')) {
@@ -2121,7 +2128,8 @@ export function createPromo(ctx) {
     me: uid, canWrite, isOpen: v2, showing: () => ctx.visible(),
     joinFirst, ready: readyToWrite, profile: () => myProfile(), publish: publishNow,
     who: u => { const p = byId(u); return p ? p.name : names.get(u) || ''; },
-    need: fetchNames, face, isMuted, whyNot,
+    need: fetchNames, face, isMuted, whyNot, admin: () => admin,
+    mute: (u, name) => mute(u, name, true), unmute, report: what => openReport({ ...what, text: 'Sa caméra, dans un salon d\'écriture', c: 'camera' }),
     find: postOf, add: addToFeed, drop: dropFromFeed,
     redraw() { if (ctx.visible()) { renderTogether(); renderFeed(); } ctx.onLine(); },
     line: () => ctx.onLine(),
@@ -2193,8 +2201,8 @@ export function createPromo(ctx) {
     line: homeLine,
     /** On quitte la page (ou on n'y est pas) : plus d'écoute en direct, une ligne à jour. */
     refreshLine() { ensemble.watch(false); loadLine(); },
-    /** Le salon d'écriture : { back(), leave(), showing(), ended(fin), invited(id), openInvite(), pending() }. */
-    salon: { back: ensemble.back, leave: () => ensemble.leave(), showing: ensemble.showing, ended: ensemble.finished, invited: ensemble.invited, openInvite: ensemble.openInvite, pending: ensemble.pending,
+    /** Le salon d'écriture : { back(), leave(), showing(), ended(fin), invited(id), openInvite(), pending(), camOff() }. */
+    salon: { back: ensemble.back, leave: () => ensemble.leave(), showing: ensemble.showing, ended: ensemble.finished, invited: ensemble.invited, openInvite: ensemble.openInvite, pending: ensemble.pending, camOff: ensemble.camOff,
       meets: ensemble.meets, openRdv: ensemble.openRdv, crew: ensemble.crew },
     isAvailable: () => available === true,
     isMember: () => !!me,

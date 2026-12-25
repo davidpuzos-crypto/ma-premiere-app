@@ -267,7 +267,7 @@ export function createVisages({ me, box, ice = ICE, RTC = globalThis.RTCPeerConn
     start, cards,
     stop: () => stop(),
     on: () => !!stream,
-    /** Mon image, pour me voir comme on me voit. */
+    /** Mon image. */
     own: () => stream,
     /** Les autres, dans l'ordre d'arrivée : state 'wait' (on se relie), 'live' (stream : son image), 'fail' (cela n'aboutit pas). */
     faces: () => [...links.values()].filter(l => l.state !== 'off').sort(before).map(l => ({ uid: l.uid, state: l.state, stream: l.state === 'live' ? l.stream : null })),

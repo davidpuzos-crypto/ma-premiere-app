@@ -827,7 +827,7 @@ export function createSocial({ fs: F, db, uid }) {
       if (!isUid(x.target)) return;
       out.push({
         id: d.id, by: cleanLine(x.by, 128), target: String(x.target), name: cleanLine(x.name, 30), text: cleanLine(x.text, LIMITS.report),
-        why: cleanLine(x.why, LIMITS.report), at: cleanLine(x.at, 30), post: isPostId(x.post) ? x.post : '', c: isPostId(x.c) ? x.c : '',
+        why: cleanLine(x.why, LIMITS.report), at: cleanLine(x.at, 30), post: isPostId(x.post) ? x.post : '', c: isPostId(x.c) ? x.c : '', cam: x.c === 'camera',
       });
     });
     return out.sort((a, b) => (a.at < b.at ? 1 : -1));
