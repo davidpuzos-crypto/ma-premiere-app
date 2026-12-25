@@ -782,6 +782,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .ag-tag .ic { width: 13px; height: 13px; stroke-width: 2; }
 .ag-tag i { flex: none; width: 7px; height: 7px; border-radius: 2px; background: var(--teal-600); }
 .ag-tag.chapter i { border-radius: 50%; background: none; box-shadow: inset 0 0 0 1.5px var(--teal-600); }
+.ag-tag.meet i { width: 8px; height: 8px; border-radius: 50%; background: var(--saf-400); }
 .ag-tag.deadline { font-weight: 600; color: var(--bord); }
 .ag-tag.pause { color: var(--ink-2); }
 .ag-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 18px; margin-top: 14px; font-size: var(--f-sm); }
@@ -793,6 +794,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .ag-k.pause { background: var(--paper-2); }
 .ag-k.note { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-2); }
 .ag-k.date { width: 7px; height: 7px; border-radius: 2px; background: var(--teal-600); }
+.ag-k.meet { width: 8px; height: 8px; border-radius: 50%; background: var(--saf-400); }
 .ag-k.chap { width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--teal-600); }
 .ag-legend .only-tel { display: none; }
 
@@ -944,12 +946,16 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .cover { position: relative; isolation: isolate; display: flex; align-items: flex-end; min-height: 218px; margin-bottom: 20px; border-radius: var(--r-lg); overflow: hidden; background: var(--teal-800); color: var(--cream); }
 .cover-ph { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; }
 /* Le voile suit le texte : la photo reste claire au-dessus, l'écriture se lit quelle que soit la photo */
-.cover-in { width: 100%; padding: 74px 28px 22px; background: linear-gradient(to bottom, rgba(18,36,35,0), rgba(18,36,35,.66) 80px, rgba(18,36,35,.88)); }
+.cover-in { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px 24px; width: 100%; padding: 74px 28px 22px; background: linear-gradient(to bottom, rgba(18,36,35,0), rgba(18,36,35,.66) 80px, rgba(18,36,35,.88)); }
+.cover-say { flex: 1 1 150px; min-width: 0; }
 .cover-title { font-size: 2.1rem; }
-.cover-facts { margin-top: 3px; line-height: 1.45; }
+.cover-facts { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 3px; line-height: 1.45; }
 .cover-facts:empty { display: none; }
-.cover-go { margin-top: 12px; }
-.cover-join { display: flex; align-items: center; justify-content: space-between; gap: 14px 28px; flex-wrap: wrap; margin-top: 12px; }
+/* « 7 membres » : la liste est derrière */
+.cover-link { white-space: nowrap; margin: -10px 0; padding: 10px 0; border: none; background: none; font: inherit; color: inherit; text-decoration: underline; text-decoration-color: rgba(251,243,226,.55); text-underline-offset: 3px; }
+.cover-link:hover { text-decoration-color: currentColor; }
+.cover-go { flex: none; }
+.cover-join { flex: 1 1 100%; display: flex; align-items: center; justify-content: space-between; gap: 14px 28px; flex-wrap: wrap; }
 .cover-join p { flex: 1 1 340px; max-width: 620px; line-height: 1.5; }
 .cover :focus-visible { outline-color: var(--saf-400); }
 /* Une teinte par membre */
@@ -1045,19 +1051,19 @@ button.book:hover .book-fill { background: var(--saf-400); }
 /* Quand la place manque : une vignette et son nom, toujours sur une ligne */
 @media (max-width: 1179px) {
   .rooms { gap: 6px; margin: 0 0 12px -8px; padding: 4px 0 2px; }
-  .room, .room.active { flex: none; width: 78px; align-items: center; gap: 7px; padding: 4px 2px 3px; border: none; overflow: visible; background: none; box-shadow: none; text-align: center; }
+  .room, .room.active { flex: none; min-width: 74px; align-items: center; gap: 7px; padding: 4px 2px 3px; border: none; overflow: visible; background: none; box-shadow: none; text-align: center; }
   .room-ph { width: 62px; height: 62px; border-radius: 16px; }
   .room.active .room-ph { box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--ink); }
-  .room-name { font-size: var(--f-xs); font-weight: 400; }
+  .room-name { font-size: var(--f-xs); font-weight: 400; white-space: nowrap; }
   .room.active .room-name { font-weight: 600; }
   .room-t { padding: 0; }
   .room-n { display: none; }
 }
-/* Ce que la page montre */
-.panes { scroll-margin-top: 14px; display: flex; gap: 24px; margin-bottom: 18px; border-bottom: 1px solid var(--line-2); }
-.panes .seg-btn { margin-bottom: -1px; padding: 7px 1px 11px; border: none; border-bottom: 2px solid transparent; border-radius: 0; font-size: var(--f); }
-.panes .seg-btn:hover { color: var(--ink); }
-.panes .seg-btn.active { background: none; border-bottom-color: var(--ink); }
+#paneFil { scroll-margin-top: 14px; }
+/* Ce que l'on écrit ensemble, au-dessus des membres */
+.crew { margin: -4px 0 12px; line-height: 1.5; color: var(--ink-2); }
+.crew:empty { display: none; }
+.crew .meter { height: 8px; margin: 8px 0 6px; border-radius: 4px; }
 .rank-lead { margin: -4px 0 12px; line-height: 1.5; color: var(--ink-2); }
 
 .promo-charter { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; margin-bottom: 14px; padding: 14px 18px; border-radius: var(--r-lg); background: var(--saf-50); line-height: 1.45; color: var(--ink-2); }
@@ -1068,6 +1074,11 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .tag-btn.active { background: var(--saf-200); border-color: var(--saf-300); color: var(--saf-800); }
 .compose-stats { margin: 0; font-size: var(--f-sm); align-items: center; }
 .compose-stats input { margin-top: 0; }
+/* Ce qui part avec le message : chaque chiffre se lit, et se retire */
+.figs { display: flex; gap: 6px; flex-wrap: wrap; }
+.fig { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 3px 9px 3px 12px; border: none; border-radius: 16px; background: var(--saf-50); font-size: var(--f-sm); color: var(--ink); }
+.fig .ic { width: 14px; height: 14px; color: var(--ink-3); }
+.fig:hover .ic { color: var(--ink); }
 .compose-count { font-size: var(--f-xs); color: var(--ink-3); }
 .compose-as { min-width: 0; font-size: var(--f-sm); color: var(--ink-2); overflow-wrap: anywhere; }
 
@@ -1131,6 +1142,10 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .post-all { grid-column: 2; padding-left: 2px; font-size: var(--f-sm); font-weight: 600; color: var(--teal-600); }
 .post-last:hover .post-all { text-decoration: underline; text-underline-offset: 3px; }
 .post-last.bare { display: block; }
+/* Personne n'a encore répondu : un champ qui attend, sous mon visage */
+.post-last.ask .bubble { justify-self: stretch; padding: 8px 14px; border: 1px solid var(--line-2); border-radius: 19px; }
+.post-last.ask .bubble-t { color: var(--ink-3); }
+.post-last.ask .avatar .ic { width: 15px; height: 15px; }
 
 /* La discussion */
 .modal.talk { display: flex; flex-direction: column; max-width: 640px; height: min(780px, calc(100vh - 40px)); padding: 0; overflow: hidden; }
@@ -1197,6 +1212,12 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .hl-on { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 16px; font-size: var(--f-sm); color: var(--ink-2); }
 .hl-on .link-btn { margin-left: auto; }
 .hl-on .link-btn:only-child { margin-left: 0; }
+/* Proposer : un jour, une heure, une durée ; la phrase dit ce que l'on s'apprête à proposer */
+.hall .df-chips.hl-when { grid-template-columns: 1fr 1fr; }
+.hl-plan { margin-top: 14px; }
+.hl-days, .hl-date { margin-top: 10px; }
+.hl-date { max-width: 200px; }
+.hl-say { margin-top: 18px; font-weight: 600; }
 .hl-more { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 10px; }
 .hl-tell { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); font-size: var(--f-sm); color: var(--ink-2); }
 .hl-big { font-family: var(--serif); font-size: var(--f-lg); line-height: 1.4; text-wrap: balance; }
@@ -1664,7 +1685,7 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .board .hero { order: -3; }
   .board .today-strip { order: -2; }
   .board :is(.review-strip, .ios-install-banner) { order: -1; }
-  /* Le fil va loin : ce qui l'accompagne à droite passe sous « Classement » et « Membres » */
+  /* Le fil va loin : ce qui l'accompagne à droite passe sous les membres */
   #viewPromo[data-pane="fil"] .col-side > :not(#promoMod) { display: none; }
   #promoMod { order: -1; }
   .lib-go { order: -1; }
@@ -1834,9 +1855,12 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .page-title { font-size: 1.6rem; }
   /* La promo : la photo occupe le haut de l'écran, la page remonte dessus */
   body.view-promo .topbar { display: none; }
-  .cover { min-height: 214px; margin: -12px -12px 0; border-radius: 0; }
-  .cover-in { padding: 74px 16px 36px; }
+  .cover { min-height: 178px; margin: -12px -12px 0; border-radius: 0; }
+  .cover-in { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 66px 16px 32px; }
+  .cover-say { display: contents; }
+  .cover-go { grid-area: 1 / 2; padding: 11px 14px; }
   .cover-title { font-size: 1.9rem; }
+  .cover-facts, .cover-join { grid-column: 1 / -1; }
   .cover-join { margin-top: 8px; }
   .cover-join p { flex-basis: 100%; }
   .cover-join .btn { flex: 1; }
@@ -1846,8 +1870,6 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .bell-n { position: absolute; top: -3px; right: -3px; }
   .rooms { margin: 0 -12px 8px; padding: 4px 10px 2px; overflow-x: auto; scrollbar-width: none; }
   .rooms::-webkit-scrollbar { display: none; }
-  .panes { gap: 0; margin-bottom: 14px; }
-  .panes .seg-btn { flex: 1; padding: 10px 2px 11px; }
   .open-feed, .open-feed .feed { gap: 12px; }
   .open-feed > .promo-compose { padding: 12px; gap: 10px; }
   /* Les étiquettes sur une ligne ; dessous, « Joindre mon avancée » à gauche et « Publier » à droite */
@@ -1855,8 +1877,10 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .promo-compose .tags { flex: 1 1 100%; gap: 4px; }
   .tag-btn { min-height: 34px; padding: 4px 9px; }
   .compose-stats { min-height: 42px; }
-  .compose-count { order: 1; }
-  .compose-as { order: 2; flex: 1 1 100%; max-width: calc(100% - 112px); }   /* le bouton « Publier » est à droite */
+  .figs { flex: 1 1 100%; order: 1; }
+  .compose-count { order: 2; }
+  .compose-as { order: 3; flex: 1 1 100%; max-width: calc(100% - 112px); }   /* le bouton « Publier » est à droite */
+  .figs:not(.hidden) ~ .compose-as { padding: 11px 0; }                      /* et ne monte pas sur les chiffres joints */
   #promoSend { grid-area: 2 / 3 / 3 / 4; align-self: end; }
   .post { padding: 16px 16px 2px; }
   /* La discussion prend tout l'écran, comme une conversation */
@@ -1876,7 +1900,6 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .sl-say .df-acts { grid-column: 1 / -1; flex-direction: row; margin-top: 14px; }
   .sl-say .df-acts .btn { flex: 1 1 0; width: auto; padding: 12px 10px; }
   .sl-say .df-link { grid-column: 1 / -1; justify-self: center; margin-top: 6px; padding: 6px 0; }
-  .cover-go { width: 100%; padding: 12px 18px; }
   .tk-r { margin-right: 12px; }
   .tk-r.own { margin-left: 44px; }
   .tk-meta button { min-height: 34px; }
@@ -1940,6 +1963,7 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .post-in { font-size: var(--f-sm); line-height: 1.4; color: var(--ink-3); }
   .post-in::after { content: '\00a0·'; }
 }
+@media (max-width: 345px) { .cover-title { font-size: 1.7rem; } .cover-go { padding: 11px 12px; } .cover-go .ic { display: none; } }
 @media (max-width: 380px) {
   .hero-figure { font-size: 2.6rem; }
   .fact { grid-template-columns: 88px minmax(0, 1fr) auto; column-gap: 10px; }

@@ -509,8 +509,10 @@
         <button type="button" class="promo-bell hidden" id="promoBell" onclick="promoDo('news')" aria-label="Pour vous">
           <svg class="ic" aria-hidden="true"><use href="#i-bell"/></svg><span>Pour vous</span><span class="bell-n hidden" id="promoBellN"></span></button>
         <div class="cover-in">
-          <h1 class="cover-title" id="promoTitle">La promo</h1>
-          <p class="cover-facts" id="promoFacts"></p>
+          <div class="cover-say">
+            <h1 class="cover-title" id="promoTitle">La promo</h1>
+            <p class="cover-facts" id="promoFacts"></p>
+          </div>
           <button type="button" class="btn btn-primary cover-go hidden" id="promoTogether" onclick="promoDo('together')"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-clock"/></svg><span id="promoTogetherTxt">Écrire ensemble</span></button>
           <!-- Pas encore inscrit·e -->
           <div class="cover-join hidden" id="promoJoin">
@@ -522,11 +524,6 @@
 
       <div class="promo-sheet">
       <div class="rooms hidden" id="promoRooms" role="group" aria-label="Salles de la promo"></div>
-      <div class="panes hidden" id="promoPanes" role="group" aria-label="Ce que la page affiche">
-        <button type="button" class="seg-btn active" data-pane="fil" aria-pressed="true" onclick="promoDo('pane', 'fil')">Le fil</button>
-        <button type="button" class="seg-btn" data-pane="rank" aria-pressed="false" onclick="promoDo('pane', 'rank')">Classement</button>
-        <button type="button" class="seg-btn" data-pane="members" aria-pressed="false" onclick="promoDo('pane', 'members')">Membres</button>
-      </div>
 
       <div class="board">
         <div class="col-main">
@@ -553,7 +550,8 @@
                   <button type="button" class="tag-btn" data-tag="astuce" aria-pressed="false" onclick="promoDo('tag', 'astuce')">Astuce</button>
                   <button type="button" class="tag-btn" data-tag="mou" aria-pressed="false" onclick="promoDo('tag', 'mou')">Coup de mou</button>
                 </div>
-                <label class="check-row compose-stats"><input type="checkbox" id="promoStats" /> Joindre mon avancée</label>
+                <label class="check-row compose-stats" id="promoStatsRow"><input type="checkbox" id="promoStats" /> Joindre mon avancée</label>
+                <div class="figs hidden" id="promoFigures" role="group" aria-label="Ce qui est joint"></div>
                 <p class="compose-as" id="promoAs"></p>
                 <span class="compose-count" id="promoCount" aria-hidden="true"></span>
               </div>
@@ -565,7 +563,8 @@
           </section>
 
           <section class="card promo-block hidden" id="paneMembers">
-            <div class="card-head"><h2 class="card-title">Les membres</h2><span class="card-sub" id="promoMembersSub"></span></div>
+            <div class="card-head"><h2 class="card-title">Les membres</h2><button type="button" class="link-btn" onclick="promoDo('pane', 'fil')">Retour au fil</button></div>
+            <div class="crew" id="promoCrew"></div>
             <ul class="members" id="promoMembers"></ul>
           </section>
         </div>

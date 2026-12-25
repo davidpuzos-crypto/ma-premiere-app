@@ -2698,7 +2698,7 @@ async function begin(page, type, way) {
     assert.equal(await page.isDisabled('#fellowSheet [data-cheer]'), true, 'déjà encouragé·e cette semaine');
     assert.ok(await page.locator('#fellowSheet svg.hm-grid rect').count() > 60, 'calendrier de régularité');
     await page.screenshot({ path: path.join(SHOTS, '3-02-fiche.png') });
-    await page.click('#fellowSheet >> text=Fermer');
+    await page.click('#fellowSheet .modal-x');
 
     // Retirer ma note
     await page.click('#promoFeed >> text=Retirer');
@@ -2957,11 +2957,11 @@ async function begin(page, type, way) {
     await page.click('.view-tab[data-view="promo"]');
     await page.waitForSelector('#promoFeed .post');
 
-    // Trois publications, la plus récente d'abord ; le texte n'est jamais interprété ; les notes d'avant restent lisibles
-    assert.deepEqual(await page.$$eval('#promoFeed .post .post-name', els => els.map(e => e.textContent)), ['Hypothèse Fragile', 'Marge à gauche', 'Chapitre Un']);
+    // La question restée sans réponse d'abord, puis la plus récente ; le texte n'est jamais interprété ; les notes d'avant restent lisibles
+    assert.deepEqual(await page.$$eval('#promoFeed .post .post-name', els => els.map(e => e.textContent)), ['Marge à gauche', 'Hypothèse Fragile', 'Chapitre Un']);
     assert.equal(await page.locator('#promoFeed .post-text b').count(), 0, 'le texte est affiché tel quel');
     assert.match(await plain(page, `[data-post="${ids.P1}"] .post-head`), /Hypothèse Fragile dans Thèses Victoire · 1 h$/);
-    assert.match(await plain(page, `[data-post="${ids.P1}"] .post-stats`), /62 %\s*\+4 p\.\s*9 jours de suite/);
+    assert.match(await plain(page, `[data-post="${ids.P1}"] .post-stats`), /62 % de la thèse\s*\+4 pages\s*9 jours de suite/);
     assert.equal(await plain(page, heart(ids.P1)), '1');
     assert.equal(await labelOf(page, heart(ids.P1)), 'Mettre un cœur (1)');
     assert.equal(await plain(page, bubble(ids.P1)), '1');
@@ -2969,14 +2969,15 @@ async function begin(page, type, way) {
     // La dernière réponse se lit sous la publication, sans rien ouvrir ; elle ne coûte qu'une lecture
     await page.waitForFunction(id => /Bravo, bien joué\s!/.test((document.querySelector(`[data-post="${id}"] .post-last`) || {}).textContent), ids.P1);
     assert.match(await plain(page, `[data-post="${ids.P1}"] .post-last`), /Marge à gauche ?Bravo, bien joué !$/);
-    assert.equal(await page.locator(`[data-post="${ids.P2}"] .post-last`).count(), 0, 'personne n\'a répondu : pas d\'aperçu');
+    assert.equal(await plain(page, `[data-post="${ids.P2}"] .post-last.ask`), 'Une piste, même courte ?', 'personne n\'a répondu : on est invité à le faire');
+    assert.equal(await page.locator(`[data-post="${ids.P3}"] .post-last`).count(), 0, 'ce n\'est pas une question : rien à réclamer');
     const readReplies = () => page.evaluate(() => window.__fbStore.reads.filter(p => /\/comments\//.test(p)).length);
     assert.equal(await readReplies(), 1);
     assert.match(await plain(page, '#promoFeed'), /Avant le fil.*Une note du temps d'avant/);
-    assert.deepEqual(await rooms(page), ['Tout le monde 3 membres', 'Thèses 1 membre', 'Mémoires 1 membre', 'Livres 1 membre']);
+    assert.deepEqual(await rooms(page), ['Tout le monde 3 membres', 'Mémoires 1 membre', 'Thèses 1 membre', 'Livres 1 membre'], 'la sienne d\'abord');
     // Même au complet, les salles tiennent sur une ligne, noms entiers, à toutes les largeurs
     const size = page.viewportSize();
-    await page.evaluate(() => { const row = document.getElementById('promoRooms'), last = row.lastElementChild; for (const t of ['Rapports et dossiers', 'Autres écrits', 'Abonnements']) { const c = last.cloneNode(true); c.dataset.plus = ''; c.querySelector('.room-name').textContent = t; row.append(c); } });
+    await page.evaluate(() => { const row = document.getElementById('promoRooms'), last = row.lastElementChild; for (const t of ['Rapports', 'Autres écrits', 'Abonnements']) { const c = last.cloneNode(true); c.dataset.plus = ''; c.querySelector('.room-name').textContent = t; row.append(c); } });
     for (const width of [900, 1024, 1180, 1280, 1920]) {
       await page.setViewportSize({ width, height: 800 });
       assert.deepEqual(await page.$$eval('#promoRooms .room', l => [l.length, new Set(l.map(e => Math.round(e.getBoundingClientRect().top))).size, l.filter(e => { const n = e.querySelector('.room-name'); return n.scrollWidth > n.clientWidth + 1; }).length, document.documentElement.scrollWidth > innerWidth]), [7, 1, 0, false], `les salles à ${width} px`);
@@ -2986,19 +2987,18 @@ async function begin(page, type, way) {
     assert.match(await plain(page, '#promoJoin'), /pseudonyme : ni votre nom, ni votre sujet/);
     assert.equal(await page.isVisible('#promoCompose'), false, 'on ne publie pas sans fiche');
     assert.equal(await page.isVisible('#promoBell'), false);
-    assert.equal(await page.isVisible('#paneRank'), false, 'le fil d\'abord ; le classement a son onglet');
+    assert.equal(await page.isVisible('#paneRank'), false, 'on ne classe personne');
+    assert.equal(await page.locator('#viewPromo >> text=Classement').filter({ visible: true }).count(), 0);
 
     // Une salle par type d'écrit
     await page.click('#promoRooms >> text=Mémoires');
     await page.waitForFunction(() => document.querySelectorAll('#promoFeed .post').length === 1);
     assert.match(await plain(page, '#promoFeed .post'), /Marge à gauche.*annexes/);
     assert.equal(await plain(page, '#promoTitle'), 'Mémoires');
-    assert.equal(await plain(page, '#promoFacts'), '1 membre · 4 pages cette semaine');
+    assert.equal(await plain(page, '#promoFacts'), '1 membre 4 pages cette semaine');
     assert.equal(await page.getAttribute('#promoPhoto', 'src'), 'photos/memoire.webp');
-    const leadRoom = await plain(page, '#promoLead');
     await page.click('#promoRooms >> text=Tout le monde');
     await page.waitForFunction(() => document.querySelectorAll('#promoFeed .post').length === 3);
-    assert.notEqual(await plain(page, '#promoLead'), leadRoom, 'la phrase d\'accueil suit la salle');
     assert.equal(await plain(page, '#promoTitle'), 'La promo');
     assert.equal(await page.getAttribute('#promoPhoto', 'src'), 'photos/promo.webp');
     assert.match(await plain(page, `[data-post="${ids.P1}"] .post-last`), /Bravo, bien joué !/);
@@ -3040,14 +3040,14 @@ async function begin(page, type, way) {
     assert.ok(!/fil@example|Vrai Nom|ponts|Introduction|Méthodologie/.test(JSON.stringify(prof)), 'ni adresse, ni nom, ni titre, ni plan');
     assert.match((await stored(page, `users/${uid}/social/main`)).cg, /^\d{4}-\d\d-\d\dT/, 'l\'accord est daté, en privé');
     await page.waitForSelector('#promoCompose:not(.hidden)');
-    assert.deepEqual(await rooms(page), ['Tout le monde 4 membres', 'Thèses 1 membre', 'Mémoires 2 membres', 'Livres 1 membre', 'Abonnements']);
+    assert.deepEqual(await rooms(page), ['Tout le monde 4 membres', 'Mémoires 2 membres', 'Thèses 1 membre', 'Livres 1 membre'], 'pas de salle « Abonnements » tant que l\'on ne suit personne');
     // Le champ pour publier : une ligne au repos, ses outils quand on y entre ; il se replie si l'on n'a rien écrit
     assert.equal(await page.isVisible('#promoTools'), false);
     assert.equal(await page.isVisible('#promoSend'), false);
     await page.click('#promoText');
     assert.ok(await page.isVisible('#promoTools'));
     assert.ok(await page.isVisible('#promoSend'));
-    await page.click('#promoFacts');
+    await page.click('#promoTitle');
     assert.equal(await page.isVisible('#promoTools'), false);
 
     // Publier : un texte sur deux lignes, une étiquette, mon avancée jointe
@@ -3060,7 +3060,17 @@ async function begin(page, type, way) {
     await page.fill('#promoText', 'Première question :\nvous relisez à voix haute <i>?</i>');
     await page.click('#promoTags >> text=Question');
     assert.equal(await page.getAttribute('#promoTags [data-tag="question"]', 'aria-pressed'), 'true');
+    // Ce qui part se lit avant de partir, et se retire ; le dernier retiré, il n'y a plus rien à joindre
+    const figs = () => page.$$eval('#promoFigures:not(.hidden) .fig', els => els.map(e => e.textContent.replace(/\u00A0/g, ' ')));
+    assert.deepEqual(await figs(), []);
     await page.check('#promoStats');
+    assert.deepEqual(await figs(), ['33 % du mémoire', '+2 pages aujourd\'hui'], 'une série d\'un jour ne se montre pas');
+    await page.click('#promoFigures >> text=33');
+    assert.deepEqual(await figs(), ['+2 pages aujourd\'hui']);
+    await page.click('#promoFigures .fig');
+    assert.deepEqual([await figs(), await page.isChecked('#promoStats'), await page.isVisible('#promoTools')], [[], false, true]);
+    await page.check('#promoStats');
+    assert.equal((await figs()).length, 2, 'recochée : tout est de retour');
     await page.click('#promoSend');
     await page.waitForFunction(() => /vous relisez à voix haute/.test(document.querySelector('#promoFeed .post').textContent));
     let mine = await postsOf(page, uid);
@@ -3069,13 +3079,13 @@ async function begin(page, type, way) {
     assert.equal(mine[0].tag, 'question');
     assert.equal(mine[0].kind, 'memoire');
     assert.equal(mine[0].name, 'Plan B');
-    assert.deepEqual(mine[0].st, { pct: 33, p: 2, streak: 1 });
+    assert.deepEqual(mine[0].st, { pct: 33, p: 2 }, 'exactement ce qui était affiché');
     assert.deepEqual(mine[0].r, {});
     assert.equal(mine[0].nc, 0);
     assert.deepEqual(Object.keys(mine[0]).filter(k => !['id', 'v', 'uid', 'name', 'kind', 'tag', 't', 'at', 'st', 'r', 'nc'].includes(k)), []);
     const MINE = mine[0].id;
     assert.equal(await page.locator('#promoFeed .post-text i').count(), 0);
-    assert.match(await plain(page, `[data-post="${MINE}"]`), /Plan B \(vous\) dans Mémoires Question · à l'instant.*33 %.*\+2 p\./);
+    assert.match(await plain(page, `[data-post="${MINE}"]`), /Plan B \(vous\) dans Mémoires Question · à l'instant.*33 % du mémoire.*\+2 pages/);
     assert.equal(await page.inputValue('#promoText'), '');
     assert.equal(await page.isVisible('#promoTools'), false, 'le champ se replie une fois la publication partie');
     assert.equal(await page.isChecked('#promoStats'), false);
@@ -3176,6 +3186,17 @@ async function begin(page, type, way) {
     await page.click(`[data-post="${ids.P2}"] .post-text`);
     await page.waitForFunction(() => /Personne n'a encore répondu\. Un mot suffit\./.test(document.getElementById('tkReplies').textContent));
     await page.click('#talkModal .modal-x');
+    // Par la bulle vide, le champ est prêt ; ma réponse prend la place de l'invitation
+    await page.click(`[data-post="${ids.P2}"] .post-last.ask`);
+    await page.waitForFunction(() => document.activeElement.id === 'tkText');
+    await page.evaluate(u => window.__fbStore.later(u), uid);
+    await page.fill('#tkText', 'En chiffres romains.');
+    await page.click('.tk-send');
+    await page.waitForFunction(() => document.querySelectorAll('#tkReplies .tk-r:not(.sending)').length === 1 && !document.querySelector('#tkReplies .sending'));
+    await page.click('#talkModal .modal-x');
+    assert.match(await plain(page, `[data-post="${ids.P2}"] .post-last`), /Plan B ?En chiffres romains\./);
+    assert.equal(await page.locator('.post-last.ask').count(), 0);
+    assert.deepEqual(await page.$$eval('#promoFeed .post .post-name', els => els.map(e => e.textContent)), ['Plan B (vous)', 'Marge à gauche', 'Hypothèse Fragile', 'Chapitre Un'], 'rien ne saute sous le doigt : l\'ordre tient jusqu\'à la prochaine lecture');
     await page.screenshot({ path: path.join(SHOTS, '6-02-le-fil.png') });
     await page.evaluate(u => window.__fbStore.later(u), uid);
 
@@ -3191,11 +3212,14 @@ async function begin(page, type, way) {
     await page.waitForFunction(() => document.querySelectorAll('#promoFeed .post').length === 2);
     assert.deepEqual(await page.$$eval('#promoFeed .post .post-name', els => els.map(e => e.textContent)), ['Plan B (vous)', 'Hypothèse Fragile']);
     assert.match(await plain(page, '#promoRooms .room.active'), /Abonnements 1 suivi/);
+    assert.deepEqual((await rooms(page)).map(t => t.replace(/ \d.*/, '')), ['Tout le monde', 'Mémoires', 'Abonnements', 'Thèses', 'Livres']);
 
-    // Les membres et le classement ont leur onglet, que l'on garde en changeant de salle
-    await page.click('#promoPanes >> text=Membres');
+    // Les membres : derrière leur nombre, dans la photo ; on les garde en changeant de salle
+    assert.equal(await plain(page, '#promoFacts .cover-link'), '1 membre suivi');
+    await page.click('#promoFacts .cover-link');
     await page.waitForSelector('#paneMembers:not(.hidden)');
     assert.equal(await page.isVisible('#paneFil'), false);
+    assert.equal(await page.getAttribute('#promoFacts .cover-link', 'aria-pressed'), 'true');
     await page.click('#promoRooms >> text=Thèses');
     await page.waitForFunction(() => document.querySelectorAll('#promoMembers .member').length === 1);
     assert.ok(await page.isVisible('#paneMembers'));
@@ -3205,11 +3229,10 @@ async function begin(page, type, way) {
     assert.match(await plain(page, '#promoMembers'), /Marge à gauche Mémoire\s*Mémoire de master en droit, rendu en juin\. 40 %/);
     assert.equal(await page.getAttribute('#promoMembers [data-follow="a1"]', 'aria-pressed'), 'true');
     assert.equal(await page.locator('#promoMembers [data-follow]').count(), 3, 'on ne se suit pas soi-même');
-    await page.click('#promoPanes >> text=Classement');
-    await page.waitForSelector('#paneRank:not(.hidden) .rank-item');
-    assert.match(await plain(page, '.rank-item >> nth=0'), /Hypothèse Fragile.*Thèse · Sociologie · 3e année/);
-    await page.click('#promoPanes >> text=Le fil');
+    assert.match(await plain(page, '#promoCrew'), /^[34] membres ont écrit cette semaine\.$/, 'ce que l\'on fait ensemble, sans classer personne');
+    await page.click('#paneMembers >> text=Retour au fil');
     await page.waitForSelector('#paneFil:not(.hidden) .post');
+    assert.equal(await page.isVisible('#paneMembers'), false);
 
     // La fiche d'un membre : type d'écrit, présentation, dernières publications, suivre
     await page.click(`[data-post="${ids.P2}"] .post-name`);
@@ -3301,9 +3324,10 @@ async function begin(page, type, way) {
       await ctx.close();
       return text;
     };
-    // Ce qui s'est dit depuis ma visite, d'abord chez ceux qui écrivent la même chose que moi ; sinon, rien
+    // Ce qui s'est dit depuis ma visite : une question qui attend d'abord, et chez ceux qui écrivent la même chose que moi ; sinon, rien
     const lines = await Promise.all([
       lineOf('l_these'),
+      lineOf('l_repondue', { 'posts/P2': { nc: 1 } }),
       lineOf('l_memoire', { 'users/l_memoire/thesis/main': { version: 2, workType: 'memoire' } }),
       lineOf('l_vu', {}, 60e3),
       lineOf('l_masque', { 'users/l_masque/social/main': { muted: { a1: 'Hypothèse Fragile' } } }),
@@ -3311,13 +3335,30 @@ async function begin(page, type, way) {
       lineOf('l_vieux', { 'posts/P1': null, 'posts/P2': null, 'posts/P3': null, [`posts/${pid(20 * day, 'dddddddd')}`]: { v: 1, uid: 'a1', name: 'Hypothèse Fragile', kind: 'these', tag: '', t: 'Une nouvelle du mois dernier.', at: ts(20 * day), r: {}, nc: 0 } }),
     ]);
     assert.deepEqual(lines, [
+      'Marge à gauche demande : Vous numérotez vos annexes comment ?',
       'Hypothèse Fragile, dans la promo : Chapitre 3 envoyé à ma direction. On respire.',
-      'Marge à gauche, dans la promo : Vous numérotez vos annexes comment ?',
+      'Marge à gauche demande : Vous numérotez vos annexes comment ?',
       null,
-      'Marge à gauche, dans la promo : Vous numérotez vos annexes comment ?',
+      'Marge à gauche demande : Vous numérotez vos annexes comment ?',
       null,
       null,
     ]);
+
+    // On m'a répondu : la ligne le dit, avec les mots, jusqu'à ce que je les aie lus ; une réponse de quelqu'un que je masque, non
+    const member = (uid, more = {}) => ({ [`profiles/${uid}`]: fellow('Plan B', { v: 2, cg: 1 }), [`users/${uid}/social/main`]: { cg: new Date().toISOString(), seen: {}, ...more }, 'posts/P1': { uid, name: 'Plan B' } });
+    const quiet = await lineOf('l_masquee', { ...member('l_masquee', { muted: { b1: 'Marge à gauche' } }), 'posts/P2': null });
+    assert.doesNotMatch(String(quiet), /répondu/);
+    const a = await visit('l_reponse', member('l_reponse'));
+    await a.page.waitForSelector('#tdPromo:not(.hidden)');
+    assert.equal(await plain(a.page, '#tdPromoTxt'), 'Marge à gauche vous a répondu : Bravo, bien joué !');
+    await a.page.tap('#tdPromo');
+    await a.page.waitForSelector('#talkModal:not(.hidden) .tk-r');
+    assert.match(await plain(a.page, '#tkReplies'), /Bravo, bien joué !/);
+    await a.page.evaluate(() => { closeModal('talkModal'); setView('these'); });
+    await a.page.waitForTimeout(400);
+    assert.equal((await a.page.isVisible('#tdPromo')) ? await plain(a.page, '#tdPromoTxt') : null, null, 'lue : la ligne s\'en va');
+    assert.deepEqual(a.page._errors, []);
+    await a.ctx.close();
 
     // De la ligne à la discussion, de la discussion à l'inscription, et la réponse s'écrit aussitôt
     const { ctx, page, ids } = await visit('u_pas');
@@ -3475,7 +3516,7 @@ async function begin(page, type, way) {
         await hidden();
       } else if (path === 'texte') {
         // « Le dire à la promo » ne coche pas l'avancement d'avance
-        await page.evaluate(() => { promoDo('pane', 'feed'); tellPromo(); });
+        await page.evaluate(() => { promoDo('pane', 'fil'); tellPromo(); });
         await page.waitForSelector('#promoCompose.open');
         await page.waitForFunction(() => !document.getElementById('promoStats').checked);
       } else {
@@ -3490,7 +3531,7 @@ async function begin(page, type, way) {
     }
   });
 
-  await test('Promo : garder son avancement pour soi (ni chiffres ni classement), puis le montrer', async () => {
+  await test('Promo : garder son avancement pour soi (aucun chiffre), puis le montrer', async () => {
     const uid = 'u_discret', key = `profiles/${uid}`;
     const { store } = feedStore();
     const doc = clone(V1_DOC);
@@ -3505,7 +3546,7 @@ async function begin(page, type, way) {
     await page.waitForSelector('#promoModal:not(.hidden)');
     await page.fill('#ppName', 'Plan B');
     await page.tap('#ppShow [data-show="0"]');
-    assert.match(await plain(page, '#ppShowHint'), /Personne ne voit vos chiffres, et vous n'êtes pas au classement/);
+    assert.match(await plain(page, '#ppShowHint'), /^Personne ne voit vos chiffres\./);
     await page.check('#ppCharter');
     await page.tap('#ppSave');
     await page.waitForSelector('#promoModal.hidden', { state: 'attached' });
@@ -3515,13 +3556,13 @@ async function begin(page, type, way) {
     };
     await hidden();
     assert.match(await plain(page, '#promoMe .pm-stats'), /^Avancement gardé pour vous/);
-    // Ni au classement, ni parmi ceux qui « réfléchissent » ; dans la liste des membres, sans pourcentage
-    await page.evaluate(() => promoDo('pane', 'rank'));
-    assert.doesNotMatch(await plain(page, '#paneRank'), /Plan B/);
+    // Dans la liste des membres, sans pourcentage, et pas compté parmi ceux qui ont écrit
+    const crew = () => plain(page, '#promoCrew');
     await page.evaluate(() => promoDo('pane', 'members'));
+    const before = await crew();
     const row = () => page.$$eval('#paneMembers .member', els => els.map(e => e.textContent.replace(/\s+/g, ' ')).find(t => /Plan B/.test(t)));
     assert.doesNotMatch(await row(), /%/);
-    await page.evaluate(() => { promoDo('pane', 'feed'); tellPromo(); });
+    await page.evaluate(() => { promoDo('pane', 'fil'); tellPromo(); });
     await page.waitForSelector('#promoCompose.open');
     assert.equal(await page.isChecked('#promoStats'), false, '« Joindre mon avancée » reste à cocher soi-même');
     await page.fill('#promoText', '');
@@ -3563,8 +3604,9 @@ async function begin(page, type, way) {
     await page.waitForSelector('#promoModal.hidden', { state: 'attached' });
     const open = await stored(page, key);
     assert.ok(/^\d{4}-S\d\d$/.test(open.week) && open.pct > 0 && open.weekPages > 0 && open.streak > 0, JSON.stringify(open));
-    await page.evaluate(() => promoDo('pane', 'rank'));
-    assert.match(await plain(page, '#promoRank'), /Plan B \(vous\)/);
+    await page.evaluate(() => promoDo('pane', 'members'));
+    assert.match(await row(), /Plan B \(vous\).*%/);
+    assert.equal(parseInt(await crew(), 10), parseInt(before, 10) + 1, 'une personne de plus a écrit cette semaine');
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });
@@ -3632,7 +3674,7 @@ async function begin(page, type, way) {
       const before = (await postsOf(page, uid)).length;
       await page.click('#sharePromo button');
       await page.waitForSelector('#promoCompose.open');
-      assert.equal(flat(await page.inputValue('#promoText')), TEXT);
+      assert.equal(flat(await page.inputValue('#promoText')), 'J\'en suis à 58 pages sur 115.', 'le pourcentage est joint à côté');
       assert.ok(await page.isChecked('#promoStats'));
       assert.equal(await page.getAttribute('#promoTags [data-tag="victoire"]', 'aria-pressed'), 'true');
       assert.equal((await postsOf(page, uid)).length, before);
@@ -3805,7 +3847,7 @@ async function begin(page, type, way) {
     assert.equal(seance.st.p, 2);
     await page.click('.view-tab[data-view="promo"]');
     await page.waitForSelector(`[data-post="${seance.id}"]`);
-    assert.match(await plain(page, `[data-post="${seance.id}"]`), /Séance.*Deux heures à la BU.*\+2 p\./);
+    assert.match(await plain(page, `[data-post="${seance.id}"]`), /Séance.*Deux heures à la BU.*\+2 pages/);
 
     // Modération : réservée à qui en a la charge ; un identifiant de signalement piégé reste du texte
     assert.ok(await page.isVisible('#promoMod'));
@@ -7784,7 +7826,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.click('.toast >> text=Voir');
     await page.waitForSelector('#dfHero.is-won');
     assert.deepEqual([await text('#dfHero .df-t'), await text('#dfHero .df-num')], ['Défi réussi', '45 min']);
-    assert.equal(await text('#dfWeek .card-sub'), '1 jour de suite');
+    assert.equal(await page.locator('#dfWeek .card-sub').count(), 0, 'une série commence à deux jours');
     assert.match(await page.getAttribute(`#dfWeek .df-day[data-v="${DF_DAY}"]`, 'aria-label'), /^Mercredi : défi réussi$/);
     assert.equal(await text('#dfWeek .df-up'), 'Encore 2 jours pour atteindre 3 jours de suite.');
     assert.match(flatLabel(await page.getAttribute(cell(DF_DAY), 'aria-label')), /défi réussi/);
@@ -7843,7 +7885,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.clock.fastForward('02:00:00');
     await page.goto(BASE);
     await page.waitForSelector('.chapter-card');
-    assert.match(await o.says(), /Défi réussi : 1 h d'écriture aujourd'hui\./);
+    await toastSeen(page, /Défi réussi\s: 1\sh d'écriture aujourd'hui\./);       // une fois le compte relu
     d = await o.saved();
     assert.deepEqual([d.daily.won.slice(-1), d.chrono || null, d.time[DF_DAY].length], [[DF_DAY], null, 6], 'trois moments, séparés par deux pauses');
     dfNear(dfTotal(d.time[DF_DAY]), 3600, 'le temps noté');
@@ -8015,7 +8057,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.equal(await text('#promoTogether'), 'Écrire ensemble');
     await o.hall();
     assert.deepEqual(await page.$$eval('#hallModal .hl-t', els => els.map(e => e.textContent)), ['Ouvrir un salon', 'Les rendez-vous'], 'personne n\'écrit en ce moment : rien de plus à lire');
-    assert.deepEqual(await page.$$eval('#hallModal .df-chip', els => els.map(e => [e.textContent.replace(/\u00A0/g, ' '), e.getAttribute('aria-checked')].join(' '))), ['25 min false', '40 min false', '1 h true', '2 h false']);
+    assert.deepEqual(await page.$$eval('#hallModal .df-chip', els => els.map(e => [e.textContent.replace(/\u00A0/g, ' '), e.getAttribute('aria-checked')].join(' '))), ['30 min false', '40 min false', '1 h true', '2 h false']);
     assert.equal(await page.locator('#hallModal .btn-primary').count(), 1, 'un seul bouton en couleur');
     assert.match(await text('#hallModal .hl-open'), /Avec cinq minutes de pause au milieu\./);
     await page.click('#hallModal >> text=C\'est parti');
@@ -8153,7 +8195,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await o.hall();
     assert.match(await o.text('#hallModal .hl-now'), /Marge Patiente et Note de Bas encore 3[5-7] min Rejoindre/);
     assert.equal(await o.text('#hallModal .hl-open .hl-t'), 'Ou en ouvrir un');
-    await page.click('#hallModal [data-sl="len"][data-v="25"]');
+    await page.click('#hallModal [data-sl="len"][data-v="30"]');
     assert.match(await o.text('#hallModal .hl-open'), /D'une traite, sans pause\./);
     await page.click('#hallModal >> text=C\'est parti');
     await o.inRoom();
@@ -8200,7 +8242,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.match(await text('#hallModal .hl-rdv'), /Du lundi au vendredi à 10 h 30 1 h, avec Marge Patiente et Note de Bas Je viens/);
     await page.click('#hallModal .hl-rdv >> text=Je viens');
     await page.waitForFunction(() => document.getElementById('hlTitle').textContent === 'C\'est noté');
-    assert.match(await text('#hlBody'), /^Du lundi au vendredi à 10 h 30, pendant 1 h\. Le salon ouvre dix minutes avant\./);
+    assert.match(await text('#hlBody'), /^Du lundi au vendredi à 10 h 30, pendant 1 h\. Vous le retrouverez sur votre tableau de bord et dans votre Agenda\. Le salon ouvre dix minutes avant/);
     assert.equal((await stored(page, `posts/${id}`)).r[uid], 'c');
     assert.deepEqual((await stored(page, `users/${uid}/social/main`)).rdv[id], { name: 'Marge Patiente', days: [1, 2, 3, 4, 5], time: 630, len: 60, zone: 'Europe/Paris' });
     const google = new URL(await page.getAttribute('#hallModal a[href*="google"]', 'href')).searchParams;
@@ -8213,14 +8255,19 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.match(ics, /TRIGGER:-PT10M/);
     await page.click('#hallModal >> text=Fermer');
 
-    // 2. En proposer un : jours, heure, durée
+    // 2. En proposer un, chaque semaine : ses jours, choisis un à un, l'heure, la durée
     await o.hall();
     assert.match(await text('#hallModal .hl-rdv [aria-pressed="true"]'), /J'y serai/);
     await page.click('#hallModal >> text=Proposer un rendez-vous');
-    assert.equal(await page.inputValue('#hlTime'), '09:00', 'ses jours et son heure d\'écriture d\'abord');
-    for (const day of ['mardi', 'mercredi', 'jeudi', 'vendredi']) await page.click(`#hallModal .day-chip[aria-label="${day}"]`);
+    assert.equal(await page.locator('#hallModal .day-chip').count(), 0, 'pour un seul jour, pas de jours à cocher');
+    await page.click('#hallModal [data-sl="when"][data-v="weekly"]');
+    assert.equal(await page.inputValue('#hlTime'), '09:00', 'son heure d\'écriture');
+    assert.equal(await page.locator('#hallModal .day-chip.on').count(), 0, 'aucun jour coché d\'avance : on ne s\'engage pas par mégarde');
+    assert.equal(await text('#hlSay'), 'Choisissez au moins un jour.');
+    await page.click('#hallModal .day-chip[aria-label="lundi"]');
     await page.click('#hallModal .day-chip[aria-label="dimanche"]');
     await page.fill('#hlTime', '20:15');
+    assert.equal(await text('#hlSay'), 'Le lundi et le dimanche à 20 h 15, pendant 30 min.', 'sans défi du jour, une demi-heure');
     await page.click('#hallModal [data-sl="planlen"][data-v="40"]');
     assert.equal(await page.inputValue('#hlTime'), '20:15', 'choisir la durée ne perd pas l\'heure');
     await page.click('#hallModal .modal-actions >> text=Proposer');
@@ -8290,6 +8337,167 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.click('#hallModal >> text=Ne plus me montrer');
     await page.waitForFunction(k => window.__fbStore.get(k).v === 2, `profiles/${uid}`);
     assert.equal(await text('.hl-on'), 'Voir qui est en ligne, et y apparaître');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('La promo, ensemble : l\'objectif du jour se dit en un geste, seul ce que publient les autres s\'annonce, l\'objectif commun à partir de dix', async () => {
+    const uid = 'u_slcommun';
+    const C = await import(path.join(DIR, '..', 'core.js'));
+    const world = { [`users/${uid}/social/main`]: { cg: '2026-12-01T10:00:00.000Z', following: {}, muted: { a2: SL.a2 }, seen: { p: {}, f: '' } } };
+    // Dix membres : trois pages chacun la semaine d'avant, deux cette semaine
+    for (let i = 1; i <= 10; i++) world[`profiles/m${i}`] = fellow(`Page ${i}`, { v: 2, kind: 'these', cg: 1, week: C.weekId(DF_DAY), weekPages: 2, heat: { '2026-12-09': 3 }, updatedAt: '2026-12-16T07:00:00.000Z' });
+    const o = await slOpen(uid, { world, plan: { activity: { '2026-12-14': 2 } } });
+    const { ctx, page, text, tick } = o;
+
+    // 1. L'objectif du jour atteint : le message mène à une phrase prête, et rien ne part sans relecture
+    await page.click('#tdPrimary');
+    await toastSeen(page, /Objectif du jour atteint\./);
+    await page.click('.toast >> text=Le dire à la promo');
+    await page.waitForSelector('#promoCompose.open');
+    assert.equal(await page.inputValue('#promoText'), 'Objectif du jour atteint.');
+    const figs = () => page.$$eval('#promoFigures:not(.hidden) .fig', els => els.map(e => e.textContent.replace(/\u00A0/g, ' ')));
+    assert.deepEqual(await figs(), ['12 % de la thèse', '+1 page aujourd\'hui']);
+    assert.equal((await postsOf(page, uid)).length, 0, 'rien n\'est encore publié');
+    await page.click('#promoSend');
+    await page.waitForSelector('#promoFeed .post');
+    assert.deepEqual((await postsOf(page, uid))[0].st, { pct: 12, p: 1 });
+
+    // 2. « Nouvelles publications » : ni pour la mienne, ni pour celle de quelqu'un que je masque
+    const news = async () => { await page.evaluate(() => promoDo('peek')); await tick(300); return page.isVisible('#promoNew'); };
+    const post = async (who, r8, t) => { const now = await page.evaluate(() => Date.now()); await o.other(`posts/${slId(now, r8)}`, { v: 1, uid: who, name: SL[who], kind: 'these', tag: '', t, at: { __ts: now }, r: {}, nc: 0 }); await tick(1000); };
+    assert.equal(await news(), false, 'la mienne');
+    await post('a2', 'masquea2', 'Un mot que je ne veux pas lire.');
+    assert.equal(await news(), false, 'une personne masquée');
+    await post('a3', 'nouvela3', 'Trois pages ce matin.');
+    assert.equal(await news(), true, 'quelqu\'un d\'autre');
+    await page.click('#promoNew');
+    await page.waitForFunction(() => /Trois pages ce matin/.test(document.querySelector('#promoFeed .post').textContent));
+    assert.doesNotMatch(await text('#promoFeed'), /ne veux pas lire/);
+    assert.equal(await page.isVisible('#promoNew'), false);
+
+    // 3. À partir de dix, un objectif pour tous ; personne n'est classé
+    await page.click('#promoFacts .cover-link');
+    assert.equal(await text('#promoCrew'), '11 membres ont écrit cette semaine. Objectif commun : 40 pages d\'ici dimanche. Encore 17 pages, à nous tous.');
+    await o.other('profiles/m1', { weekPages: 19 });
+    await o.wait('30:00');           // la liste des membres se relit de temps en temps
+    await o.tab('these');
+    await o.tab('promo');
+    await page.click('#promoFacts .cover-link');
+    await page.waitForFunction(() => /atteint/.test(document.getElementById('promoCrew').textContent));
+    assert.equal(await text('#promoCrew'), '11 membres ont écrit cette semaine. Objectif commun atteint : 40 pages, à nous tous.');
+    await page.screenshot({ path: path.join(SHOTS, '65-promo-objectif-commun.png') });
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Écrire ensemble : un rendez-vous pour ce soir (le proposer, le retrouver, y écrire, noter ses pages), puis il s\'efface', async () => {
+    const uid = 'u_slsoir', priv = `users/${uid}/social/main`;
+    const o = await slOpen(uid, { tel: true, at: `${DF_DAY}T18:05:00+01:00` });
+    const { ctx, page, text, tab, tick, wait, clear } = o;
+    const say = () => text('#hlSay');
+    const when = v => page.click(`#hallModal [data-sl="when"][data-v="${v}"]`);
+    const chips = () => page.$$eval('#hallModal .hl-when .df-chip', els => els.map(e => `${e.textContent}${e.getAttribute('aria-checked') === 'true' ? ' ✓' : ''}`));
+
+    // 1. Aujourd'hui d'abord, à une heure où l'on a encore le temps de le voir ; la phrase dit ce qui partira
+    await tab('promo');
+    await o.hall();
+    await page.click('#hallModal >> text=Proposer un rendez-vous');
+    assert.deepEqual(await chips(), ['Aujourd\'hui ✓', 'Demain', 'Un autre jour', 'Chaque semaine']);
+    assert.deepEqual([await page.inputValue('#hlTime'), await say()], ['20:00', 'Ce soir à 20 h, pendant 30 min.']);
+    await page.click('#hallModal [data-sl="planlen"][data-v="60"]');
+    assert.equal(await say(), 'Ce soir à 20 h, pendant 1 h.');
+    await when('tomorrow');
+    assert.deepEqual([await page.inputValue('#hlTime'), await say()], ['09:00', 'Demain à 9 h, pendant 1 h.'], 'demain : à son heure d\'écriture');
+    await when('date');
+    assert.equal(await say(), 'Choisissez un jour, dans les trois mois.');
+    await page.click('#hallModal .modal-actions >> text=Proposer');
+    assert.match(await o.says(), /Choisissez un jour, dans les trois mois\./);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'hlDate', 'on est mené à ce qui manque');
+    await page.fill('#hlDate', '2026-12-20');
+    assert.equal(await say(), 'Dimanche à 9 h, pendant 1 h.');
+    await page.fill('#hlDate', '2027-01-03');
+    assert.equal(await say(), 'Le 3 janvier à 9 h, pendant 1 h.');
+    await page.fill('#hlTime', '17:00');
+    await when('today');
+    assert.deepEqual([await page.inputValue('#hlTime'), await say()], ['17:00', 'Cette heure est déjà passée.'], 'une heure choisie reste choisie');
+    await clear();
+    await page.click('#hallModal .modal-actions >> text=Proposer');
+    assert.match(await o.says(), /Cette heure est déjà passée\./);
+    assert.equal((await postsOf(page, uid)).length, 0, 'rien n\'est parti');
+    await page.fill('#hlTime', '21:00');
+    assert.equal(await say(), 'Ce soir à 21 h, pendant 1 h.');
+    assert.ok(await page.evaluate(() => { const m = document.querySelector('#hallModal .modal'); return m.scrollWidth <= m.clientWidth; }), 'rien ne déborde');
+    await page.screenshot({ path: path.join(SHOTS, '64-salon-03-ce-soir-tel.png') });
+    await page.click('#hallModal .modal-actions >> text=Proposer');
+    await page.waitForFunction(() => document.getElementById('hlTitle').textContent === 'Rendez-vous proposé');
+    assert.match(await text('#hlBody'), /^Ce soir à 21 h, pendant 1 h\. Vous le retrouverez sur votre tableau de bord et dans votre Agenda\./);
+    const google = new URL(await page.getAttribute('#hallModal a[href*="google"]', 'href')).searchParams;
+    assert.deepEqual([google.get('dates'), google.get('recur')], ['20261216T210000/20261216T220000', null]);
+    const [mine] = await postsOf(page, uid);
+    assert.equal(mine.t, 'Rendez-vous d\'écriture : 2026-12-16 à 21 h (Europe/Paris), pendant 1 h. Qui vient ?', 'la date dans un ordre qui se trie');
+    assert.deepEqual((await stored(page, priv)).rdv[mine.id], { name: 'Virgule Tenace', on: DF_DAY, days: [], time: 1260, len: 60, zone: 'Europe/Paris' });
+    await page.click('#hallModal >> text=Fermer');
+    assert.match(await text('#promoFeed .post'), /Virgule Tenace.*Rendez-vous.*Ce soir à 21 h, pendant 1 h.*Vous y serez\./);
+
+    // 2. On le retrouve sans le chercher : une ligne sur le tableau de bord, qui dit qui vient, et sa place dans l'Agenda
+    await tab('these');
+    assert.equal(await text('#tdPromoTxt'), 'Ce soir à 21 h, votre rendez-vous d\'écriture', 'personne encore : on ne prétend rien');
+    await o.other(`posts/${mine.id}`, { r: { a1: 'c' } });
+    await wait('06:00');             // qui vient se relit de temps en temps, pas à chaque instant
+    await tick(21000);
+    await page.waitForFunction(() => /Marge/.test(document.getElementById('tdPromoTxt').textContent));
+    assert.equal(await text('#tdPromoTxt'), 'Ce soir à 21 h, vous écrivez avec Marge Patiente');
+    await tab('agenda');
+    const row = page.locator('#agDay .ag-row', { hasText: 'Écrire ensemble' });
+    assert.match(flatLabel(await row.innerText()), /^21 h Écrire ensemble 1 h, avec Marge Patiente Voir$/);
+    assert.match(flatLabel(await page.locator('.ag-day.sel, .ag-cell.sel').first().getAttribute('aria-label')), /écrire ensemble à 21 h/);
+    await row.locator('text=Voir').click();
+    await page.waitForSelector('#talkModal:not(.hidden)');
+    assert.match(await text('#tkPost'), /Ce soir à 21 h, pendant 1 h/);
+    await page.click('#talkModal .modal-x');
+
+    // 3. Dix minutes avant : « votre » rendez-vous ; on y entre depuis le message
+    await tab('these');
+    await wait('02:40:00');          // le message reste quinze secondes à l'écran
+    await toastSeen(page, /On écrit ensemble dans (9|10)\smin, à votre rendez-vous\./);
+    await o.ago();
+    await page.click('.toast >> text=Rejoindre');
+    await o.inRoom();
+    const sitting = `posts/${slId(slAt('21:00'), mine.id.slice(14))}`;
+    await o.other(sitting, { r: { a1: 'c' } });
+    await wait('01:10:00');
+    await tick(1500);
+    await page.waitForFunction(() => /C'est fini/.test(document.querySelector('.sl-title').textContent));
+
+    // 4. Ses pages sont ailleurs : on les note d'abord, puis on le raconte, avec le compte déjà écrit
+    assert.equal(await text('#tkRoom .df-acts'), 'Noter mes pages Dire ce que j\'ai fait');
+    await page.click('#tkRoom >> text=Noter mes pages');
+    await page.waitForSelector('#logModal:not(.hidden)');
+    await page.fill('#logPages', '1,5');
+    await page.click('#logModal >> text=Enregistrer');
+    await page.waitForSelector('#talkModal.is-salon:not(.hidden)');
+    await page.waitForFunction(() => /^Dire ce que/.test(document.querySelector('#tkRoom .df-acts').textContent.trim()));
+    assert.equal((await o.saved()).activity[DF_DAY], 1.5);
+    await o.ago();
+    await page.click('#tkRoom >> text=Dire ce que j\'ai fait');
+    assert.match(flatLabel(await page.inputValue('#tkText')), /^Fini : 5[45] min d'écriture, 1,5 page\.$/);
+    await page.click('.tk-send');
+    await page.waitForSelector('.tk-r.own:not(.sending)');
+    await page.click('#talkModal .modal-x');
+
+    // 5. Il est passé : il quitte ma liste, le fil et le tableau de bord tout seul ; le salon où l'on a écrit reste
+    await tab('promo');
+    await tick(500);
+    await page.evaluate(() => promoDo('salon', 'hall'));
+    await wait('06:00');
+    await page.evaluate(() => { closeModal('hallModal'); promoDo('salon', 'hall'); });
+    await page.waitForFunction(k => !Object.keys((window.__fbStore.get(k) || {}).rdv || {}).length, priv);
+    await page.waitForFunction(k => !window.__fbStore.get(k), `posts/${mine.id}`);
+    assert.doesNotMatch(await text('#hallModal .hl-rdv'), /21 h/);
+    await page.evaluate(() => closeModal('hallModal'));
+    assert.match(await text('#promoFeed'), /2 personnes ont écrit ensemble pendant 1 h/);
+    assert.deepEqual(page._dialogs, []);
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });
@@ -8936,7 +9144,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
-  await test('Téléphone : aucun écran ne déborde (tableau de bord, éditeur, fil, classement, membres), de 320 à 414 pixels', async () => {
+  await test('Téléphone : aucun écran ne déborde (tableau de bord, éditeur, fil, membres), de 320 à 414 pixels', async () => {
     const { store } = feedStore();
     const doc = clone(V1_DOC);
     Object.assign(doc, { version: 2, workType: 'memoire', trackedSince: addDays(TODAY, -20), activity: { [TODAY]: 2 }, writer: { store: 'account', dev: 'telephone1', on: true, typo: true, layout: {}, own: {} } });
@@ -8965,15 +9173,20 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       await page.click('#tabPromo');
       await page.waitForSelector('#viewPromo:not(.hidden) .post');
       await check('fil');
-      for (const label of ['Classement', 'Membres', 'Le fil']) {
-        await page.click(`#promoPanes button:has-text("${label}")`);
-        await check(label);
-      }
+      // La première publication est là sans faire défiler, et le titre tient sur une ligne à côté du bouton
+      const top = await page.evaluate(() => [document.querySelector('#promoFeed .post').getBoundingClientRect().top, document.getElementById('promoTitle').getBoundingClientRect().height, document.getElementById('promoTogether').getBoundingClientRect().height].map(Math.round));
+      assert.ok(top[0] < 400 && top[1] < 48 && top[2] < 52, `${width} px : première publication à ${top[0]} px, titre ${top[1]}, bouton ${top[2]}`);
+      await page.click('#promoFacts .cover-link');
+      await page.waitForSelector('#paneMembers:not(.hidden)');
+      await check('membres');
+      await page.click('#paneMembers >> text=Retour au fil');
       await page.click('#promoText');
+      await page.check('#promoStats');
       await check('publier');
-      await page.click('#promoFacts');
+      assert.ok(await page.evaluate(() => { const b = document.getElementById('promoSend').getBoundingClientRect(); return [...document.querySelectorAll('#promoFigures .fig')].every(f => { const r = f.getBoundingClientRect(); return r.right <= b.left || r.bottom <= b.top; }); }), '« Publier » ne recouvre aucun chiffre');
+      await page.click('#promoTitle');
       // La discussion prend tout l'écran, le champ pour répondre reste en bas
-      await page.click('#promoFeed .post-talk');
+      await page.click('#promoFeed .post-last:not(.ask)');
       await page.waitForSelector('#talkModal:not(.hidden) .tk-r');
       await check('discussion');
       const box = await page.evaluate(() => ['#talkModal .modal', '#tkForm'].map(sel => { const r = document.querySelector(sel).getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom].map(Math.round); }));

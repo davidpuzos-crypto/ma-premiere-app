@@ -193,6 +193,9 @@ export function createAgenda(ctx) {
     if (fc && fc.remaining > 0 && fc.projectedEnd && fc.projectedEnd > today) put(fc.projectedEnd, { kind: 'end', text: 'Dernière page, à ce rythme' });
     const sch = ctx.schedule() || {};
     for (const c of s.chapters) if (sch[c.id]) put(sch[c.id], { kind: 'chapter', text: c.title });
+    // Les rendez-vous d'écriture avec d'autres membres, à venir
+    const first = mondayOf(month + '-01');
+    for (const m of ctx.meets(first > today ? first : today, addDays(lastDay(month), 6))) put(m.day, { kind: 'meet', text: 'Écrire ensemble', time: m.time, meet: m });
   }
 
   function look(k) {
@@ -224,8 +227,8 @@ export function createAgenda(ctx) {
 
   /* ---------- Le calendrier ---------- */
 
-  /** Une seule marque par case : le dépôt d'abord, puis un rendez-vous, puis une fin de chapitre. */
-  const strongest = list => list.find(m => m.kind === 'deadline') || list.find(m => m.kind === 'date') || list[0];
+  /** Une seule marque par case : le dépôt d'abord, puis une date à soi, un rendez-vous d'écriture, une fin de chapitre. */
+  const strongest = list => list.find(m => m.kind === 'deadline') || list.find(m => m.kind === 'date') || list.find(m => m.kind === 'meet') || list[0];
 
   function cellHTML(k) {
     const c = look(k);
@@ -251,7 +254,7 @@ export function createAgenda(ctx) {
       : c.joker ? `<span class="ag-val ag-ico">${icon('coffee')}</span>`
       : c.session && !(usual && usual[0] === c.session.time) ? `<span class="ag-val ag-hour">${fmtHour(c.session.time)}</span>` : '';
     const strong = strongest(c.marks);
-    const tag = strong ? `<span class="ag-tag ${strong.kind}">${strong.kind === 'date' || strong.kind === 'chapter' ? '<i></i>' : icon('flag')}<span>${esc(strong.text)}</span></span>`
+    const tag = strong ? `<span class="ag-tag ${strong.kind}">${['date', 'chapter', 'meet'].includes(strong.kind) ? '<i></i>' : icon('flag')}<span>${esc(strong.kind === 'meet' ? fmtHour(strong.time) : strong.text)}</span></span>`
       : c.pause && !isDayOff(c.pause) && (k === c.pause.from || weekday(k) === 1) ? `<span class="ag-tag pause"><span>${esc(ctx.pauseName(c.pause.kind))}</span></span>` : '';
     return `<div role="gridcell" aria-selected="${k === day}"><button type="button" class="${cls.join(' ')}" data-ag="day" data-v="${k}" tabindex="${k === day ? 0 : -1}" aria-label="${esc(cellLabel(c))}">`
       + `<span class="ag-num">${Number(k.slice(8))}</span>${c.won || c.notes ? `<span class="ag-marks">${c.won ? icon('check', 'ag-won') : ''}${c.notes ? '<i class="ag-dot"></i>' : ''}</span>` : ''}${val}${tag}</button></div>`;
@@ -268,7 +271,7 @@ export function createAgenda(ctx) {
     if (c.joker) bits.push('joker');
     if (c.pause) bits.push(isDayOff(c.pause) ? 'pas de séance' : ctx.pauseName(c.pause.kind));
     if (c.session) bits.push(`séance à ${fmtHour(c.session.time)}`);
-    bits.push(...c.marks.map(m => (m.kind === 'chapter' ? `fin visée : ${m.text}` : m.text)));
+    bits.push(...c.marks.map(m => (m.kind === 'chapter' ? `fin visée : ${m.text}` : m.kind === 'meet' ? `écrire ensemble à ${fmtHour(m.time)}` : m.text)));
     if (c.notes) bits.push('une note');
     return bits.join(', ');
   }
@@ -295,7 +298,7 @@ export function createAgenda(ctx) {
     const key = (cls, text, more = '') => `<span${more}><i class="ag-k ${cls}"></i>${text}</span>`;
     const tel = ' class="only-tel"';                   // sur ordinateur, ces marques ont leur texte dans la case
     return `<p class="ag-legend">${days.some(k => look(k).total >= 0.05) ? key('l3', 'pages écrites') : ''}${days.some(k => k >= todayKey() && sessionOn(s, k)) ? key('plan', 'séance prévue') : ''}${paused ? key('pause', 'pause') : ''}${days.some(k => k <= todayKey() && ctx.won(k)) ? `<span>${icon('check', 'ag-won')}défi réussi</span>` : ''}${days.some(k => jokerOn(s, k)) ? `<span>${icon('coffee', 'ic-sm')}joker</span>` : ''}${noted ? key('note', 'note') : ''}${
-      kinds.has('date') ? key('date', 'date', tel) : ''}${kinds.has('chapter') ? key('chap', 'chapitre à boucler', tel) : ''}</p>`;
+      kinds.has('date') ? key('date', 'date', tel) : ''}${kinds.has('meet') ? key('meet', 'écrire ensemble') : ''}${kinds.has('chapter') ? key('chap', 'chapitre à boucler', tel) : ''}</p>`;
   }
 
   function gridHTML() {
@@ -441,7 +444,10 @@ export function createAgenda(ctx) {
     }
     for (const m of c.marks) {
       if (m.kind === 'date') rows.push(row(m.time ? fmtHour(m.time) : icon('bookmark', 'ic-sm'), esc(m.text), cross('date-off', m.i, 'Supprimer cette date')));
-      else if (m.kind === 'chapter') rows.push(row(icon('flag', 'ic-sm'), `${esc(m.text)}<small>fin visée, pour tenir votre échéance</small>`));
+      else if (m.kind === 'meet') {
+        ctx.meet.ask(m.meet.id);
+        rows.push(row(fmtHour(m.time), `${esc(m.text)}<small>${fmtDuration(m.meet.len)}${m.meet.who ? `, avec ${esc(m.meet.who)}` : ''}</small>`, link('meet', m.meet.open ? 'Rejoindre' : 'Voir', m.meet.id)));
+      } else if (m.kind === 'chapter') rows.push(row(icon('flag', 'ic-sm'), `${esc(m.text)}<small>fin visée, pour tenir votre échéance</small>`));
       else if (m.kind === 'deadline') rows.push(row(icon('flag', 'ic-sm'), `<b>${esc(m.text)}</b>`, k === s.deadline && !m.other ? link('due', 'Modifier') : '', 'ag-dead'));
       else rows.push(row(icon('flag', 'ic-sm'), esc(m.text)));
     }
@@ -597,6 +603,7 @@ export function createAgenda(ctx) {
     goto: v => { pick(v); reveal(true); },
     month: v => { month = shiftMonth(month, Number(v)); day = month === monthOf(todayKey()) ? todayKey() : month + '-01'; form = ''; render(); },
     now: () => pick(todayKey()),
+    meet: v => ctx.meet.go(v),
     form: v => {
       form = v || '';
       render('day');

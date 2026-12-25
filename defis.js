@@ -32,6 +32,7 @@ const said = secs => (secs < 60 ? (secs > 0 ? 'moins d\'une minute' : `0${NB}min
  *   state(), changed(soon), undo()   comme pour l'agenda
  *   dev(), uid()                     cet appareil ; ce compte
  *   where()                          où la personne écrit d'habitude : 'ici' ou 'ailleurs'
+ *   counts()                         ses pages se comptent-elles toutes seules ? (éditeur, ou document suivi)
  *   write()                          ouvre l'éditeur sur le texte en cours
  *   doc()                            le Google Doc suivi : { url, go() } ; null s'il n'y en a pas
  *   open()                           ouvre la page « Agenda »
@@ -194,8 +195,8 @@ export function createDefis(ctx) {
     const log = pagesLeft();
     toast(typo(`${said(secs)} d'écriture : c'est noté.`), 'success', { key: 'chrono', ...(log ? { duration: 9000, action: { label: log.label, fn: log.go } } : {}) });
   }
-  /** On a écrit dans son logiciel et rien n'est noté pour aujourd'hui : le geste pour le faire, ou null. */
-  const pagesLeft = () => ((st().daily.where || ctx.where()) === 'ailleurs' ? ctx.log() : null);
+  /** On a écrit dans son logiciel (ou rien ne compte ses pages tout seul) et rien n'est noté pour aujourd'hui : le geste pour le faire, ou null. */
+  const pagesLeft = more => ((st().daily.where || ctx.where()) === 'ailleurs' || !ctx.counts() ? ctx.log(more) : null);
 
   /** Lance le chrono, ou le reprend. more : une durée à soi, en minutes, à partir de maintenant (sans défi du jour, c'est toujours le cas). */
   function start(more = 0) {
@@ -705,7 +706,7 @@ export function createDefis(ctx) {
       <p class="df-up">${lost ? `${cap(lost.name)} a coupé une série de ${lost.count}${NB}jours. <button type="button" class="link-btn" data-df="save">Poser mon joker</button>`
         : row.count ? `Encore <b>${up.left}${NB}jour${up.left > 1 ? 's' : ''}</b> pour atteindre ${up.at} jours de suite.` : 'Le premier jour lance votre série.'}</p>
       ${s.sessionsOn && !ctx.sent() ? `<p class="df-up df-bell"><button type="button" class="link-btn" data-df="export">${icon('bell', 'ic-sm')}Recevoir un rappel à l'heure prévue</button></p>` : ''}`;
-    return `<div class="card-head"><h2 class="card-title">Ma semaine</h2>${row.count ? `<span class="card-sub">${icon('flame', 'ic-sm')} ${row.count}${NB}jour${row.count > 1 ? 's' : ''} de suite</span>` : ''}</div>${days}`;
+    return `<div class="card-head"><h2 class="card-title">Ma semaine</h2>${row.count > 1 ? `<span class="card-sub">${icon('flame', 'ic-sm')} ${row.count}${NB}jours de suite</span>` : ''}</div>${days}`;
   }
 
   /* ---------- La ligne du tableau de bord ---------- */
@@ -982,6 +983,8 @@ export function createDefis(ctx) {
 
   return {
     mount, render, line, toggle,
+    /** Les pages d'une séance, à noter si l'on écrit ailleurs qu'ici. more : même si la journée en a déjà. */
+    pagesLeft,
     /** La durée proposée sur la carte, en toutes lettres. */
     wish: () => fmtDuration(chosen()),
     openSettings, wake, enter, exit, inRoom, canNotify, askNotify, notify,

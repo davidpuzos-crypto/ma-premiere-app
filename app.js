@@ -24,7 +24,7 @@
      live.js     le suivi en direct d'un Google Doc : séance, rythme des relectures, temps d'écriture
      work.js     le type d'écrit (thèse, mémoire, rapport, livre) : mots, activités, modèles de plan
      methodes.js les méthodes d'écriture : ce qui coince, trois façons de s'y prendre, ce qu'on en sait, des liens
-     promo.js    la promo : la page (fiches, classement, salles, fil, modération)
+     promo.js    la promo : la page (fil, salles, membres, fiches, modération)
      social.js   le moteur du fil (publications, réactions, réponses, abonnements, salons)
      ensemble.js écrire à plusieurs : la fenêtre « Écrire ensemble », le salon, les rendez-vous, qui est en ligne
      salons.js   les calculs des salons : ce que dit une publication, les heures d'un rendez-vous, qui est là
@@ -78,7 +78,7 @@ import {
   isBlank, blankPlan, totalsOf, projectNames, elsewhereOf,
 } from './projets.js';
 import { watchScreen } from './ecran.js';
-import { cleanDaily, cleanChrono, daysOf, secondsOn } from './chrono.js';
+import { cleanDaily, cleanChrono, daysOf, secondsOn, goalOf } from './chrono.js';
 import { parseDocumentFile, parsePasted, analyzePdf, parseProjectFiles } from './docx.js';
 import { parseLink, gdocKey, dispositionName, shortHash } from './links.js';
 import { buildOutline } from './outline.js';
@@ -1869,7 +1869,7 @@ function renderPromoLine() {
   const show = !!line && state.chapters.length > 0;
   document.getElementById('tdPromo').classList.toggle('hidden', !show);
   if (!show) return;
-  const html = `<b>${esc(typo(line.name))}</b>, ${esc(typo(line.text.replace(/\s+/g, ' ')))}`;
+  const html = `<b>${esc(typo(line.name))}</b>${line.says ? ' ' : ', '}${esc(typo(line.text.replace(/\s+/g, ' ')))}`;
   const el = document.getElementById('tdPromoTxt');
   if (el._html !== html) { el._html = html; el.innerHTML = html; }
   document.getElementById('tdPromoIc').setAttribute('href', `#i-${line.icon}`);
@@ -2255,7 +2255,9 @@ function checkDailyGoal() {
     lsSet(goalKey, '1');
     // Rien n'était écrit avant aujourd'hui : c'est la première page qu'on salue. Sur le tableau de bord, la carte dit déjà la suite.
     const first = done >= 0.95 && totals().written <= done + 0.05;
-    if (!streakStep) announce(first ? firstLine(done) : _view === 'these' ? 'Objectif du jour atteint.' : reachedLine(today), 'success', { key: 'cheer' });
+    // Le bon moment pour le dire : la phrase est prête, rien ne part sans relecture
+    const tell = !first && promo.hasFeed() && promo.canShare() ? { duration: 8000, action: { label: 'Le dire à la promo', fn: () => tellPromo('Objectif du jour atteint.') } } : {};
+    if (!streakStep) announce(first ? firstLine(done) : _view === 'these' ? 'Objectif du jour atteint.' : reachedLine(today), 'success', { key: 'cheer', ...tell });
   }
   if (streakStep) {
     lsSet(streakKey, '1');
@@ -3723,6 +3725,13 @@ function openLogModal(mode, day) {
   openModal('logModal');
 }
 
+/** « Noter mes pages », puis la suite : back reçoit le nombre de pages que l'on vient d'ajouter à la journée. */
+function noteThen(back) {
+  const before = writtenOn(state, todayKey());
+  openLogModal('write');
+  if (typeof back === 'function') document.getElementById('logModal').addEventListener('modal-close', () => back(Math.max(0, tenth(writtenOn(state, todayKey()) - before))), { once: true });
+}
+
 const logLeaf = () => leafById(document.getElementById('logSection').value);
 /** Les pages d'un jour passé sont déjà comptées par le texte suivi : seule la journée est à compléter, le plan ne bouge pas. */
 const logInText = () => tracksText() && logDayKey() < todayKey();
@@ -3957,6 +3966,9 @@ const agenda = createAgenda({
   },
   log(mode, day, note) { openLogModal(mode, day); if (note) document.getElementById('logNote').focus({ preventScroll: true }); },
   due: () => openDue(),
+  // Mes rendez-vous d'écriture avec la promo ; go(id) : y entrer si c'est l'heure, sinon voir qui y vient
+  meets: (from, to) => (currentUser ? promo.salon.meets(from, to) : []),
+  meet: { go: id => promo.salon.openRdv(id), ask: id => promo.salon.crew(id) },
   deleteNote: (day, i) => deleteNote(day, i),
   // Corriger un jour : la partie proposée, le choix, ce que cela changera, le geste ; ou le déplacer
   fixAim: day => { const leaf = fixAim(day); return leaf ? leaf.id : ''; },
@@ -3992,13 +4004,15 @@ const defis = createDefis({
   dev: () => deviceId(),
   uid: () => (_loaded && currentUser ? currentUser.uid : ''),
   where: () => (writesHere() ? 'ici' : 'ailleurs'),
+  counts: () => tracksText(),
   write: () => setView('write', true),
   open: () => openAgenda(),
   showing: () => _view === 'agenda',
   writing: () => _view === 'write' && document.body.classList.contains('wr-open'),
   doc: () => trackedDoc(),
-  // null : les pages du jour sont déjà notées
-  log: () => (hasAutoDocs() ? { label: 'Mettre à jour mes pages', go: primaryAction } : writtenOn(state, todayKey()) > 0 || allWritten() ? null : { label: 'Noter mes pages', go: () => openLogModal('write') }),
+  // null : les pages du jour sont déjà notées (more : on en a peut-être écrit d'autres depuis)
+  log: (more = false) => (hasAutoDocs() ? { label: 'Mettre à jour mes pages', go: () => primaryAction() }
+    : (!more && writtenOn(state, todayKey()) > 0) || allWritten() ? null : { label: 'Noter mes pages', go: noteThen }),
   rereading: () => allWritten(),
   streak: () => streak(state, todayKey()),
   canJoker: () => canJoker(todayKey()),
@@ -7066,9 +7080,11 @@ async function shareMessage() {
 }
 
 /** « Le dire à la promo » : le message est posé dans le champ, avec l'avancée jointe ; rien ne part sans relecture. */
-function tellPromo() {
+function tellPromo(said) {
   const same = shownProject().id === _proj;      // l'avancée jointe est celle du projet montré dans la promo
-  const text = progressText();
+  const { total, written } = totals();
+  // Le pourcentage est joint à côté : la phrase, elle, dit les pages
+  const text = typeof said === 'string' ? said : total > 0 && written > 0 ? typo(`J'en suis à ${fmt1(written)} ${pageWord(written)} sur ${fmt1(total)}.`) : progressText();
   closeModal('shareModal');
   setView('promo');
   promo.draft(text, 'victoire', same);
@@ -7623,7 +7639,8 @@ const promo = createPromo({
       const open = _view === 'write' && document.body.classList.contains('wr-open');
       return { label: open ? 'Revenir à mon texte' : 'Ouvrir mon texte', icon: 'pencil', go: () => { if (!open) setView('write', true); } };
     },
-    days: () => ({ days: state.writingDays.length ? [...state.writingDays].sort((a, b) => a - b) : [1, 2, 3, 4, 5], time: state.sessionsOn ? state.sessionTime : '09:00' }),
+    habits: () => ({ time: state.sessionsOn ? state.sessionTime : '09:00', goal: state.daily.on ? goalOf(state, todayKey()) : 0 }),
+    log: () => defis.pagesLeft(true),
     canNotify: () => defis.canNotify(), askNotify: () => defis.askNotify(), notify: (text, tag, go, on) => defis.notify(text, tag, go, on),
   },
   // La promo n'apparaît que si elle est ouverte (règles de sécurité en place)
@@ -7636,7 +7653,7 @@ const promo = createPromo({
     if (available && !member && !feed) introducePromo();      // le fil ouvert se présente tout seul, d'une ligne sur le tableau de bord
     if (_view === 'agenda') defis.render();      // « Le dire à la promo » n'attend que sa réponse
   },
-  onLine: () => renderPromoLine(),
+  onLine() { renderPromoLine(); if (_view === 'agenda') agenda.render(); },      // mes rendez-vous d'écriture sont aussi dans le calendrier
 });
 
 /**

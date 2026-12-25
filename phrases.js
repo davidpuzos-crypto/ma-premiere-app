@@ -1130,11 +1130,11 @@ export const GRADES = {
 ============================================================ */
 /** Dans le champ vide de la promo : une idée de message, selon l'étape. 30 signes au plus, pour tenir sur une ligne de téléphone. */
 export const IDEAS = {
-  depart: ["Dites bonjour à la promo", "Demandez par où commencer", "Présentez-vous en deux mots"],
-  debut: ["Racontez votre séance", "Une première page à fêter ?", "Demandez un avis"],
-  milieu: ["Racontez votre séance", "Dites ce qui coince", "Partagez une astuce"],
-  fin: ["Dites ce qu'il vous reste", "Une petite victoire à fêter ?", "Demandez un coup de main"],
-  relecture: ["Tout est écrit : dites-le !", "Partagez une astuce", "Racontez comment c'était"],
+  depart: ["Dites bonjour", "Par où commencer ?", "Présentez-vous"],
+  debut: ["Posez une question", "Une page à fêter ?", "Demandez un avis"],
+  milieu: ["Posez une question", "Qu'est-ce qui coince ?", "Partagez une astuce"],
+  fin: ["Que vous reste-t-il ?", "Une victoire à fêter ?", "Demandez un avis"],
+  relecture: ["Fini ? Dites-le !", "Partagez une astuce", "Posez une question"],
 };
 
 export const PSEUDONYMS = {

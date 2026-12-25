@@ -90,8 +90,9 @@ assert.deepEqual([pg1.more, pg2.more, pg3.more], [true, true, false]);
 const room2 = await S.zoe.feed({ room: 'these', n: 1 });
 assert.deepEqual((await S.zoe.feed({ room: 'these', n: 1, after: room2.last })).posts.map(p => p.id), [p2.id]);
 step('le fil se lit page par page');
-assert.equal(await S.zoe.newest(), p4.id);
-assert.equal(await S.zoe.newest('memoire'), p1.id);
+// Y a-t-il du nouveau ? Les deux dernières suffisent (promo.js, peek)
+assert.deepEqual((await S.zoe.feed({ n: 2 })).posts.map(p => p.id), [p4.id, p3.id]);
+assert.equal((await S.zoe.feed({ room: 'memoire', n: 2 })).posts[0].id, p1.id);
 assert.equal((await S.zoe.getPost(p1.id)).name, 'Page Blanche');
 assert.equal(await S.zoe.getPost(postIdAt(Date.now())), null);
 
@@ -350,16 +351,31 @@ console.log('\nÉcrire à plusieurs : les salons passent par le fil, sans règle
   assert.deepEqual((await again.loadMine()).rdv, {});
   step('un rendez-vous régulier se retrouve par ses premiers mots ; s\'y inscrire ; s\'en souvenir');
 
+  // D'un seul jour : ceux qui restent à venir, dans l'ordre, avant ceux de chaque semaine ; les anciens ne se relisent pas
+  const dayAt = n => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  const once = async (who, on) => { await later(who); return S[who].publish({ text: rdvText({ on, days: [], time: 1260, len: 30, zone: 'Europe/Paris' }), tag: 'seance', profile: profileOf(who) }); };
+  const far = await once('carol', dayAt(9)), near = await once('erin', dayAt(1)), past = await once('dave', dayAt(-4));
+  assert.deepEqual((await S.frank.rdvs()).map(p => p.id), [near.id, far.id, rdv.id]);
+  const kept = { on: dayAt(1), days: [], time: 1260, len: 30, zone: 'Europe/Paris' };
+  assert.deepEqual(near.room, { type: 'rdv', ...kept });
+  await S.dave.react(near.id, 'c');
+  await S.dave.keepRdv(near.id, { name: 'Erratum', ...near.room });
+  assert.deepEqual((await createSocial({ fs: F, db: dbs.dave, uid: () => 'dave' }).loadMine()).rdv, { [near.id]: { name: 'Erratum', ...kept } });
+  await S.dave.keepRdv(near.id, null);
+  for (const [who, p] of [['carol', far], ['erin', near], ['dave', past]]) await S[who].removePost(p.id);
+  step('un rendez-vous d\'un seul jour : les prochains d\'abord, jamais les passés ; s\'en souvenir');
+
   // Sa séance : la première personne arrivée l'ouvre, la suivante la trouve. Trop tôt, trop tard : refusé
   const soon = Date.now() + 6 * 60000;
   const id = sittingId(rdv.id, soon);
-  await later('frank'); await later('carol'); await later('erin');
+  await later('carol'); await later('erin');
   const open = who => S[who].publish({ id, text: sittingText(60, 'Ibid.'), tag: 'seance', profile: profileOf(who) });
-  const both = await Promise.allSettled([open('frank'), open('erin')]);
+  const both = await Promise.allSettled([open('carol'), open('erin')]);
   assert.deepEqual(both.map(x => x.status).sort(), ['fulfilled', 'rejected'], 'deux personnes arrivent en même temps : une seule publication');
   assert.equal(both.find(x => x.status === 'rejected').reason.code, 'social/denied');
   const sitting = await S.carol.getPost(id);
   assert.deepEqual([sitting.room.start, sitting.room.of], [soon, 'Ibid.']);
+  await later('carol');
   assert.equal(await code(S.carol.publish({ id: sittingId(rdv.id, Date.now() + 20 * 60000), text: sittingText(60, 'Ibid.'), tag: 'seance', profile: profileOf('carol') })), 'social/denied');
   assert.equal(await code(S.carol.publish({ id: sittingId(rdv.id, Date.now() - 20 * 60000), text: sittingText(60, 'Ibid.'), tag: 'seance', profile: profileOf('carol') })), 'social/denied');
   assert.ok(sittings(r, Date.now()).length, 'la prochaine séance se calcule');

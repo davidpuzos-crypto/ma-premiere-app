@@ -590,7 +590,8 @@ console.log('outline.js : plan de document OK');
   assert.match(V.plantSVG(5, { width: 130 }), /class="sc-plant"[^>]* width="130" height="173"/, 'taille écrite en clair pour les images');
   assert.match(V.plantImgHTML(5, 130), /^<img class="sc-plant" alt="" width="130" height="173" src="data:image\/svg\+xml,/);
   assert.match(V.plantCaption(0, true), /soif/);
-  assert.match(V.plantCaption(1, false), /^1 jour de suite/);
+  assert.equal(V.plantCaption(1, false), 'Un premier jour d\'écriture : elle pousse.');
+  assert.match(V.plantCaption(2, false), /^2 jours de suite : elle pousse/);
   assert.match(V.plantCaption(30, false), /en fleur/);
   // Les livres : épaisseur bornée, proportionnelle à l'objectif
   assert.equal(V.bookWidth(0), 30);
@@ -2091,7 +2092,7 @@ console.log('work.js : types d\'écrit OK');
       }
     }
   }
-  for (const [at, t] of every(T.IDEAS, 'IDEAS')) assert.ok(!DOCT.test(t) && !UNIV.test(t) && t.length <= 30, `${at} : « ${t} »`);
+  for (const [at, t] of every(T.IDEAS, 'IDEAS')) assert.ok(!DOCT.test(t) && !UNIV.test(t) && t.length <= 22, `${at} : « ${t} »`);
 
   // L'étape se lit comme à l'écran : « 80 pages sur 80 », tout est écrit
   for (const [w, t, stage] of [[0, 100, 'depart'], [0, 0, 'depart'], [5, 0, 'debut'], [0.5, 100, 'debut'], [24.9, 100, 'debut'], [25, 100, 'milieu'], [74.9, 100, 'milieu'], [75, 100, 'fin'],
@@ -3193,6 +3194,7 @@ console.log('chrono.js : défi quotidien OK');
 
   // D'une traite jusqu'à quarante minutes ; au-delà, cinq minutes de pause toutes les vingt-cinq
   assert.deepEqual(spans(25), ['14:00-14:25']);
+  assert.deepEqual(spans(30), ['14:00-14:30']);
   assert.deepEqual(spans(40), ['14:00-14:40']);
   assert.deepEqual(spans(60), ['14:00-14:25', '14:30-15:00']);
   assert.deepEqual(spans(120), ['14:00-14:25', '14:30-14:55', '15:00-15:25', '15:30-16:00']);
@@ -3240,6 +3242,31 @@ console.log('chrono.js : défi quotidien OK');
     const r = { days: [0, 1, 2, 3, 4, 5, 6].filter(d => mask & (1 << d)), time: (mask * 11) % 1440, len: H.ROOM_LENGTHS[mask % 4], zone: ['America/Montreal', 'Etc/GMT+5', 'UTC', 'America/Argentina/Buenos_Aires'][mask % 4] };
     assert.deepEqual(post(S.rdvText(r)).room, { type: 'rdv', ...r }, S.rdvText(r));
   }
+  // La durée proposée d'office suffit au défi du jour, et l'on ne propose que des durées qui se relisent
+  assert.deepEqual([0, 10, 30, 45, 60, 120, 180].map(H.roomFor), [30, 30, 30, 60, 60, 120, 120]);
+  assert.ok(H.ROOM_CHOICES.every(m => H.ROOM_LENGTHS.includes(m)));
+
+  // D'un seul jour : la date se lit et se range toute seule, avant les rendez-vous de chaque semaine
+  const once = { on: '2026-12-25', days: [], time: 1290, len: 30, zone };
+  assert.equal(S.rdvText(once), "Rendez-vous d'écriture : 2026-12-25 à 21 h 30 (Europe/Paris), pendant 30 min. Qui vient ?");
+  assert.deepEqual(post(S.rdvText(once)).room, { type: 'rdv', ...once });
+  assert.equal(S.sayRoom(post(S.rdvText(once))).replace(/\u00A0/g, ' '), "Rendez-vous d'écriture : le vendredi 25 décembre à 21 h 30, pendant 30 min. Qui vient ?");
+  assert.equal(post(S.rdvText({ ...once, on: '2026-02-30' })).room, undefined, 'un jour qui n\'existe pas');
+  assert.ok([1, 2, 5].every(d => S.rdvText({ ...once, on: '2099-12-31' }) < S.rdvText({ ...rdv, days: [d] })) && S.rdvText(once) < S.rdvText({ ...once, on: '2026-12-26' }));
+  {
+    const start = Date.UTC(2026, 11, 25, 20, 30);
+    const at = m => S.rdvNow(once, start + m * 60000);
+    assert.deepEqual([-60 * 24 * 40, -11, -9, 0, 15, 29, 30, 60 * 24].map(m => at(m).state), ['far', 'far', 'soon', 'open', 'late', 'late', 'past', 'past']);
+    assert.ok([-60 * 24 * 40, 0, 60 * 24].every(m => at(m).start === start), 'son heure ne change pas, avant comme après');
+    assert.deepEqual([S.sittings(once, start - 60000, 3), S.sittings(once, start + 30 * 60000)], [[start], []]);
+    const d = new Date(start);
+    assert.deepEqual(S.atMyTime(once, start + 864e5), { on: C.dayKey(d), days: [], time: hm(start) });
+    // Passé, il quitte le fil, sauf si l'on s'y est parlé
+    const p = more => post(S.rdvText(once), more);
+    assert.deepEqual([S.forgotten(p(), start), S.forgotten(p(), start + 31 * 60000), S.forgotten(p({ nc: 2 }), start + 31 * 60000)], [false, true, false]);
+    assert.equal(S.forgotten(post(S.rdvText(rdv)), start), false, 'celui de chaque semaine reste');
+  }
+
   // Une phrase ordinaire, une autre étiquette, une durée ou un fuseau inventés : une publication comme les autres
   for (const t of ["Salon d'écriture : 3 h, c'est parti.", "Salon d'écriture demain ?", "Rendez-vous d'écriture : le lundi à 25 h (UTC), pendant 1 h.",
     "Rendez-vous d'écriture : le lundi à 9 h (Lune/Tycho), pendant 1 h.", "Rendez-vous d'écriture : le jeudi et le lundi à 9 h (UTC), pendant 1 h."]) assert.equal(post(t).room, undefined, t);
@@ -3279,6 +3306,10 @@ console.log('chrono.js : défi quotidien OK');
   const kept = { name: 'Marge  Patiente', days: [5, 1, 1, 9], time: 540, len: 60, zone };
   assert.deepEqual(cleanMine({ rdv: { [rid]: kept, x: kept, [postIdAt(1, 'zzzzzzzz')]: { ...kept, zone: 'Lune/Tycho' }, [postIdAt(2, 'zzzzzzzz')]: { ...kept, len: 33 } } }).rdv,
     { [rid]: { name: 'Marge Patiente', days: [1, 5], time: 540, len: 60, zone } });
+  assert.deepEqual(cleanMine({ rdv: { [rid]: { name: 'Ibid', on: '2026-12-25', days: [], time: 1290, len: 30, zone }, [postIdAt(1, 'zzzzzzzz')]: { name: 'Ibid', on: 'demain', days: [], time: 1290, len: 30, zone } } }).rdv,
+    { [rid]: { name: 'Ibid', on: '2026-12-25', days: [], time: 1290, len: 30, zone } });
+  // Le calendrier demande un mois d'avance ; à l'heure près, même quand elle change
+  assert.equal(S.sittings(rdv, utc(2026, 12, 1, 0), 99, 31).length, 23);
 }
 console.log('salons.js : écrire à plusieurs OK');
 

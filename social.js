@@ -26,7 +26,7 @@
    sans index à créer. Ceux des réponses commencent par l'heure : elles
    se lisent dans l'ordre où elles ont été écrites.
 ============================================================ */
-import { frDate } from './core.js';
+import { frDate, isDayKey } from './core.js';
 import { readRoom, isZone, RDV } from './salons.js';
 import { ROOM_LENGTHS } from './chrono.js';
 
@@ -207,9 +207,10 @@ export function cleanMine(d) {
   const rdv = {};
   if (o.rdv && typeof o.rdv === 'object') {
     for (const [k, v] of Object.entries(o.rdv).slice(0, 20)) {
-      const r = v && typeof v === 'object' ? { name: cleanLine(v.name, 30), days: Array.isArray(v.days) ? [...new Set(v.days)].filter(d => Number.isInteger(d) && d >= 0 && d <= 6).sort() : [],
+      const on = v && isDayKey(v.on) ? v.on : '';            // d'un seul jour, ou de chaque semaine
+      const r = v && typeof v === 'object' ? { name: cleanLine(v.name, 30), ...(on ? { on } : {}), days: on ? [] : Array.isArray(v.days) ? [...new Set(v.days)].filter(d => Number.isInteger(d) && d >= 0 && d <= 6).sort() : [],
         time: Math.round(num(v.time, 0, 1439) || 0), len: Number(v.len), zone: cleanLine(v.zone, 40) } : null;
-      if (ID.test(k) && r && r.days.length && ROOM_LENGTHS.includes(r.len) && isZone(r.zone)) rdv[k] = r;
+      if (ID.test(k) && r && (on || r.days.length) && ROOM_LENGTHS.includes(r.len) && isZone(r.zone)) rdv[k] = r;
     }
   }
   return {
@@ -364,12 +365,6 @@ export function createSocial({ fs: F, db, uid }) {
     return snap.exists() ? cleanPost(id, snap.data(), me()) : null;
   }
 
-  /** L'identifiant de la publication la plus récente d'une salle (pour savoir s'il y a du nouveau). */
-  async function newest(room = '') {
-    const r = await feed({ room, n: 1 });
-    return r.posts.length ? r.posts[0].id : '';
-  }
-
   /* ---------- Les salons d'écriture (salons.js) ---------- */
 
   /** Les publications « Séance » depuis « since » : les salons du moment en font partie. */
@@ -401,14 +396,19 @@ export function createSocial({ fs: F, db, uid }) {
     start();
     return () => { alive = false; stop(); };
   }
-  /** Les rendez-vous réguliers : ils se retrouvent par leurs premiers mots, où qu'ils soient dans le fil. */
+  /**
+   * Les rendez-vous : ils se retrouvent par leurs premiers mots, où qu'ils soient dans le fil. Ceux d'un seul jour commencent
+   * par leur date : on part de la veille (il est encore hier quelque part), et ceux d'avant ne sont pas relus.
+   */
   async function rdvs() {
-    return (await page([F.orderBy('t'), F.startAt(RDV), F.endAt(`${RDV}\uf8ff`)], 60)).posts.filter(p => p.room && p.room.type === 'rdv');
+    const from = new Date(now() - 86400000).toISOString().slice(0, 10);
+    return (await page([F.orderBy('t'), F.startAt(RDV + from), F.endAt(`${RDV}\uf8ff`)], 60)).posts.filter(p => p.room && p.room.type === 'rdv');
   }
   /** Retient (r) ou oublie (null) un rendez-vous dans mon document privé. */
   async function keepRdv(id, r) {
-    await saveMine({ rdv: { [id]: r ? { name: cleanLine(r.name, 30), days: r.days, time: r.time, len: r.len, zone: r.zone } : F.deleteField() } });
-    if (r) mine.rdv[id] = { name: cleanLine(r.name, 30), days: r.days, time: r.time, len: r.len, zone: r.zone };
+    const kept = r && { name: cleanLine(r.name, 30), ...(r.on ? { on: r.on } : {}), days: r.days, time: r.time, len: r.len, zone: r.zone };
+    await saveMine({ rdv: { [id]: kept || F.deleteField() } });
+    if (kept) mine.rdv[id] = kept;
     else delete mine.rdv[id];
     mineOf = me();
   }
@@ -816,7 +816,7 @@ export function createSocial({ fs: F, db, uid }) {
 
   return {
     probe, loadMine, state: myState, acceptCharter, saveBio,
-    feed, feedOf, getPost, newest, publish, replies, lastReply, watch, reply, removeReply, removePost, react,
+    feed, feedOf, getPost, publish, replies, lastReply, watch, reply, removeReply, removePost, react,
     sessions, watchSessions, rdvs, keepRdv, syncClock, saveOnline, saveQuiet, beat, online,
     follow, unfollow, followerCount, mute, unmute,
     activity, markSeen, sawTalk,

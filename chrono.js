@@ -26,7 +26,8 @@ export const DAILY_CHOICES = [10, 15, 30, 45, 60, 120];
 export const WORK_CHOICES = [25, 30, 45, 50, 60, 90];
 export const REST_CHOICES = [5, 10, 15, 20];
 export const MILESTONES = [3, 7, 14, 21, 30, 50, 75, 100, 150, 200, 365];
-export const ROOM_LENGTHS = [25, 40, 60, 120];      // un salon dure tant de minutes
+export const ROOM_LENGTHS = [25, 30, 40, 60, 120];  // ce qu'un salon peut durer, en minutes
+export const ROOM_CHOICES = [30, 40, 60, 120];      // ce que l'on propose (les salons de vingt-cinq minutes d'avant se lisent toujours)
 const MIN = 60000;
 const PART = 25;                         // à plusieurs, on écrit vingt-cinq minutes, puis on souffle cinq minutes (Pomodoro)
 const BREATH = 5;
@@ -35,6 +36,9 @@ const FORGOTTEN = 3 * 60 * MIN;          // un chrono laissé en pause trois heu
 const AWAY = 10 * MIN;                   // page fermée plus de dix minutes : on n'écrivait plus ici
 
 const oneOf = (v, list, no = 0) => (list.includes(Math.round(Number(v))) ? Math.round(Number(v)) : no);
+
+/** La durée d'un salon proposée d'office : de quoi réussir son défi du jour (minutes ; 0 : pas de défi). */
+export const roomFor = minutes => ROOM_CHOICES.find(m => m >= minutes) || ROOM_CHOICES[ROOM_CHOICES.length - 1];
 
 /** Le défi quotidien, remis d'aplomb. won : les jours réussis, dans l'ordre. */
 export function cleanDaily(d) {

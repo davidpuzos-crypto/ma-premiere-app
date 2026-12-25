@@ -89,7 +89,7 @@ export function plantCaption(streak, wilted) {
   if (wilted) return 'La plante a soif de pages : une ligne aujourd\'hui, et elle repart.';
   if (streak <= 0) return 'Un pot, de la terre. La plante pousse avec votre série de jours d\'écriture.';
   const { top } = plantStage(streak);
-  const days = `${streak} jour${streak > 1 ? 's' : ''} de suite`;
+  const days = streak > 1 ? `${streak} jours de suite` : 'Un premier jour d\'écriture';
   if (top === 'flower') return `${days} : elle est en fleur.`;
   if (top === 'bud') return `${days} : un bouton se prépare.`;
   return `${days} : elle pousse.`;
