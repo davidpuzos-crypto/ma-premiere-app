@@ -52,6 +52,9 @@ export function rows(chapters) {
   return out;
 }
 
+/** Les pages d'un chapitre viennent d'un document (docFile) : celles de ses morceaux aussi, jusqu'à la prochaine lecture. named : sous le même titre. */
+const source = (ch, named = false) => ({ ...(ch.docFile ? { docFile: ch.docFile } : {}), ...(named && ch.docKey ? { docKey: ch.docKey } : {}) });
+
 /**
  * Un chapitre va recevoir une sous-partie venue d'ailleurs. S'il n'était pas découpé, ce qu'il contient déjà, pages écrites
  * et pages prévues, devient sa première sous-partie, sous un nom que l'on peut changer.
@@ -61,6 +64,7 @@ function open(ch, newId) {
   ch.expanded = true;
   if (tenth(ch.writtenPages) < 0.1 && !planned(ch.targetPages)) return done();
   const first = { id: newId(), title: cleanTitle(`${ch.title}, début`), targetPages: planned(ch.targetPages), writtenPages: tenth(ch.writtenPages) };
+  Object.assign(first, source(ch, true));                              // c'est elle, maintenant, qui porte le texte du chapitre
   ch.subsections.push(first);
   ch.targetPages = 0;
   return done([leaves(first, ch.id, true)], [[ch.id, first.id]]);
@@ -97,7 +101,7 @@ export function add(chapters, { id, title, target }, at = {}) {
     const first = !ch.subsections.length;
     const ss = { id, title: t, targetPages: pages(target), writtenPages: 0 };
     // Le premier morceau d'un chapitre reprend les pages déjà notées sur lui, et son objectif si l'on n'en donne pas
-    if (first) { ss.writtenPages = tenth(ch.writtenPages); if (!(target > 0)) ss.targetPages = pages(ch.targetPages); }
+    if (first) { ss.writtenPages = tenth(ch.writtenPages); if (!(target > 0)) ss.targetPages = pages(ch.targetPages); Object.assign(ss, source(ch)); }
     ch.subsections.splice(where && where.ss ? where.j + 1 : ch.subsections.length, 0, ss);
     ch.expanded = true;
     delete ch.auto;
@@ -171,7 +175,7 @@ export function toSub(chapters, id, into = '', newId = () => `${id}0`) {
   const [ch] = chapters.splice(at.i, 1);
   const born = open(to.ch, newId);
   const parts = ch.subsections.length ? ch.subsections
-    : [{ id: ch.id, title: ch.title, targetPages: planned(ch.targetPages), writtenPages: tenth(ch.writtenPages), ...(ch.docKey ? { docKey: ch.docKey } : {}), ...(ch.docFile ? { docFile: ch.docFile } : {}) }];
+    : [{ id: ch.id, title: ch.title, targetPages: planned(ch.targetPages), writtenPages: tenth(ch.writtenPages), ...source(ch, true) }];
   for (const s of parts) delete s.autoT;
   to.ch.subsections.push(...parts);
   to.ch.expanded = true;
@@ -192,7 +196,7 @@ export function split(chapters, id, titles, newId, written = []) {
   let left = tenth(ch.writtenPages);
   const have = names.map((_, i) => { const n = i ? Math.min(left, Math.max(0, tenth(written[i - 1]))) : 0; left = tenth(left - n); return n; });
   have[0] = left;
-  ch.subsections = names.map((title, i) => ({ id: newId(), title, targetPages: shares[i], writtenPages: have[i], autoT: true }));
+  ch.subsections = names.map((title, i) => ({ id: newId(), title, targetPages: shares[i], writtenPages: have[i], autoT: true, ...source(ch) }));
   ch.expanded = true;
   delete ch.auto;
   return done(ch.subsections.map((s, i) => (i ? { id: s.id, from: '' } : leaves(s, ch.id, true))), [[ch.id, ch.subsections[0].id]]);

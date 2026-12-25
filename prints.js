@@ -114,6 +114,12 @@ export function pickPrints(p, part) {
   return { h, w, seg };
 }
 
+/** Deux jeux d'empreintes mis bout à bout. */
+export function joinPrints(a, b) {
+  const both = (T, x, y) => { const out = new T(x.length + y.length); out.set(x); out.set(y, x.length); return out; };
+  return { h: both(Uint32Array, a.h, b.h), w: both(Uint16Array, a.w, b.w), seg: both(Int32Array, a.seg, b.seg) };
+}
+
 /** Nombre de mots couverts par des empreintes. */
 export function printWords(p) {
   let n = 0;
@@ -150,6 +156,17 @@ export function printsId(p) {
   const n = p && p.h ? p.h.length : 0;
   for (let i = 0; i < n; i++) { h ^= p.h[i]; h = Math.imul(h, 0x01000193); h ^= p.w[i]; h = Math.imul(h, 0x01000193); }
   return `${n.toString(36)}-${(h >>> 0).toString(36)}`;
+}
+
+/** Une signature par partie (seg) : la même d'une lecture à l'autre tant que son texte n'a pas bougé. */
+export function partIds(p) {
+  const out = new Map();
+  for (let i = 0; i < p.h.length; i++) {
+    let h = out.has(p.seg[i]) ? out.get(p.seg[i]) : 0x811c9dc5;
+    h ^= p.h[i]; h = Math.imul(h, 0x01000193); h ^= p.w[i]; h = Math.imul(h, 0x01000193);
+    out.set(p.seg[i], h >>> 0);
+  }
+  return out;
 }
 
 /** Plus longue sous-suite croissante : rangs des éléments retenus (O(n log n)). */

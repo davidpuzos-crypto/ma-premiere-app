@@ -5360,9 +5360,9 @@ async function begin(page, type, way) {
   });
 
   /** Ce que le Journal dit du plan après avoir relu le document : la nouvelle attend que le message d'avant s'en aille, on l'écarte. */
-  async function planSays(page, re) {
-    await page.waitForFunction(() => { document.querySelectorAll('.toast:not([data-key="docx-plan"])').forEach(t => t.remove()); return document.querySelector('.toast[data-key="docx-plan"]'); }, null, { timeout: 12000 });
-    assert.match(await page.textContent('.toast[data-key="docx-plan"] span'), re);
+  async function planSays(page, re, key = 'docx-plan') {
+    await page.waitForFunction(k => { document.querySelectorAll(`.toast:not([data-key="${k}"])`).forEach(t => t.remove()); return document.querySelector(`.toast[data-key="${k}"]`); }, key, { timeout: 12000 });
+    assert.match(await page.textContent(`.toast[data-key="${key}"] span`), re);
   }
   function toastSeen(page, re, timeout) { return page.waitForFunction(src => [...document.querySelectorAll('.toast')].some(t => new RegExp(src).test(t.textContent)), re.source, timeout ? { timeout } : {}); }
   const edRec = (page, uid, ch) => page.evaluate(async ([u, c]) => {
@@ -15659,6 +15659,255 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.ok(hits.docx >= 3);
     assert.deepEqual(page._errors.filter(e => !/Google Docs|Failed to load resource|net::ERR|status of 500/.test(e)), []);
     await ctx.close();
+  });
+
+  /** Le jour au journal : [pages nettes, dont pages coupées]. */
+  const dayNet = d => [(d.activity || {})[TODAY], (d.cuts || {})[TODAY]].map(v => Math.round((v || 0) * 10) / 10);
+  /** Le premier lien d'un document, avec cet objectif. */
+  const linkFirst = async ({ page, last, give }, parts, total, name = 'memoire.docx', before = null) => {
+    await give(name, parts, 'look');
+    await page.fill('#docxTotal', String(total));
+    if (before) await before();
+    await page.click('#docxApply');
+    await page.waitForSelector('.chapter-card');
+    return last();
+  };
+  /** « Modifier mon plan » sur cette partie, puis ces boutons. */
+  const planDo = async (page, id, ...clicks) => {
+    await page.evaluate(i => { document.querySelectorAll('.toast').forEach(t => t.remove()); window.openPlanEdit(i); }, id);
+    for (const c of clicks) await page.click(`#planModal ${c}`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#planModal.hidden', { state: 'attached' });
+  };
+
+  await test('Le plan suit le document : ce que l\'on range autrement, dans Word ou dans le plan, garde ses pages et n\'est pas « écrit »', async () => {
+    const A = ['Introduction', 2], C = ['Conclusion', 1];
+    // 1. Dans le document : une section change de chapitre, un chapitre passe sous un autre
+    let o = await linkOpen('u_range');
+    let d = await linkFirst(o, [A, ['Méthode', 3, [['Terrain', 4], ['Entretiens', 2]]], ['Résultats', 5], C], 100);
+    const shape = n => `Introduction 2 | Méthode [Terrain 7, Entretiens 2] | Résultats ${n} | Conclusion 1`;
+    assert.equal(pagesOf(d), shape(5), 'le texte placé avant la première section compte avec elle');
+    d = await o.give('memoire.docx', [A, ['Méthode', 3, [['Terrain', 4]]], ['Résultats', 5, [['Entretiens', 2]]], C]);
+    assert.deepEqual([pagesOf(d), dayNet(d), target(d)], [shape(5), [0, 0], 100], '« Entretiens » passe sous « Résultats »');
+    d = await o.give('memoire.docx', [A, ['Méthode', 3, [['Terrain', 4]]], ['Résultats', 7, [['Entretiens', 2]]], C]);
+    assert.deepEqual([pagesOf(d), dayNet(d)], [shape(7), [2, 0]], 'deux pages de plus, là où elles ont été écrites');
+    d = await o.give('memoire.docx', [A, ['Méthode', 3, [['Terrain', 4], ['Résultats', 7], ['Entretiens', 2]]], C]);
+    assert.deepEqual([pagesOf(d), dayNet(d), target(d)], [shape(7), [2, 0], 100], '« Résultats » devient une section de « Méthode »');
+    // Trois titres posés d'un coup : ils se partagent les pages prévues de leur chapitre, celles des autres ne bougent pas
+    const goals = x => x.chapters.map(c => (c.subsections.length ? c.subsections.reduce((s, k) => s + k.targetPages, 0) : c.targetPages));
+    const were = goals(d);
+    d = await o.give('memoire.docx', [A, ['Méthode', 3, [['Terrain', 4], ['Résultats', 7], ['Entretiens', 2], ['Corpus', 1], ['Grille', 1], ['Portraits', 1]]], C]);
+    assert.deepEqual([d.chapters[1].subsections.map(s => s.title), goals(d), dayNet(d)], [['Terrain', 'Entretiens', 'Corpus', 'Grille', 'Portraits'], were, [5, 0]]);
+    assert.ok(d.chapters[1].subsections.every(s => s.targetPages > s.writtenPages), 'aucune ne passe pour finie');
+    assert.deepEqual(o.page._errors, []);
+    await o.ctx.close();
+
+    // 2. Dans le plan : « Terrain » rejoint « Méthode », dont le texte devient « Méthode, début » ; ce début passe ensuite ailleurs
+    o = await linkOpen('u_debut');
+    const doc = (n = 3) => [A, ['Méthode', n], ['Terrain', 4], ['Résultats', 5], C];
+    d = await linkFirst(o, doc(), 60);
+    const [, methode, terrain, resultats] = d.chapters.map(c => c.id);
+    await planDo(o.page, terrain, '[data-pe="into"]', `[data-pe="goto"][data-v="${methode}"]`);
+    d = await o.give('memoire.docx', doc());
+    assert.equal(pagesOf(d), 'Introduction 2 | Méthode [Méthode, début 3, Terrain 4] | Résultats 5 | Conclusion 1');
+    const debut = d.chapters[1].subsections[0].id;
+    await planDo(o.page, debut, '[data-pe="into"]', `[data-pe="goto"][data-v="${resultats}"]`);
+    d = await o.give('memoire.docx', doc());
+    assert.deepEqual([pagesOf(d), dayNet(d), target(d)], ['Introduction 2 | Méthode [Terrain 4] | Résultats [Résultats, début 5, Méthode, début 3] | Conclusion 1', [0, 0], 60]);
+    d = await o.give('memoire.docx', doc(4));
+    assert.deepEqual([pagesOf(d), dayNet(d)], ['Introduction 2 | Méthode [Terrain 4] | Résultats [Résultats, début 5, Méthode, début 4] | Conclusion 1', [1, 0]], 'la page de plus suit ce début');
+    // Retiré du plan : il n'y revient pas, et ses pages ne sont ni « coupées » ni « écrites »
+    await planDo(o.page, debut, '[data-pe="delete"]', '[data-pe="gone"]', '[data-pe="hold"]');
+    d = await o.give('memoire.docx', doc(4));
+    assert.deepEqual([written(d), target(d), dayNet(d), d.chapters.some(c => c.subsections.some(s => s.id === debut))], [12, 60, [1, 0], false]);
+    d = await o.give('memoire.docx', [A, ['Méthode', 6], ['Terrain', 5], ['Résultats', 5], C]);
+    assert.deepEqual([written(d), dayNet(d)], [13, [2, 0]], 'seule compte la page écrite dans une partie suivie');
+    assert.deepEqual(o.page._errors, []);
+    await o.ctx.close();
+  });
+
+  await test('Une partie laissée de côté ou retirée du plan : ni « coupée » ni « écrite », et ce que l\'on y note à la main reste', async () => {
+    const o = await linkOpen('u_cote');
+    const { page, last, give } = o;
+    /** Ce document, avec une introduction de n pages ; carnet : le titre de la partie laissée de côté. */
+    const doc = (n = 2, carnet = 'Carnet de terrain', methode = 3) => [['Introduction', n], ['Méthode', methode], ['Analyse', 4], [carnet, 6, [], 'Carnet'], ['Conclusion', 1]];
+    const box = title => page.locator('#docxRows .dx-row', { hasText: title }).locator('input[type=checkbox]').first();
+    /** « Revoir » les choix faits pour ce document. */
+    const review = async parts => { await page.evaluate(() => { const c = HTMLInputElement.prototype.click; HTMLInputElement.prototype.click = function () { if (this.type !== 'file') c.call(this); }; window.reviewDocPlan('memoire'); }); await give('memoire.docx', parts, 'look'); };
+    const accept = async () => { await page.click('#docxApply'); await page.waitForSelector('#docxModal.hidden', { state: 'attached' }); return last(); };
+    let d = await linkFirst(o, doc(), 60, 'memoire.docx', async () => { await box('Carnet de terrain').uncheck(); });
+    const shape = (n, m = 3) => `Introduction ${n} | Méthode ${m} | Analyse 4 | Conclusion 1`;
+    assert.equal(pagesOf(d), shape(2));
+    // 1. La partie laissée de côté change de titre : elle le reste
+    d = await give('memoire.docx', doc(2, 'Journal de terrain'));
+    assert.deepEqual([pagesOf(d), dayNet(d), target(d)], [shape(2), [0, 0], 60]);
+    // 2. Une partie suivie que l'on décoche : ses pages ne comptent plus, sans passer pour coupées
+    await review(doc(2, 'Journal de terrain'));
+    await box('Introduction').uncheck();
+    assert.equal(await page.$eval('#docxMissing', e => e.textContent.replace(/\s+/g, ' ').trim()), 'Ses pages ne compteront plus : « Introduction ».');
+    d = await accept();
+    await planSays(page, /^«\sIntroduction\s» n'est plus suivie\s: ses 2\spages ne comptent plus\.$/);
+    assert.deepEqual([pagesOf(d), dayNet(d), target(d)], [shape(0), [0, 0], 60]);
+    // On l'écrit ailleurs, et l'on note ses pages à la main : le document n'y touche plus
+    const intro = d.chapters[0].id;
+    await page.evaluate(i => { window.stepPages(i, 1); window.stepPages(i, 1); window.stepPages(i, 1); }, intro);
+    d = await give('memoire.docx', doc(6, 'Journal de terrain', 4));
+    assert.deepEqual([pagesOf(d), dayNet(d)], [shape(3, 4), [4, 0]], 'trois pages à la main, une dans « Méthode »');
+    // 3. Suivie de nouveau : ses pages reviennent du document, et la journée ne gagne rien
+    await review(doc(6, 'Journal de terrain', 4));
+    await box('Introduction').check();
+    d = await accept();
+    assert.deepEqual([pagesOf(d), dayNet(d), target(d)], [shape(6, 4), [4, 0], 60]);
+    // 4. Retirée du plan le même jour qu'une page s'écrit ailleurs : seule cette page compte
+    await planDo(page, d.chapters[2].id, '[data-pe="delete"]', '[data-pe="gone"]', '[data-pe="hold"]');
+    d = await give('memoire.docx', doc(6, 'Journal de terrain', 5));
+    assert.deepEqual([pagesOf(d), dayNet(d), target(d)], ['Introduction 6 | Méthode 5 | Conclusion 1', [5, 0], 60]);
+    d = await give('memoire.docx', [['Introduction', 6], ['Méthode', 5], ['Ce que disent les chiffres', 4, [], 'Analyse'], ['Journal de terrain', 6, [], 'Carnet'], ['Conclusion', 1]]);
+    assert.deepEqual([pagesOf(d), dayNet(d)], ['Introduction 6 | Méthode 5 | Conclusion 1', [5, 0]], 'son titre change dans le document : elle ne revient pas pour autant');
+    assert.deepEqual(page._errors, []);
+    await o.ctx.close();
+  });
+
+  await test('Compter une fois : des pages coupées le matin et remises le soir, d\'autres notées à la main avant que le document soit enregistré', async () => {
+    const o = await linkOpen('u_soir');
+    const { page, last, give } = o;
+    const doc = (n, m = 3) => [['Introduction', 2], ['Méthode', m], ['Analyse', n], ['Conclusion', 1]];
+    let d = await linkFirst(o, doc(6), 60);
+    const analyse = d.chapters[2].id;
+    d = await give('memoire.docx', doc(2));
+    assert.deepEqual([d.chapters[2].writtenPages, dayNet(d)], [2, [-4, 4]]);
+    // La page est rechargée entre-temps : le Journal se souvient de ce qui a été coupé ce matin
+    await page.reload();
+    await page.waitForSelector('.chapter-card');
+    await page.evaluate(() => { window.showOpenFilePicker = undefined; });
+    d = await give('memoire.docx', doc(6));
+    await toastSeen(page, /4\sp\. remises en place aujourd'hui/);
+    assert.deepEqual([d.chapters[2].writtenPages, dayNet(d)], [6, [0, 0]], 'remises en place, et non écrites');
+    // Deux pages notées à la main, sur une partie que le document porte
+    await page.fill(`#win-${analyse}`, '8');
+    await page.keyboard.press('Tab');
+    d = await last();
+    assert.deepEqual(dayNet(d), [2, 0]);
+    // Le document n'est pas encore enregistré : le plan dit ce qu'il contient, la journée garde ses deux pages
+    d = await give('memoire.docx', doc(6));
+    assert.deepEqual([d.chapters[2].writtenPages, dayNet(d)], [6, [2, 0]]);
+    // Il l'est, une page après l'autre, avec une troisième écrite ailleurs
+    d = await give('memoire.docx', doc(7));
+    assert.deepEqual([d.chapters[2].writtenPages, dayNet(d)], [7, [2, 0]]);
+    d = await give('memoire.docx', doc(8, 4));
+    await toastSeen(page, /\+1\sp\..*aujourd'hui \(et 1\sp\. déjà notée à la main\)/);
+    assert.deepEqual([d.chapters[2].writtenPages, dayNet(d)], [8, [3, 0]]);
+    d = await give('memoire.docx', doc(9, 4));
+    assert.deepEqual(dayNet(d), [4, 0], 'ensuite, tout compte');
+    assert.deepEqual(page._errors, []);
+    await o.ctx.close();
+  });
+
+  /** Ce que la 6.4 gardait de ce document, lu seul : son entrée au compte, et ses empreintes sur l'appareil. part : ce fichier n'est qu'un chapitre. */
+  let nth640 = 0;
+  const seen640 = async (name, parts, part = false) => {
+    const uid = `u_640n${++nth640}`;
+    const { ctx, page, last, give } = await linkOpen(uid);
+    await give(name, parts, 'look');
+    if (part) await page.check('#docxModes input[value="part"]');
+    await page.click('#docxApply');
+    await page.waitForSelector('.chapter-card');
+    const [[key, { bare, seen, ...file }]] = Object.entries((await last()).docFiles);
+    const prints = await page.evaluate(k => new Promise((resolve, reject) => {
+      const r = indexedDB.open('jdb-prints', 1);
+      r.onerror = () => reject(r.error);
+      r.onsuccess = () => { const q = r.result.transaction('docs').objectStore('docs').get(k); q.onsuccess = () => { const { id, words, h, w } = q.result; r.result.close(); resolve({ id, words, h: [...h], w: [...w] }); }; };
+    }), `${uid}:${key}`);
+    assert.equal(bare, 1);
+    await ctx.close();
+    return { key, file, prints };
+  };
+  /** Un compte comme la 6.4 les laissait : ce plan, ces documents lus dans cet ordre. Chaque partie était au dernier lu qui l'avait. */
+  const open640 = async (uid, plan, docs) => {
+    for (const { key, file, scope } of docs) plan.docFiles[key] = { ...file, scope: scope || '' };
+    const o = await linkOpen(uid, { plan });
+    await o.page.evaluate(([owner, list]) => new Promise((resolve, reject) => {
+      const r = indexedDB.open('jdb-prints', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('docs');
+      r.onerror = () => reject(r.error);
+      r.onsuccess = () => {
+        const t = r.result.transaction('docs', 'readwrite');
+        for (const { key, prints: { id, words, h, w } } of list) t.objectStore('docs').put({ id, words, h: Uint32Array.from(h), w: Uint16Array.from(w) }, `${owner}:${key}`);
+        t.oncomplete = () => { r.result.close(); resolve(); };
+      };
+    }), [uid, docs]);
+    await o.page.reload();
+    await o.page.waitForSelector('.chapter-card');
+    await o.page.evaluate(() => { window.showOpenFilePicker = undefined; });
+    return o;
+  };
+  /** Le plan de la 6.4 : handPlan, et pour chaque partie nommée ici le document qui la comptait. */
+  const plan640 = (parts, from) => {
+    const plan = handPlan(parts, { activity: { [addDays(TODAY, -1)]: 13 } });
+    const norm = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    for (const p of plan.chapters.flatMap(c => [c, ...c.subsections])) { const k = from[p.title] === undefined ? from['*'] : from[p.title]; if (k) Object.assign(p, { docKey: norm(p.title), docFile: k }); }
+    return plan;
+  };
+
+  await test('Un compte de la 6.4 : un fichier par chapitre puis le tout, une copie du même texte, un chapitre renommé et compté deux fois', async () => {
+    const METHODE = (t = 4, e = 2) => ['Méthode', 0, [['Terrain', t], ['Entretiens', e]]];
+    const whole = (i = 2, t = 4, a = 4) => [['Introduction', i], METHODE(t), ['Analyse', a], ['Conclusion', 1]];
+    const PLAN = ['Introduction=2/10', ['Méthode', 'Terrain=4/15', 'Entretiens=2/10'], 'Analyse=4/20', 'Conclusion=1/5'];
+    const [methode, analyse, tout, copie] = [
+      { ...await seen640('methode.docx', [METHODE()], true), scope: 'c2' },
+      { ...await seen640('analyse.docx', [['Analyse', 4]], true), scope: 'c3' },
+      await seen640('memoire.docx', whole()),
+      await seen640('memoire envoi.docx', whole()),
+    ];
+
+    // 1. Un fichier par chapitre, et le mémoire assemblé lu en dernier : chaque chapitre reprend le sien, sans rien demander
+    let o = await open640('u_640a', plan640(PLAN, { '*': tout.key }), [methode, analyse, tout]);
+    let d = await o.give('methode.docx', [METHODE(6)]);
+    assert.deepEqual([pagesOf(d), dayNet(d), target(d)], ['Introduction 2 | Méthode [Terrain 6, Entretiens 2] | Analyse 4 | Conclusion 1', [2, 0], 60]);
+    d = await o.give('analyse.docx', [['Analyse', 7]]);
+    assert.deepEqual([pagesOf(d), dayNet(d)], ['Introduction 2 | Méthode [Terrain 6, Entretiens 2] | Analyse 7 | Conclusion 1', [5, 0]]);
+    // Le mémoire assemblé, resté comme avant : il ne reprend rien, et ses autres parties continuent d'être suivies
+    d = await o.give('memoire.docx', whole(3));
+    assert.deepEqual([pagesOf(d), dayNet(d), Object.keys(d.docFiles).sort()], ['Introduction 3 | Méthode [Terrain 6, Entretiens 2] | Analyse 7 | Conclusion 1', [6, 0], ['analyse', 'memoire', 'methode']]);
+    assert.deepEqual(o.page._errors, []);
+    await o.ctx.close();
+
+    // 2. Une copie envoyée à la directrice, lue en dernier : le fichier de tous les jours compte de nouveau, la copie n'est plus suivie
+    o = await open640('u_640b', plan640(PLAN, { '*': copie.key }), [tout, copie]);
+    d = await o.give('memoire.docx', whole(3));
+    await planSays(o.page, /^«\smemoire envoi\.docx\s» n'est plus suivi\s: vos pages viennent de «\smemoire\.docx\s»\.$/, 'docx-instead');
+    assert.deepEqual([pagesOf(d), dayNet(d), Object.keys(d.docFiles), target(d)], ['Introduction 3 | Méthode [Terrain 4, Entretiens 2] | Analyse 4 | Conclusion 1', [1, 0], ['memoire'], 60]);
+    assert.deepEqual(o.page._errors, []);
+    await o.ctx.close();
+
+    // 3. « Analyse » a changé de titre du temps de la 6.4 : le chapitre comptait deux fois, avec quinze pages prévues de trop
+    const renamed = i => [['Introduction', i], METHODE(), ['Ce que disent les chiffres', 4, [], 'Analyse'], ['Conclusion', 1]];
+    const after = await seen640('memoire.docx', renamed(2));
+    o = await open640('u_640c', plan640([...PLAN.slice(0, 2), 'Analyse=4/15', 'Conclusion=1/5', 'Ce que disent les chiffres=4/15'], { '*': 'memoire' }), [after]);
+    assert.deepEqual([written(await o.last()), target(await o.last())], [17, 70]);
+    d = await o.give('memoire.docx', renamed(2));
+    await planSays(o.page, /^«\sAnalyse\s» n'est plus dans votre document, mais ses 4\spages comptaient encore\. C'est corrigé\.$/);
+    assert.deepEqual([pagesOf(d), dayNet(d)], ['Introduction 2 | Méthode [Terrain 4, Entretiens 2] | Analyse 0 | Conclusion 1 | Ce que disent les chiffres 4', [0, 0]]);
+    await o.page.click('.toast[data-key="docx-plan"] .toast-act');           // « Retirer du plan » : ses quinze pages prévues s'en vont avec elle
+    await toastSeen(o.page, /^«\sAnalyse\s» n'est plus dans votre plan\. Votre objectif\s: 55\spages\./);
+    d = await o.last();
+    assert.deepEqual([d.chapters.length, written(d), target(d)], [4, 13, 55]);
+    d = await o.give('memoire.docx', renamed(4));
+    assert.deepEqual([written(d), dayNet(d), target(d)], [15, [2, 0], 55]);
+    assert.deepEqual(o.page._errors, []);
+    await o.ctx.close();
+
+    // 4. Un chapitre découpé dans le plan, d'un bloc dans le document, qui reçoit deux titres : les mêmes sept pages
+    const bloc = await seen640('memoire.docx', [['Introduction', 2], ['Analyse', 7], ['Conclusion', 1]]);
+    const cut = plan640(['Introduction=2/20', ['Analyse', 'Les chiffres=4/40', 'Les mots=3/30'], 'Conclusion=1/10'], { '*': 'memoire', 'Les chiffres': '', 'Les mots': '' });
+    o = await open640('u_640d', cut, [bloc]);
+    const two = i => [['Introduction', i], ['Analyse', 0, [['Portraits', 4, [['Analyse', 4]]], ['Trajectoires', 3]]], ['Conclusion', 1]];
+    d = await o.give('memoire.docx', two(2));
+    assert.deepEqual([written(d), dayNet(d), target(d)], [10, [0, 0], 100]);
+    d = await o.give('memoire.docx', two(3));
+    assert.deepEqual([written(d), dayNet(d), target(d)], [11, [1, 0], 100]);
+    assert.deepEqual(o.page._errors, []);
+    await o.ctx.close();
   });
 
   await browser.close();

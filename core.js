@@ -433,11 +433,18 @@ export function isActiveDay(state, k) {
    demander, la partie touchée : { p: pages, s: id de la partie }.
    C'est ce qui permet de corriger un jour sans deviner, et de retirer
    une page du plan sans la prendre à une journée qui n'y est pour rien.
-   Ce qui vient d'un document ou de l'éditeur n'a pas d'entrée ici. c: 1 dit
-   qu'une lecture du document contenait déjà ces pages (notedMeanwhile).
+   Ce qui vient d'un document ou de l'éditeur n'a pas d'entrée ici. c : les
+   pages de cette saisie qu'une lecture du document a déjà trouvées (markFound).
 ------------------------------------------------------------ */
 const hundredth = v => Math.round((Number(v) || 0) * 100) / 100;
 const isNoted = e => !!e && e.p > 0 && !entryKind(e);
+/** Une saisie réduite : le document n'en a pas trouvé plus qu'il n'en reste. */
+const seenAtMost = e => {
+  if (!(e.c > e.p)) return e;
+  const less = { ...e, c: e.p };
+  if (!(e.p > 0)) delete less.c;
+  return less;
+};
 
 /** Ce qui a été noté à la main ce jour-là, partie par partie, la dernière touchée d'abord : [{ s, p }]. */
 export function partsOn(state, k) {
@@ -462,8 +469,8 @@ export function notePart(state, k, id, diff, t = '') {
   if (!d || !id) return 0;
   const list = ((state.journal && state.journal[k]) || []).slice();
   if (d > 0) {
-    // Une saisie sans note se complète ; celle qui porte une note garde ses pages à elle, comme celle qu'un document a déjà montrée
-    const i = list.findIndex(e => isNoted(e) && e.s === id && !e.n && !e.c);
+    // Une saisie sans note se complète ; celle qui porte une note garde ses pages à elle
+    const i = list.findIndex(e => isNoted(e) && e.s === id && !e.n);
     const e = i >= 0 ? list.splice(i, 1)[0] : { p: 0, s: id, n: '', m: 0, t: '' };
     list.push({ ...e, p: hundredth(e.p + d), t: t || e.t });
     state.journal[k] = list;
@@ -475,7 +482,7 @@ export function notePart(state, k, id, diff, t = '') {
     if (!isNoted(e) || e.s !== id) continue;
     const off = Math.min(left, e.p);
     left = hundredth(left - off);
-    list[i] = { ...e, p: hundredth(e.p - off) };
+    list[i] = seenAtMost({ ...e, p: hundredth(e.p - off) });
   }
   if (hundredth(-d - left)) state.journal[k] = list.filter(e => e && (e.p > 0 || e.n || entryKind(e)));   // vidée et sans note, elle s'en va
   return hundredth(d + left);
@@ -501,23 +508,43 @@ export function notedDays(state, id, today, span = 90) {
   return out;
 }
 
+/** Les pages d'une saisie que son document n'a pas encore montrées. covers(id) : cette partie vient-elle de lui (id vide : partie inconnue) ? */
+const unseen = (e, covers) => (isNoted(e) && covers(e.s || '') ? Math.max(0, hundredth(e.p - (e.c || 0))) : 0);
+/**
+ * Jour par jour, du plus ancien au plus récent : ce que les saisies disent de plus que le document (said), et ce que la journée
+ * en compte (left). Elle n'en donne pas plus que ce qu'elle a : une version d'avant la baissait sans toucher à ses saisies.
+ */
+function awaited(state, covers) {
+  const days = Object.keys(state.journal || {}).filter(k => isDayKey(k) && Array.isArray(state.journal[k])).sort();
+  return days.map(k => {
+    const said = hundredth(state.journal[k].reduce((n, e) => n + unseen(e, covers), 0));
+    return { k, said, left: state.activity && state.activity[k] !== undefined ? Math.min(said, Math.max(0, writtenOn(state, k))) : said };
+  }).filter(x => x.said > 0);
+}
 /**
  * Un document relu contient aussi ce qu'on avait noté à la main en attendant (« +1 page » au téléphone, le fichier sur
- * l'ordinateur) : ces pages ne comptent pas deux fois. Renvoie leur nombre, à partir du jour from ; mark les pointe, et
- * elles ne serviront plus. covers(id) : cette partie vient-elle du document (id vide : partie inconnue) ?
- * Une journée ne donne pas plus que ce qu'elle compte : une version d'avant la baissait sans toucher à ses saisies.
+ * l'ordinateur) : ces pages ne comptent pas deux fois. Renvoie celles qu'on n'y a pas encore trouvées, à partir du jour from.
  */
-export function notedMeanwhile(state, covers, from = '', mark = false) {
-  let n = 0;
-  for (const [k, arr] of Object.entries(state.journal || {})) {
-    if (!isDayKey(k) || k < from || !Array.isArray(arr)) continue;
-    const mine = e => isNoted(e) && !e.c && covers(e.s || '');
-    if (!arr.some(mine)) continue;
-    const said = arr.reduce((p, e) => p + (mine(e) ? e.p : 0), 0);
-    n += state.activity && state.activity[k] !== undefined ? Math.min(said, Math.max(0, writtenOn(state, k))) : said;
-    if (mark) state.journal[k] = arr.map(e => (mine(e) ? { ...e, c: 1 } : e));
+export function notedMeanwhile(state, covers, from = '') {
+  return hundredth(awaited(state, covers).reduce((n, x) => n + (x.k < from ? 0 : x.left), 0));
+}
+/**
+ * Le document vient d'en montrer autant (pages) : les plus anciennes d'abord. Les autres attendent la lecture qui les aura : on note
+ * parfois une page avant d'enregistrer son fichier. Ce qui date d'avant le jour from est tenu pour déjà vu.
+ */
+export function markFound(state, covers, pages = Infinity, from = '') {
+  let found = pages;
+  for (const { k, said, left } of awaited(state, covers)) {
+    const now = k < from ? left : Math.min(left, found);
+    if (k >= from) found = hundredth(found - now);
+    let mark = hundredth(said - left + now);
+    state.journal[k] = state.journal[k].map(e => {
+      const n = Math.min(mark, unseen(e, covers));
+      if (!(n > 0)) return e;
+      mark = hundredth(mark - n);
+      return { ...e, c: hundredth((e.c || 0) + n) };
+    });
   }
-  return hundredth(n);
 }
 
 /**
@@ -567,12 +594,13 @@ export function movePages(state, from, to) {
   if (list.some(isNoted)) {
     const there = (state.journal[to] || []).slice();
     for (const e of list.filter(isNoted)) {
-      const i = there.findIndex(x => isNoted(x) && x.s === e.s && !x.n && !x.c === !e.c);
-      if (i >= 0) there[i] = { ...there[i], p: hundredth(there[i].p + e.p) };
-      else there.push({ p: e.p, s: e.s || '', n: '', m: 0, t: '', ...(e.c ? { c: 1 } : {}) });
+      const i = there.findIndex(x => isNoted(x) && (x.s || '') === (e.s || '') && !x.n);
+      const c = hundredth((e.c || 0) + (i >= 0 ? there[i].c || 0 : 0));
+      if (i >= 0) there[i] = { ...there[i], p: hundredth(there[i].p + e.p), ...(c ? { c } : {}) };
+      else there.push({ p: e.p, s: e.s || '', n: '', m: 0, t: '', ...(c ? { c } : {}) });
     }
     state.journal[to] = there;
-    state.journal[from] = list.map(e => (isNoted(e) ? { ...e, p: 0 } : e)).filter(e => e && (e.p > 0 || e.n || entryKind(e)));
+    state.journal[from] = list.map(e => (isNoted(e) ? seenAtMost({ ...e, p: 0 }) : e)).filter(e => e && (e.p > 0 || e.n || entryKind(e)));
   }
   return moved;
 }
@@ -1088,9 +1116,19 @@ export function normalizeTitle(s) {
 }
 
 // Ce qui entoure le texte sans en être un chapitre (titres normalisés : minuscules, sans accents)
-const SIDE_PART = /^(bibliograph|references|sources\b|annexe|appendi|table des|sommaire|index\b|remerciement|acknowledg|resume\b|abstract|glossaire|liste des|sigles|abreviation|dedicace|avant propos|preface|notes\b)/;
+const SIDE_PART = new RegExp(`^(${[
+  '(bibliograph|webograph|sitograph|filmograph|appendi|remerciement|acknowledg|preface|dedicace|glossaire|sommaire|avant propos).*',
+  '(table (des|of)|annexes?|abstract|sigles|abreviations|acronymes)( .*)?',
+  'references( (bibliographiques?|citees?|et (sources|notes)|electroniques))*',
+  // « Sources et méthodes », « Notes de terrain », « Résumé des entretiens », « Liste des enquêtés » : du texte, à compter
+  'sources( (et (references|bibliographie)|primaires|secondaires|citees|consultees|imprimees|manuscrites|orales))*',
+  'notes( (de fin|de bas de page|bibliographiques|et references))?',
+  'resumes?( (et mots cles|(en )?(francais|anglais|english)|substantiel|court|long|executif|(de la|de ma) these|(du|de mon) (memoire|rapport)))*',
+  'liste des (figures|tableaux|illustrations|images|cartes|graphiques|schemas|encadres|planches|photographies|documents|annexes|sigles|abreviations|acronymes|symboles|notations|publications).*',
+  'index( (des |general|thematique|nominum|rerum|locorum|alphabetique).*)?',
+].join('|')})$`);
 /** Bibliographie, sommaire, annexes, remerciements… : une partie laissée de côté par défaut quand un document fait le plan. */
-export const isSidePart = title => SIDE_PART.test(normalizeTitle(title));
+export const isSidePart = title => SIDE_PART.test(normalizeTitle(title)) || /^annexes? /.test(normalizeFull(title));    // « Annexe 2 : grille d'entretien »
 
 /** Titre normalisé AVEC la numérotation (pour distinguer « Article 1 » et « Article 2 »). */
 export function normalizeFull(s) { return cleanPunct(basicNorm(s)); }
@@ -1133,6 +1171,31 @@ export function distribute(total, weights) {
   let rest = total - out.reduce((s, v) => s + v, 0);
   const order = raw.map((v, i) => [v - Math.floor(v), i]).sort((a, b) => b[0] - a[0]);
   for (let j = 0; rest > 0 && j < order.length; j++, rest--) out[order[j][1]]++;
+  return out;
+}
+
+/**
+ * La même répartition, quand ces parties avaient déjà un nombre (before) : chacune garde le sien s'il est encore à moins d'une
+ * page de sa longueur. La page de différence va d'abord à une partie dont le texte a changé (still : celles où il n'a pas bougé).
+ * À partir de trois pages, une page et demie passe encore : mieux vaut cela qu'un chapitre qui bouge sans qu'on y ait touché.
+ */
+export function settle(total, parts, before = [], still = []) {
+  const room = p => (p >= 3 ? 1.5 : 1);
+  const keeps = i => Number.isInteger(before[i]) && before[i] >= 0 && Math.abs(before[i] - parts[i]) < (still[i] ? room(parts[i]) : 1);
+  if (!parts.some((p, i) => keeps(i))) return distribute(total, parts);
+  const out = parts.map((p, i) => (keeps(i) ? before[i] : Math.round(p)));
+  const gap = total - out.reduce((s, v) => s + v, 0);
+  const step = Math.sign(gap);
+  // La partie dont le nombre s'éloigne le plus de sa longueur ; changed : parmi celles qui ont changé, et sans trop s'en écarter
+  const pick = changed => parts.reduce((far, p, i) => {
+    if ((step < 0 && out[i] <= 0) || (changed && (still[i] || Math.abs(out[i] + step - p) >= room(p)))) return far;
+    return far < 0 || (p - out[i]) * step > (parts[far] - out[far]) * step ? i : far;
+  }, -1);
+  for (let rest = Math.abs(gap); rest > 0; rest--) {
+    const i = still.length && pick(true) >= 0 ? pick(true) : pick(false);
+    if (i < 0) break;
+    out[i] += step;
+  }
   return out;
 }
 

@@ -335,12 +335,41 @@ assert.ok(C.titleScore('Chapitre 3 - Méthodologie et terrain', 'Méthodologie e
 assert.ok(C.titleScore('Revue de la littérature', 'Cadre théorique') < 0.3);
 assert.equal(C.titleScore('Chapitre 2 : Méthodologie', 'Méthodologie et terrain'), 0.75, 'la numérotation d\'un côté, un titre plus long de l\'autre');
 assert.ok(C.titleScore('Chapitre 2 : Méthodologie', 'Chapitre 2 : Résultats') < 0.55);
-for (const t of ['Bibliographie', 'VI. Bibliographie générale', 'Remerciements', 'Table des matières', 'Annexe A : guide d\'entretien', 'Résumé']) assert.equal(C.isSidePart(t), true, t);
-for (const t of ['Introduction', 'Les sources du droit', 'Notes de terrain : une méthode', 'Résultats']) assert.equal(C.isSidePart(t), t.startsWith('Notes'), t);
+for (const t of ['Bibliographie', 'VI. Bibliographie générale', 'Remerciements', 'Table des matières', 'Annexe A : guide d\'entretien', 'Annexe 2 : grille', 'Annexes', 'Résumé', 'Abstract',
+  'Références', 'Références bibliographiques', 'Sources et bibliographie', 'Notes', 'Notes de fin', 'Liste des figures', 'Index des noms', 'Glossaire', 'Avant-propos']) assert.equal(C.isSidePart(t), true, t);
+// Un chapitre qui commence par le même mot n'est pas une annexe : ses pages comptent
+for (const t of ['Introduction', 'Les sources du droit', 'Notes de terrain : une méthode', 'Notes de terrain', 'Sources et méthodes', 'Résumé des entretiens', 'Références théoriques',
+  'Liste des enquêtés', 'Abstraction et figuration', 'Résultats']) assert.equal(C.isSidePart(t), false, t);
 
 // Répartition
 assert.deepEqual(C.distribute(10, [1, 1, 1]), [4, 3, 3]);
 assert.equal(C.distribute(300, [5, 0, 12, 3]).reduce((a, b) => a + b, 0), 300);
+// Arrondir sans faire bouger les parties auxquelles on n'a pas touché
+assert.deepEqual(C.settle(10, [3.4, 3.3, 3.3]), C.distribute(10, [3.4, 3.3, 3.3]), 'sans rien avant, la répartition ordinaire');
+assert.deepEqual(C.settle(11, [3.4, 3.3, 4.3], [4, 3, 3], [true, true, false]), [4, 3, 4], 'la page de plus va à la partie qui a grandi');
+assert.deepEqual(C.settle(11, [3.6, 3.5, 3.9], [4, 3, 3], [true, true, false]), [4, 3, 4]);
+assert.deepEqual(C.settle(9, [2.3, 3.3, 3.4], [4, 3, 3], [false, true, true]), [3, 3, 3], 'la page en moins, à celle qui a raccourci');
+{
+  // 1,58 page de plus dans le troisième chapitre : lui seul bouge, et il en garde le compte quand un autre grandit ensuite
+  const still = [true, true, false, true, true];
+  assert.deepEqual(C.settle(15, [1.63, 5.52, 4.001, 3.09, 0.85], [2, 6, 2, 3, 1], still), [2, 6, 3, 3, 1]);
+  assert.deepEqual(C.settle(16, [1.63, 5.52, 4.001, 4.09, 0.85], [2, 6, 3, 3, 1], [true, true, true, false, true]), [2, 6, 3, 4, 1]);
+  // Du texte passé de l'un à l'autre se voit, même si le total ne change pas
+  assert.deepEqual(C.settle(8, [4.4, 3.6], [3, 5], [false, false]), [4, 4]);
+}
+{
+  let r = 5;
+  const rnd = () => (r = (r * 1103515245 + 12345) % 2147483648) / 2147483648;
+  for (let i = 0; i < 4000; i++) {
+    const n = 1 + Math.floor(rnd() * 7);
+    const parts = Array.from({ length: n }, () => rnd() * 12);
+    const total = Math.round(parts.reduce((a, b) => a + b, 0));
+    const before = parts.map(p => (rnd() < 0.15 ? undefined : Math.max(0, Math.round(p + (rnd() - 0.5) * 3))));
+    const out = C.settle(total, parts, before, parts.map(() => rnd() < 0.6));
+    assert.equal(out.reduce((a, b) => a + b, 0), total);
+    out.forEach((v, j) => assert.ok(Number.isInteger(v) && v >= 0 && Math.abs(v - parts[j]) <= (parts[j] >= 3 ? 1.5 : 1.0001), `${v} pour ${parts[j]}`));
+  }
+}
 console.log('core.js : tous les tests passent');
 
 // Plan saisi ou collé
@@ -1706,6 +1735,20 @@ console.log('core.js : écrit, retravaillé, coupé OK');
   // Identifiant d'un jeu d'empreintes : stable, sensible au contenu
   assert.equal(P.printsId(a), P.printsId(doc(base)));
   assert.notEqual(P.printsId(a), P.printsId(doc(base.slice(1))));
+  // Une signature par partie : elle ne change que si le texte de cette partie change, où qu'elle soit dans le document
+  const ids = (list) => P.partIds(parted(list));
+  const three = [...base.slice(0, 5).map(t => [t, 0]), ...base.slice(5, 9).map(t => [t, 1]), ...base.slice(9, 12).map(t => [t, 2])];
+  const one = ids(three);
+  assert.deepEqual([...one.keys()], [0, 1, 2]);
+  assert.deepEqual([...ids([...three.slice(5, 9), ...three.slice(0, 5), ...three.slice(9)])].sort((x, y) => x[0] - y[0]), [...one], 'deux parties échangées');
+  const two = ids(three.map(([t, s], i) => [i === 6 ? 'Une phrase tout à fait neuve ici.' : t, s]));
+  assert.deepEqual([0, 1, 2].map(s => two.get(s) === one.get(s)), [true, false, true]);
+  // Ce qui est suivi et ce qui est laissé de côté, mis bout à bout : le document entier, chaque phrase avec sa partie
+  const kept = P.pickPrints(parted(three), [-1, 0, -1, 2]), rest = P.pickPrints(parted(three), [-1, -1, 1, -1]);
+  const all = P.joinPrints(kept, rest);
+  assert.deepEqual([P.printWords(kept) + P.printWords(rest), all.h.length], [P.printWords(parted(three)), 12]);
+  assert.deepEqual([...P.partIds(all)].sort((x, y) => x[0] - y[0]), [...one]);
+  assert.deepEqual([P.joinPrints(kept, P.pickPrints(kept, [-1, -1, -1, -1])).h, [...P.partIds(P.printer().done())]], [kept.h, []]);
   // Deux titres fusionnés : leurs phrases changent de partie
   const mv = P.printer(); mv.add(base[0], 0); mv.add(base[1], 1); mv.add(base[2], 1); mv.move(1, 0);
   assert.deepEqual([...mv.done().seg], [0, 0, 0]);
@@ -3915,10 +3958,10 @@ console.log('methodes.js : méthodes d\'écriture OK');
   // Ce qu'un document a déjà vu, ou ce qui n'a pas de partie, le reste à son nouveau jour
   const v = fresh();
   add(v, TH, 'a', 2);
-  v.journal[TH] = [{ ...v.journal[TH][0], c: 1 }, { p: 1, s: null, n: '', m: 0, t: '12:00' }];
+  v.journal[TH] = [{ ...v.journal[TH][0], c: 2 }, { p: 1, s: null, n: '', m: 0, t: '12:00' }];
   v.activity[TH] = 3;
   assert.equal(C.movePages(v, TH, WE), true);
-  assert.deepEqual([v.journal[WE].map(e => [e.p, e.s, e.c || 0]), v.journal[TH], v.activity], [[[2, 'a', 1], [1, '', 0]], [], { [TH]: 0, [WE]: 3 }]);
+  assert.deepEqual([v.journal[WE].map(e => [e.p, e.s, e.c || 0]), v.journal[TH], v.activity], [[[2, 'a', 2], [1, '', 0]], [], { [TH]: 0, [WE]: 3 }]);
   assert.equal(C.notedMeanwhile(v, () => true), 1, 'les deux pages déjà vues ne redeviennent pas nouvelles');
   assert.equal(C.movePages(m, WE, WE), false);
 
@@ -3929,20 +3972,37 @@ console.log('methodes.js : méthodes d\'écriture OK');
   const covers = id => !id || id === 'a';
   assert.equal(C.notedMeanwhile(n, covers), 1.5);
   assert.equal(C.notedMeanwhile(n, covers, WE), 0.5, 'à partir d\'un jour');
-  assert.equal(C.notedMeanwhile(n, covers, '', true), 1.5);
+  // Le document n'en montre encore qu'une partie : le reste attend la lecture qui l'aura
+  C.markFound(n, covers, 1.2);
+  assert.deepEqual([n.journal[TU].find(e => e.s === 'a').c, n.journal[WE][0].c], [1, 0.2], 'les plus anciennes d\'abord');
+  assert.equal(C.notedMeanwhile(n, covers), 0.3);
+  C.markFound(n, covers, 0);
+  assert.equal(C.notedMeanwhile(n, covers), 0.3, 'une lecture qui ne trouve rien ne les efface pas');
+  C.markFound(n, covers);
   assert.equal(C.notedMeanwhile(n, covers), 0, 'une fois vues, elles ne servent plus');
   assert.equal(C.notedMeanwhile(n, () => true), 4, 'l\'autre partie attend son document');
   add(n, TU, 'a', 1);
-  assert.deepEqual(n.journal[TU].filter(e => e.s === 'a').map(e => [e.p, e.c || 0]), [[1, 1], [1, 0]], 'une nouvelle saisie ne se mêle pas à celle déjà vue');
+  assert.deepEqual(n.journal[TU].filter(e => e.s === 'a').map(e => [e.p, e.c || 0]), [[2, 1]], 'une page de plus sur la même ligne : une seule est nouvelle');
   assert.equal(C.notedMeanwhile(n, covers), 1);
+  C.notePart(n, TU, 'a', -1.5);
+  assert.deepEqual(n.journal[TU].filter(e => e.s === 'a').map(e => [e.p, e.c || 0]), [[0.5, 0.5]], 'retirées : celles que le document n\'avait pas d\'abord');
+  // Tout ce qui date d'avant ce jour est tenu pour vu ; ensuite, seulement ce qui vient d'être trouvé
+  const old = fresh();
+  add(old, MO, 'a', 2); add(old, WE, 'a', 1);
+  C.markFound(old, covers, 0.4, TU);
+  assert.deepEqual([old.journal[MO][0].c, old.journal[WE][0].c, C.notedMeanwhile(old, covers)], [2, 0.4, 0.6]);
+  // Un jour déplacé sur un autre garde le compte de ce qui a été vu
+  assert.equal(C.movePages(old, MO, WE), true);
+  assert.deepEqual([old.journal[WE].map(e => [e.p, e.c]), old.journal[MO], C.notedMeanwhile(old, covers)], [[[3, 2.4]], [], 0.6]);
   // Une version d'avant a repris la journée sans toucher à ses saisies : elles ne valent pas plus que la journée
   const low = fresh();
   add(low, TU, 'a', 2);
   low.activity[TU] = 0.5;
   assert.equal(C.notedMeanwhile(low, covers), 0.5);
   low.activity[TU] = 0;
-  assert.equal(C.notedMeanwhile(low, covers, '', true), 0);
-  assert.equal(low.journal[TU][0].c, 1, 'et elles sont vues');
+  C.markFound(low, covers, 0);
+  assert.equal(low.journal[TU][0].c, 2, 'et ce que la journée ne compte plus n\'attend rien');
+  assert.equal(C.notedMeanwhile(low, covers), 0);
 
   // Écrites mardi, lues mercredi : compléter mardi les reprend à mercredi
   const l = { ...fresh(), activity: { [WE]: 2.5 }, syncLog: [

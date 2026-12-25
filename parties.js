@@ -17,6 +17,9 @@
      include  suivie, ou laissée de côté ; pg : ses pages, en nombre entier ; target : l'objectif si elle entre au plan
      map      la partie du plan où elle va ; '' : une partie de plus (ou comptée dans un chapitre qui n'est pas découpé)
      set      choisie à la main, dans l'aperçu : on n'y touche plus ; locked : ce fichier est ce chapitre, c'est entendu
+     shy      retirée du plan par la personne : elle n'y revient que si son titre y est, jamais par son texte ni par sa place
+     lead     la sous-partie qui reçoit le texte placé entre le titre du chapitre et sa première section (leadOf) ; own : les
+              pages de ce texte, quand le chapitre les garde lui-même
      at       après carry ou rebuild : la partie du plan où sont ses pages
    Une partie du plan dont docFile est ce document en reçoit ses pages ; docKey : son titre là-bas, si elle en a un.
 
@@ -33,6 +36,9 @@ const SOME = 25;         // mots communs qu'il faut pour en juger : « à compl�
 const ENOUGH = 80;       // et longueur qu'il faut, des deux côtés, pour conclure que c'en est une autre
 /* Ceux-là reviennent dans chaque chapitre : d'un chapitre à l'autre, ils ne disent rien. */
 const COMMON = /^((introduction|conclusion|synthese|bilan|preambule|transition|resume)( generale?| partielle?| du chapitre)?|presentation|discussion|sources|notes)$/;
+
+/** Deux textes (likeness, dans prints.js) sont-ils la même partie ? */
+export const sameText = t => !!t && t.same >= SOME && Math.max(t.kept, t.from) >= KEPT;
 
 const tenth = v => Math.round((Number(v) || 0) * 10) / 10;
 const keyOf = n => normalizeTitle(n.title);
@@ -53,10 +59,12 @@ const akin = (a, b) => { const [x, y] = [roots(a), roots(b)].sort((p, q) => p.si
  *         du nouveau qui en vient, mots communs, mots d'avant et de maintenant ; null si cet appareil ne s'en souvient pas
  *   flat  un chapitre du document peut être une sous-partie du plan, et l'inverse : on change de découpage
  *   first ce document est lu pour la première fois
+ *   twins les documents qui sont d'autres versions du même texte : leurs parties sont aussi les siennes
  */
-export function pairUp(chapters, rows, { file = '', like = null, flat = false, first = false } = {}) {
+export function pairUp(chapters, rows, { file = '', like = null, flat = false, first = false, twins = new Set() } = {}) {
   const used = new Set();
-  const own = p => !!p.docKey && p.docFile === file;
+  const mine = p => p.docFile === file || twins.has(p.docFile);
+  const own = p => !!p.docKey && mine(p);
   const parts = partsOf(chapters);
   const all = rows.flatMap(r => [r, ...r.children]);
   const times = new Map();             // « Introduction » revient dans chaque chapitre : elle ne se reconnaît qu'à l'intérieur du sien
@@ -73,7 +81,6 @@ export function pairUp(chapters, rows, { file = '', like = null, flat = false, f
   const waiting = p => own(p) && lone(p.docKey) && all.some(n => !n.map && keyOf(n) === p.docKey);
   const known = n => lone(keyOf(n)) && parts.some(p => !used.has(p.id) && own(p) && p.docKey === keyOf(n));
   const text = (p, n) => (like ? like(p, n) : null);
-  const sure = t => !!t && t.same >= SOME && Math.max(t.kept, t.from) >= KEPT;
   const another = t => !!t && t.words >= ENOUGH && t.now >= ENOUGH && Math.max(t.kept, t.from) < OTHER;
 
   /** Ses voisines : la partie reconnue juste avant, et celle juste après. id dit laquelle, ou ''. */
@@ -109,7 +116,7 @@ export function pairUp(chapters, rows, { file = '', like = null, flat = false, f
       const pairs = [];
       g.nodes.forEach((n, i) => g.parts.forEach((p, j) => {
         const t = text(p, n), a = side.node(n), b = side.part(p);
-        pairs.push([sure(t) ? t.kept + t.from : 0, (a[0] === b[0]) + (a[1] === b[1]), -Math.abs(i - j), n, p]);
+        pairs.push([sameText(t) ? t.kept + t.from : 0, (a[0] === b[0]) + (a[1] === b[1]), -Math.abs(i - j), n, p]);
       }));
       pairs.sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2]);
       for (const [, , , n, p] of pairs) if (!n.map && !used.has(p.id)) take(n, p, 'same');
@@ -118,27 +125,28 @@ export function pairUp(chapters, rows, { file = '', like = null, flat = false, f
   /** Un titre voisin, du plus ressemblant au moins ressemblant. */
   const near = (nodes, list) => {
     const pairs = [];
-    const mine = nodes.filter(open), free = list.filter(p => !used.has(p.id) && !waiting(p));
+    const wait = nodes.filter(open), free = list.filter(p => !used.has(p.id) && !waiting(p));
     // Au premier lien, « Méthodologie » est la « Démarche méthodologique » du plan, si rien d'autre ne lui ressemble
     const lonely = (n, p) => first && !p.docFile && !!p.subsections && !!n.children && akin(n.title, p.title)
-      && free.filter(x => akin(n.title, x.title)).length === 1 && mine.filter(x => akin(x.title, p.title)).length === 1;
-    for (const n of mine) for (const p of free) {
+      && free.filter(x => akin(n.title, x.title)).length === 1 && wait.filter(x => akin(x.title, p.title)).length === 1;
+    for (const n of wait) for (const p of free) {
+      if (n.shy && normalizeTitle(p.title) !== keyOf(n)) continue;
       const s = Math.max(titleScore(n.title, p.title), own(p) ? titleScore(n.title, p.docKey) : 0, lonely(n, p) ? SAME : 0);
       if (s >= SAME) pairs.push([s, n, p]);
     }
-    pairs.sort((a, b) => b[0] - a[0] || pagesOf(b[2]) - pagesOf(a[2]));
+    pairs.sort((a, b) => b[0] - a[0] || own(b[2]) - own(a[2]) || pagesOf(b[2]) - pagesOf(a[2]));
     for (const [, n, p] of pairs) if (!n.map && !used.has(p.id)) take(n, p, 'title');
   };
   /** Le même texte sous un autre titre. */
   const moved = (nodes, list) => {
     if (!like) return;
     const pairs = [];
-    for (const n of nodes) for (const p of list) { const t = text(p, n); if (sure(t)) pairs.push([t.kept + t.from, n, p]); }
+    for (const n of nodes) for (const p of list) { const t = text(p, n); if (sameText(t)) pairs.push([t.kept + t.from, n, p]); }
     pairs.sort((a, b) => b[0] - a[0]);
     for (const [, n, p] of pairs) if (!n.map && !used.has(p.id)) take(n, p, 'text');
   };
-  const gone = list => list.filter(p => p.docFile === file && !used.has(p.id) && !waiting(p));
-  const fresh = nodes => nodes.filter(n => open(n) && !known(n));
+  const gone = list => list.filter(p => mine(p) && !used.has(p.id) && !waiting(p));
+  const fresh = nodes => nodes.filter(n => open(n) && !n.shy && !known(n));
   /** Renommée : même texte, ou même place. */
   const renamed = (nodes, list) => {
     moved(fresh(nodes), gone(list));
@@ -174,6 +182,12 @@ export function pairUp(chapters, rows, { file = '', like = null, flat = false, f
     moved(fresh(all), gone(parts));
     return;
   }
+  // Un chapitre d'un seul tenant dans le document, découpé au plan, et dont le texte (« Méthode, début ») a changé de chapitre
+  for (const r of rows.filter(open)) {
+    const k = keyOf(r);
+    const its = kidsOf(r).length || !lone(k) ? [] : parts.filter(p => isLeaf(p) && own(p) && p.docKey === k);
+    if (its.length === 1 && !chapters.some(ch => ch.docKey === k && ch.subsections.includes(its[0]))) take(r, its[0], 'same');
+  }
   // Les chapitres, puis leurs sous-parties : toutes celles dont le titre n'a pas bougé d'abord
   same(rows, chapters);
   near(rows, chapters);
@@ -186,13 +200,58 @@ export function pairUp(chapters, rows, { file = '', like = null, flat = false, f
   same(leaves, parts, lone);
   // Le même titre, seul de son nom des deux côtés, sur une partie qu'aucun titre ne relie : rangée ailleurs, ou coupée puis collée plus loin
   const alone = k => parts.filter(p => normalizeTitle(p.title) === k).length === 1;
-  const loose = p => !p.docFile || (p.docFile === file && !p.docKey);
+  const loose = p => !p.docFile || (mine(p) && !p.docKey);
   for (const n of leaves.filter(open)) {
     const k = keyOf(n);
     const p = k && !COMMON.test(k) && lone(k) && alone(k) && parts.find(x => !used.has(x.id) && loose(x) && isLeaf(x) && normalizeTitle(x.title) === k);
     if (p) take(n, p, 'title');
   }
   moved(fresh(leaves), gone(parts).filter(isLeaf));
+}
+
+/**
+ * Ce que chaque partie du document était à la lecture d'avant, sans passer par le plan : une partie que la personne en a retirée,
+ * ou qu'elle a laissée de côté, reste la même sous un autre titre. old et now, dans l'ordre du document : [{ title, up }], up étant
+ * le titre de son chapitre, '' pour un chapitre. like(o, n) compare leurs textes, un chapitre avec toutes ses sections.
+ * Rend Map(partie d'aujourd'hui → { o, how }), how : 'same' (même titre, même chapitre), 'title' (seule de ce nom) ou 'text'.
+ */
+export function recall(old, now, like = null) {
+  const out = new Map(), used = new Set();
+  const home = x => normalizeTitle(x.up || '');
+  const take = (n, o, how) => { out.set(n, { o, how }); used.add(o); };
+  const free = l => l.filter(x => !used.has(x) && !out.has(x));
+  for (const n of now) {
+    const o = old.find(x => !used.has(x) && !!x.up === !!n.up && keyOf(x) === keyOf(n) && home(x) === home(n));
+    if (o) take(n, o, 'same');
+  }
+  for (const n of free(now)) {
+    const k = keyOf(n);
+    const alike = l => free(l).filter(x => keyOf(x) === k);
+    if (k && alike(old).length === 1 && alike(now).length === 1) take(n, alike(old)[0], 'title');
+  }
+  if (!like) return out;
+  const pairs = [];
+  for (const n of free(now)) for (const o of free(old)) { const t = like(o, n); if (sameText(t)) pairs.push([t.kept + t.from, n, o]); }
+  pairs.sort((a, b) => b[0] - a[0]);
+  for (const [, n, o] of pairs) if (!out.has(n) && !used.has(o)) take(n, o, 'text');
+  return out;
+}
+
+/**
+ * La sous-partie qui reçoit le texte placé entre le titre d'un chapitre (r, déjà rapproché) et sa première section : la première
+ * qui a, ou qui aura, sa place dans ce chapitre au plan. null si elles sont toutes ailleurs : le chapitre garde ce texte, dont own
+ * dit les pages. S'il n'est pas au plan et n'a presque rien à lui, on ne l'y met pas pour si peu : ce texte va à la première.
+ */
+export function leadOf(chapters, r, own = 0) {
+  const kids = kidsOf(r);
+  if (!kids.length) return null;
+  const at = r.map ? find(chapters, r.map) : null;
+  const split = !at || (!at.ss && at.ch.subsections.length > 0);       // une section de plus y aura sa place ; sinon, elle est comptée dans le chapitre
+  const here = c => {
+    const x = c.map ? find(chapters, c.map) : null;
+    return x ? !!at && !at.ss && !!x.ss && x.ch.id === at.ch.id : split;
+  };
+  return kids.find(here) || (at || own >= 0.5 ? null : kids[0]);
 }
 
 /** Les pages d'un chapitre que le document ne découpe pas : la répartition faite à la main entre ses morceaux reste, seule la différence bouge. */
@@ -222,22 +281,25 @@ const follows = (p, n, was) => (was ? was !== cut(n.title) && p.title === was : 
  *   but      les documents dont les pages restent, même alors : ils portent leur propre chapitre
  *   current  la partie en cours, qui reçoit ce qui s'ajoute dans un chapitre découpé au plan seulement
  *   names    le plan n'est encore qu'un modèle : ses titres sont des exemples, ceux du document les remplacent
+ *   twins    les documents qui sont d'autres versions du même texte (voir pairUp)
+ *   over     ceux d'entre eux que celui-ci remplace : ce qu'il n'a pas n'y est plus compté non plus
+ *   apart    les parties du plan que la personne tient à la main depuis qu'elle les a décochées : déliées, leurs pages restent
  *   newId    donne un identifiant
  * Rend renamed [{ id, from, to, how }], added [{ id, title, pages, target }], gone [{ id, title, pages }], covered (les parties
  * dont ce document dit les pages), cleared [{ id, title, pages }] (ce que whole a retiré) et absent [{ id, title }] (ce que
  * le plan a, et pas ce document).
  */
-export function carry(chapters, rows, { file = '', seen = null, whole = false, but = new Set(), current = '', names = false, newId } = {}) {
+export function carry(chapters, rows, { file = '', seen = null, whole = false, but = new Set(), current = '', names = false, twins = new Set(), over = new Set(), apart = new Set(), newId } = {}) {
   const out = { renamed: [], added: [], gone: [], covered: new Set(), cleared: [], absent: [] };
-  const own = p => !!p.docKey && p.docFile === file;
-  const linked = partsOf(chapters).filter(p => p.docFile === file).map(p => p.id);
+  const own = p => !!p.docKey && (p.docFile === file || twins.has(p.docFile));
+  const linked = partsOf(chapters).filter(p => p.docFile === file || over.has(p.docFile)).map(p => p.id);
   const sum = new Map();               // partie → ses pages
   const shared = new Map();            // chapitre que le document ne découpe pas → ses pages, et son titre là-bas
   const add = (id, n) => sum.set(id, (sum.get(id) || 0) + (n || 0));
-  const give = (at, n) => {
-    if (at.ss || !at.ch.subsections.length) { add((at.ss || at.ch).id, n.pg); return; }
+  const give = (at, n, pages = n.pg || 0) => {
+    if (at.ss || !at.ch.subsections.length) { add((at.ss || at.ch).id, pages); return; }
     const was = shared.get(at.ch.id);
-    shared.set(at.ch.id, { n: was ? was.n : n, pages: (was ? was.pages : 0) + (n.pg || 0) });
+    shared.set(at.ch.id, { n: was ? was.n : n, pages: (was ? was.pages : 0) + pages });
   };
   const link = (p, n) => {
     if (names && !n.locked) p.title = cut(n.title);
@@ -273,16 +335,19 @@ export function carry(chapters, rows, { file = '', seen = null, whole = false, b
     let at = r.map ? find(chapters, r.map) : null;
     const split = !at || (!at.ss && at.ch.subsections.length > 0);      // le plan découpe-t-il ce chapitre ?
     const where = kids.map(c => (c.map ? find(chapters, c.map) : null));
-    if (!at && (!kids.length || where.some(x => !x))) {
+    const mine = kids.length && !r.lead ? r.own || 0 : 0;              // son texte d'ouverture, quand toutes ses sections sont rangées ailleurs
+    if (!at && (!kids.length || mine > 0 || where.some(x => !x))) {
       const ch = { ...born(r), expanded: true, subsections: [] };
       const j = rank(chapters, rows, i, lastRow);
       chapters.splice(j >= 0 ? j : usualPlace(chapters, ch.title), 0, ch);
       at = { ch, ss: null };
       if (!kids.length) said(ch, r);
+      else if (mine > 0 && where.every(Boolean)) said(ch, { ...r, pg: mine });
       else out.added.push({ id: ch.id, title: ch.title, pages: 0, target: 0, split: true });
     } else if (at) {
       link(at.ss || at.ch, r);
       if (!kids.length) give(at, r);
+      else if (mine > 0) give(at, r, mine);
     }
     if (at) lastRow = { k: i, id: at.ch.id };
     let lastKid = null;
@@ -315,7 +380,7 @@ export function carry(chapters, rows, { file = '', seen = null, whole = false, b
     const named = !!p.docKey;
     delete p.docKey;
     delete p.docFile;
-    if (!isLeaf(p)) continue;                                          // ses morceaux répondent pour lui
+    if (!isLeaf(p) || apart.has(id)) continue;                         // ses morceaux répondent pour lui ; ou bien elle est tenue à la main
     if (named || p.writtenPages > 0) out.gone.push({ id, title: p.title, pages: tenth(p.writtenPages) });
     p.writtenPages = 0;
   }

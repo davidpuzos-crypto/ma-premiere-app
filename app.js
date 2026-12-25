@@ -73,7 +73,7 @@ import {
   parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, jokerOn, jokersInWeek, entryKind, kindTag, isPauseKind,
   isActiveDay, writtenOn, writingSeconds, ACTIVE_SECONDS, dayExpected, plusDays, rescue, elsewhereOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates, cleanDays, cleanSent, worksOn, SESSION_MIN, SESSION_MAX,
 } from './core.js';
-import { partsOn, looseOn, notePart, fitParts, notedDays, movePages, moveSync, notedMeanwhile, creditedLater, writtenWeek } from './core.js';
+import { settle, partsOn, looseOn, notePart, fitParts, notedDays, movePages, moveSync, notedMeanwhile, markFound, creditedLater, writtenWeek } from './core.js';
 import { createAgenda, fmtDuration, fmtHour, placeOf, sayPart, sayWhen } from './agenda.js';
 import { createDefis } from './defis.js';
 import { createDue, dayPace, paceShift } from './rendu.js';
@@ -89,8 +89,8 @@ import { packChrono, cleanDaily, cleanChrono, daysOf, secondsOn, goalOf } from '
 import { parseDocumentFile, parsePasted, analyzePdf, parseProjectFiles } from './docx.js';
 import { parseLink, gdocKey, dispositionName, shortHash } from './links.js';
 import { buildOutline, countWords } from './outline.js';
-import { comparePrints, likeness, pickPrints, printsId, printWords, restoredWords, tally } from './prints.js';
-import { carry, pairUp, partsOf, rebuild, tellApart } from './parties.js';
+import { comparePrints, joinPrints, likeness, partIds, pickPrints, printsId, printWords, restoredWords, tally } from './prints.js';
+import { carry, leadOf, pairUp, partsOf, rebuild, recall, tellApart } from './parties.js';
 import { LIVE, createWatch, setTracked, feed as liveFeed, failed as liveFailed, markSynced, accountSynced, markTried, needsSync, noteSyncCost, arm as liveArm, touch as liveTouch, isDue, isLive, sessionStats, pendingPages, closeIfOver, timeAdd, timeFit, wordsToGoal } from './live.js';
 import {
   typo, footnoteOfDay, otherFootnote, noteKey, captionFor, gradeFor, nextGrade, todayLine, reachedLine, firstLine,
@@ -419,7 +419,7 @@ function normalizeState(d) {
           t: typeof e.t === 'string' ? e.t.slice(0, 5) : '',
         };
         if (kind) o.k = kind;
-        if (e.c) o.c = 1;                          // pages déjà vues dans le document suivi
+        if (Number(e.c) > 0 && o.p > 0) o.c = Math.min(o.p, Number(e.c));   // pages déjà trouvées dans le document suivi
         return o;
       });
     }
@@ -483,6 +483,11 @@ function normalizeState(d) {
   } else if (isObj(d.lastDocImport) && d.lastDocImport.name) {
     // Données de la v2.0 : un seul fichier, sans détail
     s.docFiles[fileKeyOf(d.lastDocImport.name)] = docFile({ name: d.lastDocImport.name, at: d.lastDocImport.at });
+  }
+  // Jusqu'à la 6.4, les morceaux d'un chapitre que le document ne découpait pas ne disaient pas d'où venaient leurs pages
+  for (const ch of s.chapters) {
+    const f = s.docFiles[ch.docFile];
+    if (f && !f.bare && ch.subsections.every(x => !x.docFile)) for (const x of ch.subsections) x.docFile = ch.docFile;
   }
   if (Array.isArray(d.docIgnore)) {
     s.docIgnore = [...new Set(d.docIgnore.filter(x => typeof x === 'string' && x).map(x => x.slice(0, 400)))].slice(0, 300);
@@ -2740,6 +2745,11 @@ function tellNext() {
   if (!busy) { const n = _news.shift(); toast(n.msg, n.type, { ...n.opts, news: true })._news = { n, at: performance.now() }; }
   if (_news.length) _newsT = setTimeout(tellNext, 900);
 }
+/** Une nouvelle qui n'est plus vraie (le document a été relu, la lecture annulée) ne se dit plus. */
+function unsay(...keys) {
+  for (let i = _news.length - 1; i >= 0; i--) if (keys.includes(_news[i].opts.key)) _news.splice(i, 1);
+  for (const el of document.querySelectorAll('#toastBox .toast[data-news]')) if (keys.includes(el.dataset.key)) el.remove();
+}
 /** Le bravo que le geste en cours vient de provoquer : son propre message le dit, une seule bulle suffit. '' s'il n'y en a pas, ou s'il a un bouton. */
 function takeCheer() {
   const el = document.querySelector('#toastBox .toast[data-news][data-key="cheer"]');
@@ -3295,13 +3305,13 @@ function createPlanFromText() {
 
 /**
  * Retire une partie du plan. Ce qui est écrit sous son titre, dans l'éditeur, y reste : ses pages vont à la partie qui le garde.
- * Si un document la portait, il ne la ramènera pas à sa prochaine lecture (goneKey).
+ * Si un document la portait, il ne la ramènera pas à sa prochaine lecture (removedKeys).
  */
 function removePart(id) {
   _addOpen.delete(id);
   const at = Plan.find(state.chapters, id);
   const away = !at ? [] : !at.ss ? [at.ch, ...at.ch.subsections] : at.ch.subsections.length > 1 ? [at.ss] : [];   // la dernière sous-partie rend tout à son chapitre
-  const keys = away.filter(p => p.docFile && p.docKey).map(p => goneKey(p.docFile, p.docKey));
+  const keys = away.filter(p => p.docFile && p.docKey).flatMap(p => removedKeys(at.ch, p));
   const out = Plan.remove(state.chapters, state.writer, id);
   if (keys.length) state.docIgnore = [...new Set([...state.docIgnore, ...keys])].slice(-300);
   return out;
@@ -4816,7 +4826,6 @@ function handleDocPaste(e) {
 /** Un document vient d'être lu : aperçu la première fois (ou s'il y a du nouveau), sinon mise à jour directe. */
 function routeDocument(res, file, handle, extra) {
   const m = buildDocxModel(res, file, handle, extra);
-  if (_forceReview.delete(m.key)) { m.review = true; m.clean = false; }
   if (!m.rows.length && m.planEmpty) {
     if (res.kind === 'pdf') {
       showDocxFailure(res.scanned
@@ -4851,8 +4860,8 @@ function openDocxPreview(m) {
 function openPendingReview() {
   const old = _pendingReview;
   _pendingReview = null;
-  const m = buildDocxModel(old.res, { name: old.name, lastModified: old.mtime, size: old.size }, old.handle, { key: old.key, gdoc: old.gdoc, url: old.url, sig: old.sig, day: old.day });
-  if (old.review) { m.review = true; m.clean = false; }
+  const m = buildDocxModel(old.res, { name: old.name, lastModified: old.mtime, size: old.size }, old.handle, { key: old.key, gdoc: old.gdoc, url: old.url, sig: old.sig, day: old.day, review: old.review });
+  if (m.idle) { docxIdle(m); return; }
   openDocxPreview(m);
   renderPrimary();
 }
@@ -4900,28 +4909,45 @@ function detectScope(res, fileName) {
   return perChapter || oneTitle || saysChapter ? NEW_CHAPTER : '';
 }
 
-/* Choix « inclure / ignorer » mémorisés par fichier et par partie.
-   Clé simple = ignorée par l'utilisateur ; clé précédée de « + » = incluse alors qu'elle serait ignorée par défaut
-   (bibliographie, annexes…) ; clé en « | * | » = retirée du plan, où ce document la portait (goneKey) ;
-   clé en « | = | » = laissée à un autre document, qui la suit lui aussi (heldKey). */
+/* Ce qu'on retient des parties d'un document (docIgnore) : fichier | titre du chapitre, vide pour un chapitre | titre.
+   Seule, cette clé dit : décochée par la personne. Précédée de « + » : gardée, alors qu'on la laisserait de côté (bibliographie,
+   annexes…) ; de « * » : retirée du plan, où ce document la portait ; de « = » : non comptée à la dernière lecture. */
 const ignoreKey = (m, r, c, chapter = '') => `${m.key}|${c ? chapter || (r.locked ? '#' + r.map : normalizeTitle(r.title)) : ''}|${normalizeTitle((c || r).title)}`;
-const goneKey = (file, title) => `${file}|*|${title}`;
-const heldKey = (file, title) => `${file}|=|${title}`;
+/** Un chapitre renommé dans le document garde les choix faits sous son ancien titre. */
+function ignoreKeys(m, r, c) {
+  const at = c && !r.locked && r.map ? findCh(r.map) : null;
+  const before = at && at.docFile === m.key && at.docKey && at.docKey !== normalizeTitle(r.title) ? [ignoreKey(m, r, c, at.docKey)] : [];
+  return [ignoreKey(m, r, c), ...before];
+}
+const noted = (keys, sign = '') => keys.some(k => state.docIgnore.includes(sign + k));
+/** Une partie quitte le plan : ses clés, sous le nom qu'elle a dans son document (« ~ » : dans un chapitre qu'on ne connaît pas). */
+function removedKeys(ch, p) {
+  const f = state.docFiles[p.docFile];
+  const home = ch.docFile === p.docFile && ch.docKey ? ch.docKey : '';
+  const at = where => `*${p.docFile}|${where}|${p.docKey}`;
+  if (p === ch) return [at('')];
+  // « Méthode, début » porte le texte du chapitre lui-même
+  return [at(f && f.scope === ch.id ? '#' + ch.id : home || '~'), ...(home === p.docKey ? [at('')] : [])];
+}
 
 function defaultInclude(m, r, c) {
-  // Un chapitre renommé dans le document garde les choix faits sous son ancien titre
-  const at = c && !r.locked && r.map ? findCh(r.map) : null;
-  const keys = [ignoreKey(m, r, c)];
-  if (at && at.docFile === m.key && at.docKey && at.docKey !== normalizeTitle(r.title)) keys.push(ignoreKey(m, r, c, at.docKey));
-  if (keys.some(k => state.docIgnore.includes('+' + k))) return true;
-  if (keys.some(k => state.docIgnore.includes(k))) return false;
-  const firstLevel = !c || !!m.scope; // premier niveau de titres du fichier
-  const { title } = c || r;
-  if (!firstLevel || !isSidePart(title)) return true;
+  const n = c || r;
+  const keys = ignoreKeys(m, r, c);
+  if (noted(keys, '+')) return true;
+  if (noted(keys)) return false;
+  // Décochée, ou suivie, puis renommée ou changée de chapitre : c'est toujours elle
+  const was = m.past && m.past.get(n);
+  if (was && was.o.why === 'user') return false;
+  if ((c && !m.scope) || !isSidePart(n.title)) return true;             // on ne laisse de côté que des titres de premier niveau
+  if (m.replace) return false;                                          // un autre découpage : la bibliographie n'est plus dans un chapitre
+  if (was && !was.o.why) return true;
+  const mine = partsOf(state.chapters).filter(p => p.docFile === m.key && p.docKey);
+  if (mine.some(p => p.docKey === normalizeTitle(n.title))) return true;
   // « Annexes », gardée exprès et renommée depuis : c'est toujours elle
-  const titles = new Set(m.rows.flatMap(x => [x, ...x.children]).map(x => normalizeTitle(x.title)));
-  return partsOf(state.chapters).some(p => p.docFile === m.key && p.docKey && !titles.has(p.docKey) && isSidePart(p.docKey) && titleScore(title, p.docKey) >= 0.55);
+  const titles = new Set(m.nodes.map(x => normalizeTitle(x.n.title)));
+  return mine.some(p => !titles.has(p.docKey) && isSidePart(p.docKey) && titleScore(n.title, p.docKey) >= SAME_TITLE);
 }
+const SAME_TITLE = 0.55;   // deux titres assez proches pour être ceux de la même partie
 
 /** La pagination vient-elle du document lui-même (et non d'une estimation) ? */
 const exactPages = res => res.pageSource === 'pdf' || res.pageSource === 'word';
@@ -4947,7 +4973,7 @@ function buildDocxModel(res, file, handle, extra = {}) {
     level: known ? (known.level || 'legacy') : 'auto',
     // scope : la partie du plan que ce fichier est à lui seul ; whole : il est tout le texte, ce qui était noté ailleurs n'y est plus compté
     scope: '', whole: false, keep: true, newTitle: '', rows: [], totalTarget: 0, out: null, delta: 0,
-    count: false, clean: false, replace: false, suggest: false, review: false, quiet: !!extra.quiet, day: extra.day || null,
+    count: false, clean: false, replace: false, suggest: false, review: _forceReview.delete(key) || !!extra.review, quiet: !!extra.quiet, day: extra.day || null,
   };
   if (known) {
     if (known.pv === 2) {
@@ -5009,7 +5035,8 @@ const planIsModel = () => writtenPages() < 0.05 && !Object.keys(state.docFiles).
 function docxIsWhole(m) {
   if (!m.out) return true;
   if (m.out.beside.length) return false;
-  const apart = m.out.cleared.reduce((s, x) => s + x.pages, 0);
+  const old = new Set(m.out.instead);                                   // la version d'avant : ce qu'elle seule avait n'est pas écrit ailleurs
+  const apart = m.out.cleared.reduce((s, x) => { const at = Plan.find(state.chapters, x.id); return s + (at && old.has((at.ss || at.ch).docFile) ? 0 : x.pages); }, 0);
   return m.out.added.length > 0 || apart < Math.max(1, writtenPages() * 0.15);
 }
 
@@ -5037,6 +5064,7 @@ function buildDocxRows(m) {
       children: c.children.map(x => node(x.title, x.words, x.pages, x.segs)),
     }));
   }
+  docxText(m);
   if (m.planEmpty && !m.totalTarget) {
     for (const r of m.rows) { r.include = r.locked || defaultInclude(m, r); for (const c of r.children) c.include = defaultInclude(m, r, c); }
     const pages = m.rows.filter(r => r.include).reduce((s, r) => s + docxChapterPages(r), 0) * m.k;
@@ -5045,73 +5073,273 @@ function buildDocxRows(m) {
   docxPair(m);
 }
 
+const FEW = 8;             // mots nouveaux en deçà desquels un texte lu par une ancienne version est resté le même
+/**
+ * Le texte de chaque partie du document, suivie ou non (m.nodes, dans son ordre ; m.text), face à la dernière lecture faite sur cet
+ * appareil : m.past, ce qu'elle était (recall, dans parties.js) ; m.still, celles dont le texte n'a pas bougé. null : il ne s'en souvient pas.
+ * Le texte placé entre le titre d'un chapitre et sa première section est celui du chapitre.
+ */
+function docxText(m) {
+  m.nodes = m.rows.flatMap(r => {
+    const title = r.locked ? '' : r.title;
+    return [{ n: r, r: null, title, up: '' }, ...r.children.map(c => ({ n: c, r, title: c.title, up: title || '#' }))];
+  });
+  const part = new Int32Array(m.res.segments.length + 1).fill(-1);    // part[rang du titre + 1] ; -1 : avant le premier chapitre
+  m.nodes.forEach((x, i) => { for (const s of x.n.segs) part[s + 1] = i; });
+  m.text = m.res.prints ? pickPrints(m.res.prints, part) : null;
+  m.past = null;
+  m.still = null;
+  const base = m.known && m.text ? _prints.get(m.key) : null;
+  if (!base || !m.known.fp || base.id !== m.known.fp) return;
+  const once = fn => { const memo = new Map(); return i => { if (!memo.has(i)) memo.set(i, fn(i)); return memo.get(i); }; };
+  if (!base.names) {
+    // Lu pour la dernière fois par la 6.4 : toutes ses phrases ensemble, sans leurs parties
+    const all = tally(base);
+    m.still = new Set(m.nodes.filter((x, i) => { const t = tally(m.text, s => s === i); return t.words - likeness(t, all).same < FEW; }).map(x => x.n));
+    return;
+  }
+  const text = joinPrints(base, base.rest);
+  const old = base.names.map(([title, at, why], i) => ({ i, title, up: at < 0 ? '' : base.names[at][0] || '#', why, id: base.ids[i] || '' }));
+  const was = once(i => tally(text, s => s === i || base.names[s][1] === i));
+  const now = once(i => tally(m.text, s => s === i || m.nodes[s].r === m.nodes[i].n));
+  const index = new Map(m.nodes.map((x, i) => [x, i]));
+  m.past = new Map([...recall(old, m.nodes, (o, x) => likeness(was(o.i), now(index.get(x))))].map(([x, p]) => [x.n, p]));
+  const [a, b] = [partIds(text), partIds(m.text)];
+  m.still = new Set(m.nodes.filter((x, i) => m.past.has(x.n) && a.get(m.past.get(x.n).o.i) === b.get(i)).map(x => x.n));
+}
+/** Cette partie (un élément de m.nodes) est-elle suivie ? */
+const docxOn = x => (x.r ? x.r.include && x.n.include : x.n.include && !x.n.hush);
+/** Les clés sous lesquelles cette partie a pu être retirée du plan. */
+function goneKeys(m, { n, r }) {
+  const title = normalizeTitle(n.title);
+  const alone = m.nodes.filter(x => normalizeTitle(x.n.title) === title).length === 1;
+  return [...ignoreKeys(m, r || n, r ? n : null), ...(alone ? [`${m.key}|~|${title}`, `${m.key}||${title}`] : [])];
+}
+/** La personne l'a retirée de son plan : ce document ne la ramène pas, même sous un autre titre. */
+function docxRetired(m, x) {
+  const was = m.past && m.past.get(x.n);
+  if ((was && was.o.why === 'gone') || noted(goneKeys(m, x), '*')) return true;
+  // Retirée, puis renommée avant d'être relue
+  return !!was && !!was.o.id && !Plan.find(state.chapters, was.o.id)
+    && state.docIgnore.some(k => k.startsWith(`*${m.key}|`) && k.endsWith(`|${normalizeTitle(was.o.title)}`));
+}
+/** La partie du plan où vont ses pages ('' : une partie de plus). Un chapitre que le plan ne découpe pas compte aussi ses sections. */
+function docxGoes({ n, r }) {
+  if (n.map || !r || !r.map) return n.map;
+  const at = Plan.find(state.chapters, r.map);
+  return at && (at.ss || !at.ch.subsections.length) ? r.map : '';
+}
+
 /**
  * Dit quelles parties du document sont suivies, et retrouve chacune dans le plan (parties.js). Ce qui a été choisi à la main
  * dans l'aperçu (asked : la case ; set : la partie du plan) n'est jamais refait.
  */
 function docxPair(m) {
   const plan = m.planEmpty ? [] : state.chapters;
-  const pairs = { file: m.key, like: docxLike(m), flat: m.replace, first: !m.known };
+  const known = !!m.known && !m.replace;
+  const twins = known ? docxTwins(m) : new Set();
+  const pairs = { file: m.key, like: docxLike(m), flat: m.replace, first: !m.known, twins };
   const include = () => {
     for (const r of m.rows) {
       if (!r.locked && !r.asked) r.include = defaultInclude(m, r);
       for (const c of r.children) if (!c.asked) c.include = defaultInclude(m, r, c);
     }
   };
-  for (const r of m.rows) for (const n of [r, ...r.children]) n.off = '';
-  m.before = m.known && Number.isFinite(m.known.inclWords) ? m.known.inclWords : 0;
+  for (const { n } of m.nodes) { n.off = ''; n.shy = false; n.hush = false; }
+  Object.assign(m, { twins, took: new Map(), idle: false, apart: new Set(), dropped: new Set() });
+  if (known) for (const x of m.nodes) x.n.shy = !x.n.locked && !x.n.asked && docxRetired(m, x);
   include();
   pairUp(plan, m.rows, pairs);
-  if (m.known && !m.replace) {
+  if (known) {
     const was = JSON.stringify(m.rows.map(r => r.children.map(c => c.include)));
     include();                                                          // maintenant qu'on sait quel chapitre est lequel
     if (JSON.stringify(m.rows.map(r => r.children.map(c => c.include))) !== was) pairUp(plan, m.rows, pairs);
     const out = (n, why) => { n.include = false; n.off = why; };
-    const retired = n => state.docIgnore.includes(goneKey(m.key, normalizeTitle(n.title)));
     const bare = n => n.words <= countWords(n.title);
+    // Découpé au plan, d'un seul tenant dans le document, et le morceau qui portait son texte a été retiré : le chapitre est là, pas ses pages
+    const busy = new Set(m.nodes.map(x => x.n.map).filter(Boolean));
+    const taken = r => {
+      const at = r.children.some(c => c.include) ? null : Plan.find(plan, r.map);
+      return !!at && !at.ss && at.ch.subsections.length > 0 && at.ch.subsections.every(s => busy.has(s.id) || (s.docFile && s.docFile !== m.key));
+    };
     for (const r of m.rows) {
       const kids = r.children.filter(c => c.include && !c.asked && !c.map);
-      if (r.include && !r.map && !r.locked && !r.asked && retired(r)) {
+      if (r.include && r.shy && (!r.map || taken(r))) {
         // Retirée du plan : on ne la remet pas. Ses morceaux rangés dans un autre chapitre, eux, sont toujours suivis
-        if (r.children.some(c => c.include && c.map)) for (const c of kids) out(c, 'gone'); else out(r, 'gone');
+        if (r.children.some(c => c.include && c.map)) { r.hush = true; for (const c of kids) out(c, 'gone'); } else out(r, 'gone');
         continue;
       }
       if (!r.include) continue;
-      for (const c of kids) if (retired(c)) out(c, 'gone');
+      for (const c of kids) if (c.shy) out(c, 'gone');
       // Un titre que l'on est peut-être en train de taper : il entrera au plan avec son texte
       if (!m.quiet) continue;
       for (const c of kids) if (c.include && bare(c)) out(c, 'typing');
       if (!r.map && !r.locked && !r.children.some(c => c.include) && bare(r)) out(r, 'typing');
     }
     docxShare(m, out);
+    docxLeft(m);
+    m.took = docxTaken(m);
   }
+  docxBefore(m);
+  for (const r of m.rows) r.lead = docxLead(m, r);
   computeDocxTargets(m);
   evaluateDocx(m);
 }
 
+/** Les autres versions de ce texte parmi les documents suivis (« memoire.docx » et « memoire envoi.docx ») : les mêmes titres, ou presque. */
+function docxTwins(m) {
+  const mine = new Set(m.nodes.filter(x => x.n.include).map(x => normalizeTitle(x.n.title)).filter(Boolean));
+  return new Set(Object.keys(state.docFiles).filter(k => {
+    if (k === m.key || (state.docFiles[k].scope || '') !== (m.known.scope || '')) return false;
+    const theirs = partsOf(state.chapters).filter(p => p.docFile === k && p.docKey);
+    const same = theirs.filter(p => mine.has(p.docKey)).length;
+    return same >= 2 && same * 2 >= theirs.length && same * 2 >= mine.size;
+  }));
+}
+
 /**
- * Une partie suivie aussi dans un autre document (un fichier pour ce chapitre) n'a qu'une source : on la lui laisse. m.before,
- * les mots de la lecture précédente, s'ajuste : une partie qu'on laisse n'a pas été coupée, une partie qui revient n'a pas été écrite.
+ * Une partie que deux documents ont (le fichier de ce chapitre et le mémoire entier, deux versions du même texte) n'a qu'une
+ * source : sinon, ses pages iraient de l'une à l'autre. C'est le document où son texte a bougé en dernier. Quand celui qu'on lit a
+ * changé, il reprend aussi toutes ses parties à une autre version de lui-même, ou à un document plus large que lui.
+ * idle : tout ce qu'il contient est suivi ailleurs, et rien n'y a bougé.
  */
 function docxShare(m, out) {
-  const theirs = p => !!p.docFile && p.docFile !== m.key && !!state.docFiles[p.docFile];
-  const leaves = id => { const at = Plan.find(state.chapters, id); return !at ? [] : at.ss ? [at.ss] : at.ch.subsections.length ? at.ch.subsections : [at.ch]; };
-  const held = n => !!n.map && !n.asked && !n.set && !n.locked && leaves(n.map).length > 0 && leaves(n.map).every(theirs);
-  const was = _prints.get(m.key);
-  const back = n => state.docIgnore.includes(heldKey(m.key, normalizeTitle(n.title)));
-  const leave = (n, words) => {
+  const at = id => Plan.find(state.chapters, id);
+  const leaves = id => { const x = at(id); return !x ? [] : x.ss ? [x.ss] : x.ch.subsections.length ? x.ch.subsections : [x.ch]; };
+  const other = p => (p.docFile && p.docFile !== m.key && state.docFiles[p.docFile] ? p.docFile : '');
+  const holders = x => { const l = leaves(docxGoes(x)).map(other); return l.length && l.every(Boolean) ? [...new Set(l)] : []; };
+  const words = m.nodes.filter(x => docxOn(x) && !noted(ignoreKeys(m, x.r || x.n, x.r ? x.n : null), '=')).reduce((s, x) => s + (x.r ? x.n.words : x.n.ownWords), 0);
+  const changed = m.still ? m.nodes.some(x => docxOn(x) && !m.still.has(x.n)) : words !== m.known.inclWords;
+  const chapters = list => new Set(list.map(x => x.ch.id)).size;
+  const alone = chapters(m.nodes.filter(docxOn).map(x => at(x.n.map)).filter(Boolean)) === 1;
+  const here = at(m.scope);
+  const beats = k => {
+    if (!changed || m.twins.has(k)) return changed;
+    const there = at(state.docFiles[k].scope);
+    if (here && there) return here.ch.id === there.ch.id && (!there.ss || (!!here.ss && here.ss.id === there.ss.id));
+    if (here || there) return !!here;
+    return alone && chapters(leavesOf(state.chapters).filter(p => p.docFile === k).map(p => at(p.id))) > 1;
+  };
+  const moved = ({ n, r }) => !!m.still && (!m.still.has(n) || (!!r && r.children.find(c => c.include) === n && !m.still.has(r)));
+  const leave = x => {
+    const { n, r } = x, by = holders(x);
+    if (!by.length || n.locked || n.asked || n.set || (r && r.asked) || moved(x) || by.every(beats)) return;
     out(n, 'other');
-    if (back(n)) return;
-    const ids = new Set(leaves(n.map).map(p => p.id));
-    m.before -= was && was.ids ? tally(was, i => ids.has(was.ids[i])).words : words;
   };
   for (const r of m.rows) {
     if (!r.include) continue;
-    if (held(r)) { leave(r, docxChapterWords(r)); continue; }
-    for (const c of r.children) if (c.include && held(c)) leave(c, c.words);
-    if (back(r)) m.before += docxChapterWords(r);
-    else for (const c of r.children) if (c.include && back(c)) m.before += c.words;
+    const kids = r.children.filter(c => c.include);
+    if (!kids.length) { leave({ n: r, r: null }); continue; }
+    for (const c of kids) leave({ n: c, r });
+    if (kids.some(c => c.include)) continue;
+    if (r.locked) r.hush = true; else out(r, 'other');              // son texte d'ouverture est aussi dans l'autre document
   }
+  m.idle = m.rows.some(r => r.off === 'other' || (r.locked && r.hush)) && !m.nodes.some(docxOn);
+  if (!m.idle || !m.review) return;
+  // La personne veut revoir ses parties : les suivre ici, c'est ce que son geste peut vouloir dire
+  m.idle = false;
+  for (const { n } of m.nodes) { if (n.off === 'other') { n.include = true; n.off = ''; } if (n.locked) n.hush = false; }
+}
+
+/** Les parties du plan que ce document reprend à d'autres : Map(document qui les comptait → Set(parties)). */
+function docxTaken(m) {
+  const out = new Map();
+  for (const x of m.nodes.filter(docxOn)) {
+    const at = Plan.find(state.chapters, docxGoes(x));
+    if (!at) continue;
+    const whole = !x.r && !x.n.children.some(c => c.include);
+    for (const p of at.ss ? [at.ss] : whole ? [at.ch, ...at.ch.subsections] : [at.ch]) {
+      if (!p.docFile || p.docFile === m.key || !state.docFiles[p.docFile]) continue;
+      if (!out.has(p.docFile)) out.set(p.docFile, new Set());
+      out.get(p.docFile).add(p.id);
+    }
+  }
+  return out;
+}
+
+/** Les parties du plan suivies de nouveau : leur texte était déjà dans le document, on ne l'y comptait pas. Ce qu'on y a noté à la main entre-temps s'y trouve. */
+function docxAgain(m) {
+  const out = new Set();
+  for (const x of m.nodes.filter(docxOn)) {
+    if (!noted(ignoreKeys(m, x.r || x.n, x.r ? x.n : null), '=')) continue;
+    const at = Plan.find(state.chapters, docxGoes(x));
+    if (!at) continue;
+    const whole = !x.r && !x.n.children.some(c => c.include);
+    for (const p of at.ss ? [at.ss] : whole ? [at.ch, ...at.ch.subsections] : [at.ch]) if (!p.docFile || p.docFile === m.key || !state.docFiles[p.docFile]) out.add(p.id);
+  }
+  return out;
+}
+
+/**
+ * Les parties du plan dont ce document avait les pages, et qu'on n'y suit plus. dropped : décochées à l'instant, leurs pages s'en vont.
+ * apart : décochées à une lecture d'avant, la personne les tient à la main depuis ; leurs pages ne sont plus celles du document.
+ */
+function docxLeft(m) {
+  for (const x of m.nodes) {
+    if (docxOn(x) || x.n.off || (x.r && x.r.off)) continue;
+    const title = normalizeTitle(x.n.title);
+    const list = partsOf(state.chapters).filter(p => p.docFile === m.key && p.docKey === title);
+    const near = list.filter(p => { const { ch, ss } = Plan.find(state.chapters, p.id); return x.r ? !!ss && ch.docKey === normalizeTitle(x.r.title) : !ss; });
+    const p = near[0] || (list.length === 1 ? list[0] : null);
+    if (!p) continue;
+    const set = x.n.asked || (x.r && x.r.asked) ? m.dropped : m.apart;
+    set.add(p.id);
+    for (const s of p.subsections || []) if (s.docFile === m.key && (!s.docKey || s.docKey === title)) set.add(s.id);   // découpé au plan seulement
+  }
+}
+
+/**
+ * Ce qui était compté avant cette lecture, pour les parties suivies aujourd'hui : m.before, en mots, et m.old, leurs empreintes.
+ * Une partie que l'on cesse de suivre n'a pas été coupée ; une partie que l'on suit de nouveau n'a pas été écrite à l'instant ;
+ * une partie reprise à un autre document part du texte que cet autre avait. loose : cet appareil n'a pas ce texte-là.
+ */
+function docxBefore(m) {
+  m.old = null;
+  m.loose = false;
+  m.before = m.known && Number.isFinite(m.known.inclWords) ? m.known.inclWords : 0;
+  if (!m.known || m.replace) return;
+  const theirs = [], ids = new Set();
+  for (const [k, parts] of m.took) {
+    const text = docxCounted(k, parts);
+    if (!text) { m.loose = true; continue; }
+    theirs.push(text);
+    for (const id of parts) ids.add(id);
+  }
+  const taken = x => ids.has(docxGoes(x)) || (!x.r && x.n.children.some(c => c.include && ids.has(c.map)));
+  const from = own => { m.old = [...own, ...theirs].reduce(joinPrints); m.before = printWords(m.old); };
+  if (m.past) {
+    const base = _prints.get(m.key);
+    const now = new Map(m.nodes.filter(x => m.past.has(x.n)).map(x => [m.past.get(x.n).o.i, x]));
+    // Disparue du document : coupée, si le plan tient encore ses pages de lui
+    const held = id => { const at = Plan.find(state.chapters, id); return !!at && (at.ss || at.ch).docFile === m.key; };
+    const kept = base.names.map(([, , why], i) => (now.has(i) ? docxOn(now.get(i)) && !taken(now.get(i)) : !why && held(base.ids[i])));
+    const part = Int32Array.from([-1, ...kept.map((k, i) => (k ? i : -1))]);
+    from([pickPrints(base, part), pickPrints(base.rest, part)]);
+    return;
+  }
+  if (theirs.length && !m.loose && m.nodes.every(x => !docxOn(x) || !docxGoes(x) || taken(x))) { from([]); return; }
+  // Cet appareil n'a pas fait la dernière lecture : on s'en tient à ce que le compte a retenu, et aux mots d'aujourd'hui
+  m.loose = m.took.size > 0;
+  const read = new Set(partsOf(state.chapters).map(p => p.docKey).filter(Boolean));
+  const left = (r, c) => (m.known.bare ? noted(ignoreKeys(m, r, c), '=') : !defaultInclude(m, r, c));
+  for (const x of m.nodes) {
+    const { n, r } = x;
+    if (n.off === 'typing' || (r && r.off === 'typing') || n.locked) continue;
+    const words = r ? n.words : n.ownWords;
+    const was = !(r ? left(r, n) || (!r.locked && left(r, null)) : left(n, null));
+    if (docxOn(x)) { if (!was) m.before += words; } else if (was && (n.off || (r && r.off) || read.has(normalizeTitle(n.title)))) m.before -= words;
+  }
+  m.before = Math.max(0, m.before);
+}
+/** Le texte de ces parties du plan dans un autre document suivi, à sa dernière lecture ; null si cet appareil ne l'a pas. */
+function docxCounted(key, parts) {
+  const base = _prints.get(key), f = state.docFiles[key];
+  if (!base || !f.fp || base.id !== f.fp) return null;
+  if (base.names) return pickPrints(base, Int32Array.from([-1, ...base.ids.map((id, i) => (parts.has(id) ? i : -1))]));
+  // Lu par la 6.4, qui ne notait pas quelle phrase est dans quelle partie : tout, ou rien
+  const leaves = leavesOf(state.chapters).filter(p => p.docFile === key);
+  const pages = leaves.reduce((s, p) => s + (p.writtenPages || 0), 0);
+  return leaves.every(p => parts.has(p.id)) && f.wpp && Math.abs(f.inclWords / f.wpp - pages) < 1.5 ? base : null;
 }
 
 /**
@@ -5120,11 +5348,17 @@ function docxShare(m, out) {
  */
 function docxLike(m) {
   const was = _prints.get(m.key), now = m.res.prints;
-  if (!was || !was.seg || !was.ids || !now) return null;
+  if (!was || !now) return null;
   const before = new Map(), after = new Map();
   const once = (map, k, fn) => { if (!map.has(k)) map.set(k, fn()); return map.get(k); };
-  const old = p => once(before, p.id, () => { const ids = new Set([p, ...(p.subsections || [])].map(x => x.id)); return tally(was, i => ids.has(was.ids[i])); });
   const cur = n => once(after, n, () => { const segs = new Set([n, ...(n.children || [])].flatMap(x => x.segs)); return tally(now, i => segs.has(i)); });
+  if (!was.names) {
+    // Lu par la 6.4, qui ne notait pas quelle phrase est dans quelle partie : on sait seulement dire qu'un texte n'y était pas
+    const all = tally(was);
+    const fresh = n => once(before, n, () => { const t = likeness(all, cur(n)); return t.from < 0.1 ? { ...t, kept: 0 } : null; });
+    return (p, n) => fresh(n);
+  }
+  const old = p => once(before, p.id, () => { const ids = new Set([p, ...(p.subsections || [])].map(x => x.id)); return tally(was, i => ids.has(was.ids[i])); });
   return (p, n) => likeness(old(p), cur(n));
 }
 /** Le titre exact que portait chaque partie du plan dans ce document, si cet appareil a fait la dernière lecture. */
@@ -5133,27 +5367,22 @@ function docxTitles(m) {
   return base && base.titles && m.known && base.id === m.known.fp ? new Map(base.titles) : null;
 }
 
-/** Mots et pages attribués à une sous-partie : le texte d'ouverture du chapitre va à la première. */
-function docxKidWords(r, c) {
-  const kids = r.children.filter(x => x.include);
-  return c.words + (kids[0] === c ? r.ownWords : 0);
-}
-function docxKidPages(r, c) {
-  const kids = r.children.filter(x => x.include);
-  return c.pages + (kids[0] === c ? r.ownPages : 0);
-}
-function docxChapterWords(r) {
-  return r.ownWords + r.children.filter(x => x.include).reduce((s, x) => s + x.words, 0);
-}
-function docxChapterPages(r) {
-  return r.ownPages + r.children.filter(x => x.include).reduce((s, x) => s + x.pages, 0);
-}
+/** La section qui reçoit le texte placé avant elle, sous le titre du chapitre (leadOf, dans parties.js). Plan neuf ou refait : la première. */
+const docxLead = (m, r) => (r.hush ? null : m.planEmpty || m.replace ? r.children.find(c => c.include) || null : leadOf(state.chapters, r, r.ownPages * m.k));
+/** Ce texte d'ouverture, en mots ou en pages ; rien si le chapitre a quitté le plan et que seuls ses morceaux sont suivis. */
+const docxOwn = (r, what) => (r.hush ? 0 : r[what === 'words' ? 'ownWords' : 'ownPages']);
+const docxKid = (r, c, what) => c[what] + (r.lead === c ? docxOwn(r, what) : 0);
+const docxChapter = (r, what) => docxOwn(r, what) + r.children.filter(x => x.include).reduce((s, x) => s + x[what], 0);
+const docxKidWords = (r, c) => docxKid(r, c, 'words');
+const docxKidPages = (r, c) => docxKid(r, c, 'pages');
+const docxChapterWords = r => docxChapter(r, 'words');
+const docxChapterPages = r => docxChapter(r, 'pages');
 
 /** Pages du document où il n'y a encore qu'un titre, parmi les parties suivies : elles ne comptent pas comme écrites. */
 function docxBarePages(m) {
   const bare = m.res.bare || [];
   const sum = segs => (segs || []).reduce((s, i) => s + (bare[i] || 0), 0);
-  const whole = (c, r) => sum(c.segs) + c.children.reduce((s, k, j) => s + (!r || (r.children[j] && r.children[j].include) ? sum(k.segs) : 0), 0);
+  const whole = (c, r) => (r && r.hush ? 0 : sum(c.segs)) + c.children.reduce((s, k, j) => s + (!r || (r.children[j] && r.children[j].include) ? sum(k.segs) : 0), 0);
   const { chapters, frontSegs } = m.outline;
   if (m.scope) {
     const r = m.rows[0];
@@ -5163,38 +5392,56 @@ function docxBarePages(m) {
 }
 
 /**
- * Bilan du rapprochement. C'est ici que les pages deviennent des nombres entiers : le total des parties suivies
- * est arrondi une seule fois, puis réparti (chaque partie reçoit l'entier juste en dessous ou
- * juste au-dessus de sa longueur). On évite ainsi que trente petites sections arrondies une
- * à une finissent par peser dix pages de trop, ou de moins.
+ * Bilan du rapprochement, et des pages en nombres entiers.
  * « clean » : un document déjà suivi, qui n'a rien d'inattendu. Une partie renommée, une de plus, une de moins : le plan
  * suit, et le dit. La lecture s'applique alors sans aperçu.
  */
 function evaluateDocx(m) {
-  const leaves = [];
+  const leaves = [];                                                     // ce qui reçoit des pages ; own : le texte d'ouverture d'un chapitre
   for (const r of m.rows) {
     const kids = r.children.filter(c => c.include);
     for (const c of r.children) c.pg = Math.round(c.pages * m.k);        // affichage d'une partie ignorée
     r.pg = Math.round(docxChapterPages(r) * m.k);
+    r.own = 0;
     if (!r.include) continue;
-    if (kids.length) kids.forEach(c => leaves.push({ node: c, p: docxKidPages(r, c) * m.k }));
-    else leaves.push({ node: r, p: docxChapterPages(r) * m.k });
+    if (!kids.length) { leaves.push({ r, n: r, p: docxChapterPages(r) * m.k }); continue; }
+    if (!r.lead && docxOwn(r, 'pages') > 0) leaves.push({ r, n: r, p: docxOwn(r, 'pages') * m.k, own: true });
+    for (const c of kids) leaves.push({ r, n: c, p: docxKidPages(r, c) * m.k });
   }
   const inclPages = leaves.reduce((s, l) => s + l.p, 0);
-  const whole = distribute(Math.round(inclPages), leaves.map(l => l.p));
-  leaves.forEach((l, i) => { l.node.pg = whole[i]; });
+  docxRound(m, leaves, Math.round(inclPages));
   for (const r of m.rows) {
     const kids = r.children.filter(c => c.include);
-    if (r.include && kids.length) r.pg = kids.reduce((s, c) => s + c.pg, 0);
+    if (r.include && kids.length) r.pg = kids.reduce((s, c) => s + c.pg, r.own);
   }
   m.inclWords = m.rows.filter(r => r.include).reduce((s, r) => s + docxChapterWords(r), 0);
   m.inclPages = inclPages;
   m.bare = Math.round(docxBarePages(m) * m.k);
   m.wpp = inclPages > 0 && m.inclWords > 0 ? m.inclWords / inclPages : (m.res.wpp || 380) / m.k;
   // Le plan tel qu'il sera, sur une copie
-  m.out = leaves.length ? docxPlan(m, JSON.parse(JSON.stringify(state.chapters))) : null;
+  m.out = leaves.length && !m.idle ? docxPlan(m, JSON.parse(JSON.stringify(state.chapters))) : null;
+  if (m.out && m.planEmpty) for (const { n } of m.nodes) { const at = Plan.find(m.out.chapters, n.at); if (at) n.target = Plan.totalOf([at.ss ? { ...at.ch, subsections: [at.ss] } : at.ch]); }
   m.delta = m.out ? tenth(writtenIn(m.out.chapters) - writtenPages()) : 0;
-  m.clean = !!m.known && !!m.out && !m.planEmpty && !m.replace && !m.review && !m.suggest && !m.recount && docxCalm(m);
+  m.clean = m.idle || (!!m.known && !!m.out && !m.planEmpty && !m.replace && !m.review && !m.suggest && !m.recount && docxCalm(m));
+}
+
+/**
+ * Le total des parties suivies est arrondi une seule fois, puis réparti entre les chapitres, puis dans chacun d'eux : trente
+ * petites sections arrondies une à une finiraient par peser dix pages de trop, ou de moins. Une partie dont la longueur n'a
+ * pas bougé garde le nombre de pages qu'elle a au plan (settle, dans core.js).
+ */
+function docxRound(m, leaves, total) {
+  const rows = m.rows.map(r => leaves.filter(l => l.r === r)).filter(l => l.length);
+  const parts = id => { const at = Plan.find(state.chapters, id); return !at ? [] : at.ss ? [at.ss] : at.ch.subsections.length ? at.ch.subsections : [at.ch]; };
+  const fresh = m.planEmpty || m.replace;
+  const had = list => { const l = fresh ? [] : [...new Set(list)]; return l.length && l.every(p => p.docFile) ? tenth(l.reduce((s, p) => s + (p.writtenPages || 0), 0)) : undefined; };
+  const still = l => !!m.still && m.still.has(l.n) && (l.r.lead !== l.n || m.still.has(l.r));
+  const goes = l => parts(docxGoes({ n: l.n, r: l.n === l.r ? null : l.r }));
+  const sum = list => list.reduce((s, l) => s + l.p, 0);
+  const shares = settle(total, rows.map(sum), rows.map(l => had(l.flatMap(goes))), rows.map(l => l.every(still)));
+  rows.forEach((list, i) => {
+    settle(shares[i], list.map(l => l.p), list.map(l => had(goes(l))), list.map(still)).forEach((v, j) => { const l = list[j]; if (l.own) l.n.own = v; else l.n.pg = v; });
+  });
 }
 
 const NEW_AT_ONCE = 5;     // parties de plus, en une lecture, qui entrent au plan sans qu'on demande
@@ -5206,6 +5453,8 @@ function docxCalm(m) {
   // Des titres devinés à leur mise en forme : une ligne en gras de plus n'est pas toujours une partie
   if (m.res.headingSource === 'layout' && m.res.kind !== 'pdf' && (plus || lost.length || renamed.some(x => x.how !== 'same'))) return false;
   if (plus > NEW_AT_ONCE || lost.length > 2) return false;
+  if (m.took.size && m.delta <= -1) return false;                       // une version plus courte que celle qui était comptée : la bonne ?
+  if (m.inclWords >= m.before * 0.85) return true;                      // le texte est là : si le plan baisse, c'est qu'il comptait deux fois
   return !(lost.length && m.delta <= -3 && -m.delta >= writtenPages() * 0.15);     // un gros morceau manque : le bon fichier ?
 }
 
@@ -5233,10 +5482,26 @@ function computeDocxTargets(m) {
   const kept = n => { const at = m.replace && n.map ? Plan.find(state.chapters, n.map) : null; return at ? (at.ss ? at.ss.targetPages || 0 : chapterStats(at.ch).tP) : 0; };
   for (const r of m.rows) {
     const kids = kidsOf(r);
-    if (!kids.length) { r.target = kept(r) || Math.max(chAvg, pg(docxChapterPages(r))); continue; }
-    const whole = kids.some(kept) ? 0 : kept(r);
+    r.target = kept(r) || Math.max(chAvg, pg(kids.length ? r.ownPages : docxChapterPages(r)));
+    const whole = !kids.length || kids.some(kept) ? 0 : kept(r);
     const shares = whole ? distribute(whole, kids.map(c => docxKidWords(r, c) + 1)) : null;
     kids.forEach((c, i) => { c.target = kept(c) || (shares ? Math.max(1, shares[i]) : Math.max(ssAvg, pg(docxKidPages(r, c)))); });
+  }
+  if (m.replace) return;
+  // Plusieurs parties d'un coup ne prennent pas tout le reste : un chapitre de plus vaut un chapitre du plan, une sous-partie de
+  // plus, une part du sien. wish : ce qu'elles auraient si elles s'ajoutaient au reste (« Viser N pages »)
+  for (const { n } of m.nodes) n.wish = n.target;
+  const total = Plan.totalOf(state.chapters);
+  const more = m.rows.filter(r => r.include && !r.map && (!kidsOf(r).length || kidsOf(r).some(c => !c.map)));
+  const each = Math.round(total / (state.chapters.length + more.length));
+  for (const r of m.rows) {
+    if (!r.include) continue;
+    const plus = kidsOf(r).filter(c => !c.map);
+    const at = r.map ? Plan.find(state.chapters, r.map) : null;
+    if (at && (at.ss || !at.ch.subsections.length)) continue;
+    const share = at ? Math.round(chapterStats(at.ch).tP / (at.ch.subsections.length + plus.length)) : Math.round(each / Math.max(1, kidsOf(r).length));
+    if (!at && total > 0) r.target = Math.max(1, Math.min(r.target, each), pg(kidsOf(r).length ? r.ownPages : docxChapterPages(r)));
+    if (at || total > 0) for (const c of plus) c.target = Math.max(1, Math.min(c.target, share), pg(docxKidPages(r, c)));
   }
 }
 
@@ -5264,15 +5529,21 @@ function holdTotal(chapters, was, plus) {
 function docxPlan(m, chapters) {
   const total = Plan.totalOf(chapters);
   const opts = { file: m.key, seen: docxTitles(m), newId: uid };
-  if (m.planEmpty) { const out = rebuild([], m.rows, opts); return { ...out, instead: [], beside: [], total: 0, aim: null }; }
+  for (const { n } of m.nodes) n.at = '';
+  if (m.planEmpty) {
+    const out = rebuild([], m.rows, opts);
+    Plan.fitTotal(out.chapters, m.totalTarget);                         // l'objectif tapé, sauf si le texte fait déjà plus
+    return { ...out, instead: [], beside: [], total: 0, aim: null };
+  }
   const others = docxOthers(m, chapters);
+  const goals = new Map(chapters.map(ch => [ch.id, Plan.totalOf([ch])]));
   let out;
   if (m.replace) {
     // Ce que la personne a ajouté elle-même, ou écrit dans l'éditeur, reste
     const mine = new Set(partsOf(chapters).filter(p => p.docFile !== m.key || typeof state.writer.own[p.id] === 'boolean').map(p => p.id));
     out = rebuild(chapters, m.rows, { ...opts, spare: id => mine.has(id), text: id => typeof state.writer.own[id] === 'boolean' });
   } else {
-    out = carry(chapters, m.rows, { ...opts, whole: m.whole, but: new Set(others.beside), current: (currentLeaf() || {}).id || '', names: m.whole && planIsModel() });
+    out = carry(chapters, m.rows, { ...opts, whole: m.whole, but: new Set(others.beside), current: (currentLeaf() || {}).id || '', names: m.whole && planIsModel(), twins: m.twins, over: new Set(others.instead.filter(k => m.twins.has(k))), apart: m.apart });
     out.chapters = chapters;
     if (m.whole && !m.keep) {
       // Les parties qui ne sont pas dans ce document quittent le plan ; jamais un chapitre qui a son texte dans l'éditeur
@@ -5282,28 +5553,38 @@ function docxPlan(m, chapters) {
       out.chapters = chapters.filter(ch => !drop.has(ch.id) || text(ch));
     }
   }
-  const plus = out.added.filter(x => !x.split);
-  const before = new Map(leavesOf(out.chapters).map(x => [x.id, x.targetPages || 0]));
-  holdTotal(out.chapters, total, plus.map(x => x.id));
+  const plus = out.added.filter(x => !x.split).map(x => x.id);
+  const wish = new Map(m.nodes.filter(x => x.n.at && x.n.wish).map(x => [x.n.at, x.n.wish]));
+  const before = new Map(leavesOf(out.chapters).map(x => [x.id, plus.includes(x.id) && wish.get(x.id) ? wish.get(x.id) : x.targetPages || 0]));
+  // Une sous-partie de plus prend d'abord sur son chapitre
+  for (const ch of out.chapters) if (goals.has(ch.id) && ch.subsections.some(s => plus.includes(s.id))) Plan.fitTotal([ch], goals.get(ch.id), plus);
+  holdTotal(out.chapters, total, plus);
   return { ...out, ...others, total, aim: total > 0 && plus.length ? before : null };
 }
 
-/** Les autres documents suivis : ceux dont ce document reprend les parties (il les remplace : deux sources pour une même partie, et ses pages iraient de l'une à l'autre), et ceux qui restent à côté. */
+/**
+ * Les autres documents suivis : ceux dont ce document reprend les parties (il les remplace : deux sources pour une même partie,
+ * et ses pages iraient de l'une à l'autre), et ceux qui restent à côté. « memoire_v1 », dont il ne reste au plan qu'un morceau
+ * que la suite a repris sous un autre titre, a lui aussi été remplacé.
+ */
 function docxOthers(m, chapters) {
   const taken = new Set();
-  for (const r of m.rows) {
-    if (!r.include) continue;
-    const kids = r.children.filter(c => c.include);
-    for (const n of [r, ...kids]) if (n.map) taken.add(n.map);
-    const ch = r.map && !kids.length ? chapters.find(c => c.id === r.map) : null;
-    if (ch) for (const s of ch.subsections) taken.add(s.id);
+  for (const x of m.nodes.filter(docxOn)) {
+    const at = Plan.find(chapters, docxGoes(x));
+    if (!at) continue;
+    taken.add((at.ss || at.ch).id);
+    const alone = !x.r && (!x.n.children.some(c => c.include) || (!x.n.lead && x.n.own > 0));
+    if (!at.ss && alone) for (const s of at.ch.subsections) taken.add(s.id);
   }
+  const pages = list => list.reduce((s, p) => s + (p.writtenPages || 0), 0);
+  const most = !m.scope && pages(leavesOf(chapters).filter(p => taken.has(p.id))) * 2 >= writtenIn(chapters);
   const instead = [], beside = [];
-  for (const k of Object.keys(state.docFiles)) {
+  for (const [k, f] of Object.entries(state.docFiles)) {
     if (k === m.key) continue;
     const theirs = leavesOf(chapters).filter(p => p.docFile === k);
     if (!theirs.length) continue;
-    (theirs.filter(p => taken.has(p.id)).length * 2 >= theirs.length ? instead : beside).push(k);
+    const past = most && !f.scope && !!f.wpp && pages(theirs) * 2 < f.inclWords / f.wpp;
+    (past || theirs.filter(p => taken.has(p.id)).length >= theirs.length * (m.known ? 0.75 : 0.5) ? instead : beside).push(k);
   }
   return { instead, beside };
 }
@@ -5316,7 +5597,9 @@ function docxOthers(m, chapters) {
 function docxActivityDelta(m) {
   if (docxComparable(m)) {
     if (!m.inclWords && !m.known.inclWords) return m.delta; // PDF sans texte (pages scannées) : on suit les pages
-    return Math.round(((m.inclWords - m.before) / m.wpp) * 100) / 100;
+    const grown = Math.round(((m.inclWords - m.before) / m.wpp) * 100) / 100;
+    // Des parties reprises à un autre document, dont cet appareil n'a pas le texte : le journal a peut-être déjà leurs pages
+    return m.loose && Math.abs(grown - m.delta) >= 0.75 ? Math.max(0, m.delta) : grown;
   }
   // Même document mais autre découpage (plan refait, autre niveau de titre) : rien de comparable, on repart de là
   if (m.known && Number.isFinite(m.known.inclWords)) return 0;
@@ -5327,14 +5610,10 @@ function docxActivityDelta(m) {
 const docxCovers = m => id => !id || (!!m.out && m.out.covered.has(id));
 /** Des saisies à la main sont-elles déjà pointées comme vues dans ce document ? */
 const docxSeen = m => { const covers = docxCovers(m); return Object.values(state.journal).some(a => Array.isArray(a) && a.some(e => e && e.c && covers(e.s || ''))); };
-/** Pages notées à la main depuis la lecture précédente : ce document les contient, elles sont déjà au journal. mark : elles sont vues, toutes. */
-function docxNoted(m, mark = false) {
-  if (mark) return notedMeanwhile(state, docxCovers(m), '', true);
-  if (!m.known) return 0;
-  // Rien ne dit quelles saisies la dernière lecture avait vues (faite avant la 6.5, ou repères perdus) : on s'en tient aux jours suivants
-  const lost = !m.known.bare || (m.known.seen && !docxSeen(m));
-  return notedMeanwhile(state, docxCovers(m), lost && isDayKey(m.known.at) ? addDays(m.known.at, 1) : '');
-}
+/** Rien ne dit quelles saisies la dernière lecture avait vues (faite avant la 6.5, ou repères perdus) : on s'en tient aux jours suivants. */
+const docxSince = m => (m.known && (!m.known.bare || (m.known.seen && !docxSeen(m))) && isDayKey(m.known.at) ? addDays(m.known.at, 1) : '');
+/** Pages notées à la main que ce document n'avait pas encore : s'il s'allonge, c'est d'abord d'elles, et elles sont déjà au journal. */
+const docxNoted = m => (m.known ? notedMeanwhile(state, docxCovers(m), docxSince(m)) : 0);
 
 /**
  * Jour auquel porter ce qui a été écrit. Un fichier garde la date de son dernier enregistrement : écrit mardi
@@ -5367,7 +5646,7 @@ function docxComparable(m) {
    ne dit que de combien le texte a grandi. Les empreintes restent sur cet appareil (IndexedDB), comme le document
    lui-même ; le compte n'en garde que l'identifiant (docFiles[].fp), pour savoir si un autre appareil a
    synchronisé entre-temps. */
-const _prints = new Map();            // clé du document → { id, words, h, w } : sa dernière synchro sur cet appareil
+const _prints = new Map();            // clé du document → sa dernière synchro sur cet appareil (docxBase) : { id, words, h, w, … }
 let _printsReady = Promise.resolve(); // tenu quand elles sont relues, à l'ouverture
 let _printsDb = null;
 
@@ -5384,6 +5663,16 @@ function printsDb() {
   return _printsDb;
 }
 
+/** Ce qui est gardé sur l'appareil, s'il est entier ; sans le détail des parties quand il est bancal, ou d'avant la 6.5. */
+function soundPrints(v) {
+  const flat = p => !!p && p.h instanceof Uint32Array && p.w instanceof Uint16Array && p.h.length === p.w.length;
+  const parts = p => flat(p) && p.seg instanceof Int32Array && p.seg.length === p.h.length && p.seg.every(i => i >= 0 && i < v.names.length);
+  if (!flat(v)) return null;
+  const { id, words, h, w } = v;
+  const whole = Array.isArray(v.names) && Array.isArray(v.ids) && Array.isArray(v.titles) && v.ids.length === v.names.length
+    && v.names.every(n => Array.isArray(n) && typeof n[0] === 'string' && Number.isInteger(n[1]) && n[1] < v.names.length) && parts(v) && parts(v.rest);
+  return whole ? v : { id, words, h, w };
+}
 function initPrints() {
   _prints.clear();
   const owner = scope();
@@ -5396,9 +5685,8 @@ function initPrints() {
         req.onsuccess = () => {
           const c = req.result;
           if (!c) { resolve(); return; }
-          const v = c.value;
-          const mine = scope() === owner;
-          if (mine && v && v.h instanceof Uint32Array && v.w instanceof Uint16Array && v.h.length === v.w.length) _prints.set(String(c.key).slice(owner.length + 1), v);
+          const v = scope() === owner ? soundPrints(c.value) : null;
+          if (v) _prints.set(String(c.key).slice(owner.length + 1), v);
           c.continue();
         };
         req.onerror = () => reject(req.error);
@@ -5434,46 +5722,45 @@ async function readDocument(file, opts) {
   return res;
 }
 
-/**
- * Les empreintes des parties suivies (cochées dans l'aperçu), dans l'ordre du document ; seg = rang de la partie dans nodes,
- * celles qui portent les pages. null quand le format n'en donne pas, ou qu'elles ne couvrent pas exactement les mots suivis.
- */
+/** Les empreintes des parties suivies ; seg = rang de la partie dans m.nodes. null si le format n'en donne pas, ou qu'elles ne couvrent pas exactement les mots suivis. */
 function docxPrints(m) {
-  const pr = m.res.prints;
-  if (!pr || !m.outline) return null;
-  const nodes = [];
-  const part = new Int32Array(m.res.segments.length + 1).fill(-1);   // part[rang du titre + 1] : -1 = hors suivi
-  const mark = (n, segs) => { const i = nodes.push(n) - 1; for (const src of segs) part[src + 1] = i; };
-  for (const r of m.rows) {
-    if (!r.include) continue;
-    const kids = r.children.filter(c => c.include);
-    if (!kids.length) mark(r, r.segs);
-    else kids.forEach((c, i) => mark(c, i ? c.segs : [...r.segs, ...c.segs]));     // le texte d'ouverture du chapitre va à la première
-  }
-  const cur = pickPrints(pr, part);
-  return printWords(cur) === m.inclWords ? { ...cur, nodes } : null;
+  if (!m.text) return null;
+  const cur = pickPrints(m.text, Int32Array.from([-1, ...m.nodes.map((x, i) => (docxOn(x) ? i : -1))]));
+  return printWords(cur) === m.inclWords ? cur : null;
 }
-/** Ce qu'on retient d'une lecture sur cet appareil : les empreintes, la partie du plan de chacune, et les titres exacts du document. */
+/**
+ * Ce qu'on retient d'une lecture sur cet appareil : les empreintes de ce qui est suivi (h, w, seg) et de ce qui est laissé de côté
+ * (rest) ; pour chaque partie du document, son titre, le rang de son chapitre et pourquoi on ne la suit pas (names : '' si on la
+ * suit), et la partie du plan où sont ses pages (ids) ; les titres exacts de ces parties (titles).
+ */
 function docxBase(m, cur, fp) {
-  const titles = [];
-  for (const r of m.rows) if (r.include) for (const n of [...r.children.filter(c => c.include), r]) if (n.at) titles.push([n.at, n.title.trim().slice(0, 300)]);
-  return { id: fp, words: m.inclWords, h: cur.h, w: cur.w, seg: cur.seg, ids: cur.nodes.map(n => n.at || ''), titles };
+  const on = m.nodes.map(docxOn);
+  const rank = new Map(m.nodes.map((x, i) => [x.n, i]));
+  const why = ({ n, r }, i) => (on[i] ? '' : n.off || (n.hush && 'gone') || (r && (r.off || (!r.include && 'up'))) || (noted([ignoreKey(m, r || n, r ? n : null)]) ? 'user' : 'side'));
+  const linked = m.nodes.filter((x, i) => on[i] && x.n.at);
+  return {
+    id: fp, words: m.inclWords, h: cur.h, w: cur.w, seg: cur.seg,
+    rest: pickPrints(m.text, Int32Array.from([-1, ...on.map((k, i) => (k ? -1 : i))])),
+    names: m.nodes.map((x, i) => [x.title.trim().slice(0, 300), x.r ? rank.get(x.r) : -1, why(x, i)]),
+    ids: m.nodes.map((x, i) => (on[i] ? x.n.at || (x.n.lead && x.n.lead.at) || '' : '')),
+    titles: [...linked.filter(x => x.r), ...linked.filter(x => !x.r)].map(x => [x.n.at, x.n.title.trim().slice(0, 300)]),
+  };
 }
 
 /**
- * Ce que le texte est devenu depuis la dernière synchro, en mots : { written, reworked, cut, parts }.
+ * Ce que le texte est devenu depuis la dernière lecture, en mots : { written, reworked, cut }.
  * null quand on ne peut pas le dire (première synchro, autre découpage, empreintes absentes de cet appareil, texte
  * presque entièrement différent) : la synchro s'en tient alors à l'écart du nombre de mots, comme avant la 5.2.
  */
 function docxMeasure(m, cur) {
-  const known = m.known;
-  const base = _prints.get(m.key);
-  if (!cur || !base || !known || !known.fp || !docxComparable(m) || m.before !== known.inclWords) return null;
-  const net = m.inclWords - known.inclWords;
+  const { known, old } = m;
+  const base = old || _prints.get(m.key);
+  if (!cur || !base || !known || !known.fp || m.loose || !docxComparable(m) || (!old && m.before !== known.inclWords)) return null;
+  const net = m.inclWords - m.before;
   const d = comparePrints(base, cur);
-  if (d.similar < 0.5 && base.words > 400) return null;
-  let { written, reworked, cut, parts } = d;
-  if (base.id !== known.fp || base.words !== known.inclWords) {
+  if (d.similar < 0.5 && m.before > 400) return null;
+  let { written, reworked, cut } = d;
+  if (!old && (base.id !== known.fp || base.words !== known.inclWords)) {
     // Un autre appareil a synchronisé ce document entre-temps : on retire ce que ses synchros ont déjà porté au journal
     const log = state.syncLog;
     let at = -1;
@@ -5484,19 +5771,12 @@ function docxMeasure(m, cur) {
     reworked = Math.max(0, reworked);
     cut = Math.max(0, cut, -net);
     written = net + cut;
-    parts = null;
   } else if (written - cut !== net) return null;
-  return { written, reworked, cut, parts };
+  return { written, reworked, cut };
 }
 
-/* Ce qu'on a coupé dans la journée, document par document, phrase par phrase (des empreintes, gardées en mémoire) :
-   un passage coupé puis recollé ailleurs un peu plus tard n'a été ni écrit ni coupé. */
-const _cutLedger = new Map();   // clé du document → { day, led: Map(empreinte → { n, w }) }
-function cutLedger(key, day) {
-  let e = _cutLedger.get(key);
-  if (!e || e.day !== day) { e = { day, led: new Map() }; _cutLedger.set(key, e); }
-  return e.led;
-}
+/** Les phrases coupées ce jour-là (empreinte → { n, w }), gardées avec la lecture (cut) : remises en place plus tard, elles ne sont ni écrites ni coupées. */
+const cutThatDay = (base, day) => new Map(base && base.cut && base.cut.day === day && base.cut.led instanceof Map ? [...base.cut.led].map(([h, e]) => [h, { ...e }]) : []);
 
 /** Un jour où l'on a retravaillé son texte sans l'allonger reste un jour de travail. */
 function markRevisionDay(day = todayKey()) {
@@ -5506,13 +5786,27 @@ function markRevisionDay(day = todayKey()) {
   if (!state.trackedSince || day < state.trackedSince) state.trackedSince = day;
 }
 
+/** Tout ce que ce fichier contient est suivi dans un autre document, et rien n'y a bougé : on retient seulement qu'il a été relu. */
+function docxIdle(m) {
+  Object.assign(state.docFiles[m.key], { mtime: m.mtime, size: m.size, sig: m.sig || state.docFiles[m.key].sig || null });
+  if (m.handle) linkFile(m.key, m.name, m.handle);
+  if (m.handle || m.gdoc || m.url) _syncState.at = Date.now();
+  if (_pendingReview && _pendingReview.key === m.key) _pendingReview = null;
+  liveSynced(m.key, m.sig, null);
+  saveNow();
+  renderPrimary();
+  return 'same';
+}
+
 /** Applique une synchro. quick = sans aperçu (fichier connu, rien d'inattendu). */
 function applyDocx(m, quick) {
   if (!quick) {
     // Le plan a pu changer depuis que l'aperçu est ouvert
     if (m.planEmpty !== planBlank()) { m.planEmpty = planBlank(); buildDocxRows(m); } else docxPair(m);
   }
+  if (m.idle) return docxIdle(m);
   if (!m.out) { toast('Sélectionnez au moins une partie', 'warn'); return false; }
+  unsay('docx-plan', 'docx-instead');
   const snap = snapshotState();
   const before = writtenPages();
   const parts = partPages();
@@ -5527,25 +5821,33 @@ function applyDocx(m, quick) {
   const meas = m.count ? docxMeasure(m, cur) : null;
   const inPages = w => { const v = m.wpp > 0 ? Math.round((w / m.wpp) * 100) / 100 : 0; return v >= 0.05 ? v : 0; };
   const reworkP = meas ? inPages(meas.reworked) : 0;
-  const cutP = meas ? inPages(meas.cut) : 0;
+  const cutP = meas ? inPages(meas.cut) : grown < 0 ? -grown : 0;       // plus court, sans qu'on sache où : au moins autant a été coupé
   const prevBase = _prints.get(m.key) || null;
   // Un passage coupé plus tôt dans la journée et remis en place : ce n'est pas du texte écrit, et il n'est plus coupé
-  const backW = meas && prevBase && cur ? Math.min(meas.written, restoredWords(cutLedger(m.key, day), prevBase, cur)) : 0;
+  const from = m.old || prevBase;
+  const led = cutThatDay(prevBase, day);
+  const backW = meas && from && cur ? Math.min(meas.written, restoredWords(led, from, cur)) : 0;
   const backP = Math.min(inPages(backW), Math.round(pagesOn(state.cuts, day) * 100) / 100);
-  // Ce que l'on avait noté à la main depuis la lecture précédente est déjà au journal, à son jour
-  const already = m.count && docxComparable(m) ? Math.min(docxNoted(m), Math.max(0, grown + cutP - backP)) : 0;
-  docxNoted(m, true);
+  // Ce que l'on avait noté à la main avant que le document ne l'ait est déjà au journal, à son jour
+  const counted = m.count && docxComparable(m);
+  const already = counted ? Math.min(docxNoted(m), Math.max(0, grown + cutP - backP)) : 0;
+  if (counted) markFound(state, docxCovers(m), already, docxSince(m)); else markFound(state, docxCovers(m));
+  const again = docxAgain(m);
+  if (again.size) markFound(state, id => again.has(id));
   const act = Math.round((grown - already) * 100) / 100;
-  const still = !m.out.renamed.length && !m.out.added.length && !m.out.gone.length;
-  const same = quick && pageDelta === 0 && grown === 0 && !reworkP && !cutP && still;
+  const quiet = ['renamed', 'added', 'gone', 'instead'].every(k => !m.out[k].length);
+  const same = quick && pageDelta === 0 && grown === 0 && !reworkP && !cutP && quiet;
 
   const out = docxPlan(m, state.chapters);
   state.chapters = out.chapters;
   m.out = out;
   // Les documents que celui-ci remplace ne sont plus suivis
   const linkedBefore = _linked.slice();
-  const replaced = out.instead.map(k => [k, _prints.get(k) || null]);
-  for (const [k] of replaced) letDocGo(k);
+  const replaced = out.instead.map(k => ({
+    k, name: state.docFiles[k].name, prints: _prints.get(k) || null,
+    left: leavesOf(state.chapters).filter(p => p.docFile === k && p.writtenPages > 0).map(p => ({ id: p.id, title: p.title, pages: p.writtenPages })),
+  }));
+  for (const { k } of replaced) letDocGo(k);
   if (grown > 0) followGrowth(byLeaf);   // le premier import n'écrit rien au journal : la partie en cours ne change pas
   if (act) addActivity(act, day);
   addWork('rework', reworkP, day);
@@ -5554,24 +5856,19 @@ function applyDocx(m, quick) {
   // Sans mesure (empreintes absentes de cet appareil) : un texte qui a changé sans s'allonger reste un jour de travail
   if (m.count && !meas && wordsChanged && docxComparable(m) && pagesOn(state.activity, day) <= 0) markRevisionDay(day);
 
-  // On retient ce que l'utilisateur a décoché, pour ne plus le lui reproposer
+  // On retient ce que l'utilisateur a décoché, pour ne plus le lui reproposer, et ce que cette lecture n'a pas compté
   const ig = new Set(state.docIgnore);
-  const remember = (r, c) => {
-    const n = c || r;
-    const k = ignoreKey(m, r, c);
-    const title = normalizeTitle(n.title);
-    if (n.off === 'other') ig.add(heldKey(m.key, title)); else ig.delete(heldKey(m.key, title));
-    if (n.off) return;                                     // laissée de côté sans qu'on l'ait demandé : sa case n'a rien dit
-    if (n.include) ig.delete(goneKey(m.key, title));
-    const byDefault = (!c || !!m.scope) && isSidePart(n.title);
+  for (const x of m.nodes) {
+    const { n, r } = x;
+    if (n.locked || (r && !r.include)) continue;
+    const k = ignoreKey(m, r || n, r ? n : null);
+    if (docxOn(x)) { ig.delete('=' + k); for (const g of goneKeys(m, x)) ig.delete('*' + g); } else if (n.off !== 'typing') ig.add('=' + k);
+    if (n.off || n.hush) continue;                         // laissée de côté sans qu'on l'ait demandé : sa case n'a rien dit
+    const byDefault = (!r || !!m.scope) && isSidePart(n.title);
     ig.delete(k);
     ig.delete('+' + k);
     if (!n.include && !byDefault) ig.add(k);
     if (n.include && byDefault) ig.add('+' + k);
-  };
-  for (const r of m.rows) {
-    if (!r.locked) remember(r);
-    if (r.include) r.children.forEach(c => remember(r, c));
   }
   state.docIgnore = [...ig].slice(-300);
   // Un chapitre de plus : la prochaine fois, ce fichier sera reconnu comme ce chapitre-là
@@ -5586,8 +5883,8 @@ function applyDocx(m, quick) {
     gdoc: m.gdoc || null, url: m.url || null, sig: m.sig || null, fp, bare: 1, seen: docxSeen(m) ? 1 : null,
   };
   if (cur) {
-    const base = docxBase(m, cur, fp);
-    const where = b => JSON.stringify([b.ids, b.titles]);
+    const base = { ...docxBase(m, cur, fp), ...(led.size ? { cut: { day, led } } : {}) };
+    const where = b => JSON.stringify([b.ids, b.titles, b.names, b.rest && printsId(b.rest)]);
     if (!prevBase || prevBase.id !== fp || where(prevBase) !== where(base)) savePrints(m.key, base);
   } else if (prevBase) savePrints(m.key, null);
   if (!state.trackedSince) state.trackedSince = todayKey();
@@ -5600,15 +5897,14 @@ function applyDocx(m, quick) {
     if (m.mtime) _autoSkip.set(m.key, m.mtime);
     else if (m.sig) _autoSkip.set(m.key, m.sig);
     savePrints(m.key, prevBase);
-    for (const [k, prints] of replaced) savePrints(k, prints);
+    for (const { k, prints } of replaced) savePrints(k, prints);
+    unsay('docx-plan', 'docx-instead', 'cheer');
     if (!m.known || replaced.length) { _linked = linkedBefore; saveLinked(); }
-    _cutLedger.delete(m.key);
     restoreSnapshot(snap, m.known ? 'Synchronisation annulée' : `${trunc(m.name, 30)} n'est plus relié. Votre plan est revenu comme avant.`);
     updateWordButton();
   };
   // L'historique : ce que cette synchro a changé, partie par partie (rien quand le fichier n'a pas bougé)
   const changes = same ? [] : partChanges(parts);
-  const counted = m.count && docxComparable(m);
   const netWords = counted ? m.inclWords - m.before : 0;
   // Pendant une séance suivie en direct, les relectures successives complètent la même ligne (une séance, une ligne)
   const sess = m.quiet && _live.get(m.key) ? _live.get(m.key).session : null;
@@ -5629,12 +5925,12 @@ function applyDocx(m, quick) {
   if (writerOn()) {
     state.writer.on = false;
     sourceMoved();
-    announce('Vos pages viennent de nouveau de votre document. Pour compter ce que vous écrivez ici : « Écrire », puis « Changer » sous la liste de vos textes.', '', { key: 'src-doc', duration: 12000 });
+    announce(`Vos pages viennent ${m.known ? 'de nouveau' : 'maintenant'} de votre document. Pour compter ce que vous écrivez ici : « Écrire », puis « Changer » sous la liste de vos textes.`, '', { key: 'src-doc', duration: 12000 });
   }
   saveNow(replaced.length > 0);                            // en entier : en fusion, la fiche d'un document remplacé resterait dans le compte
-  _syncUndo = logged ? { t: logged.t, fn: undo } : null;   // après l'enregistrement, qui périme les annulations précédentes
   closeModal('docxModal');
   render();
+  _syncUndo = logged ? { t: logged.t, fn: undo } : null;   // après l'enregistrement et l'étape franchie (25 %, 50 %…), qui périment les annulations précédentes
   updateWordButton();
   if (lighter > 0) {
     announce(`${lighter > 1 ? `${lighter} pages de « ${trunc(m.name, 28)} » n'ont encore qu'un titre : elles ne comptent` : `Une page de « ${trunc(m.name, 28)} » n'a encore qu'un titre : elle ne compte`} plus comme écrite${lighter > 1 ? 's' : ''}. Dès que vous y écrirez, ${lighter > 1 ? 'elles compteront' : 'elle comptera'}.`, '', { key: 'bare', duration: 12000 });
@@ -5668,6 +5964,7 @@ function applyDocx(m, quick) {
     });
   }
   tellPlan(m, out);
+  if (replaced.length && quick) tellInstead(m, replaced, undo);
   if ((act > 0 || reworkP || cutP) && day === todayKey()) checkDailyGoal();
   return true;
 }
@@ -5684,24 +5981,46 @@ function tellPlan(m, out) {
   const same = out.total > 0 ? ` Votre objectif reste ${fmtInt(out.total)}\u00A0${pageWord(out.total)}.` : '';
   const say = (msg, action) => announce(msg, '', { key: 'docx-plan', duration: action ? 14000 : 9000, ...(action ? { action } : {}) });
   const q = t => `« ${trunc(t, 44)} »`;
+  const aim = out.aim ? [...out.aim.values()].reduce((a, b) => a + b, 0) : 0;
+  const more = plus.length && aim > out.total ? { label: `Viser ${fmtInt(aim)} pages`, fn: () => docxAim(out.aim, aim) } : null;
   if (n > 1) {
     const s = l => (l.length > 1 ? 's' : '');
     const bits = [plus.length && [plus, 'de plus'], named.length && [named, `renommée${s(named)}`], less.length && [less, 'en moins']].filter(Boolean)
       .map(([l, what], i) => `${l.length} ${i ? '' : `partie${s(l)} `}${what}`);
-    say(`Votre plan suit votre document : ${bits.join(', ')}.${same}`);
+    say(`Votre plan suit votre document : ${bits.join(', ')}.${same}`, more);
   } else if (named.length) {
     const [x] = named;
     const at = Plan.find(state.chapters, x.id);
     say(`${q(x.from)} s'appelle maintenant ${q(x.to)}, comme dans votre document.`,
       at && (at.ss || !at.ch.subsections.length) ? { label: 'C\'est une autre partie', fn: () => docxApart(m.key, x) } : null);
   } else if (plus.length) {
-    const aim = out.aim ? [...out.aim.values()].reduce((a, b) => a + b, 0) : 0;
-    say(`${q(plus[0].title)} est maintenant dans votre plan.${same}`, aim > out.total ? { label: `Viser ${fmtInt(aim)} pages`, fn: () => docxAim(out.aim, aim) } : null);
+    say(`${q(plus[0].title)} est maintenant dans votre plan.${same}`, more);
   } else {
     const [x] = less;
-    say(`${q(x.title)} n'est plus dans votre document : ${x.pages >= 2 ? `ses ${fmt1(x.pages)} pages ne comptent` : `sa page${x.pages === 1 ? '' : ` (${fmt1(x.pages)})`} ne compte`} plus.`,
-      stakeOf(x.id) ? null : { label: 'Retirer du plan', fn: () => docxDrop(x) });
+    const many = x.pages >= 2;
+    const its = many ? `ses ${fmt1(x.pages)} pages` : `sa page${x.pages === 1 ? '' : ` (${fmt1(x.pages)})`}`;
+    const drop = !stakeOf(x.id) && !m.dropped.has(x.id) ? { label: 'Retirer du plan', fn: () => docxDrop(x, !m.known.bare) } : null;
+    if (m.dropped.has(x.id)) say(`${q(x.title)} n'est plus suivie : ${its} ne compte${many ? 'nt' : ''} plus.`);
+    // Son texte a pu passer ailleurs dans le document : le plan n'a rien perdu
+    else if (-m.delta < x.pages - 0.5) say(`${q(x.title)} n'est plus dans votre document.`, drop);
+    // Jusqu'à la 6.4, une partie renommée ou retirée dans le document restait au plan avec ses pages
+    else if (!m.known.bare) say(`${q(x.title)} n'est plus dans votre document, mais ${its} comptai${many ? 'en' : ''}t encore. C'est corrigé.`, drop);
+    else say(`${q(x.title)} n'est plus dans votre document : ${its} ne compte${many ? 'nt' : ''} plus.`, drop);
   }
+}
+
+/** Un document en remplace un autre, deux versions du même texte : ça se dit, avec ce que l'autre avait en propre et qui compte toujours. */
+function tellInstead(m, replaced, undo) {
+  const q = t => `« ${trunc(t, 34)} »`;
+  const left = replaced.flatMap(x => x.left);
+  const pages = tenth(left.reduce((s, x) => s + x.pages, 0));
+  const old = replaced.length > 1 ? `${replaced.length} autres documents ne sont plus suivis` : `${q(replaced[0].name)} n'est plus suivi`;
+  const rest = !left.length ? '' : left.length > 1 ? ` ${left.length} parties qu'il n'a pas comptent toujours (${fmt1(pages)}\u00A0${pageWord(pages)}).`
+    : ` ${q(left[0].title)}, qu'il n'a pas, compte toujours (${fmt1(pages)}\u00A0${pageWord(pages)}).`;
+  announce(`${old} : vos pages viennent de ${q(m.name)}.${rest}`, '', {
+    key: 'docx-instead', duration: 14000,
+    action: left.length === 1 && !stakeOf(left[0].id) ? { label: 'Retirer du plan', fn: () => docxDrop(left[0], true) } : { label: 'Annuler', fn: undo },
+  });
 }
 
 /** « C'est une autre partie » : celle du plan reprend son titre, sans pages ; celle du document entre au plan juste après. */
@@ -5732,16 +6051,21 @@ function docxAim(aim, total) {
   toast(`Votre objectif est maintenant de ${fmtInt(totals().total)} pages.`, '', { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Objectif rétabli') } });
 }
 
-/** « Retirer du plan » : la partie que le document n'a plus. */
-function docxDrop(x) {
-  if (!Plan.find(state.chapters, x.id)) return;
+/** « Retirer du plan » : la partie que le document n'a plus. lower : comptée en double, ses pages prévues s'en vont aussi. */
+function docxDrop(x, lower = false) {
+  const at = Plan.find(state.chapters, x.id);
+  if (!at) return;
+  if (!lower && (at.ss || at.ch).writtenPages >= 0.05) { toast(`« ${trunc(x.title, 40)} » a de nouveau des pages : elle reste dans votre plan.`); return; }
   const snap = snapshotState();
   const was = totals().total;
   removePart(x.id);
-  holdTotal(state.chapters, was, []);
+  if (!lower) holdTotal(state.chapters, was, []);
   saveNow();
   render();
-  toast(`« ${trunc(x.title, 40)} » n'est plus dans votre plan.`, '', { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Partie rétablie') } });
+  const { total } = totals();
+  toast(`« ${trunc(x.title, 40)} » n'est plus dans votre plan.${total !== was && total > 0 ? ` Votre objectif : ${fmtInt(total)}\u00A0${pageWord(total)}.` : ''}`, '', {
+    undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Partie rétablie') },
+  });
 }
 
 /* ---------- L'historique des synchros : ce que chacune a changé ---------- */
@@ -5874,12 +6198,14 @@ function docxRowHTML(m, node, i, j, r) {
   const note = t => `<span class="dx-note">${t}</span>`;
   const ready = m.planEmpty || m.replace;                             // le plan se fait d'après ce document : rien à rapprocher
   const subs = kids.length ? note(`+ ${kids.length} sous-partie${kids.length > 1 ? 's' : ''}`) : '';
-  const pages = at ? `<span class="dx-delta">${fmt1(at.subs.length ? at.subs.reduce((s, x) => s + (x.writtenPages || 0), 0) : at.p.writtenPages)} → <b>${node.pg}</b> p.</span>` : '';
+  const own = !kids.length || node.own > 0;                          // des pages à elle, et pas seulement celles de ses sous-parties
+  const pages = at && own ? `<span class="dx-delta">${fmt1(at.subs.length ? at.subs.reduce((s, x) => s + (x.writtenPages || 0), 0) : at.p.writtenPages)} → <b>${kids.length ? node.own : node.pg}</b> p.</span>` : '';
   let ctl;
-  if (!node.include) ctl = `<span class="dx-ign">${node.off === 'other' ? 'suivie dans un autre document' : 'laissée de côté'}</span>`;
+  if (!node.include) ctl = `<span class="dx-ign">${{ other: 'suivie dans un autre document', gone: 'retirée de votre plan' }[node.off] || 'laissée de côté'}</span>`;
   else if (ready) ctl = '';
+  else if (node.hush) ctl = note('retiré de votre plan') + subs;
   else if (isCh) {
-    const extra = !at ? subs : !kids.length ? pages + (at.subs.length ? note(`dans ses ${at.subs.length} sous-parties`) : '') : '';
+    const extra = !at ? subs : pages + (!kids.length && at.subs.length ? note(`dans ses ${at.subs.length} sous-parties`) : '');
     const list = at && at.p !== at.ch ? [at.p, ...state.chapters] : state.chapters;
     ctl = node.locked ? note(at ? 'ce document' : 'un chapitre de plus') + extra : docxSelect(i, -1, node.map, list, '+ Un chapitre de plus') + extra;
   } else {
@@ -5905,6 +6231,8 @@ const docxIsPart = m => !!m.scope || (!m.planEmpty && !m.whole && (!m.known || (
 /** Ce que le plan va devenir, en deux phrases : ses pages, et l'objectif, qui ne bouge pas. warn : il en perd beaucoup. */
 function docxNote(m) {
   const { out } = m;
+  const aim = m.planEmpty && out ? Plan.totalOf(out.chapters) : 0;
+  if (aim > m.totalTarget) return { text: `Votre texte dépasse déjà cet objectif par endroits : il sera de <b>${fmtInt(aim)} pages</b>.`, warn: false };
   if (m.planEmpty || !out) return { text: '', warn: false };
   const now = writtenPages();
   const moves = Math.abs(m.delta) >= 0.05;
@@ -5922,7 +6250,11 @@ function docxNote(m) {
   const old = out.instead.map(k => state.docFiles[k].name);
   if (old.length) text += ` ${old.length > 2 ? `${old.length} autres documents ne seront` : old.map(x => `« ${esc(trunc(x, 34))} »`).join(' et ') + (old.length > 1 ? ' ne seront' : ' ne sera')} plus suivi${old.length > 1 ? 's' : ''}.`;
   if (text && out.total > 0) text += ` Votre objectif reste ${n(out.total)}.`;
-  const warn = m.delta <= -3 && -m.delta >= now * 0.15;
+  // Beaucoup de pages en moins. Si le document, lui, n'a pas raccourci, c'est que le plan les comptait deux fois
+  const lost = -m.delta - out.gone.filter(x => m.dropped.has(x.id)).reduce((s, x) => s + x.pages, 0);
+  const twice = docxComparable(m) && !m.loose && m.inclWords >= m.before * 0.85;
+  const warn = lost >= 3 && lost >= now * 0.15 && !twice;
+  if (twice && lost >= 1 && text) text += ` ${lost >= 2 ? `${fmt1(tenth(lost))} pages étaient comptées` : 'Une page était comptée'} deux fois.`;
   if (warn && !m.replace) text += m.whole ? ' Si ce document n\'est qu\'une partie de votre texte, choisissez « une partie seulement ».' : ' Vérifiez que c\'est le bon document, et qu\'il est complet.';
   return { text, warn };
 }
@@ -6033,8 +6365,10 @@ function renderDocxPreview() {
   document.getElementById('docxKeepRow').classList.toggle('hidden', !m.whole || !absent.length);
   document.getElementById('docxKeep').checked = m.keep;
   setHTML('docxKeepLbl', typo(`Garder dans mon plan ce que ce document n'a pas encore : ${names(absent)}`));
-  const lost = m.known && m.out ? m.out.gone.filter(x => x.pages > 0) : [];
-  setHTML('docxMissing', typo(m.replace && absent.length ? `Retirés du plan : ${names(absent)}.` : lost.length ? `N'est plus dans ce document : ${names(lost)}.` : ''));
+  const gone = m.known && m.out ? m.out.gone.filter(x => x.pages > 0) : [];
+  const [aside, lost] = [gone.filter(x => m.dropped.has(x.id)), gone.filter(x => !m.dropped.has(x.id))];
+  setHTML('docxMissing', typo(m.replace && absent.length ? `Retirés du plan : ${names(absent)}.`
+    : [lost.length ? `N'est plus dans ce document : ${names(lost)}.` : '', aside.length ? `Ses pages ne compteront plus : ${names(aside)}.` : ''].filter(Boolean).join(' ')));
 
   const grown = m.rows.some(r => r.include) ? docxActivityDelta(m) : 0;
   const already = grown > 0 && docxComparable(m) ? Math.min(grown, docxNoted(m)) : 0;
@@ -6303,7 +6637,7 @@ function letDocGo(key) {
   delete state.docFiles[key];
   savePrints(key, null);
   for (const p of partsOf(state.chapters)) if (p.docFile === key) { delete p.docFile; delete p.docKey; }
-  state.docIgnore = state.docIgnore.filter(x => !x.startsWith(`${key}|`) && !x.startsWith(`+${key}|`));
+  state.docIgnore = state.docIgnore.filter(x => !x.replace(/^[+*=]/, '').startsWith(`${key}|`));
   if (_linked.some(l => l.key === key)) { _linked = _linked.filter(l => l.key !== key); saveLinked(); }
   if (_pendingReview && _pendingReview.key === key) _pendingReview = null;
   _forceReview.delete(key);
@@ -6603,7 +6937,6 @@ async function syncRemoteDocs({ manual, only, sigs, quiet, day }) {
         _linkFail.delete(key);
         if (!f.gdoc && !sig && read && f.pv === 2 && read === f.sig && !_forceReview.has(key)) { out.upToDate++; continue; }
         const m = buildDocxModel(res, file, null, { key, gdoc: f.gdoc || null, url: f.url || null, sig: read || sig, ...(given ? { quiet, day } : {}) });
-        if (_forceReview.delete(key)) { m.review = true; m.clean = false; }
         if (!m.clean) out.review = m;
         else {
           const r = applyDocx(m, true);
@@ -6658,7 +6991,6 @@ function renderTitle() {
 const NFI = new Intl.NumberFormat('fr-FR');
 
 function liveReset() {
-  _cutLedger.clear();
   _live.clear();
   _liveWait.clear();
   _linkFail.clear();
@@ -6862,7 +7194,7 @@ async function liveTick(force = false) {
       liveFail(key, '');
       if (w.sig === w.syncedSig) _syncState.at = at;       // vérifié à l'instant : « à jour à 9 h 35 »
       // Le document entier, quand il le faut : pages exactes, chapitre par chapitre, portées au journal
-      const waiting = !!_pendingReview && _pendingReview.key === key;
+      const waiting = !!_pendingReview && _pendingReview.key === key && _pendingReview.sig === sig;   // l'aperçu qui attend est celui de ce texte
       if (!needsSync(w, at, { visible }) || waiting || isBusy() || _gsyncing || _syncing || _autoSkip.get(key) === sig) continue;
       markTried(w, at);
       liveCommitTime(w);
