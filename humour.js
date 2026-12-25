@@ -147,7 +147,6 @@ export function nextGrade(pct, type = work) {
 /* ============================================================
    LES PETITES PHRASES — sous l'objectif du jour, aux étapes clés
 ============================================================ */
-const WEEKDAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
 const THE = { these: 'La thèse', memoire: 'Le mémoire', rapport: 'Le rapport', livre: 'Le livre', autre: 'Le texte' };
 
 const ofDay = (list, day) => typo(at(list, dayNumber(day)));
@@ -159,14 +158,17 @@ export const reachedLine = day => `Objectif du jour atteint. ${ofDay(from({ tous
 /** Les toutes premières pages. */
 export const firstLine = pages => (pages < 2 ? 'Première page écrite. C\'était la plus dure.' : 'Premières pages écrites. Les plus dures sont derrière vous.');
 
-/** La ligne sous l'objectif du jour ; '' quand il n'y a rien à dire : la jauge suffit. day : aujourd'hui. */
-export function todayLine({ done, goal, restDay, idleDays, streak, hasDeadline, weekday, day }) {
-  const line = (list, n) => ofDay(list, day).replace('{n}', n).replace('{wd}', WEEKDAYS[weekday]).replace('{The}', THE[work]);
+/**
+ * La ligne sous l'objectif du jour ; '' quand il n'y a rien à dire : la jauge suffit. day : aujourd'hui.
+ * idleDays : jours depuis la dernière page ; missed : combien étaient des jours d'écriture. Qui écrit le mardi et le samedi n'a
+ * rien manqué un vendredi. back : « On reprend lundi. », un jour de repos.
+ */
+export function todayLine({ done, goal, restDay, back = '', idleDays, missed = 0, streak, hasDeadline, day }) {
+  const line = (list, n) => ofDay(list, day).replace('{n}', n).replace('{The}', THE[work]);
   if (moment.stage === 'relecture') return line(DAY_LINES.relecture);          // tout est écrit : on ne demande plus de pages
   if (done > 0 && done >= goal) return reachedLine(day);
-  if (restDay) return line(DAY_LINES.rest);
-  if (idleDays >= 14) return line(DAY_LINES.long, idleDays);
-  if (idleDays >= 4) return line(DAY_LINES.gone, idleDays);
+  if (restDay) return `${back ? `${back} ` : ''}${line(DAY_LINES.rest)}`;
+  if (missed >= 3) return line(idleDays >= 14 ? DAY_LINES.long : DAY_LINES.gone, idleDays);
   if (streak >= 5) return line(DAY_LINES.streak, streak);
   if (hasDeadline && !(done > 0)) return `Objectif calculé pour ${wordsFor(work).dl.keep}.`;
   return moment.stage === 'depart' && !(done > 0) ? line(DAY_LINES.depart) : '';
@@ -201,7 +203,7 @@ export function prognosisMoods(c) {
   if (c.paused) return ['paused'];
   if (c.basis === 'early') return ['early'];
   if (!c.hasEnd) return ['none'];
-  // Le jour où l'on a écrit, on fête : pas de remarque sur le retard
+  // Le jour où l'on a écrit, on fête : pas de remarque sur la date
   const happy = c.gainToday > 0;
   const moods = happy ? ['gain'] : [];
   if (c.daysToEnd != null && c.daysToEnd <= 30) moods.push('soon');

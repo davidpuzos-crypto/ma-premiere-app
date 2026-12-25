@@ -24,13 +24,16 @@ const sayDay = (k, today = todayKey()) => frDate(k, { weekday: 'long', day: 'num
 /** « le jour même », « une semaine avant », « 10 jours avant ». */
 const sayMargin = n => (n === 0 ? 'le jour même' : n === 1 ? 'la veille' : n === 7 ? 'une semaine avant' : n === 56 ? '2 mois avant' : n % 7 ? `${n} jours avant` : `${n / 7} semaines avant`);
 
+const FEW = 0.45;        // en dessous, un jour ne demande pas même une demi-page : on en écrit une, moins souvent
+
 /**
  * Ce qu'il faut tenir, ramené à la journée : ['1,4', 'page par jour d\'écriture'], ou ['une demi-page', '2 jours sur 5']
  * quand la part de chaque jour serait trop petite pour vouloir dire quelque chose ; ou ['une demi-page', 'toutes les 3 semaines'].
  * À un jour près, « par jour » se dit mieux que « 6 jours sur 7 ». days : jours d'écriture par semaine.
  */
 export function dayPace(perDay, perWeek, days, fmt1) {
-  if (perDay >= 0.45) return [fmt1(perDay), `${Math.round(perDay * 10) / 10 >= 2 ? 'pages' : 'page'} par jour d'écriture`];
+  if (perDay >= FEW && fmt1(perDay) === fmt1(0.5)) return ['une demi-page', 'par jour d\'écriture'];
+  if (perDay >= FEW) return [fmt1(perDay), `${Math.round(perDay * 10) / 10 >= 2 ? 'pages' : 'page'} par jour d'écriture`];
   const times = Math.max(1, Math.ceil((perWeek || 0) * 2 - 0.05));
   const weeks = perWeek > 0 ? Math.round(0.5 / perWeek) : 1;
   if (weeks > 1) return ['une demi-page', `toutes les ${weeks}${NB}semaines`];
@@ -38,21 +41,33 @@ export function dayPace(perDay, perWeek, days, fmt1) {
 }
 
 /**
- * Ce que change au rythme un plan plus long ou plus court : « Il en faut 3,8 par jour au lieu de 3,2. »
- * was, now : { perDay, perWeek } avant et maintenant, vides quand il n'y a pas de date, ou plus rien à écrire. '' si rien ne change.
+ * Ce que change au rythme un plan plus long, une pause ou un jour d'écriture de plus : « Il faut 1,2 page par jour d'écriture au
+ * lieu de 1. » ; et, là où l'on vient de parler de pages (short), « Il en faut 1,2 par jour au lieu de 1. »
+ * was, now : { perDay, perWeek, days } avant et maintenant, vides quand il n'y a pas de date, ou plus rien à écrire. days : les jours
+ * d'écriture par semaine, s'ils ont changé entre-temps. « Une demi-page » par jour peut cacher un vrai écart : il se dit alors en
+ * semaines. '' si rien ne change à l'écran.
  */
-export function paceShift(was, now, days, fmt1) {
+export function paceShift(was, now, days, fmt1, { short = false, must = 'Il faut' } = {}) {
   if (!(now.perDay > 0)) return '';
-  const [n, rest] = dayPace(now.perDay, now.perWeek, days, fmt1);
-  const small = p => p.perDay < 0.45;
-  if (!(was.perDay > 0)) return small(now) ? `Il faut ${n} ${rest}.` : `Il en faut ${n} par jour.`;
-  const [n0, rest0] = dayPace(was.perDay, was.perWeek, days, fmt1);
-  if (n === n0 && rest === rest0) return '';
-  if (!small(now) && !small(was)) return `Il en faut ${n} par jour au lieu de ${n0}.`;
-  // En dessous d'une demi-page par jour, on compte en demi-pages : « une demi-page 3 jours sur 5 au lieu de 2 »
-  const times = s => (/^\d/.test(s) ? parseInt(s, 10) : 0);
-  if (small(now) && small(was)) return `Il faut ${n} ${rest} au lieu ${times(rest) && times(rest0) ? `de ${times(rest0)}` : `d'une ${rest0}`}.`;
-  return small(was) ? `Il en faut ${n} par jour au lieu d'${n0} ${rest0}.` : `Il faut ${n} ${rest} au lieu de ${n0} par jour.`;
+  const [n, rest] = dayPace(now.perDay, now.perWeek, now.days || days, fmt1);
+  if (!(was.perDay > 0)) return `${must} ${n} ${rest}.`;
+  const [n0, rest0] = dayPace(was.perDay, was.perWeek, was.days || days, fmt1);
+  if (n === n0 && rest.split(' sur')[0] === rest0.split(' sur')[0]) {               // le même nombre à l'écran, à la journée
+    const [w0, w] = [was.perWeek || 0, now.perWeek || 0];
+    if (!w0 || Math.abs(w - w0) < Math.max(0.25, w0 / 10)) return '';
+    return short ? `Il en faut ${fmt1(w)} par semaine au lieu de ${fmt1(w0)}.`
+      : `${must} ${fmt1(w)} ${Math.round(w * 10) / 10 >= 2 ? 'pages' : 'page'} par semaine au lieu de ${fmt1(w0)}.`;
+  }
+  const few = p => p.perDay < FEW;
+  if (n === n0) {
+    // Une demi-page dans les deux cas : c'est le nombre de jours qui change, « 3 jours sur 5 au lieu de 2 »
+    const times = s => (/^\d/.test(s) ? parseInt(s, 10) : 0);
+    return `${must} ${n} ${rest} au lieu ${times(rest0) ? `de ${times(rest) ? times(rest0) : rest0}` : `d'une ${rest0}`}.`;
+  }
+  if (short && !few(now)) return `Il en faut ${fmt1(now.perDay)} par jour au lieu ${few(was) ? `d'${n0} ${rest0}` : `de ${fmt1(was.perDay)}`}.`;
+  const before = few(now) !== few(was) ? (few(was) ? `d'${n0} ${rest0}` : `de ${fmt1(was.perDay)} page par jour`)
+    : /^\d/.test(n0) ? `de ${n0}${/^\d/.test(n) ? '' : ' page'}` : `d'${n0}`;
+  return `${must} ${n} ${rest} au lieu ${before}.`;
 }
 
 /**
@@ -174,7 +189,9 @@ export function createDue(ctx) {
     const [n, rest] = dayPace(p.perDay, p.perWeek, d.writingDays.length, fmt1);
     const pages = Math.round(p.pages * 10) / 10;
     let html = `<p class="due-n"><b>${esc(cap(n))}</b> ${esc(typo(rest))}</p>
-      <p>${esc(typo(`${fmt1(pages)}${NB}page${pages >= 2 ? 's' : ''} à écrire, ${p.days}${NB}jour${p.days > 1 ? 's' : ''} d'écriture d'ici là.`))}</p>`;
+      <p>${esc(typo(p.begun
+        ? `Ce matin, il restait ${fmt1(pages)}${NB}page${pages >= 2 ? 's' : ''} et ${p.days}${NB}jour${p.days > 1 ? 's' : ''} d'écriture.`
+        : `${fmt1(pages)}${NB}page${pages >= 2 ? 's' : ''} à écrire, ${p.days}${NB}jour${p.days > 1 ? 's' : ''} d'écriture d'ici là.`))}</p>`;
     if (p.perDay > STEEP) {
       html += p.tip ? `<p class="due-tip"><button type="button" class="link-btn" data-du="tip">${esc(typo(p.tip.day !== undefined
         ? `Ajouter le ${WD_NAMES[p.tip.day]} : ${fmt1(p.tip.perDay)} par jour`
@@ -292,7 +309,7 @@ export function createDue(ctx) {
   let ways = null;
   const perWeek = n => `${fmt1(n)}${NB}page${Math.round(n * 10) / 10 >= 2 ? 's' : ''} par semaine`;
   /** Ce que l'on écrit, sans le juger. */
-  const sayReal = ({ real, sure }) => (!(real > 0) ? '' : sure ? `Vous écrivez ${perWeek(real)} en ce moment.` : `Jusqu'ici, vous écrivez ${perWeek(real)} en moyenne.`);
+  const sayReal = ({ real, month }) => (!(real > 0) ? '' : `Vous écrivez ${perWeek(real)} en moyenne${month !== null && Math.abs(month - real) >= Math.max(0.2, real * 0.15) ? `, ${fmt1(month)} ces quatre dernières semaines` : ''}.`);
   const sayDue = (k, byMonth) => (byMonth ? sayDate(k, todayKey(), true) : `le ${sayDate(k, todayKey())}`);
 
   /** Garder la date, rendre plus tard, viser moins de pages : la même mesure partout, pour comparer d'un coup d'œil. */

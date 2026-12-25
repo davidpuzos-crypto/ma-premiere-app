@@ -240,6 +240,13 @@ export const PLAN_TEMPLATES = [
   ] },
 ];
 
+/* Une longueur se donne en pages, en mots ou en signes (espaces comprises) ; le Journal la tient en pages. Sans document à soi,
+   une page de mémoire en Times 12, interligne 1,5 : les 2 700 signes d'un texte collé (docx.js, SIGNS_PER_PAGE), soit 435 mots. */
+const PAGE = { pages: 1, mots: 435, signes: 2700 };
+export const UNITS = Object.keys(PAGE);
+/** Combien de cette unité tient sur une page. words : les mots d'une page du document suivi, quand on les connaît. */
+export const perPage = (unit, words = 0) => (words && unit !== 'pages' ? Math.round((words * PAGE[unit]) / PAGE.mots) : PAGE[unit]);
+
 /* Combien de pages en tout, quand personne ne l'a dit : la longueur courante du type d'écrit. */
 const USUAL_PAGES = { these: 300, memoire: 100, rapport: 30, livre: 240, autre: 40 };
 /** Un total plausible : la longueur courante, ou un peu plus que ce qui est déjà écrit si on l'a presque atteinte. */

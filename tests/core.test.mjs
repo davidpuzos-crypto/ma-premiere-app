@@ -55,87 +55,85 @@ assert.equal(C.streak(st, '2026-11-25').count, 6);
   assert.deepEqual(['2026-12-25', '2026-12-26', '2027-01-02'].map(k => C.dayExpected(s, k)), [true, false, true], 'le samedi coché le dimanche ne reproche pas la veille');
 }
 
-// Rythme
-const p1 = C.pace({ trackedSince: '2026-11-20', startDate: '2026-01-01', activity: { '2026-11-21': 5 } }, '2026-11-25', 100);
-assert.equal(p1.basis, 'average'); // moins de 14 jours de suivi, on écrivait déjà avant
-assert.ok(Math.abs(p1.average - 100 / 329) < 1e-9);
-// Nouvel inscrit avec 100 pages déjà écrites : elles ne gonflent pas le rythme
-const p0 = C.pace({ trackedSince: '2026-11-25', startDate: null, activity: {} }, '2026-11-25', 100);
-assert.equal(p0.basis, 'none');
-assert.equal(p0.forecast, 0);
-// Date de début = jour de l'inscription : pas de moyenne absurde (100 pages en 1 jour)
-const p0b = C.pace({ trackedSince: '2026-11-25', startDate: '2026-11-25', activity: {} }, '2026-11-25', 100);
-assert.equal(p0b.forecast, 0);
-// Premiers jours : estimation provisoire sur les pages notées
-const pe = C.pace({ trackedSince: '2026-11-23', startDate: null, activity: { '2026-11-23': 2, '2026-11-25': 1 } }, '2026-11-25', 103);
-assert.equal(pe.basis, 'early');
-assert.ok(Math.abs(pe.forecast - 1) < 0.01, '3 pages en 3 jours : ' + pe.forecast);
-// Deux mois de suivi : le rythme est une moyenne où les dernières semaines pèsent le plus. 28 pages en quatre semaines
-// après un mois sans rien : 7 pages par semaine sur le mois, 3,5 sur les deux mois ; on retient 3,5 (et non 7).
-const p2 = C.pace({ trackedSince: '2026-10-01', startDate: '2026-01-01', activity: { '2026-11-21': 14, '2026-11-01': 14 } }, '2026-11-25', 100);
-assert.equal(p2.basis, 'recent');
-assert.equal(p2.recentWindow, 28);
-assert.equal(p2.recent, 1, 'moyenne brute des 28 derniers jours : 28 pages');
-assert.ok(p2.forecast * 7 > 3.3 && p2.forecast * 7 < 3.7, 'rythme retenu : ' + p2.forecast * 7);
+// Rythme : la moyenne des dernières semaines finies, qu'on peut refaire soi-même sur les barres
+const weekly = (monday, list, day = 2) => Object.fromEntries(list.map((n, i) => [C.addDays(monday, 7 * i + day), n]).filter(x => x[1]));
+const upTo = (s, k) => ({ ...s, activity: Object.fromEntries(Object.entries(s.activity).filter(([d]) => d <= k)) });
+const perWeek = (s, k, written = 0) => Math.round(C.pace(upTo(s, k), k, written).forecast * 7000) / 1000;
 {
-  // Pas d'à-coup : la page écrite il y a quatre semaines s'efface en douceur, elle ne « sort » pas d'une fenêtre
-  const st = { trackedSince: '2026-06-01', activity: { '2026-10-27': 7, '2026-11-10': 7 } };
-  const v = d => C.pace(st, d, 0).forecast * 7;
-  const drop = v('2026-11-24') - v('2026-11-25');
-  assert.ok(drop > 0 && drop < 0.05, 'un jour sans écrire : le rythme baisse à peine (' + drop + ')');
-  assert.ok(Math.abs((v('2026-11-23') - v('2026-11-24')) - drop) < 0.01, 'et pas plus le jour où la page a vingt-huit jours');
-  // Une page aujourd'hui : le rythme monte, sans bondir
-  const up = C.pace({ ...st, activity: { ...st.activity, '2026-11-25': 1 } }, '2026-11-25', 0).forecast * 7 - v('2026-11-25');
-  assert.ok(up > 0.04 && up < 0.15, 'une page de plus : +' + up + ' page par semaine');
-  // La journée n'est pas finie : elle ne fait pas baisser le rythme, qu'on n'ait rien écrit ce matin ou une demi-page à midi
-  const daily = { trackedSince: '2026-11-02', writingDays: [1, 2, 3, 4, 5], activity: {} };
-  for (let k = '2026-11-02'; k < '2026-11-25'; k = C.addDays(k, 1)) if (![0, 6].includes(C.weekday(k))) daily.activity[k] = 1;
-  const noon = n => C.pace({ ...daily, activity: { ...daily.activity, '2026-11-25': n } }, '2026-11-25', 0).forecast * 7;
-  assert.deepEqual([0, 0.5, 1].map(n => Math.round(noon(n) * 1000) / 1000), [5, 5, 5]);
-  assert.ok(noon(2) > 5.2);
-  // Une page par jour du lundi au vendredi, deux le samedi seulement : le même rythme tous les jours de la semaine, dès la deuxième
-  const pace7 = (s, k) => Math.round(C.pace(s, k, 0).forecast * 700) / 100;
-  const sat = { trackedSince: '2026-11-02', writingDays: [6], activity: { '2026-11-07': 2, '2026-11-14': 2, '2026-11-21': 2, '2026-11-28': 2, '2026-12-05': 2 } };
-  assert.deepEqual(['2026-11-20', '2026-11-21', '2026-11-22', '2026-11-25', '2026-11-28', '2026-12-04', '2026-12-11'].map(k => pace7({ ...sat, activity: Object.fromEntries(Object.entries(sat.activity).filter(([d]) => d <= k)) }, k)), Array(7).fill(2));
-  assert.deepEqual(['2026-11-20', '2026-11-22', '2026-11-23'].map(k => pace7({ ...daily, activity: Object.fromEntries(Object.entries(daily.activity).filter(([d]) => d <= k)) }, k)), [5, 5, 5]);
-  assert.ok(pace7(sat, '2026-12-13') < 1.75, 'un samedi sauté se voit le lendemain, pas avant');
-  // Six semaines de terrain déclarées : ni pages ni jours, le rythme d'avant reste le rythme
-  const before = v('2026-11-25');
-  const paused = C.pace({ ...st, pauses: [{ from: '2026-11-26', to: '2027-01-06', kind: 'terrain' }] }, '2027-01-06', 0).forecast * 7;
-  const idle = C.pace(st, '2027-01-06', 0).forecast * 7;
-  assert.ok(Math.abs(paused - before) < 0.02, 'pendant une période sans rédaction, le rythme ne s\'effondre pas : ' + paused + ' contre ' + before);
-  assert.ok(idle < before * 0.85, 'sans période déclarée, six semaines sans écrire le font baisser : ' + idle);
-  // Peu de pages (14 en six mois) : la mémoire est longue, pour qu'une page ne fasse pas tout basculer
-  const sparse = C.pace(st, '2026-11-25', 0);
-  assert.equal(sparse.half, 224);
-  assert.ok(sparse.pages > 10 && sparse.pages < 14, 'pages en mémoire : ' + sparse.pages);
-  // Rédaction dense (six pages par semaine depuis juin) : mémoire courte et réactive
-  const act = {};
-  for (let k = '2026-06-01'; k <= '2026-11-25'; k = C.addDays(k, 1)) if ([1, 3, 5].includes(C.weekday(k))) act[k] = 2;
-  const dense = { trackedSince: '2026-06-01', activity: act };
-  const d0 = C.pace(dense, '2026-11-25', 0);
-  assert.equal(d0.half, 56);
-  assert.ok(d0.pages > 55, 'une soixantaine de pages en mémoire : ' + d0.pages);
-  assert.ok(Math.abs(d0.forecast * 7 - 6) < 0.2, 'six pages par semaine : ' + d0.forecast * 7);
-  const d6 = C.pace(dense, '2027-01-06', 0);
-  assert.ok(d6.forecast < d0.forecast * 0.65, 'six semaines sans écrire : le rythme d\'une rédaction dense baisse franchement');
-  // Entre les deux, la mémoire s'ajuste sans à-coup : une demi-page de plus ne déplace pas le rythme de plus de 3 %
-  const mid = {};
-  for (let k = '2026-06-01'; k <= '2026-11-25'; k = C.addDays(k, 1)) if (C.weekday(k) === 3) mid[k] = 2.5;
-  const m0 = C.pace({ trackedSince: '2026-06-01', activity: mid }, '2026-11-25', 0);
-  assert.ok(m0.half > 56 && m0.half < 224, 'demi-vie intermédiaire : ' + m0.half);
-  assert.ok(Math.abs(m0.pages - 30) < 0.5, 'trente pages en mémoire : ' + m0.pages);
+  const all = [1, 2, 3, 4, 5];
+  // Mercredi 25 novembre 2026 : neuf pages par semaine tout l'été, puis trois pendant les douze dernières semaines finies
+  const st = { trackedSince: '2026-06-01', writingDays: all, activity: weekly('2026-06-01', [...Array(13).fill(9), ...Array(12).fill(3)]) };
+  const p = C.pace(st, '2026-11-25', 0);
+  assert.deepEqual([p.basis, p.forecast * 7, p.weeks, p.pages, p.live, p.now, p.ready], ['recent', 3, 12, 36, false, 0, ''], 'trente-six pages en douze semaines : trois par semaine');
+  // Le même toute la semaine, qu'on ait écrit ou non : il ne baisse pas parce qu'on est mardi
+  const days = Array.from({ length: 7 }, (_, i) => C.addDays('2026-11-23', i));
+  assert.deepEqual(days.map(k => perWeek(st, k)), Array(7).fill(3));
+  assert.deepEqual(days.map(k => perWeek({ ...st, activity: { ...st.activity, '2026-11-24': 2 } }, k)), Array(7).fill(3), 'une semaine en dessous de la moyenne attend lundi pour compter');
+  // Une bonne semaine le relève aussitôt, et rien ne saute le lundi suivant
+  const good = { ...st, activity: { ...st.activity, '2026-11-24': 5 } };
+  assert.deepEqual([perWeek(good, '2026-11-23'), perWeek(good, '2026-11-24'), perWeek(good, '2026-11-29'), perWeek(good, '2026-11-30')], [3, 3.167, 3.167, 3.167]);
+  assert.equal(C.pace(good, '2026-11-25', 0).live, true, 'celle-ci comprise');
+  // Une semaine sans une page : trois pages de moins sur les douze semaines, à partir de lundi
+  assert.equal(perWeek(st, '2026-11-30'), 2.75);
+
+  // Peu de pages : on remonte plus loin que douze semaines, et de moins en moins à mesure qu'on écrit
+  const few = n => { const x = C.pace({ trackedSince: '2026-01-05', writingDays: all, activity: weekly('2026-01-05', Array.from({ length: 46 }, (_, i) => (i % 2 ? n : 0))) }, '2026-11-25', 0); return [x.weeks, Math.round(x.forecast * 70) / 10]; };
+  assert.deepEqual([few(4), few(1.5), few(1), few(0.5)], [[12, 2], [15, 0.8], [23, 0.5], [26, 0.3]]);
+  // Une page de plus ne fait jamais tout basculer : au plus un dixième
   for (let extra = 0.5; extra <= 6; extra += 0.5) {
-    const a0 = C.pace({ trackedSince: '2026-06-01', activity: { ...mid, '2026-11-24': extra - 0.5 } }, '2026-11-25', 0).forecast;
-    const a1 = C.pace({ trackedSince: '2026-06-01', activity: { ...mid, '2026-11-24': extra } }, '2026-11-25', 0).forecast;
-    assert.ok(a1 > a0 && a1 / a0 < 1.03, `de ${extra - 0.5} à ${extra} page : ${a0 * 7} puis ${a1 * 7}`);
+    const at = x => C.pace({ trackedSince: '2026-06-01', writingDays: all, activity: { ...weekly('2026-06-01', Array.from({ length: 25 }, (_, i) => (i % 2 ? 2 : 0))), '2026-11-20': x } }, '2026-11-25', 0).forecast;
+    assert.ok(at(extra) > at(extra - 0.5) && at(extra) / at(extra - 0.5) < 1.1, `de ${extra - 0.5} à ${extra} page : ${at(extra - 0.5) * 7} puis ${at(extra) * 7}`);
   }
-  // Rythme d'avant le suivi (100 pages en un an) : point de départ, qui s'efface à mesure que le suivi dit autre chose
-  const prior = d => C.pace({ trackedSince: '2026-11-01', startDate: '2025-11-01', activity: {} }, d, 100);
-  assert.equal(prior('2026-11-03').basis, 'average');
-  assert.ok(Math.abs(prior('2026-11-03').forecast * 7 - 1.77) < 0.2, 'au début : le rythme moyen, ' + prior('2026-11-03').forecast * 7);
-  assert.ok(prior('2027-02-01').forecast * 7 < 0.4, 'trois mois sans une page notée : il ne reste presque rien du rythme d\'avant');
-  assert.equal(prior('2027-02-01').basis, 'recent');
+
+  // Six semaines de terrain déclarées : ni pages ni jours, le rythme d'avant reste le rythme ; sans les déclarer, il baisse
+  const away = { ...st, pauses: [{ from: '2026-11-23', to: '2027-01-03', kind: 'terrain' }] };
+  assert.deepEqual(['2026-11-25', '2026-12-16', '2027-01-04'].map(k => perWeek(away, k)), [3, 3, 3]);
+  assert.equal(perWeek(st, '2027-01-04'), 1.5);
+  assert.equal(C.pace(away, '2026-12-16', 0).share, 0, 'rien n\'est attendu de cette semaine-là');
+
+  // Deux pages le samedi seulement, une page du lundi au vendredi : le même rythme tous les jours, dès qu'on a le recul
+  const sat = { trackedSince: '2026-11-02', writingDays: [6], activity: weekly('2026-11-02', [2, 2, 2, 2, 2], 5) };
+  assert.deepEqual(['2026-11-16', '2026-11-20', '2026-11-21', '2026-11-22', '2026-11-25', '2026-11-28', '2026-12-04', '2026-12-13'].map(k => perWeek(sat, k)), Array(8).fill(2));
+  assert.ok(perWeek(sat, '2026-12-14') < 1.75, 'un samedi sauté se voit le lundi, pas avant');
+  assert.equal(perWeek({ ...sat, pauses: [{ from: '2026-11-23', to: '2026-11-27', kind: 'conges' }] }, '2026-12-04'), 2, 'absent du lundi au vendredi, présent le samedi : la semaine compte entière');
+  assert.equal(perWeek({ ...sat, activity: { ...sat.activity, '2026-11-28': 0 }, pauses: [{ from: '2026-11-28', to: '2026-11-29', kind: 'conges' }] }, '2026-12-04'), 2, 'absent ce samedi-là : elle ne compte pas');
+  const daily = { trackedSince: '2026-11-02', writingDays: all, activity: {} };
+  for (let k = '2026-11-02'; k < '2026-11-28'; k = C.addDays(k, 1)) if (![0, 6].includes(C.weekday(k))) daily.activity[k] = 1;
+  assert.deepEqual(['2026-11-17', '2026-11-18', '2026-11-21', '2026-11-23', '2026-11-27', '2026-11-29'].map(k => perWeek(daily, k)), Array(6).fill(5));
+
+  // Les premiers jours : ni rythme, ni date ; et l'on sait quel lundi ils arriveront, entre onze et dix-sept jours plus tard
+  const first = days.map(d => C.pace({ trackedSince: d, writingDays: all, activity: { [d]: 1 } }, d, 1));
+  assert.deepEqual([...new Set(first.map(x => x.basis))], ['early']);
+  assert.deepEqual(first.map(x => x.ready), ['2026-12-07', '2026-12-07', '2026-12-07', '2026-12-07', '2026-12-14', '2026-12-14', '2026-12-14']);
+  days.forEach((d, i) => {
+    const s = { trackedSince: d, writingDays: all, activity: { [d]: 1 } };
+    const on = k => C.pace(s, k, 1);
+    assert.deepEqual([on(C.addDays(first[i].ready, -1)).basis, on(C.addDays(first[i].ready, -1)).ready, on(first[i].ready).basis, on(first[i].ready).ready], ['early', first[i].ready, 'recent', ''], 'le jour dit, ni avant ni après : ' + d);
+  });
+  assert.equal(C.pace({ trackedSince: '2026-11-23', writingDays: all, pauses: [{ from: '2026-11-30', to: '2026-12-13', kind: 'conges' }], activity: { '2026-11-23': 1 } }, '2026-11-25', 1).ready, '2026-12-21', 'deux semaines de congés le repoussent d\'autant');
+
+  // Rien noté depuis le début du suivi : rien à dire, même après trois semaines
+  const none = C.pace({ trackedSince: '2026-11-02', writingDays: all, activity: {} }, '2026-11-25', 100);
+  assert.deepEqual([none.basis, none.forecast, none.ready], ['none', 0, '']);
+  // Nouvel inscrit avec 100 pages déjà écrites : elles ne gonflent pas le rythme
+  const p0 = C.pace({ trackedSince: '2026-11-25', startDate: null, activity: {} }, '2026-11-25', 100);
+  assert.deepEqual([p0.basis, p0.forecast], ['none', 0]);
+  // Date de début = jour de l'inscription : pas de moyenne absurde (100 pages en 1 jour)
+  assert.equal(C.pace({ trackedSince: '2026-11-25', startDate: '2026-11-25', activity: {} }, '2026-11-25', 100).forecast, 0);
+  // On écrivait déjà avant : la moyenne depuis la date de début sert en attendant, comptée jusqu'à dimanche, puis s'efface
+  const prior = { trackedSince: '2026-11-20', startDate: '2026-01-01', writingDays: all, activity: { '2026-11-20': 5 } };
+  const p1 = C.pace(prior, '2026-11-25', 100);
+  assert.equal(p1.basis, 'average');
+  assert.ok(Math.abs(p1.forecast - 100 / C.diffDays('2026-01-01', '2026-11-23')) < 1e-9);
+  assert.equal(new Set(days.map(k => C.pace(prior, k, 100).forecast)).size, 1, 'la même toute la semaine');
+  assert.ok(C.pace({ ...prior, activity: { ...prior.activity, '2026-11-24': 6 } }, '2026-11-25', 106).forecast > p1.forecast, 'une bonne semaine la relève');
+  assert.deepEqual(['2026-12-06', '2026-12-07'].map(k => C.pace(prior, k, 100).basis), ['average', 'recent']);
+  // Plus rien d'écrit depuis : la moyenne des débuts, faute de mieux
+  assert.equal(C.pace({ ...prior, activity: {} }, '2027-02-01', 100).basis, 'average');
+
+  // Les quatre dernières semaines, jour pour jour, sans les jours de pause
+  assert.deepEqual([p.month.pages, p.month.rate, p.month.days], [9, 2.25, 28], 'trois mercredis à trois pages : celui d\'aujourd\'hui n\'est pas écrit');
+  assert.deepEqual([C.pace(away, '2026-11-29', 0).month.days, C.pace(away, '2026-12-25', 0).month], [21, null]);
 }
 
 // 100 % veut dire « tout est écrit »
@@ -145,15 +143,15 @@ assert.deepEqual([[0, 0], [0, 80], [40, 80], [79.6, 80], [79.96, 80], [80, 80], 
 const fc = C.forecast({ trackedSince: '2026-10-01', startDate: '2026-01-01', activity: { '2026-11-21': 14, '2026-11-01': 14 }, deadline: '2027-01-15', dueFrom: '2026-11-25', marginDays: 14, writingDays: [1,2,3,4,5] }, { total: 150, written: 100 }, '2026-11-25');
 assert.equal(fc.writingEnd, '2027-01-01');
 assert.equal(fc.daysLeft, 38);
-assert.equal(fc.projectedEnd, '2027-03-03', '50 pages à 3,6 pages par semaine : quatre-vingt-dix-huit jours');
-assert.equal(fc.status, 'behind');
-assert.equal(fc.margin, -61);
-assert.ok(Math.abs(fc.velocity - 3.5) < 0.1);
+// 28 pages en sept semaines, plus les quatre premiers jours : 3,7 par semaine. Celle-ci en donnera autant, et il faudra ensuite douze semaines et demie
+assert.ok(Math.abs(fc.velocity - 28 / (7 + 4 / 7)) < 1e-9);
+assert.equal(fc.projectedEnd, C.addDays('2026-11-29', Math.ceil((50 - fc.velocity) / fc.velocity * 7)));
+assert.equal(fc.projectedEnd, '2027-02-25');
+assert.deepEqual([fc.status, fc.margin, fc.slack, fc.late], ['behind', -55, -41, true]);
 assert.ok(Math.abs(fc.perWeek - 50 / 28 * 5) < 0.01, 'à tenir : 50 pages en 28 jours d\'écriture, cinq par semaine');
 assert.ok(Math.abs(fc.missing - Math.max(0, fc.need - fc.velocity)) < 0.06 && fc.missing > 3, 'ce qu\'il manque par semaine pour arriver à l\'heure : ' + fc.missing);
-assert.ok(fc.trend > 2, 'on accélère : il y a quatre semaines le rythme était bien plus bas (' + fc.trend + ')');
 assert.equal(fc.gainToday, 0, 'rien écrit aujourd\'hui');
-assert.ok(fc.gainPerPage >= 3 && fc.gainPerPage <= 8, 'une page de plus aujourd\'hui avance la fin de quelques jours : ' + fc.gainPerPage);
+assert.deepEqual([Math.round(fc.toKeep * 10) / 10, fc.gainPerPage], [3.7, 0], 'il faut d\'abord que la semaine vaille les autres : une page de plus ne déplace pas encore la date');
 assert.equal(fc.writingDaysLeft, C.countWritingDays('2026-11-25', '2027-01-01', [1,2,3,4,5]));
 assert.equal(fc.dailyGoal, Math.round(50 / fc.writingDaysLeft * 10) / 10, 'l\'objectif du jour est le rythme à tenir, au dixième');
 {
@@ -161,10 +159,9 @@ assert.equal(fc.dailyGoal, Math.round(50 / fc.writingDaysLeft * 10) / 10, 'l\'ob
   const base = { trackedSince: '2026-11-20', activity: {}, deadline: '2026-12-31', dueFrom: '2026-11-25', marginDays: 0, writingDays: [1, 2, 3, 4, 5] };
   const goal = (written, day) => C.forecast({ ...base, activity: { '2026-11-25': day } }, { total: 60, written: 20 + written }, '2026-11-25').dailyGoal;
   assert.deepEqual([goal(0, 0), goal(1, 1), goal(2.4, 2.4)], [1.5, 1.5, 1.5], '40 pages, 27 jours');
-  // Un jour où l'on n'écrit pas d'habitude, le nombre ne bouge pas non plus ; tout ce qui est écrit allège la semaine d'après
+  // Les pages d'un jour où l'on n'attendait rien allègent aussitôt les suivants
   const off = (day, on) => C.forecast({ ...base, activity: { '2026-11-28': day } }, { total: 60, written: 20 + day }, on).perWritingDay;
-  assert.equal(off(5, '2026-11-28'), off(0, '2026-11-28'), 'le samedi même');
-  assert.ok(off(5, '2026-11-30') < off(0, '2026-11-30') - 0.19, 'le lundi : ' + off(5, '2026-11-30'));
+  assert.deepEqual([off(0, '2026-11-28'), off(5, '2026-11-28'), off(0, '2026-11-30'), off(5, '2026-11-30')], [40 / 24, 35 / 24, 40 / 24, 35 / 24], 'dès le samedi, et le lundi pareil');
   // Très peu par jour : une demi-page, moins souvent
   assert.equal(C.forecast({ ...base, deadline: '2027-12-31' }, { total: 60, written: 20 }, '2026-11-25').dailyGoal, 0.5);
 }
@@ -231,12 +228,13 @@ assert.equal(fc.dailyGoal, Math.round(50 / fc.writingDaysLeft * 10) / 10, 'l\'ob
   assert.deepEqual([C.duePlan(s, { total: 0, written: 0 }, '2026-11-25').is, C.duePlan(s, { total: 80, written: 80 }, '2026-11-25').is], ['empty', 'done']);
 }
 {
-  // Trois pages aujourd'hui : la fin avance d'autant de jours que le dit « gainToday »
+  // Ce que la journée fait gagner : rien tant que la semaine ne vaut pas les autres, puis autant de jours que le dit « gainToday »
   const base = { trackedSince: '2026-10-01', activity: { '2026-11-21': 14, '2026-11-01': 14 } };
-  const f0 = C.forecast(base, { total: 150, written: 100 }, '2026-11-25');
-  const f3 = C.forecast({ ...base, activity: { ...base.activity, '2026-11-25': 3 } }, { total: 150, written: 103 }, '2026-11-25');
-  assert.equal(f3.gainToday, C.diffDays(f3.projectedEnd, f0.projectedEnd));
-  assert.ok(f3.gainToday >= 10, 'trois pages : ' + f3.gainToday + ' jours gagnés');
+  const today = pages => C.forecast({ ...base, activity: { ...base.activity, '2026-11-25': pages } }, { total: 150, written: 100 + pages }, '2026-11-25');
+  const f0 = today(0);
+  for (const n of [1, 3, 3.6, 4, 6, 14]) assert.equal(today(n).gainToday, C.diffDays(today(n).projectedEnd, f0.projectedEnd), n + ' pages');
+  assert.deepEqual([1, 3, 3.6].map(n => [today(n).gainToday, Math.round(today(n).toKeep * 10) / 10]), [[0, 2.7], [0, 0.7], [0, 0.1]]);
+  assert.ok(today(6).gainToday > 5 && today(14).gainToday > 30 && today(14).toKeep === 0, `six pages : ${today(6).gainToday} jours, quatorze : ${today(14).gainToday}`);
   // Sans échéance : un pronostic quand même, sans verdict
   assert.deepEqual([f0.status, f0.perWeek, f0.missing, !!f0.projectedEnd], ['none', null, 0, true]);
   // Rythme infime : pas de date dans un siècle
@@ -253,7 +251,7 @@ assert.equal(fc.dailyGoal, Math.round(50 / fc.writingDaysLeft * 10) / 10, 'l\'ob
   assert.deepEqual([w(0), w(1), w(5), w(13)], ['moins d\'un jour', '1 jour', '5 jours', '13 jours']);
   assert.deepEqual([w(14), w(20), w(59)], ['2 semaines', '3 semaines', '8 semaines']);
   assert.deepEqual([w(60), w(423), w(700)], ['2 mois', '14 mois', '23 mois']);
-  assert.deepEqual([w(731), w(900), w(1100), w(1500)], ['2 ans', '2 ans et demi', '3 ans', '4 ans']);
+  assert.deepEqual([w(731), w(820), w(900), w(1100), w(1300), w(1500)], ['2 ans', '27 mois', '30 mois', '3 ans', '3 ans et demi', '4 ans']);
   // La période sans rédaction en cours est signalée
   const st = { trackedSince: '2026-06-01', activity: { '2026-11-10': 7 }, pauses: [{ from: '2026-11-20', to: '2026-12-05', kind: 'terrain' }] };
   assert.equal(C.forecast(st, { total: 100, written: 20 }, '2026-11-25').pause.kind, 'terrain');
@@ -275,10 +273,8 @@ assert.equal(fcOver.status, 'overdue');
   assert.deepEqual([early.pace.basis, early.status, early.projectedEnd, early.velocity, early.margin], ['early', 'nopace', null, 0, null], 'dix pages le quatrième jour ne font pas une prévision');
   assert.ok(Math.abs(early.perWeek - 2.8) < 0.01, 'mais on dit ce qu\'il faut tenir, 140 pages en cinquante semaines : ' + early.perWeek);
   assert.equal(C.forecast({ ...st(4, 10), deadline: null }, T, today).status, 'none');
-  assert.equal(C.forecast(st(13, 10), T, today).pace.basis, 'early', 'treize jours : pas encore');
-  assert.equal(C.forecast(st(14, 10), T, today).pace.basis, 'recent', 'deux semaines et quelques pages : oui');
-  assert.equal(C.forecast(st(14, 2), T, today).pace.basis, 'early', 'deux semaines, mais deux pages seulement');
-  assert.equal(C.forecast(st(28, 2), T, today).pace.basis, 'recent', 'un mois : on a le recul, même en écrivant peu');
+  // Le recul ne dépend que du temps écoulé : la réponse arrive le lundi annoncé, même à qui écrit peu
+  assert.deepEqual([13, 14].map(days => [10, 2].map(n => C.forecast(st(days, n), T, today).pace.basis)), [['early', 'early'], ['recent', 'recent']]);
   // Qui a donné sa date de début a déjà un rythme moyen
   assert.equal(C.forecast(st(4, 10, { startDate: '2026-03-01' }), { total: 150, written: 60 }, today).pace.basis, 'average');
   assert.equal(C.forecast(st(4, 10, { startDate: '2026-11-15' }), { total: 150, written: 60 }, today).pace.basis, 'early', 'commencé il y a dix jours : trop court pour une moyenne');
@@ -301,11 +297,76 @@ assert.equal(fcOver.status, 'overdue');
 // Le retard se dit par rapport à la date affichée ; mordre sur la relecture n'est pas être en retard
 {
   const today = '2026-11-25';
-  const base = { trackedSince: '2026-10-01', activity: { '2026-11-21': 14, '2026-11-01': 14 }, writingDays: [1, 2, 3, 4, 5] };   // fin estimée : 16 février 2027
+  const base = { trackedSince: '2026-10-01', activity: { '2026-11-21': 14, '2026-11-01': 14 }, writingDays: [1, 2, 3, 4, 5] };   // fin estimée : 25 février 2027
   const at = deadline => { const f = C.forecast({ ...base, deadline, marginDays: 14 }, { total: 150, written: 100 }, today); return [f.status, f.margin, f.slack, f.late]; };
-  assert.deepEqual(at('2027-04-05'), ['ontrack', 34, 48, false]);
-  assert.deepEqual(at('2027-02-26'), ['behind', -4, 10, false], 'à temps, avec dix jours pour relire au lieu de deux semaines');
-  assert.deepEqual(at('2027-01-29'), ['behind', -32, -18, true], 'deux semaines et demie de retard sur le dépôt, pas cinq');
+  assert.deepEqual(at('2027-04-05'), ['ontrack', 25, 39, false]);
+  assert.deepEqual(at('2027-03-07'), ['behind', -4, 10, false], 'à temps, avec dix jours pour relire au lieu de deux semaines');
+  assert.deepEqual(at('2027-01-29'), ['behind', -41, -27, true], 'près de quatre semaines après le dépôt, pas six');
+}
+// Au jour le jour : la date ne se refait que le lundi, et n'avance entre-temps que si l'on écrit plus que d'habitude
+{
+  const all = [1, 2, 3, 4, 5];
+  const T = 200;
+  const st = { trackedSince: '2026-06-01', writingDays: all, deadline: '2027-06-30', dueFrom: '2026-06-01', marginDays: 14, activity: weekly('2026-06-01', Array(25).fill(3)) };
+  const at = (k, more = {}, pauses = []) => { const s = upTo({ ...st, pauses, activity: { ...st.activity, ...more } }, k); return C.forecast(s, { total: T, written: 100 + sum(s) }, k); };
+  const sum = s => Object.values(s.activity).reduce((a, b) => a + b, 0) - 75;
+  const days = Array.from({ length: 8 }, (_, i) => C.addDays('2026-11-23', i));
+  const ends = (more, pauses) => days.map(k => at(k, more, pauses).projectedEnd);
+  // Rien cette semaine : cent pages à trois par semaine, dont celle-ci ; le lundi suivant, une semaine de plus et un rythme un peu plus bas
+  const idle = ends({});
+  assert.deepEqual(new Set(idle.slice(0, 7)), new Set([C.addDays('2026-11-29', Math.ceil(97 / 3 * 7))]));
+  assert.ok(C.diffDays(idle[6], idle[7]) > 7, 'le lundi : ' + idle[7]);
+  // Trois pages, comme d'habitude : la même date, lundi compris
+  assert.equal(new Set(ends({ '2026-11-24': 2, '2026-11-27': 1 })).size, 1);
+  // Cinq pages : la date avance le jour où la semaine dépasse les autres, et ne recule plus
+  const good = ends({ '2026-11-24': 2, '2026-11-25': 3 });
+  assert.ok(good[0] === good[1] && good[2] < good[1] && good.slice(2).every(k => k === good[2]), good.join(' '));
+  assert.deepEqual([at(days[1], { '2026-11-24': 2 }).toKeep, at(days[2], { '2026-11-24': 2, '2026-11-25': 3 }).toKeep].map(n => Math.round(n * 10) / 10), [1, 0]);
+  // Dix jours de congés annoncés : la date recule d'autant, le rythme ne bouge pas, et rien ne change au retour
+  const off = [{ from: '2026-12-21', to: '2026-12-30', kind: 'conges' }];
+  assert.equal(C.diffDays(at('2026-11-25').projectedEnd, at('2026-11-25', {}, off).projectedEnd), 10);
+  assert.equal(at('2026-11-25', {}, off).velocity, at('2026-11-25').velocity);
+  // Le rythme d'il y a quatre semaines sert de point de comparaison, quand il voulait déjà dire quelque chose
+  const up = { ...st, activity: weekly('2026-06-01', [...Array(13).fill(2), ...Array(12).fill(3)]) };
+  assert.ok(Math.abs(C.forecast(up, { total: T, written: 100 }, '2026-11-25').trend - 0.25) < 1e-9, 'trois pages par semaine aujourd\'hui, 2,75 il y a quatre semaines');
+  assert.equal(C.forecast({ ...up, trackedSince: '2026-11-02' }, { total: T, written: 100 }, '2026-11-25').trend, null);
+}
+// Des histoires tirées au hasard : ce qui se lit côte à côte dit toujours la même chose
+{
+  let r = 11;
+  const rnd = () => (r = (r * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const pick = list => list[Math.floor(rnd() * list.length)];
+  for (let n = 0; n < 260; n++) {
+    const since = C.addDays('2026-03-02', Math.floor(rnd() * 200));
+    const s = { trackedSince: since, writingDays: pick([[1, 2, 3, 4, 5], [6], [2, 6], [1, 3, 5], [0, 1, 2, 3, 4, 5, 6]]), activity: {}, pauses: [], extraDays: [], sessions: [], marginDays: null, workType: 'memoire', dueFrom: since };
+    const monday = '2026-11-23';
+    const chance = rnd();
+    for (let k = since; k <= '2026-12-06'; k = C.addDays(k, 1)) if (rnd() < chance * 0.7) s.activity[k] = Math.round(rnd() * 8) / 2;
+    if (rnd() < 0.4) { const from = C.addDays('2026-10-01', Math.floor(rnd() * 90)); s.pauses.push({ from, to: C.addDays(from, Math.floor(rnd() * 20)), kind: 'conges' }); }
+    if (rnd() < 0.8) s.deadline = C.addDays('2026-12-20', Math.floor(rnd() * 400));
+    const total = 60 + Math.floor(rnd() * 250);
+    const already = Math.floor(rnd() * 50);
+    let prev = null;
+    for (let i = 0; i < 14; i++) {
+      const k = C.addDays(monday, i);
+      const now = upTo(s, k);
+      const written = Math.min(total, already + Object.values(now.activity).reduce((a, b) => a + b, 0));
+      const f = C.forecast(now, { total, written }, k);
+      const say = `histoire ${n}, ${k}`;
+      if (f.perWritingDay !== null) assert.ok(Math.abs(f.perWritingDay * Math.max(1, f.writingDaysLeft) - f.morning) < 1e-9, say);
+      if (f.status === 'ontrack') assert.ok(f.need > 0 && f.missing <= f.need * 0.12 + 0.06, `${say} : à l'heure, il manquerait ${f.missing} sur ${f.need}`);
+      if (f.late) assert.ok(f.need > f.velocity, `${say} : en retard à ${f.velocity}, il en faudrait ${f.need}`);
+      // D'un jour au lendemain de la même semaine, tant que le plan, les pauses et la date ne changent pas
+      if (prev && C.weekday(k) !== 1 && prev.f.pace.basis === f.pace.basis) {
+        assert.ok(f.velocity >= prev.f.velocity - 1e-9, `${say} : le rythme baisse en semaine`);
+        // (la toute dernière semaine, « demain » reste demain tant qu'on n'a pas écrit)
+        const far = prev.f.projectedEnd > C.addDays(C.mondayOf(k), 6);
+        if (f.projectedEnd && far) assert.ok(f.projectedEnd <= prev.f.projectedEnd, `${say} : la fin recule en semaine, de ${prev.f.projectedEnd} à ${f.projectedEnd}`);
+        if (far && !s.activity[k] && f.pace.basis === 'recent') assert.equal(f.projectedEnd, prev.f.projectedEnd, `${say} : rien écrit, la date bouge`);
+      }
+      prev = { f };
+    }
+  }
 }
 
 // Rétroplanning : intro & conclusion à la fin
@@ -2230,18 +2291,22 @@ console.log('work.js : types d\'écrit OK');
 
     // La ligne du jour
     H.setMoment({ stage: 'milieu' });
-    const day = { done: 0, goal: 2, restDay: false, idleDays: 0, streak: 0, hasDeadline: false, weekday: 3, day: '2026-12-16' };
+    const day = { done: 0, goal: 2, restDay: false, idleDays: 0, missed: 0, streak: 0, hasDeadline: false, day: '2026-12-16' };
+    const gone = n => ({ ...day, idleDays: n, missed: Math.max(0, n - 2) });
     assert.equal(H.todayLine(day), '', 'rien à dire : la jauge suffit');
     assert.equal(H.todayLine({ ...day, hasDeadline: true }), `Objectif calculé pour ${wordsFor(t).dl.keep}.`);
     assert.match(H.todayLine({ ...day, done: 2 }), /^Objectif du jour atteint\. .{10,}/);
-    assert.match(H.todayLine({ ...day, idleDays: 5 }), /5 jours/);
-    assert.match(H.todayLine({ ...day, idleDays: 20 }), /20 jours/);
+    assert.match(H.todayLine(gone(5)), /5 jours/);
+    assert.match(H.todayLine(gone(20)), /20 jours/);
+    assert.equal(H.todayLine({ ...day, idleDays: 6, missed: 1 }), '', 'qui écrit le mardi et le samedi n\'a manqué qu\'une fois');
+    assert.match(H.todayLine({ ...day, restDay: true, back: 'On reprend lundi.' }), /^On reprend lundi\. .{10,}/);
+    for (const d of days(6)) for (const n of [5, 20]) assert.ok(!/juge|pense|dommage|retard/i.test(H.todayLine({ ...gone(n), day: d })), 'ni reproche ni plaisanterie sur l\'absence');
     assert.match(H.todayLine({ ...day, streak: 6 }), /6 jours/);
-    for (const x of [day, { ...day, restDay: true }, { ...day, done: 2 }, { ...day, idleDays: 20 }, { ...day, streak: 9 }]) for (const d of days(6)) assert.ok(!/[{}]|undefined/.test(H.todayLine({ ...x, day: d })), 'aucun trou dans la phrase');
+    for (const x of [day, { ...day, restDay: true }, { ...day, done: 2 }, gone(20), { ...day, streak: 9 }]) for (const d of days(6)) assert.ok(!/[{}]|undefined/.test(H.todayLine({ ...x, day: d })), 'aucun trou dans la phrase');
     H.setMoment({ stage: 'depart' });
     assert.ok(H.todayLine(day).length > 15, 'un mot pour commencer');
     H.setMoment({ stage: 'relecture' });
-    for (const x of [day, { ...day, done: 3 }, { ...day, idleDays: 20 }, { ...day, restDay: true, hasDeadline: true }]) assert.match(H.todayLine(x), /relecture/, 'tout est écrit : on ne demande plus de pages');
+    for (const x of [day, { ...day, done: 3 }, gone(20), { ...day, restDay: true, hasDeadline: true }]) assert.match(H.todayLine(x), /relecture/, 'tout est écrit : on ne demande plus de pages');
 
     // Grades, paliers, séries, pseudonymes, promo
     assert.equal(new Set(T.GRADES[t]).size, T.GRADE_STEPS.length);
@@ -3616,6 +3681,11 @@ console.log('images.js : images des textes OK');
   assert.deepEqual(H.weekOf(s, '2026-12-23', at('2026-12-23', '10:00')).map(x => x.state), ['won', 'part', 'plan', 'plan', 'off', 'free', 'free']);
   assert.equal(H.weekOf(s, '2026-12-23', at('2026-12-23', '10:00'))[1].ratio, 0.25);
   assert.equal(H.weekOf(base(), '2026-12-23', at('2026-12-23', '10:00'))[0].state, 'none', 'un jour prévu, passé sans écrire');
+  // Écrire sans chrono remplit aussi sa case : la série compte ces jours-là
+  s = base({ activity: { '2026-12-21': 2, '2026-12-22': 1, '2026-12-23': 1 }, time: { '2026-12-22': [32400, 32400 + min(15)], '2026-12-23': [32400, 32400 + min(15)] },
+    journal: { '2026-12-26': [{ p: 0, s: null, n: 'Relu', m: 0, t: '' }] } });
+  assert.deepEqual(H.weekOf(s, '2026-12-27', at('2026-12-27', '10:00')).map(x => x.state), ['did', 'did', 'did', 'none', 'none', 'did', 'free']);
+  assert.equal(H.weekOf(s, '2026-12-23', at('2026-12-23', '10:00'))[2].state, 'part', 'aujourd\'hui, le défi peut encore se finir');
   assert.deepEqual([H.nextMilestone(0), H.nextMilestone(7), H.nextMilestone(365)], [{ at: 3, left: 3 }, { at: 14, left: 7 }, { at: 730, left: 365 }]);
   assert.deepEqual([0, 59.9, 2112, 3912].map(H.fmtClock), ['0:00', '0:59', '35:12', '1:05:12']);
 
@@ -4003,6 +4073,53 @@ console.log('methodes.js : méthodes d\'écriture OK');
   C.markFound(low, covers, 0);
   assert.equal(low.journal[TU][0].c, 2, 'et ce que la journée ne compte plus n\'attend rien');
   assert.equal(C.notedMeanwhile(low, covers), 0);
+
+  // Où chercher dans un document relu ce qu'on a noté à la main. a et b y sont suivies ; from dit d'où viennent leurs pages
+  const reads = (s, grown, written, more = {}) => C.matchNotes(s, { covers: id => !id || 'ab'.includes(id), from: id => id, grown: new Map(Object.entries(grown)), written, day: TH, ...more });
+  // Notées sur « a », qu'il n'a pas : elles ne prennent rien à ce qui s'écrit dans « b » les jours suivants
+  let r = fresh();
+  add(r, MO, 'a', 2);
+  assert.deepEqual(reads(r, { a: 0, b: 1 }, 1), { found: 0, left: [{ s: 'a', day: MO, p: 2 }] });
+  assert.equal(C.notedMeanwhile(r, () => true), 0, 'un document enregistré trois jours plus tard les aurait');
+  // Le jour même, une page notée sur « a » et écrite dans « b » ne compte pas deux fois ; ce qui manque attend encore
+  r = fresh();
+  add(r, TH, 'a', 2);
+  assert.deepEqual(reads(r, { a: 0, b: 0.5 }, 0.5), { found: 0.5, left: [{ s: 'a', day: TH, p: 1.5 }] });
+  assert.deepEqual(reads(r, { a: 1, b: 0 }, 1), { found: 1, left: [{ s: 'a', day: TH, p: 0.5 }] });
+  assert.deepEqual(reads(r, { a: 3, b: 0 }, 3), { found: 0.5, left: [] }, 'le reste, et pas deux fois ce qui l\'était déjà');
+  // Chez elle d'abord : la page d'avant-hier se retrouve dans « a », celle d'aujourd'hui dans « b », et chacune une fois
+  r = fresh();
+  add(r, TU, 'a', 1); add(r, TH, 'a', 1);
+  assert.deepEqual(reads(r, { a: 1, b: 1 }, 2), { found: 2, left: [] });
+  r = fresh();
+  add(r, TU, 'a', 1); add(r, TH, 'a', 1);
+  assert.deepEqual(reads(r, { a: 0, b: 3 }, 3), { found: 1, left: [{ s: 'a', day: TU, p: 1 }] }, 'celle d\'avant-hier n\'est cherchée que chez elle');
+  // Une page coupée dans la même partie en cache une écrite : elle se trouve quand même, jamais au-delà de ce qui est écrit
+  r = fresh();
+  add(r, TH, 'a', 2);
+  assert.deepEqual(reads(r, { a: -1, b: 0 }, 1).found, 1);
+  // « +1 page » se note sur la partie en cours : elle a pu être écrite n'importe où, comme une page sans partie
+  r = fresh();
+  r.activity[TH] = 2; C.notePart(r, TH, 'a', 1, '10:00', true); r.journal[TH].push({ p: 1, s: null, n: '', m: 0, t: '11:00' });
+  assert.deepEqual(reads(r, { a: 0, b: 1.5 }, 1.5), { found: 1.5, left: [{ s: '', day: TH, p: 0.5 }] });
+  // Un geste et un nombre tapé restent deux lignes, et se déplacent sans se mélanger
+  r = fresh();
+  r.activity[TU] = 3; C.notePart(r, TU, 'a', 1, '10:00', true); C.notePart(r, TU, 'a', 1, '10:05'); C.notePart(r, TU, 'a', 1, '10:10', true);
+  assert.deepEqual(r.journal[TU].map(e => [e.p, e.q || 0]), [[1, 0], [2, 1]]);
+  C.movePages(r, TU, WE);
+  assert.deepEqual(r.journal[WE].map(e => [e.p, e.q || 0]), [[1, 0], [2, 1]]);
+  assert.deepEqual(C.partsOn(r, WE), [{ s: 'a', p: 3 }], 'une seule partie à l\'écran');
+  // D'où viennent les pages de « a » ? Inconnu : on cherche partout, comme avant la 6.6
+  r = fresh();
+  add(r, TH, 'a', 2);
+  assert.equal(reads(r, { b: 1 }, 1, { from: id => (id === 'b' ? 'b' : '') }).found, 1);
+  // Un autre document est suivi : une page sans partie peut être chez lui, elle l'attend
+  r = fresh();
+  r.activity[MO] = 1; r.journal[MO] = [{ p: 1, s: null, n: '', m: 0, t: '' }];
+  reads(r, { a: 0, b: 0 }, 0, { sole: false });
+  assert.equal(C.notedMeanwhile(r, () => true), 1);
+  reads(r, { a: 0, b: 0 }, 0);
+  assert.equal(C.notedMeanwhile(r, () => true), 0);
 
   // Écrites mardi, lues mercredi : compléter mardi les reprend à mercredi
   const l = { ...fresh(), activity: { [WE]: 2.5 }, syncLog: [
@@ -4654,18 +4771,35 @@ console.log('plan.js : changer son plan sans rien perdre OK');
 {
   const { paceShift } = await import('../rendu.js');
   const fmt1 = v => String(Math.round(v * 10) / 10).replace('.', ',');
-  const say = (was, now, days = 5) => paceShift(was, now, days, fmt1).replace(/\u00A0/g, ' ');
+  const flat = t => t.replace(/\u00A0/g, ' ');
+  const say = (was, now, days = 5) => flat(paceShift(was, now, days, fmt1, { short: true }));
+  const full = (was, now, how) => flat(paceShift(was, now, 5, fmt1, how));
   const p = (perDay, perWeek = perDay * 5) => ({ perDay, perWeek });
   assert.equal(say(p(3.2), p(3.8)), 'Il en faut 3,8 par jour au lieu de 3,2.');
   assert.equal(say(p(3.2), p(3.22)), '', 'le même chiffre à l\'écran : rien à dire');
   assert.equal(say(p(null), p(null)), '', 'sans date, pas de rythme');
-  assert.equal(say(p(0), p(1.2)), 'Il en faut 1,2 par jour.', 'tout était écrit');
+  assert.equal(say(p(0), p(1.2)), 'Il faut 1,2 page par jour d\'écriture.', 'tout était écrit');
   assert.equal(say(p(1.2), p(0)), '', 'plus rien à écrire');
   // Moins d'une demi-page par jour : on compte en demi-pages, comme au tableau de bord
   assert.equal(say(p(0.2), p(0.3)), 'Il faut une demi-page 3 jours sur 5 au lieu de 2.');
   assert.equal(say(p(0.1), p(0.3)), 'Il faut une demi-page 3 jours sur 5 au lieu d\'une par semaine.');
   assert.equal(say(p(0.3), p(0.6)), 'Il en faut 0,6 par jour au lieu d\'une demi-page 3 jours sur 5.');
-  assert.equal(say(p(0.6), p(0.3)), 'Il faut une demi-page 3 jours sur 5 au lieu de 0,6 par jour.');
+  assert.equal(say(p(0.6), p(0.3)), 'Il faut une demi-page 3 jours sur 5 au lieu de 0,6 page par jour.');
+  // Une demi-page et 0,5 page, c'est la même chose : jamais l'une au lieu de l'autre
+  assert.deepEqual([say(p(0.52), p(0.48)), say(p(0.5), p(0.6)), say(p(0.6), p(0.5))], ['', 'Il en faut 0,6 par jour au lieu de 0,5.', 'Il en faut 0,5 par jour au lieu de 0,6.']);
+  assert.equal(say(p(0.3), p(0.5)), 'Il faut une demi-page par jour d\'écriture au lieu de 3 jours sur 5.');
+  assert.equal(say(p(0.5), p(0.3)), 'Il faut une demi-page 3 jours sur 5 au lieu d\'une par jour d\'écriture.');
+  // La phrase entière, là où l'on n'a pas encore parlé de pages
+  assert.deepEqual([full(p(1.6), p(1.9)), full(p(2.4), p(1.9)), full(p(0.6), p(0.5)), full(p(0.5), p(0.6)), full(p(0.3), p(0.6)), full(p(0.2), p(0.3)), full(p(1.2), p(1.21))], [
+    'Il faut 1,9 page par jour d\'écriture au lieu de 1,6.', 'Il faut 1,9 page par jour d\'écriture au lieu de 2,4.', 'Il faut une demi-page par jour d\'écriture au lieu de 0,6 page.',
+    'Il faut 0,6 page par jour d\'écriture au lieu d\'une demi-page.', 'Il faut 0,6 page par jour d\'écriture au lieu d\'une demi-page 3 jours sur 5.', 'Il faut une demi-page 3 jours sur 5 au lieu de 2.', '']);
+  // Un jour d'écriture de plus par semaine : il allège les autres, sauf quand on compte déjà en demi-pages par semaine
+  assert.deepEqual([full({ ...p(1.6), days: 5 }, { ...p(1.6 * 5 / 6), days: 6 }), full({ ...p(0.28), days: 5 }, { perDay: 0.28 * 5 / 6, perWeek: 1.4, days: 6 })], ['Il faut 1,3 page par jour d\'écriture au lieu de 1,6.', '']);
+  assert.equal(full(p(1.6), p(1.9), { must: 'Le reste du temps, il faudra' }), 'Le reste du temps, il faudra 1,9 page par jour d\'écriture au lieu de 1,6.');
+  // « Une demi-page par jour » avant comme après, alors que la semaine en demande bien plus : l'écart se dit en semaines
+  const seven = (perDay, more) => flat(paceShift({ perDay: 0.383, perWeek: 2.68 }, { perDay, perWeek: perDay * 7 }, 7, fmt1, more));
+  assert.deepEqual([seven(0.546, { must: 'Le reste du temps, il faudra' }), seven(0.546, { short: true }), seven(0.39)],
+    ['Le reste du temps, il faudra 3,8 pages par semaine au lieu de 2,7.', 'Il en faut 3,8 par semaine au lieu de 2,7.', '']);
 }
 console.log('rendu.js : ce que le plan change au rythme OK');
 

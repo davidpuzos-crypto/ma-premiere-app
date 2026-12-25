@@ -37,6 +37,13 @@ function linked(content, parts) {
   return at.map((i, k) => ({ at: i, ...met[k] })).filter(h => h.id);
 }
 
+/** Ce texte, où chaque titre dit de quelle partie il est : un texte enregistré avant d'avoir rencontré le plan ne les connaît qu'à leur nom. */
+export function marked(doc, parts) {
+  if (isEmptyDoc(doc)) return doc;
+  const met = new Map(linked(doc.content, parts).filter(h => doc.content[h.at].attrs.id !== h.id).map(h => [h.at, h.id]));
+  return met.size ? { ...doc, content: doc.content.map((n, i) => (met.has(i) ? { ...n, attrs: { ...n.attrs, id: met.get(i) } } : n)) } : doc;
+}
+
 /** Les titres d'un passage descendent d'un cran quand il en reçoit un au-dessus d'eux (1), ou remontent quand il le perd (-1). */
 function shift(blocks, by) {
   const top = Math.min(...blocks.filter(n => n.type === 'heading').map(n => n.attrs.level));       // Infinity : aucun titre
