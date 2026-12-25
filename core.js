@@ -1283,12 +1283,20 @@ export function distribute(total, weights) {
    ou numérotée à deux niveaux (« 1.2 … »).
    Objectif facultatif en fin de ligne : « (30) », « 30 p », « 30 pages ».
    Les pointillés et numéros de page d'une table des matières
-   collée telle quelle sont ignorés.
+   collée telle quelle sont ignorés. Un nombre après une tabulation
+   est un numéro de page s'ils montent de ligne en ligne, et un
+   objectif sinon (deux colonnes d'un tableur).
    Retourne [{ title, target, subs: [{ title, target }] }]
 ------------------------------------------------------------ */
 export function parsePlanText(text) {
   const lines = [];
-  for (const raw of String(text || '').split(/\r?\n/)) {
+  const rows = String(text || '').split(/\r?\n/).map(raw => {
+    const m = /\S(\t+ *(\d{1,4})\s*)$/.exec(raw);
+    return m ? [raw.slice(0, -m[1].length), Number(m[2])] : [raw, 0];
+  });
+  const nums = rows.map(r => r[1]).filter(Boolean);
+  const isToc = nums.every((n, i) => !i || n >= nums[i - 1]);
+  for (const [raw, num] of rows) {
     if (!raw.trim()) continue;
     const expanded = raw.replace(/\t/g, '    ').replace(/\u00A0/g, ' ');
     const indent = expanded.length - expanded.trimStart().length;
@@ -1297,9 +1305,10 @@ export function parsePlanText(text) {
     const mb = /^([-–—•*·◦▪>]+)\s+/.exec(line);
     if (mb) { bullet = true; line = line.slice(mb[0].length); }
     line = line.replace(/\s*[.·…_]{3,}\s*\d+\s*$/, '');
-    let target = 0;
+    let target = isToc ? 0 : num;
     const mt = /\s*[([]?\s*(\d{1,3})\s*(?:p\.?|pages?)\s*[)\]]?\s*$/i.exec(line) || /\s*[([]\s*(\d{1,3})\s*[)\]]\s*$/.exec(line);
-    if (mt && mt.index > 0) { target = parseInt(mt[1], 10); line = line.slice(0, mt.index).trim(); }
+    if (mt && mt.index > 0) { target = parseInt(mt[1], 10); line = line.slice(0, mt.index).replace(/[\s,;:–—-]+$/, ''); }
+    line = line.replace(/\s+/g, ' ');
     if (!line) continue;
     const mnum = /^(\d+(?:\.\d+)*)[.)]?\s+\S/.exec(line);
     const depth = mnum ? mnum[1].split('.').length : 0;

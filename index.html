@@ -96,6 +96,8 @@
   <link rel="modulepreload" href="agenda.js" />
   <link rel="modulepreload" href="rendu.js" />
   <link rel="modulepreload" href="reponse.js" />
+  <link rel="modulepreload" href="plan.js" />
+  <link rel="modulepreload" href="planedit.js" />
   <link rel="modulepreload" href="defis.js" />
   <link rel="modulepreload" href="chrono.js" />
   <link rel="modulepreload" href="projets.js" />
@@ -407,10 +409,11 @@
           <!-- Mon plan : l'étagère, puis le suivi partie par partie -->
           <main class="card toc workspace" id="planCard">
             <div class="card-head toc-head">
-              <div>
+              <div class="toc-name">
                 <h2 class="card-title">Mon plan</h2>
                 <p class="card-sub shelf-readout" id="shelfReadout"></p>
               </div>
+              <button type="button" class="btn btn-neutral btn-sm plan-edit" id="planEditBtn" onclick="openPlanEdit()" title="Ajouter, renommer, déplacer, découper ou supprimer une partie ; changer ses pages prévues ; coller un plan"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-pencil"/></svg>Modifier</button>
               <div class="word-tools">
                 <button type="button" class="btn btn-neutral btn-sm" onclick="wordAction()"
                         title="Mettre à jour mon plan et mes pages depuis mon document : Word, LibreOffice, PDF, LaTeX, Google Docs, Dropbox, ou texte collé (vous pouvez aussi le déposer ou le coller n'importe où dans la page)">
@@ -436,11 +439,10 @@
             <div class="add-row hidden" id="addChapterRow">
               <svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>
               <input type="text" class="add-input" id="addChapterInput" maxlength="300"
-                     placeholder="Ajouter un chapitre ou coller un plan" aria-label="Nouveau chapitre"
+                     placeholder="Ajouter un chapitre" aria-label="Nouveau chapitre"
                      onkeydown="if(event.key==='Enter')addChapterInline()" onpaste="handlePlanPaste(event)" />
               <button type="button" class="add-btn" onclick="addChapterInline()">Ajouter</button>
             </div>
-            <p class="plan-more hidden" id="planMore"><button type="button" class="link-btn" onclick="openTemplateModal()">Repartir d'un modèle de plan</button></p>
           </main>
 
         </div>
@@ -1373,44 +1375,30 @@
   </div>
 </div>
 
-<!-- Menu d'un chapitre ou d'une sous-partie (⋯) -->
-<div class="modal-overlay hidden" id="chapterMenuModal" role="dialog" aria-modal="true" aria-labelledby="cmTitle">
-  <div class="modal modal-sheet">
-    <h2 id="cmTitle" class="cm-title"></h2>
-    <div id="cmMain">
-    <p class="cm-due" id="cmDue"></p>
-    <div class="cm-order" id="cmOrder">
-      <button type="button" id="cmUp" onclick="chapterMenuMove(-1)"><svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg>Monter</button>
-      <span id="cmRank" aria-live="polite"></span>
-      <button type="button" id="cmDown" onclick="chapterMenuMove(1)">Descendre<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
+<!-- Modifier mon plan : la liste, et tout ce qu'on peut changer à une partie (planedit.js) -->
+<div class="modal-overlay hidden" id="planModal" role="dialog" aria-modal="true" aria-labelledby="peTitle">
+  <div class="modal pe">
+    <div class="pe-head">
+      <h2 id="peTitle">Modifier mon plan</h2>
+      <p class="pe-hint" id="peHint">Touchez une partie pour la changer.</p>
+      <p class="pe-note hidden" id="peNote"></p>
     </div>
-    <div id="cmReview">
-    <p class="menu-label">Où en est ce chapitre&nbsp;?</p>
-    <div class="cm-list">
-      <button type="button" class="cm-item" data-review="sent" onclick="chapterMenuDo('sent')"><svg class="ic" aria-hidden="true"><use href="#i-send"/></svg><span data-w="sentTo">Envoyé en relecture</span></button>
-      <button type="button" class="cm-item" data-review="revise" onclick="chapterMenuDo('revise')"><svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg><span>Retours reçus, à corriger</span></button>
-      <button type="button" class="cm-item" data-review="ok" onclick="chapterMenuDo('ok')"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Validé</span></button>
-      <button type="button" class="cm-item hidden" id="cmRemind" onclick="chapterMenuDo('remind')"><svg class="ic" aria-hidden="true"><use href="#i-mail"/></svg><span>Préparer un mail de relance</span></button>
-      <button type="button" class="cm-item cm-muted hidden" id="cmClear" onclick="chapterMenuDo('clear')"><svg class="ic" aria-hidden="true"><use href="#i-undo"/></svg><span>Retirer ce statut</span></button>
-    </div>
-    </div>
-    <div class="cm-list cm-sep">
-      <button type="button" class="cm-item" id="cmWrite" onclick="chapterMenuDo('write')"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg><span>Ouvrir son texte dans l'éditeur</span></button>
-      <button type="button" class="cm-item" onclick="chapterMenuDo('rename')"><svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg><span>Renommer</span></button>
-      <button type="button" class="cm-item" id="cmAddSs" onclick="chapterMenuDo('addss')"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg><span>Découper en sous-parties</span></button>
-      <button type="button" class="cm-item cm-danger" onclick="chapterMenuDo('delete')"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg><span id="cmDelT">Supprimer ce chapitre</span></button>
-    </div>
-    <div class="modal-actions">
-      <button class="btn btn-neutral" onclick="closeModal('chapterMenuModal')">Fermer</button>
-    </div>
-    </div>
-    <!-- Avant de retirer du plan une partie qui a des pages : ce que cela change, et deux boutons -->
-    <div id="cmSure" class="hidden">
-      <p class="cm-sure-d" id="cmSureD"></p>
-      <div class="modal-actions">
-        <button type="button" class="btn btn-neutral" id="cmSureNo" aria-describedby="cmSureD" onclick="closeModal('chapterMenuModal')">Annuler</button>
-        <button type="button" class="btn btn-neutral danger" id="cmSureGo" onclick="chapterMenuDo('sure')">Supprimer</button>
+    <ol class="pe-list" id="peList"></ol>
+    <button type="button" class="pe-add" id="peAdd" data-pe="add"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg><span>Ajouter une partie</span></button>
+    <p class="pe-more" id="peMore">
+      <button type="button" class="link-btn" data-pe="paste">Coller un plan</button>
+      <button type="button" class="link-btn" data-pe="template">Ajouter un modèle de plan</button>
+    </p>
+    <p class="visually-hidden" id="peSay" aria-live="polite"></p>
+    <!-- Le total reste sous les yeux ; ce qu'un changement lui fait s'y lit aussitôt -->
+    <div class="modal-actions" id="peFoot">
+      <div class="pe-load">
+        <p class="pe-sum" id="peSum" role="status"></p>
+        <button type="button" class="btn btn-neutral hidden" id="peKeep" data-pe="hold">Garder le total</button>
+        <p class="pe-pace hidden" id="pePace" role="status"></p>
       </div>
+      <button type="button" class="btn btn-neutral" id="peUndo" data-pe="undo" disabled><svg class="ic ic-sm" aria-hidden="true"><use href="#i-undo"/></svg>Annuler</button>
+      <button type="button" class="btn btn-primary" id="peDone" data-pe="done">Terminé</button>
     </div>
   </div>
 </div>
@@ -1502,7 +1490,7 @@
       if (n >= 2) return;
       sessionStorage.setItem('jdb_heal', String(n + 1));
     } catch (e) { return; }
-    var files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'live.js', 'agenda.js', 'rendu.js', 'reponse.js', 'ics.js'];
+    var files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'live.js', 'agenda.js', 'rendu.js', 'reponse.js', 'plan.js', 'planedit.js', 'ics.js'];
     Promise.all(files.map(function (u) { return fetch(u, { cache: 'reload' }).catch(function () {}); }))
       .then(function () { location.reload(); });
   });

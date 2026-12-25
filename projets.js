@@ -28,7 +28,7 @@ export const PROJECT_FIELDS = [
   'introLast', 'meetWeeks', 'activity', 'rework', 'cuts', 'journal', 'trackedSince', 'docFiles', 'docIgnore', 'syncLog',
 ];
 /** Les réglages de l'éditeur propres au projet ; où sont gardés les textes et la typographie valent pour tous. */
-const WRITER_OWN = ['on', 'asked', 'layout', 'own', 'off'];
+const WRITER_OWN = ['on', 'asked', 'layout', 'own', 'off', 'moves'];
 const ACCOUNT_ONLY = ['projects', 'proj', 'shown', 'gone'];
 
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);

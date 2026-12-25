@@ -10,6 +10,7 @@
      toolbar.js    la barre d'outils et ses petits menus
      tables.js, figures.js, footnotes.js    les tableaux, les images, les notes de bas de page à l'écran
      paste.js      ce qui est collé depuis un autre logiciel
+     passages.js   ce que devient un texte quand le plan change
 
    Le suivi : quand la personne l'a choisi, les pages du plan et le journal du jour viennent de ce qui est
    écrit ici. Le repère est le texte tel qu'il était à la première ouverture du jour : ce qui s'y ajoute est
@@ -32,16 +33,21 @@ import { ACCEPT } from './images.js';
 import { cleanPaste, fitCell } from './paste.js';
 import { comparePrints } from './prints.js';
 import * as core from './core.js';
+import * as Plan from './plan.js';
+import * as Passages from './passages.js';
+import * as Texts from './texts.js';
 import { onScreen } from './ecran.js';
 
-// Une page restée ouverte pendant la mise à jour a gardé l'ancien core.js en mémoire : cet éditeur-ci ne peut pas
-// s'ouvrir avec lui. Elle se recharge alors d'elle-même (le compteur est celui de la réparation d'app.js).
-const { titleScore, isSidePart } = core;
-if (!isSidePart) {
+// Une page restée ouverte pendant la mise à jour a gardé d'anciens fichiers en mémoire : cet éditeur-ci ne peut pas
+// s'ouvrir avec eux. Elle se recharge alors d'elle-même (le compteur est celui de la réparation d'app.js).
+function renewPage() {
   const n = Number(sessionStorage.getItem('jdb_heal') || 0);
   if (n < 2) { sessionStorage.setItem('jdb_heal', String(n + 1)); location.reload(); }
   throw new Error('Mise à jour en cours : la page va se recharger.');
 }
+const { titleScore, isSidePart } = core;
+const { movedAt, latest: lastMoves } = Texts;
+if (!isSidePart || !movedAt) renewPage();
 
 const IDLE_SAVE = 700;            // enregistrement sur l'appareil après la dernière frappe
 const IDLE_TRACK = 12000;         // suivi et envoi au compte après une pause
@@ -101,7 +107,7 @@ const IN_SIGHT = {
    L'ÉCRAN
 ------------------------------------------------------------ */
 const HEAD_PAGES = 'Pages de début';      // chapitre qui reçoit ce qui précède le premier titre d'un fichier importé
-const KIND_LABEL = { save: 'Enregistré par vous', auto: 'Automatique', open: 'À l\'ouverture', cut: 'Avant un passage retiré', restore: 'Avant une restauration', import: 'Avant un import', other: 'Autre appareil', named: 'Version nommée' };
+const KIND_LABEL = { save: 'Enregistré par vous', auto: 'Automatique', open: 'À l\'ouverture', cut: 'Avant un passage retiré', restore: 'Avant une restauration', import: 'Avant un import', plan: 'Avant un changement du plan', other: 'Autre appareil', named: 'Version nommée' };
 
 /**
  * host : ce que l'appli prête à l'éditeur.
@@ -110,11 +116,14 @@ const KIND_LABEL = { save: 'Enregistré par vous', auto: 'Automatique', open: '�
  *   openDoc() : la fenêtre du document suivi (Word, Google Docs…),
  *   pages(chId, parts, total) : les pages du plan viennent du texte ; keepPages(chId, keep) : ce qui était noté avant
  *   reste acquis et le texte s'y ajoute (ou non) ; credit(net, rework, cut) : journal du jour ; time(a, b) : un moment
- *   d'écriture ; addChapter(title, id?, en tête ?) → id ; renameChapter(id, title) ; renameSub(chId, id, title) ;
- *   titlesMet(chId), orderMet(chId) : le texte a suivi les titres, ou l'ordre, du plan ; online() ;
+ *   d'écriture ; addChapter(title, id?, en tête ?) → id ; renameChapter(id, title) ; renameSub(id, title) ;
+ *   titlesMet(ids), orderMet(chId) : le texte a suivi les titres, ou l'ordre, du plan ; online() ;
+ *   planOpen() : la fenêtre du plan est ouverte ; settled() : enregistre le plan tout de suite ; fresh() → true quand
+ *   le plan d'ici est celui du compte, 'busy' : à redemander, false : pas de réponse ;
  *   ui { esc, fmt1, fmtInt, toast, openModal, closeModal, icon, downloadBlob }
  */
 export function createWriter(host) {
+  if (!host.fresh) renewPage();                    // l'app.js d'avant ne sait pas dire si son plan est à jour
   const { texts, images, ui } = host;
   const { esc, fmt1, fmtInt, toast, openModal, closeModal, icon } = ui;
   const $ = id => document.getElementById(id);
@@ -151,6 +160,7 @@ export function createWriter(host) {
   let low = 0;
   let gone = null;            // { doc, w } le texte juste avant qu'un geste en ait remplacé ou retiré un gros passage d'un coup
   let span = null;            // moment d'écriture en cours : { a, b }
+  let typedAt = 0;            // la dernière frappe : rien ne se déplace sous les doigts (moveOne)
   let saveState = '';
   let shown = false;
   let place = '';             // ce que montre l'onglet : 'lib' (la page « Mes textes ») ou 'text' (la feuille)
@@ -172,9 +182,24 @@ export function createWriter(host) {
   const queue = fn => { busy = busy.then(fn, fn).catch(e => console.warn('Écrire :', e)); return busy; };
   const chapterOf = id => host.chapters().find(c => c.id === id) || null;
   const formerly = new Map();       // sous-partie → le nom qu'elle portait avant d'être renommée au plan : un texte plus ancien peut encore arriver du compte
-  const subsOf = ch => (ch.subsections || []).map(s => ({ id: s.id, title: s.title, was: s.was || formerly.get(s.id) || '', target: s.targetPages }));
+  // Le plan range des parties, les textes contiennent leurs passages. Quand il vient de changer, un passage peut être
+  // encore dans le texte d'avant : ce qui suit parle du texte tel qu'il est aujourd'hui, pas encore tel que le plan le veut.
+  const moves = () => conf().moves || [];
+  const partsOf = (id, list = moves()) => Plan.partsIn(host.chapters(), list, id);
+  const subsOf = (ch, list) => partsOf(ch.id, list).map(s => ({ id: s.id, title: s.title, was: s.was || formerly.get(s.id) || '', target: s.targetPages }));
+  /** Ce chapitre était une sous-partie, et son passage est encore dans ce texte-là ; '' s'il est arrivé. */
+  const away = id => { const at = Plan.homeOf(host.chapters(), moves(), id); return at === id ? '' : at; };
+  /** Les parties du plan dont ce texte donne les pages : lui-même s'il n'est pas découpé, sinon ses morceaux. */
+  const held = ch => {
+    const parts = partsOf(ch.id);
+    const at = Plan.find(host.chapters(), ch.id);
+    if (!at) return parts;
+    if (away(ch.id)) return at.ss ? parts : parts.filter(p => !at.ch.subsections.some(x => x.id === p.id));
+    return !at.ss && at.ch.subsections.length ? parts : [at.ss || at.ch, ...parts];
+  };
   const tracking = () => conf().on === true;
-  const owned = ch => tracking() && conf().own[ch.id] === true;
+  const tracked = id => tracking() && conf().own[id] === true;
+  const owned = ch => tracked(ch.id);
   const undecided = id => conf().own[id] !== true && conf().own[id] !== false;     // compter ce chapitre d'après son texte : pas encore décidé
   /** Autant de pages dans ce texte qu'au plan, à peu de chose près : c'est le même chapitre, il n'y a rien à demander ni à ajouter. */
   const alike = (had, pages) => had < 0.05 || (pages >= 0.6 && pages > had * 0.6 && pages < Math.max(had + 1, had * 1.6));
@@ -276,12 +301,14 @@ export function createWriter(host) {
     const off = onScreen((s, was) => { if (shown && place === 'text' && pane() && s.h < was.h - 40) requestAnimationFrame(keepSight); });
     ac.signal.addEventListener('abort', off);
     on(HAND, 'change', spread);
-    on(document, 'visibilitychange', () => { if (document.hidden && shown) { rescue(); flush(); } });
+    on(document, 'visibilitychange', () => { if (!shown) return; if (document.hidden) { rescue(); flush(); } else followSoon(true); });
     on(window, 'pagehide', () => { if (shown) { rescue(); flush(); } });
     on(window, 'online', () => {              // ce qui attendait le réseau part, ce qui manquait arrive
       synced = false;
       F.repaintFigures(true);
-      if (shown && cur) { pending = true; queue(track).then(syncAll); }
+      if (!shown) return;
+      if (cur) { pending = true; queue(track).then(syncAll); } else syncAll();
+      followSoon(true);
     });
     on(document, 'keydown', e => {
       if (e.key !== 'Escape' || document.querySelector('.modal-overlay:not(.hidden)')) return;
@@ -581,6 +608,7 @@ export function createWriter(host) {
   /** Le texte vient de changer. typed : à l'endroit du curseur, que l'écran suit. */
   function onEdit(typed) {
     const t = Date.now();
+    typedAt = t;
     dirty = true;
     if (cur && host.blank()) host.begun(cur.id);          // les premiers mots : ce chapitre ouvert d'office entre au plan pour de bon
     if (!pending) { pending = true; firstPending = t; }
@@ -674,8 +702,10 @@ export function createWriter(host) {
 
   const layoutKey = () => JSON.stringify(layout());
   const RULE = 3;             // la façon de compter les pages écrites (sans les images, ni les titres sans texte) ; un repère d'avant est refait sans toucher au journal
-  const titleOf = id => { const ch = chapterOf(id); return ch ? ch.title : ''; };
+  const called = new Map();   // texte dont le chapitre a quitté le plan → le titre qu'il portait
+  const titleOf = id => { const at = Plan.find(host.chapters(), id); return at ? (at.ss || at.ch).title : called.get(id) || ''; };
   const pagesOf = (doc, id, lay = layout()) => P.measure(doc, lay, { title: titleOf(id) }).solid;     // sans le blanc des sauts de page
+  const measureOf = rec => P.measure(rec.doc, layout(), { title: titleOf(rec.ch) });
   const r2 = v => Math.round(v * 100) / 100;
 
   /**
@@ -769,13 +799,10 @@ export function createWriter(host) {
     pushNow(ch.id);
   }
 
-  const planPages = ch => (ch.subsections && ch.subsections.length ? ch.subsections.reduce((sum, x) => sum + (Number(x.writtenPages) || 0), 0) : Number(ch.writtenPages) || 0);
-  /** Dans les pages du plan, celles qui viennent du texte (les autres ont été notées à la main, écrites ailleurs). */
-  const textPages = ch => {
-    const off = conf().off || {};
-    const ids = ch.subsections && ch.subsections.length ? ch.subsections.map(x => x.id) : [ch.id];
-    return Math.max(0, planPages(ch) - ids.reduce((sum, id) => sum + (Number(off[id]) || 0), 0));
-  };
+  /** Les pages que le plan compte pour ce que ce texte contient. */
+  const planPages = ch => held(ch).reduce((sum, x) => sum + (Number(x.writtenPages) || 0), 0);
+  /** Dans ces pages, celles qui viennent du texte (les autres ont été notées à la main, écrites ailleurs). */
+  const textPages = ch => Math.max(0, held(ch).reduce((sum, x) => sum + (Number(x.writtenPages) || 0) - (Number((conf().off || {})[x.id]) || 0), 0));
 
   /**
    * À l'ouverture, le plan et le texte se remettent d'accord, sans rien porter au journal.
@@ -783,18 +810,18 @@ export function createWriter(host) {
    * Texte absent alors que le plan en compte (gardé sur un autre appareil, navigateur vidé) : surtout ne pas remettre
    * ces pages à zéro à la première frappe ; le chapitre redevient « à décider » et le bandeau pose la question.
    */
-  function agree(ch, rec) {
+  function agree(ch, rec, m = lastM) {
     if (!tracking()) return;
     const own = conf().own;
     const has = filled(rec);
     if (own[ch.id] === true && !has && textPages(ch) >= 0.05) { own[ch.id] = null; host.saveConf(); return; }
     if (own[ch.id] === undefined || own[ch.id] === null) {
       const had = planPages(ch);
-      if (!has || (had >= 0.05 && Math.abs(had - lastM.pages) > 0.15)) return;       // à décider (bandeau), ou rien à compter
+      if (!has || (had >= 0.05 && Math.abs(had - m.pages) > 0.15)) return;           // à décider (bandeau), ou rien à compter
       own[ch.id] = true;
       host.saveConf();
     }
-    if (own[ch.id] === true && has) applyPlan(ch, lastM);
+    if (own[ch.id] === true && has) applyPlan(ch, m);
   }
 
   /* ---------- mêmes titres, même ordre que le plan ---------- */
@@ -825,8 +852,9 @@ export function createWriter(host) {
       tr.replaceWith(h.pos + 1, h.pos + 1 + h.node.content.size, [schema.text(h.next), ...notes]);
     }
     if (tr.docChanged) view.dispatch(tr.setMeta(QUIET, true));
-    for (const s of cur.subsections) if (s.was) formerly.set(s.id, s.was);
-    host.titlesMet(cur.id);
+    const parts = subsOf(cur);
+    for (const s of parts) if (s.was) formerly.set(s.id, s.was);
+    host.titlesMet(parts.map(s => s.id));
     names = new Map(heads().filter(h => h.to).map(h => [h.to, h.title]));
     if (!renamed) return;
     dirty = true;
@@ -851,7 +879,7 @@ export function createWriter(host) {
     if (!cur || cur.id !== ch.id || !subsOf(ch).length) return;
     for (const h of heads()) {
       if (!h.to || !h.title) continue;
-      if (names.has(h.to) && names.get(h.to) !== h.title) { formerly.delete(h.to); host.renameSub(ch.id, h.to, h.title); }
+      if (names.has(h.to) && names.get(h.to) !== h.title) { formerly.delete(h.to); host.renameSub(h.to, h.title); }
       names.set(h.to, h.title);
     }
   }
@@ -888,20 +916,27 @@ export function createWriter(host) {
     view.dispatch(closeHistory(tr));
   }
 
-  function applyPlan(ch, m) {
-    const subs = subsOf(ch);
-    const parts = subs.length ? P.shareOut(m, subs).parts : null;
-    host.pages(ch.id, parts, m.pages, m.words);
+  /** Les pages de ce texte, partie par partie ; null : il n'en contient qu'une, son chapitre. */
+  function shares(ch, m) {
+    const lead = new Set(moves().filter(x => x.lead).map(x => x.id));      // le chapitre vient d'être découpé : ce qu'il disait déjà est à son premier morceau
+    const subs = subsOf(ch).map(s => (lead.has(s.id) ? { ...s, target: Infinity } : s)).sort((a, b) => lead.has(b.id) - lead.has(a.id));
+    if (!subs.length) return null;
+    const { parts } = P.shareOut(m, subs);
+    return parts.has(ch.id) ? parts : parts.set(ch.id, 0);         // le chapitre lui-même, s'il n'est plus découpé, n'a rien de plus que ces passages
+  }
+  /** moved : ses pages changent de place, personne n'a rien écrit. */
+  function applyPlan(ch, m, moved = false) {
+    if (!away(ch.id)) host.pages(ch.id, shares(ch, m), m.pages, moved);
   }
 
   /**
    * Le texte part vers le compte, sans que rien n'attende ici : un réseau qui ne répond pas ne doit jamais retenir
-   * un enregistrement sur l'appareil.
+   * un enregistrement sur l'appareil. La promesse dit seulement que l'envoi a pris sa place dans la file.
    */
   const sending = new Set();
   const tooBig = new Set();
   function pushNow(id) {
-    if (conf().store !== 'account') return;
+    if (conf().store !== 'account') return Promise.resolve();
     const tell = s => {
       if (!cur || cur.id !== id || dirty || pending) return;       // on a écrit depuis, ou changé de chapitre : cet état-là n'est plus le bon
       if (s === 'saved' || s === 'clean') setSaved('Enregistré dans votre compte');
@@ -913,8 +948,10 @@ export function createWriter(host) {
         tooBig.add(id);
       }
     };
-    const p = texts.push(id, tell).then(tell, e => console.warn('Écrire : envoi au compte', e)).finally(() => sending.delete(p));
+    const launched = texts.post(id, tell);
+    const p = launched.then(r => r.sent || r.state).then(tell, e => console.warn('Écrire : envoi au compte', e)).finally(() => sending.delete(p));
     sending.add(p);
+    return launched.then(() => {}, () => {});
   }
   /** Attend que le compte ait tout reçu, ms millisecondes au plus (Ctrl+S, déconnexion). */
   const sent = ms => Promise.race([Promise.all([...sending]).then(() => true), new Promise(resolve => setTimeout(resolve, ms, false))]);
@@ -1130,6 +1167,8 @@ export function createWriter(host) {
       html = `<p><strong>Vous avez changé l'ordre de votre plan.</strong> Déplacer aussi les passages de ce texte&nbsp;?</p>
         <div class="wr-banner-a"><button type="button" class="btn btn-primary btn-sm" onclick="writeDo('order', true)">Les déplacer</button>
         <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('order', false)">Laisser le texte ainsi</button></div>`;
+    } else if (coming().length) {
+      html = lateText(coming());
     } else if (c.store === 'device' && c.dev && c.dev !== host.dev && !(lastM && !lastM.empty)) {
       html = '<p><strong>Vos textes sont gardés sur un autre appareil.</strong> Ce que vous écrivez ici restera sur celui-ci. Pour les retrouver partout, choisissez «&nbsp;Dans mon compte&nbsp;» sur la page «&nbsp;Mes textes&nbsp;» de l\'appareil qui les contient.</p>';
     } else if (texts.volatile) {
@@ -1224,12 +1263,13 @@ export function createWriter(host) {
     setLocked('check');
     showText(ch, rec && rec.doc ? rec.doc : P.skeleton(subsOf(ch)), rec);
     banner(); paint(); arrive();
-    const mine = await lockChapter(ch.id, again);
+    const mine = await queue(() => lockChapter(ch.id, again));
     if (!cur || cur.id !== ch.id) return;            // on a déjà changé de chapitre
     if (!mine) { setLocked('tab'); banner(); return; }
-    const left = await takeRescue(ch);
+    // Ce texte a pu changer depuis qu'on l'a lu : des frappes laissées par un onglet fermé, un passage que le plan y a fait entrer ou en a sorti
+    const now = await takeRescue(ch) || await texts.load(ch.id);
     if (!cur || cur.id !== ch.id) return;
-    if (left) { rec = left; showText(ch, rec.doc, rec); arrive(); }
+    if (now && (!rec || now.at !== rec.at)) { rec = now; showText(ch, rec.doc, rec); arrive(); }
     // Avant de laisser écrire : le compte a peut-être une version plus récente, écrite sur un autre appareil
     if (conf().store === 'account' && host.online()) {
       setSaved('Vérification du compte…');
@@ -1238,6 +1278,13 @@ export function createWriter(host) {
       if (r && r.kind === 'blocked') { setLocked('old'); banner(); setSaved(''); return; }
       if (r && r.kind !== 'none') { rec = r.rec; showText(ch, rec.doc, rec); arrive(); noteRemote(r.kind, true); }
       else setSaved(rec ? 'Enregistré' : '');
+    }
+    // Le plan a changé et ce chapitre est concerné : le texte s'ouvre déjà tel que le plan le veut, sans faire attendre longtemps
+    if (moves().some(m => m.from === ch.id || goal(m.id) === ch.id)) {
+      await Promise.race([followPlan(), new Promise(r => setTimeout(r, 4000))]);
+      if (!cur || cur.id !== ch.id || !chapterOf(ch.id)) return;
+      rec = await texts.load(ch.id);
+      if (!cur || cur.id !== ch.id) return;
     }
     setLocked('');
     ready();
@@ -1254,6 +1301,7 @@ export function createWriter(host) {
     banner(); paint();
     if (asking() && !dirty) slideTo(0);               // la question d'abord : la ligne où l'on s'était arrêté la laisserait hors de l'écran
     syncAll();
+    followSoon();
   }
 
   /**
@@ -1261,18 +1309,358 @@ export function createWriter(host) {
    * celui qu'on rouvre. Un chapitre ouvert dans un autre onglet est laissé à celui-ci, qui s'en charge.
    */
   async function catchUp() {
-    for (const rec of (await texts.all()).values()) {
-      const ch = chapterOf(rec.ch);
-      if (rec.tr === rec.at || !rec.base || !rec.doc || !ch || !owned(ch) || (cur && cur.id === rec.ch)) continue;
-      const settleOne = async () => {
-        const m = P.measure(rec.doc, layout(), { title: ch.title });
-        await creditSince(rec, m);
-        applyPlan(ch, m);
-        await texts.patch(rec.ch, { tr: rec.at });
-      };
-      if (typeof navigator === 'undefined' || !navigator.locks || !navigator.locks.request) await settleOne();
-      else await navigator.locks.request(`jdb-text-${host.uid}-${rec.ch}`, { ifAvailable: true }, held => (held ? settleOne() : undefined));
+    for (const rec of (await texts.all()).values()) if (chapterOf(rec.ch) && !(cur && cur.id === rec.ch) && behind(rec)) await alone([rec.ch], () => tally(rec));
+  }
+  const behind = rec => !!rec && rec.tr !== rec.at && !!rec.base && !!rec.doc && tracked(rec.ch);
+  async function tally(rec) {
+    const m = measureOf(rec);
+    await creditSince(rec, m);
+    applyPlan({ id: rec.ch }, m);
+    await texts.patch(rec.ch, { tr: rec.at });
+  }
+  /** fn a ces textes pour elle seule : aucun n'est ouvert dans un autre onglet. Sinon elle n'est pas appelée, et la réponse est 'tab'. */
+  const alone = (ids, fn) => {
+    if (!ids.length || typeof navigator === 'undefined' || !navigator.locks || !navigator.locks.request) return fn();
+    return navigator.locks.request(`jdb-text-${host.uid}-${ids[0]}`, { ifAvailable: true }, mine => (mine ? alone(ids.slice(1), fn) : 'tab'));
+  };
+
+  /* ---------- le texte suit le plan ---------- */
+  // Une partie a changé de place au plan (moves) : son passage la rejoint, un à la fois (moveOne). Le texte où il arrive est
+  // enregistré et envoyé avant celui qu'il quitte, et la partie ne sort de la liste d'attente qu'après : une page fermée au
+  // milieu reprend là où elle en était, et refaire un déplacement déjà fait ne change rien (passages.js).
+  // Tout attend le réseau : sans lui, le plan et les textes d'ici peuvent dater, et un autre appareil s'en être déjà chargé.
+  /** Le texte où le plan range ce passage ; pour une partie retirée du plan, celui où elle a le sien (to), s'il y en a un. */
+  const goal = id => { const at = Plan.find(host.chapters(), id); return at ? at.ch.id : (moves().find(m => m.id === id) || {}).to || ''; };
+  const holds = (rec, x, id) => !!rec && Passages.idsIn(rec.doc, x).includes(id);
+  const short = t => (t.length > 40 ? `${t.slice(0, 39)}…` : t);
+  let late = new Map();       // partie → ce qui retient son passage dans un autre texte (le bandeau le dit)
+  let followT = 0;
+  let following = null;       // les passages sont en train de rejoindre leur place
+  let tried = { k: '', until: 0 };       // cette liste-là n'a pas pu avancer : inutile d'y revenir avant ce moment
+  const listKey = () => JSON.stringify(moves().map(m => [m.id, m.from, goal(m.id)]));
+  let shape = '';             // le plan tel qu'on l'a vu : s'il a changé, un autre appareil range peut-être un passage ailleurs (strays)
+
+  /** Bientôt, l'écran d'abord. now : sans attendre, la situation a changé (le réseau revient, une question a sa réponse). */
+  function followSoon(now = false) {
+    const seen = JSON.stringify(host.chapters().map(c => [c.id, ...c.subsections.map(s => s.id)]));
+    if (seen !== shape) { shape = seen; astray = true; now = true; }
+    else if (!now && !moves().length && !astray) return;
+    if (now) tried.k = '';
+    clearTimeout(followT);
+    followT = setTimeout(() => { if (shown) followPlan(); }, Math.max(300, tried.k === listKey() ? tried.until - Date.now() : 0));
+  }
+  /** Tous les passages en attente rejoignent leur place, autant que possible. À ne jamais attendre depuis la file (queue). */
+  function followPlan() {
+    if (following) return following;
+    clearTimeout(followT);
+    const k = listKey();
+    following = followAll().catch(e => { console.warn('Écrire : le texte suit le plan', e); return 30000; }).then(ms => {
+      following = null;
+      tried = { k, until: Date.now() + ms };
+      if (shown) followSoon();
+    });
+    return following;
+  }
+  /** Renvoie dans combien de temps recommencer, s'il en reste. */
+  async function followAll() {
+    if (astray && !strays(await texts.all()).length) astray = false;
+    if (!moves().length && !astray) return 0;
+    if (conf().store === 'device' && conf().dev && conf().dev !== host.dev) return 600000;         // les textes sont sur un autre appareil : c'est lui qui s'en charge
+    if (host.planOpen()) return 2000;
+    const can = host.online() ? await host.fresh() : false;
+    if (can === 'busy') return 3000;
+    if (!can) { await explain(new Map()); return host.online() ? 8000 : 30000; }        // le réseau revient à peine : le compte répondra bientôt
+    // Chaque texte concerné est d'abord celui du compte, une fois par passage dans la liste
+    const met = new Map();
+    const reach = async ids => {
+      const asked = ids.filter(x => !met.has(x));
+      const no = await reread(asked);
+      for (const x of asked) met.set(x, !no.includes(x));
+      return ids.every(x => met.get(x));
+    };
+    const stuck = astray && !(await mend(reach));                 // un texte du compte n'a pas répondu
+    const why = new Map();
+    const seen = new Set();
+    const run = { came: [], kept: new Set() };                    // ce qui a rejoint sa place, et les textes dont la version d'avant est déjà gardée
+    for (let n = 0; n < 500 && !ac.signal.aborted; n++) {
+      const m = moves().find(x => !seen.has(`${x.id} ${x.from} ${goal(x.id)}`) && !Passages.waits(host.chapters(), moves(), x));
+      if (!m) break;
+      const to = goal(m.id);
+      const said = await reach([...new Set([to, m.from])].filter(Boolean)) ? await queue(() => moveOne(m, to, run)) : 'net';
+      if (said === 'again') continue;
+      seen.add(`${m.id} ${m.from} ${to}`);
+      why.set(m.id, said === undefined ? 'fail' : said);           // undefined : une erreur, que la file a notée
     }
+    if (ac.signal.aborted) return 0;
+    if (seen.size) host.settled();
+    if (run.came.length && shown) sayMoved(run.came);
+    await explain(why);
+    if (seen.size && place === 'lib') showLibrary(true);
+    if ((astray || postponed) && !stuck) astray = strays(await texts.all()).length > 0;
+    const stops = [...why.values()];
+    return stops.includes('soon') ? 2000 : astray && !stuck ? 300 : stops.includes('tab') || stops.includes('net') ? 10000 : moves().length || astray ? 30000 : 0;
+  }
+  /** Ces textes redeviennent ceux du compte, s'il en a de plus récents. Renvoie ceux dont on n'a pas de réponse. */
+  async function reread(ids) {
+    if (conf().store !== 'account') return [];
+    const no = await Promise.all(ids.map(async x => {
+      const r = host.online() ? await texts.refresh(x, 8000) : null;
+      if (r && r.kind !== 'none' && cur && cur.id === x) onRemote(r);
+      return r && r.kind !== 'blocked' ? '' : x;
+    }));
+    return no.filter(Boolean);
+  }
+  function sayMoved(came) {
+    const far = came.filter(x => x.where);
+    if (!far.length) { if (came.some(x => x.seen)) toast('Vos passages suivent l\'ordre de votre plan.', '', { key: 'wr-moved' }); return; }
+    const [x] = far;
+    toast(far.length > 1 ? `${far.length} passages ont rejoint leur place, comme dans votre plan.`
+      : x.where === x.title ? `« ${short(x.title)} » a maintenant son propre texte, comme dans votre plan.`
+        : `« ${short(x.title)} » est maintenant dans « ${short(x.where)} », comme dans votre plan.`, '', { key: 'wr-moved', duration: 7000 });
+  }
+
+  /** Un passage rejoint le texte to, s'il le peut. Dans la file : rien d'autre n'écrit pendant ce temps. Renvoie '' quand c'est fait, sinon ce qui l'a retenu. */
+  async function moveOne(m, to, run) {
+    const ids = [...new Set([to, m.from])].filter(Boolean);
+    const open = cur && ids.includes(cur.id) ? cur.id : '';
+    const still = () => goal(m.id) === to && moves().some(x => x.id === m.id && x.from === m.from);
+    if (!still() || ac.signal.aborted) return 'again';
+    if (host.planOpen()) return 'soon';
+    if (!to) { conf().moves = moves().filter(x => x.id !== m.id); host.saveConf(); return ''; }        // retirée du plan : son passage reste où il est
+    if (open) {
+      if (lock.id !== open) return 'again';                        // il est en train de s'ouvrir
+      if (!lock.ok || (locked && locked !== 'check')) return 'tab';
+      if (view.composing || Date.now() - typedAt < 1500) return 'soon';
+      await saveLocal();
+      await track();
+      if (dirty) return 'soon';
+    }
+    return alone(ids.filter(x => x !== open), () => carry(m, to, ids, open, still, run));
+  }
+  /** La suite de moveOne, quand ces textes sont à nous seuls. */
+  async function carry(m, to, ids, open, still, run) {
+    const { id, from } = m;
+    const far = !!from && from !== to;                             // il change de texte
+    const eye = open ? view.state.doc : null;
+    const recs = new Map();
+    for (const x of ids) {
+      if (x !== open) await takeRescue({ id: x, title: titleOf(x) || undefined });
+      const rec = await texts.load(x);
+      if (rec && rec.title && !chapterOf(x)) called.set(x, rec.title);
+      if (x !== open && behind(rec)) await tally(rec);             // ce qui y a été écrit entre au journal avant de changer de place
+      recs.set(x, behind(rec) ? await texts.load(x) : rec);
+    }
+    const rec = x => recs.get(x) || null;
+    // Le plan compte des pages dans un texte qui n'est pas ici : il est encore sur un autre appareil
+    if (!m.as && !m.to && ids.some(x => tracked(x) && !filled(rec(x)) && !(rec(x) && rec(x).out) && textPages({ id: x }) >= 0.05)) return 'away';
+    for (const x of ids) if (undecided(x) && filled(rec(x))) agree({ id: x }, rec(x), measureOf(rec(x)));
+    if (far && tracked(from) && undecided(to) && filled(rec(to))) return 'ask';       // compter ou non le texte où il va : la question d'abord
+    const docOf = x => (rec(x) ? rec(x).doc : null);
+    let r = Passages.settle(host.chapters(), moves(), m, docOf);
+    const back = !r.said && lost.get(id);
+    if (back) {
+      const t = Passages.regain(host.chapters(), m, back, docOf, [...(await texts.all()).values()].map(x => x.doc), new Map([...lost].filter(([x]) => x !== id).map(([x, v]) => [v.name, goal(x)])));
+      if (t) r = { texts: [t], found: true };
+    }
+    const list = [];
+    for (const { id: ch, doc } of r.texts) {
+      if (!(await texts.fits(doc))) return 'big';
+      const n = P.count(doc);
+      list.push({ ch, was: rec(ch), doc, w: n.words, c: n.chars, title: titleOf(ch), base: shifted(rec(ch), doc, ch) });
+    }
+    for (const x of list) if (!run.kept.has(x.ch)) { await texts.snapshot(x.ch, 'plan'); run.kept.add(x.ch); }       // le texte d'avant se retrouve dans les versions
+    if (!still() || (open && (dirty || view.composing || !view.state.doc.eq(eye)))) return 'again';
+    // Le plan d'abord, avec ce passage encore en attente : si la page se ferme au milieu, les comptes restent justes
+    Plan.beforeMove(host.chapters(), conf(), m, r.found && !filled(rec(to)));
+    if (list.length) {
+      host.settled();
+      const mv = (lastMoves(rec(from) && rec(from).mv, rec(to) && rec(to).mv)[m.as || id] || []).slice(1);
+      const mine = list.find(x => x.ch === open);
+      if (mine) morph(mine.doc);
+      const ok = await texts.together(list, (far && r.found) || back ? { ids: [m.as || id, ...(r.along || [])], froms: [...new Set([from, ...mv])].filter(x => x && x !== to).slice(0, 8) } : null)
+        .catch(e => { console.warn('Écrire : passage', e); return null; });
+      if (!ok) {                                                   // un texte vient de changer, ou l'appareil refuse d'enregistrer : rien n'a bougé
+        const saved = mine && await texts.load(open);
+        if (saved) onRemote({ kind: 'remote', rec: saved }); else if (mine) showText(cur, P.skeleton(subsOf(cur)), null);
+        return ok === null ? 'fail' : 'soon';
+      }
+      // Le chapitre d'où il vient a quitté le plan, et ses versions avec lui : son texte entier entre dans celles d'ici
+      if (far && !chapterOf(from) && filled(rec(from))) await texts.keep(to, rec(from).doc, rec(from).w, titleOf(from), 'plan');
+      if (r.spare) {
+        await texts.keep(to, r.spare, P.count(r.spare).words, 'Autre appareil');
+        toast(`« ${short(titleOf(id))} » a été modifié sur deux appareils. Le texte le plus long est gardé, l'autre est dans l'historique de « ${short(titleOf(to))} ».`, 'warn', { duration: 9000 });
+      }
+      for (const x of list) if (x.ch !== open) delete places[x.ch];
+    }
+    for (const x of ids) await pushNow(x);                         // celui qui reçoit, puis celui qui donne
+    // Il est arrivé. Le plan l'a peut-être encore changé de place entre-temps : c'est d'ici, alors, qu'il repartira
+    const after = x => (list.find(y => y.ch === x) || rec(x) || {}).doc;
+    const all = new Map(ids.filter(after).map(x => [x, P.measure(after(x), layout(), { title: titleOf(x) })]));
+    const next = goal(id);
+    conf().moves = [...moves().filter(x => x.id !== id), ...(next && next !== to && from ? [{ id, from: to }] : [])];
+    if (far) {
+      const own = all.has(to) ? shares({ id: to }, all.get(to)) || new Map([[id, all.get(to).pages]]) : new Map();
+      Plan.afterMove(host.chapters(), conf(), m, own.get(id) || 0, to);
+      // Aucun titre ne le désignait dans le texte qu'il quitte : tout y reste, et ses pages aussi
+      if (!r.found && !m.as && tracked(from) && filled(rec(from)) && !holds({ doc: after(to) }, to, id)) host.pages(to, new Map([[id, 0]]), 0, true);
+    }
+    for (const x of [...ids].reverse()) if (tracked(x) && all.has(x)) applyPlan({ id: x }, all.get(x), true);
+    host.saveConf();
+    lost.delete(id);
+    if (far && !r.found) astray = true;                            // un autre appareil l'a peut-être mis ailleurs entre-temps
+    if (r.found && list.length && !m.as && !m.to) run.came.push({ title: titleOf(id), where: far ? titleOf(to) : '', seen: !!open && place === 'text' && !m.lead });
+    if (open) {
+      if (!list.length && !rec(open) && !dirty) showText(cur, P.skeleton(subsOf(cur)), null);         // rien d'écrit ici : seulement les titres du plan
+      meetPlan();
+      if (place === 'text') { banner(); paint(); }
+    }
+    return '';
+  }
+  /** Le repère du jour d'un texte que le plan vient de changer : ce qui y entre ou en sort n'est ni écrit ni coupé ; ce qu'on y a écrit aujourd'hui sans l'avoir encore compté reste à compter. */
+  function shifted(was, doc, id) {
+    const base = baseFrom(doc, id);
+    const b = was && was.base;
+    return b && b.d === base.d && b.m === base.m && b.lk === base.lk && Number.isFinite(b.pg) ? { ...base, pg: r2(base.pg - (pagesOf(was.doc, id) - b.pg - b.a)) } : base;
+  }
+  /** Le texte ouvert devient celui-ci, sans que personne ait écrit. Le curseur reste dans sa phrase, et l'écran où il en est. */
+  function morph(json) {
+    const { doc, selection } = view.state;
+    const next = toNode(json);
+    const least = Math.min(doc.childCount, next.childCount);
+    let a = 0;
+    while (a < least && doc.child(a).eq(next.child(a))) a++;
+    let z = 0;
+    while (z < least - a && doc.child(doc.childCount - 1 - z).eq(next.child(next.childCount - 1 - z))) z++;
+    const at = (d, i) => { let n = 0; for (let k = 0; k < i; k++) n += d.child(k).nodeSize; return n; };
+    const from = at(doc, a);
+    const to = at(doc, doc.childCount - z);
+    const nodes = [];
+    for (let i = a; i < next.childCount - z; i++) nodes.push(next.child(i));
+    const goes = pos => {                                          // où se retrouve ce qui était là
+      if (pos <= from) return pos;
+      if (pos >= to) return pos + next.content.size - doc.content.size;
+      const i = doc.resolve(pos).index(0);
+      const k = nodes.findIndex(n => n.eq(doc.child(i)));
+      return k < 0 ? from : at(next, a + k) + pos - at(doc, i);
+    };
+    const tr = view.state.tr.replaceWith(from, to, nodes).setMeta(QUIET, true).setMeta('addToHistory', false);
+    tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(goes(selection.head), tr.doc.content.size))));
+    const box = shown && place === 'text' ? view.dom.getBoundingClientRect() : null;
+    const top = box && box.top < frame().top ? view.posAtCoords({ left: box.left + box.width / 2, top: frame().top + 24 }) : null;        // la ligne du haut, si l'on a déjà fait défiler
+    const y = top ? view.coordsAtPos(top.pos).top : 0;
+    view.dispatch(tr);
+    measureNow();
+    seenPages = lastM.solid;
+    kept = null;
+    afresh(json, lastM.words);
+    if (place === 'text') drawPages();
+    if (top) slideBy(view.coordsAtPos(Math.min(goes(top.pos), view.state.doc.content.size)).top - y);
+  }
+
+  /** Ce qui attend encore, et pourquoi, pour le bandeau : seulement s'il y a bien un passage à faire venir. */
+  async function explain(why) {
+    const next = new Map();
+    for (const m of moves()) {
+      const src = m.from && !m.as && !m.to && goal(m.id) && goal(m.id) !== m.from ? await texts.load(m.from) : null;
+      if (src && src.title && !chapterOf(m.from)) called.set(m.from, src.title);
+      if (filled(src) && Passages.settle(host.chapters(), moves(), m, x => (x === m.from ? src.doc : null)).found) next.set(m.id, why.get(m.id) || 'net');
+    }
+    late = next;
+    if (cur && place === 'text') banner();
+  }
+  /** Les passages que le plan range dans le texte ouvert, et qui n'y sont pas encore. */
+  const coming = () => moves().filter(m => m.from !== cur.id && goal(m.id) === cur.id && late.has(m.id) && late.get(m.id) !== 'soon');
+  function lateText(list) {
+    const [m] = list;
+    const why = late.get(m.id);
+    const title = titleOf(m.id);
+    const from = titleOf(m.from);
+    const there = host.chapters().findIndex(c => c.id === m.from);
+    const when = { net: 'dès que la connexion reviendra', tab: `quand «&nbsp;${esc(from)}&nbsp;» ne sera plus ouvert dans un autre onglet` }[why] || 'un peu plus tard';
+    if (list.length > 1) return `<p><strong>${list.length} passages de votre plan ne sont pas encore ici.</strong> Ils arriveront ${why === 'net' ? when : 'un peu plus tard'}.</p>`;
+    return `<p><strong>${from && from !== title ? `«&nbsp;${esc(title)}&nbsp;» est encore dans «&nbsp;${esc(from)}&nbsp;».` : `Le texte de «&nbsp;${esc(title)}&nbsp;» n'est pas encore ici.`}</strong> Il arrivera ${when}.</p>
+        ${there >= 0 && why !== 'tab' ? `<div class="wr-banner-a"><button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('open', ${there})">Ouvrir «&nbsp;${esc(short(from))}&nbsp;»</button></div>` : ''}`;
+  }
+
+  /**
+   * Une version d'avant du texte ouvert, dans le plan d'aujourd'hui : un passage que le plan a mis ailleurs depuis y reste, sans
+   * copie ici ; un passage qu'il a amené ici depuis, ou qui doit encore en partir, est gardé.
+   *   t  quand elle a été prise ; unsure : les textes que le compte n'a pas pu redonner
+   * Renvoie { doc, away : les parties qui sont ailleurs }.
+   */
+  async function versionNow(ch, doc, t, unsure) {
+    const { mv } = (await texts.load(ch)) || {};
+    const now = view.state.doc.toJSON();
+    const home = id => Plan.homeOf(host.chapters(), moves(), id);
+    const away = [];
+    for (const id of Passages.idsIn(doc)) {
+      const at = home(id);
+      if (!at || at === ch) continue;
+      const there = await texts.load(at);
+      const said = at === id ? filled(there) : (Passages.apart(there && there.doc, id) || {}).said;
+      if (said || (!there && unsure.includes(at))) { doc = Passages.apart(doc, id).rest; away.push(id); }
+      else conf().moves = Plan.follow(moves(), [{ id, from: ch }]);          // il n'est plus que dans cette version : il rejoindra sa place
+    }
+    for (const id of Passages.idsIn(now)) {
+      if (home(id) !== ch || Passages.idsIn(doc).includes(id)) continue;
+      if (goal(id) !== ch) doc = { ...doc, content: [...doc.content, ...Passages.apart(now, id).all] };
+      else if (movedAt(mv, id) > t) ({ doc } = Passages.regain(host.chapters(), { id }, { from: ch, doc: now }, x => (x === ch ? doc : null), [doc]) || { doc });
+    }
+    return { doc, away: away.filter(id => goal(id) !== ch) };
+  }
+
+  /* ---------- un passage en double, ou perdu, à cause d'un autre appareil ---------- */
+  // Un téléphone resté hors ligne envoie son texte par-dessus le nôtre sans savoir qu'un passage en était parti, ou y était
+  // arrivé. Chaque texte dit lesquels il a vus passer (mv, dans texts.js) : celui qui en ignore un est à remettre d'accord.
+  const lost = new Map();     // partie → { from, doc, name } : la version où l'on a retrouvé son passage, sous ce titre-là (name), que plus aucun texte ne contient
+  let recall = {};            // ce que les textes repris du compte ont dit des passages déplacés
+  const mended = new Set();   // ce qu'on a déjà remis en route, pour ne pas y revenir sans fin
+  let astray = true;          // à vérifier : une fois par séance, puis quand un texte repris en savait moins, ou plus, que celui d'ici
+  texts.onMerge(mv => { recall = lastMoves(recall, mv); mended.clear(); astray = true; if (shown) followSoon(true); });
+  let postponed = false;      // l'un des passages à remettre en place attend qu'un autre, de la même partie, soit arrivé
+  /** Les passages à remettre en place (passages.js), sauf ceux qu'on a déjà remis en route. Une erreur ici ne doit pas retenir ceux qui attendent. */
+  const strays = all => {
+    try {
+      const list = Passages.strays(host.chapters(), conf(), all, recall, pagesOf).filter(x => !mended.has(`${x.as || x.id} ${x.from}`));
+      const free = list.filter((x, i) => !moves().some(m => m.id === x.id) && list.findIndex(y => y.id === x.id) === i);
+      postponed = free.length < list.length;
+      return free;
+    } catch (e) { console.warn('Écrire : passages à remettre en place', e); return []; }
+  };
+  /** Les remet dans la liste d'attente : ils rejoindront leur place comme les autres. reach : ces textes, tels que le compte les a. Faux s'il n'a pas répondu. */
+  async function mend(reach) {
+    const first = strays(await texts.all());
+    // Avant de dire qu'un passage n'est plus nulle part, on relit tous les textes du plan
+    const near = first.some(x => !x.from && !x.there) ? host.chapters().map(c => c.id) : [];
+    if (!(await reach([...new Set([...near, ...first.flatMap(x => [x.to, x.from, ...x.move.slice(1)])])].filter(Boolean)))) return false;
+    const all = await texts.all();
+    const list = strays(all);
+    astray = list.length > 0;                                      // une copie de plus, peut-être, dans un autre texte
+    for (const { id, as, to, move, from, there, lead, but, gone } of list) {
+      const name = as || id;
+      mended.add(`${name} ${from}`);
+      const froms = move.slice(1);
+      let found = from || there ? null : await inVersions(name, to ? [to, ...froms] : froms, move[0]);
+      if (found && (as || gone) && Passages.echoed(host.chapters(), found.doc, found.from, name, [...all.values()].map(x => x.doc))) found = null;
+      const back = to || (found && chapterOf(found.from) && all.has(found.from) ? found.from : '');           // retirée du plan : le texte qui l'a perdue
+      const into = back || froms.find(x => all.has(x)) || '';
+      if (found && back) lost.set(id, { ...found, name });
+      if (from || (found && back)) conf().moves = [...moves().filter(m => m.id !== id), { id, from: from || froms.find(x => x !== back) || back, ...(lead ? { lead } : {}), ...(but ? { but } : {}), ...(as ? { as } : {}), ...(gone ? { to: back } : {}) }];
+      else if (all.has(into)) await texts.patch(into, { mv: lastMoves(all.get(into).mv, { [name]: [move[0] + 1, ...froms.filter(x => x !== into)] }) });        // à sa place, ou introuvable : ce texte le sait désormais, et l'on n'y revient pas à chaque ouverture
+    }
+    return true;
+  }
+  /** Ce passage, dans la version la plus récente qui le contient encore. Depuis le moment t où il a changé de texte, tout chapitre a pu le perdre ; avant, seulement ceux-là (ids). */
+  async function inVersions(id, ids, t) {
+    const list = [];
+    for (const x of new Set([...ids, ...host.chapters().map(c => c.id)])) for (const v of await texts.versions(x)) if (v.t >= t || ids.includes(x)) list.push({ from: x, v });
+    for (const { from, v } of list.sort((a, b) => b.v.t - a.v.t).slice(0, 40)) {
+      const doc = await texts.version(from, v.id).catch(() => null);
+      const said = doc && Passages.says(host.chapters(), doc, from, id);
+      if (said) return { from, doc };
+      if (said === false && v.t < t) return null;                  // déjà vide quand il est parti
+    }
+    return null;
   }
 
   /** Efface, ici et dans le compte, les images dont plus aucun texte ni aucune version ne se sert. */
@@ -1288,7 +1676,7 @@ export function createWriter(host) {
     if (conf().store === 'device') { weeklyClean(); return; }
     if (conf().store !== 'account' || synced || !host.online()) return;
     synced = true;
-    const run = texts.sync().then(() => { images.sync().then(st => { if (st === 'full') sayFull(); F.repaintFigures(true); weeklyClean(); }, e => console.warn('Images : envoi au compte', e)); },
+    const run = texts.sync(followPlan).then(() => { images.sync().then(st => { if (st === 'full') sayFull(); F.repaintFigures(true); weeklyClean(); }, e => console.warn('Images : envoi au compte', e)); },
       e => { synced = false; console.warn('Écrire : textes du compte', e); }).finally(() => { if (syncing !== run) return; syncing = null; if (shown && place === 'lib') showLibrary(true); });
     syncing = run;
   }
@@ -1371,14 +1759,14 @@ export function createWriter(host) {
     const recs = list.map(ch => all.get(ch.id) || null);
     // Un chapitre retiré du plan ne détruit jamais son texte : il reste ici, à remettre dans le plan ou à supprimer
     const ids = new Set(list.map(c => c.id));
-    orphans = [...all.values()].filter(r => !ids.has(r.ch) && filled(r) && ID_RE.test(r.ch) && !(host.away && host.away(r.ch)));
+    orphans = [...all.values()].filter(r => !ids.has(r.ch) && filled(r) && ID_RE.test(r.ch) && !(host.away && host.away(r.ch)) && !moves().some(m => m.from === r.ch));
     const last = latest(all);
     // Rien d'écrit ici : on propose la partie où en est le travail, la même que sur le tableau de bord
     const first = Math.max(0, list.findIndex(ch => ch.id === host.atWork()));
     // Sur un appareil neuf, les textes sont encore dans le compte : ne pas laisser croire qu'il n'y en a pas
     const nothing = syncing ? 'Recherche dans votre compte…' : conf().store === 'account' && !host.online() ? 'Pas de texte sur cet appareil (hors connexion)' : 'Pas encore de texte';
     // Un chapitre compté ailleurs (document suivi, pages notées à la main) n'est pas un chapitre vide
-    const none = ch => (planPages(ch) >= 0.05 && !syncing ? `${pagesText(planPages(ch))} ${!tracking() && host.linked() ? 'dans votre document' : `écrite${planPages(ch) >= 1.95 ? 's' : ''} ailleurs`}` : nothing);
+    const none = ch => (away(ch.id) && filled(all.get(away(ch.id))) ? `Encore dans «&nbsp;${esc(titleOf(away(ch.id)))}&nbsp;»` : planPages(ch) >= 0.05 && !syncing ? `${pagesText(planPages(ch))} ${!tracking() && host.linked() ? 'dans votre document' : `écrite${planPages(ch) >= 1.95 ? 's' : ''} ailleurs`}` : nothing);
     const row = (ch, i) => {
       const r = recs[i];
       const n = filled(r) ? (r.vers || []).length : 0;
@@ -1416,6 +1804,7 @@ export function createWriter(host) {
       </div>`;
     libKey = libraryKey();
     if (place !== 'lib') go('lib');
+    if (!again) followSoon();
     // Les pages demandent de mettre chaque texte en page : elles arrivent juste après, sans retenir l'affichage
     const now = $('wrLib').firstElementChild;
     for (let i = 0; i < list.length; i++) {
@@ -1566,6 +1955,7 @@ export function createWriter(host) {
    * Remplace le texte du chapitre sans que cela compte comme de l'écriture. whole : le chapitre entier vient d'un fichier
    * (la fiche le retient : ses pages sont celles que le plan compte déjà, pas des pages en plus).
    */
+  /** json : le texte qui prend la place de celui-ci, ou de quoi le préparer au dernier moment. */
   async function replaceText(json, kind, whole = false) {
     if (locked) { toast('Ce texte n\'est pas modifiable ici pour l\'instant.', 'warn'); return false; }
     await flush();
@@ -1574,7 +1964,7 @@ export function createWriter(host) {
     await queue(async () => {
       await texts.snapshot(ch.id, kind);
       clearTimeout(saveT); clearTimeout(trackT);
-      setDoc(json);
+      setDoc(typeof json === 'function' ? await json() : json);
       dirty = false; pending = false;
       measureNow();
       afresh(view.state.doc.toJSON(), lastM.words, kind === 'restore');
@@ -1739,12 +2129,15 @@ export function createWriter(host) {
   /** Un texte (id), ou tout le manuscrit. Le texte ouvert est pris à l'écran : même un appareil qui refuse d'enregistrer le laisse sortir. */
   async function bookOf(id) {
     if (cur) await flush();
+    if (moves().length) await Promise.race([followPlan(), new Promise(r => setTimeout(r, 4000))]);
     const all = await texts.all();
+    const docOf = x => (cur && cur.id === x && !locked ? view.state.doc.toJSON() : (all.get(x) || {}).doc || null);
+    const moved = Passages.settleAll(host.chapters(), moves(), docOf);        // un passage que le réseau retient encore est déjà à sa place dans le fichier
     const chapters = [];
     for (const ch of id ? [chapterOf(id)] : host.chapters()) {
       if (!ch) continue;
-      const doc = cur && cur.id === ch.id && !locked ? view.state.doc.toJSON() : (all.get(ch.id) || {}).doc;
-      if (doc && filled({ w: P.count(doc).words, doc })) chapters.push({ title: ch.title, doc: P.withPlanTitles(P.cleanDoc(doc), subsOf(ch)) });
+      const doc = moved.has(ch.id) ? moved.get(ch.id) : docOf(ch.id);
+      if (doc && filled({ w: P.count(doc).words, doc })) chapters.push({ title: ch.title, doc: P.withPlanTitles(P.cleanDoc(doc), subsOf(ch, [])) });
     }
     return withImages({ title: id ? '' : host.bookTitle(), chapters });
   }
@@ -1850,13 +2243,14 @@ export function createWriter(host) {
       images.setMode(account ? 'account' : 'device');
       texts.setMode(account ? 'account' : 'device').then(() => { if (account && cur) texts.watch(cur.id, onRemote); else texts.stopWatch(); }).catch(e => console.warn('Écrire :', e));
     }
+    followSoon();
     if (place === 'lib') { if (libKey !== libraryKey()) showLibrary(true); return; }
     if (!cur || !chapterOf(cur.id)) { showLibrary(); return; }                           // le chapitre ouvert a quitté le plan
     const ch = chapterOf(cur.id);
     if (ch !== cur) { cur = ch; }                                                        // même chapitre, objet du plan renouvelé
     if ($('wrTitle').textContent !== cur.title) { $('wrChapT').textContent = cur.title; $('wrTitle').textContent = cur.title; lastM = null; }
     if (paintedLk !== layoutKey()) { lastM = null; relayout(); }
-    if ((cur.subsections || []).some(s => s.was)) meetPlan();
+    if (partsOf(cur.id).some(s => s.was && s.was !== s.title)) meetPlan();
     banner(); paint();
   }
 
@@ -2001,6 +2395,7 @@ export function createWriter(host) {
     },
     orphanDrop: async i => {
       const r = orphans[Number(i)];
+      if (r && (chapterOf(r.ch) || moves().some(m => m.from === r.ch))) { showLibrary(true); return; }       // un autre appareil vient de le reprendre au plan, ou d'en attendre un passage
       if (!r || !confirm(`Supprimer définitivement ce texte de ${fmtInt(r.w)} mots et toutes ses versions ?\n\n« ${r.title || 'Texte sans titre'} »`)) return;
       // La file avale les erreurs : « null » dit que rien n'a été supprimé (les versions du compte sont restées injoignables)
       const pics = await queue(() => texts.remove(r.ch).catch(e => { console.warn('Suppression du texte :', e); return null; }));
@@ -2037,12 +2432,22 @@ export function createWriter(host) {
     verOpen: openVersion,
     verBack: () => showHistory(ver.ch),
     verRestore: async () => {
-      const { ch, doc } = ver;
+      const { ch, id, doc } = ver;
       if (!doc) return;
       closeModal('wrVerModal');
       if (place !== 'text' || !cur || cur.id !== ch) await openChapter(ch);
-      if (!cur || cur.id !== ch || !(await replaceText(doc, 'restore'))) return;
-      toast('Version restaurée. Le texte d\'avant est gardé dans les versions.', 'success', { duration: 7000 });
+      if (!cur || cur.id !== ch) return;
+      const { t } = (await texts.versions(ch)).find(v => v.id === id) || { t: 0 };
+      const unsure = await reread([...new Set(Passages.idsIn(doc).map(x => Plan.homeOf(host.chapters(), moves(), x)))].filter(x => x && x !== ch));
+      let away = [];
+      const prepare = async () => { const r = await versionNow(ch, doc, t, unsure); ({ away } = r); return r.doc; };
+      if (!cur || cur.id !== ch || !(await replaceText(prepare, 'restore'))) return;
+      host.saveConf();
+      followSoon(true);
+      const [one] = away;
+      toast(!one ? 'Version restaurée. Le texte d\'avant est gardé dans les versions.'
+        : away.length > 1 ? `Version restaurée. ${away.length} passages restent là où votre plan les place.`
+          : `Version restaurée. « ${short(titleOf(one))} » ${goal(one) === one ? 'garde son propre texte' : `reste dans « ${short(titleOf(goal(one)))} »`}, comme dans votre plan.`, 'success', { duration: 7000 });
     },
     verExport: async () => { if (ver.doc) { const { title } = chapterOf(ver.ch); await saveFile('docx', await withImages({ title: '', chapters: [{ title, doc: ver.doc }] }), title); } },
     verName: async () => {
@@ -2105,6 +2510,7 @@ export function createWriter(host) {
       await queue(async () => { const rec = await texts.load(ch.id); if (rec) await ensureBase(rec, how !== 'add'); });
       if (yes) { pending = true; await queue(track); }
       banner(); paint(); ready();
+      followSoon(true);
       toast(how === 'add' ? 'Ce que vous écrivez ici s\'ajoute maintenant à vos pages.' : how === 'only' ? 'Ce chapitre est maintenant compté d\'après le texte écrit ici.' : 'Vos pages restent comme vous les aviez notées. Ce texte n\'est pas compté.', yes ? 'success' : '');
     },
     order: move => {
@@ -2192,7 +2598,7 @@ export function createWriter(host) {
   /** Le compte se ferme : plus rien ne s'enregistre, plus rien n'écoute. */
   function destroy() {
     shown = false;
-    clearTimeout(saveT); clearTimeout(trackT); clearTimeout(paintT); clearTimeout(countT);
+    clearTimeout(saveT); clearTimeout(trackT); clearTimeout(paintT); clearTimeout(countT); clearTimeout(followT);
     texts.stopWatch();
     unlockChapter();
     ac.abort();

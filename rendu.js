@@ -36,6 +36,24 @@ export function dayPace(perDay, perWeek, days, fmt1) {
 }
 
 /**
+ * Ce que change au rythme un plan plus long ou plus court : « Il en faut 3,8 par jour au lieu de 3,2. »
+ * was, now : { perDay, perWeek } avant et maintenant, vides quand il n'y a pas de date, ou plus rien à écrire. '' si rien ne change.
+ */
+export function paceShift(was, now, days, fmt1) {
+  if (!(now.perDay > 0)) return '';
+  const [n, rest] = dayPace(now.perDay, now.perWeek, days, fmt1);
+  const small = p => p.perDay < 0.45;
+  if (!(was.perDay > 0)) return small(now) ? `Il faut ${n} ${rest}.` : `Il en faut ${n} par jour.`;
+  const [n0, rest0] = dayPace(was.perDay, was.perWeek, days, fmt1);
+  if (n === n0 && rest === rest0) return '';
+  if (!small(now) && !small(was)) return `Il en faut ${n} par jour au lieu de ${n0}.`;
+  // En dessous d'une demi-page par jour, on compte en demi-pages : « une demi-page 3 jours sur 5 au lieu de 2 »
+  const times = s => (/^\d/.test(s) ? parseInt(s, 10) : 0);
+  if (small(now) && small(was)) return `Il faut ${n} ${rest} au lieu ${times(rest) && times(rest0) ? `de ${times(rest0)}` : `d'une ${rest0}`}.`;
+  return small(was) ? `Il en faut ${n} par jour au lieu d'${n0} ${rest0}.` : `Il faut ${n} ${rest} au lieu de ${n0} par jour.`;
+}
+
+/**
  * ctx, donné par app.js :
  *   state(), totals()   l'état en cours et ses pages ; words() : les mots du type d'écrit
  *   apply(fields, said, kept)  enregistre ces champs, redessine, et propose d'annuler ; kept : c'est une des options (waysOut)

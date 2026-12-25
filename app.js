@@ -9,6 +9,7 @@
      projets.js  plusieurs écrits dans le même compte : où chacun se range, les onglets, « Mes projets »
      chrono.js   les calculs du chrono et du défi quotidien
      agenda.js   plus bas sur cette page : le mois, le jour choisi, les pauses, l'envoi vers un autre agenda
+     plan.js     changer le plan sans rien perdre : ajouter, déplacer, découper (calculs) ; planedit.js : la fenêtre « Modifier mon plan »
      rendu.js    la fenêtre « Finir à temps » : la date de rendu, les jours où l'on peut écrire, les pages par jour
      ics.js      le fichier et les liens que lisent les autres agendas
      phrases.js  les phrases : notes du jour, bingo, images à partager… par type d'écrit et par étape
@@ -70,8 +71,10 @@ import {
 import { partsOn, looseOn, notePart, fitParts, notedDays, movePages, moveSync, notedMeanwhile, creditedLater, writtenWeek } from './core.js';
 import { createAgenda, fmtDuration, fmtHour, sayWhen } from './agenda.js';
 import { createDefis } from './defis.js';
-import { createDue } from './rendu.js';
+import { createDue, paceShift } from './rendu.js';
 import { answer, changed, todayWords, weekWords, whyWords } from './reponse.js';
+import * as Plan from './plan.js';
+import { createPlanEdit } from './planedit.js';
 import { createMethods } from './methodes.js';
 import {
   createProjects, FIRST, MAX_PROJECTS, MAX_BYTES, PROJECT_FIELDS, projectIds, lastOpen, openRaw, closeRaw, joinRaw, overlay, fieldPaths,
@@ -113,7 +116,7 @@ window.__jdbVersion = APP_VERSION;
     sessionStorage.setItem('jdb_heal', String(n + 1));
   } catch { return; }
   window.__jdbHealing = true;
-  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'rendu.js', 'ics.js'];
+  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'rendu.js', 'reponse.js', 'plan.js', 'planedit.js', 'passages.js', 'ics.js'];
   Promise.all(files.map(u => fetch(u, { cache: 'reload' }).catch(() => {}))).then(() => location.reload());
   throw new Error('Mise à jour en cours : la page va se recharger.');
 })();
@@ -284,7 +287,8 @@ function defaultState() {
     // qui les garde en mode 'device', on = le suivi vient de l'éditeur (null : pas encore décidé), typo = typographie française à la
     // frappe, layout = mise en page (voir paper.js), own = chapitres comptés d'après leur texte ({ id: true | false })
     // off = pages écrites ailleurs avant l'éditeur, qui s'ajoutent au texte ({ id de chapitre ou de sous-partie : pages })
-    writer: { store: '', dev: '', on: null, asked: false, typo: true, layout: {}, own: {}, off: {} },
+    // moves = parties dont le passage n'a pas encore rejoint, dans les textes, la place que le plan lui donne (voir plan.js)
+    writer: { store: '', dev: '', on: null, asked: false, typo: true, layout: {}, own: {}, off: {}, moves: [] },
   };
 }
 
@@ -519,8 +523,14 @@ function normalizeState(d) {
         else if (Number.isFinite(v)) s.writer.layout[k] = v;
       }
     }
+    // Passages dont la partie a changé de chapitre au plan, et qui n'ont pas encore suivi (voir passages.js)
+    s.writer.moves = (Array.isArray(w.moves) ? w.moves : []).filter(m => isObj(m) && cleanId(m.id) && (m.from === '' || cleanId(m.from))).slice(0, 400)
+      .map(m => ({ id: m.id, from: m.from, ...(typeof m.was === 'string' && m.was ? { was: m.was.slice(0, 300) } : {}), ...(m.lead === true ? { lead: true } : {}),
+        ...(Array.isArray(m.but) ? { but: m.but.filter(p => isObj(p) && cleanId(p.id)).slice(0, 100).map(p => ({ id: p.id, title: String(p.title || '').slice(0, 300) })) } : {}),
+        ...(cleanId(m.as) ? { as: m.as } : {}), ...(cleanId(m.to) ? { to: m.to } : {}) }));
     if (isObj(w.own)) {
-      const ids = new Set(s.chapters.map(c => c.id));
+      // Un chapitre devenu sous-partie garde sa réponse tant que son texte n'a pas rejoint l'autre
+      const ids = new Set([...s.chapters.map(c => c.id), ...s.writer.moves.map(m => m.from)]);
       for (const [k, v] of Object.entries(w.own)) if (ids.has(k) && typeof v === 'boolean') s.writer.own[k] = v;
     }
     if (isObj(w.off)) {
@@ -715,6 +725,9 @@ async function addProject() {
   rememberOpen();
 }
 
+/** Les textes d'un projet : un par chapitre, et ceux de chapitres rangés ailleurs au plan que leurs passages n'ont pas encore quittés. */
+const textsOf = s => [...new Set([...s.chapters.map(c => c.id), ...s.writer.moves.map(m => m.from).filter(Boolean)])];
+
 /** Supprime un projet : son plan, son journal, ses textes. Les autres, les défis et l'agenda ne bougent pas. */
 async function removeProject(id) {
   if (!requireReady()) return;
@@ -730,12 +743,12 @@ async function removeProject(id) {
   // Les textes d'abord demandés au compte : sans réponse, rien ne s'efface. Ceux qu'un autre projet emploie aussi restent
   let texts = null;
   let there = [];
-  const shared = new Set([...(_proj === id ? [] : state.chapters), ..._others.filter(o => o.id !== id).flatMap(o => o.s.chapters)].map(c => c.id));
-  const mine = s.chapters.filter(c => !shared.has(c.id));
+  const shared = new Set([...(_proj === id ? [] : textsOf(state)), ..._others.filter(o => o.id !== id).flatMap(o => textsOf(o.s))]);
+  const mine = textsOf(s).filter(x => !shared.has(x));
   if (state.writer.store) {
     try {
       texts = await textsStore();
-      there = await Promise.all(mine.map(ch => texts.versionsThere(ch.id)));
+      there = await Promise.all(mine.map(x => texts.versionsThere(x)));
     } catch (e) {
       console.warn('Textes du projet supprimé :', e);
       toast('Pour supprimer ce projet et ses textes de votre compte, il faut une connexion. Réessayez.', 'warn', { duration: 8000 });
@@ -753,7 +766,7 @@ async function removeProject(id) {
     if (texts) {
       const images = await imagesStore();
       const pics = [];
-      for (let i = 0; i < mine.length; i++) pics.push(...await texts.remove(mine[i].id, there[i]));
+      for (let i = 0; i < mine.length; i++) pics.push(...await texts.remove(mine[i], there[i]));
       if (pics.length) images.tidy(pics).catch(e => console.warn('Images : ménage', e));
     }
   } catch (e) { console.warn('Textes du projet supprimé :', e); }
@@ -778,7 +791,7 @@ function eraseProject(id) {
     const none = serializeState(defaultState());
     const data = { ...patch, ...signed(), gone: true, writer: {} };
     for (const f of PROJECT_FIELDS) data[f] = none[f];
-    for (const f of ['on', 'asked', 'layout', 'own', 'off']) data.writer[f] = none.writer[f];
+    for (const f of ['on', 'asked', 'layout', 'own', 'off', 'moves']) data.writer[f] = none.writer[f];
     if (_account.lastDocImport) data.lastDocImport = FS.deleteField();
     const { lastDocImport, ...rest } = _account;    // eslint-disable-line no-unused-vars
     _account = { ...rest, ...data, writer: { ...(rest.writer || {}), ...data.writer } };
@@ -1275,7 +1288,7 @@ function startSync() {
       if (st !== _lastStamp) {
         if (data.clientId === CLIENT_ID) _lastStamp = st;
         else if (!_saveTimer) {
-          if (isBusy()) _pendingRemote = data;
+          if (!canReceive(data)) _pendingRemote = data;
           else applyRemote(data);
         }
       }
@@ -1319,6 +1332,11 @@ function isBusy() {
   if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.closest('#appScreen, .modal-overlay')) return true;
   return !!document.querySelector('.modal-overlay:not(.hidden)');
 }
+/**
+ * « Modifier mon plan » peut rester ouverte longtemps : entre deux gestes, elle reçoit ce qu'un autre appareil enregistre,
+ * que le geste suivant effacerait sinon. Le projet supprimé ailleurs attend, lui, qu'on l'ait refermée.
+ */
+const canReceive = data => !isBusy() || (planEdit.idle() && projectIds(data).includes(_proj));
 
 function applyRemote(data) {
   const fixed = withV2Backup(data);
@@ -1330,7 +1348,9 @@ function applyRemote(data) {
     return;
   }
   adopt(openRaw(_account, _proj));
+  dropStaleUndo();                      // un « Annuler » encore affiché effacerait ce que l'autre appareil vient d'enregistrer
   render();
+  planEdit.reload();
   syncTitleInput();
   if (fixed.restored) saveNow();
   else if (data.version >= 2) backupV2();
@@ -1366,7 +1386,7 @@ async function freshAccount() {
 
 // Applique une modification distante dès que l'utilisateur a fini de saisir
 setInterval(() => {
-  if (_pendingRemote && !_saveTimer && !isBusy()) {
+  if (_pendingRemote && !_saveTimer && canReceive(_pendingRemote)) {
     const d = _pendingRemote;
     _pendingRemote = null;
     applyRemote(d);
@@ -2105,7 +2125,7 @@ function planSize(and = ' et ') {
 }
 function setShelfReadout(text) {
   const n = state.chapters.length;
-  setText('shelfReadout', typo(text || (n ? planSize(', ') : '')));
+  setText('shelfReadout', typo(text || (n ? planSize(', ').replace(/(\d) /g, '$1\u00A0') : '')));   // un nombre ne quitte pas son nom en bout de ligne
 }
 
 function renderShelf() {
@@ -2498,7 +2518,6 @@ function renderChapters() {
   const empty = planBlank();
   const addRow = document.getElementById('addChapterRow');
   if (addRow) addRow.classList.toggle('hidden', empty);
-  document.getElementById('planMore').classList.toggle('hidden', empty);
   // Sans plan, la page de titre n'a rien à dire : on laisse toute la place au démarrage
   const arrived = !empty && document.body.classList.contains('empty-plan') && _view === 'these';
   document.body.classList.toggle('empty-plan', empty);
@@ -2564,13 +2583,20 @@ function badgeHTML(ch) {
     : ch.review === 'revise' ? 'à corriger' : 'validé';
   const ico = { sent: 'send', revise: 'pencil', ok: 'check' }[ch.review];
   return `<button type="button" class="chip ch-badge st-${ch.review}" title="Changer le statut"
-            onclick="event.stopPropagation(); openChapterMenu('${ch.id}')">${icon(ico)}${txt}</button>`;
+            onclick="event.stopPropagation(); openPlanEdit('${ch.id}')">${icon(ico)}${txt}</button>`;
 }
 
 /** Le total d'un chapitre à sous-parties : « 24 / 70 p. ». Les pages s'additionnent ; l'objectif se touche, et se partage entre elles. */
 const chPagesHTML = (ch, w, t) => `<button type="button" class="ch-written" title="Noter les pages de ses sous-parties" aria-label="${fmt1(w)} ${pageWord(w)} : noter celles de ses sous-parties"
   onclick="event.stopPropagation(); openSubs('${ch.id}')">${fmt1(w)}</button> / <button type="button" class="ch-total" title="Changer l'objectif de ce chapitre" aria-label="Objectif : ${fmt1(t)} pages, à modifier"
   onclick="event.stopPropagation(); askTotal('${ch.id}')">${fmt1(t)}</button> p.`;
+
+/** Le titre d'une partie, changé sur place. Il prend les lignes qu'il lui faut : un nom coupé ne dit plus de quoi il s'agit. */
+const titleField = (title, save, label) => `<span class="title-box" data-v="${esc(title)}" onclick="event.stopPropagation()"><textarea class="editable" rows="1" maxlength="300" autocomplete="off" enterkeyhint="done"
+          oninput="this.parentNode.dataset.v=this.value" onblur="${save}"
+          onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}" title="Cliquez pour modifier" aria-label="${label}">${esc(title)}</textarea></span>`;
+/** La poignée se glisse ; un simple toucher ouvre la partie dans « Modifier mon plan », où « Monter » et « Descendre » font la même chose. */
+const gripHTML = (cls, id) => `<span class="${cls}" onclick="event.stopPropagation(); openPlanEdit('${id}')" title="Glisser pour déplacer" aria-hidden="true">${icon('grip')}</span>`;
 
 function buildChapterHTML(ch) {
   const { tP, wP, prog } = chapterStats(ch);
@@ -2584,15 +2610,11 @@ function buildChapterHTML(ch) {
   return `
 <div class="chapter-card${isDone ? ' completed' : ''}${showBody ? ' expanded' : ''}${hasS ? ' has-subs' : ' leaf'}" id="ch-${ch.id}">
   <div class="chapter-header"${hasS ? ` onclick="toggleChapter('${ch.id}')"` : ''}>
-    <span class="ch-drag-handle" onclick="event.stopPropagation()" title="Déplacer">${icon('grip')}</span>
+    ${gripHTML('ch-drag-handle', ch.id)}
     <div class="toc-main">
       <div class="toc-line">
         ${hasS ? `<span class="ch-arrow" aria-hidden="true">${icon('chevron-right')}</span>` : ''}
-        <input class="editable" value="${esc(ch.title)}"
-               onclick="event.stopPropagation()"
-               onblur="updateChTitle('${ch.id}',this.value)"
-               onkeydown="if(event.key==='Enter')this.blur()"
-               title="Cliquez pour modifier" aria-label="Titre du chapitre" />
+        ${titleField(ch.title, `updateChTitle('${ch.id}',this.value)`, 'Titre du chapitre')}
         ${pages}
         <span class="ch-pct${isDone ? ' done' : ''}">${prog}\u00A0%</span>
       </div>
@@ -2601,8 +2623,8 @@ function buildChapterHTML(ch) {
     </div>
     ${usesWriter() ? `<button type="button" class="btn-more btn-text" aria-label="Ouvrir le texte de ce chapitre" title="Ouvrir son texte"
             onclick="event.stopPropagation(); openText('${ch.id}')">${icon('pencil')}</button>` : ''}
-    <button type="button" class="btn-more" aria-label="Actions du chapitre" title="Statut, ordre, texte, suppression"
-            onclick="event.stopPropagation(); openChapterMenu('${ch.id}')">${icon('more')}</button>
+    <button type="button" class="btn-more" aria-label="Modifier ce chapitre" title="Modifier : titre, pages prévues, place, relecture, suppression"
+            onclick="event.stopPropagation(); openPlanEdit('${ch.id}')">${icon('more')}</button>
   </div>
   <div class="chapter-body">
     ${hasS ? `<div class="ss-list" id="ssl-${ch.id}">${ch.subsections.map(ss => buildSsHTML(ss, ch.id)).join('')}</div>` : ''}
@@ -2621,19 +2643,16 @@ function buildSsHTML(ss, chId) {
   const isDone = prog >= 100;
   return `
 <div class="subsection" id="ss-${ss.id}">
-  <span class="ss-drag-handle" title="Déplacer">${icon('grip')}</span>
+  ${gripHTML('ss-drag-handle', ss.id)}
   <div class="toc-main">
     <div class="toc-line">
-      <input class="editable" value="${esc(ss.title)}"
-             onblur="updateSsTitle('${chId}','${ss.id}',this.value)"
-             onkeydown="if(event.key==='Enter')this.blur()"
-             title="Cliquez pour modifier" aria-label="Titre de la sous-partie" />
+      ${titleField(ss.title, `updateSsTitle('${chId}','${ss.id}',this.value)`, 'Titre de la sous-partie')}
       ${pagesCtlHTML(ss.id, chId, ss.id, ss.writtenPages, ss.targetPages)}
       <span class="prog-pct${isDone ? ' done' : ''}" id="pct-${ss.id}">${prog}\u00A0%</span>
     </div>
     <div class="meter"><div class="meter-fill${isDone ? ' done' : ''}" id="bar-${ss.id}" style="width:${prog}%"></div></div>
   </div>
-  <button type="button" class="btn-more" title="Ordre, texte, suppression" aria-label="Actions de la sous-partie" onclick="openChapterMenu('${chId}','${ss.id}')">${icon('more')}</button>
+  <button type="button" class="btn-more" title="Modifier : titre, pages prévues, place, suppression" aria-label="Modifier cette sous-partie" onclick="openPlanEdit('${ss.id}')">${icon('more')}</button>
 </div>`;
 }
 
@@ -2747,19 +2766,27 @@ const snapshotState = () => JSON.stringify(serializeState());
 function addChapterInline() {
   if (!requireReady()) return;
   const input = document.getElementById('addChapterInput');
-  const title = input.value.trim();
+  const title = input.value.replace(/\s+/g, ' ').trim();
   if (!title) { input.focus(); return; }
-  state.chapters.push({
-    id: uid(), title: title.slice(0, 300), expanded: true,
-    targetPages: likelyPages(), writtenPages: 0, subsections: [],
-  });
+  const snap = snapshotState();
+  const was = totals().total;
+  const at = Plan.usualPlace(state.chapters, title);
+  if (!Plan.add(state.chapters, { id: uid(), title, target: likelyPages() }, { index: at }).ok) return;
+  const next = state.chapters[at + 1];
   input.value = '';
   saveNow();
   render();
   document.getElementById('addChapterInput').focus();
+  planGrew(`« ${trunc(title, 40)} » ajouté${next ? ` avant « ${trunc(next.title, 40)} »` : ''}.`, was, snap);
+}
+/** Le plan s'est allongé d'ici : on dit où, et de combien. Un total ne grossit pas sans un mot. */
+function planGrew(what, was, snap) {
+  const total = totals().total;
+  const more = total - was;
+  toast(typo(`${what}${more > 0 ? ` ${fmtInt(more)} ${pageWord(more)} de plus au plan, ${fmtInt(total)} en tout.` : ''}`), '',
+    { undo: true, duration: 7000, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Ajout annulé') } });
 }
 
-/** Coller plusieurs lignes dans « Ajouter un chapitre » crée tout le plan d'un coup. */
 /** Un plan tient en quelques mots par ligne ; plusieurs centaines de mots en paragraphes, c'est un document. */
 function looksLikeDocument(text) {
   const counts = String(text).split(/\r?\n/).filter(l => l.trim()).map(l => l.trim().split(/\s+/).length);
@@ -2767,7 +2794,7 @@ function looksLikeDocument(text) {
   return total >= 300 && (total / Math.max(1, counts.length) > 12 || Math.max(...counts) > 60);
 }
 
-/** Collage dans le champ « ajouter un chapitre » ou dans la zone de saisie du plan (inText). */
+/** Collage dans le champ « ajouter un chapitre » (plusieurs lignes : tout un plan, qui s'ajoute au vôtre) ou dans la zone de saisie du plan (inText). */
 function handlePlanPaste(e, inText) {
   const text = e.clipboardData ? e.clipboardData.getData('text') : '';
   if (text && looksLikeDocument(text)) {
@@ -2783,12 +2810,16 @@ function handlePlanPaste(e, inText) {
   e.preventDefault();
   if (!requireReady()) return;
   const snap = snapshotState();
-  state.chapters.push(...planToChapters(plan, 0));
+  const was = totals().total;
+  const r = Plan.graft(state.chapters, planToChapters(plan, 0));
+  if (!r.ok) { toast('Tout est déjà dans votre plan.'); return; }
+  planMoved(r);
   saveNow();
   render();
-  const n = plan.length;
-  toast(`${n} chapitre${n > 1 ? 's' : ''} ajouté${n > 1 ? 's' : ''}`, 'success',
-    { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Ajout annulé') } });
+  const n = state.chapters.filter(c => r.fresh.includes(c.id)).length;
+  const s = r.fresh.length - n;
+  const [what, many] = n ? [`${n} chapitre${n > 1 ? 's' : ''} ajouté`, n > 1] : [`${s} sous-partie${s > 1 ? 's' : ''} ajoutée`, s > 1];
+  planGrew(`${what}${many ? 's' : ''}.`, was, snap);
 }
 
 /** Le poids d'une partie quand on répartit des pages : une introduction ou une conclusion est plus courte qu'un chapitre. */
@@ -2895,91 +2926,34 @@ function createPlanFromText() {
   planReady(`Votre plan est prêt : ${planSize()}, ${fmtInt(totals().total)} pages.`);
 }
 
-/** Une partie retirée du plan se rattrape d'un toucher : le message laisse le temps de le lire. */
-const saidDeleted = (title, snap, back) => toast(`« ${trunc(title, 30)} » supprimé`, '',
-  { undo: true, duration: 12000, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, back) } });
 
-function deleteChapter(id) {
-  const ch = findCh(id);
-  if (!ch) return;
-  const snap = snapshotState();
-  state.chapters = state.chapters.filter(c => c.id !== id);
+/** Retire une partie du plan. Ce qui est écrit sous son titre, dans l'éditeur, y reste : ses pages vont à la partie qui le garde. */
+function removePart(id) {
   _addOpen.delete(id);
-  saveNow();
-  render();
-  saidDeleted(ch.title, snap, 'Chapitre rétabli');
+  return Plan.remove(state.chapters, state.writer, id);
 }
 
+/** Un titre changé dans la liste. Vidé, il revient : une partie a toujours un nom. */
 function updateChTitle(id, val) {
-  const ch = findCh(id);
-  if (ch && val.trim() && val.trim() !== ch.title) { ch.title = val.trim().slice(0, 300); saveNow(); renderPrimary(); }
+  if (renamePart(id, val).ok) { saveNow(); renderPrimary(); }
+  else if (!val.trim()) renderChapters();
 }
 
 /* ============================================================
-   MENU D'UNE PARTIE (⋯) — l'ordre, le texte, la suppression, et,
-   pour un chapitre, son statut de relecture et son découpage.
-   Garde les lignes du plan légères.
+   MODIFIER MON PLAN — titres, pages prévues, ordre, découpage, suppression : tout au même endroit (planedit.js)
 ============================================================ */
-let _menuChId = null;
-let _menuSsId = null;      // une sous-partie de ce chapitre, ou null
-let _menuMoved = false;    // déplacée depuis l'ouverture : sa ligne se signale quand la fenêtre se ferme
-
-function openChapterMenu(id, ssId = null) {
-  const ch = findCh(id);
-  const ss = ch && ssId ? ch.subsections.find(s => s.id === ssId) : null;
-  if (!ch || (ssId && !ss)) return;
-  _menuChId = id;
-  _menuSsId = ss ? ss.id : null;
-  _menuMoved = false;
-  const show = (el, on) => document.getElementById(el).classList.toggle('hidden', !on);
-  setText('cmTitle', (ss || ch).title);
-  const due = _lastForecast && !ss ? currentSchedule(_lastForecast)[id] : null;
-  setText('cmDue', due ? `À boucler pour le ${formatDateFr(due)} si vous voulez ${W().dl.keep}.` : '');
-  document.querySelectorAll('#chapterMenuModal [data-review]').forEach(b => {
-    b.classList.toggle('on', b.dataset.review === ch.review);
-  });
-  show('cmReview', !ss);
-  show('cmClear', !!ch.review);
-  show('cmRemind', ch.review === 'sent');
-  show('cmAddSs', !ss && !ch.subsections.length);
-  setText('cmDelT', ss ? 'Supprimer cette sous-partie' : 'Supprimer ce chapitre');
-  show('cmMain', true);
-  show('cmSure', false);
-  paintRank();
-  openModal('chapterMenuModal');
+/**
+ * Le plan vient de changer (plan.js dit ce que le geste emporte). moves : les passages de l'éditeur à déplacer, qu'il
+ * rangera dès qu'il s'ouvre ; pass : des pages écrites ailleurs, notées sur une partie, qui suivent celle qui la remplace.
+ */
+function planMoved({ moves = [], pass = [] }) {
+  if (!usesWriter()) return;
+  const { writer } = state;
+  writer.moves = Plan.follow(writer.moves, moves);
+  for (const [a, b] of pass) if (writer.off[a]) { writer.off[b] = writer.off[a]; writer.off[a] = 0; }
 }
-
-/** La place de la partie dans son plan : « 3e sur 7 ». */
-function paintRank() {
-  const ch = findCh(_menuChId);
-  if (!ch) return;
-  const list = _menuSsId ? ch.subsections : state.chapters;
-  const i = list.findIndex(x => x.id === (_menuSsId || ch.id));
-  document.getElementById('cmOrder').classList.toggle('hidden', list.length < 2);
-  setText('cmRank', `${i ? `${i + 1}e` : _menuSsId ? '1re' : '1er'} sur ${list.length}`);
-  document.getElementById('cmUp').disabled = i === 0;
-  document.getElementById('cmDown').disabled = i === list.length - 1;
-}
-
-/** Monter ou descendre d'un cran. La fenêtre reste ouverte : on touche autant de fois qu'il faut. */
-function chapterMenuMove(by) {
-  const ch = findCh(_menuChId);
-  if (!ch) return;
-  const list = _menuSsId ? ch.subsections : state.chapters;
-  const i = list.findIndex(x => x.id === (_menuSsId || ch.id));
-  if (i < 0 || !list[i + by]) return;
-  [list[i], list[i + by]] = [list[i + by], list[i]];
-  if (_menuSsId) partsMoved(ch);
-  _menuMoved = true;
-  saveDebounced();
-  render();
-  paintRank();
-  const btn = document.getElementById(by < 0 ? 'cmUp' : 'cmDown');
-  (btn.disabled ? document.getElementById(by < 0 ? 'cmDown' : 'cmUp') : btn).focus({ preventScroll: true });
-}
-
-/** Les sous-parties ont changé d'ordre au plan : l'éditeur proposera de déplacer aussi leurs passages. */
-function partsMoved(ch) { if (usesWriter()) ch.moved = true; }
+/** Les pages de cette partie sont-elles comptées d'après son texte, dans l'éditeur ? */
+const fromText = id => Plan.counted(state.chapters, state.writer, id);
 
 /** Une partie du plan se signale un instant : elle vient de bouger, ou on vient la chercher. */
 function flashPart(id) {
@@ -2991,66 +2965,108 @@ function flashPart(id) {
   void el.offsetWidth; // relance l'animation
   el.classList.add('flash');
 }
-document.getElementById('chapterMenuModal').addEventListener('modal-close', () => { if (_menuMoved) flashPart(_menuSsId || _menuChId); _menuMoved = false; });
 
-/** Ce qu'une suppression emporte, dit avant de la faire. Rien à perdre : elle se fait tout de suite (« Annuler » la rattrape). */
-function askDelete() {
-  const ch = findCh(_menuChId);
-  const ss = ch && _menuSsId ? ch.subsections.find(s => s.id === _menuSsId) : null;
-  if (!ch) return;
-  const part = ss || ch;
-  const pages = ss ? Number(ss.writtenPages) || 0 : chapterStats(ch).wP;
-  const text = writerOn() && state.writer.own[ch.id] === true;
-  if (pages < 0.05 && !text) { closeModal('chapterMenuModal'); if (ss) deleteSs(ch.id, ss.id); else deleteChapter(ch.id); return; }
-  const gone = pages < 0.05 ? '' : `${fmt1(pages)}\u00A0${pageWord(pages)} ne compter${pages >= 2 ? 'ont' : 'a'} plus dans votre total. `;
-  const next = ss && text ? heirOf(ch, ss) : null;
-  setText('cmTitle', typo(`Supprimer « ${trunc(part.title, 60)} » de votre plan ?`));
-  setText('cmSureD', typo(
-    next ? `Le texte écrit sous ce titre reste dans l'éditeur${pages < 0.05 ? '.' : ` : ses pages iront à « ${trunc(next.title, 40)} ».`}`
-      : text && !ss ? `${gone}Son texte n'est pas effacé : vous le retrouverez dans « Écrire », sous « Hors du plan ».`
-        : `${gone}Vos journées, elles, ne changent pas.`));
-  document.getElementById('cmMain').classList.add('hidden');
-  document.getElementById('cmSure').classList.remove('hidden');
-  document.getElementById('cmSureNo').focus({ preventScroll: true });
+/** Ce qu'une suppression emporte, à lire avant de la faire ; vide quand il n'y a rien à perdre (« Annuler » la rattrape). */
+function stakeOf(id) {
+  // La suppression se fait d'abord sur une copie : la phrase dit exactement ce qui se passera
+  const [chapters, writer] = JSON.parse(JSON.stringify([state.chapters, state.writer]));
+  const at = Plan.find(chapters, id);
+  if (!at) return '';
+  const pages = at.ss ? Number(at.ss.writtenPages) || 0 : chapterStats(at.ch).wP;
+  const text = Plan.counted(chapters, writer, id);
+  const { heir, lost } = Plan.remove(chapters, writer, id);
+  if (heir === at.ch || (lost < 0.05 && !text)) return '';           // la dernière sous-partie d'un chapitre lui rend tout
+  if (heir) return `Le texte écrit sous ce titre reste dans l'éditeur${pages < 0.05 ? '.' : ` : ses pages iront à « ${trunc(heir.title, 40)} ».`}`;
+  const gone = lost < 0.05 ? '' : `${fmt1(lost)}\u00A0${pageWord(lost)} ne compter${lost >= 2 ? 'ont' : 'a'} plus dans votre total. `;
+  return text ? `${gone}Son texte n'est pas effacé : vous le retrouverez dans « Écrire », sous « Hors du plan ».` : `${gone}Vos journées, elles, ne changent pas.`;
 }
 
-function chapterMenuDo(action) {
-  const id = _menuChId;
-  const ssId = _menuSsId;
-  if (action === 'delete') { askDelete(); return; }
-  closeModal('chapterMenuModal');
-  if (!id || !findCh(id)) return;
-  if (action === 'sure') { if (ssId) deleteSs(id, ssId); else deleteChapter(id); }
-  else if (action === 'write') openText(id, ssId || '');
-  else if (action === 'rename') {
-    const field = document.querySelector(ssId ? `#ss-${ssId} .editable` : `#ch-${id} > .chapter-header .editable`);
-    if (field) { field.focus(); field.select(); }
-  }
-  else if (action === 'remind') remindSupervisor(id);
-  else if (action === 'addss') {
-    _addOpen.add(id);
+/** Remet le plan comme il était, et lui seul : ce qui s'est noté depuis (le temps du chrono, une page écrite dans l'éditeur) reste au journal. */
+function restorePlan(snap, msg) {
+  const { chapters, writer } = JSON.parse(snap);
+  restoreSnapshot(JSON.stringify({ ...serializeState(), chapters, writer }), msg);
+}
+
+const planEdit = createPlanEdit({
+  chapters: () => state.chapters,
+  uid, likely: () => likelyPages(),
+  snapshot: () => snapshotState(),
+  restore: restorePlan,
+  changed(what) {
+    planMoved(what);
+    if (planBlank() === false) for (const ch of state.chapters) delete ch.auto;
+    saveDebounced();
+  },
+  rename: renamePart,
+  remove: removePart,
+  stake: stakeOf,
+  counted: id => fromText(id),
+  // Ce que demande un plan de tant de pages : le même calcul qu'au tableau de bord
+  load(total) {
+    const fc = forecast(state, { total, written: totals().written }, todayKey());
+    return { dated: !!state.deadline, perDay: fc.perWritingDay || 0, perWeek: fc.perWeek || 0 };
+  },
+  pace: (was, now) => paceShift(was, now, state.writingDays.length, fmt1),
+  due: dueOf,
+  openText(id) { const at = Plan.find(state.chapters, id); if (at) openText(at.ch.id, at.ss ? id : ''); },
+  review: id => ({ label: 'Relecture', now: (findCh(id) || {}).review || '', all: [['sent', W().reader.sentTo], ['revise', 'À corriger'], ['ok', 'Validé']] }),
+  setReview: (id, v) => markReview(id, v),
+  remind: id => remindSupervisor(id),
+  readPlan: text => planToChapters(parsePlanText(text), 0),
+  isDocument: looksLikeDocument,
+  readDocument: importPasted,
+  templates: () => openTemplateModal(),
+  notice: () => planNotice(),
+  closed(changed, { said, seen, snap }) {
+    if (!changed) return;
+    saveNow();
     render();
-    const input = document.querySelector(`#ch-${id} .add-row.sub .add-input`);
-    if (input) input.focus();
-  } else setChapterReview(id, action === 'clear' ? '' : action);
+    if (said) toast(said, '', { undo: true, duration: 12000, action: { label: 'Annuler', fn: () => restorePlan(snap, 'Votre plan est revenu comme avant.') } });
+    else if (seen) flashPart(seen);
+  },
+  ui: { esc, fmtInt, fmt1, typo, icon, toast, openModal, closeModal, calm: () => calmMotion() },
+});
+/** Pour quand finir ce chapitre, si l'on veut tenir sa date ; '' pour une sous-partie, un chapitre fini, ou sans date. */
+function dueOf(id) {
+  if (!state.deadline || !findCh(id)) return '';
+  const k = currentSchedule(forecast(state, totals(), todayKey()))[id];
+  return k ? `À finir d'ici le ${formatDateFr(k)} pour ${W().dl.keep}.` : '';
+}
+/** Ouvre « Modifier mon plan », sur une partie si on la désigne. */
+function openPlanEdit(id = '') {
+  if (!requireReady()) return;
+  if (planBlank()) { render(); return; }
+  planEdit.open({ id });
 }
 
-function setChapterReview(id, val) {
+/** Un plan qui suit un document : l'ordre et les titres se changent plutôt là-bas. */
+function planNotice() {
+  const f = Object.values(state.docFiles).find(x => x.name);
+  if (!f || usesWriter()) return '';
+  return `Vos pages viennent de « ${trunc(f.name, 40)} » : elles continueront d'être suivies, même si vous déplacez ou renommez une partie ici.`;
+}
+
+/** Donne un autre titre à une partie. Son texte, dans l'éditeur, suivra à son ouverture. */
+function renamePart(id, title) {
+  const at = Plan.find(state.chapters, id);
+  if (!at) return { ok: false };
+  const old = (at.ss || at.ch).title;
+  const r = Plan.rename(state.chapters, id, title);
+  if (r.ok && at.ss && usesWriter()) {
+    if (!at.ss.was) at.ss.was = old;
+    if (at.ss.was === at.ss.title) delete at.ss.was;
+  }
+  return r;
+}
+
+/** Pose ou retire le statut de relecture d'un chapitre ; la date dit depuis quand on attend. */
+function markReview(id, val) {
   const ch = findCh(id);
   if (!ch) return;
-  if (!REVIEW_LABELS[val]) {
-    delete ch.review;
-    delete ch.reviewDate;
-  } else {
-    if (ch.review !== val) ch.reviewDate = todayKey();
-    ch.review = val;
-  }
-  saveNow();
-  _refreshChCard(ch);
-  updateDashboard();
-  if (val === 'ok') toast('Chapitre validé. Encadrez ce moment.', 'success');
-  else if (val === 'sent') toast('Chapitre envoyé. Le compteur d\'attente est lancé.', '');
-  else if (val === 'revise') toast('Retours reçus. « À retravailler » veut dire que vous êtes sur la bonne voie.', '');
+  if (!REVIEW_LABELS[val]) { delete ch.review; delete ch.reviewDate; return; }
+  if (ch.review !== val) ch.reviewDate = todayKey();
+  ch.review = val;
+  toast({ ok: 'Chapitre validé. Encadrez ce moment.', sent: 'Chapitre envoyé. Le compteur d\'attente est lancé.', revise: 'Retours reçus. « À corriger » veut dire que vous êtes sur la bonne voie.' }[val], val === 'ok' ? 'success' : '', { key: 'pe' });
 }
 
 function remindSupervisor(id) {
@@ -3078,8 +3094,9 @@ function addSsInline(chId, input) {
   if (!title) { input.focus(); return; }
   const first = ch.subsections.length === 0;
   const ss = { id: uid(), title: title.slice(0, 300), targetPages: 0, writtenPages: 0, autoT: true };
-  if (first) ss.writtenPages = ch.writtenPages || 0; // elle reprend les pages déjà notées sur le chapitre
+  if (first) ss.writtenPages = ch.writtenPages || 0; // elle reprend les pages déjà notées sur le chapitre, et son texte
   ch.subsections.push(ss);
+  planMoved(first ? { moves: [{ id: ss.id, from: ch.id, was: ss.title, lead: true }], pass: [[ch.id, ss.id]] } : { moves: [{ id: ss.id, from: '' }] });
   // Tant qu'aucun objectif n'a été retouché, l'objectif du chapitre est partagé à parts égales
   if (ch.subsections.every(s => s.autoT)) {
     const budget = ch.targetPages > 0 ? ch.targetPages : 10 * ch.subsections.length;
@@ -3096,62 +3113,26 @@ function addSsInline(chId, input) {
   if (next) next.focus();
 }
 
-/** Celle qui hérite du texte d'une sous-partie retirée du plan : la précédente, sinon la suivante (comme le fera l'éditeur). */
-function heirOf(ch, ss) {
-  const i = ch.subsections.indexOf(ss);
-  return ch.subsections[i - 1] || ch.subsections[i + 1] || null;
-}
-
-function deleteSs(chId, ssId) {
-  const ch = findCh(chId);
-  if (!ch) return;
-  const ss = ch.subsections.find(s => s.id === ssId);
-  if (!ss) return;
-  const snap = snapshotState();
-  // Écrite dans l'éditeur : son texte y reste, et ses pages passent à la voisine
-  const next = writerOn() && state.writer.own[ch.id] === true ? heirOf(ch, ss) : null;
-  if (next) next.writtenPages = tenth((next.writtenPages || 0) + Math.max(0, (ss.writtenPages || 0) - (state.writer.off[ss.id] || 0)));
-  ch.subsections = ch.subsections.filter(s => s.id !== ssId);
-  if (!ch.subsections.length) {
-    // Dernière sous-partie retirée : le chapitre redevient une seule partie et garde ses chiffres
-    ch.writtenPages = ss.writtenPages || 0;
-    ch.targetPages = Math.max(ch.targetPages || 0, ss.targetPages || 0);
-  }
-  saveNow();
-  render();
-  saidDeleted(ss.title, snap, 'Sous-partie rétablie');
-}
-
-function updateSsTitle(chId, ssId, val) {
-  const ch = findCh(chId);
-  if (!ch) return;
-  const ss = ch.subsections.find(s => s.id === ssId);
-  const title = val.trim().slice(0, 300);
-  if (!ss || !title || title === ss.title) return;
-  if (usesWriter() && !ss.was) ss.was = ss.title;      // son texte porte encore l'ancien nom : il suivra à son ouverture
-  ss.title = title;
-  if (ss.was === title) delete ss.was;
-  saveNow();
-  renderPrimary();
-}
+function updateSsTitle(chId, ssId, val) { updateChTitle(ssId, val); }
 
 /* Le texte et le plan se répondent (write.js) : un titre changé dans l'un l'est dans l'autre. */
-/** Un titre changé dans le texte : le plan suit. */
-function writerRenameSub(chId, ssId, title) {
-  const f = _findSs(chId, ssId);
+/** Un titre changé dans le texte : le plan suit, où que soit rangée cette partie (son passage est peut-être encore dans le texte d'avant). */
+function writerRenameSub(id, title) {
+  const at = Plan.find(state.chapters, id);
   const t = String(title || '').trim().slice(0, 300);
-  if (!f || !t) return;
-  delete f.ss.was;
-  if (f.ss.title === t) return;
-  f.ss.title = t;
+  if (!at || !t) return;
+  const x = at.ss || at.ch;
+  delete x.was;
+  if (x.title === t) return;
+  x.title = t;
   saveDebounced();
   writerRenderSoon();
 }
-/** Le texte porte maintenant les titres du plan. */
-function writerTitlesMet(chId) {
-  const ch = findCh(chId);
-  if (!ch || !ch.subsections.some(s => s.was)) return;
-  for (const s of ch.subsections) delete s.was;
+/** Le texte porte maintenant les titres que le plan donne à ces parties. */
+function writerTitlesMet(ids) {
+  const met = ids.map(id => (Plan.find(state.chapters, id) || {}).ss).filter(s => s && s.was);
+  if (!met.length) return;
+  for (const s of met) delete s.was;
   saveDebounced();
 }
 /** Le texte a suivi l'ordre du plan, ou la personne a préféré le laisser tel quel. */
@@ -3179,14 +3160,14 @@ function _findSs(chId, ssId) {
  * ailleurs, qui s'ajoutent au texte. Sans cela, le prochain passage du suivi effacerait la saisie.
  */
 function noteManualPages(leaf, delta) {
-  if (!delta || !writerOn() || state.writer.own[leaf.ch.id] !== true) return;
+  if (!delta || !fromText(leaf.id)) return;
   const off = state.writer.off;
   const v = tenth((off[leaf.id] || 0) + delta);
   off[leaf.id] = Math.max(0, v);       // zéro plutôt qu'effacer : l'enregistrement en fusion garderait l'ancienne valeur dans le compte
 }
 /** Le plancher d'une partie comptée d'après son texte : on ne descend pas sous les pages du texte (pour en retirer, on coupe dans le texte). */
 function leafFloor(leaf) {
-  if (!writerOn() || state.writer.own[leaf.ch.id] !== true) return 0;
+  if (!fromText(leaf.id)) return 0;
   const obj = leaf.ss || leaf.ch;
   return Math.max(0, tenth((obj.writtenPages || 0) - (state.writer.off[leaf.id] || 0)));
 }
@@ -6645,7 +6626,7 @@ async function exportData() {
 /** Une sauvegarde reprise dans un projet alors qu'un autre porte déjà ses identifiants (on l'a copiée) : les siens
     sont renouvelés, sinon les deux projets partageraient leurs textes, et supprimer l'un effacerait ceux de l'autre. */
 function freshIds(p) {
-  const taken = new Set(_others.flatMap(o => o.s.chapters.flatMap(c => [c.id, ...c.subsections.map(x => x.id)])));
+  const taken = new Set(_others.flatMap(o => [...textsOf(o.s), ...o.s.chapters.flatMap(c => c.subsections.map(x => x.id))]));
   const map = new Map();
   const renew = id => {
     if (!taken.has(id)) return id;
@@ -6655,7 +6636,10 @@ function freshIds(p) {
   const keys = o => (isObj(o) ? Object.fromEntries(Object.entries(o).map(([k, v]) => [renew(k), v])) : o);
   const part = c => (isObj(c) ? { ...c, id: renew(c.id), ...(Array.isArray(c.subsections) ? { subsections: c.subsections.map(part) } : {}) } : c);
   const out = { ...p, chapters: p.chapters.map(part) };
-  if (isObj(p.writer)) out.writer = { ...p.writer, own: keys(p.writer.own), off: keys(p.writer.off) };
+  if (isObj(p.writer)) {
+    const moves = Array.isArray(p.writer.moves) ? p.writer.moves.map(m => (isObj(m) ? { ...m, id: renew(m.id), from: renew(m.from), ...(Array.isArray(m.but) ? { but: m.but.map(x => (isObj(x) ? { ...x, id: renew(x.id) } : x)) } : {}), ...(m.as ? { as: renew(m.as) } : {}), ...(m.to ? { to: renew(m.to) } : {}) } : m)) : [];
+    out.writer = { ...p.writer, own: keys(p.writer.own), off: keys(p.writer.off), moves };
+  }
   if (isObj(p.journal)) out.journal = Object.fromEntries(Object.entries(p.journal).map(([d, l]) => [d, Array.isArray(l) ? l.map(e => (isObj(e) && e.s ? { ...e, s: renew(e.s) } : e)) : l]));
   if (isObj(p.docFiles)) out.docFiles = Object.fromEntries(Object.entries(p.docFiles).map(([k, f]) => [k, isObj(f) && f.scope ? { ...f, scope: renew(f.scope) } : f]));
   if (isObj(p.texts)) out.texts = keys(p.texts);
@@ -6839,27 +6823,25 @@ function applyTemplate(idx) {
   // Au départ, le total annoncé l'emporte sur celui du modèle : ses chapitres gardent leurs proportions
   const total = wasEmpty && _obTotal ? Math.max(n, _obTotal) : own;
   const targets = distribute(total, tpl.chapters.map(c => c.targetPages)).map(v => Math.max(1, v));
-  if (!wasEmpty && !confirm(
-    `Ajouter le plan "${tpl.name}" à la suite de votre plan actuel ?\n\n${n} chapitres · ${total} pages objectif`
-  )) return;
+  const chapters = tpl.chapters.map((ch, i) => ({ id: uid(), title: ch.title, targetPages: targets[i], writtenPages: 0, expanded: true, subsections: [] }));
   const snap = snapshotState();
-  if (wasEmpty) state.chapters = [];
-  state.chapters.push(...tpl.chapters.map((ch, i) => ({
-    id:           uid(),
-    title:        ch.title,
-    targetPages:  targets[i],
-    writtenPages: 0,
-    expanded:     true,
-    subsections:  [],
-  })));
-  const undo = { undo: true, action: { label: 'Annuler', fn: () => {
-    if (wasEmpty) lsSet(setupKey(), '');
-    restoreSnapshot(snap, 'Modèle retiré');
-  } } };
-  if (wasEmpty) { planReady(`Votre plan est prêt : ${n} chapitres, ${total} pages.`, undo); return; }
+  if (wasEmpty) {
+    state.chapters = chapters;
+    planReady(`Votre plan est prêt : ${n} chapitres, ${total} pages.`, { undo: true, action: { label: 'Annuler', fn: () => {
+      lsSet(setupKey(), '');
+      restoreSnapshot(snap, 'Modèle retiré');
+    } } });
+    return;
+  }
+  // Un plan existe : le modèle le complète, sans une deuxième introduction
+  const fresh = chapters.filter(c => !state.chapters.some(x => normalizeTitle(x.title) === normalizeTitle(c.title)));
+  if (!fresh.length) { toast('Ses chapitres sont déjà tous dans votre plan.'); return; }
+  if (!confirm(`Ajouter le plan « ${tpl.name} » au vôtre ?\n\n${fresh.length} ${plural(fresh.length, 'chapitre', 'chapitres')} de plus, ${Plan.totalOf(fresh)} pages.`)) return;
+  const was = totals().total;
+  Plan.graft(state.chapters, fresh);
   saveNow();
   render();
-  toast(`Plan « ${tpl.name} » ajouté : ${n} chapitres, ${total} pages.`, 'success', undo);
+  planGrew(`Plan « ${tpl.name} » ajouté.`, was, snap);
 }
 
 /* ============================================================
@@ -6875,7 +6857,15 @@ function initSortable() {
   const container = document.getElementById('chaptersContainer');
   if (!container || container.querySelector('.empty-state')) return;
 
+  // Une partie glissée par mégarde revient d'un geste, comme dans « Modifier mon plan »
+  let held = '';
+  const dropped = el => {
+    const snap = held;
+    const at = Plan.find(state.chapters, el.id.slice(3));
+    if (at) toast(`« ${trunc((at.ss || at.ch).title, 40)} » déplacé.`, '', { undo: true, action: { label: 'Annuler', fn: () => restorePlan(snap, 'Votre plan est revenu comme avant.') } });
+  };
   const sortableOpts = {
+    onUpdate() { held = snapshotState(); },          // juste avant onEnd, et seulement si l'ordre a changé
     animation:           150,
     ghostClass:          'sortable-ghost',
     dragClass:           'sortable-drag',
@@ -6890,11 +6880,12 @@ function initSortable() {
       ...sortableOpts,
       handle: '.ch-drag-handle',
       onEnd(evt) {
-        if (evt.oldIndex === evt.newIndex) return;
-        const moved = state.chapters.splice(evt.oldIndex, 1)[0];
-        state.chapters.splice(evt.newIndex, 0, moved);
+        const ch = state.chapters[evt.oldIndex];
+        if (evt.oldIndex === evt.newIndex || !ch) return;
+        planMoved(Plan.placeChapter(state.chapters, ch.id, evt.newIndex));
         saveDebounced();
         updateDashboard();
+        dropped(evt.item);
       },
     });
   }
@@ -6906,13 +6897,11 @@ function initSortable() {
       ...sortableOpts,
       handle: '.ss-drag-handle',
       onEnd(evt) {
-        if (evt.oldIndex === evt.newIndex) return;
-        const chapter = findCh(ch.id);
-        if (!chapter) return;
-        const moved = chapter.subsections.splice(evt.oldIndex, 1)[0];
-        chapter.subsections.splice(evt.newIndex, 0, moved);
-        partsMoved(chapter);
+        const ss = ((findCh(ch.id) || {}).subsections || [])[evt.oldIndex];
+        if (evt.oldIndex === evt.newIndex || !ss) return;
+        planMoved(Plan.placeSub(state.chapters, ss.id, ch.id, evt.newIndex));
         saveDebounced();
+        dropped(evt.item);
       },
     });
   });
@@ -7333,7 +7322,7 @@ function loadWriter() {
     _writer = mod.createWriter({
       uid: u.uid, dev: deviceId(), texts, images,
       chapters: () => state.chapters,
-      away: ch => _others.some(o => o.s.chapters.some(c => c.id === ch)),      // il est dans le plan d'un autre projet
+      away: ch => _others.some(o => textsOf(o.s).includes(ch)),                 // il est à un autre projet
       bookTitle: () => state.documentTitle || '',
       bookName: () => W().my,
       projectTabs: () => projects.tabs(),
@@ -7357,6 +7346,10 @@ function loadWriter() {
       addChapter: writerAddChapter, likelyPages, renameChapter: writerRenameChapter,
       atWork: () => { const l = currentLeaf(); return l ? l.ch.id : ''; },
       renameSub: writerRenameSub, titlesMet: writerTitlesMet, orderMet: writerOrderMet,
+      planOpen: () => planEdit.isOpen(),
+      settled: () => saveNow(),
+      // Le plan d'ici est-il celui du compte ? Ce qui attend une seconde pour partir part d'abord
+      fresh() { if (_saveTimer) saveNow(); return freshAccount(); },
       online: () => navigator.onLine !== false,
       ui: { esc, fmt1, fmtInt, toast, openModal, closeModal, icon, downloadBlob },
     });
@@ -7414,26 +7407,23 @@ function writerRenderSoon() {
   _writerRender = setTimeout(() => { if (_loaded) render(); }, 350);
 }
 
-/** Les pages d'un chapitre viennent de son texte (parts : Map(id de sous-partie → pages), ou le total). */
-function writerPages(chId, parts, total) {
-  const ch = findCh(chId);
-  if (!ch) return;
+/**
+ * Les pages d'un texte reviennent aux parties dont il contient les passages, où que le plan les range aujourd'hui
+ * (parts : Map(partie → pages)) ; sans parties, à son chapitre. moved : elles changent de place, personne n'a rien écrit.
+ */
+function writerPages(chId, parts, total, moved = false) {
   if (total > 0) writerBegun(chId);
-  const r1 = v => Math.max(0, tenth(v));
-  const off = state.writer.off;
   const before = pagesByLeaf();
   let changed = false;
-  if (ch.subsections.length && parts) {
-    for (const ss of ch.subsections) {
-      const v = r1((parts.get(ss.id) || 0) + (off[ss.id] || 0));
-      if ((ss.writtenPages || 0) !== v) { ss.writtenPages = v; changed = true; }
-    }
-  } else {
-    const v = r1(total + (off[ch.id] || 0));
-    if ((ch.writtenPages || 0) !== v) { ch.writtenPages = v; changed = true; }
+  for (const [id, pages] of parts || [[chId, total]]) {
+    const at = Plan.find(state.chapters, id);
+    if (!at || (!at.ss && at.ch.subsections.length)) continue;         // retirée entre-temps ; ou découpée, et ce sont ses morceaux qui comptent
+    const x = at.ss || at.ch;
+    const v = Math.max(0, tenth(pages + (state.writer.off[id] || 0)));
+    if ((x.writtenPages || 0) !== v) { x.writtenPages = v; changed = true; }
   }
   if (!changed) return;
-  followGrowth(before);
+  if (!moved) followGrowth(before);
   saveDebounced();
   writerRenderSoon();
 }
@@ -7445,14 +7435,14 @@ function writerPages(chId, parts, total) {
 function writerKeepPages(chId, keep) {
   const ch = findCh(chId);
   if (!ch) return;
-  const off = state.writer.off;
+  const { off, moves } = state.writer;
   const set = (id, pages) => {
     const v = Math.max(0, Math.round((Number(pages) || 0) * 10) / 10);
     off[id] = keep ? v : 0;            // zéro plutôt qu'effacer : l'enregistrement en fusion garderait l'ancienne valeur dans le compte
   };
   if (off[ch.id]) off[ch.id] = 0;
-  if (ch.subsections.length) for (const ss of ch.subsections) set(ss.id, ss.writtenPages);
-  else set(ch.id, ch.writtenPages);
+  for (const part of Plan.partsIn(state.chapters, moves, chId)) set(part.id, part.writtenPages);     // celles dont le passage est ici aujourd'hui
+  if (!ch.subsections.length) set(ch.id, ch.writtenPages);
   saveDebounced();
 }
 
@@ -8074,7 +8064,7 @@ Object.assign(window, {
   // Table des matières
   toggleChapter, openSubs, updateChTitle, addChapterInline, handlePlanPaste,
   startStep, planIndent, planKey, planTyped, createPlanFromText, endSetup, setWork, showPassword, openHelp, helpGo,
-  openChapterMenu, chapterMenuDo, chapterMenuMove, remindSupervisor,
+  openPlanEdit, remindSupervisor,
   addSsInline, updateSsTitle,
   // Pages
   stepPages, pagesTap, pagesOk, pagesFocus, pagesBlur, pagesDone, pagesAnswer, wasYesterday, keepObTotal, updateWritten, updateTarget, updateChWritten, updateChTarget,

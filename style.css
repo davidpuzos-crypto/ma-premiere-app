@@ -352,7 +352,7 @@ select.form-control, .docx-settings select, .dx-map select, .wr-style {
 .app-loading.new-account :is(.hero, .col-side, .toc-head) { visibility: hidden; }  /* un autre compte se charge : l'écran de la personne précédente ne se voit pas */
 
 /* Pas encore de plan : toute la place au démarrage */
-body.empty-plan :is(.hero.dashboard-banner, #viewThese .col-side, .toc-head, .shelf, .plan-more) { display: none; }
+body.empty-plan :is(.hero.dashboard-banner, #viewThese .col-side, .toc-head, .shelf) { display: none; }
 body.empty-plan #viewThese .board { grid-template-columns: minmax(0, 1fr); max-width: 840px; margin: 0 auto; }
 
 .colophon { margin-top: auto; padding: 36px 32px 24px; font-size: var(--f-xs); color: var(--ink-3); text-align: center; }
@@ -462,8 +462,9 @@ body.empty-plan #viewThese .board { grid-template-columns: minmax(0, 1fr); max-w
    6. L'ÉTAGÈRE ET LE PLAN
 ============================================================ */
 .toc-head { margin-bottom: 8px; }
-.toc-head > div:first-child { min-width: 0; }
-.shelf-readout { min-height: 1.4em; margin-top: 2px; }
+.toc-name { flex: 1 1 0; min-width: 0; }
+.plan-edit { flex: none; }
+.shelf-readout { min-height: 1.4em; margin-top: 2px; text-wrap: balance; }
 .word-tools { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: none; }
 
 /* ---------- L'étagère : un livre par chapitre, surligné à hauteur de ce qui est écrit ---------- */
@@ -509,14 +510,14 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .ch-arrow { flex: none; width: 18px; height: 20px; margin-right: -9px; display: grid; place-items: center; color: var(--ink-3); transition: transform .2s; }
 .ch-arrow .ic { width: 15px; height: 15px; stroke-width: 2; }
 .chapter-card.expanded > .chapter-header .ch-arrow { transform: rotate(90deg); }
-.editable {
-  flex: 1 1 120px; min-width: 0; margin-left: -7px; padding: 4px 6px;
-  background: transparent; border: 1px solid transparent; border-radius: 6px;
-  font-size: var(--f-md); font-weight: 600; line-height: 1.35; color: var(--ink); text-overflow: ellipsis;
-}
+/* Le champ prend la hauteur de son titre : une copie invisible du texte, dans la même case, la lui donne */
+.title-box { display: grid; flex: 1 1 120px; min-width: 0; margin-left: -7px; }
+.title-box::after { content: attr(data-v) ' '; visibility: hidden; white-space: pre-wrap; }
+.title-box > .editable, .title-box::after { grid-area: 1 / 1; min-width: 0; padding: 4px 6px; border: 1px solid transparent; font-size: var(--f-md); font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.editable { width: 100%; resize: none; overflow: hidden; background: transparent; border-radius: 6px; color: var(--ink); }
 .editable:hover { border-color: var(--line-2); }
 .editable:focus { outline: 2px solid var(--teal-600); outline-offset: -1px; background: var(--card); }
-.subsection .editable { font-size: var(--f); font-weight: 400; }
+.subsection .title-box > .editable, .subsection .title-box::after { font-size: var(--f); font-weight: 400; }
 .toc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; }
 .toc-meta > :not(:empty) { margin: -1px 0 3px; }
 .ch-badge-slot:empty, .due-chip:empty, .chapter-card:not(.at-work) .due-chip { display: none; }   /* seul le chapitre en cours dit sa date ; les autres la gardent dans leur menu ⋯ */
@@ -598,7 +599,111 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .add-row.sub { min-height: 38px; }
 .add-row.sub .add-input { font-size: var(--f-sm); }
 .add-row .ic { width: 15px; height: 15px; stroke-width: 2; }
-.plan-more { display: flex; flex-wrap: wrap; gap: 4px 22px; margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+
+/* ---------- Modifier mon plan : la liste, et sous la partie touchée, tout ce qu'on peut lui faire ---------- */
+/* La fenêtre garde sa taille : une partie qui s'ouvre ne déplace ni la liste ni les boutons */
+.modal.pe { display: flex; flex-direction: column; max-width: 620px; height: min(calc(100vh - 40px), 760px); }
+.pe > * { flex: none; }
+.pe-head { padding-bottom: 14px; }
+.pe-hint { color: var(--ink-2); }
+.pe-note { margin-top: 8px; padding: 10px 12px; border-radius: var(--r); background: var(--saf-50); font-size: var(--f-sm); line-height: 1.45; color: var(--ink-2); }
+.pe-list, .pe-subs { margin: 0; padding: 0; list-style: none; }
+.pe-list { border-top: 1px solid var(--line); }
+.pe-row { position: relative; display: flex; align-items: stretch; border-bottom: 1px solid var(--line); background: var(--card); }
+.pe-grip { flex: none; width: 44px; margin-left: -12px; display: grid; place-items: center; color: var(--ink-3); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.pe-grip .ic { width: 18px; height: 18px; }
+.pe-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 8px 0; border: none; background: none; color: var(--ink); text-align: left; }
+.pe-t { flex: 1; min-width: 0; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.pe-sub .pe-t { font-weight: 400; }
+.pe-p { flex: none; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pe-open > .ic { flex: none; width: 16px; height: 16px; stroke-width: 2; color: var(--ink-3); transition: transform .15s; }
+.pe-row.on { align-items: center; padding: 10px 0; border-bottom-color: transparent; }
+.pe-row.on .pe-grip { height: 44px; }
+.pe-shut { flex: none; width: 44px; height: 44px; margin-right: -14px; display: grid; place-items: center; border: none; background: none; color: var(--ink-3); }
+.pe-shut .ic { width: 16px; height: 16px; stroke-width: 2; transform: rotate(180deg); }
+.pe-row.flash { animation: flash 1.4s ease; }
+.pe-sub { padding-left: 24px; }
+@media (hover: hover) {
+  .pe-open:hover .pe-t { text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 4px; }
+  .pe-step button:hover { background: var(--paper-2); }
+  .pe-act:hover { background: var(--card); }
+}
+.pe-box, .pe-new { scroll-margin: 14px 0 calc(var(--pe-foot, 160px) + 6px); }          /* les boutons du bas recouvrent la fin de la fenêtre */
+.pe-panel { margin: 0 0 12px; padding: 14px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--paper); }
+.pe-new { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.pe-new .pe-panel { margin: 0; }
+.pe-new.sub { padding-left: 24px; }
+.pe-field { display: block; width: 100%; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; font-weight: 600; line-height: 1.35; resize: none; overflow: hidden; }
+.pe-field::placeholder { font-weight: 400; color: var(--ink-3); opacity: 1; }
+.pe-field:focus, .pe-num input:focus, .pe-num select:focus { outline: 2px solid var(--teal-600); outline-offset: -1px; }
+.pe-q { font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.pe-d { margin-top: 10px; font-size: var(--f-sm); line-height: 1.5; color: var(--ink-2); }
+.pe-q + .pe-d { margin-top: 4px; }
+.pe-d .link-btn { padding: 12px 6px; margin: -12px -6px; }
+.pe-q + .pe-field, .pe-d + .pe-field { margin-top: 10px; }
+.pe-num { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pe-field + .pe-num, .pe-num + .pe-num, .pe-d + .pe-num { margin-top: 12px; }
+.pe-num select { flex: 1; min-width: 0; max-width: 300px; min-height: 44px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; text-overflow: ellipsis; }
+.pe-step { display: inline-flex; align-items: center; border: 1px solid var(--line-2); border-radius: 8px; background: var(--card); overflow: hidden; }
+.pe-step button { width: 44px; height: 44px; border: none; background: none; color: var(--ink); font-size: 1.25rem; line-height: 1; touch-action: manipulation; }
+.pe-step button:active { background: var(--paper-2); }
+.pe-step input { width: 50px; height: 44px; padding: 0; border: none; border-inline: 1px solid var(--line); background: none; color: var(--ink); font: inherit; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
+/* Sa place : un cran à la fois, ou droit à l'endroit voulu en touchant « 3e sur 5 » */
+.pe-order { container-type: inline-size; margin-top: 12px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--card); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.pe-order button { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 12px; border: none; background: none; color: var(--ink); font-weight: 600; white-space: nowrap; }
+.pe-order button:disabled { color: var(--ink-3); opacity: .5; }
+.pe-order button .ic { width: 16px; height: 16px; stroke-width: 2; color: var(--ink-3); }
+.pe-order button:first-child .ic { transform: rotate(180deg); }
+.pe-rank { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 44px; padding: 0 6px; border-radius: 6px; font-size: var(--f-sm); color: var(--ink-2); white-space: nowrap; }
+.pe-rank .ic { width: 12px; height: 12px; stroke-width: 2.4; color: var(--ink-3); }
+.pe-rank select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; cursor: pointer; }
+.pe-rank:focus-within { outline: 2px solid var(--teal-600); outline-offset: -3px; }
+@container (max-width: 318px) { .pe-rank { order: -1; flex: 1 1 100%; border-bottom: 1px solid var(--line); border-radius: 0; } }
+.pe-acts { display: flex; flex-direction: column; margin: 8px -6px 0; }
+.pe-act { display: flex; align-items: center; gap: 11px; min-height: 44px; padding: 6px; border: none; border-radius: 7px; background: none; color: var(--ink); text-align: left; overflow-wrap: anywhere; }
+.pe-act:active { background: var(--card); }
+.pe-act .ic { flex: none; width: 18px; height: 18px; color: var(--ink-3); }
+.pe-act.danger, .pe-act.danger .ic { color: var(--bord); }
+.pe-into { margin: 6px -6px 0; }
+.pe-into .pe-act { width: 100%; border-bottom: 1px solid var(--line); border-radius: 0; }
+.pe-two { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
+/* Découper : les pages écrites ne se montrent que si l'on veut les répartir */
+.pe-line { display: flex; gap: 8px; margin-top: 8px; }
+.pe-line .pe-cut { flex: 1; min-width: 0; font-weight: 400; }
+.pe-line .pe-have { flex: none; width: 70px; text-align: right; font-variant-numeric: tabular-nums; }
+.pe-line .pe-have:disabled { background: none; border-style: dashed; }
+.pe-col { margin-top: 8px; text-align: right; font-size: var(--f-sm); color: var(--ink-3); }
+.pe-col + #peCuts .pe-line:first-child { margin-top: 4px; }
+.pe-panel:not(.share) :is(.pe-have, .pe-col, .pe-shared), .pe-panel.share .pe-first { display: none; }
+.pe-panel:not(.share) #peCuts { margin-top: 10px; }
+.pe-review { margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.pe-l { display: block; margin-bottom: 8px; font-size: var(--f-sm); color: var(--ink-3); }
+.pe-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.pe-chip { min-height: 38px; padding: 0 14px; border: 1px solid var(--line-2); border-radius: 22px; background: var(--card); color: var(--ink); font-size: var(--f-sm); }
+.pe-chip.on { border-color: var(--ink); background: var(--ink); color: var(--cream); font-weight: 600; }
+.pe-review .link-btn { margin-top: 4px; min-height: 44px; }
+.pe-add { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 0; border: none; border-bottom: 1px solid var(--line); background: none; color: var(--teal-600); font-weight: 600; text-align: left; }
+.pe-add .ic { width: 18px; height: 18px; margin: 0 3px 0 13px; stroke-width: 2; }
+.pe-more { display: flex; flex-wrap: wrap; gap: 0 22px; padding: 4px 0; }
+.pe-more .link-btn { min-height: 44px; }
+/* Ce qu'on a compris du plan collé */
+#pePaste { min-height: 116px; overflow-y: auto; font-weight: 400; line-height: 1.5; }
+.pe-peek { margin: 6px 0 0; padding: 0; list-style: none; }
+.pe-peek li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid var(--line); font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.pe-peek li.sub { padding-left: 18px; font-weight: 400; }
+.pe-peek small { flex: none; font-size: var(--f-sm); font-weight: 400; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.pe-peek .had, .pe-peek .had small { color: var(--ink-3); }
+/* Le pied : le total, ce qu'il a changé, et de quoi le remettre ; les boutons dessous */
+.pe .modal-actions { justify-content: space-between; margin-top: auto; }
+.pe .modal-actions .btn-primary { margin-left: auto; }
+.pe-load { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 10px; font-size: var(--f-sm); line-height: 1.5; color: var(--ink-2); }
+.pe-sum b { font-weight: 600; color: var(--ink); }
+.pe-pace { flex: 1 1 100%; }
+#peKeep { padding: 8px 12px; font-size: var(--f-sm); }
+/* Pendant qu'on glisse, rien ne bouge sous le doigt : seul ce qu'on déplace se replie */
+.pe-drag .pe-subs, .pe-drag .pe-panel { display: none; }
+.pe-ghost { opacity: .35; }
+.pe-drag { background: var(--card); box-shadow: var(--shadow); }
 
 /* ---------- Démarrage : pas encore de plan ---------- */
 .empty-state { padding: 34px 12px 24px; text-align: center; color: var(--ink-2); }
@@ -1417,30 +1522,15 @@ button.due-day.on { border-color: var(--c2); background: var(--c2); font-weight:
 .pv-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
 .pv-contact { margin-top: 14px; }
 
-/* Menu d'un chapitre, modèles de plan */
+/* Modèles de plan, menus de la promo */
 .cm-title { overflow-wrap: anywhere; }
-.cm-due { color: var(--ink-2); margin: -2px 0 12px; }
-.cm-due:empty { display: none; }
-.cm-sure-d { margin: 0; line-height: 1.55; color: var(--ink-2); }
-/* Changer l'ordre sans glisser : un cran à la fois, avec la place dans le plan */
-.cm-order { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 4px 0 6px; padding: 3px; border: 1px solid var(--line-2); border-radius: 9px; }
-.cm-order button { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 13px; border: none; border-radius: 7px; background: none; color: var(--ink); font-weight: 600; }
-.cm-order button:hover { background: var(--paper); }
-.cm-order button:disabled { background: none; color: var(--ink-3); opacity: .55; }
-.cm-order button .ic { width: 16px; height: 16px; stroke-width: 2; color: var(--ink-3); }
-#cmUp .ic { transform: rotate(180deg); }
-.cm-order span { font-size: var(--f-sm); color: var(--ink-3); white-space: nowrap; }
 .modal .menu-label { margin: 10px 0 4px; }
 .cm-list { display: flex; flex-direction: column; margin: 0 -10px; }
-.cm-sep { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
 .cm-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px; border: none; border-radius: 7px; background: none; color: var(--ink); text-align: left; }
 .cm-item > span { flex: 1; min-width: 0; }
 .cm-item .ic { color: var(--ink-3); }
 .cm-item:hover { background: var(--paper); }
-.cm-item.on { background: var(--paper); font-weight: 600; }
-.cm-item.on::after { content: 'en cours'; flex: none; font-size: var(--f-xs); font-weight: 400; color: var(--ink-3); }
 .cm-item small { flex: none; font-size: var(--f-xs); color: var(--ink-3); white-space: nowrap; }
-.cm-item.cm-muted { color: var(--ink-3); }
 .cm-item.cm-danger, .cm-item.cm-danger .ic { color: var(--bord); }
 .cm-more { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 6px; }
 .cm-more summary { padding: 9px 0; font-weight: 600; color: var(--ink-2); cursor: pointer; list-style-position: inside; }
@@ -1783,8 +1873,8 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
 
   /* Une partie sur deux lignes : son titre et son avancée, puis ses pages (et les boutons de la partie en cours, au bord droit) */
   .chapter-header .toc-line, .subsection .toc-line { flex-wrap: wrap; gap: 0 10px; }
-  .toc-line .editable { flex: 1 1 calc(100% - 64px); }
-  .chapter-card.has-subs > .chapter-header .toc-line .editable { flex-basis: calc(100% - 92px); }
+  .toc-line .title-box { flex: 1 1 calc(100% - 64px); }
+  .chapter-card.has-subs > .chapter-header .toc-line .title-box { flex-basis: calc(100% - 92px); }
   .ch-pct, .prog-pct { order: 1; }
   .ch-pages-txt, .pages-ctl { order: 2; flex: 1 1 100%; }
   .pages-ctl .pg-btn { order: 1; margin: 0 0 0 6px; }
@@ -1793,8 +1883,8 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .chapter-header { padding: 9px 0 10px; }
   .pg-btn { width: 38px; height: 36px; font-size: 1.2rem; }
   .chapter-body { padding-left: 14px; }
-  .btn-more { width: 38px; height: 38px; }
-  .chapter-header > .btn-more { align-self: center; margin-top: 0; }
+  .btn-more { width: 44px; height: 44px; margin: -3px -10px -3px -3px; }          /* 44 pixels sous le doigt, sans rien prendre au titre */
+  .chapter-header > .btn-more { align-self: center; margin-top: -3px; }
 
   .je { grid-template-columns: minmax(0, 1fr); gap: 3px; }
   .je-date { justify-self: start; }
@@ -1913,18 +2003,29 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .modal-photo { width: calc(100% + 36px); height: 118px; margin: -22px -18px 18px; }
   .modal h2 { font-size: 1.36rem; }
   .modal-actions { bottom: calc(-18px - env(safe-area-inset-bottom)); margin: 8px -18px calc(-18px - env(safe-area-inset-bottom)); padding: 18px 18px calc(18px + env(safe-area-inset-bottom)); }
+  /* Modifier mon plan : au doigt, rien de moins de 44 pixels, et des champs que l'iPhone n'agrandit pas */
+  .modal.pe { height: 92vh; height: 92dvh; }
+  .pe .modal-x { top: 8px; right: 6px; width: 44px; height: 44px; }
+  .pe-sub .pe-panel { margin-left: -24px; }                           /* le retrait est dit par le titre : les réglages prennent la largeur */
+  .pe-new.sub { padding-left: 0; }
+  .pe .btn, .pe-chip { min-height: 44px; }
+  .pe-field, .pe-num input, .pe-num select { font-size: 16px; }
   @keyframes sheet { from { transform: translateY(40px); opacity: .4; } }
   .cal-pick { grid-template-columns: 1fr; }
   .src-grid { grid-template-columns: 1fr; }
   .lk-item { flex-wrap: wrap; }
   .lk-acts { max-width: none; flex: 1 1 100%; justify-content: flex-start; padding-left: 30px; }
-  .word-tools { margin-left: auto; }
+  /* « Modifier » reste à côté du titre, même sur un petit écran ; le document, dessous */
+  .word-tools { flex: 1 1 100%; }
+  .toc-head .btn { min-height: 44px; }
+  /* La poignée se prend sur toute la hauteur de la ligne, sans mordre sur le titre : à côté, on ouvrirait le clavier */
+  .ch-drag-handle, .ss-drag-handle { position: relative; z-index: 1; align-self: stretch; width: 38px; height: auto; margin: -6px -5px -6px -19px; }
   .dx-row { grid-template-columns: 24px minmax(0, 1fr); }
   .dx-map { grid-column: 2; }
   .dx-list { max-height: none; }        /* la feuille défile en entier : pas de petite liste à faire défiler dedans */
   /* Champs de saisie : 16 px au moins, sinon l'iPhone agrandit toute la page au moment d'écrire */
   .form-control, .cal-alarm .form-control, .cal-inline.form-control, .gdoc-row .form-control,
-  .add-row .add-input, .add-row.sub .add-input, .pages-ctl .pages-input, .pages-ctl .target-input, .dl-set input, .subsection .editable,
+  .add-row .add-input, .add-row.sub .add-input, .pages-ctl .pages-input, .pages-ctl .target-input, .dl-set input, .subsection .title-box > .editable, .subsection .title-box::after,
   .docx-settings input, .docx-settings select, .dx-target input, .dx-map select, .ob-total input, .dl-set select { font-size: 16px; }
   .bingo-cell { min-height: 88px; padding: 10px 6px; font-size: var(--f-sm); line-height: 1.25; }
 

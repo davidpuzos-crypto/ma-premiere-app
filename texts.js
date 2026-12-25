@@ -3,7 +3,7 @@
 
    Toujours sur l'appareil (IndexedDB « jdb-texts »), à chaque frappe ou presque : rien n'attend le réseau.
    En plus, si la personne l'a choisi (mode « account »), dans son compte :
-     users/{uid}/texts/{chapitre}          { v, z, w, c, at, rev, dev, title, vers: [{ id, t, w, n, k }] }
+     users/{uid}/texts/{chapitre}          { v, z, w, c, at, rev, dev, title, mv, vers: [{ id, t, w, n, k }] }
      users/{uid}/texts/{chapitre}/v/{id}   { t, w, n, k, z }                         (une version gardée)
    z est le texte entier (JSON) compressé : quatre à cinq fois moins de place, et un chapitre tient toujours dans un
    document. Un navigateur qui ne sait pas compresser l'envoie tel quel, dans body. Ce qui ne peut pas être lu ici
@@ -18,6 +18,10 @@
    envoyées (ou si l'autre appareil a écrit par-dessus son envoi), le plus récent des deux reste le texte en
    cours et l'autre est gardé dans l'historique, ici et dans le compte. Rien n'est jamais écrasé sans copie.
    Pour que ce cas reste rare, write.js interroge le compte à l'ouverture d'un chapitre, avant de laisser écrire.
+
+   mv { partie du plan : [moment, textes quittés…] } : les passages que le plan a fait entrer dans ce texte, ou en a fait
+   sortir (together). Un texte qui n'en sait rien, ou pas le dernier, a été écrit sur un appareil qui l'ignorait encore : ce
+   passage y est peut-être resté, ou y manque. onMerge le signale ; write.js le remet à sa place (mend).
 
    Les images ne sont pas ici : le texte n'en porte que l'identifiant (voir images.js).
 
@@ -44,7 +48,8 @@ const DAY = 24 * HOUR;
  * Les versions à retirer pour que l'historique reste lisible et léger : tout sur deux heures, une par heure sur la
  * journée, une par jour sur deux semaines, une par semaine ensuite. Dans chaque tranche, une version gardée avec le
  * bouton « Enregistrer » passe avant une version automatique. Les versions nommées restent. Celles prises avant un passage
- * retiré ont leurs propres tranches pendant deux semaines : elles seules contiennent encore ce passage.
+ * retiré, ou avant un changement du plan, ont leurs propres tranches pendant deux semaines : elles seules contiennent
+ * encore ce passage, ou ce texte tel qu'il était.
  */
 export function thinVersions(list, now = Date.now(), cap = MAX_VERSIONS) {
   const drop = new Set();
@@ -53,7 +58,7 @@ export function thinVersions(list, now = Date.now(), cap = MAX_VERSIONS) {
   for (const v of auto) {
     const age = now - v.t;
     if (age < 2 * HOUR) continue;
-    const own = v.k === 'cut' ? 'c' : '';
+    const own = { cut: 'c', plan: 'p' }[v.k] || '';
     const slot = age < DAY ? own + 'h' + Math.floor(v.t / HOUR) : age < 14 * DAY ? own + 'j' + Math.floor(v.t / DAY) : 's' + Math.floor(v.t / (7 * DAY));
     if (seen.has(slot)) drop.add(v.id); else seen.add(slot);
   }
@@ -68,13 +73,22 @@ export function thinVersions(list, now = Date.now(), cap = MAX_VERSIONS) {
 
 const cleanVers = list => (Array.isArray(list) ? list : [])
   .filter(v => v && typeof v.id === 'string' && /^[a-z0-9]{6,24}$/.test(v.id) && Number.isFinite(v.t))
-  .map(v => ({ id: v.id, t: v.t, w: Math.max(0, Math.round(Number(v.w) || 0)), n: typeof v.n === 'string' ? v.n.slice(0, 80) : '', k: ['named', 'save', 'auto', 'open', 'cut', 'restore', 'import', 'other'].includes(v.k) ? v.k : 'auto' }))
+  .map(v => ({ id: v.id, t: v.t, w: Math.max(0, Math.round(Number(v.w) || 0)), n: typeof v.n === 'string' ? v.n.slice(0, 80) : '', k: ['named', 'save', 'auto', 'open', 'cut', 'plan', 'restore', 'import', 'other'].includes(v.k) ? v.k : 'auto' }))
   .slice(0, 200);
 
 const mergeVers = (a, b) => {
   const m = new Map();
   for (const v of [...cleanVers(a), ...cleanVers(b)]) if (!m.has(v.id)) m.set(v.id, v);
   return [...m.values()].sort((x, y) => y.t - x.t);
+};
+
+/** Quand ce passage a changé de texte pour la dernière fois, d'après ce relevé (mv, en tête) ; 0 : il n'en sait rien. */
+export const movedAt = (mv, id) => (mv && Array.isArray(mv[id]) && Number(mv[id][0])) || 0;
+/** Ce que deux relevés savent à eux deux. */
+export const latest = (a, b) => {
+  const out = { ...a };
+  for (const id of Object.keys(b || {})) if (movedAt(b, id) > movedAt(out, id)) out[id] = b[id];
+  return out;
 };
 
 const versionId = t => t.toString(36).padStart(9, '0') + Math.random().toString(36).slice(2, 6).padEnd(4, '0');
@@ -90,6 +104,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
   const mem = { docs: new Map(), vers: new Map() };
   let unwatch = null;
   let watched = null;                   // le chapitre ouvert : { ch, cb }
+  let told = null;                      // à prévenir quand deux versions ne savent pas la même chose des passages déplacés (onMerge)
   let chain = Promise.resolve();        // les reprises depuis le compte se suivent, jamais deux à la fois
   const serial = fn => { const p = chain.then(fn, fn); chain = p.catch(() => {}); return p; };
 
@@ -207,7 +222,46 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
   const save = (ch, { doc, w, c, title }) => change(ch, old => {
     const rec = { ...(old || { rev: 0, vers: [] }), k: dk(ch), uid, ch, doc: cleanDoc(doc), w, c, at: now(), dirty: true };
     if (typeof title === 'string') rec.title = title.slice(0, 300);   // pour retrouver un texte dont le chapitre a quitté le plan
+    delete rec.out;
     return rec;
+  });
+
+  /**
+   * Plusieurs textes changent ensemble, quand un passage va de l'un à l'autre : tous, ou aucun. Chacun doit être resté tel
+   * qu'on l'a lu ; sinon rien n'est écrit, et la réponse est false.
+   *   list  [{ ch, was : sa fiche telle qu'on l'a lue, ou null ; doc, w, c, title, base : le repère du jour, refait }]
+   *   moved  { ids, froms } : la partie du plan dont le passage change de texte, celles qui l'accompagnent, et les textes qu'il a quittés, le dernier en tête
+   * Un texte que ce geste vide est marqué (out) : vide exprès, il doit partir vers le compte, et non en être rempli de nouveau.
+   */
+  const together = (list, moved = null) => tx('docs', true, (t, box) => {
+    const stamp = now();
+    const asRead = (old, x) => (x.was ? !!old && old.at === x.was.at : !old);
+    const next = (old, x) => {
+      const rec = { ...(old || { rev: 0, vers: [] }), k: dk(x.ch), uid, ch: x.ch, doc: cleanDoc(x.doc), w: x.w, c: x.c, at: stamp, tr: stamp, base: x.base || null, dirty: true, title: String(x.title || (old && old.title) || '').slice(0, 300) };
+      if (moved) rec.mv = latest(rec.mv, Object.fromEntries(moved.ids.map(id => [id, [stamp, ...moved.froms]])));
+      if (filled(rec)) delete rec.out; else rec.out = true;
+      return rec;
+    };
+    if (!t) {
+      const olds = list.map(x => mem.docs.get(dk(x.ch)) || null);
+      if (!list.every((x, i) => asRead(olds[i], x))) return false;
+      list.forEach((x, i) => mem.docs.set(dk(x.ch), next(olds[i], x)));
+      return true;
+    }
+    const docs = t.objectStore('docs');
+    const olds = [];
+    let seen = 0;
+    box.out = false;
+    list.forEach((x, i) => {
+      const req = docs.get(dk(x.ch));
+      req.onsuccess = () => {
+        olds[i] = req.result || null;
+        if (++seen < list.length || !list.every((y, j) => asRead(olds[j], y))) return;
+        list.forEach((y, j) => docs.put(next(olds[j], y)));
+        box.out = true;
+      };
+    });
+    return undefined;
   });
 
   /** Change un champ annexe de la fiche (repère du jour, etc.) sans toucher au texte. */
@@ -243,7 +297,8 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
 
   /**
    * Garde une version du texte en cours. Le même texte n'est jamais gardé deux fois de suite, sauf pour lui donner un
-   * nom ; « Enregistrer » sur un texte déjà gardé automatiquement en fait un enregistrement (il ne s'éclaircira plus).
+   * nom ; « Enregistrer », ou un changement du plan, sur un texte déjà gardé automatiquement : c'est cette version qui le
+   * devient (elle ne s'éclaircira plus comme les autres).
    */
   async function snapshot(ch, kind = 'auto', name = '') {
     const rec = await load(ch);
@@ -253,7 +308,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     if (last && kind !== 'named') {
       const prev = await get('vers', vk(ch, last.id));
       if (prev && prev.body === body) {
-        if (kind === 'save' && (last.k === 'auto' || last.k === 'open')) await markVersion(ch, last.id, { k: 'save' });
+        if ((kind === 'save' || kind === 'plan') && (last.k === 'auto' || last.k === 'open')) await markVersion(ch, last.id, { k: kind });
         return null;
       }
       // Sur un appareil neuf, la dernière version n'est encore que dans le compte : rien d'écrit depuis, pas de copie en plus à l'ouverture
@@ -317,10 +372,16 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
    * doit attendre après elle.
    */
   async function push(ch, tell = () => {}) {
-    if (mode !== 'account') return 'device';
-    const r = await inLane(() => launch(ch, tell));
+    const r = await post(ch, tell);
     return r.sent || r.state;
   }
+  /**
+   * Le même envoi, dont on veut savoir quand il est lancé : il a alors pris sa place dans la file, et ce qu'on enregistre
+   * ensuite arrivera après lui, même hors ligne. Renvoie { state }, ou { sent } : la réponse du serveur, à attendre ou non.
+   */
+  const post = (ch, tell = () => {}) => (mode === 'account' ? inLane(() => launch(ch, tell)) : Promise.resolve({ state: 'device' }));
+  /** Ce texte tient-il dans un document du compte ? */
+  const fits = async doc => mode !== 'account' || !!(await pack(JSON.stringify(cleanDoc(doc))));
   async function launch(ch, tell) {
     if (blocked.has(ch)) return { state: 'blocked' };
     let state = 'none';
@@ -337,7 +398,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     const ids = list => cleanVers(list).map(v => v.id + v.n).join(' ');
     const sentAt = rec.at;
     const sentVers = ids(rec.vers);
-    const sent = fs.setDoc(cloudDoc(ch), { v: formatOf(body), ...packed, w: rec.w, c: rec.c, at: rec.at, rev: rec.rev, dev, title: rec.title || '', vers: cleanVers(rec.vers).slice(0, MAX_VERSIONS) }).then(async () => {
+    const sent = fs.setDoc(cloudDoc(ch), { v: formatOf(body), ...packed, w: rec.w, c: rec.c, at: rec.at, rev: rec.rev, dev, title: rec.title || '', ...(Object.keys(rec.mv || {}).length ? { mv: rec.mv } : {}), vers: cleanVers(rec.vers).slice(0, MAX_VERSIONS) }).then(async () => {
       // Ce qui a changé pendant l'envoi (texte ou versions) reste à envoyer
       await change(ch, cur => (cur ? { ...cur, dirty: cur.at === sentAt ? false : cur.dirty, vd: ids(cur.vers) === sentVers ? false : cur.vd } : null));
       return 'saved';
@@ -368,11 +429,17 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
     };
     let kind = 'none';
     let copy = null;                    // le texte qui entre dans l'historique : { v, body }
+    let said = null;                    // ce que les deux versions savent des passages déplacés, si l'une en sait plus que l'autre
     const rec = await change(ch, (local, store) => {
       const vers = mergeVers(local && local.vers, d.vers);
+      const mine = (local && local.mv) || {};
+      const theirs = d.mv || {};
+      const mv = latest(mine, theirs);
+      const news = Object.keys(mv).filter(id => movedAt(mine, id) !== movedAt(theirs, id));
+      said = news.length ? mv : null;
       const fresh = {
         k: dk(ch), uid, ch, doc: remote, w: Math.round(Number(d.w) || 0), c: Math.round(Number(d.c) || 0), at: Number(d.at) || now(),
-        rev: d.rev, dirty: false, vd: false, vers, base: null, title: typeof d.title === 'string' ? d.title.slice(0, 300) : '',
+        rev: d.rev, dirty: false, vd: false, vers, mv: theirs, base: null, title: typeof d.title === 'string' ? d.title.slice(0, 300) : '',
         seen: tag,
       };
       fresh.tr = fresh.at;              // rien de ce texte n'est à porter au journal d'ici
@@ -382,27 +449,35 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
         // Le même texte : on ne retient que le numéro et la liste des versions ; rien de ce texte n'attend plus d'être envoyé
         const seen = d.dev === dev || known(local) ? local.seen : tag;
         if (d.rev <= lrev && !local.dirty && vers.length === cleanVers(local.vers).length && seen === local.seen) return null;
-        return { ...local, rev: Math.max(lrev, d.rev), dirty: false, vers, seen };
+        return { ...local, rev: Math.max(lrev, d.rev), dirty: false, vers, mv, seen };
       }
-      if (!filled(local)) { kind = 'remote'; return { ...fresh, rev: Math.max(lrev, d.rev) }; }   // rien à perdre ici
+      if (!filled(local) && !(local.out && local.dirty)) { kind = 'remote'; return { ...fresh, rev: Math.max(lrev, d.rev) }; }   // rien à perdre ici ; vidé exprès (together), il garde sa place
       if (d.dev === dev && d.rev <= lrev) return null;                       // l'écho d'un de nos propres envois
       if (known(local)) return null;                                         // déjà repris, ou ce conflit-là est déjà réglé
-      if (d.rev > lrev && !local.dirty) { kind = 'remote'; return fresh; }
+      if (d.rev > lrev && !local.dirty) {
+        kind = 'remote';
+        if (!news.some(id => movedAt(mine, id) > movedAt(theirs, id))) return fresh;
+        // Écrit là-bas sans savoir qu'un passage était arrivé ici, ou en était parti : ce qui était ici se garde aussi
+        copy = { v: versionOf(now(), local.w, 'Cet appareil, avant la mise à jour', 'other'), body: JSON.stringify(local.doc) };
+        store.put(verRec(ch, copy.v, copy.body));
+        return { ...fresh, vers: mergeVers([copy.v], vers), vd: true };
+      }
       // Les deux ont changé (ou un autre appareil a écrit par-dessus notre envoi) : le plus récent reste le texte
       // en cours, l'autre entre dans l'historique, sur l'appareil et dans le compte
       const rev = Math.max(lrev, d.rev);
-      const mine = (local.at || 0) >= (Number(d.at) || 0);
-      copy = mine
+      const ours = (local.at || 0) >= (Number(d.at) || 0);
+      copy = ours
         ? { v: versionOf(now(), fresh.w, 'Autre appareil', 'other'), body: same }
         : { v: versionOf(now(), local.w, 'Cet appareil, avant la mise à jour', 'other'), body: JSON.stringify(local.doc) };
       store.put(verRec(ch, copy.v, copy.body));
       const all = mergeVers([copy.v], vers);
-      if (mine) { kind = 'kept'; return { ...local, rev, vers: all, dirty: true, seen: tag }; }
+      if (ours) { kind = 'kept'; return { ...local, rev, vers: all, dirty: true, seen: tag }; }
       // Le texte repris est celui du compte : seul l'historique (la copie de ce qui était ici) reste à envoyer
       kind = 'took';
       return { ...fresh, rev, vers: all, vd: true, seen: tag };
     });
     if (copy) sendVersion(ch, copy.v, copy.body);
+    if (kind !== 'none' && said && told) told(said);
     return { kind, rec };
   }
 
@@ -450,8 +525,9 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
   /**
    * Les deux sens, une fois par séance : ce que le compte a de plus récent arrive sur l'appareil, ce que
    * l'appareil a de non envoyé part vers le compte. Renvoie le nombre de textes repris.
+   * between : ce qui reste à remettre en place entre les deux, avant que les textes d'ici ne partent.
    */
-  async function sync() {
+  async function sync(between = null) {
     if (mode !== 'account') return 0;
     const snap = await fs.getDocs(fs.collection(db, 'users', uid, 'texts'));
     let n = 0;
@@ -459,9 +535,10 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
       const r = await merge(d.id, d.data());
       if (r.kind !== 'none') n++;
     }
+    if (between) await between();
     // Tous les envois partent d'un coup : si le réseau tombe au milieu, ils sont déjà dans la file de Firestore
     const sent = [];
-    for (const rec of (await all()).values()) if ((rec.dirty || rec.vd) && filled(rec)) sent.push(push(rec.ch));
+    for (const rec of (await all()).values()) if ((rec.dirty || rec.vd) && (filled(rec) || rec.out)) sent.push(push(rec.ch));
     await Promise.all(sent);
     return n;
   }
@@ -557,8 +634,10 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now() }) {
   }
 
   return {
-    open, load, save, patch, snapshot, keep, versions, version, renameVersion, removeVersion,
-    push, merge, refresh, watch, stopWatch, sync, all, setMode, wipeCloud, wipeLocal, remove, versionsThere, persist, imagesUsed,
+    open, load, save, together, patch, snapshot, keep, versions, version, renameVersion, removeVersion,
+    push, post, fits, merge, refresh, watch, stopWatch, sync, all, setMode, wipeCloud, wipeLocal, remove, versionsThere, persist, imagesUsed,
+    /** fn(mv) : un texte vient d'être repris du compte, et l'une des deux versions ignorait un passage déplacé (mv, en tête). */
+    onMerge(fn) { told = fn; },
     get mode() { return mode; },
     get volatile() { return volatile; },
   };
