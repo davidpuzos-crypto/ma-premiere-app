@@ -2,16 +2,16 @@
 import assert from 'node:assert/strict';
 import * as G from '../groupes.js';
 import * as Plan from '../plan.js';
-import { proofDays, diffDays, addDays } from '../core.js';
+import { proofDays, diffDays, addDays, sayDate } from '../core.js';
 
 const T = '2026-12-28';
 const clone = x => JSON.parse(JSON.stringify(x));
 const members = (...names) => Object.fromEntries(names.map((n, i) => [n.toLowerCase(), { n, at: `2026-12-0${i + 1}` }]));
 const project = (chapters, more = {}) => ({ documentTitle: 'Dossier', workType: 'rapport', deadline: '2027-01-18', introLast: true, chapters, activity: {}, writer: {},
-  writingDays: [1, 2, 3, 4, 5], pauses: [], extraDays: [], sessions: [], group: { id: 'g', by: 'lea', me: 'lea', m: members('Lea', 'Hugo', 'Ines'), days: {}, steps: {} }, ...more });
+  writingDays: [1, 2, 3, 4, 5], pauses: [], extraDays: [], sessions: [], group: { id: 'g', me: 'lea', m: members('Lea', 'Hugo', 'Ines'), days: {}, t: {}, here: {} }, ...more });
 const ch = (id, title, target, written = 0, subs = []) => ({ id, title, targetPages: target, writtenPages: written, expanded: true, subsections: subs.map(([i, t, n, w = 0]) => ({ id: i, title: t, targetPages: n, writtenPages: w })) });
 const total = s => Math.round(G.leaves(s.chapters).reduce((a, l) => a + l.written, 0) * 10) / 10;
-const daysum = s => Math.round(Object.values(G.teamDays(s)).reduce((a, v) => a + v, 0) * 100) / 100;
+const daysum = s => Math.round(Object.values(s.activity).reduce((a, v) => a + v, 0) * 100) / 100;
 const bare = () => ({ off: {}, own: {}, moves: [] });
 
 /** Un appareil : ce qu'il montre (state), le dernier état reçu (base), et ce qu'il envoie. */
@@ -49,7 +49,7 @@ function together(chapters, a, b, more) {
   assert.deepEqual([A.ops(), B.ops()], [[], []], 'et n\'ont plus rien à dire');
   return { s: A.state, server, ops, A, B };
 }
-const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Math.round((p.writtenPages + n) * 10) / 10; d.state.activity[day] = (d.state.activity[day] || 0) + n; };
+const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Math.round((p.writtenPages + n) * 10) / 10; d.state.activity[day] = (d.state.activity[day] || 0) + n; G.noteOn(d.state, id, n, day); };
 
 // ── Le plan devient une table, et redevient le même plan ──
 {
@@ -82,25 +82,27 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
 // ── Deux personnes au même moment ──
 {
   const plan = () => [ch('a', 'Introduction', 4, 1), ch('b', 'Enquête', 10, 3), ch('c', 'Conclusion', 2)];
-  // Deux « + » en font deux, et chaque personne garde sa journée
-  let r = together(plan(), A => plus(A, 'b', 1), B => plus(B, 'b', 2));
-  assert.deepEqual([total(r.s), G.teamDays(r.s)[T]], [7, 3]);
-  assert.deepEqual([r.A.state.activity[T], r.B.state.activity[T], r.A.state.group.days[T].hugo], [1, 2, 2]);
+  // Deux « + » en font deux, et la journée du groupe dit quelle partie a avancé
+  let r = together(plan(), A => plus(A, 'b', 1), B => { plus(B, 'b', 2); plus(B, 'a', 0.5); });
+  assert.deepEqual([total(r.s), r.A.state.activity[T], r.B.state.activity[T], r.A.state.group.days[T]], [7.5, 3.5, 3.5, { b: 3, a: 0.5 }]);
+  // Un changement qui ne dit pas quelle partie (un ancien écran, un import) compte quand même dans la journée
+  r = together(plan(), A => { A.state.activity[T] = 2; }, B => plus(B, 'b', 1));
+  assert.deepEqual([r.s.activity[T], r.s.group.days[T]], [3, { b: 1, _: 2 }]);
   // L'une renomme, l'autre déplace et change la date de rendu : tout reste
   r = together(plan(), A => { A.part('b').title = 'Notre enquête'; }, B => { Plan.placeChapter(B.state.chapters, 'b', 0); B.state.deadline = '2027-01-20'; });
   assert.deepEqual([r.s.chapters.map(c => c.title), r.s.deadline], [['Notre enquête', 'Introduction', 'Conclusion'], '2027-01-20']);
   // « Je la prends », à deux au même moment : les deux y sont, et chacune le voit
   r = together(plan(), A => G.give(A.state.chapters, 'b', 'who', ['lea']), B => G.give(B.state.chapters, 'b', 'who', ['hugo']));
   assert.deepEqual(r.s.chapters[1].who, ['hugo', 'lea']);
-  // Un prénom ajouté de chaque côté, une tâche, une étape : rien ne s'efface
+  // Un prénom ajouté de chaque côté, une tâche, une heure pour écrire : rien ne s'efface
   r = together(plan(), A => { G.addPeople(A.state.group.m, ['Sami'], '2026-12-28T10:00:00.000Z', () => 'psami'); A.state.group.t = { t1: { n: 'Page de garde', who: { lea: true }, o: 1 } }; },
-    B => { G.addPeople(B.state.group.m, ['Zoé'], '2026-12-28T10:00:00.000Z', () => 'pzoe'); B.state.group.steps = { e1: { n: 'Premiers jets', d: '2027-01-08' } }; });
-  assert.deepEqual([G.placesOf(r.s.group.m).map(u => r.s.group.m[u].n), Object.keys(r.s.group.t), r.s.group.steps.e1.d], [['Lea', 'Hugo', 'Ines', 'Sami', 'Zoé'], ['t1'], '2027-01-08']);
+    B => { G.addPeople(B.state.group.m, ['Zoé'], '2026-12-28T10:00:00.000Z', () => 'pzoe'); B.state.group.meet = { on: true, days: [4, 1], time: '18:00', len: 60 }; });
+  assert.deepEqual([G.placesOf(r.s.group.m).map(u => r.s.group.m[u].n), Object.keys(r.s.group.t), r.s.group.meet.days], [['Lea', 'Hugo', 'Ines', 'Sami', 'Zoé'], ['t1'], [1, 4]]);
   // L'une découpe un chapitre pendant que l'autre y ajoute deux pages : elles restent dans le total
   r = together(plan(), A => Plan.split(A.state.chapters, 'b', ['Terrain', 'Résultats'], (() => { let n = 0; return () => `n${++n}`; })()), B => plus(B, 'b', 2));
   assert.deepEqual([total(r.s), r.s.chapters[1].subsections.length], [6, 2]);
   plus(r.A, 'n2', 1);
-  assert.deepEqual(r.A.ops().map(x => [x.path.join('.'), x.v]), [['p.n2.writtenPages', 1], [`days.${T}.lea`, 1]]);
+  assert.deepEqual(r.A.ops().map(x => [x.path.join('.'), x.v]), [['p.n2.writtenPages', 1], [`days.${T}.n2`, 1]]);
   // Les deux la découpent en même temps : ses pages ne comptent pas deux fois
   r = together(plan(), A => Plan.add(A.state.chapters, { id: 'x1', title: 'Terrain', target: 5 }, { in: 'b' }), B => Plan.add(B.state.chapters, { id: 'y1', title: 'Le terrain', target: 5 }, { in: 'b' }));
   assert.deepEqual([total(r.s), r.s.chapters[1].subsections.length], [4, 2]);
@@ -112,18 +114,26 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   assert.deepEqual(r.s.chapters.map(c => c.id), ['a', 'b2']);
   // Deux « − » sur une seule page : zéro, puis le « + » suivant fait bien une page
   r = together([ch('a', 'Un', 4, 1)], A => plus(A, 'a', -1), B => plus(B, 'a', -1));
-  assert.equal(total(r.s), 0);
+  assert.deepEqual([total(r.s), daysum(r.s)], [0, -1], 'et une seule page de moins dans la journée');
   plus(r.A, 'a', 1);
   const next = G.applied(r.server, r.A.ops());
-  assert.equal(G.cleanShared(next).p.a.writtenPages, 1);
+  assert.deepEqual([G.cleanShared(next).p.a.writtenPages, G.cleanShared(next).days], [1, {}]);
+  // Le chapitre est découpé pendant que l'autre en retire plus de pages que sa première partie n'en a : la seconde n'en perd pas deux fois
+  r = together([ch('b', 'Deux', 6, 3)], A => { Plan.split(A.state.chapters, 'b', ['Un', 'Deux'], (() => { let n = 0; return () => `n${++n}`; })()); A.part('n1').writtenPages = 1; A.part('n2').writtenPages = 2; }, B => plus(B, 'b', -2));
+  assert.deepEqual([total(r.s), daysum(r.s)], [1, -2]);
   // Rangées l'une sous l'autre au même moment : aucune ne disparaît
   r = together([ch('a', 'Un', 4), ch('b', 'Deux', 6)], A => Plan.toSub(A.state.chapters, 'b', 'a', () => 'n1'), B => Plan.toSub(B.state.chapters, 'a', 'b', () => 'n2'));
   assert.deepEqual(G.leaves(r.s.chapters).filter(l => 'ab'.includes(l.id)).length, 2);
+  // et l'on peut encore ranger quelque chose dessous
+  Plan.add(r.A.state.chapters, { id: 'n9', title: 'Dedans', target: 2 }, { in: 'a' });
+  const sorted = G.applied(r.server, r.A.ops());
+  assert.equal(G.cleanShared(sorted).p.n9.up, 'a');
+  assert.deepEqual(r.A.ops(), []);
 }
 // ── Une partie retirée pendant qu'on y écrivait : ses pages l'attendent, et on peut la remettre ──
 {
   const r = together([ch('a', 'Introduction', 4, 1), ch('b', 'Enquête', 10, 3), ch('c', 'Conclusion', 2)], A => { A.state.chapters.splice(1, 1); }, B => plus(B, 'b', 2));
-  assert.deepEqual([r.s.chapters.map(c => c.id), total(r.s), G.teamDays(r.s)[T]], [['a', 'c'], 1, 2]);
+  assert.deepEqual([r.s.chapters.map(c => c.id), total(r.s), r.s.activity[T]], [['a', 'c'], 1, 2]);
   assert.deepEqual(G.goneOf(G.cleanShared(r.server)), [{ id: 'b', title: 'Enquête', pages: 5, by: 'lea', d: T }]);
   // Hugo la remet
   const shared = r.B.shared();
@@ -134,6 +144,22 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   r.A.get(G.applied(r.server, ops));
   assert.deepEqual([r.A.state.chapters.map(c => c.id), total(r.A.state)], [['a', 'b', 'c'], 6]);
 }
+// Un chapitre retiré, puis remis pendant qu'on corrige sa seule sous-partie, devenue un chapitre : chacun garde ses pages
+{
+  const start = project([ch('a', 'Un', 4), ch('n', 'Neuve', 4, 2)]);
+  const raw = clone(G.toShared(start, 'lea'));
+  Object.assign(raw.p.a, { writtenPages: 4, gone: { by: 'hugo', d: T } });
+  raw.p.n.up = 'a';
+  const A = device('lea', raw, start);
+  assert.deepEqual(A.state.chapters.map(x => [x.id, x.writtenPages]), [['n', 2]]);
+  const back = A.shared();
+  delete back.p.a.gone;
+  A.show(G.cleanShared(back));
+  plus(A, 'n', -1);
+  const next = G.applied(raw, A.ops());
+  assert.deepEqual([Object.fromEntries(Object.entries(G.cleanShared(next).p).map(([k, x]) => [k, x.writtenPages])), A.ops()], [{ a: 4, n: 1 }, []]);
+}
+
 // Des fusions croisées au même moment : aucune page ne manque, aucune partie ne disparaît avec l'autre
 {
   const four = () => [ch('a', 'Un', 4), ch('b', 'Deux', 4, 1), ch('c', 'Trois', 4), ch('d', 'Quatre', 4)];
@@ -183,7 +209,7 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   A.get(server);
   assert.deepEqual(undo(), []);
   server = G.applied(server, A.ops()); B.get(server);
-  assert.deepEqual([B.state.chapters[0].title, total(B.state), G.teamDays(B.state)[T]], ['Un', 5, 2]);
+  assert.deepEqual([B.state.chapters[0].title, total(B.state), B.state.activity[T]], ['Un', 5, 2]);
   // Mon « + » annulé n'enlève que le mien, avant ou après l'arrivée des autres
   for (const late of [false, true]) {
     ({ server, A, B } = begin());
@@ -193,7 +219,7 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
     if (late) A.get(server);
     undo();
     server = G.applied(server, A.ops()); A.get(server);
-    assert.deepEqual([A.part('a').writtenPages, G.teamDays(A.state)[T], A.state.activity[T]], [3, 2, undefined]);
+    assert.deepEqual([A.part('a').writtenPages, A.state.activity[T], A.state.group.days[T]], [3, 2, { a: 2 }]);
   }
   // Une suppression annulée rend la partie, avec les pages arrivées entre-temps ; une fusion aussi
   for (const act of [d => d.state.chapters.splice(1, 1), d => Plan.merge(d.state.chapters, bare(), 'b')]) {
@@ -218,6 +244,11 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   undo = A.can(d => Plan.add(d.state.chapters, { id: 'n', title: 'Neuve', target: 3 }));
   server = G.applied(server, A.ops()); B.get(server); plus(B, 'n', 1); server = G.applied(server, B.ops()); A.get(server);
   assert.deepEqual([undo(), !!A.part('n')], [[['p', 'n']], true]);
+  // Le premier morceau d'un chapitre découpé avait repris ses pages : il reste, et elles ne comptent pas deux fois
+  ({ server, A, B } = begin());
+  undo = A.can(d => Plan.add(d.state.chapters, { id: 'n', title: 'Neuve', target: 3 }, { in: 'c' }));
+  server = G.applied(server, A.ops()); B.get(server); plus(B, 'n', 1); server = G.applied(server, B.ops()); A.get(server);
+  assert.deepEqual([undo(), A.part('n').writtenPages, total(A.state)], [[['p', 'n']], 3, 4]);
 }
 // Un chapitre découpé puis remis comme avant, pendant qu'un autre appareil écrivait dans sa première partie : la page revient au chapitre
 {
@@ -244,7 +275,7 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   const ops = G.changes(raw, G.toShared(s, 'lea', c));
   assert.ok(!ops.some(x => x.path[0] === 'futur' || x.path[2] === 'neuf'));
   assert.equal(G.applied(raw, ops).p.a.neuf, 'x');
-  assert.deepEqual(G.teamFrom({ v: 3, by: 'lea', k: { lea: 'abc' }, code: 'K7MP4XQT' }, 'g'), { id: 'g', v: 3, by: 'lea', here: { lea: true }, code: 'K7MP4XQT', course: '' });
+  assert.deepEqual(G.teamFrom({ v: 3, k: { lea: 'abc' }, code: 'K7MP4XQT' }, 'g'), { id: 'g', v: 3, here: { lea: true }, code: 'K7MP4XQT', course: '' });
 }
 
 // ── Les personnes : un prénom d'abord, un compte ensuite ──
@@ -256,21 +287,8 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   const ids = G.addPeople(m, ['Léa', ' hugo ', 'Inès'], '2026-12-28T10:00:00.000Z', () => `p${++n}x`);
   assert.deepEqual([ids, G.placesOf(m).map(u => m[u].n)], [['p1x', 'p2x', 'p3x'], ['Léa', 'hugo', 'Inès']]);
   assert.deepEqual(G.addPeople(m, ['Hugo', 'INES', 'Sami'], '2026-12-29T10:00:00.000Z', () => `p${++n}x`), ['p2x', 'p3x', 'p4x'], 'un prénom déjà là n\'est pas ajouté deux fois');
-  m.p2x.out = '2027-01-02';
-  assert.deepEqual([G.placesOf(m).length, G.placesOf(m, true).length, G.nameOf(m, 'p2x'), G.nameOf(m, 'zzz')], [3, 4, 'hugo', 'Une personne partie']);
+  assert.deepEqual([G.placesOf(m).length, G.nameOf(m, 'p2x'), G.nameOf(m, 'zzz')], [4, 'hugo', '']);
   assert.match(G.newPlace(), /^p[a-z2-9]{8}$/);
-}
-// ── À qui vont les pages : la somme est toujours juste ──
-{
-  const m = members('Lea', 'Hugo', 'Ines');
-  assert.deepEqual(G.credit(1, [], 'lea', m), [['lea', 1]], 'à personne : à qui fait le geste');
-  assert.deepEqual(G.credit(1.5, [], 'lea', m, true), [['_', 1.5]], 'lue dans le document, à personne : à personne');
-  assert.deepEqual(G.credit(1, ['hugo'], 'lea', m), [['hugo', 1]], 'à Hugo : à Hugo');
-  assert.deepEqual(G.credit(1, ['hugo', 'lea'], 'lea', m), [['lea', 1]]);
-  assert.deepEqual(G.credit(1, ['hugo', 'ines', 'lea'], 'lea', m, true), [['hugo', 0.4], ['ines', 0.3], ['lea', 0.3]]);
-  assert.deepEqual(G.credit(0.1, ['hugo', 'lea'], 'lea', m, true), [['hugo', 0.1]]);
-  assert.deepEqual(G.credit(1, ['parti'], 'lea', m), [['lea', 1]]);
-  assert.deepEqual(G.credit(1, ['hugo'], 'lea', { ...m, hugo: { ...m.hugo, out: T } }), [['lea', 1]]);
 }
 // Poser un prénom ou une date sur un chapitre vaut pour ses sous-parties ; changer l'une d'elles ne change pas les autres
 {
@@ -290,108 +308,139 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   Plan.toChapter(t.chapters, 'b');
   assert.deepEqual([t.chapters[1].who, t.chapters[1].due], [['ines'], '2027-01-05']);
 }
-// Où en est chacun : les parties à plusieurs se partagent, et la somme des personnes fait le total
+// « C'est écrit » : la partie compte pour finie avec les pages qu'elle a, et le total suit
+{
+  const s = project([ch('a', 'Introduction', 2, 2), ch('b', 'Enquête', 14, 6.5), ch('c', 'Analyse', 0, 0, [['c1', 'Un', 4, 1], ['c2', 'Deux', 4]])]);
+  const row = id => { const l = G.leaves(s.chapters).find(x => x.id === id); return [l.done, l.target, l.left]; };
+  assert.deepEqual([row('a'), row('b')], [[true, 2, 0], [false, 14, 7.5]]);
+  G.give(s.chapters, 'b', 'review', 'sent');
+  G.give(s.chapters, 'c', 'review', 'ok');
+  assert.deepEqual([row('b'), row('c1'), row('c2')], [[true, 6.5, 0], [true, 1, 0], [true, 0, 0]]);
+  const back = G.fromShared(G.toShared(s, 'lea'), s, 'lea');
+  assert.deepEqual([back.chapters[1].review, back.chapters[1].targetPages], ['sent', 14], 'ce qui était prévu reste écrit : « Annuler » n\'a rien à deviner');
+}
+// Où en sont les parties de chaque personne : à plusieurs, elles se partagent, et la somme des personnes fait le total
 {
   const s = project([ch('a', 'Introduction', 2, 2), ch('b', 'Enquête', 10, 4), ch('c', 'Analyse', 8, 1), ch('d', 'Conclusion', 2)]);
   s.group.here = { lea: true };
   G.give(s.chapters, 'a', 'who', ['lea']); G.give(s.chapters, 'b', 'who', ['lea', 'hugo']); G.give(s.chapters, 'c', 'who', ['ines']);
-  G.give(s.chapters, 'b', 'due', '2027-01-04'); G.give(s.chapters, 'c', 'due', '2026-12-26');
-  s.activity['2026-12-27'] = 2; s.group.days['2026-12-26'] = { hugo: 1, _: 3 };
-  const t = G.peopleOf(s, T);
-  assert.deepEqual(t.map(x => [x.name, x.target, x.written, x.left, x.here]), [['Lea', 7, 4, 3, true], ['Hugo', 5, 2, 3, false], ['Ines', 8, 1, 7, false]]);
-  assert.deepEqual([t[0].next.id, t[2].late.map(l => l.id), t[0].me, t[0].lead], ['b', ['c'], true, true]);
+  G.give(s.chapters, 'b', 'due', '2027-01-04');
+  assert.deepEqual(G.peopleOf(s).map(x => [x.name, x.target, x.written, x.left, x.here, x.me, x.done]), [['Lea', 7, 4, 3, true, true, false], ['Hugo', 5, 2, 3, false, false, false], ['Ines', 8, 1, 7, false, false, false]]);
   assert.deepEqual(G.freeParts(s).map(l => l.id), ['d']);
-  assert.deepEqual(G.teamDays(s), { '2026-12-27': 2, '2026-12-26': 4 });
-  // Ma part d'aujourd'hui : la date la plus pressante décide, en jours où j'écris
+  // Ma part : la partie en cours, avec qui, et pour quand
   const mine = G.myShare(s, T, '2027-01-10');
-  assert.deepEqual([mine.left, mine.next.id, mine.days, mine.perDay, mine.late], [3, 'b', 6, 0.5, false]);
-  assert.equal(G.myShare({ ...s, activity: { ...s.activity, [T]: 3 } }, T, '2027-01-10').perDay, 1, 'ce qui est écrit aujourd\'hui compte dans la journée');
-  assert.equal(G.myShare(project([ch('a', 'Un', 4)]), T, null), null);
-  // Une date passée ne fait pas tout rattraper en deux jours : le reste se répartit jusqu'à la date du groupe
-  const late = project([ch('a', 'Un', 8)]);
-  G.give(late.chapters, 'a', 'who', ['lea']); G.give(late.chapters, 'a', 'due', '2026-12-20');
-  const x = G.myShare(late, T, '2027-01-10');
-  assert.deepEqual([x.late, x.due, x.by, x.perDay], [true, '2026-12-20', '2027-01-10', 0.8]);
+  assert.deepEqual([mine.next.id, mine.next.with, mine.left, mine.by, mine.late, mine.done, mine.parts.length], ['b', ['hugo'], 6, '2027-01-04', false, false, 2]);
+  assert.equal(G.myShare(s, '2027-01-05', '2027-01-10').late, true);
+  assert.equal(G.myShare(project([ch('a', 'Un', 4)]), T), null);
+  // Sans date à elle, une partie suit celle du groupe : ce n'est jamais « ma » date qui est passée
+  G.give(s.chapters, 'b', 'due', '');
+  assert.deepEqual([G.myShare(s, '2027-01-12', '2027-01-10').by, G.myShare(s, '2027-01-12', '2027-01-10').late], ['2027-01-10', false]);
+  // L'introduction vient après le reste, sauf si l'on a dit le contraire ; tout est écrit : il n'y a plus de suivante
+  G.give(s.chapters, 'd', 'who', ['ines']);
+  const ines = () => G.myShare({ ...s, group: { ...s.group, me: 'ines' } }, T, '2027-01-10');
+  assert.equal(ines().next.id, 'c');
+  G.give(s.chapters, 'c', 'review', 'sent'); G.give(s.chapters, 'd', 'review', 'ok');
+  assert.deepEqual([ines().done, ines().next, ines().left], [true, null, 0]);
 }
-// La fin du groupe est celle de la dernière personne, pas la moyenne
+// La fin du groupe est celle des dernières parties, pas la moyenne
 {
   const s = project([ch('a', 'Un', 20, 14), ch('b', 'Deux', 20, 2)], { deadline: '2027-06-30', trackedSince: '2026-11-23' });
   G.give(s.chapters, 'a', 'who', ['lea']); G.give(s.chapters, 'b', 'who', ['hugo']);
-  for (let i = 1; i <= 35; i++) { const k = addDays(T, -i); if (i % 5 < 2) s.activity[k] = 1; if (i % 17 === 0) s.group.days[k] = { hugo: 1 }; }
+  for (let i = 1; i <= 35; i++) for (const [id, on] of [['a', i % 5 < 2], ['b', i % 17 === 0]]) if (on) { const k = addDays(T, -i); s.activity[k] = (s.activity[k] || 0) + 1; G.noteOn(s, id, 1, k); }
   const all = G.teamForecast(s, { total: 40, written: 16 }, T);
-  assert.equal(all.last, 'hugo');
-  assert.ok(diffDays(T, all.projectedEnd) > 200, `Hugo avance lentement : ${all.projectedEnd}`);
+  assert.ok(diffDays(T, all.projectedEnd) > 200, `la partie de Hugo avance lentement : ${all.projectedEnd}`);
   assert.equal(all.status, 'behind');
   const even = G.teamForecast({ ...s, chapters: [ch('a', 'Un', 40, 16)] }, { total: 40, written: 16 }, T);
-  assert.deepEqual([even.last, even.projectedEnd < all.projectedEnd], ['', true], 'sans prénoms, le rythme de tous');
+  assert.ok(even.projectedEnd < all.projectedEnd, 'sans prénoms, le rythme de tous');
+  // Un chapitre découpé depuis : ce qu'on y avait noté va à qui s'en charge à présent
+  const cut = { ...s, chapters: [ch('a', 'Un', 20, 14), ch('b', 'Deux', 0, 0, [['b1', 'Un', 10, 2], ['b2', 'Deux', 10]])] };
+  G.give(cut.chapters, 'a', 'who', ['lea']); G.give(cut.chapters, 'b1', 'who', ['hugo']); G.give(cut.chapters, 'b2', 'who', ['hugo']);
+  assert.equal(G.teamForecast(cut, { total: 40, written: 16 }, T).projectedEnd, all.projectedEnd);
 }
 
 // ── Se répartir ──
 {
+  const loads = (s, r) => { const out = Object.fromEntries(G.placesOf(s.group.m).map(u => [u, 0])); for (const l of G.leaves(s.chapters)) { const w = r.p[l.id] || l.who; for (const u of w) out[u] += l.left / w.length; } return out; };
+  const gap = l => Math.max(...Object.values(l)) - Math.min(...Object.values(l));
   const s = project([ch('i', 'Introduction', 2), ch('a', 'Contexte', 5), ch('b', 'Méthode', 5), ch('c', 'Enquête', 0, 0, [['c1', 'Terrain', 4], ['c2', 'Résultats', 6]]), ch('d', 'Discussion', 5), ch('f', 'Conclusion', 2), ch('x', 'Annexes', 1)]);
-  const who = G.split(s);
-  const load = Object.fromEntries(['lea', 'hugo', 'ines'].map(u => [u, G.leaves(s.chapters).filter(l => who[l.id][0] === u).reduce((a, l) => a + l.target, 0)]));
-  assert.equal(Object.keys(who).length, 8, 'chaque partie a un prénom');
-  assert.ok(Math.max(...Object.values(load)) - Math.min(...Object.values(load)) <= 4, `des parts proches : ${JSON.stringify(load)}`);
-  assert.deepEqual([who.a, who.b, who.c1, who.d], [['lea'], ['lea'], ['hugo'], ['ines']], 'des parties qui se suivent');
-  assert.deepEqual(who.i, who.f, 'l\'introduction et la conclusion à la même personne');
+  const r = G.split(s);
+  assert.equal(Object.keys(r.p).length, 8, 'chaque partie a un prénom');
+  assert.ok(gap(loads(s, r)) <= 4, `des parts proches : ${JSON.stringify(loads(s, r))}`);
+  assert.deepEqual([r.p.a, r.p.b], [r.p.a, r.p.a], 'des parties qui se suivent');
+  assert.deepEqual(r.p.i, r.p.f, 'l\'introduction et la conclusion à la même personne');
   // Ce qui est déjà pris le reste, et compte
   for (const id of ['a', 'b', 'c1']) G.give(s.chapters, id, 'who', ['lea']);
-  const rest = G.split(s);
+  const rest = G.split(s).p;
   assert.ok(!rest.a && !rest.c1 && !Object.values(rest).some(w => w.includes('lea')), 'Léa a déjà sa part');
-  // Une partie bien plus lourde que les autres se fait à deux
-  const big = project([ch('a', 'Un', 3), ch('b', 'Enquête', 14), ch('c', 'Trois', 3), ch('d', 'Quatre', 2)], { group: { ...s.group, m: members('Lea', 'Hugo', 'Ines', 'Sami') } });
+  // Une partie bien plus lourde que les autres se fait à plusieurs
+  const crew = (...names) => ({ group: { ...s.group, m: members(...names) } });
+  const big = project([ch('i', 'Introduction', 3), ch('a', 'Le travail saisonnier en France', 6), ch('b', 'Enquête', 14), ch('c', 'Qui part, et pourquoi', 5), ch('f', 'Conclusion', 3)], crew('Lea', 'Hugo', 'Ines', 'Sami', 'Zoe'));
   const pair = G.split(big);
-  assert.equal(pair.b.length, 3);
-  assert.equal(new Set(Object.values(pair).flat()).size, 4, 'et chacun·e a quelque chose à faire');
+  assert.ok(pair.p.b.length >= 2 && new Set(pair.p.b).size === pair.p.b.length);
+  assert.ok(gap(loads(big, pair)) <= 2, `cinq personnes, 31 pages : ${JSON.stringify(loads(big, pair))}`);
   // Deux parties pour trois : personne ne reste sans rien
-  const w = G.split(project([ch('a', 'Un', 10), ch('b', 'Deux', 8)]));
+  const w = G.split(project([ch('a', 'Un', 10), ch('b', 'Deux', 8)])).p;
   assert.deepEqual([w.a.length + w.b.length, new Set([...w.a, ...w.b]).size], [3, 3]);
-  assert.deepEqual(G.split(project([])), {});
-  assert.deepEqual(G.split(project([ch('a', 'Un', 5)], { group: { me: 'lea', m: members('Lea') } })), {}, 'une seule personne : tout ne lui revient pas d\'office');
+  assert.deepEqual([G.split(project([])), G.split(project([ch('a', 'Un', 5)], crew('Lea')))], [{ p: {}, t: {} }, { p: {}, t: {} }], 'une seule personne : tout ne lui revient pas d\'office');
+  // Les tâches sans pages vont à qui en a le moins ; ce qui est fait, ou déjà pris, ne bouge pas
+  const jobs = project([ch('a', 'Un', 6), ch('b', 'Deux', 6), ch('c', 'Trois', 3)]);
+  jobs.group.t = { t1: { n: 'Bibliographie', o: 1 }, t2: { n: 'Mise en page', o: 2 }, t3: { n: 'Dépôt', o: 3, who: { lea: true } }, t4: { n: 'Sommaire', o: 4, ok: T } };
+  assert.deepEqual(G.split(jobs).t, { t1: ['ines'], t2: ['ines'] });
+  // Des plans et des groupes tirés au sort : tout est pris, personne sans rien, personne deux fois sur la même partie
+  let seed = 7;
+  const rnd = n => { seed = seed * 48271 % 2147483647; return seed % n; };
+  for (let run = 0; run < 300; run++) {
+    const n = 2 + rnd(7);
+    const parts = Array.from({ length: 1 + rnd(9) }, (_, i) => ch(`p${i}`, rnd(6) ? `Partie ${i}` : 'Conclusion', rnd(16)));
+    const x = project(parts, crew(...'ABCDEFGHI'.slice(0, n)));
+    for (const p of parts) if (!rnd(4)) G.give(parts, p.id, 'who', [G.placesOf(x.group.m)[rnd(n)]]);
+    const out = G.split(x);
+    const got = new Set();
+    for (const l of G.leaves(parts)) if (!l.done) { const u = out.p[l.id] || l.who; assert.ok(u.length && new Set(u).size === u.length, `essai ${run} : ${l.id} ${u}`); u.forEach(y => got.add(y)); }
+    assert.equal(got.size, n, `essai ${run} : quelqu'un n'a rien`);
+  }
 }
-// ── Des dates à rebours du rendu ──
+// ── Une seule date pour tout le monde : celle du rendu, moins le temps de se relire ──
 {
   const at = n => ({ ...project([ch('a', 'Un', 5)]), deadline: addDays(T, n), dueFrom: T });
-  const gaps = n => { const s = at(n); const l = G.landmarks(s, T); return l && [l.jets, l.relecture, l.commun, s.deadline].map(k => (k ? diffDays(T, k) : 0)); };
-  assert.deepEqual([gaps(10), gaps(21), gaps(42), gaps(5), gaps(2)], [[5, 7, 8, 10], [13, 17, 19, 21], [26, 34, 38, 42], [3, 0, 4, 5], null]);
+  assert.deepEqual([10, 21, 42, 5, 2].map(n => diffDays(T, G.endOf(at(n), T))), [5, 13, 26, 3, 2]);
   assert.equal(proofDays(at(200), T), 28, 'un travail long garde quatre semaines');
   assert.equal(proofDays({ ...at(21), group: null }, T), 4, 'seul, rien ne change');
-  const s = project([ch('i', 'Introduction', 2), ch('a', 'Contexte', 4), ch('b', 'Méthode', 4), ch('c', 'Analyse', 9), ch('d', 'Libre', 3), ch('f', 'Conclusion', 2)], { dueFrom: T });
-  for (const id of ['a', 'b']) G.give(s.chapters, id, 'who', ['lea']);
-  for (const id of ['i', 'f']) G.give(s.chapters, id, 'who', ['ines']);
-  G.give(s.chapters, 'c', 'who', ['hugo']);
-  const due = G.spreadDates(s, T);
-  const { jets } = G.landmarks(s, T);
-  assert.deepEqual([due.i, due.f], [jets, jets], 'l\'introduction et la conclusion le jour où tout doit être écrit');
-  assert.ok(due.a < due.b && due.b < jets && due.c === due.b && due.d === due.b, `le corps du texte avant, pour tout le monde : ${JSON.stringify(due)}`);
-  G.give(s.chapters, 'a', 'due', '2027-01-02');
-  assert.ok(!('a' in G.spreadDates(s, T)), 'une date déjà donnée reste');
-  assert.deepEqual(G.spreadDates({ ...s, deadline: null }, T), {});
+  assert.deepEqual([G.endOf({ ...at(21), marginDays: 3 }, T), G.endOf({ ...at(21), deadline: null }, T)], [addDays(T, 18), '']);
+  assert.equal(G.endOf(G.toShared(at(21), 'lea'), T), G.endOf(at(21), T), 'la même, lue dans ce qui est commun');
 }
-// ── Partir : ce qui est fini garde son nom, le reste redevient libre ; la première arrivée prend le relais ──
+// ── Partir : le prénom s'efface, ses parties redeviennent à prendre, les pages restent ──
 {
   const s = project([ch('a', 'Un', 4, 4), ch('b', 'Deux', 6, 2), ch('c', 'Trois', 0, 0, [['c1', 'Trois un', 3], ['c2', 'Trois deux', 3]])]);
   for (const id of ['a', 'b', 'c']) G.give(s.chapters, id, 'who', ['lea', 'hugo']);
   s.group.t = { t1: { n: 'Page de garde', who: { lea: true }, o: 1 }, t2: { n: 'Relire', who: { lea: true }, ok: T, o: 2 } };
-  const raw = { ...clone(G.toShared(s, 'lea')), by: 'lea', k: { lea: 'x', hugo: 'y' } };
-  const after = G.applied(raw, G.freeing(raw, 'lea', T));
-  assert.deepEqual([after.by, after.k, after.m.lea.out, after.p.a.who, after.p.b.who, after.p.c.who, after.t.t1.who, after.t.t2.who], ['hugo', { hugo: 'y' }, T, { hugo: true, lea: true }, { hugo: true }, { hugo: true }, {}, { lea: true }]);
-  const wiped = G.applied(raw, G.freeing(raw, 'lea', T, { forget: true }));
-  assert.ok(!JSON.stringify(wiped.p).includes('lea') && !wiped.m.lea && !JSON.stringify(wiped.t).includes('lea'), 'compte supprimé : son prénom ne reste nulle part');
-  assert.deepEqual(G.freeing(raw, 'hugo', T, { keep: true }), [{ path: ['k', 'hugo'], op: 'del' }]);
+  s.activity[T] = 6; s.group.days = { [T]: { a: 4, b: 2 } };
+  const raw = { ...clone(G.toShared(s, 'lea')), k: { lea: 'x', hugo: 'y' } };
+  const after = G.applied(raw, G.freeing(raw, 'lea'));
+  assert.ok(!JSON.stringify(after).includes('lea') && !JSON.stringify(after).includes('Lea'), 'son prénom ne reste nulle part');
+  assert.deepEqual([after.k, after.p.a.who, after.p.c.who, after.t.t1.who, after.days[T]], [{ hugo: 'y' }, { hugo: true }, { hugo: true }, {}, { a: 4, b: 2 }]);
+  assert.deepEqual(G.cleanShared(after).t.t1, { n: 'Page de garde', o: 1 }, 'une tâche sans personne est à prendre');
+  assert.deepEqual(G.freeing(raw, 'hugo', { keep: true }), [{ path: ['k', 'hugo'], op: 'del' }]);
+  // Un appareil resté hors connexion confie encore une partie à un prénom effacé : elle est à prendre
+  const late = G.cleanShared(G.applied(after, [{ path: ['p', 'b', 'who', 'lea'], op: 'set', v: true }, { path: ['p', 'b', 'who', 'hugo'], op: 'del' }]));
+  assert.equal(late.p.b.who, undefined);
 }
 // ── L'invitation : ce que voit qui a reçu le lien, et sa part ──
 {
   const s = project([ch('a', 'Introduction', 2), ch('b', 'Enquête', 0, 0, [['b1', 'Terrain', 4, 4], ['b2', 'Résultats', 6]])]);
   G.give(s.chapters, 'b1', 'who', ['hugo']); G.give(s.chapters, 'b2', 'who', ['hugo', 'ines']); G.give(s.chapters, 'b2', 'due', '2027-01-08');
   s.group.t = { t1: { n: 'Page de garde', who: { hugo: true }, d: '2027-01-15', o: 1 } };
-  const raw = G.inviteOf(G.toShared(s, 'lea'), G.teamFrom({ by: 'lea', k: { lea: 'x' }, code: 'K7MP4XQT' }, 'gabcdef'), 'lea');
+  const raw = G.inviteOf(G.toShared(s, 'lea'), G.teamFrom({ k: { lea: 'x' }, code: 'K7MP4XQT' }, 'gabcdef'), 'lea', T);
   const inv = G.readInvite(clone(raw));
   assert.deepEqual([inv.id, inv.by, inv.title, inv.deadline, inv.people.map(p => [p.name, p.here])], ['gabcdef', 'Lea', 'Dossier', '2027-01-18', [['Lea', true], ['Hugo', false], ['Ines', false]]]);
   assert.deepEqual(inv.rows.map(r => [r.title, r.sub, r.pages, r.done]), [['Introduction', false, 2, false], ['Enquête', false, 0, false], ['Terrain', true, 4, true], ['Résultats', true, 6, false]]);
   const mine = G.shareIn(inv, 'hugo');
-  assert.deepEqual([mine.rows.map(r => [r.title, r.due]), mine.pages, mine.tasks.map(t => [t.title, t.due])], [[['Résultats', '2027-01-08']], 3, [['Page de garde', '2027-01-15']]]);
+  assert.deepEqual([mine.rows.map(r => [r.title, r.due]), mine.pages, mine.by, mine.tasks.map(t => [t.title, t.due])], [[['Résultats', '2027-01-08']], 3, '2027-01-08', [['Page de garde', '2027-01-15']]]);
+  assert.deepEqual([inv.end, G.shareIn(inv, 'lea').pages], [G.endOf(s, T), 0]);
+  // Les pages déjà écrites n'y sont pas ; ce qui est écrit, ou relu, se dit en un mot
+  const seen = project([ch('a', 'Un', 10, 3), ch('b', 'Deux', 8, 5)]);
+  G.give(seen.chapters, 'b', 'review', 'ok');
+  assert.deepEqual(G.readInvite(clone(G.inviteOf(G.toShared(seen, 'lea'), G.teamFrom({}, 'gabcdef'), 'lea', T))).rows.map(r => [r.pages, r.done, r.read]), [[10, false, false], [5, true, true]]);
   assert.ok(!JSON.stringify(raw).includes('undefined') && !Object.values(raw).includes(undefined));
   assert.deepEqual([G.readInvite(null), G.readInvite({ g: 'x/y' }), G.readInvite({ g: 'gabcdef', m: { '<b>': { n: 'x' } }, p: 'non' }).people], [null, null, []]);
 }
@@ -399,34 +448,52 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
 {
   const s = project([ch('a', 'Un', 4, 1), ch('b', 'Deux', 6)]);
   G.give(s.chapters, 'a', 'who', ['hugo']); G.give(s.chapters, 'a', 'due', '2026-12-26');
-  s.group.days = { '2026-12-10': { hugo: 1 } };
-  const card = () => G.readCard({ s: clone(G.cardOf(s)) });
-  assert.deepEqual([card().people, card().last, card().rows[0].who, card().rows[0].written], [['Lea', 'Hugo', 'Ines'], '2026-12-10', ['Hugo'], 1]);
-  assert.ok(!JSON.stringify(G.cardOf(s)).includes('hugo'), 'ni place ni jours de personne');
+  s.activity = { '2026-12-10': 1 };
+  const card = (today = T) => G.readCard({ s: clone(G.cardOf(s, today)) });
+  assert.deepEqual([card().people, card().last, card().rows[0].who, card().end], [['Lea', 'Hugo', 'Ines'], '2026-12-10', ['Hugo'], G.endOf(s, T)]);
+  assert.ok(!JSON.stringify(G.cardOf(s, T)).includes('hugo') && !card().rows.some(r => r.pages), 'ni place, ni nombre de pages à côté d\'un prénom');
   assert.deepEqual([G.needsEye(card(), '2026-12-27').why, G.needsEye(card(), T).why, G.needsEye(card(), T).rows[0].title], ['still', 'due', 'Un'], 'une date passée de deux jours');
   G.give(s.chapters, 'a', 'due', '2027-01-08');
   assert.deepEqual([G.needsEye(card(), '2026-12-20').why, G.needsEye(card(), T).why, G.needsEye(card(), T).days], ['', 'still', 18]);
-  assert.equal(G.needsEye(G.readCard({ s: G.cardOf(s, '2026-12-27') }), T).why, 'help');
+  // La date commune passée, sans que tout soit écrit
+  s.activity = { [G.endOf(s, T)]: 1 };
+  assert.equal(G.needsEye(card(), addDays(G.endOf(s, T), 2)).rows.map(r => r.title).join(), 'Un,Deux');
+  s.help = '2026-12-27';
+  assert.equal(G.needsEye(card(), T).why, 'help');
   assert.equal(G.needsEye(G.readCard(null), T).why, '');
 }
-// ── Quoi de neuf depuis ma dernière visite ; qui a fait quoi ──
+// ── Quoi de neuf depuis ma dernière visite ; qui a fait quoi ; ce qu'on dit au groupe ──
 {
-  const s = project([ch('a', 'Un', 4), ch('b', 'Deux', 6)]);
+  const s = project([ch('a', 'Un', 4), ch('b', 'Deux', 6), ch('c', 'Trois', 5)]);
   const was = clone(G.toShared(s, 'lea'));
-  G.give(s.chapters, 'a', 'who', ['hugo']); s.chapters[0].writtenPages = 4; s.group.days = { [T]: { hugo: 4 } };
-  G.give(s.chapters, 'b', 'who', ['lea']); s.deadline = '2027-01-20';
+  G.give(s.chapters, 'a', 'who', ['hugo']); s.chapters[0].writtenPages = 4; s.activity[T] = 4; G.noteOn(s, 'a', 4, T);
+  G.give(s.chapters, 'b', 'who', ['lea']); G.give(s.chapters, 'c', 'who', ['ines']); s.deadline = '2027-01-20';
   const news = G.newsOf(was, G.toShared(s, 'lea'), 'lea', T, [{ lea: true }, { lea: true, hugo: true }]);
-  assert.deepEqual(news.map(x => x.k), ['deadline', 'mine', 'done', 'in', 'pages']);
-  assert.deepEqual([news[1].titles, news[2].title, news[3].who, news[4].n], [['Deux'], 'Un', ['hugo'], 4]);
+  assert.deepEqual(news.map(x => x.k), ['deadline', 'mine', 'done', 'taken', 'in', 'pages']);
+  assert.deepEqual([news[1].title, news[2].title, news[3].who, news[4].who, news[5].parts, news[5].n], ['Deux', 'Un', ['ines'], ['hugo'], [{ id: 'a', title: 'Un', n: 4 }], 4]);
   assert.deepEqual([G.newsOf(was, was, 'lea', T), G.newsOf(null, was, 'lea', T)], [[], []]);
+  // Ce que j'ai fait moi-même, dans ma partie, n'est pas une nouvelle
+  const mine = clone(G.toShared(s, 'lea'));
+  s.chapters[1].writtenPages = 2; s.activity[T] += 2; G.noteOn(s, 'b', 2, T);
+  assert.deepEqual(G.newsOf(mine, G.toShared(s, 'lea'), 'lea', T), []);
   s.group.t = { t1: { n: 'Page de garde', who: { ines: true }, ok: T, o: 1 } };
-  assert.deepEqual(G.creditsOf(s).map(x => [x.name, x.parts.map(p => p.title), x.tasks]), [['Lea', [], []], ['Hugo', ['Un'], []], ['Ines', [], ['Page de garde']]]);
+  assert.deepEqual(G.creditsOf(s).map(x => [x.name, x.parts.map(p => p.title), x.tasks]), [['Lea', ['Deux'], []], ['Hugo', ['Un'], []], ['Ines', [], ['Page de garde']]]);
+
+  // Les messages : tout ce que le groupe doit savoir, sans qu'aucun prénom soit à côté d'un retard ou d'un nombre
+  s.group.t.t2 = { n: 'Bibliographie', o: 2 };
+  s.chapters.push(ch('d', 'Conclusion', 3));
+  const end = G.endOf(s, T);
+  assert.deepEqual(G.sayPlan(s, T).split('\n'), ['Qui fait quoi dans « Dossier » :', 'Lea : Deux', 'Ines : Trois', 'À prendre : Conclusion, Bibliographie', `Tout est à finir pour le ${sayDate(end, T)}. Rien n'est figé, on peut encore changer.`]);
+  assert.deepEqual(G.sayWhere(s, { written: 6, total: 18 }, T).replace(/\u00A0/g, ' ').split('\n'), [`Dossier, à rendre le ${sayDate('2027-01-20', T)} : 6 pages sur 18.`, 'Écrit : Un', 'En cours : Deux', 'Pas commencé : Trois', 'À prendre : Conclusion (3 pages)', `À finir pour le ${sayDate(end, T)}.`]);
+  assert.ok(!/Lea|Hugo|Ines/.test(G.sayWhere(s, { written: 6, total: 18 }, T)));
+  assert.deepEqual([['Hugo'], ['Hugo', 'Inès'], ['Hugo', 'Inès', 'Sami'], []].map(G.sayNames), ['Hugo', 'Hugo et Inès', 'Hugo, Inès et Sami', '']);
 }
 // ── Le code pour rejoindre ──
 {
   const c = G.newCode();
   assert.match(c, /^[2-9A-HJKMNP-Z]{8}$/);
   assert.equal(G.cleanCode(`https://lejournaldebord.org/?groupe=${c}&x=1`), c);
+  assert.equal(G.cleanCode(`https://lejournaldebord.org/groupe/?c=${c}`), c);
   assert.deepEqual([G.cleanCode('k7mp 4xqt'), G.cleanCode(' K7MP-4XQT '), G.cleanCode('K7MP4XQ'), G.cleanCode('K7MP4XQ0'), G.cleanCode(null)], ['K7MP4XQT', 'K7MP4XQT', '', '', '']);
   assert.equal(G.sayCode('K7MP4XQT'), 'K7MP 4XQT');
 }

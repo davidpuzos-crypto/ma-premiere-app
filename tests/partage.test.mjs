@@ -66,16 +66,14 @@ function app(w, u) {
   a.add = (id, n) => {
     const x = a.leaf(id);
     x.writtenPages = tenth((x.writtenPages || 0) + n);
-    for (const [who, v] of G.credit(n, x.who || [], a.me, a.state.group.m)) {
-      if (who === a.me) a.state.activity[T] = tenth((a.state.activity[T] || 0) + v);
-      else { const d = a.state.group.days[T] || (a.state.group.days[T] = {}); d[who] = tenth((d[who] || 0) + v); }
-    }
+    a.state.activity[T] = tenth((a.state.activity[T] || 0) + n);
+    G.noteOn(a.state, id, n, T);
   };
   a.p.start();
   return a;
 }
 const total = a => tenth(G.leaves(a.state.chapters).reduce((s, l) => s + l.written, 0));
-const noted = a => tenth(Object.values(G.teamDays(a.state)).reduce((s, v) => s + v, 0));
+const noted = a => tenth(Object.values(a.state.activity).reduce((s, v) => s + v, 0));
 const calm = async w => { for (let i = 0; i < 400; i++) { for (const c of w.clients) { c.online = true; c.serve(); c.recv(); } await null; } };
 
 const m = {};
@@ -84,7 +82,7 @@ const [lea, hugo, ines] = G.addPeople(m, ['Léa', 'Hugo', 'Inès'], '2026-12-20T
 const start = G.cleanShared({ documentTitle: 'Enquête', workType: 'rapport', deadline: '2027-01-29', m, p: {
   a: { title: 'Introduction', targetPages: 2, o: 1 }, b: { title: 'Terrain', targetPages: 6, o: 2, who: { [hugo]: true } }, c: { title: 'Analyse', targetPages: 6, o: 3, who: { [ines]: true } } } });
 const seats = { lea: { p: lea, at: '1' }, hugo: { p: hugo, at: '1' }, ines: { p: ines, at: '1', journal: { '2026-12-27': [{ p: 1 }] }, shut: { a: true } } };
-const raw0 = () => ({ v: 1, by: lea, k: { [lea]: 'x', [hugo]: 'y', [ines]: 'z' }, code: 'K7MP4XQT', course: '', ...copy(start) });
+const raw0 = () => ({ v: 1, k: { [lea]: 'x', [hugo]: 'y', [ines]: 'z' }, code: 'K7MP4XQT', course: '', ...copy(start) });
 
 assert.ok(isGroupId(GID) && !isGroupId('main') && !isGroupId('m1x2y3z4a5b6'));
 {

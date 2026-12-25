@@ -129,8 +129,9 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     s.base = raw;
     s.last = next;
     s.team = crew;
-    if (first) visit(s);
-    if (!still) ctx.changed(s.id, first);
+    const fresh = !s.seen && !s.cache;       // la première réponse du serveur, et non la copie gardée par l'appareil
+    if (fresh) { s.seen = true; visit(s); }
+    if (!still || (fresh && s.news.length)) ctx.changed(s.id, first);
     settle();
   }
   function flush() { for (const s of all.values()) if (s.held && !s.counting && !ctx.busy()) took(s, s.held); }
@@ -193,7 +194,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     keepOut(s);
     return true;
   }
-  /** D'autres changements que ceux du plan (qui mène, une demande…). */
+  /** D'autres changements que ceux de l'écran (ce que fait equipe.js sur un groupe qui n'est pas ouvert). */
   function push(id, ops) {
     const s = all.get(id);
     s.base = applied(s.base, ops);
@@ -278,12 +279,12 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     if (!s.last || !s.team) return Promise.resolve();
     const jobs = [];
     if (s.team.code && (sure || placesOf(s.last.m).some(u => !s.team.here[u]))) {
-      const inv = inviteOf(s.last, s.team, s.me);
+      const inv = inviteOf(s.last, s.team, s.me, ctx.today());
       const key = JSON.stringify(inv);
       if (key !== s.inv) { s.inv = key; jobs.push(commun.keepInvite(s.team.code, inv)); }
     }
     if (s.team.course) {
-      const card = cardOf(asState(s), s.last.help);
+      const card = cardOf(asState(s), ctx.today());
       const key = JSON.stringify(card);
       if (key !== s.card && (sure || !s.cardAt || Date.now() - s.cardAt > 3600e3)) { s.card = key; s.cardAt = Date.now(); jobs.push(commun.keepCard(s.id, s.team.course, card)); }
     }

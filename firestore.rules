@@ -324,7 +324,7 @@ service cloud.firestore {
     // Un groupe tient dans un document : le travail à rendre, le plan, qui fait quoi, les pages de chaque jour.
     //   m      les personnes : { place: { n: prénom, at, out } }. Une place est un prénom ; elle existe avant tout compte ;
     //   k      les places prises : { place: empreinte de la clé }, douze au plus ;
-    //   by     la place de qui mène ; code : l'invitation du moment ; course : le cours auquel le groupe est rattaché.
+    //   code   l'invitation du moment ; course : le cours auquel le groupe est rattaché. Personne ne mène.
     // Aucun compte n'y est nommé : on ne doit pas pouvoir passer d'un prénom à un pseudonyme de la promo. Chacun·e garde sa clé
     // dans son propre compte, users/{compte}/groups/{groupe} : { p: sa place, s: la clé }. Elle ouvre la place dont
     // l'empreinte est au groupe, et rien d'autre ; l'empreinte se lit, la clé non.
@@ -343,7 +343,7 @@ service cloud.firestore {
 
     match /groups/{g} {
       function okGroup(d) {
-        return d.v is int && d.k is map && d.k.size() >= 1 && d.k.size() <= 12 && d.by in d.k
+        return d.v is int && d.k is map && d.k.size() >= 1 && d.k.size() <= 12
           && d.m is map && d.m.size() <= 40 && d.size() <= 40
           && (!('p' in d) || d.p.size() <= 400) && (!('days' in d) || d.days.size() <= 1500) && (!('t' in d) || d.t.size() <= 60);
       }
@@ -355,33 +355,10 @@ service cloud.firestore {
         return !people().affectedKeys().hasAny(request.resource.data.k.keys().toSet().difference([me].toSet()))
           && (!(me in request.resource.data.m) || okShort(request.resource.data.m[me].n, 30));
       }
-      // Le travail : tout, sauf les places prises et qui mène
-      function isWork(me) {
-        return !changed().hasAny(['by', 'k']) && (!changed().hasAny(['ask']) || okAsk(me));
-      }
-      // Demander à mener, quand la personne qui mène ne vient plus : elle a trois jours pour répondre
-      function okAsk(me) {
-        return 'ask' in request.resource.data
-          ? !('ask' in resource.data) && request.resource.data.ask.keys().hasOnly(['p', 'at']) && request.resource.data.ask.p == me && request.resource.data.ask.at == request.time
-          : resource.data.by == me || resource.data.ask.p == me;
-      }
-      function isTaking(me) {
-        return changed().hasOnly(['by', 'ask']) && request.resource.data.by == me && !('ask' in request.resource.data)
-          && 'ask' in resource.data && resource.data.ask.p == me && resource.data.ask.at < request.time - duration.value(3, 'd');
-      }
-      // Partir : soi seulement. Si l'on menait, une autre personne prend le relais.
-      function isLeaving(me) {
-        return places().affectedKeys().hasOnly([me]) && !(me in request.resource.data.k)
-          && (request.resource.data.by == resource.data.by || resource.data.by == me);
-      }
-      // Qui mène libère une place, ou passe la main. Personne n'entre ainsi à la place d'une autre personne.
-      function isLeading(me) {
-        return resource.data.by == me && places().addedKeys().size() == 0 && places().changedKeys().size() == 0;
-      }
+      // Le travail : tout, sauf donner une place à un compte. En libérer une (la sienne ou une autre) est permis à tout le groupe.
       function isMine() {
         let mine = get(myGroup(g)).data;
-        return opens(resource.data.k, mine) && okNames(mine.p)
-          && (isWork(mine.p) || isLeading(mine.p) || isLeaving(mine.p) || isTaking(mine.p));
+        return opens(resource.data.k, mine) && okNames(mine.p) && places().addedKeys().size() == 0 && places().changedKeys().size() == 0;
       }
       // Entrer : prendre une place libre, et rien d'autre, avec l'invitation du moment
       function isJoining() {
@@ -389,7 +366,8 @@ service cloud.firestore {
         return !(mine.p in resource.data.k) && places().affectedKeys().hasOnly([mine.p]) && opens(request.resource.data.k, mine)
           && okCode(resource.data.code) && mine.c == resource.data.code
           && changed().hasOnly(['k', 'm']) && people().affectedKeys().hasOnly([mine.p])
-          && mine.p in request.resource.data.m && okShort(request.resource.data.m[mine.p].n, 30);
+          && mine.p in request.resource.data.m && okShort(request.resource.data.m[mine.p].n, 30)
+          && (!exists(myGroup(g)) || !opens(resource.data.k, get(myGroup(g)).data));      // une seule place par compte
       }
       allow get: if signedIn() && (resource == null || inGroup(g));      // effacé : on le voit effacé
       allow create: if signedIn() && okGroup(request.resource.data) && request.resource.data.k.size() == 1
@@ -419,8 +397,10 @@ service cloud.firestore {
           && (!('m' in d) || d.m.size() <= 40) && (!('p' in d) || d.p.size() <= 150);
       }
       allow get: if true;
+      // Qui part retire son prénom de l'invitation dans le même envoi : il suffit d'avoir été du groupe juste avant
       allow create, update: if okInvite(request.resource.data) && (resource == null || resource.data.g == request.resource.data.g)
-        && willBeInGroup(request.resource.data.g) && getAfter(groupPath(request.resource.data.g)).data.code == code;
+        && (willBeInGroup(request.resource.data.g) || (resource != null && inGroup(request.resource.data.g)))
+        && getAfter(groupPath(request.resource.data.g)).data.code == code;
       allow delete: if signedIn() && (!exists(groupPath(resource.data.g)) || inGroup(resource.data.g));
     }
 

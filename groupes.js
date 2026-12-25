@@ -5,15 +5,17 @@
    commun vient d'un document partagé, groups/{id} ; ce qui tient à la personne (son journal, ses textes, ses jours
    d'écriture) reste dans son compte. Le document partagé :
        { v                                                  la forme de ces données : une application plus ancienne n'y écrit pas
-         documentTitle, workType, deadline, marginDays…     le travail à rendre
-         m: { place: { n: prénom, at, out } }               les personnes : une place est un prénom, elle existe avant tout compte
-         k: { place: empreinte }, by, code, course          qui a pris la sienne, qui mène, l'invitation, le cours (commun.js, règles)
+         documentTitle, workType, deadline, marginDays…     le travail à rendre, et le jour où tout doit être écrit
+         m: { place: { n: prénom, at } }                    les personnes : une place est un prénom, elle existe avant tout compte
+         k: { place: empreinte }, code, course              les places reliées à un compte, l'invitation, le cours (commun.js, règles)
          p: { partie: { up, o, title, targetPages, writtenPages, who: { place: true }, due, review…, gone, into } }
-         days: { 'AAAA-MM-JJ': { place: pages } }           qui a écrit, quel jour ; « _ » : on ne sait pas qui
-         t: { id: { n, who, d, ok, o } }                    ce qui ne se compte pas en pages : la page de garde, le dépôt…
-         steps: { id: { n, d } }, meet                      les dates, et l'heure, que le groupe se donne
+         days: { 'AAAA-MM-JJ': { partie: pages } }          ce que chaque partie a gagné, quel jour ; « _ » : on ne sait pas laquelle
+         t: { id: { n, who, d, ok, o } }                    ce qui ne se compte pas en pages : la bibliographie, le dépôt…
+         meet                                               l'heure que le groupe se donne pour écrire ensemble
          docFiles, docIgnore, w }                           le document suivi pour tous, les textes écrits ici, leur mise en page
-   Aucun compte n'y est nommé : un prénom ne mène pas au pseudonyme de la promo.
+   Aucun compte n'y est nommé : un prénom ne mène pas au pseudonyme de la promo. Personne n'y commande : tout membre change le plan,
+   ajoute un prénom ou libère une place. Et personne n'y est compté : dans un document commun, on ne sait pas qui a écrit une
+   page ; on sait quelle partie elle fait avancer, et c'est cela qui s'écrit.
 
    Le plan y est une table, et non une liste. Chaque appareil n'envoie que ce qu'il a changé, champ par champ : deux
    personnes au même moment ne s'effacent pas. Les pages s'ajoutent (« une de plus »), elles ne se remplacent pas : deux
@@ -28,7 +30,7 @@
 
    Ce module est pur : ni base, ni écran (commun.js parle à la base, equipe.js dessine).
 ============================================================ */
-import { isDayKey, addDays, diffDays, countWritingDays, plusDays, schedule, proofDays, writeOrder, isSidePart, forecast } from './core.js';
+import { isDayKey, addDays, diffDays, proofDays, writeOrder, isSidePart, forecast, sayDate } from './core.js';
 
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const round = (v, n) => Math.round((Number(v) || 0) * n) / n;
@@ -41,9 +43,8 @@ const okPlace = u => typeof u === 'string' && /^[a-z][a-z0-9]{1,23}$/.test(u);
 /** La forme des données : un groupe plus récent que l'application se lit, mais ne s'écrit pas. */
 export const VERSION = 1;
 export const MAX_MEMBERS = 12;
-/** Des pages lues dans le document commun, dans une partie que personne n'a prise. */
-export const NOBODY = '_';
-const STATES = ['sent', 'revise', 'ok'];       // où en est une partie : écrite et à relire, à reprendre, relue
+const NOWHERE = '_';                           // des pages dont on ne sait pas quelle partie elles font avancer
+const STATES = ['sent', 'ok'];                 // où en est une partie : écrite, à relire ; relue
 
 /** Deux valeurs identiques, quel que soit l'ordre des champs. */
 export function same(a, b) {
@@ -176,6 +177,7 @@ function cleanParts(raw) {
   const ups = Object.keys(p).filter(id => !p[id].gone).map(id => [id, home(id)]);
   for (const [id, up] of ups) p[id].up = up;
   // Le chapitre qu'on découpait pendant qu'un autre y ajoutait une page, ou le découpait aussi : ses sous-parties se partagent la différence
+  const short = {};
   for (const [up, list] of kidsOf(p)) {
     if (!up) continue;
     let rest = pages[up];
@@ -184,10 +186,15 @@ function cleanParts(raw) {
       pages[id] = tenth(pages[id] + rest);
       rest = Math.min(0, pages[id]);
       if (!rest) break;
+      pages[id] = 0;
     }
+    if (rest < 0) short[up] = -rest;
   }
-  for (const id of Object.keys(p)) p[id].writtenPages = Math.max(0, tenth(pages[id]));
-  return p;
+  for (const id of Object.keys(p)) {
+    p[id].writtenPages = Math.max(0, tenth(pages[id]));
+    if (tenth(pages[id]) < 0) short[id] = -tenth(pages[id]);
+  }
+  return { p, short };
 }
 
 function cleanTable(raw, clean, max, ok = k => k.length <= 128) {
@@ -200,8 +207,6 @@ function cleanTable(raw, clean, max, ok = k => k.length <= 128) {
   if (keys.length > max) for (const k of keys.sort().slice(0, keys.length - max)) delete out[k];
   return out;
 }
-const cleanStep = x => (isObj(x) && isDayKey(x.d) && str(x.n, 80).trim() ? { n: str(x.n, 80).trim(), d: x.d } : null);
-export const cleanSteps = raw => cleanTable(raw, cleanStep, 12, okId);
 
 function cleanTask(x) {
   if (!isObj(x) || !str(x.n, 80).trim()) return null;
@@ -209,8 +214,8 @@ function cleanTask(x) {
   return { n: str(x.n, 80).trim(), o: Number.isFinite(x.o) ? x.o : 1e6, ...(some(who) ? { who } : {}), ...(isDayKey(x.d) ? { d: x.d } : {}), ...(isDayKey(x.ok) ? { ok: x.ok } : {}) };
 }
 
-/** Une personne : son prénom, quand elle a été ajoutée, et le jour où elle est partie. */
-const cleanPerson = x => (isObj(x) ? { n: str(x.n, 30).trim(), at: str(x.at, 30), ...(isDayKey(x.out) ? { out: x.out } : {}) } : null);
+/** Une personne : son prénom, et quand elle a été ajoutée. */
+const cleanPerson = x => (isObj(x) && str(x.n, 30).trim() ? { n: str(x.n, 30).trim(), at: str(x.at, 30) } : null);
 
 /** L'heure que le groupe se donne pour écrire ensemble. */
 function cleanMeet(x) {
@@ -223,8 +228,8 @@ function cleanDays(raw) {
   const out = {};
   for (const [k, by] of Object.entries(isObj(raw) ? raw : {})) {
     if (!isDayKey(k) || !isObj(by)) continue;
-    const own = Object.entries(by).filter(([u, v]) => (u === NOBODY || okPlace(u)) && cents(v)).map(([u, v]) => [u, cents(v)]);
-    if (own.length) out[k] = Object.fromEntries(own);
+    const list = Object.entries(by).filter(([id, v]) => okId(id) && cents(v)).map(([id, v]) => [id, cents(v)]);
+    if (list.length) out[k] = Object.fromEntries(list);
   }
   return out;
 }
@@ -245,14 +250,17 @@ const cleanWriter = raw => {
 /** Ce que partagent les membres, tel qu'il se compare et se montre. */
 export function cleanShared(raw) {
   const r = isObj(raw) ? raw : {};
+  const m = cleanTable(r.m, cleanPerson, 40, okPlace);
+  const { p, short } = cleanParts(r.p);
+  const t = cleanTable(r.t, cleanTask, 40, okId);
+  // Un prénom retiré n'est plus à côté de rien
+  for (const x of [...Object.values(p), ...Object.values(t)]) {
+    if (!x.who) continue;
+    x.who = cleanSet(x.who, u => !!m[u], MAX_MEMBERS);
+    if (!some(x.who)) delete x.who;
+  }
   return {
-    ...cleanHead(r),
-    m: cleanTable(r.m, cleanPerson, 40, okPlace),
-    p: cleanParts(r.p),
-    days: evened(cleanDays(r.days), r.p),
-    t: cleanTable(r.t, cleanTask, 40, okId),
-    steps: cleanSteps(r.steps),
-    meet: cleanMeet(r.meet),
+    ...cleanHead(r), m, p, days: evened(cleanDays(r.days), short), t, meet: cleanMeet(r.meet),
     docFiles: cleanTable(r.docFiles, x => (isObj(x) ? x : null), 40, okId),
     docIgnore: cleanSet(r.docIgnore, k => k.length > 0 && k.length <= 300, 200),
     w: cleanWriter(r.w),
@@ -261,19 +269,22 @@ export function cleanShared(raw) {
 
 /**
  * Deux personnes ont retiré la même page au même instant : la partie serait à moins un. Elle se lit zéro, et la page de trop est rendue au
- * dernier jour noté, sans être à personne : la somme des jours reste le total.
+ * jour où on l'a retirée : la somme des jours reste le total. short : ce qui manque à chaque partie.
  */
-function evened(days, p) {
-  const short = Object.values(isObj(p) ? p : {}).reduce((s, x) => s + Math.min(0, isObj(x) && Number.isFinite(x.writtenPages) ? x.writtenPages : 0), 0);
-  const last = short < 0 ? Object.keys(days).sort().pop() : '';
-  if (last) days[last][NOBODY] = cents((days[last][NOBODY] || 0) - short);
-  return days;
+function evened(days, short) {
+  const last = Object.keys(days).sort().reverse();
+  for (const [id, n] of Object.entries(short)) {
+    const at = last.find(k => days[k][id] < 0);
+    const [k, key] = at ? [at, id] : [last[0], NOWHERE];
+    if (k) days[k][key] = cents((days[k][key] || 0) + n);
+  }
+  return cleanDays(days);
 }
 
-/** Ce qui ne change qu'en entrant, en partant, ou par qui mène : { id, v, by, here: { place: true }, code, course }. here : les places prises par un compte. */
+/** Ce qui ne change qu'en entrant ou en partant : { id, v, here: { place: true }, code, course }. here : les places reliées à un compte. */
 export function teamFrom(raw, id) {
   const r = isObj(raw) ? raw : {};
-  return { id, v: Number.isInteger(r.v) ? r.v : VERSION, by: okPlace(r.by) ? r.by : '', here: cleanSet(Object.keys(isObj(r.k) ? r.k : {}), okPlace, MAX_MEMBERS), code: str(r.code, 12), course: str(r.course, 12) };
+  return { id, v: Number.isInteger(r.v) ? r.v : VERSION, here: cleanSet(Object.keys(isObj(r.k) ? r.k : {}), okPlace, MAX_MEMBERS), code: str(r.code, 12), course: str(r.course, 12) };
 }
 
 /* ------------------------------------------------------------
@@ -371,32 +382,42 @@ export const goneOf = shared => Object.keys(shared.p).filter(id => shared.p[id].
  */
 export function toShared(state, me, was = null, day = '') {
   const g = state.group || {};
-  const days = {};
-  const put = (k, u, v) => { if (!cents(v)) return; if (!days[k]) days[k] = {}; days[k][u] = cents(v); };
-  for (const [k, by] of Object.entries(g.days || {})) for (const [u, v] of Object.entries(by)) if (u !== me) put(k, u, v);
-  for (const [k, v] of Object.entries(state.activity || {})) put(k, me, v);
   const w = state.writer || {};
   return cleanShared({
-    ...state, days, m: g.m, t: g.t, steps: g.steps, meet: g.meet, p: partsOf(state.chapters, was ? was.p : {}, me, day),
+    ...state, days: daysOf(state), m: g.m, t: g.t, meet: g.meet, p: partsOf(state.chapters, was ? was.p : {}, me, day),
     w: Object.fromEntries(WRITER.map(k => [k, w[k]])),
   });
 }
-
-/** Les champs de l'écran, d'après ce qui est commun. Mes pages reviennent dans mon calendrier, celles des autres à côté. */
-export function fromShared(shared, state, me) {
-  const { p, days, m, t, steps, meet, w, docIgnore, ...head } = shared;
-  const activity = {};
-  const others = {};
-  for (const [k, by] of Object.entries(days)) {
-    const { [me]: mine, ...rest } = by;
-    if (mine) activity[k] = mine;
-    if (Object.keys(rest).length) others[k] = rest;
+/** Les pages de chaque jour, partie par partie. C'est le calendrier (activity) qui a raison : ce qu'il compte sans qu'on sache où est « _ ». */
+function daysOf(state) {
+  const at = (state.group && state.group.days) || {};
+  const act = state.activity || {};
+  const out = {};
+  for (const k of new Set([...Object.keys(at), ...Object.keys(act)])) {
+    const by = { ...(at[k] || {}) };
+    const rest = cents((act[k] || 0) - Object.values(by).reduce((s, v) => s + v, 0));
+    if (rest) by[NOWHERE] = cents((by[NOWHERE] || 0) + rest);
+    out[k] = by;
   }
+  return out;
+}
+/** Des pages de plus ou de moins sur une partie, ce jour-là, que le calendrier vient de compter. */
+export function noteOn(state, id, pages, day) {
+  const { days } = state.group;
+  if (!days[day]) days[day] = {};
+  days[day][id] = cents((days[day][id] || 0) + pages);
+}
+
+/** Les champs de l'écran, d'après ce qui est commun. Le calendrier est celui du groupe. */
+export function fromShared(shared, state, me) {
+  const { p, days, m, t, meet, w, docIgnore, ...head } = shared;
+  const activity = {};
+  for (const [k, by] of Object.entries(days)) { const n = cents(Object.values(by).reduce((s, v) => s + v, 0)); if (n) activity[k] = n; }
   return {
     ...head, activity, docIgnore: Object.keys(docIgnore),
     chapters: chaptersOf(p, Object.fromEntries((state.chapters || []).map(c => [c.id, c.expanded]))),
     writer: { ...(state.writer || {}), ...w },
-    group: { ...(state.group || {}), me, m, days: others, t, steps, meet },
+    group: { ...(state.group || {}), me, m, days, t, meet },
   };
 }
 
@@ -408,14 +429,13 @@ const SUM = 'sum';       // cela s'ajoute
 const all = (names, how) => Object.fromEntries(names.map(k => [k, how]));
 const FORM = { of: {
   ...all(['documentTitle', 'workType', 'deadline', 'deadlineMonth', 'marginDays', 'marginSet', 'dueFrom', 'startDate', 'trackedSince', 'introLast', 'help', 'meet'], SET),
-  m: { each: { whole: true, of: all(['n', 'at', 'out'], SET) } },
+  m: { each: { whole: true, of: all(['n', 'at'], SET) } },
   p: { each: { whole: true, of: {                         // whole : une partie se crée d'un bloc
     ...all(['up', 'o', 'title', 'targetPages', 'due', 'review', 'reviewDate', 'reviewBy', 'moved', 'auto', 'autoT', 'was', 'docKey', 'docFile', 'docWords', 'docPages', 'gone', 'into'], SET),
     who: { each: SET }, ex: { each: SET }, writtenPages: SUM,
   } } },
   days: { each: { each: SUM } },
   t: { each: { whole: true, of: { ...all(['n', 'o', 'd', 'ok'], SET), who: { each: SET } } } },
-  steps: { each: SET },
   docFiles: { each: SET },
   docIgnore: { each: SET },
   w: { of: { ...all(['layout', 'cite', 'cover', 'on', 'asked', 'moves'], SET), own: { each: SET }, off: { each: SUM } } },
@@ -451,14 +471,20 @@ function fold(ops, more) {
  * peut porter des champs que cette version ne connaît pas : on n'y touche pas).
  */
 export function changes(raw, mine) {
-  let ops = [];
-  for (let i = 0; i < 5; i++) {            // une partie retirée emporte parfois des pages qui se montraient ailleurs : on vérifie, et on complète
-    const more = diff(FORM, cleanShared(applied(raw, ops)), mine, [], []);
+  const seen = cleanShared(raw);
+  const p = isObj(raw && raw.p) ? raw.p : {};
+  if (!diff(FORM, seen, mine, [], []).length) return [];
+  // Deux chapitres rangés l'un sous l'autre au même moment : ce que l'écran en a fait s'écrit, sans quoi rien ne se rangerait plus dessous
+  const mend = Object.keys(seen.p).filter(id => { const { up } = p[id]; return !seen.p[id].gone && up !== seen.p[id].up && seen.p[up] && !seen.p[up].gone; });
+  let ops = mend.map(id => ({ path: ['p', id, 'up'], op: 'set', v: seen.p[id].up }));
+  // D'abord ce qui se range (une partie déplacée, retirée, remise), puis ce qui se compte : les pages se lisent là où elles sont rangées.
+  // Une partie retirée emporte parfois des pages qui se montraient ailleurs : on vérifie, et on complète.
+  for (const kind of [x => x.op !== 'inc', () => true]) for (let i = 0; i < 5; i++) {
+    const more = diff(FORM, cleanShared(applied(raw, ops)), mine, [], []).filter(kind);
     if (!more.length) break;
     ops = fold(ops, more);
   }
-  if (!ops.length) return ops;
-  const p = isObj(raw && raw.p) ? raw.p : {};
+  ops = ops.filter(o => o.op !== 'inc' || o.v);
   for (const id of Object.keys(p)) {
     if (!cleanPart(p[id])) { if (!mine.p[id]) fold(ops, [{ path: ['p', id], op: 'del' }]); }                   // une page arrivée sur une partie qui n'existe pas
     else if (p[id].gone && mine.p[id] && !mine.p[id].gone && !ops.some(o => o.path[1] === id && o.path[2] === 'gone')) fold(ops, [{ path: ['p', id, 'gone'], op: 'del' }, { path: ['p', id, 'into'], op: 'del' }]);   // deux fusions croisées, démêlées pour de bon
@@ -496,7 +522,9 @@ export function revert(before, after, now, me = '', day = '') {
       if (same(b, n)) return n;
       if (same(a, n)) return b;
       kept.push(path);
-      return n;
+      if (form === SET || !n) return n;
+      // Une partie que j'avais ajoutée, et que quelqu'un a changée depuis, reste ; les pages que mon geste y avait mises retournent d'où elles venaient
+      return { ...n, ...Object.fromEntries(Object.keys(form.of).filter(k => form.of[k] === SUM).map(k => [k, back(SUM, (b || {})[k], (a || {})[k], n[k], [])])) };
     }
     const out = {};
     for (const k of names(form, b, a, n)) {
@@ -527,21 +555,23 @@ export function applied(raw, ops) {
 /* ------------------------------------------------------------
    QUI FAIT QUOI
 ------------------------------------------------------------ */
-/** Les parties où l'on écrit. Une sous-partie suit son chapitre (qui, pour quand, terminé) tant qu'elle n'a rien à elle. */
+/** Une partie écrite, ou relue : ses pages prévues sont celles qu'elle a. */
+export const isWritten = (x, ch = null) => STATES.includes(x.review || (ch && ch.review) || '');
+/** Les parties où l'on écrit. Une sous-partie suit son chapitre (qui, pour quand, écrite) tant qu'elle n'a rien à elle. */
 export function leaves(chapters) {
   const row = (ch, ss) => {
     const x = ss || ch;
-    const target = x.targetPages || 0;
     const written = tenth(x.writtenPages);
-    const review = (ss && ss.review) || ch.review || '';
-    const done = review === 'ok' || (target > 0 && written >= target);
-    return { id: x.id, ch, ss, title: x.title, target, written, left: done ? 0 : Math.max(0, tenth(target - written)), done, review,
+    const said = isWritten(x, ch);
+    const target = said ? written : x.targetPages || 0;
+    const done = said || (target > 0 && written >= target);
+    return { id: x.id, ch, ss, title: x.title, target, written, left: done ? 0 : Math.max(0, tenth(target - written)), done, review: x.review || ch.review || '',
       who: (x.who && x.who.length ? x.who : ch.who) || [], due: x.due || ch.due || '' };
   };
   return chapters.flatMap(ch => (ch.subsections.length ? ch.subsections.map(ss => row(ch, ss)) : [row(ch, null)]));
 }
 
-/** Écrit un champ d'une partie (who, due) : posé sur un chapitre, il vaut pour toutes ses sous-parties. v vide : l'enlever. */
+/** Écrit un champ d'une partie (who, due, review) : posé sur un chapitre, il vaut pour toutes ses sous-parties. v vide : l'enlever. */
 export function give(chapters, id, key, v) {
   const put = (x, val) => { if (val && val.length) x[key] = val; else delete x[key]; };
   for (const ch of chapters) {
@@ -560,9 +590,9 @@ export function give(chapters, id, key, v) {
   return false;
 }
 
-/** Les personnes du groupe, dans l'ordre où elles ont été ajoutées. gone : avec celles qui sont parties. */
-export const placesOf = (m, gone = false) => Object.keys(m || {}).filter(u => gone || !m[u].out).sort((a, b) => (m[a].at < m[b].at ? -1 : m[a].at > m[b].at ? 1 : a < b ? -1 : 1));
-export const nameOf = (m, u) => (m && m[u] && m[u].n) || 'Une personne partie';
+/** Les personnes du groupe, dans l'ordre où elles ont été ajoutées. */
+export const placesOf = m => Object.keys(m || {}).sort((a, b) => (m[a].at < m[b].at ? -1 : m[a].at > m[b].at ? 1 : a < b ? -1 : 1));
+export const nameOf = (m, u) => (m && m[u] && m[u].n) || '';
 /** Une place neuve. Au hasard : quelqu'un du dehors peut s'en faire une sans connaître les autres. */
 export function newPlace(bytes = crypto.getRandomValues(new Uint8Array(8))) {
   return 'p' + [...bytes].map(b => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('');
@@ -583,93 +613,71 @@ export const sameName = (a, b) => !!plain(a) && plain(a) === plain(b);
 /** Les prénoms dans ce qu'on a tapé : « Hugo, Inès et Sami », une ligne chacun… */
 export const namesIn = text => String(text || '').split(/[,;\n\r/&+]+|\s+et\s+/i).map(x => x.replace(/^[\s\d.)*•–—-]+/, '').replace(/\s+/g, ' ').trim()).filter(x => /\p{L}/u.test(x)).slice(0, MAX_MEMBERS);
 
-/**
- * À qui vont ces pages : [[place, pages]], dont la somme est juste. À qui s'en charge, quel que soit celui ou celle qui appuie sur
- * « + ». Quand la partie n'a personne, ou que j'en fais partie : à qui fait le geste. Un document relu ne dit pas qui écrivait : les
- * pages se partagent entre les personnes en charge, et à défaut ne sont à personne.
- */
-export function credit(pages, who, me, m, read = false) {
-  const list = (who || []).filter(u => m && m[u] && !m[u].out);
-  if (!list.length) return [[read ? NOBODY : me, pages]];
-  if (!read && list.includes(me)) return [[me, pages]];
-  const part = Math.trunc(pages * 10 / list.length) / 10;       // au dixième de page : la première reçoit ce qui reste
-  return list.map((u, i) => [u, cents(i ? part : pages - part * (list.length - 1))]).filter(x => x[1]);
-}
+const EVERY = [0, 1, 2, 3, 4, 5, 6];
+/** Le projet vu par le groupe : sans les jours d'écriture ni les pauses de personne. C'est lui que lit le bandeau. */
+export const teamState = state => ({ ...state, rework: {}, cuts: {}, writingDays: EVERY, daysFrom: [], pauses: [], extraDays: [], sessions: [], dailyGoal: null, elsewhere: null });
 
-/** Les pages du groupe, jour par jour. */
-export function teamDays(state) {
+/** Les pages des parties d'une personne, jour par jour. Une partie à plusieurs se partage ; celles qui l'ont rejointe la suivent. */
+function paceOf(state, u) {
+  const share = {};
+  const put = (id, who) => { if (who.includes(u)) share[id] = 1 / who.length; };
+  for (const ch of state.chapters) if (ch.subsections.length) put(ch.id, ch.who || [...new Set(ch.subsections.flatMap(ss => ss.who || []))]);      // notées avant qu'il soit découpé
+  for (const l of leaves(state.chapters)) for (const id of [l.id, ...((l.ss || l.ch).ex || [])]) put(id, l.who);
   const out = {};
-  const add = (k, v) => { const n = cents((out[k] || 0) + v); if (n) out[k] = n; else delete out[k]; };
-  for (const [k, v] of Object.entries(state.activity || {})) add(k, v);
-  for (const [k, by] of Object.entries((state.group && state.group.days) || {})) for (const v of Object.values(by)) add(k, v);
+  for (const [k, by] of Object.entries(state.group.days || {})) for (const [id, v] of Object.entries(by)) if (share[id]) out[k] = cents((out[k] || 0) + v * share[id]);
   return out;
 }
-/** Les pages d'une personne, jour par jour. */
-const daysOf = (state, u) => (u === state.group.me ? state.activity : Object.fromEntries(Object.entries(state.group.days || {}).filter(([, by]) => by[u]).map(([k, by]) => [k, by[u]])));
 
-const EVERY = [0, 1, 2, 3, 4, 5, 6];
-/** Le projet vu par le groupe : les pages de tous, sans les jours ni les pauses de personne. C'est lui que lit le bandeau. */
-export const teamState = state => ({ ...state, activity: teamDays(state), rework: {}, cuts: {}, writingDays: EVERY, daysFrom: [], pauses: [], extraDays: [], sessions: [], dailyGoal: null, elsewhere: null });
-
-/** Où en est chaque personne : [{ id, name, me, lead, here, parts, target, written, left, next, late, done }], dans l'ordre d'arrivée. here : elle a pris sa place. */
-export function peopleOf(state, today) {
+/** Où en sont les parties de chaque personne : [{ id, name, me, here, parts, target, written, left, done }], dans l'ordre d'arrivée. here : elle a un compte. */
+export function peopleOf(state) {
   const g = state.group;
   const list = leaves(state.chapters);
   return placesOf(g.m).map(id => {
     const parts = list.filter(l => l.who.includes(id));
-    const on = l => l.who.filter(u => g.m[u] && !g.m[u].out).length || 1;       // à plusieurs : chacun·e compte sa part des pages
-    const sum = f => tenth(parts.reduce((s, l) => s + f(l) / on(l), 0));
-    const todo = parts.filter(l => !l.done).sort((a, b) => (a.due || '9') < (b.due || '9') ? -1 : (a.due || '9') > (b.due || '9') ? 1 : 0);
-    return { id, name: nameOf(g.m, id), me: id === g.me, lead: id === g.by, here: !!(g.here && g.here[id]), parts, target: sum(l => l.target), written: sum(l => Math.min(l.written, l.target || l.written)), left: sum(l => l.left),
-      next: todo[0] || null, late: todo.filter(l => l.due && l.due < today), done: parts.length > 0 && !todo.length };
+    const sum = f => tenth(parts.reduce((s, l) => s + f(l) / l.who.length, 0));       // à plusieurs, chaque personne compte sa part des pages
+    return { id, name: nameOf(g.m, id), me: id === g.me, here: !!(g.here && g.here[id]), parts, target: sum(l => l.target), written: sum(l => Math.min(l.written, l.target)), left: sum(l => l.left), done: parts.length > 0 && parts.every(l => l.done) };
   });
 }
 
-/** Ce qui n'a personne : ni prénom, ni personne encore là. */
-export const freeParts = state => leaves(state.chapters).filter(l => !l.done && !l.who.some(u => state.group.m[u] && !state.group.m[u].out));
+/** Ce qui n'a pas de prénom, et qui n'est pas écrit. */
+export const freeParts = state => leaves(state.chapters).filter(l => !l.done && !l.who.length);
 
+const isLast = l => writeOrder(l.ch.title) > 0 || writeOrder(l.title) > 0;      // l'introduction et la conclusion s'écrivent une fois le reste écrit
 /**
- * Ce que mes dates demandent aujourd'hui : la plus pressante décide. end : le jour où le groupe veut avoir fini d'écrire ; il vaut pour les
- * parties sans date, et pour celles dont la date est passée (la rattraper en deux jours n'aiderait personne).
- * Renvoie null si rien n'est à mon nom, sinon { left, perDay, next, due, by, late, days }.
+ * Ma part : { parts, next, left, by, late, done }, ou null si rien n'est à mon nom. end : le jour où le groupe veut avoir tout écrit ; il vaut
+ * pour les parties qui n'ont pas de date à elles. next : la partie en cours (la date la plus proche, puis l'ordre du plan ; l'introduction
+ * et la conclusion après les autres), avec les personnes qui s'en chargent aussi (with). late : sa date à elle est passée.
  */
-export function myShare(state, today, end) {
-  const { m, me } = state.group;
-  const mine = leaves(state.chapters).filter(l => l.who.includes(me)).map(l => ({ ...l, left: l.left / (l.who.filter(u => m[u] && !m[u].out).length || 1) }));
-  if (!mine.length) return null;
-  const last = [end, state.deadline && addDays(state.deadline, -1)].find(k => k && k >= today) || addDays(today, 2);
-  const todo = mine.filter(l => l.left > 0).map(l => ({ ...l, by: l.due && l.due >= today ? l.due : last })).sort((a, b) => (a.by < b.by ? -1 : a.by > b.by ? 1 : (a.due || '9') < (b.due || '9') ? -1 : 1));
-  const first = todo[0] || null;
-  const out = { left: tenth(todo.reduce((s, l) => s + l.left, 0)), perDay: 0, next: first, due: first ? first.due : '', by: first ? first.by : '', late: !!(first && first.due && first.due < today), days: 0 };
-  let sum = Math.max(0, Number(state.activity[today]) || 0);       // les pages d'aujourd'hui font partie de ce que la journée demandait
-  for (const l of todo) {
-    sum += l.left;
-    const days = Math.max(1, countWritingDays(today, l.by, state.writingDays, state.pauses, plusDays(state)));
-    if (l === first) out.days = days;
-    out.perDay = Math.max(out.perDay, sum / days);
-  }
-  out.perDay = todo.length ? Math.max(0.5, tenth(out.perDay)) : 0;
-  return out;
+export function myShare(state, today, end = '') {
+  const { me } = state.group;
+  const parts = leaves(state.chapters).filter(l => l.who.includes(me)).map(l => ({ ...l, by: l.due || end, with: l.who.filter(u => u !== me) }));
+  if (!parts.length) return null;
+  const rank = l => `${l.by || '9'}${state.introLast && isLast(l) ? 1 : 0}`;
+  const todo = parts.filter(l => !l.done).sort((a, b) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0));
+  const next = todo[0] || null;
+  return { parts, next, left: tenth(todo.reduce((s, l) => s + l.left, 0)), by: next ? next.by : '', late: !!next && !!next.due && next.due < today, done: !next };
 }
 
+/** Le jour où tout doit être écrit : la date de rendu, moins le temps gardé pour relire. x : l'état de l'écran, ou ce qui est commun. */
+export const endOf = (x, today) => (x.deadline ? addDays(x.deadline, -proofDays({ ...teamState(x), group: x.group || {} }, today)) : '');
+
 /**
- * La prévision du groupe : celle de ses pages à tous, sauf la date de fin. Un groupe a fini quand la dernière personne a fini, pas quand
- * la moyenne le dit : les pages de Léa n'avancent pas la partie de Hugo. last : la place qui finit la dernière, quand on le sait.
+ * La prévision du groupe : celle de ses pages à tous, sauf la date de fin. Un groupe a fini quand ses dernières parties sont écrites, pas
+ * quand la moyenne le dit : les pages de Léa n'avancent pas la partie de Hugo.
  */
 export function teamForecast(state, totals, today) {
   const team = teamState(state);
   const fc = forecast(team, totals, today);
-  if (!fc.projectedEnd) return { ...fc, last: '' };
+  if (!fc.projectedEnd) return fc;
   let end = '';
-  let last = '';
-  for (const x of peopleOf(state, today)) {
+  for (const x of peopleOf(state)) {
     if (!x.left) continue;
-    const own = forecast({ ...team, activity: daysOf(state, x.id), startDate: null }, { total: x.target, written: x.written }, today).projectedEnd;
-    if (own && own > end) { end = own; last = x.id; }
+    const own = forecast({ ...team, activity: paceOf(state, x.id), startDate: null }, { total: x.target, written: x.written }, today).projectedEnd;
+    if (own && own > end) end = own;
   }
-  if (!end || end <= fc.projectedEnd) return { ...fc, last: '' };
+  if (!end || end <= fc.projectedEnd) return fc;
   const later = diffDays(fc.projectedEnd, end);
-  const out = { ...fc, projectedEnd: end, last, gainPerPage: null, gainToday: 0 };
+  const out = { ...fc, projectedEnd: end, gainPerPage: null, gainToday: 0 };
   if (fc.margin === null) return out;
   out.margin = fc.margin - later;
   out.slack = fc.slack - later;
@@ -680,124 +688,91 @@ export function teamForecast(state, totals, today) {
 }
 
 /* ------------------------------------------------------------
-   SE RÉPARTIR — des parts égales, et des dates à rebours du rendu
+   SE RÉPARTIR — une proposition présentable telle quelle
 ------------------------------------------------------------ */
-const isLast = l => writeOrder(l.ch.title) > 0 || writeOrder(l.title) > 0;      // l'introduction et la conclusion s'écrivent une fois le reste écrit
+/** Ce qu'on oublie la veille du rendu : proposé d'office, sans pages. */
+export const USUAL_TASKS = ['Bibliographie', 'Mise en page', 'Dépôt du fichier'];
 /**
- * Un prénom pour chaque partie qui n'en a pas : { id: [place] }. Chacun·e reçoit des parties qui se suivent, aussi égales que possible en
- * pages, en comptant ce qui est déjà à son nom. Une partie bien plus lourde que les autres se fait à deux. L'introduction et la
- * conclusion vont à la même personne, avec les annexes à qui en a le moins. Seul·e dans le groupe : rien à proposer.
+ * Un prénom pour chaque partie et chaque tâche qui n'en a pas : { p: { id: [places] }, t: { id: [place] } }. Chaque personne reçoit des
+ * parties qui se suivent, aussi égales que possible en pages, en comptant ce qui est déjà à son nom ; une partie qui pèse plus d'une part et
+ * demie se prend à deux ou plus. L'introduction va avec la conclusion, sauf si les parts en deviennent nettement moins égales. Les tâches
+ * vont à qui a le moins de pages. Seule dans le groupe, une personne n'a rien à répartir.
  */
 export function split(state) {
-  const { m } = state.group;
+  const { m, t } = state.group;
   const all = placesOf(m);
-  const out = {};
-  if (all.length < 2) return out;
-  const load = Object.fromEntries(all.map(u => [u, 0]));
+  if (all.length < 2) return { p: {}, t: {} };
   const open = leaves(state.chapters).filter(l => !l.done);
   const size = l => Math.max(0.5, l.left || l.target || 1);
-  const here = l => l.who.filter(u => m[u] && !m[u].out);
-  for (const l of open) { const on = here(l); for (const u of on) load[u] += size(l) / on.length; }
-  const free = open.filter(l => !here(l).length);
-  const put = (l, list) => { out[l.id] = list; for (const u of list) load[u] += size(l) / list.length; };
-  const least = (n = 1) => [...all].sort((a, b) => load[a] - load[b] || all.indexOf(a) - all.indexOf(b)).slice(0, n);
   const share = open.reduce((s, l) => s + size(l), 0) / all.length;
+  const free = open.filter(l => !l.who.length);
   const ends = free.filter(l => isLast(l) || isSidePart(l.title));
-  const heavy = free.filter(l => !ends.includes(l) && size(l) > share * 1.6);
-  for (const l of [...heavy].sort((a, b) => size(b) - size(a))) put(l, least(Math.min(all.length, Math.max(2, Math.round(size(l) / share)))));
-  // Des blocs qui se suivent : la somme des carrés est la plus petite quand les parts sont les plus égales
-  const body = free.filter(l => !ends.includes(l) && !heavy.includes(l));
-  const n = body.length;
-  const upTo = [0];
-  for (const l of body) upTo.push(upTo[upTo.length - 1] + size(l));
-  let best = [{ cost: 0, cuts: [] }];
-  for (let i = 1; i <= n; i++) best[i] = null;
-  for (const u of all) {
-    const next = [];
-    for (let i = 0; i <= n; i++) {
-      next[i] = null;
-      for (let k = 0; k <= i; k++) {
-        if (!best[k]) continue;
-        const cost = best[k].cost + (load[u] + upTo[i] - upTo[k]) ** 2;
-        if (!next[i] || cost < next[i].cost - 1e-9) next[i] = { cost, cuts: [...best[k].cuts, i] };
+  const body = free.filter(l => !ends.includes(l));
+  const attempt = together => {
+    const load = Object.fromEntries(all.map(u => [u, 0]));
+    const p = {};
+    const put = (l, u, v) => { p[l.id] = [...(p[l.id] || []), u]; load[u] += v; };
+    const least = (not = []) => all.filter(u => !not.includes(u)).sort((a, b) => load[a] - load[b] || all.indexOf(a) - all.indexOf(b))[0];
+    for (const l of open) for (const u of l.who) load[u] += size(l) / l.who.length;
+    // Des blocs qui se suivent : la somme des carrés est la plus petite quand les parts sont les plus égales
+    const cut = l => (size(l) > share * 1.5 ? Math.min(all.length, Math.max(2, Math.round(size(l) / share))) : 1);
+    const bits = body.flatMap(l => Array.from({ length: cut(l) }, () => ({ l, v: size(l) / cut(l) })));
+    const n = bits.length;
+    const upTo = [0];
+    for (const b of bits) upTo.push(upTo[upTo.length - 1] + b.v);
+    const clash = (a, b) => { for (let i = a + 1; i < b; i++) if (bits[i].l === bits[i - 1].l) return true; return false; };       // deux morceaux d'une même partie vont à deux personnes
+    let best = [{ cost: 0, cuts: [] }];
+    for (let i = 1; i <= n; i++) best[i] = null;
+    for (const u of all) {
+      const next = [];
+      for (let i = 0; i <= n; i++) {
+        next[i] = null;
+        for (let k = i; k >= 0; k--) {
+          if (clash(k, i)) break;
+          if (!best[k]) continue;
+          const cost = best[k].cost + (load[u] + upTo[i] - upTo[k]) ** 2;
+          if (!next[i] || cost < next[i].cost - 1e-9) next[i] = { cost, cuts: [...best[k].cuts, i] };
+        }
       }
+      best = next;
     }
-    best = next;
-  }
-  let from = 0;
-  best[n].cuts.forEach((to, x) => { for (const l of body.slice(from, to)) put(l, [all[x]]); from = to; });
-  const both = ends.filter(isLast);
-  if (both.length) { const [u] = least(); for (const l of both) put(l, [u]); }
-  for (const l of ends.filter(x => !isLast(x)).sort((a, b) => size(b) - size(a))) put(l, least());
-  // Moins de parties que de personnes : les plus longues se partagent, personne ne reste sans rien
-  for (const u of all.filter(x => !load[x])) {
-    const at = open.map(l => ({ l, who: out[l.id] || here(l) })).filter(x => x.who.length).sort((a, b) => size(b.l) / b.who.length - size(a.l) / a.who.length)[0];
-    if (!at) break;
-    out[at.l.id] = [...at.who, u];
-    load[u] = size(at.l) / out[at.l.id].length;
-  }
-  return out;
-}
-
-/**
- * Les étapes d'un travail à plusieurs, à rebours de la date de rendu : { jets, relecture, commun }. Les premiers jets, chacun·e relit une
- * autre partie, le document est réuni ; il reste deux jours au moins dès que l'on en a dix. null s'il n'y a plus la place d'en faire.
- */
-export function landmarks(state, today) {
-  if (!state.deadline || diffDays(today, state.deadline) < 3) return null;
-  const proof = proofDays(state, today);
-  if (proof < 1) return null;
-  const at = n => addDays(state.deadline, -n);
-  const spare = proof < 2 ? 1 : Math.max(proof >= 5 ? 2 : 1, Math.round(proof / 4));
-  const join = Math.max(1, Math.round(proof / 4));
-  return { jets: at(proof), relecture: spare + join < proof ? at(spare + join) : '', commun: spare < proof ? at(spare) : '' };
-}
-
-/**
- * Une date pour chaque partie qui n'en a pas, l'une après l'autre pour chaque personne : { id: jour }. L'introduction et la conclusion
- * viennent après les parties de tout le monde, le jour où tout doit être écrit. Une date déjà choisie ne change jamais.
- */
-export function spreadDates(state, today) {
-  const at = landmarks(state, today);
-  const out = {};
-  if (!at || at.jets <= today) return out;
-  const { m } = state.group;
-  const open = leaves(state.chapters).filter(l => !l.done);
-  const ends = open.filter(isLast);
-  const span = diffDays(today, at.jets);
-  const body = ends.length && ends.length < open.length && span > 2 ? addDays(at.jets, -Math.max(1, Math.round(span * 0.18))) : at.jets;
-  const days = diffDays(today, body) + 1;
-  const plan = list => schedule(list.map(l => ({ id: l.id, title: '', remaining: Math.max(0.5, l.left) })),
-    { writingDays: EVERY, pauses: [], introLast: false }, today, { writingEnd: body, daysLeft: days, writingDaysLeft: days });
-  for (const u of placesOf(m)) {
-    const when = plan(open.filter(l => l.who.includes(u) && !ends.includes(l)));
-    for (const [id, k] of Object.entries(when)) if (!out[id] || out[id] < k) out[id] = k;
-  }
-  for (const l of open) {
-    if (!out[l.id]) out[l.id] = ends.includes(l) ? at.jets : body;
-    if (l.due) delete out[l.id];
-  }
-  return out;
+    let from = 0;
+    best[n].cuts.forEach((to, x) => { for (const b of bits.slice(from, to)) put(b.l, all[x], b.v); from = to; });
+    const pair = together ? ends.filter(isLast) : [];
+    if (pair.length) { const u = least(); for (const l of pair) put(l, u, size(l)); }
+    for (const l of ends.filter(x => !pair.includes(x)).sort((a, b) => size(b) - size(a))) put(l, least(), size(l));
+    // Moins de parties que de personnes : les plus longues se partagent, personne ne reste sans rien
+    for (const u of all.filter(x => !load[x])) {
+      const at = open.map(l => ({ l, who: p[l.id] || l.who })).sort((a, b) => size(b.l) / b.who.length - size(a.l) / a.who.length)[0];
+      if (!at) break;
+      const was = size(at.l) / at.who.length;
+      const now = size(at.l) / (at.who.length + 1);
+      for (const v of at.who) load[v] += now - was;
+      p[at.l.id] = at.who;
+      put(at.l, u, now);
+    }
+    const v = Object.values(load);
+    return { p, load, least, gap: Math.max(...v) - Math.min(...v) };
+  };
+  const [one, two] = [attempt(true), attempt(false)];
+  const { p, load, least } = one.gap <= two.gap + 1 ? one : two;
+  const tasks = {};
+  for (const x of tasksOf(t)) if (!x.ok && !x.who.length) { const u = least(); tasks[x.id] = [u]; load[u] += 1; }
+  return { p, t: tasks };
 }
 
 /* ------------------------------------------------------------
    PARTIR, LIBÉRER UNE PLACE — ce qui change dans le document, à lire sur la base au moment de le faire
 ------------------------------------------------------------ */
 /**
- * Une place se libère. Ce qui n'est pas fini n'a plus son nom ; ce qu'elle a fini le garde. keep : la personne revient (un autre compte,
- * un prénom choisi par erreur) : son prénom et ses parties l'attendent. forget : son prénom s'efface partout (compte supprimé).
+ * Une personne quitte le groupe, ou l'on retire son prénom : il s'efface, et ses parties redeviennent à prendre. Les pages, comptées à la
+ * partie, restent. keep : seul le compte est détaché ; le prénom et ses parties attendent son retour (un autre compte, une erreur).
  */
-export function freeing(raw, place, day, { keep = false, forget = false } = {}) {
-  const x = cleanShared(raw);
+export function freeing(raw, place, { keep = false } = {}) {
   const ops = [{ path: ['k', place], op: 'del' }];
   if (keep) return ops;
-  if (forget) ops.push({ path: ['m', place], op: 'del' });
-  else if (x.m[place]) ops.push({ path: ['m', place, 'out'], op: 'set', v: day });
-  const done = new Set(leaves(chaptersOf(x.p)).filter(l => l.done).flatMap(l => [l.id, l.ch.id]));
-  for (const id of Object.keys(x.p)) if (x.p[id].who && x.p[id].who[place] && !(done.has(id) && !forget)) ops.push({ path: ['p', id, 'who', place], op: 'del' });
-  for (const id of Object.keys(x.t)) if (x.t[id].who && x.t[id].who[place] && (!x.t[id].ok || forget)) ops.push({ path: ['t', id, 'who', place], op: 'del' });
-  const lead = placesOf(x.m).find(u => u !== place && raw.k && raw.k[u]);
-  if (raw.by === place && lead) ops.push({ path: ['by'], op: 'set', v: lead });       // la première arrivée prend le relais
+  ops.push({ path: ['m', place], op: 'del' });
+  for (const f of ['p', 't']) for (const [id, x] of Object.entries(isObj(raw[f]) ? raw[f] : {})) if (isObj(x) && isObj(x.who) && place in x.who) ops.push({ path: [f, id, 'who', place], op: 'del' });
   return ops;
 }
 
@@ -805,64 +780,63 @@ export function freeing(raw, place, day, { keep = false, forget = false } = {}) 
    CE QUI SE VOIT DU DEHORS — l'invitation, la fiche d'un cours
 ------------------------------------------------------------ */
 const MAX_ROWS = 120;
-/** Les lignes du plan, telles qu'on les montre à qui n'est pas dans le groupe : [{ i, t, u, n, w, d, k }] (u : une sous-partie ; k : terminée). */
-const rowsOf = (chapters, more) => chapters.flatMap(ch => [ch, ...ch.subsections].map(x => {
+/** Les lignes du plan, telles qu'on les montre à qui n'est pas dans le groupe : [{ i, t, u, n, w, d, k, r }] (u : une sous-partie ; n : pages prévues ; k : écrite ; r : relue). */
+const rowsOf = (chapters, name) => chapters.flatMap(ch => [ch, ...ch.subsections].map(x => {
   const l = x === ch && ch.subsections.length ? null : leaves([ch]).find(y => y.id === x.id);
-  return { i: x.id, t: x.title.slice(0, 200), ...(x === ch ? {} : { u: 1 }), ...(l ? { n: l.target, w: l.who.slice(0, MAX_MEMBERS), d: l.due, ...(l.done ? { k: 1 } : {}), ...(more ? more(l) : {}) } : {}) };
+  return { i: x.id, t: x.title.slice(0, 200), ...(x === ch ? {} : { u: 1 }), ...(l ? { n: l.target, w: l.who.slice(0, MAX_MEMBERS).map(name), d: l.due, ...(l.done ? { k: 1 } : {}), ...(l.review === 'ok' ? { r: 1 } : {}) } : {}) };
 })).slice(0, MAX_ROWS);
+const taskRows = (t, name) => tasksOf(t).map(x => ({ i: x.id, n: x.n, w: x.who.map(name), d: x.d, ...(x.ok ? { k: 1 } : {}) }));
 
-/** L'invitation : ce que voit qui a reçu le lien, avant d'avoir un compte. team : teamFrom ; me : qui invite. */
-export function inviteOf(shared, team, me) {
+/**
+ * L'invitation : ce que voit qui a reçu le lien, avant d'avoir un compte. Le plan, les prénoms, les dates ; pas les pages déjà écrites, ni le
+ * lien du document. team : teamFrom ; me : qui invite.
+ */
+export function inviteOf(shared, team, me, today) {
+  const as = u => u;
   return {
-    v: VERSION, g: team.id, n: nameOf(shared.m, me).slice(0, 30), t: shared.documentTitle, w: shared.workType, d: shared.deadline || '', ...(team.course ? { c: team.course } : {}),
+    v: VERSION, g: team.id, n: nameOf(shared.m, me).slice(0, 30), t: shared.documentTitle, w: shared.workType, d: shared.deadline || '', e: endOf(shared, today), ...(team.course ? { c: team.course } : {}),
     m: Object.fromEntries(placesOf(shared.m).map((u, i) => [u, { n: shared.m[u].n, o: i, ...(team.here[u] ? { here: true } : {}) }])),
-    p: rowsOf(chaptersOf(shared.p)),
-    x: tasksOf(shared.t).map(t => ({ n: t.n, w: t.who, d: t.d, ...(t.ok ? { k: 1 } : {}) })),
+    p: rowsOf(chaptersOf(shared.p), as), x: taskRows(shared.t, as),
   };
 }
-const cleanRow = x => (isObj(x) && typeof x.t === 'string' ? { id: str(x.i, 40), title: x.t.slice(0, 200), sub: x.u === 1, pages: Math.max(0, Math.min(9999, Math.round(Number(x.n)) || 0)), written: Math.max(0, tenth(x.f)),
-  who: (Array.isArray(x.w) ? x.w : []).filter(u => typeof u === 'string').map(u => u.slice(0, 30)).slice(0, MAX_MEMBERS), due: isDayKey(x.d) ? x.d : '', done: x.k === 1, review: STATES.includes(x.r) ? x.r : '' } : null);
-const rows = l => (Array.isArray(l) ? l : []).slice(0, MAX_ROWS).map(cleanRow).filter(Boolean);
+const cleanRow = x => (isObj(x) && typeof x.t === 'string' && x.t.trim() ? { id: typeof x.i === 'string' && okId(x.i) ? x.i : '', title: x.t.slice(0, 200), sub: x.u === 1, pages: Math.max(0, Math.min(9999, tenth(x.n))),
+  who: (Array.isArray(x.w) ? x.w : []).filter(u => typeof u === 'string').map(u => u.slice(0, 30)).slice(0, MAX_MEMBERS), due: isDayKey(x.d) ? x.d : '', done: x.k === 1, read: x.r === 1 } : null);
+const cleanRows = l => (Array.isArray(l) ? l : []).slice(0, MAX_ROWS).map(cleanRow).filter(Boolean);
+const cleanJobs = l => cleanRows((Array.isArray(l) ? l : []).slice(0, 40).map(x => (isObj(x) ? { ...x, t: x.n, n: 0 } : null)));
 /** L'invitation reçue, remise d'aplomb ; null si ce n'en est pas une. */
 export function readInvite(raw) {
   if (!isObj(raw) || typeof raw.g !== 'string' || !/^[A-Za-z0-9]{6,40}$/.test(raw.g)) return null;
-  const m = cleanTable(raw.m, x => (isObj(x) ? { n: str(x.n, 30).trim(), here: x.here === true, o: Number(x.o) || 0 } : null), 40, okPlace);
-  return { id: raw.g, by: str(raw.n, 30).trim(), title: str(raw.t, 200).trim(), type: str(raw.w, 12), deadline: isDayKey(raw.d) ? raw.d : '', course: str(raw.c, 12),
+  const m = cleanTable(raw.m, x => (isObj(x) && str(x.n, 30).trim() ? { n: str(x.n, 30).trim(), here: x.here === true, o: Number(x.o) || 0 } : null), 40, okPlace);
+  return { id: raw.g, by: str(raw.n, 30).trim(), title: str(raw.t, 200).trim(), type: str(raw.w, 12), deadline: isDayKey(raw.d) ? raw.d : '', end: isDayKey(raw.e) ? raw.e : '', course: str(raw.c, 12),
     people: Object.keys(m).map(id => ({ id, name: m[id].n, here: m[id].here, o: m[id].o })).sort((a, b) => a.o - b.o || (a.id < b.id ? -1 : 1)),
-    rows: rows(raw.p), tasks: (Array.isArray(raw.x) ? raw.x : []).slice(0, 40).map(x => cleanRow(isObj(x) ? { ...x, t: x.n, n: 0 } : null)).filter(Boolean) };
+    rows: cleanRows(raw.p), tasks: cleanJobs(raw.x) };
 }
-/** La part d'une personne, d'après l'invitation : { rows, tasks, pages }. */
+/** La part d'une personne, d'après l'invitation : { rows, tasks, pages, by }. by : la date la plus proche. */
 export function shareIn(inv, place) {
   const mine = l => l.filter(x => x.who.includes(place) && !x.done);
   const list = mine(inv.rows);
-  return { rows: list, tasks: mine(inv.tasks), pages: tenth(list.reduce((s, x) => s + x.pages / x.who.length, 0)) };
+  return { rows: list, tasks: mine(inv.tasks), pages: tenth(list.reduce((s, x) => s + x.pages / x.who.length, 0)), by: list.map(x => x.due || inv.end).filter(Boolean).sort()[0] || '' };
 }
 
 /** Ce qui ne se compte pas en pages, dans l'ordre : [{ id, n, who, d, ok }]. */
 export const tasksOf = t => Object.keys(t || {}).sort((a, b) => t[a].o - t[b].o || (a < b ? -1 : 1)).map(id => ({ id, n: t[id].n, who: Object.keys(t[id].who || {}), d: t[id].d || '', ok: t[id].ok || '' }));
 
-/** Le dernier jour où quelqu'un a noté des pages. */
-export const lastDay = state => Object.entries(teamDays(state)).reduce((a, [k, v]) => (v > 0 && k > a ? k : a), '');
+/** Le dernier jour où des pages ont été comptées. */
+export const lastDay = state => Object.entries(state.activity || {}).reduce((a, [k, v]) => (v > 0 && k > a ? k : a), '');
 
 /**
- * La fiche d'un groupe pour l'enseignant·e : le travail, les prénoms, qui fait quoi et pour quand, où en est chaque partie, le dernier
- * jour où cela a avancé. Ni le document, ni les pages de chaque personne, ni leurs jours. help : le groupe demande un point.
+ * La fiche d'un groupe pour l'enseignant·e : le travail, les prénoms, qui fait quoi et pour quand, ce qui est écrit, le dernier jour où cela a
+ * avancé. Ni le document, ni un nombre de pages à côté d'un prénom.
  */
-export function cardOf(state, help = '') {
-  const { m } = state.group;
+export function cardOf(state, today) {
+  const { m, t } = state.group;
   const name = u => nameOf(m, u);
-  return {
-    t: state.documentTitle.slice(0, 200), w: state.workType, d: state.deadline || '', m: placesOf(m).map(name), a: lastDay(state), ...(isDayKey(help) ? { h: help } : {}),
-    p: rowsOf(state.chapters, l => ({ f: l.written, w: l.who.map(name), ...(l.review ? { r: l.review } : {}) })),
-    x: tasksOf(state.group.t).map(t => ({ n: t.n, w: t.who.map(name), d: t.d, ...(t.ok ? { k: 1 } : {}) })),
-    l: Object.values(state.group.steps || {}).map(s => ({ n: s.n, d: s.d })),
-  };
+  return { t: state.documentTitle.slice(0, 200), w: state.workType, d: state.deadline || '', e: endOf(state, today), m: placesOf(m).map(name), a: lastDay(state), ...(state.help ? { h: state.help } : {}), p: rowsOf(state.chapters, name).map(({ n, ...x }) => x), x: taskRows(t, name) };
 }
 export function readCard(raw) {
   const s = isObj(raw) && isObj(raw.s) ? raw.s : {};
-  return { title: str(s.t, 200).trim(), type: str(s.w, 12), deadline: isDayKey(s.d) ? s.d : '', people: (Array.isArray(s.m) ? s.m : []).slice(0, 40).map(n => str(n, 30)).filter(Boolean), last: isDayKey(s.a) ? s.a : '', help: isDayKey(s.h) ? s.h : '',
-    rows: rows(s.p), tasks: (Array.isArray(s.x) ? s.x : []).slice(0, 40).map(x => cleanRow(isObj(x) ? { ...x, t: x.n, n: 0 } : null)).filter(Boolean),
-    steps: (Array.isArray(s.l) ? s.l : []).slice(0, 12).map(cleanStep).filter(Boolean).sort((a, b) => (a.d < b.d ? -1 : 1)) };
+  const day = v => (isDayKey(v) ? v : '');
+  return { title: str(s.t, 200).trim(), type: str(s.w, 12), deadline: day(s.d), end: day(s.e), people: (Array.isArray(s.m) ? s.m : []).slice(0, 40).map(n => str(n, 30)).filter(Boolean), last: day(s.a), help: day(s.h), rows: cleanRows(s.p), tasks: cleanJobs(s.x) };
 }
 /**
  * Faut-il regarder ce groupe ? Trois raisons, et pas d'autre : il demande un point ; une date est passée depuis deux jours et il manque
@@ -870,11 +844,12 @@ export function readCard(raw) {
  */
 export function needsEye(card, today) {
   if (card.help && diffDays(card.help, today) <= 21) return { why: 'help', rows: [], days: diffDays(card.help, today) };
-  const late = card.rows.filter(r => !r.done && r.due && addDays(r.due, 2) <= today);
+  const open = card.rows.filter((r, i) => !r.done && !(card.rows[i + 1] && card.rows[i + 1].sub && !r.sub));      // un chapitre découpé n'est pas une partie
+  const due = r => r.due || card.end;
+  const late = open.filter(r => due(r) && addDays(due(r), 2) <= today);
   const over = card.deadline && card.deadline < today;
-  if (late.length && !over) return { why: 'due', rows: late, days: diffDays(late.reduce((a, r) => (r.due < a ? r.due : a), late[0].due), today) };
-  const left = card.rows.some(r => r.pages && !r.done);
-  if (card.last && left && !over && diffDays(card.last, today) >= 14) return { why: 'still', rows: [], days: diffDays(card.last, today) };
+  if (late.length && !over) return { why: 'due', rows: late, days: diffDays(late.map(due).sort()[0], today) };
+  if (card.last && open.length && !over && diffDays(card.last, today) >= 14) return { why: 'still', rows: [], days: diffDays(card.last, today) };
   return { why: '', rows: [], days: 0 };
 }
 
@@ -882,43 +857,78 @@ export function needsEye(card, today) {
    QUOI DE NEUF, QUI A FAIT QUOI
 ------------------------------------------------------------ */
 /**
- * Ce que les autres ont changé depuis ma dernière visite, le plus important d'abord. was et now : cleanShared ; here : les places prises, avant et
- * maintenant. [{ k: 'deadline' | 'mine' | 'done' | 'in' | 'out' | 'pages' | 'plan', … }]
+ * Ce qui a changé depuis ma dernière visite et que je n'ai pas fait, le plus important d'abord. was et now : cleanShared ; seats : les places
+ * reliées à un compte, avant et maintenant. [{ k: 'deadline' | 'mine' | 'due' | 'done' | 'taken' | 'in' | 'pages' | 'plan', … }]
  */
 export function newsOf(was, now, me, today, seats = [{}, {}]) {
   const out = [];
   if (!was) return out;
   if (was.deadline !== now.deadline) out.push({ k: 'deadline', d: now.deadline });
   const [a, b] = [was, now].map(x => new Map(leaves(chaptersOf(x.p)).map(l => [l.id, l])));
-  const mine = [...b.values()].filter(l => l.who.includes(me) && !l.done && !(a.get(l.id) && a.get(l.id).who.includes(me)));
-  if (mine.length) out.push({ k: 'mine', ids: mine.map(l => l.id), titles: mine.map(l => l.title) });
-  const moved = [...b.values()].filter(l => l.who.includes(me) && !l.done && a.get(l.id) && a.get(l.id).who.includes(me) && l.due && l.due !== a.get(l.id).due);
-  if (moved.length) out.push({ k: 'due', id: moved[0].id, title: moved[0].title, d: moved[0].due });
-  for (const l of b.values()) if (l.done && a.get(l.id) && !a.get(l.id).done && !l.who.includes(me)) out.push({ k: 'done', id: l.id, title: l.title, who: l.who });
+  const before = l => a.get(l.id);
+  const others = [];
+  for (const l of b.values()) {
+    const old = before(l);
+    if (!l.who.includes(me)) { others.push(l); continue; }
+    if (l.done) continue;
+    if (!old || !old.who.includes(me)) out.push({ k: 'mine', id: l.id, title: l.title });
+    else if (l.due && l.due !== old.due) out.push({ k: 'due', id: l.id, title: l.title, d: l.due });
+  }
+  for (const l of others) if (l.done && before(l) && !before(l).done) out.push({ k: 'done', id: l.id, title: l.title, who: l.who });
+  for (const l of others) if (!l.done && l.who.length && before(l) && !before(l).who.length) out.push({ k: 'taken', id: l.id, title: l.title, who: l.who });
   const came = placesOf(now.m).filter(u => u !== me && seats[1][u] && !seats[0][u]);
   if (came.length) out.push({ k: 'in', who: came });
-  const left = Object.keys(now.m).filter(u => now.m[u].out && !(was.m[u] && was.m[u].out));
-  if (left.length) out.push({ k: 'out', who: left });
   const pages = {};
-  for (const [k, by] of Object.entries(now.days)) for (const [u, v] of Object.entries(by)) if (u !== me && u !== NOBODY && k <= today) { const n = v - (((was.days[k] || {})[u]) || 0); if (n) pages[u] = cents((pages[u] || 0) + n); }
-  const who = Object.keys(pages).filter(u => pages[u] > 0).sort((x, y) => pages[y] - pages[x]);
-  if (who.length) out.push({ k: 'pages', who, n: tenth(who.reduce((s, u) => s + pages[u], 0)), by: pages });
+  for (const [k, by] of Object.entries(now.days)) if (k <= today) for (const [id, v] of Object.entries(by)) { const n = v - ((was.days[k] || {})[id] || 0); if (n) pages[id] = cents((pages[id] || 0) + n); }
+  const grew = others.map(l => ({ id: l.id, title: l.title, n: tenth([l.id, ...((l.ss || l.ch).ex || [])].reduce((s, id) => s + (pages[id] || 0), 0)) })).filter(x => x.n > 0).sort((x, y) => y.n - x.n);
+  if (grew.length) out.push({ k: 'pages', parts: grew, n: tenth(grew.reduce((s, x) => s + x.n, 0)) });
   const added = [...b.keys()].filter(id => !a.has(id)).length;
   const gone = [...a.keys()].filter(id => !b.has(id)).length;
   if (a.size && (added || gone)) out.push({ k: 'plan', added, gone });
   return out;
 }
 
-/** Qui a fait quoi, à la fin : [{ id, name, parts: [{ title, with: [prénoms] }], tasks }]. En mots, sans compter les pages de personne. */
+/** Qui a fait quoi, à la fin : [{ id, name, parts: [{ id, title, with: [prénoms] }], tasks }]. En mots, sans compter les pages de personne. */
 export function creditsOf(state) {
   const { m, t } = state.group;
   const list = leaves(state.chapters).filter(l => l.written > 0 || l.done);
   const jobs = tasksOf(t).filter(x => x.ok);
-  return placesOf(m, true).map(id => ({
+  return placesOf(m).map(id => ({
     id, name: nameOf(m, id),
     parts: list.filter(l => l.who.includes(id)).map(l => ({ id: l.id, title: l.title, with: l.who.filter(u => u !== id).map(u => nameOf(m, u)) })),
     tasks: jobs.filter(x => x.who.includes(id)).map(x => x.n),
-  })).filter(x => !m[x.id].out || x.parts.length || x.tasks.length);
+  }));
+}
+
+/* ------------------------------------------------------------
+   DIRE AU GROUPE — un message toujours prêt, à envoyer là où le groupe se parle déjà
+------------------------------------------------------------ */
+const num = v => String(tenth(v)).replace('.', ',');
+export const sayPages = v => `${num(v)}\u00A0page${v >= 2 ? 's' : ''}`;
+/** « Hugo », « Hugo et Inès », « Hugo, Inès et Sami ». */
+export const sayNames = list => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} et ${list[list.length - 1]}`);
+const quoted = title => (title ? `« ${title} »` : 'notre travail');
+/** Juste après la répartition : qui fait quoi. */
+export function sayPlan(state, today) {
+  const { m, t } = state.group;
+  const end = endOf(state, today);
+  const jobs = tasksOf(t).filter(x => !x.ok);
+  const list = placesOf(m).map(u => [nameOf(m, u), [...leaves(state.chapters).filter(l => !l.done && l.who.includes(u)).map(l => l.title), ...jobs.filter(x => x.who.includes(u)).map(x => x.n)]]).filter(x => x[1].length);
+  const free = [...freeParts(state).map(l => l.title), ...jobs.filter(x => !x.who.length).map(x => x.n)];
+  return [`Qui fait quoi dans ${quoted(state.documentTitle)} :`, ...list.map(([n, x]) => `${n} : ${x.join(', ')}`), ...(free.length ? [`À prendre : ${free.join(', ')}`] : []),
+    ...(end ? [`Tout est à finir pour le ${sayDate(end, today)}. Rien n'est figé, on peut encore changer.`] : ['Rien n\'est figé, on peut encore changer.'])].join('\n');
+}
+/** Ensuite : où en est le travail, et ce qui reste à prendre. Sans prénom à côté de ce qui manque. */
+export function sayWhere(state, totals, today) {
+  const end = endOf(state, today);
+  const list = leaves(state.chapters);
+  const say = (word, l) => (l.length ? [`${word} : ${l.map(x => x.title).join(', ')}`] : []);
+  const open = list.filter(l => !l.done);
+  const free = freeParts(state);
+  return [`${state.documentTitle || 'Notre travail'}${state.deadline ? `, à rendre le ${sayDate(state.deadline, today, state.deadlineMonth)}` : ''} : ${sayPages(totals.written)} sur ${num(totals.total)}.`,
+    ...say('Écrit', list.filter(l => l.done)), ...say('En cours', open.filter(l => l.who.length && l.written > 0)), ...say('Pas commencé', open.filter(l => l.who.length && !l.written)),
+    ...(free.length ? [`À prendre : ${free.map(l => `${l.title} (${sayPages(l.left)})`).join(', ')}`] : []),
+    ...(end && open.length ? [`À finir pour le ${sayDate(end, today)}.`] : [])].join('\n');
 }
 
 /* ------------------------------------------------------------
@@ -933,7 +943,7 @@ export function newCode(bytes = crypto.getRandomValues(new Uint8Array(32))) {
 /** Le code dans ce qu'on a tapé ou collé : le lien entier, « k7mp 4xqt »… '' s'il n'y en a pas. */
 export function cleanCode(text) {
   const t = String(text || '');
-  const link = /[?&](?:groupe|cours)=([A-Za-z0-9]+)/.exec(t);
+  const link = /[?&](?:groupe|cours|c)=([A-Za-z0-9]+)/.exec(t);
   const c = (link ? link[1] : t).toUpperCase().replace(/[\s.\u2010-\u2015-]+/g, '');
   return c.length === 8 && [...c].every(x => SIGNS.includes(x)) ? c : '';
 }

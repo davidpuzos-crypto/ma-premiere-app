@@ -561,7 +561,7 @@ console.log('\nÉcrits de groupe');
   const key = (u, id = 'gLea') => `users/${u}/groups/${id}`;
   const mine = (u, over = {}) => ({ p: `p${u}`, s: `secret de ${u}`, ...over });
   const person = (n, over = {}) => ({ n, at: '2026-12-28T10:00:00.000Z', ...over });
-  const group = (over = {}) => ({ v: 1, documentTitle: 'Rapport de projet', workType: 'rapport', deadline: '2027-01-29', by: 'plea', code: CODE,
+  const group = (over = {}) => ({ v: 1, documentTitle: 'Rapport de projet', workType: 'rapport', deadline: '2027-01-29', code: CODE,
     k: { plea: mark('secret de lea') }, m: { plea: person('Léa'), phugo: person('Hugo'), pines: person('Inès') },
     p: { a: { title: 'Introduction', targetPages: 2, writtenPages: 0, o: 1 } }, days: {}, ...over });
   const invite = (over = {}) => ({ g: 'gLea', n: 'Léa', t: 'Rapport de projet', w: 'rapport', d: '2027-01-29', m: { plea: { n: 'Léa', here: true }, phugo: { n: 'Hugo' } }, p: [{ t: 'Introduction', n: 2 }], ...over });
@@ -571,7 +571,6 @@ console.log('\nÉcrits de groupe');
   await no('un groupe sans la clé dans son compte', setDoc(doc(lea, g), group()));
   await no('un groupe où l\'on ne tient pas sa place', batch(lea, (b, d) => { b.set(d(key('lea')), mine('lea')); b.set(d(g), group({ k: { plea: mark('autre') } })); }));
   await no('un groupe où quelqu\'un serait déjà entré', batch(lea, (b, d) => { b.set(d(key('lea')), mine('lea')); b.set(d(g), group({ k: { plea: mark('secret de lea'), phugo: mark('x') } })); }));
-  await no('un groupe mené par quelqu\'un qui n\'y est pas', batch(lea, (b, d) => { b.set(d(key('lea')), mine('lea')); b.set(d(g), group({ by: 'phugo' })); }));
   await ok('Léa crée le groupe, les prénoms, l\'invitation et sa clé, d\'un coup', batch(lea, (b, d) => { b.set(d(key('lea')), mine('lea')); b.set(d(g), group()); b.set(d(`invites/${CODE}`), invite()); }));
   await ok('elle le relit', getDoc(doc(lea, g)));
   await no('une personne qui n\'en est pas ne le lit pas', getDoc(doc(hugo, g)));
@@ -614,14 +613,14 @@ console.log('\nÉcrits de groupe');
   await ok('ou ajoute un prénom', updateDoc(doc(hugo, g), new FieldPath('m', 'psami'), person('Sami')));
   await ok('puis le retire', updateDoc(doc(hugo, g), new FieldPath('m', 'psami'), deleteField()));
   await no('mais pas le prénom de Tom', updateDoc(doc(hugo, g), new FieldPath('m', 'ptom', 'n'), 'Autre'));
-  await no('ni ne le retire', updateDoc(doc(hugo, g), new FieldPath('k', 'ptom'), deleteField()));
-  await no('ni ne prend la main', updateDoc(doc(hugo, g), 'by', 'phugo'));
+  await no('ni ne donne sa place à un autre compte', updateDoc(doc(hugo, g), new FieldPath('k', 'ptom'), mark('x')));
+  await no('ni ne prend une seconde place', enter('hugo', { p: 'pines' }));
   await no('ni ne supprime le groupe', deleteDoc(doc(hugo, g)));
   await no('ni Léa, tant qu\'il y a du monde', deleteDoc(doc(lea, g)));
   await no('une forme plus ancienne ne s\'écrit pas par-dessus', updateDoc(doc(hugo, g), 'v', 0));
   await no('une personne du dehors n\'y touche pas', updateDoc(doc(ines, g), new FieldPath('p', 'a', 'writtenPages'), increment(1)));
   await ok('un membre tient l\'invitation à jour', setDoc(doc(hugo, `invites/${CODE}`), invite({ t: 'Notre rapport' })));
-  await no('elle ne se détourne pas vers un autre groupe', batch(ines, (b, d) => { b.set(d('users/ines/groups/gInes'), mine('ines')); b.set(d('groups/gInes'), group({ by: 'pines', k: { pines: mark('secret de ines') } })); b.set(d(`invites/${CODE}`), invite({ g: 'gInes' })); }));
+  await no('elle ne se détourne pas vers un autre groupe', batch(ines, (b, d) => { b.set(d('users/ines/groups/gInes'), mine('ines')); b.set(d('groups/gInes'), group({ k: { pines: mark('secret de ines') } })); b.set(d(`invites/${CODE}`), invite({ g: 'gInes' })); }));
 
   // Les textes, les plumes, les séances
   await ok('un texte commun', setDoc(doc(hugo, `${g}/texts/a`), { rev: 1, doc: '{}' }));
@@ -657,27 +656,13 @@ console.log('\nÉcrits de groupe');
   await no('et une personne du dehors ne la lit pas', getDoc(doc(ines, `courses/${COURSE}/t/gLea`)));
   await ok('le groupe retire sa fiche', batch(tom, (b, d) => { b.update(d(g), 'course', ''); b.delete(d(`courses/${COURSE}/g/gLea`)); }));
 
-  // Mener quand la personne qui mène ne vient plus
-  const ago = days => Timestamp.fromMillis(Date.now() - days * 864e5);
-  await no('Hugo ne se dit pas en attente depuis longtemps', updateDoc(doc(hugo, g), 'ask', { p: 'phugo', at: ago(5) }));
-  await no('ni à la place de Tom', updateDoc(doc(hugo, g), 'ask', { p: 'ptom', at: serverTimestamp() }));
-  await ok('Hugo demande à mener', updateDoc(doc(hugo, g), 'ask', { p: 'phugo', at: serverTimestamp() }));
-  await no('il ne prend pas la main tout de suite', updateDoc(doc(hugo, g), 'by', 'phugo', 'ask', deleteField()));
-  await no('Tom ne retire pas sa demande', updateDoc(doc(tom, g), 'ask', deleteField()));
-  await ok('Léa répond qu\'elle est là', updateDoc(doc(lea, g), 'ask', deleteField()));
-  await ok('Hugo redemande', updateDoc(doc(hugo, g), 'ask', { p: 'phugo', at: serverTimestamp() }));
-  await admin(a => updateDoc(doc(a, g), 'ask', { p: 'phugo', at: ago(4) }));
-  await no('sans réponse : Tom, qui n\'a rien demandé, ne prend pas la main', updateDoc(doc(tom, g), 'by', 'ptom', 'ask', deleteField()));
-  await ok('Hugo, si', updateDoc(doc(hugo, g), 'by', 'phugo', 'ask', deleteField()));
-  await ok('et la rend à Léa', updateDoc(doc(hugo, g), 'by', 'plea'));
-
   // Partir, libérer une place, effacer
-  await no('Léa ne part pas sans laisser la main', updateDoc(doc(lea, g), new FieldPath('k', 'plea'), deleteField()));
-  await no('ni en la laissant à une place vide', updateDoc(doc(lea, g), new FieldPath('k', 'plea'), deleteField(), 'by', 'pines'));
   await ok('Hugo part : sa clé, sa place, et ses parties redeviennent libres', batch(hugo, (b, d) => { b.delete(d(key('hugo'))); b.update(d(g), new FieldPath('k', 'phugo'), deleteField(), new FieldPath('m', 'phugo', 'out'), '2026-12-29', new FieldPath('p', 'a', 'who', 'phugo'), deleteField()); }));
   await no('il ne lit plus le groupe', getDoc(doc(hugo, g)));
   await ok('il peut revenir avec le code', enter('hugo'));
-  await no('Hugo ne libère pas la place de Tom', updateDoc(doc(hugo, g), new FieldPath('k', 'ptom'), deleteField()));
+  await ok('Hugo libère la place de Tom, le code ne change pas', updateDoc(doc(hugo, g), new FieldPath('k', 'ptom'), deleteField()));
+  await no('Tom ne lit plus le groupe', getDoc(doc(tom, g)));
+  await ok('et revient par le même lien', enter('tom'));
   await ok('Léa libère celle de Hugo, et l\'invitation change', batch(lea, (b, d) => {
     b.update(d(g), new FieldPath('k', 'phugo'), deleteField(), new FieldPath('m', 'phugo', 'out'), '2026-12-29', 'code', NEXT);
     b.delete(d(`invites/${CODE}`)); b.set(d(`invites/${NEXT}`), invite()); b.set(d(`${g}/out/phugo`), { at: '2026-12-29' });
@@ -687,13 +672,13 @@ console.log('\nÉcrits de groupe');
   await ok('(et sait que Tom, lui, y est toujours)', getDoc(doc(hugo, `${g}/out/ptom`)));
   await no('l\'ancien code n\'ouvre plus rien', enter('hugo'));
   await no('Léa ne fait entrer personne elle-même', updateDoc(doc(lea, g), new FieldPath('k', 'pines'), mark('secret de ines')));
-  await ok('Léa part et laisse la main à Tom', batch(lea, (b, d) => { b.delete(d(key('lea'))); b.update(d(g), new FieldPath('k', 'plea'), deleteField(), new FieldPath('m', 'plea', 'out'), '2026-12-30', 'by', 'ptom'); }));
+  await ok('Léa part', batch(lea, (b, d) => { b.delete(d(key('lea'))); b.update(d(g), new FieldPath('k', 'plea'), deleteField(), new FieldPath('m', 'plea', 'out'), '2026-12-30'); }));
   await no('Tom, seul, ne part pas en laissant un groupe vide', updateDoc(doc(tom, g), new FieldPath('k', 'ptom'), deleteField()));
   await ok('il efface les textes, l\'invitation', batch(tom, (b, d) => { b.delete(d(`${g}/texts/a/v/1`)); b.delete(d(`${g}/texts/a`)); b.delete(d(`${g}/pens/a`)); b.delete(d(`${g}/out/phugo`)); b.delete(d(`invites/${NEXT}`)); }));
   await ok('puis le groupe, avec sa clé', batch(tom, (b, d) => { b.delete(d(g)); b.delete(d(key('tom'))); }));
   assert.equal((await getDoc(doc(hugo, g))).exists(), false, 'un groupe effacé se lit comme effacé');
   // Douze personnes, pas une de plus
-  await admin(async a => { const p = Array.from({ length: 12 }, (_, i) => `q${i}`); await setDoc(doc(a, g), group({ by: 'q0', k: Object.fromEntries(p.map(x => [x, 'x'])), m: { ...Object.fromEntries(p.map(x => [x, person(x)])), phugo: person('Hugo') } })); });
+  await admin(async a => { const p = Array.from({ length: 12 }, (_, i) => `q${i}`); await setDoc(doc(a, g), group({ k: Object.fromEntries(p.map(x => [x, 'x'])), m: { ...Object.fromEntries(p.map(x => [x, person(x)])), phugo: person('Hugo') } })); });
   await no('la treizième personne n\'entre pas', enter('hugo'));
   await ok('le cours s\'efface', batch(prof, (b, d) => { b.delete(d(`courses/${COURSE}/t/gLea`)); b.delete(d(`courses/${COURSE}`)); }));
 }
