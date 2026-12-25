@@ -191,6 +191,10 @@ select.form-control, .docx-settings select, .dx-map select, .wr-style {
 .seg { display: inline-flex; padding: 3px; border-radius: var(--r); background: var(--paper-2); gap: 2px; }
 .seg-btn { padding: 6px 14px; border: 1px solid transparent; border-radius: 6px; background: transparent; font-size: var(--f-sm); font-weight: 600; color: var(--ink-2); }
 .seg-btn.active { background: var(--card); color: var(--ink); border-color: var(--line-2); }
+/* Un segment qui ouvre le calendrier du navigateur : le champ couvre le mot, sans se voir */
+.seg-date { position: relative; cursor: pointer; }
+.seg-date input { position: absolute; inset: 0; width: 100%; height: 100%; min-width: 0; margin: 0; border: 0; opacity: 0; font-size: 16px; cursor: pointer; }
+.seg-date:has(:focus-visible) { outline: 2px solid var(--saf-600); outline-offset: 2px; }
 .day-chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .day-chip { width: 40px; height: 40px; border-radius: 7px; border: 1px solid var(--line-2); background: var(--card); font-size: var(--f-sm); font-weight: 600; color: var(--ink-3); }
 .day-chip.on { background: var(--ink); border-color: var(--ink); color: var(--cream); }
@@ -1526,7 +1530,6 @@ button.due-day.on { border-color: var(--c2); background: var(--c2); font-weight:
 .cal-glist a.btn { flex: none; }
 .cal-glist li .ic { margin-right: 6px; color: var(--green); }
 .cal-glist .cal-gnote { font-size: var(--f-sm); color: var(--ink-3); }
-.log-day { margin: 0 0 14px; font-weight: 600; }
 .pm-agenda { margin-top: 14px; }
 .share-report { margin-top: 12px; }
 

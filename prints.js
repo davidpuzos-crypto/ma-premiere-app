@@ -28,8 +28,9 @@ const NOT_LETTER = /[^\p{L}]+/gu;
 const NOT_DIGIT = /[^\p{N}]+/gu;
 const MARKS = /\p{M}+/gu;
 const WORD = /[\p{L}\p{N}]/u;
-// Fin de phrase : ponctuation forte, point-virgule ou deux-points, suivis d'un blanc
-const SENTENCE_END = /(?<=[.!?…;:])\s+/u;
+// Fin de phrase : ponctuation forte, point-virgule ou deux-points, suivis d'un blanc. Pas de regard en arrière dans l'expression :
+// un iPhone d'avant iOS 16.4 refuserait de lire ce fichier, et le site ne démarrerait pas.
+const SENTENCE_END = /([.!?…;:])\s+/gu;
 
 const LONG = 60;      // au-delà, une « phrase » sans ponctuation (liste, tableau) est redécoupée
 const PIECE_MIN = 12; // … en morceaux d'au moins douze mots, coupés à des mots qui ne dépendent que d'eux-mêmes
@@ -67,7 +68,7 @@ export function sentences(text) {
     if (n) out.push([sentencePrint(toks.join(' ')), n]);
   };
   for (const line of String(text || '').split(/[\r\n]+/)) {
-    for (const s of line.split(SENTENCE_END)) {
+    for (const s of line.replace(SENTENCE_END, '$1\n').split('\n')) {
       const toks = s.split(/\s+/).filter(Boolean);
       if (toks.length <= LONG) { push(toks); continue; }
       // Longue suite sans ponctuation : on coupe après les mots dont l'empreinte tombe sur un multiple de huit.

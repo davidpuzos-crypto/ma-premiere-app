@@ -139,14 +139,14 @@ function fold(w, at, exact = null) {
    ([a], [b]… collés au mot) et, en fin de document, le fil de chaque commentaire. On les retire : une remarque
    de la direction n'est pas une phrase retravaillée. Un appel de note placé après la ponctuation
    (« siècle.[12] La suite ») ne doit pas non plus souder deux phrases. */
-const COMMENT_CALL = /(?<=\S)\[[a-z]{1,2}\]/g;
+const COMMENT_CALL = /(\S)(?:\[[a-z]{1,2}\])+/g;
 const COMMENT_LINE = /^\[[a-z]{1,2}\].*$/gm;
 const NOTE_AFTER_STOP = /([.!?…;:»”"])\[\d{1,3}\](?=\s|$)/gm;
 
 /** Empreintes d'un texte brut. seg : 1 = compte pour le suivi (tout, tant que scopeReading n'a rien écarté). */
 export function textPrints(text) {
   const p = printer();
-  p.add(String(text || '').replace(/^\uFEFF/, '').replace(COMMENT_LINE, '').replace(COMMENT_CALL, '').replace(NOTE_AFTER_STOP, '$1'), 1);
+  p.add(String(text || '').replace(/^\uFEFF/, '').replace(COMMENT_LINE, '').replace(COMMENT_CALL, '$1').replace(NOTE_AFTER_STOP, '$1'), 1);
   return p.done();
 }
 
