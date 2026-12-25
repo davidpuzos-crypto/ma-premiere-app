@@ -816,7 +816,7 @@ async function begin(page, type, way) {
     assert.match(await page.textContent('#docxRows'), /3 → 2 p\./, 'chaque partie montre son ancien et son nouveau nombre de pages');
     await page.click('#docxApply');
     await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /synchronisé/.test(t.textContent)), null, { timeout: 15000 });
-    assert.match((await toasts(page)).join('|'), /these\.docx synchronisé : pages recomptées \(14 → 11\), -0,1 p\. aujourd'hui/);
+    assert.match((await toasts(page)).join('|'), /these\.docx synchronisé : pages recomptées \(14 → 11\), −0,1\sp\. aujourd'hui/);
     let d = await docOf(page, uid);
     assert.equal(written(d), 11, 'treize pages dans le document, onze hors pages liminaires et bibliographie');
     assert.equal(d.activity[TODAY], -0.11, '50 mots de moins, à 463 mots par page');
