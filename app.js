@@ -2456,7 +2456,7 @@ function renderWeek(today, live = 0) {
     const pause = pauseOn(state.pauses, k);
     const session = k >= today ? sessionOn(state, k) : null;
     const timed = past && writingSeconds(state, k) >= ACTIVE_SECONDS;     // une séance au chrono compte, même sans page de plus
-    const said = [...workBits(pages, rework, past ? cutOn(state, k) : 0), timed ? `${fmtDuration(Math.round(writingSeconds(state, k) / 60))} d'écriture` : '',
+    const said = [...workBits(pages, rework, past ? cutOn(state, k) : 0), timed ? `${fmtDuration(Math.floor(writingSeconds(state, k) / 60))} d'écriture` : '',
       kind ? kindName(kind.k) : '', joker ? 'joker' : '',
       pause ? (pause.from === pause.to && pause.kind === 'autre' ? 'pas de séance' : pauseName(pause.kind)) : '', session ? `séance à ${fmtHour(session.time)}` : ''].filter(Boolean);
     days.push({
@@ -4664,6 +4664,7 @@ const defis = createDefis({
   open: () => openAgenda(),
   showing: () => _view === 'agenda',
   writing: () => _view === 'write' && document.body.classList.contains('wr-open'),
+  home: () => _view === 'these' && state.chapters.length > 0,
   doc: () => trackedDoc(),
   pages: day => writtenOn(state, day),
   // Les pages d'une séance ; null quand sa journée en a reçu depuis qu'elle a fini (had : ce qu'elle comptait alors)

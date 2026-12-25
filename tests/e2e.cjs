@@ -10995,7 +10995,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     // On reprend : la suite compte
     await page.click('#wrChrono');
     await page.clock.runFor('05:00');
-    assert.equal((await text('#wrChrono')).replace(/ ·$/, ''), '15 min');
+    assert.equal(await text('#wrChrono'), 'Encore 45 min Pause', 'quinze minutes écrites sur une heure');
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });
@@ -11068,6 +11068,70 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  for (const tel of [false, true]) await test(`Chrono lancé depuis son texte, sans défi (${tel ? 'téléphone' : 'ordinateur'}) : on y reste, même avec un Google Doc suivi, et la fin se lit`, async () => {
+    const uid = `u_dfici${tel ? 'tel' : ''}`;
+    const { ctx, page, text, saved, says, clear } = await dfOpen(browser, uid, { tel, store: { [`users/${uid}/texts/c1`]: dfText },
+      plan: dfPlan({ sessionsOn: false, sessionMinutes: 15, writer: { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true } } }) });
+    await page.evaluate(() => window.openText('c1'));
+    await page.waitForFunction(() => /Metz/.test((document.querySelector('.wr-text') || {}).textContent || ''));
+    if (tel) {
+      assert.equal(await page.isVisible('#wrClock'), false, 'rien ne tourne : pas de bande');
+      await page.tap('#wrChap');
+      await page.tap('#wrPop >> text=/Lancer 15\\smin de chrono/');
+    } else {
+      assert.deepEqual([await text('#wrChrono'), flatLabel(await page.getAttribute('#wrChrono', 'title'))], ['Chrono', 'Lancer 15 min de chrono']);
+      await page.click('#wrChrono');
+    }
+    const clock = () => text(tel ? '#wrClock' : '#wrChrono');
+    assert.equal(await clock(), 'Encore 15 min Pause');
+    let d = await saved();
+    assert.deepEqual([d.chrono.where, d.chrono.goal, !!(d.daily || {}).on], ['ici', 900, false]);
+    if (tel) {
+      await page.tap('#wrChap');
+      assert.equal(await page.locator('#wrPop >> text=/chrono/i').count(), 0, 'la bande suffit : pas deux fois le même geste');
+      await page.tap('#wrChap');
+    }
+    await page.clock.runFor('04:00');
+    await (tel ? page.tap('#wrClockB') : page.click('#wrChrono'));
+    assert.match(await clock(), /^En pause, encore 1[12] min Reprendre$/);
+    await (tel ? page.tap('#wrClockB') : page.click('#wrChrono'));
+    await clear();
+    await page.clock.runFor('11:02');
+    await page.clock.runFor(5000);
+    assert.equal(flatLabel((await says())), '15 min d\'écriture : c\'est noté.', 'un seul message, et le temps de le lire');
+    if (tel) {
+      const [toast, line] = await page.evaluate(() => [document.querySelector('.toast'), document.querySelector('.wr-line')].map(e => e.getBoundingClientRect()).map(r => [r.top, r.bottom]));
+      assert.ok(toast[0] >= line[1], 'le message ne couvre pas la première ligne');
+      assert.equal(await page.isVisible('#wrClock'), false);
+    }
+    d = await saved();
+    assert.equal(d.chrono || null, null);
+    dfNear(dfTotal(d.time[DF_DAY]), 900, 'le temps noté');
+    // Le même nombre de minutes sur la case du tableau de bord et dans l'agenda
+    const week = flatLabel(await page.getAttribute(`#weekDays [onclick*="${DF_DAY}"]`, 'aria-label'));
+    await page.evaluate(() => window.setView('agenda'));
+    const min = t => (/(\d+) min d'écriture/.exec(t) || [])[1];
+    assert.ok(Number(min(week)) >= 14, week);
+    assert.equal(min(week), min(await text('#agDay')));
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+    if (tel) return;
+
+    // Qui suit un Google Doc et écrit un moment ici : le chrono lancé dans l'éditeur n'ouvre pas le document par-dessus
+    const g = await dfOpen(browser, 'u_dficidoc', { store: { 'users/u_dficidoc/texts/c1': dfText }, plan: dfPlan({ sessionsOn: false, sessionMinutes: 15,
+      writer: { store: 'account', dev: '', on: false, asked: true, typo: true, layout: {}, own: {} }, docFiles: { gdoc_essai: { name: 'Ma thèse', gdoc: '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789', at: '2026-12-15', inclWords: 3600, wpp: 300, scope: '' } } }) });
+    await g.ctx.route(u => u.hostname === 'docs.google.com', r => r.abort('failed'));
+    assert.equal(await g.page.isVisible('#tdWrite'), true, 'le document suivi');
+    await g.page.evaluate(() => window.openText('c1'));
+    await g.page.waitForFunction(() => /Metz/.test((document.querySelector('.wr-text') || {}).textContent || ''));
+    for (const [i, says] of [[0, 'Encore 15 min Pause'], [1, 'En pause, encore 15 min Reprendre'], [2, 'Encore 15 min Pause']]) {
+      await g.page.click('#wrChrono');
+      assert.equal(await g.text('#wrChrono'), says, `geste ${i + 1}`);
+    }
+    assert.deepEqual([g.ctx.pages().length, (await g.saved()).chrono.where], [1, 'ici']);
+    await g.ctx.close();
+  });
+
   await test('Écrire maintenant, sans aucun défi : une durée, un compte qui part de zéro, puis « Recommencer demain »', async () => {
     const uid = 'u_dfmaintenant';
     const o = await dfOpen(browser, uid, { tel: true, plan: dfPlan({ sessionsOn: false, sessionMinutes: 90, time: { [DF_DAY]: [28800, 29400] }, activity: { '2026-12-14': 1, '2026-12-15': 1 } }) });
@@ -11090,8 +11154,8 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual([d.chrono.goal, d.chrono.from, d.chrono.where, d.daily.on, d.sessionsOn], [1500, 600, 'ailleurs', false, false], 'aucun engagement pris en passant');
     await wait('10:00');
     await page.tap('.tabbar [data-view="these"]');
-    assert.deepEqual([await text('#chronoPill'), await text('#tdNextTxt')], ['10 min', 'Chrono en cours : 10 min sur 15 min']);
-    await page.tap('#chronoPill');
+    assert.deepEqual([await page.isVisible('#chronoPill'), await text('#tdNextTxt')], [false, 'Chrono en cours : encore 5 min'], 'le tableau de bord le dit une fois, sans pastille par-dessus');
+    await page.tap('#tdNext');
     // 3. Quinze minutes, et il s'arrête : c'est noté, et l'idée de recommencer vient à ce moment-là
     await wait('06:00');
     await page.waitForSelector('#dfHero.is-won');
@@ -11184,10 +11248,10 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const uid = tel ? 'u_dftel' : 'u_df';
     const { ctx, page, text, wait, saved, says, clear } = await dfOpen(browser, uid, { tel,
       plan: dfPlan({ writer: { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true } } }), store: { [`users/${uid}/texts/c1`]: dfText } });
-    // Au téléphone, le texte prend tout l'écran : on en sort par la flèche ; le chrono est sous le titre, et se met en pause dans son panneau
+    // Au téléphone, le texte prend tout l'écran : on en sort par la flèche ; le chrono a sa bande sous le titre, avec son bouton
     const tab = async v => { if (tel && await page.isVisible('#wrTop .wr-back')) await page.click('#wrTop .wr-back'); await page.click(tel ? `.tabbar [data-view="${v}"]` : `.side-views [data-view="${v}"]`); };
-    const clock = async () => (await text(tel ? '#wrChapC' : '#wrChrono')).replace(/^· /, '').replace(/^e(?=n pause)/, 'E');
-    const hold = async () => { if (!tel) return page.click('#wrChrono'); await page.click('#wrChap'); return page.click('#wrPop .wr-item[onclick*="clock"]'); };
+    const clock = () => text(tel ? '#wrClock' : '#wrChrono');
+    const hold = () => (tel ? page.tap('#wrClockB') : page.click('#wrChrono'));
 
     // 1. Rien n'est imposé : une ligne sur le tableau de bord, une durée à choisir sur la page, et le rendez-vous quotidien pour qui le demande
     assert.equal(await text('#tdNextTxt'), 'Prochaine séance aujourd\'hui à 9 h', 'ses séances sont réglées : on les rappelle, sans pousser');
@@ -11220,25 +11284,31 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.click('#dfHero >> text=Lancer le chrono');
     await page.waitForSelector('#wr:not(.hidden) .wr-text');
     await page.waitForFunction(() => /Metz/.test(document.querySelector('.wr-text').textContent));
-    assert.ok(await page.isVisible(tel ? '#wrChapC' : '#wrChrono'));
-    assert.equal(await page.isVisible('#chronoPill'), false, 'dans l\'éditeur, le chrono est avec le nombre de mots');
+    assert.equal(await page.isVisible('#wrClock'), tel);
+    assert.equal(await page.isVisible('#wrChrono'), !tel);
+    assert.equal(await page.isVisible('#chronoPill'), false, 'dans l\'éditeur, le chrono a déjà sa place');
+    if (tel) await page.tap('.ProseMirror p >> nth=0');
     await page.clock.runFor('20:01');                 // on écrit là, seconde après seconde : un saut de temps serait une mise en veille
-    assert.equal(await clock(), '20 min');
-    if (tel) assert.match(await text('.wr-chap-n'), /^\d+ mots · 20 min$/, 'les mots d\'abord : s\'il manque de la place, c\'est le temps qui est coupé');
-    assert.match((await page.title()).replace(/\u00A0/g, ' '), /^20 min sur 45 min · /);
+    assert.equal(await clock(), 'Encore 25 min Pause');
+    if (tel) assert.match(await text('.wr-chap-n'), /^\d+ mots · [\d,]+ pages?$/, 'les mots et les pages restent sous le titre');
+    assert.match((await page.title()).replace(/\u00A0/g, ' '), /^Encore 25 min · /);
     await hold();
-    assert.equal(await clock(), 'En pause, 20 min');
+    assert.equal(await clock(), 'En pause, encore 25 min Reprendre');
+    if (tel) assert.ok(await page.evaluate(() => document.activeElement.classList.contains('ProseMirror')), 'le clavier reste ouvert');
     await page.screenshot({ path: path.join(SHOTS, `63-01-editeur${tel ? '-tel' : ''}.png`) });
     await wait('05:00');
-    assert.equal(await clock(), 'En pause, 20 min', 'une pause ne compte pas');
+    assert.equal(await clock(), 'En pause, encore 25 min Reprendre', 'une pause ne compte pas');
     await hold();
     await wait('01:00');
-    assert.equal(await clock(), '21 min');
+    assert.equal(await clock(), 'Encore 24 min Pause');
 
-    // 3. Ailleurs sur le site : une pastille, et la ligne du tableau de bord
+    // 3. Ailleurs sur le site : la ligne du tableau de bord ; une pastille là où rien d'autre ne le dit
     await tab('these');
-    assert.equal(await text('#chronoPill'), '21 min');
-    assert.equal(await text('#tdNextTxt'), 'Chrono en cours : 21 min sur 45 min');
+    assert.deepEqual([await text('#tdNextTxt'), await page.isVisible('#chronoPill')], ['Chrono en cours : encore 24 min', false]);
+    await tab('write');
+    if (await page.isVisible('#wr')) await page.click('#wrTop .wr-back');
+    await page.waitForSelector('#wrLib:not(.hidden)');
+    assert.equal(await text('#chronoPill'), 'Encore 24 min');
     const over = await page.evaluate(() => { const a = document.getElementById('chronoPill').getBoundingClientRect(); return [...document.querySelectorAll('.tabbar')].filter(e => e.offsetParent !== null || getComputedStyle(e).position === 'fixed').filter(e => { const b = e.getBoundingClientRect(); return b.width && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; }).map(e => e.className); });
     assert.deepEqual(over, [], 'la pastille ne couvre ni le bouton + ni la barre du bas');
     await page.click('#chronoPill');
@@ -11333,8 +11403,8 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const daily = { on: true, since: '2026-12-10', where: 'ici', work: 0, rest: 0, sound: true, won: [] };
     o = await dfOpen(browser, uid, { at: `${DF_DAY}T09:30:00+01:00`, plan: dfPlan({ daily, chrono: { day: DF_DAY, at: nine, off: 0, goal: 3600, where: 'ici', work: 0, rest: 0, dev: 'autre' } }) });
     ({ page } = o);
-    assert.equal(await o.text('#chronoPill'), '30 min');
-    await page.click('#chronoPill');
+    assert.equal(await o.text('#tdNextTxt'), 'Chrono en cours : encore 30 min');
+    await page.click('#tdNext');
     await page.click('#dfHero >> text=Pause');
     assert.equal(await o.text('#dfHero .df-t'), 'En pause');
     await page.click('#dfHero >> text=Terminer');
@@ -11354,7 +11424,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.click('#dfHero >> text=Lancer le chrono');
     await o.wait('30:00');
     await page.evaluate(() => window.setView('these'));
-    await page.click('#chronoPill');
+    await page.click('#tdNext');
     assert.match(await o.text('#dfHero .df-s'), /^Cette soirée compte pour hier\./);
     await o.wait('31:00');
     d = await o.saved();
@@ -11527,10 +11597,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForSelector('#wr:not(.hidden) .wr-text');
     await wait('10:00');
     await tick(1500);
-    assert.match(await text(tel ? '#wrChapC' : '#wrChrono'), tel ? /^· encore 1[45] min/ : /^Encore 1[45] min/);
-    await tab('these');
+    assert.match(await text(tel ? '#wrClock' : '#wrChrono'), /^Encore 1[45] min Le salon$/);
+    await tab('promo');
     assert.match(await text('#chronoPill'), /^Encore 1[45] min$/);
+    await tab('these');
     assert.match(await text('#tdNextTxt'), /^Salon d'écriture : encore 1[45] min$/);
+    assert.equal(await page.isVisible('#chronoPill'), false);
     assert.equal(await page.isVisible('#tdPromo'), false, 'on y est déjà : pas une deuxième ligne pour le dire');
     await tab(tel ? 'agenda' : 'agenda');
     assert.deepEqual([await text('#dfHero .df-t'), await text('#dfHero .df-acts')], ['Salon d\'écriture', 'Revenir au salon Ouvrir mon texte']);

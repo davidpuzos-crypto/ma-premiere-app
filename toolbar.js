@@ -182,7 +182,7 @@ export function createToolbar(env) {
     // sélectionné : les mots le redeviennent, pour que la commande porte sur eux et sur rien d'autre.
     let held = null;
     top.addEventListener('pointerdown', () => { const v = pen(); held = v && !v.state.selection.empty ? { v, doc: v.state.doc, sel: v.state.selection } : null; }, true);
-    top.addEventListener('mousedown', e => { if (e.target.closest('button[data-tool], .wr-pop') && !e.target.closest('input')) e.preventDefault(); });
+    top.addEventListener('mousedown', e => { if (e.target.closest('button[data-tool], .wr-pop, .wr-clock') && !e.target.closest('input')) e.preventDefault(); });
     top.addEventListener('click', e => {
       const h = held;
       held = null;
