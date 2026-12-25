@@ -14,9 +14,8 @@
    l'état, l'enregistre et redessine ce qui en dépend (voir « ctx »).
 ============================================================ */
 import { todayKey, parseDay, addDays, frDate, slotOf, sessionOn, pauseOn, jokerOn, likelyHour, clamp, SESSION_MIN, SESSION_MAX } from './core.js';
-import { WEEK, WD_NAMES, WD_LETTERS, fillBlock, fmtDuration, fmtHour, sayDays, sayWhen, sessionGroups, setSlots, setWritingDays, placeExtras, slotInputs } from './agenda.js';
+import { WEEK, WD_NAMES, WD_LETTERS, fillBlock, fmtDuration, fmtHour, sayDays, sayPart, sayWhen, sessionGroups, setSlots, setWritingDays, placeExtras, slotInputs } from './agenda.js';
 import { timeFit, timeTotal } from './live.js';
-import { sayPart } from './reponse.js';
 import {
   DAILY_CHOICES, WORK_CHOICES, REST_CHOICES, MILESTONES, cleanChrono, clockOf, secondsOn, settled, goalOf, wakeUp, weekOf,
   nextMilestone, fmtClock, roomSecs, reachedAt, dayOver,

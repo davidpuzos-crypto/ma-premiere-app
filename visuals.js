@@ -95,6 +95,17 @@ export function plantCaption(streak, wilted) {
   return `${days} : elle pousse.`;
 }
 
+/** Une araignée au bout de son fil : personne n'a touché à l'étagère depuis longtemps. */
+export function spiderSVG(length = 46) {
+  const y = length;
+  const legs = [[-7, -4, -11, -1], [-7, 0, -12, 3], [-6, 3, -10, 8], [7, -4, 11, -1], [7, 0, 12, 3], [6, 3, 10, 8]]
+    .map(([x1, y1, x2, y2]) => `<path d="M${10 + x1 * 0.4} ${y + y1 * 0.4}L${10 + x1} ${y + y1}L${10 + x2} ${y + y2}"/>`).join('');
+  return `<svg class="shelf-spider" viewBox="0 0 22 ${y + 12}" width="22" height="${y + 12}" aria-hidden="true">`
+    + `<path d="M10 0V${y - 4}" stroke="#44575A" stroke-width=".800" fill="none"/>`
+    + `<g fill="none" stroke="#16282A" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">${legs}</g>`
+    + `<ellipse cx="10" cy="${y}" rx="4" ry="4.600" fill="#16282A"/><circle cx="10" cy="${y - 5}" r="2.400" fill="#16282A"/></svg>`;
+}
+
 /* ---------- L'étagère ---------- */
 
 /** Épaisseur d'un livre (px) d'après son objectif de pages : de 30 à 88. */
@@ -185,13 +196,14 @@ export function shareShelfHTML(books, { width = 900, height = 190, plant = '' } 
 /* ---------- La semaine ---------- */
 
 /**
- * days : [{ k, letter, pages, level, icon, today, plan, label }], du lundi au dimanche
- *   level : 0 à 4, le ton de la case ; icon : ce qui remplace un nombre de pages ; plan : une séance est prévue
+ * days : [{ k, letter, pages, level, icon, today, plan, miss, label }], du lundi au dimanche
+ *   level : 0 à 4, le ton de la case, le même que dans l'agenda ; icon : ce qui remplace un nombre de pages
+ *   plan : une séance est prévue ; miss : un jour d'écriture passé, sans rien
  * Les mêmes cases que dans l'agenda. Chacune y mène : le jour touché s'ouvre dans le calendrier.
  */
 export function weekDaysHTML(days) {
   return `<div class="wk" role="group" aria-label="Les jours de cette semaine">` + days.map(d => {
-    const cls = ['wk-c', d.level > 0 ? `l${d.level}` : d.plan ? 'plan' : '', d.today ? 'today' : ''].filter(Boolean).join(' ');
+    const cls = ['wk-c', d.level > 0 ? `l${d.level}` : d.plan ? 'plan' : d.miss ? 'miss' : '', d.today ? 'today' : ''].filter(Boolean).join(' ');
     const val = d.pages >= 0.05 ? fmtPages(d.pages) : d.icon ? `<svg class="ic" aria-hidden="true"><use href="#i-${d.icon}"/></svg>` : '';
     return `<button type="button" class="wk-day${d.today ? ' today' : ''}" onclick="openAgenda('${escHtml(d.k)}')" title="${escHtml(d.label)}" aria-label="${escHtml(d.label)}">`
       + `<span class="wk-l">${escHtml(d.letter)}</span><span class="${cls}">${val}</span></button>`;

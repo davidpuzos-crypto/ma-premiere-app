@@ -51,7 +51,7 @@ const ASSETS_TO_CACHE = [
   './methodes.js',
   './docx.js',
   './agenda.js',
-  './rendu.js', './reponse.js', './plan.js', './planedit.js', './parties.js', './passages.js',
+  './rendu.js', './plan.js', './planedit.js', './parties.js', './passages.js',
   './defis.js',
   './chrono.js',
   './projets.js',

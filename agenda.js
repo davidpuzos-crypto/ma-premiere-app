@@ -21,7 +21,6 @@ import {
 } from './core.js';
 import { buildICS, googleCalendarUrl, byDay } from './ics.js';
 import { shortHash } from './links.js';
-import { sayPart } from './reponse.js';
 
 const DURATIONS = [30, 45, 60, 90, 120, 180, 240];
 export const WD_NAMES = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
@@ -37,6 +36,12 @@ const pad = n => String(n).padStart(2, '0');
 
 /** « 1 h 30 », « 45 min ». */
 export const fmtDuration = m => (m >= 60 ? `${Math.floor(m / 60)}${NB}h${m % 60 ? NB + pad(m % 60) : ''}` : `${m}${NB}min`);
+/** Une part de travail, comme on la dirait : « une demi-page », « une page et demie », « 0,8 page ». */
+export function sayPart(n) {
+  const v = tenth(n);
+  return { 0.5: 'une demi-page', 1: 'une page', 1.5: 'une page et demie', 2: 'deux pages', 3: 'trois pages' }[v]
+    || `${v.toLocaleString('fr-FR', { maximumFractionDigits: 1 })}${NB}${v >= 2 ? 'pages' : 'page'}`;
+}
 /** « 9 h », « 14 h 30 ». */
 export const fmtHour = t => { const [h, mi] = t.split(':').map(Number); return `${h}${NB}h${mi ? NB + pad(mi) : ''}`; };
 const fmtMonth = m => cap(frDate(m + '-01', { month: 'long', year: 'numeric' }));

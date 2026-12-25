@@ -12,8 +12,8 @@
    au même point : la note du jour, la grille de bingo de la semaine.
    Module pur : aucun accès à la page.
 ============================================================ */
-import { workOf } from './work.js';
-import { NOTES, CAPTIONS, DAY_LINES, MILESTONES, PLAIN_MILESTONES, STREAKS, GHOSTS, BINGO, GRADE_STEPS, GRADES, IDEAS, PSEUDONYMS, RANKS } from './phrases.js';
+import { workOf, wordsFor } from './work.js';
+import { NOTES, CAPTIONS, DAY_LINES, MILESTONES, PLAIN_MILESTONES, STREAKS, PROGNOSIS, GHOSTS, BINGO, GRADE_STEPS, GRADES, IDEAS, PSEUDONYMS, RANKS } from './phrases.js';
 
 /* ============================================================
    À QUI L'ON PARLE, ET OÙ CETTE PERSONNE EN EST
@@ -138,9 +138,16 @@ export function gradeFor(pct, type = work) {
   return GRADES[workOf(type)][i];
 }
 
+/** Le grade suivant, avec les mots du type d'écrit : { min, name }, ou null au dernier. */
+export function nextGrade(pct, type = work) {
+  const min = GRADE_STEPS.find(m => m > pct);
+  return min === undefined ? null : { min, name: gradeFor(min, type) };
+}
+
 /* ============================================================
    LES PETITES PHRASES — sous l'objectif du jour, aux étapes clés
 ============================================================ */
+const WEEKDAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
 const THE = { these: 'La thèse', memoire: 'Le mémoire', rapport: 'Le rapport', livre: 'Le livre', autre: 'Le texte' };
 
 const ofDay = (list, day) => typo(at(list, dayNumber(day)));
@@ -148,19 +155,21 @@ const ofDay = (list, day) => typo(at(list, dayNumber(day)));
 /** Le moment ne se prête pas à la plaisanterie : du retard, une date passée, le retour d'une absence. */
 const quiet = () => moment.hard || moment.back;
 /** L'objectif du jour est atteint. */
-export const reachedLine = day => ['Objectif du jour atteint.', dayLine('reached', day)].filter(Boolean).join(' ');
+export const reachedLine = day => `Objectif du jour atteint. ${ofDay(from({ tous: DAY_LINES.reached }, work, 'toujours', moment.stage), day)}`;
 /** Les toutes premières pages. */
 export const firstLine = pages => (pages < 2 ? 'Première page écrite. C\'était la plus dure.' : 'Premières pages écrites. Les plus dures sont derrière vous.');
 
-/**
- * La petite phrase sous le bouton du jour. mood (reponse.js, todayWords) : 'reached' | 'relecture' | 'rest' | 'depart' ;
- * '' le reste du temps : la phrase du jour a tout dit. Jamais de trait d'esprit à côté d'un retard, ni au retour d'une absence (quiet).
- */
-export function dayLine(mood, day) {
-  if (quiet()) return '';
-  const pool = [DAY_LINES.tous, DAY_LINES[work]].map(book => book[mood] || [])
-    .flatMap(lines => (Array.isArray(lines) ? lines : pick(lines, ['toujours', moment.stage])));
-  return pool.length ? ofDay(pool, day).replace('{The}', THE[work]) : '';
+/** La ligne sous l'objectif du jour ; '' quand il n'y a rien à dire : la jauge suffit. day : aujourd'hui. */
+export function todayLine({ done, goal, restDay, idleDays, streak, hasDeadline, weekday, day }) {
+  const line = (list, n) => ofDay(list, day).replace('{n}', n).replace('{wd}', WEEKDAYS[weekday]).replace('{The}', THE[work]);
+  if (moment.stage === 'relecture') return line(DAY_LINES.relecture);          // tout est écrit : on ne demande plus de pages
+  if (done > 0 && done >= goal) return reachedLine(day);
+  if (restDay) return line(DAY_LINES.rest);
+  if (idleDays >= 14) return line(DAY_LINES.long, idleDays);
+  if (idleDays >= 4) return line(DAY_LINES.gone, idleDays);
+  if (streak >= 5) return line(DAY_LINES.streak, streak);
+  if (hasDeadline && !(done > 0)) return `Objectif calculé pour ${wordsFor(work).dl.keep}.`;
+  return moment.stage === 'depart' && !(done > 0) ? line(DAY_LINES.depart) : '';
 }
 
 /** La phrase d'un palier (25, 50, 75, 100 %), avec les mots du type d'écrit ; dite simplement quand le moment est difficile. */
@@ -174,6 +183,51 @@ export const ghostLines = () => (quiet() ? [] : GHOSTS.tous.concat(GHOSTS[work] 
 
 /** Dans le champ vide de la promo : de quoi lancer la conversation, selon l'étape. Une autre idée chaque jour. */
 export const postIdea = day => typo(at(IDEAS[moment.stage], dayNumber(day)));
+
+/* ============================================================
+   LE PRONOSTIC — la petite phrase qui commente la date de fin estimée
+============================================================ */
+/**
+ * Les registres qui conviennent à la situation.
+ * c : { status, basis, hasEnd, paused, margin, tight, daysToEnd, gainToday, velocity, trend }
+ *   status    'done' | 'overdue' | 'ontrack' | 'behind' | 'nopace' | 'none'
+ *   margin    jours d'avance (positif) ou de retard (négatif)
+ *   tight     on arrive avant l'échéance, mais en mordant sur le temps gardé pour relire
+ *   daysToEnd jours d'ici la fin estimée
+ *   trend     évolution du rythme en quatre semaines (pages par semaine), ou null
+ */
+export function prognosisMoods(c) {
+  if (c.status === 'done') return ['done'];
+  if (c.paused) return ['paused'];
+  if (c.basis === 'early') return ['early'];
+  if (!c.hasEnd) return ['none'];
+  // Le jour où l'on a écrit, on fête : pas de remarque sur le retard
+  const happy = c.gainToday > 0;
+  const moods = happy ? ['gain'] : [];
+  if (c.daysToEnd != null && c.daysToEnd <= 30) moods.push('soon');
+  if (c.status === 'ontrack') moods.push(c.margin >= 60 ? 'ahead_big' : c.margin > 0 ? 'ahead' : 'exact');
+  else if (!happy) {
+    if (c.status === 'overdue') moods.push('overdue');
+    else if (c.status === 'behind') moods.push(c.tight ? 'tight' : -c.margin <= 30 ? 'behind_small' : -c.margin <= 180 ? 'behind' : 'behind_far');
+    else moods.push(c.daysToEnd > 1095 ? 'far' : 'free');
+  }
+  if (c.trend != null && c.velocity > 0) {
+    const was = Math.max(0.1, c.velocity - c.trend);   // le rythme d'il y a quatre semaines
+    if (c.trend >= 0.3 && c.trend / was >= 0.15) moods.push('faster');
+    else if (!happy && c.trend <= -0.3 && c.trend / was <= -0.15) moods.push('slower');
+  }
+  return moods;
+}
+
+/** Les phrases possibles pour ces registres, avec les mots du type d'écrit. */
+export const prognosisPool = moods => moods.flatMap(m => from(PROGNOSIS, work, m)).map(typo);
+
+/** La phrase du jour pour cette situation : la même toute la journée, une autre demain. */
+export function prognosisLine(c, day) {
+  const moods = prognosisMoods(c);
+  const pool = prognosisPool(moods);
+  return pool.length ? at(deck(pool, ['fin', work, ...moods].join('-')), dayNumber(day)) : '';
+}
 
 /* ============================================================
    LE BINGO DE LA SEMAINE

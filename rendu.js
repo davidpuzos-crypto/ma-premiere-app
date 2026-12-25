@@ -3,7 +3,7 @@
    Trois réponses : quand rendre, combien de temps avant avoir tout écrit, quels jours on peut écrire.
    Le nombre de pages par jour d'écriture s'affiche à mesure, et reste visible pendant qu'on coche.
    Rien n'est enregistré avant le bouton « Enregistrer ».
-   Et « Voir mes options » : quand la date demande bien plus que ce qu'on écrit, trois façons d'y arriver.
+   Et « Voir mes options », quand la date demande bien plus que ce qu'on écrit : trois façons d'y arriver.
    Les calculs sont dans core.js (duePlan, toggleDay, waysOut), et testés.
 ============================================================ */
 import {
@@ -58,9 +58,8 @@ export function paceShift(was, now, days, fmt1) {
 /**
  * ctx, donné par app.js :
  *   state(), totals()   l'état en cours et ses pages ; words() : les mots du type d'écrit
- *   apply(fields, said, kept)  enregistre ces champs, redessine, et propose d'annuler ; kept : c'est une des options (waysOut)
- *                              Si le compte repart d'aujourd'hui et que cela efface un retard ou une avance, le message le dit
- *   aim(total)                 vise ce nombre de pages : ce qui reste à écrire se partage la différence
+ *   apply(fields, said) enregistre ces champs, redessine, et propose d'annuler
+ *   aim(total)          vise ce nombre de pages : ce qui reste à écrire se partage la différence
  *   ui                  esc, fmt1, typo, icon, toast, openModal, closeModal
  */
 export function createDue(ctx) {
@@ -71,7 +70,7 @@ export function createDue(ctx) {
   let month = '';            // mois du calendrier, 'AAAA-MM'
   let one = false;           // le calendrier est ouvert
   let exact = null;          // la date précise, si l'on passe au mois puis qu'on revient
-  let kept = false;          // la date ouverte vient des options : on la juge sur ce qui s'écrira ensuite
+  let same = true;           // rien n'a encore été changé dans cette fenêtre
 
   /** Une copie des réglages : on peut tout essayer, rien ne bouge avant « Enregistrer ». */
   function take() {
@@ -85,7 +84,7 @@ export function createDue(ctx) {
     d.marginDays = suggested();
     month = monthOf(todayKey());
     one = false;
-    kept = false;
+    same = true;
   }
 
   const left = () => (d.deadline ? diffDays(todayKey(), d.deadline) : 0);
@@ -182,6 +181,9 @@ export function createDue(ctx) {
         : `${p.tip.margin === 0 ? 'Écrire jusqu\'au dernier jour' : `Avoir tout écrit ${sayMargin(p.tip.margin)}`} : ${fmt1(p.tip.perDay)} par jour`))}</button></p>`
         : `<p class="due-tip">${esc(typo('C\'est beaucoup pour une journée : visez moins de pages, ou demandez un délai.'))}</p>`;
     }
+    // La date déjà enregistrée demande plus que ce que l'on écrit : les autres façons d'y arriver sont à un geste
+    const w = same ? waysOut(ctx.state(), ctx.totals(), todayKey()) : null;
+    if (w && w.real > 0 && (w.later || w.fewer)) html += `<p class="due-tip">${esc(typo(sayReal(w)))} <button type="button" class="link-btn" data-du="ways">Voir mes options</button></p>`;
     return html;
   }
 
@@ -245,11 +247,13 @@ export function createDue(ctx) {
       else { d.marginDays = tip.margin; mine = true; }
       render();
     },
+    ways: () => { closeModal('dueModal'); options(); },
     save: () => save(),
   };
 
   function onSet(e) {
     const what = e.target.dataset.duSet;
+    same = false;
     if (what === 'date') {
       const v = e.target.value;
       if (v && (!isDayKey(v) || v < '1900')) return;            // l'année est en cours de frappe
@@ -280,13 +284,15 @@ export function createDue(ctx) {
       deadline: d.deadline, deadlineMonth: d.deadlineMonth, marginDays: mine ? d.marginDays : s.marginDays, marginSet: mine || s.marginSet, dailyGoal: null,
       writingDays: next.writingDays, daysFrom: next.daysFrom, slots: next.slots, sessionTime: next.sessionTime, sessionMinutes: next.sessionMinutes,
       pauses: next.pauses, extraDays: next.extraDays, sessions: next.sessions,
-    }, n ? `C'est noté : ${n} ${rest}.` : `${ctx.words().dl.saved}.`, kept);
+    }, n ? `C'est noté : ${n} ${rest}.` : `${ctx.words().dl.saved}.`);
   }
 
   /* ---------- « Voir mes options » ---------- */
 
   let ways = null;
   const perWeek = n => `${fmt1(n)}${NB}page${Math.round(n * 10) / 10 >= 2 ? 's' : ''} par semaine`;
+  /** Ce que l'on écrit, sans le juger. */
+  const sayReal = ({ real, sure }) => (!(real > 0) ? '' : sure ? `Vous écrivez ${perWeek(real)} en ce moment.` : `Jusqu'ici, vous écrivez ${perWeek(real)} en moyenne.`);
   const sayDue = (k, byMonth) => (byMonth ? sayDate(k, todayKey(), true) : `le ${sayDate(k, todayKey())}`);
 
   /** Garder la date, rendre plus tard, viser moins de pages : la même mesure partout, pour comparer d'un coup d'œil. */
@@ -295,8 +301,8 @@ export function createDue(ctx) {
     const totals = ctx.totals();
     ways = waysOut(s, totals, todayKey());
     if (!ways) { open(); return; }
-    const { keep, later, fewer, real, sure } = ways;
-    $('waysSub').textContent = typo(!(real > 0) ? '' : sure ? `Vous écrivez ${perWeek(real)} en ce moment.` : `Jusqu'ici, vous écrivez ${perWeek(real)} en moyenne.`);
+    const { keep, later, fewer } = ways;
+    $('waysSub').textContent = typo(sayReal(ways));
     fillBlock($('waysList'), [
       ['keep', `Garder ${sayDue(s.deadline, s.deadlineMonth)}`, keep],
       later && ['later', `Finir en ${sayDue(later.deadline, true)}`, later],
@@ -306,13 +312,12 @@ export function createDue(ctx) {
   }
 
   const TAKE = {
-    keep: s => ctx.apply({ dailyGoal: null }, `On garde ${sayDue(s.deadline, s.deadlineMonth)}.`, true),
+    keep: s => ctx.apply({ dailyGoal: null }, `On garde ${sayDue(s.deadline, s.deadlineMonth)}.`),
     // Une date de rendu ne se décide pas toujours seul : elle est proposée, et c'est « Enregistrer » qui la prend
     later: () => {
       take();
       setDate(ways.later.deadline, true);
       d.byMonth = true;
-      kept = true;
       render(true);
       openModal('dueModal');
     },
@@ -327,7 +332,9 @@ export function createDue(ctx) {
 
   $('dueModal').addEventListener('click', e => {
     const b = e.target.closest('[data-du]');
-    if (b && DO[b.dataset.du]) DO[b.dataset.du](b.dataset.v);
+    if (!b || !DO[b.dataset.du]) return;
+    if (['mode', 'wd', 'day', 'tip'].includes(b.dataset.du)) same = false;
+    DO[b.dataset.du](b.dataset.v);
   });
   $('dueModal').addEventListener('change', onSet);
   $('waysModal').addEventListener('click', e => {
@@ -337,5 +344,5 @@ export function createDue(ctx) {
     TAKE[b.dataset.way](ctx.state());
   });
 
-  return { open, options };
+  return { open };
 }
