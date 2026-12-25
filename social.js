@@ -253,7 +253,7 @@ async function pool(items, size, fn) {
  *      arrayUnion, arrayRemove, getCountFromServer, FieldPath, Timestamp)
  * db : la base ; uid() : l'identifiant du compte connecté (ou null)
  */
-export function createSocial({ fs: F, db, uid }) {
+export function createSocial({ fs: F, db, uid, api = null }) {
   let offset = 0;          // écart entre l'horloge de l'appareil et celle du serveur, quand il a fallu le mesurer
   let mine = cleanMine({});
   let mineOf = null;       // à qui appartient « mine »
@@ -373,14 +373,16 @@ export function createSocial({ fs: F, db, uid }) {
   /** Les publications « Séance » depuis « since » : les salons du moment en font partie. */
   const recent = (since, narrow = !tagFallback) => [...(narrow ? [F.where('tag', '==', 'seance')] : []), F.orderBy(F.documentId()), F.endAt(postIdAt(since, 'zzzzzzzz'))];
   const roomsIn = list => list.filter(p => p.room && p.room.type === 'now');
-  /** Les salons commencés depuis « since ». Une lecture par séance racontée ou commencée depuis, une seule s'il n'y a rien. */
-  async function sessions(since) {
+  /** Les séances racontées ou commencées depuis « since » : une lecture chacune, une seule s'il n'y a rien. */
+  async function sittings(since) {
     if (!tagFallback) {
-      try { return roomsIn((await page(recent(since), 20)).posts); }
+      try { return (await page(recent(since), 20)).posts; }
       catch (e) { if (!e || e.code !== 'failed-precondition') throw e; tagFallback = true; }
     }
-    return roomsIn((await page(recent(since), 40)).posts);
+    return (await page(recent(since), 40)).posts;
   }
+  /** Les salons commencés depuis « since ». */
+  const sessions = async since => roomsIn(await sittings(since));
   /** La même chose en direct. on : { rooms(liste), error(e) }. Rend la fonction qui arrête l'écoute. */
   function watchSessions(since, on) {
     let alive = true, stop = () => {};
@@ -435,7 +437,7 @@ export function createSocial({ fs: F, db, uid }) {
    */
   function watchCams(post, on) {
     let alive = true;
-    const stop = F.onSnapshot(F.query(F.collection(db, 'posts', post, 'cams'), F.limit(CAMS)), { includeMetadataChanges: true }, s => {
+    const stop = F.onSnapshot(F.query(F.collection(db, 'posts', post, 'cams'), F.orderBy('at'), F.limit(CAMS)), { includeMetadataChanges: true }, s => {
       if (!alive || s.metadata.fromCache) return;
       const list = [];
       s.forEach(d => { const x = d.data() || {}; if (UID.test(d.id) && millis(x.at)) list.push({ uid: d.id, at: millis(x.at), n: String(x.n) }); });
@@ -470,8 +472,8 @@ export function createSocial({ fs: F, db, uid }) {
     return {
       enter: n => F.runTransaction(db, async t => { t.set(camRef(post, id), { at: F.serverTimestamp(), n, y: 18, ...word }); }),
       leave: () => leaveCam(post, id),
-      send: (to, kind, { s, n, m, k }) => F.setDoc(mailRef(post, to, `${id}_${kind}`), { s, n, m, k }),
-      unsend: to => Promise.all(['o', 'a'].map(kind => F.deleteDoc(mailRef(post, to, `${id}_${kind}`)))),
+      send: (to, kind, { s, n, m, k }) => F.setDoc(mailRef(post, to, `${id}_${kind}`), { s, n, m, k, at: F.serverTimestamp() }),
+      unsend: to => unsend(post, id, to),
       take: (from, kind) => F.deleteDoc(mailRef(post, id, `${from}_${kind}`)),
       drop: (who, n) => F.runTransaction(db, async t => {
         const s = await t.get(camRef(post, who));
@@ -491,22 +493,46 @@ export function createSocial({ fs: F, db, uid }) {
       },
     };
   }
-  /** Ma carte s'en va, puis le courrier que je n'ai pas lu. */
+  /** Ce que j'ai laissé dans la boîte de quelqu'un, et qui n'a pas été lu. */
+  const unsend = (post, id, to) => Promise.all(['o', 'a'].map(kind => F.deleteDoc(mailRef(post, to, `${id}_${kind}`))));
+  /** Ma carte s'en va, puis le courrier que je n'ai pas lu. La marque de la modération, elle, reste (les règles la gardent). */
   async function leaveCam(post, id) {
-    await F.deleteDoc(camRef(post, id));
+    await F.deleteDoc(camRef(post, id)).catch(e => { if (!e || e.code !== 'permission-denied') throw e; });
     const left = [];
     (await F.getDocs(mailbox(post, id))).forEach(d => left.push(d.id));
     await pool(left, 4, x => F.deleteDoc(mailRef(post, id, x)));
   }
-  /** Au retour, après une page fermée d'un coup : ma carte d'alors, si c'est bien elle (et pas celle de mon autre appareil). */
-  async function tidyCam(post, n) {
+  /**
+   * Au retour, après une page fermée d'un coup : ma carte d'alors, si c'est bien elle (et pas celle de mon autre appareil),
+   * mon courrier, même si quelqu'un a déjà retiré ma carte, et ce que j'avais écrit aux autres (to). Une adresse IP y est peut-être.
+   */
+  async function tidyCam(post, n, to = []) {
     const id = me();
     if (!isPostId(post) || !id) return;
-    const s = await F.getDocFromServer(camRef(post, id));
-    if (s.exists() && s.data().n === n) await leaveCam(post, id);
+    let other = false;
+    try { const s = await F.getDocFromServer(camRef(post, id)); other = s.exists() && !s.data().off && s.data().n !== n; }
+    catch (e) { if (!e || e.code !== 'permission-denied') throw e; }       // les caméras sont fermées : je range quand même ce qui est à moi
+    if (!other) await leaveCam(post, id);
+    await pool(to.filter(u => UID.test(u) && u !== id), 4, u => unsend(post, id, u));
   }
-  /** Modération : coupe la caméra de quelqu'un. */
-  const cutCam = (post, who) => F.deleteDoc(camRef(post, who));
+  /**
+   * La page se ferme, et ce qui part d'habitude n'en a plus le temps : ma carte et mes messages (to) s'effacent par un envoi
+   * qui lui survit. api : où écrire à la base ; pass : le jeton de mon compte, pris d'avance.
+   */
+  function farewellCam(post, to, pass) {
+    const id = me();
+    if (!api || !pass || !id) return;
+    const name = r => `${api.root}/${r.path}`;
+    const writes = [camRef(post, id), ...to.flatMap(u => ['o', 'a'].map(kind => mailRef(post, u, `${id}_${kind}`)))].map(r => ({ delete: name(r) }));
+    fetch(`${api.url}/${api.root}:commit`, { method: 'POST', keepalive: true, headers: { Authorization: `Bearer ${pass}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ writes }) }).catch(() => { /* rangé à la prochaine visite */ });
+  }
+  /** Modération : coupe la caméra de quelqu'un, qui ne la rallume pas dans ce salon. */
+  const cutCam = (post, who) => F.setDoc(camRef(post, who), { off: true });
+  const uncutCam = (post, who) => F.deleteDoc(camRef(post, who));
+  /** La modération a-t-elle coupé la mienne dans ce salon ? */
+  const camBarred = async post => { const s = await F.getDocFromServer(camRef(post, me())); return s.exists() && s.data().off === true; };
+  /** Une personne exclue : sa caméra s'éteint dans tous les salons où elle pourrait encore être allumée. */
+  async function cutCams(who) { await pool((await sittings(now() - 3 * 3600000)).filter(p => p.tag === 'seance'), 4, p => F.deleteDoc(camRef(p.id, who))); }
 
   /* ---------- Qui est en ligne : entre membres qui l'ont choisi ---------- */
 
@@ -913,7 +939,7 @@ export function createSocial({ fs: F, db, uid }) {
     probe, loadMine, state: myState, acceptCharter, saveBio,
     feed, feedOf, getPost, publish, replies, lastReply, watch, reply, removeReply, removePost, react,
     sessions, watchSessions, rdvs, keepRdv, syncClock, saveOnline, saveQuiet, beat, online,
-    acceptCam, watchCams, oldWord, camBox, tidyCam, cutCam,
+    acceptCam, watchCams, oldWord, camBox, tidyCam, farewellCam, cutCam, uncutCam, cutCams, camBarred,
     follow, unfollow, followerCount, mute, unmute,
     activity, markSeen, sawTalk,
     report, isAdmin, reports, dismissReport, ban, unban, removePostsOf,

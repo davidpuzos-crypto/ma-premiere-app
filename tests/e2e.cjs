@@ -12440,15 +12440,34 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       await o.feed(); await o.join();
       const all = changes => o.page.evaluate(c => window.__fbStore.remoteAll(c), changes);
       await o.page.waitForFunction(() => /se voient travailler/.test(document.getElementById('camLine').textContent));
-      assert.match(await line(o), /^Plan Bis.* se voient travailler\. Les six places sont prises\. Vous restez dans la discussion\.$/);
-      assert.deepEqual([await o.page.locator('#camLine button').count(), await o.faces('#camGrid')], [0, []]);
+      assert.match(await line(o), /^Plan Bis.* se voient travailler\. Les six places sont prises\. Vous restez dans la discussion\. Modérer$/);
+      assert.deepEqual([await o.page.locator('#camLine [data-cam="light"]').count(), await o.faces('#camGrid')], [0, []]);
       await all(Object.fromEntries(six.slice(2).map(u => [`${room}/cams/${u}`, null])));
       await o.page.waitForSelector('#camLine >> text=Allumer ma caméra');
       assert.match(await line(o), /^Plan Bis et Marge Large se voient travailler\. Facultatif/);
 
+      // La modération a coupé la mienne dans ce salon : on le dit avant de rien demander, et l'on peut réessayer si elle revient dessus
+      await all({ [`${room}/cams/a1`]: { off: true } });
+      await o.page.click('#camLine >> text=Allumer ma caméra');
+      await o.page.waitForSelector('#camLine >> text=La modération a coupé votre caméra dans ce salon.');
+      assert.deepEqual([await o.page.isVisible('#camModal'), await o.page.evaluate(() => window.__vu.asked)], [false, []]);
+      await o.page.click('#camLine >> text=Réessayer');
+      await o.page.waitForSelector('#camLine >> text=La modération a coupé votre caméra dans ce salon.');
+      await all({ [`${room}/cams/a1`]: null });
+      // Elle-même n'a pas à se montrer pour couper une caméra
+      await o.page.click('#camLine >> text=Modérer');
+      assert.deepEqual(await o.page.$$eval('#camBody .cm-item', els => els.map(e => e.textContent.trim())), ['Couper la caméra de Plan Bis', 'Couper la caméra de Marge Large']);
+      await o.page.click('#camBody >> text=Couper la caméra de Plan Bis');
+      await toastSeen(o.page, /La caméra de Plan Bis est coupée\./);
+      assert.deepEqual(await o.page.evaluate(r => window.__fbStore.get(`${r}/cams/b1`), room), { off: true });
+      assert.match(await line(o), /^Marge Large a allumé sa caméra\. La modération/);
+      await o.page.click('.toast >> text=Annuler');
+      await o.page.waitForFunction(r => !window.__fbStore.get(`${r}/cams/b1`), room);
+      await all(card('b1', 180000));                                    // arrivé avant Marge Large : il garde sa place
+
       // 4. La caméra refusée : une phrase, et de quoi réessayer
       await o.page.evaluate(() => { const m = navigator.mediaDevices, ask = m.getUserMedia; m.getUserMedia = () => { m.getUserMedia = ask; return Promise.reject(new DOMException('', 'NotAllowedError')); }; });
-      await o.page.click('#camLine >> text=Allumer ma caméra');
+      await o.page.click('#camLine >> text=Réessayer');
       await o.page.check('#camOk');
       await o.page.click('#camModal >> text=Voir mon image');
       await o.page.waitForSelector('#camBody >> text=l\'autoriser dans les réglages du site');
@@ -12470,7 +12489,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       await o.page.click('#camGrid button[title="Marge Large"]');
       await o.page.click('#camBody >> text=Couper sa caméra');
       await toastSeen(o.page, /La caméra de Marge Large est coupée\./);
-      assert.deepEqual([await o.cards(), await o.faces('#camGrid')], [['a1', 'b1'], ['Vous']]);
+      assert.deepEqual([await o.page.evaluate(r => window.__fbStore.get(`${r}/cams/b2`), room), await o.faces('#camGrid')], [{ off: true }, ['Vous']]);
+      // Une fiche ouverte par-dessus le salon cache « Couper » : le témoin prend le relais, et s'en va avec elle
+      await o.page.evaluate(() => openModal('fellowModal'));
+      await o.page.waitForSelector('#camDock:not(.hidden) >> text=Couper', { timeout: 900 });
+      await o.page.evaluate(() => closeModal('fellowModal'));
+      await o.page.waitForSelector('#camDock.hidden', { state: 'attached', timeout: 1500 });
       // Et si c'est la mienne : elle s'éteint, on le dit, et elle ne se rallume pas toute seule
       await all({ [`${room}/cams/a1`]: null });
       await o.page.waitForFunction(() => /Votre caméra s'est coupée\./.test(document.getElementById('camLine').textContent));
@@ -12478,8 +12502,17 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       await o.page.waitForTimeout(1500);
       assert.equal(await o.lit(), 0);
 
-      // 6. Je la rallume moi-même, je vais écrire ; à la fin du chrono, elle se coupe et rien ne reste
+      // La modération, pour de bon : « Rallumer » ne se propose pas, et elle ne se rallume que si la marque s'en va
       await o.page.click('#camLine >> text=Rallumer');
+      await o.page.click('#camModal [data-cam="appear"]:not(:disabled)');
+      await o.sees('#camGrid', 'Vous');
+      await all({ [`${room}/cams/a1`]: { off: true } });
+      await o.page.waitForSelector('#camLine >> text=La modération a coupé votre caméra dans ce salon.');
+      assert.deepEqual([await o.lit(), await o.page.locator('#camLine >> text=Rallumer').count()], [0, 0]);
+      await all({ [`${room}/cams/a1`]: null });
+
+      // 6. Je la rallume moi-même, je vais écrire ; à la fin du chrono, elle se coupe et rien ne reste
+      await o.page.click('#camLine >> text=Réessayer');
       await o.page.click('#camModal [data-cam="appear"]:not(:disabled)');
       await o.sees('#camGrid', 'Vous');
       await o.page.click('#talkModal .modal-x');

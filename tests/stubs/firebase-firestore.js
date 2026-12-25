@@ -239,12 +239,18 @@ function allowed(op, env) {
       const fromMe = parts[5] === uid + '_o' || parts[5] === uid + '_a';
       if (read) return parts[3] === uid;
       if (op.kind === 'delete') return parts[3] === uid || fromMe;
-      return fromMe && parts[3] !== uid && typeof op.after.s === 'string' && op.after.s.length <= 20000 && !!card(uid) && !!card(parts[3]);
+      return fromMe && parts[3] !== uid && member() && open && ms(op.after.at) === env.now && (!op.before || ms(op.before.at) < env.now - 3000)
+        && typeof op.after.s === 'string' && op.after.s.length <= 20000 && !!card(uid) && !!card(parts[3]);
     }
     if (read) return member() && open && (op.kind === 'get' || op.limit <= 8);
-    if (op.kind === 'delete') return parts[3] === uid || admin() || (!!uid && !!card(uid) && !!op.before && env.now > ms(op.before.at) + 20000);
+    const mark = !!op.before && 'off' in op.before;                   // la modération a coupé cette caméra
+    if (op.kind === 'delete') {
+      const call = env.before(`posts/${parts[1]}/cams/${parts[3]}/mail/${uid}_o`);
+      return (parts[3] === uid && !mark) || admin() || (member() && !!card(uid) && !!call && ms(call.at) < env.now - 10000);
+    }
     const d = op.after, room = env.before('posts/' + parts[1]), word = env.before(`posts/${d.p}${d.c ? '/comments/' + d.c : ''}`);
-    return parts[3] === uid && member() && open && Object.keys(d).every(k => ['at', 'n', 'y', 'p', 'c'].includes(k)) && ms(d.at) === env.now && /^[a-z0-9]{8}$/.test(d.n) && d.y === 18
+    if (admin() && Object.keys(d).length === 1 && d.off === true) return true;
+    return parts[3] === uid && !mark && member() && open && !!room && (room.uid === uid || (room.r || {})[uid] === 'c') && Object.keys(d).every(k => ['at', 'n', 'y', 'p', 'c'].includes(k)) && ms(d.at) === env.now && /^[a-z0-9]{8}$/.test(d.n) && d.y === 18
       && !!room && room.tag === 'seance' && ms(room.at) > env.now - 3 * 3600000 && !!word && word.uid === uid && ms(word.at) < env.now - 86400000;
   }
   if (parts[0] === 'admins') return op.kind === 'get' && parts[1] === uid;
