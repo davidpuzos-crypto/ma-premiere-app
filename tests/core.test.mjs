@@ -3795,7 +3795,7 @@ console.log('core.js : corriger juste, compter une fois OK');
   assert.deepEqual(says(see({ pauses: [{ from: '2027-01-11', to: '2027-01-17', kind: 'stage' }] }, 20, 80, 'Stage')), ['pause', 'En pause jusqu\'au 17 janvier.', 'Stage : rien n\'est attendu d\'ici là, et votre série est gardée.', '', false]);
   assert.deepEqual(says(see({ deadline: '2027-01-10' })), ['past', 'La date du 10 janvier est passée.', 'Une autre date, et on repart.', 'Choisir une autre date', false]);
   assert.equal(see({ deadline: '2027-01-17', marginDays: 0, writingDays: [1] }).go, 'Choisir mes jours');
-  assert.equal(see({}, 0, 0).main, 'Votre plan est posé.');
+  assert.deepEqual([see({}, 0, 0).main, see({}, 0, 0).go], ['Votre plan est posé.', 'Donner mon objectif']);
   // Sans date : une invitation, puis une estimation dite en gros
   assert.deepEqual(says(see({ deadline: null })), ['nodate', 'C\'est parti.', 'Donnez votre date de rendu, et le Journal vous dira chaque jour si vous êtes à l\'heure.', 'Donner ma date', false]);
   const weekly = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [C.addDays(today, -3 - 7 * i), 1]));

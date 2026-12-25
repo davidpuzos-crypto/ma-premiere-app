@@ -8618,6 +8618,39 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await o.ctx.close();
   });
 
+  await test('Plan sans pages prévues : l\'objectif se donne d\'un geste, et rien ne dit « sur 0 », ni à l\'écran ni dans « Mon bilan »', async () => {
+    const uid = 'u_sanspages';
+    const plan = dfPlan({ deadline: '2027-06-30', sessionsOn: false, activity: { '2026-12-10': 2 } });
+    plan.chapters.forEach((c, i) => { c.targetPages = 0; c.writtenPages = i ? 0 : 2; c.subsections = []; });
+    const o = await dfOpen(browser, uid, { tel: true, plan });
+    const { page, text } = o;
+    const zero = async (sel, what) => assert.doesNotMatch(await text(sel), /sur 0\b|\b0 %|0 sur/, what);
+    assert.deepEqual([await text('#heroSay'), await text('#heroGo')], ['Votre plan est posé.', 'Donner mon objectif']);
+    assert.match(await text('.hero-count'), /^2 pages écrites$/);
+    await zero('#hero', 'tableau de bord');
+    // « Mon bilan », à lire, à copier et sur papier
+    await page.evaluate(() => window.openReport());
+    await page.waitForSelector('#bilanModal:not(.hidden) .rp-parts');
+    await zero('#bilanBody', 'bilan');
+    assert.match(await text('#bilanBody .rp-parts li'), /2 pages En cours$/);
+    assert.doesNotMatch(await page.evaluate(() => { window.print = () => {}; window.printReport(); return document.getElementById('printReport').textContent; }), /sur 0\b|\b0 %/, 'sur papier');
+    await page.click('#bilanModal .modal-actions >> text=Fermer').catch(() => page.keyboard.press('Escape'));
+    await page.waitForSelector('#bilanModal', { state: 'hidden' });
+    // Le bouton demande le total, le partage entre les parties, et la réponse vient
+    await page.tap('#heroGo');
+    await page.waitForSelector('#totalModal:not(.hidden)');
+    assert.equal(await page.inputValue('#totalInput'), '', 'le champ est vide, pas à zéro');
+    await page.fill('#totalInput', '60');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#totalModal', { state: 'hidden' });
+    const d = await o.saved();
+    assert.equal(d.chapters.reduce((n, c) => n + c.targetPages, 0), 60);
+    assert.match(await text('.hero-count'), /^2 pages écrites sur 60 ?encore 58$/);
+    assert.notEqual(await text('#heroSay'), 'Votre plan est posé.');
+    assert.deepEqual(page._errors, []);
+    await o.ctx.close();
+  });
+
   await test('Petits téléphones : le bouton du jour se voit sans défiler, ne bouge pas quand on le touche ; l\'aide et le raccourci mènent au défi', async () => {
     for (const [width, height] of [[375, 553], [320, 568]]) {
       const uid = `u_petit${width}`;

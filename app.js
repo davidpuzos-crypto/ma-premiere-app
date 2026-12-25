@@ -1806,6 +1806,8 @@ function renderCount(progress, { total, written }) {
   setText('sWritten', fmt1(written));
   setText('sWrittenLbl', writtenLabel(written));
   setText('sTotal', fmt1(total));
+  showIf('sOf', total > 0);           // un plan sans pages prévues : ni « sur 0 », ni « 0 % »
+  showIf('heroLevel', total > 0);
   setText('sLeft', left > 0 ? `encore ${fmt1(left)}` : '');
   setText('gaugePct', `${progress}\u00A0%`);
   const fill = document.getElementById('gaugeFill');
@@ -3668,7 +3670,7 @@ function askTotal(chId = '') {
   _totalFor = ch ? ch.id : '';
   setText('totalTitle', ch ? typo(`Combien de pages pour « ${trunc(ch.title, 60)} » ?`) : 'Combien de pages en tout\u00A0?');
   setText('totalHint', ch ? 'À peu près suffit. Ses sous-parties se partagent la différence.' : 'À peu près suffit. Vos chapitres se partagent la différence.');
-  document.getElementById('totalInput').value = String(Math.round(ch ? chapterStats(ch).tP : totalPages()));
+  document.getElementById('totalInput').value = String(Math.round(ch ? chapterStats(ch).tP : totalPages()) || '');
   openModal('totalModal');
   document.getElementById('totalInput').select();
 }
@@ -4167,8 +4169,12 @@ function restartCourse(kept, again = false) {
   if (course) state.route = { ...course.route, kept, again: !!again };
 }
 function openDue() { if (requireReady()) due.open(); }
-/** Le bouton de la réponse : les options quand la date ne suffira pas, sinon la date et les jours. */
-function heroGo() { if (requireReady()) (_answer && _answer.go === OPTIONS ? due.options : due.open)(); }
+/** Le bouton de la réponse : les options quand la date ne suffira pas, l'objectif total s'il n'y en a pas, sinon la date et les jours. */
+function heroGo() {
+  if (!requireReady()) return;
+  if (_answer && _answer.is === 'empty') askTotal();
+  else (_answer && _answer.go === OPTIONS ? due.options : due.open)();
+}
 
 /* ============================================================
    PROJETS — les onglets du tableau de bord et la fenêtre « Mes projets » (projets.js)
@@ -7778,7 +7784,7 @@ function reportFacts() {
       const ago = ch.review === 'sent' && ch.reviewDate ? Math.max(0, diffDays(ch.reviewDate, today)) : 0;
       return {
         title: ch.title, written: st.wP, target: st.tP, by: by[ch.id] || '',
-        status: ch.review ? reviewLabel(ch.review) + (ago ? ` depuis ${ago}\u00A0jour${ago > 1 ? 's' : ''}` : '') : st.prog >= 100 ? 'Rédigé' : st.prog > 0 ? 'En cours' : 'À écrire',
+        status: ch.review ? reviewLabel(ch.review) + (ago ? ` depuis ${ago}\u00A0jour${ago > 1 ? 's' : ''}` : '') : st.prog >= 100 ? 'Rédigé' : st.wP >= 0.05 ? 'En cours' : 'À écrire',
         subs: ch.subsections.map(x => ({ title: x.title, written: x.writtenPages, target: x.targetPages })),
       };
     }),
@@ -7791,6 +7797,11 @@ function reportFacts() {
   };
 }
 
+/** « 12 pages écrites sur 50, soit 24 % » ; sans objectif, ce qui est écrit seulement. */
+const reportCount = r => `${writtenLabel(r.written)}${r.total > 0 ? ` sur ${fmt1(r.total)}, soit ${r.prog} %` : ''}`;
+/** Une partie : « 2 sur 5 » ; sans pages prévues, « 2 pages », ou rien. */
+const reportPart = p => (p.target > 0 ? `${fmt1(p.written)} sur ${fmt1(p.target)}` : p.written >= 0.05 ? `${fmt1(p.written)} ${pageWord(p.written)}` : '');
+
 function openReport() {
   if (!requireReady()) return;
   const r = reportFacts();
@@ -7799,12 +7810,12 @@ function openReport() {
   setHTML('bilanBody', `
     <p class="rp-title">${esc(r.title)}</p>
     <div class="rp-nums">
-      <p><b>${fmt1(r.written)}</b> ${text(`${writtenLabel(r.written)} sur ${fmt1(r.total)}, soit ${r.prog} %`)}</p>
+      <p><b>${fmt1(r.written)}</b> ${text(reportCount(r))}</p>
       ${r.month >= 0.05 ? `<p><b>${fmt1(r.month)}</b> ${text(`${pageWord(r.month)} ces quatre dernières semaines`)}</p>` : ''}
     </div>
     ${r.rows.length ? `<dl class="rp-rows">${r.rows.map(row).join('')}</dl>` : ''}
     <h3 class="rp-h">Mon plan</h3>
-    <ul class="rp-parts">${r.parts.map(p => `<li><span>${esc(p.title)}</span><b>${text(`${fmt1(p.written)} sur ${fmt1(p.target)}`)}</b><small>${text(p.status)}</small></li>`).join('')}</ul>
+    <ul class="rp-parts">${r.parts.map(p => `<li><span>${esc(p.title)}</span><b>${text(reportPart(p))}</b><small>${text(p.status)}</small></li>`).join('')}</ul>
     ${r.weeks.some(w => w.pages > 0) ? `<h3 class="rp-h">Mes douze dernières semaines</h3>${paceBarsHTML(r.weeks.map((w, i) => ({ pages: w.pages, now: i === 11, label: i === 11 ? 'cette semaine' : `semaine du ${fmtDue(w.mon)}` })), 0)}` : ''}
     ${r.notes.length ? `<h3 class="rp-h">Mes notes du mois</h3><ul class="rp-notes">${r.notes.map(([k, n]) => `<li><small>${esc(relDay(k))}</small>${esc(n)}</li>`).join('')}</ul>` : ''}`);
   const send = canSendText();
@@ -7819,10 +7830,10 @@ function reportText() {
   const r = reportFacts();
   return [
     r.title, `Bilan au ${formatDateFr(r.today)}`, '',
-    `${fmt1(r.written)} ${writtenLabel(r.written)} sur ${fmt1(r.total)}, soit ${r.prog} %.`,
+    `${fmt1(r.written)} ${reportCount(r)}.`,
     ...(r.month >= 0.05 ? [`Ces quatre dernières semaines : ${fmt1(r.month)} ${pageWord(r.month)}.`] : []),
     ...r.rows.filter(x => x[0] !== 'Situation').map(([what, worth]) => `${what} : ${worth}.`), '',
-    ...r.parts.map(p => `${p.title} : ${p.written > 0 ? `${fmt1(p.written)} ${pageWord(p.written)} sur ${fmt1(p.target)}` : `${fmt1(p.target)} ${pageWord(p.target)} à écrire`}${/^(Rédigé|En cours|À écrire)$/.test(p.status) ? '' : ` (${p.status.charAt(0).toLowerCase()}${p.status.slice(1)})`}`),
+    ...r.parts.map(p => `${p.title} : ${p.written >= 0.05 ? `${fmt1(p.written)} ${pageWord(p.written)}${p.target > 0 ? ` sur ${fmt1(p.target)}` : ''}` : p.target > 0 ? `${fmt1(p.target)} ${pageWord(p.target)} à écrire` : 'à écrire'}${/^(Rédigé|En cours|À écrire)$/.test(p.status) ? '' : ` (${p.status.charAt(0).toLowerCase()}${p.status.slice(1)})`}`),
   ].map(typo).join('\n');
 }
 async function sendReport() {
@@ -7854,8 +7865,8 @@ function buildReportHTML() {
   <h1>${esc(r.title)}</h1>
   <p class="pr-who">${esc(currentUser ? (currentUser.displayName || currentUser.email) : '')}</p>
   <div class="pr-kpis">
-    <div><b>${fmt1(r.written)} sur ${fmt1(r.total)}</b><span>${writtenLabel(r.written)}</span></div>
-    <div><b>${r.prog} %</b><span>de l'objectif</span></div>
+    <div><b>${fmt1(r.written)}${r.total > 0 ? ` sur ${fmt1(r.total)}` : ''}</b><span>${writtenLabel(r.written)}</span></div>
+    ${r.total > 0 ? `<div><b>${r.prog} %</b><span>de l'objectif</span></div>` : ''}
     ${r.month >= 0.05 ? `<div><b>${fmt1(r.month)}</b><span>${pageWord(r.month)} ces quatre dernières semaines</span></div>` : ''}
   </div>
   ${r.rows.length ? `<table class="pr-dates"><tbody>${r.rows.map(([what, worth]) => `<tr><th>${esc(typo(what))}</th><td>${esc(typo(worth))}</td></tr>`).join('')}</tbody></table>` : ''}

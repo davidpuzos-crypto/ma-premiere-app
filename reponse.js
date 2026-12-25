@@ -73,7 +73,7 @@ export function answer(state, fc, today, words, { pause = '' } = {}) {
   if (back && due) return out(`Il reste ${roundPages(fc.remaining)} pour ${due.it}.`, lastDays(state, fc) ? `Vous avez ${days(fc.writingDaysLeft)} d'écriture devant vous.` : `Il faut ${perWeek(st.need)} désormais.`,
     { go: st.is === 'short' || st.near === false ? OPTIONS : '', why: true });
   switch (st.is) {
-    case 'empty': return out('Votre plan est posé.', 'Donnez un nombre de pages à chaque partie, et le Journal vous dira où vous en êtes.');
+    case 'empty': return out('Votre plan est posé.', 'Combien de pages visez-vous en tout ? Vos parties se les partagent, et le Journal vous dit où vous en êtes.', { go: 'Donner mon objectif' });
     case 'done': return out('Tout est écrit.', left > 1 ? `Il reste ${spanWords(left)} pour relire.` : 'Place à la relecture.');
     case 'pause': return out(`En pause jusqu'au ${sayDate(fc.pause.to, today)}.`, `${pause ? `${pause} : rien` : 'Rien'} n'est attendu d'ici là, et votre série est gardée.`);
     case 'past': return out(state.deadlineMonth ? `${cap(due.it)}, c'est passé.` : `La date du ${sayDate(state.deadline, today)} est passée.`,

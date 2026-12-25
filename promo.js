@@ -38,7 +38,7 @@ const CROWD = 10;                       // à partir de dix personnes qui écriv
 const PUBLISH_DELAY = 4000;   // les statistiques sont publiées après quelques secondes de calme
 const FEED_TTL = 60000;       // le fil aussi
 const NEWS_TTL = 120000;
-const POLL = 60000;           // y a-t-il du nouveau ? une question par minute, promo ouverte
+const POLL = 120000;          // y a-t-il du nouveau ? une question toutes les deux minutes, promo ouverte
 const ONLINE_BEAT = 5 * 60000;          // je me montre en ligne : ma fiche le redit toutes les cinq minutes
 const ROOM_KEY = 'jdb_promo_room';
 const TAG_LABEL = Object.fromEntries(TAGS);
@@ -1230,7 +1230,7 @@ export function createPromo(ctx) {
   }
 
   /**
-   * Y a-t-il du nouveau en tête du fil ? (deux lectures par minute, promo affichée et onglet visible)
+   * Y a-t-il du nouveau en tête du fil ? (deux lectures toutes les deux minutes, promo affichée et onglet visible)
    * Ni mes propres publications, ni un salon : il s'annonce lui-même, en haut.
    */
   async function peek() {
