@@ -54,7 +54,7 @@ export function rows(chapters) {
 }
 
 /** Ce qui suit une partie qui change d'étage : qui s'en charge, pour quand, où elle en est (écrits de groupe, voir groupes.js). */
-const charge = x => Object.fromEntries(['who', 'due', 'review', 'reviewDate'].filter(k => x[k]).map(k => [k, x[k]]));
+const charge = x => Object.fromEntries(['who', 'due', 'review', 'reviewDate', 'reviewBy'].filter(k => x[k]).map(k => [k, x[k]]));
 
 /** Les pages d'un chapitre viennent d'un document (docFile) : celles de ses morceaux aussi, jusqu'à la prochaine lecture. named : sous le même titre. */
 const source = (ch, named = false) => ({ ...(ch.docFile ? { docFile: ch.docFile } : {}), ...(named && ch.docKey ? { docKey: ch.docKey } : {}) });

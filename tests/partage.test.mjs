@@ -48,13 +48,18 @@ function world(raw, seats, seed = 1) {
 /** Une application réduite à l'essentiel : un état, un bouton « + », un « Annuler ». */
 function app(w, u) {
   const c = w.client(u);
-  const a = { c, state: null, typing: false, lost: '', said: [], draws: 0, timers: [] };
+  const a = { c, state: null, typing: false, away: false, lost: '', said: [], draws: 0, timers: [] };
   const flat = () => copy({ ...a.state, group: undefined });
+  const whole = () => a.p.raw(GID, { writer: {}, writingDays: [1, 2, 3, 4, 5], pauses: [], journal: {}, activity: {}, chapters: [] });
+  /** Passer à un autre projet, et en revenir. */
+  a.leave = () => { a.away = true; };
+  a.back = () => { a.away = false; a.state = whole(); };
   a.p = createPartage({ commun: c.commun, later: (fn, ms) => a.timers.push({ fn, ms }), ctx: {
-    open: () => a.state, busy: () => a.typing, today: () => T, list() {},
+    open: () => (a.away ? null : a.state), busy: () => a.typing, today: () => T, list() {},
     changed(id, first, own) {
       a.draws++;
-      a.state = first ? a.p.raw(id, { writer: {}, writingDays: [1, 2, 3, 4, 5], pauses: [], journal: {}, activity: {}, chapters: [] }) : a.p.live(id, a.state, flat(), own);
+      if (a.away) return;
+      a.state = first ? whole() : a.p.live(id, a.state, flat(), own);
     },
     lost: (id, why) => { a.lost = why; }, refused: (id, why) => { a.said.push(why); },
   } });
@@ -69,9 +74,31 @@ function app(w, u) {
     a.state.activity[T] = tenth((a.state.activity[T] || 0) + n);
     G.noteOn(a.state, id, n, T);
   };
+  /** Lire le document commun (doc : ses pages, partie par partie) : le texte est là tout de suite, il ne se compte qu'un peu plus tard. */
+  a.read = doc => {
+    const from = a.p.seen(GID, KEY);
+    const text = copy(doc);
+    return () => {
+      if (a.away || a.typing || !G.same(a.p.seen(GID, KEY), from)) return null;
+      const mk = a.mark();
+      const had = pagesOf(a), before = G.beforeReading(a.state.chapters, [KEY]), covered = new Set();
+      for (const l of G.leaves(a.state.chapters)) {
+        const x = l.ss || l.ch;
+        if (text[l.id] === undefined) continue;
+        Object.assign(x, { writtenPages: text[l.id], docFile: KEY });
+        covered.add(l.id);
+      }
+      G.afterReading(a.state.chapters, KEY, before, covered);
+      a.state.docFiles = { [KEY]: { ...a.state.docFiles[KEY], sig: `s${text.v}`, by: a.me } };
+      for (const [id, p] of G.gained(had, pagesOf(a))) { G.noteOn(a.state, id, p, T); a.state.activity[T] = tenth((a.state.activity[T] || 0) + p); }
+      return a.p.count(GID, KEY, from, mk);
+    };
+  };
   a.p.start();
   return a;
 }
+const KEY = `g_${'d'.repeat(44)}`;
+const pagesOf = a => new Map(G.leaves(a.state.chapters).map(l => [l.id, l.written]));
 const total = a => tenth(G.leaves(a.state.chapters).reduce((s, l) => s + l.written, 0));
 const noted = a => tenth(Object.values(a.state.activity).reduce((s, v) => s + v, 0));
 const calm = async w => { for (let i = 0; i < 400; i++) { for (const c of w.clients) { c.online = true; c.serve(); c.recv(); } await null; } };
@@ -120,13 +147,32 @@ assert.ok(isGroupId(GID) && !isGroupId('main') && !isGroupId('m1x2y3z4a5b6'));
   for (const a of [L, H, I]) assert.deepEqual([a.leaf('b').targetPages, a.leaf('b').title, total(a)], [6, 'Sur le terrain', 3]);
 
   // Le même document lu par deux appareils au même moment
-  const read = a => { const was = a.p.seen(GID, 'doc'); const mk = a.mark(); a.add('c', 2); a.state.docFiles = { doc: { name: 'Notre document', at: T, by: a.me } }; return a.p.count(GID, 'doc', was).then(r => { if (r !== 'ok') a.state = a.p.undo(mk).flat; a.p.counted(GID); return r; }); };
+  const read = a => { const was = a.p.seen(GID, 'doc'); const mk = a.mark(); a.add('c', 2); a.state.docFiles = { doc: { name: 'Notre document', at: T, by: a.me } }; return a.p.count(GID, 'doc', was, mk); };
   const both = [read(L), read(H)];
   H.add('b', 1); H.save();                                  // une page notée pendant la lecture n'est ni perdue, ni comptée deux fois
   await calm(w);
   assert.deepEqual((await Promise.all(both)).sort(), ['ok', 'other']);
   await calm(w);
   for (const a of [L, H, I]) assert.deepEqual([total(a), noted(a)], [6, 6], a.c.u);
+}
+
+// Changer de projet pendant que la lecture part : rien ne se perd, que le groupe l'ait prise ou qu'un autre l'ait devancée
+for (const [first, back, more] of [['lea', false, 1], ['hugo', false, 1], ['lea', true, 1], ['hugo', true, 1], ['lea', true, 0], ['hugo', true, 0], ['lea', false, 0], ['hugo', false, 0]]) {
+  const w = world({ ...raw0(), docFiles: { [KEY]: { name: 'Enquête', gdoc: 'd'.repeat(44), at: T, sig: 's0' } } }, seats, 3);
+  const [L, H] = ['lea', 'hugo'].map(u => app(w, u));
+  await null;
+  const doc = { v: 1, a: 1.5, c: 2 };
+  const [l, h] = [L.read(doc), H.read(doc)];
+  const said = [l(), h()];
+  if (more) { L.add('b', 1); L.save(); }                    // notée pendant la lecture, puis on s'en va voir un autre projet
+  L.leave();
+  if (back) { L.back(); assert.equal(total(L), 3.5 + more, 'de retour avant la réponse : la lecture et la page sont à l\'écran'); }
+  (first === 'lea' ? L : H).c.serve();
+  await calm(w);
+  assert.deepEqual(await Promise.all(said), first === 'lea' ? ['ok', 'other'] : ['other', 'ok']);
+  await calm(w);
+  if (!back) L.back();
+  for (const a of [L, H]) assert.deepEqual([total(a), noted(a), a.leaf('b').writtenPages], [3.5 + more, 3.5 + more, more], `${first} ${back} ${more} ${a.c.u}`);
 }
 
 // La base refuse un envoi : un refus passager ne fait rien perdre, un vrai refus se dit
@@ -183,6 +229,42 @@ for (let seed = 1; seed <= RUNS; seed++) {
     assert.ok(G.same(G.toShared(a.state, a.me, a.p.shared(GID), T), G.cleanShared(w.raw)), `histoire ${seed} : ${a.c.u} ne voit pas la même chose que les autres`);
     const away = tenth(G.goneOf(G.cleanShared(w.raw)).reduce((s, x) => s + x.pages, 0));          // les pages des parties retirées restent avec elles
     assert.equal(tenth(total(a) + away), noted(a), `histoire ${seed} : ${total(a)} pages au plan, ${away} dans des parties retirées, ${noted(a)} notées`);
+    assert.deepEqual(a.said, []);
+  }
+}
+
+// Le document commun, lu par tout le monde, pendant que l'on note aussi à la main, hors connexion, et que l'on change de projet
+for (let seed = 1; seed <= RUNS; seed++) {
+  const w = world({ ...raw0(), docFiles: { [KEY]: { name: 'Enquête', gdoc: 'd'.repeat(44), at: T, sig: 's0' } } }, seats, seed + 7000);
+  const apps = ['lea', 'hugo', 'ines'].map(u => app(w, u));
+  await null;
+  const doc = { v: 0, a: 0, b: 0, c: 0 };
+  const under = [], out = [];
+  for (let i = 0; i < 110; i++) {
+    const a = apps[w.rnd(3)];
+    const act = w.rnd(10);
+    if (act < 2) { doc['abc'[w.rnd(3)]] += (1 + w.rnd(15)) / 10; doc.v++; }
+    else if (act === 2) { const k = 'abc'[w.rnd(3)]; doc[k] = tenth(Math.max(0, doc[k] - w.rnd(8) / 10)); doc.v++; }
+    else if (act < 5) { if (!a.away) under.push([a, a.read(Object.fromEntries(Object.entries(doc).map(([k, v]) => [k, k === 'v' ? v : tenth(v)])))]); }
+    else if (act === 5 && !a.away) { a.add('abc'[w.rnd(3)], (1 + w.rnd(12)) / 10); a.save(); }
+    else if (act === 6) a.c.online = !a.c.online;
+    else if (act === 7) { a.typing = !a.typing; a.p.flush(); }
+    else if (act === 8) { if (a.away) a.back(); else if (!a.typing) a.leave(); }
+    if (under.length && w.rnd(2)) { const [x, go] = under.splice(w.rnd(under.length), 1)[0]; const r = x.c.online ? go() : null; if (r) out.push(r); }
+    for (let j = w.rnd(5); j > 0; j--) { const c = w.clients[w.rnd(3)]; if (w.rnd(2)) c.serve(); else c.recv(); }
+    await null; await null;
+  }
+  for (const a of apps) { a.typing = false; a.p.flush(); }
+  await calm(w);
+  await Promise.all(out);
+  for (const a of apps) if (a.away) a.back();
+  await calm(w);
+  const last = Object.fromEntries(Object.entries(doc).map(([k, v]) => [k, tenth(v)]));
+  for (const a of apps) { const r = a.read(last)(); await calm(w); await r; await calm(w); }
+  for (const a of apps) {
+    assert.ok(G.same(G.toShared(a.state, a.me, a.p.shared(GID), T), G.cleanShared(w.raw)), `document ${seed} : ${a.c.u} ne voit pas la même chose que les autres`);
+    assert.equal(total(a), noted(a), `document ${seed} : ${total(a)} pages au plan, ${noted(a)} notées`);
+    for (const k of 'abc') assert.ok(a.leaf(k).writtenPages >= last[k] - 0.01, `document ${seed} : ${k} a ${a.leaf(k).writtenPages} p., le document ${last[k]}`);
     assert.deepEqual(a.said, []);
   }
 }

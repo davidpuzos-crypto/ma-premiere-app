@@ -190,7 +190,6 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     const s = all.get(id);
     const st = ctx.open(id);
     if (!s || !st || !s.base) return false;
-    if (s.counting) { s.again = true; return true; }
     const own = ownOf(st);
     const mineOps = ownChanges(s.own, own);
     if (mineOps.length) {
@@ -198,12 +197,16 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
       commun.sendOwn(id, mineOps).catch(e => { if (e.why !== 'offline') console.error('Groupe, partie privée :', e); });
     }
     if (s.team.v > VERSION) { ctx.refused(id, 'newer'); return false; }
-    const mine = sharedOf(s, st);
-    const ops = changes(s.base, mine);
-    s.last = mine;
-    if (!ops.length) return mineOps.length > 0;
+    s.last = sharedOf(s, st);
+    if (s.counting) { s.again = true; return true; }
+    return sendOut(s) || mineOps.length > 0;
+  }
+  /** Ce que l'écran a de plus que le groupe s'en va. */
+  function sendOut(s) {
+    const ops = changes(s.base, s.last);
+    if (!ops.length) return false;
     s.base = applied(s.base, ops);
-    commun.send(id, ops).catch(e => failed(s, ops, e));
+    commun.send(s.id, ops).catch(e => failed(s, ops, e));
     keepOut(s);
     return true;
   }
@@ -225,29 +228,33 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
   }
 
   /**
-   * Une relecture du document commun : elle ne compte que si personne d'autre ne l'a relu depuis qu'elle a commencé. was : ce que le groupe
-   * savait de ce document au départ (seen). Appelé à la place de save. Rend 'ok', 'other', ou 'offline'.
+   * Une relecture du document commun, déjà à l'écran : elle ne compte que si personne d'autre ne l'a relu depuis qu'elle a commencé. was : ce
+   * que le groupe savait de ce document au départ (seen) ; mk : la marque prise juste avant (mark). Appelé à la place de save. Rend 'ok',
+   * ou bien 'other', 'offline'… : la lecture est alors déjà défaite, à l'écran aussi, sans toucher à ce qui s'est noté pendant qu'elle partait.
    */
   const seen = (id, key) => { const s = all.get(id); return s && s.base && s.base.docFiles ? plain(s.base.docFiles[key]) : null; };
-  async function count(id, key, was) {
+  async function count(id, key, was, mk) {
     const s = all.get(id);
     const mine = sharedOf(s, ctx.open(id));
     const ops = changes(s.base, mine);
     if (!ops.length) return 'ok';
-    for (const x of marks) if (!x.after && x.group === id) x.after = mine;      // « Annuler » ne défera que cette lecture, pas ce qui se note pendant qu'elle part
+    for (const x of marks) if (!x.after && x.group === id) x.after = mine;      // « Annuler » ne défera que cette lecture, pas ce qui se note ensuite
+    s.last = mine;                     // on peut changer de projet et revenir avant la réponse : l'écran repartira d'ici
     s.counting = true;                 // ce qui arrive ou part pendant ce temps attend : on ne sait pas encore si cette lecture en fait partie
     let out = 'error';
     try { out = await commun.count(id, key, was, ops); } catch (e) { out = e.why || 'error'; }
+    if (all.get(id) !== s) return out;
     s.counting = false;
-    if (out === 'ok') { s.base = applied(s.base, ops); s.last = mine; }
-    return out;
-  }
-  /** Après count, quand l'écran a été remis d'accord avec sa réponse : ce qui attendait passe. */
-  function counted(id) {
-    const s = all.get(id);
-    if (!s) return;
-    if (s.again) { s.again = false; save(id); }
+    if (out === 'ok') s.base = applied(s.base, ops);
+    else {
+      const st = ctx.open(id);
+      marks = marks.filter(x => x !== mk);
+      s.last = revert(mk.before, mine, st ? sharedOf(s, st) : s.last, s.me, ctx.today()).shared;
+      ctx.changed(id, false);
+    }
+    if (s.again) { s.again = false; if (ctx.open(id)) save(id); else sendOut(s); }
     flush();
+    return out;
   }
 
   /* ---- « Annuler » : mon geste, et lui seul ---- */
@@ -319,7 +326,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
   const asState = s => { const x = shown(s, { chapters: [], writer: {} }); return { ...x, journal: {}, writingDays: [1, 2, 3, 4, 5], pauses: [] }; };
 
   return {
-    start, stop, flush, has, ids, team, knows: id => all.has(id), awaited: () => all.size > 0, raw, live, save, push, seen, count, counted, mark, touched, undo, settled, arrival,
+    start, stop, flush, has, ids, team, knows: id => all.has(id), awaited: () => all.size > 0, raw, live, save, push, seen, count, mark, touched, undo, settled, arrival,
     ready: () => ready, listed: () => listed,
     probe: () => commun.probe().then(ok => { if (ok !== null) ready = ok; return ok; }),
     me: id => (all.has(id) ? all.get(id).me : ''),

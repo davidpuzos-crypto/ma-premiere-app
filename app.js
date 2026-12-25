@@ -531,6 +531,8 @@ function normalizeState(d) {
     bare: f.bare === 1 ? 1 : null,
     // Des saisies étaient pointées à la dernière lecture : s'il n'en reste aucune, un appareil d'avant la 6.5 les a réécrites
     seen: f.seen === 1 ? 1 : null,
+    // Un écrit de groupe : la dernière lecture, à quelle heure et par qui
+    ...(Number.isFinite(f.t) ? { t: f.t } : {}), ...(typeof f.by === 'string' && f.by ? { by: cleanId(f.by) } : {}),
   });
   if (isObj(d.docFiles)) {
     for (const [k, f] of Object.entries(d.docFiles)) {
@@ -5483,6 +5485,7 @@ const DOC_ERRORS = {
   'link-busy': 'L\'hébergeur du fichier ne répond pas pour le moment. Réessayez dans quelques minutes.',
   'link-slow': 'Le téléchargement du fichier prend trop de temps. Réessayez, ou déposez le fichier ici.',
   'link-offline': 'Pas de connexion internet : impossible de lire le fichier lié pour le moment.',
+  'group-save': 'La lecture n\'a pas pu être enregistrée pour le groupe. Vérifiez votre connexion, puis réessayez.',
   'link-format': 'Ce lien ouvre une page web, pas le fichier lui-même. Collez le lien de partage du fichier (dans Dropbox : Partager, puis Copier le lien).',
 };
 
@@ -5511,7 +5514,7 @@ function handleDocPaste(e) {
 }
 
 /** Un document vient d'être lu : aperçu la première fois (ou s'il y a du nouveau), sinon mise à jour directe. */
-function routeDocument(res, file, handle, extra) {
+async function routeDocument(res, file, handle, extra) {
   const m = buildDocxModel(res, file, handle, extra);
   if (!m.rows.length && m.planEmpty) {
     if (res.kind === 'pdf') {
@@ -5527,7 +5530,7 @@ function routeDocument(res, file, handle, extra) {
     return;
   }
   if (!m.clean) openDocxPreview(m);
-  else if (applyDocx(m, true) === 'same') {
+  else if (await applyDocx(m, true) === 'same') {
     toast(m.was ? `« ${trunc(m.name, 30)} » est suivi maintenant, à la place de « ${trunc(m.was, 30)} ». Rien de nouveau dans ce document.` : 'Déjà à jour : rien de nouveau dans ce document.', 'success', { key: 'docx' });
   }
 }
@@ -5547,7 +5550,7 @@ function openDocxPreview(m) {
 function openPendingReview() {
   const old = _pendingReview;
   _pendingReview = null;
-  const m = buildDocxModel(old.res, { name: old.name, lastModified: old.mtime, size: old.size }, old.handle, { key: old.key, gdoc: old.gdoc, url: old.url, sig: old.sig, day: old.day, review: old.review });
+  const m = buildDocxModel(old.res, { name: old.name, lastModified: old.mtime, size: old.size }, old.handle, { key: old.key, gdoc: old.gdoc, url: old.url, sig: old.sig, day: old.day, review: old.review, from: state.group ? old.from : undefined });
   if (m.idle) { docxIdle(m); return; }
   openDocxPreview(m);
   renderPrimary();
@@ -5704,6 +5707,8 @@ function buildDocxModel(res, file, handle, extra = {}) {
     // scope : la partie du plan que ce fichier est à lui seul ; whole : il est tout le texte, ce qui était noté ailleurs n'y est plus compté
     scope: '', whole: false, keep: true, newTitle: '', rows: [], totalTarget: 0, out: null, delta: 0,
     count: false, clean: false, replace: false, suggest: false, review: _forceReview.delete(key) || !!extra.review, quiet: !!extra.quiet, day: extra.day || null,
+    // Dans un groupe : ce qu'il savait de ce document quand la lecture a commencé (applyShared), et si quelqu'un l'a demandée
+    from: extra.from !== undefined ? extra.from : state.group ? partage.seen(_proj, key) : null, auto: !!extra.auto,
   };
   if (known) {
     if (known.pv === 2) {
@@ -5759,13 +5764,15 @@ function buildDocxModel(res, file, handle, extra = {}) {
  * document a ses propres titres, ou déjà le sien jusqu'à la conclusion : ce qu'il n'a pas n'a plus de raison d'être là.
  */
 function docxFollowsPlan(m) {
-  const absent = m.out ? m.out.absent : [];
+  const absent = docxSpare(m);
   if (!absent.length || m.out.cleared.length) return true;
   const nodes = m.rows.filter(r => r.include).flatMap(r => [r, ...r.children.filter(c => c.include)]);
   const ends = nodes.some(n => /^conclusion/.test(normalizeTitle(n.title)));
   if (!ends && nodes.some(n => n.map && !/^introduction/.test(normalizeTitle(n.title)))) return true;
   return !absent.every(x => modelTitles().has(normalizeTitle(x.title)) && typeof state.writer.own[x.id] !== 'boolean');
 }
+/** Ce que le plan a, que ce document n'a pas, et que l'on peut en retirer. Dans un groupe : jamais une partie dont quelqu'un s'occupe, ou déjà commencée. */
+const docxSpare = m => (!m.out ? [] : state.group ? m.out.absent.filter(x => Groupe.spare(state, x.id)) : m.out.absent);
 /** Les titres des modèles de plan. */
 const modelTitles = () => new Set(PLAN_TEMPLATES.flatMap(t => t.chapters.map(c => normalizeTitle(c.title))));
 /** Le plan n'est-il encore qu'un modèle, où rien n'a été écrit ni découpé ? */
@@ -6143,10 +6150,11 @@ function docxBarePages(m) {
  */
 function evaluateDocx(m) {
   const leaves = [];                                                     // ce qui reçoit des pages ; own : le texte d'ouverture d'un chapitre
+  const round = state.group ? tenth : Math.round;
   for (const r of m.rows) {
     const kids = r.children.filter(c => c.include);
-    for (const c of r.children) c.pg = Math.round(c.pages * m.k);        // affichage d'une partie ignorée
-    r.pg = Math.round(docxChapterPages(r) * m.k);
+    for (const c of r.children) c.pg = round(c.pages * m.k);             // affichage d'une partie ignorée
+    r.pg = round(docxChapterPages(r) * m.k);
     r.own = 0;
     if (!r.include) continue;
     if (!kids.length) { leaves.push({ r, n: r, p: docxChapterPages(r) * m.k }); continue; }
@@ -6154,11 +6162,12 @@ function evaluateDocx(m) {
     for (const c of kids) leaves.push({ r, n: c, p: docxKidPages(r, c) * m.k });
   }
   const inclPages = leaves.reduce((s, l) => s + l.p, 0);
-  docxRound(m, leaves, Math.round(inclPages));
+  if (state.group) docxTenths(m, leaves); else docxRound(m, leaves, Math.round(inclPages));
   for (const r of m.rows) {
     const kids = r.children.filter(c => c.include);
-    if (r.include && kids.length) r.pg = kids.reduce((s, c) => s + c.pg, r.own);
+    if (r.include && kids.length) r.pg = tenth(kids.reduce((s, c) => s + c.pg, r.own));
   }
+  m.leaves = leaves;
   m.inclWords = m.rows.filter(r => r.include).reduce((s, r) => s + docxChapterWords(r), 0);
   m.inclPages = inclPages;
   m.bare = Math.round(docxBarePages(m) * m.k);
@@ -6188,6 +6197,38 @@ function docxRound(m, leaves, total) {
   rows.forEach((list, i) => {
     settle(shares[i], list.map(l => l.p), list.map(l => had(goes(l))), list.map(still)).forEach((v, j) => { const l = list[j]; if (l.own) l.n.own = v; else l.n.pg = v; });
   });
+}
+
+/** Les mots de ce morceau du document, tels que ses pages les comptent. */
+const docxLeafWords = l => (l.own ? docxOwn(l.r, 'words') : l.n === l.r ? docxChapterWords(l.r) : docxKidWords(l.r, l.n));
+/** La correction donnée au nombre de pages, telle qu'elle se garde. */
+const docxFix = m => (m.scaled ? m.known.k : Math.abs(m.k - 1) > 0.001 ? Math.round(m.k * 10000) / 10000 : null);
+const docxSource = m => (m.scaled ? m.known.src : m.res.pageSource);
+
+/**
+ * Dans un écrit de groupe, tout se compte au dixième : on y suit sa partie à soi, et une page écrite plus haut par quelqu'un d'autre ne doit
+ * pas la faire bouger (pagesRead, dans groupes.js). Ce qu'il faut savoir de la lecture d'avant est dans le plan commun : quel que soit
+ * l'appareil qui lit, il trouve la même chose.
+ */
+function docxTenths(m, leaves) {
+  const fresh = m.planEmpty || m.replace || !m.known || docxSource(m) !== m.known.src || docxFix(m) !== m.known.k;
+  const heap = new Map();                                                // une partie du plan → les morceaux du document qui y vont
+  for (const l of leaves) {
+    const id = docxGoes({ n: l.n, r: l.n === l.r ? null : l.r }) || l;
+    heap.set(id, [...(heap.get(id) || []), l]);
+  }
+  for (const [id, list] of heap) {
+    const at = fresh || typeof id !== 'string' ? null : Plan.find(state.chapters, id);
+    const x = at && (at.ss || at.ch);
+    let was = null;
+    if (x && x.docFile === m.key && Number.isFinite(x.docWords)) {
+      // Un chapitre découpé au plan seulement : ses pages sont dans ceux de ses morceaux que le document ne nomme pas
+      const its = at.ss || !at.ch.subsections.length ? [x] : at.ch.subsections.filter(s => s.docFile === m.key && !Number.isFinite(s.docWords));
+      was = { pages: tenth(its.reduce((s, p) => s + (p.docPages || 0), 0)), words: x.docWords };
+    }
+    const pages = Groupe.pagesRead(list.reduce((s, l) => s + l.p, 0), list.reduce((s, l) => s + docxLeafWords(l), 0), was);
+    distribute(Math.round(pages * 10), list.map(l => l.p)).forEach((v, i) => { const l = list[i]; if (l.own) l.n.own = v / 10; else l.n.pg = v / 10; });
+  }
 }
 
 const NEW_AT_ONCE = 5;     // parties de plus, en une lecture, qui entrent au plan sans qu'on demande
@@ -6279,26 +6320,30 @@ function docxPlan(m, chapters) {
   if (m.planEmpty) {
     const out = rebuild([], m.rows, opts);
     Plan.fitTotal(out.chapters, m.totalTarget);                         // l'objectif tapé, sauf si le texte fait déjà plus
+    if (state.group) Groupe.afterReading(out.chapters, m.key, new Map(), out.covered);
     return { ...out, instead: [], beside: [], total: 0, aim: null };
   }
   const others = docxOthers(m, chapters);
+  // Dans un groupe, ce qu'on a noté à la main se met de côté le temps de lire : rien ne s'en perd (groupes.js)
+  const was = state.group ? Groupe.beforeReading(chapters, [m.key, ...others.instead]) : null;
   const goals = new Map(chapters.map(ch => [ch.id, Plan.totalOf([ch])]));
   let out;
   if (m.replace) {
     // Ce que la personne a ajouté elle-même, ou écrit dans l'éditeur, reste
-    const mine = new Set(partsOf(chapters).filter(p => p.docFile !== m.key || typeof state.writer.own[p.id] === 'boolean').map(p => p.id));
+    const mine = new Set(partsOf(chapters).filter(p => p.docFile !== m.key || typeof state.writer.own[p.id] === 'boolean' || (state.group && !Groupe.spare(state, p.id))).map(p => p.id));
     out = rebuild(chapters, m.rows, { ...opts, spare: id => mine.has(id), text: id => typeof state.writer.own[id] === 'boolean' });
   } else {
-    out = carry(chapters, m.rows, { ...opts, whole: m.whole, but: new Set(others.beside), current: (currentLeaf() || {}).id || '', names: m.whole && planIsModel(), twins: m.twins, over: new Set(others.instead.filter(k => m.twins.has(k))), apart: m.apart });
+    out = carry(chapters, m.rows, { ...opts, whole: m.whole, but: new Set(others.beside), current: state.group ? '' : (currentLeaf() || {}).id || '', unit: state.group ? 10 : 1, names: m.whole && planIsModel(), twins: m.twins, over: new Set(others.instead.filter(k => m.twins.has(k))), apart: m.apart });
     out.chapters = chapters;
     if (m.whole && !m.keep) {
       // Les parties qui ne sont pas dans ce document quittent le plan ; jamais un chapitre qui a son texte dans l'éditeur
-      const drop = new Set(out.absent.map(x => x.id));
+      const drop = new Set(docxSpare({ out }).map(x => x.id));
       const text = ch => typeof state.writer.own[ch.id] === 'boolean';
       for (const ch of chapters) if (!text(ch)) ch.subsections = ch.subsections.filter(s => !drop.has(s.id));
       out.chapters = chapters.filter(ch => !drop.has(ch.id) || text(ch));
     }
   }
+  if (was) { Groupe.afterReading(out.chapters, m.key, was, out.covered); out.cleared = []; }
   const plus = out.added.filter(x => !x.split).map(x => x.id);
   const wish = new Map(m.nodes.filter(x => x.n.at && x.n.wish).map(x => [x.n.at, x.n.wish]));
   const before = new Map(leavesOf(out.chapters).map(x => [x.id, plus.includes(x.id) && wish.get(x.id) ? wish.get(x.id) : x.targetPages || 0]));
@@ -6567,7 +6612,112 @@ function docxIdle(m) {
   return 'same';
 }
 
-/** Applique une synchro. quick = sans aperçu (fichier connu, rien d'inattendu). */
+/** On retient ce que la personne a décoché, pour ne plus le lui reproposer, et ce que cette lecture n'a pas compté. */
+function docxRecall(m) {
+  const ig = new Set(state.docIgnore);
+  for (const x of m.nodes) {
+    const { n, r } = x;
+    if (n.locked || (r && !r.include)) continue;
+    const k = ignoreKey(m, r || n, r ? n : null);
+    if (docxOn(x)) { ig.delete('=' + k); for (const g of goneKeys(m, x)) ig.delete('*' + g); } else if (n.off !== 'typing') ig.add('=' + k);
+    if (n.off || n.hush) continue;                         // laissée de côté sans qu'on l'ait demandé : sa case n'a rien dit
+    const byDefault = (!r || !!m.scope) && isSidePart(n.title);
+    ig.delete(k);
+    ig.delete('+' + k);
+    if (!n.include && !byDefault) ig.add(k);
+    if (n.include && byDefault) ig.add('+' + k);
+  }
+  state.docIgnore = [...ig].slice(state.group ? -200 : -300);
+}
+
+/** La fiche d'un document qui vient d'être lu. fp : l'identifiant de ses empreintes. */
+function docxCard(m, fp) {
+  const wpp = Math.round(m.wpp);
+  return {
+    name: m.name.slice(0, 200), at: todayKey(), inclWords: m.inclWords, wpp: wpp >= 80 && wpp <= 1500 ? wpp : null,
+    // Un chapitre de plus : la prochaine fois, ce fichier sera reconnu comme ce chapitre-là
+    scope: m.scope === NEW_CHAPTER ? ((m.rows[0] && m.rows[0].at) || (m.known && m.known.scope) || '') : (m.scope || ''),
+    level: m.level === 'legacy' ? null : m.level, mtime: m.mtime, size: m.size,
+    pv: 2, src: docxSource(m), k: docxFix(m),
+    pages: m.scaled && fp && fp === m.known.fp && m.known.pages ? m.known.pages : Math.round(m.res.totalPages * m.k * 10) / 10,
+    cal: exactPages(m.res) && m.res.simPages ? Math.round((m.res.totalPages / m.res.simPages) * 10000) / 10000 : (m.known && m.known.cal) || null,
+    gdoc: m.gdoc || null, url: m.url || null, sig: m.sig || null, fp, bare: 1,
+  };
+}
+
+/**
+ * Dans un écrit de groupe, une lecture vaut pour tout le monde : elle entre d'un bloc, et une seule compte, même si quatre appareils lisent
+ * le document au même moment (partage.count). Ce qu'on a noté à la main et que le document n'a pas encore reste compté. Rend 'same' quand il
+ * n'y a rien de neuf, false quand le serveur n'a pas répondu, true sinon.
+ */
+async function applyShared(m, quick) {
+  const id = _proj, key = m.key;
+  const close = () => { _dx = null; if (_pendingReview && _pendingReview.key === key) _pendingReview = null; if (!quick) closeModal('docxModal'); };
+  const elsewhere = () => {
+    close();
+    _syncState.at = Date.now();
+    render();
+    const f = state.docFiles[key] || {};
+    if (!m.auto) toast(`Votre document vient d'être ${m.known ? 'relu' : 'relié'}${f.by && f.by !== state.group.me ? ` par ${Groupe.nameOf(state.group.m, f.by)}` : ''}.`, 'success', { key: 'docx' });
+    return true;
+  };
+  if (!Groupe.same(partage.seen(id, key), m.from)) return elsewhere();
+  const snap = snapshotState();
+  const had = pagesByLeaf();
+  const out = docxPlan(m, state.chapters);
+  state.chapters = out.chapters;
+  m.out = out;
+  const words = new Map();
+  for (const l of m.leaves) words.set(l.n.at, (words.get(l.n.at) || 0) + docxLeafWords(l));
+  for (const p of partsOf(state.chapters)) if (p.docFile === key) { if (words.has(p.id)) p.docWords = words.get(p.id); else delete p.docWords; }
+  // Ses empreintes restent sur cet appareil, une fois la lecture comptée
+  const cur = docxPrints(m);
+  const fp = cur ? printsId(cur) : null;
+  const base = cur ? docxBase(m, cur, fp) : null;
+  const olds = out.instead.map(k => [k, _prints.get(k) || null]);
+  for (const k of out.instead) letDocGo(k);
+  docxRecall(m);
+  state.docFiles[key] = { ...docxCard(m, fp), seen: null, t: Date.now(), by: state.group.me };
+  // La journée : ce que chaque partie a gagné. Le premier lien n'y met rien, ces pages étaient déjà écrites
+  const now = pagesByLeaf();
+  const day = docxDay(m);
+  const plus = m.known ? Groupe.gained(had, now, had.size !== now.size || [...now.keys()].some(k => !had.has(k))) : [];
+  for (const [k, n] of plus) noteOn(state, k, n, day);
+  const act = tenth(plus.reduce((s, [, n]) => s + n, 0));
+  addActivity(act, day);
+  if (!state.trackedSince) state.trackedSince = todayKey();
+  close();
+  if (!quick && _view !== 'these') setView('these');
+  render();
+  updateWordButton();
+  const here = stillHere();
+  const got = await partage.count(id, key, m.from, snap);
+  if (got !== 'ok') for (const [k, p] of olds) savePrints(k, p);
+  if (!here()) return got === 'ok' || got === 'other';
+  updateWordButton();
+  if (got === 'other') return elsewhere();
+  if (got !== 'ok') {
+    if (!quick) toast(DOC_ERRORS['group-save'], 'warn', { key: 'docx', duration: 9000 });
+    return false;
+  }
+  savePrints(key, base);
+  _syncState.at = Date.now();
+  liveSynced(key, m.sig, null);
+  renderSyncCaption();
+  const quiet = ['renamed', 'added', 'gone', 'instead'].every(k => !out[k].length);
+  if (!m.known) {
+    const pages = tenth(m.leaves.reduce((s, l) => s + (l.own ? l.n.own : l.n.pg), 0));
+    toast(`${trunc(m.name, 30)} est relié : ${fmt1(pages)}\u00A0${pageWord(pages)}. Vos pages se mettront à jour toutes seules, pour tout le groupe.`, 'success', {
+      key: 'docx', undo: true, duration: 9000, action: { label: 'Annuler', fn: () => { savePrints(key, null); restoreSnapshot(snap, `${trunc(m.name, 30)} n'est plus relié.`); updateWordButton(); } },
+    });
+    return true;
+  }
+  if (quick && quiet && !plus.length) return 'same';
+  if (!m.auto) toast(`${trunc(m.name, 28)} relu : ${Math.abs(act) >= 0.05 ? `${signedPages(act)} ${day === todayKey() ? 'aujourd\'hui' : relDay(day).toLowerCase()}` : 'tout est à jour'}.`, 'success', { key: 'docx' });
+  return true;
+}
+
+/** Applique une synchro. quick = sans aperçu (fichier connu, rien d'inattendu). Dans un écrit de groupe, la réponse vient du serveur : c'est une promesse. */
 function applyDocx(m, quick) {
   if (!quick) {
     // Le plan a pu changer depuis que l'aperçu est ouvert
@@ -6575,6 +6725,7 @@ function applyDocx(m, quick) {
   }
   if (m.idle) return docxIdle(m);
   if (!m.out) { toast('Sélectionnez au moins une partie', 'warn'); return false; }
+  if (state.group) return applyShared(m, quick);
   unsay('docx-plan', 'docx-instead', 'docx-noted');
   const snap = snapshotState();
   const before = writtenPages();
@@ -6634,34 +6785,9 @@ function applyDocx(m, quick) {
   // Sans mesure (empreintes absentes de cet appareil) : un texte qui a changé sans s'allonger reste un jour de travail
   if (m.count && !meas && wordsChanged && docxComparable(m) && pagesOn(state.activity, day) <= 0) markRevisionDay(day);
 
-  // On retient ce que l'utilisateur a décoché, pour ne plus le lui reproposer, et ce que cette lecture n'a pas compté
-  const ig = new Set(state.docIgnore);
-  for (const x of m.nodes) {
-    const { n, r } = x;
-    if (n.locked || (r && !r.include)) continue;
-    const k = ignoreKey(m, r || n, r ? n : null);
-    if (docxOn(x)) { ig.delete('=' + k); for (const g of goneKeys(m, x)) ig.delete('*' + g); } else if (n.off !== 'typing') ig.add('=' + k);
-    if (n.off || n.hush) continue;                         // laissée de côté sans qu'on l'ait demandé : sa case n'a rien dit
-    const byDefault = (!r || !!m.scope) && isSidePart(n.title);
-    ig.delete(k);
-    ig.delete('+' + k);
-    if (!n.include && !byDefault) ig.add(k);
-    if (n.include && byDefault) ig.add('+' + k);
-  }
-  state.docIgnore = [...ig].slice(-300);
-  // Un chapitre de plus : la prochaine fois, ce fichier sera reconnu comme ce chapitre-là
-  const scope = m.scope === NEW_CHAPTER ? ((m.rows[0] && m.rows[0].at) || (m.known && m.known.scope) || '') : (m.scope || '');
-  const wpp = Math.round(m.wpp);
+  docxRecall(m);
   const lighter = m.known && m.known.pv === 2 && !m.known.bare && !m.replace ? m.bare : 0;   // pages d'un titre seul, comptées jusqu'ici
-  state.docFiles[m.key] = {
-    name: m.name.slice(0, 200), at: todayKey(), inclWords: m.inclWords, wpp: wpp >= 80 && wpp <= 1500 ? wpp : null, scope,
-    level: m.level === 'legacy' ? null : m.level, mtime: m.mtime, size: m.size,
-    pv: 2, src: m.scaled ? m.known.src : m.res.pageSource,
-    pages: m.scaled && fp && fp === m.known.fp && m.known.pages ? m.known.pages : Math.round(m.res.totalPages * m.k * 10) / 10,
-    k: m.scaled ? m.known.k : Math.abs(m.k - 1) > 0.001 ? Math.round(m.k * 10000) / 10000 : null,
-    cal: exactPages(m.res) && m.res.simPages ? Math.round((m.res.totalPages / m.res.simPages) * 10000) / 10000 : (m.known && m.known.cal) || null,
-    gdoc: m.gdoc || null, url: m.url || null, sig: m.sig || null, fp, bare: 1, seen: docxSeen(m) ? 1 : null,
-  };
+  state.docFiles[m.key] = { ...docxCard(m, fp), seen: docxSeen(m) ? 1 : null };
   if (cur) {
     const base = { ...docxBase(m, cur, fp), ...(led.size ? { cut: { day, led } } : {}) };
     const where = b => JSON.stringify([b.ids, b.titles, b.names, b.rest && printsId(b.rest)]);
@@ -7680,10 +7806,11 @@ async function loadGoogleDoc(id, name) {
   setDocxError('');
   setDocxBusy(true);
   const busy = toast('Lecture de votre Google Doc…', '', { key: 'docx', duration: 150000 });
+  const from = state.group ? partage.seen(_proj, gdocKey(id)) : undefined;
   try {
     const { res, file, sig } = await readGoogleDoc(id, name);
     if (!currentUser || !_loaded) return false;
-    routeDocument(res, file, null, { key: gdocKey(id), gdoc: id, sig });
+    await routeDocument(res, file, null, { key: gdocKey(id), gdoc: id, sig, from });
     return true;
   } catch (e) {
     console.error('Google Docs :', e);
@@ -7699,10 +7826,11 @@ async function loadLinkedFile(url, name, key) {
   setDocxError('');
   setDocxBusy(true);
   const busy = toast(`Lecture de ${trunc(name || 'votre document', 36)}…`, '', { key: 'docx', duration: 300000 });
+  const from = state.group ? partage.seen(_proj, key) : undefined;
   try {
     const { res, file, sig } = await readLinkedFile(url, name, null, busy);
     if (!currentUser || !_loaded) return false;
-    routeDocument(res, file, null, { key, url, sig });
+    await routeDocument(res, file, null, { key, url, sig, from });
     return true;
   } catch (e) {
     console.error('Lien :', e);
@@ -7731,6 +7859,7 @@ async function syncRemoteDocs({ manual, only, sigs, quiet, day }) {
   try {
     for (const [key, f] of docs) {
       const now = Date.now();
+      const from = state.group ? partage.seen(_proj, key) : undefined;
       const given = (sigs && sigs[key]) || null;
       // Un Google Doc est suivi en direct (liveTick) : c'est ce suivi qui décide quand le relire en entier
       if (!manual && f.gdoc && !given) continue;
@@ -7756,12 +7885,14 @@ async function syncRemoteDocs({ manual, only, sigs, quiet, day }) {
         out.bytes += bytes || file.size || 0;
         _linkFail.delete(key);
         if (!f.gdoc && !sig && read && f.pv === 2 && read === f.sig && !_forceReview.has(key)) { out.upToDate++; continue; }
-        const m = buildDocxModel(res, file, null, { key, gdoc: f.gdoc || null, url: f.url || null, sig: read || sig, ...(given ? { quiet, day } : {}) });
+        const m = buildDocxModel(res, file, null, { key, gdoc: f.gdoc || null, url: f.url || null, sig: read || sig, from, auto: !manual, ...(given ? { quiet, day } : {}) });
         if (!m.clean) out.review = m;
         else {
-          const r = applyDocx(m, true);
+          const r = await applyDocx(m, true);
+          if (!here()) return null;
           if (r === 'same') out.upToDate++;
           else if (r) out.applied++;
+          else if (state.group) { out.failed++; out.error = 'group-save'; }
         }
       } catch (e) {
         if (!here()) return null;
