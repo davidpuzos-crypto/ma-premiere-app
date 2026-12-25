@@ -220,9 +220,8 @@ export function createAgenda(ctx) {
     (s.dates || []).forEach((x, i) => put(x.d, { kind: 'date', text: x.n, time: x.t, i }));
     const fc = ctx.forecast();
     // Estimée au mois près quand elle est loin, la dernière page n'a de jour à elle que lorsqu'elle approche
-    if (fc && fc.remaining > 0 && fc.projectedEnd && fc.projectedEnd > today && diffDays(today, fc.projectedEnd) < NEAR_END) put(fc.projectedEnd, { kind: 'end', text: 'Dernière page, à ce rythme' });
-    const sch = ctx.schedule() || {};
-    for (const c of s.chapters) if (sch[c.id]) put(sch[c.id], { kind: 'chapter', text: c.title });
+    if (fc && !s.group && fc.remaining > 0 && fc.projectedEnd && fc.projectedEnd > today && diffDays(today, fc.projectedEnd) < NEAR_END) put(fc.projectedEnd, { kind: 'end', text: 'Dernière page, à ce rythme' });
+    for (const g of ctx.goals()) put(g.day, { kind: 'chapter', text: g.text, said: g.said });
     // Les rendez-vous d'écriture avec d'autres membres, à venir
     const first = mondayOf(month + '-01');
     for (const m of ctx.meets(first > today ? first : today, addDays(lastDay(month), 6))) put(m.day, { kind: 'meet', text: 'Écrire ensemble', time: m.time, meet: m });
@@ -329,8 +328,8 @@ export function createAgenda(ctx) {
     const kinds = new Set(days.map(k => strongest(marks.get(k) || [])).filter(Boolean).map(m => m.kind));
     const key = (cls, text, more = '') => `<span${more}><i class="ag-k ${cls}"></i>${text}</span>`;
     const tel = ' class="only-tel"';                   // sur ordinateur, ces marques ont leur texte dans la case
-    return `<p class="ag-legend">${days.some(k => look(k).total >= 0.05) ? key('l3', 'pages écrites') : ''}${days.some(k => k >= todayKey() && sessionOn(s, k)) ? key('plan', 'séance prévue') : ''}${paused ? key('pause', 'pause') : ''}${days.some(k => k <= todayKey() && ctx.won(k)) ? `<span>${icon('check', 'ag-won')}défi réussi</span>` : ''}${days.some(k => jokerOn(s, k)) ? `<span>${icon('coffee', 'ic-sm')}joker</span>` : ''}${noted ? key('note', 'note') : ''}${
-      kinds.has('date') ? key('date', 'rendez-vous', tel) : ''}${kinds.has('meet') ? key('meet', 'écrire ensemble') : ''}${kinds.has('chapter') ? key('chap', 'chapitre à boucler', tel) : ''}</p>`;
+    return `<p class="ag-legend">${days.some(k => look(k).total >= 0.05) ? key('l3', s.group ? 'vos pages' : 'pages écrites') : ''}${days.some(k => k >= todayKey() && sessionOn(s, k)) ? key('plan', 'séance prévue') : ''}${paused ? key('pause', 'pause') : ''}${days.some(k => k <= todayKey() && ctx.won(k)) ? `<span>${icon('check', 'ag-won')}défi réussi</span>` : ''}${days.some(k => jokerOn(s, k)) ? `<span>${icon('coffee', 'ic-sm')}joker</span>` : ''}${noted ? key('note', 'note') : ''}${
+      kinds.has('date') ? key('date', 'rendez-vous', tel) : ''}${kinds.has('meet') ? key('meet', 'écrire ensemble') : ''}${kinds.has('chapter') ? key('chap', s.group ? 'partie à finir' : 'chapitre à boucler', tel) : ''}</p>`;
   }
 
   function gridHTML() {
@@ -450,7 +449,7 @@ export function createAgenda(ctx) {
       const told = [...(where.every(x => x.s && x.p && Math.abs(noted(x.s) - x.p) < 0.06) ? [] : placesOf(where)), ...more];
       if (form === 'pages') rows.push(fixHTML(k, c));
       else if (form === 'move') rows.push(moveHTML(k));
-      else if (c.written >= 0.05) rows.push(row(`<b>${fmt1(c.written)}${NB}p.</b>`, `${c.written >= 1.95 ? 'écrites' : 'écrite'}${told.map(t => `<small>${esc(t)}</small>`).join('')}`, link('form', 'Corriger', 'pages'), 'ag-done'));
+      else if (c.written >= 0.05) rows.push(row(`<b>${fmt1(c.written)}${NB}p.</b>`, `${c.written >= 1.95 ? 'écrites' : 'écrite'}${told.map(t => `<small>${esc(t)}</small>`).join('')}`, s.group ? link('team', 'Voir') : link('form', 'Corriger', 'pages'), 'ag-done'));
       else if (more.length) rows.push(row(icon('pencil', 'ic-sm'), esc(cap(more.join(', '))), link('form', 'Changer de jour', 'move'), 'ag-done'));
       if (c.away) for (const x of c.away.by) rows.push(row(x.w >= 0.05 ? `<b>${fmt1(x.w)}${NB}p.</b>` : icon('pencil', 'ic-sm'), `${x.w >= 0.05 ? (x.w >= 1.95 ? 'écrites' : 'écrite') : 'Texte repris'}<small>${esc(x.name)}</small>`, '', 'ag-done'));
       if (c.secs >= 60 || c.won) rows.push(row(icon(c.won ? 'check' : 'clock', 'ic-sm'), `${c.secs >= 60 ? `${fmtDuration(Math.floor(c.secs / 60))} d'écriture` : 'Défi réussi'}${c.won && c.secs >= 60 ? '<small>défi réussi</small>' : ''}`, '', c.won ? 'ag-win' : ''));
@@ -481,7 +480,7 @@ export function createAgenda(ctx) {
       else if (m.kind === 'meet') {
         ctx.meet.ask(m.meet.id);
         at(m.time, row(fmtHour(m.time), `${esc(m.text)}<small>${fmtDuration(m.meet.len)}${m.meet.who ? `, avec ${esc(m.meet.who)}` : ''}</small>`, link('meet', m.meet.open ? 'Rejoindre' : 'Voir', m.meet.id)));
-      } else if (m.kind === 'chapter') at('', row(icon('flag', 'ic-sm'), `${esc(m.text)}<small>fin visée, pour tenir votre échéance</small>`));
+      } else if (m.kind === 'chapter') at('', row(icon('flag', 'ic-sm'), `${esc(m.text)}<small>${esc(m.said)}</small>`));
       else if (m.kind === 'deadline') plan.unshift({ t: '', html: row(icon('flag', 'ic-sm'), `<b>${esc(m.text)}</b>`, k === s.deadline && !m.other ? link('due', 'Modifier') : '', 'ag-dead') });
       else at('', row(icon('flag', 'ic-sm'), esc(m.text)));
     }
@@ -692,6 +691,7 @@ export function createAgenda(ctx) {
     go: () => ctx.today().go(),
     log: v => ctx.log('write', day, v === 'note'),
     due: () => ctx.due(),
+    team: () => ctx.openDay(day),
     'note-off': v => ctx.deleteNote(day, Number(v)),
     'session-on': () => {
       const s = st();
@@ -1172,12 +1172,10 @@ export function createAgenda(ctx) {
     const deadline = s.deadline && on('calIncDeadline') ? deadlineEvent() : null;
     const chapters = [];
     if (on('calIncChapters')) {
-      const sch = ctx.schedule() || {};
-      for (const c of s.chapters) {
-        if (!sch[c.id]) continue;
+      for (const g of ctx.goals()) {
         chapters.push({
-          uid: `jdb-ch-${c.id}@lejournaldebord.org`, title: `Fin visée : ${c.title}`, date: sch[c.id],
-          description: `Échéance proposée pour tenir votre calendrier. Suivi : ${url}`, alarms: [{ trigger: '-PT15H' }],
+          uid: `jdb-ch-${g.id}@lejournaldebord.org`, title: `${s.group ? 'À finir' : 'Fin visée'} : ${g.text}`, date: g.day,
+          description: `${s.group ? 'Pour votre travail de groupe' : 'Échéance proposée pour tenir votre calendrier'}. Suivi : ${url}`, alarms: [{ trigger: '-PT15H' }],
         });
       }
       if (fc && fc.writingEnd && fc.writingEnd > today) {

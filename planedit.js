@@ -24,6 +24,7 @@ const NB = '\u00A0';
  *   keeps(id)             l'éditeur a un texte pour cette partie : il reste quand elle quitte le plan
  *   counted(id)           ses pages sont-elles comptées dans son texte (éditeur) ?
  *   load(total)           ce que demande un plan de tant de pages : { dated, perDay, perWeek } ; pace(avant, après) : la phrase
+ *   who(id), openWho(id)  dans un écrit de groupe, qui s'en charge et pour quand, en une phrase ; sinon '' ; et de quoi le changer
  *   due(id)               pour quand finir ce chapitre, en une phrase, ou '' ; openText(id) : son texte, dans l'éditeur
  *   review(id), setReview(id, v), remind(id)    le statut de relecture d'un chapitre
  *   readPlan(text)        un plan collé, en chapitres prêts à ajouter ; isDocument(text), readDocument(html, text) : c'était le document
@@ -179,6 +180,7 @@ export function createPlanEdit(ctx) {
     if (near) acts.push(item('join', 'stack', `Fusionner avec ${q(short(near.title))}`));
     acts.push(item('text', 'pencil', 'Ouvrir son texte'), item('delete', 'trash', 'Supprimer', ' danger'));
     const rv = isCh ? ctx.review(r.id) : null;
+    const who = ctx.who(r.id);
     const [up, down] = [-1, 1].map(by => P.canNudge(list(), r.id, by));
     return `<div class="pe-panel">
       ${stepper('peTarget', r.target, 'Pages prévues')}
@@ -187,6 +189,7 @@ export function createPlanEdit(ctx) {
         ${rank(at, isCh)}
         <button type="button" data-pe="down"${down ? '' : ' disabled'}>Descendre${icon('chevron-down')}</button></div>` : ''}
       <div class="pe-acts">${acts.join('')}</div>
+      ${who ? `<p class="pe-who">${esc(typo(who))} <button type="button" class="link-btn" data-pe="who">Changer</button></p>` : ''}
       ${rv ? `<div class="pe-review"><span class="pe-l">${esc(rv.label)}</span>
         <div class="pe-chips">${rv.all.map(([v, t]) => `<button type="button" class="pe-chip${rv.now === v ? ' on' : ''}" data-pe="review" data-v="${v}" aria-pressed="${rv.now === v}">${t}</button>`).join('')}</div>
         ${rv.now === 'sent' ? `<button type="button" class="link-btn" data-pe="remind">Préparer un mail de relance</button>` : ''}</div>` : ''}
@@ -462,6 +465,7 @@ export function createPlanEdit(ctx) {
     },
     up1: () => { const id = on; keep(); move(id, () => P.toChapter(list(), id)); show(at(id)); refocus(`${at(id)} .pe-shut`); },
     text: () => { const id = on; close(); ctx.openText(id); },
+    who: () => { const id = on; close(); ctx.openWho(id); },
     delete: () => { keep(); if (ctx.stake(on)) { part = 'sure'; render(); show(at(on)); refocus('[data-pe="back"]'); } else gone(); },
     gone: () => gone(),
     back: () => {

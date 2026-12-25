@@ -702,6 +702,7 @@ const nameable = x => ({ id: x.id, title: x.s.documentTitle, type: x.s.workType,
 /** Un écrit de groupe, vu d'une seule personne : ses pages sont celles de ses parties. La série, les défis et la fiche de la promo la regardent, elle. */
 const myView = s => { const activity = Groupe.paceOf(s, s.group.me); return new Proxy(s, { get: (o, k) => (k === 'activity' ? activity : o[k]) }); };
 const mine = () => (state.group ? myView(state) : state);
+const myStreak = () => streak(mine(), todayKey());
 
 /** Tous les projets, dans leur ordre de création, celui qui est ouvert compris ; les écrits de groupe après les miens. */
 function projectStates() {
@@ -2558,7 +2559,7 @@ function openPromoLine() {
 /** Objectif tenu ? On compare ce qui se lit à l'écran : 0,46 page s'affiche « 0,5 », et « 0,5 sur 0,5 » est un objectif atteint. */
 const goalMet = (done, goal) => done > 0 && Math.round(done * 10) >= Math.round(goal * 10);
 /** L'objectif du jour, en pages : le même nombre sur la carte, dans l'éditeur et pendant une séance en direct ; 0 un jour de repos, ou quand tout est écrit. */
-const dayGoal = () => (_lastForecast && !allWritten() && !restsOn(todayKey()) ? _lastForecast.dailyGoal : 0);
+const dayGoal = () => (_lastForecast && !state.group && !allWritten() && !restsOn(todayKey()) ? _lastForecast.dailyGoal : 0);
 /**
  * Jour de repos, ou pause. Jamais pour qui n'a encore rien écrit : du lundi au vendredi, c'est nous qui le supposons, et
  * la personne qui s'inscrit un samedi est là pour commencer.
@@ -2595,7 +2596,7 @@ function renderTodayFigures(fc) {
   document.getElementById('tdMeter').classList.toggle('hidden', none && (off || joker));
   document.getElementById('tdFill').style.width = `${pct.toFixed(1)}%`;
   setText('tdDate', frDate(today, { weekday: 'long', day: 'numeric', month: 'long' }));
-  const s = streak(state, today);
+  const s = myStreak();
   const stale = staleSyncDays(today);
   const other = (state.journal[today] || []).find(e => e.k && e.k !== 'joker');
   const back = off && !pause ? nextWriting(today) : '';
@@ -2781,6 +2782,7 @@ function nextWriting(today) {
 /** Ce que la journée demande, en quelques mots : l'agenda le dit quand rien d'autre n'y est noté. */
 function todaySaid() {
   const today = todayKey();
+  if (state.group) return '';
   if (allWritten()) return 'Place à la relecture.';
   if (!restsOn(today)) return `${capFirst(sayPart(dayGoal()))} à écrire.`;
   const next = nextWriting(today);
@@ -2927,7 +2929,7 @@ function renderShelf() {
     if (_loaded && visible) _shelfShown = true;
   }
   const today = todayKey();
-  const s = streak(state, today);
+  const s = myStreak();
   const idle = state.group ? 0 : idleDays(today);
   const wilted = s.count === 0 && idle >= 4;
   const plant = document.getElementById('shelfPlant');
@@ -2985,7 +2987,7 @@ function primaryAction() {
 function noteReading() {
   const snap = snapshotState();
   noteKind('relecture', todayKey());
-  const s = streak(state, todayKey());
+  const s = myStreak();
   toast(`Relecture notée${s.count > 1 ? ` · ${s.count} jours de suite` : ''}`, 'success',
     { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Relecture retirée') } });
   checkDailyGoal();
@@ -3896,9 +3898,11 @@ const planEdit = createPlanEdit({
     return { dated: !!state.deadline, perDay: fc.perWritingDay || 0, perWeek: fc.perWeek || 0 };
   },
   pace: (was, now) => shiftWords(was, now, { short: true }),
-  due: dueOf,
+  due: id => (state.group ? '' : dueOf(id)),
+  who: id => (state.group ? Groupe.sayCharge(state, id, todayKey()) : ''),
+  openWho: id => openPart(id),
   openText(id) { const at = Plan.find(state.chapters, id); if (at) openText(at.ch.id, at.ss ? id : ''); },
-  review: id => ({ label: 'Relecture', now: (findCh(id) || {}).review || '', all: [['sent', W().reader.sentTo], ['revise', 'À corriger'], ['ok', 'Validé']] }),
+  review: id => (state.group ? null : { label: 'Relecture', now: (findCh(id) || {}).review || '', all: [['sent', W().reader.sentTo], ['revise', 'À corriger'], ['ok', 'Validé']] }),
   setReview: (id, v) => markReview(id, v),
   remind: id => remindSupervisor(id),
   readPlan: text => planToChapters(parsePlanText(text), 0),
@@ -3915,6 +3919,12 @@ const planEdit = createPlanEdit({
   },
   ui: { esc, fmtInt, fmt1, typo, icon, toast, openModal, closeModal, calm: () => calmMotion() },
 });
+/** Ce qu'il y a à finir, pour l'agenda : les chapitres, à l'échéance que le Journal leur propose ; dans un groupe, mes parties et mes tâches, à leur date. */
+function goals() {
+  if (state.group) return Groupe.mineToDo(state, todayKey()).map(x => ({ id: x.id, text: x.title, day: x.by, said: x.own ? 'à finir pour ce jour-là' : 'à finir, comme tout le travail' }));
+  const sch = currentSchedule(_lastForecast || foresee()) || {};
+  return state.chapters.filter(c => sch[c.id]).map(c => ({ id: c.id, text: c.title, day: sch[c.id], said: 'fin visée, pour tenir votre échéance' }));
+}
 /** Pour quand finir ce chapitre, si l'on veut tenir sa date ; '' pour une sous-partie, un chapitre fini, ou sans date. */
 function dueOf(id) {
   if (!state.deadline || !findCh(id)) return '';
@@ -4151,9 +4161,14 @@ let _less = null;   // { id, n, at } : des « − » de suite sur une partie, et
 /** Des pages retirées du plan : le message dit ce que deviennent les journées, et permet d'en corriger une. */
 function saidLess(leaf, n, rest) {
   const name = `« ${trunc(leafTitle(leaf), 28)} »`;
+  if (state.group && !((leaf.ss || leaf.ch).who || []).includes(state.group.me)) {
+    _less = null;
+    toast(`${name} : ${fmt1(n)} ${pageWord(n)} de moins.`, 'success', { key: 'quick' });
+    return;
+  }
   if (rest < 0.05) {
     _less = null;
-    toast(`−${fmt1(n)} ${pageWord(n)} · ${trunc(leafTitle(leaf), 28)} (aujourd'hui : ${fmt1(Math.max(0, writtenOn(state, todayKey())))} p.)`, 'success', { key: 'quick' });
+    toast(`−${fmt1(n)} ${pageWord(n)} · ${trunc(leafTitle(leaf), 28)} (aujourd'hui : ${fmt1(Math.max(0, writtenOn(mine(), todayKey())))} p.)`, 'success', { key: 'quick' });
     return;
   }
   const again = _less && _less.id === leaf.id && Date.now() - _less.at < 9000 ? _less.n : 0;
@@ -4174,12 +4189,14 @@ function quickAdd(delta = 1) {
 function addPage(leaf, delta, count = !inSetup(), quick = false) {
   const { d } = applyDelta(leaf, delta, count, todayKey(), quick);
   if (!d) return;
+  const other = count && state.group ? Groupe.sayMore(state, leaf.id, d) : null;
+  if (other && other.take) { toast(other.text, 'success', { key: 'quick', action: { label: 'Je la prends', fn: () => equipe.take(leaf.id) } }); return; }
   const on = todayKey();                      // « Annuler » peut venir après minuit : la page quitte le jour où elle est entrée
   const leafId = leaf.id;
   const bravo = count ? takeCheer() : '';
   const typed = writerOn() ? looseOn(state, on) : 0;                       // ce que l'éditeur a déjà compté aujourd'hui se dit : la même page ne se note pas deux fois
-  const day = count ? ` (aujourd'hui : ${fmt1(writtenOn(state, on))} p.${typed >= 0.05 ? `, dont ${fmt1(typed)} dans l'éditeur` : ''})` : '';
-  toast(`+${fmt1(d)} ${pageWord(d)} · ${trunc(leafTitle(leaf), 28)}${bravo ? '. ' + bravo : ''}${bravo && typed < 0.05 ? '' : day}`, 'success', {
+  const day = count ? ` (aujourd'hui : ${fmt1(writtenOn(mine(), on))} p.${typed >= 0.05 ? `, dont ${fmt1(typed)} dans l'éditeur` : ''})` : '';
+  toast(other ? other.text : `+${fmt1(d)} ${pageWord(d)} · ${trunc(leafTitle(leaf), 28)}${bravo ? '. ' + bravo : ''}${bravo && typed < 0.05 ? '' : day}`, 'success', {
     key: 'quick',
     action: { label: 'Annuler', fn: () => {
       const l = leafById(leafId);
@@ -4332,6 +4349,7 @@ function dayParts(day) {
   const by = new Map();
   for (const x of whereOn(state, day)) {
     const at = x.s ? Plan.find(state.chapters, x.s) : null;
+    if (state.group && !(at && ((at.ss || at.ch).who || []).includes(state.group.me))) continue;      // l'agenda est à moi : les parties des autres sont dans « Le jour », sur le tableau de bord
     const title = at ? (at.ss || at.ch).title : x.n;
     const same = by.get(title);
     by.set(title, { s: same ? '' : x.s, p: tenth((same ? same.p : 0) + x.p) });
@@ -4672,16 +4690,18 @@ function saveProject() {
   state.documentTitle = name.slice(0, 200);
   const work = document.getElementById('pmWork').value;
   if (WORK_TYPES.includes(work)) state.workType = work;
-  state.startDate  = start || null;
-  state.dailyGoal  = goal ? Math.min(50, goal) : null;
-  state.introLast  = document.getElementById('pmIntroLast').checked;
+  if (!state.group) {
+    state.startDate  = start || null;
+    state.dailyGoal  = goal ? Math.min(50, goal) : null;
+    state.introLast  = document.getElementById('pmIntroLast').checked;
+  }
   if (total > 0 && total !== totalPages()) aimTotal(total);
-  if (WEEK.some(d => _pmDays.includes(d) !== state.writingDays.includes(d))) { setWritingDays(state, _pmDays); placeExtras(state); }
+  if (!state.group && WEEK.some(d => _pmDays.includes(d) !== state.writingDays.includes(d))) { setWritingDays(state, _pmDays); placeExtras(state); }
   saveNow();
   closeModal('projectModal');
   syncTitleInput();
   render();
-  toast('Projet mis à jour.', 'success');
+  toast(state.group ? 'C\'est changé, pour tout le groupe.' : 'Projet mis à jour.', 'success');
 }
 
 /* ============================================================
@@ -4716,7 +4736,7 @@ function openLogModal(mode, day, pages = isDayKey(day) ? '0' : '1') {
   // Sans plan, on ne peut pas encore noter de pages, mais une journée de terrain ou de lectures, si
   document.getElementById('logAlt').classList.toggle('hidden', !leaves.length);
   setLogDay(other ? day : 0);
-  setLogMode(mode === 'other' || !leaves.length ? 'other' : 'write');
+  setLogMode((mode === 'other' && !state.group) || !leaves.length ? 'other' : 'write');
   logHint();
   openModal('logModal');
   return true;
@@ -4815,7 +4835,7 @@ function updateJokerRow() {
   row.classList.toggle('hidden', _logMode !== 'other');
   const used = jokersInWeek(state, day);
   const taken = jokerOn(state, day);
-  const busy = isActiveDay(state, day);
+  const busy = isActiveDay(mine(), day);
   const btn = document.getElementById('logJokerBtn');
   btn.disabled = taken || busy || used >= JOKERS_PER_WEEK;
   setText('logJokerHint', taken ? 'Joker déjà posé ce jour-là.'
@@ -4824,7 +4844,7 @@ function updateJokerRow() {
     : 'Une journée pour souffler, sans casser votre série. Un par semaine.');
 }
 
-const canJoker = day => !jokerOn(state, day) && !isActiveDay(state, day) && jokersInWeek(state, day) < JOKERS_PER_WEEK;
+const canJoker = day => !jokerOn(state, day) && !isActiveDay(mine(), day) && jokersInWeek(state, day) < JOKERS_PER_WEEK;
 
 /** Un jour de la semaine écoulée, nommé : « hier », « vendredi ». */
 const dayBack = (k, today) => (k === addDays(today, -1) ? 'hier' : frDate(k, { weekday: 'long' }));
@@ -4844,7 +4864,7 @@ function putJoker(day) {
   const snap = snapshotState();
   closeModal('logModal');
   noteKind('joker', day);
-  const n = streak(state, todayKey()).count;
+  const n = myStreak().count;
   toast(n > 1 ? `Joker posé : vos ${n} jours de suite sont gardés.` : 'Joker posé : journée off, votre série est préservée.', 'success',
     { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Joker repris.') } });
 }
@@ -4901,7 +4921,7 @@ function saveLog() {
     if (!_logKind) { toast('Choisissez ce que vous avez fait', 'warn'); return; }
     closeModal('logModal');
     noteKind(_logKind, day, note);
-    const s = streak(state, todayKey());
+    const s = myStreak();
     const said = `${kindName(_logKind)} : noté dans votre journal${s.count > 1 ? ` · ${s.count} jours de suite` : ''}`;
     if (shareIt && note) noteToPromo(note, 0, said); else toast(said, 'success');
     checkDailyGoal();
@@ -4935,7 +4955,7 @@ function saveLog() {
   saveNow();
   closeModal('logModal');
   render();
-  const s = streak(state, todayKey());
+  const s = myStreak();
   const said = pages < 0 ? `${relDay(day)} : ${fmt1(Math.max(0, writtenOn(state, day)))} ${pageWord(Math.max(0, writtenOn(state, day)))}. Votre plan ne change pas.` : pages
     ? `+${fmt1(pages)} ${pageWord(pages)} notée${pages >= 2 ? 's' : ''}${s.count > 1 ? ` · ${s.count} jours de suite` : ''}`
     : 'Note ajoutée à votre journal';
@@ -4957,12 +4977,12 @@ async function noteToPromo(note, pages, said) {
 ============================================================ */
 const agenda = createAgenda({
   url: APP_URL,
-  state: () => state,
+  state: () => mine(),
   changed(soon) { if (soon) saveDebounced(); else saveNow(); render(); },
   undo() { const snap = snapshotState(); return msg => restoreSnapshot(snap, msg); },
   live: () => livePending(),
   forecast: () => _lastForecast || foresee(),
-  schedule: () => currentSchedule(_lastForecast || foresee()),
+  goals, openDay: k => openTeamDay(k),
   level: pages => heatLevel(pages),
   seconds: day => secondsOn(state, day, Date.now()),
   won: day => state.daily.won.includes(day),
@@ -4975,6 +4995,7 @@ const agenda = createAgenda({
   pauseChoices: () => pauseChoices(state.workType, PAUSE_KINDS),
   // Le geste du jour, le même que sur le tableau de bord. À la main, ici, on choisit le nombre ; une relecture déjà notée laisse place à autre chose
   today() {
+    if (state.group) return { label: 'Noter mes pages', icon: '', go: () => openLogModal('write') };
     const doc = trackedDoc();
     if (doc) return { label: 'Ouvrir mon document', icon: 'external', go: doc.go };
     const act = dayAct();
@@ -5027,18 +5048,18 @@ const defis = createDefis({
   writing: () => _view === 'write' && document.body.classList.contains('wr-open'),
   home: () => _view === 'these' && state.chapters.length > 0 && !state.group,
   doc: () => trackedDoc(),
-  pages: day => writtenOn(state, day),
+  pages: day => writtenOn(mine(), day),
   // Les pages d'une séance ; null quand sa journée en a reçu depuis qu'elle a fini (had : ce qu'elle comptait alors)
   log: ({ day, had }) => (hasAutoDocs() ? { label: 'Mettre à jour mes pages', go: () => primaryAction() }
-    : writtenOn(state, day) > had || allWritten() ? null
+    : writtenOn(mine(), day) > had || allWritten() ? null
     : givesFirst() ? { label: 'Mettre à jour mes pages', go: () => primaryAction() }
     : { label: 'Noter mes pages', go: back => noteThen(back, day) }),
   rereading: () => allWritten(),
-  streak: () => streak(mine(), todayKey()),
+  streak: () => myStreak(),
   canJoker: () => canJoker(todayKey()),
   joker: day => putJoker(day || todayKey()),
   // Un jour manqué que le joker peut encore rattraper : { day, count, name } ; null s'il n'y en a pas
-  lost() { const today = todayKey(); const x = rescue(state, today); return x && { ...x, name: dayBack(x.day, today) }; },
+  lost() { const today = todayKey(); const x = rescue(mine(), today); return x && { ...x, name: dayBack(x.day, today) }; },
   share: { can: () => promo.hasFeed() && promo.canShare(), go: text => { setView('promo'); promo.draft(text, 'seance'); } },
   // Écrire à plusieurs : le chrono suit celui du salon (ensemble.js)
   room: { open: () => promo.salon.back(), leave: () => promo.salon.leave(), showing: () => promo.salon.showing(), ended: fin => promo.salon.ended(fin) },
@@ -5102,6 +5123,7 @@ function openMethods(need, id) { if (requireReady()) methods.open(need, id); }
 const due = createDue({
   state: () => state,
   totals: () => ({ ...totals(), least: Plan.leastTotal(state.chapters) }),
+  need: s => Groupe.teamForecast(s, totals(), todayKey()).need,
   words: () => W(),
   apply(fields, said) {
     const snap = snapshotState();
@@ -8674,14 +8696,14 @@ let _shareToken  = 0;
 function openShareModal(mode) {
   if (!requireReady()) return;
   _shareMode = mode === 'bingo' ? 'bingo' : 'progress';
-  setText('shareTitle', _shareMode === 'bingo' ? 'Partager ma grille' : 'Partager mon avancée');
+  setText('shareTitle', _shareMode === 'bingo' ? 'Partager ma grille' : W().tell);
   setText('shareSub', _shareMode === 'bingo'
     ? 'Une image à envoyer à quelqu\'un ou à publier. À comparer sans modération.'
     : 'Une image à envoyer à quelqu\'un ou à publier. Seuls vos chiffres apparaissent, jamais votre sujet.');
   _shareWords = null;
-  document.getElementById('shareWords').classList.toggle('hidden', _shareMode === 'bingo');
+  document.getElementById('shareWords').classList.toggle('hidden', _shareMode === 'bingo' || !!state.group);
   document.getElementById('shareReport').classList.toggle('hidden', _shareMode === 'bingo');
-  document.getElementById('sharePromo').classList.toggle('hidden', _shareMode === 'bingo' || !(promo.hasFeed() && promo.canShare()));
+  document.getElementById('sharePromo').classList.toggle('hidden', _shareMode === 'bingo' || !!state.group || !(promo.hasFeed() && promo.canShare()));
   openModal('shareModal');
   setShareFormat(_shareFormat);
 }
@@ -8710,10 +8732,10 @@ function fillShareCard() {
   fill.style.width = pct + '%';
   fill.style.display = pct ? '' : 'none';
   setText('igpMessage', total > 0 ? `${writtenWords(written)} sur ${fmt1(total)}` : '');
-  setText('igpGrade', gradeFor(pct));
-  if (_shareWords === null) _shareWords = captionFor(written, total);
+  setText('igpGrade', state.group ? Groupe.sayDoneParts(state) : gradeFor(pct));
+  if (_shareWords === null) _shareWords = state.group ? '' : captionFor(written, total);
   setText('igpFooter', _shareWords);
-  const s = streak(state, today);
+  const s = state.group ? { count: 0 } : myStreak();      // à plusieurs, pas de jours de suite ni de plante
   const wk = writtenWeek(state, today);
   const bits = [];
   if (s.count >= 2) bits.push(`${s.count} jours de suite`);
@@ -8790,13 +8812,13 @@ function shareFileName() {
 /** Où j'en suis, en une phrase : des chiffres, jamais le sujet. */
 function progressText() {
   const { total, written } = totals();
-  if (!(total > 0 && written > 0)) return `Je commence ${W().myl}.`;
-  return typo(`J'en suis à ${percent(written, total)} % de ${W().myl} : ${fmt1(written)} ${pageWord(written)} sur ${fmt1(total)}.`);
+  if (!(total > 0 && written > 0)) return `${state.group ? 'Nous commençons' : 'Je commence'} ${W().myl}.`;
+  return typo(`${state.group ? 'Nous en sommes' : 'J\'en suis'} à ${percent(written, total)} % de ${W().myl} : ${fmt1(written)} ${pageWord(written)} sur ${fmt1(total)}.`);
 }
 /** Le message qui accompagne l'image, ou qui part sans elle. */
 const shareText = () => (_shareMode === 'bingo'
   ? `Mon ${bingoTitle().replace(/^Le /, '')} de la semaine. Le vôtre : ${APP_URL}`
-  : `${progressText()} Je suis mon avancée avec Le Journal de Bord : ${APP_URL}`);
+  : `${progressText()} ${state.group ? 'Nous suivons notre avancée' : 'Je suis mon avancée'} avec Le Journal de Bord : ${APP_URL}`);
 
 function downloadShareImage() {
   if (!_shareBlob) return;
@@ -9490,9 +9512,18 @@ function reportFacts(mine = false) {
   const fc = foresee({ total, written }, today);
   const reader = mine ? w.reader.sentLabel : w.reader.youLabel;
   const away = new Map();                   // envoyés en relecture : jour → chapitres
+  // À plusieurs : les prénoms en tête ; à côté d'une partie, seulement si on le demande, et jamais à côté d'un nombre
+  const team = state.group;
+  const named = !!team && !!(document.getElementById('rpWho') || {}).checked;
   const parts = state.chapters.map(ch => {
     const { wP, tP } = chapterStats(ch);
     const some = wP >= 0.05;
+    if (team) {
+      const { review } = Groupe.sheetOf(state, ch.id, today);
+      const who = named ? Groupe.namesOn(state, ch.id) : '';
+      return { title: who ? `${ch.title} (${who})` : ch.title, some, status: review === 'ok' ? 'relu' : review ? 'à relire' : '',
+        pages: some ? `${pages(wP)}${tP > 0 && !review ? ` sur ${fmt1(tP)}` : ''}` : review ? 'écrit' : `${tP > 0 ? `${pages(tP)} ` : ''}à écrire` };
+    }
     if (ch.review === 'sent') away.set(ch.reviewDate || '', [...(away.get(ch.reviewDate || '') || []), `${ch.title}${some ? ` (${pages(wP)})` : ''}`]);
     return {
       title: ch.title, some,
@@ -9508,7 +9539,7 @@ function reportFacts(mine = false) {
   const field = document.getElementById('rpAsk');
   const since = addDays(today, -30);
   return {
-    title, parts, name: authorName(),
+    title, parts, name: team ? Groupe.sayNames(Groupe.placesOf(team.m).map(u => Groupe.nameOf(team.m, u))) : authorName(),
     at: `Point au ${formatDateFr(today)}${due}`,
     file: `Point du ${formatDateFr(today)}, ${title}`,
     count: [fmt1(written), total > 0 ? `${pageWord(written)} sur ${fmt1(total)}` : writtenLabel(written)],
@@ -9520,7 +9551,7 @@ function reportFacts(mine = false) {
       ...[...away].map(([day, list]) => `${reader}${day ? ` depuis le ${sayDate(day, today)}` : ''} : ${list.length > 1 ? `${list.slice(0, -1).join(', ')} et ${list[list.length - 1]}` : list[0]}.`),
     ].filter(Boolean),
     ask: (field ? field.value : report.ask).trim(),
-    notes: Object.keys(state.journal).filter(k => k >= since && k <= today).sort().reverse().flatMap(k => state.journal[k].filter(e => e.n).map(e => [k, e.n])).slice(0, 25),
+    notes: team ? [] : Object.keys(state.journal).filter(k => k >= since && k <= today).sort().reverse().flatMap(k => state.journal[k].filter(e => e.n).map(e => [k, e.n])).slice(0, 25),
   };
 }
 
@@ -9530,22 +9561,26 @@ function openReport() {
   if (state.report.asked && state.report.asked < todayKey()) Object.assign(state.report, { ask: '', asked: '' });
   const r = reportFacts(true);
   const text = s => esc(typo(s));
-  setHTML('bilanBody', `
+  setHTML('bilanBody', `${state.group ? `<p class="rp-at">${esc(r.name)}</p>` : `
     <label class="form-label" for="rpName">Votre nom <span class="opt">(facultatif)</span></label>
-    <input type="text" class="form-control" id="rpName" value="${esc(r.name)}" maxlength="80" autocomplete="name" oninput="reportKeep('name', this.value)">
+    <input type="text" class="form-control" id="rpName" value="${esc(r.name)}" maxlength="80" autocomplete="name" oninput="reportKeep('name', this.value)">`}
     <p class="rp-title">${esc(r.title)}</p>
     <p class="rp-at">${text(r.at)}</p>
     <p class="rp-count"><b>${r.count[0]}</b> ${text(r.count[1])}</p>
     ${r.lines.map(t => `<p class="rp-line">${text(t)}</p>`).join('\n')}
-    <label class="form-label" for="rpAsk">Ma question <span class="opt">(facultatif)</span></label>
+    <label class="form-label" for="rpAsk">${askLabel()} <span class="opt">(facultatif)</span></label>
     <textarea class="form-control" id="rpAsk" rows="2" maxlength="600" placeholder="Une question, un rendez-vous à demander…" oninput="reportKeep('ask', this.value)">${esc(state.report.ask)}</textarea>
-    ${r.parts.length ? `<h3 class="rp-h">Mon plan</h3><ul class="rp-parts">${r.parts.map(p => `<li${p.some ? '' : ' class="is-none"'}><span>${esc(p.title)}</span><b>${text(p.pages)}</b>${p.status ? `<small>${esc(capFirst(p.status))}</small>` : ''}</li>`).join('')}</ul>` : ''}
+    ${r.parts.length ? `<h3 class="rp-h">${W().plan}</h3>${state.group ? '<label class="check-row rp-join"><input type="checkbox" id="rpWho" onchange="reportWho()"> <span>Dire qui s\'occupe de chaque partie</span></label>' : ''}<ul class="rp-parts" id="rpParts">${reportParts(r)}</ul>` : ''}
     ${r.notes.length ? `<label class="check-row rp-join"><input type="checkbox" id="rpNotes"> <span>Joindre mes notes du mois</span></label>
     <ul class="rp-notes">${r.notes.map(([k, n]) => `<li><small>${esc(relDay(k))}</small>${esc(n)}</li>`).join('')}</ul>` : ''}`);
   const send = canSendText();
   setHTML('blSend', `${icon(send ? 'send' : 'copy', 'ic ic-sm')}${send ? 'Envoyer' : 'Copier'}`);
   openModal('bilanModal');
 }
+const askLabel = () => (state.group ? 'Notre question' : 'Ma question');
+const reportParts = r => r.parts.map(p => `<li${p.some ? '' : ' class="is-none"'}><span>${esc(p.title)}</span><b>${esc(typo(p.pages))}</b>${p.status ? `<small>${esc(capFirst(p.status))}</small>` : ''}</li>`).join('');
+/** Avec ou sans les prénoms : la liste se lit telle qu'elle partira. */
+function reportWho() { setHTML('rpParts', reportParts(reportFacts(true))); }
 /** Un téléphone a son menu d'envoi ; ailleurs, le bilan se copie. */
 const canSendText = () => !!navigator.share && window.matchMedia('(pointer: coarse)').matches;
 /** Les notes sont pour soi : elles ne partent que si la case est cochée, et elle se décoche d'elle-même à chaque ouverture. */
@@ -9573,8 +9608,8 @@ function reportText(r) {
   return [
     ...(r.name ? [r.name] : []), r.title, r.at, '',
     `${r.count.join(' ')}.`, ...r.lines,
-    ...(r.ask ? ['', `Ma question : ${r.ask}`] : []),
-    ...(r.parts.length ? ['', 'Mon plan', ...r.parts.map(p => `${p.title} : ${(p.status === 'validé' ? [p.status, p.pages] : [p.pages, p.status]).filter(Boolean).join(', ')}`)] : []),
+    ...(r.ask ? ['', `${askLabel()} : ${r.ask}`] : []),
+    ...(r.parts.length ? ['', W().plan, ...r.parts.map(p => `${p.title} : ${(p.status === 'validé' ? [p.status, p.pages] : [p.pages, p.status]).filter(Boolean).join(', ')}`)] : []),
     ...(notes.length ? ['', 'Mes notes du mois', ...notes.map(([k, n]) => `${sayDate(k, todayKey())} : ${n}`)] : []),
   ].map(typo).join('\n');
 }
@@ -9637,8 +9672,8 @@ function reportSheet(r) {
   <p class="pr-at">${text(r.at)}</p>
   <p class="pr-count">${text(r.count.join(' '))}</p>
   ${r.lines.map(t => `<p>${text(t)}</p>`).join('\n')}
-  ${r.ask ? `<h2>Ma question</h2><p class="pr-ask">${esc(r.ask)}</p>` : ''}
-  ${r.parts.length ? `<h2>Mon plan</h2><table class="pr-table"><tbody>${r.parts.map(p => `<tr><th scope="row">${esc(p.title)}</th><td>${text(p.pages)}</td><td>${text(p.status)}</td></tr>`).join('')}</tbody></table>` : ''}
+  ${r.ask ? `<h2>${askLabel()}</h2><p class="pr-ask">${esc(r.ask)}</p>` : ''}
+  ${r.parts.length ? `<h2>${W().plan}</h2><table class="pr-table"><tbody>${r.parts.map(p => `<tr><th scope="row">${esc(p.title)}</th><td>${text(p.pages)}</td><td>${text(p.status)}</td></tr>`).join('')}</tbody></table>` : ''}
   ${notes.length ? `<h2>Mes notes du mois</h2><ul class="pr-notes">${notes.map(([k, n]) => `<li>${text(`${sayDate(k, todayKey())} : `)}${esc(n)}</li>`).join('')}</ul>` : ''}
   <p class="pr-foot">Généré avec Le Journal de Bord · lejournaldebord.org</p>`;
 }
@@ -9916,7 +9951,7 @@ Object.assign(window, {
   // Agenda, textes
   openAgenda, pmDay, openNextDate, openText, openChrono, openNext, openMethods,
   // Écrits de groupe
-  openGroup, openPart, openTeam, openSplit, openTeamDay, tellGroup, teamAct, hushNews, tickJob, addJob,
+  openGroup, openPart, openTeam, openSplit, openTeamDay, tellGroup, reportWho, teamAct, hushNews, tickJob, addJob,
   // Synchro Word
   wordAction, openDocxModal, pickWordFile, handleDocxFile, unlinkFile,
   docxToggle, docxMap, docxSetScope, docxSetKeep, docxSetLevel, docxSetMode, docxSetNewTitle, docxSetPages, docxResetPages, docxSetTotal,

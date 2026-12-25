@@ -344,9 +344,9 @@
     </div>
 
     <div class="menu-group">
-      <button type="button" class="side-item" onclick="menuDo('openReport')"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg><span>Mon bilan</span></button>
-      <button type="button" class="side-item" onclick="menuDo('openDocxModal')"><svg class="ic" aria-hidden="true"><use href="#i-sync"/></svg><span>Suivre mon document</span></button>
-      <button type="button" class="side-item" onclick="menuDo('openShareModal')"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg><span>Partager mon avancée</span></button>
+      <button type="button" class="side-item" onclick="menuDo('openReport')"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg><span data-w="bilan">Mon bilan</span></button>
+      <button type="button" class="side-item only-solo" onclick="menuDo('openDocxModal')"><svg class="ic" aria-hidden="true"><use href="#i-sync"/></svg><span>Suivre mon document</span></button>
+      <button type="button" class="side-item" onclick="menuDo('openShareModal')"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg><span data-w="tell">Partager mon avancée</span></button>
       <button type="button" class="side-item hidden" id="pjMenu" onclick="menuDo('openProjects')"><svg class="ic" aria-hidden="true"><use href="#i-stack"/></svg><span>Mes projets</span></button>
       <button type="button" class="side-item" onclick="menuDo('openMethods')"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg><span>Méthodes d'écriture</span></button>
       <button type="button" class="side-item" onclick="menuDo('openProjectModal')"><svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg><span>Réglages</span></button>
@@ -671,9 +671,9 @@
 <div class="modal-overlay hidden" id="projectModal" role="dialog" aria-modal="true" aria-labelledby="pmTitle">
   <div class="modal modal-wide">
     <h2 id="pmTitle">Réglages</h2>
-    <p class="modal-sub">Le reste se calcule tout seul.</p>
+    <p class="modal-sub"><span class="only-solo">Le reste se calcule tout seul.</span><span class="only-team">Ils valent pour tout le groupe.</span></p>
     <div class="form-group">
-      <label class="form-label" for="pmWork">Je rédige</label>
+      <label class="form-label" for="pmWork"><span class="only-solo">Je rédige</span><span class="only-team">Nous rédigeons</span></label>
       <select id="pmWork" class="form-control">
         <option value="these">Une thèse</option>
         <option value="memoire">Un mémoire</option>
@@ -686,7 +686,7 @@
     <div class="form-group">
       <label class="form-label" for="pmName" data-w="titleOf">Titre du projet</label>
       <input type="text" id="pmName" class="form-control" maxlength="200" placeholder="Titre provisoire accepté (ils le sont tous)" />
-      <p class="form-hint" id="pmMore"></p>
+      <p class="form-hint only-solo" id="pmMore"></p>
     </div>
     <div class="form-grid">
       <div class="form-group">
@@ -699,13 +699,13 @@
       </div>
     </div>
     <p class="form-hint pm-hint">Changer l'objectif total ajuste tous vos chapitres en proportion.</p>
-    <div class="form-group">
+    <div class="form-group only-solo">
       <span class="form-label" id="pmDaysLbl">Les jours où j'écris</span>
       <div class="day-chips ag-days" id="pmDays" role="group" aria-labelledby="pmDaysLbl"></div>
       <p class="form-hint">Vos horaires et vos pauses se règlent dans <button type="button" class="link-btn" onclick="closeModal('projectModal'); openAgenda()">Agenda</button>.</p>
     </div>
 
-    <details class="pm-adv" id="pmAdv">
+    <details class="pm-adv only-solo" id="pmAdv">
       <summary>Options avancées</summary>
       <div class="form-grid">
         <div class="form-group">
@@ -733,10 +733,10 @@
 <div class="modal-overlay hidden" id="dueModal" role="dialog" aria-modal="true" aria-labelledby="dueTitle">
   <div class="modal">
     <h2 id="dueTitle">Finir à temps</h2>
-    <p class="modal-sub">Votre date, vos jours&nbsp;: le Journal calcule vos pages.</p>
+    <p class="modal-sub"><span class="only-solo">Votre date, vos jours&nbsp;: le Journal calcule vos pages.</span><span class="only-team">Une seule date, la même pour tout le groupe.</span></p>
     <div class="form-group" id="dueWhen"></div>
     <div class="form-group"><div id="dueRead"></div><p class="form-hint" id="dueEnd"></p></div>
-    <div class="form-group" id="dueDays"></div>
+    <div class="form-group only-solo" id="dueDays"></div>
     <div class="modal-actions">
       <div class="due-out" id="dueOut" role="status"></div>
       <button type="button" class="btn btn-neutral" onclick="closeModal('dueModal')">Fermer</button>
@@ -789,16 +789,16 @@
         <label class="seg-btn seg-date"><span id="logDayOther">Autre jour</span><input type="date" id="logDate" aria-label="Un autre jour" onclick="pickDate(this)" onchange="setLogDay(this.value)" /></label>
       </div>
       <div class="form-group">
-        <label class="form-label" for="logNote"><span id="logNoteLbl">Une note pour mon journal</span> <span class="opt">(facultatif)</span></label>
+        <label class="form-label" for="logNote"><span id="logNoteLbl">Une note pour mon journal</span> <span class="opt">(facultatif<span class="only-team">, le groupe ne la voit pas</span>)</span></label>
         <textarea id="logNote" class="form-control" rows="2" maxlength="240"
                   placeholder="Ce qui a avancé, ce qui bloque, une idée à garder…"></textarea>
-        <label class="check-row hidden" id="logShareRow"><input type="checkbox" id="logShare" /> Partager cette note avec la promo</label>
+        <label class="check-row only-solo hidden" id="logShareRow"><input type="checkbox" id="logShare" /> Partager cette note avec la promo</label>
       </div>
       <div class="joker-row hidden" id="logJokerRow">
         <button type="button" class="btn btn-neutral btn-sm" id="logJokerBtn" onclick="useJoker()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-coffee"/></svg>Poser un joker</button>
         <span class="form-hint" id="logJokerHint"></span>
       </div>
-      <p class="log-alt" id="logAlt"><button type="button" class="link-btn" id="logAltBtn" onclick="toggleLogMode()">Autre chose que des pages ?</button></p>
+      <p class="log-alt only-solo" id="logAlt"><button type="button" class="link-btn" id="logAltBtn" onclick="toggleLogMode()">Autre chose que des pages ?</button></p>
       <div class="modal-actions">
         <button class="btn btn-neutral" onclick="closeModal('logModal')">Annuler</button>
         <button class="btn btn-primary" onclick="saveLog()">Enregistrer</button>
@@ -1032,7 +1032,7 @@
     <div class="share-preview" id="sharePreview"></div>
     <p class="share-words" id="shareWords"><button type="button" class="link-btn" onclick="otherWords()">Une autre phrase</button> <button type="button" class="link-btn" onclick="otherWords(false)" id="shareNoWords">Sans phrase</button></p>
     <p class="form-hint share-report hidden" id="sharePromo"><button type="button" class="link-btn" onclick="tellPromo()">Le dire à la promo</button></p>
-    <p class="form-hint share-report" id="shareReport"><span data-w="report">Pour qui vous relit</span>, <button type="button" class="link-btn" onclick="closeModal('shareModal'); openReport()">«&nbsp;Mon bilan&nbsp;»</button> est plus clair.</p>
+    <p class="form-hint share-report" id="shareReport"><span data-w="report">Pour qui vous relit</span>, <button type="button" class="link-btn" onclick="closeModal('shareModal'); openReport()">«&nbsp;<span data-w="bilan">Mon bilan</span>&nbsp;»</button> est plus clair.</p>
     <div class="modal-actions" id="shareActions"></div>
   </div>
 </div>
@@ -1040,7 +1040,7 @@
 <!-- Mon bilan : une page, à lire, à imprimer ou à envoyer (app.js, reportFacts) -->
 <div class="modal-overlay hidden" id="bilanModal" role="dialog" aria-modal="true" aria-labelledby="blTitle">
   <div class="modal">
-    <h2 id="blTitle">Mon bilan</h2>
+    <h2 id="blTitle" data-w="bilan">Mon bilan</h2>
     <div class="rp" id="bilanBody"></div>
     <div class="modal-actions">
       <button type="button" class="btn btn-neutral" onclick="printReport()">Imprimer, ou garder en PDF</button>
@@ -1488,7 +1488,7 @@
 <div class="modal-overlay hidden" id="planModal" role="dialog" aria-modal="true" aria-labelledby="peTitle">
   <div class="modal pe">
     <div class="pe-head">
-      <h2 id="peTitle">Modifier mon plan</h2>
+      <h2 id="peTitle" data-w="change">Modifier mon plan</h2>
       <p class="pe-hint" id="peHint">Touchez une partie pour la changer.</p>
       <p class="pe-note hidden" id="peNote"></p>
     </div>

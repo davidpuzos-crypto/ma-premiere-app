@@ -767,6 +767,37 @@ export function sheetOf(state, id, today) {
   return { job: false, title: ch.id === id ? ch.title : list[0].title, who: mixed ? [] : list[0].who, mixed, due: list.every(l => l.due === list[0].due) ? list[0].due : '', end,
     done: list.every(l => l.done), review: list.every(l => l.review === 'ok') ? 'ok' : list.every(l => l.review) ? 'sent' : '', target: sum('target'), written: sum('written'), left: sum('left'), subs: ch.id === id ? ch.subsections.length : 0 };
 }
+/** Ce qu'il me reste à finir, et pour quand : mes parties, puis mes tâches. own : à une date à elle, et non à celle du groupe. */
+export function mineToDo(state, today) {
+  const { me } = state.group;
+  const end = endOf(state, today) || '';
+  return [
+    ...leaves(state.chapters).filter(l => !l.done && l.who.includes(me)).map(l => ({ id: l.id, title: l.title, due: l.due })),
+    ...tasksOf(state.group.t).filter(x => !x.ok && x.who.includes(me)).map(x => ({ id: x.id, title: x.n, due: x.d })),
+  ].map(x => ({ id: x.id, title: x.title, by: x.due || end, own: !!x.due && x.due !== end })).filter(x => x.by);
+}
+/** Dans « Modifier notre plan » : qui s'en charge, et pour quand. */
+export function sayCharge(state, id, today) {
+  const x = sheetOf(state, id, today);
+  if (!x) return '';
+  if (x.mixed) return 'Chaque sous-partie a sa personne.';
+  const who = x.who.length ? sayWho(state, x.who).replace(/^Vous/, 'vous') : 'personne pour l\'instant';
+  return `Qui s'en charge : ${who}${x.due && !x.done ? `, pour le ${nearly(x.due, today)}` : ''}.`;
+}
+/** Les prénoms de qui s'occupe de cette partie (d'un chapitre découpé : de toutes ses sous-parties), dans l'ordre du groupe. */
+export function namesOn(state, id) {
+  const ch = state.chapters.find(c => c.id === id || c.subsections.some(s => s.id === id));
+  if (!ch) return '';
+  const who = leaves([ch]).filter(l => ch.id === id || l.id === id).flatMap(l => l.who);
+  return sayNames(placesOf(state.group.m).filter(u => who.includes(u)).map(u => nameOf(state.group.m, u)));
+}
+/** Des pages de plus sur une partie qui n'est pas à moi : le dire, ce n'est peut-être pas la bonne ligne. null si elle est à moi. take : personne ne l'a prise. */
+export function sayMore(state, id, n) {
+  const l = leaves(state.chapters).find(x => x.id === id);
+  if (!l || l.who.includes(state.group.me)) return null;
+  const title = `«${nbsp}${l.title.length > 40 ? `${l.title.slice(0, 39).trimEnd()}…` : l.title}${nbsp}»`;
+  return l.who.length ? { text: `${sayPages(n)} de plus pour ${sayWho(state, l.who)}, sur ${title}.` } : { text: `${title} : ${sayPages(n)} de plus. Personne ne s'en charge encore.`, take: true };
+}
 /** Ma partie en cours : celle que j'ai touchée en dernier (at), sinon la première à finir. */
 const nowOf = (share, at) => share.parts.find(p => p.id === at && !p.done) || share.next;
 /**

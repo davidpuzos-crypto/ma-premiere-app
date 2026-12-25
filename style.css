@@ -594,7 +594,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .pg-who.is-ok { color: var(--teal-600); }
 .pg-who.late { color: var(--terra); }
 .in-group .pages-ctl { min-width: 312px; }
-.in-group .word-tools, .in-group .solo { display: none; }
+.in-group .word-tools, .in-group .only-solo, body:not(.in-group) .only-team { display: none; }
 /* Sous le plan d'un groupe : ce qui ne se compte pas en pages */
 .team-foot { margin-top: 22px; }
 .tf-title { margin: 0 0 2px; font-family: var(--serif); font-size: 1.08rem; font-weight: 600; }
@@ -865,6 +865,8 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .eq-tools { display: flex; flex-wrap: wrap; gap: 4px 20px; padding: 0 0 12px; }
 .eq-tools .link-btn { min-height: 40px; }
 .eq-people .eq-add { margin: 0 0 12px; }
+.pe-who { margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--line-2); font-size: var(--f-sm); }
+.pe-who .link-btn { margin-left: 6px; }
 .eq-invite { margin-top: 20px; }
 .eq-msg { white-space: pre-line; }
 .guest-group { scroll-margin-top: 12px; text-align: left; }
