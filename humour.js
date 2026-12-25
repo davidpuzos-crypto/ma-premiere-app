@@ -138,12 +138,6 @@ export function gradeFor(pct, type = work) {
   return GRADES[workOf(type)][i];
 }
 
-/** Le grade suivant, avec les mots du type d'écrit : { min, name }, ou null au dernier. */
-export function nextGrade(pct, type = work) {
-  const min = GRADE_STEPS.find(m => m > pct);
-  return min === undefined ? null : { min, name: gradeFor(min, type) };
-}
-
 /* ============================================================
    LES PETITES PHRASES — sous l'objectif du jour, aux étapes clés
 ============================================================ */

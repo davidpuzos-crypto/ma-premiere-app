@@ -249,9 +249,6 @@ function analyzeProject(files) {
   return res;
 }
 
-/** Ancien nom, gardé pour compatibilité. */
-export const parseDocxFile = parseDocumentFile;
-
 /** Contenu collé (presse-papiers) : le HTML garde les titres ; sinon le texte brut (LaTeX, Markdown…). */
 export function parsePasted({ html, text }) {
   const plain = String(text || '');

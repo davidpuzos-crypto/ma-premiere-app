@@ -27,7 +27,6 @@ assert.deepEqual(C.streak(st, '2026-11-25'), { count: 5, includesToday: true });
 // note seule = jour actif
 st.journal['2026-11-18'] = [{ n: 'lecture' }];
 assert.equal(C.streak(st, '2026-11-25').count, 6);
-assert.equal(C.bestStreak(st, '2026-11-25'), 6);
 // Ajouter le samedi ne rejuge pas les samedis passés : la série ne retombe pas (state.daysFrom)
 {
   const day = k => [k, 1];
@@ -35,7 +34,7 @@ assert.equal(C.bestStreak(st, '2026-11-25'), 6);
     activity: Object.fromEntries(['07', '08', '09', '10', '11', '14', '15', '16', '17', '18'].map(d => day(`2026-12-${d}`))) };
   const before = C.streak(weeks, '2026-12-21').count;                                   // lundi 21, rien encore aujourd'hui
   const added = { ...weeks, writingDays: [1, 2, 3, 4, 5, 6], daysFrom: ['', '', '', '', '', '', '2026-12-21'] };
-  assert.deepEqual([before, C.streak(added, '2026-12-21').count, C.bestStreak(added, '2026-12-21')], [10, 10, 10]);
+  assert.deepEqual([before, C.streak(added, '2026-12-21').count], [10, 10]);
   assert.equal(C.streak({ ...added, daysFrom: [] }, '2026-12-21').count, 0, 'sans ce repère, le samedi 19 coupait la série');
   assert.equal(C.streak({ ...added, activity: { ...weeks.activity, '2026-12-21': 1 } }, '2026-12-28').count, 0, 'le samedi 26 compte, lui');
 }
@@ -151,10 +150,6 @@ assert.equal(fc.status, 'behind');
 assert.equal(fc.margin, -61);
 assert.ok(Math.abs(fc.velocity - 3.5) < 0.1);
 assert.ok(Math.abs(fc.perWeek - 50 / 28 * 5) < 0.01, 'à tenir : 50 pages en 28 jours d\'écriture, cinq par semaine');
-assert.ok(Math.abs(fc.missing - (fc.perWeek - fc.velocity)) < 1e-9 && fc.missing > 5, 'ce qu\'il manque par semaine pour arriver à l\'heure');
-assert.ok(fc.trend > 2, 'on accélère : il y a quatre semaines le rythme était bien plus bas (' + fc.trend + ')');
-assert.equal(fc.gainToday, 0, 'rien écrit aujourd\'hui');
-assert.ok(fc.gainPerPage >= 3 && fc.gainPerPage <= 8, 'une page de plus aujourd\'hui avance la fin de quelques jours : ' + fc.gainPerPage);
 assert.equal(fc.writingDaysLeft, C.countWritingDays('2026-11-25', '2027-01-01', [1,2,3,4,5]));
 assert.equal(fc.dailyGoal, Math.round(50 / fc.writingDaysLeft * 10) / 10, 'l\'objectif du jour est le rythme à tenir, au dixième');
 {
@@ -346,21 +341,18 @@ assert.equal(fc.dailyGoal, Math.round(50 / fc.writingDaysLeft * 10) / 10, 'l\'ob
   assert.deepEqual([C.duePlan(s, { total: 0, written: 0 }, '2026-11-25').is, C.duePlan(s, { total: 80, written: 80 }, '2026-11-25').is], ['empty', 'done']);
 }
 {
-  // Trois pages aujourd'hui : la fin avance d'autant de jours que le dit « gainToday »
+  // Trois pages aujourd'hui : la fin avance
   const base = { trackedSince: '2026-10-01', activity: { '2026-11-21': 14, '2026-11-01': 14 } };
   const f0 = C.forecast(base, { total: 150, written: 100 }, '2026-11-25');
   const f3 = C.forecast({ ...base, activity: { ...base.activity, '2026-11-25': 3 } }, { total: 150, written: 103 }, '2026-11-25');
-  assert.equal(f3.gainToday, C.diffDays(f3.projectedEnd, f0.projectedEnd));
-  assert.ok(f3.gainToday >= 10, 'trois pages : ' + f3.gainToday + ' jours gagnés');
+  assert.ok(C.diffDays(f3.projectedEnd, f0.projectedEnd) >= 10, 'trois pages : ' + f3.projectedEnd + ' au lieu de ' + f0.projectedEnd);
   // Sans échéance : un pronostic quand même, sans verdict
-  assert.deepEqual([f0.status, f0.perWeek, f0.missing, !!f0.projectedEnd], ['none', null, 0, true]);
+  assert.deepEqual([f0.status, f0.perWeek, !!f0.projectedEnd], ['none', null, true]);
   // Rythme infime : pas de date dans un siècle
   assert.equal(C.forecast({ trackedSince: '2026-01-01', activity: { '2026-01-02': 0.01 } }, { total: 5000, written: 0 }, '2026-11-25').projectedEnd, null);
-  // Semaines et record
+  // Semaines
   const wk = C.weeklyPages(base, '2026-11-25', 5);
   assert.deepEqual(wk.map(w => [w.monday, w.pages]), [['2026-10-26', 14], ['2026-11-02', 0], ['2026-11-09', 0], ['2026-11-16', 14], ['2026-11-23', 0]]);
-  assert.deepEqual(C.bestWeek({ activity: { '2026-11-02': 3, '2026-11-04': 2.5, '2026-11-10': 4, '2026-11-12': -1 } }), { monday: '2026-11-02', pages: 5.5 });
-  assert.equal(C.bestWeek({ activity: {} }), null);
 }
 {
   // Durées en mots
@@ -774,7 +766,6 @@ console.log('visuals.js : dessins OK');
   assert.deepEqual(C.streak({ ...st, pauses: [] }, '2026-12-21'), { count: 1, includesToday: true });
   st.journal['2026-12-09'] = [{ p: 0, n: '', k: 'terrain' }];
   assert.equal(C.streak(st, '2026-12-21').count, 4, 'une journée de terrain est une journée de thèse');
-  assert.equal(C.bestStreak(st, '2026-12-21'), 4);
   // Joker : il ne prolonge pas la série, il l'empêche de tomber
   const jk = { writingDays: WD, trackedSince: '2026-11-01', activity: { '2026-11-24': 1, '2026-11-26': 1 }, journal: { '2026-11-25': [{ p: 0, n: '', k: 'joker' }] } };
   assert.equal(C.isActiveDay(jk, '2026-11-25'), false);
@@ -2285,7 +2276,6 @@ console.log('work.js : types d\'écrit OK');
   assert.equal(H.gradeFor(0), "Doctorant·e en phase d'incubation");
   assert.equal(H.gradeFor(100), 'Docteur·e en puissance (restent les corrections)');
   assert.equal(H.gradeFor(100, 'livre'), 'Premier jet terminé (restent les réécritures)', 'le grade d\'une autre personne se lit avec son type d\'écrit à elle');
-  assert.deepEqual([H.nextGrade(12).min, H.nextGrade(100)], [25, null]);
   assert.equal(H.bingoTitle(), 'Le bingo de la thèse');
   assert.equal(H.milestoneLine(75), 'Trois quarts. On commence à entendre le pot de thèse.');
   assert.equal(H.bingoScore([0, 1, 2, 3, 4, 5, 6, 7, 8]).text, 'Grille complète. Semaine de doctorat parfaitement normale.');

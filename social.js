@@ -32,7 +32,6 @@ import { ROOM_LENGTHS } from './chrono.js';
 
 export const KINDS = ['these', 'memoire', 'rapport', 'livre', 'autre'];
 export const TAGS = [['victoire', 'Victoire'], ['question', 'Question'], ['astuce', 'Astuce'], ['mou', 'Coup de mou'], ['seance', 'Séance']];
-export const REACTIONS = [['b', 'Bravo'], ['c', 'Courage'], ['m', 'Merci']];
 /** Les mêmes limites que dans firestore.rules. */
 export const LIMITS = {
   post: 600, reply: 400, bio: 160, report: 300,

@@ -636,20 +636,6 @@ export function rescue(state, today) {
   return null;
 }
 
-/** Meilleure série jamais réalisée (pour le bilan). */
-export function bestStreak(state, today) {
-  const wd = daySet(state.writingDays);
-  const expected = expects(state, wd);
-  const since = trackedFrom(state, today);
-  let best = 0;
-  let cur = 0;
-  for (let k = since, i = 0; k <= today && i < 5000; k = addDays(k, 1), i++) {
-    if (isActiveDay(state, k)) { cur++; best = Math.max(best, cur); }
-    else if (expected(k) && k !== today && !isExcusedDay(state, k)) cur = 0;
-  }
-  return best;
-}
-
 /* ------------------------------------------------------------
    RYTHME ET PRONOSTIC
    « À ce rythme, quand aurai-je fini ? » Tout dépend de ce qu'on
@@ -808,20 +794,6 @@ export function weeklyPages(state, today, n = 12) {
   return out;
 }
 
-/** La meilleure semaine de tout le suivi : { monday, pages }, ou null. */
-export function bestWeek(state) {
-  const by = new Map();
-  for (const k of Object.keys(state.activity || {})) {
-    const v = isDayKey(k) ? writtenOn(state, k) : 0;
-    if (!(v > 0)) continue;
-    const m = mondayOf(k);
-    by.set(m, (by.get(m) || 0) + v);
-  }
-  let best = null;
-  for (const [monday, pages] of by) if (!best || pages > best.pages) best = { monday, pages: Math.round(pages * 100) / 100 };
-  return best;
-}
-
 /** Une durée en mots, arrondie comme on la dirait : « 5 jours », « 3 semaines », « 14 mois », « 2 ans et demi ». */
 export function spanWords(days) {
   const n = Math.max(0, Math.round(Number(days) || 0));
@@ -836,15 +808,11 @@ export function spanWords(days) {
 
 /**
  * Tableau de bord prévisionnel : date de fin estimée, rythme requis pour tenir l'échéance,
- * statut (dans les temps / en retard), objectif du jour ; et de quoi donner envie d'écrire :
+ * statut (dans les temps / en retard), objectif du jour :
  *   velocity     rythme en pages par semaine
- *   trend        son évolution en quatre semaines (pages par semaine, positive = on accélère) ; null avant six semaines de suivi
- *   gainToday    jours gagnés sur la date de fin grâce aux pages d'aujourd'hui (0 si rien écrit)
- *   gainPerPage  jours que ferait gagner une page de plus aujourd'hui
- *   missing      pages par semaine qui manquent pour arriver à l'heure (0 si l'on y est)
  *   proof        jours gardés pour relire : la fin de rédaction visée (writingEnd) est l'échéance moins ces jours
  *   margin       jours d'avance (positif) ou de retard sur la fin de rédaction visée
- *   slack, late  les mêmes sur l'échéance elle-même : c'est ce qu'on dit à l'écran, où les deux dates se lisent côte à côte
+ *   slack, late  les mêmes sur l'échéance elle-même
  * Sans assez de recul (pace.basis 'early'), il n'y a ni date de fin, ni rythme, ni verdict : seulement ce qu'il faut tenir.
  *   pause        la période sans rédaction en cours aujourd'hui ({ from, to, kind }), ou null
  * before : la prévision précédente, si elle est du même jour et du même projet (course s'en sert pour dire ce qui a changé).
@@ -861,29 +829,12 @@ export function forecast(state, totals, today, before = null) {
     perWritingDay: null, perWeek: null,
     projectedEnd: null, status: 'none', margin: null, slack: null, late: false, proof: 0,
     dailyGoal: 1, goalIsAuto: true,
-    velocity: 0, trend: null, gainToday: 0, gainPerPage: null, missing: 0,
+    velocity: 0,
     pause: pauseOn(state.pauses, today),
   };
   if (p.basis !== 'early') {
     res.velocity = p.forecast * 7;
     res.projectedEnd = endAt(state, today, remaining, p.forecast);
-  }
-  if (res.projectedEnd) {
-    // Ce que change une page : le même calcul, avec une page de plus aujourd'hui, puis sans les pages d'aujourd'hui
-    const day = Number(state.activity && state.activity[today]) || 0;
-    const variant = delta => {
-      const st = { ...state, activity: { ...(state.activity || {}), [today]: day + delta } };
-      const w = written + delta;
-      return endAt(st, today, Math.max(0, total - w), pace(st, today, w).forecast);
-    };
-    if (remaining > 1) { const e = variant(1); if (e) res.gainPerPage = Math.max(0, diffDays(e, res.projectedEnd)); }
-    if (day > 0) { const e = variant(-day); res.gainToday = e ? Math.max(0, diffDays(res.projectedEnd, e)) : 0; }
-  }
-  if (p.tracked >= 42 && p.forecast > 0) {
-    // Le rythme tel qu'on l'aurait calculé il y a quatre semaines (il faut alors déjà deux semaines de suivi pour qu'il veuille dire quelque chose)
-    const then = addDays(today, -28);
-    const sinceThen = sumRange(state.activity, addDays(then, 1), today);
-    res.trend = (p.forecast - pace(state, then, Math.max(0, written - sinceThen)).forecast) * 7;
   }
   if (total > 0 && remaining <= 0) res.status = 'done';
   if (state.deadline) {
@@ -910,7 +861,6 @@ export function forecast(state, totals, today, before = null) {
   if (res.status !== 'done' && res.daysLeft > 0) {
     res.perWritingDay = dueShare(state, res, today).each;
     res.perWeek = res.perWritingDay * state.writingDays.length;
-    res.missing = Math.max(0, res.perWeek - res.velocity);
   }
   if (Number(state.dailyGoal) > 0) {
     res.dailyGoal = Number(state.dailyGoal);

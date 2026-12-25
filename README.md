@@ -106,13 +106,13 @@ On passe de l'une à l'autre là où l'on en a besoin : un chapitre du plan ouvr
 | `polices.css`, `fonts/textes/` | Les polices proposées dans l'éditeur : celle de l'appareil d'abord, sinon un équivalent libre aux mêmes largeurs, demandé seulement si un texte s'en sert (licences dans `fonts/textes/LICENCES.txt`) |
 | `vendor/prosemirror/` | ProseMirror (licence MIT), le moteur d'édition, hébergé ici ; versions et commande de fabrication dans son `LISEZMOI.md` |
 | `vendor/sortable/`, `vendor/html2canvas/` | SortableJS (glisser-déposer) et html2canvas (dessiner l'image à partager), licence MIT, hébergés ici ; versions et empreintes dans leur `LISEZMOI.md` |
-| `core.js` | Logique pure et testée : dates, série, vélocité et pronostic, échéance, plan collé |
+| `core.js` | Logique pure et testée : dates, série, calendrier et rythme, échéance, plan collé |
 | `plan.js` | Ce qui se fait à un plan (ajouter, déplacer, découper, regrouper, garder le total) sans perdre une page, et ce que les textes doivent suivre (pur et testé) |
 | `planedit.js` | La fenêtre « Modifier mon plan » : la liste, les réglages d'une partie, le total qui prévient, « Annuler » (les gestes sont dans `plan.js`) |
 | `outline.js` | Du document au plan : niveau de titre des chapitres, parties, lecture du LaTeX et du Markdown (pur et testé) |
 | `phrases.js` | Les phrases, rien que des textes : notes du jour, bingo, légendes de l'image, grades, paliers, pronostic, pseudonymes, rangés par type d'écrit et par étape |
 | `humour.js` | Quelle phrase dire, à qui et quel jour : l'étape où l'on en est, le tirage sans répétition (pur et testé) |
-| `visuals.js` | Dessins générés à partir des données : étagère, plante, cases de la semaine, barres de la vélocité (pur et testé) |
+| `visuals.js` | Dessins générés à partir des données : étagère, plante, cases de la semaine, barres des dernières semaines (pur et testé) |
 | `promo.js` | La promo à l'écran : fil, discussions, fiches, membres, charte, modération |
 | `ensemble.js` | Les salons d'écriture à l'écran : la fenêtre « Écrire ensemble », le chrono en tête de la discussion, les cartes du fil, les rendez-vous, l'invitation, les annonces |
 | `salons.js` | Ce qu'une publication dit d'un salon ou d'un rendez-vous, et ses prochaines séances dans le fuseau de chacun (pur et testé). Un salon est une publication ordinaire : aucune règle de sécurité en plus |
@@ -228,22 +228,31 @@ Pour un Google Doc lié, `live.js` règle la cadence des relectures du texte seu
 
 Limites connues : entre deux relectures complètes, le chiffre affiché est une estimation ; si le navigateur gèle l'onglet (téléphone verrouillé, économie d'énergie), l'affichage reprend au retour et les pages restent exactes, mais le temps d'écriture observé est sous-estimé ; les parties hors suivi ne sont écartées que sur l'appareil qui a fait la dernière relecture complète ; Google met quelques secondes à publier les changements dans son export.
 
-### Le pronostic : « à ce rythme, dernière page le… »
+### Suis-je à l'heure ?
 
-**Pas de verdict sans recul.** Il faut quatre semaines de suivi, ou deux avec au moins quatre pages, ou une rédaction commencée depuis deux semaines avec des pages déjà écrites, pour que le Journal parle de « votre rythme » et le compare à la date du rendu. Avant, il dit ce qu'il faut viser : le rythme à tenir et la date de la dernière page. Trois pages écrites le premier soir n'annoncent plus « 12 mois de retard ».
+Le tableau de bord répond en une phrase, puis dit ce que la journée demande. `core.js` calcule, `reponse.js` choisit les mots, et « Pourquoi ? » refait le compte avec les nombres du moment.
 
-**Le temps de relire** (`proofDays`) est gardé entre la dernière page et le rendu : un cinquième du temps qui reste, sans dépasser trois semaines pour une thèse ou un livre, deux pour un mémoire, une pour un rapport ou un dossier. Il se règle dans « Finir à temps ». Le rythme à tenir en tient compte ; le retard et l'avance, eux, sont l'écart entre les deux dates que l'on lit à l'écran, la dernière page et le rendu.
+**Un calendrier dès le premier jour** (`course`, gardé dans `route`). Un rythme met des semaines à s'établir, et une seule page le fait bondir : il ne peut pas dire à lui seul si l'on est en retard. Le jour où la date est donnée, ce qui reste à écrire se partage donc entre les jours d'écriture qui restent. C'est la ligne à tenir, et l'écart avec les pages notées fait l'avance ou le retard.
 
-**Les pages par jour d'écriture** (`duePlan` et `forecast`) : les pages qui restent, partagées entre les jours d'écriture qui restent, sans les pauses et avec les jours ajoutés un par un (`extraDays`). La part du jour ne fond pas à mesure qu'on l'écrit : elle se compte sur ce qui restait le matin. Elle s'arrondit au dixième, le même chiffre partout ; en dessous d'une demi-page par jour, l'objectif est d'une demi-page, moins souvent.
+- Une semaine sautée se rattrape : le Journal ne parle de retard qu'au-delà, et la tolérance se resserre quand la fin approche. Entre cette limite et sa moitié, la réponse de la veille tient encore, pour ne pas changer d'avis chaque matin.
+- Un chapitre de plus, des congés, d'autres jours d'écriture : la ligne repart d'aujourd'hui. Ce qui allège se prend d'abord sur le retard, ce qui alourdit sur l'avance, et le reste change la part de chaque jour. Le changement se dit le jour même (« 1,7 page par jour au lieu de 1,4 »).
+- Dix retouches le même jour n'en font qu'une, et revenir au point de départ n'en fait aucune : on repart toujours de la ligne du matin.
 
-La date dépend de ce qu'on appelle le rythme (`pace` et `forecast` dans `core.js`). Sur des rédactions simulées (irrégulières, avec semaines blanches, accélérations et changements de régime), une simple moyenne des quatre dernières semaines est ce qui prédit le moins bien, et ce qui fait le plus bouger la date d'un jour à l'autre. Le Journal prend donc :
+**Les habitudes** (`pace` et `standing`). Quand elles sont connues et n'apportent même pas la moitié de ce qu'il faut, la réponse devient « À ce rythme, le 28 mai ne suffira pas », avec le bouton « Voir mes options » (`waysOut`) : garder la date, rendre plus tard ou viser moins de pages, chaque fois avec les pages par semaine que cela demande. Il faut deux semaines de suivi et quatre pages au moins pour les connaître, ou dix jours d'écriture passés sur ce calendrier. Au retour d'une absence de plus de deux semaines, il ne les juge pas pendant sept jours : il dit ce qui reste et ce qu'il faut (`comingBack`).
+
+**Le temps de relire** (`proofDays`) est gardé entre la dernière page et le rendu : un cinquième du temps qui restait le jour où la date a été donnée, sans dépasser trois semaines pour une thèse ou un livre, deux pour un mémoire, une pour un rapport ou un dossier. Il se règle dans « Finir à temps ».
+
+**La semaine et la journée** (`weekPlan`). La semaine demande la part de ses jours d'écriture, comptée sur ce qui restait le lundi : le même nombre jusqu'au dimanche. La journée demande la part d'un jour, jamais plus pour rattraper une journée creuse, et jamais plus que ce que la semaine attend encore. En dessous d'une demi-page par jour, l'objectif est d'une demi-page, moins souvent. La dernière semaine, le compte se refait chaque matin.
+
+**Le rythme** (`pace`). Sur des rédactions simulées (irrégulières, avec semaines blanches, accélérations et changements de régime), une simple moyenne des quatre dernières semaines est ce qui prédit le moins bien, et ce qui fait le plus bouger la date d'un jour à l'autre. Le Journal prend donc :
 
 - une moyenne où chaque jour pèse moitié moins que huit semaines plus tard : les dernières semaines comptent le plus, les anciennes s'effacent en douceur ;
 - sans les périodes sans rédaction, qui ne comptent ni en pages ni en jours et repoussent la fin d'autant ;
+- une semaine partagée entre ses jours d'écriture : qui n'écrit que le samedi a le même rythme le vendredi et le dimanche ;
 - avec, pour point de départ, le rythme d'avant le suivi (pages déjà écrites depuis la date de début), qui s'efface à mesure que le suivi prend le relais ;
 - et une mémoire qui s'allonge quand on écrit peu (jusqu'à trente-deux semaines de demi-vie, pour garder une trentaine de pages en mémoire) : chez qui écrit moins d'une page par semaine, une seule page déplaçait sinon la date de plusieurs mois. Sur les mêmes simulations, les à-coups de la date sont divisés par deux sans perte de justesse.
 
-Le rythme affiché est celui-là, en pages par semaine ; la tendance le compare à ce qu'il était quatre semaines plus tôt (à partir de six semaines de suivi). « Ce que rapporte une page » est l'écart entre la date affichée et celle qu'on aurait avec une page de plus, ou sans les pages du jour : c'est exactement ce dont la date bouge à l'écran. Tant que le rythme repose sur peu de pages (moins de quatre semaines de suivi ou d'une douzaine de pages en mémoire), ce gain n'est pas chiffré. « Détail » le dit en clair, avec une marge d'un tiers de l'horizon : sur les simulations, la moitié des fins réelles tombent à moins de cette distance de la date annoncée.
+**Sans date de rendu**, il reste une estimation, dite avec la précision qu'elle a : « À ce rythme, dernière page en mai 2027 », puis « fin 2028 », puis « en 2030 ».
 
 ### Les phrases
 
@@ -335,7 +344,7 @@ Sur l'appareil (stockage local du navigateur) : quelques réglages (dernière pa
 node tests/core.test.mjs
 ```
 
-Logique pure (dates, série, vélocité et pronostic, séances et pauses, joker du lendemain, fichier agenda, plan collé, changements du plan, découpage d'un document en chapitres, titres sans styles, pagination, archives, PDF, liens de partage, autres formats, empreintes (écrit, retravaillé, coupé), suivi en direct, textes et images de l'éditeur, phrases du pronostic, dessins de l'étagère, de la semaine et de la vélocité). Aucune dépendance.
+Logique pure (dates, série, calendrier et rythme, séances et pauses, joker du lendemain, fichier agenda, plan collé, changements du plan, découpage d'un document en chapitres, titres sans styles, pagination, archives, PDF, liens de partage, autres formats, empreintes (écrit, retravaillé, coupé), suivi en direct, textes et images de l'éditeur, phrases du pronostic, dessins de l'étagère, de la semaine et des dernières semaines). Aucune dépendance.
 
 ```bash
 node tests/e2e.cjs

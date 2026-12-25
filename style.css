@@ -133,8 +133,8 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 600; letter-spacing: -.005e
 .btn-primary.is-done { background: var(--green-bg); border-color: transparent; color: var(--green); opacity: 1; cursor: default; }
 .btn-dark { background: var(--ink); color: var(--cream); }
 .btn-dark:hover:not(:disabled) { background: var(--teal-700); }
-.btn-neutral, .btn-outline { background: var(--card); color: var(--ink); border-color: var(--line-2); }
-.btn-neutral:hover:not(:disabled), .btn-outline:hover:not(:disabled) { border-color: var(--ink-3); }
+.btn-neutral { background: var(--card); color: var(--ink); border-color: var(--line-2); }
+.btn-neutral:hover:not(:disabled) { border-color: var(--ink-3); }
 .btn-ghost { color: var(--ink-2); }
 .btn-ghost:hover:not(:disabled) { background: var(--paper-2); color: var(--ink); }
 .btn.danger, .danger { color: var(--bord); }
@@ -151,8 +151,6 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 600; letter-spacing: -.005e
 .chip { display: inline-flex; align-items: center; gap: 5px; border: none; background: none; font-size: var(--f-xs); font-weight: 600; line-height: 1.35; color: var(--ink-2); text-align: left; }
 .chip .ic { width: 14px; height: 14px; stroke-width: 2; }
 .chip-ok { color: var(--green); }
-.chip-warn { color: var(--terra); }
-.chip-late { color: var(--bord); }
 
 /* ---------- Cartes ---------- */
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 22px 24px; }
@@ -193,8 +191,6 @@ select.form-control, .docx-settings select, .dx-map select, .wr-style {
 .seg { display: inline-flex; padding: 3px; border-radius: var(--r); background: var(--paper-2); gap: 2px; }
 .seg-btn { padding: 6px 14px; border: 1px solid transparent; border-radius: 6px; background: transparent; font-size: var(--f-sm); font-weight: 600; color: var(--ink-2); }
 .seg-btn.active { background: var(--card); color: var(--ink); border-color: var(--line-2); }
-.seg-sm { margin-bottom: 8px; }
-.seg-sm .seg-btn { padding: 5px 11px; }
 .day-chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .day-chip { width: 40px; height: 40px; border-radius: 7px; border: 1px solid var(--line-2); background: var(--card); font-size: var(--f-sm); font-weight: 600; color: var(--ink-3); }
 .day-chip.on { background: var(--ink); border-color: var(--ink); color: var(--cream); }
@@ -296,7 +292,6 @@ select.form-control, .docx-settings select, .dx-map select, .wr-style {
 .side-brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 20px; }
 .side-brand img, .brand img { border-radius: 20%; flex: none; }
 .side-views, .views, .menu-group { display: flex; flex-direction: column; gap: 1px; }
-.side-item.tel-item { display: none; }
 .menu-group { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--on-dark); }
 .side-item {
   display: flex; align-items: center; gap: 11px; width: 100%; padding: 8px 10px;
@@ -1449,9 +1444,6 @@ button.due-day.on { border-color: var(--c2); background: var(--c2); font-weight:
 .pm-due .link-btn { margin-left: 8px; font-size: var(--f-sm); }
 /* Titre d'un bloc dans une fenêtre */
 .box-title { margin: 18px 0 8px; font-family: var(--sans); font-size: var(--f); font-weight: 600; letter-spacing: 0; color: var(--ink); }
-.log-row { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; margin-bottom: 4px; }
-.log-row .form-group { margin-bottom: 12px; }
-.log-row .seg { margin-bottom: 14px; }
 .log-alt { margin: 14px 0 -4px; font-size: var(--f-sm); }
 #logForm { margin-top: 14px; }
 #logDaySeg { margin-bottom: 14px; }
@@ -1564,8 +1556,6 @@ button.due-day.on { border-color: var(--c2); background: var(--c2); font-weight:
 .docx-total b { font-weight: 600; color: var(--ink); }
 .docx-suggest, .docx-count { margin: 0 0 12px; padding: 10px 13px; border-radius: var(--r); background: var(--saf-50); line-height: 1.45; color: var(--ink-2); }
 .docx-count { margin: 10px 0 0; padding: 6px 13px 8px; }
-#docxReplaceRow { margin: 0 0 12px; align-items: flex-start; }
-#docxReplaceRow .form-hint { display: inline; }
 .privacy-note { display: flex; align-items: flex-start; gap: 8px; margin: 14px 0 8px; font-size: var(--f-sm); line-height: 1.45; color: var(--green); }
 .privacy-note .ic { margin-top: 2px; }
 .docx-tips { color: var(--ink-2); }
@@ -1835,7 +1825,6 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   #mobileOverlay.show { opacity: 1; pointer-events: auto; }
   .side-close { display: grid; place-items: center; width: 38px; height: 38px; margin-left: auto; border: none; border-radius: var(--r); background: none; color: var(--cream); }
   .side-views { display: none; }                /* les quatre endroits sont déjà dans la barre du bas */
-  .side-item.tel-item { display: flex; }        /* l'agenda, qu'on ne chercherait pas sous « Défis » */
   .side-views + .menu-group { margin-top: 0; padding-top: 0; border-top: none; }
   .side-item { padding: 11px 10px; }
   .side-account summary { padding: 11px 10px; }
@@ -2047,8 +2036,8 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .dx-list { max-height: none; }        /* la feuille défile en entier : pas de petite liste à faire défiler dedans */
   /* Champs de saisie : 16 px au moins, sinon l'iPhone agrandit toute la page au moment d'écrire */
   .form-control, .cal-alarm .form-control, .cal-inline.form-control, .gdoc-row .form-control,
-  .add-row .add-input, .add-row.sub .add-input, .pages-ctl .pages-input, .pages-ctl .target-input, .dl-set input, .subsection .title-box > .editable, .subsection .title-box::after,
-  .docx-settings input, .docx-settings select, .dx-target input, .dx-map select, .ob-total input, .dl-set select { font-size: 16px; }
+  .add-row .add-input, .add-row.sub .add-input, .pages-ctl .pages-input, .pages-ctl .target-input, .subsection .title-box > .editable, .subsection .title-box::after,
+  .docx-settings input, .docx-settings select, .dx-target input, .dx-map select, .ob-total input { font-size: 16px; }
   .bingo-cell { min-height: 88px; padding: 10px 6px; font-size: var(--f-sm); line-height: 1.25; }
 
   .onboarding p.ob-lead { margin-bottom: 14px; }
@@ -2089,7 +2078,6 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
 @media (max-width: 345px) { .cover-title { font-size: 1.7rem; } .cover-go { padding: 11px 12px; } .cover-go .ic { display: none; } }
 @media (max-width: 380px) {
   .hero-figure { font-size: 2.6rem; }
-  .fact { grid-template-columns: 88px minmax(0, 1fr) auto; column-gap: 10px; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: .001ms !important; transition-duration: .001ms !important; }

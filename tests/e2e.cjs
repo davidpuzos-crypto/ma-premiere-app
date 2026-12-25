@@ -2869,7 +2869,7 @@ async function begin(page, type, way) {
     assert.match(await a.page.textContent('#shareTitle'), /grille/);
     assert.match(await a.page.textContent('#bcScore'), /3 cases sur 9 · bingo/);
     const [dl] = await Promise.all([a.page.waitForEvent('download'), a.page.click('#shareActions [data-share="download"]')]);
-    assert.equal(dl.suggestedFilename(), 'bingo-du-doctorant.png');
+    assert.equal(dl.suggestedFilename(), 'bingo-de-la-these.png');
     assert.ok(fs.statSync(await dl.path()).size > 20000);
     assert.deepEqual(a.page._errors, []);
     assert.deepEqual(b.page._errors, []);
@@ -3028,7 +3028,7 @@ async function begin(page, type, way) {
     await page.waitForFunction(() => document.querySelectorAll('#promoFeed .post').length === 1);
     assert.match(await plain(page, '#promoFeed .post'), /Marge à gauche.*annexes/);
     assert.equal(await plain(page, '#promoTitle'), 'Mémoires');
-    assert.equal(await plain(page, '#promoFacts'), '1 membre 4 pages cette semaine');
+    assert.equal(await plain(page, '#promoFacts'), '1 membre 4 pages écrites cette semaine');
     assert.equal(await page.getAttribute('#promoPhoto', 'src'), 'photos/memoire.webp');
     await page.click('#promoRooms >> text=Tout le monde');
     await page.waitForFunction(() => document.querySelectorAll('#promoFeed .post').length === 3);
@@ -7761,7 +7761,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     dfNear(dfTotal(d.time[DF_DAY]), 1800, 'une demi-heure en tout', 10);
     // 5. Recommencer demain : une durée, des jours, une heure. La série part de ce qui est déjà écrit
     await page.tap('#dfHero >> text=Recommencer demain');
-    assert.equal(await text('#dfHero .df-t'), 'Un temps d\'écriture par jour');
+    assert.equal(await text('#dfHero .df-t'), 'Votre défi quotidien');
     await page.tap('#dfHero >> text=30 min');
     await page.fill('#dfHour', '08:30');
     await page.tap('#dfHero >> text=Je relève le défi');
