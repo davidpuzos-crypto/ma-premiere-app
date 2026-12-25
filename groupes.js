@@ -30,7 +30,7 @@
 
    Ce module est pur : ni base, ni écran (commun.js parle à la base, equipe.js dessine).
 ============================================================ */
-import { isDayKey, addDays, diffDays, mondayOf, proofDays, writeOrder, isSidePart, forecast, writtenWeek, sayDate, frDate, spanWords } from './core.js';
+import { isDayKey, addDays, diffDays, mondayOf, proofDays, writeOrder, isSidePart, forecast, writtenWeek, sayDate, frDate, spanWords, distribute } from './core.js';
 export { noteOn } from './core.js';
 
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -39,6 +39,7 @@ const tenth = v => round(v, 10);
 const cents = v => round(v, 100);
 const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
 const okId = id => /^[A-Za-z0-9_-]{1,40}$/.test(id);
+const okKey = k => /^[A-Za-z0-9_-]{1,100}$/.test(k);      // un document suivi : l'identifiant d'un Google Doc a quarante-quatre signes
 const okPlace = u => typeof u === 'string' && /^[a-z][a-z0-9]{1,23}$/.test(u);
 
 /** La forme des données : un groupe plus récent que l'application se lit, mais ne s'écrit pas. */
@@ -262,7 +263,7 @@ export function cleanShared(raw) {
   }
   return {
     ...cleanHead(r), m, p, days: evened(cleanDays(r.days), short), t, meet: cleanMeet(r.meet),
-    docFiles: cleanTable(r.docFiles, x => (isObj(x) ? x : null), 40, okId),
+    docFiles: cleanTable(r.docFiles, x => (isObj(x) ? x : null), 40, okKey),
     docIgnore: cleanSet(r.docIgnore, k => k.length > 0 && k.length <= 300, 200),
     w: cleanWriter(r.w),
   };
@@ -571,6 +572,74 @@ export function sums(chapters) {
   return { total: tenth(list.reduce((s, l) => s + l.target, 0)), written: tenth(list.reduce((s, l) => s + l.written, 0)) };
 }
 
+/* ------------------------------------------------------------
+   NOTRE DOCUMENT — un seul texte, que l'appareil de chacun·e relit
+------------------------------------------------------------ */
+/** Juste avant une lecture : ce qu'a chaque partie, et ce que les documents relus là (keys) lui donnaient. Le reste, noté à la main, est mis de côté le temps de lire. */
+export function beforeReading(chapters, keys) {
+  const was = new Map();
+  for (const l of leaves(chapters)) {
+    const x = l.ss || l.ch;
+    const doc = keys.includes(x.docFile) && Number.isFinite(x.docPages) ? x.docPages : 0;
+    was.set(l.id, { has: l.written, doc });
+    x.writtenPages = doc;
+  }
+  return was;
+}
+
+/**
+ * Juste après : une partie a les pages que le document lui donne, et celles qu'on y a notées à la main sans qu'il les ait encore. Quand il
+ * grandit, ce sont elles qu'il rattrape d'abord : une page notée, puis retrouvée, ne compte qu'une fois. Une partie qu'il n'a pas, ou qu'il
+ * n'a plus, garde ce qui y est noté. was : beforeReading ; covered : les parties que ce document porte.
+ */
+export function afterReading(chapters, key, was, covered) {
+  const hand = (old, now) => Math.max(0, tenth(old.has - old.doc) - Math.max(0, now - old.doc));
+  for (const l of leaves(chapters)) {
+    const x = l.ss || l.ch;
+    const now = covered.has(l.id) ? tenth(x.writtenPages) : 0;
+    x.writtenPages = tenth(now + hand(was.get(l.id) || { has: 0, doc: 0 }, now));
+    if (covered.has(l.id)) x.docPages = now;
+  }
+  // Un chapitre que ce document vient de découper : ce qu'on y avait noté à la main reste avec ses morceaux
+  for (const ch of chapters) {
+    if (!ch.subsections.length || !was.has(ch.id)) continue;
+    const more = hand(was.get(ch.id), tenth(ch.subsections.reduce((n, s) => n + s.writtenPages, 0)));
+    const last = [...ch.subsections].reverse().find(s => s.writtenPages > 0) || ch.subsections[0];
+    if (more) last.writtenPages = tenth(last.writtenPages + more);
+  }
+}
+
+/**
+ * Les pages qu'une lecture donne à une partie, au dixième près. Ce qu'on écrit avant elle la décale un peu : tant que ses mots ne disent
+ * pas la même chose que la mise en page, elle garde les siennes. was : ce qu'elle avait à la lecture d'avant, { pages, words }, ou null.
+ */
+export function pagesRead(pages, words, was) {
+  const now = tenth(pages);
+  const slid = was && Math.abs(now - was.pages) < (now >= 3 ? 1 : 0.5) && Math.sign(tenth(now - was.pages)) !== Math.sign(words - was.words);
+  return slid ? was.pages : now;
+}
+
+/**
+ * Ce qu'une lecture a fait gagner à chaque partie : [[partie, pages]]. moved : le plan a changé de forme, des pages sont passées d'une
+ * partie à l'autre sans que rien ne s'écrive ; il ne reste que ce que le total a gagné, réparti entre celles qui ont grandi.
+ */
+export function gained(had, now, moved = false) {
+  const list = [...new Set([...had.keys(), ...now.keys()])].map(id => [id, tenth((now.get(id) || 0) - (had.get(id) || 0))]).filter(([, n]) => n);
+  if (!moved) return list;
+  const net = tenth(list.reduce((n, [, v]) => n + v, 0));
+  const same = list.filter(([, v]) => v * net > 0);
+  return distribute(Math.round(Math.abs(net) * 10), same.map(([, v]) => Math.abs(v))).map((n, i) => [same[i][0], (Math.sign(net) * n) / 10]).filter(([, n]) => n);
+}
+
+/** Les pages d'une partie notées à la main, que le document suivi n'a pas encore. */
+export const handOf = x => (x.docFile && Number.isFinite(x.docPages) ? Math.max(0, tenth((x.writtenPages || 0) - x.docPages)) : 0);
+
+/** Personne ne s'en charge, rien n'y est écrit ni daté : une partie que l'on peut retirer sans rien prendre à personne. */
+export function spare(state, id) {
+  const list = leaves(state.chapters).filter(l => l.id === id || l.ch.id === id);
+  return list.every(l => !l.who.length && !l.due && !l.review && l.written < 0.05);
+}
+
 /** Écrit un champ d'une partie (who, due, review) : posé sur un chapitre, il vaut pour toutes ses sous-parties. v vide : l'enlever. */
 export function give(chapters, id, key, v) {
   const put = (x, val) => { if (val && val.length) x[key] = val; else delete x[key]; };
@@ -757,14 +826,14 @@ export function whoOf(state, id, today) {
 export function sheetOf(state, id, today) {
   const end = endOf(state, today);
   const x = state.group.t[id];
-  if (x) return { job: true, title: x.n, who: Object.keys(x.who || {}), mixed: false, due: x.d || '', end, done: !!x.ok, review: '', target: 0, written: 0, left: 0, subs: 0 };
+  if (x) return { job: true, title: x.n, who: Object.keys(x.who || {}), mixed: false, due: x.d || '', end, hand: 0, done: !!x.ok, review: '', target: 0, written: 0, left: 0, subs: 0 };
   const ch = state.chapters.find(c => c.id === id || c.subsections.some(s => s.id === id));
   if (!ch) return null;
   const list = leaves([ch]).filter(l => ch.id === id || l.id === id);
   const sum = k => tenth(list.reduce((n, l) => n + l[k], 0));
   const key = l => l.who.slice().sort().join();
   const mixed = list.some(l => key(l) !== key(list[0]));
-  return { job: false, title: ch.id === id ? ch.title : list[0].title, who: mixed ? [] : list[0].who, mixed, due: list.every(l => l.due === list[0].due) ? list[0].due : '', end,
+  return { job: false, title: ch.id === id ? ch.title : list[0].title, who: mixed ? [] : list[0].who, mixed, due: list.every(l => l.due === list[0].due) ? list[0].due : '', end, hand: tenth(list.reduce((n, l) => n + handOf(l.ss || l.ch), 0)),
     done: list.every(l => l.done), review: list.every(l => l.review === 'ok') ? 'ok' : list.every(l => l.review) ? 'sent' : '', target: sum('target'), written: sum('written'), left: sum('left'), subs: ch.id === id ? ch.subsections.length : 0 };
 }
 /** Ce qu'il me reste à finir, et pour quand : mes parties, puis mes tâches. own : à une date à elle, et non à celle du groupe. */
@@ -915,6 +984,7 @@ export function sayGuess(fc, today) {
 export function sayNews(news, since, state, today) {
   const say = {
     deadline: x => (x.d ? `on rend ${dueOn(state, today)}` : 'il n\'y a plus de date de rendu'),
+    doc: () => 'votre document commun est relié, les pages s\'y comptent toutes seules',
     due: x => `${quote(x.title)} est à finir pour le ${nearly(x.d, today)}`,
     done: x => `${quote(x.title)}, c'est écrit`,
     taken: x => `${sayNames(x.who.map(u => nameOf(state.group.m, u)))} ${x.who.length > 1 ? 'prennent' : 'prend'} ${quote(x.title)}`,
@@ -1164,6 +1234,7 @@ export function newsOf(was, now, me, today, seats = [{}, {}]) {
   const out = [];
   if (!was) return out;
   if (was.deadline !== now.deadline) out.push({ k: 'deadline', d: now.deadline });
+  if (!some(was.docFiles) && some(now.docFiles)) out.push({ k: 'doc' });
   const [a, b] = [was, now].map(x => new Map(leaves(chaptersOf(x.p)).map(l => [l.id, l])));
   const before = l => a.get(l.id);
   const others = [];

@@ -549,6 +549,88 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   assert.match(flat(G.sayRather(mine, 'Un', link)), /^Je préférerais « Un » à « Deux » et « Trois »\. Quelqu'un échange avec moi \? https/);
 }
 
+// ── Un document commun : ce qu'il contient, et ce qu'on a noté à la main, sans jamais compter deux fois ──
+{
+  const KEY = 'g_1AbcDefGhiJklMnoPqrStuVwxYz0123456789_-AbCdE';
+  // Une lecture : la partie avait `was` pages, dont `doc` du document ; il lui en donne maintenant `now`
+  const read = (was, doc, now) => {
+    const list = [ch('a', 'Un', 10, was)];
+    if (doc) Object.assign(list[0], { docFile: KEY, docPages: doc });
+    const before = G.beforeReading(list, [KEY]);
+    assert.equal(list[0].writtenPages, doc, 'le temps de lire, seules les pages du document sont là');
+    Object.assign(list[0], { writtenPages: now, docFile: KEY, docKey: 'un' });
+    G.afterReading(list, KEY, before, new Set(['a']));
+    return list[0].writtenPages;
+  };
+  assert.equal(read(5, 3, 3), 5, 'deux pages notées à la main, le document n\'a pas bougé');
+  assert.equal(read(5, 3, 4), 5, 'l\'une des deux vient d\'y arriver : elle était déjà comptée');
+  assert.equal(read(5, 3, 5), 5, 'les deux y sont');
+  assert.equal(read(5, 3, 6), 6, 'et une de plus');
+  assert.equal(read(5, 3, 2), 4, 'une page coupée dans le document : les deux notées restent');
+  assert.equal(read(2, 3, 3), 3, 'moins que le document : c\'est lui qui dit vrai');
+  assert.equal(read(0, 0, 4), 4, 'une partie que ce document ne portait pas');
+  assert.equal(read(4, 0, 4), 4, 'notée à la main avant d\'être reliée : une seule fois');
+  assert.equal(read(6, 0, 4), 6, 'on y avait noté davantage');
+  assert.equal(read(0.3, 0.1, 0.2), 0.3, 'au dixième près');
+  // Celles que le document n'a pas gardent leurs pages ; celles qu'il n'a plus, ce qui y a été noté à la main
+  const list = [ch('a', 'Un', 5, 2), { ...ch('b', 'Deux', 5, 4), docFile: KEY, docPages: 3 }, ch('c', 'Trois', 8, 0, [['c1', 'Trois un', 4, 1], ['c2', 'Trois deux', 4]])];
+  const before = G.beforeReading(list, [KEY]);
+  Object.assign(list[1], { writtenPages: 0 });
+  Object.assign(list[2].subsections[0], { writtenPages: 3, docFile: KEY });
+  G.afterReading(list, KEY, before, new Set(['c1']));
+  assert.deepEqual(G.leaves(list).map(l => l.written), [2, 1, 3, 0]);
+  assert.equal(list[2].subsections[0].docPages, 3);
+  // Un autre document que celui-ci remplace : ses pages ne sont pas « notées à la main »
+  {
+    const two = [{ ...ch('a', 'Un', 5, 4), docFile: 'g_vieux', docPages: 3 }, { ...ch('b', 'Deux', 5, 2), docFile: 'g_autre', docPages: 2 }];
+    const old = G.beforeReading(two, [KEY, 'g_vieux']);
+    Object.assign(two[0], { writtenPages: 3.4, docFile: KEY });
+    G.afterReading(two, KEY, old, new Set(['a']));
+    assert.deepEqual(two.map(c => c.writtenPages), [4, 2], 'une page à la main, dont 0,4 vient d\'arriver ; l\'autre document garde les siennes');
+  }
+  // Un chapitre découpé par le document : la page notée à la main reste avec ses morceaux
+  {
+    const c = { ...ch('a', 'Un', 9, 5), docFile: KEY, docPages: 4 };
+    const old = G.beforeReading([c], [KEY]);
+    c.subsections = [{ id: 'a1', title: 'Un un', targetPages: 5, writtenPages: 3, docFile: KEY }, { id: 'a2', title: 'Un deux', targetPages: 4, writtenPages: 1, docFile: KEY }, { id: 'a3', title: 'Un trois', targetPages: 1, writtenPages: 0 }];
+    G.afterReading([c], KEY, old, new Set(['a', 'a1', 'a2']));
+    assert.deepEqual(c.subsections.map(s => s.writtenPages), [3, 2, 0]);
+    assert.equal(c.subsections[1].docPages, 1);
+  }
+  // Au dixième : ce qu'on écrit avant une partie la décale un peu, elle garde ses pages tant que ses mots ne bougent pas
+  assert.equal(G.pagesRead(3.44, 1000, null), 3.4);
+  assert.equal(G.pagesRead(3.6, 1000, { pages: 3.4, words: 1000 }), 3.4, 'rien d\'écrit dedans');
+  assert.equal(G.pagesRead(3.3, 1040, { pages: 3.4, words: 1000 }), 3.4, 'quarante mots de plus ne font pas moins de pages');
+  assert.equal(G.pagesRead(3.5, 1040, { pages: 3.4, words: 1000 }), 3.5);
+  assert.equal(G.pagesRead(3.2, 940, { pages: 3.4, words: 1000 }), 3.2);
+  assert.equal(G.pagesRead(4.6, 1000, { pages: 3.4, words: 1000 }), 4.6, 'une grande figure : plus d\'une page, ce n\'est plus un décalage');
+  // Ce que chaque partie a gagné ; quand le plan change de forme, seul ce que le total a gagné
+  const was = new Map([['a', 5], ['b', 2]]);
+  assert.deepEqual(G.gained(was, new Map([['a', 5], ['b', 3.2]])), [['b', 1.2]]);
+  assert.deepEqual(G.gained(was, new Map([['a', 4], ['b', 3]])), [['a', -1], ['b', 1]], 'une page est passée de l\'une à l\'autre');
+  assert.deepEqual(G.gained(was, new Map([['a1', 3], ['a2', 2], ['b', 2]]), true), [], 'un chapitre découpé : rien n\'a été écrit');
+  assert.deepEqual(G.gained(was, new Map([['a1', 4], ['a2', 2], ['b', 2]]), true), [['a1', 0.7], ['a2', 0.3]]);
+  assert.deepEqual(G.gained(was, new Map([['b', 3]]), true), [['a', -4]]);
+  // Une partie que l'on peut retirer sans rien prendre à personne
+  {
+    const s = project([ch('a', 'Un', 5), ch('b', 'Deux', 5), ch('c', 'Trois', 5, 1), ch('d', 'Quatre', 5, 0, [['d1', 'Q un', 2], ['d2', 'Q deux', 3]])]);
+    G.give(s.chapters, 'b', 'who', ['hugo']);
+    assert.deepEqual(['a', 'b', 'c', 'd'].map(id => G.spare(s, id)), [true, false, false, true]);
+    G.give(s.chapters, 'd2', 'due', '2027-01-08');
+    assert.equal(G.spare(s, 'd'), false);
+  }
+  assert.equal(G.handOf({ writtenPages: 5, docFile: KEY, docPages: 3 }), 2);
+  assert.equal(G.handOf({ writtenPages: 2, docFile: KEY, docPages: 3 }), 0);
+  assert.equal(G.handOf({ writtenPages: 5 }), 0);
+
+  // Le lien d'un Google Doc est gardé tel quel, et relié pour tout le groupe
+  const s = project([ch('a', 'Un', 5, 2), ch('b', 'Deux', 5)], { docFiles: { [KEY]: { name: 'Notre texte', gdoc: KEY.slice(2), t: 5 } }, docIgnore: [] });
+  assert.equal(KEY.length, 46);
+  const { s: seen } = together(s.chapters, () => {}, () => {}, { docFiles: s.docFiles, docIgnore: [] });
+  assert.deepEqual(Object.keys(seen.docFiles), [KEY], 'la fiche du document arrive chez tout le monde');
+  assert.deepEqual(seen.docFiles[KEY], s.docFiles[KEY]);
+}
+
 // ── Au hasard : plusieurs appareils, hors connexion ou non. À la fin, tout le monde voit la même chose et aucune page ne manque ──
 {
   let seed = 20261228;

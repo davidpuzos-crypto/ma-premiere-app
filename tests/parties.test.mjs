@@ -376,6 +376,25 @@ const textOf = table => (p, x) => { const t = table[`${p.id}>${x.title}`]; const
   assert.equal(show(r.plan), 'Terrain 4 | Entretiens 2 | Première partie 0 | Annexes 1');
   assert.equal(written(r.plan), 7);
 }
+// Un plan refait d'après le document : ce qui a été dit de chaque partie reconnue la suit
+{
+  const node = (title, map = '', kids = []) => ({ title, map, include: true, words: 900, pages: 3, ownPages: kids.length ? 0 : 3, ownWords: kids.length ? 0 : 900, target: 5, segs: [], children: kids });
+  const part = (id, title, more = {}, subs = []) => ({ id, title, targetPages: 5, writtenPages: 1, expanded: true, subsections: subs, ...more });
+  const plan = [
+    part('a', 'Introduction', { who: ['lea'], due: '2027-01-08', review: 'ok', reviewDate: '2026-12-20', reviewBy: 'hugo' }),
+    part('b', 'Enquête', {}, [{ id: 'b1', title: 'Terrain', targetPages: 3, writtenPages: 1, who: ['hugo'], ex: ['z'] }, { id: 'b2', title: 'Méthode', targetPages: 3, writtenPages: 0, who: ['ines', 'hugo'] }]),
+    part('c', 'Bilan', { who: ['ines'], due: '2027-01-12' }),
+  ];
+  const rows = [node('Introduction', 'a'), node('Enquête', 'b'), node('Bilan', 'c', [node('Un', ''), node('Deux', '')]), node('Annexes', '')];
+  let n = 0;
+  const out = rebuild(plan, rows, { file: 'g_x', newId: () => `n${++n}` });
+  const at = id => out.chapters.flatMap(c => [c, ...c.subsections]).find(x => x.id === id);
+  assert.deepEqual([at('a').who, at('a').due, at('a').review, at('a').reviewDate, at('a').reviewBy], [['lea'], '2027-01-08', 'ok', '2026-12-20', 'hugo']);
+  assert.deepEqual(at('b').who, ['hugo', 'ines'], 'un chapitre qui n\'est plus découpé : les personnes de ses morceaux');
+  assert.deepEqual([at('c').who, at('c').due], [['ines'], '2027-01-12'], 'un chapitre découpé garde qui s\'en charge');
+  assert.ok(at('c').subsections.every(s => !s.who));
+  assert.ok(out.chapters.filter(c => c.title === 'Annexes').every(c => !('who' in c) && !('due' in c)));
+}
 console.log('parties.js : chaque partie du document retrouve la sienne OK');
 
 // ── Au hasard : quoi qu'on change des deux côtés, jamais une page de trop ni de moins ──
