@@ -322,7 +322,7 @@ service cloud.firestore {
 
     // ── Les écrits de groupe ───────────────────────────────────────────────
     // Un groupe tient dans un document : le travail à rendre, le plan, qui fait quoi, les pages de chaque jour.
-    //   m      les personnes : { place: { n: prénom, at, out } }. Une place est un prénom ; elle existe avant tout compte ;
+    //   m      les personnes : { place: { n: prénom, at } }. Une place est un prénom ; elle existe avant tout compte ;
     //   k      les places prises : { place: empreinte de la clé }, douze au plus ;
     //   code   l'invitation du moment ; course : le cours auquel le groupe est rattaché. Personne ne mène.
     // Aucun compte n'y est nommé : on ne doit pas pouvoir passer d'un prénom à un pseudonyme de la promo. Chacun·e garde sa clé
@@ -383,7 +383,7 @@ service cloud.firestore {
       match /{sub}/{id}/{more=**} {
         allow read, write: if inGroup(g);
       }
-      // Une place libérée par qui mène : la personne concernée doit pouvoir le savoir, sans que ce soit une panne
+      // Une place libérée par quelqu'un d'autre : la personne concernée doit pouvoir le savoir, sans que ce soit une panne
       match /out/{place} {
         allow get: if signedIn();
       }

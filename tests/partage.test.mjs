@@ -48,9 +48,9 @@ function world(raw, seats, seed = 1) {
 /** Une application réduite à l'essentiel : un état, un bouton « + », un « Annuler ». */
 function app(w, u) {
   const c = w.client(u);
-  const a = { c, state: null, typing: false, lost: '', said: [], draws: 0 };
+  const a = { c, state: null, typing: false, lost: '', said: [], draws: 0, timers: [] };
   const flat = () => copy({ ...a.state, group: undefined });
-  a.p = createPartage({ commun: c.commun, later: () => 0, ctx: {
+  a.p = createPartage({ commun: c.commun, later: (fn, ms) => a.timers.push({ fn, ms }), ctx: {
     open: () => a.state, busy: () => a.typing, today: () => T, list() {},
     changed(id, first, own) {
       a.draws++;
@@ -127,6 +127,29 @@ assert.ok(isGroupId(GID) && !isGroupId('main') && !isGroupId('m1x2y3z4a5b6'));
   assert.deepEqual((await Promise.all(both)).sort(), ['ok', 'other']);
   await calm(w);
   for (const a of [L, H, I]) assert.deepEqual([total(a), noted(a)], [6, 6], a.c.u);
+}
+
+// La base refuse un envoi : un refus passager ne fait rien perdre, un vrai refus se dit
+for (const [times, left, said] of [[1, 1, []], [2, 0, ['denied']]]) {
+  const w = world(raw0(), seats, 5);
+  const L = app(w, 'lea'), H = app(w, 'hugo');
+  await calm(w);
+  const send = H.c.commun.send, error = console.error;
+  let no = times;
+  H.c.commun.send = (id, ops) => {
+    if (no-- <= 0) return send(id, ops);
+    H.c.cb.data(copy(H.c.view), { cache: false });          // l'appareil revient à ce que dit le serveur
+    return Promise.reject(Object.assign(new Error('commun/denied'), { why: 'denied' }));
+  };
+  H.add('b', 1); H.save();
+  await null; await null;
+  assert.equal(total(H), 0, 'la page n\'est pas au groupe');
+  console.error = () => {};
+  for (const t of H.timers.filter(x => x.ms === 2500)) t.fn();
+  await null; await null; await null;
+  console.error = error;
+  await calm(w);
+  assert.deepEqual([total(L), total(H), noted(L), H.said], [left, left, left, said]);
 }
 
 // Des histoires tirées au sort : à la fin, tout le monde voit la même chose, et chaque page notée est comptée une fois

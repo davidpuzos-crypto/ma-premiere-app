@@ -85,10 +85,9 @@ export function overlay(account, payload) {
 
 /**
  * Le document du compte en entier, à partir de ses projets : parts = [{ id, flat }] (l'état de chacun, prêt à être
- * enregistré), cur = celui qui est ouvert, et dont les réglages communs font foi ; none = un projet vide.
+ * enregistré), cur = celui qui est ouvert, et dont les réglages communs font foi (here, s'il n'est pas dans la liste) ; none = un projet vide.
  */
-export function joinRaw(parts, cur, none) {
-  const here = parts.find(p => p.id === cur).flat;
+export function joinRaw(parts, cur, none, here = parts.find(p => p.id === cur).flat) {
   const first = parts.find(p => p.id === FIRST);
   const own = first ? first.flat : none;
   const more = parts.filter(p => p.id !== FIRST);
@@ -130,14 +129,14 @@ export function totalsOf(chapters) {
 
 /**
  * Le nom court d'un projet : son titre jusqu'aux deux-points, sinon « Ma thèse », « Mon livre ».
- * Deux projets sans titre du même genre se numérotent. list : [{ id, title, type, blank }], dans l'ordre.
+ * Deux projets sans titre du même genre se numérotent. list : [{ id, title, type, blank, team }], dans l'ordre.
  */
 export function projectNames(list) {
   const names = {};
   const seen = new Map();
   for (const p of list) {
     const head = String(p.title || '').split(/\s*[:.?!]\s+|\s*\u00A0[:?!]\s*/)[0].trim();
-    const base = head.length >= 3 ? head : String(p.title || '').trim() || (p.blank && !p.type ? 'Nouveau projet' : wordsFor(p.type).my);
+    const base = head.length >= 3 ? head : String(p.title || '').trim() || (p.team ? 'Notre travail' : p.blank && !p.type ? 'Nouveau projet' : wordsFor(p.type).my);
     const n = (seen.get(base) || 0) + 1;
     seen.set(base, n);
     names[p.id] = n > 1 ? `${base} ${n}` : base;
@@ -178,7 +177,7 @@ export function elsewhereOf(others) {
 /* ============================================================
    LA PAGE : les onglets du tableau de bord (à partir de deux projets) et la fenêtre « Mes projets »
    ctx, donné par app.js :
-     list()                [{ id, name, type, written, total, deadline, blank, on }], le projet ouvert porte on
+     list()                [{ id, name, type, written, total, deadline, blank, on, team }], le projet ouvert porte on ; team : combien ils sont, dans un groupe
      open(id, stay), add(), remove(id)      stay : on change de projet depuis « Mes textes », et l'on y reste
      shown()               le projet que voit la promo, ou null si la question ne se pose pas ; show(id)
      ui                    esc, fmt1, typo, icon, openModal, closeModal
@@ -214,21 +213,23 @@ export function createProjects(ctx) {
 
   function draw() {
     const list = ctx.list();
-    const many = list.length > 1;
+    const mine = list.filter(p => !p.team);              // la promo ne montre que mes projets à moi, et l'un d'eux ne s'efface que s'il m'en reste un autre
+    const many = mine.length > 1;
     const shown = ctx.shown();
     const line = p => {
-      const w = wordsFor(p.type);
-      if (!p.total) return `${w.Short} · plan à faire`;
-      return `${w.Short} · ${fmt1(p.written)} p. sur ${fmt1(p.total)}`;
+      const what = p.team ? (p.team > 1 ? `Groupe de ${p.team}` : 'Travail de groupe') : wordsFor(p.type).Short;
+      if (!p.total) return `${what} · plan à faire`;
+      return `${what} · ${fmt1(p.written)} p. sur ${fmt1(p.total)}`;
     };
     body().innerHTML = typo(`<ul class="pj-list">${list.map(p => `<li class="pj-row${p.on ? ' on' : ''}">
         <button type="button" class="pj-open" data-pj="open" data-v="${p.id}"${p.on ? ' aria-current="true"' : ''}>
           <span class="pj-name">${esc(p.name)}</span><span class="pj-sub">${esc(line(p))}</span></button>
         ${p.on ? `<span class="pj-on">${icon('check', 'ic-sm')}ouvert</span>` : ''}
-        ${many ? `<button type="button" class="pj-del" data-pj="remove" data-v="${p.id}" aria-label="Supprimer « ${esc(p.name)} »" title="Supprimer">${icon('trash')}</button>` : ''}</li>`).join('')}</ul>
+        ${p.team ? `<button type="button" class="pj-del pj-quit" data-pj="remove" data-v="${p.id}" aria-label="Quitter « ${esc(p.name)} »">Quitter</button>`
+          : many ? `<button type="button" class="pj-del" data-pj="remove" data-v="${p.id}" aria-label="Supprimer « ${esc(p.name)} »" title="Supprimer">${icon('trash')}</button>` : ''}</li>`).join('')}</ul>
       <button type="button" class="btn btn-neutral pj-add" data-pj="add">${icon('plus', 'ic-sm')}Nouveau projet</button>
       ${many && shown ? `<div class="form-group pj-shown"><label class="form-label" for="pjShown">Avancement montré à la promo</label>
-        <select id="pjShown" class="form-control" data-pj="shown">${list.map(p => `<option value="${p.id}"${p.id === shown ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>` : ''}`);
+        <select id="pjShown" class="form-control" data-pj="shown">${mine.map(p => `<option value="${p.id}"${p.id === shown ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>` : ''}`);
   }
 
   function openWindow() { draw(); openModal('pjModal'); }

@@ -90,6 +90,10 @@ On passe de l'une à l'autre là où l'on en a besoin : un chapitre du plan ouvr
 | `work.js` | Le type d'écrit : mots de l'interface, échéance, personne qui relit, activités, modèles de plan (pur et testé) |
 | `methodes.js` | Les méthodes d'écriture : les textes, les sources, et la fenêtre qui les montre (données pures et testées) |
 | `projets.js` | Plusieurs écrits dans le même compte : où chacun se range (pur et testé), les onglets du tableau de bord, la fenêtre « Mes projets » |
+| `equipe.js` | Les écrits de groupe à l'écran : créer, inviter, se répartir les parties, partir |
+| `groupes.js` | Un écrit de groupe : sa forme, ce qui change et se fond quand deux personnes écrivent en même temps, la part et le rythme de chaque partie, la répartition proposée, l'invitation, les messages prêts à envoyer (pur et testé) |
+| `commun.js` | Les écrits de groupe dans la base : créer, entrer avec un code, envoyer, libérer une place, partir (aucun accès à la page, testé face aux vraies règles) |
+| `partage.js` | Un écrit de groupe d'un écran à l'autre : ce qui arrive, ce qui part, ce qui attend la fin d'une saisie, « Annuler » qui ne défait que mon geste (testé) |
 | `defis.js` | En tête de la page « Agenda » : le chrono, le défi du jour, la semaine, les réglages |
 | `ecran.js` | La partie de l'écran que le clavier du téléphone laisse visible : l'éditeur, les fenêtres et les champs s'y tiennent, un petit formulaire avec son bouton |
 | `chrono.js` | Les calculs du chrono et du défi quotidien : temps écrit, pauses, jours réussis, séries (pur et testé) |

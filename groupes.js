@@ -31,6 +31,7 @@
    Ce module est pur : ni base, ni écran (commun.js parle à la base, equipe.js dessine).
 ============================================================ */
 import { isDayKey, addDays, diffDays, proofDays, writeOrder, isSidePart, forecast, sayDate } from './core.js';
+export { noteOn } from './core.js';
 
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const round = (v, n) => Math.round((Number(v) || 0) * n) / n;
@@ -401,13 +402,6 @@ function daysOf(state) {
   }
   return out;
 }
-/** Des pages de plus ou de moins sur une partie, ce jour-là, que le calendrier vient de compter. */
-export function noteOn(state, id, pages, day) {
-  const { days } = state.group;
-  if (!days[day]) days[day] = {};
-  days[day][id] = cents((days[day][id] || 0) + pages);
-}
-
 /** Les champs de l'écran, d'après ce qui est commun. Le calendrier est celui du groupe. */
 export function fromShared(shared, state, me) {
   const { p, days, m, t, meet, w, docIgnore, ...head } = shared;
@@ -571,6 +565,12 @@ export function leaves(chapters) {
   return chapters.flatMap(ch => (ch.subsections.length ? ch.subsections.map(ss => row(ch, ss)) : [row(ch, null)]));
 }
 
+/** Les pages prévues et écrites d'un plan de groupe : une partie dite écrite a les pages qu'elle a. écrites + à écrire = total. */
+export function sums(chapters) {
+  const list = leaves(chapters);
+  return { total: tenth(list.reduce((s, l) => s + l.target, 0)), written: tenth(list.reduce((s, l) => s + l.written, 0)) };
+}
+
 /** Écrit un champ d'une partie (who, due, review) : posé sur un chapitre, il vaut pour toutes ses sous-parties. v vide : l'enlever. */
 export function give(chapters, id, key, v) {
   const put = (x, val) => { if (val && val.length) x[key] = val; else delete x[key]; };
@@ -618,7 +618,7 @@ const EVERY = [0, 1, 2, 3, 4, 5, 6];
 export const teamState = state => ({ ...state, rework: {}, cuts: {}, writingDays: EVERY, daysFrom: [], pauses: [], extraDays: [], sessions: [], dailyGoal: null, elsewhere: null });
 
 /** Les pages des parties d'une personne, jour par jour. Une partie à plusieurs se partage ; celles qui l'ont rejointe la suivent. */
-function paceOf(state, u) {
+export function paceOf(state, u) {
   const share = {};
   const put = (id, who) => { if (who.includes(u)) share[id] = 1 / who.length; };
   for (const ch of state.chapters) if (ch.subsections.length) put(ch.id, ch.who || [...new Set(ch.subsections.flatMap(ss => ss.who || []))]);      // notées avant qu'il soit découpé
@@ -641,6 +641,17 @@ export function peopleOf(state) {
 
 /** Ce qui n'a pas de prénom, et qui n'est pas écrit. */
 export const freeParts = state => leaves(state.chapters).filter(l => !l.done && !l.who.length);
+
+/**
+ * Le même travail, pour moi : la copie que je garde en quittant le groupe. Le plan et ses pages, mes notes ; ni prénoms, ni dates de chacun,
+ * ni document commun. Le calendrier n'y garde que mes pages.
+ */
+export function soloOf(state) {
+  const { group, ...x } = state;
+  const part = ({ who, due, review, reviewDate, reviewBy, docKey, docFile, docWords, docPages, ...p }) => p;      // eslint-disable-line no-unused-vars
+  return { ...x, activity: paceOf(state, group.me), docFiles: {}, docIgnore: [], syncLog: [], chapters: state.chapters.map(c => ({ ...part(c), subsections: c.subsections.map(part) })),
+    writer: { ...(state.writer || {}), on: null, asked: false, own: {}, off: {}, moves: [] } };
+}
 
 const isLast = l => writeOrder(l.ch.title) > 0 || writeOrder(l.title) > 0;      // l'introduction et la conclusion s'écrivent une fois le reste écrit
 /**

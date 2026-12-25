@@ -108,9 +108,10 @@ export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WA
     if (!n) throw trouble('name');
     const s = newKey();
     const mark = await markOf(s);
+    const { off, copy, ...notes } = mine || {};       // j'y reviens : ce que j'y avais noté pour moi    // eslint-disable-line no-unused-vars
     try {
       await online(async t => {
-        t.set(keyRef(inv.id), { ...own, p, s, c: code, at: stamp() });
+        t.set(keyRef(inv.id), { ...notes, ...own, p, s, c: code, at: stamp() });
         t.update(groupRef(inv.id), path(['k', p]), mark, ...(seat ? [] : [path(['m', p]), { n, at: stamp() }]));
         t.update(inviteRef(code), path(['m', p]), { n, o: seat ? seat.o : inv.people.length, here: true });
       });
@@ -128,11 +129,11 @@ export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WA
   const still = async id => { try { return !!await read(groupRef(id)); } catch { return false; } };
 
   /* ---- Suivre, envoyer ---- */
-  /** Mes groupes : [{ id, own }], au fil de l'eau. own : le document privé, sans la clé. */
+  /** Mes groupes : [{ id, own }], au fil de l'eau. own : le document privé, sans la clé. off : ma place a été libérée ; mes notes m'y attendent, si j'y reviens. */
   function watchMine(data, error) {
     return F.onSnapshot(F.collection(db, 'users', me(), 'groups'), { includeMetadataChanges: true }, snap => {
       const list = [];
-      snap.forEach(d => { const { s, ...own } = d.data({ serverTimestamps: 'estimate' }); if (own.p) list.push({ id: d.id, own }); });
+      snap.forEach(d => { const { s, ...own } = d.data({ serverTimestamps: 'estimate' }); if (own.p && !own.off) list.push({ id: d.id, own }); });
       data(list, { cache: snap.metadata.fromCache });
     }, e => error && error(reason(e)));
   }
@@ -232,6 +233,16 @@ export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WA
     await online(async t => { if (raw) { t.delete(groupRef(id)); if (raw.code) t.delete(inviteRef(raw.code)); } t.delete(keyRef(id)); });
   }
 
+  /** Tout ce qui est à moi, avant d'effacer mon compte : je quitte chacun de mes groupes, et mes cours s'effacent. S'arrête à la première erreur. */
+  async function wipe() {
+    for (const d of (await F.getDocs(F.collection(db, 'users', me(), 'groups'))).docs) {
+      const { p, off } = d.data();
+      if (p && !off) await leave(d.id, p);
+      await F.deleteDoc(d.ref);
+    }
+    for (const c of await courses()) await dropCourse(c.code);
+  }
+
   /** Change ce qui touche aux places, et l'invitation avec : more(raw) rend les changements du groupe ; code : le nouveau, '' pour fermer, undefined pour garder. */
   async function reshape(id, place, more, code) {
     return online(async t => {
@@ -298,5 +309,5 @@ export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WA
   const keepCard = (id, code, card) => F.setDoc(cardRef(code, id), { v: VERSION, at: stamp(), s: card }).catch(() => {});
   const replyTo = (code, id) => read(replyRef(code, id));
 
-  return { probe, create, invitation, join, watchMine, keepOwn, sendOwn, watch, once, send, count, keepInvite, leave, renew, free, course, createCourse, editCourse, courses, groupsOf, reply, dropCourse, attach, keepCard, replyTo };
+  return { probe, create, invitation, join, watchMine, keepOwn, sendOwn, watch, once, send, count, keepInvite, leave, wipe, renew, free, course, createCourse, editCourse, courses, groupsOf, reply, dropCourse, attach, keepCard, replyTo };
 }

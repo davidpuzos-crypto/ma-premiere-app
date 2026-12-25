@@ -45,8 +45,9 @@ function ownChanges(was, now) {
 }
 
 /**
- * ctx : open(id) l'état à l'écran si ce groupe est ouvert, sinon null ; flat() ce même état prêt à être relu ; busy() une saisie est en cours ;
- *       today() ; changed(id) à redessiner ; list() la liste des groupes a changé ; lost(id, why, title) on ne lit plus ce groupe ;
+ * ctx : open(id) l'état à l'écran si ce groupe est ouvert, sinon null ; busy() une saisie est en cours ; today() ;
+ *       changed(id, first, own) à redessiner (first : première lecture ; own : mon document privé, s'il a changé ailleurs) ;
+ *       list() les écrits de groupe sont ouverts ; lost(id, why, flat) on ne lit plus ce groupe : flat, la dernière copie, ou null ;
  *       refused(id, why) la base n'a pas voulu d'un changement.
  */
 export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, ms) }) {
@@ -98,10 +99,11 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
         data: (raw, meta) => { s.why = ''; s.cache = meta.cache; n = 0; took(s, raw); },
         lost: why => {
           s.why = why;
-          if (why === 'denied' && n < 4) { later(() => { if (all.get(id) === s) again(n + 1); }, 1500 * 3 ** n); if (n) return; }
-          if (why === 'gone' || why === 'removed') all.delete(id);
+          if (why === 'denied' && n < 4) { later(() => { if (all.get(id) === s) again(n + 1); }, 1500 * 3 ** n); if (n !== 2) return; }       // un refus passager ne se dit pas
+          const flat = s.last ? raw(id, {}) : null;
+          if (why === 'gone' || why === 'removed') { all.delete(id); commun.keepOwn(id, { off: why }).catch(() => {}); }      // on ne le redira pas à chaque ouverture
           settle();
-          ctx.lost(id, why, s.last ? s.last.documentTitle : '');
+          ctx.lost(id, why, flat);
         },
       });
     };
@@ -112,7 +114,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     if (!s) return;
     s.stop();
     all.delete(id);
-    ctx.lost(id, 'left', '');
+    ctx.lost(id, 'left', null);
   }
 
   /** Un document arrive. À l'écran et en pleine saisie, il attend (flush). */
@@ -134,28 +136,37 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     if (!still || (fresh && s.news.length)) ctx.changed(s.id, first);
     settle();
   }
-  function flush() { for (const s of all.values()) if (s.held && !s.counting && !ctx.busy()) took(s, s.held); }
+  function flush() {
+    for (const s of [...all.values()]) {
+      if (!(s.held || s.mine) || ctx.busy()) continue;
+      if (s.mine) { const own = s.mine; s.mine = null; mineCame(s, own); }
+      if (s.held && !s.counting) took(s, s.held);
+    }
+  }
 
-  /** Mon document privé, changé ailleurs (mon autre appareil). */
+  /** Mon document privé, changé ailleurs (mon autre appareil). Il attend, lui aussi, la fin d'une saisie. */
   function mineCame(s, own) {
     if (same(own, s.own)) return;
+    if (ctx.open(s.id) && ctx.busy()) { s.mine = own; return; }
     const was = s.own;
     s.own = own;
     const keys = [...OWN, 'shut'];
     if (s.last && keys.some(k => !same(was[k], own[k]))) ctx.changed(s.id, false, own);
   }
 
-  /** Attendre qu'un groupe soit lisible : true dès qu'il l'est, false s'il ne vient pas. */
-  function settled(id, ms = 7000) {
-    if (has(id)) return Promise.resolve(true);
+  /** Attendre qu'un groupe soit lisible : celui-là ou, sans le nommer, n'importe lequel. Rend son identifiant, '' s'il n'y en a pas ou s'il ne vient pas. */
+  const found = id => (id ? (has(id) ? id : '') : ids()[0] || '');
+  function settled(id = '', ms = 7000) {
+    if (found(id)) return Promise.resolve(found(id));
     return new Promise(done => {
       const w = { id, done: v => { waiting = waiting.filter(x => x !== w); done(v); } };
       waiting.push(w);
-      later(() => w.done(has(id)), ms);
+      later(() => w.done(found(id)), ms);
+      settle();
     });
   }
   function settle(over = false) {
-    for (const w of [...waiting]) if (over || has(w.id)) w.done(has(w.id)); else if (listed && !all.has(w.id)) w.done(false);
+    for (const w of [...waiting]) if (over || found(w.id) || (listed && (w.id ? !all.has(w.id) : !all.size))) w.done(found(w.id));
   }
 
   /* ---- Lire ---- */
@@ -190,9 +201,19 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     s.last = mine;
     if (!ops.length) return mineOps.length > 0;
     s.base = applied(s.base, ops);
-    commun.send(id, ops).catch(e => { console.error('Groupe :', e); if (e.why !== 'offline') ctx.refused(id, e.why); });
+    commun.send(id, ops).catch(e => failed(s, ops, e));
     keepOut(s);
     return true;
+  }
+  /** La base n'a pas voulu d'un changement. Un refus passager ne doit rien faire perdre : on le renvoie une fois, un peu plus tard ; ensuite, on le dit. */
+  function failed(s, ops, e, again = true) {
+    if (e.why === 'denied' && again) {
+      later(() => { if (all.get(s.id) === s) commun.send(s.id, ops).catch(x => failed(s, ops, x, false)); }, 2500);
+      return;
+    }
+    if (all.get(s.id) !== s) return;          // on a quitté ce groupe entre-temps : c'est la raison du refus
+    console.error('Groupe :', e);
+    if (e.why !== 'offline') ctx.refused(s.id, e.why);
   }
   /** D'autres changements que ceux de l'écran (ce que fait equipe.js sur un groupe qui n'est pas ouvert). */
   function push(id, ops) {
@@ -266,8 +287,9 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     s.news = c ? newsOf(cleanShared(c.s), s.last, s.me, today, [c.k || {}, s.team.here]) : [];
     s.since = c ? c.d : '';
     if (!c || c.d !== today) {
-      s.own = { ...s.own, copy: { d: today, s: plain(s.last), k: { ...s.team.here } } };
-      later(() => { if (all.get(s.id) === s) commun.keepOwn(s.id, { copy: s.own.copy }).catch(() => {}); }, 4000);
+      const copy = { d: today, s: plain(s.last), k: { ...s.team.here } };
+      s.own = { ...s.own, copy };
+      later(() => { if (all.get(s.id) === s) commun.keepOwn(s.id, { copy }).catch(() => {}); }, 4000);
     }
   }
   /** L'invitation montre toujours le plan d'aujourd'hui : refaite vingt secondes après un changement, s'il reste une place à prendre. */
@@ -293,7 +315,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
   const asState = s => { const x = shown(s, { chapters: [], writer: {} }); return { ...x, journal: {}, writingDays: [1, 2, 3, 4, 5], pauses: [] }; };
 
   return {
-    start, stop, flush, has, ids, team, raw, live, save, push, seen, count, counted, mark, touched, undo, settled,
+    start, stop, flush, has, ids, team, knows: id => all.has(id), awaited: () => all.size > 0, raw, live, save, push, seen, count, counted, mark, touched, undo, settled,
     ready: () => ready, listed: () => listed,
     probe: () => commun.probe().then(ok => { if (ok !== null) ready = ok; return ok; }),
     me: id => (all.has(id) ? all.get(id).me : ''),

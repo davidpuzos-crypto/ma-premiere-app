@@ -15,6 +15,7 @@ const NB = '\u00A0';
 /**
  * ctx, donné par app.js :
  *   chapters()            la liste des chapitres (elle se change sur place) ; uid() ; likely() : les pages d'un chapitre courant
+ *   total(chapters)       les pages prévues d'un plan
  *   snapshot(), restore(s)   l'état d'avant, pour « Annuler »
  *   changed({ moves, pass }) le plan vient de changer : les passages qui changent de chapitre, les pages qui changent de partie
  *   rename(id, title)     donne un titre (le texte et le document lié suivent) ; remove(id) : retire une partie ;
@@ -33,6 +34,7 @@ const NB = '\u00A0';
 export function createPlanEdit(ctx) {
   const { esc, fmtInt, fmt1, typo, icon, toast, openModal, closeModal } = ctx.ui;
   const box = document.getElementById('planModal');
+  const sumOf = ctx.total;                 // les pages prévues d'un plan : dans un groupe, une partie écrite compte ses pages à elle
   const $ = id => document.getElementById(id);
   let on = '';              // la partie ouverte
   let part = '';            // ce qu'on lui fait : '' (réglages), 'split', 'into', 'sure'
@@ -102,8 +104,8 @@ export function createPlanEdit(ctx) {
   }
   function sum() {
     const next = ahead();
-    known = P.totalOf(list());
-    const total = next ? P.totalOf(next) : known;
+    known = sumOf(list());
+    const total = next ? sumOf(next) : known;
     const d = total - first.total;
     const now = ctx.load(total);
     const lead = fresh ? `Avec cette partie${NB}: ` : paste && next ? `Avec ce plan${NB}: ` : '';
@@ -607,7 +609,7 @@ export function createPlanEdit(ctx) {
     mine = new Set();
     offered = new Set();
     past = shut === ctx.snapshot() ? past.map(({ snap, mine: m }) => ({ snap, mine: m })) : [];
-    first = { total: P.totalOf(list()), load: ctx.load(P.totalOf(list())) };
+    first = { total: sumOf(list()), load: ctx.load(sumOf(list())) };
     openModal('planModal');
     render();
     if (add) start('');
@@ -617,13 +619,16 @@ export function createPlanEdit(ctx) {
   /** Entre deux gestes : ni formulaire, ni champ, ni partie sous le doigt, ni autre fenêtre par-dessus. Ce qu'un autre appareil a changé peut s'afficher. */
   const idle = () => isOpen() && !busy() && !box.querySelector('input:focus, textarea:focus, .pe-ghost')
     && !document.querySelector('.modal-overlay:not(.hidden):not(#planModal)');
-  /** Le plan vient d'un autre appareil : on continue sur celui-là. Nos gestes d'avant ne s'annulent plus, ils effaceraient les siens. */
-  function reload() {
+  /**
+   * Le plan vient d'un autre appareil : on continue sur celui-là. Nos gestes d'avant ne s'annulent plus, ils effaceraient les siens ;
+   * sauf dans un écrit de groupe (safe), où chacun ne défait que les siens.
+   */
+  function reload(safe = false) {
     if (!isOpen()) return;
-    const total = P.totalOf(list());
+    const total = sumOf(list());
     if (total !== known) first.total = total;
     first.load = ctx.load(first.total);
-    past = [];
+    if (!safe) past = [];
     last = '';
     if (!P.find(list(), on)) on = '';
     const here = box.contains(document.activeElement);

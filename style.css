@@ -342,6 +342,7 @@ select.form-control, .docx-settings select, .dx-map select, .wr-style {
 .pj-on { display: inline-flex; align-items: center; gap: 4px; font-size: var(--f-xs); color: var(--ink-3); }
 .pj-del { display: grid; place-items: center; width: 38px; height: 38px; border: none; border-radius: var(--r); background: none; color: var(--ink-3); }
 .pj-del:hover { background: var(--paper); color: var(--ink); }
+.pj-quit { width: auto; padding: 0 8px; font-size: var(--f-sm); font-weight: 600; }
 .pj-shown { margin: 18px 0 0; }
 .col-main, .col-side { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
 /* La colonne de droite accompagne le défilement : collée en haut si elle tient dans l'écran, sinon par le bas */

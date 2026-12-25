@@ -302,7 +302,7 @@
      arrivé (un script attend les feuilles de style qui le précèdent) : l'accueil s'affiche d'abord. La même liste sert au
      garde-fou de mise à jour, en bas de la page. -->
 <script>
-  window.__jdbModules = ['core.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'methodes.js', 'docx.js', 'agenda.js', 'rendu.js', 'plan.js', 'planedit.js', 'parties.js', 'defis.js', 'chrono.js', 'projets.js', 'ecran.js', 'ics.js', 'work.js', 'prints.js', 'live.js'];
+  window.__jdbModules = ['core.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'methodes.js', 'docx.js', 'agenda.js', 'rendu.js', 'plan.js', 'planedit.js', 'parties.js', 'defis.js', 'chrono.js', 'projets.js', 'groupes.js', 'commun.js', 'partage.js', 'equipe.js', 'ecran.js', 'ics.js', 'work.js', 'prints.js', 'live.js'];
   window.__jdbModules.forEach(function (f) { var l = document.createElement('link'); l.rel = 'modulepreload'; l.href = f; document.head.appendChild(l); });
 </script>
 
@@ -1425,6 +1425,14 @@
     <div class="modal-actions">
       <button type="button" class="btn btn-neutral" onclick="closeModal('pjModal')">Fermer</button>
     </div>
+  </div>
+</div>
+
+<!-- Un écrit de groupe : l'inviter, se répartir, une partie, le quitter… (equipe.js la remplit) -->
+<div class="modal-overlay hidden" id="eqModal" role="dialog" aria-modal="true" aria-labelledby="eqTitle">
+  <div class="modal">
+    <h2 id="eqTitle"></h2>
+    <div id="eqBody"></div>
   </div>
 </div>
 
