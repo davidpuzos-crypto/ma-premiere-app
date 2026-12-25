@@ -711,7 +711,7 @@ export function createDefis(ctx) {
 
   /* ---------- Ma semaine ---------- */
 
-  const DAY_SAYS = { won: 'défi réussi', plan: 'prévu', free: 'jour de repos', off: 'journée off', none: 'pas de défi ce jour-là' };
+  const DAY_SAYS = { won: 'défi réussi', did: 'jour d\'écriture', plan: 'prévu', free: 'jour de repos', off: 'journée off', none: 'pas de défi ce jour-là' };
   function weekHTML() {
     const s = st();
     if (!s.daily.on) return '';
@@ -721,7 +721,7 @@ export function createDefis(ctx) {
     const days = `<div class="df-days" role="group" aria-label="Mes sept jours">${weekOf(s, todayKey(), Date.now()).map(d => {
       const what = d.state === 'part' ? `${said(d.secs)} d'écriture` : DAY_SAYS[d.state];
       const label = `${cap(WD_NAMES[d.wd])} : ${what}`;
-      const mark = d.state === 'won' ? icon('check', 'ic-sm') : d.state === 'off' ? icon('coffee', 'ic-sm') : '';
+      const mark = d.state === 'won' || d.state === 'did' ? icon('check', 'ic-sm') : d.state === 'off' ? icon('coffee', 'ic-sm') : '';
       return `<button type="button" class="df-day ${d.state}${d.today ? ' today' : ''}" data-ag="goto" data-v="${d.k}" title="${esc(label)}" aria-label="${esc(label)}"><span class="df-l">${WD_LETTERS[d.wd]}</span><span class="df-o"${d.state === 'part' ? ` style="--p:${Math.round(d.ratio * 100)}%"` : ''}>${mark}</span></button>`;
     }).join('')}</div>
       <p class="df-up">${lost ? `Un joker pour ${esc(lost.name)}, et votre série de ${lost.count}${NB}jours revient. <button type="button" class="link-btn" data-df="save">Poser mon joker</button>`

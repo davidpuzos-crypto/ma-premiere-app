@@ -9800,6 +9800,23 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
   const dfTotal = l => { let n = 0; for (let i = 0; i < l.length; i += 2) n += l[i + 1] - l[i]; return n; };
   const dfNear = (n, want, what, slack = 20) => assert.ok(Math.abs(n - want) <= slack, `${what} : ${n} au lieu de ${want}`);
 
+  await test('Agenda : un défi accepté prévoit ses jours, et un jour écrit sans chrono remplit sa case', async () => {
+    // Lundi, mardi, jeudi et vendredi. Le défi est accepté, mais les séances sont éteintes : aucun jour coché n'est un jour de repos
+    const plan = dfPlan({ writingDays: [1, 2, 4, 5], sessionsOn: false, sessionMinutes: 30, daily: { on: true, since: '2026-12-01', where: '', work: 0, rest: 0, sound: true, won: [] },
+      activity: { '2026-12-14': 1, '2026-12-15': 2 }, journal: {} });
+    const { ctx, page, text } = await dfOpen(browser, 'u_dfjours', { plan, tel: true, at: '2026-12-17T09:00:00+01:00' });
+    await openAgenda(page, '2026-12-17');
+    assert.doesNotMatch(await text('#dfHero'), /repos/i);
+    assert.match(await text('#dfHero'), /30 min/);
+    const label = async day => flatLabel(await page.getAttribute(`#dfWeek .df-day[data-v="${day}"]`, 'aria-label'));
+    assert.match(await label('2026-12-14'), /^Lundi : jour d'écriture$/);
+    assert.match(await label('2026-12-15'), /^Mardi : jour d'écriture$/);
+    assert.match(await label('2026-12-18'), /^Vendredi : .*prévu/);
+    assert.match(await text('#dfWeek .card-sub'), /^2 jours de suite$/, 'les cases remplies et la série disent la même chose');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Sauvegarde d\'avant la 6.4 reprise : marge, jours et séances se déduisent du fichier, pas des réglages du jour', async () => {
     const uid = 'u_reprise';
     const { ctx, page } = await dfOpen(browser, uid, { plan: dfPlan({ marginDays: 10, marginSet: true, daysFrom: ['', '', '2026-12-14'], sessionsOn: false }) });
@@ -15813,8 +15830,9 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
   const giveBook = async (page, name, ...parts) => page.setInputFiles('#docxInput', await wBook(name, ...parts));
   /** « Introduction 2 | Méthode [Terrain 3, Entretiens 2] » : les pages écrites de chaque partie du plan. */
   const pagesOf = d => d.chapters.map(c => c.title + (c.subsections.length ? ` [${c.subsections.map(s => `${s.title} ${s.writtenPages}`).join(', ')}]` : ` ${c.writtenPages}`)).join(' | ');
-  const linkOpen = async (uid, { plan = null, tel = false } = {}) => {
+  const linkOpen = async (uid, { plan = null, tel = false, at = '' } = {}) => {
     const { ctx, page } = await newPage(browser, { user: { uid, email: `${uid}@example.com` }, ...(tel ? { viewport: { width: 390, height: 844 }, touch: true } : {}), ...(plan ? { store: { [`users/${uid}/thesis/main`]: plan } } : {}) });
+    if (at) await page.clock.install({ time: new Date(at) });
     await page.goto(BASE);
     await page.waitForSelector(plan ? '.chapter-card' : '.onboarding');
     await page.evaluate(() => { window.showOpenFilePicker = undefined; });
@@ -16274,6 +16292,62 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual([d.chapters[2].writtenPages, dayNet(d)], [8, [3, 0]]);
     d = await give('memoire.docx', doc(9, 4));
     assert.deepEqual(dayNet(d), [4, 0], 'ensuite, tout compte');
+    assert.deepEqual(page._errors, []);
+    await o.ctx.close();
+  });
+
+  await test('Compter une fois : des pages notées sur une partie que le document n\'a pas ne prennent rien à ce qui s\'écrit ailleurs, les jours suivants', async () => {
+    const o = await linkOpen('u_ailleurs', { at: '2027-01-09T10:00:00+01:00' });
+    const { page } = o;
+    const doc = (cuisine, assiette = 2) => [['Introduction', 2], ['En cuisine', cuisine], ['Dans l\'assiette', assiette], ['Conclusion', 1]];
+    const now = async () => { await page.clock.runFor(1500); return docOf(page, 'u_ailleurs'); };
+    const days = async n => { await page.clock.fastForward(n * 24 * 3600000); await page.waitForTimeout(150); };
+    const read = async (...parts) => {
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+      await giveBook(page, 'memoire.docx', ...parts);
+      await toastSeen(page, /synchronisé\s:/, 15000);
+      return now();
+    };
+    await giveBook(page, 'memoire.docx', ...doc(3));
+    await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
+    await page.fill('#docxTotal', '60');
+    await page.click('#docxApply');
+    await page.waitForSelector('.chapter-card');
+    let d = await now();
+    // Samedi 9 : deux pages notées dans le plan, sur une partie précise, et jamais mises dans le fichier
+    await page.fill(`#win-${d.chapters[2].id}`, '4');
+    await page.keyboard.press('Tab');
+    d = await now();
+    assert.deepEqual([pagesOf(d), d.activity['2027-01-09']], ['Introduction 2 | En cuisine 3 | Dans l\'assiette 4 | Conclusion 1', 2]);
+    // Mardi 12 : une page de plus dans « En cuisine ». C'est la page de mardi, et elle compte
+    await days(3);
+    await page.reload();
+    await page.waitForSelector('.chapter-card');
+    await page.evaluate(() => { window.showOpenFilePicker = undefined; });
+    d = await read(...doc(4));
+    assert.deepEqual([pagesOf(d), d.activity['2027-01-12'], d.activity['2027-01-09']], ['Introduction 2 | En cuisine 4 | Dans l\'assiette 2 | Conclusion 1', 1, 2]);
+    // Le total a perdu les deux pages que le document n'a pas : cela se dit, et leur jour se corrige d'un geste
+    await page.clock.runFor(8000);
+    const told = page.locator('.toast[data-key="docx-noted"]');
+    await told.waitFor({ timeout: 5000 });
+    assert.match(flatLabel(await told.innerText()), /^« Dans l'assiette » : 2 pages notées à la main le samedi 9 janvier ne sont pas dans votre document\. Le total suit le document\. ?Corriger ce jour$/);
+    await told.locator('.toast-act').click();
+    d = await now();
+    assert.deepEqual([d.activity['2027-01-09'], d.activity['2027-01-12'], pagesOf(d)], [0, 1, 'Introduction 2 | En cuisine 4 | Dans l\'assiette 2 | Conclusion 1']);
+    await page.locator('.toast .toast-act', { hasText: 'Annuler' }).last().click();
+    d = await now();
+    assert.equal(d.activity['2027-01-09'], 2, 'annulé : la journée est revenue');
+    // Deux semaines plus tard, deux pages de plus : elles comptent toutes les deux
+    await days(14);
+    d = await read(...doc(6));
+    assert.deepEqual([d.activity['2027-01-26'], d.activity['2027-01-12'], d.activity['2027-01-09']], [2, 1, 2]);
+    // « +1 page » vise la partie en cours, sans la choisir : écrite ailleurs, elle se retrouve quand même, et ne compte pas deux fois
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+    await page.click('#tdPrimary');
+    d = await now();
+    assert.equal(d.activity['2027-01-26'], 3);
+    d = await read(['Introduction', 3], ...doc(6).slice(1));
+    assert.deepEqual([d.activity['2027-01-26'], pagesOf(d)], [3, 'Introduction 3 | En cuisine 6 | Dans l\'assiette 2 | Conclusion 1'], 'écrite dans l\'introduction');
     assert.deepEqual(page._errors, []);
     await o.ctx.close();
   });

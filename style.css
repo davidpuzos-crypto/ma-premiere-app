@@ -1061,8 +1061,9 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .df-day.free .df-o { width: 8px; height: 8px; margin: 13px 0; }
 .df-day.part .df-o { background: radial-gradient(closest-side, var(--card) 76%, transparent 78%), conic-gradient(var(--saf-400) var(--p, 0%), var(--meter-track) 0); }
 .df-day.won .df-o { background: var(--saf-400); color: var(--ink); }
-.df-day.won .df-o .ic { stroke-width: 2.8; }
-.df-day.today:not(.won, .part) .df-o { box-shadow: inset 0 0 0 1.5px var(--ink); }
+.df-day.did .df-o { background: var(--saf-200); color: var(--ink); }
+.df-day:is(.won, .did) .df-o .ic { stroke-width: 2.8; }
+.df-day.today:not(.won, .did, .part) .df-o { box-shadow: inset 0 0 0 1.5px var(--ink); }
 .df-day:hover .df-l { color: var(--ink); }
 .df-week .card-sub { display: inline-flex; align-items: center; gap: 5px; }
 .df-week .card-sub .ic { color: var(--saf-600); }

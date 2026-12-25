@@ -462,16 +462,17 @@ export function looseOn(state, k) {
 
 /**
  * Au journal d'un jour, des pages de plus (ou de moins) pour une partie. On ne retire pas plus que ce qui y est.
+ * quick : notées d'un geste, sur la partie en cours (« +1 page ») ; elles ont pu être écrites dans une autre.
  * Renvoie ce qui a vraiment changé.
  */
-export function notePart(state, k, id, diff, t = '') {
+export function notePart(state, k, id, diff, t = '', quick = false) {
   const d = hundredth(diff);
   if (!d || !id) return 0;
   const list = ((state.journal && state.journal[k]) || []).slice();
   if (d > 0) {
     // Une saisie sans note se complète ; celle qui porte une note garde ses pages à elle
-    const i = list.findIndex(e => isNoted(e) && e.s === id && !e.n);
-    const e = i >= 0 ? list.splice(i, 1)[0] : { p: 0, s: id, n: '', m: 0, t: '' };
+    const i = list.findIndex(e => isNoted(e) && e.s === id && !e.n && !e.q === !quick);
+    const e = i >= 0 ? list.splice(i, 1)[0] : { p: 0, s: id, n: '', m: 0, t: '', ...(quick ? { q: 1 } : {}) };
     list.push({ ...e, p: hundredth(e.p + d), t: t || e.t });
     state.journal[k] = list;
     return d;
@@ -508,8 +509,8 @@ export function notedDays(state, id, today, span = 90) {
   return out;
 }
 
-/** Les pages d'une saisie que son document n'a pas encore montrées. covers(id) : cette partie vient-elle de lui (id vide : partie inconnue) ? */
-const unseen = (e, covers) => (isNoted(e) && covers(e.s || '') ? Math.max(0, hundredth(e.p - (e.c || 0))) : 0);
+/** Les pages d'une saisie que son document n'a pas encore montrées. covers(id, e) : cette partie vient-elle de lui (id vide : partie inconnue) ? */
+const unseen = (e, covers) => (isNoted(e) && covers(e.s || '', e) ? Math.max(0, hundredth(e.p - (e.c || 0))) : 0);
 /**
  * Jour par jour, du plus ancien au plus récent : ce que les saisies disent de plus que le document (said), et ce que la journée
  * en compte (left). Elle n'en donne pas plus que ce qu'elle a : une version d'avant la baissait sans toucher à ses saisies.
@@ -545,6 +546,46 @@ export function markFound(state, covers, pages = Infinity, from = '') {
       return { ...e, c: hundredth((e.c || 0) + n) };
     });
   }
+}
+
+/**
+ * Ce qu'un document relu contient de ce qu'on avait noté à la main : ces pages ne comptent pas deux fois. Marque celles qu'il
+ * vient de montrer, et rend { found, left } : leur nombre, et ce qu'il n'en a pas ([{ s, day, p }]).
+ *   covers(id)  cette partie vient-elle de ce document (id vide : partie inconnue) ?
+ *   from(id)    d'où lui viennent ses pages : elle-même, ou son chapitre quand le document ne la nomme pas ; '' si on l'ignore
+ *   grown       d'où → de combien de pages ce texte s'est allongé depuis la dernière lecture (Map)
+ *   written     les pages écrites depuis, en tout, coupes comprises
+ *   since       ce qui date d'avant ce jour est tenu pour déjà vu
+ *   day         le jour auquel va cette lecture ; sole : c'est le seul document suivi
+ * Une page notée sur une partie précise (le « + » du plan, un nombre tapé) n'est cherchée que là : si elle n'y est pas, elle ne
+ * prend rien à ce qui s'écrit ailleurs. Notée d'un geste sur la partie en cours (q), ou sans partie, elle peut être partout.
+ * Et une saisie d'un jour précédent n'attend plus : un document enregistré depuis l'aurait.
+ */
+export function matchNotes(state, { covers, from, grown, written, since = '', day = '', sole = true }) {
+  const spot = (id, e) => (id && !e.q && covers(id) ? from(id) : '');
+  const spots = new Set(Object.values(state.journal || {}).flatMap(a => (Array.isArray(a) ? a : [])).filter(e => unseen(e, covers) > 0).map(e => spot(e.s || '', e)).filter(Boolean));
+  let room = Math.max(0, written);
+  let hidden = Math.max(0, room - [...grown.values()].reduce((n, v) => n + Math.max(0, v), 0));      // écrites, mais qu'une coupe cache
+  let found = 0;
+  const take = (is, most) => {
+    const n = hundredth(Math.min(notedMeanwhile(state, is, since), most, room));
+    markFound(state, is, n, since);
+    room = Math.max(0, room - n);
+    found = hundredth(found + n);
+    return n;
+  };
+  for (const k of spots) {
+    const plus = Math.max(0, grown.get(k) || 0);
+    hidden = Math.max(0, hidden - Math.max(0, take((id, e) => spot(id, e) === k, plus + hidden) - plus));
+  }
+  take((id, e) => covers(id) && !spot(id, e), Infinity);
+  const left = [];
+  for (const k of Object.keys(state.journal || {}).filter(isDayKey).sort()) {
+    if (!Array.isArray(state.journal[k])) continue;
+    for (const e of state.journal[k]) { const p = unseen(e, covers); if (p > 0) left.push({ s: e.s || '', day: k, p }); }
+    if (k < day) state.journal[k] = state.journal[k].map(e => (unseen(e, id => (id ? covers(id) : sole)) > 0 ? { ...e, c: e.p } : e));
+  }
+  return { found, left };
 }
 
 /**
@@ -594,10 +635,10 @@ export function movePages(state, from, to) {
   if (list.some(isNoted)) {
     const there = (state.journal[to] || []).slice();
     for (const e of list.filter(isNoted)) {
-      const i = there.findIndex(x => isNoted(x) && (x.s || '') === (e.s || '') && !x.n);
+      const i = there.findIndex(x => isNoted(x) && (x.s || '') === (e.s || '') && !x.n && !x.q === !e.q);
       const c = hundredth((e.c || 0) + (i >= 0 ? there[i].c || 0 : 0));
       if (i >= 0) there[i] = { ...there[i], p: hundredth(there[i].p + e.p), ...(c ? { c } : {}) };
-      else there.push({ p: e.p, s: e.s || '', n: '', m: 0, t: '', ...(c ? { c } : {}) });
+      else there.push({ p: e.p, s: e.s || '', n: '', m: 0, t: '', ...(c ? { c } : {}), ...(e.q ? { q: 1 } : {}) });
     }
     state.journal[to] = there;
     state.journal[from] = list.map(e => (isNoted(e) ? seenAtMost({ ...e, p: 0 }) : e)).filter(e => e && (e.p > 0 || e.n || entryKind(e)));

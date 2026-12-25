@@ -19,7 +19,7 @@
      room   le salon où l'on écrit avec d'autres, s'il y en a un : { id, name, start, len }. Le chrono est alors commun :
             il ne se met pas en pause, et ses étapes se calculent toutes depuis l'heure de début (voir roomClock)
 ============================================================ */
-import { isDayKey, parseDay, addDays, dayKey, sessionOn, weekday, mondayOf, isExcusedDay, clamp } from './core.js';
+import { isDayKey, parseDay, addDays, dayKey, sessionOn, weekday, mondayOf, isExcusedDay, isActiveDay, workedOn, clamp } from './core.js';
 import { timeAdd, timeTotal, DAY_MAX } from './live.js';
 
 export const DAILY_CHOICES = [10, 15, 30, 45, 60, 120];
@@ -226,6 +226,7 @@ export function daysOf(a, b, chrono) {
 /**
  * Les sept jours de la semaine : ce que montre la rangée du défi.
  *   'won' réussi   'part' commencé (ratio)   'plan' prévu   'free' pas d'écriture ce jour-là   'off' joker ou pause   'none' passé, rien
+ *   'did' un jour d'écriture sans chrono, ou plus court que prévu : il compte dans la série, et se voit donc rempli
  */
 export function weekOf(state, today, now) {
   const first = mondayOf(today);
@@ -235,7 +236,8 @@ export function weekOf(state, today, now) {
     const secs = secondsOn(state, k, now);
     const goal = goalOf(state, k) * 60;
     const planned = !!sessionOn(state, k);
-    const s = won.has(k) ? 'won' : secs >= 60 ? 'part'
+    const s = won.has(k) ? 'won' : secs >= 60 && (k === today || !(workedOn(state, k) > 0)) ? 'part'
+      : isActiveDay(state, k) ? 'did'
       : isExcusedDay(state, k) ? 'off'
       : k >= today ? (planned ? 'plan' : 'free') : planned && state.daily.since && k >= state.daily.since ? 'none' : 'free';
     return { k, wd: weekday(k), today: k === today, state: s, secs, ratio: s === 'won' ? 1 : Math.min(0.94, secs / goal) };

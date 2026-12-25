@@ -3616,6 +3616,11 @@ console.log('images.js : images des textes OK');
   assert.deepEqual(H.weekOf(s, '2026-12-23', at('2026-12-23', '10:00')).map(x => x.state), ['won', 'part', 'plan', 'plan', 'off', 'free', 'free']);
   assert.equal(H.weekOf(s, '2026-12-23', at('2026-12-23', '10:00'))[1].ratio, 0.25);
   assert.equal(H.weekOf(base(), '2026-12-23', at('2026-12-23', '10:00'))[0].state, 'none', 'un jour prévu, passé sans écrire');
+  // Écrire sans chrono remplit aussi sa case : la série compte ces jours-là
+  s = base({ activity: { '2026-12-21': 2, '2026-12-22': 1, '2026-12-23': 1 }, time: { '2026-12-22': [32400, 32400 + min(15)], '2026-12-23': [32400, 32400 + min(15)] },
+    journal: { '2026-12-26': [{ p: 0, s: null, n: 'Relu', m: 0, t: '' }] } });
+  assert.deepEqual(H.weekOf(s, '2026-12-27', at('2026-12-27', '10:00')).map(x => x.state), ['did', 'did', 'did', 'none', 'none', 'did', 'free']);
+  assert.equal(H.weekOf(s, '2026-12-23', at('2026-12-23', '10:00'))[2].state, 'part', 'aujourd\'hui, le défi peut encore se finir');
   assert.deepEqual([H.nextMilestone(0), H.nextMilestone(7), H.nextMilestone(365)], [{ at: 3, left: 3 }, { at: 14, left: 7 }, { at: 730, left: 365 }]);
   assert.deepEqual([0, 59.9, 2112, 3912].map(H.fmtClock), ['0:00', '0:59', '35:12', '1:05:12']);
 
@@ -4003,6 +4008,46 @@ console.log('methodes.js : méthodes d\'écriture OK');
   C.markFound(low, covers, 0);
   assert.equal(low.journal[TU][0].c, 2, 'et ce que la journée ne compte plus n\'attend rien');
   assert.equal(C.notedMeanwhile(low, covers), 0);
+
+  // Où chercher dans un document relu ce qu'on a noté à la main. a et b y sont suivies ; from dit d'où viennent leurs pages
+  const reads = (s, grown, written, more = {}) => C.matchNotes(s, { covers: id => !id || 'ab'.includes(id), from: id => id, grown: new Map(Object.entries(grown)), written, day: TH, ...more });
+  // Notées sur « a », qu'il n'a pas : elles ne prennent rien à ce qui s'écrit dans « b », ni ce jour-là, ni ensuite
+  let r = fresh();
+  add(r, MO, 'a', 2);
+  assert.deepEqual(reads(r, { a: 0, b: 1 }, 1), { found: 0, left: [{ s: 'a', day: MO, p: 2 }] });
+  assert.equal(C.notedMeanwhile(r, () => true), 0, 'un document enregistré trois jours plus tard les aurait');
+  // Le jour même, elles attendent encore, et ne se trouvent que chez elles
+  r = fresh();
+  add(r, TH, 'a', 2);
+  assert.deepEqual(reads(r, { a: 0, b: 1 }, 1), { found: 0, left: [{ s: 'a', day: TH, p: 2 }] });
+  assert.deepEqual(reads(r, { a: 1.5, b: 1 }, 2.5), { found: 1.5, left: [{ s: 'a', day: TH, p: 0.5 }] });
+  assert.deepEqual(reads(r, { a: 3, b: 0 }, 3), { found: 0.5, left: [] }, 'le reste, et pas deux fois ce qui l\'était déjà');
+  // Une page coupée dans la même partie en cache une écrite : elle se trouve quand même, jamais au-delà de ce qui est écrit
+  r = fresh();
+  add(r, TH, 'a', 2);
+  assert.deepEqual(reads(r, { a: -1, b: 0 }, 1).found, 1);
+  // « +1 page » se note sur la partie en cours : elle a pu être écrite n'importe où, comme une page sans partie
+  r = fresh();
+  r.activity[TH] = 2; C.notePart(r, TH, 'a', 1, '10:00', true); r.journal[TH].push({ p: 1, s: null, n: '', m: 0, t: '11:00' });
+  assert.deepEqual(reads(r, { a: 0, b: 1.5 }, 1.5), { found: 1.5, left: [{ s: '', day: TH, p: 0.5 }] });
+  // Un geste et un nombre tapé restent deux lignes, et se déplacent sans se mélanger
+  r = fresh();
+  r.activity[TU] = 3; C.notePart(r, TU, 'a', 1, '10:00', true); C.notePart(r, TU, 'a', 1, '10:05'); C.notePart(r, TU, 'a', 1, '10:10', true);
+  assert.deepEqual(r.journal[TU].map(e => [e.p, e.q || 0]), [[1, 0], [2, 1]]);
+  C.movePages(r, TU, WE);
+  assert.deepEqual(r.journal[WE].map(e => [e.p, e.q || 0]), [[1, 0], [2, 1]]);
+  assert.deepEqual(C.partsOn(r, WE), [{ s: 'a', p: 3 }], 'une seule partie à l\'écran');
+  // D'où viennent les pages de « a » ? Inconnu : on cherche partout, comme avant la 6.6
+  r = fresh();
+  add(r, TH, 'a', 2);
+  assert.equal(reads(r, { b: 1 }, 1, { from: id => (id === 'b' ? 'b' : '') }).found, 1);
+  // Un autre document est suivi : une page sans partie peut être chez lui, elle l'attend
+  r = fresh();
+  r.activity[MO] = 1; r.journal[MO] = [{ p: 1, s: null, n: '', m: 0, t: '' }];
+  reads(r, { a: 0, b: 0 }, 0, { sole: false });
+  assert.equal(C.notedMeanwhile(r, () => true), 1);
+  reads(r, { a: 0, b: 0 }, 0);
+  assert.equal(C.notedMeanwhile(r, () => true), 0);
 
   // Écrites mardi, lues mercredi : compléter mardi les reprend à mercredi
   const l = { ...fresh(), activity: { [WE]: 2.5 }, syncLog: [
