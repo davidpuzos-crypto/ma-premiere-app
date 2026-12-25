@@ -19,17 +19,17 @@ export const workOf = t => (isWorkType(t) ? t : 'these');
    échéance pour un livre. Chaque forme est écrite en entier : pas de grammaire calculée, pas d'accord raté. */
 const DEADLINES = {
   depot: {
-    n: 'dépôt', N: 'Dépôt', the: 'le dépôt', The: 'Le dépôt', date: 'date de dépôt', Date: 'Date de dépôt',
+    n: 'dépôt', N: 'Dépôt', on: 'dépôt prévu le', the: 'le dépôt', The: 'Le dépôt', date: 'date de dépôt', Date: 'Date de dépôt',
     myDate: 'ma date de dépôt', yourDate: 'votre date de dépôt', aimed: 'Dépôt visé', aimedFor: 'la période visée pour mon dépôt', period: 'Période visée pour le dépôt',
     inf: 'déposer', ask: 'Quand déposez-vous\u00A0?', keep: 'tenir votre dépôt', saved: 'Date de dépôt enregistrée',
   },
   rendu: {
-    n: 'rendu', N: 'Rendu', the: 'le rendu', The: 'Le rendu', date: 'date de rendu', Date: 'Date de rendu',
+    n: 'rendu', N: 'Rendu', on: 'rendu prévu le', the: 'le rendu', The: 'Le rendu', date: 'date de rendu', Date: 'Date de rendu',
     myDate: 'ma date de rendu', yourDate: 'votre date de rendu', aimed: 'Rendu visé', aimedFor: 'la période visée pour mon rendu', period: 'Période visée pour le rendu',
     inf: 'rendre', ask: 'Quand rendez-vous votre travail\u00A0?', keep: 'tenir votre date de rendu', saved: 'Date de rendu enregistrée',
   },
   echeance: {
-    n: 'échéance', N: 'Échéance', the: 'l\'échéance', The: 'L\'échéance', date: 'échéance', Date: 'Échéance',
+    n: 'échéance', N: 'Échéance', on: 'échéance le', the: 'l\'échéance', The: 'L\'échéance', date: 'échéance', Date: 'Échéance',
     myDate: 'mon échéance', yourDate: 'votre échéance', aimed: 'Échéance visée', aimedFor: 'la période que je vise', period: 'Période visée',
     inf: 'finir', ask: 'Quand voulez-vous avoir fini\u00A0?', keep: 'tenir votre échéance', saved: 'Échéance enregistrée',
   },

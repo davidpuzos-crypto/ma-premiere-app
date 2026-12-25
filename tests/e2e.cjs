@@ -2348,7 +2348,7 @@ async function begin(page, type, way) {
     const all = target(doc), done = written(doc);
     const [title, on, count, ...lines] = await lit('#bilanBody :is(.rp-title, .rp-at, .rp-count, .rp-line)');
     assert.deepEqual([title, count, lines.length], ['Thèse sur les ponts', `${done} pages sur ${all}`, 1], 'jamais parti, le bilan ne parle pas du dernier point');
-    assert.match(on, /^Point au \d\S* \S+ \d{4}, dépôt le \d\S* \S+ \d{4}$/);
+    assert.match(on, /^Point au \d\S* \S+ \d{4}, dépôt prévu le \d\S* \S+ \d{4}$/);
     assert.ok(lines[0].startsWith(`Il en faut ${pace[1]} par semaine : ${pace[0]} en moyenne sur `), `${lines[0]} : les nombres du tableau de bord, ${pace.join(' et ')}`);
     assert.doesNotMatch(await said(page, 'bilanBody'), /retard|avance|%/i, 'aucun verdict');
     assert.equal(await page.inputValue('#rpName'), 'Alex Martin', 'le nom du compte, à corriger si l\'on veut');
@@ -2414,7 +2414,7 @@ async function begin(page, type, way) {
     const sent = await page.evaluate(() => window.__sent);
     assert.equal(plain(sent.title), 'Point du 31 décembre 2026, Les métallos');
     const long = ' : les familles et ce qu\'elles ont gardé de la grève, du chômage et de la guerre';
-    assert.equal(plain(sent.text), ['Rémi Laurent', 'Les métallos', 'Point au 31 décembre 2026, dépôt le 18 février 2028', '',
+    assert.equal(plain(sent.text), ['Rémi Laurent', 'Les métallos', 'Point au 31 décembre 2026, dépôt prévu le 18 février 2028', '',
       '96 pages sur 360.', pace, `Chez vous depuis le 7 décembre : Chapitre 2${long} (24 pages).`, '', 'Ma question : Faut-il fondre les chapitres 5 et 6 ?', '',
       'Mon plan', 'Chapitre 1 : les ateliers : validé, 24 pages', `Chapitre 2${long} : 24 pages sur 30, chez vous`, 'Chapitre 3 : les ateliers : 24 pages sur 30', `Chapitre 4${long} : 24 pages sur 30`,
       ...[5, 6, 7, 8, 9, 10, 11, 12].map(n => `Chapitre ${n}${n % 2 ? ' : les ateliers' : long} : 30 pages à écrire`)].join('\n'));
@@ -2426,7 +2426,7 @@ async function begin(page, type, way) {
     assert.equal(plain(await page.evaluate(() => window.__paper)), 'Point du 31 décembre 2026, Les métallos');
     const sheet = plain(await page.textContent('#printReport'));
     let at = -1;
-    for (const bit of ['Rémi Laurent', 'Les métallos', 'Point au 31 décembre 2026, dépôt le 18 février 2028', '96 pages sur 360', pace, 'Chez vous depuis le 7 décembre', 'Ma question', 'Faut-il fondre les chapitres 5 et 6 ?', 'Mon plan', ...chapters.map(c => c.title)]) {
+    for (const bit of ['Rémi Laurent', 'Les métallos', 'Point au 31 décembre 2026, dépôt prévu le 18 février 2028', '96 pages sur 360', pace, 'Chez vous depuis le 7 décembre', 'Ma question', 'Faut-il fondre les chapitres 5 et 6 ?', 'Mon plan', ...chapters.map(c => c.title)]) {
       const next = sheet.indexOf(bit, at + 1);
       assert.ok(next > at, `« ${bit} » à sa place : ${sheet}`);
       at = next;
@@ -2450,8 +2450,47 @@ async function begin(page, type, way) {
     await bilan();
     assert.equal((await lines())[1], 'Depuis le dernier point (31 décembre 2026) : 1 page.');
     assert.deepEqual([await page.inputValue('#rpName'), await page.inputValue('#rpAsk')], ['Rémi Laurent', ''], 'le nom ne se redemande pas, la question ne part pas deux fois');
+    // L'impression refermée sans rien remettre : on dit ce qui a été retenu, et « Pas remis » revient dessus, sans perdre la question
+    await page.fill('#rpAsk', 'On se voit en février ?');
+    await page.tap('#bilanModal >> text=Imprimer');
+    await page.clock.runFor(100);
+    await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+    assert.match((await toasts(page)).join('|'), /Votre prochain bilan comptera les pages à partir d'aujourd'hui/);
+    await page.tap('.toast >> text=Pas remis');
+    assert.match((await toasts(page)).join('|'), /C'est noté\s: il comptera à partir du 31 décembre 2026\./);
+    await page.clock.runFor(1200);
+    const same = (await docOf(page, uid)).report;
+    assert.deepEqual([same.at, same.pages, same.ask, same.asked], ['2026-12-31', 96, 'On se voit en février ?', '']);
     assert.deepEqual(page._errors, []);
     await ctx.close();
+
+    // Douze titres très longs, trois envois, une question de quatre lignes : la feuille se resserre, et il n'y en a qu'une
+    const wide = i => `Chapitre ${i + 1} : les ateliers, les familles et les cités ouvrières du bassin de Longwy avant, pendant et après la grande grève de l'été 1905`;
+    const big = await open('u_bilan3', { ...plan, documentTitle: 'Les métallos de Longwy, leurs familles et leurs cités, de la première grève à la fermeture des hauts fourneaux (1890-1987)', author: 'Rémi Laurent', report: { at: '2026-11-30', pages: 90, prevAt: '', prevPages: 0, ask: 'Une question. '.repeat(28), asked: '' },
+      chapters: chapters.map((c, i) => ({ ...c, title: wide(i), ...(i > 0 && i < 4 ? { review: 'sent', reviewDate: back(10 * i) } : {}) })) });
+    await big.page.evaluate(() => { window.openReport(); window.printReport(); });
+    await big.page.clock.runFor(100);
+    assert.equal(await big.page.evaluate(() => getComputedStyle(document.getElementById('printReport')).display), 'none', 'à l\'écran, on ne la voit pas');
+    const one = await big.page.pdf({ preferCSSPageSize: true });
+    fs.writeFileSync(path.join(SHOTS, '50-07-bilan-long.pdf'), one);
+    assert.equal((one.toString('latin1').match(/\/Type\s*\/Page\b/g) || []).length, 1, 'une seule feuille, même avec douze titres de deux lignes');
+    assert.equal(await big.page.textContent('#printReport .pr-foot'), 'Généré avec Le Journal de Bord · lejournaldebord.org');
+    assert.deepEqual(big.page._errors, []);
+    await big.ctx.close();
+
+    // En pause, la feuille le dit, sans dire pourquoi ; tout écrit, elle ne parle plus de rythme
+    const calm = await open('u_bilan4', { ...plan, pauses: [{ id: 'p1', from: '2026-12-24', to: '2027-01-04', kind: 'conge', note: 'chez ma sœur' }] });
+    await calm.page.evaluate(() => window.openReport());
+    const rest = await calm.page.$$eval('#bilanBody .rp-line', els => els.map(e => e.textContent.replace(/[\u00A0\u202F]/g, ' ')));
+    assert.deepEqual([rest[0], /^Il en faut /.test(rest[1])], ['En pause jusqu\'au 4 janvier 2027.', true]);
+    assert.doesNotMatch(await said(calm.page, 'bilanBody'), /cong|sœur/i);
+    assert.deepEqual(calm.page._errors, []);
+    await calm.ctx.close();
+    const over = await open('u_bilan5', { ...plan, chapters: chapters.map(c => ({ ...c, targetPages: 24, writtenPages: 24, subsections: [], review: undefined })) });
+    await over.page.evaluate(() => window.openReport());
+    assert.match(await said(over.page, 'bilanBody'), /288 pages sur 288/);
+    assert.doesNotMatch(await said(over.page, 'bilanBody'), /semaine/, 'plus de rythme à dire');
+    await over.ctx.close();
 
     // Un livre : des chapitres en relecture, et personne ne parle de direction
     const book = await open('u_bilan2', { ...plan, workType: 'livre', documentTitle: '', deadline: '2028-02-29', deadlineMonth: true, report: { at: '2026-11-30', pages: 99, prevAt: '', prevPages: 0, ask: 'Le début ?', asked: '2026-11-30' } });
@@ -5728,8 +5767,14 @@ async function begin(page, type, way) {
       return { file, name: dl.suggestedFilename(), paras, title: (/<dc:title>([^<]*)/.exec(core) || [])[1], author: (/<dc:creator>([^<]*)/.exec(core) || [])[1] };
     };
 
+    // Ni titre ni nom : la page de titre dit de quoi il s'agit, plutôt qu'une date toute seule
+    await all();
+    const none = await word('rien');
+    assert.deepEqual([none.paras[0], none.title], [['Title', 'Ma thèse'], 'Ma thèse']);
+
     // 1. Deux textes : la page de titre est proposée d'office, et ce qui lui manque se remplit là
     await all();
+    assert.equal(await page.getAttribute('#wrExpTitle', 'placeholder'), 'Ma thèse');
     assert.deepEqual([await page.isChecked('#wrExpCover'), await page.isVisible('#wrExpTitle'), await page.isChecked('#wrExpTodo')], [true, true, false]);
     assert.match(await page.textContent('#wrExpMiss'), /^« Méthodologie » n'a pas encore de texte ici/);
     await page.fill('#wrExpTitle', 'Les ponts suspendus');
@@ -5812,7 +5857,10 @@ async function begin(page, type, way) {
     await edMenu(third.page, 'Importer un fichier');
     await third.page.setInputFiles('#wrImpFile', a.file);
     await third.page.waitForSelector('#wrImpStep2:not(.hidden)');
-    assert.deepEqual(await third.page.$$eval('#wrImpParts li', els => els.map(e => e.textContent.replace(/\s+/g, ' ').trim())), ['Introduction', 'Revue de la littérature', 'Méthodologie']);
+    const inFile = () => third.page.$$eval('#wrImpParts li', els => els.map(e => [e.querySelector('input').checked, e.textContent.replace(/\s+/g, ' ').trim()]));
+    // La partie à écrire est vide dans le fichier : rien à en reprendre, et surtout rien à effacer ici
+    assert.deepEqual(await inFile(), [[true, 'Introduction'], [true, 'Revue de la littérature'], [false, 'Méthodologie sans texte dans ce fichier']]);
+    assert.equal(await third.page.isDisabled('#wrImpParts li:nth-child(3) input'), true);
     await third.page.click('#wrImpModal .btn-primary');
     await toastSeen(third.page, /importé/);
     await until(async () => (await cloudTexts(third.page, 'u_ed_titre3')).length >= 2, 'les textes sont dans le compte');

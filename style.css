@@ -1780,23 +1780,33 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
 /* ============================================================
    12. BILAN IMPRIMABLE : une feuille A4, du noir sur du blanc
 ============================================================ */
-#printReport { display: none; }
+#printReport { display: none; font-family: 'DM Sans', system-ui, sans-serif; font-size: 10.5pt; line-height: 1.5; color: #111; overflow-wrap: anywhere; }
+#printReport h1 { font-family: 'Fraunces', Georgia, serif; font-size: 20pt; font-weight: 600; line-height: 1.2; margin: 2pt 0 4pt; }
+#printReport h2 { font-family: inherit; font-size: 1em; font-weight: 600; margin: 16pt 0 3pt; break-after: avoid; }
+.pr-at { padding-bottom: 10pt; border-bottom: 1px solid #111; }
+.pr-count { margin: 12pt 0 3pt; font-size: 13pt; font-weight: 600; }
+.pr-ask { white-space: pre-line; }
+.pr-table { width: 100%; border-collapse: collapse; margin-top: 5pt; }
+.pr-table th, .pr-table td { padding: 4pt 0; border-top: 1px solid #ccc; text-align: left; vertical-align: top; font-weight: 400; line-height: 1.35; }
+.pr-table td { padding-left: 14pt; white-space: nowrap; }
+.pr-table tr, .pr-notes li { break-inside: avoid; }
+.pr-notes { margin-left: 14pt; }
+.pr-foot { margin-top: 18pt; font-size: 8.5pt; color: #666; }
+/* Resserrée, le temps de tenir sur une feuille : fitSheet (app.js) la mesure hors de l'écran, à la largeur du papier */
+#printReport.sizing { display: block; position: absolute; top: 0; left: -300mm; width: 178mm; visibility: hidden; }
+#printReport.tight { line-height: 1.4; }
+#printReport.tight h2 { margin-top: 10pt; }
+.tight .pr-at { padding-bottom: 7pt; }
+.tight .pr-count { margin-top: 8pt; }
+.tight .pr-table th, .tight .pr-table td { padding-top: 2.5pt; padding-bottom: 2.5pt; line-height: 1.25; }
+.tight .pr-foot { margin-top: 9pt; }
+#printReport.small { font-size: 9.75pt; }
+#printReport.smaller { font-size: 9pt; }
 @media print {
   @page { size: A4; margin: 16mm; }
   body { min-height: 0; padding: 0; background: #fff !important; color: #111; }      /* sinon, une page blanche suit une feuille courte */
   body > *:not(#printReport) { display: none !important; }
-  #printReport { display: block !important; font-family: 'DM Sans', system-ui, sans-serif; font-size: 10.5pt; line-height: 1.5; color: #111; overflow-wrap: anywhere; }
-  #printReport h1 { font-family: 'Fraunces', Georgia, serif; font-size: 20pt; font-weight: 600; line-height: 1.2; margin: 2pt 0 4pt; }
-  #printReport h2 { font-family: inherit; font-size: 10.5pt; font-weight: 600; margin: 16pt 0 3pt; break-after: avoid; }
-  .pr-at { padding-bottom: 10pt; border-bottom: 1px solid #111; }
-  .pr-count { margin: 12pt 0 3pt; font-size: 13pt; font-weight: 600; }
-  .pr-ask { white-space: pre-line; }
-  .pr-table { width: 100%; border-collapse: collapse; margin-top: 5pt; }
-  .pr-table th, .pr-table td { padding: 4pt 0; border-top: 1px solid #ccc; text-align: left; vertical-align: top; font-weight: 400; line-height: 1.35; }
-  .pr-table td { padding-left: 14pt; white-space: nowrap; }
-  .pr-table tr, .pr-notes li { break-inside: avoid; }
-  .pr-notes { margin-left: 14pt; }
-  .pr-foot { margin-top: 18pt; font-size: 8.5pt; color: #666; }
+  #printReport { display: block !important; }
 }
 
 /* ============================================================

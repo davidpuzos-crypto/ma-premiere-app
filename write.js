@@ -2644,15 +2644,16 @@ export function createWriter(host) {
         if (best) taken.add(best.id);
         // Titre de l'ouvrage, sommaire, bibliographie… : un plan déjà fait n'en a pas voulu, l'import ne les y met pas sans qu'on le demande
         const side = !best && (!p.title || isSidePart(title) || (i === 0 && P.count(p.doc).words < 60));
-        return { part: p, title, to: best ? best.id : null, side };
+        return { part: p, title, to: best ? best.id : null, side, none: !!best && Passages.isEmptyDoc(p.doc) };       // none : rien à en reprendre, et rien à effacer ici
       });
       const known = imported.plan.some(x => x.to);
       const where = x => {
+        if (x.none) return 'sans texte dans ce fichier';
         if (x.to) { const t = chapterOf(x.to).title; return t === x.part.title ? '' : `dans «&nbsp;${esc(t)}&nbsp;»`; }
         return known && x.side ? 'pas dans votre plan' : blank ? '' : 'nouveau chapitre';
       };
       html = opt('split', 'Un texte par chapitre', '', true)
-        + `<ul class="wr-parts" id="wrImpParts" aria-label="Chapitres à importer">${imported.plan.map((x, i) => `<li><label><input type="checkbox" value="${i}"${known && x.side ? '' : ' checked'} /> <span>${esc(x.part.title || HEAD_PAGES)}${where(x) ? ` <small>${where(x)}</small>` : ''}</span></label></li>`).join('')}</ul>`;
+        + `<ul class="wr-parts" id="wrImpParts" aria-label="Chapitres à importer">${imported.plan.map((x, i) => `<li><label><input type="checkbox" value="${i}"${x.none ? ' disabled' : known && x.side ? '' : ' checked'} /> <span>${esc(x.part.title || HEAD_PAGES)}${where(x) ? ` <small>${where(x)}</small>` : ''}</span></label></li>`).join('')}</ul>`;
     }
     const ch = host.blank() ? null : chapterOf(impCh);
     if (ch) html += opt('replace', `Remplacer le texte de «&nbsp;${esc(ch.title)}&nbsp;»`, 'Le texte actuel est d\'abord gardé dans les versions.', !html) + opt('append', `Ajouter à la fin de «&nbsp;${esc(ch.title)}&nbsp;»`);
@@ -2779,6 +2780,7 @@ export function createWriter(host) {
     $('wrExpTodo').checked = false;
     $('wrExpTodoRow').classList.add('hidden');
     $('wrExpTitle').value = host.bookTitle();
+    $('wrExpTitle').placeholder = host.bookName();
     $('wrExpName').value = host.author();
     $('wrExpLine').value = conf().cover.line;
     $('wrExpLine').placeholder = host.coverEx();
@@ -2848,6 +2850,7 @@ export function createWriter(host) {
     const book = await bookOf(id, !id && $('wrExpTodo').checked);
     if (!book.chapters.some(c => !c.todo)) { toast(`Il n'y a pas encore de texte à ${{ send: 'envoyer', print: 'imprimer' }[expTo] || 'exporter'}.`, ''); return; }
     const name = id ? chapterOf(id).title : host.bookTitle() || host.bookName();       // sans titre : « Mon memoire.docx »
+    if (cover && !book.title) book.title = host.bookName();       // « Mon rapport » : une page de titre ne porte pas qu'une date
     if (cover) book.cover = { line: conf().cover.line.trim(), date: core.frDate(host.today(), { day: 'numeric', month: 'long', year: 'numeric' }) };
     else if (fmt !== 'md' && fmt !== 'txt') Object.assign(book, { name: book.title, title: '' });        // sans page de titre, il reste dans les propriétés du fichier
     book.author = host.author();
@@ -2888,13 +2891,17 @@ export function createWriter(host) {
     }[fmt];
     const file = P.fileName(name, fmt);
     const blob = new Blob([await body()], { type });
-    const more = book.said || book.list || '';
+    const said = book.said || book.list || '';
+    // Dans un long texte, les coupes de page de Word ne tombent pas toutes comme ici : quelques numéros du sommaire peuvent être faux d'une page
+    const fresh = fmt === 'docx' && book.cover && book.chapters.reduce((n, c) => n + P.count(c.doc).words, 0) > 5000
+      ? 'Avant de rendre, dans Word\u00A0: clic droit sur le sommaire, puis « Mettre à jour les champs ».' : '';
+    const more = [said, fresh].filter(Boolean).join(' ');
     const tone = book.said ? 'warn' : 'success';
     const parcel = canPass(fmt) ? new File([blob], file, { type }) : null;
     // Ce menu ne s'ouvre que juste après un geste : un fichier long à faire est téléchargé, et un second geste l'envoie
     if (send && parcel && (!navigator.userActivation || navigator.userActivation.isActive)) {
       const how = await pass(fmt, parcel);
-      if (how === 'sent' && more) toast(more, tone, { duration: 10000 });
+      if (how === 'sent' && said) toast(said, tone, { duration: 10000 });
       if (how) return how === 'sent';
     }
     ui.downloadBlob(blob, file);

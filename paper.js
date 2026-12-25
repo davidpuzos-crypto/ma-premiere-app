@@ -897,7 +897,6 @@ function numbered(book, sized, S) {
   const front = 1 + (lines.length ? layoutPages([
     ink(S.title, SUMMARY),
     ...lines.map(l => { const st = lineStyle(S, l.level); return ink(st, l.title, { il: st.il, ir: st.ir }); }),
-    { ...paraBlock(S, S.body, { r: [] }), lr: 1, lv: 1, sa: 0 },              // la fin du champ : une ligne d'un point
   ], 0, S.page).total : 0);
   const from = [front];
   sized.forEach((m, i) => from.push(from[i] + m.total));
@@ -1332,7 +1331,9 @@ function docxFigure(p, ctx, S, gap) {
   const jc = p.align && JC[p.align] ? `<w:jc w:val="${JC[p.align]}"/>` : '';
   const cap = docxRuns(p.node, ctx, true);
   const caption = cap ? `<w:p><w:pPr><w:pStyle w:val="Caption"/>${jc}</w:pPr>${cap}</w:p>` : '';
-  const head = `<w:pPr><w:pStyle w:val="Figure"/>${cap ? '<w:keepNext/>' : ''}${cap ? '' : gap}${jc}</w:pPr>`;
+  // Sans légende, le blanc qu'elle aurait laissé sous elle revient à l'image
+  const space = cap ? '' : / w:after=/.test(gap) ? gap : `${(gap || '<w:spacing/>').slice(0, -2)} w:after="${tw(S.figure.sa)}"/>`;
+  const head = `<w:pPr><w:pStyle w:val="Figure"/>${cap ? '<w:keepNext/>' : ''}${space}${jc}</w:pPr>`;
   if (!img) return `<w:p>${head}<w:r><w:t>[Image]</w:t></w:r></w:p>${caption}`;
   let k = ctx.pics.indexOf(a.id);
   if (k < 0) { ctx.pics.push(a.id); k = ctx.pics.length - 1; }
@@ -1443,13 +1444,14 @@ const docxMark = (mark, inner) => (mark ? `<w:bookmarkStart w:id="${mark.id}" w:
 
 /**
  * Le sommaire est un vrai champ de Word, dans son bloc « Table des matières » : « Mettre à jour » le refait d'après les titres. Il est
- * déjà rempli, liens et numéros compris : Word n'a rien à demander à l'ouverture.
+ * déjà rempli, liens et numéros compris : Word n'a rien à demander à l'ouverture. Le champ se ferme dans sa dernière ligne : un
+ * paragraphe de plus, même d'un point, passait seul à la page suivante quand le sommaire remplissait juste la sienne.
  */
 function docxContents(lines) {
   const rows = lines.map((l, i) => `<w:p><w:pPr><w:pStyle w:val="TOC${l.level}"/></w:pPr>${i ? '' : fieldBegin('TOC \\o "1-3" \\h \\z \\u')}<w:hyperlink w:anchor="${l.mark.name}" w:history="1">`
-    + `<w:r><w:t xml:space="preserve">${xml(l.title)}</w:t></w:r><w:r><w:tab/></w:r>${fieldBegin(`PAGEREF ${l.mark.name} \\h`)}<w:r><w:t>${l.page}</w:t></w:r>${FIELD_END}</w:hyperlink></w:p>`).join('');
+    + `<w:r><w:t xml:space="preserve">${xml(l.title)}</w:t></w:r><w:r><w:tab/></w:r>${fieldBegin(`PAGEREF ${l.mark.name} \\h`)}<w:r><w:t>${l.page}</w:t></w:r>${FIELD_END}</w:hyperlink>${i === lines.length - 1 ? FIELD_END : ''}</w:p>`).join('');
   return '<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/><w:docPartUnique/></w:docPartObj></w:sdtPr><w:sdtContent>'
-    + `${docxLine('TOCHeading', SUMMARY, '<w:pageBreakBefore/>')}${rows}<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr>${FIELD_END}</w:p></w:sdtContent></w:sdt>`;
+    + `${docxLine('TOCHeading', SUMMARY, '<w:pageBreakBefore/>')}${rows}</w:sdtContent></w:sdt>`;
 }
 
 function docxBody(book, ctx, S) {
@@ -2500,7 +2502,9 @@ export function asChapters(content) {
   out.push(cur);
   return out.map(c => {
     const blocks = c.blocks.filter((b, i, a) => !(b.type === 'page_break' && (i === 0 || i === a.length - 1)));
-    return { title: c.title, doc: cleanDoc({ content: relevel(blocks, cutAt + 1) }) };
+    // « À écrire » : c'est nous qui l'avions mis à l'export. Le style qui le dit s'est perdu en route, les mots suffisent
+    const todo = blocks.length === 1 && headText(blocks[0]).trim() === TODO;
+    return { title: c.title, doc: todo ? emptyDoc() : cleanDoc({ content: relevel(blocks, cutAt + 1) }) };
   });
 }
 

@@ -8989,9 +8989,10 @@ const SPELLED = ['', 'une', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'h
 
 /**
  * « Il en faut 3,7 par semaine : 3,8 ces quatre dernières semaines, 2,3 sur douze. » Les nombres du tableau de bord, côte à côte.
- * Tant que le Journal n'a pas de rythme à annoncer là-bas, il n'en annonce pas ici.
+ * Tant que le Journal n'a pas de rythme à annoncer là-bas, il n'en annonce pas ici ; quand tout est écrit, plus besoin d'en dire un.
  */
 function paceWords(fc) {
+  if (fc.status === 'done' || !fc.total) return '';
   const p = fc.pace;
   const rate = v => (v > 0 && v < 0.05 ? 'moins de 0,1' : fmt1(v));
   const weeks = Math.round(p.weeks);
@@ -9012,7 +9013,8 @@ function reportFacts(mine = false) {
   const { total, written } = totals();
   const pages = n => `${fmt1(n)}\u00A0${pageWord(n)}`;
   const title = state.documentTitle || w.my;
-  const due = !state.deadline ? '' : state.deadlineMonth ? `, ${w.dl.aimed.toLowerCase()} en ${fmtMonthYear(state.deadline)}` : `, ${w.dl.n} le ${formatDateFr(state.deadline)}`;
+  const due = !state.deadline ? '' : state.deadlineMonth ? `, ${w.dl.aimed.toLowerCase()} en ${fmtMonthYear(state.deadline)}` : `, ${w.dl.on} ${formatDateFr(state.deadline)}`;
+  const fc = forecast(state, { total, written }, today);
   const reader = mine ? w.reader.sentLabel : w.reader.youLabel;
   const away = new Map();                   // envoyés en relecture : jour → chapitres
   const parts = state.chapters.map(ch => {
@@ -9038,7 +9040,9 @@ function reportFacts(mine = false) {
     file: `Point du ${formatDateFr(today)}, ${title}`,
     count: [fmt1(written), total > 0 ? `${pageWord(written)} sur ${fmt1(total)}` : writtenLabel(written)],
     lines: [
-      paceWords(forecast(state, { total, written }, today)),
+      // Sans dire pourquoi : cela ne regarde pas toujours la personne qui le reçoit
+      fc.pause && fc.status !== 'done' && `En pause jusqu'au ${sayDate(fc.pause.to, today)}.`,
+      paceWords(fc),
       last && `Depuis le dernier point (${sayDate(last.at, today)}) : ${more > 0 ? pages(more) : more < 0 ? `${pages(-more)} de moins` : 'le même nombre de pages'}.`,
       ...[...away].map(([day, list]) => `${reader}${day ? ` depuis le ${sayDate(day, today)}` : ''} : ${list.length > 1 ? `${list.slice(0, -1).join(', ')} et ${list[list.length - 1]}` : list[0]}.`),
     ].filter(Boolean),
@@ -9114,13 +9118,43 @@ async function sendReport() {
 function printReport() {
   if (!requireReady()) return;
   const r = reportFacts();
+  const { at, pages, prevAt, prevPages, asked } = state.report;
   setHTML('printReport', reportSheet(r));
+  fitSheet();
   titleForPaper(r.file);
   reportGone(true);
+  // Le navigateur ne dit pas si l'on a imprimé ou refermé : on dit ce qui a été retenu, avec de quoi revenir dessus
+  if (at !== todayKey()) {
+    const tell = () => {
+      window.removeEventListener('afterprint', tell);
+      toast('Votre prochain bilan comptera les pages à partir d\'aujourd\'hui.', '', { duration: 10000, action: { label: 'Pas remis', fn: () => {
+        Object.assign(state.report, { at, pages, prevAt, prevPages, asked });
+        saveDebounced();
+        toast(at ? `C'est noté : il comptera à partir du ${sayDate(at, todayKey())}.` : 'C\'est noté.', '');
+      } } });
+    };
+    window.addEventListener('afterprint', tell);
+  }
   setTimeout(() => window.print(), 60);
 }
 
-/** La feuille : une page A4, même avec douze chapitres. */
+/**
+ * Tout tient sur une feuille A4 : avec douze chapitres aux longs titres, les blancs se resserrent, puis les lettres. Si rien n'y
+ * suffit (les notes d'un mois), la feuille garde son allure et continue sur une autre.
+ */
+function fitSheet() {
+  const box = document.getElementById('printReport');
+  const room = (297 - 2 * 16) / 25.4 * 96 * 0.985;          // la hauteur entre les marges (@page, style.css), en pixels
+  for (const how of ['', 'tight', 'tight small', 'tight smaller']) {
+    box.className = `sizing ${how}`;
+    const fits = box.scrollHeight <= room;
+    box.className = how;
+    if (fits) return;
+  }
+  box.className = '';
+}
+
+/** La feuille : une page A4, même avec douze chapitres (voir fitSheet). */
 function reportSheet(r) {
   const text = s => esc(typo(s));
   const notes = withNotes(r);

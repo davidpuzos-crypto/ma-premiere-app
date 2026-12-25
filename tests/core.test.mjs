@@ -1245,6 +1245,9 @@ console.log('zip.js : projet zippé OK');
     'la couverture est écartée ; 18 et 17,6 points sont le même palier ; « References » se range avec les sections');
   const restart = [P('Chapitre I Problème', { size: 16 }), P(body), P('1. Contexte', { size: 16 }), P(body), P('2. Enjeux', { size: 16 }), P(body), P('Conclusion', { size: 16 }), P(body),
     P('Chapitre II Étude', { size: 16 }), P(body), P('1. Généralités', { size: 16 }), P(body), P('Conclusion générale', { size: 16 }), P(body)];
+  // Un titre qui finit par une année n'est pas une ligne de sommaire ; « À écrire » sous un titre dit que la partie est vide, pas que le titre n'en est pas un
+  const years = [P('Sommaire', { size: 18 }), P('La grève de 1905 12'), P('La guerre 30'), P('Introduction', { size: 18 }), P(body), P('La grève de 1905', { size: 18 }), P(body), P('La guerre', { size: 18 }), P('À écrire'), P('Conclusion', { size: 18 }), P('(à compléter)')];
+  assert.deepEqual(O.guessHeadings(years).map((l, i) => (l ? years[i].text : null)).filter(Boolean), ['Introduction', 'La grève de 1905', 'La guerre', 'Conclusion']);
   assert.deepEqual(O.guessHeadings(restart).filter(Boolean), [1, 2, 2, 2, 1, 2, 1],
     'la numérotation qui repart à 1 dans chaque chapitre désigne ses sections ; une conclusion entre deux chapitres appartient au premier, la dernière est générale');
 
@@ -2578,6 +2581,8 @@ console.log('phrases.js, humour.js : une phrase pour chacun, à chaque étape OK
   assert.deepEqual(chs.map(c => c.title), ['', 'Introduction', 'Méthode'], 'le titre de l\'ouvrage n\'est pas un chapitre');
   assert.deepEqual(chs[1].doc.content.map(b => [b.type, b.attrs.level || 0]), [['paragraph', 0], ['heading', 1], ['paragraph', 0]]);
   assert.equal(P.asChapters([p(t('seul'))]).length, 1);
+  // « À écrire », mis par l'export du Journal, n'est pas un texte, même quand son style s'est perdu en route
+  assert.deepEqual(P.asChapters([h(1, 'Un'), p(t('Le pont tient.')), h(1, 'Deux'), p(t('À écrire')), h(1, 'Trois'), p(t('À écrire en marchant.'))]).map(c => P.count(c.doc).words), [3, 0, 4]);
   // Le titre de l'ouvrage (style « Titre » de Word, niveau 0) n'est pas un chapitre, même suivi d'un long texte ou écrit sur deux lignes
   const H = (level, s) => ({ type: 'heading', attrs: { level, id: null, align: null }, content: [t(s)] });
   const whole = [H(0, 'Les ponts'), H(0, 'suspendus'), p(t('Mémoire de Camille')), H(1, 'Introduction'), p(t('un')), H(1, 'Terrain'), p(t('deux'))];
@@ -2632,6 +2637,9 @@ console.log('phrases.js, humour.js : une phrase pour chacun, à chaque étape OK
       const [, title, at] = paras.find(([st, , q]) => /^Heading/.test(st) && q.includes(`w:name="${name}"`));
       assert.ok(s.startsWith(title) && at.includes(`<w:bookmarkEnd w:id="${/<w:bookmarkStart w:id="(\d+)"/.exec(at)[1]}"/>`), `${s} mène à « ${title} »`);
     }
+    // Le champ se ferme dans la dernière ligne : rien après elle qui puisse passer seul à la page suivante
+    assert.ok(rows[rows.length - 1][2].endsWith('</w:hyperlink><w:r><w:fldChar w:fldCharType="end"/></w:r>'), rows[rows.length - 1][2].slice(-120));
+    assert.equal(paras[paras.indexOf(rows[rows.length - 1]) + 1][0], 'Heading1');
     assert.ok(/<w:sdt>.*<w:docPartGallery w:val="Table of Contents"\/>.* TOC \\o &quot;1-3&quot; \\h \\z \\u <.*<\/w:sdt>/.test(x), 'le bloc « Table des matières » de Word');
     assert.equal((x.match(/fldCharType="begin"/g) || []).length, (x.match(/fldCharType="end"/g) || []).length);
     assert.ok(!/updateFields/.test(await z.text('word/settings.xml')), 'Word n\'a rien à demander à l\'ouverture');
