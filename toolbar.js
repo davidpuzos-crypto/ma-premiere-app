@@ -75,11 +75,13 @@ export function createToolbar(env) {
   const TOOLS = {
     // Première ligne : le texte ouvert
     title: { label: 'Les titres de ce texte', panel: () => env.titles() },
-    page: { label: 'Autres actions', menu: ['versions', 'find', 'layout', 'refs', 'sheets', '-', 'export', 'import', 'focus', '-', 'stuck'] },
+    page: { label: 'Autres actions', menu: ['versions', 'find', 'layout', 'refs', 'sheets', '-', 'send', 'print', 'export', 'import', 'focus', '-', 'stuck'] },
     versions: page('Versions enregistrées', 'clock', 'history'),
     find: { ...page('Rechercher et remplacer', 'search', 'find', true), key: 'Ctrl+F' },
     layout: page('Mise en page', 'doc', 'layout'),
     refs: { ...page('Citations et bibliographie', 'book', 'cite', false, true), shown: () => env.cites() },
+    send: page('Envoyer à quelqu\'un', 'send', 'export', '', 'send'),
+    print: page('Imprimer', 'printer', 'export', '', 'print'),
     export: page('Exporter', 'download', 'export'),
     import: page('Importer un fichier', 'upload', 'import'),
     focus: { ...page('Mode concentration', 'target', 'focus', true), shown: () => !env.full() },
@@ -180,7 +182,7 @@ export function createToolbar(env) {
     // sélectionné : les mots le redeviennent, pour que la commande porte sur eux et sur rien d'autre.
     let held = null;
     top.addEventListener('pointerdown', () => { const v = pen(); held = v && !v.state.selection.empty ? { v, doc: v.state.doc, sel: v.state.selection } : null; }, true);
-    top.addEventListener('mousedown', e => { if (e.target.closest('button[data-tool], .wr-pop') && !e.target.closest('input')) e.preventDefault(); });
+    top.addEventListener('mousedown', e => { if (e.target.closest('button[data-tool], .wr-pop, .wr-clock') && !e.target.closest('input')) e.preventDefault(); });
     top.addEventListener('click', e => {
       const h = held;
       held = null;

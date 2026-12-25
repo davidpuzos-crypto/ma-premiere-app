@@ -10,6 +10,8 @@
    et la classe « kb » sur <html> tant que le clavier est ouvert.
 
    Dans une fenêtre, le champ que l'on vient de toucher est ramené en vue : elle rétrécit quand le clavier s'ouvre.
+   Dans la page, un petit formulaire (form, ou data-form) se montre jusqu'à son bouton (submit, ou data-go) : on valide
+   sans avoir à refermer le clavier. La page s'allonge d'autant (--kb-room), pour que ce soit possible même tout en bas.
 
    L'éditeur s'en sert pour tenir tout entier dans cette place (write.css) : seul le texte y défile, ses barres ne
    bougent pas. Une barre que l'on replacerait à chaque défilement tremblerait sur iPhone.
@@ -42,10 +44,22 @@ function read() {
   return { h, top: kb ? Math.max(0, Math.round(vv.offsetTop)) : 0, kb };
 }
 
-/** Le clavier est là, la fenêtre a rétréci : le champ où l'on écrit a pu passer sous ses boutons, ou plus bas qu'elle. */
-function keepField() {
+/** Dans la page : le champ et le bouton qui le valide se voient ensemble ; s'il manque de la place, le champ d'abord, avec son intitulé. */
+function keepForm(a) {
+  const box = a.closest('form, [data-form]');
+  const go = box && box.querySelector('[type="submit"], [data-go]');
+  if (!go) return;
+  const [field, button] = [a, go].map(e => e.getBoundingClientRect());
+  const by = Math.min(button.bottom + 14 - state.top - state.h, field.top - 40 - state.top);
+  if (by > 0) window.scrollBy(0, by);
+}
+
+/** Le clavier est là, la fenêtre a rétréci : le champ où l'on écrit a pu passer sous ses boutons, ou plus bas qu'elle.
+    À rappeler quand une ligne vient de s'ajouter au formulaire (une erreur). */
+export function keepField() {
   const a = document.activeElement;
-  if (!state.kb || !typing() || !a.closest('.modal')) return;
+  if (!state.kb || !typing()) return;
+  if (!a.closest('.modal')) { keepForm(a); return; }
   const r = a.getBoundingClientRect();
   if (r.height > state.h / 2) return;                                   // un grand champ se défile lui-même
   const seen = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
@@ -62,6 +76,7 @@ function sync() {
   root.style.setProperty('--vv-h', `${s.h}px`);
   root.style.setProperty('--vv-top', `${s.top}px`);
   root.style.setProperty('--kb', `${Math.max(0, Math.max(window.innerHeight, root.clientHeight) - s.h - s.top)}px`);
+  root.style.setProperty('--kb-room', `${s.kb}px`);
   root.classList.toggle('kb', s.kb > 0);
   for (const fn of watchers) fn(s, was);
   if (s.kb && (!was.kb || s.h < was.h - 40)) requestAnimationFrame(() => requestAnimationFrame(keepField));

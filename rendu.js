@@ -10,7 +10,7 @@ import {
   todayKey, dayKey, isDayKey, parseDay, addDays, diffDays, mondayOf, spanWords, frDate, sayDate,
   proofDays, duePlan, waysOut, worksOn, toggleDay, STEEP, MARGINS,
 } from './core.js';
-import { WEEK, WD_NAMES, WD_LETTERS, fillBlock, placeExtras, setWritingDays } from './agenda.js';
+import { WEEK, WD_NAMES, WD_LETTERS, fillBlock, placeExtras, sayDays, setWritingDays } from './agenda.js';
 
 const NB = '\u00A0';
 const MONTHS = Array.from({ length: 12 }, (_, i) => new Date(2026, i, 1).toLocaleDateString('fr-FR', { month: 'long' }));
@@ -181,7 +181,7 @@ export function createDue(ctx) {
 
   function outHTML(p) {
     const line = t => `<p>${esc(typo(t))}</p>`;
-    if (p.is === 'none') return line('Donnez une date : vos pages par jour s\'affichent ici.');
+    if (p.is === 'none') return line(`Donnez une date : vos pages par jour s'affichent ici.${ctx.state().deadline ? '' : ' Sans date, vos jours s\'enregistrent quand même.'}`);
     if (p.is === 'past') return line(d.byMonth ? 'Ce mois est déjà passé : vérifiez l\'année.' : 'Cette date est déjà passée : vérifiez l\'année.');
     if (p.is === 'empty') return line('Donnez un nombre de pages à vos chapitres : le calcul suivra.');
     if (p.is === 'done') return line('Tout est écrit. Il ne reste plus qu\'à relire.');
@@ -282,25 +282,36 @@ export function createDue(ctx) {
     render();
   }
 
+  /** Les jours choisis valent pour tout le Journal : les horaires des séances suivent. */
+  function daysFields(s) {
+    const next = { ...s, slots: s.slots.map(x => [...x]), pauses: d.pauses, extraDays: d.extraDays, sessions: d.sessions };
+    setWritingDays(next, d.writingDays, s);
+    placeExtras(next);
+    return {
+      writingDays: next.writingDays, daysFrom: next.daysFrom, slots: next.slots, sessionTime: next.sessionTime, sessionMinutes: next.sessionMinutes,
+      pauses: next.pauses, extraDays: next.extraDays, sessions: next.sessions,
+    };
+  }
+
   function save() {
     const p = plan();
+    const s = ctx.state();
+    if (p.is === 'none' && !s.deadline) {                       // un texte sans échéance a quand même ses jours
+      closeModal('dueModal');
+      ctx.apply(daysFields(s), `C'est noté : vous écrivez ${sayDays(d.writingDays)}.`);
+      return;
+    }
     if (p.is === 'none' || p.is === 'past') {
       toast(p.is === 'past' ? 'Cette date est déjà passée : vérifiez l\'année.' : 'Donnez d\'abord une date.', 'warn');
       const f = $(d.byMonth ? 'dueYear' : 'dueDate');
       if (f) f.focus({ preventScroll: true });
       return;
     }
-    // Les jours choisis valent pour tout le Journal : les horaires des séances suivent
-    const s = ctx.state();
-    const next = { ...s, slots: s.slots.map(x => [...x]), pauses: d.pauses, extraDays: d.extraDays, sessions: d.sessions };
-    setWritingDays(next, d.writingDays, s);
-    placeExtras(next);
     const [n, rest] = p.is === 'ok' ? dayPace(p.perDay, p.perWeek, d.writingDays.length, fmt1) : [];
     closeModal('dueModal');
     ctx.apply({
       deadline: d.deadline, deadlineMonth: d.deadlineMonth, marginDays: mine ? d.marginDays : s.marginDays, marginSet: mine || s.marginSet, dailyGoal: null,
-      writingDays: next.writingDays, daysFrom: next.daysFrom, slots: next.slots, sessionTime: next.sessionTime, sessionMinutes: next.sessionMinutes,
-      pauses: next.pauses, extraDays: next.extraDays, sessions: next.sessions,
+      ...daysFields(s),
     }, n ? `C'est noté : ${n} ${rest}.` : `${ctx.words().dl.saved}.`);
   }
 

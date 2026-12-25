@@ -545,6 +545,7 @@ export function createPromo(ctx) {
     const id = uid();
     if (!id || available === false) return;
     clearTimeout(timer);
+    await ensemble.camOff();
     if (ctx.chrono.room()) ctx.chrono.exit();
     // Sans savoir si le fil est ouvert, on ne peut pas affirmer que tout est parti : on s'en assure d'abord
     if (!modeSure) await findMode(id);
@@ -792,6 +793,7 @@ export function createPromo(ctx) {
   /* ---------- Une ligne sur le tableau de bord : ce qui s'est dit depuis ma dernière visite ---------- */
 
   const SEEN_KEY = () => `jdb_fil_vu_${uid()}`;
+  const TOLD_KEY = () => `jdb_fil_dit_${uid()}`;      // les publications déjà montrées sur le tableau de bord : { identifiant: jour }
   /** Une question, un coup de mou, et personne n'a encore répondu. */
   const waits = p => !p.replies && !p.room && (p.tag === 'question' || p.tag === 'mou') && p.uid !== uid() && !isMuted(p.uid)
     && social.now() - p.at < WAIT_DAYS * 86400000;
@@ -825,8 +827,14 @@ export function createPromo(ctx) {
       const since = Math.max(Number(lsGet(SEEN_KEY())) || 0, social.now() - LINE_DAYS * 86400000);
       // Un salon en cours a sa propre annonce ; terminé, il n'est plus une nouvelle
       const fresh = posts.filter(p => p.uid !== id && !isMuted(p.uid) && p.at > since && !(p.room && p.room.type === 'now'));
+      // Une publication ne se montre qu'une journée : le lendemain, une autre, ou rien
+      const today = todayKey();
+      let told = {};
+      try { told = JSON.parse(lsGet(TOLD_KEY()) || '{}') || {}; } catch { /* illisible : on repart de rien */ }
+      const free = fresh.filter(p => !told[p.id] || told[p.id] === today);
       const near = l => l.find(p => p.kind === ctx.kind()) || l[0];
-      line = near(fresh.filter(waits)) || near(fresh) || null;
+      line = free.find(p => told[p.id]) || near(free.filter(waits)) || near(free) || null;
+      if (line && !told[line.id]) lsSet(TOLD_KEY(), JSON.stringify(Object.fromEntries([...Object.entries(told).slice(-19), [line.id, today]])));
     } catch (e) { warn(e); }
     ctx.onLine();
   }
@@ -845,8 +853,9 @@ export function createPromo(ctx) {
     const next = salon(ensemble.lines.open(), 'users') || salon(ensemble.lines.later(), 'calendar');
     if (next || !line) return next;
     const p = line;
-    const how = p.room ? '' : p.tag === 'question' ? 'demande' : p.tag === 'mou' ? 'a un coup de mou' : '';
-    return { name: p.name, says: !!how, text: `${how || 'dans la promo'} : ${textOf(p)}`, icon: 'bubble', go() { ctx.setView('promo'); openTalk(p.id); } };
+    // « Marge à gauche » a l'air d'une fonction du site : on dit d'abord que c'est quelqu'un. Son pseudonyme est sur sa publication
+    const how = p.room ? 'propose' : p.tag === 'question' ? 'demande' : p.tag === 'mou' ? 'a un coup de mou' : 'raconte';
+    return { name: 'Quelqu\'un', says: true, text: `${how}, dans la promo : « ${textOf(p).trim()} »`, icon: 'bubble', go() { ctx.setView('promo'); openTalk(p.id); } };
   }
   /** La promo est à l'écran : ce qui s'y trouve n'est plus nouveau. */
   function sawFeed() {
@@ -1188,7 +1197,6 @@ export function createPromo(ctx) {
           ${face(p.id, p.name)}
           <span class="member-who"><span class="member-name">${esc(p.name)}${p.id === id ? ' (vous)' : ''}</span>
             <span class="member-meta">${esc(profileMeta(p, true))}</span>${p.bio ? `<span class="member-bio">${esc(p.bio)}</span>` : ''}</span>
-          ${p.shown ? `<span class="member-pct">${p.pct}\u00A0%</span>` : ''}
         </button>
         ${p.id !== id && canWrite() ? followBtn(p.id, 'btn-sm') : ''}
       </li>`).join('') : `<li class="promo-empty">${room === 'subs' ? 'Vous ne suivez encore personne. Le bouton « Suivre » est sur chaque fiche.' : 'Personne dans cette salle pour l\'instant.'}</li>`);
@@ -1835,19 +1843,24 @@ export function createPromo(ctx) {
     if (room === 'subs') { render(); loadFeed({ force: true }); }
   }
 
-  async function mute(target, name) {
-    if (!confirm(`Masquer ${name} ?\n\nVous ne verrez plus ses publications ni ses réponses. ${name} n'en saura rien. Pour revenir en arrière : « Ma fiche », en bas.`)) return;
+  /** quiet : depuis son image, dans un salon. Le geste s'annule d'un bouton, on ne pose pas de question, et le salon reste ouvert. */
+  async function mute(target, name, quiet = false) {
+    if (!quiet && !confirm(`Masquer ${name} ?\n\nVous ne verrez plus ses publications ni ses réponses. ${name} n'en saura rien. Pour revenir en arrière : « Ma fiche », en bas.`)) return false;
     try { await social.mute(target, name); }
-    catch (e) { warn(e); ui.toast('Impossible pour le moment.', 'warn'); return; }
+    catch (e) { warn(e); ui.toast('Impossible pour le moment.', 'warn'); return false; }
+    ensemble.seen();
     ensemble.muted(target).catch(warn);
-    ui.toast(`${name} est masqué·e.`, '');
-    if (talk && talk.post.uid === target) ui.closeModal('talkModal'); else renderReplies();
+    if (!quiet) ui.toast(`${name} est masqué·e.`, '');
+    if (!quiet && talk && talk.post.uid === target) ui.closeModal('talkModal'); else renderReplies();
     render();
+    return true;
   }
   async function unmute(target) {
     try { await social.unmute(target); }
     catch (e) { warn(e); ui.toast('Impossible pour le moment.', 'warn'); return; }
+    ensemble.seen();
     renderMuted();
+    renderReplies();
     render();
   }
 
@@ -1950,12 +1963,12 @@ export function createPromo(ctx) {
   function renderMod() {
     // Les identifiants des signalements sont libres : les boutons ne portent que leur rang dans la liste
     ui.setHTML('mdList', modList.length ? modList.map((r, i) => `<article class="mod-item">
-        <div class="fd-head">${esc(r.at.slice(0, 10))} · <button type="button" onclick="closeModal('modModal'); openFellow('${esc(r.target)}')">${esc(r.name || 'Membre')}</button>${r.c ? ' · une réponse' : r.post ? ' · une publication' : ' · une fiche ou une note'}</div>
+        <div class="fd-head">${esc(r.at.slice(0, 10))} · <button type="button" onclick="closeModal('modModal'); openFellow('${esc(r.target)}')">${esc(r.name || 'Membre')}</button>${r.cam ? ' · sa caméra, dans un salon' : r.c ? ' · une réponse' : r.post ? ' · une publication' : ' · une fiche ou une note'}</div>
         <p class="fd-text">${esc(r.text) || '<i>Sans texte</i>'}</p>
         ${r.why ? `<p class="mod-why">Motif : ${esc(r.why)}</p>` : ''}
         <div class="fd-actions">
-          ${r.post ? `<button type="button" class="link-btn" onclick="promoDo('goto', '${r.post}')">Voir</button>
-          <button type="button" class="link-btn" onclick="promoDo('modDrop', ${i})">Supprimer ${r.c ? 'la réponse' : 'la publication'}</button>` : ''}
+          ${r.post ? `<button type="button" class="link-btn" onclick="promoDo('goto', '${r.post}')">Voir${r.cam ? ' le salon' : ''}</button>
+          ${r.cam ? '' : `<button type="button" class="link-btn" onclick="promoDo('modDrop', ${i})">Supprimer ${r.c ? 'la réponse' : 'la publication'}</button>`}` : ''}
           <button type="button" class="link-btn" onclick="promoDo('modBan', ${i})">Exclure</button>
           <button type="button" class="link-btn" onclick="promoDo('modDismiss', ${i})">Classer</button>
         </div>
@@ -2003,6 +2016,7 @@ export function createPromo(ctx) {
     if (!admin || target === uid()) return;
     const why = prompt(`Exclure ${name || 'ce membre'} du fil ?\n\nSa fiche est retirée ; il ou elle ne peut plus publier, répondre ni réagir. Motif (gardé avec l'exclusion) :`, 'Contenu contraire à la charte');
     if (why === null) return;
+    if (fromReport && fromReport.cam) social.cutCam(fromReport.post, target).catch(warn);
     try {
       await social.ban(target, why);
       if (confirm('Membre exclu. Retirer aussi ses publications du fil ?')) {
@@ -2121,7 +2135,8 @@ export function createPromo(ctx) {
     me: uid, canWrite, isOpen: v2, showing: () => ctx.visible(),
     joinFirst, ready: readyToWrite, profile: () => myProfile(), publish: publishNow,
     who: u => { const p = byId(u); return p ? p.name : names.get(u) || ''; },
-    need: fetchNames, face, isMuted, whyNot,
+    need: fetchNames, face, isMuted, whyNot, admin: () => admin,
+    mute: (u, name) => mute(u, name, true), unmute, report: what => openReport({ ...what, text: 'Sa caméra, dans un salon d\'écriture', c: 'camera' }),
     find: postOf, add: addToFeed, drop: dropFromFeed,
     redraw() { if (ctx.visible()) { renderTogether(); renderFeed(); } ctx.onLine(); },
     line: () => ctx.onLine(),
@@ -2193,8 +2208,8 @@ export function createPromo(ctx) {
     line: homeLine,
     /** On quitte la page (ou on n'y est pas) : plus d'écoute en direct, une ligne à jour. */
     refreshLine() { ensemble.watch(false); loadLine(); },
-    /** Le salon d'écriture : { back(), leave(), showing(), ended(fin), invited(id), openInvite(), pending() }. */
-    salon: { back: ensemble.back, leave: () => ensemble.leave(), showing: ensemble.showing, ended: ensemble.finished, invited: ensemble.invited, openInvite: ensemble.openInvite, pending: ensemble.pending,
+    /** Le salon d'écriture : { back(), leave(), showing(), ended(fin), invited(id), openInvite(), pending(), camOff() }. */
+    salon: { back: ensemble.back, leave: () => ensemble.leave(), showing: ensemble.showing, ended: ensemble.finished, invited: ensemble.invited, openInvite: ensemble.openInvite, pending: ensemble.pending, camOff: ensemble.camOff,
       meets: ensemble.meets, openRdv: ensemble.openRdv, crew: ensemble.crew },
     isAvailable: () => available === true,
     isMember: () => !!me,

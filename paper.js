@@ -863,6 +863,47 @@ export function printsOf(doc) {
 }
 
 /* ------------------------------------------------------------
+   PAGE DE TITRE ET SOMMAIRE — devant tous les textes, dans Word, à l'impression et en page web
+     book.cover  { line, date } : une ligne libre et la date, sous book.title et book.author. Sans lui, rien n'est ajouté
+     ch.todo     une partie nommée sans être écrite : son texte est « À écrire »
+   Le sommaire descend jusqu'aux titres de deuxième niveau d'un texte : « Titre 1 » à « Titre 3 » de Word.
+------------------------------------------------------------ */
+const SUMMARY = 'Sommaire';
+const COVER = { top: 200, name: 40, gap: 12 };    // blancs de la page de titre, en points : au-dessus du titre, du nom, des autres lignes
+export const TODO = 'À écrire';
+/** Les paragraphes que le Journal ajoute à un fichier Word se reconnaissent au nom de leur style : relus ici, ce n'est pas du texte. */
+const OURS = '(Journal de Bord)';
+
+/** Les lignes du sommaire, dans l'ordre : { level: 1 à 3, title, ch: rang du chapitre, head: rang du titre dans son texte, -1 pour le chapitre }. */
+function contentsOf(book) {
+  const lines = [];
+  const add = (level, title, ch, head) => { if (title) lines.push({ level, title, ch, head }); };
+  book.chapters.forEach((c, ch) => {
+    add(1, c.title && c.todo ? `${c.title} (${TODO.toLowerCase()})` : c.title, ch, -1);
+    flat(c.doc).filter(p => /^h\d$/.test(p.kind)).forEach((p, head) => { if (Number(p.kind[1]) < 3) add(Number(p.kind[1]) + 1, titleOf(p.node), ch, head); });
+  });
+  return lines;
+}
+/** L'allure d'une ligne du sommaire ; le titre passe à la ligne avant la colonne des numéros (ir). */
+const lineStyle = (S, level) => ({ z: S.body.z, lv: 1.15, sb: level === 1 ? 8 : 2, sa: 0, il: 14 * (level - 1), ir: 30, b: level === 1 });
+
+/**
+ * Le sommaire et ses numéros, tels que Word les donnera : la page de titre est la première, le sommaire la suit, puis les chapitres.
+ * sized : la mesure de chaque chapitre (measure). Renvoie { front: pages placées avant le premier chapitre, lines: celles de contentsOf, avec page }.
+ */
+function numbered(book, sized, S) {
+  const lines = contentsOf(book);
+  const ink = (st, x, more) => paraBlock(S, st, { r: [{ x, f: S.font, z: st.z, b: !!st.b }], ...more });
+  const front = 1 + (lines.length ? layoutPages([
+    ink(S.title, SUMMARY),
+    ...lines.map(l => { const st = lineStyle(S, l.level); return ink(st, l.title, { il: st.il, ir: st.ir }); }),
+  ], 0, S.page).total : 0);
+  const from = [front];
+  sized.forEach((m, i) => from.push(from[i] + m.total));
+  return { front, lines: lines.map(l => ({ ...l, page: 1 + from[l.ch] + (l.head < 0 ? 0 : Math.floor(sized[l.ch].heads[l.head].at + 0.001)) })) };
+}
+
+/* ------------------------------------------------------------
    EXPORT — texte brut, Markdown, HTML
 ------------------------------------------------------------ */
 /**
@@ -1086,7 +1127,7 @@ function htmlBlocks(doc, out, local) {
     else if (p.kind === 'figure') out.push(htmlFigure(p, local));
     else if (p.kind === 'scene') out.push('<p class="separateur">* * *</p>');
     else if (p.kind === 'page') out.push('<div class="saut-de-page"></div>');
-    else if (p.kind[0] === 'h') out.push(`<h${Number(p.kind[1]) + 1}${al}>${inner}</h${Number(p.kind[1]) + 1}>`);
+    else if (p.kind[0] === 'h') out.push(`<h${Number(p.kind[1]) + 1}${local.idOf()}${al}>${inner}</h${Number(p.kind[1]) + 1}>`);
     else out.push(`<p${al}>${inner}</p>`);
   }
   close(0);
@@ -1097,14 +1138,21 @@ function htmlBlocks(doc, out, local) {
 export function toHtmlBody(book, layout) {
   const out = [];
   const sheet = sheetOf(layout);
-  if (book.title) out.push(`<h1 class="titre-ouvrage">${esc(book.title)}</h1>`);
+  const title = book.title ? `<h1 class="titre-ouvrage">${esc(book.title)}</h1>` : '';
+  const id = (ch, head) => (book.cover ? ` id="titre-${ch + 1}${head < 0 ? '' : `-${head + 1}`}"` : '');
+  if (book.cover) {
+    out.push(`<header class="page-de-titre">${title}${[book.author, book.cover.line, book.cover.date].filter(Boolean).map(x => `<p>${esc(x)}</p>`).join('')}</header>`);
+    const lines = contentsOf(book).map(l => `<p class="niveau-${l.level}"><a href="#${id(l.ch, l.head).slice(5, -1)}">${esc(l.title)}</a></p>`);
+    if (lines.length) out.push(`<nav class="sommaire">\n<h1>${SUMMARY}</h1>`, ...lines, '</nav>');
+  } else if (title) out.push(title);
   const notes = [];
   notes.base = 0;
-  for (const ch of book.chapters) {
+  for (const [i, ch] of book.chapters.entries()) {
     out.push('<section class="chapitre">');
-    if (ch.title) out.push(`<h1>${esc(ch.title)}</h1>`);
+    if (ch.title) out.push(`<h1${id(i, -1)}>${esc(ch.title)}</h1>`);
     const local = [];
-    Object.assign(local, { base: notes.base, sheet, images: book.images });
+    let head = 0;
+    Object.assign(local, { base: notes.base, sheet, images: book.images, idOf: () => id(i, head++) });
     htmlBlocks(ch.doc, out, local);
     if (local.length) {
       out.push('<ol class="notes"' + (local.base ? ` start="${local.base + 1}"` : '') + '>');
@@ -1128,6 +1176,7 @@ export function sheetCss(layout, scope = 'body') {
   return [
     `${scope}{font-family:${fam};font-size:${S.body.z}pt;line-height:${lh(S.body.lv)};color:#000}`,
     `${scope} p{margin:0 0 ${S.body.sa}pt;text-indent:${S.body.fi}pt;text-align:${L.align === 'justify' ? 'justify' : 'left'};orphans:2;widows:2}`,
+    `${scope} h1,${scope} h2,${scope} h3,${scope} h4{font-family:inherit}`,                  // à l'impression, l'appli a les siennes
     `${scope} h1{font-size:${S.title.z}pt;line-height:${lh(S.title.lv)};margin:0 0 ${S.title.sa}pt;font-weight:bold;text-align:left}`,
     h(S.h1, 'h2'), h(S.h2, 'h3'), h(S.h3, 'h4'),
     `${scope} blockquote{margin:${S.quote.sb}pt ${QUOTE_IN}pt ${S.quote.sa}pt;font-size:${S.quote.z}pt;line-height:${lh(S.quote.lv)}}`,
@@ -1148,6 +1197,12 @@ export function sheetCss(layout, scope = 'body') {
     `${scope} .chapitre{break-before:page;page-break-before:always}`,
     `${scope} .chapitre:first-child{break-before:auto;page-break-before:auto}`,
     `${scope} .titre-ouvrage{font-size:${S.title.z + 4}pt;text-align:center;margin:30% 0 0;break-after:page;page-break-after:always}`,
+    `${scope} .page-de-titre{break-after:page;page-break-after:always}`,
+    `${scope} .page-de-titre .titre-ouvrage{margin:${COVER.top}pt 0 0;break-after:auto;page-break-after:auto}`,
+    `${scope} .page-de-titre p{font-size:${S.body.z + 2}pt;line-height:${lh(1.15)};text-align:center;text-indent:0;margin:${COVER.gap}pt 0 0}`,
+    `${scope} .page-de-titre .titre-ouvrage + p{margin-top:${COVER.name}pt}`,
+    ...[1, 2, 3].map(n => { const st = lineStyle(S, n); return `${scope} .sommaire .niveau-${n}{line-height:${lh(st.lv)};margin:${st.sb}pt 0 0 ${st.il}pt;text-indent:0;text-align:left${st.b ? ';font-weight:bold' : ''}}`; }),
+    `${scope} .sommaire a{color:inherit;text-decoration:none}`,
     `${scope} .appel a{color:inherit;text-decoration:none}`,
     `${scope} .notes{font-size:${S.note.z}pt;line-height:${lh(1)};margin:18pt 0 0;padding:6pt 0 0 ${LIST_IN / 2}pt;border-top:0.5pt solid #000}`,
     `${scope} .notes .retour{text-decoration:none;color:inherit}`,
@@ -1161,10 +1216,13 @@ export function sheetCss(layout, scope = 'body') {
   ].join('\n');
 }
 
+/** Le titre d'un fichier, dans ses propriétés : celui de l'ouvrage (book.name, quand il n'est pas imprimé), sinon celui du texte. */
+const nameOf = book => book.title || book.name || (book.chapters[0] && book.chapters[0].title) || '';
+
 /** Une page HTML complète, autonome. */
 export function toHtml(book, layout) {
-  const title = esc(book.title || (book.chapters[0] && book.chapters[0].title) || 'Texte');
-  return `<!DOCTYPE html>\n<html lang="fr">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${title}</title>\n<style>\nbody{max-width:16cm;margin:2.5cm auto;padding:0 1cm}\n${sheetCss(layout)}\n@media print{body{max-width:none;margin:0;padding:0}}\n</style>\n</head>\n<body>\n${toHtmlBody(book, layout)}\n</body>\n</html>\n`;
+  const title = esc(nameOf(book) || 'Texte');
+  return `<!DOCTYPE html>\n<html lang="fr">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${title}</title>\n${book.author ? `<meta name="author" content="${esc(book.author)}">\n` : ''}<style>\nbody{max-width:16cm;margin:2.5cm auto;padding:0 1cm}\n${sheetCss(layout)}\n@media print{body{max-width:none;margin:0;padding:0}}\n</style>\n</head>\n<body>\n${toHtmlBody(book, layout)}\n</body>\n</html>\n`;
 }
 
 /* ------------------------------------------------------------
@@ -1273,7 +1331,9 @@ function docxFigure(p, ctx, S, gap) {
   const jc = p.align && JC[p.align] ? `<w:jc w:val="${JC[p.align]}"/>` : '';
   const cap = docxRuns(p.node, ctx, true);
   const caption = cap ? `<w:p><w:pPr><w:pStyle w:val="Caption"/>${jc}</w:pPr>${cap}</w:p>` : '';
-  const head = `<w:pPr><w:pStyle w:val="Figure"/>${cap ? '<w:keepNext/>' : ''}${cap ? '' : gap}${jc}</w:pPr>`;
+  // Sans légende, le blanc qu'elle aurait laissé sous elle revient à l'image
+  const space = cap ? '' : / w:after=/.test(gap) ? gap : `${(gap || '<w:spacing/>').slice(0, -2)} w:after="${tw(S.figure.sa)}"/>`;
+  const head = `<w:pPr><w:pStyle w:val="Figure"/>${cap ? '<w:keepNext/>' : ''}${space}${jc}</w:pPr>`;
   if (!img) return `<w:p>${head}<w:r><w:t>[Image]</w:t></w:r></w:p>${caption}`;
   let k = ctx.pics.indexOf(a.id);
   if (k < 0) { ctx.pics.push(a.id); k = ctx.pics.length - 1; }
@@ -1319,10 +1379,11 @@ function docxBlocks(doc, ctx, S, cell = null) {
     if (p.kind === 'scene') { out.push(`<w:p><w:pPr><w:pStyle w:val="Separateur"/>${gap}</w:pPr><w:r><w:t>* * *</w:t></w:r></w:p>`); return; }
     let ppr = '';
     let ind = '';
+    let mark = null;           // le signet d'un titre du sommaire
     const bib = q => !cell && !!q && !!q.bib;
     if (bib(p)) { ppr += '<w:pStyle w:val="Bibliography"/>'; ctx.bib = true; }
     else if (cell) ppr += `<w:pStyle w:val="${cell.head ? 'TableauTitre' : 'Tableau'}"/>`;
-    else if (p.kind[0] === 'h') ppr += `<w:pStyle w:val="Heading${Number(p.kind[1]) + 1}"/>`;
+    else if (p.kind[0] === 'h') { ppr += `<w:pStyle w:val="Heading${Number(p.kind[1]) + 1}"/>`; mark = ctx.markOf(ctx.head++); }
     else if (p.kind === 'quote') ppr += '<w:pStyle w:val="Quote"/>';
     else if (p.kind === 'item') ppr += '<w:pStyle w:val="ListParagraph"/>';
     if (p.kind === 'item') {
@@ -1349,7 +1410,7 @@ function docxBlocks(doc, ctx, S, cell = null) {
       ctx.listed = true;
       if (field) opens = fieldBegin(`ADDIN ZOTERO_BIBL ${ctx.bibl || NO_BIBL} CSL_BIBLIOGRAPHY`);
     }
-    out.push(`<w:p>${ppr ? `<w:pPr>${ppr}</w:pPr>` : ''}${opens}${docxRuns(p.node, ctx)}</w:p>`);
+    out.push(`<w:p>${ppr ? `<w:pPr>${ppr}</w:pPr>` : ''}${opens}${docxMark(mark, docxRuns(p.node, ctx))}</w:p>`);
     if (field && bib(p) && !bib(next)) out.push(`<w:p>${FIELD_END}</w:p>`);
   });
   return out.join('');
@@ -1377,21 +1438,55 @@ function docxTable(node, ctx, S) {
     + `<w:tblGrid>${g.widths.map((_, i) => `<w:gridCol w:w="${wide(i, 1)}"/>`).join('')}</w:tblGrid>${rows}</w:tbl>`;
 }
 
+const docxLine = (style, text, more = '') => `<w:p><w:pPr><w:pStyle w:val="${style}"/>${more}</w:pPr><w:r><w:t xml:space="preserve">${xml(text)}</w:t></w:r></w:p>`;
+/** Le signet qu'un titre porte pour le sommaire, autour de son texte. */
+const docxMark = (mark, inner) => (mark ? `<w:bookmarkStart w:id="${mark.id}" w:name="${mark.name}"/>${inner}<w:bookmarkEnd w:id="${mark.id}"/>` : inner);
+
+/**
+ * Le sommaire est un vrai champ de Word, dans son bloc « Table des matières » : « Mettre à jour » le refait d'après les titres. Il est
+ * déjà rempli, liens et numéros compris : Word n'a rien à demander à l'ouverture. Le champ se ferme dans sa dernière ligne : un
+ * paragraphe de plus, même d'un point, passait seul à la page suivante quand le sommaire remplissait juste la sienne.
+ */
+function docxContents(lines) {
+  const rows = lines.map((l, i) => `<w:p><w:pPr><w:pStyle w:val="TOC${l.level}"/></w:pPr>${i ? '' : fieldBegin('TOC \\o "1-3" \\h \\z \\u')}<w:hyperlink w:anchor="${l.mark.name}" w:history="1">`
+    + `<w:r><w:t xml:space="preserve">${xml(l.title)}</w:t></w:r><w:r><w:tab/></w:r>${fieldBegin(`PAGEREF ${l.mark.name} \\h`)}<w:r><w:t>${l.page}</w:t></w:r>${FIELD_END}</w:hyperlink>${i === lines.length - 1 ? FIELD_END : ''}</w:p>`).join('');
+  return '<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/><w:docPartUnique/></w:docPartObj></w:sdtPr><w:sdtContent>'
+    + `${docxLine('TOCHeading', SUMMARY, '<w:pageBreakBefore/>')}${rows}</w:sdtContent></w:sdt>`;
+}
+
 function docxBody(book, ctx, S) {
   const out = [];
-  if (book.title) out.push(`<w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t xml:space="preserve">${xml(book.title)}</w:t></w:r></w:p>`);
-  let firstChapter = !book.title;
-  for (const ch of book.chapters) {
+  if (book.title) out.push(docxLine('Title', book.title));
+  if (book.cover) {
+    [book.author, book.cover.line, book.cover.date].filter(Boolean).forEach((x, i) => out.push(docxLine('PageDeTitre', x, i ? '' : `<w:spacing w:before="${tw(COVER.name)}"/>`)));
+    if (ctx.lines.length) out.push(docxContents(ctx.lines));
+  }
+  let firstChapter = !book.title && !book.cover;
+  book.chapters.forEach((ch, i) => {
+    ctx.head = 0;
+    ctx.markOf = head => (ctx.lines.find(l => l.ch === i && l.head === head) || {}).mark || null;
     if (ch.title) {
-      out.push(`<w:p><w:pPr><w:pStyle w:val="Heading1"/>${firstChapter ? '' : '<w:pageBreakBefore/>'}</w:pPr><w:r><w:t xml:space="preserve">${xml(ch.title)}</w:t></w:r></w:p>`);
+      out.push(`<w:p><w:pPr><w:pStyle w:val="Heading1"/>${firstChapter ? '' : '<w:pageBreakBefore/>'}</w:pPr>${docxMark(ctx.markOf(-1), `<w:r><w:t xml:space="preserve">${xml(ch.title)}</w:t></w:r>`)}</w:p>`);
     } else if (!firstChapter) out.push('<w:p><w:r><w:br w:type="page"/></w:r></w:p>');
     firstChapter = false;
-    out.push(docxBlocks(ch.doc, ctx, S));
-  }
+    out.push(ch.todo ? docxLine('AEcrire', TODO) : docxBlocks(ch.doc, ctx, S));
+  });
   return out.join('');
 }
 
-function docxStyles(S, bib) {
+/** Les styles de la page de titre, du sommaire et des parties à écrire. */
+function docxCoverStyles(S, { cover, todo }) {
+  const style = (id, name, ppr, rpr = '') => `<w:style w:type="paragraph"${/^TOC/.test(id) ? '' : ' w:customStyle="1"'} w:styleId="${id}"><w:name w:val="${name}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr>${ppr}</w:pPr>${rpr && `<w:rPr>${rpr}</w:rPr>`}</w:style>`;
+  const size = z => `<w:sz w:val="${Math.round(z * 2)}"/><w:szCs w:val="${Math.round(z * 2)}"/>`;
+  const space = (sb, sa, lv) => `<w:spacing w:before="${tw(sb)}" w:after="${tw(sa)}" w:line="${Math.round(lv * 240)}" w:lineRule="auto"/>`;
+  const right = tw(S.page.w - S.page.ml - S.page.mr);
+  const line = n => { const st = lineStyle(S, n); return style(`TOC${n}`, `toc ${n}`, `<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${right}"/></w:tabs>${space(st.sb, st.sa, st.lv)}<w:ind w:left="${tw(st.il)}" w:right="${tw(st.ir)}" w:firstLine="0"/><w:jc w:val="left"/>`, st.b ? '<w:b/>' : ''); };
+  return (cover ? style('PageDeTitre', `Page de titre ${OURS}`, `${space(COVER.gap, 0, 1.15)}<w:ind w:firstLine="0"/><w:jc w:val="center"/>`, size(S.body.z + 2))
+      + style('TOCHeading', 'TOC Heading', `<w:keepNext/>${space(S.title.sb, S.title.sa, S.title.lv)}<w:ind w:firstLine="0"/><w:jc w:val="left"/>`, `<w:b/>${size(S.title.z)}`) + line(1) + line(2) + line(3) : '')
+    + (todo ? style('AEcrire', `${TODO} ${OURS}`, '<w:ind w:firstLine="0"/><w:jc w:val="left"/>', '<w:i/>') : '');
+}
+
+function docxStyles(S, bib, more = '') {
   const half = z => Math.round(z * 2);
   const line = lv => Math.round(lv * 240);
   const font = xml(S.font);
@@ -1400,7 +1495,7 @@ function docxStyles(S, bib) {
     + `<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:eastAsia="${font}" w:cs="${font}"/><w:kern w:val="0"/><w:sz w:val="${half(S.body.z)}"/><w:szCs w:val="${half(S.body.z)}"/><w:lang w:val="fr-FR" w:eastAsia="fr-FR" w:bidi="ar-SA"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>`
     + `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:pPr><w:widowControl/><w:spacing w:after="${tw(S.body.sa)}" w:line="${line(S.body.lv)}" w:lineRule="auto"/>${S.body.fi ? `<w:ind w:firstLine="${tw(S.body.fi)}"/>` : ''}<w:jc w:val="${S.body.jc}"/></w:pPr></w:style>`
     + '<w:style w:type="character" w:default="1" w:styleId="DefaultParagraphFont"><w:name w:val="Default Paragraph Font"/><w:uiPriority w:val="1"/><w:semiHidden/></w:style>'
-    + `<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="${tw(200)}" w:after="0" w:line="${line(1.15)}" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:rPr><w:b/><w:sz w:val="${half(S.title.z + 4)}"/><w:szCs w:val="${half(S.title.z + 4)}"/></w:rPr></w:style>`
+    + `<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="${tw(COVER.top)}" w:after="0" w:line="${line(1.15)}" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:rPr><w:b/><w:sz w:val="${half(S.title.z + 4)}"/><w:szCs w:val="${half(S.title.z + 4)}"/></w:rPr></w:style>`
     + heading('Heading1', 'heading 1', S.title, 0) + heading('Heading2', 'heading 2', S.h1, 1) + heading('Heading3', 'heading 3', S.h2, 2) + heading('Heading4', 'heading 4', S.h3, 3)
     + (bib ? `<w:style w:type="paragraph" w:styleId="Bibliography"><w:name w:val="Bibliography"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:before="${tw(S.bib.sb)}" w:after="${tw(S.bib.sa)}"/><w:ind w:left="${tw(S.bib.il)}" w:hanging="${tw(-S.bib.fi)}"/><w:jc w:val="left"/></w:pPr></w:style>` : '')
     + `<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="${tw(S.quote.sb)}" w:after="${tw(S.quote.sa)}" w:line="${line(S.quote.lv)}" w:lineRule="auto"/><w:ind w:left="${tw(S.quote.il)}" w:right="${tw(S.quote.ir)}" w:firstLine="0"/></w:pPr><w:rPr><w:sz w:val="${half(S.quote.z)}"/><w:szCs w:val="${half(S.quote.z)}"/></w:rPr></w:style>`
@@ -1417,7 +1512,7 @@ function docxStyles(S, bib) {
     + '<w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>'
     + '<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr></w:style>'
     + '<w:style w:type="paragraph" w:styleId="Footer"><w:name w:val="footer"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr></w:style>'
-    + '</w:styles>';
+    + `${more}</w:styles>`;
 }
 
 function docxNumbering(lists) {
@@ -1435,6 +1530,8 @@ function docxNumbering(lists) {
 /**
  * Le manuscrit en .docx : chaque chapitre sur une nouvelle page, sous un « Titre 1 » ; les titres du texte en
  * « Titre 2 » à « Titre 4 » ; notes de bas de page, listes, citations, images, numéros de page.
+ * book.cover, book.author, ch.todo : la page de titre, le sommaire et les parties à écrire (voir plus haut). La page de titre est la
+ * première, sans numéro ; les autres portent le leur.
  * book.images : Map(identifiant → { bytes, type }), les images du texte (images.js).
  * book.zotero : { style, locale, noteType, bibl }, les réglages de Zotero que fromDocx avait lus ; sans style connu, Zotero
  * le demandera dans Word, plutôt que de tout remettre dans un style que personne n'a choisi.
@@ -1442,10 +1539,15 @@ function docxNumbering(lists) {
  */
 export async function toDocx(book, layout, now = new Date()) {
   const S = sheetOf(layout);
-  const ctx = { notes: [], links: [], lists: [], images: book.images || null, pics: [], drawn: 0, cites: false, bib: false, listed: false, bibl: cleanBibl(book.zotero && book.zotero.bibl) };
+  const sized = book.chapters.map(ch => measure(ch.doc, layout, { title: ch.title }));
+  const contents = book.cover ? numbered(book, sized, S) : { front: book.title ? 1 : 0, lines: [] };
+  const ctx = {
+    notes: [], links: [], lists: [], images: book.images || null, pics: [], drawn: 0, cites: false, bib: false, listed: false, bibl: cleanBibl(book.zotero && book.zotero.bibl),
+    lines: contents.lines.map((l, i) => ({ ...l, mark: { id: i + 1, name: `_Toc${100000001 + i}` } })), head: 0, markOf: null,
+  };
   const body = docxBody(book, ctx, S);
   const m = tw(S.page.mt);
-  const sect = `<w:sectPr><w:footerReference w:type="default" r:id="rId5"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="${m}" w:right="${m}" w:bottom="${m}" w:left="${m}" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr>`;
+  const sect = `<w:sectPr><w:footerReference w:type="default" r:id="rId5"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="${m}" w:right="${m}" w:bottom="${m}" w:left="${m}" w:header="708" w:footer="708" w:gutter="0"/>${book.cover ? '<w:titlePg/>' : ''}</w:sectPr>`;
   const document = `${XML_HEAD}<w:document ${W_NS}><w:body>${body || '<w:p/>'}${sect}</w:body></w:document>`;
 
   const sepPara = kind => `<w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/></w:pPr><w:r><w:${kind}/></w:r></w:p>`;
@@ -1471,16 +1573,14 @@ export async function toDocx(book, layout, now = new Date()) {
   // Les totaux, tels que Word les afficherait : le Journal les relit si le fichier lui est redonné à suivre
   let words = 0;
   let chars = 0;
-  let pages = 0;
-  for (const ch of book.chapters) {
-    const mm = measure(ch.doc, layout, { title: ch.title });
-    words += mm.words + countWords(ch.title || '');
+  let pages = contents.front;
+  sized.forEach((mm, i) => {
+    words += mm.words + countWords(book.chapters[i].title || '');
     chars += mm.chars;
     pages += mm.total;
-  }
-  if (book.title) pages += 1;
+  });
   const stamp = now.toISOString().replace(/\.\d+Z$/, 'Z');
-  const core = `${XML_HEAD}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${xml(book.title || (book.chapters[0] && book.chapters[0].title) || '')}</dc:title><dcterms:created xsi:type="dcterms:W3CDTF">${stamp}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${stamp}</dcterms:modified></cp:coreProperties>`;
+  const core = `${XML_HEAD}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${xml(nameOf(book))}</dc:title>${book.author ? `<dc:creator>${xml(book.author)}</dc:creator>` : ''}<dcterms:created xsi:type="dcterms:W3CDTF">${stamp}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${stamp}</dcterms:modified></cp:coreProperties>`;
   const app = `${XML_HEAD}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Le Journal de Bord</Application><Pages>${Math.max(1, pages)}</Pages><Words>${words}</Words><Characters>${chars}</Characters></Properties>`;
 
   const CT = 'application/vnd.openxmlformats-officedocument.wordprocessingml';
@@ -1499,7 +1599,7 @@ export async function toDocx(book, layout, now = new Date()) {
     ['_rels/.rels', prefs ? root.replace('</Relationships>', `<Relationship Id="rId4" Type="${REL}/custom-properties" Target="docProps/custom.xml"/></Relationships>`) : root],
     ['word/document.xml', document],
     ['word/_rels/document.xml.rels', rels],
-    ['word/styles.xml', docxStyles(S, ctx.bib)],
+    ['word/styles.xml', docxStyles(S, ctx.bib, docxCoverStyles(S, { cover: !!book.cover, todo: book.chapters.some(ch => ch.todo) }))],
     ['word/settings.xml', settings],
     ['word/numbering.xml', docxNumbering(ctx.lists)],
     ['word/footnotes.xml', footnotes],
@@ -1794,7 +1894,7 @@ function docxStyleMap(stylesDoc) {
     else if (lvl && Number(wval(lvl)) < 9 && st.getAttributeNS(WNS, 'type') !== 'character') info.head = Number(wval(lvl)) + 1;
     if (/^(title|titre|titre principal)$/.test(name)) info.title = true;
     if (/quote|citation|block text/.test(name)) info.quote = true;
-    if (/^(toc|tm)\s*\d|table des mati|table of contents|^toc heading|en-tête de table/.test(name)) info.toc = true;
+    if (/^(toc|tm)\s*\d|table des mati|table of contents|^toc heading|en-tête de table/.test(name) || name.endsWith(OURS.toLowerCase())) info.toc = true;
     if (/^(caption|légende|legende)$/.test(name)) info.caption = true;
     if (/^(emphasis|accentuation|emphase)/.test(name)) info.em = true;
     if (/^(strong|élevé|eleve)/.test(name)) info.strong = true;
@@ -2402,7 +2502,9 @@ export function asChapters(content) {
   out.push(cur);
   return out.map(c => {
     const blocks = c.blocks.filter((b, i, a) => !(b.type === 'page_break' && (i === 0 || i === a.length - 1)));
-    return { title: c.title, doc: cleanDoc({ content: relevel(blocks, cutAt + 1) }) };
+    // « À écrire » : c'est nous qui l'avions mis à l'export. Le style qui le dit s'est perdu en route, les mots suffisent
+    const todo = blocks.length === 1 && headText(blocks[0]).trim() === TODO;
+    return { title: c.title, doc: todo ? emptyDoc() : cleanDoc({ content: relevel(blocks, cutAt + 1) }) };
   });
 }
 

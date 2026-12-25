@@ -36,7 +36,7 @@ const said = secs => (secs < 60 ? (secs > 0 ? 'moins d\'une minute' : `0${NB}min
  *   write()                          ouvre l'éditeur sur le texte en cours
  *   doc()                            le Google Doc suivi : { url, go() } ; null s'il n'y en a pas
  *   open()                           ouvre la page « Agenda »
- *   showing()                        cette page est-elle à l'écran ?   writing() : et l'éditeur ?
+ *   showing()                        cette page est-elle à l'écran ?   writing() : et l'éditeur ?   home() : et le tableau de bord, où une ligne dit le chrono ?
  *   log()                            le geste pour noter ses pages quand on écrit ailleurs : { label, go }
  *   rereading()                      tout est écrit : le temps du défi est un temps de relecture
  *   streak()                         { count, includesToday }
@@ -200,7 +200,7 @@ export function createDefis(ctx) {
     const text = `${said(secs)} d'écriture${day === today ? '' : ` ${dayWords(day)}`} : c'est noté.`;
     const log = pagesLeft();
     if (ctx.showing() && (free || (day === today && (!log || isWon(day))))) { fresh = true; say(text); render(); return; }
-    toast(typo(text), 'success', { key: 'chrono', ...(log ? { duration: 9000, action: { label: log.label, fn: log.go } } : {}) });
+    toast(typo(text), 'success', { key: 'chrono', duration: 9000, ...(log ? { action: { label: log.label, fn: log.go } } : {}) });      // on écrivait, les yeux ailleurs
   }
   const ends = day => { last = { day, had: ctx.pages(day), on: todayKey() }; };
   /** Le jour d'une séance : celui où l'on a commencé, même minuit passé. */
@@ -229,7 +229,7 @@ export function createDefis(ctx) {
       const mine = more || (!s.daily.on ? chosen() : secs >= goal ? 15 : 0);
       const from = mine ? Math.floor(secs) : 0;
       s.chrono = cleanChrono({
-        day: today, at: now, off: 0, where: s.daily.where || ctx.where(), work: s.daily.work, rest: s.daily.rest, dev: ctx.dev(),
+        day: today, at: now, off: 0, where: ctx.writing() ? 'ici' : s.daily.where || ctx.where(), work: s.daily.work, rest: s.daily.rest, dev: ctx.dev(),
         goal: mine ? from + mine * 60 : goal, from,
       });
     }
@@ -243,7 +243,8 @@ export function createDefis(ctx) {
     say('Chrono lancé.');
     const c = st().chrono;
     if (!c) return;
-    if (c.where === 'ici') { if (!ctx.writing()) ctx.write(); }
+    if (ctx.writing()) return;                 // lancé ou repris depuis l'éditeur : on y reste
+    if (c.where === 'ici') ctx.write();
     else if (ctx.doc()) ctx.doc().go();
   }
 
@@ -514,6 +515,12 @@ export function createDefis(ctx) {
 
   /* ---------- Ce qui bouge chaque seconde ---------- */
 
+  /** Ce qui reste à écrire, en minutes entières. Partout le même nombre : dans l'éditeur, sur la pastille, dans l'onglet, au tableau de bord. */
+  const togo = k => said(Math.max(60, Math.ceil((aim(k) - run(k)) / 60) * 60));
+  const says = k => (k.phase === 'work' ? `Encore ${togo(k)}` : k.phase === 'pause' ? `En pause, encore ${togo(k)}` : k.phase === 'done' ? 'Temps atteint' : 'Journée terminée');
+  /** Ce que fait le bouton du chrono, en un mot, puis en toutes lettres. */
+  const deed = (k, room) => (room ? ['Le salon', 'Revenir au salon'] : k.phase === 'work' ? ['Pause', 'Mettre le chrono en pause']
+    : k.phase === 'done' || k.phase === 'over' ? ['Noter', 'Noter ce temps'] : ['Reprendre', 'Reprendre le chrono']);
   /** Dans un salon, on compte à rebours jusqu'au prochain changement : le même nombre chez tout le monde. */
   const roomSays = (k, left) => (k.phase === 'work' ? `Encore ${said(Math.ceil(left / 60) * 60)}` : k.phase === 'rest' ? `Pause, ${fmtClock(left)}`
     : k.phase === 'wait' ? `Début dans ${fmtClock(left)}` : 'Terminé');       // terminé : sans réseau, le salon reste affiché le temps de relire le compte
@@ -522,7 +529,7 @@ export function createDefis(ctx) {
     const room = on && k.room;
     const left = on && k.until ? (k.until - Date.now()) / 1000 + 0.99 : 0;
     const part = !on ? 0 : !room ? run(k) / aim(k) : k.since ? 1 - left * 1000 / (k.until - k.since) : 0;
-    const text = !on ? '' : room ? roomSays(k, left) : k.phase === 'rest' ? `Pause, ${fmtClock(left)}` : k.phase === 'pause' ? `En pause, ${said(run(k))}` : said(run(k));
+    const text = !on ? '' : room ? roomSays(k, left) : k.phase === 'rest' ? `Pause, ${fmtClock(left)}` : says(k);
     // La carte du défi
     const num = $('dfNum');
     if (num && ctx.showing() && on) {
@@ -530,13 +537,13 @@ export function createDefis(ctx) {
       if (num.textContent !== v) num.textContent = v;
       turn(part);
     }
-    // La pastille, sur les autres pages ; dans l'éditeur, le chrono est avec le nombre de mots
-    const key = [on, on && k.phase, text, ctx.showing(), ctx.writing(), st().daily.on, isWon(todayKey())].join('|');
+    // La pastille, là où rien d'autre ne dit le chrono : ni la page du défi, ni l'éditeur, ni la ligne du tableau de bord
+    const key = [on, on && k.phase, text, ctx.showing(), ctx.writing(), ctx.home(), st().daily.on, isWon(todayKey())].join('|');
     if (key === shown) return;
     shown = key;
     const pill = $('chronoPill');
     if (pill) {
-      pill.classList.toggle('hidden', !on || ctx.showing() || ctx.writing());
+      pill.classList.toggle('hidden', !on || ctx.showing() || ctx.writing() || ctx.home());
       pill.classList.toggle('is-off', on && k.phase !== 'work');
       pill.innerHTML = `${icon(room ? 'users' : on && k.phase === 'pause' ? 'pause' : 'clock', 'ic-sm')}<span>${esc(typo(text))}</span>`;
       pill.setAttribute('aria-label', typo(room ? `Salon d'écriture : ${text}. Revenir au salon` : `Chrono : ${text}. Ouvrir la page du chrono`));
@@ -544,22 +551,24 @@ export function createDefis(ctx) {
     const wr = $('wrChrono');
     if (wr) {
       const d = st().daily;
-      const today = todayKey();
-      wr.classList.toggle('hidden', !on && !d.on);
+      const won = isWon(todayKey());
+      const [word, act] = on ? deed(k, room) : won ? ['', 'Voir le défi du jour'] : ['', d.on ? 'Lancer le chrono du défi' : `Lancer ${said(chosen() * 60)} de chrono`];
       wr.classList.toggle('is-on', on && k.phase === 'work');
-      wr.innerHTML = on ? `${icon(room ? 'users' : k.phase === 'work' ? 'pause' : k.phase === 'done' || k.phase === 'over' ? 'check' : 'play', 'ic-sm')}<span>${esc(typo(text))}</span>`
-        : isWon(today) ? `${icon('check', 'ic-sm')}<span>Défi réussi</span>` : `${icon('play', 'ic-sm')}<span>Chrono</span>`;
-      const act = !on ? (isWon(today) ? 'Voir le défi du jour' : 'Lancer le chrono du défi') : room ? 'Revenir au salon'
-        : k.phase === 'work' ? 'Mettre le chrono en pause' : k.phase === 'done' || k.phase === 'over' ? 'Noter ce temps' : 'Reprendre le chrono';
-      wr.setAttribute('aria-label', typo(on ? `${act}. ${text}` : act));
-      wr.title = act;
-      // En plein écran (téléphone), le temps suit les mots, sous le titre du texte, et un filet avance sous la barre. La place
-      // y est comptée : s'il en manque, c'est le temps qui est coupé, jamais le nombre de mots
-      $('wrChapC').textContent = on ? ` · ${typo(text.replace('moins d\'une minute', `<${NB}1${NB}min`)).replace(/^./, c => c.toLowerCase())}` : '';
-      $('wrChapC').parentElement.classList.toggle('timed', on);
+      wr.innerHTML = on ? `${icon(room ? 'users' : 'clock', 'ic-sm')}<span>${esc(typo(text))}</span><b>${word}</b>`
+        : won ? `${icon('check', 'ic-sm')}<span>Défi réussi</span>` : `${icon('play', 'ic-sm')}<span>Chrono</span>`;
+      wr.setAttribute('aria-label', typo(on ? `${text}. ${act}` : act));
+      wr.title = typo(act);
+      // En plein écran (téléphone) : une bande sous le titre, le temps qu'il tourne, et un filet qui avance
+      $('wrClock').classList.toggle('hidden', !on);
+      $('wrClockT').innerHTML = on ? `${icon(room ? 'users' : 'clock', 'ic-sm')}<span>${esc(typo(text))}</span>` : '';
+      $('wrClockB').textContent = word;
+      $('wrClockB').setAttribute('aria-label', act);
       $('wrGoal').style.setProperty('--part', clamp(part, 0, 1).toFixed(3));
     }
-    ctx.title(!on ? '' : k.phase === 'work' ? (room ? text : `${said(run(k))} sur ${said(aim(k))}`) : k.phase === 'rest' ? 'Pause' : room ? 'Salon d\'écriture'
+    // Au téléphone, dans l'éditeur, ma caméra allumée : sa bande dit aussi le temps du salon (cameras.js)
+    const cam = $('camTime');
+    if (cam) cam.textContent = room ? typo(` · ${text[0].toLowerCase()}${text.slice(1)}`) : '';
+    ctx.title(!on ? '' : k.phase === 'work' ? text : k.phase === 'rest' ? 'Pause' : room ? 'Salon d\'écriture'
       : k.phase === 'done' || k.phase === 'over' ? 'Chrono terminé' : 'Chrono en pause');
     ctx.line();
   }
@@ -738,8 +747,8 @@ export function createDefis(ctx) {
     const today = todayKey();
     const k = clockOf(s, Date.now());
     if (k.room) return { icon: 'users', text: `Salon d'écriture : ${roomSays(k, (k.until - Date.now()) / 1000 + 0.99).replace(/^./, c => c.toLowerCase())}` };
-    if (k.phase === 'work') return { icon: 'clock', text: `Chrono en cours : ${said(run(k))} sur ${said(aim(k))}` };
-    if (k.phase === 'rest' || k.phase === 'pause') return { icon: 'pause', text: `Chrono en pause : ${said(run(k))} sur ${said(aim(k))}` };
+    if (k.phase === 'work') return { icon: 'clock', text: `Chrono en cours : encore ${togo(k)}` };
+    if (k.phase === 'rest' || k.phase === 'pause') return { icon: 'pause', text: `Chrono en pause : encore ${togo(k)}` };
     if (k.phase === 'done' || k.phase === 'over') return { icon: 'check', text: `Chrono terminé : ${said(run(k))} d'écriture` };
     if (!s.daily.on) return null;
     if (isWon(today)) return { icon: 'check', text: `Défi du jour réussi : ${said(k.secs)} d'écriture` };
@@ -986,12 +995,14 @@ export function createDefis(ctx) {
     tick();
   }
 
-  /** Le bouton du chrono dans la barre de l'éditeur : lancer, mettre en pause, reprendre. */
+  /** Le bouton du chrono dans l'éditeur : lancer, mettre en pause, reprendre, noter. */
   function toggle() {
     const c = st().chrono;
+    const k = c && clockOf(st(), Date.now());
+    if (k && !k.room && (k.phase === 'done' || k.phase === 'over')) { stop(); return; }
     if (inRoom()) { ctx.room.open(); return; }
     if (!c && isWon(todayKey())) { ctx.open(); return; }
-    if (c && c.at) { if (clockOf(st(), Date.now()).phase === 'rest') DO.skip(); else pause(); } else start();
+    if (c && c.at) { if (k.phase === 'rest') DO.skip(); else pause(); } else start();
   }
 
   const box = $('defiModal');

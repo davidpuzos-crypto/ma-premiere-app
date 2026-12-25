@@ -51,6 +51,14 @@ function shift(blocks, by) {
   return blocks.map(n => (n.type === 'heading' ? { ...n, attrs: { ...n.attrs, level: Math.min(3, Math.max(1, n.attrs.level + by)) } } : n));
 }
 
+/** Où finit le passage du titre k : au titre d'une autre partie ; s'il était passé sous celui d'une autre, au prochain du même niveau. */
+function endOf(content, heads, k) {
+  const { at } = heads[k];
+  const { level } = content[at].attrs;
+  const near = level > 1 ? content.findIndex((n, i) => i > at && n.type === 'heading' && n.attrs.level <= level) : -1;
+  return Math.min(k + 1 < heads.length ? heads[k + 1].at : content.length, near < 0 ? content.length : near);
+}
+
 /** Un passage, morceau par morceau : ce qu'il dit, puis ce que disent les parties retirées du plan qui l'accompagnent, chacune sous son titre. */
 function pieces(blocks) {
   const out = [{ id: '', head: [], body: [] }];
@@ -71,9 +79,7 @@ function take(content, parts, id, lead) {
   if (k < 0 && !intro.length) return null;
   const from = k < 0 ? first : heads[k].at;
   const level = k < 0 ? 1 : content[from].attrs.level;
-  // Elle était passée sous le titre d'une autre : son passage s'arrête au prochain titre du même niveau
-  const near = level > 1 ? content.findIndex((n, i) => i > from && n.type === 'heading' && n.attrs.level <= level) : -1;
-  const to = k < 0 ? first : Math.min(k + 1 < heads.length ? heads[k + 1].at : content.length, near < 0 ? content.length : near);
+  const to = k < 0 ? first : endOf(content, heads, k);
   let head = null;
   if (k >= 0) {
     const n = content[from];
@@ -85,6 +91,9 @@ function take(content, parts, id, lead) {
   const blocks = [...before.body, ...mine.body, ...[...gone, ...more].flatMap(p => [...p.head, ...p.body])];
   return { head, blocks, rest: [...content.slice(lead ? first : 0, from), ...content.slice(to)] };
 }
+
+/** Les parties dont le passage est dans ce texte ; celles qui ont fusionné sans l'avoir encore quitté y ont toujours leur titre. */
+const held = (chapters, moves, textId) => [...partsIn(chapters, moves, textId), ...moves.filter(m => m.into && m.from === textId && m.id !== textId).map(m => ({ id: m.id, title: m.was || '' }))];
 
 /** Ces parties, et les autres du plan dont ce texte porte le titre avec leur identifiant (une copie revenue d'un autre appareil) : elles aussi bornent les passages. */
 function bounds(chapters, doc, parts) {
@@ -153,18 +162,67 @@ function join(blocks, there, first) {
   return covered(other, kept) ? [kept] : [kept, other];
 }
 
-/** Où va ce passage : la place de sa partie au plan ; ou, si elle n'y est plus, le texte où elle a le sien (move.to, voir strays). Null : nulle part, il reste où il est. */
-const placeOf = (chapters, move) => find(chapters, move.id) || (move.to ? { ch: { id: move.to, subsections: [] }, ss: null } : null);
+/** Où va ce passage : la place de sa partie au plan, ou de celle avec qui elle a fusionné ; si elle n'y est plus, le texte où elle a le sien (move.to, voir strays). Null : nulle part, il reste où il est. */
+const placeOf = (chapters, move) => find(chapters, move.into || move.id) || (move.to ? { ch: { id: move.to, subsections: [] }, ss: null } : null);
 
 /**
  * Ce passage doit-il en laisser passer un autre ? Oui tant que le texte d'où il part, ou celui où il va, n'est pas lui-même
- * arrivé ; et un chapitre entier attend que les parties qui l'ont quitté en soient sorties.
+ * arrivé ; et un chapitre entier attend que les parties qui l'ont quitté en soient sorties. Fusionné avec une autre partie,
+ * il attend qu'elle soit à sa place, et ceux qui la rejoignent aussi passent dans l'ordre.
  */
 export function waits(chapters, moves, move) {
   const at = placeOf(chapters, move);
   if (!at) return false;
   const late = id => moves.some(o => o.id === id && o !== move && !o.as && o.from && o.from !== o.id);
+  if (move.into && moves.some((o, i) => !o.as && (o.id === move.into || (o.into === move.into && i < moves.findIndex(x => x.id === move.id && x.into))))) return true;
   return late(move.from) || late(at.ch.id) || (move.from === (move.as || move.id) && at.ch.id !== move.from && moves.some(o => o !== move && o.from === move.from));
+}
+
+/** Sans les lignes vides de la fin ; ni, avec both, celles du début. */
+function trim(blocks, both = false) {
+  let z = blocks.length;
+  while (z > 0 && isBlank(blocks[z - 1])) z--;
+  let a = 0;
+  while (both && a < z && isBlank(blocks[a])) a++;
+  return blocks.slice(a, z);
+}
+/**
+ * Le passage d'une partie fusionnée finit celui qui le reçoit (move.into), sans son titre. Mêmes données et même réponse que
+ * settle, avec en plus blocks : ce qui est arrivé. Rien n'est comparé : deux scènes qui se ressemblent restent toutes les deux.
+ */
+function blend(chapters, moves, move, text) {
+  const { id, from, into } = move;
+  const at = find(chapters, into);
+  const src = at && from ? text(from) : null;
+  const got = isEmptyDoc(src) ? null : from === id ? { head: null, blocks: src.content, rest: [] }
+    : take(src.content, bounds(chapters, src, [...held(chapters, moves, from), ...(move.but || [])]), id, !!move.lead);
+  if (!got) return { texts: [], found: false };
+  const to = at.ch.id;
+  const far = from !== to;
+  const base = !far ? got.rest : isEmptyDoc(text(to)) ? [] : text(to).content;
+  const notes = got.head ? notesIn(got.head) : [];                     // une note posée sur son titre lui survit
+  const by = (at.ss ? 1 : 0) - (from === id ? 0 : 1);                  // ses intertitres prennent le niveau de là où ils arrivent
+  const mine = trim([...(notes.length ? [{ ...blank(), content: notes }] : []), ...(by ? shift(got.blocks, by) : got.blocks)], true);
+  const add = (a, b) => {
+    const there = trim(base.slice(a, b));
+    // Un autre appareil l'y a déjà mis, sans avoir pu vider le texte d'où il vient : il n'y entre pas deux fois
+    const twice = far && mine.length > 0 && alike(there.slice(-mine.length), mine);
+    return twice || !mine.length ? base : [...base.slice(0, a), ...there, ...mine, ...base.slice(b)];
+  };
+  const heads = at.ss ? linked(base, bounds(chapters, docOf(base), held(chapters, moves, to))) : [];
+  const k = heads.findIndex(h => h.id === into);
+  let dest;
+  if (!at.ss || (base.length && !heads.length && at.j === 0)) dest = add(0, base.length);
+  else if (k >= 0) dest = add(heads[k].at + 1, endOf(base, heads, k));
+  else {                                                               // celle qui le reçoit n'a pas encore son titre dans ce texte : elle y entre avec lui
+    const via = { id: into, from: '~' };
+    const doc = docOf([heading(into, at.ss.title), ...(mine.length ? mine : [blank()])]);
+    const t = settle(chapters, [via, ...moves.filter(m => m !== move && m.id !== into)], via, x => (x === '~' ? doc : x === to ? docOf(base) : text(x))).texts.find(x => x.id === to);
+    dest = t ? t.doc.content : base;
+  }
+  const along = got.blocks.filter(n => isMark(n) && n.attrs.id !== id && !find(chapters, n.attrs.id)).map(n => n.attrs.id);
+  const texts = far ? [{ id: to, doc: docOf(dest) }, { id: from, doc: docOf(got.rest) }] : alike(dest, src.content) ? [] : [{ id: to, doc: docOf(dest) }];
+  return { texts, found: true, said: said(mine), blocks: mine, ...(along.length ? { along } : {}) };
 }
 
 /**
@@ -176,6 +234,7 @@ export function waits(chapters, moves, move) {
  * spare : celui qui reçoit, avec l'autre copie du passage, quand deux appareils y ont écrit chacun de leur côté }.
  */
 export function settle(chapters, moves, move, text) {
+  if (move.into) return blend(chapters, moves, move, text);
   const none = { texts: [], found: false };
   const { id, from } = move;
   const name = move.as || id;                                        // le titre sous lequel il est dans le texte d'où il vient
@@ -189,7 +248,7 @@ export function settle(chapters, moves, move, text) {
 
   let got = null;
   if (!isEmptyDoc(src)) {
-    const parts = bounds(chapters, src, [...partsIn(chapters, moves, from), ...(move.but || []), ...(find(chapters, name) ? [] : [{ id: name, title: '' }])]);
+    const parts = bounds(chapters, src, [...held(chapters, moves, from), ...(move.but || []), ...(find(chapters, name) ? [] : [{ id: name, title: '' }])]);
     if (from === name) {
       if (to === from) return { texts: [], found: true, said: true };        // redevenue le chapitre qu'elle était
       got = { head: null, blocks: at.ss ? shift(src.content, 1) : src.content, rest: [] };
@@ -220,7 +279,7 @@ export function settle(chapters, moves, move, text) {
   }
 
   const me = { ...at.ss, was: move.was || at.ss.was };
-  const parts = partsIn(chapters, moves, to);
+  const parts = held(chapters, moves, to);
   const all = parts.some(p => p.id === id) ? parts : [...parts, me];
   // Celles qui y sont chez elles : ni celles qui doivent encore en partir, ni celles qu'on vient de créer (leur titre viendra à son tour)
   const own = parts.filter(p => at.ch.subsections.some(x => x.id === p.id) && !moves.some(m => m.id === p.id && !m.from));
@@ -271,7 +330,7 @@ export function regain(chapters, { id, as, to }, { from, doc: old }, text, all =
 
 /** Ce que dit le passage d'une partie dans le texte home : { words, some } ; some : quelque chose y est, même une image seule. */
 export function sizeOf(chapters, moves, doc, home, id) {
-  const got = isEmptyDoc(doc) ? null : id === home ? { blocks: doc.content } : take(doc.content, bounds(chapters, doc, partsIn(chapters, moves, home)), id, false);
+  const got = isEmptyDoc(doc) ? null : id === home ? { blocks: doc.content } : take(doc.content, bounds(chapters, doc, held(chapters, moves, home)), id, false);
   const blocks = got ? got.blocks.filter(n => !isMark(n)) : [];
   return { words: count(docOf(blocks)).words, some: said(blocks) };
 }
