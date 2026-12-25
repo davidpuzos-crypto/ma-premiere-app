@@ -160,13 +160,13 @@ export function kindChoices(type, base) {
   return KIND_ORDER[workOf(type)].filter(k => base && base[k]).map(k => [k, kindLabel(type, k, base)]);
 }
 
-/* Les périodes hors rédaction (PAUSE_KINDS de core.js) : lesquelles proposer. */
+/* Les périodes hors rédaction (PAUSE_KINDS de core.js) : lesquelles proposer. Les congés d'abord : c'est la plus courante, et celle qui est choisie d'avance. */
 const PAUSE_ORDER = {
-  these:   ['terrain', 'colloque', 'formation', 'cours', 'conges', 'sante', 'autre'],
-  memoire: ['examens', 'terrain', 'travail', 'conges', 'sante', 'autre'],
-  rapport: ['examens', 'terrain', 'travail', 'conges', 'sante', 'autre'],
-  livre:   ['travail', 'conges', 'sante', 'autre'],
-  autre:   ['travail', 'conges', 'sante', 'autre'],
+  these:   ['conges', 'terrain', 'colloque', 'formation', 'cours', 'sante', 'autre'],
+  memoire: ['conges', 'examens', 'terrain', 'travail', 'sante', 'autre'],
+  rapport: ['conges', 'examens', 'terrain', 'travail', 'sante', 'autre'],
+  livre:   ['conges', 'travail', 'sante', 'autre'],
+  autre:   ['conges', 'travail', 'sante', 'autre'],
 };
 const PAUSE_NAMES = { memoire: { terrain: 'Stage, terrain' }, rapport: { terrain: 'Stage' } };
 

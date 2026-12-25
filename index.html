@@ -674,6 +674,11 @@
       </div>
     </div>
     <p class="form-hint pm-hint">Changer l'objectif total ajuste tous vos chapitres en proportion.</p>
+    <div class="form-group">
+      <span class="form-label" id="pmDaysLbl">Les jours où j'écris</span>
+      <div class="day-chips ag-days" id="pmDays" role="group" aria-labelledby="pmDaysLbl"></div>
+      <p class="form-hint">Vos horaires et vos pauses se règlent dans <button type="button" class="link-btn" onclick="closeModal('projectModal'); openAgenda()">Agenda</button>.</p>
+    </div>
 
     <details class="pm-adv" id="pmAdv">
       <summary>Options avancées</summary>
@@ -691,7 +696,6 @@
       <label class="check-row"><input type="checkbox" id="pmIntroLast" checked />
         Échéances des chapitres&nbsp;: prévoir l'introduction et la conclusion en dernier</label>
     </details>
-    <p class="form-hint pm-agenda">Vos jours d'écriture, vos horaires et vos pauses se règlent dans <button type="button" class="link-btn" onclick="closeModal('projectModal'); openAgenda()">Agenda</button>.</p>
 
     <div class="modal-actions">
       <button class="btn btn-neutral" onclick="closeModal('projectModal')">Annuler</button>

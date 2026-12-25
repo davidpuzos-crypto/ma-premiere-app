@@ -2174,7 +2174,7 @@ console.log('live.js : suivi en direct OK');
     }
     const pauses = Wk.pauseChoices(t, C.PAUSE_KINDS);
     assert.ok(pauses.length >= 4 && pauses.every(([k]) => C.isPauseKind(k)), `${t} : périodes connues`);
-    assert.equal(pauses[pauses.length - 1][0], 'autre');
+    assert.deepEqual([pauses[0][0], pauses[pauses.length - 1][0]], ['conges', 'autre'], 'les congés sont choisis d\'avance');
   }
   assert.equal(Wk.kindLabel('rapport', 'direction', C.ENTRY_KINDS), 'Point avec mon tuteur ou ma tutrice');
   assert.equal(Wk.kindLabel('livre', 'direction', C.ENTRY_KINDS), 'Retours de lecture');

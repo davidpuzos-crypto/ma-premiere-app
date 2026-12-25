@@ -13021,10 +13021,10 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
 
   await test('Méthodes d\'écriture (ordinateur) : reprendre après une absence, et chaque bouton mène quelque part', async () => {
     const uid = 'u_mt';
-    const plan = dfPlan({ activity: { '2026-12-07': 2, '2026-12-08': 1.5 }, sessionsOn: false, sessionTime: '' });
+    const plan = dfPlan({ activity: { '2026-12-09': 2, '2026-12-10': 1.5 }, sessionsOn: false, sessionTime: '' });
     const { ctx, page, text, saved } = await dfOpen(browser, uid, { plan, config: { promo: true, social: true },
       store: { [`profiles/${uid}`]: fellow('Virgule Tenace', { v: 2, kind: 'these', cg: 1 }), [`users/${uid}/social/main`]: { cg: '2026-12-01T10:00:00.000Z', following: {}, muted: {}, seen: { p: {}, f: '' } } } });
-    // Huit jours sans écrire : la ligne sous la semaine propose de reprendre, sans reproche
+    // Trois jours d'écriture manqués : la ligne sous la semaine propose de reprendre, sans reproche
     assert.equal(await text('#tdNextTxt'), 'Reprendre en douceur');
     await page.click('#tdNext');
     await mtOpen(page);
@@ -16831,6 +16831,122 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual([d.writingDays, d.daysFrom], [[1, 2, 3, 4, 5], []], 'le lundi retrouve son passé');
     assert.deepEqual(page._errors, []);
     await ctx.close();
+  });
+
+  await test('Les jours où j\'écris, sans date de rendu : dans « Finir à temps » et dans les réglages, au téléphone', async () => {
+    const plan = dfPlan({ deadline: null, workType: 'livre', sessionsOn: true, slots: [], daysFrom: [] });
+    const { ctx, page, text, saved, says, clear } = await dfOpen(browser, 'u_joursseuls', { plan, tel: true });
+    await page.evaluate(() => window.openDue());
+    assert.equal(await text('#dueOut'), 'Donnez une date : vos pages par jour s\'affichent ici. Sans date, vos jours s\'enregistrent quand même.');
+    for (const x of [1, 2, 3, 4, 5]) await page.tap(`#dueDays [data-du="wd"][data-v="${x}"]`);
+    assert.match(await says(), /Gardez au moins un jour par semaine/, 'le dernier jour ne s\'enlève pas');
+    await page.tap('#dueDays [data-du="wd"][data-v="6"]');
+    await clear();
+    await page.tap('#dueModal [data-du="save"]');
+    assert.match(flatLabel(await says()), /C'est noté : vous écrivez le vendredi et le samedi\./);
+    let d = await saved();
+    assert.deepEqual([d.writingDays, d.deadline], [[5, 6], null]);
+
+    // Les réglages : les mêmes jours, sans aller les chercher ailleurs
+    await page.evaluate(() => { document.querySelectorAll('.toast').forEach(t => t.remove()); window.openProjectModal(); });
+    const on = () => page.$$eval('#pmDays .day-chip', l => l.filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.title));
+    assert.deepEqual(await on(), ['vendredi', 'samedi']);
+    await page.tap('#pmDays >> [title="vendredi"]');
+    await page.tap('#pmDays >> [title="samedi"]');
+    assert.deepEqual([await on(), /Gardez au moins un jour/.test(await says())], [['samedi'], true]);
+    await page.tap('#pmDays >> [title="dimanche"]');
+    await page.waitForTimeout(300);
+    await clear();
+    await page.screenshot({ path: path.join(SHOTS, '64-05-reglages-jours.png') });
+    assert.deepEqual((await saved()).writingDays, [5, 6], 'rien ne change avant « Enregistrer »');
+    await page.tap('#projectModal .btn-primary');
+    d = await saved();
+    assert.deepEqual([d.writingDays, d.daysFrom[0]], [[0, 6], DF_DAY], 'le dimanche compte à partir d\'aujourd\'hui');
+    // Une date déjà donnée puis effacée : le retrait a son bouton, « Enregistrer » ne l'enlève pas en silence
+    await page.evaluate(() => { document.querySelectorAll('.toast').forEach(t => t.remove()); window.openDue(); });
+    await page.fill('#dueDate', '2027-06-15');
+    await page.tap('#dueModal [data-du="save"]');
+    await page.evaluate(() => { document.querySelectorAll('.toast').forEach(t => t.remove()); window.openDue(); });
+    await page.fill('#dueDate', '');
+    await page.tap('#dueModal [data-du="save"]');
+    assert.match(await says(), /Donnez d'abord une date/);
+    assert.equal((await saved()).deadline, '2027-06-15');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Au retour, au téléphone : « C\'était une pause ? La noter », une seule fois, et la série revient', async () => {
+    const plan = dfPlan({ activity: { '2026-12-01': 1, '2026-12-02': 2, '2026-12-03': 1 }, sessionsOn: false, sessionTime: '' });
+    const back = await dfOpen(browser, 'u_retour', { plan, tel: true });
+    const { page, text } = back;
+    assert.equal(await text('#tdNextTxt'), 'C\'était une pause ? La noter');
+    // Écrire d'abord n'enlève pas la question
+    await page.tap('#tdPrimary');
+    await page.clock.runFor(1200);
+    assert.deepEqual([await text('#tdNextTxt'), await text('#tdStreak')], ['C\'était une pause ? La noter', '1']);
+    await back.clear();
+    await page.tap('#tdNext');
+    await page.waitForSelector('#agPauseTo');
+    const form = () => page.evaluate(() => ['agPauseKind', 'agPauseFrom', 'agPauseTo'].map(id => document.getElementById(id).value));
+    assert.deepEqual(await form(), ['conges', '2026-12-04', '2026-12-15']);
+    assert.equal(await said(page, 'agPauseSaid'), 'Rien n\'était attendu ces jours-là, et votre série est gardée.');
+    await page.clock.runFor(600);
+    const box = await page.locator('#agTools [type="submit"]').boundingBox();
+    const bar = await page.locator('.tabbar').boundingBox();
+    assert.ok(box.y > 0 && box.y + box.height <= bar.y, `« Ajouter » se voit sans chercher (${box.y})`);
+    await page.screenshot({ path: path.join(SHOTS, '64-06-retour-pause.png') });
+    // Un autre premier jour se touche dans le calendrier
+    await page.tap('.ag-cell[data-v="2026-12-07"]');
+    assert.deepEqual(await form(), ['conges', '2026-12-07', '2026-12-15']);
+    await page.tap('.ag-cell[data-v="2026-12-04"]');
+    await page.tap('#agTools [type="submit"]');
+    assert.deepEqual((await back.saved()).pauses, [{ from: '2026-12-04', to: '2026-12-15', kind: 'conges' }]);
+    await backHome(page);
+    assert.deepEqual([await text('#tdStreak'), await text('#tdNextTxt')], ['4', 'Se donner un défi d\'écriture'], 'les trois jours d\'avant et celui-ci');
+    assert.deepEqual(page._errors, []);
+    await back.ctx.close();
+
+    // Ce n'en était pas une : le lendemain, on n'y revient pas
+    const late = await dfOpen(browser, 'u_retour2', { plan, tel: true });
+    assert.equal(await late.text('#tdNextTxt'), 'C\'était une pause ? La noter');
+    await late.page.clock.setSystemTime(new Date('2026-12-17T09:00:00+01:00'));
+    await late.page.reload();
+    await late.page.waitForSelector('.chapter-card');
+    assert.equal(await late.text('#tdNextTxt'), 'Reprendre en douceur');
+    await late.ctx.close();
+
+    // Qui redonne son fichier Word a pu écrire sans le dire au Journal : on ne demande rien
+    const word = await dfOpen(browser, 'u_retour3', { tel: true, plan: { ...plan, docFiles: { these: { name: 'these.docx', at: '2026-12-03', pages: 4, words: 1200, keys: [] } } } });
+    assert.doesNotMatch(await word.text('#tdNextTxt'), /pause/);
+    await word.ctx.close();
+  });
+
+  await test('Agenda au téléphone : le jour que l\'on touche se lit aussitôt sous le calendrier, et le mois ne change pas sous le doigt', async () => {
+    const plan = dfPlan({ activity: { '2026-12-01': 1, '2026-12-08': 1.5 }, journal: { '2026-12-08': [{ p: 1.5, s: 'c2', n: 'La scène du grenier', m: 0, t: '20:10' }] }, sessionsOn: false, sessionTime: '' });
+    for (const height of [844, 667]) {
+      const { ctx, page, text } = await dfOpen(browser, `u_touche${height}`, { plan, tel: true });
+      await page.setViewportSize({ width: height === 844 ? 390 : 375, height });
+      await openAgenda(page);
+      const shown = () => page.evaluate(() => { const r = document.getElementById('agDay').getBoundingClientRect(); return Math.min(r.bottom, document.querySelector('.tabbar').getBoundingClientRect().top) - Math.max(0, r.top); });
+      const cellTop = d => page.evaluate(d => document.querySelector(`.ag-cell[data-v="${d}"]`).getBoundingClientRect().top, d);
+      const settle = async () => { for (let i = 0; i < 12; i++) { await page.clock.runFor(100); await page.waitForTimeout(60); } };
+      await page.locator('.ag-cell[data-v="2026-12-08"]').scrollIntoViewIfNeeded();
+      await page.tap('.ag-cell[data-v="2026-12-08"]');
+      await settle();
+      assert.ok(await shown() >= 100, `le jour touché se voit (${await shown()} px, écran de ${height})`);
+      assert.ok(await cellTop('2026-12-08') >= 0, 'et la case touchée aussi');
+      assert.match(await text('#agDay'), /Mardi 8 décembre.*La scène du grenier/);
+      if (height === 844) await page.screenshot({ path: path.join(SHOTS, '64-07-jour-touche.png') });
+      // Un jour du mois d'à côté, visible au bord : son détail, sans que la grille bouge
+      const at = await page.evaluate(() => scrollY);
+      await page.tap('.ag-cell[data-v="2027-01-02"]');
+      await settle();
+      assert.match(await text('#agHead'), /Décembre 2026/);
+      assert.match(await text('#agDay'), /Samedi 2 janvier 2027/);
+      assert.equal(await page.evaluate(() => scrollY), at, 'déjà visible : la page ne bouge plus');
+      assert.deepEqual(page._errors, []);
+      await ctx.close();
+    }
   });
 
   /** Un membre de la promo qui montre son avancement, inscrit par la fenêtre. */

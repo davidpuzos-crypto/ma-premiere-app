@@ -74,7 +74,7 @@ import {
   isActiveDay, writtenOn, writingSeconds, ACTIVE_SECONDS, dayExpected, plusDays, rescue, elsewhereOn, reworkedOn, cutOn, workedOn, sayDate, sessionOn, nextSession, cleanSessions, cleanDates, cleanDays, cleanSent, worksOn, SESSION_MIN, SESSION_MAX,
 } from './core.js';
 import { settle, partNow, partsOn, looseOn, whereOn, wrotePart, notesByHand, notePart, fitParts, notedDays, movePages, moveSync, markFound, matchNotes, creditedLater, writtenWeek } from './core.js';
-import { createAgenda, fmtDuration, fmtHour, placeOf, sayPart, sayWhen } from './agenda.js';
+import { createAgenda, fmtDuration, fmtHour, placeOf, placeExtras, sayPart, sayWhen, setWritingDays, WEEK, WD_NAMES } from './agenda.js';
 import { createDefis } from './defis.js';
 import { createDue, dayPace, paceShift } from './rendu.js';
 import * as Plan from './plan.js';
@@ -867,7 +867,7 @@ function eraseProject(id) {
   }
   const owner = scope(id);
   forgetPrints(owner);
-  for (const k of ['jdb_lastSection_', 'jdb_setup_', 'jdb_live_']) { try { localStorage.removeItem(k + owner); } catch { /* ignoré */ } }
+  for (const k of ['jdb_lastSection_', 'jdb_setup_', 'jdb_live_', 'jdb_away_']) { try { localStorage.removeItem(k + owner); } catch { /* ignoré */ } }
   if (canLink()) { _linkedAway = _linkedAway.filter(l => (l.proj || FIRST) !== id); saveLinked(); }
   readOthers();
   render();
@@ -2239,6 +2239,27 @@ function missedDays(today) {
   for (let k = last ? addDays(last, 1) : today, i = 0; k < today && i < 400; k = addDays(k, 1), i++) if (dayExpected(state, k) && !pauseOn(state.pauses, k) && !jokerOn(state, k)) n++;
   return n;
 }
+/**
+ * Au retour : les jours sans rien de noté avant aujourd'hui, s'ils ont duré au moins une semaine et qu'on y comptait écrire. { from, to } ou null.
+ * Qui redonne son document au Journal a pu écrire sans le lui dire : on ne demande rien.
+ */
+function awayFrom(today) {
+  const to = addDays(today, -1);
+  const last = lastWork(to);
+  if (!last || givesDoc()) return null;
+  let from = addDays(last, 1);
+  for (const p of state.pauses) if (p.from <= to && p.to >= from) from = addDays(p.to, 1);
+  let n = 0;
+  for (let k = from, i = 0; k <= to && i < 400; k = addDays(k, 1), i++) if (dayExpected(state, k) && !jokerOn(state, k)) n++;
+  return diffDays(from, to) >= 6 && n >= Math.max(2, Math.min(5, state.writingDays.length)) ? { from, to } : null;
+}
+/** La question vaut pour le jour du retour : le lendemain, on n'y revient pas. */
+function askedAway(from, today) {
+  const key = `jdb_away_${scope()}`;
+  const [was, on] = (lsGet(key) || '').split('|');
+  if (was !== from) lsSet(key, `${from}|${today}`);
+  return was !== from || on === today;
+}
 /** Le dernier jour où l'on a écrit, repris, coupé, noté quelque chose ou tenu une séance ; '' s'il n'y en a pas. */
 function lastWork(today) {
   let last = '';
@@ -2275,7 +2296,7 @@ function renderToday(fc) {
 }
 
 /**
- * Une ligne sous la semaine, pas plus : le défi du jour ; sinon, après plusieurs jours sans écrire, de quoi reprendre ;
+ * Une ligne sous la semaine, pas plus : le défi du jour ; sinon, après plusieurs jours sans écrire, la pause à noter, ou de quoi reprendre ;
  * sinon la séance prévue, ou l'idée de se donner un défi. Elle mène à « Agenda », ou à la méthode.
  */
 let _nextGo = null;
@@ -2289,6 +2310,9 @@ function renderNext(today = todayKey()) {
   // Une série coupée par un seul jour : le joker se propose de lui-même, sauf pendant une séance
   const lost = state.chrono ? null : rescue(state, today);
   if (lost) line = { icon: 'coffee', text: `Poser un joker pour ${dayBack(lost.day, today)} et garder vos ${lost.count} jours de suite`, go: () => putJoker(lost.day) };
+  // De retour après une semaine ou plus sans rien de noté : c'étaient peut-être des congés. Demandé un seul jour
+  const off = lost || state.chrono ? null : awayFrom(today);
+  if (off && askedAway(off.from, today)) line = { icon: 'coffee', text: 'C\'était une pause ? La noter', go: () => { openAgenda(); agenda.askPause(off.from, off.to); } };
   if (!line && missedDays(today) >= 3) line = { icon: 'sprout', text: 'Reprendre en douceur', go: () => openMethods('avancer', 'pardon') };
   if (!line) {
     const nx = nextSession(state);
@@ -4180,6 +4204,8 @@ function openProjectModal() {
   document.getElementById('pmName').value = state.documentTitle || '';
   document.getElementById('pmWork').value = state.workType || 'these';
   fillProjectDate();
+  _pmDays = [...state.writingDays];
+  setHTML('pmDays', WEEK.map(d => `<button type="button" class="day-chip${_pmDays.includes(d) ? ' on' : ''}" onclick="pmDay(this, ${d})" aria-pressed="${_pmDays.includes(d)}" title="${WD_NAMES[d]}" aria-label="${WD_NAMES[d]}">${WD_LETTERS[d]}</button>`).join(''));
   const total = totalPages();
   document.getElementById('pmTotalRow').classList.toggle('hidden', leafSections().length === 0);
   document.getElementById('pmTotal').value = total || '';
@@ -4187,6 +4213,16 @@ function openProjectModal() {
   document.getElementById('pmIntroLast').checked = state.introLast !== false;
   document.getElementById('pmAdv').open = false;
   openModal('projectModal');
+}
+
+/** Les jours où j'écris, dans les réglages : ils n'ont pas besoin d'une date, et s'enregistrent avec le reste. */
+let _pmDays = [];
+function pmDay(b, d) {
+  const on = !_pmDays.includes(d);
+  if (!on && _pmDays.length === 1) { toast('Gardez au moins un jour d\'écriture.', 'warn'); return; }
+  _pmDays = on ? [..._pmDays, d] : _pmDays.filter(x => x !== d);
+  b.classList.toggle('on', on);
+  b.setAttribute('aria-pressed', on);
 }
 
 /** La date et l'objectif du jour, dans les réglages : la date se lit ici, elle se change dans « Finir à temps », qui calcule aussi l'objectif. */
@@ -4286,6 +4322,7 @@ function saveProject() {
   state.dailyGoal  = goal ? Math.min(50, goal) : null;
   state.introLast  = document.getElementById('pmIntroLast').checked;
   if (total > 0 && total !== totalPages()) aimTotal(total);
+  if (WEEK.some(d => _pmDays.includes(d) !== state.writingDays.includes(d))) { setWritingDays(state, _pmDays); placeExtras(state); }
   saveNow();
   closeModal('projectModal');
   syncTitleInput();
@@ -9438,7 +9475,7 @@ Object.assign(window, {
   // Journal
   openLogModal, setLogDay, pickDate, toggleLogMode, setLogKind, useJoker, stepLog, logHint, saveLog,
   // Agenda, textes
-  openAgenda, openNextDate, openText, openChrono, openNext, openMethods,
+  openAgenda, pmDay, openNextDate, openText, openChrono, openNext, openMethods,
   // Synchro Word
   wordAction, openDocxModal, pickWordFile, handleDocxFile, unlinkFile,
   docxToggle, docxMap, docxSetScope, docxSetKeep, docxSetLevel, docxSetMode, docxSetNewTitle, docxSetPages, docxResetPages, docxSetTotal,
