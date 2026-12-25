@@ -354,7 +354,7 @@ Le compte inscrit dans `admins` voit un bouton « Modération » dans la promo :
 | `posts/{id}` | Une publication du fil : texte, étiquette, avancée jointe, réactions, nombre de réponses | personnes connectées | son auteur·e ; chaque membre pour sa propre réaction |
 | `posts/{id}/comments/{cid}` | Une réponse | personnes connectées | son auteur·e |
 | `posts/{id}/cams/{uid}` | Dans un salon, qui a sa caméra allumée : depuis quand, un numéro de séance, les 18 ans déclarés, l'identifiant du message qui prouve l'ancienneté | les membres | la personne ; retiré aussi par la modération, ou par une personne présente si la page s'est fermée d'un coup |
-| `posts/{id}/cams/{uid}/mail/{de}_{o ou a}` | De quoi relier deux appareils, dont leur adresse IP. Effacé dès qu'il est lu | la personne à qui il est écrit | une personne présente, caméra allumée |
+| `posts/{id}/cams/{uid}/mail/{de}_{o ou a}` | De quoi relier deux appareils, dont leur adresse IP. Effacé dès qu'il est lu ; après une page fermée d'un coup, à la visite suivante de l'une des deux personnes | la personne à qui il est écrit | une personne présente, caméra allumée |
 | `reports/{id}` | Un signalement | la modération | personnes connectées |
 | `config/nocams` | S'il existe, les caméras des salons sont fermées pour tout le monde | personne (les règles seules le regardent) | personne (console seulement) |
 | `admins/{uid}` | Les comptes qui modèrent | soi-même (savoir si l'on en est) | personne (console seulement) |

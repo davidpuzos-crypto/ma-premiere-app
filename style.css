@@ -2111,9 +2111,13 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .sl-say .df-acts { grid-column: 1 / -1; flex-direction: row; margin-top: 14px; }
   .sl-say .df-acts .btn { flex: 1 1 0; width: auto; padding: 12px 10px; }
   .sl-say .df-link { grid-column: 1 / -1; justify-self: center; margin-top: 6px; padding: 6px 0; }
-  .tk-cams { --cam-w: 96px; padding: 0 16px 14px; }
-  /* Les barres du navigateur prennent leur part : un téléphone courant n'a que 660 px de haut. Deux rangs y tiennent en plus petit */
-  @media (max-height: 700px) { .tk-cams .cam-grid:is([data-n="4"], [data-n="5"], [data-n="6"]) { --cam-w: 80px; } }
+  /* Les images sur un seul rang, qui glisse sous le doigt : la discussion garde sa place. « Couper » passe avant elles, toujours à portée */
+  .tk-cams { --cam-w: 96px; gap: 10px; padding: 0 16px 14px; }
+  .tk-cams::before { order: -2; }
+  .tk-cams.is-on .cam-line { order: -1; }
+  .tk-cams .cam-grid { flex-wrap: nowrap; justify-content: flex-start; align-self: stretch; max-width: none; padding-block: 3px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+  .tk-cams .cam-tile:first-child { margin-left: auto; }
+  .tk-cams .cam-tile:last-child { margin-right: auto; }
   @media (max-height: 600px) { .tk-cams { --cam-w: 80px; } }
   .cam-line .btn { min-height: 44px; }
   .cam-acts .df-link { padding: 12px 0; }

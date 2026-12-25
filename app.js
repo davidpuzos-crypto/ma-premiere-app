@@ -8993,6 +8993,7 @@ function publicStats() {
 const promo = createPromo({
   db,
   user: () => currentUser,
+  api: { url: 'https://firestore.googleapis.com/v1', root: `projects/${firebaseConfig.projectId}/databases/(default)/documents` },
   stats: publicStats,
   kind: () => workOf(shownProject().s.workType),
   visible: () => _view === 'promo',

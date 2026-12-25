@@ -12,7 +12,8 @@
    Quand cela ne va pas :
      · la liaison n'aboutit pas : on essaie une seconde fois, puis on le dit (sans relais, c'est normal une fois sur dix)
      · elle casse (changement de réseau) : l'appelante rappelle. Au plus cinq reprises en deux minutes, ensuite un bouton
-     · personne ne répond : la page s'est fermée d'un coup. On retire sa carte (les règles l'acceptent au bout de 20 s)
+     · personne ne répond : la page s'est fermée d'un coup. On retire sa carte (les règles l'acceptent quand un appel y attend depuis 10 s)
+     · on se relie, mais aucune image n'est envoyée : on ne regarde pas sans se montrer, la liaison s'arrête là
      · ma carte a disparu : la modération l'a retirée, ou l'on ne me joint plus. Tout s'arrête, et rien ne se rallume seul
      · une personne masquée n'est jamais appelée, et son appel reçoit une réponse vide : pour elle, les deux réseaux ne
        se laissent pas relier. Sans réponse du tout, elle me croirait partie et retirerait ma carte
@@ -45,6 +46,8 @@ export async function openCamera(media = navigator.mediaDevices) {
 /** Éteint une caméra pour de bon : le voyant de l'appareil s'éteint aussi. */
 export const closeCamera = stream => { if (stream) stream.getTracks().forEach(t => { t.onended = t.onmute = t.onunmute = null; t.stop(); }); };
 
+/** Une description qui annonce une image envoyée : on ne regarde pas sans se montrer. */
+const SHOWS = /^a=(sendrecv|sendonly)\r?$/m;
 const newSession = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), x => 'abcdefghijklmnopqrstuvwxyz0123456789'[x % 36]).join('');
 /** L'ordre d'arrivée : la date que la base a posée sur la carte ; à égalité, l'identifiant. */
 const before = (a, b) => a.at - b.at || (a.uid < b.uid ? -1 : 1);
@@ -97,6 +100,7 @@ export function createVisages({ me, box, ice = ICE, RTC = globalThis.RTCPeerConn
   }
   function moved(l, state) {
     if (state === 'connected' || state === 'completed') {
+      if (!l.stream) { lost(l); return; }
       clearTimeout(l.t);
       l.was = true; l.deaf = 0; l.sent = false; l.state = 'live';
       share(); changed();
@@ -130,6 +134,7 @@ export function createVisages({ me, box, ice = ICE, RTC = globalThis.RTCPeerConn
   async function offered(l, msg) {
     if (l.state === 'off') { refuse(l); return; }
     if (l.out && l.call) return;
+    if (!SHOWS.test(msg.s)) { refuse(l); lost(l); return; }
     const pc = open(l);
     changed();
     try {
@@ -143,7 +148,7 @@ export function createVisages({ me, box, ice = ICE, RTC = globalThis.RTCPeerConn
   }
   async function answered(l, msg) {
     if (l.state === 'off') return;
-    if (!msg.s) { l.sent = false; lost(l); return; }
+    if (!msg.s || !SHOWS.test(msg.s)) { l.sent = false; lost(l); return; }
     const pc = l.pc;
     if (!l.out || msg.k !== l.k) return;
     l.out = false; l.sent = false;

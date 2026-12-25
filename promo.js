@@ -163,7 +163,7 @@ export function createPromo(ctx) {
   const names = new Map();     // les noms des membres croisés dans un salon et absents de la liste
 
   const uid = () => { const u = ctx.user(); return u ? u.uid : null; };
-  const social = createSocial({ fs: FS, db, uid });
+  const social = createSocial({ fs: FS, db, uid, api: ctx.api });
   const ref = id => doc(db, 'profiles', id);
   const week = () => isoWeek().id;
   const weekPagesOf = p => (p.week === week() ? p.weekPages : 0);
@@ -2016,9 +2016,9 @@ export function createPromo(ctx) {
     if (!admin || target === uid()) return;
     const why = prompt(`Exclure ${name || 'ce membre'} du fil ?\n\nSa fiche est retirée ; il ou elle ne peut plus publier, répondre ni réagir. Motif (gardé avec l'exclusion) :`, 'Contenu contraire à la charte');
     if (why === null) return;
-    if (fromReport && fromReport.cam) social.cutCam(fromReport.post, target).catch(warn);
     try {
       await social.ban(target, why);
+      social.cutCams(target).catch(warn);                              // après l'exclusion : elle ne se rallume plus
       if (confirm('Membre exclu. Retirer aussi ses publications du fil ?')) {
         await social.removePostsOf(target);
         feed.posts = feed.posts.filter(p => p.uid !== target);
@@ -2136,6 +2136,7 @@ export function createPromo(ctx) {
     joinFirst, ready: readyToWrite, profile: () => myProfile(), publish: publishNow,
     who: u => { const p = byId(u); return p ? p.name : names.get(u) || ''; },
     need: fetchNames, face, isMuted, whyNot, admin: () => admin,
+    token: async () => { const u = ctx.user(); return u && u.getIdToken ? u.getIdToken() : ''; },
     mute: (u, name) => mute(u, name, true), unmute, report: what => openReport({ ...what, text: 'Sa caméra, dans un salon d\'écriture', c: 'camera' }),
     find: postOf, add: addToFeed, drop: dropFromFeed,
     redraw() { if (ctx.visible()) { renderTogether(); renderFeed(); } ctx.onLine(); },
