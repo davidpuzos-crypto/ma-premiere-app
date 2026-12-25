@@ -15059,6 +15059,61 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('Le bouton « Écrire » ramène là où l\'on a écrit en dernier : relire un autre chapitre ou toucher au plan n\'y change rien ; écrit depuis sur un autre appareil, c\'est là', async () => {
+    const uid = 'u_reprend';
+    const { ctx, page } = await mvOpen(uid);
+    const title = () => page.textContent('#wrTitle');
+    const go = async () => { await page.evaluate(() => window.setView('these')); await page.waitForSelector('#viewThese:not(.hidden)'); assert.equal(await said(page, 'tdPrimary'), 'Écrire'); await page.click('#tdPrimary'); await edReady(page); };
+
+    // 1. Rien d'écrit nulle part : la partie en cours du plan, à son titre
+    await page.evaluate(() => window.stepPages('s2', 1));
+    await page.evaluate(() => window.stepPages('s2', -1));
+    await go();
+    assert.equal(await title(), 'État de l\'art');
+    await page.evaluate(() => document.querySelector('.ProseMirror').focus());
+    await page.keyboard.insertText('Ici.');
+    await until(async () => (await mvHere(page, uid, 'c2')).join(' | ') === '# Terrain | # Entretiens | Ici.', 'le curseur était sous le titre de la partie');
+
+    // 2. On écrit dans deux chapitres, puis on relit le premier : le bouton ramène au second, dans la même séance comme après un retour
+    await mvWrite(page, uid, 'c2', { Terrain: mvSay('Le terrain', 6) });
+    await mvWrite(page, uid, 'c3', { '': mvSay('La méthode', 5) });
+    await flush(page);
+    await mvText(page, uid, 'c2');
+    await go();
+    assert.equal(await title(), 'Méthode');
+    await mvText(page, uid, 'c2');
+    await page.evaluate(() => { window.setView('these'); window.stepPages('c1', 1); });     // des pages écrites ailleurs, notées au plan
+    await flush(page);
+    await page.reload();
+    await page.waitForSelector('.chapter-card');
+    await go();
+    assert.equal(await title(), 'Méthode');
+    // L'onglet, lui, rouvre ce qu'on avait sous les yeux
+    await mvText(page, uid, 'c2');
+    await page.evaluate(() => window.setView('these'));
+    await page.click('.tab[data-view="write"]');
+    await edReady(page);
+    assert.equal(await title(), 'État de l\'art');
+
+    // 3. Écrit depuis sur un autre appareil : c'est là que l'on reprend
+    await page.evaluate(() => window.setView('these'));
+    await flush(page);
+    await page.evaluate(([u, body]) => {
+      const k = `users/${u}/texts/c2`;
+      const d = window.__fbStore.get(k);
+      window.__fbStore.remoteSet(k, { v: 1, body, w: 60, c: 300, at: Date.now(), rev: d.rev + 1, dev: 'ordinateur', was: `${d.dev}:${d.rev}:${d.at}`, title: d.title, vers: d.vers || [] }, false);
+    }, [uid, JSON.stringify({ type: 'doc', content: [{ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'Terrain' }] }, { type: 'paragraph', content: [{ type: 'text', text: mvSay('Le terrain', 9) }] }, { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'Entretiens' }] }, { type: 'paragraph' }] })]);
+    await page.reload();
+    await page.waitForSelector('.chapter-card');
+    await page.click('.tab[data-view="write"]');                        // « Mes textes » rapproche le compte et l'appareil
+    await page.waitForSelector('#wrLib');
+    await until(async () => (await page.textContent('#wrLib .go-tile, #wrLib .col-side')).includes('État de l\'art'), 'le dernier texte vient de l\'autre appareil');
+    await go();
+    assert.equal(await title(), 'État de l\'art');
+    assert.match(await edText(page), /Le terrain, phrase 9/);
+    await ctx.close();
+  });
+
   await test('Le texte suit la partie, au téléphone : deux parties fusionnées ne font plus qu\'un titre et un texte, et « Annuler » les sépare', async () => {
     const uid = 'u_fusion';
     const doc = mvPlan();

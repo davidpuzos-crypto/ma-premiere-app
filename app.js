@@ -2605,10 +2605,10 @@ function primaryAction() {
   if (!requireReady()) return;
   const leaf = currentLeaf();
   if (writesFirst()) {
-    // Une partie commencée : son texte, là où l'on s'était arrêté. Une partie vide : à son titre
-    if (!leaf || allWritten()) setView('write', true);
-    else if (leafPages(leaf) > 0) setView('write', leaf.ch.id);
-    else openText(leaf.ch.id, leaf.ss ? leaf.ss.id : '');
+    // Là où l'on a écrit en dernier. Rien d'écrit ici encore : la partie en cours, à son titre si elle est vide
+    if (allWritten()) setView('write', { read: true });
+    else if (!leaf) setView('write', true);
+    else setView('write', { last: true, or: leaf.ch.id, at: leaf.ss && !(leafPages(leaf) > 0) ? leaf.ss.id : '' });
   } else if (hasAutoDocs()) syncAll({ manual: true });
   else if (allWritten()) noteReading();
   else { holdHero(true); quickAdd(1); }

@@ -142,6 +142,7 @@ export function createWriter(host) {
   const lastKey = `jdb_write_ch_${host.uid}`;
   const rescueKey = ch => `jdb_wr_rescue_${host.uid}_${ch}`;      // les toutes dernières frappes d'un onglet qui se ferme
   const placeKey = `jdb_wr_place_${host.uid}`;                    // où l'on en était dans chaque chapitre
+  const typedKey = `jdb_wr_typed_${host.uid}`;                    // les textes où l'on a écrit ici, et quand
 
   let view = null;            // l'éditeur
   let cur = null;             // chapitre ouvert (objet du plan)
@@ -714,6 +715,7 @@ export function createWriter(host) {
     if (!cur || !dirty) return;
     dirty = false;
     const ch = cur.id;
+    if (edited) keepTyped(ch, Date.now());
     try {
       await storeLocal();
       refused = false;
@@ -1218,6 +1220,13 @@ export function createWriter(host) {
     if (!cur || !view) return;
     places[cur.id] = view.state.selection.head;
     try { localStorage.setItem(placeKey, JSON.stringify(places)); } catch { /* ignoré */ }
+  }
+  /* Où l'on a écrit, et quand. Relire un chapitre, y faire entrer un passage ou changer le style des citations n'est pas y écrire */
+  function typedMap() { try { return JSON.parse(localStorage.getItem(typedKey) || '{}') || {}; } catch { return {}; } }
+  function keepTyped(id, t) {
+    const all = { ...typedMap(), [id]: t };
+    const last = Object.entries(all).sort((a, b) => b[1] - a[1]).slice(0, 40);
+    try { localStorage.setItem(typedKey, JSON.stringify(Object.fromEntries(last))); } catch { /* ignoré */ }
   }
   /** Le chapitre s'ouvre : le haut de la page, ou l'endroit où l'on en était s'il est plus bas. */
   function arrive() {
@@ -1789,7 +1798,11 @@ export function createWriter(host) {
         return ok === null ? 'fail' : 'soon';
       }
       // Le chapitre d'où il vient a quitté le plan, et ses versions avec lui : son texte entier entre dans celles d'ici
-      if (far && !chapterOf(from) && filled(rec(from))) await texts.keep(to, rec(from).doc, rec(from).w, titleOf(from), 'plan');
+      if (far && !chapterOf(from) && filled(rec(from))) {
+        await texts.keep(to, rec(from).doc, rec(from).w, titleOf(from), 'plan');
+        const [a, b] = [typedMap()[from] || 0, typedMap()[to] || 0];
+        if (a > b) keepTyped(to, a);                               // là où l'on écrivait, c'est ici maintenant
+      }
       if (r.spare) {
         await texts.keep(to, r.spare, P.count(r.spare).words, 'Autre appareil');
         toast(`« ${short(titleOf(id))} » a été modifié sur deux appareils. Le texte le plus long est gardé, l'autre est dans l'historique de « ${short(titleOf(to))} ».`, 'warn', { duration: 9000, hold: true });
@@ -2068,7 +2081,15 @@ export function createWriter(host) {
   const plural = (n, one, many = `${one}s`) => `${fmtInt(n)} ${n >= 2 ? many : one}`;
   const pagesText = v => `${fmt1(v)} page${v >= 1.95 ? 's' : ''}`;
   /** Le texte sur lequel on a travaillé en dernier. */
-  const latest = all => host.chapters().reduce((best, ch) => { const r = all.get(ch.id); return filled(r) && (!best || r.at > all.get(best.id).at) ? ch : best; }, null);
+  /** Le dernier texte où l'on a écrit : ici d'après la frappe, ou depuis sur un autre appareil. Sans rien en savoir, le dernier enregistré. */
+  function latest(all) {
+    const typed = typedMap();
+    const list = host.chapters().filter(ch => filled(all.get(ch.id)));
+    const elsewhere = r => { const from = String(r.line || '').split(':')[0]; return from && from !== host.dev && !r.dirty; };
+    const when = ch => { const r = all.get(ch.id); return Math.max(typed[ch.id] || 0, elsewhere(r) ? r.at : 0); };
+    const best = by => list.reduce((b, ch) => (by(ch) && (!b || by(ch) > by(b)) ? ch : b), null);
+    return best(when) || best(ch => all.get(ch.id).at);
+  }
   const sourceText = () => (tracking() ? 'ce que j\'écris ici' : host.linked() ? `mon document « ${host.linked()} »` : 'ce que je note à la main');
 
   /** La page « Mes textes » : un texte par chapitre du plan, avec ce qui en est gardé. again : elle est déjà là et se met à jour ; un texte demandé entre-temps passe avant. */
@@ -3248,7 +3269,13 @@ export function createWriter(host) {
 
   /* ---------- cycle de vie ---------- */
   let started = null;
-  /** Affiche l'onglet « Écrire » : le texte ouvert dans cette séance, sinon « Mes textes ». direct : le dernier texte tout de suite, ou celui d'un chapitre (son identifiant). */
+  /**
+   * Affiche l'onglet « Écrire » : le texte ouvert dans cette séance, sinon « Mes textes ». direct :
+   *   'c3'            le texte de ce chapitre
+   *   true            le texte ouvert dans cette séance, sinon le dernier où l'on a écrit
+   *   { read: true }  pareil, mais sinon le dernier ouvert : on relit
+   *   { last: true, or, at }  le dernier où l'on a écrit, même si l'on vient d'en regarder un autre. Rien d'écrit nulle part : le chapitre or, au titre de sa partie at
+   */
   function show(root, direct = false) {
     shown = true;
     wish = direct;
@@ -3272,20 +3299,23 @@ export function createWriter(host) {
       // Pas encore de plan : on écrit quand même. Le premier texte se crée tout seul (à renommer quand on veut).
       const blank = host.blank();
       if (!host.chapters().length) host.addChapter(host.kind() === 'livre' ? 'Chapitre 1' : 'Introduction', null, false, true);
-      const open = cur && chapterOf(cur.id);
-      const want = typeof direct === 'string' ? chapterOf(direct) : null;
-      if (want && !(open && place === 'text' && cur.id === want.id)) await openChapter(want.id);
-      else if (open && place === 'text') { spread(); refresh(); arrive(); ready(); }
+      const open = place === 'text' && cur && chapterOf(cur.id);
+      const big = direct && direct.last ? direct : null;
+      const want = typeof direct === 'string' ? chapterOf(direct) : big && open && !edited ? latest(await texts.all()) : null;
+      if (want && !(open && cur.id === want.id)) await openChapter(want.id);
+      else if (open) { spread(); refresh(); arrive(); ready(); }
       else if (!direct && !blank) { syncAll(); await showLibrary(); }
       else {
         const turn = asked;
         // Premier passage sur cet appareil : le texte en cours est peut-être encore dans le compte
         if (![...(await texts.all()).values()].some(filled)) { syncAll(); await Promise.race([syncing, new Promise(r => setTimeout(r, 4000))]); }
-        // Le dernier texte ouvert, sauf s'il est encore vide alors qu'on a écrit ailleurs : on veut retrouver ses phrases, pas une page blanche
+        // On veut retrouver ses phrases, pas une page blanche ouverte par curiosité
         const all = await texts.all();
         const before = chapterOf(lastOpen());
-        const id = ((before && filled(all.get(before.id)) ? before : latest(all) || before) || host.chapters()[0]).id;
-        if (turn === asked) await openChapter(id);
+        const wrote = direct && direct.read && before && filled(all.get(before.id)) ? before : latest(all);
+        const ch = wrote || (big && chapterOf(big.or)) || before || host.chapters()[0];
+        if (turn === asked) await openChapter(ch.id);
+        if (big && big.at && ch.id === big.or && !typedMap()[ch.id] && turn + 1 === asked) act('part', big.at);
       }
       if (first) queue(catchUp);
     });
