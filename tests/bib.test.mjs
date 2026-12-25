@@ -94,6 +94,31 @@ for (const w of [null, undefined, {}, { style: 'http://www.zotero.org/styles/apa
   assert.deepEqual((await make([csl('A')], 'apa-fr')).texts.map(plain), ['(Dupont, 2020)'], 'seul, il perd sa lettre');
 }
 
+/* ---------- le style que demande un fichier Word ---------- */
+{
+  const at = (style, noteType = 0, locale = 'fr-FR') => ({ style: style && `http://www.zotero.org/styles/${style}`, locale, noteType });
+  const id = s => s && s.id;
+  // Repris d'office : l'un des cinq, à l'adresse exacte, et en français
+  for (const s of B.STYLES) assert.deepEqual([id(B.styleAsked(at(s.file))), id(B.styleAsked(at(s.file, 0, 'en-US')))], [s.id, null], s.id);
+  // Proposé seulement : celui des cinq qui lui ressemble ; rien en cas de doute
+  for (const [word, expected] of [
+    [at('apa'), 'apa-fr'], [at('apa-6th-edition', 0, 'en-US'), 'apa-fr'], [at('universite-de-montreal-apa'), 'apa-fr'], [at('iso690-author-date-en'), 'iso690'], [at('ieee-with-url'), 'ieee'], [at('elsevier-vancouver'), 'vancouver'],
+    [at('iso690-note-cs', 1), 'notes'], [at('chicago-fullnote-bibliography', 1), 'notes'], [at('universite-de-lausanne-histoire', 2), 'notes'], [at('iso690-full-note-fr'), 'notes'],
+    [at('iso690-numeric-fr'), null], [at('apa-numeric-superscript'), null], [at('vancouver-author-date'), null], [at('modern-language-association'), null], [at('capacity'), null], [at(''), null], [{}, null], [null, null], [undefined, null],
+  ]) assert.equal(id(B.styleLike(word)), expected, JSON.stringify(word));
+}
+
+/* ---------- le dépôt et la cote d'une archive ---------- */
+{
+  const REG = { type: 'manuscript', title: 'Registre des délibérations', archive: 'Archives départementales', archive_location: '3 E 412', issued: { 'date-parts': [[1742]] } };
+  assert.equal(B.heldAt(REG), 'Archives départementales, 3 E 412');
+  assert.equal(B.heldAt({ type: 'personal_communication', 'call-number': 'AB XIX 1234' }), 'AB XIX 1234');
+  for (const d of [{ ...REG, type: 'book' }, { type: 'article-journal', archive: 'JSTOR' }, { type: 'manuscript', title: 'Sans cote' }, null]) assert.equal(B.heldAt(d), '');
+  // Ce que dit la fenêtre « Citer » est vrai : le style des notes ne les écrit pas. S'il change, elle n'a plus à le dire
+  const { texts } = await make([csl(src('D', {}, REG))], 'notes');
+  assert.equal(plain(texts[0]), 'Registre des délibérations, 1742.');
+}
+
 /* ---------- les citations d'un livre, dans l'ordre ---------- */
 const refs = [csl('A'), csl('B'), csl(page('A', '7')), csl(page('A', '8')), csl('B')];
 {
@@ -216,8 +241,15 @@ const refs = [csl('A'), csl('B'), csl(page('A', '7')), csl(page('A', '8')), csl(
   const small = place(big, true);
   assert.deepEqual(small.content[0].content[1].content[0].marks.map(x => x.type), ['font', 'cite']);
   assert.deepEqual(place(small, false), big);
-  // Changer de place n'est pas écrire
+  // Changer de place n'est pas écrire : ce sont les mêmes phrases, même avant une virgule, dans une phrase très longue ou sans espace après elle
   assert.deepEqual(P.printsOf(inNotes), P.printsOf(inText));
+  const words = Array.from({ length: 80 }, (_, i) => 'abcdefghij'[i % 10].repeat(1 + (i % 7))).join(' ');
+  for (const [before, after] of [['Selon Dupont et al. ', ', les ponts tiennent. Fin.'], [`${words} mot `, `, ${words}. Fin.`], ['Un fait ', 'montre que. Fin.'], ['« Un fait » ', ' ; la suite. Fin.'], ['Fin. ', ' Début.'], ['Fin. ', '. Début.'], ['Un fait (voir ', ') et la suite.']]) {
+    const inline = doc(p(t(before), cite(a, '(2020)'), t(after)));
+    const noted = place(inline, true);
+    assert.equal(noted.content[0].content[1].type, 'footnote');
+    assert.deepEqual(P.printsOf(noted), P.printsOf(inline), before + after);
+  }
 }
 
 /* ---------- la bibliographie d'un export ---------- */
@@ -234,23 +266,50 @@ const refs = [csl('A'), csl('B'), csl(page('A', '7')), csl(page('A', '8')), csl(
   assert.equal(JSON.stringify(chapters), before, 'le livre donné ne change pas');
   assert.deepEqual(said(put([text('Un')])), [['Un', 'Du texte.'], ['Bibliographie', D, M]]);
   assert.deepEqual(put([text('Un')]).chapters[1].doc, P.cleanDoc(put([text('Un')]).chapters[1].doc), 'un texte comme les autres');
-  // Le chapitre est déjà là : vide, il la reçoit ; écrit à la main, il reste tel quel et on le dit
-  assert.deepEqual(said(put([text('Un'), { title: '5. Références bibliographiques', doc: doc(p()) }, text('Annexes')])), [['Un', 'Du texte.'], ['5. Références bibliographiques', D, M], ['Annexes', 'Du texte.']]);
-  const typed = [text('Un'), text('Bibliographie')];
-  assert.deepEqual(put(typed), { chapters: typed, kept: 'Bibliographie' });
+  // Le chapitre est déjà là, vide : il la reçoit, quel que soit le nom qu'on lui a donné
+  const empty = title => ({ title, doc: doc(p()) });
+  assert.deepEqual(said(put([text('Un'), empty('5. Références bibliographiques'), text('Annexes')])), [['Un', 'Du texte.'], ['5. Références bibliographiques', D, M], ['Annexes', 'Du texte.']]);
+  for (const title of ['BIBLIOGRAPHIE', 'Chapitre 5 : Bibliographie', 'Bibliographie thématique', 'Bibliographie (provisoire)', 'Bibliographie / Sitographie', 'Ma bibliographie', 'Bibliography', 'Works cited', 'Liste des références',
+    'Table des références', 'Ouvrages consultés', 'Ouvrages et articles cités', 'Sources et bibliographie', 'Webographie', 'Sitographie', 'Sources']) assert.deepEqual(said(put([text('Un'), empty(title)])), [['Un', 'Du texte.'], [title, D, M]], title);
+  assert.equal(put([empty('Références théoriques'), empty('Sources d\'énergie')]).chapters.length, 3, 'ces titres-là sont des chapitres comme les autres');
+  assert.deepEqual(said(put([empty('Bibliographie'), empty('Sitographie')])), [['Bibliographie', D, M], ['Sitographie', '']], 'la sitographie seulement s\'il n\'y a rien de mieux');
+  // … et même s'il a déjà des sous-titres, une image ou un saut de page
+  assert.deepEqual(said(put([{ title: 'Bibliographie', doc: doc(p(), h('Sources', 2), p(), h('Ouvrages', 2), p()) }])), [['Bibliographie', D, M, 'Sources', 'Ouvrages']]);
+  const pic = { type: 'figure', attrs: { id: 'abcdefgh12345678', w: 60, align: null, nw: 800, nh: 400, alt: '' } };
+  assert.deepEqual(put([{ title: 'Bibliographie', doc: doc({ type: 'page_break' }, pic, p()) }]).chapters[0].doc.content.map(n => n.type), ['page_break', 'figure', 'paragraph', 'paragraph']);
+  // Commencé à la main : elle suit ce qui y est écrit, sans les sources qui y sont déjà, et on le dit
+  const typed = (title, ...own) => [text('Un'), { title, doc: doc(...own) }];
+  const after = put(typed('Bibliographie', h('Archives', 2), p(t('Archives du Morbihan, 3 E 412.')), h('Ouvrages', 2)));
+  assert.deepEqual([said(after)[1], after.after], [['Bibliographie', 'Archives', 'Archives du Morbihan, 3 ', 'Ouvrages', D, M], 'Bibliographie']);
+  const [mine, theirs] = [p(t('DUPONT (Jeanne), '), t('La relecture des mémoires', m('em')), t(', Lyon, 2020.')), p(t('Dupont, J. (1999). La relecture des mémoires.'))];
+  assert.deepEqual(said(put(typed('Bibliographie', mine)))[1], ['Bibliographie', 'DUPONT (Jeanne), La rele', M]);
+  assert.deepEqual(said(put(typed('Bibliographie', theirs)))[1], ['Bibliographie', 'Dupont, J. (1999). La re', D, M], 'une autre édition');
+  assert.deepEqual(said(put(typed('Bibliographie', mine), { numbers: true }))[1], ['Bibliographie', 'DUPONT (Jeanne), La rele', D, M], 'des numéros : la liste est entière, le texte y renvoie');
+  // Un chapitre de ce nom qui cite lui-même est une revue de la littérature, pas une liste
+  const review = typed('I. Bibliographie', p(t('On sait '), cite(csl('A'), '(Dupont, 2020)'), t(' que.')));
+  assert.deepEqual(said(put(review)).map(c => c[0]), ['Un', 'I. Bibliographie', 'Références bibliographiques']);
   // Un titre dans le texte : sous lui, avant ce qui suit
   assert.deepEqual(said(put([{ title: 'Tout', doc: doc(p(t('Du texte.')), h('Bibliographie'), p(), h('Annexes'), p(t('Suite.'))) }])), [['Tout', 'Du texte.', 'Bibliographie', D, M, 'Annexes', 'Suite.']]);
-  assert.equal(put([{ title: 'Tout', doc: doc(h('Références'), h('Livres', 2), p(t('À la main.'))) }]).kept, 'Références');
-  assert.equal(put([{ title: 'Références théoriques', doc: doc(p()) }]).chapters.length, 2, 'ce titre-là est un chapitre comme un autre');
-  // Celle qui venait de Word est remplacée, où qu'elle soit
+  assert.deepEqual(said(put([{ title: 'Tout', doc: doc(h('Références'), h('Livres', 2), p(t('À la main.')), h('Annexes'), p(t('Suite.'))) }])), [['Tout', 'Références', 'Livres', 'À la main.', D, M, 'Annexes', 'Suite.']]);
+  // Celle qui venait de Word est remplacée ; en plusieurs morceaux, d'un bloc
   const old = [{ title: 'Un', doc: doc(p(t('Du texte.')), bib(t('Ancienne, A.')), bib(t('Vieille, V.')), p(t('Après.')), bib(t('Encore, E.'))) }];
   assert.deepEqual(said(put(old)), [['Un', 'Du texte.', D, M, 'Après.']]);
+  // Deux chapitres venus chacun de leur Word, chacun avec la sienne : une seule liste, au chapitre « Bibliographie » du plan, sinon à la dernière place ;
+  // le titre et le saut de page qui n'avaient qu'elle sous eux s'en vont avec elle
+  const word = (title, ...head) => ({ title, doc: doc(p(t('Du texte.')), ...head, p(), bib(t('Ancienne, A.')), bib(t('Vieille, V.')), p()) });
+  const two = [word('Introduction', { type: 'page_break' }, h('Bibliographie')), word('Chapitre 1', h('Ouvrages cités dans ce chapitre'))];
+  assert.deepEqual(said(put([...two, empty('Bibliographie'), text('Annexes')])), [['Introduction', 'Du texte.'], ['Chapitre 1', 'Du texte.'], ['Bibliographie', D, M], ['Annexes', 'Du texte.']]);
+  assert.deepEqual(said(put(two)), [['Introduction', 'Du texte.'], ['Chapitre 1', 'Du texte.', 'Ouvrages cités dans ce c', '', D, M, '']]);
+  assert.deepEqual(said(put([word('Introduction', p(t('Bibliographie'))), text('Bibliographie')])), [['Introduction', 'Du texte.'], ['Bibliographie', 'Du texte.', D, M]], 'un titre écrit sans style de titre');
+  const more = { title: 'Introduction', doc: doc(p(t('Du texte.')), h('Bibliographie'), p(t('À lire aussi.')), bib(t('Ancienne, A.')), h('Merci')) };
+  assert.deepEqual(said(put([more, empty('Bibliographie')]))[0], ['Introduction', 'Du texte.', 'Bibliographie', 'À lire aussi.', 'Merci'], 'il reste quelque chose sous ce titre : il reste aussi');
+  assert.deepEqual(said(put([{ title: 'Liste', doc: doc(bib(t('Ancienne, A.'))) }, empty('Bibliographie')])), [['Liste', ''], ['Bibliographie', D, M]], 'jamais un texte sans aucun paragraphe');
   // Réglée à la main dans Word : un ouvrage ajouté sans être cité y reste, à sa place ; un ouvrage retiré n'y revient pas
   const bibl = JSON.stringify({ uncited: [[uri('N')]], omitted: [[uri('B')]], custom: [] });
   const adjusted = [{ title: 'Un', doc: doc(bib(t('Dupont, J. (2020). '), t('La relecture des mémoires', m('em')), t('.')), bib(t('Colette. (1910). Un livre non cité.'))) }];
   assert.deepEqual(said(put(adjusted, { bibl })), [['Un', '§Colette. (1910). Un livr', D]]);
   assert.deepEqual(said(put(adjusted, { bibl, numbers: true })), [['Un', D, '§Colette. (1910). Un livr']]);
-  assert.deepEqual(B.withBibliography(adjusted, []), { chapters: adjusted, kept: '' }, 'rien à mettre : celle de Word reste');
+  assert.deepEqual(B.withBibliography(adjusted, []), { chapters: adjusted, after: '' }, 'rien à mettre : celle de Word reste');
 }
 
 /* ---------- quand recalculer : une seule règle ---------- */
@@ -361,7 +420,7 @@ const refs = [csl('A'), csl('B'), csl(page('A', '7')), csl(page('A', '8')), csl(
   // Le texte d'une citation tant que le moteur n'a pas répondu
   const three = { ...BOOKS.B, author: [...BOOKS.B.author, { family: 'Collas', given: 'Zoé' }] };
   assert.deepEqual([[page('A', '45')], [src('B')], [src('A', { locator: '3', label: 'chapter' }), src('T', {}, three)], [src('S', {}, { title: 'Sans <i>auteur</i>' })], [src('W', {}, { author: [{ literal: 'OCDE' }], issued: { raw: 'mai 2019' } })], [{ id: 'x' }]].map(B.rough),
-    ['(Dupont, 2020, p. 45)', '(Martin et Roux, 2018)', '(Dupont, 2020, 3 ; Martin et al., 2018)', '(Sans auteur)', '(OCDE, 2019)', '(Sans titre)']);
+    ['(Dupont, 2020, p. 45)', '(Martin et Roux, 2018)', '(Dupont, 2020, chap. 3 ; Martin et al., 2018)', '(Sans auteur)', '(OCDE, 2019)', '(Sans titre)']);
 }
 
 // ── D'un style à l'autre, sur des textes tirés au hasard : pas un mot, pas une citation de perdus ──

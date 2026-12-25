@@ -599,7 +599,7 @@ html.wr-full .wr-goal { display: block; position: absolute; z-index: 1; left: 0;
 /* ---------- citer une source (citer.js) ---------- */
 .wr-tbar .wr-btn.wr-t-citeEdit { font-weight: 600; }
 .wr-cite.ProseMirror-selectednode { outline-offset: -1px; }        /* la virgule qui suit reste visible */
-/* Une note qui cite : « Modifier la source », en haut, où une longue référence ne la cache pas */
+/* Une note : « Citer une source », puis « Modifier la citation », en haut, où une longue référence ne la cache pas */
 .wr-fnsrc { position: absolute; top: 5px; right: 8px; padding: 4px 6px; border: none; border-radius: 5px; background: transparent; font-size: var(--f-sm); font-weight: 600; color: var(--teal-700); }
 .wr-fnsrc:hover { background: var(--paper-2); color: var(--ink); }
 .wr-fnsrc[hidden], #wrCiteModal:not([data-at="find"]) .wr-cite-q { display: none; }
@@ -622,8 +622,7 @@ html.wr-full .wr-goal { display: block; position: absolute; z-index: 1; left: 0;
 #wrCiteErr { color: var(--bord); }
 .wr-cite-top button { flex: none; min-height: 40px; }
 .wr-src { display: block; width: 100%; padding: 9px 10px 10px; border: none; border-radius: 8px; background: transparent; color: var(--ink); text-align: left; line-height: 1.35; }
-@media (hover: hover) { .wr-src:hover { background: var(--paper); } }
-@media (hover: none) { .wr-looks button:not([aria-pressed="true"]):hover { background: transparent; } }        /* au doigt, un style resté « survolé » semblerait choisi */
+@media (hover: hover) { .wr-src:hover { box-shadow: inset 0 0 0 1px var(--line-2); } }        /* un trait : le fond dit laquelle prend la touche Entrée */
 .wr-src:focus-visible { outline-offset: -2px; }
 .wr-src strong, .wr-src-n strong { display: block; font-size: var(--f); font-weight: 600; }
 .wr-src span, .wr-src-n span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: var(--f); overflow-wrap: anywhere; }
@@ -642,14 +641,19 @@ html.wr-full .wr-goal { display: block; position: absolute; z-index: 1; left: 0;
 .wr-cite-see:empty { visibility: hidden; }
 .wr-cite-plus { min-height: 44px; }
 /* Relier, choisir un style, relire la bibliographie */
-.wr-steps { display: flex; flex-direction: column; gap: 14px; margin: 0 0 14px 20px; }
+.wr-steps { display: flex; flex-direction: column; gap: 14px; margin: 14px 0 14px 20px; }
 .wr-steps li::marker { font-weight: 600; color: var(--ink-3); }
-.wr-looks strong { font-weight: 600; }
-.wr-looks em { display: block; font-style: normal; font-size: var(--f); font-weight: 400; line-height: 1.4; color: var(--ink-2); }
-.wr-looks button[aria-pressed="true"] { background: var(--teal-100); }
+.wr-looks { display: grid; gap: 8px; margin-bottom: 6px; }
+.wr-looks button { padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--card); color: var(--ink); text-align: left; }
+@media (hover: hover) { .wr-looks button:hover { border-color: var(--ink-3); } }        /* au doigt, un style resté « survolé » semblerait choisi */
+.wr-looks button[aria-pressed="true"] { border-color: var(--teal-600); background: var(--teal-100); }
+.wr-looks strong { font-size: var(--f-md); font-weight: 600; }
+.wr-looks em { display: block; font-style: normal; font-size: var(--f); line-height: 1.4; color: var(--ink-2); }
+.wr-looks :is(span, b) { display: block; margin-top: 1px; font-size: var(--f-sm); color: var(--ink-3); }
+.wr-looks b { font-weight: 600; color: var(--teal-700); }
 .wr-cite-legal { margin-top: 6px; }
 .wr-bib p { margin: 0 0 .7em; padding-left: 1.6em; text-indent: -1.6em; overflow-wrap: anywhere; }
-.wr-bib .caps { font-variant: small-caps; }
+:is(.wr-bib, .wr-cite-see) .caps { font-variant: small-caps; }
 @media (max-width: 899px) {
   /* « Citer une source » : la première ligne du menu Insérer, d'un bord à l'autre */
   .wr-pop[data-of="insert"] .wr-t-cite { grid-column: 1 / -1; flex-direction: row; gap: 8px; min-height: 50px; }

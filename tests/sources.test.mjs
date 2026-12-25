@@ -26,6 +26,9 @@ const cite = (items, text = '(ancien)', properties) => t(text, { type: 'cite', a
 const line = n => (n.type === 'text' ? ((n.marks || []).some(m => m.type === 'cite') ? `<${n.text}>` : n.text) : n.type === 'footnote' ? `{${(n.content || []).map(line).join('')}}` : (n.content || []).map(line).join(''));
 const lines = d => d.content.map(b => line(b).replace(/></g, '').replace(/[\u00A0\u202F]/g, ' '));
 
+/** Des morceaux de texte (un aperçu), en clair. */
+const said = runs => runs.map(x => x.text).join('').replace(/\u00A0/g, ' ');
+
 /** Un livre sur un bureau : chapters, [[id, titre, texte]…] ; open, celui qui est ouvert. */
 function desk(chapters, { open = chapters[0][0], cite = {}, zotero = null } = {}) {
   const texts = new Map(chapters.map(([id, , d]) => [id, d && { doc: d }]).filter(([, r]) => r));
@@ -108,6 +111,37 @@ const BOOK = () => [
   assert.deepEqual([d.lines(), d.took()], [['Un fait notable <[1, p. 45]> puis un autre <[2]>.', 'Une fin bien{Voir <[3]> aussi.}.'], ['affiché']]);
 }
 
+/* ---------- « Page » : ce que l'on y tape, ce que l'on y relit ---------- */
+{
+  const at = async (page, was = {}) => {
+    const d = desk([['c1', 'Un', doc(p('Un fait ', cite({ ...PONTS, ...was }), '.'))]], { cite: { style: 'apa-fr' } });
+    await d.s.check(true);
+    d.pick();
+    const [x] = d.s.current().list;
+    if (page !== undefined) await d.s.change([{ ...x, page }]);
+    const { locator, label } = P.cslData(d.view.state.selection.node.attrs.csl).citationItems[0];
+    return { shown: x.page, line: /, 2020(?:, )?(.*)\)>/.exec(d.lines()[0])[1], label, locator };
+  };
+  // Un nombre sans rien devant est une page, même si la citation renvoyait à autre chose ; et le champ montrait à quoi
+  for (const [label, shown, line] of [['chapter', 'chap. 3', 'chap. 3'], ['section', 'sect. 3', 'sect. 3'], ['paragraph', 'paragr. 3', 'paragr. 3'], ['folio', 'fol. 3', 'fo 3'], ['sub verbo', 's. v. 3', 's. v. 3'], ['canon', 'canon 3', undefined]]) {
+    const was = { locator: '3', label };
+    assert.equal((await at(undefined, was)).shown, shown);
+    const kept = await at(shown, was);
+    assert.deepEqual([kept.label, kept.locator], [label, '3'], 'laissé tel quel, rien ne change');
+    if (line) assert.equal(kept.line, line);
+    const page = await at('45', was);
+    assert.deepEqual([page.line, page.label], ['p. 45', 'page'], label);
+  }
+  // Ce que l'on tape
+  for (const [text, line, label] of [['45', 'p. 45', 'page'], [' pp. 45 - 47 ', 'p. 45‑47', 'page'], ['p45', 'p. 45', 'page'], ['xii', 'p. xii', 'page'], ['XII-XV', 'p. XII‑XV', 'page'], ['S45', 'p. S45', 'page'], ['45 sq.', 'p. 45 sq.', 'page'],
+    ['chapitre 2', 'chap. 2', 'chapter'], ['Ch. 2', 'chap. 2', 'chapter'], ['chap. II, p. 45', 'chap. II, p. 45', 'chapter'], ['section 3', 'sect. 3', 'section'], ['vol. 2', 'vol. 2', 'volume'], ['figure 4', 'fig. 4', 'figure'], ['paragraphe 7', 'paragr. 7', 'paragraph'],
+    ['§ 12', '§ 12', 'timestamp'], ['passim', 'passim', 'timestamp'], ['introduction', 'introduction', 'timestamp'], ['tome 2', 'tome 2', 'timestamp'], ['art. 1240', 'art. 1240', 'timestamp'], ['fol. 12 v°', 'fo 12 v°', 'timestamp'], ['page de garde', 'page de garde', 'timestamp'], ['pli 3', 'pli 3', 'timestamp'], ['l. 12', 'l. 12', 'timestamp'], ['v. 3-5', 'v. 3-5', 'timestamp'], ['ill. 4', 'ill. 4', 'timestamp'], ['12:45', '12:45', 'timestamp'], ['', '', undefined]]) {
+    const is = await at(text);
+    assert.deepEqual([is.line, is.label], [line, label], text);
+    if (label === 'timestamp') assert.equal((await at(undefined, { locator: is.locator, label })).shown, text, 'relu tel que tapé');
+  }
+}
+
 /* ---------- en notes, puis dans le texte ; « Annuler » ---------- */
 {
   const d = desk(BOOK(), { open: 'c2', cite: { style: 'notes' } });
@@ -169,6 +203,40 @@ const BOOK = () => [
   e.view.dispatch(e.view.state.tr.replaceWith(10, 12, e.view.state.schema.text('??')));
   await e.s.check();
   assert.deepEqual([e.lines()[0], e.runs], ['Un fait <(Dupont, 2020, p. 45)> puis un autre <(Martin, 2019)>.', runs]);
+  // Aller et retour : l'espace revient, après un tiret ou un guillemet aussi, et là seulement où il y en avait une
+  for (const before of ['mot ', 'mot — ', 'mot – ', 'mot - ', 'mot « ', '— ', 'mot (', 'mot [', 'mot/', 'mot-', 'mot, ']) {
+    const r = desk([['c1', 'Seul', doc(p(before, cite(PONTS), '.'))]], { cite: { style: 'apa-fr' } });
+    await r.s.check(true);
+    const [was] = r.lines();
+    await r.s.setStyle('notes');
+    assert.equal(r.lines()[0], `${before.trimEnd()}{<J. Dupont, Les ponts, 2020.>}.`);
+    await r.s.setStyle('apa-fr');
+    assert.equal(r.lines()[0].replace(/\u00A0/g, ' '), was.replace(/\u00A0/g, ' '), before);
+  }
+}
+
+/* ---------- le curseur est après le point : la parenthèse va avant lui ---------- */
+{
+  const quote = x => ({ type: 'blockquote', content: [p(x)] });
+  for (const [text, at, expected, style = 'apa-fr'] of [
+    ['Il classe.', 'classe.', 'Il classe <(Dupont, 2020)>.|'], ['Il classe. ', 'classe. ', 'Il classe <(Dupont, 2020)>. |'], ['Il classe. La suite', 'classe.', 'Il classe <(Dupont, 2020)>.| La suite'],
+    ['Paru en 1979.', '1979.', 'Paru en 1979 <(Dupont, 2020)>.|'], ['« Il classe ».', '».', '« Il classe » <(Dupont, 2020)>.|'], ['Il classe.', 'classe.', 'Il classe <[1]>.|', 'ieee'],
+    // Le point d'un mot abrégé, d'une initiale ou d'une suite lui reste
+    ['Des ponts, etc.', 'etc.', 'Des ponts, etc. <(Dupont, 2020)>|'], ['Selon Dupont et al.', 'al.', 'Selon Dupont et al. <(Dupont, 2020)>|'], ['Vu par J. ', 'J. ', 'Vu par J. <(Dupont, 2020)>|'], ['Il classe...', '...', 'Il classe... <(Dupont, 2020)>|'],
+    // Une citation longue a sa parenthèse après son point ; en note, la référence suit la phrase
+    [quote('Il classe.'), 'classe.', 'Il classe. <(Dupont, 2020)>|'], ['Il classe.', 'classe.', 'Il classe.{<J. Dupont, Les ponts, 2020.>}|', 'notes'],
+  ]) {
+    const d = desk([['c1', 'Seul', doc(typeof text === 'string' ? p(text) : text)]], { cite: { style } });
+    d.at(at);
+    await d.s.insert([{ item: PONTS }]);
+    d.type('|');
+    assert.equal(d.lines()[0], expected);
+  }
+  // Une citation est déjà avant le point : la nouvelle la suit
+  const d = desk([['c1', 'Seul', doc(p('Il classe ', cite(PONTS), '.'))]], { cite: { style: 'apa-fr' } });
+  d.view.dispatch(d.view.state.tr.setSelection(TextSelection.atEnd(d.view.state.doc)));
+  await d.s.insert([{ item: CABLES }]);
+  assert.equal(d.lines()[0], 'Il classe <(Dupont, 2020)> <(Martin, 2019)>.');
 }
 
 /* ---------- sans moteur ---------- */
@@ -188,7 +256,7 @@ const BOOK = () => [
   assert.equal(await d.s.change([{ item: PONTS, page: '13' }]), true);
   assert.equal(await d.s.change([{ item: PONTS, page: '12' }]), true);
   assert.deepEqual(d.took(), [], 'dit une fois, pas à chaque citation');
-  assert.equal(await d.s.preview([{ item: PONTS }]), '');
+  assert.deepEqual(await d.s.preview([{ item: PONTS }]), []);
   await assert.rejects(d.s.bibliography());
   await assert.rejects(d.s.check(true));
   d.down = false;
@@ -198,6 +266,40 @@ const BOOK = () => [
   // Un texte verrouillé, ou plus aucun : rien ne bouge
   d.locked = true;
   assert.deepEqual([await d.s.check(true), await d.s.insert([{ item: PONTS }]), d.s.current(), d.s.remove(), await d.s.change([{ item: PONTS }])], [false, false, null, false, false]);
+}
+
+/* ---------- l'aperçu : exactement ce qui sera dans le texte ---------- */
+{
+  const d = desk([['c1', 'Un', doc(p('Voir ', cite(PONTS), '.'))], ['c2', 'Deux', doc(p('Un fait ', cite(PONTS), ' puis ', cite(CABLES), ' et la suite.'), p('La fin.'))]], { open: 'c2', cite: { style: 'notes' } });
+  await d.s.check(true);
+  assert.deepEqual(d.lines(), ['Un fait{<Ibid.>} puis{<J. Martin, Les câbles, 2019.>} et la suite.', 'La fin.']);
+  const before = JSON.stringify(d.view.state.doc.toJSON());
+  // La même source à la suite, à la même page ou à une autre, puis plus loin ; une source jamais citée, avec son italique
+  for (const [at, list, expected] of [
+    ['et la suite', [{ item: CABLES }], 'Ibid.'], ['et la suite', [{ item: CABLES, page: '47' }], 'Ibid., p. 47.'], ['La fin', [{ item: PONTS, page: '3' }], 'J. Dupont, Les ponts, op. cit., p. 3.'], ['La fin', [{ item: PILES }], 'J. Roux, Les piles, 2021.'],
+  ]) {
+    d.at(at);
+    const { state } = d.view;
+    const runs = await d.s.preview(list);
+    assert.equal(said(runs), expected);
+    assert.equal(JSON.stringify(d.view.state.doc.toJSON()), before, 'l\'aperçu ne touche à rien');
+    await d.s.insert(list);
+    const note = [];
+    d.view.state.doc.descendants(n => { if (n.type.name === 'citation') note.push(n.textContent.replace(/\u00A0/g, ' ')); });
+    assert.ok(note.includes(expected), note.join(' | '));
+    d.view.state = state;
+  }
+  assert.ok((await d.s.preview([{ item: PILES }])).some(x => x.text === 'Les piles' && x.marks.some(m => m.type === 'em')), 'avec son italique');
+  // « Modifier » : à la place de la citation choisie
+  d.pick(0);
+  assert.equal(said(await d.s.preview([{ item: PONTS, page: '52' }], true)), 'Ibid., p. 52.');
+  assert.equal(said(await d.s.preview([{ item: CABLES }], true)), 'J. Martin, Les câbles, 2019.');
+  // Sans endroit où citer, avec un style à numéros : pas d'aperçu
+  d.conf.style = 'ieee';
+  assert.deepEqual(await d.s.preview([{ item: PILES }]), []);
+  d.conf.style = 'notes';
+  d.locked = true;
+  assert.deepEqual(await d.s.preview([{ item: PILES }]), []);
 }
 
 /* ---------- la bibliothèque : une fiche corrigée dans Zotero l'est dans le texte ---------- */
@@ -228,7 +330,7 @@ const BOOK = () => [
   await d.s.insert([{ item: CABLES }]);
   assert.deepEqual((await d.s.cited()).map(x => `${x.who} ${x.year}`), ['Roux, Jeanne 2021', 'Martin, Jeanne 2019', 'Dupond, Jean 2020']);
   assert.deepEqual((await d.s.cited())[2].item, { id: PONTS.id, uris: PONTS.uris, itemData: { ...PONTS.itemData, author: [{ family: 'Dupond', given: 'Jean' }] } });
-  assert.equal((await d.s.preview([{ item: PONTS, page: '3' }, { item: CABLES, alone: true }])).replace(/\u00A0/g, ' '), '(Dupond, 2020, p. 3; 2019)');
+  assert.equal(said(await d.s.preview([{ item: PONTS, page: '3' }, { item: CABLES, alone: true }])), '(Dupond, 2020, p. 3; 2019)');
   const { list, missing } = await d.s.bibliography();
   assert.deepEqual([list.map(e => e.map(x => x.text).join('').slice(0, 14)), missing], [['Dupond, J. (20', 'Martin, J. (20', 'Roux, J. (2021'], 0]);
 }
@@ -251,17 +353,25 @@ const BOOK = () => [
   const r = await d.s.forExport(chaps);
   assert.deepEqual(seen(r), ['Introduction | Un début <[1]>.', 'Les ponts | Un fait <[2, p. 45]> puis un autre <[3]>. | Une fin{Voir <[1]> aussi.}.',
     'Bibliographie | [1]\tJ. Roux, Les piles. 2021. | [2]\tJ. Dupont, Les ponts. 2020. | [3]\tJ. Martin, Les câbles. 2019.', 'Annexe | Un tableau.']);
-  assert.deepEqual([r.zotero, r.said, JSON.stringify(chaps), d.log], [{ style: 'http://www.zotero.org/styles/ieee', locale: 'fr-FR', noteType: 0, bibl: '' }, '', before, []]);
+  assert.deepEqual([r.zotero, r.said, r.list, JSON.stringify(chaps), d.log], [{ style: 'http://www.zotero.org/styles/ieee', locale: 'fr-FR', noteType: 0, bibl: '' }, '', 'Bibliographie comprise.', before, []]);
   d.conf.style = 'notes';
   const n = await d.s.forExport(chaps);
   assert.deepEqual(seen(n).slice(0, 2), ['Introduction | Un début{<J. Roux, Les piles, 2021.>}.', 'Les ponts | Un fait{<J. Dupont, Les ponts, 2020, p. 45.>} puis un autre{<J. Martin, Les câbles, 2019.>}. | Une fin{Voir <J. Roux, Les piles, op. cit.> aussi.}.']);
   assert.deepEqual([n.zotero.noteType, JSON.stringify(chaps)], [1, before]);
+  // Une citation avant une virgule, après un point : le chapitre, jamais rouvert, passe en notes comme les autres
+  const shut = [chaps[0], { title: 'Les ponts', doc: doc(p('Selon Dupont et al. ', cite({ ...PONTS, 'suppress-author': true }, '(2020)'), ', les ponts tiennent.')) }];
+  const u = await d.s.forExport(shut);
+  assert.deepEqual([seen(u), u.said], [['Introduction | Un début{<J. Roux, Les piles, 2021.>}.', 'Les ponts | Selon Dupont et al.{<Les ponts, 2020.>}, les ponts tiennent.', 'Bibliographie | Dupont, J., Les ponts, 2020. | Roux, J., Les piles, 2021.'], '']);
+  // Au moindre doute, un chapitre part tel quel, et lui seul : on dit lequel
+  const odd = { type: 'doc', content: [p('Un mot.\u0002 Une fin ', cite(CABLES), '.')] };
+  const o = await d.s.forExport([shut[1], { title: 'Les câbles', doc: odd }]);
+  assert.deepEqual([o.chapters[1].doc, seen(o)[0], seen(o)[2], o.said], [odd, seen(u)[1], 'Bibliographie | Dupont, J., Les ponts, 2020. | Martin, J., Les câbles, 2019.', 'Les citations de « Les câbles » sont restées telles quelles : ouvrez ce texte, puis exportez de nouveau.']);
 
   // Ce qu'il y a à dire : quelque chose est déjà écrit sous « Bibliographie » ; une source n'a pas de fiche ; pas de moteur
   d.conf.style = 'apa-fr';
-  const mine = chaps.map(c => (c.title === 'Bibliographie' ? { ...c, doc: doc(p('Ma liste à moi.')) } : c));
+  const mine = chaps.map(c => (c.title === 'Bibliographie' ? { ...c, doc: doc(p('Ma liste à moi.'), p('DUPONT Jeanne, Les ponts, 2020.')) } : c));
   const k = await d.s.forExport(mine);
-  assert.deepEqual([k.said, seen(k)[2]], ['La bibliographie n\'a pas été ajoutée : « Bibliographie » contient déjà du texte.', 'Bibliographie | Ma liste à moi.']);
+  assert.deepEqual([k.said, k.list, seen(k)[2]], ['', 'Vos sources y suivent ce que vous avez écrit sous « Bibliographie ».', 'Bibliographie | Ma liste à moi. | DUPONT Jeanne, Les ponts, 2020. | Martin, J. (2019). Les câbles. | Roux, J. (2021). Les piles.']);
   assert.equal(seen(k)[0], 'Introduction | Un début <(Roux, 2021)>.');
   const poor = [{ title: 'Un', doc: doc(p('Sans fiche ', cite({ id: 1, uris: ['http://zotero.org/users/1/items/PERDUE23'] }, '(Perdu, 1999)'), ', avec ', cite(PONTS), '.')) }];
   const lost = await d.s.forExport(poor);
@@ -276,11 +386,13 @@ const BOOK = () => [
 
 /* ---------- le style d'un fichier Word importé ---------- */
 {
-  const d = desk(BOOK());
-  d.s.adopt({ style: 'http://www.zotero.org/styles/apa', locale: 'fr-FR' });
+  const word = { style: 'http://www.zotero.org/styles/apa', locale: 'fr-FR' };
+  const d = desk(BOOK(), { cite: { word } });
+  d.s.adopt(word);
   assert.equal(d.conf.style, undefined, 'ce n\'est pas l\'un des nôtres : les citations gardent leur forme');
+  assert.equal(d.s.wordStyle().id, 'apa-fr', 'mais il lui ressemble : à proposer');
   d.s.adopt({ style: 'http://www.zotero.org/styles/ieee', locale: 'fr-FR' });
-  assert.equal(d.conf.style, 'ieee');
+  assert.deepEqual([d.conf.style, d.s.wordStyle()], ['ieee', null], 'un style choisi, plus rien à proposer');
   d.s.adopt({ style: 'http://www.zotero.org/styles/nlm-citation-sequence', locale: 'fr-FR' });
   assert.equal(d.conf.style, 'ieee', 'celui que l\'on a choisi reste');
   assert.equal(await d.s.setStyle('inconnu'), false);

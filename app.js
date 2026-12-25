@@ -105,7 +105,7 @@ import {
 import { createPromo } from './promo.js';
 
 /* Version de l'application : la même que VERSION dans sw.js et que data-app-version dans index.html */
-const APP_VERSION = '6.4.0';
+const APP_VERSION = '6.5.0';
 const APP_URL = 'https://lejournaldebord.org/';
 
 /* Garde-fou de mise à jour (son jumeau est dans index.html) : ce script et la page doivent être de la même
@@ -8802,13 +8802,18 @@ function openDefi() {
 /** Confidentialité : lisible avant même d'avoir un compte ; les actions sur le compte n'apparaissent que connecté·e. */
 function openPrivacy() {
   document.getElementById('pvRights').classList.toggle('hidden', !currentUser);
-  openModal('privacyModal');
+  openAbove('privacyModal');
+}
+/** Une page à lire s'ouvre devant la fenêtre d'où l'on vient, et la rend en se fermant : la dernière de la page est au-dessus des autres. */
+function openAbove(id) {
+  document.body.append(document.getElementById(id));
+  openModal(id);
 }
 
 /** Mentions légales : qui publie, qui héberge ; lisibles sans compte, depuis l'accueil et le bas de chaque page. */
 function openLegal() {
   closeModal('privacyModal');
-  openModal('legalModal');
+  openAbove('legalModal');
 }
 
 /**

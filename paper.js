@@ -534,12 +534,19 @@ export function plain(node) {
 }
 
 const isCite = c => c.type === 'text' && has(c, 'cite');
-/** Le même paragraphe sans ses citations (celles de ses notes non plus) : ce que l'on a écrit soi-même. */
-const uncited = node => ({ ...node, content: ((node && node.content) || []).filter(c => !isCite(c)).map(c => (c.type === 'footnote' ? uncited(c) : c)) });
+/** Une citation, ou une note qui ne fait que citer : un autre style mettrait l'une à la place de l'autre. */
+const citing = c => isCite(c) || (c.type === 'footnote' && (c.content || []).some(isCite) && !(c.content || []).some(x => !isCite(x) && /[^\s;,.]/.test(x.text || '')));
+export const HOLE = '\u0001';   // là où elle était ; cleanDoc n'en laisse aucun dans un texte, une page HTML le garde
+/** Un paragraphe sans ses citations (celles de ses notes non plus) : ce que l'on a écrit soi-même. */
+const uncited = (node, which = citing) => ({ ...node, content: ((node && node.content) || []).map(c => (which(c) ? { type: 'text', text: HOLE } : c.content ? uncited(c, which) : c)) });
+/** Tout un texte sans ses citations, avec les mêmes blocs et les mêmes notes : pour en comparer deux versions (voir closed). */
+export const uncitedDoc = doc => uncited(doc, isCite);
+/** Dans le texte ou en note, une citation ne laisse qu'une espace, et aucune devant une ponctuation : ce sont les mêmes phrases. */
+export const closed = s => s.replace(/[^\S\n]*\u0001(?:[^\S\n]|\u0001)*([,.;:!?…)\]}»”]?)/g, (m, end) => end || ' ');
 
 /** Le nom que porte un titre : ses mots, sans la citation qui le suit. C'est lui que l'on compare au plan. */
 export function titleOf(node) {
-  return ((node && node.content) || []).some(isCite) ? plain(uncited(node))[0].replace(/\s+/g, ' ').trim() : plain(node)[0].trim();
+  return ((node && node.content) || []).some(isCite) ? closed(plain(uncited(node))[0]).replace(/\s+/g, ' ').trim() : plain(node)[0].trim();
 }
 /** Le contenu d'un titre que l'on renomme : le nouveau nom, puis les citations et les notes qu'il avait. */
 export function retitled(node, title) {
@@ -844,8 +851,8 @@ export function printsOf(doc) {
   for (const p of paras(doc)) {
     if (p.bib) continue;
     const [text, nts] = plain(uncited(p.node));
-    pr.add(text, 0);
-    for (const t of nts) pr.add(t, 0);
+    pr.add(closed(text), 0);
+    for (const t of nts) pr.add(closed(t), 0);
   }
   return pr.done();
 }
@@ -979,7 +986,8 @@ export function toMarkdown(book) {
 
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-function htmlInline(node, notes) {
+/** Le texte d'un paragraphe ou d'une note, avec sa mise en forme. notes : la liste où vont celles qu'on y rencontre, ou null. */
+export function htmlInline(node, notes) {
   let out = '';
   for (const c of (node && node.content) || []) {
     if (c.type === 'hard_break') { out += '<br>'; continue; }

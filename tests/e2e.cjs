@@ -1833,7 +1833,10 @@ async function begin(page, type, way) {
     await page.waitForTimeout(400);
     await sendDocx(page, 'chapitre-methodo.docx', 'chapitre-5-resultats.docx');
     await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Déjà à jour/.test(t.textContent)), null, { timeout: 15000 });
-    // « Changer de document » : la liste, avec de quoi revoir ou oublier
+    // « Suivre mon document », dans le menu, et « Changer de document », près du plan : la liste, avec de quoi revoir ou oublier
+    await page.click('.side-item:has-text("Suivre mon document")');
+    await page.waitForSelector('#linkedBox:not(.hidden)');
+    await page.keyboard.press('Escape');
     await page.click('#wordChange');
     await page.waitForSelector('#linkedBox:not(.hidden)');
     assert.match(await page.textContent('#linkedList'), /chapitre-5-resultats\.docx.*fichier · synchro : aujourd'hui · 8 p\./s);
@@ -7431,6 +7434,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
   const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2' };
   /** Renvoie de quoi passer de l'une à l'autre : version(true) la 6.4.0, version(false) celle d'ici, au prochain chargement. */
   const serve640 = async (ctx, on = true) => {
+    await ctx.addInitScript(() => localStorage.setItem('jdb_whatsnew', '12'));      // déjà lu : cette version-là l'ouvrait d'elle-même
     await ctx.route(u => u.href.startsWith(BASE), route => {
       if (!on) return route.fallback();
       const name = decodeURIComponent(new URL(route.request().url()).pathname.slice(1)) || 'index.html';
@@ -8585,6 +8589,83 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('Citations : un serveur qui se tait ou qui tarde n\'empêche pas la mise en forme ; les numéros se corrigent quand les autres textes arrivent', async () => {
+    // Le Wi-Fi est là, le serveur ne répond pas : un texte attend d'être envoyé, on rouvre le site, on cite, on change de style
+    const uid = 'u_cite26';
+    const { ctx, page } = await citePage(uid, { plan: styled('ieee'), before: ctx => ctx.addInitScript(() => { if (sessionStorage.getItem('muet')) window.__fbHang = true; }) });
+    await until(async () => /\[1, p\. 45\]/.test((await cLines(page))[0]), 'les numéros');
+    await page.evaluate(() => { sessionStorage.setItem('muet', '1'); window.__fbHang = true; });
+    await typeAtEnd(page, ' Un mot.');
+    await edSave(page);
+    await page.waitForTimeout(500);
+    await page.reload();
+    await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading)', { timeout: 20000 });
+    await openEditor(page);
+    await page.waitForSelector('#viewWrite .wr-text[contenteditable="true"]', { timeout: 20000 });
+    const from = Date.now();
+    await edSelect(page, 0, 'suite');
+    assert.equal(await src(page, 'insert', [ref('NEUF2345', 'Neuve', 2024, 'Du neuf')]), true);
+    assert.match((await cLines(page))[0], /suite \{\[2\]\}/);
+    assert.equal(await src(page, 'setStyle', 'apa-fr'), true);
+    assert.match((await cLines(page))[0], /suite \{\(Neuve, 2024\)\}/);
+    assert.ok(Date.now() - from < 8000, `${Date.now() - from} ms`);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+
+    // Un compte lent à répondre : le texte ouvert prend ses numéros sans l'attendre, puis les bons
+    const plan = styled('ieee');
+    plan.writer.own.c2 = true;
+    const seen = 'u_cite27';
+    const store = { [`users/${seen}/texts/c1`]: inCloud(SECOND(), { title: 'Introduction' }), [`users/${seen}/texts/c2`]: inCloud(CITED(), { title: 'Revue de la littérature' }) };
+    const b = await citePage(seen, { doc: null, plan, store, open: false, config: { listDelay: 7000 } });
+    await edOpen(b.page, 'Revue de la littérature');
+    await edReady(b.page);
+    await until(async () => /\[1, p\. 45\]/.test((await cLines(b.page))[0]), 'des numéros tout de suite', 6500);
+    await until(async () => /\[2, p\. 45\]/.test((await cLines(b.page))[0]), 'puis ceux du livre entier', 9000);
+    assert.deepEqual(b.page._errors, []);
+    await b.ctx.close();
+  });
+
+  await test('Citations : dans « Versions », seul ce qui manque est en couleur, pas ce que le style a réécrit', async () => {
+    const uid = 'u_cite28';
+    const { ctx, page } = await citePage(uid, { plan: styled('ieee'), doc: { type: 'doc', content: [cP('Un début.'), cP('Un paragraphe de trop.'), ...CITED().content.slice(0, 3), cP('Une remarque', { type: 'footnote', content: cP('Elle est à moi.').content }, '.'), cP('La fin.')] } });
+    await until(async () => /\[1, p\. 45\]/.test((await cLines(page))[2]), 'les numéros');
+    const lost = async () => {
+      await edVersions(page);
+      await page.click('#wrVerList .wr-ver >> nth=-1');
+      await page.waitForSelector('#wrVerView:not(.hidden)');
+      const said = (await page.$$eval('#wrVerBody .is-lost', els => els.map(e => e.textContent.trim()))).map(s => s.replace(/\u00A0/g, ' '));
+      assert.equal(await page.isVisible('#wrVerLost'), said.length > 0);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('#wrVerModal', { state: 'hidden' });
+      return said;
+    };
+    await typeAtEnd(page, '');
+    await page.keyboard.press('Enter');
+    await page.keyboard.insertText('Un mot.');
+    await edSave(page);
+    // Une source citée dès le début renumérote les suivantes ; un autre style réécrit tout, et met les citations en notes
+    await edSelect(page, 0, 'début', true);
+    await src(page, 'insert', [ref('NEUF2345', 'Neuve', 2024, 'Du neuf')]);
+    await edSave(page);
+    assert.match((await cLines(page)).join(' '), /\[1\].*\[2, p\. 45\]/);
+    assert.deepEqual(await lost(), [], 'rien ne manque');
+    await src(page, 'setStyle', 'notes');
+    await edSave(page);
+    assert.deepEqual(await lost(), [], 'ni après un changement de style');
+    // Ce que l'on enlève soi-même se voit : un paragraphe, une note que l'on avait écrite
+    await page.click('#wrEditor .wr-text > p >> nth=1', { clickCount: 3 });
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Backspace');
+    await edSave(page);
+    await page.click('#wrEditor .wr-text > p >> nth=4', { clickCount: 3 });
+    await page.keyboard.type('Autre chose.');
+    await edSave(page);
+    assert.deepEqual(await lost(), ['Un paragraphe de trop.', 'Une remarque2.', 'Elle est à moi. ↩']);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Citations : exporter tout le livre dans le style choisi, sans rouvrir ses chapitres, avec sa bibliographie ; sans réseau, tel quel', async () => {
     const uid = 'u_cite23';
     const intro = CITED();
@@ -8603,6 +8684,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
       await edMenu(page, 'Exporter');
       await page.waitForSelector('#wrExpModal:not(.hidden)');
+      await until(async () => /, bibliographie et numéros/.test(await page.textContent('#wrExpWord')), 'la fenêtre dit que la bibliographie en est');
       await page.check('#wrExpModal input[name="wrExpScope"][value="all"]');
       const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#wrExpModal .wr-menu button:has-text("Word")')]);
       const zip = await openZip(fs.readFileSync(await dl.path()));
@@ -8618,7 +8700,19 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     // Dans Word, Zotero y retrouve ses champs, la bibliographie et le style : il pourra les actualiser
     assert.deepEqual(a.fields.map(f => f.code.split(' ')[1]), ['ZOTERO_ITEM', 'ZOTERO_ITEM', 'ZOTERO_ITEM', 'ZOTERO_ITEM', 'ZOTERO_ITEM', 'ZOTERO_BIBL']);
     assert.match(a.prefs, /<style id="http:\/\/www\.zotero\.org\/styles\/ieee" locale="fr-FR"/);
-    assert.deepEqual((await toasts(page)).map(t => t.replace(/« .* »/, '…')), ['… est dans vos téléchargements.']);
+    assert.deepEqual((await toasts(page)).map(t => t.replace(/« .* »/, '…')), ['… est dans vos téléchargements. Bibliographie comprise.']);
+    // Un texte qui ne cite rien : la fenêtre ne promet pas de bibliographie, sauf si l'on exporte tout
+    await page.evaluate(() => window.writeDo('open', 4));
+    await until(async () => /questionnaire/.test((await cLines(page))[0]), 'les annexes');
+    await edMenu(page, 'Exporter');
+    await page.waitForSelector('#wrExpModal:not(.hidden)');
+    await page.waitForTimeout(300);
+    const says = () => page.textContent('#wrExpWord');
+    assert.equal(await says(), 'Images, tableaux, notes de bas de page et numéros de page compris');
+    await page.check('#wrExpModal input[name="wrExpScope"][value="all"]');
+    assert.equal(await says(), 'Images, tableaux, notes de bas de page, bibliographie et numéros de page compris');
+    await page.evaluate(() => { window.closeModal('wrExpModal'); window.writeDo('open', 0); });
+    await until(async () => /Un fait établi/.test((await cLines(page))[0]), 'l\'introduction');
 
     // Un style à notes, choisi à l'instant : même les chapitres que l'on n'a pas rouverts passent en notes dans le fichier, et eux ne changent pas
     await src(page, 'setStyle', 'notes');
@@ -8801,6 +8895,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     for (const t0 = Date.now(); Date.now() - t0 < 5000 && await now() !== text;) await page.waitForTimeout(100);
     assert.equal(await now(), text);
   };
+  const zEmpty = 'Votre bibliothèque est encore vide sur zotero.org. Sur votre ordinateur, dans les Paramètres de Zotero, ouvrez « Compte » (ou « Synchronisation ») et connectez-vous : vos sources arriveront ici.';
   const zFocus = page => page.evaluate(() => { const a = document.activeElement; return a.id || a.className; });
   /** La citation du n-ième bloc, une fois mise en forme. */
   const zLine = async (page, i, text) => {
@@ -8833,8 +8928,11 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const openIt = async () => { await tap('#wrTools [data-tool="insert"]'); await tap('#wrPop .wr-item >> nth=0'); await page.waitForSelector('#wrCiteModal:not(.hidden)'); };
     const loaded = () => page.evaluate(() => performance.getEntriesByType('resource').map(r => new URL(r.name).pathname.slice(1)).filter(n => /^(citer|sources|zotero|bib)\.js$/.test(n)));
 
-    // Avant de l'ouvrir, rien n'est chargé, et rien ne part vers zotero.org
+    // Avant de l'ouvrir, rien n'est chargé, et rien ne part vers zotero.org ; un texte qui ne cite pas n'a pas de réglages de citations
     assert.deepEqual([await loaded(), api.requests.length], [[], 0]);
+    await page.tap('#wrTop [data-tool="page"]');
+    assert.deepEqual([await page.isVisible('#wrPop >> text=Mise en page'), await page.isVisible('#wrPop >> text=Citations et bibliographie')], [true, false]);
+    await page.keyboard.press('Escape');
     await edSelect(page, 0, 'tiennent');
     await page.tap('#wrTools [data-tool="insert"]');
     assert.equal(await page.$eval('#wrPop .wr-item', el => el.innerText.trim()), 'Citer une source');
@@ -8853,9 +8951,27 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual(await page.$$eval('#wrCiteModal .wr-steps a', els => els.map(a => [a.innerText, a.href, a.target, a.rel])), [
       ['Me connecter à zotero.org', 'https://www.zotero.org/user/login', '_blank', 'noopener noreferrer'],
       ['Créer ma clé', 'https://www.zotero.org/settings/keys/new?name=Le+Journal+de+Bord&library_access=1&notes_access=0&write_access=0&all_groups=none', '_blank', 'noopener noreferrer']], 'la page de la clé, déjà remplie : lire, et rien d\'autre');
+    assert.match(await zSays(page), /Vous n'avez pas Zotero \? Choisissez « Note » dans la barre et écrivez la référence vous-même\..*sur votre ordinateur, dans les Paramètres de Zotero, ouvrez « Compte » \(ou « Synchronisation »\) et connectez-vous\./);
 
     // Une clé mal copiée, une clé refusée : on dit quoi faire, au même endroit
     const wrong = async () => flat(await page.textContent('#wrCiteErr'));
+    const paste = async said => { await page.tap('#wrCiteModal >> text="Coller"'); await until(async () => await wrong() === said, said); assert.equal(await zFocus(page), 'wrCiteKey'); };
+    await page.tap('#wrCiteModal >> text=Relier Zotero');
+    assert.deepEqual([await wrong(), await zFocus(page)], ['Collez d\'abord votre clé : étapes 1 et 2.', 'wrCiteKey'], 'rien n\'est collé : par où commencer');
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    assert.equal(await wrong(), '', 'de retour de zotero.org, plus de reproche');
+    await page.evaluate(() => navigator.clipboard.writeText(' '));
+    await paste('Rien n\'a été copié. Copiez d\'abord votre clé : étape 2.');
+    await ctx.clearPermissions();
+    await paste('Appuyez longuement dans le champ, puis choisissez « Coller ».');
+    await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(BASE).origin });
+    // On lit la page de confidentialité, on la ferme : la fenêtre est toujours là, au même point
+    await page.tap('#wrCiteModal >> text=Confidentialité');
+    await page.waitForSelector('#privacyModal:not(.hidden)');
+    assert.equal(await page.evaluate(() => { const r = document.querySelector('#pvZotero dt').getBoundingClientRect(); return document.elementFromPoint(r.left + 20, r.top + r.height / 2).textContent; }), 'Zotero (facultatif)', 'par-dessus');
+    await page.tap('#privacyModal .modal-x');
+    assert.deepEqual([await page.isVisible('#privacyModal'), await page.getAttribute('#wrCiteModal', 'data-at')], [false, 'link']);
+    assert.equal(api.requests.length, 0);
     await page.fill('#wrCiteKey', 'Essai');
     await page.tap('#wrCiteModal >> text=Relier Zotero');
     await until(async () => await wrong() === 'Cette clé n\'a pas la bonne forme. Copiez-la de nouveau, en entier.', 'clé mal copiée');
@@ -8872,12 +8988,13 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       'APA (Dupont, 2020, p. 45) psychologie, gestion, sciences sociales', 'ISO 690 (Dupont 2020, p. 45)',
       'Notes en bas de page J. Dupont, La relecture des mémoires, Lyon, Éditions du Lac, 2020, p. 45. Puis : Ibid. histoire, lettres, droit',
       'Numéros [1] informatique, ingénierie', 'Numéros (1) santé (Vancouver)']);
+    assert.match(await zSays(page), /^Comment voulez-vous vos citations \? Zotero est relié\. Votre école/);
     await still(page, '65-03-style-mobile.png');
     await zFits(page, 'style');
     await tap('#wrCiteModal >> text=Je ne sais pas');
     await zAt(page, 'find');
     assert.equal(await zFocus(page), 'wrCiteQ', 'le clavier est prêt');
-    await until(async () => await zTell(page) === 'C\'est prêt : 242 références.', 'lecture finie');
+    await until(async () => await zTell(page) === 'C\'est prêt : 242 sources.', 'lecture finie');
     assert.deepEqual(await zRows(page, 3), ['[Derniers ajouts]', 'Dupont, Jeanne · 2020 | Les ponts du lac | Livre · Éditions du Lac', 'Évrard, Nadia et Martin, Paul · 2019 | Une histoire des câbles et de ceux qui les tendent, des premiers essais de la vallée aux grands chantiers d\'aujourd\'hui | Article · Revue des méthodes']);
     await until(async () => ((await docOf(page, uid)).writer.cite || {}).style === 'apa-fr', '« Je ne sais pas » : APA');
     api.slow = 0;
@@ -8962,6 +9079,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
   await test('Citer au clavier : Ctrl+Alt+C, Entrée, la page, Entrée ; Entrée sur une citation la modifie ; dans une note aussi', async () => {
     const uid = 'u_citer2';
     const api = zLibrary(12);
+    api.add({ type: 'manuscript', title: 'Registre des délibérations', archive: 'Archives départementales', archive_location: '3 E 412', issued: { 'date-parts': [[1742]] } });
     const doc = { type: 'doc', content: [cP('Les ponts tiennent.'), cP('Une remarque', { type: 'footnote', content: [{ type: 'text', text: 'Voir ailleurs' }] }, ' en passant.')] };
     const { ctx, page } = await citePage(uid, { doc, plan: styled('apa-fr'), before: ctx => api.on(ctx), viewport: { width: 1366, height: 768 } });
     const picked = () => page.locator('#wr .wr-cite.ProseMirror-selectednode').allTextContents();
@@ -8992,7 +9110,8 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await zAt(page, 'find');
     await until(async () => (await zRows(page)).length > 4, 'liste');
     const on = () => page.evaluate(() => [...document.querySelectorAll('#wrCiteList .wr-src')].indexOf(document.activeElement));
-    for (const [key, at] of [['ArrowDown', 0], ['ArrowDown', 1], ['ArrowUp', 0], ['ArrowUp', -1]]) { await page.keyboard.press(key); assert.equal(await on(), at, key); }
+    // Entrée prend déjà la première : la flèche va à la deuxième
+    for (const [key, at] of [['ArrowDown', 1], ['ArrowDown', 2], ['ArrowUp', 1], ['ArrowUp', 0], ['ArrowUp', -1]]) { await page.keyboard.press(key); assert.equal(await on(), at, key); }
     assert.equal(await zFocus(page), 'wrCiteQ');
     await page.keyboard.press('Escape');
     assert.equal(await page.isVisible('#wrCiteModal'), false);
@@ -9004,38 +9123,67 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.keyboard.press('Enter');
     await zAt(page, 'place');
     assert.equal(await page.inputValue('#wrCiteP0'), '45');
-    await page.keyboard.press('Control+a');
-    await page.keyboard.type('46');
+    await page.keyboard.type('46');                         // la nouvelle page prend la place de l'ancienne
+    assert.equal(await page.inputValue('#wrCiteP0'), '46');
     await page.keyboard.press('Enter');
     await zLine(page, 0, 'Les ponts tiennent {(Dupont, 2020, p. 46)} encore un peu.');
     assert.deepEqual(await picked(), ['(Dupont, 2020, p. 46)'], 'elle reste choisie');
 
-    // Dans une note que l'on a écrite : la citation y va, « Modifier la source » apparaît, et la note reste ouverte
+    // Dans une note que l'on a écrite : « Citer une source » y mène, la citation va à la suite, et la note reste ouverte
     await page.click('#wrEditor .wr-fnref');
     await page.waitForSelector('.wr-fnedit.ProseMirror-focused');
-    const source = () => page.isVisible('.wr-fnsrc');
-    assert.equal(await source(), false, 'aucune source dans cette note');
-    await page.keyboard.press('End');
-    await page.keyboard.press('Control+Alt+c');
+    const source = async () => ((await page.isVisible('.wr-fnsrc')) ? page.textContent('.wr-fnsrc') : '');
+    assert.equal(await source(), 'Citer une source');
+    await page.click('.wr-fnsrc');
     await zAt(page, 'find');
     await page.keyboard.type('evrard martin');
     await until(async () => (await zRows(page)).length === 1, 'trouvée');
     await page.keyboard.press('Enter');
     await page.keyboard.press('Enter');
     await zLine(page, 1, 'Une remarque<Voir ailleurs {(Évrard et Martin, 2019)}> en passant.');
-    assert.deepEqual([await source(), await page.isVisible('.wr-fnedit')], [true, true]);
+    assert.deepEqual([await source(), await page.isVisible('.wr-fnedit')], ['Modifier la citation', true]);
     await still(page, '65-12-note-ordinateur.png');
     await page.click('.wr-fnsrc');
     await zAt(page, 'place');
     await page.keyboard.type('12');
     await page.keyboard.press('Enter');
     await zLine(page, 1, 'Une remarque<Voir ailleurs {(Évrard et Martin, 2019, p. 12)}> en passant.');
+    // Une seconde citation dans la même note : on ne sait plus laquelle, rien n'est proposé
+    await page.focus('.wr-fnedit');
+    await page.keyboard.press('End');
+    await page.keyboard.press('Control+Alt+c');
+    await zAt(page, 'find');
+    await until(async () => (await zRows(page)).length > 4, 'liste');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await until(async () => (await page.$$('.wr-fnedit .wr-cite')).length === 2, 'deux citations');
+    await page.keyboard.press('End');
+    assert.equal(await source(), '');
+    await page.keyboard.press('Control+z');
     // Retirée : la note reste, avec ce qu'on y avait écrit
+    await until(async () => await source() === 'Modifier la citation', 'une seule de nouveau');
     await page.click('.wr-fnsrc');
     await zAt(page, 'place');
     await page.click('#wrCiteModal >> text=Retirer');
     assert.equal((await cLines(page))[1], 'Une remarque<Voir ailleurs> en passant.');
-    assert.equal(await source(), false);
+    assert.equal(await source(), 'Citer une source');
+
+    // Une pièce d'archives en note : le style laisse de côté le dépôt et la cote, la fenêtre le dit la première fois
+    await page.keyboard.press('Escape');
+    await src(page, 'setStyle', 'notes');
+    for (const told of [true, false]) {
+      await edSelect(page, 0, 'peu', true);
+      await page.keyboard.press('Control+Alt+c');
+      await zAt(page, 'find');
+      await page.keyboard.type('registre');
+      await until(async () => (await zRows(page)).length === 1, 'trouvée');
+      await page.keyboard.press('Enter');
+      await zAt(page, 'place');
+      assert.equal(/Ce style n'écrit ni le dépôt ni la cote : dans la note, mettez-les devant la citation \(Archives départementales, 3 E 412\)\./.test(await zSays(page)), told);
+      if (told) { await zSee(page, 'En note : Registre des délibérations, 1742.'); await still(page, '65-13-archives.png'); }
+      await page.keyboard.press('Enter');
+      await until(async () => !(await page.isVisible('#wrCiteModal')), 'insérée');
+    }
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });
@@ -9049,6 +9197,13 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const { ctx, page } = await citePage(uid, { doc, before: ctx => api.on(ctx), viewport: { width: 390, height: 844 }, touch: true });
     const openIt = async () => { await page.tap('#wrTools [data-tool="insert"]'); await page.tap('#wrPop .wr-t-cite'); await page.waitForSelector('#wrCiteModal:not(.hidden)'); };
     const pick = n => page.tap(`#wrEditor .wr-cite >> nth=${n}`);
+
+    // Le menu du texte mène aux réglages de ses citations : ici, aucun style n'est encore choisi
+    await page.tap('#wrTop [data-tool="page"]');
+    await still(page, '65-36-menu-mobile.png');
+    await page.tap('#wrPop >> text=Citations et bibliographie');
+    await zAt(page, 'style');
+    await page.tap('#wrCiteModal .modal-x');
 
     // Rien n'est relié, aucun style : « Modifier » demande le style une fois, puis montre la citation
     await pick(0);
@@ -9094,7 +9249,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     // Les réglages : un autre style, et tout le texte suit ; la bibliographie telle qu'elle sera exportée
     await page.tap('#wrCiteModal >> text=Réglages');
     await zAt(page, 'more');
-    assert.equal(await zSays(page), 'Retour Réglages des citations Changer de style ISO 690 : (Dupont 2020, p. 45) Voir la bibliographie Elle est ajoutée quand vous exportez Oublier Zotero Relié au compte lectrice_essai : 14 références Confidentialité et crédits');
+    assert.equal(await zSays(page), 'Retour Citations et bibliographie Changer de style ISO 690 : (Dupont 2020, p. 45) Voir la bibliographie Elle est ajoutée quand vous exportez Oublier Zotero Relié au compte lectrice_essai : 14 sources Confidentialité et crédits');
     await still(page, '65-32-reglages-mobile.png');
     await zFits(page, 'réglages');
     await page.tap('#wrCiteModal >> text=Changer de style');
@@ -9121,9 +9276,10 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await zLine(page, 1, 'Deux d\'affilée {(2)} {(3)}{(4)}.');           // une source de plus : les numéros suivent
 
     // Oublier Zotero : on le confirme, les citations restent, et l'on revient au point de départ
-    await openIt();
-    await zAt(page, 'find');
-    await page.tap('#wrCiteModal >> text=Réglages');
+    await page.tap('#wrTop [data-tool="page"]');
+    await page.tap('#wrPop >> text=Citations et bibliographie');
+    await zAt(page, 'more');
+    assert.equal(await page.isVisible('#wrCiteBack'), false, 'rien où revenir : on vient du menu');
     await page.tap('#wrCiteModal >> text=Oublier Zotero');
     await toastSeen(page, /Zotero est oublié\. Pour couper tout à fait le lien, supprimez aussi la clé sur zotero\.org\./);
     assert.match(page._dialogs.join(), /Oublier Zotero \?.*Vos citations restent dans vos textes\./s);
@@ -9137,7 +9293,6 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.tap('#wrCiteModal >> text=Réglages');
     await page.tap('#wrCiteModal >> text=Confidentialité et crédits');
     await page.waitForSelector('#privacyModal:not(.hidden)');
-    assert.equal(await page.isVisible('#wrCiteModal'), false);
     const seen = await page.evaluate(() => { const r = document.querySelector('#pvZotero dt').getBoundingClientRect(); return document.elementFromPoint(r.left + 20, r.top + r.height / 2).textContent; });
     assert.equal(seen, 'Zotero (facultatif)', 'la fenêtre s\'ouvre à cet endroit');
     for (const width of [320, 390]) {
@@ -9148,6 +9303,13 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       await still(page, `65-35-credits-${width}.png`);
       assert.equal(await page.evaluate(() => { const m = document.querySelector('#privacyModal .modal'); return m.scrollWidth <= m.clientWidth; }), true, `rien ne dépasse à ${width}`);
     }
+    // Les mentions légales s'ouvrent depuis là ; Échap ferme ce qui est devant, et rien d'autre
+    await page.tap('#privacyModal >> text=Mentions légales');
+    await page.waitForSelector('#legalModal:not(.hidden)');
+    await page.keyboard.press('Escape');
+    assert.deepEqual([await page.isVisible('#legalModal'), await page.isVisible('#privacyModal'), await page.getAttribute('#wrCiteModal', 'data-at')], [false, false, 'more']);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.isVisible('#wrCiteModal'), false);
     assert.equal(api.requests.length, n, 'plus rien ne part');
     assert.deepEqual(page._errors, []);
     await ctx.close();
@@ -9290,6 +9452,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await b.page.keyboard.type(' mot');
     assert.equal(flat((await cLines(b.page))[0]), 'Un autre mot<{J. Martin, Les câbles, 2019.}>.', 'ce que l\'on tape ne remplace rien');
     await still(b.page, '65-61-notes.png');
+    await until(async () => /<em>Les câbles<\/em>/.test(await b.page.$eval('.wr-pn, #wrNotes', el => el.innerHTML).catch(() => '')), 'au bas de la feuille aussi, le titre est en italique');
     assert.deepEqual(b.page._errors, []);
     await b.ctx.close();
   });
@@ -9308,7 +9471,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await zAt(page, 'link');
     await page.fill('#wrCiteKey', api.key);
     await zAt(page, 'find');
-    await tells('Rien sur zotero.org pour l\'instant. Si vos références sont dans le logiciel Zotero, activez sa synchronisation, puis revenez ici.');
+    await until(async () => (await zRows(page)).join() === `[${zEmpty}]`, 'bibliothèque vide');
     await still(page, '65-50-vide-ordinateur.png');
     await shut();
 
@@ -9323,7 +9486,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await until(async () => /Rien trouvé dans ce qui est lu pour l'instant\./.test(await zSays(page)), 'dit que tout n\'est pas lu');
     await shut();
     await openIt();
-    await tells('C\'est prêt : 261 références.');
+    await tells('C\'est prêt : 261 sources.');
     await page.keyboard.type('dupont lac');
     await until(async () => (await zRows(page)).length === 1, 'trouvée');
     await page.keyboard.press('Enter');
@@ -9350,10 +9513,13 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await openIt();
     await tells('Zotero refuse cette clé. Créez-en une nouvelle.');
     await still(page, '65-51-refusee-ordinateur.png');
-    assert.equal(await page.isVisible('#wrCiteList >> text=Relier Zotero'), true);
+    assert.equal((await zRows(page))[0], '[Relier Zotero]', 'juste sous le message, avant la liste');
     await page.fill('#wrCiteQ', 'ponts lac');
-    await until(async () => ((await zRows(page))[0] || '').startsWith('Dupont, Jeanne · 2021'), 'la copie sert encore');
-    await page.click('#wrCiteList >> text=Relier Zotero');
+    await until(async () => ((await zRows(page))[1] || '').startsWith('Dupont, Jeanne · 2021'), 'la copie sert encore');
+    await page.click('#wrCiteModal >> text=Réglages');
+    await zAt(page, 'more');
+    assert.match(await zSays(page), /Relier Zotero Zotero refuse cette clé\. Créez-en une nouvelle\. Oublier Zotero/);
+    await page.click('#wrCiteModal .wr-menu >> text=Relier Zotero');
     await zAt(page, 'link');
     await page.fill('#wrCiteKey', api.key);
     await zAt(page, 'find');
@@ -9369,8 +9535,47 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.evaluate(([u, d]) => window.__fbStore.remoteSet(`users/${u}/texts/c1`, d, false), [uid, { ...inCloud({ type: 'doc', content: [cP('Tout autre chose.')] }), rev: mine.rev + 1, dev: 'telephone', at: Date.now(), vers: mine.vers, was: `${mine.dev}:${mine.rev}` }]);
     await zLine(page, 0, 'Tout autre chose.');
     await page.click('#wrCiteForm [type="submit"]');
-    await toastSeen(page, /Touchez de nouveau la citation, puis/);
+    await toastSeen(page, /Choisissez de nouveau la citation, puis/);
     assert.deepEqual(await cLines(page), ['Tout autre chose.']);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Citer, la première fois avec une bibliothèque vide : on le dit d\'abord, et les sources arrivent d\'elles-mêmes', async () => {
+    const api = createZoteroApi({ items: 0 });
+    // Le texte vient d'un Word en APA : une autre que la nôtre, on la propose sans l'appliquer
+    const plan = { writer: { ...styled('').writer, cite: { word: { style: 'http://www.zotero.org/styles/apa', locale: 'fr-FR', noteType: 0, bibl: '' } } } };
+    const { ctx, page } = await citePage('u_citer10', { doc: { type: 'doc', content: [cP('Les ponts tiennent.')] }, plan, before: async (ctx, page) => { await api.on(ctx); await page.clock.install(); }, viewport: { width: 390, height: 844 }, touch: true });
+    await edSelect(page, 0, 'tiennent', true);
+    await page.tap('#wrTools [data-tool="insert"]');
+    await page.tap('#wrPop .wr-t-cite');
+    await zAt(page, 'link');
+    await page.fill('#wrCiteKey', api.key);
+    await zAt(page, 'find');                                // pas de question sur le style tant qu'il n'y a rien à citer
+    await until(async () => (await zRows(page)).join() === `[${zEmpty}]`, 'bibliothèque vide');
+    await still(page, '65-52-vide-mobile.png');
+    await zFits(page, 'vide');
+    // Zotero se synchronise pendant ce temps, sur l'ordinateur d'à côté
+    api.add({ type: 'book', title: 'Les ponts du lac', author: [{ family: 'Dupont', given: 'Jeanne' }], issued: { 'date-parts': [[2020]] } });
+    await page.clock.fastForward(12000);
+    await zAt(page, 'style');
+    assert.match(await zSays(page), /Zotero est relié\..*APA \(Dupont, 2020, p\. 45\) Celui de votre fichier Word psychologie.*Je ne sais pas : prendre APA$/);
+    assert.equal((await page.$$('#wrCiteModal .wr-looks b')).length, 1);
+    await still(page, '65-53-style-de-word-mobile.png');
+    await page.tap('#wrCiteModal .wr-looks b');
+    await zAt(page, 'find');
+    await until(async () => ((await zRows(page))[1] || '').startsWith('Dupont, Jeanne · 2020'), 'la source');
+    // Une source ajoutée à l'instant n'y est pas encore : elle arrive sans que l'on ferme la fenêtre
+    await page.keyboard.type('declin');
+    await until(async () => /^\[Rien trouvé\. Une source ajoutée à l'instant arrive ici/.test((await zRows(page))[0]), 'rien trouvé');
+    api.add({ type: 'book', title: 'Le Déclin', author: [{ family: 'Roux', given: 'Anne' }], issued: { 'date-parts': [[2002]] } });
+    await page.clock.fastForward(12000);
+    await until(async () => (await zRows(page)).join().startsWith('Roux, Anne · 2002'), 'arrivée toute seule');
+    // Trouvée : plus rien n'est demandé
+    const n = api.requests.length;
+    await page.clock.fastForward(60000);
+    await page.waitForTimeout(300);
+    assert.equal(api.requests.length, n);
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });
@@ -11773,6 +11978,9 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ask('Où sont mes textes', 'Voir mes textes');
     await page.waitForSelector('#viewWrite:not(.hidden) .lib-row');
     await help();
+    await ask('Comment citer mes sources', 'Ouvrir un texte');
+    await page.waitForSelector('#viewWrite:not(.hidden) .lib-row');
+    await help();
     await ask('À quoi servent les défis', 'Voir les défis');
     await page.waitForSelector('#viewAgenda:not(.hidden)');
     await help();
@@ -11938,7 +12146,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await shot('65-23-apres');
     await page.tap('#wrEditor .wr-fnref');
     await page.waitForSelector('#wrFnTray .wr-fnsrc');
-    await above('#wrFnTray .wr-fnsrc', '« Modifier la source »');
+    await above('#wrFnTray .wr-fnsrc', '« Modifier la citation »');
     assert.equal(await page.evaluate(() => { const r = document.querySelector('.wr-fnsrc').getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2).className; }), 'wr-fnsrc', 'rien ne la couvre');
     await shot('65-24-note');
     await page.tap('#wrFnTray .wr-fnsrc');
@@ -11948,6 +12156,20 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.tap('#wrCiteModal >> text=Enregistrer');
     await until(async () => flat((await cLines(page))[0]) === note(', p. 12'), 'la page');
     assert.match(await zFocus(page), /\bwr-fnedit\b/, 'on reste dans la note');
+    // Une seconde source : sa page, et l'aperçu s'il y a la place, restent au-dessus des boutons
+    await page.tap('#wrFnTray .wr-fnsrc');
+    await zAt(page, 'place');
+    await page.tap('#wrCiteModal >> text=Ajouter une autre source');
+    await zAt(page, 'find');
+    await page.keyboard.type('ponts lac');
+    await page.tap('#wrCiteList .wr-src');
+    await zAt(page, 'place');
+    await until(async () => /Dupont/.test(await page.textContent('#wrCiteSee')), 'aperçu des deux');
+    await page.waitForTimeout(500);
+    await shot('65-26-deux-sources');
+    assert.equal(await zFocus(page), 'wrCiteP1');
+    const foot = (await boxOf(page, '#wrCiteModal .modal-actions')).top;
+    for (const sel of ['#wrCiteP1', ...(width === 390 ? ['#wrCiteSee'] : [])]) { const b = await boxOf(page, sel); assert.ok(b.top >= 0 && b.bottom <= foot + 1, `${sel} : ${Math.round(b.top)} à ${Math.round(b.bottom)}, les boutons à ${Math.round(foot)}`); }
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });
@@ -12748,16 +12970,18 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual(page._errors, []);
     await ctx.close();
 
-    // Même départ, puis le document suivi depuis le tableau de bord : pas de chapitre vide non plus
+    // Même départ, mais on écrit dans Word : la fenêtre « Importer » mène au suivi de son document, sans chapitre vide non plus
     const w = await newPage(browser, { user: { uid: 'u_arr4', email: 'word@example.com' }, store: {} });
     await w.page.goto(BASE);
     await w.page.waitForSelector('.onboarding');
     await w.page.evaluate(() => { window.showOpenFilePicker = undefined; });
     await begin(w.page, 'Un mémoire', 'here');
     await edReady(w.page);
-    await w.page.click('.sidebar [data-view="these"]');
-    await w.page.waitForSelector('#viewThese:not(.hidden) .onboarding .ob-drop');
-    await w.page.click('.onboarding .ob-drop');
+    await edMenu(w.page, 'Importer un fichier');
+    assert.equal(await plain(w.page, '#wrImpDoc'), 'Vous continuez d\'écrire dans Word ou Google Docs ? Rien à importer : suivez votre document, et vos pages se comptent toutes seules.');
+    await w.page.click('#wrImpDoc button');
+    await w.page.waitForSelector('#docxModal:not(.hidden) #docxStep1');
+    assert.equal(await modalsOpen(w.page), 1, 'une fenêtre à la fois');
     await sendDocx(w.page, 'these.docx');
     await w.page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
     assert.equal(await w.page.inputValue('#docxTotal'), '100', 'douze pages écrites, un mémoire de cent pages : le total le plus plausible');

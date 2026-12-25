@@ -97,7 +97,12 @@ export class FootnoteView {
       b.addEventListener('click', run);
       return b;
     };
-    this.source = button(box, 'Modifier la source', () => this.env.cite(true));
+    this.source = button(box, '', () => {
+      const { state } = this.inner;
+      const edit = !!citeAt(state);
+      if (!edit && !state.selection.to) this.inner.dispatch(state.tr.setSelection(TextSelection.atEnd(state.doc)));        // la note vient de s'ouvrir : la source va à la suite de ce qu'elle dit
+      this.env.cite(edit);
+    });
     this.source.className = 'wr-fnsrc';
     this.sourced();
     button(foot, 'Supprimer la note', () => this.drop());
@@ -117,8 +122,15 @@ export class FootnoteView {
       if (openNote === this && !document.querySelector('.modal-overlay:not(.hidden)')) enterNote();        // une fenêtre s'est ouverte entre-temps : on y écrit déjà
     });
   }
-  /** « Modifier la source » n'est là que s'il y en a une, et que l'on sait laquelle : la citation choisie, ou la seule de la note. */
-  sourced() { this.source.hidden = !citeAt(this.inner.state); }
+  /** En haut de la note : « Modifier la citation » choisie, ou la seule qu'elle contient ; « Citer une source » si elle n'en a pas ; rien si l'on ne sait pas laquelle. */
+  sourced() {
+    const { state } = this.inner;
+    const one = !!citeAt(state);
+    let some = false;
+    state.doc.forEach(n => { some = some || n.type === N.citation; });
+    this.source.textContent = one ? 'Modifier la citation' : 'Citer une source';
+    this.source.hidden = some && !one;
+  }
   drop() {
     const pos = this.getPos();
     this.outer.dispatch(this.outer.state.tr.delete(pos, pos + this.node.nodeSize));

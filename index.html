@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr" data-app-version="6.4.0">
+<html lang="fr" data-app-version="6.5.0">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
@@ -340,6 +340,7 @@
 
     <div class="menu-group">
       <button type="button" class="side-item" onclick="menuDo('openReport')"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg><span>Mon bilan</span></button>
+      <button type="button" class="side-item" onclick="menuDo('openDocxModal')"><svg class="ic" aria-hidden="true"><use href="#i-sync"/></svg><span>Suivre mon document</span></button>
       <button type="button" class="side-item" onclick="menuDo('openShareModal')"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg><span>Partager mon avancée</span></button>
       <button type="button" class="side-item" onclick="menuDo('openProjects')"><svg class="ic" aria-hidden="true"><use href="#i-stack"/></svg><span>Mes projets</span></button>
       <button type="button" class="side-item" onclick="menuDo('openMethods')"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg><span>Méthodes d'écriture</span></button>
@@ -1243,6 +1244,12 @@
         <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('write')">Voir mes textes</button></p>
       </details>
       <details class="help-q">
+        <summary>Comment citer mes sources&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
+        <p>Ouvrez votre texte, puis choisissez «&nbsp;Insérer&nbsp;» et «&nbsp;Citer une source&nbsp;». Le Journal prend vos sources dans Zotero, un logiciel gratuit, et prépare la bibliographie.</p>
+        <p>Sans Zotero, choisissez «&nbsp;Note&nbsp;» et écrivez la référence vous-même.</p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('write')">Ouvrir un texte</button></p>
+      </details>
+      <details class="help-q">
         <summary>Et sur mon téléphone, ou un autre ordinateur&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
         <p>Connectez-vous avec la même adresse&nbsp;: votre plan, vos pages et les textes gardés dans votre compte vous y attendent.</p>
       </details>
@@ -1377,7 +1384,7 @@
     <img class="modal-photo" src="photos/ecrire.webp" alt="" width="900" height="600" loading="lazy" decoding="async" />
     <h2 id="wnTitle">Un plan qui se change du bout du doigt</h2>
     <ol class="wn-list">
-      <li><b>«&nbsp;Modifier mon plan&nbsp;».</b> Ajouter au milieu, déplacer, renommer, découper&nbsp;: tout au même endroit, même sur un téléphone, et un «&nbsp;+&nbsp;» sur chaque ligne pour noter une page. Votre objectif total ne change plus sans votre accord.</li>
+      <li><b>«&nbsp;Modifier mon plan&nbsp;».</b> Ajouter au milieu, déplacer, renommer, découper&nbsp;: tout au même endroit, même sur un téléphone, avec un «&nbsp;−&nbsp;» et un «&nbsp;+&nbsp;» sur chaque ligne pour vos pages. Votre objectif total ne change plus sans votre accord.</li>
       <li><b>Un document mieux suivi.</b> Un chapitre renommé, déplacé ou découpé dans Word ou Google Docs garde sa place dans votre plan, et ses pages ne comptent qu'une fois.</li>
       <li><b>Citer depuis Zotero.</b> Dans «&nbsp;Écrire&nbsp;», reliez votre bibliothèque une fois&nbsp;: vous cherchez une source, vous la citez avec sa page, et la bibliographie se fait toute seule.</li>
       <li><b>Un agenda plus simple.</b> Vos jours d'écriture, vos rendez-vous, le chrono et le défi quotidien, sur une seule page.</li>

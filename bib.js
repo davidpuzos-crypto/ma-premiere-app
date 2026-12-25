@@ -31,6 +31,15 @@ export const styleOf = id => STYLES.find(s => s.id === id) || null;
 /** L'adresse d'un style, telle que Zotero l'écrit dans un document Word ; et le style que demande un document, s'il est des nôtres. */
 export const styleUrl = s => `http://www.zotero.org/styles/${s.file}`;
 export const styleAsked = word => (word && (!word.locale || /^fr/i.test(word.locale)) && STYLES.find(s => styleUrl(s) === word.style)) || null;
+/** Le nôtre qui ressemble au sien, à proposer seulement : une autre APA que la nôtre, un autre style à notes. null en cas de doute. */
+export function styleLike(word) {
+  const { style = '', noteType = 0 } = word || {};
+  const name = String(style).split('/').pop();
+  if (noteType || /(^|-)note(-|$)/.test(name)) return styleOf('notes');
+  if (/numeric/.test(name)) return null;                       // des numéros, mais ni « [1] » ni « (1) » à coup sûr
+  const [, id] = [[/(^|-)apa(-|$)/, 'apa-fr'], [/^iso690-author-date/, 'iso690'], [/^ieee/, 'ieee'], [/vancouver(?!-author)|^nlm-citation/, 'vancouver']].find(([re]) => re.test(name)) || [];
+  return styleOf(id);
+}
 
 /* ------------------------------------------------------------
    UNE FICHE EN CLAIR
@@ -63,14 +72,42 @@ export function describe(data) {
   };
 }
 
+/** Où est gardée une pièce d'archives, le dépôt et la cote : « Archives nationales, AB XIX 1234 ». '' pour ce qui est publié, ou si la fiche ne le dit pas. */
+export function heldAt(data) {
+  const d = data || {};
+  return /^(manuscript|personal_communication|document|map|interview)$/.test(d.type) ? [d.archive, d.archive_location || d['call-number']].map(bare).filter(Boolean).join(', ') : '';
+}
+
+/* Où l'on cite dans une source : ce qu'attendent les styles, comment on le montre, comment on le tape devant un nombre. */
+const PLACES = [['page', '', /^pages?|^pp?/i], ['chapter', 'chap.', /^ch(ap(itres?)?)?/i], ['section', 'sect.', /^sect?(ions?)?/i], ['paragraph', 'paragr.', /^par(agr(aphes?)?)?/i], ['volume', 'vol.', /^vol(umes?)?/i], ['figure', 'fig.', /^fig(ures?)?/i]];
+/* Ce qu'un document Word peut avoir d'autre. « timestamp » n'écrit rien devant : c'est aussi ce que l'on n'a pas reconnu. */
+const OTHERS = { timestamp: '', folio: 'fol.', note: 'note', line: 'ligne', column: 'col.', table: 'tableau', part: 'partie', book: 'livre', issue: 'n°', verse: 'v.', opus: 'op.', appendix: 'annexe', act: 'acte', scene: 'scène', 'sub verbo': 's. v.', 'sub-verbo': 's. v.' };
+const NUMBER = /^(\p{L}?\d|[ivxlcdm]+(?![\p{L}.]|\s*\d))/iu;               // 45, S12, xii ; pas « l. 12 » ni « v. 3 »
+/** L'endroit d'une citation, en clair : « 45 » pour une page, « chap. 2 », « passim ». */
+export function placeOf({ locator, label = 'page' }) {
+  const [, short] = PLACES.find(p => p[0] === label) || [label, label in OTHERS ? OTHERS[label] : label];
+  return bare(locator) && `${short} ${bare(locator)}`.trim();
+}
+/** Et l'inverse, ce que l'on a tapé → { locator, label } : un nombre sans rien devant est une page, et ce que l'on ne reconnaît pas reste tel quel. */
+export function placeIn(typed) {
+  const text = bare(typed);
+  if (!text) return {};
+  for (const [label, , re] of PLACES) {
+    const rest = text.replace(re, '');
+    const locator = rest.replace(/^\s*\.?\s*/, '');
+    if (rest !== text && (locator !== rest || /^\d/.test(rest)) && NUMBER.test(locator)) return { locator, label };
+  }
+  return { locator: text, label: NUMBER.test(text) && !/^\d+:\d\d/.test(text) ? 'page' : 'timestamp' };       // 12:45, dans un film
+}
+
 /** Une citation écrite sans le moteur, en attendant qu'il réponde : (Dupont, 2020, p. 45 ; Martin et Roux, 2018). */
 export function rough(items) {
   const name = p => bare(p.literal) || [p['non-dropping-particle'], p.family || p.given].map(bare).filter(Boolean).join(' ');
   return `(${items.map(i => {
     const d = i.itemData || {};
     const who = authors(d).map(name).filter(Boolean);
-    const page = bare(i.locator);
-    return [who.length > 2 ? `${who[0]} et al.` : who.join(' et ') || bare(d.title) || 'Sans titre', yearOf(d), page && `${i.label && i.label !== 'page' ? '' : 'p. '}${page}`].filter(Boolean).join(', ');
+    const place = placeOf(i);
+    return [who.length > 2 ? `${who[0]} et al.` : who.join(' et ') || bare(d.title) || 'Sans titre', yearOf(d), place && `${(i.label || 'page') === 'page' ? 'p. ' : ''}${place}`].filter(Boolean).join(', ');
   }).join(' ; ')})`;
 }
 
@@ -152,7 +189,7 @@ const same = (a, b) => JSON.stringify({ ...a, id: 0 }) === JSON.stringify({ ...b
 export function jobOf(list, fresh = () => null) {
   const items = {};
   const citations = [];
-  const sources = {};                    // fiche → { uris, title }, pour la bibliographie
+  const sources = {};                    // fiche → { uris, title, who, year }, pour la bibliographie
   const now = new Map();
   const known = new Map();               // adresse → fiche : la même source, citée depuis deux documents, n'en fait qu'une
   list.forEach((c, i) => {
@@ -169,7 +206,10 @@ export function jobOf(list, fresh = () => null) {
       for (const u of names) known.set(u, id);
       if (!sources[id]) sources[id] = { uris: [], title: '' };
       sources[id].uris.push(...uris.filter(u => !sources[id].uris.includes(u)));
-      if (data && !items[id]) { items[id] = { ...sane(data), id }; sources[id].title = String(data.title || ''); }
+      if (data && !items[id]) {
+        items[id] = { ...sane(data), id };
+        Object.assign(sources[id], { title: String(data.title || ''), who: (people(data)[0] || '').split(',')[0], year: yearOf(data) });
+      }
       const cited = { id };
       for (const k of ['locator', 'label', 'prefix', 'suffix', 'suppress-author', 'author-only']) if (it[k]) cited[k] = it[k];
       return { cited, item: live ? { ...it, itemData: { ...live, id: it.id } } : it };
@@ -262,54 +302,93 @@ export async function format(job, style, { wait = LONG, run = ask } = {}) {
 /* ------------------------------------------------------------
    LA BIBLIOGRAPHIE D'UN TEXTE QUE L'ON EXPORTE
 ------------------------------------------------------------ */
-const LIST = /^(sources et |liste des )?(bibliographie|references|ouvrages cites|travaux cites)( (bibliographiques?|citee?s|generale|selective|indicative|sommaire|commentee|et (sources|webographie|sitographie|filmographie)))*$/;
-const isList = title => LIST.test(normalizeTitle(title));
+/* Ses titres. NEAR et ASIDE : seulement si rien n'est encore écrit dessous ; ASIDE, seulement si le livre n'a rien de mieux. */
+const LIST = /^((sources et |liste des |table des )?(bibliographie|references)|bibliography|works cited|(ouvrages|articles|travaux)( et (ouvrages|articles|travaux))? (cites|consultes))( (bibliographiques?|citee?s|generale|selective|indicative|sommaire|commentee|thematique|provisoire|(et )?(sources|webographie|sitographie|filmographie)))*$/;
+const NEAR = /\bbibliograph(ie|y)\b/;
+const ASIDE = /^(webographie|sitographie|sources)$/;
 const ink = n => (n.type === 'text' ? n.text : kids(n).map(ink).join(''));
-const written = nodes => nodes.some(n => /[\p{L}\p{N}]/u.test(ink(n)));
+const isBib = n => !!(n.attrs && n.attrs.bib);
+const isHead = n => n.type === 'heading';
+const isBlank = n => n.type === 'paragraph' && !ink(n).trim();
 const lastAt = (list, ok) => list.reduce((found, x, i) => (ok(x) ? i : found), -1);
-const letters = s => normalizeTitle(String(s).replace(/<[^>]*>/g, '')).replace(/ /g, '');
+const letters = s => normalizeTitle(String(s || '').replace(/<[^>]*>/g, '')).replace(/ /g, '');
+
+/** Des blocs sans leurs listes venues de Word, ni ce qui n'était là que pour elles : le titre, le saut de page d'avant. */
+function unlisted(content) {
+  const out = [];
+  const last = () => out[out.length - 1] || {};
+  for (let k = 0; k < content.length; k++) {
+    if (!isBib(content[k])) { out.push(content[k]); continue; }
+    while (k + 1 < content.length && (isBib(content[k + 1]) || isBlank(content[k + 1]))) k++;
+    const next = content[k + 1];
+    while (isBlank(last())) out.pop();
+    if (isHead(last()) ? !next || (isHead(next) && next.attrs.level <= last().attrs.level) : last().type === 'paragraph' && LIST.test(normalizeTitle(ink(last())))) out.pop();
+    if (!next) while (isBlank(last()) || last().type === 'page_break') out.pop();
+  }
+  return out;
+}
 
 /**
- * La bibliographie prend sa place dans un livre que l'on exporte : chapters ([{ title, doc }], une copie) → { chapters, kept }.
- * Elle remplace celle qui venait de Word. Sinon elle va sous le titre « Bibliographie » ou « Références » que le texte a déjà ;
- * si quelque chose y est écrit, rien n'y est ajouté, et kept rend ce titre pour qu'on le dise. Sinon, elle forme un chapitre, avant
- * les annexes. bibl : ce qui avait été réglé à la main dans Word (paper.js, cleanBibl) ; les ouvrages retirés de la liste n'y
- * reviennent pas, ceux qui y étaient sans être cités y restent, tels qu'ils étaient.
+ * La bibliographie prend sa place dans un livre que l'on exporte : chapters ([{ title, doc }], une copie) → { chapters, after }.
+ * Sa place : le chapitre « Bibliographie » du livre, ou ce titre dans un texte ; sinon là où était la dernière liste venue de Word ;
+ * sinon un chapitre de plus, avant les annexes. Les listes venues de Word s'en vont toutes. Ce que la personne a écrit elle-même sous ce
+ * titre reste, la liste le suit, sans les sources qui y sont déjà ; after rend alors ce titre, pour qu'on le dise.
+ * bibl : ce qui avait été réglé à la main dans Word (paper.js, cleanBibl) ; les ouvrages retirés de la liste n'y reviennent pas,
+ * ceux qui y étaient sans être cités y restent, tels qu'ils étaient.
  */
 export function withBibliography(chapters, entries, { numbers = false, bibl = '' } = {}) {
   const hand = bibl ? JSON.parse(bibl) : { uncited: [], omitted: [] };
   const omitted = new Set(hand.omitted.flat(2));
-  const list = entries.filter(e => !e.uris.some(u => omitted.has(u))).map(e => ({ type: 'paragraph', attrs: { align: null, bib: true }, content: e.runs }));
-  if (!list.length) return { chapters, kept: '' };
-  const put = (at, content) => ({ chapters: chapters.map((c, i) => (i === at ? { ...c, doc: { ...c.doc, content } } : c)), kept: '' });
-  const isBib = n => !!(n.attrs && n.attrs.bib);
-
-  const was = chapters.flatMap(c => c.doc.content.filter(isBib));
-  if (was.length) {
-    if (hand.uncited.length) {
-      const cited = entries.map(e => letters(e.title)).filter(Boolean);
-      for (const p of was.filter(x => !cited.some(t => letters(ink(x)).includes(t)))) {
-        const next = numbers ? -1 : list.findIndex(x => ink(x).localeCompare(ink(p), 'fr', { sensitivity: 'base', ignorePunctuation: true }) > 0);
-        list.splice(next < 0 ? list.length : next, 0, p);
-      }
+  const list = entries.filter(e => !e.uris.some(u => omitted.has(u))).map(e => ({ ...e, node: { type: 'paragraph', attrs: { align: null, bib: true }, content: e.runs } }));
+  if (!list.length) return { chapters, after: '' };
+  if (hand.uncited.length) {
+    const cited = entries.map(e => letters(e.title)).filter(Boolean);
+    for (const node of chapters.flatMap(c => c.doc.content.filter(isBib)).filter(x => !cited.some(t => letters(ink(x)).includes(t)))) {
+      const next = numbers ? -1 : list.findIndex(x => ink(x.node).localeCompare(ink(node), 'fr', { sensitivity: 'base', ignorePunctuation: true }) > 0);
+      list.splice(next < 0 ? list.length : next, 0, { node });
     }
-    let due = list;                      // toute la liste à la place du premier paragraphe, les autres s'en vont
-    return { chapters: chapters.map(c => ({ ...c, doc: { ...c.doc, content: c.doc.content.flatMap(n => { if (!isBib(n)) return [n]; const out = due; due = []; return out; }) } })), kept: '' };
   }
 
-  const own = lastAt(chapters, c => isList(c.title));
-  if (own >= 0) return written(chapters[own].doc.content) ? { chapters, kept: chapters[own].title } : put(own, list);
-  for (let i = chapters.length - 1; i >= 0; i--) {
-    const { content } = chapters[i].doc;
-    const at = lastAt(content, n => n.type === 'heading' && isList(ink(n)));
-    if (at < 0) continue;
-    const more = content.slice(at + 1).findIndex(n => n.type === 'heading' && n.attrs.level <= content[at].attrs.level);
-    const end = more < 0 ? content.length : at + 1 + more;
-    return written(content.slice(at + 1, end)) ? { chapters, kept: ink(content[at]) } : put(i, [...content.slice(0, at + 1), ...list, ...content.slice(end)]);
+  // Les endroits où elle peut aller : tout un chapitre, ce qui suit un titre dans un texte, une liste venue de Word (old)
+  const parts = chapters.flatMap(({ title, doc: { content } }, i) => {
+    const heads = [...content.keys()].filter(k => isHead(content[k]));
+    const old = lastAt(content, isBib);
+    return [{ title, from: 0, to: content.length, whole: true }, ...heads.map(at => {
+      const next = heads.find(k => k > at && content[k].attrs.level <= content[at].attrs.level);
+      return { title: ink(content[at]), from: at + 1, to: next || content.length };
+    }), ...(old < 0 ? [] : [{ title: '', from: lastAt(content.slice(0, old), isHead) + 1, to: old + 1, old: true }])].map(x => {
+      const own = content.slice(x.from, x.to);
+      const name = normalizeTitle(x.title);
+      if (!x.whole && !x.old && own.some(isBib)) return { i, title: '' };
+      const mine = own.filter(n => !isBib(n) && !isHead(n) && /[\p{L}\p{N}]/u.test(ink(n)));      // ce que la personne y a écrit
+      return { ...x, i, own, mine, named: !mine.length && (LIST.test(name) || NEAR.test(name)), aside: !mine.length && ASIDE.test(name),
+        begun: !!mine.length && LIST.test(name) && !citesOf({ type: 'doc', content: own }).cites.length };          // un chapitre de ce nom qui cite est une revue de la littérature
+    });
+  });
+  const last = ok => parts.filter(ok).pop();
+  const at = last(x => x.named && x.whole) || last(x => x.named) || last(x => x.begun && x.whole) || last(x => x.begun) || last(x => x.old) || last(x => x.aside);
+  if (!at) {
+    const annex = chapters.findIndex(c => /^annexes?\b/.test(normalizeTitle(c.title)) || /^\s*annexes?\b/i.test(c.title));
+    const to = annex < 0 ? chapters.length : annex;
+    const title = chapters.some(c => LIST.test(normalizeTitle(c.title))) ? 'Références bibliographiques' : 'Bibliographie';
+    return { chapters: [...chapters.slice(0, to), { title, doc: { type: 'doc', content: list.map(e => e.node) } }, ...chapters.slice(to)], after: '' };
   }
-  const annex = chapters.findIndex(c => /^annexes?\b/.test(normalizeTitle(c.title)) || /^\s*annexes?\b/i.test(c.title));
-  const to = annex < 0 ? chapters.length : annex;
-  return { chapters: [...chapters.slice(0, to), { title: 'Bibliographie', doc: { type: 'doc', content: list } }, ...chapters.slice(to)], kept: '' };
+
+  const there = at.begun && !numbers ? at.mine.map(n => letters(ink(n))) : [];
+  const due = list.filter(e => !e.title || !there.some(t => [e.title, e.who, e.year].every(x => t.includes(letters(x))))).map(e => e.node);
+  // À la place de l'ancienne ; ou sous le titre, avant ceux qui le suivent ; ou après ce qui y est écrit
+  const was = at.own.findIndex(isBib);
+  const own = was < 0 && !at.mine.length ? at.own.filter(n => !isBlank(n)) : at.own;
+  const head = at.mine.length ? -1 : own.findIndex(isHead);
+  const to = was >= 0 ? was : head >= 0 ? head : own.length;
+  return {
+    after: at.begun && was < 0 && due.length ? at.title : '',
+    chapters: chapters.map((c, i) => {
+      const { content } = c.doc;
+      const next = i !== at.i ? unlisted(content) : [...unlisted(content.slice(0, at.from)), ...unlisted(own.slice(0, to)), ...due, ...unlisted(own.slice(to)), ...unlisted(content.slice(at.to))];
+      return next.length === content.length && next.every((n, k) => n === content[k]) ? c : { ...c, doc: { ...c.doc, content: next.length ? next : [{ type: 'paragraph', attrs: { align: null } }] } };
+    }),
+  };
 }
 
 /* ------------------------------------------------------------

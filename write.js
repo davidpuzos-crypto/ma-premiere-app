@@ -54,6 +54,7 @@ if (!isSidePart || !movedAt || !P.citeTexts) renewPage();
 
 const IDLE_SAVE = 700;            // enregistrement sur l'appareil après la dernière frappe
 const IDLE_CITE = 700;            // les citations suivent, elles aussi, un instant après
+const CITE_WAIT = 4000;           // les numéros dépendent des textes qui arrivent du compte : elles les attendent, pas plus longtemps
 const IDLE_TRACK = 12000;         // suivi et envoi au compte après une pause
 const MAX_TRACK = 120000;         // … ou toutes les deux minutes d'écriture continue
 const SNAP_EVERY = 10 * 60000;    // une version automatique toutes les dix minutes d'écriture
@@ -156,7 +157,7 @@ export function createWriter(host) {
   let countT = 0;
   let seenPages = 0;          // pages du chapitre au dernier passage du suivi (le compteur du jour avance en direct à partir de là)
   let paintedLk = '';         // la mise en page appliquée à l'écran
-  let noteList = [];          // le texte de chaque note de bas de page, dans l'ordre
+  let noteList = [];          // chaque note de bas de page, en HTML, dans l'ordre
   let flow = true;            // téléphone : on écrit au fil de l'écran ; sinon la page A4 s'affiche, et l'on y touche pour écrire
   let firstPending = 0;
   let lastSnap = 0;
@@ -181,6 +182,7 @@ export function createWriter(host) {
   let locked = '';            // pourquoi on ne peut pas écrire : '' | 'check' (le compte est interrogé) | 'tab' (ouvert ailleurs) | 'old' (texte du compte illisible ici)
   let synced = false;         // les textes du compte ont été rapprochés de ceux de l'appareil (une fois par séance)
   let syncing = null;         // ce rapprochement, tant qu'il est en cours
+  let settled = null;         // ce que les citations en attendent : sa fin, ou CITE_WAIT si le serveur se tait
   let ro = null;
   const ac = new AbortController();       // toutes les écoutes posées hors de l'éditeur : retirées d'un coup (destroy)
   const on = (target, type, fn) => target.addEventListener(type, fn, { signal: ac.signal });
@@ -329,7 +331,7 @@ export function createWriter(host) {
 
   /* ---------- barre d'outils ---------- */
   const leaves = createLeaves({ $, view: () => view, sheet });
-  const bar = createToolbar({ view: () => view, locked: () => locked, sheet, icon, esc, act: (...a) => act(...a), undo: (...a) => undoIt(...a), addImages: () => pickImages(), swapImage: () => pickImages(true), titles: titlesPanel, full: () => !!pane(), hand, small: () => leaves.small, sight: () => keepSight() });
+  const bar = createToolbar({ view: () => view, locked: () => locked, sheet, icon, esc, act: (...a) => act(...a), undo: (...a) => undoIt(...a), addImages: () => pickImages(), swapImage: () => pickImages(true), titles: titlesPanel, full: () => !!pane(), hand, small: () => leaves.small, sight: () => keepSight(), cites: () => !!(conf().cite || {}).style || refsOf(docJSON()).length > 0 });
 
   /** Sous le titre : où en est ce texte (en plein écran), ses titres pour y aller directement, et les autres textes. */
   function titlesPanel() {
@@ -836,7 +838,7 @@ export function createWriter(host) {
     if (!sources) {
       sources = import('./sources.js').then(m => m.createSources({
         conf: () => conf().cite, save: more => { conf().cite = { ...conf().cite, ...more }; host.saveConf(); },
-        chapters: () => host.chapters(), all: () => texts.all(), ready: () => syncing, view: () => view,
+        chapters: () => host.chapters(), all: () => texts.all(), ready: () => settled, view: () => view,
         here: () => (cur && view && place === 'text' && !locked ? { id: cur.id, doc: view.state.doc } : null),
         rewrite, zotero: host.zotero, toast,
       }));
@@ -890,7 +892,7 @@ export function createWriter(host) {
    * La fenêtre « Citer une source » ; edit : « Modifier » celle que l'on a choisie. Un téléphone n'ouvre son clavier que pendant le
    * toucher : quand on va chercher, le champ le prend tout de suite, avant que citer.js ne soit arrivé.
    */
-  function showCite(edit = false) {
+  function showCite(edit = false, more = false) {
     bar.close();
     if (!citer) {
       citer = import('./citer.js').then(m => m.createCiter({ $, on, sources: loadSources, ui: { esc, toast, closeModal } }));
@@ -898,11 +900,11 @@ export function createWriter(host) {
     }
     let linked = false;
     try { linked = !!localStorage.getItem(`jdb_zotero_${host.uid}`); } catch { /* stockage bloqué */ }
-    const find = !edit && linked && !!(conf().cite || {}).style;
+    const find = !edit && !more && linked && !!(conf().cite || {}).style;
     $('wrCiteModal').dataset.at = find ? 'find' : '';
     openModal('wrCiteModal');
     if (find) $('wrCiteQ').focus({ preventScroll: true });
-    return citer.then(c => c.open(edit)).catch(e => {
+    return citer.then(c => c.open(edit, more)).catch(e => {
       console.warn('Citer :', e);
       closeModal('wrCiteModal');
       toast('Cette fenêtre n\'a pas pu s\'ouvrir. Vérifiez votre connexion, puis réessayez.', 'warn');
@@ -1258,7 +1260,7 @@ export function createWriter(host) {
     else el.innerHTML = `Aujourd'hui : <strong>${fmt1(done)}</strong> p.`;
     // Les notes, au bas de leur page (ou sous le texte, au fil de l'écran)
     noteList = [];
-    for (const p of P.paras(docJSON())) for (const c of (p.node.content || [])) if (c.type === 'footnote') noteList.push(esc((c.content || []).map(x => x.text || '').join('')));
+    for (const p of P.paras(docJSON())) for (const c of (p.node.content || [])) if (c.type === 'footnote') noteList.push(P.htmlInline(c, null).replace(/<\/?a\b[^>]*>/g, ''));        // sans les liens : la toucher l'ouvre
     drawPages();
   }
 
@@ -1806,9 +1808,11 @@ export function createWriter(host) {
     if (conf().store === 'device') { weeklyClean(); return; }
     if (conf().store !== 'account' || synced || !host.online()) return;
     synced = true;
+    let late = false;
     const run = texts.sync(followPlan).then(() => { images.sync().then(st => { if (st === 'full') sayFull(); F.repaintFigures(true); weeklyClean(); }, e => console.warn('Images : envoi au compte', e)); },
-      e => { synced = false; console.warn('Écrire : textes du compte', e); }).finally(() => { if (syncing !== run) return; syncing = null; if (shown && place === 'lib') showLibrary(true); });
+      e => { synced = false; console.warn('Écrire : textes du compte', e); }).finally(() => { if (syncing !== run) return; syncing = null; if (late) recheck(true); if (shown && place === 'lib') showLibrary(true); });
     syncing = run;
+    settled = Promise.race([run, new Promise(r => setTimeout(r, CITE_WAIT)).then(() => { late = true; })]);
   }
 
   function noteRemote(kind, opening = false) {
@@ -2094,23 +2098,26 @@ export function createWriter(host) {
     $('wrVerAll').classList.add('hidden');
     $('wrVerView').classList.remove('hidden');
     // Ce que le texte actuel n'a plus est en couleur, et c'est là que la version s'ouvre
-    const lost = lostBlocks($('wrVerBody'), rec && rec.doc);
+    const lost = lostBlocks($('wrVerBody'), doc, rec && rec.doc);
     for (const el of lost) el.classList.add('is-lost');
     $('wrVerLost').classList.toggle('hidden', !lost.length);
     $('wrVerBody').focus();
     $('wrVerBody').scrollTop = lost.length ? lost[0].getBoundingClientRect().top - $('wrVerBody').getBoundingClientRect().top - 24 : 0;
   }
-  /** Les paragraphes d'une version (affichée dans box) que le texte actuel n'a plus. Tout est différent : rien à montrer en particulier. */
-  function lostBlocks(box, doc) {
-    const inner = 'p,h1,h2,h3,h4,h5,h6,li,td,th,figcaption';
-    const blocks = root => [...root.querySelectorAll(inner)].filter(el => !el.querySelector(inner) && el.textContent.trim());
-    const said = el => el.textContent.replace(/\s+/g, ' ').trim();
-    const now = document.createElement('template');
-    now.innerHTML = doc ? P.toHtmlBody({ title: '', chapters: [{ title: '', doc }] }, layout()) : '';
-    const kept = new Set(blocks(now.content).map(said));
-    const all = blocks(box);
-    const lost = all.filter(el => !kept.has(said(el)));
-    return lost.length < all.length ? lost : [];
+  /** Les paragraphes d'une version (was, affichée dans box) que le texte actuel (now) n'a plus, sans regarder les citations ni les numéros des notes : le style les réécrit tous. Tout est différent : rien à montrer en particulier. */
+  function lostBlocks(box, was, now) {
+    const inner = 'p:not(.image-manquante),h1,h2,h3,h4,h5,h6,li,td,th,figcaption';
+    const blocks = root => [...root.querySelectorAll(inner)].filter(el => !el.querySelector(inner));
+    const said = doc => {
+      const page = document.createElement('template');
+      page.innerHTML = doc ? P.toHtmlBody({ title: '', chapters: [{ title: '', doc: P.uncitedDoc(doc) }] }, layout()) : '';
+      for (const el of page.content.querySelectorAll('.appel, .retour')) el.replaceWith(el.className === 'appel' ? P.HOLE : '');
+      return blocks(page.content).map(el => P.closed(el.textContent).replace(/\s+/g, ' ').trim());
+    };
+    const kept = new Set(said(now));
+    const had = said(was);
+    const lost = blocks(box).filter((el, i) => had[i] && !kept.has(had[i]));
+    return lost.length < had.filter(Boolean).length ? lost : [];
   }
 
   /**
@@ -2152,6 +2159,7 @@ export function createWriter(host) {
     imported = null;
     $('wrImpFile').value = '';
     $('wrImpStep2').classList.add('hidden');
+    $('wrImpDoc').classList.toggle('hidden', !!host.linked());       // déjà suivi : il n'y a rien à proposer
     $('wrImpGo').disabled = true;
     openModal('wrImpModal');
   }
@@ -2211,6 +2219,7 @@ export function createWriter(host) {
     $('wrImpSrcRow').classList.toggle('hidden', !doc);
     $('wrImpSrc').checked = true;
     if (doc) $('wrImpSrcD').textContent = `Votre document « ${doc} » ne sera plus relu.`;
+    $('wrImpDoc').classList.add('hidden');
     $('wrImpStep2').classList.remove('hidden');
     $('wrImpGo').disabled = false;
   }
@@ -2225,10 +2234,11 @@ export function createWriter(host) {
     return bad.size;
   }
 
+  /** Les références des citations d'un texte enregistré. */
+  const refsOf = n => [...(n.marks || []).filter(m => m.type === 'cite').map(m => m.attrs.csl), ...(n.content || []).flatMap(refsOf)];
   /** « 12 citations Zotero reprises. » : elles restent vivantes, et le message le dit. Chaque citation importée a sa propre référence. */
   function citesKept(docs) {
-    const refs = n => [...(n.marks || []).filter(m => m.type === 'cite').map(m => m.attrs.csl), ...(n.content || []).flatMap(refs)];
-    const all = [...new Set(docs.flatMap(refs))];
+    const all = [...new Set(docs.flatMap(refsOf))];
     if (!all.length) return '';
     return ` ${plural(all.length, 'citation')}${all.every(c => c.includes('zotero.org/')) ? ' Zotero' : ''} reprise${all.length > 1 ? 's' : ''}.${(conf().cite || {}).style ? ' La bibliographie sera refaite à l\'export.' : ''}`;
   }
@@ -2288,6 +2298,12 @@ export function createWriter(host) {
 
   /* ---------- export ---------- */
   let expCh = '';             // le texte que propose la fenêtre « Exporter » ; '' : tous les textes seulement
+  let expCites = [];          // les textes dont la bibliographie partira avec eux
+  /** Ce que contiendra le fichier Word, selon ce qui est choisi : un texte, ou tous. */
+  const exportWhat = () => {
+    const one = (document.querySelector('input[name="wrExpScope"]:checked') || {}).value === 'one';
+    $('wrExpWord').textContent = `Images, tableaux, notes de bas de page${expCites.some(id => !one || id === expCh) ? ', bibliographie' : ''} et numéros de page compris`;
+  };
   async function showExport(ch) {
     expCh = ch ? ch.id : '';
     $('wrExpWhat').classList.toggle('hidden', !ch);
@@ -2295,6 +2311,8 @@ export function createWriter(host) {
     for (const i of document.querySelectorAll('input[name="wrExpScope"]')) i.checked = i.value === (ch ? 'one' : 'all');
     $('wrExpMore').open = false;
     $('wrExpMiss').textContent = '';
+    expCites = [];
+    exportWhat();
     openModal('wrExpModal');
     // Les parties du plan qui n'ont pas de texte ici : on le dit avant, pour ne pas envoyer dix pages en croyant en envoyer trente
     const all = await texts.all();
@@ -2302,11 +2320,14 @@ export function createWriter(host) {
     $('wrExpMiss').textContent = !none.length || none.length === host.chapters().length ? ''
       : none.length === 1 ? `${none[0]} n'a pas encore de texte ici, et n'y sera pas.`
       : `Sans texte ici, ${none.length <= 3 ? `${none.slice(0, -1).join(', ')} et ${none[none.length - 1]}` : `${none[0]} et ${none.length - 1} autres parties`} n'y seront pas.`;
+    if (!(conf().cite || {}).style) return;
+    expCites = host.chapters().map(c => [c.id, cur && cur.id === c.id && !locked ? docJSON() : (all.get(c.id) || {}).doc]).filter(([, doc]) => doc && refsOf(doc).length).map(([id]) => id);
+    exportWhat();
   }
   const withImages = async book => ({ ...book, images: await images.many(book.chapters.flatMap(c => P.imagesOf(c.doc))) });
   /**
    * Un texte (id), ou tout le manuscrit. Le texte ouvert est pris à l'écran : même un appareil qui refuse d'enregistrer le laisse sortir.
-   * Un style de citation est choisi : toutes les citations le prennent, avec leur bibliographie (sources.js) ; said : ce qu'il y a à en dire.
+   * Un style de citation est choisi : toutes les citations le prennent, avec leur bibliographie (sources.js) ; said, list : ce qu'il y a à en dire.
    */
   async function bookOf(id) {
     if (cur) await flush();
@@ -2374,7 +2395,8 @@ export function createWriter(host) {
     // Sur un téléphone, un fichier téléchargé se perd : on dit où il est, et on propose de l'envoyer tout de suite
     let send = null;
     try { send = new File([blob], file, { type }); if (!window.matchMedia('(pointer: coarse)').matches || !navigator.canShare({ files: [send] })) send = null; } catch { send = null; }
-    toast(`« ${file} » est dans vos téléchargements.${book.said ? ` ${book.said}` : ''}`, book.said ? 'warn' : 'success', send ? { duration: 12000, action: { label: 'L\'envoyer', fn: () => navigator.share({ files: [send] }).catch(() => {}) } } : { duration: book.said ? 10000 : 6000 });
+    const more = book.said || book.list || '';
+    toast(`« ${file} » est dans vos téléchargements.${more && ` ${more}`}`, book.said ? 'warn' : 'success', send ? { duration: 12000, action: { label: 'L\'envoyer', fn: () => navigator.share({ files: [send] }).catch(() => {}) } } : { duration: more.length > 30 ? 10000 : 6000 });
   }
 
   /* ---------- mise en page, stockage ---------- */
@@ -2661,11 +2683,13 @@ export function createWriter(host) {
       showHistory(ch);
     },
     import: () => showImport(place === 'text' ? cur : null),
+    linkDoc: () => { closeModal('wrImpModal'); host.openDoc(); },
     importHere: () => { closeModal('wrTextModal'); showImport(menuCh); },
     importFile: () => { const f = $('wrImpFile').files[0]; if (f) readImport(f); },
     importGo: applyImport,
     export: what => { closeModal('wrTextModal'); showExport(what === 'all' ? null : place === 'lib' ? menuCh : cur); },
     exportAs,
+    exportWhat,
     layout: showLayout,
     layoutSave: saveLayout,
     store: showStore,
@@ -2719,7 +2743,7 @@ export function createWriter(host) {
     stuck: () => host.stuck(),                                     // « Je bloque » : les méthodes d'écriture
     recite,                                                        // des citations remises en forme
     sources: loadSources,                                          // citer, choisir un style, la bibliothèque Zotero (sources.js)
-    cite: edit => showCite(edit === true),
+    cite: (edit, more) => showCite(edit === true, more === true),
     uncite: () => loadSources().then(s => s.remove()),
     refocus: () => { if (view) view.focus(); },                    // on revient d'une fenêtre : le clavier reprend dans le texte
     focus: on => {
@@ -2873,6 +2897,7 @@ const MODALS = `
       <label class="form-label" for="wrImpFile">Fichier Word (.docx), Markdown (.md) ou texte (.txt)</label>
       <input type="file" id="wrImpFile" class="form-control" accept=".docx,.md,.markdown,.txt,text/plain" onchange="writeDo('importFile')" />
     </div>
+    <p class="form-hint" id="wrImpDoc">Vous continuez d'écrire dans Word ou Google Docs&nbsp;? Rien à importer&nbsp;: <button type="button" class="link-btn" onclick="writeDo('linkDoc')">suivez votre document</button>, et vos pages se comptent toutes seules.</p>
     <div class="hidden" id="wrImpStep2">
       <p class="form-hint" id="wrImpInfo"></p>
       <div class="wr-opts" id="wrImpModes" role="radiogroup" aria-label="Où mettre ce texte"></div>
@@ -2890,12 +2915,12 @@ const MODALS = `
   <div class="modal">
     <h2 id="wrExpH">Exporter</h2>
     <div class="wr-opts" id="wrExpWhat" role="radiogroup" aria-label="Quoi exporter">
-      <label class="wr-opt"><input type="radio" name="wrExpScope" value="one" checked /> <span><strong id="wrExpOne"></strong></span></label>
-      <label class="wr-opt"><input type="radio" name="wrExpScope" value="all" /> <span><strong>Tous mes textes</strong><span class="wr-opt-d">Dans l'ordre du plan, chacun sur une nouvelle page.</span></span></label>
+      <label class="wr-opt"><input type="radio" name="wrExpScope" value="one" onchange="writeDo('exportWhat')" checked /> <span><strong id="wrExpOne"></strong></span></label>
+      <label class="wr-opt"><input type="radio" name="wrExpScope" value="all" onchange="writeDo('exportWhat')" /> <span><strong>Tous mes textes</strong><span class="wr-opt-d">Dans l'ordre du plan, chacun sur une nouvelle page.</span></span></label>
     </div>
     <p class="form-hint" id="wrExpMiss" role="status"></p>
     <div class="wr-menu">
-      <button type="button" onclick="writeDo('exportAs', 'docx')">Word (.docx)<span>Images, tableaux, notes de bas de page et numéros de page compris</span></button>
+      <button type="button" onclick="writeDo('exportAs', 'docx')">Word (.docx)<span id="wrExpWord"></span></button>
       <button type="button" onclick="writeDo('exportAs', 'print')">PDF ou impression<span>Choisissez « Enregistrer au format PDF » ; les notes sont regroupées en fin de chapitre</span></button>
     </div>
     <details class="pm-adv" id="wrExpMore">

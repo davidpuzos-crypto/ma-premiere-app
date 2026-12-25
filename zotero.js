@@ -37,12 +37,13 @@ export const MESSAGES = {
   library: 'Cette clé ne permet pas de lire votre bibliothèque. Recréez-la en laissant « Allow library access » coché.',
   busy: 'Zotero ne répond pas pour l\'instant. Réessayez dans quelques minutes.',
   cut: 'La lecture s\'est arrêtée avant la fin. Elle reprendra à la prochaine ouverture.',
-  empty: 'Rien sur zotero.org pour l\'instant. Si vos références sont dans le logiciel Zotero, activez sa synchronisation, puis revenez ici.',
+  // « Compte » depuis Zotero 10, « Synchronisation » avant
+  empty: 'Votre bibliothèque est encore vide sur zotero.org. Sur votre ordinateur, dans les Paramètres de Zotero, ouvrez « Compte » (ou « Synchronisation ») et connectez-vous : vos sources arriveront ici.',
 };
 const nb = n => n.toLocaleString('fr-FR');
 export const say = {
   reading: (done, total) => `Lecture de votre bibliothèque : ${nb(done)} sur ${nb(total)}`,
-  ready: n => (n ? `C'est prêt : ${nb(n)} référence${n > 1 ? 's' : ''}.` : MESSAGES.empty),
+  ready: n => `C'est prêt : ${nb(n)} source${n > 1 ? 's' : ''}.`,
   old: (at, busy) => `${busy ? 'Zotero ne répond pas' : 'Sans réseau'} : recherche dans la bibliothèque lue le ${new Date(at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }).replace(/^1 /, '1er ')}.`,
 };
 /** Une erreur que l'écran montre telle quelle (message) ; code dit laquelle. */

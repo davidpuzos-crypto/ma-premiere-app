@@ -20,16 +20,12 @@ const ZOTERO_WAIT = 4000;         // ni la bibliothèque
 const RETRY = 60000;              // le moteur n'est pas là (hors ligne, jamais chargé) : on ne le redemande pas à chaque frappe
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-/* Ce que l'on tape dans « Page » : 45, p. 45-47, chap. 3. Sans rien d'autre, c'est une page. */
-const PLACES = [[/^(?:pages?|pp?)(?![\p{L}])\s*\.?\s*/iu, 'page'], [/^chap(?:itres?)?(?![\p{L}])\s*\.?\s*/iu, 'chapter']];
-/** Une source choisie ({ item, page, alone }) → ce qu'une citation en garde. */
+/** Une source choisie ({ item, page, alone }) → ce qu'une citation en garde. page : ce qui est tapé dans « Page » ; si rien n'y a changé, l'endroit reste exactement celui qu'il était. */
 function itemOf({ item, page, alone }) {
   const own = { ...item };
-  for (const k of ['locator', 'label', 'suppress-author']) delete own[k];
-  const text = String(page || '').replace(/\s+/g, ' ').trim();
-  const [re, name] = PLACES.find(([r]) => r.test(text)) || [/^/, item.label || 'page'];
-  const where = text.replace(re, '');
-  return { ...own, ...(where ? { locator: where, label: name } : {}), ...(alone ? { 'suppress-author': true } : {}) };
+  delete own['suppress-author'];
+  if (B.placeOf(item) !== B.bare(page)) { delete own.locator; delete own.label; Object.assign(own, B.placeIn(page)); }
+  return { ...own, ...(alone ? { 'suppress-author': true } : {}) };
 }
 
 /**
@@ -53,19 +49,25 @@ export function createSources(env) {
   const fresh = uris => (lib ? lib.fresh(uris) : null);
 
   /* ---------- le texte ouvert suit ---------- */
+  const count = (doc, is) => (doc ? B.citesOf(doc, !!is.notes) : NONE);
+  /** Celles des autres chapitres, gardées tant que rien n'y bouge (now : le tour où la question se pose). */
+  async function others(is, now) {
+    const all = rest || new Map([...await env.all()].map(([id, rec]) => [id, count(rec.doc, is)]));
+    if (now === turn) rest = all;
+    return all;
+  }
+  /** Toutes les citations du livre, dans l'ordre du plan ; doc : le texte ouvert, tel qu'il est ou tel qu'il serait. */
+  const bookWith = (all, { id, doc }, is) => B.bookCites(env.chapters().map(c => ({ id: c.id, ...(c.id === id ? count(doc, is) : all.get(c.id) || NONE) })));
   async function read() {
     const now = turn;
     const is = style();
     await env.ready();            // sans les chapitres qui arrivent du compte, les numéros seraient faux
     const was = env.here();
     if (!is || !was || !B.citesOf(was.doc).cites.length) return null;
-    const count = doc => (doc ? B.citesOf(doc, !!is.notes) : NONE);
-    const others = rest || new Map([...await env.all()].map(([id, rec]) => [id, count(rec.doc)]));
-    if (now === turn) rest = others;
+    const all = await others(is, now);
     const here = env.here();      // ce qui s'est tapé pendant ce temps compte aussi
     if (!here || here.id !== was.id) return null;
-    const list = B.bookCites(env.chapters().map(({ id }) => ({ id, ...(id === here.id ? count(here.doc) : others.get(id) || NONE) })));
-    return { id: here.id, turn: now, style: is, list, rev: lib ? lib.rev() : 0, fresh };
+    return { id: here.id, turn: now, style: is, list: bookWith(all, here, is), rev: lib ? lib.rev() : 0, fresh };
   }
   /** Dans tr, les textes calculés pour ce chapitre. Une citation changée depuis le calcul attend le suivant. */
   function put(tr, id, list, made) {
@@ -137,9 +139,10 @@ export function createSources(env) {
     return { list, ...await B.format(job, is, { run: env.run, ...more }), now: job.now };
   }
   /**
-   * chapters : [{ title, doc }], ce que l'on exporte. Rend { chapters, zotero, said } : une copie où toutes les citations sont dans le style
-   * choisi, d'un bout à l'autre, avec leur bibliographie ; ce que Zotero en lira dans Word ; ce qu'il y a à dire. Sans style choisi, sans
-   * citation ou sans moteur, les textes partent tels quels : un export n'échoue jamais pour cela.
+   * chapters : [{ title, doc }], ce que l'on exporte. Rend { chapters, zotero, said, list } : une copie où toutes les citations sont dans le
+   * style choisi, d'un bout à l'autre, avec leur bibliographie ; ce que Zotero en lira dans Word ; ce qui manque, et sinon ce qu'il en est de
+   * la bibliographie. Sans style choisi, sans citation ou sans moteur, les textes partent tels quels : un export n'échoue jamais pour cela.
+   * Un chapitre où un autre mot qu'une citation aurait changé part tel quel aussi, lui seul.
    */
   async function forExport(chapters) {
     const is = style();
@@ -153,18 +156,19 @@ export function createSources(env) {
       if (await env.zotero(true)) { const z = await library(); if (await z.open()) await Promise.race([z.refresh().catch(() => {}), sleep(ZOTERO_WAIT)]); }
       const trs = chapters.map((c, i) => (cites[i] ? placeCites(new Transform(toNode(c.doc)), !!is.notes) : null));
       const made = await whole(chapters.map((c, i) => ({ id: i, doc: trs[i] ? trs[i].doc : c.doc })), is, { wait: EXPORT_WAIT });
+      const doubt = [];
       const done = chapters.map((c, i) => {
         if (!trs[i]) return c;
         const doc = P.cleanDoc(citesToMarks(put(trs[i], i, made.list, made).doc.toJSON()));
-        // Hors des citations, pas un mot n'a pu changer
-        if (JSON.stringify(P.printsOf(doc)) !== JSON.stringify(P.printsOf(c.doc))) throw new Error('le texte aurait changé');
-        return { ...c, doc };
+        if (JSON.stringify(P.printsOf(doc)) === JSON.stringify(P.printsOf(c.doc))) return { ...c, doc };
+        doubt.push(c.title);
+        return c;
       });
       const r = B.withBibliography(done, made.entries, { numbers: is.numbers, bibl });
-      const said = r.kept ? `La bibliographie n'a pas été ajoutée : « ${r.kept} » contient déjà du texte.`
+      const said = doubt.length ? `Les citations de ${doubt.map(x => `« ${x} »`).join(', ')} sont restées telles quelles : ouvrez ${doubt.length > 1 ? 'ces textes' : 'ce texte'}, puis exportez de nouveau.`
         : made.missing > 1 ? `${made.missing} sources citées n'ont pas de fiche : elles manquent à la bibliographie.`
           : made.missing ? 'Une source citée n\'a pas de fiche : elle manque à la bibliographie.' : '';
-      return { chapters: r.chapters, zotero, said };
+      return { chapters: r.chapters, zotero, said, list: r.after ? `Vos sources y suivent ce que vous avez écrit sous « ${r.after} ».` : made.entries.length ? 'Bibliographie comprise.' : '' };
     } catch (e) {
       console.warn('Export : citations telles quelles,', e.message);
       const off = typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -202,51 +206,59 @@ export function createSources(env) {
   }
   const refOf = (list, properties = {}, citationID = P.randomId()) => JSON.stringify({ citationID, properties, citationItems: list.map(itemOf) });
   const roughOf = csl => B.rough(P.cslData(csl).citationItems);
-  /** Ce que donnera une citation : list, [{ item, page, alone }]. '' avec un style à numéros (le numéro dépend de l'endroit) ou sans moteur. */
-  async function preview(list) {
-    const is = style();
-    if (!is || is.numbers || !list.length) return '';
-    try {
-      const { texts } = await whole([{ id: 0, doc: { type: 'doc', content: [{ type: 'text', text: '-', marks: [{ type: 'cite', attrs: { csl: refOf(list) } }] }] } }], is);
-      return (texts[0] || []).map(t => t.text).join('');
-    } catch { return ''; }
-  }
   /** Le texte où l'on cite : la note ouverte, sinon le chapitre ; null s'il ne se modifie pas ici. */
   const where = () => (env.here() ? noteView() || env.view() : null);
-  /** Cite, au curseur ou après les mots sélectionnés. Un style à notes met la citation en note, sauf dans une note ou une légende. Faux si rien ne se cite ici, ou s'il manque une fiche. */
-  async function insert(list) {
+  /**
+   * La citation prête à prendre place : { view, tr, csl }. list : [{ item, page, alone }] ; edit : à la place de celle que l'on modifie,
+   * sinon au curseur ou après les mots sélectionnés. Un style à notes la met en note, sauf dans une note ou une légende.
+   * null si rien ne se cite ici, ou s'il manque une fiche.
+   */
+  function draft(list, edit) {
     const view = where();
     const inNotes = !!(style() || {}).notes;
-    if (!view || !list.length || !list.every(({ item }) => item && item.itemData)) return false;
-    const csl = refOf(list, view === noteView() && !inNotes ? { inNote: true } : {});
-    const tr = insertCite(view.state, csl, roughOf(csl), inNotes);
-    if (!tr) return false;
-    view.dispatch(tr);
-    view.focus();
+    if (!view || !list.length || !list.every(({ item }) => item && item.itemData)) return null;
+    const at = edit ? citeAt(view.state) : null;
+    if (edit && !at) return null;
+    const { citationID, properties } = at ? P.cslData(at.node.attrs.csl) : { properties: { inNote: (view === noteView() && !inNotes) || undefined } };
+    const { inNote, unsorted } = properties || {};
+    const csl = refOf(list, { inNote, unsorted }, citationID);
+    const tr = at ? changeCite(view.state, at, csl, roughOf(csl)) : insertCite(view.state, csl, roughOf(csl), inNotes);
+    return tr && { view, tr, csl };
+  }
+  /** Ce qu'elle donnera là où elle sera, « Ibid. » compris, en morceaux de texte. [] avec un style à numéros, ou sans moteur. */
+  async function preview(list, edit = false) {
+    const is = style();
+    const d = is && !is.numbers ? draft(list, edit) : null;
+    if (!d) return [];
+    let { doc } = d.tr;
+    if (d.view === noteView()) {            // la note ouverte est celle qui est sélectionnée dans le texte
+      const { tr, selection: { from, to, node } } = env.view().state;
+      doc = tr.replaceWith(from, to, node.copy(doc.content)).doc;
+    }
+    const { id } = env.here();
+    try {
+      const all = bookWith(await others(is, turn), { id, doc }, is);
+      const { texts } = await B.format(B.jobOf(all, fresh), is, { run: env.run });
+      return texts[all.findIndex(c => c.ch === id && c.csl === d.csl)] || [];
+    } catch (e) { console.warn('Aperçu :', e.message); return []; }
+  }
+  async function place(d) {
+    if (!d) return false;
+    d.view.dispatch(d.tr);
+    d.view.focus();
     await soon();
     return true;
   }
+  const insert = list => place(draft(list, false));
+  /** Elle cite autre chose, ou une autre page. Un texte retouché à la main dans Word redevient celui du style. */
+  const change = list => place(draft(list, true));
   /** La citation sélectionnée, ou la seule de la note ouverte : { list, fixed }, ou null. fixed : son texte a été retouché à la main, dans Word. */
   function current() {
     const view = where();
     const at = view && citeAt(view.state);
     if (!at) return null;
     const { csl } = at.node.attrs;
-    const page = i => (i.locator ? `${i.label === 'chapter' ? 'chap. ' : ''}${i.locator}` : '');
-    return { list: P.cslData(csl).citationItems.map(i => ({ ...B.describe(i.itemData), item: i, page: page(i), alone: !!i['suppress-author'] })), fixed: isFixed(csl) };
-  }
-  /** Elle cite autre chose, ou une autre page. Un texte retouché à la main dans Word redevient celui du style. */
-  async function change(list) {
-    const view = where();
-    const at = view && citeAt(view.state);
-    if (!at || !list.length) return false;
-    const { citationID, properties } = P.cslData(at.node.attrs.csl);
-    const { inNote, unsorted } = properties || {};
-    const csl = refOf(list, { inNote, unsorted }, citationID);
-    view.dispatch(changeCite(view.state, at, csl, roughOf(csl)));
-    view.focus();
-    await soon();
-    return true;
+    return { list: P.cslData(csl).citationItems.map(i => ({ ...B.describe(i.itemData), item: i, page: B.placeOf(i), alone: !!i['suppress-author'] })), fixed: isFixed(csl) };
   }
   /** Elle s'en va, et sa note avec elle si rien d'autre n'y est écrit. */
   function remove() {
@@ -265,5 +277,8 @@ export function createSources(env) {
     return { list: entries.map(e => e.runs), missing };
   }
 
-  return { check, forExport, adopt, library, style, setStyle, cited, preview, insert, current, change, remove, bibliography };
+  /** Tant qu'aucun n'est choisi : celui des nôtres qui ressemble au style du fichier Word importé, ou null. */
+  const wordStyle = () => (style() ? null : B.styleLike((env.conf() || {}).word));
+
+  return { check, forExport, adopt, library, style, wordStyle, setStyle, cited, preview, insert, current, change, remove, bibliography };
 }

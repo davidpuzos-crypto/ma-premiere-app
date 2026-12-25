@@ -147,7 +147,10 @@ export function reciteOn(tr, texts, refs = new Map()) {
 ------------------------------------------------------------ */
 const isCite = n => !!n && n.type.name === 'citation';
 /** Entre une citation et le mot d'à côté, il faut une espace : pas après une parenthèse ouverte, ni avant un point. */
-const glued = before => !!before && (before.isText ? !/[\s([«“–—/-]$/.test(before.text) : before.type.name !== 'hard_break');
+const lead = before => {
+  if (!before || (before.isText ? /([\s([“]|\S[-–—/])$/.test(before.text) : before.type.name === 'hard_break')) return '';
+  return before.isText && before.text.endsWith('«') ? '\u00A0' : ' ';
+};
 const follows = after => !!after && after.isText && /^[\p{L}\p{N}(«“]/u.test(after.text);
 /** La mise en forme du texte d'à côté qu'une citation prend en y venant. */
 const nearBy = marks => marks.filter(m => /^(font|size|color)$/.test(m.type.name));
@@ -200,7 +203,7 @@ export function placeCites(tr, inNotes, at = -1) {
         const near = before && before.isText ? nearBy(before.marks) : [];
         const cites = [];
         nodeAt(i).forEach(n => { if (isCite(n)) cites.push(moved(n, near)); });
-        edits.push([list[i].from, list[i].to, [...(glued(before) ? [space(near)] : []), ...spaced(cites), ...(follows(nodeAt(i + 1)) ? [space(near)] : [])]]);
+        edits.push([list[i].from, list[i].to, [...(lead(before) ? [schema.text(lead(before), near)] : []), ...spaced(cites), ...(follows(nodeAt(i + 1)) ? [space(near)] : [])]]);
       }
     }
     return false;
@@ -215,8 +218,17 @@ export function placeCites(tr, inNotes, at = -1) {
 /* ------------------------------------------------------------
    CITER, CHANGER, RETIRER — state est celui du texte, ou de la note ouverte (footnotes.js), où que soit le curseur
 ------------------------------------------------------------ */
+const SHORT = /^(etc|cit|ibid|fig|vol|chap|art|sect|dir|trad|coll|prof|suiv|env)$/i;
+/** Le point qui finit la phrase juste avant le curseur, avec l'espace d'après : la parenthèse se met avant lui. '' pour le point d'un mot abrégé ou d'une initiale, et dans une citation longue, où elle vient après. */
+function stopOf($at) {
+  let said = '';
+  $at.parent.cut(0, $at.parentOffset).forEach(n => { said = n.isText ? said + n.text : isCite(n) ? ')' : ''; });
+  const [, end, stop = ''] = /(\p{L}{3,}|\d{4}|[»”)\]])(\.[ \u00A0]?)$/u.exec(said) || [];
+  return SHORT.test(end) || ($at.depth && $at.node(-1).type.name === 'blockquote') ? '' : stop;
+}
 /**
- * Une citation de plus, au curseur (après le mot, s'il est au milieu) ou juste après ce qui est sélectionné, avec les espaces qu'il faut.
+ * Une citation de plus, au curseur ou juste après ce qui est sélectionné, avec les espaces qu'il faut. Au milieu d'un mot, elle va
+ * après lui ; dans le texte, avant le point de la phrase que l'on vient de finir.
  * inNotes : dans une note à elle. Rend la transaction, curseur placé après elle, ou null si rien ne se cite ici.
  */
 export function insertCite(state, csl, text, inNotes = false) {
@@ -224,13 +236,15 @@ export function insertCite(state, csl, text, inNotes = false) {
   let $at = selection.$to.parent.inlineContent ? selection.$to : TextSelection.near(selection.$to).$to;        // une image, un tableau sélectionné : après
   const { nodeBefore: a, nodeAfter: b } = $at;
   if (a && b && a.isText && b.isText && /[\p{L}\p{N}]$/u.test(a.text)) $at = state.doc.resolve($at.pos + /^[\p{L}\p{N}]*/u.exec(b.text)[0].length);
+  const stop = inNotes ? '' : stopOf($at);
+  $at = state.doc.resolve($at.pos - stop.length);
   if (!$at.parent.inlineContent || !$at.parent.canReplaceWith($at.index(), $at.index(), schema.nodes.citation)) return null;
   const near = nearBy(state.storedMarks || $at.marks());
   const node = schema.nodes.citation.create({ csl }, schema.text(text), near);
-  const before = glued($at.nodeBefore) ? [schema.text(' ', near)] : [];
+  const before = lead($at.nodeBefore) ? [schema.text(lead($at.nodeBefore), near)] : [];
   const tr = state.tr.insert($at.pos, [...before, node, ...(follows($at.nodeAfter) ? [schema.text(' ', near)] : [])]);
   const end = $at.pos + before.length + node.nodeSize;
-  tr.setSelection(TextSelection.create(tr.doc, end));
+  tr.setSelection(TextSelection.create(tr.doc, end + stop.length));
   return closeHistory(inNotes && $at.parent.type.name !== 'footnote' ? placeCites(tr, true, end) : tr).scrollIntoView();
 }
 /** La citation sélectionnée, ou la seule de la note ouverte : { node, pos }, ou null. */

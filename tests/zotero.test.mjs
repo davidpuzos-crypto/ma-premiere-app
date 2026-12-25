@@ -71,7 +71,7 @@ assert.deepEqual(Object.fromEntries(new URL(Z.KEY_URL).searchParams), { name: 'L
   const s = await z.connect(KEY, (a, b) => seen.push(Z.say.reading(a, b).replace(/\s/g, ' ')));
   assert.deepEqual([s.username, s.count, s.whole, s.reading], ['lectrice_essai', 640, true, false]);
   assert.deepEqual(seen, [100, 200, 300, 400, 500, 600, 640].map(n => `Lecture de votre bibliothèque : ${n} sur 640`));
-  assert.equal(Z.say.ready(s.count).replace(/\s/g, ' '), 'C\'est prêt : 640 références.');
+  assert.equal(Z.say.ready(s.count).replace(/\s/g, ' '), 'C\'est prêt : 640 sources.');
   assert.deepEqual(asked(api), ['/keys/current', 'csljson 0', 'csljson 100', 'csljson 200', 'csljson 300', 'csljson 400', 'csljson 500', 'csljson 600', 'versions']);
   assert.deepEqual(z.recent(2).map(r => [r.title, r.who, r.year]), [['Ce que lisent les ingénieurs, 640', 'Durieux, Paul', '1999'], ['Tenir un journal, 639', 'Caron, Élodie', '1998']], 'les derniers ajouts d\'abord, sans pièce jointe ni note');
   // La clé : dans un en-tête, et nulle part ailleurs
@@ -165,10 +165,10 @@ assert.deepEqual(Object.fromEntries(new URL(Z.KEY_URL).searchParams), { name: 'L
   const api = createZoteroApi({ items: 0, version: 0 });
   const { z } = device(api);
   const s = await z.connect(KEY);
-  assert.deepEqual([s.count, Z.say.ready(0)], [0, Z.MESSAGES.empty]);
+  assert.equal(s.count, 0);
   api.add({ type: 'book', title: 'Le premier' });
   assert.equal((await z.refresh()).count, 1);
-  assert.equal(Z.say.ready(1), 'C\'est prêt : 1 référence.');
+  assert.equal(Z.say.ready(1), 'C\'est prêt : 1 source.');
   // Zotero vient d'être synchronisé, d'un coup, et la lecture se coupe : comme une première fois, ce qui est lu reste, et la suite reprend là
   const big = createZoteroApi({ items: 0 });
   const next = device(big).z;
