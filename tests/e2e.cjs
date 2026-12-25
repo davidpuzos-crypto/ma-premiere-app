@@ -3321,7 +3321,8 @@ async function begin(page, type, way) {
     await page.click('#promoRooms >> text=Tout le monde');
     await page.waitForFunction(() => document.querySelectorAll('#promoMembers .member').length === 4);
     assert.equal(await page.locator('#promoMembers .member').count(), 4);
-    assert.match(await plain(page, '#promoMembers'), /Marge à gauche Mémoire\s*Mémoire de master en droit, rendu en juin\. 40 %/);
+    assert.match(await plain(page, '#promoMembers'), /Marge à gauche Mémoire\s*Mémoire de master en droit, rendu en juin\./);
+    assert.doesNotMatch(await plain(page, '#promoMembers'), /%/, 'la liste dit qui écrit quoi, pas où chacun·e en est');
     assert.equal(await page.getAttribute('#promoMembers [data-follow="a1"]', 'aria-pressed'), 'true');
     assert.equal(await page.locator('#promoMembers [data-follow]').count(), 3, 'on ne se suit pas soi-même');
     assert.match(await plain(page, '#promoCrew'), /^[34] membres ont écrit cette semaine\.$/, 'ce que l\'on fait ensemble, sans classer personne');
@@ -3715,7 +3716,7 @@ async function begin(page, type, way) {
     const open = await stored(page, key);
     assert.ok(/^\d{4}-S\d\d$/.test(open.week) && open.pct > 0 && open.weekPages > 0 && open.streak > 0, JSON.stringify(open));
     await page.evaluate(() => promoDo('pane', 'members'));
-    assert.match(await row(), /Plan B \(vous\).*%/);
+    assert.match(await row(), /Plan B \(vous\) Thèse\s*$/);
     assert.equal(parseInt(await crew(), 10), parseInt(before, 10) + 1, 'une personne de plus a écrit cette semaine');
     assert.deepEqual(page._errors, []);
     await ctx.close();
@@ -17150,7 +17151,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     for (const [uid, more] of Object.entries({ u_samedi2: { writingDays: [2, 4] }, u_samedi3: { deadline: '2027-09-30' }, u_samedi4: { trackedSince: '2026-12-10', activity: { '2026-12-17': 1 } } })) {
       const b = await open(uid, more);
       assert.equal(await todayVal(b.page), 'Jour de repos', uid);
-      assert.equal(await said(b.page, 'tdStreakSub'), 'de suite', 'un jour de repos, il n\'y a rien à prolonger');
+      assert.equal(await b.page.isVisible('#tdRun'), false, 'un jour de repos, sans série en cours : il n\'y a rien à prolonger');
       await b.ctx.close();
     }
   });
