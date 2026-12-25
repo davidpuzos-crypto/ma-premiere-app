@@ -7,11 +7,12 @@
    écrire dans l'éditeur pendant que le chrono tourne ne compte pas deux fois.
 
    Le chrono en cours (state.chrono) tient en quelques repères, pas en secondes : fermer la page, changer d'appareil
-   ou perdre le réseau ne le dérègle pas. { day, at, off, goal, where, work, rest, dev }
+   ou perdre le réseau ne le dérègle pas. { day, at, off, goal, from, where, work, rest, dev }
      day    le jour auquel il compte (celui où il a été lancé : passé minuit, il continue de compter pour lui)
      at     depuis quand il tourne, en millisecondes (0 : en pause)
      off    depuis quand il est en pause (0 : il tourne)
      goal   le temps visé pour la journée, en secondes
+     from   ce qui était déjà écrit ce jour-là, quand on part pour une durée à soi : le compte montré part alors de zéro
      where  'ici' (l'éditeur du Journal) ou 'ailleurs' (son propre logiciel)
      work, rest   une pause de rest minutes toutes les work minutes (0 : on se met en pause quand on veut)
      dev    l'appareil qui l'a lancé
@@ -60,8 +61,9 @@ export function cleanChrono(c) {
   const room = cleanRoom(c.room);
   if (c.room && (!room || !at)) return null;              // un salon illisible n'est pas un chrono ordinaire
   const work = room ? 0 : oneOf(c.work, WORK_CHOICES);
+  const from = Math.max(0, Math.round(Number(c.from)) || 0);
   return {
-    day: c.day, at, off, goal: clamp(goal, 60, DAY_MAX), where: c.where === 'ailleurs' ? 'ailleurs' : 'ici',
+    day: c.day, at, off, goal: clamp(goal, 60, DAY_MAX), from: from < goal ? from : 0, where: c.where === 'ailleurs' ? 'ailleurs' : 'ici',
     work, rest: work ? oneOf(c.rest, REST_CHOICES, 5) : 0, dev: String(c.dev || '').slice(0, 40),
     ...(room ? { room } : {}),
   };
@@ -146,13 +148,13 @@ export function reachedAt(state, c) {
  *   phase : 'off'   pas de chrono          'work'  il tourne          'rest'  pause prévue
  *           'pause' mis en pause à la main 'done'  temps visé atteint 'over'  la journée est finie, il s'arrête là
  *           dans un salon : 'wait' il n'a pas commencé, puis 'work', 'rest' et 'done' suivent son horloge à lui
- *   secs  : temps d'écriture de la journée, en secondes ; goal : temps visé, en secondes
+ *   secs  : temps d'écriture de la journée, en secondes ; goal : temps visé, en secondes ; from : ce dont le compte montré part
  *   since : début de la phase ; until : sa fin prévue (0 si on ne sait pas)
  */
 export function clockOf(state, now, today = dayKey(new Date(now))) {
   const c = state.chrono;
-  if (!c) return { phase: 'off', day: today, secs: timeTotal(state.time && state.time[today]), goal: goalOf(state, today) * 60, since: 0, until: 0 };
-  const base = { day: c.day, goal: c.goal, where: c.where };
+  if (!c) return { phase: 'off', day: today, secs: timeTotal(state.time && state.time[today]), goal: goalOf(state, today) * 60, from: 0, since: 0, until: 0 };
+  const base = { day: c.day, goal: c.goal, from: c.from || 0, where: c.where };
   if (!c.at) return { ...base, phase: 'pause', secs: timeTotal(state.time && state.time[c.day]), since: c.off, until: 0 };
   if (c.room) return { ...base, room: c.room, ...roomClock(c.room, now), secs: timeTotal(settled(state, c, now)) };
   const done = reachedAt(state, c);

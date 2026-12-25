@@ -1814,7 +1814,7 @@ async function begin(page, type, way) {
   });
 
   /* ------------------------------------------------------------ */
-  await test('Journal : journée de terrain, joker, période hors rédaction, défi de la semaine (le tout facultatif)', async () => {
+  await test('Journal : journée de terrain, joker, période hors rédaction (le tout facultatif)', async () => {
     const C = await import(path.join(DIR, '..', 'core.js'));
     const uid = 'u_vie';
     const ALL = [0, 1, 2, 3, 4, 5, 6];
@@ -1851,8 +1851,7 @@ async function begin(page, type, way) {
     assert.match(await page.textContent('#agDay'), /Terrain\s*Entretiens à Tournon/);
     assert.match(await page.textContent('#agNotes .je'), /Terrain\s*Entretiens à Tournon/);
     assert.match(await page.getAttribute(cell(TODAY), 'aria-label'), /aujourd'hui, Terrain/);
-    await page.click('#agGrid [data-ag="half"]');
-    assert.equal(await page.locator('#agGrid .hm.kind.today').count(), 1, 'les six derniers mois distinguent une journée de thèse sans pages');
+    assert.match(await page.getAttribute(cell(TODAY), 'class'), /\bl1\b/, 'une journée de travail sans pages se voit dans le mois');
     await backHome(page);
     await flush(page);
     let d = await docOf(page, uid);
@@ -1911,15 +1910,14 @@ async function begin(page, type, way) {
     assert.match(await page.textContent('#agDay'), /Terrain\s*Archives/);
     await openAgenda(page);
     assert.match(await page.textContent('#agDay'), /Joker/);
-    await page.click('#agGrid [data-ag="half"]');
-    assert.equal(await page.locator('#agGrid .hm.off.today').count(), 1);
+    assert.equal(await page.locator(`${cell(TODAY)} use[href="#i-coffee"]`).count(), 1, 'la tasse du joker, dans sa case');
     await backHome(page);
     assert.equal(await page.textContent('#tdStreak'), '3', 'terrain il y a trois jours, pages ensuite, joker aujourd\'hui');
     assert.deepEqual(page._errors, []);
     await ctx.close();
 
     // Une période hors rédaction (colloque) : le rythme à tenir se recalcule, le jour est « off »
-    ({ ctx, page } = await newPage(browser, { user: { uid: 'u_vie2', email: 'vie2@example.com' }, store: { 'users/u_vie2/thesis/main': { ...base(), startDate: null, sessionsOn: true, activity: Object.fromEntries(Array.from({ length: 18 }, (_, i) => [addDays(TODAY, -i - 8), 0.8])) } } }));
+    ({ ctx, page } = await newPage(browser, { user: { uid: 'u_vie2', email: 'vie2@example.com' }, store: { 'users/u_vie2/thesis/main': { ...base(), startDate: null, sessionsOn: true, defis: { won: ['2026-S40'], off: false }, activity: Object.fromEntries(Array.from({ length: 18 }, (_, i) => [addDays(TODAY, -i - 8), 0.8])) } } }));
     await page.goto(BASE);
     await page.waitForSelector('.chapter-card');
     // Le compte derrière la réponse : ce qu'il faut écrire par semaine
@@ -1934,16 +1932,20 @@ async function begin(page, type, way) {
     const plannedToday = '#weekDays .wk-day.today .wk-c.plan';
     assert.equal(await page.locator(plannedToday).count(), 1, 'aujourd\'hui est un jour d\'écriture');
     await openAgenda(page);
-    await page.click('#agTools >> text=Prévoir une pause');
+    await page.click('#agTools [data-ag="add"][data-v="pause"]');
     await page.selectOption('#agPauseKind', 'colloque');
     await page.fill('#agPauseFrom', TODAY);
     // Une fin avant le début est refusée, la saisie reste en place
     await page.fill('#agPauseTo', addDays(TODAY, -1));
     await page.click('#agTools .ag-form button[type="submit"]');
     assert.match((await toasts(page)).join('|'), /La fin de la pause vient avant son début/);
+    assert.equal(await said(page, 'agPauseSaid'), 'Rien n\'est attendu ces jours-là, et votre série est gardée.', 'des dates à l\'envers n\'annoncent aucun effet');
+    // Ce que la pause demande aux autres jours se lit avant de l'ajouter, et se redit une fois ajoutée : les mêmes nombres
     await page.fill('#agPauseTo', addDays(TODAY, 59));
+    const cost = /il faudra (.+) au lieu de (\d+(?:,\d)?)\.$/.exec(await said(page, 'agPauseSaid'));
+    assert.ok(cost, await said(page, 'agPauseSaid'));
     await page.click('#agTools .ag-form button[type="submit"]');
-    assert.match((await toasts(page)).join('|'), /Pause ajoutée, votre série est gardée\. Il faut désormais .+ par jour d'écriture au lieu de \d+(,\d)?\./);
+    assert.ok((await toasts(page)).some(x => x.replace(/[\u00A0\u202F]/g, ' ').includes(`Pause ajoutée. Il faut désormais ${cost[1]} par jour d'écriture au lieu de ${cost[2]}.`)), (await toasts(page)).join('|'));
     assert.match(await page.textContent('#agDay'), /Colloque\s*du .+ au .+/);
     assert.match(await page.getAttribute(cell(TODAY), 'class'), /\bpause\b/, 'la pause se voit dans le mois');
     await backHome(page);
@@ -1967,44 +1969,10 @@ async function begin(page, type, way) {
     await flush(page);
     assert.deepEqual((await docOf(page, 'u_vie2')).pauses, []);
 
-    // Le défi de la semaine : une ligne sur la page « Défis », vérifié d'après les données, et que l'on peut refuser
-    const expected = () => C.weeklyChallenge(d, TODAY, C.forecast(d, { total: 115, written: written(d) }, TODAY));
-    d = await docOf(page, 'u_vie2');
-    let ch = expected();
-    const norm = s => s.replace(/[\u00A0\u202F]/g, ' ');
+    // Le défi de la semaine ne se propose plus ; ceux que l'on avait relevés restent dans le compte
     await openAgenda(page);
-    assert.deepEqual([norm(await page.textContent('#dfWeek .card-title')), norm(await page.textContent('#dfWeek .df-wk-t > span'))], ['Le défi de la semaine', ch.text]);
-    await backHome(page);
-    // Trois pages et une note aujourd'hui : selon le défi de cette semaine, il est relevé ou non (même calcul que l'application)
-    await page.click('#tdCap');
-    await page.waitForSelector('#logModal:not(.hidden)');
-    await page.fill('#logPages', '3');
-    await page.fill('#logNote', 'Bonne séance');
-    await page.click('#logModal >> text=Enregistrer');
-    await page.waitForSelector('#logModal.hidden', { state: 'attached' });
-    await flush(page);
-    d = await docOf(page, 'u_vie2');
-    ch = expected();
-    // La confirmation d'abord ; la nouvelle du défi attend son tour
-    if (ch.done) await page.waitForFunction(() => /Défi de la semaine relevé/.test(document.getElementById('toastBox').textContent));
-    else assert.equal((await toasts(page)).some(t => /Défi de la semaine relevé/.test(t)), false);
-    assert.deepEqual(d.defis.won, ch.done ? [ch.week] : []);
-    await openAgenda(page);
-    assert.equal(await page.locator('#dfWeek .df-wk.won').count(), ch.done ? 1 : 0);
-    assert.match(norm(await page.textContent('#dfWeek .df-wk-n')), new RegExp(`^${String(Math.round(ch.value * 10) / 10).replace('.', ',')} / ${String(Math.round(ch.target * 10) / 10).replace('.', ',')}$`));
-    // Pas envie de défis : une case à décocher dans les réglages, et à recocher si l'on change d'avis
-    const settings = async on => {
-      await page.evaluate(() => { window.openProjectModal(); document.getElementById('pmAdv').open = true; });
-      assert.equal(await page.isChecked('#pmDefi'), !on);
-      await page.setChecked('#pmDefi', on);
-      await page.click('#projectModal >> text=Enregistrer');
-      await page.waitForSelector('#projectModal.hidden', { state: 'attached' });
-      await flush(page);
-      assert.equal(!!(await docOf(page, 'u_vie2')).defis.off, !on);
-      assert.equal(await page.isVisible('#dfWeek .df-wk'), on);
-    };
-    await settings(false);
-    await settings(true);
+    assert.equal(await page.isVisible('#dfWeek'), false);
+    assert.deepEqual((await docOf(page, 'u_vie2')).defis, { won: ['2026-S40'], off: false });
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });
@@ -2043,10 +2011,15 @@ async function begin(page, type, way) {
     // 2. Le mois : les pages écrites, les séances prévues, et ce qui s'annonce à voix haute
     const says = k => page.getAttribute(cell(k), 'aria-label').then(agFlat);
     const val = k => page.$eval(cell(k), el => { const v = el.querySelector('.ag-val'); return v ? v.textContent.replace(/[\s\u00A0\u202F]+/g, ' ').trim() : ''; });
-    assert.deepEqual(await Promise.all(['2026-12-14', '2026-12-15', '2026-12-17', '2026-12-19'].map(val)), ['2 p.', '1,5 p.', '9 h', '']);
+    assert.deepEqual(await Promise.all(['2026-12-14', '2026-12-15', '2026-12-17', '2026-12-19'].map(val)), ['2 p.', '1,5 p.', '', ''], 'l\'heure habituelle ne se répète pas dans chaque case');
+    const cls = async k => (await page.getAttribute(cell(k), 'class')).replace(/ (sel|today)\b/g, '');
+    assert.deepEqual([await cls('2026-12-14'), await cls('2026-12-15'), await cls('2026-12-17')], ['ag-cell l4', 'ag-cell l3', 'ag-cell plan'], 'deux pages, une page et demie : la couleur suit le nombre');
+    // Les totaux : la semaine au bout de sa ligne, le mois à côté de son nom
+    const sums = () => page.$$eval('#agGrid .ag-row7 .ag-sum:not(.ag-wd)', els => els.map(e => e.textContent));
+    assert.deepEqual([await sums(), await text('#agHead .card-sub')], [['', '', '3,5', '', ''], '3,5 pages'], 'une semaine sans rien ne montre pas de zéro');
     assert.equal(await says('2026-12-14'), 'Lundi 14 décembre, +2 p. écrites, une note');
     assert.equal(await says('2026-12-17'), 'Jeudi 17 décembre, séance à 9 h');
-    assert.match(await page.getAttribute(cell('2026-12-11'), 'class'), /\bmiss\b/, 'un jour d\'écriture resté vide');
+    assert.equal(await cls('2026-12-11'), 'ag-cell', 'un jour d\'écriture resté vide n\'a rien à se reprocher');
     const fits = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert.ok(await fits() <= 0, 'pas de défilement horizontal');
     await page.screenshot({ path: path.join(SHOTS, `62-01-agenda${tel ? '-tel' : ''}.png`), fullPage: true });
@@ -2079,10 +2052,15 @@ async function begin(page, type, way) {
     await page.click('#agHead [aria-label="Mois suivant"]');
     assert.deepEqual([await text('#agHead .ag-month'), await text('#agHead .link-btn')], ['Janvier 2027', 'Aujourd\'hui']);
     await page.click(cell('2027-01-12'));
-    await page.click('#agDay >> text=Date');
+    // Un rendez-vous s'ajoute sous le mois, sur le jour choisi ou un autre ; puis on s'y retrouve
+    await page.click('#agTools [data-ag="add"][data-v="date"]');
+    assert.equal(await page.inputValue('#agDateDay'), '2027-01-12', 'le jour choisi est déjà rempli');
+    await page.fill('#agDateDay', '2026-12-30');
+    await page.fill('#agDateDay', '2027-01-12');
     await page.fill('#agDateName', 'Rendre le chapitre 2');
     await page.fill('#agDateTime', '10:00');
     await page.keyboard.press('Enter');
+    assert.equal(await page.locator('.toast', { hasText: 'Rendre le chapitre 2' }).locator('text=Me le rappeler').count(), 1, 'le rappel se propose au bon moment');
     assert.match(await text('#agDay'), /10 h ?Rendre le chapitre 2/);
     // En toutes lettres dans la case sur ordinateur ; un repère sur téléphone, et le détail sous le mois
     assert.equal(await text(`${cell('2027-01-12')} .ag-tag`), tel ? '' : 'Rendre le chapitre 2');
@@ -2095,7 +2073,7 @@ async function begin(page, type, way) {
     // 5. « Choisir mes jours » : les jours, l'heure, la durée, et un horaire par jour. Tout s'enregistre au fil des gestes
     const settle = async fn => { await page.click('#dfHero [data-df="settings"]'); await page.waitForSelector('#defiModal:not(.hidden)'); await fn(); await page.click('#defiModal .modal-actions .btn'); await page.waitForSelector('#defiModal.hidden', { state: 'attached' }); };
     await settle(() => page.click('#dfSet .day-chip[title="samedi"]'));
-    assert.doesNotMatch(await page.getAttribute(cell('2026-12-12'), 'class'), /\bmiss\b/, 'un samedi d\'avant ne devient pas un jour manqué');
+    assert.deepEqual([await cls('2026-12-12'), await cls('2026-12-26')], ['ag-cell', 'ag-cell plan'], 'le samedi compte à partir de maintenant');
     // Une séance retirée un mercredi, puis tous les mercredis, puis une séance remise ce jour-là : une seule réponse à l'écran
     await page.click(cell('2026-12-23'));
     await page.click('#agDay >> text=Modifier');
@@ -2120,19 +2098,20 @@ async function begin(page, type, way) {
       await page.selectOption('#dfSet [data-set="dur"][data-v="5"]', '45');
       await page.screenshot({ path: path.join(SHOTS, `62-03-regler${tel ? '-tel' : ''}.png`) });
     });
-    assert.equal(await val('2026-12-21'), '8 h 30');
-    assert.equal(await val('2026-12-23'), '', 'le mercredi n\'est plus un jour d\'écriture');
+    assert.deepEqual([await says('2026-12-21'), await says('2026-12-18')], ['Lundi 21 décembre, séance à 8 h 30', 'Vendredi 18 décembre, séance à 14 h']);
+    assert.equal(await cls('2026-12-23'), 'ag-cell', 'le mercredi n\'est plus un jour d\'écriture');
     d = await saved();
     assert.deepEqual([d.sessionTime, d.sessionMinutes, d.slots], ['08:30', 120, [{ d: 5, t: '14:00', m: 45 }]],
       'l\'horaire propre à un jour est enregistré en objets : la base refuse un tableau dans un tableau');
     assert.equal(d.daily.on, false, 'choisir ses jours n\'engage à aucun défi');
     // Une pause : les séances s'effacent du mois, la période se retient
-    await page.click('#agTools >> text=Prévoir une pause');
+    await page.click('#agTools [data-ag="add"][data-v="pause"]');
     await page.fill('#agPauseFrom', '2026-12-24');
     await page.fill('#agPauseTo', '2027-01-03');
     await page.click('#agTools .ag-form button[type="submit"]');
-    assert.deepEqual([await val('2026-12-22'), await val('2026-12-24')], ['8 h 30', '']);
-    assert.match(await says('2026-12-24'), /^Jeudi 24 décembre, /);
+    assert.deepEqual([await says('2026-12-22'), /séance/.test(await says('2026-12-24'))], ['Mardi 22 décembre, séance à 8 h 30', false]);
+    assert.match(await cls('2026-12-24'), /\bpause\b/);
+    assert.match(await text('#agDay'), /^Jeudi 24 décembre/, 'le premier jour de la pause est sous les yeux');
     d = await saved();
     assert.equal(d.pauses.length, 1);
     assert.deepEqual([d.pauses[0].from, d.pauses[0].to], ['2026-12-24', '2027-01-03']);
@@ -2149,6 +2128,7 @@ async function begin(page, type, way) {
     d = await saved();
     assert.deepEqual([d.activity['2026-12-11'], d.journal['2026-12-11'][0].n, d.activity[AG_DAY]], [2, 'Oublié de noter.', undefined]);
     assert.equal(await val('2026-12-11'), '2 p.');
+    assert.deepEqual([await sums(), await text('#agHead .card-sub')], [['', '2', '3,5', '', ''], '5,5 pages'], 'les totaux suivent');
     assert.deepEqual(await page.$$eval('#agNotes .je-text', els => els.map(e => e.textContent)), ['Bonne séance à la BU', 'Oublié de noter.'], 'mes notes du mois, la plus récente d\'abord');
 
     // 7. Au clavier : d'un jour à l'autre, d'une semaine à l'autre, d'un mois à l'autre
@@ -2161,7 +2141,7 @@ async function begin(page, type, way) {
 
     // 8. Vers l'agenda du téléphone ou de l'ordinateur (les messages de passage s'effacent d'abord)
     await page.evaluate(() => document.querySelectorAll('.toast').forEach(x => x.remove()));
-    await page.click('#agTools >> text=Envoyer vers mon agenda');
+    await page.click('#agTools [data-ag="export"]');
     await page.waitForSelector('#calendarModal:not(.hidden)');
     assert.equal(await text('#calSummary'), 'Vos séances reviennent chaque semaine : le lundi, le mardi, le jeudi et le samedi à 8 h 30 ; le vendredi à 14 h.');
     assert.deepEqual([await page.isVisible('#calMore'), await page.isVisible('#calStep'), await page.isVisible('#calState')], [false, false, false], 'la suite ne s\'affiche qu\'après le premier événement');
@@ -2209,7 +2189,8 @@ async function begin(page, type, way) {
     // 9. Rechargée, la page rouvre sur l'agenda, avec tout ce qu'on y a mis
     await page.reload();
     await page.waitForSelector(cell('2026-12-17'));
-    assert.deepEqual([await hash(), await val('2026-12-17'), await val('2026-12-19'), await val('2026-12-18')], ['#agenda', '14 h 30', '9 h', '14 h']);
+    assert.deepEqual([await hash(), await val('2026-12-17'), await val('2026-12-19'), await val('2026-12-18')], ['#agenda', '14 h 30', '9 h', '']);
+    assert.equal(await says('2026-12-18'), 'Vendredi 18 décembre, séance à 14 h');
     await page.click(tel ? '.tabbar [data-view="these"]' : '.sidebar [data-view="these"]');
     assert.equal(await text('#tdNextTxt'), 'Prochaine séance demain à 14 h 30');
     assert.deepEqual(page._dialogs, []);
@@ -6361,6 +6342,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     // Le défi se fait là où l'on écrit : dans son logiciel tant que les pages viennent du document
     const place = async () => { await openAgenda(page); return page.textContent('#dfHero .df-where [aria-checked="true"]'); };
     await openAgenda(page);
+    await page.click('#dfHero [data-df="ask"]');
     await page.click('#dfHero [data-df="accept"]');
     assert.equal(await place(), 'Dans mon logiciel');
     await page.click('#dfHero [data-df="where"][data-v="ailleurs"]');
@@ -7174,7 +7156,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const tab = v => page.click(tel ? `.tabbar [data-view="${v}"]` : `.side-views [data-view="${v}"]`);
     const active = () => page.$$eval(tel ? '.tabbar [aria-current="page"]' : '.side-views [aria-current="page"]', els => els.map(e => e.dataset.view));
     // Les mêmes endroits, dans le même ordre, sur les deux écrans (la promo n'est pas ouverte ici)
-    assert.deepEqual(await page.$$eval(tel ? '.tabbar > *' : '.side-views > *', els => els.filter(e => e.offsetParent).map(e => e.textContent.trim())), tel ? ['Ma thèse', 'Écrire', 'Défis', 'Menu'] : ['Ma thèse', 'Écrire', 'Défis et agenda']);
+    assert.deepEqual(await page.$$eval(tel ? '.tabbar > *' : '.side-views > *', els => els.filter(e => e.offsetParent).map(e => e.textContent.trim())), tel ? ['Ma thèse', 'Écrire', 'Agenda', 'Menu'] : ['Ma thèse', 'Écrire', 'Agenda']);
     assert.deepEqual([await hash(), await active()], ['', ['these']]);
 
     // 1. Le crayon d'un chapitre ouvre son texte ; « Retour » ramène au plan, « Suivant » au texte
@@ -7534,11 +7516,99 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('Écrire maintenant, sans aucun défi : une durée, un compte qui part de zéro, puis « Recommencer demain »', async () => {
+    const uid = 'u_dfmaintenant';
+    const o = await dfOpen(browser, uid, { tel: true, plan: dfPlan({ sessionsOn: false, sessionMinutes: 90, time: { [DF_DAY]: [28800, 29400] }, activity: { '2026-12-14': 1, '2026-12-15': 1 } }) });
+    const { page, text, wait, saved, says } = o;
+    // 1. Le tableau de bord propose de s'y mettre ; la page est prête, un seul geste suffit
+    assert.equal(await text('#tdNextTxt'), 'Écrire 30 min avec le chrono');
+    await page.tap('#tdNext');
+    await page.waitForSelector('#viewAgenda:not(.hidden) .df-invite');
+    assert.deepEqual([await text('#dfHero .df-t'), await text('#dfHero .df-s')], ['Écrire maintenant', 'Déjà 10 min aujourd\'hui.']);
+    assert.equal(await text('#dfHero .df-dur[aria-checked="true"]'), '30 min');
+    const inView = await page.evaluate(() => document.querySelector('#dfHero .btn-primary').getBoundingClientRect().bottom <= document.querySelector('.tabbar').getBoundingClientRect().top);
+    assert.ok(inView, '« Commencer » se voit sans faire défiler');
+    await page.tap('#dfHero >> text=15 min');
+    await page.tap('#dfHero >> text=Dans mon logiciel');
+    await page.tap('#dfHero >> text=Commencer');
+    // 2. Le compte montré part de zéro, même s'il y a déjà dix minutes au journal
+    assert.deepEqual([await text('#dfHero .df-t'), await text('#dfHero .df-num')], ['C\'est parti', '0:00 sur 15 min']);
+    let d = await saved();
+    assert.deepEqual([d.chrono.goal, d.chrono.from, d.chrono.where, d.daily.on, d.sessionsOn], [1500, 600, 'ailleurs', false, false], 'aucun engagement pris en passant');
+    await wait('10:00');
+    await page.tap('.tabbar [data-view="these"]');
+    assert.deepEqual([await text('#chronoPill'), await text('#tdNextTxt')], ['10 min', 'Chrono en cours : 10 min sur 15 min']);
+    await page.tap('#chronoPill');
+    // 3. Quinze minutes, et il s'arrête : c'est noté, et l'idée de recommencer vient à ce moment-là
+    await wait('06:00');
+    await page.waitForSelector('#dfHero.is-won');
+    assert.deepEqual([await text('#dfHero .df-t'), await text('#dfHero .df-s')], ['15 min d\'écriture', 'C\'est noté pour aujourd\'hui. Et demain ?']);
+    assert.deepEqual(await page.$$eval('#dfHero .df-acts .btn', els => els.map(e => e.textContent.trim())), ['Noter mes pages', 'Recommencer demain'], 'les pages écrites ailleurs restent à noter');
+    d = await saved();
+    dfNear(dfTotal(d.time[DF_DAY]), 1500, 'dix minutes ce matin, quinze maintenant');
+    assert.deepEqual([d.daily.on, d.daily.won, d.chrono || null], [false, [], null]);
+    // 4. Encore un peu : on repart de zéro, et l'on peut s'arrêter avant la fin
+    await page.tap('#dfHero >> text=Encore 15 min');
+    assert.equal(await text('#dfHero .df-num'), '0:00 sur 15 min');
+    await wait('05:00');
+    await page.tap('#dfHero >> text=Pause');
+    await page.tap('#dfHero >> text=Terminer');
+    assert.equal(await text('#dfHero .df-t'), '5 min d\'écriture');
+    d = await saved();
+    dfNear(dfTotal(d.time[DF_DAY]), 1800, 'une demi-heure en tout', 10);
+    // 5. Recommencer demain : une durée, des jours, une heure. La série part de ce qui est déjà écrit
+    await page.tap('#dfHero >> text=Recommencer demain');
+    assert.equal(await text('#dfHero .df-t'), 'Un temps d\'écriture par jour');
+    await page.tap('#dfHero >> text=30 min');
+    await page.fill('#dfHour', '08:30');
+    await page.tap('#dfHero >> text=Je relève le défi');
+    d = await saved();
+    assert.deepEqual([d.daily.on, d.sessionsOn, d.sessionTime, d.sessionMinutes, d.daily.won], [true, true, '08:30', 30, [DF_DAY]], 'une demi-heure est déjà écrite aujourd\'hui : le premier jour est gagné');
+    assert.equal(await text('#dfHero .df-t'), 'Défi réussi');
+    assert.equal(await text('#dfWeek .card-sub'), '3 jours de suite');
+    assert.equal((await says()).includes('undefined'), false);
+    assert.deepEqual(page._errors, []);
+    await o.ctx.close();
+  });
+
+  await test('Un soir manqué : le joker se propose le lendemain, d\'un geste, et rend la série', async () => {
+    const uid = 'u_dfjoker';
+    const five = { '2026-12-08': 1, '2026-12-09': 1, '2026-12-10': 1, '2026-12-11': 1, '2026-12-14': 1 };       // rien le mardi 15
+    const o = await dfOpen(browser, uid, { tel: true, plan: dfPlan({ activity: five, daily: { on: true, since: '2026-12-08', where: 'ici', work: 0, rest: 0, sound: false, won: [] } }) });
+    const { page, text, saved, says } = o;
+    // 1. Sur le tableau de bord : une ligne, pas de « 0 jour »
+    assert.equal(await text('#tdNextTxt'), 'Poser un joker pour hier et garder vos 5 jours de suite');
+    assert.equal(await page.isVisible('#tdStreak'), false);
+    await page.tap('#tdNext');
+    assert.match(await says(), /Joker posé : vos 5 jours de suite sont gardés\./);
+    assert.equal(await text('#tdStreak'), '5');
+    assert.doesNotMatch(await text('#tdNextTxt'), /joker/i);
+    let d = await saved();
+    assert.deepEqual(d.journal['2026-12-15'].map(e => [e.k, e.p]), [['joker', 0]]);
+    // 2. Cela s'annule, et la page « Agenda » le propose aussi
+    await page.tap('.toast >> text=Annuler');
+    d = await saved();
+    assert.equal((d.journal['2026-12-15'] || []).length, 0);
+    await openAgenda(page, DF_DAY);
+    assert.equal(await text('#dfWeek .df-up'), 'Hier a coupé une série de 5 jours. Poser mon joker');
+    await page.tap('#dfWeek >> text=Poser mon joker');
+    assert.equal(await text('#dfWeek .card-sub'), '5 jours de suite');
+    assert.match(await page.getAttribute('#dfWeek .df-day[data-v="2026-12-15"]', 'aria-label'), /joker|repos|off/i);
+    d = await saved();
+    assert.equal(d.journal['2026-12-15'].length, 1);
+    // 3. Un joker par semaine : celui-là est pris, rien d'autre ne se propose
+    assert.equal(await page.locator('#dfWeek [data-df="save"]').count(), 0);
+    assert.deepEqual(page._errors, []);
+    await o.ctx.close();
+  });
+
   await test('Défi du jour : « Changer les jours » avant d\'avoir dit oui garde la durée touchée', async () => {
     const { ctx, page, text } = await dfOpen(browser, 'u_dfjours', { plan: dfPlan({ sessionsOn: false }) });
     await page.click('.side-views [data-view="agenda"]');
     await page.waitForSelector('#viewAgenda:not(.hidden) .df-invite');
     await page.click('#dfHero >> text=10 min');
+    await page.click('#dfHero >> text=En faire un rendez-vous quotidien');
+    assert.equal(await text('#dfHero .df-dur[aria-checked="true"]'), '10 min', 'la durée touchée suit');
     await page.click('#dfHero [data-df="settings"]');
     await page.waitForSelector('#defiModal:not(.hidden)');
     assert.equal(await text('#dfSet [data-df="dur"][aria-checked="true"]'), '10 min', 'les réglages s\'ouvrent sur la durée touchée');
@@ -7560,17 +7630,24 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const clock = async () => (await text(tel ? '#wrChapC' : '#wrChrono')).replace(/ ·$/, '');
     const hold = async () => { if (!tel) return page.click('#wrChrono'); await page.click('#wrChap'); return page.click('#wrPop .wr-item[onclick*="clock"]'); };
 
-    // 1. Rien n'est imposé : une ligne sur le tableau de bord, une invitation sur la page, aucun chrono dans l'éditeur
+    // 1. Rien n'est imposé : une ligne sur le tableau de bord, une durée à choisir sur la page, et le rendez-vous quotidien pour qui le demande
     assert.equal(await text('#tdNextTxt'), 'Prochaine séance aujourd\'hui à 9 h', 'ses séances sont réglées : on les rappelle, sans pousser');
     await page.click('#tdNext');
     await page.waitForSelector('#viewAgenda:not(.hidden) .df-invite');
-    assert.equal(await text('#dfHero .df-t'), 'Un temps d\'écriture par jour');
+    assert.deepEqual([await text('#dfHero .df-t'), await text('#dfHero .btn-primary')], ['Écrire maintenant', 'Commencer']);
     assert.deepEqual(await page.$$eval('#dfHero .df-dur', els => els.map(e => e.textContent.replace(/\u00A0/g, ' '))), ['10 min', '15 min', '30 min', '45 min', '1 h', '2 h']);
     assert.equal(await text('#dfHero .df-dur[aria-checked="true"]'), '1 h', 'la durée de ses séances, si elle fait partie du choix');
     assert.equal(await page.isVisible('#dfWeek .df-days'), false, 'pas de semaine à remplir avant d\'avoir dit oui');
     // Un seul bouton en couleur à l'écran
     assert.equal(await page.locator('#viewAgenda .btn-primary:visible').count(), 1);
     await page.click('#dfHero >> text=45 min');
+    await page.click('#dfHero >> text=En faire un rendez-vous quotidien');
+    assert.deepEqual([await text('#dfHero .df-t'), await page.evaluate(() => document.activeElement.textContent)], ['Un temps d\'écriture par jour', 'Je relève le défi']);
+    // On peut encore changer d'avis : rien n'est enregistré avant d'avoir dit oui
+    await page.click('#dfHero >> text=Plus tard');
+    assert.equal(await text('#dfHero .df-t'), 'Écrire maintenant');
+    assert.ok(!((await saved()).daily || {}).on);
+    await page.click('#dfHero >> text=En faire un rendez-vous quotidien');
     await page.click('#dfHero >> text=Je relève le défi');
     assert.equal(await text('#dfHero .df-t'), 'Écrire 45 min');
     assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Lancer le chrono', 'au clavier, on continue');
@@ -7639,7 +7716,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForSelector('#wr:not(.hidden) .wr-text');
     await page.clock.runFor('13:00');
     await wait('03:00');
-    assert.match(await says(), /1 h d'écriture : c'est noté\./);
+    assert.match(await says(), /15 min d'écriture : c'est noté\./, 'ce qui vient d\'être écrit, comme le chrono l\'a compté');
     assert.equal(await clock(), tel ? '' : 'Défi réussi');
     d = await saved();
     assert.deepEqual(d.daily.won, [DF_DAY]);
@@ -7701,8 +7778,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.click('#dfHero >> text=Pause');
     assert.equal(await o.text('#dfHero .df-t'), 'En pause');
     await page.click('#dfHero >> text=Terminer');
-    assert.match(await o.says(), /30 min d'écriture : c'est noté\./);
-    assert.equal(await o.text('#dfHero .df-t'), 'Encore 30 min');
+    assert.deepEqual([await o.text('#dfHero .df-t'), await o.text('#dfHero .df-s')], ['Encore 30 min', '30 min déjà écrites aujourd\'hui.'], 'la carte le dit : pas de message en plus');
     d = await o.saved();
     assert.deepEqual([d.daily.won, d.chrono || null], [[], null]);
     dfNear(dfTotal(d.time[DF_DAY]), 1800, 'le temps noté');
@@ -9903,14 +9979,14 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
   });
 
   // ── Les séances : jamais annoncées sans avoir été demandées ────────
-  await test('Défis, premiers pas : rien de prévu sans qu\'on le demande, l\'heure se choisit avec le défi, l\'envoi dit ce qui part', async () => {
+  await test('Agenda, premiers pas : rien de prévu sans qu\'on le demande, l\'heure se choisit avec le défi, l\'envoi dit ce qui part', async () => {
     const uid = 'u_df_heure';
     const at = '2026-12-17T20:12:00+01:00';             // un jeudi soir ; elle est arrivée ce matin
     const plan = Object.assign(ED_PLAN(), { version: 2, trackedSince: '2026-12-17', deadline: '2027-06-03', writingDays: [1, 2, 3, 4, 5], activity: { '2026-12-17': 1 }, dates: [{ d: '2027-01-14', t: '10:00', n: 'Rendez-vous avec ma directrice' }] });
     const o = await dfOpen(browser, uid, { tel: true, at, plan });
     const { page, text, saved } = o;
     const cellOf = k => page.locator(`.ag-cell[data-v="${k}"]`);
-    assert.equal(await text('#tdNextTxt'), 'Se donner un défi d\'écriture', 'aucune séance de 9 h inventée');
+    assert.equal(await text('#tdNextTxt'), 'Écrire 30 min avec le chrono', 'aucune séance de 9 h inventée');
 
     // 1. Un jour touché dans la semaine arrive à l'écran avec son calendrier
     await page.tap('#weekDays .wk-day >> nth=3');
@@ -9921,11 +9997,10 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.match(await text('#agLead'), /^\S+ dans 168 jours\.$/, 'pas de séance annoncée');
     assert.doesNotMatch(await cellOf('2026-12-18').getAttribute('aria-label'), /séance/);
     assert.doesNotMatch(await text('#agGrid'), /9 h/);
-    // Le défi de la semaine tient compte du jour d'arrivée : deux jours, pas cinq
-    assert.match(await text('#dfWeek .df-wk'), / \/ 2( |$)/);
+    assert.equal(await page.isVisible('#dfWeek'), false, 'pas de semaine à remplir avant d\'avoir dit oui');
 
     // 2. Sans séance ni défi, l'envoi ne propose que ses dates, par leur nom
-    await page.tap('#agTools >> text=Envoyer vers mon agenda');
+    await page.tap('#agTools [data-ag="export"]');
     await page.waitForSelector('#calendarModal:not(.hidden)');
     assert.deepEqual([await page.isVisible('#calSesRow'), await page.isVisible('#calDatesRow'), await page.isVisible('#calDlRow')], [false, true, true]);
     assert.equal(await text('#calDatesLbl'), 'Rendez-vous avec ma directrice, le 14 janv. 2027 à 10 h');
@@ -9936,6 +10011,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.tap('#calendarModal >> text=Fermer');
 
     // 3. Le défi : une durée, une heure, déjà proposée puisqu'elle est là, et modifiable
+    await page.tap('#dfHero >> text=En faire un rendez-vous quotidien');
     assert.equal(await page.inputValue('#dfHour'), '20:30');
     await page.fill('#dfHour', '21:00');
     await page.tap('#dfHero >> text=45 min');
@@ -9944,13 +10020,14 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.equal(await text('#dfHero .df-s'), 'Prévu à 21 h, ou maintenant.');
     assert.match(await text('#agLead'), /^Prochaine séance aujourd'hui à 21 h\./);
     assert.match(await cellOf('2026-12-18').getAttribute('aria-label'), /séance à 21/);
-    const fits = await page.$$eval('.ag-hour', l => l.every(e => e.getBoundingClientRect().width <= e.closest('.ag-cell').getBoundingClientRect().width));
-    assert.ok(fits, 'l\'heure tient dans sa case');
+    assert.doesNotMatch(await text('#agGrid'), /21 h/, 'la même heure ne se répète pas dans chaque case');
+    // Le rappel se propose là où l'on vient de s'engager, tant que rien n'est parti
+    assert.equal(await text('#dfWeek .df-bell'), 'Recevoir un rappel à l\'heure prévue');
     let d = await saved();
     assert.deepEqual([d.sessionsOn, d.sessionTime, d.sessionMinutes, d.daily.on], [true, '21:00', 45, true]);
 
     // 4. Les séances partent alors aussi, et la fenêtre ne prétend pas qu'elles sont enregistrées chez Google
-    await page.tap('#agTools >> text=Envoyer vers mon agenda');
+    await page.tap('#agTools [data-ag="export"]');
     await page.waitForSelector('#calSesRow:not(.hidden)');
     assert.equal(await text('#calSummary'), 'Vos séances reviennent chaque semaine, du lundi au vendredi à 21 h.');
     await page.evaluate(() => document.getElementById('calendarModal').addEventListener('click', e => { if (e.target.closest('a')) e.preventDefault(); }, true));
@@ -9970,12 +10047,13 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.tap('#calendarModal >> text=Fermer');
 
     // 5. Plus tard : la page dit où l'on en est, et la fenêtre ne recoche pas ce qui est parti
-    assert.equal(await text('.ag-sent'), 'Vos séances sont dans votre agenda depuis aujourd\'hui.');
+    assert.equal(await text('.ag-sent'), 'Vos séances sont dans Google Agenda depuis aujourd\'hui.');
+    assert.equal(await page.locator('#dfWeek .df-bell').count(), 0, 'c\'est fait : on n\'en parle plus');
     d = await saved();
     assert.deepEqual([d.calSent.d, d.calSent.v, d.calSent.s.length, d.calSent.k.length, d.calSent.w.n.replace(/\s/g, ' ')], ['2026-12-17', 'google', 1, 0, 'Rendez-vous avec ma directrice, 14 janv. 2027']);
-    await page.tap('#agTools >> text=Envoyer vers mon agenda');
+    await page.tap('#agTools [data-ag="export"]');
     await page.waitForSelector('#calState:not(.hidden)');
-    assert.match(await text('#calState'), /^Vos séances sont dans votre agenda depuis aujourd'hui\. Voir Google Agenda$/);
+    assert.match(await text('#calState'), /^Vos séances sont dans Google Agenda depuis aujourd'hui\. L'ouvrir$/);
     assert.deepEqual([await page.isChecked('#calIncSessions'), await page.isChecked('#calIncDates'), await page.isChecked('#calIncDeadline')], [false, true, true]);
     assert.match(await text('#calStep'), /^Rendez-vous avec ma directrice/, 'la question restée sans réponse');
     await page.tap('#calStep >> text=C\'est fait');
@@ -9986,7 +10064,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.match(await text('#calStep'), /^Dernière étape : ouvrez le fichier téléchargé\. Votre agenda propose alors de tout ajouter\./);
     await page.tap('#calStep >> text=C\'est fait');
     await page.tap('#calendarModal >> text=Fermer');
-    await page.tap('#agTools >> text=Envoyer vers mon agenda');
+    await page.tap('#agTools [data-ag="export"]');
     await page.waitForSelector('#calNone:not(.hidden)');
     assert.deepEqual([await page.isVisible('#calPick'), await text('#calNone')], [false, 'Rien de nouveau à envoyer. Cochez une ligne pour l\'envoyer encore.']);
     await page.check('#calIncSessions');
@@ -9996,11 +10074,11 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
 
     // 6. Une pause, puis une autre heure : l'agenda d'ailleurs ne le sait pas, on le lui dit
     await page.evaluate(() => document.querySelectorAll('.toast').forEach(x => x.remove()));
-    await page.tap('#agTools >> text=Prévoir une pause');
+    await page.tap('#agTools [data-ag="add"][data-v="pause"]');
     await page.fill('#agPauseFrom', '2026-12-24');
     await page.fill('#agPauseTo', '2027-01-03');
     await page.tap('#agTools .ag-form button[type="submit"]');
-    await page.tap('#agTools >> text=Envoyer vers mon agenda');
+    await page.tap('#agTools [data-ag="export"]');
     await page.waitForSelector('#calState:not(.hidden)');
     assert.match(await text('#calState'), /Il vous préviendra quand même pendant votre pause, du 24 déc\. au 3 janv\. 2027 : supprimez-y les séances de ces jours-là\.$/);
     await page.tap('#calendarModal >> text=Fermer');
@@ -10014,17 +10092,16 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.keyboard.press('Escape');
     assert.equal(await text('.ag-sent'), 'Vos séances ont changé depuis l\'envoi d\'aujourd\'hui.');
 
-    // 7. Le tableau de bord annonce le rendez-vous du mois, et y mène ; le menu a sa ligne pour le calendrier
+    // 7. Le tableau de bord annonce le rendez-vous du mois, et y mène ; l'onglet, lui, revient à aujourd'hui
     await backHome(page);
     assert.equal(await text('#tdSoonTxt'), 'Rendez-vous avec ma directrice, le 14 janvier à 10 h');
     await page.tap('#tdSoon');
     await page.waitForSelector('#agDay .ag-list');
     assert.match(await text('#agDay'), /^Jeudi 14 janvier/);
-    await page.tap('.tabbar >> text=Menu');
-    await page.tap('.menu-group >> text=Mon agenda');
+    await backHome(page);
+    await page.tap('.tabbar >> text=Agenda');
     await page.waitForFunction(() => /^Aujourd/.test(document.getElementById('agDay').textContent.trim()));
-    const shown = await page.evaluate(() => { const r = document.getElementById('agDay').getBoundingClientRect(); return [r.top, r.bottom, document.querySelector('.tabbar').getBoundingClientRect().top]; });
-    assert.ok(shown[0] >= 0 && shown[1] <= shown[2] + 1, `le calendrier est à l'écran : ${shown}`);
+    assert.equal(await text('#agHead .ag-month'), 'Décembre 2026');
     assert.deepEqual(page._errors, []);
     await o.ctx.close();
   });

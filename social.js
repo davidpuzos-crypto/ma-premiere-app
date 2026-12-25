@@ -26,6 +26,7 @@
    sans index à créer. Ceux des réponses commencent par l'heure : elles
    se lisent dans l'ordre où elles ont été écrites.
 ============================================================ */
+import { frDate } from './core.js';
 import { readRoom, isZone, RDV } from './salons.js';
 import { ROOM_LENGTHS } from './chrono.js';
 
@@ -144,7 +145,7 @@ export function ago(ms, now = Date.now()) {
   if (days < 7) return `il y a ${days}\u00A0j`;
   const d = new Date(ms);
   const sameYear = d.getFullYear() === new Date(now).getFullYear();
-  return d.toLocaleDateString('fr-FR', sameYear ? { day: 'numeric', month: 'long' } : { day: 'numeric', month: 'long', year: 'numeric' });
+  return frDate(d, sameYear ? { day: 'numeric', month: 'long' } : { day: 'numeric', month: 'long', year: 'numeric' });
 }
 
 /** La même chose en plus court, pour le fil : « à l'instant », « 12 min », « 3 h », « hier », « 4 j », puis la date. */

@@ -6,7 +6,7 @@
    Les calculs sont dans core.js (duePlan, toggleDay), et testés.
 ============================================================ */
 import {
-  todayKey, dayKey, isDayKey, parseDay, addDays, diffDays, mondayOf, spanWords,
+  todayKey, dayKey, isDayKey, parseDay, addDays, diffDays, mondayOf, spanWords, frDate,
   proofDays, duePlan, worksOn, toggleDay, STEEP, MARGINS,
 } from './core.js';
 import { WEEK, WD_NAMES, WD_LETTERS, fillBlock, placeExtras, setWritingDays } from './agenda.js';
@@ -18,7 +18,7 @@ const monthOf = k => k.slice(0, 7);
 const shiftMonth = (m, n) => { const d = parseDay(m + '-01'); return monthOf(dayKey(new Date(d.getFullYear(), d.getMonth() + n, 1))); };
 const monthEnd = (y, m) => dayKey(new Date(y, m + 1, 0));
 const sayMonth = m => { const d = parseDay(m + '-01'); return `${cap(MONTHS[d.getMonth()])} ${d.getFullYear()}`; };
-const sayDay = (k, today = todayKey()) => parseDay(k).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', ...(k.slice(0, 4) !== today.slice(0, 4) ? { year: 'numeric' } : {}) });
+const sayDay = (k, today = todayKey()) => frDate(k, { weekday: 'long', day: 'numeric', month: 'long', ...(k.slice(0, 4) !== today.slice(0, 4) ? { year: 'numeric' } : {}) });
 
 /** « le jour même », « une semaine avant », « 10 jours avant ». */
 const sayMargin = n => (n === 0 ? 'le jour même' : n === 1 ? 'la veille' : n === 7 ? 'une semaine avant' : n === 56 ? '2 mois avant' : n % 7 ? `${n} jours avant` : `${n / 7} semaines avant`);

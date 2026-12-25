@@ -329,7 +329,7 @@
       <button type="button" class="side-item view-tab" data-view="write" onclick="setView('write')">
         <svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg><span>Écrire</span></button>
       <button type="button" class="side-item view-tab" data-view="agenda" onclick="setView('agenda')">
-        <svg class="ic" aria-hidden="true"><use href="#i-target"/></svg><span>Défis et agenda</span></button>
+        <svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg><span>Agenda</span></button>
       <div class="views hidden" id="viewTabs">
         <button type="button" class="side-item view-tab" data-view="promo" onclick="setView('promo')">
           <svg class="ic" aria-hidden="true"><use href="#i-users"/></svg><span>La promo</span></button>
@@ -337,7 +337,6 @@
     </div>
 
     <div class="menu-group">
-      <button type="button" class="side-item tel-item" onclick="menuDo('openCalendar')"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg><span>Mon agenda</span></button>
       <button type="button" class="side-item" onclick="menuDo('openMethods')"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg><span>Méthodes d'écriture</span></button>
       <button type="button" class="side-item" onclick="menuDo('openBingo')"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg><span>Bingo de la semaine</span></button>
       <button type="button" class="side-item" onclick="menuDo('openShareModal')"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg><span>Partager mon avancée</span></button>
@@ -591,7 +590,7 @@
       </div><!-- /promo-sheet -->
     </div><!-- /viewPromo -->
 
-    <!-- ══════════════════ ESPACE « DÉFIS » : le défi du jour (defis.js), puis l'agenda (agenda.js) ══════════════════ -->
+    <!-- ══════════════════ ESPACE « AGENDA » : le temps d'écriture (defis.js), puis le calendrier (agenda.js) ══════════════════ -->
     <div class="page hidden" id="viewAgenda"></div>
 
     <!-- ══════════════════ ESPACE « ÉCRIRE » : l'éditeur de texte (write.js le remplit à la première visite) ══════════════════ -->
@@ -607,7 +606,7 @@
   <nav class="tabbar" aria-label="Navigation">
     <button type="button" class="tab active" data-view="these" onclick="setView('these')"><svg class="ic" aria-hidden="true"><use href="#i-home"/></svg><span data-w="my">Accueil</span></button>
     <button type="button" class="tab" data-view="write" onclick="setView('write')"><svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg><span>Écrire</span></button>
-    <button type="button" class="tab" data-view="agenda" onclick="setView('agenda')"><svg class="ic" aria-hidden="true"><use href="#i-target"/></svg><span>Défis</span></button>
+    <button type="button" class="tab" data-view="agenda" onclick="setView('agenda')"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg><span>Agenda</span></button>
     <button type="button" class="tab hidden" id="tabPromo" data-view="promo" onclick="setView('promo')"><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg><span>La promo</span></button>
     <button type="button" class="tab hamburger-btn" onclick="toggleMobileMenu()" aria-expanded="false" aria-controls="mobileMenu"><svg class="ic" aria-hidden="true"><use href="#i-menu"/></svg><span>Menu</span></button>
   </nav>
@@ -669,10 +668,8 @@
       <p class="form-hint">Objectif du jour&nbsp;: <span id="pmGoalHint"></span> Le début de la rédaction sert à estimer votre rythme moyen, si vous écriviez déjà avant le Journal.</p>
       <label class="check-row"><input type="checkbox" id="pmIntroLast" checked />
         Échéances des chapitres&nbsp;: prévoir l'introduction et la conclusion en dernier</label>
-      <label class="check-row"><input type="checkbox" id="pmDefi" checked />
-        Me proposer un défi chaque semaine</label>
     </details>
-    <p class="form-hint pm-agenda">Vos jours d'écriture, vos horaires et vos pauses se règlent dans <button type="button" class="link-btn" onclick="closeModal('projectModal'); openAgenda()">Défis</button>.</p>
+    <p class="form-hint pm-agenda">Vos jours d'écriture, vos horaires et vos pauses se règlent dans <button type="button" class="link-btn" onclick="closeModal('projectModal'); openAgenda()">Agenda</button>.</p>
 
     <div class="modal-actions">
       <button class="btn btn-neutral" onclick="closeModal('projectModal')">Annuler</button>
@@ -799,7 +796,7 @@
 <!-- Envoyer mes séances vers l'agenda de mon téléphone ou de mon ordinateur (agenda.js) -->
 <div class="modal-overlay hidden" id="calendarModal" role="dialog" aria-modal="true" aria-labelledby="calTitle">
   <div class="modal">
-    <h2 id="calTitle">Envoyer vers mon agenda</h2>
+    <h2 id="calTitle">Envoyer vers Google Agenda ou mon téléphone</h2>
     <div class="cal-state hidden" id="calState"></div>
     <div class="cal-what" id="calWhat">
       <label class="check-row" id="calSesRow"><input type="checkbox" id="calIncSessions" checked /> <span id="calSummary"></span></label>
@@ -1230,7 +1227,7 @@
       <details class="help-q">
         <summary>Comment recevoir un rappel&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
         <p>Par l'agenda de votre téléphone. Envoyez-lui une fois vos séances et vos dates&nbsp;: il vous préviendra ensuite, même quand le Journal est fermé.</p>
-        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('reminder')">Envoyer vers mon agenda</button></p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('reminder')">Envoyer vers Google Agenda ou mon téléphone</button></p>
       </details>
       <details class="help-q">
         <summary>Qui peut lire ce que j'écris&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>

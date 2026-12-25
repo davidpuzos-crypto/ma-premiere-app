@@ -606,6 +606,22 @@ export function streak(state, today) {
   return { count, includesToday };
 }
 
+/**
+ * Un seul jour manqué, et la série est coupée : celui où un joker la rendrait. { day, count }, count étant la série
+ * retrouvée ; null si rien ne vaut la peine d'être sauvé, ou si le joker de cette semaine-là est déjà posé.
+ */
+export function rescue(state, today) {
+  // Trois jours en arrière, le temps d'un week-end : ensuite, une autre série a commencé
+  for (let k = addDays(today, -1), i = 0; i < 3; k = addDays(k, -1), i++) {
+    if (isActiveDay(state, k) || isExcusedDay(state, k) || !dayExpected(state, k)) continue;
+    if (jokersInWeek(state, k) >= JOKERS_PER_WEEK) return null;
+    const saved = { ...state, journal: { ...state.journal, [k]: [...((state.journal && state.journal[k]) || []), { k: 'joker', p: 0, n: '' }] } };
+    const count = streak(saved, today).count;
+    return count >= 3 && count - streak(state, today).count >= 2 ? { day: k, count } : null;
+  }
+  return null;
+}
+
 /** Meilleure série jamais réalisée (pour le bilan). */
 export function bestStreak(state, today) {
   const wd = daySet(state.writingDays);
@@ -852,12 +868,6 @@ export function forecast(state, totals, today) {
       if (res.daysLeft <= 0) {
         res.status = 'overdue';
       } else {
-        const free = Math.max(1, res.daysLeft - pausedDays(today, res.writingEnd, state.pauses));
-        // La part d'aujourd'hui ne fond pas à mesure qu'on l'écrit : elle se compte sur ce qui restait ce matin
-        const todays = worksOn(state, today) ? Math.max(0, Number(state.activity && state.activity[today]) || 0) : 0;
-        res.perWritingDay = Math.min(total, remaining + todays) / Math.max(1, res.writingDaysLeft);
-        res.perWeek = remaining / (free / 7);
-        res.missing = Math.max(0, res.perWeek - res.velocity);
         if (!res.projectedEnd) res.status = 'nopace';
         else {
           res.margin = diffDays(res.projectedEnd, res.writingEnd);
@@ -870,6 +880,11 @@ export function forecast(state, totals, today) {
     }
   }
   res.course = res.status === 'done' || !(res.daysLeft > 0) ? null : course(state, { total, written, writingEnd: res.writingEnd }, today);
+  if (res.status !== 'done' && res.daysLeft > 0) {
+    res.perWritingDay = dueShare(state, res, today).each;
+    res.perWeek = res.perWritingDay * state.writingDays.length;
+    res.missing = Math.max(0, res.perWeek - res.velocity);
+  }
   if (Number(state.dailyGoal) > 0) {
     res.dailyGoal = Number(state.dailyGoal);
     res.goalIsAuto = false;
@@ -991,10 +1006,26 @@ export function standing(state, fc, today) {
   return as(c.is);
 }
 
+/** Le jour d'où se compte la semaine en cours : lundi, ou celui où le suivi, ou la date, a commencé s'il est plus récent. */
+const weekStart = (state, fc, today) => [mondayOf(today), state.trackedSince, fc.course && fc.course.route.from].filter(k => isDayKey(k) && k <= today).sort().pop();
+/** Ce qui restait à écrire le matin du jour « day ». */
+const leftOn = (state, fc, day, today) => Math.min(fc.total, fc.remaining + Math.max(0, sumRange(state.activity, day, today)));
+
+/**
+ * Ce que la date demande à chaque jour d'écriture : { at, left, each }, à partir du jour « at », où il restait « left » pages.
+ * Un seul nombre du lundi au dimanche : « 3,7 pages par semaine » et « 3,7 pages à écrire cette semaine » disent la même chose, et
+ * une journée creuse ne change pas la suivante. La dernière semaine, il se recompte chaque matin : il n'y en a plus d'autre pour rattraper.
+ */
+function dueShare(state, fc, today) {
+  const count = (a, b) => countWritingDays(a, b, state.writingDays, state.pauses, plusDays(state));
+  const at = count(today, fc.writingEnd) <= state.writingDays.length ? today : weekStart(state, fc, today);
+  const left = leftOn(state, fc, at, today);
+  return { at, left, each: left / Math.max(1, count(at, fc.writingEnd)) };
+}
+
 /**
  * La semaine en cours (du lundi au dimanche) : la semaine pour juger, la journée pour agir.
- *   goal   pages à écrire cette semaine : la part de ses jours d'écriture, telle qu'elle se calculait lundi (ou le jour où
- *          la date a été donnée, si c'est plus tard). Elle ne bouge pas pendant qu'on écrit.
+ *   goal   pages à écrire cette semaine : la part de ses jours d'écriture (dueShare). Elle ne bouge pas pendant qu'on écrit.
  *   done   pages écrites cette semaine ; left, ce qui reste à faire
  *   today  ce que demande aujourd'hui : la part d'un jour, jamais plus pour rattraper, jamais plus que ce que la semaine
  *          attend encore ; 0 quand elle est faite, ou si l'on n'écrit pas ce jour-là
@@ -1006,17 +1037,13 @@ export function weekPlan(state, fc, today) {
   const sunday = addDays(monday, 6);
   const plus = plusDays(state);
   const count = (a, b) => countWritingDays(a, b, state.writingDays, state.pauses, plus);
-  const start = [monday, state.trackedSince, fc.course && fc.course.route.from].filter(k => isDayKey(k) && k <= today).sort().pop();
+  const start = weekStart(state, fc, today);
   const wrote = (a, b) => (b < a ? 0 : writtenRange(state, a, b));
-  const before = fc.remaining + sumRange(state.activity, start, today);        // ce qui restait à écrire ce matin-là
-  let each = fc.goalIsAuto ? 0 : fc.dailyGoal;
-  if (!each) {
-    if (!state.deadline) each = 1;
-    else if (fc.writingEnd && fc.writingEnd >= start) each = before / Math.max(1, count(start, fc.writingEnd));
-    else return null;
-  }
+  if (fc.goalIsAuto && state.deadline && !(fc.writingEnd >= start)) return null;
+  const { at, left, each } = !fc.goalIsAuto || !state.deadline ? { at: start, left: leftOn(state, fc, start, today), each: fc.goalIsAuto ? 1 : fc.dailyGoal }
+    : dueShare(state, fc, today);
   const last = state.deadline && fc.writingEnd < sunday ? fc.writingEnd : sunday;
-  const goal = Math.min(before, each * count(start, last));
+  const goal = wrote(start, addDays(at, -1)) + Math.min(left, each * count(at, last));
   const done = wrote(start, today);
   const earlier = wrote(start, addDays(today, -1));
   const share = Math.max(0.5, Math.round(each * 10) / 10);
@@ -1024,6 +1051,9 @@ export function weekPlan(state, fc, today) {
   return { goal: hundredth(goal), done: hundredth(done), left: hundredth(Math.max(0, goal - done)),
     today: worksOn(state, today) && open >= 0.05 ? Math.min(share, Math.max(0.1, Math.round(open * 10) / 10)) : 0, start };
 }
+
+/** Une date en français, telle qu'on l'écrit : « 1er février » (le navigateur dit « 1 février »). d : un jour (AAAA-MM-JJ) ou une date. */
+export const frDate = (d, opts) => (typeof d === 'string' ? parseDay(d) : d).toLocaleDateString('fr-FR', opts).replace(/(^|\s)1(?=\s[^\d\s])/, (_, sp) => `${sp}1er`);
 
 const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 /** Une date donnée par la personne : « 28 mai », « 1er mars 2028 » ; « mai 2027 » quand elle n'a dit que le mois. */
@@ -1112,12 +1142,6 @@ export function schedule(chapters, state, today, fc) {
   return out;
 }
 
-/* ------------------------------------------------------------
-   DÉFI DE LA SEMAINE — un seul, simple, vérifié tout seul
-   Choisi d'après la semaine (il change chaque lundi) parmi ceux
-   qui ont un sens pour la personne. Renvoie
-   { id, week, text, target, value, done } ou null.
------------------------------------------------------------- */
 /** Numéro de semaine ISO : 'AAAA-Snn'. */
 export function weekId(k) {
   const d = parseDay(k);
@@ -1125,51 +1149,6 @@ export function weekId(k) {
   const jan4 = new Date(thursday.getFullYear(), 0, 4);
   const n = 1 + Math.round(((thursday - jan4) / 86400000 - 3 + ((jan4.getDay() + 6) % 7)) / 7);
   return `${thursday.getFullYear()}-S${String(n).padStart(2, '0')}`;
-}
-
-export function weeklyChallenge(state, today, fc) {
-  const monday = mondayOf(today);
-  const sunday = addDays(monday, 6);
-  const wd = daySet(state.writingDays);
-  const days = [];
-  for (let i = 0; i < 7; i++) days.push(addDays(monday, i));
-  const upTo = days.filter(k => k <= today);
-  // Qui arrive un jeudi n'a que la fin de la semaine devant soi : le défi se mesure à ce qui reste
-  const from = state.trackedSince && state.trackedSince > monday ? state.trackedSince : monday;
-  const expected = expects(state, wd);
-  const open = days.filter(k => expected(k) && !pauseOn(state.pauses, k));
-  const planned = open.filter(k => k >= from).length;
-  if (!planned) return null;                                   // semaine entière hors rédaction, ou arrivée le week-end : pas de défi
-  const goal = fc && fc.dailyGoal > 0 ? fc.dailyGoal : 1;
-  const weekPages = writtenRange(state, monday, sunday);
-  const worked = upTo.filter(k => isActiveDay(state, k)).length;
-  const fmt = v => String(Math.round(v * 10) / 10).replace('.', ',');
-  // Meilleure semaine passée
-  let best = 0;
-  const since = state.trackedSince || today;
-  for (let m = mondayOf(since), i = 0; m < monday && i < 520; m = addDays(m, 7), i++) {
-    best = Math.max(best, writtenRange(state, m, addDays(m, 6)));
-  }
-  let run = 0;
-  let longest = 0;
-  for (const k of upTo) {
-    if (isActiveDay(state, k)) { run++; longest = Math.max(longest, run); }
-    else if (expected(k) && !isExcusedDay(state, k)) run = 0;
-  }
-  const pool = [];
-  pool.push({ id: 'seances', text: planned > 1 ? `Tenir mes ${planned} séances de la semaine` : 'Tenir ma séance de la semaine', target: planned, value: Math.min(planned, upTo.filter(k => expected(k) && isActiveDay(state, k)).length) });
-  const need = fc && fc.perWeek > 0 ? Math.max(2, Math.ceil(fc.perWeek * planned / open.length)) : Math.max(Math.min(3, planned + 1), Math.round(goal * planned));
-  pool.push({ id: 'pages', text: `Écrire ${fmt(need)} pages cette semaine`, target: need, value: Math.min(need, weekPages) });
-  if (planned >= 3) {
-    const n = Math.min(3, planned);
-    pool.push({ id: 'objectif', text: `Atteindre mon objectif du jour ${n} fois`, target: n, value: Math.min(n, upTo.filter(k => writtenOn(state, k) >= goal).length) });
-    pool.push({ id: 'suite', text: `Travailler ${n} jours de suite`, target: n, value: Math.min(n, longest) });
-  }
-  if (best >= 2) pool.push({ id: 'record', text: `Battre ma meilleure semaine (${fmt(best)} p.)`, target: Math.floor(best * 10 + 1) / 10, value: Math.min(Math.floor(best * 10 + 1) / 10, weekPages) });
-  if (from < sunday) pool.push({ id: 'journal', text: 'Ajouter une note à deux de mes journées', target: 2, value: Math.min(2, upTo.filter(k => Array.isArray(state.journal && state.journal[k]) && state.journal[k].some(e => e && e.n && e.k !== 'joker')).length) });
-  const week = weekId(today);
-  const pick = pool[(parseInt(week.slice(-2), 10) + parseInt(week.slice(0, 4), 10)) % pool.length];
-  return { ...pick, week, done: pick.value >= pick.target, worked };
 }
 
 /* ------------------------------------------------------------

@@ -4,7 +4,7 @@
      core.js     logique pure (dates, historique, rythme, échéance)
      outline.js  du document au plan : où sont les chapitres ?
      docx.js     lecture locale des documents (Word, LibreOffice, LaTeX, texte collé)
-     defis.js    la page « Défis » : le défi du jour, son chrono, la semaine, les réglages
+     defis.js    la page « Agenda », en haut : écrire maintenant, le défi du jour, son chrono, la semaine, les réglages
      ecran.js    la partie visible de l'écran quand le clavier du téléphone est ouvert
      projets.js  plusieurs écrits dans le même compte : où chacun se range, les onglets, « Mes projets »
      chrono.js   les calculs du chrono et du défi quotidien
@@ -61,11 +61,11 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
 import * as FS from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";   // le même module, entier : pour texts.js
 import {
-  dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, weekday, mondayOf,
+  dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, weekday, mondayOf, frDate,
   pagesOn, hasNotes, streak, bestStreak,
   forecast, weekPlan, cleanRoute, roughDate, weeklyPages, schedule, writeOrder, normalizeTitle, normalizeFull, isSidePart, titleScore, clamp, distribute,
-  parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, hasJoker, jokerOn, jokersInWeek, entryKind, kindTag, isPauseKind,
-  isActiveDay, weeklyChallenge, writtenOn, writingSeconds, ACTIVE_SECONDS, dayExpected, elsewhereOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates, cleanDays, cleanSent, worksOn, SESSION_MIN, SESSION_MAX,
+  parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, jokerOn, jokersInWeek, entryKind, kindTag, isPauseKind,
+  isActiveDay, writtenOn, writingSeconds, ACTIVE_SECONDS, rescue, elsewhereOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates, cleanDays, cleanSent, worksOn, SESSION_MIN, SESSION_MAX,
 } from './core.js';
 import { partsOn, looseOn, notePart, fitParts, notedDays, movePages, moveSync, notedMeanwhile, creditedLater, writtenWeek } from './core.js';
 import { createAgenda, fmtDuration, fmtHour, sayWhen } from './agenda.js';
@@ -265,7 +265,7 @@ function defaultState() {
     extraDays: [],           // jours où l'on écrit en plus de sa semaine, sans heure : ['AAAA-MM-JJ'] (« Finir à temps »)
     sessions: [],            // séances posées à une date : [{ d, t, m }] (un autre horaire ce jour-là, ou une séance en plus)
     dates: [],               // mes dates (rendez-vous, rendu, colloque…) : [{ d, t, n }], t vide pour la journée entière
-    defis: { won: [], off: false }, // défis de la semaine relevés, ou proposition désactivée
+    defis: { won: [], off: false }, // jusqu'à la 6.4 : les défis de la semaine relevés. Gardés, mais plus proposés
     news: '',                // la dernière annonce de mise à jour lue par ce compte, sur l'un de ses appareils
     daily: cleanDaily(null), // le défi quotidien : { on, since, where, work, rest, sound, won: [jours réussis] } (voir chrono.js)
     chrono: null,            // le chrono en cours, ou null (voir chrono.js)
@@ -1489,25 +1489,25 @@ function plural(n, one, many) { return Math.abs(n) >= 2 ? many : one; }
 
 function formatDateFr(iso) {
   if (!iso) return '—';
-  return parseDay(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+  return frDate(iso, { day: 'numeric', month: 'long', year: 'numeric' });
 }
-function fmtDateShort(k) { return parseDay(k).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }); }
+function fmtDateShort(k) { return frDate(k, { day: 'numeric', month: 'short', year: 'numeric' }); }
 const MONTHS_LONG = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 function fmtMonthYear(k) { const d = parseDay(k); return `${MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}`; }
 /** Le dépôt tel qu'on l'a indiqué : une date précise, ou seulement le mois visé. */
 function fmtDeadline() { return state.deadlineMonth ? fmtMonthYear(state.deadline) : fmtDateShort(state.deadline); }
-function fmtDateLong(k) { return parseDay(k).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }); }
+function fmtDateLong(k) { return frDate(k, { weekday: 'long', day: 'numeric', month: 'long' }); }
 function fmtDue(k) {
   const d = parseDay(k);
   const opts = { day: 'numeric', month: 'short' };
   if (d.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
-  return d.toLocaleDateString('fr-FR', opts);
+  return frDate(d, opts);
 }
 function relDay(k) {
   const d = diffDays(k, todayKey());
   if (d === 0) return "Aujourd'hui";
   if (d === 1) return 'Hier';
-  const s = parseDay(k).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
+  const s = frDate(k, { weekday: 'short', day: 'numeric', month: 'short' });
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 function trunc(s, n) { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
@@ -1820,7 +1820,7 @@ function renderToday(fc) {
 
 /**
  * « À suivre », trois lignes au plus. La première : le défi du jour ; sinon, après plusieurs jours sans écrire, de quoi
- * reprendre ; sinon la séance prévue, ou l'idée de se donner un défi. Elle mène à « Défis », ou à la méthode.
+ * reprendre ; sinon la séance prévue, ou l'idée de s'y mettre une demi-heure. Elle mène à « Agenda », ou à la méthode.
  */
 let _nextGo = null;
 function renderNext(today = todayKey()) {
@@ -1830,10 +1830,13 @@ function renderNext(today = todayKey()) {
   next.classList.toggle('hidden', !show);
   if (!show) return;
   let line = defis.line();
+  // Une série coupée par un seul jour : le joker se propose de lui-même, sauf pendant une séance
+  const lost = state.chrono ? null : rescue(state, today);
+  if (lost) line = { icon: 'coffee', text: `Poser un joker pour ${dayBack(lost.day, today)} et garder vos ${lost.count} jours de suite`, go: () => putJoker(lost.day) };
   if (!line && idleDays(today) >= 4) line = { icon: 'sprout', text: 'Reprendre en douceur', go: () => openMethods('avancer', 'pardon') };
   if (!line) {
     const nx = nextSession(state);
-    line = nx ? { icon: 'calendar', text: `Prochaine séance ${sayWhen(nx.day, today)} à ${fmtHour(nx.time)}` } : { icon: 'target', text: 'Se donner un défi d\'écriture' };
+    line = nx ? { icon: 'calendar', text: `Prochaine séance ${sayWhen(nx.day, today)} à ${fmtHour(nx.time)}` } : { icon: 'clock', text: `Écrire ${defis.wish()} avec le chrono` };
   }
   const text = typo(line.text);
   if (document.getElementById('tdNextTxt').textContent !== text) setText('tdNextTxt', text);
@@ -1851,7 +1854,7 @@ function renderNextDate(today = todayKey()) {
   const x = state.chapters.length ? nextDate(today) : null;
   document.getElementById('tdSoon').classList.toggle('hidden', !x);
   if (!x) return;
-  const when = diffDays(today, x.d) < 7 ? sayWhen(x.d, today) : `le ${parseDay(x.d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}`;
+  const when = diffDays(today, x.d) < 7 ? sayWhen(x.d, today) : `le ${frDate(x.d, { day: 'numeric', month: 'long' })}`;
   setText('tdSoonTxt', typo(`${x.n}, ${when}${x.t ? ` à ${fmtHour(x.t)}` : ''}`));
 }
 function openNextDate() { const x = nextDate(); openAgenda(x ? x.d : undefined); }
@@ -1917,7 +1920,7 @@ function renderTodayFigures(fc) {
   setText('tdSub', typo(stale && !rest
     ? `Le Journal a lu votre document il y a ${stale} jours. Donnez-lui la version d'aujourd'hui : il compte ce que vous avez écrit depuis.`
     : [say.sub, dayLine(say.mood, today)].filter(Boolean).join(' ')));
-  setText('tdDate', parseDay(today).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }));
+  setText('tdDate', frDate(today, { weekday: 'long', day: 'numeric', month: 'long' }));
   const also = document.getElementById('tdWork');
   if (also) {
     const away = elsewhereOn(state, today);
@@ -1953,10 +1956,9 @@ function renderWeek(today, fc, live = 0) {
       kind ? kindName(kind.k) : '', joker ? 'joker' : '',
       pause ? (pause.from === pause.to && pause.kind === 'autre' ? 'pas de séance' : pauseName(pause.kind)) : '', session ? `séance à ${fmtHour(session.time)}` : ''].filter(Boolean);
     days.push({
-      k, letter: WD_LETTERS[wd], pages, level: pages + rework > 0 ? heatLevel(pages + rework, false, fc.dailyGoal) : kind || timed ? 1 : 0,
+      k, letter: WD_LETTERS[wd], pages, level: heatLevel(pages, rework > 0 || kind || timed),
       icon: pages >= 0.05 ? '' : rework > 0 || timed ? 'pencil' : kind ? 'book' : joker ? 'coffee' : '',
       today: k === today, plan: !!session,
-      miss: k < today && !pause && !joker && dayExpected(state, k) && !!state.trackedSince && k >= state.trackedSince,
       label: typo(`${fmtDateLong(k)}${said.length ? ' : ' + said.join(', ') : ''}`),
     });
   }
@@ -1988,6 +1990,22 @@ function mainDoc() {
   return docs.find(([k]) => k === want) || docs[0] || null;
 }
 
+/** Le geste du jour, nommé de la même façon sur le tableau de bord et dans l'agenda : { label, icon, title, read }. */
+function dayAct() {
+  const leaf = currentLeaf();
+  const over = allWritten();
+  if (writerOn()) {
+    return { icon: 'pencil', title: 'Ouvrir ce texte dans l\'éditeur : le Journal compte ce que vous écrivez',
+      label: over || !leaf ? 'Relire mon texte' : `${leafPages(leaf) > 0 ? 'Continuer' : 'Commencer'} «\u00A0${trunc(leafTitle(leaf), 26)}\u00A0»` };
+  }
+  // Un document relu tout seul, ou que l'on donne de temps en temps et qui date
+  if (hasAutoDocs() || (!over && staleSyncDays(todayKey()) > 0)) return { icon: 'sync', label: 'Mettre à jour mes pages', title: 'Relire mon document et mettre à jour mes pages' };
+  if (!over) return { icon: '', label: '+1 page', title: 'Ajouter une page à la partie en cours' };
+  // Tout est écrit : une journée passée à relire compte, elle aussi
+  const read = (state.journal[todayKey()] || []).some(e => entryKind(e) === 'relecture');
+  return { icon: read ? 'check' : '', read, label: read ? 'Relecture notée' : 'J\'ai relu aujourd\'hui', title: 'Noter une journée de relecture : elle compte dans votre série' };
+}
+
 /**
  * Le geste du jour : un seul bouton, toujours au même endroit. Noter une page, reprendre son texte dans l'éditeur, ouvrir
  * son Google Doc, ou relire le fichier suivi. Dessous, une ligne : où vont les pages, ou de quand date la dernière lecture.
@@ -2010,17 +2028,13 @@ function renderPrimary() {
   if (!doc) showIf('tdSync', false);
   btn.classList.toggle('hidden', !!doc);
   if (!usable) return;
-  // Tout est écrit : une journée passée à relire compte, elle aussi
   const over = allWritten();
-  const read = over && !writes && !linked && (state.journal[todayKey()] || []).some(e => entryKind(e) === 'relecture');
-  const stale = !over && staleSyncDays(todayKey()) > 0;                    // qui donne son document de temps en temps : c'est le moment
-  const label = writes ? (over ? 'Relire mon texte' : `${leafPages(leaf) > 0 ? 'Continuer' : 'Commencer'} «\u00A0${trunc(leafTitle(leaf), 26)}\u00A0»`)
-    : linked || stale ? 'Mettre à jour mes pages' : read ? 'Relecture notée' : over ? 'J\'ai relu aujourd\'hui' : '+1 page';
-  btn.innerHTML = (writes ? icon('pencil') : linked || stale ? icon('sync') : read ? icon('check') : '') + `<span>${esc(label)}</span>`;
-  btn.disabled = read;
-  btn.classList.toggle('is-done', read);
-  btn.title = writes ? 'Ouvrir ce texte dans l\'éditeur : le Journal compte ce que vous écrivez' : linked || stale ? 'Relire mon document et mettre à jour mes pages'
-    : over ? 'Noter une journée de relecture : elle compte dans votre série' : 'Ajouter une page à la partie en cours';
+  const stale = !over && !linked && !writes && staleSyncDays(todayKey()) > 0;
+  const act = dayAct();
+  btn.innerHTML = (act.icon ? icon(act.icon) : '') + `<span>${esc(act.label)}</span>`;
+  btn.disabled = !!act.read;
+  btn.classList.toggle('is-done', !!act.read);
+  btn.title = act.title;
   cap.classList.remove('alert');
   if (writes || stale) {
     cap.innerHTML = '<u>Noter mes pages à la main</u>';
@@ -2246,7 +2260,6 @@ function checkDailyGoal() {
     lsSet(streakKey, '1');
     announce(streakLine(s.count), 'success', s.count >= 7 ? { key: 'cheer', duration: 9000, action: SHARE_ACTION } : { key: 'cheer', duration: 6000 });
   }
-  checkDefi();
 }
 
 /** Réservé à la toute dernière page : quelques confettis aux couleurs de la maison. */
@@ -2617,22 +2630,18 @@ function scheduleJournalRender() {
   _journalRaf = requestAnimationFrame(() => { agenda.render(); defis.render(); });
 }
 
-function heatLevel(p, note, goal) {
-  if (p > 0) {
-    if (p < goal * 0.5) return 1;
-    if (!goalMet(p, goal)) return 2;
-    if (p < goal * 2) return 3;
-    return 4;
-  }
-  return note ? 1 : 0;
+/** Le ton d'une case : moins d'une demi-page, moins d'une page, moins de deux, deux et plus. Le même nombre a la même couleur tous les jours. */
+function heatLevel(p, note) {
+  const n = Math.round(p * 10) / 10;
+  return n >= 2 ? 4 : n >= 1 ? 3 : n >= 0.5 ? 2 : n > 0 || note ? 1 : 0;
 }
 
 /**
- * Calendrier de régularité : une colonne par semaine, du lundi au dimanche.
+ * Le calendrier d'une fiche de la promo : une colonne par semaine, du lundi au dimanche. heat : { jour : pages }.
  * Dessiné en SVG : il garde ses proportions quelle que soit la largeur disponible.
  */
-function heatmapHTML(activity, journal, opts) {
-  const { weeks, today, goal, since } = opts;
+function heatmapHTML(heat, weeks) {
+  const today = todayKey();
   const start = addDays(mondayOf(today), -7 * (weeks - 1));
   const C = 11;        // côté d'une case
   const P = C + 2;     // pas (case + espace)
@@ -2649,39 +2658,12 @@ function heatmapHTML(activity, journal, opts) {
     for (let d = 0; d < 7; d++) {
       const k = addDays(monday, d);
       if (k > today) continue;
-      const rw   = opts.rework ? Math.max(0, pagesOn(opts.rework, k)) : 0;
-      const ct   = opts.cuts ? Math.max(0, pagesOn(opts.cuts, k)) : 0;
-      const wr   = pagesOn(activity, k) + ct;                 // écrit, les coupes mises à part
-      const p    = rw || ct ? Math.max(0, wr) + rw : wr;      // ce qui colore la case : le travail de la journée
-      const kind = ((journal && journal[k]) || []).find(e => e && e.k && e.k !== 'joker');
-      const off  = !p && !ct && !kind && (hasJoker(journal, k) || (opts.pauses && pauseOn(opts.pauses, k)));
-      const note = (hasNotes(journal, k) || ct > 0) && !off;
-      const pre  = since && k < since;
-      const said = rw || ct ? typo(workBits(wr, rw, ct).join(', ')) : `${fmt1(p)} p.`;
-      const lbl  = p || ct ? `${said}${kind ? ` · ${kindName(kind.k).toLowerCase()}` : ''}` : kind ? kindName(kind.k).toLowerCase()
-        : off ? (hasJoker(journal, k) ? 'joker' : pauseName(pauseOn(opts.pauses, k).kind).toLowerCase()) : note ? 'note' : 'rien';
-      cells += `<rect class="hm l${heatLevel(p, note, goal)}${k === today ? ' today' : ''}${pre ? ' pre' : ''}${off ? ' off' : ''}${!p && kind ? ' kind' : ''}${k === opts.pick ? ' sel' : ''}"${opts.pick ? ` data-k="${k}"` : ''} x="${w * P}" y="${d * P}" width="${C}" height="${C}" rx="2.5"><title>${fmtDateLong(k)} : ${lbl}</title></rect>`;
+      const p = pagesOn(heat, k);
+      cells += `<rect class="hm l${heatLevel(p)}${k === today ? ' today' : ''}" x="${w * P}" y="${d * P}" width="${C}" height="${C}" rx="2.5"><title>${fmtDateLong(k)} : ${p > 0 ? `${fmt1(p)} p.` : 'rien'}</title></rect>`;
     }
   }
   return `<div class="hm-months" style="grid-template-columns:repeat(${weeks},1fr)">${months}</div>`
     + `<svg class="hm-grid" viewBox="-1 -1 ${weeks * P} ${7 * P}" role="img" aria-label="Calendrier de régularité des ${weeks} dernières semaines">${cells}</svg>`;
-}
-
-/* ---------- Le défi de la semaine : un seul, vérifié tout seul, et que l'on peut refuser ---------- */
-function currentDefi() {
-  if (state.defis.off || !state.chapters.length) return null;
-  const today = todayKey();
-  return weeklyChallenge(state, today, _lastForecast || forecast(state, totals(), today));
-}
-
-/** Défi atteint : on le retient (une fois par semaine) et on le dit. */
-function checkDefi() {
-  const d = currentDefi();
-  if (!d || !d.done || state.defis.won.includes(d.week)) return;
-  state.defis.won = [...state.defis.won, d.week].slice(-120);
-  saveDebounced();
-  defis.render();
-  announce(`Défi de la semaine relevé : ${d.text.charAt(0).toLowerCase()}${d.text.slice(1)}.`, 'success', { key: 'defi', duration: 6000 });
 }
 
 function deleteNote(k, i) {
@@ -3384,7 +3366,7 @@ function lessDays(leafId, n, max = 3) {
   }
   return out.length ? out : mine.slice(0, max);
 }
-const theDay = day => (day === addDays(todayKey(), -1) ? 'd\'hier' : `du ${parseDay(day).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}`);
+const theDay = day => (day === addDays(todayKey(), -1) ? 'd\'hier' : `du ${frDate(day, { weekday: 'long', day: 'numeric', month: 'long' })}`);
 
 /** Des pages en moins qu'aujourd'hui n'avait pas ajoutées : d'où viennent-elles ? La personne le dit, le Journal ne devine pas. */
 function askLess(leafId, n) {
@@ -3409,7 +3391,7 @@ function askLess(leafId, n) {
 /** « Hier passe de 3 à 1 page » */
 const daySaid = (day, was) => {
   const now = Math.max(0, writtenOn(state, day));
-  const name = day === todayKey() ? 'Aujourd\'hui' : day === addDays(todayKey(), -1) ? 'Hier' : capFirst(parseDay(day).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }));
+  const name = day === todayKey() ? 'Aujourd\'hui' : day === addDays(todayKey(), -1) ? 'Hier' : capFirst(frDate(day, { weekday: 'long', day: 'numeric', month: 'long' }));
   return `${name} passe de ${fmt1(was)} à ${fmt1(now)}\u00A0${pageWord(now)}`;
 };
 
@@ -3622,7 +3604,6 @@ function openProjectModal() {
   document.getElementById('pmTotal').value = total || '';
   document.getElementById('pmStart').value = state.startDate || '';
   document.getElementById('pmIntroLast').checked = state.introLast !== false;
-  document.getElementById('pmDefi').checked = !state.defis.off;
   document.getElementById('pmAdv').open = false;
   openModal('projectModal');
 }
@@ -3696,7 +3677,6 @@ function saveProject() {
   state.startDate  = start || null;
   state.dailyGoal  = goal ? Math.min(50, goal) : null;
   state.introLast  = document.getElementById('pmIntroLast').checked;
-  state.defis.off  = !document.getElementById('pmDefi').checked;
   if (total > 0 && total !== totalPages()) rescaleTargets(total);
   saveNow();
   closeModal('projectModal');
@@ -3834,6 +3814,9 @@ function updateJokerRow() {
 
 const canJoker = day => !jokerOn(state, day) && !isActiveDay(state, day) && jokersInWeek(state, day) < JOKERS_PER_WEEK;
 
+/** Un jour de la semaine écoulée, nommé : « hier », « vendredi ». */
+const dayBack = (k, today) => (k === addDays(today, -1) ? 'hier' : frDate(k, { weekday: 'long' }));
+
 function useJoker() { if (requireReady()) putJoker(logDayKey()); }
 
 /** Une journée sans pages, d'un certain genre (lectures, relecture, joker…) : elle entre au journal. */
@@ -3849,7 +3832,8 @@ function putJoker(day) {
   const snap = snapshotState();
   closeModal('logModal');
   noteKind('joker', day);
-  toast('Joker posé : journée off, votre série est préservée.', 'success',
+  const n = streak(state, todayKey()).count;
+  toast(n > 1 ? `Joker posé : vos ${n} jours de suite sont gardés.` : 'Joker posé : journée off, votre série est préservée.', 'success',
     { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Joker repris.') } });
 }
 
@@ -3953,23 +3937,23 @@ const agenda = createAgenda({
   live: () => livePending(),
   forecast: () => _lastForecast || forecast(state, totals(), todayKey()),
   schedule: () => currentSchedule(_lastForecast || forecast(state, totals(), todayKey())),
-  level: (pages, note) => heatLevel(pages, note, (_lastForecast && _lastForecast.dailyGoal) || 1),
+  level: pages => heatLevel(pages),
   seconds: day => secondsOn(state, day, Date.now()),
   won: day => state.daily.won.includes(day),
-  heatmap: day => heatmapHTML(everyDay('activity'), state.journal, {
-    weeks: 26, today: todayKey(), goal: (_lastForecast && _lastForecast.dailyGoal) || 1, since: state.trackedSince,
-    pauses: state.pauses, rework: everyDay('rework'), cuts: state.cuts, pick: day,
-  }),
+  share(pauses) { const c = forecast({ ...state, pauses }, totals(), todayKey()).course; return c && c.share > 0 ? c.share : 0; },
   others: () => _others.map(o => ({ name: o.name, deadline: o.s.deadline, words: wordsFor(o.s.workType) })),
   words: () => W(),
   kindName: k => kindName(k),
   pauseName: k => pauseName(k),
   pauseChoices: () => pauseChoices(state.workType, PAUSE_KINDS),
-  // Le geste du jour, le même que sur le tableau de bord
-  today: () => (writerOn() ? { label: 'Écrire', icon: 'pencil', go: () => setView('write', true) }
-    : hasAutoDocs() ? { label: 'Synchroniser', icon: 'sync', go: primaryAction }
-    : allWritten() ? { label: 'Noter ma journée', icon: '', go: () => openLogModal('other') }
-    : { label: 'Noter mes pages', icon: '', go: () => openLogModal('write') }),
+  // Le geste du jour, le même que sur le tableau de bord. À la main, ici, on choisit le nombre ; une relecture déjà notée laisse place à autre chose
+  today() {
+    const doc = trackedDoc();
+    if (doc) return { label: 'Ouvrir mon document', icon: 'external', go: doc.go };
+    const act = dayAct();
+    if (act.read) return { label: 'Noter autre chose', icon: '', go: () => openLogModal('other') };
+    return act.label === '+1 page' ? { label: 'Noter mes pages', icon: '', go: () => openLogModal('write') } : { ...act, go: primaryAction };
+  },
   log(mode, day, note) { openLogModal(mode, day); if (note) document.getElementById('logNote').focus({ preventScroll: true }); },
   due: () => openDue(),
   deleteNote: (day, i) => deleteNote(day, i),
@@ -3986,19 +3970,8 @@ const agenda = createAgenda({
 document.getElementById('whenModal').addEventListener('modal-close', () => { _answers = []; });     // fermée sans répondre : rien ne change
 agenda.bindExport(document.getElementById('calendarModal'));
 
-/** Les pages de chaque jour, tous projets confondus ('activity' : écrites, 'rework' : retravaillées). */
-function everyDay(field) {
-  if (!state.elsewhere) return state[field];
-  const out = { ...state[field] };
-  for (const [k, e] of Object.entries(state.elsewhere.days)) {
-    const v = field === 'activity' ? e.w : e.x - e.w;
-    if (v > 0) out[k] = Math.round(((Number(out[k]) || 0) + v) * 100) / 100;
-  }
-  return out;
-}
-
 /* ============================================================
-   DÉFIS — le défi du jour et son chrono sont dans defis.js ; ici, ce qu'ils empruntent à l'application.
+   LE TEMPS D'ÉCRITURE — le défi du jour et son chrono sont dans defis.js ; ici, ce qu'ils empruntent à l'application.
 ============================================================ */
 /** Le Google Doc suivi, s'il y en a un : le chrono l'ouvre avec lui. */
 function trackedDoc() {
@@ -4024,12 +3997,13 @@ const defis = createDefis({
   writing: () => _view === 'write' && document.body.classList.contains('wr-open'),
   doc: () => trackedDoc(),
   // null : les pages du jour sont déjà notées
-  log: () => (hasAutoDocs() ? { label: 'Synchroniser', go: primaryAction } : writtenOn(state, todayKey()) > 0 || allWritten() ? null : { label: 'Noter mes pages', go: () => openLogModal('write') }),
+  log: () => (hasAutoDocs() ? { label: 'Mettre à jour mes pages', go: primaryAction } : writtenOn(state, todayKey()) > 0 || allWritten() ? null : { label: 'Noter mes pages', go: () => openLogModal('write') }),
   rereading: () => allWritten(),
   streak: () => streak(state, todayKey()),
-  weekly() { const d = currentDefi(); return d && { ...d, done: d.done || state.defis.won.includes(d.week) }; },
   canJoker: () => canJoker(todayKey()),
-  joker: () => putJoker(todayKey()),
+  joker: day => putJoker(day || todayKey()),
+  // Un jour manqué que le joker peut encore rattraper : { day, count, name } ; null s'il n'y en a pas
+  lost() { const today = todayKey(); const x = rescue(state, today); return x && { ...x, name: dayBack(x.day, today) }; },
   share: { can: () => promo.hasFeed() && promo.canShare(), go: text => { setView('promo'); promo.draft(text, 'seance'); } },
   // Écrire à plusieurs : le chrono suit celui du salon (ensemble.js)
   room: { open: () => promo.salon.back(), leave: () => promo.salon.leave(), showing: () => promo.salon.showing(), ended: fin => promo.salon.ended(fin) },
@@ -4058,8 +4032,8 @@ function methodAct(name) {
   const acts = {
     min10: () => minutes(10),
     min25: () => minutes(25),
-    heure: () => ({ go() { openAgenda(); if (state.daily.on) defis.openSettings(); } }),
-    defi: () => ({ go: () => openAgenda(), ...(state.daily.on ? { label: 'Voir mon défi' } : {}) }),
+    heure: () => ({ go() { openAgenda(); if (state.daily.on) defis.openSettings(); else defis.ask(); } }),
+    defi: () => ({ go() { openAgenda(); if (!state.daily.on) defis.ask(); }, ...(state.daily.on ? { label: 'Voir mon défi' } : {}) }),
     avancee: () => ({ go: () => setView('these') }),
     texte: () => text,
     suite: () => text || { label: 'Ajouter une note', go() { openLogModal('write', todayKey()); document.getElementById('logNote').focus({ preventScroll: true }); } },
@@ -4120,13 +4094,11 @@ const projects = createProjects({
 });
 function openProjects() { if (requireReady()) projects.openWindow(); }
 
-/** Ouvre la page « Défis et agenda », sur un jour donné du calendrier ou, sans jour, sur le défi. */
+/** Ouvre la page « Agenda », sur un jour donné du calendrier ou, sans jour, sur le temps d'écriture. */
 function openAgenda(day) {
   if (!requireReady()) return;
   setView('agenda', day);
 }
-/** « Mon agenda », dans le menu du téléphone : la même page, à la hauteur du calendrier. */
-function openCalendar() { openAgenda(todayKey()); }
 
 /* ============================================================
    SYNCHRO DU DOCUMENT — le tracker qui se remplit tout seul
@@ -7620,7 +7592,7 @@ const promo = createPromo({
   kind: () => workOf(shownProject().s.workType),
   visible: () => _view === 'promo',
   setView: v => { if (_view !== v) setView(v); },
-  heatmap: (heat, weeks) => heatmapHTML(heat, {}, { weeks, today: todayKey(), goal: 1, since: null }),
+  heatmap: (heat, weeks) => heatmapHTML(heat, weeks),
   ui: { esc, fmt1, relDay, setText, setHTML, toast, announce, openModal, closeModal, icon, download: downloadBlob },
   chrono: {
     room: () => (state.chrono && state.chrono.room) || null,
@@ -8008,7 +7980,7 @@ Object.assign(window, {
   // Journal
   openLogModal, setLogDay, toggleLogMode, setLogKind, useJoker, stepLog, logHint, saveLog,
   // Agenda, textes
-  openAgenda, openCalendar, openNextDate, openText, openChrono, openNext, openMethods,
+  openAgenda, openNextDate, openText, openChrono, openNext, openMethods,
   // Synchro Word
   wordAction, openDocxModal, pickWordFile, handleDocxFile, unlinkFile,
   docxToggle, docxMap, docxTarget, docxSetScope, docxSetLevel, docxSetMode, docxSetNewTitle, docxSetPages, docxResetPages, docxSetTotal,

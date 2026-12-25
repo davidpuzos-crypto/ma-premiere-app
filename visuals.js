@@ -185,14 +185,13 @@ export function shareShelfHTML(books, { width = 900, height = 190, plant = '' } 
 /* ---------- La semaine ---------- */
 
 /**
- * days : [{ k, letter, pages, level, icon, today, plan, miss, label }], du lundi au dimanche
- *   level : 0 à 4, le ton de la case (le travail du jour, comparé à l'objectif) ; icon : ce qui remplace un nombre de pages
- *   plan : une séance est prévue ; miss : un jour d'écriture passé, sans rien
+ * days : [{ k, letter, pages, level, icon, today, plan, label }], du lundi au dimanche
+ *   level : 0 à 4, le ton de la case ; icon : ce qui remplace un nombre de pages ; plan : une séance est prévue
  * Les mêmes cases que dans l'agenda. Chacune y mène : le jour touché s'ouvre dans le calendrier.
  */
 export function weekDaysHTML(days) {
   return `<div class="wk" role="group" aria-label="Les jours de cette semaine">` + days.map(d => {
-    const cls = ['wk-c', d.level > 0 ? `l${d.level}` : d.plan ? 'plan' : d.miss ? 'miss' : '', d.today ? 'today' : ''].filter(Boolean).join(' ');
+    const cls = ['wk-c', d.level > 0 ? `l${d.level}` : d.plan ? 'plan' : '', d.today ? 'today' : ''].filter(Boolean).join(' ');
     const val = d.pages >= 0.05 ? fmtPages(d.pages) : d.icon ? `<svg class="ic" aria-hidden="true"><use href="#i-${d.icon}"/></svg>` : '';
     return `<button type="button" class="wk-day${d.today ? ' today' : ''}" onclick="openAgenda('${escHtml(d.k)}')" title="${escHtml(d.label)}" aria-label="${escHtml(d.label)}">`
       + `<span class="wk-l">${escHtml(d.letter)}</span><span class="${cls}">${val}</span></button>`;

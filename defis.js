@@ -1,18 +1,19 @@
 /* ============================================================
    DÉFIS — écrire un peu chaque jour
-   La page « Défis et agenda » s'ouvre là-dessus ; le calendrier vient en dessous (agenda.js).
-     • le défi du jour : une durée choisie, un chrono qu'on lance, « Défi réussi » quand le temps y est ;
+   La page « Agenda » s'ouvre là-dessus ; le calendrier vient en dessous (agenda.js).
+     • d'abord écrire : une durée, « Commencer ». On ne s'engage à rien ; à la fin, « Recommencer demain » est proposé ;
+     • le défi du jour, pour qui le veut : la même durée aux mêmes heures, « Défi réussi » quand le temps y est ;
      • on écrit ici, dans l'éditeur, ou dans son propre logiciel : le chrono tourne alors tout seul, et s'arrête
        une fois le temps atteint ;
      • des pauses quand on veut, ou régulières ;
-     • la semaine, la série, et le défi de la semaine.
+     • la semaine et la série ;
      • à plusieurs, dans un salon de la promo : le chrono est alors celui de tout le monde (voir ensemble.js).
    Le chrono suit partout : dans l'éditeur, sur les autres pages, dans le titre de l'onglet.
 
    Les calculs sont dans chrono.js. Ce module ne connaît ni la base ni le reste de l'application : app.js lui donne
    l'état, l'enregistre et redessine ce qui en dépend (voir « ctx »).
 ============================================================ */
-import { todayKey, parseDay, slotOf, sessionOn, pauseOn, jokerOn, likelyHour, clamp, SESSION_MIN, SESSION_MAX } from './core.js';
+import { todayKey, parseDay, frDate, slotOf, sessionOn, pauseOn, jokerOn, likelyHour, clamp, SESSION_MIN, SESSION_MAX } from './core.js';
 import { WEEK, WD_NAMES, WD_LETTERS, fillBlock, fmtDuration, fmtHour, sayDays, sayWhen, sessionGroups, setSlots, setWritingDays, placeExtras, slotInputs } from './agenda.js';
 import { timeFit, timeTotal } from './live.js';
 import {
@@ -33,22 +34,22 @@ const said = secs => (secs < 60 ? (secs > 0 ? 'moins d\'une minute' : `0${NB}min
  *   where()                          où la personne écrit d'habitude : 'ici' ou 'ailleurs'
  *   write()                          ouvre l'éditeur sur le texte en cours
  *   doc()                            le Google Doc suivi : { url, go() } ; null s'il n'y en a pas
- *   open()                           ouvre la page « Défis et agenda »
+ *   open()                           ouvre la page « Agenda »
  *   showing()                        cette page est-elle à l'écran ?   writing() : et l'éditeur ?
  *   log()                            le geste pour noter ses pages quand on écrit ailleurs : { label, go }
  *   rereading()                      tout est écrit : le temps du défi est un temps de relecture
- *   streak()                         { count, includesToday }          weekly() : le défi de la semaine, ou null
- *   joker()                          pose un joker aujourd'hui ; canJoker()
+ *   streak()                         { count, includesToday }
+ *   joker(jour)                      pose un joker, aujourd'hui ou ce jour-là ; canJoker() ; lost() : le jour manqué qu'il rattraperait, ou null
  *   share                            { can(), go(texte) }
  *   room                             le salon où l'on écrit à plusieurs : { open(), leave(), showing(), ended({ room, secs, won, undo }) }
- *   exportDays()                     « Envoyer vers mon agenda » ; sent() : ses séances y sont-elles déjà ? (une phrase, ou '')
+ *   exportDays()                     ouvre l'envoi vers Google Agenda ou le téléphone ; sent() : ses séances y sont-elles déjà ? (une phrase, ou '')
  *   title(texte)                     le titre de l'onglet ('' : celui d'origine)
  *   line()                           la ligne du tableau de bord est à redessiner
  *   confetti(n), get(clé), set(clé, valeur)
- *   ui                               esc, typo, fmt1, icon, toast, openModal, closeModal
+ *   ui                               esc, typo, icon, toast, openModal, closeModal
  */
 export function createDefis(ctx) {
-  const { esc, typo, fmt1, icon, toast, openModal, closeModal } = ctx.ui;
+  const { esc, typo, icon, toast, openModal, closeModal } = ctx.ui;
   const $ = id => document.getElementById(id);
   const st = () => ctx.state();
   let timer = 0;
@@ -61,9 +62,16 @@ export function createDefis(ctx) {
   let hour = '';             // l'heure choisie avant de l'accepter
   let perDay = null;         // un horaire par jour (null : d'après ce qui est enregistré)
   let fresh = false;         // le défi vient d'être réussi : la carte le fête une fois
+  let asking = false;        // la carte propose d'en faire un rendez-vous quotidien
+  let after = null;          // la séance sans défi qui vient de finir : { day, secs }
 
+  /** Met le doigt (ou le lecteur d'écran) sur ce qui vient de changer dans la carte. */
+  const focusHero = sel => { const b = $('dfHero').querySelector(sel); if (b) b.focus({ preventScroll: true }); };
   const minutesOf = k => goalOf(st(), k);
   const isWon = k => st().daily.won.includes(k);
+  /** Ce que le chrono a compté et ce qu'il vise, à partir de l'endroit où on l'a lancé (voir from, chrono.js). */
+  const run = k => Math.max(0, k.secs - k.from);
+  const aim = k => k.goal - k.from;
   const seenKey = () => `jdb_chrono_${ctx.uid()}`;
   const seen = () => Number(ctx.get(seenKey())) || 0;
 
@@ -145,7 +153,7 @@ export function createDefis(ctx) {
       const won = !isWon(was.day) && secs >= minutesOf(was.day) * 60;
       if (won) win(was.day);
       save();
-      if (won) cheer(was.day); else toast(typo(`${said(secs)} d'écriture : c'est noté.`), 'success', { key: 'chrono' });
+      if (won) cheer(was.day); else noted(was.day, secs - was.from);
       return;
     }
     const past = dayOver(was, Date.now());
@@ -178,7 +186,18 @@ export function createDefis(ctx) {
     return true;
   }
 
-  /** Lance le chrono, ou le reprend. more : minutes en plus, une fois le défi réussi. */
+  /** Une séance s'arrête sans que le défi du jour soit en jeu : c'est noté, et la carte propose la suite. */
+  function noted(day, secs) {
+    if (secs < 60) return;
+    if (!st().daily.on && day === todayKey()) after = { day, secs };
+    if (ctx.showing()) { fresh = true; say(`${said(secs)} d'écriture : c'est noté.`); render(); return; }
+    const log = pagesLeft();
+    toast(typo(`${said(secs)} d'écriture : c'est noté.`), 'success', { key: 'chrono', ...(log ? { duration: 9000, action: { label: log.label, fn: log.go } } : {}) });
+  }
+  /** On a écrit dans son logiciel et rien n'est noté pour aujourd'hui : le geste pour le faire, ou null. */
+  const pagesLeft = () => ((st().daily.where || ctx.where()) === 'ailleurs' ? ctx.log() : null);
+
+  /** Lance le chrono, ou le reprend. more : une durée à soi, en minutes, à partir de maintenant (sans défi du jour, c'est toujours le cas). */
   function start(more = 0) {
     const s = st();
     const now = Date.now();
@@ -192,12 +211,16 @@ export function createDefis(ctx) {
       const today = todayKey();
       const secs = secondsOn(s, today, now);
       const goal = minutesOf(today) * 60;
+      const mine = more || (!s.daily.on ? chosen() : secs >= goal ? 15 : 0);
+      const from = mine ? Math.floor(secs) : 0;
       s.chrono = cleanChrono({
         day: today, at: now, off: 0, where: s.daily.where || ctx.where(), work: s.daily.work, rest: s.daily.rest, dev: ctx.dev(),
-        goal: more || secs >= goal ? Math.floor(secs) + (more || 15) * 60 : goal,
+        goal: mine ? from + mine * 60 : goal, from,
       });
     }
     fresh = false;
+    asking = false;
+    after = null;
     phase = 'work';
     beat(now);
     tune();
@@ -229,11 +252,10 @@ export function createDefis(ctx) {
     const s = st();
     if (!s.chrono) return;
     if (s.chrono.at) keep(Date.now());
-    const day = s.chrono.day;
+    const { day, from } = s.chrono;
     s.chrono = null;
     ctx.changed();
-    const secs = secondsOn(s, day, Date.now());
-    if (secs >= 60) toast(typo(`${said(secs)} d'écriture : c'est noté.`), 'success', { key: 'chrono' });
+    noted(day, secondsOn(s, day, Date.now()) - from);
   }
 
   /* ---------- À plusieurs : le chrono du salon est celui de tout le monde, on le suit sans le régler ---------- */
@@ -300,12 +322,12 @@ export function createDefis(ctx) {
     keep(k.since);
     s.chrono = null;
     const was = isWon(k.day);
-    const ok = k.phase === 'done' && s.time[k.day] && secondsOn(s, k.day, k.since) >= minutesOf(k.day) * 60;
+    const ok = s.daily.on && k.phase === 'done' && s.time[k.day] && secondsOn(s, k.day, k.since) >= minutesOf(k.day) * 60;
     if (ok) win(k.day);
     ctx.changed();
     if (k.phase === 'done' && !late && (mine || !document.hidden)) ring('end');
     if (ok && !was) cheer(k.day);
-    else if (k.phase === 'done') toast(typo(`${said(k.secs)} d'écriture : c'est noté.`), 'success', { key: 'chrono' });
+    else if (k.phase === 'done') { noted(k.day, run(k)); if (!late) notify(`${said(run(k))} d'écriture : c'est noté.`); }
   }
 
   function win(k) {
@@ -318,10 +340,11 @@ export function createDefis(ctx) {
     const text = `Défi réussi : ${fmtDuration(minutesOf(k))} d'écriture${k === todayKey() ? ' aujourd\'hui' : ''}.`;
     fresh = true;
     say(text);
-    const run = ctx.streak();
-    if (run.includesToday && run.count >= 7 && MILESTONES.includes(run.count)) ctx.confetti(70);
+    const row = ctx.streak();
+    if (row.includesToday && row.count >= 7 && MILESTONES.includes(row.count)) ctx.confetti(70);
+    const log = k === todayKey() ? pagesLeft() : null;
     if (ctx.showing()) render();
-    else toast(typo(text), 'success', { key: 'defi-jour', duration: 9000, action: { label: 'Voir', fn: () => { fresh = true; ctx.open(); } } });
+    else toast(typo(text), 'success', { key: 'defi-jour', duration: 9000, action: log ? { label: log.label, fn: log.go } : { label: 'Voir', fn: () => { fresh = true; ctx.open(); } } });
     notify(text);
   }
 
@@ -479,12 +502,12 @@ export function createDefis(ctx) {
     const on = !!k && k.phase !== 'off';
     const room = on && k.room;
     const left = on && k.until ? (k.until - Date.now()) / 1000 + 0.99 : 0;
-    const part = !on ? 0 : !room ? k.secs / k.goal : k.since ? 1 - left * 1000 / (k.until - k.since) : 0;
-    const text = !on ? '' : room ? roomSays(k, left) : k.phase === 'rest' ? `Pause, ${fmtClock(left)}` : k.phase === 'pause' ? `En pause, ${said(k.secs)}` : said(k.secs);
+    const part = !on ? 0 : !room ? run(k) / aim(k) : k.since ? 1 - left * 1000 / (k.until - k.since) : 0;
+    const text = !on ? '' : room ? roomSays(k, left) : k.phase === 'rest' ? `Pause, ${fmtClock(left)}` : k.phase === 'pause' ? `En pause, ${said(run(k))}` : said(run(k));
     // La carte du défi
     const num = $('dfNum');
     if (num && ctx.showing() && on) {
-      const v = fmtClock(room || k.phase === 'rest' ? left : k.secs);
+      const v = fmtClock(room || k.phase === 'rest' ? left : run(k));
       if (num.textContent !== v) num.textContent = v;
       turn(part);
     }
@@ -497,7 +520,7 @@ export function createDefis(ctx) {
       pill.classList.toggle('hidden', !on || ctx.showing() || ctx.writing());
       pill.classList.toggle('is-off', on && k.phase !== 'work');
       pill.innerHTML = `${icon(room ? 'users' : on && k.phase === 'pause' ? 'pause' : 'clock', 'ic-sm')}<span>${esc(typo(text))}</span>`;
-      pill.setAttribute('aria-label', typo(room ? `Salon d'écriture : ${text}. Revenir au salon` : `Chrono : ${text}. Ouvrir le défi du jour`));
+      pill.setAttribute('aria-label', typo(room ? `Salon d'écriture : ${text}. Revenir au salon` : `Chrono : ${text}. Ouvrir la page du chrono`));
     }
     const wr = $('wrChrono');
     if (wr) {
@@ -515,7 +538,7 @@ export function createDefis(ctx) {
       $('wrChapC').textContent = on ? `${typo(text.replace('moins d\'une minute', `<${NB}1${NB}min`))} · ` : '';      // la place y est comptée
       $('wrGoal').style.setProperty('--part', clamp(part, 0, 1).toFixed(3));
     }
-    ctx.title(!on ? '' : k.phase === 'work' ? (room ? text : `${said(k.secs)} sur ${said(k.goal)}`) : k.phase === 'rest' ? 'Pause' : room ? 'Salon d\'écriture'
+    ctx.title(!on ? '' : k.phase === 'work' ? (room ? text : `${said(run(k))} sur ${said(aim(k))}`) : k.phase === 'rest' ? 'Pause' : room ? 'Salon d\'écriture'
       : k.phase === 'done' || k.phase === 'over' ? 'Chrono terminé' : 'Chrono en pause');
     ctx.line();
   }
@@ -539,19 +562,39 @@ export function createDefis(ctx) {
   const btn = (act, text, cls = 'btn-primary', ic = '') => `<button type="button" class="btn ${cls}" data-df="${act}">${ic ? icon(ic, 'ic-sm') : ''}${esc(text)}</button>`;
   const link = (act, text) => `<button type="button" class="df-link" data-df="${act}">${esc(text)}</button>`;
 
-  /** Pas encore de défi : une durée, un engagement. */
+  /** La durée choisie sur la carte ; trente minutes si rien ne dit mieux. */
+  const chosen = () => (DAILY_CHOICES.includes(wish) ? wish : DAILY_CHOICES.includes(st().sessionMinutes) ? st().sessionMinutes : 30);
+  const dursHTML = label => { const mine = chosen(); return `<div class="df-durs" role="radiogroup" aria-label="${label}">${DAILY_CHOICES.map(m => `<button type="button" role="radio" aria-checked="${m === mine}" class="df-dur${m === mine ? ' on' : ''}" data-df="wish" data-v="${m}">${fmtDuration(m)}</button>`).join('')}</div>`; };
+  const whereHTML = () => `<div class="df-where" role="radiogroup" aria-label="Où j'écris">${[['ici', 'Ici'], ['ailleurs', ctx.doc() ? 'Dans mon Google Doc' : 'Dans mon logiciel']].map(([v, t]) => {
+    const on = (st().daily.where || ctx.where()) === v;
+    return `<button type="button" role="radio" aria-checked="${on}" class="${on ? 'on' : ''}" data-df="where" data-v="${v}">${t}</button>`;
+  }).join('')}</div>`;
+
+  /** Sans défi : une durée, et l'on commence. S'engager vient après, si l'on veut. */
+  function nowHTML() {
+    const secs = secondsOn(st(), todayKey(), Date.now());
+    return `<div class="df-in df-invite">
+      <h2 class="df-t">${ctx.rereading() ? 'Relire' : 'Écrire'} maintenant</h2>
+      <p class="df-s">${esc(typo(secs >= 60 ? `Déjà ${said(secs)} aujourd'hui.` : 'Choisissez une durée : le chrono s\'arrête tout seul.'))}</p>
+      ${dursHTML('Combien de temps')}
+      <div class="df-acts df-begin">${whereHTML()}${btn('start', 'Commencer', 'btn-primary btn-lg', 'play')}</div>
+      <div class="df-links">${link('ask', 'En faire un rendez-vous quotidien')}${st().sessionsOn ? link('settings', 'Régler mes séances') : ''}</div>
+    </div>`;
+  }
+
+  /** Le défi quotidien : une durée, des jours, une heure. */
   function inviteHTML() {
     const s = st();
-    const mine = DAILY_CHOICES.includes(wish) ? wish : DAILY_CHOICES.includes(s.sessionMinutes) && s.sessionMinutes !== 90 ? s.sessionMinutes : 30;
     const days = esc(cap(sayDays(s.writingDays)));
     const when = s.sessionsOn && sessionGroups(s).length > 1 ? `<span>${days}, à vos horaires</span>`
       : `<label for="dfHour">${days}, à</label><input type="time" class="form-control" id="dfHour" value="${hour || likelyHour(s)}" required />`;
     return `<div class="df-in df-invite">
       <h2 class="df-t">Un temps d'écriture par jour</h2>
-      <p class="df-s">Choisissez une durée, lancez le chrono et écrivez, ici ou dans votre logiciel. Le Journal compte pour vous.</p>
-      <div class="df-durs" role="radiogroup" aria-label="Combien de temps par jour">${DAILY_CHOICES.map(m => `<button type="button" role="radio" aria-checked="${m === mine}" class="df-dur${m === mine ? ' on' : ''}" data-df="wish" data-v="${m}">${fmtDuration(m)}</button>`).join('')}</div>
+      <p class="df-s">Une durée, des jours, une heure. Chaque jour réussi allonge votre série.</p>
+      ${dursHTML('Combien de temps par jour')}
       <p class="df-when">${when}${link('settings', 'Changer les jours')}</p>
       ${btn('accept', 'Je relève le défi', 'btn-primary btn-lg')}
+      <div class="df-links">${link('later', 'Plus tard')}</div>
     </div>`;
   }
   const cap = t => (t ? t[0].toUpperCase() + t.slice(1) : '');
@@ -563,7 +606,7 @@ export function createDefis(ctx) {
     const today = todayKey();
     const k = clockOf(s, now);
     const c = s.chrono;
-    const goal = said(k.goal);
+    const goal = said(aim(k));
     if (c && c.room) {
       return {
         num: '', unit: k.phase === 'rest' ? 'de pause' : k.phase === 'wait' ? 'avant le début' : 'à écrire', title: 'Salon d\'écriture', look: k.phase === 'work' ? 'is-on' : 'is-off',
@@ -576,36 +619,42 @@ export function createDefis(ctx) {
       const eve = c.day !== today ? 'Cette soirée compte pour hier. ' : '';
       if (k.phase === 'done' || k.phase === 'over') {
         // Arrivé au bout pendant que la page était fermée ou en veille : il attend que le compte soit relu
-        const when = c.day === today ? "aujourd'hui" : `pour le ${new Date(c.day + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}`;
-        return { num: fmtClock(k.secs), unit: `sur ${goal}`, title: k.phase === 'done' ? 'Temps atteint' : 'Journée terminée', sub: `${said(k.secs)} d'écriture ${when}.`, acts: btn('stop', 'Noter ce temps', 'btn-primary btn-lg', 'check'), look: 'is-off' };
+        const when = c.day === today ? "aujourd'hui" : `pour le ${frDate(c.day, { day: 'numeric', month: 'long' })}`;
+        return { num: fmtClock(run(k)), unit: `sur ${goal}`, title: k.phase === 'done' ? 'Temps atteint' : 'Journée terminée', sub: `${said(run(k))} d'écriture ${when}.`, acts: btn('stop', 'Noter ce temps', 'btn-primary btn-lg', 'check'), look: 'is-off' };
       }
       if (k.phase === 'pause') {
-        return { num: fmtClock(k.secs), unit: `sur ${goal}`, title: 'En pause', sub: `${eve}${said(k.secs)} d'écriture, c'est gardé.`, acts: btn('start', 'Reprendre', 'btn-primary btn-lg', 'play') + btn('stop', 'Terminer', 'btn-lg df-ghost'), look: 'is-off' };
+        return { num: fmtClock(run(k)), unit: `sur ${goal}`, title: 'En pause', sub: `${eve}${said(run(k))} d'écriture, c'est gardé.`, acts: btn('start', 'Reprendre', 'btn-primary btn-lg', 'play') + btn('stop', 'Terminer', 'btn-lg df-ghost'), look: 'is-off' };
       }
       if (k.phase === 'rest') {
-        return { num: '', unit: 'de pause', title: 'On souffle', sub: `Le chrono repart tout seul. ${said(k.secs)} d'écriture sur ${goal}.`, acts: btn('skip', 'Reprendre maintenant', 'btn-lg df-ghost', 'play'), look: 'is-off' };
+        return { num: '', unit: 'de pause', title: 'On souffle', sub: `Le chrono repart tout seul. ${said(run(k))} d'écriture sur ${goal}.`, acts: btn('skip', 'Reprendre maintenant', 'btn-lg df-ghost', 'play'), look: 'is-off' };
       }
       return {
-        num: fmtClock(k.secs), unit: `sur ${goal}`, title: 'C\'est parti', look: 'is-on',
+        num: fmtClock(run(k)), unit: `sur ${goal}`, title: 'C\'est parti', look: 'is-on',
         sub: eve + (c.where === 'ici' ? 'Le chrono vous suit dans l\'éditeur.' : `Écrivez dans votre logiciel. Cette page peut se fermer : le chrono s'arrêtera au bout du compte.`),
         acts: btn('pause', 'Pause', 'btn-primary btn-lg', 'pause') + (c.where === 'ici' ? btn('write', 'Ouvrir mon texte', 'btn-lg df-ghost', 'pencil') : ctx.doc() ? btn('doc', 'Ouvrir mon document', 'btn-lg df-ghost', 'external') : ''),
       };
     }
+    if (!s.daily.on) {
+      // La séance vient de finir : ses pages s'il y en a à noter, puis l'idée d'y revenir
+      const log = pagesLeft();
+      return {
+        num: icon('check', 'ic-lg'), html: true, unit: said(after.secs), title: `${said(after.secs)} d'écriture`, look: fresh ? 'is-won is-fresh' : 'is-won',
+        sub: 'C\'est noté pour aujourd\'hui. Et demain ?',
+        acts: (log ? btn('log', log.label, 'btn-primary btn-lg') : '') + btn('ask', 'Recommencer demain', log ? 'btn-lg df-ghost' : 'btn-primary btn-lg'), links: link('more', `Encore 15${NB}min`),
+      };
+    }
     const joker = ctx.canJoker() ? link('joker', 'Sauter aujourd\'hui') : '';
     if (isWon(today)) {
-      const run = ctx.streak().count;
-      const log = (s.daily.where || ctx.where()) === 'ailleurs' ? ctx.log() : null;
+      const row = ctx.streak().count;
+      const log = pagesLeft();
       const share = ctx.share.can() ? btn('share', 'Le dire à la promo', log ? 'btn-lg df-ghost' : 'btn-primary btn-lg', 'users') : '';
       return {
         num: icon('check', 'ic-lg'), html: true, unit: said(k.secs), title: 'Défi réussi', look: fresh ? 'is-won is-fresh' : 'is-won',
-        sub: run > 1 ? `${run} jours d'écriture de suite.` : 'Le premier d\'une série.',
+        sub: row > 1 ? `${row} jours d'écriture de suite.` : 'Le premier d\'une série.',
         acts: (log ? btn('log', log.label, 'btn-primary btn-lg') : '') + share, links: link('more', `Encore 15${NB}min`) + link('settings', 'Régler'),
       };
     }
-    const where = `<div class="df-where" role="radiogroup" aria-label="Où j'écris">${[['ici', 'Ici'], ['ailleurs', ctx.doc() ? 'Dans mon Google Doc' : 'Dans mon logiciel']].map(([v, t]) => {
-      const on = (s.daily.where || ctx.where()) === v;
-      return `<button type="button" role="radio" aria-checked="${on}" class="${on ? 'on' : ''}" data-df="where" data-v="${v}">${t}</button>`;
-    }).join('')}</div>`;
+    const where = whereHTML();
     const begun = k.secs >= 60;
     const free = !sessionOn(s, today);
     const off = pauseOn(s.pauses, today);
@@ -623,7 +672,7 @@ export function createDefis(ctx) {
       ? { num: said(k.secs), unit: `sur ${goal}`, title: `Encore ${said(Math.ceil((k.goal - k.secs) / 60) * 60)}`, sub: `${said(k.secs)} déjà écrites aujourd'hui.`.replace('minute déjà écrites', 'minute déjà écrite'), acts: btn('start', 'Reprendre le chrono', 'btn-primary btn-lg', 'play'), where, links: link('settings', 'Régler') }
       : { num: goal, unit: 'aujourd\'hui', title: `${ctx.rereading() ? 'Relire' : 'Écrire'} ${goal}`, sub: later ? `Prévu à ${fmtHour(slot.time)}, ou maintenant.` : 'Quand vous êtes prêt·e.', acts: btn('start', 'Lancer le chrono', 'btn-primary btn-lg', 'play'), where, links: link('settings', 'Régler') + joker };
   }
-  const fmtEnd = k => new Date(k + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+  const fmtEnd = k => frDate(k, { day: 'numeric', month: 'short' });
 
   function heroHTML(v) {
     // Le nombre qui bouge est posé par paint : la carte ne se redessine que quand le moment change
@@ -643,23 +692,20 @@ export function createDefis(ctx) {
   const DAY_SAYS = { won: 'défi réussi', plan: 'prévu', free: 'jour de repos', off: 'journée off', none: 'pas de défi ce jour-là' };
   function weekHTML() {
     const s = st();
-    const wk = ctx.weekly();
-    if (!s.daily.on && !wk) return '';
-    const run = ctx.streak();
-    const up = nextMilestone(run.count);
-    const days = !s.daily.on ? '' : `<div class="df-days" role="group" aria-label="Mes sept jours">${weekOf(s, todayKey(), Date.now()).map(d => {
+    if (!s.daily.on) return '';
+    const row = ctx.streak();
+    const up = nextMilestone(row.count);
+    const lost = ctx.lost();
+    const days = `<div class="df-days" role="group" aria-label="Mes sept jours">${weekOf(s, todayKey(), Date.now()).map(d => {
       const what = d.state === 'part' ? `${said(d.secs)} d'écriture` : DAY_SAYS[d.state];
       const label = `${cap(WD_NAMES[d.wd])} : ${what}`;
       const mark = d.state === 'won' ? icon('check', 'ic-sm') : d.state === 'off' ? icon('coffee', 'ic-sm') : '';
       return `<button type="button" class="df-day ${d.state}${d.today ? ' today' : ''}" data-ag="goto" data-v="${d.k}" title="${esc(label)}" aria-label="${esc(label)}"><span class="df-l">${WD_LETTERS[d.wd]}</span><span class="df-o"${d.state === 'part' ? ` style="--p:${Math.round(d.ratio * 100)}%"` : ''}>${mark}</span></button>`;
     }).join('')}</div>
-      <p class="df-up">${run.count ? `Encore <b>${up.left}${NB}jour${up.left > 1 ? 's' : ''}</b> pour atteindre ${up.at} jours de suite.` : 'Le premier jour lance votre série.'}</p>`;
-    const won = wk && wk.done;
-    const week = !wk ? '' : `<div class="df-wk${won ? ' won' : ''}">
-        <p class="df-wk-t"><span>${won ? icon('check', 'ic-sm') : ''}${s.daily.on ? `<b>${won ? 'Défi de la semaine relevé' : 'Le défi de la semaine'}</b> ` : ''}${esc(typo(wk.text))}</span><span class="df-wk-n">${fmt1(wk.value)}${NB}/${NB}${fmt1(wk.target)}</span></p>
-        <div class="meter" aria-hidden="true"><div class="meter-fill" style="width:${clamp(wk.value / (wk.target || 1), 0, 1) * 100}%"></div></div>
-      </div>`;
-    return `<div class="card-head"><h2 class="card-title">${s.daily.on ? 'Ma semaine' : won ? 'Défi de la semaine relevé' : 'Le défi de la semaine'}</h2>${run.count ? `<span class="card-sub">${icon('flame', 'ic-sm')} ${run.count}${NB}jour${run.count > 1 ? 's' : ''} de suite</span>` : ''}</div>${days}${week}`;
+      <p class="df-up">${lost ? `${cap(lost.name)} a coupé une série de ${lost.count}${NB}jours. <button type="button" class="link-btn" data-df="save">Poser mon joker</button>`
+        : row.count ? `Encore <b>${up.left}${NB}jour${up.left > 1 ? 's' : ''}</b> pour atteindre ${up.at} jours de suite.` : 'Le premier jour lance votre série.'}</p>
+      ${s.sessionsOn && !ctx.sent() ? `<p class="df-up df-bell"><button type="button" class="link-btn" data-df="export">${icon('bell', 'ic-sm')}Recevoir un rappel à l'heure prévue</button></p>` : ''}`;
+    return `<div class="card-head"><h2 class="card-title">Ma semaine</h2>${row.count ? `<span class="card-sub">${icon('flame', 'ic-sm')} ${row.count}${NB}jour${row.count > 1 ? 's' : ''} de suite</span>` : ''}</div>${days}`;
   }
 
   /* ---------- La ligne du tableau de bord ---------- */
@@ -670,10 +716,10 @@ export function createDefis(ctx) {
     const today = todayKey();
     const k = clockOf(s, Date.now());
     if (k.room) return { icon: 'users', text: `Salon d'écriture : ${roomSays(k, (k.until - Date.now()) / 1000 + 0.99).replace(/^./, c => c.toLowerCase())}` };
+    if (k.phase === 'work') return { icon: 'clock', text: `Chrono en cours : ${said(run(k))} sur ${said(aim(k))}` };
+    if (k.phase === 'rest' || k.phase === 'pause') return { icon: 'pause', text: `Chrono en pause : ${said(run(k))} sur ${said(aim(k))}` };
+    if (k.phase === 'done' || k.phase === 'over') return { icon: 'check', text: `Chrono terminé : ${said(run(k))} d'écriture` };
     if (!s.daily.on) return null;
-    if (k.phase === 'work') return { icon: 'clock', text: `Chrono en cours : ${said(k.secs)} sur ${said(k.goal)}` };
-    if (k.phase === 'rest' || k.phase === 'pause') return { icon: 'pause', text: `Chrono en pause : ${said(k.secs)} sur ${said(k.goal)}` };
-    if (k.phase === 'done' || k.phase === 'over') return { icon: 'check', text: `Chrono terminé : ${said(k.secs)} d'écriture` };
     if (isWon(today)) return { icon: 'check', text: `Défi du jour réussi : ${said(k.secs)} d'écriture` };
     const slot = sessionOn(s, today);
     if (k.secs >= 60) return { icon: 'clock', text: `Défi du jour : ${said(k.secs)} sur ${said(k.goal)}` };
@@ -711,8 +757,8 @@ export function createDefis(ctx) {
       <fieldset class="df-set"><legend>Quand c'est fini</legend>
         <label class="check-row"><input type="checkbox" data-df-set="sound"${d.sound ? ' checked' : ''} /> Jouer trois notes</label>
         ${canNotify() ? `<label class="check-row"><input type="checkbox" data-df-set="notif"${notifies() ? ' checked' : ''} /> M'envoyer une notification si je suis dans un autre logiciel</label>` : ''}</fieldset>
-      <button type="button" class="btn btn-neutral btn-block" data-df="export">${icon('calendar', 'ic-sm')}Mettre ces séances dans mon agenda</button>
-      <p class="form-hint">${esc(typo(ctx.sent() || 'Google Agenda, iPhone, Mac ou Outlook : elles y reviennent chaque semaine, et votre agenda vous prévient.'))}</p>
+      <button type="button" class="btn btn-neutral btn-block" data-df="export">${icon('bell', 'ic-sm')}Recevoir un rappel à l'heure prévue</button>
+      <p class="form-hint">${esc(typo(ctx.sent() || 'Par Google Agenda, ou par l\'agenda de votre téléphone : vos séances y reviennent chaque semaine.'))}</p>
       ${d.on || s.sessionsOn ? `<p class="df-quit"><button type="button" class="link-btn" data-df="quit">${d.on ? 'Arrêter ce défi' : 'Ne plus prévoir ces séances'}</button></p>` : ''}`;
   }
 
@@ -745,7 +791,7 @@ export function createDefis(ctx) {
   /* ---------- Les gestes ---------- */
 
   const DO = {
-    wish: v => { wish = Number(v); render(); const b = $('dfHero').querySelector('.df-dur.on'); if (b) b.focus({ preventScroll: true }); },
+    wish: v => { wish = Number(v); render(); focusHero('.df-dur.on'); },
     accept: () => {
       const s = st();
       setMinutes(wish || Number($('dfHero').querySelector('.df-dur.on').dataset.v));
@@ -755,11 +801,15 @@ export function createDefis(ctx) {
       s.daily.since = todayKey();
       wish = 0;
       hour = '';
+      asking = false;
+      after = null;
       ctx.changed();
       check();
-      const b = $('dfHero').querySelector('.btn');
-      if (b) b.focus({ preventScroll: true });
+      focusHero('.btn');
     },
+    // Le rendez-vous quotidien : la durée que l'on vient de tenir est déjà choisie
+    ask: () => { if (after && !wish) wish = DAILY_CHOICES.filter(m => m * 60 <= after.secs + 30).pop() || 0; asking = true; render(); focusHero('.btn'); },
+    later: () => { asking = false; after = null; render(); focusHero('.btn'); },
     start: () => start(),
     more: () => start(15),
     room: () => ctx.room.open(),
@@ -769,8 +819,9 @@ export function createDefis(ctx) {
     stop: () => stop(),
     write: () => ctx.write(),
     doc: () => ctx.doc().go(),
-    where: v => { st().daily.where = v; ctx.changed(true); const b = $('dfHero').querySelector(`[data-df="where"][data-v="${v}"]`); if (b) b.focus({ preventScroll: true }); },
+    where: v => { st().daily.where = v; ctx.changed(true); focusHero(`[data-df="where"][data-v="${v}"]`); },
     joker: () => ctx.joker(),
+    save: () => { const x = ctx.lost(); if (x) ctx.joker(x.day); },
     log: () => ctx.log().go(),
     share: () => { const k = clockOf(st(), Date.now()); const n = ctx.streak().count; ctx.share.go(typo(`Défi réussi : ${said(k.secs)} d'écriture aujourd'hui${n > 1 ? `, ${n} jours de suite` : ''}.`)); },
     settings: () => {
@@ -889,15 +940,16 @@ export function createDefis(ctx) {
     check();
     if (root && ctx.showing()) {
       const hero = $('dfHero');
-      if (!s.daily.on && !s.chrono) {
+      if (after && after.day !== todayKey()) after = null;
+      if (!s.daily.on && !s.chrono && (asking || !after)) {
         hero.className = 'df';
-        fillBlock($('dfBody'), inviteHTML());
+        fillBlock($('dfBody'), asking ? inviteHTML() : nowHTML());
       } else {
         const v = scene();
         hero.className = `df ${v.look || ''}`;
         fillBlock($('dfBody'), heroHTML(v));
         const k = clockOf(s, Date.now());
-        turn(isWon(k.day) && !s.chrono ? 1 : k.secs / k.goal);
+        turn(!s.chrono && (isWon(k.day) || !s.daily.on) ? 1 : run(k) / aim(k));
       }
       const week = weekHTML();
       $('dfWeek').classList.toggle('hidden', !week);
@@ -929,7 +981,10 @@ export function createDefis(ctx) {
   window.addEventListener('pagehide', () => { if (ctx.uid()) beat(Date.now()); });
 
   return {
-    mount, render, line, toggle, openSettings, wake, enter, exit, inRoom, canNotify, askNotify, notify,
+    mount, render, line, toggle,
+    /** La durée proposée sur la carte, en toutes lettres. */
+    wish: () => fmtDuration(chosen()),
+    openSettings, wake, enter, exit, inRoom, canNotify, askNotify, notify,
     /** Lance le chrono pour tant de minutes, avec ou sans défi du jour. */
     launch: minutes => start(minutes),
     /** La pastille du chrono, la ligne du tableau de bord : là où se passe ce que l'on a en cours. */
@@ -949,10 +1004,14 @@ export function createDefis(ctx) {
       hour = '';
       perDay = null;
       fresh = false;
+      asking = false;
+      after = null;
       $('chronoPill').classList.add('hidden');
     },
     /** On quitte la page : la fête est finie. */
-    leave() { fresh = false; },
+    leave() { fresh = false; asking = false; after = null; },
+    /** Ouvre la carte sur le rendez-vous quotidien, pour qui n'en a pas encore. */
+    ask() { if (!st().daily.on && !st().chrono) DO.ask(); },
     say: sayWhen,
   };
 }

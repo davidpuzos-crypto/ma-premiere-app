@@ -1,21 +1,23 @@
 /* ============================================================
    AGENDA — un seul calendrier : ce qui est écrit, ce qui est prévu
-   La page « Défis et agenda » commence par le défi du jour (defis.js). En dessous, l'agenda :
+   La page « Agenda » commence par le temps d'écriture du jour (defis.js). En dessous, le calendrier :
      • le mois : une case par jour. Les jours passés montrent les pages écrites et les défis réussis, les jours
-       à venir la séance prévue ; s'y ajoutent les dates (dépôt, rendez-vous…) et les pauses ;
+       à venir la séance prévue ; s'y ajoutent les dates (dépôt, rendez-vous…) et les pauses. Au bout de chaque
+       ligne, la somme de la semaine ; à côté du mois, la sienne ;
+     • sous le mois, ce que l'on ajoute : un rendez-vous, une pause ;
      • le jour choisi : ce qu'on y a noté, ce qui y est prévu, et le geste qui va avec ;
      • mes notes, relues au même endroit.
    Les jours et l'heure des séances se règlent avec le défi (« Régler », dans defis.js).
-   « Envoyer vers mon agenda » : Google Agenda (un lien prérempli par événement), ou un fichier .ics qui
+   « Envoyer vers Google Agenda ou mon téléphone » : Google Agenda (un lien prérempli par événement), ou un fichier .ics qui
    contient tout, pour iPhone, Mac, Outlook et les autres. Les rappels sont ceux de l'agenda choisi.
 
    Ce module ne connaît ni la base ni le reste de la page : app.js lui donne l'état, l'enregistre et
    redessine ce qui en dépend (voir « ctx »).
 ============================================================ */
 import {
-  dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, weekday, mondayOf,
-  nthWritingDay, pauseOn, jokerOn, elsewhereOn, writtenOn, reworkedOn, cutOn, bestStreak,
-  slotOf, datedSession, sessionOn, nextSession, likelyHour, cleanSessions, cleanDates, clamp, isPauseKind, SESSION_MIN, SESSION_MAX, dayExpected,
+  dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, weekday, mondayOf, frDate,
+  nthWritingDay, pauseOn, jokerOn, elsewhereOn, writtenOn, reworkedOn, cutOn,
+  slotOf, datedSession, sessionOn, nextSession, likelyHour, cleanSessions, cleanDates, clamp, isPauseKind, SESSION_MIN, SESSION_MAX,
 } from './core.js';
 import { buildICS, googleCalendarUrl, byDay } from './ics.js';
 import { shortHash } from './links.js';
@@ -36,9 +38,9 @@ const pad = n => String(n).padStart(2, '0');
 export const fmtDuration = m => (m >= 60 ? `${Math.floor(m / 60)}${NB}h${m % 60 ? NB + pad(m % 60) : ''}` : `${m}${NB}min`);
 /** « 9 h », « 14 h 30 ». */
 export const fmtHour = t => { const [h, mi] = t.split(':').map(Number); return `${h}${NB}h${mi ? NB + pad(mi) : ''}`; };
-const fmtMonth = m => cap(parseDay(m + '-01').toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }));
-const fmtLong = k => cap(parseDay(k).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }));
-const fmtShort = k => parseDay(k).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', ...(k.slice(0, 4) !== todayKey().slice(0, 4) ? { year: 'numeric' } : {}) });
+const fmtMonth = m => cap(frDate(m + '-01', { month: 'long', year: 'numeric' }));
+const fmtLong = k => cap(frDate(k, { weekday: 'long', day: 'numeric', month: 'long' }));
+const fmtShort = k => frDate(k, { day: 'numeric', month: 'short', ...(k.slice(0, 4) !== todayKey().slice(0, 4) ? { year: 'numeric' } : {}) });
 const monthOf = k => k.slice(0, 7);
 const shiftMonth = (m, n) => { const d = parseDay(m + '-01'); return monthOf(dayKey(new Date(d.getFullYear(), d.getMonth() + n, 1))); };
 const lastDay = m => { const d = parseDay(m + '-01'); return dayKey(new Date(d.getFullYear(), d.getMonth() + 1, 0)); };
@@ -149,9 +151,9 @@ export function sayWhen(k, today = todayKey()) {
  *   undo()                     retient l'état ; renvoie de quoi le rétablir : undo()(message)
  *   live()                     pages d'une séance suivie en direct, pas encore au journal
  *   forecast(), schedule()     la prévision et les échéances proposées ({ id de chapitre : jour })
- *   level(pages, note)         le ton d'une case (0 à 4)
+ *   level(pages)               le ton d'une case (1 à 4) : le même nombre de pages a toujours la même couleur
  *   seconds(day)               temps d'écriture de ce jour, chrono en cours compris ; won(day) : défi réussi ce jour-là
- *   heatmap(day)               le calendrier des 26 dernières semaines
+ *   share(pauses)              avec ces pauses, les pages à écrire par jour d'écriture (0 : aucune à viser)
  *   others()                   les autres projets du compte : [{ name, deadline, words }]
  *   words()                    les mots du type d'écrit ; kindName, pauseName, pauseChoices()
  *   today()                    le geste principal du jour : { label, icon, go }
@@ -167,9 +169,8 @@ export function createAgenda(ctx) {
   let root = null;
   let month = '';            // mois affiché, 'AAAA-MM'
   let day = '';              // jour choisi
-  let half = false;          // les six derniers mois au lieu du mois
-  let form = '';             // ce qui est ouvert dans le jour choisi : 'date' | 'session' | 'pages' | 'move'
-  let pausing = false;       // l'ajout d'une pause est ouvert
+  let form = '';             // ce qui est ouvert dans le jour choisi : 'session' | 'pages' | 'move'
+  let adding = '';           // ce que l'on ajoute sous le calendrier : 'date' | 'pause'
   let allNotes = false;
   let marks = new Map();     // { jour : [{ kind, text, time }] }
 
@@ -228,30 +229,27 @@ export function createAgenda(ctx) {
 
   function cellHTML(k) {
     const c = look(k);
-    const s = st();
-    const work = c.written + c.rework + (c.away ? c.away.x : 0);
-    const planned = !c.pause && dayExpected(s, k);
-    const tracked = s.trackedSince && k >= s.trackedSince;
+    const usual = c.session && weekly(st(), k);
     const cls = ['ag-cell'];
     if (monthOf(k) !== month) cls.push('out');
     if (c.today) cls.push('today');
     if (k === day) cls.push('sel');
-    if (work > 0) cls.push('l' + ctx.level(work, false));
-    else if (c.kind || c.secs >= 300 || (c.away && c.away.on)) cls.push('l1');
+    // La couleur dit le nombre écrit dans la case ; une journée de travail sans page a la plus claire
+    if (c.total >= 0.05) cls.push('l' + ctx.level(c.total));
+    else if (c.rework > 0 || c.kind || c.secs >= 300 || (c.away && c.away.on)) cls.push('l1');
     else if (c.session) cls.push('plan');
-    else if (c.past && planned && tracked && !c.joker) cls.push('miss');
     if (c.pause && !isDayOff(c.pause)) {
       cls.push('pause');
       if (k === c.pause.from || weekday(k) === 1) cls.push('p-from');
       if (k === c.pause.to || weekday(k) === 0) cls.push('p-to');
     }
-    // Une seule valeur par case : les pages écrites, sinon ce qui a été fait, sinon l'heure de la séance
+    // Une seule valeur par case : les pages écrites, sinon ce qui a été fait, sinon l'heure d'une séance qui n'est pas à l'heure habituelle
     const val = c.total >= 0.05 ? `<span class="ag-val">${fmt1(c.total)}<span class="ag-u">${NB}p.</span></span>`
       : c.rework > 0 || (c.away && c.away.x > 0) ? `<span class="ag-val ag-ico">${icon('pencil')}</span>`
       : c.kind ? `<span class="ag-val ag-ico">${icon('book')}</span>`
       : c.secs >= 300 ? `<span class="ag-val ag-time">${fmtDuration(Math.floor(c.secs / 60))}</span>`
       : c.joker ? `<span class="ag-val ag-ico">${icon('coffee')}</span>`
-      : c.session ? `<span class="ag-val ag-hour">${fmtHour(c.session.time)}</span>` : '';
+      : c.session && !(usual && usual[0] === c.session.time) ? `<span class="ag-val ag-hour">${fmtHour(c.session.time)}</span>` : '';
     const strong = strongest(c.marks);
     const tag = strong ? `<span class="ag-tag ${strong.kind}">${strong.kind === 'date' || strong.kind === 'chapter' ? '<i></i>' : icon('flag')}<span>${esc(strong.text)}</span></span>`
       : c.pause && !isDayOff(c.pause) && (k === c.pause.from || weekday(k) === 1) ? `<span class="ag-tag pause"><span>${esc(ctx.pauseName(c.pause.kind))}</span></span>` : '';
@@ -275,11 +273,16 @@ export function createAgenda(ctx) {
     return bits.join(', ');
   }
 
+  /** Les pages de plusieurs jours : la somme de ce que montrent leurs cases. */
+  const sumOf = days => Math.round(days.reduce((n, k) => n + look(k).total, 0) * 100) / 100;
+  const saidPages = n => `${fmt1(n)}${NB}${n >= 1.95 ? 'pages' : 'page'}`;
+
   function headHTML() {
-    if (half) return `<h2 class="card-title">Six derniers mois</h2>${link('half', 'Revenir au mois', '0')}`;
-    return `<h2 class="card-title">Mon calendrier</h2>
+    const days = [];
+    for (let k = month + '-01', end = lastDay(month); k <= end; k = addDays(k, 1)) days.push(k);
+    const n = sumOf(days);
+    return `<div class="ag-name"><h2 class="card-title ag-month" aria-live="polite">${fmtMonth(month)}</h2>${n >= 0.05 ? `<span class="card-sub">${saidPages(n)}</span>` : ''}</div>
       <div class="ag-title">${month !== monthOf(todayKey()) ? link('now', 'Aujourd\'hui') : ''}<button type="button" class="ag-nav" data-ag="month" data-v="-1" aria-label="Mois précédent">${icon('chevron-left')}</button>
-      <p class="ag-month" aria-live="polite">${fmtMonth(month)}</p>
       <button type="button" class="ag-nav" data-ag="month" data-v="1" aria-label="Mois suivant">${icon('chevron-right')}</button></div>`;
   }
 
@@ -291,43 +294,60 @@ export function createAgenda(ctx) {
     const kinds = new Set(days.map(k => strongest(marks.get(k) || [])).filter(Boolean).map(m => m.kind));
     const key = (cls, text, more = '') => `<span${more}><i class="ag-k ${cls}"></i>${text}</span>`;
     const tel = ' class="only-tel"';                   // sur ordinateur, ces marques ont leur texte dans la case
-    return `<p class="ag-legend">${key('l3', 'pages écrites')}${days.some(k => k >= todayKey() && sessionOn(s, k)) ? key('plan', 'séance prévue') : ''}${paused ? key('pause', 'pause') : ''}${days.some(k => k <= todayKey() && ctx.won(k)) ? `<span>${icon('check', 'ag-won')}défi réussi</span>` : ''}${days.some(k => jokerOn(s, k)) ? `<span>${icon('coffee', 'ic-sm')}joker</span>` : ''}${noted ? key('note', 'note') : ''}${
+    return `<p class="ag-legend">${days.some(k => look(k).total >= 0.05) ? key('l3', 'pages écrites') : ''}${days.some(k => k >= todayKey() && sessionOn(s, k)) ? key('plan', 'séance prévue') : ''}${paused ? key('pause', 'pause') : ''}${days.some(k => k <= todayKey() && ctx.won(k)) ? `<span>${icon('check', 'ag-won')}défi réussi</span>` : ''}${days.some(k => jokerOn(s, k)) ? `<span>${icon('coffee', 'ic-sm')}joker</span>` : ''}${noted ? key('note', 'note') : ''}${
       kinds.has('date') ? key('date', 'date', tel) : ''}${kinds.has('chapter') ? key('chap', 'chapitre à boucler', tel) : ''}</p>`;
   }
 
   function gridHTML() {
-    if (half) {
-      const best = bestStreak(st(), todayKey());
-      return `<div class="heatmap ag-heat" data-ag="heat">${ctx.heatmap(day)}</div>
-        <p class="heatmap-legend"><span>Moins</span> <i class="hm l0"></i><i class="hm l1"></i><i class="hm l2"></i><i class="hm l3"></i><i class="hm l4"></i> <span>Plus</span>
-        ${best > 1 ? `<span class="ag-best">meilleure série : ${best} jours</span>` : ''}</p>`;
-    }
     const first = mondayOf(month + '-01');
     const weeks = Math.ceil((diffDays(first, lastDay(month)) + 1) / 7);
     const shown = [];
     let html = `<div class="ag-grid" role="grid" aria-label="${esc(fmtMonth(month))}"><div role="row" class="ag-row7">`
-      + WEEK.map(d => `<span role="columnheader" class="ag-wd" aria-label="${WD_NAMES[d]}">${WD_LETTERS[d]}</span>`).join('') + '</div>';
+      + WEEK.map(d => `<span role="columnheader" class="ag-wd" aria-label="${WD_NAMES[d]}">${WD_LETTERS[d]}</span>`).join('') + '<span role="columnheader" class="ag-wd ag-sum">Total</span></div>';
     for (let w = 0; w < weeks; w++) {
-      html += '<div role="row" class="ag-row7">';
-      for (let i = 0; i < 7; i++) { const k = addDays(first, w * 7 + i); shown.push(k); html += cellHTML(k); }
-      html += '</div>';
+      const week = Array.from({ length: 7 }, (_, i) => addDays(first, w * 7 + i));
+      const n = sumOf(week);
+      shown.push(...week);
+      html += `<div role="row" class="ag-row7">${week.map(cellHTML).join('')}<span role="gridcell" class="ag-sum"${n >= 0.05 ? ` aria-label="${saidPages(n)} dans la semaine">${fmt1(n)}` : '>'}</span></div>`;
     }
-    return `${html}</div><div class="ag-foot">${legendHTML(shown)}${link('half', 'Six derniers mois', '1')}</div>`;
+    return `${html}</div><div class="ag-foot">${legendHTML(shown)}</div>`;
   }
 
-  /** Sous le mois : une pause à prévoir, et l'envoi vers son propre agenda. */
+  /** Sous le mois : un rendez-vous, une pause, et l'envoi vers son propre agenda. */
   function toolsHTML() {
     const today = todayKey();
-    const add = !pausing ? '' : `<form class="ag-form" data-ag="pause-add">
-        <label class="form-label" for="agPauseKind">Ajouter une pause</label>
+    const from = day >= today ? day : today;
+    const end = `<div class="ag-links"><button type="submit" class="btn btn-dark btn-sm">Ajouter</button>${link('add', 'Annuler')}</div></form>`;
+    if (adding === 'date') return `<form class="ag-form" data-ag="date-add">
+        <label class="form-label" for="agDateName">Un rendez-vous, une échéance</label>
+        <input type="text" id="agDateName" class="form-control" maxlength="120" autocomplete="off" placeholder="${esc(ctx.words().dates)}" />
+        <div class="ag-slot"><label><span class="ag-lbl">Le</span><input type="date" id="agDateDay" class="form-control" value="${from}" required /></label>
+          <label><span class="ag-lbl">À <span class="opt">(facultatif)</span></span><input type="time" id="agDateTime" class="form-control" /></label></div>
+        ${end}`;
+    if (adding === 'pause') return `<form class="ag-form" data-ag="pause-add">
+        <label class="form-label" for="agPauseKind">Une pause</label>
         <select id="agPauseKind" class="form-control">${ctx.pauseChoices().map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join('')}</select>
-        <div class="ag-slot"><label><span class="ag-lbl">Du</span><input type="date" id="agPauseFrom" class="form-control" value="${day >= today ? day : today}" /></label>
+        <div class="ag-slot"><label><span class="ag-lbl">Du</span><input type="date" id="agPauseFrom" class="form-control" value="${from}" /></label>
           <label><span class="ag-lbl">Au</span><input type="date" id="agPauseTo" class="form-control" /></label></div>
-        <p class="form-hint">${esc(cap(ctx.words().breaks))} : le rythme se recalcule et votre série ne casse pas.</p>
-        <div class="ag-links"><button type="submit" class="btn btn-dark btn-sm">Ajouter</button>${link('pausing', 'Annuler')}</div>
-      </form>`;
-    return add || `<button type="button" class="btn btn-neutral btn-sm" data-ag="export">${icon('calendar', 'ic-sm')}Envoyer vers mon agenda</button>
-      <button type="button" class="btn btn-neutral btn-sm" data-ag="pausing">${icon('coffee', 'ic-sm')}Prévoir une pause</button>${sentHTML()}`;
+        <p class="form-hint" id="agPauseSaid" aria-live="polite">Rien n'est attendu ces jours-là, et votre série est gardée.</p>
+        ${end}`;
+    const plus = (v, ic, text, full) => `<button type="button" class="btn btn-neutral btn-sm" data-ag="add" data-v="${v}" aria-label="${full}">${icon(ic, 'ic-sm')}${text}</button>`;
+    return `${plus('date', 'plus', 'Rendez-vous', 'Ajouter un rendez-vous')}${plus('pause', 'coffee', 'Pause, congés', 'Prévoir une pause')}
+      <p class="ag-send">${link('export', 'Envoyer vers Google Agenda ou mon téléphone')}</p>${sentHTML()}`;
+  }
+
+  /** Ce que la pause demandera aux autres jours, dit avant de l'ajouter. */
+  function sayPause() {
+    const el = $('agPauseSaid');
+    if (!el) return;
+    const from = $('agPauseFrom').value;
+    const to = $('agPauseTo').value || from;
+    const s = st();
+    const ok = isDayKey(from) && isDayKey(to) && to >= from && diffDays(from, to) <= 730;
+    const before = ok ? ctx.share(s.pauses) : 0;
+    const after = ok ? ctx.share([...s.pauses, { from, to, kind: 'autre' }]) : 0;
+    const more = before && after && fmt1(before) !== fmt1(after);
+    el.textContent = typo(`Rien n'est attendu ces jours-là, et votre série est gardée.${more ? ` Les autres jours d'écriture, il faudra ${sayPart(after)} au lieu de ${fmt1(before)}.` : ''}`);
   }
 
   /* ---------- Le jour choisi ---------- */
@@ -431,20 +451,13 @@ export function createAgenda(ctx) {
     const acts = [];
     if (future && !c.session) acts.push(plus('session-on', '', 'Séance', 'Prévoir une séance'));
     if (c.today) acts.push(plus('log', 'note', 'Note', 'Ajouter une note'));
-    if (!c.past && form !== 'date') acts.push(plus('form', 'date', 'Date', 'Ajouter une date'));
     const t = c.today ? ctx.today() : null;
     const main = t ? `<button type="button" class="btn btn-neutral btn-block" data-ag="go">${t.icon ? icon(t.icon, 'ic-sm') : ''}${esc(t.label)}</button>`
       : c.past ? '<button type="button" class="btn btn-neutral btn-block" data-ag="log">Compléter ce jour</button>' : '';
 
-    const add = form === 'date' && !c.past ? `<form class="ag-form" data-ag="date-add">
-        <label class="form-label" for="agDateName">Ajouter une date</label>
-        <input type="text" id="agDateName" class="form-control" maxlength="120" autocomplete="off" placeholder="${esc(ctx.words().dates)}" />
-        <div class="ag-slot"><label><span class="ag-lbl">Heure <span class="opt">(facultative)</span></span><input type="time" id="agDateTime" class="form-control" /></label></div>
-        <div class="ag-links"><button type="submit" class="btn btn-dark btn-sm">Ajouter</button>${link('form', 'Annuler')}</div>
-      </form>` : '';
     return `<div class="card-head">${dayTitle(k)}</div>
       ${rows.length ? `<ul class="ag-list">${rows.join('')}</ul>` : `<p class="ag-empty">${future || c.today ? 'Rien de prévu.' : 'Rien de noté ce jour-là.'}</p>`}
-      ${add}${main || acts.length ? `<div class="ag-acts">${main}${acts.join('')}</div>` : ''}`;
+      ${main || acts.length ? `<div class="ag-acts">${main}${acts.join('')}</div>` : ''}`;
   }
 
   const pauseSpan = p => (p.from === p.to ? `le ${fmtShort(p.from)}` : `du ${fmtShort(p.from)} au ${fmtShort(p.to)}`);
@@ -456,16 +469,16 @@ export function createAgenda(ctx) {
     const all = Object.keys(s.journal).filter(k => (s.journal[k] || []).some(e => e && e.n)).sort().reverse();
     if (!all.length) return '';
     const inMonth = all.filter(k => monthOf(k) === month);
-    const list = allNotes || half ? all.slice(0, 200) : inMonth;
+    const list = allNotes ? all.slice(0, 200) : inMonth;
     const html = list.map(k => {
       const lines = s.journal[k].filter(e => e && e.n).map(e => {
         const meta = [e.p ? `+${fmt1(e.p)}${NB}p.` : '', e.k ? '' : e.s ? sectionLabel(e.s) : ''].filter(Boolean).join(' · ');
         return `<div class="je-line">${e.k ? `<span class="je-kind">${esc(ctx.kindName(e.k))}</span>` : ''}<span class="je-text">${esc(e.n)}</span>${meta ? `<span class="je-meta">${esc(meta)}</span>` : ''}</div>`;
       }).join('');
-      return `<div class="je"><button type="button" class="je-date link-btn" data-ag="goto" data-v="${k}">${esc(cap(parseDay(k).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', ...(k.slice(0, 4) !== todayKey().slice(0, 4) ? { year: 'numeric' } : {}) })))}</button><div class="je-notes">${lines}</div></div>`;
+      return `<div class="je"><button type="button" class="je-date link-btn" data-ag="goto" data-v="${k}">${esc(cap(frDate(k, { weekday: 'short', day: 'numeric', month: 'short', ...(k.slice(0, 4) !== todayKey().slice(0, 4) ? { year: 'numeric' } : {}) })))}</button><div class="je-notes">${lines}</div></div>`;
     }).join('');
-    const rest = all.length > inMonth.length && !half;
-    return `<div class="card-head"><h2 class="card-title">Mes notes</h2><span class="card-sub">${allNotes || half ? `${all.length} jour${all.length > 1 ? 's' : ''}` : fmtMonth(month).toLowerCase()}</span></div>
+    const rest = all.length > inMonth.length;
+    return `<div class="card-head"><h2 class="card-title">Mes notes</h2><span class="card-sub">${allNotes ? `${all.length} jour${all.length > 1 ? 's' : ''}` : fmtMonth(month).toLowerCase()}</span></div>
       ${html || '<p class="ag-empty">Aucune note ce mois-ci.</p>'}
       ${rest ? `<p class="ag-allnotes">${link('all-notes', allNotes ? 'Seulement ce mois-ci' : `Toutes mes notes (${all.length} jour${all.length > 1 ? 's' : ''})`)}</p>` : ''}`;
   }
@@ -481,7 +494,7 @@ export function createAgenda(ctx) {
     if (nx) bits.push(`Prochaine séance ${sayWhen(nx.day)} à ${fmtHour(nx.time)}.`);
     if (s.deadline && s.deadline >= today) {
       const n = diffDays(today, s.deadline);
-      bits.push(s.deadlineMonth ? `${w.dl.aimed} en ${parseDay(s.deadline).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })}.`
+      bits.push(s.deadlineMonth ? `${w.dl.aimed} en ${frDate(s.deadline, { month: 'long', year: 'numeric' })}.`
         : n === 0 ? `${w.dl.N} aujourd'hui.` : `${w.dl.N} dans ${n}${NB}jour${n > 1 ? 's' : ''}.`);
     }
     return bits.join(' ') || 'Ce que vous avez écrit, ce que vous avez prévu.';
@@ -496,7 +509,7 @@ export function createAgenda(ctx) {
     const today = todayKey();
     if (!day) day = today;
     if (!month) month = monthOf(day);
-    if (form && form !== 'pages' && form !== 'move' && day < today) form = '';   // une date ou une séance ne s'ajoute pas au passé ; des pages s'y corrigent, ou changent de jour
+    if (form === 'session' && day < today) form = '';        // une séance ne s'ajoute pas au passé ; des pages s'y corrigent, ou changent de jour
     readMarks();
     const lead = $('agLead');
     if (lead) lead.textContent = typo(leadText());
@@ -516,13 +529,13 @@ export function createAgenda(ctx) {
     root = el;
     root.innerHTML = `
       <header class="page-head"><div>
-        <h1 class="page-title">Défis et agenda</h1>
+        <h1 class="page-title">Agenda</h1>
         <p class="page-lead" id="agLead"></p>
       </div><button type="button" class="btn btn-neutral btn-sm" onclick="openMethods()" title="Des méthodes d'écriture : commencer, tenir, avancer, relire">Méthodes</button></header>
       <div class="board ag-board">
         <div class="col-main">
           <section class="df" id="dfHero" aria-label="Le défi du jour"><img class="df-ph" src="photos/defi.webp" alt="" width="1068" height="708" decoding="async" /><div id="dfBody"></div><p class="visually-hidden" id="dfSay" role="status"></p></section>
-          <section class="card ag-cal" aria-label="Mon calendrier"><div class="ag-head" id="agHead"></div><div id="agGrid"></div><div class="ag-tools" id="agTools"></div></section>
+          <section class="card ag-cal" aria-label="Le calendrier"><div class="ag-head" id="agHead"></div><div id="agGrid"></div><div class="ag-tools" id="agTools"></div></section>
           <section class="card ag-notes hidden" id="agNotes" aria-label="Mes notes"></section>
         </div>
         <div class="col-side">
@@ -532,7 +545,10 @@ export function createAgenda(ctx) {
       </div>`;
     root.addEventListener('click', onClick);
     root.addEventListener('change', onChange);
-    root.addEventListener('input', e => { if (e.target.id === 'agPages' || e.target.id === 'agPart') sayFix(); });
+    root.addEventListener('input', e => {
+      if (e.target.id === 'agPages' || e.target.id === 'agPart') sayFix();
+      if (e.target.id === 'agPauseFrom' || e.target.id === 'agPauseTo') sayPause();
+    });
     root.addEventListener('submit', onSubmit);
     root.addEventListener('keydown', onKey);
     root.addEventListener('focusout', () => setTimeout(() => { if (['agDay', 'agTools'].some(id => $(id) && $(id)._late)) render(); }, 0));
@@ -581,11 +597,10 @@ export function createAgenda(ctx) {
     goto: v => { pick(v); reveal(true); },
     month: v => { month = shiftMonth(month, Number(v)); day = month === monthOf(todayKey()) ? todayKey() : month + '-01'; form = ''; render(); },
     now: () => pick(todayKey()),
-    half: v => { half = v === '1'; if (!half) month = monthOf(day); render(); },
     form: v => {
       form = v || '';
       render('day');
-      const f = $({ date: 'agDateName', pages: 'agPages', move: 'agMoveTo' }[form] || 'agSesTime');
+      const f = $({ pages: 'agPages', move: 'agMoveTo' }[form] || 'agSesTime');
       if (!form || !f) return;
       f.focus({ preventScroll: true });
       if (form === 'pages') f.select();
@@ -622,10 +637,12 @@ export function createAgenda(ctx) {
       ctx.changed();
       say();
     },
-    pausing: () => {
-      pausing = !pausing;
+    add: v => {
+      adding = v || '';
       render('tools');
-      if (pausing) $('agPauseKind').focus({ preventScroll: true });
+      const f = $({ date: 'agDateName', pause: 'agPauseKind' }[adding]) || $('agTools').querySelector('button');
+      if (f) f.focus({ preventScroll: true });
+      if (adding) $('agTools').scrollIntoView({ block: 'nearest' });
     },
     'pause-off': v => {
       const s = st();
@@ -646,8 +663,6 @@ export function createAgenda(ctx) {
   }
 
   function onClick(e) {
-    const heat = e.target.closest('[data-k]');
-    if (heat) { pick(heat.dataset.k); return; }
     const b = e.target.closest('button[data-ag]');
     if (!b || !root.contains(b) || b.type === 'submit') return;
     const fn = DO[b.dataset.ag];
@@ -690,35 +705,43 @@ export function createAgenda(ctx) {
     }
     if (f.dataset.ag === 'date-add') {
       const n = $('agDateName').value.trim();
+      const d = $('agDateDay').value;
       if (!n) { $('agDateName').focus(); return; }
-      s.dates = cleanDates([...(s.dates || []), { d: day, t: $('agDateTime').value, n }]);
-      form = '';
+      if (!isDayKey(d)) { toast('Indiquez le jour.', 'warn'); return; }
+      s.dates = cleanDates([...(s.dates || []), { d, t: $('agDateTime').value, n }]);
+      adding = '';
       document.activeElement.blur();
+      day = d;
+      month = monthOf(d);
       ctx.changed();
-      toast(`Ajouté ${sayWhen(day)} : ${n}`, 'success');
+      // Le Journal ne sonne pas tout seul : l'agenda du téléphone, lui, prévient
+      toast(`Ajouté ${sayWhen(d)} : ${n}`, 'success', d >= todayKey() ? { duration: 9000, action: { label: 'Me le rappeler', fn: () => openExport() } } : {});
     } else if (f.dataset.ag === 'pause-add') {
       const from = $('agPauseFrom').value;
       const to = $('agPauseTo').value || from;
       if (!isDayKey(from) || !isDayKey(to)) { toast('Indiquez le premier jour de la pause.', 'warn'); return; }
       if (to < from) { toast('La fin de la pause vient avant son début.', 'warn'); return; }
       if (diffDays(from, to) > 730) { toast('Cette pause dépasse deux ans.', 'warn'); return; }
-      // Ce que la pause demande aux autres jours se dit tout de suite, avec l'avant et l'après
-      const share = () => { const fc = ctx.forecast(); return fc && fc.course && fc.course.share > 0 ? fc.course.share : 0; };
-      const before = share();
+      // Ce que la pause demande aux autres jours se redit une fois ajoutée, avec l'avant et l'après
+      const before = ctx.share(s.pauses);
+      const restore = ctx.undo();
       addPause(from, to, $('agPauseKind').value);
-      pausing = false;
+      adding = '';
       document.activeElement.blur();
+      day = from;
+      month = monthOf(from);
       ctx.changed();
-      const after = share();
+      const after = ctx.share(s.pauses);
       const said = before && after && fmt1(before) !== fmt1(after);
-      toast(`Pause ajoutée, votre série est gardée.${said ? ` Il faut désormais ${sayPart(after)} par jour d'écriture au lieu de ${fmt1(before)}.` : ''}`, 'success');
+      toast(`Pause ajoutée.${said ? ` Il faut désormais ${sayPart(after)} par jour d'écriture au lieu de ${fmt1(before)}.` : ' Votre série est gardée.'}`, 'success',
+        { undo: true, action: { label: 'Annuler', fn: () => restore('Pause retirée.') } });
     }
   }
 
   function onKey(e) {
     const cell = e.target.closest('.ag-cell');
     if (!cell || e.ctrlKey || e.metaKey || e.altKey) {
-      if (e.key === 'Escape' && (form || pausing) && e.target.closest('.ag-form, .ag-edit')) { e.stopPropagation(); form = ''; pausing = false; document.activeElement.blur(); render(); }
+      if (e.key === 'Escape' && (form || adding) && e.target.closest('.ag-form, .ag-edit')) { e.stopPropagation(); form = ''; adding = ''; document.activeElement.blur(); render(); }
       return;
     }
     const k = cell.dataset.v;
@@ -781,13 +804,15 @@ export function createAgenda(ctx) {
     const now = sentState();
     return now === 'in' ? `Elles y sont depuis ${sinceSent()}.` : now === 'old' ? `Elles ont changé depuis l'envoi ${ofSent()} : renvoyez-les.` : '';
   }
+  /** L'agenda où sont parties les séances. Celui du Journal s'appelle « Agenda » : on dit toujours lequel. */
+  const thereIn = () => (st().calSent.v === 'google' ? 'dans Google Agenda' : 'dans l\'agenda de votre appareil');
   /** Une ligne sous le calendrier. */
   function sentHTML() {
     const now = sentState();
     const c = st().calSent;
-    const html = now === 'in' ? `${icon('check', 'ic-sm')}Vos séances sont dans votre agenda depuis ${sinceSent()}.`
+    const html = now === 'in' ? `${icon('check', 'ic-sm')}Vos séances sont ${thereIn()} depuis ${sinceSent()}.`
       : now === 'old' ? `Vos séances ont changé depuis l'envoi ${ofSent()}.`
-      : now === 'wait' ? `${typo(c.w.v === 'google' ? 'Vos séances sont-elles enregistrées dans Google Agenda ?' : 'Avez-vous ajouté le fichier à votre agenda ?')} ${link('sent-yes', 'Oui')}` : '';
+      : now === 'wait' ? `${typo(c.w.v === 'google' ? 'Vos séances sont-elles enregistrées dans Google Agenda ?' : 'Avez-vous ouvert le fichier téléchargé, pour l\'ajouter à votre agenda ?')} ${link('sent-yes', 'Oui')}` : '';
     return html && `<p class="ag-sent">${html}</p>`;
   }
 
@@ -799,11 +824,11 @@ export function createAgenda(ctx) {
     return s.pauses.find(p => p.to >= today && !s.calSent.k.includes(pauseMark(p)) && works(p)) || null;
   }
   function stateHTML(now) {
-    if (now === 'old') return `<p>${typo(`Vos séances ont changé depuis l'envoi ${ofSent()}. Renvoyez-les, puis supprimez les anciennes dans votre agenda.`)}</p>`;
+    if (now === 'old') return `<p>${typo(`Vos séances ont changé depuis l'envoi ${ofSent()}. Renvoyez-les, puis supprimez les anciennes ${thereIn()}.`)}</p>`;
     if (now !== 'in') return '';
     const p = unknownPause();
     const google = st().calSent.v === 'google';
-    return `<p>${icon('check', 'ic-sm')}<b>Vos séances sont dans votre agenda</b> depuis ${sinceSent()}.${google ? ` <a href="${GOOGLE}r" target="_blank" rel="noopener noreferrer">Voir Google Agenda</a>` : ''}</p>${
+    return `<p>${icon('check', 'ic-sm')}<b>Vos séances sont ${thereIn()}</b> depuis ${sinceSent()}.${google ? ` <a href="${GOOGLE}r" target="_blank" rel="noopener noreferrer" aria-label="Ouvrir Google Agenda">L'ouvrir</a>` : ''}</p>${
       !p ? '' : `<p>${typo(isDayOff(p) ? `Il vous préviendra quand même ${pauseSpan(p)}, où vous avez retiré la séance : supprimez-la aussi là-bas.`
         : `Il vous préviendra quand même pendant votre pause, ${pauseSpan(p)} : supprimez-y les séances de ces jours-là.`)}</p>`}`;
   }
@@ -830,7 +855,7 @@ export function createAgenda(ctx) {
     c.k = [...new Set([...c.k, ...k.filter(m => !now.includes(m))])].slice(-400);
     c.w = null;
     k.forEach(m => again.delete(m));
-    fine = !mine.length ? ['C\'est dans votre agenda.', ''] : ['Vos séances y sont.', v === 'google' ? 'Google Agenda vous préviendra comme pour vos autres événements.' : ''];
+    fine = !mine.length ? [v === 'google' ? 'C\'est dans Google Agenda.' : 'C\'est ajouté.', ''] : ['Vos séances y sont.', v === 'google' ? 'Google Agenda vous préviendra comme pour vos autres événements.' : ''];
     ctx.changed(true);
   }
 
@@ -864,7 +889,7 @@ export function createAgenda(ctx) {
     const list = fresh.length ? fresh : soon;
     const named = list.slice(0, 3).map(x => `${x.n}, ${sayWhen(x.d)}${x.t ? ` à ${fmtHour(x.t)}` : ''}`);
     $('calDatesLbl').textContent = typo(named.join(' ; ') + (list.length > 3 ? ` ; et ${list.length - 3} autre${list.length > 4 ? 's' : ''}` : ''));
-    if (has) $('calDlLbl').textContent = typo(`${w.dl.N} : ${s.deadlineMonth ? parseDay(s.deadline).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }) : fmtShort(s.deadline)}`);
+    if (has) $('calDlLbl').textContent = typo(`${w.dl.N} : ${s.deadlineMonth ? frDate(s.deadline, { month: 'long', year: 'numeric' }) : fmtShort(s.deadline)}`);
     $('calSyncLbl').textContent = ctx.deposits()
       ? 'Point d\'étape chaque semaine, pour redéposer mon document'
       : 'Bilan de la semaine, un quart d\'heure après ma dernière séance';
@@ -967,7 +992,7 @@ export function createAgenda(ctx) {
     const w = ctx.words();
     const title = titleOf(s);
     const about = `${s.deadlineMonth ? w.dl.period : w.dl.Date}, suivie dans Le Journal de Bord : ${ctx.url}`;
-    const when = parseDay(s.deadline).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+    const when = frDate(s.deadline, { month: 'long', year: 'numeric' });
     return s.deadlineMonth ? {
       uid: 'jdb-deadline@lejournaldebord.org', title: `${w.dl.aimed} (${when}) : ${title}`, short: `${w.dl.aimed}, ${when}`,
       date: s.deadline.slice(0, 8) + '01', dateEnd: s.deadline, description: about, details: about,
@@ -1080,7 +1105,7 @@ export function createAgenda(ctx) {
     wait('fichier', [...list.map(markOf), ...known], '');
   }
 
-  /** La fenêtre « Envoyer vers mon agenda » : ses boutons et ses options. */
+  /** La fenêtre « Envoyer vers Google Agenda ou mon téléphone » : ses boutons et ses options. */
   function bindExport(box) {
     box.addEventListener('change', e => {
       if (e.target.id === 'calMeetWeeks') $('calIncMeet').checked = true;
@@ -1118,13 +1143,12 @@ export function createAgenda(ctx) {
       day = isDayKey(k) ? k : todayKey();
       month = monthOf(day);
       form = '';
-      pausing = false;
-      half = false;
+      adding = '';
       allNotes = false;
       ['agDay', 'agTools', 'agGrid', 'agHead', 'agNotes'].forEach(id => { const el = $(id); if (el) el._html = null; });
       render();
     },
     day: () => day,
-    reset() { day = ''; month = ''; form = ''; half = false; pausing = false; allNotes = false; },
+    reset() { day = ''; month = ''; form = ''; adding = ''; allNotes = false; },
   };
 }

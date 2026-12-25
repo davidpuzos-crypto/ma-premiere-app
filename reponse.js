@@ -28,6 +28,9 @@ export function sayPart(n) {
   return { 0.5: 'une demi-page', 1: 'une page', 1.5: 'une page et demie', 2: 'deux pages', 3: 'trois pages' }[v] || pagesOf(v);
 }
 
+/** Plus qu'une semaine d'écriture devant soi, ou moins. */
+const lastDays = (state, fc) => fc.writingDaysLeft > 0 && fc.writingDaysLeft <= state.writingDays.length;
+
 /** L'échéance de la personne : « le 28 mai », « le 1er mars 2028 » ; « mai 2027 » quand elle n'a donné que le mois. */
 function sayDue(state, today) {
   const said = sayDate(state.deadline, today, state.deadlineMonth);
@@ -52,8 +55,9 @@ export function answer(state, fc, today, words, { pause = '' } = {}) {
   const when = due ? `${dl.N} ${due.at}${near || read}.` : '';
   // Le calendrier part d'aujourd'hui, et les habitudes ne sont pas connues : on part, on ne juge pas
   const fresh = !st.sure && (!c || (c.route.from === today && !(c.route.was && c.route.was.d === today)));
-  /** Le rythme qu'il faut, et celui qu'on a. */
+  /** Le rythme qu'il faut, et celui qu'on a. La dernière semaine, un rythme ne dit plus rien : ce qui reste, et les jours pour le faire. */
   const both = () => {
+    if (lastDays(state, fc)) return `Il reste ${pagesOf(fc.remaining)} à écrire, en ${days(fc.writingDaysLeft)} d'écriture.`;
     const must = `Il faut ${perWeek(st.need)}`;
     if (!(st.real > 0) || !st.sure) return `${must} désormais.`;
     if (st.real >= st.need) return `${must}, vous en écrivez ${fr(st.real)} : continuez ainsi.`;
@@ -161,7 +165,7 @@ export function whyWords(state, fc, today, { perWeekDays }) {
   const going = !['empty', 'done', 'pause', 'past', 'nodays'].includes(st.is);
   if (going && c && st.need > 0) {
     const [n, rest] = dayPace(fc.perWritingDay || 0, fc.perWeek, perWeekDays, fr);
-    rows.push(['Ce qu\'il faut', `${cap(perWeek(st.need))}, soit ${n} ${rest}, pour écrire la dernière page le ${sayDate(fc.writingEnd, today)}${fc.proof > 1 ? ` et garder ${spanWords(fc.proof)} pour relire` : ''}.`]);
+    rows.push(['Ce qu\'il faut', `${lastDays(state, fc) ? cap(n) : `${cap(perWeek(st.need))}, soit ${n}`} ${rest}, pour écrire la dernière page le ${sayDate(fc.writingEnd, today)}${fc.proof > 1 ? ` et garder ${spanWords(fc.proof)} pour relire` : ''}.`]);
   }
   if (known) {
     rows.push(['Ce que vous écrivez', st.sure || !state.startDate ? sayPace(state, fc, today)
