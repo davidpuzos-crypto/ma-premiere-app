@@ -44,14 +44,20 @@ export function dayPace(perDay, perWeek, days, fmt1) {
  * Ce que change au rythme un plan plus long, une pause ou un jour d'écriture de plus : « Il faut 1,2 page par jour d'écriture au
  * lieu de 1. » ; et, là où l'on vient de parler de pages (short), « Il en faut 1,2 par jour au lieu de 1. »
  * was, now : { perDay, perWeek, days } avant et maintenant, vides quand il n'y a pas de date, ou plus rien à écrire. days : les jours
- * d'écriture par semaine, s'ils ont changé entre-temps. '' si rien ne change à l'écran.
+ * d'écriture par semaine, s'ils ont changé entre-temps. « Une demi-page » par jour peut cacher un vrai écart : il se dit alors en
+ * semaines. '' si rien ne change à l'écran.
  */
 export function paceShift(was, now, days, fmt1, { short = false, must = 'Il faut' } = {}) {
   if (!(now.perDay > 0)) return '';
   const [n, rest] = dayPace(now.perDay, now.perWeek, now.days || days, fmt1);
   if (!(was.perDay > 0)) return `${must} ${n} ${rest}.`;
   const [n0, rest0] = dayPace(was.perDay, was.perWeek, was.days || days, fmt1);
-  if (n === n0 && rest.split(' sur')[0] === rest0.split(' sur')[0]) return '';      // le même nombre à l'écran : il n'y a rien à annoncer
+  if (n === n0 && rest.split(' sur')[0] === rest0.split(' sur')[0]) {               // le même nombre à l'écran, à la journée
+    const [w0, w] = [was.perWeek || 0, now.perWeek || 0];
+    if (!w0 || Math.abs(w - w0) < Math.max(0.25, w0 / 10)) return '';
+    return short ? `Il en faut ${fmt1(w)} par semaine au lieu de ${fmt1(w0)}.`
+      : `${must} ${fmt1(w)} ${Math.round(w * 10) / 10 >= 2 ? 'pages' : 'page'} par semaine au lieu de ${fmt1(w0)}.`;
+  }
   const few = p => p.perDay < FEW;
   if (n === n0) {
     // Une demi-page dans les deux cas : c'est le nombre de jours qui change, « 3 jours sur 5 au lieu de 2 »

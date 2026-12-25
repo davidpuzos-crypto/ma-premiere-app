@@ -509,8 +509,8 @@ export function notedDays(state, id, today, span = 90) {
   return out;
 }
 
-/** Les pages d'une saisie que son document n'a pas encore montrées. covers(id, e) : cette partie vient-elle de lui (id vide : partie inconnue) ? */
-const unseen = (e, covers) => (isNoted(e) && covers(e.s || '', e) ? Math.max(0, hundredth(e.p - (e.c || 0))) : 0);
+/** Les pages d'une saisie du jour k que son document n'a pas encore montrées. covers(id, e, k) : cette partie vient-elle de lui (id vide : partie inconnue) ? */
+const unseen = (e, covers, k) => (isNoted(e) && covers(e.s || '', e, k) ? Math.max(0, hundredth(e.p - (e.c || 0))) : 0);
 /**
  * Jour par jour, du plus ancien au plus récent : ce que les saisies disent de plus que le document (said), et ce que la journée
  * en compte (left). Elle n'en donne pas plus que ce qu'elle a : une version d'avant la baissait sans toucher à ses saisies.
@@ -518,7 +518,7 @@ const unseen = (e, covers) => (isNoted(e) && covers(e.s || '', e) ? Math.max(0, 
 function awaited(state, covers) {
   const days = Object.keys(state.journal || {}).filter(k => isDayKey(k) && Array.isArray(state.journal[k])).sort();
   return days.map(k => {
-    const said = hundredth(state.journal[k].reduce((n, e) => n + unseen(e, covers), 0));
+    const said = hundredth(state.journal[k].reduce((n, e) => n + unseen(e, covers, k), 0));
     return { k, said, left: state.activity && state.activity[k] !== undefined ? Math.min(said, Math.max(0, writtenOn(state, k))) : said };
   }).filter(x => x.said > 0);
 }
@@ -540,7 +540,7 @@ export function markFound(state, covers, pages = Infinity, from = '') {
     if (k >= from) found = hundredth(found - now);
     let mark = hundredth(said - left + now);
     state.journal[k] = state.journal[k].map(e => {
-      const n = Math.min(mark, unseen(e, covers));
+      const n = Math.min(mark, unseen(e, covers, k));
       if (!(n > 0)) return e;
       mark = hundredth(mark - n);
       return { ...e, c: hundredth((e.c || 0) + n) };
@@ -557,9 +557,10 @@ export function markFound(state, covers, pages = Infinity, from = '') {
  *   written     les pages écrites depuis, en tout, coupes comprises
  *   since       ce qui date d'avant ce jour est tenu pour déjà vu
  *   day         le jour auquel va cette lecture ; sole : c'est le seul document suivi
- * Une page notée sur une partie précise (le « + » du plan, un nombre tapé) n'est cherchée que là : si elle n'y est pas, elle ne
- * prend rien à ce qui s'écrit ailleurs. Notée d'un geste sur la partie en cours (q), ou sans partie, elle peut être partout.
- * Et une saisie d'un jour précédent n'attend plus : un document enregistré depuis l'aurait.
+ * Une page notée sur une partie précise (le « + » du plan, un nombre tapé) est d'abord cherchée là. Le jour même, elle peut avoir
+ * été écrite à côté : la journée ne la compte pas deux fois, et reste ce que le total a gagné. Les jours suivants, elle ne prend
+ * rien à ce qui s'écrit ailleurs, et n'attend plus : un document enregistré depuis l'aurait. Notée d'un geste sur la partie en
+ * cours (q), ou sans partie, elle peut être partout.
  */
 export function matchNotes(state, { covers, from, grown, written, since = '', day = '', sole = true }) {
   const spot = (id, e) => (id && !e.q && covers(id) ? from(id) : '');
@@ -579,6 +580,7 @@ export function matchNotes(state, { covers, from, grown, written, since = '', da
     hidden = Math.max(0, hidden - Math.max(0, take((id, e) => spot(id, e) === k, plus + hidden) - plus));
   }
   take((id, e) => covers(id) && !spot(id, e), Infinity);
+  take((id, e, k) => k >= day && covers(id), Infinity);
   const left = [];
   for (const k of Object.keys(state.journal || {}).filter(isDayKey).sort()) {
     if (!Array.isArray(state.journal[k])) continue;

@@ -6193,7 +6193,7 @@ function tellNoted(left, lost, day) {
   const [on] = mine;
   const past = leaf && mine.length === 1 && on.day < day;      // enregistré un jour suivant, ce document les aurait
   const many = n >= 2;
-  announce(`${leaf ? `« ${trunc(leafTitle(leaf), 34)} » : ` : ''}${fmt1(n)} ${pageWord(n)} notée${many ? 's' : ''} à la main${past ? ` ${on.day === addDays(todayKey(), -1) ? 'hier' : `le ${frDate(on.day, { weekday: 'long', day: 'numeric', month: 'long' })}`}` : ''} ne ${many ? 'sont' : 'est'} pas${past ? '' : ' encore'} dans votre document. Le total suit le document.`, '', {
+  announce(`${leaf ? `« ${trunc(leafTitle(leaf), 34)} » : ` : ''}${fmt1(n)} ${pageWord(n)} notée${many ? 's' : ''} à la main${past ? ` ${on.day === addDays(todayKey(), -1) ? 'hier' : `le ${frDate(on.day, { weekday: 'long', day: 'numeric', month: 'long' })}`}` : ''} ${many ? 'ne sont' : 'n\'est'} pas${past ? '' : ' encore'} dans votre document. Le total suit le document.`, '', {
     key: 'docx-noted', duration: past ? 14000 : 9000,
     ...(past ? { action: { label: 'Corriger ce jour', fn: () => {
       const snap = snapshotState();

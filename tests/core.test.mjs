@@ -4076,17 +4076,24 @@ console.log('methodes.js : méthodes d\'écriture OK');
 
   // Où chercher dans un document relu ce qu'on a noté à la main. a et b y sont suivies ; from dit d'où viennent leurs pages
   const reads = (s, grown, written, more = {}) => C.matchNotes(s, { covers: id => !id || 'ab'.includes(id), from: id => id, grown: new Map(Object.entries(grown)), written, day: TH, ...more });
-  // Notées sur « a », qu'il n'a pas : elles ne prennent rien à ce qui s'écrit dans « b », ni ce jour-là, ni ensuite
+  // Notées sur « a », qu'il n'a pas : elles ne prennent rien à ce qui s'écrit dans « b » les jours suivants
   let r = fresh();
   add(r, MO, 'a', 2);
   assert.deepEqual(reads(r, { a: 0, b: 1 }, 1), { found: 0, left: [{ s: 'a', day: MO, p: 2 }] });
   assert.equal(C.notedMeanwhile(r, () => true), 0, 'un document enregistré trois jours plus tard les aurait');
-  // Le jour même, elles attendent encore, et ne se trouvent que chez elles
+  // Le jour même, une page notée sur « a » et écrite dans « b » ne compte pas deux fois ; ce qui manque attend encore
   r = fresh();
   add(r, TH, 'a', 2);
-  assert.deepEqual(reads(r, { a: 0, b: 1 }, 1), { found: 0, left: [{ s: 'a', day: TH, p: 2 }] });
-  assert.deepEqual(reads(r, { a: 1.5, b: 1 }, 2.5), { found: 1.5, left: [{ s: 'a', day: TH, p: 0.5 }] });
+  assert.deepEqual(reads(r, { a: 0, b: 0.5 }, 0.5), { found: 0.5, left: [{ s: 'a', day: TH, p: 1.5 }] });
+  assert.deepEqual(reads(r, { a: 1, b: 0 }, 1), { found: 1, left: [{ s: 'a', day: TH, p: 0.5 }] });
   assert.deepEqual(reads(r, { a: 3, b: 0 }, 3), { found: 0.5, left: [] }, 'le reste, et pas deux fois ce qui l\'était déjà');
+  // Chez elle d'abord : la page d'avant-hier se retrouve dans « a », celle d'aujourd'hui dans « b », et chacune une fois
+  r = fresh();
+  add(r, TU, 'a', 1); add(r, TH, 'a', 1);
+  assert.deepEqual(reads(r, { a: 1, b: 1 }, 2), { found: 2, left: [] });
+  r = fresh();
+  add(r, TU, 'a', 1); add(r, TH, 'a', 1);
+  assert.deepEqual(reads(r, { a: 0, b: 3 }, 3), { found: 1, left: [{ s: 'a', day: TU, p: 1 }] }, 'celle d\'avant-hier n\'est cherchée que chez elle');
   // Une page coupée dans la même partie en cache une écrite : elle se trouve quand même, jamais au-delà de ce qui est écrit
   r = fresh();
   add(r, TH, 'a', 2);
@@ -4788,7 +4795,11 @@ console.log('plan.js : changer son plan sans rien perdre OK');
     'Il faut 0,6 page par jour d\'écriture au lieu d\'une demi-page.', 'Il faut 0,6 page par jour d\'écriture au lieu d\'une demi-page 3 jours sur 5.', 'Il faut une demi-page 3 jours sur 5 au lieu de 2.', '']);
   // Un jour d'écriture de plus par semaine : il allège les autres, sauf quand on compte déjà en demi-pages par semaine
   assert.deepEqual([full({ ...p(1.6), days: 5 }, { ...p(1.6 * 5 / 6), days: 6 }), full({ ...p(0.28), days: 5 }, { perDay: 0.28 * 5 / 6, perWeek: 1.4, days: 6 })], ['Il faut 1,3 page par jour d\'écriture au lieu de 1,6.', '']);
-  assert.equal(full(p(1.6), p(1.9), { must: 'Les autres jours, il faudra' }), 'Les autres jours, il faudra 1,9 page par jour d\'écriture au lieu de 1,6.');
+  assert.equal(full(p(1.6), p(1.9), { must: 'Le reste du temps, il faudra' }), 'Le reste du temps, il faudra 1,9 page par jour d\'écriture au lieu de 1,6.');
+  // « Une demi-page par jour » avant comme après, alors que la semaine en demande bien plus : l'écart se dit en semaines
+  const seven = (perDay, more) => flat(paceShift({ perDay: 0.383, perWeek: 2.68 }, { perDay, perWeek: perDay * 7 }, 7, fmt1, more));
+  assert.deepEqual([seven(0.546, { must: 'Le reste du temps, il faudra' }), seven(0.546, { short: true }), seven(0.39)],
+    ['Le reste du temps, il faudra 3,8 pages par semaine au lieu de 2,7.', 'Il en faut 3,8 par semaine au lieu de 2,7.', '']);
 }
 console.log('rendu.js : ce que le plan change au rythme OK');
 

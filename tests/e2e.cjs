@@ -1975,7 +1975,7 @@ async function begin(page, type, way) {
     assert.equal(await said(page, 'agPauseSaid'), 'Rien n\'est attendu ces jours-là, et votre série est gardée.', 'des dates à l\'envers n\'annoncent aucun effet');
     // Ce que la pause demande aux autres jours se lit avant de l'ajouter, et se redit une fois ajoutée : les mêmes nombres
     await page.fill('#agPauseTo', addDays(TODAY, 59));
-    const cost = /^Rien n'est attendu ces jours-là, et votre série est gardée\. Les autres jours, il faudra (.+ au lieu d.+\.)$/.exec(await said(page, 'agPauseSaid'));
+    const cost = /^Rien n'est attendu ces jours-là, et votre série est gardée\. Le reste du temps, il faudra (.+ au lieu d.+\.)$/.exec(await said(page, 'agPauseSaid'));
     assert.ok(cost, await said(page, 'agPauseSaid'));
     await page.click('#agTools .ag-form button[type="submit"]');
     assert.ok((await toasts(page)).some(x => x.replace(/[\u00A0\u202F]/g, ' ').includes(`Pause ajoutée. Il faut ${cost[1]}`)), (await toasts(page)).join('|'));

@@ -378,7 +378,7 @@ export function createAgenda(ctx) {
     const to = $('agPauseTo').value || from;
     const s = st();
     const ok = isDayKey(from) && isDayKey(to) && to >= from && diffDays(from, to) <= 730;
-    const more = ok ? ctx.shift(ctx.share(s.pauses), ctx.share([...s.pauses, { from, to, kind: 'autre' }]), { must: 'Les autres jours, il faudra' }) : '';
+    const more = ok ? ctx.shift(ctx.share(s.pauses), ctx.share([...s.pauses, { from, to, kind: 'autre' }]), { must: 'Le reste du temps, il faudra' }) : '';
     el.textContent = typo(`Rien n'est attendu ces jours-là, et votre série est gardée.${more ? ` ${more}` : ''}`);
   }
 
