@@ -6574,7 +6574,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
-  await test('Éditeur : mise en page et sauts de page (le plan suit, le journal non), fermeture brutale, nuit, hors ligne', async () => {
+  await test('Éditeur : mise en page et sauts de page (le papier ne compte pas), fermeture brutale, nuit, hors ligne', async () => {
     const uid = 'u_ed8';
     const key = `users/${uid}/thesis/main`;
     const plan = ED_PLAN();
@@ -6612,15 +6612,24 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const d2 = await docOf(page, uid);
     near(dayOf(d2) - dayOf(d1), pagesIn(d2, 'c1') - pagesIn(d1, 'c1'), 0.11, 'journal et plan avancent ensemble');
 
-    // 2. Un saut de page prend de la place au plan, comme dans Word, mais ce n'est pas de l'écriture
+    // 2. Un saut de page laisse du blanc : c'est du papier, pas du texte. Ni le plan ni la journée ne le comptent
     await page.keyboard.press('Control+End');
     await page.keyboard.press('Control+Enter');
     await page.keyboard.insertText('Après le saut.');
     await edSave(page);
     await flush(page);
     const d3 = await docOf(page, uid);
-    assert.ok(pagesIn(d3, 'c1') > Math.ceil(pagesIn(d2, 'c1')) - 0.01, `plan après le saut : ${pagesIn(d3, 'c1')} p. (avant ${pagesIn(d2, 'c1')})`);
+    assert.ok(pagesIn(d3, 'c1') - pagesIn(d2, 'c1') < 0.16, `plan après le saut : ${pagesIn(d3, 'c1')} p. (avant ${pagesIn(d2, 'c1')})`);
     assert.ok(dayOf(d3) - dayOf(d2) < 0.12, `journal après le saut : +${dayOf(d3) - dayOf(d2)}`);
+    // Écrire avant le saut compte autant qu'écrire après : le blanc qui se remplit n'efface pas les lignes
+    await page.keyboard.press('Control+Home');
+    await page.keyboard.insertText(SENT.repeat(12));
+    await edSave(page);
+    await flush(page);
+    const d3b = await docOf(page, uid);
+    assert.ok(dayOf(d3b) - dayOf(d3) >= 0.25, `écrit avant le saut : +${dayOf(d3b) - dayOf(d3)}`);
+    near(pagesIn(d3b, 'c1') - pagesIn(d3, 'c1'), dayOf(d3b) - dayOf(d3), 0.11, 'le plan avance d\'autant');
+    Object.assign(d3, d3b);
 
     // 3. Onglet fermé d'un coup : ce qui était enregistré sur l'appareil mais pas encore au journal y entre à la réouverture
     const crash = async (home = false) => {
@@ -6897,6 +6906,149 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.ok(written(d) <= again + 0.05, `${written(d)} p. après un second import, ${again} avant`);
     assert.deepEqual(page._errors, []);
     await ctx.close();
+  });
+
+  await test('Éditeur : la journée dit ce que le total a gagné (page effacée puis reprise, version ancienne, scène passée d\'un chapitre à l\'autre)', async () => {
+    const uid = 'u_edgain';
+    const plan = ED_PLAN();
+    plan.writer = { store: 'account', dev: '', on: true, asked: true, typo: true, layout: {}, own: {} };
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'gain@example.com' }, store: { [`users/${uid}/thesis/main`]: plan } });
+    await page.goto(BASE);
+    await page.waitForSelector('#tdPrimary');
+    await openEditor(page);
+    await edReady(page);
+    const L = [0, 1, 2, 3, 4, 5].map(i => `Paragraphe ${i}. `.repeat(2) + SENT.repeat(5));
+    await page.click('#viewWrite .wr-text');
+    for (const x of L) { await page.keyboard.insertText(x); await page.keyboard.press('Enter'); }
+    await edSave(page);
+    await flush(page);
+    const full = await docOf(page, uid);
+    const p0 = pagesIn(full, 'c1');
+    near(dayOf(full), p0, 0.06, 'tout vient d\'être écrit');
+    const cutsOf = d => (d.cuts || {})[TODAY] || 0;
+    /** La version la plus longue de la liste : celle d'avant l'erreur. */
+    const restore = async () => {
+      await edVersions(page);
+      const words = await page.$$eval('#wrVerAll .wr-ver-n', els => els.map(e => Number(e.textContent.replace(/\D/g, ''))));
+      await page.click(`#wrVerAll .wr-ver >> nth=${words.indexOf(Math.max(...words))}`);
+      await page.waitForSelector('#wrVerView:not(.hidden)');
+      await page.click('#wrVerView button:has-text("Restaurer cette version")');
+      await toastSeen(page, /Version restaurée/);
+      await page.waitForTimeout(300);
+      await flush(page);
+      return docOf(page, uid);
+    };
+
+    // 1. Trois paragraphes effacés par erreur, puis la version d'avant remise : la journée redevient ce qu'elle était
+    const pick = (from, to) => page.evaluate(([a, z]) => {
+      const list = [...document.querySelectorAll('#wrEditor .wr-text > p')];
+      const at = n => list.find(p => p.textContent.startsWith(`Paragraphe ${n}`));
+      const r = document.createRange();
+      r.setStart(at(a), 0); r.setEnd(at(z), at(z).childNodes.length);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    }, [from, to]);
+    await pick(3, 5);
+    await page.waitForTimeout(100);
+    await page.keyboard.press('Backspace');
+    await edChapter(page, 'Introduction');                 // sortir du texte et y revenir : le suivi passe tout de suite
+    await flush(page);
+    const less = await docOf(page, uid);
+    assert.ok(pagesIn(less, 'c1') < p0 - 0.6, `effacé : ${pagesIn(less, 'c1')} p.`);
+    near(dayOf(less), pagesIn(less, 'c1'), 0.06, 'la journée baisse d\'autant');
+    const back = await restore();
+    near(pagesIn(back, 'c1'), p0, 0.06, 'le chapitre est de nouveau entier');
+    near(dayOf(back), p0, 0.06, 'et la journée aussi');
+    assert.ok(cutsOf(back) < 0.05, `rien n'est coupé : ${cutsOf(back)}`);
+    assert.match(await page.textContent('#wrToday'), new RegExp(String(Math.round(p0 * 10) / 10).replace('.', ',')));
+
+    // 2. Une scène coupée ici et collée dans un autre chapitre : ni écrite, ni coupée. Le total ne bouge pas
+    await pick(2, 2);
+    await page.waitForTimeout(100);
+    await page.keyboard.press('Control+x');
+    await edList(page);
+    await flush(page);
+    const taken = await docOf(page, uid);
+    assert.ok(dayOf(taken) < p0 - 0.15, `coupé : ${dayOf(taken)}`);
+    await edChapter(page, 'Revue de la littérature');
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.press('Control+v');
+    await page.waitForFunction(() => /Paragraphe 2/.test(document.querySelector('#wrEditor').innerText));
+    await edList(page);
+    await flush(page);
+    const moved = await docOf(page, uid);
+    const total = pagesIn(moved, 'c1') + pagesIn(moved, 'c2');
+    assert.ok(total - p0 < 0.32, `seuls les titres du second chapitre, qui a maintenant un texte, prennent de la place : ${total} p.`);
+    near(dayOf(moved), total, 0.11, 'la journée dit ce que le total a gagné');
+    assert.ok(cutsOf(moved) < 0.03, `la scène n'est pas coupée : ${cutsOf(moved)}`);
+    // Et le chapitre tout entier : il ne reste rien dans le premier, rien n'est coupé pour autant
+    await edChapter(page, 'Introduction');
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Control+x');
+    await edChapter(page, 'Revue de la littérature');
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.press('Control+v');
+    await page.waitForFunction(() => /Paragraphe 5/.test(document.querySelector('#wrEditor').innerText));
+    await edList(page);
+    await flush(page);
+    const whole = await docOf(page, uid);
+    near(pagesIn(whole, 'c1'), 0, 0.02, 'le premier chapitre est vide');
+    near(dayOf(whole), pagesIn(whole, 'c2'), 0.11, 'la journée est celle du second');
+    assert.ok(cutsOf(whole) < 0.03, `rien n'est coupé : ${cutsOf(whole)}`);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+
+    // 3. Le lendemain : on écrit, on coupe, puis on remet la version de la veille. Rien de ce qu'elle contient n'est d'aujourd'hui
+    const day2 = { uid: 'u_edgain2', email: 'gain2@example.com' };
+    const p2 = ED_PLAN();
+    p2.writer = plan.writer;
+    const b = await newPage(browser, { user: day2, store: { [`users/${day2.uid}/thesis/main`]: p2 } });
+    await b.page.clock.install({ time: new Date(`${TODAY}T15:00:00`) });
+    await b.page.goto(BASE);
+    await b.page.waitForSelector('#tdPrimary');
+    const rest = async ms => { await b.page.clock.runFor(ms); await b.page.waitForTimeout(120); };
+    await goWrite(b.page);
+    await b.page.waitForSelector('#wrLib:not(.hidden) .lib-row');
+    await b.page.click('#wrLib .lib-open >> nth=0');
+    await rest(500);
+    await edReady(b.page);
+    await b.page.click('#viewWrite .wr-text');
+    for (const x of L) { await b.page.keyboard.insertText(x); await b.page.keyboard.press('Enter'); }
+    /** Le temps de la page est simulé, celui de la mesure et de l'enregistrement ne l'est pas : on avance jusqu'à ce que le compte ait reçu. */
+    const reach = async (ok, label) => {
+      let d;
+      for (let i = 0; i < 40; i++) { await rest(1000); d = await docOf(b.page, day2.uid); if (ok(d)) return d; }
+      throw new assert.AssertionError({ message: `${label} : ${JSON.stringify([d.activity, d.cuts, pagesIn(d, 'c1')])}` });
+    };
+    await b.page.keyboard.press('Control+s');
+    const eve = await reach(d => dayOf(d) > 0, 'écrit la veille');
+    near(dayOf(eve), p0, 0.06, 'la veille');
+    const next = addDays(TODAY, 1);
+    await b.page.clock.fastForward(20 * 3600 * 1000);
+    await rest(2000);
+    await b.page.click('#viewWrite .wr-text');
+    await b.page.keyboard.press('Control+End');
+    await b.page.keyboard.insertText(SENT.repeat(12));
+    const wrote = await reach(d => (d.activity[next] || 0) >= 0.4, 'écrit le lendemain');
+    assert.equal(wrote.activity[TODAY], eve.activity[TODAY], 'la veille ne bouge plus');
+    await b.page.click('#wrTop [data-tool="page"]');
+    await b.page.click('#wrPop:not(.hidden) .wr-item:has-text("Versions enregistrées")');
+    await b.page.waitForSelector('#wrVerModal:not(.hidden) .wr-ver');
+    const rows = await b.page.$$eval('#wrVerAll .wr-ver', els => els.map(e => e.textContent.replace(/\s+/g, ' ')));
+    const old = await b.page.$$eval('#wrVerList > *', els => { let d = ''; let n = -1; for (const e of els) { if (e.matches('h3')) d = e.textContent; else if (e.matches('.wr-ver')) { n++; if (d === 'Hier') return n; } } return -1; });
+    assert.ok(old >= 0, rows.join(' | '));
+    await b.page.click(`#wrVerAll .wr-ver >> nth=${old}`);
+    await b.page.waitForSelector('#wrVerView:not(.hidden)');
+    await b.page.click('#wrVerView button:has-text("Restaurer cette version")');
+    const undone = await reach(d => pagesIn(d, 'c1') < pagesIn(wrote, 'c1') - 0.3, 'version de la veille remise');
+    near(pagesIn(undone, 'c1'), p0, 0.06, 'le chapitre est celui de la veille');
+    near(undone.activity[next] || 0, 0, 0.02, 'ce qu\'on a écrit aujourd\'hui n\'y est plus');
+    assert.ok(((undone.cuts || {})[next] || 0) < 0.02, 'et rien n\'est « coupé »');
+    assert.equal(undone.activity[TODAY], eve.activity[TODAY]);
+    assert.deepEqual(b.page._errors, []);
+    await b.ctx.close();
   });
 
   await test('Éditeur : un passage effacé se retrouve, « Écrire » rouvre le dernier texte écrit, la question du plan est en vue', async () => {
