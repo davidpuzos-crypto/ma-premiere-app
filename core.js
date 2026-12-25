@@ -764,7 +764,7 @@ export function rescue(state, today) {
    RYTHME ET PRONOSTIC
    « À ce rythme, quand aurai-je fini ? » Le rythme est la moyenne des
    douze dernières semaines finies : les barres qu'on voit sous
-   « Détail » et dans « Mon bilan ». Chacun peut refaire le compte.
+   « Détail ». « Mon bilan » reprend ce nombre. Chacun peut refaire le compte.
    * Des semaines entières, du lundi au dimanche. Le rythme ne baisse
      pas parce qu'on est mardi et qu'on n'a rien écrit : il se refait
      le lundi. La semaine en cours compte dès qu'elle le relève.

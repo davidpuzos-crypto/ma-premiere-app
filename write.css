@@ -353,8 +353,13 @@ body.wr-focus .wr-status:is(:hover, :focus-within) > * { opacity: 1; }
 #wrAskV { margin-top: 14px; }
 #wrAskHint:empty { display: none; }
 .wr-menu { display: flex; flex-direction: column; margin: 6px -10px 0; }
-#wrExpMiss:empty { display: none; }
+:is(#wrExpMiss, #wrExpHow):empty { display: none; }
 #wrExpMore { margin-top: 10px; }
+/* Ce que portera la page de titre, sous sa case : replié, on le lit ; déplié, on le corrige */
+#wrExpFront { margin: -4px 0 14px 27px; }
+#wrExpFront summary { font-size: var(--f-sm); line-height: 1.45; color: var(--ink-3); cursor: pointer; overflow-wrap: anywhere; }
+#wrExpFront[open] summary { margin-bottom: 8px; }
+.wr-front { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px 12px; font-size: var(--f-sm); color: var(--ink-2); }
 .wr-menu button { display: block; width: 100%; padding: 10px; border: none; border-radius: 8px; background: transparent; font-size: var(--f-md); font-weight: 500; color: var(--ink); text-align: left; }
 .wr-menu button:hover { background: var(--paper); }
 .wr-menu button span { display: block; margin-top: 1px; font-size: var(--f-sm); font-weight: 400; color: var(--ink-3); }

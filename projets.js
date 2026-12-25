@@ -25,10 +25,10 @@ export const MAX_BYTES = 800000;
 /** Ce qui appartient à un projet. Tout le reste est commun. */
 export const PROJECT_FIELDS = [
   'workType', 'chapters', 'startDate', 'milestones', 'documentTitle', 'deadline', 'deadlineMonth', 'marginDays', 'marginSet', 'dueFrom', 'dailyGoal',
-  'introLast', 'meetWeeks', 'activity', 'rework', 'cuts', 'journal', 'trackedSince', 'docFiles', 'docIgnore', 'syncLog',
+  'introLast', 'meetWeeks', 'activity', 'rework', 'cuts', 'journal', 'trackedSince', 'docFiles', 'docIgnore', 'syncLog', 'report',
 ];
 /** Les réglages de l'éditeur propres au projet ; où sont gardés les textes et la typographie valent pour tous. */
-const WRITER_OWN = ['on', 'asked', 'layout', 'own', 'off', 'moves', 'cite'];
+const WRITER_OWN = ['on', 'asked', 'layout', 'own', 'off', 'moves', 'cite', 'cover'];
 const ACCOUNT_ONLY = ['projects', 'proj', 'shown', 'gone'];
 
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);

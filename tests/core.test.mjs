@@ -2156,6 +2156,7 @@ console.log('live.js : suivi en direct OK');
   assert.equal(Wk.wordsFor('memoire').dl.n, 'rendu');
   assert.equal(Wk.wordsFor('rapport').reader.my, 'mon tuteur ou ma tutrice');
   assert.equal(Wk.wordsFor('livre').dl.the, 'l\'échéance');
+  assert.equal(Wk.wordsFor('livre').report, 'Pour qui vous relit');
 
   // Activités : la thèse garde sa liste, à l'identique ; les autres ont la leur, sans genre inconnu de core.js
   assert.deepEqual(Wk.kindChoices('these', C.ENTRY_KINDS).map(x => x[1]),
@@ -2606,6 +2607,50 @@ console.log('phrases.js, humour.js : une phrase pour chacun, à chaque étape OK
   assert.match(await zip.text('word/_rels/document.xml.rels'), /Id="rIdL1"[^>]*Target="https:\/\/exemple\.org\/a\(b\)" TargetMode="External"/);
   assert.match(await zip.text('docProps/app.xml'), /<Pages>1[0-9]<\/Pages><Words>36[0-9]{2}<\/Words>/);
   for (const name of ['[Content_Types].xml', '_rels/.rels', 'word/styles.xml', 'word/settings.xml', 'word/footer1.xml', 'docProps/core.xml']) assert.ok(await zip.text(name), name);
+
+  // Page de titre et sommaire : un vrai champ de Word, déjà rempli, chaque ligne liée à son titre et portant sa page
+  {
+    const todo = { type: 'doc', content: [p(t(P.TODO))] };
+    const parts = P.cleanDoc({ type: 'doc', content: [h(1, 'Contexte'), ...body(9), h(2, 'Un détour & co'), ...body(9), h(3, 'Trop fin pour le sommaire'), ...body(3), h(1, 'Débats'), ...body(5)] });
+    const chapters = [{ title: 'Introduction', doc: long }, { title: 'Terrain', doc: parts }, { title: 'Conclusion', doc: todo, todo: true }];
+    const cover = { line: 'Université, 2026', date: '31 décembre 2026' };
+    const unzip = async b => { const out = await P.toDocx(b, P.LAYOUT, new Date('2026-12-31T10:00:00Z')); return openZip(out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength)); };
+    const z = await unzip({ title: 'Les ponts', author: 'Camille Roux', cover, chapters });
+    const x = await z.text('word/document.xml');
+    const line = s => [...s.matchAll(/<w:t(?: [^>]*)?>([^<]*)<\/w:t>/g)].map(m => m[1]).join('');
+    const paras = [...x.matchAll(/<w:p>(.*?)<\/w:p>/g)].map(([, s]) => [(/<w:pStyle w:val="(\w+)"/.exec(s) || [])[1] || '', line(s), s]);
+    assert.deepEqual(paras.slice(0, 5).map(([st, s]) => [st, s]), [['Title', 'Les ponts'], ['PageDeTitre', 'Camille Roux'], ['PageDeTitre', 'Université, 2026'], ['PageDeTitre', '31 décembre 2026'], ['TOCHeading', 'Sommaire']]);
+    const sized = chapters.map(c => P.measure(c.doc, P.LAYOUT, { title: c.title }));
+    const [one, two] = [3, 3 + sized[0].total];                       // la page de titre, le sommaire, puis chaque chapitre sur une nouvelle page
+    const on = i => two + Math.floor(sized[1].heads[i].at);
+    const rows = paras.filter(([st]) => /^TOC\d$/.test(st));
+    assert.deepEqual(rows.map(([st, s]) => [st, s]), [['TOC1', `Introduction${one}`], ['TOC1', `Terrain${two}`], ['TOC2', `Contexte${on(0)}`], ['TOC3', `Un détour &amp; co${on(1)}`], ['TOC2', `Débats${on(3)}`], ['TOC1', `Conclusion (à écrire)${two + sized[1].total}`]]);
+    assert.ok(on(1) > two && on(3) > on(1), 'des pages différentes');
+    for (const [, s, row] of rows) {
+      const name = /<w:hyperlink w:anchor="(\w+)"/.exec(row)[1];
+      assert.ok(row.includes(`PAGEREF ${name} \\h`), name);
+      const [, title, at] = paras.find(([st, , q]) => /^Heading/.test(st) && q.includes(`w:name="${name}"`));
+      assert.ok(s.startsWith(title) && at.includes(`<w:bookmarkEnd w:id="${/<w:bookmarkStart w:id="(\d+)"/.exec(at)[1]}"/>`), `${s} mène à « ${title} »`);
+    }
+    assert.ok(/<w:sdt>.*<w:docPartGallery w:val="Table of Contents"\/>.* TOC \\o &quot;1-3&quot; \\h \\z \\u <.*<\/w:sdt>/.test(x), 'le bloc « Table des matières » de Word');
+    assert.equal((x.match(/fldCharType="begin"/g) || []).length, (x.match(/fldCharType="end"/g) || []).length);
+    assert.ok(!/updateFields/.test(await z.text('word/settings.xml')), 'Word n\'a rien à demander à l\'ouverture');
+    assert.match(x, /<w:titlePg\/><\/w:sectPr>/, 'la page de titre ne porte pas de numéro');
+    assert.deepEqual(paras.slice(-2).map(([st, s]) => [st, s]), [['Heading1', 'Conclusion'], ['AEcrire', 'À écrire']]);
+    assert.match(await z.text('docProps/core.xml'), /<dc:title>Les ponts<\/dc:title><dc:creator>Camille Roux<\/dc:creator>/);
+    assert.match(await z.text('docProps/app.xml'), new RegExp(`<Pages>${2 + sized.reduce((n, m) => n + m.total, 0)}</Pages>`));
+    // Sans page de titre : rien de tout cela, et le titre reste dans les propriétés
+    const bare = await unzip({ title: '', name: 'Les ponts', author: 'Camille Roux', chapters });
+    const plain = await bare.text('word/document.xml');
+    assert.ok(!/bookmarkStart|titlePg|TOC|PageDeTitre|Les ponts/.test(plain) && /<w:body><w:p><w:pPr><w:pStyle w:val="Heading1"\/><\/w:pPr>/.test(plain));
+    assert.match(await bare.text('docProps/core.xml'), /<dc:title>Les ponts<\/dc:title><dc:creator>Camille Roux</);
+    assert.ok(!/creator/.test(await (await unzip({ title: '', chapters })).text('docProps/core.xml')));
+    // La page web et l'impression : les mêmes lignes, sans numéros (le navigateur coupe ses pages à sa façon), et des liens qui mènent quelque part
+    const web = P.toHtmlBody({ title: 'Les ponts', author: 'Camille Roux', cover, chapters }, P.LAYOUT);
+    assert.match(web, /^<header class="page-de-titre"><h1 class="titre-ouvrage">Les ponts<\/h1><p>Camille Roux<\/p><p>Université, 2026<\/p><p>31 décembre 2026<\/p><\/header>\n<nav class="sommaire">\n<h1>Sommaire<\/h1>/);
+    const links = [...web.matchAll(/<p class="niveau-(\d)"><a href="#([\w-]+)">([^<]*)<\/a><\/p>/g)].map(m => [m[1], m[3], new RegExp(`<h\\d id="${m[2]}">([^<]*)<`).exec(web)[1]]);
+    assert.deepEqual(links, [['1', 'Introduction', 'Introduction'], ['1', 'Terrain', 'Terrain'], ['2', 'Contexte', 'Contexte'], ['3', 'Un détour &amp; co', 'Un détour &amp; co'], ['2', 'Débats', 'Débats'], ['1', 'Conclusion (à écrire)', 'Conclusion']]);
+  }
 
   assert.equal(P.fileName('Mémoire : l\'été / "final" ?', 'docx'), 'Memoire l ete final.docx');
   assert.equal(P.fileName('', 'md'), 'texte.md');

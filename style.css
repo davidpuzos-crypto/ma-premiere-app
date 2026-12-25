@@ -462,30 +462,23 @@ body.empty-plan #viewThese .board { grid-template-columns: minmax(0, 1fr); max-w
 .pace-detail b { color: var(--cream); font-weight: 600; }
 
 /* ---------- Mon bilan ---------- */
-.rp-title { margin-top: 6px; font-size: var(--f-md); font-weight: 600; text-wrap: pretty; }
-.rp-title, .rp-rows dd, .rp-parts li > span { overflow-wrap: anywhere; }
-.rp-nums { display: grid; gap: 4px; margin-top: 14px; color: var(--ink-2); }
-.rp-nums b { margin-right: 2px; font-family: 'Fraunces', Georgia, serif; font-size: 1.5rem; font-weight: 600; color: var(--ink); }
-.rp-rows { display: grid; gap: 7px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); font-size: var(--f-sm); }
-.rp-rows > div { display: flex; justify-content: space-between; gap: 16px; }
-.rp-rows dt { color: var(--ink-3); }
-.rp-rows dd { text-align: right; }
+.rp > .form-label { margin-top: 18px; }
+#rpAsk { field-sizing: content; max-height: 150px; }
+.rp-title { margin-top: 18px; font-size: var(--f-md); font-weight: 600; text-wrap: pretty; }
+.rp-title, .rp-line, .rp-parts li > span { overflow-wrap: anywhere; }
+.rp-at { margin-top: 2px; font-size: var(--f-sm); line-height: 1.45; color: var(--ink-2); }
+.rp-count { margin-top: 12px; color: var(--ink-2); }
+.rp-count b { margin-right: 2px; font-family: 'Fraunces', Georgia, serif; font-size: 1.5rem; font-weight: 600; color: var(--ink); }
+.rp-line { margin-top: 5px; line-height: 1.5; text-wrap: pretty; }
 .rp-h { margin: 24px 0 8px; font-family: inherit; font-size: var(--f-sm); font-weight: 400; color: var(--ink-3); }
 .rp-parts, .rp-notes { list-style: none; }
 .rp-parts li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 16px; padding: 9px 0; border-top: 1px solid var(--line); line-height: 1.4; }
 .rp-parts li > b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.rp-parts .is-none > b { font-weight: 400; color: var(--ink-3); }
 .rp-parts small, .rp-notes small { font-size: var(--f-sm); color: var(--ink-3); }
 .rp-notes li { padding: 9px 0; border-top: 1px solid var(--line); line-height: 1.45; overflow-wrap: anywhere; }
 .rp-notes small { display: block; }
-/* Le même dessin des semaines, sur fond clair */
-#bilanBody .pc-plot { height: 64px; max-width: calc(var(--n, 12) * 40px); margin-left: 0; border-bottom-color: var(--line-2); }
-#bilanBody .pc-plot.has-need { margin-right: 58px; }
-#bilanBody .pc-bar { max-width: 20px; background: var(--t1); }
-#bilanBody .pc-col.is-now .pc-bar { background: var(--t3); }
-#bilanBody .pc-col:hover .pc-bar { background: var(--t4); }
-#bilanBody .pc-need { border-top-color: var(--ink-3); }
-#bilanBody .pc-need span { color: var(--ink-2); }
-#bilanBody .pc-col:hover::after { background: var(--ink); color: var(--cream); }
+.rp-join { margin: 24px 0 10px; }
 
 /* Chapitres partis en relecture */
 .review-strip { display: flex; flex-direction: column; gap: 8px; padding: 14px 18px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--card); }
@@ -1785,40 +1778,25 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
 #bingoCard.story .sc-grade { margin-top: 50px; font-size: 46px; }
 
 /* ============================================================
-   12. BILAN IMPRIMABLE (comité de suivi, rendez-vous de direction)
+   12. BILAN IMPRIMABLE : une feuille A4, du noir sur du blanc
 ============================================================ */
 #printReport { display: none; }
 @media print {
-  @page { margin: 16mm; }
-  body { background: #fff !important; color: #111; }
+  @page { size: A4; margin: 16mm; }
+  body { min-height: 0; padding: 0; background: #fff !important; color: #111; }      /* sinon, une page blanche suit une feuille courte */
   body > *:not(#printReport) { display: none !important; }
-  #printReport { display: block !important; font-family: 'DM Sans', system-ui, sans-serif; font-size: 10.5pt; line-height: 1.45; color: #111; }
-  #printReport h1 { font-family: 'Fraunces', Georgia, serif; font-size: 21pt; font-weight: 600; margin: 8px 0 2px; }
-  #printReport h2 { font-family: 'Fraunces', Georgia, serif; font-size: 13pt; font-weight: 600; margin: 20px 0 6px; }
-  #printReport b { font-weight: 600; }
-  .pr-head { display: flex; justify-content: space-between; font-size: 9pt; color: #555; border-bottom: 1px solid #111; padding-bottom: 6px; }
-  .pr-who { color: #555; }
-  .pr-kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; margin: 16px 0; border-top: 1px solid #bbb; border-bottom: 1px solid #bbb; }
-  .pr-kpis div { padding: 10px 8px; }
-  .pr-kpis div + div { padding-left: 14px; border-left: 1px solid #ddd; }
-  .pr-kpis b { display: block; font-size: 16pt; font-weight: 600; }
-  .pr-kpis span { font-size: 9pt; color: #555; }
-  .pr-dates th { text-align: left; font-weight: normal; color: #555; padding: 2px 18px 2px 0; }
-  .pr-table { width: 100%; border-collapse: collapse; font-size: 10pt; }
-  .pr-table th, .pr-table td { border-bottom: 1px solid #ddd; padding: 4px 6px 4px 0; text-align: left; vertical-align: top; }
-  .pr-table th { font-size: 9pt; font-weight: 400; color: #555; border-bottom-color: #111; }
-  .pr-table tr { page-break-inside: avoid; }
-  .pr-sub td { color: #444; font-size: 9.5pt; }
-  .pr-sub td:first-child { padding-left: 18px; }
-  .pr-bars { display: flex; align-items: flex-end; gap: 6px; height: 110px; margin-top: 12px; border-bottom: 1px solid #111; }
-  .pr-bar { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; position: relative; }
-  .pr-bar-fill { width: 46%; max-width: 24px; border-radius: 2px 2px 0 0; background: #2A6966 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; min-height: 1px; }
-  .pr-bar-val { font-size: 8pt; line-height: 1.3; }
-  .pr-bar-lbl { position: absolute; bottom: -20px; font-size: 8pt; color: #555; }
-  .pr-caption { font-size: 8.5pt; color: #555; margin-top: 26px; }
-  .pr-notes { margin-left: 18px; font-size: 10pt; }
-  .pr-notes li { margin: 2px 0; }
-  .pr-foot { margin-top: 26px; font-size: 8.5pt; color: #777; }
+  #printReport { display: block !important; font-family: 'DM Sans', system-ui, sans-serif; font-size: 10.5pt; line-height: 1.5; color: #111; overflow-wrap: anywhere; }
+  #printReport h1 { font-family: 'Fraunces', Georgia, serif; font-size: 20pt; font-weight: 600; line-height: 1.2; margin: 2pt 0 4pt; }
+  #printReport h2 { font-family: inherit; font-size: 10.5pt; font-weight: 600; margin: 16pt 0 3pt; break-after: avoid; }
+  .pr-at { padding-bottom: 10pt; border-bottom: 1px solid #111; }
+  .pr-count { margin: 12pt 0 3pt; font-size: 13pt; font-weight: 600; }
+  .pr-ask { white-space: pre-line; }
+  .pr-table { width: 100%; border-collapse: collapse; margin-top: 5pt; }
+  .pr-table th, .pr-table td { padding: 4pt 0; border-top: 1px solid #ccc; text-align: left; vertical-align: top; font-weight: 400; line-height: 1.35; }
+  .pr-table td { padding-left: 14pt; white-space: nowrap; }
+  .pr-table tr, .pr-notes li { break-inside: avoid; }
+  .pr-notes { margin-left: 14pt; }
+  .pr-foot { margin-top: 18pt; font-size: 8.5pt; color: #666; }
 }
 
 /* ============================================================
