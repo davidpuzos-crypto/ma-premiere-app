@@ -2529,14 +2529,14 @@ async function begin(page, type, way) {
     const a = await newPage(browser, { user: { uid, email: 'maj@example.com' }, store: { [`users/${uid}/thesis/main`]: V1_DOC }, seenNews: false });
     await a.page.goto(BASE);
     await a.page.waitForSelector('#whatsNewModal:not(.hidden)');
-    assert.match(await a.page.textContent('#wnTitle'), /Un défi par jour, si vous voulez/);
+    assert.match(await a.page.textContent('#wnTitle'), /Suis-je dans les temps\s\?/);
     // Quatre nouveautés, toutes écrites (pas de ligne vide ni de gabarit oublié)
     const news = await a.page.$$eval('#whatsNewModal .wn-list li:not(.hidden)', els => els.map(e => e.textContent.trim()));
     assert.equal(news.length, 4);
     assert.ok(news.every(t => t.length > 60 && !/undefined|\$\{|\{indent\}/.test(t)), news.join(' | '));
-    assert.match(news[0], /^«\s*Défis\s*» remplace «\s*Agenda\s*»\./, 'ce qui a changé de nom d\'abord : on le cherche');
-    assert.match(news[2], /^Finir à temps\./);
-    assert.ok(!news.some(t => /salon|promo/.test(t)), 'la promo est fermée : pas un mot des salons');
+    assert.match(news[0], /^La réponse d'abord\./, 'le suivi avant tout le reste');
+    assert.match(news[1], /^«\s*Modifier mon plan\s*»\./);
+    assert.ok(!news.some(t => /salon|promo|ensemble/.test(t)), 'la promo est fermée : pas un mot de ce qui s\'y passe');
     assert.equal(await a.page.textContent('#sWritten'), '38', 'les données sont intactes derrière l\'annonce');
     await a.page.click('#whatsNewModal >> text=C\'est parti');
     await a.page.goto(BASE);
@@ -2574,11 +2574,11 @@ async function begin(page, type, way) {
     assert.deepEqual(b.page._errors, []);
     await b.ctx.close();
 
-    // La promo est ouverte : les salons sont annoncés aussi
+    // La promo est ouverte : ce qui y change est annoncé aussi
     const o = await newPage(browser, { user: { uid, email: 'maj@example.com' }, store: { [`users/${uid}/thesis/main`]: V1_DOC }, config: { promo: true, social: true }, seenNews: false });
     await o.page.goto(BASE);
     await o.page.waitForSelector('#whatsNewModal:not(.hidden)');
-    assert.match((await o.page.$$eval('#whatsNewModal .wn-list li:not(.hidden)', els => els.map(e => e.textContent.trim()))).join('|'), /\|Écrire ensemble\. Dans la promo, .+\|Dans le menu\./);
+    assert.match((await o.page.$$eval('#whatsNewModal .wn-list li:not(.hidden)', els => els.map(e => e.textContent.trim()))).join('|'), /\|Un agenda plus simple\. .+\|Dans la promo\. .+/);
     assert.deepEqual(o.page._errors, []);
     await o.ctx.close();
   });
