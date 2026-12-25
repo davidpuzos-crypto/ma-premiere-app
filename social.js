@@ -12,11 +12,13 @@
                                        réactions, nombre de réponses)
      posts/{id}/comments/{cid}         une réponse
                                        (un salon d'écriture est une publication comme une autre : voir salons.js)
+     posts/{id}/cams/{uid}             dans un salon : qui a allumé sa caméra (voir cameras.js). Son courrier, mail/{de}_{o|a},
+                                       porte de quoi relier deux appareils ; il est effacé dès qu'il est lu
      profiles/{uid}/followers/{from}   « from » suit « uid »
      profiles/{uid}/meta/rate          le compteur de rythme (anti-abus), lu par les règles
      reports/{id}                      un signalement
      users/{uid}/social/main           privé : abonnements, membres masqués, ce qui a déjà été vu,
-                                       accord sur la charte
+                                       accord sur la charte et sur la caméra
      users/{uid}/social/replies-AAAA-MM, reacts-AAAA-MM
                                        privé : où j'ai répondu et réagi, pour pouvoir tout retirer
                                        le jour où je pars
@@ -39,6 +41,7 @@ export const LIMITS = {
   following: 300, page: 15,
 };
 const TALKS = 30;   // les discussions suivies (celles où j'ai répondu) : les plus récentes
+const CAMS = 8;     // les cartes d'un salon lues à la fois : six places, et de quoi voir qu'il n'y en a plus
 
 const MAX = 9999999999999;
 const ID = /^(\d{13})-[a-z0-9]{8}$/;
@@ -214,6 +217,7 @@ export function cleanMine(d) {
   }
   return {
     cg: typeof o.cg === 'string' ? cleanLine(o.cg, 30) : '',
+    cam: typeof o.cam === 'string' ? cleanLine(o.cam, 30) : '',   // mon accord pour la caméra des salons
     bio: cleanLine(o.bio, LIMITS.bio),
     following, muted, rdv,
     online: o.online === true,       // je me montre quand je suis là, et je vois les autres
@@ -245,7 +249,7 @@ async function pool(items, size, fn) {
 
 /**
  * fs : les fonctions de Firestore (doc, collection, query, where, orderBy, documentId, startAt, startAfter, endAt, limit,
- *      getDoc, getDocFromCache, getDocFromServer, getDocs, onSnapshot, setDoc, updateDoc, deleteDoc, writeBatch, serverTimestamp, deleteField, increment,
+ *      getDoc, getDocFromCache, getDocFromServer, getDocs, onSnapshot, setDoc, updateDoc, deleteDoc, writeBatch, runTransaction, serverTimestamp, deleteField, increment,
  *      arrayUnion, arrayRemove, getCountFromServer, FieldPath, Timestamp)
  * db : la base ; uid() : l'identifiant du compte connecté (ou null)
  */
@@ -411,6 +415,98 @@ export function createSocial({ fs: F, db, uid }) {
     else delete mine.rdv[id];
     mineOf = me();
   }
+
+  /* ---------- Se voir travailler : les caméras d'un salon (visages.js, cameras.js) ---------- */
+
+  const camRef = (post, who) => F.doc(db, 'posts', post, 'cams', who);
+  const mailRef = (post, to, id) => F.doc(db, 'posts', post, 'cams', to, 'mail', id);
+  const mailbox = (post, who) => F.query(F.collection(db, 'posts', post, 'cams', who, 'mail'), F.limit(2 * CAMS));
+
+  /** J'accepte de montrer mon travail (et je déclare avoir 18 ans ou plus). */
+  async function acceptCam() {
+    const at = new Date(now()).toISOString();
+    if (mineOf === me()) mine.cam = at;
+    await saveMine({ cam: at });
+  }
+  /**
+   * Qui a allumé sa caméra dans ce salon, en direct. on : { cams([{ uid, at, n }]), error(e) } ; l'erreur est un refus quand les
+   * règles ne sont pas en place, ou que les caméras sont fermées pour tout le monde. On ne rend que ce que le serveur confirme :
+   * la copie de l'appareil garde des cartes parties depuis longtemps. Rend la fonction qui arrête l'écoute.
+   */
+  function watchCams(post, on) {
+    let alive = true;
+    const stop = F.onSnapshot(F.query(F.collection(db, 'posts', post, 'cams'), F.limit(CAMS)), { includeMetadataChanges: true }, s => {
+      if (!alive || s.metadata.fromCache) return;
+      const list = [];
+      s.forEach(d => { const x = d.data() || {}; if (UID.test(d.id) && millis(x.at)) list.push({ uid: d.id, at: millis(x.at), n: String(x.n) }); });
+      on.cams(list);
+    }, e => { if (alive) on.error(e); });
+    return () => { alive = false; stop(); };
+  }
+  /**
+   * Un message à moi dans la promo, écrit il y a au moins vingt-quatre heures : la preuve que les règles demandent pour
+   * allumer une caméra. Rend { p } (une publication), { p, c } (une réponse), ou null. Le quart d'heure en plus couvre
+   * l'écart permis entre un identifiant, daté par l'appareil, et l'heure du serveur.
+   */
+  async function oldWord() {
+    const id = me(), before = now() - DAY - 15 * 60000;
+    const { posts: own } = await page([F.where('uid', '==', id), F.orderBy(F.documentId()), F.startAt(postIdAt(before, '00000000'))], 1);
+    if (own.length) return { p: own[0].id };
+    const refs = [];
+    (await F.getDocs(F.collection(db, 'users', id, 'social'))).forEach(d => {
+      const x = d.data() || {};
+      if (d.id.startsWith('replies-') && Array.isArray(x.refs)) refs.push(...x.refs.map(r => String(r).split('/')).filter(r => isPostId(r[0]) && timeOfReply(r[1]) && timeOfReply(r[1]) < before));
+    });
+    // Une réponse a pu partir avec la publication qui la portait : on s'assure qu'elle est encore là, les plus récentes d'abord
+    for (const [p, c] of refs.sort((a, b) => timeOfReply(b[1]) - timeOfReply(a[1])).slice(0, 6)) if ((await F.getDoc(C(p, c))).exists()) return { p, c };
+    return null;
+  }
+  /**
+   * Ma boîte aux lettres dans un salon, telle que visages.js l'attend. word : voir oldWord. Poser sa carte, retirer celle de
+   * quelqu'un : par transaction, qui échoue sans réseau. En file d'attente, une caméra s'annoncerait des heures plus tard.
+   */
+  function camBox(post, word) {
+    const id = me();
+    return {
+      enter: n => F.runTransaction(db, async t => { t.set(camRef(post, id), { at: F.serverTimestamp(), n, y: 18, ...word }); }),
+      leave: () => leaveCam(post, id),
+      send: (to, kind, { s, n, m, k }) => F.setDoc(mailRef(post, to, `${id}_${kind}`), { s, n, m, k }),
+      unsend: to => Promise.all(['o', 'a'].map(kind => F.deleteDoc(mailRef(post, to, `${id}_${kind}`)))),
+      take: (from, kind) => F.deleteDoc(mailRef(post, id, `${from}_${kind}`)),
+      drop: (who, n) => F.runTransaction(db, async t => {
+        const s = await t.get(camRef(post, who));
+        if (!s.exists() || s.data().n !== n) throw fail('gone');
+        t.delete(camRef(post, who));
+      }),
+      read(fn) {
+        let alive = true;
+        const stop = F.onSnapshot(mailbox(post, id), { includeMetadataChanges: true }, s => {
+          if (!alive || s.metadata.fromCache) return;
+          s.forEach(d => {
+            const x = d.data() || {}, from = d.id.slice(0, -2), kind = d.id.slice(-1);
+            if (UID.test(from) && (kind === 'o' || kind === 'a')) fn({ from, kind, s: String(x.s || ''), n: String(x.n), m: String(x.m), k: count(x.k) });
+          });
+        }, () => { /* sans courrier, les liaisons n'aboutissent pas, et cela se dit */ });
+        return () => { alive = false; stop(); };
+      },
+    };
+  }
+  /** Ma carte s'en va, puis le courrier que je n'ai pas lu. */
+  async function leaveCam(post, id) {
+    await F.deleteDoc(camRef(post, id));
+    const left = [];
+    (await F.getDocs(mailbox(post, id))).forEach(d => left.push(d.id));
+    await pool(left, 4, x => F.deleteDoc(mailRef(post, id, x)));
+  }
+  /** Au retour, après une page fermée d'un coup : ma carte d'alors, si c'est bien elle (et pas celle de mon autre appareil). */
+  async function tidyCam(post, n) {
+    const id = me();
+    if (!isPostId(post) || !id) return;
+    const s = await F.getDocFromServer(camRef(post, id));
+    if (s.exists() && s.data().n === n) await leaveCam(post, id);
+  }
+  /** Modération : coupe la caméra de quelqu'un. */
+  const cutCam = (post, who) => F.deleteDoc(camRef(post, who));
 
   /* ---------- Qui est en ligne : entre membres qui l'ont choisi ---------- */
 
@@ -817,6 +913,7 @@ export function createSocial({ fs: F, db, uid }) {
     probe, loadMine, state: myState, acceptCharter, saveBio,
     feed, feedOf, getPost, publish, replies, lastReply, watch, reply, removeReply, removePost, react,
     sessions, watchSessions, rdvs, keepRdv, syncClock, saveOnline, saveQuiet, beat, online,
+    acceptCam, watchCams, oldWord, camBox, tidyCam, cutCam,
     follow, unfollow, followerCount, mute, unmute,
     activity, markSeen, sawTalk,
     report, isAdmin, reports, dismissReport, ban, unban, removePostsOf,

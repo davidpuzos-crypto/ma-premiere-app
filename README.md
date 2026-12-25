@@ -121,7 +121,7 @@ On passe de l'une à l'autre là où l'on en a besoin : un chapitre du plan ouvr
 | `visuals.js` | Dessins générés à partir des données : étagère, plante, cases de la semaine, barres des dernières semaines (pur et testé) |
 | `promo.js` | La promo à l'écran : fil, discussions, fiches, membres, charte, modération |
 | `ensemble.js` | Les salons d'écriture à l'écran : la fenêtre « Écrire ensemble », le chrono en tête de la discussion, les cartes du fil, les rendez-vous, l'invitation, les annonces |
-| `salons.js` | Ce qu'une publication dit d'un salon ou d'un rendez-vous, et ses prochaines séances dans le fuseau de chacun (pur et testé). Un salon est une publication ordinaire : aucune règle de sécurité en plus |
+| `salons.js` | Ce qu'une publication dit d'un salon ou d'un rendez-vous, et ses prochaines séances dans le fuseau de chacun (pur et testé). Un salon est une publication ordinaire ; seules les caméras ont des règles à elles |
 | `social.js` | Les données du fil : publications, réactions, réponses, abonnements, signalements (aucun accès à la page, testé face aux vraies règles) |
 | `docx.js` | Lecture des documents dans le navigateur : Word (texte, titres et mise en page), LibreOffice, PDF, RTF, projets en plusieurs fichiers, HTML du presse-papiers, texte |
 | `pages.js` | La pagination d'un document : chasse des polices, découpe en lignes, remplissage des pages, repères de Word, sauts de page de LibreOffice, PDF de Google Docs (pur et testé) |
@@ -310,6 +310,8 @@ Ces règles font aussi le ménage côté sécurité : le journal et les textes d
 
 Une version 5 encore ouverte dans un onglet continue de fonctionner avec ces règles.
 
+Promo déjà ouverte : les caméras des salons (« Se voir travailler ») attendent la version à jour de ce fichier. Refaire les étapes 1 et 2 suffit ; d'ici là, rien ne s'affiche et les salons marchent comme avant.
+
 ### Ce que la promo montre, et ne montre pas
 
 Une fiche contient : pseudonyme, type d'écrit, présentation, discipline et année (facultatives), et les notes que la personne choisit de partager (8 au plus, 240 caractères chacune). L'avancement (pourcentage, pages de la semaine, série, calendrier de régularité des douze dernières semaines) n'y est que si la personne le montre : « Je le garde pour moi » publie une fiche sans aucun de ces chiffres. Une publication contient le pseudonyme, le type d'écrit, une étiquette, 600 caractères au plus et, si la personne le veut, son avancée du moment.
@@ -320,6 +322,7 @@ Jamais : le nom, l'adresse email, le titre du travail, le plan, les textes, les 
 
 - **Pour publier** : une fiche, la charte acceptée et l'âge confirmé (15 ans ou plus). Les règles le vérifient, pas seulement l'interface.
 - **Contre les abus** : trente secondes entre deux publications, cinq entre deux réponses, vingt publications et cent cinquante réponses par jour et par personne, cent réponses par publication.
+- **Pour allumer sa caméra dans un salon** : être membre, déclarer 18 ans ou plus, et avoir dans la promo un message à soi vieux d'au moins vingt-quatre heures (la carte en porte l'identifiant, les règles vont le lire). Le salon doit être ouvert depuis moins de trois heures. L'image ne passe jamais par la base.
 - **En partant** : quitter la promo ou supprimer son compte retire la fiche, les publications, les réponses, les réactions et les abonnements.
 
 ### Modérer
@@ -329,6 +332,7 @@ Le compte inscrit dans `admins` voit un bouton « Modération » dans la promo :
 - **Signalements** : collection `reports` (auteur du signalement, compte visé, texte signalé, raison).
 - **Retirer une fiche** : supprimer le document `profiles/{identifiant}`.
 - **Exclure quelqu'un** : créer un document dans la collection `banned`, avec pour identifiant celui du compte, puis supprimer la fiche. La personne garde son journal privé mais ne peut plus rien publier. Pour la réintégrer, supprimer ce document.
+- **Couper toutes les caméras** : créer la collection `config` et y ajouter un document dont l'identifiant est `nocams`. Il peut rester vide. Plus personne ne peut allumer sa caméra, et la ligne disparaît des salons à leur prochaine ouverture ; une caméra déjà allumée s'arrête au plus tard à la fin de son salon. Pour les rouvrir, supprimer ce document.
 
 ## Données (Firestore)
 
@@ -345,7 +349,10 @@ Le compte inscrit dans `admins` voit un bouton « Modération » dans la promo :
 | `profiles/{uid}/meta/rate` | Le compteur de rythme, contre les abus | la personne | la personne |
 | `posts/{id}` | Une publication du fil : texte, étiquette, avancée jointe, réactions, nombre de réponses | personnes connectées | son auteur·e ; chaque membre pour sa propre réaction |
 | `posts/{id}/comments/{cid}` | Une réponse | personnes connectées | son auteur·e |
+| `posts/{id}/cams/{uid}` | Dans un salon, qui a sa caméra allumée : depuis quand, un numéro de séance, les 18 ans déclarés, l'identifiant du message qui prouve l'ancienneté | les membres | la personne ; retiré aussi par la modération, ou par une personne présente si la page s'est fermée d'un coup |
+| `posts/{id}/cams/{uid}/mail/{de}_{o ou a}` | De quoi relier deux appareils, dont leur adresse IP. Effacé dès qu'il est lu | la personne à qui il est écrit | une personne présente, caméra allumée |
 | `reports/{id}` | Un signalement | la modération | personnes connectées |
+| `config/nocams` | S'il existe, les caméras des salons sont fermées pour tout le monde | personne (les règles seules le regardent) | personne (console seulement) |
 | `admins/{uid}` | Les comptes qui modèrent | soi-même (savoir si l'on en est) | personne (console seulement) |
 | `banned/{uid}` | Exclusion de la promo | la modération | la modération |
 
