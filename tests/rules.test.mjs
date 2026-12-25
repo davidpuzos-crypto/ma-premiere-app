@@ -524,6 +524,135 @@ console.log('\nSe voir travailler : la carte de qui allume sa caméra');
   await admin(a => deleteDoc(doc(a, 'profiles/bob')));
 }
 
+console.log('\nQui est dans un salon');
+{
+  const ms = Date.now() - 600000;
+  const room = postId(ms), chat = postId(ms - 1000);
+  await admin(a => setDoc(doc(a, 'posts', room), postData('carol', { at: Timestamp.fromMillis(ms), tag: 'seance', t: 'Un salon.' })));
+  await admin(a => setDoc(doc(a, 'posts', chat), postData('carol', { at: Timestamp.fromMillis(ms) })));
+  const here = (who, over = {}) => ({ at: serverTimestamp(), n: NAMES[who], ...over });
+  await ok('je dis que je suis là', setDoc(doc(dave, `posts/${room}/ici/dave`), here('dave')));
+  await ok('avec mon objectif et la journée', setDoc(doc(dave, `posts/${room}/ici/dave`), here('dave', { b: 'Finir le paragraphe sur les archives', d: '2026-12-28' })));
+  await ok('et où j\'en suis à la fin', setDoc(doc(dave, `posts/${room}/ici/dave`), here('dave', { b: 'Finir', f: 'avance', mn: 50, w: 320, p: 1.5 })));
+  await ok('je viens si l\'on est au moins deux', setDoc(doc(carol, `posts/${room}/ici/carol`), here('carol', { d: '2026-12-29', si: 2 })));
+  await ok('les membres voient qui est là', getDocs(query(collection(erin, `posts/${room}/ici`), limit(100))));
+  await no('sans fiche : non', getDocs(query(collection(zoe, `posts/${room}/ici`), limit(100))));
+  await no('liste sans limite', getDocs(collection(erin, `posts/${room}/ici`)));
+  await no('à la place d\'une autre personne', setDoc(doc(dave, `posts/${room}/ici/erin`), here('erin')));
+  await no('sous un autre nom', setDoc(doc(dave, `posts/${room}/ici/dave`), here('dave', { n: 'Autre' })));
+  await no('un objectif trop long', setDoc(doc(dave, `posts/${room}/ici/dave`), here('dave', { b: 'x'.repeat(141) })));
+  await no('un champ inconnu', setDoc(doc(dave, `posts/${room}/ici/dave`), here('dave', { ville: 'Lyon' })));
+  await no('une heure inventée', setDoc(doc(dave, `posts/${room}/ici/dave`), here('dave', { at: Timestamp.fromMillis(Date.now() + 3600000) })));
+  await no('sous une publication qui n\'est pas un salon', setDoc(doc(dave, `posts/${chat}/ici/dave`), here('dave')));
+  await no('effacer la ligne d\'une autre personne', deleteDoc(doc(carol, `posts/${room}/ici/dave`)));
+  await ok('je m\'en vais', deleteDoc(doc(dave, `posts/${room}/ici/dave`)));
+  await ok('la modération efface une ligne', deleteDoc(doc(erin, `posts/${room}/ici/carol`)));
+}
+
+console.log('\nÉcrits de groupe');
+{
+  const as = u => env.authenticatedContext(u).firestore();
+  const [lea, hugo, ines, tom, prof] = ['lea', 'hugo', 'ines', 'tom', 'prof'].map(as);
+  const g = 'groups/gLea';
+  const group = (over = {}) => ({ documentTitle: 'Rapport de projet', workType: 'rapport', deadline: '2027-01-29', by: 'lea', m: { lea: { n: 'Léa', at: '2026-12-28' } }, p: { a: { title: 'Introduction', targetPages: 2, writtenPages: 0, o: 1 } }, days: {}, ...over });
+  const invite = (over = {}) => ({ g: 'gLea', by: 'lea', n: 'Léa', t: 'Rapport de projet', w: 'rapport', d: '2027-01-29', at: '2026-12-28', ...over });
+  const CODE = 'K7MP4XQT', OTHER = 'ABCDEFGH';
+
+  await no('sans compte : pas de groupe', setDoc(doc(anon, g), group()));
+  await no('un groupe au nom d\'une autre personne', setDoc(doc(hugo, g), group()));
+  await no('un groupe avec quelqu\'un dedans sans son accord', setDoc(doc(lea, g), group({ m: { lea: { n: 'Léa' }, hugo: { n: 'Hugo' } } })));
+  await no('un groupe sans prénom', setDoc(doc(lea, g), group({ m: { lea: { n: '' } } })));
+  const start = writeBatch(lea);
+  start.set(doc(lea, g), group({ code: CODE }));
+  start.set(doc(lea, `invites/${CODE}`), invite());
+  await ok('Léa crée le groupe et son code d\'invitation, d\'un coup', start.commit());
+  await ok('elle le relit', getDoc(doc(lea, g)));
+  await no('une personne qui n\'en est pas ne le lit pas', getDoc(doc(hugo, g)));
+  await no('sans compte non plus', getDoc(doc(anon, g)));
+  await no('les groupes ne se listent pas', getDocs(query(collection(lea, 'groups'), limit(5))));
+  await ok('qui a le code voit l\'invitation, sans compte', getDoc(doc(anon, `invites/${CODE}`)));
+  await no('les invitations ne se listent pas', getDocs(query(collection(lea, 'invites'), limit(5))));
+  await no('une invitation pour un groupe dont on n\'est pas', setDoc(doc(hugo, `invites/${OTHER}`), invite({ by: 'hugo' })));
+  await no('un code mal formé', setDoc(doc(lea, 'invites/abc'), invite()));
+  await no('une invitation bavarde', setDoc(doc(lea, `invites/${OTHER}`), invite({ mail: 'x@y.fr' })));
+
+  // Entrer
+  const enter = (db, u, n, c) => updateDoc(doc(db, g), new FieldPath('m', u), { n, at: '2026-12-28', ...(c ? { c } : {}) });
+  await no('entrer sans code', enter(hugo, 'hugo', 'Hugo'));
+  await no('entrer avec un code qui n\'existe pas', enter(hugo, 'hugo', 'Hugo', OTHER));
+  await no('faire entrer une autre personne', enter(hugo, 'ines', 'Inès', CODE));
+  await no('entrer en changeant le plan', updateDoc(doc(hugo, g), new FieldPath('m', 'hugo'), { n: 'Hugo', c: CODE }, 'documentTitle', 'Pris'));
+  await no('entrer sans prénom', enter(hugo, 'hugo', '', CODE));
+  await ok('Hugo entre avec le code, sans avoir pu lire le groupe', enter(hugo, 'hugo', 'Hugo', CODE));
+  await ok('Inès aussi', enter(ines, 'ines', 'Inès', CODE));
+  await ok('Hugo lit le groupe', getDoc(doc(hugo, g)));
+  // Un code qui mène ailleurs n'ouvre pas ce groupe-ci
+  const elsewhere = writeBatch(tom);
+  elsewhere.set(doc(tom, 'groups/gTom'), group({ by: 'tom', m: { tom: { n: 'Tom' } } }));
+  elsewhere.set(doc(tom, `invites/${OTHER}`), invite({ g: 'gTom', by: 'tom', n: 'Tom' }));
+  await ok('Tom a son propre groupe', elsewhere.commit());
+  await no('son code n\'ouvre pas celui de Léa', enter(tom, 'tom', 'Tom', OTHER));
+  await no('il ne détourne pas le code de Léa', setDoc(doc(tom, `invites/${CODE}`), invite({ g: 'gTom', by: 'tom' })));
+
+  // Travailler
+  const day = new FieldPath('days', '2026-12-28', 'hugo');
+  await ok('Hugo ajoute une page', updateDoc(doc(hugo, g), new FieldPath('p', 'a', 'writtenPages'), increment(1), day, increment(1)));
+  await ok('Hugo change la date de rendu et prend une partie', updateDoc(doc(hugo, g), new FieldPath('p', 'a', 'who'), ['hugo'], 'deadline', '2027-01-30'));
+  await ok('Hugo change son prénom', updateDoc(doc(hugo, g), new FieldPath('m', 'hugo', 'n'), 'Hugo B.'));
+  await no('mais pas celui d\'une autre personne', updateDoc(doc(hugo, g), new FieldPath('m', 'ines', 'n'), 'Autre'));
+  await no('ni n\'en retire une', updateDoc(doc(hugo, g), new FieldPath('m', 'ines'), deleteField()));
+  await no('ni ne prend la main', updateDoc(doc(hugo, g), 'by', 'hugo'));
+  await no('ni ne supprime le groupe', deleteDoc(doc(hugo, g)));
+  await no('une personne du dehors n\'y touche pas', updateDoc(doc(tom, g), new FieldPath('p', 'a', 'writtenPages'), increment(1)));
+  await ok('un membre renouvelle l\'invitation (nouveau titre)', setDoc(doc(hugo, `invites/${CODE}`), invite({ t: 'Notre rapport' })));
+
+  // Les textes, les plumes, les séances
+  await ok('un texte commun', setDoc(doc(hugo, `${g}/texts/a`), { rev: 1, doc: '{}' }));
+  await ok('ses versions', setDoc(doc(ines, `${g}/texts/a/v/1`), { doc: '{}' }));
+  await ok('qui écrit où', setDoc(doc(lea, `${g}/pens/a`), { u: 'lea', at: serverTimestamp() }));
+  await ok('les membres les listent', getDocs(collection(lea, `${g}/texts`)));
+  await no('du dehors : on ne lit pas un texte', getDoc(doc(tom, `${g}/texts/a`)));
+  await no('ni n\'en écrit', setDoc(doc(tom, `${g}/texts/b`), { rev: 1 }));
+
+  // L'enseignant·e
+  const COURSE = 'PRXF2345';
+  await ok('un lien de cours', setDoc(doc(prof, `courses/${COURSE}`), { by: 'prof', n: 'Mme Martin', t: 'Dossier de sociologie', w: 'rapport', d: '2027-01-29', at: '2026-12-01' }));
+  await no('au nom d\'une autre personne', setDoc(doc(tom, `courses/${OTHER}`), { by: 'prof', n: 'x', t: 'x', w: '', d: '', at: '' }));
+  await ok('qui a le lien le lit', getDoc(doc(anon, `courses/${COURSE}`)));
+  await ok('ses cours à soi', getDocs(query(collection(prof, 'courses'), where('by', '==', 'prof'), limit(50))));
+  await no('pas ceux des autres', getDocs(query(collection(tom, 'courses'), where('by', '==', 'prof'), limit(50))));
+  const seen = (over = {}) => ({ tu: 'prof', c: COURSE, at: '2026-12-28', s: { t: 'Rapport', pct: 12 }, ...over });
+  await ok('le groupe dépose son résumé', setDoc(doc(hugo, 'follows/gLea'), seen()));
+  await no('pour quelqu\'un d\'autre que l\'enseignant·e du cours', setDoc(doc(hugo, 'follows/gLea'), seen({ tu: 'tom' })));
+  await no('pour un groupe dont on n\'est pas', setDoc(doc(tom, 'follows/gLea'), seen()));
+  await no('un résumé qui en dit plus', setDoc(doc(hugo, 'follows/gLea'), seen({ texte: 'x' })));
+  await ok('l\'enseignant·e lit ses groupes', getDocs(query(collection(prof, 'follows'), where('tu', '==', 'prof'), limit(100))));
+  await no('personne d\'autre', getDocs(query(collection(tom, 'follows'), where('tu', '==', 'prof'), limit(100))));
+  await no('l\'enseignant·e ne lit pas le groupe lui-même', getDoc(doc(prof, g)));
+  await no('ni ses textes', getDoc(doc(prof, `${g}/texts/a`)));
+  await no('ni n\'écrit dans le résumé', setDoc(doc(prof, 'follows/gLea'), seen()));
+  await ok('le groupe lit ce que voit l\'enseignant·e', getDoc(doc(ines, 'follows/gLea')));
+  await ok('et peut le retirer', deleteDoc(doc(ines, 'follows/gLea')));
+
+  // Partir, retirer, supprimer
+  await no('Léa ne part pas sans laisser la main', updateDoc(doc(lea, g), new FieldPath('m', 'lea'), deleteField()));
+  await no('ni en la laissant à quelqu\'un qui n\'en est pas', updateDoc(doc(lea, g), new FieldPath('m', 'lea'), deleteField(), 'by', 'tom'));
+  await ok('Hugo part, ses parties redeviennent libres', updateDoc(doc(hugo, g), new FieldPath('m', 'hugo'), deleteField(), new FieldPath('p', 'a', 'who'), []));
+  await no('il ne lit plus le groupe', getDoc(doc(hugo, g)));
+  await ok('il peut revenir avec le code', enter(hugo, 'hugo', 'Hugo', CODE));
+  await ok('Léa retire Hugo', updateDoc(doc(lea, g), new FieldPath('m', 'hugo'), deleteField()));
+  await no('Léa n\'ajoute personne d\'elle-même', updateDoc(doc(lea, g), new FieldPath('m', 'tom'), { n: 'Tom' }));
+  await ok('le code est retiré', deleteDoc(doc(lea, `invites/${CODE}`)));
+  await no('il n\'ouvre plus rien', enter(hugo, 'hugo', 'Hugo', CODE));
+  await ok('Léa part et laisse la main à Inès', updateDoc(doc(lea, g), new FieldPath('m', 'lea'), deleteField(), 'by', 'ines'));
+  await ok('Inès, seule, supprime le groupe', deleteDoc(doc(ines, g)));
+  assert.equal((await getDoc(doc(hugo, g))).exists(), false, 'un groupe supprimé se lit comme supprimé');
+  await no('ses textes ne se lisent plus', getDoc(doc(ines, `${g}/texts/a`)));
+  // Douze personnes, pas une de plus
+  await admin(async a => { await setDoc(doc(a, g), group({ m: Object.fromEntries([['lea', { n: 'Léa' }], ...Array.from({ length: 11 }, (_, i) => [`x${i}`, { n: `X${i}` }])]) })); await setDoc(doc(a, `invites/${CODE}`), invite()); });
+  await no('la treizième personne n\'entre pas', enter(hugo, 'hugo', 'Hugo', CODE));
+}
+
 console.log('\nQuitter la promo');
 await ok('je supprime ma fiche', deleteDoc(doc(alice, 'profiles/alice')));
 assert.equal((await getDoc(doc(anon, 'profiles/alice'))).exists(), false);
