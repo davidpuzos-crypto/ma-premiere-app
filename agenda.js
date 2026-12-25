@@ -803,8 +803,9 @@ export function createAgenda(ctx) {
     return c.d ? 'old' : '';
   }
   const sentToday = () => st().calSent.d === todayKey();
-  const sinceSent = () => (sentToday() ? 'aujourd\'hui' : `le ${fmtShort(st().calSent.d)}`);
-  const ofSent = () => (sentToday() ? 'd\'aujourd\'hui' : `du ${fmtShort(st().calSent.d)}`);
+  const sentOn = () => frDate(st().calSent.d, { day: 'numeric', month: 'long' });
+  const sinceSent = () => (sentToday() ? 'aujourd\'hui' : `le ${sentOn()}`);
+  const ofSent = () => (sentToday() ? 'd\'aujourd\'hui' : `du ${sentOn()}`);
 
   /** En une phrase, pour « Régler » (defis.js) : '' tant que rien n'est parti. */
   function sentText() {
@@ -1156,6 +1157,12 @@ export function createAgenda(ctx) {
       render();
     },
     day: () => day,
+    /** Un autre jour a commencé : le calendrier resté sur « aujourd'hui » (was, la veille) suit. */
+    turnDay(was) {
+      if (day !== was || form) return;
+      day = todayKey();
+      if (month === monthOf(was)) month = monthOf(day);
+    },
     reset() { day = ''; month = ''; form = ''; adding = ''; allNotes = false; },
   };
 }

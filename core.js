@@ -973,8 +973,9 @@ export function course(state, { total, written, writingEnd }, today) {
 
 /** Le rythme de la personne est-il connu ? Il faut assez de pages notées, ou une date de début. */
 export const hasOwnPace = fc => fc.pace.basis !== 'early' && fc.pace.basis !== 'none';
-/** … et vient-il de ses semaines, et non d'une moyenne depuis ses débuts ? Alors seulement, on peut en juger. */
-export const knowsHabits = fc => fc.pace.basis === 'recent';
+/** … et vient-il de ses semaines, et non d'une moyenne depuis ses débuts ? Alors seulement, on peut en juger. Qui s'y met après un mois
+ * sans rien noter n'a pas d'habitudes : le premier matin ne lui dit pas que son rythme ne suffira pas. */
+export const knowsHabits = fc => fc.pace.basis === 'recent' && fc.pace.pages >= PACE_FEW;
 /** Une vraie période sans rédaction. Un jour retiré de sa semaine n'en est pas une : il ne change rien à l'avancée. */
 const longPause = p => !!p && p.from !== p.to;
 

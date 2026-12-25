@@ -7379,6 +7379,36 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('Un autre jour commence, page restée ouverte : le tableau de bord et le calendrier passent à la bonne date', async () => {
+    const o = await dfOpen(browser, 'u_minuit', { at: `${DF_DAY}T21:30:00+01:00`, tel: true });
+    const { page } = o;
+    const seen = async () => [await o.text('#tdDate'), await o.text('#tdSay')];
+    await page.click('#tdPrimary');
+    await o.wait('00:03');
+    assert.deepEqual(await seen(), ['mercredi 16 décembre', 'C\'est fait : 1 page.']);
+    // Une saisie en cours à minuit n'est pas effacée ; la date change dès qu'elle est finie
+    await page.click('#tdCap');
+    await page.fill('#logPages', '3');
+    await o.wait('10:00:00');
+    assert.equal(await page.inputValue('#logPages'), '3');
+    assert.equal(await o.text('#tdDate'), 'mercredi 16 décembre');
+    await page.evaluate(() => closeModal('logModal'));
+    await o.wait('00:03');
+    assert.deepEqual(await seen(), ['jeudi 17 décembre', 'Une demi-page à écrire.']);
+    // L'agenda, laissé sur « aujourd'hui », suit aussi
+    await page.click('.tabbar [data-view="agenda"]');
+    await page.click('.ag-cell[data-v="2026-12-17"]');
+    assert.match(await o.text('#agDay'), /^Aujourd'hui/);
+    await o.wait('24:00:00');
+    await o.wait('00:03');
+    assert.match(await o.text('#agDay'), /^Aujourd'hui/);
+    assert.equal(await page.getAttribute('.ag-cell.sel', 'data-v'), '2026-12-18');
+    const d = await o.saved();
+    assert.deepEqual(d.activity, { '2026-12-16': 1 }, 'la page reste au jour où elle a été écrite');
+    assert.deepEqual(page._errors, []);
+    await o.ctx.close();
+  });
+
   await test('« Quoi de neuf » lu sur un autre appareil : l\'onglet resté ouvert ne l\'efface pas en enregistrant', async () => {
     const uid = 'u_annonce', key = `users/${uid}/thesis/main`;
     const { ctx, page } = await dfOpen(browser, uid, { plan: dfPlan({ news: '11' }) });

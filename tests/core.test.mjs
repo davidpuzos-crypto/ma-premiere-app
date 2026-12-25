@@ -3571,6 +3571,9 @@ console.log('core.js : corriger juste, compter une fois OK');
   assert.match(end.sub, /^Il reste 9 pages à écrire, en 3 jours d'écriture\.$/);
   const barely = see({ trackedSince: '2026-11-13', route: line('2026-11-13'), activity: { '2026-11-20': 1, '2026-12-11': 1, '2027-01-08': 1 } });
   assert.deepEqual([barely.is, barely.main, barely.go], ['short', 'À ce rythme, le 28 mai ne suffira pas.', 'Voir mes options']);
+  // S'y mettre après deux mois sans rien noter : une page ne fait pas une habitude, on ne décourage pas dès le lendemain
+  const begins = see({ trackedSince: '2026-11-13', route: line('2027-01-13'), activity: { '2027-01-13': 1 } });
+  assert.deepEqual([begins.is, begins.main, /vous en écrivez/.test(begins.sub)], ['ontime', 'Vous êtes dans les temps.', false]);
   assert.deepEqual(says(see({}, 80)), ['done', 'Tout est écrit.', 'Il reste 4 mois pour relire.', '', false]);
   assert.deepEqual(says(see({ pauses: [{ from: '2027-01-11', to: '2027-01-17', kind: 'stage' }] }, 20, 80, 'Stage')), ['pause', 'En pause jusqu\'au 17 janvier.', 'Stage : rien n\'est attendu d\'ici là, et votre série est gardée.', '', false]);
   assert.deepEqual(says(see({ deadline: '2027-01-10' })), ['past', 'La date du 10 janvier est passée.', 'Il reste 60 pages à écrire. Une autre date, et on repart.', 'Choisir une autre date', false]);

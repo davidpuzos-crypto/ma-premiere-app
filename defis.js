@@ -498,7 +498,8 @@ export function createDefis(ctx) {
   /* ---------- Ce qui bouge chaque seconde ---------- */
 
   /** Dans un salon, on compte à rebours jusqu'au prochain changement : le même nombre chez tout le monde. */
-  const roomSays = (k, left) => (k.phase === 'work' ? `Encore ${said(Math.ceil(left / 60) * 60)}` : `${k.phase === 'rest' ? 'Pause' : 'Début dans'}${k.phase === 'rest' ? ', ' : ' '}${fmtClock(left)}`);
+  const roomSays = (k, left) => (k.phase === 'work' ? `Encore ${said(Math.ceil(left / 60) * 60)}` : k.phase === 'rest' ? `Pause, ${fmtClock(left)}`
+    : k.phase === 'wait' ? `Début dans ${fmtClock(left)}` : 'Terminé');       // terminé : sans réseau, le salon reste affiché le temps de relire le compte
   function paint(k) {
     const on = !!k && k.phase !== 'off';
     const room = on && k.room;
@@ -673,7 +674,7 @@ export function createDefis(ctx) {
       ? { num: said(k.secs), unit: `sur ${goal}`, title: `Encore ${said(Math.ceil((k.goal - k.secs) / 60) * 60)}`, sub: `${said(k.secs)} déjà écrites aujourd'hui.`.replace('minute déjà écrites', 'minute déjà écrite'), acts: btn('start', 'Reprendre le chrono', 'btn-primary btn-lg', 'play'), where, links: link('settings', 'Régler') }
       : { num: goal, unit: 'aujourd\'hui', title: `${ctx.rereading() ? 'Relire' : 'Écrire'} ${goal}`, sub: later ? `Prévu à ${fmtHour(slot.time)}, ou maintenant.` : 'Quand vous êtes prêt·e.', acts: btn('start', 'Lancer le chrono', 'btn-primary btn-lg', 'play'), where, links: link('settings', 'Régler') + joker };
   }
-  const fmtEnd = k => frDate(k, { day: 'numeric', month: 'short' });
+  const fmtEnd = k => frDate(k, { day: 'numeric', month: 'long' });
 
   function heroHTML(v) {
     // Le nombre qui bouge est posé par paint : la carte ne se redessine que quand le moment change

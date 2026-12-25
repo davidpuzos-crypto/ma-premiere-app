@@ -54,6 +54,7 @@ export function typo(text) {
     .replace(/ ([?!:;])/g, '\u00A0$1')
     .replace(/(\d) (h|p\.|%|cm|signes)(?![A-Za-zÀ-ÿ])/g, '$1\u00A0$2')
     .replace(/(\d|1er) (janv|févr|mars|avr|mai|juin|juil|août|sept|oct|nov|déc)/g, '$1\u00A0$2')
+    .replace(/(janv|févr|avr|juil|sept|oct|nov|déc)\.\.(?!\.)/g, '$1.')            // « le 28 déc. » en fin de phrase : un seul point
     .replace(/n° /g, 'n°\u00A0');
 }
 

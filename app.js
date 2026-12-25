@@ -1371,7 +1371,19 @@ setInterval(() => {
     _pendingRemote = null;
     applyRemote(d);
   }
+  turnDay();
 }, 1500);
+
+let _shownDay = '';            // le jour que montre l'écran : « aujourd'hui », la semaine et la réponse en dépendent
+
+/** Un autre jour a commencé, page restée ouverte ou téléphone dans la poche : tout se remet à la bonne date, dès que rien n'est en cours de saisie. */
+function turnDay() {
+  const today = todayKey();
+  if (!_loaded || !currentUser || !_shownDay || _shownDay === today || isBusy()) return;
+  agenda.turnDay(_shownDay);
+  render();
+  promo.refreshLine();
+}
 
 /** Premier contact avec le serveur : initialisations légères (écritures partielles). */
 function onServerSynced() {
@@ -2373,6 +2385,7 @@ function loadScript(src) {
    TABLE DES MATIÈRES — rendu complet
 ============================================================ */
 function render() {
+  _shownDay = todayKey();
   applyWork();
   renderChapters();
   renderSetupBanner();
@@ -5149,10 +5162,10 @@ function applyDocx(m, quick) {
   // Les pages vont au jour où le fichier a été enregistré : on le dit quand ce n'est pas aujourd'hui
   const when = day === todayKey() ? 'aujourd\'hui' : `${relDay(day).toLowerCase()}, jour où ${m.day === day ? 'vous l\'avez écrit' : 'le fichier a été enregistré'}`;
   const work = reworkP || cutP || backP ? workBits(act + cutP - backP, reworkP, cutP, backP).join(', ') : '';
-  const detail = m.recount && pageDelta ? `pages recomptées (${fmtInt(before)} → ${fmtInt(before + pageDelta)})${act ? `, ${act > 0 ? '+' : ''}${fmt1(act)} p. ${when}` : ''}`
+  const detail = m.recount && pageDelta ? `pages recomptées (${fmtInt(before)} → ${fmtInt(before + pageDelta)})${act ? `, ${signedPages(act)} ${when}` : ''}`
     : work ? `${work} ${when}`
-    : act ? `${act > 0 ? '+' : ''}${fmt1(act)} p. ${when}`
-    : pageDelta ? `${pageDelta > 0 ? '+' : ''}${pageDelta} p.` : 'tout est à jour';
+    : act ? `${signedPages(act)} ${when}`
+    : pageDelta ? signedPages(pageDelta) : 'tout est à jour';
   // Où : la partie qui a bougé, ou leur nombre (le détail est dans l'historique des synchros)
   const where = m.replace || !m.known ? '' : changes.length === 1 ? ` · ${trunc(changes[0][0], 30)}` : changes.length > 1 ? ` · ${changes.length} parties` : '';
   if (!m.quiet) {
@@ -6585,7 +6598,7 @@ function initGlobalDrop() {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') { syncAll({ manual: false }); liveWake(); if (currentUser && _loaded) promo.refreshLine(); }
+  if (document.visibilityState === 'visible') { turnDay(); syncAll({ manual: false }); liveWake(); if (currentUser && _loaded) promo.refreshLine(); }
   else liveAway();
 });
 window.addEventListener('focus', () => { syncAll({ manual: false }); liveWake(); });
