@@ -73,7 +73,7 @@ import {
   parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, jokerOn, jokersInWeek, entryKind, kindTag, isPauseKind,
   isActiveDay, writtenOn, writingSeconds, ACTIVE_SECONDS, dayExpected, plusDays, rescue, elsewhereOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates, cleanDays, cleanSent, worksOn, SESSION_MIN, SESSION_MAX,
 } from './core.js';
-import { settle, partsOn, looseOn, whereOn, wrotePart, notesByHand, notePart, fitParts, notedDays, movePages, moveSync, markFound, matchNotes, creditedLater, writtenWeek } from './core.js';
+import { settle, partNow, partsOn, looseOn, whereOn, wrotePart, notesByHand, notePart, fitParts, notedDays, movePages, moveSync, markFound, matchNotes, creditedLater, writtenWeek } from './core.js';
 import { createAgenda, fmtDuration, fmtHour, placeOf, sayPart, sayWhen } from './agenda.js';
 import { createDefis } from './defis.js';
 import { createDue, dayPace, paceShift } from './rendu.js';
@@ -335,6 +335,9 @@ function normalizeState(d) {
   const docRef = (x, o) => {
     if (typeof x.docKey === 'string' && x.docKey) o.docKey = x.docKey.slice(0, 300);
     if (typeof x.docFile === 'string' && /^[a-z0-9_]{1,100}$/.test(x.docFile)) o.docFile = x.docFile;
+    // Les parties dont elle a repris les pages, fusionnées avec elle ou retirées du plan (plan.js, took)
+    const ex = (Array.isArray(x.ex) ? x.ex : []).map(cleanId).filter(Boolean).slice(-200);
+    if (ex.length) o.ex = ex;
     // Ce que son document lui donnait à la dernière lecture : des mots, et des pages (la main a pu en ajouter depuis)
     for (const k of o.docFile ? ['docWords', 'docPages'] : []) if (Number.isFinite(x[k]) && x[k] >= 0) o[k] = tenth(x[k]);
   };
@@ -548,7 +551,8 @@ function normalizeState(d) {
     s.writer.moves = (Array.isArray(w.moves) ? w.moves : []).filter(m => isObj(m) && cleanId(m.id) && (m.from === '' || cleanId(m.from))).slice(0, 400)
       .map(m => ({ id: m.id, from: m.from, ...(typeof m.was === 'string' && m.was ? { was: m.was.slice(0, 300) } : {}), ...(m.lead === true ? { lead: true } : {}),
         ...(Array.isArray(m.but) ? { but: m.but.filter(p => isObj(p) && cleanId(p.id)).slice(0, 100).map(p => ({ id: p.id, title: String(p.title || '').slice(0, 300) })) } : {}),
-        ...(cleanId(m.as) ? { as: m.as } : {}), ...(cleanId(m.to) ? { to: m.to } : {}) }));
+        ...(cleanId(m.as) ? { as: m.as } : {}), ...(cleanId(m.to) ? { to: m.to } : {}),
+        ...(cleanId(m.into) ? { into: m.into, p: Math.min(9999, Math.max(0, Math.round((Number(m.p) || 0) * 10) / 10)) } : {}) }));
     if (isObj(w.own)) {
       // Un chapitre devenu sous-partie garde sa réponse tant que son texte n'a pas rejoint l'autre
       const ids = new Set([...s.chapters.map(c => c.id), ...s.writer.moves.map(m => m.from)]);
@@ -1634,8 +1638,9 @@ function leafSections() {
 }
 
 function sectionLabel(id) {
-  const leaf = leafSections().find(l => l.id === id);
-  return leaf ? trunc(leaf.label, 60) : '';
+  const now = partNow(state, id);
+  const leaf = leafSections().find(l => l.id === now);
+  return trunc(leaf ? leaf.label : (findCh(now) || { title: '' }).title, 60);      // un chapitre, s'il a été découpé depuis
 }
 
 /**
@@ -3392,6 +3397,14 @@ function removePart(id) {
   return out;
 }
 
+/** Une partie rejoint celle qui la précède : pages, texte, et la suite du travail si c'était là qu'on écrivait. */
+function mergePart(id) {
+  _addOpen.delete(id);
+  const r = Plan.merge(state.chapters, state.writer, id);
+  if (r.ok && lsGet(curKey()) === id) lsSet(curKey(), r.into.id);
+  return r;
+}
+
 /** Un titre changé dans la liste. Vidé, il revient : une partie a toujours un nom. */
 function updateChTitle(id, val) {
   if (renamePart(id, val).ok) { saveNow(); renderPrimary(); }
@@ -3408,7 +3421,7 @@ function updateChTitle(id, val) {
 function planMoved({ moves = [], pass = [] }) {
   if (!usesWriter()) return;
   const { writer } = state;
-  writer.moves = Plan.follow(writer.moves, moves);
+  writer.moves = Plan.follow(writer.moves, moves, pass);
   for (const [a, b] of pass) if (writer.off[a]) { writer.off[b] = writer.off[a]; writer.off[a] = 0; }
 }
 /** Les pages de cette partie sont-elles comptées d'après son texte, dans l'éditeur ? */
@@ -3486,6 +3499,7 @@ const planEdit = createPlanEdit({
   },
   rename: renamePart,
   remove: removePart,
+  merge: mergePart,
   stake: stakeOf,
   keeps: id => heldOf(id).some,
   counted: id => fromText(id),
@@ -5832,7 +5846,7 @@ function docxActivityDelta(m) {
 }
 
 /** Les parties du plan dont les pages viennent de ce document : id => bool (vide : partie inconnue, oui). */
-const docxCovers = m => id => !id || (!!m.out && m.out.covered.has(id));
+const docxCovers = m => id => !id || (!!m.out && m.out.covered.has(partNow(state, id)));
 /** Des saisies à la main sont-elles déjà pointées comme vues dans ce document ? */
 const docxSeen = m => { const covers = docxCovers(m); return Object.values(state.journal).some(a => Array.isArray(a) && a.some(e => e && e.c && covers(e.s || ''))); };
 /** Rien ne dit quelles saisies la dernière lecture avait vues (faite avant la 6.5, ou repères perdus) : on s'en tient aux jours suivants. */
@@ -7866,10 +7880,10 @@ function freshIds(p) {
     return map.get(id);
   };
   const keys = o => (isObj(o) ? Object.fromEntries(Object.entries(o).map(([k, v]) => [renew(k), v])) : o);
-  const part = c => (isObj(c) ? { ...c, id: renew(c.id), ...(Array.isArray(c.subsections) ? { subsections: c.subsections.map(part) } : {}) } : c);
+  const part = c => (isObj(c) ? { ...c, id: renew(c.id), ...(Array.isArray(c.ex) ? { ex: c.ex.map(renew) } : {}), ...(Array.isArray(c.subsections) ? { subsections: c.subsections.map(part) } : {}) } : c);
   const out = { ...p, chapters: p.chapters.map(part) };
   if (isObj(p.writer)) {
-    const moves = Array.isArray(p.writer.moves) ? p.writer.moves.map(m => (isObj(m) ? { ...m, id: renew(m.id), from: renew(m.from), ...(Array.isArray(m.but) ? { but: m.but.map(x => (isObj(x) ? { ...x, id: renew(x.id) } : x)) } : {}), ...(m.as ? { as: renew(m.as) } : {}), ...(m.to ? { to: renew(m.to) } : {}) } : m)) : [];
+    const moves = Array.isArray(p.writer.moves) ? p.writer.moves.map(m => (isObj(m) ? { ...m, id: renew(m.id), from: renew(m.from), ...(Array.isArray(m.but) ? { but: m.but.map(x => (isObj(x) ? { ...x, id: renew(x.id) } : x)) } : {}), ...(m.as ? { as: renew(m.as) } : {}), ...(m.to ? { to: renew(m.to) } : {}), ...(m.into ? { into: renew(m.into) } : {}) } : m)) : [];
     out.writer = { ...p.writer, own: keys(p.writer.own), off: keys(p.writer.off), moves };
   }
   if (isObj(p.journal)) out.journal = Object.fromEntries(Object.entries(p.journal).map(([d, l]) => [d, Array.isArray(l) ? l.map(e => (isObj(e) && e.s ? { ...e, s: renew(e.s) } : e)) : l]));

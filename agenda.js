@@ -17,7 +17,7 @@
 import {
   dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, weekday, mondayOf, frDate,
   nthWritingDay, pauseOn, jokerOn, elsewhereOn, writtenOn, reworkedOn, cutOn,
-  slotOf, datedSession, sessionOn, nextSession, likelyHour, cleanSessions, cleanDates, clamp, isPauseKind, SESSION_MIN, SESSION_MAX, NEAR_END,
+  slotOf, datedSession, sessionOn, nextSession, likelyHour, cleanSessions, cleanDates, clamp, isPauseKind, partNow, SESSION_MIN, SESSION_MAX, NEAR_END,
 } from './core.js';
 import { buildICS, googleCalendarUrl, byDay } from './ics.js';
 import { shortHash } from './links.js';
@@ -445,7 +445,7 @@ export function createAgenda(ctx) {
       const more = workBits(0, c.rework, c.cut);
       const where = ctx.parts(k);
       // Une note du jour dit déjà sa partie et ses pages, juste au-dessous : ne pas l'écrire deux fois
-      const noted = s => c.entries.reduce((n, e) => n + (e && e.n && !e.k && e.s === s ? Number(e.p) || 0 : 0), 0);
+      const noted = s => c.entries.reduce((n, e) => n + (e && e.n && !e.k && partNow(st(), e.s) === s ? Number(e.p) || 0 : 0), 0);
       const told = [...(where.every(x => x.s && x.p && Math.abs(noted(x.s) - x.p) < 0.06) ? [] : placesOf(where)), ...more];
       if (form === 'pages') rows.push(fixHTML(k, c));
       else if (form === 'move') rows.push(moveHTML(k));

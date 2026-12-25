@@ -5007,7 +5007,8 @@ async function begin(page, type, way) {
     await page.click(`#wrPop:not(.hidden) .wr-item:has-text("${label}")`);
   };
   const edList = async page => {
-    if (!(await page.isVisible('#wrLib'))) await page.click('#wrTop .wr-back');
+    // La liste s'affiche parfois d'elle-même (le chapitre ouvert a quitté le plan) : le bouton « retour » n'est alors plus là
+    for (let i = 0; i < 8 && !(await page.isVisible('#wrLib')); i++) await page.click('#wrTop .wr-back', { timeout: 2000 }).catch(() => {});
     await page.waitForSelector('#wrLib:not(.hidden) .lib-row');
   };
   const edChapter = async (page, title) => {
@@ -15054,6 +15055,96 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual(await mvCloud(page, uid), { ...texts, c3: ['# Méthode, début', 'La méthode 1-9', '# Terrain', 'Le terrain 1-24'] });
     d = await docOf(page, uid);
     assert.deepEqual([dayOf(d), await mvMoves(page, uid)], [day2, []]);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Le texte suit la partie, au téléphone : deux parties fusionnées ne font plus qu\'un titre et un texte, et « Annuler » les sépare', async () => {
+    const uid = 'u_fusion';
+    const doc = mvPlan();
+    doc.chapters.push({ id: 'c4', title: 'Terrain vague', expanded: true, targetPages: 10, writtenPages: 0, subsections: [] });
+    const { ctx, page } = await mvOpen(uid, { plan: doc });
+    await mvWrite(page, uid, 'c2', { Terrain: mvSay('Le terrain', 14), Entretiens: mvSay('Les entretiens', 6) });
+    await mvWrite(page, uid, 'c3', { '': mvSay('La méthode', 9) });
+    await mvWrite(page, uid, 'c4', { '': mvSay('Le vague', 12) });
+    await flush(page);
+    const before = await docOf(page, uid);
+    const [p1, p2, p3, p4] = ['s1', 's2', 'c3', 'c4'].map(id => pagesIn(before, id));
+    const day = dayOf(before);
+    near(day, p1 + p2 + p3 + p4, 0.21, 'tout est d\'aujourd\'hui');
+    const shape = d => d.chapters.map(c => [c.title, c.subsections.length ? c.subsections.map(s => [s.title, s.targetPages]) : c.targetPages]);
+    const part = async id => { await page.evaluate(x => { window.setView('these'); window.openPlanEdit(x); }, id); await page.waitForSelector(`#planModal [data-id="${id}"] > .pe-box > .pe-row.on`); };
+    const offer = async id => { await part(id); const b = page.locator('#planModal [data-pe="join"]'); return (await b.count()) ? (await b.textContent()).replace(/\s+/g, ' ').trim() : ''; };
+
+    // 1. Proposé avec la partie d'avant, au même niveau ; ni pour la première, ni avec un chapitre découpé
+    assert.deepEqual([await offer('c1'), await offer('s1'), await offer('c3')], ['', '', '']);
+    assert.equal(await offer('c4'), 'Fusionner avec « Méthode »');
+    assert.equal(await offer('s2'), 'Fusionner avec « Terrain »');
+    await still(page, '69-fusionner.png');
+
+    // 2. D'un geste : les pages prévues et les pages écrites s'ajoutent, la fenêtre montre celle qui reste ; et cela s'annule
+    await page.tap('#planModal [data-pe="join"]');
+    await toastSeen(page, /«\sEntretiens\s» a rejoint «\sTerrain\s», son texte aussi\./);
+    assert.deepEqual(await page.$$eval('#peList .pe-t', l => l.map(e => e.textContent)), ['Introduction', 'État de l\'art', 'Terrain', 'Méthode', 'Terrain vague']);
+    await flush(page);
+    let d = await docOf(page, uid);
+    assert.deepEqual(shape(d), [['Introduction', 20], ['État de l\'art', [['Terrain', 40]]], ['Méthode', 40], ['Terrain vague', 10]]);
+    near(pagesIn(d, 's1'), p1 + p2, 0.06, 'ses pages et les siennes');
+    await page.tap('.toast button:has-text("Annuler")');
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.deepEqual([shape(d), pagesIn(d, 's1'), pagesIn(d, 's2'), await mvMoves(page, uid)], [shape(before), p1, p2, []], 'comme avant');
+
+    // 3. Pour de bon, et deux chapitres aussi : le total, le jour et les textes ne bougent pas encore
+    await part('s2');
+    await page.tap('#planModal [data-pe="join"]');
+    await part('c4');
+    await page.tap('#planModal [data-pe="join"]');
+    await page.tap('#planModal [data-pe="done"]');
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.deepEqual(shape(d), [['Introduction', 20], ['État de l\'art', [['Terrain', 40]]], ['Méthode', 50]]);
+    near(pagesIn(d, 'c3'), p3 + p4, 0.06, 'les deux chapitres');
+    assert.equal(dayOf(d), day, 'personne n\'a rien écrit');
+    assert.deepEqual(await mvMoves(page, uid), ['s2<c2', 'c4<c4']);
+
+    // 4. L'éditeur s'ouvre : chaque texte finit celui qui le précède, sans titre en trop, et rien ne se compte deux fois
+    await page.tap('.tabbar [data-view="write"]');
+    await toastSeen(page, /2 passages ont rejoint leur place, comme dans votre plan\./);
+    await mvSettled(page, uid);
+    const texts = { c2: ['# Terrain', 'Le terrain 1-14', 'Les entretiens 1-6'], c3: ['La méthode 1-9', 'Le vague 1-12'], c4: [] };
+    assert.deepEqual(await mvCloud(page, uid), texts);
+    d = await docOf(page, uid);
+    near(pagesIn(d, 's1'), p1 + p2, 0.11, 'mesurées ensemble');
+    near(pagesIn(d, 'c3'), p3 + p4, 0.11, 'mesurées ensemble');
+    assert.deepEqual([dayOf(d), d.rework || {}, d.cuts || {}], [day, before.rework || {}, before.cuts || {}]);
+    await edList(page);
+    assert.deepEqual(await page.$$eval('#wrLib .lib-t', l => l.map(e => e.textContent.trim())), ['Introduction', 'État de l\'art', 'Méthode'], 'rien « hors du plan »');
+    await edChapter(page, 'Méthode');
+    assert.equal(await page.isVisible('#wrBanner'), false);
+    await typeAtEnd(page, ` ${mvSay('Le vague', 10, 13)}`);
+    await edSave(page);
+    await flush(page);
+    d = await docOf(page, uid);
+    near(dayOf(d), day + 0.38, 0.06, 'dix phrases de plus, et rien d\'autre');
+    await edVersions(page);
+    assert.match(await page.textContent('#wrVerAll'), /Terrain vague/, 'le texte entier du chapitre fusionné est dans les versions');
+    await page.keyboard.press('Escape');
+
+    // 5. L'agenda : les pages du jour vont aux parties qui restent
+    await openAgenda(page);
+    const said = (await page.textContent('#agDay')).replace(/\s+/g, ' ');
+    assert.match(said, /p\. · Méthode/);
+    assert.match(said, /p\. · État de l'art/);
+    assert.doesNotMatch(said, /non précisée|Entretiens|vague/);
+
+    // 6. Rouverte, la page ne refait rien
+    const kept = await docOf(page, uid);
+    await mvReload(page);
+    await page.waitForTimeout(1500);
+    assert.deepEqual(await mvCloud(page, uid), { ...texts, c3: ['La méthode 1-9', 'Le vague 1-22'] });
+    d = await docOf(page, uid);
+    assert.deepEqual([shape(d), dayOf(d), await mvMoves(page, uid), d.chapters[1].subsections[0].ex, d.chapters[2].ex], [shape(kept), dayOf(kept), [], ['s2'], ['c4']]);
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });

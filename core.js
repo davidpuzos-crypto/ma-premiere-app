@@ -446,11 +446,19 @@ const seenAtMost = e => {
   return less;
 };
 
+/** La partie du plan qui répond aujourd'hui des pages notées sur celle-ci : elle-même, ou celle qui les a reprises depuis (plan.js, took). */
+export function partNow(state, id) {
+  const all = (state.chapters || []).flatMap(c => [c, ...(c.subsections || [])]);
+  return all.some(p => p.id === id) ? id : (all.find(p => p.ex && p.ex.includes(id)) || { id }).id;
+}
+
 /** Ce qui a été noté à la main ce jour-là, partie par partie, la dernière touchée d'abord : [{ s, p }]. */
 export function partsOn(state, k) {
   const out = new Map();
   for (const e of [...((state.journal && state.journal[k]) || [])].reverse()) {
-    if (isNoted(e) && e.s) out.set(e.s, hundredth((out.get(e.s) || 0) + e.p));
+    if (!isNoted(e) || !e.s) continue;
+    const s = partNow(state, e.s);
+    out.set(s, hundredth((out.get(s) || 0) + e.p));
   }
   return [...out].map(([s, p]) => ({ s, p }));
 }
@@ -482,7 +490,7 @@ export function whereOn(state, k) {
   const total = Math.round(Math.max(0, writtenOn(state, k)) * 10);          // en dixièmes de page
   if (!total) return [];
   const by = new Map(partsOn(state, k).map(x => [x.s, x.p]));
-  for (const [s, p] of Object.entries((state.wrote && state.wrote[k]) || {})) by.set(s, (by.get(s) || 0) + p);
+  for (const [s, p] of Object.entries((state.wrote && state.wrote[k]) || {})) by.set(partNow(state, s), (by.get(partNow(state, s)) || 0) + p);
   const out = [...by].filter(([, p]) => p > 0).map(([s, p]) => ({ s, n: '', p }));
   const rest = () => total / 10 - out.reduce((n, x) => n + x.p, 0);
   if (rest() >= 0.15) {
@@ -524,7 +532,7 @@ export function notePart(state, k, id, diff, t = '', quick = false) {
   let left = -d;
   for (let i = list.length - 1; i >= 0 && left > 0.004; i--) {
     const e = list[i];
-    if (!isNoted(e) || e.s !== id) continue;
+    if (!isNoted(e) || partNow(state, e.s) !== id) continue;
     const off = Math.min(left, e.p);
     left = hundredth(left - off);
     list[i] = seenAtMost({ ...e, p: hundredth(e.p - off) });

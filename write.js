@@ -1624,8 +1624,12 @@ export function createWriter(host) {
   // enregistré et envoyé avant celui qu'il quitte, et la partie ne sort de la liste d'attente qu'après : une page fermée au
   // milieu reprend là où elle en était, et refaire un déplacement déjà fait ne change rien (passages.js).
   // Tout attend le réseau : sans lui, le plan et les textes d'ici peuvent dater, et un autre appareil s'en être déjà chargé.
-  /** Le texte où le plan range ce passage ; pour une partie retirée du plan, celui où elle a le sien (to), s'il y en a un. */
-  const goal = id => { const at = Plan.find(host.chapters(), id); return at ? at.ch.id : (moves().find(m => m.id === id) || {}).to || ''; };
+  /** Le texte où le plan range ce passage, ou celui de la partie avec qui il a fusionné (into) ; pour une partie retirée du plan, celui où elle a le sien (to), s'il y en a un. */
+  const goal = id => {
+    const m = moves().find(x => x.id === id) || {};
+    const at = Plan.find(host.chapters(), m.into || id);
+    return at ? at.ch.id : m.to || '';
+  };
   const holds = (rec, x, id) => !!rec && Passages.idsIn(rec.doc, x).includes(id);
   const short = t => (t.length > 40 ? `${t.slice(0, 39)}…` : t);
   let late = new Map();       // partie → ce qui retient son passage dans un autre texte (le bandeau le dit)
@@ -1706,10 +1710,11 @@ export function createWriter(host) {
     return no.filter(Boolean);
   }
   function sayMoved(came) {
-    const far = came.filter(x => x.where);
+    const far = came.filter(x => x.where || x.into);
     if (!far.length) { if (came.some(x => x.seen)) toast('Vos passages suivent l\'ordre de votre plan.', '', { key: 'wr-moved' }); return; }
     const [x] = far;
     toast(far.length > 1 ? `${far.length} passages ont rejoint leur place, comme dans votre plan.`
+      : x.into ? `« ${short(x.title)} » suit maintenant « ${short(x.into)} », dans un seul texte.`
       : x.where === x.title ? `« ${short(x.title)} » a maintenant son propre texte, comme dans votre plan.`
         : `« ${short(x.title)} » est maintenant dans « ${short(x.where)} », comme dans votre plan.`, '', { key: 'wr-moved', duration: 7000 });
   }
@@ -1718,7 +1723,7 @@ export function createWriter(host) {
   async function moveOne(m, to, run) {
     const ids = [...new Set([to, m.from])].filter(Boolean);
     const open = cur && ids.includes(cur.id) ? cur.id : '';
-    const still = () => goal(m.id) === to && moves().some(x => x.id === m.id && x.from === m.from);
+    const still = () => goal(m.id) === to && moves().some(x => x.id === m.id && x.from === m.from && x.into === m.into);
     if (!still() || ac.signal.aborted) return 'again';
     if (host.planOpen()) return 'soon';
     if (!to) { conf().moves = moves().filter(x => x.id !== m.id); host.saveConf(); return ''; }        // retirée du plan : son passage reste où il est
@@ -1748,11 +1753,15 @@ export function createWriter(host) {
     const rec = x => recs.get(x) || null;
     // Le plan compte des pages dans un texte qui n'est pas ici : il est encore sur un autre appareil
     if (!m.as && !m.to && ids.some(x => tracked(x) && !filled(rec(x)) && !(rec(x) && rec(x).out) && textPages({ id: x }) >= 0.05)) return 'away';
+    // Fusionné, il apporte des pages : son texte doit être là, à moins qu'il n'ait déjà fini l'autre (une page fermée au milieu)
+    const [seen, ...left] = ((rec(to) || {}).mv || {})[id] || [];
+    const been = !!m.into && far && seen > 0 && !left.includes(to);
+    if (m.into && far && !been && tracked(from) && (m.p || 0) >= 0.05 && !filled(rec(from))) return 'away';
     for (const x of ids) if (undecided(x) && filled(rec(x))) agree({ id: x }, rec(x), measureOf(rec(x)));
     if (far && tracked(from) && undecided(to) && filled(rec(to))) return 'ask';       // compter ou non le texte où il va : la question d'abord
     const docOf = x => (rec(x) ? rec(x).doc : null);
     let r = Passages.settle(host.chapters(), moves(), m, docOf);
-    const back = !r.said && lost.get(id);
+    const back = !m.into && !r.said && lost.get(id);
     if (back) {
       const t = Passages.regain(host.chapters(), m, back, docOf, [...(await texts.all()).values()].map(x => x.doc), new Map([...lost].filter(([x]) => x !== id).map(([x, v]) => [v.name, goal(x)])));
       if (t) r = { texts: [t], found: true };
@@ -1791,9 +1800,10 @@ export function createWriter(host) {
     // Il est arrivé. Le plan l'a peut-être encore changé de place entre-temps : c'est d'ici, alors, qu'il repartira
     const after = x => (list.find(y => y.ch === x) || rec(x) || {}).doc;
     const all = new Map(ids.filter(after).map(x => [x, P.measure(after(x), layout(), { title: titleOf(x) })]));
-    const next = goal(id);
+    const next = m.into ? '' : goal(id);                           // fusionné, il ne fait plus qu'un avec l'autre : c'est elle qui le portera
     conf().moves = [...moves().filter(x => x.id !== id), ...(next && next !== to && from ? [{ id, from: to }] : [])];
-    if (far) {
+    if (far && m.into) Plan.afterMove(host.chapters(), conf(), m, !r.found ? (been ? m.p || 0 : 0) : from === id ? pagesOf(rec(from).doc, from) : pagesOf({ type: 'doc', content: r.blocks }, to), to);
+    else if (far) {
       const own = all.has(to) ? shares({ id: to }, all.get(to)) || new Map([[id, all.get(to).pages]]) : new Map();
       Plan.afterMove(host.chapters(), conf(), m, own.get(id) || 0, to);
       // Aucun titre ne le désignait dans le texte qu'il quitte : tout y reste, et ses pages aussi
@@ -1804,7 +1814,7 @@ export function createWriter(host) {
     lost.delete(id);
     if (list.length) recheck(true);                                // les citations de ce passage ont changé de place : leurs numéros, leurs « Ibid. »
     if (far && !r.found) astray = true;                            // un autre appareil l'a peut-être mis ailleurs entre-temps
-    if (r.found && list.length && !m.as && !m.to) run.came.push({ title: titleOf(id), where: far ? titleOf(to) : '', seen: !!open && place === 'text' && !m.lead });
+    if (r.found && list.length && !m.as && !m.to) run.came.push(m.into ? { title: m.was || titleOf(id), into: r.said ? titleOf(m.into) : '' } : { title: titleOf(id), where: far ? titleOf(to) : '', seen: !!open && place === 'text' && !m.lead });
     if (open) {
       if (!list.length && !rec(open) && !dirty) showText(cur, P.skeleton(subsOf(cur)), null);         // rien d'écrit ici : seulement les titres du plan
       meetPlan();
@@ -1874,8 +1884,8 @@ export function createWriter(host) {
   function lateText(list) {
     const [m] = list;
     const why = late.get(m.id);
-    const title = titleOf(m.id);
-    const from = titleOf(m.from);
+    const title = titleOf(m.id) || m.was || '';
+    const from = titleOf(m.from) || (m.from === m.id ? title : '');
     const there = host.chapters().findIndex(c => c.id === m.from);
     const when = { net: 'dès que la connexion reviendra', tab: `quand «&nbsp;${esc(from)}&nbsp;» ne sera plus ouvert dans un autre onglet` }[why] || 'un peu plus tard';
     if (list.length > 1) return `<p><strong>${list.length} passages de votre plan ne sont pas encore ici.</strong> Ils arriveront ${why === 'net' ? when : 'un peu plus tard'}.</p>`;
