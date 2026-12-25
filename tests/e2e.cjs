@@ -7157,6 +7157,88 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await b.ctx.close();
   });
 
+  await test('Éditeur : une page vidée se remet d\'un geste, et ce qu\'« Annuler » fait revenir ne reste pas sélectionné', async () => {
+    const uid = 'u_ed15b';
+    const key = `users/${uid}/thesis/main`;
+    const plan = ED_PLAN();
+    plan.writer = { store: 'device', dev: '', on: true, typo: true, layout: {}, own: {} };
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'vide@example.com' }, store: { [key]: plan } });
+    await page.goto(BASE);
+    await page.waitForSelector('#tdPrimary');
+    await openEditor(page);
+    await edReady(page);
+    const says = async () => ((await page.isVisible('#wrBanner')) ? plain(page, '#wrBanner') : '');
+    const until2 = re => page.waitForFunction(s => new RegExp(s).test(document.getElementById('wrBanner').textContent.replace(/\s+/g, ' ')), re.source, { timeout: 6000 });
+    const all = async key2 => { await page.click('#viewWrite .wr-text'); await page.keyboard.press('Control+a'); await page.keyboard.press(key2); };
+    await page.click('#viewWrite .wr-text');
+    for (const t of [`Premier paragraphe. ${SENT.repeat(3)}`, `Deuxième paragraphe. ${SENT.repeat(3)}`, 'Dernier paragraphe.']) { await page.keyboard.insertText(t); await page.keyboard.press('Enter'); }
+    await edSave(page);
+    const text = await edText(page);
+    const day = async () => { await edList(page); await flush(page); const d = await docOf(page, uid); await edChapter(page, 'Introduction'); await edReady(page); return d.activity[TODAY]; };
+    const had = await day();
+    assert.ok(had > 0.2, `${had}`);
+    assert.equal(await says(), '');
+
+    // 1. Tout sélectionner, tout effacer : le bandeau dit ce qu'il y avait, et le remet ; la journée revient comme elle était
+    await all('Delete');
+    await until2(/Cette page est vide\. Elle avait \d+ mots, gardés à \d+ h \d\d\. ?Remettre le texte ?Laisser ainsi/);
+    await page.screenshot({ path: path.join(SHOTS, 'editeur-page-videe.png') });
+    await page.click('#wrSave');
+    await toastSeen(page, /Cette page est vide\. Ce qu'elle disait est gardé dans les versions\./);
+    await page.click('#wrBanner button:has-text("Remettre le texte")');
+    await toastSeen(page, /Votre texte est revenu\./);
+    assert.equal(await edText(page), text);
+    assert.equal(await says(), '');
+    near(await day(), had, 0.05, 'la journée');
+
+    // 2. Une lettre tapée sur tout le texte : pareil. Quitté ainsi, « Mes textes » le dit, et ses versions restent à portée
+    await all('B');
+    await until2(/Cette page est presque vide\. Elle avait \d+ mots/);
+    await page.keyboard.press('Backspace');
+    await until2(/Cette page est vide\./);
+    await edList(page);
+    const row = '#wrLib .lib-row:has(.lib-t:text-is("Introduction"))';
+    assert.match(await plain(page, `${row} .lib-m`), /^Vidé à \d+ h \d\d$/);
+    assert.match(await plain(page, `${row} .lib-v`), /^\d+ versions?$/);
+    await page.click(`${row} .wr-btn`);
+    await page.waitForSelector('#wrTextModal:not(.hidden)');
+    assert.deepEqual(await page.$$eval('#wrTextModal .wr-menu button', els => els.filter(e => e.offsetParent).map(e => e.firstChild.textContent)), ['Versions enregistrées', 'Importer un fichier ici', 'Renommer']);
+    await page.click('#wrTextModal button:has-text("Versions enregistrées")');
+    await page.waitForSelector('#wrVerModal:not(.hidden) .wr-ver');
+    assert.match(await plain(page, '#wrVerList .wr-ver-now'), /^Texte actuel : vide\. Vous avez tout effacé à \d+ h \d\d\.$/);
+    await page.keyboard.press('Escape');
+
+    // 3. Laissée vide exprès : le bandeau ne revient pas ; un chapitre qui n'a que les titres de son plan n'en a jamais
+    await edChapter(page, 'Introduction');
+    await until2(/Cette page est vide\./);
+    await page.click('#wrBanner button:has-text("Laisser ainsi")');
+    await page.waitForFunction(() => document.getElementById('wrBanner').classList.contains('hidden'));
+    await edChapter(page, 'Revue de la littérature');
+    await edReady(page);
+    await typeAtEnd(page, 'Mot');
+    await edSave(page);
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace');
+    await edSave(page);
+    assert.equal(await says(), '');
+    await edChapter(page, 'Introduction');
+    await edReady(page);
+    assert.equal((await edText(page)).trim(), '');
+    assert.equal(await says(), '');
+
+    // 4. « Annuler » après un gros effacement : le texte revient sans rester sélectionné, et la touche suivante n'efface rien
+    await page.click('#viewWrite .wr-text');
+    for (const t of ['Un.', 'Deux.', 'Trois.']) { await page.keyboard.insertText(t); await page.keyboard.press('Enter'); }
+    await page.waitForTimeout(600);                      // une autre étape de l'historique
+    await all('Delete');
+    assert.equal((await edText(page)).trim(), '');
+    await page.keyboard.press('Control+z');
+    assert.match(await edText(page), /Un\.\s*Deux\.\s*Trois\./);
+    await page.keyboard.type('Z');
+    assert.match(await edText(page), /Un\.\s*Deux\.\s*Trois\.\s*Z/);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Éditeur : un passage effacé se retrouve, « Écrire » rouvre le dernier texte écrit, la question du plan est en vue', async () => {
     const uid = 'u_ed15';
     const key = `users/${uid}/thesis/main`;

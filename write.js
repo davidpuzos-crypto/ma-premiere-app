@@ -22,7 +22,7 @@
 import {
   EditorState, Plugin, TextSelection, NodeSelection, EditorView, Decoration, DecorationSet, baseKeymap, keymap,
   history, closeHistory, undo, redo, liftListItem, sinkListItem, inputRules, undoInputRule, dropCursor, gapCursor, search,
-  SearchQuery, findNext, findPrev, replaceNext, replaceAll, setSearchState, tableEditing, chainCommands,
+  SearchQuery, findNext, findPrev, replaceNext, replaceAll, setSearchState, tableEditing, CellSelection, chainCommands,
 } from './vendor/prosemirror/pm.js';
 import * as P from './paper.js';
 import * as T from './tables.js';
@@ -164,6 +164,7 @@ export function createWriter(host) {
   let peak = null;            // { doc, w } le texte le plus long depuis la dernière version, et low : le plus court. Leur écart est ce qu'aucune version n'a encore
   let low = 0;
   let gone = null;            // { doc, w } le texte juste avant qu'un geste en ait remplacé ou retiré un gros passage d'un coup
+  let wiped = null;           // { id, t, w } : ce texte vient d'être vidé, et la version où il est encore. Le bandeau propose de le remettre
   let span = null;            // moment d'écriture en cours : { a, b }
   let typedAt = 0;            // la dernière frappe : rien ne se déplace sous les doigts (moveOne)
   let saveState = '';
@@ -475,6 +476,9 @@ export function createWriter(host) {
     const again = auto;
     if (!undo(st, d)) return false;
     if (d && v) {
+      // Tout un passage revient : le laisser sélectionné, c'est l'effacer de nouveau à la touche suivante
+      const sel = v.state.selection;
+      if (!sel.empty && !(sel instanceof NodeSelection) && !(sel instanceof CellSelection) && !(sel.$from.depth && sel.$from.sameParent(sel.$to))) v.dispatch(v.state.tr.setSelection(TextSelection.near(sel.$to, -1)));
       const { $cursor } = v.state.selection;
       if ($cursor && $cursor.depth === 1 && /^\s*-$/.test($cursor.parent.textContent)) plain = true;
       if (again) v.dispatch(v.state.tr.insertText(' '));
@@ -638,6 +642,29 @@ export function createWriter(host) {
     low = Math.min(low, w);
   }
 
+  /** Il n'y a plus ici que des titres, ou trois mots. */
+  const bare = doc => !P.imagesOf(doc).length && P.count({ type: 'doc', content: doc.content.filter(n => n.type !== 'heading') }).words <= 3;
+  /**
+   * Ce texte a été vidé, d'un geste ou petit à petit : la version où il est encore, la plus longue de sa dernière journée. Null s'il
+   * dit quelque chose, s'il n'a jamais rien dit, ou si le plan a mis ailleurs ce qu'il disait.
+   */
+  function wipedOf(rec) {
+    if (!rec || !rec.doc || rec.out || !bare(rec.doc)) return null;
+    const since = Math.max(0, ...Object.values(rec.mv || {}).filter(m => m.slice(1).includes(rec.ch)).map(m => m[0]));
+    const list = (rec.vers || []).filter(v => v.t > since && v.w - rec.w >= CUT_WORDS);
+    const last = Math.max(0, ...list.map(v => v.t));
+    return list.filter(v => last - v.t < 864e5).sort((a, b) => b.w - a.w || b.t - a.t)[0] || null;
+  }
+  /** Le bandeau propose de remettre le texte vidé, jusqu'à ce qu'il soit remis, récrit, ou laissé vide exprès. */
+  async function seeWiped() {
+    const rec = cur && lastM && lastM.pages < 0.5 ? await texts.load(cur.id) : null;
+    if (rec && (!cur || cur.id !== rec.ch)) return;
+    const v = wipedOf(rec);
+    const was = wiped;
+    wiped = v && rec.void !== v.id ? { ...v, left: rec.w > 0 } : null;
+    if ((was && was.id + was.left) !== (wiped && wiped.id + wiped.left)) banner();
+  }
+
   /* ---------- mesure, enregistrement, suivi ---------- */
   /** Le texte vient de changer. typed : à l'endroit du curseur, que l'écran suit. */
   function onEdit(typed) {
@@ -746,6 +773,7 @@ export function createWriter(host) {
     typed = typedHere(await texts.load(cur.id));
     if (typed !== was) banner();
     await guard(cur.id, json, lastM.words);
+    await seeWiped();
     if ((pending || !told.length) && Date.now() - lastSnap > SNAP_EVERY) { lastSnap = Date.now(); await texts.snapshot(cur.id, 'auto'); afresh(json, lastM.words); }
     setSaved(texts.volatile ? 'Non enregistré : stockage du navigateur indisponible' : conf().store === 'account' ? 'Enregistré' : 'Enregistré sur cet appareil');
     paint();
@@ -1259,7 +1287,11 @@ export function createWriter(host) {
     await flush();
     if (refused) return;                                  // saveLocal vient de dire pourquoi
     const doc = view.state.doc;
-    if (lastM && lastM.empty) { toast('Votre texte est encore vide.', '', { key: 'wr-saved' }); return; }
+    if (lastM && lastM.empty) {
+      if (wipedOf(await texts.load(id))) toast('Cette page est vide. Ce qu\'elle disait est gardé dans les versions.', '', { key: 'wr-saved', action: { label: 'Voir les versions', fn: () => act('history') } });
+      else toast('Votre texte est encore vide.', '', { key: 'wr-saved' });
+      return;
+    }
     await queue(() => texts.snapshot(id, 'save'));
     if (!cur || cur.id !== id) return;
     kept = doc;
@@ -1372,6 +1404,10 @@ export function createWriter(host) {
     } else if (locked === 'old') {
       html = `<p><strong>Le texte de ce chapitre, gardé dans votre compte, ne peut pas être lu ici.</strong> Rechargez la page ; si cela ne suffit pas, mettez ce navigateur à jour ou ouvrez le Journal sur un autre appareil. Rien n'est effacé.</p>
         <div class="wr-banner-a"><button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('retry')">Réessayer</button></div>`;
+    } else if (wiped) {
+      html = `<p><strong>Cette page est ${wiped.left ? 'presque vide' : 'vide'}.</strong> Elle avait ${plural(wiped.w, 'mot')}, gardés ${dayText(wiped.t)}.</p>
+        <div class="wr-banner-a"><button type="button" class="btn btn-primary btn-sm" onclick="writeDo('unwipe')">Remettre le texte</button>
+        <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('wipeOk')">Laisser ainsi</button></div>`;
     } else if (question()) {
       const { know, ask, answers } = question();
       html = `<p><strong>${know}</strong> ${ask}</p>
@@ -1474,7 +1510,7 @@ export function createWriter(host) {
 
   function showText(ch, json, rec) {
     openJson = json;
-    lastM = null; dirty = false; edited = false; pending = false; drift = []; span = null; brought = 0; typed = typedHere(rec); kept = null; names = new Map(); lastSnap = Date.now();
+    lastM = null; dirty = false; edited = false; pending = false; drift = []; span = null; brought = 0; typed = typedHere(rec); kept = null; names = new Map(); lastSnap = Date.now(); wiped = null;
     $('wrChapT').textContent = ch.title;
     $('wrTitle').textContent = ch.title;
     applyLayout();
@@ -1545,6 +1581,8 @@ export function createWriter(host) {
     }
     if (conf().store === 'account') texts.watch(ch.id, onRemote);
     meetPlan();
+    if (rec) await seeWiped();
+    if (!cur || cur.id !== ch.id) return;
     banner(); paint();
     if (asking() && !dirty) slideTo(0);               // la question d'abord : la ligne où l'on s'était arrêté la laisserait hors de l'écran
     syncAll();
@@ -1970,6 +2008,7 @@ export function createWriter(host) {
     queue(async () => {
       const fresh = await texts.load(ch.id);
       if (fresh) await ensureBase(fresh, true);                           // rien de tout cela n'a été écrit ici aujourd'hui
+      await seeWiped();
       if (cur && cur.id === ch.id && owned(ch)) applyPlan(ch, lastM);
       if (cur && cur.id === ch.id) meetPlan();
     });
@@ -2032,11 +2071,12 @@ export function createWriter(host) {
     const none = ch => (away(ch.id) && filled(all.get(away(ch.id))) ? `Encore dans «&nbsp;${esc(titleOf(away(ch.id)))}&nbsp;»` : planPages(ch) >= 0.05 && !syncing ? `${pagesText(planPages(ch))} ${!tracking() && host.linked() ? 'dans votre document' : `écrite${planPages(ch) >= 1.95 ? 's' : ''} ailleurs`}` : nothing);
     const row = (ch, i) => {
       const r = recs[i];
-      const n = filled(r) ? (r.vers || []).length : 0;
+      const lost = !filled(r) && !!wipedOf(r);                       // vidé : ce qu'il disait se retrouve d'ici
+      const n = filled(r) || lost ? (r.vers || []).length : 0;
       return `<li class="lib-row${filled(r) ? '' : ' none'}">
         <button type="button" class="lib-open" onclick="writeDo('open', ${i})">
           <span class="lib-t">${esc(ch.title)}</span>
-          <span class="lib-m">${filled(r) ? `${plural(r.w, 'mot')}<span data-pages="${i}"></span> · ${shortDay(r.at)}` : none(ch)}</span></button>
+          <span class="lib-m">${filled(r) ? `${plural(r.w, 'mot')}<span data-pages="${i}"></span> · ${shortDay(r.at)}` : lost ? `Vidé ${shortDay(r.at)}` : none(ch)}</span></button>
         ${n ? `<button type="button" class="link-btn lib-v" onclick="writeDo('history', ${i})" title="Tout ce qui a été enregistré de ce texte">${plural(n, 'version')}</button>` : ''}
         <button type="button" class="wr-btn" onclick="writeDo('textMenu', ${i})" aria-haspopup="dialog" aria-label="Autres actions pour « ${esc(ch.title)} »" title="Autres actions">${icon('more')}</button></li>`;
     };
@@ -2205,7 +2245,7 @@ export function createWriter(host) {
       return `${head}<button type="button" class="wr-ver" onclick="writeDo('verOpen', '${v.id}')"><span class="wr-ver-m"><strong>${esc(v.n || clockText(v.t))}</strong><span>${more}</span></span><span class="wr-ver-n">${plural(v.w, 'mot')}</span>${icon('chevron-right', 'ic-sm')}</button>`;
     };
     $('wrVerFor').textContent = ch.title;
-    $('wrVerList').innerHTML = `${filled(rec) ? `<p class="wr-ver-now"><strong>Texte actuel</strong> : ${plural(rec.w, 'mot')}, enregistré ${dayText(rec.at)}.</p>` : ''}
+    $('wrVerList').innerHTML = `${filled(rec) ? `<p class="wr-ver-now"><strong>Texte actuel</strong> : ${plural(rec.w, 'mot')}, enregistré ${dayText(rec.at)}.</p>` : wipedOf(rec) ? `<p class="wr-ver-now"><strong>Texte actuel</strong> : vide. Vous avez tout effacé ${dayText(rec.at)}.</p>` : ''}
       ${list.length ? list.map(row).join('') : '<p class="form-hint">Rien ici pour l\'instant. Chaque fois que vous touchez « Enregistrer », le texte du moment est gardé dans cette liste. Le Journal en garde aussi un toutes les dix minutes d\'écriture.</p>'}`;
     $('wrVerView').classList.add('hidden');
     $('wrVerAll').classList.remove('hidden');
@@ -2279,6 +2319,7 @@ export function createWriter(host) {
       if (!same) await ensureBase(await texts.load(ch.id), true);
       if (whole) await texts.patch(ch.id, { imp: true });
       brought = 0;
+      wiped = null;
       typed = typedHere(await texts.load(ch.id));
     });
     if (same) await queue(track);
@@ -2744,9 +2785,10 @@ export function createWriter(host) {
     textMenu: async i => {
       menuCh = pick(i);
       if (!menuCh) return;
-      const some = filled(await texts.load(menuCh.id));
+      const rec = await texts.load(menuCh.id);
+      const some = filled(rec);
       $('wrTextH').textContent = menuCh.title;
-      for (const el of document.querySelectorAll('#wrTextModal [data-some]')) el.classList.toggle('hidden', !some);
+      for (const el of document.querySelectorAll('#wrTextModal [data-some]')) el.classList.toggle('hidden', !some && !(el.dataset.some === 'vers' && wipedOf(rec)));
       const mine = owned(menuCh);
       const hand = planPages(menuCh) - (mine ? textPages(menuCh) : 0);
       $('wrTextOwn').classList.toggle('hidden', !some || !counting() || hand < 0.05);
@@ -2796,7 +2838,22 @@ export function createWriter(host) {
     history: i => { closeModal('wrTextModal'); const ch = i === undefined ? (place === 'lib' ? menuCh : cur) : pick(i); return ch && showHistory(ch.id); },
     verOpen: openVersion,
     verBack: () => showHistory(ver.ch),
-    verRestore: async () => {
+    unwipe: async () => {
+      const ch = cur && cur.id;
+      const { id } = wiped || {};
+      const doc = ch && id ? await versionOf(ch, id) : null;
+      if (!doc) { toast('Cette version n\'est pas disponible sur cet appareil pour l\'instant.', 'warn'); return; }
+      ver = { ch, id, doc };
+      act('verRestore', true);
+    },
+    wipeOk: async () => {
+      if (!cur || !wiped) return;
+      await texts.patch(cur.id, { void: wiped.id });
+      wiped = null;
+      banner();
+      ready();
+    },
+    verRestore: async back => {                                    // back : depuis le bandeau d'un texte vidé
       const { ch, id, doc } = ver;
       if (!doc) return;
       closeModal('wrVerModal');
@@ -2810,7 +2867,7 @@ export function createWriter(host) {
       host.saveConf();
       followSoon(true);
       const [one] = away;
-      toast(!one ? 'Version restaurée. Le texte d\'avant est gardé dans les versions.'
+      toast(!one ? (back ? 'Votre texte est revenu.' : 'Version restaurée. Le texte d\'avant est gardé dans les versions.')
         : away.length > 1 ? `Version restaurée. ${away.length} passages restent là où votre plan les place.`
           : `Version restaurée. « ${short(titleOf(one))} » ${goal(one) === one ? 'garde son propre texte' : `reste dans « ${short(titleOf(goal(one)))} »`}, comme dans votre plan.`, 'success', { duration: 7000 });
     },
@@ -3017,7 +3074,7 @@ const MODALS = `
   <div class="modal modal-sheet">
     <h2 id="wrTextH"></h2>
     <div class="wr-menu">
-      <button type="button" data-some onclick="writeDo('history')">Versions enregistrées<span>Revoir ou reprendre un état précédent</span></button>
+      <button type="button" data-some="vers" onclick="writeDo('history')">Versions enregistrées<span>Revoir ou reprendre un état précédent</span></button>
       <button type="button" data-some onclick="writeDo('export')">Exporter<span>Word, PDF, page web, texte brut</span></button>
       <button type="button" class="hidden" id="wrTextOwn" onclick="writeDo('change')">Ce qui compte<span id="wrTextOwnD"></span></button>
       <button type="button" onclick="writeDo('importHere')">Importer un fichier ici<span>Word, Markdown ou texte brut</span></button>
