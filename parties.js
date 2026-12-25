@@ -35,7 +35,7 @@ const OTHER = 0.1;       // celle en dessous de laquelle c'en est une autre
 const SOME = 25;         // mots communs qu'il faut pour en juger : « à compléter » se retrouve partout
 const ENOUGH = 80;       // et longueur qu'il faut, des deux côtés, pour conclure que c'en est une autre
 /* Ceux-là reviennent dans chaque chapitre : d'un chapitre à l'autre, ils ne disent rien. */
-const COMMON = /^((introduction|conclusion|synthese|bilan|preambule|transition|resume)( generale?| partielle?| du chapitre)?|presentation|discussion|sources|notes)$/;
+export const COMMON = /^((introduction|conclusion|synthese|bilan|preambule|transition|resume)( generale?| partielle?| du chapitre)?|presentation|discussion|sources|notes)$/;
 
 /** Deux textes (likeness, dans prints.js) sont-ils la même partie ? */
 export const sameText = t => !!t && t.same >= SOME && Math.max(t.kept, t.from) >= KEPT;

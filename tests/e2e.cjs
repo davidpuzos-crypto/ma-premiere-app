@@ -16134,6 +16134,106 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await o.ctx.close();
   });
 
+  await test('Une nouvelle version du fichier (« memoire_v2 », « memoire (1) ») continue celui que l\'on suit ; un extrait ou un tome 2 est un autre texte', async () => {
+    const { ctx, page, last, give } = await linkOpen('u_vers');
+    const A = ['Introduction', 2], M = ['Méthode', 0, [['Terrain', 3], ['Entretiens', 2]]], C = ['Conclusion', 1];
+    const files = d => Object.entries(d.docFiles).map(([k, f]) => `${k} = ${f.name}`).join(' ; ');
+    const bytes = async (name, parts) => (await wBook(name, ...parts)).buffer.toString('base64');
+    const shut = async p => { await p.keyboard.press('Escape'); await p.waitForSelector('#docxModal.hidden', { state: 'attached' }); };
+    const preview = p => p.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
+    await give('memoire_v1.docx', [A, M, ['Analyse', 4], C], 'look');
+    await page.fill('#docxTotal', '60');
+    await page.click('#docxApply');
+    await page.waitForSelector('#docxModal.hidden', { state: 'attached' });
+    let d = await last();
+    assert.deepEqual([files(d), written(d), d.activity || {}], ['memoire_v1 = memoire_v1.docx', 12, {}]);
+    // Enregistré sous un autre nom, deux pages plus loin : la suite du même texte, sans question, et les deux pages vont au jour
+    d = await give('memoire_v2.docx', [A, M, ['Analyse', 6], C]);
+    assert.match((await toasts(page)).join(), /^memoire_v2\.docx synchronisé : \+2 p\. .*Il remplace « memoire_v1\.docx »/);
+    assert.deepEqual([files(d), pagesOf(d), d.activity, target(d)],
+      ['memoire_v1 = memoire_v2.docx', 'Introduction 2 | Méthode [Terrain 3, Entretiens 2] | Analyse 6 | Conclusion 1', { [TODAY]: 2 }, 60]);
+    await page.click('.toast[data-key="docx"] .toast-act');
+    d = await last();
+    assert.deepEqual([files(d), written(d), d.activity], ['memoire_v1 = memoire_v1.docx', 12, {}], 'annuler rend aussi l\'ancien fichier');
+    await give('memoire_v2.docx', [A, M, ['Analyse', 6], C]);
+    // La même, téléchargée une deuxième fois : elle est suivie, et rien ne se compte
+    await giveBook(page, 'memoire_v2 (1).docx', A, M, ['Analyse', 6], C);
+    await toastSeen(page, /«\smemoire_v2 \(1\)\.docx\s» est suivi maintenant, à la place de «\smemoire_v2\.docx\s»/, 15000);
+    d = await last();
+    assert.deepEqual([files(d), written(d), d.activity], ['memoire_v1 = memoire_v2 (1).docx', 14, { [TODAY]: 2 }]);
+    // Un fichier plus ancien que le dernier donné : on montre d'abord, et on le dit
+    await page.evaluate(([b, t]) => window.handleDocxFile(new File([Uint8Array.from(atob(b), c => c.charCodeAt(0))], 'memoire_v1.docx', { lastModified: t })),
+      [await bytes('memoire_v1.docx', [A, M, ['Analyse', 4], C]), Date.now() - 3 * 86400000]);
+    await preview(page);
+    assert.match(await plain(page, '#docxSummary'), /^memoire_v1\.docx, à la place de « memoire_v2 \(1\)\.docx » : /);
+    assert.equal(await plain(page, '#docxTotalNote'), 'Votre plan passera de 14 à 12 pages. Votre objectif reste 60 pages. Ce fichier est plus ancien que « memoire_v2 (1).docx ».');
+    await shut(page);
+    // Il y manque des parties : c'est peut-être un extrait. La question se pose, comme pour un fichier inconnu
+    await giveBook(page, 'pour Alice.docx', M, ['Analyse', 6]);
+    await preview(page);
+    assert.match(await plain(page, '#docxSummary'), /^pour Alice\.docx : /);
+    assert.equal(await page.isVisible('#docxModes'), true);
+    await shut(page);
+    d = await last();
+    assert.deepEqual([files(d), written(d)], ['memoire_v1 = memoire_v2 (1).docx', 14], 'refermé : rien n\'a bougé');
+
+    // Un autre appareil n'a pas les empreintes du texte : le nom et les titres suffisent
+    const two = await newPage(browser, { user: { uid: 'u_vers', email: 'u_vers@example.com' }, store: { 'users/u_vers/thesis/main': d } });
+    await two.page.goto(BASE);
+    await two.page.waitForSelector('.chapter-card');
+    // Le fichier est lié à cet appareil : c'est le nouveau que l'on relit, l'ancien ne l'est plus
+    await two.page.evaluate(async b => {
+      window.__put = async (name, base64) => {
+        const fh = await (await navigator.storage.getDirectory()).getFileHandle(name, { create: true });
+        const w = await fh.createWritable();
+        await w.write(Uint8Array.from(atob(base64), c => c.charCodeAt(0)));
+        await w.close();
+        return fh;
+      };
+      const fh = await window.__put('memoire v3.docx', b);
+      window.showOpenFilePicker = async () => [fh];
+    }, await bytes('memoire v3.docx', [A, M, ['Analyse', 8], C]));
+    await two.page.evaluate(() => window.openDocxModal());
+    await two.page.waitForSelector('#docxModal:not(.hidden)');
+    await two.page.click('#docxDrop');
+    await toastSeen(two.page, /^memoire v3\.docx synchronisé\s: \+2\sp\./, 15000);
+    await flush(two.page);
+    let e = await docOf(two.page, 'u_vers');
+    assert.deepEqual([files(e), written(e), e.activity], ['memoire_v1 = memoire v3.docx', 16, { [TODAY]: 4 }]);
+    await two.page.evaluate(async b => {
+      document.querySelectorAll('.toast').forEach(t => t.remove());
+      const fh = await window.__put('memoire v4.docx', b);
+      window.showOpenFilePicker = async () => [fh];
+    }, await bytes('memoire v4.docx', [A, M, ['Analyse', 9], C]));
+    await two.page.evaluate(() => window.openDocxModal());
+    await two.page.waitForSelector('#docxModal:not(.hidden)');
+    await two.page.click('#docxDrop');
+    await toastSeen(two.page, /^memoire v4\.docx synchronisé/, 15000);
+    await two.page.evaluate(() => window.openDocxModal());
+    await two.page.waitForSelector('#linkedBox:not(.hidden)');
+    assert.match(await plain(two.page, '#linkedList'), /^memoire v4\.docx ?fichier lié à cet appareil · synchro : aujourd'hui · 17 p\./);
+    assert.equal(await two.page.locator('#linkedList .lk-item').count(), 1, 'un seul document suivi');
+    await shut(two.page);
+    assert.deepEqual([page._errors, two.page._errors], [[], []]);
+    await two.ctx.close();
+    await ctx.close();
+
+    // Le tome 2 : presque le même nom, un autre texte
+    const t = await linkOpen('u_tomes');
+    await t.give('tome 1.docx', [A, ['Le port', 4], ['La mer', 3], C], 'look');
+    await t.page.fill('#docxTotal', '60');
+    await t.page.click('#docxApply');
+    await t.page.waitForSelector('#docxModal.hidden', { state: 'attached' });
+    await giveBook(t.page, 'tome 2.docx', ['Introduction', 2, [], 'autre début'], ['Le port', 3, [], 'autre port'], ['La ville', 3], ['Conclusion', 1, [], 'autre fin']);
+    await preview(t.page);
+    assert.match(await plain(t.page, '#docxSummary'), /^tome 2\.docx : /);
+    await shut(t.page);
+    e = await t.last();
+    assert.deepEqual([files(e), written(e)], ['tome_1 = tome 1.docx', 10]);
+    assert.deepEqual(t.page._errors, []);
+    await t.ctx.close();
+  });
+
   await browser.close();
   console.log(results.join('\n'));
   console.log(failures ? `\n${failures} échec(s)` : '\nTous les tests passent');

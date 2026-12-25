@@ -90,7 +90,7 @@ import { parseDocumentFile, parsePasted, analyzePdf, parseProjectFiles } from '.
 import { parseLink, gdocKey, dispositionName, shortHash } from './links.js';
 import { buildOutline, countWords } from './outline.js';
 import { comparePrints, joinPrints, likeness, partIds, pickPrints, printsId, printWords, restoredWords, tally } from './prints.js';
-import { carry, leadOf, pairUp, partsOf, rebuild, recall, tellApart } from './parties.js';
+import { carry, COMMON, leadOf, pairUp, partsOf, rebuild, recall, tellApart } from './parties.js';
 import { LIVE, createWatch, setTracked, feed as liveFeed, failed as liveFailed, markSynced, accountSynced, markTried, needsSync, noteSyncCost, arm as liveArm, touch as liveTouch, isDue, isLive, sessionStats, pendingPages, closeIfOver, timeAdd, timeFit, wordsToGoal } from './live.js';
 import {
   typo, footnoteOfDay, otherFootnote, noteKey, captionFor, gradeFor, nextGrade, todayLine, reachedLine, firstLine,
@@ -4841,7 +4841,7 @@ function routeDocument(res, file, handle, extra) {
   }
   if (!m.clean) openDocxPreview(m);
   else if (applyDocx(m, true) === 'same') {
-    toast('Déjà à jour : rien de nouveau dans ce document.', 'success', { key: 'docx' });
+    toast(m.was ? `« ${trunc(m.name, 30)} » est suivi maintenant, à la place de « ${trunc(m.was, 30)} ». Rien de nouveau dans ce document.` : 'Déjà à jour : rien de nouveau dans ce document.', 'success', { key: 'docx' });
   }
 }
 
@@ -4952,15 +4952,58 @@ const SAME_TITLE = 0.55;   // deux titres assez proches pour être ceux de la m�
 /** La pagination vient-elle du document lui-même (et non d'une estimation) ? */
 const exactPages = res => res.pageSource === 'pdf' || res.pageSource === 'word';
 
+/** Ce qui, dans le nom d'un fichier, n'en dit que la version : « memoire_v2 », « memoire (1) », « Copie de memoire », « memoire final 12-03 ». */
+const VERSION_WORD = /^(v|ver|version|vf|rev|copie|copy|de|du|of|finale?|def|definiti(f|ve)|corr|corrigee?|relue?|revue?|nouveau|nouvelle|new|ok|bis|ter|draft|brouillon|envoi|v?\d+[a-z]?)$/;
+/** … mais le numéro d'un tome ou d'un chapitre en fait un autre texte. */
+const PART_WORD = /^(tome|t|vol|volume|livre|partie|part|chapitre|chap|ch|section|annexe|cahier|acte|article|dossier|devoir|m|l|s)$/;
+const fileStem = name => normalizeFull(String(name || '').replace(NAME_EXT, '')).replace(/([a-z])(?=\d)/g, '$1 ').split(' ')
+  .filter((w, i, all) => !VERSION_WORD.test(w) || (/^\d/.test(w) && i > 0 && PART_WORD.test(all[i - 1]))).join(' ');
+/** Deux fichiers dont le texte se lit de la même façon, phrase pour phrase. */
+const fileKind = name => (/\.(docx|docm|dotx|odt|fodt|rtf)$/i.test(name) ? 'word' : ((String(name).match(NAME_EXT) || [])[1] || '').toLowerCase());
+/**
+ * La clé d'un fichier : son nom. On enregistre souvent son texte sous un autre (« memoire_v2 », « memoire (1) », la date du jour) : c'est
+ * alors le document déjà suivi dont il reprend le texte, et sa lecture se compare à la précédente. Le dernier donné est celui qu'on suit.
+ */
+function docKeyOf(name, res) {
+  const own = fileKeyOf(name), kind = fileKind(name);
+  const files = Object.entries(state.docFiles).filter(([, f]) => !f.gdoc && !f.url && f.name !== PASTE_NAME && fileKind(f.name) === kind);
+  if (state.docFiles[own] || !kind || !files.length) return own;
+  const same = files.find(([, f]) => fileKeyOf(f.name) === own);
+  if (same) return same[0];
+  const scope = detectScope(res, name), stem = fileStem(name);
+  const now = res.prints ? tally(res.prints) : null;
+  const titles = new Set(res.segments.map(s => normalizeTitle(s.title)).filter(Boolean));
+  let best = own, most = 0;
+  for (const [k, f] of files) {
+    if ((f.scope || '') !== scope) continue;
+    const alike = !!stem && fileStem(f.name) === stem;
+    const base = _prints.get(k);
+    let score = 0;
+    if (base && now) {
+      const l = likeness(tally(base.rest && base.seg ? joinPrints(base, base.rest) : base), now);
+      if (l.kept >= 0.5 && (alike || l.from >= 0.5)) score = l.same;
+    } else if (alike) {
+      // Lu sur un autre appareil : ses titres, qui sont au plan
+      const theirs = partsOf(state.chapters).filter(p => p.docFile === k && p.docKey && !COMMON.test(p.docKey));
+      const kept = theirs.filter(p => titles.has(p.docKey)).length;
+      if (kept >= 2 && kept >= theirs.length * 0.6) score = kept;
+    }
+    if (score > most) [best, most] = [k, score];
+  }
+  return best;
+}
+
 /**
  * extra : { key, gdoc, sig } pour un document Google Docs (clé stable tirée de son identifiant,
  * signature de son texte pour savoir plus tard s'il a changé) ; quiet et day : relecture demandée par le suivi en direct.
  */
 function buildDocxModel(res, file, handle, extra = {}) {
-  const key = extra.key || fileKeyOf(file.name);
+  const key = extra.key || docKeyOf(file.name, res);
   const known = state.docFiles[key] || null;
   const m = {
     key, name: file.name, res, handle: handle || null, known,
+    // Le nom sous lequel on le suivait : ce fichier le remplace
+    was: known && !known.gdoc && !known.url && fileKind(known.name) && fileKind(file.name) && known.name !== file.name.slice(0, 200) ? known.name : '',
     gdoc: extra.gdoc || (known && known.gdoc) || null, url: extra.url || (known && known.url) || null, sig: extra.sig || null,
     mtime: Number.isFinite(file.lastModified) ? file.lastModified : null,
     size: Number.isFinite(file.size) ? file.size : null,
@@ -5006,6 +5049,13 @@ function buildDocxModel(res, file, handle, extra = {}) {
   // Le chapitre de ce fichier a quitté le plan, et ses morceaux n'y sont pas tous : à la personne de dire où il va
   if (known && m.scope === NEW_CHAPTER && m.out && m.out.added.length) { m.review = true; m.clean = false; }
   m.count = !!(known && Number.isFinite(known.inclWords));
+  m.older = !!(m.was && m.mtime && known.mtime && m.mtime < known.mtime - 60000 && m.delta);
+  if (m.was && m.out && m.out.gone.some(x => x.pages > 0)) {
+    // Sous un autre nom, il lui manque des parties : un extrait, peut-être. À la personne de le dire, comme pour un fichier inconnu
+    if (key !== fileKeyOf(file.name)) return buildDocxModel(res, file, handle, { ...extra, key: fileKeyOf(file.name) });
+    m.clean = false;
+  }
+  if (m.older) m.clean = false;
   return m;
 }
 
@@ -5788,7 +5838,7 @@ function markRevisionDay(day = todayKey()) {
 
 /** Tout ce que ce fichier contient est suivi dans un autre document, et rien n'y a bougé : on retient seulement qu'il a été relu. */
 function docxIdle(m) {
-  Object.assign(state.docFiles[m.key], { mtime: m.mtime, size: m.size, sig: m.sig || state.docFiles[m.key].sig || null });
+  Object.assign(state.docFiles[m.key], { name: m.name.slice(0, 200), mtime: m.mtime, size: m.size, sig: m.sig || state.docFiles[m.key].sig || null });
   if (m.handle) linkFile(m.key, m.name, m.handle);
   if (m.handle || m.gdoc || m.url) _syncState.at = Date.now();
   if (_pendingReview && _pendingReview.key === m.key) _pendingReview = null;
@@ -5893,13 +5943,14 @@ function applyDocx(m, quick) {
   const newlyLinked = !!m.handle && canLink() && !_linked.some(l => l.key === m.key);
   if (m.handle || m.gdoc || m.url) _syncState.at = Date.now();   // document relu à l'instant : l'état affiché le dit
   if (m.handle) linkFile(m.key, m.name, m.handle);
+  else if (m.was && _linked.some(l => l.key === m.key)) { _linked = _linked.filter(l => l.key !== m.key); saveLinked(); }      // l'ancien fichier, lui, n'est plus relu
   const undo = () => {
     if (m.mtime) _autoSkip.set(m.key, m.mtime);
     else if (m.sig) _autoSkip.set(m.key, m.sig);
     savePrints(m.key, prevBase);
     for (const { k, prints } of replaced) savePrints(k, prints);
     unsay('docx-plan', 'docx-instead', 'cheer');
-    if (!m.known || replaced.length) { _linked = linkedBefore; saveLinked(); }
+    if (!m.known || m.was || replaced.length) { _linked = linkedBefore; saveLinked(); }
     restoreSnapshot(snap, m.known ? 'Synchronisation annulée' : `${trunc(m.name, 30)} n'est plus relié. Votre plan est revenu comme avant.`);
     updateWordButton();
   };
@@ -5928,6 +5979,7 @@ function applyDocx(m, quick) {
     announce(`Vos pages viennent ${m.known ? 'de nouveau' : 'maintenant'} de votre document. Pour compter ce que vous écrivez ici : « Écrire », puis « Changer » sous la liste de vos textes.`, '', { key: 'src-doc', duration: 12000 });
   }
   saveNow(replaced.length > 0);                            // en entier : en fusion, la fiche d'un document remplacé resterait dans le compte
+  if (!quick && _view !== 'these') setView('these');       // « Créer mon plan », de n'importe où : on le voit
   closeModal('docxModal');
   render();
   _syncUndo = logged ? { t: logged.t, fn: undo } : null;   // après l'enregistrement et l'étape franchie (25 %, 50 %…), qui périment les annulations précédentes
@@ -5959,7 +6011,7 @@ function applyDocx(m, quick) {
       : `${trunc(m.name, 30)} : ${size} dans votre plan.`, 'success', { key: 'docx', undo: true, duration: 9000, action: { label: 'Annuler', fn: undo } });
   } else if (!m.quiet) {
     const told = already >= 0.05 ? ` (et ${fmt1(already)} p. déjà notée${already >= 1.95 ? 's' : ''} à la main)` : '';
-    toast(`${trunc(m.name, 28)} synchronisé : ${detail}${told}${where}`, 'success', {
+    toast(`${trunc(m.name, 28)} synchronisé : ${detail}${told}${where}${m.was ? `. Il remplace « ${trunc(m.was, 28)} »` : ''}`, 'success', {
       key: 'docx', undo: true, action: { label: 'Annuler', fn: undo },
     });
   }
@@ -6252,9 +6304,11 @@ function docxNote(m) {
   if (text && out.total > 0) text += ` Votre objectif reste ${n(out.total)}.`;
   // Beaucoup de pages en moins. Si le document, lui, n'a pas raccourci, c'est que le plan les comptait deux fois
   const lost = -m.delta - out.gone.filter(x => m.dropped.has(x.id)).reduce((s, x) => s + x.pages, 0);
-  const twice = docxComparable(m) && !m.loose && m.inclWords >= m.before * 0.85;
-  const warn = lost >= 3 && lost >= now * 0.15 && !twice;
-  if (twice && lost >= 1 && text) text += ` ${lost >= 2 ? `${fmt1(tenth(lost))} pages étaient comptées` : 'Une page était comptée'} deux fois.`;
+  const long = docxComparable(m) && !m.loose && m.inclWords >= m.before * 0.85;
+  const warn = lost >= 3 && lost >= now * 0.15 && !long;
+  const twice = long ? tenth(lost - Math.max(0, m.before - m.inclWords) / Math.max(80, m.wpp || 0)) : 0;
+  if (twice >= 1 && text) text += ` ${twice >= 2 ? `${fmt1(twice)} pages étaient comptées` : 'Une page était comptée'} deux fois.`;
+  if (m.older) text += ` Ce fichier est plus ancien que « ${esc(trunc(m.was, 34))} ».`;
   if (warn && !m.replace) text += m.whole ? ' Si ce document n\'est qu\'une partie de votre texte, choisissez « une partie seulement ».' : ' Vérifiez que c\'est le bon document, et qu\'il est complet.';
   return { text, warn };
 }
@@ -6277,7 +6331,7 @@ function renderDocxPreview() {
     : m.bare === 1 ? ' Une page n\'a encore qu\'un titre : elle comptera quand vous y écrirez.' : '';
   // « ≈ » quand le nombre de pages est calculé (mise en page simulée, densité) et non lu dans le document
   const firm = res.pageSource === 'pdf' || res.pageSource === 'word' || res.pageSource === 'meta' || Math.abs(m.k - 1) > 0.001;
-  setHTML('docxSummary', typo(`<b>${esc(m.name)}</b> : ${fmtInt(res.totalWords)} mots, <b>${firm ? '' : '≈ '}${fmtInt(total)} page${total > 1 ? 's' : ''}</b>. ${found}${front}${bare}`));
+  setHTML('docxSummary', typo(`<b>${esc(m.name)}</b>${m.was ? `, à la place de « ${esc(trunc(m.was, 34))} »` : ''} : ${fmtInt(res.totalWords)} mots, <b>${firm ? '' : '≈ '}${fmtInt(total)} page${total > 1 ? 's' : ''}</b>. ${found}${front}${bare}`));
   const say = docxNote(m);
   const note = document.getElementById('docxTotalNote');
   note.classList.toggle('hidden', !say.text);
@@ -7454,7 +7508,7 @@ async function syncLinked({ manual, only }) {
         if (_autoSkip.get(lf.key) === file.lastModified) continue;             // synchro annulée par l'utilisateur
       }
       let m;
-      try { m = buildDocxModel(await readDocument(file, { planTitles: planTitles() }), file, lf.handle); }
+      try { m = buildDocxModel(await readDocument(file, { planTitles: planTitles() }), file, lf.handle, { key: lf.key }); }
       catch (e) {
         console.warn('Synchro', lf.name, e);
         if (manual) toast(`Lecture impossible de ${trunc(lf.name, 30)}`, 'warn');
