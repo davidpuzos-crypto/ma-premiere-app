@@ -193,7 +193,7 @@ assert.equal(fc.dailyGoal, Math.round(50 / fc.writingDaysLeft * 10) / 10, 'l\'ob
   // Le jour où l'on fixe sa date : à l'heure, une page par jour
   let c = at(base, '2026-12-28', 12);
   assert.deepEqual([c.is, c.gap, c.share, c.due], ['ontime', 0, 1, 12]);
-  assert.deepEqual(c.route, { from: '2026-12-28', gap: 0, total: 112, days: 100, end, was: null });
+  assert.deepEqual(c.route, { from: '2026-12-28', gap: 0, total: 112, days: 100, end, was: null, kept: false });
   const s = { ...base, route: c.route };
 
   // La part du jour n'est pas une avance ; ce qui la dépasse, si
@@ -3499,7 +3499,7 @@ console.log('core.js : corriger juste, compter une fois OK');
   const plain = t => t.replace(/\u00A0/g, ' ');
   const words = wordsFor('memoire');
   const base = { workType: 'memoire', writingDays: [1, 2, 3, 4, 5], pauses: [], extraDays: [], sessions: [], activity: {}, journal: {}, route: null, marginDays: 14, marginSet: true, deadline: '2027-05-28', trackedSince: '2027-01-04', dailyGoal: null, startDate: null };
-  const line = from => ({ from, gap: 0, total: 80, days: C.countWritingDays(from, '2027-05-14', base.writingDays), end: '2027-05-14', was: null });
+  const line = from => ({ from, gap: 0, total: 80, days: C.countWritingDays(from, '2027-05-14', base.writingDays), end: '2027-05-14', was: null, kept: false });
   const see = (over = {}, written = 20, total = 80, pause = '') => {
     const s = { ...base, ...over };
     const fc = C.forecast(s, { total, written }, today);
@@ -3619,6 +3619,31 @@ console.log('core.js : corriger juste, compter une fois OK');
   assert.equal(why(ease)[1].at(-1), 'Votre calendrier est tenu, mais vos dernières semaines ont été plus légères que ce qu\'il faut : à ce rythme, la dernière page viendrait 2 mois environ après le 14 mai.');
   // En retard, l'écart estimé se compte depuis la date à tenir ; en avance, la fin se dit avec son mois
   assert.match(why(slow)[1].at(-1), /^À ce rythme, la dernière page viendrait \d+ (semaines|mois) environ après le 14 mai\. C'est un pronostic, pas une promesse\.$/);
+
+  // « Voir mes options » : 80 pages en 87 jours d'écriture, à 1,5 page par semaine. Deux fois moins par semaine, c'est deux pages et demie
+  const tight = { ...base, trackedSince: '2026-10-01', route: line('2026-10-16'), activity: Object.fromEntries(Array.from({ length: 13 }, (_, i) => [C.addDays(today, -2 - 7 * i), 1.5])) };
+  const T100 = { total: 100, written: 20 };
+  const ways = C.waysOut(tight, T100, today);
+  assert.deepEqual([ways.keep.perWeek, ways.later.perWeek, ways.fewer.perWeek, ways.real].map(n => Math.round(n * 10) / 10), [4.6, 2.3, 2.6, 1.3], 'vingt pages en quinze semaines');
+  assert.deepEqual([ways.later.deadline, ways.fewer.total, ways.sure], ['2027-09-30', 65, true], 'la fin du mois où l\'on finit ; des pages en compte rond');
+  // Chacune des trois, une fois choisie, demande bien ce qui était annoncé, et cesse de dire que la date ne suffira pas
+  for (const [over, t, need] of [[{}, T100, ways.keep], [{ deadline: ways.later.deadline, deadlineMonth: true }, T100, ways.later], [{}, { ...T100, total: 65 }, ways.fewer]]) {
+    const s = { ...tight, ...over, route: null };
+    s.route = { ...C.forecast(s, t, today).course.route, kept: true };
+    const fc = C.forecast(s, t, today);
+    assert.equal(fc.perWeek, need.perWeek);
+    assert.deepEqual([R.answer(s, fc, today, words).main, fc.course.route.kept], ['C\'est reparti.', true]);
+    assert.equal(R.answer(s, C.forecast(s, t, '2027-01-15'), '2027-01-15', words).main, 'Vous êtes dans les temps.');
+  }
+  assert.equal(see(tight, 20, 100).main, 'À ce rythme, le 28 mai ne suffira pas.', 'sans avoir choisi, la phrase reste');
+  // Choisir ne met pas à l'abri pour toujours : dix jours d'écriture plus tard, c'est ce qui a été écrit depuis qui compte
+  const chosen = { ...tight, route: { from: today, gap: 0, total: 100, days: 87, end: '2027-05-14', was: null, kept: true } };
+  const daysOn = n => { const d = C.nthWritingDay(today, n, base.writingDays, []); return C.standing(chosen, C.forecast(chosen, T100, d), d).is; };
+  assert.deepEqual([daysOn(3), daysOn(30)], ['ontime', 'short']);
+  // Presque à l'heure : garder sa date est la seule façon qui vaille d'être proposée. Sans date, ou quand tout est écrit : rien
+  const near = C.waysOut({ ...tight, activity: Object.fromEntries(Array.from({ length: 13 }, (_, i) => [C.addDays(today, -2 - 7 * i), 4])) }, T100, today);
+  assert.deepEqual([near.later, near.fewer], [null, null]);
+  assert.deepEqual([C.waysOut({ ...tight, deadline: null }, T100, today), C.waysOut(tight, { total: 20, written: 20 }, today), C.waysOut({ ...tight, deadline: '2027-01-10' }, T100, today)], [null, null, null]);
 
   // Un calendrier abîmé (autre version, fichier modifié) ne fait rien dire
   assert.equal(C.cleanRoute({ from: '2027-01-04', gap: 0, total: 80, days: 95 }), null);

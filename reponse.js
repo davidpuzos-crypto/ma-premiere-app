@@ -40,7 +40,7 @@ function sayDue(state, today) {
 /**
  * La phrase en grand, et celle qui la précise.
  *   state, fc, today   comme partout ; words : les mots du type d'écrit (work.js) ; pause : comment nommer la période en cours
- * Renvoie { is, main, sub, go, why } ; go : le bouton à proposer (il mène à « Finir à temps »), ou '' ;
+ * Renvoie { is, main, sub, go, why } ; go : le bouton à proposer (il mène à « Finir à temps », ou aux options), ou '' ;
  * why : la phrase affirme quelque chose, « Pourquoi ? » a donc une réponse (whyWords).
  */
 export function answer(state, fc, today, words, { pause = '' } = {}) {
@@ -73,7 +73,7 @@ export function answer(state, fc, today, words, { pause = '' } = {}) {
     case 'short': return out(`À ce rythme, ${due.it} ne suffira pas.`, both(), { go: 'Voir mes options', why: true });
     case 'late': return out(`${cap(roundPages(-st.gap))} de retard, et c'est rattrapable.`, both(), { why: true });
     case 'ahead': return out(`${cap(roundPages(st.gap))} d'avance.`, when, { why: true });
-    case 'ontime': return out(fresh ? 'C\'est parti.' : 'Vous êtes dans les temps.', when, { why: !fresh });
+    case 'ontime': return out(c.route.kept && c.route.from === today ? 'C\'est reparti.' : fresh ? 'C\'est parti.' : 'Vous êtes dans les temps.', when, { why: !fresh });
     default: break;
   }
   // Pas de date : une estimation, dite en gros, dès qu'il y a un rythme

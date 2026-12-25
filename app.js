@@ -62,8 +62,8 @@ import {
 import * as FS from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";   // le même module, entier : pour texts.js
 import {
   dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, weekday, mondayOf, frDate,
-  pagesOn, hasNotes, streak, bestStreak,
-  forecast, weekPlan, cleanRoute, roughDate, weeklyPages, schedule, writeOrder, normalizeTitle, normalizeFull, isSidePart, titleScore, clamp, distribute,
+  pagesOn, hasNotes, streak,
+  forecast, weekPlan, cleanRoute, weeklyPages, schedule, writeOrder, normalizeTitle, normalizeFull, isSidePart, titleScore, clamp, distribute,
   parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, jokerOn, jokersInWeek, entryKind, kindTag, isPauseKind,
   isActiveDay, writtenOn, writingSeconds, ACTIVE_SECONDS, rescue, elsewhereOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates, cleanDays, cleanSent, worksOn, SESSION_MIN, SESSION_MAX,
 } from './core.js';
@@ -1776,10 +1776,11 @@ function openWhy() {
   }));
   setHTML('whyPlot', weeks.length >= 3 ? `<h3 class="why-h">Vos semaines</h3>${paceBarsHTML(weeks, _lastForecast.perWeek || 0)}` : '');
   setHTML('whyNotes', notes.map(n => `<p>${text(n)}</p>`).join(''));
-  setText('whyDue', state.deadline ? 'Modifier ma date ou mes jours' : 'Donner ma date');
+  setText('whyDue', behindNow() ? 'Voir mes options' : state.deadline ? 'Modifier ma date ou mes jours' : 'Donner ma date');
   openModal('whyModal');
 }
-function whyToDue() { closeModal('whyModal'); openDue(); }
+const behindNow = () => !!_answer && ['short', 'late'].includes(_answer.is);
+function whyToDue() { closeModal('whyModal'); if (behindNow()) due.options(); else openDue(); }
 
 /** Nombre de jours depuis la dernière page notée (0 si l'on vient de commencer). */
 function idleDays(today) {
@@ -4066,19 +4067,36 @@ const due = createDue({
   state: () => state,
   totals: () => totals(),
   words: () => W(),
-  apply(fields, said) {
+  apply(fields, said, kept = false) {
     const snap = snapshotState();
-    if (fields.deadline !== state.deadline) state.dueFrom = fields.deadline ? todayKey() : '';
+    if ('deadline' in fields && fields.deadline !== state.deadline) state.dueFrom = fields.deadline ? todayKey() : '';
     Object.assign(state, fields);
-    state.route = null;                               // un nouvel accord : le calendrier repart d'aujourd'hui, sans avance ni retard
+    restartCourse(kept);
     saveNow();
     render();
     fillProjectDate();
     toast(said, 'success', { undo: true, action: { label: 'Annuler', fn: () => { restoreSnapshot(snap, 'Date et jours rétablis'); fillProjectDate(); } } });
   },
+  aim(total) {
+    const snap = snapshotState();
+    const was = totalPages();
+    rescaleTargets(total);
+    restartCourse(true);
+    saveNow();
+    render();
+    toast(`Objectif : ${fmtInt(totalPages())} pages au lieu de ${fmtInt(was)}.`, 'success', { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Objectif rétabli') } });
+  },
   ui: { esc, fmt1, typo, icon, toast, openModal, closeModal },
 });
+/** Un nouvel accord : le calendrier repart d'aujourd'hui, sans avance ni retard. kept : la personne a choisi parmi ses options. */
+function restartCourse(kept) {
+  state.route = null;
+  const { course } = forecast(state, totals(), todayKey());
+  if (course) state.route = { ...course.route, kept };
+}
 function openDue() { if (requireReady()) due.open(); }
+/** Le bouton de la réponse : les options quand la date ne suffira pas, sinon la date et les jours. */
+function heroGo() { if (requireReady()) (_answer && _answer.is === 'short' ? due.options : due.open)(); }
 
 /* ============================================================
    PROJETS — les onglets du tableau de bord et la fenêtre « Mes projets » (projets.js)
@@ -7642,73 +7660,121 @@ function onStatsChanged() { promo.publishSoon(); }
 window.addEventListener('online', () => { if (currentUser && _loaded && promo.isUnknown()) promo.init(); });
 
 /* ============================================================
-   BILAN IMPRIMABLE — comité de suivi (CSI), rendez-vous direction
+   MON BILAN — une page pour faire le point : à lire ici, à imprimer, à envoyer
+   Des faits, sans jugement : on la montre à qui l'on veut. Un retard ne s'y lit que si l'on fait soi-même le compte.
 ============================================================ */
+function reportFacts() {
+  const today = todayKey();
+  const { total, written } = totals();
+  const fc = forecast(state, { total, written }, today);
+  const by = currentSchedule(fc);
+  const a = answerNow(fc, today);
+  const dl = W().dl;
+  const stands = a.is === 'done' ? 'Rédaction terminée' : a.is === 'pause' ? a.main : !a.why ? '' : a.is === 'ontime' ? 'Dans les temps' : a.is === 'ahead' ? a.main : '';
+  const since = addDays(today, -30);
+  return {
+    today, total, written, prog: total ? Math.min(100, Math.round((written / total) * 100)) : 0,
+    title: state.documentTitle || W().proj,
+    month: writtenRange(state, addDays(today, -27), today),
+    rows: [
+      state.startDate && ['Début de la rédaction', formatDateFr(state.startDate)],
+      state.deadline && (state.deadlineMonth ? [dl.aimed, fmtMonthYear(state.deadline)] : [dl.Date, formatDateFr(state.deadline)]),
+      fc.writingEnd && a.is !== 'done' && ['Dernière page visée', formatDateFr(fc.writingEnd)],
+      fc.perWeek && ['Rythme nécessaire', `${fmt1(fc.perWeek)}\u00A0${pageWord(fc.perWeek)} par semaine`],
+      stands && ['Situation', stands.replace(/\.$/, '')],
+    ].filter(Boolean),
+    parts: state.chapters.map(ch => {
+      const st = chapterStats(ch);
+      const ago = ch.review === 'sent' && ch.reviewDate ? Math.max(0, diffDays(ch.reviewDate, today)) : 0;
+      return {
+        title: ch.title, written: st.wP, target: st.tP, by: by[ch.id] || '',
+        status: ch.review ? reviewLabel(ch.review) + (ago ? ` depuis ${ago}\u00A0jour${ago > 1 ? 's' : ''}` : '') : st.prog >= 100 ? 'Rédigé' : st.prog > 0 ? 'En cours' : 'À écrire',
+        subs: ch.subsections.map(x => ({ title: x.title, written: x.writtenPages, target: x.targetPages })),
+      };
+    }),
+    weeks: Array.from({ length: 12 }, (_, i) => {
+      const mon = addDays(mondayOf(today), -7 * (11 - i));
+      const sun = addDays(mon, 6);
+      return { mon, pages: writtenRange(state, mon, sun < today ? sun : today) };
+    }),
+    notes: Object.keys(state.journal).filter(k => k >= since && k <= today).sort().reverse().flatMap(k => state.journal[k].filter(e => e.n).map(e => [k, e.n])).slice(0, 25),
+  };
+}
+
+function openReport() {
+  if (!requireReady()) return;
+  const r = reportFacts();
+  const text = s => esc(typo(s));
+  const row = ([what, worth]) => `<div><dt>${text(what)}</dt><dd>${text(worth)}</dd></div>`;
+  setHTML('bilanBody', `
+    <p class="rp-title">${esc(r.title)}</p>
+    <div class="rp-nums">
+      <p><b>${fmt1(r.written)}</b> ${text(`${writtenLabel(r.written)} sur ${fmt1(r.total)}, soit ${r.prog} %`)}</p>
+      <p><b>${fmt1(r.month)}</b> ${text(`${pageWord(r.month)} ces quatre dernières semaines`)}</p>
+    </div>
+    ${r.rows.length ? `<dl class="rp-rows">${r.rows.map(row).join('')}</dl>` : ''}
+    <h3 class="rp-h">Mon plan</h3>
+    <ul class="rp-parts">${r.parts.map(p => `<li><span>${esc(p.title)}</span><b>${text(`${fmt1(p.written)} sur ${fmt1(p.target)}`)}</b><small>${text(p.status)}</small></li>`).join('')}</ul>
+    ${r.weeks.some(w => w.pages > 0) ? `<h3 class="rp-h">Mes douze dernières semaines</h3>${paceBarsHTML(r.weeks.map((w, i) => ({ pages: w.pages, now: i === 11, label: i === 11 ? 'cette semaine' : `semaine du ${fmtDue(w.mon)}` })), 0)}` : ''}
+    ${r.notes.length ? `<h3 class="rp-h">Mes notes du mois</h3><ul class="rp-notes">${r.notes.map(([k, n]) => `<li><small>${esc(relDay(k))}</small>${esc(n)}</li>`).join('')}</ul>` : ''}`);
+  const send = canSendText();
+  setHTML('blSend', `${icon(send ? 'send' : 'copy', 'ic ic-sm')}${send ? 'Envoyer' : 'Copier'}`);
+  openModal('bilanModal');
+}
+/** Un téléphone a son menu d'envoi ; ailleurs, le bilan se copie. */
+const canSendText = () => !!navigator.share && window.matchMedia('(pointer: coarse)').matches;
+
+/** Le bilan en quelques lignes, à coller dans un message. */
+function reportText() {
+  const r = reportFacts();
+  return [
+    r.title, `Bilan au ${formatDateFr(r.today)}`, '',
+    `${fmt1(r.written)} ${writtenLabel(r.written)} sur ${fmt1(r.total)}, soit ${r.prog} %.`,
+    ...(r.month > 0 ? [`Ces quatre dernières semaines : ${fmt1(r.month)} ${pageWord(r.month)}.`] : []),
+    ...r.rows.filter(x => x[0] !== 'Situation').map(([what, worth]) => `${what} : ${worth}.`), '',
+    ...r.parts.map(p => `${p.title} : ${p.written > 0 ? `${fmt1(p.written)} ${pageWord(p.written)} sur ${fmt1(p.target)}` : `${fmt1(p.target)} ${pageWord(p.target)} à écrire`}${/^(Rédigé|En cours|À écrire)$/.test(p.status) ? '' : ` (${p.status.charAt(0).toLowerCase()}${p.status.slice(1)})`}`),
+  ].map(typo).join('\n');
+}
+async function sendReport() {
+  const text = reportText();
+  if (canSendText()) {
+    try { await navigator.share({ text }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  try { await navigator.clipboard.writeText(text); toast('Bilan copié. Collez-le dans un message.', 'success'); }
+  catch { toast('La copie n\'a pas marché. Imprimez le bilan, ou gardez-le en PDF.', 'warn'); }
+}
+
 function printReport() {
   if (!requireReady()) return;
   document.getElementById('printReport').innerHTML = buildReportHTML();
-  if (document.getElementById('mobileMenu').classList.contains('open')) toggleMobileMenu();
   setTimeout(() => window.print(), 60);
 }
 
 function buildReportHTML() {
-  const today = todayKey();
-  const t = totals();
-  const fc = forecast(state, t, today);
-  const prog = t.total ? Math.min(100, Math.round((t.written / t.total) * 100)) : 0;
-  const sch = currentSchedule(fc);
-  const s = streak(state, today);
-  const best = bestStreak(state, today);
-  const statusTxt = fc.status === 'done' ? 'Rédaction terminée' : !state.deadline ? 'Pas d\'échéance fixée'
-    : answerNow(fc, today).main.replace(/\.$/, '');
-
-  const rows = state.chapters.map(ch => {
-    const st = chapterStats(ch);
-    const status = ch.review
-      ? reviewLabel(ch.review) + (ch.review === 'sent' && ch.reviewDate ? ` (depuis ${Math.max(0, diffDays(ch.reviewDate, today))} j)` : '')
-      : (st.prog >= 100 ? 'Rédigé' : st.prog > 0 ? 'En cours' : 'À écrire');
-    const sub = ch.subsections.map(ss => `<tr class="pr-sub"><td>${esc(ss.title)}</td><td>${fmt1(ss.writtenPages)}</td><td>${fmt1(ss.targetPages)}</td><td>${ssProgress(ss)} %</td><td></td><td></td></tr>`).join('');
-    return `<tr><td><b>${esc(ch.title)}</b></td><td>${fmt1(st.wP)}</td><td>${fmt1(st.tP)}</td><td>${st.prog} %</td><td>${status}</td><td>${sch[ch.id] ? fmtDateShort(sch[ch.id]) : ''}</td></tr>${sub}`;
-  }).join('');
-
-  const weeks = [];
-  for (let w = 11; w >= 0; w--) {
-    const mon = addDays(mondayOf(today), -7 * w);
-    const sun = addDays(mon, 6);
-    weeks.push({ mon, pages: writtenRange(state, mon, sun < today ? sun : today) });
-  }
-  const maxW = Math.max(1, ...weeks.map(w => w.pages));
+  const r = reportFacts();
+  const dated = r.parts.some(p => p.by);         // sans échéance, pas de colonne vide
+  const last = t => (dated ? `<td>${t}</td>` : '');
+  const rows = r.parts.map(p => `<tr><td><b>${esc(p.title)}</b></td><td>${fmt1(p.written)}</td><td>${fmt1(p.target)}</td><td>${esc(p.status)}</td>${last(p.by ? fmtDateShort(p.by) : '')}</tr>${
+    p.subs.map(x => `<tr class="pr-sub"><td>${esc(x.title)}</td><td>${fmt1(x.written)}</td><td>${fmt1(x.target)}</td><td></td>${last('')}</tr>`).join('')}`).join('');
+  const most = Math.max(1, ...r.weeks.map(w => w.pages));
   // La valeur est posée juste au-dessus de sa barre (85 % de la hauteur au plus, pour lui laisser la place)
-  const bars = weeks.map(w => `<div class="pr-bar"><span class="pr-bar-val">${w.pages ? fmt1(w.pages) : ''}</span><div class="pr-bar-fill" style="height:${Math.max(0, (w.pages / maxW) * 85)}%"></div><span class="pr-bar-lbl">${parseDay(w.mon).getDate()}/${parseDay(w.mon).getMonth() + 1}</span></div>`).join('');
-
-  const since = addDays(today, -30);
-  const notes = Object.keys(state.journal).filter(k => k >= since && k <= today).sort().reverse()
-    .flatMap(k => state.journal[k].filter(e => e.n).map(e => `<li><b>${fmtDateShort(k)}</b> : ${esc(e.n)}</li>`));
-
+  const bars = r.weeks.map(w => `<div class="pr-bar">${w.pages > 0 ? `<span class="pr-bar-val">${fmt1(w.pages)}</span><div class="pr-bar-fill" style="height:${(w.pages / most) * 85}%"></div>` : ''}<span class="pr-bar-lbl">${parseDay(w.mon).getDate()}/${parseDay(w.mon).getMonth() + 1}</span></div>`).join('');
   return `
-  <div class="pr-head"><span>Le Journal de Bord</span><span>Bilan au ${formatDateFr(today)}</span></div>
-  <h1>${esc(state.documentTitle || W().proj)}</h1>
+  <div class="pr-head"><span>Le Journal de Bord</span><span>Bilan au ${formatDateFr(r.today)}</span></div>
+  <h1>${esc(r.title)}</h1>
   <p class="pr-who">${esc(currentUser ? (currentUser.displayName || currentUser.email) : '')}</p>
   <div class="pr-kpis">
-    <div><b>${prog} %</b><span>avancement</span></div>
-    <div><b>${fmt1(t.written)} / ${fmt1(t.total)}</b><span>${writtenLabel(t.written)}</span></div>
-    <div><b>${fc.velocity > 0 ? fmt1(fc.velocity) : '—'}</b><span>pages par semaine</span></div>
-    <div><b>${fc.status === 'done' ? 'Terminé' : fc.projectedEnd ? roughDate(fc.projectedEnd, today) : '—'}</b><span>fin à ce rythme</span></div>
+    <div><b>${fmt1(r.written)} sur ${fmt1(r.total)}</b><span>${writtenLabel(r.written)}</span></div>
+    <div><b>${r.prog} %</b><span>de l'objectif</span></div>
+    <div><b>${fmt1(r.month)}</b><span>${pageWord(r.month)} ces quatre dernières semaines</span></div>
   </div>
-  <table class="pr-dates"><tbody>
-    <tr><th>Début de la rédaction</th><td>${state.startDate ? formatDateFr(state.startDate) : 'Non renseigné'}</td></tr>
-    <tr><th>${state.deadline && state.deadlineMonth ? W().dl.aimed : W().dl.Date}</th><td>${state.deadline ? (state.deadlineMonth ? fmtMonthYear(state.deadline) : formatDateFr(state.deadline)) : 'Non renseignée'}</td></tr>
-    ${fc.writingEnd ? `<tr><th>Fin de rédaction visée</th><td>${formatDateFr(fc.writingEnd)}</td></tr>` : ''}
-    ${fc.perWeek ? `<tr><th>Rythme nécessaire</th><td>${fmt1(fc.perWeek)} pages par semaine</td></tr>` : ''}
-    <tr><th>Situation</th><td>${esc(typo(statusTxt))}</td></tr>
-  </tbody></table>
+  ${r.rows.length ? `<table class="pr-dates"><tbody>${r.rows.map(([what, worth]) => `<tr><th>${esc(typo(what))}</th><td>${esc(typo(worth))}</td></tr>`).join('')}</tbody></table>` : ''}
   <h2>Plan et avancement</h2>
-  ${state.chapters.length ? `<table class="pr-table"><thead><tr><th>Partie</th><th>Rédigé</th><th>Objectif</th><th>%</th><th>Statut</th><th>Échéance proposée</th></tr></thead><tbody>${rows}</tbody></table>` : '<p>Aucun chapitre pour le moment.</p>'}
-  <h2>Régularité</h2>
-  <p>Série actuelle : <b>${s.count} jour${s.count > 1 ? 's' : ''}</b> · meilleure série : <b>${best} jour${best > 1 ? 's' : ''}</b>${state.trackedSince ? ` · suivi depuis le ${formatDateFr(state.trackedSince)}` : ''}</p>
+  ${r.parts.length ? `<table class="pr-table"><thead><tr><th>Partie</th><th>Écrit</th><th>Prévu</th><th>Statut</th>${dated ? '<th>À finir pour le</th>' : ''}</tr></thead><tbody>${rows}</tbody></table>` : '<p>Aucun chapitre pour le moment.</p>'}
+  <h2>Pages écrites, semaine par semaine</h2>
   <div class="pr-bars">${bars}</div>
-  <p class="pr-caption">Pages écrites par semaine (12 dernières semaines)</p>
-  ${notes.length ? `<h2>Notes du journal (30 derniers jours)</h2><ul class="pr-notes">${notes.slice(0, 25).join('')}</ul>` : ''}
+  <p class="pr-caption">Douze dernières semaines, datées de leur lundi</p>
+  ${r.notes.length ? `<h2>Notes du mois</h2><ul class="pr-notes">${r.notes.map(([k, n]) => `<li><b>${fmtDateShort(k)}</b> : ${esc(n)}</li>`).join('')}</ul>` : ''}
   <p class="pr-foot">Généré avec Le Journal de Bord · lejournaldebord.org</p>`;
 }
 
@@ -7969,7 +8035,7 @@ Object.assign(window, {
   // Page de titre
   primaryAction, captionAction, syncNow, openWhy, whyToDue, openLastWeek, askTotal, saveTotal, nextQuote, liveStart,
   // Projet
-  openProjectModal, saveProject, openDue,
+  openProjectModal, saveProject, openDue, heroGo,
   // Table des matières
   toggleChapter, openSubs, updateChTitle, addChapterInline, handlePlanPaste,
   startStep, planIndent, planKey, planTyped, createPlanFromText, endSetup, setWork, showPassword, openHelp, helpGo,
@@ -7993,7 +8059,7 @@ Object.assign(window, {
   // Données
   exportData, importData, confirmReset, deleteAccount,
   // Partage, bingo, bilan
-  openShareModal, setShareFormat, renderShareImage, otherWords, downloadShareImage, copyShareImage, shareNative, shareMessage, tellPromo, openPromoLine, printReport,
+  openShareModal, setShareFormat, renderShareImage, otherWords, downloadShareImage, copyShareImage, shareNative, shareMessage, tellPromo, openPromoLine, openReport, sendReport, printReport,
   openBingo, toggleBingo, shareBingo, openProjects,
   // La promo
   openPromoProfile: () => promo.openProfile(),

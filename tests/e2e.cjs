@@ -373,7 +373,10 @@ async function begin(page, type, way) {
       ['trop court', mk({ deadline: addDays(TODAY, 60) }), [/^À ce rythme, le .+ ne suffira pas\.$/, /^Il faut \d+(,\d)? pages par semaine, vous en écrivez \d+(,\d)?\.$/, /^Voir mes options$/], { why: true }],
       ['en retard', behind, [/^\d+ pages de retard, et c'est rattrapable\.$/, /^Il faut \d+(,\d)? pages par semaine, vous en écrivez \d+(,\d)?\.$/, /^$/], { why: true }],
       ['date passée', mk({ deadline: addDays(TODAY, -3) }), [/^La date du .+ est passée\.$/, /^Il reste 77 pages à écrire\. Une autre date, et on repart\.$/, /^Choisir une autre date$/], { why: false }],
+      ['à l\'heure', mk(), [/^(Vous êtes dans les temps|\d+ pages d'avance)\.$/, /./, /^$/], { why: true }],
     ];
+    // Ce que « Mon bilan » en dit : les bonnes nouvelles seulement ; un retard n'y est jamais écrit
+    const stands = { fini: 'Rédaction terminée', 'à l\'heure': wanted(mk())[0].replace(/^Vous êtes dans/, 'Dans').replace(/\.$/, '') };
     await Promise.all(cases.map(async ([name, doc, patterns, is]) => {
       const o = await open(doc);
       const says = await heroSays(o.page);
@@ -395,10 +398,73 @@ async function begin(page, type, way) {
         assert.ok(x.rows.some(r => /^Depuis le /.test(r[0]) && /^40 jours d'écriture passés : \d+(,\d)? pages attendues, \d+(,\d)? écrites\.$/.test(r[1])), JSON.stringify(x.rows));
         await o.page.keyboard.press('Escape');
       }
-      if (says[2]) { await o.page.click('#heroGo'); await o.page.waitForSelector('#dueModal:not(.hidden)'); }
+      await o.page.evaluate(() => window.openReport());
+      assert.equal((await o.page.$$eval('#bilanBody .rp-rows > div', els => els.map(e => [...e.children].map(x => x.textContent.replace(/[\u00A0\u202F]/g, ' '))))).filter(r => r[0] === 'Situation').map(r => r[1]).join(), stands[name] || '', name);
+      await o.page.keyboard.press('Escape');
+      await o.page.waitForSelector('#bilanModal', { state: 'hidden' });
+      if (says[2]) { await o.page.click('#heroGo'); await o.page.waitForSelector(name === 'trop court' ? '#waysModal:not(.hidden)' : '#dueModal:not(.hidden)'); }
       assert.deepEqual(o.page._errors, []);
       await o.ctx.close();
     }));
+
+    // 5 bis. « Voir mes options » : la même mesure partout, chaque choix s'annule, et la date proposée reste à confirmer
+    {
+      const tight = mk({ deadline: addDays(TODAY, 60) });
+      const tot = { total: target(tight), written: written(tight) };
+      const ways = C.waysOut(tight, tot, TODAY);
+      const week = n => `${one(n)} page${n >= 1.95 ? 's' : ''} par semaine`;
+      const o = await open(tight, { viewport: { width: 390, height: 844 }, touch: true });
+      const options = async () => { await o.page.click('#heroGo'); await o.page.waitForSelector('#waysModal:not(.hidden)'); };
+      const undo = async () => { await o.page.click('.toast .toast-act'); await o.page.waitForFunction(() => document.getElementById('heroGo').textContent === 'Voir mes options'); };
+      const before = await heroSays(o.page);
+      assert.equal(before[2], 'Voir mes options');
+      await options();
+      assert.equal(await said(o.page, 'waysSub'), `Vous écrivez ${week(ways.real)} en ce moment.`);
+      assert.deepEqual(await o.page.$$eval('#waysList .ob-path', els => els.map(e => [...e.children].map(x => x.textContent.replace(/[\u00A0\u202F]/g, ' ')))), [
+        [`Garder le ${C.sayDate(tight.deadline, TODAY)}`, week(ways.keep.perWeek)],
+        [`Rendre en ${C.sayDate(ways.later.deadline, TODAY, true)}`, week(ways.later.perWeek)],
+        [`Viser ${ways.fewer.total} pages au lieu de ${tot.total}`, week(ways.fewer.perWeek)],
+      ]);
+      await o.page.waitForTimeout(350);
+      await o.page.screenshot({ path: path.join(SHOTS, '50-04-options-mobile.png') });
+      assert.equal(await said(o.page, 'waysTitle'), 'Comment y arriver');
+      await o.page.click('#waysModal .modal-actions button');
+      assert.deepEqual(await heroSays(o.page), before, 'ne rien changer ne change rien');
+      // Garder sa date : le compte repart d'aujourd'hui, et ne répète pas aussitôt que la date ne suffira pas
+      await options();
+      await o.page.click('[data-way="keep"]');
+      assert.deepEqual([(await heroSays(o.page))[0], (await heroSays(o.page))[2]], ['C\'est reparti.', '']);
+      assert.match((await toasts(o.page)).join(' '), /On garde le .+\. Le compte repart d'aujourd'hui\./);
+      await undo();
+      assert.deepEqual(await heroSays(o.page), before);
+      // Viser moins : le total annoncé, aucune partie sous ce qui y est écrit
+      await options();
+      await o.page.click('[data-way="fewer"]');
+      assert.equal(await said(o.page, 'sTotal'), String(ways.fewer.total));
+      assert.equal((await heroSays(o.page))[0], 'C\'est reparti.');
+      await undo();
+      assert.equal(await said(o.page, 'sTotal'), String(tot.total));
+      // Rendre plus tard : la date est proposée dans « Finir à temps », et rien n'est pris avant « Enregistrer »
+      await options();
+      await o.page.click('[data-way="later"]');
+      await o.page.waitForSelector('#dueModal:not(.hidden)');
+      const [y, m] = ways.later.deadline.split('-').map(Number);
+      assert.deepEqual([await o.page.inputValue('#dueMonth'), await o.page.inputValue('#dueYear')], [String(m - 1), String(y)]);
+      await flush(o.page);
+      assert.equal((await docOf(o.page, uid)).deadline, tight.deadline);
+      await o.page.click('#dueModal [data-du="save"]');
+      const said1 = await heroSays(o.page);
+      assert.equal(said1[0], 'C\'est reparti.');
+      assert.ok(said1[1].startsWith(`Dépôt en ${C.sayDate(ways.later.deadline, TODAY, true)}`), said1[1]);
+      await flush(o.page);
+      const d = await docOf(o.page, uid);
+      assert.deepEqual([d.deadline, d.deadlineMonth, d.route.kept], [ways.later.deadline, true, true]);
+      await o.page.reload();
+      await o.page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card');
+      assert.deepEqual(await heroSays(o.page), said1, 'le choix reste');
+      assert.deepEqual(o.page._errors, []);
+      await o.ctx.close();
+    }
 
     // 6. Au téléphone : la réponse, puis le geste du jour, visible sans défiler ; peu de nombres ; le bouton ne bouge pas
     ({ ctx, page } = await open(mk(), { viewport: { width: 390, height: 844 }, touch: true }));
@@ -2160,7 +2226,7 @@ async function begin(page, type, way) {
     assert.match(go.searchParams.get('recur'), /^RRULE:FREQ=WEEKLY;BYDAY=MO,TU,TH,SA;UNTIL=\d{8}T235959Z$/);
     assert.equal(go.searchParams.get('dates'), '20261217T083000/20261217T103000');
     await page.$eval('#calGoogle', a => { a.addEventListener('click', e => e.preventDefault()); a.click(); });
-    assert.ok(await page.isVisible('#calMore'));
+    await page.waitForSelector('#calMore:not(.hidden)');
     const more = await page.$$eval('#calGoogleList li:not(.cal-gnote)', ls => ls.map(l => [l.querySelector('span').textContent.replace(/[\u00A0\u202F]/g, ' '), l.querySelector('a').href]));
     assert.deepEqual(more.map(x => x[0]), ['Séances le lundi, le mardi, le jeudi et le samedi à 8 h 30', 'Séances le vendredi à 14 h', 'Séance du 17 déc.', 'Séance du 19 déc.', 'Rendre le chapitre 2, 12 janv. 2027', 'Dépôt, 30 sept. 2027', 'Bilan de la semaine', 'Mes pages à ma direction, toutes les 6 semaines']);
     assert.match(await text('#calMore'), /Google garde les séances pendant vos pauses ; le fichier, lui, les saute\./);
@@ -2280,8 +2346,27 @@ async function begin(page, type, way) {
     assert.match(fs.readFileSync(await dl2.path(), 'utf8'), /BEGIN:VEVENT/);
     await page.click('#calendarModal >> text=Fermer');
     await backHome(page);
+    // Mon bilan : au menu, lisible à l'écran ; se copie (sans les notes) ou s'imprime
+    await ctx.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.click('#mobileMenu >> text=Mon bilan');
+    await page.waitForSelector('#bilanModal:not(.hidden)');
+    const lit = s => page.$$eval(s, els => els.map(e => e.innerText.replace(/\s+/g, ' ').trim()));
+    const all = target(doc), done = written(doc);
+    assert.deepEqual(await lit('#bilanBody .rp-title, #bilanBody .rp-nums p'), ['Thèse sur les ponts', `${done} pages écrites sur ${all}, soit ${Math.round(done / all * 100)} %`, '6 pages ces quatre dernières semaines']);
+    const facts = await lit('#bilanBody .rp-rows > div');
+    assert.match(facts.join(' | '), /^Début de la rédaction [^|]+ \| Date de dépôt [^|]+ \| Dernière page visée [^|]+ \| Rythme nécessaire [^|]+ par semaine$/, 'un rythme qui ne suffit pas ne s\'écrit pas dans le bilan');
+    assert.equal((await lit('#bilanBody .rp-parts li')).length, doc.chapters.length);
+    assert.match((await lit('#bilanBody .rp-notes li')).join(' '), /Bonne séance à la BU/);
+    assert.equal((await lit('#blSend'))[0], 'Copier', 'sur ordinateur, le bouton dit ce qu\'il fait');
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: path.join(SHOTS, '50-05-bilan-ordinateur.png') });
+    await page.click('#blSend');
+    const sent = (await page.evaluate(() => navigator.clipboard.readText())).replace(/[\u00A0\u202F]/g, ' ');
+    assert.match(sent, new RegExp(`^Thèse sur les ponts\\nBilan au .+\\n\\n${done} pages écrites sur ${all}, soit `));
+    for (const ch of doc.chapters) assert.ok(sent.includes(`\n${ch.title} : `), ch.title);
+    assert.doesNotMatch(sent, /Bonne séance|undefined|NaN|share@example/, 'ni les notes, ni l\'adresse');
     await page.evaluate(() => { window.print = () => { window.__printed = true; }; });
-    await page.evaluate(() => window.printReport());
+    await page.click('#bilanModal >> text=Imprimer');
     await page.waitForFunction(() => window.__printed === true);
     const rep = await page.textContent('#printReport');
     assert.match(rep, /Thèse sur les ponts/);
@@ -7663,7 +7748,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForFunction(() => /Metz/.test(document.querySelector('.wr-text').textContent));
     assert.ok(await page.isVisible(tel ? '#wrChapC' : '#wrChrono'));
     assert.equal(await page.isVisible('#chronoPill'), false, 'dans l\'éditeur, le chrono est avec le nombre de mots');
-    await page.clock.runFor('20:00');                 // on écrit là, seconde après seconde : un saut de temps serait une mise en veille
+    await page.clock.runFor('20:01');                 // on écrit là, seconde après seconde : un saut de temps serait une mise en veille
     assert.equal(await clock(), '20 min');
     assert.match((await page.title()).replace(/\u00A0/g, ' '), /^20 min sur 45 min · /);
     await hold();
@@ -9062,7 +9147,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForSelector('#methodsModal:not(.hidden) .mt');
     await page.click('#methodsModal .modal-actions button');
     await help();
-    await ask('Comment recevoir un rappel', 'Envoyer vers mon agenda');
+    await ask('Comment recevoir un rappel', 'Envoyer vers Google Agenda ou mon téléphone');
     await page.waitForSelector('#calendarModal:not(.hidden)');
     await page.keyboard.press('Escape');
     await help();

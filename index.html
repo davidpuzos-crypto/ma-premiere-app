@@ -337,10 +337,11 @@
     </div>
 
     <div class="menu-group">
-      <button type="button" class="side-item" onclick="menuDo('openMethods')"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg><span>Méthodes d'écriture</span></button>
-      <button type="button" class="side-item" onclick="menuDo('openBingo')"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg><span>Bingo de la semaine</span></button>
+      <button type="button" class="side-item" onclick="menuDo('openReport')"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg><span>Mon bilan</span></button>
       <button type="button" class="side-item" onclick="menuDo('openShareModal')"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg><span>Partager mon avancée</span></button>
       <button type="button" class="side-item" onclick="menuDo('openProjects')"><svg class="ic" aria-hidden="true"><use href="#i-stack"/></svg><span>Mes projets</span></button>
+      <button type="button" class="side-item" onclick="menuDo('openMethods')"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg><span>Méthodes d'écriture</span></button>
+      <button type="button" class="side-item" onclick="menuDo('openBingo')"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg><span>Bingo de la semaine</span></button>
       <button type="button" class="side-item" onclick="menuDo('openProjectModal')"><svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg><span>Réglages</span></button>
       <button type="button" class="side-item" onclick="menuDo('openHelp')"><svg class="ic" aria-hidden="true"><use href="#i-question"/></svg><span>Aide</span></button>
     </div>
@@ -386,7 +387,7 @@
             <p class="hero-sub" id="heroSub"></p>
             <p class="hero-was hidden" id="heroWas"></p>
             <div class="hero-acts">
-              <button type="button" class="btn btn-primary hidden" id="heroGo" onclick="openDue()"></button>
+              <button type="button" class="btn btn-primary hidden" id="heroGo" onclick="heroGo()"></button>
               <button type="button" class="link-btn hidden" id="heroDue" onclick="openDue()">Modifier ma date</button>
               <button type="button" class="link-btn hidden" id="heroWhy" onclick="openWhy()">Pourquoi&nbsp;?</button>
             </div>
@@ -694,6 +695,18 @@
   </div>
 </div>
 
+<!-- « Voir mes options » : la date demande bien plus que ce qu'on écrit, trois façons d'y arriver (rendu.js, core.js waysOut) -->
+<div class="modal-overlay hidden" id="waysModal" role="dialog" aria-modal="true" aria-labelledby="waysTitle">
+  <div class="modal">
+    <h2 id="waysTitle">Comment y arriver</h2>
+    <p class="modal-sub" id="waysSub"></p>
+    <div class="ob-paths ob-choices ways" id="waysList"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-neutral" onclick="closeModal('waysModal')">Ne rien changer</button>
+    </div>
+  </div>
+</div>
+
 <!-- « Pourquoi ? » : le compte derrière la phrase du tableau de bord (reponse.js, whyWords) -->
 <div class="modal-overlay hidden" id="whyModal" role="dialog" aria-modal="true" aria-labelledby="whySay">
   <div class="modal">
@@ -971,8 +984,20 @@
     <div class="share-preview" id="sharePreview"></div>
     <p class="share-words" id="shareWords"><button type="button" class="link-btn" onclick="otherWords()">Une autre phrase</button> <button type="button" class="link-btn" onclick="otherWords(false)" id="shareNoWords">Sans phrase</button></p>
     <p class="form-hint share-report hidden" id="sharePromo"><button type="button" class="link-btn" onclick="tellPromo()">Le dire à la promo</button></p>
-    <p class="form-hint share-report" id="shareReport"><button type="button" class="link-btn" onclick="closeModal('shareModal'); printReport()">Imprimer mon bilan</button> <span data-w="report">Un bilan d'une page, pour faire le point ou le montrer à qui vous relit</span>.</p>
+    <p class="form-hint share-report" id="shareReport"><button type="button" class="link-btn" onclick="closeModal('shareModal'); openReport()">Voir mon bilan</button> <span data-w="report">Un bilan d'une page, pour faire le point ou le montrer à qui vous relit</span>.</p>
     <div class="modal-actions" id="shareActions"></div>
+  </div>
+</div>
+
+<!-- Mon bilan : une page, à lire, à imprimer ou à envoyer (app.js, reportFacts) -->
+<div class="modal-overlay hidden" id="bilanModal" role="dialog" aria-modal="true" aria-labelledby="blTitle">
+  <div class="modal">
+    <h2 id="blTitle">Mon bilan</h2>
+    <div class="rp" id="bilanBody"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-neutral" onclick="printReport()">Imprimer, ou garder en PDF</button>
+      <button type="button" class="btn btn-primary" id="blSend" onclick="sendReport()">Copier</button>
+    </div>
   </div>
 </div>
 
