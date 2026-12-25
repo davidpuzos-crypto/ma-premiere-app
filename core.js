@@ -976,6 +976,19 @@ export const hasOwnPace = fc => fc.pace.basis !== 'early' && fc.pace.basis !== '
 /** … et vient-il de ses semaines, et non d'une moyenne depuis ses débuts ? Alors seulement, on peut en juger. Qui s'y met après un mois
  * sans rien noter n'a pas d'habitudes : le premier matin ne lui dit pas que son rythme ne suffira pas. */
 export const knowsHabits = fc => fc.pace.basis === 'recent' && fc.pace.pages >= PACE_FEW;
+/**
+ * Revient-on d'une longue absence ? Plus de quatorze jours sans rien noter (une période sans rédaction, elle, est prévue), puis au plus
+ * une semaine de reprise. Ces jours-là, on dit ce qui reste et ce qu'il faut : juger le rythme d'avant ne sert à personne.
+ */
+export const AWAY_DAYS = 14;
+export function comingBack(state, today) {
+  let back = today;
+  for (let i = 6; i > 0; i--) if (isActiveDay(state, addDays(today, -i))) { back = addDays(today, -i); break; }
+  let last = '';
+  for (const f of ['activity', 'rework', 'cuts', 'journal', 'time']) for (const k of Object.keys(state[f] || {})) if (k < back && k > last && isActiveDay(state, k)) last = k;
+  return !!last && diffDays(last, back) - pausedDays(addDays(last, 1), back, state.pauses) > AWAY_DAYS;
+}
+
 /** Une vraie période sans rédaction. Un jour retiré de sa semaine n'en est pas une : il ne change rien à l'avancée. */
 const longPause = p => !!p && p.from !== p.to;
 

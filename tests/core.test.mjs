@@ -3569,11 +3569,19 @@ console.log('core.js : corriger juste, compter une fois OK');
   const end = see({ trackedSince: '2026-12-14', deadline: '2027-01-18', marginDays: 0, route: { ...line('2026-12-14'), days: 26, end: '2027-01-18' }, activity: { '2027-01-11': 2 } }, 71);
   assert.deepEqual([end.fc.writingDaysLeft, end.week.today, end.week.goal, end.week.done], [3, 3, 8, 2], 'neuf pages, trois jours : trois aujourd\'hui, trois demain, trois lundi');
   assert.match(end.sub, /^Il reste 9 pages à écrire, en 3 jours d'écriture\.$/);
-  const barely = see({ trackedSince: '2026-11-13', route: line('2026-11-13'), activity: { '2026-11-20': 1, '2026-12-11': 1, '2027-01-08': 1 } });
+  const barely = see({ trackedSince: '2026-11-13', route: line('2026-11-13'), activity: { '2026-11-20': 1, '2026-12-04': 1, '2026-12-18': 1, '2027-01-01': 1, '2027-01-12': 0.5 } });
   assert.deepEqual([barely.is, barely.main, barely.go], ['short', 'À ce rythme, le 28 mai ne suffira pas.', 'Voir mes options']);
   // S'y mettre après deux mois sans rien noter : une page ne fait pas une habitude, on ne décourage pas dès le lendemain
   const begins = see({ trackedSince: '2026-11-13', route: line('2027-01-13'), activity: { '2027-01-13': 1 } });
   assert.deepEqual([begins.is, begins.main, /vous en écrivez/.test(begins.sub)], ['ontime', 'Vous êtes dans les temps.', false]);
+  // Au retour d'une longue absence : ce qui reste et ce qu'il faut, sans juger ; la première page n'y change rien, le verdict revient après une semaine
+  const was = { '2026-11-16': 1, '2026-11-23': 1, '2026-11-30': 1, '2026-12-14': 1 };
+  const away = more => ({ trackedSince: '2026-11-13', route: line('2026-11-13'), activity: { ...was, ...more } });
+  const facts = [see(away({})), see(away({ '2027-01-14': 1 })), see(away({ '2027-01-08': 1 }))];
+  for (const f of facts) assert.deepEqual([f.is, f.main, f.go, /^Il faut 3,\d pages par semaine désormais\.$/.test(f.sub)], ['short', 'Il reste 60 pages pour le 28 mai.', 'Voir mes options', true]);
+  assert.equal(see(away({ '2027-01-07': 1 })).main, 'À ce rythme, le 28 mai ne suffira pas.', 'une semaine après la reprise, la réponse revient');
+  assert.match(see({ ...away({}), pauses: [{ from: '2026-12-15', to: '2027-01-10', kind: 'terrain' }] }).main, /^\d pages de retard, et c'est rattrapable\.$/, 'une absence prévue n\'en est pas une');
+  assert.deepEqual(says(see({ deadline: '', trackedSince: '2026-03-03', activity: { '2026-03-03': 4 } })).slice(1, 4), ['Il reste 60 pages à écrire.', 'Donnez votre date de rendu, et le Journal vous dira combien en écrire par semaine.', 'Donner ma date']);
   assert.deepEqual(says(see({}, 80)), ['done', 'Tout est écrit.', 'Il reste 4 mois pour relire.', '', false]);
   assert.deepEqual(says(see({ pauses: [{ from: '2027-01-11', to: '2027-01-17', kind: 'stage' }] }, 20, 80, 'Stage')), ['pause', 'En pause jusqu\'au 17 janvier.', 'Stage : rien n\'est attendu d\'ici là, et votre série est gardée.', '', false]);
   assert.deepEqual(says(see({ deadline: '2027-01-10' })), ['past', 'La date du 10 janvier est passée.', 'Il reste 60 pages à écrire. Une autre date, et on repart.', 'Choisir une autre date', false]);

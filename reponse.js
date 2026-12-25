@@ -4,10 +4,11 @@
    Les nombres viennent de core.js (forecast, course, standing, weekPlan). Ici, seulement la façon de les dire :
      une échéance se dit avec la date de la personne, jamais avec une estimation au jour près ;
      une estimation se dit avec la précision qu'elle a (roughDate) ;
-     aucun zéro n'accuse : une semaine vide ne se chiffre pas, un jour de repos ne demande rien.
+     aucun zéro n'accuse : une semaine vide ne se chiffre pas, un jour de repos ne demande rien ;
+     au retour d'une absence, des faits : ce qui reste et ce qu'il faut, jamais un verdict (comingBack).
    Module pur : aucun accès à la page. Les phrases sont rendues telles quelles (typo() met les espaces à l'affichage).
 ============================================================ */
-import { diffDays, addDays, spanWords, roughDate, sayDate, standing, hasOwnPace, pauseOn, PACE_DAYS } from './core.js';
+import { diffDays, addDays, spanWords, roughDate, sayDate, standing, hasOwnPace, pauseOn, comingBack, PACE_DAYS } from './core.js';
 import { dayPace } from './rendu.js';
 
 const NB = '\u00A0';
@@ -63,6 +64,9 @@ export function answer(state, fc, today, words, { pause = '' } = {}) {
     if (st.real >= st.need) return `${must}, vous en écrivez ${fr(st.real)} : continuez ainsi.`;
     return fr(st.real) === fr(st.need) ? `${must} : vous y êtes presque.` : `${must}, vous en écrivez ${fr(st.real)}.`;
   };
+  const back = ['short', 'late', 'nodate'].includes(st.is) && comingBack(state, today);
+  if (back && due) return out(`Il reste ${roundPages(fc.remaining)} pour ${due.it}.`, lastDays(state, fc) ? `Vous avez ${days(fc.writingDaysLeft)} d'écriture devant vous.` : `Il faut ${perWeek(st.need)} désormais.`,
+    { go: st.is === 'short' ? 'Voir mes options' : '', why: true });
   switch (st.is) {
     case 'empty': return out('Votre plan est posé.', 'Donnez un nombre de pages à chaque partie, et le Journal vous dira où vous en êtes.');
     case 'done': return out('Tout est écrit.', left > 1 ? `Il reste ${spanWords(left)} pour relire.` : 'Place à la relecture.');
@@ -78,6 +82,7 @@ export function answer(state, fc, today, words, { pause = '' } = {}) {
   }
   // Pas de date : une estimation, dite en gros, dès qu'il y a un rythme
   const give = 'Donner ma date';
+  if (back) return out(`Il reste ${roundPages(fc.remaining)} à écrire.`, `Donnez ${dl.yourDate}, et le Journal vous dira combien en écrire par semaine.`, { go: give });
   if (!(st.real > 0) || !fc.projectedEnd) return out(fresh ? 'C\'est parti.' : 'Vous avancez.', `Donnez ${dl.yourDate}, et le Journal vous dira chaque jour si vous êtes à l'heure.`, { go: give });
   const end = roughDate(fc.projectedEnd, today);
   const more = Math.floor(st.real) + 1;                                         // un peu plus que d'habitude : ce que cela changerait
