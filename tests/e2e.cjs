@@ -4,6 +4,7 @@
 //   node tests/e2e.cjs                      toute la suite (un petit serveur local est lancé tout seul)
 //   ONLY="Promo ouverte" node tests/e2e.cjs  un seul scénario (extrait du titre)
 //   PART=2/4 node tests/e2e.cjs             un scénario sur quatre, à partir du deuxième (parts à lancer en parallèle)
+//   DECALER=1 node tests/e2e.cjs            comme si l'on était demain (la suite doit passer aussi un samedi, ou un lundi)
 //   BASE=http://localhost:8123/ node tests/e2e.cjs   contre un serveur déjà lancé
 const fs = require('fs');
 const path = require('path');
@@ -58,6 +59,21 @@ function picture(name, w, h, [r, g, b] = [35, 90, 92]) {
   return { name, mimeType: 'image/png', buffer };
 }
 
+// DECALER : tant de jours plus tard, ici comme dans la page (l'heure, et la date des fichiers déposés)
+const LATER = Number(process.env.DECALER) || 0;
+function shiftClock(days) {
+  const off = days * 86400000;
+  const Real = Date;
+  globalThis.Date = class extends Real {
+    constructor(...a) { if (a.length) super(...a); else super(Real.now() + off); }
+    static now() { return Real.now() + off; }
+  };
+  if (typeof File === 'undefined' || typeof window === 'undefined') return;
+  const saved = Object.getOwnPropertyDescriptor(File.prototype, 'lastModified');
+  Object.defineProperty(File.prototype, 'lastModified', { ...saved, get() { return saved.get.call(this) + off; } });
+}
+if (LATER) shiftClock(LATER);
+
 function dayKey(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
@@ -83,6 +99,7 @@ async function newPage(browser, { viewport = { width: 1280, height: 900 }, touch
   for (const n of ['app', 'auth', 'firestore']) {
     await ctx.route(`https://www.gstatic.com/firebasejs/10.8.1/firebase-${n}.js`, r => r.fulfill({ contentType: 'application/javascript', body: STUB(`firebase-${n}.js`) }));
   }
+  if (LATER) await ctx.addInitScript(shiftClock, LATER);
   await ctx.addInitScript(({ user, store, config }) => {
     if (config) window.__fbConfig = config;
     if (sessionStorage.getItem('__init')) return;   // une seule fois par onglet (rechargements conservés)
@@ -8797,6 +8814,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.equal(await says(), 'Images, tableaux, notes de bas de page, bibliographie et numéros de page compris');
     await page.evaluate(() => { window.closeModal('wrExpModal'); window.writeDo('open', 0); });
     await until(async () => /Un fait établi/.test((await cLines(page))[0]), 'l\'introduction');
+    await edReady(page);
 
     // Un style à notes, choisi à l'instant : même les chapitres que l'on n'a pas rouverts passent en notes dans le fichier, et eux ne changent pas
     await src(page, 'setStyle', 'notes');

@@ -830,6 +830,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 ============================================================ */
 .today-val { font-size: var(--f-md); line-height: 1.2; color: var(--ink-3); }
 .today-val b { font-size: 2.1rem; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: proportional-nums; color: var(--ink); }
+.today-val.said b { font-size: 1.4rem; letter-spacing: -.01em; }        /* « Jour de repos », « En pause » : des mots, pas un nombre */
 .today-val.done b { color: var(--green); }
 .today-meter { margin-top: 9px; }
 .today-val.done + .today-meter { background: var(--green-bg); }

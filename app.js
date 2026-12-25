@@ -2359,7 +2359,7 @@ function renderTodayFigures(fc) {
     }));
   setText('tdStreak', s.count);
   setText('tdStreakLbl', plural(s.count, 'jour', 'jours'));
-  setText('tdStreakSub', s.count === 0 || s.includesToday ? 'de suite' : 'à prolonger');
+  setText('tdStreakSub', s.count === 0 || s.includesToday || off || joker ? 'de suite' : 'à prolonger');       // un jour où rien n'est attendu, il n'y a rien à prolonger
   const also = document.getElementById('tdWork');
   if (also) {
     const away = elsewhereOn(state, today);

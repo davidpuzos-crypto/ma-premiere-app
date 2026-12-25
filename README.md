@@ -22,7 +22,7 @@ On passe de l'une à l'autre là où l'on en a besoin : un chapitre du plan ouvr
 
 **Ma thèse, mon mémoire, mon livre : le tableau de bord**
 
-- **Le bandeau** : l'avancement en grand, le grade du moment, puis trois faits sur une ligne : la dernière page à ce rythme, le dépôt et son verdict (de l'avance ou du retard, et combien), le rythme en pages par semaine. Les deux premières semaines, pas de verdict : seulement les pages à écrire par jour d'écriture et la date à laquelle finir pour garder le temps de relire. Le nombre total de pages se change en le touchant. « Détail » ouvre le calcul, une barre par semaine, et ce que rapporte une page écrite aujourd'hui.
+- **Le bandeau** : l'avancement en grand, le grade du moment, puis trois faits sur une ligne : la dernière page à ce rythme, la date de rendu, le rythme en pages par semaine. L'avance se dit ; un retard ne se compte pas, les deux dates se lisent côte à côte. Les deux premières semaines, pas de verdict : seulement les pages à écrire par jour d'écriture et la date à laquelle finir pour garder le temps de relire. Le nombre total de pages se change en le touchant. « Détail » ouvre le calcul, une barre par semaine, et ce que rapporte une page écrite aujourd'hui.
 - **Aujourd'hui** : objectif du jour calculé d'après le dépôt, bouton « +1 page » (« Synchroniser » quand un document est lié, « Écrire » quand on écrit ici), qui vise la partie en cours : la dernière où des pages ont été notées, écrites ou lues dans le document. « J'ai écrit » compte par demi-pages, dit d'avance ce qu'il va changer et s'annule. Quand beaucoup de pages arrivent ou partent d'un coup dans le plan, une question évite de fausser la journée : écrites aujourd'hui ou avant ; coupées, ou notées par erreur, et quel jour. La semaine jour par jour, dont la somme est le nombre annoncé, la série, puis une seule ligne pour la suite : un joker à poser pour la veille, le défi du jour, la prochaine séance.
 - **Finir à temps** (« Modifier », à côté de la date) : la date du rendu (un jour, ou seulement le mois), le temps gardé pour relire, les jours où l'on écrit. Ces jours se choisissent par jour de la semaine ou un par un sur le calendrier (une semaine de vacances en moins, un samedi en plus). Le Journal répond aussitôt : tant de pages par jour d'écriture, et la date de la dernière page. Si c'est beaucoup, il le dit et propose ce qui aiderait ; si c'est plus que ce que l'on écrit ces temps-ci, « Voir mes options » en montre trois, chacune avec ses pages par semaine : garder la date, rendre plus tard, viser moins de pages. Rien ne change avant « Enregistrer ».
 - **Le texte en rayon** : un livre par chapitre, d'autant plus épais que le chapitre est long, surligné à hauteur de ce qui est écrit. La plante pousse avec la série ; après dix jours sans une page, une araignée s'installe.
@@ -150,7 +150,7 @@ Tout se règle en tête de `style.css` : le papier et l'encre, le pétrole (stru
 
 - **safran** : l'avancement (jauges, livres de l'étagère) et le bouton principal ;
 - **pétrole** : la structure, et les pages dans le temps (cases de la semaine, calendrier) ;
-- **vert, terre cuite, bordeaux** : les états (dans les temps, en attente, en retard), toujours accompagnés d'une icône et de mots.
+- **vert, terre cuite, bordeaux** : les états (dans les temps, en attente, date passée), toujours accompagnés d'une icône et de mots.
 
 Trois règles gardent l'écran simple : une information n'apparaît qu'une fois, ce qui sert rarement est replié ou dans le menu, et l'on sépare par de l'espace et des traits fins plutôt que par des ombres, des pastilles ou des fonds de couleur. Les tailles de texte (`--f-xs` à `--f-xl`), les arrondis (`--r-sm`, `--r`, `--r-lg`) et l'ombre unique (`--shadow`) sont aussi en tête du fichier : on s'en sert, on n'en invente pas.
 
@@ -253,23 +253,24 @@ Limites connues : entre deux relectures complètes, le chiffre affiché est une 
 
 ### Le pronostic : « à ce rythme, dernière page le… »
 
-**Pas de verdict sans recul.** Il faut quatre semaines de suivi, ou deux avec au moins quatre pages, ou une rédaction commencée depuis deux semaines avec des pages déjà écrites, pour que le Journal parle de « votre rythme » et le compare à la date du rendu. Avant, il dit ce qu'il faut viser : le rythme à tenir et la date de la dernière page. Trois pages écrites le premier soir n'annoncent pas « 12 mois de retard ».
+**Pas de verdict sans recul.** Il faut avoir vu une semaine entière et la moitié d'une autre, hors pauses, ou une rédaction commencée depuis deux semaines avec des pages déjà écrites, pour que le Journal parle de « votre rythme » et annonce une date. Avant, il dit ce qu'il faut viser, le rythme à tenir et la date de la dernière page, et quel jour votre rythme à vous s'affichera.
 
-**Le temps de relire** (`proofDays`) est gardé entre la dernière page et le rendu : un cinquième du temps qui restait le jour où la date a été donnée (`dueFrom`), sans dépasser trois semaines pour une thèse ou un livre, deux pour un mémoire, une pour un rapport ou un dossier. Il se règle dans « Finir à temps ». Le rythme à tenir en tient compte ; le retard et l'avance, eux, sont l'écart entre les deux dates que l'on lit à l'écran, la dernière page et le rendu.
+**Le temps de relire** (`proofDays`) est gardé entre la dernière page et le rendu : un cinquième du temps qui restait le jour où la date a été donnée (`dueFrom`), sans dépasser trois semaines pour une thèse ou un livre, deux pour un mémoire, une pour un rapport ou un dossier. Il se règle dans « Finir à temps ». Le rythme à tenir en tient compte ; l'avance, elle, est l'écart entre les deux dates que l'on lit à l'écran, la dernière page et le rendu.
 
 **Les pages par jour d'écriture** (`dueShare`, `duePlan`) : les pages qui restent, partagées entre les jours d'écriture qui restent, sans les pauses et avec les jours ajoutés un par un (`extraDays`). La part se compte sur ce qui restait le lundi : le même nombre jusqu'au dimanche, sans rien de plus à rattraper après une journée creuse. La dernière semaine, elle se refait chaque matin. Elle s'arrondit au dixième, le même chiffre partout ; en dessous d'une demi-page par jour, l'objectif est d'une demi-page, moins souvent.
 
 **Trois façons d'y arriver** (`waysOut`) : quand la date demande plus que ce que l'on écrit, garder la date, rendre plus tard ou viser moins de pages, chaque fois avec les pages par semaine que cela demande vraiment. Elles se trouvent dans « Finir à temps », jamais sur le tableau de bord. Rien n'est pris sans un geste, tout s'annule.
 
-**Le rythme** (`pace`). Sur des rédactions simulées (irrégulières, avec semaines blanches, accélérations et changements de régime), une simple moyenne des quatre dernières semaines est ce qui prédit le moins bien, et ce qui fait le plus bouger la date d'un jour à l'autre. Le Journal prend donc :
+**Le rythme** (`pace`) est la moyenne des douze dernières semaines finies, du lundi au dimanche : les barres que l'on voit sous « Détail » et dans « Mon bilan ». Chacun peut refaire le compte.
 
-- une moyenne où chaque jour pèse moitié moins que huit semaines plus tard : les dernières semaines comptent le plus, les anciennes s'effacent en douceur ;
-- sans les périodes sans rédaction, qui ne comptent ni en pages ni en jours et repoussent la fin d'autant ;
-- une semaine partagée entre ses jours d'écriture : qui n'écrit que le samedi a le même rythme le vendredi et le dimanche ;
-- avec, pour point de départ, le rythme d'avant le suivi (pages déjà écrites depuis la date de début), qui s'efface à mesure que le suivi prend le relais ;
-- et une mémoire qui s'allonge quand on écrit peu (jusqu'à trente-deux semaines de demi-vie, pour garder une trentaine de pages en mémoire) : chez qui écrit moins d'une page par semaine, une seule page déplaçait sinon la date de plusieurs mois. Sur les mêmes simulations, les à-coups de la date sont divisés par deux sans perte de justesse.
+- Il se refait le lundi. Il ne baisse pas parce qu'on est mardi et qu'on n'a rien écrit ; la semaine en cours compte dès qu'elle le relève.
+- Quand ces douze semaines contiennent moins de douze pages, on remonte plus loin, jusqu'à vingt-six : une seule page ne doit pas déplacer la fin de plusieurs mois.
+- Les périodes sans rédaction ne comptent ni en pages ni en jours, et une semaine se mesure à ses jours d'écriture : qui n'écrit que le samedi, et s'absente du lundi au vendredi, n'a rien manqué.
+- Les pages écrites avant le suivi ne gonflent jamais ce rythme. Elles servent en attendant, quand on sait depuis quand on écrit.
 
-Le rythme affiché est celui-là, en pages par semaine ; la tendance le compare à ce qu'il était quatre semaines plus tôt (à partir de six semaines de suivi). « Ce que rapporte une page » est l'écart entre la date affichée et celle qu'on aurait avec une page de plus, ou sans les pages du jour : c'est exactement ce dont la date bouge à l'écran. Tant que le rythme repose sur peu de pages (moins de quatre semaines de suivi ou d'une douzaine de pages en mémoire), ce gain n'est pas chiffré. « Détail » le dit en clair, avec une marge d'un tiers de l'horizon : sur les simulations, la moitié des fins réelles tombent à moins de cette distance de la date annoncée.
+Sur deux cent dix rédactions simulées (irrégulières, avec pannes, reprises et sprints), cette moyenne prédit la fin presque aussi bien que le calcul pondéré qu'elle remplace (36 % d'écart médian contre 33 %), et le mois affiché change deux fois et demie moins souvent. À moins de soixante jours, la fin se donne au jour près. Au-delà, elle se donne au mois, avec sa marge (`END_MARGIN`) : un peu moins de la moitié des fins simulées tombent dans cet intervalle, et l'écran le dit (« à 6 mois près »).
+
+« Ce que rapporte une page » est l'écart entre la date calculée et celle qu'on aurait avec une page de plus, ou sans les pages du jour. Tant que le rythme repose sur peu de semaines ou peu de pages (`steadyPace`), ce gain n'est pas chiffré. La tendance compare le rythme à ce qu'il était quatre semaines plus tôt.
 
 ### Les phrases
 
