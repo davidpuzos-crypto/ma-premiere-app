@@ -218,7 +218,7 @@ export function createEnsemble(ctx) {
   function openEyes() {
     if (!canSee) return Promise.resolve(null);
     loading = loading || import('./cameras.js').then(m => {
-      cams = cams || m.createCameras({ social, ui, me: ctx.me, admin: ctx.admin, room: roomNow, showing, back, who: ctx.who, need: ctx.need, names, face: ctx.face, isMuted: ctx.isMuted, mute: ctx.mute, unmute: ctx.unmute, report: ctx.report, get: ctx.get, set: ctx.set });
+      cams = cams || m.createCameras({ social, ui, me: ctx.me, admin: ctx.admin, room: roomNow, showing, back, who: ctx.who, need: ctx.need, names, face: ctx.face, isMuted: ctx.isMuted, mute: ctx.mute, unmute: ctx.unmute, report: ctx.report, token: ctx.token, get: ctx.get, set: ctx.set });
       cams.tick();
       return cams;
     }).catch(e => { warn(e); return null; });          // hors ligne : on réessaie à la prochaine ouverture du salon

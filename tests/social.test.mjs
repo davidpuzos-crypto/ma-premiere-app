@@ -431,7 +431,7 @@ console.log('\nSe voir travailler');
   assert.deepEqual(await S.carol.oldWord(), { p: old, c: there }, 'une réponse supprimée ne compte plus');
   step('la preuve : un message à soi d\'il y a vingt-quatre heures, une publication ou une réponse');
 
-  const room = await put('erin', 0.2, { tag: 'seance', t: 'Un salon.' });
+  const room = await put('erin', 0.2, { tag: 'seance', t: 'Un salon.', r: { carol: 'c', dave: 'c' } });      // Carol et Dave y sont entrés
   const seen = {}, mails = { carol: [], dave: [] };
   const stops = ['carol', 'dave', 'erin'].map(who => S[who].watchCams(room, { cams: l => { seen[who] = l; }, error: e => { seen[who] = e.code; } }));
   await wait('la liste vide', () => seen.erin && !seen.erin.length);
@@ -454,13 +454,17 @@ console.log('\nSe voir travailler');
   assert.equal((await admin(a => F.getDocs(F.collection(a, `posts/${room}/cams/carol/mail`)))).size, 0);
   step('deux cartes, une offre, une réponse : chaque message est lu, puis effacé');
 
-  assert.equal(await code(box.carol.drop('dave', 'dave0001')), 'permission-denied', 'il vient d\'arriver');
-  await admin(a => F.updateDoc(F.doc(a, `posts/${room}/cams/dave`), { at: F.Timestamp.fromMillis(Date.now() - 30000) }));
+  assert.equal(await code(box.carol.drop('dave', 'dave0001')), 'permission-denied', 'personne ne l\'a appelé');
+  await box.carol.send('dave', 'o', { s: 'offre', n: 'caro0001', m: 'dave0001', k: 2 });
+  assert.equal(await code(box.carol.drop('dave', 'dave0001')), 'permission-denied', 'l\'appel vient de partir');
+  await admin(a => F.updateDoc(F.doc(a, `posts/${room}/cams/dave/mail/carol_o`), { at: F.Timestamp.fromMillis(Date.now() - 11000) }));
   assert.equal(await code(box.carol.drop('dave', 'uneautre')), 'social/gone', 'sa caméra rallumée n\'est plus la même : on n\'y touche pas');
   await box.carol.drop('dave', 'dave0001');
   await wait('Dave retiré', () => seen.dave.length === 1);
   assert.equal(await code(box.carol.drop('dave', 'dave0001')), 'social/gone');
-  step('qui ne répond plus se retire au bout de vingt secondes, et seulement la caméra que l\'on a appelée');
+  await S.dave.tidyCam(room, 'dave0001');
+  assert.equal((await admin(a => F.getDocs(F.collection(a, `posts/${room}/cams/dave/mail`)))).size, 0, 'au retour, sa boîte se vide, même si quelqu\'un a déjà retiré sa carte');
+  step('qui ne répond plus se retire quand un appel attend depuis dix secondes, et seulement la caméra que l\'on a appelée');
 
   await box.dave.enter('dave0002');
   await box.dave.send('carol', 'o', { s: 'offre', n: 'dave0002', m: 'caro0001', k: 1 });
@@ -469,10 +473,27 @@ console.log('\nSe voir travailler');
   await S.carol.tidyCam(room, 'caro0001');
   await wait('rangé', () => seen.erin.length === 1);
   assert.equal((await admin(a => F.getDocs(F.collection(a, `posts/${room}/cams/carol/mail`)))).size, 0, 'le courrier resté là part avec');
+  await box.carol.enter('caro0009');
+  await box.dave.send('carol', 'o', { s: 'offre', n: 'dave0002', m: 'caro0009', k: 2 });
+  await S.dave.tidyCam(room, 'dave0002', ['carol', 'nimportequoi/x']);
+  assert.equal((await admin(a => F.getDocs(F.collection(a, `posts/${room}/cams/carol/mail`)))).size, 0, 'ce que j\'avais écrit aux autres part aussi');
+  await wait('Dave rangé', () => seen.dave.length === 1);
+  await box.dave.enter('dave0003');
+  await wait('Dave revenu', () => seen.dave.length === 2);
+  assert.equal(await S.dave.camBarred(room), false);
   await S.erin.cutCam(room, 'dave');
-  await wait('la modération coupe', () => !seen.dave.length);
+  await wait('la modération coupe', () => seen.dave.length === 1);
+  assert.equal(await S.dave.camBarred(room), true);
+  assert.equal(await code(box.dave.enter('dave0004')), 'permission-denied', 'il ne la rallume pas dans ce salon');
+  await box.dave.leave();                                             // sans erreur : la marque reste, son courrier s'en va
+  assert.equal(await S.dave.camBarred(room), true);
   assert.equal(await code(S.frank.cutCam(room, 'dave')), 'permission-denied');
-  step('après une page fermée d\'un coup, on range la sienne ; la modération coupe celle des autres');
+  await S.erin.uncutCam(room, 'dave');
+  await box.dave.enter('dave0005');
+  await S.erin.cutCams('dave');
+  await wait('exclu : éteinte dans tous les salons en cours', () => seen.dave.length === 1);
+  await box.carol.leave();
+  step('après une page fermée d\'un coup, on range la sienne et ce que l\'on a écrit ; la modération coupe celle des autres, pour de bon');
 
   await admin(a => F.setDoc(F.doc(a, 'config/nocams'), {}));
   const shut = [];

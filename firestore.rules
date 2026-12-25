@@ -243,7 +243,8 @@ service cloud.firestore {
       // Un salon est une publication « Séance ». Le plus long dure deux heures, et s'ouvre dix minutes avant.
       function isOpenRoom() {
         let room = get(/databases/$(database)/documents/posts/$(post)).data;
-        return room.tag == 'seance' && room.at > request.time - duration.value(3, 'h');
+        return room.tag == 'seance' && room.at > request.time - duration.value(3, 'h')
+          && (room.uid == request.auth.uid || room.r.get(request.auth.uid, '') == 'c');      // j'y suis
       }
       function okId(id) { return id is string && id.matches('^[0-9]{13}-[a-z0-9]{8}$'); }
       function okSession(n) { return n is string && n.matches('^[a-z0-9]{8}$'); }
@@ -264,19 +265,28 @@ service cloud.firestore {
       match /cams/{uid} {
         allow get: if isMember() && camsOpen();
         allow list: if isMember() && camsOpen() && request.query.limit <= 8;
-        allow create, update: if isMe(uid) && okCam(request.resource.data) && isMember() && camsOpen()
-          && isOpenRoom() && isMyOldWord(request.resource.data);
+        // La modération coupe une caméra en mettant une marque à la place de la carte ({ off: true }) : la personne ne la
+        // rallume pas dans ce salon. Seule la modération retire cette marque.
+        function isMark() { return resource != null && 'off' in resource.data; }
+        allow create, update: if (isMe(uid) && !isMark() && okCam(request.resource.data) && isMember() && camsOpen()
+            && isOpenRoom() && isMyOldWord(request.resource.data))
+          || (isAdmin() && request.resource.data == { 'off': true });
         // Couper : soi-même, ou la modération. Une page fermée d'un coup laisse sa carte derrière elle : une
-        // personne présente la retire, jamais dans les vingt secondes qui suivent une arrivée.
-        allow delete: if isMe(uid) || isAdmin()
-          || (signedIn() && exists(camPath(request.auth.uid)) && request.time > resource.data.at + duration.value(20, 's'));
+        // personne présente la retire, si son appel attend dans cette boîte depuis dix secondes. Une page ouverte
+        // lit son courrier aussitôt : on ne retire donc la carte de personne qui soit là.
+        allow delete: if (isMe(uid) && !isMark()) || isAdmin()
+          || (isMember() && exists(camPath(request.auth.uid))
+            && get(/databases/$(database)/documents/posts/$(post)/cams/$(uid)/mail/$(request.auth.uid + '_o')).data.at < request.time - duration.value(10, 's'));
 
         // Le courrier : d'une personne présente à une autre. Seul son destinataire le lit, et il l'efface aussitôt.
+        // Un message ne se réécrit pas plus d'une fois toutes les trois secondes.
         match /mail/{id} {
           function isFromMe() { return signedIn() && id in [request.auth.uid + '_o', request.auth.uid + '_a']; }
           allow get, list: if isMe(uid);
-          allow create, update: if isFromMe() && uid != request.auth.uid
-            && request.resource.data.keys().hasOnly(['s', 'n', 'm', 'k']) && request.resource.data.keys().hasAll(['s', 'n', 'm', 'k'])
+          allow create, update: if isFromMe() && uid != request.auth.uid && isMember() && camsOpen()
+            && request.resource.data.keys().hasOnly(['s', 'n', 'm', 'k', 'at']) && request.resource.data.keys().hasAll(['s', 'n', 'm', 'k', 'at'])
+            && request.resource.data.at == request.time
+            && (resource == null || resource.data.at < request.time - duration.value(3, 's'))
             && request.resource.data.s is string && request.resource.data.s.size() <= 20000
             && okSession(request.resource.data.n) && okSession(request.resource.data.m)
             && request.resource.data.k is int && request.resource.data.k >= 0 && request.resource.data.k <= 9999

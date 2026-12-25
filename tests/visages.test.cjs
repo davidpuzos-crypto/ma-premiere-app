@@ -22,7 +22,11 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>Essai</title><script t
 import { createVisages, openCamera } from '/visages.js';
 const me = new URLSearchParams(location.search).get('me');
 const T = window.T = { pcs: [], cuts: [], asked: [], masked: new Set(), mail: null };
-class RTC extends RTCPeerConnection { constructor(c) { super(c); T.pcs.push(this); } }
+// T.blind : cette personne a modifié son navigateur, elle regarde sans envoyer son image
+class RTC extends RTCPeerConnection {
+  constructor(c) { super(c); T.pcs.push(this); }
+  addTrack(t, s) { return T.blind ? this.addTransceiver('video', { direction: 'recvonly' }).sender : super.addTrack(t, s); }
+}
 // Pendant qu'un réglage du débit se pose, le navigateur refuse le suivant. Cet instant est bref : ici, il dure, et ne se rate plus
 const setP = RTCRtpSender.prototype.setParameters, busy = new WeakSet();
 RTCRtpSender.prototype.setParameters = async function (p) {
@@ -288,6 +292,27 @@ test('Ne plus voir quelqu\'un : tout de suite, dans les deux sens, sans que rien
   await R.on('tom');
   await R.until('tom', 'lea fail, zoe live');
   assert.equal(await R.see('lea'), live('zoe'));
+  await R.ctx.close();
+});
+
+test('Qui n\'envoie pas son image n\'en reçoit aucune, qu\'il appelle ou qu\'il réponde ; un message déjà lu ne traîne pas dans la boîte', async () => {
+  const R = await room();
+  await R.join('lea', 'tom', 'zoe');
+  await R.pages.get('tom').evaluate(() => { window.T.blind = true; });
+  const got = me => R.pages.get(me).evaluate(() => window.T.pcs.filter(p => p.connectionState === 'connected').length);
+  await R.on('lea'); await R.on('tom');                 // le dernier arrivé appelle
+  await R.until('lea', 'tom fail', 20000); await R.until('tom', 'lea fail', 20000);
+  assert.deepEqual([await got('lea'), await got('tom')], [0, 0]);
+  await R.on('zoe');                                    // cette fois, c'est lui qui répond ; les deux autres se voient
+  await R.until('zoe', 'lea live, tom fail', 20000); await R.until('lea', 'tom fail, zoe live');
+  assert.equal(await got('tom'), 0);
+  // Le même message, encore et encore : il s'efface à chaque fois. S'il restait, Léa passerait pour absente et l'on pourrait retirer sa carte
+  for (let i = 0; i < 3; i++) {
+    await R.pages.get('tom').evaluate(([n, m]) => window.base('send', { me: 'tom', uid: 'lea', kind: 'o', s: 'illisible', n, m, k: 99 }), [R.cards.tom.n, R.cards.lea.n]);
+    await sleep(200);
+    assert.deepEqual(Object.keys(R.mail.lea || {}), [], `envoi ${i + 1}`);
+  }
+  assert.equal(await R.see('lea'), 'tom fail, zoe live');
   await R.ctx.close();
 });
 

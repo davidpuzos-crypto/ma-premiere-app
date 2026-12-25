@@ -326,7 +326,7 @@ Jamais : le nom, l'adresse email, le titre du travail, le plan, les textes, les 
 
 - **Pour publier** : une fiche, la charte acceptée et l'âge confirmé (15 ans ou plus). Les règles le vérifient, pas seulement l'interface.
 - **Contre les abus** : trente secondes entre deux publications, cinq entre deux réponses, vingt publications et cent cinquante réponses par jour et par personne, cent réponses par publication.
-- **Pour allumer sa caméra dans un salon** : être membre, déclarer 18 ans ou plus, et avoir dans la promo un message à soi vieux d'au moins vingt-quatre heures (la carte en porte l'identifiant, les règles vont le lire). Le salon doit être ouvert depuis moins de trois heures. L'image ne passe jamais par la base.
+- **Pour allumer sa caméra dans un salon** : être membre, déclarer 18 ans ou plus, et avoir dans la promo un message à soi vieux d'au moins vingt-quatre heures (la carte en porte l'identifiant, les règles vont le lire). Il faut aussi être entré dans le salon, ouvert depuis moins de trois heures. L'image ne passe jamais par la base. Qui n'envoie pas la sienne n'en reçoit aucune : l'application refuse de se relier. Personne ne peut empêcher, en revanche, une image noire ou une capture d'écran.
 - **En partant** : quitter la promo ou supprimer son compte retire la fiche, les publications, les réponses, les réactions et les abonnements.
 
 ### Modérer
@@ -336,6 +336,7 @@ Le compte inscrit dans `admins` voit un bouton « Modération » dans la promo :
 - **Signalements** : collection `reports` (auteur du signalement, compte visé, texte signalé, raison).
 - **Retirer une fiche** : supprimer le document `profiles/{identifiant}`.
 - **Exclure quelqu'un** : créer un document dans la collection `banned`, avec pour identifiant celui du compte, puis supprimer la fiche. La personne garde son journal privé mais ne peut plus rien publier. Pour la réintégrer, supprimer ce document.
+- **Couper la caméra de quelqu'un** : dans le salon, « Modérer » (sans avoir à se montrer), ou un toucher sur son image. La personne ne peut pas la rallumer dans ce salon ; « Annuler » le lui permet de nouveau. Exclure quelqu'un de la promo coupe sa caméra dans tous les salons en cours.
 - **Couper toutes les caméras** : créer la collection `config` et y ajouter un document dont l'identifiant est `nocams`. Il peut rester vide. Plus personne ne peut allumer sa caméra, et la ligne disparaît des salons à leur prochaine ouverture ; une caméra déjà allumée s'arrête au plus tard à la fin de son salon. Pour les rouvrir, supprimer ce document.
 
 ## Données (Firestore)
@@ -353,8 +354,8 @@ Le compte inscrit dans `admins` voit un bouton « Modération » dans la promo :
 | `profiles/{uid}/meta/rate` | Le compteur de rythme, contre les abus | la personne | la personne |
 | `posts/{id}` | Une publication du fil : texte, étiquette, avancée jointe, réactions, nombre de réponses | personnes connectées | son auteur·e ; chaque membre pour sa propre réaction |
 | `posts/{id}/comments/{cid}` | Une réponse | personnes connectées | son auteur·e |
-| `posts/{id}/cams/{uid}` | Dans un salon, qui a sa caméra allumée : depuis quand, un numéro de séance, les 18 ans déclarés, l'identifiant du message qui prouve l'ancienneté | les membres | la personne ; retiré aussi par la modération, ou par une personne présente si la page s'est fermée d'un coup |
-| `posts/{id}/cams/{uid}/mail/{de}_{o ou a}` | De quoi relier deux appareils, dont leur adresse IP. Effacé dès qu'il est lu | la personne à qui il est écrit | une personne présente, caméra allumée |
+| `posts/{id}/cams/{uid}` | Dans un salon, qui a sa caméra allumée : depuis quand, un numéro de séance, les 18 ans déclarés, l'identifiant du message qui prouve l'ancienneté. Ou seulement `off`, quand la modération a coupé cette caméra | les membres | la personne, entrée dans le salon ; la modération. Retiré aussi par une personne présente dont l'appel attend depuis dix secondes : la page s'est fermée d'un coup |
+| `posts/{id}/cams/{uid}/mail/{de}_{o ou a}` | De quoi relier deux appareils, dont leur adresse IP. Effacé dès qu'il est lu ; après une page fermée d'un coup, à la visite suivante de l'une des deux personnes | la personne à qui il est écrit | une personne présente, caméra allumée |
 | `reports/{id}` | Un signalement | la modération | personnes connectées |
 | `config/nocams` | S'il existe, les caméras des salons sont fermées pour tout le monde | personne (les règles seules le regardent) | personne (console seulement) |
 | `admins/{uid}` | Les comptes qui modèrent | soi-même (savoir si l'on en est) | personne (console seulement) |
@@ -398,7 +399,7 @@ Deux cent cinquante-huit scénarios dans un vrai navigateur (Playwright) : inscr
 node tests/visages.test.cjs
 ```
 
-Le moteur des caméras (`visages.js`) dans un vrai Chromium, avec une caméra factice et de vraies liaisons d'une page à l'autre : se voir à deux et à six, ce que cela coûte à la base, une page fermée d'un coup, deux réseaux qui ne se laissent pas relier, une coupure, une personne masquée, une caméra coupée par la modération ou par l'appareil. Trois minutes. Il faut le Chromium complet (`npx playwright install chromium`) : la version allégée n'ouvre pas de caméra.
+Le moteur des caméras (`visages.js`) dans un vrai Chromium, avec une caméra factice et de vraies liaisons d'une page à l'autre : se voir à deux et à six, ce que cela coûte à la base, une page fermée d'un coup, deux réseaux qui ne se laissent pas relier, une coupure, une personne masquée, une personne qui regarde sans se montrer, une caméra coupée par la modération ou par l'appareil. Trois minutes. Il faut le Chromium complet (`npx playwright install chromium`) : la version allégée n'ouvre pas de caméra.
 
 Les documents de `tests/fixtures` ont une mise en page de thèse (Times New Roman 12, interligne 1,5) ; le nombre de pages attendu dans les tests est celui que LibreOffice leur donne.
 
