@@ -1,0 +1,308 @@
+/* ============================================================
+   PARTAGE — un projet de groupe, vu d'un appareil : ce que l'écran montre, ce que le groupe sait, et le chemin de l'un à l'autre
+
+   Pour chaque groupe dont la personne fait partie, on suit deux documents (commun.js) :
+     • celui du groupe, commun à tous (la forme est dans groupes.js) ;
+     • le sien, privé : sa place, et ce qui dans ce projet n'est qu'à elle (son journal, son objectif du jour…).
+   Ouvert, le groupe se lit et se modifie comme un projet ordinaire : app.js travaille sur « state ». Ici, on tient trois choses :
+       base   le dernier document reçu, avec ce qu'on vient d'envoyer
+       last   ce que l'écran a de commun, tel qu'on l'a montré ou envoyé la dernière fois
+       held   un document arrivé pendant une saisie : il attend que la main se lève
+   À l'arrivée d'un document, ses changements se fondent avec ceux d'ici (merge) ; à l'enregistrement, seul ce qui a changé ici part
+   (changes). Rien n'est jamais remplacé en bloc : deux personnes peuvent travailler au même moment, et l'une d'elles hors connexion.
+
+   Aucun accès à la page : ctx, donné par app.js, dit quel état est à l'écran et prévient quand il faut redessiner.
+============================================================ */
+import { VERSION, cleanShared, teamFrom, toShared, fromShared, changes, applied, merge, revert, same, inviteOf, cardOf, newsOf, sameName, placesOf } from './groupes.js';
+
+/** Ce qui, dans un projet de groupe, n'est qu'à la personne : rangé dans son document privé. */
+const OWN = ['dailyGoal', 'meetWeeks', 'rework', 'cuts', 'journal', 'syncLog', 'report', 'milestones'];
+const TABLES = ['rework', 'cuts', 'journal', 'shut'];       // une ligne par jour : deux appareils de la même personne n'écrasent pas leurs journées
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const plain = v => JSON.parse(JSON.stringify(v === undefined ? null : v));
+
+/** Un identifiant de groupe : « g » et dix-neuf signes. Ceux des projets commencent par une date et sont plus courts. */
+export const isGroupId = id => typeof id === 'string' && /^g[a-z0-9]{19}$/.test(id);
+
+function ownOf(state) {
+  const out = {};
+  for (const k of OWN) if (state[k] !== undefined) out[k] = plain(state[k]);
+  out.shut = Object.fromEntries(state.chapters.filter(c => c.expanded === false).map(c => [c.id, true]));
+  return out;
+}
+/** Ce qui a changé dans le document privé, champ par champ. */
+function ownChanges(was, now) {
+  const ops = [];
+  for (const k of Object.keys(now)) {
+    if (same(was[k], now[k])) continue;
+    if (!TABLES.includes(k) || !isObj(was[k])) { ops.push({ path: [k], op: 'set', v: now[k] }); continue; }
+    for (const d of new Set([...Object.keys(was[k]), ...Object.keys(now[k])])) {
+      if (now[k][d] === undefined) ops.push({ path: [k, d], op: 'del' });
+      else if (!same(was[k][d], now[k][d])) ops.push({ path: [k, d], op: 'set', v: now[k][d] });
+    }
+  }
+  return ops;
+}
+
+/**
+ * ctx : open(id) l'état à l'écran si ce groupe est ouvert, sinon null ; flat() ce même état prêt à être relu ; busy() une saisie est en cours ;
+ *       today() ; changed(id) à redessiner ; list() la liste des groupes a changé ; lost(id, why, title) on ne lit plus ce groupe ;
+ *       refused(id, why) la base n'a pas voulu d'un changement.
+ */
+export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, ms) }) {
+  const all = new Map();
+  let stopMine = null;
+  let listed = false;                  // la liste de mes groupes est connue du serveur
+  let ready = null;                    // true, false (règles pas posées), null : on ne sait pas encore
+  let marks = [];
+  let waiting = [];
+
+  /** Ce que l'écran a de commun, en copie : l'application modifie son état sur place, ce qu'on garde ici ne doit pas bouger avec lui. */
+  const sharedOf = (s, st) => plain(toShared(st, s.me, s.last, ctx.today()));
+
+  const has = id => all.has(id) && !!all.get(id).last;
+  const ids = () => [...all.values()].filter(s => s.last).sort((a, b) => ((a.own.at || '') < (b.own.at || '') ? -1 : 1)).map(s => s.id);
+  const team = id => (all.has(id) ? all.get(id).team : null);
+
+  /* ---- Suivre ---- */
+  function start() {
+    stop();
+    commun.probe().then(ok => { ready = ok; if (ok) ctx.list(); }, () => {});
+    try {
+      stopMine = commun.watchMine((list, meta) => {
+        const here = new Set(list.map(x => x.id));
+        for (const { id, own } of list) {
+          const s = all.get(id);
+          if (!s || s.me !== own.p) { if (s) s.stop(); listen(id, own); } else mineCame(s, own);
+        }
+        for (const s of [...all.values()]) if (!here.has(s.id) && !meta.cache) drop(s.id);
+        if (!meta.cache) listed = true;
+        settle();
+      }, why => { listed = true; settle(); if (why !== 'denied') console.warn('Groupes :', why); });
+    } catch (e) { listed = true; settle(); }
+  }
+  function stop() {
+    if (stopMine) stopMine();
+    stopMine = null;
+    for (const s of all.values()) s.stop();
+    all.clear();
+    marks = [];
+    listed = false;
+    settle(true);
+  }
+  function listen(id, own) {
+    const s = { id, me: own.p, own, team: null, base: null, last: null, held: null, news: [], inv: '', stop: () => {}, why: '' };
+    all.set(id, s);
+    const again = n => {
+      s.stop = commun.watch(id, s.me, {
+        data: (raw, meta) => { s.why = ''; s.cache = meta.cache; n = 0; took(s, raw); },
+        lost: why => {
+          s.why = why;
+          if (why === 'denied' && n < 4) { later(() => { if (all.get(id) === s) again(n + 1); }, 1500 * 3 ** n); if (n) return; }
+          if (why === 'gone' || why === 'removed') all.delete(id);
+          settle();
+          ctx.lost(id, why, s.last ? s.last.documentTitle : '');
+        },
+      });
+    };
+    again(0);
+  }
+  function drop(id) {
+    const s = all.get(id);
+    if (!s) return;
+    s.stop();
+    all.delete(id);
+    ctx.lost(id, 'left', '');
+  }
+
+  /** Un document arrive. À l'écran et en pleine saisie, il attend (flush). */
+  function took(s, raw) {
+    const st = ctx.open(s.id);
+    if (s.counting || (st && s.base && ctx.busy())) { s.held = raw; return; }
+    s.held = null;
+    const first = !s.base;
+    const mine = st && !first ? sharedOf(s, st) : s.last;
+    if (st && !first) for (const m of marks) if (!m.after && m.group === s.id) { if (m.hot) m.after = mine; else m.before = merge(s.base, m.before, raw); }   // ce qui arrive n'est pas mon geste
+    const next = first ? cleanShared(raw) : merge(s.base, mine, raw);
+    const crew = teamFrom(raw, s.id);
+    const still = !first && same(next, mine) && same(crew, s.team);
+    s.base = raw;
+    s.last = next;
+    s.team = crew;
+    if (first) visit(s);
+    if (!still) ctx.changed(s.id, first);
+    settle();
+  }
+  function flush() { for (const s of all.values()) if (s.held && !s.counting && !ctx.busy()) took(s, s.held); }
+
+  /** Mon document privé, changé ailleurs (mon autre appareil). */
+  function mineCame(s, own) {
+    if (same(own, s.own)) return;
+    const was = s.own;
+    s.own = own;
+    const keys = [...OWN, 'shut'];
+    if (s.last && keys.some(k => !same(was[k], own[k]))) ctx.changed(s.id, false, own);
+  }
+
+  /** Attendre qu'un groupe soit lisible : true dès qu'il l'est, false s'il ne vient pas. */
+  function settled(id, ms = 7000) {
+    if (has(id)) return Promise.resolve(true);
+    return new Promise(done => {
+      const w = { id, done: v => { waiting = waiting.filter(x => x !== w); done(v); } };
+      waiting.push(w);
+      later(() => w.done(has(id)), ms);
+    });
+  }
+  function settle(over = false) {
+    for (const w of [...waiting]) if (over || has(w.id)) w.done(has(w.id)); else if (listed && !all.has(w.id)) w.done(false);
+  }
+
+  /* ---- Lire ---- */
+  /** Les données d'un groupe, réunies avec celles de la personne : ce que normalizeState lit comme un projet ordinaire. */
+  function raw(id, common) {
+    const s = all.get(id);
+    const { shut } = s.own;
+    const own = Object.fromEntries(OWN.filter(k => s.own[k] !== undefined).map(k => [k, s.own[k]]));
+    const st = { chapters: Object.keys(shut || {}).map(c => ({ id: c, expanded: false })), writer: common.writer };
+    return { ...common, ...own, ...shown(s, st) };
+  }
+  const shown = (s, st) => { const x = fromShared(plain(s.last), st, s.me); return { ...x, group: { ...x.group, ...s.team } }; };
+  /** Le même, quand il est à l'écran : ce qui n'est qu'à la personne ne bouge pas. own : son document privé, s'il vient de changer ailleurs. */
+  const live = (id, state, flat, own = null) => ({ ...flat, ...(own ? Object.fromEntries(OWN.filter(k => own[k] !== undefined).map(k => [k, own[k]])) : {}), ...shown(all.get(id), state) });
+
+  /* ---- Enregistrer ---- */
+  /** Envoie ce qui a changé ici. Renvoie faux si rien n'est parti. */
+  function save(id) {
+    const s = all.get(id);
+    const st = ctx.open(id);
+    if (!s || !st || !s.base) return false;
+    if (s.counting) { s.again = true; return true; }
+    const own = ownOf(st);
+    const mineOps = ownChanges(s.own, own);
+    if (mineOps.length) {
+      s.own = { ...s.own, ...own };
+      commun.sendOwn(id, mineOps).catch(e => { if (e.why !== 'offline') console.error('Groupe, partie privée :', e); });
+    }
+    if (s.team.v > VERSION) { ctx.refused(id, 'newer'); return false; }
+    const mine = sharedOf(s, st);
+    const ops = changes(s.base, mine);
+    s.last = mine;
+    if (!ops.length) return mineOps.length > 0;
+    s.base = applied(s.base, ops);
+    commun.send(id, ops).catch(e => { console.error('Groupe :', e); if (e.why !== 'offline') ctx.refused(id, e.why); });
+    keepOut(s);
+    return true;
+  }
+  /** D'autres changements que ceux du plan (qui mène, une demande…). */
+  function push(id, ops) {
+    const s = all.get(id);
+    s.base = applied(s.base, ops);
+    return commun.send(id, ops);
+  }
+
+  /**
+   * Une relecture du document commun : elle ne compte que si personne d'autre ne l'a relu depuis qu'elle a commencé. was : ce que le groupe
+   * savait de ce document au départ (seen). Appelé à la place de save. Rend 'ok', 'other', ou 'offline'.
+   */
+  const seen = (id, key) => { const s = all.get(id); return s && s.base && s.base.docFiles ? plain(s.base.docFiles[key]) : null; };
+  async function count(id, key, was) {
+    const s = all.get(id);
+    const mine = sharedOf(s, ctx.open(id));
+    const ops = changes(s.base, mine);
+    if (!ops.length) return 'ok';
+    for (const x of marks) if (!x.after && x.group === id) x.after = mine;      // « Annuler » ne défera que cette lecture, pas ce qui se note pendant qu'elle part
+    s.counting = true;                 // ce qui arrive ou part pendant ce temps attend : on ne sait pas encore si cette lecture en fait partie
+    let out = 'error';
+    try { out = await commun.count(id, key, was, ops); } catch (e) { out = e.why || 'error'; }
+    s.counting = false;
+    if (out === 'ok') { s.base = applied(s.base, ops); s.last = mine; }
+    return out;
+  }
+  /** Après count, quand l'écran a été remis d'accord avec sa réponse : ce qui attendait passe. */
+  function counted(id) {
+    const s = all.get(id);
+    if (!s) return;
+    if (s.again) { s.again = false; save(id); }
+    flush();
+  }
+
+  /* ---- « Annuler » : mon geste, et lui seul ---- */
+  /** À prendre juste avant un geste. L'état d'après se note tout seul, au premier enregistrement qui suit (touched). */
+  function mark(id, flat) {
+    const s = all.get(id);
+    const m = { group: id, before: sharedOf(s, ctx.open(id)), flat, after: null };
+    marks = [...marks.filter(x => !x.after), m].slice(-6);
+    return m;
+  }
+  function touched(id) {
+    const open = marks.filter(m => !m.after && m.group === id);
+    if (!open.length) return;
+    for (const m of open) m.hot = true;
+    Promise.resolve().then(() => {
+      const st = ctx.open(id);
+      const s = all.get(id);
+      if (!st || !s) return;
+      const now = sharedOf(s, st);
+      for (const m of open) if (!m.after) m.after = now;
+    });
+  }
+  /** Défait le geste. Rend { flat, kept } : l'état à relire, et le nombre de choses que quelqu'un d'autre a changées depuis. */
+  function undo(m) {
+    const s = all.get(m.group);
+    const st = ctx.open(m.group);
+    if (!s || !st) return null;
+    const now = sharedOf(s, st);
+    const { shared, kept } = revert(m.before, m.after || now, now, s.me, ctx.today());
+    s.last = shared;
+    return { flat: live(m.group, st, JSON.parse(m.flat)), kept: kept.length };
+  }
+
+  /* ---- Ce qui se fait de temps en temps, sans qu'on le demande ---- */
+  /** Première lecture : ce que les autres ont fait depuis ma dernière visite. Une copie par jour, dans mon document : elle dit d'où l'on part. */
+  function visit(s) {
+    const c = isObj(s.own.copy) ? s.own.copy : null;
+    const today = ctx.today();
+    s.news = c ? newsOf(cleanShared(c.s), s.last, s.me, today, [c.k || {}, s.team.here]) : [];
+    s.since = c ? c.d : '';
+    if (!c || c.d !== today) {
+      s.own = { ...s.own, copy: { d: today, s: plain(s.last), k: { ...s.team.here } } };
+      later(() => { if (all.get(s.id) === s) commun.keepOwn(s.id, { copy: s.own.copy }).catch(() => {}); }, 4000);
+    }
+  }
+  /** L'invitation montre toujours le plan d'aujourd'hui : refaite vingt secondes après un changement, s'il reste une place à prendre. */
+  function keepOut(s) {
+    if (s.timer) return;
+    s.timer = later(() => { s.timer = null; if (all.get(s.id) === s) sayOut(s); }, 20000);
+  }
+  function sayOut(s, sure = false) {
+    if (!s.last || !s.team) return Promise.resolve();
+    const jobs = [];
+    if (s.team.code && (sure || placesOf(s.last.m).some(u => !s.team.here[u]))) {
+      const inv = inviteOf(s.last, s.team, s.me);
+      const key = JSON.stringify(inv);
+      if (key !== s.inv) { s.inv = key; jobs.push(commun.keepInvite(s.team.code, inv)); }
+    }
+    if (s.team.course) {
+      const card = cardOf(asState(s), s.last.help);
+      const key = JSON.stringify(card);
+      if (key !== s.card && (sure || !s.cardAt || Date.now() - s.cardAt > 3600e3)) { s.card = key; s.cardAt = Date.now(); jobs.push(commun.keepCard(s.id, s.team.course, card)); }
+    }
+    return Promise.all(jobs);
+  }
+  const asState = s => { const x = shown(s, { chapters: [], writer: {} }); return { ...x, journal: {}, writingDays: [1, 2, 3, 4, 5], pauses: [] }; };
+
+  return {
+    start, stop, flush, has, ids, team, raw, live, save, push, seen, count, counted, mark, touched, undo, settled,
+    ready: () => ready, listed: () => listed,
+    probe: () => commun.probe().then(ok => { if (ok !== null) ready = ok; return ok; }),
+    me: id => (all.has(id) ? all.get(id).me : ''),
+    why: id => (all.has(id) ? all.get(id).why : ''),
+    news: id => (all.has(id) ? all.get(id).news : []),
+    since: id => (all.has(id) ? all.get(id).since : ''),
+    quiet: id => { if (all.has(id)) all.get(id).news = []; },
+    shared: id => (all.has(id) ? all.get(id).last : null),
+    copy: id => (all.has(id) ? all.get(id).own.copy || null : null),
+    tell: id => (all.has(id) ? sayOut(all.get(id), true) : Promise.resolve()),
+    sameName,
+  };
+}

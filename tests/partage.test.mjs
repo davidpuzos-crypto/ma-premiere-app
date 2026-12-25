@@ -1,0 +1,168 @@
+// Un projet de groupe, d'un écran à l'autre (partage.js) : des appareils simulés, un serveur en mémoire, un réseau lent, des coupures.
+// Aucune donnée réelle, rien n'est envoyé nulle part.
+import assert from 'node:assert/strict';
+import { createPartage, isGroupId } from '../partage.js';
+import * as G from '../groupes.js';
+
+const T = '2026-12-28';
+const GID = 'gabcdefghij0123456789'.slice(0, 20);
+const copy = v => JSON.parse(JSON.stringify(v === undefined ? null : v));
+const tenth = v => Math.round(v * 10) / 10;
+
+/** Un serveur : chaque client a une file vers lui, une file de lui ; le temps n'avance que quand on le demande (tick). */
+function world(raw, seats, seed = 1) {
+  let x = seed * 48271 % 2147483647;
+  const rnd = n => { x = x * 48271 % 2147483647; return x % n; };
+  const w = { raw: copy(raw), own: copy(seats), clients: [], rnd };
+  w.client = u => {
+    const c = { u, up: [], down: [], online: true, view: null, own: copy(w.own[u]), cb: null, mine: null, probe: async () => true };
+    // Ce que voit l'appareil : ce que le serveur a dit en dernier, avec ce qui n'est pas encore confirmé
+    const show = () => { if (c.cb && c.view) c.cb.data(copy(c.up.filter(j => !j.tx).reduce((r, j) => G.applied(r, j.ops), c.view)), { cache: !c.online }); };
+    c.recv = () => { if (!c.online || !c.down.length) return; const m = c.down.shift(); c.view = m.raw; if (m.ack) c.up.shift(); show(); if (m.done) m.done(m.out); };
+    c.serve = () => {
+      if (!c.online) return;
+      const j = c.up.find(y => !y.sent);
+      if (!j) return;
+      j.sent = true;
+      let out = 'ok';
+      if (j.tx && !G.same((w.raw.docFiles || {})[j.key] || null, j.was || null)) out = 'other';
+      else w.raw = G.applied(w.raw, j.ops);
+      for (const d of w.clients) d.down.push({ raw: copy(w.raw), ack: d === c, done: d === c ? j.done : null, out });
+    };
+    c.commun = {
+      probe: async () => true,
+      watchMine: cb => { c.mine = cb; cb([{ id: GID, own: copy(c.own) }], { cache: false }); return () => {}; },
+      watch: (id, place, cb) => { c.cb = cb; c.view = copy(w.raw); show(); return () => { c.cb = null; }; },
+      send: (id, ops) => { c.up.push({ ops: copy(ops) }); show(); return Promise.resolve(); },
+      sendOwn: async (id, ops) => { c.own = G.applied(c.own, copy(ops)); },
+      keepOwn: async (id, o) => { c.own = { ...c.own, ...copy(o) }; },
+      count: (id, key, was, ops) => new Promise(done => { c.up.push({ tx: true, key, was: copy(was), ops: copy(ops), done }); }),
+      keepInvite: async (code, inv) => { w.invite = copy(inv); }, keepCard: async () => {},
+    };
+    w.clients.push(c);
+    return c;
+  };
+  return w;
+}
+
+/** Une application réduite à l'essentiel : un état, un bouton « + », un « Annuler ». */
+function app(w, u) {
+  const c = w.client(u);
+  const a = { c, state: null, typing: false, lost: '', said: [], draws: 0 };
+  const flat = () => copy({ ...a.state, group: undefined });
+  a.p = createPartage({ commun: c.commun, later: () => 0, ctx: {
+    open: () => a.state, busy: () => a.typing, today: () => T, list() {},
+    changed(id, first, own) {
+      a.draws++;
+      a.state = first ? a.p.raw(id, { writer: {}, writingDays: [1, 2, 3, 4, 5], pauses: [], journal: {}, activity: {}, chapters: [] }) : a.p.live(id, a.state, flat(), own);
+    },
+    lost: (id, why) => { a.lost = why; }, refused: (id, why) => { a.said.push(why); },
+  } });
+  a.save = () => { a.p.touched(GID); a.p.save(GID); };
+  a.mark = () => a.p.mark(GID, JSON.stringify(flat()));
+  a.undo = m => { const r = a.p.undo(m); a.state = r.flat; a.p.save(GID); return r.kept; };
+  a.leaf = id => { const l = G.leaves(a.state.chapters).find(y => y.id === id); return l && (l.ss || l.ch); };
+  a.me = w.own[u].p;
+  a.add = (id, n) => {
+    const x = a.leaf(id);
+    x.writtenPages = tenth((x.writtenPages || 0) + n);
+    for (const [who, v] of G.credit(n, x.who || [], a.me, a.state.group.m)) {
+      if (who === a.me) a.state.activity[T] = tenth((a.state.activity[T] || 0) + v);
+      else { const d = a.state.group.days[T] || (a.state.group.days[T] = {}); d[who] = tenth((d[who] || 0) + v); }
+    }
+  };
+  a.p.start();
+  return a;
+}
+const total = a => tenth(G.leaves(a.state.chapters).reduce((s, l) => s + l.written, 0));
+const noted = a => tenth(Object.values(G.teamDays(a.state)).reduce((s, v) => s + v, 0));
+const calm = async w => { for (let i = 0; i < 400; i++) { for (const c of w.clients) { c.online = true; c.serve(); c.recv(); } await null; } };
+
+const m = {};
+let n = 0;
+const [lea, hugo, ines] = G.addPeople(m, ['Léa', 'Hugo', 'Inès'], '2026-12-20T10:00:00.000Z', () => 'p' + 'abcdefgh'[n++].repeat(8));
+const start = G.cleanShared({ documentTitle: 'Enquête', workType: 'rapport', deadline: '2027-01-29', m, p: {
+  a: { title: 'Introduction', targetPages: 2, o: 1 }, b: { title: 'Terrain', targetPages: 6, o: 2, who: { [hugo]: true } }, c: { title: 'Analyse', targetPages: 6, o: 3, who: { [ines]: true } } } });
+const seats = { lea: { p: lea, at: '1' }, hugo: { p: hugo, at: '1' }, ines: { p: ines, at: '1', journal: { '2026-12-27': [{ p: 1 }] }, shut: { a: true } } };
+const raw0 = () => ({ v: 1, by: lea, k: { [lea]: 'x', [hugo]: 'y', [ines]: 'z' }, code: 'K7MP4XQT', course: '', ...copy(start) });
+
+assert.ok(isGroupId(GID) && !isGroupId('main') && !isGroupId('m1x2y3z4a5b6'));
+{
+  const w = world(raw0(), seats);
+  const [L, H, I] = ['lea', 'hugo', 'ines'].map(u => app(w, u));
+  await null;
+  assert.deepEqual([L.state.documentTitle, L.state.group.me, L.state.group.here[hugo], I.state.chapters[0].expanded, I.state.journal['2026-12-27'].length], ['Enquête', lea, true, false, 1]);
+  assert.equal(L.p.news(GID).length, 0, 'première visite : rien de neuf');
+
+  // Deux gestes au même moment ; l'un pendant que l'autre tape un titre
+  L.typing = true;
+  H.add('b', 2); H.save();
+  for (let i = 0; i < 3; i++) { w.clients.forEach(c => { c.serve(); c.recv(); }); await null; }
+  assert.equal(total(L), 0, 'rien ne bouge sous les doigts de Léa');
+  L.leaf('a').title = 'Introduction générale'; L.typing = false; L.save(); L.p.flush();
+  await calm(w);
+  for (const a of [L, H, I]) assert.deepEqual([total(a), a.leaf('a').title, noted(a)], [2, 'Introduction générale', 2]);
+
+  // Ce qui n'est qu'à moi ne va pas au groupe
+  H.state.journal[T] = [{ p: 2, s: 'b' }]; H.state.dailyGoal = 2; H.save();
+  await calm(w);
+  assert.deepEqual([H.c.own.dailyGoal, H.c.own.journal[T].length, 'journal' in w.raw, L.state.dailyGoal], [2, 1, false, undefined]);
+  // L'autre appareil de Hugo a noté autre chose : seule sa partie à lui change
+  H.c.mine([{ id: GID, own: { ...copy(H.c.own), dailyGoal: 3 } }], { cache: false });
+  assert.deepEqual([H.state.dailyGoal, total(H)], [3, 2]);
+
+  // « Annuler » ne défait que mon geste
+  const k = L.mark();
+  L.leaf('b').targetPages = 9; L.leaf('b').title = 'Le terrain'; L.save(); await null;
+  await calm(w);
+  I.add('c', 1); I.leaf('b').title = 'Sur le terrain'; I.save();
+  await calm(w);
+  assert.equal(L.undo(k), 1, 'le titre a changé depuis : il reste');
+  await calm(w);
+  for (const a of [L, H, I]) assert.deepEqual([a.leaf('b').targetPages, a.leaf('b').title, total(a)], [6, 'Sur le terrain', 3]);
+
+  // Le même document lu par deux appareils au même moment
+  const read = a => { const was = a.p.seen(GID, 'doc'); const mk = a.mark(); a.add('c', 2); a.state.docFiles = { doc: { name: 'Notre document', at: T, by: a.me } }; return a.p.count(GID, 'doc', was).then(r => { if (r !== 'ok') a.state = a.p.undo(mk).flat; a.p.counted(GID); return r; }); };
+  const both = [read(L), read(H)];
+  H.add('b', 1); H.save();                                  // une page notée pendant la lecture n'est ni perdue, ni comptée deux fois
+  await calm(w);
+  assert.deepEqual((await Promise.all(both)).sort(), ['ok', 'other']);
+  await calm(w);
+  for (const a of [L, H, I]) assert.deepEqual([total(a), noted(a)], [6, 6], a.c.u);
+}
+
+// Des histoires tirées au sort : à la fin, tout le monde voit la même chose, et chaque page notée est comptée une fois
+const RUNS = Number(process.env.RUNS || 60);
+for (let seed = 1; seed <= RUNS; seed++) {
+  const w = world(raw0(), seats, seed);
+  const apps = ['lea', 'hugo', 'ines'].map(u => app(w, u));
+  const undos = [];
+  let nid = 0;
+  for (let i = 0; i < 90; i++) {
+    const a = apps[w.rnd(3)];
+    const ls = G.leaves(a.state.chapters);
+    const l = ls.length ? ls[w.rnd(ls.length)] : null;
+    const act = w.rnd(12);
+    if (act < 4 && l) { const mk = a.mark(); a.add(l.id, 1 + w.rnd(3)); a.save(); undos.push([a, mk]); }
+    else if (act === 4) { const mk = a.mark(); a.state.chapters.push({ id: `n${seed}x${nid++}`, title: 'Partie', targetPages: 3, writtenPages: 0, subsections: [], expanded: true }); a.save(); undos.push([a, mk]); }
+    else if (act === 5 && l) { l.ss ? (l.ss.title = `T${i}`) : (l.ch.title = `T${i}`); a.save(); }
+    else if (act === 6 && a.state.chapters.length > 1) { a.state.chapters.unshift(a.state.chapters.pop()); a.save(); }
+    else if (act === 7) a.c.online = !a.c.online;
+    else if (act === 8) { a.typing = !a.typing; a.p.flush(); }
+    else if (act === 9 && undos.length && w.rnd(2)) { const [b, mk] = undos.pop(); await null; if (!b.typing) b.undo(mk); }
+    else if (act === 10) { a.state.documentTitle = `Titre ${i}`; a.save(); }
+    for (let j = w.rnd(5); j > 0; j--) { const c = w.clients[w.rnd(3)]; if (w.rnd(2)) c.serve(); else c.recv(); }
+    await null;
+  }
+  for (const a of apps) { a.typing = false; a.p.flush(); }
+  await calm(w);
+  for (const a of apps) { a.p.flush(); a.save(); }
+  await calm(w);
+  for (const a of apps) {
+    assert.ok(G.same(G.toShared(a.state, a.me, a.p.shared(GID), T), G.cleanShared(w.raw)), `histoire ${seed} : ${a.c.u} ne voit pas la même chose que les autres`);
+    const away = tenth(G.goneOf(G.cleanShared(w.raw)).reduce((s, x) => s + x.pages, 0));          // les pages des parties retirées restent avec elles
+    assert.equal(tenth(total(a) + away), noted(a), `histoire ${seed} : ${total(a)} pages au plan, ${away} dans des parties retirées, ${noted(a)} notées`);
+    assert.deepEqual(a.said, []);
+  }
+}
+console.log('partage.js : un groupe d\'un écran à l\'autre OK');

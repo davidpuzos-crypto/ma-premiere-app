@@ -63,7 +63,9 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   assert.deepEqual(back.chapters.map(c => [c.id, c.title, c.subsections.map(x => [x.id, x.writtenPages, x.who])]), [['a', 'Introduction', []], ['b', 'Enquête', [['b1', 1.5, undefined], ['b2', 0, ['hugo', 'lea']]]], ['c', 'Conclusion', []]]);
   assert.deepEqual(G.changes(shared, G.toShared({ ...s, ...back }, 'lea', shared)), [], 'relire son propre plan n\'envoie rien');
   assert.equal(total({ chapters: back.chapters }), 1.5);
-  assert.ok(!JSON.stringify(shared).includes('['), 'aucune liste dans le document : tout y est en tables, qui se fondent');
+  const { moves, ...w } = shared.w;
+  assert.deepEqual(moves, []);
+  assert.ok(!JSON.stringify({ ...shared, w }).includes('['), 'aucune liste dans le document (sauf les passages en route) : tout y est en tables, qui se fondent');
 }
 // Déplacer un chapitre n'envoie que lui
 {

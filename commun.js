@@ -131,6 +131,8 @@ export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WA
   }
   /** Ce qui n'est qu'à moi dans un projet de groupe. Les champs donnés sont remplacés en entier. */
   const keepOwn = (id, own) => F.setDoc(keyRef(id), own, { mergeFields: Object.keys(own) });
+  /** Le même, champ par champ (changes, dans groupes.js) : mes deux appareils n'écrasent pas leurs journées. */
+  const sendOwn = (id, ops) => F.updateDoc(keyRef(id), ...args(ops)).catch(e => { throw trouble(reason(e), e); });
 
   /** Le groupe, au fil de l'eau : data(raw, { cache }) ; lost('gone' | 'removed' | 'denied' | 'offline') quand on ne le lit plus. */
   function watch(id, place, { data, lost }) {
@@ -271,5 +273,5 @@ export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WA
   const keepCard = (id, code, card) => F.setDoc(cardRef(code, id), { v: VERSION, at: stamp(), s: card }).catch(() => {});
   const replyTo = (code, id) => read(replyRef(code, id));
 
-  return { probe, create, invitation, join, watchMine, keepOwn, watch, once, send, count, keepInvite, leave, renew, free, lead, ask, answer, take, course, createCourse, editCourse, courses, groupsOf, reply, dropCourse, attach, keepCard, replyTo };
+  return { probe, create, invitation, join, watchMine, keepOwn, sendOwn, watch, once, send, count, keepInvite, leave, renew, free, lead, ask, answer, take, course, createCourse, editCourse, courses, groupsOf, reply, dropCourse, attach, keepCard, replyTo };
 }

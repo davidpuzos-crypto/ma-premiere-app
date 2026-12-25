@@ -12,7 +12,7 @@
          days: { 'AAAA-MM-JJ': { place: pages } }           qui a écrit, quel jour ; « _ » : on ne sait pas qui
          t: { id: { n, who, d, ok, o } }                    ce qui ne se compte pas en pages : la page de garde, le dépôt…
          steps: { id: { n, d } }, meet                      les dates, et l'heure, que le groupe se donne
-         docFiles, docIgnore, w }                           le document suivi pour tous, la mise en page
+         docFiles, docIgnore, w }                           le document suivi pour tous, les textes écrits ici, leur mise en page
    Aucun compte n'y est nommé : un prénom ne mène pas au pseudonyme de la promo.
 
    Le plan y est une table, et non une liste. Chaque appareil n'envoie que ce qu'il a changé, champ par champ : deux
@@ -71,6 +71,7 @@ function cleanHead(r) {
     startDate: isDayKey(r.startDate) ? r.startDate : null,
     trackedSince: isDayKey(r.trackedSince) ? r.trackedSince : null,
     introLast: r.introLast !== false,
+    help: isDayKey(r.help) ? r.help : '',            // le groupe demande un point à son enseignant·e, depuis ce jour
   };
 }
 
@@ -193,7 +194,7 @@ function cleanTable(raw, clean, max, ok = k => k.length <= 128) {
   const out = {};
   for (const [k, x] of Object.entries(isObj(raw) ? raw : {})) {
     const v = k && ok(k) ? clean(x) : null;
-    if (v) out[k] = v;
+    if (v !== null && v !== undefined) out[k] = v;
   }
   const keys = Object.keys(out);
   if (keys.length > max) for (const k of keys.sort().slice(0, keys.length - max)) delete out[k];
@@ -228,10 +229,17 @@ function cleanDays(raw) {
   return out;
 }
 
-const WRITER = ['layout', 'cite', 'cover'];                      // la mise en page est commune ; les textes, eux, sont à chacun·e
+/** Les textes écrits ici sont au groupe : quels chapitres se comptent d'après leur texte (own), les pages écrites ailleurs (off), et leur mise en page. */
+const WRITER = ['layout', 'cite', 'cover', 'on', 'asked', 'own', 'off', 'moves'];
 const cleanWriter = raw => {
   const w = isObj(raw) ? raw : {};
-  return { layout: isObj(w.layout) ? w.layout : {}, cite: isObj(w.cite) ? w.cite : {}, cover: isObj(w.cover) ? w.cover : { on: null, line: '' } };
+  return {
+    layout: isObj(w.layout) ? w.layout : {}, cite: isObj(w.cite) ? w.cite : {}, cover: isObj(w.cover) ? w.cover : { on: null, line: '' },
+    on: typeof w.on === 'boolean' ? w.on : null, asked: w.asked === true,
+    own: cleanTable(w.own, x => (typeof x === 'boolean' ? x : null), 400, okId),
+    off: cleanTable(w.off, x => (tenth(x) > 0 ? tenth(x) : null), 400, okId),
+    moves: Array.isArray(w.moves) ? w.moves.slice(0, 400) : [],
+  };
 };
 
 /** Ce que partagent les membres, tel qu'il se compare et se montre. */
@@ -241,7 +249,7 @@ export function cleanShared(raw) {
     ...cleanHead(r),
     m: cleanTable(r.m, cleanPerson, 40, okPlace),
     p: cleanParts(r.p),
-    days: cleanDays(r.days),
+    days: evened(cleanDays(r.days), r.p),
     t: cleanTable(r.t, cleanTask, 40, okId),
     steps: cleanSteps(r.steps),
     meet: cleanMeet(r.meet),
@@ -249,6 +257,17 @@ export function cleanShared(raw) {
     docIgnore: cleanSet(r.docIgnore, k => k.length > 0 && k.length <= 300, 200),
     w: cleanWriter(r.w),
   };
+}
+
+/**
+ * Deux personnes ont retiré la même page au même instant : la partie serait à moins un. Elle se lit zéro, et la page de trop est rendue au
+ * dernier jour noté, sans être à personne : la somme des jours reste le total.
+ */
+function evened(days, p) {
+  const short = Object.values(isObj(p) ? p : {}).reduce((s, x) => s + Math.min(0, isObj(x) && Number.isFinite(x.writtenPages) ? x.writtenPages : 0), 0);
+  const last = short < 0 ? Object.keys(days).sort().pop() : '';
+  if (last) days[last][NOBODY] = cents((days[last][NOBODY] || 0) - short);
+  return days;
 }
 
 /** Ce qui ne change qu'en entrant, en partant, ou par qui mène : { id, v, by, here: { place: true }, code, course }. here : les places prises par un compte. */
@@ -388,7 +407,7 @@ const SET = 'set';       // le dernier envoyé l'emporte
 const SUM = 'sum';       // cela s'ajoute
 const all = (names, how) => Object.fromEntries(names.map(k => [k, how]));
 const FORM = { of: {
-  ...all(['documentTitle', 'workType', 'deadline', 'deadlineMonth', 'marginDays', 'marginSet', 'dueFrom', 'startDate', 'trackedSince', 'introLast', 'meet'], SET),
+  ...all(['documentTitle', 'workType', 'deadline', 'deadlineMonth', 'marginDays', 'marginSet', 'dueFrom', 'startDate', 'trackedSince', 'introLast', 'help', 'meet'], SET),
   m: { each: { whole: true, of: all(['n', 'at', 'out'], SET) } },
   p: { each: { whole: true, of: {                         // whole : une partie se crée d'un bloc
     ...all(['up', 'o', 'title', 'targetPages', 'due', 'review', 'reviewDate', 'reviewBy', 'moved', 'auto', 'autoT', 'was', 'docKey', 'docFile', 'docWords', 'docPages', 'gone', 'into'], SET),
@@ -399,7 +418,7 @@ const FORM = { of: {
   steps: { each: SET },
   docFiles: { each: SET },
   docIgnore: { each: SET },
-  w: { of: all(WRITER, SET) },
+  w: { of: { ...all(['layout', 'cite', 'cover', 'on', 'asked', 'moves'], SET), own: { each: SET }, off: { each: SUM } } },
 } };
 const under = (form, k) => form.each || form.of[k];
 const names = (form, ...list) => [...new Set(list.flatMap(o => Object.keys(o || {})))].filter(k => under(form, k));
