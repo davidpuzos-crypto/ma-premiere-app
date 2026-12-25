@@ -18,7 +18,7 @@
    maintenant, ou cela ne se fait pas ; rien ne reste en attente pour se produire deux jours plus tard.
 ============================================================ */
 import { dayKey } from './core.js';
-import { VERSION, MAX_MEMBERS, newCode, newPlace, applied, cleanShared, teamFrom, freeing, inviteOf, readInvite, readCard, placesOf, same } from './groupes.js';
+import { VERSION, MAX_MEMBERS, newCode, newPlace, applied, cleanShared, teamFrom, freeing, inviteOf, readInvite, readCard, placesOf, same, sameName } from './groupes.js';
 
 const ID = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const random = n => [...crypto.getRandomValues(new Uint8Array(n))];
@@ -35,7 +35,7 @@ const SUBS = ['texts', 'pens', 'ici', 'sit', 'out'];      // ce qui peut se trou
 const CHUNK = 400;                                        // la base refuse plus de 500 ajouts d'un coup
 const WAIT = 15000;
 
-/** why : 'signin', 'offline', 'closed' (l'invitation n'existe plus), 'taken' (la place est prise), 'full', 'name', 'gone' (le groupe n'existe plus), 'denied'. */
+/** why : 'signin', 'offline', 'closed' (l'invitation n'existe plus), 'taken' (la place est prise), 'twin' (ce prénom a déjà un compte), 'full', 'name', 'gone' (le groupe n'existe plus), 'denied'. */
 export function trouble(why, cause) {
   const e = new Error('commun/' + why);
   e.why = why;
@@ -100,8 +100,9 @@ export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WA
     if (!inv) throw trouble('closed');
     const mine = await read(keyRef(inv.id)).catch(() => null);
     if (mine && await still(inv.id)) return { id: inv.id, place: mine.p, already: true };
-    const seat = place ? inv.people.find(p => p.id === place) : null;
-    if (seat && seat.here) throw trouble('taken');
+    // Un prénom tapé : s'il attendait dans la liste, c'est sa place ; s'il a déjà un compte, deux personnes porteraient le même
+    const seat = place ? inv.people.find(p => p.id === place) : inv.people.find(p => sameName(p.name, name));
+    if (seat && seat.here) throw trouble(place ? 'taken' : 'twin');
     if (inv.people.filter(p => p.here).length >= MAX_MEMBERS) throw trouble('full');
     const p = seat ? seat.id : newPlace();
     const n = (seat ? seat.name : String(name).replace(/\s+/g, ' ').trim()).slice(0, 30);

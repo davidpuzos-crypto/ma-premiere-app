@@ -8423,6 +8423,12 @@ function importData(input) {
       // Les écrits de groupe de cette sauvegarde : ceux où l'on n'est plus reviennent comme des projets à soi
       const team = Object.entries(isObj(p.groups) ? p.groups : {}).filter(([id, g]) => !partage.has(id) && isObj(g) && Array.isArray(g.chapters)).map(([, g]) => g);
       delete p.groups;
+      // Une sauvegarde qui n'a que des écrits de groupe : son plan vide ne remplace rien
+      if (team.length && !p.chapters.length && !Object.keys(isObj(p.projects) ? p.projects : {}).length) {
+        if (!confirm(`Ajouter à vos projets ${team.length > 1 ? `les ${team.length} écrits de groupe` : 'l\'écrit de groupe'} de ce fichier ? Vos projets actuels ne changent pas.`)) return;
+        if (team.map(g => storeProject(freshIds(g))).some(Boolean)) toast('Sauvegarde importée : c\'est dans vos projets.', 'success');
+        return;
+      }
       // Où garder les textes, c'est le choix d'aujourd'hui, pas celui du jour de la sauvegarde
       const { store, dev } = state.writer;
       const chosen = store ? { store, dev } : {};

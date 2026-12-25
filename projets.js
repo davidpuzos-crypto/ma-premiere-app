@@ -129,7 +129,7 @@ export function totalsOf(chapters) {
 
 /**
  * Le nom court d'un projet : son titre jusqu'aux deux-points, sinon « Ma thèse », « Mon livre ».
- * Deux projets sans titre du même genre se numérotent. list : [{ id, title, type, blank, team }], dans l'ordre.
+ * Deux projets du même nom se numérotent, sauf un écrit de groupe à côté du sien : « Les ponts (groupe) ». list : [{ id, title, type, blank, team }], dans l'ordre.
  */
 export function projectNames(list) {
   const names = {};
@@ -137,9 +137,11 @@ export function projectNames(list) {
   for (const p of list) {
     const head = String(p.title || '').split(/\s*[:.?!]\s+|\s*\u00A0[:?!]\s*/)[0].trim();
     const base = head.length >= 3 ? head : String(p.title || '').trim() || (p.team ? 'Notre travail' : p.blank && !p.type ? 'Nouveau projet' : wordsFor(p.type).my);
-    const n = (seen.get(base) || 0) + 1;
-    seen.set(base, n);
-    names[p.id] = n > 1 ? `${base} ${n}` : base;
+    const ours = `${base} (groupe)`;
+    const key = p.team && seen.has(base) && !seen.has(ours) ? ours : base;
+    const n = (seen.get(key) || 0) + 1;
+    seen.set(key, n);
+    names[p.id] = n > 1 ? `${key} ${n}` : key;
   }
   return names;
 }

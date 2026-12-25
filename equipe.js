@@ -23,7 +23,8 @@ const TROUBLE = {
   full: `Ce groupe est complet\u00A0: ${G.MAX_MEMBERS} personnes.`,
   gone: 'Ce groupe n\'existe plus.',
   taken: 'Ce prénom vient d\'être pris par un autre compte. Choisissez-en un autre, ou demandez au groupe de libérer la place.',
-  name: 'Ce prénom est déjà dans le groupe. Ajoutez une lettre\u00A0: Léa M.',
+  name: 'Votre prénom est ce que le groupe verra.',
+  twin: 'Ce prénom est déjà dans le groupe. Si vous êtes une autre personne, ajoutez une lettre\u00A0: Hugo M.',
 };
 const OLD = 30;                  // un brouillon, une invitation reçue : gardés trente jours sur l'appareil
 const sayTrouble = e => TROUBLE[e && e.why] || 'Cela n\'a pas marché. Réessayez dans un instant.';
@@ -198,7 +199,7 @@ export function createEquipe(ctx) {
         else if (el.id === 'eqMe') draft.name = el.value;
         else if (el.id === 'eqWith') draft.others = el.value;
         else if (el.id === 'eqDue') { draft.deadline = isDayKey(el.value) && el.value >= ctx.today() ? el.value : ''; draft.margin = null; }
-        else if (el.id === 'eqFrom') take(el.checked ? own : null);
+        else if (el.id === 'eqFrom') startFrom(el.checked ? own : null);
         keep();
       },
       act(what) {
@@ -212,7 +213,7 @@ export function createEquipe(ctx) {
     };
   }
   /** Repartir d'un projet à soi : son titre et sa date s'il n'y en a pas encore, son plan, ses pages. */
-  function take(own) {
+  function startFrom(own) {
     draft.from = own ? own.id : '';
     draft.who = {};
     draft.hand = false;

@@ -72,6 +72,7 @@ assert.equal(await why(nobody.join(made.code, { place: ph })), 'signin');
 assert.equal(await why(C.hugo.join('ZZZZZZZZ', { place: ph })), 'closed');
 assert.equal(await why(C.hugo.join(made.code, { place: pl })), 'taken');
 assert.equal(await why(C.hugo.join(made.code, { name: '   ' })), 'name');
+assert.equal(await why(C.hugo.join(made.code, { name: 'léa' })), 'twin', 'un prénom qui a déjà un compte');
 const joined = await C.hugo.join(made.code, { place: ph }, { dailyGoal: 1 });
 assert.deepEqual(joined, { id: made.id, place: ph });
 assert.deepEqual(await C.hugo.join(made.code, { place: ph }), { id: made.id, place: ph, already: true }, 'le lien rouvert : on y est déjà');
