@@ -3426,6 +3426,24 @@ function flashPart(id) {
   el.classList.add('flash');
 }
 
+/** Les textes de l'éditeur, relus chaque fois que « Modifier mon plan » s'ouvre ou change : { uid, texts, sizeOf }. */
+let _held = null;
+async function readHeld() {
+  if (!usesWriter()) return;
+  try {
+    const u = currentUser.uid;
+    const [store, { sizeOf }] = await Promise.all([textsStore(), import('./passages.js')]);
+    const texts = await store.all();
+    if (currentUser && currentUser.uid === u) _held = { uid: u, texts, sizeOf };
+  } catch (e) { console.warn('Plan : textes non relus', e); }
+}
+/** Ce que l'éditeur garde pour cette partie : { words, some, home }. words : null si le texte est sur un autre appareil, ou pas encore relu. */
+function heldOf(id) {
+  const home = Plan.homeOf(state.chapters, state.writer.moves, id);
+  const rec = usesWriter() && _held && currentUser && _held.uid === currentUser.uid ? _held.texts.get(home) : null;
+  if (!rec || rec.out) return { words: null, some: fromText(id), home };
+  return { ..._held.sizeOf(state.chapters, state.writer.moves, rec.doc, home, id), home };
+}
 /** Ce qu'une suppression emporte, à lire avant de la faire ; vide quand il n'y a rien à perdre (« Annuler » la rattrape). */
 function stakeOf(id) {
   // La suppression se fait d'abord sur une copie : la phrase dit exactement ce qui se passera
@@ -3433,12 +3451,21 @@ function stakeOf(id) {
   const at = Plan.find(chapters, id);
   if (!at) return '';
   const pages = at.ss ? Number(at.ss.writtenPages) || 0 : chapterStats(at.ch).wP;
-  const text = Plan.counted(chapters, writer, id);
+  const { words, some, home } = heldOf(id);
   const { heir, lost } = Plan.remove(chapters, writer, id);
-  if (heir === at.ch || (lost < 0.05 && !text)) return '';           // la dernière sous-partie d'un chapitre lui rend tout
-  if (heir) return `Le texte écrit sous ce titre reste dans l'éditeur${pages < 0.05 ? '.' : ` : ses pages iront à « ${trunc(heir.title, 40)} ».`}`;
+  if (heir === at.ch) return '';                                     // la dernière sous-partie d'un chapitre lui rend tout
+  const its = (one, many) => (words > 1 ? `Ses ${fmtInt(words)}\u00A0mots ${many}` : `Son texte ${one}`);
+  if (heir) {
+    const to = `ses pages iront à « ${trunc(heir.title, 40)} ».`;
+    if (some) return `${its('reste', 'restent')} dans « Écrire »${pages < 0.05 ? '.' : `, et ${to}`}`;
+    return pages < 0.05 ? '' : to[0].toUpperCase() + to.slice(1);
+  }
+  if (lost < 0.05 && !some) return '';
   const gone = lost < 0.05 ? '' : `${fmt1(lost)}\u00A0${pageWord(lost)} ne compter${lost >= 2 ? 'ont' : 'a'} plus dans votre total. `;
-  return text ? `${gone}Son texte n'est pas effacé : vous le retrouverez dans « Écrire », sous « Hors du plan ».` : `${gone}Vos journées, elles, ne changent pas.`;
+  if (!some) return `${gone}Vos journées, elles, ne changent pas.`;
+  const host = at.ss && home !== id ? findCh(home) : null;           // pas compté, mais écrit : son passage reste dans le texte de son chapitre
+  if (host) return `${gone}${its('reste', 'restent')} dans le texte de « ${trunc(host.title, 40)} ».`;
+  return `${gone}${its('est gardé', 'sont gardés')} : vous ${words > 1 ? 'les' : 'le'} retrouverez dans « Écrire », sous « Hors du plan ».`;
 }
 
 /** Remet le plan comme il était, et lui seul : ce qui s'est noté depuis (le temps du chrono, une page écrite dans l'éditeur) reste au journal. */
@@ -3456,10 +3483,12 @@ const planEdit = createPlanEdit({
     planMoved(what);
     if (planBlank() === false) for (const ch of state.chapters) delete ch.auto;
     saveDebounced();
+    readHeld();
   },
   rename: renamePart,
   remove: removePart,
   stake: stakeOf,
+  keeps: id => heldOf(id).some,
   counted: id => fromText(id),
   // Ce que demande un plan de tant de pages : le même calcul qu'au tableau de bord
   load(total) {
@@ -3496,6 +3525,7 @@ function dueOf(id) {
 function openPlanEdit(id = '') {
   if (!requireReady()) return;
   if (planBlank()) { render(); return; }
+  readHeld();
   planEdit.open({ id });
 }
 

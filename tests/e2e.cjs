@@ -5946,7 +5946,7 @@ async function begin(page, type, way) {
     await page.waitForSelector('#ch-c1');
     await page.click('#ch-c1 .chapter-header .btn-more:last-child');
     await page.click('#planModal [data-pe="delete"]');
-    assert.match(await page.textContent('#planModal [role="alertdialog"] .pe-d'), /Son texte n'est pas effacé/, 'la question dit ce que devient le texte');
+    assert.match(await page.textContent('#planModal [role="alertdialog"] .pe-d'), /(est gardé|sont gardés)\s: vous les? retrouverez dans «\sÉcrire\s»/, 'la question dit ce que devient le texte');
     await page.click('#planModal [data-pe="gone"]');
     await page.click('#peDone');
     await flush(page);
@@ -14607,7 +14607,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await plan();
     await page.click('#ss-s2 .btn-more');
     await page.click('#planModal [data-pe="delete"]');
-    assert.match(await page.textContent('#planModal [role="alertdialog"] .pe-d'), /reste dans l'éditeur\s: ses pages iront à «\sEnquête par questionnaire\s»/);
+    assert.match(await page.textContent('#planModal [role="alertdialog"] .pe-d'), /restent dans «\sÉcrire\s», et ses pages iront à «\sEnquête par questionnaire\s»/);
     await page.click('#planModal [data-pe="gone"]');
     await page.click('#peDone');
     d = await last();
@@ -15528,6 +15528,70 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const after = await docOf(page, uid);
     assert.deepEqual([dayOf(after), mvPages(after)], [day, mvPages(d)]);
     assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Supprimer une partie du plan, au téléphone : la question dit ce que devient son texte, avec ses mots', async () => {
+    const uid = 'u_mv_stake';
+    let { ctx, page } = await mvOpen(uid);
+    await mvWrite(page, uid, 'c2', { Terrain: mvSay('Le terrain', 14), Entretiens: mvSay('Les entretiens', 6) });
+    await mvWrite(page, uid, 'c3', { '': mvSay('La méthode', 9) });
+    await flush(page);
+    const before = await docOf(page, uid);
+    const words = await page.evaluate(u => window.__fbStore.get(`users/${u}/texts/c3`).w, uid);
+    assert.ok(words > 50, `${words} mots`);
+    /** Ce que dit la question, ou '' si la partie part sans question. */
+    const ask = async (p, id) => {
+      await p.evaluate(x => { window.setView('these'); window.openPlanEdit(x); }, id);
+      await p.waitForTimeout(250);                       // le temps de relire les textes
+      await p.tap('#planModal [data-pe="delete"]');
+      return (await p.$('#planModal [role="alertdialog"]')) ? (await p.textContent('#planModal [role="alertdialog"] .pe-d')).replace(/\s+/g, ' ').trim() : '';
+    };
+    const shut = async p => { await p.tap('#planModal [data-pe="done"]'); await p.waitForSelector('#planModal.hidden', { state: 'attached' }); };
+
+    // 1. Une sous-partie écrite : ses mots restent dans le texte de son chapitre, ses pages vont à la voisine
+    assert.match(await ask(page, 's1'), /^Ses \d+ mots restent dans « Écrire », et ses pages iront à « Entretiens »\.$/);
+    await page.tap('#planModal [data-pe="back"]');
+    // Un chapitre écrit : ce qui quitte le total, puis où retrouver ses mots ; le même nombre que « Mes textes »
+    assert.equal(await ask(page, 'c3'), `${String(pagesIn(before, 'c3')).replace('.', ',')} page ne comptera plus dans votre total. Ses ${words} mots sont gardés : vous les retrouverez dans « Écrire », sous « Hors du plan ».`);
+    await page.tap('#planModal [data-pe="gone"]');
+    await toastSeen(page, /«\sMéthode\s» supprimé, son texte est gardé\./);
+    // Rien d'écrit : la partie part sans question, et le message ne parle d'aucun texte
+    assert.equal(await ask(page, 'c1'), '');
+    await toastSeen(page, /«\sIntroduction\s» supprimé\.\s*Annuler/);
+    await page.tap('#peUndo');
+    await shut(page);
+    await flush(page);
+    assert.deepEqual((await docOf(page, uid)).chapters.map(c => c.id), ['c1', 'c2']);
+    await page.tap('.tabbar [data-view="write"]');
+    await edList(page);
+    assert.match(await plain(page, '#wrLib .lib-out .lib-row'), new RegExp(`^Méthode ?${words} mots`));
+    await ctx.close();
+
+    // 2. Un texte qui ne compte pas (les pages sont notées à la main) : on le dit aussi, avec la même phrase ; dans un chapitre, il y reste
+    const plan = JSON.parse(JSON.stringify(before));
+    Object.assign(plan.chapters[2], { writtenPages: 5 });
+    plan.chapters[1].subsections.forEach((s, i) => { s.writtenPages = [4, 0][i]; });
+    plan.writer.own = { c2: false, c3: false };
+    const first = await mvOpen(uid);                     // les mêmes textes, écrits puis repris par un compte qui note ses pages
+    await mvWrite(first.page, uid, 'c2', { Terrain: mvSay('Le terrain', 14), Entretiens: mvSay('Les entretiens', 6) });
+    await mvWrite(first.page, uid, 'c3', { '': mvSay('La méthode', 9) });
+    const all = await first.page.evaluate(() => window.__fbStore.all());
+    await first.ctx.close();
+    const kept = Object.fromEntries(Object.entries(all).filter(([k]) => k.startsWith(`users/${uid}/texts/`)));
+    ({ ctx, page } = await mvOpen(uid, { plan, store: kept }));
+    await page.tap('.tabbar [data-view="write"]');       // le compte rend ses textes à cet appareil
+    await page.waitForSelector('#wrLib:not(.hidden) .lib-row .lib-v');
+    assert.match(await ask(page, 's1'), /^4 pages ne compteront plus dans votre total\. Ses \d+ mots restent dans le texte de « État de l'art »\.$/);
+    await page.tap('#planModal [data-pe="back"]');
+    assert.match(await ask(page, 's2'), /^Ses \d+ mots restent dans le texte de « État de l'art »\.$/);
+    await page.tap('#planModal [data-pe="gone"]');
+    // La seule sous-partie qui reste rend tout à son chapitre : pas de question, mais le message le dit
+    assert.equal(await ask(page, 's1'), '');
+    await toastSeen(page, /«\sTerrain\s» supprimé, son texte est gardé\./);
+    assert.equal(await ask(page, 'c3'), `5 pages ne compteront plus dans votre total. Ses ${words} mots sont gardés : vous les retrouverez dans « Écrire », sous « Hors du plan ».`);
+    await page.tap('#planModal [data-pe="back"]');
+    await shut(page);
     await ctx.close();
   });
 
