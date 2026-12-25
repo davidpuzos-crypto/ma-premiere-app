@@ -7,6 +7,7 @@
 import { Fragment, Slice, isInTable } from './vendor/prosemirror/pm.js';
 import { cellBlocks, MAX_COLS, MAX_CELLS } from './paper.js';
 import { whole } from './tables.js';
+import { citesToNodes, DOCS_LINK } from './cites.js';
 
 const styleOf = el => el.getAttribute('style') || '';
 const blank = s => !s.replace(/[\s\u00A0]+/g, '');
@@ -191,11 +192,16 @@ function pictures(doc, image) {
   return lost;
 }
 
-/** Le HTML du presse-papiers, prêt à être lu par l'éditeur, et le nombre d'images qui n'ont pas pu suivre. */
+/**
+ * Le HTML du presse-papiers, prêt à être lu par l'éditeur ; lost : le nombre d'images qui n'ont pas pu suivre ; cites :
+ * 'word' ou 'gdocs' si des citations s'y trouvaient. Leurs mots restent, mais leur source ne vient pas par le
+ * presse-papiers : Word la met dans un commentaire, Google Docs n'en garde qu'un lien (renewCites le défait).
+ */
 export function cleanPaste(html, image) {
   const office = /\bmso-|class="?Mso|sdfootnote|sdendnote/i.test(html);
   const gdocs = /docs-internal-guid/.test(html);
-  if (!office && !gdocs && !/<(table|img)\b/i.test(html)) return { html, lost: 0 };
+  const cites = /\bADDIN\s+(ZOTERO_ITEM|CSL_CITATION)\b/.test(html) ? 'word' : DOCS_LINK.test(html) ? 'gdocs' : '';
+  if (!office && !gdocs && !/<(table|img)\b/i.test(html)) return { html, lost: 0, cites };
   const doc = new DOMParser().parseFromString(html, 'text/html');
   if (office) fromOffice(doc);
   if (gdocs) {
@@ -204,7 +210,7 @@ export function cleanPaste(html, image) {
   }
   const lost = pictures(doc, image);
   tables(doc);
-  return { html: doc.body.innerHTML, lost };
+  return { html: doc.body.innerHTML, lost, cites };
 }
 
 /* ------------------------------------------------------------
@@ -223,5 +229,5 @@ export function fitCell(slice, state) {
   if (kids.length && kids.every(n => /^(row|cell|header_cell)$/.test(n.type.spec.tableRole || ''))) return slice;
   slice.content.descendants(n => { if (n.isBlock && !/^(paragraph|bullet_list|ordered_list|list_item)$/.test(n.type.name)) fits = false; return fits; });
   if (fits) return slice;
-  return Slice.maxOpen(Fragment.from(cellBlocks(slice.content.toJSON()).map(j => state.schema.nodeFromJSON(j))));
+  return Slice.maxOpen(Fragment.from(cellBlocks(slice.content.toJSON()).map(j => state.schema.nodeFromJSON(citesToNodes(j)))));
 }

@@ -1,7 +1,7 @@
 /* ============================================================
    LA BARRE D'OUTILS de l'éditeur — boutons, petits menus, panneaux (write.js)
-   Une seule description des commandes (TOOLS) pour trois barres : celle du texte, celle d'un tableau et celle d'une
-   image. Les deux dernières n'apparaissent que quand on y est.
+   Une seule description des commandes (TOOLS) pour toutes les barres : celle du texte, et celles d'un tableau, d'une image
+   et d'une citation, qui n'apparaissent que quand on y est.
 
    Tout tient sur une ligne, notes et images comprises. Sur un grand écran, la police, la taille et les couleurs ont leur
    bouton ; ailleurs elles se réunissent sous « Aa », les alignements et les listes sous un seul bouton (classes l et s).
@@ -24,6 +24,7 @@ import {
   toggleList, indent, clearFormat, insertLeaf,
 } from './schema.js';
 import { insertFootnote, noteView } from './footnotes.js';
+import { citeAt } from './cites.js';
 
 const MAC = typeof navigator !== 'undefined' && /Mac|iP(hone|ad|od)/.test(navigator.platform || '');
 const keyText = k => (MAC ? k.replace('Ctrl+Alt+', '⌥⌘').replace('Ctrl+Maj+', '⇧⌘').replace('Ctrl+', '⌘') : k);
@@ -110,10 +111,11 @@ export function createToolbar(env) {
     ol: { label: 'Liste numérotée', cap: 'Numéros', on: 'l', ic: 'list-ol', run: toggleList(N.ordered_list), active: inside(N.ordered_list), able: st => !inFigure(st) },
     note: { label: 'Note de bas de page', key: 'Ctrl+Alt+F', ic: 'footnote', word: 'Note', cap: 'Note', run: insertFootnote, able: insertFootnote },
     image: { label: 'Image', ic: 'image', word: 'Image', cap: 'Image', run: () => env.addImages() },
-    insert: { label: 'Insérer', text: 'Insérer', small: 'plus', cap: 'Insérer', menu: ['table', 'link', 'quote', 'scene', 'pb', 'signs'] },
+    insert: { label: 'Insérer', text: 'Insérer', small: 'plus', cap: 'Insérer', menu: ['cite', 'table', 'link', 'quote', 'scene', 'pb', 'signs'] },
+    cite: { ...page('Citer une source', 'book', 'cite'), cap: 'Citer une source', key: 'Ctrl+Alt+C', words: true, able: words },
     table: { label: 'Tableau', cap: 'Tableau', ic: 'table', panel: gridPanel, able: st => !isInTable(st) && !inFigure(st) },
     link: { label: 'Lien', cap: 'Lien', key: 'Ctrl+K', ic: 'link', words: true, panel: linkPanel, active: st => { const l = linkAt(st); return !!(l && l.href); }, able: st => !(st.selection instanceof CellSelection) && !inFigure(st) },
-    quote: { label: 'Citation', cap: 'Citation', text: '«\u00A0»', run: (st, d, v) => setStyle(blockStyle(st) === 'quote' ? 'p' : 'quote')(st, d, v), active: st => blockStyle(st) === 'quote', able: st => !isInTable(st) && !inFigure(st) },
+    quote: { label: 'Citation longue', cap: 'Citation longue', text: '«\u00A0»', run: (st, d, v) => setStyle(blockStyle(st) === 'quote' ? 'p' : 'quote')(st, d, v), active: st => blockStyle(st) === 'quote', able: st => !isInTable(st) && !inFigure(st) },
     scene: { label: 'Séparateur * * *', cap: 'Séparateur', ic: 'scene', run: insertLeaf(N.scene_break), able: insertLeaf(N.scene_break) },
     pb: { label: 'Saut de page', cap: 'Saut de page', key: 'Ctrl+Entrée', ic: 'pagebreak', run: insertLeaf(N.page_break), able: insertLeaf(N.page_break) },
     signs: { label: 'Caractères spéciaux', cap: 'Signes', text: 'Ω', panel: signsPanel },
@@ -140,12 +142,16 @@ export function createToolbar(env) {
     figCaption: { label: 'Écrire la légende', text: 'Légende', run: F.toCaption },
     figSwap: { label: 'Remplacer l\'image', text: 'Remplacer', run: () => env.swapImage() },
     figDrop: { label: 'Supprimer l\'image', ic: 'trash', run: F.dropFigure },
+    // La barre d'une citation
+    citeEdit: { ...page('Modifier la citation', '', 'cite', true), text: 'Modifier' },
+    citeDrop: { label: 'Retirer la citation', text: 'Retirer', run: () => env.act('uncite') },
   };
   const BARS = {
     wrHist: ['undo', 'redo'],
     wrTools: ['style', 'styles', 'font', 'size', '-', 'strong', 'em', 'underline', 'ink', 'more', 'text', '-', 'align', 'para', 'ul', 'ol', '-', 'note', 'image', 'insert'],
     wrTbar: ['row', 'col', 'head', 'merge', 'split', '-', 'tableDrop'],
     wrIbar: ['figSize', '-', 'figLeft', 'figCenter', 'figRight', '-', 'figCaption', 'figSwap', 'figDrop'],
+    wrCbar: ['citeEdit', 'citeDrop'],
   };
   const numText = v => (v ? String(v).replace('.', ',') : '');
   const titleOf = t => t.label + (t.key ? ` (${keyText(t.key)})` : '');
@@ -435,7 +441,7 @@ export function createToolbar(env) {
 
   /* ---------- les barres suivent le curseur ---------- */
   let els = null;
-  /** Ce qui est en place, ce qui est possible ici, la barre du tableau ou de l'image où l'on est. */
+  /** Ce qui est en place, ce qui est possible ici, la barre du tableau, de l'image ou de la citation où l'on est. */
   function refresh() {
     const v = view();
     if (!v) return;
@@ -445,7 +451,8 @@ export function createToolbar(env) {
     const free = !env.locked();
     const table = free && isInTable(s);
     const fig = free && inFigure(s);
-    for (const [id, show] of [['wrTbar', table], ['wrIbar', fig]]) {
+    const cite = free && !!citeAt(s);                // elle passe avant le tableau ou la légende où elle se trouve
+    for (const [id, show] of [['wrTbar', table && !cite], ['wrIbar', fig && !cite], ['wrCbar', cite]]) {
       if ($(id).classList.contains('hidden') !== show) continue;
       $(id).classList.toggle('hidden', !show);
       if (!show && pop && pop.btn.closest(`#${id}`)) close();

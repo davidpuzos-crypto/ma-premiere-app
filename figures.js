@@ -16,7 +16,7 @@ const num = (v, a, b, fb) => { const n = Math.round(Number(v)); return n >= a &&
 
 export const figureNode = {
   figure: {
-    content: 'text*', draggable: true, isolating: true,
+    content: '(text | citation)*', draggable: true, isolating: true,
     attrs: { id: {}, w: { default: 100 }, align: { default: null }, nw: { default: 4 }, nh: { default: 3 }, alt: { default: '' } },
     parseDOM: [{
       tag: 'figure[data-img]', contentElement: dom => dom.querySelector('figcaption') || dom,

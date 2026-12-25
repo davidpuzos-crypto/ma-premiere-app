@@ -5,8 +5,9 @@
    La numérotation vient du navigateur (compteur CSS) ; ce que les notes prennent sur la page et leurs exports sont
    dans paper.js.
 ============================================================ */
-import { EditorState, EditorView, TextSelection, NodeSelection, StepMap, keymap, undo, redo, inputRules, undoInputRule } from './vendor/prosemirror/pm.js';
+import { EditorState, EditorView, TextSelection, NodeSelection, StepMap, chainCommands, deleteSelection, keymap, undo, redo, inputRules, undoInputRule } from './vendor/prosemirror/pm.js';
 import { N, M, toggle, typoRules } from './schema.js';
+import { citeAt, citeEvents, citeViews, dropBlock, enterCite, renewCites, typePastCite, whileAway, wholeCites } from './cites.js';
 
 let openNote = null;               // la note ouverte sous son appel
 
@@ -21,12 +22,15 @@ export function enterNote() {
 /** L'éditeur de la note ouverte, ou null : la barre d'outils met en forme ce qui y est sélectionné. */
 export const noteView = () => (openNote ? openNote.inner : null);
 
+/** Elle s'en va tout entière : la citation qu'on en retire y était seule. */
+export const dropNote = () => { if (openNote) openNote.drop(); };
+
 /** Une note est ouverte et cet élément n'en fait pas partie. */
 export const outsideNote = el => !!openNote && !openNote.dom.contains(el) && !(openNote.box && openNote.box.contains(el));
 
 export function insertFootnote(state, dispatch) {
   const { $to } = state.selection;
-  if (!$to.parent.inlineContent || $to.parent.type === N.footnote || $to.parent.type === N.figure) return false;
+  if (!$to.parent.inlineContent || [N.footnote, N.figure, N.citation].includes($to.parent.type)) return false;
   if (dispatch) {
     const tr = state.tr.insert($to.pos, N.footnote.create());
     dispatch(tr.setSelection(NodeSelection.create(tr.doc, $to.pos)));
@@ -37,7 +41,8 @@ export function insertFootnote(state, dispatch) {
 
 export class FootnoteView {
   /** env : french() → typographie française pendant la frappe ; sight : ce que les barres de l'éditeur couvrent ; changed() : la note ou sa sélection a changé ;
-      tray() → la place des notes en plein écran sur un téléphone, sinon null ; show(el) : fait défiler le texte jusqu'à lui. */
+      tray() → la place des notes en plein écran sur un téléphone, sinon null ; show(el) : fait défiler le texte jusqu'à lui ;
+      cite(edit) : la fenêtre « Citer une source », ou « Modifier » celle qui est ici. */
   constructor(node, view, getPos, env) {
     this.node = node; this.outer = view; this.getPos = getPos; this.inner = null; this.box = null; this.env = env;
     this.dom = document.createElement('span');
@@ -65,27 +70,38 @@ export class FootnoteView {
     this.inner = new EditorView(box, {
       state: EditorState.create({
         doc: this.node,
-        plugins: [inputRules({ rules: typoRules(this.env.french(), { inline: true }) }), keymap({
-          Backspace: undoInputRule,
+        plugins: [wholeCites(), inputRules({ rules: typoRules(this.env.french(), { inline: true }) }), keymap({
+          Backspace: chainCommands(undoInputRule, deleteSelection, dropBlock), Delete: deleteSelection,
+          // Tout sélectionner, c'est toute la note : laissé au navigateur, ce serait tout le chapitre, que la touche suivante effacerait
+          'Mod-a': ({ doc, tr }, dispatch) => { dispatch(tr.setSelection(TextSelection.create(doc, 0, doc.content.size))); return true; },
           'Mod-z': () => undo(this.outer.state, this.outer.dispatch), 'Mod-y': () => redo(this.outer.state, this.outer.dispatch),
           'Shift-Mod-z': () => redo(this.outer.state, this.outer.dispatch),
-          'Mod-b': toggle(M.strong), 'Mod-i': toggle(M.em), 'Mod-u': toggle(M.underline), Enter: leave, Escape: leave,
+          'Mod-b': toggle(M.strong), 'Mod-i': toggle(M.em), 'Mod-u': toggle(M.underline), 'Mod-Alt-c': () => { this.env.cite(); return true; }, Enter: leave, Escape: leave,
         })],
       }),
       ...this.env.sight,
       attributes: { class: 'wr-fnedit', spellcheck: 'true', lang: 'fr', 'aria-label': 'Texte de la note' },
+      nodeViews: citeViews,
+      transformPasted: slice => renewCites(slice, true),
+      handleTextInput: (v, from, to, text) => typePastCite(v, text, from, to),
       dispatchTransaction: tr => this.dispatchInner(tr),
-      handleDOMEvents: { mousedown: () => { if (this.outer.hasFocus()) this.inner.focus(); } },
+      handleDOMEvents: { ...citeEvents, keydown: (v, e) => { if (!enterCite(v, e)) return citeEvents.keydown(v, e); this.env.cite(true); return true; }, mousedown: () => { if (this.outer.hasFocus()) this.inner.focus(); } },
     });
     const foot = box.appendChild(document.createElement('span'));
     foot.className = 'wr-fnact';
-    for (const [text, run] of [['Supprimer la note', () => this.drop()], ['Terminer', leave]]) {
-      const b = foot.appendChild(document.createElement('button'));
+    const button = (where, text, run) => {
+      const b = where.appendChild(document.createElement('button'));
       b.type = 'button';
       b.textContent = text;
       b.addEventListener('mousedown', e => e.preventDefault());
       b.addEventListener('click', run);
-    }
+      return b;
+    };
+    this.source = button(box, 'Modifier la source', () => this.env.cite(true));
+    this.source.className = 'wr-fnsrc';
+    this.sourced();
+    button(foot, 'Supprimer la note', () => this.drop());
+    button(foot, 'Terminer', leave);
     // La note s'ouvre sous son appel, sans sortir de la feuille
     requestAnimationFrame(() => {
       if (!this.inner) return;
@@ -98,9 +114,11 @@ export class FootnoteView {
         const over = b.right - (s.right - 12);
         if (over > 0) box.style.left = `${-Math.min(over, b.left - s.left - 12) / k}px`;
       }
-      if (openNote === this) enterNote();
+      if (openNote === this && !document.querySelector('.modal-overlay:not(.hidden)')) enterNote();        // une fenêtre s'est ouverte entre-temps : on y écrit déjà
     });
   }
+  /** « Modifier la source » n'est là que s'il y en a une, et que l'on sait laquelle : la citation choisie, ou la seule de la note. */
+  sourced() { this.source.hidden = !citeAt(this.inner.state); }
   drop() {
     const pos = this.getPos();
     this.outer.dispatch(this.outer.state.tr.delete(pos, pos + this.node.nodeSize));
@@ -110,7 +128,8 @@ export class FootnoteView {
   dispatchInner(tr) {
     const { state, transactions } = this.inner.state.applyTransaction(tr);
     this.inner.updateState(state);
-    if (tr.getMeta('fromOutside')) return;
+    this.sourced();
+    if (tr.getMeta('fromOutside')) { whileAway(this.inner); return; }
     if (!tr.docChanged) this.env.changed();
     const outerTr = this.outer.state.tr;
     const offset = StepMap.offset(this.getPos() + 1);

@@ -80,8 +80,8 @@ async function test(name, fn) {
   catch (e) { failures++; results.push(`❌ ${name}\n   ${e && e.stack ? e.stack.split('\n').slice(0, 24).join('\n   ') : e}`); }
 }
 
-async function newPage(browser, { viewport = { width: 1280, height: 900 }, touch = false, user = null, store = null, config = null, seenNews = true, ua = null } = {}) {
-  const ctx = await browser.newContext({ viewport, ...(touch ? { hasTouch: true, isMobile: true } : {}), ...(ua ? { userAgent: ua } : {}), serviceWorkers: 'block', acceptDownloads: true, locale: 'fr-FR', timezoneId: 'Europe/Paris' });
+async function newPage(browser, { viewport = { width: 1280, height: 900 }, touch = false, user = null, store = null, config = null, seenNews = true, ua = null, sw = false } = {}) {
+  const ctx = await browser.newContext({ viewport, ...(touch ? { hasTouch: true, isMobile: true } : {}), ...(ua ? { userAgent: ua } : {}), serviceWorkers: sw ? 'allow' : 'block', acceptDownloads: true, locale: 'fr-FR', timezoneId: 'Europe/Paris' });
   for (const n of ['app', 'auth', 'firestore']) {
     await ctx.route(`https://www.gstatic.com/firebasejs/10.8.1/firebase-${n}.js`, r => r.fulfill({ contentType: 'application/javascript', body: STUB(`firebase-${n}.js`) }));
   }
@@ -4007,7 +4007,7 @@ async function begin(page, type, way) {
     assert.deepEqual(left.keys, [], 'plus aucune donnée en base');
     assert.deepEqual(left.deleted, [uid], 'compte supprimé');
     assert.deepEqual(left.local, [], 'plus rien sur l\'appareil');
-    assert.deepEqual(left.order, [`profiles/${uid}`, `profiles/${uid}/cheers/a1`, `users/${uid}/thesis/main`]);
+    assert.deepEqual(left.order, [`profiles/${uid}`, `profiles/${uid}/cheers/a1`, `users/${uid}/private/zotero`, `users/${uid}/thesis/main`], 'la clé Zotero aussi, qu\'il y en ait une ou non');
     assert.match((await toasts(page)).join('|'), /Compte supprimé/);
     assert.ok(Object.keys(await page.evaluate(() => window.__fbStore.all())).includes('profiles/a1'), 'les autres fiches ne sont pas touchées');
     assert.deepEqual(page._errors, []);
@@ -7312,6 +7312,2183 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  /* ---------- éditeur : citations de Zotero et de Mendeley ---------- */
+  const zipJs = () => import('../zip.js');
+  const xmlOf = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const unXml = s => s.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&apos;/g, '\'').replace(/&amp;/g, '&');
+  /* Un fichier Word d'essai, morceau par morceau, tel que Word, Zotero et Mendeley l'écrivent. */
+  const wT = (s, pr = '') => `<w:r>${pr ? `<w:rPr>${pr}</w:rPr>` : ''}<w:t xml:space="preserve">${xmlOf(s)}</w:t></w:r>`;
+  const wChar = type => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
+  const wCode = (...parts) => parts.map(s => `<w:r><w:instrText xml:space="preserve">${xmlOf(s)}</w:instrText></w:r>`).join('');
+  const wField = (code, ...shown) => wChar('begin') + wCode(...[].concat(code)) + wChar('separate') + shown.join('') + wChar('end');
+  const wP = (...x) => `<w:p>${x.join('')}</w:p>`;
+  const wNote = (kind, id, ...x) => `<w:${kind} w:id="${id}">${wP(`<w:r><w:${kind === 'endnote' ? 'endnoteRef' : 'footnoteRef'}/></w:r>`, wT(' '), ...x)}</w:${kind}>`;
+  const wCall = (kind, id) => `<w:r><w:${kind}Reference w:id="${id}"/></w:r>`;
+  /** styles : { identifiant: [nom dans Word, réglages de paragraphe] } ; image : les octets d'un PNG, que `wPic` pose dans un paragraphe. */
+  const wPic = '<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="1800000" cy="900000"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:blipFill><a:blip r:embed="rIdImg"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>';
+  const wDocx = async (name, body, { notes = '', ends = '', links = [], prefs = null, styles = null, image = null } = {}) => {
+    const H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+    const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+    const NS = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="${REL}"`;
+    const PKG = 'http://schemas.openxmlformats.org/package/2006';
+    const part = (x, type) => `<Override PartName="/word/${x}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${type}+xml"/>`;
+    const { makeZip } = await zipJs();
+    return { name, mimeType: DOCX, buffer: Buffer.from(await makeZip([
+      ['[Content_Types].xml', `${H}<Types xmlns="${PKG}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${part('document', 'document.main')}${part('footnotes', 'footnotes')}${part('endnotes', 'endnotes')}</Types>`],
+      ['_rels/.rels', `${H}<Relationships xmlns="${PKG}/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/></Relationships>`],
+      ['word/_rels/document.xml.rels', `${H}<Relationships xmlns="${PKG}/relationships"><Relationship Id="rId4" Type="${REL}/footnotes" Target="footnotes.xml"/><Relationship Id="rId5" Type="${REL}/endnotes" Target="endnotes.xml"/>${links.map((h, i) => `<Relationship Id="rIdL${i + 1}" Type="${REL}/hyperlink" Target="${xmlOf(h)}" TargetMode="External"/>`).join('')}${styles ? `<Relationship Id="rIdSty" Type="${REL}/styles" Target="styles.xml"/>` : ''}${image ? `<Relationship Id="rIdImg" Type="${REL}/image" Target="media/image1.png"/>` : ''}</Relationships>`],
+      ...(styles ? [['word/styles.xml', `${H}<w:styles ${NS}><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>${Object.entries(styles).map(([id, [said, pPr = '']]) => `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${said}"/><w:pPr>${pPr}</w:pPr></w:style>`).join('')}</w:styles>`]] : []),
+      ...(image ? [['word/media/image1.png', image]] : []),
+      ['word/document.xml', `${H}<w:document ${NS}><w:body>${body}<w:sectPr/></w:body></w:document>`],
+      ['word/footnotes.xml', `${H}<w:footnotes ${NS}>${notes}</w:footnotes>`],
+      ['word/endnotes.xml', `${H}<w:endnotes ${NS}>${ends}</w:endnotes>`],
+      ...(prefs ? [['docProps/custom.xml', `${H}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">${prefs.map(([k, v], i) => `<property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="${i + 2}" name="${k}"><vt:lpwstr>${xmlOf(v)}</vt:lpwstr></property>`).join('')}</Properties>`]] : []),
+    ])) };
+  };
+  /** Une source, comme Zotero la range dans Word (résumé compris). */
+  const zItem = (key, family, year, title, more = {}) => ({ id: Number.parseInt(key, 36) % 9999, uris: [`http://zotero.org/users/123/items/${key}`], itemData: { id: 1, type: 'book', title, abstract: 'Un long résumé. '.repeat(40), author: [{ family, given: 'Jeanne' }], issued: { 'date-parts': [[year]] } }, ...more });
+  const zCode = (id, plain, items, properties = {}) => `ADDIN ZOTERO_ITEM CSL_CITATION ${JSON.stringify({ citationID: id, properties: { formattedCitation: plain, plainCitation: plain, noteIndex: 0, ...properties }, citationItems: items, schema: 'https://github.com/citation-style-language/schema/raw/master/csl-citation.json' })}`;
+  /** Les réglages de Zotero dans un fichier Word, coupés en morceaux de 255 signes comme il le fait. */
+  const zPrefs = (style, note = 0) => (`<data data-version="3" zotero-version="7.0.11"><session id="aBcD1234"/><style id="${style}" locale="fr-FR" hasBibliography="1" bibliographyStyleHasBeenSet="1"/><prefs><pref name="fieldType" value="Field"/>${note ? '<pref name="noteType" value="1"/>' : ''}</prefs></data>`.match(/[\s\S]{1,255}/g) || []).map((x, i) => [`ZOTERO_PREF_${i + 1}`, x]);
+  /** Les champs « ADDIN » d'une partie d'un fichier Word : leur code et le texte affiché. */
+  const wFields = xml => [...xml.matchAll(/<w:fldChar w:fldCharType="begin"\/><\/w:r>(.*?)<w:r><w:fldChar w:fldCharType="separate"\/><\/w:r>(.*?)<w:r><w:fldChar w:fldCharType="end"\/><\/w:r>/gs)].map(([, code, shown]) => ({
+    code: unXml([...code.matchAll(/<w:instrText[^>]*>(.*?)<\/w:instrText>/gs)].map(x => x[1]).join('')).trim(), text: unXml([...shown.matchAll(/<w:t [^>]*>(.*?)<\/w:t>/g)].map(x => x[1]).join('')),
+  })).filter(f => /^ADDIN/.test(f.code)).map(f => ({ ...f, data: JSON.parse(f.code.slice(f.code.indexOf('{'), f.code.lastIndexOf('}') + 1)) }));
+  /** Les citations d'un bloc de l'éditeur (ou de tout le texte), dans l'ordre : { text, id, uri, item, locator, marks }. */
+  const citesOf = list => [].concat(list).flatMap(n => (n.type === 'citation' ? [n] : (n.content || []).flatMap(c => citesOf(c)))).map(n => (n.data ? n : { text: (n.content || []).map(x => x.text).join(''), data: JSON.parse(n.attrs.csl), marks: (n.marks || []).map(m => m.type), inner: (n.content || []).map(x => `${x.text}${(x.marks || []).map(m => `<${m.type}>`).join('')}`).join('|') }));
+  /** Un texte enregistré, pour en comparer deux : sans les numéros de ses citations (chaque import en donne de neufs), ni l'alignement à gauche que le style « Tableau » donne aux cellules relues. */
+  const sansId = doc => JSON.parse(JSON.stringify(doc).replace(/\\"citationID\\":\\"\w+\\"/g, '\\"citationID\\":\\"\\"').replace(/"align":"left"/g, '"align":null'));
+  const edExport = async (page, label) => {
+    await edMenu(page, 'Exporter');
+    await page.waitForSelector('#wrExpModal:not(.hidden)');
+    if (!/^Word/.test(label) && await page.$('#wrExpMore:not([open])')) await page.click('#wrExpMore summary');      // « Autres formats », dans la version suivante
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click(`#wrExpModal .wr-menu button:has-text("${label}")`)]);
+    const file = path.join(TMP, `cite-${Date.now()}-${dl.suggestedFilename()}`);
+    await dl.saveAs(file);
+    if (await page.isVisible('#wrExpModal')) await page.keyboard.press('Escape');
+    return file;
+  };
+  const edImport = async (page, file, mode = '') => {
+    await edMenu(page, 'Importer un fichier');
+    await page.setInputFiles('#wrImpFile', file);
+    await page.waitForSelector('#wrImpStep2:not(.hidden)');
+    if (mode) await page.check(`#wrImpModes input[value="${mode}"]`);
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+    await page.click('#wrImpModal .btn-primary:visible');
+    await toastSeen(page, /importé/);
+    await edReady(page);
+  };
+
+  await test('Citations : un fichier Word de Zotero ou de Mendeley, importé, exporté puis relu, garde des citations vivantes', async () => {
+    const uid = 'u_cite1';
+    const plan = ED_PLAN();
+    plan.writer = { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true } };
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'cite@example.com' }, store: { [`users/${uid}/thesis/main`]: plan } });
+    await page.goto(BASE);
+    await openEditor(page);
+    await edReady(page);
+
+    const pont = more => zItem('PONTS234', 'Dupont', 2020, 'Les ponts', more);
+    const split = zCode('duo12345', '(Dupont, 2020, p. 45)', [pont({ locator: '45', label: 'page' })]);
+    const mendeley = { citationItems: [{ id: 'ITEM-1', itemData: { id: 'ITEM-1', type: 'article-journal', title: 'Le béton', abstract: 'Résumé.', author: [{ family: 'Lenoir', given: 'P.' }], issued: { 'date-parts': [['2018']] } }, uris: ['http://www.mendeley.com/documents/?uuid=11111111-2222-3333-4444-555555555555'] }],
+      mendeley: { formattedCitation: '(Lenoir, 2018)', plainTextFormattedCitation: '(Lenoir, 2018)', previouslyFormattedCitation: '(Lenoir, 2018)' }, properties: { noteIndex: 0 }, schema: 'https://github.com/citation-style-language/schema/raw/master/csl-citation.json' };
+    const cite3 = { citationID: 'MENDELEY_CITATION_abc', properties: { noteIndex: 0 }, isEdited: false, manualOverride: { isManuallyOverridden: false, citeprocText: '(Petit, 2017)', manualOverrideText: '' }, citationItems: [{ id: 'u-1', itemData: { type: 'book', id: 'u-1', title: 'L\'été à Évian', author: [{ family: 'Petit', given: 'É.' }], issued: { 'date-parts': [[2017]] } }, isTemporary: false }] };
+    const bibl = { uncited: [['http://zotero.org/users/123/items/NONCITE1']], omitted: [], custom: [] };
+    const notes = wNote('footnote', 1, wT('Voir '), wField(` ${zCode('note1234', 'J. Dupont, Les ponts, p. 3.', [pont({ locator: '3', label: 'page' })], { noteIndex: 1 })} `, wT('J. '), wT('Dupont', '<w:smallCaps/>'), wT(', '), wT('Les ponts', '<w:i/>'), wT(', p. 3.')), wT(' Et la suite de la note.'));
+    const file = await wDocx('memoire.docx', [
+      // Le code d'un champ est souvent coupé en plusieurs morceaux ; la même citation recopiée a le même numéro
+      wP(wT('Un fait établi '), wField([` ${split.slice(0, 40)}`, split.slice(40, 300), `${split.slice(300)} `], wT('(Dupont, 2020, p. 45)')), wT(' et la suite.')),
+      wP(wT('Deux d\'affilée '), wField(` ${zCode('duo12345', '(Martin, 2019)', [zItem('MARTIN45', 'Martin', 2019, 'Les câbles')])} `, wT('(Martin, 2019)')), wField(` ${zCode('duo12346', '(Roux, 2021)', [zItem('ROUX6789', 'Roux', 2021, 'Les piles')])} `, wT('(Roux, 2021)')), wT('.')),
+      wP(wT('Une note'), wCall('footnote', 1), wT(', puis une autre'), wCall('endnote', 1), wT('.')),
+      wP(wT('Mendeley Desktop '), wField(`ADDIN CSL_CITATION ${JSON.stringify(mendeley)}`, wT('(Lenoir, 2018)')), wT(' et Mendeley Cite '),
+        `<w:sdt><w:sdtPr><w:tag w:val="MENDELEY_CITATION_v3_${Buffer.from(JSON.stringify(cite3)).toString('base64')}"/></w:sdtPr><w:sdtContent>${wT('(Petit, 2017)')}</w:sdtContent></w:sdt>`, wT('.')),
+      wP(wT('Retouchée à la main '), wField(` ${zCode('main1234', '(Roux, 2021)', [zItem('ROUX6789', 'Roux', 2021, 'Les piles')])} `, wT('(voir surtout Roux, 2021)')), wT('.')),
+      // EndNote et l'index de Word : rien à reprendre, mais rien ne disparaît
+      wP(wT('EndNote '), wField(' ADDIN EN.CITE <EndNote><Cite><Author>Smith</Author></Cite></EndNote>', wT('(Smith, 2010)')), wT(', un mot d\'index'), wChar('begin'), wCode(' XE "index" '), wChar('end'), wT(', et la fin de la phrase.')),
+      wP(wT('Venue de Google Docs '), `<w:hyperlink r:id="rIdL1">${wT('(Koh, 2015)')}</w:hyperlink>`, wT('.')),
+      `<w:tbl><w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>${wP(wT('Un pont '), wField(` ${zCode('cell1234', '(Dupont, 2020)', [pont()])} `, wT('(Dupont, 2020)')))}</w:tc><w:tc>${wP(wT('1920'))}</w:tc></w:tr></w:tbl>`,
+      wP(wT('Références')),
+      wP(wChar('begin'), wCode(` ADDIN ZOTERO_BIBL ${JSON.stringify(bibl)} CSL_BIBLIOGRAPHY `), wChar('separate'), wT('Dupont, J. (2020). '), wT('Les ponts', '<w:i/>'), wT('.')),
+      wP(wT('Martin, J. (2019). Les câbles.')),
+      wP(wT('Roux, J. (2021). Les piles.'), wChar('end')),
+      wP(wT('Dernier paragraphe, hors de la bibliographie.')),
+    ].join(''), { notes, ends: wNote('endnote', 1, wField(` ${zCode('fin12345', 'Ibid.', [pont()], { noteIndex: 2 })} `, wT('Ibid.'))), links: ['https://www.zotero.org/google-docs/?aB3dE5'], prefs: zPrefs('http://www.zotero.org/styles/chicago-fullnote-bibliography', 1) });
+    await edImport(page, file, 'replace');
+    assert.match((await toasts(page)).join(), /^Texte importé\. 9 citations reprises\. Rien n'est compté comme écrit aujourd'hui\.$/);
+    assert.match(await page.textContent('#wrImpInfo'), /Ce document vient de Google Docs\s?: ses citations Zotero sont devenues du texte ordinaire\.$/, 'dit avant d\'importer');
+
+    // À l'écran : chaque citation est un bloc, avec sa source, sans le résumé qui pèse ; tout le reste du texte est là
+    const text = await edDoc(page);
+    const seen = citesOf(text);
+    assert.deepEqual(seen.map(c => c.text), ['(Dupont, 2020, p. 45)', '(Martin, 2019)', '(Roux, 2021)', 'J. Dupont, Les ponts, p. 3.', 'Ibid.', '(Lenoir, 2018)', '(Petit, 2017)', '(voir surtout Roux, 2021)', '(Dupont, 2020)']);
+    assert.equal(seen[3].inner, 'J. |Dupont<smallcaps>|, |Les ponts<em>|, p. 3.', 'l\'italique et les petites capitales du style');
+    assert.deepEqual([seen[0].data.citationItems[0].locator, seen[0].data.citationItems[0].uris, seen[0].data.citationItems[0].itemData.title], ['45', ['http://zotero.org/users/123/items/PONTS234'], 'Les ponts']);
+    assert.ok(!JSON.stringify(text).includes('résumé'), 'les résumés ne sont pas repris');
+    assert.equal(new Set(seen.map(c => c.data.citationID)).size, 9, 'recopiée dans Word, une citation a le même numéro : ici, chacune le sien');
+    assert.deepEqual(seen.map(c => c.data.properties.plainCitation || ''), ['', '', '', '', '', '', '', '(Roux, 2021)', ''], 'seule la citation retouchée garde ce que Zotero avait écrit');
+    const said = await edText(page);
+    for (const x of ['Un fait établi (Dupont, 2020, p. 45) et la suite.', 'EndNote (Smith, 2010), un mot d\'index, et la fin de la phrase.', 'Venue de Google Docs (Koh, 2015).', 'Dernier paragraphe, hors de la bibliographie.']) assert.ok(said.replace(/\u00A0/g, ' ').includes(x), x);
+    assert.doesNotMatch(said, /ADDIN|citationID|XE "/);
+    assert.deepEqual(text.filter(b => b.attrs && b.attrs.bib).map(b => b.content.map(x => x.text).join('')), ['Dupont, J. (2020). Les ponts.', 'Martin, J. (2019). Les câbles.', 'Roux, J. (2021). Les piles.']);
+    assert.deepEqual(await page.$$eval('#viewWrite .wr-text .wr-cite', els => els.slice(0, 2).map(e => [e.getAttribute('role'), e.getAttribute('aria-label'), e.isContentEditable])), [['group', 'Citation', false], ['group', 'Citation', false]]);
+    assert.equal(await page.$$eval('#viewWrite .wr-text a[href*="zotero"]', els => els.length), 0, 'pas de lien vers zotero.org sur chaque citation');
+    await page.screenshot({ path: path.join(SHOTS, 'editeur-citations.png') });
+
+    // Dans le compte : du texte ordinaire et ses références, sous une forme que les versions d'avant laissent tranquille ; rien au journal
+    await flush(page);
+    await until(async () => (await page.evaluate(u => (window.__fbStore.get(`users/${u}/texts/c1`) || {}).v, uid)) === 4, 'le texte est dans le compte, à la forme 4');
+    const kept = (await edRec(page, uid, 'c1')).doc;
+    assert.equal(JSON.stringify(kept).includes('"type":"citation"'), false);
+    assert.deepEqual(JSON.parse(await cloudBody(page, uid, 'c1')), kept);
+    const d = await docOf(page, uid);
+    assert.equal(dayOf(d), 0, 'un import n\'est pas de l\'écriture');
+    assert.match((await page.textContent('#wrToday')).replace(/\u00A0/g, ' '), /^Aujourd'hui : 0 /, 'le chiffre du bas dit la même chose');
+    assert.deepEqual(d.writer.cite.word, { style: 'http://www.zotero.org/styles/chicago-fullnote-bibliography', locale: 'fr-FR', noteType: 1, bibl: JSON.stringify(bibl) });
+
+    // Exporté : de vrais champs Zotero, dans le texte, les notes et le tableau, et le style du document
+    const { openZip } = await zipJs();
+    const out = await edExport(page, 'Word (.docx)');
+    const zip = openZip(fs.readFileSync(out));
+    const [main, foot, custom] = [await zip.text('word/document.xml'), await zip.text('word/footnotes.xml'), await zip.text('docProps/custom.xml')];
+    const inText = wFields(main);
+    assert.deepEqual(inText.map(f => f.text), ['(Dupont, 2020, p. 45)', '(Martin, 2019)', '(Roux, 2021)', '(Lenoir, 2018)', '(Petit, 2017)', '(voir surtout Roux, 2021)', '(Dupont, 2020)', 'Dupont, J. (2020). Les ponts.Martin, J. (2019). Les câbles.Roux, J. (2021). Les piles.']);
+    assert.ok(inText.slice(0, 7).every(f => f.code.startsWith('ADDIN ZOTERO_ITEM CSL_CITATION {') && f.data.citationItems.every(i => i.uris.length && i.itemData.title && !i.itemData.abstract)));
+    assert.deepEqual(inText.map(f => (f.data.properties || {}).plainCitation || ''), ['', '', '', '', '', '(Roux, 2021)', '', '']);
+    assert.deepEqual([inText[7].code.slice(0, 18), inText[7].data], ['ADDIN ZOTERO_BIBL ', bibl], 'les ouvrages ajoutés à la main dans la bibliographie');
+    assert.deepEqual(wFields(foot).map(f => [f.text, f.data.properties.noteIndex]), [['J. Dupont, Les ponts, p. 3.', 1], ['Ibid.', 2]]);
+    assert.match(unXml(unXml(custom)), /<style id="http:\/\/www\.zotero\.org\/styles\/chicago-fullnote-bibliography" locale="fr-FR"/);
+    for (const x of [main, foot, custom, await zip.text('word/styles.xml'), await zip.text('[Content_Types].xml')]) assert.equal(await page.evaluate(s => new DOMParser().parseFromString(s, 'application/xml').getElementsByTagName('parsererror').length, x), 0, 'un XML bien formé');
+
+    // Relu : le même texte et les mêmes citations, dans un autre chapitre comme à la place de celui-ci
+    await edImport(page, out, 'replace');
+    await edSave(page);
+    assert.deepEqual(sansId((await edRec(page, uid, 'c1')).doc), sansId(kept), 'l\'aller-retour ne perd rien');
+    await edChapter(page, 'Méthodologie');
+    await edImport(page, out, 'replace');
+    await edSave(page);
+    assert.deepEqual(sansId((await edRec(page, uid, 'c3')).doc), sansId(kept));
+
+    // Les autres formats : les mots, jamais la référence
+    const md = fs.readFileSync(await edExport(page, 'Markdown (.md)'), 'utf8');
+    const txt = fs.readFileSync(await edExport(page, 'Texte brut (.txt)'), 'utf8');
+    const html = fs.readFileSync(await edExport(page, 'Page web (.html)'), 'utf8');
+    for (const [name, s] of [['Markdown', md], ['texte', txt], ['page web', html]]) {
+      assert.ok(s.includes('Dupont, 2020, p. 45'), name);
+      assert.doesNotMatch(s, /citationID|zotero\.org\/users/, name);
+    }
+    assert.match(html, /<span style="font-variant:small-caps">Dupont<\/span>, <em>Les ponts<\/em>, p\. 3\./);
+    assert.match(html, /<p class="bib">Martin, J\. \(2019\)\. Les câbles\.<\/p>/);
+
+    // Rouvert après un rechargement : les citations sont toujours des citations
+    await page.reload();
+    await openEditor(page);
+    await edReady(page);
+    assert.deepEqual(citesOf(await edDoc(page)).map(c => c.text), seen.map(c => c.text));
+    // Une version les montre, et « Restaurer » les rend vivantes
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Plus rien.');
+    await edSave(page);
+    assert.equal(citesOf(await edDoc(page)).length, 0);
+    await edVersions(page);
+    await page.click('#wrVerList .wr-ver:has-text("Enregistré par vous") >> nth=1');
+    await page.waitForSelector('#wrVerView:not(.hidden)');
+    assert.match(await page.textContent('#wrVerBody'), /Un fait établi \(Dupont, 2020, p\. 45\) et la suite\./);
+    await page.click('#wrVerView button:has-text("Restaurer cette version")');
+    await toastSeen(page, /Version restaurée/);
+    assert.deepEqual(citesOf(await edDoc(page)).map(c => c.text), seen.map(c => c.text));
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  /** Une référence telle qu'un texte enregistré la porte, et le texte de la citation, en un ou plusieurs morceaux ([texte, marques…]). */
+  const cRef = (id, items, properties = {}) => JSON.stringify({ citationID: id, properties, citationItems: items });
+  const cShown = (csl, ...parts) => parts.map(p => [].concat(p)).map(([text, ...marks]) => ({ type: 'text', text, marks: [...marks.map(type => ({ type })), { type: 'cite', attrs: { csl } }] }));
+  const zLean = (...a) => { const i = zItem(...a); delete i.itemData.abstract; return i; };
+  const cP = (...x) => ({ type: 'paragraph', content: x.flat().map(t => (typeof t === 'string' ? { type: 'text', text: t } : t)) });
+  /** Un texte qui cite : dans une phrase, deux fois d'affilée, dans une note, et sa bibliographie. */
+  const CITED = () => ({ type: 'doc', content: [
+    cP('Un fait établi ', cShown(cRef('aaaa1111', [zLean('PONTS234', 'Dupont', 2020, 'Les ponts', { locator: '45', label: 'page' })]), '(Dupont, 2020, p. 45)'), ' et la suite.'),
+    cP('Deux d\'affilée ', cShown(cRef('bbbb2222', [zLean('MARTIN45', 'Martin', 2019, 'Les câbles')]), '(Martin, 2019)'), cShown(cRef('cccc3333', [zLean('ROUX6789', 'Roux', 2021, 'Les piles')]), '(Roux, 2021)'), '.'),
+    cP('Une note', { type: 'footnote', content: cP('Voir ', cShown(cRef('dddd4444', [zLean('PONTS234', 'Dupont', 2020, 'Les ponts')]), 'J. Dupont, ', ['Les ponts', 'em'], '.'), ' Et la suite.').content }, ' pour finir.'),
+    { ...cP('Dupont, J. (2020). ', { type: 'text', text: 'Les ponts', marks: [{ type: 'em' }] }, '.'), attrs: { bib: true } },
+  ] });
+  /** Le même texte, tel qu'il est dans le compte, envoyé par un autre appareil. */
+  const inCloud = (doc, more = {}) => ({ v: 4, body: JSON.stringify(doc), w: 34, c: 180, at: Date.now() - 864e5, rev: 3, dev: 'bureau', title: 'Introduction', vers: [], ...more });
+  /** Un bloc en clair : {une citation}, <une note>. */
+  const cLine = n => (n.type === 'text' ? n.text : n.type === 'citation' ? `{${n.content.map(t => t.text).join('')}}` : n.type === 'footnote' ? `<${(n.content || []).map(cLine).join('')}>` : (n.content || []).map(cLine).join('')).replace(/\u00A0/g, ' ');
+  const cLines = async page => (await edDoc(page)).map(cLine);
+  const LINES = ['Un fait établi {(Dupont, 2020, p. 45)} et la suite.', 'Deux d\'affilée {(Martin, 2019)}{(Roux, 2021)}.', 'Une note<Voir {J. Dupont, Les ponts.} Et la suite.> pour finir.', 'Dupont, J. (2020). Les ponts.'];
+  /** Un compte dont le premier chapitre cite, ouvert dans l'éditeur. */
+  const citePage = async (uid, { doc = CITED(), text = {}, plan = {}, open = true, before = null, ...opts } = {}) => {
+    const p = Object.assign(ED_PLAN(), { writer: { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true } }, ...plan });
+    const store = { [`users/${uid}/thesis/main`]: p, ...(doc ? { [`users/${uid}/texts/c1`]: inCloud(doc, text) } : {}) };
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'cite@example.com' }, ...opts, store: { ...store, ...(opts.store || {}) } });
+    if (before) await before(ctx, page);
+    await page.goto(BASE);
+    if (opts.touch) { await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading)'); await page.tap('.tabbar [data-view="write"]'); }
+    else await goWrite(page);
+    if (open) { await edOpen(page, 'Introduction'); await edReady(page); }
+    return { ctx, page };
+  };
+
+  /** Le site entier tel qu'il était en 6.4.0, lu dans l'historique du dépôt : ce que fait un appareil qui n'est pas à jour. null si cette version n'est pas là (copie partielle du dépôt). */
+  const old640 = new Map();
+  const file640 = name => {
+    if (!old640.has(name)) {
+      let body = null;
+      try { body = require('child_process').execFileSync('git', ['show', `283cc4d:${name}`], { cwd: path.join(DIR, '..'), maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }); } catch { /* pas dans cette version */ }
+      old640.set(name, body);
+    }
+    return old640.get(name);
+  };
+  const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2' };
+  /** Renvoie de quoi passer de l'une à l'autre : version(true) la 6.4.0, version(false) celle d'ici, au prochain chargement. */
+  const serve640 = async (ctx, on = true) => {
+    await ctx.route(u => u.href.startsWith(BASE), route => {
+      if (!on) return route.fallback();
+      const name = decodeURIComponent(new URL(route.request().url()).pathname.slice(1)) || 'index.html';
+      const body = file640(name);
+      return body ? route.fulfill({ contentType: TYPES[path.extname(name)] || 'application/octet-stream', body }) : route.fulfill({ status: 404, body: '404' });
+    });
+    return next => { on = next; };
+  };
+
+  await test('Citations : un bloc que l\'on sélectionne, efface, reprend et recopie d\'un chapitre à l\'autre, sans perdre sa source', async () => {
+    const uid = 'u_cite2';
+    const { ctx, page } = await citePage(uid);
+    const first = await edDoc(page);
+    const picked = () => page.locator('#wrEditor .wr-cite.ProseMirror-selectednode').allTextContents();
+    const pause = () => page.waitForTimeout(560);                    // deux gestes trop rapprochés s'annulent ensemble
+    const same = async what => assert.deepEqual(await edDoc(page), first, what);
+    assert.deepEqual(await cLines(page), LINES);
+    assert.equal(await page.isVisible('#wrBanner'), false);
+
+    // Un clic la choisit entière. Ce qu'on tape alors se met après elle : elle ne disparaît pas sous la première lettre
+    await page.click('#wrEditor .wr-cite >> nth=0');
+    assert.deepEqual(await picked(), ['(Dupont, 2020, p. 45)']);
+    await page.keyboard.type(' ici');
+    assert.equal((await cLines(page))[0], 'Un fait établi {(Dupont, 2020, p. 45)} ici et la suite.');
+    await page.keyboard.press('Control+z');
+    await same('annulé');
+    await page.dblclick('#wrEditor .wr-cite >> nth=0');
+    assert.deepEqual(await picked(), ['(Dupont, 2020, p. 45)'], 'un double clic aussi');
+    // Entrée ouvre « Modifier » (citer.js) ; refermée, rien n'a bougé et la citation est toujours choisie
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#wrCiteModal[data-at]:not([data-at=""]):not(.hidden)');
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await picked(), ['(Dupont, 2020, p. 45)']);
+    await same('Entrée, puis Échap');
+
+    // Retour arrière et Suppr l'effacent d'un bloc ; annuler la rend avec sa source
+    for (const [how, prepare] of [
+      ['Backspace', () => page.click('#wrEditor .wr-cite >> nth=0')],
+      ['Delete', () => page.click('#wrEditor .wr-cite >> nth=0')],
+      ['Backspace', async () => { await edSelect(page, 0, ' et', true); await page.keyboard.press('ArrowLeft'); }],
+      ['Control+Backspace', async () => { await edSelect(page, 0, ' et', true); await page.keyboard.press('ArrowLeft'); }],
+      ['Control+x', () => page.click('#wrEditor .wr-cite >> nth=0')],
+    ]) {
+      await pause();
+      await prepare();
+      await page.keyboard.press(how);
+      const gone = (await cLines(page))[0];
+      assert.ok(['Un fait établi  et la suite.', 'Un fait établi {(Dupont, 2020, p. 45)} et la suite.'].includes(gone), `${how} : ${gone}`);
+      if (gone.includes('{')) { assert.deepEqual(await picked(), ['(Dupont, 2020, p. 45)'], 'd\'abord choisie'); await page.keyboard.press(how); assert.equal((await cLines(page))[0], 'Un fait établi  et la suite.', how); }
+      await page.keyboard.press('Control+z');
+      await same(`${how}, puis annuler`);
+    }
+
+    // Les flèches passent par elle, jamais dedans
+    await edSelect(page, 0, ' et', true);
+    await page.keyboard.press('ArrowLeft');
+    for (const [key, want] of [['ArrowLeft', 1], ['ArrowLeft', 0], ['ArrowRight', 1], ['ArrowRight', 0]]) {
+      await page.keyboard.press(key);
+      await page.waitForTimeout(40);
+      assert.equal((await picked()).length, want, key);
+    }
+    await page.keyboard.type('!');
+    assert.equal((await cLines(page))[0], 'Un fait établi {(Dupont, 2020, p. 45)}! et la suite.');
+    await page.keyboard.press('Control+z');
+    await same('annulé');
+
+    // Un passage choisi à la souris qui s'arrête au milieu d'une citation la prend entière
+    const box = await page.locator('#wrEditor .wr-cite >> nth=0').boundingBox();
+    await page.mouse.move(box.x - 40, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForTimeout(90);
+    assert.match(await edCount(page), /^Sélection : \d+ mots/);
+    await page.keyboard.press('Backspace');
+    assert.match((await cLines(page))[0], /^Un f[^{]* et la suite\.$/);
+    await page.keyboard.press('Control+z');
+    await same('annulé');
+
+    // Glissée ailleurs à la souris, elle y part entière
+    await pause();
+    await page.click('#wrEditor .wr-cite >> nth=0');
+    await pause();
+    const from = await page.locator('#wrEditor .wr-cite >> nth=0').boundingBox();
+    const to = await page.locator('#wrEditor .wr-text > * >> nth=1').boundingBox();
+    await page.mouse.move(from.x + 30, from.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 40, from.y + 20, { steps: 4 });
+    await page.mouse.move(to.x + 3, to.y + 8, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(120);
+    assert.deepEqual((await cLines(page)).slice(0, 2), ['Un fait établi  et la suite.', `{(Dupont, 2020, p. 45)}${LINES[1]}`]);
+    await page.keyboard.press('Control+z');
+    await same('annulé');
+
+    // Le gras va aussi à la citation, et s'en va comme il est venu
+    await pause();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Control+b');
+    assert.ok(citesOf(await edDoc(page)).every(c => c.marks.includes('strong')));
+    await edSave(page);
+    const bold = (await edRec(page, uid, 'c1')).doc.content[0].content[1];
+    assert.deepEqual([bold.text, bold.marks.map(m => m.type)], ['(Dupont, 2020, p. 45)', ['strong', 'cite']]);
+    await page.keyboard.press('Control+b');
+    await same('le gras retiré');
+
+    // Recopiée : la même source, un numéro à elle
+    await edSelect(page, 0, 'Un', true);
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Shift+End');
+    await page.keyboard.press('Control+c');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Control+v');
+    await page.keyboard.press('Control+v');
+    await page.waitForTimeout(80);
+    const twice = await edDoc(page);
+    assert.equal(cLine(twice[4]), LINES[0].repeat(2));
+    const at = d => JSON.parse(d.attrs.csl);
+    const copies = twice[4].content.filter(n => n.type === 'citation').map(at);
+    const source = at(first[0].content[1]);
+    assert.deepEqual(copies.map(c => c.citationItems), [source.citationItems, source.citationItems]);
+    assert.equal(new Set([source, ...copies].map(c => c.citationID)).size, 3);
+    await edChapter(page, 'Méthodologie');
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.press('Control+v');
+    await edSave(page);
+    const other = await edDoc(page);
+    assert.equal(cLine(other[0]), LINES[0]);
+    assert.deepEqual(at(other[0].content[1]).citationItems, source.citationItems);
+    assert.ok(![source, ...copies].some(c => c.citationID === at(other[0].content[1]).citationID));
+    // Collée hors de l'éditeur (un message, Word) : du texte, pas de code
+    await page.evaluate(() => { const t = document.createElement('textarea'); t.id = 'dehors'; t.style.cssText = 'position:fixed;top:0;left:0;z-index:9999'; document.body.append(t); t.focus(); });
+    await page.keyboard.press('Control+v');
+    assert.equal((await page.$eval('#dehors', t => t.value)).replace(/\u00A0/g, ' '), 'Un fait établi (Dupont, 2020, p. 45) et la suite.');
+    await page.evaluate(() => document.getElementById('dehors').remove());
+
+    // Dans une note : les mêmes gestes
+    await edChapter(page, 'Introduction');
+    const before = (await cLines(page))[2];
+    await page.click('#wrEditor .wr-fnref');
+    await page.waitForSelector('.wr-fnbox .wr-fnedit .wr-cite');
+    await page.click('.wr-fnbox .wr-fnedit .wr-cite');
+    await page.keyboard.type(' bis');
+    assert.equal((await cLines(page))[2], 'Une note<Voir {J. Dupont, Les ponts.} bis Et la suite.> pour finir.');
+    await pause();
+    await page.click('.wr-fnbox .wr-fnedit .wr-cite');
+    await page.keyboard.press('Backspace');
+    assert.equal((await cLines(page))[2], 'Une note<Voir  bis Et la suite.> pour finir.');
+    await page.keyboard.press('Control+z');
+    assert.equal((await cLines(page))[2], 'Une note<Voir {J. Dupont, Les ponts.} bis Et la suite.> pour finir.');
+    await page.keyboard.press('Control+z');
+    assert.equal((await cLines(page))[2], before);
+    assert.deepEqual((await edDoc(page))[2], first[2], 'la note est comme au début');
+    await page.keyboard.press('Escape');
+
+    // Rien de perdu une fois enregistré, puis rouvert
+    await edSave(page);
+    await page.reload();
+    await openEditor(page);
+    await edReady(page);
+    assert.deepEqual(await edDoc(page), twice);
+
+    // La sauvegarde les contient, et les rend
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => window.exportData())]);
+    const file = path.join(TMP, 'sauvegarde-citations.json');
+    await dl.saveAs(file);
+    await page.click('#wrEditor .wr-text > p >> nth=0');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Backspace');
+    assert.equal(citesOf(await edDoc(page)).length, 0);
+    await page.setInputFiles('#importInputMobile', file);
+    await toastSeen(page, /textes? de l'éditeur restaurés? avec la sauvegarde/);
+    await edReady(page);
+    assert.deepEqual(await edDoc(page), twice);
+
+    // Collées d'un autre logiciel, elles ne sont que du texte : on le dit, et le lien que Google Docs met sur chacune ne reste pas
+    const last = async html => { await page.click('#wrEditor .wr-text > p >> nth=-1'); await page.keyboard.press('Control+End'); await page.keyboard.press('Enter'); await edPaste(page, html); return (await edDoc(page)).at(-1).content.map(t => [t.text, ...(t.marks || []).map(m => m.type)].join('|')); };
+    const link = t => `<a href="https://www.zotero.org/google-docs/?aB3dE5" style="text-decoration:none"><span style="color:#000000">${t}</span></a>`;
+    assert.deepEqual(await last(`<meta charset="utf-8"><b style="font-weight:normal" id="docs-internal-guid-2"><p dir="ltr"><span>Venue de Docs </span>${link('(Koh, 2015, ')}${link('<i>ibid.</i>')}${link(')')}<span>, et </span><a href="https://exemple.fr/"><span>un lien</span></a>.</p></b>`),
+      ['Venue de Docs (Koh, 2015, ', 'ibid.|em', '), et ', 'un lien|link', '.']);
+    await toastSeen(page, /^Les citations Zotero de Google Docs sont devenues du texte ordinaire\.$/);
+    assert.deepEqual(await last(`<html xmlns:o="urn:schemas-microsoft-com:office:office"><body><p class=MsoNormal>Venue de Word <!--[if supportFields]><span style='mso-element:field-begin'></span> ADDIN ZOTERO_ITEM CSL_CITATION {&quot;citationID&quot;:&quot;ab12&quot;,&quot;citationItems&quot;:[]} <span style='mso-element:field-separator'></span><![endif]-->(Koh, 2016)<!--[if supportFields]><span style='mso-element:field-end'></span><![endif]-->.</p></body></html>`),
+      ['Venue de Word (Koh, 2016).']);
+    await toastSeen(page, /^Les citations collées sont devenues du texte ordinaire\. Pour les garder, importez le fichier Word entier/);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Citations dans une légende, un tableau, une liste, un titre, un passage cité : les mêmes gestes qu\'au milieu d\'une phrase', async () => {
+    const uid = 'u_cite2b';
+    const c = id => cShown(cRef(id, [zLean('MARTIN45', 'Martin', 2019, 'Les câbles')]), '(Martin, 2019)');
+    const cell = (...x) => ({ type: 'table_cell', attrs: { colspan: 1, rowspan: 1, colwidth: null }, content: [cP(...x)] });
+    const doc = { type: 'doc', content: [
+      { type: 'figure', attrs: { id: 'imgabcdef12', w: 60, nw: 600, nh: 300, align: null, alt: '' }, content: cP('Un pont ', c('aaaa1111')).content },
+      cP('Entre les deux.'),
+      { type: 'table', content: [{ type: 'table_row', content: [cell(c('bbbb2222')), cell('Deux')] }] },
+      { type: 'bullet_list', content: [{ type: 'list_item', content: [cP('Un ', c('cccc3333'))] }, { type: 'list_item', content: [cP('Deux')] }] },
+      { type: 'heading', attrs: { level: 1, id: null, align: null }, content: cP('Un titre ', c('dddd4444')).content },
+      { type: 'blockquote', content: [cP(c('eeee5555'), ' en tête')] },
+      cP('Fin.'),
+    ] };
+    const png = picture('x', 600, 300).buffer;
+    const { ctx, page } = await citePage(uid, { doc, store: { [`users/${uid}/images/imgabcdef12`]: { v: 1, t: 'image/png', b: { __bytes: png.toString('base64') }, w: 600, h: 300, n: png.length, at: Date.now() - 1e9 } } });
+    const line = async i => (await cLines(page))[i];
+    const start = await edDoc(page);
+    for (const [i, first] of [[0, 'Un pont '], [2, ''], [3, 'Un '], [4, 'Un titre '], [5, '']]) {
+      const it = page.locator('#wrEditor .wr-text > *').nth(i).locator('.wr-cite');
+      const was = await line(i);
+      for (const [keys, want] of [[['x'], '{(Martin, 2019)}x'], [['Backspace'], ''], [['ArrowRight', 'Backspace'], ''], [['ArrowLeft', 'Delete'], ''], [['ArrowLeft', 'y'], 'y{(Martin, 2019)}']]) {
+        await it.click();
+        await page.waitForTimeout(40);
+        for (const k of keys) { await page.keyboard.press(k); await page.waitForTimeout(30); }
+        assert.equal(await line(i), was.replace(`${first}{(Martin, 2019)}`, first + want), `bloc ${i}, ${keys.join(' puis ')}`);
+        await page.keyboard.press('Control+z');
+        assert.deepEqual(await edDoc(page), start, `bloc ${i}, ${keys.join(' puis ')}, puis annuler`);
+      }
+    }
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Citations : ce que l\'on écrit autour de la bibliographie importée n\'y entre jamais, même au clavier d\'un téléphone', async () => {
+    const uid = 'u_cite11';
+    const entry = s => ({ ...cP(s), attrs: { bib: true } });
+    const [D, M2] = ['Dupont, J. (2020). Les ponts.', 'Martin, J. (2019). Les câbles.'];
+    const { ctx, page } = await citePage(uid, { doc: { type: 'doc', content: [cP('Avant la liste.'), entry(D), entry(M2), cP('Une annexe.')] } });
+    const lines = async () => (await edDoc(page)).map(b => (b.attrs.bib ? '§ ' : '') + cLine(b));
+    const START = ['Avant la liste.', `§ ${D}`, `§ ${M2}`, 'Une annexe.'];
+    assert.deepEqual(await lines(), START);
+    /** Le curseur, ou une sélection, d'un bout de phrase à un autre. */
+    const put = async (a, b = '', end = false) => {
+      await page.evaluate(([a, b, end]) => {
+        const root = document.querySelector('#wrEditor .ProseMirror');
+        const find = s => { const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) if (n.data.includes(s)) return [n, n.data.indexOf(s)]; throw new Error(s); };
+        root.focus();
+        const [n1, o1] = find(a);
+        const [n2, o2] = b ? find(b) : [n1, end ? o1 : o1 - a.length];
+        getSelection().setBaseAndExtent(n1, end && !b ? o1 + a.length : o1, n2, o2 + (b || a).length);
+      }, [a, b, end]);
+      await page.waitForTimeout(80);
+    };
+    const back = async () => { for (let i = 0; i < 12 && JSON.stringify(await lines()) !== JSON.stringify(START); i++) await page.keyboard.press('Control+z'); assert.deepEqual(await lines(), START, '« Annuler » la rend telle qu\'elle était'); await page.waitForTimeout(560); };
+
+    await put('Dupont, J.');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.type('Mes sources.');
+    assert.deepEqual(await lines(), ['Avant la liste.', 'Mes sources.', ...START.slice(1)]);
+    await back();
+    await put('Dupont, J.', 'Les câbles.');
+    await page.keyboard.type('De ma main.');
+    assert.deepEqual(await lines(), ['Avant la liste.', 'De ma main.', 'Une annexe.']);
+    await back();
+    await put('Une annexe');
+    await page.keyboard.press('Backspace');
+    assert.deepEqual(await lines(), ['Avant la liste.', `§ ${D}`, `${M2}Une annexe.`]);
+    await back();
+
+    // Un mot composé dans une entrée (accent, clavier d'un téléphone) : ses lettres restent en ordre, et la règle passe une fois le mot fini
+    await put('Les câbles', '', true);
+    const cdp = await ctx.newCDPSession(page);
+    for (const s of ['t', 'te', 'ten', 'tend', 'tendu', 'tendus']) { await cdp.send('Input.imeSetComposition', { text: ` ${s}`, selectionStart: s.length + 1, selectionEnd: s.length + 1 }); await page.waitForTimeout(40); }
+    await page.waitForTimeout(300);
+    assert.deepEqual((await lines())[2], '§ Martin, J. (2019). Les câbles tendus.', 'rien ne bouge sous le mot');
+    await cdp.send('Input.insertText', { text: ' tendus' });
+    await until(async () => (await lines())[2] === 'Martin, J. (2019). Les câbles tendus.', 'la règle passe');
+    await page.keyboard.type(' (lu)');
+    assert.equal((await lines())[2], 'Martin, J. (2019). Les câbles tendus (lu).');
+    await back();
+
+    // Dans Word, la phrase écrite est en dehors de ce que Zotero refait
+    await put(M2);
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.type('Une phrase entre deux entrées.');
+    await edSave(page);
+    const main = await (await zipJs()).openZip(fs.readFileSync(await edExport(page, 'Word (.docx)'))).text('word/document.xml');
+    assert.deepEqual(wFields(main).map(f => [f.code.slice(0, 17), f.text]), [['ADDIN ZOTERO_BIBL', D]]);
+    for (const x of ['Une phrase entre deux entrées.', M2, 'Une annexe.']) assert.ok(main.includes(x), x);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Citations : une note posée sur un titre ou une légende, une entrée en retrait, arrivent entières d\'un fichier Word', async () => {
+    const uid = 'u_cite12';
+    const { ctx, page } = await citePage(uid, { doc: null });
+    const st = (id, more = '') => `<w:pPr><w:pStyle w:val="${id}"/>${more}</w:pPr>`;
+    const styles = { Titre1: ['heading 1'], Titre2: ['heading 2'], Legende: ['caption'], Biblio: ['Bibliography', '<w:ind w:left="720" w:hanging="720"/>'] };
+    const cited = (id, plain) => wField(zCode(id, plain, [zItem('PONTS234', 'Dupont', 2020, 'Les ponts')]), wT(plain));
+    const notes = wNote('footnote', 2, wT('Chapitre paru en 2024.')) + wNote('footnote', 3, wT('Voir '), cited('titre123', 'Dupont, 2020'), wT('.')) + wNote('footnote', 4, wT('D\'après '), cited('legen123', 'Dupont, 2020, p. 3'), wT('.'));
+    const file = await wDocx('annote.docx', [
+      wP(st('Titre1'), wT('Les ponts'), wCall('footnote', 2)),
+      wP(wT('Un début.')),
+      wP(st('Titre2'), wT('Le contexte'), wCall('footnote', 3)),
+      wP(wPic), wP(st('Legende'), wT('Une carte'), wCall('footnote', 4), wT(' des ponts.')),
+      wP(wT('Une suite.')),
+      wP(st('Biblio'), wChar('begin'), wCode(' ADDIN ZOTERO_BIBL {"uncited":[],"omitted":[],"custom":[]} CSL_BIBLIOGRAPHY '), wChar('separate'), wT('Dupont, J. (2020). Les ponts.')),
+      wP(st('Biblio', '<w:ind w:left="720" w:hanging="720"/>'), wT('Martin, J. (2019). Les câbles.')),
+      wP(st('Biblio', '<w:ind w:left="1416" w:hanging="720"/>'), wT('Roux, J. (2021). Les piles.')), wP(wChar('end')),
+    ].join(''), { notes, styles, image: picture('x', 600, 300).buffer });
+    await edImport(page, file, 'replace');
+    assert.match((await toasts(page)).join(), /^Texte importé\. 2 citations Zotero reprises\. Rien/);
+    const shape = async () => (await edDoc(page)).map(b => `${b.type}${b.attrs.bib ? ' §' : ''}${b.attrs.ind ? ` +${b.attrs.ind}` : ''} : ${cLine(b)}`);
+    // Le premier titre devient celui du chapitre, qui n'a pas de notes : la sienne ouvre le texte. Celle de la légende passe dessous
+    const seen = ['paragraph : <Chapitre paru en 2024.>', 'paragraph : Un début.', 'heading : Le contexte<Voir {Dupont, 2020}.>', 'figure : Une carte des ponts.', 'paragraph : <D\'après {Dupont, 2020, p. 3}.>', 'paragraph : Une suite.',
+      'paragraph § : Dupont, J. (2020). Les ponts.', 'paragraph § : Martin, J. (2019). Les câbles.', 'paragraph § +2 : Roux, J. (2021). Les piles.'];
+    assert.deepEqual(await shape(), seen);
+    // Écrit en Word, relu : le même texte, notes, citations et retraits compris
+    await edSave(page);
+    const kept = sansId((await edRec(page, uid, 'c1')).doc);
+    await edImport(page, await edExport(page, 'Word (.docx)'), 'replace');
+    await edSave(page);
+    const bare = doc => JSON.stringify(sansId(doc)).replace(/"id":"[a-z0-9]{8,}"/g, '"id":""').replace(/"n[wh]":\d+/g, '');
+    assert.equal(bare((await edRec(page, uid, 'c1')).doc), bare(kept));
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Citations : un fichier Word qui demande l\'un de nos styles le garde ; la bibliographie sera refaite à l\'export, et on le dit', async () => {
+    const uid = 'u_cite13';
+    const { ctx, page } = await citePage(uid, { doc: null });
+    const file = await wDocx('ingenieur.docx', wP(wT('Les ponts tiennent '), wField(zCode('ieee1234', '[7]', [zItem('PONTS234', 'Dupont', 2020, 'Les ponts')]), wT('[7]')), wT('.')), { prefs: zPrefs('http://www.zotero.org/styles/ieee', 'fr-FR') });
+    await edImport(page, file, 'replace');
+    assert.match((await toasts(page)).join(), /^Texte importé\. 1 citation Zotero reprise\. La bibliographie sera refaite à l'export\. Rien/);
+    await until(async () => (await cLines(page))[0] === 'Les ponts tiennent {[1]}.', 'dans le style du fichier');
+    assert.equal(await page.evaluate(async () => (await window.writeDo('sources')).style().id), 'ieee');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Citations au téléphone : toucher, taper, composer un mot, effacer avec un clavier Android, dans le texte et dans une note', async () => {
+    const uid = 'u_cite3';
+    const ua = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36';
+    const doc = CITED();
+    const long = 'Jeanne Dupont, Paul Martin et Louise Roux, Histoire générale des ponts suspendus et de leurs ingénieurs de 1820 à nos jours, 2e éd., Paris, Presses des Ponts, 2020, vol. 3, p. 145-162';
+    doc.content.push(cP('Une référence entière ', cShown(cRef('eeee5555', [zLean('PONTS234', 'Dupont', 2020, 'Les ponts')]), long), '.'), cP('Fini par ', cShown(cRef('ffff6666', [zLean('MARTIN45', 'Martin', 2019, 'Les câbles')]), '(Martin, 2019)')));
+    const { ctx, page } = await citePage(uid, { doc, viewport: { width: 390, height: 844 }, touch: true, ua });
+    const cdp = await ctx.newCDPSession(page);
+    const line = async i => (await cLines(page))[i];
+    const start = await edDoc(page);
+    const undo = async () => { await page.waitForTimeout(560); await page.tap('#wrTop [data-tool="undo"]'); await page.waitForTimeout(60); };
+    const picked = () => page.locator('#wr .wr-cite.ProseMirror-selectednode').allTextContents();
+    /** Android annonce chaque frappe par une touche sans nom, « effacer » comprise. */
+    const press = type => cdp.send('Input.dispatchKeyEvent', { type, windowsVirtualKeyCode: 229, key: 'Unidentified', code: '' });
+    /** Un mot composé lettre à lettre, comme le fait le clavier d'un téléphone (told : chaque lettre est annoncée). */
+    const compose = async (word, told = true) => {
+      for (let i = 1; i <= word.length; i++) {
+        if (told) await press('rawKeyDown');
+        await cdp.send('Input.imeSetComposition', { text: word.slice(0, i), selectionStart: i, selectionEnd: i });
+        if (told) await press('keyUp');
+      }
+      await cdp.send('Input.insertText', { text: word });
+      await page.waitForTimeout(120);
+    };
+    /** La touche « effacer » d'un clavier Android à côté d'un bloc : l'intention arrive, le navigateur n'en fait rien. */
+    const rub = async where => {
+      await press('rawKeyDown');
+      await page.evaluate(sel => document.querySelector(sel).dispatchEvent(new InputEvent('beforeinput', { inputType: 'deleteContentBackward', bubbles: true, cancelable: true })), where);
+      await page.waitForTimeout(160);
+    };
+    /** Le curseur juste après (ou juste avant) la première citation de ce bloc. */
+    const beside = async (i, after = true) => {
+      await page.evaluate(([i, after]) => {
+        const c = document.querySelectorAll('#wrEditor .wr-text > *')[i].querySelector('.wr-cite');
+        c.closest('.wr-text').focus();
+        const at = [...c.parentNode.childNodes].indexOf(c) + (after ? 1 : 0);
+        getSelection().collapse(c.parentNode, at);
+      }, [i, after]);
+      await page.waitForTimeout(90);
+    };
+
+    // La feuille tient dans l'écran, même avec une référence longue, qui passe à la ligne comme du texte
+    const over = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    assert.equal(await over(), 0);
+    assert.ok(await page.$eval('#wrEditor .wr-text > *:nth-child(5) .wr-cite', el => el.getClientRects().length) >= 3, 'sur plusieurs lignes');
+    await page.screenshot({ path: path.join(SHOTS, 'citations-telephone.png') });
+
+    // Un toucher la choisit ; un mot composé se met après elle, elle reste entière
+    await page.tap('#wrEditor .wr-cite >> nth=0');
+    await page.waitForTimeout(90);
+    assert.deepEqual(await picked(), ['(Dupont, 2020, p. 45)']);
+    await compose('merci');
+    assert.equal(await line(0), 'Un fait établi {(Dupont, 2020, p. 45)}merci et la suite.');
+    await undo();
+    assert.deepEqual(await edDoc(page), start, 'annulé');
+    await page.tap('#wrEditor .wr-cite >> nth=0');
+    await page.waitForTimeout(90);
+    await compose('merci', false);
+    assert.equal(await line(0), 'Un fait établi {(Dupont, 2020, p. 45)}merci et la suite.', 'sans touche annoncée');
+    await undo();
+    assert.deepEqual(await edDoc(page), start, 'annulé');
+    // Un mot proposé par le clavier arrive d'un coup, sans touche ni composition
+    await page.tap('#wrEditor .wr-cite >> nth=0');
+    await page.waitForTimeout(90);
+    await cdp.send('Input.insertText', { text: ' voilà' });
+    await page.waitForTimeout(90);
+    assert.equal(await line(0), 'Un fait établi {(Dupont, 2020, p. 45)} voilà et la suite.');
+    await undo();
+    assert.deepEqual(await edDoc(page), start, 'annulé');
+
+    // Composer juste après, juste avant, et au bout d'un paragraphe qui finit par une citation
+    await beside(0);
+    await compose('oui');
+    assert.equal(await line(0), 'Un fait établi {(Dupont, 2020, p. 45)}oui et la suite.');
+    await undo();
+    await beside(0, false);
+    await compose('non');
+    assert.equal(await line(0), 'Un fait établi non{(Dupont, 2020, p. 45)} et la suite.');
+    await undo();
+    await beside(5);
+    await compose('fin');
+    assert.equal(await line(5), 'Fini par {(Martin, 2019)}fin');
+    await undo();
+    assert.deepEqual(await edDoc(page), start, 'annulé');
+
+    // La touche « effacer » : la citation part d'un bloc, « Annuler » la rend avec sa source
+    for (const [what, put, i, gone] of [
+      ['juste après', () => beside(0), 0, 'Un fait établi  et la suite.'],
+      ['choisie', () => page.tap('#wrEditor .wr-cite >> nth=0'), 0, 'Un fait établi  et la suite.'],
+      ['deux d\'affilée', async () => { await page.evaluate(() => { const c = document.querySelectorAll('#wrEditor .wr-text > *')[1].querySelectorAll('.wr-cite')[1]; c.closest('.wr-text').focus(); getSelection().collapse(c.parentNode, [...c.parentNode.childNodes].indexOf(c) + 1); }); await page.waitForTimeout(90); }, 1, 'Deux d\'affilée {(Martin, 2019)}.'],
+      ['au bout du paragraphe', () => beside(5), 5, 'Fini par '],
+    ]) {
+      await page.waitForTimeout(560);
+      await put();
+      await page.waitForTimeout(90);
+      await rub('#wrEditor .ProseMirror');
+      assert.equal(await line(i), gone, what);
+      await undo();
+      assert.deepEqual(await edDoc(page), start, `${what}, puis annuler`);
+    }
+
+    // Un appui long choisit un mot de la citation : elle est prise entière
+    await page.evaluate(() => { const t = document.querySelector('#wrEditor .wr-cite').firstChild; const n = t.nodeType === 3 ? t : t.firstChild; getSelection().setBaseAndExtent(n, 1, n, 7); });
+    await page.waitForTimeout(120);
+    assert.deepEqual(await picked(), ['(Dupont, 2020, p. 45)']);
+
+    // La note s'ouvre au-dessus du clavier, avec sa citation
+    await page.tap('#wrEditor .wr-fnref');
+    await page.waitForSelector('#wrFnTray .wr-fnbox .wr-cite');
+    await page.tap('#wrFnTray .wr-cite');
+    await page.waitForTimeout(90);
+    await compose('bis');
+    assert.equal(await line(2), 'Une note<Voir {J. Dupont, Les ponts.}bis Et la suite.> pour finir.');
+    await undo();
+    assert.equal(await line(2), LINES[2]);
+    if (!(await page.isVisible('#wrFnTray .wr-cite'))) { await page.tap('#wrEditor .wr-fnref'); await page.waitForSelector('#wrFnTray .wr-cite'); }
+    await page.tap('#wrFnTray .wr-cite');
+    await page.waitForTimeout(90);
+    await rub('#wrFnTray .wr-fnedit');
+    assert.equal(await line(2), 'Une note<Voir  Et la suite.> pour finir.');
+    await undo();
+    assert.deepEqual(await edDoc(page), start, 'la note et sa source sont revenues');
+    assert.equal(await over(), 0);
+
+    // En pages A4 : les mêmes mots, tous sur une feuille
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => window.writeDo('flip'));
+    await page.waitForSelector('.wr-leaf');
+    await page.waitForTimeout(250);
+    const a4 = await edSheets(page);
+    assert.deepEqual([a4.sizes, a4.out], [['794 × 1123'], []]);
+    await page.screenshot({ path: path.join(SHOTS, 'citations-telephone-a4.png') });
+    await flush(page);
+    assert.deepEqual(JSON.parse(await cloudBody(page, uid, 'c1')).content.length, 6);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Citations : « Rechercher » les trouve, « Remplacer » ne touche jamais à leur texte', async () => {
+    const uid = 'u_cite4';
+    const doc = CITED();
+    doc.content.splice(1, 0, cP('Dupont l\'a dit, Dupont le redit.'));
+    const { ctx, page } = await citePage(uid, { doc });
+    const cites = JSON.stringify(citesOf(await edDoc(page)));
+    const count = async () => (await page.textContent('#wrFindN')).replace(/\u00A0/g, ' ');
+    const swap = async name => { await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove())); await page.click(`#wrFind button:has-text("${name}")`); await page.waitForTimeout(80); };
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.press('Control+f');
+    await page.fill('#wrFindQ', 'dupont');
+    assert.equal(await count(), '5 résultats', 'le texte, la citation, celle de la note, la bibliographie');
+    assert.deepEqual(await page.locator('#wrEditor .wr-cite.found').allTextContents(), ['(Dupont, 2020, p. 45)'], 'elle se voit comme les autres résultats');
+    // D'un résultat à l'autre, citations comprises (celui de la note ne se voit pas tant qu'elle est fermée), puis on recommence au début
+    const stops = [];
+    for (let i = 0; i < 6; i++) {
+      await page.focus('#wrFindQ');
+      await page.keyboard.press('Enter');
+      await page.waitForTimeout(80);
+      stops.push(await page.evaluate(() => { const n = document.querySelector('#wrEditor .ProseMirror-selectednode'); const a = document.querySelector('#wrEditor .ProseMirror-active-search-match'); return n ? n.className.split(' ')[0] : a ? a.textContent : ''; }));
+    }
+    assert.equal(stops.pop(), stops[0]);
+    stops.push(...stops.splice(0, stops.indexOf('wr-cite')));                  // on était parti de l'endroit du clic
+    assert.deepEqual(stops, ['wr-cite', 'Dupont', 'Dupont', '', 'Dupont']);
+
+    await page.fill('#wrFindR', 'Durand');
+    await swap('Tout remplacer');
+    assert.equal(await count(), '3 remplacés');
+    assert.deepEqual(await cLines(page), ['Un fait établi {(Dupont, 2020, p. 45)} et la suite.', 'Durand l\'a dit, Durand le redit.', 'Deux d\'affilée {(Martin, 2019)}{(Roux, 2021)}.', 'Une note<Voir {J. Dupont, Les ponts.} Et la suite.> pour finir.', 'Durand, J. (2020). Les ponts.']);
+    assert.equal(JSON.stringify(citesOf(await edDoc(page))), cites);
+    // Il ne reste que les citations : rien ne change, et on dit pourquoi
+    for (const name of ['Tout remplacer', 'Remplacer']) {
+      await swap(name);
+      await toastSeen(page, /Rien n'a été remplacé\s: ce passage touche une citation ou une note\./);
+      assert.equal(JSON.stringify(citesOf(await edDoc(page))), cites, name);
+    }
+    // « Remplacer », un par un, saute par-dessus
+    await page.fill('#wrFindQ', 'p');
+    await page.fill('#wrFindR', 'P');
+    for (let i = 0; i < 40 && (await cLines(page)).some(l => /p/.test(l.replace(/\{[^}]*\}/g, ''))); i++) await swap('Remplacer');
+    assert.equal(JSON.stringify(citesOf(await edDoc(page))), cites);
+    assert.ok((await cLines(page)).every(l => !/p/.test(l.replace(/\{[^}]*\}/g, ''))));
+    await page.focus('#wrFindQ');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#wrEditor .wr-cite.found').count(), 0);
+    await page.keyboard.press('Escape');
+
+    // La recherche s'est arrêtée dans une note, puis se ferme : la note s'ouvre à cet endroit, au lieu d'être abîmée sans qu'on le voie par la touche suivante
+    const find = async q => { await page.click('#viewWrite .wr-text > p >> nth=0'); await page.keyboard.press('Control+f'); await page.fill('#wrFindQ', q); await page.keyboard.press('Enter'); await page.waitForTimeout(60); await page.keyboard.press('Escape'); await page.waitForSelector('.wr-fnbox .wr-fnedit.ProseMirror-focused'); };
+    const note = (await cLines(page))[3];
+    for (const [q, key, want] of [['J. DuPont', ' bis', '} bis Et la suite'], ['J. DuPont', 'Backspace', '<Voir  Et la suite'], ['J. DuPont', 'Enter', ''], ['Voir', 'Backspace', '< {'], ['Voir', 'Enter', '']]) {
+      await page.waitForTimeout(560);
+      await find(q);
+      if (key === ' bis') await page.keyboard.type(key); else await page.keyboard.press(key);
+      const now = (await cLines(page))[3];
+      if (want) assert.ok(now.includes(want), `${q}, ${key} : ${now}`); else assert.equal(now, note, `${q}, ${key}`);
+      if (want) await page.keyboard.press('Control+z');
+      assert.equal((await cLines(page))[3], note);
+      if (await page.locator('.wr-fnbox').count()) await page.keyboard.press('Escape');
+    }
+    assert.equal((await cLines(page)).length, 5, 'la note n\'est pas coupée en deux');
+    await edSave(page);
+    assert.equal(JSON.stringify(citesOf((await edDoc(page)))), cites);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Citations : un appareil resté en 6.4.0 ne touche pas à un texte qui cite ; à jour, il le retrouve vivant', async () => {
+    if (!file640('app.js')) { console.log('   (la version 6.4.0 n\'est pas dans cette copie du dépôt : scénario passé)'); return; }
+    // 1. Texte gardé dans le compte, avec une image citée en légende, et une version
+    const uid = 'u_cite5';
+    const doc = CITED();
+    doc.content.splice(3, 0, { type: 'figure', attrs: { id: 'imgabcdef12', w: 60, nw: 600, nh: 300, align: null, alt: '' }, content: cP('Un pont, d\'après ', cShown(cRef('gggg7777', [zLean('MARTIN45', 'Martin', 2019, 'Les câbles')]), '(Martin, 2019)')).content });
+    const at = Date.now() - 40 * 864e5;
+    const png = picture('x', 600, 300).buffer;
+    const img = { v: 1, t: 'image/png', b: { __bytes: png.toString('base64') }, w: 600, h: 300, n: png.length, at };
+    const vers = [{ id: 'abcdef1234', t: at, w: 36, n: '', k: 'save' }];
+    const text = inCloud(doc, { vers });
+    const version = { v: 4, t: at, w: 36, n: '', k: 'save', body: JSON.stringify(doc) };
+    const kept = { [`users/${uid}/texts/c1`]: text, [`users/${uid}/texts/c1/v/abcdef1234`]: version, [`users/${uid}/images/imgabcdef12`]: img, [`users/${uid}/images/imgabcdef99`]: img };
+    let version640;
+    const { ctx, page } = await citePage(uid, { doc: null, open: false, store: { ...kept, [`users/${uid}/images/_index`]: { s: { imgabcdef12: png.length, imgabcdef99: png.length }, t: { imgabcdef12: at, imgabcdef99: at } } }, before: async c => { version640 = await serve640(c); } });
+    const cloud = path => page.evaluate(p => window.__fbStore.get(p), path);
+    const untouched = async what => { for (const [k, v] of Object.entries(kept)) assert.deepEqual(await cloud(k), v, `${what} : ${k}`); };
+    await edOpen(page, 'Introduction');
+    await page.waitForSelector('#wrBanner:not(.hidden) >> text=ne peut pas être lu ici');
+    assert.equal(await page.getAttribute('#viewWrite .wr-text', 'contenteditable'), 'false');
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.type('Une frappe pour rien.');
+    await page.keyboard.press('Control+s');
+    await page.click('#wrBanner >> text=Réessayer');
+    await page.waitForTimeout(500);
+    assert.match(await page.textContent('#wrBanner'), /ne peut pas être lu ici/);
+    // Les autres textes s'écrivent comme d'habitude, et le ménage des images laisse celles du texte qu'il ne sait pas lire
+    await edChapter(page, 'Méthodologie');
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.insertText('Un autre chapitre, écrit en 6.4.0.');
+    await edSave(page);
+    await flush(page);
+    await until(async () => !!(await cloud(`users/${uid}/texts/c3`)), 'l\'autre texte est envoyé');
+    await until(() => page.evaluate(u => !!localStorage.getItem(`jdb_wr_clean_${u}`), uid), 'le ménage est passé');
+    await page.waitForTimeout(700);
+    await untouched('6.4.0');
+
+    // La mise à jour arrive : le même texte s'ouvre, citations comprises, et l'on y écrit
+    version640(false);
+    await page.evaluate(u => localStorage.removeItem(`jdb_wr_clean_${u}`), uid);
+    await page.reload();
+    await openEditor(page);
+    await edChapter(page, 'Introduction');
+    const cites = ['(Dupont, 2020, p. 45)', '(Martin, 2019)', '(Roux, 2021)', 'J. Dupont, Les ponts.', '(Martin, 2019)'];
+    assert.deepEqual(citesOf(await edDoc(page)).map(c => c.text), cites);
+    await page.waitForFunction(() => { const i = document.querySelector('#wrEditor figure img'); return i && i.naturalWidth === 600; });
+    await until(async () => !(await cloud(`users/${uid}/images/imgabcdef99`)), 'l\'image dont rien ne se sert part');
+    assert.ok(await cloud(`users/${uid}/images/imgabcdef12`), 'celle du texte reste');
+    await page.click('#wrEditor .wr-text > p >> nth=-1');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.insertText('La suite.');
+    await edSave(page);
+    await flush(page);
+    await until(async () => (await cloud(`users/${uid}/texts/c1`)).rev > text.rev, 'le texte est envoyé');
+    const sent = JSON.parse(await cloudBody(page, uid, 'c1'));
+    assert.deepEqual(sent.content.map(b => b.content), [...doc.content.map(b => b.content), [{ type: 'text', text: 'La suite.' }]], 'les mots et les références sont ceux du texte reçu');
+    assert.equal((await cloud(`users/${uid}/texts/c1`)).v, 4);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+
+    // 2. Texte gardé sur l'appareil : revenue en 6.4.0 (un onglet jamais rechargé), la page garde tous les mots. Les références sont dans les versions
+    const here = 'u_cite5b';
+    const b = await citePage(here, { doc: null, plan: { writer: { store: 'device', dev: '', on: true, typo: true, layout: {}, own: { c1: true } } }, before: async c => { version640 = await serve640(c, false); } });
+    await edImport(b.page, await wDocx('court.docx', wP(wT('Un fait établi '), wField(` ${zCode('aaaa1111', '(Dupont, 2020)', [zItem('PONTS234', 'Dupont', 2020, 'Les ponts')])} `, wT('(Dupont, 2020)')), wT(' et la suite.'))), 'replace');
+    await b.page.click('#wrSave');
+    await toastSeen(b.page, /^Enregistré/);
+    const alive = citesOf(await edDoc(b.page));
+    assert.equal(alive.length, 1);
+    version640(true);
+    await b.page.reload();
+    await openEditor(b.page);
+    await edReady(b.page);
+    assert.equal((await edText(b.page)).replace(/\u00A0/g, ' ').trim(), 'Un fait établi (Dupont, 2020) et la suite.');
+    await typeAtEnd(b.page, ' Écrit en 6.4.0.');
+    await edSave(b.page);
+    version640(false);
+    await b.page.reload();
+    await openEditor(b.page);
+    await edReady(b.page);
+    assert.deepEqual(await cLines(b.page), ['Un fait établi (Dupont, 2020) et la suite. Écrit en 6.4.0.'], 'tous les mots sont là');
+    await edVersions(b.page);
+    const saved = b.page.locator('#wrVerList .wr-ver:has-text("Enregistré par vous")');
+    let found = false;
+    for (let i = await saved.count() - 1; i >= 0 && !found; i--) {
+      await saved.nth(i).click();
+      await b.page.waitForSelector('#wrVerView:not(.hidden)');
+      await b.page.click('#wrVerView button:has-text("Restaurer cette version")');
+      await toastSeen(b.page, /Version restaurée/);
+      found = citesOf(await edDoc(b.page)).length === 1;
+      if (!found) await edVersions(b.page);
+    }
+    assert.deepEqual(citesOf(await edDoc(b.page)), alive, 'la version d\'avant rend la citation, avec sa source');
+    assert.deepEqual(b.page._errors, []);
+    await b.ctx.close();
+  });
+
+  await test('Citations : une page restée ouverte en 6.4.0 pendant la mise à jour ouvre un texte qui cite sans rien y perdre', async () => {
+    if (!file640('app.js')) { console.log('   (la version 6.4.0 n\'est pas dans cette copie du dépôt : scénario passé)'); return; }
+    // Qu'une partie de l'éditeur d'avant soit déjà en mémoire (la sauvegarde s'en sert) ou seulement l'application, la page se recharge d'elle-même
+    for (const half of [true, false]) {
+      const uid = half ? 'u_cite5c' : 'u_cite5d';
+      const plan = Object.assign(ED_PLAN(), { writer: { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true } } });
+      const text = inCloud(CITED());
+      const { ctx, page } = await newPage(browser, { user: { uid, email: 'ouverte@example.com' }, store: { [`users/${uid}/thesis/main`]: plan, [`users/${uid}/texts/c1`]: text } });
+      const version640 = await serve640(ctx);
+      const cloud = () => page.evaluate(u => window.__fbStore.get(`users/${u}/texts/c1`), uid);
+      await page.goto(BASE);
+      await page.waitForSelector('#tdPrimary');
+      await page.evaluate(half => { window.avantRechargement = true; return half ? Promise.all([import('./texts.js'), import('./paper.js')]).then(() => true) : true; }, half);
+      version640(false);
+      await page.click('.sidebar [data-view="write"]');
+      await page.waitForFunction(() => !window.avantRechargement);
+      await openEditor(page);
+      await edReady(page);
+      assert.deepEqual(await cLines(page), LINES);
+      assert.deepEqual(await cloud(), text, 'lu, jamais réécrit sans une frappe');
+      await page.waitForTimeout(300);
+      await page.click('#wrEditor .wr-text > p >> nth=0');
+      await page.keyboard.press('End');
+      await page.keyboard.insertText(' La suite.');
+      await edSave(page);
+      await until(async () => (await cloud()).rev > text.rev, 'le texte est envoyé');
+      assert.equal((await cloud()).v, 4);
+      const sent = JSON.parse(await cloudBody(page, uid, 'c1'));
+      assert.deepEqual(sent.content.slice(1).map(b => b.content), CITED().content.slice(1).map(b => b.content), 'chaque référence est gardée');
+      assert.deepEqual(page._errors.filter(e => !/Mise à jour en cours/.test(e)), []);
+      await ctx.close();
+    }
+  });
+
+  await test('Citations sur deux appareils : reçues vivantes, gardées dans l\'historique, jamais perdues sous une copie d\'avant', async () => {
+    const uid = 'u_cite6';
+    const old = CITED();
+    old.content.length = 1;                                  // une version prise sur l'autre appareil : le premier paragraphe seul
+    const v = { t: Date.now() - 9 * 864e5, w: 9, n: 'Plan de départ', k: 'named' };
+    // Un réglage que cette version ne connaît pas encore, choisi sur l'autre appareil
+    const writer = { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true }, cite: { futur: 'oui', inconnu: { a: 1 } } };
+    const { ctx, page } = await citePage(uid, { plan: { writer }, text: { vers: [{ id: 'abcdef1234', ...v }] }, store: { [`users/${uid}/texts/c1/v/abcdef1234`]: { v: 4, ...v, body: JSON.stringify(old) } } });
+    const cloud = () => page.evaluate(u => window.__fbStore.get(`users/${u}/texts/c1`), uid);
+    /** L'autre appareil envoie ce texte. */
+    const send = async (doc, more = {}) => {
+      const mine = await cloud();
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+      await page.evaluate(([u, d]) => window.__fbStore.remoteSet(`users/${u}/texts/c1`, d, false), [uid, { ...inCloud(doc), rev: mine.rev + 1, dev: 'telephone', at: Date.now(), vers: mine.vers, ...more }]);
+    };
+    const type = async text => { await page.click('#wrEditor .wr-text > p >> nth=0'); await page.keyboard.press('End'); await page.keyboard.insertText(text); };
+    const restore = async name => {
+      await edVersions(page);
+      await page.click(`#wrVerList .wr-ver:has-text("${name}")`);
+      await page.waitForSelector('#wrVerView:not(.hidden)');
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+      await page.click('#wrVerView button:has-text("Restaurer cette version")');
+      await toastSeen(page, /Version restaurée/);
+    };
+
+    // Une citation ajoutée sur l'autre appareil arrive vivante, sans faux conflit
+    const more = CITED();
+    more.content.push(cP('Du téléphone ', cShown(cRef('hhhh8888', [zLean('ROUX6789', 'Roux', 2021, 'Les piles', { locator: '7', label: 'page' })]), '(Roux, 2021, p. 7)'), '.'));
+    await send(more);
+    await toastSeen(page, /Texte mis à jour depuis un autre appareil\./);
+    assert.doesNotMatch(await page.textContent('body'), /gardé dans l'historique/);
+    const seen = citesOf(await edDoc(page));
+    assert.equal(seen.length, 5);
+    assert.deepEqual([seen[4].text, seen[4].data.citationItems[0].locator, seen[4].data.citationItems[0].uris], ['(Roux, 2021, p. 7)', '7', ['http://zotero.org/users/123/items/ROUX6789']]);
+    // Le même texte renvoyé tel quel : rien à dire
+    await send(more);
+    await page.waitForTimeout(400);
+    assert.deepEqual(await toasts(page), []);
+
+    // Conflit : l'autre appareil envoie son texte pendant qu'on écrit. Celui d'ici est dans l'historique, avec ses références
+    await type(' Tapé ici.');
+    await page.waitForTimeout(900);                      // enregistré sur l'appareil, pas encore parti
+    const mine = await edDoc(page);
+    await send(CITED(), { at: Date.now() + 60000 });
+    await toastSeen(page, /Ce que vous aviez écrit ici est gardé dans l'historique/);
+    assert.deepEqual(await cLines(page), LINES);
+    await restore('Cet appareil, avant la mise à jour');
+    assert.deepEqual(await edDoc(page), mine, 'mot pour mot, source pour source');
+    await page.click('#wrSave');
+    await page.waitForSelector('#wrSave.done');
+    await until(async () => JSON.parse(await cloudBody(page, uid, 'c1')).content.length === 5, 'le texte repart vers le compte');
+    assert.equal((await cloud()).v, 4);
+
+    // Une copie d'avant, sans références, arrive par-dessus (un appareil pas à jour) : rien n'attendait ici, et pourtant le texte qui cite est gardé
+    const bare = { type: 'doc', content: (await cLines(page)).map(l => cP(l.replace(/<[^>]*>|[{}]/g, ''))) };
+    await send(bare, { v: 1, at: Date.now() + 120000 });
+    await toastSeen(page, /Ce que vous aviez écrit ici est gardé dans l'historique/);
+    assert.equal(citesOf(await edDoc(page)).length, 0);
+    assert.match(await edText(page), /Un fait établi \(Dupont, 2020, p\. 45\) et la suite\. Tapé ici\./, 'les mots, eux, sont tous là');
+    await restore('Cet appareil, avant la mise à jour');                            // la plus récente des deux
+    assert.deepEqual(await edDoc(page), mine);
+
+    // Une version qui n'est que dans le compte se rouvre avec ses citations
+    await restore('Plan de départ');
+    assert.deepEqual((await edDoc(page)).map(cLine), [LINES[0]]);
+    assert.deepEqual(citesOf(await edDoc(page))[0].data, JSON.parse(old.content[0].content[1].marks[0].attrs.csl));
+    await flush(page);
+    assert.equal((await docOf(page, uid)).writer.cite.futur, 'oui', 'le réglage de l\'autre appareil n\'est pas effacé');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  /** Le texte qui cite, et quarante phrases de plus, chacune avec sa référence : une autre mise en forme en change la longueur. */
+  const MANY = () => {
+    const doc = CITED();
+    for (let i = 0; i < 40; i++) doc.content.push(cP(`Phrase ${i} d'un texte écrit la veille, avec sa référence `, cShown(cRef(`zz${String(i).padStart(6, '0')}`, [zLean('PONTS234', 'Dupont', 2020, 'Les ponts')]), '(Dupont, 2020)'), ' et une suite.'));
+    doc.content.push(cP('Retouchée à la main ', cShown(cRef('gggg7777', [zLean('PONTS234', 'Dupont', 2020, 'Les ponts')], { plainCitation: '(Dupont)', dontUpdate: true }), '(voir Dupont)'), '.'));
+    return doc;
+  };
+  /** Un autre style, un autre numéro : le même texte pour toutes les citations, comme le fera le calcul de la mise en forme. */
+  const recite = (page, text, save = true) => page.evaluate(([text, save]) => {
+    const list = new Map();
+    document.querySelector('#wrEditor .ProseMirror').pmViewDesc.node.descendants(n => { if (n.type.name === 'citation') list.set(JSON.parse(n.attrs.csl).citationID, [{ type: 'text', text }]); });
+    return window.writeDo('recite', list, save);
+  }, [text, save]);
+  const LONG = '(Jeanne Dupont, Les ponts suspendus et leurs ingénieurs de 1820 à nos jours, Paris, Presses des Ponts, 2020, p. 45 à 62)';
+
+  await test('Citations remises en forme : ni écrites, ni retravaillées, ni coupées, même un jour où l\'on a écrit ; rien de ce que l\'on tape ne se perd', async () => {
+    const uid = 'u_cite7';
+    const { ctx, page } = await citePage(uid, { doc: MANY(), text: { w: 600, c: 3600 } });
+    const cloud = () => page.evaluate(u => window.__fbStore.get(`users/${u}/texts/c1`), uid);
+    const cites = async () => [...new Set(citesOf(await edDoc(page)).map(c => c.text))];
+    const journal = d => ({ écrit: dayOf(d), retravaillé: (d.rework || {})[TODAY] || 0, coupé: (d.cuts || {})[TODAY] || 0 });
+    const today = () => page.textContent('#wrToday');
+    const sent = text => until(async () => (await cloudBody(page, uid, 'c1')).includes(text), 'envoyé au compte');
+
+    // Un jour où l'on a déjà écrit une page
+    await page.click('#wrEditor .wr-text > p >> nth=-1');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.insertText(' ' + SENT.repeat(12));
+    await edSave(page);
+    await flush(page);
+    const d0 = await docOf(page, uid);
+    const j0 = journal(d0);
+    assert.ok(j0.écrit > 0.6, `${j0.écrit} p.`);
+    const [shown, vers, time] = [await today(), (await cloud()).vers.length, JSON.stringify(d0.time || {})];
+
+    // Des références plus longues : le plan suit, le journal n'en dit rien, aucune version
+    assert.equal(await recite(page, LONG), true);
+    assert.deepEqual(await cites(), [LONG, '(voir Dupont)'], 'celle que l\'on a retouchée garde son texte');
+    await sent('de 1820 à nos jours');
+    await flush(page);
+    const d1 = await docOf(page, uid);
+    assert.deepEqual(journal(d1), j0);
+    assert.equal(await today(), shown);
+    assert.ok(pagesIn(d1, 'c1') > pagesIn(d0, 'c1') + 0.8, `plan : ${pagesIn(d0, 'c1')} puis ${pagesIn(d1, 'c1')} p.`);
+    assert.deepEqual([(await cloud()).vers.length, JSON.stringify(d1.time || {})], [vers, time], 'ni version, ni temps passé');
+    assert.equal(await recite(page, LONG), false, 'déjà en forme : rien à faire');
+
+    // « Annuler » reprend la dernière frappe, pas la mise en forme
+    await page.click('#wrEditor .wr-text > p >> nth=0');
+    await page.keyboard.press('Control+z');
+    assert.doesNotMatch(await edText(page), /ponts suspendus demande/);
+    assert.deepEqual(await cites(), [LONG, '(voir Dupont)']);
+    await page.keyboard.press('Control+y');
+    assert.match(await edText(page), /ponts suspendus demande/);
+
+    // On continue d'écrire : seule cette suite est comptée
+    await page.keyboard.press('Control+End');
+    await page.keyboard.insertText(' ' + SENT.repeat(6));
+    await edSave(page);
+    await flush(page);
+    const d2 = await docOf(page, uid);
+    near(dayOf(d2) - dayOf(d1), pagesIn(d2, 'c1') - pagesIn(d1, 'c1'), 0.11, 'seule la suite');
+    assert.ok(dayOf(d2) - dayOf(d1) > 0.3);
+    assert.deepEqual({ ...journal(d2), écrit: 0 }, { ...j0, écrit: 0 });
+
+    // Des numéros à la place : le texte raccourcit, rien n'est coupé. Deux d'affilée, et une frappe entre les deux
+    await Promise.all([recite(page, '(1)'), page.keyboard.type(' Tapé pendant ce temps.')]);
+    await recite(page, '[12]');
+    await sent('Tapé pendant ce temps.');
+    await sent('[12]');
+    await page.waitForTimeout(3500);
+    await flush(page);
+    const d3 = await docOf(page, uid);
+    assert.deepEqual(await cites(), ['[12]', '(voir Dupont)']);
+    assert.ok((await edText(page)).includes('Tapé pendant ce temps.'), 'aucune lettre perdue');
+    near(dayOf(d3), dayOf(d2) + 0.01, 0.03, 'rien n\'est retiré du jour');
+    assert.deepEqual({ ...journal(d3), écrit: 0 }, { ...j0, écrit: 0 });
+    assert.ok(pagesIn(d3, 'c1') < pagesIn(d2, 'c1') - 0.8);
+    assert.doesNotMatch(await page.textContent('body'), /passage (a été )?(effacé|retiré|supprimé)/i);
+
+    // Rouverte, la page compte la même chose
+    await page.reload();
+    await openEditor(page);
+    await edReady(page);
+    await flush(page);
+    await page.waitForTimeout(900);
+    const d4 = await docOf(page, uid);
+    assert.deepEqual([journal(d4), pagesIn(d4, 'c1')], [journal(d3), pagesIn(d3, 'c1')]);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Citations remises en forme dès l\'ouverture, pendant un mot composé, dans une note ouverte, ou sans rien enregistrer', async () => {
+    const uid = 'u_cite8';
+    const { ctx, page } = await citePage(uid, { doc: MANY(), text: { w: 600, c: 3600 } });
+    const cloud = () => page.evaluate(u => window.__fbStore.get(`users/${u}/texts/c1`), uid);
+    const cites = async () => [...new Set(citesOf(await edDoc(page)).map(c => c.text))];
+    await flush(page);
+    const [d0, c0, r0] = [await docOf(page, uid), await cloud(), await edRec(page, uid, 'c1')];
+
+    // À l'ouverture, pour l'affichage seulement : rien ne part, ni sur l'appareil ni dans le compte
+    assert.equal(await recite(page, LONG, false), true);
+    assert.deepEqual(await cites(), [LONG, '(voir Dupont)']);
+    await page.waitForTimeout(2500);
+    assert.deepEqual([await cloud(), (await edRec(page, uid, 'c1')).doc], [c0, r0.doc]);
+    assert.deepEqual(await docOf(page, uid), d0);
+    // La frappe suivante emporte le tout, et le journal ne compte qu'elle
+    await page.click('#wrEditor .wr-text > p >> nth=-1');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.insertText(' ' + SENT.repeat(6));
+    await edSave(page);
+    await flush(page);
+    await until(async () => (await cloudBody(page, uid, 'c1')).includes('de 1820 à nos jours'), 'envoyé au compte');
+    const d1 = await docOf(page, uid);
+    assert.ok(dayOf(d1) > 0.3 && dayOf(d1) < 0.75, `${dayOf(d1)} p. au journal`);
+    assert.ok(pagesIn(d1, 'c1') > dayOf(d1) + 1.5);
+    assert.deepEqual([(d1.rework || {})[TODAY] || 0, (d1.cuts || {})[TODAY] || 0], [0, 0]);
+
+    // Pendant un mot composé (accent, clavier d'un téléphone) : on attend qu'il soit fini
+    const cdp = await ctx.newCDPSession(page);
+    await page.keyboard.press('Control+End');
+    await page.keyboard.insertText(' ');
+    await cdp.send('Input.imeSetComposition', { text: 'compos', selectionStart: 6, selectionEnd: 6 });
+    const later = recite(page, '(2)');
+    await page.waitForTimeout(500);
+    assert.deepEqual(await cites(), [LONG, '(voir Dupont)'], 'rien ne bouge sous le mot');
+    await cdp.send('Input.insertText', { text: 'composition' });
+    assert.equal(await later, true);
+    assert.deepEqual(await cites(), ['(2)', '(voir Dupont)']);
+    assert.match(await edText(page), / composition\s*$/);
+
+    // Note ouverte, curseur dans la note : elle montre la nouvelle citation et la frappe continue où l'on en était
+    await page.click('#wrEditor .wr-fnref');
+    await page.waitForSelector('.wr-fnbox .wr-fnedit .wr-cite');
+    await page.waitForTimeout(120);
+    await page.keyboard.press('End');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.type(' et');
+    assert.equal(await recite(page, '(Dupont 2020)'), true);
+    await page.keyboard.type(' fin');
+    assert.equal((await cLines(page))[2], 'Une note<Voir {(Dupont 2020)} Et la suite et fin.> pour finir.');
+    assert.equal(await page.textContent('.wr-fnbox .wr-fnedit .wr-cite'), '(Dupont 2020)');
+    await page.waitForTimeout(560);
+    await page.keyboard.press('Control+z');
+    assert.equal((await cLines(page))[2].replace(/ et?( f?i?n?)?\.>/, '.>'), 'Une note<Voir {(Dupont 2020)} Et la suite.> pour finir.', '« Annuler » dans la note reprend la frappe, pas la citation');
+    // Un mot composé dans la note : on l'attend aussi
+    await page.keyboard.press('End');
+    await page.keyboard.type(' ');
+    await cdp.send('Input.imeSetComposition', { text: 'compos', selectionStart: 6, selectionEnd: 6 });
+    const noted = recite(page, '(Dupont 2019)');
+    await page.waitForTimeout(500);
+    assert.equal(await page.textContent('.wr-fnbox .wr-fnedit .wr-cite'), '(Dupont 2020)', 'rien ne bouge sous le mot');
+    await cdp.send('Input.insertText', { text: 'composé' });
+    assert.equal(await noted, true);
+    assert.match((await cLines(page))[2], /^Une note<Voir \{\(Dupont 2019\)\} Et la suite.*\. composé> pour finir\.$/);
+    await page.keyboard.press('Escape');
+
+    // « Italique » touché juste avant de taper : un recalcul entre les deux ne l'éteint pas
+    await page.click('#wrEditor .wr-text > p >> nth=-1');
+    await page.keyboard.press('Control+End');
+    await page.click('#wrTools [data-tool="em"]');
+    assert.equal(await recite(page, '(Dupont 2021)'), true);
+    assert.equal(await page.getAttribute('#wrTools [data-tool="em"]', 'aria-pressed'), 'true');
+    await page.keyboard.type(' penché');
+    assert.deepEqual((await edDoc(page)).at(-1).content.at(-1), { type: 'text', text: ' penché', marks: [{ type: 'em' }] });
+
+    // Refaites à l'écran seulement, puis « Enregistrer » sans rien taper : ce qui est à l'écran est bien ce qui part, sans être compté
+    await edSave(page);
+    await flush(page);
+    const d2 = await docOf(page, uid);
+    assert.equal(await recite(page, '(Dupont 2022)', false), true);
+    await edSave(page);
+    await until(async () => (await cloudBody(page, uid, 'c1')).includes('(Dupont 2022)'), 'envoyé au compte');
+    assert.ok(JSON.stringify((await edRec(page, uid, 'c1')).doc).includes('(Dupont 2022)'));
+    await flush(page);
+    assert.equal(dayOf(await docOf(page, uid)), dayOf(d2));
+
+    // Une citation que l'on a sélectionnée le reste
+    await page.click('#wrEditor .wr-cite >> nth=0');
+    await recite(page, '(Dupont)');
+    assert.deepEqual(await page.locator('#wrEditor .wr-cite.ProseMirror-selectednode').allTextContents(), ['(Dupont)']);
+
+    // Un texte qui ne se modifie pas ici n'est pas touché
+    await page.evaluate(u => { const k = `users/${u}/texts/c1`; const t = window.__fbStore.get(k); window.__fbStore.remoteSet(k, { ...t, v: 99, body: '{}', rev: t.rev + 5, dev: 'futur' }, false); }, uid);
+    await page.waitForSelector('#wrBanner:not(.hidden) >> text=ne peut pas être lu ici');
+    assert.equal(await recite(page, '(3)'), false);
+    assert.equal((await cloud()).v, 99);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  /** Les gestes de la fenêtre « Citer une source » (sources.js), tels que l'écran les appellera. */
+  const src = (page, name, ...args) => page.evaluate(async ([name, args]) => (await window.writeDo('sources'))[name](...args), [name, args]);
+  /** Un plan dont le style est déjà choisi. */
+  const styled = style => ({ writer: { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true }, cite: { style } } });
+
+  await test('Citations : un style choisi, dans le texte ou en notes, sans rien compter, et sans rien charger avant', async () => {
+    const uid = 'u_cite20';
+    const { ctx, page } = await citePage(uid, { doc: MANY(), text: { w: 600, c: 3600 } });
+    const cloud = () => page.evaluate(u => window.__fbStore.get(`users/${u}/texts/c1`), uid);
+    const journal = d => ({ écrit: dayOf(d), retravaillé: (d.rework || {})[TODAY] || 0, coupé: (d.cuts || {})[TODAY] || 0, temps: JSON.stringify(d.time || {}) });
+    const sent = text => until(async () => (await cloudBody(page, uid, 'c1')).includes(text), `envoyé au compte : ${text}`);
+    const first = async (n = 4) => (await cLines(page)).slice(0, n);
+
+    // Sans style choisi, les citations restent comme elles sont, et rien ne se charge
+    await page.click('#wrEditor .wr-text > p >> nth=-1');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.insertText(' ' + SENT.repeat(12));
+    await edSave(page);
+    await flush(page);
+    assert.deepEqual(await first(), LINES);
+    assert.deepEqual(page._requests.filter(u => /sources|bib\.js|cite-worker|zotero|citeproc|\.csl/.test(u)), []);
+    const d0 = await docOf(page, uid);
+    const j0 = journal(d0);
+    assert.ok(j0.écrit > 0.6);
+    const vers = (await cloud()).vers.length;
+
+    // Un style à notes : chacune dans la sienne, celles qui se suivent ensemble ; une note où l'on écrit reste entière
+    assert.equal(await src(page, 'setStyle', 'notes'), true);
+    await toastSeen(page, /Citations passées en notes de bas de page\./);
+    assert.deepEqual((await first()), ['Un fait établi<{J. Dupont, Les ponts, 2020, p. 45.}> et la suite.', 'Deux d\'affilée<{J. Martin, Les câbles, 2019.} {J. Roux, Les piles, 2021.}>.', 'Une note<Voir {J. Dupont, Les ponts, op. cit.} Et la suite.> pour finir.', LINES[3]]);
+    assert.equal((await edDoc(page)).flatMap(b => b.content || []).filter(n => n.type === 'footnote').length, 44);
+    await sent('op. cit.');
+    await flush(page);
+    const d1 = await docOf(page, uid);
+    assert.deepEqual(journal(d1), j0, 'personne n\'a rien écrit');
+    assert.deepEqual([(await cloud()).vers.length, d1.writer.cite.style], [vers, 'notes']);
+    // « Annuler » reprend la dernière frappe, pas le style
+    await page.keyboard.press('Control+z');
+    assert.doesNotMatch(await edText(page), /ponts suspendus demande/);
+    assert.match((await first())[0], /^Un fait établi<\{J\. Dupont/);
+    await page.keyboard.press('Control+y');
+    assert.match(await edText(page), /ponts suspendus demande/);
+
+    // Et retour dans le texte, avec des numéros : dans l'ordre où l'on cite
+    assert.equal(await src(page, 'setStyle', 'ieee'), true);
+    await toastSeen(page, /Citations remises dans le texte\./);
+    assert.deepEqual((await first()), ['Un fait établi {[1, p. 45]} et la suite.', 'Deux d\'affilée {[2]} {[3]}.', 'Une note<Voir {[1]} Et la suite.> pour finir.', LINES[3]]);
+    for (const [style, line] of [['vancouver', '{(1)}'], ['iso690', '{(Dupont 2020, p. 45)}'], ['apa-fr', '{(Dupont, 2020, p. 45)}']]) {
+      assert.equal(await src(page, 'setStyle', style), true);
+      assert.equal((await first(1))[0], `Un fait établi ${line} et la suite.`);
+    }
+    assert.match((await cLines(page))[44], /Retouchée à la main \{\(voir Dupont\)\}\./, 'celle que l\'on a retouchée garde son texte');
+    await sent('(Dupont, 2020, p. 45)');
+    await flush(page);
+    await page.waitForTimeout(2600);
+    const d2 = await docOf(page, uid);
+    assert.deepEqual([{ ...journal(d2), écrit: 0 }, (await cloud()).vers.length], [{ ...j0, écrit: 0 }, vers]);
+    near(dayOf(d2), j0.écrit, 0.011, 'le jour');
+
+    // Rouvert : le même style, rien à refaire ni à enregistrer (l'ouverture elle-même peut envoyer sa version : c'est l'heure du texte qui compte)
+    const { at } = await cloud();
+    await page.reload();
+    await openEditor(page);
+    await edReady(page);
+    await page.waitForTimeout(2500);
+    assert.equal((await first(1))[0], 'Un fait établi {(Dupont, 2020, p. 45)} et la suite.');
+    assert.equal((await cloud()).at, at);
+    assert.deepEqual(journal(await docOf(page, uid)), journal(d2));
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  /** Une source, comme la recherche dans la bibliothèque en rend. */
+  const ref = (key, family, year, title) => ({ item: zLean(key, family, year, title) });
+
+  await test('Citations : citer dans une phrase, une note, une légende ; changer la page, retirer, annuler ; et sans réseau', async () => {
+    const uid = 'u_cite21';
+    const image = { type: 'figure', attrs: { id: 'a1b2c3d4e5f6a7b8', w: 60, align: null, nw: 800, nh: 400, alt: '' }, content: [{ type: 'text', text: 'Le pont vieux.' }] };
+    const doc = { type: 'doc', content: [cP('Les ponts tiennent.'), cP('Un second paragraphe', { type: 'footnote', content: [{ type: 'text', text: 'Une note écrite ici.' }] }, ' et sa fin.'), image] };
+    let down = true;
+    const { ctx, page } = await citePage(uid, { doc, plan: styled('apa-fr'), before: ctx => ctx.route(/citeproc|\.csl|locales-fr/, r => (down ? r.abort('internetdisconnected') : r.fallback())) });
+    const line = async i => (await cLines(page))[i];
+    const put = (...list) => src(page, 'insert', list);
+    const pause = () => page.waitForTimeout(560);                    // deux gestes trop rapprochés s'annulent ensemble
+
+    // Sans réseau, le moteur n'est pas là : la citation prend un texte provisoire, et la bonne forme quand le réseau revient
+    await edSelect(page, 0, 'tiennent');
+    assert.equal(await put({ ...ref('PONTS234', 'Dupont', 2020, 'Les ponts'), page: 'p. 45' }, ref('MARTIN45', 'Martin', 2019, 'Les câbles')), true);
+    assert.equal(await line(0), 'Les ponts tiennent {(Dupont, 2020, p. 45 ; Martin, 2019)}.');
+    await page.keyboard.type(' bien');
+    assert.equal(await line(0), 'Les ponts tiennent {(Dupont, 2020, p. 45 ; Martin, 2019)} bien.', 'on continue juste après elle');
+    down = false;
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await until(async () => (await line(0)) === 'Les ponts tiennent {(Dupont, 2020, p. 45; Martin, 2019)} bien.', 'mise en forme');
+    await until(async () => (await cloudBody(page, uid, 'c1')).includes('p. 45; Martin'), 'envoyée au compte');
+
+    // La choisir, lire ce qu'elle cite, changer de page, la retirer ; « Annuler » défait chaque geste, et le bon texte revient
+    await page.click('#wrEditor .wr-cite');
+    const now = await src(page, 'current');
+    assert.deepEqual([now.list.map(x => [x.who, x.year, x.title, x.page]), now.fixed], [[['Dupont, Jeanne', '2020', 'Les ponts', '45'], ['Martin, Jeanne', '2019', 'Les câbles', '']], false]);
+    await pause();
+    assert.equal(await src(page, 'change', [{ ...now.list[0], page: '45-47' }]), true);
+    assert.equal((await line(0)).replace('\u2011', '-'), 'Les ponts tiennent {(Dupont, 2020, p. 45-47)} bien.');
+    assert.equal(await page.locator('#wrEditor .wr-cite.ProseMirror-selectednode').count(), 1, 'encore choisie');
+    await pause();
+    assert.equal(await src(page, 'remove'), true);
+    assert.equal(await line(0), 'Les ponts tiennent bien.');
+    await page.keyboard.press('Control+z');
+    assert.equal((await line(0)).replace('\u2011', '-'), 'Les ponts tiennent {(Dupont, 2020, p. 45-47)} bien.');
+    await page.keyboard.press('Control+z');
+    assert.equal((await line(0)).replace(' ;', ';'), 'Les ponts tiennent {(Dupont, 2020, p. 45; Martin, 2019)} bien.');
+
+    // Dans une note ouverte : elle s'y met, et cette note reste une note, même avec une citation seule
+    await page.click('#wrEditor .wr-fnref');
+    await page.waitForSelector('.wr-fnbox .wr-fnedit');
+    await page.waitForTimeout(150);
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Backspace');
+    assert.equal(await put(ref('ROUX6789', 'Roux', 2021, 'Les piles')), true);
+    assert.equal(await line(1), 'Un second paragraphe<{(Roux, 2021)}> et sa fin.');
+    await page.keyboard.type(' Voir aussi.');
+    assert.equal(await line(1), 'Un second paragraphe<{(Roux, 2021)} Voir aussi.> et sa fin.');
+    await page.keyboard.press('Escape');
+    // Dans la légende d'une image
+    await edSelect(page, 2, 'vieux');
+    assert.equal(await put(ref('MARTIN45', 'Martin', 2019, 'Les câbles')), true);
+    assert.equal(await line(2), 'Le pont vieux {(Martin, 2019)}.');
+
+    // Avec un style à notes : chacune dans sa note, sauf dans une note ou une légende ; la note ouverte le reste, et l'on y tape toujours
+    await page.click('#wrEditor .wr-fnref >> nth=0');
+    await page.waitForSelector('.wr-fnbox .wr-fnedit');
+    await page.waitForTimeout(150);
+    assert.equal(await src(page, 'setStyle', 'notes'), true);
+    assert.equal(await page.isVisible('.wr-fnbox .wr-fnedit'), true);
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Encore.');
+    assert.deepEqual((await cLines(page)).slice(0, 3), ['Les ponts tiennent<{J. Dupont, Les ponts, 2020, p. 45 ; J. Martin, Les câbles, 2019.}> bien.',
+      'Un second paragraphe<{J. Roux, Les piles, 2021.} Voir aussi. Encore.> et sa fin.', 'Le pont vieux {J. Martin, Les câbles, 2019.}.']);
+    await page.keyboard.press('Escape');
+    await edSelect(page, 1, 'fin');
+    await pause();
+    assert.equal(await put({ ...ref('ZOLA2345', 'Zola', 1885, 'Germinal'), page: 'chap. 2' }), true);
+    assert.equal(await line(1), 'Un second paragraphe<{J. Roux, Les piles, 2021.} Voir aussi. Encore.> et sa fin<{J. Zola, Germinal, 1885, chap. 2.}>.');
+    // La seule citation d'une note : la retirer enlève la note
+    await page.click('#wrEditor .wr-fnref >> nth=2');
+    await page.waitForSelector('.wr-fnbox .wr-fnedit');
+    await page.waitForTimeout(150);
+    assert.equal((await src(page, 'current')).list[0].page, 'chap. 2');
+    assert.equal(await src(page, 'remove'), true);
+    assert.equal(await line(1), 'Un second paragraphe<{J. Roux, Les piles, 2021.} Voir aussi. Encore.> et sa fin.');
+    assert.equal(await page.locator('.wr-fnbox').count(), 0);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  /** Un second chapitre, qui cite une source du premier et une autre. */
+  const SECOND = () => ({ type: 'doc', content: [
+    cP('Le contexte ', cShown(cRef('eeee5555', [zLean('ZOLA2345', 'Zola', 1885, 'Germinal')]), '(Zola, 1885)'), '.'),
+    cP('De nouveau ', cShown(cRef('ffff6666', [zLean('PONTS234', 'Dupont', 2020, 'Les ponts')]), '(Dupont, 2020)'), '.'),
+  ] });
+
+  await test('Citations : ouvrir un texte n\'enregistre rien ; un style ou un texte venus d\'un autre appareil arrivent sans faux conflit', async () => {
+    const uid = 'u_cite24';
+    const plan = styled('ieee');
+    plan.writer.own.c2 = true;
+    const { ctx, page } = await citePage(uid, { plan, store: { [`users/${uid}/texts/c2`]: inCloud(SECOND(), { title: 'Revue de la littérature' }) } });
+    const cloud = ch => page.evaluate(([u, c]) => window.__fbStore.get(`users/${u}/texts/${c}`), [uid, ch]);
+    const kept = async () => [(await cloud('c1')).at, await cloudBody(page, uid, 'c1'), (await cloud('c2')).at, await cloudBody(page, uid, 'c2'), (await edRec(page, uid, 'c1')).doc, (await edRec(page, uid, 'c2')).doc];
+    const shows = (...some) => until(async () => { const all = await cLines(page); return some.every(l => all.includes(l)); }, some.join(' / '));
+
+    // Écrit avec un autre style : à l'écran, chaque chapitre prend le bon à son ouverture, avec les numéros de tout le livre. Rien ne part, rien ne s'enregistre
+    await shows('Un fait établi {[1, p. 45]} et la suite.', 'Une note<Voir {[1]} Et la suite.> pour finir.');
+    const before = await kept();
+    await edList(page);
+    await edOpen(page, 'Revue de la littérature');
+    await edReady(page);
+    await shows('Le contexte {[4]}.', 'De nouveau {[1]}.');
+    await edList(page);
+    await edOpen(page, 'Introduction');
+    await edReady(page);
+    await shows('Deux d\'affilée {[2]}{[3]}.');
+    await page.waitForTimeout(1500);
+    assert.deepEqual(await kept(), before);
+    assert.equal(dayOf(await docOf(page, uid)), 0);
+    // Le mot suivant emporte le tout
+    await typeAtEnd(page, ' Tapé ici.');
+    await edSave(page);
+    await until(async () => (await cloudBody(page, uid, 'c1')).includes('[1, p. 45]'), 'envoyé au compte');
+
+    // L'autre appareil, encore à l'ancien style, continue ce texte : il arrive, sans copie ni message de trop, et se remet en forme ici
+    const mine = await cloud('c1');
+    const theirs = JSON.parse(await cloudBody(page, uid, 'c1'));
+    theirs.content.push(cP('Du téléphone ', cShown(cRef('hhhh8888', [zLean('ROUX6789', 'Roux', 2021, 'Les piles', { locator: '7', label: 'page' })]), '(Roux, 2021, p. 7)'), '.'));
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+    await page.evaluate(([u, d]) => window.__fbStore.remoteSet(`users/${u}/texts/c1`, d, false), [uid, { ...inCloud(theirs), rev: mine.rev + 1, dev: 'telephone', at: Date.now(), vers: mine.vers, was: `${mine.dev}:${mine.rev}:${mine.at}` }]);
+    await shows('Du téléphone {[3, p. 7]}.');
+    assert.deepEqual(await toasts(page), ['Texte mis à jour depuis un autre appareil.']);
+    await page.waitForTimeout(1500);
+    assert.deepEqual([(await cloud('c1')).rev, (await cloud('c1')).dev, (await cloud('c1')).vers.length], [mine.rev + 1, 'telephone', mine.vers.length], 'rien ne repart');
+
+    // Il change de style : le texte ouvert ici suit, sans rien envoyer
+    await page.evaluate(u => {
+      const k = `users/${u}/thesis/main`;
+      const d = window.__fbStore.get(k);
+      window.__fbStore.remoteSet(k, { ...d, writer: { ...d.writer, cite: { ...d.writer.cite, style: 'notes' } }, updatedAt: new Date(Date.now() + 5000).toISOString(), clientId: 'autre' }, false);
+    }, uid);
+    await shows('Un fait établi<{J. Dupont, Les ponts, 2020, p. 45.}> et la suite.', 'Du téléphone<{J. Roux, Les piles, op. cit., p. 7.}>.');
+    await page.waitForTimeout(1500);
+    assert.equal((await cloud('c1')).rev, mine.rev + 1);
+    // L'ordre des chapitres change au plan : les numéros aussi
+    await src(page, 'setStyle', 'ieee');
+    await shows('Un fait établi {[1, p. 45]} et la suite.');
+    await flush(page);
+    await page.evaluate(u => {
+      const k = `users/${u}/thesis/main`;
+      const d = window.__fbStore.get(k);
+      const [a, b, c] = d.chapters;
+      window.__fbStore.remoteSet(k, { ...d, chapters: [b, a, c], updatedAt: new Date(Date.now() + 9000).toISOString(), clientId: 'autre' }, false);
+    }, uid);
+    await shows('Un fait établi {[2, p. 45]} et la suite.', 'Du téléphone {[4, p. 7]}.');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Citations : exporter tout le livre dans le style choisi, sans rouvrir ses chapitres, avec sa bibliographie ; sans réseau, tel quel', async () => {
+    const uid = 'u_cite23';
+    const intro = CITED();
+    intro.content.pop();                                     // pas de bibliographie venue de Word : elle ira sous le titre du plan
+    const plan = { chapters: [...ED_PLAN().chapters, { id: 'c4', title: 'Bibliographie', expanded: true, targetPages: 4, writtenPages: 0, subsections: [] }, { id: 'c5', title: 'Annexes', expanded: true, targetPages: 4, writtenPages: 0, subsections: [] }], ...styled('ieee') };
+    plan.writer.own = { c1: true, c2: true, c5: true };
+    let down = false;
+    const { ctx, page } = await citePage(uid, {
+      doc: intro, plan, before: ctx => ctx.route(/citeproc|\.csl|locales-fr/, r => (down ? r.abort('internetdisconnected') : r.fallback())),
+      store: { [`users/${uid}/texts/c2`]: inCloud(SECOND(), { title: 'Revue de la littérature' }), [`users/${uid}/texts/c5`]: inCloud({ type: 'doc', content: [cP('Le questionnaire.')] }, { title: 'Annexes' }) },
+    });
+    const { openZip } = await zipJs();
+    const plain = xml => [...xml.matchAll(/<w:p[ >].*?<\/w:p>/gs)].map(([p]) => unXml([...p.matchAll(/<w:t(?: [^>]*)?>(.*?)<\/w:t>|<w:tab\/>|<w:footnoteReference /g)].map(m => (m[0].startsWith('<w:tab') ? ' ' : m[0].startsWith('<w:foot') ? '*' : m[1])).join(''))).map(s => s.trim()).filter(Boolean);
+    /** Tout le manuscrit : { text, notes, fields, prefs }. */
+    const whole = async () => {
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+      await edMenu(page, 'Exporter');
+      await page.waitForSelector('#wrExpModal:not(.hidden)');
+      await page.check('#wrExpModal input[name="wrExpScope"][value="all"]');
+      const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#wrExpModal .wr-menu button:has-text("Word")')]);
+      const zip = await openZip(fs.readFileSync(await dl.path()));
+      const xml = await zip.text('word/document.xml');
+      return { text: plain(xml), notes: plain(await zip.text('word/footnotes.xml')), fields: wFields(xml), prefs: unXml(unXml(await zip.text('docProps/custom.xml'))) };
+    };
+    const second = await page.evaluate(u => window.__fbStore.get(`users/${u}/texts/c2`), uid);
+
+    const a = await whole();
+    assert.deepEqual(a.text, ['Thèse sur les ponts', 'Introduction', 'Un fait établi [1, p. 45] et la suite.', 'Deux d\'affilée [2][3].', 'Une note* pour finir.', 'Revue de la littérature', 'Le contexte [4].', 'De nouveau [1].',
+      'Bibliographie', '[1] J. Dupont, Les ponts. 2020.', '[2] J. Martin, Les câbles. 2019.', '[3] J. Roux, Les piles. 2021.', '[4] J. Zola, Germinal. 1885.', 'Annexes', 'Le questionnaire.']);
+    assert.deepEqual(a.notes, ['Voir [1] Et la suite.']);
+    // Dans Word, Zotero y retrouve ses champs, la bibliographie et le style : il pourra les actualiser
+    assert.deepEqual(a.fields.map(f => f.code.split(' ')[1]), ['ZOTERO_ITEM', 'ZOTERO_ITEM', 'ZOTERO_ITEM', 'ZOTERO_ITEM', 'ZOTERO_ITEM', 'ZOTERO_BIBL']);
+    assert.match(a.prefs, /<style id="http:\/\/www\.zotero\.org\/styles\/ieee" locale="fr-FR"/);
+    assert.deepEqual((await toasts(page)).map(t => t.replace(/« .* »/, '…')), ['… est dans vos téléchargements.']);
+
+    // Un style à notes, choisi à l'instant : même les chapitres que l'on n'a pas rouverts passent en notes dans le fichier, et eux ne changent pas
+    await src(page, 'setStyle', 'notes');
+    const b = await whole();
+    assert.deepEqual(b.text.slice(1, 9), ['Introduction', 'Un fait établi* et la suite.', 'Deux d\'affilée*.', 'Une note* pour finir.', 'Revue de la littérature', 'Le contexte*.', 'De nouveau*.', 'Bibliographie']);
+    assert.deepEqual(b.notes, ['J. Dupont, Les ponts, 2020, p. 45.', 'J. Martin, Les câbles, 2019. J. Roux, Les piles, 2021.', 'Voir J. Dupont, Les ponts, op. cit. Et la suite.', 'J. Zola, Germinal, 1885.', 'J. Dupont, Les ponts, op. cit.']);
+    assert.deepEqual(await page.evaluate(u => window.__fbStore.get(`users/${u}/texts/c2`), uid), second);
+
+    // Sans le moteur (jamais chargé ici, pas de réseau) : le fichier part quand même, avec tout le texte, et on le dit
+    down = true;
+    await page.reload();
+    await openEditor(page);
+    await edReady(page);
+    const c = await whole();
+    assert.deepEqual([c.text.filter(l => /contexte|nouveau|Bibliographie|questionnaire/.test(l)), c.notes[0]], [['Le contexte (Zola, 1885).', 'De nouveau (Dupont, 2020).', 'Le questionnaire.'], 'J. Dupont, Les ponts, 2020, p. 45.']);
+    assert.match((await toasts(page)).join(), /est dans vos téléchargements\. Ni les citations ni la bibliographie n'ont été mises à jour : réessayez dans un instant\./);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Citations : le moteur et le style, reçus une fois, servent ensuite sans réseau et d\'une version à l\'autre', async () => {
+    const uid = 'u_cite25';
+    const { ctx, page } = await citePage(uid, { doc: MANY(), sw: true });
+    const kept = () => page.evaluate(async () => {
+      const list = async n => (await (await caches.open(n)).keys()).map(r => new URL(r.url).pathname).filter(p => /vendor\/(citeproc|csl)\//.test(p)).map(p => p.split('/').pop()).sort();
+      const names = await caches.keys();
+      return { apart: await list('journal-de-bord-citations'), version: (await Promise.all(names.filter(n => /^journal-de-bord-\d/.test(n)).map(list))).flat() };
+    });
+    await until(() => page.evaluate(async () => { const r = await navigator.serviceWorker.getRegistration(); return !!(r && r.active && r.active.state === 'activated'); }), 'le service worker est prêt', 40000);
+    await page.reload();
+    await openEditor(page);
+    await edReady(page);
+    assert.equal(await page.evaluate(() => !!navigator.serviceWorker.controller), true);
+    assert.deepEqual(await kept(), { apart: [], version: [] }, 'rien n\'est reçu d\'avance');
+
+    // Un style est choisi : le moteur, la langue et ce style-là, mis à part des versions
+    await src(page, 'setStyle', 'ieee');
+    const numbers = /\{\[1, p\. 45\]\}/;
+    await until(async () => numbers.test((await cLines(page))[0]), 'les numéros');
+    await until(async () => (await kept()).apart.length === 3, 'mis de côté');
+    assert.deepEqual(await kept(), { apart: ['citeproc_commonjs.js', 'ieee.csl', 'locales-fr-FR.xml'], version: [] });
+
+    // Plus de réseau : la page se rouvre, une source citée prend son numéro ; un style jamais demandé, lui, attend le réseau, et on le dit
+    await flush(page);
+    await ctx.setOffline(true);
+    await page.reload();
+    await openEditor(page);
+    await edReady(page);
+    await edSelect(page, 0, 'suite');
+    assert.equal(await src(page, 'insert', [{ ...ref('NEUF2345', 'Neuve', 2024, 'Du neuf'), page: '7' }]), true);
+    await until(async () => /suite \{\[2, p\. 7\]\}/.test((await cLines(page))[0]), 'mise en forme sans réseau');
+    assert.equal(await src(page, 'setStyle', 'vancouver'), false);
+    assert.match((await toasts(page)).join(), /Pas de connexion\. Vos citations prendront ce style quand le réseau revient\./);
+    await ctx.setOffline(false);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await until(async () => /suite \{\(2\)\}/.test((await cLines(page))[0]), 'le style arrive avec le réseau');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Zotero : relier, chercher, citer ; une fiche corrigée l\'est dans le texte ; la clé n\'est que là où il faut, et part avec le compte', async () => {
+    const uid = 'u_zot1';
+    const { createZoteroApi } = require(path.join(DIR, 'stubs/zotero.cjs'));
+    const api = createZoteroApi({ items: 240 });
+    const ponts = api.add({ type: 'book', title: 'Les ponts du lac', author: [{ family: 'Dupont', given: 'Jeanne' }], issued: { 'date-parts': [[2020]] } });
+    const doc = { type: 'doc', content: [cP('Les ponts tiennent.')] };
+    const { ctx, page } = await citePage(uid, { doc, plan: styled('apa-fr'), before: ctx => api.on(ctx) });
+    const said = [];
+    page.on('console', m => said.push(m.text()));
+    /** Un geste de la bibliothèque : { r, seen (l'avancement) }, ou { code, message }. */
+    const lib = (name, ...args) => page.evaluate(async ([name, args]) => {
+      const z = await (await window.writeDo('sources')).library();
+      const seen = [];
+      const follow = /connect|refresh/.test(name) ? [(...a) => seen.push(a.join('/'))] : [];
+      try { return { r: await z[name](...args, ...follow), seen }; } catch (e) { return { code: e.code, message: e.message }; }
+    }, [name, args]);
+    const cloudKey = () => page.evaluate(u => (window.__fbStore.get(`users/${u}/private/zotero`) || {}).key || '', uid);
+    const here = () => page.evaluate(async u => [Object.keys(localStorage).filter(k => k.startsWith('jdb_zotero_')).length, await new Promise(ok => {
+      const q = indexedDB.open('jdb-zotero', 1);
+      q.onupgradeneeded = () => q.result.createObjectStore('libs', { keyPath: 'k' });
+      q.onsuccess = () => { const g = q.result.transaction('libs').objectStore('libs').getAllKeys(); g.onsuccess = () => { q.result.close(); ok(g.result.map(k => k.replace(u, 'moi'))); }; };
+    })], uid);
+
+    // Rien n'est relié : rien ne part vers zotero.org. Une clé mal copiée, une clé refusée : on dit quoi faire
+    assert.deepEqual([(await lib('open')).r, api.requests.length], [null, 0]);
+    assert.deepEqual(await lib('connect', 'Essai'), { code: 'form', message: 'Cette clé n\'a pas la bonne forme. Copiez-la de nouveau, en entier.' });
+    assert.equal((await lib('connect', 'EssaiSansValeur000000000')).message, 'Zotero refuse cette clé. Créez-en une nouvelle.');
+    assert.deepEqual([await cloudKey(), await here()], ['', [0, []]]);
+
+    // La bonne : lue par pages, avec l'avancement ; la bibliothèque reste sur l'appareil, la clé suit les textes dans le compte
+    const { r, seen } = await lib('connect', `\n ${api.key} `);
+    assert.deepEqual([r.username, r.count, r.whole, seen], ['lectrice_essai', 241, true, ['100/241', '200/241', '241/241']]);
+    assert.deepEqual([await cloudKey(), await here()], [api.key, [1, ['moi|users/4242']]]);
+    const found = (await lib('search', 'dupont pont 2020')).r;
+    assert.deepEqual(found.map(x => [x.who, x.year, x.title, x.what]), [['Dupont, Jeanne', '2020', 'Les ponts du lac', 'Livre']]);
+    await edSelect(page, 0, 'tiennent');
+    assert.equal(await src(page, 'insert', [{ item: found[0].item, page: '45' }]), true);
+    assert.deepEqual(await cLines(page), ['Les ponts tiennent {(Dupont, 2020, p. 45)}.']);
+    assert.deepEqual(citesOf(await edDoc(page))[0].data.citationItems[0].uris, [`http://zotero.org/users/4242/items/${ponts}`], 'la même adresse que Zotero dans Word');
+
+    // La fiche est corrigée dans Zotero : à la visite suivante, le texte l'est aussi
+    await edSave(page);
+    api.change(ponts, { issued: { 'date-parts': [[2021]] } });
+    await page.reload();
+    await openEditor(page);
+    await edReady(page);
+    assert.equal((await lib('open')).r.count, 241, 'gardée sur l\'appareil');
+    const n = api.requests.length;
+    await lib('refresh');
+    assert.deepEqual(api.requests.slice(n).map(q => q.query.format), ['versions', 'csljson'], 'seule la fiche changée est relue');
+    await until(async () => (await cLines(page))[0] === 'Les ponts tiennent {(Dupont, 2021, p. 45)}.', 'la fiche corrigée');
+
+    // La clé : dans un en-tête, et nulle part ailleurs. Ni adresse, ni sauvegarde, ni plan, ni texte, ni console
+    assert.ok(api.requests.length > 5 && api.requests.slice(3).every(q => q.headers['zotero-api-key'] === api.key));
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => window.exportData())]);
+    const rest = await page.evaluate(k => JSON.stringify([window.__fbStore.all(), window.__fbStore.writes]).split(k).length - 1, api.key);
+    for (const [what, text] of [['adresses', page._requests.join('\n')], ['sauvegarde', fs.readFileSync(await dl.path(), 'utf8')], ['plan', JSON.stringify(await docOf(page, uid))], ['texte', await cloudBody(page, uid, 'c1')], ['console', said.join('\n')]]) assert.ok(!text.includes(api.key), what);
+    assert.ok(rest <= 2, 'dans le compte, une seule fiche la garde');
+
+    // Les textes ne sont plus gardés que sur l'appareil : la clé quitte le compte, et y revient avec eux
+    const keep = async where => {
+      await page.evaluate(() => window.writeDo('store'));
+      await page.waitForSelector('#wrStoreModal:not(.hidden)');
+      await page.check(`#wrStoreModal input[value="${where}"]`);
+      await page.click('#wrStoreModal .btn-primary');
+    };
+    await keep('device');
+    await until(async () => (await cloudKey()) === '', 'la clé quitte le compte');
+    assert.equal((await here())[0], 1);
+    await keep('account');
+    await until(async () => (await cloudKey()) === api.key, 'la clé revient');
+
+    // Oublier Zotero : la clé et la bibliothèque s'en vont, la citation reste, avec sa source
+    await lib('forget');
+    assert.deepEqual([await cloudKey(), await here(), (await lib('open')).r, (await lib('search', 'dupont')).r], ['', [0, []], null, []]);
+    assert.deepEqual(await cLines(page), ['Les ponts tiennent {(Dupont, 2021, p. 45)}.']);
+    assert.deepEqual((await src(page, 'cited')).map(x => x.title), ['Les ponts du lac']);
+    // Ordinateur partagé : partir en effaçant la copie. Au retour, la clé revient du compte et la bibliothèque se relit
+    await lib('connect', api.key);
+    await page.evaluate(() => window.signOutUser());
+    await page.waitForSelector('#outModal:not(.hidden)');
+    await page.check('#outClean');
+    await page.click('#outModal >> text=Me déconnecter');
+    await page.waitForSelector('#authScreen:not(.hidden)');
+    await page.waitForFunction(() => localStorage.getItem('__fbcleared') === '1' && !window.__fbClosed);
+    assert.deepEqual([await cloudKey(), await here()], [api.key, [0, []]]);
+    await page.evaluate(u => window.__fbAuth.signIn({ uid: u, email: 'cite@example.com', displayName: '' }), uid);
+    await page.waitForSelector('#tdPrimary');
+    await openEditor(page);
+    await edReady(page);
+    assert.deepEqual([(await lib('open')).r.count, (await lib('refresh')).r.count], [0, 241]);
+    assert.deepEqual([await cloudKey(), await here()], [api.key, [1, ['moi|users/4242']]]);
+    // Supprimer son compte efface tout, partout
+    page._promptAnswer = 'SUPPRIMER';
+    await page.evaluate(() => window.deleteAccount());
+    await page.waitForSelector('#authScreen:not(.hidden)');
+    assert.deepEqual([await cloudKey(), await here()], ['', [0, []]]);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  /* ---------- la fenêtre « Citer une source » (citer.js) ---------- */
+  const { createZoteroApi, someRefs } = require(path.join(DIR, 'stubs/zotero.cjs'));
+  /** Une bibliothèque : n sources inventées, puis deux que l'on cherche ; api.ponts est la clé de la dernière ajoutée. */
+  const zLibrary = (n = 240) => {
+    const api = createZoteroApi({ items: n });
+    api.add({ type: 'article-journal', title: 'Une histoire des câbles et de ceux qui les tendent, des premiers essais de la vallée aux grands chantiers d\'aujourd\'hui', author: [{ family: 'Évrard', given: 'Nadia' }, { family: 'Martin', given: 'Paul' }], 'container-title': 'Revue des méthodes', issued: { 'date-parts': [[2019, 3]] } });
+    api.ponts = api.add({ type: 'book', title: 'Les ponts du lac', author: [{ family: 'Dupont', given: 'Jeanne' }], publisher: 'Éditions du Lac', 'publisher-place': 'Lyon', issued: { 'date-parts': [[2020]] } });
+    return api;
+  };
+  const flat = s => s.replace(/[\u00A0\u202F]/g, ' ').replace(/[\u2060]/g, '').replace(/\u2011/g, '-').replace(/\s+/g, ' ').trim();
+  /** Ce que la fenêtre affiche, sur une ligne. */
+  const zSays = async page => flat(await page.$eval('#wrCiteModal .modal', el => el.innerText));
+  const zAt = (page, at) => page.waitForSelector(`#wrCiteModal[data-at="${at}"]:not(.hidden)`);
+  const zTell = async page => flat(await page.textContent('#wrCiteSay'));
+  /** Les sources proposées : « auteur · année | titre | genre » ; un nom de groupe entre crochets. */
+  const zRows = async (page, n = 9) => (await page.$$eval('#wrCiteList > *', els => els.map(e => (e.matches('.wr-src') ? [...e.children].map(c => c.textContent).join(' | ') : `[${e.innerText}]`)))).slice(0, n).map(flat);
+  const zSee = async (page, text) => {
+    const now = async () => flat(await page.textContent('#wrCiteSee').catch(() => ''));
+    for (const t0 = Date.now(); Date.now() - t0 < 5000 && await now() !== text;) await page.waitForTimeout(100);
+    assert.equal(await now(), text);
+  };
+  const zFocus = page => page.evaluate(() => { const a = document.activeElement; return a.id || a.className; });
+  /** La citation du n-ième bloc, une fois mise en forme. */
+  const zLine = async (page, i, text) => {
+    const now = async () => flat((await cLines(page))[i]);
+    for (const t0 = Date.now(); Date.now() - t0 < 5000 && await now() !== text;) await page.waitForTimeout(100);
+    assert.equal(await now(), text);
+  };
+  /** Tout ce qui se touche dans la fenêtre fait 44 px, tient dans l'écran, et rien n'y déborde. */
+  const zFits = async (page, what) => assert.deepEqual(await page.evaluate(() => {
+    const box = document.querySelector('#wrCiteModal .modal');
+    const out = box.scrollWidth > box.clientWidth + 1 ? ['la fenêtre déborde en largeur'] : [];
+    for (const el of box.querySelectorAll('button, a[href], input:not([type="checkbox"]), label.wr-check')) {
+      const r = el.getBoundingClientRect();
+      const name = el.textContent.trim() || el.id;
+      if (!r.width || el.matches('.modal-x, .form-hint .link-btn')) continue;
+      if (r.left < 0 || r.right > innerWidth + 1) out.push(`${name} sort de l'écran`);
+      if (r.height < 43.5) out.push(`${name} : ${Math.round(r.height)} px`);
+    }
+    return out;
+  }), [], what);
+
+  await test('Citer au téléphone : relier Zotero une fois, choisir un style, puis quatre touchers par source ; « Modifier », « Retirer »', async () => {
+    const uid = 'u_citer1';
+    const api = zLibrary();
+    const doc = { type: 'doc', content: [cP('Les ponts tiennent.'), cP('Les câbles aussi.')] };
+    const { ctx, page } = await citePage(uid, { doc, before: ctx => api.on(ctx), viewport: { width: 390, height: 844 }, touch: true });
+    await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(BASE).origin });
+    let taps = 0;
+    const tap = async sel => { taps += 1; await page.tap(sel); };
+    const openIt = async () => { await tap('#wrTools [data-tool="insert"]'); await tap('#wrPop .wr-item >> nth=0'); await page.waitForSelector('#wrCiteModal:not(.hidden)'); };
+    const loaded = () => page.evaluate(() => performance.getEntriesByType('resource').map(r => new URL(r.name).pathname.slice(1)).filter(n => /^(citer|sources|zotero|bib)\.js$/.test(n)));
+
+    // Avant de l'ouvrir, rien n'est chargé, et rien ne part vers zotero.org
+    assert.deepEqual([await loaded(), api.requests.length], [[], 0]);
+    await edSelect(page, 0, 'tiennent');
+    await page.tap('#wrTools [data-tool="insert"]');
+    assert.equal(await page.$eval('#wrPop .wr-item', el => el.innerText.trim()), 'Citer une source');
+    await still(page, '65-01-inserer-mobile.png');
+    await page.tap('#wrPop .wr-item >> nth=0');
+
+    // La première fois : une phrase dit à quoi cela sert ; on peut fermer, et le texte n'a pas bougé
+    await zAt(page, 'link');
+    assert.ok((await zSays(page)).startsWith('Citer depuis Zotero Zotero est un logiciel gratuit qui garde la liste de vos livres et articles. Reliez-le une fois : ensuite, vous citez en quelques gestes et la bibliographie se fait toute seule.'));
+    await still(page, '65-02-relier-mobile.png');
+    await zFits(page, 'relier');
+    await page.tap('#wrCiteModal >> text=Plus tard');
+    assert.deepEqual([await page.isVisible('#wrCiteModal'), await cLines(page), api.requests.length], [false, ['Les ponts tiennent.', 'Les câbles aussi.'], 0]);
+    await openIt();
+    await zAt(page, 'link');
+    assert.deepEqual(await page.$$eval('#wrCiteModal .wr-steps a', els => els.map(a => [a.innerText, a.href, a.target, a.rel])), [
+      ['Me connecter à zotero.org', 'https://www.zotero.org/user/login', '_blank', 'noopener noreferrer'],
+      ['Créer ma clé', 'https://www.zotero.org/settings/keys/new?name=Le+Journal+de+Bord&library_access=1&notes_access=0&write_access=0&all_groups=none', '_blank', 'noopener noreferrer']], 'la page de la clé, déjà remplie : lire, et rien d\'autre');
+
+    // Une clé mal copiée, une clé refusée : on dit quoi faire, au même endroit
+    const wrong = async () => flat(await page.textContent('#wrCiteErr'));
+    await page.fill('#wrCiteKey', 'Essai');
+    await page.tap('#wrCiteModal >> text=Relier Zotero');
+    await until(async () => await wrong() === 'Cette clé n\'a pas la bonne forme. Copiez-la de nouveau, en entier.', 'clé mal copiée');
+    assert.equal(api.requests.length, 0);
+    await page.fill('#wrCiteKey', 'EssaiSansValeur000000000');              // complète : elle s'essaie d'elle-même
+    await until(async () => await wrong() === 'Zotero refuse cette clé. Créez-en une nouvelle.', 'clé refusée');
+    // La bonne, avec « Coller » : rien d'autre à toucher. On choisit son style pendant que la bibliothèque se lit
+    await page.evaluate(k => navigator.clipboard.writeText(` ${k}\n`), api.key);
+    api.slow = 300;
+    taps = 0;
+    await tap('#wrCiteModal >> text="Coller"');
+    await zAt(page, 'style');
+    assert.deepEqual((await page.$$eval('#wrCiteModal .wr-looks button', els => els.map(e => e.innerText))).map(flat), [
+      'APA (Dupont, 2020, p. 45) psychologie, gestion, sciences sociales', 'ISO 690 (Dupont 2020, p. 45)',
+      'Notes en bas de page J. Dupont, La relecture des mémoires, Lyon, Éditions du Lac, 2020, p. 45. Puis : Ibid. histoire, lettres, droit',
+      'Numéros [1] informatique, ingénierie', 'Numéros (1) santé (Vancouver)']);
+    await still(page, '65-03-style-mobile.png');
+    await zFits(page, 'style');
+    await tap('#wrCiteModal >> text=Je ne sais pas');
+    await zAt(page, 'find');
+    assert.equal(await zFocus(page), 'wrCiteQ', 'le clavier est prêt');
+    await until(async () => await zTell(page) === 'C\'est prêt : 242 références.', 'lecture finie');
+    assert.deepEqual(await zRows(page, 3), ['[Derniers ajouts]', 'Dupont, Jeanne · 2020 | Les ponts du lac | Livre · Éditions du Lac', 'Évrard, Nadia et Martin, Paul · 2019 | Une histoire des câbles et de ceux qui les tendent, des premiers essais de la vallée aux grands chantiers d\'aujourd\'hui | Article · Revue des méthodes']);
+    await until(async () => ((await docOf(page, uid)).writer.cite || {}).style === 'apa-fr', '« Je ne sais pas » : APA');
+    api.slow = 0;
+
+    // Sans accents, dans n'importe quel ordre ; la page, et ce que cela donnera
+    await page.keyboard.type('cables evrard martin');
+    await until(async () => await zTell(page) === '1 source', 'trouvée');
+    await still(page, '65-04-chercher-mobile.png');
+    await zFits(page, 'chercher');
+    await tap('#wrCiteList .wr-src >> nth=0');
+    await zAt(page, 'place');
+    assert.equal(await zFocus(page), 'wrCiteP0', 'le curseur est dans « Page »');
+    await zSee(page, 'Aperçu : (Évrard et Martin, 2019)');
+    await page.keyboard.type('45-47');
+    await zSee(page, 'Aperçu : (Évrard et Martin, 2019, p. 45-47)');
+    await still(page, '65-05-page-mobile.png');
+    await zFits(page, 'page');
+    await tap('#wrCiteForm [type="submit"]');
+    await zLine(page, 0, 'Les ponts tiennent {(Évrard et Martin, 2019, p. 45-47)}.');
+    assert.deepEqual([await page.isVisible('#wrCiteModal'), /ProseMirror/.test(await zFocus(page)), taps], [false, true, 4], 'le curseur revient dans le texte');
+
+    // Une source déjà citée : quatre touchers, sans rien taper. Le nom est déjà dans la phrase
+    await edSelect(page, 1, 'câbles', true);
+    taps = 0;
+    await openIt();
+    await zAt(page, 'find');
+    await until(async () => (await zRows(page)).length > 4, 'liste');
+    assert.deepEqual([await zTell(page), ...(await zRows(page, 3)).map(r => r.split(' | ')[0])], ['Déjà citées', 'Évrard, Nadia et Martin, Paul · 2019', '[Derniers ajouts]', 'Dupont, Jeanne · 2020'], 'citée, puis derniers ajouts, jamais deux fois');
+    await still(page, '65-06-deja-mobile.png');
+    await tap('#wrCiteList .wr-src >> nth=0');
+    await tap('#wrCiteForm [type="submit"]');
+    await zLine(page, 1, 'Les câbles {(Évrard et Martin, 2019)} aussi.');
+    assert.equal(taps, 4, 'quatre touchers');
+
+    // Toucher la citation : « Modifier » et « Retirer », sans rien ouvrir d'autre
+    await page.tap('#wrEditor .wr-cite >> nth=1');
+    await page.waitForSelector('#wrCbar:not(.hidden)');
+    const bar = await page.$$eval('#wrCbar button', els => els.map(e => [e.textContent, Math.round(e.getBoundingClientRect().height)]));
+    assert.deepEqual(bar.map(b => b[0]), ['Modifier', 'Retirer']);
+    assert.ok(bar.every(b => b[1] >= 44), `${bar}`);
+    await still(page, '65-07-choisie-mobile.png');
+    await page.tap('#wrCbar >> text=Modifier');
+    await zAt(page, 'place');
+    assert.ok((await zSays(page)).startsWith('Modifier la citation Évrard, Nadia et Martin, Paul · 2019'));
+    await page.tap('#wrCiteModal .wr-check');
+    await zSee(page, 'Aperçu : (2019)');
+    // Une autre source dans la même parenthèse
+    await page.tap('#wrCiteModal >> text=Ajouter une autre source');
+    await zAt(page, 'find');
+    await page.keyboard.type('ponts lac');
+    await page.tap('#wrCiteList .wr-src >> nth=0');
+    await zAt(page, 'place');
+    assert.equal(await zFocus(page), 'wrCiteP1', 'sa page à elle');
+    await page.keyboard.type('chap. 3');
+    await zSee(page, 'Aperçu : (Dupont, 2020, chap. 3; 2019)');               // rangées comme le veut le style
+    await still(page, '65-08-modifier-mobile.png');
+    await zFits(page, 'modifier');
+    await page.tap('#wrCiteModal >> text=Enregistrer');
+    await zLine(page, 1, 'Les câbles {(Dupont, 2020, chap. 3; 2019)} aussi.');
+    // … l'enlever de nouveau, puis retirer la citation : la phrase se referme, « Annuler » la rend
+    await page.tap('#wrEditor .wr-cite >> nth=1');
+    await page.tap('#wrCbar >> text=Modifier');
+    await zAt(page, 'place');
+    await page.tap('#wrCiteModal [data-drop="0"]');
+    await zSee(page, 'Aperçu : (Dupont, 2020, chap. 3)');
+    await page.tap('#wrCiteModal >> text=Enregistrer');
+    await zLine(page, 1, 'Les câbles {(Dupont, 2020, chap. 3)} aussi.');
+    await page.tap('#wrEditor .wr-cite >> nth=1');
+    await page.tap('#wrCbar >> text=Retirer');
+    assert.equal((await cLines(page))[1], 'Les câbles aussi.');
+    assert.equal(await page.isVisible('#wrCbar'), false);
+    await page.tap('#wrTop [data-tool="undo"]');
+    assert.equal(flat((await cLines(page))[1]), 'Les câbles {(Dupont, 2020, chap. 3)} aussi.');
+
+    // Tout cela est enregistré, avec de quoi citer sans Zotero
+    await page.tap('#wrSave');
+    await until(async () => /Les ponts du lac/.test(await cloudBody(page, uid, 'c1')), 'le texte et ses sources sont dans le compte');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Citer au clavier : Ctrl+Alt+C, Entrée, la page, Entrée ; Entrée sur une citation la modifie ; dans une note aussi', async () => {
+    const uid = 'u_citer2';
+    const api = zLibrary(12);
+    const doc = { type: 'doc', content: [cP('Les ponts tiennent.'), cP('Une remarque', { type: 'footnote', content: [{ type: 'text', text: 'Voir ailleurs' }] }, ' en passant.')] };
+    const { ctx, page } = await citePage(uid, { doc, plan: styled('apa-fr'), before: ctx => api.on(ctx), viewport: { width: 1366, height: 768 } });
+    const picked = () => page.locator('#wr .wr-cite.ProseMirror-selectednode').allTextContents();
+    await src(page, 'style');
+    await page.evaluate(k => window.writeDo('sources').then(s => s.library()).then(z => z.connect(k, () => {})), api.key);
+
+    // Reliée : le champ prend les lettres tout de suite, avant même que la fenêtre ne soit remplie
+    await edSelect(page, 0, 'tiennent', true);
+    await page.keyboard.press('Control+Alt+c');
+    assert.equal(await zFocus(page), 'wrCiteQ');
+    await page.keyboard.type('dupont');
+    await zAt(page, 'find');
+    await until(async () => (await zRows(page)).length === 1, 'trouvée');
+    await still(page, '65-10-chercher-ordinateur.png');
+    await page.keyboard.press('Enter');                    // la première de la liste, montrée comme telle
+    await zAt(page, 'place');
+    assert.equal(await zFocus(page), 'wrCiteP0');
+    await page.keyboard.type('45');
+    await zSee(page, 'Aperçu : (Dupont, 2020, p. 45)');
+    await still(page, '65-11-page-ordinateur.png');
+    await page.keyboard.press('Enter');
+    await zLine(page, 0, 'Les ponts tiennent {(Dupont, 2020, p. 45)}.');
+    await page.keyboard.type(' encore');
+    assert.equal(flat((await cLines(page))[0]), 'Les ponts tiennent {(Dupont, 2020, p. 45)} encore.', 'on continue sa phrase');
+
+    // Flèches dans la liste ; Échap ferme, et le texte n'a pas bougé
+    await page.keyboard.press('Control+Alt+c');
+    await zAt(page, 'find');
+    await until(async () => (await zRows(page)).length > 4, 'liste');
+    const on = () => page.evaluate(() => [...document.querySelectorAll('#wrCiteList .wr-src')].indexOf(document.activeElement));
+    for (const [key, at] of [['ArrowDown', 0], ['ArrowDown', 1], ['ArrowUp', 0], ['ArrowUp', -1]]) { await page.keyboard.press(key); assert.equal(await on(), at, key); }
+    assert.equal(await zFocus(page), 'wrCiteQ');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.isVisible('#wrCiteModal'), false);
+    await page.keyboard.type(' un peu');
+    assert.equal(flat((await cLines(page))[0]), 'Les ponts tiennent {(Dupont, 2020, p. 45)} encore un peu.', 'le curseur est resté à sa place');
+
+    // Entrée sur la citation choisie : « Modifier », son contenu et rien d'autre
+    await page.click('#wrEditor .wr-cite');
+    await page.keyboard.press('Enter');
+    await zAt(page, 'place');
+    assert.equal(await page.inputValue('#wrCiteP0'), '45');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('46');
+    await page.keyboard.press('Enter');
+    await zLine(page, 0, 'Les ponts tiennent {(Dupont, 2020, p. 46)} encore un peu.');
+    assert.deepEqual(await picked(), ['(Dupont, 2020, p. 46)'], 'elle reste choisie');
+
+    // Dans une note que l'on a écrite : la citation y va, « Modifier la source » apparaît, et la note reste ouverte
+    await page.click('#wrEditor .wr-fnref');
+    await page.waitForSelector('.wr-fnedit.ProseMirror-focused');
+    const source = () => page.isVisible('.wr-fnsrc');
+    assert.equal(await source(), false, 'aucune source dans cette note');
+    await page.keyboard.press('End');
+    await page.keyboard.press('Control+Alt+c');
+    await zAt(page, 'find');
+    await page.keyboard.type('evrard martin');
+    await until(async () => (await zRows(page)).length === 1, 'trouvée');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await zLine(page, 1, 'Une remarque<Voir ailleurs {(Évrard et Martin, 2019)}> en passant.');
+    assert.deepEqual([await source(), await page.isVisible('.wr-fnedit')], [true, true]);
+    await still(page, '65-12-note-ordinateur.png');
+    await page.click('.wr-fnsrc');
+    await zAt(page, 'place');
+    await page.keyboard.type('12');
+    await page.keyboard.press('Enter');
+    await zLine(page, 1, 'Une remarque<Voir ailleurs {(Évrard et Martin, 2019, p. 12)}> en passant.');
+    // Retirée : la note reste, avec ce qu'on y avait écrit
+    await page.click('.wr-fnsrc');
+    await zAt(page, 'place');
+    await page.click('#wrCiteModal >> text=Retirer');
+    assert.equal((await cLines(page))[1], 'Une remarque<Voir ailleurs> en passant.');
+    assert.equal(await source(), false);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Citer dans un texte venu de Word : ses sources servent sans Zotero ; style, bibliographie, « Oublier Zotero »', async () => {
+    const uid = 'u_citer3';
+    const api = zLibrary(12);
+    const doc = CITED();
+    // Une citation dont le fichier ne portait pas la fiche : la refaire perdrait ses mots
+    doc.content.push(cP('Sans fiche ', cShown(cRef('gggg7777', [{ id: 9, uris: ['http://zotero.org/users/local/abcd/items/PERDUE22'] }]), '(Moreau, 1998, p. 7)'), '.'));
+    const { ctx, page } = await citePage(uid, { doc, before: ctx => api.on(ctx), viewport: { width: 390, height: 844 }, touch: true });
+    const openIt = async () => { await page.tap('#wrTools [data-tool="insert"]'); await page.tap('#wrPop .wr-t-cite'); await page.waitForSelector('#wrCiteModal:not(.hidden)'); };
+    const pick = n => page.tap(`#wrEditor .wr-cite >> nth=${n}`);
+
+    // Rien n'est relié, aucun style : « Modifier » demande le style une fois, puis montre la citation
+    await pick(0);
+    await page.tap('#wrCbar >> text=Modifier');
+    await zAt(page, 'style');
+    assert.match(await zSays(page), /Les citations de tous vos textes prendront ce style\./);
+    await page.tap('#wrCiteModal [data-style="iso690"]');
+    await zAt(page, 'place');
+    assert.equal(await page.inputValue('#wrCiteP0'), '45');
+    await zSee(page, 'Aperçu : (Dupont 2020, p. 45)');
+    await page.fill('#wrCiteP0', '46');
+    await page.tap('#wrCiteModal >> text=Enregistrer');
+    await zLine(page, 0, 'Un fait établi {(Dupont 2020, p. 46)} et la suite.');
+    await zLine(page, 1, 'Deux d\'affilée {(Martin 2019)}{(Roux 2021)}.');
+
+    // Celle qui n'a pas de fiche garde ses mots, et ne se laisse que retirer
+    assert.equal((await cLines(page))[4], 'Sans fiche {(Moreau, 1998, p. 7)}.');
+    await pick(3);
+    await page.tap('#wrCbar >> text=Modifier');
+    await zAt(page, 'place');
+    assert.match(await zSays(page), /^Modifier la citation Cette citation vient d'un document où sa source manque : ses mots restent tels quels\./);
+    assert.equal(await page.isVisible('#wrCiteForm'), false);
+    await still(page, '65-30-sans-fiche-mobile.png');
+    await page.tap('#wrCiteModal >> text="Fermer"');
+
+    // Citer sans avoir relié Zotero : les sources du texte, et de quoi relier. Rien n'est parti vers zotero.org
+    await edSelect(page, 1, 'affilée', true);
+    await openIt();
+    await zAt(page, 'find');
+    assert.deepEqual([await zTell(page), ...(await zRows(page))], ['Déjà citées', 'Dupont, Jeanne · 2020 | Les ponts | Livre', 'Roux, Jeanne · 2021 | Les piles | Livre', 'Martin, Jeanne · 2019 | Les câbles | Livre', '[Pour chercher dans votre bibliothèque : Relier Zotero]']);
+    await page.fill('#wrCiteQ', 'evrard');
+    await until(async () => /Rien trouvé parmi les sources déjà citées\./.test(await zSays(page)), 'rien trouvé');
+    await still(page, '65-31-sans-zotero-mobile.png');
+    await zFits(page, 'sans Zotero');
+    assert.equal(api.requests.length, 0);
+    await page.tap('#wrCiteModal >> text=Relier Zotero');
+    await zAt(page, 'link');
+    await page.fill('#wrCiteKey', api.key);
+    await zAt(page, 'find');
+    await until(async () => ((await zRows(page))[0] || '').startsWith('Évrard, Nadia'), 'reliée, et ce que l\'on cherchait est là');
+    assert.equal(await page.inputValue('#wrCiteQ'), 'evrard');
+
+    // Les réglages : un autre style, et tout le texte suit ; la bibliographie telle qu'elle sera exportée
+    await page.tap('#wrCiteModal >> text=Réglages');
+    await zAt(page, 'more');
+    assert.equal(await zSays(page), 'Retour Réglages des citations Changer de style ISO 690 : (Dupont 2020, p. 45) Voir la bibliographie Elle est ajoutée quand vous exportez Oublier Zotero Relié au compte lectrice_essai : 14 références Confidentialité et crédits');
+    await still(page, '65-32-reglages-mobile.png');
+    await zFits(page, 'réglages');
+    await page.tap('#wrCiteModal >> text=Changer de style');
+    await zAt(page, 'style');
+    assert.equal(await page.getAttribute('#wrCiteModal [data-style="iso690"]', 'aria-pressed'), 'true');
+    assert.equal(await page.isVisible('#wrCiteModal >> text=Je ne sais pas'), false, 'on a déjà choisi');
+    await page.tap('#wrCiteModal [data-style="vancouver"]');
+    await zAt(page, 'more');
+    await zLine(page, 0, 'Un fait établi {(1)} et la suite.');
+    await page.tap('#wrCiteModal >> text=Voir la bibliographie');
+    await zAt(page, 'bib');
+    await until(async () => (await page.$$('#wrCiteBib p')).length === 4, 'bibliographie');
+    assert.deepEqual((await page.$$eval('#wrCiteBib p', els => els.map(e => e.innerText))).map(flat), ['1. Dupont J. Les ponts. 2020.', '2. Martin J. Les câbles. 2019.', '3. Roux J. Les piles. 2021.', 'Une source citée n\'a pas de fiche : elle manque ici.']);
+    await still(page, '65-33-bibliographie-mobile.png');
+    await zFits(page, 'bibliographie');
+    await page.tap('#wrCiteBack');
+    await page.tap('#wrCiteBack');
+    await zAt(page, 'find');
+    // Vancouver ne cite pas de page : on ne la demande pas
+    await page.tap('#wrCiteList .wr-src');
+    await zAt(page, 'place');
+    assert.deepEqual([await page.isVisible('#wrCiteP0'), await page.isVisible('#wrCiteSee'), await page.isVisible('#wrCiteModal .wr-check')], [false, false, false]);
+    await page.tap('#wrCiteForm [type="submit"]');
+    await zLine(page, 1, 'Deux d\'affilée {(2)} {(3)}{(4)}.');           // une source de plus : les numéros suivent
+
+    // Oublier Zotero : on le confirme, les citations restent, et l'on revient au point de départ
+    await openIt();
+    await zAt(page, 'find');
+    await page.tap('#wrCiteModal >> text=Réglages');
+    await page.tap('#wrCiteModal >> text=Oublier Zotero');
+    await toastSeen(page, /Zotero est oublié\. Pour couper tout à fait le lien, supprimez aussi la clé sur zotero\.org\./);
+    assert.match(page._dialogs.join(), /Oublier Zotero \?.*Vos citations restent dans vos textes\./s);
+    assert.deepEqual([await page.isVisible('#wrCiteModal'), await page.evaluate(u => localStorage.getItem(`jdb_zotero_${u}`), uid), await page.evaluate(u => window.__fbStore.get(`users/${u}/private/zotero`) || null, uid)], [false, null, null]);
+    assert.equal(flat((await cLines(page))[1]), 'Deux d\'affilée {(2)} {(3)}{(4)}.');
+    const n = api.requests.length;
+    await openIt();
+    await zAt(page, 'find');
+    assert.ok((await zRows(page)).at(-1).includes('Relier Zotero'));
+    // Confidentialité : ce qui part, où, et les crédits
+    await page.tap('#wrCiteModal >> text=Réglages');
+    await page.tap('#wrCiteModal >> text=Confidentialité et crédits');
+    await page.waitForSelector('#privacyModal:not(.hidden)');
+    assert.equal(await page.isVisible('#wrCiteModal'), false);
+    const seen = await page.evaluate(() => { const r = document.querySelector('#pvZotero dt').getBoundingClientRect(); return document.elementFromPoint(r.left + 20, r.top + r.height / 2).textContent; });
+    assert.equal(seen, 'Zotero (facultatif)', 'la fenêtre s\'ouvre à cet endroit');
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.evaluate(() => document.getElementById('pvZotero').scrollIntoView());
+      await still(page, `65-34-confidentialite-${width}.png`);
+      await page.evaluate(() => [...document.querySelectorAll('#privacyModal dt')].find(d => /citations/.test(d.textContent)).scrollIntoView());
+      await still(page, `65-35-credits-${width}.png`);
+      assert.equal(await page.evaluate(() => { const m = document.querySelector('#privacyModal .modal'); return m.scrollWidth <= m.clientWidth; }), true, `rien ne dépasse à ${width}`);
+    }
+    assert.equal(api.requests.length, n, 'plus rien ne part');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Citer sans réseau : la fenêtre s\'ouvre, la bibliothèque gardée sert, l\'export aboutit ; tout se met en ordre quand le réseau revient', async () => {
+    const uid = 'u_citer4';
+    const api = zLibrary(12);
+    const { ctx, page } = await citePage(uid, { doc: { type: 'doc', content: [cP('Les ponts tiennent.')] }, before: ctx => api.on(ctx), sw: true, viewport: { width: 390, height: 844 }, touch: true });
+    const openIt = async () => { await page.tap('#wrTools [data-tool="insert"]'); await page.tap('#wrPop .wr-t-cite'); await page.waitForSelector('#wrCiteModal:not(.hidden)'); };
+    const net = on => { api.down = !on; return ctx.setOffline(!on); };
+    const again = async () => { await page.reload(); await openEditor(page); await edReady(page); await edSelect(page, 0, 'tiennent', true); };
+    /** Tout le manuscrit en Word : ses lignes, et ce que dit le message. */
+    const { openZip } = await zipJs();
+    const whole = async () => {
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+      await edMenu(page, 'Exporter');
+      await page.waitForSelector('#wrExpModal:not(.hidden)');
+      await page.check('#wrExpModal input[name="wrExpScope"][value="all"]');
+      const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#wrExpModal .wr-menu button:has-text("Word")')]);
+      const zip = await openZip(fs.readFileSync(await dl.path()));
+      const xml = await zip.text('word/document.xml');
+      return { text: flat(unXml(xml.replace(/<w:instrText.*?<\/w:instrText>/gs, '').replace(/<\/w:p>/g, ' ').replace(/<[^>]+>/g, ''))), prefs: unXml(unXml(await zip.text('docProps/custom.xml').catch(() => ''))), said: (await toasts(page)).join() };
+    };
+    await until(() => page.evaluate(async () => { const r = await navigator.serviceWorker.getRegistration(); return !!(r && r.active && r.active.state === 'activated'); }), 'le service worker est prêt', 40000);
+    await again();
+
+    // Jamais ouverte, et pas de réseau : la fenêtre s'ouvre quand même, dit ce qui manque, et se ferme sans rien casser
+    await net(false);
+    await openIt();
+    await zAt(page, 'link');
+    await page.fill('#wrCiteKey', api.key);
+    await until(async () => (await page.textContent('#wrCiteErr')) === 'Pas de connexion. Reliez Zotero quand le réseau revient.', 'dit qu\'il n\'y a pas de réseau');
+    await still(page, '65-40-hors-ligne-relier-mobile.png');
+    await zFits(page, 'relier, hors ligne');
+    await page.tap('#wrCiteModal >> text=Plus tard');
+    assert.deepEqual(await cLines(page), ['Les ponts tiennent.']);
+
+    // Reliée, puis le réseau s'en va avant le choix du style : on choisit, on cherche, on cite, et le texte est provisoire
+    await net(true);
+    await openIt();
+    await zAt(page, 'link');
+    await page.fill('#wrCiteKey', api.key);
+    await zAt(page, 'style');
+    await until(() => page.evaluate(async () => { const z = await (await window.writeDo('sources')).library(); const l = await z.open(); return !!(l && l.whole); }), 'toute la bibliothèque est lue');
+    await net(false);
+    await page.tap('#wrCiteModal [data-style="iso690"]');
+    await zAt(page, 'find');
+    await page.tap('#wrCiteModal .modal-x');
+    await again();
+    await openIt();
+    await zAt(page, 'find');
+    await until(async () => /^Sans réseau : recherche dans la bibliothèque lue le .+\.$/.test(await zTell(page)), 'dit de quand date la bibliothèque');
+    await page.fill('#wrCiteQ', 'evrard');
+    await until(async () => ((await zRows(page))[0] || '').startsWith('Évrard, Nadia et Martin, Paul · 2019'), 'cherche sans réseau');
+    await still(page, '65-41-hors-ligne-chercher-mobile.png');
+    await zFits(page, 'chercher, hors ligne');
+    await page.tap('#wrCiteList .wr-src');
+    await zAt(page, 'place');
+    await page.fill('#wrCiteP0', '12');
+    await still(page, '65-42-hors-ligne-page-mobile.png');
+    await page.tap('#wrCiteForm [type="submit"]');
+    await zLine(page, 0, 'Les ponts tiennent {(Évrard et Martin, 2019, p. 12)}.');
+    await toastSeen(page, /Pas de connexion\. Cette citation prendra votre style quand le réseau revient\./);
+
+    // La bibliographie attend ; l'export, non : il part avec tout le texte, et le dit
+    await openIt();
+    await page.tap('#wrCiteModal >> text=Réglages');
+    await page.tap('#wrCiteModal >> text=Voir la bibliographie');
+    await until(async () => /Elle n'a pas pu être préparée\. Vérifiez votre connexion, puis réessayez\./.test(await zSays(page)), 'bibliographie');
+    await page.tap('#wrCiteModal .modal-x');
+    const a = await whole();
+    assert.match(a.text, /Les ponts tiennent \(Évrard et Martin, 2019, p\. 12\)\./);
+    assert.match(a.said, /est dans vos téléchargements\. Pas de réseau : ni les citations ni la bibliographie n'ont été mises à jour\./);
+    assert.match(a.prefs, /styles\/iso690-author-date-fr/, 'le style choisi est annoncé à Zotero');
+
+    // Le réseau revient : la citation prend son style d'elle-même, l'export a sa bibliographie
+    await net(true);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await zLine(page, 0, 'Les ponts tiennent {(Évrard, Martin 2019, p. 12)}.');
+    const b = await whole();
+    assert.match(b.text, /Bibliographie ÉVRARD, Nadia et MARTIN, Paul, 2019\. Une histoire des câbles/);
+    assert.doesNotMatch(b.said, /réseau|bibliographie/);
+
+    // Tout est maintenant reçu : la même chose, encore sans réseau, avec son aperçu et sa bibliographie
+    await flush(page);
+    await net(false);
+    await again();
+    await openIt();
+    await zAt(page, 'find');
+    await page.fill('#wrCiteQ', 'dupont ponts');
+    await until(async () => ((await zRows(page))[0] || '').startsWith('Dupont, Jeanne · 2020 | Les ponts du lac'), 'cherche');
+    await page.tap('#wrCiteList .wr-src');
+    await zSee(page, 'Aperçu : (Dupont 2020)');
+    await page.tap('#wrCiteForm [type="submit"]');
+    await zLine(page, 0, 'Les ponts tiennent {(Dupont 2020)} {(Évrard, Martin 2019, p. 12)}.');
+    const c = await whole();
+    assert.match(c.text, /Bibliographie DUPONT, Jeanne, 2020\. Les ponts du lac.* ÉVRARD, Nadia/);
+    assert.doesNotMatch(c.said, /réseau|bibliographie/);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Citer : « Modifier » une citation retouchée à la main dans Word, et le style « Notes en bas de page » choisi à ce moment-là', async () => {
+    const doc = { type: 'doc', content: [
+      cP('Un fait établi ', cShown(cRef('aaaa1111', [zLean('PONTS234', 'Dupont', 2020, 'Les ponts', { locator: '45', label: 'page' })], { custom: '(voir Dupont, surtout p. 45)' }), '(voir Dupont, surtout p. 45)'), ' et la suite.'),
+      cP('Un autre ', cShown(cRef('bbbb2222', [zLean('MARTIN45', 'Martin', 2019, 'Les câbles')]), '(Martin, 2019)'), '.'),
+    ] };
+    // Au téléphone : retouchée, elle garde ses mots ; « Modifier » dit ce qui va changer, et « Enregistrer » la remet dans le style
+    const { ctx, page } = await citePage('u_citer8', { doc, plan: styled('iso690'), viewport: { width: 390, height: 844 }, touch: true });
+    await zLine(page, 1, 'Un autre {(Martin 2019)}.');
+    assert.equal(flat((await cLines(page))[0]), 'Un fait établi {(voir Dupont, surtout p. 45)} et la suite.');
+    await page.tap('#wrEditor .wr-cite');
+    await page.tap('#wrCbar >> text=Modifier');
+    await zAt(page, 'place');
+    assert.match(await zSays(page), /Son texte a été retouché à la main dans Word\. Enregistrée ici, elle reprendra la forme de votre style\./);
+    await zSee(page, 'Aperçu : (Dupont 2020, p. 45)');
+    await still(page, '65-60-retouchee-mobile.png');
+    await zFits(page, 'retouchée');
+    await page.tap('#wrCiteModal .modal-x');
+    assert.equal(flat((await cLines(page))[0]), 'Un fait établi {(voir Dupont, surtout p. 45)} et la suite.', 'refermée, rien ne change');
+    await page.tap('#wrEditor .wr-cite');
+    await page.tap('#wrCbar >> text=Modifier');
+    await zAt(page, 'place');
+    await page.tap('#wrCiteModal >> text=Enregistrer');
+    await zLine(page, 0, 'Un fait établi {(Dupont 2020, p. 45)} et la suite.');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+
+    // Aucun style encore, et l'on choisit les notes : la citation que l'on modifiait passe en note, la fenêtre se ferme et le dit
+    const b = await citePage('u_citer9', { doc: { type: 'doc', content: [doc.content[1]] } });
+    await b.page.click('#wrEditor .wr-cite');
+    await b.page.click('#wrCbar >> text=Modifier');
+    await zAt(b.page, 'style');
+    await b.page.click('#wrCiteModal [data-style="notes"]');
+    await toastSeen(b.page, /Citations passées en notes de bas de page\./);
+    await until(async () => !(await b.page.isVisible('#wrCiteModal')), 'refermée');
+    await zLine(b.page, 0, 'Un autre<{J. Martin, Les câbles, 2019.}>.');
+    assert.match(await zFocus(b.page), /\bwr-text\b/, 'on se retrouve dans le texte');
+    await b.page.keyboard.type(' mot');
+    assert.equal(flat((await cLines(b.page))[0]), 'Un autre mot<{J. Martin, Les câbles, 2019.}>.', 'ce que l\'on tape ne remplace rien');
+    await still(b.page, '65-61-notes.png');
+    assert.deepEqual(b.page._errors, []);
+    await b.ctx.close();
+  });
+
+  await test('Citer, les imprévus : bibliothèque vide, lecture coupée, fiche corrigée pendant « Modifier », clé supprimée, texte remplacé', async () => {
+    const uid = 'u_citer5';
+    const api = createZoteroApi({ items: 0 });
+    const { ctx, page } = await citePage(uid, { doc: { type: 'doc', content: [cP('Les ponts tiennent.'), cP('La suite.')] }, plan: styled('apa-fr'), before: ctx => api.on(ctx) });
+    const openIt = async () => { await page.keyboard.press('Control+Alt+c'); await zAt(page, 'find'); };
+    const shut = async () => { await page.keyboard.press('Escape'); await page.waitForSelector('#wrCiteModal', { state: 'hidden' }); };
+    const tells = text => until(async () => (text instanceof RegExp ? text.test(await zTell(page)) : (await zTell(page)) === text), `la fenêtre dit : ${text}`);
+
+    // Rien sur zotero.org : on dit pourquoi, et quoi faire
+    await edSelect(page, 0, 'tiennent', true);
+    await page.keyboard.press('Control+Alt+c');
+    await zAt(page, 'link');
+    await page.fill('#wrCiteKey', api.key);
+    await zAt(page, 'find');
+    await tells('Rien sur zotero.org pour l\'instant. Si vos références sont dans le logiciel Zotero, activez sa synchronisation, puis revenez ici.');
+    await still(page, '65-50-vide-ordinateur.png');
+    await shut();
+
+    // Deux cent soixante fiches arrivent, et la lecture se coupe : ce qui est lu sert, le reste vient à l'ouverture suivante
+    for (const data of someRefs(260)) api.add(data);
+    const ponts = api.add({ type: 'book', title: 'Les ponts du lac', author: [{ family: 'Dupont', given: 'Jeanne' }], issued: { 'date-parts': [[2020]] } });
+    api.turns.push(null, { cut: true });
+    await openIt();
+    await tells('La lecture s\'est arrêtée avant la fin. Elle reprendra à la prochaine ouverture.');
+    assert.deepEqual([(await zRows(page))[0], (await zRows(page))[1].slice(0, 21)], ['[Derniers ajouts]', 'Dupont, Jeanne · 2020'], 'les derniers ajouts sont lus d\'abord');
+    await page.fill('#wrCiteQ', 'zzz');
+    await until(async () => /Rien trouvé dans ce qui est lu pour l'instant\./.test(await zSays(page)), 'dit que tout n\'est pas lu');
+    await shut();
+    await openIt();
+    await tells('C\'est prêt : 261 références.');
+    await page.keyboard.type('dupont lac');
+    await until(async () => (await zRows(page)).length === 1, 'trouvée');
+    await page.keyboard.press('Enter');
+    await zAt(page, 'place');
+    await page.keyboard.press('Enter');
+    await zLine(page, 0, 'Les ponts tiennent {(Dupont, 2020)}.');
+
+    // La fiche est corrigée dans Zotero, et l'on modifie la page au même moment : les deux comptent
+    api.change(ponts, { issued: { 'date-parts': [[2021]] } });
+    api.slow = 700;
+    await page.click('#wrEditor .wr-cite');
+    await page.click('#wrCbar >> text=Modifier');
+    await zAt(page, 'place');
+    await page.keyboard.type('45');
+    await zLine(page, 0, 'Les ponts tiennent {(Dupont, 2021)}.');
+    assert.equal(await page.isVisible('#wrCiteModal'), true);
+    await page.keyboard.press('Enter');
+    await zLine(page, 0, 'Les ponts tiennent {(Dupont, 2021, p. 45)}.');
+    api.slow = 0;
+
+    // La clé est supprimée sur zotero.org : on le dit, on propose d'en mettre une autre, et la copie d'ici sert encore
+    api.key = 'AutreCleSansValeur123456';
+    await edSelect(page, 1, 'suite', true);
+    await openIt();
+    await tells('Zotero refuse cette clé. Créez-en une nouvelle.');
+    await still(page, '65-51-refusee-ordinateur.png');
+    assert.equal(await page.isVisible('#wrCiteList >> text=Relier Zotero'), true);
+    await page.fill('#wrCiteQ', 'ponts lac');
+    await until(async () => ((await zRows(page))[0] || '').startsWith('Dupont, Jeanne · 2021'), 'la copie sert encore');
+    await page.click('#wrCiteList >> text=Relier Zotero');
+    await zAt(page, 'link');
+    await page.fill('#wrCiteKey', api.key);
+    await zAt(page, 'find');
+    await until(async () => !/refuse/.test(await zTell(page)) && !(await page.isVisible('#wrCiteList >> text=Relier Zotero')), 'reliée de nouveau');
+
+    // Pendant qu'on choisit, le texte est remplacé par celui d'un autre appareil : rien ne se cite au hasard, et rien ne casse
+    await shut();
+    await page.click('#wrEditor .wr-cite');
+    await page.click('#wrCbar >> text=Modifier');
+    await zAt(page, 'place');
+    await flush(page);
+    const mine = await page.evaluate(u => window.__fbStore.get(`users/${u}/texts/c1`), uid);
+    await page.evaluate(([u, d]) => window.__fbStore.remoteSet(`users/${u}/texts/c1`, d, false), [uid, { ...inCloud({ type: 'doc', content: [cP('Tout autre chose.')] }), rev: mine.rev + 1, dev: 'telephone', at: Date.now(), vers: mine.vers, was: `${mine.dev}:${mine.rev}` }]);
+    await zLine(page, 0, 'Tout autre chose.');
+    await page.click('#wrCiteForm [type="submit"]');
+    await toastSeen(page, /Touchez de nouveau la citation, puis/);
+    assert.deepEqual(await cLines(page), ['Tout autre chose.']);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   for (const tel of [false, true]) await test(`Quatre endroits (${tel ? 'téléphone' : 'ordinateur'}) : du plan aux textes, « Retour », « Suivant », page rechargée`, async () => {
     const uid = tel ? 'u_lieux2' : 'u_lieux';
     const plan = Object.assign(ED_PLAN(), { writer: { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true, c3: true } } });
@@ -9873,6 +12050,54 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const [asks, bar] = [await boxOf(page, '#wrBanner'), await boxOf(page, '#wrTools')];
     const low = await said(() => page.tap('#wrSave'));
     assert.ok(asks.bottom > head.bottom && low.top >= asks.bottom - 1 && low.bottom <= bar.top + 1, `message ${JSON.stringify(low)}, question ${JSON.stringify(asks)}`);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  for (const [width, height, kb] of [[390, 844, 335], [320, 693, 260]]) await test(`Citer au téléphone, clavier ouvert (${width} × ${height}) : le champ, les résultats, la page et « Insérer » restent visibles ; en note de bas de page`, async () => {
+    const uid = `u_citekb${width}`;
+    const api = zLibrary(30);
+    const free = height - kb;                                                   // ce que le clavier laisse voir
+    const doc = { type: 'doc', content: [cP('Les ponts tiennent.')] };
+    const { ctx, page } = await citePage(uid, { doc, plan: styled('notes'), before: async (ctx, page) => { await api.on(ctx); await withBoard(page, kb); }, viewport: { width, height }, touch: true });
+    await page.evaluate(k => window.writeDo('sources').then(s => s.library()).then(z => z.connect(k, () => {})), api.key);
+    const above = async (sel, what) => { const b = await boxOf(page, sel); assert.ok(b.top >= 0 && b.bottom <= free + 1, `${what} : ${Math.round(b.top)} à ${Math.round(b.bottom)}, ${free} visibles`); };
+    const shot = async name => { await page.waitForTimeout(300); await page.screenshot({ path: path.join(SHOTS, `${name}-${width}.png`), clip: { x: 0, y: 0, width, height: free } }); };
+
+    await edSelect(page, 0, 'tiennent', true);
+    await board(page);
+    await page.tap('#wrTools [data-tool="insert"]');
+    await above('#wrPop .wr-t-cite', '« Citer une source »');
+    await shot('65-20-inserer');
+    await page.tap('#wrPop .wr-t-cite');
+    await zAt(page, 'find');
+    assert.equal(await zFocus(page), 'wrCiteQ');
+    await until(async () => (await zRows(page)).length > 4, 'liste');
+    for (const [sel, what] of [['#wrCiteModal .modal-x', 'la croix'], ['#wrCiteQ', 'le champ'], ['#wrCiteList .wr-src >> nth=1', 'deux résultats'], ['#wrCiteModal >> text=Réglages', 'les réglages']]) await above(sel, what);
+    await shot('65-21-chercher');
+    await page.keyboard.type('evrard martin');
+    await page.tap('#wrCiteList .wr-src');
+    await zAt(page, 'place');
+    await zSee(page, 'En note : N. Évrard et P. Martin, « Une histoire des câbles et de ceux qui les tendent, des premiers essais de la vallée aux grands chantiers d’aujourd’hui », Revue des méthodes, mars 2019.');
+    for (const [sel, what] of [['#wrCiteP0', 'la page'], ['#wrCiteForm [type="submit"]', '« Insérer »']]) await above(sel, what);
+    await shot('65-22-page');
+    await page.tap('#wrCiteForm [type="submit"]');
+    const note = end => `Les ponts tiennent<{N. Évrard et P. Martin, « Une histoire des câbles et de ceux qui les tendent, des premiers essais de la vallée aux grands chantiers d’aujourd’hui », Revue des méthodes, mars 2019${end}.}>.`;
+    await until(async () => flat((await cLines(page))[0]) === note(''), 'une note, dans le style choisi');
+    assert.match(await zFocus(page), /\bwr-text\b/, 'on continue sa phrase');
+    await shot('65-23-apres');
+    await page.tap('#wrEditor .wr-fnref');
+    await page.waitForSelector('#wrFnTray .wr-fnsrc');
+    await above('#wrFnTray .wr-fnsrc', '« Modifier la source »');
+    assert.equal(await page.evaluate(() => { const r = document.querySelector('.wr-fnsrc').getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2).className; }), 'wr-fnsrc', 'rien ne la couvre');
+    await shot('65-24-note');
+    await page.tap('#wrFnTray .wr-fnsrc');
+    await zAt(page, 'place');
+    await page.fill('#wrCiteP0', '12');
+    await shot('65-25-modifier');
+    await page.tap('#wrCiteModal >> text=Enregistrer');
+    await until(async () => flat((await cLines(page))[0]) === note(', p. 12'), 'la page');
+    assert.match(await zFocus(page), /\bwr-fnedit\b/, 'on reste dans la note');
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });
@@ -12515,6 +14740,50 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.equal(dayOf(d), day);
     assert.deepEqual(page._errors, []);
     await ctx.close();
+  });
+
+  await test('Le texte suit la partie, au téléphone : ce qui déménage emporte ses citations, leurs numéros se refont, et une version d\'avant n\'en met aucune en double', async () => {
+    const head = (id, t) => ({ type: 'heading', attrs: { level: 1, id }, content: [{ type: 'text', text: t }] });
+    const cite = (id, key, name, title) => cShown(cRef(id, [zLean(key, name, 2020, title)]), '[9]');
+    const c2 = { type: 'doc', content: [
+      head('s1', 'Terrain'), cP('Le terrain, un ', cite('aaaa1111', 'PONTS234', 'Dupont', 'Les ponts'), ', deux ', cite('bbbb2222', 'MARTIN45', 'Martin', 'Les câbles'), '.'),
+      cP('Une note', { type: 'footnote', content: cP('Voir ', cite('cccc3333', 'NOEL2222', 'Noël', 'Les quais'), '.').content }, '.'),
+      head('s2', 'Entretiens'), cP('Les entretiens ', cite('dddd4444', 'ROUX6789', 'Roux', 'Les piles'), '.'),
+    ] };
+    const c3 = { type: 'doc', content: [cP('La méthode ', cite('eeee5555', 'PONTS234', 'Dupont', 'Les ponts'), '.')] };
+    for (const open of ['c3', '']) {
+      const uid = `u_suitcite${open}`;
+      const plan = mvPlan({ writer: { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c2: true, c3: true }, cite: { style: 'ieee' } } });
+      const texts = { [`users/${uid}/texts/c2`]: inCloud(c2, { title: plan.chapters[1].title }), [`users/${uid}/texts/c3`]: inCloud(c3, { title: plan.chapters[2].title }) };
+      const { ctx, page } = await mvOpen(uid, { plan, store: texts });
+      const shows = (list, what) => until(async () => JSON.stringify(await cLines(page)) === JSON.stringify(list), what, 6000);
+      const ids = async ch => [...new Set([...(await cloudBody(page, uid, ch) || '').matchAll(/\\"citationID\\":\\"(\w+)/g)].map(m => m[1]))];
+      if (open) { await mvText(page, uid, open); await shows(['La méthode {[1]}.'], 'le style choisi'); }
+      const day = dayOf(await docOf(page, uid));
+
+      await mvDo(page, 's1', 'into', 'goto:c3');
+      await mvSettled(page, uid);
+      const there = ['Méthode, début', 'La méthode {[2]}.', 'Terrain', 'Le terrain, un {[2]}, deux {[3]}.', 'Une note<Voir {[4]}.>.'];
+      if (open) await shows(there, 'à l\'écran, sans rien rouvrir');
+      await mvText(page, uid, 'c2');
+      await shows(['Entretiens', 'Les entretiens {[1]}.'], 'le chapitre qu\'elles quittent');
+
+      // La version prise avant ce changement du plan : le passage reste où le plan le met, avec ses sources
+      await edVersions(page);
+      await page.click('#wrVerList .wr-ver:has-text("Avant un changement du plan")');
+      await page.waitForSelector('#wrVerView:not(.hidden)');
+      await page.click('#wrVerView button:has-text("Restaurer cette version")');
+      await toastSeen(page, /Version restaurée/);
+      await shows(['Entretiens', 'Les entretiens {[1]}.'], 'la version reprise');
+      await mvSettled(page, uid);
+      await mvText(page, uid, 'c3');
+      await shows(there, 'le chapitre où elles arrivent');
+      await flush(page);
+      assert.deepEqual([await ids('c2'), await ids('c3')], [['dddd4444'], ['eeee5555', 'aaaa1111', 'bbbb2222', 'cccc3333']], 'dans le compte, chacune une fois');
+      assert.equal(dayOf(await docOf(page, uid)), day, 'personne n\'a rien écrit');
+      assert.deepEqual(page._errors, []);
+      await ctx.close();
+    }
   });
 
   /* ------------------------------------------------------------ */

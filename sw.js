@@ -3,7 +3,8 @@
    Stratégie : RÉSEAU D'ABORD, cache en secours.
    - En ligne : toujours la dernière version publiée.
    - Réseau lent (> 3,5 s) ou hors ligne : la copie en cache.
-   - Les photos (photos/*.webp) : reçues une fois, gardées d'une version à l'autre. Une photo changée change de nom.
+   - Les photos (photos/*.webp), le moteur des citations et ses styles (vendor/citeproc, vendor/csl) : reçus une fois,
+     quand on en a besoin, puis gardés d'une version à l'autre. Un fichier changé change de nom ou de dossier.
 
    Relève entre deux versions : cycle de vie standard. Le nouveau
    service worker s'installe en arrière-plan et prend le relais
@@ -22,6 +23,7 @@ const VERSION = '6.4.0';
 const CACHE_NAME = 'journal-de-bord-' + VERSION;
 const SHARE_CACHE = 'journal-de-bord-partage';   // document reçu par « Partager », en attente de la page
 const PHOTO_CACHE = 'journal-de-bord-photos';    // les photos déjà vues, indépendamment de la version
+const CITE_CACHE = 'journal-de-bord-citations';  // le moteur des citations et les styles déjà demandés, de même
 
 const ASSETS_TO_CACHE = [
   './',
@@ -64,6 +66,12 @@ const ASSETS_TO_CACHE = [
   './footnotes.js',
   './figures.js',
   './tables.js',
+  './cites.js',
+  './bib.js',
+  './cite-worker.js',
+  './sources.js',
+  './zotero.js',
+  './citer.js',
   './paste.js',
   './paper.js',
   './texts.js',
@@ -91,7 +99,7 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter(k => ![CACHE_NAME, SHARE_CACHE, PHOTO_CACHE].includes(k)).map(k => caches.delete(k)));
+    await Promise.all(keys.filter(k => ![CACHE_NAME, SHARE_CACHE, PHOTO_CACHE, CITE_CACHE].includes(k)).map(k => caches.delete(k)));
   })());
 });
 
@@ -103,12 +111,13 @@ self.addEventListener('fetch', event => {
   // Document envoyé à l'application par le menu « Partager » du téléphone (share_target du manifeste)
   if (req.method === 'POST' && url.searchParams.has('share')) { event.respondWith(receiveShare(req)); return; }
   if (req.method !== 'GET') return;
-  event.respondWith(/\/photos\/[^/]+\.webp$/.test(url.pathname) ? photo(req) : networkFirst(req));
+  const box = /\/photos\/[^/]+\.webp$/.test(url.pathname) ? PHOTO_CACHE : /\/vendor\/(citeproc|csl)\//.test(url.pathname) ? CITE_CACHE : '';
+  event.respondWith(box ? keptFirst(req, box) : networkFirst(req));
 });
 
-/* --- Les photos : la copie d'abord. Aucune n'est téléchargée d'avance : seulement celles que l'on voit. --- */
-async function photo(req) {
-  const cache = await caches.open(PHOTO_CACHE);
+/* --- Les photos, le moteur des citations : la copie d'abord. Rien n'est téléchargé d'avance : seulement ce dont on se sert. --- */
+async function keptFirst(req, box) {
+  const cache = await caches.open(box);
   const kept = await cache.match(req);
   if (kept) return kept;
   try {
@@ -116,7 +125,7 @@ async function photo(req) {
     if (res && res.ok && res.type === 'basic') cache.put(req, res.clone());
     return res;
   } catch (e) {
-    return Response.error();   // hors ligne : la couleur de fond reste, le texte se lit
+    return Response.error();   // hors ligne : la couleur de fond reste, une citation garde son texte
   }
 }
 

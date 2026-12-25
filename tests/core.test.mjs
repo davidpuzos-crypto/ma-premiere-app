@@ -2654,6 +2654,29 @@ console.log('phrases.js, humour.js : une phrase pour chacun, à chaque étape OK
 }
 console.log('paper.js : la feuille de l\'éditeur OK');
 
+/** paper.js et texts.js de la version 6.4.0, la dernière sans citations, tirés de l'historique du dépôt (null s'il n'y est pas : copie partielle). */
+const version640 = await (async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { fileURLToPath, pathToFileURL } = await import('node:url');
+  const dir = mkdtempSync(join(tmpdir(), 'jdb-6.4.0-'));
+  const seen = new Set();
+  const take = file => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    const src = execFileSync('git', ['show', `283cc4d:${file}`], { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8', maxBuffer: 1e8, stdio: ['ignore', 'pipe', 'ignore'] });
+    writeFileSync(join(dir, file), src);
+    for (const [, next] of src.matchAll(/from '\.\/([\w.-]+\.js)'/g)) take(next);
+  };
+  try {
+    writeFileSync(join(dir, 'package.json'), '{"type":"module"}');
+    take('texts.js');
+    return { paper: await import(pathToFileURL(join(dir, 'paper.js'))), texts: await import(pathToFileURL(join(dir, 'texts.js'))) };
+  } catch (e) { console.log(`(sans la version 6.4.0 : ${String(e.message).split('\n')[0]})`); return null; }
+})();
+
 // ── Les textes : appareil, compte, versions, deux appareils (texts.js) ─────
 {
   const T = await import('../texts.js');
@@ -2835,6 +2858,72 @@ console.log('paper.js : la feuille de l\'éditeur OK');
     assert.equal(cloud.get('users/moi/texts/ct').v, 1, 'le tableau retiré, toutes les versions le lisent');
   }
 
+  // Un texte qui cite, qui porte une bibliographie ou des petites capitales prend la forme 4. Les autres gardent la leur :
+  // un appareil resté sur la version 6.4.0 les ouvre comme avant
+  {
+    const csl = JSON.stringify({ citationID: 'aaaaaaaa', properties: {}, citationItems: [{ id: 1, uris: ['http://zotero.org/users/1/items/A'], itemData: { id: 1, type: 'book', title: 'Les ponts' } }] });
+    const cited = { type: 'text', text: '(Dupont, 2020)', marks: [{ type: 'cite', attrs: { csl } }] };
+    const inPara = (content, attrs = {}) => ({ type: 'doc', content: [{ type: 'paragraph', attrs: { align: null, ...attrs }, content }] });
+    const word = (text, ...marks) => ({ type: 'text', text, ...(marks.length ? { marks } : {}) });
+    const shapes = [
+      ['une citation', inPara([word('Un fait '), cited]), 4],
+      ['une citation dans une note', inPara([word('Un fait'), { type: 'footnote', content: [cited] }]), 4],
+      ['des petites capitales', inPara([word('Dupont', { type: 'smallcaps' })]), 4],
+      ['une bibliographie', inPara([word('Dupont, A. (2020). Les ponts.')], { bib: true }), 4],
+      ['un texte qui en parle', inPara([word('"type":"cite", "type":"smallcaps" et "bib":true')]), 1],
+      ['du gras et une note', inPara([word('Un mot', { type: 'strong' }), { type: 'footnote', content: [word('Une note.')] }]), 1],
+      ['un tableau', { type: 'doc', content: [{ type: 'table', content: [{ type: 'table_row', content: ['a', 'b'].map(x => ({ type: 'table_cell', attrs: { colspan: 1, rowspan: 1, colwidth: null }, content: [{ type: 'paragraph', attrs: { align: null }, content: [word(x)] }] })) }] }, { type: 'paragraph', attrs: { align: null } }] }, 2],
+      ['une police', inPara([word('Un mot', { type: 'font', attrs: { name: 'Garamond' } })]), 3],
+      ['un retrait', inPara([word('Un mot')], { ind: 2 }), 3],
+    ];
+    const late = version640 && version640.texts.createTexts({ fs, db: {}, uid: 'moi', dev: 'appareil640', now: () => ++clock });
+    if (late) { await late.open(); await late.setMode('account'); }
+    for (const [name, doc, v] of shapes) {
+      await a.save('cf', { doc, w: 3, c: 20, title: 'T' });
+      await a.push('cf');
+      assert.equal(cloud.get('users/moi/texts/cf').v, v, `${name} : forme ${v}`);
+      if (!late) continue;
+      const r = await late.refresh('cf');
+      if (v === 4) assert.equal(r.kind, 'blocked', `${name} : la 6.4.0 n'y touche pas`);
+      else assert.deepEqual((await late.load('cf')).doc, (await a.load('cf')).doc, `${name} : la 6.4.0 le lit à l'identique`);
+    }
+
+    // La version 6.4.0 face à un texte qui cite : rien n'est écrit par-dessus, aucune image n'est effacée
+    await a.save('cc', { doc: inPara([word('Un fait '), cited, word('.')]), w: 4, c: 23, title: 'T' });
+    await a.push('cc');
+    const mine = cloud.get('users/moi/texts/cc');
+    assert.equal(mine.v, 4);
+    if (late) {
+      await save(late, 'cc', 'Une vieille copie de ce texte.');
+      assert.equal((await late.refresh('cc')).kind, 'blocked');
+      assert.equal(await late.push('cc'), 'blocked');
+      await late.sync();
+      assert.equal(cloud.get('users/moi/texts/cc'), mine, 'le texte du compte n\'a pas bougé');
+      assert.equal(await late.imagesUsed(), null, 'elle ne sait pas quelles images il montre : elle n\'en efface aucune');
+      // Hors connexion, elle ne peut rien vérifier : sa vieille copie finit par arriver dans le compte. Ici, rien ne se perd
+      const blind = version640.texts.createTexts({ fs, db: {}, uid: 'moi', dev: 'horsligne640', now: () => ++clock });
+      await blind.open();
+      await blind.setMode('account');
+      for (let i = 1; i <= mine.rev + 2; i++) { await save(blind, 'cc', `Une vieille copie, reprise ${i} fois.`); await blind.push('cc'); }
+      assert.ok(cloud.get('users/moi/texts/cc').rev > mine.rev);
+      assert.equal((await a.refresh('cc')).kind, 'took');
+      const [copy] = await a.versions('cc');
+      assert.equal(copy.n, 'Cet appareil, avant la mise à jour');
+      assert.deepEqual((await a.version('cc', copy.id)).content[0].content[1], cited, 'le texte et ses références sont dans l\'historique');
+      await a.push('cc');
+      assert.ok(cloud.has(`users/moi/texts/cc/v/${copy.id}`), 'et dans celui du compte');
+    }
+
+    // Des citations remises en forme changent la longueur du texte, pas ce qui a été écrit : le repère du jour suit, dans le même geste
+    await a.save('cb', { doc: docOf('Un texte.'), w: 2, c: 9, title: 'T' });
+    await a.patch('cb', { base: { d: '2026-12-24', pg: 2, w: 500, a: 1, r: 0, c: 0 } });
+    await a.save('cb', { doc: docOf('Un texte plus long.'), w: 4, c: 19, title: 'T', by: { pg: 0.5, w: -20 } });
+    assert.deepEqual((await a.load('cb')).base, { d: '2026-12-24', pg: 2.5, w: 480, a: 1, r: 0, c: 0 });
+    await a.save('cb', { doc: docOf('Un texte encore plus long.'), w: 5, c: 26, title: 'T' });
+    assert.equal((await a.load('cb')).base.pg, 2.5, 'écrire, ensuite, ne le touche plus');
+    for (const ch of ['cf', 'cc', 'cb']) await a.remove(ch);
+  }
+
   // Un passage va d'un texte à l'autre : les deux s'enregistrent ensemble, ou aucun
   {
     const rec = async (t, ch) => (await t.load(ch)) || null;
@@ -2882,7 +2971,7 @@ console.log('paper.js : la feuille de l\'éditeur OK');
       // L'autre appareil a écrit hors ligne, et ses envois passent par-dessus
       for (const text of ['Contexte et suite, encore.', 'Contexte et suite, encore un peu.']) { await save(farther, 'n1', text); await farther.push('n1'); }
       assert.equal(cloud.get('users/moi/texts/n1').mv, undefined);
-      assert.equal((await near.refresh('n1')).kind, 'remote');
+      assert.equal((await near.refresh('n1')).kind, 'took');
       assert.deepEqual([(await near.load('n1')).mv, said], [{}, [mv]], 'une version dit ce qu\'elle sait, pas plus');
       assert.deepEqual((await near.versions('n1')).map(v => v.n), ['Cet appareil, avant la mise à jour'], 'ce que ce texte-là ignorait se garde');
       await near.refresh('n1');
@@ -2947,6 +3036,185 @@ console.log('paper.js : la feuille de l\'éditeur OK');
   await a.wipeLocal();
   assert.deepEqual([...cloud.keys()], ['users/toi/texts/c1'], 'versions comprises, et rien de l\'autre compte');
   assert.equal((await a.all()).size, 0);
+}
+// ── Un appareil resté sans réseau écrit par-dessus les autres : rien ne disparaît (texts.js) ──
+{
+  const T = await import('../texts.js');
+  class Bytes { constructor(u) { this.u = u; } static fromUint8Array(u) { return new Bytes(u.slice()); } toUint8Array() { return this.u; } }
+  const KEY = 'users/moi/texts/c1';
+  /** Un compte et ses appareils. Sans réseau, les envois d'un appareil attendent ; ils partent à la file à son retour, sans qu'il ait relu le compte, comme le fait Firestore. */
+  const world = () => {
+    const cloud = new Map();
+    let clock = 1e6;
+    const snapOf = p => ({ id: p.split('/').pop(), exists: () => cloud.has(p), data: () => cloud.get(p) });
+    const device = async (dev, make = T.createTexts) => {
+      const net = { off: false, queue: [] };
+      const send = fn => (net.off ? new Promise(r => net.queue.push(() => { fn(); r(); })) : Promise.resolve(fn()));
+      const fs = {
+        Bytes,
+        doc: (db, ...segs) => ({ path: segs.join('/') }),
+        collection: (db, ...segs) => ({ path: segs.join('/') }),
+        setDoc: (ref, data, opts) => send(() => { cloud.set(ref.path, opts && opts.merge ? { ...cloud.get(ref.path), ...data } : { ...data }); }),
+        deleteDoc: ref => send(() => { cloud.delete(ref.path); }),
+        getDoc: async ref => { if (net.off) throw new Error('sans réseau'); return snapOf(ref.path); },
+        getDocs: async c => ({ docs: [...cloud.keys()].filter(p => p.startsWith(c.path + '/') && p.split('/').length === c.path.split('/').length + 1).map(snapOf) }),
+      };
+      const t = make({ fs, db: {}, uid: 'moi', dev, now: () => ++clock });
+      await t.open();
+      await t.setMode('account');
+      const text = async () => { const r = await t.load('c1'); return r ? r.doc.content.map(b => (b.content || []).map(x => x.text).join('')).join(' ') : ''; };
+      const me = {
+        t, net, text,
+        /** Écrire un paragraphe de plus, et l'envoyer. */
+        async write(line) {
+          const r = await t.load('c1');
+          const doc = { type: 'doc', content: [...(r ? r.doc.content : []), { type: 'paragraph', attrs: { align: null }, content: [{ type: 'text', text: line }] }] };
+          await t.save('c1', { doc, w: 5 * doc.content.length, c: 30, title: 'T' });
+          const done = t.push('c1');
+          if (!net.off) await done;
+          await t.snapshot('ailleurs').catch(() => {});             // laisse partir la file d'attente
+        },
+        /** Retrouver le réseau ou rouvrir l'éditeur : les envois en attente partent, puis l'appareil lit le compte et lui rend ce qu'il doit. */
+        async back() {
+          await new Promise(r => setTimeout(r, 0));
+          net.off = false;
+          for (const go of net.queue.splice(0)) go();
+          const r = await t.refresh('c1');
+          await t.push('c1');
+          return r ? r.kind : null;
+        },
+      };
+      return me;
+    };
+    /** Tout ce que le compte sait rendre : le texte, et les versions de sa liste. */
+    const kept = async () => {
+      const reader = await device('lecteur');
+      await reader.t.refresh('c1');
+      const all = [await reader.text()];
+      for (const v of await reader.t.versions('c1')) { const d = await reader.t.version('c1', v.id); if (d) all.push(d.content.map(b => (b.content || []).map(x => x.text).join('')).join(' ')); }
+      return all;
+    };
+    return { cloud, device, kept };
+  };
+
+  // Le matin à l'ordinateur, qu'on ferme ; le téléphone, sans réseau, écrit aussi ; son envoi arrive ensuite avec un numéro plus grand
+  for (const [name, make] of [['à jour', T.createTexts], ...(version640 ? [['resté en 6.4.0', version640.texts.createTexts]] : [])]) {
+    const { cloud, device, kept } = world();
+    const pc = await device('ordinateur');
+    await pc.write('Le début du chapitre.');
+    const tel = await device('telephone', make);
+    await tel.back();
+    tel.net.off = true;
+    await pc.write('Toute la page du matin.');
+    await tel.write('Dans le train, un passage.');
+    await tel.write('Dans le train, un second passage.');
+    await tel.back();
+    assert.ok(cloud.get(KEY).rev > 2 && cloud.get(KEY).dev === 'telephone', 'le compte n\'a plus que le texte du téléphone');
+    assert.equal(await pc.back(), 'took', `un téléphone ${name} : la page du matin est gardée`);
+    assert.match(await pc.text(), /second passage/);
+    const [copy] = await pc.t.versions('c1');
+    assert.equal(copy.n, 'Cet appareil, avant la mise à jour');
+    assert.ok((await kept()).some(x => /Toute la page du matin/.test(x)), 'dans le compte aussi, et dans sa liste');
+    // Le téléphone reçoit la suite sans autre message, et rien ne tourne en rond
+    assert.equal(await tel.back(), 'none');
+    assert.equal(await pc.back(), 'none');
+  }
+  // L'inverse : l'ordinateur a écrit après le téléphone. Son texte reste, celui du téléphone est dans l'historique
+  {
+    const { device, kept } = world();
+    const pc = await device('ordinateur');
+    await pc.write('Le début du chapitre.');
+    const tel = await device('telephone');
+    await tel.back();
+    tel.net.off = true;
+    await tel.write('Dans le train.');
+    await tel.write('Encore dans le train.');
+    await pc.write('Le soir, au bureau.');
+    await tel.back();
+    assert.equal(await pc.back(), 'kept');
+    assert.match(await pc.text(), /Le soir, au bureau/);
+    assert.ok((await kept()).some(x => /Encore dans le train/.test(x)));
+    assert.equal(await tel.back(), 'remote', 'le téléphone reprend le texte sans faux conflit : ce qu\'il a écrit est déjà dans l\'historique');
+  }
+  // Un relais ordinaire entre trois appareils, chacun ouvert après l'autre : jamais de conflit, même en coupant ou en corrigeant une phrase
+  {
+    const { device } = world();
+    const [a, b, c] = [await device('appareila'), await device('appareilb'), await device('appareilc')];
+    const edit = async (d, from, to) => {
+      const r = await d.t.load('c1');
+      await d.t.save('c1', { doc: JSON.parse(JSON.stringify(r.doc).replace(from, to)), w: 9, c: 9, title: 'T' });
+      await d.t.push('c1');
+    };
+    await a.write('Une phrase du bureau.');
+    const kinds = [];
+    for (let i = 0; i < 4; i++) {
+      kinds.push(await b.back()); await edit(b, 'phrase', 'ligne'); await b.write(`Au téléphone ${'x'.repeat(i + 1)}.`);
+      kinds.push(await c.back()); await edit(c, 'ligne', 'phrase'); await c.write(`À la maison ${'y'.repeat(i + 1)}.`);
+      kinds.push(await a.back()); await a.write(`Au bureau ${'z'.repeat(i + 1)}.`);
+    }
+    assert.deepEqual([...new Set(kinds)].sort(), ['first', 'remote'], kinds.join(' '));
+    for (const d of [a, b, c]) assert.equal((await d.t.versions('c1')).length, 0, 'rien n\'encombre l\'historique');
+    // Un envoi qui ne porte que sur la liste des versions ne fait pas passer le texte pour neuf
+    await b.back(); await c.back();
+    c.net.off = true;
+    await a.t.snapshot('c1', 'named', 'Rendu'); await a.t.push('c1');
+    await b.back();
+    await c.write('Sans avoir vu cette liste.');
+    await c.back();
+    assert.deepEqual([await a.back(), await b.back()], ['remote', 'remote']);
+  }
+  // Un texte reçu d'un appareil qu'on n'a plus (effacé, perdu) : celui qui l'a encore le met à l'abri quand un autre écrit par-dessus
+  {
+    const { device, kept } = world();
+    const [a, b, c] = [await device('appareila'), await device('appareilb'), await device('appareilc')];
+    await a.write('Le début.');
+    await b.back(); await c.back();
+    c.net.off = true;
+    await b.write('Écrit à la bibliothèque, puis l\'ordinateur est rendu.');
+    assert.equal(await a.back(), 'remote');
+    await c.write('Hors ligne.'); await c.write('Toujours hors ligne.');
+    await c.back();
+    assert.equal(await a.back(), 'took');
+    assert.ok((await kept()).some(x => /bibliothèque/.test(x)));
+  }
+  // La fiche vient d'une page restée ouverte dans une version d'avant : sa lignée date, ce sont les phrases qui font foi
+  {
+    const { device } = world();
+    const [a, b] = [await device('appareila'), await device('appareilb')];
+    await a.write('Le début.');
+    const { line } = await a.t.load('c1');
+    await b.back();
+    b.net.off = true;
+    await a.write('Une page écrite dans l\'ancienne version.');
+    await a.t.patch('c1', { line });
+    await b.write('Hors ligne.'); await b.write('Encore.');
+    await b.back();
+    assert.equal(await a.back(), 'took');
+  }
+  // Au hasard : trois appareils, chacun avec ou sans réseau. Quand tous ont retrouvé le réseau, chaque ligne écrite se lit encore depuis le compte
+  let seed = 7;
+  const rnd = n => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
+  let clashes = 0;
+  for (let run = 0; run < 60; run++) {
+    const { device, kept } = world();
+    const all = [await device('appareila'), await device('appareilb'), await device('appareilc')];
+    const lines = [];
+    const add = async d => { const l = `Ligne ${'abcdefghij'[rnd(10)]}${'klmnopqrst'[rnd(10)]}${'uvwxyzabcd'[rnd(10)]}${String.fromCharCode(97 + (lines.length % 26))}${String.fromCharCode(97 + Math.floor(lines.length / 26))} écrite.`; lines.push(l); await d.write(l); };
+    await add(all[0]);
+    for (const d of all) await d.back();
+    for (let i = 0; i < 16; i++) {
+      const d = all[rnd(3)];
+      const what = rnd(10);
+      if (what < 5) await add(d);
+      else if (what < 7) d.net.off = true;
+      else if (/took|kept/.test(await d.back())) clashes++;
+    }
+    for (let i = 0; i < 3; i++) for (const d of all) if (/took|kept/.test(await d.back())) clashes++;
+    const texts = await kept();
+    for (const l of lines) assert.ok(texts.some(x => x.includes(l)), `tirage ${run} : « ${l} » a disparu`);
+    assert.equal(new Set(await Promise.all(all.map(d => d.text()))).size, 1, `tirage ${run} : les trois appareils montrent le même texte`);
+  }
+  assert.ok(clashes > 20, `des conflits ont bien eu lieu : ${clashes}`);
 }
 console.log('texts.js : textes, versions et deux appareils OK');
 
@@ -3720,6 +3988,359 @@ console.log('methodes.js : méthodes d\'écriture OK');
   assert.equal(y.activity[WE], 1.8, 'deux fois le même geste ne compte qu\'une');
 }
 console.log('core.js : corriger juste, compter une fois OK');
+
+// ── Citations : ne rien perdre (paper.js, cites.js, schema.js) ─────────────
+{
+  const { readFileSync } = await import('node:fs');
+  const P = await import('../paper.js');
+  const S = await import('../schema.js');
+  const K = await import('../cites.js');
+  const { openZip } = await import('../zip.js');
+  const { comparePrints } = await import('../prints.js');
+  const { EditorState, TextSelection, NodeSelection, Fragment, Slice, inputRules, history, undo } = await import('../vendor/prosemirror/pm.js');
+  const m = (type, attrs) => (attrs ? { type, attrs } : { type });
+  const t = (text, ...marks) => (marks.length ? { type: 'text', text, marks } : { type: 'text', text });
+  const p = (...content) => ({ type: 'paragraph', attrs: { align: null }, ...(content.length ? { content } : {}) });
+  const note = (...content) => ({ type: 'footnote', content });
+  const doc = (...content) => P.cleanDoc({ type: 'doc', content });
+  const item = (key = 'ABCD1234', more = {}) => ({ id: `u1-${key}`, uris: [`http://zotero.org/users/1/items/${key}`], itemData: { id: `u1-${key}`, type: 'book', title: 'Les ponts', author: [{ family: 'Dupont', given: 'A.' }], issued: { 'date-parts': [[2020]] } }, ...more });
+  const csl = (citationID, properties = {}, ...items) => JSON.stringify({ citationID, properties, citationItems: items.length ? items : [item('ABCD1234', { locator: '45', label: 'page' })] });
+  const cite = c => m('cite', { csl: c });
+  const [A, B, C1] = ['aaaaaaaa', 'bbbbbbbb', 'cccccccc'].map(id => csl(id));
+  const cell = (...content) => ({ type: 'table_cell', attrs: { colspan: 1, rowspan: 1, colwidth: null }, content: [p(...content)] });
+  // Des citations partout où il peut y en avoir : titre, paragraphe, note, côte à côte, légende, cellule, bloc cité, passage en italique
+  const everywhere = doc(
+    { type: 'heading', attrs: { level: 1, id: 's1', align: null }, content: [t('Contexte '), t('(Dupont, 2020)', cite(A))] },
+    p(t('Un fait '), t('(Dupont, ', cite(A)), t('Les ponts', m('em'), cite(A)), t(', p. 45)', cite(A)), t(', puis un autre'), note(t('Voir '), t('Dupont', m('smallcaps'), cite(B)), t(', p. 45.', cite(B)), t(' Et la suite.')), t('.')),
+    p(t('Côte à côte '), t('(a)', cite(A)), t('(b)', cite(B))),
+    { type: 'figure', attrs: { id: 'abcdefgh12345678', w: 60, align: null, nw: 800, nh: 400, alt: '' }, content: [t('Figure 1, d\'après '), t('Dupont', cite(C1))] },
+    { type: 'table', content: [{ type: 'table_row', content: [cell(t('Un pont '), t('(Dupont, 2020)', cite(A))), cell(t('1920'))] }] },
+    { type: 'blockquote', content: [p(t('Cité. '), t('(Dupont, 2020)', cite(B)))] },
+    p(t('En italique ', m('em')), t('(Dupont, 2020)', m('em'), cite(A)), t(' jusqu\'au bout.', m('em'))),
+    p(t('En gras et surligné : '), t('(Dupont, ', m('strong'), m('highlight', { color: 'green' }), cite(B)), t('2020)', m('strong'), m('em'), m('highlight', { color: 'green' }), cite(B))),
+    { type: 'paragraph', attrs: { align: null, bib: true }, content: [t('Dupont, A. (2020). '), t('Les ponts', m('em')), t('.')] },
+    p(t('Fin.')),
+  );
+  const citesIn = root => { const out = []; root.descendants((n, pos) => { if (n.type.name === 'citation') out.push({ n, pos }); }); return out; };
+  const saved = node => P.cleanDoc(K.citesToMarks(node.toJSON()));
+
+  // Nettoyage : la référence, les petites capitales et la bibliographie restent ; nettoyer deux fois ne change rien
+  assert.deepEqual(P.cleanDoc(everywhere), everywhere);
+  assert.deepEqual(everywhere.content[1].content[2], t('Les ponts', m('em'), cite(A)));
+  assert.equal(everywhere.content[8].attrs.bib, true);
+  // Une référence illisible : la marque part, les mots restent
+  for (const bad of ['pas du JSON', '{"citationItems":[]}', '{"citationItems":[null]}', '[]', '', undefined, 12]) assert.deepEqual(doc(p(t('Vu '), t('(Dupont, 2020)', m('em'), cite(bad)))).content[0].content, [t('Vu '), t('(Dupont, 2020)', m('em'))], String(bad));
+  assert.deepEqual(doc({ type: 'bullet_list', content: [{ type: 'list_item', content: [{ ...p(t('a')), attrs: { bib: true } }] }] }, { type: 'blockquote', content: [{ ...p(t('b')), attrs: { bib: true } }] }), doc({ type: 'bullet_list', content: [{ type: 'list_item', content: [p(t('a'))] }] }, { type: 'blockquote', content: [p(t('b'))] }), 'une entrée de bibliographie est un paragraphe du texte');
+  // Un bloc citation arrivé tel quel dans un texte à enregistrer (lecture oubliée quelque part) : ses mots, sa référence et sa mise en forme restent
+  assert.deepEqual(doc(p(t('Vu '), { type: 'citation', attrs: { csl: A }, marks: [m('strong')], content: [t('(Dupont, '), t('Les ponts', m('em')), t(')')] })).content[0].content,
+    [t('Vu '), t('(Dupont, ', m('strong'), cite(A)), t('Les ponts', m('strong'), m('em'), cite(A)), t(')', m('strong'), cite(A))]);
+  assert.equal(P.plain(doc(p({ type: 'citation', attrs: { csl: A } })).content[0])[0], '(…)', 'jamais une citation sans texte : elle disparaîtrait');
+
+  // Du texte enregistré à l'éditeur, et retour : le même texte, une citation par bloc, jamais une page blanche
+  const opened = S.toNode(everywhere);
+  opened.check();
+  // Titre, paragraphe, note, deux côte à côte, légende, cellule, bloc cité, passage en italique, gras et surligné
+  assert.equal(citesIn(opened).length, 10);
+  assert.deepEqual(saved(opened), everywhere, 'l\'aller-retour ne change rien');
+  assert.equal(opened.textContent, everywhere.content.map(b => P.paras({ type: 'doc', content: [b] }).map(x => (x.node.content || []).map(c => (c.content || [c]).map(y => y.text).join('')).join('')).join('')).join(''));
+  const wears = citesIn(opened).map(x => x.n.marks.map(y => y.type.name).join());
+  assert.deepEqual(wears.slice(0, 8), Array(8).fill(''), 'l\'italique ou les petites capitales d\'un bout de citation viennent de son style');
+  assert.equal(wears[8], 'em', 'au milieu d\'un passage en italique, l\'italique est celui du passage');
+  assert.equal(wears[9], 'strong,highlight', 'ce que l\'on a donné à la citation entière est aussi sur le bloc');
+  const bare = doc(p(t('Un texte '), t('sans', m('strong')), t(' citation'), note(t('ni dans ses notes'))));
+  assert.equal(K.citesToNodes(bare), bare, 'rien à changer : le même objet');
+  const plainJson = S.toNode(bare).toJSON();
+  assert.equal(K.citesToMarks(plainJson), plainJson);
+
+  // Mots et pages : une citation compte comme dans Word. Ce qui a été écrit, retravaillé ou coupé ne la regarde pas
+  const lorem = 'La recherche avance par petites touches, et chaque journée ajoute quelques lignes au texte ';
+  const styled = (text, ...marks) => doc(...Array.from({ length: 30 }, (_, i) => p(t(lorem.repeat(3)), t(text, ...marks, cite(csl(`id${i}`))), t('.'))));
+  const bareText = doc(...Array.from({ length: 30 }, () => p(t(`${lorem.repeat(3)}(Dupont, 2020, p. 45).`))));
+  assert.deepEqual(P.count(styled('(Dupont, 2020, p. 45)')), P.count(bareText));
+  assert.equal(P.measure(styled('(Dupont, 2020, p. 45)'), P.LAYOUT).pages, P.measure(bareText, P.LAYOUT).pages);
+  const longer = styled('(Dupont, Martin et Durand, Les ponts suspendus, 2020, p. 45, cité par Roux, 2022, p. 12)');
+  assert.ok(P.measure(longer, P.LAYOUT).words > P.count(bareText).words + 300);
+  const restyled = comparePrints(P.printsOf(styled('(Dupont, 2020, p. 45)')), P.printsOf(longer));
+  assert.deepEqual([restyled.written, restyled.reworked, restyled.cut], [0, 0, 0], 'changer de style n\'est pas écrire');
+  const noted = n => doc(p(t(lorem), note(t(n, cite(A)))));
+  assert.deepEqual(P.printsOf(noted('Dupont, Les ponts, p. 45.')), P.printsOf(noted('Ibid.')), 'dans une note non plus');
+  const listed = doc(p(t(lorem)), ...Array.from({ length: 20 }, () => ({ ...p(t('Dupont, A. (2020). Les ponts. Éditions du Quai.')), attrs: { align: null, bib: true } })));
+  assert.deepEqual(P.printsOf(listed), P.printsOf(doc(p(t(lorem)))), 'ni la bibliographie');
+  assert.ok(P.count(listed).words > 150 && P.measure(listed, P.LAYOUT).pages > 0.6, 'elle a ses mots et ses pages');
+  const caps = f => P.measure(doc(...Array.from({ length: 40 }, () => p(f(lorem.repeat(4))))), P.LAYOUT).pages;
+  const [low, small, up] = [caps(x => t(x)), caps(x => t(x, m('smallcaps'))), caps(x => t(x.toUpperCase()))];
+  assert.ok(low < small && small < up, `minuscules ${low}, petites capitales ${small}, majuscules ${up}`);
+
+  // Le nom d'une partie est celui de son titre sans la citation ; renommée au plan, elle garde sa citation
+  assert.equal(P.titleOf(everywhere.content[0]), 'Contexte');
+  assert.equal(P.measure(everywhere, P.LAYOUT).heads[0].title, 'Contexte');
+  assert.deepEqual(P.withPlanTitles(everywhere, [{ id: 's1', title: 'Cadre', was: 'Contexte', target: 2 }]).content[0].content, [t('Cadre '), t('(Dupont, 2020)', cite(A))]);
+
+  // Export : la page web et l'impression ont les petites capitales et le retrait suspendu de la bibliographie
+  const book = { title: '', chapters: [{ title: 'Chapitre 1', doc: everywhere }] };
+  const html = P.toHtml(book, P.LAYOUT);
+  assert.match(html, /<span style="font-variant:small-caps">Dupont<\/span>/);
+  assert.match(html, /<p class="bib">Dupont, A\. \(2020\)\. <em>Les ponts<\/em>\.<\/p>/);
+  assert.match(html, /body \.bib\{margin:0pt 0 8pt 36pt;text-indent:-36pt;text-align:left\}/);
+  assert.ok(!html.includes('citationID') && !P.toMarkdown(book).includes('citationID') && !P.toText(book).includes('citationID'), 'la référence n\'est que pour Word');
+  assert.match(P.toText(book), /Un fait \(Dupont, Les ponts, p\. 45\), puis un autre/);
+
+  // Export Word : chaque citation est un champ de Zotero, avec sa référence et le texte affiché
+  const zotero = { style: 'http://www.zotero.org/styles/chicago-fullnote-bibliography', locale: 'fr-FR', noteType: 1, bibl: '{"uncited":[["http://zotero.org/users/1/items/ZZZZ9999"]],"omitted":[],"custom":[]}' };
+  const read = async bytes => openZip(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+  const un = s => s.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&apos;/g, '\'').replace(/&amp;/g, '&');
+  const fields = xml => [...xml.matchAll(/<w:fldChar w:fldCharType="begin"\/><\/w:r><w:r><w:instrText xml:space="preserve"> (.*?) <\/w:instrText><\/w:r><w:r><w:fldChar w:fldCharType="separate"\/><\/w:r>(.*?)<w:r><w:fldChar w:fldCharType="end"\/><\/w:r>/gs)].map(([, code, shown]) => ({ code: un(code), text: un([...shown.matchAll(/<w:t [^>]*>(.*?)<\/w:t>/g)].map(x => x[1]).join('')) }));
+  const zip = await read(await P.toDocx({ ...book, zotero }, P.LAYOUT));
+  const main = await zip.text('word/document.xml');
+  const all = fields(main);
+  assert.deepEqual(all.map(f => f.code.slice(0, 31)), [...Array(9).fill('ADDIN ZOTERO_ITEM CSL_CITATION '), 'ADDIN ZOTERO_BIBL {"uncited":[['], 'neuf dans le texte, la dixième est dans la note');
+  assert.deepEqual(all.slice(0, 4).map(f => f.text), ['(Dupont, 2020)', '(Dupont, Les ponts, p. 45)', '(a)', '(b)']);
+  const code = JSON.parse(all[1].code.slice(31));
+  assert.deepEqual([code.citationID, code.citationItems, code.properties], ['aaaaaaaa', JSON.parse(A).citationItems, { noteIndex: 0 }], 'sans « plainCitation », Zotero remet en forme sans rien demander');
+  assert.match(all[9].code, / CSL_BIBLIOGRAPHY$/);
+  assert.match(main, /<w:pStyle w:val="Bibliography"\/>/);
+  assert.match(await zip.text('word/styles.xml'), /w:styleId="Bibliography".*?<w:ind w:left="720" w:hanging="720"\/>/);
+  const [inNote] = fields(await zip.text('word/footnotes.xml'));
+  assert.deepEqual([inNote.text, JSON.parse(inNote.code.slice(31)).properties.noteIndex], ['Dupont, p. 45.', 1], 'dans une note : son numéro');
+  assert.match(await zip.text('word/footnotes.xml'), /<w:smallCaps\/>/);
+  // Le style de citation du document : en morceaux de 255 signes au plus, là où Zotero le lit
+  const custom = await zip.text('docProps/custom.xml');
+  const parts = [...custom.matchAll(/name="ZOTERO_PREF_(\d+)"><vt:lpwstr>(.*?)<\/vt:lpwstr>/gs)].map(x => [Number(x[1]), un(x[2])]);
+  assert.ok(parts.length > 1 && parts.every(([n, x], i) => n === i + 1 && x.length <= 255), `${parts.length} morceaux`);
+  assert.match(parts.map(x => x[1]).join(''), /^<data data-version="3".*<style id="http:\/\/www\.zotero\.org\/styles\/chicago-fullnote-bibliography" locale="fr-FR".*<pref name="noteType" value="1"\/>.*<\/data>$/);
+  assert.match(await zip.text('[Content_Types].xml'), /PartName="\/docProps\/custom\.xml"/);
+  assert.match(await zip.text('_rels/.rels'), /custom-properties" Target="docProps\/custom\.xml"/);
+  // Sans style connu, on n'en invente pas un : Zotero le demandera
+  assert.equal(await (await read(await P.toDocx(book, P.LAYOUT))).text('docProps/custom.xml'), null);
+  // Une source sans adresse en reçoit une, toujours la même ; sans adresse ni fiche, la citation sort en texte ordinaire
+  const uriOf = async c => { const [f] = fields(await (await read(await P.toDocx({ chapters: [{ title: '', doc: doc(p(t('(x)', cite(c)))) }] }, P.LAYOUT))).text('word/document.xml')); return f ? JSON.parse(f.code.slice(31)).citationItems[0].uris[0] : null; };
+  const noUri = csl('dddddddd', {}, { id: 7, itemData: item().itemData });
+  assert.match(await uriOf(noUri), /^urn:ref:\w+$/);
+  assert.equal(await uriOf(noUri), await uriOf(csl('eeeeeeee', {}, { id: 8, itemData: item().itemData })));
+  assert.equal(await uriOf(csl('ffffffff', {}, { id: 9 })), null);
+  // Un texte retouché à la main dans Word : ce que Zotero avait écrit part avec, il demandera avant de le remettre
+  const [kept] = fields(await (await read(await P.toDocx({ chapters: [{ title: '', doc: doc(p(t('(retouché)', cite(csl('gggggggg', { plainCitation: '(Dupont, 2020)' }))))) }] }, P.LAYOUT))).text('word/document.xml'));
+  assert.equal(JSON.parse(kept.code.slice(31)).properties.plainCitation, '(Dupont, 2020)');
+
+  // Les textes d'aujourd'hui : même nettoyage, mêmes mesures, mêmes fichiers qu'en 6.4.0, à l'octet près
+  if (version640) {
+    const O = version640.paper;
+    const today = { type: 'doc', content: [
+      { type: 'heading', attrs: { level: 1, id: 's1', align: null }, content: [t('Contexte'), note(t('Une source.'))] },
+      p(t('Du '), t('gras', m('strong')), t(' et une '), t('police', m('font', { name: 'Garamond' }), m('size', { z: 14 })), note(t('Voir '), t('Dupont', m('em')), t('.')), t(', H'), t('2', m('sub')), t('O.')),
+      { type: 'paragraph', attrs: { align: 'center', ind: 2 }, content: [t('En retrait.')] },
+      { type: 'bullet_list', content: [{ type: 'list_item', content: [p(t('un'))] }, { type: 'list_item', content: [p(t('deux'))] }] },
+      { type: 'table', content: [{ type: 'table_row', content: [cell(t('a')), cell(t('b'))] }] },
+      { type: 'blockquote', content: [p(t('Cité.'))] }, { type: 'scene_break' }, ...bareText.content, { type: 'page_break' }, p(t('Fin.')),
+    ] };
+    const now = P.cleanDoc(today);
+    const at = new Date('2026-12-24T10:00:00Z');
+    assert.deepEqual(now, O.cleanDoc(today));
+    assert.deepEqual(P.cleanDoc(K.citesToMarks(S.toNode(today).toJSON())), now, 'et passé par l\'éditeur aussi');
+    for (const f of ['count', 'printsOf', 'plain', 'imagesOf']) assert.deepEqual(P[f](now), O[f](now), f);
+    assert.deepEqual(P.measure(now, P.LAYOUT), O.measure(now, O.LAYOUT));
+    const b = { title: 'Mémoire', chapters: [{ title: 'Chapitre 1', doc: now }] };
+    for (const f of ['toText', 'toMarkdown', 'toHtmlBody']) assert.equal(P[f](b, P.LAYOUT), O[f](b, O.LAYOUT), f);
+    assert.ok(Buffer.from(await P.toDocx(b, P.LAYOUT, at)).equals(Buffer.from(await O.toDocx(b, O.LAYOUT, at))), 'le fichier Word');
+    // Et la 6.4.0 devant un texte qui cite (gardé sur l'appareil, vieil onglet) : elle perd les références, jamais les mots
+    assert.equal(O.toText({ title: '', chapters: [{ title: '', doc: O.cleanDoc(everywhere) }] }), P.toText({ title: '', chapters: [{ title: '', doc: everywhere }] }));
+  }
+
+  // ── Dans l'éditeur ──
+  const stateOf = (json, ...plugins) => EditorState.create({ doc: S.toNode({ type: 'doc', content: [].concat(json) }), plugins: [K.wholeCites(), ...plugins] });
+  const recite = (state, texts) => { const tr = K.reciteOn(state.tr, texts); return tr.docChanged ? tr : null; };
+  const at = (state, pos) => state.apply(state.tr.setSelection(TextSelection.create(state.doc, pos)));
+  const run = (state, cmd) => { let next = null; cmd(state, tr => { next = state.apply(tr); }); return next; };
+  const pick = state => state.apply(state.tr.setSelection(NodeSelection.create(state.doc, citesIn(state.doc)[0].pos)));
+  /** Une frappe : les corrections d'abord, sinon la lettre telle quelle. */
+  const type = (state, text) => {
+    let next = null;
+    const view = { state, composing: false, dispatch: tr => { next = state.apply(tr); } };
+    for (const pl of state.plugins) if (!next && pl.props.handleTextInput) pl.props.handleTextInput.call(pl, view, state.selection.from, state.selection.to, text);
+    return next || state.apply(state.tr.insertText(text));
+  };
+  const shown = state => state.doc.firstChild.content.content.map(n => (n.isText ? n.text : `[${n.textContent}]`)).join('');
+
+  // Collée deux fois, une citation a chaque fois un numéro à elle : côte à côte, elles restent deux
+  {
+    const c = S.toNode(doc(p(t('(Dupont, 2020)', cite(A))))).firstChild.firstChild;
+    const twice = K.renewCites(new Slice(Fragment.from([c, c]), 0, 0)).content.content;
+    const ids = twice.map(n => JSON.parse(n.attrs.csl).citationID);
+    assert.ok(ids.every(id => /^\w{8}$/.test(id) && id !== 'aaaaaaaa') && ids[0] !== ids[1], ids.join());
+    assert.deepEqual(JSON.parse(twice[0].attrs.csl).citationItems, JSON.parse(A).citationItems);
+    const back = saved(S.toNode({ type: 'doc', content: [{ type: 'paragraph', content: K.citesToMarks({ content: twice.map(n => n.toJSON()) }).content }] }));
+    assert.equal(back.content[0].content.length, 2);
+    const inside = K.renewCites(new Slice(S.toNode(doc(p(t('a'), note(t('Ibid.', cite(A)))))).content, 1, 1));
+    assert.notEqual(JSON.parse(citesIn(inside.content)[0].n.attrs.csl).citationID, 'aaaaaaaa', 'dans une note aussi');
+    const none = new Slice(S.toNode(bare).content, 0, 0);
+    assert.equal(K.renewCites(none), none);
+    // Venue de Google Docs, elle n'est que du texte : le lien vers zotero.org s'en va, dans le texte comme dans une note, les autres restent
+    const link = href => ({ type: 'link', attrs: { href } });
+    const docs = p(t('Vu '), t('(Koh, ', link('https://www.zotero.org/google-docs/?aB3')), t('2015', link('https://www.google.com/url?q=https://www.zotero.org/google-docs/?aB3&sa=D'), { type: 'em' }), t(' ici', link('https://www.zotero.org/support/')));
+    for (const inNote of [false, true]) assert.deepEqual(JSON.parse(JSON.stringify(K.renewCites(new Slice(S.toNode(doc(docs)).content, 0, 0), inNote).content))[0].content, [t('Vu (Koh, '), t('2015', { type: 'em' }), t(' ici', link('https://www.zotero.org/support/'))]);
+  }
+
+  // Les corrections de la frappe ne franchissent pas le bord d'une citation ou d'une note
+  {
+    const rules = () => inputRules({ rules: S.typoRules(true) });
+    const end = json => { const s = stateOf(json, rules()); return at(s, s.doc.content.size - 1); };
+    assert.equal(shown(type(end(p(t('Il dit'), note(t('Ibid.')), t('.'))), '.')), 'Il dit[Ibid.]..', 'le point de la note n\'est pas celui de la phrase');
+    assert.equal(shown(type(end(p(t('Il dit '), t('Dupont, op. cit.', cite(A)), t('.'))), '.')), 'Il dit [Dupont, op. cit.]..');
+    assert.equal(shown(type(end(p(t('Vu '), t('a-', cite(A)))), '-')), 'Vu [a-]-');
+    assert.equal(shown(type(end(p(t('« Oui » '), t('(Dupont, 2020)', cite(A)))), '"')), '« Oui » [(Dupont, 2020)]\u00A0»', 'après une citation, le guillemet se ferme');
+    assert.equal(shown(type(end(p(t('Il dit..'))), '.')), 'Il dit…');
+    assert.equal(shown(type(end(p(t('Il dit '))), '"')), 'Il dit «\u00A0');
+    assert.equal(shown(type(end(p(t('('), t('Dupont', cite(A)), t(' et fin '))), ';')), '([Dupont] et fin\u00A0;');
+    // Une frappe qui remplace une sélection : une note entière, ou la fin d'un paragraphe et le début du suivant, n'empêchent rien
+    const pickOut = (json, from, to) => { const s = stateOf(json, rules()); return s.apply(s.tr.setSelection(TextSelection.create(s.doc, from, to(s.doc)))); };
+    const over = k => shown(type(pickOut(p(t('Avant '), note(t('Une note.')), t(' après.')), 7, d => 7 + d.firstChild.child(1).nodeSize + 1), k));
+    assert.deepEqual(['"', '\''].map(over), ['Avant «\u00A0après.', 'Avant ’après.'], 'par-dessus un appel de note');
+    const across = k => shown(type(pickOut([p(t('Premier paragraphe.')), p(t('Second paragraphe.'))], 9, d => d.firstChild.nodeSize + 8), k));
+    assert.deepEqual(['"', '\''].map(across), ['Premier «\u00A0paragraphe.', 'Premier ’paragraphe.'], 'sur deux paragraphes');
+    // Mais ce qui est corrigé avant la sélection ne franchit toujours aucun bord, et ses deux bouts restent dehors
+    assert.equal(shown(type(pickOut(p(t('12'), note(t('3')), t(') suite')), 7, () => 9), ' ')), '12[3]) uite', 'ni la note ni le chiffre ne partent');
+    // *** devant un paragraphe écrit : il passe sous la ligne, il ne disparaît pas
+    const stars = (json, from, to = () => from) => type(pickOut(json, from, to), '*').doc.content.content.map(n => (n.type.name === 'scene_break' ? '***' : n.textContent));
+    assert.deepEqual(stars(p(t('**Le deuxième paragraphe, écrit hier.')), 3), ['***', 'Le deuxième paragraphe, écrit hier.']);
+    assert.deepEqual(stars(p(t('**')), 3), ['***', '']);
+    assert.deepEqual(stars(p(t('**un deux')), 3, () => 6), ['***', 'deux'], 'seul ce qui était sélectionné est remplacé');
+    assert.deepEqual(stars([p(t('**un')), p(t('deux trois'))], 3, () => 11), ['*** trois']);
+  }
+
+  // La bibliographie est refaite d'un bloc (par Zotero dans Word, ou ici) : rien de ce que l'on écrit soi-même ne s'y trouve
+  {
+    const { splitBlock, joinBackward, joinForward, deleteSelection } = await import('../vendor/prosemirror/pm.js');
+    const entry = (...content) => ({ ...p(...content), attrs: { align: null, bib: true } });
+    const LIST = [p(t('Avant.')), entry(t('Dupont, J. (2020). '), t('Les ponts', m('em')), t('.')), entry(t('Martin, J. (2019). Les câbles.')), p(t('Une annexe.'))];
+    const list = state => state.doc.content.content.map(n => (n.attrs.bib ? '§ ' : '') + n.textContent);
+    const start = () => stateOf(LIST, K.ownBib('jdb-quiet'), history());
+    const find = (state, s, after = false) => { let at = -1; state.doc.descendants((n, pos) => { if (at < 0 && n.isText && n.text.includes(s)) at = pos + n.text.indexOf(s) + (after ? s.length : 0); }); return at; };
+    const caret = (state, s, after) => at(state, find(state, s, after));
+    const write = (state, text) => state.apply(state.tr.insertText(text));
+    const paste = (state, slice) => state.apply(state.tr.replaceSelection(K.renewCites(slice)));
+    const s = start();
+    const [D, M2] = ['§ Dupont, J. (2020). Les ponts.', '§ Martin, J. (2019). Les câbles.'];
+    assert.deepEqual(list(s), ['Avant.', D, M2, 'Une annexe.']);
+    // Entrée au début de la première entrée, puis écrire sur la ligne du dessus
+    const above = run(caret(s, 'Dupont, J.'), splitBlock);
+    assert.deepEqual(list(above), ['Avant.', '', D, M2, 'Une annexe.'], 'la ligne vide est ordinaire, l\'entrée reste une entrée');
+    assert.deepEqual(list(write(at(above, above.doc.firstChild.nodeSize + 1), 'Mes sources.')), ['Avant.', 'Mes sources.', D, M2, 'Une annexe.']);
+    // Écrire par-dessus la bibliographie, ou l'effacer puis écrire
+    const all = s.apply(s.tr.setSelection(TextSelection.create(s.doc, find(s, 'Dupont'), find(s, 'Les câbles.', true))));
+    assert.deepEqual(list(write(all, 'De ma main.')), ['Avant.', 'De ma main.', 'Une annexe.']);
+    const wiped = run(all, deleteSelection);
+    assert.deepEqual(list(wiped), ['Avant.', '', 'Une annexe.']);
+    assert.deepEqual(list(write(wiped, 'De ma main.')), ['Avant.', 'De ma main.', 'Une annexe.']);
+    // Réunie au paragraphe qui suit, de l'un ou de l'autre côté
+    const joined = ['Avant.', D, 'Martin, J. (2019). Les câbles.Une annexe.'];
+    assert.deepEqual(list(run(caret(s, 'Une annexe'), joinBackward)), joined);
+    assert.deepEqual(list(run(caret(s, 'Les câbles.', true), joinForward)), joined);
+    // Coupée, complétée ; un mot mis en gras n'y change rien
+    const cut = run(caret(s, ' Les câbles.'), splitBlock);
+    assert.deepEqual(list(cut), ['Avant.', D, 'Martin, J. (2019).', ' Les câbles.', 'Une annexe.']);
+    assert.deepEqual(list(write(caret(s, 'câbles', true), ' tendus')), ['Avant.', D, 'Martin, J. (2019). Les câbles tendus.', 'Une annexe.']);
+    assert.deepEqual(list(s.apply(s.tr.addMark(find(s, 'Martin'), find(s, 'Les câbles.', true), S.M.strong.create()))), list(s));
+    // Coller à la fin d'une entrée ; recopier une entrée ailleurs, où elle est un paragraphe comme un autre
+    const pasted = paste(caret(s, 'Les câbles.', true), new Slice(S.toNode(doc(p(t(' Lu deux fois.')), p(t('Et relu.')))).content, 1, 1));
+    assert.deepEqual(list(pasted), ['Avant.', D, 'Martin, J. (2019). Les câbles. Lu deux fois.', 'Et relu.', 'Une annexe.']);
+    assert.deepEqual(list(paste(caret(s, 'Avant.', true), s.doc.slice(find(s, 'Avant.', true), find(s, 'Les ponts', true) + 1))).slice(0, 4), ['Avant.', 'Dupont, J. (2020). Les ponts.', D, M2]);
+    // « Annuler » rend la bibliographie telle qu'elle était ; ce qui est refait par le Journal reste à elle
+    for (const x of [above, wiped, cut, pasted]) assert.deepEqual(saved(run(x, undo).doc), saved(s.doc));
+    const redone = s.apply(s.tr.insertText('Dupond', find(s, 'Dupont'), find(s, 'Dupont', true)).setMeta('jdb-quiet', true));
+    assert.deepEqual(list(redone), ['Avant.', '§ Dupond, J. (2020). Les ponts.', M2, 'Une annexe.']);
+    assert.deepEqual(list(write(caret(redone, 'Avant.', true), ' Oui.')), ['Avant. Oui.', '§ Dupond, J. (2020). Les ponts.', M2, 'Une annexe.']);
+    // Pendant un mot composé (accent, clavier d'un téléphone), le paragraphe ne change pas sous les doigts : la règle attend
+    const composing = caret(s, 'câbles', true);
+    assert.deepEqual(list(composing.apply(composing.tr.insertText('é').setMeta('composition', 3))), ['Avant.', D, '§ Martin, J. (2019). Les câblesé.', 'Une annexe.']);
+    // Une entrée où l'on a mis une note n'est plus une entrée ; une ligne vide non plus
+    assert.deepEqual(doc(entry(t('Dupont'), note(t('Lu.'))), entry(), entry(t('Martin'))).content.map(b => !!b.attrs.bib), [false, false, true]);
+
+    // Export Word : une ligne écrite au milieu ne fait pas deux bibliographies, que Zotero remettrait chacune en entier
+    const parts = [entry(t('Dupont.')), entry(t('Martin.')), p(t('Une ligne à moi.')), entry(t('Roux.')), { type: 'page_break' }, entry(t('Zola.'))];
+    const xml = await (await openZip((await P.toDocx({ title: '', chapters: [{ title: 'Un', doc: doc(...parts) }, { title: 'Deux', doc: doc(entry(t('Zweig.'))) }] }, P.LAYOUT)).buffer)).text('word/document.xml');
+    assert.equal(xml.split('ZOTERO_BIBL').length - 1, 1);
+    for (const type of ['begin', 'separate', 'end']) assert.equal(xml.split(`fldCharType="${type}"`).length - 1, 1, type);
+    const inside = xml.slice(xml.indexOf('"separate"'), xml.indexOf('"end"'));
+    assert.deepEqual(['Dupont.', 'Martin.', 'Une ligne à moi.', 'Roux.', 'Zola.', 'Zweig.'].map(x => [xml.includes(x), inside.includes(x)]), [[true, true], [true, true], [true, false], [true, false], [true, false], [true, false]]);
+  }
+
+  // Une sélection prend une citation entière, ou pas du tout ; « Retour arrière » l'enlève d'un bloc, « Annuler » la rend
+  {
+    const s = stateOf(p(t('Un fait '), t('(Dupont, 2020)', cite(A)), t(' et la suite.')), history());
+    const { pos, n } = citesIn(s.doc)[0];
+    const inner = s.apply(s.tr.setSelection(TextSelection.create(s.doc, pos + 3, pos + 6)));
+    assert.ok(inner.selection instanceof NodeSelection && inner.selection.from === pos);
+    const across = s.apply(s.tr.setSelection(TextSelection.create(s.doc, 3, pos + 6)));
+    assert.deepEqual([across.selection.from, across.selection.to], [3, pos + n.nodeSize]);
+    const back = s.apply(s.tr.setSelection(TextSelection.create(s.doc, pos + n.nodeSize + 4, pos + 6)));
+    assert.deepEqual([back.selection.anchor, back.selection.head], [pos + n.nodeSize + 4, pos], 'dans l\'autre sens aussi');
+    const gone = run(at(s, pos + n.nodeSize), K.dropBlock);
+    assert.equal(shown(gone), 'Un fait  et la suite.');
+    assert.equal(shown(run(gone, undo)), 'Un fait [(Dupont, 2020)] et la suite.');
+    assert.deepEqual(saved(run(gone, undo).doc), saved(s.doc));
+    assert.equal(K.dropBlock(at(s, 4)), false);
+  }
+
+  // Mise en forme : la citation entière la prend, et la garde quand son texte est refait ; « Effacer la mise en forme » laisse sa référence et l'italique de son style
+  {
+    const text = p(t('Un fait '), t('(Dupont, ', cite(A)), t('Les ponts', m('em'), cite(A)), t(')', cite(A)), t('.'));
+    const s = stateOf(text);
+    const whole = s.apply(s.tr.setSelection(TextSelection.create(s.doc, 1, s.doc.content.size - 1)));
+    const bold = run(pick(s), S.toggle(S.M.strong));
+    assert.deepEqual(saved(bold.doc).content[0].content.slice(1, 4), [t('(Dupont, ', m('strong'), cite(A)), t('Les ponts', m('strong'), m('em'), cite(A)), t(')', m('strong'), cite(A))]);
+    assert.deepEqual(saved(run(pick(bold), S.toggle(S.M.strong)).doc), saved(s.doc), 'et retour');
+    const faced = run(whole, S.setFace('font', 'Garamond', P.sheetOf(P.LAYOUT)));
+    assert.ok(saved(faced.doc).content[0].content.every(c => c.marks.some(x => x.type === 'font')));
+    const reopened = S.toNode(saved(bold.doc));
+    assert.deepEqual(citesIn(reopened)[0].n.marks.map(x => x.type.name), ['strong'], 'rouvert, le bloc est toujours en gras');
+    // Recalculée : le nouveau texte garde le gras, et l'italique que donne le style
+    const again = EditorState.create({ doc: reopened });
+    const tr = recite(again, new Map([['aaaaaaaa', [t('Dupont, '), t('Les ponts', m('em')), t(', 2020')]]]));
+    assert.deepEqual(saved(tr.doc).content[0].content.slice(1, 4), [t('Dupont, ', m('strong'), cite(A)), t('Les ponts', m('strong'), m('em'), cite(A)), t(', 2020', m('strong'), cite(A))]);
+    assert.equal(tr.doc.lastChild.lastChild.text, '.', 'rien d\'autre n\'a bougé');
+    assert.equal(recite(again.apply(tr), new Map([['aaaaaaaa', [t('Dupont, '), t('Les ponts', m('em')), t(', 2020')]]])), null, 'le même texte : rien à faire');
+    const messy = run(whole, (st, d) => d(st.tr.addMark(1, st.doc.content.size - 1, S.M.strong.create()).addMark(1, st.doc.content.size - 1, S.M.highlight.create()).addMark(1, st.doc.content.size - 1, S.M.color.create({ c: 'B3261E' }))));
+    assert.deepEqual(saved(run(messy, S.clearFormat).doc), saved(s.doc), 'tout est effacé, sauf la référence et l\'italique du titre');
+  }
+
+  // Ce qui a été retouché à la main ne se recalcule pas, ni une source venue sans fiche ; une citation ne devient jamais vide
+  {
+    const texts = new Map(['aaaaaaaa', 'bbbbbbbb', 'cccccccc'].map(id => [id, [t('[1]')]]));
+    const fixed = [csl('aaaaaaaa', { custom: '(à ma façon)' }), csl('aaaaaaaa', { dontUpdate: true }), csl('aaaaaaaa', { plainCitation: '(Dupont, 2020)' }), csl('aaaaaaaa', {}, { id: 1, uris: ['http://zotero.org/users/1/items/A'] })];
+    for (const c of fixed) { assert.ok(K.isFixed(c)); assert.equal(recite(stateOf(p(t('(vu)', cite(c)))), texts), null, c.slice(0, 80)); }
+    const s = stateOf(everywhere.content);
+    const tr = recite(s, texts);
+    assert.ok(citesIn(tr.doc).every(({ n }) => n.textContent === '[1]'));
+    assert.deepEqual(citesIn(tr.doc).map(({ n }) => n.attrs.csl), citesIn(s.doc).map(({ n }) => n.attrs.csl));
+    const strip = root => saved(root).content.map(b => JSON.stringify(b, (k, v) => (Array.isArray(v) ? v.filter(x => !(x && x.marks && x.marks.some(y => y.type === 'cite'))) : v)));
+    assert.deepEqual(strip(tr.doc), strip(s.doc), 'le texte autour est intact');
+    assert.equal(recite(s, new Map([['aaaaaaaa', []], ['bbbbbbbb', [t('')]]])), null);
+  }
+
+  // Une note placée dans un titre : gardée à l'import, et, quand ce titre devient celui d'un chapitre, en tête de son texte
+  {
+    const md = 'Texte avec appel[^1].\n\n## Un titre[^2] annoté\n\nSuite.\n\nSouligné[^3]\n---\n\n[^1]: Du paragraphe.\n[^2]: Du titre.\n[^3]: Du titre souligné.\n';
+    const { content } = P.fromMarkdown(md);
+    const calls = list => list.flatMap(b => (b.content || []).filter(x => x.type === 'footnote').map(x => [b.type, x.content.map(y => y.text).join('')]));
+    assert.deepEqual(calls(content), [['paragraph', 'Du paragraphe.'], ['heading', 'Du titre.'], ['heading', 'Du titre souligné.']]);
+    assert.deepEqual(calls(P.asChapter(content).doc.content), calls(content), 'dans un seul chapitre, les titres gardent les leurs');
+    const back = P.fromMarkdown(P.toMarkdown({ title: '', chapters: [{ title: '', doc: P.asChapter(content).doc }] })).content;
+    assert.deepEqual(calls(back), calls(content), 'et l\'aller-retour aussi');
+    const h = (level, ...c) => ({ type: 'heading', attrs: { level, id: null, align: null }, content: c });
+    const book = [h(1, t('Ma thèse'), note(t('Financée.'))), h(2, t('Introduction'), note(t('Parue en 2024.')), note(t('Revue.'))), p(t('Début.')), h(2, t('Méthode')), p(t('Suite.')), h(2, t('Annexes'), note(t('En ligne.')))];
+    const parts = P.asChapters(book);
+    assert.deepEqual(parts.map(c => [c.title, calls(c.doc.content).map(x => x[1])]), [['Introduction', ['Financée.', 'Parue en 2024.', 'Revue.']], ['Méthode', []], ['Annexes', ['En ligne.']]]);
+    assert.deepEqual(parts[0].doc.content.map(b => P.paras({ content: [b] }).map(x => (x.node.content || []).map(c => c.text || '¹').join('')).join()), ['¹ ¹ ¹', 'Début.']);
+    const one = P.asChapter([h(1, t('Introduction'), note(t('Parue en 2024.'))), p(t('Début.'))]);
+    assert.deepEqual([one.title, calls(one.doc.content), one.doc.content.length], ['Introduction', [['paragraph', 'Parue en 2024.']], 2]);
+    assert.deepEqual(P.asChapters([h(1, t('Un')), p(t('a')), h(1, t('Deux')), p(t('b'))]).map(c => [c.title, c.doc.content.length]), [['Un', 1], ['Deux', 1]], 'sans note, rien ne s\'ajoute');
+  }
+
+  // write.js ne lit ce que contient l'éditeur que par docJSON() : lu autrement, un export ou une mesure oublierait les citations
+  const reads = readFileSync(new URL('../write.js', import.meta.url), 'utf8').split('\n').filter(l => /toJSON\(/.test(l)).map(l => l.trim());
+  assert.deepEqual(reads, ['const docJSON = (node = view.state.doc) => citesToMarks(node.toJSON());']);
+}
+console.log('cites.js : citations, sans rien perdre OK');
 
 // ── La réponse du tableau de bord : une phrase juste, dite comme il faut ────
 {
@@ -4572,3 +5193,8 @@ console.log('passages.js : le texte suit la partie OK');
   }
 }
 console.log('actions : chacune son nom OK');
+
+// ── La mise en forme des citations et la liaison avec Zotero ont leurs fichiers ──
+await import('./bib.test.mjs');
+await import('./zotero.test.mjs');
+await import('./sources.test.mjs');

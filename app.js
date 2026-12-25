@@ -33,10 +33,14 @@
        schema.js     ce qu'un texte peut contenir, et les commandes qui le changent
        toolbar.js    la barre d'outils, ses menus
        leaves.js     les feuilles A4 à l'écran
-       footnotes.js, figures.js, tables.js    notes de bas de page, images, tableaux
+       footnotes.js, figures.js, tables.js, cites.js    notes de bas de page, images, tableaux, citations
        paste.js      ce qui est collé : Word, LibreOffice, Google Docs, tableur, web
        paper.js      un texte vu comme une feuille : mots, pages, export (Word, Markdown, HTML), import
        texts.js, images.js    où vivent les textes et leurs images : appareil, compte, versions
+       sources.js    citer : quand recalculer les citations, celles que l'on ajoute, l'export de tout le livre
+       bib.js, cite-worker.js    leur mise en forme et la bibliographie (chargés, comme sources.js, si l'on cite)
+       zotero.js     la bibliothèque Zotero de la personne : sa clé, sa lecture, la recherche (chargé si elle la relie)
+       citer.js      la fenêtre « Citer une source » (chargée quand on l'ouvre)
 ============================================================ */
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
 import {
@@ -116,7 +120,7 @@ window.__jdbVersion = APP_VERSION;
     sessionStorage.setItem('jdb_heal', String(n + 1));
   } catch { return; }
   window.__jdbHealing = true;
-  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'rendu.js', 'reponse.js', 'plan.js', 'planedit.js', 'passages.js', 'ics.js'];
+  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'rendu.js', 'reponse.js', 'plan.js', 'planedit.js', 'passages.js', 'ics.js', 'cites.js', 'sources.js', 'bib.js', 'cite-worker.js', 'zotero.js', 'citer.js'];
   Promise.all(files.map(u => fetch(u, { cache: 'reload' }).catch(() => {}))).then(() => location.reload());
   throw new Error('Mise à jour en cours : la page va se recharger.');
 })();
@@ -287,8 +291,9 @@ function defaultState() {
     // qui les garde en mode 'device', on = le suivi vient de l'éditeur (null : pas encore décidé), typo = typographie française à la
     // frappe, layout = mise en page (voir paper.js), own = chapitres comptés d'après leur texte ({ id: true | false })
     // off = pages écrites ailleurs avant l'éditeur, qui s'ajoutent au texte ({ id de chapitre ou de sous-partie : pages })
+    // cite = les citations ; word : les réglages de Zotero du dernier fichier Word importé ({ style, locale, noteType, bibl }), rendus à l'export
     // moves = parties dont le passage n'a pas encore rejoint, dans les textes, la place que le plan lui donne (voir plan.js)
-    writer: { store: '', dev: '', on: null, asked: false, typo: true, layout: {}, own: {}, off: {}, moves: [] },
+    writer: { store: '', dev: '', on: null, asked: false, typo: true, layout: {}, own: {}, off: {}, moves: [], cite: {} },
   };
 }
 
@@ -539,6 +544,15 @@ function normalizeState(d) {
     if (isObj(w.off)) {
       const leaves = new Set(s.chapters.flatMap(c => [c.id, ...c.subsections.map(x => x.id)]));
       for (const [k, v] of Object.entries(w.off)) if (leaves.has(k) && Number(v) > 0) s.writer.off[k] = Math.min(9999, Math.round(Number(v) * 10) / 10);
+    }
+    if (isObj(w.cite)) {
+      // Un réglage simple ajouté par une version suivante (le style, par exemple) est gardé tel quel : cet appareil, pas encore à jour, l'effacerait du compte
+      for (const [k, v] of Object.entries(w.cite).slice(0, 20)) {
+        if (/^[a-z][a-zA-Z0-9]{0,23}$/.test(k) && (typeof v === 'boolean' || Number.isFinite(v) || (typeof v === 'string' && v.length <= 300))) s.writer.cite[k] = v;
+      }
+      const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+      const z = w.cite.word;
+      if (isObj(z)) s.writer.cite.word = { style: text(z.style, 200), locale: text(z.locale, 20), noteType: z.noteType ? 1 : 0, bibl: text(z.bibl, 20000) };
     }
     // En 6.3, ouvrir l'éditeur suffisait à lui confier le suivi : « +1 page » disparaissait sans qu'une ligne ait été
     // écrite. Sans décision de sa part (asked), ni chapitre compté d'après son texte, ni document suivi, qui notait
@@ -808,7 +822,7 @@ function eraseProject(id) {
     const none = serializeState(defaultState());
     const data = { ...patch, ...signed(), gone: true, writer: {} };
     for (const f of PROJECT_FIELDS) data[f] = none[f];
-    for (const f of ['on', 'asked', 'layout', 'own', 'off', 'moves']) data.writer[f] = none.writer[f];
+    for (const f of ['on', 'asked', 'layout', 'own', 'off', 'moves', 'cite']) data.writer[f] = none.writer[f];
     if (_account.lastDocImport) data.lastDocImport = FS.deleteField();
     const { lastDocImport, ...rest } = _account;    // eslint-disable-line no-unused-vars
     _account = { ...rest, ...data, writer: { ...(rest.writer || {}), ...data.writer } };
@@ -1044,9 +1058,11 @@ async function leaveDevice() {
   try {
     if (_writer) { await _writer.flush(); await _writer.sent(5000); }
     if (_saveTimer) saveNow();
+    const texts = await textsStore();
+    await withTimeout(texts.sync(), 20000);          // un texte seulement ouvert ici : la version gardée à son ouverture attendait l'envoi suivant
     room = await withTimeout((await imagesStore()).sync(), 20000);
     await withTimeout(FS.waitForPendingWrites(db), 5000);
-    safe = room === 'saved' && ![...(await (await textsStore()).all()).values()].some(r => r.dirty || r.vd);
+    safe = room === 'saved' && ![...(await texts.all()).values()].some(r => r.dirty || r.vd);
   } catch { /* pas de réponse du serveur : rien n'est effacé */ }
   if (!safe) {
     setDataLoading(false);
@@ -1058,7 +1074,8 @@ async function leaveDevice() {
   const [texts, images] = await Promise.all([textsStore(), imagesStore()]);
   if (_writer) { try { _writer.destroy(); } catch (e) { console.warn('Éditeur :', e); } _writer = null; _writerFor = ''; }
   stopSync();
-  await Promise.all([texts.wipeLocal(), images.wipeLocal()]).catch(() => {});
+  const zotero = await zoteroStore(true).catch(() => null);
+  await Promise.all([texts, images, zotero].filter(Boolean).map(s => s.wipeLocal())).catch(() => {});
   forgetDevice(user.uid);
   setDataLoading(false);
   if (!await quitAccount()) return;
@@ -6784,7 +6801,7 @@ function confirmReset() {
   state = defaultState();
   state.news = read;
   // Les réglages de l'éditeur restent (où sont gardés les textes, mise en page) : ses textes ne sont pas effacés ici
-  Object.assign(state.writer, { store: kept.store, dev: kept.dev, typo: kept.typo, layout: kept.layout });
+  Object.assign(state.writer, { store: kept.store, dev: kept.dev, typo: kept.typo, layout: kept.layout, cite: kept.cite });
   state.trackedSince = todayKey();
   syncTitleInput();
   saveNow('all');
@@ -7326,6 +7343,7 @@ function exportTexts() {
 let _writeExport = false;
 let _texts = null;         // { uid, load } : les textes de ce compte (texts.js)
 let _images = null;        // { uid, load } : leurs images (images.js)
+let _zotero = null;        // { uid, load } : la bibliothèque Zotero de la personne (zotero.js)
 let _writer = null;        // l'écran « Écrire » de ce compte
 let _writerFor = '';
 let _writerLoad = null;
@@ -7371,6 +7389,18 @@ function imagesStore() {
   return load;
 }
 
+/** Sa bibliothèque Zotero. linked : seulement si elle est déjà reliée sur cet appareil, sinon null, sans rien charger. */
+function zoteroStore(linked = false) {
+  const u = currentUser;
+  if (!u) return Promise.reject(new Error('Pas de compte ouvert'));
+  if (_zotero && _zotero.uid === u.uid) return _zotero.load;
+  if (linked && !lsGet(`jdb_zotero_${u.uid}`)) return Promise.resolve(null);
+  const load = import('./zotero.js').then(m => m.createZotero({ fs: FS, db, uid: u.uid, inAccount: () => state.writer.store === 'account' }));
+  _zotero = { uid: u.uid, load };
+  load.catch(() => { if (_zotero && _zotero.load === load) _zotero = null; });
+  return load;
+}
+
 function cssOnce(href) {
   if (document.querySelector(`link[data-lazy="${href}"]`)) return Promise.resolve();
   return new Promise(resolve => {
@@ -7391,7 +7421,7 @@ function loadWriter() {
     const [mod, texts, images] = await Promise.all([import('./write.js'), textsStore(), imagesStore(), cssOnce('write.css'), cssOnce('polices.css')]);
     if (currentUser !== u) throw new Error('Le compte a changé');
     _writer = mod.createWriter({
-      uid: u.uid, dev: deviceId(), texts, images,
+      uid: u.uid, dev: deviceId(), texts, images, zotero: zoteroStore,
       chapters: () => state.chapters,
       away: ch => _others.some(o => textsOf(o.s).includes(ch)),                 // il est à un autre projet
       bookTitle: () => state.documentTitle || '',
@@ -7467,6 +7497,8 @@ function resetWriter() {
   _writerLoad = null;
   _texts = null;
   _images = null;
+  if (_zotero) _zotero.load.then(z => z.close(), () => {});
+  _zotero = null;
   clearTimeout(_writerRender);
   document.body.classList.remove('view-write', 'wr-focus', 'wr-open');
   const root = document.getElementById('viewWrite');
@@ -7647,7 +7679,8 @@ async function restoreTexts(map, pics) {
       const known = reach ? await texts.refresh(id) : null;
       if (!known) reach = false;                  // pas de réponse : inutile d'attendre autant pour chaque chapitre
       const old = await texts.load(id);
-      if (old && JSON.stringify(old.doc) === JSON.stringify(doc)) continue;
+      // Déjà le bon texte. S'il vient d'arriver du compte (le chapitre était vide ici), l'écran doit le montrer aussi
+      if (old && JSON.stringify(old.doc) === JSON.stringify(doc)) { if (known && /^(first|remote|took)$/.test(known.kind)) n++; continue; }
       if (some(old)) await texts.snapshot(id, 'import');
       await texts.save(id, { doc, w: c.words, c: c.chars, title: typeof t.title === 'string' ? t.title : '' });
       await texts.patch(id, { base: null });      // rien de tout cela n'a été écrit aujourd'hui
@@ -7664,7 +7697,7 @@ async function restoreTexts(map, pics) {
   }
 }
 
-/** Suppression du compte : les textes de l'éditeur et leurs images partent aussi, dans le compte et sur cet appareil. */
+/** Suppression du compte : les textes de l'éditeur, leurs images et la bibliothèque Zotero avec sa clé partent aussi, dans le compte et sur cet appareil. */
 async function wipeTexts() {
   if (_writer) {
     // Un envoi encore en route recréerait le texte juste après sa suppression
@@ -7673,9 +7706,9 @@ async function wipeTexts() {
     _writer = null;
     _writerFor = '';
   }
-  const [texts, images] = await Promise.all([textsStore(), imagesStore()]);
-  await Promise.all([texts.wipeCloud(), images.wipeCloud()]);
-  await Promise.all([texts.wipeLocal(), images.wipeLocal()]);
+  const stores = await Promise.all([textsStore(), imagesStore(), zoteroStore()]);
+  await Promise.all(stores.map(s => s.wipeCloud()));
+  await Promise.all(stores.map(s => s.wipeLocal()));
 }
 
 /** Ce que je montre à la promo : des chiffres, jamais le contenu. */

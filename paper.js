@@ -93,6 +93,7 @@ const CELL_LIST = 14;       // liste dans une cellule : un retrait plus court
 const TABLE_LINE = 'A6A6A6'; // filets des tableaux et fond de leur ligne de titre, les mêmes partout (écran, impression, Word)
 const TABLE_HEAD = 'F2F2F2';
 const SUP = 0.65;           // exposants, indices, appels de note
+const CAPS = 0.8;           // petites capitales : des majuscules, à cette part de la taille du texte
 
 /** Les styles de la feuille, en points : ils servent au compte des pages, à l'écran, à l'impression et au .docx. */
 export function sheetOf(layout) {
@@ -113,6 +114,8 @@ export function sheetOf(layout) {
     item: { z, lv: L.line, sb: 0, sa: gap },
     note: { z: z - 2, lv: 1 },
     scene: { z, lv: L.line, sb: 12, sa: 12 },
+    // Une entrée de la bibliographie reprise de Word : retrait suspendu, jamais justifiée
+    bib: { z, lv: L.line, sb: 0, sa: 8, il: 36, fi: -36 },
     // Tableau : un point de moins que le corps, interligne serré, un peu d'air autour du texte de chaque cellule
     cell: { z: Math.max(9, z - 1), lv: 1.15 },
     table: { sb: 6, sa: 10, px: 5.4, py: 3 },
@@ -136,7 +139,7 @@ export const MIN_W = 10;     // largeur minimale d'une image, en % du texte
 /* ------------------------------------------------------------
    NETTOYAGE — un texte enregistré redevient un arbre sûr
 ------------------------------------------------------------ */
-const MARK_ORDER = ['link', 'font', 'size', 'color', 'strong', 'em', 'underline', 'strike', 'sup', 'sub', 'highlight'];
+const MARK_ORDER = ['link', 'font', 'size', 'color', 'strong', 'em', 'underline', 'strike', 'sup', 'sub', 'highlight', 'smallcaps', 'cite'];
 const ALIGNS = ['left', 'center', 'right', 'justify'];
 export const IMG_ID = /^[a-z0-9]{8,40}$/;
 const MAX_DEPTH = 6;
@@ -147,6 +150,46 @@ const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
 export function safeHref(href) {
   const h = String(href || '').trim().slice(0, 2000);
   return /^(https?:\/\/|mailto:)[^\s<>"']+$/i.test(h) ? h : '';
+}
+
+/* ------------------------------------------------------------
+   CITATIONS — dans un texte enregistré, une citation est du texte ordinaire qui porte la marque « cite » : une version du
+   Journal qui ne la connaît pas en garde les mots. Son attribut csl est une chaîne, le JSON que Zotero range dans Word :
+     { citationID, properties, citationItems: [{ id, uris, itemData, locator, label, prefix, suffix… }] }
+   properties.plainCitation n'y est que si le texte affiché a été retouché à la main : c'est alors celui que Zotero avait
+   écrit. (Dans l'éditeur, une citation est un seul bloc : voir cites.js.)
+------------------------------------------------------------ */
+/** La référence d'une citation, ouverte, ou null si elle est illisible. */
+export function cslData(csl) {
+  try {
+    const d = JSON.parse(csl);
+    return d && Array.isArray(d.citationItems) && d.citationItems.length && d.citationItems.every(i => i && typeof i === 'object') ? d : null;
+  } catch { return null; }
+}
+
+let lastCsl = '';               // les morceaux d'une même citation se suivent : on ne la relit pas à chacun
+/** La référence que porte la marque, telle quelle, ou '' si elle est illisible. Rien de plus n'est exigé : une version à venir peut y ranger autre chose. */
+export function cleanCsl(v) {
+  if (typeof v !== 'string' || !v || v.length > 200000) return '';
+  if (v !== lastCsl) { if (!cslData(v)) return ''; lastCsl = v; }
+  return v;
+}
+
+export const randomId = (n = 8) => Array.from({ length: n }, () => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 62)]).join('');
+const shortHash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(36); };
+
+/** Les adresses d'une source. Zotero n'en reprend pas une sans adresse : à défaut on en fait une, la même pour la même fiche. */
+export function urisOf(item) {
+  const own = [].concat(item.uris || item.uri || []).filter(u => typeof u === 'string' && u);
+  return own.length || !item.itemData ? own : [`urn:ref:${shortHash(JSON.stringify({ ...item.itemData, id: 0 }))}`];
+}
+
+/** Un bloc citation de l'éditeur → son texte, chaque morceau portant la marque et la mise en forme posée sur le bloc entier. */
+export function citeTexts(node) {
+  const own = [...(node.marks || []).filter(m => m.type !== 'cite'), { type: 'cite', attrs: { csl: (node.attrs && node.attrs.csl) || '' } }];
+  const texts = (Array.isArray(node.content) ? node.content : []).filter(t => t && t.type === 'text' && t.text);
+  return (texts.length ? texts : [{ type: 'text', text: '(…)' }])          // jamais de citation sans texte : elle disparaîtrait
+    .map(t => ({ ...t, marks: [...(t.marks || []).filter(m => !own.some(o => o.type === m.type)), ...own] }));
 }
 
 function cleanMarks(marks) {
@@ -172,6 +215,11 @@ function cleanMarks(marks) {
       if (!/^[0-9A-F]{6}$/.test(c) || c === '000000') continue;
       out.push({ type: 'color', attrs: { c } });
     } else if (t === 'highlight') out.push({ type: 'highlight', attrs: { color: HILITES.some(h => h[0] && h[0] === a.color) ? a.color : null } });
+    else if (t === 'cite') {
+      const csl = cleanCsl(a.csl);
+      if (!csl) continue;
+      out.push({ type: 'cite', attrs: { csl } });
+    }
     else out.push({ type: t });
     seen.add(t);
   }
@@ -183,7 +231,8 @@ const sameMarks = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
 
 function cleanInline(list, inNote = false) {
   const out = [];
-  for (const n of Array.isArray(list) ? list : []) {
+  // Un bloc citation de l'éditeur n'a rien à faire ici ; s'il y arrive, ses mots et sa référence restent
+  for (const n of (Array.isArray(list) ? list : []).flatMap(x => (x && x.type === 'citation' ? citeTexts(x) : [x]))) {
     if (!n || typeof n !== 'object') continue;
     if (n.type === 'text') {
       let text = typeof n.text === 'string' ? n.text.replace(CONTROL, '') : '';
@@ -212,7 +261,11 @@ function cleanBlock(n, depth) {
   switch (n.type) {
     case 'paragraph': {
       const ind = depth ? 0 : indOf(n);        // le retrait se règle au niveau du texte ; dans une liste, c'est celui de la liste
-      return [withContent({ type: 'paragraph', attrs: ind ? { align: alignOf(n), ind } : { align: alignOf(n) } }, cleanInline(kids))];
+      const attrs = ind ? { align: alignOf(n), ind } : { align: alignOf(n) };
+      const inline = cleanInline(kids);
+      // Une entrée de la bibliographie automatique : du texte seul. Une note, elle, vient de la personne
+      if (!depth && n.attrs && n.attrs.bib && inline.length && !inline.some(x => x.type === 'footnote')) attrs.bib = true;
+      return [withContent({ type: 'paragraph', attrs }, inline)];
     }
     case 'heading': {
       const level = Math.max(1, Math.min(3, Math.round(Number(n.attrs && n.attrs.level)) || 1));
@@ -402,7 +455,7 @@ export function skeleton(subs) {
 /**
  * Le texte paragraphe par paragraphe, dans l'ordre :
  *   { kind: 'body' | 'h1' | 'h2' | 'h3' | 'quote' | 'item' | 'table' | 'figure' | 'scene' | 'page', node, depth,
- *     list: 'ul' | 'ol' | '', num, align, ind }
+ *     list: 'ul' | 'ol' | '', num, align, ind, bib: true pour une entrée de la bibliographie reprise de Word }
  * C'est aussi l'ordre des blocs de texte dans l'éditeur (paragraphes, titres, tableaux, images, séparateurs). Un
  * tableau compte pour un bloc : ses cellules se lisent avec gridOf, son texte avec paras. Une image aussi : son
  * contenu est sa légende. Accepte aussi une cellule.
@@ -416,6 +469,7 @@ export function flat(doc) {
         out.push({
           kind: ctx.quote ? 'quote' : ctx.depth ? 'item' : 'body', node: n, depth: ctx.depth,
           list: ctx.first ? ctx.list : '', num: ctx.first ? ctx.num : 0, align: alignOf(n), ind: ctx.quote || ctx.depth ? 0 : indOf(n),
+          ...(n.attrs && n.attrs.bib && !ctx.quote && !ctx.depth ? { bib: true } : {}),
         });
         break;
       case 'heading':
@@ -479,6 +533,20 @@ export function plain(node) {
   return [text, notes];
 }
 
+const isCite = c => c.type === 'text' && has(c, 'cite');
+/** Le même paragraphe sans ses citations (celles de ses notes non plus) : ce que l'on a écrit soi-même. */
+const uncited = node => ({ ...node, content: ((node && node.content) || []).filter(c => !isCite(c)).map(c => (c.type === 'footnote' ? uncited(c) : c)) });
+
+/** Le nom que porte un titre : ses mots, sans la citation qui le suit. C'est lui que l'on compare au plan. */
+export function titleOf(node) {
+  return ((node && node.content) || []).some(isCite) ? plain(uncited(node))[0].replace(/\s+/g, ' ').trim() : plain(node)[0].trim();
+}
+/** Le contenu d'un titre que l'on renomme : le nouveau nom, puis les citations et les notes qu'il avait. */
+export function retitled(node, title) {
+  const rest = ((node && node.content) || []).filter(c => c.type === 'footnote' || isCite(c));
+  return [{ type: 'text', text: rest.length && isCite(rest[0]) ? `${title} ` : title }, ...rest];
+}
+
 const SCENE = '* * *';
 const BULLETS = ['•', '◦', '▪'];
 
@@ -501,7 +569,9 @@ function runs(node, st, font, notesOut) {
     if (c.type === 'text') {
       const small = has(c, 'sup') || has(c, 'sub');
       const z = markOf(c, 'size', 'z') || st.z;
-      out.push({ x: c.text, f: markOf(c, 'font', 'name') || font, z: small ? z * SUP : z, b: !!st.b || has(c, 'strong') });
+      const ink = { x: c.text, f: markOf(c, 'font', 'name') || font, z: small ? z * SUP : z, b: !!st.b || has(c, 'strong') };
+      if (!has(c, 'smallcaps')) out.push(ink);
+      else for (const x of c.text.match(/\p{Ll}+|\P{Ll}+/gu) || []) out.push(/^\p{Ll}/u.test(x) ? { ...ink, x: x.toUpperCase(), z: ink.z * CAPS } : { ...ink, x });
     } else if (c.type === 'hard_break') out.push({ k: 'br' });
     else if (c.type === 'footnote' && notesOut) {
       notesOut.push(c);
@@ -566,14 +636,14 @@ function blockOf(p, S, heads, counter) {
       r: [{ k: 'img', w, h: h + (cap.length ? S.figure.gap : 0), z: S.caption.z, f: font }, ...(cap.length ? [{ k: 'br' }, ...cap] : [])],
     });
   }
-  const st = p.kind === 'item' ? S.item : S[p.kind];
+  const st = p.bib ? S.bib : p.kind === 'item' ? S.item : S[p.kind];
   const { r, notes } = inkOf(p.node, st, S, counter);
   const b = para(st, { r, notes });
   // Justifié (sauf alignement choisi à la main) : les titres restent à gauche, les notes suivent le corps
   const just = S.body.jc === 'both';
-  if (p.align === 'justify' || (just && !p.align && p.kind[0] !== 'h')) b.jf = true;
+  if (p.align === 'justify' || (just && !p.align && p.kind[0] !== 'h' && !p.bib)) b.jf = true;
   if (just) for (const n of notes) n[0].jf = true;
-  if (p.kind === 'body') { b.fi = S.body.fi; if (p.ind) b.il = INDENT * p.ind; }
+  if (p.kind === 'body') { b.fi = p.bib ? st.fi : S.body.fi; if (p.ind) b.il = INDENT * p.ind; else if (p.bib) b.il = st.il; }
   else if (p.kind === 'quote') { b.il = st.il; b.ir = st.ir; }
   else if (p.kind === 'item') {
     b.il = LIST_IN * p.depth;
@@ -624,7 +694,7 @@ export function measure(doc, layout, opts = {}) {
   list.forEach((p, i) => {
     const b = blockOf(p, S, heads, counter);
     if (b.hd !== undefined) {
-      heads.push({ level: Number(p.kind.slice(1)), title: plain(p.node)[0].trim(), id: (p.node.attrs && p.node.attrs.id) || '', block: i });
+      heads.push({ level: Number(p.kind.slice(1)), title: titleOf(p.node), id: (p.node.attrs && p.node.attrs.id) || '', block: i });
     }
     blocks.push(b);
   });
@@ -758,18 +828,22 @@ export function meetHeads(heads, subs) {
 export function withPlanTitles(doc, subs) {
   if (!subs.some(s => s.was)) return doc;
   const at = (doc.content || []).map((n, i) => (n.type === 'heading' && n.attrs && n.attrs.level === 1 ? i : -1)).filter(i => i >= 0);
-  const met = meetHeads(at.map(i => ({ title: plain(doc.content[i])[0].trim(), id: doc.content[i].attrs.id || '' })), subs);
+  const met = meetHeads(at.map(i => ({ title: titleOf(doc.content[i]), id: doc.content[i].attrs.id || '' })), subs);
   if (!met.some(m => m.title)) return doc;
   const content = [...doc.content];
-  met.forEach((m, k) => { if (m.title) content[at[k]] = { ...content[at[k]], content: [{ type: 'text', text: m.title }, ...content[at[k]].content.filter(c => c.type === 'footnote')] }; });
+  met.forEach((m, k) => { if (m.title) content[at[k]] = { ...content[at[k]], content: retitled(content[at[k]], m.title) }; });
   return { ...doc, content };
 }
 
-/** Les empreintes du texte, phrase par phrase (prints.js) : pour dire ce qui a été écrit, retravaillé, coupé. */
+/**
+ * Les empreintes du texte, phrase par phrase (prints.js) : pour dire ce qui a été écrit, retravaillé, coupé. Les citations
+ * et la bibliographie n'en sont pas : changer de style les réécrit toutes, sans que personne n'ait écrit.
+ */
 export function printsOf(doc) {
   const pr = printer();
   for (const p of paras(doc)) {
-    const [text, nts] = plain(p.node);
+    if (p.bib) continue;
+    const [text, nts] = plain(uncited(p.node));
     pr.add(text, 0);
     for (const t of nts) pr.add(t, 0);
   }
@@ -926,7 +1000,7 @@ function htmlInline(node, notes) {
     if (has(c, 'underline')) t = `<u>${t}</u>`;
     if (has(c, 'em')) t = `<em>${t}</em>`;
     if (has(c, 'strong')) t = `<strong>${t}</strong>`;
-    const css = [markOf(c, 'font', 'name') && `font-family:${fontStack(markOf(c, 'font', 'name')).replace(/"/g, '\'')}`, markOf(c, 'size', 'z') && `font-size:${markOf(c, 'size', 'z')}pt`, markOf(c, 'color', 'c') && `color:#${markOf(c, 'color', 'c')}`].filter(Boolean).join(';');
+    const css = [markOf(c, 'font', 'name') && `font-family:${fontStack(markOf(c, 'font', 'name')).replace(/"/g, '\'')}`, markOf(c, 'size', 'z') && `font-size:${markOf(c, 'size', 'z')}pt`, markOf(c, 'color', 'c') && `color:#${markOf(c, 'color', 'c')}`, has(c, 'smallcaps') && 'font-variant:small-caps'].filter(Boolean).join(';');
     if (css) t = `<span style="${css}">${t}</span>`;
     const href = hrefOf(c);
     if (href) t = `<a href="${esc(href)}">${t}</a>`;
@@ -977,7 +1051,7 @@ function htmlBlocks(doc, out, local) {
   for (const p of flat(doc)) {
     const inner = p.kind === 'scene' || p.kind === 'page' || p.kind === 'table' || p.kind === 'figure' ? '' : htmlInline(p.node, local);
     const css = [p.align && `text-align:${p.align}`, p.ind && `margin-left:${(INDENT * p.ind).toFixed(1)}pt`].filter(Boolean).join(';');
-    const al = css ? ` style="${css}"` : '';
+    const al = `${p.bib ? ' class="bib"' : ''}${css ? ` style="${css}"` : ''}`;
     if (p.kind !== 'quote' && quote) { out.push('</blockquote>'); quote = false; }
     if (p.kind === 'item') {
       if (p.list) {
@@ -1045,6 +1119,7 @@ export function sheetCss(layout, scope = 'body') {
     h(S.h1, 'h2'), h(S.h2, 'h3'), h(S.h3, 'h4'),
     `${scope} blockquote{margin:${S.quote.sb}pt ${QUOTE_IN}pt ${S.quote.sa}pt;font-size:${S.quote.z}pt;line-height:${lh(S.quote.lv)}}`,
     `${scope} blockquote p{text-indent:0}`,
+    `${scope} .bib{margin:${S.bib.sb}pt 0 ${S.bib.sa}pt ${S.bib.il}pt;text-indent:${S.bib.fi}pt;text-align:left}`,
     // Les points d'une liste se suivent sans blanc ; il vient après le dernier (« contextualSpacing » dans le fichier Word)
     `${scope} ul,${scope} ol{margin:0 0 ${S.item.sa}pt;padding-left:${LIST_IN}pt}`,
     `${scope} li ul,${scope} li ol{margin:0}`,
@@ -1089,9 +1164,35 @@ const XML_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 
 const A_NS = 'http://schemas.openxmlformats.org/drawingml/2006';
 
+/* Dans Word, une citation est un champ : son code (la référence, écrite par Zotero), puis le texte affiché */
+const fieldBegin = code => `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> ${xml(code)} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>`;
+const FIELD_END = '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
+const CSL_SCHEMA = 'https://github.com/citation-style-language/schema/raw/master/csl-citation.json';
+const NO_BIBL = '{"uncited":[],"omitted":[],"custom":[]}';
+
+/**
+ * Le code du champ d'une citation, ou '' si Zotero ne pourrait pas la reprendre : elle sort alors en texte ordinaire.
+ * Sans « plainCitation », Zotero la remet en forme sans rien demander ; avec (texte retouché à la main), il demande avant.
+ */
+function zoteroCode(csl, noteIndex) {
+  const d = cslData(csl);
+  const items = d ? d.citationItems.map(i => ({ ...i, uris: urisOf(i) })) : [];
+  if (!items.length || items.some(i => !i.uris.length)) return '';
+  return `ADDIN ZOTERO_ITEM CSL_CITATION ${JSON.stringify({ citationID: String(d.citationID || randomId()), properties: { ...d.properties, noteIndex }, citationItems: items, schema: CSL_SCHEMA })}`;
+}
+
+// inNote : false dans le corps ; dans une note, son numéro (ou true, hors des notes du texte : légende d'image)
 function docxRuns(node, ctx, inNote = false) {
   let out = '';
+  let open = '';                 // la citation dont le champ est ouvert
+  const close = () => { if (open) { out += FIELD_END; open = ''; } };
   for (const c of (node && node.content) || []) {
+    const csl = c.type === 'text' ? markOf(c, 'cite', 'csl') : '';
+    if (csl !== open) {
+      close();
+      const code = csl && zoteroCode(csl, typeof inNote === 'number' ? inNote : 0);
+      if (code) { out += fieldBegin(code); open = csl; ctx.cites = true; }
+    }
     if (c.type === 'hard_break') { out += '<w:r><w:br/></w:r>'; continue; }
     if (c.type === 'footnote') {
       if (inNote) continue;
@@ -1108,6 +1209,7 @@ function docxRuns(node, ctx, inNote = false) {
     if (face) rpr += `<w:rFonts w:ascii="${face}" w:hAnsi="${face}" w:cs="${face}"/>`;
     if (has(c, 'strong')) rpr += '<w:b/>';
     if (has(c, 'em')) rpr += '<w:i/>';
+    if (has(c, 'smallcaps')) rpr += '<w:smallCaps/>';
     if (has(c, 'strike')) rpr += '<w:strike/>';
     if (has(c, 'color')) rpr += `<w:color w:val="${markOf(c, 'color', 'c')}"/>`;
     if (has(c, 'size')) { const h = Math.round(markOf(c, 'size', 'z') * 2); rpr += `<w:sz w:val="${h}"/><w:szCs w:val="${h}"/>`; }
@@ -1127,7 +1229,25 @@ function docxRuns(node, ctx, inNote = false) {
       out += `<w:hyperlink r:id="rIdL${id + 1}">${run}</w:hyperlink>`;
     } else out += run;
   }
+  close();
   return out;
+}
+
+/** Ce qui a été réglé à la main dans la bibliographie de Zotero (ouvrages non cités ajoutés, retirés, entrées corrigées), ou ''. */
+export function cleanBibl(v) {
+  try {
+    const d = JSON.parse(v);
+    const kept = Object.fromEntries(['uncited', 'omitted', 'custom'].map(k => [k, Array.isArray(d[k]) ? d[k] : []]));
+    const out = JSON.stringify(kept);
+    return out !== NO_BIBL && out.length < 20000 ? out : '';
+  } catch { return ''; }
+}
+
+/** Le style et la langue, là où le module Zotero de Word les lit (docProps/custom.xml), en morceaux de 255 signes au plus. noteType 1 : en bas de page. */
+function zoteroCustomXml(z) {
+  const data = `<data data-version="3" zotero-version="7.0"><session id="${randomId()}"/><style id="${xml(z.style)}" locale="${xml(z.locale || 'fr-FR')}" hasBibliography="1" bibliographyStyleHasBeenSet="0"/><prefs><pref name="fieldType" value="Field"/>${z.noteType ? '<pref name="noteType" value="1"/>' : ''}</prefs></data>`;
+  const props = data.match(/[\s\S]{1,255}/g).map((part, i) => `<property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="${i + 2}" name="ZOTERO_PREF_${i + 1}"><vt:lpwstr>${xml(part)}</vt:lpwstr></property>`).join('');
+  return `${XML_HEAD}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">${props}</Properties>`;
 }
 
 const JC = { left: 'left', center: 'center', right: 'right', justify: 'both' };
@@ -1165,6 +1285,7 @@ function docxBlocks(doc, ctx, S, cell = null) {
   const list = flat(doc);
   let lastList = null;       // [nature, profondeur] de la liste en cours, pour ne renuméroter qu'au début d'une liste
   const numOf = [];          // numId par profondeur
+  let field = false;         // ces entrées de bibliographie sont dans le champ de Zotero
   list.forEach((p, i) => {
     if (p.kind !== 'item') { lastList = null; numOf.length = 0; }
     const prev = list[i - 1];
@@ -1177,7 +1298,7 @@ function docxBlocks(doc, ctx, S, cell = null) {
       if (!next) out.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr></w:p>');
       return;
     }
-    const st = cell ? S.cell : p.kind === 'item' ? S.item : S[p.kind];
+    const st = cell ? S.cell : p.bib ? S.bib : p.kind === 'item' ? S.item : S[p.kind];
     const gapBefore = prev && prev.kind === 'table' && (st.sb || 0) < S.table.sa ? ` w:before="${tw(S.table.sa)}"` : '';
     const gapAfter = next && next.kind === 'table' && (st.sa || 0) < S.table.sb ? ` w:after="${tw(S.table.sb)}"` : '';
     const gap = gapBefore || gapAfter ? `<w:spacing${gapBefore}${gapAfter}/>` : '';
@@ -1185,7 +1306,9 @@ function docxBlocks(doc, ctx, S, cell = null) {
     if (p.kind === 'scene') { out.push(`<w:p><w:pPr><w:pStyle w:val="Separateur"/>${gap}</w:pPr><w:r><w:t>* * *</w:t></w:r></w:p>`); return; }
     let ppr = '';
     let ind = '';
-    if (cell) ppr += `<w:pStyle w:val="${cell.head ? 'TableauTitre' : 'Tableau'}"/>`;
+    const bib = q => !cell && !!q && !!q.bib;
+    if (bib(p)) { ppr += '<w:pStyle w:val="Bibliography"/>'; ctx.bib = true; }
+    else if (cell) ppr += `<w:pStyle w:val="${cell.head ? 'TableauTitre' : 'Tableau'}"/>`;
     else if (p.kind[0] === 'h') ppr += `<w:pStyle w:val="Heading${Number(p.kind[1]) + 1}"/>`;
     else if (p.kind === 'quote') ppr += '<w:pStyle w:val="Quote"/>';
     else if (p.kind === 'item') ppr += '<w:pStyle w:val="ListParagraph"/>';
@@ -1202,10 +1325,19 @@ function docxBlocks(doc, ctx, S, cell = null) {
         if (cell) ind = `<w:ind w:left="${tw(CELL_LIST * p.depth)}" w:hanging="${tw(CELL_LIST)}"/>`;
       } else ind = `<w:ind w:left="${tw((cell ? CELL_LIST : LIST_IN) * p.depth)}"/>`;
     }
-    if (p.ind) ind = `<w:ind w:left="${tw(INDENT * p.ind)}"/>`;
+    if (p.ind) ind = `<w:ind w:left="${tw(INDENT * p.ind)}"${bib(p) ? ` w:hanging="${tw(-st.fi)}"` : ''}/>`;
     ppr += gap + ind;
     if (p.align && JC[p.align]) ppr += `<w:jc w:val="${JC[p.align]}"/>`;
-    out.push(`<w:p>${ppr ? `<w:pPr>${ppr}</w:pPr>` : ''}${docxRuns(p.node, ctx)}</w:p>`);
+    // La bibliographie est un seul champ autour des paragraphes qui se suivent, fermé dans un paragraphe à part. Un seul aussi
+    // pour tout le fichier : Zotero la remettrait en entier dans chacun. Une ligne écrite au milieu la coupe : la suite est du texte
+    let opens = '';
+    if (bib(p) && !bib(prev)) {
+      field = !ctx.listed;
+      ctx.listed = true;
+      if (field) opens = fieldBegin(`ADDIN ZOTERO_BIBL ${ctx.bibl || NO_BIBL} CSL_BIBLIOGRAPHY`);
+    }
+    out.push(`<w:p>${ppr ? `<w:pPr>${ppr}</w:pPr>` : ''}${opens}${docxRuns(p.node, ctx)}</w:p>`);
+    if (field && bib(p) && !bib(next)) out.push(`<w:p>${FIELD_END}</w:p>`);
   });
   return out.join('');
 }
@@ -1246,7 +1378,7 @@ function docxBody(book, ctx, S) {
   return out.join('');
 }
 
-function docxStyles(S) {
+function docxStyles(S, bib) {
   const half = z => Math.round(z * 2);
   const line = lv => Math.round(lv * 240);
   const font = xml(S.font);
@@ -1257,6 +1389,7 @@ function docxStyles(S) {
     + '<w:style w:type="character" w:default="1" w:styleId="DefaultParagraphFont"><w:name w:val="Default Paragraph Font"/><w:uiPriority w:val="1"/><w:semiHidden/></w:style>'
     + `<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="${tw(200)}" w:after="0" w:line="${line(1.15)}" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:rPr><w:b/><w:sz w:val="${half(S.title.z + 4)}"/><w:szCs w:val="${half(S.title.z + 4)}"/></w:rPr></w:style>`
     + heading('Heading1', 'heading 1', S.title, 0) + heading('Heading2', 'heading 2', S.h1, 1) + heading('Heading3', 'heading 3', S.h2, 2) + heading('Heading4', 'heading 4', S.h3, 3)
+    + (bib ? `<w:style w:type="paragraph" w:styleId="Bibliography"><w:name w:val="Bibliography"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:before="${tw(S.bib.sb)}" w:after="${tw(S.bib.sa)}"/><w:ind w:left="${tw(S.bib.il)}" w:hanging="${tw(-S.bib.fi)}"/><w:jc w:val="left"/></w:pPr></w:style>` : '')
     + `<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="${tw(S.quote.sb)}" w:after="${tw(S.quote.sa)}" w:line="${line(S.quote.lv)}" w:lineRule="auto"/><w:ind w:left="${tw(S.quote.il)}" w:right="${tw(S.quote.ir)}" w:firstLine="0"/></w:pPr><w:rPr><w:sz w:val="${half(S.quote.z)}"/><w:szCs w:val="${half(S.quote.z)}"/></w:rPr></w:style>`
     + '<w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:ind w:left="720" w:firstLine="0"/><w:contextualSpacing/></w:pPr></w:style>'
     + `<w:style w:type="paragraph" w:styleId="Separateur"><w:name w:val="Séparateur"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:before="${tw(S.scene.sb)}" w:after="${tw(S.scene.sa)}"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr></w:style>`
@@ -1290,11 +1423,13 @@ function docxNumbering(lists) {
  * Le manuscrit en .docx : chaque chapitre sur une nouvelle page, sous un « Titre 1 » ; les titres du texte en
  * « Titre 2 » à « Titre 4 » ; notes de bas de page, listes, citations, images, numéros de page.
  * book.images : Map(identifiant → { bytes, type }), les images du texte (images.js).
+ * book.zotero : { style, locale, noteType, bibl }, les réglages de Zotero que fromDocx avait lus ; sans style connu, Zotero
+ * le demandera dans Word, plutôt que de tout remettre dans un style que personne n'a choisi.
  * Renvoie Promise<Uint8Array>.
  */
 export async function toDocx(book, layout, now = new Date()) {
   const S = sheetOf(layout);
-  const ctx = { notes: [], links: [], lists: [], images: book.images || null, pics: [], drawn: 0 };
+  const ctx = { notes: [], links: [], lists: [], images: book.images || null, pics: [], drawn: 0, cites: false, bib: false, listed: false, bibl: cleanBibl(book.zotero && book.zotero.bibl) };
   const body = docxBody(book, ctx, S);
   const m = tw(S.page.mt);
   const sect = `<w:sectPr><w:footerReference w:type="default" r:id="rId5"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="${m}" w:right="${m}" w:bottom="${m}" w:left="${m}" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr>`;
@@ -1303,7 +1438,7 @@ export async function toDocx(book, layout, now = new Date()) {
   const sepPara = kind => `<w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/></w:pPr><w:r><w:${kind}/></w:r></w:p>`;
   let footnotes = `${XML_HEAD}<w:footnotes ${W_NS}><w:footnote w:type="separator" w:id="-1">${sepPara('separator')}</w:footnote><w:footnote w:type="continuationSeparator" w:id="0">${sepPara('continuationSeparator')}</w:footnote>`;
   ctx.notes.forEach((nn, i) => {
-    footnotes += `<w:footnote w:id="${i + 1}"><w:p><w:pPr><w:pStyle w:val="FootnoteText"/></w:pPr><w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> </w:t></w:r>${docxRuns(nn, ctx, true)}</w:p></w:footnote>`;
+    footnotes += `<w:footnote w:id="${i + 1}"><w:p><w:pPr><w:pStyle w:val="FootnoteText"/></w:pPr><w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> </w:t></w:r>${docxRuns(nn, ctx, i + 1)}</w:p></w:footnote>`;
   });
   footnotes += '</w:footnotes>';
 
@@ -1344,18 +1479,21 @@ export async function toDocx(book, layout, now = new Date()) {
     + '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>';
   const root = `${XML_HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/><Relationship Id="rId3" Type="${REL}/extended-properties" Target="docProps/app.xml"/></Relationships>`;
 
+  const prefs = (ctx.cites || ctx.bib) && book.zotero && book.zotero.style ? zoteroCustomXml(book.zotero) : '';
+
   return makeZip([
-    ['[Content_Types].xml', types],
-    ['_rels/.rels', root],
+    ['[Content_Types].xml', prefs ? types.replace('</Types>', '<Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/></Types>') : types],
+    ['_rels/.rels', prefs ? root.replace('</Relationships>', `<Relationship Id="rId4" Type="${REL}/custom-properties" Target="docProps/custom.xml"/></Relationships>`) : root],
     ['word/document.xml', document],
     ['word/_rels/document.xml.rels', rels],
-    ['word/styles.xml', docxStyles(S)],
+    ['word/styles.xml', docxStyles(S, ctx.bib)],
     ['word/settings.xml', settings],
     ['word/numbering.xml', docxNumbering(ctx.lists)],
     ['word/footnotes.xml', footnotes],
     ['word/footer1.xml', footer],
     ['docProps/core.xml', core],
     ['docProps/app.xml', app],
+    ...(prefs ? [['docProps/custom.xml', prefs]] : []),
     ...media.map(([name, bytes]) => [`word/media/${name}`, bytes]),
   ], now);
 }
@@ -1461,6 +1599,14 @@ function mdTableNode(lines, head, aligns, notes) {
   return { type: 'table', content: rows };
 }
 
+/** Ce qu'un titre peut contenir : du texte et des notes. */
+const forHead = list => list.filter(x => x.type === 'text' || x.type === 'footnote');
+/** Les notes d'un titre ou d'une légende qui n'en acceptent pas : leurs appels, dans un paragraphe à eux. [] s'il n'y en a pas. */
+const noteLine = list => {
+  const notes = (list || []).filter(x => x.type === 'footnote');
+  return notes.length ? [para(notes.flatMap((n, i) => (i ? [{ type: 'text', text: ' ' }, n] : [n])))] : [];
+};
+
 /** Markdown : titres, emphases, listes (imbriquées), tableaux, citations, notes [^n], séparateurs. */
 export function fromMarkdown(text) {
   const src = String(text || '').replace(/\r\n?/g, '\n').replace(CONTROL, '').replace(/^---\n[\s\S]*?\n---\n/, '');
@@ -1509,13 +1655,13 @@ export function fromMarkdown(text) {
     const h = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
     if (h) {
       closeLists();
-      content.push(withContent({ type: 'heading', attrs: { level: h[1].length, id: null, align: null } }, mdSpans(h[2], notes).filter(x => x.type === 'text')));
+      content.push(withContent({ type: 'heading', attrs: { level: h[1].length, id: null, align: null } }, forHead(mdSpans(h[2], notes))));
       continue;
     }
     // Titre souligné (=== ou ---) sous une ligne de texte
     if (buf.length === 1 && !stack.length && /^\s{0,3}(=+|-+)\s*$/.test(line)) {
       const level = line.trim()[0] === '=' ? 1 : 2;
-      content.push(withContent({ type: 'heading', attrs: { level, id: null, align: null } }, mdSpans(buf[0], notes).filter(x => x.type === 'text')));
+      content.push(withContent({ type: 'heading', attrs: { level, id: null, align: null } }, forHead(mdSpans(buf[0], notes))));
       buf = [];
       continue;
     }
@@ -1639,6 +1785,7 @@ function docxStyleMap(stylesDoc) {
     if (/^(caption|légende|legende)$/.test(name)) info.caption = true;
     if (/^(emphasis|accentuation|emphase)/.test(name)) info.em = true;
     if (/^(strong|élevé|eleve)/.test(name)) info.strong = true;
+    if (on(kid(kid(st, 'rPr'), 'smallCaps'))) info.caps = true;
     info.base = wval(kid(st, 'basedOn')) || '';
     info.face = faceOf(kid(st, 'rPr'));
     info.jc = wval(kid(kid(st, 'pPr'), 'jc')) || '';
@@ -1680,17 +1827,59 @@ function docxNumMap(numDoc) {
   return kinds;
 }
 
+/* Les citations d'un fichier Word. Zotero et Mendeley Desktop : le code d'un champ. Mendeley Cite : l'étiquette d'un contrôle de contenu, en base64. */
+const CITE_CODE = /^ADDIN (ZOTERO_ITEM|ZOTERO_CITATION|CSL_CITATION)\b/;
+const BIBL_CODE = /^ADDIN (ZOTERO_BIBL\b|Mendeley Bibliography CSL_BIBLIOGRAPHY)/;
+const MENDELEY_CITE = 'MENDELEY_CITATION_v3_';
+const MENDELEY_BIBL = /^MENDELEY_BIBLIOGRAPHY/;
+const tagOf = sdt => wval(kid(kid(sdt, 'sdtPr'), 'tag')) || '';
+const jsonIn = code => { try { return JSON.parse(code.slice(code.indexOf('{'), code.lastIndexOf('}') + 1)); } catch { return null; } };
+const ofMendeley = tag => {
+  try { return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(tag.slice(MENDELEY_CITE.length)), c => c.charCodeAt(0))).replace(/\0+$/, '')); } catch { return null; }
+};
+/** Deux textes affichés sont-ils le même ? Les espaces et les traits d'union changent de signe entre Word et son fichier. */
+const sameInk = (a, b) => { const s = x => String(x).replace(/[\u00AD\u001F]/g, '').replace(/[\u001E\u2010\u2011]/g, '-').replace(/\s+/g, ' ').trim(); return s(a) === s(b); };
+
 /**
- * Un fichier Word (.docx) → { content, lost, images }. Les tableaux gardent leurs colonnes, leurs largeurs et leurs
+ * Une citation lue dans un fichier → { data, auto, rich }, ou null si l'une de ses sources ne pourrait pas être reprise
+ * (elle reste alors du texte ordinaire). data : ce que l'on garde, sans les résumés, qui pèsent plus que tout le reste, et
+ * sous un numéro neuf (recopiées dans Word, deux citations ont le même) ; auto et rich : le texte que l'outil avait écrit.
+ */
+function citeFrom(d) {
+  if (!d || !Array.isArray(d.citationItems) || !d.citationItems.length) return null;
+  const items = [];
+  for (const i of d.citationItems) {
+    if (!i || typeof i !== 'object') return null;
+    const out = {};
+    for (const k of ['id', 'itemData', 'locator', 'label', 'prefix', 'suffix', 'suppress-author', 'author-only']) if (i[k] !== undefined) out[k] = i[k];
+    if (out.itemData && typeof out.itemData === 'object') { out.itemData = { ...out.itemData }; delete out.itemData.abstract; }
+    out.uris = urisOf({ ...i, itemData: out.itemData });
+    if (!out.uris.length) return null;
+    items.push(out);
+  }
+  const own = d.properties || {};
+  const properties = {};
+  for (const k of ['custom', 'dontUpdate', 'unsorted']) if (own[k] !== undefined) properties[k] = own[k];
+  return {
+    data: { citationID: randomId(), properties, citationItems: items },
+    auto: own.plainCitation || (d.mendeley && d.mendeley.plainTextFormattedCitation) || (d.manualOverride && d.manualOverride.citeprocText) || '',
+    rich: own.formattedCitation || '',
+  };
+}
+
+/**
+ * Un fichier Word (.docx) → { content, lost, images, zotero }. Les tableaux gardent leurs colonnes, leurs largeurs et leurs
  * cellules fusionnées ; les images leur taille et leur légende ; les zones de texte et les commentaires sont laissés.
  * images : [{ id, bytes, type }], les images citées par les blocs figure, telles que dans le fichier (images.js les
  * réduit avant de les garder). Celles que le navigateur ne sait pas lire sont comptées dans lost.images.
+ * Les citations de Zotero et de Mendeley restent des citations. zotero : les réglages du fichier, à rendre à toDocx
+ * ({ style, locale, noteType, bibl }, ou null) ; lost.gdocs : celles d'un Google Doc, dont il ne reste que le texte.
  */
 export async function fromDocx(buffer) {
   const zip = openZip(buffer);
-  const [docXml, stylesXml, notesXml, numXml, relsXml] = await Promise.all([
-    zip.text('word/document.xml'), zip.text('word/styles.xml'), zip.text('word/footnotes.xml'),
-    zip.text('word/numbering.xml'), zip.text('word/_rels/document.xml.rels'),
+  const [docXml, stylesXml, notesXml, endXml, numXml, relsXml, custXml] = await Promise.all([
+    zip.text('word/document.xml'), zip.text('word/styles.xml'), zip.text('word/footnotes.xml'), zip.text('word/endnotes.xml'),
+    zip.text('word/numbering.xml'), zip.text('word/_rels/document.xml.rels'), zip.text('docProps/custom.xml'),
   ]);
   if (!docXml) throw new Error('docx-empty');
   const parser = new globalThis.DOMParser();
@@ -1706,15 +1895,16 @@ export async function fromDocx(buffer) {
   const relsDoc = parse(relsXml);
   if (relsDoc) for (const r of relsDoc.getElementsByTagName('Relationship')) if (/\/image$/.test(r.getAttribute('Type') || '') && r.getAttribute('TargetMode') !== 'External') files.set(r.getAttribute('Id'), (r.getAttribute('Target') || '').replace(/^\/?(word\/)?/, 'word/'));
   if (relsDoc) for (const r of relsDoc.getElementsByTagName('Relationship')) if (/hyperlink$/.test(r.getAttribute('Type') || '')) links.set(r.getAttribute('Id'), r.getAttribute('Target'));
+  // Les notes de bas de page et celles de fin de document : les unes et les autres deviennent des notes de bas de page
   const noteEls = new Map();
-  const notesDoc = parse(notesXml);
-  if (notesDoc) {
-    for (const f of notesDoc.getElementsByTagNameNS(WNS, 'footnote')) {
+  for (const [notes, name] of [[parse(notesXml), 'footnote'], [parse(endXml), 'endnote']]) {
+    if (notes) for (const f of notes.getElementsByTagNameNS(WNS, name)) {
       if (f.getAttributeNS(WNS, 'type') || f.getAttribute('w:type')) continue;
-      noteEls.set(f.getAttributeNS(WNS, 'id') || f.getAttribute('w:id'), f);
+      noteEls.set(`${name}Reference ${f.getAttributeNS(WNS, 'id') || f.getAttribute('w:id')}`, f);
     }
   }
-  const lost = { images: 0 };
+  const lost = { images: 0, gdocs: 0 };
+  let zotero = zoteroPrefs(parse(custXml));
 
   // Les images sont lues d'avance : le parcours du texte qui suit est d'une traite
   const kept = new Map();      // fichier → { id, bytes, type }
@@ -1763,6 +1953,7 @@ export async function fromDocx(buffer) {
     if (st && st.strong) add('strong');
     if (on(kid(rPr, 'b'))) add('strong');
     if (on(kid(rPr, 'i'))) add('em');
+    if (on(kid(rPr, 'smallCaps')) || (st && st.caps)) add('smallcaps');
     if (on(kid(rPr, 'strike')) || on(kid(rPr, 'dstrike'))) add('strike');
     const u = kid(rPr, 'u');
     if (u && wval(u) && wval(u) !== 'none') add('underline');
@@ -1786,35 +1977,87 @@ export async function fromDocx(buffer) {
     return marks;
   };
 
-  /** Le contenu en ligne d'un paragraphe (ou d'une note). state.field : dans le code d'un champ, on ne lit rien. */
+  /*
+   * Les champs de Word s'ouvrent, puis se ferment, et s'emboîtent : { code, sep, cite, bib }. Avant « separate », c'est le
+   * code, qui ne se lit pas ; après, le résultat affiché. cite : { attrs, text… }, la citation dont c'est le texte ;
+   * bib : { paras, ended }, la bibliographie, qui court sur plusieurs paragraphes.
+   */
+  const beginCite = (d, inNote) => {
+    const c = citeFrom(d);
+    if (!c) return null;
+    // Un style qui cite dans le texte, et une citation dans une note : la personne l'y a mise, elle y restera (cites.js, onlyCites)
+    if (inNote && zotero && zotero.style && !zotero.noteType) c.data.properties.inNote = true;
+    return { ...c, text: '', attrs: { csl: JSON.stringify(c.data) } };
+  };
+  /** Son texte est lu. S'il n'est plus celui que l'outil avait écrit, on garde ce dernier : Zotero demandera avant de le remettre. */
+  const endCite = f => {
+    const c = f.cite;
+    f.cite = null;
+    if (!c || !c.auto || sameInk(c.text, c.auto)) return;
+    c.attrs.csl = JSON.stringify({ ...c.data, properties: { ...c.data.properties, ...(c.rich ? { formattedCitation: c.rich } : {}), plainCitation: c.auto } });
+  };
+  const readField = (f, inNote) => {
+    const code = f.code.trim();
+    f.sep = true;
+    if (CITE_CODE.test(code)) f.cite = beginCite(jsonIn(code), inNote);
+    else if (BIBL_CODE.test(code)) {
+      f.bib = { paras: [], ended: false };
+      const bibl = cleanBibl(JSON.stringify(jsonIn(code)));
+      if (bibl) zotero = { style: '', locale: '', noteType: 0, ...zotero, bibl };
+    }
+    return f;
+  };
+  const endField = (f, state) => { endCite(f); if (f.bib) { f.bib.ended = true; state.ended = f.bib; } };
+
+  /** Le contenu en ligne d'un paragraphe (ou d'une note). */
   const inline = (el, base, out, state, inNote) => {
+    const inField = (f, node) => {
+      state.fields.push(f);
+      inline(node, base, out, state, inNote);
+      if (state.fields.includes(f)) state.fields.splice(state.fields.indexOf(f), 1);
+      endField(f, state);
+    };
     for (const c of kidsOf(el)) {
       switch (c.localName) {
         case 'r': {
-          const marks = marksOf(kid(c, 'rPr'), base, inNote);
+          const all = marksOf(kid(c, 'rPr'), base, inNote);
+          const bare = all.filter(m => m.type !== 'smallcaps');
+          /** Du texte, dans la citation et la bibliographie où l'on est. Les petites capitales n'y sont reprises que là, où le style les demande. */
+          const say = text => {
+            const { cite } = state.fields.find(f => f.cite) || {};
+            const { bib } = state.fields.find(f => f.bib) || {};
+            if (cite) cite.text += text;
+            if (text.trim()) { if (bib) state.bib = bib; else state.loose = true; }
+            out.push(txt(text, cite ? [...all, { type: 'cite', attrs: cite.attrs }] : bib ? all : bare));
+          };
           for (const t of kidsOf(c)) {
+            const top = state.fields[state.fields.length - 1];
             if (t.localName === 'fldChar') {
               const ty = t.getAttributeNS(WNS, 'fldCharType') || t.getAttribute('w:fldCharType');
-              if (ty === 'begin') state.field++;
-              else if (ty === 'separate') state.field = Math.max(0, state.field - 1);
+              if (ty === 'begin') state.fields.push({ code: '', sep: false });
+              else if (ty === 'separate' && top) readField(top, inNote);
+              else if (ty === 'end' && top) { state.fields.pop(); endField(top, state); }
               continue;
             }
-            if (state.field) continue;
-            if (t.localName === 't') { if (t.textContent) out.push(txt(t.textContent, marks)); }
-            else if (t.localName === 'tab') out.push(txt('\t', marks));
-            else if (t.localName === 'noBreakHyphen') out.push(txt('\u2011', marks));
+            if (t.localName === 'instrText') { if (top && !top.sep) top.code += t.textContent; continue; }
+            if (state.fields.some(f => !f.sep)) continue;
+            if (t.localName === 't') { if (t.textContent) say(t.textContent); }
+            else if (t.localName === 'tab') say('\t');
+            else if (t.localName === 'noBreakHyphen') say('\u2011');
             else if (t.localName === 'br' || t.localName === 'cr') {
               const ty = t.getAttributeNS(WNS, 'type') || t.getAttribute('w:type');
               if (ty === 'page') state.pageBreak = true;
-              else if (!inNote) out.push({ type: 'hard_break' });
-              else out.push(txt(' ', marks));
-            } else if (t.localName === 'footnoteReference' && !inNote) {
-              const f = noteEls.get(t.getAttributeNS(WNS, 'id') || t.getAttribute('w:id'));
+              else if (!inNote && !state.fields.some(f => f.cite)) out.push({ type: 'hard_break' });
+              else say(' ');
+            } else if (/^(foot|end)noteReference$/.test(t.localName) && !inNote) {
+              const f = noteEls.get(`${t.localName} ${t.getAttributeNS(WNS, 'id') || t.getAttribute('w:id')}`);
               const content = [];
               if (f) {
+                const fields = [];
                 kidsOf(f, 'p').forEach((p, i) => {
                   if (i) content.push(txt(' '));
-                  inline(p, [], content, { field: 0 }, true);
+                  inline(p, [], content, { fields }, true);
+                  endPara(fields);
                 });
               }
               // L'espace que Word met après l'appel de note, en tête de la note
@@ -1828,17 +2071,29 @@ export async function fromDocx(buffer) {
           break;
         }
         case 'hyperlink': {
-          const href = safeHref(links.get(c.getAttributeNS(RNS, 'id') || c.getAttribute('r:id')) || '');
+          let href = safeHref(links.get(c.getAttributeNS(RNS, 'id') || c.getAttribute('r:id')) || '');
+          // Google Docs : une citation Zotero exportée n'est plus qu'un lien ; on garde le texte et on le signale
+          if (/^https:\/\/www\.zotero\.org\/google-docs\//.test(href)) { href = ''; lost.gdocs++; }
           inline(c, href ? [...base, { type: 'link', attrs: { href } }] : base, out, state, inNote);
           break;
         }
-        case 'ins': case 'smartTag': case 'fldSimple': case 'sdt': case 'sdtContent': case 'customXml': case 'bdo': case 'dir':
+        case 'sdt': {
+          const tag = tagOf(c);
+          if (tag.startsWith(MENDELEY_CITE)) inField({ sep: true, cite: beginCite(ofMendeley(tag), inNote) }, c);
+          else if (MENDELEY_BIBL.test(tag)) inField({ sep: true, bib: { paras: [], ended: false } }, c);
+          else inline(c, base, out, state, inNote);
+          break;
+        }
+        case 'fldSimple': inField(readField({ code: c.getAttributeNS(WNS, 'instr') || c.getAttribute('w:instr') || '' }, inNote), c); break;
+        case 'ins': case 'moveTo': case 'smartTag': case 'sdtContent': case 'customXml': case 'bdo': case 'dir':
           inline(c, base, out, state, inNote);
           break;
-        default: break;          // w:del (texte supprimé en suivi des modifications), signets, commentaires…
+        default: break;          // w:del et w:moveFrom (texte supprimé ou déplacé en suivi des modifications), signets, commentaires…
       }
     }
   };
+  /** Un paragraphe finit : une citation y finit aussi, et un code de champ resté ouvert (entrée d'index…) ne mange pas la suite. */
+  const endPara = fields => { for (const f of fields) { endCite(f); f.sep = true; } };
 
   let content = [];
   let listStack = [];          // [{ node, level, numId }]
@@ -1849,13 +2104,24 @@ export async function fromDocx(buffer) {
     else content.push(b);
   };
 
+  const bodyFields = [];
+  const hung = new WeakSet();          // les paragraphes dont seule la première ligne ressort : la forme de toute bibliographie, pas un retrait voulu
+  /** Des paragraphes de la bibliographie : marqués une fois sa fin trouvée, sinon tout le reste du document en serait. */
+  const markBib = bib => {
+    for (const b of bib.paras.splice(0)) {
+      b.attrs = { ...b.attrs, align: b.attrs.align === 'left' ? null : b.attrs.align, bib: true };       // à gauche : elle l'est toujours
+      if (hung.has(b)) delete b.attrs.ind;
+    }
+  };
   const paragraph = p => {
     const pPr = kid(p, 'pPr');
     const st = styles.get(wval(kid(pPr, 'pStyle')) || '') || {};
     if (st.toc) return;
-    const state = { field: 0, pageBreak: false };
+    const state = { fields: bodyFields, pageBreak: false };
     const all = [];
     inline(p, [], all, state, false);
+    endPara(bodyFields);
+    const from = content.length;
     if (on(kid(pPr, 'pageBreakBefore')) && content.length) { closeList(); content.push({ type: 'page_break' }); }
     const jc = jcOf(wval(kid(pPr, 'jc')) || st.jc);
     const align = jc && jc !== usual.jc ? jc : null;
@@ -1874,6 +2140,9 @@ export async function fromDocx(buffer) {
       }
       if (inked(part)) textPara(pPr, st, part, align);
     }
+    // Un paragraphe où l'on a aussi écrit hors du champ reste un paragraphe ordinaire
+    if (state.bib && !state.loose) state.bib.paras.push(...content.slice(from).filter(b => b.type === 'paragraph'));
+    for (const bib of [state.bib, state.ended]) if (bib && bib.ended) markBib(bib);
     if (state.pageBreak) { closeList(); content.push({ type: 'page_break' }); }
   };
 
@@ -1881,14 +2150,19 @@ export async function fromDocx(buffer) {
     const text = runsOut.map(x => x.text || '').join('');
     // La légende qui suit une image va avec elle
     const above = content[content.length - 1];
-    if (st.caption && above && above.type === 'figure' && !above.content && text.trim()) { above.content = runsOut.filter(x => x.type === 'text'); return; }
+    if (st.caption && above && above.type === 'figure' && !above.content && text.trim()) {
+      above.content = runsOut.filter(x => x.type === 'text');
+      content.push(...noteLine(runsOut));                 // une légende n'a pas de notes : elles passent dessous
+      return;
+    }
     const numPr = kid(pPr, 'numPr');
     const numId = numPr ? wval(kid(numPr, 'numId')) : null;
     const head = st.title ? 0 : st.head;                 // 0 : le titre de l'ouvrage (voir bookTitle)
     if (head !== undefined && text.trim()) {
       closeList();
-      content.push(withContent({ type: 'heading', attrs: { level: head, id: null, align: null } }, runsOut.filter(x => x.type === 'text').map(x => {
-        const marks = (x.marks || []).filter(m => m.type !== 'strong' && m.type !== 'size' && m.type !== 'font' && m.type !== 'color');     // un titre a déjà son style
+      content.push(withContent({ type: 'heading', attrs: { level: head, id: null, align: null } }, forHead(runsOut).map(x => {
+        if (x.type !== 'text') return x;
+        const marks = (x.marks || []).filter(m => !/^(strong|size|font|color|smallcaps)$/.test(m.type));     // un titre a déjà son style
         return txt(x.text, marks);
       })));
     } else if (numId && numId !== '0' && text.trim()) {
@@ -1912,6 +2186,7 @@ export async function fromDocx(buffer) {
         const left = num(kid(pPr, 'ind'), 'left') || num(kid(pPr, 'ind'), 'start');
         const ind = Math.round(left / tw(INDENT));
         if (ind > 0) b.attrs.ind = Math.min(MAX_IND, ind);
+        if (left === num(kid(pPr, 'ind'), 'hanging')) hung.add(b);
         content.push(b);
       }
     }
@@ -1981,14 +2256,43 @@ export async function fromDocx(buffer) {
         closeList();
         const t = table(c);
         if (t) content.push(t);
-      } else if (c.localName === 'sdt') { const sc = kid(c, 'sdtContent'); if (sc) walk(sc); }
-      else if (c.localName === 'customXml' || c.localName === 'ins') walk(c);
+      } else if (c.localName === 'sdt') {
+        const from = content.length;
+        walk(kid(c, 'sdtContent'));
+        if (MENDELEY_BIBL.test(tagOf(c))) markBib({ paras: content.slice(from).filter(b => b.type === 'paragraph') });
+      } else if (c.localName === 'customXml' || c.localName === 'ins' || c.localName === 'moveTo') walk(c);
     }
   };
   walk(body);
   // Un saut de page en toute fin ne sert à rien
   while (content.length && content[content.length - 1].type === 'page_break') content.pop();
-  return { content: bookTitle(content), lost, images: [...used] };
+  return { content: bookTitle(content), lost, images: [...used], zotero };
+}
+
+/** Le style et la langue des citations, lus dans docProps/custom.xml (réglages de Zotero, ou de Mendeley Desktop), ou null. */
+function zoteroPrefs(doc) {
+  if (!doc) return null;
+  const parts = [];
+  let mendeley = '';
+  for (const p of doc.getElementsByTagName('*')) {
+    const name = p.localName === 'property' ? p.getAttribute('name') || '' : '';
+    const m = /^ZOTERO_PREF_(\d+)$/.exec(name);
+    if (m) parts[Number(m[1]) - 1] = p.textContent;
+    else if (name === 'Mendeley Citation Style_1' && /^https?:\/\/www\.zotero\.org\/styles\/\S+$/.test(p.textContent)) mendeley = p.textContent;
+  }
+  const data = parts.join('');
+  if (!data && mendeley) return { style: mendeley, locale: '', noteType: 0 };
+  if (data.startsWith('{')) {          // Zotero sait aussi les écrire en JSON (data-version 4)
+    try {
+      const j = JSON.parse(data);
+      return j.style ? { style: j.style.styleID || '', locale: j.style.locale || '', noteType: Number(j.prefs && j.prefs.noteType) || 0 } : null;
+    } catch { return null; }
+  }
+  if (!data.startsWith('<')) return null;
+  const x = new globalThis.DOMParser().parseFromString(data, 'application/xml');
+  const style = x.getElementsByTagName('style')[0];
+  const note = [...x.getElementsByTagName('pref')].find(p => p.getAttribute('name') === 'noteType');
+  return style ? { style: style.getAttribute('id') || '', locale: style.getAttribute('locale') || '', noteType: Number(note && note.getAttribute('value')) || 0 } : null;
 }
 
 /**
@@ -2038,7 +2342,8 @@ function relevel(content, top) {
 
 /**
  * Tout le texte importé dans un seul chapitre : { title, doc }. S'il s'ouvre par un titre seul de son niveau,
- * c'est le titre du chapitre (rendu à part) ; les autres titres descendent d'un cran.
+ * c'est le titre du chapitre (rendu à part) ; les autres titres descendent d'un cran. Le titre d'un chapitre n'a pas de
+ * notes : celles qu'il portait dans le fichier ouvrent son texte.
  */
 export function asChapter(content) {
   const levels = levelsOf(content);
@@ -2048,7 +2353,7 @@ export function asChapter(content) {
   const firstIdx = content.findIndex(b => b.type !== 'page_break');
   const first = content[firstIdx];
   if (tops.length === 1 && first === tops[0] && levels.length >= 1 && content.length > 1) {
-    const rest = content.filter((_, i) => i !== firstIdx);
+    const rest = [...noteLine(first.content), ...content.filter((_, i) => i !== firstIdx)];
     return { title: headText(first).slice(0, 300), doc: cleanDoc({ content: relevel(rest, levels[1] || top + 1) }) };
   }
   return { title: '', doc: cleanDoc({ content: relevel(content, top) }) };
@@ -2069,12 +2374,17 @@ export function asChapters(content) {
   if (!levels.length || count < 2) return [asChapter(content)];
   const out = [];
   let cur = { title: '', blocks: [] };
+  let above = [];                // ce que portait un titre qui n'entre pas dans le texte : ses notes ouvrent ce qui suit
   for (const b of content) {
-    if (b.type === 'heading' && b.attrs.level < cutAt) continue;                 // le titre de l'ouvrage
-    if (b.type === 'heading' && b.attrs.level === cutAt) {
+    const cut = b.type === 'heading' && b.attrs.level <= cutAt;
+    if (cut) above.push(...(b.content || []));
+    if (cut && b.attrs.level < cutAt) continue;                 // le titre de l'ouvrage
+    if (cut) {
       if (cur.title || cur.blocks.some(x => x.type !== 'page_break')) out.push(cur);
       cur = { title: headText(b).slice(0, 300), blocks: [] };
-    } else cur.blocks.push(b);
+    }
+    cur.blocks.push(...noteLine(above.splice(0)));
+    if (!cut) cur.blocks.push(b);
   }
   out.push(cur);
   return out.map(c => {

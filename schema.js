@@ -1,7 +1,8 @@
 /* ============================================================
    LE TEXTE DANS L'ÉDITEUR — ce qu'il peut contenir et les commandes qui le changent (write.js, toolbar.js)
-   Le schéma est celui de ProseMirror, sur le même arbre que paper.js. Les tableaux ont leur module (tables.js), les
-   images aussi (figures.js), ce qui est collé passe d'abord par paste.js.
+   Le schéma est celui de ProseMirror, sur le même arbre que paper.js, sauf les citations : du texte marqué dans un texte
+   enregistré, un seul bloc ici (cites.js). Les tableaux ont leur module (tables.js), les images aussi (figures.js), ce
+   qui est collé passe d'abord par paste.js.
 
    Ce qui vient d'ailleurs par le presse-papiers n'apporte ni police ni taille : le texte prend celles de la page. Seuls
    les attributs data-… que l'éditeur écrit lui-même (ou que paste.js pose) sont relus.
@@ -13,6 +14,7 @@ import {
 import * as P from './paper.js';
 import { tableNodes } from './tables.js';
 import { figureNode } from './figures.js';
+import { citeNode, citeMark, citesToNodes } from './cites.js';
 
 const NBSP = '\u00A0';
 const ID_RE = /^[A-Za-z0-9_-]{1,60}$/;
@@ -23,9 +25,9 @@ const ID_RE = /^[A-Za-z0-9_-]{1,60}$/;
 /** Centré ou à droite : repris d'où qu'il vienne. À gauche ou justifié : seulement si c'est un choix fait ici (data-a). */
 const alignOf = dom => { const a = dom.style ? dom.style.textAlign : ''; const own = dom.dataset ? dom.dataset.a : ''; return own === 'left' || own === 'justify' ? own : a === 'center' || a === 'right' ? a : null; };
 const indOf = dom => Math.max(0, Math.min(P.MAX_IND, Math.round(Number(dom.dataset && dom.dataset.i)) || 0));
-const blockDom = ({ align, ind }) => {
+const blockDom = ({ align, ind, bib }) => {
   const css = [align && `text-align:${align}`, ind && `margin-left:min(${P.INDENT * ind}pt,${8 * ind}%)`].filter(Boolean).join(';');
-  return { ...(css ? { style: css } : {}), ...(align === 'left' || align === 'justify' ? { 'data-a': align } : {}), ...(ind ? { 'data-i': ind } : {}) };
+  return { ...(css ? { style: css } : {}), ...(align === 'left' || align === 'justify' ? { 'data-a': align } : {}), ...(ind ? { 'data-i': ind } : {}), ...(bib ? { class: 'bib', 'data-bib': 1 } : {}) };
 };
 const spanMark = (key, attr, ok, css) => ({
   attrs: { [attr]: {} },
@@ -38,9 +40,10 @@ export const schema = new Schema({
     doc: { content: '(block | table | figure)+' },
     ...tableNodes,
     ...figureNode,
+    ...citeNode,
     paragraph: {
-      content: 'inline*', group: 'block', attrs: { align: { default: null }, ind: { default: 0 } },
-      parseDOM: [{ tag: 'p', getAttrs: dom => ({ align: alignOf(dom), ind: indOf(dom) }) }],
+      content: 'inline*', group: 'block', attrs: { align: { default: null }, ind: { default: 0 }, bib: { default: false } },      // bib : une entrée de la bibliographie automatique
+      parseDOM: [{ tag: 'p', getAttrs: dom => ({ align: alignOf(dom), ind: indOf(dom), bib: !!(dom.dataset && dom.dataset.bib) }) }],
       toDOM: n => ['p', blockDom(n.attrs), 0],
     },
     heading: {
@@ -66,7 +69,7 @@ export const schema = new Schema({
     page_break: { group: 'block', parseDOM: [{ tag: 'div.wr-pb' }], toDOM: () => ['div', { class: 'wr-pb' }, ['span', 'Saut de page']] },
     text: { group: 'inline' },
     hard_break: { inline: true, group: 'inline', selectable: false, parseDOM: [{ tag: 'br' }], toDOM: () => ['br'] },
-    footnote: { group: 'inline', content: 'text*', inline: true, atom: true, parseDOM: [{ tag: 'span.wr-fn' }], toDOM: () => ['span', { class: 'wr-fn' }, 0] },
+    footnote: { group: 'inline', content: '(text | citation)*', inline: true, atom: true, parseDOM: [{ tag: 'span.wr-fn' }], toDOM: () => ['span', { class: 'wr-fn' }, 0] },
   },
   marks: {
     link: {
@@ -96,6 +99,9 @@ export const schema = new Schema({
       parseDOM: [{ tag: 'mark', getAttrs: dom => ({ color: P.HILITES.some(h => h[0] && h[0] === dom.dataset.hl) ? dom.dataset.hl : null }) }],
       toDOM: m => ['mark', m.attrs.color ? { 'data-hl': m.attrs.color, style: `background:#${P.HILITES.find(h => h[0] === m.attrs.color)[2]}` } : {}, 0],
     },
+    // Demandées par des styles de citation ; de l'extérieur, le presse-papiers n'en apporte pas
+    smallcaps: { parseDOM: [{ tag: 'span[data-sc]' }], toDOM: () => ['span', { 'data-sc': 1, style: 'font-variant:small-caps' }, 0] },
+    ...citeMark,
   },
 });
 export const N = schema.nodes;
@@ -103,7 +109,9 @@ export const M = schema.marks;
 
 /** Un texte enregistré → un document de l'éditeur (jamais d'erreur : au pire, une page blanche). */
 export function toNode(json) {
-  try { return schema.nodeFromJSON(P.cleanDoc(json)); } catch (e) { console.warn('Écrire : texte illisible', e); return schema.nodeFromJSON(P.emptyDoc()); }
+  const doc = P.cleanDoc(json);
+  try { return schema.nodeFromJSON(citesToNodes(doc)); } catch (e) { console.warn('Écrire : citations illisibles', e); }
+  try { return schema.nodeFromJSON(doc); } catch (e) { console.warn('Écrire : texte illisible', e); return schema.nodeFromJSON(P.emptyDoc()); }
 }
 
 /* ------------------------------------------------------------
@@ -145,7 +153,7 @@ export function alignAt(state, base) {
 
 /** La police et la taille qu'a ce texte sans rien de réglé à la main ; S : la feuille (paper.sheetOf). */
 function plainFace($pos, S) {
-  const { parent } = $pos;
+  const parent = $pos.parent.type === N.citation ? $pos.node(-1) : $pos.parent;
   const z = parent.type === N.heading ? S['h' + parent.attrs.level].z : parent.type === N.figure ? S.caption.z : parent.type === N.footnote ? S.note.z
     : inTable($pos) ? S.cell.z : ancestor($pos, N.blockquote) ? S.quote.z : S.body.z;
   return { font: S.font, size: z };
@@ -156,7 +164,7 @@ const faceIn = (marks, what) => { const m = M[what].isInSet(marks); return m ? m
 /** La police ('font') ou la taille ('size') là où l'on est ; '' quand la sélection en mélange plusieurs. */
 export function faceAt(state, what, S) {
   const { $from, empty, ranges } = state.selection;
-  if (empty || state.selection instanceof NodeSelection) return ($from.parent.isTextblock && faceIn(state.storedMarks || $from.marks(), what)) || plainFace($from, S)[what];
+  if (empty || (state.selection instanceof NodeSelection && state.selection.node.type !== N.citation)) return ($from.parent.isTextblock && faceIn(state.storedMarks || $from.marks(), what)) || plainFace($from, S)[what];
   let seen = null;
   let mixed = false;
   for (const r of ranges) {
@@ -178,14 +186,14 @@ function runAt(state, type) {
   if (!empty || !$from.parent.isTextblock) return null;
   const mark = type.isInSet($from.marks());
   if (!mark) return null;
-  const { parent } = $from;
-  const start = $from.start();
-  const has = offset => { const n = parent.nodeAt(offset); return !!n && mark.isInSet(n.marks); };
-  let a = $from.parentOffset;
-  let b = a;
-  while (a > 0 && has(a - 1)) a--;
-  while (b < parent.content.size && has(b)) b++;
-  return { from: start + a, to: start + b, mark };
+  const runs = [];              // les morceaux qui la portent et se suivent ; une note ou une citation y est tout entière ou pas du tout
+  $from.parent.forEach((n, a) => {
+    if (!mark.isInSet(n.marks)) return;
+    const last = runs[runs.length - 1];
+    if (last && last.b === a) last.b += n.nodeSize; else runs.push({ a, b: a + n.nodeSize });
+  });
+  const run = runs.find(({ a, b }) => a <= $from.parentOffset && $from.parentOffset <= b);
+  return run ? { from: $from.start() + run.a, to: $from.start() + run.b, mark } : null;
 }
 
 /** Le lien sous le curseur ou dans la sélection : { from, to, href } ou null. */
@@ -300,7 +308,7 @@ export const setFace = (what, value, S) => (state, dispatch) => {
   if (empty) { if (plainFace($from, S)[what] === value) tr.removeStoredMark(M[what]); else tr.addStoredMark(mark); }
   else for (const r of ranges) {
     state.doc.nodesBetween(r.$from.pos, r.$to.pos, (n, pos) => {
-      if (!n.isText) return n.type !== N.footnote;
+      if (!n.isText && n.type !== N.citation) return n.type !== N.footnote;
       const a = Math.max(r.$from.pos, pos);
       const b = Math.min(r.$to.pos, pos + n.nodeSize);
       tr.removeMark(a, b, M[what]);
@@ -331,11 +339,21 @@ export const setMark = (type, attrs) => (state, dispatch) => {
   return true;
 };
 
-/** Le texte redevient ordinaire : ni gras, ni couleur, ni alignement, ni retrait. Les liens et les notes restent. */
+/* Ce qu'un style de citation met lui-même en forme : dans une citation, ce n'est pas à effacer. */
+const OF_STYLE = [M.em, M.strong, M.underline, M.sup, M.sub, M.smallcaps];
+/** Le texte redevient ordinaire : ni gras, ni couleur, ni alignement, ni retrait. Les liens, les notes et les citations restent. */
 export function clearFormat(state, dispatch) {
   const tr = state.tr;
   eachBlock(tr, (node, pos) => { for (const [k, v] of [['align', null], ['ind', 0]]) if (k in node.attrs && node.attrs[k] !== v) tr.setNodeAttribute(pos, k, v); });
-  for (const r of state.selection.ranges) for (const m of Object.values(M)) if (m !== M.link) tr.removeMark(r.$from.pos, r.$to.pos, m);
+  for (const { $from, $to } of state.selection.empty ? [] : state.selection.ranges) {
+    state.doc.nodesBetween($from.pos, $to.pos, (n, pos, parent) => {
+      for (const { type } of n.marks) {
+        if (type === M.link || type === M.cite || (parent.type === N.citation && OF_STYLE.includes(type))) continue;
+        if (n.type === N.footnote) tr.removeNodeMark(pos, type);        // ses mots, un par un : une citation peut s'y trouver
+        else tr.removeMark(Math.max($from.pos, pos), Math.min($to.pos, pos + n.nodeSize), type);
+      }
+    });
+  }
   if (state.selection.empty) tr.setStoredMarks([]);        // rien de sélectionné : c'est la suite de la frappe qui redevient ordinaire
   if (dispatch) dispatch(tr);
   return true;
@@ -371,27 +389,51 @@ export const AUTO = 'jdb-auto';
 const around = (rule, f) => { const { handler } = rule; rule.handler = (...a) => f(() => handler(...a)); return rule; };
 const apart = rule => around(rule, run => { const tr = run(); return tr && closeHistory(tr.setMeta(AUTO, true)); });
 const onlyIf = (ok, rule) => around(rule, run => (ok() ? run() : null));
+/** Du texte d'un seul tenant : ce passage ne franchit le bord d'aucune citation, d'aucune note (l'écraser les ouvrirait). */
+export function onePiece(doc, from, to) {
+  let ok = doc.resolve(from).sameParent(doc.resolve(to));
+  if (ok) doc.nodesBetween(from, to, (n, pos) => { if (pos >= from && n.isInline && !n.isLeaf) ok = false; });
+  return ok;
+}
+/**
+ * Une correction ne franchit pas non plus ces bords. Mais une sélection que la frappe remplace peut contenir une note ou une
+ * citation entières, ou aller d'un paragraphe à l'autre : seuls comptent ce qui est corrigé avant elle, et ses deux bouts.
+ */
+const inOnePiece = rule => {
+  const { handler } = rule;
+  rule.handler = (state, m, start, end) => {
+    const { doc, selection: s } = state;
+    const from = s.empty ? end : Math.max(start, Math.min(end, s.from));
+    const outside = pos => { const $p = doc.resolve(pos); return !$p.depth || !$p.parent.isInline; };
+    return onePiece(doc, start, end) || (onePiece(doc, start, from) && outside(from) && outside(end)) ? handler(state, m, start, end) : null;
+  };
+  return rule;
+};
 /**
  * Les corrections pendant la frappe. inline : dans une note, rien qui touche au paragraphe.
  * dash() : ce que devient « - » en début de ligne, 'puce', 'replique' (un roman : tiret de dialogue) ou '' (il reste un tiret).
  */
-export function typoRules(french, { inline = false, dash = () => 'puce' } = {}) {
+export const typoRules = (french, opts) => rulesFor(french, opts).map(inOnePiece);
+function rulesFor(french, { inline = false, dash = () => 'puce' } = {}) {
   const blocks = inline ? [] : [
     textblockTypeInputRule(/^(#{1,3})\s$/, N.heading, m => ({ level: m[1].length })),
     wrappingInputRule(/^\s*>\s$/, N.blockquote),
     onlyIf(() => dash() === 'puce', wrappingInputRule(/^\s*-\s$/, N.bullet_list)),
     wrappingInputRule(/^\s*[+*]\s$/, N.bullet_list),
     wrappingInputRule(/^(\d+)[.)]\s$/, N.ordered_list, m => ({ order: Number(m[1]) }), (m, node) => node.childCount + node.attrs.order === Number(m[1])),
-    new InputRule(/^\*\*\*$/, (state, m, start) => {
+    new InputRule(/^\*\*\*$/, (state, m, start, end) => {
       const $s = state.doc.resolve(start);
-      if ($s.depth !== 1 || $s.parent.type !== N.paragraph) return null;
-      const tr = state.tr.replaceWith($s.before(), $s.after(), [N.scene_break.create(), N.paragraph.create()]);
+      const $e = state.doc.resolve(end);
+      if ($s.depth !== 1 || $s.parent.type !== N.paragraph || !$s.sameParent($e)) return null;
+      // Tapé devant un paragraphe déjà écrit : celui-ci passe dessous, tel quel
+      const below = N.paragraph.create($s.parent.attrs, $s.parent.content.cut($e.parentOffset));
+      const tr = state.tr.replaceWith($s.before(), $s.after(), [N.scene_break.create(), below]);
       return tr.setSelection(TextSelection.create(tr.doc, $s.before() + 2));
     }),
   ].map(apart);
   const rules = blocks.concat([onlyIf(() => dash() === 'replique', new InputRule(/^\s*-\s$/, '—' + NBSP)), new InputRule(/\.\.\.$/, '…'), new InputRule(/--$/, '—')]);
   if (!french) return rules;
-  const charBefore = (state, pos) => { const $p = state.doc.resolve(pos); return $p.parentOffset > 0 ? $p.parent.textBetween($p.parentOffset - 1, $p.parentOffset, null, '\ufffc') : ''; };
+  const charBefore = (state, pos) => { const n = state.doc.resolve(pos).nodeBefore; return n ? (n.isText ? n.text.slice(-1) : '\ufffc') : ''; };
   return rules.concat([
     // Guillemets : « ouvrant » après un blanc ou en début de ligne, fermant sinon ; l'espace insécable vient avec
     new InputRule(/"$/, (state, m, start, end) => {
