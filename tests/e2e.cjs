@@ -13475,6 +13475,80 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  for (const [width, height, kb] of [[390, 844, 335], [360, 640, 260]]) await test(`Formulaires de la page au téléphone, clavier ouvert (${width} × ${height}) : le champ et son bouton se voient ensemble`, async () => {
+    const both = async (page, field, button) => {
+      await board(page);
+      await page.waitForTimeout(450);
+      for (const sel of [field, button]) {
+        const b = await page.$eval(sel, el => {
+          const r = el.getBoundingClientRect();
+          return { top: r.top, bottom: r.bottom, clear: [r.top + 3, r.bottom - 3].every(y => { const x = document.elementFromPoint(r.left + r.width / 2, y); return x === el || el.contains(x); }) };
+        });
+        assert.ok(b.top >= 0 && b.bottom <= height - kb + 0.5 && b.clear, `${sel} : ${JSON.stringify(b)}`);
+      }
+    };
+    // 1. Créer un compte : le mot de passe, le bouton, et l'erreur juste au-dessus de lui
+    const guest = await newPage(browser, { viewport: { width, height }, touch: true });
+    await withBoard(guest.page, kb);
+    await guest.page.goto(BASE);
+    await guest.page.waitForSelector('#authScreen:not(.hidden)');
+    await guest.page.evaluate(() => window.switchAuthTab('signup'));
+    await guest.page.fill('#authEmail', 'lea@example.com');
+    await guest.page.tap('#authPassword');
+    await both(guest.page, '#authPassword', '#authSubmitBtn');
+    await guest.page.keyboard.type('123');
+    await guest.page.keyboard.press('Enter');
+    await guest.page.waitForSelector('#authError.show');
+    const [said, go] = [await boxOf(guest.page, '#authError'), await boxOf(guest.page, '#authSubmitBtn')];
+    assert.ok(said.top >= 0 && said.bottom <= go.top && go.bottom <= height - kb, JSON.stringify([said, go]));
+    assert.deepEqual(guest.page._errors, []);
+    await guest.ctx.close();
+
+    // 2. L'agenda : corriger un jour, poser un rendez-vous tout en bas de la page, sans refermer le clavier
+    const uid = 'u_kbg';
+    const doc = clone(V1_DOC);
+    Object.assign(doc, { version: 2, workType: 'memoire', trackedSince: addDays(TODAY, -20), activity: { [addDays(TODAY, -1)]: 2 } });
+    const { ctx, page } = await newPage(browser, { viewport: { width, height }, touch: true, user: { uid, email: 'champ@example.com' }, store: { [`users/${uid}/thesis/main`]: doc } });
+    await withBoard(page, kb);
+    await page.goto(BASE);
+    await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card');
+    const room = () => page.$eval('.app-main', el => getComputedStyle(el).paddingBottom);
+    const before = await room();
+    await openAgenda(page, addDays(TODAY, -1));
+    await page.tap('#agDay >> text=Corriger');
+    await both(page, '#agPages', '#agDay .ag-edit [type="submit"]');
+    await page.fill('#agPages', '3');
+    await page.tap('#agDay .ag-edit [type="submit"]');
+    await page.waitForFunction(() => /3\sp\./.test(document.getElementById('agDay').textContent));
+    await board(page, false);
+    await page.tap('#agTools >> text=Rendez-vous');
+    await both(page, '#agDateName', '#agTools [type="submit"]');
+    await page.fill('#agDateName', 'Point avec la direction');
+    await page.fill('#agDateDay', addDays(TODAY, 1));
+    await page.tap('#agTools [type="submit"]');
+    await page.waitForFunction(() => /Point avec la direction/.test(document.getElementById('agDay').textContent));
+    await board(page, false);
+    assert.equal(await room(), before, 'clavier fermé : la page reprend sa hauteur');
+
+    // 3. Les petits mots qui se touchent répondent sur une quarantaine de pixels de haut
+    await page.tap('.tabbar [data-view="these"]');
+    await page.waitForSelector('#viewThese:not(.hidden)');
+    for (const sel of ['#sTotalBtn', '#paceHowBtn', '#tdCap']) {
+      const tall = await page.$eval(sel, el => {
+        el.scrollIntoView({ block: 'center' });
+        const r = el.getBoundingClientRect();
+        const mine = y => { const x = document.elementFromPoint(r.left + r.width / 2, y); return x === el || el.contains(x); };
+        let [a, b] = [r.top + r.height / 2, r.top + r.height / 2];
+        while (mine(a - 1) && a > r.top - 30) a--;
+        while (mine(b + 1) && b < r.bottom + 30) b++;
+        return b - a;
+      });
+      assert.ok(tall >= 36, `${sel} : ${Math.round(tall)} px`);
+    }
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Promo au téléphone, clavier ouvert : « Publier » et la réponse restent visibles, un seul message à la fois', async () => {
     const { store } = feedStore();
     const uid = 'u_kbp';

@@ -170,7 +170,7 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 600; letter-spacing: -.005e
 .form-label .opt, .opt { font-weight: 400; color: var(--ink-3); }
 .form-control { width: 100%; padding: 9px 12px; background: var(--card); border: 1px solid var(--line-2); border-radius: 7px; font-size: var(--f); line-height: 1.4; color: var(--ink); }
 .form-control:focus { outline: 2px solid var(--teal-600); outline-offset: -1px; border-color: var(--teal-600); }
-.form-control::placeholder { color: var(--ink-3); opacity: .85; }
+.form-control::placeholder { color: var(--ink-3); opacity: 1; }
 textarea.form-control { resize: vertical; min-height: 64px; line-height: 1.45; }
 select.form-control, .docx-settings select, .dx-map select, .wr-style {
   appearance: none; -webkit-appearance: none;
@@ -269,7 +269,7 @@ select.form-control, .docx-settings select, .dx-map select, .wr-style {
 .pw-box .form-control { padding-right: 88px; }
 .pw-eye { position: absolute; inset: 1px 1px 1px auto; padding: 0 13px; border: none; background: transparent; font-size: var(--f-sm); font-weight: 600; color: var(--ink-2); }
 .pw-eye:hover { color: var(--ink); text-decoration: underline; }
-.auth-error { display: none; margin-top: 14px; padding: 10px 13px; border-radius: var(--r); background: var(--bord-bg); color: var(--bord); font-weight: 600; }
+.auth-error { display: none; margin: 0 0 14px; padding: 10px 13px; border-radius: var(--r); background: var(--bord-bg); color: var(--bord); font-weight: 600; }
 .auth-error.show { display: block; }
 .auth-error.auth-success { background: var(--green-bg); color: var(--green); }
 .email-suggest { margin-top: 6px; font-size: var(--f-sm); color: var(--ink-2); }
@@ -1439,6 +1439,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 html.kb .modal-overlay { top: var(--vv-top, 0px); bottom: auto; height: var(--vv-h, 100%); }
 html.kb .modal-overlay .modal { max-height: 100%; }
 html.kb :is(.tabbar, #iosInstallBanner) { display: none; }
+html.kb :is(.app-main, #authScreen) { padding-bottom: calc(var(--kb-room, 0px) + 40px); }
 /* On écrit aux autres depuis un téléphone : le salon se réduit à une ligne, le temps qui reste et où l'on en est */
 html.kb .tk-room { display: flex; align-items: baseline; gap: 10px; padding: 0 16px 10px; }
 html.kb .tk-room :is(.df-ring, .sl-sub, .df-acts, .df-link) { display: none; }
@@ -2121,6 +2122,19 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
 @media (max-width: 380px) {
   .hero-figure { font-size: 2.6rem; }
   .fact { grid-template-columns: 88px minmax(0, 1fr) auto; column-gap: 10px; }
+}
+/* Au doigt : ce qui se touche répond sur une quarantaine de pixels de haut, sans changer ce que l'on voit */
+@media (pointer: coarse) {
+  :is(.num-edit, .lk-btn, .je-del, .ch-badge, .seg-btn, .btn-sm, .fn-more, .df-link), :is(.pm-adv, .docx-tips, .gdoc-how, .sl-more) > summary { position: relative; }
+  :is(.num-edit, .lk-btn, .je-del, .ch-badge, .seg-btn, .btn-sm, .modal-x, .fn-more, .df-link)::after, :is(.pm-adv, .docx-tips, .gdoc-how, .sl-more) > summary::after { content: ''; position: absolute; inset: -5px 0; }
+  :is(.link-btn, .linklike, .lk-btn, .num-edit)::after { inset: -10px -4px; }
+  :is(.pm-adv, .docx-tips, .gdoc-how, .sl-more) > summary::after { inset: -7px 0; }
+  .ch-badge::after { inset: -9px -4px; }
+  .je-del::after { inset: -7px; }
+  .modal-x::after { inset: -4px; }
+  .pe-d .link-btn::after, :is(.pe-review, .pe-more) .link-btn::after { inset: 0; }      /* déjà hauts */
+  .today-cap { margin: -9px 0; padding: 10px 0; }
+  .check-row { margin: 0; padding: 9px 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: .001ms !important; transition-duration: .001ms !important; }

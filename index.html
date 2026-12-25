@@ -223,7 +223,7 @@
         <p><b>On vous attend pour écrire.</b> Chacun chez soi, chacun son texte, sur le même chrono. Connectez-vous ou créez votre compte, c'est gratuit : le salon s'ouvre juste après.</p>
       </section>
 
-      <div class="auth-card">
+      <div class="auth-card" data-form>
         <div class="auth-tabs" role="tablist">
           <button class="auth-tab"        id="tabSignin" onclick="switchAuthTab('signin')">Se connecter</button>
           <button class="auth-tab active" id="tabSignup" onclick="switchAuthTab('signup')">Créer un compte</button>
@@ -253,7 +253,9 @@
           <button type="button" class="link-btn forgot-link" onclick="handleForgotPassword()">Mot de passe oublié&nbsp;?</button>
         </div>
 
-        <button class="btn btn-primary btn-lg btn-block" id="authSubmitBtn" onclick="handleAuthSubmit()">Créer mon compte</button>
+        <div class="auth-error" id="authError" role="alert"></div>
+
+        <button class="btn btn-primary btn-lg btn-block" id="authSubmitBtn" data-go onclick="handleAuthSubmit()">Créer mon compte</button>
 
         <div class="auth-separator">ou</div>
 
@@ -266,8 +268,6 @@
           </svg>
           Continuer avec Google
         </button>
-
-        <div class="auth-error" id="authError" role="alert"></div>
       </div>
 
       <p class="auth-free">Vos textes et vos pages restent privés. <span class="nw"><button type="button" class="link-btn" onclick="openPrivacy()">Confidentialité</button> · <button type="button" class="link-btn" onclick="openLegal()">Mentions légales</button></span></p>

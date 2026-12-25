@@ -90,7 +90,7 @@ On passe de l'une à l'autre là où l'on en a besoin : un chapitre du plan ouvr
 | `methodes.js` | Les méthodes d'écriture : les textes, les sources, et la fenêtre qui les montre (données pures et testées) |
 | `projets.js` | Plusieurs écrits dans le même compte : où chacun se range (pur et testé), les onglets du tableau de bord, la fenêtre « Mes projets » |
 | `defis.js` | En tête de la page « Agenda » : le chrono, le défi du jour, la semaine, les réglages |
-| `ecran.js` | La partie de l'écran que le clavier du téléphone laisse visible : l'éditeur, les fenêtres et les champs s'y tiennent |
+| `ecran.js` | La partie de l'écran que le clavier du téléphone laisse visible : l'éditeur, les fenêtres et les champs s'y tiennent, un petit formulaire avec son bouton |
 | `chrono.js` | Les calculs du chrono et du défi quotidien : temps écrit, pauses, jours réussis, séries (pur et testé) |
 | `rendu.js` | La fenêtre « Finir à temps » : la date du rendu, le temps pour relire, les jours d'écriture, et les pages par jour que cela donne (le calcul est dans `core.js`) |
 | `agenda.js` | Le calendrier de la page « Agenda » : le mois et ses totaux, le jour choisi, les séances, les rendez-vous, les pauses, les notes, l'envoi vers Google Agenda ou le téléphone |

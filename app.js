@@ -84,7 +84,7 @@ import {
   createProjects, FIRST, MAX_PROJECTS, MAX_BYTES, PROJECT_FIELDS, projectIds, lastOpen, openRaw, closeRaw, joinRaw, overlay, fieldPaths,
   isBlank, blankPlan, totalsOf, projectNames, elsewhereOf,
 } from './projets.js';
-import { watchScreen } from './ecran.js';
+import { watchScreen, keepField } from './ecran.js';
 import { packChrono, cleanDaily, cleanChrono, daysOf, secondsOn, goalOf } from './chrono.js';
 import { parseDocumentFile, parsePasted, analyzePdf, parseProjectFiles } from './docx.js';
 import { parseLink, gdocKey, dispositionName, shortHash } from './links.js';
@@ -905,6 +905,7 @@ function showAuthError(msg) {
   el.textContent = msg;
   el.classList.remove('auth-success');
   el.classList.add('show');
+  keepField();                     // validé au clavier : l'erreur se lit sans le refermer
 }
 function showAuthSuccess(msg) {
   const el = document.getElementById('authError');

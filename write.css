@@ -46,6 +46,7 @@ body.wr-open #viewWrite { max-width: 1040px; }
 button.lib-open:hover .lib-t { text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 4px; }
 .lib-m { display: block; margin-top: 2px; font-size: var(--f-sm); font-variant-numeric: tabular-nums; color: var(--ink-3); }
 .lib-row.none .lib-t { font-weight: 500; }
+@media (pointer: coarse) { .lib-row .wr-btn { position: relative; } .lib-row .wr-btn::after { content: ''; position: absolute; inset: -6px -4px; } }
 .lib-v { flex: none; white-space: nowrap; }
 .lib-new button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 14px 18px; border: none; border-top: 1px solid var(--line); border-radius: 0 0 var(--r) var(--r); background: none; font-size: var(--f); color: var(--ink-3); text-align: left; }
 .lib-new button:hover { color: var(--ink); }
