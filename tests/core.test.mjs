@@ -3996,6 +3996,26 @@ console.log('methodes.js : méthodes d\'écriture OK');
   assert.deepEqual(s.journal[MO].map(e => [e.s, e.p, e.n]), [['b', 1, ''], ['a', 3, '']]);
   assert.deepEqual(C.partsOn(s, MO), [{ s: 'a', p: 3 }, { s: 'b', p: 1 }], 'la dernière touchée d\'abord');
   assert.equal(C.looseOn(s, MO), 0);
+
+  // Qui note à la main, qui écrit dans l'éditeur : la plupart des trois derniers jours écrits, sans compter aujourd'hui
+  {
+    const h = fresh();
+    const typed = (k, p) => { h.activity[k] = p; (h.time = h.time || {})[k] = [{ a: '09:00', b: '09:40' }]; };
+    assert.equal(C.notesByHand(h, TH), false, 'rien d\'écrit encore');
+    typed(TH, 1);
+    assert.equal(C.notesByHand(h, TH), false, 'aujourd\'hui ne dit rien des habitudes');
+    add(h, MO, 'a', 2);
+    assert.equal(C.notesByHand(h, TH), true);
+    typed(TU, 1.2);
+    assert.equal(C.notesByHand(h, TH), false, 'autant de l\'un que de l\'autre');
+    add(h, WE, 'a', 1);
+    h.time[WE] = [{ a: '09:00', b: '10:00' }];                 // une séance au chrono, puis des pages notées : c'est noté à la main
+    assert.equal(C.notesByHand(h, TH), true);
+    typed(TH, 0.6);
+    assert.equal(C.notesByHand(h, '2026-12-25'), false, 'mardi et jeudi dans l\'éditeur, mercredi à la main');
+    const old = { ...fresh(), activity: { [MO]: 1, [TU]: 2 } };   // des jours d'avant la 6.5 : ni partie, ni temps
+    assert.equal(C.notesByHand(old, TH), true);
+  }
   // On ne retire pas plus que ce qui a été noté pour cette partie, et une saisie vidée s'en va
   assert.equal(C.notePart(s, MO, 'b', -2.5), -1);
   assert.deepEqual(s.journal[MO].map(e => [e.s, e.p]), [['a', 3]]);

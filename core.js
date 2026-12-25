@@ -455,6 +455,16 @@ export function partsOn(state, k) {
   return [...out].map(([s, p]) => ({ s, p }));
 }
 
+/**
+ * Les pages de ces derniers jours ont-elles été notées à la main plutôt qu'écrites dans l'éditeur ? On regarde les trois derniers
+ * jours où il y en a, sans aujourd'hui. Un jour venu de l'éditeur a son temps d'écriture, et des pages sans partie (partsOn).
+ */
+export function notesByHand(state, today) {
+  const days = Object.keys(state.activity || {}).filter(k => k < today && writtenOn(state, k) > 0).sort().slice(-3);
+  const hand = days.filter(k => !((state.time && state.time[k]) || []).length || partsOn(state, k).reduce((n, x) => n + x.p, 0) * 2 >= writtenOn(state, k));
+  return hand.length * 2 > days.length;
+}
+
 /** Pages de ce jour dont la partie n'est pas connue : notées avant la 6.5, ou venues d'un texte. */
 export function looseOn(state, k) {
   return Math.max(0, hundredth(writtenOn(state, k) - partsOn(state, k).reduce((n, x) => n + x.p, 0)));

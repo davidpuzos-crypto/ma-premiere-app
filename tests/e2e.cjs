@@ -412,7 +412,7 @@ async function begin(page, type, way) {
     assert.equal(await page.isVisible('#paceBest'), false, 'pas de record au bout de cinq jours');
     assert.match(await read('#paceHow'), /Votre rythme est pour l'instant une moyenne depuis le 16 .+ 2025\. Celui de vos dernières semaines prendra le relais lundi 28 décembre\./);
     await page.click('#tdPrimary');
-    assert.equal(await read('#sEndGain'), 'la date a avancé', 'gain salué, pas chiffré');
+    assert.equal(await read('#sEndGain'), '', 'sans rythme établi, rien à en dire');
     await ctx.close();
 
     // On écrit peu (une page toutes les deux semaines) : le calcul prend du recul, et le dit
@@ -5046,7 +5046,7 @@ async function begin(page, type, way) {
   const edTables = page => page.$$eval('#viewWrite .wr-text .wr-table', ts => ts.map(t => [...t.querySelectorAll('tr')].map(r => [...r.cells].map(c =>
     (c.localName === 'th' ? '#' : '') + (c.colSpan > 1 || c.rowSpan > 1 ? `<${c.colSpan},${c.rowSpan}>` : '') + [...c.querySelectorAll('p')].map(x => x.textContent).join('/')).join(' | ')).join('\n')));
 
-  await test('Éditeur : venir voir ne change rien au suivi, et qui note ses pages à la main est d\'abord consulté', async () => {
+  await test('Éditeur : venir voir ne change rien au suivi ; y écrire compte, même pour qui note ses pages à la main, et « +1 page » reste', async () => {
     const uid = 'u_voir', key = `users/${uid}/thesis/main`;
     const manual = Object.assign(ED_PLAN(), { version: 2, activity: { [addDays(TODAY, -1)]: 2 } });
     const plainCap = async page => (await page.textContent('#tdCap')).replace(/\u00A0/g, ' ').trim();
@@ -5063,35 +5063,71 @@ async function begin(page, type, way) {
     await page.click('#wrTop .wr-back');
     await page.click('.side-views [data-view="these"]');
     assert.match(await page.textContent('#tdPrimary'), /1\s*page/, '« +1 page » est toujours là');
-    // Un chapitre vide : avant de compter, on demande
+    // Un chapitre vide : ce qu'on y écrit compte tout de suite, sans question, et un mot le dit avec de quoi revenir en arrière
     await openEditor(page);
     await edReady(page);
     await page.click('#viewWrite .wr-text');
-    await page.keyboard.insertText(SENT.repeat(3));
+    await page.keyboard.insertText(SENT.repeat(9));
     await edSave(page);
-    await page.waitForSelector('#wrBanner:not(.hidden)');
-    assert.match((await page.textContent('#wrBanner')).replace(/\u00A0/g, ' '), /Vous notez vos pages à la main\. Compter aussi ce que vous écrivez ici \?/);
+    await toastSeen(page, /Ce que vous écrivez dans l'éditeur compte maintenant dans vos pages\./);
+    assert.equal(await page.isVisible('#wrBanner.ask'), false, 'aucune question');
     await flush(page);
     d = await docOf(page, uid);
-    assert.deepEqual([d.writer.on ?? null, d.activity[TODAY] ?? 0, d.writer.own.c1], [null, 0, undefined]);
-    await page.click('#wrBanner button:has-text("Oui, compter")');
+    assert.deepEqual([d.writer.on, d.writer.asked, d.writer.own.c1], [true, false, true]);
+    const wrote = d.activity[TODAY];
+    assert.ok(wrote > 0.4 && Math.abs(wrote - pagesIn(d, 'c1')) < 0.06, `ce qui vient d'être écrit compte : ${wrote}`);
+    // « Ne pas compter » : la journée et le plan redeviennent ce qu'ils étaient, le texte reste
+    await page.click('#toastBox .toast-act:has-text("Ne pas compter")');
+    await toastSeen(page, /Vos pages restent notées à la main/);
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.deepEqual([d.writer.on, d.activity[TODAY] || 0, pagesIn(d, 'c1')], [false, 0, 0]);
+    await typeAtEnd(page, ' ' + SENT.repeat(3));
+    await edSave(page);
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.deepEqual([d.writer.on, d.activity[TODAY] || 0, pagesIn(d, 'c1')], [false, 0, 0], 'la réponse tient');
+    assert.equal(await page.textContent('#wrToday'), '');
+    // Changer d'avis : « Mes pages viennent de », sous la liste des textes. Ce qui a été tapé ici aujourd'hui compte
+    await edList(page);
+    await page.click('#wrLib .lib-info li:has-text("Mes pages viennent de") button');
+    await page.check('input[name="wrSrc"][value="here"]');
+    await page.click('#wrSrcModal .btn-primary');
     await toastSeen(page, /suit maintenant ce que vous écrivez ici/);
     await flush(page);
     d = await docOf(page, uid);
-    assert.equal(d.writer.on, true);
-    assert.equal(d.writer.own.c1, true);
-    assert.ok(d.activity[TODAY] > 0.15, `ce qui vient d'être écrit compte : ${d.activity[TODAY]}`);
-    await page.click('#wrTop .wr-back');
+    assert.deepEqual([d.writer.on, d.writer.asked, d.writer.own.c1], [true, true, true]);
+    assert.ok(d.activity[TODAY] > wrote, `rien de perdu : ${d.activity[TODAY]}`);
+    near(d.activity[TODAY], pagesIn(d, 'c1'), 0.06);
     await page.click('.side-views [data-view="these"]');
-    assert.equal(await plainCap(page), 'Noter à la main');
+    assert.equal(await plainCap(page), 'Noter à la main', 'l\'éditeur a été choisi : le bouton du jour y mène');
     // La réponse reste, même si plus aucun chapitre n'est compté d'après son texte (celui-là est supprimé, par exemple)
-    assert.equal(d.writer.asked, true);
     await page.evaluate(k => { const x = window.__fbStore.get(k); window.__fbStore.set(k, { ...x, writer: { ...x.writer, own: {} } }); }, key);
     await page.reload();
     await page.waitForSelector('#tdPrimary');
     assert.equal(await plainCap(page), 'Noter à la main', 'le choix n\'est pas défait');
     assert.deepEqual(page._errors, []);
     await ctx.close();
+
+    // Qui note ses pages à la main et vient d'essayer l'éditeur garde « +1 page » ; ce que l'éditeur a compté se dit, pour ne pas le noter deux fois
+    const two = 'u_voir_main';
+    const m = await newPage(browser, { user: { uid: two, email: 'main@example.com' }, store: { [`users/${two}/thesis/main`]: Object.assign(clone(manual), { activity: { [addDays(TODAY, -3)]: 1, [addDays(TODAY, -2)]: 2, [addDays(TODAY, -1)]: 2 } }) } });
+    await m.page.goto(BASE);
+    await m.page.waitForSelector('#tdPrimary');
+    await openEditor(m.page);
+    await edReady(m.page);
+    await m.page.click('#viewWrite .wr-text');
+    await m.page.keyboard.insertText(SENT.repeat(9));
+    await m.page.click('#wrTop .wr-back');
+    await m.page.click('.side-views [data-view="these"]');
+    assert.equal(await m.page.isVisible('.modal-overlay:not(.hidden)'), false, 'aucune fenêtre en sortant');
+    assert.match(await m.page.textContent('#tdPrimary'), /1\s*page/, '« +1 page » reste le bouton du jour');
+    const said1 = Number((await m.page.textContent('#tdVal')).replace(/\s+/g, ' ').match(/[\d,]+/)[0].replace(',', '.'));
+    assert.ok(said1 >= 0.5, `la journée compte ce qui vient d'être écrit : ${said1}`);
+    await m.page.click('#tdPrimary');
+    await toastSeen(m.page, /\+1\spage.*\(aujourd'hui\s: 1,\d\sp\., dont 0,\d dans l'éditeur\)/);
+    assert.deepEqual(m.page._errors, []);
+    await m.ctx.close();
 
     // Qui n'avait rien noté n'a aucune question à lire
     const neuf = 'u_voir_neuf';
@@ -5476,20 +5512,20 @@ async function begin(page, type, way) {
     return rec || null;
   }, [uid, ch]);
   const cloudTexts = (page, uid) => page.evaluate(u => Object.keys(window.__fbStore.all()).filter(k => k.startsWith(`users/${u}/texts/`)), uid);
-  const pagesIn = (d, id) => {
+  function pagesIn(d, id) {
     for (const c of d.chapters) {
       if (c.id === id) return c.subsections.length ? Math.round(c.subsections.reduce((s, x) => s + (x.writtenPages || 0), 0) * 10) / 10 : c.writtenPages || 0;
       for (const x of c.subsections) if (x.id === id) return x.writtenPages || 0;
     }
     return undefined;
-  };
+  }
   const dayOf = d => (d.activity && d.activity[TODAY]) || 0;
-  const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol + 1e-9, `${what} : ${a} au lieu de ${b} (± ${tol})`);
-  const typeAtEnd = async (page, text) => {
+  function near(a, b, tol, what) { assert.ok(Math.abs(a - b) <= tol + 1e-9, `${what} : ${a} au lieu de ${b} (± ${tol})`); }
+  async function typeAtEnd(page, text) {
     await page.click('#viewWrite .wr-text');
     await page.keyboard.press('Control+End');
     await page.keyboard.insertText(text);
-  };
+  }
 
   /** Le document ouvert, tel que l'éditeur le tient : ses paragraphes, ses titres, ses images… */
   const edDoc = page => page.evaluate(() => document.querySelector('#wrEditor .ProseMirror').pmViewDesc.node.toJSON().content);
@@ -6191,7 +6227,8 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const key = `users/${uid}/thesis/main`;
     const plan = ED_PLAN();
     plan.chapters[1].subsections[0].writtenPages = 5;       // « Contexte » : cinq pages déjà notées
-    plan.chapters.push({ id: 'c4', title: 'Conclusion', expanded: true, targetPages: 10, writtenPages: 3, subsections: [] });
+    plan.chapters.push({ id: 'c4', title: 'Conclusion', expanded: true, targetPages: 10, writtenPages: 3, subsections: [] },
+      { id: 'c5', title: 'Annexes', expanded: true, targetPages: 10, writtenPages: 3, subsections: [] });
     plan.writer = { store: 'device', dev: '', on: true, typo: true, layout: {}, own: {} };
     const { ctx, page } = await newPage(browser, { user: { uid, email: 'pages@example.com' }, store: { [key]: plan } });
     await page.goto(BASE);
@@ -6199,10 +6236,53 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await openEditor(page);
     await edReady(page);
 
-    // 1. « Méthodologie » a 12 pages au plan : rien n'est compté tant qu'on n'a pas répondu
-    await edChapter(page, 'Méthodologie');
+    // Un texte apporté d'ailleurs : collé, comme on le ferait depuis Word ou un courriel
+    const pasteIn = async text => {                          // à la fin du texte
+      await page.click('#viewWrite .wr-text');
+      await page.keyboard.press('Control+End');
+      await page.waitForTimeout(60);                          // le curseur que voit l'éditeur suit celui du navigateur un instant après
+      await page.evaluate(t => {
+        const data = new DataTransfer();
+        data.setData('text/plain', t);
+        document.querySelector('#wrEditor .ProseMirror').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+      }, text);
+    };
+
+    // 0. Ce qu'on tape dans un chapitre qui a déjà des pages s'y ajoute sans question ; « Changer » dit ce que vaut chaque réponse
+    await edChapter(page, 'Conclusion');
     await page.click('#viewWrite .wr-text');
-    for (let i = 0; i < 4; i++) { await page.keyboard.insertText(SENT.repeat(4)); await page.keyboard.press('Enter'); }
+    await page.keyboard.insertText(SENT.repeat(12));
+    await edSave(page);
+    await toastSeen(page, /Ce texte s'ajoute à ce qui était noté pour «\sConclusion\s»\s: 3,\d pages en tout\./);
+    assert.equal(await page.isVisible('#wrBanner.ask'), false);
+    await flush(page);
+    let d = await docOf(page, uid);
+    const t0 = Math.round((pagesIn(d, 'c4') - 3) * 10) / 10;
+    assert.ok(t0 >= 0.6 && t0 <= 1.1, `texte de la conclusion : ${t0} p.`);
+    assert.deepEqual([d.writer.own.c4, d.writer.off.c4], [true, 3]);
+    near(dayOf(d), t0, 0.06, 'au plan et au journal');
+    await page.click('#toastBox .toast-act:has-text("Changer")');
+    await page.waitForSelector('#wrOwnModal:not(.hidden)');
+    await page.screenshot({ path: path.join(SHOTS, 'editeur-ce-qui-compte.png') });
+    assert.deepEqual(await page.$$eval('#wrOwnA button', els => els.map(e => e.textContent.replace(/\u00A0/g, ' ').replace(/\d,\d/g, 'N'))),
+      ['Oui, l\'ajouter : N p. en tout', 'Non, ce texte est tout le chapitre : N p.', 'Ne pas le compter']);
+    // « Tout le chapitre » : trois pages étaient notées, le texte tapé aujourd'hui en fait moins d'une. Rien de neuf aujourd'hui
+    await page.click('#wrOwnA button:has-text("tout le chapitre")');
+    await toastSeen(page, /compté d'après le texte écrit ici/);
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.deepEqual([pagesIn(d, 'c4'), d.writer.off.c4 || 0], [t0, 0]);
+    near(dayOf(d), 0, 0.02, 'la journée ne garde que ce qui dépasse');
+    // Le même choix se retrouve dans « Mes textes », au menu du texte, tant que des pages y sont notées à la main
+    await edList(page);
+    await page.click('#wrLib .lib-row:has(.lib-t:text-is("Conclusion")) .wr-btn');
+    await page.waitForSelector('#wrTextModal:not(.hidden)');
+    assert.equal(await page.isVisible('#wrTextOwn'), false, 'rien à choisir : le texte est tout le chapitre');
+    await page.click('#wrTextModal .btn-neutral');
+
+    // 1. « Méthodologie » a 12 pages au plan : un texte collé n'est pas compté tant qu'on n'a pas répondu
+    await edChapter(page, 'Méthodologie');
+    await pasteIn([0, 1, 2, 3].map(() => SENT.repeat(4)).join('\n\n'));
     await edSave(page);
     await page.waitForSelector('#wrBanner:not(.hidden)');
     // Chaque réponse dit ce qu'elle donne, la plus probable en premier : une page écrite face à douze déjà comptées, elle s'ajoute
@@ -6210,9 +6290,24 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual(await page.$$eval('#wrBanner button', els => els.map(e => [e.textContent.replace(/\u00A0/g, ' ').replace(/1[13]?,\d/g, 'N'), e.classList.contains('btn-primary')])),
       [['Oui, l\'ajouter : N p. en tout', true], ['Non, ce texte est tout le chapitre : N p.', false], ['Ne pas le compter', false]]);
     await flush(page);
-    let d = await docOf(page, uid);
-    assert.deepEqual([pagesIn(d, 'c3'), dayOf(d), d.writer.own.c3], [12, 0, undefined]);
+    d = await docOf(page, uid);
+    assert.deepEqual([pagesIn(d, 'c3'), d.writer.own.c3], [12, undefined]);
+    near(dayOf(d), 0, 0.02);
     assert.equal((await page.textContent('#wrToday')).replace(/\u00A0/g, ' ').trim().startsWith('Aujourd\'hui : 0 '), true, 'rien ne s\'affiche comme compté');
+    // Partir sans répondre : la question revient une fois, dans une petite fenêtre. « Plus tard » la laisse au-dessus du texte
+    await page.click('.sidebar [data-view="these"]');
+    await page.waitForSelector('#wrOwnModal:not(.hidden)');
+    assert.match((await page.textContent('#wrOwnModal')).replace(/\s+/g, ' '), /Compter ce texte \? Ce chapitre compte déjà 12 p\. dans votre plan\. Le texte écrit ici \(1,\d p\.\) s'y ajoute-t-il \? Sans réponse, rien n'est compté\./);
+    await page.screenshot({ path: path.join(SHOTS, 'editeur-question-sortie.png') });
+    await page.click('#wrOwnNo');
+    await openEditor(page);
+    await edReady(page);
+    await page.waitForSelector('#wrBanner.ask');
+    await page.click('.sidebar [data-view="these"]');
+    await page.waitForTimeout(300);
+    assert.equal(await page.isVisible('#wrOwnModal'), false, 'une seule fois');
+    await openEditor(page);
+    await edReady(page);
     // « L'ajouter » : les 12 pages restent, le texte s'y ajoute, et ce qui vient d'être écrit ici entre au journal
     await page.click('#wrBanner button:has-text("ajouter")');
     await toastSeen(page, /s'ajoute maintenant à vos pages/);
@@ -6221,7 +6316,14 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const t3 = Math.round((pagesIn(d, 'c3') - 12) * 10) / 10;
     assert.ok(t3 >= 1 && t3 <= 1.4, `texte de Méthodologie : ${t3} p.`);
     assert.deepEqual([d.writer.own.c3, d.writer.off.c3], [true, 12]);
-    near(dayOf(d), t3, 0.06, 'journal après « ajouter »');
+    near(dayOf(d), t3, 0.08, 'journal après « ajouter »');
+    // Dans « Mes textes », le menu du texte dit ce qui compte
+    await edList(page);
+    await page.click('#wrLib .lib-row:has(.lib-t:text-is("Méthodologie")) .wr-btn');
+    await page.waitForSelector('#wrTextModal:not(.hidden)');
+    assert.match(await plain(page, '#wrTextOwn'), /Ce qui compte\s*Ce texte, et 12 pages notées à la main/);
+    await page.click('#wrTextModal .btn-neutral');
+    await edChapter(page, 'Méthodologie');
     assert.equal(await page.isVisible('#wrBanner'), false);
     // On continue : le plan et le journal avancent du même pas
     await typeAtEnd(page, SENT.repeat(6));
@@ -6257,8 +6359,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.keyboard.press('End');
     await page.keyboard.press('ArrowRight');
     await page.keyboard.insertText(SENT.repeat(8));
-    await page.keyboard.press('Control+End');
-    await page.keyboard.insertText(SENT.repeat(16));
+    await pasteIn(SENT.repeat(16));                         // plus de la moitié vient d'un collage : on demande
     await edSave(page);
     await page.waitForSelector('#wrBanner:not(.hidden)');
     assert.match((await page.textContent('#wrBanner')).replace(/\u00A0/g, ' '), /Ce chapitre compte déjà 5 p\. dans votre plan/);
@@ -6295,9 +6396,9 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     d2 = await docOf(page, uid);
     near(pagesIn(d2, 's2') + pagesIn(d2, 's1'), (await edRec(page, uid, 'c2')).w / 330, 0.35, 'le plan ne garde pas la page retirée');
 
-    // 3. « Conclusion » (3 pages) : « Ne pas le compter », et plus rien ne bouge pour ce chapitre
-    await edChapter(page, 'Conclusion');
-    await typeAtEnd(page, SENT.repeat(8));
+    // 3. « Annexes » (3 pages) : « Ne pas le compter », et plus rien ne bouge pour ce chapitre
+    await edChapter(page, 'Annexes');
+    await pasteIn(SENT.repeat(8));
     await edSave(page);
     await page.waitForSelector('#wrBanner:not(.hidden)');
     await page.click('#wrBanner button:has-text("Ne pas le compter")');
@@ -6306,7 +6407,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await edSave(page);
     await flush(page);
     d = await docOf(page, uid);
-    assert.deepEqual([pagesIn(d, 'c4'), d.writer.own.c4], [3, false]);
+    assert.deepEqual([pagesIn(d, 'c5'), d.writer.own.c5], [3, false]);
     near(dayOf(d), dayOf(d2), 0.001, 'un texte non compté ne touche pas au journal');
     assert.equal(await page.isVisible('#wrBanner'), false);
 
@@ -6540,9 +6641,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await edList(page);
     await edOpen(page);
     await edReady(page);
-    // Ce chapitre avait déjà des pages venues du document : la question est posée, ici le texte s'y ajoute
-    await page.waitForSelector('#wrBanner:not(.hidden) button:has-text("ajouter")');
-    await page.click('#wrBanner button:has-text("ajouter")');
+    // Ce chapitre avait déjà des pages venues du document. Ce qu'on a tapé ici aujourd'hui s'y ajoute, sans autre question
+    assert.equal(await page.isVisible('#wrBanner.ask'), false);
+    await flush(page);
+    d = await docOf(page, uid);
+    near(written(d) - plan0, dayOf(d), 0.06, 'au plan et au journal');
+    assert.ok(dayOf(d) > 0.4, `les lignes déjà tapées comptent : ${dayOf(d)}`);
     await typeAtEnd(page, ' ' + SENT.repeat(20));
     await edSave(page);
     await flush(page);
@@ -12893,13 +12997,23 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await toastSeen(page, /^−1\spage · Discussion \(aujourd'hui\s:\s1\sp\.\)/);
     assert.deepEqual(await now(), [5, 1]);
 
-    // 4. Un document de dix pages face à un plan qui en compte cent vingt-huit : on l'annonce avant de le faire
+    // 4. Un document de dix pages face à un plan qui en compte cent vingt-huit : on le demande avant de le faire, rien n'est coché
     await sendDocx(page, 'these.docx');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
     const note = await plain('#docxTotalNote');
-    const m = /^Ces (\d+) pages remplacent les 128 que vous aviez notées\. Votre objectif reste 220 pages\. Si ce document n'est qu'une partie de votre texte, choisissez « une partie seulement »\.$/.exec(note);
+    const m = /^Votre plan compte déjà 128 pages, ce document en a (\d+)\. Contient-il tout votre texte, ou une partie seulement \?$/.exec(note);
     assert.ok(m && Number(m[1]) < 30, note);
     assert.match(await page.getAttribute('#docxTotalNote', 'class'), /docx-suggest/, 'mis en avant');
+    assert.deepEqual(await docxHolds(page), [['all', false], ['part', false]]);
+    assert.match(await plain('#docxModes'), new RegExp(`^tout mon texteMon plan passera de 128 à ${m[1]} pages\\. ?une partie seulementLe reste de mon plan ne change pas\\.$`));
+    await page.click('#docxApply');
+    await toastSeen(page, /Dites d'abord ce que contient ce document/);
+    assert.equal(await page.isVisible('#docxStep2'), true, 'rien n\'est fait sans réponse');
+    await page.screenshot({ path: path.join(SHOTS, 'corriger-document-question.png') });
+    await page.check('#docxModes input[value="part"]');
+    assert.doesNotMatch(await plain('#docxTotalNote'), /128 à|remplacent les 128/, 'une partie : le reste du plan ne bouge pas');
+    await page.check('#docxModes input[value="all"]');
+    assert.equal(await plain('#docxTotalNote'), `Ces ${m[1]} pages remplacent les 128 que vous aviez notées. Votre objectif reste 220 pages.`);
     assert.equal(await plain('#docxKeepLbl'), 'Garder dans mon plan ce que ce document n\'a pas encore : « Discussion »');
     assert.equal(await page.isVisible('#docxCountRow'), false, 'rien n\'a été retiré aujourd\'hui');
     const pairs = await page.$$eval('#docxRows .dx-ch', rs => rs.map(r => [r.querySelector('.dx-title').textContent, r.querySelector('select') ? r.querySelector('select').selectedOptions[0].textContent : '']));

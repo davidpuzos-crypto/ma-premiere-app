@@ -73,7 +73,7 @@ import {
   parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, jokerOn, jokersInWeek, entryKind, kindTag, isPauseKind,
   isActiveDay, writtenOn, writingSeconds, ACTIVE_SECONDS, dayExpected, plusDays, rescue, elsewhereOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates, cleanDays, cleanSent, worksOn, SESSION_MIN, SESSION_MAX,
 } from './core.js';
-import { settle, partsOn, looseOn, notePart, fitParts, notedDays, movePages, moveSync, markFound, matchNotes, creditedLater, writtenWeek } from './core.js';
+import { settle, partsOn, looseOn, notesByHand, notePart, fitParts, notedDays, movePages, moveSync, markFound, matchNotes, creditedLater, writtenWeek } from './core.js';
 import { createAgenda, fmtDuration, fmtHour, placeOf, sayPart, sayWhen } from './agenda.js';
 import { createDefis } from './defis.js';
 import { createDue, dayPace, paceShift } from './rendu.js';
@@ -1912,6 +1912,8 @@ function renderPrognosis(fc) {
   let date = '—';
   let sub = '';     // sous la date : dans combien de temps, et ce que vaut l'estimation
   let hypo = false;
+  // Le temps gagné ne se dit qu'avec un rythme établi, et pas le jour où un document a redonné toutes les pages : la date a bougé pour une autre raison
+  const gains = fc.gainToday > 0 && steadyPace(p) && !state.syncLog.some(e => e.x && e.t.startsWith(today));
   if (done) {
     kicker = 'Rédaction';
     date = 'Terminée';
@@ -1919,7 +1921,7 @@ function renderPrognosis(fc) {
   } else if (fc.projectedEnd) {
     date = endWords(fc.projectedEnd, today);
     // Le jour où les pages l'ont fait avancer, c'est ce gain qui suit ; sinon la marge, d'autant plus large que la date est loin
-    sub = inWords(daysToEnd) + (fc.gainToday > 0 ? ',' : p.basis === 'average' ? ', d\'après votre rythme moyen' : daysToEnd >= NEAR_END ? `, à ${spanWords(daysToEnd * END_MARGIN)} près` : '');
+    sub = inWords(daysToEnd) + (gains ? ',' : p.basis === 'average' ? ', d\'après votre rythme moyen' : daysToEnd >= NEAR_END ? `, à ${spanWords(daysToEnd * END_MARGIN)} près` : '');
   } else if (fc.total > 0 && fc.daysLeft > 0) {
     // Pas encore assez de recul pour parler du rythme de la personne : ce qu'il faut viser, et ce qu'on garde pour relire
     hypo = true;
@@ -1939,10 +1941,10 @@ function renderPrognosis(fc) {
   dateEl.classList.toggle('is-hypo', hypo);
   setText('sEndIn', typo(sub));
   // Ce que les pages du jour ont fait gagner (chiffré seulement quand le rythme est établi)
-  const gained = !done && fc.gainToday > 0;
+  const gained = !done && gains;
   const gain = document.getElementById('sEndGain');
   if (gain) {
-    gain.textContent = !gained ? '' : steadyPace(p) ? typo(`${gainedWords(fc.gainToday)} aujourd'hui`) : 'la date a avancé';
+    gain.textContent = gained ? typo(`${gainedWords(fc.gainToday)} aujourd'hui`) : '';
     gain.title = gained ? 'Ce que vos pages d\'aujourd\'hui ont fait gagner sur la date de fin' : '';
   }
   setText('sEndQuip', fc.total > 0 ? prognosisLine({
@@ -2440,9 +2442,11 @@ function mainDoc() {
 }
 
 /** Le geste du jour, nommé de la même façon sur le tableau de bord et dans l'agenda : { label, icon, title, read }. */
+/** Le geste du jour ouvre l'éditeur ; pas chez qui note ses pages à la main et vient seulement d'y écrire quelques lignes, sans avoir choisi d'en changer. */
+const writesFirst = () => writerOn() && (state.writer.asked || !notesByHand(state, todayKey()));
 function dayAct() {
   const over = allWritten();
-  if (writerOn()) return { icon: 'pencil', label: over ? 'Relire mon texte' : 'Écrire', title: 'Ouvrir l\'éditeur : le Journal compte ce que vous écrivez' };
+  if (writesFirst()) return { icon: 'pencil', label: over ? 'Relire mon texte' : 'Écrire', title: 'Ouvrir l\'éditeur : le Journal compte ce que vous écrivez' };
   if (hasAutoDocs()) return { icon: 'sync', label: 'Synchroniser', title: 'Relire mon document et mettre à jour mes pages' };
   if (!over) return { icon: '', label: '+1 page', title: 'Ajouter une page à la partie en cours' };
   // Tout est écrit : une journée passée à relire compte, elle aussi
@@ -2457,7 +2461,7 @@ function renderPrimary() {
   if (!btn || !cap) return;
   const leaf = currentLeaf();
   const linked = hasAutoDocs();
-  const writes = writerOn();
+  const writes = writesFirst();
   const usable = linked || (!planBlank() && (!!leaf || writes));
   showIf('tdAct', usable);
   // Les pages viennent du texte ou du document : le « + » du plan n'a plus à s'offrir en couleur, il en ajouterait que personne n'a écrites
@@ -2586,7 +2590,7 @@ function goToChapter(id) {
 function primaryAction() {
   if (!requireReady()) return;
   const leaf = currentLeaf();
-  if (writerOn()) {
+  if (writesFirst()) {
     // Une partie commencée : son texte, là où l'on s'était arrêté. Une partie vide : à son titre
     if (!leaf || allWritten()) setView('write', true);
     else if (leafPages(leaf) > 0) setView('write', leaf.ch.id);
@@ -3725,8 +3729,9 @@ function addPage(leaf, delta, count = !inSetup(), quick = false) {
   const on = todayKey();                      // « Annuler » peut venir après minuit : la page quitte le jour où elle est entrée
   const leafId = leaf.id;
   const bravo = count ? takeCheer() : '';
-  const day = count ? ` (aujourd'hui : ${fmt1(writtenOn(state, on))} p.)` : '';
-  toast(`+${fmt1(d)} ${pageWord(d)} · ${trunc(leafTitle(leaf), 28)}${bravo ? '. ' + bravo : day}`, 'success', {
+  const typed = writerOn() ? looseOn(state, on) : 0;                       // ce que l'éditeur a déjà compté aujourd'hui se dit : la même page ne se note pas deux fois
+  const day = count ? ` (aujourd'hui : ${fmt1(writtenOn(state, on))} p.${typed >= 0.05 ? `, dont ${fmt1(typed)} dans l'éditeur` : ''})` : '';
+  toast(`+${fmt1(d)} ${pageWord(d)} · ${trunc(leafTitle(leaf), 28)}${bravo ? '. ' + bravo : ''}${bravo && typed < 0.05 ? '' : day}`, 'success', {
     key: 'quick',
     action: { label: 'Annuler', fn: () => {
       const l = leafById(leafId);
@@ -4502,7 +4507,7 @@ function trackedDoc() {
 }
 
 /** Où l'on écrit d'habitude : l'éditeur, sauf si le suivi vient d'un document ou de pages notées à la main. */
-const writesHere = () => writerOn() || !(hasDocFiles() || Object.keys(state.activity).length);
+const writesHere = () => writesFirst() || !(hasDocFiles() || Object.keys(state.activity).length);
 
 const defis = createDefis({
   state: () => state,
@@ -5142,6 +5147,8 @@ function buildDocxModel(res, file, handle, extra = {}) {
   buildDocxRows(m);
   if (m.whole && !docxIsWhole(m)) { m.whole = false; evaluateDocx(m); }
   if (m.whole && !docxFollowsPlan(m)) { m.keep = false; evaluateDocx(m); }
+  // Pris pour tout le texte, il ferait nettement baisser le total : à la personne de le dire, rien n'est coché d'avance
+  if (m.whole && docxNote(m).warn) { m.unsure = true; m.falls = [0, 0]; }        // falls : de combien de pages à combien, redit à chaque dessin
   // Le chapitre de ce fichier a quitté le plan, et ses morceaux n'y sont pas tous : à la personne de dire où il va
   if (known && m.scope === NEW_CHAPTER && m.out && m.out.added.length) { m.review = true; m.clean = false; }
   m.count = !!(known && Number.isFinite(known.inclWords));
@@ -6464,7 +6471,8 @@ function docxNote(m) {
   const twice = long ? tenth(lost - Math.max(0, m.before - m.inclWords) / Math.max(80, m.wpp || 0)) : 0;
   if (twice >= 1 && text) text += ` ${twice >= 2 ? `${fmt1(twice)} pages étaient comptées` : 'Une page était comptée'} deux fois.`;
   if (m.older) text += ` Ce fichier est plus ancien que « ${esc(trunc(m.was, 34))} ».`;
-  if (warn && !m.replace) text += m.whole ? ' Si ce document n\'est qu\'une partie de votre texte, choisissez « une partie seulement ».' : ' Vérifiez que c\'est le bon document, et qu\'il est complet.';
+  if (m.unsure) return { text: `Votre plan compte déjà <b>${fmt1(now)} ${pageWord(now)}</b>, ce document en a <b>${fmt1(mine)}</b>. Contient-il tout votre texte, ou une partie seulement ?`, warn };
+  if (warn && !m.replace && !(m.whole && m.falls)) text += m.whole ? ' Si ce document n\'est qu\'une partie de votre texte, choisissez « une partie seulement ».' : ' Vérifiez que c\'est le bon document, et qu\'il est complet.';
   return { text, warn };
 }
 
@@ -6522,12 +6530,14 @@ function renderDocxPreview() {
   // Tout le texte, ou une partie ? La question ne se pose qu'une fois, ou quand le chapitre de ce fichier a quitté le plan
   const ask = m.planEmpty || !m.known || m.review || m.scope === NEW_CHAPTER;
   const part = docxIsPart(m);
+  if (m.falls && m.whole) m.falls = [writtenPages(), tenth(writtenPages() + m.delta)];
   const opt = (v, on, title, sub) => `<label class="dx-mode${on ? ' on' : ''}"><input type="radio" name="docxMode" value="${v}" ${on ? 'checked' : ''} onchange="docxSetMode('${v}')">
       <span><b>${title}</b><small>${sub}</small></span></label>`;
   document.getElementById('docxAsk').classList.toggle('hidden', !ask);
   setHTML('docxModes', !ask ? '' : m.planEmpty
     ? opt('all', !part, 'tout mon texte', 'Ses chapitres deviennent mon plan.') + opt('part', part, 'un seul chapitre', 'J\'ajouterai les autres ensuite.')
-    : opt('all', !part, 'tout mon texte', 'Mon plan suit ce document.') + opt('part', part, 'une partie seulement', 'Le reste de mon plan ne change pas.'));
+    : opt('all', !part && !m.unsure, 'tout mon texte', m.falls ? `Mon plan passera de ${fmt1(m.falls[0])} à ${fmt1(m.falls[1])} ${pageWord(m.falls[1])}.` : 'Mon plan suit ce document.')
+      + opt('part', part && !m.unsure, 'une partie seulement', 'Le reste de mon plan ne change pas.'));
   const chapRow = document.getElementById('docxScopeRow');
   chapRow.classList.toggle('hidden', !ask || !part || m.planEmpty);
   if (!m.planEmpty) {
@@ -6630,6 +6640,7 @@ function docxTops(m) {
 function docxSetMode(mode) {
   if (!_dx) return;
   const m = _dx;
+  m.unsure = false;
   if (mode === 'all') m.scope = '';
   else if (m.planEmpty) m.scope = NEW_CHAPTER;
   else m.scope = (m.known && Plan.find(state.chapters, m.known.scope) ? m.known.scope : '') || detectScope(m.res, m.name) || (docxTops(m).length > 1 ? '' : NEW_CHAPTER);
@@ -6704,7 +6715,14 @@ function docxSetTotal(val) {
 }
 
 function docxCountChanged(on) { if (_dx) _dx.count = on; }
-function applyDocxImport() { if (_dx) applyDocx(_dx, false); }
+function applyDocxImport() {
+  if (!_dx) return;
+  if (!_dx.unsure) { applyDocx(_dx, false); return; }
+  // Le total baisserait : la question d'abord
+  document.getElementById('docxAsk').scrollIntoView({ block: 'center', behavior: calmMotion() ? 'auto' : 'smooth' });
+  document.querySelector('#docxModes input').focus({ preventScroll: true });
+  toast('Dites d\'abord ce que contient ce document : tout votre texte, ou une partie.', 'warn');
+}
 function docxBack() { _dx = null; showDocxStep(1); renderLinkedList(); }
 
 /* ---------- Fichiers liés (Chrome / Edge sur ordinateur) ----------
