@@ -13,7 +13,7 @@
      back()            l'écran d'avant, pour « Retour »
 ============================================================ */
 import * as G from './groupes.js';
-import { diffDays, isDayKey, sayDate, frDate } from './core.js';
+import { diffDays, isDayKey, frDate } from './core.js';
 
 /** Ce qu'on dit quand un geste qui a besoin du réseau n'a pas pu se faire. */
 const TROUBLE = {
@@ -394,7 +394,7 @@ export function createEquipe(ctx) {
           html: `<form novalidate><p class="modal-sub">${alone ? 'Vous êtes la seule personne inscrite : le reste est à prendre. Le lien servira à inviter les autres.' : 'Une proposition, à discuter. Touchez une ligne pour changer.'}</p>
             <ul class="eq-jobs">${rows.map(part).join('')}${tasks.length ? `<li class="eq-also">Et aussi</li>${tasks.map(x => line(x.id, x.n, '', false)).join('')}` : ''}</ul>
             <p class="eq-loads">${esc(G.sayLoads(G.loadsOf(st)))}.${draft.hand && !alone ? ' <button type="button" class="link-btn" data-eq="again">Refaire la proposition</button>' : ''}</p>
-            ${draft.deadline ? `<p class="eq-by">À finir pour le <b>${sayDate(end, today)}</b>${gap > 0 ? `, puis ${gap} jour${gap > 1 ? 's' : ''} pour relire` : ', le jour du rendu'}. ${dating ? '' : '<button type="button" class="link-btn" data-eq="date">Changer</button>'}</p>
+            ${draft.deadline ? `<p class="eq-by">À finir pour le <b>${G.nearly(end, today)}</b>${gap > 0 ? `, puis ${gap} jour${gap > 1 ? 's' : ''} pour relire` : ', le jour du rendu'}. ${dating ? '' : '<button type="button" class="link-btn" data-eq="date">Changer</button>'}</p>
               ${dating ? `<div class="form-group"><label class="form-label" for="eqEnd">Tout est écrit pour le</label><input class="form-control" type="date" id="eqEnd" min="${today}" max="${draft.deadline}" /></div>` : ''}`
               : '<p class="eq-by">Pas encore de date de rendu. <button type="button" class="link-btn" data-eq="first">En choisir une</button></p>'}
             <div class="modal-actions"><button type="button" class="btn btn-neutral" data-eq="back">Retour</button><button type="submit" class="btn btn-primary">Créer le groupe</button></div></form>`,
@@ -682,7 +682,7 @@ export function createEquipe(ctx) {
       if (x.job) return `<div class="eq-stage"><button type="button" class="btn btn-neutral" data-eq="${x.done ? 'undo' : 'done'}">${x.done ? 'Ce n\'est pas fini' : `${icon('check')}C'est fait`}</button></div>`;
       if (!x.review) {
         return `<div class="eq-stage"><button type="button" class="btn btn-neutral" data-eq="said">${icon('check')}C'est écrit</button>
-          ${x.left > 0 ? `<p class="form-hint">Même s'il restait ${pages(x.left)} de prévues : le total du travail suivra.</p>` : ''}</div>`;
+          ${x.left > 0 ? `<p class="form-hint">Même s'il reste ${pages(x.left)} de prévues : le total du travail suivra.</p>` : ''}</div>`;
       }
       return `<div class="eq-stage"><p class="eq-state">${icon('check')}${x.review === 'ok' ? 'C\'est relu.' : 'C\'est écrit, à relire.'}</p>
           ${x.review === 'sent' ? '<button type="button" class="btn btn-neutral" data-eq="read">C\'est relu</button>' : ''}<button type="button" class="link-btn" data-eq="undo">Remettre en cours</button></div>`;
@@ -714,10 +714,10 @@ export function createEquipe(ctx) {
         return {
           title: x.title,
           html: `<p class="modal-sub">${facts(x)}</p>${who}
-            ${x.done || x.mixed ? '' : `<div class="form-group eq-when"><label class="form-label" for="eqBy">Pour quand ?</label>
+            ${x.done || x.mixed || free ? '' : `<div class="form-group eq-when"><label class="form-label" for="eqBy">Pour quand ?</label>
               <input class="form-control" type="date" id="eqBy" min="${ctx.today()}"${s.deadline && !s.deadlineMonth ? ` max="${s.deadline}"` : ''} />
-              ${x.due && x.due < ctx.today() ? `<p class="eq-err">La date du ${sayDate(x.due, ctx.today())} est passée. Choisissez-en une autre, ou confiez cette partie à quelqu'un.</p>`
-                : !x.due && x.end && !x.job ? `<p class="form-hint">Sans date à elle, c'est celle du groupe : le ${sayDate(x.end, ctx.today())}.</p>` : ''}</div>`}
+              ${x.due && x.due < ctx.today() ? `<p class="eq-err">La date du ${G.nearly(x.due, ctx.today())} est passée. Choisissez-en une autre, ou confiez cette partie à quelqu'un.</p>`
+                : !x.due && x.end && !x.job ? `<p class="form-hint">Sans date à elle, c'est celle du groupe : le ${G.nearly(x.end, ctx.today())}.</p>` : ''}</div>`}
             ${free ? '' : stage(x)}${bell(x)}
             <p class="eq-foot">${x.job ? '<button type="button" class="link-btn" data-eq="drop">Retirer cette tâche</button>'
               : '<button type="button" class="link-btn" data-eq="edit">Changer son titre, ses pages ou sa place</button>'}</p>`,
@@ -734,7 +734,7 @@ export function createEquipe(ctx) {
         const day = el.value;
         if (day && (!isDayKey(day) || day < ctx.today())) return;            // au clavier, l'année s'écrit chiffre après chiffre
         ctx.change(st => { if (st.group.t[id]) { if (day) st.group.t[id].d = day; else delete st.group.t[id].d; } else G.give(st.chapters, id, 'due', day); });
-        if (s.deadline && !s.deadlineMonth && day > s.deadline) toast(`C'est après le rendu, le ${sayDate(s.deadline, ctx.today())}.`, 'warn', { key: 'eq' });
+        if (s.deadline && !s.deadlineMonth && day > s.deadline) toast(`C'est après le rendu, le ${G.nearly(s.deadline, ctx.today())}.`, 'warn', { key: 'eq' });
       },
       act(what, b) {
         const s = now();

@@ -708,7 +708,7 @@ export function mark(state, id, v, today) {
 const nbsp = '\u00A0';
 const quote = t => `«${nbsp}${t}${nbsp}»`;
 /** Une date proche se dit sans son année. */
-const nearly = (d, today) => sayDate(d, Math.abs(diffDays(today, d)) < 300 ? d : today);
+export const nearly = (d, today) => sayDate(d, Math.abs(diffDays(today, d)) < 300 ? d : today);
 /** « le 29 janvier », ou « en janvier 2027 » quand on ne connaît que le mois. */
 const dueOn = (state, today) => (state.deadlineMonth ? `en ${sayDate(state.deadline, today, true)}` : `le ${nearly(state.deadline, today)}`);
 /** « 2 parties », « 1 personne ». */
@@ -1194,7 +1194,7 @@ export function sayInvite(state, today, word, link, code) {
   return `${about}${facts ? ` : ${facts}` : ''}. ${all ? 'Chaque partie a un prénom, et tout peut encore changer.' : 'Il reste des parties à prendre.'} Pour voir, sans compte : ${link} (code ${sayCode(code)})`;
 }
 /** La part de quelqu'un, en une phrase : « « Introduction » et « Conclusion », 5 pages, pour le 18 janvier ». share : shareIn. */
-export const sayShare = (share, today) => [listed([...share.rows, ...share.tasks].map(x => x.title)), share.pages > 0 ? sayPages(share.pages) : '', share.by ? `pour le ${sayDate(share.by, today)}` : ''].filter(Boolean).join(', ');
+export const sayShare = (share, today) => [listed([...share.rows, ...share.tasks].map(x => x.title)), share.pages > 0 ? sayPages(share.pages) : '', share.by ? `pour le ${nearly(share.by, today)}` : ''].filter(Boolean).join(', ');
 /** Ce qu'on répond à qui a proposé le plan. */
 export const sayYes = (share, today) => `Ça me va pour ${sayShare(share, today)}.`;
 export const sayRather = (share, title, link) => (share.rows.length ? `Je préférerais « ${title} » à ${listed(share.rows.map(x => x.title))}. Quelqu'un échange avec moi ? ${link}` : `Je veux bien prendre « ${title} ». Ça vous va ? ${link}`);
@@ -1206,7 +1206,7 @@ export function sayPlan(state, today) {
   const list = placesOf(m).map(u => [nameOf(m, u), [...leaves(state.chapters).filter(l => !l.done && l.who.includes(u)).map(l => l.title), ...jobs.filter(x => x.who.includes(u)).map(x => x.n)]]).filter(x => x[1].length);
   const free = [...freeParts(state).map(l => l.title), ...jobs.filter(x => !x.who.length).map(x => x.n)];
   return [`Qui fait quoi dans ${quoted(state.documentTitle)} :`, ...list.map(([n, x]) => `${n} : ${x.join(', ')}`), ...(free.length ? [`À prendre : ${free.join(', ')}`] : []),
-    ...(end ? [`Tout est à finir pour le ${sayDate(end, today)}. Rien n'est figé, on peut encore changer.`] : ['Rien n\'est figé, on peut encore changer.'])].join('\n');
+    ...(end ? [`Tout est à finir pour le ${nearly(end, today)}. Rien n'est figé, on peut encore changer.`] : ['Rien n\'est figé, on peut encore changer.'])].join('\n');
 }
 /** Une partie vient d'être finie : le groupe l'apprend, et sait quoi faire ensuite. */
 export function sayDone(state, id, link) {
@@ -1226,7 +1226,7 @@ export function sayWhere(state, totals, today) {
   return [`${state.documentTitle || 'Notre travail'}${state.deadline ? `, à rendre ${dueOn(state, today)}` : ''} : ${sayPages(totals.written)} sur ${num(totals.total)}.`,
     ...say('Écrit', list.filter(l => l.done)), ...say('En cours', open.filter(l => l.who.length && l.written > 0)), ...say('Pas commencé', open.filter(l => l.who.length && !l.written)),
     ...(free.length ? [`À prendre : ${free.map(l => `${l.title} (${sayPages(l.left)})`).join(', ')}`] : []),
-    ...(end && open.length ? [`À finir pour le ${sayDate(end, today)}.`] : [])].join('\n');
+    ...(end && open.length ? [`À finir pour le ${nearly(end, today)}.`] : [])].join('\n');
 }
 
 /* ------------------------------------------------------------

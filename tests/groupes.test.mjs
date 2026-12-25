@@ -484,8 +484,8 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   s.group.t.t2 = { n: 'Bibliographie', o: 2 };
   s.chapters.push(ch('d', 'Conclusion', 3));
   const end = G.endOf(s, T);
-  assert.deepEqual(G.sayPlan(s, T).split('\n'), ['Qui fait quoi dans « Dossier » :', 'Lea : Deux', 'Ines : Trois', 'À prendre : Conclusion, Bibliographie', `Tout est à finir pour le ${sayDate(end, T)}. Rien n'est figé, on peut encore changer.`]);
-  assert.deepEqual(G.sayWhere(s, { written: 6, total: 18 }, T).replace(/\u00A0/g, ' ').split('\n'), [`Dossier, à rendre le ${sayDate('2027-01-20', T)} : 6 pages sur 18.`, 'Écrit : Un', 'En cours : Deux', 'Pas commencé : Trois', 'À prendre : Conclusion (3 pages)', `À finir pour le ${sayDate(end, T)}.`]);
+  assert.deepEqual(G.sayPlan(s, T).split('\n'), ['Qui fait quoi dans « Dossier » :', 'Lea : Deux', 'Ines : Trois', 'À prendre : Conclusion, Bibliographie', `Tout est à finir pour le ${G.nearly(end, T)}. Rien n'est figé, on peut encore changer.`]);
+  assert.deepEqual(G.sayWhere(s, { written: 6, total: 18 }, T).replace(/\u00A0/g, ' ').split('\n'), ['Dossier, à rendre le 20 janvier : 6 pages sur 18.', 'Écrit : Un', 'En cours : Deux', 'Pas commencé : Trois', 'À prendre : Conclusion (3 pages)', `À finir pour le ${G.nearly(end, T)}.`]);
   assert.ok(!/Lea|Hugo|Ines/.test(G.sayWhere(s, { written: 6, total: 18 }, T)));
   assert.deepEqual([['Hugo'], ['Hugo', 'Inès'], ['Hugo', 'Inès', 'Sami'], []].map(G.sayNames), ['Hugo', 'Hugo et Inès', 'Hugo, Inès et Sami', '']);
 }
@@ -539,7 +539,7 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   assert.deepEqual(G.loadsOf(st).map(x => [x.name, x.pages, x.tasks]), [['Lea', 6, 1], ['Hugo', 3, 0], ['Ines', 3, 0]]);
   assert.equal(flat(G.sayLoads(G.loadsOf(st))), 'Vous 6 pages et 1 tâche, Hugo 3, Ines 3');
   const link = 'https://lejournaldebord.org/groupe/?c=K7MP4XQT';
-  assert.equal(flat(G.sayInvite(st, T, 'travail', link, 'K7MP4XQT')), `J'ai posé le plan de notre travail « Dossier » : 19 pages, à rendre le 18 janvier 2027. Il reste des parties à prendre. Pour voir, sans compte : ${link} (code K7MP 4XQT)`);
+  assert.equal(flat(G.sayInvite(st, T, 'travail', link, 'K7MP4XQT')), `J'ai posé le plan de notre travail « Dossier » : 19 pages, à rendre le 18 janvier. Il reste des parties à prendre. Pour voir, sans compte : ${link} (code K7MP 4XQT)`);
   G.give(st.chapters, 'c', 'who', ['ines']);
   assert.match(flat(G.sayInvite(st, T, 'travail', link, 'K7MP4XQT')), /Chaque partie a un prénom, et tout peut encore changer/);
   const inv = G.readInvite(clone(G.inviteOf(G.toShared(st, 'lea'), { ...st.group, id: 'gabcdef' }, 'lea', T)));

@@ -3214,6 +3214,7 @@ function render() {
   agenda.render();
   defis.render();
   projects.render();
+  document.body.classList.toggle('in-group', !!state.group);
   equipe.render();
   fitTitle();
   // L'éditeur ouvert suit l'état de l'appli (plan renommé, réglage changé sur un autre appareil)
