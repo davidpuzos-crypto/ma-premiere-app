@@ -25,8 +25,8 @@ const PATIENCE = 15000;            // la base ne répond pas
 const app = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 /** Ce que l'on dit quand la caméra ne s'ouvre pas : voir « why » dans visages.js ; 'base', la promo n'a pas répondu. */
 const WHY = {
-  denied: () => (app() ? 'La caméra est refusée pour le Journal. Autorisez-la dans les réglages de votre appareil, puis réessayez.'
-    : 'La caméra est refusée pour ce site. Autorisez-la dans les réglages du site, à côté de l\'adresse, puis réessayez.'),
+  denied: () => (app() ? 'La caméra est refusée pour le Journal. Vous pouvez l\'autoriser dans les réglages de votre appareil, puis réessayer.'
+    : 'La caméra est refusée pour ce site. Vous pouvez l\'autoriser dans les réglages du site, à côté de l\'adresse, puis réessayer.'),
   none: () => 'Aucune caméra trouvée sur cet appareil.',
   busy: () => 'La caméra ne répond pas. Si une autre application s\'en sert, fermez-la, puis réessayez.',
   base: () => (navigator.onLine ? 'La promo n\'a pas répondu, et personne ne vous a vu·e. Réessayez dans un instant.' : 'Vous êtes hors ligne : la caméra attend le réseau.'),
@@ -339,21 +339,23 @@ export function createCameras(ctx) {
     }
   }
 
-  function offHTML() {
+  /** La ligne : ce qu'elle dit, puis ce que l'on peut faire. */
+  function offLine() {
     const others = list.filter(c => c.uid !== ctx.me());
     const seen = others.map(c => c.uid).filter(allowed);
     const full = others.length >= PLACES;
-    const title = !seen.length ? 'Se voir travailler' : `${esc(cap(ctx.names(seen)))} ${seen.length > 1 ? 'se voient travailler.' : 'a allumé sa caméra.'}`;
+    const title = !seen.length ? '<b>Se voir travailler</b>' : `${esc(cap(ctx.names(seen)))} ${seen.length > 1 ? 'se voient travailler.' : 'a allumé sa caméra.'}`;
     const small = full ? 'Les six places sont prises. Vous restez dans la discussion.' : note === 'cut' ? 'Votre caméra s\'est coupée.'
-      : note === 'young' ? 'La caméra s\'ouvre vingt-quatre heures après votre premier message dans la promo.' : 'Facultatif, sans micro. Rien n\'est enregistré.';
-    return `<p class="cam-what"><b>${title}</b><span>${small}</span></p>${full || note === 'young' ? '' : act('light', note === 'cut' ? 'Rallumer' : 'Allumer ma caméra', 'btn btn-sm df-ghost', cam ? ' disabled' : '')}`;
+      : note === 'young' ? 'La caméra s\'ouvre vingt-quatre heures après votre premier message dans la promo.' : `Facultatif, sans micro.${seen.length ? '' : ' Rien n\'est enregistré.'}`;
+    return [`<p>${title}</p><p class="cam-hint">${small}</p>`,
+      full || note === 'young' ? '' : act('light', note === 'cut' ? 'Rallumer' : 'Allumer ma caméra', 'btn btn-sm df-ghost', cam ? ' disabled' : '')];
   }
-  function onHTML() {
+  function onLine() {
     const faces = cam.eyes.faces();
     const lost = faces.filter(f => f.state === 'fail').map(f => f.uid);
     const say = phase === 'rest' ? 'C\'est la pause. Votre caméra est toujours allumée.' : faces.length ? '' : 'Personne d\'autre n\'a allumé la sienne pour l\'instant.';
-    return `<div class="cam-say" role="status">${say ? `<p>${say}</p>` : ''}${lost.length ? `<p>${faces.length > 1 ? `Avec ${esc(ctx.names(lost))} : v` : 'V'}os ${lost.length > 1 ? '' : 'deux '}réseaux ne se laissent pas relier. Vous restez ensemble dans la discussion. ${act('retry', 'Réessayer', 'df-link')}</p>` : ''}</div>
-      <div class="cam-acts"><span class="cam-lit">Caméra allumée</span>${act('off', 'Couper', 'btn btn-sm df-ghost', ' aria-label="Couper ma caméra"')}${act('self', hideMe ? 'Voir mon image' : 'Cacher mon image', 'df-link', ' id="camSelf"')}</div>`;
+    return [`${say ? `<p>${say}</p>` : ''}${lost.length ? `<p>${faces.length > 1 ? `Avec ${esc(ctx.names(lost))} : v` : 'V'}os ${lost.length > 1 ? '' : 'deux '}réseaux ne se laissent pas relier. Vous restez ensemble dans la discussion.</p>` : ''}`,
+      `<span class="cam-lit">Caméra allumée</span>${act('off', 'Couper', 'btn btn-sm df-ghost', ' aria-label="Couper ma caméra"')}${lost.length ? act('retry', 'Réessayer', 'df-link') : ''}${act('self', hideMe ? 'Voir mon image' : 'Cacher mon image', 'df-link', ' id="camSelf"')}`];
   }
 
   /** Dans la fenêtre du salon si elle est ouverte ; sinon, le témoin. Jamais les deux. */
@@ -364,7 +366,7 @@ export function createCameras(ctx) {
     $('tkCams').classList.toggle('hidden', !line);
     $('tkCams').classList.toggle('is-on', line && lit);
     tiles($('camGrid'), line && lit ? people() : []);
-    if (line) fillBlock($('camLine'), typo(lit ? onHTML() : offHTML()));
+    if (line) { const [say, acts] = lit ? onLine() : offLine(); fillBlock($('camSay'), typo(say)); fillBlock($('camActs'), typo(acts)); }
     const away = lit && !here;
     const fold = ctx.get(FOLD) === '1';
     const strip = away && !fold && wide.matches && !root.classList.contains('wr-full') && !document.body.classList.contains('wr-focus');

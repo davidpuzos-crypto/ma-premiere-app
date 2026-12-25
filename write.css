@@ -345,7 +345,7 @@ body.wr-focus .app-main { margin-left: 0; padding-bottom: 0; }
 /* Sans barre latérale, il reste de ma caméra une pastille, dans le coin (cameras.js) */
 body.wr-focus .cam-dock { top: 14px; left: 16px; bottom: auto; width: auto; padding: 2px 10px; border: none; border-radius: 99px; background: var(--teal-800); }
 body.wr-focus .cam-bar { margin: 0; }
-body.wr-focus :is(.cam-fold, .cam-dock .cam-grid) { display: none; }
+body.wr-focus .cam-dock :is(.cam-fold, .cam-grid) { display: none; }
 body.wr-focus .wr-stage { margin-bottom: 40vh; }
 body.wr-focus .wr:not(.paged) .wr-sheet { border-color: transparent; background: transparent; }
 body.wr-focus .wr-mark span { background: var(--paper); }
@@ -442,12 +442,14 @@ html.wr-full #toastBox { left: 50%; top: calc(var(--vv-top, 0px) + 60px + env(sa
 /* Une question est affichée au-dessus du texte : c'est elle qu'on lit, le message passe en bas, au-dessus de la barre d'outils (toast(), app.js) */
 html.wr-full #toastBox.low { top: calc(var(--vv-top, 0px) + var(--vv-h, 100dvh) - 66px); transform: translate(-50%, -100%); }
 /* Ma caméra allumée (cameras.js) : un bandeau tout en haut de l'écran, et l'éditeur commence dessous */
-html.wr-full .cam-dock { z-index: 171; top: var(--vv-top, 0px); left: 0; right: 0; bottom: auto; width: auto; padding: env(safe-area-inset-top) 6px 0; border: none; border-radius: 0; background: var(--teal-900); box-shadow: none; }
+html.wr-full .cam-dock { z-index: 510; top: var(--vv-top, 0px); left: 0; right: 0; bottom: auto; width: auto; padding: env(safe-area-inset-top) 6px 0; border: none; border-radius: 0; background: var(--teal-900); box-shadow: none; }
 html.wr-full .cam-bar { margin: 0; }
-html.wr-full .cam-bar button { padding: 9px 10px; }
-html.wr-full :is(.cam-fold, .cam-dock .cam-grid) { display: none; }
+html.wr-full .cam-bar button { min-height: 44px; padding: 0 10px; }
+html.wr-full .cam-dock :is(.cam-fold, .cam-grid) { display: none; }
 html.wr-full.cam-on .wr { top: calc(var(--vv-top, 0px) + var(--cam-h, 0px)); height: calc(var(--vv-h, 100dvh) - var(--cam-h, 0px)); padding-top: 0; }
 html.wr-full.cam-on #toastBox:not(.low) { top: calc(var(--vv-top, 0px) + var(--cam-h, 0px) + 60px); }
+html.wr-full.cam-on .modal-overlay { top: calc(var(--vv-top, 0px) + var(--cam-h, 0px)); }
+html.wr-full.cam-on.kb .modal-overlay { height: calc(var(--vv-h, 100%) - var(--cam-h, 0px)); }
 html.wr-full .wr-top { position: relative; flex: none; margin: 0; padding: 6px var(--side); }
 html.wr-full .wr-top::after { left: 0; right: 0; }
 html.wr-full .wr-scroll { display: flex; flex-direction: column; position: relative; flex: 1 1 0; min-height: 0; padding: 0 var(--side); overflow: hidden auto; overscroll-behavior: contain; }

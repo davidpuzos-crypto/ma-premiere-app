@@ -11594,14 +11594,22 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       await b.page.click('#tkRoom >> text=Ouvrir mon texte');
       await b.page.waitForSelector('#wr:not(.hidden) .wr-text');
       assert.equal(await b.text('#camDock'), 'Caméra allumée Couper');
-      const [strip, bar] = await b.page.evaluate(() => ['#camDock', '#wrTop .wr-line'].map(q => { const r = document.querySelector(q).getBoundingClientRect(); return [r.top, r.bottom]; }));
-      assert.ok(strip[0] === 0 && strip[1] <= bar[0], 'le bandeau est au-dessus de la première ligne');
+      const under = async sel => {
+        const [strip, box, top] = await b.page.evaluate(q => { const d = document.getElementById('camDock'), r = d.getBoundingClientRect(); return [[r.top, r.bottom], document.querySelector(q).getBoundingClientRect().top, d.contains(document.elementFromPoint(350, (r.top + r.bottom) / 2))]; }, sel);
+        assert.ok(strip[0] === 0 && strip[1] <= box && top, `${sel} commence sous le bandeau, et rien ne le couvre`);
+      };
+      await under('#wrTop .wr-line');
       await still(a.page, '64-visages-02-editeur.png'); await still(b.page, '64-visages-02-editeur-tel.png');
 
       // 4. La pause : les images restent, et l'on rappelle que la caméra tourne
       await Promise.all([a.later(61000), b.later(61000)]);
       await toastSeen(b.page, /C'est la pause\. Votre caméra est toujours allumée\./);
       await b.tab('these');
+      await under('.hero');
+      await b.tab('promo');
+      await b.page.click('#promoFeed .post:not(:has(.sl-card)) .post-talk');
+      await b.page.waitForSelector('#talkModal:not(.hidden) #tkPost:not(.hidden)');
+      await under('#tkTitle');
       await b.page.click('#camDock [data-cam="back"]');
       await b.page.waitForSelector('#talkModal.is-salon:not(.hidden) #camGrid .is-live');
       assert.match(await b.text('#camLine'), /^C'est la pause\. Votre caméra est toujours allumée\. Couper/);
@@ -11660,6 +11668,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       delete young[Object.keys(young).find(k => k.endsWith('ancienn0'))];
       const y = await vuOpen(eyes, 'a1', { world: young, tel: true });
       await y.feed(); await y.join();
+      // Téléphone couché : la fenêtre défile, et le champ ne couvre plus le bouton
+      await y.page.waitForSelector('#camLine button');
+      await y.page.setViewportSize({ width: 844, height: 390 });
+      await y.page.mouse.move(420, 100);
+      await y.page.mouse.wheel(0, 400);
+      await y.page.waitForFunction(() => { const b = document.querySelector('#camLine button'), r = b.getBoundingClientRect(); return document.elementFromPoint((r.left + r.right) / 2, r.bottom - 3) === b; });
       await y.page.click('#camLine >> text=Allumer ma caméra');
       await y.page.waitForFunction(() => /vingt-quatre heures après votre premier message/.test(document.getElementById('camLine').textContent));
       assert.equal(await line(y), 'Se voir travailler La caméra s\'ouvre vingt-quatre heures après votre premier message dans la promo.');
@@ -11685,8 +11699,8 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       await o.page.click('#camLine >> text=Allumer ma caméra');
       await o.page.check('#camOk');
       await o.page.click('#camModal >> text=Voir mon image');
-      await o.page.waitForSelector('#camBody >> text=Autorisez-la dans les réglages du site');
-      await o.page.click('#camModal >> text=Réessayer');
+      await o.page.waitForSelector('#camBody >> text=l\'autoriser dans les réglages du site');
+      await o.page.click('#camModal .btn-primary >> text=Réessayer');
       await o.page.click('#camModal [data-cam="appear"]:not(:disabled)');
       await o.sees('#camGrid', 'Vous');
       assert.deepEqual(await o.faces('#camGrid'), ['Vous', 'Plan Bis ·', 'Marge Large ·'], 'leur initiale, dès le début');
@@ -11717,7 +11731,11 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       await o.page.click('#camModal [data-cam="appear"]:not(:disabled)');
       await o.sees('#camGrid', 'Vous');
       await o.page.click('#talkModal .modal-x');
-      assert.equal(await o.page.isVisible('#camDock'), true);
+      // Une autre discussion, aussitôt : l'en-tête du salon n'y reste pas, le témoin de la caméra si
+      await o.page.click('#promoFeed .post:not(:has(.sl-card)) .post-talk');
+      await o.page.waitForSelector('#talkModal:not(.hidden) #tkPost:not(.hidden)');
+      assert.deepEqual([await o.page.isVisible('#tkRoom'), await o.page.isVisible('#tkCams'), await o.page.isVisible('#camDock')], [false, false, true]);
+      await o.page.click('#talkModal .modal-x');
       for (let i = 0; i < 3; i++) { await o.later(70000); await o.page.waitForTimeout(1300); }                 // par petits pas : après un saut, on la croirait en veille
       await toastSeen(o.page, /Salon terminé\s: .* Votre caméra est coupée\./);
       assert.deepEqual([await o.lit(), await o.page.isVisible('#camDock')], [0, false]);

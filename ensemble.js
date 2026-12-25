@@ -712,8 +712,8 @@ export function createEnsemble(ctx) {
     clearTimeout(beat);
     if (cams) cams.tick(); else if (showing() && roomNow()) openEyes();
     const talk = !!inTalk();
+    if (talk || head) paintHead();          // la fenêtre se ferme, ou montre une autre discussion : l'en-tête du salon s'en va
     if (!talk && !visible('hallModal')) return;
-    if (talk) paintHead();
     if (visible('hallModal') && view === 'hall') renderHall();
     if (!document.hidden) beat = setTimeout(pulse, talk ? 1000 - (now() % 1000) + 5 : 15000);
   }
