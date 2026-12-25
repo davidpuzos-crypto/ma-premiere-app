@@ -1162,8 +1162,8 @@ async function begin(page, type, way) {
     assert.equal(await drop('these.docx', 'these.docx', DOCX), true, 'zone de dépôt affichée');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
     assert.equal(await page.evaluate(() => document.getElementById('dropOverlay').classList.contains('show')), false);
-    // Plan déjà là, document inconnu : on choisit ce qu'on en fait, et l'on peut changer de document
-    assert.deepEqual(await docxHolds(page), [['all', true], ['part', false]]);
+    // Plan déjà là, document inconnu et bien plus court : rien n'est choisi d'avance, et l'on peut changer de document
+    assert.deepEqual(await docxHolds(page), [['all', false], ['part', false]]);
     await page.click('#docxModal >> text=Changer de document');
     await page.waitForSelector('#docxStep1:not(.hidden)');
     await page.click('#docxModal >> text=Fermer');
@@ -1624,7 +1624,7 @@ async function begin(page, type, way) {
     assert.equal(d.time[DAY].length, 2, 'un moment d\'écriture : son début et sa fin, en secondes depuis minuit');
     assert.ok(d.time[DAY][0] >= 21 * 3600 && d.time[DAY][1] - d.time[DAY][0] >= 60 && d.time[DAY][1] - d.time[DAY][0] < 180, JSON.stringify(d.time));
     await page.evaluate(() => window.openAgenda());
-    assert.match(clean(await page.textContent('#agDay .ag-done')), /^1,5 p\. ?écrite ?0,1 p\. coupée ?Corriger$/);
+    assert.match(clean(await page.textContent('#agDay .ag-done')), /^1,5 p\. ?écrite ?Introduction générale ?0,1 p\. coupée ?Corriger$/);
     assert.match(clean(await page.textContent('#agDay')), /1 min d'écriture/);
     await backHome(page);
     await page.evaluate(() => window.openDocxModal());

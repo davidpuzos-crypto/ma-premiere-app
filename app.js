@@ -3888,15 +3888,16 @@ function fixLeaves(day) {
   const noted = new Set(partsOn(state, day).map(x => x.s));
   return leafSections().filter(l => !tracksText() || (noted.has(l.id) && leafPages(l) > leafFloor(l)));
 }
-/** Où sont allées les pages d'un jour, pour l'agenda : [{ p, title }]. p: 0, sans nombre ; title vide, on ne sait pas (ou la partie n'est plus au plan). */
+/** Où sont allées les pages d'un jour, pour l'agenda : [{ s, p, title }]. p: 0, sans nombre ; title vide, on ne sait pas (ou la partie n'est plus au plan). */
 function dayParts(day) {
   const by = new Map();
   for (const x of whereOn(state, day)) {
     const at = x.s ? Plan.find(state.chapters, x.s) : null;
     const title = at ? (at.ss || at.ch).title : x.n;
-    by.set(title, tenth((by.get(title) || 0) + x.p));
+    const same = by.get(title);
+    by.set(title, { s: same ? '' : x.s, p: tenth((same ? same.p : 0) + x.p) });
   }
-  return [...by].map(([title, p]) => ({ p, title: trunc(title, 40) })).sort((a, b) => !a.title - !b.title);
+  return [...by].map(([title, x]) => ({ ...x, title: trunc(title, 40) })).sort((a, b) => !a.title - !b.title);
 }
 /** La partie d'où viennent sans doute les pages d'un jour : la dernière qu'on y a notée, sinon celle que vise « +1 page ». */
 function fixAim(day) {

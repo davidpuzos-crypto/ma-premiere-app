@@ -443,7 +443,10 @@ export function createAgenda(ctx) {
     if (!future) {
       // Ce qui a été fait
       const more = workBits(0, c.rework, c.cut);
-      const told = [...placesOf(ctx.parts(k)), ...more];
+      const where = ctx.parts(k);
+      // Une note du jour dit déjà sa partie et ses pages, juste au-dessous : ne pas l'écrire deux fois
+      const noted = s => c.entries.reduce((n, e) => n + (e && e.n && !e.k && e.s === s ? Number(e.p) || 0 : 0), 0);
+      const told = [...(where.every(x => x.s && x.p && Math.abs(noted(x.s) - x.p) < 0.06) ? [] : placesOf(where)), ...more];
       if (form === 'pages') rows.push(fixHTML(k, c));
       else if (form === 'move') rows.push(moveHTML(k));
       else if (c.written >= 0.05) rows.push(row(`<b>${fmt1(c.written)}${NB}p.</b>`, `${c.written >= 1.95 ? 'écrites' : 'écrite'}${told.map(t => `<small>${esc(t)}</small>`).join('')}`, link('form', 'Corriger', 'pages'), 'ag-done'));
