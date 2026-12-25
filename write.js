@@ -120,7 +120,7 @@ const KIND_LABEL = { save: 'Enregistré par vous', auto: 'Automatique', open: '�
  *   saveConf(), today() → 'AAAA-MM-JJ', day() → { done, goal } pages du jour, linked() → nom du document suivi ou '',
  *   openDoc() : la fenêtre du document suivi (Word, Google Docs…),
  *   pages(chId, parts, total) : les pages du plan viennent du texte ; keepPages(chId, keep) : ce qui était noté avant
- *   reste acquis et le texte s'y ajoute (ou non) ; credit(net, rework, cut) : journal du jour ; time(a, b) : un moment
+ *   reste acquis et le texte s'y ajoute (ou non) ; credit(net, rework, cut, jour, partie) : journal du jour ; time(a, b) : un moment
  *   d'écriture ; addChapter(title, id?, en tête ?) → id ; renameChapter(id, title) ; renameSub(id, title) ;
  *   titlesMet(ids), orderMet(chId) : le texte a suivi les titres, ou l'ordre, du plan ; online() ;
  *   planOpen() : la fenêtre du plan est ouverte ; settled() : enregistre le plan tout de suite ; fresh() → true quand
@@ -211,6 +211,13 @@ export function createWriter(host) {
   const tracked = id => tracking() && conf().own[id] === true;
   const owned = ch => tracked(ch.id);
   const undecided = id => conf().own[id] !== true && conf().own[id] !== false;     // compter ce chapitre d'après son texte : pas encore décidé
+  let typed = true;           // le texte ouvert a été tapé ici aujourd'hui (ou il est encore vide)
+  /** Les textes sont gardés sur un autre appareil : les pages que le plan donne à un chapitre viennent peut-être d'un texte de là-bas. */
+  const faraway = () => conf().store === 'device' && !!conf().dev && conf().dev !== host.dev;
+  /** Ce texte a été tapé ici aujourd'hui : il n'y avait rien ce matin, et moins de la moitié vient d'un collage. */
+  const typedHere = rec => !faraway() && (!filled(rec) || (!!rec.base && rec.base.d === host.today() && rec.base.pg <= 0.02 && (rec.base.got || 0) * 2 < rec.w));
+  /** Ce qu'on écrit dans l'éditeur compte, ou va compter dès qu'on y écrira. */
+  const counting = () => tracking() || (conf().on === null && !host.linked());
   /** Autant de pages dans ce texte qu'au plan, à peu de chose près : c'est le même chapitre, il n'y a rien à demander ni à ajouter. */
   const alike = (had, pages) => had < 0.05 || (pages >= 0.6 && pages > had * 0.6 && pages < Math.max(had + 1, had * 1.6));
 
@@ -515,6 +522,12 @@ export function createWriter(host) {
     ];
   }
 
+  let brought = 0;            // les mots venus d'ailleurs (collés, déposés) depuis le dernier enregistrement : ils n'ont pas été tapés ici
+  /** Ce qui se copie d'un texte du Journal porte la marque de l'éditeur : le déplacer d'un chapitre à l'autre, c'est encore écrire ici. */
+  function bringIn(slice, data) {
+    if (/data-pm-slice/.test((data && data.getData('text/html')) || '')) return;
+    brought += (slice.content.textBetween(0, slice.content.size, ' ', ' ').match(/\S+/g) || []).length;
+  }
   let pasted = null;          // ce qu'un collage n'a pas pu prendre : des images (fichiers de Word), la source des citations
   function tellPasted() {
     const { lost, cites } = pasted || {};
@@ -540,12 +553,13 @@ export function createWriter(host) {
         // Une capture d'écran, ou une image copiée seule : le fichier est là, inutile de le redemander à son adresse. Un
         // tableur, lui, joint toujours une image de ce qu'il copie : elle ne compte pas.
         if (files.length && !other) { pasted = null; for (const [id] of fetching.splice(0)) arriving.delete(id); takeFiles(files); return true; }
+        bringIn(slice, e.clipboardData);
         tellPasted();
         return false;
       },
       handleDrop: (v, e, slice, moved) => {
         const files = e.dataTransfer ? [...e.dataTransfer.files] : [];
-        if (moved || !files.length) { tellPasted(); return false; }
+        if (moved || !files.length) { if (!moved) bringIn(slice, e.dataTransfer); tellPasted(); return false; }
         const at = v.posAtCoords({ left: e.clientX, top: e.clientY });
         if (at) v.dispatch(v.state.tr.setSelection(TextSelection.near(v.state.doc.resolve(at.pos))));
         if (files.some(isImage)) takeFiles(files); else { act('import'); readImport(files[0]); }
@@ -722,6 +736,15 @@ export function createWriter(host) {
       const base = baseFrom(old && old.doc ? old.doc : openJson || P.emptyDoc(), cur.id);
       await texts.patch(cur.id, { base: { ...base, pg: base.pg + by.pg, w: base.w + by.w } });
     }
+    if (brought) {
+      const n = brought;
+      brought = 0;
+      const { base } = await texts.load(cur.id);
+      await texts.patch(cur.id, { base: { ...base, got: (base.got || 0) + n } });
+    }
+    const was = typed;
+    typed = typedHere(await texts.load(cur.id));
+    if (typed !== was) banner();
     await guard(cur.id, json, lastM.words);
     if ((pending || !told.length) && Date.now() - lastSnap > SNAP_EVERY) { lastSnap = Date.now(); await texts.snapshot(cur.id, 'auto'); afresh(json, lastM.words); }
     setSaved(texts.volatile ? 'Non enregistré : stockage du navigateur indisponible' : conf().store === 'account' ? 'Enregistré' : 'Enregistré sur cet appareil');
@@ -729,10 +752,10 @@ export function createWriter(host) {
   }
 
   const layoutKey = () => JSON.stringify(layout());
-  const RULE = 3;             // la façon de compter les pages écrites (sans les images, ni les titres sans texte) ; un repère d'avant est refait sans toucher au journal
+  const RULE = 4;             // la façon de compter les pages (sans les titres sans texte, ni le blanc des sauts de page) ; un repère d'avant est refait sans toucher au journal
   const called = new Map();   // texte dont le chapitre a quitté le plan → le titre qu'il portait
   const titleOf = id => { const at = Plan.find(host.chapters(), id); return at ? (at.ss || at.ch).title : called.get(id) || ''; };
-  const pagesOf = (doc, id, lay = layout()) => P.measure(doc, lay, { title: titleOf(id) }).solid;     // sans le blanc des sauts de page
+  const pagesOf = (doc, id, lay = layout()) => P.measure(doc, lay, { title: titleOf(id) }).pages;
   const measureOf = rec => P.measure(rec.doc, layout(), { title: titleOf(rec.ch) });
   const r2 = v => Math.round(v * 100) / 100;
 
@@ -744,10 +767,11 @@ export function createWriter(host) {
   function baseFrom(doc, id) {
     return { d: host.today(), p: P.printsOf(doc), w: P.count(doc).words, pg: pagesOf(doc, id), lk: layoutKey(), m: RULE, a: 0, r: 0, c: 0 };
   }
+  /** reset : le texte vient d'être remplacé, le repère se refait sur lui. t dit alors quand : une version gardée avant ne se compare plus à lui. */
   async function ensureBase(rec, reset = false) {
     if (!reset && rec && rec.base && rec.base.d === host.today()) return rec.base;
     if (!reset) await settle(rec);
-    const base = baseFrom(rec && rec.doc ? rec.doc : P.emptyDoc(), rec ? rec.ch : '');
+    const base = { ...baseFrom(rec && rec.doc ? rec.doc : P.emptyDoc(), rec ? rec.ch : ''), ...(reset ? { t: Date.now() } : {}) };
     if (rec) await texts.patch(rec.ch, { base });
     return base;
   }
@@ -755,14 +779,53 @@ export function createWriter(host) {
   /** Ce que le texte a gagné, repris et perdu depuis le repère et qui n'est pas encore au journal : il y entre, au jour du repère. */
   async function creditSince(rec, m) {
     const base = await rebaseLayout(rec.base, rec);
-    const diff = comparePrints(base.p, P.printsOf(rec.doc));
+    const prints = P.printsOf(rec.doc);
+    const diff = comparePrints(base.p, prints);
     const k = wpp(m);
+    // Ce qui est parti dans un autre chapitre n'est pas coupé, et ce qu'on a mis à sa place est écrit, pas repris
+    const left = diff.cut + diff.reworked ? await carried(rec, prints) : 0;
+    const cut = Math.max(0, diff.cut - left);
+    const reworked = Math.max(0, diff.reworked - Math.max(0, left - diff.cut));
     // Pages écrites (coupes déduites) : l'écart de longueur du chapitre ; retravaillé et coupé : en mots, ramenés en pages
-    const want = { a: Number.isFinite(base.pg) ? m.solid - base.pg : (m.words - base.w) / k, r: diff.reworked / k, c: diff.cut / k };
+    const want = { a: Number.isFinite(base.pg) ? m.pages - base.pg : (m.words - base.w) / k, r: reworked / k, c: cut / k };
     const delta = { a: r2(want.a - base.a), r: r2(want.r - base.r), c: r2(want.c - base.c) };
     if (!delta.a && !delta.r && !delta.c) return;
-    host.credit(delta.a, delta.r, delta.c, base.d);
+    host.credit(delta.a, delta.r, delta.c, base.d, rec.ch);
     await texts.patch(rec.ch, { base: { ...base, a: r2(base.a + delta.a), r: r2(base.r + delta.r), c: r2(base.c + delta.c) } });
+  }
+
+  /** Les phrases de a que b n'a pas : empreinte → { n : combien de fois, w : ses mots }. */
+  function lacking(a, b) {
+    const out = new Map();
+    a.h.forEach((h, i) => { const x = out.get(h); if (x) x.n++; else out.set(h, { n: 1, w: a.w[i] }); });
+    for (const h of b.h) { const x = out.get(h); if (x && --x.n === 0) out.delete(h); }
+    return out;
+  }
+  /**
+   * Une scène coupée ici et collée dans un autre chapitre, le même jour, a changé de place : elle n'est ni coupée ni écrite.
+   * Renvoie, en mots, ce qui est parti de ce texte depuis son repère et que les autres ont reçu depuis le leur.
+   */
+  async function carried(rec, prints) {
+    const gone = lacking(rec.base.p, prints);
+    let words = 0;
+    for (const [id, x] of gone.size ? await texts.all() : []) {
+      if (id === rec.ch || !chapterOf(id) || !filled(x) || !x.base || x.base.d !== rec.base.d) continue;
+      for (const [h, came] of lacking(P.printsOf(x.doc), x.base.p)) {
+        const from = gone.get(h);
+        const n = from ? Math.min(from.n, came.n) : 0;
+        if (n) { words += n * from.w; from.n -= n; }
+      }
+    }
+    return words;
+  }
+  /** Ce texte a peut-être reçu un passage coupé d'un autre, dont la coupe est déjà au journal : elle en sort. */
+  async function uncut(rec) {
+    const came = lacking(P.printsOf(rec.doc), rec.base.p);
+    for (const x of came.size ? (await texts.all()).values() : []) {
+      const b = x.base;
+      if (x.ch === rec.ch || !x.doc || !b || b.d !== rec.base.d || !(b.c > 0 || b.r > 0) || !tracked(x.ch) || !chapterOf(x.ch)) continue;
+      if ([...lacking(b.p, P.printsOf(x.doc)).keys()].some(h => came.has(h))) await alone([x.ch], () => creditSince(x, measureOf(x)));
+    }
   }
 
   /** Un repère d'un autre jour : ce qui n'avait pas eu le temps d'entrer au journal (onglet fermé d'un coup, minuit passé) est porté à ce jour-là. */
@@ -811,22 +874,56 @@ export function createWriter(host) {
     if (!rec) return;
     const m = measured(rec, ch);
     if (span) host.time(span.a, span.b);
-    // Premier texte d'un chapitre qui n'avait encore aucune page au plan : il est compté sans rien demander. Venir
-    // voir l'éditeur ne suffit pas, et qui note déjà ses pages à la main est d'abord consulté (le bandeau).
-    const free = undecided(ch.id) && !m.empty && planPages(ch) < 0.05;
-    if (free && conf().on === null && !host.linked() && !host.noted()) { conf().on = true; conf().asked = true; host.moved(); host.saveConf(); }
-    if (free && tracking()) { conf().own[ch.id] = true; host.saveConf(); }
+    const news = m.empty ? '' : begin(ch, rec);
     if (owned(ch)) {
       const base = await ensureBase(rec);
       await creditSince({ ...rec, base }, m);
+      await uncut({ ...rec, base });
       tellPlan(ch);
       applyPlan(ch, m);
     }
     await texts.patch(ch.id, { tr: rec.at });       // jusqu'où le suivi est passé (repris à l'ouverture si l'onglet se ferme avant)
-    seenPages = m.solid + drifted(drift).pg;
+    seenPages = m.pages + drifted(drift).pg;
     banner();
     paint();
     pushNow(ch.id);
+    if (news) tellCounted(ch, news, rec, m);
+  }
+
+  /** L'éditeur commence à compter. Qui notait ses pages à la main garde son bouton « +1 page » tant que l'essentiel ne vient pas d'ici (notesByHand, dans core.js). */
+  function startCounting() { conf().on = true; conf().asked = !host.noted(); host.moved(); }
+  /**
+   * Ce qu'on tape ici compte, sans rien demander ; dans un chapitre qui avait déjà des pages au plan, il s'y ajoute. Une question
+   * ne reste que pour un texte apporté (collé, importé) ou commencé un autre jour dans un tel chapitre, et pour qui suit un
+   * document (question). Venir voir l'éditeur ne suffit pas.
+   * Renvoie ce que la personne doit apprendre : 'here' (ses pages venaient d'ailleurs), 'add' (elles s'additionnent), ou ''.
+   */
+  function begin(ch, rec) {
+    const had = planPages(ch);
+    if (!undecided(ch.id) || !counting() || (had >= 0.05 && !typedHere(rec))) return '';
+    let news = '';
+    if (!tracking()) { startCounting(); if (!conf().asked) news = 'here'; }
+    if (had >= 0.05) { host.keepPages(ch.id, true); news = 'add'; }
+    conf().own[ch.id] = true;
+    host.saveConf();
+    return news;
+  }
+  function tellCounted(ch, news, rec, m) {
+    const add = news === 'add';
+    toast(add ? `Ce texte s'ajoute à ce qui était noté pour «\u00A0${short(ch.title)}\u00A0» : ${pagesText(planPages(ch))} en tout.`
+      : !typedHere(rec) ? `Ce texte compte maintenant dans vos pages : ${pagesText(m.pages)}.`
+        : 'Ce que vous écrivez dans l\'éditeur compte maintenant dans vos pages.', 'success',
+    { duration: 9000, key: 'wr-count', action: add ? { label: 'Changer', fn: () => act('change', ch.id) } : { label: 'Ne pas compter', fn: () => act('leave', ch.id) } });
+  }
+  /** Ce texte ne compte plus : la journée et le plan redeviennent ce qu'ils étaient sans lui. Ce qui était noté à la main reste. */
+  async function uncount(ch) {
+    const rec = await texts.load(ch.id);
+    const b = rec && rec.base;
+    if (b && (b.a || b.r || b.c)) {
+      host.credit(-b.a, -b.r, -b.c, b.d, ch.id);
+      await texts.patch(ch.id, { base: { ...b, a: 0, r: 0, c: 0 } });
+    }
+    host.pages(ch.id, new Map(held(ch).map(x => [x.id, 0])), 0, true);
   }
 
   /* ---------- des citations remises en forme ---------- */
@@ -876,7 +973,7 @@ export function createWriter(host) {
     // « Italique » touché juste avant de taper : le choix tient
     view.dispatch(tr.setStoredMarks(view.state.storedMarks).setMeta(QUIET, true).setMeta('addToHistory', false));
     measureNow();
-    const by = { pg: lastM.solid - was.solid, w: lastM.words - was.words };
+    const by = { pg: lastM.pages - was.pages, w: lastM.words - was.words };
     drift = [...drift, by];
     seenPages += by.pg;
     for (const x of [peak, gone]) if (x) x.w += by.w;        // des citations plus courtes ne sont pas un passage retiré
@@ -1253,9 +1350,9 @@ export function createWriter(host) {
     const day = host.day();
     const el = $('wrToday');
     // Ce qui est tapé depuis le dernier passage du suivi compte déjà à l'écran : le chiffre du jour avance en direct
-    const live = owned(cur) ? m.solid - seenPages : 0;
+    const live = owned(cur) || (counting() && undecided(cur.id) && (typed || planPages(cur) < 0.05)) ? m.pages - seenPages : 0;
     const done = Math.max(0, Math.round((day.done + live) * 10) / 10);
-    if (!tracking()) el.textContent = '';
+    if (!counting()) el.textContent = '';
     else if (day.goal > 0) el.innerHTML = `Aujourd'hui : <strong>${fmt1(done)}</strong> sur ${fmt1(day.goal)} p.${done > 0 && done >= Math.round(day.goal * 10) / 10 ? ' Objectif atteint.' : ''}`;
     else el.innerHTML = `Aujourd'hui : <strong>${fmt1(done)}</strong> p.`;
     // Les notes, au bas de leur page (ou sous le texte, au fil de l'écran)
@@ -1269,38 +1366,23 @@ export function createWriter(host) {
     if (!el || !cur) return;
     const c = conf();
     let html = '';
-    const linked = host.linked();
     if (locked === 'tab') {
       html = `<p><strong>Ce chapitre est ouvert dans un autre onglet ou une autre fenêtre de ce navigateur.</strong> Pour écrire ici, fermez-le là-bas : deux onglets s'écraseraient l'un l'autre.</p>
         <div class="wr-banner-a"><button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('retry')">Réessayer</button></div>`;
     } else if (locked === 'old') {
       html = `<p><strong>Le texte de ce chapitre, gardé dans votre compte, ne peut pas être lu ici.</strong> Rechargez la page ; si cela ne suffit pas, mettez ce navigateur à jour ou ouvrez le Journal sur un autre appareil. Rien n'est effacé.</p>
         <div class="wr-banner-a"><button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('retry')">Réessayer</button></div>`;
-    } else if (c.on === null && linked) {
-      html = `<p><strong>Vos pages sont comptées dans votre document «&nbsp;${esc(linked)}&nbsp;».</strong> Compter plutôt ce que vous écrivez ici&nbsp;?</p>
-        <div class="wr-banner-a"><button type="button" class="btn btn-primary btn-sm" onclick="writeDo('source', true)">Oui, compter ce que j'écris ici</button>
-        <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('source', false)">Non, garder mon document</button></div>`;
-    } else if (c.on === null && !linked && host.noted() && lastM && !lastM.empty && undecided(cur.id) && planPages(cur) < 0.05) {
-      html = `<p><strong>Vous notez vos pages à la main.</strong> Compter aussi ce que vous écrivez ici&nbsp;?</p>
-        <div class="wr-banner-a"><button type="button" class="btn btn-primary btn-sm" onclick="writeDo('take', true)">Oui, compter ce que j'écris ici</button>
-        <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('take', false)">Non, je continue à la main</button></div>`;
-    } else if ((tracking() || (c.on === null && !linked)) && undecided(cur.id) && lastM && lastM.pages > 0 && planPages(cur) >= 0.05) {       // des titres seuls ne posent pas de question
-      // Chaque réponse dit ce qu'elle donne. La plus probable vient en premier : un texte presque aussi long que le chapitre EST le chapitre
-      const had = planPages(cur);
-      const here = lastM.pages;
-      const same = here > had * 0.6;
-      const b = (how, label, main) => `<button type="button" class="btn ${main ? 'btn-primary' : 'btn-neutral'} btn-sm" onclick="writeDo('own', '${how}')">${label}</button>`;
-      const only = b('only', `${same ? 'Oui' : 'Non'}, ce texte est tout le chapitre&nbsp;: ${fmt1(here)}&nbsp;p.`, same);
-      const add = b('add', `${same ? 'Non' : 'Oui'}, l'ajouter&nbsp;: ${fmt1(had + here)}&nbsp;p. en tout`, !same);
-      html = `<p><strong>Ce chapitre compte déjà ${fmt1(had)}&nbsp;p. dans votre plan.</strong> Le texte écrit ici (${fmt1(here)}&nbsp;p.) ${same ? 'en fait-il partie' : 's\'y ajoute-t-il'}&nbsp;?</p>
-        <div class="wr-banner-a">${same ? only + add : add + only}${b('no', 'Ne pas le compter')}</div>`;
+    } else if (question()) {
+      const { know, ask, answers } = question();
+      html = `<p><strong>${know}</strong> ${ask}</p>
+        <div class="wr-banner-a">${answers.map(([does, label], i) => `<button type="button" class="btn ${i ? 'btn-neutral' : 'btn-primary'} btn-sm" onclick="${does}">${label}</button>`).join('')}</div>`;
     } else if (cur.moved && !locked && reordered()) {
       html = `<p><strong>Vous avez changé l'ordre de votre plan.</strong> Déplacer aussi les passages de ce texte&nbsp;?</p>
         <div class="wr-banner-a"><button type="button" class="btn btn-primary btn-sm" onclick="writeDo('order', true)">Les déplacer</button>
         <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('order', false)">Laisser le texte ainsi</button></div>`;
     } else if (coming().length) {
       html = lateText(coming());
-    } else if (c.store === 'device' && c.dev && c.dev !== host.dev && !(lastM && !lastM.empty)) {
+    } else if (faraway() && !(lastM && !lastM.empty)) {
       html = '<p><strong>Vos textes sont gardés sur un autre appareil.</strong> Ce que vous écrivez ici restera sur celui-ci. Pour les retrouver partout, choisissez «&nbsp;Dans mon compte&nbsp;» sur la page «&nbsp;Mes textes&nbsp;» de l\'appareil qui les contient.</p>';
     } else if (texts.volatile) {
       html = '<p><strong>Ce navigateur ne peut rien garder sur l\'appareil</strong> (navigation privée, peut-être). Exportez votre texte avant de fermer la page.</p>';
@@ -1311,7 +1393,42 @@ export function createWriter(host) {
     }
     el.innerHTML = html;
     el.classList.toggle('hidden', !html);
-    el.classList.toggle('ask', /writeDo\('(source|take|own|order)'/.test(html));
+    el.classList.toggle('ask', /writeDo\('(source|own|order)'/.test(html));
+  }
+  /** Ce que pose le texte ouvert, s'il pose une question : { know: ce qu'il faut savoir, ask, answers: [ce que fait la réponse, ce qu'elle dit], la plus probable d'abord }. */
+  function question() {
+    const linked = host.linked();
+    if (conf().on === null && linked) {
+      return { know: `Vos pages sont comptées dans votre document «&nbsp;${esc(linked)}&nbsp;».`, ask: 'Compter plutôt ce que vous écrivez ici&nbsp;?',
+        answers: [["writeDo('source', true)", 'Oui, compter ce que j\'écris ici'], ["writeDo('source', false)", 'Non, garder mon document']] };
+    }
+    const had = planPages(cur);
+    return counting() && undecided(cur.id) && !typed && lastM && lastM.pages > 0 && had >= 0.05 ? howMuch(cur.id, had, lastM.pages) : null;       // des titres seuls ne posent pas de question
+  }
+  /** Ce que vaut un texte dans un chapitre qui a des pages notées ailleurs. Chaque réponse dit ce qu'elle donne ; un texte presque aussi long que le chapitre EST sans doute le chapitre. */
+  function howMuch(id, had, here) {
+    const same = here > had * 0.6;
+    const does = how => `writeDo('own', '${how}', '${id}')`;
+    const only = [does('only'), `${same ? 'Oui' : 'Non'}, ce texte est tout le chapitre&nbsp;: ${fmt1(here)}&nbsp;p.`];
+    const add = [does('add'), `${same ? 'Non' : 'Oui'}, l'ajouter&nbsp;: ${fmt1(had + here)}&nbsp;p. en tout`];
+    return { know: `Ce chapitre compte déjà ${fmt1(had)}&nbsp;p. dans votre plan.`, ask: `Le texte écrit ici (${fmt1(here)}&nbsp;p.) ${same ? 'en fait-il partie' : 's\'y ajoute-t-il'}&nbsp;?`,
+      answers: [...(same ? [only, add] : [add, only]), [does('no'), 'Ne pas le compter']] };
+  }
+  /** La même question dans une petite fenêtre : en quittant un texte qui attend encore la réponse, ou pour en changer. */
+  function askIn(ch, { know, ask, answers }, open = false) {
+    $('wrOwnH').textContent = open ? 'Compter ce texte ?' : ch.title;
+    $('wrOwnQ').innerHTML = `<strong>${know}</strong> ${ask}${open ? ' Sans réponse, rien n\'est compté.' : ''}`;
+    $('wrOwnA').innerHTML = answers.map(([does, label]) => `<button type="button" onclick="${does}">${label}</button>`).join('');
+    $('wrOwnNo').textContent = open ? 'Plus tard' : 'Fermer';
+    openModal('wrOwnModal');
+  }
+  const left = new Set();     // les textes quittés sans avoir répondu : la question ne revient qu'une fois par séance
+  function askOnLeaving() {
+    if (!cur || !edited || locked || left.has(cur.id)) return;
+    const q = question();
+    if (!q) return;
+    left.add(cur.id);
+    askIn(cur, q, true);
   }
   /** Une question attend une réponse au-dessus du texte. */
   const asking = () => $('wrBanner').classList.contains('ask');
@@ -1357,7 +1474,7 @@ export function createWriter(host) {
 
   function showText(ch, json, rec) {
     openJson = json;
-    lastM = null; dirty = false; edited = false; pending = false; drift = []; span = null; kept = null; names = new Map(); lastSnap = Date.now();
+    lastM = null; dirty = false; edited = false; pending = false; drift = []; span = null; brought = 0; typed = typedHere(rec); kept = null; names = new Map(); lastSnap = Date.now();
     $('wrChapT').textContent = ch.title;
     $('wrTitle').textContent = ch.title;
     applyLayout();
@@ -1365,7 +1482,7 @@ export function createWriter(host) {
     // Où l'on en était ; sinon (texte importé, écrit sur un autre appareil), là où il s'arrête
     putCursor(places[ch.id] > 0 ? places[ch.id] : Infinity);
     measureNow();
-    seenPages = lastM.solid;
+    seenPages = lastM.pages;
     afresh(json, lastM.words, !!rec);                    // l'ouverture en garde une version ; un chapitre neuf n'en a aucune
     setSaved(rec ? (conf().store === 'account' ? 'Enregistré' : 'Enregistré sur cet appareil') : '');
     $('wrSavedAt').textContent = rec ? ` ${dayText(rec.at)}` : '';
@@ -1423,7 +1540,8 @@ export function createWriter(host) {
       if (!cur || cur.id !== ch.id) return;
       queue(() => texts.snapshot(ch.id, 'open'));
       // Quelque chose n'était pas parti (onglet fermé d'un coup, réseau coupé) : le suivi et l'envoi reprennent là
-      if (rec.tr !== rec.at) { pending = true; queue(track); }
+      // De même, un texte tapé ici aujourd'hui qu'on n'avait pas encore décidé de compter
+      if (rec.tr !== rec.at || (tracking() && undecided(ch.id) && filled(rec) && typed)) { pending = true; queue(track); }
     }
     if (conf().store === 'account') texts.watch(ch.id, onRemote);
     meetPlan();
@@ -1445,6 +1563,7 @@ export function createWriter(host) {
   async function tally(rec) {
     const m = measureOf(rec);
     await creditSince(rec, m);
+    await uncut(rec);
     applyPlan({ id: rec.ch }, m);
     await texts.patch(rec.ch, { tr: rec.at });
   }
@@ -1495,7 +1614,7 @@ export function createWriter(host) {
   async function followAll() {
     if (astray && !strays(await texts.all()).length) astray = false;
     if (!moves().length && !astray) return 0;
-    if (conf().store === 'device' && conf().dev && conf().dev !== host.dev) return 600000;         // les textes sont sur un autre appareil : c'est lui qui s'en charge
+    if (faraway()) return 600000;         // les textes sont sur un autre appareil : c'est lui qui s'en charge
     if (host.planOpen()) return 2000;
     const can = host.online() ? await host.fresh() : false;
     if (can === 'busy') return 3000;
@@ -1649,7 +1768,7 @@ export function createWriter(host) {
   }
   /** Le repère du jour d'un texte que le plan vient de changer : ce qui y entre ou en sort n'est ni écrit ni coupé ; ce qu'on y a écrit aujourd'hui sans l'avoir encore compté reste à compter. */
   function shifted(was, doc, id) {
-    const base = baseFrom(doc, id);
+    const base = { ...baseFrom(doc, id), t: Date.now() };
     const b = was && was.base;
     return b && b.d === base.d && b.m === base.m && b.lk === base.lk && Number.isFinite(b.pg) ? { ...base, pg: r2(base.pg - (pagesOf(was.doc, id) - b.pg - b.a)) } : base;
   }
@@ -1681,7 +1800,7 @@ export function createWriter(host) {
     const y = top ? view.coordsAtPos(top.pos).top : 0;
     view.dispatch(tr);
     measureNow();
-    seenPages = lastM.solid;
+    seenPages = lastM.pages;
     drift = [];
     kept = null;
     afresh(json, lastM.words);
@@ -1895,6 +2014,7 @@ export function createWriter(host) {
   async function showLibrary(again = false) {
     const turn = again ? asked : ++asked;
     if (cur) await flush();
+    if (place === 'text' && !again && turn === asked) askOnLeaving();
     bar.close();
     const all = await texts.all();
     if (turn !== asked || (again && place !== 'lib')) return;
@@ -2129,27 +2249,39 @@ export function createWriter(host) {
   }
 
   /**
-   * Remplace le texte du chapitre sans que cela compte comme de l'écriture. whole : le chapitre entier vient d'un fichier
-   * (la fiche le retient : ses pages sont celles que le plan compte déjà, pas des pages en plus).
+   * Remplace le texte du chapitre sans que cela compte comme de l'écriture.
+   * json : le texte qui prend la place de celui-ci, ou de quoi le préparer au dernier moment.
+   * whole : le chapitre entier vient d'un fichier (la fiche le retient : ses pages sont celles que le plan compte déjà, pas
+   *         des pages en plus).
+   * at : l'heure de la version que l'on remet. Gardée aujourd'hui, elle ne contient que le travail d'aujourd'hui et ce qui
+   *      était là ce matin : la journée redevient ce qu'elle était alors, et une page effacée puis reprise ne compte pas comme
+   *      coupée. Plus ancienne, rien de ce qu'elle contient n'a été écrit aujourd'hui, et ce qui l'a été n'y est plus.
    */
-  /** json : le texte qui prend la place de celui-ci, ou de quoi le préparer au dernier moment. */
-  async function replaceText(json, kind, whole = false) {
+  async function replaceText(json, kind, whole = false, at = 0) {
     if (locked) { toast('Ce texte n\'est pas modifiable ici pour l\'instant.', 'warn'); return false; }
     await flush();
     const ch = cur;
+    let same = false;
     kept = null;
     await queue(async () => {
       await texts.snapshot(ch.id, kind);
       clearTimeout(saveT); clearTimeout(trackT);
+      const was = await texts.load(ch.id);
+      const b = kind === 'restore' && was ? await ensureBase(was) : null;
+      same = !!b && at > 0 && daysAgo(at) < 1 && at >= (b.t || 0);
+      if (b && !same && tracked(ch.id) && (b.a || b.r || b.c)) host.credit(-b.a, -b.r, -b.c, b.d, ch.id);
       setDoc(typeof json === 'function' ? await json() : json);
-      dirty = false; pending = false; drift = [];
+      dirty = false; pending = same; drift = [];
       const doc = measureNow();
-      seenPages = lastM.solid;               // rien de ce texte n'est écrit aujourd'hui : le chiffre du jour, en bas, ne le compte pas non plus
+      if (!same) seenPages = lastM.pages;    // rien de ce texte n'est écrit aujourd'hui : le chiffre du jour, en bas, ne le compte pas non plus
       afresh(doc, lastM.words, kind === 'restore');
       await texts.save(ch.id, { doc, w: lastM.words, c: lastM.chars, title: ch.title });
-      await ensureBase(await texts.load(ch.id), true);
+      if (!same) await ensureBase(await texts.load(ch.id), true);
       if (whole) await texts.patch(ch.id, { imp: true });
+      brought = 0;
+      typed = typedHere(await texts.load(ch.id));
     });
+    if (same) await queue(track);
     const had = planPages(ch);
     if (tracking() && undecided(ch.id) && ((whole && alike(had, lastM.pages)) || Math.abs(had - lastM.pages) <= Math.max(1, lastM.pages * 0.2))) { conf().own[ch.id] = true; host.saveConf(); }
     if (owned(ch)) applyPlan(ch, lastM);
@@ -2456,7 +2588,7 @@ export function createWriter(host) {
     });
     const ms = await measureAll();
     for (const c of host.chapters()) { const m = ms.get(c.id); if (m && owned(c)) applyPlan(c, m); }
-    if (cur && ch && cur.id === ch.id && lastM) seenPages = lastM.solid;
+    if (cur && ch && cur.id === ch.id && lastM) seenPages = lastM.pages;
     paint();
   }
 
@@ -2539,8 +2671,10 @@ export function createWriter(host) {
       const m = ms.get(ch.id);
       if (!m || m.empty || !undecided(ch.id)) continue;
       const rec = await texts.load(ch.id);
+      if (!rec) continue;
+      if (typedHere(rec)) { begin(ch, rec); await tally(rec); continue; }
       const had = planPages(ch);
-      if (!rec || !(Math.abs(had - m.pages) <= 0.15 || (rec.imp ? alike(had, m.pages) : had < 0.05))) continue;       // un texte tapé ici et des pages écrites ailleurs : c'est à la personne de dire s'ils s'ajoutent
+      if (!(Math.abs(had - m.pages) <= 0.15 || (rec.imp ? alike(had, m.pages) : had < 0.05))) continue;       // un texte d'un autre jour et des pages écrites ailleurs : c'est à la personne de dire s'ils s'ajoutent
       await ensureBase(rec, true);
       conf().own[ch.id] = true;
       applyPlan(ch, m);
@@ -2556,7 +2690,7 @@ export function createWriter(host) {
     toast(here ? 'Le Journal suit maintenant ce que vous écrivez ici.' : 'Votre suivi reste comme avant. Vous pouvez écrire ici librement : rien n\'est compté.', here ? 'success' : '', { duration: 7000 });
     host.saveConf();
     if (cur) {
-      await queue(async () => { const rec = await texts.load(cur.id); if (rec) await ensureBase(rec, true); });
+      await queue(async () => { const rec = await texts.load(cur.id); if (rec && !typedHere(rec)) await ensureBase(rec, true); });
       pending = true;
       queue(track);
     }
@@ -2613,6 +2747,10 @@ export function createWriter(host) {
       const some = filled(await texts.load(menuCh.id));
       $('wrTextH').textContent = menuCh.title;
       for (const el of document.querySelectorAll('#wrTextModal [data-some]')) el.classList.toggle('hidden', !some);
+      const mine = owned(menuCh);
+      const hand = planPages(menuCh) - (mine ? textPages(menuCh) : 0);
+      $('wrTextOwn').classList.toggle('hidden', !some || !counting() || hand < 0.05);
+      $('wrTextOwnD').textContent = mine ? `Ce texte, et ${pagesText(hand)} notées à la main` : conf().own[menuCh.id] === false ? 'Ce texte n\'est pas compté' : `Votre plan compte déjà ${pagesText(hand)}`;
       openModal('wrTextModal');
     },
     orphanBack: async i => {
@@ -2668,7 +2806,7 @@ export function createWriter(host) {
       const unsure = await reread([...new Set(Passages.idsIn(doc).map(x => Plan.homeOf(host.chapters(), moves(), x)))].filter(x => x && x !== ch));
       let away = [];
       const prepare = async () => { const r = await versionNow(ch, doc, t, unsure); ({ away } = r); return r.doc; };
-      if (!cur || cur.id !== ch || !(await replaceText(prepare, 'restore'))) return;
+      if (!cur || cur.id !== ch || !(await replaceText(prepare, 'restore', false, t))) return;
       host.saveConf();
       followSoon(true);
       const [one] = away;
@@ -2706,39 +2844,60 @@ export function createWriter(host) {
     store: showStore,
     storeOk: () => { tell(false); banner(); ready(); },
     storeSave: saveStore,
-    source: on => (on === undefined ? showSource() : setSource(on === true)),
+    source: on => { closeModal('wrOwnModal'); return on === undefined ? showSource() : setSource(on === true); },
     sourceSave: async () => {
       const v = (document.querySelector('input[name="wrSrc"]:checked') || {}).value;
       closeModal('wrSrcModal');
       if (v) await setSource(v === 'here');
       if (v === 'doc') host.openDoc();
     },
-    take: async yes => {
-      conf().on = yes === true;
-      conf().asked = true;
-      host.saveConf();
-      if (yes === true) {
-        host.moved();
-        pending = true;                   // le repère du jour date d'avant la première frappe : ce qui vient d'être écrit compte
-        await queue(track);
-      }
-      banner(); paint(); ready();
-      toast(yes === true ? 'Le Journal suit maintenant ce que vous écrivez ici.' : 'Vos pages restent notées à la main. Vous pouvez écrire ici librement : rien n\'est compté.', yes === true ? 'success' : '', { duration: 6000 });
+    /** « Ne pas compter » : ses pages restent notées à la main, et l'éditeur n'est qu'un endroit où écrire. */
+    leave: async id => {
+      await queue(async () => {
+        const ch = chapterOf(id);
+        if (ch && owned(ch)) await uncount(ch);
+        conf().own[id] = null;
+        conf().on = false;
+        conf().asked = true;
+        host.saveConf();
+      });
+      if (place === 'lib') showLibrary(true); else { banner(); paint(); ready(); }
+      toast('Vos pages restent notées à la main. Vous pouvez écrire ici librement : rien n\'est compté.', '', { duration: 6000 });
     },
-    own: async how => {
-      const ch = cur;
+    /** Revenir sur ce que compte ce texte : les trois mêmes réponses. */
+    change: async (id = menuCh && menuCh.id) => {
+      closeModal('wrTextModal');
+      await flush();
+      const ch = chapterOf(id);
+      const rec = ch && await texts.load(id);
+      if (!filled(rec)) return;
+      askIn(ch, howMuch(id, planPages(ch) - (owned(ch) ? textPages(ch) : 0), measureOf(rec).pages));
+    },
+    own: async (how, id = cur.id) => {
+      const ch = chapterOf(id);
+      if (!ch) return;
+      closeModal('wrOwnModal');
       const yes = how === 'add' || how === 'only';
-      host.keepPages(ch.id, how === 'add');
-      conf().own[ch.id] = yes;
-      conf().asked = true;                 // « non » aussi est une réponse : on ne redemande pas tout le reste
-      if (yes && conf().on === null) { conf().on = true; host.moved(); }
-      host.saveConf();
-      // « add » : les pages déjà notées restent acquises et ce texte s'y ajoute ; ce qui a été écrit ici aujourd'hui est
-      // donc bien du neuf, et entre au journal. « only » : ce texte EST le chapitre déjà compté (souvent un texte apporté
-      // d'ailleurs) : rien de ce qu'il contient ne compte comme écrit aujourd'hui, le journal repart de là.
-      await queue(async () => { const rec = await texts.load(ch.id); if (rec) await ensureBase(rec, how !== 'add'); });
-      if (yes) { pending = true; await queue(track); }
-      banner(); paint(); ready();
+      await queue(async () => {
+        const rec = await texts.load(id);
+        const was = owned(ch);
+        if (was && how === 'add') return;                          // déjà le cas : ce qui était noté reste acquis, le texte s'y ajoute
+        const had = planPages(ch) - (was ? textPages(ch) : 0);
+        const here = typedHere(rec);
+        if (was) await uncount(ch);
+        host.keepPages(id, how === 'add');
+        if (yes && !tracking()) startCounting();
+        conf().own[id] = yes;
+        host.saveConf();
+        if (!filled(rec)) return;
+        // « add » : ce qui a été écrit ici aujourd'hui est du neuf, et entre au journal. « only » : ce texte EST le chapitre
+        // déjà compté. Tapé ici, il n'a de neuf que ce qui dépasse ; apporté d'ailleurs, rien : le journal repart de là.
+        if (how === 'only' && here) { const now = await texts.load(id); await texts.patch(id, { base: { ...now.base, pg: Math.min(had, measureOf(rec).pages) } }); }
+        else await ensureBase(rec, how !== 'add');
+        if (yes) await tally(await texts.load(id));
+        if (cur && cur.id === id) seenPages = lastM.pages;
+      });
+      if (place === 'lib') showLibrary(true); else { banner(); paint(); ready(); }
       followSoon(true);
       toast(how === 'add' ? 'Ce que vous écrivez ici s\'ajoute maintenant à vos pages.' : how === 'only' ? 'Ce chapitre est maintenant compté d\'après le texte écrit ici.' : 'Vos pages restent comme vous les aviez notées. Ce texte n\'est pas compté.', yes ? 'success' : '');
     },
@@ -2822,7 +2981,8 @@ export function createWriter(host) {
     shown = false;
     document.body.classList.remove('wr-focus');
     spread();
-    return flush();
+    const from = place;
+    return flush().then(() => { if (from === 'text' && !shown) askOnLeaving(); });
   }
 
   /** Les textes ont changé sous l'éditeur (sauvegarde restaurée) : le chapitre ouvert est relu. */
@@ -2859,6 +3019,7 @@ const MODALS = `
     <div class="wr-menu">
       <button type="button" data-some onclick="writeDo('history')">Versions enregistrées<span>Revoir ou reprendre un état précédent</span></button>
       <button type="button" data-some onclick="writeDo('export')">Exporter<span>Word, PDF, page web, texte brut</span></button>
+      <button type="button" class="hidden" id="wrTextOwn" onclick="writeDo('change')">Ce qui compte<span id="wrTextOwnD"></span></button>
       <button type="button" onclick="writeDo('importHere')">Importer un fichier ici<span>Word, Markdown ou texte brut</span></button>
       <button type="button" onclick="writeDo('rename')">Renommer</button>
     </div>
@@ -2956,6 +3117,15 @@ const MODALS = `
       <button type="button" class="btn btn-neutral" onclick="closeModal('wrSrcModal')">Annuler</button>
       <button type="button" class="btn btn-primary" onclick="writeDo('sourceSave')">Valider</button>
     </div>
+  </div>
+</div>
+
+<div class="modal-overlay hidden" id="wrOwnModal" role="dialog" aria-modal="true" aria-labelledby="wrOwnH">
+  <div class="modal modal-sheet">
+    <h2 id="wrOwnH"></h2>
+    <p class="modal-sub" id="wrOwnQ"></p>
+    <div class="wr-menu" id="wrOwnA"></div>
+    <div class="modal-actions"><span class="spacer"></span><button type="button" class="btn btn-neutral" id="wrOwnNo" onclick="closeModal('wrOwnModal')">Fermer</button></div>
   </div>
 </div>
 
