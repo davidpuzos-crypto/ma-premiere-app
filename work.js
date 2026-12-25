@@ -123,12 +123,26 @@ export function wordsFor(type) {
   const dl = DEADLINES[w.dl];
   const reader = READERS[w.reader];
   return {
-    ...w, type: t, dl, reader,
+    ...w, type: t, dl, reader, plan: 'Mon plan', pace: 'Mon rythme', shelf: 'Mes chapitres, rangés comme des livres',
     // Les libellés composés, écrits ici une fois pour toutes (ils servent tels quels dans la page)
     dlN: dl.N,
     sentTo: reader.sentTo,
     sendPages: reader.sendPages,
     report: `Pour ${reader.your}`,
+  };
+}
+
+/**
+ * Les mêmes mots à plusieurs : « Notre mémoire ». Un rapport écrit à plusieurs s'appelle souvent autrement (dossier, exposé, projet) :
+ * c'est « notre travail ».
+ */
+export function teamWords(type) {
+  const w = wordsFor(type);
+  const n = ['these', 'memoire', 'livre'].includes(w.type) ? w.short : 'travail';
+  const ours = t => t.replace(/^m(?:a|on) /, 'notre ').replace(/ m(?:a|on) /, ' notre ').replace('que je vise', 'que nous visons');
+  return {
+    ...w, team: true, plan: 'Notre plan', pace: 'Notre rythme', shelf: 'Nos chapitres, rangés comme des livres', my: `Notre ${n}`, myl: `notre ${n}`, your: `votre ${n}`, title: `Titre de votre ${n}`, titleOf: n === 'travail' ? 'Titre du travail' : w.titleOf, advance: `Notre ${n} avance`,
+    dl: { ...w.dl, myDate: ours(w.dl.myDate), aimedFor: ours(w.dl.aimedFor) },
   };
 }
 

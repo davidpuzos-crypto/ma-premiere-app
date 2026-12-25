@@ -582,6 +582,32 @@ button.book:hover .book-fill { background: var(--saf-400); }
 
 .pages-ctl { flex: none; display: inline-flex; align-items: center; justify-content: flex-end; min-width: 172px; white-space: nowrap; color: var(--ink-3); }
 .pages-ctl .pg-btn.plus { margin-right: auto; }        /* d'une ligne à l'autre, les boutons et les nombres restent en colonne */
+/* Dans un écrit de groupe : qui s'en charge, à la même place sur chaque ligne */
+.pg-who { position: relative; flex: none; display: inline-flex; align-items: center; gap: 5px; width: 164px; min-height: 28px; margin-right: 14px; padding: 0; border: none; background: none; font-size: var(--f-sm); color: var(--ink-2); text-align: left; }
+.pg-who::after { content: ''; position: absolute; inset: -5px -6px; }
+.pg-who > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
+.pg-who:hover, .pg-who:hover > span { color: var(--ink); text-decoration-color: currentColor; }
+.pg-who .ic { flex: none; width: 14px; height: 14px; stroke-width: 2; }
+.pg-who.mine { color: var(--ink); }
+.pg-who.is-free { font-weight: 600; color: var(--ink); }
+.pg-who.is-free > span { text-decoration-color: var(--saf-500); text-decoration-thickness: 2px; }
+.pg-who.is-ok { color: var(--teal-600); }
+.pg-who.late { color: var(--terra); }
+.in-group .word-tools { display: none; }           /* un groupe relie son document autrement */
+/* Sous le plan d'un groupe : ce qui ne se compte pas en pages */
+.team-foot { margin-top: 22px; }
+.tf-title { margin: 0 0 2px; font-family: var(--serif); font-size: 1.08rem; font-weight: 600; }
+.tf-list { margin: 0; padding: 0; list-style: none; }
+.tf-row { display: flex; align-items: center; gap: 12px; min-height: 44px; border-bottom: 1px solid var(--line); }
+.tf-row label { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; line-height: 1.4; cursor: pointer; }
+.tf-row input { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--ink); }
+.tf-row label > span { min-width: 0; overflow-wrap: anywhere; }
+.tf-row.ok label > span { color: var(--ink-3); text-decoration: line-through; text-decoration-color: var(--line-2); }
+.tf-row .pg-who { width: auto; max-width: 46%; margin: 0; justify-content: flex-end; }
+.team-foot > .btn { margin-top: 16px; }
+.team-foot > .btn .ic { margin-right: 2px; }
+.rv-x { flex: none; width: 34px; height: 34px; margin: -6px -10px -6px 0; display: grid; place-items: center; border: none; background: none; color: var(--ink-3); }
+.rv-x .ic { width: 15px; height: 15px; stroke-width: 2; }
 /* Une page de moins, une page de plus : sur chaque ligne. Autour du dessin, quelques pixels de plus pour le doigt */
 .pg-btn {
   position: relative; width: 28px; height: 28px; flex: none; display: inline-grid; place-items: center; margin-right: 4px;
@@ -813,6 +839,33 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .pj-new { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
 .onboarding .ob-code { max-width: none; margin: 18px 0 0; font-size: var(--f-sm); color: var(--ink-2); }
 .eq form > .form-group:first-child { margin-top: 12px; }
+/* La fiche d'une partie : qui, pour quand, où elle en est */
+.eq-plus { display: inline-flex; align-items: center; gap: 6px; border-style: dashed; color: var(--ink-2); }
+.eq-plus .ic { width: 14px; height: 14px; stroke-width: 2; }
+.eq-add { display: flex; gap: 8px; margin: 12px 0 0; }
+.eq-add .form-control { flex: 1; min-width: 0; }
+.eq-add + .eq-err:not(:empty) { margin-top: 8px; }
+.eq .btn-block + .form-label { margin-top: 18px; }
+.eq-when { margin: 20px 0 0; }
+.eq-stage { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 20px; }
+.eq-stage .form-hint { flex: 1 1 200px; margin: 0; }
+.eq-state { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; color: var(--teal-600); }
+.eq-state .ic { width: 17px; height: 17px; stroke-width: 2; }
+.eq-bell { display: flex; align-items: flex-start; gap: 9px; margin-top: 18px; font-size: var(--f-sm); line-height: 1.5; color: var(--ink-2); }
+.eq-bell .ic { flex: none; width: 17px; height: 17px; margin-top: 1px; color: var(--ink-3); }
+/* Les personnes, et ce dont chacune s'occupe */
+.eq-people { margin: 0 0 6px; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.eq-people > li { border-bottom: 1px solid var(--line); }
+.eq-who { position: relative; display: block; width: 100%; min-height: 52px; padding: 11px 30px 11px 0; border: none; background: none; color: var(--ink); text-align: left; line-height: 1.4; }
+.eq-name { display: block; font-weight: 600; }
+.eq-who > .ic { position: absolute; top: 15px; right: 4px; width: 15px; height: 15px; stroke-width: 2; color: var(--ink-3); transition: transform .15s; }
+.eq-people > .on .eq-who > .ic { transform: rotate(180deg); }
+.eq-one { display: block; font-size: var(--f-sm); color: var(--ink-2); }
+.eq-tools { display: flex; flex-wrap: wrap; gap: 4px 20px; padding: 0 0 12px; }
+.eq-tools .link-btn { min-height: 40px; }
+.eq-people .eq-add { margin: 0 0 12px; }
+.eq-invite { margin-top: 20px; }
+.eq-msg { white-space: pre-line; }
 .guest-group { scroll-margin-top: 12px; text-align: left; }
 .guest-group h2 { margin-bottom: 8px; font-size: var(--f-xl); line-height: 1.25; }
 .guest-group .link-btn { min-height: 40px; }
@@ -2061,6 +2114,9 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .pages-ctl .pg-btn.plus { margin-right: 0; }
   .pages-ctl .pg-btn:not(.plus) { margin-left: auto; }
   .pages-ctl .pages-input { margin-left: -4px; text-align: left; }
+  .pages-ctl .pg-who { order: 1; flex: 0 1 auto; width: auto; min-width: 0; margin: 0 0 0 14px; }
+  .pages-ctl .pg-who > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.3; }
+  .pages-ctl .pg-who ~ .pg-btn { order: 2; }
   .chapter-header { padding: 9px 0 10px; }
   .pg-btn { width: 44px; height: 38px; font-size: 1.25rem; }
   .chapter-body { padding-left: 14px; }

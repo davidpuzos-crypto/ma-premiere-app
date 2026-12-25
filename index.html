@@ -421,7 +421,7 @@
               <p class="prog-line" id="sEndQuip"></p>
               <div class="pace-row">
                 <dl class="pace">
-                  <div><dt>Mon rythme</dt><dd><span id="paceNow">—</span><span class="pace-trend" id="paceTrend"></span></dd></div>
+                  <div><dt data-w="pace">Mon rythme</dt><dd><span id="paceNow">—</span><span class="pace-trend" id="paceTrend"></span></dd></div>
                   <div><dt>À tenir</dt><dd id="paceNeed">—</dd></div>
                   <div><dt>Record</dt><dd id="paceBest">—</dd></div>
                 </dl>
@@ -432,14 +432,14 @@
             </div>
           </section>
 
-          <!-- Chapitres chez la direction -->
+          <!-- Chapitres chez la direction ; dans un groupe, ce qui a changé depuis la dernière visite -->
           <div class="review-strip hidden" id="reviewStrip"></div>
 
           <!-- Mon plan : l'étagère, puis le suivi partie par partie -->
           <main class="card toc workspace" id="planCard">
             <div class="card-head toc-head">
               <div class="toc-name">
-                <h2 class="card-title">Mon plan</h2>
+                <h2 class="card-title" data-w="plan">Mon plan</h2>
                 <p class="card-sub shelf-readout" id="shelfReadout"></p>
               </div>
               <button type="button" class="btn btn-neutral btn-sm plan-edit" id="planEditBtn" onclick="openPlanEdit()" title="Ajouter, renommer, déplacer, découper ou supprimer une partie ; changer ses pages prévues ; coller un plan"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-pencil"/></svg>Modifier</button>
@@ -472,6 +472,19 @@
                      onkeydown="if(event.key==='Enter')addChapterInline()" onpaste="handlePlanPaste(event)" />
               <button type="button" class="add-btn" onclick="addChapterInline()">Ajouter</button>
             </div>
+
+            <!-- Un écrit de groupe : ce qui ne se compte pas en pages, et de quoi dire aux autres où l'on en est -->
+            <div class="team-foot hidden" id="teamFoot">
+              <h3 class="tf-title">Et aussi</h3>
+              <ul class="tf-list" id="teamJobs"></ul>
+              <div class="add-row">
+                <svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>
+                <input type="text" class="add-input" id="addJobInput" maxlength="120" placeholder="Ajouter une tâche sans pages" aria-label="Nouvelle tâche, sans pages"
+                       onkeydown="if(event.key==='Enter')addJob()" />
+                <button type="button" class="add-btn" onclick="addJob()">Ajouter</button>
+              </div>
+              <button type="button" class="btn btn-neutral" onclick="tellGroup()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-send"/></svg>Dire au groupe où on en est</button>
+            </div>
           </main>
 
         </div>
@@ -498,7 +511,7 @@
             <p class="today-work hidden" id="tdWork"></p>
             <div class="week">
               <p class="week-head">
-                <span title="Pages écrites depuis lundi (ce que vous avez coupé ne les efface pas)"><b><span id="tdWeek">0</span> <span id="tdWeekLbl">page</span></b> cette semaine</span>
+                <span title="Pages écrites depuis lundi (ce que vous avez coupé ne les efface pas)"><b><span id="tdWeek">0</span> <span id="tdWeekLbl">page</span></b> <span id="tdWeekOf">cette semaine</span></span>
                 <span id="tdRun" title="Jours d'écriture consécutifs (les jours de repos ne cassent pas la série)"><b><span id="tdStreak">0</span> <span id="tdStreakLbl">jour</span></b> <span id="tdStreakSub">de suite</span></span>
               </p>
               <div id="weekDays"></div>
