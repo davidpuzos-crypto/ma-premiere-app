@@ -1,0 +1,333 @@
+/* ============================================================
+   PARTIES — quelle partie du document est quelle partie du plan
+
+   Un document relié est relu tous les jours, et il bouge : un titre change, une partie s'ajoute, une autre s'en va.
+   pairUp dit où va, dans le plan, chaque partie du document. Elle la reconnaît, dans cet ordre :
+     1. à son titre, tel que le document le portait à la dernière lecture (docKey et docFile, notés sur la partie) ;
+     2. à un titre voisin (« Méthode », devenu « Méthodologie et terrain ») ;
+     3. à son texte : les phrases de l'ancienne partie se retrouvent sous un autre titre ;
+     4. à sa place : entre les deux mêmes voisines, une partie a disparu et une autre est apparue.
+   Où que la personne l'ait rangée dans son plan, ses pages la suivent.
+
+   carry porte ensuite les pages dans le plan. C'est le document qui les dit : une partie qu'il n'a plus repasse à zéro,
+   une partie qu'il a en plus entre au plan, à sa place. Jamais deux fois les mêmes pages. rebuild, lui, refait le plan
+   d'après le document : au tout début, ou quand la personne change de découpage.
+
+   rows, le document : [{ title, include, pages, pg, target, map, children: [{ title, include, pages, pg, target, map }] }]
+     include  suivie, ou laissée de côté ; pg : ses pages, en nombre entier ; target : l'objectif si elle entre au plan
+     map      la partie du plan où elle va ; '' : une partie de plus (ou comptée dans un chapitre qui n'est pas découpé)
+     set      choisie à la main, dans l'aperçu : on n'y touche plus ; locked : ce fichier est ce chapitre, c'est entendu
+     at       après carry ou rebuild : la partie du plan où sont ses pages
+   Une partie du plan dont docFile est ce document en reçoit ses pages ; docKey : son titre là-bas, si elle en a un.
+
+   Logique pure, testée dans tests/parties.test.mjs.
+============================================================ */
+
+import { normalizeTitle, titleScore, distribute } from './core.js';
+import { find, usualPlace } from './plan.js';
+
+const SAME = 0.55;       // en deçà, deux titres ne se ressemblent pas assez
+const KEPT = 0.4;        // la part du texte retrouvée qui suffit à dire « c'est la même partie »
+const OTHER = 0.1;       // celle en dessous de laquelle c'en est une autre
+const SOME = 25;         // mots communs qu'il faut pour en juger : « à compléter » se retrouve partout
+const ENOUGH = 80;       // et longueur qu'il faut, des deux côtés, pour conclure que c'en est une autre
+
+const tenth = v => Math.round((Number(v) || 0) * 10) / 10;
+const keyOf = n => normalizeTitle(n.title);
+const kidsOf = r => r.children.filter(c => c.include);
+const cut = t => String(t || '').trim().slice(0, 300);
+const partsOf = chapters => chapters.flatMap(ch => [ch, ...ch.subsections]);
+const pagesOf = p => (p.subsections && p.subsections.length ? p.subsections.reduce((s, x) => s + (x.writtenPages || 0), 0) : p.writtenPages || 0);
+const isLeaf = p => !(p.subsections && p.subsections.length);
+
+/**
+ * Remplit map, et how (d'où vient la réponse : 'same', 'title', 'text', 'place'), sur chaque partie du document.
+ *   file  la clé de ce document
+ *   like  (partie du plan, partie du document) → { kept, from, same, words, now } : part de l'ancien texte retrouvée, part
+ *         du nouveau qui en vient, mots communs, mots d'avant et de maintenant ; null si cet appareil ne s'en souvient pas
+ *   flat  un chapitre du document peut être une sous-partie du plan, et l'inverse : on change de découpage
+ */
+export function pairUp(chapters, rows, { file = '', like = null, flat = false } = {}) {
+  const used = new Set();
+  const own = p => !!p.docKey && p.docFile === file;
+  const parts = partsOf(chapters);
+  const all = rows.flatMap(r => [r, ...r.children]);
+  const times = new Map();             // « Introduction » revient dans chaque chapitre : elle ne se reconnaît qu'à l'intérieur du sien
+  for (const n of all) {
+    times.set(keyOf(n), (times.get(keyOf(n)) || 0) + 1);
+    n.how = '';
+    if (!n.locked && !n.set) n.map = '';
+    else if (n.map) used.add(n.map);
+  }
+  const lone = k => times.get(k) === 1;
+  const open = n => n.include && !n.map && !n.set && !n.locked;
+  const take = (n, p, how) => { n.map = p.id; n.how = how; used.add(p.id); };
+  /** Le document a encore ce titre, ailleurs, sur une partie qui n'a pas trouvé la sienne : on ne donne pas celle-ci à une autre. */
+  const waiting = p => own(p) && lone(p.docKey) && all.some(n => !n.map && keyOf(n) === p.docKey);
+  const known = n => lone(keyOf(n)) && parts.some(p => !used.has(p.id) && own(p) && p.docKey === keyOf(n));
+  const text = (p, n) => (like ? like(p, n) : null);
+  const sure = t => !!t && t.same >= SOME && Math.max(t.kept, t.from) >= KEPT;
+  const another = t => !!t && t.words >= ENOUGH && t.now >= ENOUGH && Math.max(t.kept, t.from) < OTHER;
+
+  /** Le titre de la dernière lecture. */
+  const same = (nodes, list, only = () => true) => {
+    for (const n of nodes.filter(open)) { const k = keyOf(n); const p = k && only(k) && list.find(x => !used.has(x.id) && own(x) && x.docKey === k); if (p) take(n, p, 'same'); }
+  };
+  /** Un titre voisin, du plus ressemblant au moins ressemblant. */
+  const near = (nodes, list) => {
+    const pairs = [];
+    for (const n of nodes.filter(open)) for (const p of list) {
+      if (used.has(p.id) || waiting(p)) continue;
+      const s = Math.max(titleScore(n.title, p.title), own(p) ? titleScore(n.title, p.docKey) : 0);
+      if (s >= SAME) pairs.push([s, n, p]);
+    }
+    pairs.sort((a, b) => b[0] - a[0] || pagesOf(b[2]) - pagesOf(a[2]));
+    for (const [, n, p] of pairs) if (!n.map && !used.has(p.id)) take(n, p, 'title');
+  };
+  /** Le même texte sous un autre titre. */
+  const moved = (nodes, list) => {
+    if (!like) return;
+    const pairs = [];
+    for (const n of nodes) for (const p of list) { const t = text(p, n); if (sure(t)) pairs.push([t.kept + t.from, n, p]); }
+    pairs.sort((a, b) => b[0] - a[0]);
+    for (const [, n, p] of pairs) if (!n.map && !used.has(p.id)) take(n, p, 'text');
+  };
+  const gone = list => list.filter(p => p.docFile === file && !used.has(p.id) && !waiting(p));
+  const fresh = nodes => nodes.filter(n => open(n) && !known(n));
+  /** Renommée : même texte, ou même place. */
+  const renamed = (nodes, list) => {
+    moved(fresh(nodes), gone(list));
+    // Ses voisines : la partie reconnue juste avant, et celle juste après
+    const here = new Set(nodes.map(n => n.map).filter(Boolean));
+    const sides = (l, i, id) => {
+      let a = '', b = '';
+      for (let k = i - 1; k >= 0 && !a; k--) a = id(l[k]);
+      for (let k = i + 1; k < l.length && !b; k++) b = id(l[k]);
+      return `${a}|${b}`;
+    };
+    const groups = new Map();
+    const at = k => { if (!groups.has(k)) groups.set(k, { nodes: [], parts: [] }); return groups.get(k); };
+    const lost = gone(list);
+    for (const n of fresh(nodes)) at(sides(nodes, nodes.indexOf(n), x => x.map)).nodes.push(n);
+    for (const p of lost) at(sides(list, list.indexOf(p), x => (here.has(x.id) ? x.id : ''))).parts.push(p);
+    for (const g of groups.values()) {
+      if (g.nodes.length === g.parts.length) { g.nodes.forEach((n, i) => { if (!another(text(g.parts[i], n))) take(n, g.parts[i], 'place'); }); continue; }
+      // Une partie coupée en deux, deux parties réunies : la plus proche en longueur garde sa place dans le plan
+      const pairs = [];
+      for (const n of g.nodes) for (const p of g.parts) {
+        const a = pagesOf(p), b = n.pages || 0;
+        if (!another(text(p, n))) pairs.push([Math.min(a, b) / Math.max(a, b, 0.1), n, p]);
+      }
+      pairs.sort((a, b) => b[0] - a[0]);
+      for (const [, n, p] of pairs) if (!n.map && !used.has(p.id)) take(n, p, 'place');
+    }
+  };
+
+  /** Chaque chapitre reconnu et découpé des deux côtés : ses sous-parties face à celles du plan. */
+  const inside = f => { for (const r of rows) { const ch = r.include && r.map && chapters.find(c => c.id === r.map); if (ch && ch.subsections.length) f(r.children, ch.subsections); } };
+
+  if (flat) {
+    // Le découpage change : un titre se cherche partout, d'abord à l'identique
+    same(rows, chapters);
+    inside((a, b) => same(a, b));
+    same(all, parts);
+    near(rows, chapters);
+    inside(near);
+    near(all, parts);
+    moved(fresh(all), gone(parts));
+    return;
+  }
+  // Les chapitres, puis leurs sous-parties : toutes celles dont le titre n'a pas bougé d'abord
+  same(rows, chapters);
+  near(rows, chapters);
+  renamed(rows, chapters);
+  inside((a, b) => same(a, b));
+  inside(near);
+  inside(renamed);
+  // Rangée ailleurs dans le plan : passée dans un autre chapitre, devenue un chapitre, ou l'inverse
+  const leaves = rows.filter(r => r.include).flatMap(r => { const kids = kidsOf(r); return kids.length ? kids : [r]; });
+  same(leaves, parts, lone);
+  moved(fresh(leaves), gone(parts).filter(isLeaf));
+}
+
+/** Les pages d'un chapitre que le document ne découpe pas : la répartition faite à la main entre ses morceaux reste, seule la différence bouge. */
+function shareIn(subs, pages, current) {
+  const now = tenth(subs.reduce((s, x) => s + (x.writtenPages || 0), 0));
+  if (now < 0.05) { distribute(Math.round(pages), subs.map(s => s.targetPages || 1)).forEach((v, i) => { subs[i].writtenPages = v; }); return; }
+  let d = tenth(pages - now);
+  if (d > 0) {
+    let k = subs.findIndex(s => s.id === current);
+    if (k < 0) {
+      k = subs.reduce((last, s, i) => (s.writtenPages > 0 ? i : last), 0);
+      if (subs[k].writtenPages >= subs[k].targetPages && subs[k + 1]) k++;             // finie : ce qui s'ajoute est dans la suivante
+    }
+    subs[k].writtenPages = tenth((subs[k].writtenPages || 0) + d);
+  } else {
+    for (let k = subs.length - 1; k >= 0 && d < 0; k--) { const n = Math.min(subs[k].writtenPages || 0, -d); subs[k].writtenPages = tenth((subs[k].writtenPages || 0) - n); d = tenth(d + n); }
+  }
+}
+
+/** Le titre d'une partie reconnue suit celui du document, sauf si la personne l'a écrit autrement dans son plan. was : son titre exact à la dernière lecture. */
+const follows = (p, n, was) => (was ? was !== cut(n.title) && p.title === was : p.docKey !== keyOf(n) && normalizeTitle(p.title) === p.docKey);
+
+/**
+ * Porte les pages du document dans le plan, sur place.
+ *   seen     partie → son titre exact dans le document à la dernière lecture, si cet appareil s'en souvient
+ *   whole    ce document est tout le texte : ce qui était noté ailleurs, sur les parties qu'il n'a pas, n'y est plus compté
+ *   but      les documents dont les pages restent, même alors : ils portent leur propre chapitre
+ *   current  la partie en cours, qui reçoit ce qui s'ajoute dans un chapitre découpé au plan seulement
+ *   newId    donne un identifiant
+ * Rend renamed [{ id, from, to, how }], added [{ id, title, pages, target }], gone [{ id, title, pages }], covered (les parties
+ * dont ce document dit les pages), cleared [{ id, title, pages }] (ce que whole a retiré) et absent [{ id, title }] (ce que
+ * le plan a, et pas ce document).
+ */
+export function carry(chapters, rows, { file = '', seen = null, whole = false, but = new Set(), current = '', newId } = {}) {
+  const out = { renamed: [], added: [], gone: [], covered: new Set(), cleared: [], absent: [] };
+  const own = p => !!p.docKey && p.docFile === file;
+  const linked = partsOf(chapters).filter(p => p.docFile === file).map(p => p.id);
+  const sum = new Map();               // partie → ses pages
+  const shared = new Map();            // chapitre que le document ne découpe pas → ses pages, et son titre là-bas
+  const add = (id, n) => sum.set(id, (sum.get(id) || 0) + (n || 0));
+  const give = (at, n) => {
+    if (at.ss || !at.ch.subsections.length) { add((at.ss || at.ch).id, n.pg); return; }
+    const was = shared.get(at.ch.id);
+    shared.set(at.ch.id, { n: was ? was.n : n, pages: (was ? was.pages : 0) + (n.pg || 0) });
+  };
+  const link = (p, n) => {
+    if (own(p) && !n.locked && follows(p, n, seen && seen.get(p.id))) {
+      out.renamed.push({ id: p.id, from: p.title, to: cut(n.title), how: n.how || '' });
+      p.title = cut(n.title);
+    }
+    p.docKey = keyOf(n);
+    p.docFile = file;
+    out.covered.add(p.id);
+    n.at = p.id;
+    if (isLeaf(p)) add(p.id, 0);                                       // tout son texte est peut-être rangé ailleurs : elle n'en garde rien
+  };
+  const born = n => {
+    const p = { id: newId(), title: cut(n.title), targetPages: 0, writtenPages: 0, docKey: keyOf(n), docFile: file };
+    out.covered.add(p.id);
+    n.at = p.id;
+    return p;
+  };
+  const said = (p, n) => { p.targetPages = Math.max(1, n.target || 1); add(p.id, n.pg); out.added.push({ id: p.id, title: p.title, pages: n.pg || 0, target: p.targetPages }); };
+  /** Le rang de cette partie : après celle que le document met avant elle, sinon avant celle qu'il met après. */
+  const rank = (list, siblings, i, last) => {
+    const at = n => (n.include && n.map ? list.findIndex(p => p.id === n.map) : -1);
+    for (let k = i - 1; k >= 0; k--) { const j = last && last.k === k ? list.findIndex(p => p.id === last.id) : at(siblings[k]); if (j >= 0) return j + 1; }
+    for (let k = i + 1; k < siblings.length; k++) { const j = at(siblings[k]); if (j >= 0) return j; }
+    return -1;
+  };
+
+  let lastRow = null;
+  rows.forEach((r, i) => {
+    if (!r.include) return;
+    const kids = kidsOf(r);
+    let at = r.map ? find(chapters, r.map) : null;
+    const split = !at || (!at.ss && at.ch.subsections.length > 0);      // le plan découpe-t-il ce chapitre ?
+    const where = kids.map(c => (c.map ? find(chapters, c.map) : null));
+    if (!at && (!kids.length || where.some(x => !x))) {
+      const ch = { ...born(r), expanded: true, subsections: [] };
+      const j = rank(chapters, rows, i, lastRow);
+      chapters.splice(j >= 0 ? j : usualPlace(chapters, ch.title), 0, ch);
+      at = { ch, ss: null };
+      if (!kids.length) said(ch, r);
+      else out.added.push({ id: ch.id, title: ch.title, pages: 0, target: 0, split: true });
+    } else if (at) {
+      link(at.ss || at.ch, r);
+      if (!kids.length) give(at, r);
+    }
+    if (at) lastRow = { k: i, id: at.ch.id };
+    let lastKid = null;
+    kids.forEach((c, j) => {
+      if (where[j]) { link(where[j].ss || where[j].ch, c); give(where[j], c); return; }
+      if (!split) { add((at.ss || at.ch).id, c.pg); c.at = (at.ss || at.ch).id; return; }          // compté dans son chapitre
+      const ss = born(c);
+      const k = rank(at.ch.subsections, r.children, r.children.indexOf(c), lastKid);
+      at.ch.subsections.splice(k >= 0 ? k : at.ch.subsections.length, 0, ss);
+      lastKid = { k: r.children.indexOf(c), id: ss.id };
+      said(ss, c);
+    });
+  });
+
+  for (const [id, pages] of sum) { const x = find(chapters, id); (x.ss || x.ch).writtenPages = tenth(pages); }
+  for (const [id, { n, pages }] of shared) {
+    const { ch } = find(chapters, id);
+    // Ceux dont les pages viennent d'ailleurs (une autre partie, un autre document) n'y prennent pas part
+    let free = ch.subsections.filter(s => !sum.has(s.id) && (!s.docFile || s.docFile === file));
+    if (!free.length && pages > 0) { const ss = born(n); ss.targetPages = 1; ch.subsections.push(ss); out.added.push({ id: ss.id, title: ss.title, pages, target: 1 }); free = [ss]; }
+    if (free.length) shareIn(free, pages, current);
+    for (const s of free) { s.docFile = file; out.covered.add(s.id); }       // ses pages viennent de ce document, même sans titre à elle
+  }
+
+  // Ce qui était dans ce document et n'y est plus
+  for (const id of linked) {
+    if (out.covered.has(id)) continue;
+    const x = find(chapters, id);
+    const p = x.ss || x.ch;
+    const named = !!p.docKey;
+    delete p.docKey;
+    delete p.docFile;
+    if (!isLeaf(p)) continue;                                          // ses morceaux répondent pour lui
+    if (named || p.writtenPages > 0) out.gone.push({ id, title: p.title, pages: tenth(p.writtenPages) });
+    p.writtenPages = 0;
+  }
+  const away = p => !!p.docFile && p.docFile !== file && (!whole || but.has(p.docFile));
+  if (whole) {
+    for (const p of partsOf(chapters)) {
+      if (out.covered.has(p.id) || away(p)) continue;
+      delete p.docKey;
+      delete p.docFile;
+      if (!isLeaf(p) || !(p.writtenPages > 0)) continue;
+      out.cleared.push({ id: p.id, title: p.title, pages: tenth(p.writtenPages) });
+      p.writtenPages = 0;
+    }
+  }
+  for (const ch of chapters) {
+    const none = p => !out.covered.has(p.id) && !away(p);
+    if ([ch, ...ch.subsections].every(none)) out.absent.push({ id: ch.id, title: ch.title });
+    else if (ch.subsections.some(s => out.covered.has(s.id))) for (const s of ch.subsections) if (none(s)) out.absent.push({ id: s.id, title: s.title });
+  }
+  return out;
+}
+
+/**
+ * Le plan refait d'après le document : ses parties, dans son ordre. Celles qu'on reconnaît (map) restent les mêmes : leurs
+ * journées, leur texte et leur relecture les suivent. Rend chapters, le nouveau plan, et ce que rend carry.
+ *   spare  (partie) → vrai si elle ne doit pas disparaître : elle a son texte dans l'éditeur
+ */
+export function rebuild(chapters, rows, { file = '', seen = null, spare = () => false, newId } = {}) {
+  const out = { renamed: [], added: [], gone: [], covered: new Set(), cleared: [], absent: [], chapters: [] };
+  const old = new Map(partsOf(chapters).map(p => [p.id, p]));
+  const own = p => !!p.docKey && p.docFile === file;
+  const make = (n, leaf) => {
+    const p = n.map ? old.get(n.map) : null;
+    const theirs = p && (!own(p) || !follows(p, n, seen && seen.get(p.id)));        // reconnue, et son titre n'a pas à changer
+    const x = { id: p ? p.id : newId(), title: theirs ? p.title : cut(n.title), targetPages: leaf ? Math.max(1, n.target || 1) : 0, writtenPages: leaf ? n.pg || 0 : 0, docKey: keyOf(n), docFile: file };
+    out.covered.add(x.id);
+    n.at = x.id;
+    if (!p) out.added.push({ id: x.id, title: x.title, pages: x.writtenPages, target: x.targetPages, ...(leaf ? {} : { split: true }) });
+    else if (x.title !== p.title) out.renamed.push({ id: x.id, from: p.title, to: x.title, how: n.how || '' });
+    return x;
+  };
+  for (const r of rows) {
+    if (!r.include) continue;
+    const kids = kidsOf(r);
+    const ch = { ...make(r, !kids.length), expanded: true, subsections: kids.map(c => make(c, true)) };
+    const p = old.get(ch.id);
+    if (p && p.review) { ch.review = p.review; if (p.reviewDate) ch.reviewDate = p.reviewDate; }
+    out.chapters.push(ch);
+  }
+  // Ce que le document n'a pas s'en va, sauf ce qui a son texte ailleurs : dans l'éditeur, ou dans un autre document suivi
+  const hold = p => !out.covered.has(p.id) && ((!!p.docFile && p.docFile !== file) || spare(p.id));
+  for (const ch of chapters) {
+    const subs = ch.subsections.filter(hold);
+    if (hold(ch)) { out.chapters.push({ ...ch, subsections: subs }); continue; }
+    if (!out.covered.has(ch.id) && !subs.length) out.absent.push({ id: ch.id, title: ch.title });
+    if (!subs.length) continue;
+    const to = out.chapters.find(c => c.id === ch.id);
+    if (to && to.subsections.length) to.subsections.push(...subs);
+    else out.chapters.push(...subs.map(s => ({ ...s, expanded: true, subsections: [] })));
+  }
+  return out;
+}

@@ -131,6 +131,7 @@ On passe de l'une à l'autre là où l'on en a besoin : un chapitre du plan ouvr
 | `links.js` | Les liens de partage : Google Docs, Dropbox, lien direct ; ceux qui ne peuvent pas être lus sont reconnus et expliqués (pur et testé) |
 | `formats.js` | Les autres formats : RTF, Typst, Org, AsciiDoc, reStructuredText, projets LaTeX et Typst en plusieurs fichiers (pur et testé) |
 | `prints.js` | Les empreintes d'un texte, une par phrase : ce qui a été écrit, retravaillé, coupé ou déplacé entre deux lectures (pur et testé) |
+| `parties.js` | Quelle partie d'un document relié est quelle partie du plan, à son titre, à son texte ou à sa place, puis ses pages portées dans le plan : jamais deux fois les mêmes (pur et testé) |
 | `live.js` | Le suivi en direct d'un document lié : cadence des relectures, séance d'écriture, mots en attente, moments d'écriture (pur et testé) |
 | `vendor/pdfjs/` | PDF.js 4.10.38 (licence Apache 2.0), hébergé ici, chargé seulement quand on dépose un PDF |
 | `vendor/citeproc/`, `vendor/csl/` | citeproc-js 2.5.0 (licence CPAL 1.0) et les styles et mots français du projet CSL (CC BY-SA 3.0), tels quels, chargés seulement quand un texte cite et qu'un style est choisi |

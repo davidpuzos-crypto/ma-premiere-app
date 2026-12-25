@@ -5194,7 +5194,8 @@ console.log('passages.js : le texte suit la partie OK');
 }
 console.log('actions : chacune son nom OK');
 
-// ── La mise en forme des citations et la liaison avec Zotero ont leurs fichiers ──
+// ── Les parties d'un document relié, la mise en forme des citations et la liaison avec Zotero ont leurs fichiers ──
+await import('./parties.test.mjs');
 await import('./bib.test.mjs');
 await import('./zotero.test.mjs');
 await import('./sources.test.mjs');
