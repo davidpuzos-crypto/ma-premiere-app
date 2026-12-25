@@ -201,7 +201,7 @@ assert.equal(fc.dailyGoal, Math.round(50 / fc.writingDaysLeft * 10) / 10, 'l\'ob
   // Le jour où l'on fixe sa date : à l'heure, une page par jour
   let c = at(base, '2026-12-28', 12);
   assert.deepEqual([c.is, c.gap, c.share, c.due], ['ontime', 0, 1, 12]);
-  assert.deepEqual(c.route, { from: '2026-12-28', gap: 0, total: 112, days: 100, end });
+  assert.deepEqual(c.route, { from: '2026-12-28', gap: 0, total: 112, days: 100, end, was: null });
   const s = { ...base, route: c.route };
 
   // La part du jour n'est pas une avance ; ce qui la dépasse, si
@@ -210,10 +210,17 @@ assert.equal(fc.dailyGoal, Math.round(50 / fc.writingDaysLeft * 10) / 10, 'l\'ob
   c = at({ ...s, activity: { '2026-12-28': 4 } }, '2026-12-28', 16);
   assert.deepEqual([c.is, c.gap], ['ahead', 3]);
 
-  // Un jour ou deux sautés ne font pas un retard ; le week-end n'en fait jamais
+  // Une semaine sautée ne fait pas un retard, elle se rattrape ; au-delà, si. Le week-end n'en fait jamais
   assert.deepEqual([at(s, '2026-12-29', 12).is, at(s, '2026-12-29', 12).gap], ['ontime', -1]);
-  assert.equal(at(s, '2026-12-31', 12).is, 'late');
-  assert.deepEqual([at(s, '2027-01-02', 12).gap, at(s, '2027-01-04', 12).gap], [-5, -5], 'du samedi au lundi matin, rien ne bouge');
+  assert.deepEqual([at(s, '2027-01-02', 12), at(s, '2027-01-04', 12)].map(x => [x.gap, x.is]), [[-5, 'ontime'], [-5, 'ontime']], 'du samedi au lundi matin, rien ne bouge');
+  assert.deepEqual([at(s, '2027-01-05', 12).gap, at(s, '2027-01-05', 12).is], [-6, 'late']);
+  // Quand la fin approche, on ne peut plus se le permettre : un jour sur dix, une page au moins
+  const near = { ...base, route: { from: '2027-04-19', gap: 0, total: 112, days: 20, end } };
+  assert.deepEqual([at(near, '2027-04-21', 92).gap, at(near, '2027-04-21', 92).is, at(near, '2027-04-21', 92).loose], [-2, 'late', 1.8]);
+  // De quoi refaire le compte soi-même
+  c = at({ ...s, activity: { '2026-12-28': 2, '2026-12-30': 0.5 } }, '2027-01-04', 14.5);
+  assert.deepEqual([c.gone, c.asked, c.wrote, c.gap], [5, 5, 2.5, -2.5]);
+  assert.deepEqual([at(s, '2026-12-28', 12).gone, at(s, '2026-12-28', 12).asked], [0, 0], 'le premier jour, rien n\'est encore demandé');
 
   // Déclarer des pages déjà écrites, ou corriger un total : ni avance ni retard d'un jour à l'autre
   c = at(s, '2026-12-28', 40);
@@ -222,14 +229,21 @@ assert.equal(fc.dailyGoal, Math.round(50 / fc.writingDaysLeft * 10) / 10, 'l\'ob
   // Dix pages de plus au plan au bout de dix jours : on garde son écart, la part de chaque jour change
   const wrote = { '2026-12-28': 6 };                                    // six pages, puis plus rien : quatre de retard au matin du 11 janvier
   c = at({ ...s, activity: wrote }, '2027-01-11', 18);
-  assert.deepEqual([c.gap, c.share, c.is], [-4, 1, 'late']);
+  assert.deepEqual([c.gap, c.share, c.is, c.route.was], [-4, 1, 'ontime', null]);
   c = at({ ...s, activity: wrote }, '2027-01-11', 18, 121);
-  assert.deepEqual([c.gap, c.share, c.is, c.route.from, c.route.days], [-4, 1.1, 'late', '2027-01-11', 90]);
+  assert.deepEqual([c.gap, c.share, c.is, c.route.from, c.route.days], [-4, 1.1, 'ontime', '2027-01-11', 90]);
+  // … et l'on sait dire ce qui l'a changée. Plusieurs retouches le même jour n'en font qu'une ; revenir au départ n'en fait aucune
+  assert.deepEqual(c.route.was, { d: '2027-01-11', k: 'total', a: 112, b: 121, p: 1 });
+  const again = { ...s, activity: wrote, route: c.route };
+  assert.deepEqual(at(again, '2027-01-11', 18, 130).route.was, { d: '2027-01-11', k: 'total', a: 112, b: 130, p: 1 });
+  assert.equal(at(again, '2027-01-11', 18, 112).route.was, null);
+  assert.deepEqual(at(again, '2027-01-12', 18, 121).route.was.d, '2027-01-11', 'le lendemain, le souvenir reste, daté');
   assert.equal(at({ ...s, activity: wrote, route: c.route }, '2027-01-12', 18, 121).gap, -5.1, 'la nouvelle ligne se suit comme la première');
 
   // Deux semaines de congés notées pour plus tard : pas de retard d'un coup. Une semaine de maladie notée après coup : elle ne compte plus
   const off = { ...s, activity: wrote, pauses: [{ from: '2027-02-08', to: '2027-02-19', kind: 'conges' }] };
   assert.deepEqual([at(off, '2027-01-11', 18).gap, at(off, '2027-01-11', 18).share], [-4, 1.13]);
+  assert.deepEqual(at(off, '2027-01-11', 18).route.was, { d: '2027-01-11', k: 'days', a: 90, b: 80, p: 1 });
   c = at({ ...s, activity: wrote, pauses: [{ from: '2027-01-04', to: '2027-01-08', kind: 'autre' }] }, '2027-01-11', 18);
   assert.deepEqual([c.is, c.gap, c.route.gap], ['ontime', 0, 1], 'cinq jours attendus au lieu de dix : une page de mieux que prévu ce matin-là, donc la part du jour est déjà là');
 
@@ -649,55 +663,6 @@ console.log('outline.js : plan de document OK');
   assert.match(V.initials('<img src=x onerror=alert(1)>'), /^[\p{L}\p{N}]{1,2}$/u, 'jamais de balise dans une pastille');
 }
 console.log('visuals.js : dessins OK');
-
-/* ------------------------------------------------------------
-   humour.js : la petite phrase du pronostic
------------------------------------------------------------- */
-{
-  const H = await import('../humour.js');
-  const { PROGNOSIS } = await import('../phrases.js');
-  const base = { hasEnd: true, basis: 'recent', daysToEnd: 300, velocity: 4, trend: 0, gainToday: 0 };
-  const moods = c => H.prognosisMoods({ ...base, ...c }).join('+');
-  assert.equal(moods({ status: 'done' }), 'done');
-  assert.equal(moods({ status: 'behind', margin: -40, paused: true }), 'paused', 'en pause, on ne parle pas de retard');
-  assert.equal(moods({ status: 'nopace', hasEnd: false }), 'none');
-  assert.equal(moods({ status: 'nopace', hasEnd: false, basis: 'early' }), 'early', 'les premiers jours, le Journal observe');
-  assert.equal(moods({ status: 'behind', margin: -9, tight: true }), 'tight', 'à temps, mais juste');
-  assert.equal(moods({ status: 'ontrack', margin: 90 }), 'ahead_big');
-  assert.equal(moods({ status: 'ontrack', margin: 12 }), 'ahead');
-  assert.equal(moods({ status: 'ontrack', margin: 0 }), 'exact');
-  assert.equal(moods({ status: 'behind', margin: -20 }), 'behind_small');
-  assert.equal(moods({ status: 'behind', margin: -62 }), 'behind');
-  assert.equal(moods({ status: 'behind', margin: -400 }), 'behind_far');
-  assert.equal(moods({ status: 'none' }), 'free');
-  assert.equal(moods({ status: 'none', daysToEnd: 2000 }), 'far');
-  assert.equal(moods({ status: 'overdue' }), 'overdue');
-  assert.equal(moods({ status: 'ontrack', margin: 5, daysToEnd: 12 }), 'soon+ahead');
-  assert.equal(moods({ status: 'behind', margin: -62, trend: 1.2 }), 'behind+faster');
-  assert.equal(moods({ status: 'behind', margin: -62, trend: -1.2 }), 'behind+slower');
-  assert.equal(moods({ status: 'behind', margin: -62, trend: -0.1 }), 'behind', 'une variation infime n\'est pas une tendance');
-  assert.equal(moods({ status: 'behind', margin: -62, trend: null }), 'behind');
-  // Le jour où l'on a écrit, on fête : ni retard, ni baisse de rythme
-  assert.equal(moods({ status: 'behind', margin: -62, trend: -1.2, gainToday: 9 }), 'gain');
-  assert.equal(moods({ status: 'ontrack', margin: 12, trend: 1.2, gainToday: 9 }), 'gain+ahead+faster');
-  // Une phrase pour chaque registre, la même toute la journée, typographiée, sans tiret d'incise
-  for (const [mood, lines] of Object.values(PROGNOSIS).flatMap(Object.entries)) {
-    assert.ok(lines.length >= 1, mood);
-    for (const l of lines) {
-      assert.ok(l.length > 20 && l.length <= 110, `${mood} : « ${l} » (${l.length} signes)`);
-      assert.ok(!/[—–]| - /.test(l), `pas de tiret : ${l}`);
-    }
-  }
-  const c = { ...base, status: 'behind', margin: -62 };
-  const line = H.prognosisLine(c, '2026-11-26');
-  assert.equal(line, H.prognosisLine(c, '2026-11-26'));
-  assert.ok(H.prognosisPool(['behind']).includes(line));
-  const week = new Set(Array.from({ length: 14 }, (_, i) => H.prognosisLine(c, C.addDays('2026-11-26', i))));
-  assert.ok(week.size >= 2, 'la phrase change d\'un jour à l\'autre');
-  assert.match(H.prognosisLine({ ...base, status: 'none' }, '2026-11-27'), /\u00A0[:?»]|^[^:?»]*$/, 'espaces insécables à la française');
-  assert.equal(H.prognosisLine({ status: 'weird', hasEnd: true, basis: 'recent', daysToEnd: 10 }, '2026-11-26').length > 0, true);
-}
-console.log('humour.js : pronostic OK');
 
 /* ------------------------------------------------------------
    Périodes hors rédaction, activités de thèse, joker, défi de la semaine
@@ -2142,7 +2107,7 @@ console.log('work.js : types d\'écrit OK');
   const every = (x, at = '') => (typeof x === 'string' ? [[at, x]] : Object.entries(x).flatMap(([k, v]) => every(v, `${at}.${k}`)));
 
   // Chaque phrase est rangée pour des gens qui la comprendront
-  const byWho = { NOTES: 150, CAPTIONS: 75, PROGNOSIS: 110, GHOSTS: 150, BINGO: 50, MILESTONES: 110, STREAKS: 110, GRADES: 60, PSEUDONYMS: 30, RANKS: 40 };
+  const byWho = { NOTES: 150, CAPTIONS: 75, DAY_LINES: 110, GHOSTS: 150, BINGO: 50, MILESTONES: 110, STREAKS: 110, GRADES: 60, PSEUDONYMS: 30, RANKS: 40 };
   for (const [name, most] of Object.entries(byWho)) {
     for (const [who, book] of Object.entries(T[name])) {
       assert.ok(['tous', 'fac', '', ...TYPES].includes(who), `${name}.${who} : quelqu'un que l'on connaît`);
@@ -2154,7 +2119,7 @@ console.log('work.js : types d\'écrit OK');
       }
     }
   }
-  for (const [at, t] of [...every(T.DAY_LINES, 'DAY_LINES'), ...every(T.IDEAS, 'IDEAS')]) assert.ok(!DOCT.test(t) && !UNIV.test(t) && t.length <= (at.startsWith('.') || at.startsWith('IDEAS') ? 30 : 110), `${at} : « ${t} »`);
+  for (const [at, t] of every(T.IDEAS, 'IDEAS')) assert.ok(!DOCT.test(t) && !UNIV.test(t) && t.length <= 30, `${at} : « ${t} »`);
 
   // L'étape se lit comme à l'écran : « 80 pages sur 80 », tout est écrit
   for (const [w, t, stage] of [[0, 100, 'depart'], [0, 0, 'depart'], [5, 0, 'debut'], [0.5, 100, 'debut'], [24.9, 100, 'debut'], [25, 100, 'milieu'], [74.9, 100, 'milieu'], [75, 100, 'fin'],
@@ -2209,20 +2174,17 @@ console.log('work.js : types d\'écrit OK');
     H.setMoment({ stage: 'milieu', soon: true });
     assert.ok(H.notesFor().now.length >= 25 && H.noteKey() !== keyBack);
 
-    // La ligne du jour
+    // La ligne du jour : quand la journée est faite, au repos, en relecture, ou pour oser commencer ; sinon, rien
     H.setMoment({ stage: 'milieu' });
-    const day = { done: 0, goal: 2, restDay: false, idleDays: 0, streak: 0, hasDeadline: false, weekday: 3, day: '2026-12-16' };
-    assert.equal(H.todayLine(day), '', 'rien à dire : la jauge suffit');
-    assert.equal(H.todayLine({ ...day, hasDeadline: true }), `Objectif calculé pour ${wordsFor(t).dl.keep}.`);
-    assert.match(H.todayLine({ ...day, done: 2 }), /^Objectif du jour atteint\. .{10,}/);
-    assert.match(H.todayLine({ ...day, idleDays: 5 }), /5 jours/);
-    assert.match(H.todayLine({ ...day, idleDays: 20 }), /20 jours/);
-    assert.match(H.todayLine({ ...day, streak: 6 }), /6 jours/);
-    for (const x of [day, { ...day, restDay: true }, { ...day, done: 2 }, { ...day, idleDays: 20 }, { ...day, streak: 9 }]) for (const d of days(6)) assert.ok(!/[{}]|undefined/.test(H.todayLine({ ...x, day: d })), 'aucun trou dans la phrase');
-    H.setMoment({ stage: 'depart' });
-    assert.ok(H.todayLine(day).length > 15, 'un mot pour commencer');
-    H.setMoment({ stage: 'relecture' });
-    for (const x of [day, { ...day, done: 3 }, { ...day, idleDays: 20 }, { ...day, restDay: true, hasDeadline: true }]) assert.match(H.todayLine(x), /relecture/, 'tout est écrit : on ne demande plus de pages');
+    assert.equal(H.dayLine('', '2026-12-16'), '', 'la phrase du jour a tout dit');
+    assert.match(H.reachedLine('2026-12-16'), /^Objectif du jour atteint\. .{10,}/);
+    for (const mood of ['reached', 'rest', 'relecture', 'depart']) {
+      const said = days(30).map(d => H.dayLine(mood, d));
+      assert.ok(said.every(x => x.length > 15 && !/[{}]|undefined|retard/.test(x)), `${t}, ${mood} : aucun trou dans la phrase`);
+      assert.ok(new Set(said).size >= 3 && said.every((x, i) => !i || x !== said[i - 1]), `${t}, ${mood} : une autre demain`);
+    }
+    const cheers = stage => { H.setMoment({ stage }); return new Set(days(30).map(d => H.dayLine('reached', d))); };
+    assert.ok([...cheers('fin')].some(x => !cheers('debut').has(x)), 'la fin ne se fête pas comme le début');
 
     // Grades, paliers, séries, pseudonymes, promo
     assert.equal(new Set(T.GRADES[t]).size, T.GRADE_STEPS.length);
@@ -2236,22 +2198,6 @@ console.log('work.js : types d\'écrit OK');
     if (t !== 'these') {
       const loose = [H.bingoTitle(), H.bingoScore([0, 1, 2, 3, 4, 5, 6, 7, 8]).text, H.promoLead(3, 12, t), H.promoLead(0, 0, t)];
       assert.ok(loose.every(x => !DOCT.test(x) && !/doctor/i.test(x)), loose.join(' | '));
-    }
-
-    // Le pronostic a une phrase pour chaque situation, qui change d'un jour à l'autre
-    for (const c of [
-      { status: 'done' }, { paused: true }, { hasEnd: false }, { status: 'ontrack', hasEnd: true, basis: 'early' },
-      { status: 'ontrack', hasEnd: true, margin: 5, daysToEnd: 200 }, { status: 'ontrack', hasEnd: true, margin: 90, daysToEnd: 200 },
-      { status: 'ontrack', hasEnd: true, margin: 0, daysToEnd: 200 }, { status: 'behind', hasEnd: true, margin: -10, daysToEnd: 200 },
-      { status: 'behind', hasEnd: true, margin: -100, daysToEnd: 200 }, { status: 'behind', hasEnd: true, margin: -400, daysToEnd: 900 },
-      { status: 'overdue', hasEnd: true, margin: -10, daysToEnd: 100 }, { status: 'nopace', hasEnd: true, daysToEnd: 300 },
-      { status: 'nopace', hasEnd: true, daysToEnd: 2000 }, { status: 'behind', hasEnd: true, margin: -10, daysToEnd: 20, gainToday: 2 },
-      { status: 'ontrack', hasEnd: true, margin: 5, daysToEnd: 200, velocity: 5, trend: 2 }, { status: 'behind', hasEnd: true, margin: -50, daysToEnd: 200, velocity: 2, trend: -2 },
-    ]) {
-      const said = days(14).map(d => H.prognosisLine({ gainToday: 0, ...c }, d));
-      const pool = H.prognosisPool(H.prognosisMoods({ gainToday: 0, ...c }));
-      assert.ok(said.every(x => pool.includes(x)), `${t} : une phrase pour ${JSON.stringify(c)}`);
-      assert.equal(new Set(said).size, Math.min(14, new Set(pool).size), 'toutes passent avant qu\'une revienne');
     }
   }
   // Rien n'est écrit : pas de sommaire, pas de chapitre supprimé, pas de faute à corriger

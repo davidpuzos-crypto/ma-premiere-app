@@ -95,17 +95,6 @@ export function plantCaption(streak, wilted) {
   return `${days} : elle pousse.`;
 }
 
-/** Une araignée au bout de son fil : personne n'a touché à l'étagère depuis longtemps. */
-export function spiderSVG(length = 46) {
-  const y = length;
-  const legs = [[-7, -4, -11, -1], [-7, 0, -12, 3], [-6, 3, -10, 8], [7, -4, 11, -1], [7, 0, 12, 3], [6, 3, 10, 8]]
-    .map(([x1, y1, x2, y2]) => `<path d="M${10 + x1 * 0.4} ${y + y1 * 0.4}L${10 + x1} ${y + y1}L${10 + x2} ${y + y2}"/>`).join('');
-  return `<svg class="shelf-spider" viewBox="0 0 22 ${y + 12}" width="22" height="${y + 12}" aria-hidden="true">`
-    + `<path d="M10 0V${y - 4}" stroke="#44575A" stroke-width=".800" fill="none"/>`
-    + `<g fill="none" stroke="#16282A" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">${legs}</g>`
-    + `<ellipse cx="10" cy="${y}" rx="4" ry="4.600" fill="#16282A"/><circle cx="10" cy="${y - 5}" r="2.400" fill="#16282A"/></svg>`;
-}
-
 /* ---------- L'étagère ---------- */
 
 /** Épaisseur d'un livre (px) d'après son objectif de pages : de 30 à 88. */

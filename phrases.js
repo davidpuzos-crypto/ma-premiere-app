@@ -696,52 +696,68 @@ export const CAPTIONS = {
 };
 
 /* ============================================================
-   LA LIGNE DU JOUR — sous l'objectif du jour. {n} : un nombre de jours ; {wd} : le jour de la semaine ;
+   LA LIGNE DU JOUR — sous le bouton du jour, quand la journée est faite, ou qu'il n'y a rien à faire.
    {The} : « La thèse », « Le livre »…
 ============================================================ */
 export const DAY_LINES = {
-  // Objectif atteint : la phrase commence toujours par « Objectif du jour atteint. »
-  reached: {
-    toujours: [
-      "Vous pouvez refermer votre document la tête haute.",
-      "Le reste de la journée vous appartient (en théorie).",
-      "Ce qui viendra en plus sera un cadeau.",
-      "On peut s'arrêter là. C'est même conseillé.",
-      "Votre texte est plus long que ce matin. Lui aussi l'a remarqué.",
+  tous: {
+    // Dessous « C'est fait : 2 pages écrites. », ou après « Objectif du jour atteint. »
+    reached: {
+      toujours: [
+        "Vous pouvez refermer votre document la tête haute.",
+        "Le reste de la journée vous appartient (en théorie).",
+        "Ce qui viendra en plus sera un cadeau.",
+        "On peut s'arrêter là. C'est même conseillé.",
+        "Votre texte est plus long que ce matin. Lui aussi l'a remarqué.",
+        "Le calendrier vient de perdre une manche.",
+      ],
+      debut: ["Une page de plus au début, ça se voit tout de suite.", "Le début prend forme."],
+      milieu: ["Le milieu vient de raccourcir.", "C'est avec des jours comme celui-ci qu'on en sort."],
+      fin: ["Il reste moins qu'hier. C'est tout l'intérêt.", "La fin vient de se rapprocher. Elle fait ça à chaque page."],
+    },
+    // Dessous « Pas d'écriture prévue aujourd'hui. Reprise lundi. »
+    rest: [
+      "{The} aussi a droit à sa pause.",
+      "Rien à faire ici, et c'est très bien comme ça.",
+      "Les idées, elles, continuent toutes seules.",
     ],
-    debut: ["Une page de plus au début, ça se voit tout de suite.", "Le début prend forme."],
-    milieu: ["Le milieu vient de raccourcir.", "C'est avec des jours comme celui-ci qu'on en sort."],
-    fin: ["Il reste moins qu'hier. C'est tout l'intérêt.", "La fin vient de se rapprocher."],
+    // Rien d'écrit encore : de quoi oser
+    depart: [
+      "Dix lignes suffisent pour commencer. Même provisoires.",
+      "La première page est la plus dure. Ensuite, on la relit en souriant.",
+      "Commencez où vous voulez : personne ne saura dans quel ordre.",
+    ],
+    // Dessous « Tout est écrit. Place à la relecture. »
+    relecture: [
+      "Une partie par jour, et c'est vite fait.",
+      "Commencez par la partie que vous aimez le moins.",
+      "À voix haute, les phrases trop longues se dénoncent toutes seules.",
+      "La relecture se fait très bien avec du thé.",
+    ],
   },
-  rest: [
-    "Jour de repos. {The} aussi a droit à sa pause.",
-    "Jour de repos. Rien à faire ici, et c'est très bien comme ça.",
-    "Pas d'écriture prévue aujourd'hui. Les idées, elles, continuent toutes seules.",
-  ],
-  // Rien d'écrit encore : de quoi oser
-  depart: [
-    "Dix lignes suffisent pour commencer. Même provisoires.",
-    "La première page est la plus dure. Ensuite, on la relit en souriant.",
-    "Commencez où vous voulez : personne ne saura dans quel ordre.",
-  ],
-  // Tout est écrit : on ne demande plus de pages
-  relecture: [
-    "Place à la relecture : une partie par jour, et c'est vite fait.",
-    "Place à la relecture. Commencez par la partie que vous aimez le moins.",
-    "Place à la relecture. À voix haute, les phrases trop longues se dénoncent toutes seules.",
-  ],
-  gone: [
-    "Dernière page notée il y a {n} jours. Le document ne dit rien, mais il n'en pense pas moins.",
-    "Dernière page notée il y a {n} jours. Dix minutes aujourd'hui, et on n'en parle plus.",
-  ],
-  long: [
-    "Dernière page notée il y a {n} jours. On ne juge pas. On note, c'est tout.",
-    "Dernière page notée il y a {n} jours. Rien n'est perdu : tout est encore là.",
-  ],
-  streak: [
-    "{n} jours de suite. Ce serait dommage de s'arrêter un {wd}.",
-    "{n} jours de suite. Le document commence à vous attendre.",
-  ],
+  these: {
+    reached: { toujours: [
+      "Vous venez de gagner des jours de vie après la thèse. On les dit excellents.",
+      "Quelque part, une date de soutenance vient de frémir.",
+    ] },
+    relecture: ["Il reste la bibliographie, mais ça, personne ne le compte."],
+  },
+  memoire: {
+    reached: { toujours: ["Quelque part, une date de soutenance vient de frémir."] },
+    relecture: ["Il reste la bibliographie, mais ça, personne ne le compte."],
+  },
+  rapport: {
+    reached: { toujours: ["Votre dimanche soir vient de respirer."] },
+    relecture: ["Restent les annexes, qui attendaient ce moment."],
+  },
+  livre: {
+    reached: { toujours: ["Vos personnages ont pris l'air."] },
+    relecture: ["Le livre existe, même si personne ne le sait encore."],
+  },
+  autre: {
+    reached: { toujours: ["Le projet est de moins en moins « un projet »."] },
+    relecture: ["Relisez-le une fois, juste pour le plaisir."],
+  },
 };
 
 /* ============================================================
@@ -802,151 +818,6 @@ export const STREAKS = {
   memoire: {
     7: "7 jours de suite. Même votre direction serait impressionnée (elle ne le dira pas).",
     30: "30 jours de suite. La BU devrait donner votre nom à une chaise.",
-  },
-};
-
-/* ============================================================
-   LE PRONOSTIC — la petite phrase qui commente la date de fin estimée (en avance, en retard, en hausse…)
-   sans jamais faire la morale : une date, ça se rattrape. 110 signes au plus.
-============================================================ */
-export const PROGNOSIS = {
-  tous: {
-    none: [
-      "Le pronostic attend vos premières pages. Lui aussi sait procrastiner.",
-      "Pas encore de pronostic : il faut un peu de suivi pour faire une règle de trois.",
-      "Deux semaines de suivi, et le Journal osera une date. Pas avant : il a sa déontologie.",
-    ],
-    early: [
-      "Les premiers jours, le Journal observe et ne juge pas. Écrivez, il prend des notes.",
-      "Une page ne fait pas un rythme. Deux semaines, si : le pronostic arrive.",
-    ],
-    done: [
-      "Dernière page écrite. Prenez une minute : ça n'arrive pas tous les jours.",
-      "C'est écrit. Ce qui suit s'appelle la relecture, et ça se fait avec du thé.",
-    ],
-    paused: [
-      "Période sans rédaction : le pronostic vous attend, sans soupirer.",
-      "En pause déclarée. La date ne bouge pas : elle non plus n'écrit pas en ce moment.",
-    ],
-    overdue: ["La date prévue est passée. Une date, ça se déplace ; un texte, ça s'écrit toujours page par page."],
-    gain: [
-      "Aujourd'hui, la fin s'est rapprochée. Elle fait ça à chaque page.",
-      "Journée productive : le calendrier vient de perdre une manche.",
-      "C'est noté, et la date a bougé. Dans le bon sens, pour une fois qu'une date fait ça.",
-    ],
-    soon: [
-      "La fin est à portée de semaine. Prévenez la famille : cette fois, c'est vrai.",
-      "Dernière ligne droite. Vous pouvez commencer à choisir comment fêter ça.",
-    ],
-    ahead_big: [
-      "À ce rythme, vous aurez le temps de relire. Voire de dormir.",
-      "Une avance pareille, c'est suspect. Le Journal a recompté : c'est bien vous.",
-    ],
-    ahead: [
-      "Dans les temps. Savourez : la phrase est rare.",
-      "Dans les temps, avec un peu de marge pour les imprévus. Il y en aura.",
-    ],
-    exact: ["Pile à l'heure. Les astres ou la méthode, on ne saura jamais."],
-    tight: [
-      "À temps, de justesse. La relecture se fera dans le train, comme les meilleures.",
-      "À l'heure, mais à bout de souffle. Un peu plus chaque semaine, et la relecture respire.",
-    ],
-    behind_small: [
-      "Quelques jours de retard : à l'échelle d'un texte long, une virgule.",
-      "Un retard de cet ordre se rattrape en deux bonnes semaines. Vous en avez déjà eu.",
-      "Presque dans les temps. Il manque un dimanche pluvieux bien employé.",
-    ],
-    behind: [
-      "En retard sur le papier. Bonne nouvelle : le papier, c'est vous qui l'écrivez.",
-      "Le calendrier râle un peu. Une page aujourd'hui lui clouerait le bec.",
-      "Du retard, oui. Mais une date qui avance à chaque page, ça se négocie.",
-    ],
-    behind_far: [
-      "La date paraît loin ? Elle se rapproche dès que vous écrivez une page. Vraiment : essayez.",
-      "C'est loin, mais c'est une date. Hier encore, c'était « un jour ».",
-    ],
-    free: [
-      "Une date de fin : vous avez enfin une réponse à « alors, ça avance ? ».",
-      "Notez cette date quelque part. Vos proches voudront des comptes.",
-    ],
-    far: [
-      "C'est loin. Mais une date lointaine vaut mieux qu'un « bientôt ».",
-      "Rendez-vous lointain, mais ferme. Et il avance à chaque page.",
-    ],
-    faster: [
-      "Vous accélérez. Le document commence à s'inquiéter.",
-      "Rythme en hausse. Quelqu'un a trouvé son plan.",
-      "Ça accélère. À ce train, il faudra bientôt prévenir l'imprimeur.",
-    ],
-    slower: [
-      "Petit coup de mou. Même au marathon, on marche aux ravitaillements.",
-      "Le rythme baisse. Rien d'irréversible : la date se rattrape une page à la fois.",
-      "Rythme en baisse. Écrire est une course de fond : on a le droit de reprendre son souffle.",
-    ],
-  },
-  these: {
-    early: [
-      "Quelques jours de données, c'est mince. On a vu des articles publiés avec moins.",
-      "Pronostic en préparation. Comme un résumé de colloque, il arrivera juste à temps.",
-    ],
-    done: [
-      "Dernière page écrite. Il reste la bibliographie, mais ça, personne ne le compte.",
-      "Rédaction terminée. Vous pouvez dire « soutenance » sans que la voix tremble.",
-    ],
-    overdue: ["La date prévue est passée. Une date, ça se déplace ; une thèse, ça s'écrit toujours page par page."],
-    gain: [
-      "Vous venez de gagner des jours de vie après la thèse. On les dit excellents.",
-      "Des pages aujourd'hui. Quelque part, une date de soutenance vient de frémir.",
-    ],
-    soon: ["Dernière ligne droite. Vous pouvez réserver la salle pour le pot de thèse."],
-    ahead_big: ["De l'avance, et pas qu'un peu. Ne l'ébruitez pas, on vous confierait des TD."],
-    ahead: [
-      "Dans les temps. Votre direction va croire à une erreur de calcul.",
-      "En avance sur le calendrier. Savourez : c'est la phrase la plus rare du doctorat.",
-    ],
-    behind_small: ["Quelques jours de retard : à l'échelle d'une thèse, une note de bas de page."],
-    behind_far: ["À ce rythme, le jury aura le temps de changer de coiffure. À vous de le surprendre."],
-    free: [
-      "Une date de fin : vous avez enfin une réponse à « alors, cette thèse ? ».",
-      "À ce rythme, la fin existe. C'est déjà plus que pour beaucoup de thèses.",
-    ],
-  },
-  memoire: {
-    done: ["Dernière page écrite. Il reste la bibliographie, mais ça, personne ne le compte."],
-    gain: ["Des pages aujourd'hui. Quelque part, une date de soutenance vient de frémir."],
-    soon: ["Dernière ligne droite. Repérez déjà où faire imprimer, tout le monde y va le même jour."],
-    ahead_big: ["De l'avance sur un mémoire. Ne le dites pas à votre promo, ça ferait des envieux."],
-    ahead: ["Dans les temps. Votre direction va croire à une erreur de calcul."],
-    behind_small: ["Quelques jours de retard : à l'échelle d'un mémoire, une note de bas de page."],
-    behind: ["Un peu de retard. Comme toute la promo, si l'on en croit la promo."],
-    free: ["Une date de fin : vous avez enfin une réponse à « tu le rends quand ? »."],
-  },
-  rapport: {
-    done: ["Dernière page écrite. Restent les annexes, qui attendaient ce moment."],
-    gain: ["Des pages aujourd'hui. Votre dimanche soir vient de respirer."],
-    soon: ["Dernière ligne droite. Vérifiez l'encre de l'imprimante, on ne sait jamais."],
-    ahead_big: ["Cette avance, vous pouvez la mettre dans le bilan personnel, à « autonomie »."],
-    ahead: ["Dans les temps. Une compétence de plus à noter : « sait tenir un délai »."],
-    behind_small: ["Quelques jours de retard. À l'échelle d'un rapport, un bon week-end."],
-    free: ["Une date de fin : vous pouvez enfin promettre un brouillon pour vendredi."],
-  },
-  livre: {
-    done: ["Dernière page écrite. Le livre existe, même si personne ne le sait encore."],
-    gain: ["Des pages aujourd'hui. Vos personnages ont pris l'air."],
-    soon: ["Le point final approche. Dites doucement au revoir à tout le monde."],
-    ahead_big: ["De l'avance. Vous pourrez la dépenser en réécritures, elles sont gourmandes."],
-    ahead: ["Dans les temps. Vos personnages sont étonnamment ponctuels."],
-    behind_small: ["Quelques jours de retard : le temps d'une scène qui s'étire."],
-    free: ["Une date de fin : de quoi répondre à « il sort quand, ton livre ? ». Enfin, presque."],
-    slower: ["Le rythme baisse. Vos personnages en profitent pour réfléchir."],
-  },
-  autre: {
-    done: ["Dernière page écrite. Relisez-la une fois, juste pour le plaisir."],
-    gain: ["Des pages aujourd'hui. Le projet est de moins en moins « un projet »."],
-    soon: ["Dernière ligne droite. Pensez déjà à la première personne qui lira."],
-    ahead: ["Dans les temps, et personne ne vous y obligeait. Chapeau."],
-    behind_small: ["Quelques jours de retard. Votre texte ne l'a même pas remarqué."],
-    free: ["Une date de fin. Le projet vient de devenir sérieux."],
   },
 };
 

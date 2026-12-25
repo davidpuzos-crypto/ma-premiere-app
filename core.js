@@ -726,14 +726,17 @@ export function pace(state, today, written) {
   return { recent, recentWindow: win, tracked, average, forecast, basis, half: Math.round(m.half), pages: Math.max(0, m.wp) };
 }
 
-/* Jours gardés pour relire avant l'échéance, tant que la personne ne les a pas réglés : un cinquième du temps qui reste,
-   sans dépasser ce que demande ce type d'écrit. À trois semaines d'un rendu, on en garde quatre jours, pas vingt et un.
-   Un temps réglé à la main, mais plus long que ce qui reste, ne peut plus être tenu : on revient au même calcul. */
+/* Jours gardés pour relire avant l'échéance, tant que la personne ne les a pas réglés : un cinquième du temps qui restait
+   le jour où elle a donné sa date (state.dueFrom), sans dépasser ce que demande ce type d'écrit. À trois semaines d'un rendu,
+   on en garde quatre jours, pas vingt et un. Ce temps ne fond pas ensuite : la fin visée ne recule pas de jour en jour.
+   Quand il ne peut plus être tenu (il reste moins que cela), on revient au même calcul sur ce qui reste. */
 const PROOF_DAYS = { these: 21, memoire: 14, rapport: 7, livre: 21, autre: 7 };
 export function proofDays(state, today) {
   const left = state.deadline ? diffDays(today, state.deadline) : 0;
   if (Number.isFinite(state.marginDays) && (state.marginDays < left || !state.deadline)) return state.marginDays;
-  return Math.max(0, Math.min(PROOF_DAYS[state.workType] || PROOF_DAYS.these, Math.floor(left / 5)));
+  const fifth = days => Math.max(0, Math.min(PROOF_DAYS[state.workType] || PROOF_DAYS.these, Math.floor(days / 5)));
+  const kept = isDayKey(state.dueFrom) && state.dueFrom < today && state.deadline ? fifth(diffDays(state.dueFrom, state.deadline)) : -1;
+  return kept >= 0 && kept < left ? kept : fifth(left);
 }
 
 /** Date à laquelle la dernière page serait écrite, à ce rythme (pages par jour) ; les périodes sans rédaction à venir la repoussent. */
@@ -866,6 +869,7 @@ export function forecast(state, totals, today) {
       }
     }
   }
+  res.course = res.status === 'done' || !(res.daysLeft > 0) ? null : course(state, { total, written, writingEnd: res.writingEnd }, today);
   if (Number(state.dailyGoal) > 0) {
     res.dailyGoal = Number(state.dailyGoal);
     res.goalIsAuto = false;
@@ -892,34 +896,147 @@ export function forecast(state, totals, today) {
             congés notés), la ligne repart d'aujourd'hui en gardant
             l'avance ou le retard : ce qui change, c'est la part de
             chaque jour, pas ce qu'on doit déjà.
+     was    ce dernier changement, pour pouvoir le dire, ou null :
+            { d: le jour, k: 'total' | 'end' | 'days', a: avant, b: après, p: la part d'un jour avant }
    Le point de départ n'est pas enregistré : c'est ce qui est écrit,
    moins les pages notées depuis. Corriger un total ou déclarer des
    pages déjà là ne crée donc ni avance ni retard imaginaires.
 ------------------------------------------------------------ */
 const cents = v => Math.round(v * 100) / 100;
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+/** Le calendrier relu dans la base, ou null : un enregistrement abîmé ne doit rien faire dire. */
+export function cleanRoute(r) {
+  if (!isObj(r) || !isDayKey(r.from) || !isDayKey(r.end) || ![r.gap, r.total, r.days].every(Number.isFinite)) return null;
+  const w = r.was;
+  const fine = isObj(w) && isDayKey(w.d) && ['total', 'end', 'days'].includes(w.k) && Number.isFinite(w.p) && [w.a, w.b].every(w.k === 'end' ? isDayKey : Number.isFinite);
+  return { from: r.from, gap: r.gap, total: r.total, days: r.days, end: r.end, was: fine ? { d: w.d, k: w.k, a: w.a, b: w.b, p: w.p } : null };
+}
 export function course(state, { total, written, writingEnd }, today) {
   if (!writingEnd || !(total > 0)) return null;
   const plus = plusDays(state);
   const count = (a, b) => countWritingDays(a, b, state.writingDays, state.pauses, plus);
   const morning = k => written - sumRange(state.activity, k, today);            // ce qui était écrit au matin de ce jour
-  const draw = gap => ({ from: today, gap: cents(gap), total: cents(total), days: count(today, writingEnd), end: writingEnd });
+  const draw = gap => ({ from: today, gap: cents(gap), total: cents(total), days: count(today, writingEnd), end: writingEnd, was: null });
+  const each = r => (r.days > 0 ? Math.max(0, r.total - (morning(r.from) - r.gap)) / r.days : 0);      // la part d'un jour d'écriture
   /** Ce qui devrait être écrit au matin du jour k. */
   const due = (r, k) => {
     const base = morning(r.from) - r.gap;
     const gone = k > r.from ? count(r.from, addDays(k, -1)) : 0;
     return base + Math.max(0, r.total - base) * (r.days > 0 ? Math.min(1, gone / r.days) : gone > 0 ? 1 : 0);
   };
-  const s = state.route;
-  let route = s && isDayKey(s.from) && s.from <= today && [s.gap, s.total, s.days].every(Number.isFinite) && isDayKey(s.end) ? s : draw(0);
-  if (route.total !== cents(total) || route.end !== writingEnd || route.days !== count(route.from, writingEnd)) route = draw(morning(today) - due(route, today));
+  const known = cleanRoute(state.route);
+  let route = known && known.from <= today ? known : draw(0);
+  const days = count(route.from, writingEnd);
+  if (route.total !== cents(total) || route.end !== writingEnd || route.days !== days) {
+    const old = route;
+    const k = old.total !== cents(total) ? 'total' : old.end !== writingEnd ? 'end' : 'days';
+    route = draw(morning(today) - due(old, today));
+    const same = old.was && old.was.d === today && old.was.k === k ? old.was : null;                   // plusieurs retouches le même jour n'en font qu'une
+    const was = { d: today, k, a: same ? same.a : k === 'days' ? route.days + old.days - days : old[k], b: route[k], p: same ? same.p : cents(each(old)) };
+    if (was.a !== was.b) route.was = was;
+  }
   const low = due(route, today);                 // au matin
   const high = due(route, addDays(today, 1));    // au soir : la part d'aujourd'hui est faite
   // La journée n'est pas finie : tant que sa part n'est pas écrite, on n'est pas en retard pour autant ; et l'avance commence après elle
   const gap = written < low ? written - low : written > high ? written - high : 0;
-  const share = Math.max(0, high - low) || (route.days > 0 ? Math.max(0, route.total - (morning(route.from) - route.gap)) / route.days : 0);
-  // Un jour ou deux sautés ne font pas un retard : cela se rattrape sans y penser
-  const loose = Math.max(1, share * 2);
-  return { route, due: cents(low), gap: cents(gap), share: cents(share), is: gap <= -loose ? 'late' : gap >= loose ? 'ahead' : 'ontime' };
+  const share = Math.max(0, high - low) || each(route);
+  // Une semaine sautée ne fait pas un retard : elle se rattrape sans y penser. Quand la fin approche, la tolérance se resserre.
+  // L'avance, elle, se dit dès qu'elle dépasse la part d'un jour : elle ne fait de mal à personne
+  const week = (state.writingDays || []).length || 5;
+  const loose = Math.max(1, share * Math.min(week, count(today, writingEnd) / 10));
+  const base = morning(route.from) - route.gap;
+  return {
+    route, due: cents(low), gap: cents(gap), share: cents(share), loose: cents(loose),
+    is: cents(gap) < -cents(loose) ? 'late' : gap >= Math.max(1, share) ? 'ahead' : 'ontime',
+    // De quoi refaire le compte : les jours d'écriture passés depuis le départ, ce qu'ils demandaient, ce qui a été écrit
+    gone: today > route.from ? count(route.from, addDays(today, -1)) : 0, asked: cents(low - base), wrote: cents(sumRange(state.activity, route.from, today)),
+  };
+}
+
+/** Le rythme de la personne est-il connu ? Il faut assez de pages notées, ou une date de début. */
+export const hasOwnPace = fc => fc.pace.basis !== 'early' && fc.pace.basis !== 'none';
+/** Une vraie période sans rédaction. Un jour retiré de sa semaine n'en est pas une : il ne change rien à l'avancée. */
+const longPause = p => !!p && p.from !== p.to;
+
+/**
+ * Où j'en suis, en une réponse, la même partout. fc : la prévision (forecast).
+ *   is     'empty'   aucune page visée           'done'    tout est écrit
+ *          'pause'   période sans rédaction      'nodate'  pas de date de rendu
+ *          'past'    la date de rendu est passée 'nodays'  aucun jour d'écriture d'ici là
+ *          'short'   les habitudes n'y suffiront pas : il faudrait plus du double
+ *          'late' · 'ontime' · 'ahead'           d'après le calendrier (course)
+ *   gap    pages d'avance (positives) ou de retard, sur le calendrier
+ *   need   pages par semaine qu'il faut désormais ; real, celles qu'on écrit (null : pas assez de recul)
+ *   day    pages par jour d'écriture désormais ; plan, celles du départ
+ */
+export function standing(state, fc, today) {
+  const c = fc.course;
+  const real = hasOwnPace(fc) ? fc.velocity : null;
+  const out = { is: 'nodate', gap: c ? c.gap : 0, need: fc.perWeek, real, day: fc.perWritingDay, plan: c ? c.share : null };
+  const as = is => ({ ...out, is });
+  if (!(fc.total > 0)) return as('empty');
+  if (fc.status === 'done') return as('done');
+  if (longPause(fc.pause)) return as('pause');
+  if (!state.deadline) return out;
+  if (state.deadline < today || !(fc.daysLeft > 0)) return as('past');
+  if (!(fc.writingDaysLeft > 0) || !c) return as('nodays');
+  // Le calendrier vient d'être tracé : il dit « à l'heure » par construction. Les habitudes, quand on les connaît, en disent plus
+  const gone = countWritingDays(c.route.from, addDays(today, -1), state.writingDays, state.pauses, plusDays(state));
+  const since = sumRange(state.activity, c.route.from, today);
+  const habit = real === null ? null : gone < 10 ? real / fc.perWeek : since / (gone * c.share || 1);
+  if (habit !== null && habit < 0.5 && c.is !== 'ahead' && fc.remaining > 1) return as('short');
+  return as(c.is);
+}
+
+/**
+ * La semaine en cours (du lundi au dimanche) : la semaine pour juger, la journée pour agir.
+ *   goal   pages à écrire cette semaine : la part de ses jours d'écriture, telle qu'elle se calculait lundi (ou le jour où
+ *          la date a été donnée, si c'est plus tard). Elle ne bouge pas pendant qu'on écrit.
+ *   done   pages écrites cette semaine ; left, ce qui reste à faire
+ *   today  ce que demande aujourd'hui : la part d'un jour, jamais plus pour rattraper, jamais plus que ce que la semaine
+ *          attend encore ; 0 quand elle est faite, ou si l'on n'écrit pas ce jour-là
+ * Sans date de rendu, l'objectif réglé à la main (ou une page) sur les jours d'écriture ; null s'il n'y a rien à viser.
+ */
+export function weekPlan(state, fc, today) {
+  if (!(fc.total > 0) || fc.status === 'done' || longPause(fc.pause)) return null;
+  const monday = mondayOf(today);
+  const sunday = addDays(monday, 6);
+  const plus = plusDays(state);
+  const count = (a, b) => countWritingDays(a, b, state.writingDays, state.pauses, plus);
+  const start = [monday, state.trackedSince, fc.course && fc.course.route.from].filter(k => isDayKey(k) && k <= today).sort().pop();
+  const wrote = (a, b) => (b < a ? 0 : writtenRange(state, a, b));
+  const before = fc.remaining + sumRange(state.activity, start, today);        // ce qui restait à écrire ce matin-là
+  let each = fc.goalIsAuto ? 0 : fc.dailyGoal;
+  if (!each) {
+    if (!state.deadline) each = 1;
+    else if (fc.writingEnd && fc.writingEnd >= start) each = before / Math.max(1, count(start, fc.writingEnd));
+    else return null;
+  }
+  const last = state.deadline && fc.writingEnd < sunday ? fc.writingEnd : sunday;
+  const goal = Math.min(before, each * count(start, last));
+  const done = wrote(start, today);
+  const earlier = wrote(start, addDays(today, -1));
+  const share = Math.max(0.5, Math.round(each * 10) / 10);
+  const open = Math.max(0, goal - earlier);
+  return { goal: hundredth(goal), done: hundredth(done), left: hundredth(Math.max(0, goal - done)),
+    today: worksOn(state, today) && open >= 0.05 ? Math.min(share, Math.max(0.1, Math.round(open * 10) / 10)) : 0, start };
+}
+
+const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+/** Une date donnée par la personne : « 28 mai », « 1er mars 2028 » ; « mai 2027 » quand elle n'a dit que le mois. */
+export function sayDate(day, today, monthOnly = false) {
+  const [y, m, d] = day.split('-').map(Number);
+  if (monthOnly) return `${MONTHS[m - 1]} ${y}`;
+  return `${d === 1 ? '1er' : d} ${MONTHS[m - 1]}${day.slice(0, 4) !== today.slice(0, 4) ? ` ${y}` : ''}`;
+}
+/** Une date estimée, dite avec la précision qu'elle a : « en 2030 », « fin 2028 », « en mai 2027 », « la semaine du 12 janvier ». */
+export function roughDate(day, today) {
+  const n = diffDays(today, day);
+  const [y, m] = day.split('-').map(Number);
+  if (n > 730) return `en ${y}`;
+  if (n > 180) return `${m <= 4 ? 'début' : m <= 8 ? 'mi' : 'fin'}${m > 4 && m <= 8 ? '-' : ' '}${y}`;
+  if (n > 42) return `en ${MONTHS[m - 1]}${String(y) !== today.slice(0, 4) ? ` ${y}` : ''}`;
+  return `la semaine du ${sayDate(mondayOf(day), day)}`;
 }
 
 /* ------------------------------------------------------------

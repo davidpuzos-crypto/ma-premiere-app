@@ -95,6 +95,7 @@
   <link rel="modulepreload" href="docx.js" />
   <link rel="modulepreload" href="agenda.js" />
   <link rel="modulepreload" href="rendu.js" />
+  <link rel="modulepreload" href="reponse.js" />
   <link rel="modulepreload" href="defis.js" />
   <link rel="modulepreload" href="chrono.js" />
   <link rel="modulepreload" href="projets.js" />
@@ -375,52 +376,28 @@
       <div class="board">
         <div class="col-main">
 
-          <!-- Où j'en suis, quand j'aurai fini, suis-je dans les temps -->
-          <section class="hero dashboard-banner" aria-label="Avancement">
+          <!-- Suis-je à l'heure ? La réponse en une phrase, puis ce qui est écrit et ce qui reste. Le compte est derrière « Pourquoi ? » (reponse.js) -->
+          <section class="hero dashboard-banner" id="hero" aria-label="Avancement">
             <textarea id="document-title" class="doc-title" rows="1"
-                      placeholder="Titre (provisoire, comme tous les titres)"
+                      placeholder="Donner un titre"
                       aria-label="Titre" maxlength="200"
                       oninput="updateDocumentTitle(this.value)"
                       onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}"></textarea>
-
-            <div class="hero-main">
-              <p class="hero-figure" id="gaugePct">0&nbsp;%</p>
-              <p class="hero-pages"><b id="sWritten">0</b> <span id="sWrittenLbl">pages rédigées</span> sur&nbsp;<button type="button" class="num-edit" id="sTotalBtn" onclick="askTotal()" title="Modifier l'objectif total"><span id="sTotal">0</span></button></p>
+            <p class="hero-say" id="heroSay"></p>
+            <p class="hero-sub" id="heroSub"></p>
+            <p class="hero-was hidden" id="heroWas"></p>
+            <div class="hero-acts">
+              <button type="button" class="btn btn-primary hidden" id="heroGo" onclick="openDue()"></button>
+              <button type="button" class="link-btn hidden" id="heroDue" onclick="openDue()">Modifier ma date</button>
+              <button type="button" class="link-btn hidden" id="heroWhy" onclick="openWhy()">Pourquoi&nbsp;?</button>
             </div>
-
-            <!-- L'avancement et le grade du moment ; à droite, ce que la journée a fait gagner (sinon ce qui sépare du grade suivant) -->
+            <div class="hero-count">
+              <p><b id="sWritten">0</b> <span id="sWrittenLbl">page écrite</span> sur&nbsp;<button type="button" class="num-edit" id="sTotalBtn" onclick="askTotal()" title="Modifier l'objectif total"><span id="sTotal">0</span></button></p>
+              <p id="sLeft"></p>
+            </div>
             <div class="level">
               <div class="level-track" aria-hidden="true"><div class="level-fill zero" id="gaugeFill"></div></div>
-              <p class="level-txt"><span class="grade" id="gradeLine"></span><span class="level-next" id="levelNext"></span><span class="level-gain" id="sEndGain"></span></p>
-            </div>
-
-            <!-- Trois faits, dans la même forme : la dernière page, le dépôt, le rythme. Le reste est derrière « Détail » -->
-            <div class="hero-facts">
-              <div class="fact" id="prog">
-                <span class="fact-l" id="sEndKicker">Dernière page, à ce rythme</span>
-                <b class="fact-v prog-date" id="sEndDate">—</b>
-                <span class="fact-s" id="sEndIn"></span>
-              </div>
-              <div class="fact" id="dbDeadline"></div>
-              <div class="fact" id="heroPace">
-                <span class="fact-l" id="paceFactLbl">Mon rythme</span>
-                <b class="fact-v" id="paceFact"></b>
-                <span class="fact-s" id="paceFactSub"></span>
-                <button type="button" class="link-btn fact-a" id="paceHowBtn" aria-expanded="false" aria-controls="paceHow" onclick="togglePaceHow()">Détail</button>
-              </div>
-            </div>
-            <div class="pace-detail hidden" id="paceHow">
-              <p class="prog-line" id="sEndQuip"></p>
-              <div class="pace-row">
-                <dl class="pace">
-                  <div><dt>Mon rythme</dt><dd><span id="paceNow">—</span><span class="pace-trend" id="paceTrend"></span></dd></div>
-                  <div><dt>À tenir</dt><dd id="paceNeed">—</dd></div>
-                  <div><dt>Record</dt><dd id="paceBest">—</dd></div>
-                </dl>
-                <div class="pace-plot" id="pacePlot"></div>
-              </div>
-              <p class="pace-lever" id="paceLever"></p>
-              <div class="pace-how-body" id="paceHowTxt"></div>
+              <span id="gaugePct">0&nbsp;%</span>
             </div>
           </section>
 
@@ -470,34 +447,47 @@
 
         <div class="col-side">
 
-          <!-- Aujourd'hui : l'objectif, le geste du jour, la semaine -->
+          <!-- Aujourd'hui : ce que la journée demande, un bouton, la semaine -->
           <section class="card today today-strip" aria-label="Aujourd'hui">
             <div class="card-head">
               <h2 class="card-title">Aujourd'hui</h2>
               <span class="card-sub" id="tdDate"></span>
             </div>
-            <p class="today-val" id="tdVal"><b>0</b> page sur 1</p>
-            <div class="meter today-meter" aria-hidden="true"><div class="meter-fill" id="tdFill"></div></div>
-            <div class="today-live hidden" id="tdLive"></div>
-            <div class="today-act hidden" id="tdAct">
-              <button type="button" class="btn btn-primary btn-lg btn-block btn-log" id="tdPrimary" onclick="primaryAction()">+1 page</button>
-              <button type="button" class="today-cap" id="tdCap" onclick="captionAction()"></button>
-              <a class="today-write hidden" id="tdWrite" target="_blank" rel="noopener" onclick="liveStart(this.dataset.key)" title="Ouvre votre Google Doc dans un nouvel onglet. Le Journal suit ce que vous écrivez, en direct."><svg class="ic ic-sm" aria-hidden="true"><use href="#i-pencil"/></svg><span>Écrire maintenant</span><svg class="ic ic-sm tw-out" aria-hidden="true"><use href="#i-external"/></svg></a>
+            <div class="today-do">
+              <p class="today-say" id="tdSay"></p>
+              <div class="today-live hidden" id="tdLive"></div>
+              <div class="today-act hidden" id="tdAct">
+                <button type="button" class="btn btn-primary btn-lg btn-block btn-log" id="tdPrimary" onclick="primaryAction()">+1 page</button>
+                <a class="btn btn-primary btn-lg btn-block hidden" id="tdWrite" target="_blank" rel="noopener" onclick="liveStart(this.dataset.key)" title="Ouvre votre Google Doc dans un nouvel onglet. Le Journal suit ce que vous écrivez, en direct."><svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg><span>Ouvrir mon document</span></a>
+                <p class="today-caps"><button type="button" class="today-cap" id="tdCap" onclick="captionAction()"></button><button type="button" class="link-btn hidden" id="tdSync" onclick="syncNow()">Vérifier</button></p>
+              </div>
+              <!-- Sous le bouton : une phrase qui apparaît ne doit pas le déplacer sous le doigt -->
+              <p class="today-sub" id="tdSub"></p>
+              <p class="live-ask hidden" id="tdFound"><span id="tdFoundTxt"></span><button type="button" class="lk-btn" onclick="wasYesterday()">C'était hier</button></p>
+              <p class="today-work hidden" id="tdWork"></p>
             </div>
-            <!-- Sous le bouton : une phrase qui apparaît ne doit pas le déplacer sous le doigt -->
-            <p class="today-sub" id="tdSub"></p>
-            <p class="live-ask hidden" id="tdFound"><span id="tdFoundTxt"></span><button type="button" class="lk-btn" onclick="wasYesterday()">C'était hier</button></p>
-            <p class="today-work hidden" id="tdWork"></p>
             <div class="week">
-              <p class="week-head">
-                <span title="Pages écrites depuis lundi (ce que vous avez coupé ne les efface pas)"><b><span id="tdWeek">0</span> <span id="tdWeekLbl">page</span></b> cette semaine</span>
-                <span title="Jours d'écriture consécutifs (les jours de repos ne cassent pas la série)"><b><span id="tdStreak">0</span> <span id="tdStreakLbl">jour</span></b> <span id="tdStreakSub">de suite</span></span>
-              </p>
+              <p class="week-head" id="tdWeek">Cette semaine</p>
               <div id="weekDays"></div>
-              <button type="button" class="today-next hidden" id="tdNext" onclick="openNext()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdNextIc" href="#i-target"/></svg><span id="tdNextTxt"></span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
-              <button type="button" class="today-next hidden" id="tdSoon" onclick="openNextDate()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-bookmark"/></svg><span id="tdSoonTxt">Prochain rendez-vous</span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
-              <button type="button" class="today-next hidden" id="tdPromo" onclick="openPromoLine()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdPromoIc" href="#i-bubble"/></svg><span id="tdPromoTxt">La promo</span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
+              <p class="week-foot">
+                <span class="hidden" id="tdStreakBox" title="Jours d'écriture consécutifs (les jours de repos ne cassent pas la série)"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-flame"/></svg><span><b id="tdStreak">0</b> jours de suite</span></span>
+                <button type="button" class="link-btn hidden" id="tdLast" onclick="openLastWeek()">Semaine dernière</button>
+              </p>
             </div>
+          </section>
+
+          <!-- Sur un iPhone, au bout de quelques jours : comment installer l'application -->
+          <div id="iosInstallBanner" class="card ios-install-banner hidden">
+            <p><b>Installer l'application</b><br />Touchez Partager, puis «&nbsp;Sur l'écran d'accueil&nbsp;».</p>
+            <button type="button" class="link-btn" onclick="dismissIOSBanner()">Fermer</button>
+          </div>
+
+          <!-- À suivre : le défi du jour ou la prochaine séance, le prochain rendez-vous, la promo. Trois lignes au plus -->
+          <section class="card soon" aria-label="À suivre">
+            <h2 class="card-title">À suivre</h2>
+            <button type="button" class="today-next hidden" id="tdNext" onclick="openNext()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdNextIc" href="#i-target"/></svg><span id="tdNextTxt"></span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
+            <button type="button" class="today-next hidden" id="tdSoon" onclick="openNextDate()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-bookmark"/></svg><span id="tdSoonTxt">Prochain rendez-vous</span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
+            <button type="button" class="today-next hidden" id="tdPromo" onclick="openPromoLine()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdPromoIc" href="#i-bubble"/></svg><span id="tdPromoTxt">La promo</span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
           </section>
 
           <!-- La note de bas de page du jour (la même pour toutes les personnes qui écrivent la même chose et en sont au même point) -->
@@ -626,15 +616,6 @@
   <button type="button" class="chrono-pill hidden" id="chronoPill" onclick="openChrono()"></button>
 
 
-  <!-- Bannière iOS -->
-  <div id="iosInstallBanner" class="ios-install-banner hidden">
-    <div class="ios-banner-text">
-      <strong>Installer l'application</strong>
-      <span>Touchez Partager, puis «&nbsp;Sur l'écran d'accueil&nbsp;»</span>
-    </div>
-    <button class="link-btn" onclick="dismissIOSBanner()" aria-label="Fermer">Fermer</button>
-  </div>
-
 </div><!-- /appScreen -->
 
 <!-- ============================================================
@@ -712,6 +693,20 @@
       <div class="due-out" id="dueOut" role="status"></div>
       <button type="button" class="btn btn-neutral" onclick="closeModal('dueModal')">Fermer</button>
       <button type="button" class="btn btn-primary" data-du="save">Enregistrer</button>
+    </div>
+  </div>
+</div>
+
+<!-- « Pourquoi ? » : le compte derrière la phrase du tableau de bord (reponse.js, whyWords) -->
+<div class="modal-overlay hidden" id="whyModal" role="dialog" aria-modal="true" aria-labelledby="whySay">
+  <div class="modal">
+    <h2 id="whySay">Pourquoi&nbsp;?</h2>
+    <dl class="why" id="whyRows"></dl>
+    <div id="whyPlot"></div>
+    <div class="why-notes" id="whyNotes"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-neutral" onclick="closeModal('whyModal')">Fermer</button>
+      <button type="button" class="btn btn-primary" id="whyDue" onclick="whyToDue()">Modifier ma date ou mes jours</button>
     </div>
   </div>
 </div>
@@ -1486,7 +1481,7 @@
       if (n >= 2) return;
       sessionStorage.setItem('jdb_heal', String(n + 1));
     } catch (e) { return; }
-    var files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'live.js', 'agenda.js', 'rendu.js', 'ics.js'];
+    var files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'live.js', 'agenda.js', 'rendu.js', 'reponse.js', 'ics.js'];
     Promise.all(files.map(function (u) { return fetch(u, { cache: 'reload' }).catch(function () {}); }))
       .then(function () { location.reload(); });
   });

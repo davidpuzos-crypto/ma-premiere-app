@@ -83,6 +83,7 @@ On passe de l'une à l'autre là où l'on en a besoin : un chapitre du plan ouvr
 | `ecran.js` | La partie de l'écran que le clavier du téléphone laisse visible : l'éditeur, les fenêtres et les champs s'y tiennent |
 | `chrono.js` | Les calculs du chrono et du défi quotidien : temps écrit, pauses, jours réussis, séries (pur et testé) |
 | `rendu.js` | La fenêtre « Finir à temps » : la date du rendu, le temps pour relire, les jours d'écriture, et les pages par jour que cela donne (le calcul est dans `core.js`) |
+| `reponse.js` | La réponse du tableau de bord : « suis-je dans les temps ? » en une phrase, la journée, et le compte derrière « Pourquoi ? » (les mots ; le calcul est dans `core.js`) |
 | `agenda.js` | Le calendrier de la page « Défis » : le mois, le jour choisi, les séances, les pauses, les notes, l'envoi vers un autre agenda |
 | `write.js`, `write.css` | L'éditeur : « Mes textes », la feuille, l'enregistrement, les versions, les fenêtres, le lien avec le suivi. Chargé, avec les modules qui suivent, au premier passage sur « Écrire » |
 | `schema.js` | Ce qu'un texte peut contenir, et les commandes qui le changent (styles, polices, alignements, listes) |
