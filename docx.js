@@ -465,9 +465,10 @@ function readCellMar(mar, o) {
 }
 
 const HEADING_NAME = /^(heading|titre|überschrift|uberschrift|título|titolo|kop)\s*(\d)$/i;
-const TOC_NAME = /^(toc|tm|table des matières|index|table of figures|table des illustrations)\b/i;
+// La table des matières, et ce que l'éditeur du Journal ajoute à ses exports (page de titre, « à écrire ») : voir OURS dans paper.js
+const TOC_NAME = /^(toc|tm|table des matières|index|table of figures|table des illustrations)\b|\(journal de bord\)$/i;
 
-/** Niveau de titre d'un style : 1, 2, 3… ; 0 = texte ; -1 = table des matières. */
+/** Niveau de titre d'un style : 1, 2, 3… ; 0 = texte ; -1 = ce qui n'est pas du texte rédigé (table des matières…). */
 function styleLevel(styles, id, depth = 0) {
   if (!id || depth > 12) return 0;
   const st = styles.get(id);

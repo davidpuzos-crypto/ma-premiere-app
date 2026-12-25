@@ -5643,6 +5643,129 @@ async function begin(page, type, way) {
   /** Les marques d'un mot : « color:B3261E strong » */
   const edMarks = (block, word) => { const t = (block.content || []).find(x => x.text && x.text.includes(word)); return t ? (t.marks || []).map(m => m.type + (m.attrs ? `:${Object.values(m.attrs).join(',')}` : '')).sort().join(' ') : 'mot absent'; };
 
+  await test('Éditeur : tout exporter avec page de titre et sommaire (Word, PDF), un seul nom partout ; rendu au Journal, le fichier ne compte que le texte', async () => {
+    const uid = 'u_ed_titre';
+    const head = (level, text) => ({ type: 'heading', attrs: { level }, content: [{ type: 'text', text }] });
+    const many = n => Array.from({ length: n }, () => ({ type: 'paragraph', content: [{ type: 'text', text: SENT.repeat(3).trim() }] }));
+    const plan = { ...ED_PLAN(), documentTitle: '' };
+    plan.chapters[2].writtenPages = 0;
+    plan.writer = { store: 'account', dev: '', on: true, asked: true, typo: true, layout: {}, own: { c1: true, c2: true } };
+    const text = (title, content) => ({ v: 1, body: JSON.stringify({ type: 'doc', content }), w: 1000, c: 6000, at: Date.now() - 864e5, rev: 1, dev: 'x', title, vers: [] });
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'titre@example.com' }, store: { [`users/${uid}/thesis/main`]: plan, [`users/${uid}/texts/c1`]: text('Introduction', many(14)),
+      [`users/${uid}/texts/c2`]: text('Revue de la littérature', [head(1, 'Contexte'), ...many(10), head(2, 'Un détour'), ...many(8), head(1, 'Débats'), ...many(6)]) } });
+    await page.addInitScript(() => { window.print = () => { window.__paper = document.title; }; });
+    await page.goto(BASE);
+    await page.waitForSelector('#tdPrimary');
+    await openEditor(page);
+    await edList(page);
+    const { openZip } = await import('../zip.js');
+    /** « Exporter », depuis « Mes textes » : tous. */
+    const all = async () => { await page.click('#wrLib .lib-a button:has-text("Exporter")'); await page.waitForSelector('#wrExpModal:not(.hidden)'); await page.waitForFunction(() => document.getElementById('wrExpMiss').textContent); };
+    /** Le fichier Word de la fenêtre : ses paragraphes [style, texte], ses propriétés. */
+    const word = async name => {
+      const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#wrExpModal .wr-menu button:has-text("Word")')]);
+      const file = path.join(TMP, `titre-${name}.docx`);
+      await dl.saveAs(file);
+      const zip = await openZip(fs.readFileSync(file));
+      const paras = [...(await zip.text('word/document.xml')).matchAll(/<w:p>(.*?)<\/w:p>/gs)].map(([, p]) => [(/<w:pStyle w:val="(\w+)"/.exec(p) || [])[1] || '', [...p.matchAll(/<w:t(?: [^>]*)?>([^<]*)<\/w:t>|<w:tab\/>/g)].map(m => m[1] || ' … ').join('')]);
+      const core = await zip.text('docProps/core.xml');
+      return { file, name: dl.suggestedFilename(), paras, title: (/<dc:title>([^<]*)/.exec(core) || [])[1], author: (/<dc:creator>([^<]*)/.exec(core) || [])[1] };
+    };
+
+    // 1. Deux textes : la page de titre est proposée d'office, et ce qui lui manque se remplit là
+    await all();
+    assert.deepEqual([await page.isChecked('#wrExpCover'), await page.isVisible('#wrExpTitle'), await page.isChecked('#wrExpTodo')], [true, true, false]);
+    assert.match(await page.textContent('#wrExpMiss'), /^« Méthodologie » n'a pas encore de texte ici/);
+    await page.fill('#wrExpTitle', 'Les ponts suspendus');
+    await page.fill('#wrExpName', 'Camille Roux');
+    await page.fill('#wrExpLine', 'Université de Nantes, 2027');
+    await page.check('#wrExpTodo');
+    await page.screenshot({ path: path.join(SHOTS, 'editeur-exporter-titre.png') });
+    const a = await word('tout');
+    assert.deepEqual([a.name, a.title, a.author], ['Les ponts suspendus.docx', 'Les ponts suspendus', 'Camille Roux']);
+    const day = new Date(`${TODAY}T12:00:00`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }).replace(/^1 /, '1er ');
+    // Les numéros sont ceux que LibreOffice donne à ce même fichier
+    assert.deepEqual(a.paras.slice(0, 11), [['Title', 'Les ponts suspendus'], ['PageDeTitre', 'Camille Roux'], ['PageDeTitre', 'Université de Nantes, 2027'], ['PageDeTitre', day], ['TOCHeading', 'Sommaire'],
+      ['TOC1', 'Introduction … 3'], ['TOC1', 'Revue de la littérature … 6'], ['TOC2', 'Contexte … 6'], ['TOC3', 'Un détour … 8'], ['TOC2', 'Débats … 9'], ['TOC1', 'Méthodologie (à écrire) … 11']]);
+    assert.deepEqual(a.paras.slice(-2), [['Heading1', 'Méthodologie'], ['AEcrire', 'À écrire']]);
+
+    // 2. La fois d'après, tout est rempli : la fenêtre est courte, et la case décochée le reste
+    await all();
+    assert.deepEqual([await page.isVisible('#wrExpTitle'), (await page.textContent('#wrExpFrontT')).trim(), await page.isChecked('#wrExpTodo')], [false, 'Les ponts suspendus, Camille Roux', false]);
+    await page.uncheck('#wrExpCover');
+    const b = await word('sans');
+    assert.deepEqual([b.paras[0], b.paras.filter(([st]) => /^(Title|TOC|PageDeTitre|AEcrire)/.test(st)), b.title, b.author], [['Heading1', 'Introduction'], [], 'Les ponts suspendus', 'Camille Roux']);
+    await flush(page);
+    await page.reload();
+    await goWrite(page);
+    await edList(page);
+    await all();
+    assert.equal(await page.isChecked('#wrExpCover'), false);
+    await page.check('#wrExpCover');
+
+    // 3. À l'impression : la même page de titre, un sommaire sans numéros dont chaque ligne mène à son titre, et un PDF au nom du texte
+    await page.click('#wrExpModal .wr-menu button:has-text("PDF")');
+    await page.waitForFunction(() => window.__paper);
+    assert.equal(await page.evaluate(() => window.__paper), 'Les ponts suspendus');
+    assert.deepEqual(await page.$$eval('#wrPrint .page-de-titre > *', els => els.map(e => e.textContent)), ['Les ponts suspendus', 'Camille Roux', 'Université de Nantes, 2027', day]);
+    assert.deepEqual(await page.$$eval('#wrPrint .sommaire a', els => els.map(e => [e.textContent, document.querySelector(e.getAttribute('href')).textContent])),
+      ['Introduction', 'Revue de la littérature', 'Contexte', 'Un détour', 'Débats'].map(t => [t, t]));
+    const pdf = (await page.pdf({ preferCSSPageSize: true })).toString('latin1');
+    assert.ok((pdf.match(/\/Type\s*\/Page\b/g) || []).length >= 9, 'la page de titre, le sommaire, puis chaque chapitre sur une nouvelle page');
+    await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+    assert.match(await page.title(), /^Le Journal de Bord/);
+
+    // 4. Le titre et le nom sont les mêmes partout : tableau de bord, bilan
+    await page.evaluate(() => window.setView('thesis'));
+    assert.equal(await page.inputValue('#document-title'), 'Les ponts suspendus');
+    await page.evaluate(() => window.openReport());
+    assert.equal(await page.inputValue('#rpName'), 'Camille Roux');
+    await page.evaluate(() => window.closeModal('bilanModal'));
+
+    // 5. Un seul texte : ni page de titre, ni question ; son titre et le nom dans les propriétés du fichier
+    await openEditor(page);
+    await edReady(page);
+    await edMenu(page, 'Exporter');
+    await page.waitForSelector('#wrExpModal:not(.hidden)');
+    assert.equal(await page.isVisible('#wrExpAll'), false);
+    const one = await word('un');
+    assert.deepEqual([one.paras[0], one.title, one.author], [['Heading1', 'Introduction'], 'Introduction', 'Camille Roux']);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+
+    // 6. Suivi comme un document Word : trois chapitres, et pas une page pour le titre, le sommaire ou ce qui reste à écrire
+    const other = await newPage(browser, { user: { uid: 'u_ed_titre2', email: 'suivi@example.com' }, store: { 'users/u_ed_titre2/thesis/main': { ...ED_PLAN(), chapters: [] } } });
+    await other.page.goto(BASE);
+    await other.page.waitForSelector('#docxInput', { state: 'attached' });
+    await other.page.waitForSelector('#appScreen:not(.hidden):not(.app-loading)');
+    await other.page.setInputFiles('#docxInput', { name: 'ponts.docx', mimeType: DOCX, buffer: fs.readFileSync(a.file) });
+    await other.page.waitForSelector('#docxModal:not(.hidden) #docxApply:visible');
+    await other.page.click('#docxApply');
+    await other.page.waitForSelector('.chapter-card');
+    await flush(other.page);
+    const d = await docOf(other.page, 'u_ed_titre2');
+    assert.deepEqual(d.chapters.map(c => [c.title, c.subsections.map(s => s.title)]), [['Introduction', []], ['Revue de la littérature', ['Contexte', 'Débats']], ['Méthodologie', []]]);
+    assert.deepEqual(['c1', 'c2', 'c3'].map((_, i) => pagesIn(d, d.chapters[i].id)), [3, 5, 0], 'onze pages dans le fichier, huit d\'écrites');
+    await other.ctx.close();
+
+    // 7. Importé dans l'éditeur : chaque chapitre retrouve le sien, sans « Pages de début », avec le texte que l'on a écrit et rien d'autre
+    const third = await newPage(browser, { user: { uid: 'u_ed_titre3', email: 'import@example.com' }, store: { 'users/u_ed_titre3/thesis/main': { ...plan, writer: { ...plan.writer, own: {} } } } });
+    await third.page.goto(BASE);
+    await openEditor(third.page);
+    await edReady(third.page);
+    await edMenu(third.page, 'Importer un fichier');
+    await third.page.setInputFiles('#wrImpFile', a.file);
+    await third.page.waitForSelector('#wrImpStep2:not(.hidden)');
+    assert.deepEqual(await third.page.$$eval('#wrImpParts li', els => els.map(e => e.textContent.replace(/\s+/g, ' ').trim())), ['Introduction', 'Revue de la littérature', 'Méthodologie']);
+    await third.page.click('#wrImpModal .btn-primary');
+    await toastSeen(third.page, /importé/);
+    await until(async () => (await cloudTexts(third.page, 'u_ed_titre3')).length >= 2, 'les textes sont dans le compte');
+    const kept = await third.page.evaluate(() => Object.entries(window.__fbStore.all()).filter(([k]) => /\/texts\/[^/]+$/.test(k)).map(([, v]) => [v.title, v.w]));
+    const words = SENT.trim().split(/\s+/).length * 3;
+    for (const [title, n] of kept) near(n, { Introduction: 14, 'Revue de la littérature': 24, Méthodologie: 0 }[title] * words, title === 'Revue de la littérature' ? 12 : 4, title);
+    await third.ctx.close();
+  });
+
   await test('Éditeur : le bouton « Enregistrer », les versions, et « Mes textes » (ouvrir, renommer, en commencer un autre)', async () => {
     const uid = 'u_ed20';
     const key = `users/${uid}/thesis/main`;
@@ -9229,6 +9352,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       await page.waitForSelector('#wrExpModal:not(.hidden)');
       await until(async () => /, bibliographie et numéros/.test(await page.textContent('#wrExpWord')), 'la fenêtre dit que la bibliographie en est');
       await page.check('#wrExpModal input[name="wrExpScope"][value="all"]');
+      await page.uncheck('#wrExpCover');               // sans page de titre ni sommaire : le texte seul
       const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#wrExpModal .wr-menu button:has-text("Word")')]);
       const zip = await openZip(fs.readFileSync(await dl.path()));
       const xml = await zip.text('word/document.xml');
@@ -9237,7 +9361,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const second = await page.evaluate(u => window.__fbStore.get(`users/${u}/texts/c2`), uid);
 
     const a = await whole();
-    assert.deepEqual(a.text, ['Thèse sur les ponts', 'Introduction', 'Un fait établi [1, p. 45] et la suite.', 'Deux d\'affilée [2][3].', 'Une note* pour finir.', 'Revue de la littérature', 'Le contexte [4].', 'De nouveau [1].',
+    assert.deepEqual(a.text, ['Introduction', 'Un fait établi [1, p. 45] et la suite.', 'Deux d\'affilée [2][3].', 'Une note* pour finir.', 'Revue de la littérature', 'Le contexte [4].', 'De nouveau [1].',
       'Bibliographie', '[1] J. Dupont, Les ponts. 2020.', '[2] J. Martin, Les câbles. 2019.', '[3] J. Roux, Les piles. 2021.', '[4] J. Zola, Germinal. 1885.', 'Annexes', 'Le questionnaire.']);
     assert.deepEqual(a.notes, ['Voir [1] Et la suite.']);
     // Dans Word, Zotero y retrouve ses champs, la bibliographie et le style : il pourra les actualiser
@@ -9261,7 +9385,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     // Un style à notes, choisi à l'instant : même les chapitres que l'on n'a pas rouverts passent en notes dans le fichier, et eux ne changent pas
     await src(page, 'setStyle', 'notes');
     const b = await whole();
-    assert.deepEqual(b.text.slice(1, 9), ['Introduction', 'Un fait établi* et la suite.', 'Deux d\'affilée*.', 'Une note* pour finir.', 'Revue de la littérature', 'Le contexte*.', 'De nouveau*.', 'Bibliographie']);
+    assert.deepEqual(b.text.slice(0, 8), ['Introduction', 'Un fait établi* et la suite.', 'Deux d\'affilée*.', 'Une note* pour finir.', 'Revue de la littérature', 'Le contexte*.', 'De nouveau*.', 'Bibliographie']);
     assert.deepEqual(b.notes, ['J. Dupont, Les ponts, 2020, p. 45.', 'J. Martin, Les câbles, 2019. J. Roux, Les piles, 2021.', 'Voir J. Dupont, Les ponts, op. cit. Et la suite.', 'J. Zola, Germinal, 1885.', 'J. Dupont, Les ponts, op. cit.']);
     assert.deepEqual(await page.evaluate(u => window.__fbStore.get(`users/${u}/texts/c2`), uid), second);
 

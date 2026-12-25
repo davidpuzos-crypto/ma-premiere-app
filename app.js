@@ -293,7 +293,8 @@ function defaultState() {
     // off = pages écrites ailleurs avant l'éditeur, qui s'ajoutent au texte ({ id de chapitre ou de sous-partie : pages })
     // cite = les citations ; word : les réglages de Zotero du dernier fichier Word importé ({ style, locale, noteType, bibl }), rendus à l'export
     // moves = parties dont le passage n'a pas encore rejoint, dans les textes, la place que le plan lui donne (voir plan.js)
-    writer: { store: '', dev: '', on: null, asked: false, typo: true, layout: {}, own: {}, off: {}, moves: [], cite: {} },
+    // cover = la page de titre et le sommaire à l'export : on (null : pas encore choisi), line = la ligne libre sous le nom
+    writer: { store: '', dev: '', on: null, asked: false, typo: true, layout: {}, own: {}, off: {}, moves: [], cite: {}, cover: { on: null, line: '' } },
   };
 }
 
@@ -576,6 +577,7 @@ function normalizeState(d) {
       const z = w.cite.word;
       if (isObj(z)) s.writer.cite.word = { style: text(z.style, 200), locale: text(z.locale, 20), noteType: z.noteType ? 1 : 0, bibl: text(z.bibl, 20000) };
     }
+    if (isObj(w.cover)) s.writer.cover = { on: typeof w.cover.on === 'boolean' ? w.cover.on : null, line: typeof w.cover.line === 'string' ? w.cover.line.slice(0, 160) : '' };
     // En 6.3, ouvrir l'éditeur suffisait à lui confier le suivi : « +1 page » disparaissait sans qu'une ligne ait été
     // écrite. Sans décision de sa part (asked), ni chapitre compté d'après son texte, ni document suivi, qui notait
     // ses pages à la main les note encore.
@@ -846,7 +848,7 @@ function eraseProject(id) {
     const none = serializeState(defaultState());
     const data = { ...patch, ...signed(), gone: true, writer: {} };
     for (const f of PROJECT_FIELDS) data[f] = none[f];
-    for (const f of ['on', 'asked', 'layout', 'own', 'off', 'moves', 'cite']) data.writer[f] = none.writer[f];
+    for (const f of ['on', 'asked', 'layout', 'own', 'off', 'moves', 'cite', 'cover']) data.writer[f] = none.writer[f];
     if (_account.lastDocImport) data.lastDocImport = FS.deleteField();
     const { lastDocImport, ...rest } = _account;    // eslint-disable-line no-unused-vars
     _account = { ...rest, ...data, writer: { ...(rest.writer || {}), ...data.writer } };
@@ -8564,6 +8566,11 @@ function loadWriter() {
       away: ch => _others.some(o => textsOf(o.s).includes(ch)),                 // il est à un autre projet
       bookTitle: () => state.documentTitle || '',
       bookName: () => W().my,
+      // Le titre et le nom sont ceux du tableau de bord et du bilan : les changer à l'export les change partout
+      retitle(v) { updateDocumentTitle(v); syncTitleInput(); },
+      author: authorName, sign: v => reportKeep('name', v),
+      coverEx: () => W().coverEx,
+      onPaper: titleForPaper,
       projectTabs: () => projects.tabs(),
       kind: () => W().type,
       clock: () => defis.toggle(),
