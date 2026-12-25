@@ -1526,7 +1526,8 @@ function keepProjects(data, meta) {
 
 function isBusy() {
   const a = document.activeElement;
-  if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.closest('#appScreen, .modal-overlay')) return true;
+  const blank = a && a.id === 'addJobInput' && !a.value;       // le champ « Ajouter une tâche », vide, garde le curseur : rien ne s'y perd
+  if (a && !blank && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.closest('#appScreen, .modal-overlay')) return true;
   return !!document.querySelector('.modal-overlay:not(.hidden)');
 }
 /**
@@ -2723,7 +2724,7 @@ function renderTeamFoot() {
 }
 function tickJob(id, on) {
   if (!requireReady() || !state.group || !state.group.t[id]) return;
-  if (on) state.group.t[id].ok = true; else delete state.group.t[id].ok;
+  if (on) state.group.t[id].ok = todayKey(); else delete state.group.t[id].ok;
   saveNow();
   updateDashboard();
 }
@@ -4142,6 +4143,7 @@ function stepPages(leafId, delta) {
   if (!requireReady()) return;
   const leaf = leafById(leafId);
   const { d, took } = leaf ? applyDelta(leaf, delta, !inSetup()) : { d: 0, took: 0 };
+  if (d > 0 && !inSetup()) saidOther(leaf, d, pageBack(leafId, d, true, todayKey()));
   if (d < 0 && !inSetup()) saidLess(leaf, -d, tenth(-d + took));
 }
 
@@ -4189,20 +4191,27 @@ function quickAdd(delta = 1) {
 function addPage(leaf, delta, count = !inSetup(), quick = false) {
   const { d } = applyDelta(leaf, delta, count, todayKey(), quick);
   if (!d) return;
-  const other = count && state.group ? Groupe.sayMore(state, leaf.id, d) : null;
-  if (other && other.take) { toast(other.text, 'success', { key: 'quick', action: { label: 'Je la prends', fn: () => equipe.take(leaf.id) } }); return; }
-  const on = todayKey();                      // « Annuler » peut venir après minuit : la page quitte le jour où elle est entrée
-  const leafId = leaf.id;
+  const on = todayKey();
+  const back = pageBack(leaf.id, d, count, on);
+  if (count && saidOther(leaf, d, back)) return;
   const bravo = count ? takeCheer() : '';
   const typed = writerOn() ? looseOn(state, on) : 0;                       // ce que l'éditeur a déjà compté aujourd'hui se dit : la même page ne se note pas deux fois
   const day = count ? ` (aujourd'hui : ${fmt1(writtenOn(mine(), on))} p.${typed >= 0.05 ? `, dont ${fmt1(typed)} dans l'éditeur` : ''})` : '';
-  toast(other ? other.text : `+${fmt1(d)} ${pageWord(d)} · ${trunc(leafTitle(leaf), 28)}${bravo ? '. ' + bravo : ''}${bravo && typed < 0.05 ? '' : day}`, 'success', {
-    key: 'quick',
-    action: { label: 'Annuler', fn: () => {
-      const l = leafById(leafId);
-      if (l && applyDelta(l, -d, count, on).d) toast('Page retirée.', '', { key: 'quick' });
-    } },
+  toast(`+${fmt1(d)} ${pageWord(d)} · ${trunc(leafTitle(leaf), 28)}${bravo ? '. ' + bravo : ''}${bravo && typed < 0.05 ? '' : day}`, 'success', {
+    key: 'quick', action: { label: 'Annuler', fn: back },
   });
+}
+/** « Annuler » peut venir après minuit : la page quitte le jour où elle est entrée. */
+const pageBack = (leafId, d, count, on) => () => {
+  const l = leafById(leafId);
+  if (l && applyDelta(l, -d, count, on).d) toast('Page retirée.', '', { key: 'quick' });
+};
+/** Dans un groupe, des pages de plus sur une partie qui n'est pas à soi : on le dit, ce n'était peut-être pas la bonne ligne. false si elle est à soi. */
+function saidOther(leaf, d, back) {
+  const other = state.group ? Groupe.sayMore(state, leaf.id, d) : null;
+  if (!other) return false;
+  toast(other.text, 'success', { key: 'quick', action: other.take ? { label: 'Je la prends', fn: () => equipe.take(leaf.id) } : { label: 'Annuler', fn: back } });
+  return true;
 }
 
 /**

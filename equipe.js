@@ -446,8 +446,8 @@ export function createEquipe(ctx) {
   /* ============================================================
      INVITER — un message qui se suffit, et un code pour qui n'a pas le lien
   ============================================================ */
-  function invite(id, fresh = null) {
-    const s = () => ctx.stateOf(id) || fresh;
+  function invite(id, fresh = null, code = '') {
+    const s = () => { const x = ctx.stateOf(id) || fresh; return x && code ? { ...x, group: { ...x.group, code } } : x; };      // code : il vient de changer, la base ne l'a pas encore rendu
     const text = () => G.sayInvite(s(), ctx.today(), wordOf(s().workType), linkOf(s().group.code), s().group.code);
     return {
       html() {
@@ -755,12 +755,11 @@ export function createEquipe(ctx) {
         else if (what === 'sub') show(part(v));
         else if (what === 'said') said(id);
         else if (what === 'read') { ctx.change(st => G.mark(st, id, 'ok', ctx.today()), `${named()} est relu.`); close(); }
-        else if (what === 'done') { ctx.change(st => { st.group.t[id].ok = true; }, `${named()}, c'est fait.`); close(); }
+        else if (what === 'done') { ctx.change(st => { st.group.t[id].ok = ctx.today(); }, `${named()}, c'est fait.`); close(); }
         else if (what === 'undo') { ctx.change(st => { if (st.group.t[id]) delete st.group.t[id].ok; else G.mark(st, id, '', ctx.today()); }); redraw(); }
         else if (what === 'ics') event(x, x.due || x.end).save();
         else if (what === 'edit') { close(); ctx.edit(id); }
         else if (what === 'drop') { const t = named(); close(); ctx.change(st => { delete st.group.t[id]; }, `${t} n'est plus dans la liste.`); }
-        if (what === 'who' && v !== me) $('eqBody').scrollLeft = 0;
       },
     };
   }
@@ -939,8 +938,7 @@ export function createEquipe(ctx) {
   }
   /** L'ancien lien ne marche plus : le nouveau, à envoyer tout de suite. */
   const renewed = (id, code) => {
-    const s = () => { const x = now(); return { ...x, group: { ...x.group, code } }; };
-    const page = invite(id, s());
+    const page = invite(id, null, code);
     return { ...page, html: () => ({ title: 'Le code a changé', html: page.html().html.replace(/<p class="modal-sub">[\s\S]*?<\/p>/, '<p class="modal-sub">L\'ancien lien ne marche plus. Envoyez le nouveau aux personnes qui doivent encore entrer ; celles qui ont déjà leur compte n\'ont rien à faire.</p>') }) };
   };
   /** Libérer une place (keep : le prénom et ses parties restent), ou retirer quelqu'un. */

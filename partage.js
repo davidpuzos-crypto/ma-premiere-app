@@ -288,11 +288,13 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     const today = ctx.today();
     s.news = c ? newsOf(cleanShared(c.s), s.last, s.me, today, [c.k || {}, s.team.here]) : [];
     s.since = c ? c.d : '';
-    if (!c || c.d !== today) {
-      const copy = { d: today, s: plain(s.last), k: { ...s.team.here } };
-      s.own = { ...s.own, copy };
-      later(() => { if (all.get(s.id) === s) commun.keepOwn(s.id, { copy }).catch(() => {}); }, 4000);
-    }
+    if (!c || c.d !== today) remember(s, 4000);
+  }
+  /** Là où j'en suis de ce que font les autres. */
+  function remember(s, ms) {
+    const copy = { d: ctx.today(), s: plain(s.last), k: { ...s.team.here } };
+    s.own = { ...s.own, copy };
+    later(() => { if (all.get(s.id) === s) commun.keepOwn(s.id, { copy }).catch(() => {}); }, ms);
   }
   /** L'invitation montre toujours le plan d'aujourd'hui : refaite vingt secondes après un changement, s'il reste une place à prendre. */
   function keepOut(s) {
@@ -324,7 +326,8 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     why: id => (all.has(id) ? all.get(id).why : ''),
     news: id => (all.has(id) ? all.get(id).news : []),
     since: id => (all.has(id) ? all.get(id).since : ''),
-    quiet: id => { if (all.has(id)) all.get(id).news = []; },
+    /** « Vu » : ces nouvelles ne reviendront pas, ici ni ailleurs. */
+    quiet: id => { const s = all.get(id); if (s && s.last && s.team) { s.news = []; remember(s, 0); } },
     shared: id => (all.has(id) ? all.get(id).last : null),
     copy: id => (all.has(id) ? all.get(id).own.copy || null : null),
     tell: id => (all.has(id) ? sayOut(all.get(id), true) : Promise.resolve()),
