@@ -19,6 +19,7 @@ import {
 } from './core.js';
 import { buildICS, googleCalendarUrl, byDay } from './ics.js';
 import { shortHash } from './links.js';
+import { sayPart } from './reponse.js';
 
 const DURATIONS = [30, 45, 60, 90, 120, 180, 240];
 export const WD_NAMES = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
@@ -701,11 +702,16 @@ export function createAgenda(ctx) {
       if (!isDayKey(from) || !isDayKey(to)) { toast('Indiquez le premier jour de la pause.', 'warn'); return; }
       if (to < from) { toast('La fin de la pause vient avant son début.', 'warn'); return; }
       if (diffDays(from, to) > 730) { toast('Cette pause dépasse deux ans.', 'warn'); return; }
+      // Ce que la pause demande aux autres jours se dit tout de suite, avec l'avant et l'après
+      const share = () => { const fc = ctx.forecast(); return fc && fc.course && fc.course.share > 0 ? fc.course.share : 0; };
+      const before = share();
       addPause(from, to, $('agPauseKind').value);
       pausing = false;
       document.activeElement.blur();
       ctx.changed();
-      toast('Pause ajoutée : le rythme à tenir se recalcule, et votre série ne casse pas.', 'success');
+      const after = share();
+      const said = before && after && fmt1(before) !== fmt1(after);
+      toast(`Pause ajoutée, votre série est gardée.${said ? ` Il faut désormais ${sayPart(after)} par jour d'écriture au lieu de ${fmt1(before)}.` : ''}`, 'success');
     }
   }
 

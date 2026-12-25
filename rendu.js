@@ -25,12 +25,13 @@ const sayMargin = n => (n === 0 ? 'le jour même' : n === 1 ? 'la veille' : n ==
 
 /**
  * Ce qu'il faut tenir, ramené à la journée : ['1,4', 'page par jour d\'écriture'], ou ['une demi-page', '2 jours sur 5']
- * quand la part de chaque jour serait trop petite pour vouloir dire quelque chose. days : jours d'écriture par semaine.
+ * quand la part de chaque jour serait trop petite pour vouloir dire quelque chose. À un jour près, « par jour » se dit mieux que
+ * « 6 jours sur 7 ». days : jours d'écriture par semaine.
  */
 export function dayPace(perDay, perWeek, days, fmt1) {
   if (perDay >= 0.45) return [fmt1(perDay), `${Math.round(perDay * 10) / 10 >= 2 ? 'pages' : 'page'} par jour d'écriture`];
   const times = Math.max(1, Math.ceil((perWeek || 0) * 2 - 0.05));
-  return ['une demi-page', times === 1 ? 'par semaine' : times >= days ? 'par jour d\'écriture' : `${times}${NB}jours sur${NB}${days}`];
+  return ['une demi-page', times === 1 ? 'par semaine' : times >= (days > 3 ? days - 1 : days) ? 'par jour d\'écriture' : `${times}${NB}jours sur${NB}${days}`];
 }
 
 /**

@@ -1727,8 +1727,8 @@ function renderAnswer(fc, today) {
   const a = _answer = answerNow(fc, today);
   document.getElementById('hero').dataset.is = a.is;
   setText('heroSay', typo(a.main));
-  // Le jour où l'objectif, la date ou les jours changent, c'est ce changement qui précise la réponse
-  const was = changed(fc, today);
+  // Le jour où l'objectif, la date ou les jours changent, c'est ce changement qui précise la réponse (en pause, on rassure d'abord)
+  const was = a.is === 'pause' ? '' : changed(fc, today);
   setText('heroSub', typo(was ? '' : a.sub));
   setText('heroWas', typo(was));
   showIf('heroWas', !!was);
@@ -1795,14 +1795,15 @@ function idleDays(today) {
 }
 
 /**
- * Jours écoulés depuis la dernière synchro du document, quand il est temps d'y repenser (une semaine).
- * Ne concerne que celles et ceux qui suivent leur avancée ainsi, sans fichier lié qui se relit tout seul.
+ * Jours écoulés depuis la dernière lecture du document, quand il est temps d'en donner la nouvelle version (une semaine).
+ * Ne concerne que celles et ceux qui suivent leur avancée ainsi : pas de fichier lié qui se relit tout seul, ni de pages
+ * notées à la main depuis. Le bouton du jour leur propose alors de mettre leurs pages à jour (renderPrimary).
  */
 function staleSyncDays(today) {
   if (hasAutoDocs() || writerOn()) return 0;
   let last = '';
   for (const f of Object.values(state.docFiles)) if (f.at && f.at > last) last = f.at;
-  if (!last) return 0;
+  if (!last || Object.entries(state.activity).some(([k, v]) => k > last && v > 0)) return 0;
   const d = diffDays(last, today);
   return d >= 7 ? d : 0;
 }
@@ -1913,8 +1914,8 @@ function renderTodayFigures(fc) {
   setText('tdSay', typo(say.main));
   document.getElementById('tdSay').classList.toggle('ok', say.ok);
   const stale = say.ok || over ? 0 : staleSyncDays(today);
-  setText('tdSub', typo(stale && !say.sub
-    ? `Dernière synchro de votre document il y a ${stale} jours. Déposez-le dans la page (ou collez votre texte) : le Journal fait le calcul.`
+  setText('tdSub', typo(stale && !rest
+    ? `Le Journal a lu votre document il y a ${stale} jours. Donnez-lui la version d'aujourd'hui : il compte ce que vous avez écrit depuis.`
     : [say.sub, dayLine(say.mood, today)].filter(Boolean).join(' ')));
   setText('tdDate', parseDay(today).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }));
   const also = document.getElementById('tdWork');
@@ -2012,15 +2013,16 @@ function renderPrimary() {
   // Tout est écrit : une journée passée à relire compte, elle aussi
   const over = allWritten();
   const read = over && !writes && !linked && (state.journal[todayKey()] || []).some(e => entryKind(e) === 'relecture');
+  const stale = !over && staleSyncDays(todayKey()) > 0;                    // qui donne son document de temps en temps : c'est le moment
   const label = writes ? (over ? 'Relire mon texte' : `${leafPages(leaf) > 0 ? 'Continuer' : 'Commencer'} «\u00A0${trunc(leafTitle(leaf), 26)}\u00A0»`)
-    : linked ? 'Mettre à jour mes pages' : read ? 'Relecture notée' : over ? 'J\'ai relu aujourd\'hui' : '+1 page';
-  btn.innerHTML = (writes ? icon('pencil') : linked ? icon('sync') : read ? icon('check') : '') + `<span>${esc(label)}</span>`;
+    : linked || stale ? 'Mettre à jour mes pages' : read ? 'Relecture notée' : over ? 'J\'ai relu aujourd\'hui' : '+1 page';
+  btn.innerHTML = (writes ? icon('pencil') : linked || stale ? icon('sync') : read ? icon('check') : '') + `<span>${esc(label)}</span>`;
   btn.disabled = read;
   btn.classList.toggle('is-done', read);
-  btn.title = writes ? 'Ouvrir ce texte dans l\'éditeur : le Journal compte ce que vous écrivez' : linked ? 'Relire mon document et mettre à jour mes pages'
+  btn.title = writes ? 'Ouvrir ce texte dans l\'éditeur : le Journal compte ce que vous écrivez' : linked || stale ? 'Relire mon document et mettre à jour mes pages'
     : over ? 'Noter une journée de relecture : elle compte dans votre série' : 'Ajouter une page à la partie en cours';
   cap.classList.remove('alert');
-  if (writes) {
+  if (writes || stale) {
     cap.innerHTML = '<u>Noter mes pages à la main</u>';
     cap.title = 'Des pages écrites ailleurs, une lecture, une réunion, une note';
   } else if (linked) renderSyncCaption();
@@ -2135,6 +2137,7 @@ function primaryAction() {
     else openText(leaf.ch.id, leaf.ss ? leaf.ss.id : '');
   } else if (hasAutoDocs()) syncAll({ manual: true });
   else if (allWritten()) noteReading();
+  else if (staleSyncDays(todayKey())) openDocxModal();
   else { holdHero(true); quickAdd(1); }
 }
 

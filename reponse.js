@@ -7,7 +7,7 @@
      aucun zéro n'accuse : une semaine vide ne se chiffre pas, un jour de repos ne demande rien.
    Module pur : aucun accès à la page. Les phrases sont rendues telles quelles (typo() met les espaces à l'affichage).
 ============================================================ */
-import { diffDays, addDays, spanWords, roughDate, sayDate, standing, hasOwnPace, PACE_DAYS } from './core.js';
+import { diffDays, addDays, spanWords, roughDate, sayDate, standing, hasOwnPace, pauseOn, PACE_DAYS } from './core.js';
 import { dayPace } from './rendu.js';
 
 const NB = '\u00A0';
@@ -51,11 +51,11 @@ export function answer(state, fc, today, words, { pause = '' } = {}) {
   const read = fc.proof > 1 ? `, avec ${spanWords(fc.proof)} pour relire` : '';
   const when = due ? `${dl.N} ${due.at}${near || read}.` : '';
   // Le calendrier part d'aujourd'hui, et les habitudes ne sont pas connues : on part, on ne juge pas
-  const fresh = !hasOwnPace(fc) && (!c || (c.route.from === today && !(c.route.was && c.route.was.d === today)));
+  const fresh = !st.sure && (!c || (c.route.from === today && !(c.route.was && c.route.was.d === today)));
   /** Le rythme qu'il faut, et celui qu'on a. */
   const both = () => {
     const must = `Il faut ${perWeek(st.need)}`;
-    if (!(st.real > 0)) return `${must} désormais.`;
+    if (!(st.real > 0) || !st.sure) return `${must} désormais.`;
     if (st.real >= st.need) return `${must}, vous en écrivez ${fr(st.real)} : continuez ainsi.`;
     return fr(st.real) === fr(st.need) ? `${must} : vous y êtes presque.` : `${must}, vous en écrivez ${fr(st.real)}.`;
   };
@@ -78,7 +78,7 @@ export function answer(state, fc, today, words, { pause = '' } = {}) {
   const end = roughDate(fc.projectedEnd, today);
   const more = Math.floor(st.real) + 1;                                         // un peu plus que d'habitude : ce que cela changerait
   const then = roughDate(addDays(today, Math.ceil((fc.remaining / more) * 7)), today);
-  return out(`À ce rythme, dernière page ${end}.`, `Vous écrivez ${perWeek(st.real)}.${then !== end ? ` À ${pagesOf(more)}, ce serait ${then}.` : ''}`, { go: give, why: true });
+  return out(`À ce rythme, dernière page ${end}.`, `${st.sure ? `Vous écrivez ${perWeek(st.real)}` : `Jusqu'ici, ${perWeek(st.real)} en moyenne`}.${then !== end ? ` À ${pagesOf(more)}, ce serait ${then}.` : ''}`, { go: give, why: true });
 }
 
 /**
@@ -129,6 +129,24 @@ export function weekWords(goal, done) {
   return tenth(goal) > tenth(done) ? `${pagesOf(done)} sur ${fr(goal)}` : pagesOf(done);
 }
 
+/** Un écart estimé se dit en gros : « une semaine environ », « 3 semaines environ », « 2 mois environ ». */
+const roughSpan = n => `${n < 10 ? 'une semaine' : spanWords(Math.max(14, n))} environ`;
+
+/**
+ * Le rythme retenu se souvient de plusieurs mois. Quand les quatre dernières semaines s'en écartent franchement, on le dit : « en ce
+ * moment » sonnerait faux à qui n'a rien noté depuis un mois. Une pause posée dans ces semaines les explique déjà.
+ */
+function sayPace(state, fc, today) {
+  const p = fc.pace;
+  const lately = p.recent * 7;
+  let paused = false;
+  for (let i = 0; i < 28 && !paused; i++) paused = !!pauseOn(state.pauses, addDays(today, -i));
+  const known = `${cap(perWeek(fc.velocity))} ces derniers mois`;
+  if (p.tracked < 56 || paused || (lately > fc.velocity / 2 && lately < fc.velocity * 1.6)) return `${cap(perWeek(fc.velocity))} en ce moment. Les semaines récentes comptent le plus.`;
+  if (tenth(lately * 4) < 0.5) return `${known}. Aucune page notée depuis quatre semaines.`;
+  return `${known}, ${fr(lately)} ces quatre dernières semaines.`;
+}
+
 /**
  * « Pourquoi ? » : le compte, refait avec les nombres du moment. perWeekDays : jours d'écriture par semaine.
  * Renvoie { rows: [[ce que c'est, ce que ça vaut]], notes: [phrases] }.
@@ -145,7 +163,10 @@ export function whyWords(state, fc, today, { perWeekDays }) {
     const [n, rest] = dayPace(fc.perWritingDay || 0, fc.perWeek, perWeekDays, fr);
     rows.push(['Ce qu\'il faut', `${cap(perWeek(st.need))}, soit ${n} ${rest}, pour écrire la dernière page le ${sayDate(fc.writingEnd, today)}${fc.proof > 1 ? ` et garder ${spanWords(fc.proof)} pour relire` : ''}.`]);
   }
-  if (known) rows.push(['Ce que vous écrivez', `${cap(perWeek(fc.velocity))} en ce moment. Les semaines récentes comptent le plus.`]);
+  if (known) {
+    rows.push(['Ce que vous écrivez', st.sure || !state.startDate ? sayPace(state, fc, today)
+      : `${cap(perWeek(fc.velocity))} en moyenne depuis le ${sayDate(state.startDate, today)}. Votre suivi est encore jeune : ce nombre va s'affiner.`]);
+  }
   else if (going) {
     const wait = PACE_DAYS - p.tracked;
     rows.push(['Ce que vous écrivez', `Votre rythme s'affichera ${!state.trackedSince ? 'après deux semaines de suivi' : wait > 0 ? `dans ${days(wait)}` : 'après quelques pages de plus'}.`]);
@@ -159,8 +180,14 @@ export function whyWords(state, fc, today, { perWeekDays }) {
   const was = changed(fc, today, { always: true });
   if (was) rows.push(['Ce qui a changé', was]);
   if (going && known && fc.projectedEnd) {
-    if (state.deadline) notes.push(`À ce rythme, la dernière page tomberait ${roughDate(fc.projectedEnd, today)}. C'est un pronostic, pas une promesse.`);
-    else notes.push(`Il reste ${pagesOf(fc.remaining)} à écrire : à ce rythme, la dernière tomberait ${roughDate(fc.projectedEnd, today)}. C'est un pronostic, pas une promesse.`);
+    const end = roughDate(fc.projectedEnd, today);
+    const over = state.deadline ? diffDays(fc.writingEnd, fc.projectedEnd) : 0;
+    const after = over > 0 ? `la dernière page viendrait ${roughSpan(over)} après le ${sayDate(fc.writingEnd, today)}` : '';
+    // La réponse dit « dans les temps » et les dernières semaines n'y suffiraient pas : on dit pourquoi les deux sont vrais
+    if (after && ['ontime', 'ahead'].includes(st.is)) {
+      if (st.sure) notes.push(`Votre calendrier est tenu, mais vos dernières semaines ont été plus légères que ce qu'il faut : à ce rythme, ${after}.`);
+    } else if (state.deadline) notes.push(`À ce rythme, ${after || `la dernière page tomberait ${end}`}. C'est un pronostic, pas une promesse.`);
+    else notes.push(`Il reste ${pagesOf(fc.remaining)} à écrire : à ce rythme, la dernière tomberait ${end}. C'est un pronostic, pas une promesse.`);
   }
   return { rows, notes };
 }

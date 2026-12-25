@@ -955,6 +955,8 @@ export function course(state, { total, written, writingEnd }, today) {
 
 /** Le rythme de la personne est-il connu ? Il faut assez de pages notées, ou une date de début. */
 export const hasOwnPace = fc => fc.pace.basis !== 'early' && fc.pace.basis !== 'none';
+/** … et vient-il de ses semaines, et non d'une moyenne depuis ses débuts ? Alors seulement, on peut en juger. */
+export const knowsHabits = fc => fc.pace.basis === 'recent';
 /** Une vraie période sans rédaction. Un jour retiré de sa semaine n'en est pas une : il ne change rien à l'avancée. */
 const longPause = p => !!p && p.from !== p.to;
 
@@ -967,12 +969,13 @@ const longPause = p => !!p && p.from !== p.to;
  *          'late' · 'ontime' · 'ahead'           d'après le calendrier (course)
  *   gap    pages d'avance (positives) ou de retard, sur le calendrier
  *   need   pages par semaine qu'il faut désormais ; real, celles qu'on écrit (null : pas assez de recul)
+ *   sure   ces pages par semaine viennent de ses dernières semaines (knowsHabits)
  *   day    pages par jour d'écriture désormais ; plan, celles du départ
  */
 export function standing(state, fc, today) {
   const c = fc.course;
   const real = hasOwnPace(fc) ? fc.velocity : null;
-  const out = { is: 'nodate', gap: c ? c.gap : 0, need: fc.perWeek, real, day: fc.perWritingDay, plan: c ? c.share : null };
+  const out = { is: 'nodate', gap: c ? c.gap : 0, need: fc.perWeek, real, sure: knowsHabits(fc), day: fc.perWritingDay, plan: c ? c.share : null };
   const as = is => ({ ...out, is });
   if (!(fc.total > 0)) return as('empty');
   if (fc.status === 'done') return as('done');
@@ -983,7 +986,7 @@ export function standing(state, fc, today) {
   // Le calendrier vient d'être tracé : il dit « à l'heure » par construction. Les habitudes, quand on les connaît, en disent plus
   const gone = countWritingDays(c.route.from, addDays(today, -1), state.writingDays, state.pauses, plusDays(state));
   const since = sumRange(state.activity, c.route.from, today);
-  const habit = real === null ? null : gone < 10 ? real / fc.perWeek : since / (gone * c.share || 1);
+  const habit = real === null ? null : gone >= 10 ? since / (gone * c.share || 1) : out.sure ? real / fc.perWeek : null;
   if (habit !== null && habit < 0.5 && c.is !== 'ahead' && fc.remaining > 1) return as('short');
   return as(c.is);
 }
