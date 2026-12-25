@@ -324,7 +324,7 @@ export function analyzePdfModel(model, opts = {}) {
   const sp = spans(heads.map(h => h.pos), total);
   const segments = heads.map((h, i) => {
     const m = measure(h.at, i + 1 < heads.length ? heads[i + 1].at : all.length);
-    return { level: h.level, title: h.title, words: m.words, chars: m.chars, pages: sp.pages[i], t: m.t };
+    return { level: h.level, title: h.title, words: m.words, chars: m.chars, pages: sp.pages[i], at: h.pos, t: m.t };
   });
   const totalWords = front.words + segments.reduce((s, x) => s + x.words, 0);
   return {

@@ -4,11 +4,12 @@
      core.js     logique pure (dates, historique, rythme, échéance)
      outline.js  du document au plan : où sont les chapitres ?
      docx.js     lecture locale des documents (Word, LibreOffice, LaTeX, texte collé)
-     defis.js    la page « Défis » : le défi du jour, son chrono, la semaine, les réglages
+     defis.js    la page « Agenda », en haut : écrire maintenant, le défi du jour, son chrono, la semaine, les réglages
      ecran.js    la partie visible de l'écran quand le clavier du téléphone est ouvert
      projets.js  plusieurs écrits dans le même compte : où chacun se range, les onglets, « Mes projets »
      chrono.js   les calculs du chrono et du défi quotidien
      agenda.js   plus bas sur cette page : le mois, le jour choisi, les pauses, l'envoi vers un autre agenda
+     plan.js     changer le plan sans rien perdre : ajouter, déplacer, découper (calculs) ; planedit.js : la fenêtre « Modifier mon plan »
      rendu.js    la fenêtre « Finir à temps » : la date de rendu, les jours où l'on peut écrire, les pages par jour
      ics.js      le fichier et les liens que lisent les autres agendas
      phrases.js  les phrases : notes du jour, bingo, images à partager… par type d'écrit et par étape
@@ -21,10 +22,11 @@
      links.js    les liens de partage (Google Docs, Dropbox, lien direct)
      formats.js  les autres formats (RTF, Typst, Org, AsciiDoc, projets en plusieurs fichiers)
      prints.js   les empreintes du texte : ce qui a été écrit, retravaillé, coupé
+     parties.js  quelle partie d'un document relié est quelle partie du plan, même renommée ou déplacée, et ses pages
      live.js     le suivi en direct d'un Google Doc : séance, rythme des relectures, temps d'écriture
      work.js     le type d'écrit (thèse, mémoire, rapport, livre) : mots, activités, modèles de plan
      methodes.js les méthodes d'écriture : ce qui coince, trois façons de s'y prendre, ce qu'on en sait, des liens
-     promo.js    la promo : la page (fiches, classement, salles, fil, modération)
+     promo.js    la promo : la page (fil, salles, membres, fiches, modération)
      social.js   le moteur du fil (publications, réactions, réponses, abonnements, salons)
      ensemble.js écrire à plusieurs : la fenêtre « Écrire ensemble », le salon, les rendez-vous, qui est en ligne
      salons.js   les calculs des salons : ce que dit une publication, les heures d'un rendez-vous, qui est là
@@ -32,10 +34,14 @@
        schema.js     ce qu'un texte peut contenir, et les commandes qui le changent
        toolbar.js    la barre d'outils, ses menus
        leaves.js     les feuilles A4 à l'écran
-       footnotes.js, figures.js, tables.js    notes de bas de page, images, tableaux
+       footnotes.js, figures.js, tables.js, cites.js    notes de bas de page, images, tableaux, citations
        paste.js      ce qui est collé : Word, LibreOffice, Google Docs, tableur, web
        paper.js      un texte vu comme une feuille : mots, pages, export (Word, Markdown, HTML), import
        texts.js, images.js    où vivent les textes et leurs images : appareil, compte, versions
+       sources.js    citer : quand recalculer les citations, celles que l'on ajoute, l'export de tout le livre
+       bib.js, cite-worker.js    leur mise en forme et la bibliographie (chargés, comme sources.js, si l'on cite)
+       zotero.js     la bibliothèque Zotero de la personne : sa clé, sa lecture, la recherche (chargé si elle la relie)
+       citer.js      la fenêtre « Citer une source » (chargée quand on l'ouvre)
 ============================================================ */
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
 import {
@@ -61,30 +67,34 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
 import * as FS from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";   // le même module, entier : pour texts.js
 import {
-  dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, weekday, mondayOf,
-  nthWritingDay, pagesOn, hasNotes, streak, bestStreak,
-  forecast, PACE_DAYS, weeklyPages, bestWeek, spanWords, schedule, writeOrder, normalizeTitle, normalizeFull, isSidePart, titleScore, clamp, distribute,
-  parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, hasJoker, jokerOn, jokersInWeek, entryKind, kindTag, isPauseKind,
-  isActiveDay, weeklyChallenge, writtenOn, writingSeconds, ACTIVE_SECONDS, dayExpected, elsewhereOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates, cleanDays, cleanSent, plusDays, worksOn, SESSION_MIN, SESSION_MAX,
+  dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, weekday, mondayOf, frDate,
+  nthWritingDay, pagesOn, hasNotes, streak,
+  forecast, PACE_DAYS, percent, weeklyPages, bestWeek, spanWords, schedule, writeOrder, normalizeTitle, normalizeFull, isSidePart, titleScore, clamp, distribute,
+  parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, jokerOn, jokersInWeek, entryKind, kindTag, isPauseKind,
+  isActiveDay, writtenOn, writingSeconds, ACTIVE_SECONDS, dayExpected, plusDays, rescue, elsewhereOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates, cleanDays, cleanSent, worksOn, SESSION_MIN, SESSION_MAX,
 } from './core.js';
-import { createAgenda, fmtDuration, fmtHour, sayWhen } from './agenda.js';
+import { settle, partsOn, looseOn, notePart, fitParts, notedDays, movePages, moveSync, notedMeanwhile, markFound, creditedLater, writtenWeek } from './core.js';
+import { createAgenda, fmtDuration, fmtHour, placeOf, sayPart, sayWhen } from './agenda.js';
 import { createDefis } from './defis.js';
-import { createDue, dayPace } from './rendu.js';
+import { createDue, dayPace, paceShift } from './rendu.js';
+import * as Plan from './plan.js';
+import { createPlanEdit } from './planedit.js';
 import { createMethods } from './methodes.js';
 import {
   createProjects, FIRST, MAX_PROJECTS, MAX_BYTES, PROJECT_FIELDS, projectIds, lastOpen, openRaw, closeRaw, joinRaw, overlay, fieldPaths,
   isBlank, blankPlan, totalsOf, projectNames, elsewhereOf,
 } from './projets.js';
 import { watchScreen } from './ecran.js';
-import { cleanDaily, cleanChrono, daysOf, secondsOn } from './chrono.js';
+import { packChrono, cleanDaily, cleanChrono, daysOf, secondsOn, goalOf } from './chrono.js';
 import { parseDocumentFile, parsePasted, analyzePdf, parseProjectFiles } from './docx.js';
 import { parseLink, gdocKey, dispositionName, shortHash } from './links.js';
-import { buildOutline } from './outline.js';
-import { comparePrints, pickPrints, printsId, printWords, restoredWords } from './prints.js';
+import { buildOutline, countWords } from './outline.js';
+import { comparePrints, joinPrints, likeness, partIds, pickPrints, printsId, printWords, restoredWords, tally } from './prints.js';
+import { carry, COMMON, leadOf, pairUp, partsOf, rebuild, recall, tellApart } from './parties.js';
 import { LIVE, createWatch, setTracked, feed as liveFeed, failed as liveFailed, markSynced, accountSynced, markTried, needsSync, noteSyncCost, arm as liveArm, touch as liveTouch, isDue, isLive, sessionStats, pendingPages, closeIfOver, timeAdd, timeFit, wordsToGoal } from './live.js';
 import {
   typo, footnoteOfDay, otherFootnote, noteKey, captionFor, gradeFor, nextGrade, todayLine, reachedLine, firstLine,
-  milestoneLine, streakLine, ghostLines, isoWeek, bingoGrid, bingoScore, bingoTitle, prognosisLine,
+  milestoneLine, streakLine, ghostLines, prognosisLine, isoWeek, bingoGrid, bingoScore, bingoTitle,
   setWorkType, setMoment, stageOf, stageNow, STAGES,
 } from './humour.js';
 import { WORK_TYPES, workOf, wordsFor, kindLabel, kindChoices, pauseLabel, pauseChoices, PLAN_TEMPLATES, templatesFor, likelyTotal, likelyChapter } from './work.js';
@@ -95,7 +105,7 @@ import {
 import { createPromo } from './promo.js';
 
 /* Version de l'application : la même que VERSION dans sw.js et que data-app-version dans index.html */
-const APP_VERSION = '6.4.0';
+const APP_VERSION = '6.5.0';
 const APP_URL = 'https://lejournaldebord.org/';
 
 /* Garde-fou de mise à jour (son jumeau est dans index.html) : ce script et la page doivent être de la même
@@ -111,7 +121,7 @@ window.__jdbVersion = APP_VERSION;
     sessionStorage.setItem('jdb_heal', String(n + 1));
   } catch { return; }
   window.__jdbHealing = true;
-  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'rendu.js', 'ics.js'];
+  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'rendu.js', 'plan.js', 'planedit.js', 'parties.js', 'passages.js', 'ics.js', 'cites.js', 'sources.js', 'bib.js', 'cite-worker.js', 'zotero.js', 'citer.js'];
   Promise.all(files.map(u => fetch(u, { cache: 'reload' }).catch(() => {}))).then(() => location.reload());
   throw new Error('Mise à jour en cours : la page va se recharger.');
 })();
@@ -217,10 +227,8 @@ const REVIEW_LABELS = { sent: 'Chez la direction', revise: 'À corriger', ok: 'V
 const reviewLabel = r => (r === 'sent' ? W().reader.sentLabel : REVIEW_LABELS[r] || '');
 const WD_LETTERS = ['D', 'L', 'M', 'M', 'J', 'V', 'S'];
 const MONTHS_SHORT = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
-const WHATSNEW_KEY = 'jdb_whatsnew';
 const SYNC_KEEP = 20;   // synchros gardées dans l'historique
 const SYNC_PARTS = 6;   // parties détaillées pour chacune
-const WHATSNEW_VER = '12'; // à augmenter pour annoncer une mise à jour à la connexion
 
 /** Une icône du jeu défini en tête de index.html (<symbol id="i-…">). */
 function icon(name, cls = '') {
@@ -246,6 +254,8 @@ function defaultState() {
     deadlineMonth: false,    // true = seul le mois est visé (deadline = dernier jour de ce mois)
     marginDays: null,        // jours gardés pour relire avant l'échéance ; null : proportionnés au temps qui reste (core.js, proofDays)
     marginSet: false,        // true : réglés à la main
+    dueFrom: '',             // le jour où cette date a été donnée : le temps pour relire se compte de là, et ne fond pas tout seul
+    route: null,             // le calendrier jusqu'à la dernière page (core.js, course)
     writingDays: [1, 2, 3, 4, 5],
     daysFrom: [],            // par jour de la semaine : depuis quand il compte, s'il a été ajouté après coup
     dailyGoal: null,         // null = automatique
@@ -261,8 +271,7 @@ function defaultState() {
     extraDays: [],           // jours où l'on écrit en plus de sa semaine, sans heure : ['AAAA-MM-JJ'] (« Finir à temps »)
     sessions: [],            // séances posées à une date : [{ d, t, m }] (un autre horaire ce jour-là, ou une séance en plus)
     dates: [],               // mes dates (rendez-vous, rendu, colloque…) : [{ d, t, n }], t vide pour la journée entière
-    defis: { won: [], off: false }, // défis de la semaine relevés, ou proposition désactivée
-    news: '',                // la dernière annonce de mise à jour lue par ce compte, sur l'un de ses appareils
+    defis: { won: [], off: false }, // jusqu'à la 6.4 : les défis de la semaine relevés. Gardés, mais plus proposés
     daily: cleanDaily(null), // le défi quotidien : { on, since, where, work, rest, sound, won: [jours réussis] } (voir chrono.js)
     chrono: null,            // le chrono en cours, ou null (voir chrono.js)
     // Journal
@@ -280,7 +289,9 @@ function defaultState() {
     // qui les garde en mode 'device', on = le suivi vient de l'éditeur (null : pas encore décidé), typo = typographie française à la
     // frappe, layout = mise en page (voir paper.js), own = chapitres comptés d'après leur texte ({ id: true | false })
     // off = pages écrites ailleurs avant l'éditeur, qui s'ajoutent au texte ({ id de chapitre ou de sous-partie : pages })
-    writer: { store: '', dev: '', on: null, asked: false, typo: true, layout: {}, own: {}, off: {} },
+    // cite = les citations ; word : les réglages de Zotero du dernier fichier Word importé ({ style, locale, noteType, bibl }), rendus à l'export
+    // moves = parties dont le passage n'a pas encore rejoint, dans les textes, la place que le plan lui donne (voir plan.js)
+    writer: { store: '', dev: '', on: null, asked: false, typo: true, layout: {}, own: {}, off: {}, moves: [], cite: {} },
   };
 }
 
@@ -292,7 +303,6 @@ let _others      = [];       // les autres : [{ id, name, s }], relus à chaque 
 let _saveTimer   = null;     // debounce timer for Firestore writes
 let _authMode    = 'signin'; // 'signin' | 'signup'
 let _lastForecast = null;    // dernière prévision calculée (objectif du jour…)
-let _urlIntent   = false;    // la page a été ouverte pour une action précise (raccourci, lien de fiche)
 
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 function num(v, min = 0) { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(min, n) : min; }
@@ -363,6 +373,7 @@ function normalizeState(d) {
     s.marginDays = clamp(Math.round(d.marginDays), 0, 180);
     s.marginSet = true;
   }
+  s.dueFrom = s.deadline && isDayKey(d.dueFrom) ? d.dueFrom : '';
   if (Array.isArray(d.writingDays)) {
     const wd = [...new Set(d.writingDays.filter(x => Number.isInteger(x) && x >= 0 && x <= 6))];
     if (wd.length) s.writingDays = wd;
@@ -390,7 +401,6 @@ function normalizeState(d) {
       if (clean.length) s.time[k] = clean.slice(0, 96);
     }
   }
-  if (typeof d.news === 'string' && /^\d{1,4}$/.test(d.news)) s.news = d.news;
   s.daily = cleanDaily(d.daily);
   // Avant la 6.4, rien ne disait si les séances de 9 h avaient été choisies : un horaire à soi, une durée à soi ou un défi le montrent
   s.sessionsOn = typeof d.sessionsOn === 'boolean' ? d.sessionsOn
@@ -409,6 +419,7 @@ function normalizeState(d) {
           t: typeof e.t === 'string' ? e.t.slice(0, 5) : '',
         };
         if (kind) o.k = kind;
+        if (Number(e.c) > 0 && o.p > 0) o.c = Math.min(o.p, Number(e.c));   // pages déjà trouvées dans le document suivi
         return o;
       });
     }
@@ -453,6 +464,8 @@ function normalizeState(d) {
     src: ['pdf', 'word', 'meta', 'layout', 'density'].includes(f.src) ? f.src : null,
     pages: Number.isFinite(f.pages) && f.pages >= 0 && f.pages < 100000 ? Math.round(f.pages * 10) / 10 : null,
     k: Number.isFinite(f.k) && f.k >= 0.2 && f.k <= 5 ? f.k : null,
+    // cal = pages exactes sur pages simulées, à la dernière lecture exacte : elle règle les lectures qui n'ont que la simulation
+    cal: Number.isFinite(f.cal) && f.cal >= 0.6 && f.cal <= 1.6 ? f.cal : null,
     // Google Docs lié : identifiant du document et signature de son texte à la dernière synchro
     gdoc: typeof f.gdoc === 'string' && /^[A-Za-z0-9_-]{20,100}$/.test(f.gdoc) ? f.gdoc : null,
     // Fichier lié par son adresse (Dropbox, lien direct) : toujours en https
@@ -460,6 +473,10 @@ function normalizeState(d) {
     sig: typeof f.sig === 'string' && /^[a-z0-9.]{1,40}$/.test(f.sig) ? f.sig : null,
     // Identifiant des empreintes du texte à la dernière synchro (elles-mêmes restent sur l'appareil qui a lu le document)
     fp: typeof f.fp === 'string' && /^[a-z0-9-]{1,24}$/.test(f.fp) ? f.fp : null,
+    // Lu depuis la 6.5 : les pages qui ne portent qu'un titre ne sont plus comptées, et les saisies à la main vues alors sont pointées
+    bare: f.bare === 1 ? 1 : null,
+    // Des saisies étaient pointées à la dernière lecture : s'il n'en reste aucune, un appareil d'avant la 6.5 les a réécrites
+    seen: f.seen === 1 ? 1 : null,
   });
   if (isObj(d.docFiles)) {
     for (const [k, f] of Object.entries(d.docFiles)) {
@@ -468,6 +485,11 @@ function normalizeState(d) {
   } else if (isObj(d.lastDocImport) && d.lastDocImport.name) {
     // Données de la v2.0 : un seul fichier, sans détail
     s.docFiles[fileKeyOf(d.lastDocImport.name)] = docFile({ name: d.lastDocImport.name, at: d.lastDocImport.at });
+  }
+  // Jusqu'à la 6.4, les morceaux d'un chapitre que le document ne découpait pas ne disaient pas d'où venaient leurs pages
+  for (const ch of s.chapters) {
+    const f = s.docFiles[ch.docFile];
+    if (f && !f.bare && ch.subsections.every(x => !x.docFile)) for (const x of ch.subsections) x.docFile = ch.docFile;
   }
   if (Array.isArray(d.docIgnore)) {
     s.docIgnore = [...new Set(d.docIgnore.filter(x => typeof x === 'string' && x).map(x => x.slice(0, 400)))].slice(0, 300);
@@ -482,6 +504,7 @@ function normalizeState(d) {
       d: isDayKey(e.d) ? e.d : e.t.slice(0, 10),
       a: num(e.a),
       p: num(e.p),
+      o: e.o ? 1 : 0,                              // trouvé à l'ouverture, dans un document qui ne dit pas de quand
       w: Number.isFinite(e.w) ? Math.round(e.w) : null,
       c: (Array.isArray(e.c) ? e.c : []).filter(x => isObj(x) && typeof x.n === 'string' && Number.isFinite(x.d)).slice(0, SYNC_PARTS).map(x => ({ n: x.n.slice(0, 60), d: num(x.d) })),
       x: ['new', 'plan'].includes(e.x) ? e.x : '',
@@ -509,13 +532,28 @@ function normalizeState(d) {
         else if (Number.isFinite(v)) s.writer.layout[k] = v;
       }
     }
+    // Passages dont la partie a changé de chapitre au plan, et qui n'ont pas encore suivi (voir passages.js)
+    s.writer.moves = (Array.isArray(w.moves) ? w.moves : []).filter(m => isObj(m) && cleanId(m.id) && (m.from === '' || cleanId(m.from))).slice(0, 400)
+      .map(m => ({ id: m.id, from: m.from, ...(typeof m.was === 'string' && m.was ? { was: m.was.slice(0, 300) } : {}), ...(m.lead === true ? { lead: true } : {}),
+        ...(Array.isArray(m.but) ? { but: m.but.filter(p => isObj(p) && cleanId(p.id)).slice(0, 100).map(p => ({ id: p.id, title: String(p.title || '').slice(0, 300) })) } : {}),
+        ...(cleanId(m.as) ? { as: m.as } : {}), ...(cleanId(m.to) ? { to: m.to } : {}) }));
     if (isObj(w.own)) {
-      const ids = new Set(s.chapters.map(c => c.id));
+      // Un chapitre devenu sous-partie garde sa réponse tant que son texte n'a pas rejoint l'autre
+      const ids = new Set([...s.chapters.map(c => c.id), ...s.writer.moves.map(m => m.from)]);
       for (const [k, v] of Object.entries(w.own)) if (ids.has(k) && typeof v === 'boolean') s.writer.own[k] = v;
     }
     if (isObj(w.off)) {
       const leaves = new Set(s.chapters.flatMap(c => [c.id, ...c.subsections.map(x => x.id)]));
       for (const [k, v] of Object.entries(w.off)) if (leaves.has(k) && Number(v) > 0) s.writer.off[k] = Math.min(9999, Math.round(Number(v) * 10) / 10);
+    }
+    if (isObj(w.cite)) {
+      // Un réglage simple ajouté par une version suivante (le style, par exemple) est gardé tel quel : cet appareil, pas encore à jour, l'effacerait du compte
+      for (const [k, v] of Object.entries(w.cite).slice(0, 20)) {
+        if (/^[a-z][a-zA-Z0-9]{0,23}$/.test(k) && (typeof v === 'boolean' || Number.isFinite(v) || (typeof v === 'string' && v.length <= 300))) s.writer.cite[k] = v;
+      }
+      const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+      const z = w.cite.word;
+      if (isObj(z)) s.writer.cite.word = { style: text(z.style, 200), locale: text(z.locale, 20), noteType: z.noteType ? 1 : 0, bibl: text(z.bibl, 20000) };
     }
     // En 6.3, ouvrir l'éditeur suffisait à lui confier le suivi : « +1 page » disparaissait sans qu'une ligne ait été
     // écrite. Sans décision de sa part (asked), ni chapitre compté d'après son texte, ni document suivi, qui notait
@@ -539,6 +577,7 @@ function serializeState(of = state) {
     deadlineMonth:  state.deadlineMonth,
     marginDays:     state.marginDays,
     marginSet:      state.marginSet,
+    dueFrom:        state.dueFrom,
     writingDays:    state.writingDays,
     daysFrom:       state.daysFrom,
     dailyGoal:      state.dailyGoal,
@@ -555,9 +594,8 @@ function serializeState(of = state) {
     sessions:       state.sessions,
     dates:          state.dates,
     defis:          state.defis,
-    news:           state.news,
     daily:          state.daily,
-    chrono:         state.chrono,
+    chrono:         packChrono(state.chrono),
     activity:       state.activity,
     rework:         state.rework,
     cuts:           state.cuts,
@@ -637,7 +675,6 @@ function resetProject() {
   _linkChecked.clear();
   _autoSkip.clear();
   _forceReview.clear();
-  _figure.shown = false;
   _shelfShown = false;
   _lastForecast = null;
   _start = '';
@@ -667,7 +704,22 @@ async function openProject(id, stay = false) {
 
 /** Le projet ouvert est celui qu'on retrouvera la prochaine fois, ici ou sur un autre appareil. */
 function rememberOpen() {
-  setDoc(userDocRef(), { proj: _proj }, { merge: true }).catch(e => console.warn('Projet ouvert :', e));
+  setDoc(userDocRef(), asRaw({ proj: _proj }, firstMarks()), { merge: true }).catch(e => console.warn('Projet ouvert :', e));
+}
+/** Ces champs du projet ouvert, rangés à leur place dans le document du compte. */
+const asRaw = (patch, own) => (!Object.keys(own).length ? patch : Object.assign(patch, _proj === FIRST ? own : { projects: { [_proj]: own } }));
+/**
+ * Ce que l'ouverture d'un projet note une fois pour toutes, sans attendre un enregistrement : depuis quand on le suit, et d'où se compte
+ * sa date de rendu. Un compte d'avant (6.4.0) n'en a pas : sans cela, le temps gardé pour relire serait recompté chaque jour, et fondrait.
+ */
+function firstMarks() {
+  const raw = openRaw(_account, _proj);
+  const own = {};
+  if (!state.trackedSince) state.trackedSince = todayKey();
+  if (!raw.trackedSince) own.trackedSince = state.trackedSince;
+  markDue();
+  if (state.deadline && !_pendingRemote && raw.deadline === state.deadline && !raw.dueFrom) own.dueFrom = state.dueFrom;
+  return own;
 }
 
 function enterProject(id) {
@@ -679,8 +731,6 @@ function enterProject(id) {
   adopt(openRaw(_account, id));
   if (!state.trackedSince) state.trackedSince = todayKey();
   notePlace('', false);
-  const dl = document.getElementById('dbDeadline');
-  if (dl) dl.dataset.mode = '';
   render();
   syncTitleInput();
   initPrints();
@@ -706,6 +756,9 @@ async function addProject() {
   rememberOpen();
 }
 
+/** Les textes d'un projet : un par chapitre, et ceux de chapitres rangés ailleurs au plan que leurs passages n'ont pas encore quittés. */
+const textsOf = s => [...new Set([...s.chapters.map(c => c.id), ...s.writer.moves.map(m => m.from).filter(Boolean)])];
+
 /** Supprime un projet : son plan, son journal, ses textes. Les autres, les défis et l'agenda ne bougent pas. */
 async function removeProject(id) {
   if (!requireReady()) return;
@@ -721,12 +774,12 @@ async function removeProject(id) {
   // Les textes d'abord demandés au compte : sans réponse, rien ne s'efface. Ceux qu'un autre projet emploie aussi restent
   let texts = null;
   let there = [];
-  const shared = new Set([...(_proj === id ? [] : state.chapters), ..._others.filter(o => o.id !== id).flatMap(o => o.s.chapters)].map(c => c.id));
-  const mine = s.chapters.filter(c => !shared.has(c.id));
+  const shared = new Set([...(_proj === id ? [] : textsOf(state)), ..._others.filter(o => o.id !== id).flatMap(o => textsOf(o.s))]);
+  const mine = textsOf(s).filter(x => !shared.has(x));
   if (state.writer.store) {
     try {
       texts = await textsStore();
-      there = await Promise.all(mine.map(ch => texts.versionsThere(ch.id)));
+      there = await Promise.all(mine.map(x => texts.versionsThere(x)));
     } catch (e) {
       console.warn('Textes du projet supprimé :', e);
       toast('Pour supprimer ce projet et ses textes de votre compte, il faut une connexion. Réessayez.', 'warn', { duration: 8000 });
@@ -744,7 +797,7 @@ async function removeProject(id) {
     if (texts) {
       const images = await imagesStore();
       const pics = [];
-      for (let i = 0; i < mine.length; i++) pics.push(...await texts.remove(mine[i].id, there[i]));
+      for (let i = 0; i < mine.length; i++) pics.push(...await texts.remove(mine[i], there[i]));
       if (pics.length) images.tidy(pics).catch(e => console.warn('Images : ménage', e));
     }
   } catch (e) { console.warn('Textes du projet supprimé :', e); }
@@ -769,7 +822,7 @@ function eraseProject(id) {
     const none = serializeState(defaultState());
     const data = { ...patch, ...signed(), gone: true, writer: {} };
     for (const f of PROJECT_FIELDS) data[f] = none[f];
-    for (const f of ['on', 'asked', 'layout', 'own', 'off']) data.writer[f] = none.writer[f];
+    for (const f of ['on', 'asked', 'layout', 'own', 'off', 'moves', 'cite']) data.writer[f] = none.writer[f];
     if (_account.lastDocImport) data.lastDocImport = FS.deleteField();
     const { lastDocImport, ...rest } = _account;    // eslint-disable-line no-unused-vars
     _account = { ...rest, ...data, writer: { ...(rest.writer || {}), ...data.writer } };
@@ -1005,9 +1058,11 @@ async function leaveDevice() {
   try {
     if (_writer) { await _writer.flush(); await _writer.sent(5000); }
     if (_saveTimer) saveNow();
+    const texts = await textsStore();
+    await withTimeout(texts.sync(), 20000);          // un texte seulement ouvert ici : la version gardée à son ouverture attendait l'envoi suivant
     room = await withTimeout((await imagesStore()).sync(), 20000);
     await withTimeout(FS.waitForPendingWrites(db), 5000);
-    safe = room === 'saved' && ![...(await (await textsStore()).all()).values()].some(r => r.dirty || r.vd);
+    safe = room === 'saved' && ![...(await texts.all()).values()].some(r => r.dirty || r.vd);
   } catch { /* pas de réponse du serveur : rien n'est effacé */ }
   if (!safe) {
     setDataLoading(false);
@@ -1019,7 +1074,8 @@ async function leaveDevice() {
   const [texts, images] = await Promise.all([textsStore(), imagesStore()]);
   if (_writer) { try { _writer.destroy(); } catch (e) { console.warn('Éditeur :', e); } _writer = null; _writerFor = ''; }
   stopSync();
-  await Promise.all([texts.wipeLocal(), images.wipeLocal()]).catch(() => {});
+  const zotero = await zoteroStore(true).catch(() => null);
+  await Promise.all([texts, images, zotero].filter(Boolean).map(s => s.wipeLocal())).catch(() => {});
   forgetDevice(user.uid);
   setDataLoading(false);
   if (!await quitAccount()) return;
@@ -1078,8 +1134,8 @@ function requireReady() {
      d'un autre appareil n'est jamais effacé.
 ============================================================ */
 const CLIENT_ID = uid();
-/** Les réglages nés avec la 6.4 : une version d'avant ne les connaît pas, et ne doit pas les effacer. */
-const SINCE_64 = ['daily', 'chrono', 'extraDays', 'sessionsOn', 'marginSet', 'calSent', 'news', 'daysFrom'];
+/** Les réglages nés avec la 6.4 et la 6.5 : une version d'avant ne les connaît pas, et ne doit pas les effacer. */
+const SINCE_64 = ['daily', 'chrono', 'extraDays', 'sessionsOn', 'marginSet', 'calSent', 'daysFrom', 'dueFrom'];
 let _loaded        = false;   // état fiable disponible (cache local ou serveur)
 let _serverSynced  = false;   // au moins une réponse du serveur reçue
 let _lastStamp     = '';      // empreinte du dernier état appliqué / écrit
@@ -1096,7 +1152,7 @@ const stampOf = d => `${(d && d.updatedAt) || ''}|${(d && d.clientId) || ''}`;
    appareils jusqu'à leur prochaine ouverture) réécrit le document
    entier sans les champs v2. Chaque appareil garde donc une copie
    locale de ces champs et les restaure si besoin. */
-const V2_FIELDS = ['deadline', 'deadlineMonth', 'marginDays', 'marginSet', 'writingDays', 'dailyGoal', 'introLast', 'sessionsOn', 'sessionTime',
+const V2_FIELDS = ['deadline', 'deadlineMonth', 'marginDays', 'marginSet', 'dueFrom', 'writingDays', 'dailyGoal', 'introLast', 'sessionsOn', 'sessionTime',
   'sessionMinutes', 'activity', 'rework', 'cuts', 'time', 'journal', 'trackedSince', 'docFiles', 'docIgnore', 'syncLog', 'slots', 'alarmMin', 'calSent', 'meetWeeks', 'pauses', 'extraDays', 'sessions', 'dates', 'defis', 'daily'];
 const backupKey = () => 'jdb_v2_' + (currentUser && currentUser.uid);
 
@@ -1162,6 +1218,7 @@ async function _doFirestoreSave(replace = false) {
   _saveTimer = null;
   if (!currentUser || !_loaded) return; // jamais d'écriture sans chargement fiable
   _pendingRemote = null;                // la modification locale l'emporte
+  markDue();
   const payload = replace === 'all' ? wholeAccount() : closeRaw(serializeState(), _proj);
   payload.updatedAt = new Date().toISOString();
   payload.clientId  = CLIENT_ID;
@@ -1199,11 +1256,6 @@ function dropStaleUndo() {
 }
 
 function saveNow(replace = false) { dropStaleUndo(); clearTimeout(_saveTimer); _saveTimer = null; _doFirestoreSave(replace); }
-/** Ces réglages du compte, et rien d'autre : pour ce que l'application note d'elle-même, sur une copie qui peut dater. */
-function saveAlone(fields) {
-  if (_account) Object.assign(_account, fields);
-  setDoc(userDocRef(), fields, { merge: true }).catch(e => console.warn('Réglage :', e));
-}
 function saveDebounced() { dropStaleUndo(); clearTimeout(_saveTimer); _saveTimer = setTimeout(() => _doFirestoreSave(false), 900); }
 
 // Ne rien perdre si l'app passe en arrière-plan pendant la temporisation
@@ -1259,13 +1311,11 @@ function startSync() {
       else if (data && data.version >= 2) backupV2();
     } else if (data && !snap.metadata.hasPendingWrites) {
       if (data.version >= 2) _account = { ...data, proj: _proj };      // les autres projets ont pu avancer ailleurs
-      // « Lu » se note tout seul, sans changer la marque : sans ceci, l'enregistrement suivant d'ici l'effacerait
-      if (Number(data.news) > Number(state.news)) state.news = data.news;
       const st = stampOf(data);
       if (st !== _lastStamp) {
         if (data.clientId === CLIENT_ID) _lastStamp = st;
         else if (!_saveTimer) {
-          if (isBusy()) _pendingRemote = data;
+          if (!canReceive(data)) _pendingRemote = data;
           else applyRemote(data);
         }
       }
@@ -1294,14 +1344,21 @@ function keepProjects(data, meta) {
   if (!isObj(data.projects) && Object.keys(_account.projects || {}).length) {
     for (const k of ['projects', 'proj', 'shown', 'gone']) if (_account[k] !== undefined) kept[k] = _account[k];
   }
-  for (const k of SINCE_64) if (data[k] === undefined && _account[k] !== undefined && _account[k] !== null) kept[k] = _account[k];
+  // Le jour d'où se compte la date de rendu ne vaut que pour cette date, et chaque projet a le sien
+  const lost = (now, was) => isObj(now) && isObj(was) && !!was.dueFrom && now.dueFrom === undefined && !!was.deadline && now.deadline === was.deadline;
+  for (const k of SINCE_64) if (k !== 'dueFrom' && data[k] === undefined && _account[k] !== undefined && _account[k] !== null) kept[k] = _account[k];
+  if (lost(data, _account)) kept.dueFrom = _account.dueFrom;
+  for (const [id, was] of Object.entries((isObj(data.projects) && _account.projects) || {})) {
+    if (lost(data.projects[id], was)) kept.projects = { ...kept.projects, [id]: { dueFrom: was.dueFrom } };
+  }
   // « J'ai choisi où compter mes pages » : sans ce repère, la réparation de la 6.3 referait la question
   const asked = isObj(data.writer) && data.writer.asked === undefined && !!(_account.writer && _account.writer.asked);
   if (asked) kept.writer = { asked: true };
   if (!Object.keys(kept).length) return data;
   console.warn('Remis en place après une écriture d\'une ancienne version :', Object.keys(kept).join(', '));
   setDoc(userDocRef(), kept, { merge: true }).catch(e => console.error('Ancienne version :', e));
-  return { ...data, ...kept, ...(asked ? { writer: { ...data.writer, asked: true } } : {}) };
+  const projects = isObj(data.projects) && kept.projects ? Object.fromEntries(Object.entries(data.projects).map(([id, p]) => [id, { ...p, ...kept.projects[id] }])) : kept.projects;
+  return { ...data, ...kept, ...(projects ? { projects } : {}), ...(asked ? { writer: { ...data.writer, asked: true } } : {}) };
 }
 
 function isBusy() {
@@ -1309,6 +1366,11 @@ function isBusy() {
   if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.closest('#appScreen, .modal-overlay')) return true;
   return !!document.querySelector('.modal-overlay:not(.hidden)');
 }
+/**
+ * « Modifier mon plan » peut rester ouverte longtemps : entre deux gestes, elle reçoit ce qu'un autre appareil enregistre,
+ * que le geste suivant effacerait sinon. Le projet supprimé ailleurs attend, lui, qu'on l'ait refermée.
+ */
+const canReceive = data => !isBusy() || (planEdit.idle() && projectIds(data).includes(_proj));
 
 function applyRemote(data) {
   const fixed = withV2Backup(data);
@@ -1320,7 +1382,9 @@ function applyRemote(data) {
     return;
   }
   adopt(openRaw(_account, _proj));
+  dropStaleUndo();                      // un « Annuler » encore affiché effacerait ce que l'autre appareil vient d'enregistrer
   render();
+  planEdit.reload();
   syncTitleInput();
   if (fixed.restored) saveNow();
   else if (data.version >= 2) backupV2();
@@ -1356,22 +1420,30 @@ async function freshAccount() {
 
 // Applique une modification distante dès que l'utilisateur a fini de saisir
 setInterval(() => {
-  if (_pendingRemote && !_saveTimer && !isBusy()) {
+  if (_pendingRemote && !_saveTimer && canReceive(_pendingRemote)) {
     const d = _pendingRemote;
     _pendingRemote = null;
     applyRemote(d);
   }
+  turnDay();
 }, 1500);
+
+let _shownDay = '';            // le jour que montre l'écran : « aujourd'hui », la semaine et la réponse en dépendent
+
+/** Un autre jour a commencé, page restée ouverte ou téléphone dans la poche : tout se remet à la bonne date, dès que rien n'est en cours de saisie. */
+function turnDay() {
+  const today = todayKey();
+  if (!_loaded || !currentUser || !_shownDay || _shownDay === today || isBusy()) return;
+  agenda.turnDay(_shownDay);
+  render();
+  promo.refreshLine();
+}
 
 /** Premier contact avec le serveur : initialisations légères (écritures partielles). */
 function onServerSynced() {
   if (!currentUser) return;
   const today = todayKey();
-  const patch = {};
-  if (!state.trackedSince) {
-    state.trackedSince = today;
-    if (_proj === FIRST) patch.trackedSince = today; else patch.projects = { [_proj]: { trackedSince: today } };
-  }
+  const patch = asRaw({}, firstMarks());
   const seenKey = 'jdb_seen_' + currentUser.uid;
   if (lsGet(seenKey) !== today) {
     patch.lastSeenAt = today;
@@ -1393,7 +1465,8 @@ function pruneLocalMarks() {
       const k = localStorage.key(i);
       if (!k) continue;
       const stale = ((k.startsWith('jdb_goal_') || k.startsWith('jdb_streak_')) && !k.endsWith('_' + today))
-        || (k.startsWith('jdb_bingo_') && !k.includes('_' + week));
+        || (k.startsWith('jdb_bingo_') && !k.includes('_' + week))
+        || k === 'jdb_whatsnew' || k.startsWith('jdb_promo_intro_');       // annonces d'avant la 6.5
       if (stale) localStorage.removeItem(k);
     }
   } catch { /* ignoré */ }
@@ -1414,19 +1487,7 @@ function onFirstLoad(isNew) {
   initPrints();
   initLinkedFiles();
   handleIncoming();
-  // Nouveau compte : aucune fenêtre. Compte existant : l'annonce de la mise à jour, une seule fois,
-  // affichée quand on sait si la promo est ouverte (elle y est mentionnée seulement dans ce cas).
-  const fresh = isNew || (!_others.length && planBlank() && !state.startDate);
-  if (fresh) { lsSet(WHATSNEW_KEY, WHATSNEW_VER); state.news = WHATSNEW_VER; }      // part avec le premier enregistrement
-  const announce = () => {
-    if (!currentUser || newsRead()) return;
-    // Arrivée par un raccourci (rappel d'agenda, lien de fiche) ou fenêtre déjà ouverte :
-    // on ne dérange pas, l'annonce attendra la prochaine ouverture.
-    if (_urlIntent || document.querySelector('.modal-overlay:not(.hidden)')) return;
-    openWhatsNew();
-  };
   promo.init();
-  Promise.race([promo.whenReady(), new Promise(r => setTimeout(r, 2500))]).then(announce);
 }
 
 function renderLoadingState(kind, code) {
@@ -1480,26 +1541,26 @@ function plural(n, one, many) { return Math.abs(n) >= 2 ? many : one; }
 
 function formatDateFr(iso) {
   if (!iso) return '—';
-  return parseDay(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+  return frDate(iso, { day: 'numeric', month: 'long', year: 'numeric' });
 }
-function fmtDateShort(k) { return parseDay(k).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }); }
+function fmtDateShort(k) { return frDate(k, { day: 'numeric', month: 'short', year: 'numeric' }); }
 const MONTHS_LONG = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 function fmtMonthYear(k) { const d = parseDay(k); return `${MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}`; }
+function monthEnd(year, month0) { return dayKey(new Date(year, month0 + 1, 0)); }
 /** Le dépôt tel qu'on l'a indiqué : une date précise, ou seulement le mois visé. */
 function fmtDeadline() { return state.deadlineMonth ? fmtMonthYear(state.deadline) : fmtDateShort(state.deadline); }
-function monthEnd(year, month0) { return dayKey(new Date(year, month0 + 1, 0)); }
-function fmtDateLong(k) { return parseDay(k).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }); }
+function fmtDateLong(k) { return frDate(k, { weekday: 'long', day: 'numeric', month: 'long' }); }
 function fmtDue(k) {
   const d = parseDay(k);
   const opts = { day: 'numeric', month: 'short' };
   if (d.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
-  return d.toLocaleDateString('fr-FR', opts);
+  return frDate(d, opts);
 }
 function relDay(k) {
   const d = diffDays(k, todayKey());
   if (d === 0) return "Aujourd'hui";
   if (d === 1) return 'Hier';
-  const s = parseDay(k).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
+  const s = frDate(k, { weekday: 'short', day: 'numeric', month: 'short' });
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 function trunc(s, n) { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
@@ -1525,25 +1586,26 @@ const totalPages   = () => state.chapters.reduce((s, ch) =>
   ch.subsections.length === 0
     ? s + (ch.targetPages  || 0)
     : s + ch.subsections.reduce((a, ss) => a + (ss.targetPages  || 0), 0), 0);
-const writtenPages = () => tenth(state.chapters.reduce((s, ch) =>
+const writtenIn = chapters => tenth(chapters.reduce((s, ch) =>
   ch.subsections.length === 0
     ? s + (ch.writtenPages || 0)
     : s + ch.subsections.reduce((a, ss) => a + (ss.writtenPages || 0), 0), 0));
+const writtenPages = () => writtenIn(state.chapters);
 const totals = () => ({ total: totalPages(), written: writtenPages() });
 
 function ssProgress(ss) {
-  return ss.targetPages > 0 ? Math.min(100, Math.round((ss.writtenPages / ss.targetPages) * 100)) : 0;
+  return percent(ss.writtenPages, ss.targetPages);
 }
 
 function chapterStats(ch) {
   if (ch.subsections.length === 0) {
     const tP = ch.targetPages  || 0;
     const wP = ch.writtenPages || 0;
-    return { tP, wP, prog: tP === 0 ? 0 : Math.min(100, Math.round((wP / tP) * 100)) };
+    return { tP, wP, prog: percent(wP, tP) };
   }
   const tP = ch.subsections.reduce((s, ss) => s + (ss.targetPages  || 0), 0);
   const wP = tenth(ch.subsections.reduce((s, ss) => s + (ss.writtenPages || 0), 0));
-  return { tP, wP, prog: tP === 0 ? 0 : Math.min(100, Math.round((wP / tP) * 100)) };
+  return { tP, wP, prog: percent(wP, tP) };
 }
 
 const findCh = id => state.chapters.find(c => c.id === id);
@@ -1609,14 +1671,16 @@ const curKey = () => 'jdb_lastSection_' + scope();
 function leafProgress(l) { return l.ss ? ssProgress(l.ss) : chapterStats(l.ch).prog; }
 function leafTitle(l) { return l.ss ? l.ss.title : l.ch.title; }
 
-function currentLeaf() {
-  const leaves = leafSections();
-  if (!leaves.length) return null;
+/** La dernière touchée ; sinon la dernière commencée et pas finie (on arrive souvent avec un texte entamé) ; sinon la première à écrire. */
+function atWork(leaves) {
   const last = lsGet(curKey());
-  // La dernière touchée ; sinon la dernière commencée et pas finie (on arrive souvent avec un texte entamé) ; sinon la première à écrire
   return leaves.find(l => l.id === last)
     || leaves.filter(l => { const p = leafProgress(l); return p > 0 && p < 100; }).pop()
-    || leaves.find(l => leafProgress(l) < 100) || leaves[0];
+    || leaves.find(l => leafProgress(l) < 100) || null;
+}
+function currentLeaf() {
+  const leaves = leafSections();
+  return atWork(leaves) || leaves[0] || null;
 }
 
 function setCurrentLeaf(id) {
@@ -1656,30 +1720,34 @@ function renderSetupBanner() {
 }
 
 /* ============================================================
-   PAGE DE TITRE — mises à jour ciblées, sans tout redessiner
-   Quatre réponses, d'un coup d'œil : où j'en suis (le chiffre),
-   quand j'aurai fini à ce rythme (la date, en grand) et si c'est
-   dans les temps (le dépôt), à quelle vitesse j'écris (la vélocité),
-   que faire aujourd'hui (objectif et bouton).
+   TABLEAU DE BORD — mises à jour ciblées, sans tout redessiner
+   D'un coup d'œil : où j'en suis (le pourcentage, en grand, et les
+   pages), quand j'aurai fini à ce rythme, la date de rendu, à quelle
+   vitesse j'écris, que faire aujourd'hui (objectif et bouton).
 ============================================================ */
 function updateDashboard() {
   const t         = totals();
   const today     = todayKey();
+  markDue(today);
   const fc        = forecast(state, t, today);
   _lastForecast   = fc;
   const total     = t.total;
   const written   = t.written;
-  const progress  = total === 0 ? 0 : Math.min(100, Math.round((written / total) * 100));
+  const progress  = percent(written, total);
   noteMoment(fc, today);
 
   // Le chiffre, la piste d'avancement, les pages
-  setHeroFigure(progress);
+  // Un plan dont on n'a pas encore prévu les pages : ce qui est écrit, et de quoi donner son objectif (jamais « 0 % » ni « sur 0 »)
+  const open = total <= 0;
+  setHeroFigure(progress, open ? `${fmt1(written)}\u00A0${pageWord(written)}` : '');
+  showIf('sWritten', !open);
+  showIf('sOf', !open);
   const fill = document.getElementById('gaugeFill');
   fill.style.width = progress + '%';
   fill.classList.toggle('zero', progress === 0);
   animNum('sWritten',   fmt1(written));
-  setText('sWrittenLbl', writtenLabel(written));
-  animNum('sTotal',     fmt1(total));
+  setText('sWrittenLbl', open ? `${written >= 1.95 ? 'rédigées' : 'rédigée'} ·` : writtenLabel(written));
+  animNum('sTotal',     open ? 'Donner mon objectif' : fmt1(total));
   renderLevel(progress, total, written);
 
   renderPrognosis(fc);
@@ -1693,12 +1761,18 @@ function updateDashboard() {
   if (typeof onStatsChanged === 'function') onStatsChanged();
 }
 
+/** Le jour d'où se compte la date de rendu : celui où on l'a donnée. Il s'enregistre avec la modification suivante : ouvrir la page n'écrit rien. */
+function markDue(today = todayKey()) {
+  if (!state.deadline) state.dueFrom = '';
+  else if (!state.dueFrom) state.dueFrom = today;
+}
+
 /** Où en est le texte : la note du jour, les petites phrases, le bingo et la promo en tiennent compte (humour.js). */
 function noteMoment(fc, today) {
   const stage = stageOf(fc.written, fc.total);
   const busy = stage !== 'relecture';
   const left = state.deadline && busy ? diffDays(today, state.deadline) : -1;
-  setMoment({ stage, back: busy && fc.written > 0 && idleDays(today) >= 7, soon: left >= 0 && left <= 21 });
+  setMoment({ stage, back: busy && fc.written > 0 && idleDays(today) >= 7, soon: left >= 0 && left <= 21, hard: (fc.status === 'behind' && fc.late) || fc.status === 'overdue' });
   renderFootnote();
 }
 /** Tout ce qui était prévu est écrit : le Journal ne demande plus de pages, il propose de relire. */
@@ -1707,10 +1781,18 @@ const allWritten = () => stageNow() === 'relecture';
 /* Le grand chiffre : à la première ouverture, il monte de zéro à sa valeur (une fois, pas à chaque page notée). */
 const _figure = { raf: 0, target: -1, shown: false };
 const calmMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+const showIf = (id, on) => document.getElementById(id).classList.toggle('hidden', !on);
 
-function setHeroFigure(progress) {
+function setHeroFigure(progress, instead = '') {
   const el = document.getElementById('gaugePct');
   if (!el) return;
+  if (instead) {
+    cancelAnimationFrame(_figure.raf);
+    _figure.raf = 0;
+    _figure.target = -1;
+    el.textContent = instead;
+    return;
+  }
   if (_figure.raf && _figure.target === progress) return; // déjà en route vers cette valeur
   cancelAnimationFrame(_figure.raf);
   _figure.raf = 0;
@@ -1739,8 +1821,8 @@ function renderLevel(progress, total, written) {
   const el = document.getElementById('levelNext');
   if (!el) return;
   el.textContent = typo(left > 0 ? `il reste ${fmt1(left)}\u00A0${pageWord(left)}` : '');
-  // Le pourcentage affiché est arrondi : le grade tombe dès que l'arrondi atteint son seuil
-  const need = next ? Math.max(1, Math.ceil(Math.ceil(((next.min - 0.5) / 100) * total) - written)) : 0;
+  // Le pourcentage affiché est arrondi : le grade tombe dès que l'arrondi atteint son seuil (100 % : à la dernière page, pas avant)
+  const need = next ? Math.max(1, Math.ceil((next.min >= 100 ? total : Math.ceil(((next.min - 0.5) / 100) * total)) - written)) : 0;
   el.title = next ? typo(`Le grade suivant, « ${next.name} », dans ${need}\u00A0${pageWord(need)}`) : '';
 }
 
@@ -1872,7 +1954,7 @@ function renderVelocity(fc) {
   const today = todayKey();
   const p = fc.pace;
   const v = fc.velocity;
-  const need = fc.perWeek || 0;
+  const need = fc.need || 0;
   const done = fc.status === 'done';
   // Rien à montrer : pas de rythme, pas de rythme à tenir (le bloc du dépôt invite déjà à fixer une date)
   const empty = done || fc.total === 0 || (!(v > 0) && !(need > 0));
@@ -1948,7 +2030,7 @@ function renderVelocity(fc) {
 /** Le rythme en une ligne : ce que j'écris par semaine, et si cela suffit. */
 function renderPaceFact(fc, show) {
   const v = fc.velocity;
-  const need = fc.perWeek || 0;
+  const need = fc.need || 0;
   const perWeek = n => `${show(n)}\u00A0${pageWord(n)} par semaine`;
   let label = 'Mon rythme';
   let fact = '';
@@ -1957,7 +2039,8 @@ function renderPaceFact(fc, show) {
     fact = perWeek(v);
     if (fc.pause) sub = `en pause jusqu'au ${fmtDue(fc.pause.to)}`;
     else if (fc.status === 'behind') sub = `il en faut ${show(need)} pour ${fc.late ? 'être à l\'heure' : 'avoir le temps de relire'}`;
-    else if (fc.status === 'ontrack' && need > 0) sub = `${show(need)} ${need >= 2 ? 'suffisent' : 'suffit'} pour être à l'heure`;
+    // Quand la fin est tout près, un jour pris sur la relecture suffit à être à l'heure en écrivant un peu moins que ce nombre
+    else if (fc.status === 'ontrack' && need > 0) sub = need > v ? 'juste ce qu\'il faut pour être à l\'heure' : `${show(need)} ${need >= 2 ? 'suffisent' : 'suffit'} pour être à l'heure`;
     else sub = 'en ce moment';
   } else {
     label = 'Rythme à tenir';
@@ -2094,6 +2177,12 @@ function setDeadline(day, month) {
   openDue();         // la date est notée ; la suite vient avec sa réponse : quels jours, et combien de pages par jour
 }
 
+/** « +1 page » change les mots du bandeau : il garde sa hauteur, le bouton placé dessous ne remonte pas sous le doigt. */
+function holdHero(on) {
+  const hero = document.getElementById('hero');
+  hero.style.minHeight = on ? `${hero.offsetHeight}px` : '';
+}
+
 /** Nombre de jours depuis la dernière page notée (0 si l'on vient de commencer). */
 function idleDays(today) {
   let last = '';
@@ -2108,31 +2197,32 @@ function idleDays(today) {
 }
 
 /**
- * Jours écoulés depuis la dernière synchro du document, quand il est temps d'y repenser (une semaine).
- * Ne concerne que celles et ceux qui suivent leur avancée ainsi, sans fichier lié qui se relit tout seul.
+ * Jours écoulés depuis la dernière lecture du document, quand il est temps d'en donner la nouvelle version (une semaine).
+ * Ne concerne que celles et ceux qui suivent leur avancée ainsi : pas de fichier lié qui se relit tout seul, ni de pages
+ * notées à la main depuis. Une phrase le leur rappelle sous le bouton du jour.
  */
 function staleSyncDays(today) {
   if (hasAutoDocs() || writerOn()) return 0;
   let last = '';
   for (const f of Object.values(state.docFiles)) if (f.at && f.at > last) last = f.at;
-  if (!last) return 0;
+  if (!last || Object.entries(state.activity).some(([k, v]) => k > last && v > 0)) return 0;
   const d = diffDays(last, today);
   return d >= 7 ? d : 0;
 }
 
 /** Bandeau « Aujourd'hui » : objectif du jour, série, semaine, geste principal. */
 function renderToday(fc) {
-  const { today, goal } = renderTodayFigures(fc);
+  const today = renderTodayFigures(fc);
   renderPrimary();
   renderNext(today);
   renderNextDate(today);
   renderPromoLine();
-  return goal;
+  renderInstallHint(today);
 }
 
 /**
  * Une ligne sous la semaine, pas plus : le défi du jour ; sinon, après plusieurs jours sans écrire, de quoi reprendre ;
- * sinon la séance prévue, ou l'idée de se donner un défi. Elle mène à « Défis », ou à la méthode.
+ * sinon la séance prévue, ou l'idée de se donner un défi. Elle mène à « Agenda », ou à la méthode.
  */
 let _nextGo = null;
 function renderNext(today = todayKey()) {
@@ -2142,6 +2232,9 @@ function renderNext(today = todayKey()) {
   next.classList.toggle('hidden', !show);
   if (!show) return;
   let line = defis.line();
+  // Une série coupée par un seul jour : le joker se propose de lui-même, sauf pendant une séance
+  const lost = state.chrono ? null : rescue(state, today);
+  if (lost) line = { icon: 'coffee', text: `Poser un joker pour ${dayBack(lost.day, today)} et garder vos ${lost.count} jours de suite`, go: () => putJoker(lost.day) };
   if (!line && idleDays(today) >= 4) line = { icon: 'sprout', text: 'Reprendre en douceur', go: () => openMethods('avancer', 'pardon') };
   if (!line) {
     const nx = nextSession(state);
@@ -2163,7 +2256,7 @@ function renderNextDate(today = todayKey()) {
   const x = state.chapters.length ? nextDate(today) : null;
   document.getElementById('tdSoon').classList.toggle('hidden', !x);
   if (!x) return;
-  const when = diffDays(today, x.d) < 7 ? sayWhen(x.d, today) : `le ${parseDay(x.d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}`;
+  const when = diffDays(today, x.d) < 7 ? sayWhen(x.d, today) : `le ${frDate(x.d, { day: 'numeric', month: 'long' })}`;
   setText('tdSoonTxt', typo(`${x.n}, ${when}${x.t ? ` à ${fmtHour(x.t)}` : ''}`));
 }
 function openNextDate() { const x = nextDate(); openAgenda(x ? x.d : undefined); }
@@ -2177,7 +2270,7 @@ function renderPromoLine() {
   const show = !!line && state.chapters.length > 0;
   document.getElementById('tdPromo').classList.toggle('hidden', !show);
   if (!show) return;
-  const html = `<b>${esc(typo(line.name))}</b>, ${esc(typo(line.text.replace(/\s+/g, ' ')))}`;
+  const html = `<b>${esc(typo(line.name))}</b>${line.says ? ' ' : ', '}${esc(typo(line.text.replace(/\s+/g, ' ')))}`;
   const el = document.getElementById('tdPromoTxt');
   if (el._html !== html) { el._html = html; el.innerHTML = html; }
   document.getElementById('tdPromoIc').setAttribute('href', `#i-${line.icon}`);
@@ -2189,6 +2282,8 @@ function openPromoLine() {
 
 /** Objectif tenu ? On compare ce qui se lit à l'écran : 0,46 page s'affiche « 0,5 », et « 0,5 sur 0,5 » est un objectif atteint. */
 const goalMet = (done, goal) => done > 0 && Math.round(done * 10) >= Math.round(goal * 10);
+/** L'objectif du jour, en pages : le même nombre sur la carte, dans l'éditeur et pendant une séance en direct ; 0 quand tout est écrit. */
+const dayGoal = () => (_lastForecast && !allWritten() ? _lastForecast.dailyGoal : 0);
 
 /** Les chiffres du jour : la jauge, la phrase, la série, la semaine. Redessinés seuls pendant une séance en direct. */
 function renderTodayFigures(fc) {
@@ -2208,7 +2303,7 @@ function renderTodayFigures(fc) {
     : `<b>${fmt1(Math.max(0, done))}</b> ${pageWord(Math.max(0, done))} ${over ? 'aujourd\'hui' : `sur ${fmt1(goal)}`}`);
   document.getElementById('tdVal').classList.toggle('done', reached || over);
   document.getElementById('tdFill').style.width = `${pct.toFixed(1)}%`;
-  setText('tdDate', parseDay(today).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }));
+  setText('tdDate', frDate(today, { weekday: 'long', day: 'numeric', month: 'long' }));
   const s = streak(state, today);
   const stale = staleSyncDays(today);
   const pause = worksOn(state, today) ? null : pauseOn(state.pauses, today);      // un jour coché au milieu d'une pause : on y écrit
@@ -2228,7 +2323,7 @@ function renderTodayFigures(fc) {
       restDay: !worksOn(state, today),
       idleDays: idleDays(today),
       streak: s.includesToday ? 0 : s.count,
-      hasDeadline: !!state.deadline && fc.goalIsAuto,
+      hasDeadline: !!state.deadline && fc.goalIsAuto && fc.total > 0,
       weekday: weekday(today), day: today,
     }));
   setText('tdStreak', s.count);
@@ -2244,16 +2339,17 @@ function renderTodayFigures(fc) {
     also.classList.toggle('hidden', !bits.length);
     also.textContent = bits.length ? typo(`Aussi aujourd'hui : ${bits.join(', ')}.`) : '';
   }
-  const wk = Math.round((writtenRange(state, mondayOf(today), today) + live) * 100) / 100;
+  const wk = writtenWeek(state, today) + live;          // la somme des sept cases
   setText('tdWeek', fmt1(wk));
   setText('tdWeekLbl', pageWord(wk));
+  renderFound();
   renderLive();
-  renderWeek(today, goal, live);
-  return { today, goal };
+  renderWeek(today, live);
+  return today;
 }
 
 /** Les sept jours de la semaine en cours : les mêmes cases que dans l'agenda, où elles mènent. */
-function renderWeek(today, goal, live = 0) {
+function renderWeek(today, live = 0) {
   const monday = mondayOf(today);
   const days = [];
   for (let i = 0; i < 7; i++) {
@@ -2271,7 +2367,7 @@ function renderWeek(today, goal, live = 0) {
       kind ? kindName(kind.k) : '', joker ? 'joker' : '',
       pause ? (pause.from === pause.to && pause.kind === 'autre' ? 'pas de séance' : pauseName(pause.kind)) : '', session ? `séance à ${fmtHour(session.time)}` : ''].filter(Boolean);
     days.push({
-      k, letter: WD_LETTERS[wd], pages, level: pages + rework > 0 ? heatLevel(pages + rework, false, goal) : kind || timed ? 1 : 0,
+      k, letter: WD_LETTERS[wd], pages, level: heatLevel(pages, rework > 0 || kind || timed),
       icon: pages >= 0.05 ? '' : rework > 0 || timed ? 'pencil' : kind ? 'book' : joker ? 'coffee' : '',
       today: k === today, plan: !!session,
       miss: k < today && !pause && !joker && dayExpected(state, k) && !!state.trackedSince && k >= state.trackedSince,
@@ -2281,37 +2377,65 @@ function renderWeek(today, goal, live = 0) {
   setHTML('weekDays', weekDaysHTML(days));
 }
 
-/** Geste principal du jour : « +1 page », ou « Synchroniser » si un fichier Word est lié ici. */
+/** Quand on reprend, après un jour de repos : « demain », « lundi », « le 4 janvier » ; '' si rien n'est prévu d'ici là. */
+function nextWriting(today) {
+  for (let i = 1; i <= 120; i++) { const k = addDays(today, i); if (worksOn(state, k)) return sayWhen(k, today); }
+  return '';
+}
+/** Ce que la journée demande, en quelques mots : l'agenda le dit quand rien d'autre n'y est noté. */
+function todaySaid() {
+  const today = todayKey();
+  if (allWritten()) return 'Place à la relecture.';
+  if (worksOn(state, today)) return `${capFirst(sayPart(dayGoal()))} à écrire.`;
+  const next = nextWriting(today);
+  return `Jour de repos.${next ? ` On reprend ${next}.` : ''}`;
+}
+
+/** Le Google Doc que « Écrire maintenant » ouvre : celui de la partie en cours, sinon le premier. */
+function mainDoc() {
+  const docs = _loaded && currentUser ? liveDocs() : [];
+  const leaf = docs.length > 1 ? currentLeaf() : null;
+  const want = leaf ? ((leaf.ss && leaf.ss.docFile) || leaf.ch.docFile || '') : '';
+  return docs.find(([k]) => k === want) || docs[0] || null;
+}
+
+/** Le geste du jour, nommé de la même façon sur le tableau de bord et dans l'agenda : { label, icon, title, read }. */
+function dayAct() {
+  const over = allWritten();
+  if (writerOn()) return { icon: 'pencil', label: over ? 'Relire mon texte' : 'Écrire', title: 'Ouvrir l\'éditeur : le Journal compte ce que vous écrivez' };
+  if (hasAutoDocs()) return { icon: 'sync', label: 'Synchroniser', title: 'Relire mon document et mettre à jour mes pages' };
+  if (!over) return { icon: '', label: '+1 page', title: 'Ajouter une page à la partie en cours' };
+  // Tout est écrit : une journée passée à relire compte, elle aussi
+  const read = (state.journal[todayKey()] || []).some(e => entryKind(e) === 'relecture');
+  return { icon: read ? 'check' : '', read, label: read ? 'Relecture notée' : 'J\'ai relu aujourd\'hui', title: 'Noter une journée de relecture : elle compte dans votre série' };
+}
+
+/** Geste principal du jour : « +1 page », ou « Synchroniser » si un document est lié. */
 function renderPrimary() {
   const btn = document.getElementById('tdPrimary');
   const cap = document.getElementById('tdCap');
-  const act = document.getElementById('tdAct');
-  if (!btn || !cap || !act) return;
+  if (!btn || !cap) return;
   const leaf = currentLeaf();
   const linked = hasAutoDocs();
   const writes = writerOn();
   const usable = linked || (!planBlank() && (!!leaf || writes));
-  act.classList.toggle('hidden', !usable);
+  showIf('tdAct', usable);
   // Les pages viennent du texte ou du document : le « + » du plan n'a plus à s'offrir en couleur, il en ajouterait que personne n'a écrites
   document.getElementById('chaptersContainer').classList.toggle('by-hand', !linked && !writes);
   markCurrent(leaf);
   renderShelf();
   if (!usable) return;
-  // Tout est écrit : une journée passée à relire compte, elle aussi
-  const over = allWritten();
-  const read = over && !writes && !linked && (state.journal[todayKey()] || []).some(e => entryKind(e) === 'relecture');
-  const label = writes ? (over ? 'Relire mon texte' : 'Écrire') : linked ? 'Synchroniser' : read ? 'Relecture notée' : over ? 'J\'ai relu aujourd\'hui' : '+1 page';
-  btn.innerHTML = (writes ? icon('pencil') : linked ? icon('sync') : read ? icon('check') : '') + `<span>${label}</span>`;
-  btn.disabled = read;
-  btn.classList.toggle('is-done', read);
-  btn.title = writes ? 'Ouvrir l\'éditeur : le Journal compte ce que vous écrivez' : linked ? 'Relire mon document et mettre à jour mes pages'
-    : over ? 'Noter une journée de relecture : elle compte dans votre série' : 'Ajouter une page à la partie en cours';
+  const act = dayAct();
+  btn.innerHTML = (act.icon ? icon(act.icon) : '') + `<span>${esc(act.label)}</span>`;
+  btn.disabled = !!act.read;
+  btn.classList.toggle('is-done', !!act.read);
+  btn.title = act.title;
   cap.classList.remove('alert');
   if (writes) {
     cap.innerHTML = '<u>Noter à la main</u>';
     cap.title = 'Des pages écrites ailleurs, une lecture, une réunion, une note';
   } else if (linked) renderSyncCaption();
-  else if (over) {
+  else if (allWritten()) {
     cap.innerHTML = '<u>Noter autre chose</u>';
     cap.title = 'Des pages en plus, une lecture, une réunion, une note';
   } else {
@@ -2361,7 +2485,7 @@ function planSize(and = ' et ') {
 }
 function setShelfReadout(text) {
   const n = state.chapters.length;
-  setText('shelfReadout', typo(text || (n ? planSize(', ') : '')));
+  setText('shelfReadout', typo(text || (n ? planSize(', ').replace(/(\d) /g, '$1\u00A0') : '')));   // un nombre ne quitte pas son nom en bout de ligne
 }
 
 function renderShelf() {
@@ -2421,10 +2545,15 @@ function goToChapter(id) {
 
 function primaryAction() {
   if (!requireReady()) return;
-  if (writerOn()) setView('write', true);
-  else if (hasAutoDocs()) syncAll({ manual: true });
+  const leaf = currentLeaf();
+  if (writerOn()) {
+    // Une partie commencée : son texte, là où l'on s'était arrêté. Une partie vide : à son titre
+    if (!leaf || allWritten()) setView('write', true);
+    else if (leafPages(leaf) > 0) setView('write', leaf.ch.id);
+    else openText(leaf.ch.id, leaf.ss ? leaf.ss.id : '');
+  } else if (hasAutoDocs()) syncAll({ manual: true });
   else if (allWritten()) noteReading();
-  else quickAdd(1);
+  else { holdHero(true); quickAdd(1); }
 }
 
 /** Tout est écrit : la journée passée à relire est notée d'un geste. */
@@ -2440,7 +2569,7 @@ function noteReading() {
 /** Clic sur la légende du bouton : détailler la saisie, ou gérer les fichiers liés. */
 function captionAction() {
   if (!requireReady()) return;
-  if (_pendingReview) { const m = _pendingReview; _pendingReview = null; openDocxPreview(m); renderPrimary(); }
+  if (_pendingReview) openPendingReview();
   else if (writerOn()) openLogModal();
   else if (hasAutoDocs()) openDocxModal();
   else openLogModal();
@@ -2457,7 +2586,7 @@ function renderReviewStrip() {
     const d = c.reviewDate ? Math.max(0, diffDays(c.reviewDate, today)) : 0;
     const since = d === 0 ? "depuis aujourd'hui" : `depuis ${d} jour${d > 1 ? 's' : ''}`;
     const ghosts = ghostLines();
-    const ghost = d >= 21 ? ` <span class="rv-ghost">${ghosts[d % ghosts.length]}</span>` : '';
+    const ghost = d >= 21 && ghosts.length ? ` <span class="rv-ghost">${ghosts[d % ghosts.length]}</span>` : '';
     const btn = d >= 10 ? `<button type="button" class="link-btn" onclick="remindSupervisor('${c.id}')">Relancer</button>` : '';
     return `<div class="rv-item">${icon('send')}<span class="rv-txt"><b>${esc(trunc(c.title, 50))}</b> est ${W().reader.sentAt} ${since}.${ghost}</span>${btn}</div>`;
   }).join('');
@@ -2523,13 +2652,14 @@ function checkDailyGoal() {
     lsSet(goalKey, '1');
     // Rien n'était écrit avant aujourd'hui : c'est la première page qu'on salue. Sur le tableau de bord, la carte dit déjà la suite.
     const first = done >= 0.95 && totals().written <= done + 0.05;
-    if (!streakStep) announce(first ? firstLine(done) : _view === 'these' ? 'Objectif du jour atteint.' : reachedLine(today), 'success', { key: 'cheer' });
+    // Le bon moment pour le dire : la phrase est prête, rien ne part sans relecture
+    const tell = !first && promo.hasFeed() && promo.canShare() ? { duration: 8000, action: { label: 'Le dire à la promo', fn: () => tellPromo('Objectif du jour atteint.') } } : {};
+    if (!streakStep) announce(first ? firstLine(done) : _view === 'these' ? 'Objectif du jour atteint.' : reachedLine(today), 'success', { key: 'cheer', ...tell });
   }
   if (streakStep) {
     lsSet(streakKey, '1');
     announce(streakLine(s.count), 'success', s.count >= 7 ? { key: 'cheer', duration: 9000, action: SHARE_ACTION } : { key: 'cheer', duration: 6000 });
   }
-  checkDefi();
 }
 
 /** Réservé à la toute dernière page : quelques confettis aux couleurs de la maison. */
@@ -2556,14 +2686,14 @@ function launchConfetti(count) {
    TOAST — message bref, avec action facultative (« Annuler »)
    opts : { key, action: { label, fn }, duration }
    Un seul à la fois : celui qui arrive prend la place du précédent, sauf si celui-ci attend un geste
-   (« Annuler ») ; un message de même « key » remplace toujours le sien. Et un seul « Annuler » : celui
+   (« Annuler ») ou dit ce que devient un texte (hold) ; un message de même « key » remplace toujours le sien. Et un seul « Annuler » : celui
    du dernier geste, sinon on déferait l'avant-dernier et le dernier avec.
 ============================================================ */
 function toast(msg, type, opts = {}) {
   const box = document.getElementById('toastBox');
   const back = !!opts.action && opts.action.label === 'Annuler';
   box.querySelectorAll('.toast').forEach(e => {
-    if (!((opts.key && e.dataset.key === opts.key) || !e.querySelector('.toast-act') || (back && e.dataset.back))) return;
+    if (!((opts.key && e.dataset.key === opts.key) || (!e.querySelector('.toast-act') && !e.dataset.hold) || (back && e.dataset.back))) return;
     e.remove();
     // Une nouvelle à peine affichée, chassée par le message du geste qui l'a provoquée : elle reprend sa place dans la file
     if (e._news && !opts.news && performance.now() - e._news.at < 500) { _news.unshift(e._news.n); clearTimeout(_newsT); _newsT = setTimeout(tellNext, 900); }
@@ -2577,6 +2707,7 @@ function toast(msg, type, opts = {}) {
   if (opts.key) el.dataset.key = opts.key;
   if (opts.undo) el.dataset.undo = '1';
   if (back) el.dataset.back = '1';
+  if (opts.hold) el.dataset.hold = '1';
   if (opts.news) el.dataset.news = '1';
   if (type === 'success' || type === 'warn') el.insertAdjacentHTML('afterbegin', icon(type === 'warn' ? 'alert' : 'check'));
   const span = document.createElement('span');
@@ -2617,6 +2748,11 @@ function tellNext() {
   if (!busy) { const n = _news.shift(); toast(n.msg, n.type, { ...n.opts, news: true })._news = { n, at: performance.now() }; }
   if (_news.length) _newsT = setTimeout(tellNext, 900);
 }
+/** Une nouvelle qui n'est plus vraie (le document a été relu, la lecture annulée) ne se dit plus. */
+function unsay(...keys) {
+  for (let i = _news.length - 1; i >= 0; i--) if (keys.includes(_news[i].opts.key)) _news.splice(i, 1);
+  for (const el of document.querySelectorAll('#toastBox .toast[data-news]')) if (keys.includes(el.dataset.key)) el.remove();
+}
 /** Le bravo que le geste en cours vient de provoquer : son propre message le dit, une seule bulle suffit. '' s'il n'y en a pas, ou s'il a un bouton. */
 function takeCheer() {
   const el = document.querySelector('#toastBox .toast[data-news][data-key="cheer"]');
@@ -2640,6 +2776,7 @@ function loadScript(src) {
    TABLE DES MATIÈRES — rendu complet
 ============================================================ */
 function render() {
+  _shownDay = todayKey();
   applyWork();
   renderChapters();
   renderSetupBanner();
@@ -2750,7 +2887,6 @@ function renderChapters() {
   const empty = planBlank();
   const addRow = document.getElementById('addChapterRow');
   if (addRow) addRow.classList.toggle('hidden', empty);
-  document.getElementById('planMore').classList.toggle('hidden', empty);
   // Sans plan, la page de titre n'a rien à dire : on laisse toute la place au démarrage
   const arrived = !empty && document.body.classList.contains('empty-plan') && _view === 'these';
   document.body.classList.toggle('empty-plan', empty);
@@ -2766,6 +2902,10 @@ function renderChapters() {
 /** Un champ de pages suit la longueur de son nombre (« 6 / 20 p. » comme « 41,5 / 120 p. »). */
 function fitNum(input) { input.style.setProperty('--c', Math.max(1, String(input.value).length)); }
 
+/** Le − et le + d'une ligne du plan. call : la fonction et la partie visée, « stepPages('id' ». */
+const stepHTML = call => `<button type="button" class="pg-btn" onclick="event.stopPropagation(); ${call},-1)" aria-label="Une page de moins" title="Une page de moins">−</button>
+      <button type="button" class="pg-btn plus" onclick="event.stopPropagation(); ${call},1)" aria-label="Une page de plus" title="Une page de plus">+</button>`;
+
 /** Pages rédigées / objectif d'une partie : − et + pour aller vite, saisie directe possible. */
 function pagesCtlHTML(leafId, chId, ssId, written, target) {
   const onW = ssId ? `updateWritten('${chId}','${ssId}',this.value)` : `updateChWritten('${chId}',this.value)`;
@@ -2773,8 +2913,7 @@ function pagesCtlHTML(leafId, chId, ssId, written, target) {
   const size = v => `style="--c:${String(v).length}"`;
   const w = pagesField(written);
   return `<span class="pages-ctl" onclick="event.stopPropagation(); pagesTap(event)">
-      <button type="button" class="pg-btn" onclick="stepPages('${leafId}',-1)" aria-label="Une page de moins" title="Une page de moins">−</button>
-      <button type="button" class="pg-btn plus" onclick="stepPages('${leafId}',1)" aria-label="Une page de plus" title="Une page de plus">+</button>
+      ${stepHTML(`stepPages('${leafId}'`)}
       <input type="text" class="pages-input" id="win-${leafId}" ${size(w)} value="${w}" inputmode="decimal" autocomplete="off"
              onfocus="pagesFocus(this)" onblur="pagesBlur(this)" onchange="pagesDone('${leafId}')" oninput="if(pagesOk(this)){${onW}}" title="Pages rédigées" aria-label="Pages rédigées" />
       <span class="pg-sep">/</span>
@@ -2793,10 +2932,9 @@ function pagesOk(el) {
   fitNum(el);
   return /\d/.test(clean);
 }
-let _pagesBefore = null;   // { id, v } : ce que la partie comptait avant la saisie en cours
 function pagesFocus(el) {
   const leaf = leafSections().find(l => 'win-' + l.id === el.id);
-  _pagesBefore = leaf ? { id: leaf.id, v: (leaf.ss || leaf.ch).writtenPages || 0, day: todayKey() } : null;
+  if (leaf) startTyping(leaf);
   el.select();
 }
 function pagesBlur(el) {
@@ -2817,7 +2955,7 @@ function badgeHTML(ch) {
     : ch.review === 'revise' ? 'à corriger' : 'validé';
   const ico = { sent: 'send', revise: 'pencil', ok: 'check' }[ch.review];
   return `<button type="button" class="chip ch-badge st-${ch.review}" title="Changer le statut"
-            onclick="event.stopPropagation(); openChapterMenu('${ch.id}')">${icon(ico)}${txt}</button>`;
+            onclick="event.stopPropagation(); openPlanEdit('${ch.id}')">${icon(ico)}${txt}</button>`;
 }
 
 /** Le total d'un chapitre à sous-parties : « 24 / 70 p. ». Les pages s'additionnent ; l'objectif se touche, et se partage entre elles. */
@@ -2825,27 +2963,34 @@ const chPagesHTML = (ch, w, t) => `<button type="button" class="ch-written" titl
   onclick="event.stopPropagation(); openSubs('${ch.id}')">${fmt1(w)}</button> / <button type="button" class="ch-total" title="Changer l'objectif de ce chapitre" aria-label="Objectif : ${fmt1(t)} pages, à modifier"
   onclick="event.stopPropagation(); askTotal('${ch.id}')">${fmt1(t)}</button> p.`;
 
+/** Le titre d'une partie, changé sur place. Il prend les lignes qu'il lui faut : un nom coupé ne dit plus de quoi il s'agit. */
+const titleField = (title, save, label) => `<span class="title-box" data-v="${esc(title)}" onclick="event.stopPropagation()"><textarea class="editable" rows="1" maxlength="300" autocomplete="off" enterkeyhint="done"
+          oninput="this.parentNode.dataset.v=this.value" onblur="${save}"
+          onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}" title="Cliquez pour modifier" aria-label="${label}">${esc(title)}</textarea></span>`;
+/** La poignée se glisse ; un simple toucher ouvre la partie dans « Modifier mon plan », où « Monter » et « Descendre » font la même chose. */
+const gripHTML = (cls, id) => `<span class="${cls}" onclick="event.stopPropagation(); openPlanEdit('${id}')" title="Glisser pour déplacer" aria-hidden="true">${icon('grip')}</span>`;
+
 function buildChapterHTML(ch) {
   const { tP, wP, prog } = chapterStats(ch);
   const isDone   = prog >= 100;
   const hasS     = ch.subsections.length > 0;
   const showBody = hasS ? ch.expanded !== false : _addOpen.has(ch.id);
-  // Chapitre sans sous-partie : ses pages se règlent directement sur sa ligne, sans rien déplier
+  // Les pages se règlent sur la ligne, sans rien déplier. Chapitre découpé : elles vont à sa sous-partie en cours
   const pages = hasS
-    ? `<span class="ch-pages-txt">${chPagesHTML(ch, wP, tP)}</span>`
+    ? `<span class="pages-ctl">
+      ${stepHTML(`stepChapter('${ch.id}'`)}
+      <span class="ch-pages-txt">${chPagesHTML(ch, wP, tP)}</span>
+    </span>`
     : pagesCtlHTML(ch.id, ch.id, '', wP, tP);
   return `
 <div class="chapter-card${isDone ? ' completed' : ''}${showBody ? ' expanded' : ''}${hasS ? ' has-subs' : ' leaf'}" id="ch-${ch.id}">
   <div class="chapter-header"${hasS ? ` onclick="toggleChapter('${ch.id}')"` : ''}>
-    <span class="ch-drag-handle" onclick="event.stopPropagation()" title="Déplacer">${icon('grip')}</span>
+    ${gripHTML('ch-drag-handle', ch.id)}
     <div class="toc-main">
       <div class="toc-line">
-        ${hasS ? `<span class="ch-arrow" aria-hidden="true">${icon('chevron-right')}</span>` : ''}
-        <input class="editable" value="${esc(ch.title)}"
-               onclick="event.stopPropagation()"
-               onblur="updateChTitle('${ch.id}',this.value)"
-               onkeydown="if(event.key==='Enter')this.blur()"
-               title="Cliquez pour modifier" aria-label="Titre du chapitre" />
+        ${hasS ? `<button type="button" class="ch-arrow" aria-expanded="${showBody}" aria-label="Montrer les sous-parties de ce chapitre"
+                onclick="event.stopPropagation(); toggleChapter('${ch.id}')">${icon('chevron-right')}</button>` : ''}
+        ${titleField(ch.title, `updateChTitle('${ch.id}',this.value)`, 'Titre du chapitre')}
         ${pages}
         <span class="ch-pct${isDone ? ' done' : ''}">${prog}\u00A0%</span>
       </div>
@@ -2854,8 +2999,8 @@ function buildChapterHTML(ch) {
     </div>
     ${usesWriter() ? `<button type="button" class="btn-more btn-text" aria-label="Ouvrir le texte de ce chapitre" title="Ouvrir son texte"
             onclick="event.stopPropagation(); openText('${ch.id}')">${icon('pencil')}</button>` : ''}
-    <button type="button" class="btn-more" aria-label="Actions du chapitre" title="Statut, ordre, texte, suppression"
-            onclick="event.stopPropagation(); openChapterMenu('${ch.id}')">${icon('more')}</button>
+    <button type="button" class="btn-more" aria-label="Modifier ce chapitre" title="Modifier : titre, pages prévues, place, relecture, suppression"
+            onclick="event.stopPropagation(); openPlanEdit('${ch.id}')">${icon('more')}</button>
   </div>
   <div class="chapter-body">
     ${hasS ? `<div class="ss-list" id="ssl-${ch.id}">${ch.subsections.map(ss => buildSsHTML(ss, ch.id)).join('')}</div>` : ''}
@@ -2874,19 +3019,16 @@ function buildSsHTML(ss, chId) {
   const isDone = prog >= 100;
   return `
 <div class="subsection" id="ss-${ss.id}">
-  <span class="ss-drag-handle" title="Déplacer">${icon('grip')}</span>
+  ${gripHTML('ss-drag-handle', ss.id)}
   <div class="toc-main">
     <div class="toc-line">
-      <input class="editable" value="${esc(ss.title)}"
-             onblur="updateSsTitle('${chId}','${ss.id}',this.value)"
-             onkeydown="if(event.key==='Enter')this.blur()"
-             title="Cliquez pour modifier" aria-label="Titre de la sous-partie" />
+      ${titleField(ss.title, `updateSsTitle('${chId}','${ss.id}',this.value)`, 'Titre de la sous-partie')}
       ${pagesCtlHTML(ss.id, chId, ss.id, ss.writtenPages, ss.targetPages)}
       <span class="prog-pct${isDone ? ' done' : ''}" id="pct-${ss.id}">${prog}\u00A0%</span>
     </div>
     <div class="meter"><div class="meter-fill${isDone ? ' done' : ''}" id="bar-${ss.id}" style="width:${prog}%"></div></div>
   </div>
-  <button type="button" class="btn-more" title="Ordre, texte, suppression" aria-label="Actions de la sous-partie" onclick="openChapterMenu('${chId}','${ss.id}')">${icon('more')}</button>
+  <button type="button" class="btn-more" title="Modifier : titre, pages prévues, place, suppression" aria-label="Modifier cette sous-partie" onclick="openPlanEdit('${ss.id}')">${icon('more')}</button>
 </div>`;
 }
 
@@ -2901,22 +3043,18 @@ function scheduleJournalRender() {
   _journalRaf = requestAnimationFrame(() => { agenda.render(); defis.render(); });
 }
 
-function heatLevel(p, note, goal) {
-  if (p > 0) {
-    if (p < goal * 0.5) return 1;
-    if (!goalMet(p, goal)) return 2;
-    if (p < goal * 2) return 3;
-    return 4;
-  }
-  return note ? 1 : 0;
+/** Le ton d'une case : moins d'une demi-page, moins d'une page, moins de deux, deux et plus. Le même nombre a la même couleur tous les jours. */
+function heatLevel(p, note) {
+  const n = Math.round(p * 10) / 10;
+  return n >= 2 ? 4 : n >= 1 ? 3 : n >= 0.5 ? 2 : n > 0 || note ? 1 : 0;
 }
 
 /**
- * Calendrier de régularité : une colonne par semaine, du lundi au dimanche.
+ * Le calendrier d'une fiche de la promo : une colonne par semaine, du lundi au dimanche. heat : { jour : pages }.
  * Dessiné en SVG : il garde ses proportions quelle que soit la largeur disponible.
  */
-function heatmapHTML(activity, journal, opts) {
-  const { weeks, today, goal, since } = opts;
+function heatmapHTML(heat, weeks) {
+  const today = todayKey();
   const start = addDays(mondayOf(today), -7 * (weeks - 1));
   const C = 11;        // côté d'une case
   const P = C + 2;     // pas (case + espace)
@@ -2933,39 +3071,12 @@ function heatmapHTML(activity, journal, opts) {
     for (let d = 0; d < 7; d++) {
       const k = addDays(monday, d);
       if (k > today) continue;
-      const rw   = opts.rework ? Math.max(0, pagesOn(opts.rework, k)) : 0;
-      const ct   = opts.cuts ? Math.max(0, pagesOn(opts.cuts, k)) : 0;
-      const wr   = pagesOn(activity, k) + ct;                 // écrit, les coupes mises à part
-      const p    = rw || ct ? Math.max(0, wr) + rw : wr;      // ce qui colore la case : le travail de la journée
-      const kind = ((journal && journal[k]) || []).find(e => e && e.k && e.k !== 'joker');
-      const off  = !p && !ct && !kind && (hasJoker(journal, k) || (opts.pauses && pauseOn(opts.pauses, k)));
-      const note = (hasNotes(journal, k) || ct > 0) && !off;
-      const pre  = since && k < since;
-      const said = rw || ct ? typo(workBits(wr, rw, ct).join(', ')) : `${fmt1(p)} p.`;
-      const lbl  = p || ct ? `${said}${kind ? ` · ${kindName(kind.k).toLowerCase()}` : ''}` : kind ? kindName(kind.k).toLowerCase()
-        : off ? (hasJoker(journal, k) ? 'joker' : pauseName(pauseOn(opts.pauses, k).kind).toLowerCase()) : note ? 'note' : 'rien';
-      cells += `<rect class="hm l${heatLevel(p, note, goal)}${k === today ? ' today' : ''}${pre ? ' pre' : ''}${off ? ' off' : ''}${!p && kind ? ' kind' : ''}${k === opts.pick ? ' sel' : ''}"${opts.pick ? ` data-k="${k}"` : ''} x="${w * P}" y="${d * P}" width="${C}" height="${C}" rx="2.5"><title>${fmtDateLong(k)} : ${lbl}</title></rect>`;
+      const p = pagesOn(heat, k);
+      cells += `<rect class="hm l${heatLevel(p)}${k === today ? ' today' : ''}" x="${w * P}" y="${d * P}" width="${C}" height="${C}" rx="2.5"><title>${fmtDateLong(k)} : ${p > 0 ? `${fmt1(p)} p.` : 'rien'}</title></rect>`;
     }
   }
   return `<div class="hm-months" style="grid-template-columns:repeat(${weeks},1fr)">${months}</div>`
     + `<svg class="hm-grid" viewBox="-1 -1 ${weeks * P} ${7 * P}" role="img" aria-label="Calendrier de régularité des ${weeks} dernières semaines">${cells}</svg>`;
-}
-
-/* ---------- Le défi de la semaine : un seul, vérifié tout seul, et que l'on peut refuser ---------- */
-function currentDefi() {
-  if (state.defis.off || !state.chapters.length) return null;
-  const today = todayKey();
-  return weeklyChallenge(state, today, _lastForecast || forecast(state, totals(), today));
-}
-
-/** Défi atteint : on le retient (une fois par semaine) et on le dit. */
-function checkDefi() {
-  const d = currentDefi();
-  if (!d || !d.done || state.defis.won.includes(d.week)) return;
-  state.defis.won = [...state.defis.won, d.week].slice(-120);
-  saveDebounced();
-  defis.render();
-  announce(`Défi de la semaine relevé : ${d.text.charAt(0).toLowerCase()}${d.text.slice(1)}.`, 'success', { key: 'defi', duration: 6000 });
 }
 
 function deleteNote(k, i) {
@@ -2998,7 +3109,10 @@ function toggleChapter(id) {
   ch.expanded = ch.expanded === false;
   saveDebounced();
   const card = document.getElementById('ch-' + id);
-  if (card) card.classList.toggle('expanded', ch.expanded);
+  if (!card) return;
+  card.classList.toggle('expanded', ch.expanded);
+  const arrow = card.querySelector('.ch-arrow');
+  if (arrow) arrow.setAttribute('aria-expanded', String(ch.expanded));
 }
 
 /** Les pages d'un chapitre découpé se notent dans ses sous-parties : toucher son chiffre y mène, prêt à écrire. */
@@ -3031,19 +3145,27 @@ const snapshotState = () => JSON.stringify(serializeState());
 function addChapterInline() {
   if (!requireReady()) return;
   const input = document.getElementById('addChapterInput');
-  const title = input.value.trim();
+  const title = input.value.replace(/\s+/g, ' ').trim();
   if (!title) { input.focus(); return; }
-  state.chapters.push({
-    id: uid(), title: title.slice(0, 300), expanded: true,
-    targetPages: likelyPages(), writtenPages: 0, subsections: [],
-  });
+  const snap = snapshotState();
+  const was = totals().total;
+  const at = Plan.usualPlace(state.chapters, title);
+  if (!Plan.add(state.chapters, { id: uid(), title, target: likelyPages() }, { index: at }).ok) return;
+  const next = state.chapters[at + 1];
   input.value = '';
   saveNow();
   render();
   document.getElementById('addChapterInput').focus();
+  planGrew(`« ${trunc(title, 40)} » ajouté${next ? ` avant « ${trunc(next.title, 40)} »` : ''}.`, was, snap);
+}
+/** Le plan s'est allongé d'ici : on dit où, et de combien. Un total ne grossit pas sans un mot. */
+function planGrew(what, was, snap) {
+  const total = totals().total;
+  const more = total - was;
+  toast(typo(`${what}${more > 0 ? ` ${fmtInt(more)} ${pageWord(more)} de plus au plan, ${fmtInt(total)} en tout.` : ''}`), '',
+    { undo: true, duration: 7000, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Ajout annulé') } });
 }
 
-/** Coller plusieurs lignes dans « Ajouter un chapitre » crée tout le plan d'un coup. */
 /** Un plan tient en quelques mots par ligne ; plusieurs centaines de mots en paragraphes, c'est un document. */
 function looksLikeDocument(text) {
   const counts = String(text).split(/\r?\n/).filter(l => l.trim()).map(l => l.trim().split(/\s+/).length);
@@ -3051,7 +3173,7 @@ function looksLikeDocument(text) {
   return total >= 300 && (total / Math.max(1, counts.length) > 12 || Math.max(...counts) > 60);
 }
 
-/** Collage dans le champ « ajouter un chapitre » ou dans la zone de saisie du plan (inText). */
+/** Collage dans le champ « ajouter un chapitre » (plusieurs lignes : tout un plan, qui s'ajoute au vôtre) ou dans la zone de saisie du plan (inText). */
 function handlePlanPaste(e, inText) {
   const text = e.clipboardData ? e.clipboardData.getData('text') : '';
   if (text && looksLikeDocument(text)) {
@@ -3067,12 +3189,16 @@ function handlePlanPaste(e, inText) {
   e.preventDefault();
   if (!requireReady()) return;
   const snap = snapshotState();
-  state.chapters.push(...planToChapters(plan, 0));
+  const was = totals().total;
+  const r = Plan.graft(state.chapters, planToChapters(plan, 0));
+  if (!r.ok) { toast('Tout est déjà dans votre plan.'); return; }
+  planMoved(r);
   saveNow();
   render();
-  const n = plan.length;
-  toast(`${n} chapitre${n > 1 ? 's' : ''} ajouté${n > 1 ? 's' : ''}`, 'success',
-    { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Ajout annulé') } });
+  const n = state.chapters.filter(c => r.fresh.includes(c.id)).length;
+  const s = r.fresh.length - n;
+  const [what, many] = n ? [`${n} chapitre${n > 1 ? 's' : ''} ajouté`, n > 1] : [`${s} sous-partie${s > 1 ? 's' : ''} ajoutée`, s > 1];
+  planGrew(`${what}${many ? 's' : ''}.`, was, snap);
 }
 
 /** Le poids d'une partie quand on répartit des pages : une introduction ou une conclusion est plus courte qu'un chapitre. */
@@ -3179,91 +3305,42 @@ function createPlanFromText() {
   planReady(`Votre plan est prêt : ${planSize()}, ${fmtInt(totals().total)} pages.`);
 }
 
-/** Une partie retirée du plan se rattrape d'un toucher : le message laisse le temps de le lire. */
-const saidDeleted = (title, snap, back) => toast(`« ${trunc(title, 30)} » supprimé`, '',
-  { undo: true, duration: 12000, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, back) } });
 
-function deleteChapter(id) {
-  const ch = findCh(id);
-  if (!ch) return;
-  const snap = snapshotState();
-  state.chapters = state.chapters.filter(c => c.id !== id);
+/**
+ * Retire une partie du plan. Ce qui est écrit sous son titre, dans l'éditeur, y reste : ses pages vont à la partie qui le garde.
+ * Si un document la portait, il ne la ramènera pas à sa prochaine lecture (removedKeys).
+ */
+function removePart(id) {
   _addOpen.delete(id);
-  saveNow();
-  render();
-  saidDeleted(ch.title, snap, 'Chapitre rétabli');
+  const at = Plan.find(state.chapters, id);
+  const away = !at ? [] : !at.ss ? [at.ch, ...at.ch.subsections] : at.ch.subsections.length > 1 ? [at.ss] : [];   // la dernière sous-partie rend tout à son chapitre
+  const keys = away.filter(p => p.docFile && p.docKey).flatMap(p => removedKeys(at.ch, p));
+  const out = Plan.remove(state.chapters, state.writer, id);
+  if (keys.length) state.docIgnore = [...new Set([...state.docIgnore, ...keys])].slice(-300);
+  return out;
 }
 
+/** Un titre changé dans la liste. Vidé, il revient : une partie a toujours un nom. */
 function updateChTitle(id, val) {
-  const ch = findCh(id);
-  if (ch && val.trim() && val.trim() !== ch.title) { ch.title = val.trim().slice(0, 300); saveNow(); renderPrimary(); }
+  if (renamePart(id, val).ok) { saveNow(); renderPrimary(); }
+  else if (!val.trim()) renderChapters();
 }
 
 /* ============================================================
-   MENU D'UNE PARTIE (⋯) — l'ordre, le texte, la suppression, et,
-   pour un chapitre, son statut de relecture et son découpage.
-   Garde les lignes du plan légères.
+   MODIFIER MON PLAN — titres, pages prévues, ordre, découpage, suppression : tout au même endroit (planedit.js)
 ============================================================ */
-let _menuChId = null;
-let _menuSsId = null;      // une sous-partie de ce chapitre, ou null
-let _menuMoved = false;    // déplacée depuis l'ouverture : sa ligne se signale quand la fenêtre se ferme
-
-function openChapterMenu(id, ssId = null) {
-  const ch = findCh(id);
-  const ss = ch && ssId ? ch.subsections.find(s => s.id === ssId) : null;
-  if (!ch || (ssId && !ss)) return;
-  _menuChId = id;
-  _menuSsId = ss ? ss.id : null;
-  _menuMoved = false;
-  const show = (el, on) => document.getElementById(el).classList.toggle('hidden', !on);
-  setText('cmTitle', (ss || ch).title);
-  const due = _lastForecast && !ss ? currentSchedule(_lastForecast)[id] : null;
-  setText('cmDue', due ? `À boucler pour le ${formatDateFr(due)} si vous voulez ${W().dl.keep}.` : '');
-  document.querySelectorAll('#chapterMenuModal [data-review]').forEach(b => {
-    b.classList.toggle('on', b.dataset.review === ch.review);
-  });
-  show('cmReview', !ss);
-  show('cmClear', !!ch.review);
-  show('cmRemind', ch.review === 'sent');
-  show('cmAddSs', !ss && !ch.subsections.length);
-  setText('cmDelT', ss ? 'Supprimer cette sous-partie' : 'Supprimer ce chapitre');
-  show('cmMain', true);
-  show('cmSure', false);
-  paintRank();
-  openModal('chapterMenuModal');
+/**
+ * Le plan vient de changer (plan.js dit ce que le geste emporte). moves : les passages de l'éditeur à déplacer, qu'il
+ * rangera dès qu'il s'ouvre ; pass : des pages écrites ailleurs, notées sur une partie, qui suivent celle qui la remplace.
+ */
+function planMoved({ moves = [], pass = [] }) {
+  if (!usesWriter()) return;
+  const { writer } = state;
+  writer.moves = Plan.follow(writer.moves, moves);
+  for (const [a, b] of pass) if (writer.off[a]) { writer.off[b] = writer.off[a]; writer.off[a] = 0; }
 }
-
-/** La place de la partie dans son plan : « 3e sur 7 ». */
-function paintRank() {
-  const ch = findCh(_menuChId);
-  if (!ch) return;
-  const list = _menuSsId ? ch.subsections : state.chapters;
-  const i = list.findIndex(x => x.id === (_menuSsId || ch.id));
-  document.getElementById('cmOrder').classList.toggle('hidden', list.length < 2);
-  setText('cmRank', `${i ? `${i + 1}e` : _menuSsId ? '1re' : '1er'} sur ${list.length}`);
-  document.getElementById('cmUp').disabled = i === 0;
-  document.getElementById('cmDown').disabled = i === list.length - 1;
-}
-
-/** Monter ou descendre d'un cran. La fenêtre reste ouverte : on touche autant de fois qu'il faut. */
-function chapterMenuMove(by) {
-  const ch = findCh(_menuChId);
-  if (!ch) return;
-  const list = _menuSsId ? ch.subsections : state.chapters;
-  const i = list.findIndex(x => x.id === (_menuSsId || ch.id));
-  if (i < 0 || !list[i + by]) return;
-  [list[i], list[i + by]] = [list[i + by], list[i]];
-  if (_menuSsId) partsMoved(ch);
-  _menuMoved = true;
-  saveDebounced();
-  render();
-  paintRank();
-  const btn = document.getElementById(by < 0 ? 'cmUp' : 'cmDown');
-  (btn.disabled ? document.getElementById(by < 0 ? 'cmDown' : 'cmUp') : btn).focus({ preventScroll: true });
-}
-
-/** Les sous-parties ont changé d'ordre au plan : l'éditeur proposera de déplacer aussi leurs passages. */
-function partsMoved(ch) { if (usesWriter()) ch.moved = true; }
+/** Les pages de cette partie sont-elles comptées d'après son texte, dans l'éditeur ? */
+const fromText = id => Plan.counted(state.chapters, state.writer, id);
 
 /** Une partie du plan se signale un instant : elle vient de bouger, ou on vient la chercher. */
 function flashPart(id) {
@@ -3275,66 +3352,108 @@ function flashPart(id) {
   void el.offsetWidth; // relance l'animation
   el.classList.add('flash');
 }
-document.getElementById('chapterMenuModal').addEventListener('modal-close', () => { if (_menuMoved) flashPart(_menuSsId || _menuChId); _menuMoved = false; });
 
-/** Ce qu'une suppression emporte, dit avant de la faire. Rien à perdre : elle se fait tout de suite (« Annuler » la rattrape). */
-function askDelete() {
-  const ch = findCh(_menuChId);
-  const ss = ch && _menuSsId ? ch.subsections.find(s => s.id === _menuSsId) : null;
-  if (!ch) return;
-  const part = ss || ch;
-  const pages = ss ? Number(ss.writtenPages) || 0 : chapterStats(ch).wP;
-  const text = writerOn() && state.writer.own[ch.id] === true;
-  if (pages < 0.05 && !text) { closeModal('chapterMenuModal'); if (ss) deleteSs(ch.id, ss.id); else deleteChapter(ch.id); return; }
-  const gone = pages < 0.05 ? '' : `${fmt1(pages)}\u00A0${pageWord(pages)} ne compter${pages >= 2 ? 'ont' : 'a'} plus dans votre total. `;
-  const next = ss && text ? heirOf(ch, ss) : null;
-  setText('cmTitle', typo(`Supprimer « ${trunc(part.title, 60)} » de votre plan ?`));
-  setText('cmSureD', typo(
-    next ? `Le texte écrit sous ce titre reste dans l'éditeur${pages < 0.05 ? '.' : ` : ses pages iront à « ${trunc(next.title, 40)} ».`}`
-      : text && !ss ? `${gone}Son texte n'est pas effacé : vous le retrouverez dans « Écrire », sous « Hors du plan ».`
-        : `${gone}Vos journées, elles, ne changent pas.`));
-  document.getElementById('cmMain').classList.add('hidden');
-  document.getElementById('cmSure').classList.remove('hidden');
-  document.getElementById('cmSureNo').focus({ preventScroll: true });
+/** Ce qu'une suppression emporte, à lire avant de la faire ; vide quand il n'y a rien à perdre (« Annuler » la rattrape). */
+function stakeOf(id) {
+  // La suppression se fait d'abord sur une copie : la phrase dit exactement ce qui se passera
+  const [chapters, writer] = JSON.parse(JSON.stringify([state.chapters, state.writer]));
+  const at = Plan.find(chapters, id);
+  if (!at) return '';
+  const pages = at.ss ? Number(at.ss.writtenPages) || 0 : chapterStats(at.ch).wP;
+  const text = Plan.counted(chapters, writer, id);
+  const { heir, lost } = Plan.remove(chapters, writer, id);
+  if (heir === at.ch || (lost < 0.05 && !text)) return '';           // la dernière sous-partie d'un chapitre lui rend tout
+  if (heir) return `Le texte écrit sous ce titre reste dans l'éditeur${pages < 0.05 ? '.' : ` : ses pages iront à « ${trunc(heir.title, 40)} ».`}`;
+  const gone = lost < 0.05 ? '' : `${fmt1(lost)}\u00A0${pageWord(lost)} ne compter${lost >= 2 ? 'ont' : 'a'} plus dans votre total. `;
+  return text ? `${gone}Son texte n'est pas effacé : vous le retrouverez dans « Écrire », sous « Hors du plan ».` : `${gone}Vos journées, elles, ne changent pas.`;
 }
 
-function chapterMenuDo(action) {
-  const id = _menuChId;
-  const ssId = _menuSsId;
-  if (action === 'delete') { askDelete(); return; }
-  closeModal('chapterMenuModal');
-  if (!id || !findCh(id)) return;
-  if (action === 'sure') { if (ssId) deleteSs(id, ssId); else deleteChapter(id); }
-  else if (action === 'write') openText(id, ssId || '');
-  else if (action === 'rename') {
-    const field = document.querySelector(ssId ? `#ss-${ssId} .editable` : `#ch-${id} > .chapter-header .editable`);
-    if (field) { field.focus(); field.select(); }
-  }
-  else if (action === 'remind') remindSupervisor(id);
-  else if (action === 'addss') {
-    _addOpen.add(id);
+/** Remet le plan comme il était, et lui seul : ce qui s'est noté depuis (le temps du chrono, une page écrite dans l'éditeur) reste au journal. */
+function restorePlan(snap, msg) {
+  const { chapters, writer } = JSON.parse(snap);
+  restoreSnapshot(JSON.stringify({ ...serializeState(), chapters, writer }), msg);
+}
+
+const planEdit = createPlanEdit({
+  chapters: () => state.chapters,
+  uid, likely: () => likelyPages(),
+  snapshot: () => snapshotState(),
+  restore: restorePlan,
+  changed(what) {
+    planMoved(what);
+    if (planBlank() === false) for (const ch of state.chapters) delete ch.auto;
+    saveDebounced();
+  },
+  rename: renamePart,
+  remove: removePart,
+  stake: stakeOf,
+  counted: id => fromText(id),
+  // Ce que demande un plan de tant de pages : le même calcul qu'au tableau de bord
+  load(total) {
+    const fc = forecast(state, { total, written: totals().written }, todayKey());
+    return { dated: !!state.deadline, perDay: fc.perWritingDay || 0, perWeek: fc.perWeek || 0 };
+  },
+  pace: (was, now) => paceShift(was, now, state.writingDays.length, fmt1),
+  due: dueOf,
+  openText(id) { const at = Plan.find(state.chapters, id); if (at) openText(at.ch.id, at.ss ? id : ''); },
+  review: id => ({ label: 'Relecture', now: (findCh(id) || {}).review || '', all: [['sent', W().reader.sentTo], ['revise', 'À corriger'], ['ok', 'Validé']] }),
+  setReview: (id, v) => markReview(id, v),
+  remind: id => remindSupervisor(id),
+  readPlan: text => planToChapters(parsePlanText(text), 0),
+  isDocument: looksLikeDocument,
+  readDocument: importPasted,
+  templates: () => openTemplateModal(),
+  notice: () => planNotice(),
+  closed(changed, { said, seen, snap }) {
+    if (!changed) return;
+    saveNow();
     render();
-    const input = document.querySelector(`#ch-${id} .add-row.sub .add-input`);
-    if (input) input.focus();
-  } else setChapterReview(id, action === 'clear' ? '' : action);
+    if (said) toast(said, '', { undo: true, duration: 12000, action: { label: 'Annuler', fn: () => restorePlan(snap, 'Votre plan est revenu comme avant.') } });
+    else if (seen) flashPart(seen);
+  },
+  ui: { esc, fmtInt, fmt1, typo, icon, toast, openModal, closeModal, calm: () => calmMotion() },
+});
+/** Pour quand finir ce chapitre, si l'on veut tenir sa date ; '' pour une sous-partie, un chapitre fini, ou sans date. */
+function dueOf(id) {
+  if (!state.deadline || !findCh(id)) return '';
+  const k = currentSchedule(forecast(state, totals(), todayKey()))[id];
+  return k ? `À finir d'ici le ${formatDateFr(k)} pour ${W().dl.keep}.` : '';
+}
+/** Ouvre « Modifier mon plan », sur une partie si on la désigne. */
+function openPlanEdit(id = '') {
+  if (!requireReady()) return;
+  if (planBlank()) { render(); return; }
+  planEdit.open({ id });
 }
 
-function setChapterReview(id, val) {
+/** Un plan qui suit un document : l'ordre et les titres se changent plutôt là-bas. */
+function planNotice() {
+  const f = Object.values(state.docFiles).find(x => x.name);
+  if (!f || usesWriter()) return '';
+  return `Vos pages viennent de « ${trunc(f.name, 40)} » : elles continueront d'être suivies, même si vous déplacez ou renommez une partie ici.`;
+}
+
+/** Donne un autre titre à une partie. Son texte, dans l'éditeur, suivra à son ouverture. */
+function renamePart(id, title) {
+  const at = Plan.find(state.chapters, id);
+  if (!at) return { ok: false };
+  const old = (at.ss || at.ch).title;
+  const r = Plan.rename(state.chapters, id, title);
+  if (r.ok && at.ss && usesWriter()) {
+    if (!at.ss.was) at.ss.was = old;
+    if (at.ss.was === at.ss.title) delete at.ss.was;
+  }
+  return r;
+}
+
+/** Pose ou retire le statut de relecture d'un chapitre ; la date dit depuis quand on attend. */
+function markReview(id, val) {
   const ch = findCh(id);
   if (!ch) return;
-  if (!REVIEW_LABELS[val]) {
-    delete ch.review;
-    delete ch.reviewDate;
-  } else {
-    if (ch.review !== val) ch.reviewDate = todayKey();
-    ch.review = val;
-  }
-  saveNow();
-  _refreshChCard(ch);
-  updateDashboard();
-  if (val === 'ok') toast('Chapitre validé. Encadrez ce moment.', 'success');
-  else if (val === 'sent') toast('Chapitre envoyé. Le compteur d\'attente est lancé.', '');
-  else if (val === 'revise') toast('Retours reçus. « À retravailler » veut dire que vous êtes sur la bonne voie.', '');
+  if (!REVIEW_LABELS[val]) { delete ch.review; delete ch.reviewDate; return; }
+  if (ch.review !== val) ch.reviewDate = todayKey();
+  ch.review = val;
+  toast({ ok: 'Chapitre validé. Encadrez ce moment.', sent: 'Chapitre envoyé. Le compteur d\'attente est lancé.', revise: 'Retours reçus. « À corriger » veut dire que vous êtes sur la bonne voie.' }[val], val === 'ok' ? 'success' : '', { key: 'pe' });
 }
 
 function remindSupervisor(id) {
@@ -3354,16 +3473,20 @@ function remindSupervisor(id) {
 /* ============================================================
    SOUS-PARTIES
 ============================================================ */
+/** Une sous-partie de plus découpe son chapitre : elle prend ses pages prévues sur celles qui y restent à écrire, et le total ne bouge pas. */
 function addSsInline(chId, input) {
   if (!requireReady() || !input) return;
   const ch = findCh(chId);
   if (!ch) return;
   const title = input.value.trim();
   if (!title) { input.focus(); return; }
+  const snap = snapshotState();
+  const was = totals().total, goal = chapterStats(ch).tP;
   const first = ch.subsections.length === 0;
   const ss = { id: uid(), title: title.slice(0, 300), targetPages: 0, writtenPages: 0, autoT: true };
-  if (first) ss.writtenPages = ch.writtenPages || 0; // elle reprend les pages déjà notées sur le chapitre
+  if (first) ss.writtenPages = ch.writtenPages || 0; // elle reprend les pages déjà notées sur le chapitre, et son texte
   ch.subsections.push(ss);
+  planMoved(first ? { moves: [{ id: ss.id, from: ch.id, was: ss.title, lead: true }], pass: [[ch.id, ss.id]] } : { moves: [{ id: ss.id, from: '' }] });
   // Tant qu'aucun objectif n'a été retouché, l'objectif du chapitre est partagé à parts égales
   if (ch.subsections.every(s => s.autoT)) {
     const budget = ch.targetPages > 0 ? ch.targetPages : 10 * ch.subsections.length;
@@ -3372,70 +3495,36 @@ function addSsInline(chId, input) {
   } else {
     ss.targetPages = avgTarget(ch.subsections.slice(0, -1).map(s => s.targetPages), 10);
   }
+  if (goal > 0) Plan.fitTotal([ch], goal, [ss.id]);
   ch.expanded = true;
   _addOpen.delete(chId);
   saveNow();
   render();
   const next = document.querySelector(`#ch-${chId} .add-row.sub .add-input`);
   if (next) next.focus();
+  if (totals().total > was) planGrew(`« ${trunc(ss.title, 40)} » ajoutée.`, was, snap);      // un chapitre déjà tout écrit : la suite fait des pages de plus
 }
 
-/** Celle qui hérite du texte d'une sous-partie retirée du plan : la précédente, sinon la suivante (comme le fera l'éditeur). */
-function heirOf(ch, ss) {
-  const i = ch.subsections.indexOf(ss);
-  return ch.subsections[i - 1] || ch.subsections[i + 1] || null;
-}
-
-function deleteSs(chId, ssId) {
-  const ch = findCh(chId);
-  if (!ch) return;
-  const ss = ch.subsections.find(s => s.id === ssId);
-  if (!ss) return;
-  const snap = snapshotState();
-  // Écrite dans l'éditeur : son texte y reste, et ses pages passent à la voisine
-  const next = writerOn() && state.writer.own[ch.id] === true ? heirOf(ch, ss) : null;
-  if (next) next.writtenPages = tenth((next.writtenPages || 0) + Math.max(0, (ss.writtenPages || 0) - (state.writer.off[ss.id] || 0)));
-  ch.subsections = ch.subsections.filter(s => s.id !== ssId);
-  if (!ch.subsections.length) {
-    // Dernière sous-partie retirée : le chapitre redevient une seule partie et garde ses chiffres
-    ch.writtenPages = ss.writtenPages || 0;
-    ch.targetPages = Math.max(ch.targetPages || 0, ss.targetPages || 0);
-  }
-  saveNow();
-  render();
-  saidDeleted(ss.title, snap, 'Sous-partie rétablie');
-}
-
-function updateSsTitle(chId, ssId, val) {
-  const ch = findCh(chId);
-  if (!ch) return;
-  const ss = ch.subsections.find(s => s.id === ssId);
-  const title = val.trim().slice(0, 300);
-  if (!ss || !title || title === ss.title) return;
-  if (usesWriter() && !ss.was) ss.was = ss.title;      // son texte porte encore l'ancien nom : il suivra à son ouverture
-  ss.title = title;
-  if (ss.was === title) delete ss.was;
-  saveNow();
-  renderPrimary();
-}
+function updateSsTitle(chId, ssId, val) { updateChTitle(ssId, val); }
 
 /* Le texte et le plan se répondent (write.js) : un titre changé dans l'un l'est dans l'autre. */
-/** Un titre changé dans le texte : le plan suit. */
-function writerRenameSub(chId, ssId, title) {
-  const f = _findSs(chId, ssId);
+/** Un titre changé dans le texte : le plan suit, où que soit rangée cette partie (son passage est peut-être encore dans le texte d'avant). */
+function writerRenameSub(id, title) {
+  const at = Plan.find(state.chapters, id);
   const t = String(title || '').trim().slice(0, 300);
-  if (!f || !t) return;
-  delete f.ss.was;
-  if (f.ss.title === t) return;
-  f.ss.title = t;
+  if (!at || !t) return;
+  const x = at.ss || at.ch;
+  delete x.was;
+  if (x.title === t) return;
+  x.title = t;
   saveDebounced();
   writerRenderSoon();
 }
-/** Le texte porte maintenant les titres du plan. */
-function writerTitlesMet(chId) {
-  const ch = findCh(chId);
-  if (!ch || !ch.subsections.some(s => s.was)) return;
-  for (const s of ch.subsections) delete s.was;
+/** Le texte porte maintenant les titres que le plan donne à ces parties. */
+function writerTitlesMet(ids) {
+  const met = ids.map(id => (Plan.find(state.chapters, id) || {}).ss).filter(s => s && s.was);
+  if (!met.length) return;
+  for (const s of met) delete s.was;
   saveDebounced();
 }
 /** Le texte a suivi l'ordre du plan, ou la personne a préféré le laisser tel quel. */
@@ -3458,20 +3547,19 @@ function _findSs(chId, ssId) {
   return ss ? { ch, ss } : null;
 }
 
-/** Applique une variation de pages à une partie et met à jour l'écran sans tout redessiner. */
 /**
  * Une partie comptée d'après son texte (éditeur) : ce qu'on y ajoute ou retire à la main compte comme des pages écrites
  * ailleurs, qui s'ajoutent au texte. Sans cela, le prochain passage du suivi effacerait la saisie.
  */
 function noteManualPages(leaf, delta) {
-  if (!delta || !writerOn() || state.writer.own[leaf.ch.id] !== true) return;
+  if (!delta || !fromText(leaf.id)) return;
   const off = state.writer.off;
   const v = tenth((off[leaf.id] || 0) + delta);
   off[leaf.id] = Math.max(0, v);       // zéro plutôt qu'effacer : l'enregistrement en fusion garderait l'ancienne valeur dans le compte
 }
 /** Le plancher d'une partie comptée d'après son texte : on ne descend pas sous les pages du texte (pour en retirer, on coupe dans le texte). */
 function leafFloor(leaf) {
-  if (!writerOn() || state.writer.own[leaf.ch.id] !== true) return 0;
+  if (!fromText(leaf.id)) return 0;
   const obj = leaf.ss || leaf.ch;
   return Math.max(0, tenth((obj.writtenPages || 0) - (state.writer.off[leaf.id] || 0)));
 }
@@ -3483,16 +3571,37 @@ const pagesTyped = raw => Math.max(0, tenth(parseFloat(String(raw).replace(',', 
 /** Dans « J'ai écrit », « −1 » se comprend : une page à retirer. */
 const pagesSigned = raw => { const s = String(raw).trim(); return /^[-−–]/.test(s) ? -pagesTyped(s.slice(1)) || 0 : pagesTyped(s); };
 
-function applyDelta(leaf, delta, count) {
+/** Les pages du plan viennent-elles d'un texte (éditeur, document suivi) ? Sinon, elles sont notées à la main. */
+const tracksText = () => writerOn() || hasDocFiles();
+const leafById = id => leafSections().find(l => l.id === id) || null;
+
+/** Ce qu'une journée peut rendre pour cette partie : ce qu'on y a noté, et ce dont on ignore la partie quand tout se note à la main. */
+const heldOn = (day, id) => tenth((partsOn(state, day).find(x => x.s === id) || { p: 0 }).p + (tracksText() ? 0 : looseOn(state, day)));
+
+/**
+ * Des pages ajoutées ou retirées à la main, portées à une journée. Retirées, on ne reprend à ce jour que ce qu'il avait
+ * reçu pour cette partie : le reste date d'un autre jour, ou d'avant le suivi, et aucune journée ne change sans qu'on
+ * l'ait demandé. Renvoie ce que la journée a pris (moins que zéro : ce qu'elle a rendu).
+ */
+function noteDay(leafId, diff, day = todayKey()) {
+  const took = diff > 0 ? diff : -Math.min(-diff, heldOn(day, leafId));
+  if (!took) return 0;
+  addActivity(took, day);
+  notePart(state, day, leafId, took, day === todayKey() ? nowHHMM() : '');
+  return took;
+}
+
+/** Une variation de pages dans une partie, à l'écran sans tout redessiner. Renvoie { d: la variation, took: ce que la journée a pris }. */
+function applyDelta(leaf, delta, count, day = todayKey()) {
   const obj  = leaf.ss || leaf.ch;
   const old  = obj.writtenPages || 0;
   const floor = leafFloor(leaf);
   const next = tenth(Math.max(floor, old + delta));
-  if (next === old) { if (delta < 0 && floor > 0) floorToast(floor); return 0; }
+  if (next === old) { if (delta < 0 && floor > 0) floorToast(floor); return { d: 0, took: 0 }; }
   obj.writtenPages = next;
   noteManualPages(leaf, next - old);
-  if (count) addActivity(next - old);
-  setCurrentLeaf(leaf.id);
+  const took = count ? noteDay(leaf.id, tenth(next - old), day) : 0;
+  if (next > old) setCurrentLeaf(leaf.id);          // corriger une vieille partie ne change pas celle que l'on écrit
   const input = document.getElementById('win-' + leaf.id);
   if (input && document.activeElement !== input) { input.value = pagesField(next); fitNum(input); }
   if (leaf.ss) _refreshSsBar(leaf.ss);
@@ -3500,16 +3609,43 @@ function applyDelta(leaf, delta, count) {
   saveDebounced();
   updateDashboard();
   if (count) checkDailyGoal();
-  return next - old;
+  return { d: tenth(next - old), took };
 }
 
 /** Boutons − / + d'une partie du plan. */
 function stepPages(leafId, delta) {
   if (!requireReady()) return;
-  const leaf = leafSections().find(l => l.id === leafId);
-  const d = leaf ? applyDelta(leaf, delta, !inSetup()) : 0;
-  // Retirer une page ici la retire aussi de la journée : on le dit, pour que personne n'aille la retirer une seconde fois
-  if (d < 0 && !inSetup()) toast(`−${fmt1(-d)} ${pageWord(-d)} · ${trunc(leafTitle(leaf), 28)} (aujourd'hui : ${fmt1(Math.max(0, writtenOn(state, todayKey())))} p.)`, 'success', { key: 'quick' });
+  const leaf = leafById(leafId);
+  const { d, took } = leaf ? applyDelta(leaf, delta, !inSetup()) : { d: 0, took: 0 };
+  if (d < 0 && !inSetup()) saidLess(leaf, -d, tenth(-d + took));
+}
+
+/** Les mêmes sur un chapitre découpé : sa sous-partie en cours, ou pour retirer, la dernière qui a une page à rendre. Le message la nomme. */
+function stepChapter(chId, delta) {
+  if (!requireReady()) return;
+  const leaves = leafSections().filter(l => l.ch.id === chId);
+  const own = atWork(leaves);
+  if (delta > 0) { addPage(own || leaves[leaves.length - 1], delta); return; }
+  const has = l => leafPages(l) - leafFloor(l) >= 0.05;
+  const from = own && has(own) ? own : leaves.filter(has).pop() || leaves.filter(l => leafPages(l) > 0).pop();
+  if (from) stepPages(from.id, delta);
+  else toast('Ce chapitre n\'a pas encore de page à retirer.', '', { key: 'quick' });
+}
+
+let _less = null;   // { id, n, at } : des « − » de suite sur une partie, et les pages qu'aucune journée n'a rendues
+/** Des pages retirées du plan : le message dit ce que deviennent les journées, et permet d'en corriger une. */
+function saidLess(leaf, n, rest) {
+  const name = `« ${trunc(leafTitle(leaf), 28)} »`;
+  if (rest < 0.05) {
+    _less = null;
+    toast(`−${fmt1(n)} ${pageWord(n)} · ${trunc(leafTitle(leaf), 28)} (aujourd'hui : ${fmt1(Math.max(0, writtenOn(state, todayKey())))} p.)`, 'success', { key: 'quick' });
+    return;
+  }
+  const again = _less && _less.id === leaf.id && Date.now() - _less.at < 9000 ? _less.n : 0;
+  _less = { id: leaf.id, n: tenth(again + rest), at: Date.now() };
+  toast(`${name} : ${fmt1(leafPages(leaf))} ${pageWord(leafPages(leaf))}. Vos journées ne changent pas.`, 'success', {
+    key: 'quick', action: lessDays(leaf.id, _less.n).length ? { label: 'Corriger un jour', fn() { const all = _less ? _less.n : rest; _less = null; askLess(leaf.id, all); } } : null,
+  });
 }
 
 /** « +1 page » : un geste, sur la partie en cours. */
@@ -3517,127 +3653,221 @@ function quickAdd(delta = 1) {
   if (!requireReady()) return;
   const leaf = currentLeaf();
   if (!leaf) { toast('Créez d\'abord votre plan.', 'warn'); return; }
-  const d = applyDelta(leaf, delta, true);
+  addPage(leaf, delta, true);
+}
+/** Une page de plus dans cette partie : le message dit laquelle, et de quoi l'enlever. */
+function addPage(leaf, delta, count = !inSetup()) {
+  const { d } = applyDelta(leaf, delta, count);
   if (!d) return;
-  const day = writtenOn(state, todayKey());
+  const on = todayKey();                      // « Annuler » peut venir après minuit : la page quitte le jour où elle est entrée
   const leafId = leaf.id;
-  const bravo = takeCheer();
-  toast(`${d > 0 ? '+' : '−'}${fmt1(Math.abs(d))} ${pageWord(Math.abs(d))} · ${trunc(leafTitle(leaf), 28)}${bravo ? '. ' + bravo : ` (aujourd'hui : ${fmt1(day)} p.)`}`, 'success', {
+  const bravo = count ? takeCheer() : '';
+  const day = count ? ` (aujourd'hui : ${fmt1(writtenOn(state, on))} p.)` : '';
+  toast(`+${fmt1(d)} ${pageWord(d)} · ${trunc(leafTitle(leaf), 28)}${bravo ? '. ' + bravo : day}`, 'success', {
     key: 'quick',
-    action: d > 0 ? { label: 'Annuler', fn: () => {
-      const l = leafSections().find(x => x.id === leafId);
-      if (l && applyDelta(l, -d, true)) toast('Page retirée.', '', { key: 'quick' });
-    } } : null,
+    action: { label: 'Annuler', fn: () => {
+      const l = leafById(leafId);
+      if (l && applyDelta(l, -d, count, on).d) toast('Page retirée.', '', { key: 'quick' });
+    } },
   });
 }
 
-function updateWritten(chId, ssId, rawVal) {
-  const found = _findSs(chId, ssId);
-  if (!found) return;
-  const old = found.ss.writtenPages || 0;
-  const floor = leafFloor({ id: ssId, ch: found.ch, ss: found.ss });
+/**
+ * Un nombre de pages tapé dans le plan. Il change à chaque frappe (« 1 », puis « 12 ») : la journée suit l'écart avec ce
+ * que la partie comptait avant la saisie, jamais la somme des étapes.
+ */
+let _typing = null;   // { id, day, v: pages avant, held: ce que la journée peut rendre, gave: ce qu'elle a déjà pris }
+function startTyping(leaf) {
+  _typing = { id: leaf.id, day: todayKey(), v: leafPages(leaf), held: heldOn(todayKey(), leaf.id), gave: 0 };
+}
+function typePages(leaf, rawVal) {
+  const obj = leaf.ss || leaf.ch;
+  const old = obj.writtenPages || 0;
+  const floor = leafFloor(leaf);
   if (pagesTyped(rawVal) < floor) floorToast(floor);
-  found.ss.writtenPages = Math.max(floor, pagesTyped(rawVal));
-  noteManualPages({ id: ssId, ch: found.ch }, found.ss.writtenPages - old);
+  if (!_typing || _typing.id !== leaf.id || _typing.day !== todayKey()) startTyping(leaf);
+  obj.writtenPages = Math.max(floor, pagesTyped(rawVal));
+  noteManualPages(leaf, obj.writtenPages - old);
+  const t = _typing;
+  const net = tenth(obj.writtenPages - t.v);
   const count = !inSetup();
-  if (count) addActivity(found.ss.writtenPages - old);
-  setCurrentLeaf(ssId);
-  _refreshSsBar(found.ss);
-  _refreshChCard(found.ch);
-  saveDebounced(); // debounced — user may still be typing
+  if (count) {
+    const take = net >= 0 ? net : -Math.min(-net, t.held);
+    const diff = tenth(take - t.gave);
+    addActivity(diff, t.day);
+    notePart(state, t.day, leaf.id, diff, nowHHMM());
+    t.gave = take;
+  }
+  if (net > 0) setCurrentLeaf(leaf.id);
+  if (leaf.ss) _refreshSsBar(leaf.ss);
+  _refreshChCard(leaf.ch);
+  saveDebounced();                 // la personne tape peut-être encore
   updateDashboard();
   if (count) checkDailyGoal();
+}
+
+function updateWritten(chId, ssId, rawVal) {
+  const f = _findSs(chId, ssId);
+  if (f) typePages({ id: ssId, ch: f.ch, ss: f.ss }, rawVal);
 }
 
 /**
  * Une saisie finie dans le plan, quand elle ne peut pas être le seul travail du jour :
  *   · bien plus de pages que l'objectif du jour : écrites aujourd'hui, ou avant ?
- *   · plus de pages retirées que la journée n'en compte : coupées dans le texte, ou une erreur de saisie à corriger ?
- * Fermer la question garde la première réponse.
+ *   · plus de pages retirées que la journée n'en avait reçu : coupées, ou l'erreur d'un autre jour ?
  */
-let _pagesAsk = null;   // { add } ou { cut }, et la partie
 function pagesDone(leafId) {
-  const was = _pagesBefore;
-  _pagesBefore = null;
-  const leaf = leafSections().find(l => l.id === leafId);
-  if (!leaf || !was || was.id !== leafId || was.day !== todayKey() || inSetup()) return;
-  const added = tenth(((leaf.ss || leaf.ch).writtenPages || 0) - was.v);
-  const over = tenth(-writtenOn(state, todayKey()));
-  if (added >= Math.max(5, 3 * ((_lastForecast && _lastForecast.dailyGoal) || 1))) {
-    _pagesAsk = { add: added, leafId };
-    askPages(`Quand avez-vous écrit ces ${fmt1(added)}\u00A0${pageWord(added)} ?`, 'Aujourd\'hui', 'Avant');
-  } else if (added <= -2 && over > 0) {
-    _pagesAsk = { cut: Math.min(-added, over), leafId };
-    askPages(`${fmt1(-added)}\u00A0${pageWord(-added)} de moins : que s'est-il passé ?`, 'Je les ai coupées', 'Je corrige une erreur');
+  const t = _typing;
+  _typing = null;
+  const leaf = leafById(leafId);
+  if (!leaf || !t || t.id !== leafId || t.day !== todayKey() || inSetup()) return;
+  const net = tenth(leafPages(leaf) - t.v);
+  if (net >= Math.max(5, 3 * ((_lastForecast && _lastForecast.dailyGoal) || 1))) askMore(leafId, net);
+  else if (net < 0) {
+    const rest = tenth(-net + t.gave);
+    if (rest >= 2) askLess(leafId, rest);
+    else saidLess(leaf, -net, rest);
   }
 }
-function askPages(title, first, second) {
+
+/** Une question, ses réponses en boutons : [{ label, sub, fn }]. fn renvoie ce qu'il faut dire ensuite. Fermée sans répondre, rien ne change. */
+let _answers = [];
+function askPages(title, answers) {
+  _answers = answers;
   setText('whenTitle', typo(title));
-  setText('whenA', first);
-  setText('whenB', second);
+  setHTML('whenActs', answers.map((a, i) => `<button type="button" class="btn btn-neutral btn-block" onclick="pagesAnswer(${i})"><span>${esc(typo(a.label))}${a.sub ? `<small>${esc(typo(a.sub))}</small>` : ''}</span></button>`).join(''));
   openModal('whenModal');
 }
-/** Réponse à la question ; sans réponse (fenêtre fermée), c'est la première. */
-function pagesAnswer(second) {
-  const ask = _pagesAsk;
-  _pagesAsk = null;
+function pagesAnswer(i) {
+  const a = _answers[i];
+  _answers = [];
   closeModal('whenModal');
-  if (!ask || (ask.add && !second)) return;
-  if (ask.add) {
-    addActivity(-ask.add);
-    toast(`${fmt1(ask.add)}\u00A0${pageWord(ask.add)} dans votre plan, sans compter pour aujourd'hui.`, 'success');
-  } else if (second) {
-    // L'erreur vient d'un jour passé, le dernier qui compte assez de pages pour la contenir (d'abord sur cette partie).
-    // Aucun ? Ces pages dataient d'avant le suivi : aucune journée n'a à changer.
-    const days = Array.from({ length: 60 }, (_, i) => addDays(todayKey(), -1 - i)).filter(k => writtenOn(state, k) >= ask.cut - 0.05);
-    const day = days.find(k => (state.journal[k] || []).some(e => e && !e.k && e.s === ask.leafId && e.p >= ask.cut)) || days[0];
-    addActivity(ask.cut);
-    if (day) {
-      addActivity(-ask.cut, day);
-      fixEntry(day, ask.leafId, -ask.cut);
-    }
-    toast(day ? `C'est corrigé : le ${fmtDateShort(day)} compte maintenant ${fmt1(Math.max(0, writtenOn(state, day)))}\u00A0${pageWord(Math.max(0, writtenOn(state, day)))}.`
-      : 'C\'est corrigé. Vos journées ne changent pas.', 'success');
-  } else addWork('cuts', ask.cut);
+  if (!a || !a.fn) return;
+  const say = a.fn();
   saveNow();
   render();
+  if (say) say();                  // après l'enregistrement, qui périme les « Annuler » précédents
 }
-/** La dernière saisie de ce jour-là sur cette partie suit la correction (elle affiche son nombre de pages dans le journal). */
-function fixEntry(day, leafId, diff) {
-  const list = state.journal[day] || [];
-  const i = list.map(e => !!e && !e.k && e.p > 0 && e.p + diff >= 0 && (!leafId || e.s === leafId)).lastIndexOf(true);
-  if (i < 0) return null;
-  state.journal[day] = list.map((e, j) => (j === i ? { ...e, p: tenth(e.p + diff) } : e));
-  return list[i].s;
+
+function askMore(leafId, n) {
+  askPages(`Quand avez-vous écrit ces ${fmt1(n)}\u00A0${pageWord(n)} ?`, [
+    { label: 'Aujourd\'hui' },
+    { label: 'Avant', fn() {
+      noteDay(leafId, -n);
+      return () => toast(`${fmt1(n)}\u00A0${pageWord(n)} dans votre plan, sans compter pour aujourd'hui.`, 'success');
+    } },
+  ]);
 }
+
 /**
- * La partie du plan d'où viennent les pages d'un jour : la dernière que le journal y a notée ; aujourd'hui, la dernière touchée.
- * null quand on ne sait pas, ou quand ses pages suivent un texte ou un document (elles ne se corrigent pas à la main).
+ * Les jours d'où peuvent venir n pages notées par erreur, trois au plus : ceux où cette partie en a reçu au moins autant, puis
+ * ceux dont la partie n'est pas connue. Aucun n'en a autant : les derniers jours de cette partie.
  */
-function fixAim(day) {
-  const noted = [...(state.journal[day] || [])].reverse().find(e => e && !e.k && e.p > 0 && e.s);
-  const id = noted ? noted.s : day === todayKey() && !hasAutoDocs() && (currentLeaf() || {}).id;
-  const leaf = id ? leafSections().find(l => l.id === id) : null;
-  return leaf && ((leaf.ss || leaf.ch).writtenPages || 0) > leafFloor(leaf) ? leaf : null;
+function lessDays(leafId, n, max = 3) {
+  const today = todayKey();
+  const mine = notedDays(state, leafId, today);
+  const out = mine.filter(x => x.p >= n - 0.05).slice(0, max);
+  for (let i = 1; !tracksText() && out.length < max && i <= 30; i++) {
+    const day = addDays(today, -i);
+    const p = looseOn(state, day);
+    if (p >= Math.max(0.05, n - 0.05) && !out.some(x => x.day === day)) out.push({ day, p });
+  }
+  return out.length ? out : mine.slice(0, max);
 }
-/** Depuis « Défis » : le nombre de pages d'un jour, corrigé. plan : la partie d'où elles viennent est corrigée d'autant. */
-function fixDay(day, value, plan) {
+const theDay = day => (day === addDays(todayKey(), -1) ? 'd\'hier' : `du ${frDate(day, { weekday: 'long', day: 'numeric', month: 'long' })}`);
+
+/** Des pages en moins qu'aujourd'hui n'avait pas ajoutées : d'où viennent-elles ? La personne le dit, le Journal ne devine pas. */
+function askLess(leafId, n) {
+  const leaf = leafById(leafId);
+  if (!leaf) return;
+  askPages(`${fmt1(n)}\u00A0${pageWord(n)} de moins : que s'est-il passé ?`, [
+    ...lessDays(leafId, n).map(({ day, p }) => ({
+      label: `C'était une erreur ${theDay(day)}`, sub: `${fmt1(p)} ${pageWord(p)} notée${p >= 2 ? 's' : ''} ce jour-là`,
+      fn() {
+        const snap = snapshotState();
+        const was = Math.max(0, writtenOn(state, day));
+        noteDay(leafId, -n, day);
+        fitParts(state, day);
+        return () => toast(`${daySaid(day, was)}.`, 'success', { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Journée remise') } });
+      },
+    })),
+    { label: plural(n, 'Je l\'ai coupée aujourd\'hui', 'Je les ai coupées aujourd\'hui'), fn() { addActivity(-n); addWork('cuts', n); } },
+    { label: 'Une erreur plus ancienne', sub: 'Vos journées ne changent pas' },
+  ]);
+}
+
+/** « Hier passe de 3 à 1 page » */
+const daySaid = (day, was) => {
+  const now = Math.max(0, writtenOn(state, day));
+  const name = day === todayKey() ? 'Aujourd\'hui' : day === addDays(todayKey(), -1) ? 'Hier' : capFirst(frDate(day, { weekday: 'long', day: 'numeric', month: 'long' }));
+  return `${name} passe de ${fmt1(was)} à ${fmt1(now)}\u00A0${pageWord(now)}`;
+};
+
+/**
+ * Les parties que la correction d'un jour peut changer : toutes, quand les pages se notent à la main. Quand le plan suit un
+ * texte ou un document, seulement celles que l'on a notées à la main ce jour-là : le reste, lui seul le change.
+ */
+function fixLeaves(day) {
+  const noted = new Set(partsOn(state, day).map(x => x.s));
+  return leafSections().filter(l => !tracksText() || (noted.has(l.id) && leafPages(l) > leafFloor(l)));
+}
+/** La partie d'où viennent sans doute les pages d'un jour : la dernière qu'on y a notée, sinon celle que vise « +1 page ». */
+function fixAim(day) {
+  const open = fixLeaves(day).filter(l => leafPages(l) > 0);
+  const last = partsOn(state, day).map(x => open.find(l => l.id === x.s)).find(Boolean);
+  const cur = last || tracksText() ? null : currentLeaf();
+  return last || (cur && open.some(l => l.id === cur.id) ? cur : null);
+}
+
+/** Ce que la correction d'un jour va faire, dit avant : le plan suit d'un même geste, ou l'on sait pourquoi il ne suit pas. */
+function fixSaid(day, value, leafId) {
   const diff = tenth(value - Math.max(0, writtenOn(state, day)));
+  const leaf = leafId ? leafById(leafId) : null;
+  if (!leaf) return tracksText() && !fixLeaves(day).length ? `Votre plan suit votre ${writerOn() ? 'texte' : 'document'} : il ne change pas.` : 'Votre plan ne change pas.';
+  if (!diff) return '';
+  const was = leafPages(leaf);
+  const next = Math.max(leafFloor(leaf), tenth(was + diff));
+  const all = writtenPages();
+  return `« ${trunc(leafTitle(leaf), 42)} » passera de ${fmt1(was)} à ${fmt1(next)} ${pageWord(next)}${leafSections().length > 1 ? `, et le total de ${fmt1(all)} à ${fmt1(tenth(all + next - was))}` : ''}.`;
+}
+
+/** Un jour corrigé depuis l'agenda : la journée, la semaine, la partie et le total suivent d'un même geste. */
+function fixDay(day, value, leafId) {
+  const was = Math.max(0, writtenOn(state, day));
+  const diff = tenth(value - was);
   if (!diff) return;
   const snap = snapshotState();
-  const leaf = plan ? fixAim(day) : null;
+  const leaf = leafId ? fixLeaves(day).find(l => l.id === leafId) : null;
+  let said = '';
   addActivity(diff, day);
-  fixEntry(day, leaf ? leaf.id : null, diff);
   if (leaf) {
+    notePart(state, day, leaf.id, diff);
     const obj = leaf.ss || leaf.ch;
-    const was = obj.writtenPages || 0;
-    obj.writtenPages = Math.max(leafFloor(leaf), tenth(was + diff));
-    noteManualPages(leaf, obj.writtenPages - was);
+    const old = obj.writtenPages || 0;
+    obj.writtenPages = Math.max(leafFloor(leaf), tenth(old + diff));
+    noteManualPages(leaf, obj.writtenPages - old);
+    said = `, « ${trunc(leafTitle(leaf), 28)} » de ${fmt1(old)} à ${fmt1(obj.writtenPages)}`;
   }
+  fitParts(state, day);
   saveNow();
   render();
-  toast(leaf ? `Journée corrigée, et « ${trunc(leafTitle(leaf), 28)} » aussi.` : 'Journée corrigée. Les pages de votre plan ne changent pas.', 'success',
+  toast(`${daySaid(day, was)}${said}.${leaf ? '' : ' Votre plan ne change pas.'}`, 'success',
     { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Correction annulée') } });
+}
+
+/** Ces pages sont d'un autre jour : elles y passent, sans rien changer au plan ni au total. */
+function moveDay(from, to) {
+  if (!isDayKey(to) || to > todayKey() || to === from) return false;
+  const snap = snapshotState();
+  if (!movePages(state, from, to)) return false;
+  trackFrom(to);
+  for (const e of state.syncLog) if (e.d === from) e.d = to;      // l'historique des synchros dit le même jour
+  saveNow();
+  render();
+  const n = Math.max(0, writtenOn(state, to));
+  toast(`${relDay(to)} : ${fmt1(n)}\u00A0${pageWord(n)}. ${relDay(from) === 'Aujourd\'hui' ? 'Aujourd\'hui repart de zéro' : 'Votre plan ne change pas'}.`, 'success',
+    { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Pages remises à leur jour') } });
+  return true;
 }
 
 function updateTarget(chId, ssId, rawVal) {
@@ -3653,19 +3883,7 @@ function updateTarget(chId, ssId, rawVal) {
 
 function updateChWritten(chId, rawVal) {
   const ch = findCh(chId);
-  if (!ch || ch.subsections.length > 0) return;
-  const old = ch.writtenPages || 0;
-  const floor = leafFloor({ id: chId, ch, ss: null });
-  if (pagesTyped(rawVal) < floor) floorToast(floor);
-  ch.writtenPages = Math.max(floor, pagesTyped(rawVal));
-  noteManualPages({ id: chId, ch }, ch.writtenPages - old);
-  const count = !inSetup();
-  if (count) addActivity(ch.writtenPages - old);
-  setCurrentLeaf(chId);
-  _refreshChCard(ch);
-  saveDebounced();
-  updateDashboard();
-  if (count) checkDailyGoal();
+  if (ch && !ch.subsections.length) typePages({ id: chId, ch, ss: null }, rawVal);
 }
 
 function updateChTarget(chId, rawVal) {
@@ -3709,15 +3927,15 @@ function _refreshChCard(ch) {
 ============================================================ */
 const _modalReturn = {}; // l'élément qui avait le focus avant l'ouverture de chaque fenêtre
 
-/** Ouvre une fenêtre : le clavier (et les lecteurs d'écran) y entrent aussitôt. */
 /** Une nouvelle que l'on n'a pas demandée a été vue : elle ne suit pas dans la page ou la fenêtre d'après. */
 const dropNews = () => document.querySelectorAll('#toastBox .toast[data-news]').forEach(t => t.remove());
 
+/** Ouvre une fenêtre : le clavier (et les lecteurs d'écran) y entrent aussitôt. */
 function openModal(id) {
   dropNews();
   const m = document.getElementById(id);
   const _modalFresh = m.classList.contains('hidden');
-  if (_modalFresh) _modalReturn[id] = document.activeElement;
+  if (_modalFresh) _modalReturn[id] = placeOf(document.activeElement);
   m.classList.remove('hidden');
   const box = m.querySelector('.modal');
   if (!box) return;
@@ -3741,17 +3959,26 @@ function closeModal(id) {
   const m = document.getElementById(id);
   if (!m || m.classList.contains('hidden')) return;
   m.classList.add('hidden');
-  // Fermée d'un clic à côté ou avec Échap, l'annonce de mise à jour est lue quand même
-  if (id === 'whatsNewModal') {
-    lsSet(WHATSNEW_KEY, WHATSNEW_VER);
-    if (_loaded && currentUser && state.news !== WHATSNEW_VER) { state.news = WHATSNEW_VER; saveAlone({ news: WHATSNEW_VER }); }
-  }
   if (id === 'docxModal') setTimeout(nextQueued, 600);     // d'autres fichiers déposés en même temps attendent leur tour
   const back = _modalReturn[id];
   delete _modalReturn[id];
-  if (back && back !== document.body && document.contains(back) && typeof back.focus === 'function') back.focus({ preventScroll: true });
+  const to = back && back();
+  if (to) to.focus({ preventScroll: true });
   m.dispatchEvent(new Event('modal-close'));
 }
+
+/* Au clavier, un bouton qui disparaît quand on l'actionne (la liste se redessine, la fenêtre se ferme) fait perdre sa place : la touche
+   suivante repartirait du haut de la page. On la lui rend, sauf si autre chose l'a prise entre-temps. */
+document.addEventListener('click', e => {
+  if (e.detail) return;                                                    // à la souris, au doigt
+  const b = e.target.closest && e.target.closest('button, a[href], summary');
+  if (!b) return;
+  const back = placeOf(b);
+  const lost = () => { const a = document.activeElement; return !a || a === document.body || !a.isConnected || !a.getClientRects().length; };
+  const marks = [60, 400, 1200].map(ms => setTimeout(() => { const to = lost() && back(); if (to) to.focus({ preventScroll: true }); }, ms));
+  const off = () => { marks.forEach(clearTimeout); ['keydown', 'pointerdown'].forEach(t => document.removeEventListener(t, off, true)); };
+  ['keydown', 'pointerdown'].forEach(t => document.addEventListener(t, off, true));
+}, true);
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
 
@@ -3794,7 +4021,6 @@ function openProjectModal() {
   document.getElementById('pmTotal').value = total || '';
   document.getElementById('pmStart').value = state.startDate || '';
   document.getElementById('pmIntroLast').checked = state.introLast !== false;
-  document.getElementById('pmDefi').checked = !state.defis.off;
   document.getElementById('pmAdv').open = false;
   openModal('projectModal');
 }
@@ -3820,8 +4046,8 @@ function askTotal(chId = '') {
   const ch = chId ? findCh(chId) : null;
   _totalFor = ch ? ch.id : '';
   setText('totalTitle', ch ? typo(`Combien de pages pour « ${trunc(ch.title, 60)} » ?`) : 'Combien de pages en tout\u00A0?');
-  setText('totalHint', ch ? 'À peu près suffit. L\'objectif de ses sous-parties suit en proportion.' : 'À peu près suffit. Les objectifs de vos chapitres suivent en proportion.');
-  document.getElementById('totalInput').value = String(Math.round(ch ? chapterStats(ch).tP : totalPages()));
+  setText('totalHint', ch ? 'À peu près suffit. Ses sous-parties se partagent la différence.' : 'À peu près suffit. Vos chapitres se partagent la différence.');
+  document.getElementById('totalInput').value = String(Math.round(ch ? chapterStats(ch).tP : totalPages()) || '');
   openModal('totalModal');
   document.getElementById('totalInput').select();
 }
@@ -3833,13 +4059,23 @@ function saveTotal() {
   if (_totalFor && !ch) return;
   if (total === Math.round(ch ? chapterStats(ch).tP : totalPages())) return;
   const snap = snapshotState();
-  rescaleTargets(total, ch ? leafSections().filter(l => l.ch === ch) : leafSections());
+  const shared = aimTotal(total, ch);
   saveNow();
   render();
-  toast(ch ? `« ${trunc(ch.title, 30)} » : ${fmtInt(chapterStats(ch).tP)} pages visées, partagées entre ses sous-parties.` : `Objectif : ${fmtInt(total)} pages. Vos chapitres suivent en proportion.`, 'success',
+  toast(ch ? `« ${trunc(ch.title, 30)} » : ${fmtInt(chapterStats(ch).tP)} pages visées, partagées entre ses sous-parties.` : `Objectif : ${fmtInt(total)} pages. ${shared ? 'Ce qui reste à écrire se partage la différence' : 'Vos chapitres suivent en proportion'}.`, 'success',
     { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Objectif rétabli') } });
 }
 
+/**
+ * Vise tant de pages, en tout ou pour un chapitre découpé : ce qui reste à écrire se partage la différence, et une partie finie ne
+ * bouge pas (plan.js, fitTotal). Quand ce nombre est hors d'atteinte (moins que ce qui est écrit), toutes les parties suivent en
+ * proportion ; renvoie alors false.
+ */
+function aimTotal(total, ch = null) {
+  if (Plan.fitTotal(ch ? [ch] : state.chapters, total).ok) return true;
+  rescaleTargets(total, ch ? leafSections().filter(l => l.ch === ch) : leafSections());
+  return false;
+}
 /** Change un objectif total en gardant les proportions entre ses parties. */
 function rescaleTargets(total, leaves = leafSections()) {
   if (!leaves.length || !(total > 0)) return;
@@ -3868,8 +4104,7 @@ function saveProject() {
   state.startDate  = start || null;
   state.dailyGoal  = goal ? Math.min(50, goal) : null;
   state.introLast  = document.getElementById('pmIntroLast').checked;
-  state.defis.off  = !document.getElementById('pmDefi').checked;
-  if (total > 0 && total !== totalPages()) rescaleTargets(total);
+  if (total > 0 && total !== totalPages()) aimTotal(total);
   saveNow();
   closeModal('projectModal');
   syncTitleInput();
@@ -3885,8 +4120,8 @@ let _logDay = ''; // le jour noté ('' : aujourd'hui)
 let _logMode = 'write'; // 'write' : des pages ; 'other' : une journée de travail sans pages (terrain, lectures, colloque…)
 let _logKind = '';
 
-/** mode : 'other' pour ouvrir directement sur une journée sans pages. day : un jour passé, choisi dans l'agenda. */
-function openLogModal(mode, day) {
+/** mode : 'other' pour ouvrir directement sur une journée sans pages. day : un jour passé, choisi dans l'agenda. Renvoie true si elle s'ouvre. */
+function openLogModal(mode, day, pages = isDayKey(day) ? '0' : '1') {
   if (!requireReady()) return;
   const leaves = leafSections();
   if (leaves.length) {
@@ -3898,9 +4133,11 @@ function openLogModal(mode, day) {
     }).join('');
   }
   const other = isDayKey(day) && day < todayKey();
-  document.getElementById('logPages').value = isDayKey(day) ? '0' : '1';      // depuis l'agenda, on vient d'abord pour une note
+  document.getElementById('logPages').value = pages;      // depuis l'agenda, on vient d'abord pour une note
   document.getElementById('logNote').value = '';
   document.getElementById('logShare').checked = false;
+  document.getElementById('logInText').checked = !writerOn();     // un carnet se recopie : le texte d'ici ne contient pas encore ces pages
+  setText('logInTextLbl', `Déjà dans mon ${writerOn() ? 'texte' : 'document'} : seule la journée change`);
   _logKind = '';
   setHTML('logKinds', kindChoices(state.workType, ENTRY_KINDS)
     .map(([k, label]) => `<button type="button" class="kind-chip" role="radio" aria-checked="false" data-kind="${k}" onclick="setLogKind('${k}')">${esc(label)}</button>`).join(''));
@@ -3910,9 +4147,24 @@ function openLogModal(mode, day) {
   setLogMode(mode === 'other' || !leaves.length ? 'other' : 'write');
   logHint();
   openModal('logModal');
+  return true;
 }
 
-const logLeaf = () => leafSections().find(l => l.id === document.getElementById('logSection').value);
+/** « Noter mes pages » au jour de la séance, puis la suite : back reçoit le nombre de pages que l'on vient d'ajouter, quel que soit le jour choisi. */
+function noteThen(back, day = todayKey()) {
+  const all = () => Object.keys(state.activity).reduce((n, k) => n + writtenOn(state, k), 0);
+  const before = all();
+  if (!openLogModal('write', day === todayKey() ? '' : day, '1') || typeof back !== 'function') return;
+  document.getElementById('logModal').addEventListener('modal-close', () => back(Math.max(0, tenth(all() - before))), { once: true });
+}
+
+const logLeaf = () => leafById(document.getElementById('logSection').value);
+/** Les pages d'un jour passé sont déjà comptées par le texte suivi : seule la journée est à compléter, le plan ne bouge pas. */
+const logInText = () => tracksText() && logDayKey() < todayKey();
+const logDayOnly = () => logInText() && document.getElementById('logInText').checked
+  && !document.getElementById('logInTextRow').classList.contains('hidden');      // minuit passé, la fenêtre encore ouverte : on s'en tient à ce qu'elle montrait
+/** Ces pages, une lecture du document les a déjà comptées un jour suivant : elles en reviennent. { day, p }, ou null. */
+const logFrom = n => { const x = n > 0 && !writerOn() ? creditedLater(state, logDayKey()) : null; return x ? { day: x.day, p: Math.min(n, x.p) } : null; };
 /** Ce que l'enregistrement va changer, avant de le faire : « Méthodologie passera de 12 à 13,5 pages. » */
 function logHint() {
   const el = document.getElementById('logHintTxt');
@@ -3921,13 +4173,23 @@ function logHint() {
   const n = pagesSigned(document.getElementById('logPages').value);
   if (_logMode === 'write') setText('logTitle', n < 0 ? 'Retirer des pages' : 'J\'ai écrit');
   setText('logPagesLbl', n < 0 ? 'Pages à retirer' : 'Pages à ajouter');
+  document.getElementById('logInTextRow').classList.toggle('hidden', !logInText());
+  document.getElementById('logSectionGrp').classList.toggle('hidden', logDayOnly());
+  const day = logDayKey();
+  const did = Math.max(0, writtenOn(state, day));
+  if (logDayOnly()) {
+    const then = Math.max(0, tenth(did + n));
+    const from = logFrom(n);
+    const was = from ? writtenOn(state, from.day) : 0;
+    el.textContent = n ? typo(`${relDay(day)} passera de ${fmt1(did)} à ${fmt1(then)} ${pageWord(then)}${from ? `, ${relDay(from.day).toLowerCase()} de ${fmt1(was)} à ${fmt1(was - from.p)}` : ''}. Votre plan ne change pas.`) : '';
+    return;
+  }
   if (!leaf || !n) { el.textContent = ''; return; }
   const was = (leaf.ss || leaf.ch).writtenPages || 0;
   const next = Math.max(leafFloor(leaf), tenth(was + n));
-  const day = logDayKey();
-  const did = Math.max(0, writtenOn(state, day));
   const when = day === todayKey() ? 'aujourd\'hui' : day === addDays(todayKey(), -1) ? 'hier' : 'ce jour-là';
-  el.textContent = typo(`« ${trunc(leafTitle(leaf), 42)} » passera de ${fmt1(was)} à ${fmt1(next)} ${pageWord(next)}${n < 0 && did >= 0.05 ? `, et ${when} de ${fmt1(did)} à ${fmt1(Math.max(0, tenth(did - (was - next))))}` : ''}.`);
+  const off = n < 0 ? Math.min(tenth(was - next), heldOn(day, leaf.id)) : 0;      // ce que la journée rend : seulement ce qu'elle avait reçu pour cette partie
+  el.textContent = typo(`« ${trunc(leafTitle(leaf), 42)} » passera de ${fmt1(was)} à ${fmt1(next)} ${pageWord(next)}${off >= 0.05 ? `, et ${when} de ${fmt1(did)} à ${fmt1(Math.max(0, tenth(did - off)))}` : ''}.`);
 }
 
 function setLogMode(mode) {
@@ -3989,6 +4251,9 @@ function updateJokerRow() {
 
 const canJoker = day => !jokerOn(state, day) && !isActiveDay(state, day) && jokersInWeek(state, day) < JOKERS_PER_WEEK;
 
+/** Un jour de la semaine écoulée, nommé : « hier », « vendredi ». */
+const dayBack = (k, today) => (k === addDays(today, -1) ? 'hier' : frDate(k, { weekday: 'long' }));
+
 function useJoker() { if (requireReady()) putJoker(logDayKey()); }
 
 /** Une journée sans pages, d'un certain genre (lectures, relecture, joker…) : elle entre au journal. */
@@ -4004,7 +4269,8 @@ function putJoker(day) {
   const snap = snapshotState();
   closeModal('logModal');
   noteKind('joker', day);
-  toast('Joker posé : journée off, votre série est préservée.', 'success',
+  const n = streak(state, todayKey()).count;
+  toast(n > 1 ? `Joker posé : vos ${n} jours de suite sont gardés.` : 'Joker posé : journée off, votre série est préservée.', 'success',
     { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Joker repris.') } });
 }
 
@@ -4030,14 +4296,12 @@ function takeBack(leaf, pages, day, note) {
   const snap = snapshotState();
   obj.writtenPages = next;
   noteManualPages(leaf, -less);
-  const off = Math.min(less, Math.max(0, writtenOn(state, day)));
-  addActivity(-off, day);
-  fixEntry(day, leaf.id, -off);
+  const off = -noteDay(leaf.id, -less, day);
   if (note) state.journal[day] = [...(state.journal[day] || []), { p: 0, s: leaf.id, n: note, m: 0, t: nowHHMM() }];
   saveNow();
   closeModal('logModal');
   render();
-  toast(`${fmt1(less)} ${pageWord(less)} en moins sur « ${trunc(leafTitle(leaf), 28)} »${off ? ', et dans votre journée' : ''}.`, 'success',
+  toast(`${fmt1(less)} ${pageWord(less)} en moins sur « ${trunc(leafTitle(leaf), 28)} »${off ? ', et dans votre journée' : '. Vos journées ne changent pas'}.`, 'success',
     { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Pages remises') } });
 }
 
@@ -4064,17 +4328,27 @@ function saveLog() {
   const pages = pagesSigned(document.getElementById('logPages').value);
   const leaf  = logLeaf();
   if (!pages && !note) { toast('Indiquez des pages ou une petite note', 'warn'); return; }
-  if (pages && !leaf) { toast('Choisissez une partie', 'warn'); return; }
-  if (pages < 0) { takeBack(leaf, -pages, day, note); return; }
+  const only = logDayOnly();
+  if (pages && !leaf && !only) { toast('Choisissez une partie', 'warn'); return; }
+  if (pages < 0 && !only) { takeBack(leaf, -pages, day, note); return; }
   const snap = snapshotState();
-  if (pages) {
+  const from = only ? logFrom(pages) : null;
+  if (only) {
+    // Le texte suivi a ces pages : la journée se complète (ou se corrige), le plan ne bouge pas. Déjà comptées un jour
+    // suivant, elles en reviennent ; pas encore lues, l'entrée du journal dira à la prochaine lecture qu'elles sont notées.
+    addActivity(Math.max(-Math.max(0, writtenOn(state, day)), pages), day);
+    if (from) addActivity(-from.p, from.day);
+    else if (pages > 0 && !note) state.journal[day] = [...(state.journal[day] || []), { p: pages, s: null, n: '', m: 0, t: nowHHMM() }];
+    fitParts(state, day);
+  } else if (pages) {
     if (leaf.ss) leaf.ss.writtenPages = tenth((leaf.ss.writtenPages || 0) + pages);
     else leaf.ch.writtenPages = tenth((leaf.ch.writtenPages || 0) + pages);
     noteManualPages(leaf, pages);
     addActivity(pages, day);
+    if (!note) notePart(state, day, leaf.id, pages, nowHHMM());
   }
-  state.journal[day] = [...(state.journal[day] || []), { p: pages, s: leaf ? leaf.id : null, n: note, m: 0, t: nowHHMM() }];
-  if (leaf && pages) lsSet(curKey(), leaf.id);
+  if (note) state.journal[day] = [...(state.journal[day] || []), { p: only && (from || pages < 0) ? 0 : pages, s: leaf && !only ? leaf.id : null, n: note, m: 0, t: nowHHMM() }];
+  if (leaf && pages && !only) lsSet(curKey(), leaf.id);
   trackFrom(day);
   saveNow();
   closeModal('logModal');
@@ -4082,7 +4356,7 @@ function saveLog() {
   if (shareIt && note) promo.addNote(note, pages);
   const s = streak(state, todayKey());
   // Une note partagée avec la promo se retire là-bas : on n'annonce pas d'« Annuler » qui n'en déferait que la moitié
-  toast(pages
+  toast(pages < 0 ? `${relDay(day)} : ${fmt1(Math.max(0, writtenOn(state, day)))} ${pageWord(Math.max(0, writtenOn(state, day)))}. Votre plan ne change pas.` : pages
     ? `+${fmt1(pages)} ${pageWord(pages)} notée${pages >= 2 ? 's' : ''}${s.count > 1 ? ` · ${s.count} jours de suite` : ''}`
     : (shareIt ? 'Note ajoutée au journal et partagée avec la promo.' : 'Note ajoutée au journal.'), 'success',
   shareIt && note ? {} : { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, pages ? 'Pages retirées' : 'Note retirée') } });
@@ -4100,47 +4374,45 @@ const agenda = createAgenda({
   live: () => livePending(),
   forecast: () => _lastForecast || forecast(state, totals(), todayKey()),
   schedule: () => currentSchedule(_lastForecast || forecast(state, totals(), todayKey())),
-  level: (pages, note) => heatLevel(pages, note, (_lastForecast && _lastForecast.dailyGoal) || 1),
+  level: pages => heatLevel(pages),
   seconds: day => secondsOn(state, day, Date.now()),
   won: day => state.daily.won.includes(day),
-  heatmap: day => heatmapHTML(everyDay('activity'), state.journal, {
-    weeks: 26, today: todayKey(), goal: (_lastForecast && _lastForecast.dailyGoal) || 1, since: state.trackedSince,
-    pauses: state.pauses, rework: everyDay('rework'), cuts: state.cuts, pick: day,
-  }),
+  share: pauses => forecast({ ...state, pauses }, totals(), todayKey()).perWritingDay || 0,
   others: () => _others.map(o => ({ name: o.name, deadline: o.s.deadline, words: wordsFor(o.s.workType) })),
   words: () => W(),
   kindName: k => kindName(k),
   pauseName: k => pauseName(k),
   pauseChoices: () => pauseChoices(state.workType, PAUSE_KINDS),
-  // Le geste du jour, le même que sur le tableau de bord
-  today: () => (writerOn() ? { label: 'Écrire', icon: 'pencil', go: () => setView('write', true) }
-    : hasAutoDocs() ? { label: 'Synchroniser', icon: 'sync', go: primaryAction }
-    : allWritten() ? { label: 'Noter ma journée', icon: '', go: () => openLogModal('other') }
-    : { label: 'Noter mes pages', icon: '', go: () => openLogModal('write') }),
+  // Le geste du jour, le même que sur le tableau de bord. À la main, ici, on choisit le nombre ; une relecture déjà notée laisse place à autre chose
+  today() {
+    const doc = trackedDoc();
+    if (doc) return { label: 'Ouvrir mon document', icon: 'external', go: doc.go };
+    const act = dayAct();
+    if (act.read) return { label: 'Noter autre chose', icon: '', go: () => openLogModal('other') };
+    return act.label === '+1 page' ? { label: 'Noter mes pages', icon: '', go: () => openLogModal('write') } : { ...act, go: primaryAction };
+  },
+  todaySaid,
   log(mode, day, note) { openLogModal(mode, day); if (note) document.getElementById('logNote').focus({ preventScroll: true }); },
   due: () => openDue(),
+  // Mes rendez-vous d'écriture avec la promo ; go(id) : y entrer si c'est l'heure, sinon voir qui y vient
+  meets: (from, to) => (currentUser ? promo.salon.meets(from, to) : []),
+  meet: { go: id => promo.salon.openRdv(id), ask: id => promo.salon.crew(id) },
   deleteNote: (day, i) => deleteNote(day, i),
-  fixDay: (day, pages, plan) => fixDay(day, pages, plan),
-  fixAim: day => { const leaf = fixAim(day); return leaf ? trunc(leafTitle(leaf), 40) : ''; },
+  // Corriger un jour : la partie proposée, le choix, ce que cela changera, le geste ; ou le déplacer
+  fixAim: day => { const leaf = fixAim(day); return leaf ? leaf.id : ''; },
+  fixParts: day => fixLeaves(day).map(l => ({ id: l.id, title: leafTitle(l), ch: l.ss ? l.ch.title : '' })),
+  fixSaid, fixDay, moveDay,
+  // Les parties écrites ce jour-là, sans celles qu'une note du journal nomme déjà
+  parts: day => partsOn({ journal: { [day]: (state.journal[day] || []).filter(e => e && !e.n) } }, day)
+    .map(x => ({ p: x.p, leaf: leafById(x.s) })).filter(x => x.leaf).map(x => ({ p: x.p, title: trunc(leafTitle(x.leaf), 40) })),
   deposits: () => hasDocFiles() && !hasAutoDocs() && !writerOn(),
   ui: { esc, fmt1, typo, icon, toast, openModal, workBits, sectionLabel, download: downloadBlob },
 });
-document.getElementById('whenModal').addEventListener('modal-close', () => pagesAnswer(false));   // fermée sans répondre : la première réponse
+document.getElementById('whenModal').addEventListener('modal-close', () => { _answers = []; });     // fermée sans répondre : rien ne change
 agenda.bindExport(document.getElementById('calendarModal'));
 
-/** Les pages de chaque jour, tous projets confondus ('activity' : écrites, 'rework' : retravaillées). */
-function everyDay(field) {
-  if (!state.elsewhere) return state[field];
-  const out = { ...state[field] };
-  for (const [k, e] of Object.entries(state.elsewhere.days)) {
-    const v = field === 'activity' ? e.w : e.x - e.w;
-    if (v > 0) out[k] = Math.round(((Number(out[k]) || 0) + v) * 100) / 100;
-  }
-  return out;
-}
-
 /* ============================================================
-   DÉFIS — le défi du jour et son chrono sont dans defis.js ; ici, ce qu'ils empruntent à l'application.
+   LE TEMPS D'ÉCRITURE — le défi du jour et son chrono sont dans defis.js ; ici, ce qu'ils empruntent à l'application.
 ============================================================ */
 /** Le Google Doc suivi, s'il y en a un : le chrono l'ouvre avec lui. */
 function trackedDoc() {
@@ -4160,21 +4432,26 @@ const defis = createDefis({
   dev: () => deviceId(),
   uid: () => (_loaded && currentUser ? currentUser.uid : ''),
   where: () => (writesHere() ? 'ici' : 'ailleurs'),
+  counts: () => tracksText(),
   write: () => setView('write', true),
   open: () => openAgenda(),
   showing: () => _view === 'agenda',
   writing: () => _view === 'write' && document.body.classList.contains('wr-open'),
   doc: () => trackedDoc(),
-  // null : les pages du jour sont déjà notées
-  log: () => (hasAutoDocs() ? { label: 'Synchroniser', go: primaryAction } : writtenOn(state, todayKey()) > 0 || allWritten() ? null : { label: 'Noter mes pages', go: () => openLogModal('write') }),
+  pages: day => writtenOn(state, day),
+  // Les pages d'une séance ; null quand sa journée en a reçu depuis qu'elle a fini (had : ce qu'elle comptait alors)
+  log: ({ day, had }) => (hasAutoDocs() ? { label: 'Mettre à jour mes pages', go: () => primaryAction() }
+    : writtenOn(state, day) > had || allWritten() ? null : { label: 'Noter mes pages', go: back => noteThen(back, day) }),
   rereading: () => allWritten(),
   streak: () => streak(state, todayKey()),
-  weekly() { const d = currentDefi(); return d && { ...d, done: d.done || state.defis.won.includes(d.week) }; },
   canJoker: () => canJoker(todayKey()),
-  joker: () => putJoker(todayKey()),
+  joker: day => putJoker(day || todayKey()),
+  // Un jour manqué que le joker peut encore rattraper : { day, count, name } ; null s'il n'y en a pas
+  lost() { const today = todayKey(); const x = rescue(state, today); return x && { ...x, name: dayBack(x.day, today) }; },
   share: { can: () => promo.hasFeed() && promo.canShare(), go: text => { setView('promo'); promo.draft(text, 'seance'); } },
   // Écrire à plusieurs : le chrono suit celui du salon (ensemble.js)
   room: { open: () => promo.salon.back(), leave: () => promo.salon.leave(), showing: () => promo.salon.showing(), ended: fin => promo.salon.ended(fin) },
+  pace: () => (_lastForecast && _lastForecast.perWritingDay) || 0,
   exportDays: () => agenda.openExport(),
   sent: () => agenda.sentText(),
   title(text) { _chronoTitle = text; renderTitle(); },
@@ -4200,8 +4477,8 @@ function methodAct(name) {
   const acts = {
     min10: () => minutes(10),
     min25: () => minutes(25),
-    heure: () => ({ go() { openAgenda(); if (state.daily.on) defis.openSettings(); } }),
-    defi: () => ({ go: () => openAgenda(), ...(state.daily.on ? { label: 'Voir mon défi' } : {}) }),
+    heure: () => ({ go() { openAgenda(); if (state.daily.on) defis.openSettings(); else defis.ask(); } }),
+    defi: () => ({ go() { openAgenda(); if (!state.daily.on) defis.ask(); }, ...(state.daily.on ? { label: 'Voir mon défi' } : {}) }),
     avancee: () => ({ go: () => setView('these') }),
     texte: () => text,
     suite: () => text || { label: 'Ajouter une note', go() { openLogModal('write', todayKey()); document.getElementById('logNote').focus({ preventScroll: true }); } },
@@ -4232,17 +4509,24 @@ function openMethods(need, id) { if (requireReady()) methods.open(need, id); }
 ============================================================ */
 const due = createDue({
   state: () => state,
-  totals: () => totals(),
+  totals: () => ({ ...totals(), least: Plan.leastTotal(state.chapters) }),
   words: () => W(),
   apply(fields, said) {
     const snap = snapshotState();
+    if ('deadline' in fields && fields.deadline !== state.deadline) state.dueFrom = fields.deadline ? todayKey() : '';
     Object.assign(state, fields);
-    const line = document.getElementById('dbDeadline');
-    if (line) line.dataset.mode = '';                 // la ligne du tableau de bord sera redessinée
     saveNow();
     render();
     fillProjectDate();
     toast(said, 'success', { undo: true, action: { label: 'Annuler', fn: () => { restoreSnapshot(snap, 'Date et jours rétablis'); fillProjectDate(); } } });
+  },
+  aim(total) {
+    const snap = snapshotState();
+    const was = totalPages();
+    aimTotal(total);
+    saveNow();
+    render();
+    toast(`Objectif : ${fmtInt(totalPages())} pages au lieu de ${fmtInt(was)}.`, 'success', { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Objectif rétabli') } });
   },
   ui: { esc, fmt1, typo, icon, toast, openModal, closeModal },
 });
@@ -4262,13 +4546,11 @@ const projects = createProjects({
 });
 function openProjects() { if (requireReady()) projects.openWindow(); }
 
-/** Ouvre la page « Défis et agenda », sur un jour donné du calendrier ou, sans jour, sur le défi. */
+/** Ouvre la page « Agenda », sur un jour donné du calendrier ou, sans jour, sur le temps d'écriture. */
 function openAgenda(day) {
   if (!requireReady()) return;
   setView('agenda', day);
 }
-/** « Mon agenda », dans le menu du téléphone : la même page, à la hauteur du calendrier. */
-function openCalendar() { openAgenda(todayKey()); }
 
 /* ============================================================
    SYNCHRO DU DOCUMENT — le tracker qui se remplit tout seul
@@ -4387,16 +4669,20 @@ function setDocxBusy(on) {
   document.getElementById('docxDrop').classList.toggle('hidden', on);
 }
 
-function setDocxError(msg) {
-  const el = document.getElementById('docxError');
-  el.textContent = msg;
-  el.classList.toggle('hidden', !msg);
+/** link : l'erreur vient d'un lien collé, elle se lit juste sous son champ. */
+function setDocxError(msg, link = false) {
+  for (const id of ['docxError', 'gdocError']) {
+    const el = document.getElementById(id);
+    const mine = !!msg && (id === 'gdocError') === link;
+    el.textContent = mine ? typo(msg) : '';
+    el.classList.toggle('hidden', !mine);
+  }
 }
 
-function showDocxFailure(msg) {
+function showDocxFailure(msg, link = false) {
   showDocxStep(1);
   renderLinkedList();
-  setDocxError(msg);
+  setDocxError(msg, link);
   openModal('docxModal');
 }
 
@@ -4500,7 +4786,7 @@ const DOC_ERRORS = {
   'zip-lib': 'Impossible de charger le lecteur de fichiers : vérifiez votre connexion internet.',
   'bad-xml': 'Le document semble endommagé : ouvrez-le et réenregistrez-le.',
   'gdoc-link': 'Ce lien n\'est pas celui d\'un document Google Docs. Ouvrez votre document, copiez l\'adresse de la page (elle commence par docs.google.com/document), puis collez-la ici.',
-  'gdoc-private': 'Le Journal n\'a pas pu lire ce document. Dans Google Docs : Partager, puis Accès général, « Tous les utilisateurs disposant du lien » (Lecteur suffit). Réessayez ensuite.',
+  'gdoc-private': 'Ce document n\'est pas partagé. Dans Google Docs : Partager, puis Accès général, « Tous les utilisateurs disposant du lien » (Lecteur suffit). Réessayez ensuite.',
   'gdoc-404': 'Document introuvable : vérifiez le lien (document supprimé ou adresse incomplète ?).',
   'gdoc-busy': 'Google Docs ne répond pas pour le moment. Réessayez dans quelques minutes.',
   'gdoc-slow': 'Google Docs met trop de temps à préparer ce document. Réessayez, ou téléchargez-le (Fichier, Télécharger, Microsoft Word) et déposez le fichier ici.',
@@ -4548,7 +4834,6 @@ function handleDocPaste(e) {
 /** Un document vient d'être lu : aperçu la première fois (ou s'il y a du nouveau), sinon mise à jour directe. */
 function routeDocument(res, file, handle, extra) {
   const m = buildDocxModel(res, file, handle, extra);
-  if (_forceReview.delete(m.key)) { m.review = true; m.clean = false; }
   if (!m.rows.length && m.planEmpty) {
     if (res.kind === 'pdf') {
       showDocxFailure(res.scanned
@@ -4564,7 +4849,7 @@ function routeDocument(res, file, handle, extra) {
   }
   if (!m.clean) openDocxPreview(m);
   else if (applyDocx(m, true) === 'same') {
-    toast('Déjà à jour : rien de nouveau dans ce document.', 'success', { key: 'docx' });
+    toast(m.was ? `« ${trunc(m.name, 30)} » est suivi maintenant, à la place de « ${trunc(m.was, 30)} ». Rien de nouveau dans ce document.` : 'Déjà à jour : rien de nouveau dans ce document.', 'success', { key: 'docx' });
   }
 }
 
@@ -4572,32 +4857,24 @@ function openDocxPreview(m) {
   _dx = m;
   setDocxError('');
   renderDocxPreview();
+  // Le nombre de pages et le niveau des chapitres restent repliés, sauf quand il y a de quoi les vérifier
+  const { res } = m;
+  document.getElementById('docxMore').open = m.review || m.suggest || m.recount || (m.k !== 1 && !m.scaled) || res.pageSource === 'density' || (res.headingSource === 'layout' && res.kind !== 'pdf');
   showDocxStep(2);
   openModal('docxModal');
 }
 
-/* ---------- Modèle : rapprocher le document et le plan ---------- */
-
-function bestMatchId(title, items, used) {
-  const key = normalizeTitle(title);
-  let best = '';
-  let bestScore = 0;
-  for (const it of items) {
-    if (used.has(it.id)) continue;
-    const score = it.docKey && it.docKey === key ? 1.01 : titleScore(title, it.title);
-    if (score > bestScore) { bestScore = score; best = it.id; }
-  }
-  return bestScore >= 0.55 ? best : '';
+/** L'aperçu qu'une relecture a mis de côté : il se refait d'après le plan d'aujourd'hui, qui a pu changer depuis. */
+function openPendingReview() {
+  const old = _pendingReview;
+  _pendingReview = null;
+  const m = buildDocxModel(old.res, { name: old.name, lastModified: old.mtime, size: old.size }, old.handle, { key: old.key, gdoc: old.gdoc, url: old.url, sig: old.sig, day: old.day, review: old.review });
+  if (m.idle) { docxIdle(m); return; }
+  openDocxPreview(m);
+  renderPrimary();
 }
 
-function docxMatchChildren(r) {
-  const ch = findCh(r.map);
-  const used = new Set();
-  for (const c of r.children) {
-    c.map = ch && ch.subsections.length && c.include ? bestMatchId(c.title, ch.subsections, used) : '';
-    if (c.map) used.add(c.map);
-  }
-}
+/* ---------- Modèle : rapprocher le document et le plan (parties.js) ---------- */
 
 /** Titre proposé pour le chapitre que forme un document : son titre unique, sinon le nom du fichier. */
 function docxDefaultTitle(m) {
@@ -4616,9 +4893,14 @@ function docxDefaultTitle(m) {
 function detectScope(res, fileName) {
   if (planBlank()) return '';
   const tops = buildOutline(res.segments, res.frontWords, 'auto').chapters.filter(c => !isSidePart(c.title));
-  if (tops.some(c => state.chapters.some(ch => titleScore(c.title, ch.title) >= 0.55))) return '';
+  const known = tops.map(c => state.chapters.filter(ch => titleScore(c.title, ch.title) >= 0.55).sort((a, b) => titleScore(c.title, b.title) - titleScore(c.title, a.title))[0]);
   const base = String(fileName).replace(NAME_EXT, '');
   const named = fileName !== PASTE_NAME; // un texte collé n'a pas de nom qui renseigne
+  const perChapter = Object.values(state.docFiles).some(f => f.scope);
+  // Un seul chapitre, déjà au plan parmi d'autres, et le nom du fichier le dit : ce fichier est ce chapitre
+  if (tops.length === 1 && known[0] && state.chapters.length > 1
+    && (perChapter || (named && (titleScore(base, known[0].title) >= 0.55 || /\b(chap|chapitre|chapter|partie|section)/i.test(base))))) return known[0].id;
+  if (known.some(Boolean)) return '';
   const secs = buildOutline(res.segments, res.frontWords, 'auto', { single: true }).chapters;
   let best = '';
   let bestScore = 0;
@@ -4630,37 +4912,106 @@ function detectScope(res, fileName) {
   if (bestScore >= 1) return best;
   // Rien ne correspond au plan. Si l'on travaille déjà fichier par chapitre, ou si le fichier se présente
   // comme un chapitre (un seul titre qui coiffe tout, ou son nom le dit), c'est un chapitre de plus.
-  const perChapter = Object.values(state.docFiles).some(f => f.scope);
   const oneTitle = tops.length <= 1;
-  const saysChapter = named && /\b(chap|chapitre|chapter|partie|part|section|intro|conclu)/i.test(base);
+  const saysChapter = named && tops.length < 3 && /\b(chap|chapitre|chapter|partie|part|section|intro|conclu)/i.test(base);
   return perChapter || oneTitle || saysChapter ? NEW_CHAPTER : '';
 }
 
-/* Choix « inclure / ignorer » mémorisés par fichier et par partie.
-   Clé simple = ignorée par l'utilisateur ; clé précédée de « + » = incluse
-   alors qu'elle serait ignorée par défaut (bibliographie, annexes…). */
-const ignoreKey = (m, r, c) => `${m.key}|${c ? (r.locked ? '#' + r.map : normalizeTitle(r.title)) : ''}|${normalizeTitle((c || r).title)}`;
+/* Ce qu'on retient des parties d'un document (docIgnore) : fichier | titre du chapitre, vide pour un chapitre | titre.
+   Seule, cette clé dit : décochée par la personne. Précédée de « + » : gardée, alors qu'on la laisserait de côté (bibliographie,
+   annexes…) ; de « * » : retirée du plan, où ce document la portait ; de « = » : non comptée à la dernière lecture. */
+const ignoreKey = (m, r, c, chapter = '') => `${m.key}|${c ? chapter || (r.locked ? '#' + r.map : normalizeTitle(r.title)) : ''}|${normalizeTitle((c || r).title)}`;
+/** Un chapitre renommé dans le document garde les choix faits sous son ancien titre. */
+function ignoreKeys(m, r, c) {
+  const at = c && !r.locked && r.map ? findCh(r.map) : null;
+  const before = at && at.docFile === m.key && at.docKey && at.docKey !== normalizeTitle(r.title) ? [ignoreKey(m, r, c, at.docKey)] : [];
+  return [ignoreKey(m, r, c), ...before];
+}
+const noted = (keys, sign = '') => keys.some(k => state.docIgnore.includes(sign + k));
+/** Une partie quitte le plan : ses clés, sous le nom qu'elle a dans son document (« ~ » : dans un chapitre qu'on ne connaît pas). */
+function removedKeys(ch, p) {
+  const f = state.docFiles[p.docFile];
+  const home = ch.docFile === p.docFile && ch.docKey ? ch.docKey : '';
+  const at = where => `*${p.docFile}|${where}|${p.docKey}`;
+  if (p === ch) return [at('')];
+  // « Méthode, début » porte le texte du chapitre lui-même
+  return [at(f && f.scope === ch.id ? '#' + ch.id : home || '~'), ...(home === p.docKey ? [at('')] : [])];
+}
 
 function defaultInclude(m, r, c) {
-  const k = ignoreKey(m, r, c);
-  if (state.docIgnore.includes('+' + k)) return true;
-  if (state.docIgnore.includes(k)) return false;
-  const firstLevel = !c || !!m.scope; // premier niveau de titres du fichier
-  return !(firstLevel && isSidePart((c || r).title));
+  const n = c || r;
+  const keys = ignoreKeys(m, r, c);
+  if (noted(keys, '+')) return true;
+  if (noted(keys)) return false;
+  // Décochée, ou suivie, puis renommée ou changée de chapitre : c'est toujours elle
+  const was = m.past && m.past.get(n);
+  if (was && was.o.why === 'user') return false;
+  if ((c && !m.scope) || !isSidePart(n.title)) return true;             // on ne laisse de côté que des titres de premier niveau
+  if (m.replace) return false;                                          // un autre découpage : la bibliographie n'est plus dans un chapitre
+  if (was && !was.o.why) return true;
+  const mine = partsOf(state.chapters).filter(p => p.docFile === m.key && p.docKey);
+  if (mine.some(p => p.docKey === normalizeTitle(n.title))) return true;
+  // « Annexes », gardée exprès et renommée depuis : c'est toujours elle
+  const titles = new Set(m.nodes.map(x => normalizeTitle(x.n.title)));
+  return mine.some(p => !titles.has(p.docKey) && isSidePart(p.docKey) && titleScore(n.title, p.docKey) >= SAME_TITLE);
 }
+const SAME_TITLE = 0.55;   // deux titres assez proches pour être ceux de la même partie
 
 /** La pagination vient-elle du document lui-même (et non d'une estimation) ? */
 const exactPages = res => res.pageSource === 'pdf' || res.pageSource === 'word';
 
+/** Ce qui, dans le nom d'un fichier, n'en dit que la version : « memoire_v2 », « memoire (1) », « Copie de memoire », « memoire final 12-03 ». */
+const VERSION_WORD = /^(v|ver|version|vf|rev|copie|copy|de|du|of|finale?|def|definiti(f|ve)|corr|corrigee?|relue?|revue?|nouveau|nouvelle|new|ok|bis|ter|draft|brouillon|envoi|v?\d+[a-z]?)$/;
+/** … mais le numéro d'un tome ou d'un chapitre en fait un autre texte. */
+const PART_WORD = /^(tome|t|vol|volume|livre|partie|part|chapitre|chap|ch|section|annexe|cahier|acte|article|dossier|devoir|m|l|s)$/;
+const fileStem = name => normalizeFull(String(name || '').replace(NAME_EXT, '')).replace(/([a-z])(?=\d)/g, '$1 ').split(' ')
+  .filter((w, i, all) => !VERSION_WORD.test(w) || (/^\d/.test(w) && i > 0 && PART_WORD.test(all[i - 1]))).join(' ');
+/** Deux fichiers dont le texte se lit de la même façon, phrase pour phrase. */
+const fileKind = name => (/\.(docx|docm|dotx|odt|fodt|rtf)$/i.test(name) ? 'word' : ((String(name).match(NAME_EXT) || [])[1] || '').toLowerCase());
+/**
+ * La clé d'un fichier : son nom. On enregistre souvent son texte sous un autre (« memoire_v2 », « memoire (1) », la date du jour) : c'est
+ * alors le document déjà suivi dont il reprend le texte, et sa lecture se compare à la précédente. Le dernier donné est celui qu'on suit.
+ */
+function docKeyOf(name, res) {
+  const own = fileKeyOf(name), kind = fileKind(name);
+  const files = Object.entries(state.docFiles).filter(([, f]) => !f.gdoc && !f.url && f.name !== PASTE_NAME && fileKind(f.name) === kind);
+  if (state.docFiles[own] || !kind || !files.length) return own;
+  const same = files.find(([, f]) => fileKeyOf(f.name) === own);
+  if (same) return same[0];
+  const scope = detectScope(res, name), stem = fileStem(name);
+  const now = res.prints ? tally(res.prints) : null;
+  const titles = new Set(res.segments.map(s => normalizeTitle(s.title)).filter(Boolean));
+  let best = own, most = 0;
+  for (const [k, f] of files) {
+    if ((f.scope || '') !== scope) continue;
+    const alike = !!stem && fileStem(f.name) === stem;
+    const base = _prints.get(k);
+    let score = 0;
+    if (base && now) {
+      const l = likeness(tally(base.rest && base.seg ? joinPrints(base, base.rest) : base), now);
+      if (l.kept >= 0.5 && (alike || l.from >= 0.5)) score = l.same;
+    } else if (alike) {
+      // Lu sur un autre appareil : ses titres, qui sont au plan
+      const theirs = partsOf(state.chapters).filter(p => p.docFile === k && p.docKey && !COMMON.test(p.docKey));
+      const kept = theirs.filter(p => titles.has(p.docKey)).length;
+      if (kept >= 2 && kept >= theirs.length * 0.6) score = kept;
+    }
+    if (score > most) [best, most] = [k, score];
+  }
+  return best;
+}
+
 /**
  * extra : { key, gdoc, sig } pour un document Google Docs (clé stable tirée de son identifiant,
- * signature de son texte pour savoir plus tard s'il a changé).
+ * signature de son texte pour savoir plus tard s'il a changé) ; quiet et day : relecture demandée par le suivi en direct.
  */
 function buildDocxModel(res, file, handle, extra = {}) {
-  const key = extra.key || fileKeyOf(file.name);
+  const key = extra.key || docKeyOf(file.name, res);
   const known = state.docFiles[key] || null;
   const m = {
     key, name: file.name, res, handle: handle || null, known,
+    // Le nom sous lequel on le suivait : ce fichier le remplace
+    was: known && !known.gdoc && !known.url && fileKind(known.name) && fileKind(file.name) && known.name !== file.name.slice(0, 200) ? known.name : '',
     gdoc: extra.gdoc || (known && known.gdoc) || null, url: extra.url || (known && known.url) || null, sig: extra.sig || null,
     mtime: Number.isFinite(file.lastModified) ? file.lastModified : null,
     size: Number.isFinite(file.size) ? file.size : null,
@@ -4671,12 +5022,20 @@ function buildDocxModel(res, file, handle, extra = {}) {
     // Niveau de titre des chapitres : celui retenu pour ce fichier, sinon repéré automatiquement.
     // Un fichier synchronisé avant la 3.1 garde son ancien découpage tant qu'on ne le revoit pas.
     level: known ? (known.level || 'legacy') : 'auto',
-    scope: '', newTitle: '', rows: [], totalTarget: 0, count: false, clean: false, replace: false, suggest: false, review: false,
+    // scope : la partie du plan que ce fichier est à lui seul ; whole : il est tout le texte, ce qui était noté ailleurs n'y est plus compté
+    scope: '', whole: false, keep: true, newTitle: '', rows: [], totalTarget: 0, out: null, delta: 0,
+    count: false, clean: false, replace: false, suggest: false, review: _forceReview.delete(key) || !!extra.review, quiet: !!extra.quiet, day: extra.day || null,
   };
   if (known) {
     if (known.pv === 2) {
       // La correction vaut pour la source de pages avec laquelle elle a été donnée
       if (known.k && known.src === res.pageSource) m.k = known.k;
+      // Google Docs n'a pas donné ses pages cette fois, ou le même texte vient d'un logiciel qui ne les note pas : une estimation, à la
+      // mesure de la dernière lecture exacte (ce qu'elle disait de la simulation, sinon des mots par page)
+      else if (['pdf', 'word'].includes(known.src) && !exactPages(res)) {
+        const k = known.cal && res.pageSource === 'layout' ? known.cal * (known.k || 1) : known.wpp && res.totalPages > 0 ? (res.totalWords / known.wpp) / res.totalPages : 0;
+        if (k >= 0.4 && k <= 2.5) { m.k = k; m.scaled = true; }
+      }
     } else {
       m.recount = true;
       // L'ancien réglage « mots par page » avait été ajusté à la main : on le traduit en nombre de pages
@@ -4685,7 +5044,8 @@ function buildDocxModel(res, file, handle, extra = {}) {
         m.k = clamp((res.totalWords / known.wpp) / res.totalPages, 0.4, 2.5);
       }
     }
-    m.scope = findCh(known.scope) ? known.scope : '';
+    // Ce chapitre n'est plus au plan, ou plus sous cette forme : le fichier reste un chapitre, à retrouver
+    if (known.scope) m.scope = Plan.find(state.chapters, known.scope) ? known.scope : NEW_CHAPTER;
   } else m.scope = detectScope(res, file.name);
   const body = o => o.chapters.filter(c => !isSidePart(c.title)).length;
   m.autoLevel = buildOutline(res.segments, res.frontWords, 'auto').chapterLevel;
@@ -4695,240 +5055,602 @@ function buildDocxModel(res, file, handle, extra = {}) {
     // Ancien découpage manifestement raté (tout le document pris pour un chapitre) : on propose le nouveau
     m.level = 'auto';
     m.suggest = true;
-    m.replace = !m.planEmpty;
   }
+  m.whole = !known && !m.scope && !m.planEmpty;
   buildDocxRows(m);
+  if (m.whole && !docxIsWhole(m)) { m.whole = false; evaluateDocx(m); }
+  if (m.whole && !docxFollowsPlan(m)) { m.keep = false; evaluateDocx(m); }
+  // Le chapitre de ce fichier a quitté le plan, et ses morceaux n'y sont pas tous : à la personne de dire où il va
+  if (known && m.scope === NEW_CHAPTER && m.out && m.out.added.length) { m.review = true; m.clean = false; }
   m.count = !!(known && Number.isFinite(known.inclWords));
+  m.older = !!(m.was && m.mtime && known.mtime && m.mtime < known.mtime - 60000 && m.delta);
+  if (m.was && m.out && m.out.gone.some(x => x.pages > 0)) {
+    // Sous un autre nom, il lui manque des parties : un extrait, peut-être. À la personne de le dire, comme pour un fichier inconnu
+    if (key !== fileKeyOf(file.name)) return buildDocxModel(res, file, handle, { ...extra, key: fileKeyOf(file.name) });
+    m.clean = false;
+  }
+  if (m.older) m.clean = false;
   return m;
+}
+
+/**
+ * Le document suit-il le plan, dont le reste est encore à écrire ? Non si ce plan est un modèle jamais commencé, et que le
+ * document a ses propres titres, ou déjà le sien jusqu'à la conclusion : ce qu'il n'a pas n'a plus de raison d'être là.
+ */
+function docxFollowsPlan(m) {
+  const absent = m.out ? m.out.absent : [];
+  if (!absent.length || m.out.cleared.length) return true;
+  const nodes = m.rows.filter(r => r.include).flatMap(r => [r, ...r.children.filter(c => c.include)]);
+  const ends = nodes.some(n => /^conclusion/.test(normalizeTitle(n.title)));
+  if (!ends && nodes.some(n => n.map && !/^introduction/.test(normalizeTitle(n.title)))) return true;
+  return !absent.every(x => modelTitles().has(normalizeTitle(x.title)) && typeof state.writer.own[x.id] !== 'boolean');
+}
+/** Les titres des modèles de plan. */
+const modelTitles = () => new Set(PLAN_TEMPLATES.flatMap(t => t.chapters.map(c => normalizeTitle(c.title))));
+/** Le plan n'est-il encore qu'un modèle, où rien n'a été écrit ni découpé ? */
+const planIsModel = () => writtenPages() < 0.05 && !Object.keys(state.docFiles).length && !Object.values(state.writer.own).some(x => typeof x === 'boolean')
+  && state.chapters.every(ch => !ch.subsections.length && modelTitles().has(normalizeTitle(ch.title)));
+
+/**
+ * Un document vu pour la première fois est-il tout le texte ? Oui, le plus souvent. Non s'il ne reprend presque rien du
+ * document suivi jusqu'ici : ils se complètent. Non plus si toutes ses parties sont au plan, et que des pages sont notées
+ * ailleurs, sur des parties qu'il n'a pas.
+ */
+function docxIsWhole(m) {
+  if (!m.out) return true;
+  if (m.out.beside.length) return false;
+  const old = new Set(m.out.instead);                                   // la version d'avant : ce qu'elle seule avait n'est pas écrit ailleurs
+  const apart = m.out.cleared.reduce((s, x) => { const at = Plan.find(state.chapters, x.id); return s + (at && old.has((at.ss || at.ch).docFile) ? 0 : x.pages); }, 0);
+  return m.out.added.length > 0 || apart < Math.max(1, writtenPages() * 0.15);
 }
 
 function buildDocxRows(m) {
   const res = m.res;
-  if (m.replace) m.scope = '';
-  const scopeCh = m.scope && m.scope !== NEW_CHAPTER ? findCh(m.scope) : null;
-  if (m.scope && m.scope !== NEW_CHAPTER && !scopeCh) m.scope = '';
+  const at = m.scope && m.scope !== NEW_CHAPTER ? Plan.find(state.chapters, m.scope) : null;
+  if (m.scope && m.scope !== NEW_CHAPTER && !at) m.scope = '';
+  const home = at && (at.ss || at.ch);
   const single = !!m.scope; // le fichier est un chapitre : ses titres de premier niveau en sont les sous-parties
   const o = buildOutline(res.segments, res.frontWords, single ? 'auto' : m.level, { single, frontPages: res.frontPages });
   m.outline = o;
-  const fresh = m.planEmpty || m.replace; // le plan sera créé (ou recréé) à partir du document
-  const node = (title, words, pages) => ({ title, words, pages: pages || 0, include: true, map: '', target: 0, touched: false, pg: 0 });
+  // Un document suivi que l'on découpe autrement : le plan se refait d'après lui
+  m.replace = !!m.known && !m.known.scope && !single && !m.planEmpty && String(m.level) !== String(m.known.level || 'legacy');
+  const node = (title, words, pages, segs) => ({ title, words, pages: pages || 0, segs: segs || [], include: true, map: '', target: 0, pg: 0, set: false, asked: false });
   if (single) {
-    if (!scopeCh && !m.newTitle) m.newTitle = docxDefaultTitle(m).slice(0, 300);
-    const r = {
-      ...node(scopeCh ? scopeCh.title : m.newTitle, res.totalWords, res.totalPages),
-      ownWords: o.front, ownPages: o.frontPages, locked: true, map: scopeCh ? scopeCh.id : '', children: [],
-    };
-    r.children = o.chapters.map(c => {
-      const n = node(c.title, c.words, c.pages);
-      n.include = defaultInclude(m, r, n);
-      return n;
-    });
-    m.rows = [r];
+    if (!home && !m.newTitle) m.newTitle = docxDefaultTitle(m).slice(0, 300);
+    m.rows = [{
+      ...node(home ? home.title : m.newTitle, res.totalWords, res.totalPages, [-1, ...(o.frontSegs || [])]),
+      ownWords: o.front, ownPages: o.frontPages, locked: true, map: home ? home.id : '',
+      children: o.chapters.map(c => node(c.title, c.words, c.pages, [...c.segs, ...c.children.flatMap(k => k.segs)])),
+    }];
   } else {
-    m.rows = o.chapters.map(c => {
-      const r = { ...node(c.title, c.words, c.pages), ownWords: c.ownWords, ownPages: c.ownPages || 0, children: [] };
-      r.include = defaultInclude(m, r);
-      r.children = c.children.map(x => {
-        const n = node(x.title, x.words, x.pages);
-        n.include = defaultInclude(m, r, n);
-        return n;
-      });
-      return r;
-    });
-    if (!fresh) {
-      const used = new Set();
-      for (const r of m.rows) {
-        if (!r.include) continue;
-        r.map = bestMatchId(r.title, state.chapters, used);
-        if (r.map) used.add(r.map);
-      }
-    }
+    m.rows = o.chapters.map(c => ({
+      ...node(c.title, c.words, c.pages, c.segs), ownWords: c.ownWords, ownPages: c.ownPages || 0,
+      children: c.children.map(x => node(x.title, x.words, x.pages, x.segs)),
+    }));
   }
-  if (!fresh) for (const r of m.rows) docxMatchChildren(r);
+  docxText(m);
   if (m.planEmpty && !m.totalTarget) {
+    for (const r of m.rows) { r.include = r.locked || defaultInclude(m, r); for (const c of r.children) c.include = defaultInclude(m, r, c); }
     const pages = m.rows.filter(r => r.include).reduce((s, r) => s + docxChapterPages(r), 0) * m.k;
     m.totalTarget = likelyTotal(state.workType, pages);
   }
+  docxPair(m);
+}
+
+const FEW = 8;             // mots nouveaux en deçà desquels un texte lu par une ancienne version est resté le même
+/**
+ * Le texte de chaque partie du document, suivie ou non (m.nodes, dans son ordre ; m.text), face à la dernière lecture faite sur cet
+ * appareil : m.past, ce qu'elle était (recall, dans parties.js) ; m.still, celles dont le texte n'a pas bougé. null : il ne s'en souvient pas.
+ * Le texte placé entre le titre d'un chapitre et sa première section est celui du chapitre.
+ */
+function docxText(m) {
+  m.nodes = m.rows.flatMap(r => {
+    const title = r.locked ? '' : r.title;
+    return [{ n: r, r: null, title, up: '' }, ...r.children.map(c => ({ n: c, r, title: c.title, up: title || '#' }))];
+  });
+  const part = new Int32Array(m.res.segments.length + 1).fill(-1);    // part[rang du titre + 1] ; -1 : avant le premier chapitre
+  m.nodes.forEach((x, i) => { for (const s of x.n.segs) part[s + 1] = i; });
+  m.text = m.res.prints ? pickPrints(m.res.prints, part) : null;
+  m.past = null;
+  m.still = null;
+  const base = m.known && m.text ? _prints.get(m.key) : null;
+  if (!base || !m.known.fp || base.id !== m.known.fp) return;
+  const once = fn => { const memo = new Map(); return i => { if (!memo.has(i)) memo.set(i, fn(i)); return memo.get(i); }; };
+  if (!base.names) {
+    // Lu pour la dernière fois par la 6.4 : toutes ses phrases ensemble, sans leurs parties
+    const all = tally(base);
+    m.still = new Set(m.nodes.filter((x, i) => { const t = tally(m.text, s => s === i); return t.words - likeness(t, all).same < FEW; }).map(x => x.n));
+    return;
+  }
+  const text = joinPrints(base, base.rest);
+  const old = base.names.map(([title, at, why], i) => ({ i, title, up: at < 0 ? '' : base.names[at][0] || '#', why, id: base.ids[i] || '' }));
+  const was = once(i => tally(text, s => s === i || base.names[s][1] === i));
+  const now = once(i => tally(m.text, s => s === i || m.nodes[s].r === m.nodes[i].n));
+  const index = new Map(m.nodes.map((x, i) => [x, i]));
+  m.past = new Map([...recall(old, m.nodes, (o, x) => likeness(was(o.i), now(index.get(x))))].map(([x, p]) => [x.n, p]));
+  const [a, b] = [partIds(text), partIds(m.text)];
+  m.still = new Set(m.nodes.filter((x, i) => m.past.has(x.n) && a.get(m.past.get(x.n).o.i) === b.get(i)).map(x => x.n));
+}
+/** Cette partie (un élément de m.nodes) est-elle suivie ? */
+const docxOn = x => (x.r ? x.r.include && x.n.include : x.n.include && !x.n.hush);
+/** Les clés sous lesquelles cette partie a pu être retirée du plan. */
+function goneKeys(m, { n, r }) {
+  const title = normalizeTitle(n.title);
+  const alone = m.nodes.filter(x => normalizeTitle(x.n.title) === title).length === 1;
+  return [...ignoreKeys(m, r || n, r ? n : null), ...(alone ? [`${m.key}|~|${title}`, `${m.key}||${title}`] : [])];
+}
+/** La personne l'a retirée de son plan : ce document ne la ramène pas, même sous un autre titre. */
+function docxRetired(m, x) {
+  const was = m.past && m.past.get(x.n);
+  if ((was && was.o.why === 'gone') || noted(goneKeys(m, x), '*')) return true;
+  // Retirée, puis renommée avant d'être relue
+  return !!was && !!was.o.id && !Plan.find(state.chapters, was.o.id)
+    && state.docIgnore.some(k => k.startsWith(`*${m.key}|`) && k.endsWith(`|${normalizeTitle(was.o.title)}`));
+}
+/** La partie du plan où vont ses pages ('' : une partie de plus). Un chapitre que le plan ne découpe pas compte aussi ses sections. */
+function docxGoes({ n, r }) {
+  if (n.map || !r || !r.map) return n.map;
+  const at = Plan.find(state.chapters, r.map);
+  return at && (at.ss || !at.ch.subsections.length) ? r.map : '';
+}
+
+/**
+ * Dit quelles parties du document sont suivies, et retrouve chacune dans le plan (parties.js). Ce qui a été choisi à la main
+ * dans l'aperçu (asked : la case ; set : la partie du plan) n'est jamais refait.
+ */
+function docxPair(m) {
+  const plan = m.planEmpty ? [] : state.chapters;
+  const known = !!m.known && !m.replace;
+  const twins = known ? docxTwins(m) : new Set();
+  const pairs = { file: m.key, like: docxLike(m), flat: m.replace, first: !m.known, twins };
+  const include = () => {
+    for (const r of m.rows) {
+      if (!r.locked && !r.asked) r.include = defaultInclude(m, r);
+      for (const c of r.children) if (!c.asked) c.include = defaultInclude(m, r, c);
+    }
+  };
+  for (const { n } of m.nodes) { n.off = ''; n.shy = false; n.hush = false; }
+  Object.assign(m, { twins, took: new Map(), idle: false, apart: new Set(), dropped: new Set() });
+  if (known) for (const x of m.nodes) x.n.shy = !x.n.locked && !x.n.asked && docxRetired(m, x);
+  include();
+  pairUp(plan, m.rows, pairs);
+  if (known) {
+    const was = JSON.stringify(m.rows.map(r => r.children.map(c => c.include)));
+    include();                                                          // maintenant qu'on sait quel chapitre est lequel
+    if (JSON.stringify(m.rows.map(r => r.children.map(c => c.include))) !== was) pairUp(plan, m.rows, pairs);
+    const out = (n, why) => { n.include = false; n.off = why; };
+    const bare = n => n.words <= countWords(n.title);
+    // Découpé au plan, d'un seul tenant dans le document, et le morceau qui portait son texte a été retiré : le chapitre est là, pas ses pages
+    const busy = new Set(m.nodes.map(x => x.n.map).filter(Boolean));
+    const taken = r => {
+      const at = r.children.some(c => c.include) ? null : Plan.find(plan, r.map);
+      return !!at && !at.ss && at.ch.subsections.length > 0 && at.ch.subsections.every(s => busy.has(s.id) || (s.docFile && s.docFile !== m.key));
+    };
+    for (const r of m.rows) {
+      const kids = r.children.filter(c => c.include && !c.asked && !c.map);
+      if (r.include && r.shy && (!r.map || taken(r))) {
+        // Retirée du plan : on ne la remet pas. Ses morceaux rangés dans un autre chapitre, eux, sont toujours suivis
+        if (r.children.some(c => c.include && c.map)) { r.hush = true; for (const c of kids) out(c, 'gone'); } else out(r, 'gone');
+        continue;
+      }
+      if (!r.include) continue;
+      for (const c of kids) if (c.shy) out(c, 'gone');
+      // Un titre que l'on est peut-être en train de taper : il entrera au plan avec son texte
+      if (!m.quiet) continue;
+      for (const c of kids) if (c.include && bare(c)) out(c, 'typing');
+      if (!r.map && !r.locked && !r.children.some(c => c.include) && bare(r)) out(r, 'typing');
+    }
+    docxShare(m, out);
+    docxLeft(m);
+    m.took = docxTaken(m);
+  }
+  docxBefore(m);
+  for (const r of m.rows) r.lead = docxLead(m, r);
   computeDocxTargets(m);
   evaluateDocx(m);
 }
 
-/** Mots et pages attribués à une sous-partie : le texte d'ouverture du chapitre va à la première. */
-function docxKidWords(r, c) {
-  const kids = r.children.filter(x => x.include);
-  return c.words + (kids[0] === c ? r.ownWords : 0);
-}
-function docxKidPages(r, c) {
-  const kids = r.children.filter(x => x.include);
-  return c.pages + (kids[0] === c ? r.ownPages : 0);
-}
-function docxChapterWords(r) {
-  return r.ownWords + r.children.filter(x => x.include).reduce((s, x) => s + x.words, 0);
-}
-function docxChapterPages(r) {
-  return r.ownPages + r.children.filter(x => x.include).reduce((s, x) => s + x.pages, 0);
+/** Les autres versions de ce texte parmi les documents suivis (« memoire.docx » et « memoire envoi.docx ») : les mêmes titres, ou presque. */
+function docxTwins(m) {
+  const mine = new Set(m.nodes.filter(x => x.n.include).map(x => normalizeTitle(x.n.title)).filter(Boolean));
+  return new Set(Object.keys(state.docFiles).filter(k => {
+    if (k === m.key || (state.docFiles[k].scope || '') !== (m.known.scope || '')) return false;
+    const theirs = partsOf(state.chapters).filter(p => p.docFile === k && p.docKey);
+    const same = theirs.filter(p => mine.has(p.docKey)).length;
+    return same >= 2 && same * 2 >= theirs.length && same * 2 >= mine.size;
+  }));
 }
 
 /**
- * Bilan du rapprochement. « clean » = fichier déjà connu, rien de nouveau, rien de disparu :
- * la synchro peut alors s'appliquer sans aperçu.
- * C'est aussi ici que les pages deviennent des nombres entiers : le total des parties suivies
- * est arrondi une seule fois, puis réparti (chaque partie reçoit l'entier juste en dessous ou
- * juste au-dessus de sa longueur). On évite ainsi que trente petites sections arrondies une
- * à une finissent par peser dix pages de trop, ou de moins.
+ * Une partie que deux documents ont (le fichier de ce chapitre et le mémoire entier, deux versions du même texte) n'a qu'une
+ * source : sinon, ses pages iraient de l'une à l'autre. C'est le document où son texte a bougé en dernier. Quand celui qu'on lit a
+ * changé, il reprend aussi toutes ses parties à une autre version de lui-même, ou à un document plus large que lui.
+ * idle : tout ce qu'il contient est suivi ailleurs, et rien n'y a bougé.
  */
-function evaluateDocx(m) {
-  let news = 0;
-  const matched = new Set();
+function docxShare(m, out) {
+  const at = id => Plan.find(state.chapters, id);
+  const leaves = id => { const x = at(id); return !x ? [] : x.ss ? [x.ss] : x.ch.subsections.length ? x.ch.subsections : [x.ch]; };
+  const other = p => (p.docFile && p.docFile !== m.key && state.docFiles[p.docFile] ? p.docFile : '');
+  const holders = x => { const l = leaves(docxGoes(x)).map(other); return l.length && l.every(Boolean) ? [...new Set(l)] : []; };
+  const words = m.nodes.filter(x => docxOn(x) && !noted(ignoreKeys(m, x.r || x.n, x.r ? x.n : null), '=')).reduce((s, x) => s + (x.r ? x.n.words : x.n.ownWords), 0);
+  const changed = m.still ? m.nodes.some(x => docxOn(x) && !m.still.has(x.n)) : words !== m.known.inclWords;
+  const chapters = list => new Set(list.map(x => x.ch.id)).size;
+  const alone = chapters(m.nodes.filter(docxOn).map(x => at(x.n.map)).filter(Boolean)) === 1;
+  const here = at(m.scope);
+  const beats = k => {
+    if (!changed || m.twins.has(k)) return changed;
+    const there = at(state.docFiles[k].scope);
+    if (here && there) return here.ch.id === there.ch.id && (!there.ss || (!!here.ss && here.ss.id === there.ss.id));
+    if (here || there) return !!here;
+    return alone && chapters(leavesOf(state.chapters).filter(p => p.docFile === k).map(p => at(p.id))) > 1;
+  };
+  const moved = ({ n, r }) => !!m.still && (!m.still.has(n) || (!!r && r.children.find(c => c.include) === n && !m.still.has(r)));
+  const leave = x => {
+    const { n, r } = x, by = holders(x);
+    if (!by.length || n.locked || n.asked || n.set || (r && r.asked) || moved(x) || by.every(beats)) return;
+    out(n, 'other');
+  };
   for (const r of m.rows) {
     if (!r.include) continue;
-    const ch = findCh(r.map);
-    if (!ch) { news++; continue; }
-    matched.add(ch.id);
-    if (!ch.subsections.length) continue;
-    for (const c of r.children) {
-      if (!c.include) continue;
-      if (c.map) matched.add(c.map);
-      else news++;
+    const kids = r.children.filter(c => c.include);
+    if (!kids.length) { leave({ n: r, r: null }); continue; }
+    for (const c of kids) leave({ n: c, r });
+    if (kids.some(c => c.include)) continue;
+    if (r.locked) r.hush = true; else out(r, 'other');              // son texte d'ouverture est aussi dans l'autre document
+  }
+  m.idle = m.rows.some(r => r.off === 'other' || (r.locked && r.hush)) && !m.nodes.some(docxOn);
+  if (!m.idle || !m.review) return;
+  // La personne veut revoir ses parties : les suivre ici, c'est ce que son geste peut vouloir dire
+  m.idle = false;
+  for (const { n } of m.nodes) { if (n.off === 'other') { n.include = true; n.off = ''; } if (n.locked) n.hush = false; }
+}
+
+/** Les parties du plan que ce document reprend à d'autres : Map(document qui les comptait → Set(parties)). */
+function docxTaken(m) {
+  const out = new Map();
+  for (const x of m.nodes.filter(docxOn)) {
+    const at = Plan.find(state.chapters, docxGoes(x));
+    if (!at) continue;
+    const whole = !x.r && !x.n.children.some(c => c.include);
+    for (const p of at.ss ? [at.ss] : whole ? [at.ch, ...at.ch.subsections] : [at.ch]) {
+      if (!p.docFile || p.docFile === m.key || !state.docFiles[p.docFile]) continue;
+      if (!out.has(p.docFile)) out.set(p.docFile, new Set());
+      out.get(p.docFile).add(p.id);
     }
   }
-  const missing = [];
-  if (!m.replace) {
-    for (const ch of state.chapters) {
-      if (ch.docFile === m.key && ch.docKey && !matched.has(ch.id)) missing.push(ch.title);
-      for (const ss of ch.subsections) {
-        if (ss.docFile === m.key && ss.docKey && !matched.has(ss.id)) missing.push(ss.title);
-      }
-    }
+  return out;
+}
+
+/** Les parties du plan suivies de nouveau : leur texte était déjà dans le document, on ne l'y comptait pas. Ce qu'on y a noté à la main entre-temps s'y trouve. */
+function docxAgain(m) {
+  const out = new Set();
+  for (const x of m.nodes.filter(docxOn)) {
+    if (!noted(ignoreKeys(m, x.r || x.n, x.r ? x.n : null), '=')) continue;
+    const at = Plan.find(state.chapters, docxGoes(x));
+    if (!at) continue;
+    const whole = !x.r && !x.n.children.some(c => c.include);
+    for (const p of at.ss ? [at.ss] : whole ? [at.ch, ...at.ch.subsections] : [at.ch]) if (!p.docFile || p.docFile === m.key || !state.docFiles[p.docFile]) out.add(p.id);
   }
-  const leaves = [];
+  return out;
+}
+
+/**
+ * Les parties du plan dont ce document avait les pages, et qu'on n'y suit plus. dropped : décochées à l'instant, leurs pages s'en vont.
+ * apart : décochées à une lecture d'avant, la personne les tient à la main depuis ; leurs pages ne sont plus celles du document.
+ */
+function docxLeft(m) {
+  for (const x of m.nodes) {
+    if (docxOn(x) || x.n.off || (x.r && x.r.off)) continue;
+    const title = normalizeTitle(x.n.title);
+    const list = partsOf(state.chapters).filter(p => p.docFile === m.key && p.docKey === title);
+    const near = list.filter(p => { const { ch, ss } = Plan.find(state.chapters, p.id); return x.r ? !!ss && ch.docKey === normalizeTitle(x.r.title) : !ss; });
+    const p = near[0] || (list.length === 1 ? list[0] : null);
+    if (!p) continue;
+    const set = x.n.asked || (x.r && x.r.asked) ? m.dropped : m.apart;
+    set.add(p.id);
+    for (const s of p.subsections || []) if (s.docFile === m.key && (!s.docKey || s.docKey === title)) set.add(s.id);   // découpé au plan seulement
+  }
+}
+
+/**
+ * Ce qui était compté avant cette lecture, pour les parties suivies aujourd'hui : m.before, en mots, et m.old, leurs empreintes.
+ * Une partie que l'on cesse de suivre n'a pas été coupée ; une partie que l'on suit de nouveau n'a pas été écrite à l'instant ;
+ * une partie reprise à un autre document part du texte que cet autre avait. loose : cet appareil n'a pas ce texte-là.
+ */
+function docxBefore(m) {
+  m.old = null;
+  m.loose = false;
+  m.before = m.known && Number.isFinite(m.known.inclWords) ? m.known.inclWords : 0;
+  if (!m.known || m.replace) return;
+  const theirs = [], ids = new Set();
+  for (const [k, parts] of m.took) {
+    const text = docxCounted(k, parts);
+    if (!text) { m.loose = true; continue; }
+    theirs.push(text);
+    for (const id of parts) ids.add(id);
+  }
+  const taken = x => ids.has(docxGoes(x)) || (!x.r && x.n.children.some(c => c.include && ids.has(c.map)));
+  const from = own => { m.old = [...own, ...theirs].reduce(joinPrints); m.before = printWords(m.old); };
+  if (m.past) {
+    const base = _prints.get(m.key);
+    const now = new Map(m.nodes.filter(x => m.past.has(x.n)).map(x => [m.past.get(x.n).o.i, x]));
+    // Disparue du document : coupée, si le plan tient encore ses pages de lui
+    const held = id => { const at = Plan.find(state.chapters, id); return !!at && (at.ss || at.ch).docFile === m.key; };
+    const kept = base.names.map(([, , why], i) => (now.has(i) ? docxOn(now.get(i)) && !taken(now.get(i)) : !why && held(base.ids[i])));
+    const part = Int32Array.from([-1, ...kept.map((k, i) => (k ? i : -1))]);
+    from([pickPrints(base, part), pickPrints(base.rest, part)]);
+    return;
+  }
+  if (theirs.length && !m.loose && m.nodes.every(x => !docxOn(x) || !docxGoes(x) || taken(x))) { from([]); return; }
+  // Cet appareil n'a pas fait la dernière lecture : on s'en tient à ce que le compte a retenu, et aux mots d'aujourd'hui
+  m.loose = m.took.size > 0;
+  const read = new Set(partsOf(state.chapters).map(p => p.docKey).filter(Boolean));
+  const left = (r, c) => (m.known.bare ? noted(ignoreKeys(m, r, c), '=') : !defaultInclude(m, r, c));
+  for (const x of m.nodes) {
+    const { n, r } = x;
+    if (n.off === 'typing' || (r && r.off === 'typing') || n.locked) continue;
+    const words = r ? n.words : n.ownWords;
+    const was = !(r ? left(r, n) || (!r.locked && left(r, null)) : left(n, null));
+    if (docxOn(x)) { if (!was) m.before += words; } else if (was && (n.off || (r && r.off) || read.has(normalizeTitle(n.title)))) m.before -= words;
+  }
+  m.before = Math.max(0, m.before);
+}
+/** Le texte de ces parties du plan dans un autre document suivi, à sa dernière lecture ; null si cet appareil ne l'a pas. */
+function docxCounted(key, parts) {
+  const base = _prints.get(key), f = state.docFiles[key];
+  if (!base || !f.fp || base.id !== f.fp) return null;
+  if (base.names) return pickPrints(base, Int32Array.from([-1, ...base.ids.map((id, i) => (parts.has(id) ? i : -1))]));
+  // Lu par la 6.4, qui ne notait pas quelle phrase est dans quelle partie : tout, ou rien
+  const leaves = leavesOf(state.chapters).filter(p => p.docFile === key);
+  const pages = leaves.reduce((s, p) => s + (p.writtenPages || 0), 0);
+  return leaves.every(p => parts.has(p.id)) && f.wpp && Math.abs(f.inclWords / f.wpp - pages) < 1.5 ? base : null;
+}
+
+/**
+ * Le texte de chaque partie du document, comparé à celui des parties du plan à la dernière lecture faite sur cet appareil
+ * (like, dans parties.js) ; null s'il ne s'en souvient pas.
+ */
+function docxLike(m) {
+  const was = _prints.get(m.key), now = m.res.prints;
+  if (!was || !now) return null;
+  const before = new Map(), after = new Map();
+  const once = (map, k, fn) => { if (!map.has(k)) map.set(k, fn()); return map.get(k); };
+  const cur = n => once(after, n, () => { const segs = new Set([n, ...(n.children || [])].flatMap(x => x.segs)); return tally(now, i => segs.has(i)); });
+  if (!was.names) {
+    // Lu par la 6.4, qui ne notait pas quelle phrase est dans quelle partie : on sait seulement dire qu'un texte n'y était pas
+    const all = tally(was);
+    const fresh = n => once(before, n, () => { const t = likeness(all, cur(n)); return t.from < 0.1 ? { ...t, kept: 0 } : null; });
+    return (p, n) => fresh(n);
+  }
+  const old = p => once(before, p.id, () => { const ids = new Set([p, ...(p.subsections || [])].map(x => x.id)); return tally(was, i => ids.has(was.ids[i])); });
+  return (p, n) => likeness(old(p), cur(n));
+}
+/** Le titre exact que portait chaque partie du plan dans ce document, si cet appareil a fait la dernière lecture. */
+function docxTitles(m) {
+  const base = _prints.get(m.key);
+  return base && base.titles && m.known && base.id === m.known.fp ? new Map(base.titles) : null;
+}
+
+/** La section qui reçoit le texte placé avant elle, sous le titre du chapitre (leadOf, dans parties.js). Plan neuf ou refait : la première. */
+const docxLead = (m, r) => (r.hush ? null : m.planEmpty || m.replace ? r.children.find(c => c.include) || null : leadOf(state.chapters, r, r.ownPages * m.k));
+/** Ce texte d'ouverture, en mots ou en pages ; rien si le chapitre a quitté le plan et que seuls ses morceaux sont suivis. */
+const docxOwn = (r, what) => (r.hush ? 0 : r[what === 'words' ? 'ownWords' : 'ownPages']);
+const docxKid = (r, c, what) => c[what] + (r.lead === c ? docxOwn(r, what) : 0);
+const docxChapter = (r, what) => docxOwn(r, what) + r.children.filter(x => x.include).reduce((s, x) => s + x[what], 0);
+const docxKidWords = (r, c) => docxKid(r, c, 'words');
+const docxKidPages = (r, c) => docxKid(r, c, 'pages');
+const docxChapterWords = r => docxChapter(r, 'words');
+const docxChapterPages = r => docxChapter(r, 'pages');
+
+/** Pages du document où il n'y a encore qu'un titre, parmi les parties suivies : elles ne comptent pas comme écrites. */
+function docxBarePages(m) {
+  const bare = m.res.bare || [];
+  const sum = segs => (segs || []).reduce((s, i) => s + (bare[i] || 0), 0);
+  const whole = (c, r) => (r && r.hush ? 0 : sum(c.segs)) + c.children.reduce((s, k, j) => s + (!r || (r.children[j] && r.children[j].include) ? sum(k.segs) : 0), 0);
+  const { chapters, frontSegs } = m.outline;
+  if (m.scope) {
+    const r = m.rows[0];
+    return r && r.include ? chapters.reduce((s, c, j) => s + (r.children[j] && r.children[j].include ? whole(c) : 0), sum(frontSegs)) : 0;
+  }
+  return chapters.reduce((s, c, i) => s + (m.rows[i] && m.rows[i].include ? whole(c, m.rows[i]) : 0), 0);
+}
+
+/**
+ * Bilan du rapprochement, et des pages en nombres entiers.
+ * « clean » : un document déjà suivi, qui n'a rien d'inattendu. Une partie renommée, une de plus, une de moins : le plan
+ * suit, et le dit. La lecture s'applique alors sans aperçu.
+ */
+function evaluateDocx(m) {
+  const leaves = [];                                                     // ce qui reçoit des pages ; own : le texte d'ouverture d'un chapitre
   for (const r of m.rows) {
     const kids = r.children.filter(c => c.include);
     for (const c of r.children) c.pg = Math.round(c.pages * m.k);        // affichage d'une partie ignorée
     r.pg = Math.round(docxChapterPages(r) * m.k);
+    r.own = 0;
     if (!r.include) continue;
-    if (kids.length) kids.forEach(c => leaves.push({ node: c, p: docxKidPages(r, c) * m.k }));
-    else leaves.push({ node: r, p: docxChapterPages(r) * m.k });
+    if (!kids.length) { leaves.push({ r, n: r, p: docxChapterPages(r) * m.k }); continue; }
+    if (!r.lead && docxOwn(r, 'pages') > 0) leaves.push({ r, n: r, p: docxOwn(r, 'pages') * m.k, own: true });
+    for (const c of kids) leaves.push({ r, n: c, p: docxKidPages(r, c) * m.k });
   }
   const inclPages = leaves.reduce((s, l) => s + l.p, 0);
-  const whole = distribute(Math.round(inclPages), leaves.map(l => l.p));
-  leaves.forEach((l, i) => { l.node.pg = whole[i]; });
+  docxRound(m, leaves, Math.round(inclPages));
   for (const r of m.rows) {
     const kids = r.children.filter(c => c.include);
-    if (r.include && kids.length) r.pg = kids.reduce((s, c) => s + c.pg, 0);
+    if (r.include && kids.length) r.pg = kids.reduce((s, c) => s + c.pg, r.own);
   }
-  m.news = news;
-  m.missing = missing;
   m.inclWords = m.rows.filter(r => r.include).reduce((s, r) => s + docxChapterWords(r), 0);
   m.inclPages = inclPages;
+  m.bare = Math.round(docxBarePages(m) * m.k);
   m.wpp = inclPages > 0 && m.inclWords > 0 ? m.inclWords / inclPages : (m.res.wpp || 380) / m.k;
-  m.clean = !!m.known && !m.replace && !m.review && !m.suggest && !m.recount
-    && news === 0 && missing.length === 0 && m.rows.some(r => r.include);
+  // Le plan tel qu'il sera, sur une copie
+  m.out = leaves.length && !m.idle ? docxPlan(m, JSON.parse(JSON.stringify(state.chapters))) : null;
+  if (m.out && m.planEmpty) for (const { n } of m.nodes) { const at = Plan.find(m.out.chapters, n.at); if (at) n.target = Plan.totalOf([at.ss ? { ...at.ch, subsections: [at.ss] } : at.ch]); }
+  m.delta = m.out ? tenth(writtenIn(m.out.chapters) - writtenPages()) : 0;
+  m.clean = m.idle || (!!m.known && !!m.out && !m.planEmpty && !m.replace && !m.review && !m.suggest && !m.recount && docxCalm(m));
 }
 
+/**
+ * Le total des parties suivies est arrondi une seule fois, puis réparti entre les chapitres, puis dans chacun d'eux : trente
+ * petites sections arrondies une à une finiraient par peser dix pages de trop, ou de moins. Une partie dont la longueur n'a
+ * pas bougé garde le nombre de pages qu'elle a au plan (settle, dans core.js).
+ */
+function docxRound(m, leaves, total) {
+  const rows = m.rows.map(r => leaves.filter(l => l.r === r)).filter(l => l.length);
+  const parts = id => { const at = Plan.find(state.chapters, id); return !at ? [] : at.ss ? [at.ss] : at.ch.subsections.length ? at.ch.subsections : [at.ch]; };
+  const fresh = m.planEmpty || m.replace;
+  const had = list => { const l = fresh ? [] : [...new Set(list)]; return l.length && l.every(p => p.docFile) ? tenth(l.reduce((s, p) => s + (p.writtenPages || 0), 0)) : undefined; };
+  const still = l => !!m.still && m.still.has(l.n) && (l.r.lead !== l.n || m.still.has(l.r));
+  const goes = l => parts(docxGoes({ n: l.n, r: l.n === l.r ? null : l.r }));
+  const sum = list => list.reduce((s, l) => s + l.p, 0);
+  const shares = settle(total, rows.map(sum), rows.map(l => had(l.flatMap(goes))), rows.map(l => l.every(still)));
+  rows.forEach((list, i) => {
+    settle(shares[i], list.map(l => l.p), list.map(l => had(goes(l))), list.map(still)).forEach((v, j) => { const l = list[j]; if (l.own) l.n.own = v; else l.n.pg = v; });
+  });
+}
+
+const NEW_AT_ONCE = 5;     // parties de plus, en une lecture, qui entrent au plan sans qu'on demande
+/** Ce que cette lecture change au plan est-il assez clair pour se faire sans demander ? */
+function docxCalm(m) {
+  const { added, gone, renamed } = m.out;
+  const plus = added.filter(x => !x.split).length;
+  const lost = gone.filter(x => x.pages > 0);
+  // Des titres devinés à leur mise en forme : une ligne en gras de plus n'est pas toujours une partie
+  if (m.res.headingSource === 'layout' && m.res.kind !== 'pdf' && (plus || lost.length || renamed.some(x => x.how !== 'same'))) return false;
+  if (plus > NEW_AT_ONCE || lost.length > 2) return false;
+  if (m.took.size && m.delta <= -1) return false;                       // une version plus courte que celle qui était comptée : la bonne ?
+  if (m.inclWords >= m.before * 0.85) return true;                      // le texte est là : si le plan baisse, c'est qu'il comptait deux fois
+  return !(lost.length && m.delta <= -3 && -m.delta >= writtenPages() * 0.15);     // un gros morceau manque : le bon fichier ?
+}
+
+/** Les pages prévues de chaque partie qui entre au plan. Le total, lui, ne bouge pas : docxPlan le tient. */
 function computeDocxTargets(m) {
   const pg = p => Math.ceil(p * m.k - 1e-6);
+  const kidsOf = r => r.children.filter(c => c.include);
   if (m.planEmpty) {
     const leaves = [];
     for (const r of m.rows) {
       if (!r.include) continue;
-      const kids = r.children.filter(c => c.include);
+      const kids = kidsOf(r);
       if (kids.length) kids.forEach(c => leaves.push({ node: c, words: docxKidWords(r, c), pages: docxKidPages(r, c) }));
       else leaves.push({ node: r, words: docxChapterWords(r), pages: docxChapterPages(r) });
     }
     const W = leaves.reduce((s, l) => s + l.words, 0);
     const avg = leaves.length ? W / leaves.length : 0;
     const shares = distribute(Math.max(0, Math.round(m.totalTarget || 0)), leaves.map(l => (W > 0 ? l.words + avg : 1)));
-    leaves.forEach((l, i) => { if (!l.node.touched) l.node.target = Math.max(1, shares[i], pg(l.pages)); });
+    leaves.forEach((l, i) => { l.node.target = Math.max(1, shares[i], pg(l.pages)); });
     return;
   }
   const chAvg = avgTarget(state.chapters.map(c => chapterStats(c).tP), 20);
   const ssAvg = avgTarget(state.chapters.flatMap(c => c.subsections.map(s => s.targetPages)), Math.max(5, Math.round(chAvg / 4)));
-  // Plan refait à partir du document : on reprend l'objectif de la partie de même titre dans l'ancien plan
-  const kept = t => (m.replace ? oldTargetFor(t) : 0);
+  // Plan refait à partir du document : chaque partie reconnue garde ses pages prévues ; celles d'un chapitre découpé se partagent
+  const kept = n => { const at = m.replace && n.map ? Plan.find(state.chapters, n.map) : null; return at ? (at.ss ? at.ss.targetPages || 0 : chapterStats(at.ch).tP) : 0; };
   for (const r of m.rows) {
-    const kids = r.children.filter(c => c.include);
-    if (!r.map) {
-      if (kids.length) {
-        // L'objectif que l'ancien plan donnait à ce chapitre se partage entre ses sous-parties
-        const whole = kept(r.title);
-        const shares = whole ? distribute(whole, kids.map(c => docxKidWords(r, c) + 1)) : null;
-        kids.forEach((c, i) => {
-          if (!c.touched) c.target = kept(c.title) || (shares ? Math.max(1, shares[i]) : Math.max(ssAvg, pg(docxKidPages(r, c))));
-        });
-      } else if (!r.touched) r.target = kept(r.title) || Math.max(chAvg, pg(docxChapterPages(r)));
-    } else {
-      for (const c of kids) if (!c.map && !c.touched) c.target = Math.max(ssAvg, pg(docxKidPages(r, c)));
-    }
+    const kids = kidsOf(r);
+    r.target = kept(r) || Math.max(chAvg, pg(kids.length ? r.ownPages : docxChapterPages(r)));
+    const whole = !kids.length || kids.some(kept) ? 0 : kept(r);
+    const shares = whole ? distribute(whole, kids.map(c => docxKidWords(r, c) + 1)) : null;
+    kids.forEach((c, i) => { c.target = kept(c) || (shares ? Math.max(1, shares[i]) : Math.max(ssAvg, pg(docxKidPages(r, c)))); });
   }
-}
-
-/** Objectif de la partie du plan actuel qui porte (à peu près) ce titre, chapitre ou sous-partie. */
-function oldTargetFor(title) {
-  let best = 0;
-  let bestScore = 0.55;
-  for (const ch of state.chapters) {
-    const sc = titleScore(title, ch.title);
-    if (sc >= bestScore && chapterStats(ch).tP > 0) { bestScore = sc; best = chapterStats(ch).tP; }
-    for (const ss of ch.subsections) {
-      const s2 = titleScore(title, ss.title);
-      if (s2 >= bestScore && ss.targetPages > 0) { bestScore = s2; best = ss.targetPages; }
-    }
-  }
-  return best;
-}
-
-/** Applique le modèle à une liste de chapitres (une copie pour simuler, ou le vrai plan). */
-function applyDocxModel(m, chapters) {
-  const ref = t => ({ docKey: normalizeTitle(t), docFile: m.key });
+  if (m.replace) return;
+  // Plusieurs parties d'un coup ne prennent pas tout le reste : un chapitre de plus vaut un chapitre du plan, une sous-partie de
+  // plus, une part du sien. wish : ce qu'elles auraient si elles s'ajoutaient au reste (« Viser N pages »)
+  for (const { n } of m.nodes) n.wish = n.target;
+  const total = Plan.totalOf(state.chapters);
+  const more = m.rows.filter(r => r.include && !r.map && (!kidsOf(r).length || kidsOf(r).some(c => !c.map)));
+  const each = Math.round(total / (state.chapters.length + more.length));
   for (const r of m.rows) {
     if (!r.include) continue;
-    const kids = r.children.filter(c => c.include);
-    let ch = r.map ? chapters.find(c => c.id === r.map) : null;
-    if (!ch) {
-      ch = { id: uid(), title: r.title.slice(0, 300), expanded: true, targetPages: 0, writtenPages: 0, subsections: [], ...ref(r.title) };
-      if (kids.length) {
-        ch.subsections = kids.map(c => ({
-          id: uid(), title: c.title.slice(0, 300), targetPages: Math.max(1, c.target || 1),
-          writtenPages: c.pg, ...ref(c.title),
-        }));
-      } else {
-        ch.targetPages = Math.max(1, r.target || 1);
-        ch.writtenPages = r.pg;
-      }
-      chapters.push(ch);
-      r.createdId = ch.id;
-      continue;
-    }
-    Object.assign(ch, ref(r.title));
-    if (!ch.subsections.length) {
-      ch.writtenPages = r.pg;
-    } else if (!kids.length) {
-      const shares = distribute(r.pg, ch.subsections.map(s => s.targetPages || 1));
-      ch.subsections.forEach((s, i) => { s.writtenPages = shares[i]; });
-    } else {
-      for (const c of kids) {
-        const ss = c.map ? ch.subsections.find(s => s.id === c.map) : null;
-        if (ss) { ss.writtenPages = c.pg; Object.assign(ss, ref(c.title)); }
-        else {
-          ch.subsections.push({
-            id: uid(), title: c.title.slice(0, 300), targetPages: Math.max(1, c.target || 1),
-            writtenPages: c.pg, ...ref(c.title),
-          });
-        }
-      }
-    }
+    const plus = kidsOf(r).filter(c => !c.map);
+    const at = r.map ? Plan.find(state.chapters, r.map) : null;
+    if (at && (at.ss || !at.ch.subsections.length)) continue;
+    const share = at ? Math.round(chapterStats(at.ch).tP / (at.ch.subsections.length + plus.length)) : Math.round(each / Math.max(1, kidsOf(r).length));
+    if (!at && total > 0) r.target = Math.max(1, Math.min(r.target, each), pg(kidsOf(r).length ? r.ownPages : docxChapterPages(r)));
+    if (at || total > 0) for (const c of plus) c.target = Math.max(1, Math.min(c.target, share), pg(docxKidPages(r, c)));
   }
-  return chapters;
 }
 
-/** Variation du total de pages rédigées si l'on appliquait le modèle. */
-function docxPageDelta(m) {
-  const copy = m.replace ? [] : JSON.parse(JSON.stringify(state.chapters));
-  const sum = list => list.reduce((s, ch) => s + (ch.subsections.length
-    ? ch.subsections.reduce((a, x) => a + (x.writtenPages || 0), 0)
-    : (ch.writtenPages || 0)), 0);
-  return sum(applyDocxModel(m, copy)) - writtenPages();
+const leavesOf = chapters => chapters.flatMap(ch => (ch.subsections.length ? ch.subsections : [ch]));
+
+/**
+ * L'objectif total ne bouge pas parce qu'une partie arrive ou s'en va : ce qui reste à écrire se partage la différence.
+ * plus : les parties qui viennent d'arriver, à qui l'on ne prend rien tant que les autres peuvent céder. Si le reste du plan
+ * n'a plus rien à donner, elles entrent sans pages prévues.
+ */
+function holdTotal(chapters, was, plus) {
+  const now = Plan.totalOf(chapters);
+  if (now === was) return;
+  if (was > 0 && Plan.leastTotal(chapters) <= was && Plan.fitTotal(chapters, was, now > was ? plus : []).ok) return;
+  for (const x of leavesOf(chapters)) if (plus.includes(x.id)) x.targetPages = 0;
+  if (was > 0 && Plan.totalOf(chapters) !== was) distribute(was, leavesOf(chapters).map(x => x.targetPages || 0)).forEach((v, i) => { leavesOf(chapters)[i].targetPages = v; });
+}
+
+/**
+ * Le plan après cette lecture : ses parties, leurs pages, et l'objectif total, qui ne bouge pas. Le même calcul sert à
+ * l'aperçu, sur une copie, et pour de bon. Rend ce que rend carry (parties.js), avec chapters, le plan ; instead, les
+ * documents dont celui-ci prend la place ; beside, ceux qui restent suivis à côté de lui ; total, l'objectif d'avant ; aim,
+ * les pages prévues si les parties de plus s'ajoutaient au reste.
+ */
+function docxPlan(m, chapters) {
+  const total = Plan.totalOf(chapters);
+  const opts = { file: m.key, seen: docxTitles(m), newId: uid };
+  for (const { n } of m.nodes) n.at = '';
+  if (m.planEmpty) {
+    const out = rebuild([], m.rows, opts);
+    Plan.fitTotal(out.chapters, m.totalTarget);                         // l'objectif tapé, sauf si le texte fait déjà plus
+    return { ...out, instead: [], beside: [], total: 0, aim: null };
+  }
+  const others = docxOthers(m, chapters);
+  const goals = new Map(chapters.map(ch => [ch.id, Plan.totalOf([ch])]));
+  let out;
+  if (m.replace) {
+    // Ce que la personne a ajouté elle-même, ou écrit dans l'éditeur, reste
+    const mine = new Set(partsOf(chapters).filter(p => p.docFile !== m.key || typeof state.writer.own[p.id] === 'boolean').map(p => p.id));
+    out = rebuild(chapters, m.rows, { ...opts, spare: id => mine.has(id), text: id => typeof state.writer.own[id] === 'boolean' });
+  } else {
+    out = carry(chapters, m.rows, { ...opts, whole: m.whole, but: new Set(others.beside), current: (currentLeaf() || {}).id || '', names: m.whole && planIsModel(), twins: m.twins, over: new Set(others.instead.filter(k => m.twins.has(k))), apart: m.apart });
+    out.chapters = chapters;
+    if (m.whole && !m.keep) {
+      // Les parties qui ne sont pas dans ce document quittent le plan ; jamais un chapitre qui a son texte dans l'éditeur
+      const drop = new Set(out.absent.map(x => x.id));
+      const text = ch => typeof state.writer.own[ch.id] === 'boolean';
+      for (const ch of chapters) if (!text(ch)) ch.subsections = ch.subsections.filter(s => !drop.has(s.id));
+      out.chapters = chapters.filter(ch => !drop.has(ch.id) || text(ch));
+    }
+  }
+  const plus = out.added.filter(x => !x.split).map(x => x.id);
+  const wish = new Map(m.nodes.filter(x => x.n.at && x.n.wish).map(x => [x.n.at, x.n.wish]));
+  const before = new Map(leavesOf(out.chapters).map(x => [x.id, plus.includes(x.id) && wish.get(x.id) ? wish.get(x.id) : x.targetPages || 0]));
+  // Une sous-partie de plus prend d'abord sur son chapitre
+  for (const ch of out.chapters) if (goals.has(ch.id) && ch.subsections.some(s => plus.includes(s.id))) Plan.fitTotal([ch], goals.get(ch.id), plus);
+  holdTotal(out.chapters, total, plus);
+  return { ...out, ...others, total, aim: total > 0 && plus.length ? before : null };
+}
+
+/**
+ * Les autres documents suivis : ceux dont ce document reprend les parties (il les remplace : deux sources pour une même partie,
+ * et ses pages iraient de l'une à l'autre), et ceux qui restent à côté. « memoire_v1 », dont il ne reste au plan qu'un morceau
+ * que la suite a repris sous un autre titre, a lui aussi été remplacé.
+ */
+function docxOthers(m, chapters) {
+  const taken = new Set();
+  for (const x of m.nodes.filter(docxOn)) {
+    const at = Plan.find(chapters, docxGoes(x));
+    if (!at) continue;
+    taken.add((at.ss || at.ch).id);
+    const alone = !x.r && (!x.n.children.some(c => c.include) || (!x.n.lead && x.n.own > 0));
+    if (!at.ss && alone) for (const s of at.ch.subsections) taken.add(s.id);
+  }
+  const pages = list => list.reduce((s, p) => s + (p.writtenPages || 0), 0);
+  const most = !m.scope && pages(leavesOf(chapters).filter(p => taken.has(p.id))) * 2 >= writtenIn(chapters);
+  const instead = [], beside = [];
+  for (const [k, f] of Object.entries(state.docFiles)) {
+    if (k === m.key) continue;
+    const theirs = leavesOf(chapters).filter(p => p.docFile === k);
+    if (!theirs.length) continue;
+    const past = most && !f.scope && !!f.wpp && pages(theirs) * 2 < f.inclWords / f.wpp;
+    (past || theirs.filter(p => taken.has(p.id)).length >= theirs.length * (m.known ? 0.75 : 0.5) ? instead : beside).push(k);
+  }
+  return { instead, beside };
 }
 
 /**
@@ -4938,13 +5660,24 @@ function docxPageDelta(m) {
  */
 function docxActivityDelta(m) {
   if (docxComparable(m)) {
-    if (!m.inclWords && !m.known.inclWords) return docxPageDelta(m); // PDF sans texte (pages scannées) : on suit les pages
-    return Math.round(((m.inclWords - m.known.inclWords) / m.wpp) * 100) / 100;
+    if (!m.inclWords && !m.known.inclWords) return m.delta; // PDF sans texte (pages scannées) : on suit les pages
+    const grown = Math.round(((m.inclWords - m.before) / m.wpp) * 100) / 100;
+    // Des parties reprises à un autre document, dont cet appareil n'a pas le texte : le journal a peut-être déjà leurs pages
+    return m.loose && Math.abs(grown - m.delta) >= 0.75 ? Math.max(0, m.delta) : grown;
   }
   // Même document mais autre découpage (plan refait, autre niveau de titre) : rien de comparable, on repart de là
   if (m.known && Number.isFinite(m.known.inclWords)) return 0;
-  return docxPageDelta(m);
+  return m.delta;
 }
+
+/** Les parties du plan dont les pages viennent de ce document : id => bool (vide : partie inconnue, oui). */
+const docxCovers = m => id => !id || (!!m.out && m.out.covered.has(id));
+/** Des saisies à la main sont-elles déjà pointées comme vues dans ce document ? */
+const docxSeen = m => { const covers = docxCovers(m); return Object.values(state.journal).some(a => Array.isArray(a) && a.some(e => e && e.c && covers(e.s || ''))); };
+/** Rien ne dit quelles saisies la dernière lecture avait vues (faite avant la 6.5, ou repères perdus) : on s'en tient aux jours suivants. */
+const docxSince = m => (m.known && (!m.known.bare || (m.known.seen && !docxSeen(m))) && isDayKey(m.known.at) ? addDays(m.known.at, 1) : '');
+/** Pages notées à la main que ce document n'avait pas encore : s'il s'allonge, c'est d'abord d'elles, et elles sont déjà au journal. */
+const docxNoted = m => (m.known ? notedMeanwhile(state, docxCovers(m), docxSince(m)) : 0);
 
 /**
  * Jour auquel porter ce qui a été écrit. Un fichier garde la date de son dernier enregistrement : écrit mardi
@@ -4977,7 +5710,7 @@ function docxComparable(m) {
    ne dit que de combien le texte a grandi. Les empreintes restent sur cet appareil (IndexedDB), comme le document
    lui-même ; le compte n'en garde que l'identifiant (docFiles[].fp), pour savoir si un autre appareil a
    synchronisé entre-temps. */
-const _prints = new Map();            // clé du document → { id, words, h, w } : sa dernière synchro sur cet appareil
+const _prints = new Map();            // clé du document → sa dernière synchro sur cet appareil (docxBase) : { id, words, h, w, … }
 let _printsReady = Promise.resolve(); // tenu quand elles sont relues, à l'ouverture
 let _printsDb = null;
 
@@ -4994,6 +5727,16 @@ function printsDb() {
   return _printsDb;
 }
 
+/** Ce qui est gardé sur l'appareil, s'il est entier ; sans le détail des parties quand il est bancal, ou d'avant la 6.5. */
+function soundPrints(v) {
+  const flat = p => !!p && p.h instanceof Uint32Array && p.w instanceof Uint16Array && p.h.length === p.w.length;
+  const parts = p => flat(p) && p.seg instanceof Int32Array && p.seg.length === p.h.length && p.seg.every(i => i >= 0 && i < v.names.length);
+  if (!flat(v)) return null;
+  const { id, words, h, w } = v;
+  const whole = Array.isArray(v.names) && Array.isArray(v.ids) && Array.isArray(v.titles) && v.ids.length === v.names.length
+    && v.names.every(n => Array.isArray(n) && typeof n[0] === 'string' && Number.isInteger(n[1]) && n[1] < v.names.length) && parts(v) && parts(v.rest);
+  return whole ? v : { id, words, h, w };
+}
 function initPrints() {
   _prints.clear();
   const owner = scope();
@@ -5006,9 +5749,8 @@ function initPrints() {
         req.onsuccess = () => {
           const c = req.result;
           if (!c) { resolve(); return; }
-          const v = c.value;
-          const mine = scope() === owner;
-          if (mine && v && v.h instanceof Uint32Array && v.w instanceof Uint16Array && v.h.length === v.w.length) _prints.set(String(c.key).slice(owner.length + 1), v);
+          const v = scope() === owner ? soundPrints(c.value) : null;
+          if (v) _prints.set(String(c.key).slice(owner.length + 1), v);
           c.continue();
         };
         req.onerror = () => reject(req.error);
@@ -5044,53 +5786,45 @@ async function readDocument(file, opts) {
   return res;
 }
 
-/**
- * Les empreintes des parties suivies (cochées dans l'aperçu), dans l'ordre du document ; seg = rang du chapitre
- * dans m.rows. null quand le format n'en donne pas, ou qu'elles ne couvrent pas exactement les mots suivis.
- */
+/** Les empreintes des parties suivies ; seg = rang de la partie dans m.nodes. null si le format n'en donne pas, ou qu'elles ne couvrent pas exactement les mots suivis. */
 function docxPrints(m) {
-  const pr = m.res.prints;
-  const o = m.outline;
-  if (!pr || !o) return null;
-  const part = new Int32Array(m.res.segments.length + 1).fill(-1);   // part[rang du titre + 1] : -1 = hors suivi
-  const mark = (segs, i) => { for (const src of segs || []) part[src + 1] = i; };
-  if (m.scope) {
-    // Le fichier est un chapitre : son texte d'ouverture, puis ses sections cochées
-    const r = m.rows[0];
-    if (!r || !r.include) return null;
-    part[0] = 0;
-    mark(o.frontSegs, 0);
-    o.chapters.forEach((c, j) => {
-      if (!r.children[j] || !r.children[j].include) return;
-      mark(c.segs, 0);
-      c.children.forEach(k => mark(k.segs, 0));
-    });
-  } else {
-    o.chapters.forEach((c, i) => {
-      const r = m.rows[i];
-      if (!r || !r.include) return;
-      mark(c.segs, i);
-      c.children.forEach((k, j) => { if (r.children[j] && r.children[j].include) mark(k.segs, i); });
-    });
-  }
-  const cur = pickPrints(pr, part);
+  if (!m.text) return null;
+  const cur = pickPrints(m.text, Int32Array.from([-1, ...m.nodes.map((x, i) => (docxOn(x) ? i : -1))]));
   return printWords(cur) === m.inclWords ? cur : null;
+}
+/**
+ * Ce qu'on retient d'une lecture sur cet appareil : les empreintes de ce qui est suivi (h, w, seg) et de ce qui est laissé de côté
+ * (rest) ; pour chaque partie du document, son titre, le rang de son chapitre et pourquoi on ne la suit pas (names : '' si on la
+ * suit), et la partie du plan où sont ses pages (ids) ; les titres exacts de ces parties (titles).
+ */
+function docxBase(m, cur, fp) {
+  const on = m.nodes.map(docxOn);
+  const rank = new Map(m.nodes.map((x, i) => [x.n, i]));
+  const why = ({ n, r }, i) => (on[i] ? '' : n.off || (n.hush && 'gone') || (r && (r.off || (!r.include && 'up'))) || (noted([ignoreKey(m, r || n, r ? n : null)]) ? 'user' : 'side'));
+  const linked = m.nodes.filter((x, i) => on[i] && x.n.at);
+  return {
+    id: fp, words: m.inclWords, h: cur.h, w: cur.w, seg: cur.seg,
+    rest: pickPrints(m.text, Int32Array.from([-1, ...on.map((k, i) => (k ? -1 : i))])),
+    names: m.nodes.map((x, i) => [x.title.trim().slice(0, 300), x.r ? rank.get(x.r) : -1, why(x, i)]),
+    ids: m.nodes.map((x, i) => (on[i] ? x.n.at || (x.n.lead && x.n.lead.at) || '' : '')),
+    titles: [...linked.filter(x => x.r), ...linked.filter(x => !x.r)].map(x => [x.n.at, x.n.title.trim().slice(0, 300)]),
+  };
 }
 
 /**
- * Ce que le texte est devenu depuis la dernière synchro, en mots : { written, reworked, cut, parts }.
+ * Ce que le texte est devenu depuis la dernière lecture, en mots : { written, reworked, cut }.
  * null quand on ne peut pas le dire (première synchro, autre découpage, empreintes absentes de cet appareil, texte
  * presque entièrement différent) : la synchro s'en tient alors à l'écart du nombre de mots, comme avant la 5.2.
  */
 function docxMeasure(m, cur) {
-  const known = m.known;
-  const base = _prints.get(m.key);
-  if (!cur || !base || !known || !known.fp || !docxComparable(m)) return null;
-  const net = m.inclWords - known.inclWords;
+  const { known, old } = m;
+  const base = old || _prints.get(m.key);
+  if (!cur || !base || !known || !known.fp || m.loose || !docxComparable(m) || (!old && m.before !== known.inclWords)) return null;
+  const net = m.inclWords - m.before;
   const d = comparePrints(base, cur);
-  if (d.similar < 0.5 && base.words > 400) return null;
-  let { written, reworked, cut, parts } = d;
-  if (base.id !== known.fp || base.words !== known.inclWords) {
+  if (d.similar < 0.5 && m.before > 400) return null;
+  let { written, reworked, cut } = d;
+  if (!old && (base.id !== known.fp || base.words !== known.inclWords)) {
     // Un autre appareil a synchronisé ce document entre-temps : on retire ce que ses synchros ont déjà porté au journal
     const log = state.syncLog;
     let at = -1;
@@ -5101,19 +5835,12 @@ function docxMeasure(m, cur) {
     reworked = Math.max(0, reworked);
     cut = Math.max(0, cut, -net);
     written = net + cut;
-    parts = null;
   } else if (written - cut !== net) return null;
-  return { written, reworked, cut, parts };
+  return { written, reworked, cut };
 }
 
-/* Ce qu'on a coupé dans la journée, document par document, phrase par phrase (des empreintes, gardées en mémoire) :
-   un passage coupé puis recollé ailleurs un peu plus tard n'a été ni écrit ni coupé. */
-const _cutLedger = new Map();   // clé du document → { day, led: Map(empreinte → { n, w }) }
-function cutLedger(key, day) {
-  let e = _cutLedger.get(key);
-  if (!e || e.day !== day) { e = { day, led: new Map() }; _cutLedger.set(key, e); }
-  return e.led;
-}
+/** Les phrases coupées ce jour-là (empreinte → { n, w }), gardées avec la lecture (cut) : remises en place plus tard, elles ne sont ni écrites ni coupées. */
+const cutThatDay = (base, day) => new Map(base && base.cut && base.cut.day === day && base.cut.led instanceof Map ? [...base.cut.led].map(([h, e]) => [h, { ...e }]) : []);
 
 /** Un jour où l'on a retravaillé son texte sans l'allonger reste un jour de travail. */
 function markRevisionDay(day = todayKey()) {
@@ -5123,44 +5850,69 @@ function markRevisionDay(day = todayKey()) {
   if (!state.trackedSince || day < state.trackedSince) state.trackedSince = day;
 }
 
-/** Applique une synchro. quick = sans aperçu (fichier connu, rien de nouveau). */
+/** Tout ce que ce fichier contient est suivi dans un autre document, et rien n'y a bougé : on retient seulement qu'il a été relu. */
+function docxIdle(m) {
+  Object.assign(state.docFiles[m.key], { name: m.name.slice(0, 200), mtime: m.mtime, size: m.size, sig: m.sig || state.docFiles[m.key].sig || null });
+  if (m.handle) linkFile(m.key, m.name, m.handle);
+  if (m.handle || m.gdoc || m.url) _syncState.at = Date.now();
+  if (_pendingReview && _pendingReview.key === m.key) _pendingReview = null;
+  liveSynced(m.key, m.sig, null);
+  saveNow();
+  renderPrimary();
+  return 'same';
+}
+
+/** Applique une synchro. quick = sans aperçu (fichier connu, rien d'inattendu). */
 function applyDocx(m, quick) {
-  if (!m.rows.some(r => r.include)) { toast('Sélectionnez au moins une partie', 'warn'); return false; }
+  if (!quick) {
+    // Le plan a pu changer depuis que l'aperçu est ouvert
+    if (m.planEmpty !== planBlank()) { m.planEmpty = planBlank(); buildDocxRows(m); } else docxPair(m);
+  }
+  if (m.idle) return docxIdle(m);
+  if (!m.out) { toast('Sélectionnez au moins une partie', 'warn'); return false; }
+  unsay('docx-plan', 'docx-instead');
   const snap = snapshotState();
   const before = writtenPages();
   const parts = partPages();
   const byLeaf = pagesByLeaf();
-  const pageDelta = docxPageDelta(m);
-  const act = m.count ? docxActivityDelta(m) : 0;
+  const pageDelta = m.delta;
+  const grown = m.count ? docxActivityDelta(m) : 0;
   const day = docxDay(m);
-  const wordsChanged = !m.known || m.known.inclWords !== m.inclWords;
+  const wordsChanged = !m.known || m.before !== m.inclWords;
   // Ce qu'on a fait du texte : pages retravaillées et coupées (en deçà d'une vingtaine de mots, on ne retient rien)
   const cur = docxPrints(m);
   const fp = cur ? printsId(cur) : null;
   const meas = m.count ? docxMeasure(m, cur) : null;
   const inPages = w => { const v = m.wpp > 0 ? Math.round((w / m.wpp) * 100) / 100 : 0; return v >= 0.05 ? v : 0; };
   const reworkP = meas ? inPages(meas.reworked) : 0;
-  const cutP = meas ? inPages(meas.cut) : 0;
+  const cutP = meas ? inPages(meas.cut) : grown < 0 ? -grown : 0;       // plus court, sans qu'on sache où : au moins autant a été coupé
   const prevBase = _prints.get(m.key) || null;
   // Un passage coupé plus tôt dans la journée et remis en place : ce n'est pas du texte écrit, et il n'est plus coupé
-  const backW = meas && prevBase && cur ? Math.min(meas.written, restoredWords(cutLedger(m.key, day), prevBase, cur)) : 0;
+  const from = m.old || prevBase;
+  const led = cutThatDay(prevBase, day);
+  const backW = meas && from && cur ? Math.min(meas.written, restoredWords(led, from, cur)) : 0;
   const backP = Math.min(inPages(backW), Math.round(pagesOn(state.cuts, day) * 100) / 100);
-  const same = quick && pageDelta === 0 && act === 0 && !reworkP && !cutP;
+  // Ce que l'on avait noté à la main avant que le document ne l'ait est déjà au journal, à son jour
+  const counted = m.count && docxComparable(m);
+  const already = counted ? Math.min(docxNoted(m), Math.max(0, grown + cutP - backP)) : 0;
+  if (counted) markFound(state, docxCovers(m), already, docxSince(m)); else markFound(state, docxCovers(m));
+  const again = docxAgain(m);
+  if (again.size) markFound(state, id => again.has(id));
+  const act = Math.round((grown - already) * 100) / 100;
+  const quiet = ['renamed', 'added', 'gone', 'instead'].every(k => !m.out[k].length);
+  const same = quick && pageDelta === 0 && grown === 0 && !reworkP && !cutP && quiet;
 
-  if (m.replace) {
-    // Plan refait à partir du document : les statuts de relecture suivent les chapitres de même titre
-    const old = state.chapters;
-    state.chapters = [];
-    applyDocxModel(m, state.chapters);
-    for (const ch of state.chapters) {
-      const prev = old.find(o => o.review && titleScore(o.title, ch.title) >= 0.55);
-      if (prev) { ch.review = prev.review; if (prev.reviewDate) ch.reviewDate = prev.reviewDate; }
-    }
-  } else {
-    if (planBlank()) state.chapters = [];
-    applyDocxModel(m, state.chapters);
-  }
-  if (act > 0) followGrowth(byLeaf);   // le premier import n'écrit rien au journal : la partie en cours ne change pas
+  const out = docxPlan(m, state.chapters);
+  state.chapters = out.chapters;
+  m.out = out;
+  // Les documents que celui-ci remplace ne sont plus suivis
+  const linkedBefore = _linked.slice();
+  const replaced = out.instead.map(k => ({
+    k, name: state.docFiles[k].name, prints: _prints.get(k) || null,
+    left: leavesOf(state.chapters).filter(p => p.docFile === k && p.writtenPages > 0).map(p => ({ id: p.id, title: p.title, pages: p.writtenPages })),
+  }));
+  for (const { k } of replaced) letDocGo(k);
+  if (grown > 0) followGrowth(byLeaf);   // le premier import n'écrit rien au journal : la partie en cours ne change pas
   if (act) addActivity(act, day);
   addWork('rework', reworkP, day);
   addWork('cuts', cutP, day);
@@ -5168,59 +5920,68 @@ function applyDocx(m, quick) {
   // Sans mesure (empreintes absentes de cet appareil) : un texte qui a changé sans s'allonger reste un jour de travail
   if (m.count && !meas && wordsChanged && docxComparable(m) && pagesOn(state.activity, day) <= 0) markRevisionDay(day);
 
-  // On retient ce que l'utilisateur a décoché, pour ne plus le lui reproposer
+  // On retient ce que l'utilisateur a décoché, pour ne plus le lui reproposer, et ce que cette lecture n'a pas compté
   const ig = new Set(state.docIgnore);
-  const remember = (r, c) => {
-    const n = c || r;
-    const k = ignoreKey(m, r, c);
-    const byDefault = (!c || !!m.scope) && isSidePart(n.title);
+  for (const x of m.nodes) {
+    const { n, r } = x;
+    if (n.locked || (r && !r.include)) continue;
+    const k = ignoreKey(m, r || n, r ? n : null);
+    if (docxOn(x)) { ig.delete('=' + k); for (const g of goneKeys(m, x)) ig.delete('*' + g); } else if (n.off !== 'typing') ig.add('=' + k);
+    if (n.off || n.hush) continue;                         // laissée de côté sans qu'on l'ait demandé : sa case n'a rien dit
+    const byDefault = (!r || !!m.scope) && isSidePart(n.title);
     ig.delete(k);
     ig.delete('+' + k);
     if (!n.include && !byDefault) ig.add(k);
     if (n.include && byDefault) ig.add('+' + k);
-  };
-  for (const r of m.rows) {
-    if (!r.locked) remember(r);
-    if (r.include) r.children.forEach(c => remember(r, c));
   }
   state.docIgnore = [...ig].slice(-300);
   // Un chapitre de plus : la prochaine fois, ce fichier sera reconnu comme ce chapitre-là
-  const scope = m.scope === NEW_CHAPTER ? ((m.rows[0] && m.rows[0].createdId) || '') : (m.scope || '');
+  const scope = m.scope === NEW_CHAPTER ? ((m.rows[0] && m.rows[0].at) || (m.known && m.known.scope) || '') : (m.scope || '');
   const wpp = Math.round(m.wpp);
+  const lighter = m.known && m.known.pv === 2 && !m.known.bare && !m.replace ? m.bare : 0;   // pages d'un titre seul, comptées jusqu'ici
   state.docFiles[m.key] = {
     name: m.name.slice(0, 200), at: todayKey(), inclWords: m.inclWords, wpp: wpp >= 80 && wpp <= 1500 ? wpp : null, scope,
     level: m.level === 'legacy' ? null : m.level, mtime: m.mtime, size: m.size,
-    pv: 2, src: m.res.pageSource, pages: Math.round(m.res.totalPages * m.k * 10) / 10,
-    k: Math.abs(m.k - 1) > 0.001 ? Math.round(m.k * 10000) / 10000 : null,
-    gdoc: m.gdoc || null, url: m.url || null, sig: m.sig || null, fp,
+    pv: 2, src: m.scaled ? m.known.src : m.res.pageSource,
+    pages: m.scaled && fp && fp === m.known.fp && m.known.pages ? m.known.pages : Math.round(m.res.totalPages * m.k * 10) / 10,
+    k: m.scaled ? m.known.k : Math.abs(m.k - 1) > 0.001 ? Math.round(m.k * 10000) / 10000 : null,
+    cal: exactPages(m.res) && m.res.simPages ? Math.round((m.res.totalPages / m.res.simPages) * 10000) / 10000 : (m.known && m.known.cal) || null,
+    gdoc: m.gdoc || null, url: m.url || null, sig: m.sig || null, fp, bare: 1, seen: docxSeen(m) ? 1 : null,
   };
-  if (cur) { if (!prevBase || prevBase.id !== fp) savePrints(m.key, { id: fp, words: m.inclWords, h: cur.h, w: cur.w }); }
-  else if (prevBase) savePrints(m.key, null);
+  if (cur) {
+    const base = { ...docxBase(m, cur, fp), ...(led.size ? { cut: { day, led } } : {}) };
+    const where = b => JSON.stringify([b.ids, b.titles, b.names, b.rest && printsId(b.rest)]);
+    if (!prevBase || prevBase.id !== fp || where(prevBase) !== where(base)) savePrints(m.key, base);
+  } else if (prevBase) savePrints(m.key, null);
   if (!state.trackedSince) state.trackedSince = todayKey();
   _dx = null;
   if (_pendingReview && _pendingReview.key === m.key) _pendingReview = null;
   const newlyLinked = !!m.handle && canLink() && !_linked.some(l => l.key === m.key);
   if (m.handle || m.gdoc || m.url) _syncState.at = Date.now();   // document relu à l'instant : l'état affiché le dit
   if (m.handle) linkFile(m.key, m.name, m.handle);
+  else if (m.was && _linked.some(l => l.key === m.key)) { _linked = _linked.filter(l => l.key !== m.key); saveLinked(); }      // l'ancien fichier, lui, n'est plus relu
   const undo = () => {
     if (m.mtime) _autoSkip.set(m.key, m.mtime);
     else if (m.sig) _autoSkip.set(m.key, m.sig);
     savePrints(m.key, prevBase);
-    _cutLedger.delete(m.key);
-    restoreSnapshot(snap, 'Synchronisation annulée');
+    for (const { k, prints } of replaced) savePrints(k, prints);
+    unsay('docx-plan', 'docx-instead', 'cheer');
+    if (!m.known || m.was || replaced.length) { _linked = linkedBefore; saveLinked(); }
+    restoreSnapshot(snap, m.known ? 'Synchronisation annulée' : `${trunc(m.name, 30)} n'est plus relié. Votre plan est revenu comme avant.`);
     updateWordButton();
   };
   // L'historique : ce que cette synchro a changé, partie par partie (rien quand le fichier n'a pas bougé)
   const changes = same ? [] : partChanges(parts);
-  const counted = m.count && docxComparable(m);
-  const netWords = counted ? m.inclWords - m.known.inclWords : 0;
+  const netWords = counted ? m.inclWords - m.before : 0;
   // Pendant une séance suivie en direct, les relectures successives complètent la même ligne (une séance, une ligne)
   const sess = m.quiet && _live.get(m.key) ? _live.get(m.key).session : null;
   const lastLog = state.syncLog[state.syncLog.length - 1];
   const into = sess && sess.log && lastLog && lastLog.t === sess.log.t && lastLog.f === sess.log.f && lastLog.k === m.key
     && lastLog.d === day && !lastLog.x && !m.replace && m.known && lastLog.f === m.known.fp ? lastLog : null;
+  // Trouvé à l'ouverture, dans un document qui ne dit pas de quand datent ses pages : peut-être d'hier (renderFound)
+  const opened = !sess && !m.mtime && !!(m.gdoc || m.url) && !!m.known && m.known.at < todayKey() && day === todayKey();
   const logged = same ? null : logSync(m, {
-    day, act, pageDelta, changes, reworkP, cutP, backP, fp, into,
+    day, act, pageDelta, changes, reworkP, cutP, backP, fp, into, opened,
     // En mots : ce qu'un autre appareil devra retirer de sa propre mesure (null : synchro non portée au journal)
     words: !counted ? null : meas ? [meas.written, meas.reworked, meas.cut] : [Math.max(0, netWords), 0, Math.max(0, -netWords)],
   });
@@ -5231,36 +5992,148 @@ function applyDocx(m, quick) {
   if (writerOn()) {
     state.writer.on = false;
     sourceMoved();
-    announce('Vos pages viennent de nouveau de votre document. Pour compter ce que vous écrivez ici : « Écrire », puis « Changer » sous la liste de vos textes.', '', { key: 'src-doc', duration: 12000 });
+    announce(`Vos pages viennent ${m.known ? 'de nouveau' : 'maintenant'} de votre document. Pour compter ce que vous écrivez ici : « Écrire », puis « Changer » sous la liste de vos textes.`, '', { key: 'src-doc', duration: 12000 });
   }
-  saveNow();
-  _syncUndo = logged ? { t: logged.t, fn: undo } : null;   // après l'enregistrement, qui périme les annulations précédentes
+  saveNow(replaced.length > 0);                            // en entier : en fusion, la fiche d'un document remplacé resterait dans le compte
+  if (!quick && _view !== 'these') setView('these');       // « Créer mon plan », de n'importe où : on le voit
   closeModal('docxModal');
   render();
+  _syncUndo = logged ? { t: logged.t, fn: undo } : null;   // après l'enregistrement et l'étape franchie (25 %, 50 %…), qui périment les annulations précédentes
   updateWordButton();
+  if (lighter > 0) {
+    announce(`${lighter > 1 ? `${lighter} pages de « ${trunc(m.name, 28)} » n'ont encore qu'un titre : elles ne comptent` : `Une page de « ${trunc(m.name, 28)} » n'a encore qu'un titre : elle ne compte`} plus comme écrite${lighter > 1 ? 's' : ''}. Dès que vous y écrirez, ${lighter > 1 ? 'elles compteront' : 'elle comptera'}.`, '', { key: 'bare', duration: 12000 });
+  }
   if (same) return 'same'; // fichier réenregistré sans changement
 
   // Les pages vont au jour où le fichier a été enregistré : on le dit quand ce n'est pas aujourd'hui
   const when = day === todayKey() ? 'aujourd\'hui' : `${relDay(day).toLowerCase()}, jour où ${m.day === day ? 'vous l\'avez écrit' : 'le fichier a été enregistré'}`;
   const work = reworkP || cutP || backP ? workBits(act + cutP - backP, reworkP, cutP, backP).join(', ') : '';
-  const detail = m.recount && pageDelta ? `pages recomptées (${fmtInt(before)} → ${fmtInt(before + pageDelta)})${act ? `, ${act > 0 ? '+' : ''}${fmt1(act)} p. ${when}` : ''}`
+  const some = Math.abs(act) >= 0.05;                      // en deçà, « +0 p. » ne dirait rien
+  const named = m.replace ? [] : out.renamed;
+  const detail = m.recount && pageDelta ? `pages recomptées (${fmtInt(before)} → ${fmtInt(before + pageDelta)})${some ? `, ${signedPages(act)} ${when}` : ''}`
     : work ? `${work} ${when}`
-    : act ? `${act > 0 ? '+' : ''}${fmt1(act)} p. ${when}`
-    : pageDelta ? `${pageDelta > 0 ? '+' : ''}${pageDelta} p.` : 'tout est à jour';
+    : some ? `${signedPages(act)} ${when}`
+    : pageDelta ? signedPages(pageDelta)
+    : named.length ? (named.length > 1 ? `${named.length} titres mis à jour` : 'titre mis à jour') : 'tout est à jour';
   // Où : la partie qui a bougé, ou leur nombre (le détail est dans l'historique des synchros)
-  const where = m.replace || !m.known ? '' : changes.length === 1 ? ` · ${trunc(changes[0][0], 30)}` : changes.length > 1 ? ` · ${changes.length} parties` : '';
-  if (!m.quiet) {
-    toast(`${trunc(m.name, 28)} synchronisé : ${detail}${where}`, 'success', {
+  const where = m.replace || !m.known ? '' : changes.length === 1 ? ` · ${trunc(changes[0][0], 30)}` : changes.length > 1 ? ` · ${changes.length} parties`
+    : named.length === 1 && !some && !work && !pageDelta ? ` · ${trunc(named[0].to, 30)}` : '';
+  if (!m.known) {
+    // Le premier lien : ce qui vient d'arriver, et la suite, en une phrase
+    const pages = tenth(m.rows.filter(r => r.include).reduce((s, r) => s + r.pg, 0));
+    const size = `${fmt1(pages)}\u00A0${pageWord(pages)}`;
+    const follows = newlyLinked || m.gdoc || m.url;
+    toast(follows ? `${trunc(m.name, 30)} est relié : ${size}. ${pages >= 2 ? 'Elles se mettront' : 'Elle se mettra'} à jour ${pages >= 2 ? 'toutes seules' : 'toute seule'}${newlyLinked ? '' : ', sur tous vos appareils'}.`
+      : `${trunc(m.name, 30)} : ${size} dans votre plan.`, 'success', { key: 'docx', undo: true, duration: 9000, action: { label: 'Annuler', fn: undo } });
+  } else if (!m.quiet) {
+    const told = already >= 0.05 ? ` (et ${fmt1(already)} p. déjà notée${already >= 1.95 ? 's' : ''} à la main)` : '';
+    toast(`${trunc(m.name, 28)} synchronisé : ${detail}${told}${where}${m.was ? `. Il remplace « ${trunc(m.was, 28)} »` : ''}`, 'success', {
       key: 'docx', undo: true, action: { label: 'Annuler', fn: undo },
     });
   }
-  if (newlyLinked) {
-    setTimeout(() => toast('Fichier lié : vos pages se mettront à jour toutes seules quand vous reviendrez ici.', '', { duration: 6000 }), 1200);
-  } else if ((m.gdoc || m.url) && !m.known) {
-    setTimeout(() => toast(`${m.gdoc ? 'Google Doc' : 'Fichier'} lié : vos pages se mettront à jour toutes seules, sur tous vos appareils.`, '', { duration: 7000 }), 1200);
-  }
+  tellPlan(m, out);
+  if (replaced.length && quick) tellInstead(m, replaced, undo);
   if ((act > 0 || reworkP || cutP) && day === todayKey()) checkDailyGoal();
   return true;
+}
+
+/* ---------- Le plan suit le document : ce qui a changé se dit, une fois, avec le geste qui le corrige ---------- */
+
+function tellPlan(m, out) {
+  if (!m.known || m.replace) return;
+  const plus = out.added.filter(x => !x.split);
+  const named = out.renamed.filter(x => x.how === 'place');      // reconnue à son titre ou à son texte : rien à dire
+  const less = out.gone.filter(x => x.pages > 0);
+  const n = plus.length + named.length + less.length;
+  if (!n) return;
+  const same = out.total > 0 ? ` Votre objectif reste ${fmtInt(out.total)}\u00A0${pageWord(out.total)}.` : '';
+  const say = (msg, action) => announce(msg, '', { key: 'docx-plan', duration: action ? 14000 : 9000, ...(action ? { action } : {}) });
+  const q = t => `« ${trunc(t, 44)} »`;
+  const aim = out.aim ? [...out.aim.values()].reduce((a, b) => a + b, 0) : 0;
+  const more = plus.length && aim > out.total ? { label: `Viser ${fmtInt(aim)} pages`, fn: () => docxAim(out.aim, aim) } : null;
+  if (n > 1) {
+    const s = l => (l.length > 1 ? 's' : '');
+    const bits = [plus.length && [plus, 'de plus'], named.length && [named, `renommée${s(named)}`], less.length && [less, 'en moins']].filter(Boolean)
+      .map(([l, what], i) => `${l.length} ${i ? '' : `partie${s(l)} `}${what}`);
+    say(`Votre plan suit votre document : ${bits.join(', ')}.${same}`, more);
+  } else if (named.length) {
+    const [x] = named;
+    const at = Plan.find(state.chapters, x.id);
+    say(`${q(x.from)} s'appelle maintenant ${q(x.to)}, comme dans votre document.`,
+      at && (at.ss || !at.ch.subsections.length) ? { label: 'C\'est une autre partie', fn: () => docxApart(m.key, x) } : null);
+  } else if (plus.length) {
+    say(`${q(plus[0].title)} est maintenant dans votre plan.${same}`, more);
+  } else {
+    const [x] = less;
+    const many = x.pages >= 2;
+    const its = many ? `ses ${fmt1(x.pages)} pages` : `sa page${x.pages === 1 ? '' : ` (${fmt1(x.pages)})`}`;
+    const drop = !stakeOf(x.id) && !m.dropped.has(x.id) ? { label: 'Retirer du plan', fn: () => docxDrop(x, !m.known.bare) } : null;
+    if (m.dropped.has(x.id)) say(`${q(x.title)} n'est plus suivie : ${its} ne compte${many ? 'nt' : ''} plus.`);
+    // Son texte a pu passer ailleurs dans le document : le plan n'a rien perdu
+    else if (-m.delta < x.pages - 0.5) say(`${q(x.title)} n'est plus dans votre document.`, drop);
+    // Jusqu'à la 6.4, une partie renommée ou retirée dans le document restait au plan avec ses pages
+    else if (!m.known.bare) say(`${q(x.title)} n'est plus dans votre document, mais ${its} comptai${many ? 'en' : ''}t encore. C'est corrigé.`, drop);
+    else say(`${q(x.title)} n'est plus dans votre document : ${its} ne compte${many ? 'nt' : ''} plus.`, drop);
+  }
+}
+
+/** Un document en remplace un autre, deux versions du même texte : ça se dit, avec ce que l'autre avait en propre et qui compte toujours. */
+function tellInstead(m, replaced, undo) {
+  const q = t => `« ${trunc(t, 34)} »`;
+  const left = replaced.flatMap(x => x.left);
+  const pages = tenth(left.reduce((s, x) => s + x.pages, 0));
+  const old = replaced.length > 1 ? `${replaced.length} autres documents ne sont plus suivis` : `${q(replaced[0].name)} n'est plus suivi`;
+  const rest = !left.length ? '' : left.length > 1 ? ` ${left.length} parties qu'il n'a pas comptent toujours (${fmt1(pages)}\u00A0${pageWord(pages)}).`
+    : ` ${q(left[0].title)}, qu'il n'a pas, compte toujours (${fmt1(pages)}\u00A0${pageWord(pages)}).`;
+  announce(`${old} : vos pages viennent de ${q(m.name)}.${rest}`, '', {
+    key: 'docx-instead', duration: 14000,
+    action: left.length === 1 && !stakeOf(left[0].id) ? { label: 'Retirer du plan', fn: () => docxDrop(left[0], true) } : { label: 'Annuler', fn: undo },
+  });
+}
+
+/** « C'est une autre partie » : celle du plan reprend son titre, sans pages ; celle du document entre au plan juste après. */
+function docxApart(key, x) {
+  const snap = snapshotState();
+  const was = totals().total;
+  const id = tellApart(state.chapters, x, uid);
+  if (!id) return;
+  holdTotal(state.chapters, was, [id]);
+  const base = _prints.get(key);
+  const swap = v => (v === x.id ? id : v);
+  if (base && base.ids) savePrints(key, { ...base, ids: base.ids.map(swap), titles: base.titles.map(([v, t]) => [swap(v), t]) });
+  saveNow();
+  render();
+  toast(`« ${trunc(x.from, 40)} » reste dans votre plan, à écrire. « ${trunc(x.to, 40)} » est juste après.`, '', {
+    undo: true, action: { label: 'Annuler', fn: () => { savePrints(key, base || null); restoreSnapshot(snap, 'Une seule partie, comme avant'); } },
+  });
+}
+
+/** « Viser 68 pages » : la partie de plus s'ajoute au reste, au lieu de prendre sur lui. */
+function docxAim(aim, total) {
+  const snap = snapshotState();
+  const leaves = leavesOf(state.chapters);
+  if (leaves.length === aim.size && leaves.every(x => aim.has(x.id))) for (const x of leaves) x.targetPages = aim.get(x.id);
+  else if (!Plan.fitTotal(state.chapters, total).ok) return;
+  saveNow();
+  render();
+  toast(`Votre objectif est maintenant de ${fmtInt(totals().total)} pages.`, '', { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Objectif rétabli') } });
+}
+
+/** « Retirer du plan » : la partie que le document n'a plus. lower : comptée en double, ses pages prévues s'en vont aussi. */
+function docxDrop(x, lower = false) {
+  const at = Plan.find(state.chapters, x.id);
+  if (!at) return;
+  if (!lower && (at.ss || at.ch).writtenPages >= 0.05) { toast(`« ${trunc(x.title, 40)} » a de nouveau des pages : elle reste dans votre plan.`); return; }
+  const snap = snapshotState();
+  const was = totals().total;
+  removePart(x.id);
+  if (!lower) holdTotal(state.chapters, was, []);
+  saveNow();
+  render();
+  const { total } = totals();
+  toast(`« ${trunc(x.title, 40)} » n'est plus dans votre plan.${total !== was && total > 0 ? ` Votre objectif : ${fmtInt(total)}\u00A0${pageWord(total)}.` : ''}`, '', {
+    undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Partie rétablie') },
+  });
 }
 
 /* ---------- L'historique des synchros : ce que chacune a changé ---------- */
@@ -5291,7 +6164,7 @@ function partChanges(before) {
  * Inscrit une synchro dans l'historique (les SYNC_KEEP dernières sont gardées).
  * into : la ligne à compléter au lieu d'en ajouter une (les relectures d'une même séance suivie en direct).
  */
-function logSync(m, { day, act, pageDelta, changes, reworkP = 0, cutP = 0, backP = 0, fp = null, words = null, into = null }) {
+function logSync(m, { day, act, pageDelta, changes, reworkP = 0, cutP = 0, backP = 0, fp = null, words = null, into = null, opened = false }) {
   const r2 = v => Math.round(v * 100) / 100;
   let entry = {
     t: `${todayKey()}T${nowHHMM()}`,
@@ -5301,7 +6174,8 @@ function logSync(m, { day, act, pageDelta, changes, reworkP = 0, cutP = 0, backP
     d: day,
     a: Math.round(act * 100) / 100,
     p: Math.round(pageDelta * 100) / 100,
-    w: docxComparable(m) ? Math.round(m.inclWords - m.known.inclWords) : null,
+    o: opened ? 1 : 0,
+    w: docxComparable(m) ? Math.round(m.inclWords - m.before) : null,
     c: changes.slice(0, SYNC_PARTS).map(c => ({ n: String(c[0]).slice(0, 60), d: c[1] })),
     x: m.replace ? 'plan' : !m.known ? 'new' : '',
     r: reworkP, u: cutP, b: backP, f: fp || '',
@@ -5376,50 +6250,83 @@ function undoLastSync() {
 
 /* ---------- Aperçu (première synchro d'un fichier, ou nouveautés) ---------- */
 
-function docxTargetInput(i, j, val) {
-  return `<span class="dx-target">objectif <input type="number" min="1" inputmode="numeric" value="${val}"
-            oninput="docxTarget(${i},${j},this.value)" aria-label="Objectif de pages"> p.</span>`;
+/** « → Méthodologie » : où va cette partie du document, dans le plan. */
+function docxSelect(i, j, now, list, fresh) {
+  const opts = list.map(p => `<option value="${p.id}"${p.id === now ? ' selected' : ''}>→ ${esc(trunc(p.title, 42))}</option>`);
+  return `<select onchange="docxMap(${i},${j},this.value)" aria-label="Sa place dans votre plan"><option value="">${fresh}</option>${opts.join('')}</select>`;
 }
 
 function docxRowHTML(m, node, i, j, r) {
   const isCh = j < 0;
-  const fresh = m.planEmpty || m.replace; // plan créé à partir du document : rien à rapprocher
   const words = isCh ? docxChapterWords(node) : docxKidWords(r, node);
-  const pages = node.pg;
-  let ctl = '';
-  if (!node.include) ctl = '<span class="dx-ign">ignoré</span>';
+  const bare = words > 0 && !(isCh ? docxChapterPages(node) : docxKidPages(r, node));   // rien encore sous le titre
+  const kids = isCh ? node.children.filter(c => c.include) : [];
+  const place = id => { const at = id ? Plan.find(state.chapters, id) : null; return at && { p: at.ss || at.ch, ch: at.ch, subs: at.ss ? [] : at.ch.subsections }; };
+  const at = place(node.map);
+  const note = t => `<span class="dx-note">${t}</span>`;
+  const ready = m.planEmpty || m.replace;                             // le plan se fait d'après ce document : rien à rapprocher
+  const subs = kids.length ? note(`+ ${kids.length} sous-partie${kids.length > 1 ? 's' : ''}`) : '';
+  const own = !kids.length || node.own > 0;                          // des pages à elle, et pas seulement celles de ses sous-parties
+  const pages = at && own ? `<span class="dx-delta">${fmt1(at.subs.length ? at.subs.reduce((s, x) => s + (x.writtenPages || 0), 0) : at.p.writtenPages)} → <b>${kids.length ? node.own : node.pg}</b> p.</span>` : '';
+  let ctl;
+  if (!node.include) ctl = `<span class="dx-ign">${{ other: 'suivie dans un autre document', gone: 'retirée de votre plan' }[node.off] || 'laissée de côté'}</span>`;
+  else if (ready) ctl = '';
+  else if (node.hush) ctl = note('retiré de votre plan') + subs;
   else if (isCh) {
-    const ch = findCh(node.map);
-    const kids = node.children.filter(c => c.include);
-    let extra = '';
-    if (!ch) extra = kids.length ? `<span class="dx-note">+ ${kids.length} sous-partie${kids.length > 1 ? 's' : ''}</span>` : docxTargetInput(i, -1, node.target);
-    else if (!ch.subsections.length) extra = `<span class="dx-delta">${fmt1(ch.writtenPages)} → <b>${pages}</b> p.</span>`;
-    else if (!kids.length) extra = `<span class="dx-note">réparti sur vos ${ch.subsections.length} sous-parties</span>`;
-    if (node.locked) ctl = `<span class="dx-note">${ch ? 'ce fichier = ce chapitre' : 'nouveau chapitre'}</span>${extra}`;
-    else if (fresh) ctl = extra;
-    else {
-      const opts = ['<option value="">+ Nouveau chapitre</option>']
-        .concat(state.chapters.map(c => `<option value="${c.id}"${c.id === node.map ? ' selected' : ''}>→ ${esc(trunc(c.title, 42))}</option>`));
-      ctl = `<select onchange="docxMap(${i},-1,this.value)" aria-label="Correspondance dans votre plan">${opts.join('')}</select>${extra}`;
-    }
+    const extra = !at ? subs : pages + (!kids.length && at.subs.length ? note(`dans ses ${at.subs.length} sous-parties`) : '');
+    const list = at && at.p !== at.ch ? [at.p, ...state.chapters] : state.chapters;
+    ctl = node.locked ? note(at ? 'ce document' : 'un chapitre de plus') + extra : docxSelect(i, -1, node.map, list, '+ Un chapitre de plus') + extra;
   } else {
-    const ch = findCh(r.map);
-    if (ch && !ch.subsections.length) ctl = `<span class="dx-note">compté dans « ${esc(trunc(ch.title, 30))} »</span>`;
-    else if (!ch) ctl = docxTargetInput(i, j, node.target);
+    const up = place(r.map);
+    if (!at && up && !up.subs.length) ctl = note(`comptée dans « ${esc(trunc(up.p.title, 30))} »`);
+    else if (!up && !at) ctl = note('une partie de plus');
     else {
-      const opts = ['<option value="">+ Nouvelle sous-partie</option>']
-        .concat(ch.subsections.map(s => `<option value="${s.id}"${s.id === node.map ? ' selected' : ''}>→ ${esc(trunc(s.title, 42))}</option>`));
-      const ss = ch.subsections.find(s => s.id === node.map);
-      const extra = ss ? `<span class="dx-delta">${fmt1(ss.writtenPages)} → <b>${pages}</b> p.</span>` : docxTargetInput(i, j, node.target);
-      ctl = `<select onchange="docxMap(${i},${j},this.value)" aria-label="Correspondance dans votre plan">${opts.join('')}</select>${extra}`;
+      const list = up ? up.subs : [];
+      ctl = docxSelect(i, j, node.map, at && !list.includes(at.p) ? [at.p, ...list] : list, '+ Une partie de plus') + pages;
     }
   }
   return `<div class="dx-row ${isCh ? 'dx-ch' : 'dx-ss'}${node.include ? '' : ' off'}">
     <label class="dx-check"><input type="checkbox" ${node.include ? 'checked' : ''} ${node.locked ? 'disabled' : ''}
-      onchange="docxToggle(${i},${j},this.checked)" aria-label="Inclure cette partie"></label>
-    <div class="dx-main"><div class="dx-title">${esc(node.title)}</div><div class="dx-meta">${fmtInt(words)} mots · <b>${pages} p.</b></div></div>
+      onchange="docxToggle(${i},${j},this.checked)" aria-label="Suivre cette partie"></label>
+    <div class="dx-main"><div class="dx-title">${esc(node.title)}</div><div class="dx-meta">${bare ? 'Titre seul' : `${fmtInt(words)} mot${words > 1 ? 's' : ''}`} · <b>${node.pg} p.</b>${ready && node.include && !kids.length ? ` sur ${fmtInt(node.target)} prévues` : ''}</div></div>
     <div class="dx-map">${ctl}</div>
   </div>`;
+}
+
+/** Ce document n'est-il qu'une partie du texte ? C'est la réponse cochée sous « Ce document contient ». */
+const docxIsPart = m => !!m.scope || (!m.planEmpty && !m.whole && (!m.known || (!!m.out && leavesOf(state.chapters).some(p => p.writtenPages > 0 && !m.out.covered.has(p.id)))));
+
+/** Ce que le plan va devenir, en deux phrases : ses pages, et l'objectif, qui ne bouge pas. warn : il en perd beaucoup. */
+function docxNote(m) {
+  const { out } = m;
+  const aim = m.planEmpty && out ? Plan.totalOf(out.chapters) : 0;
+  if (aim > m.totalTarget) return { text: `Votre texte dépasse déjà cet objectif par endroits : il sera de <b>${fmtInt(aim)} pages</b>.`, warn: false };
+  if (m.planEmpty || !out) return { text: '', warn: false };
+  const now = writtenPages();
+  const moves = Math.abs(m.delta) >= 0.05;
+  const mine = tenth(m.rows.filter(r => r.include).reduce((s, r) => s + r.pg, 0));
+  const was = tenth(mine - m.delta);                                   // celles que ces pages remplacent
+  const n = v => `<b>${fmt1(v)} ${pageWord(v)}</b>`;
+  const here = m.scope && Plan.find(state.chapters, m.scope);
+  let text = '';
+  if (here) text = moves ? `« ${esc(trunc((here.ss || here.ch).title, 44))} » passera de <b>${fmt1(was)}</b> à ${n(mine)}.` : '';
+  else if (m.scope && was < 0.05) text = `Un chapitre de plus : ${n(mine)}.`;
+  else if (m.known && !m.whole) text = moves ? `Votre plan passera de <b>${fmt1(now)}</b> à ${n(tenth(now + m.delta))}.` : '';
+  else if (was < 0.05) text = `Votre plan reçoit ${mine >= 2 ? 'ces' : 'cette'} ${n(mine)}.`;
+  else if (!moves) text = `Ces ${n(mine)} prennent la place de celles que vous aviez notées.`;
+  else text = `Ces ${n(mine)} remplacent les <b>${fmt1(was)}</b> que vous aviez notées.`;
+  const old = out.instead.map(k => state.docFiles[k].name);
+  if (old.length) text += ` ${old.length > 2 ? `${old.length} autres documents ne seront` : old.map(x => `« ${esc(trunc(x, 34))} »`).join(' et ') + (old.length > 1 ? ' ne seront' : ' ne sera')} plus suivi${old.length > 1 ? 's' : ''}.`;
+  if (text && out.total > 0) text += ` Votre objectif reste ${n(out.total)}.`;
+  // Beaucoup de pages en moins. Si le document, lui, n'a pas raccourci, c'est que le plan les comptait deux fois
+  const lost = -m.delta - out.gone.filter(x => m.dropped.has(x.id)).reduce((s, x) => s + x.pages, 0);
+  const long = docxComparable(m) && !m.loose && m.inclWords >= m.before * 0.85;
+  const warn = lost >= 3 && lost >= now * 0.15 && !long;
+  const twice = long ? tenth(lost - Math.max(0, m.before - m.inclWords) / Math.max(80, m.wpp || 0)) : 0;
+  if (twice >= 1 && text) text += ` ${twice >= 2 ? `${fmt1(twice)} pages étaient comptées` : 'Une page était comptée'} deux fois.`;
+  if (m.older) text += ` Ce fichier est plus ancien que « ${esc(trunc(m.was, 34))} ».`;
+  if (warn && !m.replace) text += m.whole ? ' Si ce document n\'est qu\'une partie de votre texte, choisissez « une partie seulement ».' : ' Vérifiez que c\'est le bon document, et qu\'il est complet.';
+  return { text, warn };
 }
 
 function renderDocxPreview() {
@@ -5436,17 +6343,16 @@ function renderDocxPreview() {
     : `${nCh} partie${nCh > 1 ? 's' : ''} détectée${nCh > 1 ? 's' : ''}${nSub ? `, ${nSub} sous-partie${nSub > 1 ? 's' : ''}` : ''}.`;
   const kept = tenth(m.rows.filter(r => r.include).reduce((s, r) => s + r.pg, 0));
   const front = !single && kept && kept < total - 0.5 ? ` Comptées dans votre plan : ${fmt1(kept)} ${pageWord(kept)}, sans la page de titre, le sommaire ni la bibliographie.` : '';
+  const bare = m.bare > 1 ? ` ${m.bare} pages n'ont encore qu'un titre : elles compteront quand vous y écrirez.`
+    : m.bare === 1 ? ' Une page n\'a encore qu\'un titre : elle comptera quand vous y écrirez.' : '';
   // « ≈ » quand le nombre de pages est calculé (mise en page simulée, densité) et non lu dans le document
-  const firm = res.pageSource === 'pdf' || res.pageSource === 'word' || res.pageSource === 'meta' || Math.abs(m.k - 1) > 0.001;
-  setHTML('docxSummary', `<b>${esc(m.name)}</b> : ${fmtInt(res.totalWords)} mots, <b>${firm ? '' : '≈ '}${fmtInt(total)} page${total > 1 ? 's' : ''}</b>. ${found}${front}`);
-  // Ce que le plan va devenir, en un nombre. Une grosse baisse vient souvent d'un document incomplet, ou du mauvais fichier
-  const now = writtenPages();
-  const then = tenth(now + (m.rows.some(r => r.include) ? docxPageDelta(m) : 0));
-  const falls = now - then >= 3 && now - then >= now * 0.15;
+  const firm = res.pageSource === 'pdf' || res.pageSource === 'word' || res.pageSource === 'meta' || (!m.scaled && Math.abs(m.k - 1) > 0.001);
+  setHTML('docxSummary', typo(`<b>${esc(m.name)}</b>${m.was ? `, à la place de « ${esc(trunc(m.was, 34))} »` : ''} : ${fmtInt(res.totalWords)} mots, <b>${firm ? '' : '≈ '}${fmtInt(total)} page${total > 1 ? 's' : ''}</b>. ${found}${front}${bare}`));
+  const say = docxNote(m);
   const note = document.getElementById('docxTotalNote');
-  note.classList.toggle('hidden', m.planEmpty || Math.abs(then - now) < 0.05);
-  note.classList.toggle('docx-suggest', falls);
-  note.innerHTML = `Votre plan passera de <b>${fmt1(now)}</b> à <b>${fmt1(then)} ${pageWord(then)}</b>.${falls && !single && !m.replace ? ' Si ce document ne contient qu\'une partie de votre texte, choisissez «\u00A0Un chapitre de mon plan\u00A0».' : ''}`;
+  note.classList.toggle('hidden', !say.text);
+  note.classList.toggle('docx-suggest', say.warn);
+  note.innerHTML = typo(say.text);
   document.getElementById('docxSuggest').classList.toggle('hidden', !m.suggest);
   document.getElementById('docxRecount').classList.toggle('hidden', !m.recount);
   // Titres repérés à leur mise en forme (document sans styles de titre) : on le dit, le plan est à vérifier
@@ -5469,31 +6375,32 @@ function renderDocxPreview() {
     layout: `calculé d'après la mise en page${layTxt}`,
     density: 'estimation sans mise en page (une page courante : Times 12, interligne 1,5). Indiquez le vrai nombre de pages de votre document : il sera retenu',
   };
-  const corrected = Math.abs(m.k - 1) > 0.001;
+  const corrected = !m.scaled && Math.abs(m.k - 1) > 0.001;
   setHTML('docxPagesHint', corrected
     ? `corrigé par vous, retenu pour ce document · <button type="button" class="linklike" onclick="docxResetPages()">rétablir (${fmtInt(Math.max(1, Math.round(res.totalPages)))})</button>`
-    : (SRC[res.pageSource] || ''));
+    : m.scaled ? 'estimation, à la mesure de la dernière pagination exacte de ce document' : (SRC[res.pageSource] || ''));
 
-  // Que faire de ce document ? (tout le manuscrit, un chapitre de plus, un chapitre du plan)
-  const mode = docxMode(m);
-  const opt = (v, title, sub) => `<label class="dx-mode${mode === v ? ' on' : ''}"><input type="radio" name="docxMode" value="${v}" ${mode === v ? 'checked' : ''} onchange="docxSetMode('${v}')">
+  // Tout le texte, ou une partie ? La question ne se pose qu'une fois, ou quand le chapitre de ce fichier a quitté le plan
+  const ask = m.planEmpty || !m.known || m.review || m.scope === NEW_CHAPTER;
+  const part = docxIsPart(m);
+  const opt = (v, on, title, sub) => `<label class="dx-mode${on ? ' on' : ''}"><input type="radio" name="docxMode" value="${v}" ${on ? 'checked' : ''} onchange="docxSetMode('${v}')">
       <span><b>${title}</b><small>${sub}</small></span></label>`;
-  setHTML('docxModes', m.planEmpty
-    ? opt('match', 'Tout mon manuscrit', 'Ses chapitres deviennent mon plan.')
-      + opt('add', 'Un seul chapitre', 'J\'ajouterai les autres ensuite, fichier par fichier.')
-    : opt('match', 'Mettre à jour mon plan', 'Ses parties sont rapprochées de celles de mon plan.')
-      + opt('replace', 'Refaire mon plan', 'Le plan repart de ce document. Objectifs et statuts repris quand les titres correspondent.')
-      + opt('add', 'Ajouter un chapitre', 'Ce fichier est un chapitre de plus.')
-      + opt('chapter', 'Un chapitre de mon plan', 'Ce fichier correspond à un chapitre déjà présent.'));
+  document.getElementById('docxAsk').classList.toggle('hidden', !ask);
+  setHTML('docxModes', !ask ? '' : m.planEmpty
+    ? opt('all', !part, 'tout mon texte', 'Ses chapitres deviennent mon plan.') + opt('part', part, 'un seul chapitre', 'J\'ajouterai les autres ensuite.')
+    : opt('all', !part, 'tout mon texte', 'Mon plan suit ce document.') + opt('part', part, 'une partie seulement', 'Le reste de mon plan ne change pas.'));
   const chapRow = document.getElementById('docxScopeRow');
-  chapRow.classList.toggle('hidden', mode !== 'chapter');
-  if (mode === 'chapter') {
-    document.getElementById('docxScope').innerHTML = state.chapters.map(c => `<option value="${c.id}"${c.id === m.scope ? ' selected' : ''}>${esc(trunc(c.title, 48))}</option>`).join('');
+  chapRow.classList.toggle('hidden', !ask || !part || m.planEmpty);
+  if (!m.planEmpty) {
+    const o1 = (v, label) => `<option value="${v}"${v === m.scope ? ' selected' : ''}>${label}</option>`;
+    const at = m.scope && Plan.find(state.chapters, m.scope);
+    document.getElementById('docxScope').innerHTML = (docxTops(m).length > 1 || !m.scope ? o1('', 'Plusieurs chapitres') : '') + o1(NEW_CHAPTER, 'Un chapitre de plus')
+      + (at && at.ss ? [at.ss, ...state.chapters] : state.chapters).map(c => o1(c.id, esc(trunc(c.title, 48)))).join('');
   }
   const titleRow = document.getElementById('docxNewTitleRow');
-  titleRow.classList.toggle('hidden', mode !== 'add');
+  titleRow.classList.toggle('hidden', m.scope !== NEW_CHAPTER);
   const titleEl = document.getElementById('docxNewTitle');
-  if (mode === 'add' && document.activeElement !== titleEl) titleEl.value = m.newTitle;
+  if (m.scope === NEW_CHAPTER && document.activeElement !== titleEl) titleEl.value = m.newTitle;
 
   // À quel niveau de titre sont les chapitres ? (proposé automatiquement, modifiable, retenu pour ce document)
   const levelRow = document.getElementById('docxLevelRow');
@@ -5517,90 +6424,95 @@ function renderDocxPreview() {
     if (r.include) r.children.forEach((c, j) => { html += docxRowHTML(m, c, i, j, r); });
   });
   if (!m.rows.length) {
-    html = '<p class="dx-empty">Aucun titre détecté dans ce document. S\'il correspond à un chapitre, choisissez « Ajouter un chapitre » ou « Un chapitre de mon plan » ci-dessus : tout son texte sera compté.</p>';
+    html = `<p class="dx-empty">Aucun titre détecté dans ce document. Choisissez « ${m.planEmpty ? 'un seul chapitre' : 'une partie seulement'} » ci-dessus : tout son texte sera compté.</p>`;
   }
   setHTML('docxRows', html);
+  document.getElementById('docxRows').classList.toggle('plain', m.planEmpty || m.replace);
 
-  // Parties du plan absentes du document
-  let absentNote = '';
-  if (!single && m.rows.length) {
-    const mapped = new Set(m.rows.filter(r => r.include && r.map).map(r => r.map));
-    const absent = state.chapters.filter(c => !mapped.has(c.id)).map(c => `« ${esc(trunc(c.title, 40))} »`);
-    if (absent.length) {
-      absentNote = m.replace ? `Retirés du plan (remplacés par ceux du document) : ${absent.join(', ')}.`
-        : `Inchangés (absents de ce document) : ${absent.join(', ')}.`;
-    }
-  }
-  setHTML('docxMissing', absentNote);
+  // Ce que le plan a, et pas ce document
+  const names = l => l.slice(0, 4).map(x => `« ${esc(trunc(x.title, 40))} »`).join(', ') + (l.length > 4 ? ` et ${l.length - 4} autre${l.length > 5 ? 's' : ''}` : '');
+  const absent = m.out ? m.out.absent : [];
+  document.getElementById('docxKeepRow').classList.toggle('hidden', !m.whole || !absent.length);
+  document.getElementById('docxKeep').checked = m.keep;
+  setHTML('docxKeepLbl', typo(`Garder dans mon plan ce que ce document n'a pas encore : ${names(absent)}`));
+  const gone = m.known && m.out ? m.out.gone.filter(x => x.pages > 0) : [];
+  const [aside, lost] = [gone.filter(x => m.dropped.has(x.id)), gone.filter(x => !m.dropped.has(x.id))];
+  setHTML('docxMissing', typo(m.replace && absent.length ? `Retirés du plan : ${names(absent)}.`
+    : [lost.length ? `N'est plus dans ce document : ${names(lost)}.` : '', aside.length ? `Ses pages ne compteront plus : ${names(aside)}.` : ''].filter(Boolean).join(' ')));
 
-  const delta = m.rows.some(r => r.include) ? docxActivityDelta(m) : 0;
+  const grown = m.rows.some(r => r.include) ? docxActivityDelta(m) : 0;
+  const already = grown > 0 && docxComparable(m) ? Math.min(grown, docxNoted(m)) : 0;
+  const delta = Math.round((grown - already) * 100) / 100;
   // Un document vu pour la première fois et plus court que le plan : rien n'a été retiré aujourd'hui, il n'y a rien à noter
   document.getElementById('docxCountRow').classList.toggle('hidden', delta === 0 || (delta < 0 && !docxComparable(m)));
   document.getElementById('docxCount').checked = m.count;
   setText('docxCountLbl', delta < 0 ? `Noter ${fmt1(-delta)} p. de moins dans mon journal ${ofDay(docxDay(m))}` : `Ajouter ${fmt1(delta)} p. à mon journal ${ofDay(docxDay(m))}`);
   setText('docxCountHint', docxComparable(m)
-    ? 'C\'est ce qui a changé depuis la dernière synchro de ce document.'
+    ? `C'est ce qui a changé depuis la dernière synchro de ce document${already >= 0.05 ? `, sans les ${fmt1(already)}\u00A0p. déjà notées à la main` : ''}.`
     : 'Première synchro de ce document : laissez décoché, ces pages étaient déjà écrites.');
-  setText('docxApply', m.replace ? 'Refaire mon plan' : mode === 'add' ? 'Ajouter ce chapitre' : m.planEmpty ? 'Créer mon plan' : 'Mettre à jour mon plan');
-  document.getElementById('docxApply').disabled = !m.rows.some(r => r.include);
+  setText('docxApply', m.scope === NEW_CHAPTER ? 'Ajouter ce chapitre' : m.planEmpty ? 'Créer mon plan' : 'Mettre à jour mon plan');
+  document.getElementById('docxApply').disabled = !m.out;
 }
 
 function docxNode(i, j) { const r = _dx.rows[i]; return j < 0 ? r : r.children[j]; }
 
+/** Une case ou un nombre a changé : le rapprochement se refait autour de ce qui a été choisi à la main. */
 function docxRefresh() {
-  if (_dx.planEmpty && !_dx.totalTouched) {
+  const m = _dx;
+  if (m.planEmpty && !m.totalTouched) {
     // L'objectif total proposé suit le nombre de pages du document tant qu'on ne l'a pas fixé soi-même
-    const pages = _dx.rows.filter(r => r.include).reduce((s, r) => s + docxChapterPages(r), 0) * _dx.k;
-    _dx.totalTarget = likelyTotal(state.workType, pages);
+    m.totalTarget = likelyTotal(state.workType, m.rows.filter(r => r.include).reduce((s, r) => s + docxChapterPages(r), 0) * m.k);
   }
-  computeDocxTargets(_dx);
-  evaluateDocx(_dx);
+  docxPair(m);
   renderDocxPreview();
 }
 
 function docxToggle(i, j, on) {
   const node = docxNode(i, j);
   node.include = on;
-  if (j < 0 && on && !node.map && !node.locked) {
-    // Partie réintégrée : on cherche sa correspondance parmi les chapitres encore libres
-    const used = new Set(_dx.rows.filter(r => r !== node && r.include && r.map).map(r => r.map));
-    node.map = bestMatchId(node.title, state.chapters, used);
-  }
-  docxMatchChildren(_dx.rows[i]);
+  node.asked = true;
   docxRefresh();
 }
 
 function docxMap(i, j, val) {
   const node = docxNode(i, j);
   node.map = val;
-  if (j < 0) docxMatchChildren(node);
+  node.set = true;
   docxRefresh();
 }
 
-function docxTarget(i, j, val) {
-  const node = docxNode(i, j);
-  node.target = Math.max(1, parseInt(val, 10) || 1);
-  node.touched = true;
+/** Les chapitres du document, sans la bibliographie ni les annexes. */
+function docxTops(m) {
+  if (!m.tops) m.tops = buildOutline(m.res.segments, m.res.frontWords, 'auto').chapters.filter(c => !isSidePart(c.title));
+  return m.tops;
 }
 
-/** Que faire du document : 'match' (rapprocher du plan), 'replace' (refaire le plan), 'add' (chapitre de plus), 'chapter' (chapitre du plan). */
-const docxMode = m => (m.replace ? 'replace' : m.scope === NEW_CHAPTER ? 'add' : m.scope ? 'chapter' : 'match');
-
+/** « Ce document contient » : 'all', tout mon texte, ou 'part', une partie seulement (scope dit laquelle ; vide : plusieurs chapitres). */
 function docxSetMode(mode) {
   if (!_dx) return;
   const m = _dx;
-  m.replace = mode === 'replace';
-  if (mode === 'add') m.scope = NEW_CHAPTER;
-  else if (mode === 'chapter') m.scope = findCh(m.scope) ? m.scope : (state.chapters[0] ? state.chapters[0].id : '');
-  else m.scope = '';
+  if (mode === 'all') m.scope = '';
+  else if (m.planEmpty) m.scope = NEW_CHAPTER;
+  else m.scope = (m.known && Plan.find(state.chapters, m.known.scope) ? m.known.scope : '') || detectScope(m.res, m.name) || (docxTops(m).length > 1 ? '' : NEW_CHAPTER);
+  m.whole = mode === 'all' && !m.planEmpty;
+  m.keep = true;
   buildDocxRows(m);
   renderDocxPreview();
 }
 
 function docxSetScope(val) {
   if (!_dx) return;
-  _dx.scope = val === NEW_CHAPTER || findCh(val) ? val : '';
+  _dx.scope = val === NEW_CHAPTER || Plan.find(state.chapters, val) ? val : '';
+  _dx.whole = false;
   buildDocxRows(_dx);
+  renderDocxPreview();
+}
+
+/** « Garder dans mon plan ce que ce document n'a pas encore ». */
+function docxSetKeep(on) {
+  if (!_dx) return;
+  _dx.keep = on;
+  evaluateDocx(_dx);
   renderDocxPreview();
 }
 
@@ -5619,6 +6531,7 @@ function docxSetNewTitle(val) {
 function docxSetLevel(val) {
   if (!_dx) return;
   _dx.level = val === 'auto' || val === 'legacy' ? val : (parseInt(val, 10) || 'auto');
+  _dx.suggest = false;
   buildDocxRows(_dx);
   renderDocxPreview();
 }
@@ -5628,6 +6541,7 @@ function docxSetPages(val) {
   if (!_dx) return;
   const v = parseFloat(String(val).replace(',', '.'));
   if (!(v >= 1) || !(_dx.res.totalPages > 0)) return;
+  _dx.scaled = false;
   _dx.k = clamp(v / _dx.res.totalPages, 0.2, 5);
   if (Math.abs(_dx.k - 1) < 0.001 || Math.round(_dx.res.totalPages) === Math.round(v)) _dx.k = 1;
   docxRefresh();
@@ -5789,6 +6703,17 @@ function linkPage(url) {
   } catch { return ''; }
 }
 
+/** Un document n'est plus suivi : sa fiche, ses empreintes, ses choix et son lien s'en vont. Le plan et ses pages restent. */
+function letDocGo(key) {
+  delete state.docFiles[key];
+  savePrints(key, null);
+  for (const p of partsOf(state.chapters)) if (p.docFile === key) { delete p.docFile; delete p.docKey; }
+  state.docIgnore = state.docIgnore.filter(x => !x.replace(/^[+*=]/, '').startsWith(`${key}|`));
+  if (_linked.some(l => l.key === key)) { _linked = _linked.filter(l => l.key !== key); saveLinked(); }
+  if (_pendingReview && _pendingReview.key === key) _pendingReview = null;
+  _forceReview.delete(key);
+}
+
 /** Le Journal oublie un document : le plan et les pages ne bougent pas, mais ils ne sont plus rattachés à lui. */
 function forgetDoc(key) {
   if (!requireReady()) return;
@@ -5797,17 +6722,8 @@ function forgetDoc(key) {
   if (!f && !lf) return;
   const snap = snapshotState();
   const before = _linked.slice();
-  delete state.docFiles[key];
   const prints = _prints.get(key) || null;
-  savePrints(key, null);
-  for (const ch of state.chapters) {
-    if (ch.docFile === key) { delete ch.docFile; delete ch.docKey; }
-    for (const ss of ch.subsections) if (ss.docFile === key) { delete ss.docFile; delete ss.docKey; }
-  }
-  state.docIgnore = state.docIgnore.filter(x => !x.startsWith(`${key}|`) && !x.startsWith(`+${key}|`));
-  if (lf) { _linked = _linked.filter(l => l.key !== key); saveLinked(); }
-  if (_pendingReview && _pendingReview.key === key) _pendingReview = null;
-  _forceReview.delete(key);
+  letDocGo(key);
   saveNow(true); // enregistrement complet : en fusion, une fiche retirée resterait sur le serveur
   render();
   renderLinkedList();
@@ -6006,7 +6922,7 @@ async function linkDocument(input) {
   if (!requireReady()) return;
   const el = document.getElementById('gdocUrl');
   const link = parseLink(typeof input === 'string' ? input : (el ? el.value : ''));
-  if (link.error) { setDocxError(DOC_ERRORS[link.error] || DOC_ERRORS['link-bad']); return; }
+  if (link.error) { setDocxError(DOC_ERRORS[link.error] || DOC_ERRORS['link-bad'], true); return; }
   const ok = link.kind === 'gdoc' ? await loadGoogleDoc(link.id) : await loadLinkedFile(link.url, link.name, link.key);
   if (ok && el) el.value = '';
 }
@@ -6022,7 +6938,7 @@ async function loadGoogleDoc(id, name) {
     return true;
   } catch (e) {
     console.error('Google Docs :', e);
-    showDocxFailure(DOC_ERRORS[e && e.code] || 'Lecture impossible de ce document Google Docs.');
+    showDocxFailure(DOC_ERRORS[e && e.code] || 'Lecture impossible de ce document Google Docs.', true);
     return false;
   } finally {
     setDocxBusy(false);
@@ -6041,7 +6957,7 @@ async function loadLinkedFile(url, name, key) {
     return true;
   } catch (e) {
     console.error('Lien :', e);
-    showDocxFailure(DOC_ERRORS[e && e.code] || 'Lecture impossible de ce document.');
+    showDocxFailure(DOC_ERRORS[e && e.code] || 'Lecture impossible de ce document.', true);
     return false;
   } finally {
     setDocxBusy(false);
@@ -6091,9 +7007,7 @@ async function syncRemoteDocs({ manual, only, sigs, quiet, day }) {
         out.bytes += bytes || file.size || 0;
         _linkFail.delete(key);
         if (!f.gdoc && !sig && read && f.pv === 2 && read === f.sig && !_forceReview.has(key)) { out.upToDate++; continue; }
-        const m = buildDocxModel(res, file, null, { key, gdoc: f.gdoc || null, url: f.url || null, sig: read || sig });
-        if (given) { m.quiet = !!quiet; m.day = day || null; }                     // relecture demandée par le suivi en direct
-        if (_forceReview.delete(key)) { m.review = true; m.clean = false; }
+        const m = buildDocxModel(res, file, null, { key, gdoc: f.gdoc || null, url: f.url || null, sig: read || sig, ...(given ? { quiet, day } : {}) });
         if (!m.clean) out.review = m;
         else {
           const r = applyDocx(m, true);
@@ -6148,7 +7062,6 @@ function renderTitle() {
 const NFI = new Intl.NumberFormat('fr-FR');
 
 function liveReset() {
-  _cutLedger.clear();
   _live.clear();
   _liveWait.clear();
   _linkFail.clear();
@@ -6352,7 +7265,7 @@ async function liveTick(force = false) {
       liveFail(key, '');
       if (w.sig === w.syncedSig) _syncState.at = at;       // vérifié à l'instant : « à jour à 9 h 35 »
       // Le document entier, quand il le faut : pages exactes, chapitre par chapitre, portées au journal
-      const waiting = !!_pendingReview && _pendingReview.key === key;
+      const waiting = !!_pendingReview && _pendingReview.key === key && _pendingReview.sig === sig;   // l'aperçu qui attend est celui de ce texte
       if (!needsSync(w, at, { visible }) || waiting || isBusy() || _gsyncing || _syncing || _autoSkip.get(key) === sig) continue;
       markTried(w, at);
       liveCommitTime(w);
@@ -6412,16 +7325,12 @@ function renderLive() {
   const box = document.getElementById('tdLive');
   const link = document.getElementById('tdWrite');
   const docs = _loaded && currentUser ? liveDocs() : [];
-  if (link) {
-    // Le geste pour s'y mettre : ouvrir le document (celui de la partie en cours, sinon le premier)
-    const leaf = docs.length > 1 ? currentLeaf() : null;
-    const want = leaf ? ((leaf.ss && leaf.ss.docFile) || (leaf.ch && leaf.ch.docFile) || '') : '';
-    const mine = docs.find(([k]) => k === want) || docs[0] || null;
-    link.classList.toggle('hidden', !mine);
-    if (mine && link.dataset.key !== mine[0]) {
-      link.href = `https://docs.google.com/document/d/${mine[1].gdoc}/edit`;
-      link.dataset.key = mine[0];
-    }
+  // Le geste pour s'y mettre : ouvrir le document
+  const mine = mainDoc();
+  link.classList.toggle('hidden', !mine);
+  if (mine && link.dataset.key !== mine[0]) {
+    link.href = `https://docs.google.com/document/d/${mine[1].gdoc}/edit`;
+    link.dataset.key = mine[0];
   }
   if (!box) return;
   const at = Date.now();
@@ -6435,7 +7344,7 @@ function renderLive() {
   const ask = front && _pendingReview && _pendingReview.key === front.key
     ? `
       <p class="live-ask"><span>${esc(typo('Du nouveau dans le plan de votre document : un coup d\'œil, et ces pages entrent au journal.'))}</span>
-      <button type="button" class="lk-btn" onclick="primaryAction()">Vérifier</button></p>` : '';
+      <button type="button" class="lk-btn" onclick="captionAction()">Vérifier</button></p>` : '';
   let html = '';
   let title = '';
   if (front && front.mode === 'live') {
@@ -6449,7 +7358,7 @@ function renderLive() {
     const more = bits.slice(1);
     if (mins >= 1) more.push(`${fmtDuration(mins)} d'écriture`);
     // Ce qu'il reste pour l'objectif du jour, en mots : c'est l'unité dans laquelle on écrit
-    const goal = _lastForecast ? _lastForecast.dailyGoal : 0;
+    const goal = dayGoal();
     const done = writtenOn(state, todayKey()) + livePending();
     const toGo = wordsToGoal(goal, done, front.w.wpp);
     // (objectif atteint : la carte le dit déjà juste au-dessus, on ne le répète pas)
@@ -6527,34 +7436,47 @@ function syncOutcome(a, g, manual) {
   } else if (manual) renderPrimary();
 }
 
+/** Ce qu'une relecture a trouvé à l'ouverture, tant que rien d'autre n'a suivi : écrit aujourd'hui, ou avant ? */
+function foundAtOpening() {
+  const today = todayKey();
+  const out = [];
+  for (let i = state.syncLog.length - 1; i >= 0; i--) {
+    const e = state.syncLog[i];
+    if (!e.o || e.t.slice(0, 10) !== today) break;
+    if (e.d === today && e.a >= 0.2) out.push(e);
+  }
+  return out;
+}
+function renderFound() {
+  const list = foundAtOpening();
+  const n = list.reduce((s, e) => s + e.a, 0);
+  document.getElementById('tdFound').classList.toggle('hidden', !list.length);
+  if (list.length) setText('tdFoundTxt', typo(`${fmt1(n)} ${pageWord(n)} de plus depuis votre dernier passage, comptée${n >= 1.95 ? 's' : ''} aujourd'hui.`));
+}
+function wasYesterday() {
+  const list = foundAtOpening();
+  if (!list.length) return;
+  const snap = snapshotState();
+  const day = addDays(todayKey(), -1);
+  for (const e of list) moveSync(state, e, day);
+  trackFrom(day);
+  saveNow();
+  render();
+  const n = writtenOn(state, day);
+  toast(`Hier : ${fmt1(n)}\u00A0${pageWord(n)}.`, 'success', { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Pages remises à aujourd\'hui') } });
+}
+
 /** État de la synchro, sous le bouton : document, heure de la dernière vérification, ou ce qui bloque. */
 function renderSyncCaption() {
   const cap = document.getElementById('tdCap');
   if (!cap || !hasAutoDocs()) return;
-  cap.classList.remove('alert');
-  if (_pendingReview) {
-    cap.textContent = `Du nouveau dans ${trunc(_pendingReview.name, 24)} : vérifier`;
-    cap.classList.add('alert');
-    cap.title = 'Vérifier les nouvelles parties avant de les ajouter';
-    return;
-  }
+  const put = (text, title, alert = false) => { cap.textContent = typo(text); cap.title = title; cap.classList.toggle('alert', alert); };
+  if (_pendingReview) { put(`Du nouveau dans ${trunc(_pendingReview.name, 24)} : vérifier`, 'Ce document a beaucoup changé : voir ce que devient votre plan', true); return; }
   const names = _linked.map(l => l.name).concat(linkEntries().filter(([k]) => !_linked.some(l => l.key === k)).map(([, f]) => f.name));
   const what = names.length === 1 ? trunc(names[0], 26) : `${names.length} documents liés`;
-  if (_syncState.refused) {
-    cap.textContent = `${what} · lecture à autoriser`;
-    cap.classList.add('alert');
-    cap.title = 'Cliquez sur « Synchroniser » : votre navigateur vous demandera d\'autoriser la lecture du fichier';
-    return;
-  }
-  if (_syncState.failed) {
-    cap.textContent = `${what} · lien illisible pour l'instant`;
-    cap.classList.add('alert');
-    cap.title = DOC_ERRORS[_syncState.error] || 'Le document lié n\'a pas pu être lu.';
-    return;
-  }
-  const at = _syncState.at ? new Date(_syncState.at) : null;
-  cap.textContent = at ? `${what} · à jour à ${at.getHours()} h ${String(at.getMinutes()).padStart(2, '0')}` : what;
-  cap.title = 'Vérifié tout seul tant que cette page est ouverte. Cliquez pour gérer vos documents, ou en changer.';
+  if (_syncState.refused) put(`${what} · lecture à autoriser`, 'Touchez « Synchroniser » : votre navigateur vous demandera d\'autoriser la lecture du fichier', true);
+  else if (_syncState.failed) put(`${what} · lien illisible pour l'instant`, DOC_ERRORS[_syncState.error] || 'Le document lié n\'a pas pu être lu.', true);
+  else put(`${what}${_syncState.at ? ` · à jour à ${fmtClock(_syncState.at)}` : ''}`, 'Vérifié tout seul tant que cette page est ouverte. Touchez pour gérer vos documents, ou en changer.');
 }
 
 /**
@@ -6603,7 +7525,7 @@ async function syncLinked({ manual, only }) {
         if (_autoSkip.get(lf.key) === file.lastModified) continue;             // synchro annulée par l'utilisateur
       }
       let m;
-      try { m = buildDocxModel(await readDocument(file, { planTitles: planTitles() }), file, lf.handle); }
+      try { m = buildDocxModel(await readDocument(file, { planTitles: planTitles() }), file, lf.handle, { key: lf.key }); }
       catch (e) {
         console.warn('Synchro', lf.name, e);
         if (manual) toast(`Lecture impossible de ${trunc(lf.name, 30)}`, 'warn');
@@ -6664,7 +7586,7 @@ function initGlobalDrop() {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') { syncAll({ manual: false }); liveWake(); if (currentUser && _loaded) promo.refreshLine(); }
+  if (document.visibilityState === 'visible') { turnDay(); syncAll({ manual: false }); liveWake(); if (currentUser && _loaded) promo.refreshLine(); }
   else liveAway();
 });
 window.addEventListener('focus', () => { syncAll({ manual: false }); liveWake(); });
@@ -6708,7 +7630,7 @@ async function exportData() {
 /** Une sauvegarde reprise dans un projet alors qu'un autre porte déjà ses identifiants (on l'a copiée) : les siens
     sont renouvelés, sinon les deux projets partageraient leurs textes, et supprimer l'un effacerait ceux de l'autre. */
 function freshIds(p) {
-  const taken = new Set(_others.flatMap(o => o.s.chapters.flatMap(c => [c.id, ...c.subsections.map(x => x.id)])));
+  const taken = new Set(_others.flatMap(o => [...textsOf(o.s), ...o.s.chapters.flatMap(c => c.subsections.map(x => x.id))]));
   const map = new Map();
   const renew = id => {
     if (!taken.has(id)) return id;
@@ -6718,7 +7640,10 @@ function freshIds(p) {
   const keys = o => (isObj(o) ? Object.fromEntries(Object.entries(o).map(([k, v]) => [renew(k), v])) : o);
   const part = c => (isObj(c) ? { ...c, id: renew(c.id), ...(Array.isArray(c.subsections) ? { subsections: c.subsections.map(part) } : {}) } : c);
   const out = { ...p, chapters: p.chapters.map(part) };
-  if (isObj(p.writer)) out.writer = { ...p.writer, own: keys(p.writer.own), off: keys(p.writer.off) };
+  if (isObj(p.writer)) {
+    const moves = Array.isArray(p.writer.moves) ? p.writer.moves.map(m => (isObj(m) ? { ...m, id: renew(m.id), from: renew(m.from), ...(Array.isArray(m.but) ? { but: m.but.map(x => (isObj(x) ? { ...x, id: renew(x.id) } : x)) } : {}), ...(m.as ? { as: renew(m.as) } : {}), ...(m.to ? { to: renew(m.to) } : {}) } : m)) : [];
+    out.writer = { ...p.writer, own: keys(p.writer.own), off: keys(p.writer.off), moves };
+  }
   if (isObj(p.journal)) out.journal = Object.fromEntries(Object.entries(p.journal).map(([d, l]) => [d, Array.isArray(l) ? l.map(e => (isObj(e) && e.s ? { ...e, s: renew(e.s) } : e)) : l]));
   if (isObj(p.docFiles)) out.docFiles = Object.fromEntries(Object.entries(p.docFiles).map(([k, f]) => [k, isObj(f) && f.scope ? { ...f, scope: renew(f.scope) } : f]));
   if (isObj(p.texts)) out.texts = keys(p.texts);
@@ -6756,7 +7681,8 @@ function importData(input) {
           ...Object.fromEntries(SINCE_64.filter(k => restored[k] === undefined
             && !(k === 'marginSet' && restored.marginDays !== undefined)
             && !(k === 'daysFrom' && restored.writingDays !== undefined)
-            && !(k === 'sessionsOn' && !now.sessionsOn)).map(k => [k, now[k]])),
+            && !(k === 'sessionsOn' && !now.sessionsOn)
+            && k !== 'dueFrom').map(k => [k, now[k]])),
           ...restored,
           activity: isObj(restored.activity) ? restored.activity : state.activity,
           journal: isObj(restored.journal) ? restored.journal : state.journal,
@@ -6783,18 +7709,14 @@ function confirmReset() {
   if (!confirm(`Effacer TOUTES les données ?\n\n${_others.length ? `Vos ${_others.length + 1} projets : chapitres` : 'Chapitres'}, progression, journal, dates : tout sera supprimé.\nCette action est irréversible.`)) return;
   if (!confirm('Dernière confirmation : vraiment tout effacer ?')) return;
   const kept = state.writer;
-  const read = state.news;
   resetProject();
   _account = null;
   _proj = FIRST;
   _others = [];
   state = defaultState();
-  state.news = read;
   // Les réglages de l'éditeur restent (où sont gardés les textes, mise en page) : ses textes ne sont pas effacés ici
-  Object.assign(state.writer, { store: kept.store, dev: kept.dev, typo: kept.typo, layout: kept.layout });
+  Object.assign(state.writer, { store: kept.store, dev: kept.dev, typo: kept.typo, layout: kept.layout, cite: kept.cite });
   state.trackedSince = todayKey();
-  const dl = document.getElementById('dbDeadline');
-  if (dl) dl.dataset.mode = '';
   syncTitleInput();
   saveNow('all');
   render();
@@ -6903,27 +7825,25 @@ function applyTemplate(idx) {
   // Au départ, le total annoncé l'emporte sur celui du modèle : ses chapitres gardent leurs proportions
   const total = wasEmpty && _obTotal ? Math.max(n, _obTotal) : own;
   const targets = distribute(total, tpl.chapters.map(c => c.targetPages)).map(v => Math.max(1, v));
-  if (!wasEmpty && !confirm(
-    `Ajouter le plan "${tpl.name}" à la suite de votre plan actuel ?\n\n${n} chapitres · ${total} pages objectif`
-  )) return;
+  const chapters = tpl.chapters.map((ch, i) => ({ id: uid(), title: ch.title, targetPages: targets[i], writtenPages: 0, expanded: true, subsections: [] }));
   const snap = snapshotState();
-  if (wasEmpty) state.chapters = [];
-  state.chapters.push(...tpl.chapters.map((ch, i) => ({
-    id:           uid(),
-    title:        ch.title,
-    targetPages:  targets[i],
-    writtenPages: 0,
-    expanded:     true,
-    subsections:  [],
-  })));
-  const undo = { undo: true, action: { label: 'Annuler', fn: () => {
-    if (wasEmpty) lsSet(setupKey(), '');
-    restoreSnapshot(snap, 'Modèle retiré');
-  } } };
-  if (wasEmpty) { planReady(`Votre plan est prêt : ${n} chapitres, ${total} pages.`, undo); return; }
+  if (wasEmpty) {
+    state.chapters = chapters;
+    planReady(`Votre plan est prêt : ${n} chapitres, ${total} pages.`, { undo: true, action: { label: 'Annuler', fn: () => {
+      lsSet(setupKey(), '');
+      restoreSnapshot(snap, 'Modèle retiré');
+    } } });
+    return;
+  }
+  // Un plan existe : le modèle le complète, sans une deuxième introduction
+  const fresh = chapters.filter(c => !state.chapters.some(x => normalizeTitle(x.title) === normalizeTitle(c.title)));
+  if (!fresh.length) { toast('Ses chapitres sont déjà tous dans votre plan.'); return; }
+  if (!confirm(`Ajouter le plan « ${tpl.name} » au vôtre ?\n\n${fresh.length} ${plural(fresh.length, 'chapitre', 'chapitres')} de plus, ${Plan.totalOf(fresh)} pages.`)) return;
+  const was = totals().total;
+  Plan.graft(state.chapters, fresh);
   saveNow();
   render();
-  toast(`Plan « ${tpl.name} » ajouté : ${n} chapitres, ${total} pages.`, 'success', undo);
+  planGrew(`Plan « ${tpl.name} » ajouté.`, was, snap);
 }
 
 /* ============================================================
@@ -6939,7 +7859,15 @@ function initSortable() {
   const container = document.getElementById('chaptersContainer');
   if (!container || container.querySelector('.empty-state')) return;
 
+  // Une partie glissée par mégarde revient d'un geste, comme dans « Modifier mon plan »
+  let held = '';
+  const dropped = el => {
+    const snap = held;
+    const at = Plan.find(state.chapters, el.id.slice(3));
+    if (at) toast(`« ${trunc((at.ss || at.ch).title, 40)} » déplacé.`, '', { undo: true, action: { label: 'Annuler', fn: () => restorePlan(snap, 'Votre plan est revenu comme avant.') } });
+  };
   const sortableOpts = {
+    onUpdate() { held = snapshotState(); },          // juste avant onEnd, et seulement si l'ordre a changé
     animation:           150,
     ghostClass:          'sortable-ghost',
     dragClass:           'sortable-drag',
@@ -6954,11 +7882,12 @@ function initSortable() {
       ...sortableOpts,
       handle: '.ch-drag-handle',
       onEnd(evt) {
-        if (evt.oldIndex === evt.newIndex) return;
-        const moved = state.chapters.splice(evt.oldIndex, 1)[0];
-        state.chapters.splice(evt.newIndex, 0, moved);
+        const ch = state.chapters[evt.oldIndex];
+        if (evt.oldIndex === evt.newIndex || !ch) return;
+        planMoved(Plan.placeChapter(state.chapters, ch.id, evt.newIndex));
         saveDebounced();
         updateDashboard();
+        dropped(evt.item);
       },
     });
   }
@@ -6970,13 +7899,11 @@ function initSortable() {
       ...sortableOpts,
       handle: '.ss-drag-handle',
       onEnd(evt) {
-        if (evt.oldIndex === evt.newIndex) return;
-        const chapter = findCh(ch.id);
-        if (!chapter) return;
-        const moved = chapter.subsections.splice(evt.oldIndex, 1)[0];
-        chapter.subsections.splice(evt.newIndex, 0, moved);
-        partsMoved(chapter);
+        const ss = ((findCh(ch.id) || {}).subsections || [])[evt.oldIndex];
+        if (evt.oldIndex === evt.newIndex || !ss) return;
+        planMoved(Plan.placeSub(state.chapters, ss.id, ch.id, evt.newIndex));
         saveDebounced();
+        dropped(evt.item);
       },
     });
   });
@@ -7026,7 +7953,7 @@ function otherWords(some = true) {
 
 function fillShareCard() {
   const { total, written } = totals();
-  const pct = total === 0 ? 0 : Math.min(100, Math.round(written / total * 100));
+  const pct = percent(written, total);
   const today = todayKey();
   const story = _shareFormat === 'story';
   setText('igpPct', pct + '\u00A0%');
@@ -7038,7 +7965,7 @@ function fillShareCard() {
   if (_shareWords === null) _shareWords = captionFor(written, total);
   setText('igpFooter', _shareWords);
   const s = streak(state, today);
-  const wk = writtenRange(state, mondayOf(today), today);
+  const wk = writtenWeek(state, today);
   const bits = [];
   if (s.count >= 2) bits.push(`${s.count} jours de suite`);
   if (wk > 0) bits.push(`+${fmt1(wk)} ${pageWord(wk)} cette semaine`);
@@ -7115,7 +8042,7 @@ function shareFileName() {
 function progressText() {
   const { total, written } = totals();
   if (!(total > 0 && written > 0)) return `Je commence ${W().myl}.`;
-  return typo(`J'en suis à ${Math.min(100, Math.round(written / total * 100))} % de ${W().myl} : ${fmt1(written)} ${pageWord(written)} sur ${fmt1(total)}.`);
+  return typo(`J'en suis à ${percent(written, total)} % de ${W().myl} : ${fmt1(written)} ${pageWord(written)} sur ${fmt1(total)}.`);
 }
 /** Le message qui accompagne l'image, ou qui part sans elle. */
 const shareText = () => (_shareMode === 'bingo'
@@ -7160,9 +8087,11 @@ async function shareMessage() {
 }
 
 /** « Le dire à la promo » : le message est posé dans le champ, avec l'avancée jointe ; rien ne part sans relecture. */
-function tellPromo() {
+function tellPromo(said) {
   const same = shownProject().id === _proj;      // l'avancée jointe est celle du projet montré dans la promo
-  const text = progressText();
+  const { total, written } = totals();
+  // Le pourcentage est joint à côté : la phrase, elle, dit les pages
+  const text = typeof said === 'string' ? said : total > 0 && written > 0 ? typo(`J'en suis à ${fmt1(written)} ${pageWord(written)} sur ${fmt1(total)}.`) : progressText();
   closeModal('shareModal');
   setView('promo');
   promo.draft(text, 'victoire', same);
@@ -7280,7 +8209,7 @@ function setView(v, direct = false, quiet = false) {
   // Déjà là : l'onglet ramène à la liste des textes
   if (next === 'write' && _view === 'write' && _writer && !direct) { closeMenu(); _writer.act('library'); return; }
   const before = _view;
-  if (before !== next) dropNews();
+  if (before !== next) { dropNews(); holdHero(false); }
   _view = next;
   document.getElementById('viewThese').classList.toggle('hidden', _view !== 'these');
   document.getElementById('viewPromo').classList.toggle('hidden', _view !== 'promo');
@@ -7328,6 +8257,7 @@ function exportTexts() {
 let _writeExport = false;
 let _texts = null;         // { uid, load } : les textes de ce compte (texts.js)
 let _images = null;        // { uid, load } : leurs images (images.js)
+let _zotero = null;        // { uid, load } : la bibliothèque Zotero de la personne (zotero.js)
 let _writer = null;        // l'écran « Écrire » de ce compte
 let _writerFor = '';
 let _writerLoad = null;
@@ -7373,6 +8303,18 @@ function imagesStore() {
   return load;
 }
 
+/** Sa bibliothèque Zotero. linked : seulement si elle est déjà reliée sur cet appareil, sinon null, sans rien charger. */
+function zoteroStore(linked = false) {
+  const u = currentUser;
+  if (!u) return Promise.reject(new Error('Pas de compte ouvert'));
+  if (_zotero && _zotero.uid === u.uid) return _zotero.load;
+  if (linked && !lsGet(`jdb_zotero_${u.uid}`)) return Promise.resolve(null);
+  const load = import('./zotero.js').then(m => m.createZotero({ fs: FS, db, uid: u.uid, inAccount: () => state.writer.store === 'account' }));
+  _zotero = { uid: u.uid, load };
+  load.catch(() => { if (_zotero && _zotero.load === load) _zotero = null; });
+  return load;
+}
+
 function cssOnce(href) {
   if (document.querySelector(`link[data-lazy="${href}"]`)) return Promise.resolve();
   return new Promise(resolve => {
@@ -7393,10 +8335,11 @@ function loadWriter() {
     const [mod, texts, images] = await Promise.all([import('./write.js'), textsStore(), imagesStore(), cssOnce('write.css'), cssOnce('polices.css')]);
     if (currentUser !== u) throw new Error('Le compte a changé');
     _writer = mod.createWriter({
-      uid: u.uid, dev: deviceId(), texts, images,
+      uid: u.uid, dev: deviceId(), texts, images, zotero: zoteroStore,
       chapters: () => state.chapters,
-      away: ch => _others.some(o => o.s.chapters.some(c => c.id === ch)),      // il est dans le plan d'un autre projet
+      away: ch => _others.some(o => textsOf(o.s).includes(ch)),                 // il est à un autre projet
       bookTitle: () => state.documentTitle || '',
+      bookName: () => W().my,
       projectTabs: () => projects.tabs(),
       kind: () => W().type,
       clock: () => defis.toggle(),
@@ -7406,17 +8349,22 @@ function loadWriter() {
       moved: sourceMoved,
       noted: () => Object.values(state.activity).some(v => v > 0),
       today: todayKey,
-      day: () => ({ done: writtenOn(state, todayKey()), goal: _lastForecast ? _lastForecast.dailyGoal : 0 }),
+      day: () => ({ done: writtenOn(state, todayKey()), goal: dayGoal() }),
       // Le document d'où vient le suivi jusqu'ici, s'il y en a un
       linked: () => { const f = Object.values(state.docFiles)[0]; return f ? f.name || 'votre document' : ''; },
       openDoc: openDocxModal,
       // La liste des textes ou la feuille : chacune a son adresse
       place: p => { if (_view === 'write') notePlace(p === 'text' ? TEXT_HASH : VIEW_HASH.write, !_arriving); _arriving = false; defis.render(); },
       pages: writerPages, keepPages: writerKeepPages, credit: writerCredit, time: addWritingTime,
-      blank: planBlank, begun: writerBegun, aims: writerAims, aim: writerAim,
+      blank: planBlank, begun: writerBegun, aims: writerAims, aim: writerAim, planned: () => totals().total,
       dropBlank() { if (planBlank()) state.chapters = []; },
       addChapter: writerAddChapter, likelyPages, renameChapter: writerRenameChapter,
+      atWork: () => { const l = currentLeaf(); return l ? l.ch.id : ''; },
       renameSub: writerRenameSub, titlesMet: writerTitlesMet, orderMet: writerOrderMet,
+      planOpen: () => planEdit.isOpen(),
+      settled: () => saveNow(),
+      // Le plan d'ici est-il celui du compte ? Ce qui attend une seconde pour partir part d'abord
+      fresh() { if (_saveTimer) saveNow(); return freshAccount(); },
       online: () => navigator.onLine !== false,
       ui: { esc, fmt1, fmtInt, toast, openModal, closeModal, icon, downloadBlob },
     });
@@ -7463,6 +8411,8 @@ function resetWriter() {
   _writerLoad = null;
   _texts = null;
   _images = null;
+  if (_zotero) _zotero.load.then(z => z.close(), () => {});
+  _zotero = null;
   clearTimeout(_writerRender);
   document.body.classList.remove('view-write', 'wr-focus', 'wr-open');
   const root = document.getElementById('viewWrite');
@@ -7474,26 +8424,23 @@ function writerRenderSoon() {
   _writerRender = setTimeout(() => { if (_loaded) render(); }, 350);
 }
 
-/** Les pages d'un chapitre viennent de son texte (parts : Map(id de sous-partie → pages), ou le total). */
-function writerPages(chId, parts, total) {
-  const ch = findCh(chId);
-  if (!ch) return;
+/**
+ * Les pages d'un texte reviennent aux parties dont il contient les passages, où que le plan les range aujourd'hui
+ * (parts : Map(partie → pages)) ; sans parties, à son chapitre. moved : elles changent de place, personne n'a rien écrit.
+ */
+function writerPages(chId, parts, total, moved = false) {
   if (total > 0) writerBegun(chId);
-  const r1 = v => Math.max(0, tenth(v));
-  const off = state.writer.off;
   const before = pagesByLeaf();
   let changed = false;
-  if (ch.subsections.length && parts) {
-    for (const ss of ch.subsections) {
-      const v = r1((parts.get(ss.id) || 0) + (off[ss.id] || 0));
-      if ((ss.writtenPages || 0) !== v) { ss.writtenPages = v; changed = true; }
-    }
-  } else {
-    const v = r1(total + (off[ch.id] || 0));
-    if ((ch.writtenPages || 0) !== v) { ch.writtenPages = v; changed = true; }
+  for (const [id, pages] of parts || [[chId, total]]) {
+    const at = Plan.find(state.chapters, id);
+    if (!at || (!at.ss && at.ch.subsections.length)) continue;         // retirée entre-temps ; ou découpée, et ce sont ses morceaux qui comptent
+    const x = at.ss || at.ch;
+    const v = Math.max(0, tenth(pages + (state.writer.off[id] || 0)));
+    if ((x.writtenPages || 0) !== v) { x.writtenPages = v; changed = true; }
   }
   if (!changed) return;
-  followGrowth(before);
+  if (!moved) followGrowth(before);
   saveDebounced();
   writerRenderSoon();
 }
@@ -7505,14 +8452,14 @@ function writerPages(chId, parts, total) {
 function writerKeepPages(chId, keep) {
   const ch = findCh(chId);
   if (!ch) return;
-  const off = state.writer.off;
+  const { off, moves } = state.writer;
   const set = (id, pages) => {
     const v = Math.max(0, Math.round((Number(pages) || 0) * 10) / 10);
     off[id] = keep ? v : 0;            // zéro plutôt qu'effacer : l'enregistrement en fusion garderait l'ancienne valeur dans le compte
   };
   if (off[ch.id]) off[ch.id] = 0;
-  if (ch.subsections.length) for (const ss of ch.subsections) set(ss.id, ss.writtenPages);
-  else set(ch.id, ch.writtenPages);
+  for (const part of Plan.partsIn(state.chapters, moves, chId)) set(part.id, part.writtenPages);     // celles dont le passage est ici aujourd'hui
+  if (!ch.subsections.length) set(ch.id, ch.writtenPages);
   saveDebounced();
 }
 
@@ -7646,7 +8593,8 @@ async function restoreTexts(map, pics) {
       const known = reach ? await texts.refresh(id) : null;
       if (!known) reach = false;                  // pas de réponse : inutile d'attendre autant pour chaque chapitre
       const old = await texts.load(id);
-      if (old && JSON.stringify(old.doc) === JSON.stringify(doc)) continue;
+      // Déjà le bon texte. S'il vient d'arriver du compte (le chapitre était vide ici), l'écran doit le montrer aussi
+      if (old && JSON.stringify(old.doc) === JSON.stringify(doc)) { if (known && /^(first|remote|took)$/.test(known.kind)) n++; continue; }
       if (some(old)) await texts.snapshot(id, 'import');
       await texts.save(id, { doc, w: c.words, c: c.chars, title: typeof t.title === 'string' ? t.title : '' });
       await texts.patch(id, { base: null });      // rien de tout cela n'a été écrit aujourd'hui
@@ -7663,7 +8611,7 @@ async function restoreTexts(map, pics) {
   }
 }
 
-/** Suppression du compte : les textes de l'éditeur et leurs images partent aussi, dans le compte et sur cet appareil. */
+/** Suppression du compte : les textes de l'éditeur, leurs images et la bibliothèque Zotero avec sa clé partent aussi, dans le compte et sur cet appareil. */
 async function wipeTexts() {
   if (_writer) {
     // Un envoi encore en route recréerait le texte juste après sa suppression
@@ -7672,21 +8620,21 @@ async function wipeTexts() {
     _writer = null;
     _writerFor = '';
   }
-  const [texts, images] = await Promise.all([textsStore(), imagesStore()]);
-  await Promise.all([texts.wipeCloud(), images.wipeCloud()]);
-  await Promise.all([texts.wipeLocal(), images.wipeLocal()]);
+  const stores = await Promise.all([textsStore(), imagesStore(), zoteroStore()]);
+  await Promise.all(stores.map(s => s.wipeCloud()));
+  await Promise.all(stores.map(s => s.wipeLocal()));
 }
 
 /** Ce que je montre à la promo : des chiffres, jamais le contenu. */
 function publicStats() {
   const t = totalsOf(shownProject().s.chapters);
   const today = todayKey();
-  const pct = t.total ? Math.min(100, Math.round((t.written / t.total) * 100)) : 0;
+  const pct = percent(t.written, t.total);
   // Les mêmes chiffres que sur mon tableau de bord : pages écrites cette semaine, journées de travail
   // (tous projets confondus : la semaine et la régularité sont celles de la personne)
   const away = state.elsewhere ? state.elsewhere.days : {};
   const there = Object.keys(away).filter(k => k >= mondayOf(today) && k <= today).reduce((n, k) => n + away[k].w, 0);
-  const weekPages = clamp(Math.round((writtenRange(state, mondayOf(today), today) + there) * 10) / 10, 0, 300);
+  const weekPages = clamp(Math.round((writtenWeek(state, today) + there) * 10) / 10, 0, 300);
   const heat = {};
   const from = addDays(mondayOf(today), -7 * 11);
   for (const k of new Set([...Object.keys(state.activity), ...Object.keys(state.rework), ...Object.keys(away)])) {
@@ -7704,7 +8652,7 @@ const promo = createPromo({
   kind: () => workOf(shownProject().s.workType),
   visible: () => _view === 'promo',
   setView: v => { if (_view !== v) setView(v); },
-  heatmap: (heat, weeks) => heatmapHTML(heat, {}, { weeks, today: todayKey(), goal: 1, since: null }),
+  heatmap: (heat, weeks) => heatmapHTML(heat, weeks),
   ui: { esc, fmt1, relDay, setText, setHTML, toast, announce, openModal, closeModal, icon, download: downloadBlob },
   chrono: {
     room: () => (state.chrono && state.chrono.room) || null,
@@ -7717,36 +8665,21 @@ const promo = createPromo({
       const open = _view === 'write' && document.body.classList.contains('wr-open');
       return { label: open ? 'Revenir à mon texte' : 'Ouvrir mon texte', icon: 'pencil', go: () => { if (!open) setView('write', true); } };
     },
-    days: () => ({ days: state.writingDays.length ? [...state.writingDays].sort((a, b) => a - b) : [1, 2, 3, 4, 5], time: state.sessionsOn ? state.sessionTime : '09:00' }),
+    habits: () => ({ time: state.sessionsOn ? state.sessionTime : '09:00', goal: state.daily.on ? goalOf(state, todayKey()) : 0 }),
+    log: fin => defis.pagesLeft(fin),
     canNotify: () => defis.canNotify(), askNotify: () => defis.askNotify(), notify: (text, tag, go, on) => defis.notify(text, tag, go, on),
   },
   // La promo n'apparaît que si elle est ouverte (règles de sécurité en place)
-  onChange(available, member, canShare, feed) {
+  onChange(available, member, canShare) {
     document.getElementById('viewTabs').classList.toggle('hidden', !available);
     document.getElementById('tabPromo').classList.toggle('hidden', !available);
     document.getElementById('logShareRow').classList.toggle('hidden', !(available && canShare));
     if (!available && _view === 'promo') setView('these');
     else if (available && _view === 'these' && location.hash === VIEW_HASH.promo) goPlace(VIEW_HASH.promo);
-    if (available && !member && !feed) introducePromo();      // le fil ouvert se présente tout seul, d'une ligne sur le tableau de bord
     if (_view === 'agenda') defis.render();      // « Le dire à la promo » n'attend que sa réponse
   },
-  onLine: () => renderPromoLine(),
+  onLine() { renderPromoLine(); if (_view === 'agenda') agenda.render(); },      // mes rendez-vous d'écriture sont aussi dans le calendrier
 });
-
-/**
- * La promo vient d'ouvrir pour quelqu'un qui a déjà lu l'annonce de mise à jour : on le lui signale, une fois.
- * (Pas le premier jour : on laisse d'abord créer son plan.)
- */
-function introducePromo() {
-  if (!currentUser || planBlank()) return;
-  const key = 'jdb_promo_intro_' + currentUser.uid;
-  if (lsGet(key)) return;
-  lsSet(key, '1');
-  if (!newsRead()) return; // l'annonce de mise à jour va la présenter
-  announce(`Voyez où en sont les autres ${W().whos}. Personne ne vous voit tant que vous ne rejoignez pas la promo.`, '', {
-    key: 'promo-intro', duration: 10000, action: { label: 'Aller voir', fn: () => setView('promo') },
-  });
-}
 
 function onStatsChanged() { promo.publishSoon(); }
 
@@ -7754,73 +8687,126 @@ function onStatsChanged() { promo.publishSoon(); }
 window.addEventListener('online', () => { if (currentUser && _loaded && promo.isUnknown()) promo.init(); });
 
 /* ============================================================
-   BILAN IMPRIMABLE — comité de suivi (CSI), rendez-vous direction
+   MON BILAN — une page pour faire le point : à lire ici, à imprimer, à envoyer
+   Des faits, sans jugement : on la montre à qui l'on veut. Un retard ne s'y lit que si l'on fait soi-même le compte.
 ============================================================ */
+function reportFacts() {
+  const today = todayKey();
+  const { total, written } = totals();
+  const fc = forecast(state, { total, written }, today);
+  const by = currentSchedule(fc);
+  const v = verdictOf(fc);
+  const dl = W().dl;
+  const stands = fc.status === 'done' ? 'Rédaction terminée' : fc.pause ? `En pause jusqu'au ${fmtDue(fc.pause.to)}` : v && v.cls === 'ok' ? capFirst(v.text) : '';
+  const since = addDays(today, -30);
+  return {
+    today, total, written, prog: percent(written, total),
+    title: state.documentTitle || W().proj,
+    month: writtenRange(state, addDays(today, -27), today),
+    rows: [
+      state.startDate && ['Début de la rédaction', formatDateFr(state.startDate)],
+      state.deadline && (state.deadlineMonth ? [dl.aimed, fmtMonthYear(state.deadline)] : [dl.Date, formatDateFr(state.deadline)]),
+      fc.writingEnd && fc.status !== 'done' && ['Dernière page visée', formatDateFr(fc.writingEnd)],
+      fc.need && ['Rythme nécessaire', `${fc.need < 0.05 ? 'moins de 0,1' : fmt1(fc.need)}\u00A0${pageWord(fc.need)} par semaine`],
+      stands && ['Situation', stands],
+    ].filter(Boolean),
+    parts: state.chapters.map(ch => {
+      const st = chapterStats(ch);
+      const ago = ch.review === 'sent' && ch.reviewDate ? Math.max(0, diffDays(ch.reviewDate, today)) : 0;
+      return {
+        title: ch.title, written: st.wP, target: st.tP, by: by[ch.id] || '',
+        status: ch.review ? reviewLabel(ch.review) + (ago ? ` depuis ${ago}\u00A0jour${ago > 1 ? 's' : ''}` : '') : st.prog >= 100 ? 'Rédigé' : st.wP >= 0.05 ? 'En cours' : 'À écrire',
+        subs: ch.subsections.map(x => ({ title: x.title, written: x.writtenPages, target: x.targetPages })),
+      };
+    }),
+    weeks: Array.from({ length: 12 }, (_, i) => {
+      const mon = addDays(mondayOf(today), -7 * (11 - i));
+      const sun = addDays(mon, 6);
+      return { mon, pages: writtenRange(state, mon, sun < today ? sun : today) };
+    }),
+    notes: Object.keys(state.journal).filter(k => k >= since && k <= today).sort().reverse().flatMap(k => state.journal[k].filter(e => e.n).map(e => [k, e.n])).slice(0, 25),
+  };
+}
+
+/** « 12 pages écrites sur 50, soit 24 % » ; sans objectif, ce qui est écrit seulement. */
+const reportCount = r => `${writtenLabel(r.written)}${r.total > 0 ? ` sur ${fmt1(r.total)}, soit ${r.prog} %` : ''}`;
+/** Une partie : « 2 sur 5 » ; sans pages prévues, « 2 pages », ou rien. */
+const reportPart = p => (p.target > 0 ? `${fmt1(p.written)} sur ${fmt1(p.target)}` : p.written >= 0.05 ? `${fmt1(p.written)} ${pageWord(p.written)}` : '');
+
+function openReport() {
+  if (!requireReady()) return;
+  const r = reportFacts();
+  const text = s => esc(typo(s));
+  const row = ([what, worth]) => `<div><dt>${text(what)}</dt><dd>${text(worth)}</dd></div>`;
+  setHTML('bilanBody', `
+    <p class="rp-title">${esc(r.title)}</p>
+    <div class="rp-nums">
+      <p><b>${fmt1(r.written)}</b> ${text(reportCount(r))}</p>
+      ${r.month >= 0.05 ? `<p><b>${fmt1(r.month)}</b> ${text(`${pageWord(r.month)} ces quatre dernières semaines`)}</p>` : ''}
+    </div>
+    ${r.rows.length ? `<dl class="rp-rows">${r.rows.map(row).join('')}</dl>` : ''}
+    <h3 class="rp-h">Mon plan</h3>
+    <ul class="rp-parts">${r.parts.map(p => `<li><span>${esc(p.title)}</span><b>${text(reportPart(p))}</b><small>${text(p.status)}</small></li>`).join('')}</ul>
+    ${r.weeks.some(w => w.pages > 0) ? `<h3 class="rp-h">Mes douze dernières semaines</h3>${paceBarsHTML(r.weeks.map((w, i) => ({ pages: w.pages, now: i === 11, label: i === 11 ? 'cette semaine' : `semaine du ${fmtDue(w.mon)}` })), 0)}` : ''}
+    ${r.notes.length ? `<h3 class="rp-h">Mes notes du mois</h3><ul class="rp-notes">${r.notes.map(([k, n]) => `<li><small>${esc(relDay(k))}</small>${esc(n)}</li>`).join('')}</ul>` : ''}`);
+  const send = canSendText();
+  setHTML('blSend', `${icon(send ? 'send' : 'copy', 'ic ic-sm')}${send ? 'Envoyer' : 'Copier'}`);
+  openModal('bilanModal');
+}
+/** Un téléphone a son menu d'envoi ; ailleurs, le bilan se copie. */
+const canSendText = () => !!navigator.share && window.matchMedia('(pointer: coarse)').matches;
+
+/** Le bilan en quelques lignes, à coller dans un message. */
+function reportText() {
+  const r = reportFacts();
+  return [
+    r.title, `Bilan au ${formatDateFr(r.today)}`, '',
+    `${fmt1(r.written)} ${reportCount(r)}.`,
+    ...(r.month >= 0.05 ? [`Ces quatre dernières semaines : ${fmt1(r.month)} ${pageWord(r.month)}.`] : []),
+    ...r.rows.filter(x => x[0] !== 'Situation').map(([what, worth]) => `${what} : ${worth}.`), '',
+    ...r.parts.map(p => `${p.title} : ${p.written >= 0.05 ? `${fmt1(p.written)} ${pageWord(p.written)}${p.target > 0 ? ` sur ${fmt1(p.target)}` : ''}` : p.target > 0 ? `${fmt1(p.target)} ${pageWord(p.target)} à écrire` : 'à écrire'}${/^(Rédigé|En cours|À écrire)$/.test(p.status) ? '' : ` (${p.status.charAt(0).toLowerCase()}${p.status.slice(1)})`}`),
+  ].map(typo).join('\n');
+}
+async function sendReport() {
+  const text = reportText();
+  if (canSendText()) {
+    try { await navigator.share({ text }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  try { await navigator.clipboard.writeText(text); toast('Bilan copié. Collez-le dans un message.', 'success'); }
+  catch { toast('La copie n\'a pas marché. Imprimez le bilan, ou gardez-le en PDF.', 'warn'); }
+}
+
 function printReport() {
   if (!requireReady()) return;
   document.getElementById('printReport').innerHTML = buildReportHTML();
-  if (document.getElementById('mobileMenu').classList.contains('open')) toggleMobileMenu();
   setTimeout(() => window.print(), 60);
 }
 
 function buildReportHTML() {
-  const today = todayKey();
-  const t = totals();
-  const fc = forecast(state, t, today);
-  const prog = t.total ? Math.min(100, Math.round((t.written / t.total) * 100)) : 0;
-  const sch = currentSchedule(fc);
-  const s = streak(state, today);
-  const best = bestStreak(state, today);
-  const verdict = verdictOf(fc);
-  const statusTxt = fc.status === 'done' ? 'Rédaction terminée' : verdict ? capFirst(verdict.text) : state.deadline ? 'Suivi trop récent pour le dire' : 'Pas d\'échéance fixée';
-
-  const rows = state.chapters.map(ch => {
-    const st = chapterStats(ch);
-    const status = ch.review
-      ? reviewLabel(ch.review) + (ch.review === 'sent' && ch.reviewDate ? ` (depuis ${Math.max(0, diffDays(ch.reviewDate, today))} j)` : '')
-      : (st.prog >= 100 ? 'Rédigé' : st.prog > 0 ? 'En cours' : 'À écrire');
-    const sub = ch.subsections.map(ss => `<tr class="pr-sub"><td>${esc(ss.title)}</td><td>${fmt1(ss.writtenPages)}</td><td>${fmt1(ss.targetPages)}</td><td>${ssProgress(ss)} %</td><td></td><td></td></tr>`).join('');
-    return `<tr><td><b>${esc(ch.title)}</b></td><td>${fmt1(st.wP)}</td><td>${fmt1(st.tP)}</td><td>${st.prog} %</td><td>${status}</td><td>${sch[ch.id] ? fmtDateShort(sch[ch.id]) : ''}</td></tr>${sub}`;
-  }).join('');
-
-  const weeks = [];
-  for (let w = 11; w >= 0; w--) {
-    const mon = addDays(mondayOf(today), -7 * w);
-    const sun = addDays(mon, 6);
-    weeks.push({ mon, pages: writtenRange(state, mon, sun < today ? sun : today) });
-  }
-  const maxW = Math.max(1, ...weeks.map(w => w.pages));
+  const r = reportFacts();
+  const dated = r.parts.some(p => p.by);         // sans échéance, pas de colonne vide
+  const last = t => (dated ? `<td>${t}</td>` : '');
+  const rows = r.parts.map(p => `<tr><td><b>${esc(p.title)}</b></td><td>${fmt1(p.written)}</td><td>${fmt1(p.target)}</td><td>${esc(p.status)}</td>${last(p.by ? fmtDateShort(p.by) : '')}</tr>${
+    p.subs.map(x => `<tr class="pr-sub"><td>${esc(x.title)}</td><td>${fmt1(x.written)}</td><td>${fmt1(x.target)}</td><td></td>${last('')}</tr>`).join('')}`).join('');
+  const most = Math.max(1, ...r.weeks.map(w => w.pages));
   // La valeur est posée juste au-dessus de sa barre (85 % de la hauteur au plus, pour lui laisser la place)
-  const bars = weeks.map(w => `<div class="pr-bar"><span class="pr-bar-val">${w.pages ? fmt1(w.pages) : ''}</span><div class="pr-bar-fill" style="height:${Math.max(0, (w.pages / maxW) * 85)}%"></div><span class="pr-bar-lbl">${parseDay(w.mon).getDate()}/${parseDay(w.mon).getMonth() + 1}</span></div>`).join('');
-
-  const since = addDays(today, -30);
-  const notes = Object.keys(state.journal).filter(k => k >= since && k <= today).sort().reverse()
-    .flatMap(k => state.journal[k].filter(e => e.n).map(e => `<li><b>${fmtDateShort(k)}</b> : ${esc(e.n)}</li>`));
-
+  const bars = r.weeks.map(w => `<div class="pr-bar">${w.pages > 0 ? `<span class="pr-bar-val">${fmt1(w.pages)}</span><div class="pr-bar-fill" style="height:${(w.pages / most) * 85}%"></div>` : ''}<span class="pr-bar-lbl">${parseDay(w.mon).getDate()}/${parseDay(w.mon).getMonth() + 1}</span></div>`).join('');
   return `
-  <div class="pr-head"><span>Le Journal de Bord</span><span>Bilan au ${formatDateFr(today)}</span></div>
-  <h1>${esc(state.documentTitle || W().proj)}</h1>
+  <div class="pr-head"><span>Le Journal de Bord</span><span>Bilan au ${formatDateFr(r.today)}</span></div>
+  <h1>${esc(r.title)}</h1>
   <p class="pr-who">${esc(currentUser ? (currentUser.displayName || currentUser.email) : '')}</p>
   <div class="pr-kpis">
-    <div><b>${prog} %</b><span>avancement</span></div>
-    <div><b>${fmt1(t.written)} / ${fmt1(t.total)}</b><span>${writtenLabel(t.written)}</span></div>
-    <div><b>${fc.velocity > 0 ? fmt1(fc.velocity) : '—'}</b><span>pages par semaine</span></div>
-    <div><b>${fc.projectedEnd ? fmtDateShort(fc.projectedEnd) : (fc.status === 'done' ? 'Terminé' : '—')}</b><span>fin estimée</span></div>
+    <div><b>${fmt1(r.written)}${r.total > 0 ? ` sur ${fmt1(r.total)}` : ''}</b><span>${writtenLabel(r.written)}</span></div>
+    ${r.total > 0 ? `<div><b>${r.prog} %</b><span>de l'objectif</span></div>` : ''}
+    ${r.month >= 0.05 ? `<div><b>${fmt1(r.month)}</b><span>${pageWord(r.month)} ces quatre dernières semaines</span></div>` : ''}
   </div>
-  <table class="pr-dates"><tbody>
-    <tr><th>Début de la rédaction</th><td>${state.startDate ? formatDateFr(state.startDate) : 'Non renseigné'}</td></tr>
-    <tr><th>${state.deadline && state.deadlineMonth ? W().dl.aimed : W().dl.Date}</th><td>${state.deadline ? (state.deadlineMonth ? fmtMonthYear(state.deadline) : formatDateFr(state.deadline)) : 'Non renseignée'}</td></tr>
-    ${fc.writingEnd ? `<tr><th>Fin de rédaction visée</th><td>${formatDateFr(fc.writingEnd)}</td></tr>` : ''}
-    ${fc.perWeek ? `<tr><th>Rythme nécessaire</th><td>${fmt1(fc.perWeek)} pages par semaine</td></tr>` : ''}
-    <tr><th>Situation</th><td>${esc(typo(statusTxt))}</td></tr>
-  </tbody></table>
+  ${r.rows.length ? `<table class="pr-dates"><tbody>${r.rows.map(([what, worth]) => `<tr><th>${esc(typo(what))}</th><td>${esc(typo(worth))}</td></tr>`).join('')}</tbody></table>` : ''}
   <h2>Plan et avancement</h2>
-  ${state.chapters.length ? `<table class="pr-table"><thead><tr><th>Partie</th><th>Rédigé</th><th>Objectif</th><th>%</th><th>Statut</th><th>Échéance proposée</th></tr></thead><tbody>${rows}</tbody></table>` : '<p>Aucun chapitre pour le moment.</p>'}
-  <h2>Régularité</h2>
-  <p>Série actuelle : <b>${s.count} jour${s.count > 1 ? 's' : ''}</b> · meilleure série : <b>${best} jour${best > 1 ? 's' : ''}</b>${state.trackedSince ? ` · suivi depuis le ${formatDateFr(state.trackedSince)}` : ''}</p>
+  ${r.parts.length ? `<table class="pr-table"><thead><tr><th>Partie</th><th>Écrit</th><th>Prévu</th><th>Statut</th>${dated ? '<th>À finir pour le</th>' : ''}</tr></thead><tbody>${rows}</tbody></table>` : '<p>Aucun chapitre pour le moment.</p>'}
+  <h2>Pages écrites, semaine par semaine</h2>
   <div class="pr-bars">${bars}</div>
-  <p class="pr-caption">Pages rédigées par semaine (12 dernières semaines)</p>
-  ${notes.length ? `<h2>Notes du journal (30 derniers jours)</h2><ul class="pr-notes">${notes.slice(0, 25).join('')}</ul>` : ''}
+  <p class="pr-caption">Douze dernières semaines, datées de leur lundi</p>
+  ${r.notes.length ? `<h2>Notes du mois</h2><ul class="pr-notes">${r.notes.map(([k, n]) => `<li><b>${fmtDateShort(k)}</b> : ${esc(n)}</li>`).join('')}</ul>` : ''}
   <p class="pr-foot">Généré avec Le Journal de Bord · lejournaldebord.org</p>`;
 }
 
@@ -7870,6 +8856,7 @@ function openHelp() {
 function helpGo(where) {
   closeModal('helpModal');
   if (where === 'reminder') { openAgenda(); agenda.openExport(); }
+  else if (where === 'defi') openDefi();
   else if (where === 'doc') openDocxModal();
   else if (where === 'due') openDue();
   else if (where === 'privacy') openPrivacy();
@@ -7877,24 +8864,27 @@ function helpGo(where) {
   else if (where === 'methods') openMethods();
   else setView(where);
 }
-/** L'annonce a été lue sur cet appareil, ou par ce compte sur un autre. */
-function newsRead() { return lsGet(WHATSNEW_KEY) === WHATSNEW_VER || Number(state.news) >= Number(WHATSNEW_VER); }
+/** Le défi du jour ; pour qui n'en a pas encore, ce qu'il propose. */
+function openDefi() {
+  openAgenda();
+  if (!state.daily.on) defis.ask();
+}
 
 /** Confidentialité : lisible avant même d'avoir un compte ; les actions sur le compte n'apparaissent que connecté·e. */
 function openPrivacy() {
   document.getElementById('pvRights').classList.toggle('hidden', !currentUser);
-  openModal('privacyModal');
+  openAbove('privacyModal');
+}
+/** Une page à lire s'ouvre devant la fenêtre d'où l'on vient, et la rend en se fermant : la dernière de la page est au-dessus des autres. */
+function openAbove(id) {
+  document.body.append(document.getElementById(id));
+  openModal(id);
 }
 
 /** Mentions légales : qui publie, qui héberge ; lisibles sans compte, depuis l'accueil et le bas de chaque page. */
 function openLegal() {
   closeModal('privacyModal');
-  openModal('legalModal');
-}
-
-function closeWhatsNew(next) {
-  closeModal('whatsNewModal');
-  if (next === 'project') openProjectModal();
+  openAbove('legalModal');
 }
 
 /**
@@ -7903,7 +8893,6 @@ function closeWhatsNew(next) {
  */
 function openInvitation() {
   if (!promo.salon.pending() || (!state.workType && planBlank())) return;
-  _urlIntent = true;
   promo.whenReady().then(ok => { if (ok) promo.salon.openInvite(); });
 }
 
@@ -7916,7 +8905,6 @@ function handleUrlAction() {
   if (params.has('salon')) promo.salon.invited(params.get('salon'));
   openInvitation();
   if (!action && !fellow && !incoming && !params.has('salon')) return;
-  if (incoming) _urlIntent = true;
   params.delete('action');
   params.delete('p');
   params.delete('salon');
@@ -7924,11 +8912,11 @@ function handleUrlAction() {
   params.delete('open');
   const qs = params.toString();
   history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
-  if (action === 'log') { _urlIntent = true; setTimeout(openLogModal, 300); }
-  if (action === 'defi') { _urlIntent = true; setTimeout(() => openAgenda(), 300); }   // rappel de l'agenda, raccourci de l'appli : le chrono est là
-  if (action === 'sync') { _urlIntent = true; setTimeout(openDocxModal, 300); } // point d'étape de l'agenda
+  if (action === 'log') setTimeout(openLogModal, 300);
+  if (action === 'defi') setTimeout(openDefi, 300);          // rappel de l'agenda, raccourci de l'appli : le chrono est là
+  if (action === 'sync') setTimeout(openDocxModal, 300);     // point d'étape de l'agenda
   // Lien de fiche ouvert en étant connecté·e : la fiche s'affiche dès que la promo répond
-  if (fellow) { _urlIntent = true; promo.whenReady().then(ok => { if (ok) promo.openFellow(fellow); }); }
+  if (fellow) promo.whenReady().then(ok => { if (ok) promo.openFellow(fellow); });
 }
 
 /* ============================================================
@@ -7973,14 +8961,12 @@ async function handleIncoming() {
     const handles = _launch;
     _launch = null;
     if (handles && handles.length) {
-      _urlIntent = true;
       await handleDocxFiles(await Promise.all(handles.map(async h => ({ file: await h.getFile(), handle: h }))));
       return;
     }
     // « Partager »
     const shared = await takeShared();
     if (!shared) return;
-    _urlIntent = true;
     if (shared.files.length) { await handleDocxFiles(shared.files); return; }
     // Un lien (Google Docs, Dropbox…) : on le lie ; un texte : on le lit comme un texte collé
     const link = parseLink(shared.text);
@@ -8019,7 +9005,6 @@ function _showInstallButtons() {
 function _hideInstallButtons() {
   document.getElementById('btnInstallMobile')?.classList.add('hidden');
   document.getElementById('iosInstallBanner')?.classList.add('hidden');
-  document.body.classList.remove('has-ios-banner');
 }
 
 function installApp() {
@@ -8051,19 +9036,17 @@ const _isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent)
 const _isStandalone = window.navigator.standalone === true
   || window.matchMedia('(display-mode: standalone)').matches;
 
+/** Sur un iPhone, le conseil d'installation : dans la page (il ne cache rien), et seulement au bout de quelques jours. */
+function renderInstallHint(today = todayKey()) {
+  const used = state.chapters.length > 0 && !!state.trackedSince && diffDays(state.trackedSince, today) >= 3;
+  document.getElementById('iosInstallBanner').classList.toggle('hidden', !(_isIOS && !_isStandalone && used && !lsGet('iosInstallBannerDismissed')));
+}
 function dismissIOSBanner() {
   lsSet('iosInstallBannerDismissed', '1');
-  document.getElementById('iosInstallBanner')?.classList.add('hidden');
-  document.body.classList.remove('has-ios-banner');
+  renderInstallHint();
 }
 
-if (_isIOS && !_isStandalone) {
-  _showInstallButtons();
-  if (!lsGet('iosInstallBannerDismissed')) {
-    document.getElementById('iosInstallBanner')?.classList.remove('hidden');
-    document.body.classList.add('has-ios-banner');
-  }
-}
+if (_isIOS && !_isStandalone) _showInstallButtons();
 
 /* ============================================================
    EXPOSE FUNCTIONS TO WINDOW
@@ -8082,23 +9065,23 @@ Object.assign(window, {
   // Fenêtres
   openModal, closeModal,
   // Page de titre
-  primaryAction, captionAction, setDeadlineInline, askMonth, setMonthInline, askTotal, saveTotal, nextQuote, liveStart,
+  primaryAction, captionAction, askMonth, setMonthInline, setDeadlineInline, togglePaceHow, askTotal, saveTotal, nextQuote, liveStart,
   // Projet
   openProjectModal, saveProject, openDue,
   // Table des matières
   toggleChapter, openSubs, updateChTitle, addChapterInline, handlePlanPaste,
   startStep, planIndent, planKey, planTyped, createPlanFromText, endSetup, setWork, showPassword, openHelp, helpGo,
-  openChapterMenu, chapterMenuDo, chapterMenuMove, remindSupervisor,
+  openPlanEdit, remindSupervisor,
   addSsInline, updateSsTitle,
   // Pages
-  stepPages, pagesTap, pagesOk, pagesFocus, pagesBlur, pagesDone, pagesAnswer, keepObTotal, updateWritten, updateTarget, updateChWritten, updateChTarget,
+  stepPages, stepChapter, pagesTap, pagesOk, pagesFocus, pagesBlur, pagesDone, pagesAnswer, wasYesterday, keepObTotal, updateWritten, updateTarget, updateChWritten, updateChTarget,
   // Journal
   openLogModal, setLogDay, toggleLogMode, setLogKind, useJoker, stepLog, logHint, saveLog,
   // Agenda, textes
-  openAgenda, openCalendar, openNextDate, openText, openChrono, openNext, openMethods,
+  openAgenda, openNextDate, openText, openChrono, openNext, openMethods,
   // Synchro Word
   wordAction, openDocxModal, pickWordFile, handleDocxFile, unlinkFile,
-  docxToggle, docxMap, docxTarget, docxSetScope, docxSetLevel, docxSetMode, docxSetNewTitle, docxSetPages, docxResetPages, docxSetTotal,
+  docxToggle, docxMap, docxSetScope, docxSetKeep, docxSetLevel, docxSetMode, docxSetNewTitle, docxSetPages, docxResetPages, docxSetTotal,
   handleDocPaste, reviewDocPlan, linkDocument, syncDoc, forgetDoc, handleDocxFiles, undoLastSync,
   docxCountChanged, applyDocxImport, docxBack,
   // Titre
@@ -8108,7 +9091,7 @@ Object.assign(window, {
   // Données
   exportData, importData, confirmReset, deleteAccount,
   // Partage, bingo, bilan
-  openShareModal, setShareFormat, renderShareImage, otherWords, downloadShareImage, copyShareImage, shareNative, shareMessage, tellPromo, openPromoLine, printReport, togglePaceHow,
+  openShareModal, setShareFormat, renderShareImage, otherWords, downloadShareImage, copyShareImage, shareNative, shareMessage, tellPromo, openPromoLine, openReport, sendReport, printReport,
   openBingo, toggleBingo, shareBingo, openProjects,
   // La promo
   openPromoProfile: () => promo.openProfile(),
@@ -8123,7 +9106,7 @@ Object.assign(window, {
   cheerFellow: id => promo.cheer(id),
   openFellow: id => promo.openFellow(id),
   // Mises à jour
-  openWhatsNew, closeWhatsNew, openPrivacy, openLegal,
+  openWhatsNew, openPrivacy, openLegal,
   // Installation
   installApp, dismissIOSBanner,
 });
@@ -8150,6 +9133,7 @@ watchScreen();
 /* Le clavier d'un téléphone change la hauteur de la page, jamais sa largeur : rien à redessiner dans ce cas. */
 const onWider = fn => { let w = window.innerWidth; window.addEventListener('resize', () => { if (window.innerWidth !== w) { w = window.innerWidth; fn(); } }); };
 window.addEventListener('resize', stickSide);
+onWider(() => holdHero(false));
 onWider(fitTitle);
 
 /* Coller son document n'importe où dans la page (hors d'un champ de saisie) : même effet que le déposer.

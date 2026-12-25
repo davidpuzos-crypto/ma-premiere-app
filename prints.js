@@ -114,11 +114,40 @@ export function pickPrints(p, part) {
   return { h, w, seg };
 }
 
+/** Deux jeux d'empreintes mis bout à bout. */
+export function joinPrints(a, b) {
+  const both = (T, x, y) => { const out = new T(x.length + y.length); out.set(x); out.set(y, x.length); return out; };
+  return { h: both(Uint32Array, a.h, b.h), w: both(Uint16Array, a.w, b.w), seg: both(Int32Array, a.seg, b.seg) };
+}
+
 /** Nombre de mots couverts par des empreintes. */
 export function printWords(p) {
   let n = 0;
   if (p && p.w) for (let i = 0; i < p.w.length; i++) n += p.w[i];
   return n;
+}
+
+/** Les phrases d'un passage : m, Map(empreinte → mots), et words, sa longueur. only(partie) : celles de ces parties seulement. */
+export function tally(p, only = null) {
+  const m = new Map();
+  let words = 0;
+  for (let i = 0; i < p.h.length; i++) {
+    if (only && !only(p.seg ? p.seg[i] : -1)) continue;
+    m.set(p.h[i], (m.get(p.h[i]) || 0) + p.w[i]);
+    words += p.w[i];
+  }
+  return { m, words };
+}
+
+/**
+ * Deux passages (tally) se ressemblent-ils, où que soient leurs phrases ? same : mots communs ; kept : la part du premier qu'on
+ * retrouve dans le second ; from : la part du second qui vient du premier ; words et now : leurs longueurs.
+ */
+export function likeness(a, b) {
+  let same = 0;
+  const [few, many] = a.m.size <= b.m.size ? [a.m, b.m] : [b.m, a.m];
+  for (const [h, n] of few) same += Math.min(n, many.get(h) || 0);
+  return { same, kept: a.words ? same / a.words : 0, from: b.words ? same / b.words : 0, words: a.words, now: b.words };
 }
 
 /** Identifiant court d'un jeu d'empreintes (pour savoir si deux appareils parlent de la même lecture). */
@@ -127,6 +156,17 @@ export function printsId(p) {
   const n = p && p.h ? p.h.length : 0;
   for (let i = 0; i < n; i++) { h ^= p.h[i]; h = Math.imul(h, 0x01000193); h ^= p.w[i]; h = Math.imul(h, 0x01000193); }
   return `${n.toString(36)}-${(h >>> 0).toString(36)}`;
+}
+
+/** Une signature par partie (seg) : la même d'une lecture à l'autre tant que son texte n'a pas bougé. */
+export function partIds(p) {
+  const out = new Map();
+  for (let i = 0; i < p.h.length; i++) {
+    let h = out.has(p.seg[i]) ? out.get(p.seg[i]) : 0x811c9dc5;
+    h ^= p.h[i]; h = Math.imul(h, 0x01000193); h ^= p.w[i]; h = Math.imul(h, 0x01000193);
+    out.set(p.seg[i], h >>> 0);
+  }
+  return out;
 }
 
 /** Plus longue sous-suite croissante : rangs des éléments retenus (O(n log n)). */

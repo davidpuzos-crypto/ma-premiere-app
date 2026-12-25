@@ -82,7 +82,7 @@ export const METHODS = [
     more: ['obstacles', 'progres'],
   },
   {
-    id: 'ensemble', need: 'tenir', name: 'Écrire avec d\'autres', line: 'Chacun·e son texte, au même moment.',
+    id: 'ensemble', need: 'tenir', name: 'Écrire avec d\'autres', line: 'Chacun son texte, au même moment.',
     steps: ['Donnez-vous rendez-vous, sur place ou à distance.', 'En une phrase, dites ce que vous allez écrire.', 'Écrivez en silence, faites la pause ensemble, racontez à la fin.'],
     go: ['salon', 'Voir les salons'], proof: 'debut',
     know: 'Après trois jours de retraite d\'écriture, la santé psychologique de doctorant·es a progressé, pas celle du groupe qui attendait son tour, et 94 personnes sur 98 étaient contentes de leur travail. Un salon d\'une heure est plus modeste.',

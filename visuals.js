@@ -89,7 +89,7 @@ export function plantCaption(streak, wilted) {
   if (wilted) return 'La plante a soif de pages : une ligne aujourd\'hui, et elle repart.';
   if (streak <= 0) return 'Un pot, de la terre. La plante pousse avec votre série de jours d\'écriture.';
   const { top } = plantStage(streak);
-  const days = `${streak} jour${streak > 1 ? 's' : ''} de suite`;
+  const days = streak > 1 ? `${streak} jours de suite` : 'Un premier jour d\'écriture';
   if (top === 'flower') return `${days} : elle est en fleur.`;
   if (top === 'bud') return `${days} : un bouton se prépare.`;
   return `${days} : elle pousse.`;
@@ -197,7 +197,7 @@ export function shareShelfHTML(books, { width = 900, height = 190, plant = '' } 
 
 /**
  * days : [{ k, letter, pages, level, icon, today, plan, miss, label }], du lundi au dimanche
- *   level : 0 à 4, le ton de la case (le travail du jour, comparé à l'objectif) ; icon : ce qui remplace un nombre de pages
+ *   level : 0 à 4, le ton de la case, le même que dans l'agenda ; icon : ce qui remplace un nombre de pages
  *   plan : une séance est prévue ; miss : un jour d'écriture passé, sans rien
  * Les mêmes cases que dans l'agenda. Chacune y mène : le jour touché s'ouvre dans le calendrier.
  */
