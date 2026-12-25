@@ -23,6 +23,13 @@ import { createVisages, openCamera } from '/visages.js';
 const me = new URLSearchParams(location.search).get('me');
 const T = window.T = { pcs: [], cuts: [], asked: [], masked: new Set(), mail: null };
 class RTC extends RTCPeerConnection { constructor(c) { super(c); T.pcs.push(this); } }
+// Pendant qu'un réglage du débit se pose, le navigateur refuse le suivant. Cet instant est bref : ici, il dure, et ne se rate plus
+const setP = RTCRtpSender.prototype.setParameters, busy = new WeakSet();
+RTCRtpSender.prototype.setParameters = async function (p) {
+  if (busy.has(this)) throw new DOMException('un réglage est en cours', 'InvalidStateError');
+  busy.add(this);
+  try { await setP.call(this, p); await new Promise(r => setTimeout(r, 150)); } finally { busy.delete(this); }
+};
 const gum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
 navigator.mediaDevices.getUserMedia = c => { T.asked.push(c); return gum(c); };
 const base = (op, a = {}) => window.base(op, { me, ...a });
@@ -156,7 +163,8 @@ test('Six personnes d\'un coup : chacune voit les cinq autres ; la septième n\'
   const took = Date.now() - t;
   assert.deepEqual((await Promise.all(who.map(me => R.moving(me, who.find(w => w !== me))))).filter(x => !x || !x.moves), []);
   assert.deepEqual(R.cost, { sets: 36, dels: 30 }, 'six cartes, quinze liaisons de deux messages');
-  assert.deepEqual(await R.pages.get('ada').evaluate(() => window.T.rates()), Array(5).fill(64000), '320 kb/s en tout');
+  await sleep(1000);
+  assert.deepEqual(await Promise.all(who.map(me => R.pages.get(me).evaluate(() => window.T.rates()))), who.map(() => Array(5).fill(64000)), '320 kb/s en tout, chez tout le monde');
   R.at = null;
   await R.on('gus');
   await R.pages.get('gus').waitForFunction(() => window.T.cuts[0] === 'full');

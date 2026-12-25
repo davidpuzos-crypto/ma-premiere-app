@@ -174,20 +174,21 @@ export function createVisages({ me, box, ice = ICE, RTC = globalThis.RTCPeerConn
   function share() {
     const live = [...links.values()].filter(l => l.pc && l.state === 'live');
     const max = Math.round(Math.min(LINK_KBPS, ALL_KBPS / (live.length || 1)) * 1000);
-    for (const l of live) {
-      for (const s of l.pc.getSenders()) {
-        if (!s.track) continue;
-        try {
-          const p = s.getParameters();
-          if (!p.encodings || !p.encodings.length) p.encodings = [{}];
-          if (p.encodings[0].maxBitrate === max) continue;
-          p.encodings[0].maxBitrate = max;
-          p.encodings[0].maxFramerate = 10;
-          p.degradationPreference = 'maintain-resolution';
-          s.setParameters(p).catch(() => {});
-        } catch { /* un navigateur qui ne sait pas : il règle lui-même */ }
-      }
-    }
+    for (const l of live) for (const s of l.pc.getSenders()) if (s.track) limit(s, max);
+  }
+  /** Un réglage après l'autre : pendant qu'il s'en pose un, le navigateur refuse le suivant, et l'ancien débit resterait. */
+  const limits = new WeakMap();
+  function limit(s, max) {
+    const set = () => {
+      const p = s.getParameters();
+      if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+      if (p.encodings[0].maxBitrate === max) return null;
+      p.encodings[0].maxBitrate = max;
+      p.encodings[0].maxFramerate = 10;
+      p.degradationPreference = 'maintain-resolution';
+      return s.setParameters(p);
+    };
+    limits.set(s, (limits.get(s) || Promise.resolve()).then(set).catch(() => {}));      // un navigateur qui ne sait pas règle lui-même
   }
 
   /* ---------- Le salon ---------- */
