@@ -446,22 +446,32 @@ const seenAtMost = e => {
   return less;
 };
 
+/** La partie du plan qui répond aujourd'hui des pages notées sur celle-ci : elle-même, ou celle qui les a reprises depuis (plan.js, took). */
+export function partNow(state, id) {
+  const all = (state.chapters || []).flatMap(c => [c, ...(c.subsections || [])]);
+  return all.some(p => p.id === id) ? id : (all.find(p => p.ex && p.ex.includes(id)) || { id }).id;
+}
+
 /** Ce qui a été noté à la main ce jour-là, partie par partie, la dernière touchée d'abord : [{ s, p }]. */
 export function partsOn(state, k) {
   const out = new Map();
   for (const e of [...((state.journal && state.journal[k]) || [])].reverse()) {
-    if (isNoted(e) && e.s) out.set(e.s, hundredth((out.get(e.s) || 0) + e.p));
+    if (!isNoted(e) || !e.s) continue;
+    const s = partNow(state, e.s);
+    out.set(s, hundredth((out.get(s) || 0) + e.p));
   }
   return [...out].map(([s, p]) => ({ s, p }));
 }
 
 /**
- * Les pages de ces derniers jours ont-elles été notées à la main plutôt qu'écrites dans l'éditeur ? On regarde les trois derniers
- * jours où il y en a, sans aujourd'hui. Un jour venu de l'éditeur a son temps d'écriture, et des pages sans partie (partsOn).
+ * Les pages de ces derniers jours ont-elles été notées à la main, plutôt qu'écrites dans l'éditeur, ou lues dans un document que
+ * l'on redonne au Journal (given) ? On regarde les trois derniers jours où il y en a, sans aujourd'hui. Un jour venu de l'éditeur a
+ * son temps d'écriture ; ses pages, comme celles d'un document, n'ont pas de partie (partsOn).
  */
-export function notesByHand(state, today) {
+export function notesByHand(state, today, given = false) {
   const days = Object.keys(state.activity || {}).filter(k => k < today && writtenOn(state, k) > 0).sort().slice(-3);
-  const hand = days.filter(k => !((state.time && state.time[k]) || []).length || partsOn(state, k).reduce((n, x) => n + x.p, 0) * 2 >= writtenOn(state, k));
+  const timed = k => given || ((state.time && state.time[k]) || []).length > 0;
+  const hand = days.filter(k => !timed(k) || partsOn(state, k).reduce((n, x) => n + x.p, 0) * 2 >= writtenOn(state, k));
   return hand.length * 2 > days.length;
 }
 
@@ -482,7 +492,7 @@ export function whereOn(state, k) {
   const total = Math.round(Math.max(0, writtenOn(state, k)) * 10);          // en dixièmes de page
   if (!total) return [];
   const by = new Map(partsOn(state, k).map(x => [x.s, x.p]));
-  for (const [s, p] of Object.entries((state.wrote && state.wrote[k]) || {})) by.set(s, (by.get(s) || 0) + p);
+  for (const [s, p] of Object.entries((state.wrote && state.wrote[k]) || {})) by.set(partNow(state, s), (by.get(partNow(state, s)) || 0) + p);
   const out = [...by].filter(([, p]) => p > 0).map(([s, p]) => ({ s, n: '', p }));
   const rest = () => total / 10 - out.reduce((n, x) => n + x.p, 0);
   if (rest() >= 0.15) {
@@ -524,7 +534,7 @@ export function notePart(state, k, id, diff, t = '', quick = false) {
   let left = -d;
   for (let i = list.length - 1; i >= 0 && left > 0.004; i--) {
     const e = list[i];
-    if (!isNoted(e) || e.s !== id) continue;
+    if (!isNoted(e) || partNow(state, e.s) !== id) continue;
     const off = Math.min(left, e.p);
     left = hundredth(left - off);
     list[i] = seenAtMost({ ...e, p: hundredth(e.p - off) });
@@ -754,7 +764,7 @@ export function rescue(state, today) {
    RYTHME ET PRONOSTIC
    « À ce rythme, quand aurai-je fini ? » Le rythme est la moyenne des
    douze dernières semaines finies : les barres qu'on voit sous
-   « Détail » et dans « Mon bilan ». Chacun peut refaire le compte.
+   « Détail ». « Mon bilan » reprend ce nombre. Chacun peut refaire le compte.
    * Des semaines entières, du lundi au dimanche. Le rythme ne baisse
      pas parce qu'on est mardi et qu'on n'a rien écrit : il se refait
      le lundi. La semaine en cours compte dès qu'elle le relève.

@@ -26,6 +26,8 @@ export function countWords(text) {
 
 /* Une partie dont il n'existe encore que le titre, ou quelques mots (« à rédiger », « en cours »). */
 export const BARE_WORDS = 12;
+/* Ce qu'on met sous un titre en attendant : « À écrire », « (à compléter) »… */
+const WAITING_RE = /^[\s([«"'*]*à\s+(?:écrire|rédiger|compléter|faire|venir|développer)[\s)\]»"'*.…]*$/i;
 
 /**
  * Parties encore vides. Un chapitre commence souvent en haut d'une page : quand on prépare son plan dans Word,
@@ -376,10 +378,12 @@ export function guessHeadings(items, opts = {}) {
     const nb = titleNumbering(t);
     const pat = nb.kind === 'part' || nb.kind === 'chap' || nb.kind === 'matter' ? nb.kind : '';
     if (!pat && /[.;,:]$/.test(t) && !/\.\.\.$/.test(t)) continue;      // une phrase, une étiquette
-    if (/(\.{3,}|…|\s)\d{1,4}$/.test(t) && !pat && nb.kind !== 'num') continue; // ligne de table des matières
     const numbered = nb.kind === 'num';
     const size = Number(it.size) || 0;
     const big = size > 0 && body > 0 && size >= body * 1.12;
+    // Une ligne de table des matières finit par un numéro de page ; « La grève de 1905 », par une année
+    const tail = /(\.{3,}|…|\s)(\d{1,4})$/.exec(t);
+    if (tail && !pat && !numbered && !(big && tail[1].trim() === '' && Number(tail[2]) >= 1000)) continue;
     const letters = t.replace(/[^\p{L}]/gu, '');
     const caps = !!it.caps || (letters.length >= 4 && letters === letters.toUpperCase() && letters !== letters.toLowerCase());
     const bold = !!it.bold;
@@ -412,7 +416,7 @@ export function guessHeadings(items, opts = {}) {
   if (Number.isFinite(chapRank)) for (const c of cand) if (c && c.pat === 'part' && c.rank >= chapRank) c.rank = chapRank - 0.5;
 
   // Un titre est suivi de texte (ou d'un sous-titre qui l'est) : une page de garde, un sommaire ne le sont pas
-  const isBody = j => !cand[j] && words(items[j]) >= 12;
+  const isBody = j => !cand[j] && (words(items[j]) >= 12 || WAITING_RE.test(items[j].text || ''));
   const deeper = (c, d) => d.rank > c.rank || (c.struct && d.nb.kind === 'num' && (c.nb.kind !== 'num' || d.nb.depth > c.nb.depth));
   const anchored = new Array(n).fill(false);
   for (let i = n - 1; i >= 0; i--) {

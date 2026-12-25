@@ -19,37 +19,37 @@ export const workOf = t => (isWorkType(t) ? t : 'these');
    échéance pour un livre. Chaque forme est écrite en entier : pas de grammaire calculée, pas d'accord raté. */
 const DEADLINES = {
   depot: {
-    n: 'dépôt', N: 'Dépôt', the: 'le dépôt', The: 'Le dépôt', date: 'date de dépôt', Date: 'Date de dépôt',
+    n: 'dépôt', N: 'Dépôt', on: 'dépôt prévu le', the: 'le dépôt', The: 'Le dépôt', date: 'date de dépôt', Date: 'Date de dépôt',
     myDate: 'ma date de dépôt', yourDate: 'votre date de dépôt', aimed: 'Dépôt visé', aimedFor: 'la période visée pour mon dépôt', period: 'Période visée pour le dépôt',
     inf: 'déposer', ask: 'Quand déposez-vous\u00A0?', keep: 'tenir votre dépôt', saved: 'Date de dépôt enregistrée',
   },
   rendu: {
-    n: 'rendu', N: 'Rendu', the: 'le rendu', The: 'Le rendu', date: 'date de rendu', Date: 'Date de rendu',
+    n: 'rendu', N: 'Rendu', on: 'rendu prévu le', the: 'le rendu', The: 'Le rendu', date: 'date de rendu', Date: 'Date de rendu',
     myDate: 'ma date de rendu', yourDate: 'votre date de rendu', aimed: 'Rendu visé', aimedFor: 'la période visée pour mon rendu', period: 'Période visée pour le rendu',
     inf: 'rendre', ask: 'Quand rendez-vous votre travail\u00A0?', keep: 'tenir votre date de rendu', saved: 'Date de rendu enregistrée',
   },
   echeance: {
-    n: 'échéance', N: 'Échéance', the: 'l\'échéance', The: 'L\'échéance', date: 'échéance', Date: 'Échéance',
+    n: 'échéance', N: 'Échéance', on: 'échéance le', the: 'l\'échéance', The: 'L\'échéance', date: 'échéance', Date: 'Échéance',
     myDate: 'mon échéance', yourDate: 'votre échéance', aimed: 'Échéance visée', aimedFor: 'la période que je vise', period: 'Période visée',
     inf: 'finir', ask: 'Quand voulez-vous avoir fini\u00A0?', keep: 'tenir votre échéance', saved: 'Échéance enregistrée',
   },
 };
 
 /* La personne qui relit : une direction de thèse ou de mémoire, un tuteur ou une tutrice de stage,
-   des premières lectures pour un livre. */
+   des premières lectures pour un livre. sentLabel : où est un chapitre envoyé ; youLabel : le même, dans le bilan qu'elle reçoit. */
 const READERS = {
   direction: {
-    my: 'ma direction', sentLabel: 'Chez la direction', sentAt: 'chez la direction', sentTo: 'Envoyé à ma direction',
+    my: 'ma direction', your: 'votre direction', sentLabel: 'Chez la direction', youLabel: 'Chez vous', sentAt: 'chez la direction', sentTo: 'Envoyé à ma direction',
     meet: 'Point avec ma direction', sendPages: 'Envoyer mes pages à ma direction', pagesTo: 'Mes pages à ma direction',
     sendBody: 'Envoyer à ma direction ce que j\'ai écrit depuis la dernière fois, même imparfait.',
   },
   tuteur: {
-    my: 'mon tuteur ou ma tutrice', sentLabel: 'En relecture', sentAt: 'en relecture', sentTo: 'Envoyé en relecture',
+    my: 'mon tuteur ou ma tutrice', your: 'votre tuteur ou votre tutrice', sentLabel: 'En relecture', youLabel: 'Chez vous', sentAt: 'en relecture', sentTo: 'Envoyé en relecture',
     meet: 'Point avec mon tuteur ou ma tutrice', sendPages: 'Envoyer mes pages à mon tuteur ou ma tutrice', pagesTo: 'Mes pages à mon tuteur ou ma tutrice',
     sendBody: 'Envoyer à mon tuteur ou ma tutrice ce que j\'ai écrit depuis la dernière fois, même imparfait.',
   },
   lecteurs: {
-    my: 'mes premières lectures', sentLabel: 'En relecture', sentAt: 'en relecture', sentTo: 'Envoyé en relecture',
+    my: 'mes premières lectures', your: 'qui vous relit', sentLabel: 'En relecture', youLabel: 'En relecture', sentAt: 'en relecture', sentTo: 'Envoyé en relecture',
     meet: 'Retours de lecture', sendPages: 'Faire lire mes pages', pagesTo: 'Mes pages à faire lire',
     sendBody: 'Faire lire ce que j\'ai écrit depuis la dernière fois, même imparfait.',
   },
@@ -62,9 +62,8 @@ const WORDS = {
     proj: 'Mon projet de thèse', day: 'Ma journée de thèse', dayLine: 'Une journée de thèse',
     noPages: 'Une thèse, ce n\'est pas que des pages.', advance: 'Ma thèse avance', file: 'these',
     who: 'doctorant·e', whos: 'doctorant·es', among: 'Entre doctorant·es', manuscript: 'manuscrit',
-    idle: 'Terrain, lectures, colloque… ou joker', breaks: 'terrain, colloque, congés…', dates: 'Rendez-vous, rendu, colloque…',
+    idle: 'Terrain, lectures, colloque… ou joker', breaks: 'terrain, colloque, congés…', dates: 'Rendez-vous, rendu, colloque…', coverEx: 'Université, direction, année',
     field: 'Discipline', fieldEx: 'ex. Histoire, Biologie…',
-    report: 'Un bilan d\'une page pour le comité de suivi (CSI) ou un rendez-vous avec la direction',
     bye: 'Bonne route, et bonne soutenance.', end: 'la soutenance',
     dl: 'depot', reader: 'direction',
   },
@@ -74,9 +73,8 @@ const WORDS = {
     proj: 'Mon mémoire', day: 'Ma journée de travail', dayLine: 'Une journée de travail',
     noPages: 'Un mémoire, ce n\'est pas que des pages.', advance: 'Mon mémoire avance', file: 'memoire',
     who: 'étudiant·e', whos: 'étudiant·es', among: 'Entre étudiant·es', manuscript: 'mémoire',
-    idle: 'Lectures, terrain, analyse… ou joker', breaks: 'examens, stage, congés…', dates: 'Rendez-vous, rendu, soutenance…',
+    idle: 'Lectures, terrain, analyse… ou joker', breaks: 'examens, stage, congés…', dates: 'Rendez-vous, rendu, soutenance…', coverEx: 'Université, direction, année',
     field: 'Discipline', fieldEx: 'ex. Droit, Sociologie…',
-    report: 'Un bilan d\'une page pour un rendez-vous avec votre direction de mémoire',
     bye: 'Bonne route, et bonne soutenance.', end: 'la soutenance',
     dl: 'rendu', reader: 'direction',
   },
@@ -86,9 +84,8 @@ const WORDS = {
     proj: 'Mon rapport', day: 'Ma journée de travail', dayLine: 'Une journée de travail',
     noPages: 'Un rapport, ce n\'est pas que des pages.', advance: 'Mon rapport avance', file: 'rapport',
     who: 'étudiant·e', whos: 'étudiant·es', among: 'Entre étudiant·es', manuscript: 'rapport',
-    idle: 'Stage, recherches, plan… ou joker', breaks: 'examens, stage, congés…', dates: 'Rendez-vous, rendu, oral…',
+    idle: 'Stage, recherches, plan… ou joker', breaks: 'examens, stage, congés…', dates: 'Rendez-vous, rendu, oral…', coverEx: 'École, entreprise, année',
     field: 'Filière', fieldEx: 'ex. Commerce, Soins infirmiers…',
-    report: 'Un bilan d\'une page pour un point avec votre tuteur ou votre tutrice',
     bye: 'Bonne route, et bon rendu.', end: 'le rendu',
     dl: 'rendu', reader: 'tuteur',
   },
@@ -98,9 +95,8 @@ const WORDS = {
     proj: 'Mon livre', day: 'Ma journée de travail', dayLine: 'Une journée de travail',
     noPages: 'Un livre, ce n\'est pas que des pages.', advance: 'Mon livre avance', file: 'livre',
     who: 'auteur·e', whos: 'auteur·es', among: 'Entre auteur·es', manuscript: 'manuscrit',
-    idle: 'Recherches, plan, relecture… ou joker', breaks: 'travail, congés, santé…', dates: 'Rendez-vous, concours, envoi…',
+    idle: 'Recherches, plan, relecture… ou joker', breaks: 'travail, congés, santé…', dates: 'Rendez-vous, concours, envoi…', coverEx: 'Roman, récit de vie, année…',
     field: 'Genre littéraire', fieldEx: 'ex. Roman noir, Récit de vie…',
-    report: 'Un bilan d\'une page, pour faire le point ou le montrer à qui vous relit',
     bye: 'Bonne route, et bon point final.', end: 'le point final',
     dl: 'echeance', reader: 'lecteurs',
   },
@@ -110,9 +106,8 @@ const WORDS = {
     proj: 'Mon projet d\'écriture', day: 'Ma journée de travail', dayLine: 'Une journée de travail',
     noPages: 'Écrire, ce n\'est pas que des pages.', advance: 'Mon projet avance', file: 'projet',
     who: 'auteur·e', whos: 'auteur·es', among: 'Entre celles et ceux qui écrivent', manuscript: 'texte',
-    idle: 'Recherches, lectures, relecture… ou joker', breaks: 'travail, congés, santé…', dates: 'Rendez-vous, envoi, lecture…',
+    idle: 'Recherches, lectures, relecture… ou joker', breaks: 'travail, congés, santé…', dates: 'Rendez-vous, envoi, lecture…', coverEx: 'Un sous-titre, un lieu, une année…',
     field: 'Type de texte', fieldEx: 'ex. Scénario, Blog, Discours…',
-    report: 'Un bilan d\'une page, pour faire le point ou le montrer à qui vous relit',
     bye: 'Bonne route, et bon point final.', end: 'le point final',
     dl: 'echeance', reader: 'lecteurs',
   },
@@ -133,6 +128,7 @@ export function wordsFor(type) {
     dlN: dl.N,
     sentTo: reader.sentTo,
     sendPages: reader.sendPages,
+    report: `Pour ${reader.your}`,
   };
 }
 
@@ -164,13 +160,13 @@ export function kindChoices(type, base) {
   return KIND_ORDER[workOf(type)].filter(k => base && base[k]).map(k => [k, kindLabel(type, k, base)]);
 }
 
-/* Les périodes hors rédaction (PAUSE_KINDS de core.js) : lesquelles proposer. */
+/* Les périodes hors rédaction (PAUSE_KINDS de core.js) : lesquelles proposer. Les congés d'abord : c'est la plus courante, et celle qui est choisie d'avance. */
 const PAUSE_ORDER = {
-  these:   ['terrain', 'colloque', 'formation', 'cours', 'conges', 'sante', 'autre'],
-  memoire: ['examens', 'terrain', 'travail', 'conges', 'sante', 'autre'],
-  rapport: ['examens', 'terrain', 'travail', 'conges', 'sante', 'autre'],
-  livre:   ['travail', 'conges', 'sante', 'autre'],
-  autre:   ['travail', 'conges', 'sante', 'autre'],
+  these:   ['conges', 'terrain', 'colloque', 'formation', 'cours', 'sante', 'autre'],
+  memoire: ['conges', 'examens', 'terrain', 'travail', 'sante', 'autre'],
+  rapport: ['conges', 'examens', 'terrain', 'travail', 'sante', 'autre'],
+  livre:   ['conges', 'travail', 'sante', 'autre'],
+  autre:   ['conges', 'travail', 'sante', 'autre'],
 };
 const PAUSE_NAMES = { memoire: { terrain: 'Stage, terrain' }, rapport: { terrain: 'Stage' } };
 

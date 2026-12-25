@@ -1245,6 +1245,9 @@ console.log('zip.js : projet zippé OK');
     'la couverture est écartée ; 18 et 17,6 points sont le même palier ; « References » se range avec les sections');
   const restart = [P('Chapitre I Problème', { size: 16 }), P(body), P('1. Contexte', { size: 16 }), P(body), P('2. Enjeux', { size: 16 }), P(body), P('Conclusion', { size: 16 }), P(body),
     P('Chapitre II Étude', { size: 16 }), P(body), P('1. Généralités', { size: 16 }), P(body), P('Conclusion générale', { size: 16 }), P(body)];
+  // Un titre qui finit par une année n'est pas une ligne de sommaire ; « À écrire » sous un titre dit que la partie est vide, pas que le titre n'en est pas un
+  const years = [P('Sommaire', { size: 18 }), P('La grève de 1905 12'), P('La guerre 30'), P('Introduction', { size: 18 }), P(body), P('La grève de 1905', { size: 18 }), P(body), P('La guerre', { size: 18 }), P('À écrire'), P('Conclusion', { size: 18 }), P('(à compléter)')];
+  assert.deepEqual(O.guessHeadings(years).map((l, i) => (l ? years[i].text : null)).filter(Boolean), ['Introduction', 'La grève de 1905', 'La guerre', 'Conclusion']);
   assert.deepEqual(O.guessHeadings(restart).filter(Boolean), [1, 2, 2, 2, 1, 2, 1],
     'la numérotation qui repart à 1 dans chaque chapitre désigne ses sections ; une conclusion entre deux chapitres appartient au premier, la dernière est générale');
 
@@ -2156,6 +2159,7 @@ console.log('live.js : suivi en direct OK');
   assert.equal(Wk.wordsFor('memoire').dl.n, 'rendu');
   assert.equal(Wk.wordsFor('rapport').reader.my, 'mon tuteur ou ma tutrice');
   assert.equal(Wk.wordsFor('livre').dl.the, 'l\'échéance');
+  assert.equal(Wk.wordsFor('livre').report, 'Pour qui vous relit');
 
   // Activités : la thèse garde sa liste, à l'identique ; les autres ont la leur, sans genre inconnu de core.js
   assert.deepEqual(Wk.kindChoices('these', C.ENTRY_KINDS).map(x => x[1]),
@@ -2170,7 +2174,7 @@ console.log('live.js : suivi en direct OK');
     }
     const pauses = Wk.pauseChoices(t, C.PAUSE_KINDS);
     assert.ok(pauses.length >= 4 && pauses.every(([k]) => C.isPauseKind(k)), `${t} : périodes connues`);
-    assert.equal(pauses[pauses.length - 1][0], 'autre');
+    assert.deepEqual([pauses[0][0], pauses[pauses.length - 1][0]], ['conges', 'autre'], 'les congés sont choisis d\'avance');
   }
   assert.equal(Wk.kindLabel('rapport', 'direction', C.ENTRY_KINDS), 'Point avec mon tuteur ou ma tutrice');
   assert.equal(Wk.kindLabel('livre', 'direction', C.ENTRY_KINDS), 'Retours de lecture');
@@ -2349,7 +2353,7 @@ console.log('work.js : types d\'écrit OK');
   // Les mots de la thèse n'ont pas bougé
   H.setWorkType('');
   H.setMoment({ stage: 'milieu' });
-  assert.equal(H.gradeFor(0), "Doctorant·e en phase d'incubation");
+  assert.equal(H.gradeFor(0), "Titulaire d'une page blanche");
   assert.equal(H.gradeFor(100), 'Docteur·e en puissance (restent les corrections)');
   assert.equal(H.gradeFor(100, 'livre'), 'Premier jet terminé (restent les réécritures)', 'le grade d\'une autre personne se lit avec son type d\'écrit à elle');
   assert.deepEqual([H.nextGrade(12).min, H.nextGrade(100)], [25, null]);
@@ -2577,6 +2581,8 @@ console.log('phrases.js, humour.js : une phrase pour chacun, à chaque étape OK
   assert.deepEqual(chs.map(c => c.title), ['', 'Introduction', 'Méthode'], 'le titre de l\'ouvrage n\'est pas un chapitre');
   assert.deepEqual(chs[1].doc.content.map(b => [b.type, b.attrs.level || 0]), [['paragraph', 0], ['heading', 1], ['paragraph', 0]]);
   assert.equal(P.asChapters([p(t('seul'))]).length, 1);
+  // « À écrire », mis par l'export du Journal, n'est pas un texte, même quand son style s'est perdu en route
+  assert.deepEqual(P.asChapters([h(1, 'Un'), p(t('Le pont tient.')), h(1, 'Deux'), p(t('À écrire')), h(1, 'Trois'), p(t('À écrire en marchant.'))]).map(c => P.count(c.doc).words), [3, 0, 4]);
   // Le titre de l'ouvrage (style « Titre » de Word, niveau 0) n'est pas un chapitre, même suivi d'un long texte ou écrit sur deux lignes
   const H = (level, s) => ({ type: 'heading', attrs: { level, id: null, align: null }, content: [t(s)] });
   const whole = [H(0, 'Les ponts'), H(0, 'suspendus'), p(t('Mémoire de Camille')), H(1, 'Introduction'), p(t('un')), H(1, 'Terrain'), p(t('deux'))];
@@ -2606,6 +2612,53 @@ console.log('phrases.js, humour.js : une phrase pour chacun, à chaque étape OK
   assert.match(await zip.text('word/_rels/document.xml.rels'), /Id="rIdL1"[^>]*Target="https:\/\/exemple\.org\/a\(b\)" TargetMode="External"/);
   assert.match(await zip.text('docProps/app.xml'), /<Pages>1[0-9]<\/Pages><Words>36[0-9]{2}<\/Words>/);
   for (const name of ['[Content_Types].xml', '_rels/.rels', 'word/styles.xml', 'word/settings.xml', 'word/footer1.xml', 'docProps/core.xml']) assert.ok(await zip.text(name), name);
+
+  // Page de titre et sommaire : un vrai champ de Word, déjà rempli, chaque ligne liée à son titre et portant sa page
+  {
+    const todo = { type: 'doc', content: [p(t(P.TODO))] };
+    const parts = P.cleanDoc({ type: 'doc', content: [h(1, 'Contexte'), ...body(9), h(2, 'Un détour & co'), ...body(9), h(3, 'Trop fin pour le sommaire'), ...body(3), h(1, 'Débats'), ...body(5)] });
+    const chapters = [{ title: 'Introduction', doc: long }, { title: 'Terrain', doc: parts }, { title: 'Conclusion', doc: todo, todo: true }];
+    const cover = { line: 'Université, 2026', date: '31 décembre 2026' };
+    const unzip = async b => { const out = await P.toDocx(b, P.LAYOUT, new Date('2026-12-31T10:00:00Z')); return openZip(out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength)); };
+    const z = await unzip({ title: 'Les ponts', author: 'Camille Roux', cover, chapters });
+    const x = await z.text('word/document.xml');
+    const line = s => [...s.matchAll(/<w:t(?: [^>]*)?>([^<]*)<\/w:t>/g)].map(m => m[1]).join('');
+    const paras = [...x.matchAll(/<w:p>(.*?)<\/w:p>/g)].map(([, s]) => [(/<w:pStyle w:val="(\w+)"/.exec(s) || [])[1] || '', line(s), s]);
+    assert.deepEqual(paras.slice(0, 5).map(([st, s]) => [st, s]), [['Title', 'Les ponts'], ['PageDeTitre', 'Camille Roux'], ['PageDeTitre', 'Université, 2026'], ['PageDeTitre', '31 décembre 2026'], ['TOCHeading', 'Sommaire']]);
+    const sized = chapters.map(c => P.measure(c.doc, P.LAYOUT, { title: c.title }));
+    const [one, two] = [3, 3 + sized[0].total];                       // la page de titre, le sommaire, puis chaque chapitre sur une nouvelle page
+    const on = i => two + Math.floor(sized[1].heads[i].at);
+    const rows = paras.filter(([st]) => /^TOC\d$/.test(st));
+    assert.deepEqual(rows.map(([st, s]) => [st, s]), [['TOC1', `Introduction${one}`], ['TOC1', `Terrain${two}`], ['TOC2', `Contexte${on(0)}`], ['TOC3', `Un détour &amp; co${on(1)}`], ['TOC2', `Débats${on(3)}`], ['TOC1', `Conclusion (à écrire)${two + sized[1].total}`]]);
+    assert.ok(on(1) > two && on(3) > on(1), 'des pages différentes');
+    for (const [, s, row] of rows) {
+      const name = /<w:hyperlink w:anchor="(\w+)"/.exec(row)[1];
+      assert.ok(row.includes(`PAGEREF ${name} \\h`), name);
+      const [, title, at] = paras.find(([st, , q]) => /^Heading/.test(st) && q.includes(`w:name="${name}"`));
+      assert.ok(s.startsWith(title) && at.includes(`<w:bookmarkEnd w:id="${/<w:bookmarkStart w:id="(\d+)"/.exec(at)[1]}"/>`), `${s} mène à « ${title} »`);
+    }
+    // Le champ se ferme dans la dernière ligne : rien après elle qui puisse passer seul à la page suivante
+    assert.ok(rows[rows.length - 1][2].endsWith('</w:hyperlink><w:r><w:fldChar w:fldCharType="end"/></w:r>'), rows[rows.length - 1][2].slice(-120));
+    assert.equal(paras[paras.indexOf(rows[rows.length - 1]) + 1][0], 'Heading1');
+    assert.ok(/<w:sdt>.*<w:docPartGallery w:val="Table of Contents"\/>.* TOC \\o &quot;1-3&quot; \\h \\z \\u <.*<\/w:sdt>/.test(x), 'le bloc « Table des matières » de Word');
+    assert.equal((x.match(/fldCharType="begin"/g) || []).length, (x.match(/fldCharType="end"/g) || []).length);
+    assert.ok(!/updateFields/.test(await z.text('word/settings.xml')), 'Word n\'a rien à demander à l\'ouverture');
+    assert.match(x, /<w:titlePg\/><\/w:sectPr>/, 'la page de titre ne porte pas de numéro');
+    assert.deepEqual(paras.slice(-2).map(([st, s]) => [st, s]), [['Heading1', 'Conclusion'], ['AEcrire', 'À écrire']]);
+    assert.match(await z.text('docProps/core.xml'), /<dc:title>Les ponts<\/dc:title><dc:creator>Camille Roux<\/dc:creator>/);
+    assert.match(await z.text('docProps/app.xml'), new RegExp(`<Pages>${2 + sized.reduce((n, m) => n + m.total, 0)}</Pages>`));
+    // Sans page de titre : rien de tout cela, et le titre reste dans les propriétés
+    const bare = await unzip({ title: '', name: 'Les ponts', author: 'Camille Roux', chapters });
+    const plain = await bare.text('word/document.xml');
+    assert.ok(!/bookmarkStart|titlePg|TOC|PageDeTitre|Les ponts/.test(plain) && /<w:body><w:p><w:pPr><w:pStyle w:val="Heading1"\/><\/w:pPr>/.test(plain));
+    assert.match(await bare.text('docProps/core.xml'), /<dc:title>Les ponts<\/dc:title><dc:creator>Camille Roux</);
+    assert.ok(!/creator/.test(await (await unzip({ title: '', chapters })).text('docProps/core.xml')));
+    // La page web et l'impression : les mêmes lignes, sans numéros (le navigateur coupe ses pages à sa façon), et des liens qui mènent quelque part
+    const web = P.toHtmlBody({ title: 'Les ponts', author: 'Camille Roux', cover, chapters }, P.LAYOUT);
+    assert.match(web, /^<header class="page-de-titre"><h1 class="titre-ouvrage">Les ponts<\/h1><p>Camille Roux<\/p><p>Université, 2026<\/p><p>31 décembre 2026<\/p><\/header>\n<nav class="sommaire">\n<h1>Sommaire<\/h1>/);
+    const links = [...web.matchAll(/<p class="niveau-(\d)"><a href="#([\w-]+)">([^<]*)<\/a><\/p>/g)].map(m => [m[1], m[3], new RegExp(`<h\\d id="${m[2]}">([^<]*)<`).exec(web)[1]]);
+    assert.deepEqual(links, [['1', 'Introduction', 'Introduction'], ['1', 'Terrain', 'Terrain'], ['2', 'Contexte', 'Contexte'], ['3', 'Un détour &amp; co', 'Un détour &amp; co'], ['2', 'Débats', 'Débats'], ['1', 'Conclusion (à écrire)', 'Conclusion']]);
+  }
 
   assert.equal(P.fileName('Mémoire : l\'été / "final" ?', 'docx'), 'Memoire l ete final.docx');
   assert.equal(P.fileName('', 'md'), 'texte.md');
@@ -4806,6 +4859,86 @@ const planOf = () => [
   r = P.remove(l, k, start.id);
   assert.deepEqual([r.lost, r.heir.id, P.find(l, 'c3').ss.writtenPages, written(l)], [0, 'c3', 4, 12.5]);
 
+  // Fusionner avec celle d'avant : pages prévues et pages écrites s'ajoutent, le premier titre reste
+  l = planOf();
+  assert.deepEqual(['c1', 'c2', 'c3', 'c4', 's1', 's2', 'rien'].map(id => (P.mate(l, id) || {}).id || ''), ['', '', '', 'c3', '', 's1', ''], 'ni la première, ni avec un chapitre découpé');
+  Object.assign(P.find(l, 'c4').ch, { docFile: 'these.docx' });
+  assert.equal(P.mate(l, 'c4'), null, 'lue dans un document : c\'est là-bas que cela se fait');
+  k = on({ c2: true }, [], { s2: 2 });
+  r = P.merge(l, k, 's2');
+  assert.deepEqual([r.ok, r.into.id, names(l)], [true, 's1', 'Introduction Cadre(Contexte) Méthode Conclusion']);
+  assert.deepEqual([P.find(l, 's1').ss.targetPages, P.find(l, 's1').ss.writtenPages, written(l), P.totalOf(l)], [30, 8.5, 12.5, 68]);
+  assert.deepEqual([k.off, r.moves], [{ s1: 2, s2: 0 }, [{ id: 's2', from: 'c2', was: 'Débats', into: 's1', p: 0 }]], 'dans le même texte : il les mesure déjà ensemble');
+  // Les journées passées savent où sont allées ces pages, même quand celle qui les a reprises change de place, ou fusionne à son tour
+  assert.deepEqual(P.find(l, 's1').ss.ex, ['s2']);
+  P.toChapter(l, 's1');
+  P.toSub(l, 's1', 'c3', uid);
+  assert.deepEqual(P.find(l, 's1').ss.ex, ['s2']);
+  const near = (l[2].subsections.find(s => s.id !== 's1') || {}).id;
+  P.merge(l, k, 's1');
+  assert.deepEqual(P.find(l, near).ss.ex, ['s2', 's1']);
+  const days = { chapters: l, activity: { '2026-12-01': 5 }, journal: { '2026-12-01': [{ p: 2, s: 's2' }, { p: 1, s: near }] }, wrote: { '2026-12-01': { s1: 2 } } };
+  assert.deepEqual([C.partNow(days, 's2'), C.partNow(days, 'c4'), C.partNow(days, 'rien')], [near, 'c4', 'rien']);
+  assert.deepEqual([C.partsOn(days, '2026-12-01'), C.whereOn(days, '2026-12-01')], [[{ s: near, p: 3 }], [{ s: near, n: '', p: 5 }]]);
+  assert.equal(C.notePart(days, '2026-12-01', near, -3), -3, 'corriger la journée les retrouve aussi');
+  assert.deepEqual(days.journal['2026-12-01'], []);
+  l = planOf();
+  P.remove(l, on({ c2: true }), 's2');
+  assert.deepEqual(P.find(l, 's1').ss.ex, ['s2'], 'retirée, ses pages chez la voisine : pareil');
+
+  // Deux textes : les pages de l'un comptent « ailleurs » jusqu'à ce que son passage ait rejoint l'autre
+  const pair = (own, off) => {
+    l = planOf();
+    Object.assign(P.find(l, 'c3').ch, { writtenPages: 4, review: 'ok', reviewDate: '2026-12-01' });
+    P.find(l, 'c4').ch.writtenPages = 3;
+    k = on(own, [], off);
+    r = P.merge(l, k, 'c4');
+    k.moves = P.follow(k.moves, r.moves, r.pass);
+    return k.moves[0];
+  };
+  let go = pair({ c3: true, c4: true }, { c4: 1 });
+  assert.deepEqual([go, k.off, P.find(l, 'c3').ch.writtenPages, P.find(l, 'c3').ch.targetPages], [{ id: 'c4', from: 'c4', was: 'Conclusion', into: 'c3', p: 2 }, { c3: 3, c4: 0 }, 7, 28]);
+  assert.ok(!('review' in P.find(l, 'c3').ch), 'validé, puis suivi d\'un texte qui ne l\'est pas');
+  assert.equal(P.beforeMove(l, k, go, false), false);
+  P.afterMove(l, k, go, 2.2, 'c3');
+  assert.deepEqual(k.off, { c3: 1, c4: 0 }, 'restent celles qui ont été écrites ailleurs');
+  go = pair({ c3: true, c4: true }, {});
+  P.afterMove(l, k, go, 1.8, 'c3');
+  assert.equal(k.off.c3, 1.2, 'le texte arrivé en dit moins : le reste est gardé');
+  go = pair({ c4: true }, {});
+  assert.equal(P.beforeMove(l, k, go, true), true);
+  assert.deepEqual([k.own.c3, k.off.c3], [true, 7], 'rien d\'écrit là où il arrive : ce texte est compté, et les pages notées à la main le restent');
+  P.afterMove(l, k, go, 3, 'c3');
+  assert.equal(k.off.c3, 4);
+  go = pair({ c3: true }, {});
+  assert.deepEqual([k.off.c3, go.p], [3, 3], 'noté à la main : son texte, s\'il en a un, prend la place de ces pages');
+  P.afterMove(l, k, go, 0, 'c3');
+  assert.equal(k.off.c3, 3, 'il n\'en a pas');
+  go = pair({ c3: false, c4: true }, {});
+  P.beforeMove(l, k, go, false);
+  P.afterMove(l, k, go, 3, 'c3');
+  assert.deepEqual([k.own.c3, k.off.c3 || 0, P.find(l, 'c3').ch.writtenPages], [false, 0, 7], 'là où l\'on compte à la main, rien d\'autre ne compte');
+  // Trois à la suite ; puis celle qui reçoit est découpée, ou retirée : le passage suit ses pages
+  const flat = () => ['a', 'b', 'c', 'd'].map((id, i) => ({ id, title: id.toUpperCase(), targetPages: 10, writtenPages: i + 1, subsections: [] }));
+  const glue = (...ids) => { l = flat(); k = on({ a: true, b: true, c: true, d: true }); for (const id of ids) { r = P.merge(l, k, id); k.moves = P.follow(k.moves, r.moves, r.pass); } return k.moves.map(m => `${m.id}>${m.into} ${m.p}`); };
+  assert.deepEqual([glue('c', 'b'), k.off.a, k.off.b, names(l)], [['b>a 2', 'c>a 3'], 5, 0, 'A D'], 'dans l\'ordre du plan');
+  assert.deepEqual([glue('b', 'c'), k.off], [['b>a 2', 'c>a 3'], { a: 5 }]);
+  glue('b');
+  r = P.split(l, 'a', ['Un', 'Deux'], uid);
+  k.moves = P.follow(k.moves, r.moves, r.pass);
+  assert.deepEqual([k.moves.find(m => m.id === 'b').into, l[0].subsections[0].writtenPages], [l[0].subsections[0].id, 3]);
+  glue('b');
+  r = P.remove(l, k, 'a');
+  assert.deepEqual([r.lost, k.moves], [3, []], 'chaque texte reste où il est');
+  l = planOf();
+  P.add(l, { id: 's3', title: 'Limites', target: 5 }, { in: 'c2' });
+  P.find(l, 's3').ss.writtenPages = 1;
+  k = on({ c2: true });
+  r = P.merge(l, k, 's3');
+  k.moves = P.follow(k.moves, r.moves, r.pass);
+  r = P.remove(l, k, 's2');
+  assert.deepEqual([r.heir.id, k.moves.map(m => m.into), P.find(l, 's1').ss.writtenPages], ['s1', ['s1'], 9.5]);
+
   // Mille gestes au hasard : le total ne change que de ce que la suppression annonce
   let seed = 7;
   const rnd = m => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % m; };
@@ -4819,12 +4952,18 @@ const planOf = () => [
       const id = any();
       let out = 0;
       let done = { moves: [], pass: [] };
-      if (rnd(4) === 0) { const gone = P.remove(l, k, id); out = gone.lost; assert.ok(!P.find(l, id) && k.moves.every(m => P.find(l, m.id))); }
-      else {
+      if (rnd(4) === 0) { const gone = P.remove(l, k, id); out = gone.lost; assert.ok(!P.find(l, id) && k.moves.every(m => P.find(l, m.into || m.id))); }
+      else if (rnd(5) === 0) {
+        const aim = P.totalOf(l);
+        const gone = P.merge(l, k, id);
+        k.moves = P.follow(k.moves, gone.moves, gone.pass);
+        assert.deepEqual([P.totalOf(l), !!P.find(l, id)], [aim, !gone.ok], `course ${run}, geste ${step} : fusionner garde les pages prévues`);
+      } else {
         done = [() => P.placeSub(l, id, any(), rnd(3), uid), () => P.toChapter(l, id), () => P.toSub(l, id, any(), uid), () => P.split(l, id, ['A', 'B'], uid), () => P.add(l, { id: uid(), title: 'Z', target: 3 }, { in: id })][rnd(5)]();
-        k.moves = P.follow(k.moves, done.moves);
+        k.moves = P.follow(k.moves, done.moves, done.pass);
         for (const [a, b] of done.pass) if (k.off[a]) { k.off[b] = k.off[a]; k.off[a] = 0; }
       }
+      assert.ok(k.moves.every(m => !m.into || P.find(l, m.into)), `course ${run}, geste ${step} : un passage sait toujours qui le reçoit`);
       assert.ok(Math.abs(written(l) + out - before) < 0.06, `course ${run}, geste ${step} : ${before} pages, puis ${written(l)} et ${out} retirées`);
     }
   }
@@ -4886,7 +5025,7 @@ const wholePlan = planOf;
   /** Applique un geste du plan, puis fait suivre les textes. */
   const run = (l, texts, ...gestes) => {
     const w = { on: true, own: { c1: true, c2: true, c3: true }, off: {}, moves: [] };
-    for (const g of gestes) { const { moves } = g(l, w); w.moves = P.follow(w.moves, moves); }
+    for (const g of gestes) { const { moves, pass } = g(l, w); w.moves = P.follow(w.moves, moves, pass); }
     const out = { ...texts };
     for (const [id, d] of S.settleAll(l, w.moves, id => texts[id] || null)) out[id] = d;
     return Object.fromEntries(Object.entries(out).map(([k, d]) => [k, show(d)]));
@@ -4923,6 +5062,43 @@ const wholePlan = planOf;
   // … sauf si elle revient à celle qui part : ses pages sont à elle, son texte la suit
   assert.deepEqual(run(planOf(), T(), (x, w) => P.remove(x, w, 's2'), goes), { ...apart, c2: 'Avant.', c4: `${apart.c4}|#Débats[s2]|Trois.` });
   assert.deepEqual(run(planOf(), T(), goes, x => P.placeSub(x, 's2', 'c3', Infinity, uid), (x, w) => P.remove(x, w, 's2')), { ...apart, c2: 'Avant.', c4: `${apart.c4}|#Débats[s2]|Trois.` });
+
+  // Fusionnée avec celle d'avant : son passage finit l'autre, sans son titre ; le reste ne bouge pas
+  const glue = id => (x, w) => P.merge(x, w, id);
+  const E = () => ({ ...T(), c4: doc(p(''), p('Cinq.'), h('Au fond'), p('Six.'), p('')) });
+  assert.equal(run(planOf(), T(), glue('s2')).c2, 'Avant.|#Contexte[s1]|Un.|##Détail|Deux.|Trois.');
+  assert.deepEqual(run(planOf(), E(), glue('c4')), { c1: 'Intro.', c2: show(T().c2), c3: '#Libre|Quatre.|Cinq.|#Au fond|Six.', c4: '' });
+  // L'ordre du texte n'est pas celui du plan, une ligne vide attendait la suite, ou celle qui reçoit n'a rien
+  assert.equal(run(planOf(), { c2: doc(h('Débats', 's2'), p('Trois.'), h('Contexte', 's1'), p('Un.'), p('')) }, glue('s2')).c2, '#Contexte[s1]|Un.|Trois.');
+  assert.equal(run(planOf(), { c2: doc(h('Contexte', 's1'), p(''), h('Débats', 's2'), p('Trois.')) }, glue('s2')).c2, '#Contexte[s1]|Trois.');
+  assert.deepEqual(run(planOf(), { c4: E().c4 }, glue('c4')), { c3: 'Cinq.|#Au fond|Six.', c4: '' });
+  assert.equal(run(planOf(), { c2: doc(h('Contexte', 's1'), p('Un.'), h('Débats', 's2'), p('')) }, glue('s2')).c2, '#Contexte[s1]|Un.', 'rien d\'écrit : seul son titre s\'en va');
+  assert.deepEqual(run(planOf(), { c3: T().c3 }, glue('c4')), { c3: '#Libre|Quatre.' }, 'pas de texte : rien à faire suivre');
+  // Reconnue à son seul titre, avec une note posée dessus ; deux scènes qui se ressemblent restent toutes les deux
+  assert.equal(run(planOf(), { c2: doc(h('Contexte'), p('Un.'), h('Débats', null, 1, [{ type: 'footnote', content: [{ type: 'text', text: 'Une note.' }] }]), p('Trois.')) }, glue('s2')).c2, '#Contexte|Un.|*|Trois.');
+  assert.equal(run(planOf(), { c3: doc(p('Un. Deux. Trois.')), c4: doc(p('Un. Deux. Quatre.')) }, glue('c4')).c3, 'Un. Deux. Trois.|Un. Deux. Quatre.');
+  // Celle qui la reçoit est en route, ou n'a pas encore son titre dans ce texte : elle y entre d'abord
+  const away = [x => P.placeSub(x, 's1', 'c4', Infinity, uid), x => P.placeSub(x, 's2', 'c4', Infinity, uid)];
+  assert.deepEqual(run(planOf(), T(), ...away, glue('s2')), { c1: 'Intro.', c2: 'Avant.', c3: '#Libre|Quatre.', c4: '#Contexte[s1]|Un.|##Détail|Deux.|Trois.' });
+  assert.deepEqual(run(planOf(), T(), away[1], x => P.add(x, { id: 'z', title: 'Limites', target: 3 }, { in: 'c4' }), x => P.placeSub(x, 's2', 'c4', 1, uid), glue('s2')), { c1: 'Intro.', c2: 'Avant.|#Contexte[s1]|Un.|##Détail|Deux.', c3: '#Libre|Quatre.', c4: '#Limites[z]|Trois.' });
+  // Un chapitre qui rejoint une sous-partie redescend ses intertitres d'un cran ; et l'inverse
+  assert.equal(run(planOf(), E(), glue('c4'), x => P.toSub(x, 'c3', 'c2', uid)).c2, `${show(T().c2)}|#Méthode[c3]|##Libre|Quatre.|Cinq.|##Au fond|Six.`);
+  assert.equal(run(planOf(), T(), x => P.toChapter(x, 's2'), x => P.toChapter(x, 's1'), glue('s2')).s1, 'Un.|#Détail|Deux.|Trois.');
+  // Trois à la suite gardent leur ordre, quel que soit celui des gestes
+  const flat = () => ['a', 'b', 'c'].map(id => ({ id, title: id.toUpperCase(), targetPages: 5, writtenPages: 1, subsections: [] }));
+  const abc = () => ({ a: doc(p('Un.')), b: doc(p('Deux.')), c: doc(p('Trois.')) });
+  for (const ids of [['b', 'c'], ['c', 'b']]) assert.deepEqual(run(flat(), abc(), ...ids.map(glue)), { a: 'Un.|Deux.|Trois.', b: '', c: '' });
+  // Découpée ou retirée juste après : le passage va à la première, ou chacun reste où il est
+  assert.match(run(flat(), abc(), glue('b'), x => P.split(x, 'a', ['Début', 'Fin'], uid)).a, /^#Début\[n\d+\]\|Un\.\|Deux\.\|#Fin\[n\d+\]\|$/);
+  assert.deepEqual(run(flat(), abc(), glue('b'), (x, w) => P.remove(x, w, 'a')), { a: 'Un.', b: 'Deux.', c: 'Trois.' });
+  // La page s'est fermée avant de vider l'autre texte : recommencer ne double rien
+  l = flat();
+  const w = { on: true, own: { a: true, b: true }, off: {}, moves: [] };
+  const join = P.follow([], P.merge(l, w, 'b').moves);
+  const first = S.settle(l, join, join[0], id => abc()[id]);
+  assert.deepEqual([first.texts.map(t => [t.id, show(t.doc)]), first.said, show(doc(...first.blocks))], [[['a', 'Un.|Deux.'], ['b', '']], true, 'Deux.']);
+  assert.deepEqual(S.settle(l, join, join[0], id => ({ ...abc(), a: first.texts[0].doc })[id]).texts.map(t => [t.id, show(t.doc)]), [['a', 'Un.|Deux.'], ['b', '']]);
+  assert.deepEqual(S.settle(l, join, join[0], id => ({ ...abc(), a: first.texts[0].doc, b: first.texts[1].doc })[id]), { texts: [], found: false });
 
   // Découper un chapitre : ce qui est écrit va sous le premier titre, les autres titres arrivent vides
   r = run(planOf(), T(), x => P.split(x, 'c1', ['Un', 'Deux'], uid));
@@ -5008,6 +5184,14 @@ const wholePlan = planOf;
   P.placeSub(l, 's2', 'c4', 1, uid).moves.forEach(x => { m = P.follow(m, [x]); });
   m = P.follow(m, P.toSub(l, 'c2', 'c3', uid).moves);
   assert.deepEqual(m.map(x => [x.id, S.waits(l, m, x)]), [['s1', false], ['s2', false], ['c2', true]]);
+  // … et une partie fusionnée, que celle qui la reçoit soit à sa place, et celles d'avant arrivées
+  l = ['a', 'b', 'c', 'd'].map(id => ({ id, title: id, targetPages: 5, writtenPages: 1, subsections: [] }));
+  const k = { on: true, own: {}, off: {}, moves: [] };
+  for (const id of ['d', 'c']) k.moves = P.follow(k.moves, P.merge(l, k, id).moves);
+  k.moves = P.follow(k.moves, P.toSub(l, 'b', 'a', uid).moves);
+  assert.deepEqual(k.moves.filter(x => !x.lead).map(x => [x.id, x.into || '', S.waits(l, k.moves, x)]), [['c', 'b', true], ['d', 'b', true], ['b', '', false]]);
+  k.moves = k.moves.filter(x => x.into);
+  assert.deepEqual(k.moves.map(x => S.waits(l, k.moves, x)), [false, true]);
 
   // Au hasard : quarante gestes de suite sur des plans et des textes tirés au sort. Pas une phrase ne se perd ni ne se
   // double, chaque passage finit dans le texte de son chapitre, à sa place, et le total des pages ne bouge que de ce

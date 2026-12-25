@@ -17,7 +17,8 @@ const NB = '\u00A0';
  *   chapters()            la liste des chapitres (elle se change sur place) ; uid() ; likely() : les pages d'un chapitre courant
  *   snapshot(), restore(s)   l'état d'avant, pour « Annuler »
  *   changed({ moves, pass }) le plan vient de changer : les passages qui changent de chapitre, les pages qui changent de partie
- *   rename(id, title)     donne un titre (le texte et le document lié suivent) ; remove(id) : retire une partie
+ *   rename(id, title)     donne un titre (le texte et le document lié suivent) ; remove(id) : retire une partie ;
+ *                         merge(id) : la fusionne avec celle qui la précède
  *   stake(id)             ce qu'une suppression emporte : '' si rien n'est écrit, sinon la phrase à lire avant
  *   keeps(id)             l'éditeur a un texte pour cette partie : il reste quand elle quitte le plan
  *   counted(id)           ses pages sont-elles comptées dans son texte (éditeur) ?
@@ -172,6 +173,8 @@ export function createPlanEdit(ctx) {
     if (isCh) acts.push(r.subs ? item('inside', 'indent', 'Ajouter une sous-partie') : item('split', 'indent', 'Découper en sous-parties'));
     else acts.push(item('up1', 'outdent', 'En faire un chapitre'));
     if (!r.subs && list().length > 1) acts.push(item('into', 'arrow-right', 'Mettre dans un autre chapitre'));
+    const near = P.mate(list(), r.id);
+    if (near) acts.push(item('join', 'stack', `Fusionner avec ${q(short(near.title))}`));
     acts.push(item('text', 'pencil', 'Ouvrir son texte'), item('delete', 'trash', 'Supprimer', ' danger'));
     const rv = isCh ? ctx.review(r.id) : null;
     const [up, down] = [-1, 1].map(by => P.canNudge(list(), r.id, by));
@@ -441,6 +444,20 @@ export function createPlanEdit(ctx) {
       show(at(id));
       refocus(`${at(id)} .pe-shut`);
     },
+    join: () => {
+      keep();
+      const id = on;
+      const to = P.mate(list(), id);
+      const said = `« ${short(rowOf(id).title)} » a rejoint « ${short(to.title)} »${ctx.keeps(id) ? ', son texte aussi' : ''}.`;
+      if (!act('', () => ctx.merge(id), { seen: to.id, said })) return;
+      on = '';
+      leave();
+      render();
+      show(at(to.id));
+      flash(to.id);
+      refocus(`${at(to.id)} .pe-open`);
+      told(said, 'les sépare');
+    },
     up1: () => { const id = on; keep(); move(id, () => P.toChapter(list(), id)); show(at(id)); refocus(`${at(id)} .pe-shut`); },
     text: () => { const id = on; close(); ctx.openText(id); },
     delete: () => { keep(); if (ctx.stake(on)) { part = 'sure'; render(); show(at(on)); refocus('[data-pe="back"]'); } else gone(); },
@@ -484,8 +501,12 @@ export function createPlanEdit(ctx) {
     leave();
     render();
     refocus('#peUndo');
-    say(`« ${title} » supprimé${kept}. Le bouton « Annuler » le remet.`);
-    toast(`« ${short(title)} » supprimé${kept}.`, '', { key: 'pe', undo: true, duration: 9000, action: { label: 'Annuler', fn: () => { if (isOpen()) undo(); } } });
+    told(`« ${short(title)} » supprimé${kept}.`, 'le remet');
+  }
+  /** Ce qui vient de se faire, avec de quoi revenir en arrière. undoes : ce que fait alors « Annuler ». */
+  function told(said, undoes) {
+    say(`${said} Le bouton « Annuler » ${undoes}.`);
+    toast(said, '', { key: 'pe', undo: true, duration: 9000, action: { label: 'Annuler', fn: () => { if (isOpen()) undo(); } } });
   }
   function stepBy(id, by) {
     const n = num(id) ? step(num(id), by) : 1;

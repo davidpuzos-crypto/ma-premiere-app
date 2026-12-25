@@ -118,7 +118,8 @@ const KIND_LABEL = { save: 'Enregistré par vous', auto: 'Automatique', open: '�
 
 /**
  * host : ce que l'appli prête à l'éditeur.
- *   uid, dev, texts (texts.js), images (images.js), chapters(), away(ch) (il est dans un autre projet), bookTitle(), bookName() (« Mon mémoire »), kind(), conf() (state.writer, modifiable),
+ *   uid, dev, texts (texts.js), images (images.js), chapters(), away(ch) (il est dans un autre projet), bookTitle(), retitle(titre), bookName() (« Mon mémoire »), kind(), conf() (state.writer, modifiable),
+ *   author(), sign(nom) : le nom, le même que celui du bilan ; coverEx() : un exemple de ligne sous le nom ; onPaper(nom) : celui du PDF, le temps d'une impression,
  *   saveConf(), today() → 'AAAA-MM-JJ', day() → { done, goal } pages du jour, linked() → nom du document suivi ou '',
  *   openDoc() : la fenêtre du document suivi (Word, Google Docs…),
  *   pages(chId, parts, total) : les pages du plan viennent du texte ; keepPages(chId, keep) : ce qui était noté avant
@@ -130,7 +131,7 @@ const KIND_LABEL = { save: 'Enregistré par vous', auto: 'Automatique', open: '�
  *   ui { esc, fmt1, fmtInt, toast, openModal, closeModal, icon, downloadBlob }
  */
 export function createWriter(host) {
-  if (!host.fresh || !host.zotero) renewPage();    // l'app.js d'avant ne sait pas dire si son plan est à jour, ni où est la bibliothèque Zotero
+  if (!host.fresh || !host.zotero || !host.sign) renewPage();    // l'app.js d'avant ne sait pas dire si son plan est à jour, où est la bibliothèque Zotero, ni qui signe
   const { texts, images, ui } = host;
   const { esc, fmt1, fmtInt, toast, openModal, closeModal, icon } = ui;
   const $ = id => document.getElementById(id);
@@ -142,6 +143,7 @@ export function createWriter(host) {
   const lastKey = `jdb_write_ch_${host.uid}`;
   const rescueKey = ch => `jdb_wr_rescue_${host.uid}_${ch}`;      // les toutes dernières frappes d'un onglet qui se ferme
   const placeKey = `jdb_wr_place_${host.uid}`;                    // où l'on en était dans chaque chapitre
+  const typedKey = `jdb_wr_typed_${host.uid}`;                    // les textes où l'on a écrit ici, et quand
 
   let view = null;            // l'éditeur
   let cur = null;             // chapitre ouvert (objet du plan)
@@ -233,13 +235,14 @@ export function createWriter(host) {
     <div class="wr-line">
       <button type="button" class="wr-back" onclick="writeDo('library')" aria-label="Mes textes" title="Tous mes textes">${icon('chevron-left')}<span>Mes textes</span></button>
       <button type="button" class="wr-chap" id="wrChap" data-tool="title" aria-expanded="false" aria-controls="wrPop" title="Ce texte et les autres">
-        <span class="wr-chap-t" id="wrChapT"></span>${icon('chevron-down', 'ic-sm')}<span class="wr-chap-n"><span id="wrChapN"></span><span id="wrChapC"></span></span></button>
+        <span class="wr-chap-t" id="wrChapT"></span>${icon('chevron-down', 'ic-sm')}<span class="wr-chap-n" id="wrChapN"></span></button>
       <div class="wr-hist" id="wrHist"></div>
       <button type="button" class="btn btn-neutral btn-sm wr-vers" onclick="writeDo('history')" title="Tout ce qui a été enregistré de ce texte">Versions</button>
       <button type="button" class="wr-btn" data-tool="page" aria-expanded="false" aria-controls="wrPop" aria-label="Autres actions" title="Autres actions">${icon('more')}</button>
       <button type="button" class="btn btn-neutral btn-sm wr-save" id="wrSave" onclick="writeDo('save')" title="Votre texte s'enregistre tout seul. Ce bouton en garde en plus une version, à laquelle vous pourrez revenir.">Enregistrer</button>
     </div>
     <i class="wr-goal" id="wrGoal" aria-hidden="true"></i>
+    <div class="wr-clock hidden" id="wrClock"><span id="wrClockT"></span><button type="button" id="wrClockB" onclick="chronoToggle()"></button></div>
     <div class="wr-tools" id="wrTools" role="toolbar" aria-label="Mise en forme"></div>
   <div class="wr-find hidden" id="wrFind" role="search">
     <input type="search" id="wrFindQ" class="form-control" placeholder="Rechercher" aria-label="Rechercher dans le texte" autocomplete="off" autocapitalize="off" />
@@ -273,7 +276,7 @@ export function createWriter(host) {
   </div>
   <div class="wr-fntray" id="wrFnTray"></div>
   <div class="wr-status" id="wrStatus">
-    <button type="button" class="wr-chrono hidden" id="wrChrono" onclick="chronoToggle()"></button>
+    <button type="button" class="wr-chrono" id="wrChrono" onclick="chronoToggle()"></button>
     <span id="wrCount"></span>
     <span class="wr-savedline"><span class="wr-saved" id="wrSaved" role="status" aria-live="polite"></span><span id="wrSavedAt"></span></span>
     <span class="wr-today" id="wrToday"></span>
@@ -353,7 +356,7 @@ export function createWriter(host) {
     const clock = $('wrChrono');
     const parts = [];
     if (pane()) {
-      parts.push(`<p class="wr-pop-n">${$('wrCount').innerHTML}</p>${$('wrToday').innerHTML ? `<p class="wr-pop-n">${$('wrToday').innerHTML}</p>` : ''}${clock.classList.contains('hidden') ? '' : item('writeDo(\'clock\')', clock.querySelector('use').getAttribute('href').slice(3), clock.title)}`);
+      parts.push(`<p class="wr-pop-n">${$('wrCount').innerHTML}</p>${$('wrToday').innerHTML ? `<p class="wr-pop-n">${$('wrToday').innerHTML}</p>` : ''}${$('wrClock').getClientRects().length ? '' : item('writeDo(\'clock\')', clock.querySelector('use').getAttribute('href').slice(3), clock.title)}`);
     }
     if (heads.length) parts.push(`<p class="wr-pop-g">Dans ce texte</p>${heads.map((h, k) => item(`writeDo('goto', ${k})`, '', h.text, ` wr-head l${h.level}`)).join('')}`);
     parts.push(`<p class="wr-pop-g">Mes textes</p>${list.map((c, i) => item(`writeDo('open', ${i})`, '', c.title, ' wr-head', cur && c.id === cur.id ? ' aria-current="true"' : '')).join('')}${item('writeDo(\'newText\')', 'plus', 'Nouveau texte')}`);
@@ -714,6 +717,7 @@ export function createWriter(host) {
     if (!cur || !dirty) return;
     dirty = false;
     const ch = cur.id;
+    if (edited) keepTyped(ch, Date.now());
     try {
       await storeLocal();
       refused = false;
@@ -1219,6 +1223,13 @@ export function createWriter(host) {
     places[cur.id] = view.state.selection.head;
     try { localStorage.setItem(placeKey, JSON.stringify(places)); } catch { /* ignoré */ }
   }
+  /* Où l'on a écrit, et quand. Relire un chapitre, y faire entrer un passage ou changer le style des citations n'est pas y écrire */
+  function typedMap() { try { return JSON.parse(localStorage.getItem(typedKey) || '{}') || {}; } catch { return {}; } }
+  function keepTyped(id, t) {
+    const all = { ...typedMap(), [id]: t };
+    const last = Object.entries(all).sort((a, b) => b[1] - a[1]).slice(0, 40);
+    try { localStorage.setItem(typedKey, JSON.stringify(Object.fromEntries(last))); } catch { /* ignoré */ }
+  }
   /** Le chapitre s'ouvre : le haut de la page, ou l'endroit où l'on en était s'il est plus bas. */
   function arrive() {
     slideTo(0);
@@ -1624,8 +1635,12 @@ export function createWriter(host) {
   // enregistré et envoyé avant celui qu'il quitte, et la partie ne sort de la liste d'attente qu'après : une page fermée au
   // milieu reprend là où elle en était, et refaire un déplacement déjà fait ne change rien (passages.js).
   // Tout attend le réseau : sans lui, le plan et les textes d'ici peuvent dater, et un autre appareil s'en être déjà chargé.
-  /** Le texte où le plan range ce passage ; pour une partie retirée du plan, celui où elle a le sien (to), s'il y en a un. */
-  const goal = id => { const at = Plan.find(host.chapters(), id); return at ? at.ch.id : (moves().find(m => m.id === id) || {}).to || ''; };
+  /** Le texte où le plan range ce passage, ou celui de la partie avec qui il a fusionné (into) ; pour une partie retirée du plan, celui où elle a le sien (to), s'il y en a un. */
+  const goal = id => {
+    const m = moves().find(x => x.id === id) || {};
+    const at = Plan.find(host.chapters(), m.into || id);
+    return at ? at.ch.id : m.to || '';
+  };
   const holds = (rec, x, id) => !!rec && Passages.idsIn(rec.doc, x).includes(id);
   const short = t => (t.length > 40 ? `${t.slice(0, 39)}…` : t);
   let late = new Map();       // partie → ce qui retient son passage dans un autre texte (le bandeau le dit)
@@ -1706,10 +1721,11 @@ export function createWriter(host) {
     return no.filter(Boolean);
   }
   function sayMoved(came) {
-    const far = came.filter(x => x.where);
+    const far = came.filter(x => x.where || x.into);
     if (!far.length) { if (came.some(x => x.seen)) toast('Vos passages suivent l\'ordre de votre plan.', '', { key: 'wr-moved' }); return; }
     const [x] = far;
     toast(far.length > 1 ? `${far.length} passages ont rejoint leur place, comme dans votre plan.`
+      : x.into ? `« ${short(x.title)} » suit maintenant « ${short(x.into)} », dans un seul texte.`
       : x.where === x.title ? `« ${short(x.title)} » a maintenant son propre texte, comme dans votre plan.`
         : `« ${short(x.title)} » est maintenant dans « ${short(x.where)} », comme dans votre plan.`, '', { key: 'wr-moved', duration: 7000 });
   }
@@ -1718,7 +1734,7 @@ export function createWriter(host) {
   async function moveOne(m, to, run) {
     const ids = [...new Set([to, m.from])].filter(Boolean);
     const open = cur && ids.includes(cur.id) ? cur.id : '';
-    const still = () => goal(m.id) === to && moves().some(x => x.id === m.id && x.from === m.from);
+    const still = () => goal(m.id) === to && moves().some(x => x.id === m.id && x.from === m.from && x.into === m.into);
     if (!still() || ac.signal.aborted) return 'again';
     if (host.planOpen()) return 'soon';
     if (!to) { conf().moves = moves().filter(x => x.id !== m.id); host.saveConf(); return ''; }        // retirée du plan : son passage reste où il est
@@ -1748,11 +1764,15 @@ export function createWriter(host) {
     const rec = x => recs.get(x) || null;
     // Le plan compte des pages dans un texte qui n'est pas ici : il est encore sur un autre appareil
     if (!m.as && !m.to && ids.some(x => tracked(x) && !filled(rec(x)) && !(rec(x) && rec(x).out) && textPages({ id: x }) >= 0.05)) return 'away';
+    // Fusionné, il apporte des pages : son texte doit être là, à moins qu'il n'ait déjà fini l'autre (une page fermée au milieu)
+    const [seen, ...left] = ((rec(to) || {}).mv || {})[id] || [];
+    const been = !!m.into && far && seen > 0 && !left.includes(to);
+    if (m.into && far && !been && tracked(from) && (m.p || 0) >= 0.05 && !filled(rec(from))) return 'away';
     for (const x of ids) if (undecided(x) && filled(rec(x))) agree({ id: x }, rec(x), measureOf(rec(x)));
     if (far && tracked(from) && undecided(to) && filled(rec(to))) return 'ask';       // compter ou non le texte où il va : la question d'abord
     const docOf = x => (rec(x) ? rec(x).doc : null);
     let r = Passages.settle(host.chapters(), moves(), m, docOf);
-    const back = !r.said && lost.get(id);
+    const back = !m.into && !r.said && lost.get(id);
     if (back) {
       const t = Passages.regain(host.chapters(), m, back, docOf, [...(await texts.all()).values()].map(x => x.doc), new Map([...lost].filter(([x]) => x !== id).map(([x, v]) => [v.name, goal(x)])));
       if (t) r = { texts: [t], found: true };
@@ -1780,7 +1800,11 @@ export function createWriter(host) {
         return ok === null ? 'fail' : 'soon';
       }
       // Le chapitre d'où il vient a quitté le plan, et ses versions avec lui : son texte entier entre dans celles d'ici
-      if (far && !chapterOf(from) && filled(rec(from))) await texts.keep(to, rec(from).doc, rec(from).w, titleOf(from), 'plan');
+      if (far && !chapterOf(from) && filled(rec(from))) {
+        await texts.keep(to, rec(from).doc, rec(from).w, titleOf(from), 'plan');
+        const [a, b] = [typedMap()[from] || 0, typedMap()[to] || 0];
+        if (a > b) keepTyped(to, a);                               // là où l'on écrivait, c'est ici maintenant
+      }
       if (r.spare) {
         await texts.keep(to, r.spare, P.count(r.spare).words, 'Autre appareil');
         toast(`« ${short(titleOf(id))} » a été modifié sur deux appareils. Le texte le plus long est gardé, l'autre est dans l'historique de « ${short(titleOf(to))} ».`, 'warn', { duration: 9000, hold: true });
@@ -1791,9 +1815,10 @@ export function createWriter(host) {
     // Il est arrivé. Le plan l'a peut-être encore changé de place entre-temps : c'est d'ici, alors, qu'il repartira
     const after = x => (list.find(y => y.ch === x) || rec(x) || {}).doc;
     const all = new Map(ids.filter(after).map(x => [x, P.measure(after(x), layout(), { title: titleOf(x) })]));
-    const next = goal(id);
+    const next = m.into ? '' : goal(id);                           // fusionné, il ne fait plus qu'un avec l'autre : c'est elle qui le portera
     conf().moves = [...moves().filter(x => x.id !== id), ...(next && next !== to && from ? [{ id, from: to }] : [])];
-    if (far) {
+    if (far && m.into) Plan.afterMove(host.chapters(), conf(), m, !r.found ? (been ? m.p || 0 : 0) : from === id ? pagesOf(rec(from).doc, from) : pagesOf({ type: 'doc', content: r.blocks }, to), to);
+    else if (far) {
       const own = all.has(to) ? shares({ id: to }, all.get(to)) || new Map([[id, all.get(to).pages]]) : new Map();
       Plan.afterMove(host.chapters(), conf(), m, own.get(id) || 0, to);
       // Aucun titre ne le désignait dans le texte qu'il quitte : tout y reste, et ses pages aussi
@@ -1804,7 +1829,7 @@ export function createWriter(host) {
     lost.delete(id);
     if (list.length) recheck(true);                                // les citations de ce passage ont changé de place : leurs numéros, leurs « Ibid. »
     if (far && !r.found) astray = true;                            // un autre appareil l'a peut-être mis ailleurs entre-temps
-    if (r.found && list.length && !m.as && !m.to) run.came.push({ title: titleOf(id), where: far ? titleOf(to) : '', seen: !!open && place === 'text' && !m.lead });
+    if (r.found && list.length && !m.as && !m.to) run.came.push(m.into ? { title: m.was || titleOf(id), into: r.said ? titleOf(m.into) : '' } : { title: titleOf(id), where: far ? titleOf(to) : '', seen: !!open && place === 'text' && !m.lead });
     if (open) {
       if (!list.length && !rec(open) && !dirty) showText(cur, P.skeleton(subsOf(cur)), null);         // rien d'écrit ici : seulement les titres du plan
       meetPlan();
@@ -1874,8 +1899,8 @@ export function createWriter(host) {
   function lateText(list) {
     const [m] = list;
     const why = late.get(m.id);
-    const title = titleOf(m.id);
-    const from = titleOf(m.from);
+    const title = titleOf(m.id) || m.was || '';
+    const from = titleOf(m.from) || (m.from === m.id ? title : '');
     const there = host.chapters().findIndex(c => c.id === m.from);
     const when = { net: 'dès que la connexion reviendra', tab: `quand «&nbsp;${esc(from)}&nbsp;» ne sera plus ouvert dans un autre onglet` }[why] || 'un peu plus tard';
     if (list.length > 1) return `<p><strong>${list.length} passages de votre plan ne sont pas encore ici.</strong> Ils arriveront ${why === 'net' ? when : 'un peu plus tard'}.</p>`;
@@ -2058,7 +2083,15 @@ export function createWriter(host) {
   const plural = (n, one, many = `${one}s`) => `${fmtInt(n)} ${n >= 2 ? many : one}`;
   const pagesText = v => `${fmt1(v)} page${v >= 1.95 ? 's' : ''}`;
   /** Le texte sur lequel on a travaillé en dernier. */
-  const latest = all => host.chapters().reduce((best, ch) => { const r = all.get(ch.id); return filled(r) && (!best || r.at > all.get(best.id).at) ? ch : best; }, null);
+  /** Le dernier texte où l'on a écrit : ici d'après la frappe, ou depuis sur un autre appareil. Sans rien en savoir, le dernier enregistré. */
+  function latest(all) {
+    const typed = typedMap();
+    const list = host.chapters().filter(ch => filled(all.get(ch.id)));
+    const elsewhere = r => { const from = String(r.line || '').split(':')[0]; return from && from !== host.dev && !r.dirty; };
+    const when = ch => { const r = all.get(ch.id); return Math.max(typed[ch.id] || 0, elsewhere(r) ? r.at : 0); };
+    const best = by => list.reduce((b, ch) => (by(ch) && (!b || by(ch) > by(b)) ? ch : b), null);
+    return best(when) || best(ch => all.get(ch.id).at);
+  }
   const sourceText = () => (tracking() ? 'ce que j\'écris ici' : host.linked() ? `mon document « ${host.linked()} »` : 'ce que je note à la main');
 
   /** La page « Mes textes » : un texte par chapitre du plan, avec ce qui en est gardé. again : elle est déjà là et se met à jour ; un texte demandé entre-temps passe avant. */
@@ -2612,15 +2645,16 @@ export function createWriter(host) {
         if (best) taken.add(best.id);
         // Titre de l'ouvrage, sommaire, bibliographie… : un plan déjà fait n'en a pas voulu, l'import ne les y met pas sans qu'on le demande
         const side = !best && (!p.title || isSidePart(title) || (i === 0 && P.count(p.doc).words < 60));
-        return { part: p, title, to: best ? best.id : null, side };
+        return { part: p, title, to: best ? best.id : null, side, none: !!best && Passages.isEmptyDoc(p.doc) };       // none : rien à en reprendre, et rien à effacer ici
       });
       const known = imported.plan.some(x => x.to);
       const where = x => {
+        if (x.none) return 'sans texte dans ce fichier';
         if (x.to) { const t = chapterOf(x.to).title; return t === x.part.title ? '' : `dans «&nbsp;${esc(t)}&nbsp;»`; }
         return known && x.side ? 'pas dans votre plan' : blank ? '' : 'nouveau chapitre';
       };
       html = opt('split', 'Un texte par chapitre', '', true)
-        + `<ul class="wr-parts" id="wrImpParts" aria-label="Chapitres à importer">${imported.plan.map((x, i) => `<li><label><input type="checkbox" value="${i}"${known && x.side ? '' : ' checked'} /> <span>${esc(x.part.title || HEAD_PAGES)}${where(x) ? ` <small>${where(x)}</small>` : ''}</span></label></li>`).join('')}</ul>`;
+        + `<ul class="wr-parts" id="wrImpParts" aria-label="Chapitres à importer">${imported.plan.map((x, i) => `<li><label><input type="checkbox" value="${i}"${x.none ? ' disabled' : known && x.side ? '' : ' checked'} /> <span>${esc(x.part.title || HEAD_PAGES)}${where(x) ? ` <small>${where(x)}</small>` : ''}</span></label></li>`).join('')}</ul>`;
     }
     const ch = host.blank() ? null : chapterOf(impCh);
     if (ch) html += opt('replace', `Remplacer le texte de «&nbsp;${esc(ch.title)}&nbsp;»`, 'Le texte actuel est d\'abord gardé dans les versions.', !html) + opt('append', `Ajouter à la fin de «&nbsp;${esc(ch.title)}&nbsp;»`);
@@ -2713,38 +2747,72 @@ export function createWriter(host) {
 
   /* ---------- export ---------- */
   let expCh = '';             // le texte que propose la fenêtre « Exporter » ; '' : tous les textes seulement
+  let expTo = '';             // ce qu'on vient y faire : 'send' (envoyer à quelqu'un), 'print' (imprimer) ; '' : exporter, dans le format qu'on veut
   let expCites = [];          // les textes dont la bibliographie partira avec eux
-  /** Ce que contiendra le fichier Word, selon ce qui est choisi : un texte, ou tous. */
+  let expNotes = [];          // les textes qui ont des notes de bas de page
+  let expBusy = false;        // un fichier se prépare
+  const expOne = () => (document.querySelector('input[name="wrExpScope"]:checked') || {}).value === 'one';
+  /** Ce que contiendra le fichier, selon ce qui est choisi : un texte, ou tous, avec leur page de titre. */
   const exportWhat = () => {
-    const one = (document.querySelector('input[name="wrExpScope"]:checked') || {}).value === 'one';
+    const one = expOne();
+    const cover = !one && $('wrExpCover').checked;
+    $('wrExpAll').classList.toggle('hidden', one);
+    $('wrExpFront').classList.toggle('hidden', !cover);
+    $('wrExpFrontT').textContent = [host.bookTitle(), host.author()].filter(Boolean).join(', ') || 'Titre et nom';
     $('wrExpWord').textContent = `Images, tableaux, notes de bas de page${expCites.some(id => !one || id === expCh) ? ', bibliographie' : ''} et numéros de page compris`;
+    $('wrExpPdf').textContent = `Choisissez «\u00A0Enregistrer au format PDF\u00A0»\u00A0; ${cover ? 'notes en fin de chapitre, sommaire sans numéros de page' : 'les notes sont regroupées en fin de chapitre'}`;
+    $('wrExpHow').textContent = expTo === 'send' ? 'Un fichier Word, à joindre à un message.'
+      : expTo === 'print' ? [expNotes.some(id => !one || id === expCh) ? 'Les notes seront en fin de chapitre.' : '', cover ? 'Le sommaire sera sans numéros de page.' : ''].join(' ').trim() : '';
   };
-  async function showExport(ch) {
+  /** to : « Envoyer à quelqu'un » et « Imprimer » ouvrent la même fenêtre, sans les formats ; avec un seul texte, il n'y a rien à y choisir. */
+  async function showExport(ch, to = '') {
     expCh = ch ? ch.id : '';
+    expTo = to;
     $('wrExpWhat').classList.toggle('hidden', !ch);
     $('wrExpOne').textContent = ch ? ch.title : '';
     for (const i of document.querySelectorAll('input[name="wrExpScope"]')) i.checked = i.value === (ch ? 'one' : 'all');
+    if (to && ch && host.chapters().length === 1) { ACTIONS.exportGo(); return; }
+    $('wrExpH').textContent = { send: 'Envoyer à quelqu\'un', print: 'Imprimer' }[to] || 'Exporter';
+    for (const id of ['wrExpForms', 'wrExpMore']) $(id).classList.toggle('hidden', !!to);
+    $('wrExpGo').classList.toggle('hidden', !to);
+    $('wrExpGo').textContent = to === 'print' ? 'Imprimer' : canPass('docx') ? 'Envoyer' : 'Télécharger';
     $('wrExpMore').open = false;
     $('wrExpMiss').textContent = '';
+    $('wrExpTodo').checked = false;
+    $('wrExpTodoRow').classList.add('hidden');
+    $('wrExpTitle').value = host.bookTitle();
+    $('wrExpTitle').placeholder = host.bookName();
+    $('wrExpName').value = host.author();
+    $('wrExpLine').value = conf().cover.line;
+    $('wrExpLine').placeholder = host.coverEx();
+    $('wrExpFront').open = !host.bookTitle() || !host.author();
+    $('wrExpCover').checked = !!conf().cover.on;
     expCites = [];
+    expNotes = [];
     exportWhat();
     openModal('wrExpModal');
     // Les parties du plan qui n'ont pas de texte ici : on le dit avant, pour ne pas envoyer dix pages en croyant en envoyer trente
     const all = await texts.all();
-    const none = host.chapters().filter(c => !(cur && cur.id === c.id ? lastM && !lastM.empty : filled(all.get(c.id)))).map(c => `« ${c.title} »`);
+    const has = c => (cur && cur.id === c.id ? !!lastM && !lastM.empty : filled(all.get(c.id)));
+    const none = host.chapters().filter(c => !has(c)).map(c => `« ${c.title} »`);
+    // Page de titre et sommaire dès deux textes ; un document importé avec ses pages de début a déjà la sienne
+    if (conf().cover.on === null) { $('wrExpCover').checked = host.chapters().length - none.length > 1 && !host.chapters().some(c => c.title === HEAD_PAGES && has(c)); exportWhat(); }
+    $('wrExpTodoRow').classList.toggle('hidden', !none.length || none.length === host.chapters().length);
     $('wrExpMiss').textContent = !none.length || none.length === host.chapters().length ? ''
       : none.length === 1 ? `${none[0]} n'a pas encore de texte ici, et n'y sera pas.`
       : `Sans texte ici, ${none.length <= 3 ? `${none.slice(0, -1).join(', ')} et ${none[none.length - 1]}` : `${none[0]} et ${none.length - 1} autres parties`} n'y seront pas.`;
-    if (!(conf().cite || {}).style) return;
-    expCites = host.chapters().map(c => [c.id, cur && cur.id === c.id && !locked ? docJSON() : (all.get(c.id) || {}).doc]).filter(([, doc]) => doc && refsOf(doc).length).map(([id]) => id);
+    const those = test => host.chapters().map(c => [c.id, cur && cur.id === c.id && !locked ? docJSON() : (all.get(c.id) || {}).doc]).filter(([, doc]) => doc && test(doc)).map(([id]) => id);
+    if (to === 'print') expNotes = those(doc => P.paras(doc).some(p => P.plain(p.node)[1].length));
+    if ((conf().cite || {}).style) expCites = those(doc => refsOf(doc).length);
     exportWhat();
   }
   const withImages = async book => ({ ...book, images: await images.many(book.chapters.flatMap(c => P.imagesOf(c.doc))) });
   /**
    * Un texte (id), ou tout le manuscrit. Le texte ouvert est pris à l'écran : même un appareil qui refuse d'enregistrer le laisse sortir.
    * Un style de citation est choisi : toutes les citations le prennent, avec leur bibliographie (sources.js) ; said, list : ce qu'il y a à en dire.
+   * todo : les parties encore sans texte y sont nommées, « À écrire ».
    */
-  async function bookOf(id) {
+  async function bookOf(id, todo = false) {
     if (cur) await flush();
     if (moves().length) await Promise.race([followPlan(), new Promise(r => setTimeout(r, 4000))]);
     const all = await texts.all();
@@ -2765,7 +2833,9 @@ export function createWriter(host) {
       clearTimeout(slow);
       if (wait) wait.remove();
     }
-    return withImages({ title: id ? '' : host.bookTitle(), chapters: chapters.filter(c => filled({ w: P.count(c.doc).words, doc: c.doc })), ...more });
+    const written = c => filled({ w: P.count(c.doc).words, doc: c.doc });
+    const blank = c => ({ title: c.title, todo: true, doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: P.TODO }] }] } });
+    return withImages({ title: id ? '' : host.bookTitle(), chapters: todo ? chapters.map(c => (written(c) ? c : blank(c))) : chapters.filter(written), ...more });
   }
 
   /** Les polices d'un manuscrit sont là avant l'impression (elles ne se chargent d'elles-mêmes que lorsqu'on les voit). */
@@ -2776,11 +2846,15 @@ export function createWriter(host) {
   }
 
   async function exportAs(fmt) {
-    const scope = (document.querySelector('input[name="wrExpScope"]:checked') || {}).value || 'all';
-    const id = scope === 'one' ? expCh : '';
-    const book = await bookOf(id);
-    if (!book.chapters.length) { toast('Il n\'y a pas encore de texte à exporter.', ''); return; }
+    const id = expOne() ? expCh : '';
+    const cover = !id && $('wrExpCover').checked;
+    const book = await bookOf(id, !id && $('wrExpTodo').checked);
+    if (!book.chapters.some(c => !c.todo)) { toast(`Il n'y a pas encore de texte à ${{ send: 'envoyer', print: 'imprimer' }[expTo] || 'exporter'}.`, ''); return; }
     const name = id ? chapterOf(id).title : host.bookTitle() || host.bookName();       // sans titre : « Mon memoire.docx »
+    if (cover && !book.title) book.title = host.bookName();       // « Mon rapport » : une page de titre ne porte pas qu'une date
+    if (cover) book.cover = { line: conf().cover.line.trim(), date: core.frDate(host.today(), { day: 'numeric', month: 'long', year: 'numeric' }) };
+    else if (fmt !== 'md' && fmt !== 'txt') Object.assign(book, { name: book.title, title: '' });        // sans page de titre, il reste dans les propriétés du fichier
+    book.author = host.author();
     if (fmt === 'print') {
       closeModal('wrExpModal');
       let box = $('wrPrint');
@@ -2791,13 +2865,25 @@ export function createWriter(host) {
       window.addEventListener('afterprint', done);
       await Promise.all([fontsReady(book), ...[...box.querySelectorAll('img')].map(i => i.decode().catch(() => {}))]);
       if (book.said) toast(book.said, 'warn', { duration: 9000 });
+      host.onPaper(name);
       window.print();
       return;
     }
-    await saveFile(fmt, book, name);
-    closeModal('wrExpModal');
+    if (await saveFile(fmt, book, name, expTo === 'send')) closeModal('wrExpModal');
   }
-  async function saveFile(fmt, book, name) {
+  const barred = new Set();   // les formats que ce téléphone a refusés : Chrome, sur Android, ne prend ni les .docx ni les .md, et ne le dit qu'après coup
+  /** Un fichier peut-il partir d'ici par le menu d'envoi ? Celui d'un ordinateur ne sert à rien : le fichier s'y joint à un message. */
+  const canPass = fmt => { try { return !barred.has(fmt) && touch() && navigator.canShare({ files: [new File(['.'], `a.${fmt}`)] }); } catch { return false; } };
+  /** Ouvre le menu d'envoi. 'sent' : parti ; 'kept' : refermé sans envoyer ; '' : refusé. */
+  async function pass(fmt, file) {
+    try { await navigator.share({ files: [file] }); return 'sent'; } catch (e) {
+      if (e && e.name === 'AbortError') return 'kept';
+      barred.add(fmt);
+      return '';
+    }
+  }
+  /** Le fichier est téléchargé ; send : il part par le menu d'envoi, si ce téléphone le veut bien. Renvoie false quand on a refermé ce menu. */
+  async function saveFile(fmt, book, name, send = false) {
     const [type, body] = {
       docx: ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', () => P.toDocx({ zotero: (conf().cite || {}).word, ...book }, layout())],
       md: ['text/markdown;charset=utf-8', () => P.toMarkdown(book)],
@@ -2806,12 +2892,26 @@ export function createWriter(host) {
     }[fmt];
     const file = P.fileName(name, fmt);
     const blob = new Blob([await body()], { type });
+    const said = book.said || book.list || '';
+    // Dans un long texte, les coupes de page de Word ne tombent pas toutes comme ici : quelques numéros du sommaire peuvent être faux d'une page
+    const fresh = fmt === 'docx' && book.cover && book.chapters.reduce((n, c) => n + P.count(c.doc).words, 0) > 5000
+      ? 'Avant de rendre, dans Word\u00A0: clic droit sur le sommaire, puis « Mettre à jour les champs ».' : '';
+    const more = [said, fresh].filter(Boolean).join(' ');
+    const tone = book.said ? 'warn' : 'success';
+    const parcel = canPass(fmt) ? new File([blob], file, { type }) : null;
+    // Ce menu ne s'ouvre que juste après un geste : un fichier long à faire est téléchargé, et un second geste l'envoie
+    if (send && parcel && (!navigator.userActivation || navigator.userActivation.isActive)) {
+      const how = await pass(fmt, parcel);
+      if (how === 'sent' && said) toast(said, tone, { duration: 10000 });
+      if (how) return how === 'sent';
+    }
     ui.downloadBlob(blob, file);
     // Sur un téléphone, un fichier téléchargé se perd : on dit où il est, et on propose de l'envoyer tout de suite
-    let send = null;
-    try { send = new File([blob], file, { type }); if (!window.matchMedia('(pointer: coarse)').matches || !navigator.canShare({ files: [send] })) send = null; } catch { send = null; }
-    const more = book.said || book.list || '';
-    toast(`« ${file} » est dans vos téléchargements.${more && ` ${more}`}`, book.said ? 'warn' : 'success', send ? { duration: 12000, action: { label: 'L\'envoyer', fn: () => navigator.share({ files: [send] }).catch(() => {}) } } : { duration: more.length > 30 ? 10000 : 6000 });
+    const there = `« ${file} » est dans vos téléchargements.`;
+    const join = `${there} Joignez-le à un message.`;
+    if (canPass(fmt)) toast(`${there}${more && ` ${more}`}`, tone, { duration: 12000, action: { label: 'L\'envoyer', fn: async () => { if (!await pass(fmt, parcel)) toast(join, '', { duration: 10000 }); } } });
+    else toast(`${send ? join : there}${more && ` ${more}`}`, tone, { duration: more.length > 30 || send ? 10000 : 6000 });
+    return true;
   }
 
   /* ---------- mise en page, stockage ---------- */
@@ -3119,7 +3219,7 @@ export function createWriter(host) {
         : away.length > 1 ? `Version restaurée. ${away.length} passages restent là où votre plan les place.`
           : `Version restaurée. « ${short(titleOf(one))} » ${goal(one) === one ? 'garde son propre texte' : `reste dans « ${short(titleOf(goal(one)))} »`}, comme dans votre plan.`, 'success', { duration: 7000 });
     },
-    verExport: async () => { if (ver.doc) { const { title } = chapterOf(ver.ch); await saveFile('docx', await withImages({ title: '', chapters: [{ title, doc: ver.doc }] }), title); } },
+    verExport: async () => { if (ver.doc) { const { title } = chapterOf(ver.ch); await saveFile('docx', await withImages({ title: '', author: host.author(), chapters: [{ title, doc: ver.doc }] }), title); } },
     verName: async () => {
       const { ch, id } = ver;
       const name = id ? await ask({ title: 'Nommer cette version', hint: 'Par exemple « Avant relecture » ou « Version envoyée ».' }) : null;
@@ -3141,9 +3241,21 @@ export function createWriter(host) {
     importHere: () => { closeModal('wrTextModal'); showImport(menuCh); },
     importFile: () => { const f = $('wrImpFile').files[0]; if (f) readImport(f); },
     importGo: applyImport,
-    export: what => { closeModal('wrTextModal'); showExport(what === 'all' ? null : place === 'lib' ? menuCh : cur); },
+    export: (what, to) => { closeModal('wrTextModal'); showExport(what === 'all' ? null : place === 'lib' ? menuCh : cur, to); },
     exportAs,
+    exportGo: async () => {
+      if (expBusy) return;                           // un second appui, pendant que le fichier se fait
+      expBusy = true;
+      try { await exportAs(expTo === 'print' ? 'print' : 'docx'); } finally { expBusy = false; }
+    },
     exportWhat,
+    /** Ce que porte la page de titre. Le titre et le nom sont ceux du projet et du bilan. */
+    cover: (what, v) => {
+      if (what === 'title') host.retitle(v);
+      else if (what === 'name') host.sign(v);
+      else { conf().cover = { ...conf().cover, [what]: v }; host.saveConf(); }
+      exportWhat();
+    },
     layout: showLayout,
     layoutSave: saveLayout,
     store: showStore,
@@ -3238,7 +3350,13 @@ export function createWriter(host) {
 
   /* ---------- cycle de vie ---------- */
   let started = null;
-  /** Affiche l'onglet « Écrire » : le texte ouvert dans cette séance, sinon « Mes textes ». direct : le dernier texte tout de suite, ou celui d'un chapitre (son identifiant). */
+  /**
+   * Affiche l'onglet « Écrire » : le texte ouvert dans cette séance, sinon « Mes textes ». direct :
+   *   'c3'            le texte de ce chapitre
+   *   true            le texte ouvert dans cette séance, sinon le dernier où l'on a écrit
+   *   { read: true }  pareil, mais sinon le dernier ouvert : on relit
+   *   { last: true, or, at }  le dernier où l'on a écrit, même si l'on vient d'en regarder un autre. Rien d'écrit nulle part : le chapitre or, au titre de sa partie at
+   */
   function show(root, direct = false) {
     shown = true;
     wish = direct;
@@ -3262,20 +3380,23 @@ export function createWriter(host) {
       // Pas encore de plan : on écrit quand même. Le premier texte se crée tout seul (à renommer quand on veut).
       const blank = host.blank();
       if (!host.chapters().length) host.addChapter(host.kind() === 'livre' ? 'Chapitre 1' : 'Introduction', null, false, true);
-      const open = cur && chapterOf(cur.id);
-      const want = typeof direct === 'string' ? chapterOf(direct) : null;
-      if (want && !(open && place === 'text' && cur.id === want.id)) await openChapter(want.id);
-      else if (open && place === 'text') { spread(); refresh(); arrive(); ready(); }
+      const open = place === 'text' && cur && chapterOf(cur.id);
+      const big = direct && direct.last ? direct : null;
+      const want = typeof direct === 'string' ? chapterOf(direct) : big && open && !edited ? latest(await texts.all()) : null;
+      if (want && !(open && cur.id === want.id)) await openChapter(want.id);
+      else if (open) { spread(); refresh(); arrive(); ready(); }
       else if (!direct && !blank) { syncAll(); await showLibrary(); }
       else {
         const turn = asked;
         // Premier passage sur cet appareil : le texte en cours est peut-être encore dans le compte
         if (![...(await texts.all()).values()].some(filled)) { syncAll(); await Promise.race([syncing, new Promise(r => setTimeout(r, 4000))]); }
-        // Le dernier texte ouvert, sauf s'il est encore vide alors qu'on a écrit ailleurs : on veut retrouver ses phrases, pas une page blanche
+        // On veut retrouver ses phrases, pas une page blanche ouverte par curiosité
         const all = await texts.all();
         const before = chapterOf(lastOpen());
-        const id = ((before && filled(all.get(before.id)) ? before : latest(all) || before) || host.chapters()[0]).id;
-        if (turn === asked) await openChapter(id);
+        const wrote = direct && direct.read && before && filled(all.get(before.id)) ? before : latest(all);
+        const ch = wrote || (big && chapterOf(big.or)) || before || host.chapters()[0];
+        if (turn === asked) await openChapter(ch.id);
+        if (big && big.at && ch.id === big.or && !typedMap()[ch.id] && turn + 1 === asked) act('part', big.at);
       }
       if (first) queue(catchUp);
     });
@@ -3410,14 +3531,27 @@ const MODALS = `
 <div class="modal-overlay hidden" id="wrExpModal" role="dialog" aria-modal="true" aria-labelledby="wrExpH">
   <div class="modal">
     <h2 id="wrExpH">Exporter</h2>
-    <div class="wr-opts" id="wrExpWhat" role="radiogroup" aria-label="Quoi exporter">
+    <div class="wr-opts" id="wrExpWhat" role="radiogroup" aria-label="Quels textes">
       <label class="wr-opt"><input type="radio" name="wrExpScope" value="one" onchange="writeDo('exportWhat')" checked /> <span><strong id="wrExpOne"></strong></span></label>
       <label class="wr-opt"><input type="radio" name="wrExpScope" value="all" onchange="writeDo('exportWhat')" /> <span><strong>Tous mes textes</strong><span class="wr-opt-d">Dans l'ordre du plan, chacun sur une nouvelle page.</span></span></label>
     </div>
-    <p class="form-hint" id="wrExpMiss" role="status"></p>
-    <div class="wr-menu">
+    <div id="wrExpAll">
+      <p class="form-hint" id="wrExpMiss" role="status"></p>
+      <label class="check-row hidden" id="wrExpTodoRow"><input type="checkbox" id="wrExpTodo" /> <span>Les nommer quand même, «&nbsp;à écrire&nbsp;»</span></label>
+      <label class="check-row"><input type="checkbox" id="wrExpCover" onchange="writeDo('cover', 'on', this.checked)" /> <span>Page de titre et sommaire</span></label>
+      <details id="wrExpFront">
+        <summary><span id="wrExpFrontT"></span></summary>
+        <div class="wr-front">
+          <label for="wrExpTitle">Titre</label><input type="text" id="wrExpTitle" class="form-control" maxlength="200" autocomplete="off" oninput="writeDo('cover', 'title', this.value)" />
+          <label for="wrExpName">Nom</label><input type="text" id="wrExpName" class="form-control" maxlength="80" autocomplete="name" oninput="writeDo('cover', 'name', this.value)" />
+          <label for="wrExpLine">En plus</label><input type="text" id="wrExpLine" class="form-control" maxlength="160" autocomplete="off" oninput="writeDo('cover', 'line', this.value)" />
+        </div>
+      </details>
+    </div>
+    <p class="form-hint" id="wrExpHow"></p>
+    <div class="wr-menu" id="wrExpForms">
       <button type="button" onclick="writeDo('exportAs', 'docx')">Word (.docx)<span id="wrExpWord"></span></button>
-      <button type="button" onclick="writeDo('exportAs', 'print')">PDF ou impression<span>Choisissez « Enregistrer au format PDF » ; les notes sont regroupées en fin de chapitre</span></button>
+      <button type="button" onclick="writeDo('exportAs', 'print')">PDF ou impression<span id="wrExpPdf"></span></button>
     </div>
     <details class="pm-adv" id="wrExpMore">
       <summary>Autres formats</summary>
@@ -3427,7 +3561,7 @@ const MODALS = `
         <button type="button" onclick="writeDo('exportAs', 'md')">Markdown (.md)</button>
       </div>
     </details>
-    <div class="modal-actions"><span class="spacer"></span><button type="button" class="btn btn-neutral" onclick="closeModal('wrExpModal')">Fermer</button></div>
+    <div class="modal-actions"><span class="spacer"></span><button type="button" class="btn btn-neutral" onclick="closeModal('wrExpModal')">Fermer</button><button type="button" class="btn btn-primary hidden" id="wrExpGo" onclick="writeDo('exportGo')"></button></div>
   </div>
 </div>
 

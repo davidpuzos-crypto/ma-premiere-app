@@ -7,7 +7,8 @@ rules_version = '2';
 // Trois espaces :
 //   users/…      le journal de chaque personne, strictement privé ;
 //   profiles/…   la promo : une fiche publique par personne, sous pseudonyme, créée par choix ;
-//   posts/…      le fil de la promo : publications, réactions et réponses, entre membres connectés.
+//   posts/…      le fil de la promo : publications, réactions et réponses, entre membres connectés ;
+//                posts/…/cams, les caméras d'un salon d'écriture.
 //
 // Modération, depuis la console Firebase :
 //   · donner les outils de modération à quelqu'un : créer un document dans la collection « admins »,
@@ -15,7 +16,9 @@ rules_version = '2';
 //     Le document peut rester vide. Cette personne peut alors, depuis l'application, lire les
 //     signalements, supprimer une publication ou une réponse, et exclure un membre ;
 //   · exclure quelqu'un à la main : créer un document de la collection « banned » dont l'identifiant
-//     est celui de son compte, puis supprimer sa fiche.
+//     est celui de son compte, puis supprimer sa fiche ;
+//   · fermer les caméras des salons pour tout le monde : créer dans la collection « config » un document
+//     dont l'identifiant est « nocams ». Il peut rester vide. Le supprimer les rouvre.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -226,6 +229,60 @@ service cloud.firestore {
               || (getAfter(/databases/$(database)/documents/posts/$(post)).data.nc == get(/databases/$(database)/documents/posts/$(post)).data.nc - 1
                 && getAfter(/databases/$(database)/documents/posts/$(post)).data.lc == cid)))
         );
+      }
+
+      // ── Se voir travailler : les caméras d'un salon ──────────────────────
+      // L'image va directement d'un appareil à l'autre : la base sert seulement à se trouver. Une carte dit qui
+      // a allumé sa caméra ; un courrier, deux messages par liaison, porte de quoi se joindre (dont l'adresse IP).
+      function camPath(who) {
+        return /databases/$(database)/documents/posts/$(post)/cams/$(who);
+      }
+      function camsOpen() {
+        return !exists(/databases/$(database)/documents/config/nocams);
+      }
+      // Un salon est une publication « Séance ». Le plus long dure deux heures, et s'ouvre dix minutes avant.
+      function isOpenRoom() {
+        let room = get(/databases/$(database)/documents/posts/$(post)).data;
+        return room.tag == 'seance' && room.at > request.time - duration.value(3, 'h');
+      }
+      function okId(id) { return id is string && id.matches('^[0-9]{13}-[a-z0-9]{8}$'); }
+      function okSession(n) { return n is string && n.matches('^[a-z0-9]{8}$'); }
+      // La preuve que l'on n'arrive pas à l'instant : un message à soi dans la promo, écrit il y a au moins
+      // vingt-quatre heures. Une publication (p), ou une réponse (c) sous une publication (p).
+      function isMyOldWord(d) {
+        let word = 'c' in d ? get(replyPath(d.p, d.c)).data : get(/databases/$(database)/documents/posts/$(d.p)).data;
+        return word.uid == request.auth.uid && word.at < request.time - duration.value(24, 'h');
+      }
+      function okCam(d) {
+        return d.keys().hasOnly(['at', 'n', 'y', 'p', 'c']) && d.keys().hasAll(['at', 'n', 'y', 'p'])
+          && d.at == request.time
+          && okSession(d.n)
+          && d.y == 18                 // la personne déclare avoir 18 ans ou plus
+          && okId(d.p) && (!('c' in d) || okId(d.c));
+      }
+
+      match /cams/{uid} {
+        allow get: if isMember() && camsOpen();
+        allow list: if isMember() && camsOpen() && request.query.limit <= 8;
+        allow create, update: if isMe(uid) && okCam(request.resource.data) && isMember() && camsOpen()
+          && isOpenRoom() && isMyOldWord(request.resource.data);
+        // Couper : soi-même, ou la modération. Une page fermée d'un coup laisse sa carte derrière elle : une
+        // personne présente la retire, jamais dans les vingt secondes qui suivent une arrivée.
+        allow delete: if isMe(uid) || isAdmin()
+          || (signedIn() && exists(camPath(request.auth.uid)) && request.time > resource.data.at + duration.value(20, 's'));
+
+        // Le courrier : d'une personne présente à une autre. Seul son destinataire le lit, et il l'efface aussitôt.
+        match /mail/{id} {
+          function isFromMe() { return signedIn() && id in [request.auth.uid + '_o', request.auth.uid + '_a']; }
+          allow get, list: if isMe(uid);
+          allow create, update: if isFromMe() && uid != request.auth.uid
+            && request.resource.data.keys().hasOnly(['s', 'n', 'm', 'k']) && request.resource.data.keys().hasAll(['s', 'n', 'm', 'k'])
+            && request.resource.data.s is string && request.resource.data.s.size() <= 20000
+            && okSession(request.resource.data.n) && okSession(request.resource.data.m)
+            && request.resource.data.k is int && request.resource.data.k >= 0 && request.resource.data.k <= 9999
+            && exists(camPath(request.auth.uid)) && exists(camPath(uid));
+          allow delete: if isMe(uid) || isFromMe();
+        }
       }
     }
 

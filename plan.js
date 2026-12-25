@@ -2,7 +2,7 @@
    PLAN — changer son plan sans rien perdre
 
    Les opérations sur la liste des chapitres : ajouter, renommer, déplacer, découper, transformer un chapitre en
-   sous-partie et l'inverse, retirer. Elles changent la liste sur place, ne touchent ni à l'écran ni à la base, et
+   sous-partie et l'inverse, fusionner, retirer. Elles changent la liste sur place, ne touchent ni à l'écran ni à la base, et
    gardent deux règles : les pages déjà écrites ne changent jamais de total, seul « retirer » en enlève ; et déplacer
    une partie ne change pas non plus le total des pages prévues.
 
@@ -11,6 +11,7 @@
             contient son passage ('' : elle vient d'être créée) ; le titre qu'elle y porte ; lead : ce que ce texte dit avant
             son premier titre est à elle aussi (elle est la première d'un chapitre découpé). passages.js les déplace.
      pass   [[a, b]] : ce qui était noté sur la partie a l'est maintenant sur la partie b.
+   Fusionnée, une partie quitte le plan, et son passage ira finir celui d'une autre (into ; voir merge et follow).
 ============================================================ */
 
 import { distribute, normalizeTitle, normalizeFull } from './core.js';
@@ -175,7 +176,7 @@ export function toSub(chapters, id, into = '', newId = () => `${id}0`) {
   const [ch] = chapters.splice(at.i, 1);
   const born = open(to.ch, newId);
   const parts = ch.subsections.length ? ch.subsections
-    : [{ id: ch.id, title: ch.title, targetPages: planned(ch.targetPages), writtenPages: tenth(ch.writtenPages), ...source(ch, true) }];
+    : [{ id: ch.id, title: ch.title, targetPages: planned(ch.targetPages), writtenPages: tenth(ch.writtenPages), ...(ch.ex ? { ex: ch.ex } : {}), ...source(ch, true) }];
   for (const s of parts) delete s.autoT;
   to.ch.subsections.push(...parts);
   to.ch.expanded = true;
@@ -290,7 +291,8 @@ export function graft(chapters, more) {
 /* ------------------------------------------------------------
    LES PASSAGES EN ATTENTE — le plan a changé, les textes de l'éditeur pas encore
 ------------------------------------------------------------ */
-const clean = m => ({ id: m.id, from: m.from, ...(m.was ? { was: m.was } : {}), ...(m.lead ? { lead: true } : {}), ...(m.but ? { but: m.but } : {}), ...(m.as ? { as: m.as } : {}), ...(m.to ? { to: m.to } : {}) });
+const clean = m => ({ id: m.id, from: m.from, ...(m.was ? { was: m.was } : {}), ...(m.lead ? { lead: true } : {}), ...(m.but ? { but: m.but } : {}), ...(m.as ? { as: m.as } : {}), ...(m.to ? { to: m.to } : {}),
+  ...(m.into ? { into: m.into, p: tenth(m.p) } : {}) });
 /**
  * Les parties dont le passage n'a pas encore rejoint sa place dans les textes de l'éditeur : [{ id, from, … }], from étant
  * le texte où il se trouve ('' : la partie vient d'être créée). De A vers B puis de B vers C, le passage est toujours dans A.
@@ -298,15 +300,22 @@ const clean = m => ({ id: m.id, from: m.from, ...(m.was ? { was: m.was } : {}), 
  *   but   [{ id, title }] : des parties retirées du plan entre-temps, dont le passage reste dans ce texte quand celui-ci s'en va
  *   as    dans ce texte, son passage est sous le titre de cette autre partie ; to : elle n'est plus au plan, et son passage est dans ce texte-là.
  *         Tous deux pour une ancienne copie, revenue d'un autre appareil (passages.js, strays) : la partie elle-même n'a pas changé de place
+ *   into  fusionnée : elle n'est plus au plan, et son passage ira finir celui de cette partie ; p : les pages qu'il apporte (afterMove)
  */
-export function follow(list, moves) {
+export function follow(list, moves, pass = []) {
   const out = (list || []).filter(x => !x.as || !moves.some(m => m.id === x.id)).map(clean);
   for (const m of moves) {
     const old = out.find(x => x.id === m.id);
-    if (!old) out.push(clean(m));
+    if (m.into) {                                                      // les passages qui devaient finir le sien iront avec lui, à sa suite
+      const rest = out.filter(x => x !== old);
+      const i = rest.findIndex(x => x.into === m.id);
+      rest.splice(i < 0 ? rest.length : i, 0, clean({ ...(old && old.from ? old : m), into: m.into, p: m.p }));
+      out.splice(0, out.length, ...rest.map(x => (x.into === m.id ? { ...x, into: m.into } : x)));
+    } else if (!old) out.push(clean(m));
     else if (!old.from && m.from) Object.assign(old, clean(m));        // à peine créée, déjà déplacée : ce qu'elle a pu recevoir est dans le chapitre qu'elle quitte
     else if (m.from && m.from !== old.from && !out.some(x => x.id === m.from)) out.push({ id: m.from, from: m.from });      // elle n'a fait qu'y passer : ce chapitre est à recompter, elle a pu y hériter des pages d'une partie retirée
   }
+  for (const [a, b] of pass) for (const x of out) if (x.into === a) x.into = b;
   return out;
 }
 
@@ -340,13 +349,21 @@ export function partsIn(chapters, moves, textId) {
  * Renvoie vrai si quelque chose a changé.
  */
 export function beforeMove(chapters, writer, move, bare) {
-  const at = find(chapters, move.id);
+  const at = find(chapters, move.into || move.id);
   if (!at || !move.from || move.from === at.ch.id) return false;
   const { own, off } = writer;
   const to = at.ch.id;
   const was = JSON.stringify([own, off]);
   const counted = own[move.from] === true;                            // ses pages viennent de son texte ; sinon, elles sont notées à la main
   const asked = typeof own[to] === 'boolean';
+  if (move.into) {
+    // Le texte où il arrive est encore vide : il comptera, ou non, comme le sien
+    if (!asked && bare && typeof own[move.from] === 'boolean') {
+      own[to] = counted;
+      if (counted) for (const p of at.ss ? partsIn(chapters, writer.moves, to) : [at.ch]) off[p.id] = tenth(p.writtenPages);
+    }
+    return JSON.stringify([own, off]) !== was;
+  }
   if (!asked && !at.ss && typeof own[move.from] === 'boolean') own[to] = own[move.from];
   if (!asked && at.ss && counted && bare) {
     // Le texte du chapitre commence avec ce passage : les pages déjà notées sur ses autres parties ont été écrites ailleurs
@@ -358,13 +375,14 @@ export function beforeMove(chapters, writer, move, bare) {
   return JSON.stringify([own, off]) !== was;
 }
 /** Son passage est arrivé dans le texte to, et mesure tant de pages. Ce qui était noté à la main au-delà de son texte reste acquis. */
-export function afterMove(chapters, writer, move, size, to = (find(chapters, move.id) || { ch: {} }).ch.id) {
-  const at = find(chapters, move.id);
+export function afterMove(chapters, writer, move, size, to = (find(chapters, move.into || move.id) || { ch: {} }).ch.id) {
+  const at = find(chapters, move.into || move.id);
   if (!at || !move.from || move.from === to) return;
   const leaf = at.ss || (at.ch.subsections.length ? null : at.ch);
   if (!leaf) return;
   const { own, off } = writer;
   if (own[to] !== true) { if (off[leaf.id]) off[leaf.id] = 0; }      // le texte où elle arrive n'est pas compté : toutes ses pages sont notées à la main
+  else if (move.into) off[leaf.id] = Math.max(0, tenth((off[leaf.id] || 0) - Math.min(move.p || 0, size)));      // son texte les compte, maintenant
   else if (own[move.from] !== true) off[leaf.id] = Math.max(0, tenth((leaf.writtenPages || 0) - size));
 }
 
@@ -405,6 +423,11 @@ function leave(chapters, writer, parts, heir) {
   });
 }
 
+/** Cette partie reprend les pages d'une autre : elle retient son identifiant (ex), pour que les journées passées sachent où elles sont allées (core.js, partNow). */
+function took(heir, x) {
+  heir.ex = [...new Set([...(heir.ex || []), ...[x, ...(x.subsections || [])].flatMap(p => [...(p.ex || []), p.id])])].slice(-200);
+}
+
 /**
  * Retire une partie du plan. Le texte écrit sous son titre reste dans l'éditeur : ses pages vont à la partie qui le garde.
  * La dernière sous-partie d'un chapitre lui rend tout : il redevient une seule partie, avec ses chiffres.
@@ -433,12 +456,47 @@ export function remove(chapters, writer, id) {
     if (!heir) heir = ch;
   }
   if (heir) {
+    took(heir, x);
     heir.writtenPages = tenth((heir.writtenPages || 0) + had);
     // Celles que son texte ne contient pas restent « écrites ailleurs », sinon l'éditeur les effacerait en le mesurant
     const apart = text && (heir !== ch || home === ch.id) ? tenth(off[x.id]) : had;
     if (apart && counted(chapters, writer, heir.id)) off[heir.id] = tenth((off[heir.id] || 0) + apart);
   } else lost += had;
   if (off[x.id]) off[x.id] = 0;                                      // zéro plutôt qu'effacer : l'enregistrement en fusion garderait l'ancienne valeur dans le compte
-  writer.moves = writer.moves.filter(m => find(chapters, m.id));
+  // Ce qui devait finir son passage suit ses pages ; sans personne pour les recevoir, chaque texte reste où il est
+  writer.moves = writer.moves.map(m => (m.into === id && heir ? { ...m, into: heir.id } : m)).filter(m => find(chapters, m.into || m.id));
   return { ...done(), heir, lost: tenth(lost) };
+}
+
+/** Celle à qui cette partie peut se joindre : celle qui la précède, au même niveau, si aucune des deux n'est découpée ni lue dans un document ; sinon null. */
+export function mate(chapters, id) {
+  const at = find(chapters, id);
+  const p = at && (at.ss ? at.ch.subsections[at.j - 1] : chapters[at.i - 1]);
+  return p && [p, at.ss || at.ch].every(x => !x.docFile && !(x.subsections && x.subsections.length)) ? p : null;
+}
+
+/**
+ * Fusionne une partie avec celle qui la précède (mate) : pages prévues et pages écrites s'ajoutent, et son passage ira finir
+ * l'autre, sans garder de titre. Rend aussi into : celle qui reçoit.
+ */
+export function merge(chapters, writer, id) {
+  const into = mate(chapters, id);
+  if (!into) return { ...NO, into: null };
+  const at = find(chapters, id);
+  const x = at.ss || at.ch;
+  const { off, moves } = writer;
+  const had = tenth(x.writtenPages);
+  const from = homeOf(chapters, moves, id);
+  const apart = counted(chapters, writer, id) ? tenth(off[id]) : 0;    // écrites ailleurs que dans son texte : elles le restent
+  const near = from === homeOf(chapters, moves, into.id);              // les deux passages sont déjà dans le même texte, qui les mesure ensemble
+  // Sinon, celui qui la reçoit ne dit pas encore ces pages : elles comptent « ailleurs » jusqu'à ce que son passage arrive
+  if (counted(chapters, writer, into.id)) off[into.id] = tenth((off[into.id] || 0) + (near ? apart : had));
+  if (off[id]) off[id] = 0;
+  took(into, x);
+  into.targetPages = planned((into.targetPages || 0) + (x.targetPages || 0));
+  into.writtenPages = tenth((into.writtenPages || 0) + had);
+  delete into.autoT;
+  if (into.review !== x.review) { delete into.review; delete into.reviewDate; }
+  if (at.ss) at.ch.subsections.splice(at.j, 1); else chapters.splice(at.i, 1);
+  return { ...done([{ ...leaves(x, from), into: into.id, p: near ? 0 : tenth(had - apart) }]), into };
 }

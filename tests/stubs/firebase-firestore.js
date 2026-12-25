@@ -3,6 +3,8 @@
 // Par défaut, comme en production avant l'ouverture de la promo : seules les données privées « users/… » sont autorisées.
 //   window.__fbConfig.promo = true    simule les règles de la promo d'origine (fiches, encouragements, signalements)
 //   window.__fbConfig.social = true   simule les règles du fil (publications, réponses, réactions, abonnements, modération)
+//   window.__fbConfig.cams = true     et celles des caméras d'un salon ; sans quoi elles sont refusées, comme avant d'être posées
+// window.__fbRelay(changements), si un essai le donne : ce que cette page vient d'écrire, pour le rejouer chez une autre personne
 // Les règles simulées ici ne remplacent pas les vraies : celles-ci sont testées sur l'émulateur (rules.test.mjs,
 // social.test.mjs). Elles reprennent ce qui dépend de l'application : qui écrit quoi, avec quoi, dans le même envoi.
 const KEY = '__fbstore';
@@ -230,6 +232,21 @@ function allowed(op, env) {
     }
     return false;
   }
+  if (parts[0] === 'posts' && parts[2] === 'cams' && c.cams) {
+    const card = who => env.before(`posts/${parts[1]}/cams/${who}`);
+    const open = env.before('config/nocams') === undefined;
+    if (parts[4] === 'mail') {
+      const fromMe = parts[5] === uid + '_o' || parts[5] === uid + '_a';
+      if (read) return parts[3] === uid;
+      if (op.kind === 'delete') return parts[3] === uid || fromMe;
+      return fromMe && parts[3] !== uid && typeof op.after.s === 'string' && op.after.s.length <= 20000 && !!card(uid) && !!card(parts[3]);
+    }
+    if (read) return member() && open && (op.kind === 'get' || op.limit <= 8);
+    if (op.kind === 'delete') return parts[3] === uid || admin() || (!!uid && !!card(uid) && !!op.before && env.now > ms(op.before.at) + 20000);
+    const d = op.after, room = env.before('posts/' + parts[1]), word = env.before(`posts/${d.p}${d.c ? '/comments/' + d.c : ''}`);
+    return parts[3] === uid && member() && open && Object.keys(d).every(k => ['at', 'n', 'y', 'p', 'c'].includes(k)) && ms(d.at) === env.now && /^[a-z0-9]{8}$/.test(d.n) && d.y === 18
+      && !!room && room.tag === 'seance' && ms(room.at) > env.now - 3 * 3600000 && !!word && word.uid === uid && ms(word.at) < env.now - 86400000;
+  }
   if (parts[0] === 'admins') return op.kind === 'get' && parts[1] === uid;
   if (parts[0] === 'banned') return admin() && (read ? (op.kind !== 'list' || op.limit <= 100) : (op.kind === 'delete' || (op.kind === 'create' && parts[1] !== uid && op.after.by === uid)));
   return false;
@@ -358,6 +375,7 @@ function commit(ops) {
       else writes.push({ path: op.path, data: JSON.parse(JSON.stringify(op.type === 'update' ? after[op.path] : enc(op.dataForLog))), merge: !!(op.opts && op.opts.merge), ...(op.type === 'update' ? { update: true } : {}), ...(ops.length > 1 ? { batch: true } : {}) });
     }
   } finally { _now = 0; }
+  if (window.__fbRelay) window.__fbRelay(Object.fromEntries(ops.map(op => [op.path, after[op.path] === undefined ? null : after[op.path]])));
   for (const op of ops) {
     notify(op.path, true);
     // Le vrai SDK ne rappelle pas une écoute ordinaire quand le serveur confirme : quietAck l'imite
@@ -409,11 +427,21 @@ export async function getDocFromServer(ref) {
   readFrom(ref.path);
   return snap(ref.path, false, false);
 }
-/** Une transaction lit le serveur, jamais la copie de l'appareil ; sans réseau elle échoue. Ici : lecture seule. */
+/** Une transaction lit le serveur, jamais la copie de l'appareil ; sans réseau elle échoue. */
 export async function runTransaction(db, fn) {
   if (cfg().offline) { const e = new Error('Failed to get document because the client is offline.'); e.code = 'unavailable'; throw e; }
   await new Promise(r => setTimeout(r, cfg().txDelay || cfg().serverDelay || 30));
-  return fn({ get: async ref => { checkRead('get', ref.path); readFrom(ref.path); const h = cfg().held; return h && h[ref.path] ? cached(ref.path, h[ref.path]) : snap(ref.path, false, false); } });
+  const ops = [];
+  const out = await fn({
+    get: async ref => { checkRead('get', ref.path); readFrom(ref.path); const h = cfg().held; return h && h[ref.path] ? cached(ref.path, h[ref.path]) : snap(ref.path, false, false); },
+    set(ref, data, opts) { ops.push(setOp(ref, data, opts)); },
+    delete(ref) { ops.push({ type: 'delete', path: ref.path }); },
+  });
+  if (!ops.length) return out;
+  if (navigator.onLine === false) throw Object.assign(new Error('offline'), { code: 'unavailable' });
+  commit(ops);
+  await ack();
+  return out;
 }
 /** Sans réseau et sans rien compter : seulement ce que l'appareil a déjà lu. Comme le vrai SDK, une erreur sinon. */
 export async function getDocFromCache(ref) {

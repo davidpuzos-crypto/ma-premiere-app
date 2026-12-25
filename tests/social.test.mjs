@@ -412,6 +412,86 @@ console.log('\nEn ligne');
   step('qui est en ligne : seulement les membres qui l\'ont choisi, et qui étaient là il y a moins de dix minutes');
 }
 
+console.log('\nSe voir travailler');
+{
+  const wait = async (what, fn) => { for (let i = 0; i < 100; i++) { if (fn()) return; await new Promise(ok => setTimeout(ok, 50)); } assert.fail('jamais : ' + what); };
+  const put = (who, hours, over = {}) => {
+    const ms = Date.now() - hours * 3600000, id = postIdAt(ms);
+    const d = { v: 1, uid: who, name: NAMES[who], kind: KINDS[who], tag: '', t: 'Bonjour à la promo.', at: F.Timestamp.fromMillis(ms), r: {}, nc: 0, ...over };
+    return admin(a => F.setDoc(F.doc(a, 'posts', id), d)).then(() => id);
+  };
+  // La preuve : une publication d'hier, sinon une réponse d'hier qui existe encore
+  assert.equal(await S.dave.oldWord(), null, 'ce qui date d\'aujourd\'hui ne suffit pas');
+  const old = await put('dave', 25);
+  await put('dave', 24.1);                                 // trop juste : l'identifiant et l'heure du serveur peuvent s'écarter d'un quart d'heure
+  assert.deepEqual(await S.dave.oldWord(), { p: old });
+  const ms = Date.now() - 26 * 3600000, there = `${String(ms).padStart(13, '0')}-aaaaaaaa`, parted = `${String(ms + 60000).padStart(13, '0')}-bbbbbbbb`;
+  await admin(a => F.setDoc(F.doc(a, `posts/${old}/comments/${there}`), { uid: 'carol', name: NAMES.carol, t: 'Bienvenue.', at: F.Timestamp.fromMillis(ms) }));
+  await F.setDoc(F.doc(dbs.carol, 'users/carol/social/replies-2020-01'), { refs: ['n/importe', `${old}/${there}`, `${old}/${parted}`] });
+  assert.deepEqual(await S.carol.oldWord(), { p: old, c: there }, 'une réponse supprimée ne compte plus');
+  step('la preuve : un message à soi d\'il y a vingt-quatre heures, une publication ou une réponse');
+
+  const room = await put('erin', 0.2, { tag: 'seance', t: 'Un salon.' });
+  const seen = {}, mails = { carol: [], dave: [] };
+  const stops = ['carol', 'dave', 'erin'].map(who => S[who].watchCams(room, { cams: l => { seen[who] = l; }, error: e => { seen[who] = e.code; } }));
+  await wait('la liste vide', () => seen.erin && !seen.erin.length);
+  const box = { carol: S.carol.camBox(room, await S.carol.oldWord()), dave: S.dave.camBox(room, await S.dave.oldWord()) };
+  await box.carol.enter('caro0001'); await box.dave.enter('dave0001');
+  await wait('deux cartes, vues de qui n\'a pas allumé la sienne', () => seen.erin.length === 2);
+  assert.deepEqual(seen.erin.map(c => [c.uid, c.n]), [['carol', 'caro0001'], ['dave', 'dave0001']]);
+  assert.ok(seen.erin.every(c => Math.abs(c.at - Date.now()) < 5000), 'datées par le serveur');
+  stops.push(box.carol.read(m => mails.carol.push(m)), box.dave.read(m => mails.dave.push(m)));
+  await box.dave.send('carol', 'o', { s: 'offre', n: 'dave0001', m: 'caro0001', k: 1 });
+  await wait('l\'offre', () => mails.carol.length);
+  assert.deepEqual(mails.carol[0], { from: 'dave', kind: 'o', s: 'offre', n: 'dave0001', m: 'caro0001', k: 1 });
+  await box.carol.take('dave', 'o');
+  await box.carol.send('dave', 'a', { s: '', n: 'caro0001', m: 'dave0001', k: 1 });
+  await wait('la réponse, même vide', () => mails.dave.length);
+  assert.deepEqual(mails.dave[0], { from: 'carol', kind: 'a', s: '', n: 'caro0001', m: 'dave0001', k: 1 });
+  await box.dave.send('carol', 'o', { s: 'offre', n: 'dave0001', m: 'caro0001', k: 2 });
+  await box.dave.unsend('carol');
+  assert.equal(await code(box.dave.send('erin', 'o', { s: 'offre', n: 'dave0001', m: 'erin0001', k: 1 })), 'permission-denied', 'Erin n\'a pas allumé la sienne');
+  assert.equal((await admin(a => F.getDocs(F.collection(a, `posts/${room}/cams/carol/mail`)))).size, 0);
+  step('deux cartes, une offre, une réponse : chaque message est lu, puis effacé');
+
+  assert.equal(await code(box.carol.drop('dave', 'dave0001')), 'permission-denied', 'il vient d\'arriver');
+  await admin(a => F.updateDoc(F.doc(a, `posts/${room}/cams/dave`), { at: F.Timestamp.fromMillis(Date.now() - 30000) }));
+  assert.equal(await code(box.carol.drop('dave', 'uneautre')), 'social/gone', 'sa caméra rallumée n\'est plus la même : on n\'y touche pas');
+  await box.carol.drop('dave', 'dave0001');
+  await wait('Dave retiré', () => seen.dave.length === 1);
+  assert.equal(await code(box.carol.drop('dave', 'dave0001')), 'social/gone');
+  step('qui ne répond plus se retire au bout de vingt secondes, et seulement la caméra que l\'on a appelée');
+
+  await box.dave.enter('dave0002');
+  await box.dave.send('carol', 'o', { s: 'offre', n: 'dave0002', m: 'caro0001', k: 1 });
+  await S.carol.tidyCam(room, 'uneautre');
+  await wait('rien de rangé', () => seen.erin.length === 2);
+  await S.carol.tidyCam(room, 'caro0001');
+  await wait('rangé', () => seen.erin.length === 1);
+  assert.equal((await admin(a => F.getDocs(F.collection(a, `posts/${room}/cams/carol/mail`)))).size, 0, 'le courrier resté là part avec');
+  await S.erin.cutCam(room, 'dave');
+  await wait('la modération coupe', () => !seen.dave.length);
+  assert.equal(await code(S.frank.cutCam(room, 'dave')), 'permission-denied');
+  step('après une page fermée d\'un coup, on range la sienne ; la modération coupe celle des autres');
+
+  await admin(a => F.setDoc(F.doc(a, 'config/nocams'), {}));
+  const shut = [];
+  stops.push(S.frank.watchCams(room, { cams: () => shut.push('ouvert'), error: e => shut.push(e.code) }));
+  await wait('le refus', () => shut.length);
+  assert.deepEqual(shut, ['permission-denied']);
+  assert.equal(await code(box.carol.enter('caro0002')), 'permission-denied');
+  await admin(a => F.deleteDoc(F.doc(a, 'config/nocams')));
+  assert.equal((await S.carol.loadMine(true)).cam, '', 'personne n\'a rien accepté d\'avance');
+  await S.carol.acceptCam();
+  assert.ok(Math.abs(Date.parse((await createSocial({ fs: F, db: dbs.carol, uid: () => 'carol' }).loadMine()).cam) - Date.now()) < 5000, 'l\'accord suit d\'un appareil à l\'autre');
+  step('caméras fermées pour tout le monde : ni liste, ni carte ; l\'accord se retient dans le document privé');
+
+  stops.forEach(f => f());
+  await admin(async a => { for (const id of [old, room]) await F.deleteDoc(F.doc(a, 'posts', id)); await F.deleteDoc(F.doc(a, `posts/${old}/comments/${there}`)); });
+  await F.deleteDoc(F.doc(dbs.carol, 'users/carol/social/replies-2020-01'));
+  for (const p of (await S.zoe.feedOf(['dave'], {})).posts.filter(x => x.text === 'Bonjour à la promo.')) await S.dave.removePost(p.id);
+}
+
 console.log('\nTout retirer en partant');
 // Dave a publié deux fois, répondu sous la publication de Carol, réagi, et suit Carol. Carol le suit aussi.
 await S.carol.follow('dave', 'Ibid.', 'Page Blanche');

@@ -17,7 +17,7 @@
 import {
   dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, weekday, mondayOf, frDate,
   nthWritingDay, pauseOn, jokerOn, elsewhereOn, writtenOn, reworkedOn, cutOn,
-  slotOf, datedSession, sessionOn, nextSession, likelyHour, cleanSessions, cleanDates, clamp, isPauseKind, SESSION_MIN, SESSION_MAX, NEAR_END,
+  slotOf, datedSession, sessionOn, nextSession, likelyHour, cleanSessions, cleanDates, clamp, isPauseKind, partNow, SESSION_MIN, SESSION_MAX, NEAR_END,
 } from './core.js';
 import { buildICS, googleCalendarUrl, byDay } from './ics.js';
 import { shortHash } from './links.js';
@@ -197,6 +197,7 @@ export function createAgenda(ctx) {
   let day = '';              // jour choisi
   let form = '';             // ce qui est ouvert dans le jour choisi : 'session' | 'pages' | 'move'
   let adding = '';           // ce que l'on ajoute sous le calendrier : 'date' | 'pause'
+  let span = null;           // la pause déjà remplie, quand on revient après une absence : [premier jour, dernier jour]
   let openDay = '';          // le formulaire dessiné dans le jour choisi, 'jour/form' ; '' : aucun
   let openTool = '';         // celui qui est dessiné sous le calendrier
   let allNotes = false;
@@ -350,7 +351,7 @@ export function createAgenda(ctx) {
   /** Sous le mois : un rendez-vous, une pause, et l'envoi vers son propre agenda. */
   function toolsHTML() {
     const today = todayKey();
-    const from = day >= today ? day : today;
+    const [from, to] = span || [day >= today ? day : today, ''];
     const end = `<div class="ag-links"><button type="submit" class="btn btn-dark btn-sm">Ajouter</button>${link('add', 'Annuler')}</div></form>`;
     if (adding === 'date') return `<form class="ag-form" data-ag="date-add">
         <label class="form-label" for="agDateName">Un rendez-vous, une échéance</label>
@@ -362,8 +363,8 @@ export function createAgenda(ctx) {
         <label class="form-label" for="agPauseKind">Une pause</label>
         <select id="agPauseKind" class="form-control">${ctx.pauseChoices().map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join('')}</select>
         <div class="ag-slot"><label><span class="ag-lbl">Du</span><input type="date" id="agPauseFrom" class="form-control" value="${from}" /></label>
-          <label><span class="ag-lbl">Au</span><input type="date" id="agPauseTo" class="form-control" /></label></div>
-        <p class="form-hint" id="agPauseSaid" aria-live="polite">Rien n'est attendu ces jours-là, et votre série est gardée.</p>
+          <label><span class="ag-lbl">Au</span><input type="date" id="agPauseTo" class="form-control" value="${to}" /></label></div>
+        <p class="form-hint" id="agPauseSaid" aria-live="polite">Rien n'${to && to < today ? 'était' : 'est'} attendu ces jours-là, et votre série est gardée.</p>
         ${end}`;
     const plus = (v, ic, text, full) => `<button type="button" class="btn btn-neutral btn-sm" data-ag="add" data-v="${v}" aria-label="${full}">${icon(ic, 'ic-sm')}${text}</button>`;
     return `${plus('date', 'plus', 'Rendez-vous', 'Ajouter un rendez-vous')}${plus('pause', 'coffee', 'Pause, congés', 'Pause, congés : en prévoir')}
@@ -379,7 +380,7 @@ export function createAgenda(ctx) {
     const s = st();
     const ok = isDayKey(from) && isDayKey(to) && to >= from && diffDays(from, to) <= 730;
     const more = ok ? ctx.shift(ctx.share(s.pauses), ctx.share([...s.pauses, { from, to, kind: 'autre' }]), { must: 'Le reste du temps, il faudra' }) : '';
-    el.textContent = typo(`Rien n'est attendu ces jours-là, et votre série est gardée.${more ? ` ${more}` : ''}`);
+    el.textContent = typo(`Rien n'${ok && to < todayKey() ? 'était' : 'est'} attendu ces jours-là, et votre série est gardée.${more ? ` ${more}` : ''}`);
   }
 
   /* ---------- Le jour choisi ---------- */
@@ -445,7 +446,7 @@ export function createAgenda(ctx) {
       const more = workBits(0, c.rework, c.cut);
       const where = ctx.parts(k);
       // Une note du jour dit déjà sa partie et ses pages, juste au-dessous : ne pas l'écrire deux fois
-      const noted = s => c.entries.reduce((n, e) => n + (e && e.n && !e.k && e.s === s ? Number(e.p) || 0 : 0), 0);
+      const noted = s => c.entries.reduce((n, e) => n + (e && e.n && !e.k && partNow(st(), e.s) === s ? Number(e.p) || 0 : 0), 0);
       const told = [...(where.every(x => x.s && x.p && Math.abs(noted(x.s) - x.p) < 0.06) ? [] : placesOf(where)), ...more];
       if (form === 'pages') rows.push(fixHTML(k, c));
       else if (form === 'move') rows.push(moveHTML(k));
@@ -609,12 +610,13 @@ export function createAgenda(ctx) {
 
   /* ---------- Les gestes ---------- */
 
-  function pick(k, focus = false) {
+  /** stay : le jour est à l'écran, dans le mois affiché ou au bord ; le calendrier ne bouge pas sous le doigt. */
+  function pick(k, { focus = false, stay = false } = {}) {
     if (!isDayKey(k)) return;
     const left = !!form && k !== day;
     if (k !== day) form = '';
     day = k;
-    if (monthOf(k) !== month) month = monthOf(k);
+    if (!stay) month = monthOf(k);
     render(left ? 'day' : '');              // sur certains téléphones, le champ que l'on quitte garde la main : la journée change quand même
     if (focus) { const b = root.querySelector(`.ag-cell[data-v="${k}"]`); if (b) b.focus({ preventScroll: true }); }
   }
@@ -622,7 +624,7 @@ export function createAgenda(ctx) {
   /** Un rendez-vous ou une pause en cours d'ajout : le jour que l'on touche dans le calendrier devient le sien, sans rien effacer. */
   function dated() {
     const f = adding && $(adding === 'date' ? 'agDateDay' : 'agPauseFrom');
-    if (!f || day < todayKey()) return;
+    if (!f || (day < todayKey() && !span)) return;
     f.value = day;
     if (adding !== 'pause') return;
     const to = $('agPauseTo');
@@ -630,18 +632,33 @@ export function createAgenda(ctx) {
     sayPause();
   }
 
+  /** Ce que la barre du bas couvre de l'écran, au téléphone. */
+  function foot() {
+    const bar = document.querySelector('.tabbar');
+    return bar && bar.getClientRects().length ? bar.offsetHeight : 0;
+  }
+
   /** Un jour demandé d'ailleurs : le calendrier et ce jour-là arrivent ensemble à l'écran, sous la carte du défi. */
   function reveal(smooth = false) {
     const cal = root && root.querySelector('.ag-cal');
     const one = $('agDay');
     if (!cal || !one) return;
-    const bar = document.querySelector('.tabbar');
-    const foot = bar && bar.getClientRects().length ? bar.offsetHeight : 0;
     const y = window.scrollY;
     const top = cal.getBoundingClientRect().top + y - 12;
     const box = one.getBoundingClientRect();
-    const end = Math.min(box.bottom + y - (window.innerHeight - foot) + 12, box.top + y - 12);
+    const end = Math.min(box.bottom + y - (window.innerHeight - foot()) + 12, box.top + y - 12);
     window.scrollTo({ top: Math.max(0, top, end), behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto' });
+  }
+
+  /** Sur un écran étroit, le jour touché se lit sous le calendrier : on descend juste assez pour le voir, sans faire sortir la case touchée. */
+  function peek() {
+    const cal = root.querySelector('.ag-cal').getBoundingClientRect();
+    const one = $('agDay').getBoundingClientRect();
+    const room = window.innerHeight - foot();
+    if (one.top + 110 <= room) return;
+    const cell = root.querySelector(`.ag-cell[data-v="${day}"]`);
+    const by = Math.min(Math.max(cal.top - 12, Math.min(one.bottom + 12, one.top + 170) - room), cell ? cell.getBoundingClientRect().top - 12 : Infinity);
+    if (by > 0) window.scrollBy({ top: by, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   }
 
   /** Une séance à cette date : l'horaire habituel n'a pas besoin d'être noté, un autre l'est. */
@@ -658,7 +675,7 @@ export function createAgenda(ctx) {
   };
 
   const DO = {
-    day: v => { pick(v); dated(); },
+    day: v => { pick(v, { stay: true }); dated(); if (!adding) peek(); },
     goto: v => { pick(v); reveal(true); },
     month: v => { month = shiftMonth(month, Number(v)); day = month === monthOf(todayKey()) ? todayKey() : month + '-01'; form = ''; render(); },
     now: () => pick(todayKey()),
@@ -703,12 +720,15 @@ export function createAgenda(ctx) {
       ctx.changed();
       say();
     },
-    add: v => {
+    add: (v, days = null) => {
       adding = v || '';
+      span = days;
       render('tools');
       const f = $({ date: 'agDateName', pause: 'agPauseKind' }[adding]) || $('agTools').querySelector('button');
       if (f) f.focus({ preventScroll: true });
-      if (adding) $('agTools').scrollIntoView({ block: 'nearest' });
+      if (!adding) return;
+      $('agTools').style.scrollMarginBottom = `${foot() + 12}px`;          // « Ajouter » ne reste pas sous la barre du bas
+      $('agTools').scrollIntoView({ block: 'nearest' });
     },
     'pause-off': v => {
       const s = st();
@@ -827,7 +847,7 @@ export function createAgenda(ctx) {
     }[e.key];
     if (!to) return;
     e.preventDefault();
-    pick(to(), true);
+    pick(to(), { focus: true });
     dated();
   }
 
@@ -1224,6 +1244,8 @@ export function createAgenda(ctx) {
       ['agDay', 'agTools', 'agGrid', 'agHead', 'agNotes'].forEach(id => { const el = $(id); if (el) el._html = null; });
       render();
     },
+    /** « C'était une pause ? » : le formulaire s'ouvre avec ces deux jours, il ne reste qu'à l'ajouter. */
+    askPause(from, to) { pick(from); DO.add('pause', [from, to]); },
     day: () => day,
     /** Un autre jour a commencé : le calendrier resté sur « aujourd'hui » (was, la veille) suit. */
     turnDay(was) {
