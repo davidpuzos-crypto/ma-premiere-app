@@ -886,6 +886,9 @@ export function pace(state, today, written) {
    Quand il ne laisse plus un seul jour pour écrire, il cède d'un coup, au cinquième de lui-même : trois semaines, puis quatre
    jours, puis un, puis rien. Il en va de même du temps qu'on a réglé : mieux vaut une dernière page que trois semaines pour relire. */
 const PROOF_DAYS = { these: 21, memoire: 14, rapport: 7, livre: 21, autre: 7 };
+/* À plusieurs, il faut aussi se relire les uns les autres et tout réunir : les premiers jets arrivent vers les trois cinquièmes du
+   temps (un repère des guides de travail de groupe, pas une mesure). Trois semaines en gardent huit jours, six semaines seize. */
+const groupProof = span => (span < 3 ? 0 : span < 7 ? 2 : Math.min(28, Math.max(span >= 10 ? 5 : 3, Math.round(span * 0.38))));
 export function proofDays(state, today) {
   const own = Number.isFinite(state.marginDays) ? state.marginDays : null;
   if (!state.deadline) return own ?? 0;
@@ -894,7 +897,7 @@ export function proofDays(state, today) {
   const holds = m => m < left && countWritingDays(today, addDays(state.deadline, -m), state.writingDays, state.pauses, plus) > 0;
   if (own !== null && holds(own)) return own;
   const span = isDayKey(state.dueFrom) && state.dueFrom < today ? diffDays(state.dueFrom, state.deadline) : left;
-  let m = Math.max(0, Math.min(PROOF_DAYS[state.workType] || PROOF_DAYS.these, Math.floor(span / 5)));
+  let m = state.group ? groupProof(span) : Math.max(0, Math.min(PROOF_DAYS[state.workType] || PROOF_DAYS.these, Math.floor(span / 5)));
   while (m > 0 && !holds(m)) m = Math.floor((m + 1) / 5);
   return m;
 }

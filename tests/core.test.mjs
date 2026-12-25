@@ -5477,3 +5477,4 @@ await import('./parties.test.mjs');
 await import('./bib.test.mjs');
 await import('./zotero.test.mjs');
 await import('./sources.test.mjs');
+await import('./groupes.test.mjs');

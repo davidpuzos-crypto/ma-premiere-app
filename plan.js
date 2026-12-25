@@ -53,6 +53,9 @@ export function rows(chapters) {
   return out;
 }
 
+/** Ce qui suit une partie qui change d'étage : qui s'en charge, pour quand, où elle en est (écrits de groupe, voir groupes.js). */
+const charge = x => Object.fromEntries(['who', 'due', 'review', 'reviewDate'].filter(k => x[k]).map(k => [k, x[k]]));
+
 /** Les pages d'un chapitre viennent d'un document (docFile) : celles de ses morceaux aussi, jusqu'à la prochaine lecture. named : sous le même titre. */
 const source = (ch, named = false) => ({ ...(ch.docFile ? { docFile: ch.docFile } : {}), ...(named && ch.docKey ? { docKey: ch.docKey } : {}) });
 
@@ -176,7 +179,7 @@ export function toSub(chapters, id, into = '', newId = () => `${id}0`) {
   const [ch] = chapters.splice(at.i, 1);
   const born = open(to.ch, newId);
   const parts = ch.subsections.length ? ch.subsections
-    : [{ id: ch.id, title: ch.title, targetPages: planned(ch.targetPages), writtenPages: tenth(ch.writtenPages), ...(ch.ex ? { ex: ch.ex } : {}), ...source(ch, true) }];
+    : [{ id: ch.id, title: ch.title, targetPages: planned(ch.targetPages), writtenPages: tenth(ch.writtenPages), ...(ch.ex ? { ex: ch.ex } : {}), ...charge(ch), ...source(ch, true) }];
   for (const s of parts) delete s.autoT;
   to.ch.subsections.push(...parts);
   to.ch.expanded = true;
