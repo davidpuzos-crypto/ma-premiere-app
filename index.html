@@ -113,6 +113,7 @@
   <symbol id="i-pencil" viewBox="0 0 24 24"><path d="m4.5 19.5 1-4L16 5l3 3L8.5 18.5z"/><path d="m14 7 3 3"/></symbol>
   <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v15H7.5A2.5 2.5 0 0 0 5 20.5z"/><path d="M5 20.5A2.5 2.5 0 0 0 7.5 21H19v-3"/></symbol>
   <symbol id="i-books" viewBox="0 0 24 24"><rect x="4" y="5" width="4" height="15" rx="1"/><rect x="10" y="8" width="4" height="12" rx="1"/><path d="m14.8 9.100 3-.900 3.100 10.800-3 .900z"/><path d="M3 20.500h18"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><rect x="3.5" y="7" width="12" height="10" rx="2.200"/><path d="m15.500 11 5-2.700v7.400l-5-2.700"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="M20.5 3.5 10.5 13.5"/><path d="m20.5 3.5-6.5 17-3.500-7-7-3.500z"/></symbol>
   <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.5 21 20H3z"/><path d="M12 10.5v4"/><circle cx="12" cy="17.3" r=".7" class="ic-dot"/></symbol>
   <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r=".7" class="ic-dot"/></symbol>
@@ -635,6 +636,15 @@
 
   <!-- Le chrono du défi, quand il tourne et qu'on est ailleurs -->
   <button type="button" class="chrono-pill hidden" id="chronoPill" onclick="openChrono()"></button>
+  <!-- Ma caméra, quand elle est allumée et que la fenêtre du salon est fermée (cameras.js) -->
+  <section class="cam-dock hidden" id="camDock" aria-label="Ma caméra">
+    <div class="cam-bar">
+      <button type="button" class="cam-back" data-cam="back"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-camera"/></svg><span>Caméra allumée<span class="cam-time" id="camTime"></span></span></button>
+      <button type="button" class="cam-fold" id="camFold" data-cam="fold" aria-expanded="true" aria-controls="camStrip" aria-label="Les images"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
+      <button type="button" class="cam-cut" data-cam="off" aria-label="Couper ma caméra">Couper</button>
+    </div>
+    <div class="cam-grid" id="camStrip"></div>
+  </section>
 
 
 </div><!-- /appScreen -->
@@ -1045,6 +1055,14 @@
     <h2 id="tkTitle"></h2>
     <!-- Un salon d'écriture : le chrono commun, les personnes présentes (ensemble.js) -->
     <div class="tk-room hidden" id="tkRoom"></div>
+    <!-- Se voir travailler : qui a allumé sa caméra, et les images (cameras.js) -->
+    <section class="tk-cams hidden" id="tkCams" aria-label="Se voir travailler">
+      <div class="cam-grid" id="camGrid"></div>
+      <div class="cam-line" id="camLine">
+        <div class="cam-say" id="camSay" role="status"></div>
+        <div class="cam-acts" id="camActs"></div>
+      </div>
+    </section>
     <div class="tk-body" id="tkBody">
       <article class="tk-post" id="tkPost"></article>
       <ul class="tk-list" id="tkReplies" aria-label="Réponses" aria-live="polite"></ul>
@@ -1063,6 +1081,14 @@
   <div class="modal hall">
     <h2 id="hlTitle">Écrire ensemble</h2>
     <div id="hlBody"></div>
+  </div>
+</div>
+
+<!-- Se voir travailler : ce que l'on montre, mon image seule, l'image de quelqu'un (cameras.js la remplit) -->
+<div class="modal-overlay hidden" id="camModal" role="dialog" aria-modal="true" aria-labelledby="camTitle">
+  <div class="modal">
+    <h2 id="camTitle" class="cm-title"></h2>
+    <div id="camBody"></div>
   </div>
 </div>
 
@@ -1151,6 +1177,7 @@
       <li><b>On reste sous pseudonyme.</b> Pas de nom, d'adresse, de numéro ni d'information qui permette d'identifier quelqu'un, vous compris.</li>
       <li><b>On ne vend rien.</b> Pas de publicité, de démarchage ni de rédaction contre paiement.</li>
       <li><b>On respecte la loi.</b> Pas de contenu illégal, haineux, violent ou sexuel. Pas de texte recopié sans en avoir le droit.</li>
+      <li><b>On ne montre que son travail.</b> Dans un salon, la caméra est facultative et réservée aux personnes de 18&nbsp;ans ou plus. On ne filme pas les autres, et on n'enregistre ni ne capture leur image.</li>
       <li><b>On signale.</b> Chaque publication, chaque réponse et chaque fiche a son bouton «&nbsp;Signaler&nbsp;». Un contenu contraire à la charte peut être retiré, et son auteur·e exclu·e du fil.</li>
     </ol>
     <p class="form-hint">La promo est réservée aux personnes de 15&nbsp;ans ou plus. Ce que vous publiez est visible des autres membres, sous votre pseudonyme. Vous pouvez supprimer chaque publication à tout moment, et tout retirer d'un coup en quittant la promo.</p>
@@ -1313,6 +1340,8 @@
         <dd>Si vous reliez Zotero, vous créez vous-même sur zotero.org une clé qui permet seulement de lire votre bibliothèque&nbsp;: le Journal ne peut rien y changer. Cette clé est gardée sur cet appareil et, si vos textes sont gardés dans votre compte, dans votre compte aussi, pour vos autres appareils. Votre navigateur télécharge votre bibliothèque directement depuis api.zotero.org (Zotero, édité par la Corporation for Digital Scholarship, aux <span class="nw">États-Unis</span>), qui reçoit donc la clé et votre adresse IP. La copie de la bibliothèque reste sur cet appareil et la recherche s'y fait&nbsp;: ce que vous tapez pour chercher n'est envoyé à personne. Les références que vous citez sont copiées dans votre texte, avec de quoi les afficher et les exporter sans Zotero&nbsp;; elles le suivent dans vos exports et vos sauvegardes. Un document Word que vous importez garde aussi ses citations Zotero ou Mendeley, et les fiches citées. «&nbsp;Oublier Zotero&nbsp;» efface la clé, ici et dans votre compte, et la copie de la bibliothèque. Pour couper tout à fait le lien, sur tous vos appareils, <a href="https://www.zotero.org/settings/keys" target="_blank" rel="noopener noreferrer">supprimez aussi la clé sur zotero.org</a>. Supprimer votre compte efface la clé, et la copie de la bibliothèque sur cet appareil. Zotero est une marque de la Corporation for Digital Scholarship&nbsp;; le Journal n'y est pas affilié.</dd></div>
       <div><dt>La promo</dt>
         <dd>Elle est facultative, sous pseudonyme et réservée aux personnes de 15 ans ou plus. Si vous la rejoignez, les autres membres voient votre pseudonyme, votre type d'écrit, votre présentation, votre domaine et votre année si vous les indiquez, et ce que vous y laissez&nbsp;: publications, réponses, réactions, encouragements, abonnements. Si vous choisissez de montrer votre avancement, ils voient aussi votre pourcentage (celui du projet de votre choix si vous en avez plusieurs), vos pages de la semaine, vos jours de suite et votre calendrier de régularité. Si vous entrez dans un salon d'écriture, ou si vous vous inscrivez à un rendez-vous, ils voient que vous y êtes. Ils ne vous voient «&nbsp;en ligne&nbsp;» que si vous l'avez demandé, et cela s'arrête au même endroit. Jamais votre nom, votre adresse, votre titre, votre plan, vos textes ni vos notes privées. Votre fiche se consulte par son lien, même sans compte. Un signalement est lu par la personne qui gère le Journal, avec l'identifiant de votre compte. Vous pouvez supprimer chaque publication&nbsp;; quitter la promo supprime la fiche et tout ce que vous y avez laissé. Votre compte garde aussi, pour vous seul·e, les membres que vous avez masqués, vos rendez-vous d'écriture et les discussions où vous avez répondu, pour vous en montrer la suite.</dd></div>
+      <div><dt>La caméra (facultative)</dt>
+        <dd>Si vous allumez votre caméra dans un salon, votre image va directement de votre appareil à ceux des personnes présentes, sans passer par le Journal, et rien n'est enregistré. Pour établir la liaison, votre adresse IP est transmise à ces personnes, ainsi qu'à Cloudflare et à Google, qui aident les appareils à se trouver. Elle passe quelques instants par notre base, puis en est effacée. Le micro n'est jamais utilisé.</dd></div>
       <div><dt>Sur votre appareil</dt>
         <dd>Quelques réglages (la dernière partie travaillée, l'endroit où vous en étiez dans vos textes, ce que vous écrivez, votre grille de bingo), une copie de votre journal, des textes écrits ici et de leurs images pour travailler sans réseau, les empreintes de votre document et, sur Chrome ou Edge, le lien vers votre document. Sur un ordinateur partagé, déconnectez-vous en cochant «&nbsp;Effacer cette copie&nbsp;». Les empreintes servent à distinguer ce que vous avez écrit, retravaillé ou coupé&nbsp;: ce sont des nombres, un par phrase, qui ne permettent pas de relire votre texte et ne quittent pas cet appareil.</dd></div>
       <div><dt>Pourquoi, et combien de temps</dt>

@@ -398,6 +398,110 @@ await ok('la modération réintègre quelqu\'un', deleteDoc(doc(erin, 'banned/fr
 await ok('la modération efface un compteur de rythme resté après un départ', deleteDoc(doc(erin, 'profiles/frank/meta/rate')));
 await no('un membre n\'efface pas le compteur d\'un autre', deleteDoc(doc(dave, 'profiles/carol/meta/rate')));
 
+console.log('\nSe voir travailler : la carte de qui allume sa caméra');
+{
+  /** Une publication d'il y a « hours » heures, posée sans passer par les règles : un salon d'hier, un premier message. */
+  const past = async (who, hours, over = {}) => {
+    const ms = Date.now() - hours * 3600000, id = postId(ms);
+    await admin(a => setDoc(doc(a, 'posts', id), postData(who, { at: Timestamp.fromMillis(ms), ...over })));
+    return id;
+  };
+  const pastReply = async (who, post, hours) => {
+    const ms = Date.now() - hours * 3600000, cid = replyId(ms);
+    await admin(a => setDoc(doc(a, `posts/${post}/comments/${cid}`), { uid: who, name: NAMES[who], t: 'Bravo.', at: Timestamp.fromMillis(ms) }));
+    return cid;
+  };
+  await assertSucceeds(setDoc(doc(frank, 'profiles/frank'), member('frank')));
+  await admin(a => setDoc(doc(a, 'profiles/bob'), member('carol', { name: 'Et al.' })));   // exclu, mais sa fiche est restée
+  const room = await past('carol', 0.5, { tag: 'seance', t: 'Un salon.' });
+  const old = { carol: await past('carol', 30), dave: await past('dave', 25), erin: await past('erin', 25), frank: await past('frank', 25) };
+  const session = { carol: rand(), dave: rand(), erin: rand() };
+  const card = (who, over = {}) => ({ at: serverTimestamp(), n: session[who] || rand(), y: 18, p: old[who], ...over });
+  const at = (who, r = room) => `posts/${r}/cams/${who}`;
+  const without = (o, k) => { const c = { ...o }; delete c[k]; return c; };
+
+  await ok('j\'allume ma caméra : une publication à moi, vieille de vingt-quatre heures, le permet', setDoc(doc(dave, at('dave')), card('dave')));
+  const answer = await pastReply('erin', old.carol, 26);
+  await ok('une réponse à moi, vieille de vingt-quatre heures, le permet aussi', setDoc(doc(erin, at('erin')), card('erin', { p: old.carol, c: answer })));
+  await ok('je la rallume, ou sur un autre appareil : ma nouvelle carte remplace l\'ancienne', setDoc(doc(dave, at('dave')), card('dave')));
+  await ok('les membres du salon voient qui a allumé la sienne', getDocs(query(collection(carol, `posts/${room}/cams`), limit(8))));
+  assert.deepEqual((await getDocs(query(collection(carol, `posts/${room}/cams`), limit(8)))).docs.map(d => d.id), ['dave', 'erin']);
+  await no('liste sans limite', getDocs(collection(carol, `posts/${room}/cams`)));
+  await no('liste au-delà de huit', getDocs(query(collection(carol, `posts/${room}/cams`), limit(9))));
+  await no('sans fiche : on ne voit pas qui a allumé sa caméra', getDocs(query(collection(zoe, `posts/${room}/cams`), limit(8))));
+  await no('personne exclue : non plus', getDocs(query(collection(bob, `posts/${room}/cams`), limit(8))));
+  await no('sans compte : non plus', getDoc(doc(anon, at('dave'))));
+
+  await no('la carte de quelqu\'un d\'autre', setDoc(doc(dave, at('carol')), card('carol')));
+  await no('la carte de quelqu\'un d\'autre, avec ma propre preuve', setDoc(doc(dave, at('carol')), card('carol', { p: old.dave })));
+  await no('la preuve de quelqu\'un d\'autre (sa publication)', setDoc(doc(carol, at('carol')), card('carol', { p: old.dave })));
+  await no('la preuve de quelqu\'un d\'autre (sa réponse)', setDoc(doc(carol, at('carol')), card('carol', { p: old.carol, c: answer })));
+  await no('un premier message d\'il y a vingt-trois heures', setDoc(doc(carol, at('carol')), card('carol', { p: await past('carol', 23) })));
+  await no('une réponse d\'il y a une heure sous une vieille publication', setDoc(doc(carol, at('carol')), card('carol', { c: await pastReply('carol', old.carol, 1) })));
+  await no('une publication qui n\'existe pas', setDoc(doc(carol, at('carol')), card('carol', { p: postId(Date.now() - 90000000) })));
+  await no('sans preuve', setDoc(doc(carol, at('carol')), without(card('carol'), 'p')));
+  await no('une preuve qui n\'est pas un identifiant', setDoc(doc(carol, at('carol')), card('carol', { p: `${old.carol}/comments/x` })));
+  await no('sans déclarer ses 18 ans', setDoc(doc(carol, at('carol')), without(card('carol'), 'y')));
+  await no('en déclarant 15 ans', setDoc(doc(carol, at('carol')), card('carol', { y: 15 })));
+  await no('un champ en plus', setDoc(doc(carol, at('carol')), card('carol', { name: 'Page Blanche' })));
+  await no('une heure choisie par l\'appareil', setDoc(doc(carol, at('carol')), card('carol', { at: Timestamp.fromMillis(Date.now() - 60000) })));
+  await no('un numéro de séance qui n\'en est pas un', setDoc(doc(carol, at('carol')), card('carol', { n: 'Salut à tous et à toutes' })));
+  await no('un faux salon (une publication ordinaire)', setDoc(doc(carol, at('carol', await past('dave', 0.5))), card('carol')));
+  await no('un salon qui n\'existe pas', setDoc(doc(carol, at('carol', postId())), card('carol')));
+  await no('un salon ouvert il y a plus de trois heures', setDoc(doc(carol, at('carol', await past('dave', 3.1, { tag: 'seance' }))), card('carol')));
+  await ok('un salon de deux heures, sur sa fin', setDoc(doc(carol, at('carol', await past('dave', 2.2, { tag: 'seance' }))), card('carol')));
+  await no('sans fiche', setDoc(doc(zoe, at('zoe')), card('zoe', { p: await past('carol', 30, { uid: 'zoe' }) })));
+  await no('une fiche sans la charte', setDoc(doc(alice, at('alice')), card('alice', { p: await past('carol', 30, { uid: 'alice' }) })));
+  await no('une personne exclue', setDoc(doc(bob, at('bob')), card('bob', { p: await past('carol', 30, { uid: 'bob' }) })));
+
+  console.log('\nSe voir travailler : le courrier des appareils');
+  const letter = (from, to, over = {}) => ({ s: 'v=0\r\n', n: session[from], m: session[to], k: 1, ...over });
+  const box = (to, id, r = room) => `posts/${r}/cams/${to}/mail/${id}`;
+  await no('sans avoir allumé ma caméra : pas de courrier', setDoc(doc(carol, box('dave', 'carol_o')), letter('carol', 'dave')));
+  await ok('j\'allume ma caméra', setDoc(doc(carol, at('carol')), card('carol')));
+  await ok('j\'appelle une personne présente', setDoc(doc(carol, box('dave', 'carol_o')), letter('carol', 'dave')));
+  await ok('je rappelle : mon message remplace le premier', setDoc(doc(carol, box('dave', 'carol_o')), letter('carol', 'dave', { k: 2, s: 'x'.repeat(20000) })));
+  await ok('une réponse vide (« je ne me relie pas »)', setDoc(doc(dave, box('carol', 'dave_a')), letter('dave', 'carol', { s: '' })));
+  await ok('je lis mon courrier', getDocs(query(collection(dave, `posts/${room}/cams/dave/mail`), limit(12))));
+  assert.equal((await getDoc(doc(dave, box('dave', 'carol_o')))).data().k, 2);
+  await no('le courrier d\'une autre personne : illisible, même présente', getDoc(doc(erin, box('dave', 'carol_o'))));
+  await no('même pour qui l\'a écrit', getDoc(doc(carol, box('dave', 'carol_o'))));
+  await no('la boîte d\'une autre personne ne se liste pas', getDocs(query(collection(erin, `posts/${room}/cams/dave/mail`), limit(12))));
+  await no('au nom de quelqu\'un d\'autre', setDoc(doc(carol, box('dave', 'erin_o')), letter('erin', 'dave')));
+  await no('sous un nom de message libre', setDoc(doc(carol, box('dave', 'carol_x')), letter('carol', 'dave')));
+  await no('un message démesuré', setDoc(doc(carol, box('dave', 'carol_o')), letter('carol', 'dave', { s: 'x'.repeat(20001) })));
+  await no('un message avec un champ en plus', setDoc(doc(carol, box('dave', 'carol_o')), letter('carol', 'dave', { t: 'Bonjour' })));
+  await no('un message sans numéro d\'appel', setDoc(doc(carol, box('dave', 'carol_o')), without(letter('carol', 'dave'), 'k')));
+  await no('à une personne qui n\'a pas allumé sa caméra', setDoc(doc(carol, box('frank', 'carol_o')), letter('carol', 'dave')));
+  await no('à soi-même', setDoc(doc(carol, box('carol', 'carol_o')), letter('carol', 'carol')));
+  await no('le courrier d\'autrui ne s\'efface pas', deleteDoc(doc(erin, box('dave', 'carol_o'))));
+  await ok('j\'efface un message lu', deleteDoc(doc(dave, box('dave', 'carol_o'))));
+  await ok('je reprends un message que l\'on n\'a pas lu', deleteDoc(doc(dave, box('carol', 'dave_a'))));
+
+  console.log('\nSe voir travailler : couper');
+  await no('sans caméra allumée, je ne retire la carte de personne', deleteDoc(doc(frank, at('dave'))));
+  await no('une personne présente ne retire pas une carte toute fraîche', deleteDoc(doc(carol, at('dave'))));
+  await admin(a => updateDoc(doc(a, at('dave')), { at: Timestamp.fromMillis(Date.now() - 21000) }));
+  await no('au bout de vingt secondes : toujours pas sans caméra allumée', deleteDoc(doc(frank, at('dave'))));
+  await ok('au bout de vingt secondes, une personne présente retire la carte de qui ne répond plus', deleteDoc(doc(carol, at('dave'))));
+  await ok('je coupe ma caméra', deleteDoc(doc(erin, at('erin'))));
+  await ok('la modération coupe une caméra tout de suite', deleteDoc(doc(erin, at('carol'))));
+  await ok('rien à retirer : sans erreur (ma carte est peut-être déjà partie)', deleteDoc(doc(carol, at('carol'))));
+  await admin(a => setDoc(doc(a, at('bob')), card('bob', { p: old.dave })));
+  await ok('une personne exclue peut encore retirer sa carte', deleteDoc(doc(bob, at('bob'))));
+
+  await ok('avant de tout fermer : ma caméra s\'allume', setDoc(doc(dave, at('dave')), card('dave')));
+  await no('l\'interrupteur général ne s\'écrit pas depuis l\'application, même par la modération', setDoc(doc(erin, 'config/nocams'), {}));
+  await admin(a => setDoc(doc(a, 'config/nocams'), {}));
+  await no('tout est fermé : plus de caméra', setDoc(doc(carol, at('carol')), card('carol')));
+  await no('tout est fermé : plus de liste', getDocs(query(collection(carol, `posts/${room}/cams`), limit(8))));
+  await no('l\'interrupteur ne se supprime pas depuis l\'application', deleteDoc(doc(erin, 'config/nocams')));
+  await ok('tout est fermé : ma carte s\'efface encore', deleteDoc(doc(dave, at('dave'))));
+  await admin(a => deleteDoc(doc(a, 'config/nocams')));
+  await ok('rouvert : ma caméra s\'allume', setDoc(doc(carol, at('carol')), card('carol')));
+  await admin(a => deleteDoc(doc(a, 'profiles/bob')));
+}
+
 console.log('\nQuitter la promo');
 await ok('je supprime ma fiche', deleteDoc(doc(alice, 'profiles/alice')));
 assert.equal((await getDoc(doc(anon, 'profiles/alice'))).exists(), false);

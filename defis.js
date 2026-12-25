@@ -565,6 +565,9 @@ export function createDefis(ctx) {
       $('wrClockB').setAttribute('aria-label', act);
       $('wrGoal').style.setProperty('--part', clamp(part, 0, 1).toFixed(3));
     }
+    // Au téléphone, dans l'éditeur, ma caméra allumée : sa bande dit aussi le temps du salon (cameras.js)
+    const cam = $('camTime');
+    if (cam) cam.textContent = room ? typo(` · ${text[0].toLowerCase()}${text.slice(1)}`) : '';
     ctx.title(!on ? '' : k.phase === 'work' ? text : k.phase === 'rest' ? 'Pause' : room ? 'Salon d\'écriture'
       : k.phase === 'done' || k.phase === 'over' ? 'Chrono terminé' : 'Chrono en pause');
     ctx.line();

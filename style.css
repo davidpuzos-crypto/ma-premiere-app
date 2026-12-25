@@ -1087,6 +1087,22 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .chrono-pill:hover { background: var(--teal-700); }
 .chrono-pill .ic { color: var(--saf-400); }
 .chrono-pill.is-off .ic { color: var(--cream-3); }
+/* Ma caméra allumée, fenêtre du salon fermée : au pied de la barre latérale, avec les images, repliable (cameras.js) */
+.cam-dock { --cam-w: 104px; position: fixed; z-index: 125; left: 0; bottom: 0; width: var(--side-w); padding: 8px 14px 12px; border-top: 1px solid var(--on-dark); background: var(--teal-900); color: var(--cream); }
+.cam-dock :focus-visible { outline-color: var(--saf-400); }
+.cam-bar { display: flex; align-items: center; margin: 0 -6px; }
+.cam-bar button { padding: 6px; border: none; border-radius: 6px; background: none; color: var(--cream-2); font-size: var(--f-sm); white-space: nowrap; }
+.cam-bar button:hover { background: rgba(251,243,226,.1); color: var(--cream); }
+.cam-bar .cam-back { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; color: var(--cream); font-weight: 600; text-align: left; }
+.cam-back .ic { flex: none; color: var(--saf-400); }
+.cam-back > span { overflow: hidden; text-overflow: ellipsis; }
+.cam-time { display: none; font-weight: 400; font-variant-numeric: tabular-nums; }
+.cam-bar .cam-cut { text-decoration: underline; text-decoration-color: rgba(251,243,226,.35); text-underline-offset: 3px; }
+.cam-bar .cam-fold { display: grid; }
+.cam-fold[aria-expanded="false"] .ic { transform: rotate(180deg); }
+.cam-dock .cam-grid { gap: 6px; margin-top: 8px; }
+.cam-dock .cam-grid:is([data-n="5"], [data-n="6"]) { --cam-w: 67px; }
+.cam-dock .cam-name { display: none; }
 
 /* ============================================================
    8. LA PROMO
@@ -1393,6 +1409,39 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .sl-say .df-acts { margin-top: 14px; }
 .sl-say .df-link { margin-top: 10px; }
 .guest-salon p { line-height: 1.5; }
+/* Se voir travailler (cameras.js) : sous l'en-tête, une ligne ; caméra allumée, les images, toujours plus petites que le cadran */
+.tk-cams { --cam-w: 124px; flex: none; display: flex; flex-direction: column; gap: 12px; padding: 0 24px 16px; background: var(--teal-900); color: var(--cream); }
+.tk-cams::before { content: ''; flex: none; height: 1px; background: var(--on-dark); }
+/* Écran peu haut, ou téléphone couché : les réponses gardent quelques lignes, et c'est toute la fenêtre qui défile au-dessus du champ */
+.is-salon .talk { overflow-y: auto; }
+.tk-cams:not(.hidden) ~ .tk-body { min-height: 84px; overscroll-behavior: auto; }
+.tk-cams:not(.hidden) ~ .tk-form { position: sticky; bottom: 0; z-index: 1; }
+.tk-cams :focus-visible { outline-color: var(--saf-400); }
+.cam-line { flex: none; display: flex; align-items: center; gap: 16px; }
+.cam-say { flex: 1; min-width: 0; line-height: 1.4; }
+.cam-say b { font-weight: 600; }
+.cam-hint { font-size: var(--f-sm); color: var(--cream-2); }
+.cam-acts { flex: none; display: flex; align-items: center; gap: 18px; }
+.is-on .cam-line { flex-direction: column; gap: 0; }
+.is-on .cam-say { font-size: var(--f-sm); text-align: center; text-wrap: balance; color: var(--cream-2); }
+.is-on .cam-say p { margin-bottom: 9px; }
+.cam-grid { display: flex; flex-wrap: wrap; justify-content: center; align-self: center; gap: 8px 10px; }
+.cam-grid:empty { display: none; }
+.cam-grid[data-n="4"] { max-width: calc(2 * var(--cam-w) + 10px); }
+.cam-grid:is([data-n="5"], [data-n="6"]) { max-width: calc(3 * var(--cam-w) + 20px); }
+.cam-tile { flex: none; width: var(--cam-w); padding: 0; border: none; background: none; color: inherit; text-align: center; }
+.cam-im { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; border-radius: 8px; overflow: hidden; background: var(--teal-700); }
+.cam-im video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; visibility: hidden; }
+.is-live .cam-im video { visibility: visible; }
+.is-me .cam-im video, .cam-look video { transform: scaleX(-1); }          /* comme dans un miroir */
+button.cam-tile:hover .cam-im { box-shadow: 0 0 0 2px var(--cream-3); }
+.is-wait .cam-face { opacity: .55; }
+.cam-name { display: block; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--f-xs); line-height: 1.4; color: var(--cream-2); }
+/* La fenêtre : ce que l'on montre, puis mon image seule */
+.cam-p { margin-bottom: 10px; line-height: 1.5; text-wrap: pretty; color: var(--ink-2); }
+.cam-look { display: grid; place-items: center; width: 100%; max-width: 320px; aspect-ratio: 4 / 3; margin: 12px auto 14px; border-radius: var(--r); overflow: hidden; background: var(--teal-900); color: var(--cream-2); }
+.cam-look video { width: 100%; height: 100%; object-fit: cover; }
+.cam-look p { padding: 0 24px; line-height: 1.45; text-align: center; text-wrap: balance; }
 
 .members { list-style: none; display: flex; flex-direction: column; margin: 0 -8px; }
 .member { display: flex; align-items: center; gap: 8px; padding: 2px 8px 2px 0; border-radius: var(--r); }
@@ -1447,6 +1496,10 @@ html.kb .sl-dial { width: auto; height: auto; }
 html.kb .sl-dial .df-num { position: static; flex-direction: row; align-items: baseline; gap: 5px; }
 html.kb .sl-dial .df-num b { font-size: var(--f-lg); }
 html.kb .sl-title { order: -1; font-size: var(--f); }
+html.kb .tk-cams:not(.is-on), html.kb .tk-cams :is(.cam-grid, .cam-say, .df-link) { display: none; }          /* reste de quoi la couper */
+html.kb .tk-cams { gap: 6px; padding: 0 16px 6px; }
+.cam-lit { display: none; font-size: var(--f-sm); }
+html.kb .cam-lit { display: inline; }
 .modal-wide { max-width: 590px; }
 .modal-photo { display: block; width: calc(100% + 56px); max-width: none; height: 150px; margin: -26px -28px 20px; object-fit: cover; background: var(--teal-700); }
 .modal-xl { max-width: 800px; }
@@ -1849,7 +1902,14 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
 /* À l'ordinateur, le compte s'ouvre au-dessus de l'adresse : rien ne vient se glisser sous la souris */
 @media (min-width: 900px) {
   .side-account { position: relative; }
+  html.cam-on:not(.wr-full) .sidebar { padding-bottom: calc(var(--cam-h, 0px) + 12px); }        /* le menu défile au-dessus de la bande d'images */
   .side-account .account { position: absolute; left: 0; right: 0; bottom: calc(100% + 4px); z-index: 2; padding: 6px; border: 1px solid var(--on-dark); border-radius: var(--r); background: var(--teal-800); box-shadow: 0 10px 28px rgba(6,16,16,.4); }
+}
+
+/* Fenêtre d'ordinateur peu haute : dans un salon, les six images sur un rang */
+@media (min-width: 700px) and (max-height: 800px) {
+  .tk-cams { --cam-w: 90px; }
+  .tk-cams .cam-grid { max-width: none; gap: 8px; }
 }
 
 /* ---------- Téléphone : bandeau, contenu, onglets en bas ---------- */
@@ -1989,6 +2049,19 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .df-chip { padding: 11px 8px; }
   .hall .df-chips { grid-template-columns: repeat(4, 1fr); }
   .chrono-pill { right: auto; left: 14px; bottom: calc(76px + env(safe-area-inset-bottom)); padding: 13px 17px; }
+  /* Ma caméra allumée : un bandeau en haut de l'écran, le même que dans l'éditeur (write.css). Tout commence dessous, les fenêtres
+     aussi : on sait toujours qu'elle tourne, et de quoi la couper reste sous le doigt */
+  .cam-dock { z-index: 510; top: var(--vv-top, 0px); right: 0; bottom: auto; width: auto; padding: env(safe-area-inset-top) 6px 0; border: none; }
+  .cam-bar { margin: 0; }
+  .cam-bar button { min-height: 44px; padding: 0 10px; }
+  .cam-bar .cam-fold, .cam-dock .cam-grid { display: none; }
+  html.cam-on { scroll-padding-top: var(--cam-h, 0px); }
+  html.cam-on #appScreen { padding-top: var(--cam-h, 0px); }
+  html.cam-on :is(.modal-overlay, .sidebar) { top: var(--cam-h, 0px); }
+  html.cam-on.kb .modal-overlay { top: calc(var(--vv-top, 0px) + var(--cam-h, 0px)); height: calc(var(--vv-h, 100%) - var(--cam-h, 0px)); }
+  html.cam-on body:has(.modal-overlay:not(.hidden)) #toastBox { top: calc(var(--vv-top, 0px) + var(--cam-h, 0px) + 12px); }
+  @media (max-height: 620px) { html.cam-on body:not(.signed-out) #toastBox { top: calc(var(--vv-top, 0px) + var(--cam-h, 0px) + 10px); } }
+  html.cam-on .feed-new { top: calc(var(--cam-h, 0px) + 14px); }
   .form-grid { grid-template-columns: 1fr; }
   .page-head { margin: 2px 4px 14px; }
   .page-title { font-size: 1.6rem; }
@@ -2039,6 +2112,12 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .sl-say .df-acts { grid-column: 1 / -1; flex-direction: row; margin-top: 14px; }
   .sl-say .df-acts .btn { flex: 1 1 0; width: auto; padding: 12px 10px; }
   .sl-say .df-link { grid-column: 1 / -1; justify-self: center; margin-top: 6px; padding: 6px 0; }
+  .tk-cams { --cam-w: 96px; padding: 0 16px 14px; }
+  /* Les barres du navigateur prennent leur part : un téléphone courant n'a que 660 px de haut. Deux rangs y tiennent en plus petit */
+  @media (max-height: 700px) { .tk-cams .cam-grid:is([data-n="4"], [data-n="5"], [data-n="6"]) { --cam-w: 80px; } }
+  @media (max-height: 600px) { .tk-cams { --cam-w: 80px; } }
+  .cam-line .btn { min-height: 44px; }
+  .cam-acts .df-link { padding: 12px 0; }
   .tk-r { margin-right: 12px; }
   .tk-r.own { margin-left: 44px; }
   .tk-meta button { min-height: 34px; }
