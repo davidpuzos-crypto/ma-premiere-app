@@ -73,7 +73,7 @@ import {
   parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, jokerOn, jokersInWeek, entryKind, kindTag, isPauseKind,
   isActiveDay, writtenOn, writingSeconds, ACTIVE_SECONDS, dayExpected, plusDays, rescue, elsewhereOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates, cleanDays, cleanSent, worksOn, SESSION_MIN, SESSION_MAX,
 } from './core.js';
-import { settle, partsOn, looseOn, notesByHand, notePart, fitParts, notedDays, movePages, moveSync, markFound, matchNotes, creditedLater, writtenWeek } from './core.js';
+import { settle, partsOn, looseOn, whereOn, wrotePart, notesByHand, notePart, fitParts, notedDays, movePages, moveSync, markFound, matchNotes, creditedLater, writtenWeek } from './core.js';
 import { createAgenda, fmtDuration, fmtHour, placeOf, sayPart, sayWhen } from './agenda.js';
 import { createDefis } from './defis.js';
 import { createDue, dayPace, paceShift } from './rendu.js';
@@ -105,7 +105,7 @@ import {
 import { createPromo } from './promo.js';
 
 /* Version de l'application : la même que VERSION dans sw.js et que data-app-version dans index.html */
-const APP_VERSION = '6.6.0';
+const APP_VERSION = '6.7.0';
 const APP_URL = 'https://lejournaldebord.org/';
 
 /* Garde-fou de mise à jour (son jumeau est dans index.html) : ce script et la page doivent être de la même
@@ -278,6 +278,7 @@ function defaultState() {
     activity: {},            // { 'AAAA-MM-JJ': pages écrites ce jour, coupes déduites }
     rework: {},              // { 'AAAA-MM-JJ': pages retravaillées ce jour } (mesuré à la synchro, voir prints.js)
     cuts: {},                // { 'AAAA-MM-JJ': pages coupées ce jour }
+    wrote: {},               // { 'AAAA-MM-JJ': { partie: pages écrites ce jour-là dans l'éditeur } } (pour dire où, le total est dans activity)
     time: {},                // { 'AAAA-MM-JJ': [début, fin, …] } moments d'écriture suivis en direct, en secondes depuis minuit
     journal: {},             // { 'AAAA-MM-JJ': [ { p, s, n, m, t } ] }
     trackedSince: null,
@@ -394,6 +395,13 @@ function normalizeState(d) {
     if (!isObj(d[f])) continue;
     for (const [k, v] of Object.entries(d[f])) {
       if (isDayKey(k) && Number(v) > 0) s[f][k] = Math.min(9999, Math.round(Number(v) * 100) / 100);
+    }
+  }
+  if (isObj(d.wrote)) {
+    for (const [k, at] of Object.entries(d.wrote)) {
+      if (!isDayKey(k) || !isObj(at)) continue;
+      const clean = Object.entries(at).filter(([, v]) => Number(v) > 0).map(([id, v]) => [id, Math.min(9999, Math.round(Number(v) * 100) / 100)]);
+      if (clean.length) s.wrote[k] = Object.fromEntries(clean);
     }
   }
   if (isObj(d.time)) {
@@ -603,6 +611,7 @@ function serializeState(of = state) {
     activity:       state.activity,
     rework:         state.rework,
     cuts:           state.cuts,
+    wrote:          state.wrote,
     time:           state.time,
     journal:        state.journal,
     trackedSince:   state.trackedSince,
@@ -1239,7 +1248,7 @@ async function _doFirestoreSave(replace = false) {
       const lean = { ...payload };
       if (lean.projects) lean.projects = { [_proj]: { ...lean.projects[_proj] } };
       for (const part of lean.projects ? [lean, lean.projects[_proj]] : [lean]) {
-        for (const k of ['activity', 'rework', 'cuts', 'time', 'journal', 'docFiles']) {
+        for (const k of ['activity', 'rework', 'cuts', 'wrote', 'time', 'journal', 'docFiles']) {
           if (isObj(part[k]) && !Object.keys(part[k]).length) delete part[k];
         }
       }
@@ -1949,11 +1958,11 @@ function renderPrognosis(fc) {
   }
   setText('sEndQuip', fc.total > 0 ? prognosisLine({
     status: fc.status, basis: p.basis, hasEnd: !!fc.projectedEnd, paused: !!fc.pause, margin: fc.late ? fc.slack : fc.margin, tight: fc.status === 'behind' && !fc.late,
-    daysToEnd, gainToday: fc.gainToday, velocity: fc.velocity, trend: fc.trend,
+    daysToEnd, gainToday: fc.gainToday, told: gained, velocity: fc.velocity, trend: fc.trend,
   }, today) : '');
 
   // La date vient d'avancer grâce aux pages du jour : on le montre
-  const moved = _prog.end && fc.projectedEnd && fc.projectedEnd < _prog.end && fc.gainToday > _prog.gain;
+  const moved = gained && _prog.end && fc.projectedEnd && fc.projectedEnd < _prog.end && fc.gainToday > _prog.gain;
   _prog.end = fc.projectedEnd;
   _prog.gain = fc.gainToday;
   if (moved && !calmMotion()) {
@@ -3879,6 +3888,16 @@ function fixLeaves(day) {
   const noted = new Set(partsOn(state, day).map(x => x.s));
   return leafSections().filter(l => !tracksText() || (noted.has(l.id) && leafPages(l) > leafFloor(l)));
 }
+/** Où sont allées les pages d'un jour, pour l'agenda : [{ p, title }]. p: 0, sans nombre ; title vide, on ne sait pas (ou la partie n'est plus au plan). */
+function dayParts(day) {
+  const by = new Map();
+  for (const x of whereOn(state, day)) {
+    const at = x.s ? Plan.find(state.chapters, x.s) : null;
+    const title = at ? (at.ss || at.ch).title : x.n;
+    by.set(title, tenth((by.get(title) || 0) + x.p));
+  }
+  return [...by].map(([title, p]) => ({ p, title: trunc(title, 40) })).sort((a, b) => !a.title - !b.title);
+}
 /** La partie d'où viennent sans doute les pages d'un jour : la dernière qu'on y a notée, sinon celle que vise « +1 page ». */
 function fixAim(day) {
   const open = fixLeaves(day).filter(l => leafPages(l) > 0);
@@ -3909,7 +3928,7 @@ function fixDay(day, value, leafId) {
   let said = '';
   addActivity(diff, day);
   if (leaf) {
-    notePart(state, day, leaf.id, diff);
+    wrotePart(state, day, leaf.id, Math.min(0, diff - notePart(state, day, leaf.id, diff)));
     const obj = leaf.ss || leaf.ch;
     const old = obj.writtenPages || 0;
     obj.writtenPages = Math.max(leafFloor(leaf), tenth(old + diff));
@@ -4488,9 +4507,7 @@ const agenda = createAgenda({
   fixAim: day => { const leaf = fixAim(day); return leaf ? leaf.id : ''; },
   fixParts: day => fixLeaves(day).map(l => ({ id: l.id, title: leafTitle(l), ch: l.ss ? l.ch.title : '' })),
   fixSaid, fixDay, moveDay,
-  // Les parties écrites ce jour-là, sans celles qu'une note du journal nomme déjà
-  parts: day => partsOn({ journal: { [day]: (state.journal[day] || []).filter(e => e && !e.n) } }, day)
-    .map(x => ({ p: x.p, leaf: leafById(x.s) })).filter(x => x.leaf).map(x => ({ p: x.p, title: trunc(leafTitle(x.leaf), 40) })),
+  parts: dayParts,
   deposits: () => hasDocFiles() && !hasAutoDocs() && !writerOn(),
   ui: { esc, fmt1, typo, icon, toast, openModal, workBits, sectionLabel, download: downloadBlob },
 });
@@ -8621,9 +8638,10 @@ function writerKeepPages(chId, keep) {
 }
 
 /** Le journal du jour suit l'éditeur : pages écrites (coupes déduites), retravaillées, coupées. Des écarts, positifs ou non. */
-function writerCredit(net, reworked, cut, on) {
+function writerCredit(net, reworked, cut, on, id) {
   const day = isDayKey(on) ? on : todayKey();
   if (net) addActivity(net, day);
+  wrotePart(state, day, id, net + cut);
   for (const [field, v] of [['rework', reworked], ['cuts', cut]]) {
     if (!v) continue;
     if (!state.trackedSince || day < state.trackedSince) state.trackedSince = day;

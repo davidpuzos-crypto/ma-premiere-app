@@ -2524,7 +2524,7 @@ async function begin(page, type, way) {
       await page.waitForSelector('#whatsNewModal:not(.hidden)');
       // Toutes écrites (pas de ligne vide ni de gabarit oublié), le suivi avant tout le reste, et pas un mot de la promo tant qu'elle est fermée
       const news = await page.$$eval('#whatsNewModal .wn-list li:not(.hidden)', els => els.map(e => e.textContent.trim()));
-      assert.equal(news.length, social ? 5 : 4);
+      assert.equal(news.length, social ? 6 : 5);
       assert.ok(news.every(t => t.length > 60 && !/undefined|\$\{|\{indent\}/.test(t)), news.join(' | '));
       assert.match(news[0], /^«\sModifier mon plan\s»\./);
       assert.equal(news.some(t => /salon|promo|ensemble/.test(t)), social);
@@ -6205,7 +6205,9 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(() => document.activeElement.classList.contains('wr-text')), false);
 
-    // 7. Mode concentration : la ligne qu'on écrit reste vers le milieu de l'écran
+    // 7. Mode concentration : la ligne qu'on écrit reste vers le milieu de l'écran (quitter un texte collé là où il y a déjà des pages pose sa question)
+    await edList(page);
+    await page.click('#wrOwnNo');
     await edChapter(page, 'Introduction');
     await edMenu(page, 'Mode concentration');
     await page.keyboard.press('Control+End');
@@ -12452,7 +12454,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForSelector('#wrFnTray .wr-fnbox', { state: 'detached' });
     assert.match(JSON.stringify(await edDoc(page)), /Voir Dupont, 2021/);
 
-    // 4. Une photo entre deux paragraphes : toucher sa légende et taper n'avale pas le paragraphe suivant ; elle allonge le chapitre, pas la journée
+    // 4. Une photo entre deux paragraphes : toucher sa légende et taper n'avale pas le paragraphe suivant ; la journée gagne ce que le chapitre gagne
     await edSave(page);
     await flush(page);
     const before = await docOf(page, uid);
@@ -12471,14 +12473,14 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await flush(page);
     const after = await docOf(page, uid);
     assert.ok(pagesIn(after, 'c1') >= pagesIn(before, 'c1') + 0.2, `chapitre : ${pagesIn(before, 'c1')} puis ${pagesIn(after, 'c1')} p.`);
-    near(dayOf(after), dayOf(before), 0.1, 'la photo n\'est pas une page écrite');
+    near(dayOf(after) - dayOf(before), pagesIn(after, 'c1') - pagesIn(before, 'c1'), 0.11, 'au jour comme au total');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'rien ne déborde');
 
     // 5. Une question est posée en haut du texte : tant qu'on la voit, le message passe sous elle, au-dessus des outils
     await board(page, false);
     await edChapter(page, 'Méthodologie');
     await page.tap('#viewWrite .wr-text');
-    await page.keyboard.insertText(SENT.repeat(2));
+    await edPaste(page, `<p>${SENT.repeat(2)}</p>`);
     await page.tap('#wrSave');
     await page.waitForSelector('#wrBanner.ask');
     await page.evaluate(() => { document.getElementById('wrScroll').scrollTop = 0; });
@@ -13081,6 +13083,16 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     // 2. Depuis le calendrier : un seul geste, et l'on sait avant ce qu'il fait
     await openAgenda(page, TU);
     assert.match(await plain('#agDay .ag-done'), /^1 p\. ?écrite ?Cadre théorique/, 'le jour dit où l\'on a écrit');
+    // Plusieurs parties le même jour : chacune avec ses pages, celle qui porte une note comprise
+    const other = async x => {
+      await page.evaluate(([key, v]) => window.__fbStore.remoteSet(key, { ...v, updatedAt: new Date(Date.now() + 1000).toISOString(), clientId: 'autre-appareil' }), [`users/${uid}/thesis/main`, x]);
+      await last();
+    };
+    const alone = (await last()).journal[TU];
+    await other({ activity: { [TU]: 3.2 }, wrote: { [TU]: { c1: 1.2 } }, journal: { [TU]: [...alone, { p: 1, s: 'c3', n: 'Fini le deuxième entretien.', m: 0, t: '19:00' }] } });
+    assert.match(await plain('#agDay .ag-done'), /^3,2 p\. ?écrites ?1,2 p\. · Introduction ?1 p\. · Terrain ?1 p\. · Cadre théorique ?Corriger$/);
+    await still(page, 'agenda-plusieurs-parties.png');
+    await other({ activity: { [TU]: 1 }, wrote: { [TU]: { c1: 0 } }, journal: { [TU]: alone } });
     await page.tap('#agDay [data-ag="form"][data-v="pages"]');
     assert.equal(await page.$eval('#agPart', s => s.selectedOptions[0].textContent), 'Cadre théorique');
     await page.fill('#agPages', '2');
@@ -15098,12 +15110,14 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     // 2. Vers un chapitre qui a des pages notées et un texte dont on n'a encore rien dit : la question d'abord, le passage ensuite
     await mvText(page, uid, 'c4');
     await page.click('#viewWrite .wr-text');
-    await page.keyboard.insertText(mvSay('La discussion', 12));
+    await edPaste(page, `<p>${mvSay('La discussion', 12)}</p>`);
     await edSave(page);
     await page.waitForSelector('#wrBanner button:has-text("ajouter")');
     const day2 = dayOf(await docOf(page, uid));
+    await edList(page);                                      // en partant, elle se pose une fois dans une petite fenêtre
+    await page.click('#wrOwnNo');
     await mvDo(page, 's2', 'into', 'goto:c4');
-    await page.evaluate(() => { window.setView('write'); });
+    await mvText(page, uid, 'c4');
     await page.waitForSelector('#wrBanner button:has-text("ajouter")');
     await page.waitForTimeout(2500);
     assert.deepEqual(await mvMoves(page, uid), ['s2<c2'], 'le passage attend la réponse');

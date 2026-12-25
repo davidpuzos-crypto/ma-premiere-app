@@ -120,7 +120,7 @@ const KIND_LABEL = { save: 'Enregistré par vous', auto: 'Automatique', open: '�
  *   saveConf(), today() → 'AAAA-MM-JJ', day() → { done, goal } pages du jour, linked() → nom du document suivi ou '',
  *   openDoc() : la fenêtre du document suivi (Word, Google Docs…),
  *   pages(chId, parts, total) : les pages du plan viennent du texte ; keepPages(chId, keep) : ce qui était noté avant
- *   reste acquis et le texte s'y ajoute (ou non) ; credit(net, rework, cut) : journal du jour ; time(a, b) : un moment
+ *   reste acquis et le texte s'y ajoute (ou non) ; credit(net, rework, cut, jour, partie) : journal du jour ; time(a, b) : un moment
  *   d'écriture ; addChapter(title, id?, en tête ?) → id ; renameChapter(id, title) ; renameSub(id, title) ;
  *   titlesMet(ids), orderMet(chId) : le texte a suivi les titres, ou l'ordre, du plan ; online() ;
  *   planOpen() : la fenêtre du plan est ouverte ; settled() : enregistre le plan tout de suite ; fresh() → true quand
@@ -212,8 +212,10 @@ export function createWriter(host) {
   const owned = ch => tracked(ch.id);
   const undecided = id => conf().own[id] !== true && conf().own[id] !== false;     // compter ce chapitre d'après son texte : pas encore décidé
   let typed = true;           // le texte ouvert a été tapé ici aujourd'hui (ou il est encore vide)
+  /** Les textes sont gardés sur un autre appareil : les pages que le plan donne à un chapitre viennent peut-être d'un texte de là-bas. */
+  const faraway = () => conf().store === 'device' && !!conf().dev && conf().dev !== host.dev;
   /** Ce texte a été tapé ici aujourd'hui : il n'y avait rien ce matin, et moins de la moitié vient d'un collage. */
-  const typedHere = rec => !filled(rec) || (!!rec.base && rec.base.d === host.today() && rec.base.pg <= 0.02 && (rec.base.got || 0) * 2 < rec.w);
+  const typedHere = rec => !faraway() && (!filled(rec) || (!!rec.base && rec.base.d === host.today() && rec.base.pg <= 0.02 && (rec.base.got || 0) * 2 < rec.w));
   /** Ce qu'on écrit dans l'éditeur compte, ou va compter dès qu'on y écrira. */
   const counting = () => tracking() || (conf().on === null && !host.linked());
   /** Autant de pages dans ce texte qu'au plan, à peu de chose près : c'est le même chapitre, il n'y a rien à demander ni à ajouter. */
@@ -788,7 +790,7 @@ export function createWriter(host) {
     const want = { a: Number.isFinite(base.pg) ? m.pages - base.pg : (m.words - base.w) / k, r: reworked / k, c: cut / k };
     const delta = { a: r2(want.a - base.a), r: r2(want.r - base.r), c: r2(want.c - base.c) };
     if (!delta.a && !delta.r && !delta.c) return;
-    host.credit(delta.a, delta.r, delta.c, base.d);
+    host.credit(delta.a, delta.r, delta.c, base.d, rec.ch);
     await texts.patch(rec.ch, { base: { ...base, a: r2(base.a + delta.a), r: r2(base.r + delta.r), c: r2(base.c + delta.c) } });
   }
 
@@ -918,7 +920,7 @@ export function createWriter(host) {
     const rec = await texts.load(ch.id);
     const b = rec && rec.base;
     if (b && (b.a || b.r || b.c)) {
-      host.credit(-b.a, -b.r, -b.c, b.d);
+      host.credit(-b.a, -b.r, -b.c, b.d, ch.id);
       await texts.patch(ch.id, { base: { ...b, a: 0, r: 0, c: 0 } });
     }
     host.pages(ch.id, new Map(held(ch).map(x => [x.id, 0])), 0, true);
@@ -1380,7 +1382,7 @@ export function createWriter(host) {
         <button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('order', false)">Laisser le texte ainsi</button></div>`;
     } else if (coming().length) {
       html = lateText(coming());
-    } else if (c.store === 'device' && c.dev && c.dev !== host.dev && !(lastM && !lastM.empty)) {
+    } else if (faraway() && !(lastM && !lastM.empty)) {
       html = '<p><strong>Vos textes sont gardés sur un autre appareil.</strong> Ce que vous écrivez ici restera sur celui-ci. Pour les retrouver partout, choisissez «&nbsp;Dans mon compte&nbsp;» sur la page «&nbsp;Mes textes&nbsp;» de l\'appareil qui les contient.</p>';
     } else if (texts.volatile) {
       html = '<p><strong>Ce navigateur ne peut rien garder sur l\'appareil</strong> (navigation privée, peut-être). Exportez votre texte avant de fermer la page.</p>';
@@ -1612,7 +1614,7 @@ export function createWriter(host) {
   async function followAll() {
     if (astray && !strays(await texts.all()).length) astray = false;
     if (!moves().length && !astray) return 0;
-    if (conf().store === 'device' && conf().dev && conf().dev !== host.dev) return 600000;         // les textes sont sur un autre appareil : c'est lui qui s'en charge
+    if (faraway()) return 600000;         // les textes sont sur un autre appareil : c'est lui qui s'en charge
     if (host.planOpen()) return 2000;
     const can = host.online() ? await host.fresh() : false;
     if (can === 'busy') return 3000;
@@ -2267,7 +2269,7 @@ export function createWriter(host) {
       const was = await texts.load(ch.id);
       const b = kind === 'restore' && was ? await ensureBase(was) : null;
       same = !!b && at > 0 && daysAgo(at) < 1 && at >= (b.t || 0);
-      if (b && !same && tracked(ch.id) && (b.a || b.r || b.c)) host.credit(-b.a, -b.r, -b.c, b.d);
+      if (b && !same && tracked(ch.id) && (b.a || b.r || b.c)) host.credit(-b.a, -b.r, -b.c, b.d, ch.id);
       setDoc(typeof json === 'function' ? await json() : json);
       dirty = false; pending = same; drift = [];
       const doc = measureNow();

@@ -465,6 +465,40 @@ export function notesByHand(state, today) {
   return hand.length * 2 > days.length;
 }
 
+/** Des pages écrites (ou retirées) ce jour-là dans une partie dont le texte est dans l'éditeur. Zéro plutôt qu'effacer : l'enregistrement se fait en fusion. */
+export function wrotePart(state, k, id, d) {
+  if (!d || !id) return;
+  const at = state.wrote[k] || (state.wrote[k] = {});
+  at[id] = Math.max(0, hundredth((at[id] || 0) + d));
+}
+
+/**
+ * Où sont allées les pages d'un jour : [{ s, n, p }], la partie la plus servie d'abord, au dixième. s : une partie notée à la main ou
+ * écrite dans l'éditeur ; n : le nom de celle qu'un document a fait grandir (l'historique des synchros le dit) ; ni l'un ni l'autre :
+ * on ne sait pas. Leur somme est le total du jour, tel qu'il s'affiche. Quand les comptes ne tombent pas juste (un jour corrigé
+ * depuis, un document qui a gagné ici et perdu là), les parties viennent sans nombre (p: 0).
+ */
+export function whereOn(state, k) {
+  const total = Math.round(Math.max(0, writtenOn(state, k)) * 10);          // en dixièmes de page
+  if (!total) return [];
+  const by = new Map(partsOn(state, k).map(x => [x.s, x.p]));
+  for (const [s, p] of Object.entries((state.wrote && state.wrote[k]) || {})) by.set(s, (by.get(s) || 0) + p);
+  const out = [...by].filter(([, p]) => p > 0).map(([s, p]) => ({ s, n: '', p }));
+  const rest = () => total / 10 - out.reduce((n, x) => n + x.p, 0);
+  if (rest() >= 0.15) {
+    const read = new Map();
+    for (const e of state.syncLog || []) if (e.d === k && e.a > 0) for (const c of e.c || []) if (c.d > 0) read.set(c.n, (read.get(c.n) || 0) + c.d);
+    if (read.size > 1) for (const [n, p] of read) out.push({ s: '', n, p });
+    else out.push({ s: '', n: [...read.keys()].join(''), p: rest() });
+  }
+  const known = x => (x.s || x.n ? 1 : 0);
+  out.sort((x, y) => known(y) - known(x) || y.p - x.p);
+  if (Math.abs(rest()) > 0.3) return out.filter(known).map(x => ({ ...x, p: 0 }));
+  const cut = out.map(x => Math.round(x.p * 10));
+  cut[0] += total - cut.reduce((n, x) => n + x, 0);
+  return out.map((x, i) => ({ ...x, p: cut[i] / 10 })).filter(x => x.p > 0);
+}
+
 /** Pages de ce jour dont la partie n'est pas connue : notées avant la 6.5, ou venues d'un texte. */
 export function looseOn(state, k) {
   return Math.max(0, hundredth(writtenOn(state, k) - partsOn(state, k).reduce((n, x) => n + x.p, 0)));
@@ -655,6 +689,7 @@ export function movePages(state, from, to) {
     state.journal[to] = there;
     state.journal[from] = list.map(e => (isNoted(e) ? seenAtMost({ ...e, p: 0 }) : e)).filter(e => e && (e.p > 0 || e.n || entryKind(e)));
   }
+  for (const [id, p] of Object.entries((state.wrote && state.wrote[from]) || {})) { wrotePart(state, to, id, p); wrotePart(state, from, id, -p); }
   return moved;
 }
 

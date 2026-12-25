@@ -4016,6 +4016,31 @@ console.log('methodes.js : méthodes d\'écriture OK');
     const old = { ...fresh(), activity: { [MO]: 1, [TU]: 2 } };   // des jours d'avant la 6.5 : ni partie, ni temps
     assert.equal(C.notesByHand(old, TH), true);
   }
+  // Où sont allées les pages d'un jour : à la main, dans l'éditeur, dans un document ; la somme est le total affiché
+  {
+    const w = { ...fresh(), wrote: {}, syncLog: [] };
+    const where = k => C.whereOn(w, k).map(x => [x.s || x.n || '?', x.p]);
+    assert.deepEqual(where(MO), []);
+    add(w, MO, 'a', 1);
+    assert.deepEqual(where(MO), [['a', 1]]);
+    w.activity[MO] = 3.17;
+    C.wrotePart(w, MO, 'b', 2.17);
+    assert.deepEqual(where(MO), [['b', 2.2], ['a', 1]]);
+    w.activity[MO] = 4.4;
+    assert.deepEqual(where(MO), [['b', 2.2], ['a', 1], ['?', 1.2]], 'ce dont on ne sait rien vient en dernier');
+    w.syncLog = [{ d: MO, a: 1.23, c: [{ n: 'Terrain', d: 0.9 }, { n: 'Analyse', d: 0.4 }, { n: 'Annexes', d: -2 }] }, { d: TU, a: 9, c: [{ n: 'Autre jour', d: 9 }] }];
+    assert.deepEqual(where(MO), [['b', 2.1], ['a', 1], ['Terrain', 0.9], ['Analyse', 0.4]], 'un écart d\'arrondi va à la première');
+    w.syncLog[0].c = [{ n: 'Terrain', d: 3 }];
+    assert.deepEqual(where(MO), [['b', 2.2], ['Terrain', 1.2], ['a', 1]], 'une seule partie a grandi : le reste est à elle');
+    w.activity[MO] = 2;
+    assert.deepEqual(where(MO).map(x => x[1]), [0, 0], 'jour corrigé depuis : les noms, sans nombres qui se contredisent');
+    // Un jour déplacé emporte ce que l'on sait de ses parties
+    w.activity = { [TU]: 1.5 }; w.wrote = { [TU]: { b: 1.5 } }; w.journal = {}; w.syncLog = [];
+    assert.equal(C.movePages(w, TU, MO), true);
+    assert.deepEqual([where(MO), where(TU), w.wrote[TU]], [[['b', 1.5]], [], { b: 0 }]);
+    C.wrotePart(w, MO, 'b', -9);
+    assert.equal(w.wrote[MO].b, 0);
+  }
   // On ne retire pas plus que ce qui a été noté pour cette partie, et une saisie vidée s'en va
   assert.equal(C.notePart(s, MO, 'b', -2.5), -1);
   assert.deepEqual(s.journal[MO].map(e => [e.s, e.p]), [['a', 3]]);
