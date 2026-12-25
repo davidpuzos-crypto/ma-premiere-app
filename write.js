@@ -1714,6 +1714,14 @@ export function createWriter(host) {
         ${there >= 0 && why !== 'tab' ? `<div class="wr-banner-a"><button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('open', ${there})">Ouvrir «&nbsp;${esc(short(from))}&nbsp;»</button></div>` : ''}`;
   }
 
+  /** Une version enregistrée d'un texte, ou null. Ses titres sont reconnus même si elle date d'avant qu'il ait rencontré le plan : ceux des parties qu'il a, et de celles qui en sont parties. */
+  async function versionOf(ch, id) {
+    const doc = await texts.version(ch, id).catch(() => null);
+    const { mv } = (doc && await texts.load(ch)) || {};
+    const left = Object.keys(mv || {}).filter(x => mv[x].slice(1).includes(ch)).map(x => Plan.find(host.chapters(), x)).filter(Boolean).map(at => at.ss || at.ch);
+    const here = Plan.partsIn(host.chapters(), moves(), ch);
+    return doc && Passages.marked(doc, [...here, ...left.filter(p => !here.some(q => q.id === p.id))]);
+  }
   /**
    * Une version d'avant du texte ouvert, dans le plan d'aujourd'hui : un passage que le plan a mis ailleurs depuis y reste, sans
    * copie ici ; un passage qu'il a amené ici depuis, ou qui doit encore en partir, est gardé.
@@ -1787,7 +1795,7 @@ export function createWriter(host) {
     const list = [];
     for (const x of new Set([...ids, ...host.chapters().map(c => c.id)])) for (const v of await texts.versions(x)) if (v.t >= t || ids.includes(x)) list.push({ from: x, v });
     for (const { from, v } of list.sort((a, b) => b.v.t - a.v.t).slice(0, 40)) {
-      const doc = await texts.version(from, v.id).catch(() => null);
+      const doc = await versionOf(from, v.id);
       const said = doc && Passages.says(host.chapters(), doc, from, id);
       if (said) return { from, doc };
       if (said === false && v.t < t) return null;                  // déjà vide quand il est parti
@@ -2086,7 +2094,7 @@ export function createWriter(host) {
   async function openVersion(id) {
     if (!/^[a-z0-9]{6,24}$/.test(id)) return;
     const { ch } = ver;
-    const doc = await texts.version(ch, id).catch(() => null);
+    const doc = await versionOf(ch, id);
     if (!doc) { toast('Cette version n\'est pas disponible sur cet appareil pour l\'instant.', 'warn'); return; }
     const rec = await texts.load(ch);
     const v = (await texts.versions(ch)).find(x => x.id === id);

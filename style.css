@@ -203,7 +203,9 @@ select.form-control, .docx-settings select, .dx-map select, .wr-style {
 .when-acts { display: grid; gap: 8px; }
 .when-acts .btn { min-height: 48px; line-height: 1.3; white-space: normal; }
 .when-acts small { display: block; margin-top: 1px; font-size: var(--f-sm); font-weight: 400; color: var(--ink-3); }
-.total-input { max-width: 140px; font-size: 1.3rem; font-weight: 600; }
+.total-input { max-width: 150px; font-size: 1.3rem; font-weight: 600; }
+.total-row { display: flex; gap: 8px; }
+.total-row select { width: auto; }
 .ag-pages { max-width: 120px; margin-bottom: 12px; }
 .ag-date { max-width: 190px; }
 .ag-other { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line-2); font-size: var(--f-sm); }
@@ -388,7 +390,6 @@ body.empty-plan #viewThese .board { grid-template-columns: minmax(0, 1fr); max-w
 .grade { font-family: var(--serif); font-style: italic; font-size: 1.02rem; color: var(--saf-200); }
 .level-next { color: var(--cream-3); }
 .level-gain { font-weight: 600; color: var(--saf-300); }
-.level-txt:has(.level-gain:not(:empty)) .level-next { display: none; }   /* ce que la journée a fait gagner passe devant le grade suivant */
 
 /* Trois faits dans la même forme : un nom, une valeur, une précision */
 .hero-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); gap: 16px 28px; margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--on-dark); font-size: var(--f-sm); line-height: 1.45; color: var(--cream-2); }
@@ -404,7 +405,6 @@ body.empty-plan #viewThese .board { grid-template-columns: minmax(0, 1fr); max-w
 .fact > .prog-date.is-hypo { color: var(--cream-2); }
 .prog-date.bump { animation: bump 1s var(--ease); }
 @keyframes bump { 30% { color: var(--cream); } }
-.dl-soon { display: block; }
 .dl-verdict.warn, .dl-verdict.late { color: var(--saf-300); font-weight: 600; }
 .dl-set input { display: block; width: min(100%, 210px); margin: 5px 0 6px; padding: 8px 10px; border: 1px solid transparent; border-radius: 7px; background: var(--cream); color: var(--ink); font-size: 1rem; font-weight: 400; letter-spacing: 0; }
 .dl-set input:focus, .dl-set select:focus { outline: 2px solid var(--saf-400); outline-offset: 1px; }
@@ -792,7 +792,11 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .ways .ob-path { padding: 14px 16px; }
 .ways .ob-path span { color: var(--ink-2); }
 .ob-total { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 18px; color: var(--ink-2); }
-.ob-total input { width: 84px; padding: 7px 8px; text-align: center; border: 1px solid var(--line-2); border-radius: 7px; background: var(--card); }
+.ob-total > span { display: flex; gap: 6px; }
+.ob-total input, .ob-total select { padding: 7px 8px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--card); color: var(--ink); }
+.ob-total input { width: 92px; text-align: center; }
+.ob-total .form-hint { flex-basis: 100%; margin: 0; }
+.ob-total .form-hint:empty { display: none; }
 .empty-state p.ob-indent { display: flex; align-items: center; gap: 6px 12px; max-width: none; margin: 8px 0 20px; }
 .ob-indent .btn { flex: none; }
 .ob-indent .form-hint { margin: 0; }
@@ -826,6 +830,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 ============================================================ */
 .today-val { font-size: var(--f-md); line-height: 1.2; color: var(--ink-3); }
 .today-val b { font-size: 2.1rem; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: proportional-nums; color: var(--ink); }
+.today-val.said b { font-size: 1.4rem; letter-spacing: -.01em; }        /* « Jour de repos », « En pause » : des mots, pas un nombre */
 .today-val.done b { color: var(--green); }
 .today-meter { margin-top: 9px; }
 .today-val.done + .today-meter { background: var(--green-bg); }
@@ -1055,8 +1060,9 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .df-day.free .df-o { width: 8px; height: 8px; margin: 13px 0; }
 .df-day.part .df-o { background: radial-gradient(closest-side, var(--card) 76%, transparent 78%), conic-gradient(var(--saf-400) var(--p, 0%), var(--meter-track) 0); }
 .df-day.won .df-o { background: var(--saf-400); color: var(--ink); }
-.df-day.won .df-o .ic { stroke-width: 2.8; }
-.df-day.today:not(.won, .part) .df-o { box-shadow: inset 0 0 0 1.5px var(--ink); }
+.df-day.did .df-o { background: var(--saf-200); color: var(--ink); }
+.df-day:is(.won, .did) .df-o .ic { stroke-width: 2.8; }
+.df-day.today:not(.won, .did, .part) .df-o { box-shadow: inset 0 0 0 1.5px var(--ink); }
 .df-day:hover .df-l { color: var(--ink); }
 .df-week .card-sub { display: inline-flex; align-items: center; gap: 5px; }
 .df-week .card-sub .ic { color: var(--saf-600); }
@@ -1912,7 +1918,6 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .fact > .fact-a { grid-area: 1 / 3; }
   .fact > .fact-s { grid-area: 2 / 2 / 3 / -1; text-wrap: wrap; }
   .dl-set input { margin-top: 0; }
-  .gain-day { display: none; }
   .pc-plot { max-width: none; }
 
   .today-strip { display: block; }
@@ -2084,7 +2089,7 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   /* Champs de saisie : 16 px au moins, sinon l'iPhone agrandit toute la page au moment d'écrire */
   .form-control, .cal-alarm .form-control, .cal-inline.form-control, .gdoc-row .form-control,
   .add-row .add-input, .add-row.sub .add-input, .pages-ctl .pages-input, .pages-ctl .target-input, .dl-set input, .subsection .title-box > .editable, .subsection .title-box::after,
-  .docx-settings input, .docx-settings select, .dx-map select, .ob-total input, .dl-set select { font-size: 16px; }
+  .docx-settings input, .docx-settings select, .dx-map select, .ob-total input, .ob-total select, .dl-set select { font-size: 16px; }
   .bingo-cell { min-height: 88px; padding: 10px 6px; font-size: var(--f-sm); line-height: 1.25; }
 
   .onboarding p.ob-lead { margin-bottom: 14px; }
