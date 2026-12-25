@@ -69,8 +69,11 @@ function shiftClock(days) {
     static now() { return Real.now() + off; }
   };
   if (typeof File === 'undefined' || typeof window === 'undefined') return;
+  // Un fichier déposé porte la vraie date du disque ; celui qu'un essai fabrique porte déjà la date voulue
+  const given = new WeakSet();
   const saved = Object.getOwnPropertyDescriptor(File.prototype, 'lastModified');
-  Object.defineProperty(File.prototype, 'lastModified', { ...saved, get() { return saved.get.call(this) + off; } });
+  Object.defineProperty(File.prototype, 'lastModified', { ...saved, get() { return saved.get.call(this) + (given.has(this) ? 0 : off); } });
+  globalThis.File = new Proxy(File, { construct(T, a) { const f = new T(...a); if (a[2] && a[2].lastModified !== undefined) given.add(f); return f; } });
 }
 if (LATER) shiftClock(LATER);
 
@@ -4800,7 +4803,7 @@ async function begin(page, type, way) {
     await toastSeen(page, new RegExp(`^C'est noté\\s: ${f1(64 / n)}\\spages? par jour d'écriture\\.`));
     // Le même chiffre partout : le bandeau, la carte du jour
     assert.equal(await plain(page, '#paceFact'), says(64, n).replace(/ 64 pages à écrire.*$/, ''));
-    assert.equal(await todayVal(page), `0 page sur ${f1(64 / n)}`);
+    assert.equal(await todayVal(page), daysTo(TODAY, week, [plus], [minus]) ? `0 page sur ${f1(64 / n)}` : 'Jour de repos');
     assert.equal(await page.locator('#dbDeadline .dl-verdict').count(), 0, 'le premier jour, personne n\'est en retard');
     await flush(page);
     const d = await docOf(page, uid);
@@ -4872,7 +4875,7 @@ async function begin(page, type, way) {
   await test('Rappel de synchro : discret, au bout d\'une semaine, seulement pour qui dépose son document', async () => {
     const mk = async (uid, days, extra = {}) => {
       const doc = clone(V1_DOC);
-      Object.assign(doc, { version: 2, trackedSince: addDays(TODAY, -40), activity: { [addDays(TODAY, -days)]: 2 },
+      Object.assign(doc, { version: 2, trackedSince: addDays(TODAY, -40), activity: { [addDays(TODAY, -days)]: 2 }, writingDays: [0, 1, 2, 3, 4, 5, 6],
         docFiles: days === null ? {} : { these: { name: 'these.docx', at: addDays(TODAY, -days), inclWords: 4000, wpp: 380, scope: '' } } }, extra);
       const r = await newPage(browser, { user: { uid, email: `${uid}@example.com` }, store: { [`users/${uid}/thesis/main`]: doc } });
       await r.page.goto(BASE);
@@ -15344,6 +15347,29 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.match(await todayVal(page), /^0 page sur /);
     assert.deepEqual(page._errors, []);
     await ctx.close();
+  });
+
+  await test('Arriver un samedi : la page du jour attend déjà, « Jour de repos » ne se dit qu\'à qui a commencé', async () => {
+    const sat = '2026-12-19';
+    const open = (uid, more = {}) => dfOpen(browser, uid, { at: `${sat}T10:00:00+01:00`, plan: dfPlan({ trackedSince: sat, deadline: null, ...more }) });
+    // Du lundi au vendredi : c'est nous qui le supposons, personne n'a encore choisi ses jours
+    const a = await open('u_samedi');
+    assert.equal(await todayVal(a.page), '0 page sur 1');
+    await openAgenda(a.page, sat);
+    assert.match(await a.text('#agDay'), /Une page à écrire\./, 'l\'agenda dit la même chose');
+    assert.doesNotMatch(await a.text('#agDay'), /repos/);
+    await a.page.click('.side-views [data-view="these"]');
+    await a.page.click('#tdPrimary');
+    assert.equal(await todayVal(a.page), '1 page sur 1', 'la première page atteint l\'objectif du jour, samedi ou pas');
+    assert.deepEqual(a.page._errors, []);
+    await a.ctx.close();
+    // Des jours choisis, une date de rendu calculée sur eux, ou des pages déjà écrites : le samedi est bien un jour de repos
+    for (const [uid, more] of Object.entries({ u_samedi2: { writingDays: [2, 4] }, u_samedi3: { deadline: '2027-09-30' }, u_samedi4: { trackedSince: '2026-12-10', activity: { '2026-12-17': 1 } } })) {
+      const b = await open(uid, more);
+      assert.equal(await todayVal(b.page), 'Jour de repos', uid);
+      assert.equal(await said(b.page, 'tdStreakSub'), 'de suite', 'un jour de repos, il n\'y a rien à prolonger');
+      await b.ctx.close();
+    }
   });
 
   await test('Premiers mots : la première page saluée, les bons mots dès l\'ouverture, l\'image et le bingo d\'un rapport', async () => {

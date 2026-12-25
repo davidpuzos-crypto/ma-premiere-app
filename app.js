@@ -105,7 +105,7 @@ import {
 import { createPromo } from './promo.js';
 
 /* Version de l'application : la même que VERSION dans sw.js et que data-app-version dans index.html */
-const APP_VERSION = '6.5.0';
+const APP_VERSION = '6.6.0';
 const APP_URL = 'https://lejournaldebord.org/';
 
 /* Garde-fou de mise à jour (son jumeau est dans index.html) : ce script et la page doivent être de la même
@@ -2308,7 +2308,16 @@ function openPromoLine() {
 /** Objectif tenu ? On compare ce qui se lit à l'écran : 0,46 page s'affiche « 0,5 », et « 0,5 sur 0,5 » est un objectif atteint. */
 const goalMet = (done, goal) => done > 0 && Math.round(done * 10) >= Math.round(goal * 10);
 /** L'objectif du jour, en pages : le même nombre sur la carte, dans l'éditeur et pendant une séance en direct ; 0 un jour de repos, ou quand tout est écrit. */
-const dayGoal = () => (_lastForecast && !allWritten() && worksOn(state, todayKey()) ? _lastForecast.dailyGoal : 0);
+const dayGoal = () => (_lastForecast && !allWritten() && !restsOn(todayKey()) ? _lastForecast.dailyGoal : 0);
+/**
+ * Jour de repos, ou pause. Jamais pour qui n'a encore rien écrit : du lundi au vendredi, c'est nous qui le supposons, et
+ * la personne qui s'inscrit un samedi est là pour commencer.
+ */
+function restsOn(today) {
+  if (worksOn(state, today)) return false;
+  const ours = !state.deadline && String(state.writingDays) === String(defaultState().writingDays) && !pauseOn(state.pauses, today);
+  return !(ours && !lastWork(addDays(today, -1)));
+}
 
 /** Les chiffres du jour : la jauge, la phrase, la série, la semaine. Redessinés seuls pendant une séance en direct. */
 function renderTodayFigures(fc) {
@@ -2322,7 +2331,7 @@ function renderTodayFigures(fc) {
   const ct    = cutOn(state, today);
   const goal  = fc.dailyGoal;
   const over  = allWritten();
-  const off   = !over && !worksOn(state, today);        // jour de repos, ou pause : rien n'est demandé, rien ne se compte « sur » quelque chose
+  const off   = !over && restsOn(today);                // jour de repos, ou pause : rien n'est demandé, rien ne se compte « sur » quelque chose
   const pause = off ? pauseOn(state.pauses, today) : null;      // un jour coché au milieu d'une pause : on y écrit
   const joker = !over && !off && jokerOn(state, today);
   const none  = !(done >= 0.05);
@@ -2417,7 +2426,7 @@ function nextWriting(today) {
 function todaySaid() {
   const today = todayKey();
   if (allWritten()) return 'Place à la relecture.';
-  if (worksOn(state, today)) return `${capFirst(sayPart(dayGoal()))} à écrire.`;
+  if (!restsOn(today)) return `${capFirst(sayPart(dayGoal()))} à écrire.`;
   const next = nextWriting(today);
   return `Jour de repos.${next ? ` On reprend ${next}.` : ''}`;
 }
