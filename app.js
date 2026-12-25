@@ -97,7 +97,7 @@ import {
   milestoneLine, streakLine, ghostLines, prognosisLine, isoWeek, bingoGrid, bingoScore, bingoTitle,
   setWorkType, setMoment, stageOf, stageNow, STAGES,
 } from './humour.js';
-import { WORK_TYPES, workOf, wordsFor, kindLabel, kindChoices, pauseLabel, pauseChoices, PLAN_TEMPLATES, templatesFor, likelyTotal, likelyChapter } from './work.js';
+import { WORK_TYPES, workOf, wordsFor, kindLabel, kindChoices, pauseLabel, pauseChoices, PLAN_TEMPLATES, templatesFor, likelyTotal, likelyChapter, UNITS, perPage } from './work.js';
 import {
   plantSVG, plantImgHTML, plantCaption, spiderSVG, shelfBooksHTML, updateBook, shareShelfHTML,
   weekDaysHTML, paceBarsHTML, initials,
@@ -195,7 +195,7 @@ const WORK_KEY = 'jdb_work';
 /** Je rédige… : choisi au démarrage (ou dans « Réglages »). */
 function setWork(t) {
   if (!WORK_TYPES.includes(t) || !requireReady()) return;
-  if (state.workType !== t) _obTotal = 0;                  // cent pages pour un mémoire ne disent rien d'une thèse
+  if (state.workType !== t) forgetObTotal();               // cent pages pour un mémoire ne disent rien d'une thèse
   state.workType = t;
   const first = planBlank();
   if (first) state.chapters = [];        // le texte ouvert d'office, vide, renaîtra avec le nom qui convient
@@ -678,7 +678,7 @@ function resetProject() {
   _shelfShown = false;
   _lastForecast = null;
   _start = '';
-  _obTotal = 0;
+  forgetObTotal();
   _obPlan = '';
   const typing = document.getElementById('planText');
   if (typing) typing.value = '';
@@ -2840,8 +2840,10 @@ function startHTML() {
       </div>`;
   // 1. Ce qu'on écrit
   if (!state.workType || _start === 'work') return page('Qu\'écrivez-vous&nbsp;?', promo.salon.pending() ? 'Une question, et le salon d\'écriture s\'ouvre.' : 'Deux questions, et c\'est prêt.', workTiles());
-  const total = `<label class="ob-total">Combien de pages en tout, à peu près&nbsp;? <span class="opt">(facultatif)</span>
-          <input type="number" id="obTotal" min="1" inputmode="numeric" placeholder="${_start === 'model' ? '' : likelyTotal(state.workType)}" value="${_obTotal || ''}" oninput="keepObTotal(this.value)"></label>`;
+  const total = `<div class="ob-total"><label for="obTotal">Quelle longueur en tout, à peu près&nbsp;? <span class="opt">(facultatif)</span></label>
+          <span><input type="number" id="obTotal" min="1" inputmode="numeric" placeholder="${_start === 'model' || _obTyped.unit !== 'pages' ? '' : likelyTotal(state.workType)}" value="${_obTyped.n || ''}" oninput="keepObTotal()" aria-describedby="obSays">
+          <select id="obUnit" aria-label="En pages, en mots ou en signes" onchange="keepObTotal()">${unitOptions(_obTyped.unit)}</select></span>
+          <span class="form-hint" id="obSays">${unitSays(_obTyped.n, _obTyped.unit)}</span></div>`;
   const models = templatesFor(state.workType);
   // 2 bis. Son plan, collé ou tapé
   if (_start === 'plan') return page('Votre plan', 'Collez-le ou tapez-le, une ligne par chapitre.', `
@@ -3236,12 +3238,30 @@ function planToChapters(plan, total) {
   return chapters;
 }
 
-/** « Combien de pages en tout » : la réponse vaut pour le plan tapé comme pour les modèles, qui la suivent. */
-let _obTotal = 0;
+/** Les mots d'une page de son document, quand il est suivi : « 40 000 mots » donne alors ses pages à soi. */
+const ownWords = () => (Object.values(state.docFiles).filter(f => f.wpp && f.pages >= 5).sort((a, b) => b.pages - a.pages)[0] || { wpp: 0 }).wpp;
+const unitPages = (n, unit) => Math.round(n / perPage(unit, ownWords()));
+const unitOptions = on => UNITS.map(u => `<option${u === on ? ' selected' : ''}>${u}</option>`).join('');
+/** « 120 000 signes » : ce que cela fait en pages, et comment c'est compté. Rien à dire d'un nombre de pages. */
+function unitSays(n, unit) {
+  if (!(n > 0) || unit === 'pages') return '';
+  const pages = Math.max(1, unitPages(n, unit));
+  return `Environ ${fmtInt(pages)}\u00A0${plural(pages, 'page', 'pages')}, à ${fmtInt(perPage(unit, ownWords()))} ${unit} par page${unit === 'signes' ? ', espaces comprises' : ''}.`;
+}
+
+/** « Quelle longueur en tout » : la réponse vaut pour le plan tapé comme pour les modèles, qui la suivent. */
+let _obTotal = 0;                             // en pages
+let _obTyped = { n: 0, unit: 'pages' };       // telle qu'on l'a donnée
+function forgetObTotal() { _obTotal = 0; _obTyped = { n: 0, unit: 'pages' }; }
 let _obPlan = '';          // le plan en train d'être tapé au démarrage
-function keepObTotal(v) {
-  const n = parseInt(v, 10);
-  _obTotal = n > 0 && n <= 20000 ? n : 0;
+function keepObTotal() {
+  const field = document.getElementById('obTotal');
+  const n = parseInt(field.value, 10);
+  _obTyped = { n: n > 0 ? n : 0, unit: document.getElementById('obUnit').value };
+  const pages = _obTyped.n ? Math.max(1, unitPages(_obTyped.n, _obTyped.unit)) : 0;
+  _obTotal = pages <= 20000 ? pages : 0;
+  if (_obTyped.unit !== 'pages') field.placeholder = '';
+  setText('obSays', unitSays(_obTyped.n, _obTyped.unit));
   document.querySelectorAll('[data-tpl]').forEach(el => { el.innerHTML = templateSize(PLAN_TEMPLATES[Number(el.dataset.tpl)]); });
 }
 
@@ -4041,19 +4061,36 @@ function fillProjectDate() {
  * chId : l'objectif d'un chapitre découpé, partagé de même entre ses sous-parties.
  */
 let _totalFor = '';
+let _totalWas = { pages: 0, shown: '' };      // la longueur d'aujourd'hui, et comment la fenêtre l'écrit
 function askTotal(chId = '') {
   if (!requireReady() || !leafSections().length) { openProjectModal(); return; }
   const ch = chId ? findCh(chId) : null;
   _totalFor = ch ? ch.id : '';
-  setText('totalTitle', ch ? typo(`Combien de pages pour « ${trunc(ch.title, 60)} » ?`) : 'Combien de pages en tout\u00A0?');
-  setText('totalHint', ch ? 'À peu près suffit. Ses sous-parties se partagent la différence.' : 'À peu près suffit. Vos chapitres se partagent la différence.');
-  document.getElementById('totalInput').value = String(Math.round(ch ? chapterStats(ch).tP : totalPages()) || '');
+  setText('totalTitle', ch ? typo(`Quelle longueur pour « ${trunc(ch.title, 60)} » ?`) : 'Quelle longueur en tout\u00A0?');
+  const pages = Math.round(ch ? chapterStats(ch).tP : totalPages());
+  _totalWas = { pages, shown: String(pages || '') };
+  document.getElementById('totalInput').value = _totalWas.shown;
+  document.getElementById('totalUnit').innerHTML = unitOptions('pages');
+  totalSays();
   openModal('totalModal');
   document.getElementById('totalInput').select();
 }
+function totalSays() {
+  const says = unitSays(Number(document.getElementById('totalInput').value), document.getElementById('totalUnit').value);
+  setText('totalHint', `${says || 'À peu près suffit.'} ${_totalFor ? 'Ses sous-parties' : 'Vos chapitres'} se partagent la différence.`);
+}
+/** Changer d'unité convertit la longueur proposée ; un nombre qu'on vient de taper reste tel quel. */
+function convertTotal() {
+  const field = document.getElementById('totalInput');
+  if (_totalWas.pages && field.value === _totalWas.shown) {
+    field.value = _totalWas.shown = String(_totalWas.pages * perPage(document.getElementById('totalUnit').value, ownWords()));
+  }
+  totalSays();
+}
 function saveTotal() {
-  const total = Math.round(Number(String(document.getElementById('totalInput').value).replace(',', '.')));
-  if (!(total > 0) || total > 20000) { toast('Indiquez un nombre de pages.', 'warn'); return; }
+  const n = Number(String(document.getElementById('totalInput').value).replace(',', '.'));
+  const total = n > 0 ? Math.max(1, unitPages(n, document.getElementById('totalUnit').value)) : 0;
+  if (!total || total > 20000) { toast('Indiquez une longueur.', 'warn'); return; }
   closeModal('totalModal');
   const ch = _totalFor ? findCh(_totalFor) : null;
   if (_totalFor && !ch) return;
@@ -9065,7 +9102,7 @@ Object.assign(window, {
   // Fenêtres
   openModal, closeModal,
   // Page de titre
-  primaryAction, captionAction, askMonth, setMonthInline, setDeadlineInline, togglePaceHow, askTotal, saveTotal, nextQuote, liveStart,
+  primaryAction, captionAction, askMonth, setMonthInline, setDeadlineInline, togglePaceHow, askTotal, saveTotal, totalSays, convertTotal, nextQuote, liveStart,
   // Projet
   openProjectModal, saveProject, openDue,
   // Table des matières

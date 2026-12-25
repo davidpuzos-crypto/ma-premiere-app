@@ -790,10 +790,13 @@
 <!-- Objectif total : on touche le nombre dans le bandeau -->
 <div class="modal-overlay hidden" id="totalModal" role="dialog" aria-modal="true" aria-labelledby="totalTitle">
   <div class="modal modal-sheet">
-    <h2 id="totalTitle" class="cm-title">Combien de pages en tout&nbsp;?</h2>
+    <h2 id="totalTitle" class="cm-title">Quelle longueur en tout&nbsp;?</h2>
     <form onsubmit="event.preventDefault(); saveTotal()">
-      <input type="number" id="totalInput" class="form-control total-input" min="1" inputmode="numeric" aria-labelledby="totalTitle" aria-describedby="totalHint" />
-      <p class="form-hint" id="totalHint">À peu près suffit. Les objectifs de vos chapitres suivent en proportion.</p>
+      <div class="total-row">
+        <input type="number" id="totalInput" class="form-control total-input" min="1" inputmode="numeric" aria-labelledby="totalTitle" aria-describedby="totalHint" oninput="totalSays()" />
+        <select id="totalUnit" class="form-control" aria-label="En pages, en mots ou en signes" onchange="convertTotal()"></select>
+      </div>
+      <p class="form-hint" id="totalHint"></p>
       <div class="modal-actions">
         <button type="button" class="btn btn-neutral" onclick="closeModal('totalModal')">Annuler</button>
         <button type="submit" class="btn btn-primary">Enregistrer</button>

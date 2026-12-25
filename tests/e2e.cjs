@@ -13142,6 +13142,76 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     }
   });
 
+  await test('Longueur : elle se donne aussi en mots ou en signes, au départ et ensuite, et le plan la tient en pages', async () => {
+    const uid = 'u_long1';
+    const { ctx, page } = await newPage(browser, { viewport: { width: 360, height: 740 }, touch: true, user: { uid, email: 'long@example.com' }, store: {} });
+    await page.goto(BASE);
+    await page.waitForSelector('.onboarding');
+    await begin(page, 'Un mémoire', 'model');
+    // 1. Au départ : 120 000 signes, espaces comprises, font 44 pages ; dit tout de suite, et les modèles suivent
+    assert.equal(await page.textContent('#obSays'), '', 'rien à expliquer d\'un nombre de pages');
+    await page.fill('#obTotal', '120000');
+    await page.selectOption('#obUnit', 'signes');
+    assert.match(await plain(page, '#obSays'), /^Environ 44 pages, à 2 700 signes par page, espaces comprises\.$/);
+    assert.match(await page.textContent('.ob-choices small >> nth=0'), /^6 chapitres, 44\sp/);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 0);
+    await page.screenshot({ path: path.join(SHOTS, 'long-01-depart.png') });
+    await page.tap('.ob-back');
+    await page.tap('.onboarding .ob-plan');
+    assert.deepEqual(await page.$$eval('#obTotal, #obUnit', l => l.map(e => e.value)), ['120000', 'signes'], 'la réponse suit telle qu\'on l\'a donnée');
+    await page.fill('#planText', 'Introduction\nÉtat de l\'art\n   Contexte\n   Débats\nMéthode\nConclusion');
+    await page.tap('#obType >> text=Créer mon plan');
+    await page.waitForSelector('.chapter-card');
+    assert.equal(await page.textContent('#sTotal'), '44');
+
+    // 2. Ensuite : la longueur proposée se convertit quand on change d'unité, et se rend telle quelle
+    const says = () => plain(page, '#totalHint');
+    await page.tap('#sTotalBtn');
+    await page.waitForSelector('#totalModal:not(.hidden)');
+    assert.deepEqual([await page.inputValue('#totalInput'), await page.inputValue('#totalUnit'), await says()], ['44', 'pages', 'À peu près suffit. Vos chapitres se partagent la différence.']);
+    await page.selectOption('#totalUnit', 'mots');
+    assert.equal(await page.inputValue('#totalInput'), '19140');
+    await page.selectOption('#totalUnit', 'pages');
+    assert.equal(await page.inputValue('#totalInput'), '44');
+    // ... mais un nombre qu'on vient de taper reste ce qu'il est : on écrit souvent « 30 000 » avant de choisir « mots »
+    await page.fill('#totalInput', '30000');
+    await page.selectOption('#totalUnit', 'mots');
+    assert.equal(await page.inputValue('#totalInput'), '30000');
+    assert.equal(await says(), 'Environ 69 pages, à 435 mots par page. Vos chapitres se partagent la différence.');
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: path.join(SHOTS, 'long-02-fenetre.png') });
+    await page.tap('#totalModal >> text=Enregistrer');
+    await toastSeen(page, /Objectif\s: 69\spages/);
+    await flush(page);
+    assert.equal(target(await docOf(page, uid)), 69);
+
+    // 3. Un champ vide ne change rien
+    await page.tap('#sTotalBtn');
+    await page.fill('#totalInput', '');
+    await page.tap('#totalModal >> text=Enregistrer');
+    await toastSeen(page, /Indiquez une longueur/);
+    assert.equal(await page.isVisible('#totalModal'), true);
+    assert.deepEqual(page._errors, []);
+    const d = await docOf(page, uid);
+    await ctx.close();
+
+    // 4. Un document suivi dit combien de mots tiennent sur une page chez soi : la conversion s'en sert
+    d.docFiles = { these_docx: { name: 'these.docx', at: TODAY, inclWords: 9000, wpp: 300, pages: 30 } };
+    const b = await newPage(browser, { user: { uid, email: 'long@example.com' }, store: { [`users/${uid}/thesis/main`]: d } });
+    await b.page.goto(BASE);
+    await b.page.click('#ch-' + d.chapters[1].id + ' .ch-total');
+    await b.page.waitForSelector('#totalModal:not(.hidden)');
+    assert.match(await b.page.textContent('#totalTitle'), /Quelle longueur pour «\sÉtat de l'art\s»/);
+    await b.page.selectOption('#totalUnit', 'mots');
+    await b.page.fill('#totalInput', '12000');
+    assert.equal(await plain(b.page, '#totalHint'), 'Environ 40 pages, à 300 mots par page. Ses sous-parties se partagent la différence.');
+    await b.page.click('#totalModal >> text=Enregistrer');
+    await flush(b.page);
+    assert.equal((await docOf(b.page, uid)).chapters[1].subsections.reduce((t, x) => t + x.targetPages, 0), 40);
+    assert.deepEqual(b.page._errors, []);
+    await b.ctx.close();
+  });
+
   // ── Les séances : jamais annoncées sans avoir été demandées ────────
   await test('Agenda, premiers pas : rien de prévu sans qu\'on le demande, l\'heure se choisit avec le défi, l\'envoi dit ce qui part', async () => {
     const uid = 'u_df_heure';
@@ -13360,7 +13430,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
 
     // 4. L'objectif d'un chapitre découpé se touche, et se partage entre ses sous-parties
     await page.tap('#ch-c2 .ch-total');
-    assert.match(await page.textContent('#totalTitle'), /Combien de pages pour «\sÉtat de l'art\s»\s\?/);
+    assert.match(await page.textContent('#totalTitle'), /Quelle longueur pour «\sÉtat de l'art\s»\s\?/);
     assert.equal(await page.inputValue('#totalInput'), '50');
     await page.fill('#totalInput', '100');
     await page.tap('#totalModal >> text=Enregistrer');
