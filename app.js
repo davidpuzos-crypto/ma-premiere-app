@@ -9156,6 +9156,8 @@ onWider(() => { if (_loaded) scheduleJournalRender(); });
    INIT — driven by Firebase Auth state
 ============================================================ */
 let _lastUid = '';       // le compte affiché en dernier dans cet onglet
+const _early = window.__jdbEarly || {};       // ce qu'une première visite a touché sur l'accueil avant que l'application soit prête (index.html)
+_authMode = _early.tab || (lsGet('jdb_known') ? 'signin' : 'signup');       // qui vient pour la première fois (d'Instagram…) crée son compte
 onAuthStateChanged(auth, (user) => {
   if (user) {
     currentUser = user;
@@ -9172,12 +9174,13 @@ onAuthStateChanged(auth, (user) => {
     currentUser = null;
     _news.length = 0;
     state = defaultState();
-    if (_lastUid) { notePlace('', false); lsSet(WORK_KEY, ''); }      // déconnexion, compte supprimé : la personne suivante arrive sur l'accueil
-    document.getElementById('authEmail').value    = '';
-    document.getElementById('authPassword').value = '';
-    clearAuthError();
-    // Nouveaux visiteurs (venus d'Instagram…) : onglet « Créer un compte » par défaut
-    switchAuthTab(lsGet('jdb_known') ? 'signin' : 'signup');
+    if (_lastUid) {                                                    // déconnexion, compte supprimé : la personne suivante arrive sur l'accueil
+      notePlace('', false);
+      lsSet(WORK_KEY, '');
+      document.getElementById('authEmail').value    = '';
+      document.getElementById('authPassword').value = '';
+    }
+    switchAuthTab(_lastUid ? 'signin' : _authMode);
     document.getElementById('authScreen').classList.toggle('returning', !!lsGet('jdb_known')); // déjà venu·e : le formulaire d'abord
     showScreen('authScreen');
     const link = new URLSearchParams(location.search);
@@ -9185,5 +9188,8 @@ onAuthStateChanged(auth, (user) => {
     if (shared) promo.showGuest(shared);
     if (link.has('salon')) promo.salon.invited(link.get('salon'));
     document.getElementById('guestSalon').classList.toggle('hidden', !promo.salon.pending());
+    const act = _early.act;
+    _early.act = '';
+    if (act) window[act]();
   }
 });

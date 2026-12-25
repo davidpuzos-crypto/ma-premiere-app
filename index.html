@@ -75,34 +75,6 @@
   <script src="vendor/sortable/Sortable.min.js" defer></script>
 
   <link rel="stylesheet" href="style.css" />
-  <!-- Les modules de l'application sont demandés en parallèle, sans attendre la lecture de app.js -->
-  <link rel="modulepreload" href="core.js" />
-  <link rel="modulepreload" href="outline.js" />
-  <link rel="modulepreload" href="humour.js" />
-  <link rel="modulepreload" href="phrases.js" />
-  <link rel="modulepreload" href="visuals.js" />
-  <link rel="modulepreload" href="pages.js" />
-  <link rel="modulepreload" href="zip.js" />
-  <link rel="modulepreload" href="pdfdoc.js" />
-  <link rel="modulepreload" href="pdfread.js" />
-  <link rel="modulepreload" href="links.js" />
-  <link rel="modulepreload" href="formats.js" />
-  <link rel="modulepreload" href="promo.js" />
-  <link rel="modulepreload" href="social.js" />
-  <link rel="modulepreload" href="ensemble.js" />
-  <link rel="modulepreload" href="salons.js" />
-  <link rel="modulepreload" href="methodes.js" />
-  <link rel="modulepreload" href="docx.js" />
-  <link rel="modulepreload" href="agenda.js" />
-  <link rel="modulepreload" href="rendu.js" />
-  <link rel="modulepreload" href="plan.js" />
-  <link rel="modulepreload" href="planedit.js" />
-  <link rel="modulepreload" href="parties.js" />
-  <link rel="modulepreload" href="defis.js" />
-  <link rel="modulepreload" href="chrono.js" />
-  <link rel="modulepreload" href="projets.js" />
-  <link rel="modulepreload" href="ecran.js" />
-  <link rel="modulepreload" href="ics.js" />
 </head>
 <body>
 
@@ -253,8 +225,8 @@
 
       <div class="auth-card">
         <div class="auth-tabs" role="tablist">
-          <button class="auth-tab active" id="tabSignin" onclick="switchAuthTab('signin')">Se connecter</button>
-          <button class="auth-tab"        id="tabSignup" onclick="switchAuthTab('signup')">Créer un compte</button>
+          <button class="auth-tab"        id="tabSignin" onclick="switchAuthTab('signin')">Se connecter</button>
+          <button class="auth-tab active" id="tabSignup" onclick="switchAuthTab('signup')">Créer un compte</button>
         </div>
 
         <div class="form-group">
@@ -268,20 +240,20 @@
         </div>
 
         <div class="form-group">
-          <label class="form-label" for="authPassword">Mot de passe <span class="opt hidden" id="authPwRule">(6 caractères au moins)</span></label>
+          <label class="form-label" for="authPassword">Mot de passe <span class="opt" id="authPwRule">(6 caractères au moins)</span></label>
           <div class="pw-box">
             <input type="password" id="authPassword" class="form-control"
-                   autocomplete="current-password" autocapitalize="none" spellcheck="false"
+                   autocomplete="new-password" autocapitalize="none" spellcheck="false"
                    onkeydown="if(event.key==='Enter') handleAuthSubmit()" />
             <button type="button" class="pw-eye" id="authPwEye" aria-label="Afficher le mot de passe" onclick="showPassword()">Afficher</button>
           </div>
         </div>
 
-        <div id="forgotPasswordRow">
+        <div id="forgotPasswordRow" style="display:none">
           <button type="button" class="link-btn forgot-link" onclick="handleForgotPassword()">Mot de passe oublié&nbsp;?</button>
         </div>
 
-        <button class="btn btn-primary btn-lg btn-block" id="authSubmitBtn" onclick="handleAuthSubmit()">Se connecter</button>
+        <button class="btn btn-primary btn-lg btn-block" id="authSubmitBtn" onclick="handleAuthSubmit()">Créer mon compte</button>
 
         <div class="auth-separator">ou</div>
 
@@ -302,6 +274,36 @@
     </main>
   </div>
 </div>
+
+<!-- Première visite : l'accueil s'affiche sans attendre l'application, qui finit de se charger pendant qu'on le lit.
+     Un bouton touché d'ici là répond dès qu'elle est prête (app.js). Un lien partagé, lui, attend ce qu'il doit montrer. -->
+<script>
+  (function () {
+    try { if (localStorage.getItem('jdb_known') || /[?&](p|salon)=/.test(location.search)) return; } catch (e) { return; }
+    var at = function (id) { return document.getElementById(id); };
+    var early = window.__jdbEarly = {};
+    at('loadingScreen').classList.add('hidden');
+    at('authScreen').classList.remove('hidden');
+    document.body.classList.add('signed-out');
+    window.checkEmailTypo = function () {};
+    window.switchAuthTab = function (tab) {
+      early.tab = tab;
+      at('tabSignin').classList.toggle('active', tab === 'signin');
+      at('tabSignup').classList.toggle('active', tab === 'signup');
+    };
+    ['showPassword', 'handleForgotPassword', 'handleAuthSubmit', 'googleSignIn', 'openPrivacy', 'openLegal'].forEach(function (name) {
+      window[name] = function () { early.act = name; if (name === 'handleAuthSubmit') at('authSubmitBtn').textContent = 'Chargement…'; };
+    });
+  })();
+</script>
+
+<!-- Les modules de l'application : demandés ensemble, sans attendre la lecture de app.js, mais une fois le style de la page
+     arrivé (un script attend les feuilles de style qui le précèdent) : l'accueil s'affiche d'abord. La même liste sert au
+     garde-fou de mise à jour, en bas de la page. -->
+<script>
+  window.__jdbModules = ['core.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'methodes.js', 'docx.js', 'agenda.js', 'rendu.js', 'plan.js', 'planedit.js', 'parties.js', 'defis.js', 'chrono.js', 'projets.js', 'ecran.js', 'ics.js', 'work.js', 'prints.js', 'live.js'];
+  window.__jdbModules.forEach(function (f) { var l = document.createElement('link'); l.rel = 'modulepreload'; l.href = f; document.head.appendChild(l); });
+</script>
 
 <!-- ============================================================
      3. APPLICATION
@@ -1513,7 +1515,7 @@
       if (n >= 2) return;
       sessionStorage.setItem('jdb_heal', String(n + 1));
     } catch (e) { return; }
-    var files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'live.js', 'agenda.js', 'rendu.js', 'plan.js', 'planedit.js', 'parties.js', 'ics.js'];
+    var files = ['./', 'style.css', 'app.js'].concat(window.__jdbModules);
     Promise.all(files.map(function (u) { return fetch(u, { cache: 'reload' }).catch(function () {}); }))
       .then(function () { location.reload(); });
   });

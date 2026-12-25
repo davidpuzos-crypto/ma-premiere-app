@@ -3852,6 +3852,78 @@ async function begin(page, type, way) {
   });
 
   /* ------------------------------------------------------------ */
+  await test('Accueil : une première visite le voit sans attendre l\'application, et ce qu\'elle y touche d\'ici là est fait dès qu\'elle est prête', async () => {
+    /** Une arrivée où app.js met deux secondes à venir ; before : ce que cet appareil sait déjà. */
+    const come = async (search = '', before = null) => {
+      const o = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true });
+      if (before) await o.ctx.addInitScript(before);
+      await o.page.route(/\/app\.js$/, async r => { await new Promise(ok => setTimeout(ok, 2000)); await r.continue(); });
+      await o.page.goto(BASE + search, { waitUntil: 'commit' });
+      o.ready = () => o.page.waitForFunction(() => !!window.__jdbVersion && document.getElementById('loadingScreen').classList.contains('hidden'));
+      return o;
+    };
+    const early = page => page.evaluate(() => !window.__jdbVersion);
+    const shows = page => page.evaluate(() => ['loadingScreen', 'authScreen', 'appScreen'].filter(id => !document.getElementById(id).classList.contains('hidden')).join());
+
+    // 1. L'accueil est là avant l'application, prêt à créer un compte ; ce qu'on y tape reste, et l'onglet choisi aussi
+    let o = await come();
+    await o.page.waitForSelector('#authScreen:not(.hidden)');
+    assert.equal(await early(o.page), true, 'l\'application n\'est pas encore arrivée');
+    assert.equal(await shows(o.page), 'authScreen');
+    const form = () => o.page.evaluate(() => [document.querySelector('.auth-tab.active').textContent, document.getElementById('authSubmitBtn').textContent, getComputedStyle(document.getElementById('forgotPasswordRow')).display !== 'none', !document.getElementById('authPwRule').classList.contains('hidden')]);
+    const signup = ['Créer un compte', 'Créer mon compte', false, true];
+    assert.deepEqual(await form(), signup);
+    await o.page.fill('#authEmail', 'premiere@example.com');
+    await o.page.fill('#authPassword', 'secret123');
+    await o.ready();
+    await o.page.waitForTimeout(150);
+    assert.deepEqual(await form(), signup, 'rien ne change quand elle arrive');
+    assert.deepEqual(await o.page.$$eval('#authEmail, #authPassword', l => l.map(i => i.value)), ['premiere@example.com', 'secret123']);
+    assert.equal(await shows(o.page), 'authScreen');
+    assert.deepEqual(o.page._errors, []);
+    await o.ctx.close();
+
+    // 2. « Se connecter », puis envoyé avant qu'elle soit prête : c'est bien une connexion, et l'erreur s'affiche comme d'habitude
+    o = await come('', () => { window.__fbAuthFail = 'auth/wrong-password'; });
+    await o.page.waitForSelector('#authScreen:not(.hidden)');
+    await o.page.tap('#tabSignin');
+    assert.equal(await o.page.textContent('.auth-tab.active'), 'Se connecter', 'l\'onglet répond tout de suite');
+    await o.page.fill('#authEmail', 'deja@example.com');
+    await o.page.fill('#authPassword', 'secret123');
+    await o.page.tap('#authSubmitBtn');
+    assert.equal(await o.page.textContent('#authSubmitBtn'), 'Chargement…');
+    assert.equal(await early(o.page), true);
+    await o.ready();
+    await o.page.waitForSelector('#authError.show');
+    assert.deepEqual((await form()).slice(0, 3), ['Se connecter', 'Se connecter', true]);
+    assert.equal(await o.page.inputValue('#authEmail'), 'deja@example.com');
+    assert.deepEqual(o.page._errors, []);
+    await o.ctx.close();
+
+    // 3. Un bouton qui ouvre une fenêtre : elle s'ouvre dès que possible, une seule fois
+    o = await come();
+    await o.page.waitForSelector('#authScreen:not(.hidden)');
+    await o.page.tap('.auth-free >> text=Mentions légales');
+    assert.equal(await early(o.page), true);
+    await o.page.waitForSelector('#legalModal:not(.hidden)');
+    assert.deepEqual(o.page._errors, []);
+    await o.ctx.close();
+
+    // 4. Qui est déjà venu·e, ou suit un lien partagé, garde l'écran d'attente : l'accueil n'est peut-être pas ce qu'il faut lui montrer
+    for (const [search, before] of [['', () => localStorage.setItem('jdb_known', '1')], ['?p=u_quelquun', null], ['?salon=abcdef123456', null]]) {
+      o = await come(search, before);
+      await o.page.waitForSelector('#loadingScreen');
+      await o.page.waitForTimeout(700);
+      assert.deepEqual([await early(o.page), await shows(o.page)], [true, 'loadingScreen'], search || 'déjà venu·e');
+      await o.ready();
+      assert.equal(await shows(o.page), 'authScreen');
+      assert.equal((await form())[0], before ? 'Se connecter' : 'Créer un compte');
+      assert.deepEqual(o.page._errors, []);
+      await o.ctx.close();
+    }
+  });
+
+  /* ------------------------------------------------------------ */
   await test('Mentions légales : qui publie, qui héberge, comment écrire ; à un toucher de chaque page, avec ou sans compte', async () => {
     const g = await newPage(browser, { viewport: { width: 320, height: 640 } });
     await g.page.goto(BASE);
@@ -4056,6 +4128,22 @@ async function begin(page, type, way) {
     assert.match(versions.app, /^\d+\.\d+\.\d+$/);
     assert.equal(versions.page, versions.app, 'index.html et app.js');
     assert.equal(versions.sw, versions.app, 'sw.js et app.js');
+    // Les modules : tous ceux que app.js charge d'emblée sont demandés d'avance, redemandés pendant une mise à jour, et gardés hors ligne
+    const lists = await v.page.evaluate(async () => {
+      const text = async f => (await fetch(f)).text();
+      const all = new Set();
+      const walk = async f => { for (const [, x] of (await text(f)).matchAll(/^(?:import|export)\b[^'";]*from\s+'\.\/([\w-]+\.js)'/gm)) if (!all.has(x)) { all.add(x); await walk(x); } };
+      await walk('app.js');
+      const names = s => [...s.matchAll(/'(?:\.\/)?([\w-]+\.(?:js|css))'/g)].map(m => m[1]);
+      return {
+        used: [...all].sort(), page: [...window.__jdbModules].sort(),
+        app: names((await text('app.js')).match(/const files = \[([^\]]*)\]/)[1]).sort(), sw: names((await text('sw.js')).match(/ASSETS_TO_CACHE = \[([\s\S]*?)\];/)[1]),
+      };
+    });
+    assert.ok(lists.used.length > 20, lists.used.join(' '));
+    assert.deepEqual(lists.page, lists.used, 'la liste de index.html');
+    assert.deepEqual(['app.js', 'style.css', ...lists.used].filter(f => !lists.app.includes(f)), [], 'celle de app.js, où sont aussi les modules de l\'éditeur');
+    assert.deepEqual([...new Set([...lists.app, ...lists.used])].filter(f => !lists.sw.includes(f)), [], 'celle de sw.js');
     assert.equal(await v.page.evaluate(() => sessionStorage.getItem('jdb_heal')), null);
     await v.ctx.close();
 
