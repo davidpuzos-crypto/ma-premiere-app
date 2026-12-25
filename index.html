@@ -219,6 +219,8 @@
     <main class="auth">
       <!-- Fiche d'un membre, ouverte depuis un lien partagé -->
       <section class="guest-card hidden" id="guestProfile" aria-label="Fiche partagée"></section>
+      <!-- Invitation à un travail de groupe : le plan, son prénom, sa partie (equipe.js la remplit) -->
+      <section class="guest-card guest-group hidden" id="guestGroup" aria-label="Invitation à un travail de groupe" aria-live="polite"></section>
       <!-- Invitation à un salon d'écriture, ouverte sans être connecté·e -->
       <section class="guest-card guest-salon hidden" id="guestSalon">
         <p><b>On vous attend pour écrire.</b> Chacun chez soi, chacun son texte, sur le même chrono. Connectez-vous ou créez votre compte, c'est gratuit : le salon s'ouvre juste après.</p>
@@ -280,7 +282,7 @@
      Un bouton touché d'ici là répond dès qu'elle est prête (app.js). Un lien partagé, lui, attend ce qu'il doit montrer. -->
 <script>
   (function () {
-    try { if (localStorage.getItem('jdb_known') || /[?&](p|salon)=/.test(location.search)) return; } catch (e) { return; }
+    try { if (localStorage.getItem('jdb_known') || /[?&](p|salon|groupe)=/.test(location.search)) return; } catch (e) { return; }
     var at = function (id) { return document.getElementById(id); };
     var early = window.__jdbEarly = {};
     at('loadingScreen').classList.add('hidden');
@@ -1430,7 +1432,8 @@
 
 <!-- Un écrit de groupe : l'inviter, se répartir, une partie, le quitter… (equipe.js la remplit) -->
 <div class="modal-overlay hidden" id="eqModal" role="dialog" aria-modal="true" aria-labelledby="eqTitle">
-  <div class="modal">
+  <div class="modal eq">
+    <p class="kicker hidden" id="eqStep"></p>
     <h2 id="eqTitle"></h2>
     <div id="eqBody"></div>
   </div>

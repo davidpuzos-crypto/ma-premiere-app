@@ -772,6 +772,63 @@ export function split(state) {
   return { p, t: tasks };
 }
 
+/** Ce qui revient à chaque personne : [{ id, name, me, pages, tasks }]. pages : ce qu'il lui reste à écrire ; une partie à deux compte pour moitié. */
+export function loadsOf(state) {
+  const jobs = tasksOf(state.group.t).filter(x => !x.ok);
+  return peopleOf(state).map(({ id, name, me, left }) => ({ id, name, me, pages: left, tasks: jobs.filter(x => x.who.includes(id)).length }));
+}
+
+/* ------------------------------------------------------------
+   PRÉPARER UN GROUPE — sur l'appareil, avant qu'il n'existe pour les autres
+   Le brouillon : { step, title, type, deadline, margin, m: { place: { n, at } }, me, rows: [{ id, up, title, target, written }], t, who, at }.
+   who : { partie ou tâche: [places] }, ce que l'écran a proposé et ce qu'on y a changé.
+------------------------------------------------------------ */
+/** Un plan pour commencer : changer des titres est plus court que partir de rien. */
+export const FIRST_PLAN = [['Introduction', 2], ['Première partie', 6], ['Deuxième partie', 6], ['Troisième partie', 6], ['Conclusion', 2]];
+export const MAX_PARTS = 80;
+
+/** Où s'ajoute une ligne : avant la conclusion, si le plan finit par elle. */
+export function placeIn(rows) {
+  const at = rows.map((r, i) => i).filter(i => !rows[i].up).pop();
+  return at !== undefined && writeOrder(rows[at].title) > 0 && at > 0 ? at : rows.length;
+}
+/** Le plan est encore celui qu'on a proposé : personne n'y a touché. */
+export const untouched = rows => rows.length === FIRST_PLAN.length && rows.every((r, i) => !r.up && r.title === FIRST_PLAN[i][0] && r.target === FIRST_PLAN[i][1] && !r.written);
+
+/** Les lignes d'un brouillon, d'après un plan déjà fait : les chapitres, et sous chacun ses sous-parties. */
+export const rowsFrom = chapters => chapters.flatMap(ch => [{ x: ch, up: '' }, ...ch.subsections.map(x => ({ x, up: ch.id }))])
+  .map(({ x, up }) => ({ id: x.id, up, title: x.title, target: x.targetPages || 0, written: tenth(x.writtenPages) })).slice(0, MAX_PARTS);
+
+/** Un brouillon relu sur l'appareil, remis d'aplomb ; null si ce n'en est pas un. */
+export function readDraft(raw) {
+  if (!isObj(raw) || !Array.isArray(raw.rows)) return null;
+  const m = cleanTable(raw.m, cleanPerson, MAX_MEMBERS, okPlace);
+  const rows = raw.rows.filter(x => isObj(x) && okId(String(x.id || ''))).slice(0, MAX_PARTS)
+    .map(x => ({ id: x.id, up: str(x.up, 40), title: str(x.title, 300), target: Math.max(0, Math.min(9999, Math.round(Number(x.target)) || 0)), written: Math.max(0, tenth(x.written)) }));
+  const known = u => !!m[u];
+  return {
+    step: [1, 2, 3].includes(raw.step) ? raw.step : 1, title: str(raw.title, 200), type: str(raw.type, 12), deadline: isDayKey(raw.deadline) ? raw.deadline : '',
+    hand: raw.hand === true, margin: Number.isFinite(raw.margin) ? Math.max(0, Math.min(180, Math.round(raw.margin))) : null, me: known(raw.me) ? raw.me : '', name: str(raw.name, 30), others: str(raw.others, 400),
+    m, rows, t: cleanTable(raw.t, cleanTask, 40, okId), from: str(raw.from, 24), at: str(raw.at, 30),
+    who: Object.fromEntries(Object.entries(isObj(raw.who) ? raw.who : {}).filter(([id, l]) => okId(id) && Array.isArray(l)).map(([id, l]) => [id, l.filter(known)])),
+  };
+}
+/** Le même, tel qu'il sera partagé : un état, comme celui de l'écran. Une ligne sans titre n'est pas une partie. */
+export function draftState(d, today) {
+  const rows = d.rows.filter(r => r.title.trim());
+  const who = id => (d.who[id] && d.who[id].length ? { who: d.who[id].slice() } : {});
+  const node = r => ({ id: r.id, title: r.title.trim(), targetPages: r.target, writtenPages: r.written });
+  const chapters = rows.filter(r => !rows.some(x => x.id === r.up)).map(r => {
+    const subs = rows.filter(x => x.up === r.id);
+    return { ...node(r), ...(subs.length ? {} : who(r.id)), expanded: true, subsections: subs.map(x => ({ ...node(x), ...who(x.id) })) };
+  });
+  return {
+    documentTitle: d.title.trim(), workType: d.type, deadline: d.deadline || null, deadlineMonth: false, marginDays: d.margin, marginSet: d.margin !== null,
+    dueFrom: d.deadline ? today : '', startDate: today, trackedSince: today, introLast: true, chapters, activity: {}, docFiles: {}, docIgnore: [], writer: {},
+    group: { me: d.me, m: d.m, here: { [d.me]: true }, days: {}, t: Object.fromEntries(Object.entries(d.t).map(([id, x]) => { const { who: _, ...y } = x; return [id, { ...y, ...(d.who[id] && d.who[id].length ? { who: Object.fromEntries(d.who[id].map(u => [u, true])) } : {}) }]; })) },
+  };
+}
+
 /* ------------------------------------------------------------
    PARTIR, LIBÉRER UNE PLACE — ce qui change dans le document, à lire sur la base au moment de le faire
 ------------------------------------------------------------ */
@@ -919,6 +976,27 @@ export const sayPages = v => `${num(v)}\u00A0page${v >= 2 ? 's' : ''}`;
 /** « Hugo », « Hugo et Inès », « Hugo, Inès et Sami ». */
 export const sayNames = list => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} et ${list[list.length - 1]}`);
 const quoted = title => (title ? `« ${title} »` : 'notre travail');
+const listed = list => sayNames(list.map(t => `« ${t} »`));
+/** « Vous 4 pages et 3 tâches, Hugo 7, Inès 7, Sami rien » : si les parts sont égales, cela se lit d'un coup. */
+export const sayLoads = loads => loads.map((x, i) => {
+  const jobs = x.tasks ? `${x.tasks} tâche${x.tasks > 1 ? 's' : ''}` : '';
+  const pages = x.pages > 0 ? (i ? num(x.pages) : sayPages(x.pages)) : '';
+  return `${x.me ? 'Vous' : x.name} ${[pages, jobs].filter(Boolean).join(' et ') || 'rien'}`;
+}).join(', ');
+/** Le message qui porte l'invitation : ce qui est proposé, et que tout peut encore changer. word : rapport, mémoire… ; link : son adresse. */
+export function sayInvite(state, today, word, link, code) {
+  const pages = sums(state.chapters).total;
+  const open = leaves(state.chapters).filter(l => !l.done);
+  const all = open.length > 0 && open.every(l => l.who.length);
+  const about = state.documentTitle ? `J'ai posé le plan de notre ${word} « ${state.documentTitle} »` : `J'ai posé le plan de notre ${word}`;
+  const facts = [pages > 0 ? sayPages(pages) : '', state.deadline ? `à rendre le ${sayDate(state.deadline, today, state.deadlineMonth)}` : ''].filter(Boolean).join(', ');
+  return `${about}${facts ? ` : ${facts}` : ''}. ${all ? 'Chaque partie a un prénom, et tout peut encore changer.' : 'Il reste des parties à prendre.'} Pour voir, sans compte : ${link} (code ${sayCode(code)})`;
+}
+/** La part de quelqu'un, en une phrase : « « Introduction » et « Conclusion », 5 pages, pour le 18 janvier ». share : shareIn. */
+export const sayShare = (share, today) => [listed([...share.rows, ...share.tasks].map(x => x.title)), share.pages > 0 ? sayPages(share.pages) : '', share.by ? `pour le ${sayDate(share.by, today)}` : ''].filter(Boolean).join(', ');
+/** Ce qu'on répond à qui a proposé le plan. */
+export const sayYes = (share, today) => `Ça me va pour ${sayShare(share, today)}.`;
+export const sayRather = (share, title, link) => (share.rows.length ? `Je préférerais « ${title} » à ${listed(share.rows.map(x => x.title))}. Quelqu'un échange avec moi ? ${link}` : `Je veux bien prendre « ${title} ». Ça vous va ? ${link}`);
 /** Juste après la répartition : qui fait quoi. */
 export function sayPlan(state, today) {
   const { m, t } = state.group;

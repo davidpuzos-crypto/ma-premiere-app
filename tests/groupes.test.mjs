@@ -13,6 +13,7 @@ const ch = (id, title, target, written = 0, subs = []) => ({ id, title, targetPa
 const total = s => Math.round(G.leaves(s.chapters).reduce((a, l) => a + l.written, 0) * 10) / 10;
 const daysum = s => Math.round(Object.values(s.activity).reduce((a, v) => a + v, 0) * 100) / 100;
 const bare = () => ({ off: {}, own: {}, moves: [] });
+const flat = s => s.replace(/[\u00A0\u202F]/g, ' ');
 
 /** Un appareil : ce qu'il montre (state), le dernier état reçu (base), et ce qu'il envoie. */
 function device(me, server, from) {
@@ -496,6 +497,56 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   assert.equal(G.cleanCode(`https://lejournaldebord.org/groupe/?c=${c}`), c);
   assert.deepEqual([G.cleanCode('k7mp 4xqt'), G.cleanCode(' K7MP-4XQT '), G.cleanCode('K7MP4XQ'), G.cleanCode('K7MP4XQ0'), G.cleanCode(null)], ['K7MP4XQT', 'K7MP4XQT', '', '', '']);
   assert.equal(G.sayCode('K7MP4XQT'), 'K7MP 4XQT');
+}
+
+// ── Créer : le brouillon reste sur l'appareil, et se relit même abîmé ──
+{
+  const rows = G.rowsFrom([ch('a', 'Contexte', 0, 0, [['a1', 'Le pays', 3, 1], ['a2', 'La loi', 4]]), ch('b', 'Enquête', 9, 2)]);
+  assert.deepEqual(rows.map(r => [r.up, r.title, r.target, r.written]), [['', 'Contexte', 0, 0], ['a', 'Le pays', 3, 1], ['a', 'La loi', 4, 0], ['', 'Enquête', 9, 2]]);
+  const m = members('Lea', 'Hugo', 'Ines');
+  const d = G.readDraft({ step: 3, title: 'Les saisons', type: 'rapport', deadline: '2027-01-26', me: 'lea', name: 'Lea', others: 'Hugo, Ines', m, rows, t: { t1: { n: 'Bibliographie', o: 1 } }, at: `${T}T10:00:00Z`, who: { b: ['hugo'] } });
+  const st = G.draftState(d, T);
+  assert.deepEqual(G.sums(st.chapters), { total: 16, written: 3 });
+  assert.deepEqual(G.leaves(st.chapters).map(l => [l.title, l.who]), [['Le pays', []], ['La loi', []], ['Enquête', ['hugo']]]);
+  // Un chapitre retiré : ses sous-parties restent, au premier niveau ; une ligne sans titre ne part pas
+  const cut = G.draftState({ ...d, rows: [...rows.slice(1), { id: 'z', up: '', title: '  ', target: 5, written: 0 }] }, T);
+  assert.deepEqual(cut.chapters.map(c => c.title), ['Le pays', 'La loi', 'Enquête']);
+  // Le même état, une fois dans la base et relu
+  const back = G.fromShared(G.cleanShared(clone(G.toShared(st, 'lea'))), st, 'lea');
+  assert.deepEqual(G.leaves(back.chapters).map(l => [l.title, l.target, l.written, l.who]), G.leaves(st.chapters).map(l => [l.title, l.target, l.written, l.who]));
+  // Ce qui n'est pas un brouillon n'en devient pas un ; ce qui est abîmé se lit sans casser
+  for (const x of [null, 7, 'texte', []]) assert.equal(G.readDraft(x), null);
+  assert.equal(G.readDraft({ step: 2, rows: 'non' }), null);
+  const odd = G.readDraft({ step: 9, deadline: 'demain', margin: 'x', m: 4, rows: [], t: null, who: 3 });
+  assert.ok(odd.step >= 1 && odd.step <= 3 && odd.deadline === '' && odd.margin === null && !odd.rows.length);
+  assert.deepEqual(G.draftState(odd, T).chapters, []);
+}
+{
+  const plan = G.FIRST_PLAN.map(([title, target], i) => ({ id: `p${i}`, up: '', title, target, written: 0 }));
+  assert.equal(plan.reduce((n, r) => n + r.target, 0), 22);
+  assert.ok(G.untouched(plan) && !G.untouched([...plan, plan[0]]) && !G.untouched(plan.map(r => ({ ...r, target: 9 }))));
+  assert.equal(G.placeIn(plan), 4, 'une partie de plus se range avant la conclusion');
+  assert.equal(G.placeIn(plan.slice(0, 4)), 4);
+  assert.equal(G.placeIn([]), 0);
+}
+
+// ── Ce que chaque personne porte, et ce qu'on s'écrit ──
+{
+  const st = project([ch('a', 'Un', 6), ch('b', 'Deux', 8, 2), ch('c', 'Trois', 5)]);
+  G.give(st.chapters, 'a', 'who', ['lea']);
+  G.give(st.chapters, 'b', 'who', ['hugo', 'ines']);
+  st.group.t = { t1: { n: 'Bibliographie', o: 1, who: { lea: true } }, t2: { n: 'Mise en page', o: 2 } };
+  assert.deepEqual(G.loadsOf(st).map(x => [x.name, x.pages, x.tasks]), [['Lea', 6, 1], ['Hugo', 3, 0], ['Ines', 3, 0]]);
+  assert.equal(flat(G.sayLoads(G.loadsOf(st))), 'Vous 6 pages et 1 tâche, Hugo 3, Ines 3');
+  const link = 'https://lejournaldebord.org/groupe/?c=K7MP4XQT';
+  assert.equal(flat(G.sayInvite(st, T, 'travail', link, 'K7MP4XQT')), `J'ai posé le plan de notre travail « Dossier » : 19 pages, à rendre le 18 janvier 2027. Il reste des parties à prendre. Pour voir, sans compte : ${link} (code K7MP 4XQT)`);
+  G.give(st.chapters, 'c', 'who', ['ines']);
+  assert.match(flat(G.sayInvite(st, T, 'travail', link, 'K7MP4XQT')), /Chaque partie a un prénom, et tout peut encore changer/);
+  const inv = G.readInvite(clone(G.inviteOf(G.toShared(st, 'lea'), { ...st.group, id: 'gabcdef' }, 'lea', T)));
+  const mine = G.shareIn(inv, 'ines');
+  assert.deepEqual(mine.rows.map(r => r.title), ['Deux', 'Trois']);
+  assert.match(flat(G.sayYes(mine, T)), /^Ça me va pour « Deux » et « Trois », /);
+  assert.match(flat(G.sayRather(mine, 'Un', link)), /^Je préférerais « Un » à « Deux » et « Trois »\. Quelqu'un échange avec moi \? https/);
 }
 
 // ── Au hasard : plusieurs appareils, hors connexion ou non. À la fin, tout le monde voit la même chose et aucune page ne manque ──

@@ -227,7 +227,9 @@ export function createProjects(ctx) {
         ${p.on ? `<span class="pj-on">${icon('check', 'ic-sm')}ouvert</span>` : ''}
         ${p.team ? `<button type="button" class="pj-del pj-quit" data-pj="remove" data-v="${p.id}" aria-label="Quitter « ${esc(p.name)} »">Quitter</button>`
           : many ? `<button type="button" class="pj-del" data-pj="remove" data-v="${p.id}" aria-label="Supprimer « ${esc(p.name)} »" title="Supprimer">${icon('trash')}</button>` : ''}</li>`).join('')}</ul>
-      <button type="button" class="btn btn-neutral pj-add" data-pj="add">${icon('plus', 'ic-sm')}Nouveau projet</button>
+      <div class="pj-new"><button type="button" class="btn btn-neutral" data-pj="add">${icon('plus', 'ic-sm')}Nouveau projet</button>${ctx.teams() ? `
+        <button type="button" class="btn btn-neutral" data-pj="team">${icon('users', 'ic-sm')}Travail de groupe</button>
+        <button type="button" class="link-btn" data-pj="code">J'ai un code</button>` : ''}</div>
       ${many && shown ? `<div class="form-group pj-shown"><label class="form-label" for="pjShown">Avancement montré à la promo</label>
         <select id="pjShown" class="form-control" data-pj="shown">${mine.map(p => `<option value="${p.id}"${p.id === shown ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>` : ''}`);
   }
@@ -241,6 +243,7 @@ export function createProjects(ctx) {
     if (el.dataset.pj === 'window') openWindow();
     else if (el.dataset.pj === 'open') { closeModal('pjModal'); ctx.open(v, !!el.closest('#viewWrite')); }
     else if (el.dataset.pj === 'add') { closeModal('pjModal'); ctx.add(); }
+    else if (el.dataset.pj === 'team' || el.dataset.pj === 'code') { closeModal('pjModal'); ctx.team(el.dataset.pj); }
     else if (el.dataset.pj === 'remove') ctx.remove(v);
   }
 

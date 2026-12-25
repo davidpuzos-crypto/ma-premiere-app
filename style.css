@@ -748,6 +748,79 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .pe-ghost { opacity: .35; }
 .pe-drag { background: var(--card); box-shadow: var(--shadow); }
 
+/* ---------- Écrits de groupe : créer, se répartir, inviter, rejoindre (equipe.js) ---------- */
+.eq-foot { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); font-size: var(--f-sm); color: var(--ink-2); }
+.eq .modal-actions + .eq-foot { margin-top: 26px; }
+.eq form + .eq-foot { margin-top: 30px; }
+.eq-err { color: var(--bord); font-size: var(--f-sm); line-height: 1.45; }
+.eq-err:not(:empty) { margin: 4px 0 8px; }
+.eq-dim { font-weight: 400; color: var(--ink-3); }
+.eq [aria-invalid="true"] { border-color: var(--bord); }
+/* Le plan : un titre, ses pages, de quoi le retirer */
+.eq-rows, .eq-jobs, .eq-plan { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.eq-row { display: flex; align-items: flex-start; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.eq-row.sub { padding-left: 22px; }
+.eq-row .pe-field { flex: 1; min-width: 0; min-height: 46px; font-size: 16px; }
+.eq-row.sub .pe-field { font-weight: 400; }
+.eq-row .pe-step { flex: none; }
+.eq-row .pe-step input { width: 46px; font-size: 16px; }
+.eq-row .pe-step input::-webkit-inner-spin-button { display: none; }
+.eq-row .pe-step input { -moz-appearance: textfield; appearance: textfield; }
+.eq-sum { flex: none; min-width: 60px; padding: 11px 0; text-align: right; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.eq-cut { flex: none; width: 34px; height: 46px; margin-right: -9px; display: grid; place-items: center; border: none; background: none; color: var(--ink-3); }
+.eq-cut .ic { width: 15px; height: 15px; stroke-width: 2; }
+.eq-count { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; margin: 12px 0 4px; font-size: var(--f-sm); color: var(--ink-2); }
+.eq-count b { font-weight: 600; color: var(--ink); }
+.eq-paste { resize: vertical; line-height: 1.55; }
+/* Qui fait quoi : la partie, ses pages, son prénom ; la ligne touchée montre les prénoms */
+.eq-job, .eq-plan > li { border-bottom: 1px solid var(--line); }
+.eq-line, .eq-plan > li { display: flex; align-items: baseline; gap: 12px; width: 100%; padding: 11px 0; background: none; color: var(--ink); text-align: left; line-height: 1.35; }
+.eq-line { min-height: 48px; border: none; }
+.eq-plan > li { padding: 9px 0; }
+.eq-job.sub .eq-line, .eq-plan > .sub { padding-left: 16px; }
+.eq-t { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.sub > .eq-t, .sub > .eq-line .eq-t { font-weight: 400; }
+.eq-p { flex: none; color: var(--ink-3); font-size: var(--f-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.eq-n { flex: none; max-width: 46%; color: var(--ink-2); text-align: right; overflow-wrap: anywhere; }
+.eq-n .ic { width: 14px; height: 14px; margin-left: 6px; stroke-width: 2; color: var(--ink-3); vertical-align: -1px; transition: transform .15s; }
+.eq-n.free { font-weight: 600; color: var(--ink); }
+.eq-n.ok, .eq-n.ok .ic { color: var(--teal-600); }
+.eq-n.ok .ic { margin: 0 4px 0 0; }
+.eq-job.on .eq-n .ic { transform: rotate(180deg); }
+.eq-job .pe-chips { padding: 2px 0 14px; }
+.eq-drop { min-height: 44px; margin-left: 6px; }
+.eq-plan > .eq-head, .eq-jobs > .eq-head { padding: 11px 0 5px; border-bottom: none; font-weight: 600; line-height: 1.35; }
+.eq-plan > .eq-also, .eq-jobs > .eq-also { padding: 18px 0 6px; font-size: var(--f-sm); font-weight: 600; color: var(--ink-3); }
+.eq-plan > .mine { box-shadow: inset 3px 0 0 var(--saf-500); padding-left: 12px; }
+.eq-loads { margin: 14px 0 6px; line-height: 1.5; }
+.eq-by { margin-bottom: 8px; line-height: 1.5; color: var(--ink-2); }
+.eq-by b { font-weight: 600; color: var(--ink); }
+/* Le message à envoyer */
+.eq-msg { margin: 0 0 16px; padding: 14px 16px; border-left: 3px solid var(--saf-500); border-radius: 0 var(--r) var(--r) 0; background: var(--paper); line-height: 1.5; overflow-wrap: anywhere; }
+.eq-send { display: flex; flex-wrap: wrap; gap: 10px; }
+.eq-send .btn:not(.btn-block) { padding-inline: 13px; }
+.eq-code { margin-top: 18px; color: var(--ink-2); }
+.eq-code b { font-weight: 600; letter-spacing: .06em; color: var(--ink); white-space: nowrap; }
+/* L'invitation reçue */
+.eq-facts { margin-bottom: 18px; line-height: 1.5; color: var(--ink-2); }
+.eq-facts b { font-weight: 600; color: var(--ink); }
+.eq-new { margin-top: 14px; }
+.eq-mine { margin: 16px 0; padding: 12px 14px; border-radius: var(--r); background: var(--saf-50); line-height: 1.5; }
+.eq-mine b { font-weight: 600; }
+.eq-see { margin-top: 10px; }
+.eq .box-title, .guest-group .box-title { margin: 26px 0 8px; }
+.eq form .btn-block { margin-top: 16px; }
+.pj-new { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.onboarding .ob-code { max-width: none; margin: 18px 0 0; font-size: var(--f-sm); color: var(--ink-2); }
+.eq form > .form-group:first-child { margin-top: 12px; }
+.guest-group { scroll-margin-top: 12px; text-align: left; }
+.guest-group h2 { margin-bottom: 8px; font-size: var(--f-xl); line-height: 1.25; }
+.guest-group .link-btn { min-height: 40px; }
+.guest-group > .btn + .link-btn { display: block; margin-top: 8px; }
+.guest-group .eq-after { margin-top: 14px; line-height: 1.5; color: var(--ink-2); }
+.guest-group details { margin-top: 12px; }
+.guest-group summary { padding: 8px 0; font-weight: 600; cursor: pointer; }
+
 /* ---------- Démarrage : pas encore de plan ---------- */
 .empty-state { padding: 34px 12px 24px; text-align: center; color: var(--ink-2); }
 .empty-state h3 { font-size: 1.5rem; color: var(--ink); margin: 8px 0 12px; }
@@ -762,6 +835,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .ob-back { display: inline-flex; align-items: center; gap: 2px; margin: 0 0 14px -4px; padding: 4px 6px 4px 0; }
 /* Ce qu'on écrit : une photo, un mot */
 .ob-tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+.ob-tiles:has(> :nth-child(6)) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .ob-work-btn { display: flex; flex-direction: column; padding: 0; overflow: hidden; border: 1px solid var(--line-2); border-radius: var(--r); background: var(--card); color: var(--ink); line-height: 1.25; text-align: left; transition: background .12s; }
 .ob-work-btn img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: cover; background: var(--teal-700); }
 .ob-work-btn span { flex: 1; display: flex; align-items: center; width: 100%; padding: 9px 11px 10px; }
@@ -2168,8 +2242,8 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
 
   .onboarding p.ob-lead { margin-bottom: 14px; }
   /* Deux par deux, la dernière en large : pas de trou dans la grille */
-  .ob-tiles { grid-template-columns: 1fr 1fr; gap: 8px; }
-  .ob-work-btn:last-child { grid-column: 1 / -1; }
+  .ob-tiles, .ob-tiles:has(> :nth-child(6)) { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .ob-work-btn:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .ob-work-btn img { height: clamp(72px, 13.5vh, 118px); }
   .ob-work-btn span { padding: 8px 10px 9px; }
   .ob-first { padding: 18px 14px; }
@@ -2187,6 +2261,9 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .lp-title { position: relative; order: 2; margin-top: 92px; font-size: 1.62rem; }
   .lp-lead { order: 3; margin-top: 0; font-size: var(--f); }
   .auth { order: 4; padding: 0; max-width: 520px; }
+  /* Un lien de groupe : le plan reçu passe devant la présentation du site */
+  .invited .auth { position: relative; order: 2; margin-top: 74px; }
+  .invited .lp-title { order: 3; margin-top: 22px; }
   .auth-card { padding: 20px 18px; border: none; color: var(--ink); }
   .guest-card { border: none; color: var(--ink); }
   .lp-demo { position: static; order: 5; align-self: center; width: min(100%, 500px); margin: 14px 0 4px; box-shadow: none; }

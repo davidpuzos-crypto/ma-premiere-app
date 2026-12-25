@@ -5370,14 +5370,15 @@ async function begin(page, type, way) {
 
   // Premier chargement seulement : des fichiers d'avant, sans ce que le nouvel éditeur leur demande
   for (const [name, before] of [
-    ['6.3.0', { 'core.js': s => s.replace('export const isSidePart', 'export const isSidePartPlusTard'), 'app.js': s => s.replace('normalizeFull, isSidePart,', 'normalizeFull, isSidePartPlusTard as isSidePart,') }],
+    ['6.3.0', { 'core.js': s => s.replace('export const isSidePart', 'export const isSidePartPlusTard'), 'app.js': s => s.replace('normalizeFull, isSidePart,', 'normalizeFull, isSidePartPlusTard as isSidePart,'),
+      'groupes.js': s => s.replace('isSidePart, forecast', 'isSidePartPlusTard as isSidePart, forecast') }],
     ['6.4.0', { 'app.js': s => s.replace('fresh() { if', 'freshPlusTard() { if') }],
     ['6.4.0, ses textes déjà lus,', { 'texts.js': s => s.replace('export const movedAt', 'const movedAt').replace('export const latest', 'const latest') }],
   ]) await test(`Mise à jour : une page restée en ${name} se recharge d'elle-même pour ouvrir le nouvel éditeur`, async () => {
     const uid = 'u_maj63';
     const { ctx, page } = await newPage(browser, { user: { uid, email: 'maj@example.com' }, store: { [`users/${uid}/thesis/main`]: Object.assign(ED_PLAN(), { version: 2 }) } });
     const left = new Map(Object.entries(before));
-    await ctx.route(/\/(core|app|texts)\.js$/, route => {
+    await ctx.route(/\/(core|app|texts|groupes)\.js$/, route => {
       const file = new URL(route.request().url()).pathname.split('/').pop();
       if (!left.has(file)) return route.continue();
       const s = fs.readFileSync(path.join(DIR, '..', file), 'utf8');

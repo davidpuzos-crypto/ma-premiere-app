@@ -4,8 +4,16 @@
    Un écrit de groupe s'ouvre sur le même tableau de bord qu'un projet à soi : le plan, les pages, la date. Ce module n'ajoute que ce
    qui n'existe qu'à plusieurs : créer le groupe, l'inviter, se répartir les parties, voir qui en est, partir.
    Les calculs sont dans groupes.js, la base dans commun.js, le chemin de l'une à l'écran dans partage.js.
+
+   Tout se passe dans une seule fenêtre, #eqModal. Un écran y est un objet :
+     html()            { title, html, step } : ce qu'il montre
+     fill()            remplit les champs, une fois dessinés (ce qu'on a tapé ne passe pas par les espaces insécables)
+     act(quoi, bouton) un bouton data-eq a été touché ; 'go' : le formulaire est validé
+     typed(champ)      un champ a changé
+     back()            l'écran d'avant, pour « Retour »
 ============================================================ */
 import * as G from './groupes.js';
+import { diffDays, isDayKey, sayDate, frDate } from './core.js';
 
 /** Ce qu'on dit quand un geste qui a besoin du réseau n'a pas pu se faire. */
 const TROUBLE = {
@@ -14,41 +22,88 @@ const TROUBLE = {
   closed: 'Ce lien ne marche plus. Demandez le nouveau à la personne qui vous l\'a envoyé.',
   full: `Ce groupe est complet\u00A0: ${G.MAX_MEMBERS} personnes.`,
   gone: 'Ce groupe n\'existe plus.',
+  taken: 'Ce prénom vient d\'être pris par un autre compte. Choisissez-en un autre, ou demandez au groupe de libérer la place.',
+  name: 'Ce prénom est déjà dans le groupe. Ajoutez une lettre\u00A0: Léa M.',
 };
+const OLD = 30;                  // un brouillon, une invitation reçue : gardés trente jours sur l'appareil
 const sayTrouble = e => TROUBLE[e && e.why] || 'Cela n\'a pas marché. Réessayez dans un instant.';
 
 /**
  * ctx, donné par app.js :
  *   commun, partage             la base, et ce que chaque appareil en sait
  *   today()                     aujourd'hui
+ *   account()                   l'identifiant du compte, '' sans compte
+ *   firstName()                 le prénom, si le compte le donne
+ *   newId()                     un identifiant pour une partie, une tâche
+ *   type()                      ce que la personne a dit écrire, ou ''
+ *   words(type)                 les mots de ce type d'écrit
+ *   mine()                      le projet à soi qui est ouvert, s'il a un plan : { id, s }, ou null
+ *   readPlan(texte, type)       un plan collé, ligne par ligne : des chapitres, avec leurs pages
+ *   get(clé), set(clé, texte)   ce que garde l'appareil
  *   stateOf(id)                 l'état d'un groupe, qu'il soit ouvert ou non
  *   current()                   l'identifiant du groupe ouvert, ou ''
  *   store(état)                 en fait un projet à soi, rangé dans le compte ; renvoie son identifiant, ou '' si le compte est plein
- *   open(id), settle()          ouvrir un projet ; enregistrer ce qui attend
+ *   open(id), settle()          ouvrir un projet (promesse) ; enregistrer ce qui attend
  *   ui                          esc, fmt1, typo, icon, toast, openModal, closeModal
  */
 export function createEquipe(ctx) {
   const { commun, partage } = ctx;
-  const { esc, typo, toast, openModal, closeModal } = ctx.ui;
+  const { esc, fmt1, typo, icon, toast, openModal, closeModal } = ctx.ui;
   const $ = id => document.getElementById(id);
   const box = $('eqModal');
-  let page = null;               // la fenêtre affichée : { html(), act(nom, élément) }
+  let page = null;               // l'écran affiché
   let leaving = '';              // le groupe que l'on quitte d'ici : on ne s'annonce pas son propre départ
 
   const isOpen = () => !box.classList.contains('hidden');
   function draw() {
-    const { title, html } = page.html();
+    const { title, html, step = '' } = page.html();
+    $('eqStep').textContent = step;
+    $('eqStep').classList.toggle('hidden', !step);
     $('eqTitle').textContent = typo(title);
     $('eqBody').innerHTML = typo(html);
+    if (page.fill) page.fill();
+    $('eqBody').querySelectorAll('textarea').forEach(grow);
   }
-  function show(p) { page = p; draw(); if (!isOpen()) openModal('eqModal'); }
+  /** L'écran change dans la même fenêtre : il se lit depuis le haut. */
+  function show(p) {
+    page = p;
+    draw();
+    if (!isOpen()) { openModal('eqModal'); return; }
+    const w = box.querySelector('.modal');
+    w.scrollTop = 0;
+    w.focus({ preventScroll: true });
+  }
   function close() { closeModal('eqModal'); }
+  /** « Retour », sur un téléphone : l'écran d'avant plutôt que tout fermer. Renvoie faux s'il n'y en a pas. */
+  function back() {
+    if (!isOpen() || !page || !page.back) return false;
+    page.back();
+    return true;
+  }
+  /** Une ligne de texte prend la hauteur de ce qu'on y écrit. */
+  const grow = el => { el.style.height = 'auto'; el.style.height = `${el.scrollHeight + 2}px`; };
+  const err = (text, field) => {
+    const el = $('eqErr');
+    if (!el) return;
+    el.textContent = typo(text);
+    if (field) { const f = $(field); f.setAttribute('aria-invalid', 'true'); f.focus(); }
+    el.scrollIntoView({ block: 'nearest' });
+  };
   box.addEventListener('modal-close', () => { page = null; $('eqBody').innerHTML = ''; });
   box.addEventListener('click', e => {
     const b = e.target.closest('[data-eq]');
     if (!b || !page || b.disabled) return;
     if (b.dataset.eq === 'close') close(); else page.act(b.dataset.eq, b);
   });
+  box.addEventListener('submit', e => { e.preventDefault(); if (page) page.act('go', box.querySelector('[type="submit"]')); });
+  box.addEventListener('input', e => {
+    if (e.target.tagName === 'TEXTAREA') grow(e.target);
+    e.target.removeAttribute('aria-invalid');
+    if ($('eqErr')) $('eqErr').textContent = '';
+    if (page && page.typed) page.typed(e.target, e);
+  });
+  box.addEventListener('keydown', e => { if (page && page.key) page.key(e); });
+  box.addEventListener('paste', e => { if (page && page.paste) page.paste(e); });
   /** Un geste qui attend une réponse : le bouton se grise ; ce qui n'a pas marché se dit, et rien n'est changé. */
   async function wait(b, fn) {
     const all = [...box.querySelectorAll('button')];
@@ -65,6 +120,516 @@ export function createEquipe(ctx) {
   }
   const nameOf = s => s.documentTitle || 'Notre travail';
   const quoted = s => `«\u00A0${nameOf(s)}\u00A0»`;
+  const pages = n => G.sayPages(n);
+  /** « notre mémoire », et « notre travail » pour tout ce qui s'appelle dossier, rapport, exposé… */
+  const wordOf = type => (['these', 'memoire', 'livre'].includes(type) ? ctx.words(type).short : 'travail');
+  const linkOf = code => new URL(`groupe/?c=${code}`, document.baseURI.split(/[?#]/)[0]).href;
+  const errLine = '<p class="eq-err" id="eqErr" role="alert"></p>';
+  const chip = (what, v, on, label) => `<button type="button" class="pe-chip${on ? ' on' : ''}" data-eq="${what}" data-v="${v}" aria-pressed="${on}">${esc(label)}</button>`;
+
+  /** Un message, envoyé comme on veut : le menu du téléphone ou, ailleurs, le presse-papiers. Renvoie faux si l'on y a renoncé. */
+  const byHand = () => !!navigator.share && matchMedia('(pointer: coarse)').matches;
+  async function send(text) {
+    if (byHand()) { try { await navigator.share({ text }); return true; } catch (e) { if (e && e.name === 'AbortError') return false; } }
+    return copy(text);
+  }
+  async function copy(text, said = 'Message copié. Collez-le dans la discussion du groupe.') {
+    try { await navigator.clipboard.writeText(text); toast(said, 'success'); return true; } catch { prompt('À copier :', text); return true; }
+  }
+  const recall = key => { try { const x = JSON.parse(ctx.get(key) || 'null'); return x && diffDays(String(x.at).slice(0, 10), ctx.today()) <= OLD ? x : null; } catch { return null; } };
+
+  /* ============================================================
+     CRÉER — trois écrans. Rien n'existe pour personne d'autre avant la fin : le brouillon reste sur l'appareil.
+  ============================================================ */
+  const KEY = () => `jdb_groupe_${ctx.account()}`;
+  let draft = null;
+  const keep = () => { draft.at = new Date().toISOString(); ctx.set(KEY(), JSON.stringify(draft)); };
+  const blank = () => G.readDraft({ step: 1, type: ctx.type() || 'rapport', name: ctx.firstName(), rows: [],
+    t: Object.fromEntries(G.USUAL_TASKS.map((n, i) => [ctx.newId(), { n, o: i + 1 }])) });
+  function create() {
+    draft = G.readDraft(recall(KEY())) || blank();
+    show([about, plan, share][draft.step - 1]());
+  }
+  function step(n) { draft.step = n; keep(); show([about, plan, share][n - 1]()); }
+  const stateOf = () => G.draftState(draft, ctx.today());
+
+  /** 1. Le travail, la date, les prénoms. */
+  function about() {
+    const own = ctx.mine();
+    return {
+      html: () => ({
+        step: '1 sur 3', title: 'Votre travail de groupe',
+        html: `<form novalidate>
+          <div class="form-group"><label class="form-label" for="eqAbout">Sur quoi porte-t-il ?</label>
+            <input class="form-control" id="eqAbout" maxlength="200" autocomplete="off" placeholder="Le travail saisonnier en France" /></div>
+          <div class="form-group"><label class="form-label" for="eqDue">À rendre le <span class="opt">(si vous le savez)</span></label>
+            <input class="form-control" type="date" id="eqDue" min="${ctx.today()}" /></div>
+          <div class="form-group"><label class="form-label" for="eqMe">Votre prénom</label>
+            <input class="form-control" id="eqMe" maxlength="30" autocomplete="given-name" autocapitalize="words" /></div>
+          <div class="form-group"><label class="form-label" for="eqWith">Avec qui ?</label>
+            <input class="form-control" id="eqWith" maxlength="400" autocomplete="off" autocapitalize="words" placeholder="Hugo, Inès, Sami" aria-describedby="eqWithHint" />
+            <p class="form-hint" id="eqWithHint">Les prénoms suffisent. Rien ne leur est envoyé pour l'instant.</p></div>
+          ${own ? `<label class="check-row"><input type="checkbox" id="eqFrom"${draft.from === own.id ? ' checked' : ''} /> <span>Partir du plan et des pages de ${quoted(own.s)}. Ce projet reste à part.</span></label>` : ''}
+          ${errLine}
+          <div class="modal-actions"><button type="submit" class="btn btn-primary">Continuer</button></div>
+        </form>
+        <p class="eq-foot">On vous a déjà envoyé un lien ou un code ? <button type="button" class="link-btn" data-eq="code">Rejoindre ce groupe</button>${draft.title || draft.others ? '<br><button type="button" class="link-btn" data-eq="reset">Effacer ce brouillon</button>' : ''}</p>`,
+      }),
+      fill() { $('eqAbout').value = draft.title; $('eqDue').value = draft.deadline; $('eqMe').value = draft.name; $('eqWith').value = draft.others; },
+      typed(el) {
+        if (el.id === 'eqAbout') draft.title = el.value;
+        else if (el.id === 'eqMe') draft.name = el.value;
+        else if (el.id === 'eqWith') draft.others = el.value;
+        else if (el.id === 'eqDue') { draft.deadline = isDayKey(el.value) && el.value >= ctx.today() ? el.value : ''; draft.margin = null; }
+        else if (el.id === 'eqFrom') take(el.checked ? own : null);
+        keep();
+      },
+      act(what) {
+        if (what === 'code') { show(askCode()); return; }
+        if (what === 'reset') { draft = blank(); ctx.set(KEY(), ''); show(about()); return; }
+        const late = $('eqDue').value;
+        if (late && !draft.deadline) { err('Cette date est déjà passée, ou incomplète.', 'eqDue'); return; }
+        const wrong = seat();
+        if (wrong) err(...wrong); else step(2);
+      },
+    };
+  }
+  /** Repartir d'un projet à soi : son titre et sa date s'il n'y en a pas encore, son plan, ses pages. */
+  function take(own) {
+    draft.from = own ? own.id : '';
+    draft.who = {};
+    draft.hand = false;
+    draft.rows = own ? G.rowsFrom(own.s.chapters) : [];
+    if (!own) return;
+    draft.type = own.s.workType || draft.type;
+    if (!draft.title.trim()) $('eqAbout').value = draft.title = own.s.documentTitle || '';
+    if (!draft.deadline && own.s.deadline >= ctx.today() && !own.s.deadlineMonth) { $('eqDue').value = draft.deadline = own.s.deadline; draft.margin = own.s.marginSet ? own.s.marginDays : null; }
+  }
+  /** Les prénoms donnés prennent chacun leur place ; ceux qu'on a retirés la rendent. Renvoie ce qui ne va pas : [phrase, champ]. */
+  function seat() {
+    const [first] = G.namesIn(draft.name);
+    if (!first) return ['Votre prénom est ce que le groupe verra.', 'eqMe'];
+    const names = [draft.name.replace(/\s+/g, ' ').trim(), ...G.namesIn(draft.others)];
+    const twice = names.find((n, i) => names.slice(0, i).some(x => G.sameName(x, n)));
+    if (twice) return [`Deux fois « ${twice} ». Si ce sont deux personnes, ajoutez une lettre : ${twice} M.`, 'eqWith'];
+    if (names.length > G.MAX_MEMBERS) return [`Un groupe compte ${G.MAX_MEMBERS} personnes au plus.`, 'eqWith'];
+    const m = {};
+    for (const n of names) {
+      const u = Object.keys(draft.m).find(k => G.sameName(draft.m[k].n, n));
+      if (u) m[u] = { ...draft.m[u], n };
+    }
+    const before = Object.keys(draft.m).length;
+    [draft.me] = G.addPeople(m, names);
+    if (before && !G.same(Object.keys(m).sort(), Object.keys(draft.m).sort()) && !draft.hand) draft.who = {};      // une personne de plus ou de moins : on propose de nouveau
+    draft.m = m;
+    for (const id of Object.keys(draft.who)) draft.who[id] = draft.who[id].filter(u => m[u]);
+    return null;
+  }
+
+  /** 2. Le plan : des titres et des pages, ligne par ligne. */
+  function plan() {
+    if (!draft.rows.length) draft.rows = G.FIRST_PLAN.map(([title, target]) => ({ id: ctx.newId(), up: '', title, target, written: 0 }));
+    let pasting = false;
+    const at = id => draft.rows.findIndex(r => r.id === id);
+    const subsOf = id => draft.rows.filter(r => r.up === id);
+    const sumOf = r => subsOf(r.id).reduce((n, x) => n + x.target, 0);
+    const says = () => `${pages(draft.rows.reduce((n, r) => n + (subsOf(r.id).length ? 0 : r.target), 0))} en tout`;
+    const line = (r, i) => `<li class="eq-row${r.up ? ' sub' : ''}" data-id="${r.id}">
+        <textarea class="pe-field" rows="1" maxlength="300" aria-label="Titre de la partie ${i + 1}" placeholder="Titre de la partie"></textarea>
+        ${subsOf(r.id).length ? `<span class="eq-sum">${fmt1(sumOf(r))} p.</span>` : `<span class="pe-step"><button type="button" data-eq="less" aria-label="Une page de moins">−</button><input type="number" inputmode="numeric" min="0" max="9999" aria-label="Pages prévues" /><button type="button" data-eq="more" aria-label="Une page de plus">+</button></span>`}
+        <button type="button" class="eq-cut" data-eq="cut" aria-label="Retirer cette partie" title="Retirer">${icon('x')}</button></li>`;
+    const say = () => {
+      $('eqTotal').textContent = typo(says());
+      for (const r of draft.rows) if (subsOf(r.id).length) box.querySelector(`[data-id="${r.id}"] .eq-sum`).textContent = typo(`${fmt1(sumOf(r))} p.`);
+      keep();
+    };
+    const focusRow = id => { const el = box.querySelector(`[data-id="${id}"] textarea`); if (el) { el.focus(); el.scrollIntoView({ block: 'nearest' }); } };
+    function addRow(after) {
+      if (draft.rows.length >= G.MAX_PARTS) return;
+      const r = { id: ctx.newId(), up: after === undefined ? '' : draft.rows[after].up, title: '', target: 0, written: 0 };
+      draft.rows.splice(after === undefined ? G.placeIn(draft.rows) : after + 1, 0, r);
+      keep();
+      draw();
+      focusRow(r.id);
+    }
+    /** Un plan collé : il remplace celui qu'on avait proposé, ou s'ajoute à la place de la ligne vide où l'on est. */
+    function pour(text, i = -1) {
+      const rows = G.rowsFrom(ctx.readPlan(text, draft.type));
+      if (!rows.length) return false;
+      if (i < 0 || G.untouched(draft.rows) || !draft.rows.some(r => r.title.trim())) draft.rows = rows;
+      else draft.rows.splice(draft.rows[i].title.trim() ? i + 1 : i, draft.rows[i].title.trim() ? 0 : 1, ...rows);
+      draft.rows = draft.rows.slice(0, G.MAX_PARTS);
+      draft.who = {};
+      draft.hand = false;
+      keep();
+      return true;
+    }
+    return {
+      back: () => { if (pasting) { pasting = false; draw(); } else step(1); },
+      html: () => (pasting ? {
+        step: '2 sur 3', title: 'Collez votre plan',
+        html: `<form novalidate><p class="modal-sub">Une ligne par partie. Une ligne décalée devient une sous-partie, et « 12 p. » à la fin d'une ligne donne ses pages.</p>
+          <textarea class="form-control eq-paste" id="eqPlan" rows="7" aria-label="Votre plan, une ligne par partie" placeholder="Introduction 2 p.&#10;Contexte 7 p.&#10;Enquête 14 p."></textarea>
+          ${errLine}
+          <div class="modal-actions"><button type="button" class="btn btn-neutral" data-eq="cancel">Annuler</button><button type="submit" class="btn btn-primary">Prendre ce plan</button></div></form>`,
+      } : {
+        step: '2 sur 3', title: 'Votre plan, même provisoire',
+        html: `<form novalidate><p class="modal-sub">Une ligne par partie, avec ses pages. Tout le monde pourra le changer.</p>
+          <ul class="eq-rows">${draft.rows.map(line).join('')}</ul>
+          <button type="button" class="pe-add" data-eq="add">${icon('plus')}Ajouter une partie</button>
+          <p class="eq-count"><span><b id="eqTotal">${says()}</b><span class="eq-dim">, en Times 12, interligne 1,5</span></span>
+            <button type="button" class="link-btn" data-eq="paste">Coller un plan déjà fait</button></p>
+          ${errLine}
+          <div class="modal-actions"><button type="button" class="btn btn-neutral" data-eq="back">Retour</button><button type="submit" class="btn btn-primary">Continuer</button></div></form>`,
+      }),
+      fill() {
+        if (pasting) return;
+        for (const li of box.querySelectorAll('.eq-row')) {
+          const r = draft.rows[at(li.dataset.id)];
+          li.querySelector('textarea').value = r.title;
+          const n = li.querySelector('input');
+          if (n) n.value = r.target || '';
+        }
+      },
+      typed(el) {
+        const li = el.closest('.eq-row');
+        if (!li) return;
+        const r = draft.rows[at(li.dataset.id)];
+        if (el.tagName === 'TEXTAREA') r.title = el.value.replace(/\n/g, ' ');
+        else r.target = Math.max(0, Math.min(9999, Math.round(Number(el.value)) || 0));
+        say();
+      },
+      key(e) {
+        const li = e.target.closest('.eq-row');
+        if (!li || e.key !== 'Enter' || e.isComposing) return;
+        e.preventDefault();
+        addRow(at(li.dataset.id));
+      },
+      paste(e) {
+        const li = e.target.closest('.eq-row');
+        const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+        if (!li || e.target.tagName !== 'TEXTAREA' || text.trim().split(/\n/).filter(x => x.trim()).length < 2) return;
+        if (pour(text, at(li.dataset.id))) { e.preventDefault(); draw(); }
+      },
+      act(what, b) {
+        const li = b && b.closest('.eq-row');
+        const i = li ? at(li.dataset.id) : -1;
+        if (what === 'less' || what === 'more') {
+          const r = draft.rows[i];
+          r.target = Math.max(0, Math.min(9999, r.target + (what === 'more' ? 1 : -1)));
+          li.querySelector('input').value = r.target || '';
+          say();
+        } else if (what === 'cut') {
+          const { id } = draft.rows[i];
+          draft.rows = draft.rows.filter(r => r.id !== id && r.up !== id);
+          keep();
+          draw();
+        } else if (what === 'add') addRow();
+        else if (what === 'paste') { pasting = true; draw(); $('eqPlan').focus(); }
+        else if (what === 'cancel') { pasting = false; draw(); }
+        else if (what === 'back') step(1);
+        else if (what === 'go' && pasting) { if (pour($('eqPlan').value)) { pasting = false; draw(); } else err('Il faut au moins une ligne.', 'eqPlan'); }
+        else if (what === 'go') { if (stateOf().chapters.length) step(3); else err('Il faut au moins une partie, avec un titre.'); }
+      },
+    };
+  }
+
+  /** 3. Qui fait quoi : une proposition, que l'on corrige d'un toucher. */
+  function share() {
+    let open = '';
+    let dating = false;
+    const names = () => G.placesOf(draft.m);
+    /** Ce qui n'a encore été confié ni laissé à personne reçoit une proposition ; ce qu'on a choisi ne bouge plus. */
+    function propose() {
+      if (!draft.hand) draft.who = {};
+      const x = G.split(stateOf());
+      for (const l of G.leaves(stateOf().chapters)) if (!draft.who[l.id]) draft.who[l.id] = x.p[l.id] || [];
+      for (const id of Object.keys(draft.t)) if (!draft.who[id]) draft.who[id] = x.t[id] || [];
+      keep();
+    }
+    propose();
+    const sayWho = id => { const l = names().filter(u => draft.who[id].includes(u)); return l.length ? G.sayNames(l.map(u => (u === draft.me ? 'Vous' : draft.m[u].n))) : 'À prendre'; };
+    const line = (id, title, n, sub) => `<li class="eq-job${sub ? ' sub' : ''}${open === id ? ' on' : ''}">
+        <button type="button" class="eq-line" data-eq="open" data-v="${id}" aria-expanded="${open === id}"><span class="eq-t">${esc(title)}</span>${n ? `<span class="eq-p">${n}</span>` : ''}
+          <span class="eq-n${draft.who[id].length ? '' : ' free'}">${esc(sayWho(id))}${icon('chevron-down')}</span></button>
+        ${open === id ? `<div class="pe-chips">${names().map(u => chip('who', u, draft.who[id].includes(u), u === draft.me ? 'Vous' : draft.m[u].n)).join('')}
+          ${draft.t[id] ? `<button type="button" class="link-btn eq-drop" data-eq="drop" data-v="${id}">Retirer cette tâche</button>` : ''}</div>` : ''}</li>`;
+    return {
+      back: () => step(2),
+      html() {
+        const st = stateOf();
+        const today = ctx.today();
+        const end = G.endOf(st, today);
+        const gap = end && draft.deadline ? diffDays(end, draft.deadline) : 0;
+        const alone = names().length < 2;
+        const rows = draft.rows.filter(r => r.title.trim());
+        const tasks = G.tasksOf(draft.t);
+        const part = r => (rows.some(x => x.up === r.id) ? `<li class="eq-head">${esc(r.title)}</li>` : line(r.id, r.title, r.target ? `${fmt1(r.target)} p.` : '', !!r.up));
+        return {
+          step: '3 sur 3', title: 'Qui fait quoi ?',
+          html: `<form novalidate><p class="modal-sub">${alone ? 'Vous êtes la seule personne inscrite : le reste est à prendre. Le lien servira à inviter les autres.' : 'Une proposition, à discuter. Touchez une ligne pour changer.'}</p>
+            <ul class="eq-jobs">${rows.map(part).join('')}${tasks.length ? `<li class="eq-also">Et aussi</li>${tasks.map(x => line(x.id, x.n, '', false)).join('')}` : ''}</ul>
+            <p class="eq-loads">${esc(G.sayLoads(G.loadsOf(st)))}.${draft.hand && !alone ? ' <button type="button" class="link-btn" data-eq="again">Refaire la proposition</button>' : ''}</p>
+            ${draft.deadline ? `<p class="eq-by">À finir pour le <b>${sayDate(end, today)}</b>${gap > 0 ? `, puis ${gap} jour${gap > 1 ? 's' : ''} pour relire` : ', le jour du rendu'}. ${dating ? '' : '<button type="button" class="link-btn" data-eq="date">Changer</button>'}</p>
+              ${dating ? `<div class="form-group"><label class="form-label" for="eqEnd">Tout est écrit pour le</label><input class="form-control" type="date" id="eqEnd" min="${today}" max="${draft.deadline}" /></div>` : ''}`
+              : '<p class="eq-by">Pas encore de date de rendu. <button type="button" class="link-btn" data-eq="first">En choisir une</button></p>'}
+            <div class="modal-actions"><button type="button" class="btn btn-neutral" data-eq="back">Retour</button><button type="submit" class="btn btn-primary">Créer le groupe</button></div></form>`,
+        };
+      },
+      fill() { if (dating) $('eqEnd').value = G.endOf(stateOf(), ctx.today()); },
+      typed(el, e) {
+        if (el.id !== 'eqEnd' || !isDayKey(el.value) || el.value < ctx.today() || el.value > draft.deadline) return;
+        draft.margin = diffDays(el.value, draft.deadline);
+        keep();
+      },
+      act(what, b) {
+        const v = b && b.dataset.v;
+        if (what === 'open') { open = open === v ? '' : v; redraw(); }
+        else if (what === 'who') {
+          draft.who[open] = draft.who[open].includes(v) ? draft.who[open].filter(u => u !== v) : [...draft.who[open], v];
+          draft.hand = true;
+          keep();
+          redraw();
+        } else if (what === 'drop') { delete draft.t[v]; delete draft.who[v]; open = ''; keep(); draw(); }
+        else if (what === 'again') { draft.hand = false; open = ''; propose(); draw(); }
+        else if (what === 'date') { dating = true; draw(); $('eqEnd').focus(); }
+        else if (what === 'first') { step(1); $('eqDue').focus(); }
+        else if (what === 'back') step(2);
+        else if (what === 'go') found(b);
+      },
+    };
+  }
+  /** On redessine sans perdre le bouton qu'on vient de toucher. */
+  function redraw() {
+    const a = document.activeElement;
+    const { eq, v } = (box.contains(a) && a.dataset) || {};
+    draw();
+    const to = eq && box.querySelector(`[data-eq="${eq}"]${v ? `[data-v="${v}"]` : ''}`);
+    if (to) to.focus({ preventScroll: true });
+  }
+  /** Tout est décidé : le groupe existe, et s'ouvre. */
+  async function found(b) {
+    const { me } = draft;
+    const st = stateOf();
+    const done = await wait(b, async () => {
+      const x = await commun.create(G.toShared(st, me), me);
+      ctx.set(KEY(), '');
+      draft = null;
+      await enter(x.id);
+      return x;
+    });
+    if (done) show(invite(done.id, { ...st, group: { ...st.group, code: done.code } }));
+  }
+  /** Le groupe est dans la base : on l'attend sur cet appareil, puis on l'ouvre. S'il tarde, on n'interrompt plus rien : on propose de l'ouvrir. */
+  async function enter(id) {
+    const here = partage.arrival(id);
+    if (await Promise.race([here, new Promise(ok => setTimeout(ok, 8000))])) { await ctx.open(id); return; }
+    here.then(at => { if (at) toast('Votre groupe est prêt.', 'success', { duration: 9000, action: { label: 'Ouvrir', fn: () => ctx.open(id) } }); });
+  }
+
+  /* ============================================================
+     INVITER — un message qui se suffit, et un code pour qui n'a pas le lien
+  ============================================================ */
+  function invite(id, fresh = null) {
+    const s = () => ctx.stateOf(id) || fresh;
+    const text = () => G.sayInvite(s(), ctx.today(), wordOf(s().workType), linkOf(s().group.code), s().group.code);
+    return {
+      html() {
+        if (!s()) return { title: 'Inviter le groupe', html: '' };
+        const t = text();
+        const phone = byHand();
+        return {
+          title: fresh ? 'Votre groupe est prêt' : 'Envoyer le lien au groupe',
+          html: `<p class="modal-sub">${fresh ? 'Il ne reste qu\'à lui envoyer ce message. ' : ''}Qui ouvre le lien voit le plan, les prénoms et les dates, sans créer de compte.</p>
+            <blockquote class="eq-msg">${esc(t)}</blockquote>
+            <div class="eq-send">${phone
+              ? `<button type="button" class="btn btn-primary btn-lg btn-block" data-eq="send">${icon('send')}Envoyer au groupe</button><button type="button" class="btn btn-neutral btn-block" data-eq="copy">${icon('copy')}Copier le message</button>`
+              : `<button type="button" class="btn btn-primary" data-eq="copy">${icon('copy')}Copier le message</button><a class="btn btn-neutral" href="https://wa.me/?text=${encodeURIComponent(t)}" target="_blank" rel="noopener">WhatsApp</a><a class="btn btn-neutral" href="mailto:?subject=${encodeURIComponent(nameOf(s()))}&amp;body=${encodeURIComponent(t)}">E-mail</a>`}</div>
+            <p class="eq-code">Code du groupe : <b>${G.sayCode(s().group.code)}</b><span class="eq-dim">, à dicter ou à écrire au tableau</span></p>`,
+        };
+      },
+      async act(what) {
+        if (what === 'copy') copy(text());
+        else if (what === 'send' && await send(text())) close();
+      },
+    };
+  }
+
+  /* ============================================================
+     REJOINDRE — un lien ou un code reçu
+  ============================================================ */
+  const askCode = () => ({
+    html: () => ({
+      title: 'Rejoindre un groupe',
+      html: `<form novalidate><div class="form-group"><label class="form-label" for="eqCode">Le lien ou le code reçu</label>
+          <input class="form-control" id="eqCode" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="K7MP 4XQT" /></div>
+        ${errLine}
+        <div class="modal-actions"><button type="submit" class="btn btn-primary">Voir le plan</button></div></form>`,
+    }),
+    async act(what, b) {
+      const code = G.cleanCode($('eqCode').value);
+      if (!code) { err('Un code compte huit lettres ou chiffres, comme K7MP 4XQT.', 'eqCode'); return; }
+      const r = await wait(b, async () => ({ inv: await commun.invitation(code) }));
+      if (r && !r.inv) err('Ce code ne marche plus. Demandez le nouveau à la personne qui vous l\'a envoyé.', 'eqCode');
+      else if (r) receive(code, r.inv);
+    },
+  });
+  /** L'invitation est lue : on l'ouvre, ou le groupe lui-même si l'on y est déjà. */
+  function receive(code, inv, pick = null) {
+    forget();
+    if (partage.has(inv.id)) { close(); ctx.open(inv.id); return; }
+    show(received(code, inv, pick));
+  }
+
+  /** Le plan reçu, ligne par ligne. me : la place dont on montre les parties. */
+  function planHTML(inv, me = '') {
+    const names = Object.fromEntries(inv.people.map(p => [p.id, p.name]));
+    const who = x => (x.done ? `<span class="eq-n ok">${icon('check')}${x.read ? 'Relu' : 'Écrit'}</span>` : x.who.length ? `<span class="eq-n">${esc(G.sayNames(x.who.map(u => names[u] || '?')))}</span>` : '<span class="eq-n free">À prendre</span>');
+    const li = (x, n) => `<li class="${x.sub ? 'sub' : ''}${me && x.who.includes(me) ? ' mine' : ''}"><span class="eq-t">${esc(x.title)}</span>${n ? `<span class="eq-p">${n}</span>` : ''}${who(x)}</li>`;
+    const head = (x, i) => !x.sub && inv.rows[i + 1] && inv.rows[i + 1].sub;
+    return `<ul class="eq-plan">${inv.rows.map((x, i) => (head(x, i) ? `<li class="eq-head">${esc(x.title)}</li>` : li(x, x.pages ? `${fmt1(x.pages)} p.` : ''))).join('')}
+      ${inv.tasks.length ? `<li class="eq-also">Et aussi</li>${inv.tasks.map(x => li(x, '')).join('')}` : ''}</ul>`;
+  }
+  const factsOf = inv => {
+    const total = inv.rows.reduce((n, x) => n + x.pages, 0);
+    const list = [inv.title ? `<b>${esc(inv.title)}</b>` : '', total ? pages(total) : '', inv.deadline ? `à rendre le ${frDate(inv.deadline, { weekday: 'long', day: 'numeric', month: 'long' })}` : ''].filter(Boolean);
+    return list.length ? `<p class="eq-facts">${list.join(', ')}.</p>` : '';
+  };
+  const titleOf = inv => (inv.by ? `${inv.by} vous propose un plan` : 'Un travail de groupe vous attend');
+  /** Ce qui revient à un prénom : « Contexte », 7 pages, pour le lundi 18 janvier. */
+  function partOf(inv, place) {
+    const s = G.shareIn(inv, place);
+    const what = [...s.rows, ...s.tasks];
+    if (!what.length) return '<p class="eq-mine">Rien à votre nom pour l\'instant.</p>';
+    return `<p class="eq-mine"><b>${esc(G.sayNames(what.map(x => x.title)))}</b>${s.pages ? `, ${pages(s.pages)}` : ''}${s.by ? `, pour le ${frDate(s.by, { weekday: 'long', day: 'numeric', month: 'long' })}` : ''}.</p>`;
+  }
+  /** « Qui êtes-vous ? » : les prénoms encore libres, et celui qui manque. */
+  const whoHTML = (inv, pick) => {
+    const free = inv.people.filter(p => !p.here);
+    const here = inv.people.filter(p => p.here).map(p => p.name);
+    return `<p class="form-label" id="eqWho">Qui êtes-vous ?</p>
+      <div class="pe-chips" role="group" aria-labelledby="eqWho">${free.map(p => chip('me', p.id, pick.place === p.id, p.name)).join('')}${chip('me', 'new', pick.place === 'new', free.length ? 'Quelqu\'un d\'autre' : 'Une personne de plus')}</div>
+      ${pick.place === 'new' ? '<div class="form-group eq-new"><label class="form-label" for="eqNew">Votre prénom</label><input class="form-control" id="eqNew" maxlength="30" autocomplete="given-name" autocapitalize="words" /></div>' : ''}
+      ${here.length ? `<p class="form-hint">Déjà dans le groupe : ${esc(G.sayNames(here))}.</p>` : ''}`;
+  };
+
+  /** L'invitation, pour qui a un compte. pick : le prénom déjà choisi avant de se connecter. */
+  function received(code, inv, pick) {
+    const me = pick && (pick.place === 'new' || inv.people.some(p => p.id === pick.place && !p.here)) ? { place: pick.place, name: pick.name || '' } : { place: '', name: '' };
+    const name = () => (me.place === 'new' ? me.name.trim() : (inv.people.find(p => p.id === me.place) || {}).name || '');
+    return {
+      html: () => ({
+        title: titleOf(inv),
+        html: `${factsOf(inv)}<form novalidate>${whoHTML(inv, me)}
+          ${me.place && me.place !== 'new' ? partOf(inv, me.place) : ''}
+          ${errLine}
+          ${me.place ? `<button type="submit" class="btn btn-primary btn-lg btn-block">Entrer dans le groupe</button>
+            <p class="form-hint eq-see">Le groupe voit votre prénom, vos parties et leurs pages. Ni votre journal, ni votre pseudonyme dans la promo.</p>` : ''}</form>
+          <h3 class="box-title">Le plan</h3>${planHTML(inv, me.place)}`,
+      }),
+      fill() { if ($('eqNew')) $('eqNew').value = me.name; },
+      typed(el) { if (el.id === 'eqNew') me.name = el.value; },
+      async act(what, b) {
+        if (what === 'me') { me.place = b.dataset.v; redraw(); if (me.place === 'new') $('eqNew').focus(); return; }
+        if (what !== 'go') return;
+        if (!G.namesIn(name()).length) { err('Votre prénom est ce que le groupe verra.', 'eqNew'); return; }
+        const done = await wait(b, async () => {
+          const x = await commun.join(code, me.place === 'new' ? { name: name() } : { place: me.place });
+          await enter(x.id);
+          return x;
+        });
+        if (done) {
+          close();
+          const s = ctx.stateOf(done.id);
+          toast(`Vous êtes dans ${s && s.documentTitle ? quoted(s) : 'le groupe'}.`, 'success');
+          return;
+        }
+        // Une place prise entre-temps : on relit l'invitation
+        const now = await commun.invitation(code).catch(() => null);
+        if (now && page && isOpen()) { inv = now; if (!inv.people.some(p => p.id === me.place && !p.here) && me.place !== 'new') me.place = ''; draw(); }
+      },
+    };
+  }
+
+  /* ---- Un lien ouvert : on s'en souvient jusqu'à ce que la personne ait un compte ---- */
+  const LINK = 'jdb_groupe_lien';
+  const pending = () => { const x = recall(LINK); return x && G.cleanCode(x.code) ? { code: G.cleanCode(x.code), place: String(x.place || ''), name: String(x.name || '') } : null; };
+  const remember = x => ctx.set(LINK, JSON.stringify({ ...x, at: new Date().toISOString() }));
+  const forget = () => ctx.set(LINK, '');
+  /** Le lien d'un groupe vient d'être ouvert. */
+  function arrive(text) {
+    const code = G.cleanCode(text);
+    const was = pending();
+    if (code) remember(was && was.code === code ? was : { code });
+  }
+  /** Le compte est prêt : l'invitation qui attendait s'ouvre. Renvoie faux s'il n'y en a pas. */
+  function openPending() {
+    const x = pending();
+    if (!x) return false;
+    commun.invitation(x.code).then(inv => {
+      if (inv) receive(x.code, inv, x);
+      else { forget(); toast(TROUBLE.closed, 'warn', { duration: 9000 }); }
+    }, e => toast(sayTrouble(e), 'warn', { duration: 9000, action: { label: 'Réessayer', fn: openPending } }));
+    return true;
+  }
+
+  /** Le même lien, sans compte : le plan, son prénom, sa partie, et de quoi répondre au groupe. */
+  const card = $('guestGroup');
+  let guest = null;              // { code, inv, place, name, other }
+  function guestHTML() {
+    const { inv, place, other } = guest;
+    if (!inv) return `<p>${guest.none ? 'Ce lien ne marche plus. Demandez le nouveau à la personne qui vous l\'a envoyé.' : guest.off ? 'Le plan ne s\'ouvre pas pour l\'instant. <button type="button" class="link-btn" data-eq="retry">Réessayer</button>' : 'Ouverture du plan…'}</p>`;
+    const person = inv.people.find(p => p.id === place);
+    if (!person) {
+      return `<h2>${esc(titleOf(inv))}</h2>${factsOf(inv)}${whoHTML(inv, { place })}
+        <h3 class="box-title">Le plan</h3>${planHTML(inv)}
+        <p class="eq-foot">Qui a ce lien voit ce plan, les prénoms et les dates. Jamais vos textes ni vos autres écrits.</p>`;
+    }
+    const s = G.shareIn(inv, place);
+    const others = inv.rows.filter((x, i) => !x.done && !x.who.includes(place) && !(!x.sub && inv.rows[i + 1] && inv.rows[i + 1].sub));
+    return `<h2>${esc(person.name)}, ${s.rows.length + s.tasks.length > 1 ? 'vos parties' : 'votre partie'}</h2>${partOf(inv, place)}
+      ${other ? `<p class="form-label">Laquelle préférez-vous ?</p><div class="pe-chips">${others.map(x => chip('swap', x.id, false, x.title)).join('')}</div><button type="button" class="link-btn" data-eq="stay">Finalement, garder la mienne</button>`
+        : `${s.rows.length + s.tasks.length ? `<button type="button" class="btn btn-primary btn-lg btn-block" data-eq="yes">${icon(byHand() ? 'send' : 'copy')}Ça me va, je le dis au groupe</button>` : ''}
+          ${others.length ? `<button type="button" class="link-btn" data-eq="other">${s.rows.length ? 'Je préfère une autre partie' : 'J\'en prends une'}</button>` : ''}`}
+      <p class="eq-after">Pour noter vos pages, créez votre compte ci-dessous, c'est gratuit : le groupe s'ouvre juste après. Vous pouvez aussi les dire au groupe, quelqu'un les notera pour vous.</p>
+      <details><summary>Voir tout le plan</summary>${factsOf(inv)}${planHTML(inv, place)}</details>
+      <p class="eq-foot"><button type="button" class="link-btn" data-eq="notme">Ce n'est pas moi</button></p>`;
+  }
+  function drawGuest() {
+    card.innerHTML = typo(guestHTML());
+    if ($('eqNew') && card.contains($('eqNew'))) $('eqNew').value = guest.name || '';
+  }
+  /** Sans compte : la carte de l'invitation passe devant tout le reste. */
+  async function showGuest() {
+    const x = pending();
+    card.classList.toggle('hidden', !x);
+    $('authScreen').classList.toggle('invited', !!x);
+    if (!x) { guest = null; return; }
+    if (guest && guest.code === x.code && guest.inv) return;
+    guest = { ...x, inv: null };
+    drawGuest();
+    const mine = guest;
+    try { mine.inv = await commun.invitation(x.code); mine.none = !mine.inv; } catch { mine.off = true; }
+    if (guest === mine) drawGuest();
+  }
+  card.addEventListener('click', async e => {
+    const b = e.target.closest('[data-eq]');
+    if (!b || !guest) return;
+    const { eq, v } = b.dataset;
+    const { inv, code } = guest;
+    const today = ctx.today();
+    if (eq === 'retry') { guest = null; showGuest(); return; }
+    if (eq === 'yes') { send(G.sayYes(G.shareIn(inv, guest.place), today)); return; }
+    if (eq === 'swap') { if (await send(G.sayRather(G.shareIn(inv, guest.place), inv.rows.find(x => x.id === v).title, linkOf(code)))) { guest.other = false; drawGuest(); } return; }
+    if (eq === 'me') guest.place = v;
+    else if (eq === 'notme') guest.place = '';
+    else if (eq === 'other' || eq === 'stay') guest.other = eq === 'other';
+    remember({ code, place: guest.place, name: guest.name });
+    drawGuest();
+    if (eq === 'me' && v === 'new') $('eqNew').focus();
+    else if (card.getBoundingClientRect().top < 0) card.scrollIntoView({ block: 'start' });
+  });
+  card.addEventListener('input', e => { if (e.target.id === 'eqNew') { guest.name = e.target.value; remember({ code: guest.code, place: 'new', name: guest.name }); } });
 
   /* ---- Partir ---- */
   function quit(id) {
@@ -136,5 +701,5 @@ export function createEquipe(ctx) {
   const idle = () => isOpen() && !!page && !!page.live && !box.querySelector('input:focus, textarea:focus, select:focus');
   function render() { if (idle()) draw(); }
 
-  return { quit, lost, refused, idle, render, esc };
+  return { quit, lost, refused, idle, render, back, create, code: () => show(askCode()), invite: id => show(invite(id)), arrive, openPending, pending: () => !!pending(), showGuest, ready: () => partage.ready() };
 }

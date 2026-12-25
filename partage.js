@@ -156,18 +156,20 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
 
   /** Attendre qu'un groupe soit lisible : celui-là ou, sans le nommer, n'importe lequel. Rend son identifiant, '' s'il n'y en a pas ou s'il ne vient pas. */
   const found = id => (id ? (has(id) ? id : '') : ids()[0] || '');
-  function settled(id = '', ms = 7000) {
+  function settled(id = '', ms = 7000, coming = false) {
     if (found(id)) return Promise.resolve(found(id));
     return new Promise(done => {
-      const w = { id, done: v => { waiting = waiting.filter(x => x !== w); done(v); } };
+      const w = { id, coming, done: v => { waiting = waiting.filter(x => x !== w); done(v); } };
       waiting.push(w);
       later(() => w.done(found(id)), ms);
       settle();
     });
   }
   function settle(over = false) {
-    for (const w of [...waiting]) if (over || found(w.id) || (listed && (w.id ? !all.has(w.id) : !all.size))) w.done(found(w.id));
+    for (const w of [...waiting]) if (over || found(w.id) || (!w.coming && listed && (w.id ? !all.has(w.id) : !all.size))) w.done(found(w.id));
   }
+  /** Le même, pour un groupe que je viens de créer ou de rejoindre : qu'il ne soit pas encore dans ma liste ne veut pas dire qu'il n'existe pas. */
+  const arrival = id => settled(id, 60000, true);
 
   /* ---- Lire ---- */
   /** Les données d'un groupe, réunies avec celles de la personne : ce que normalizeState lit comme un projet ordinaire. */
@@ -315,7 +317,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
   const asState = s => { const x = shown(s, { chapters: [], writer: {} }); return { ...x, journal: {}, writingDays: [1, 2, 3, 4, 5], pauses: [] }; };
 
   return {
-    start, stop, flush, has, ids, team, knows: id => all.has(id), awaited: () => all.size > 0, raw, live, save, push, seen, count, counted, mark, touched, undo, settled,
+    start, stop, flush, has, ids, team, knows: id => all.has(id), awaited: () => all.size > 0, raw, live, save, push, seen, count, counted, mark, touched, undo, settled, arrival,
     ready: () => ready, listed: () => listed,
     probe: () => commun.probe().then(ok => { if (ok !== null) ready = ok; return ok; }),
     me: id => (all.has(id) ? all.get(id).me : ''),

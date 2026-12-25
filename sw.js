@@ -113,6 +113,7 @@ self.addEventListener('fetch', event => {
   // Document envoyé à l'application par le menu « Partager » du téléphone (share_target du manifeste)
   if (req.method === 'POST' && url.searchParams.has('share')) { event.respondWith(receiveShare(req)); return; }
   if (req.method !== 'GET') return;
+  if (/\/groupe\//.test(url.pathname)) return;      // le lien d'un groupe : une page de passage, qui ne remplace pas l'application en cache
   const box = /\/photos\/[^/]+\.webp$/.test(url.pathname) ? PHOTO_CACHE : /\/vendor\/(citeproc|csl)\//.test(url.pathname) ? CITE_CACHE : '';
   event.respondWith(box ? keptFirst(req, box) : networkFirst(req));
 });

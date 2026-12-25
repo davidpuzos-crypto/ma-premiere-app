@@ -3115,8 +3115,12 @@ function planReady(message, opts) {
 /** Ce qu'on écrit : les mots, les modèles et l'échéance en dépendent. Rien n'est choisi d'avance. */
 const workTiles = () => `
         <div class="ob-tiles" role="group" aria-label="Ce que vous écrivez">${WORK_TYPES.map(t => `
-          <button type="button" class="ob-work-btn${state.workType === t ? ' on' : ''}" aria-pressed="${state.workType === t}" onclick="setWork('${t}')"><img src="photos/${t}-t.webp" alt="" width="480" height="360" decoding="async"><span>${esc(wordsFor(t).label)}</span></button>`).join('')}
-        </div>`;
+          <button type="button" class="ob-work-btn${state.workType === t ? ' on' : ''}" aria-pressed="${state.workType === t}" onclick="setWork('${t}')"><img src="photos/${t}-t.webp" alt="" width="480" height="360" decoding="async"><span>${esc(wordsFor(t).label)}</span></button>`).join('')}${teams() ? `
+          <button type="button" class="ob-work-btn" onclick="openGroup()"><img src="photos/promo-t.webp" alt="" width="480" height="360" decoding="async"><span>Un travail de groupe</span></button>` : ''}
+        </div>${teams() ? `
+        <p class="ob-code">On vous a envoyé un code de groupe&nbsp;? <button type="button" class="link-btn" onclick="openGroup('code')">Le rejoindre</button></p>` : ''}`;
+/** Les écrits de groupe sont ouverts : la base les accepte (les règles sont posées). */
+const teams = () => equipe.ready();
 
 function startHTML() {
   const back = `<button type="button" class="link-btn ob-back" onclick="startStep('')">${icon('chevron-left', 'ic-sm')}Retour</button>`;
@@ -3161,7 +3165,7 @@ function startHTML() {
           + path('ob-plan', 'list-ul', 'startStep(\'plan\')', 'J\'ai déjà un plan', 'Collez-le ou tapez-le, une ligne par chapitre.')
           + path('ob-model', 'layout', 'startStep(\'model\')', 'Il me faut un plan', `${esc(list.length > 1 ? `${list.slice(0, -1).join(', ')} ou ${list[list.length - 1]}` : list[0])}&nbsp;: des modèles à adapter.`)
           + path('ob-here', 'pencil', 'setView(\'write\')', 'Je veux écrire ici', 'L\'éditeur du Journal s\'ouvre sur une page blanche. Un texte commencé dans Word s\'y importe aussi.')}
-        </div>`);
+        </div>${teams() ? '<p class="ob-code">Vous êtes plusieurs&nbsp;? <button type="button" class="link-btn" onclick="openGroup()">Créer un groupe</button></p>' : ''}`);
 }
 
 /** « 6 chapitres, 100 pages » : le total annoncé par la personne l'emporte sur celui du modèle. */
@@ -3499,11 +3503,11 @@ function handlePlanPaste(e, inText) {
 /** Le poids d'une partie quand on répartit des pages : une introduction ou une conclusion est plus courte qu'un chapitre. */
 const partWeight = title => (/^(introduction|conclusion|resume|abstract|avant propos|preface|prologue|epilogue|remerciements|bibliographie|sommaire|annexes?|glossaire)( generale?)?( |$)/.test(normalizeTitle(title)) ? .35 : 1);
 
-/** Plan saisi → chapitres. Les objectifs manquants sont répartis sur l'objectif total ; sans total, ils suivent la moyenne de ce qui existe. */
-function planToChapters(plan, total) {
+/** Plan saisi → chapitres. Les objectifs manquants sont répartis sur l'objectif total ; sans total, ils suivent la moyenne de ce qui existe (among). */
+function planToChapters(plan, total, among = state.chapters, type = state.workType) {
   const free = [];
   let fixed = 0;
-  const each = avgTarget([...state.chapters.map(c => chapterStats(c).tP), ...plan.map(c => c.target)], likelyChapter(state.workType));
+  const each = avgTarget([...among.map(c => chapterStats(c).tP), ...plan.map(c => c.target)], likelyChapter(type));
   const chapters = plan.map(c => {
     const ch = { id: uid(), title: c.title, expanded: true, targetPages: 0, writtenPages: 0, subsections: [] };
     const w = partWeight(c.title);
@@ -4982,12 +4986,16 @@ const projects = createProjects({
   list: projectList,
   open: openProject,
   add: addProject,
+  teams: () => equipe.ready(),
+  team: openGroup,
   remove: removeProject,
   shown: () => (promo.isMember() ? shownProject().id : null),
   show: showProject,
   ui: { esc, fmt1, typo, icon, openModal, closeModal },
 });
 function openProjects() { if (requireReady()) projects.openWindow(); }
+/** Écrire à plusieurs : créer un groupe, ou entrer dans celui dont on a reçu le code. */
+function openGroup(what) { if (requireReady()) equipe[what === 'code' ? 'code' : 'create'](); }
 
 /* ============================================================
    ÉCRITS DE GROUPE — les écrans sont dans equipe.js ; ici, ce qu'ils empruntent à l'application.
@@ -4995,6 +5003,14 @@ function openProjects() { if (requireReady()) projects.openWindow(); }
 const equipe = createEquipe({
   commun, partage,
   today: () => todayKey(),
+  account: () => (currentUser ? currentUser.uid : ''),
+  firstName: () => ((currentUser && currentUser.displayName) || '').trim().split(/\s+/)[0] || '',
+  newId: uid,
+  type: () => (planBlank() && !state.group ? state.workType : ''),            // demandé juste avant, à un compte tout neuf
+  words: wordsFor,
+  mine: () => (state.group || planBlank() ? null : { id: _proj, s: state }),
+  readPlan: (text, type) => planToChapters(parsePlanText(text), 0, [], type),
+  get: lsGet, set: lsSet,
   current: () => (state.group ? _proj : ''),
   stateOf: id => (id === _proj ? state : (_others.find(o => o.id === id) || {}).s || null),
   read: raw => normalizeState(raw),
@@ -8761,7 +8777,7 @@ window.addEventListener('popstate', () => {
   const menu = document.getElementById('mobileMenu').classList.contains('open');
   if (!win && !menu) { goPlace(location.hash); return; }
   // « Retour » ferme d'abord ce qui est ouvert par-dessus la page ; on reste où l'on était
-  if (win) closeModal(win.id); else closeMenu();
+  if (win) { if (win.id !== 'eqModal' || !equipe.back()) closeModal(win.id); } else closeMenu();
   history.pushState(null, '', location.pathname + location.search + _place);
 });
 
@@ -9555,11 +9571,13 @@ function handleUrlAction() {
   const fellow = cleanId(params.get('p'));
   const incoming = params.has('shared') || params.has('open');   // document partagé ou ouvert avec l'application : voir handleIncoming
   if (params.has('salon')) promo.salon.invited(params.get('salon'));
-  openInvitation();
-  if (!action && !fellow && !incoming && !params.has('salon')) return;
+  if (params.has('groupe')) equipe.arrive(params.get('groupe'));
+  if (!equipe.openPending()) openInvitation();
+  if (!action && !fellow && !incoming && !params.has('salon') && !params.has('groupe')) return;
   params.delete('action');
   params.delete('p');
   params.delete('salon');
+  params.delete('groupe');
   params.delete('shared');
   params.delete('open');
   const qs = params.toString();
@@ -9731,6 +9749,8 @@ Object.assign(window, {
   openLogModal, setLogDay, pickDate, toggleLogMode, setLogKind, useJoker, stepLog, logHint, saveLog,
   // Agenda, textes
   openAgenda, pmDay, openNextDate, openText, openChrono, openNext, openMethods,
+  // Écrits de groupe
+  openGroup,
   // Synchro Word
   wordAction, openDocxModal, pickWordFile, handleDocxFile, unlinkFile,
   docxToggle, docxMap, docxSetScope, docxSetKeep, docxSetLevel, docxSetMode, docxSetNewTitle, docxSetPages, docxResetPages, docxSetTotal,
@@ -9841,6 +9861,8 @@ onAuthStateChanged(auth, (user) => {
     if (shared) promo.showGuest(shared);
     if (link.has('salon')) promo.salon.invited(link.get('salon'));
     document.getElementById('guestSalon').classList.toggle('hidden', !promo.salon.pending());
+    if (link.has('groupe')) equipe.arrive(link.get('groupe'));
+    equipe.showGuest();
     const act = _early.act;
     _early.act = '';
     if (act) window[act]();
