@@ -3,7 +3,7 @@
    Lancé avec les autres :  node tests/core.test.mjs      Seul :  node tests/parties.test.mjs
 ============================================================ */
 import assert from 'node:assert/strict';
-import { pairUp, carry, rebuild } from '../parties.js';
+import { pairUp, carry, rebuild, tellApart } from '../parties.js';
 import { normalizeTitle } from '../core.js';
 
 let n = 0;
@@ -94,6 +94,30 @@ const textOf = table => (p, x) => { const t = table[`${p.id}>${x.title}`]; const
   r = read(planOf('Introduction=3', 'Un=0.1', 'Conclusion=1'), docOf('Introduction=3', 'Alpha=0', 'Conclusion=1'), { like: textOf({ 'c2>Alpha': [0, 0, 30, 40] }) });
   assert.deepEqual([names(r.out.renamed), r.out.added], [['Un > Alpha'], []]);
 }
+// ── « C'est une autre partie » ─────────────────────────────────────────────
+{
+  let r = read(planOf('Introduction=3/5', 'Un=8/12', 'Conclusion=1'), docOf('Introduction=3', 'Alpha=9', 'Conclusion=1'));
+  assert.deepEqual([show(r.plan), r.out.renamed.map(x => x.how)], ['Introduction 3 | Alpha 9 | Conclusion 1', ['place']]);
+  const id = tellApart(r.plan, r.out.renamed[0], newId);
+  assert.equal(show(r.plan), 'Introduction 3 | Un 0 | Alpha 9 | Conclusion 1');
+  assert.deepEqual([r.plan[1].id, r.plan[1].targetPages, r.plan[1].docKey, r.plan[2].id, r.plan[2].docKey], ['c2', 12, undefined, id, 'alpha']);
+  // À la lecture suivante, chacune est chez elle
+  r = read(r.plan, docOf('Introduction=3', 'Alpha=10', 'Conclusion=1'));
+  assert.deepEqual([show(r.plan), r.out.renamed, r.out.added], ['Introduction 3 | Un 0 | Alpha 10 | Conclusion 1', [], []]);
+  // Une sous-partie ; un chapitre découpé, lui, ne se dédouble pas ; une partie retirée entre-temps non plus
+  const p = planOf(['Méthode', 'Terrain=4', 'Paroles=2']);
+  tellApart(p, { id: 's2', from: 'Entretiens' }, newId);
+  assert.equal(show(p), 'Méthode [Terrain 4, Entretiens 0, Paroles 2]');
+  assert.deepEqual([tellApart(p, { id: 'c1', from: 'Enquête' }, newId), tellApart(p, { id: 'zz', from: 'Rien' }, newId)], ['', '']);
+}
+// ── Le plan n'était qu'un modèle : le document lui donne ses titres ───────
+{
+  const model = () => planOf('~Introduction et problématique', '~Démarche méthodologique', '~Conclusion');
+  const doc = () => docOf('Introduction=2', 'Méthodologie=5', 'Conclusion=1');
+  assert.deepEqual(read(model(), doc(), { first: true }).plan.map(c => c.title), ['Introduction et problématique', 'Démarche méthodologique', 'Conclusion'], 'des titres choisis restent');
+  const r = read(model(), doc(), { first: true, names: true });
+  assert.deepEqual([show(r.plan), r.plan.map(c => c.id), r.out.renamed], ['Introduction 2 | Méthodologie 5 | Conclusion 1', ['c1', 'c2', 'c3'], []]);
+}
 // ── Une partie de plus ─────────────────────────────────────────────────────
 {
   // Au milieu : à sa place, et les autres ne bougent pas
@@ -159,6 +183,15 @@ const textOf = table => (p, x) => { const t = table[`${p.id}>${x.title}`]; const
   inside[0].subsections.unshift(intro);
   r = read(inside, docOf('Introduction=5', ['Méthode', 'Terrain=4']));
   assert.deepEqual([show(r.plan), r.out.added, r.out.gone], ['Méthode [Introduction 5, Terrain 4]', [], []]);
+  // Coupée du document, relue sans elle, puis collée dans un autre chapitre : c'est la même, elle ne se dédouble pas
+  const cut = planOf('Introduction=3', ['Méthode', 'Terrain=4', 'Entretiens=2'], ['Analyse', 'Thèmes=5']);
+  r = read(cut, docOf('Introduction=3', ['Méthode', 'Terrain=4'], ['Analyse', 'Thèmes=5']));
+  assert.deepEqual([show(r.plan), names(r.out.gone)], ['Introduction 3 | Méthode [Terrain 4, Entretiens 0] | Analyse [Thèmes 5]', ['Entretiens']]);
+  r = read(cut, docOf('Introduction=3', ['Méthode', 'Terrain=4'], ['Analyse', 'Thèmes=5', 'Entretiens=2']));
+  assert.deepEqual([show(r.plan), r.out.added], ['Introduction 3 | Méthode [Terrain 4, Entretiens 2] | Analyse [Thèmes 5]', []]);
+  // « Conclusion » du chapitre 1 et « Conclusion » du mémoire : le même titre, mais pas la même partie
+  r = read(planOf('Introduction=3', ['Méthode', 'Terrain=4', '~Conclusion=1']), docOf('Introduction=3', ['Méthode', 'Terrain=4'], 'Conclusion=2'));
+  assert.deepEqual([show(r.plan), names(r.out.added)], ['Introduction 3 | Méthode [Terrain 4, Conclusion 1] | Conclusion 2', ['Conclusion']]);
   // Un chapitre découpé dans le plan seulement : la répartition faite à la main reste, la différence va à la partie en cours
   const mine = () => { const p = planOf(['Résultats', '~Avant=5/6', '~Après=2/6']); return p; };
   assert.equal(show(read(mine(), docOf('Résultats=9'), { current: 's2' }).plan), 'Résultats [Avant 5, Après 4]');
@@ -202,6 +235,26 @@ const textOf = table => (p, x) => { const t = table[`${p.id}>${x.title}`]; const
   assert.equal(show(r.plan), 'Un [Préambule 1, Corps 4] | Deux [Introduction 2, Corps 5] | Trois [Introduction 1, Corps 3]');
   assert.deepEqual(names(r.out.renamed), ['Introduction > Préambule']);
 }
+{
+  // Une thèse sur articles : « Introduction », « Méthode », « Résultats » reviennent, au même niveau
+  const paper = (a, b) => docOf('Synthèse=5', ...a, ...b, 'Conclusion=2');
+  const one = ['Introduction=3', 'Méthode=4', 'Résultats=6'], two = ['Introduction=1', 'Méthode=2', 'Résultats=3'];
+  let r = read([], paper(one, two));
+  const ids = r.plan.map(c => c.id);
+  r = read(r.plan, paper(['Introduction=3', 'Méthode=4', 'Résultats=7'], two));
+  assert.deepEqual([show(r.plan), r.plan.map(c => c.id)], ['Synthèse 5 | Introduction 3 | Méthode 4 | Résultats 7 | Introduction 1 | Méthode 2 | Résultats 3 | Conclusion 2', ids]);
+  // Un article de plus, devant : le texte dit lequel est lequel
+  const first = ['Introduction=2', 'Méthode=2', 'Résultats=2'];
+  const rows = docOf('Synthèse=5', ...first, ...one, ...two, 'Conclusion=2');
+  const was = r.plan.map(c => c.id);
+  const like = (p, x) => { const i = was.indexOf(p.id), j = rows.indexOf(x); const hit = i > 0 && j - 3 === i; return { kept: hit ? 1 : 0, from: hit ? 1 : 0, same: hit ? 900 : 0, words: 900, now: 900 }; };
+  r = read(r.plan, rows, { like });
+  assert.equal(show(r.plan), 'Synthèse 5 | Introduction 2 | Méthode 2 | Résultats 2 | Introduction 3 | Méthode 4 | Résultats 6 | Introduction 1 | Méthode 2 | Résultats 3 | Conclusion 2');
+  assert.deepEqual([r.plan.filter(c => was.includes(c.id)).length, names(r.out.added)], [8, ['Introduction', 'Méthode', 'Résultats']]);
+  // Un titre changé qui devient le même qu'un autre : chacun garde sa partie, d'après ses voisines
+  r = read(planOf('Sources orales=0', 'Enquête=2', 'Terrain=2', 'Sources écrites=6'), docOf('Sources écrites=0', 'Enquête=2', 'Terrain=2', 'Sources écrites=6'));
+  assert.deepEqual([show(r.plan), names(r.out.renamed), r.out.added], ['Sources écrites 0 | Enquête 2 | Terrain 2 | Sources écrites 6', ['Sources orales > Sources écrites'], []]);
+}
 // ── Le plan refait d'après le document ─────────────────────────────────────
 {
   const redo = (plan, rows, opts = {}) => { pairUp(plan, rows, { file: F, flat: true, ...opts }); const out = rebuild(plan, rows, { file: F, newId, ...opts }); return { plan: out.chapters, out }; };
@@ -221,6 +274,15 @@ const textOf = table => (p, x) => { const t = table[`${p.id}>${x.title}`]; const
   r = redo(back, docOf(['Terrain', 'Lieux=3', 'Gens=1'], ['Recueil', 'Entretiens=2']), { spare: id => id === 'c3' });
   assert.equal(show(r.plan), 'Terrain [Lieux 3, Gens 1] | Recueil [Entretiens 2] | Journal de terrain 3');
   assert.deepEqual([r.plan[0].review, r.plan[1].subsections[0].id, r.out.absent], ['sent', 'c2', []]);
+  // Un chapitre fait à la main, que le document vide de ses sous-parties : il s'en va, sauf s'il a son texte dans l'éditeur
+  const hand = () => { const p = planOf(['~Première partie', 'Terrain=4', 'Entretiens=2'], '~Annexes=1'); p[0].writtenPages = 9; return p; };
+  const all = docOf('Terrain=4', 'Entretiens=2');
+  r = redo(hand(), all, { spare: id => /^c/.test(id) });
+  assert.equal(show(r.plan), 'Terrain 4 | Entretiens 2 | Annexes 1');
+  assert.deepEqual(names(r.out.absent), ['Première partie']);
+  r = redo(hand(), all, { spare: id => /^c/.test(id), text: id => id === 'c1' });
+  assert.equal(show(r.plan), 'Terrain 4 | Entretiens 2 | Première partie 0 | Annexes 1');
+  assert.equal(written(r.plan), 7);
 }
 console.log('parties.js : chaque partie du document retrouve la sienne OK');
 

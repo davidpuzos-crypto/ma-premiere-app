@@ -857,7 +857,7 @@
   <div class="modal modal-xl">
     <div id="docxStep1">
       <h2 id="docxTitle">Mon document</h2>
-      <p class="modal-sub">Continuez d'écrire où vous en avez l'habitude. Le Journal lit votre document, reconnaît vos chapitres et compte vos pages, notes comprises. Vous vérifiez tout avant que votre plan change.</p>
+      <p class="modal-sub">Continuez d'écrire où vous en avez l'habitude. Le Journal lit votre document, reconnaît vos chapitres et compte vos pages, notes comprises. Vous vérifiez le plan une première fois, puis il suit votre document.</p>
 
       <div class="linked-box hidden" id="linkedBox">
         <h3 class="box-title">Mes documents</h3>
@@ -888,6 +888,7 @@
                    placeholder="Coller le lien de partage" onkeydown="if (event.key === 'Enter') { event.preventDefault(); linkDocument(); }" />
             <button type="button" class="btn btn-primary btn-sm" onclick="linkDocument()">Lier</button>
           </div>
+          <p class="docx-error hidden" id="gdocError" role="alert"></p>
           <p class="form-hint">Vos pages suivent ensuite toutes seules, sur tous vos appareils.</p>
           <details class="gdoc-how">
             <summary>Où trouver ce lien, et ce que cela implique</summary>
@@ -926,7 +927,7 @@
         <ul>
           <li><b>Word</b>&nbsp;: choisissez votre fichier tel quel. Les pages sont celles que Word a enregistrées, et vos chapitres sont repérés par les styles «&nbsp;Titre 1&nbsp;», «&nbsp;Titre 2&nbsp;». Sans ces styles, le Journal reconnaît vos titres à leur mise en forme et vous les fait vérifier.</li>
           <li><b>Google Docs, Dropbox</b>&nbsp;: collez le lien de partage. Pages exactes, mises à jour toutes seules.</li>
-          <li><b>Un fichier par chapitre</b>&nbsp;: choisissez-les ensemble, ou l'un après l'autre avec «&nbsp;Ajouter un chapitre&nbsp;».</li>
+          <li><b>Un fichier par chapitre</b>&nbsp;: choisissez-les ensemble, ou l'un après l'autre. Le Journal reconnaît le chapitre, et vous le fait vérifier.</li>
           <li><b>LibreOffice</b>&nbsp;: choisissez votre fichier, enregistré depuis LibreOffice.</li>
           <li><b>Pages, Scrivener, ancien Word (.doc)</b>&nbsp;: exportez en Word ou en PDF.</li>
           <li><b>LaTeX, Overleaf, Typst</b>&nbsp;: choisissez le PDF, ses pages sont exactes et son plan est lu dans ses signets. Le .tex, plusieurs fichiers ou le .zip du projet conviennent aussi.</li>
@@ -946,26 +947,33 @@
       <p class="docx-suggest hidden" id="docxRecount">Nouveau&nbsp;: le Journal lit maintenant la vraie pagination de votre document, au lieu d'une moyenne de mots par page. Vos pages rédigées sont recomptées en conséquence&nbsp;; votre journal, lui, ne change pas.</p>
       <p class="docx-suggest hidden" id="docxSuggest">Le Journal sait maintenant repérer vos chapitres même quand ils ne sont pas en «&nbsp;Titre 1&nbsp;». Voici le plan qu'il propose à la place de l'ancien&nbsp;: vérifiez-le, il sera retenu pour les prochaines fois.</p>
       <p class="docx-suggest hidden" id="docxHeadNote">Ce document n'utilise pas les styles «&nbsp;Titre 1&nbsp;», «&nbsp;Titre 2&nbsp;»&nbsp;: le Journal a repéré vos titres à leur mise en forme (gras, taille, numérotation). Vérifiez le plan ci-dessous. Avec les styles de titre, le repérage ne se trompe jamais, et votre traitement de texte peut générer la table des matières.</p>
-      <div class="dx-modes" id="docxModes" role="radiogroup" aria-label="Que faire de ce document"></div>
+      <p class="dx-ask" id="docxAsk">Ce document contient</p>
+      <div class="dx-modes" id="docxModes" role="radiogroup" aria-labelledby="docxAsk"></div>
       <div class="docx-settings">
-        <label id="docxScopeRow" class="hidden">Lequel&nbsp;?
-          <select id="docxScope" onchange="docxSetScope(this.value)" aria-label="Chapitre du plan auquel correspond ce document"></select></label>
+        <label id="docxScopeRow" class="hidden">Laquelle&nbsp;?
+          <select id="docxScope" onchange="docxSetScope(this.value)" aria-label="La partie de votre texte que contient ce document"></select></label>
         <label id="docxNewTitleRow" class="hidden dx-wide">Titre du chapitre
           <input type="text" id="docxNewTitle" maxlength="300" oninput="docxSetNewTitle(this.value)" aria-label="Titre du nouveau chapitre" /></label>
-        <label id="docxLevelRow" class="hidden">Mes chapitres sont
-          <select id="docxLevel" onchange="docxSetLevel(this.value)" aria-label="Niveau de titre des chapitres"></select></label>
         <label class="hidden" id="docxTotalRow">Objectif total&nbsp;: <input type="number" id="docxTotal" min="1" inputmode="numeric" oninput="docxSetTotal(this.value)" /> pages
-          <span class="form-hint">(réparti, ajustable ligne par ligne)</span></label>
-        <label class="dx-pages">Ce document fait <input type="number" id="docxPages" min="1" max="99999" step="1" inputmode="numeric" oninput="docxSetPages(this.value)" aria-describedby="docxPagesHint" /> pages
-          <span class="form-hint" id="docxPagesHint"></span></label>
+          <span class="form-hint">(répartis entre vos parties, à ajuster ensuite)</span></label>
       </div>
+      <details class="docx-tips docx-more" id="docxMore">
+        <summary>Corriger le nombre de pages, ou les chapitres</summary>
+        <div class="docx-settings">
+          <label class="dx-pages">Ce document fait <input type="number" id="docxPages" min="1" max="99999" step="1" inputmode="numeric" oninput="docxSetPages(this.value)" aria-describedby="docxPagesHint" /> pages
+            <span class="form-hint" id="docxPagesHint"></span></label>
+          <label id="docxLevelRow" class="hidden">Mes chapitres sont
+            <select id="docxLevel" onchange="docxSetLevel(this.value)" aria-label="Niveau de titre des chapitres"></select></label>
+        </div>
+      </details>
       <div class="dx-list" id="docxRows"></div>
       <p class="docx-missing" id="docxMissing"></p>
+      <label class="check-row docx-keep hidden" id="docxKeepRow"><input type="checkbox" id="docxKeep" onchange="docxSetKeep(this.checked)" /> <span id="docxKeepLbl"></span></label>
       <div class="docx-count" id="docxCountRow">
         <label class="check-row"><input type="checkbox" id="docxCount" onchange="docxCountChanged(this.checked)" /> <span id="docxCountLbl"></span></label>
         <p class="form-hint" id="docxCountHint"></p>
       </div>
-      <p class="form-hint docx-next">Cet aperçu n'apparaît qu'une fois par document&nbsp;: vos choix sont retenus, les prochaines synchros se feront en un geste.</p>
+      <p class="form-hint docx-next">Cet aperçu n'apparaît qu'une fois par document, sauf grand changement&nbsp;: vos choix sont retenus.</p>
       <div class="modal-actions">
         <button class="btn btn-neutral" onclick="docxBack()" title="Ce n'est pas le bon document ? Choisissez-en un autre, liez un Google Doc ou collez votre texte.">Changer de document</button>
         <button class="btn btn-primary" id="docxApply" onclick="applyDocxImport()">Mettre à jour mon plan</button>
@@ -1365,7 +1373,6 @@
 <div class="modal-overlay hidden" id="whatsNewModal" role="dialog" aria-modal="true" aria-labelledby="wnTitle">
   <div class="modal modal-wide">
     <img class="modal-photo" src="photos/ecrire.webp" alt="" width="900" height="600" loading="lazy" decoding="async" />
-    <p class="kicker">Mise à jour</p>
     <h2 id="wnTitle">Suis-je dans les temps&nbsp;?</h2>
     <ol class="wn-list">
       <li><b>La réponse d'abord.</b> Avec votre date de rendu, la première phrase dit si vous êtes à l'heure et combien de pages il faut par semaine. «&nbsp;Mon bilan&nbsp;», dans le menu, en fait une page à envoyer.</li>
@@ -1376,7 +1383,7 @@
     </ol>
     <p class="form-hint wn-more">Vos chapitres, vos textes, vos notes et vos dates sont conservés.</p>
     <div class="modal-actions">
-      <button class="btn btn-primary" onclick="closeWhatsNew()">C'est parti</button>
+      <button class="btn btn-primary" onclick="closeModal('whatsNewModal')">Fermer</button>
     </div>
   </div>
 </div>

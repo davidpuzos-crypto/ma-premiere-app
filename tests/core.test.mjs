@@ -1726,6 +1726,12 @@ console.log('core.js : écrit, retravaillé, coupé OK');
   }
   // Document sans rapport : presque rien en commun
   assert.ok(P.comparePrints(a, doc(mk(40, 'ailleurs'))).similar < 0.05);
+  // Deux passages, sans regarder l'ordre : ce qu'ils ont en commun, vu de chacun
+  const like = (x, y) => { const l = P.likeness(P.tally(x), P.tally(y)); return [l.kept, l.from].map(v => Math.round(v * 100) / 100); };
+  assert.deepEqual(like(a, doc([...base].reverse())), [1, 1]);
+  assert.deepEqual(like(doc(base.slice(0, 20)), a), [1, Math.round((P.printWords(doc(base.slice(0, 20))) / P.printWords(a)) * 100) / 100], 'un chapitre, dans le document entier');
+  assert.deepEqual(like(a, doc(mk(40, 'ailleurs'))).map(v => v < 0.05), [true, true]);
+  assert.deepEqual(like(doc([]), a), [0, 0]);
   // Phrases identiques répétées (« Voir plus haut. ») : appariées une à une
   d = P.comparePrints(doc(['Voir plus haut.', ...base.slice(0, 3), 'Voir plus haut.']), doc(['Voir plus haut.', ...base.slice(0, 3), 'Voir plus haut.', 'Voir plus haut.']));
   assert.deepEqual([d.written, d.cut, d.moved], [3, 0, 0]);
@@ -3070,8 +3076,11 @@ const version640 = await (async () => {
           const r = await t.load('c1');
           const doc = { type: 'doc', content: [...(r ? r.doc.content : []), { type: 'paragraph', attrs: { align: null }, content: [{ type: 'text', text: line }] }] };
           await t.save('c1', { doc, w: 5 * doc.content.length, c: 30, title: 'T' });
+          const had = net.queue.length;
           const done = t.push('c1');
           if (!net.off) await done;
+          // Sans réseau, l'envoi prend sa place dans la file une fois le texte comprimé : un moment, sur une machine chargée
+          for (let i = 0; net.off && net.queue.length === had && i < 2000; i++) await new Promise(r => setTimeout(r, 2));
           await t.snapshot('ailleurs').catch(() => {});             // laisse partir la file d'attente
         },
         /** Retrouver le réseau ou rouvrir l'éditeur : les envois en attente partent, puis l'appareil lit le compte et lui rend ce qu'il doit. */

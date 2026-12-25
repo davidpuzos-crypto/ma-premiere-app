@@ -63,8 +63,6 @@ function dayKey(d = new Date()) {
 }
 function addDays(k, n) { const [y, m, d] = k.split('-').map(Number); return dayKey(new Date(y, m - 1, d + n)); }
 const TODAY = dayKey();
-/** L'annonce de mise à jour en cours : « déjà vue » pour tous les scénarios qui ne parlent pas d'elle. */
-const NEWS = /WHATSNEW_VER = '(\d+)'/.exec(fs.readFileSync(path.join(DIR, '..', 'app.js'), 'utf8'))[1];
 const ONLY = process.env.ONLY || '';
 
 let failures = 0;
@@ -80,20 +78,19 @@ async function test(name, fn) {
   catch (e) { failures++; results.push(`❌ ${name}\n   ${e && e.stack ? e.stack.split('\n').slice(0, 24).join('\n   ') : e}`); }
 }
 
-async function newPage(browser, { viewport = { width: 1280, height: 900 }, touch = false, user = null, store = null, config = null, seenNews = true, ua = null, sw = false } = {}) {
+async function newPage(browser, { viewport = { width: 1280, height: 900 }, touch = false, user = null, store = null, config = null, ua = null, sw = false } = {}) {
   const ctx = await browser.newContext({ viewport, ...(touch ? { hasTouch: true, isMobile: true } : {}), ...(ua ? { userAgent: ua } : {}), serviceWorkers: sw ? 'allow' : 'block', acceptDownloads: true, locale: 'fr-FR', timezoneId: 'Europe/Paris' });
   for (const n of ['app', 'auth', 'firestore']) {
     await ctx.route(`https://www.gstatic.com/firebasejs/10.8.1/firebase-${n}.js`, r => r.fulfill({ contentType: 'application/javascript', body: STUB(`firebase-${n}.js`) }));
   }
-  await ctx.addInitScript(({ user, store, config, seenNews, news }) => {
+  await ctx.addInitScript(({ user, store, config }) => {
     if (config) window.__fbConfig = config;
     if (sessionStorage.getItem('__init')) return;   // une seule fois par onglet (rechargements conservés)
     sessionStorage.setItem('__init', '1');
     localStorage.clear();
     if (user) localStorage.setItem('__fbuser', JSON.stringify(user));
     if (store) localStorage.setItem('__fbstore', JSON.stringify(store));
-    if (seenNews) localStorage.setItem('jdb_whatsnew', news);
-  }, { user, store, config, seenNews, news: NEWS });
+  }, { user, store, config });
   const page = await ctx.newPage();
   if (process.env.ATTENTE) page.setDefaultTimeout(Number(process.env.ATTENTE));   // mise au point : échouer plus vite
   page._errors = [];
@@ -116,6 +113,9 @@ const said = (page, id) => page.$eval('#' + id, e => (e.closest('.hidden') ? '' 
 const heroSays = async page => [await said(page, 'heroSay'), await said(page, 'heroSub'), await said(page, 'heroGo')];
 /** Donner sa date, ou la changer : toujours par la même fenêtre. */
 const openDue = async page => { await page.click('.hero-acts button:is(#heroGo, #heroDue):not(.hidden)'); await page.waitForSelector('#dueModal:not(.hidden)'); };
+/** L'aperçu d'un document : ce qui est coché sous « Ce document contient » ; déplier le nombre de pages et le niveau des chapitres. */
+const docxHolds = page => page.$$eval('#docxModes input', os => os.map(o => [o.value, o.checked]));
+const docxMore = async page => { if (!await page.$eval('#docxMore', d => d.open)) await page.click('#docxMore summary'); };
 const written = d => d.chapters.reduce((s, c) => s + (c.subsections.length ? c.subsections.reduce((a, x) => a + x.writtenPages, 0) : c.writtenPages), 0);
 const target = d => d.chapters.reduce((s, c) => s + (c.subsections.length ? c.subsections.reduce((a, x) => a + x.targetPages, 0) : c.targetPages), 0);
 const sendDocx = (page, fixture, name) => page.setInputFiles('#docxInput', { name: name || fixture, mimeType: DOCX, buffer: fs.readFileSync(FIX(fixture)) });
@@ -155,7 +155,7 @@ async function begin(page, type, way) {
 
   /* ------------------------------------------------------------ */
   await test('Nouvel inscrit : aucune fenêtre, modèle en un clic, mise à jour initiale, +1 page, dépôt', async () => {
-    const { ctx, page } = await newPage(browser, { seenNews: false });
+    const { ctx, page } = await newPage(browser);
     await page.goto(BASE);
     await page.waitForSelector('#authScreen:not(.hidden)');
     await page.fill('#authEmail', 'nouvelle@example.com');
@@ -194,7 +194,6 @@ async function begin(page, type, way) {
     await page.click(`#ch-${c3} .pg-btn.plus`);
     await flush(page);
     let d = await docOf(page, uid);
-    assert.equal(d.news, NEWS, 'un nouvel inscrit ne verra pas l\'annonce d\'une mise à jour, même sur son deuxième appareil');
     assert.equal(written(d), 42);
     assert.ok(!d.activity || !d.activity[TODAY], 'mise à jour initiale non comptée : ' + JSON.stringify(d.activity));
     // Pas de date, pas de rythme : une invitation, jamais un pronostic tiré des pages saisies le premier jour
@@ -600,11 +599,9 @@ async function begin(page, type, way) {
   /* ------------------------------------------------------------ */
   await test('Utilisateur existant : mêmes chiffres, menu ⋯, suppression annulable, note, synchro distante', async () => {
     const uid = 'u_v1';
-    const { ctx, page } = await newPage(browser, { user: { uid, email: 'v1@example.com' }, store: { [`users/${uid}/thesis/main`]: V1_DOC }, seenNews: false });
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'v1@example.com' }, store: { [`users/${uid}/thesis/main`]: V1_DOC } });
     await page.goto(BASE);
-    await page.waitForSelector('#whatsNewModal:not(.hidden)');
-    await page.screenshot({ path: path.join(SHOTS, '21-03-nouveautes.png') });
-    await page.click('#whatsNewModal >> text=C\'est parti');
+    await page.waitForSelector('.chapter-card');
     assert.equal(await page.textContent('#sTotal'), '115');
     assert.equal(await page.textContent('#sWritten'), '38');
     await page.waitForFunction(() => /^33\s%$/.test(document.getElementById('gaugePct').textContent)); // le grand chiffre monte jusqu'à sa valeur
@@ -703,8 +700,10 @@ async function begin(page, type, way) {
     assert.match(await page.textContent('#docxPagesHint'), /mise en page \(Times New Roman 12, interligne 1,5, A4\)/, 'le nombre de pages vient de la mise en page du fichier');
     assert.deepEqual(page._requests.filter(u => /cdnjs|jszip/i.test(u)), [], 'le fichier Word est ouvert sans bibliothèque extérieure (donc aussi hors ligne)');
     assert.equal(await page.isVisible('#docxScopeRow'), false, 'plan vide : pas de question superflue');
-    assert.deepEqual(await page.$$eval('#docxModes input', os => os.map(o => [o.value, o.checked])), [['match', true], ['add', false]], 'tout le manuscrit, ou un seul chapitre');
+    assert.deepEqual([await page.textContent('#docxAsk'), await docxHolds(page)], ['Ce document contient', [['all', true], ['part', false]]], 'tout le texte, ou un seul chapitre');
     assert.equal(await page.isVisible('#docxRecount'), false);
+    assert.equal(await page.isVisible('#docxTotalNote'), false, 'rien n\'est remplacé : rien à dire');
+    assert.equal(await page.isVisible('#docxPages'), false, 'le nombre de pages et le niveau des chapitres sont repliés');
     await page.fill('#docxTotal', '120');
     await page.screenshot({ path: path.join(SHOTS, '21-06-word-apercu.png') });
     await page.click('#docxApply');
@@ -796,20 +795,26 @@ async function begin(page, type, way) {
     assert.equal(d.activity[TODAY], 1.3, 'pas de double comptage');
     assert.equal(d.syncLog.length, 2);
 
-    // Une nouvelle sous-partie apparaît dans le document : là, on demande
+    // Une nouvelle sous-partie apparaît dans le document : elle entre au plan, et cela se dit
+    const aims = d.chapters.map(c => (c.subsections.length ? c.subsections.map(x => x.targetPages) : c.targetPages));
     await sendDocx(page, 'these_v3.docx', 'these.docx');
-    await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
-    const rows = await page.$$eval('.dx-row', rs => rs.map(r => [r.querySelector('.dx-title').textContent, r.querySelector('select') ? r.querySelector('select').selectedOptions[0].textContent : '']));
-    const nouveau = rows.filter(r => /Nouve/.test(r[1])).map(r => r[0]);
-    assert.deepEqual(nouveau, ['2.3 Analyse des données'], 'seule la nouveauté est à valider : ' + JSON.stringify(rows));
-    assert.equal(await page.isChecked('#docxCount'), true);
-    await page.click('#docxApply');
-    await page.waitForSelector('#docxModal.hidden', { state: 'attached' });
+    await planSays(page, /^«\s2\.3 Analyse des données\s» est maintenant dans votre plan\. Votre objectif reste 120\spages\.$/);
+    assert.equal(await page.isVisible('#docxModal'), false, 'une partie de plus : le plan suit, sans rien demander');
     d = await docOf(page, uid);
-    assert.equal(d.chapters[2].subsections.length, 3);
+    assert.deepEqual(d.chapters[2].subsections.map(x => x.title), ['2.1 Terrain', '2.2 Entretiens', '2.3 Analyse des données']);
     assert.equal(d.activity[TODAY], 2.39, '+504 mots (titre compris) de la nouvelle partie : ' + d.activity[TODAY]);
+    assert.equal(target(d), 120, 'l\'objectif total ne bouge pas : la nouvelle partie prend sur les autres');
+    assert.ok(d.chapters[2].subsections[2].targetPages >= 5, 'et elle a sa part : ' + d.chapters[2].subsections[2].targetPages);
+    // On peut préférer viser plus : les autres parties retrouvent alors leurs pages
+    const more = /^Viser (\d+) pages$/.exec(await page.textContent('.toast[data-key="docx-plan"] .toast-act'));
+    await page.click('.toast[data-key="docx-plan"] .toast-act');
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.ok(more && Number(more[1]) > 120, String(more));
+    assert.deepEqual([target(d), d.chapters.map(c => (c.subsections.length ? c.subsections.slice(0, 2).map(x => x.targetPages) : c.targetPages))], [Number(more[1]), aims]);
+    await toastSeen(page, new RegExp(`^Votre objectif est maintenant de ${more[1]} pages`));
 
-    // Décocher une partie : mémorisé, la synchro suivante reste en un geste
+    // Le même fichier, une fois de plus
     await sendDocx(page, 'these_v3.docx', 'these.docx');
     await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Déjà à jour/.test(t.textContent)));
     assert.deepEqual(page._errors, []);
@@ -884,7 +889,9 @@ async function begin(page, type, way) {
     assert.equal(await page.inputValue('#docxScope'), 'c3', 'chapitre reconnu automatiquement');
     const rows = await page.$$eval('.dx-row', rs => rs.map(r => [r.querySelector('.dx-title').textContent, r.querySelector('input[type=checkbox]').checked, r.querySelector('.dx-map').textContent.trim().slice(0, 40)]));
     assert.equal(rows[0][0], 'Méthodologie');
-    assert.match(rows[0][2], /ce fichier = ce chapitre/);
+    assert.equal(rows[0][2], 'ce document');
+    assert.deepEqual(await docxHolds(page), [['all', false], ['part', true]]);
+    assert.equal((await page.textContent('#docxTotalNote')).replace(/\s/g, ' '), `« Méthodologie » passera de 0 à 3 pages. Votre objectif reste ${target(doc)} pages.`);
     assert.deepEqual(rows.slice(1).map(r => [r[0], r[1]]), [['Terrain', true], ['Entretiens', true], ['Bibliographie', false]]);
     await page.screenshot({ path: path.join(SHOTS, '21-07-word-chapitre.png') });
     await page.click('#docxApply');
@@ -921,7 +928,7 @@ async function begin(page, type, way) {
     await page.evaluate(() => { window.showOpenFilePicker = undefined; });
     await sendDocx(page, 'manuel.docx');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
-    assert.match(await page.textContent('#docxSummary'), /manuel\.docx : 2\s554 mots, ≈ 12 pages\. 4 parties détectées, 4 sous-parties/);
+    assert.match(await page.textContent('#docxSummary'), /manuel\.docx\s: 2\s554 mots, ≈ 12 pages\. 4 parties détectées, 4 sous-parties/);
     assert.ok(await page.isVisible('#docxHeadNote'), 'on dit d\'où vient le plan');
     assert.match(await page.textContent('#docxHeadNote'), /repéré vos titres à leur mise en forme/);
     assert.deepEqual(await page.$$eval('#docxRows .dx-row .dx-title', els => els.map(e => e.textContent)),
@@ -999,20 +1006,14 @@ async function begin(page, type, way) {
     await page.waitForFunction(() => document.getElementById('tdPrimary').textContent.includes('Mettre à jour mes pages'), null, { timeout: 8000 });
     await page.click('#tdPrimary');
     await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Déjà à jour/.test(t.textContent)), null, { timeout: 15000 });
-    // Nouveauté dans le document : signalée, jamais appliquée d'office
+    // Une partie de plus dans le document : elle entre au plan toute seule, et cela se dit
     await page.waitForTimeout(16000); // délai entre deux passages automatiques
     await installWriter();
     await page.evaluate(async b => { await window.__writeDocx(b); }, b64('these_v3.docx'));
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await page.waitForFunction(() => /Du nouveau/.test(document.getElementById('tdCap').textContent), null, { timeout: 15000 });
+    await toastSeen(page, /^«\s2\.3 Analyse des données\s» est maintenant dans votre plan\./, 15000);
     d = await docOf(page, uid);
-    assert.equal(d.chapters[2].subsections.length, 2, 'rien d\'appliqué sans validation');
-    await page.click('#tdCap');
-    await page.waitForSelector('#docxStep2:not(.hidden)');
-    await page.click('#docxApply');
-    await page.waitForSelector('#docxModal.hidden', { state: 'attached' });
-    d = await docOf(page, uid);
-    assert.equal(d.chapters[2].subsections.length, 3);
+    assert.deepEqual([d.chapters[2].subsections.length, target(d)], [3, 300]);
     // Délier
     await page.evaluate(() => window.openDocxModal());
     await page.click('#linkedList >> text=Délier');
@@ -1096,8 +1097,10 @@ async function begin(page, type, way) {
     assert.deepEqual(C2.streak(d, TODAY), { count: 1, includesToday: false }, 'la série tient compte du jour réel d\'écriture');
     // Un fichier enregistré aujourd'hui : aujourd'hui, comme toujours
     await dropAt('these_v3.docx', Date.now());
-    await p2.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
-    assert.match(await p2.textContent('#docxCountLbl'), /à mon journal d'aujourd'hui/);
+    await toastSeen(p2, /^these\.docx synchronisé\s: \+1,1\sp\. aujourd'hui/, 15000);
+    await flush(p2);
+    d = await docOf(p2, 'u_watch2');
+    assert.deepEqual([d.activity[addDays(TODAY, -1)], d.activity[TODAY]], [1.3, 1.09]);
     assert.deepEqual(p2._errors, []);
     await second.ctx.close();
   });
@@ -1136,13 +1139,12 @@ async function begin(page, type, way) {
     for (const n of ['app', 'auth', 'firestore']) {
       await ctx.route(`https://www.gstatic.com/firebasejs/10.8.1/firebase-${n}.js`, r => r.fulfill({ contentType: 'application/javascript', body: STUB(`firebase-${n}.js`) }));
     }
-    await ctx.addInitScript(({ user, news }) => {
+    await ctx.addInitScript(({ user }) => {
       if (sessionStorage.getItem('__init')) return;
       sessionStorage.setItem('__init', '1');
       localStorage.clear();
       localStorage.setItem('__fbuser', JSON.stringify(user));
-      localStorage.setItem('jdb_whatsnew', news);
-    }, { user, news: NEWS });
+    }, { user });
     page = await ctx.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
@@ -1197,8 +1199,8 @@ async function begin(page, type, way) {
     // Un lien partagé (depuis Google Drive, Dropbox…) : il est reconnu ; ici un dossier, refusé avec son explication
     await share(() => page.fill('#__share input[name="text"]', 'Ma thèse https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrStUvWxYz012345'));
     await page.waitForSelector('#docxModal:not(.hidden)', { timeout: 20000 });
-    await page.waitForFunction(() => { const e = document.getElementById('docxError'); return e && !e.classList.contains('hidden') && e.textContent.length > 10; });
-    assert.match(await page.textContent('#docxError'), /dossier/i);
+    await page.waitForFunction(() => { const e = document.getElementById('gdocError'); return e && !e.classList.contains('hidden') && e.textContent.length > 10; });
+    assert.match(await page.textContent('#gdocError'), /dossier/i);
     assert.deepEqual(errors, []);
     await ctx.close();
   });
@@ -1222,7 +1224,7 @@ async function begin(page, type, way) {
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
     assert.equal(await page.evaluate(() => document.getElementById('dropOverlay').classList.contains('show')), false);
     // Plan déjà là, document inconnu : on choisit ce qu'on en fait, et l'on peut changer de document
-    assert.deepEqual(await page.$$eval('#docxModes input', os => os.map(o => o.value)), ['match', 'replace', 'add', 'chapter']);
+    assert.deepEqual(await docxHolds(page), [['all', true], ['part', false]]);
     await page.click('#docxModal >> text=Changer de document');
     await page.waitForSelector('#docxStep1:not(.hidden)');
     await page.click('#docxModal >> text=Fermer');
@@ -1245,7 +1247,7 @@ async function begin(page, type, way) {
     assert.deepEqual(page._requests.filter(u => /vendor\/pdfjs/.test(u)), [], 'le lecteur de PDF n\'est chargé que si l\'on ouvre un PDF');
     await sendPdf(page, 'memoire.pdf');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 30000 });
-    assert.match(await page.textContent('#docxSummary'), /memoire\.pdf : 3\s517 mots, 13 pages\. 6 parties détectées, 4 sous-parties\. Comptées dans votre plan : \d+ pages, sans la page de titre, le sommaire ni la bibliographie\./, 'treize pages, sans « environ »');
+    assert.match(await page.textContent('#docxSummary'), /memoire\.pdf\s: 3\s517 mots, 13 pages\. 6 parties détectées, 4 sous-parties\. Comptées dans votre plan\s: \d+ pages, sans la page de titre, le sommaire ni la bibliographie\./, 'treize pages, sans « environ »');
     assert.equal(await page.inputValue('#docxPages'), '13');
     assert.match(await page.textContent('#docxPagesHint'), /pagination du PDF, exacte · plan lu dans ses signets/);
     const rows = () => page.$$eval('#docxRows .dx-row', rs => rs.map(r => [r.querySelector('.dx-title').textContent, r.querySelector('input').checked, r.querySelector('.dx-meta b').textContent]));
@@ -1308,7 +1310,7 @@ async function begin(page, type, way) {
     // Enregistré par LibreOffice, mise en page terminée : ses sauts de page sont dans le fichier
     await page.setInputFiles('#docxInput', { name: 'memoire.odt', mimeType: ODT, buffer: fs.readFileSync(FIX('memoire.odt')) });
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
-    assert.match(await page.textContent('#docxSummary'), /memoire\.odt : 3\s610 mots, 13 pages\. 6 parties détectées, 4 sous-parties\. Comptées dans votre plan : \d+ pages, sans la page de titre/, 'treize pages, comme dans LibreOffice, sans « environ »');
+    assert.match(await page.textContent('#docxSummary'), /memoire\.odt\s: 3\s610 mots, 13 pages\. 6 parties détectées, 4 sous-parties\. Comptées dans votre plan\s: \d+ pages, sans la page de titre/, 'treize pages, comme dans LibreOffice, sans « environ »');
     assert.match(await page.textContent('#docxPagesHint'), /pagination enregistrée par LibreOffice, exacte/);
     assert.deepEqual(await page.$$eval('#docxRows .dx-row', rs => rs.map(r => [r.querySelector('.dx-title').textContent, r.querySelector('.dx-meta b').textContent])), [
       ['Remerciements', '1 p.'], ['Introduction générale', '2 p.'],
@@ -1324,7 +1326,7 @@ async function begin(page, type, way) {
     // Le même document « à plat » (.fodt), sans mise en page enregistrée : une estimation, annoncée comme telle
     await page.setInputFiles('#docxInput', { name: 'brouillon.fodt', mimeType: 'application/vnd.oasis.opendocument.text-flat-xml', buffer: fs.readFileSync(FIX('memoire.fodt')) });
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
-    assert.match(await page.textContent('#docxSummary'), /brouillon\.fodt : 3\s610 mots, ≈ 9 pages/);
+    assert.match(await page.textContent('#docxSummary'), /brouillon\.fodt\s: 3\s610 mots, ≈ 9 pages/);
     assert.match(await page.textContent('#docxPagesHint'), /estimation sans mise en page/);
     assert.deepEqual(page._errors, []);
     await ctx.close();
@@ -1370,7 +1372,7 @@ async function begin(page, type, way) {
       const headers = { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'Content-Disposition',
         'content-disposition': `attachment; filename="Ma these.${fmt}"; filename*=UTF-8''Ma%20th%C3%A8se.${fmt}` };
       if (remote.busy) return route.fulfill({ status: 429, headers, body: 'trop de demandes' });
-      if (fmt === 'docx') return route.fulfill({ status: 200, headers, contentType: DOCX, body: fs.readFileSync(FIX(remote.file)) });
+      if (fmt === 'docx') return route.fulfill({ status: 200, headers, contentType: DOCX, body: Buffer.isBuffer(remote.file) ? remote.file : fs.readFileSync(FIX(remote.file)) });
       if (fmt === 'pdf') return remote.pdf ? route.fulfill({ status: 200, headers, contentType: 'application/pdf', body: fakePdf(remote.pages, marksOf(remote)) }) : route.fulfill({ status: 500, headers, body: 'erreur' });
       return route.fulfill({ status: 200, headers, contentType: 'text/plain; charset=utf-8', body: remote.text === null ? 'Texte de ' + remote.file : remote.text });
     });
@@ -1410,28 +1412,29 @@ async function begin(page, type, way) {
     // Ce qui n'est pas un lien, ou pas un document texte : on dit quoi coller
     await page.fill('#gdocUrl', 'mon document');
     await page.click('#gdocBox button');
-    assert.match(await page.textContent('#docxError'), /Ce n'est pas un lien que le Journal sait lire/);
+    assert.match(await page.textContent('#gdocError'), /Ce n'est pas un lien que le Journal sait lire/, 'juste sous le champ');
+    assert.equal(await page.isVisible('#docxError'), false);
     await page.fill('#gdocUrl', 'https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz012345/edit');
     await page.click('#gdocBox button');
-    assert.match(await page.textContent('#docxError'), /n'est pas celui d'un document texte \(Google Docs\)/);
+    assert.match(await page.textContent('#gdocError'), /n'est pas celui d'un document texte \(Google Docs\)/);
     // Document pas encore partagé : on explique le réglage à changer
     remote.shared = false;
     await page.fill('#gdocUrl', `https://docs.google.com/document/d/${ID}/edit`);
     await page.click('#gdocBox button');
-    await page.waitForFunction(() => /Tous les utilisateurs disposant du lien/.test(document.getElementById('docxError').textContent), null, { timeout: 15000 });
+    await page.waitForFunction(() => /^Ce document n'est pas partagé\. Dans Google Docs.* Tous les utilisateurs disposant du lien/.test(document.getElementById('gdocError').textContent.replace(/\s+/g, ' ').replace('« ', ' ')), null, { timeout: 15000 });
     assert.equal(await page.inputValue('#gdocUrl'), `https://docs.google.com/document/d/${ID}/edit`, 'le lien reste dans le champ pour réessayer');
     remote.shared = true;
     // Le lien copié depuis la barre d'adresse, avec ses paramètres
     await page.fill('#gdocUrl', `https://docs.google.com/document/d/${ID}/edit?tab=t.0#heading=h.abc123`);
     await page.press('#gdocUrl', 'Enter');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 20000 });
-    assert.match(await page.textContent('#docxSummary'), /^Ma thèse : 5\s270 mots, 15 pages\. 5 parties détectées, 4 sous-parties\. Comptées dans votre plan : \d+ pages, sans la page de titre, le sommaire ni la bibliographie\.$/, 'le titre du document et sa vraie pagination');
+    assert.match(await page.textContent('#docxSummary'), /^Ma thèse\s: 5\s270 mots, 15 pages\. 5 parties détectées, 4 sous-parties\. Comptées dans votre plan\s: \d+ pages, sans la page de titre, le sommaire ni la bibliographie\.$/, 'le titre du document et sa vraie pagination');
     assert.equal(await page.inputValue('#docxPages'), '15');
     assert.match(await page.textContent('#docxPagesHint'), /pagination de Google Docs, exacte/);
     await page.screenshot({ path: path.join(SHOTS, '41-01-google-docs.png') });
     await page.click('#docxApply');
     await page.waitForSelector('.chapter-card');
-    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Google Doc lié/.test(t.textContent)), null, { timeout: 8000 });
+    await toastSeen(page, /^Ma thèse est relié\s: 12\spages\. Elles se mettront à jour toutes seules, sur tous vos appareils\./, 8000);
     await flush(page);
     let d = await docOf(page, uid);
     // Les pages de chaque partie viennent des signets du PDF : 2 ; 0,5 + 2,5 ; 3 ; 0,1 + 1,9 ; 1 ; 1
@@ -1467,19 +1470,20 @@ async function begin(page, type, way) {
     Object.assign(remote, { file: 'these_v3.docx', pdf: false });
     await page.waitForTimeout(400);
     await page.click('#tdSync');
-    await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 20000 });
-    assert.match(await page.textContent('#docxPagesHint'), /calculé d'après la mise en page/);
-    assert.match(await page.textContent('#docxSummary'), /≈ 14 pages/);
-    await page.click('#docxModal >> text=Changer de document');
+    await toastSeen(page, /^«\s2\.3 Analyse des données\s» est maintenant dans votre plan\./, 20000);
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.deepEqual([d.docFiles[KEY].src, Math.round(d.docFiles[KEY].pages), d.chapters[2].subsections.length], ['layout', 14, 3], 'calculé d\'après la mise en page');
+    await page.evaluate(() => window.openDocxModal());
     assert.equal(await page.textContent('#docxAddTitle'), 'Ajouter un document, ou en changer');
-    assert.match(await page.textContent('#linkedList'), /Ma thèse.*Google Docs · synchro : aujourd'hui · 16 p\./s);
+    assert.match(await page.textContent('#linkedList'), /Ma thèse.*Google Docs · synchro : aujourd'hui · 14 p\./s);
     assert.equal(await page.getAttribute('#linkedList a.lk-btn', 'href'), `https://docs.google.com/document/d/${ID}/edit`);
     await page.click('#docxModal >> text=Fermer');
     // Le partage a été retiré : message clair, rien n'est perdu
     remote.shared = false;
     await page.click('#tdSync');
     await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Tous les utilisateurs disposant du lien/.test(t.textContent)), null, { timeout: 15000 });
-    assert.equal(written(await docOf(page, uid)), 13);
+    assert.equal(written(await docOf(page, uid)), written(d));
     assert.deepEqual(page._errors.filter(e => !/Google Docs|Failed to load resource|net::ERR/.test(e)), []);
     await ctx.close();
 
@@ -1498,7 +1502,7 @@ async function begin(page, type, way) {
     await flush(other.page);
     const d2 = await docOf(other.page, uid);
     assert.deepEqual(d2.docFiles, {});
-    assert.equal(written(d2), 13);
+    assert.equal(written(d2), written(d));
     assert.ok(d2.chapters.every(c => !c.docFile && c.subsections.every(s => !s.docFile)), 'les parties ne sont plus rattachées au document');
     await other.page.click('.toast .toast-act'); // Annuler
     await other.page.waitForSelector('#tdWrite:not(.hidden)');
@@ -1694,7 +1698,8 @@ async function begin(page, type, way) {
     assert.deepEqual([d.activity[DAY], d.activity[NEXT]], [2.12, undefined], '300 mots de plus, portés à la veille');
     assert.equal(await live(), null, 'la séance d\'hier ne s\'affiche plus');
 
-    // Un nouveau titre pendant la séance : les mots s'affichent, les pages attendent qu'on valide le plan
+    // Un nouveau titre pendant la séance : les mots s'affichent, puis la section entre au plan, et cela se dit
+    const aim = target(d);
     await start();
     await jump(3000);
     put('these_v6.docx', 18, 1, { extra: '2.3 Analyse des données', tail: 1, bib: 1 });
@@ -1702,19 +1707,9 @@ async function begin(page, type, way) {
     await until(async () => { const x = await live(); return x && x.state === 'En direct'; }, 'séance du matin');
     await jump(60000);
     await jump(45000);
-    await until(async () => /vérifier/.test(await page.textContent('#tdCap')), 'plan à vérifier');
-    L = await live();
-    assert.match(L.num, /^\+504 mots depuis 8 h 0\d$/);
-    assert.match(L.ask, /^Du nouveau dans le plan de votre document/);
-    assert.match(await page.title(), /^Plan à vérifier · \+504 mots · Le Journal de Bord$/);
-    assert.equal(await ring(), 'C\'est fait : 1,3 page.', 'en attendant, les pages comptent déjà pour l\'objectif du jour');
-    assert.equal(((await docOf(page, uid)).activity || {})[NEXT], undefined);
-    await shot('5-plan');
-    await page.click('#tdLive .live-ask button');
-    await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 20000 });
-    assert.match(clean(await page.textContent('#docxSummary')), /^Ma thèse : 6 624 mots, 18 pages\./);
-    await page.click('#docxApply');
     await until(async () => ((await docOf(page, uid)).activity || {})[NEXT] > 0, 'pages du matin au journal');
+    await until(async () => (await toasts(page)).some(t => /« 2\.3 Analyse des données » est maintenant dans votre plan/.test(clean(t))), 'la nouvelle section est annoncée');
+    await shot('5-plan');
     await page.waitForTimeout(400);
     d = await docOf(page, uid);
     L = await live();
@@ -1724,6 +1719,7 @@ async function begin(page, type, way) {
     assert.equal(await ring(), 'C\'est fait : 1,3 page.');
     assert.match(clean(await page.textContent('#tdCap')), /^Ma thèse, à jour à 8 h 0\d$/);
     assert.ok(d.chapters.some(c => c.subsections.some(x => x.title === '2.3 Analyse des données')), 'la nouvelle section est au plan');
+    assert.equal(target(d), aim, 'et l\'objectif total n\'a pas bougé');
 
     // Google ne répond plus : on espace les lectures, et on ne s'en inquiète qu'au bout de trois échecs de suite
     remote.busy = true;
@@ -1777,17 +1773,16 @@ async function begin(page, type, way) {
     ]) {
       await page.fill('#gdocUrl', link);
       await page.click('#gdocBox button');
-      assert.match(await page.textContent('#docxError'), msg, link);
+      assert.match((await page.textContent('#gdocError')).replace(/\s+/g, ' '), msg, link);
     }
     // Le lien de partage Dropbox, tel qu'on le copie
     await page.fill('#gdocUrl', SHARE);
     await page.press('#gdocUrl', 'Enter');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 20000 });
-    assert.match(await page.textContent('#docxSummary'), /^Ma thèse\.docx : 5\s270 mots, ≈ 12 pages\. 5 parties détectées, 4 sous-parties/, 'le nom du fichier vient de Dropbox');
+    assert.match(await page.textContent('#docxSummary'), /^Ma thèse\.docx\s: 5\s270 mots, ≈ 12 pages\. 5 parties détectées, 4 sous-parties/, 'le nom du fichier vient de Dropbox');
     await page.click('#docxApply');
     await page.waitForSelector('.chapter-card');
-    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Fichier lié/.test(t.textContent)), null, { timeout: 8000 });
-    assert.match((await toasts(page)).join('|'), /Fichier lié : vos pages se mettront à jour toutes seules, sur tous vos appareils/);
+    await toastSeen(page, /^Ma thèse\.docx est relié\s: 10\spages\. Elles se mettront à jour toutes seules, sur tous vos appareils\./, 8000);
     await flush(page);
     let d = await docOf(page, uid);
     const key = Object.keys(d.docFiles)[0];
@@ -1837,7 +1832,7 @@ async function begin(page, type, way) {
     await page.fill('#gdocUrl', 'https://www.dropbox.com/s/09ctqeg1hd9soi2/memoire.pdf?dl=0');
     await page.click('#gdocBox button');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 30000 });
-    assert.match(await page.textContent('#docxSummary'), /^memoire\.pdf : 3\s517 mots, 13 pages/);
+    assert.match(await page.textContent('#docxSummary'), /^memoire\.pdf\s: 3\s517 mots, 13 pages/);
     assert.match(await page.textContent('#docxPagesHint'), /pagination du PDF, exacte · plan lu dans ses signets/);
     assert.deepEqual(page._errors.filter(e => !/Lien :|Failed to fetch|net::ERR/.test(e)), []);
     await ctx.close();
@@ -1854,22 +1849,26 @@ async function begin(page, type, way) {
     // Un fichier dont rien ne correspond au plan, et dont le nom dit « chapitre »
     await sendDocx(page, 'chapitre-methodo.docx', 'chapitre-5-resultats.docx');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
-    assert.equal(await page.isChecked('#docxModes input[value="add"]'), true, 'proposé comme un chapitre de plus');
+    assert.deepEqual([await docxHolds(page), await page.inputValue('#docxScope')], [[['all', false], ['part', true]], '+'], 'proposé comme un chapitre de plus');
     assert.equal(await page.inputValue('#docxNewTitle'), 'Chapitre 5 resultats');
+    assert.equal(await plain(page, '#docxTotalNote'), `Un chapitre de plus : 3 pages. Votre objectif reste ${target(V1_DOC)} pages.`);
     await page.fill('#docxNewTitle', 'Chapitre 5 : Résultats');
     assert.deepEqual(await page.$$eval('#docxRows .dx-row', rs => rs.map(r => [r.querySelector('.dx-title').textContent, r.querySelector('input[type=checkbox]').checked])),
       [['Chapitre 5 : Résultats', true], ['Terrain', true], ['Entretiens', true], ['Bibliographie', false]]);
-    assert.match(await page.textContent('#docxRows .dx-ch .dx-map'), /nouveau chapitre/);
+    assert.match(await plain(page, '#docxRows .dx-ch .dx-map'), /^un chapitre de plus ?\+ 2 sous-parties$/);
     assert.equal(await page.textContent('#docxApply'), 'Ajouter ce chapitre');
-    // Les autres choix restent à portée de main
-    await page.check('#docxModes input[value="chapter"]');
-    assert.ok(await page.isVisible('#docxScope'));
-    assert.match(await page.textContent('#docxRows .dx-ch .dx-map'), /ce fichier = ce chapitre/);
-    await page.check('#docxModes input[value="match"]');
+    // Les autres choix restent à portée de main : l'un des chapitres du plan, ou tout le texte
+    await page.selectOption('#docxScope', { label: 'Introduction Générale' });
+    assert.equal(await plain(page, '#docxTotalNote'), `« Introduction Générale » passera de 6 à 3 pages. Votre objectif reste ${target(V1_DOC)} pages.`);
+    assert.equal(await page.textContent('#docxApply'), 'Mettre à jour mon plan');
+    await page.check('#docxModes input[value="all"]');
+    assert.equal(await page.isVisible('#docxScopeRow'), false);
     assert.deepEqual(await page.$$eval('#docxRows .dx-ch .dx-title', els => els.map(e => e.textContent)), ['Terrain', 'Entretiens', 'Bibliographie']);
-    await page.check('#docxModes input[value="add"]');
+    await page.check('#docxModes input[value="part"]');
+    assert.equal(await page.inputValue('#docxScope'), '+');
     assert.equal(await page.inputValue('#docxNewTitle'), 'Chapitre 5 : Résultats', 'le titre saisi est gardé');
     // « Ce document fait N pages » : mon fichier en fait 8 dans ma mise en page à moi
+    await docxMore(page);
     assert.equal(await page.inputValue('#docxPages'), '4');
     await page.fill('#docxPages', '8');
     assert.match(await page.textContent('#docxPagesHint'), /corrigé par vous, retenu pour ce document/);
@@ -1880,7 +1879,9 @@ async function begin(page, type, way) {
     await page.waitForFunction(() => document.querySelectorAll('.chapter-card').length === 5);
     await flush(page);
     let d = await docOf(page, uid);
-    const ch = d.chapters[4];
+    const added = x => x.chapters.find(c => c.title === 'Chapitre 5 : Résultats');
+    const ch = added(d);
+    assert.equal(d.chapters.indexOf(ch), 3, 'à sa place habituelle : avant la conclusion');
     assert.deepEqual([ch.title, ch.subsections.map(s => [s.title, s.writtenPages])], ['Chapitre 5 : Résultats', [['Terrain', 4], ['Entretiens', 2]]]);
     assert.equal(written(d), 6 + 20 + 12 + 6, 'les autres chapitres n\'ont pas bougé');
     let f = d.docFiles.chapitre_5_resultats;
@@ -1898,16 +1899,16 @@ async function begin(page, type, way) {
     await flush(page);
     d = await docOf(page, uid);
     assert.deepEqual(d.docFiles, {});
-    assert.equal(d.chapters[4].subsections[0].writtenPages, 4, 'le plan et les pages restent');
-    assert.ok(!d.chapters[4].docFile && !d.chapters[4].subsections[0].docFile);
+    assert.equal(added(d).subsections[0].writtenPages, 4, 'le plan et les pages restent');
+    assert.ok(!added(d).docFile && !added(d).subsections[0].docFile);
     assert.equal(await page.isVisible('#linkedBox'), false);
     // Annuler : le document revient, avec sa correction
     await page.click('.toast .toast-act');
     await flush(page);
     d = await docOf(page, uid);
     f = d.docFiles.chapitre_5_resultats;
-    assert.deepEqual([f.scope, f.k], [d.chapters[4].id, 2]);
-    assert.equal(d.chapters[4].docFile, 'chapitre_5_resultats');
+    assert.deepEqual([f.scope, f.k], [added(d).id, 2]);
+    assert.equal(added(d).docFile, 'chapitre_5_resultats');
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });
@@ -2557,63 +2558,29 @@ async function begin(page, type, way) {
   const modalsOpen = page => page.locator('.modal-overlay:not(.hidden)').count();
 
   /* ------------------------------------------------------------ */
-  await test('Mise à jour : annoncée une seule fois à la connexion, reportée si on arrive par un raccourci', async () => {
+  await test('« Quoi de neuf ? » : dans le menu, et jamais de lui-même', async () => {
     const uid = 'u_maj';
-    const a = await newPage(browser, { user: { uid, email: 'maj@example.com' }, store: { [`users/${uid}/thesis/main`]: V1_DOC }, seenNews: false });
-    await a.page.goto(BASE);
-    await a.page.waitForSelector('#whatsNewModal:not(.hidden)');
-    assert.match(await a.page.textContent('#wnTitle'), /Suis-je dans les temps\s\?/);
-    // Quatre nouveautés, toutes écrites (pas de ligne vide ni de gabarit oublié)
-    const news = await a.page.$$eval('#whatsNewModal .wn-list li:not(.hidden)', els => els.map(e => e.textContent.trim()));
-    assert.equal(news.length, 4);
-    assert.ok(news.every(t => t.length > 60 && !/undefined|\$\{|\{indent\}/.test(t)), news.join(' | '));
-    assert.match(news[0], /^La réponse d'abord\./, 'le suivi avant tout le reste');
-    assert.match(news[1], /^«\s*Modifier mon plan\s*»\./);
-    assert.ok(!news.some(t => /salon|promo|ensemble/.test(t)), 'la promo est fermée : pas un mot de ce qui s\'y passe');
-    assert.equal(await a.page.textContent('#sWritten'), '38', 'les données sont intactes derrière l\'annonce');
-    await a.page.click('#whatsNewModal >> text=C\'est parti');
-    await a.page.goto(BASE);
-    await a.page.waitForSelector('.chapter-card');
-    await a.page.waitForTimeout(3000);
-    assert.equal(await modalsOpen(a.page), 0, 'pas de seconde annonce');
-    // Elle reste consultable dans le menu (barre latérale)
-    assert.equal(await a.page.isVisible('#mobileMenu >> text=Quoi de neuf ?'), false, 'replié avec le compte');
-    await a.page.click('#sideAccount summary');
-    await a.page.click('#mobileMenu >> text=Quoi de neuf ?');
-    await a.page.waitForSelector('#whatsNewModal:not(.hidden)');
-    assert.deepEqual(a.page._errors, []);
-    await flush(a.page);
-    const read = await docOf(a.page, uid);
-    assert.equal(read.news, NEWS, 'lue une fois, lue pour ce compte');
-    await a.ctx.close();
-    // Sur un autre appareil du même compte : déjà lue, elle ne revient pas
-    const c = await newPage(browser, { user: { uid, email: 'maj@example.com' }, store: { [`users/${uid}/thesis/main`]: read }, seenNews: false });
-    await c.page.goto(BASE);
-    await c.page.waitForSelector('.chapter-card');
-    await c.page.waitForTimeout(3000);
-    assert.equal(await modalsOpen(c.page), 0, 'pas de seconde annonce sur un autre appareil');
-    assert.deepEqual(c.page._errors, []);
-    await c.ctx.close();
-
-    // Arrivée par le rappel d'agenda : la saisie d'abord, l'annonce à la prochaine ouverture
-    const b = await newPage(browser, { user: { uid, email: 'maj@example.com' }, store: { [`users/${uid}/thesis/main`]: V1_DOC }, seenNews: false });
-    await b.page.goto(BASE + '?action=log');
-    await b.page.waitForSelector('#logModal:not(.hidden)');
-    await b.page.waitForTimeout(3000);
-    assert.equal(await b.page.isVisible('#whatsNewModal'), false);
-    assert.equal(await b.page.evaluate(() => localStorage.getItem('jdb_whatsnew')), null, 'annonce non consommée');
-    await b.page.goto(BASE);
-    await b.page.waitForSelector('#whatsNewModal:not(.hidden)');
-    assert.deepEqual(b.page._errors, []);
-    await b.ctx.close();
-
-    // La promo est ouverte : ce qui y change est annoncé aussi
-    const o = await newPage(browser, { user: { uid, email: 'maj@example.com' }, store: { [`users/${uid}/thesis/main`]: V1_DOC }, config: { promo: true, social: true }, seenNews: false });
-    await o.page.goto(BASE);
-    await o.page.waitForSelector('#whatsNewModal:not(.hidden)');
-    assert.match((await o.page.$$eval('#whatsNewModal .wn-list li:not(.hidden)', els => els.map(e => e.textContent.trim()))).join('|'), /\|Un agenda plus simple\. .+\|Dans la promo\. .+/);
-    assert.deepEqual(o.page._errors, []);
-    await o.ctx.close();
+    for (const social of [false, true]) {
+      const { ctx, page } = await newPage(browser, { user: { uid, email: 'maj@example.com' }, store: { [`users/${uid}/thesis/main`]: V1_DOC }, config: social ? { promo: true, social: true } : null });
+      await page.goto(BASE);
+      await page.waitForSelector('.chapter-card');
+      await page.waitForTimeout(3000);
+      assert.deepEqual([await modalsOpen(page), await toasts(page)], [0, []], 'à l\'ouverture : aucune fenêtre, aucun message');
+      assert.equal(await page.isVisible('#mobileMenu >> text=Quoi de neuf ?'), false, 'replié avec le compte');
+      await page.click('#sideAccount summary');
+      await page.click('#mobileMenu >> text=Quoi de neuf ?');
+      await page.waitForSelector('#whatsNewModal:not(.hidden)');
+      // Toutes écrites (pas de ligne vide ni de gabarit oublié), le suivi avant tout le reste, et pas un mot de la promo tant qu'elle est fermée
+      const news = await page.$$eval('#whatsNewModal .wn-list li:not(.hidden)', els => els.map(e => e.textContent.trim()));
+      assert.equal(news.length, social ? 5 : 4);
+      assert.ok(news.every(t => t.length > 60 && !/undefined|\$\{|\{indent\}/.test(t)), news.join(' | '));
+      assert.match(news[0], /^La réponse d'abord\./);
+      assert.equal(news.some(t => /salon|promo|ensemble/.test(t)), social);
+      await page.click('#whatsNewModal >> text=Fermer');
+      assert.equal(await modalsOpen(page), 0);
+      assert.deepEqual(page._errors, []);
+      await ctx.close();
+    }
   });
 
   /* ------------------------------------------------------------ */
@@ -2808,21 +2775,18 @@ async function begin(page, type, way) {
     await g.ctx.close();
 
     const uid = 'u_lien';
-    const s = await newPage(browser, { user: { uid, email: 'lien@example.com' }, store: { [`users/${uid}/thesis/main`]: V1_DOC, ...PROMO_STORE }, config: { promo: true }, seenNews: false });
+    const s = await newPage(browser, { user: { uid, email: 'lien@example.com' }, store: { [`users/${uid}/thesis/main`]: V1_DOC, ...PROMO_STORE }, config: { promo: true } });
     await s.page.goto(BASE + '?p=a2');
     await s.page.waitForSelector('#fellowModal:not(.hidden)');
     assert.match(await s.page.textContent('#fellowSheet'), /Note de bas de page/);
     assert.equal(new URL(s.page.url()).search, '');
-    await s.page.waitForTimeout(2800);
-    assert.equal(await s.page.isVisible('#whatsNewModal'), false);
     // Encourager sans être inscrit·e : on propose de rejoindre, rien n'est écrit
     await s.page.click('#fellowSheet [data-cheer]');
     await s.page.waitForSelector('#promoModal:not(.hidden)');
     assert.equal(await s.page.evaluate(() => window.__fbStore.get('profiles/a2/cheers/u_lien')), undefined);
-    // L'annonce de mise à jour attend la prochaine ouverture
     await s.page.goto(BASE);
-    await s.page.waitForSelector('#whatsNewModal:not(.hidden)');
     await s.page.waitForSelector('#viewTabs:not(.hidden)', { state: 'visible' });
+    assert.equal(await modalsOpen(s.page), 0, 'le lien n\'a servi qu\'une fois');
     assert.deepEqual(s.page._errors, []);
     await s.ctx.close();
   });
@@ -2910,7 +2874,7 @@ async function begin(page, type, way) {
 
 
   /* ------------------------------------------------------------ */
-  await test('Promo : encouragements reçus annoncés une fois, ouverture signalée une fois', async () => {
+  await test('Promo : encouragements reçus annoncés une fois ; la promo ne se présente pas d\'elle-même', async () => {
     const uid = 'u_membre';
     const store = { [`users/${uid}/thesis/main`]: V1_DOC, ...PROMO_STORE,
       [`profiles/${uid}`]: fellow('Plan B', { pct: 33 }),
@@ -2936,17 +2900,14 @@ async function begin(page, type, way) {
     assert.deepEqual(m.page._errors, []);
     await m.ctx.close();
 
-    // Pas encore dans la promo : son ouverture est signalée, une seule fois
+    // Pas encore dans la promo : rien ne surgit pour la présenter
     const n = await newPage(browser, { user: { uid: 'u_curieux', email: 'curieux@example.com' }, store: { 'users/u_curieux/thesis/main': V1_DOC, ...PROMO_STORE }, config: { promo: true } });
     await n.page.goto(BASE);
-    await n.page.waitForSelector('.toast >> text=Personne ne vous voit tant que');
-    await n.page.click('.toast >> text=Aller voir');
-    await n.page.waitForSelector('#viewPromo:not(.hidden)');
-    await n.page.waitForSelector('.rank-item');
-    await n.page.goto(BASE);
     await n.page.waitForSelector('#viewTabs:not(.hidden)');
-    await n.page.waitForTimeout(700);
-    assert.ok(!/Personne ne vous voit/.test((await toasts(n.page)).join('|')));
+    await n.page.waitForTimeout(900);
+    assert.deepEqual(await toasts(n.page), []);
+    await n.page.click('.view-tab[data-view="promo"]');
+    await n.page.waitForSelector('.rank-item');
     assert.deepEqual(n.page._errors, []);
     await n.ctx.close();
   });
@@ -2971,7 +2932,7 @@ async function begin(page, type, way) {
       },
     };
   };
-  const plain = async (page, sel) => (await page.textContent(sel)).replace(/\u00A0/g, ' ').replace(/\s+/g, ' ').trim();
+  async function plain(page, sel) { return (await page.textContent(sel)).replace(/\u00A0/g, ' ').replace(/\s+/g, ' ').trim(); }
   const stored = (page, key) => page.evaluate(k => window.__fbStore.get(k), key);
   const labelOf = async (page, sel) => (await page.getAttribute(sel, 'aria-label')).replace(/\u00A0/g, ' ');
   const heart = id => `#promoFeed [data-like="${id}"]`;
@@ -4029,7 +3990,7 @@ async function begin(page, type, way) {
   /* ------------------------------------------------------------ */
   await test('Finitions : polices locales, aucune requête de police externe, focus des fenêtres, marqueurs nettoyés', async () => {
     const uid = 'u_fin';
-    const { ctx, page } = await newPage(browser, { user: { uid, email: 'fin@example.com' }, store: { [`users/${uid}/thesis/main`]: V1_DOC }, seenNews: false });
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'fin@example.com' }, store: { [`users/${uid}/thesis/main`]: V1_DOC } });
     await ctx.addInitScript(() => {
       if (sessionStorage.getItem('__marks')) return;
       sessionStorage.setItem('__marks', '1');
@@ -4039,6 +4000,8 @@ async function begin(page, type, way) {
       localStorage.setItem('jdb_lastSection_u_fin', 's2');
     });
     await page.goto(BASE);
+    await page.waitForSelector('.chapter-card');
+    await page.evaluate(() => window.openWhatsNew());
     await page.waitForSelector('#whatsNewModal:not(.hidden)');
     await page.evaluate(() => document.fonts.ready);
     assert.ok(await page.evaluate(() => document.fonts.check('600 20px "Fraunces"') && document.fonts.check('700 16px "DM Sans"')), 'polices chargées');
@@ -4046,11 +4009,9 @@ async function begin(page, type, way) {
     assert.deepEqual(page._requests.filter(u => /fonts\.(googleapis|gstatic)\.com/.test(u)), [], 'aucune police demandée à un tiers');
     assert.ok(page._requests.some(u => u.endsWith('/fonts/fraunces-latin.woff2')) && page._requests.some(u => u.endsWith('/fonts/dm-sans-latin.woff2')));
     assert.equal(await page.evaluate(() => typeof window.Sortable), 'function', 'glisser-déposer chargé (contenu vérifié)');
-    // L'annonce fermée avec Échap est considérée comme lue
     assert.ok(await page.evaluate(() => document.querySelector('#whatsNewModal .modal').contains(document.activeElement)), 'le focus est dans la fenêtre');
     await page.keyboard.press('Escape');
     await page.waitForSelector('#whatsNewModal.hidden', { state: 'attached' });
-    assert.equal(await page.evaluate(() => localStorage.getItem('jdb_whatsnew')), NEWS);
     // Anciens marqueurs supprimés, réglages conservés
     assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter(k => /^jdb_(goal|streak|bingo)_/.test(k))), []);
     assert.equal(await page.evaluate(() => localStorage.getItem('jdb_lastSection_u_fin')), 's2');
@@ -4204,11 +4165,12 @@ async function begin(page, type, way) {
     assert.match(await page.textContent('#docxSummary'), /6 parties détectées, 4 sous-parties/);
     assert.deepEqual(await rowTitles(page), ['Introduction générale', 'Chapitre 1 : État de l’art', 'Chapitre 2 : Méthodologie', 'Chapitre 3 : Résultats', 'Conclusion générale', 'Bibliographie'],
       'les chapitres sont les « Titre 2 », pas le titre de la thèse');
+    await docxMore(page);
     assert.ok(await page.isVisible('#docxLevelRow'));
     assert.equal(await page.inputValue('#docxLevel'), 'auto');
     assert.match(await page.textContent('#docxLevel option[value="auto"]'), /repérés automatiquement \(niveau 2\)/);
     assert.deepEqual(await page.$$eval('#docxLevel option', os => os.map(o => o.value)), ['auto', '1', '2', '3', '4']);
-    assert.deepEqual(await page.$$eval('#docxModes input', os => os.map(o => o.value)), ['match', 'add'], 'plan vide : rien à remplacer');
+    assert.deepEqual(await docxHolds(page), [['all', true], ['part', false]]);
     assert.match(await page.textContent('#docxSummary'), /≈ 16 pages/);
     await page.screenshot({ path: path.join(SHOTS, '31-01-plan-propose.png') });
     // On peut choisir un autre niveau : l'aperçu se refait aussitôt
@@ -4248,10 +4210,12 @@ async function begin(page, type, way) {
     await sendDocx(page, 'these-titre-unique_v2.docx', 'these-titre-unique.docx');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
     assert.equal(await page.inputValue('#docxLevel'), 'auto');
-    assert.equal(await page.isChecked('#docxModes input[value="match"]'), true);
+    assert.deepEqual(await docxHolds(page), [['all', true], ['part', false]], 'on revoit tout, y compris ce que contient ce document');
+    const aim = target(d);
+    await docxMore(page);
     await page.selectOption('#docxLevel', '1');
-    await page.check('#docxModes input[value="replace"]');
-    assert.equal(await page.textContent('#docxApply'), 'Refaire mon plan');
+    assert.equal(await page.textContent('#docxApply'), 'Mettre à jour mon plan');
+    assert.equal(await plain(page, '#docxMissing'), '', 'chaque chapitre devient une sous-partie : aucun ne se perd');
     assert.equal(await page.isVisible('#docxCountRow'), false, 'changer de découpage n\'est pas écrire');
     await page.click('#docxApply');
     await page.waitForFunction(() => document.querySelectorAll('.chapter-card').length === 1);
@@ -4260,6 +4224,7 @@ async function begin(page, type, way) {
     assert.equal(d.docFiles.these_titre_unique.level, 1);
     assert.equal(d.activity[TODAY], 1.58, 'journal inchangé');
     assert.equal(d.chapters[0].subsections.length, 6);
+    assert.equal(target(d), aim, 'même objectif, réparti autrement');
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });
@@ -4287,7 +4252,7 @@ async function begin(page, type, way) {
     await sendDocx(page, 'these-titre-unique.docx');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
     assert.ok(await page.isVisible('#docxSuggest'), 'le nouveau découpage est expliqué');
-    assert.equal(await page.isChecked('#docxModes input[value="replace"]'), true);
+    assert.ok(await page.isVisible('#docxLevel'), 'le découpage est à vérifier : son réglage est déplié');
     assert.equal(await page.inputValue('#docxLevel'), 'auto');
     assert.match(await page.textContent('#docxLevel option[value="legacy"]'), /comme à la dernière synchro/);
     assert.deepEqual((await rowTitles(page)).slice(0, 3), ['Introduction générale', 'Chapitre 1 : État de l’art', 'Chapitre 2 : Méthodologie']);
@@ -4299,10 +4264,10 @@ async function begin(page, type, way) {
     await flush(page);
     let d = await docOf(page, uid);
     assert.deepEqual(d.chapters.map(c => c.title), ['Introduction générale', 'Chapitre 1 : État de l’art', 'Chapitre 2 : Méthodologie', 'Chapitre 3 : Résultats', 'Conclusion générale']);
-    assert.equal(d.chapters[0].targetPages, 12, 'objectif repris de l\'ancienne sous-partie');
-    assert.equal(d.chapters[3].targetPages, 40);
-    assert.equal(d.chapters[4].targetPages, 8);
-    assert.equal(d.chapters[1].subsections.reduce((a, x) => a + x.targetPages, 0), 30, 'objectif du chapitre partagé entre ses sous-parties');
+    // Chaque partie garde ses pages prévues ; les dix de la bibliographie, qui n'est plus suivie, se partagent : le total ne bouge pas
+    const aims = d.chapters.map(c => c.subsections.reduce((a, x) => a + x.targetPages, 0) || c.targetPages);
+    assert.equal(target(d), target(doc));
+    [12, 30, 25, 40, 8].forEach((was, i) => assert.ok(aims[i] >= was && aims[i] <= was + 5, `${d.chapters[i].title} : ${aims[i]} pour ${was}`));
     assert.equal(d.docFiles.these_titre_unique.level, 'auto');
     assert.deepEqual(d.activity, { [addDays(TODAY, -1)]: 3 }, 'le journal n\'a pas bougé');
     assert.equal((d.journal[TODAY] || []).length, 0, 'pas de « jour de relecture » inventé');
@@ -4318,7 +4283,7 @@ async function begin(page, type, way) {
     await sendDocx(page, 'these-titre-unique.docx');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
     await page.selectOption('#docxLevel', 'legacy');
-    await page.check('#docxModes input[value="match"]');
+    assert.equal(await page.isVisible('#docxSuggest'), false);
     assert.deepEqual(await rowTitles(page), ['Les ponts suspendus en France au XIXe siècle']);
     assert.deepEqual(page._errors, []);
     await ctx.close();
@@ -4341,6 +4306,7 @@ async function begin(page, type, way) {
     assert.deepEqual(await rowTitles(page), ['Introduction générale', 'Chapitre 1 : Le sol', 'Chapitre 2 : Les piles', 'Deuxième partie : Le tablier',
       'Chapitre 3 : Les câbles', 'Chapitre 4 : Les haubans', 'Conclusion générale', 'Bibliographie'], 'chapitres sortis de leurs parties ; longue ouverture de partie gardée à part');
     assert.match(await page.textContent('#docxLevel option[value="auto"]'), /niveau 2/);
+    await docxMore(page);
     await page.selectOption('#docxLevel', '1');
     assert.deepEqual(await rowTitles(page), ['Introduction générale', 'Première partie : Les fondations', 'Deuxième partie : Le tablier', 'Conclusion générale', 'Bibliographie']);
     await ctx.close();
@@ -4408,7 +4374,7 @@ async function begin(page, type, way) {
     assert.match(await summary(), /9 pages/, 'le document fait toujours neuf pages');
     assert.match(await summary(), /Comptées dans votre plan : 4 pages/);
     assert.match(await summary(), /3 pages n'ont encore qu'un titre : elles compteront quand vous y écrirez/);
-    const rows = await page.$$eval('#docxRows .dx-row', els => els.map(e => `${e.querySelector('.dx-title').textContent} : ${e.querySelector('.dx-meta').textContent}`.replace(/\s/g, ' ')));
+    const rows = await page.$$eval('#docxRows .dx-row', els => els.map(e => `${e.querySelector('.dx-title').textContent} : ${e.querySelector('.dx-meta').textContent}`.replace(/\s/g, ' ').replace(/ sur \d+ prévues$/, '')));
     assert.deepEqual(rows.slice(1), [
       'Manger local : 1 023 mots · 2 p.', 'Une notion floue : 1 013 mots · 2 p.', 'Ce que dit la loi : Titre seul · 0 p.',
       'Deux cantines : Titre seul · 0 p.', 'Le terrain : Titre seul · 0 p.', 'Les entretiens : Titre seul · 0 p.',
@@ -4496,7 +4462,7 @@ async function begin(page, type, way) {
     // Projet LaTeX téléchargé depuis Overleaf (Menu, Télécharger, Source) : le fichier principal et ses chapitres sont assemblés
     await send([['projet-latex.zip', 'application/zip', fs.readFileSync(FIX('projet-latex.zip'))]]);
     let [sum, titles] = await preview();
-    assert.match(sum, /^projet-latex\.zip : [\d\s]+ mots, ≈ \d+ pages\. 3 parties détectées, 2 sous-parties/);
+    assert.match(sum, /^projet-latex\.zip\s: [\d\s]+ mots, ≈ \d+ pages\. 3 parties détectées, 2 sous-parties/);
     assert.deepEqual(titles, ['Introduction', 'Problématique', 'Méthode', 'Corpus', 'Résultats']);
     await back();
     // Les mêmes fichiers déposés ensemble, sans archive
@@ -4506,7 +4472,7 @@ async function begin(page, type, way) {
     for (const n of Object.keys(zipDir)) zipDir[n] = Buffer.from(await zip.bytes(n));
     await send(Object.entries(zipDir).map(([n, b]) => [n.split('/').pop(), 'text/x-tex', b]));
     [sum, titles] = await preview();
-    assert.match(sum, /^main\.tex \(projet de 4 fichiers\) : /);
+    assert.match(sum, /^main\.tex \(projet de 4 fichiers\)\s: /);
     assert.deepEqual(titles, ['Introduction', 'Problématique', 'Méthode', 'Corpus', 'Résultats']);
     await back();
     // RTF (Scrivener, Nisus, TextEdit) et Typst
@@ -4518,7 +4484,7 @@ async function begin(page, type, way) {
       await back();
     }
     // Ce qui ne se lit pas est refusé avec la marche à suivre
-    for (const [name, type, msg] of [['these.scriv', 'application/octet-stream', /Scrivener : Fichier, Compiler/], ['page.png', 'image/png', /Une image ne contient pas de texte/]]) {
+    for (const [name, type, msg] of [['these.scriv', 'application/octet-stream', /Scrivener\s: Fichier, Compiler/], ['page.png', 'image/png', /Une image ne contient pas de texte/]]) {
       await send([[name, type, Buffer.from('xxxxxxxx')]]);
       await page.waitForFunction(m => new RegExp(m).test(document.getElementById('docxError').textContent), msg.source, { timeout: 8000 });
     }
@@ -4536,22 +4502,22 @@ async function begin(page, type, way) {
     await page.waitForFunction(() => /1\s+sur\s+2\s*: lecture de these\.docx/.test(document.getElementById('toastBox').textContent));
     [sum] = await preview();
     assert.equal(await page.textContent('#docxError'), '', 'le second fichier n\'a pas été lu avant la fin du premier');
-    assert.match(sum, /^these\.docx : /);
+    assert.match(sum, /^these\.docx\s: /);
     await page.click('#docxApply');
     await page.waitForSelector('.chapter-card');
     await page.waitForFunction(() => /^discussion\.docx/.test(document.getElementById('docxSummary').textContent) && !document.getElementById('docxStep2').classList.contains('hidden') && !document.getElementById('docxModal').classList.contains('hidden'), null, { timeout: 15000 });
-    assert.equal(await page.isChecked('#docxModes input[value="add"]'), true, 'le second fichier, sans titres, est proposé comme un chapitre de plus');
+    assert.deepEqual([await docxHolds(page), await page.inputValue('#docxScope')], [[['all', false], ['part', true]], '+'], 'le second fichier, sans titres, est proposé comme un chapitre de plus');
     await page.click('#docxApply');
     await page.waitForSelector('#docxModal.hidden', { state: 'attached' });
     await flush(page);
     let d = await docOf(page, uid);
     assert.deepEqual(Object.keys(d.docFiles).sort(), ['discussion', 'these']);
-    assert.equal(d.chapters[d.chapters.length - 1].title, 'Discussion');
+    assert.deepEqual(d.chapters.slice(-2).map(c => c.title), ['Discussion', 'Conclusion générale'], 'à sa place habituelle : avant la conclusion');
 
     // Raccourci créé par Google Drive pour ordinateur (.gdoc) : le Journal lie le document qu'il désigne
     await send([['Ma thèse.gdoc', 'application/json', Buffer.from(JSON.stringify({ url: `https://docs.google.com/open?id=${GID}`, doc_id: GID, email: 'quelquun@example.com' }))]]);
     [sum] = await preview();
-    assert.match(sum, /^Ma these : 5\s270 mots/);
+    assert.match(sum, /^Ma these\s: 5\s270 mots/);
     assert.deepEqual(page._errors.filter(e => !/document :|PDF Google Docs|status of 500/.test(e)), []);
     await ctx.close();
   });
@@ -5478,6 +5444,11 @@ async function begin(page, type, way) {
     await ctx.close();
   });
 
+  /** Ce que le Journal dit du plan après avoir relu le document : la nouvelle attend que le message d'avant s'en aille, on l'écarte. */
+  async function planSays(page, re) {
+    await page.waitForFunction(() => { document.querySelectorAll('.toast:not([data-key="docx-plan"])').forEach(t => t.remove()); return document.querySelector('.toast[data-key="docx-plan"]'); }, null, { timeout: 12000 });
+    assert.match(await page.textContent('.toast[data-key="docx-plan"] span'), re);
+  }
   function toastSeen(page, re, timeout) { return page.waitForFunction(src => [...document.querySelectorAll('.toast')].some(t => new RegExp(src).test(t.textContent)), re.source, timeout ? { timeout } : {}); }
   const edRec = (page, uid, ch) => page.evaluate(async ([u, c]) => {
     const db = await new Promise((res, rej) => { const r = indexedDB.open('jdb-texts'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
@@ -9631,20 +9602,6 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await o.ctx.close();
   });
 
-  await test('« Quoi de neuf » lu sur un autre appareil : l\'onglet resté ouvert ne l\'efface pas en enregistrant', async () => {
-    const uid = 'u_annonce', key = `users/${uid}/thesis/main`;
-    const { ctx, page } = await dfOpen(browser, uid, { plan: dfPlan({ news: '11' }) });
-    await page.evaluate(([k, n]) => window.__fbStore.remoteSet(k, { news: n }), [key, NEWS]);
-    await page.clock.runFor(500);
-    await page.click('#tdPrimary');
-    await page.clock.runFor(2000);
-    const d = await docOf(page, uid);
-    assert.equal(d.news, NEWS);
-    assert.ok(Object.values(d.activity || {}).some(v => v > 0), 'la page a bien été enregistrée');
-    assert.deepEqual(page._errors, []);
-    await ctx.close();
-  });
-
   await test('Chrono rangé après coup : ce qui a été fait ailleurs reste, et la veille n\'est pas comptée', async () => {
     const nine = Date.parse(`${DF_DAY}T09:00:00+01:00`);
     const daily = { on: true, since: '2026-12-10', where: 'ailleurs', work: 0, rest: 0, sound: true, won: [] };
@@ -9701,26 +9658,6 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual(d.daily.won, []);
     assert.deepEqual(page._errors, []);
     await o.ctx.close();
-  });
-
-  await test('Données : « Quoi de neuf » refermé avant la réponse du serveur ne réécrit pas le journal', async () => {
-    const uid = 'u_neuf_lent', key = `users/${uid}/thesis/main`;
-    const before = Object.assign(ED_PLAN(), { version: 2, updatedAt: '2026-12-01T08:00:00.000Z', clientId: 'ordinateur' });
-    const after = Object.assign(ED_PLAN(), { version: 2, updatedAt: '2026-12-02T08:00:00.000Z', clientId: 'telephone', documentTitle: 'Titre définitif' });
-    after.chapters[0] = { ...after.chapters[0], writtenPages: 14 };
-    const { ctx, page } = await newPage(browser, { user: { uid, email: 'lent@example.com' }, store: { [key]: after }, seenNews: false,
-      config: { cacheFirst: true, serverDelay: 3000, stale: { [key]: before } } });
-    await page.goto(BASE);
-    await page.waitForSelector('#whatsNewModal:not(.hidden)');
-    await page.keyboard.press('Escape');
-    await page.waitForFunction(k => window.__fbStore.get(k).news, key);
-    // Rien de la copie qui date ne part. Une fois la réponse arrivée (machine chargée), un palier peut s'enregistrer : avec les bons chiffres.
-    assert.equal(await page.evaluate(() => window.__fbStore.writes.filter(w => w.data && w.data.chapters && w.data.chapters[0].writtenPages !== 14).length), 0, 'seul le repère de l\'annonce est parti');
-    await page.waitForFunction(() => document.getElementById('document-title').value === 'Titre définitif');
-    const d = await docOf(page, uid);
-    assert.deepEqual([d.documentTitle, d.chapters[0].writtenPages, d.news], ['Titre définitif', 14, NEWS]);
-    assert.deepEqual(page._errors, []);
-    await ctx.close();
   });
 
   await test('Agenda : sans séances annoncées, une séance posée à 9 h reste, et s\'enlève sans rien changer d\'autre', async () => {
@@ -11523,7 +11460,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const texts = `users/${uid}/texts/`;
     const say = words => ({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: words }] }] });
     const daily = { on: true, since: addDays(TODAY, -5), where: 'ailleurs', work: 0, rest: 0, sound: true, won: [] };
-    const account = twoProjects({ daily, news: NEWS, writer: { store: 'account', dev: '', on: true, asked: true, typo: true, layout: {}, own: { c1: true }, off: {} } });
+    const account = twoProjects({ daily, writer: { store: 'account', dev: '', on: true, asked: true, typo: true, layout: {}, own: { c1: true }, off: {} } });
     const store = { [key]: account, [`${texts}c1`]: { v: 1, body: JSON.stringify(say('Le texte de la thèse.')), w: 5, c: 21, at: Date.now() - 60000, rev: 1, dev: 'autre', title: 'Introduction', vers: [] } };
     const { ctx, page } = await newPage(browser, { user: { uid, email: 'pj3@example.com' }, store });
     await page.goto(BASE);
@@ -11550,7 +11487,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForFunction(([k]) => !!window.__fbStore.get(k), [`${texts}${ids[0]}`]);
     assert.match(await bodyOf(`${texts}${ids[0]}`), /de la sauvegarde/);
     assert.match(await bodyOf(`${texts}c1`), /de la thèse/, 'le texte de la thèse ne change pas');
-    assert.deepEqual([d.daily && d.daily.since, d.news, d.writer.store], [daily.since, NEWS, 'account'], 'ce que la sauvegarde ignore reste : défi, nouveautés lues, choix du rangement');
+    assert.deepEqual([d.daily && d.daily.since, d.writer.store], [daily.since, 'account'], 'ce que la sauvegarde ignore reste : défi, choix du rangement');
 
     // 2. Sans réseau, rien n'est supprimé ; avec, le projet part avec ses textes, versions jamais vues ici comprises
     await page.evaluate(([k]) => { const s = JSON.parse(localStorage.getItem('__fbstore')); s[k] = { body: '{}', t: 1, w: 1 }; localStorage.setItem('__fbstore', JSON.stringify(s)); }, [`${texts}${ids[0]}/v/venue-d-ailleurs`]);
@@ -11572,17 +11509,17 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     // 3. Le premier projet supprimé à son tour, puis un onglet resté sur une ancienne version réécrit tout sans rien connaître
     await ctx.close();
     const own = { store: 'device', dev: '', on: true, asked: true, typo: true, layout: {}, own: {}, off: {} };
-    const left = { ...clone(twoProjects({ daily, news: NEWS, writer: own })), gone: true, chapters: [], activity: {}, documentTitle: '', proj: NOVEL };
+    const left = { ...clone(twoProjects({ daily, writer: own })), gone: true, chapters: [], activity: {}, documentTitle: '', proj: NOVEL };
     const two = await newPage(browser, { user: { uid, email: 'pj3@example.com' }, store: { [key]: left } });
     await two.page.goto(BASE);
     await two.page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card');
     const now = await docOf(two.page, uid);
-    const { projects: p, proj, gone, daily: dd, news, ...old } = now;      // eslint-disable-line no-unused-vars
+    const { projects: p, proj, gone, daily: dd, ...old } = now;      // eslint-disable-line no-unused-vars
     delete old.writer.asked;
     await two.page.evaluate(([k, x]) => window.__fbStore.remoteSet(k, x, false), [key, { ...old, updatedAt: new Date(Date.now() + 1000).toISOString(), clientId: 'vieil-onglet' }]);
     await two.page.waitForFunction(([k, id]) => { const x = window.__fbStore.get(k); return !!(x.projects && x.projects[id] && x.daily); }, [key, NOVEL]);
     d = await docOf(two.page, uid);
-    assert.deepEqual([d.gone, d.projects[NOVEL].documentTitle, d.daily.since, d.news, d.writer.asked], [true, 'La dune : roman', daily.since, NEWS, true], 'le livre, le défi, les nouveautés lues et le choix des pages sont remis');
+    assert.deepEqual([d.gone, d.projects[NOVEL].documentTitle, d.daily.since, d.writer.asked], [true, 'La dune : roman', daily.since, true], 'le livre, le défi et le choix des pages sont remis');
     assert.equal(await two.page.inputValue('#document-title'), 'La dune : roman');
     assert.deepEqual(two.page._errors, []);
     await two.ctx.close();
@@ -12492,8 +12429,10 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await sendDocx(page, 'these.docx');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
     const note = await plain('#docxTotalNote');
-    const m = /^Votre plan passera de 128 à (\d+) pages\. Si ce document ne contient qu'une partie de votre texte, choisissez « Un chapitre de mon plan »\.$/.exec(note);
+    const m = /^Ces (\d+) pages remplacent les 128 que vous aviez notées\. Votre objectif reste 220 pages\. Si ce document n'est qu'une partie de votre texte, choisissez « une partie seulement »\.$/.exec(note);
     assert.ok(m && Number(m[1]) < 30, note);
+    assert.match(await page.getAttribute('#docxTotalNote', 'class'), /docx-suggest/, 'mis en avant');
+    assert.equal(await plain('#docxKeepLbl'), 'Garder dans mon plan ce que ce document n\'a pas encore : « Discussion »');
     assert.equal(await page.isVisible('#docxCountRow'), false, 'rien n\'a été retiré aujourd\'hui');
     const pairs = await page.$$eval('#docxRows .dx-ch', rs => rs.map(r => [r.querySelector('.dx-title').textContent, r.querySelector('select') ? r.querySelector('select').selectedOptions[0].textContent : '']));
     assert.equal(pairs.find(p => /Méthodologie/.test(p[0]))[1], '→ Méthodologie et terrain', JSON.stringify(pairs));
@@ -12631,9 +12570,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       assert.equal(written(d), 13, 'le plan suit le fichier (11), et garde les annexes (2)');
       // Une fois vues, ces pages ne servent plus : la suite compte entière
       await sendDocx(page, 'these_v3.docx', 'these.docx');
-      await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
-      await page.click('#docxApply');
-      await page.waitForSelector('#docxModal.hidden', { state: 'attached' });
+      await toastSeen(page, /these\.docx synchronisé\s: \+1,1\sp\. aujourd'hui/, 15000);
       await flush(page);
       d = await docOf(page, uid);
       assert.equal(d.activity[TODAY], 4.39);
@@ -15337,6 +15274,337 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.equal(d.chrono || null, null);
     assert.deepEqual(b.page._errors, []);
     await b.ctx.close();
+  });
+
+  // ── Le plan suit le document ─────────────────────────────────────────────
+  /* Un document Word d'essai, partie par partie : [titre, pages, sous-parties, clé de son texte (le titre, sinon)]. Une même clé donne
+     toujours le même texte, qui ne ressemble à aucun autre : on peut donc renommer une partie, l'allonger ou la réécrire. */
+  const bookText = (key, n) => {
+    let seed = [...key].reduce((s, c) => (s * 31 + c.charCodeAt(0)) >>> 0, 7);
+    const rnd = k => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % k; };
+    const SYL = ['ba', 'lo', 'mi', 'ren', 'tu', 'sa', 'ver', 'di', 'cou', 'na', 'pel', 'ri', 'go', 'fan', 'le'];
+    return Array.from({ length: n }, () => Array.from({ length: 1 + rnd(3) }, () => SYL[rnd(15)]).join(''));
+  };
+  const bookPart = (style, title, pages, key) => {
+    // 480 mots par page : Times 12, interligne 1,5, A4. Une clé peut être une suite de morceaux : [['Terrain', 1], ['Autre', 2]]
+    const w = Array.isArray(key) ? key.flatMap(([k, n]) => bookText(k, Math.round(n * 480))) : bookText(key, Math.round(pages * 480));
+    const lines = [];
+    for (let i = 0; i < w.length; i += 90) lines.push(wP('<w:pPr><w:spacing w:line="360" w:lineRule="auto"/><w:jc w:val="both"/></w:pPr>', wT(w.slice(i, i + 90).join(' ') + '.', '<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="24"/>')));
+    return wP(`<w:pPr><w:pStyle w:val="${style}"/></w:pPr>`, wT(title)) + lines.join('');
+  };
+  const wBook = (name, ...parts) => wDocx(name, parts.map(([t, p, subs = [], key = t]) => bookPart('Titre1', t, p, key) + subs.map(([st, sp, sk = st]) => bookPart('Titre2', st, sp, sk)).join('')).join(''),
+    { styles: { Titre1: ['heading 1', '<w:pageBreakBefore/>'], Titre2: ['heading 2'] } });
+  const giveBook = async (page, name, ...parts) => page.setInputFiles('#docxInput', await wBook(name, ...parts));
+  /** « Introduction 2 | Méthode [Terrain 3, Entretiens 2] » : les pages écrites de chaque partie du plan. */
+  const pagesOf = d => d.chapters.map(c => c.title + (c.subsections.length ? ` [${c.subsections.map(s => `${s.title} ${s.writtenPages}`).join(', ')}]` : ` ${c.writtenPages}`)).join(' | ');
+  const linkOpen = async (uid, { plan = null, tel = false } = {}) => {
+    const { ctx, page } = await newPage(browser, { user: { uid, email: `${uid}@example.com` }, ...(tel ? { viewport: { width: 390, height: 844 }, touch: true } : {}), ...(plan ? { store: { [`users/${uid}/thesis/main`]: plan } } : {}) });
+    await page.goto(BASE);
+    await page.waitForSelector(plan ? '.chapter-card' : '.onboarding');
+    await page.evaluate(() => { window.showOpenFilePicker = undefined; });
+    const last = async () => { await flush(page); return docOf(page, uid); };
+    /** Donne ce document ; preview : l'aperçu est attendu, et accepté (sinon il ne doit pas s'ouvrir). */
+    const give = async (name, parts, preview = false) => {
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+      await giveBook(page, name, ...parts);
+      if (!preview) { await toastSeen(page, /(synchronisé\s:|Déjà à jour)/, 15000); assert.equal(await page.isVisible('#docxModal'), false, 'pas d\'aperçu'); return last(); }
+      await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
+      if (preview === 'look') return null;
+      await page.click('#docxApply');
+      await page.waitForSelector('#docxModal.hidden', { state: 'attached' });
+      return last();
+    };
+    return { ctx, page, last, give };
+  };
+
+  await test('Le plan suit le document : un titre renommé garde ses pages, une partie de plus, une de moins, et l\'objectif ne bouge pas', async () => {
+    const { ctx, page, last, give } = await linkOpen('u_suit');
+    const A = ['Introduction', 2], C = ['Conclusion', 1];
+    // Le premier lien : une phrase dit ce qui vient d'arriver, et « Annuler » le défait
+    await give('memoire.docx', [A, ['Méthode', 0, [['Terrain', 3], ['Entretiens', 2]]], ['Analyse', 4], C], 'look');
+    await page.fill('#docxTotal', '60');
+    await page.click('#docxApply');
+    await toastSeen(page, /^memoire\.docx\s: 12\spages dans votre plan\./);
+    let d = await last();
+    assert.equal(pagesOf(d), 'Introduction 2 | Méthode [Terrain 3, Entretiens 2] | Analyse 4 | Conclusion 1');
+    await page.click('.toast[data-key="docx"] .toast-act');
+    await page.waitForSelector('.onboarding');
+    d = await last();
+    assert.deepEqual([d.chapters, d.docFiles, d.activity || {}], [[], {}, {}], 'comme avant');
+    await give('memoire.docx', [A, ['Méthode', 0, [['Terrain', 3], ['Entretiens', 2]]], ['Analyse', 4], C], 'look');
+    await page.fill('#docxTotal', '60');
+    await page.click('#docxApply');
+    await page.waitForSelector('.chapter-card');
+    d = await last();
+    const ids = d.chapters.map(c => [c.id, ...c.subsections.map(s => s.id)]);
+
+    // 1. Un chapitre change de titre, et une page s'écrit ailleurs : le plan prend le nouveau titre, rien n'est compté deux fois
+    d = await give('memoire.docx', [A, ['Enquêter sans déranger', 0, [['Terrain', 4], ['Entretiens', 2]]], ['Analyse', 4], C]);
+    assert.equal(pagesOf(d), 'Introduction 2 | Enquêter sans déranger [Terrain 4, Entretiens 2] | Analyse 4 | Conclusion 1');
+    assert.deepEqual([d.chapters.map(c => [c.id, ...c.subsections.map(s => s.id)]), target(d), Math.round(d.activity[TODAY])], [ids, 60, 1]);
+    assert.ok(!(await toasts(page)).some(t => /s'appelle maintenant/.test(t)), 'reconnu à ses sous-parties : rien à demander');
+    // Une partie renommée se reconnaît à son texte, même déplacée
+    d = await give('memoire.docx', [A, ['Ce que disent les chiffres', 4, [], 'Analyse'], ['Enquêter sans déranger', 0, [['Terrain', 4], ['Entretiens', 2]]], C]);
+    assert.equal(d.chapters.find(c => c.id === ids[2][0]).title, 'Ce que disent les chiffres');
+    assert.deepEqual([written(d), d.chapters.length, target(d)], [13, 4, 60]);
+
+    // 2. Titre changé et texte réécrit aux trois quarts, à la même place : c'est dit, et l'on peut répondre que non
+    const CHIFFRES = ['Ce que disent les chiffres', 4, [], 'Analyse'];
+    const terrain = (...subs) => ['Enquêter sans déranger', 0, [['Terrain', 4], ...subs]];
+    const CROISES = ['Regards croisés', 2, [['Entretiens', 0.375], ['Regards croisés', 1.625]]];
+    d = await give('memoire.docx', [A, CHIFFRES, terrain(CROISES), C]);
+    await planSays(page, /^«\sEntretiens\s» s'appelle maintenant «\sRegards croisés\s», comme dans votre document\.$/);
+    const sub = x => x.chapters.find(c => c.id === ids[1][0]).subsections.map(s => `${s.title} ${s.writtenPages}`);
+    assert.deepEqual([sub(d), written(d)], [['Terrain 4', 'Regards croisés 2'], 13]);
+    await page.click('.toast[data-key="docx-plan"] .toast-act');           // « C'est une autre partie »
+    await toastSeen(page, /^«\sEntretiens\s» reste dans votre plan, à écrire\. «\sRegards croisés\s» est juste après\./);
+    d = await last();
+    assert.deepEqual([sub(d), target(d), written(d)], [['Terrain 4', 'Entretiens 0', 'Regards croisés 2'], 60, 13]);
+    assert.equal(d.chapters.find(c => c.id === ids[1][0]).subsections[1].id, ids[1][2], 'celle du plan reste la même');
+    // La lecture suivante s'en souvient
+    d = await give('memoire.docx', [A, CHIFFRES, ['Enquêter sans déranger', 0, [['Terrain', 5], CROISES]], C]);
+    assert.deepEqual(sub(d), ['Terrain 5', 'Entretiens 0', 'Regards croisés 2']);
+
+    // 3. Une partie de moins : ses pages ne comptent plus, et « Retirer du plan » l'enlève. L'objectif reste
+    d = await give('memoire.docx', [A, CHIFFRES, ['Enquêter sans déranger', 0, [['Terrain', 5]]], C]);
+    await planSays(page, /^«\sRegards croisés\s» n'est plus dans votre document\s: ses 2\spages ne comptent plus\.$/);
+    assert.deepEqual([written(d), sub(d)], [12, ['Terrain 5', 'Entretiens 0', 'Regards croisés 0']]);
+    await page.click('.toast[data-key="docx-plan"] .toast-act');
+    await toastSeen(page, /^«\sRegards croisés\s» n'est plus dans votre plan\./);
+    d = await last();
+    assert.deepEqual([sub(d), target(d)], [['Terrain 5', 'Entretiens 0'], 60]);
+    // Remise dans le document, elle revient, avec ses pages
+    d = await give('memoire.docx', [A, CHIFFRES, ['Enquêter sans déranger', 0, [['Terrain', 5], CROISES]], C]);
+    assert.deepEqual([written(d), target(d), sub(d).length], [14, 60, 3]);
+
+    // 4. Une partie retirée du plan par la personne n'y revient pas, tant qu'elle ne le demande pas
+    const chiffres = ids[2][0];
+    await page.evaluate(id => window.openPlanEdit(id), chiffres);
+    await page.click('#planModal [data-pe="delete"]');
+    await page.click('#planModal [data-pe="gone"]');
+    await page.click('#planModal [data-pe="hold"]');                       // « Garder 60 pages »
+    await page.keyboard.press('Escape');
+    d = await last();
+    assert.equal(target(d), 60);
+    assert.equal(d.chapters.length, 3);
+    d = await give('memoire.docx', [A, ['Ce que disent les chiffres', 5, [], 'Analyse'], ['Enquêter sans déranger', 0, [['Terrain', 5], CROISES]], C]);
+    assert.deepEqual([d.chapters.length, written(d)], [3, 10], 'retirée du plan : elle le reste');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  const BOOK = [['Introduction', 2], ['Méthode', 0, [['Terrain', 3], ['Entretiens', 2]]], ['Analyse', 4], ['Conclusion', 1]];
+  /** Un plan tapé à la main : « Introduction=2/10 » (écrites / prévues), ou [titre, sous-parties]. */
+  const handPlan = (parts, more = {}) => {
+    let n = 0;
+    const one = (s, id) => { const [, title, w, t] = /^(.*)=([\d.]+)\/(\d+)$/.exec(s); return { id, title, writtenPages: Number(w), targetPages: Number(t) }; };
+    return { version: 2, documentTitle: 'Mon mémoire', workType: 'memoire', trackedSince: addDays(TODAY, -9), activity: {}, journal: {}, milestones: {}, docFiles: {}, docIgnore: [],
+      chapters: parts.map((p, i) => (Array.isArray(p) ? { id: `c${i + 1}`, title: p[0], targetPages: 0, writtenPages: 0, expanded: true, subsections: p.slice(1).map(s => one(s, `s${++n}`)) } : { ...one(p, `c${i + 1}`), expanded: true, subsections: [] })), ...more };
+  };
+
+  await test('Le plan suit le document : un grand changement se montre d\'abord, et rien ne bouge sans accord', async () => {
+    const { ctx, page, last, give } = await linkOpen('u_grand');
+    await give('memoire.docx', BOOK, 'look');
+    await page.fill('#docxTotal', '60');
+    await page.click('#docxApply');
+    await page.waitForSelector('.chapter-card');
+    const before = await last();
+    // Il ne reste que deux chapitres : le bon fichier ? L'aperçu le demande, et la fermer ne change rien
+    const part = [['Introduction', 2], ['Analyse', 4]];
+    await give('memoire.docx', part, 'look');
+    assert.equal(await plain(page, '#docxTotalNote'), 'Votre plan passera de 12 à 6 pages. Votre objectif reste 60 pages. Vérifiez que c\'est le bon document, et qu\'il est complet.');
+    assert.ok(await page.evaluate(() => document.getElementById('docxTotalNote').classList.contains('docx-suggest')), 'la phrase se détache');
+    assert.equal(await plain(page, '#docxMissing'), 'N\'est plus dans ce document : « Terrain », « Entretiens », « Conclusion ».');
+    await page.keyboard.press('Escape');
+    let d = await last();
+    assert.deepEqual([pagesOf(d), d.activity, target(d)], [pagesOf(before), before.activity, 60], 'refermé : rien n\'a changé');
+    // Confirmé : les parties que le document n'a plus restent au plan, à zéro ; l'objectif ne bouge pas, et tout s'annule
+    d = await give('memoire.docx', part, true);
+    assert.deepEqual([pagesOf(d), target(d)], ['Introduction 2 | Méthode [Terrain 0, Entretiens 0] | Analyse 4 | Conclusion 0', 60]);
+    await page.click('.toast[data-key="docx"] .toast-act');
+    await toastSeen(page, /^Synchronisation annulée/);
+    d = await last();
+    assert.deepEqual([pagesOf(d), d.docFiles.memoire.inclWords], [pagesOf(before), before.docFiles.memoire.inclWords]);
+    // Six chapitres de plus d'un coup : on demande aussi
+    await page.waitForTimeout(1100);
+    await give('memoire.docx', [...BOOK.slice(0, 3), ...'ABCDEF'.split('').map(x => [`Portrait ${x}`, 1]), BOOK[3]], 'look');
+    assert.equal(await plain(page, '#docxTotalNote'), 'Votre plan passera de 12 à 18 pages. Votre objectif reste 60 pages.');
+    assert.equal(await page.textContent('#docxApply'), 'Mettre à jour mon plan');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Relier un document : à un plan tapé à la main, à un plan d\'exemple, à un plan vide avec un seul chapitre', async () => {
+    // 1. Un plan à soi, avec des pages notées : ce que le document n'a pas reste, sauf si l'on préfère ne garder que le document
+    let { ctx, page, last, give } = await linkOpen('u_main', { plan: handPlan(['Introduction=3/10', ['Méthode', 'Terrain=2/15', 'Entretiens=0/15'], 'Résultats=5/30', 'Conclusion=0/10'], { activity: { [addDays(TODAY, -1)]: 2 } }) });
+    await give('memoire.docx', BOOK, 'look');
+    assert.deepEqual(await docxHolds(page), [['all', true], ['part', false]]);
+    assert.equal(await plain(page, '#docxTotalNote'), 'Ces 12 pages remplacent les 10 que vous aviez notées. Votre objectif reste 80 pages.');
+    assert.equal(await plain(page, '#docxKeepRow'), 'Garder dans mon plan ce que ce document n\'a pas encore : « Résultats »');
+    assert.equal(await page.isChecked('#docxKeep'), true);
+    assert.equal(await page.evaluate(() => document.getElementById('docxMore').open), false, 'les réglages rares restent pliés');
+    await page.uncheck('#docxKeep');
+    await page.check('#docxKeep');
+    await page.click('#docxApply');
+    await page.waitForSelector('#docxModal.hidden', { state: 'attached' });
+    let d = await last();
+    assert.equal(pagesOf(d), 'Introduction 2 | Méthode [Terrain 3, Entretiens 2] | Analyse 4 | Résultats 0 | Conclusion 1');
+    assert.deepEqual([target(d), d.activity], [80, { [addDays(TODAY, -1)]: 2 }], 'relier n\'est pas écrire');
+    // Annuler, puis le refaire sans garder le reste
+    await page.click('.toast[data-key="docx"] .toast-act');
+    await toastSeen(page, /^memoire\.docx n'est plus relié\. Votre plan est revenu comme avant\./);
+    d = await last();
+    assert.deepEqual([pagesOf(d), d.docFiles], ['Introduction 3 | Méthode [Terrain 2, Entretiens 0] | Résultats 5 | Conclusion 0', {}]);
+    await page.waitForTimeout(1100);
+    await give('memoire.docx', BOOK, 'look');
+    await page.uncheck('#docxKeep');
+    await page.click('#docxApply');
+    await page.waitForSelector('#docxModal.hidden', { state: 'attached' });
+    d = await last();
+    assert.deepEqual([pagesOf(d), target(d)], ['Introduction 2 | Méthode [Terrain 3, Entretiens 2] | Analyse 4 | Conclusion 1', 80]);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+
+    // 2. Le plan d'exemple proposé au départ, où rien n'est écrit : le document apporte le sien
+    ({ ctx, page, last, give } = await linkOpen('u_exemple', { tel: true }));
+    await begin(page, 'Un mémoire', 'model');
+    await page.click('.ob-choices button >> nth=0');
+    await page.waitForSelector('.chapter-card');
+    const model = await last();
+    assert.ok(model.chapters.length > 3 && target(model) > 20, 'un plan d\'exemple');
+    await give('memoire.docx', BOOK, 'look');
+    assert.equal(await page.isChecked('#docxKeep'), false, 'des titres d\'exemple : on ne les garde pas d\'office');
+    assert.equal(await plain(page, '#docxTotalNote'), `Votre plan reçoit ces 12 pages. Votre objectif reste ${target(model)} pages.`);
+    await page.click('#docxApply');
+    await page.waitForSelector('#docxModal.hidden', { state: 'attached' });
+    d = await last();
+    assert.deepEqual([pagesOf(d), target(d)], ['Introduction 2 | Méthode [Terrain 3, Entretiens 2] | Analyse 4 | Conclusion 1', target(model)]);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+
+    // 3. Rien au plan, et ce fichier n'est qu'un chapitre : les autres viendront ensuite, chacun avec le sien
+    ({ ctx, page, last, give } = await linkOpen('u_vide'));
+    await give('terrain.docx', [['Premiers jours', 3], ['La fête', 2]], 'look');
+    await page.check('#docxModes input[value="part"]');
+    assert.equal(await page.isVisible('#docxNewTitle'), true);
+    await page.fill('#docxNewTitle', 'Terrain');
+    assert.equal(await page.isVisible('#docxTotal'), true, 'le nombre de pages du texte entier se donne tout de suite');
+    await page.fill('#docxTotal', '40');
+    await page.click('#docxApply');
+    await page.waitForSelector('.chapter-card');
+    d = await last();
+    assert.deepEqual([pagesOf(d), d.docFiles.terrain.scope], ['Terrain [Premiers jours 3, La fête 2]', d.chapters[0].id]);
+    const aim = target(d);
+    await page.waitForTimeout(300);
+    await give('analyse.docx', [['Les chiffres', 4]], 'look');
+    assert.deepEqual([(await docxHolds(page))[1], await page.inputValue('#docxScope')], [['part', true], '+'], 'un second fichier : un chapitre de plus');
+    await page.click('#docxApply');
+    await page.waitForSelector('#docxModal.hidden', { state: 'attached' });
+    d = await last();
+    assert.deepEqual([d.chapters.length, written(d), target(d)], [2, 9, aim]);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Plusieurs documents : un fichier pour un chapitre à côté du mémoire entier, une nouvelle version qui prend la place de l\'ancienne', async () => {
+    const { ctx, page, last, give } = await linkOpen('u_plusieurs');
+    await give('memoire.docx', BOOK, 'look');
+    await page.fill('#docxTotal', '60');
+    await page.click('#docxApply');
+    await page.waitForSelector('.chapter-card');
+    let d = await last();
+    const analyse = d.chapters[2].id;
+    // 1. L'analyse continue dans son propre fichier : c'est lui qui compte pour ce chapitre, et le mémoire ne la recompte pas
+    await give('analyse.docx', [['Analyse', 6]], 'look');
+    assert.deepEqual([(await docxHolds(page))[1], await page.inputValue('#docxScope')], [['part', true], analyse]);
+    assert.equal(await plain(page, '#docxTotalNote'), '« Analyse » passera de 4 à 6 pages. Votre objectif reste 60 pages.');
+    await page.click('#docxApply');
+    await page.waitForSelector('#docxModal.hidden', { state: 'attached' });
+    d = await last();
+    assert.deepEqual([pagesOf(d), Object.keys(d.docFiles).sort()], ['Introduction 2 | Méthode [Terrain 3, Entretiens 2] | Analyse 6 | Conclusion 1', ['analyse', 'memoire']]);
+    const day = (d.activity || {})[TODAY] || 0;
+    // Le mémoire entier, relu, a encore l'ancienne analyse : elle reste celle de son fichier ; seule la page de plus ailleurs est comptée
+    d = await give('memoire.docx', [BOOK[0], ['Méthode', 0, [['Terrain', 4], ['Entretiens', 2]]], BOOK[2], BOOK[3]]);
+    assert.equal(pagesOf(d), 'Introduction 2 | Méthode [Terrain 4, Entretiens 2] | Analyse 6 | Conclusion 1');
+    assert.equal(Math.round((d.activity[TODAY] - day) * 10) / 10, 1, 'une page de plus, et pas quatre de moins');
+    d = await give('analyse.docx', [['Analyse', 7]]);
+    assert.deepEqual([written(d), target(d), Math.round((d.activity[TODAY] - day) * 10) / 10], [16, 60, 2]);
+
+    // 2. Le mémoire est enregistré sous un autre nom : le nouveau fichier prend la place des deux autres, rien ne compte double
+    const all = [BOOK[0], ['Méthode', 0, [['Terrain', 4], ['Entretiens', 2]]], ['Analyse', 7], BOOK[3]];
+    await give('version-finale.docx', all, 'look');
+    assert.equal(await plain(page, '#docxTotalNote'), 'Ces 16 pages prennent la place de celles que vous aviez notées. « memoire.docx » et « analyse.docx » ne seront plus suivis. Votre objectif reste 60 pages.');
+    await page.click('#docxApply');
+    await page.waitForSelector('#docxModal.hidden', { state: 'attached' });
+    const then = d;
+    d = await last();
+    assert.deepEqual([written(d), Object.keys(d.docFiles), target(d), d.activity], [16, ['version_finale'], 60, then.activity]);
+    assert.ok([d.chapters[0], ...d.chapters[1].subsections, d.chapters[2]].every(p => p.docFile === 'version_finale'));
+    // Annuler rend les deux documents d'avant
+    await page.click('.toast[data-key="docx"] .toast-act');
+    await toastSeen(page, /^version-finale\.docx n'est plus relié\. Votre plan est revenu comme avant\./);
+    d = await last();
+    assert.deepEqual([Object.keys(d.docFiles).sort(), pagesOf(d)], [['analyse', 'memoire'], pagesOf(then)]);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Google Docs en direct : un titre changé suit tout seul ; un grand changement attend qu\'on le regarde', async () => {
+    const uid = 'u_gsuit';
+    const ID = '1SuItLePlAnQuiBougeEtRienNeSePerd';
+    const KEY = 'gdoc:' + ID;
+    const { remote, hits, serve } = gdocRemote(ID);
+    const put = async (...parts) => { const f = await wBook('x.docx', ...parts); Object.assign(remote, { file: f.buffer, pdf: false, text: parts.map(([t, p, subs = [], key = t]) => `${t}\n${bookText(key, Math.round(p * 480)).join(' ')}\n${subs.map(([a, b, k = a]) => `${a}\n${bookText(k, Math.round(b * 480)).join(' ')}`).join('\n')}`).join('\n') }); };
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'gsuit@example.com' } });
+    await serve(ctx);
+    await page.clock.install({ time: new Date('2026-12-15T10:00:00+01:00') });
+    const DAY = '2026-12-15';
+    const jump = async ms => { await page.clock.fastForward(ms); await page.waitForTimeout(250); };
+    await put(...BOOK);
+    await page.goto(BASE);
+    await page.waitForSelector('.onboarding');
+    await page.evaluate(() => { window.showOpenFilePicker = undefined; });
+    await page.evaluate(() => window.openDocxModal());
+    await page.fill('#gdocUrl', `https://docs.google.com/document/d/${ID}/edit`);
+    await page.press('#gdocUrl', 'Enter');
+    await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 20000 });
+    await page.fill('#docxTotal', '60');
+    await page.click('#docxApply');
+    await page.waitForSelector('.chapter-card');
+    await flush(page);
+    let d = await docOf(page, uid);
+    assert.equal(pagesOf(d), 'Introduction 2 | Méthode [Terrain 3, Entretiens 2] | Analyse 4 | Conclusion 1');
+    const same = d.chapters.map(c => c.id);
+    // 1. Pendant la séance : un titre change et une page s'écrit. Le plan prend le titre, la journée ne compte que la page
+    await page.evaluate(k => window.liveStart(k), KEY);
+    await jump(3000);
+    await put(BOOK[0], BOOK[1], ['Ce que disent les chiffres', 5, [], 'Analyse'], BOOK[3]);
+    for (const ms of [10000, 60000, 45000]) await jump(ms);
+    await until(async () => ((await docOf(page, uid)).activity || {})[DAY] > 0, 'la page au journal');
+    d = await docOf(page, uid);
+    assert.equal(pagesOf(d), 'Introduction 2 | Méthode [Terrain 3, Entretiens 2] | Ce que disent les chiffres 5 | Conclusion 1');
+    assert.deepEqual([d.chapters.map(c => c.id), target(d), Math.round(d.activity[DAY] * 10) / 10], [same, 60, 1]);
+    assert.ok(!(await toasts(page)).some(t => /aperçu|vérifier|à voir/.test(t)));
+    // 2. Presque tout le document disparaît (un copier-coller malheureux, un autre document à la place) : rien ne bouge, et cela se dit
+    await put(['Ce que disent les chiffres', 5, [], 'Analyse']);
+    for (const ms of [10000, 60000, 45000]) await jump(ms);
+    await until(async () => /^Du nouveau dans Ma thèse : à voir$/.test((await said(page, 'tdCap')).trim()), 'le changement est signalé');
+    d = await docOf(page, uid);
+    assert.deepEqual([written(d), target(d), Math.round(d.activity[DAY] * 10) / 10], [13, 60, 1], 'rien n\'a changé');
+    // On regarde : l'aperçu s'ouvre, avec ce que deviendrait le plan. Refermé, tout reste
+    await page.click('#tdCap button, #tdCap a, #tdCap');
+    await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
+    assert.match(await plain(page, '#docxTotalNote'), /^Votre plan passera de 13 à 5 pages\. Votre objectif reste 60 pages\./);
+    await page.keyboard.press('Escape');
+    // Le texte est remis : le Journal reprend de lui-même, sans rien demander
+    await put(BOOK[0], BOOK[1], ['Ce que disent les chiffres', 5, [], 'Analyse'], BOOK[3]);
+    for (const ms of [10000, 60000, 45000]) await jump(ms);
+    await until(async () => !/à voir/.test(await said(page, 'tdCap')), 'plus rien à regarder');
+    d = await docOf(page, uid);
+    assert.deepEqual([written(d), Math.round(d.activity[DAY] * 10) / 10], [13, 1]);
+    assert.ok(hits.docx >= 3);
+    assert.deepEqual(page._errors.filter(e => !/Google Docs|Failed to load resource|net::ERR|status of 500/.test(e)), []);
+    await ctx.close();
   });
 
   await browser.close();

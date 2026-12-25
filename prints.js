@@ -121,6 +121,29 @@ export function printWords(p) {
   return n;
 }
 
+/** Les phrases d'un passage : m, Map(empreinte → mots), et words, sa longueur. only(partie) : celles de ces parties seulement. */
+export function tally(p, only = null) {
+  const m = new Map();
+  let words = 0;
+  for (let i = 0; i < p.h.length; i++) {
+    if (only && !only(p.seg ? p.seg[i] : -1)) continue;
+    m.set(p.h[i], (m.get(p.h[i]) || 0) + p.w[i]);
+    words += p.w[i];
+  }
+  return { m, words };
+}
+
+/**
+ * Deux passages (tally) se ressemblent-ils, où que soient leurs phrases ? same : mots communs ; kept : la part du premier qu'on
+ * retrouve dans le second ; from : la part du second qui vient du premier ; words et now : leurs longueurs.
+ */
+export function likeness(a, b) {
+  let same = 0;
+  const [few, many] = a.m.size <= b.m.size ? [a.m, b.m] : [b.m, a.m];
+  for (const [h, n] of few) same += Math.min(n, many.get(h) || 0);
+  return { same, kept: a.words ? same / a.words : 0, from: b.words ? same / b.words : 0, words: a.words, now: b.words };
+}
+
 /** Identifiant court d'un jeu d'empreintes (pour savoir si deux appareils parlent de la même lecture). */
 export function printsId(p) {
   let h = 0x811c9dc5;

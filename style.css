@@ -1595,6 +1595,8 @@ button.due-day.on { border-color: var(--c2); background: var(--c2); font-weight:
 .gdoc-how { font-size: var(--f-sm); color: var(--ink-2); }
 .gdoc-how ol { margin: 8px 0 8px 18px; display: flex; flex-direction: column; gap: 3px; line-height: 1.45; }
 .gdoc-how p { line-height: 1.5; }
+.dx-ask { margin-bottom: 7px; font-weight: 600; }
+.docx-keep { margin-top: 10px; line-height: 1.45; }
 .dx-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin-bottom: 12px; }
 .dx-modes:empty { display: none; }
 .dx-mode { display: flex; align-items: flex-start; gap: 8px; padding: 9px 12px; border-radius: var(--r); border: 1px solid var(--line-2); background: var(--card); cursor: pointer; text-align: left; }
@@ -1609,9 +1611,9 @@ button.due-day.on { border-color: var(--c2); background: var(--c2); font-weight:
 .docx-summary { color: var(--ink-2); line-height: 1.5; margin-bottom: 12px; }
 .docx-summary b { font-weight: 600; color: var(--ink); }
 .docx-settings { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; margin-bottom: 12px; color: var(--ink-2); }
-.docx-settings input, .docx-settings select, .dx-target input, .dx-map select { padding: 5px 9px; border: 1px solid var(--line-2); border-radius: 6px; background-color: var(--card); font-size: var(--f-sm); max-width: 100%; }
+.docx-settings input, .docx-settings select, .dx-map select { padding: 5px 9px; border: 1px solid var(--line-2); border-radius: 6px; background-color: var(--card); font-size: var(--f-sm); max-width: 100%; }
 .docx-settings select, .dx-map select { padding-right: 30px; background-position: right 10px center; }
-.docx-settings input, .dx-target input { width: 72px; text-align: center; }
+.docx-settings input { width: 72px; text-align: center; }
 .dx-list { border: 1px solid var(--line-2); border-radius: var(--r); max-height: 44vh; overflow-y: auto; }
 .dx-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) minmax(200px, 290px); gap: 10px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .dx-row:last-child { border-bottom: none; }
@@ -1626,7 +1628,10 @@ button.due-day.on { border-color: var(--c2); background: var(--c2); font-weight:
 .dx-note, .dx-ign { color: var(--ink-3); }
 .dx-empty { padding: 18px 14px; color: var(--ink-2); }
 .docx-missing { font-size: var(--f-sm); color: var(--ink-3); margin-top: 8px; }
-.docx-missing:empty { display: none; }
+.docx-missing:empty, .dx-map:empty { display: none; }
+.dx-list.plain .dx-row { grid-template-columns: 24px minmax(0, 1fr) auto; }
+.docx-more { margin-bottom: 12px; }
+.docx-more .docx-settings { margin: 10px 0 0; }
 .docx-next { margin-top: 10px; }
 
 /* Partage */
@@ -2037,7 +2042,7 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   /* Champs de saisie : 16 px au moins, sinon l'iPhone agrandit toute la page au moment d'écrire */
   .form-control, .cal-alarm .form-control, .cal-inline.form-control, .gdoc-row .form-control,
   .add-row .add-input, .add-row.sub .add-input, .pages-ctl .pages-input, .pages-ctl .target-input, .subsection .title-box > .editable, .subsection .title-box::after,
-  .docx-settings input, .docx-settings select, .dx-target input, .dx-map select, .ob-total input { font-size: 16px; }
+  .docx-settings input, .docx-settings select, .dx-map select, .ob-total input { font-size: 16px; }
   .bingo-cell { min-height: 88px; padding: 10px 6px; font-size: var(--f-sm); line-height: 1.25; }
 
   .onboarding p.ob-lead { margin-bottom: 14px; }
