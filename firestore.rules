@@ -321,102 +321,141 @@ service cloud.firestore {
     }
 
     // ── Les écrits de groupe ───────────────────────────────────────────────
-    // Un groupe tient dans un document : le travail à rendre, le plan, qui fait quoi, les pages de chaque jour. Seuls
-    // ses membres le lisent et l'écrivent ; chacun·e peut y changer le travail, mais pas décider de qui en est.
-    //   m    les membres : { compte: { n: prénom, at, c: le code qui a servi à entrer } }, douze au plus ;
-    //   by   qui mène : cette personne peut retirer quelqu'un, passer la main ou supprimer le groupe.
+    // Un groupe tient dans un document : le travail à rendre, le plan, qui fait quoi, les pages de chaque jour.
+    //   m      les personnes : { place: { n: prénom, at, out } }. Une place est un prénom ; elle existe avant tout compte ;
+    //   k      les places prises : { place: empreinte de la clé }, douze au plus ;
+    //   by     la place de qui mène ; code : l'invitation du moment ; course : le cours auquel le groupe est rattaché.
+    // Aucun compte n'y est nommé : on ne doit pas pouvoir passer d'un prénom à un pseudonyme de la promo. Chacun·e garde sa clé
+    // dans son propre compte, users/{compte}/groups/{groupe} : { p: sa place, s: la clé }. Elle ouvre la place dont
+    // l'empreinte est au groupe, et rien d'autre ; l'empreinte se lit, la clé non.
     function groupPath(g) { return /databases/$(database)/documents/groups/$(g); }
-    function invitePath(c) { return /databases/$(database)/documents/invites/$(c); }
-    function coursePath(c) { return /databases/$(database)/documents/courses/$(c); }
-    function inGroup(g) { return signedIn() && exists(groupPath(g)) && request.auth.uid in get(groupPath(g)).data.m; }
-    function willBeInGroup(g) { return signedIn() && existsAfter(groupPath(g)) && request.auth.uid in getAfter(groupPath(g)).data.m; }
+    function myGroup(g) { return /databases/$(database)/documents/users/$(request.auth.uid)/groups/$(g); }
+    function mark(key) { return hashing.sha256(key).toHexString().lower(); }
+    function opens(k, mine) { return mine.p in k && k[mine.p] == mark(mine.s); }
+    function inGroup(g) {
+      return signedIn() && exists(myGroup(g)) && exists(groupPath(g)) && opens(get(groupPath(g)).data.k, get(myGroup(g)).data);
+    }
+    function willBeInGroup(g) {
+      return signedIn() && existsAfter(myGroup(g)) && existsAfter(groupPath(g)) && opens(getAfter(groupPath(g)).data.k, getAfter(myGroup(g)).data);
+    }
     function okCode(c) { return c is string && c.matches('^[2-9A-HJKMNP-Z]{8}$'); }
     function okShort(v, n) { return v is string && v.size() <= n; }
 
     match /groups/{g} {
-      function okSelf(m) {
-        let x = m[request.auth.uid];
-        return x is map && x.keys().hasOnly(['n', 'at', 'c']) && x.n is string && x.n.size() >= 1 && x.n.size() <= 30
-          && (!('at' in x) || okShort(x.at, 30)) && (!('c' in x) || okCode(x.c));
+      function okGroup(d) {
+        return d.v is int && d.k is map && d.k.size() >= 1 && d.k.size() <= 12 && d.by in d.k
+          && d.m is map && d.m.size() <= 40 && d.size() <= 40
+          && (!('p' in d) || d.p.size() <= 400) && (!('days' in d) || d.days.size() <= 1500) && (!('t' in d) || d.t.size() <= 60);
       }
       function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+      function places() { return request.resource.data.k.diff(resource.data.k); }
       function people() { return request.resource.data.m.diff(resource.data.m); }
-      function iAmIn() { return request.auth.uid in resource.data.m; }
-      function iLead() { return resource.data.by == request.auth.uid; }
-      // Le travail : tout sauf les membres et qui mène. Son propre prénom se change aussi.
-      function isWork() {
-        return iAmIn() && !changed().hasAny(['by'])
-          && (!changed().hasAny(['m'])
-            || (people().affectedKeys().hasOnly([request.auth.uid]) && request.auth.uid in request.resource.data.m && okSelf(request.resource.data.m)));
+      // Le prénom de qui a pris sa place ne se change que par cette personne. Les autres prénoms sont à tout le groupe.
+      function okNames(me) {
+        return !people().affectedKeys().hasAny(request.resource.data.k.keys().toSet().difference([me].toSet()))
+          && (!(me in request.resource.data.m) || okShort(request.resource.data.m[me].n, 30));
       }
-      // Entrer : s'ajouter, soi et rien d'autre, avec un code qui mène bien à ce groupe
-      function isJoining() {
-        return !iAmIn() && changed().hasOnly(['m']) && people().affectedKeys().hasOnly([request.auth.uid])
-          && request.resource.data.m.size() <= 12 && okSelf(request.resource.data.m)
-          && 'c' in request.resource.data.m[request.auth.uid]
-          && get(invitePath(request.resource.data.m[request.auth.uid].c)).data.g == g;
+      // Le travail : tout, sauf les places prises et qui mène
+      function isWork(me) {
+        return !changed().hasAny(['by', 'k']) && (!changed().hasAny(['ask']) || okAsk(me));
+      }
+      // Demander à mener, quand la personne qui mène ne vient plus : elle a trois jours pour répondre
+      function okAsk(me) {
+        return 'ask' in request.resource.data
+          ? !('ask' in resource.data) && request.resource.data.ask.keys().hasOnly(['p', 'at']) && request.resource.data.ask.p == me && request.resource.data.ask.at == request.time
+          : resource.data.by == me || resource.data.ask.p == me;
+      }
+      function isTaking(me) {
+        return changed().hasOnly(['by', 'ask']) && request.resource.data.by == me && !('ask' in request.resource.data)
+          && 'ask' in resource.data && resource.data.ask.p == me && resource.data.ask.at < request.time - duration.value(3, 'd');
       }
       // Partir : soi seulement. Si l'on menait, une autre personne prend le relais.
-      function isLeaving() {
-        return iAmIn() && people().affectedKeys().hasOnly([request.auth.uid]) && !(request.auth.uid in request.resource.data.m)
-          && request.resource.data.by in request.resource.data.m
-          && (request.resource.data.by == resource.data.by || iLead());
+      function isLeaving(me) {
+        return places().affectedKeys().hasOnly([me]) && !(me in request.resource.data.k)
+          && (request.resource.data.by == resource.data.by || resource.data.by == me);
       }
-      // Qui mène retire quelqu'un, ou passe la main. Personne n'entre ainsi à la place d'un·e autre.
-      function isLeading() {
-        return iAmIn() && iLead() && request.resource.data.by in request.resource.data.m
-          && people().addedKeys().size() == 0 && people().changedKeys().size() == 0;
+      // Qui mène libère une place, ou passe la main. Personne n'entre ainsi à la place d'une autre personne.
+      function isLeading(me) {
+        return resource.data.by == me && places().addedKeys().size() == 0 && places().changedKeys().size() == 0;
       }
-      allow get: if signedIn() && (resource == null || iAmIn());      // supprimé : on le voit supprimé
-      allow create: if signedIn() && request.resource.data.by == request.auth.uid
-        && request.resource.data.m.keys().hasOnly([request.auth.uid]) && okSelf(request.resource.data.m);
-      allow update: if signedIn() && request.resource.data.m is map && (isWork() || isJoining() || isLeaving() || isLeading());
-      allow delete: if signedIn() && iAmIn() && (iLead() || resource.data.m.size() == 1);
+      function isMine() {
+        let mine = get(myGroup(g)).data;
+        return opens(resource.data.k, mine) && okNames(mine.p)
+          && (isWork(mine.p) || isLeading(mine.p) || isLeaving(mine.p) || isTaking(mine.p));
+      }
+      // Entrer : prendre une place libre, et rien d'autre, avec l'invitation du moment
+      function isJoining() {
+        let mine = getAfter(myGroup(g)).data;
+        return !(mine.p in resource.data.k) && places().affectedKeys().hasOnly([mine.p]) && opens(request.resource.data.k, mine)
+          && okCode(resource.data.code) && mine.c == resource.data.code
+          && changed().hasOnly(['k', 'm']) && people().affectedKeys().hasOnly([mine.p])
+          && mine.p in request.resource.data.m && okShort(request.resource.data.m[mine.p].n, 30);
+      }
+      allow get: if signedIn() && (resource == null || inGroup(g));      // effacé : on le voit effacé
+      allow create: if signedIn() && okGroup(request.resource.data) && request.resource.data.k.size() == 1
+        && existsAfter(myGroup(g)) && opens(request.resource.data.k, getAfter(myGroup(g)).data);
+      // « v » ne recule jamais : une application plus ancienne n'écrit pas par-dessus une forme qu'elle ne connaît pas
+      allow update: if signedIn() && okGroup(request.resource.data) && request.resource.data.v >= resource.data.v
+        && ((exists(myGroup(g)) && isMine()) || (existsAfter(myGroup(g)) && isJoining()));
+      // On quitte un groupe, on ne le supprime pas aux autres : il s'efface avec la dernière personne
+      allow delete: if inGroup(g) && resource.data.k.size() == 1;
 
-      // Ce qui va avec : les textes écrits à plusieurs et leurs versions, qui écrit où, les séances du groupe.
+      // Ce qui va avec : les textes et leurs versions, qui écrit en ce moment, les séances du groupe.
       // (« {more=**} » seul couvrirait aussi le document du groupe, et ferait sauter les règles ci-dessus.)
       match /{sub}/{id}/{more=**} {
         allow read, write: if inGroup(g);
       }
+      // Une place libérée par qui mène : la personne concernée doit pouvoir le savoir, sans que ce soit une panne
+      match /out/{place} {
+        allow get: if signedIn();
+      }
     }
 
-    // Le code qui permet d'entrer. Qui l'a reçu voit de quoi il s'agit avant de créer un compte : le titre, la date,
-    // le prénom de qui invite. Il ne se devine pas, et la liste des codes ne se lit pas. Un membre le crée ou le retire.
+    // L'invitation. Qui a le lien voit de quoi il s'agit avant de créer un compte : le travail, la date, les prénoms, qui
+    // fait quoi. Il ne se devine pas, et la liste des invitations ne se lit pas. Seule celle du moment existe.
     match /invites/{code} {
       function okInvite(d) {
-        return d.keys().hasOnly(['g', 'by', 'n', 't', 'w', 'd', 'at', 's']) && d.g is string && d.g.size() <= 40
-          && okShort(d.n, 30) && okShort(d.t, 200) && okShort(d.w, 12) && okShort(d.d, 10)
-          && (!('s' in d) || (d.s is list && d.s.size() <= 30));
+        return okCode(code) && d.g is string && d.g.size() <= 40 && d.size() <= 20 && okShort(d.n, 30) && okShort(d.t, 200)
+          && (!('m' in d) || d.m.size() <= 40) && (!('p' in d) || d.p.size() <= 150);
       }
       allow get: if true;
-      allow create: if okCode(code) && okInvite(request.resource.data) && request.resource.data.by == request.auth.uid
-        && willBeInGroup(request.resource.data.g);
-      allow update: if okInvite(request.resource.data) && request.resource.data.g == resource.data.g && inGroup(resource.data.g);
-      allow delete: if signedIn() && (resource.data.by == request.auth.uid || inGroup(resource.data.g));
+      allow create, update: if okInvite(request.resource.data) && (resource == null || resource.data.g == request.resource.data.g)
+        && willBeInGroup(request.resource.data.g) && getAfter(groupPath(request.resource.data.g)).data.code == code;
+      allow delete: if signedIn() && (!exists(groupPath(resource.data.g)) || inGroup(resource.data.g));
     }
 
-    // Suivre des groupes. L'enseignant·e crée le lien d'un cours ; un groupe qui l'accepte dépose dans follows/{groupe}
-    // un résumé, et rien d'autre : c'est tout ce qui se voit du dehors. Ses membres lisent le même, et peuvent le retirer.
+    // Un cours. L'enseignant·e en donne le lien ; un groupe qui s'y rattache y tient sa fiche, et c'est tout ce qui se voit du
+    // dehors. Comme pour un groupe, une clé gardée dans le compte prouve que le cours est à soi : users/{compte}/courses/{cours}.
+    function myCourse(c) { return /databases/$(database)/documents/users/$(request.auth.uid)/courses/$(c); }
     match /courses/{code} {
       function okCourse(d) {
-        return d.keys().hasOnly(['by', 'n', 't', 'w', 'd', 'at', 'k', 'x']) && d.by == request.auth.uid
-          && okShort(d.n, 60) && okShort(d.t, 200) && okShort(d.w, 12) && okShort(d.d, 10) && (!('x' in d) || okShort(d.x, 600));
+        return d.size() <= 20 && d.k is string && okShort(d.n, 60) && okShort(d.t, 200) && (!('x' in d) || okShort(d.x, 1000));
+      }
+      function teaches() {
+        return signedIn() && exists(myCourse(code)) && get(/databases/$(database)/documents/courses/$(code)).data.k == mark(get(myCourse(code)).data.s);
       }
       allow get: if true;
-      allow list: if signedIn() && resource.data.by == request.auth.uid && request.query.limit <= 100;
-      allow create: if signedIn() && okCode(code) && okCourse(request.resource.data);
-      allow update: if signedIn() && resource.data.by == request.auth.uid && okCourse(request.resource.data);
-      allow delete: if signedIn() && resource.data.by == request.auth.uid;
-    }
-    match /follows/{g} {
-      function okFollow(d) {
-        return d.keys().hasOnly(['tu', 'c', 'at', 's']) && okCode(d.c) && d.s is map && d.s.size() <= 30
-          && d.tu == get(coursePath(d.c)).data.by;
+      allow create: if signedIn() && okCode(code) && okCourse(request.resource.data)
+        && existsAfter(myCourse(code)) && request.resource.data.k == mark(getAfter(myCourse(code)).data.s);
+      allow update: if teaches() && okCourse(request.resource.data) && request.resource.data.k == resource.data.k;
+      allow delete: if teaches();
+
+      // La fiche d'un groupe : écrite par ses membres, lue par l'enseignant·e et par eux. Rien d'autre du groupe ne sort.
+      match /g/{g} {
+        allow get: if teaches() || inGroup(g);
+        allow list: if teaches() && request.query.limit <= 200;
+        allow create, update: if willBeInGroup(g) && getAfter(groupPath(g)).data.course == code
+          && request.resource.data.keys().hasOnly(['v', 'at', 's']) && request.resource.data.s is map && request.resource.data.s.size() <= 40;
+        allow delete: if teaches() || inGroup(g);
       }
-      allow get: if signedIn() && (resource == null || resource.data.tu == request.auth.uid || inGroup(g));
-      allow list: if signedIn() && resource.data.tu == request.auth.uid && request.query.limit <= 200;
-      allow create, update: if willBeInGroup(g) && okFollow(request.resource.data);
-      allow delete: if signedIn() && (resource.data.tu == request.auth.uid || inGroup(g));
+      // Ce que l'enseignant·e répond à un groupe : « c'est vu », un mot
+      match /t/{g} {
+        allow get: if teaches() || inGroup(g);
+        allow list: if teaches() && request.query.limit <= 200;
+        allow create, update: if teaches() && request.resource.data.keys().hasOnly(['v', 'at', 'd', 'n'])
+          && (!('n' in request.resource.data) || okShort(request.resource.data.n, 600));
+        allow delete: if teaches() || inGroup(g);
+      }
     }
 
     // ── Signalements : chacun·e peut en déposer ; la modération les lit et les classe ──
