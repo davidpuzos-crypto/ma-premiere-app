@@ -367,6 +367,59 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   assert.ok(!('a' in G.spreadDates(s, T)), 'une date déjà donnée reste');
   assert.deepEqual(G.spreadDates({ ...s, deadline: null }, T), {});
 }
+// ── Partir : ce qui est fini garde son nom, le reste redevient libre ; la première arrivée prend le relais ──
+{
+  const s = project([ch('a', 'Un', 4, 4), ch('b', 'Deux', 6, 2), ch('c', 'Trois', 0, 0, [['c1', 'Trois un', 3], ['c2', 'Trois deux', 3]])]);
+  for (const id of ['a', 'b', 'c']) G.give(s.chapters, id, 'who', ['lea', 'hugo']);
+  s.group.t = { t1: { n: 'Page de garde', who: { lea: true }, o: 1 }, t2: { n: 'Relire', who: { lea: true }, ok: T, o: 2 } };
+  const raw = { ...clone(G.toShared(s, 'lea')), by: 'lea', k: { lea: 'x', hugo: 'y' } };
+  const after = G.applied(raw, G.freeing(raw, 'lea', T));
+  assert.deepEqual([after.by, after.k, after.m.lea.out, after.p.a.who, after.p.b.who, after.p.c.who, after.t.t1.who, after.t.t2.who], ['hugo', { hugo: 'y' }, T, { hugo: true, lea: true }, { hugo: true }, { hugo: true }, {}, { lea: true }]);
+  const wiped = G.applied(raw, G.freeing(raw, 'lea', T, { forget: true }));
+  assert.ok(!JSON.stringify(wiped.p).includes('lea') && !wiped.m.lea && !JSON.stringify(wiped.t).includes('lea'), 'compte supprimé : son prénom ne reste nulle part');
+  assert.deepEqual(G.freeing(raw, 'hugo', T, { keep: true }), [{ path: ['k', 'hugo'], op: 'del' }]);
+}
+// ── L'invitation : ce que voit qui a reçu le lien, et sa part ──
+{
+  const s = project([ch('a', 'Introduction', 2), ch('b', 'Enquête', 0, 0, [['b1', 'Terrain', 4, 4], ['b2', 'Résultats', 6]])]);
+  G.give(s.chapters, 'b1', 'who', ['hugo']); G.give(s.chapters, 'b2', 'who', ['hugo', 'ines']); G.give(s.chapters, 'b2', 'due', '2027-01-08');
+  s.group.t = { t1: { n: 'Page de garde', who: { hugo: true }, d: '2027-01-15', o: 1 } };
+  const raw = G.inviteOf(G.toShared(s, 'lea'), G.teamFrom({ by: 'lea', k: { lea: 'x' }, code: 'K7MP4XQT' }, 'gabcdef'), 'lea');
+  const inv = G.readInvite(clone(raw));
+  assert.deepEqual([inv.id, inv.by, inv.title, inv.deadline, inv.people.map(p => [p.name, p.here])], ['gabcdef', 'Lea', 'Dossier', '2027-01-18', [['Lea', true], ['Hugo', false], ['Ines', false]]]);
+  assert.deepEqual(inv.rows.map(r => [r.title, r.sub, r.pages, r.done]), [['Introduction', false, 2, false], ['Enquête', false, 0, false], ['Terrain', true, 4, true], ['Résultats', true, 6, false]]);
+  const mine = G.shareIn(inv, 'hugo');
+  assert.deepEqual([mine.rows.map(r => [r.title, r.due]), mine.pages, mine.tasks.map(t => [t.title, t.due])], [[['Résultats', '2027-01-08']], 3, [['Page de garde', '2027-01-15']]]);
+  assert.ok(!JSON.stringify(raw).includes('undefined') && !Object.values(raw).includes(undefined));
+  assert.deepEqual([G.readInvite(null), G.readInvite({ g: 'x/y' }), G.readInvite({ g: 'gabcdef', m: { '<b>': { n: 'x' } }, p: 'non' }).people], [null, null, []]);
+}
+// ── La fiche d'un cours, et les trois raisons d'aller voir un groupe ──
+{
+  const s = project([ch('a', 'Un', 4, 1), ch('b', 'Deux', 6)]);
+  G.give(s.chapters, 'a', 'who', ['hugo']); G.give(s.chapters, 'a', 'due', '2026-12-26');
+  s.group.days = { '2026-12-10': { hugo: 1 } };
+  const card = () => G.readCard({ s: clone(G.cardOf(s)) });
+  assert.deepEqual([card().people, card().last, card().rows[0].who, card().rows[0].written], [['Lea', 'Hugo', 'Ines'], '2026-12-10', ['Hugo'], 1]);
+  assert.ok(!JSON.stringify(G.cardOf(s)).includes('hugo'), 'ni place ni jours de personne');
+  assert.deepEqual([G.needsEye(card(), '2026-12-27').why, G.needsEye(card(), T).why, G.needsEye(card(), T).rows[0].title], ['still', 'due', 'Un'], 'une date passée de deux jours');
+  G.give(s.chapters, 'a', 'due', '2027-01-08');
+  assert.deepEqual([G.needsEye(card(), '2026-12-20').why, G.needsEye(card(), T).why, G.needsEye(card(), T).days], ['', 'still', 18]);
+  assert.equal(G.needsEye(G.readCard({ s: G.cardOf(s, '2026-12-27') }), T).why, 'help');
+  assert.equal(G.needsEye(G.readCard(null), T).why, '');
+}
+// ── Quoi de neuf depuis ma dernière visite ; qui a fait quoi ──
+{
+  const s = project([ch('a', 'Un', 4), ch('b', 'Deux', 6)]);
+  const was = clone(G.toShared(s, 'lea'));
+  G.give(s.chapters, 'a', 'who', ['hugo']); s.chapters[0].writtenPages = 4; s.group.days = { [T]: { hugo: 4 } };
+  G.give(s.chapters, 'b', 'who', ['lea']); s.deadline = '2027-01-20';
+  const news = G.newsOf(was, G.toShared(s, 'lea'), 'lea', T, [{ lea: true }, { lea: true, hugo: true }]);
+  assert.deepEqual(news.map(x => x.k), ['deadline', 'mine', 'done', 'in', 'pages']);
+  assert.deepEqual([news[1].titles, news[2].title, news[3].who, news[4].n], [['Deux'], 'Un', ['hugo'], 4]);
+  assert.deepEqual([G.newsOf(was, was, 'lea', T), G.newsOf(null, was, 'lea', T)], [[], []]);
+  s.group.t = { t1: { n: 'Page de garde', who: { ines: true }, ok: T, o: 1 } };
+  assert.deepEqual(G.creditsOf(s).map(x => [x.name, x.parts.map(p => p.title), x.tasks]), [['Lea', [], []], ['Hugo', ['Un'], []], ['Ines', [], ['Page de garde']]]);
+}
 // ── Le code pour rejoindre ──
 {
   const c = G.newCode();

@@ -762,6 +762,147 @@ export function spreadDates(state, today) {
 }
 
 /* ------------------------------------------------------------
+   PARTIR, LIBÉRER UNE PLACE — ce qui change dans le document, à lire sur la base au moment de le faire
+------------------------------------------------------------ */
+/**
+ * Une place se libère. Ce qui n'est pas fini n'a plus son nom ; ce qu'elle a fini le garde. keep : la personne revient (un autre compte,
+ * un prénom choisi par erreur) : son prénom et ses parties l'attendent. forget : son prénom s'efface partout (compte supprimé).
+ */
+export function freeing(raw, place, day, { keep = false, forget = false } = {}) {
+  const x = cleanShared(raw);
+  const ops = [{ path: ['k', place], op: 'del' }];
+  if (keep) return ops;
+  if (forget) ops.push({ path: ['m', place], op: 'del' });
+  else if (x.m[place]) ops.push({ path: ['m', place, 'out'], op: 'set', v: day });
+  const done = new Set(leaves(chaptersOf(x.p)).filter(l => l.done).flatMap(l => [l.id, l.ch.id]));
+  for (const id of Object.keys(x.p)) if (x.p[id].who && x.p[id].who[place] && !(done.has(id) && !forget)) ops.push({ path: ['p', id, 'who', place], op: 'del' });
+  for (const id of Object.keys(x.t)) if (x.t[id].who && x.t[id].who[place] && (!x.t[id].ok || forget)) ops.push({ path: ['t', id, 'who', place], op: 'del' });
+  const lead = placesOf(x.m).find(u => u !== place && raw.k && raw.k[u]);
+  if (raw.by === place && lead) ops.push({ path: ['by'], op: 'set', v: lead });       // la première arrivée prend le relais
+  return ops;
+}
+
+/* ------------------------------------------------------------
+   CE QUI SE VOIT DU DEHORS — l'invitation, la fiche d'un cours
+------------------------------------------------------------ */
+const MAX_ROWS = 120;
+/** Les lignes du plan, telles qu'on les montre à qui n'est pas dans le groupe : [{ i, t, u, n, w, d, k }] (u : une sous-partie ; k : terminée). */
+const rowsOf = (chapters, more) => chapters.flatMap(ch => [ch, ...ch.subsections].map(x => {
+  const l = x === ch && ch.subsections.length ? null : leaves([ch]).find(y => y.id === x.id);
+  return { i: x.id, t: x.title.slice(0, 200), ...(x === ch ? {} : { u: 1 }), ...(l ? { n: l.target, w: l.who.slice(0, MAX_MEMBERS), d: l.due, ...(l.done ? { k: 1 } : {}), ...(more ? more(l) : {}) } : {}) };
+})).slice(0, MAX_ROWS);
+
+/** L'invitation : ce que voit qui a reçu le lien, avant d'avoir un compte. team : teamFrom ; me : qui invite. */
+export function inviteOf(shared, team, me) {
+  return {
+    v: VERSION, g: team.id, n: nameOf(shared.m, me).slice(0, 30), t: shared.documentTitle, w: shared.workType, d: shared.deadline || '', ...(team.course ? { c: team.course } : {}),
+    m: Object.fromEntries(placesOf(shared.m).map((u, i) => [u, { n: shared.m[u].n, o: i, ...(team.here[u] ? { here: true } : {}) }])),
+    p: rowsOf(chaptersOf(shared.p)),
+    x: tasksOf(shared.t).map(t => ({ n: t.n, w: t.who, d: t.d, ...(t.ok ? { k: 1 } : {}) })),
+  };
+}
+const cleanRow = x => (isObj(x) && typeof x.t === 'string' ? { id: str(x.i, 40), title: x.t.slice(0, 200), sub: x.u === 1, pages: Math.max(0, Math.min(9999, Math.round(Number(x.n)) || 0)), written: Math.max(0, tenth(x.f)),
+  who: (Array.isArray(x.w) ? x.w : []).filter(u => typeof u === 'string').map(u => u.slice(0, 30)).slice(0, MAX_MEMBERS), due: isDayKey(x.d) ? x.d : '', done: x.k === 1, review: STATES.includes(x.r) ? x.r : '' } : null);
+const rows = l => (Array.isArray(l) ? l : []).slice(0, MAX_ROWS).map(cleanRow).filter(Boolean);
+/** L'invitation reçue, remise d'aplomb ; null si ce n'en est pas une. */
+export function readInvite(raw) {
+  if (!isObj(raw) || typeof raw.g !== 'string' || !/^[A-Za-z0-9]{6,40}$/.test(raw.g)) return null;
+  const m = cleanTable(raw.m, x => (isObj(x) ? { n: str(x.n, 30).trim(), here: x.here === true, o: Number(x.o) || 0 } : null), 40, okPlace);
+  return { id: raw.g, by: str(raw.n, 30).trim(), title: str(raw.t, 200).trim(), type: str(raw.w, 12), deadline: isDayKey(raw.d) ? raw.d : '', course: str(raw.c, 12),
+    people: Object.keys(m).map(id => ({ id, name: m[id].n, here: m[id].here, o: m[id].o })).sort((a, b) => a.o - b.o || (a.id < b.id ? -1 : 1)),
+    rows: rows(raw.p), tasks: (Array.isArray(raw.x) ? raw.x : []).slice(0, 40).map(x => cleanRow(isObj(x) ? { ...x, t: x.n, n: 0 } : null)).filter(Boolean) };
+}
+/** La part d'une personne, d'après l'invitation : { rows, tasks, pages }. */
+export function shareIn(inv, place) {
+  const mine = l => l.filter(x => x.who.includes(place) && !x.done);
+  const list = mine(inv.rows);
+  return { rows: list, tasks: mine(inv.tasks), pages: tenth(list.reduce((s, x) => s + x.pages / x.who.length, 0)) };
+}
+
+/** Ce qui ne se compte pas en pages, dans l'ordre : [{ id, n, who, d, ok }]. */
+export const tasksOf = t => Object.keys(t || {}).sort((a, b) => t[a].o - t[b].o || (a < b ? -1 : 1)).map(id => ({ id, n: t[id].n, who: Object.keys(t[id].who || {}), d: t[id].d || '', ok: t[id].ok || '' }));
+
+/** Le dernier jour où quelqu'un a noté des pages. */
+export const lastDay = state => Object.entries(teamDays(state)).reduce((a, [k, v]) => (v > 0 && k > a ? k : a), '');
+
+/**
+ * La fiche d'un groupe pour l'enseignant·e : le travail, les prénoms, qui fait quoi et pour quand, où en est chaque partie, le dernier
+ * jour où cela a avancé. Ni le document, ni les pages de chaque personne, ni leurs jours. help : le groupe demande un point.
+ */
+export function cardOf(state, help = '') {
+  const { m } = state.group;
+  const name = u => nameOf(m, u);
+  return {
+    t: state.documentTitle.slice(0, 200), w: state.workType, d: state.deadline || '', m: placesOf(m).map(name), a: lastDay(state), ...(isDayKey(help) ? { h: help } : {}),
+    p: rowsOf(state.chapters, l => ({ f: l.written, w: l.who.map(name), ...(l.review ? { r: l.review } : {}) })),
+    x: tasksOf(state.group.t).map(t => ({ n: t.n, w: t.who.map(name), d: t.d, ...(t.ok ? { k: 1 } : {}) })),
+    l: Object.values(state.group.steps || {}).map(s => ({ n: s.n, d: s.d })),
+  };
+}
+export function readCard(raw) {
+  const s = isObj(raw) && isObj(raw.s) ? raw.s : {};
+  return { title: str(s.t, 200).trim(), type: str(s.w, 12), deadline: isDayKey(s.d) ? s.d : '', people: (Array.isArray(s.m) ? s.m : []).slice(0, 40).map(n => str(n, 30)).filter(Boolean), last: isDayKey(s.a) ? s.a : '', help: isDayKey(s.h) ? s.h : '',
+    rows: rows(s.p), tasks: (Array.isArray(s.x) ? s.x : []).slice(0, 40).map(x => cleanRow(isObj(x) ? { ...x, t: x.n, n: 0 } : null)).filter(Boolean),
+    steps: (Array.isArray(s.l) ? s.l : []).slice(0, 12).map(cleanStep).filter(Boolean).sort((a, b) => (a.d < b.d ? -1 : 1)) };
+}
+/**
+ * Faut-il regarder ce groupe ? Trois raisons, et pas d'autre : il demande un point ; une date est passée depuis deux jours et il manque
+ * quelque chose ; rien n'a bougé depuis deux semaines. Renvoie { why: 'help' | 'due' | 'still' | '', rows, days }.
+ */
+export function needsEye(card, today) {
+  if (card.help && diffDays(card.help, today) <= 21) return { why: 'help', rows: [], days: diffDays(card.help, today) };
+  const late = card.rows.filter(r => !r.done && r.due && addDays(r.due, 2) <= today);
+  const over = card.deadline && card.deadline < today;
+  if (late.length && !over) return { why: 'due', rows: late, days: diffDays(late.reduce((a, r) => (r.due < a ? r.due : a), late[0].due), today) };
+  const left = card.rows.some(r => r.pages && !r.done);
+  if (card.last && left && !over && diffDays(card.last, today) >= 14) return { why: 'still', rows: [], days: diffDays(card.last, today) };
+  return { why: '', rows: [], days: 0 };
+}
+
+/* ------------------------------------------------------------
+   QUOI DE NEUF, QUI A FAIT QUOI
+------------------------------------------------------------ */
+/**
+ * Ce que les autres ont changé depuis ma dernière visite, le plus important d'abord. was et now : cleanShared ; here : les places prises, avant et
+ * maintenant. [{ k: 'deadline' | 'mine' | 'done' | 'in' | 'out' | 'pages' | 'plan', … }]
+ */
+export function newsOf(was, now, me, today, seats = [{}, {}]) {
+  const out = [];
+  if (!was) return out;
+  if (was.deadline !== now.deadline) out.push({ k: 'deadline', d: now.deadline });
+  const [a, b] = [was, now].map(x => new Map(leaves(chaptersOf(x.p)).map(l => [l.id, l])));
+  const mine = [...b.values()].filter(l => l.who.includes(me) && !l.done && !(a.get(l.id) && a.get(l.id).who.includes(me)));
+  if (mine.length) out.push({ k: 'mine', ids: mine.map(l => l.id), titles: mine.map(l => l.title) });
+  const moved = [...b.values()].filter(l => l.who.includes(me) && !l.done && a.get(l.id) && a.get(l.id).who.includes(me) && l.due && l.due !== a.get(l.id).due);
+  if (moved.length) out.push({ k: 'due', id: moved[0].id, title: moved[0].title, d: moved[0].due });
+  for (const l of b.values()) if (l.done && a.get(l.id) && !a.get(l.id).done && !l.who.includes(me)) out.push({ k: 'done', id: l.id, title: l.title, who: l.who });
+  const came = placesOf(now.m).filter(u => u !== me && seats[1][u] && !seats[0][u]);
+  if (came.length) out.push({ k: 'in', who: came });
+  const left = Object.keys(now.m).filter(u => now.m[u].out && !(was.m[u] && was.m[u].out));
+  if (left.length) out.push({ k: 'out', who: left });
+  const pages = {};
+  for (const [k, by] of Object.entries(now.days)) for (const [u, v] of Object.entries(by)) if (u !== me && u !== NOBODY && k <= today) { const n = v - (((was.days[k] || {})[u]) || 0); if (n) pages[u] = cents((pages[u] || 0) + n); }
+  const who = Object.keys(pages).filter(u => pages[u] > 0).sort((x, y) => pages[y] - pages[x]);
+  if (who.length) out.push({ k: 'pages', who, n: tenth(who.reduce((s, u) => s + pages[u], 0)), by: pages });
+  const added = [...b.keys()].filter(id => !a.has(id)).length;
+  const gone = [...a.keys()].filter(id => !b.has(id)).length;
+  if (a.size && (added || gone)) out.push({ k: 'plan', added, gone });
+  return out;
+}
+
+/** Qui a fait quoi, à la fin : [{ id, name, parts: [{ title, with: [prénoms] }], tasks }]. En mots, sans compter les pages de personne. */
+export function creditsOf(state) {
+  const { m, t } = state.group;
+  const list = leaves(state.chapters).filter(l => l.written > 0 || l.done);
+  const jobs = tasksOf(t).filter(x => x.ok);
+  return placesOf(m, true).map(id => ({
+    id, name: nameOf(m, id),
+    parts: list.filter(l => l.who.includes(id)).map(l => ({ id: l.id, title: l.title, with: l.who.filter(u => u !== id).map(u => nameOf(m, u)) })),
+    tasks: jobs.filter(x => x.who.includes(id)).map(x => x.n),
+  })).filter(x => !m[x.id].out || x.parts.length || x.tasks.length);
+}
+
+/* ------------------------------------------------------------
    UN CODE POUR REJOINDRE — huit signes sans ambiguïté (ni 0 ni O, ni 1 ni I ni L)
 ------------------------------------------------------------ */
 const SIGNS = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';

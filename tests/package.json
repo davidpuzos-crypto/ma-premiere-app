@@ -8,7 +8,8 @@
     "rules": "firebase emulators:exec --only firestore --project demo-jdb \"node rules.test.mjs && node social.test.mjs\"",
     "cameras": "node visages.test.cjs",
     "test": "node core.test.mjs && node e2e.cjs && npm run cameras && npm run rules",
-    "social": "firebase emulators:exec --only firestore --project demo-jdb \"node social.test.mjs\""
+    "social": "firebase emulators:exec --only firestore --project demo-jdb \"node social.test.mjs\"",
+    "commun": "firebase emulators:exec --only firestore --project demo-jdb \"node commun.test.mjs\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^3.0.4",

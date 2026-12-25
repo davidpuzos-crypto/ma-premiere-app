@@ -1,0 +1,275 @@
+/* ============================================================
+   COMMUN — les écrits de groupe dans la base
+
+   La couche de données, sans aucun accès à la page : les calculs sont dans groupes.js, les écrans dans equipe.js. Les
+   fonctions de Firestore lui sont passées (fs) : le même module tourne dans le navigateur et, pour les tests, face à
+   l'émulateur avec les vraies règles de sécurité (firestore.rules).
+
+   Ce qui vit où :
+     groups/{groupe}                   le travail commun (la forme est décrite dans groupes.js), et k, les places prises
+     groups/{groupe}/…                 ce qui va avec ; out/{place} : une place libérée par qui mène
+     invites/{code}                    ce que montre le lien d'invitation, sans compte
+     courses/{code}                    un cours ; g/{groupe} la fiche d'un groupe, t/{groupe} la réponse de l'enseignant·e
+     users/{compte}/groups/{groupe}    privé : ma place (p), ma clé (s), et tout ce qui, dans ce projet, n'est qu'à moi
+     users/{compte}/courses/{cours}    privé : la clé d'un cours que j'ai créé
+
+   Deux sortes d'écritures. Le travail courant (des pages, un titre, un prénom) part tout de suite, et attend le réseau s'il
+   manque : send. Tout ce qui touche aux places (créer, entrer, partir, libérer) passe par une transaction : cela se fait
+   maintenant, ou cela ne se fait pas ; rien ne reste en attente pour se produire deux jours plus tard.
+============================================================ */
+import { VERSION, MAX_MEMBERS, newCode, newPlace, applied, cleanShared, teamFrom, freeing, inviteOf, readInvite, readCard, same } from './groupes.js';
+
+const ID = 'abcdefghijklmnopqrstuvwxyz0123456789';
+const random = n => [...crypto.getRandomValues(new Uint8Array(n))];
+/** Vingt caractères : personne ne tombe dessus par hasard. Les projets du compte ont la même forme d'identifiant. */
+const newId = () => 'g' + random(19).map(b => ID[b % 36]).join('');
+const newKey = () => random(24).map(b => b.toString(16).padStart(2, '0')).join('');
+/** L'empreinte d'une clé, telle que la calculent aussi les règles. */
+export async function markOf(key) {
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
+  return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+const SUBS = ['texts', 'pens', 'ici', 'sit', 'out'];      // ce qui peut se trouver sous un groupe, à effacer avec lui
+const CHUNK = 400;                                        // la base refuse plus de 500 ajouts d'un coup
+const WAIT = 15000;
+
+/** why : 'signin', 'offline', 'closed' (l'invitation n'existe plus), 'taken' (la place est prise), 'full', 'gone' (le groupe n'existe plus), 'denied', 'last'. */
+export function trouble(why, cause) {
+  const e = new Error('commun/' + why);
+  e.why = why;
+  if (cause) e.cause = cause;
+  return e;
+}
+const reason = e => (e && e.why) || { 'permission-denied': 'denied', 'not-found': 'gone', unavailable: 'offline', 'deadline-exceeded': 'offline', unauthenticated: 'signin' }[e && e.code] || 'error';
+
+export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WAIT }) {
+  const me = () => { const u = uid(); if (!u) throw trouble('signin'); return u; };
+  const groupRef = g => F.doc(db, 'groups', g);
+  const keyRef = g => F.doc(db, 'users', me(), 'groups', g);
+  const inviteRef = c => F.doc(db, 'invites', c);
+  const courseRef = c => F.doc(db, 'courses', c);
+  const cardRef = (c, g) => F.doc(db, 'courses', c, 'g', g);
+  const replyRef = (c, g) => F.doc(db, 'courses', c, 't', g);
+  const stamp = () => now().toISOString();
+  const path = p => new F.FieldPath(...p);
+  const args = ops => ops.flatMap(({ path: p, op, v }) => [path(p), op === 'del' ? F.deleteField() : op === 'inc' ? F.increment(v) : v]);
+
+  /** Tout de suite, ou pas du tout. Sans réseau, la base réessaie longtemps : au-delà de quinze secondes, on le dit. */
+  async function online(fn) {
+    let timer;
+    const late = new Promise((_, no) => { timer = setTimeout(() => no(trouble('offline')), wait); });
+    try { return await Promise.race([F.runTransaction(db, fn), late]); } catch (e) { throw e.why ? e : trouble(reason(e), e); } finally { clearTimeout(timer); }
+  }
+  async function read(ref) {
+    try { const s = await F.getDoc(ref); return s.exists() ? s.data() : null; } catch (e) { throw trouble(reason(e), e); }
+  }
+
+  /** Les écrits de groupe sont-ils ouverts ? Tant que les règles ne sont pas posées, la base refuse de dire qu'une invitation n'existe pas. */
+  async function probe() {
+    try { await F.getDoc(inviteRef('ZZZZZZZZ')); return true; } catch (e) { return reason(e) === 'denied' ? false : null; }
+  }
+
+  /* ---- Créer, entrer ---- */
+  /** shared : cleanShared du travail, avec les prénoms ; place : la mienne. own : ce qui, dans ce projet, n'est qu'à moi. */
+  async function create(shared, place, own = {}) {
+    const id = newId();
+    const code = newCode();
+    const s = newKey();
+    const raw = { v: VERSION, by: place, k: { [place]: await markOf(s) }, code, course: '', ...shared };
+    await online(async t => {
+      t.set(keyRef(id), { ...own, p: place, s, c: code, at: stamp() });
+      t.set(groupRef(id), raw);
+      t.set(inviteRef(code), inviteOf(cleanShared(raw), teamFrom(raw, id), place));
+    });
+    return { id, code, raw };
+  }
+  /** Ce que montre un code : readInvite, ou null quand l'invitation n'existe plus. */
+  const invitation = async code => readInvite(await read(inviteRef(code)));
+
+  /** Entrer : prendre une place qui attendait (place), ou en ajouter une (name). Renvoie { id, place, already }. */
+  async function join(code, { place = '', name = '' }, own = {}) {
+    const inv = await invitation(code);
+    if (!inv) throw trouble('closed');
+    const mine = await read(keyRef(inv.id)).catch(() => null);
+    if (mine && await still(inv.id)) return { id: inv.id, place: mine.p, already: true };
+    const seat = place ? inv.people.find(p => p.id === place) : null;
+    if (seat && seat.here) throw trouble('taken');
+    if (inv.people.filter(p => p.here).length >= MAX_MEMBERS) throw trouble('full');
+    const p = seat ? seat.id : newPlace();
+    const n = (seat ? seat.name : String(name).replace(/\s+/g, ' ').trim()).slice(0, 30);
+    if (!n) throw trouble('name');
+    const s = newKey();
+    const mark = await markOf(s);
+    try {
+      await online(async t => {
+        t.set(keyRef(inv.id), { ...own, p, s, c: code, at: stamp() });
+        t.update(groupRef(inv.id), path(['k', p]), mark, ...(seat ? [] : [path(['m', p]), { n, at: stamp() }]));
+        t.update(inviteRef(code), path(['m', p]), { n, o: seat ? seat.o : inv.people.length, here: true });
+      });
+    } catch (e) {
+      if (e.why !== 'denied' && e.why !== 'gone') throw e;
+      // Refusé : quelqu'un vient de prendre cette place, ou l'invitation vient de changer
+      const next = await invitation(code).catch(() => null);
+      if (!next) throw trouble('closed', e);
+      if (next.people.some(x => x.id === p && x.here)) throw trouble('taken', e);
+      throw trouble(next.people.filter(x => x.here).length >= MAX_MEMBERS ? 'full' : 'denied', e);
+    }
+    return { id: inv.id, place: p };
+  }
+  /** Ma clé ouvre-t-elle encore ce groupe ? */
+  const still = async id => { try { return !!await read(groupRef(id)); } catch { return false; } };
+
+  /* ---- Suivre, envoyer ---- */
+  /** Mes groupes : [{ id, own }], au fil de l'eau. own : le document privé, sans la clé. */
+  function watchMine(data, error) {
+    return F.onSnapshot(F.collection(db, 'users', me(), 'groups'), { includeMetadataChanges: true }, snap => {
+      const list = [];
+      snap.forEach(d => { const { s, ...own } = d.data({ serverTimestamps: 'estimate' }); if (own.p) list.push({ id: d.id, own }); });
+      data(list, { cache: snap.metadata.fromCache });
+    }, e => error && error(reason(e)));
+  }
+  /** Ce qui n'est qu'à moi dans un projet de groupe. Les champs donnés sont remplacés en entier. */
+  const keepOwn = (id, own) => F.setDoc(keyRef(id), own, { mergeFields: Object.keys(own) });
+
+  /** Le groupe, au fil de l'eau : data(raw, { cache }) ; lost('gone' | 'removed' | 'denied' | 'offline') quand on ne le lit plus. */
+  function watch(id, place, { data, lost }) {
+    let off = false;
+    const stop = F.onSnapshot(groupRef(id), snap => {
+      if (snap.exists()) data(snap.data(), { cache: snap.metadata.fromCache });
+      else if (!snap.metadata.fromCache) lost('gone');
+    }, async e => {
+      let why = reason(e);
+      if (why === 'denied' && await read(F.doc(db, 'groups', id, 'out', place)).catch(() => null)) why = 'removed';
+      if (!off) lost(why);
+    });
+    return () => { off = true; stop(); };
+  }
+  /** Le groupe, une fois. null s'il n'existe plus. */
+  const once = id => read(groupRef(id));
+
+  /** Envoie des changements (changes, dans groupes.js). Hors connexion, ils partent au retour du réseau. */
+  async function send(id, ops) {
+    const jobs = [];
+    for (let i = 0; i < ops.length; i += CHUNK) jobs.push(F.updateDoc(groupRef(id), ...args(ops.slice(i, i + CHUNK))));
+    try { await Promise.all(jobs); } catch (e) { throw trouble(reason(e), e); }
+  }
+
+  /**
+   * Compter une relecture du document commun, une seule fois. was : ce que le groupe savait de ce document quand la lecture a commencé.
+   * Si quelqu'un d'autre l'a relu entre-temps, rien n'est écrit : 'other'.
+   */
+  async function count(id, key, was, ops) {
+    return online(async t => {
+      const snap = await t.get(groupRef(id));
+      if (!snap.exists()) throw trouble('gone');
+      const files = snap.data().docFiles || {};
+      if (!same(files[key] || null, was || null)) return 'other';
+      t.update(groupRef(id), ...args(ops));
+      return 'ok';
+    });
+  }
+
+  /** L'invitation tenue à jour (le titre, les prénoms, le plan). Refusée quand le code vient de changer : sans importance. */
+  const keepInvite = (code, inv) => F.setDoc(inviteRef(code), inv).catch(() => {});
+
+  /* ---- Partir, libérer une place, mener ---- */
+  /** Partir. forget : mon prénom s'efface aussi (le compte est supprimé). Avec la dernière personne, le groupe s'efface. */
+  async function leave(id, place, day, { forget = false } = {}) {
+    const res = await online(async t => {
+      const snap = await t.get(groupRef(id));
+      if (!snap.exists()) { t.delete(keyRef(id)); return 'gone'; }
+      const raw = snap.data();
+      if (Object.keys(raw.k || {}).length <= 1) return 'last';
+      t.update(groupRef(id), ...args(freeing(raw, place, day, { forget })));
+      t.delete(keyRef(id));
+      return { code: raw.code, raw };
+    }).catch(e => { if (e.why === 'denied') return 'denied'; throw e; });
+    if (res === 'last') { await erase(id); return 'erased'; }
+    if (res === 'denied') { await F.deleteDoc(keyRef(id)); return 'out'; }        // ma place était déjà libérée
+    return res === 'gone' ? 'gone' : 'left';
+  }
+  async function erase(id) {
+    const raw = await once(id);
+    if (raw) {
+      for (const sub of SUBS) {
+        const list = [];
+        for (const d of (await F.getDocs(F.collection(db, 'groups', id, sub))).docs) {
+          if (sub === 'texts') for (const v of (await F.getDocs(F.collection(db, 'groups', id, sub, d.id, 'v'))).docs) list.push(v.ref);
+          list.push(d.ref);
+        }
+        for (let i = 0; i < list.length; i += CHUNK) { const b = F.writeBatch(db); list.slice(i, i + CHUNK).forEach(r => b.delete(r)); await b.commit(); }
+      }
+      if (raw.course) await F.deleteDoc(cardRef(raw.course, id)).catch(() => {});
+      if (raw.course) await F.deleteDoc(replyRef(raw.course, id)).catch(() => {});
+      if (raw.code) await F.deleteDoc(inviteRef(raw.code)).catch(() => {});
+    }
+    await online(async t => { if (raw) t.delete(groupRef(id)); t.delete(keyRef(id)); });
+  }
+
+  /** Change l'invitation, et ce qu'on change avec elle : more(raw) rend d'autres changements. on = false : plus personne n'entre. */
+  async function renew(id, place, on = true, more = () => [], extra = () => {}) {
+    const code = on ? newCode() : '';
+    await online(async t => {
+      const snap = await t.get(groupRef(id));
+      if (!snap.exists()) throw trouble('gone');
+      const raw = snap.data();
+      const ops = [...more(raw), { path: ['code'], op: 'set', v: code }];
+      t.update(groupRef(id), ...args(ops));
+      if (raw.code) t.delete(inviteRef(raw.code));
+      if (code) { const next = applied(raw, ops); t.set(inviteRef(code), inviteOf(cleanShared(next), teamFrom(next, id), place)); }
+      extra(t);
+    });
+    return code;
+  }
+  /** Qui mène libère une place. keep : la personne revient avec le nouveau lien, son prénom et ses parties l'attendent. */
+  const free = (id, place, who, day, keep = false) => renew(id, place, true, raw => freeing(raw, who, day, { keep }), t => t.set(F.doc(db, 'groups', id, 'out', who), { at: stamp(), ...(keep ? { keep: true } : {}) }));
+  const lead = (id, who) => send(id, [{ path: ['by'], op: 'set', v: who }]);
+  /** Demander à mener quand la personne qui mène ne vient plus ; elle a trois jours pour répondre (answer), après quoi take aboutit. */
+  const ask = (id, place) => F.updateDoc(groupRef(id), 'ask', { p: place, at: F.serverTimestamp() }).catch(e => { throw trouble(reason(e), e); });
+  const answer = id => send(id, [{ path: ['ask'], op: 'del' }]);
+  const take = (id, place) => send(id, [{ path: ['by'], op: 'set', v: place }, { path: ['ask'], op: 'del' }]);
+
+  /* ---- Un cours ---- */
+  const course = async code => { const c = await read(courseRef(code)); if (!c) return null; const { k, ...x } = c; return x; };
+  async function createCourse(data) {
+    const code = newCode();
+    const s = newKey();
+    const k = await markOf(s);
+    await online(async t => { t.set(F.doc(db, 'users', me(), 'courses', code), { s, t: data.t || '', d: data.d || '', at: stamp() }); t.set(courseRef(code), { ...data, k, at: stamp() }); });
+    return code;
+  }
+  const editCourse = (code, data) => online(async t => { t.update(courseRef(code), data); t.update(F.doc(db, 'users', me(), 'courses', code), Object.fromEntries(['t', 'd'].filter(x => x in data).map(x => [x, data[x]]))); });
+  /** Mes cours : [{ code, t, d }]. */
+  async function courses() {
+    const out = [];
+    (await F.getDocs(F.collection(db, 'users', me(), 'courses'))).forEach(x => { const { s, ...c } = x.data(); out.push({ code: x.id, ...c }); });
+    return out.sort((a, b) => (a.at < b.at ? 1 : -1));
+  }
+  /** Les groupes d'un cours : [{ id, card, reply }]. */
+  async function groupsOf(code) {
+    const [cards, replies] = await Promise.all(['g', 't'].map(x => F.getDocs(F.query(F.collection(db, 'courses', code, x), F.limit(200)))));
+    const said = Object.fromEntries(replies.docs.map(d => [d.id, d.data()]));
+    return cards.docs.map(d => ({ id: d.id, card: readCard(d.data()), reply: said[d.id] || null }));
+  }
+  const reply = (code, id, data) => F.setDoc(replyRef(code, id), { v: VERSION, at: stamp(), ...data });
+  async function dropCourse(code) {
+    for (const x of ['t', 'g']) for (const d of (await F.getDocs(F.query(F.collection(db, 'courses', code, x), F.limit(200)))).docs) await F.deleteDoc(d.ref);
+    await online(async t => { t.delete(courseRef(code)); t.delete(F.doc(db, 'users', me(), 'courses', code)); });
+  }
+  /** Rattacher le groupe à un cours, ou l'en détacher (code vide). card : cardOf. */
+  async function attach(id, code, card) {
+    await online(async t => {
+      const snap = await t.get(groupRef(id));
+      if (!snap.exists()) throw trouble('gone');
+      const was = snap.data().course;
+      t.update(groupRef(id), 'course', code || '');
+      if (was && was !== code) t.delete(cardRef(was, id));
+      if (code) t.set(cardRef(code, id), { v: VERSION, at: stamp(), s: card });
+    });
+  }
+  const keepCard = (id, code, card) => F.setDoc(cardRef(code, id), { v: VERSION, at: stamp(), s: card }).catch(() => {});
+  const replyTo = (code, id) => read(replyRef(code, id));
+
+  return { probe, create, invitation, join, watchMine, keepOwn, watch, once, send, count, keepInvite, leave, renew, free, lead, ask, answer, take, course, createCourse, editCourse, courses, groupsOf, reply, dropCourse, attach, keepCard, replyTo };
+}
