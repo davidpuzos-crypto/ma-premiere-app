@@ -1618,7 +1618,7 @@ export function createWriter(host) {
       if (far && !chapterOf(from) && filled(rec(from))) await texts.keep(to, rec(from).doc, rec(from).w, titleOf(from), 'plan');
       if (r.spare) {
         await texts.keep(to, r.spare, P.count(r.spare).words, 'Autre appareil');
-        toast(`« ${short(titleOf(id))} » a été modifié sur deux appareils. Le texte le plus long est gardé, l'autre est dans l'historique de « ${short(titleOf(to))} ».`, 'warn', { duration: 9000 });
+        toast(`« ${short(titleOf(id))} » a été modifié sur deux appareils. Le texte le plus long est gardé, l'autre est dans l'historique de « ${short(titleOf(to))} ».`, 'warn', { duration: 9000, hold: true });
       }
       for (const x of list) if (x.ch !== open) delete places[x.ch];
     }
@@ -1816,8 +1816,8 @@ export function createWriter(host) {
   }
 
   function noteRemote(kind, opening = false) {
-    if (kind === 'kept') toast('Ce chapitre a aussi été modifié sur un autre appareil : sa version est gardée dans l\'historique.', 'warn', { duration: 9000 });
-    else if (kind === 'took') toast('Texte mis à jour depuis un autre appareil. Ce que vous aviez écrit ici est gardé dans l\'historique.', 'warn', { duration: 9000 });
+    if (kind === 'kept') toast('Ce chapitre a aussi été modifié sur un autre appareil : sa version est gardée dans l\'historique.', 'warn', { duration: 9000, hold: true });
+    else if (kind === 'took') toast('Texte mis à jour depuis un autre appareil. Ce que vous aviez écrit ici est gardé dans l\'historique.', 'warn', { duration: 9000, hold: true });
     else if (kind === 'remote' && !opening) toast('Texte mis à jour depuis un autre appareil.', '');
   }
 
@@ -1836,7 +1836,7 @@ export function createWriter(host) {
       // Quelques frappes pas encore enregistrées : elles partent dans l'historique avant que l'écran change
       const mine = docJSON();
       queue(() => texts.keep(ch.id, mine, P.count(mine).words, 'Cet appareil, avant la mise à jour'));
-      if (kind === 'remote') toast('Ce que vous veniez de taper ici est gardé dans l\'historique.', 'warn', { duration: 9000 });
+      if (kind === 'remote') toast('Ce que vous veniez de taper ici est gardé dans l\'historique.', 'warn', { duration: 9000, hold: true });
     }
     keepPlace();
     showText(ch, rec.doc, rec);
@@ -2266,7 +2266,10 @@ export function createWriter(host) {
     }
     const spare = !host.blank() && imp.plan ? new Set(imp.plan.filter(x => x.side)) : new Set();      // sommaire, bibliographie… gardés : ils ne réclament pas de pages en plus
     const blank = host.blank();
+    const was = host.planned();
     const add = (...what) => { host.dropBlank(); return host.addChapter(...what); };
+    // Des chapitres de plus font un plan plus long : on dit de combien
+    const grown = n => (blank || !n ? '' : ` ${n > 1 ? `${n} chapitres ajoutés` : 'Un chapitre ajouté'} à votre plan${host.planned() > was ? ` : ${plural(host.planned(), 'page')} prévues en tout, au lieu de ${fmtInt(was)}` : ''}.`);
     if (mode === 'split') {
       let n = 0;
       let fresh = 0;
@@ -2283,7 +2286,7 @@ export function createWriter(host) {
       }
       if (blank) host.aims(made);
       if (home && chapterOf(home)) await openChapter(home); else await showLibrary();
-      said(`${plural(n, 'texte')} importé${n > 1 ? 's' : ''}.${!blank && fresh ? ` ${plural(fresh, 'chapitre')} ajouté${fresh > 1 ? 's' : ''} à votre plan.` : ''}`);
+      said(`${plural(n, 'texte')} importé${n > 1 ? 's' : ''}.${grown(fresh)}`);
       return;
     }
     const id = mode === 'new' ? add(imp.title) : impCh;
@@ -2293,7 +2296,7 @@ export function createWriter(host) {
     const doc = mode === 'append' ? { type: 'doc', content: [...docJSON().content, ...imp.one.doc.content] } : imp.one.doc;
     if (!(await replaceText(P.cleanDoc(doc), 'import', mode !== 'append'))) return;
     if (blank && mode === 'new') host.aims([id]);
-    said('Texte importé.');
+    said(`Texte importé.${grown(mode === 'new' ? 1 : 0)}`);
   }
 
   /* ---------- export ---------- */

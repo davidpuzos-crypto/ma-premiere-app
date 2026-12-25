@@ -983,7 +983,7 @@ export function analyzeDocx({ docXml, stylesXml, appXml, footXml, endXml, themeX
     const [lr, lv] = top(L.spacing).split('|');
     const s0 = sections[0];
     paged = {
-      total: pg.total, front: sp.front, pages: sp.pages, source: pg.source,
+      total: pg.total, front: sp.front, pages: sp.pages, source: pg.source, sim: pg.sim,
       layout: {
         font: font || '', size: parseFloat(size) || 0,
         spacing: lr === '0' ? Math.round(parseFloat(lv) * 100) / 100 : 0,
@@ -1087,7 +1087,7 @@ function finish(kind, segments, frontWords, pagesMeta, defaultWpp = DEFAULT_WPP,
   }
   return {
     kind, totalWords, frontWords, pagesMeta: pagesMeta || null, wpp, wppSource, legacyWpp,
-    totalPages, frontPages, bare, pageSource, layout: paged ? paged.layout : null, gen: paged ? paged.gen : '',
+    totalPages, frontPages, bare, pageSource, simPages: paged && paged.sim > 0 ? paged.sim : null, layout: paged ? paged.layout : null, gen: paged ? paged.gen : '',
     segments: segments.map((x, i) => ({ level: x.level, title: x.title, words: x.words, pages: pages[i] })),
     headingCount: segments.length,
     prints: checkedPrints(prints, segments, frontWords),

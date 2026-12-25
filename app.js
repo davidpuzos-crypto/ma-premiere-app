@@ -464,6 +464,8 @@ function normalizeState(d) {
     src: ['pdf', 'word', 'meta', 'layout', 'density'].includes(f.src) ? f.src : null,
     pages: Number.isFinite(f.pages) && f.pages >= 0 && f.pages < 100000 ? Math.round(f.pages * 10) / 10 : null,
     k: Number.isFinite(f.k) && f.k >= 0.2 && f.k <= 5 ? f.k : null,
+    // cal = pages exactes sur pages simulées, à la dernière lecture exacte : elle règle les lectures qui n'ont que la simulation
+    cal: Number.isFinite(f.cal) && f.cal >= 0.6 && f.cal <= 1.6 ? f.cal : null,
     // Google Docs lié : identifiant du document et signature de son texte à la dernière synchro
     gdoc: typeof f.gdoc === 'string' && /^[A-Za-z0-9_-]{20,100}$/.test(f.gdoc) ? f.gdoc : null,
     // Fichier lié par son adresse (Dropbox, lien direct) : toujours en https
@@ -2684,14 +2686,14 @@ function launchConfetti(count) {
    TOAST — message bref, avec action facultative (« Annuler »)
    opts : { key, action: { label, fn }, duration }
    Un seul à la fois : celui qui arrive prend la place du précédent, sauf si celui-ci attend un geste
-   (« Annuler ») ; un message de même « key » remplace toujours le sien. Et un seul « Annuler » : celui
+   (« Annuler ») ou dit ce que devient un texte (hold) ; un message de même « key » remplace toujours le sien. Et un seul « Annuler » : celui
    du dernier geste, sinon on déferait l'avant-dernier et le dernier avec.
 ============================================================ */
 function toast(msg, type, opts = {}) {
   const box = document.getElementById('toastBox');
   const back = !!opts.action && opts.action.label === 'Annuler';
   box.querySelectorAll('.toast').forEach(e => {
-    if (!((opts.key && e.dataset.key === opts.key) || !e.querySelector('.toast-act') || (back && e.dataset.back))) return;
+    if (!((opts.key && e.dataset.key === opts.key) || (!e.querySelector('.toast-act') && !e.dataset.hold) || (back && e.dataset.back))) return;
     e.remove();
     // Une nouvelle à peine affichée, chassée par le message du geste qui l'a provoquée : elle reprend sa place dans la file
     if (e._news && !opts.news && performance.now() - e._news.at < 500) { _news.unshift(e._news.n); clearTimeout(_newsT); _newsT = setTimeout(tellNext, 900); }
@@ -2705,6 +2707,7 @@ function toast(msg, type, opts = {}) {
   if (opts.key) el.dataset.key = opts.key;
   if (opts.undo) el.dataset.undo = '1';
   if (back) el.dataset.back = '1';
+  if (opts.hold) el.dataset.hold = '1';
   if (opts.news) el.dataset.news = '1';
   if (type === 'success' || type === 'warn') el.insertAdjacentHTML('afterbegin', icon(type === 'warn' ? 'alert' : 'check'));
   const span = document.createElement('span');
@@ -3470,12 +3473,15 @@ function remindSupervisor(id) {
 /* ============================================================
    SOUS-PARTIES
 ============================================================ */
+/** Une sous-partie de plus découpe son chapitre : elle prend ses pages prévues sur celles qui y restent à écrire, et le total ne bouge pas. */
 function addSsInline(chId, input) {
   if (!requireReady() || !input) return;
   const ch = findCh(chId);
   if (!ch) return;
   const title = input.value.trim();
   if (!title) { input.focus(); return; }
+  const snap = snapshotState();
+  const was = totals().total, goal = chapterStats(ch).tP;
   const first = ch.subsections.length === 0;
   const ss = { id: uid(), title: title.slice(0, 300), targetPages: 0, writtenPages: 0, autoT: true };
   if (first) ss.writtenPages = ch.writtenPages || 0; // elle reprend les pages déjà notées sur le chapitre, et son texte
@@ -3489,12 +3495,14 @@ function addSsInline(chId, input) {
   } else {
     ss.targetPages = avgTarget(ch.subsections.slice(0, -1).map(s => s.targetPages), 10);
   }
+  if (goal > 0) Plan.fitTotal([ch], goal, [ss.id]);
   ch.expanded = true;
   _addOpen.delete(chId);
   saveNow();
   render();
   const next = document.querySelector(`#ch-${chId} .add-row.sub .add-input`);
   if (next) next.focus();
+  if (totals().total > was) planGrew(`« ${trunc(ss.title, 40)} » ajoutée.`, was, snap);      // un chapitre déjà tout écrit : la suite fait des pages de plus
 }
 
 function updateSsTitle(chId, ssId, val) { updateChTitle(ssId, val); }
@@ -4851,7 +4859,7 @@ function openDocxPreview(m) {
   renderDocxPreview();
   // Le nombre de pages et le niveau des chapitres restent repliés, sauf quand il y a de quoi les vérifier
   const { res } = m;
-  document.getElementById('docxMore').open = m.review || m.suggest || m.recount || m.k !== 1 || res.pageSource === 'density' || (res.headingSource === 'layout' && res.kind !== 'pdf');
+  document.getElementById('docxMore').open = m.review || m.suggest || m.recount || (m.k !== 1 && !m.scaled) || res.pageSource === 'density' || (res.headingSource === 'layout' && res.kind !== 'pdf');
   showDocxStep(2);
   openModal('docxModal');
 }
@@ -5022,6 +5030,12 @@ function buildDocxModel(res, file, handle, extra = {}) {
     if (known.pv === 2) {
       // La correction vaut pour la source de pages avec laquelle elle a été donnée
       if (known.k && known.src === res.pageSource) m.k = known.k;
+      // Google Docs n'a pas donné ses pages cette fois, ou le même texte vient d'un logiciel qui ne les note pas : une estimation, à la
+      // mesure de la dernière lecture exacte (ce qu'elle disait de la simulation, sinon des mots par page)
+      else if (['pdf', 'word'].includes(known.src) && !exactPages(res)) {
+        const k = known.cal && res.pageSource === 'layout' ? known.cal * (known.k || 1) : known.wpp && res.totalPages > 0 ? (res.totalWords / known.wpp) / res.totalPages : 0;
+        if (k >= 0.4 && k <= 2.5) { m.k = k; m.scaled = true; }
+      }
     } else {
       m.recount = true;
       // L'ancien réglage « mots par page » avait été ajusté à la main : on le traduit en nombre de pages
@@ -5928,8 +5942,10 @@ function applyDocx(m, quick) {
   state.docFiles[m.key] = {
     name: m.name.slice(0, 200), at: todayKey(), inclWords: m.inclWords, wpp: wpp >= 80 && wpp <= 1500 ? wpp : null, scope,
     level: m.level === 'legacy' ? null : m.level, mtime: m.mtime, size: m.size,
-    pv: 2, src: m.res.pageSource, pages: Math.round(m.res.totalPages * m.k * 10) / 10,
-    k: Math.abs(m.k - 1) > 0.001 ? Math.round(m.k * 10000) / 10000 : null,
+    pv: 2, src: m.scaled ? m.known.src : m.res.pageSource,
+    pages: m.scaled && fp && fp === m.known.fp && m.known.pages ? m.known.pages : Math.round(m.res.totalPages * m.k * 10) / 10,
+    k: m.scaled ? m.known.k : Math.abs(m.k - 1) > 0.001 ? Math.round(m.k * 10000) / 10000 : null,
+    cal: exactPages(m.res) && m.res.simPages ? Math.round((m.res.totalPages / m.res.simPages) * 10000) / 10000 : (m.known && m.known.cal) || null,
     gdoc: m.gdoc || null, url: m.url || null, sig: m.sig || null, fp, bare: 1, seen: docxSeen(m) ? 1 : null,
   };
   if (cur) {
@@ -6330,7 +6346,7 @@ function renderDocxPreview() {
   const bare = m.bare > 1 ? ` ${m.bare} pages n'ont encore qu'un titre : elles compteront quand vous y écrirez.`
     : m.bare === 1 ? ' Une page n\'a encore qu\'un titre : elle comptera quand vous y écrirez.' : '';
   // « ≈ » quand le nombre de pages est calculé (mise en page simulée, densité) et non lu dans le document
-  const firm = res.pageSource === 'pdf' || res.pageSource === 'word' || res.pageSource === 'meta' || Math.abs(m.k - 1) > 0.001;
+  const firm = res.pageSource === 'pdf' || res.pageSource === 'word' || res.pageSource === 'meta' || (!m.scaled && Math.abs(m.k - 1) > 0.001);
   setHTML('docxSummary', typo(`<b>${esc(m.name)}</b>${m.was ? `, à la place de « ${esc(trunc(m.was, 34))} »` : ''} : ${fmtInt(res.totalWords)} mots, <b>${firm ? '' : '≈ '}${fmtInt(total)} page${total > 1 ? 's' : ''}</b>. ${found}${front}${bare}`));
   const say = docxNote(m);
   const note = document.getElementById('docxTotalNote');
@@ -6359,10 +6375,10 @@ function renderDocxPreview() {
     layout: `calculé d'après la mise en page${layTxt}`,
     density: 'estimation sans mise en page (une page courante : Times 12, interligne 1,5). Indiquez le vrai nombre de pages de votre document : il sera retenu',
   };
-  const corrected = Math.abs(m.k - 1) > 0.001;
+  const corrected = !m.scaled && Math.abs(m.k - 1) > 0.001;
   setHTML('docxPagesHint', corrected
     ? `corrigé par vous, retenu pour ce document · <button type="button" class="linklike" onclick="docxResetPages()">rétablir (${fmtInt(Math.max(1, Math.round(res.totalPages)))})</button>`
-    : (SRC[res.pageSource] || ''));
+    : m.scaled ? 'estimation, à la mesure de la dernière pagination exacte de ce document' : (SRC[res.pageSource] || ''));
 
   // Tout le texte, ou une partie ? La question ne se pose qu'une fois, ou quand le chapitre de ce fichier a quitté le plan
   const ask = m.planEmpty || !m.known || m.review || m.scope === NEW_CHAPTER;
@@ -6525,6 +6541,7 @@ function docxSetPages(val) {
   if (!_dx) return;
   const v = parseFloat(String(val).replace(',', '.'));
   if (!(v >= 1) || !(_dx.res.totalPages > 0)) return;
+  _dx.scaled = false;
   _dx.k = clamp(v / _dx.res.totalPages, 0.2, 5);
   if (Math.abs(_dx.k - 1) < 0.001 || Math.round(_dx.res.totalPages) === Math.round(v)) _dx.k = 1;
   docxRefresh();
@@ -8339,7 +8356,7 @@ function loadWriter() {
       // La liste des textes ou la feuille : chacune a son adresse
       place: p => { if (_view === 'write') notePlace(p === 'text' ? TEXT_HASH : VIEW_HASH.write, !_arriving); _arriving = false; defis.render(); },
       pages: writerPages, keepPages: writerKeepPages, credit: writerCredit, time: addWritingTime,
-      blank: planBlank, begun: writerBegun, aims: writerAims, aim: writerAim,
+      blank: planBlank, begun: writerBegun, aims: writerAims, aim: writerAim, planned: () => totals().total,
       dropBlank() { if (planBlank()) state.chapters = []; },
       addChapter: writerAddChapter, likelyPages, renameChapter: writerRenameChapter,
       atWork: () => { const l = currentLeaf(); return l ? l.ch.id : ''; },
