@@ -222,9 +222,9 @@ export function createVisages({ me, box, ice = ICE, RTC = globalThis.RTCPeerConn
   }
   function got(msg) {
     const id = [msg.from, msg.kind, msg.n, msg.m, msg.k, msg.s ? 1 : 0].join(' ');
+    box.take(msg.from, msg.kind).catch(() => {});       // même déjà lu : un message qui attend dans ma boîte me ferait passer pour absent·e
     if (read.has(id)) return;
     read.add(id);
-    box.take(msg.from, msg.kind).catch(() => {});
     if (stream && msg.m === n) deliver(msg);             // sinon, il était pour une séance d'avant
   }
   function deliver(msg) {
