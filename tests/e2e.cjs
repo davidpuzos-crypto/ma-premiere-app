@@ -4883,7 +4883,7 @@ async function begin(page, type, way) {
       return r;
     };
     const a = await mk('u_s9', 9);
-    assert.equal(await said(a.page, 'tdSub'), 'Dernière synchro de votre document il y a 9 jours. Déposez-le dans la page (ou collez votre texte) : le Journal fait le calcul.');
+    assert.equal(await said(a.page, 'tdSub'), 'Votre document n\'a pas été relu depuis 9 jours. Donnez-le au Journal : il compte ce que vous avez écrit.');
     assert.equal(await a.page.textContent('#wordBtn'), 'Mettre à jour mes pages');
     // Une synchro, et le rappel disparaît
     await a.page.evaluate(() => { window.showOpenFilePicker = undefined; });
@@ -4891,18 +4891,64 @@ async function begin(page, type, way) {
     await a.page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
     await a.page.click('#docxApply');
     await a.page.waitForSelector('#docxModal.hidden', { state: 'attached' });
-    assert.ok(!/Dernière synchro/.test(await said(a.page, 'tdSub')));
+    assert.ok(!/pas été relu/.test(await said(a.page, 'tdSub')));
     assert.deepEqual(a.page._errors, []);
     await a.ctx.close();
     const b = await mk('u_s3', 3);
-    assert.ok(!/Dernière synchro/.test(await said(b.page, 'tdSub')), 'pas avant une semaine');
+    assert.ok(!/pas été relu/.test(await said(b.page, 'tdSub')), 'pas avant une semaine');
     await b.ctx.close();
     const c = await mk('u_s0', null);
-    assert.ok(!/synchro/.test(await said(c.page, 'tdSub')), 'jamais pour qui note ses pages à la main');
+    assert.ok(!/relu/.test(await said(c.page, 'tdSub')), 'jamais pour qui note ses pages à la main');
     // … ni quand des pages ont été notées à la main depuis : elles suivent déjà
     const e = await mk('u_s12', 12, { activity: { [addDays(TODAY, -12)]: 2, [addDays(TODAY, -2)]: 1 } });
-    assert.ok(!/Dernière synchro/.test(await said(e.page, 'tdSub')));
+    assert.ok(!/pas été relu/.test(await said(e.page, 'tdSub')));
     await e.ctx.close();
+    await c.ctx.close();
+  });
+
+  await test('Un document que l\'on redonne, au téléphone : le bouton du jour ouvre le choix du fichier ; qui s\'est mis à noter à la main garde « +1 page »', async () => {
+    const mk = async (uid, extra = {}) => {
+      const doc = clone(V1_DOC);
+      Object.assign(doc, { version: 2, trackedSince: addDays(TODAY, -40), journal: {}, activity: { [addDays(TODAY, -4)]: 2, [addDays(TODAY, -2)]: 1.5 }, writingDays: [0, 1, 2, 3, 4, 5, 6],
+        docFiles: { these: { name: 'these.docx', at: addDays(TODAY, -2), inclWords: 4000, wpp: 380, scope: '' } } }, extra);
+      const r = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: `${uid}@example.com` }, store: { [`users/${uid}/thesis/main`]: doc } });
+      await r.page.goto(BASE);
+      await r.page.waitForSelector('.chapter-card');
+      return r;
+    };
+    // Les pages viennent du document : un toucher, et l'on choisit le fichier
+    const a = await mk('u_redonne');
+    assert.deepEqual([await said(a.page, 'tdPrimary'), await said(a.page, 'tdCap')], ['Mettre à jour mes pages', 'Noter à la main']);
+    await still(a.page, '70-redonner.png');
+    const pick = async () => { const [c] = await Promise.all([a.page.waitForEvent('filechooser'), a.page.tap('#tdPrimary')]); return c; };
+    await (await pick()).setFiles({ name: 'these.docx', mimeType: DOCX, buffer: fs.readFileSync(FIX('these.docx')) });
+    await a.page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
+    await a.page.click('#docxApply');
+    await a.page.waitForSelector('#docxModal.hidden', { state: 'attached' });
+    assert.equal(await said(a.page, 'tdPrimary'), 'Mettre à jour mes pages');
+    // La fois suivante, tout est connu : choisir le fichier suffit
+    await (await pick()).setFiles({ name: 'these.docx', mimeType: DOCX, buffer: fs.readFileSync(FIX('these_v2.docx')) });
+    await toastSeen(a.page, /synchronisé\s:\s\+1,3\sp\./, 15000);
+    // L'autre geste reste à un toucher, et ne change pas le bouton sous le doigt
+    await a.page.tap('#tdCap');
+    await a.page.waitForSelector('#logModal:not(.hidden)');
+    await a.page.keyboard.press('Escape');
+    // Le calendrier et la fin d'une séance disent la même chose
+    await openAgenda(a.page, TODAY);
+    assert.ok((await plain(a.page, '#agDay')).includes('Mettre à jour mes pages'));
+    assert.deepEqual(a.page._errors, []);
+    await a.ctx.close();
+    // Depuis, les pages se notent à la main : « +1 page »
+    const day = n => addDays(TODAY, -n);
+    const b = await mk('u_redonne2', { activity: { [day(9)]: 4, [day(4)]: 1, [day(3)]: 1, [day(2)]: 1 }, journal: Object.fromEntries([4, 3, 2].map(n => [day(n), [{ p: 1, s: 's2', n: '', m: 0, t: '10:00' }]])) });
+    assert.equal(await said(b.page, 'tdPrimary'), '+1 page');
+    await b.ctx.close();
+    // Un texte collé n'est pas un fichier : la case où le coller
+    const c = await mk('u_redonne3', { docFiles: { colle: { name: 'Texte collé', at: addDays(TODAY, -2), inclWords: 4000, wpp: 380, scope: '' } } });
+    assert.equal(await said(c.page, 'tdPrimary'), 'Mettre à jour mes pages');
+    await c.page.tap('#tdPrimary');
+    await c.page.waitForSelector('#docxPaste:focus');
+    assert.deepEqual(c.page._errors, []);
     await c.ctx.close();
   });
 

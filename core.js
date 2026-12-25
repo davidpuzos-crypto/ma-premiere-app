@@ -464,12 +464,14 @@ export function partsOn(state, k) {
 }
 
 /**
- * Les pages de ces derniers jours ont-elles été notées à la main plutôt qu'écrites dans l'éditeur ? On regarde les trois derniers
- * jours où il y en a, sans aujourd'hui. Un jour venu de l'éditeur a son temps d'écriture, et des pages sans partie (partsOn).
+ * Les pages de ces derniers jours ont-elles été notées à la main, plutôt qu'écrites dans l'éditeur, ou lues dans un document que
+ * l'on redonne au Journal (given) ? On regarde les trois derniers jours où il y en a, sans aujourd'hui. Un jour venu de l'éditeur a
+ * son temps d'écriture ; ses pages, comme celles d'un document, n'ont pas de partie (partsOn).
  */
-export function notesByHand(state, today) {
+export function notesByHand(state, today, given = false) {
   const days = Object.keys(state.activity || {}).filter(k => k < today && writtenOn(state, k) > 0).sort().slice(-3);
-  const hand = days.filter(k => !((state.time && state.time[k]) || []).length || partsOn(state, k).reduce((n, x) => n + x.p, 0) * 2 >= writtenOn(state, k));
+  const timed = k => given || ((state.time && state.time[k]) || []).length > 0;
+  const hand = days.filter(k => !timed(k) || partsOn(state, k).reduce((n, x) => n + x.p, 0) * 2 >= writtenOn(state, k));
   return hand.length * 2 > days.length;
 }
 

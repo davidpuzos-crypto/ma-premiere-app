@@ -2373,7 +2373,7 @@ function renderTodayFigures(fc) {
     : !reached && joker ? `${none ? 'Journée' : 'Joker posé : journée'} off assumée, la série est préservée.`
     : !reached && other && !done ? typo(`${kindName(other.k)} : c'est noté. ${W().dayLine}, même sans une ligne écrite.`)
     : stale && !reached && !over && !off
-    ? typo(`Dernière synchro de votre document il y a ${stale} jours. Déposez-le dans la page (ou collez votre texte) : le Journal fait le calcul.`)
+    ? typo(`Votre document n'a pas été relu depuis ${stale} jours. Donnez-le au Journal : il compte ce que vous avez écrit.`)
     : todayLine({
       done: reached ? Math.max(done, goal) : done, goal,
       restDay: off, back: none && back ? `On reprend ${back}.` : '',
@@ -2458,10 +2458,14 @@ function mainDoc() {
 /** Le geste du jour, nommé de la même façon sur le tableau de bord et dans l'agenda : { label, icon, title, read }. */
 /** Le geste du jour ouvre l'éditeur ; pas chez qui note ses pages à la main et vient seulement d'y écrire quelques lignes, sans avoir choisi d'en changer. */
 const writesFirst = () => writerOn() && (state.writer.asked || !notesByHand(state, todayKey()));
+/** Un document que cet appareil ne sait pas relire seul : on le redonne au Journal, sauf si l'on s'est mis à noter ses pages à la main. */
+const givesDoc = () => hasDocFiles() && !hasAutoDocs() && !writerOn();
+const givesFirst = () => givesDoc() && !allWritten() && !notesByHand(state, todayKey(), true);
 function dayAct() {
   const over = allWritten();
   if (writesFirst()) return { icon: 'pencil', label: over ? 'Relire mon texte' : 'Écrire', title: 'Ouvrir l\'éditeur : le Journal compte ce que vous écrivez' };
   if (hasAutoDocs()) return { icon: 'sync', label: 'Synchroniser', title: 'Relire mon document et mettre à jour mes pages' };
+  if (givesFirst()) return { icon: 'sync', label: 'Mettre à jour mes pages', title: 'Choisir mon document : le Journal le relit et compte ce que j\'ai écrit depuis' };
   if (!over) return { icon: '', label: '+1 page', title: 'Ajouter une page à la partie en cours' };
   // Tout est écrit : une journée passée à relire compte, elle aussi
   const read = (state.journal[todayKey()] || []).some(e => entryKind(e) === 'relecture');
@@ -2476,10 +2480,11 @@ function renderPrimary() {
   const leaf = currentLeaf();
   const linked = hasAutoDocs();
   const writes = writesFirst();
+  const gives = givesFirst();
   const usable = linked || (!planBlank() && (!!leaf || writes));
   showIf('tdAct', usable);
   // Les pages viennent du texte ou du document : le « + » du plan n'a plus à s'offrir en couleur, il en ajouterait que personne n'a écrites
-  document.getElementById('chaptersContainer').classList.toggle('by-hand', !linked && !writes);
+  document.getElementById('chaptersContainer').classList.toggle('by-hand', !linked && !writes && !gives);
   markCurrent(leaf);
   renderShelf();
   if (!usable) return;
@@ -2489,7 +2494,7 @@ function renderPrimary() {
   btn.classList.toggle('is-done', !!act.read);
   btn.title = act.title;
   cap.classList.remove('alert');
-  if (writes) {
+  if (writes || gives) {
     cap.innerHTML = '<u>Noter à la main</u>';
     cap.title = 'Des pages écrites ailleurs, une lecture, une réunion, une note';
   } else if (linked) renderSyncCaption();
@@ -2610,6 +2615,7 @@ function primaryAction() {
     else if (!leaf) setView('write', true);
     else setView('write', { last: true, or: leaf.ch.id, at: leaf.ss && !(leafPages(leaf) > 0) ? leaf.ss.id : '' });
   } else if (hasAutoDocs()) syncAll({ manual: true });
+  else if (givesFirst()) giveDoc();
   else if (allWritten()) noteReading();
   else { holdHero(true); quickAdd(1); }
 }
@@ -4576,7 +4582,7 @@ const agenda = createAgenda({
   fixParts: day => fixLeaves(day).map(l => ({ id: l.id, title: leafTitle(l), ch: l.ss ? l.ch.title : '' })),
   fixSaid, fixDay, moveDay,
   parts: dayParts,
-  deposits: () => hasDocFiles() && !hasAutoDocs() && !writerOn(),
+  deposits: givesDoc,
   ui: { esc, fmt1, typo, icon, toast, openModal, workBits, sectionLabel, download: downloadBlob },
 });
 document.getElementById('whenModal').addEventListener('modal-close', () => { _answers = []; });     // fermée sans répondre : rien ne change
@@ -4612,7 +4618,9 @@ const defis = createDefis({
   pages: day => writtenOn(state, day),
   // Les pages d'une séance ; null quand sa journée en a reçu depuis qu'elle a fini (had : ce qu'elle comptait alors)
   log: ({ day, had }) => (hasAutoDocs() ? { label: 'Mettre à jour mes pages', go: () => primaryAction() }
-    : writtenOn(state, day) > had || allWritten() ? null : { label: 'Noter mes pages', go: back => noteThen(back, day) }),
+    : writtenOn(state, day) > had || allWritten() ? null
+    : givesFirst() ? { label: 'Mettre à jour mes pages', go: () => primaryAction() }
+    : { label: 'Noter mes pages', go: back => noteThen(back, day) }),
   rereading: () => allWritten(),
   streak: () => streak(state, todayKey()),
   canJoker: () => canJoker(todayKey()),
@@ -4786,8 +4794,16 @@ function wordAction() {
   if (!requireReady()) return;
   if (writerOn()) setView('write');
   else if (hasAutoDocs()) syncAll({ manual: true });
-  else if (hasDocFiles()) pickWordFile();
+  else if (hasDocFiles()) giveDoc();
   else openDocxModal();
+}
+
+/** Redonner son document au Journal : le choix du fichier s'ouvre tout de suite ; pour qui colle son texte, la case où le coller. */
+function giveDoc() {
+  if (!Object.values(state.docFiles).every(f => f.name === PASTE_NAME)) { pickWordFile(); return; }
+  openDocxModal();
+  document.getElementById('docxPasteBox').open = true;
+  document.getElementById('docxPaste').focus();
 }
 
 function openDocxModal() {
