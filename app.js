@@ -71,7 +71,7 @@ import {
   nthWritingDay, pagesOn, hasNotes, streak,
   forecast, lately, NEAR_END, END_MARGIN, percent, weeklyPages, bestWeek, spanWords, schedule, writeOrder, normalizeTitle, normalizeFull, isSidePart, titleScore, clamp, distribute,
   parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, jokerOn, jokersInWeek, entryKind, kindTag, isPauseKind,
-  isActiveDay, writtenOn, writingSeconds, ACTIVE_SECONDS, dayExpected, plusDays, rescue, elsewhereOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates, cleanDays, cleanSent, worksOn, SESSION_MIN, SESSION_MAX,
+  isActiveDay, writtenOn, writingSeconds, ACTIVE_SECONDS, dayExpected, plusDays, rescue, elsewhereOn, reworkedOn, cutOn, workedOn, sayDate, sessionOn, nextSession, cleanSessions, cleanDates, cleanDays, cleanSent, worksOn, SESSION_MIN, SESSION_MAX,
 } from './core.js';
 import { settle, partsOn, looseOn, whereOn, wrotePart, notesByHand, notePart, fitParts, notedDays, movePages, moveSync, markFound, matchNotes, creditedLater, writtenWeek } from './core.js';
 import { createAgenda, fmtDuration, fmtHour, placeOf, sayPart, sayWhen } from './agenda.js';
@@ -223,8 +223,6 @@ const WORK_HINT = (() => {
    CONSTANTES V2
 ============================================================ */
 const REVIEW_LABELS = { sent: 'Chez la direction', revise: 'À corriger', ok: 'Validé' };
-/** Le nom d'un état de relecture, avec les mots du type d'écrit (« Chez la direction », « En relecture »). */
-const reviewLabel = r => (r === 'sent' ? W().reader.sentLabel : REVIEW_LABELS[r] || '');
 const WD_LETTERS = ['D', 'L', 'M', 'M', 'J', 'V', 'S'];
 const MONTHS_SHORT = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 const SYNC_KEEP = 20;   // synchros gardées dans l'historique
@@ -249,6 +247,9 @@ function defaultState() {
     startDate: null,
     milestones: { 25: false, 50: false, 75: false, 100: false },
     documentTitle: '',
+    author: null,            // le nom à mettre en tête du bilan et de la page de titre ; null : jamais demandé (celui du compte, s'il en a un). Jamais dans la promo
+    // Mon bilan : le dernier parti et celui d'avant, avec les pages écrites ce jour-là ; la question en attente, et le jour où elle a été imprimée
+    report: { at: '', pages: 0, prevAt: '', prevPages: 0, ask: '', asked: '' },
     // Échéance & rythme
     deadline: null,          // date de dépôt / de rendu
     deadlineMonth: false,    // true = seul le mois est visé (deadline = dernier jour de ce mois)
@@ -368,6 +369,14 @@ function normalizeState(d) {
   s.startDate     = isDayKey(d.startDate) ? d.startDate : null;
   s.milestones    = Object.assign({ 25: false, 50: false, 75: false, 100: false }, isObj(d.milestones) ? d.milestones : {});
   s.documentTitle = typeof d.documentTitle === 'string' ? d.documentTitle.slice(0, 200) : '';
+  s.author        = typeof d.author === 'string' ? d.author.slice(0, 80) : null;
+  if (isObj(d.report)) {
+    for (const [at, pages] of [['at', 'pages'], ['prevAt', 'prevPages']]) {
+      if (isDayKey(d.report[at])) { s.report[at] = d.report[at]; s.report[pages] = pagesOf(d.report[pages]); }
+    }
+    if (typeof d.report.ask === 'string') s.report.ask = d.report.ask.slice(0, 600);
+    if (isDayKey(d.report.asked)) s.report.asked = d.report.asked;
+  }
   s.workType      = WORK_TYPES.includes(d.workType) ? d.workType : '';
   s.deadline      = isDayKey(d.deadline) ? d.deadline : null;
   s.deadlineMonth = d.deadlineMonth === true && !!s.deadline;
@@ -585,6 +594,8 @@ function serializeState(of = state) {
     startDate:      state.startDate,
     milestones:     state.milestones,
     documentTitle:  state.documentTitle,
+    author:         state.author,
+    report:         state.report,
     deadline:       state.deadline,
     deadlineMonth:  state.deadlineMonth,
     marginDays:     state.marginDays,
@@ -7260,9 +7271,17 @@ let _liveCapMinute = 0;
 const APP_TITLE = document.title;
 let _liveTitle = '';            // ce que le suivi en direct écrit dans le titre de l'onglet
 let _chronoTitle = '';          // et le chrono du défi : le premier passe avant, il en dit plus
+let _paperTitle = '';           // et ce qui s'imprime : le PDF prend le titre de l'onglet pour nom
 function renderTitle() {
-  const t = _liveTitle || (_chronoTitle ? `${_chronoTitle} · Le Journal de Bord` : APP_TITLE);
+  const t = _paperTitle || _liveTitle || (_chronoTitle ? `${_chronoTitle} · Le Journal de Bord` : APP_TITLE);
   if (document.title !== t) document.title = t;
+}
+/** Le temps d'une impression, l'onglet porte le nom du document : c'est celui que le navigateur propose pour le PDF. */
+function titleForPaper(name) {
+  const back = () => { window.removeEventListener('afterprint', back); _paperTitle = ''; renderTitle(); };
+  _paperTitle = name;
+  renderTitle();
+  window.addEventListener('afterprint', back);
 }
 const NFI = new Intl.NumberFormat('fr-FR');
 
@@ -8894,125 +8913,166 @@ window.addEventListener('online', () => { if (currentUser && _loaded && promo.is
 
 /* ============================================================
    MON BILAN — une page pour faire le point : à lire ici, à imprimer, à envoyer
-   Des faits, sans jugement : on la montre à qui l'on veut. Un retard ne s'y lit que si l'on fait soi-même le compte.
+   Ce que veut savoir la personne qui le reçoit, dans l'ordre où elle le lit : où en est le texte, à quel rythme il s'écrit
+   et celui qu'il faudrait, ce qui s'est écrit depuis la dernière fois, ce qui attend sa lecture, la question du moment, le
+   plan. Une seule unité, aucun verdict : chacun conclut. L'écran, la feuille et le message disent la même chose.
 ============================================================ */
-function reportFacts() {
+/** Le nom de la personne : celui qu'elle a donné, sinon celui de son compte. Jamais son adresse. */
+function authorName() {
+  const name = state.author !== null ? state.author : (currentUser && currentUser.displayName) || '';
+  return name.includes('@') ? '' : name.trim();
+}
+
+/** Les semaines en toutes lettres : « 2,3 sur 12 » se lirait comme une note. */
+const SPELLED = ['', 'une', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf', 'dix', 'onze', 'douze', 'treize', 'quatorze', 'quinze', 'seize',
+  'dix-sept', 'dix-huit', 'dix-neuf', 'vingt', 'vingt et une', 'vingt-deux', 'vingt-trois', 'vingt-quatre', 'vingt-cinq', 'vingt-six'];
+
+/**
+ * « Il en faut 3,7 par semaine : 3,8 ces quatre dernières semaines, 2,3 sur douze. » Les nombres du tableau de bord, côte à côte.
+ * Tant que le Journal n'a pas de rythme à annoncer là-bas, il n'en annonce pas ici.
+ */
+function paceWords(fc) {
+  const p = fc.pace;
+  const rate = v => (v > 0 && v < 0.05 ? 'moins de 0,1' : fmt1(v));
+  const weeks = Math.round(p.weeks);
+  const said = [];
+  const month = p.tracked >= 28 && (p.basis === 'average' || (p.basis === 'recent' && weeks > 4)) ? p.month : null;
+  if (month) said.push([month.rate, `ces quatre dernières semaines${month.days < 28 ? ' hors pauses' : ''}`]);
+  if (p.basis === 'average') said.push([fc.velocity, `en moyenne depuis le ${formatDateFr(state.startDate)}`]);
+  else if (p.basis === 'recent') said.push([fc.velocity, month ? `sur ${SPELLED[weeks] || weeks}` : `en moyenne sur ${SPELLED[weeks] || weeks} semaines`]);
+  const words = said.map(([v, over], i) => `${rate(v)}${fc.need || i ? '' : `\u00A0${pageWord(v)} par semaine`} ${over}`).join(', ');
+  if (!fc.need) return words && `${capFirst(words)}.`;
+  return `Il en faut ${rate(fc.need)} par semaine${words && ` : ${words}`}.`;
+}
+
+/** Ce que dit le bilan. mine : à l'écran, pour soi (« Chez la direction ») ; sinon, pour qui le reçoit (« Chez vous »). */
+function reportFacts(mine = false) {
   const today = todayKey();
+  const w = W();
   const { total, written } = totals();
-  const fc = forecast(state, { total, written }, today);
-  const by = currentSchedule(fc);
-  const v = verdictOf(fc);
-  const dl = W().dl;
-  const stands = fc.status === 'done' ? 'Rédaction terminée' : fc.pause ? `En pause jusqu'au ${fmtDue(fc.pause.to)}` : v && v.cls === 'ok' ? capFirst(v.text) : '';
+  const pages = n => `${fmt1(n)}\u00A0${pageWord(n)}`;
+  const title = state.documentTitle || w.my;
+  const due = !state.deadline ? '' : state.deadlineMonth ? `, ${w.dl.aimed.toLowerCase()} en ${fmtMonthYear(state.deadline)}` : `, ${w.dl.n} le ${formatDateFr(state.deadline)}`;
+  const reader = mine ? w.reader.sentLabel : w.reader.youLabel;
+  const away = new Map();                   // envoyés en relecture : jour → chapitres
+  const parts = state.chapters.map(ch => {
+    const { wP, tP } = chapterStats(ch);
+    const some = wP >= 0.05;
+    if (ch.review === 'sent') away.set(ch.reviewDate || '', [...(away.get(ch.reviewDate || '') || []), `${ch.title}${some ? ` (${pages(wP)})` : ''}`]);
+    return {
+      title: ch.title, some,
+      status: ch.review === 'ok' ? 'validé' : ch.review === 'revise' ? 'à corriger' : ch.review === 'sent' ? reader.toLowerCase() : '',
+      // Un chapitre validé n'a plus d'objectif : ses pages, et rien d'autre
+      pages: ch.review === 'ok' ? (some ? pages(wP) : '') : some ? `${pages(wP)}${tP > 0 ? ` sur ${fmt1(tP)}` : ''}` : `${tP > 0 ? `${pages(tP)} ` : ''}à écrire`,
+    };
+  });
+  // Le même jour, un second envoi ne fait pas un nouveau point : on compte toujours depuis celui d'avant
+  const { report } = state;
+  const last = report.at && report.at < today ? { at: report.at, pages: report.pages } : report.prevAt && report.prevAt < today ? { at: report.prevAt, pages: report.prevPages } : null;
+  const more = last ? tenth(written - last.pages) : 0;
+  const field = document.getElementById('rpAsk');
   const since = addDays(today, -30);
   return {
-    today, total, written, prog: percent(written, total),
-    title: state.documentTitle || W().proj,
-    month: writtenRange(state, addDays(today, -27), today),
-    rows: [
-      state.startDate && ['Début de la rédaction', formatDateFr(state.startDate)],
-      state.deadline && (state.deadlineMonth ? [dl.aimed, fmtMonthYear(state.deadline)] : [dl.Date, formatDateFr(state.deadline)]),
-      fc.writingEnd && fc.status !== 'done' && ['Dernière page visée', formatDateFr(fc.writingEnd)],
-      fc.need && ['Rythme nécessaire', `${fc.need < 0.05 ? 'moins de 0,1' : fmt1(fc.need)}\u00A0${pageWord(fc.need)} par semaine`],
-      stands && ['Situation', stands],
+    title, parts, name: authorName(),
+    at: `Point au ${formatDateFr(today)}${due}`,
+    file: `Point du ${formatDateFr(today)}, ${title}`,
+    count: [fmt1(written), total > 0 ? `${pageWord(written)} sur ${fmt1(total)}` : writtenLabel(written)],
+    lines: [
+      paceWords(forecast(state, { total, written }, today)),
+      last && `Depuis le dernier point (${sayDate(last.at, today)}) : ${more > 0 ? pages(more) : more < 0 ? `${pages(-more)} de moins` : 'le même nombre de pages'}.`,
+      ...[...away].map(([day, list]) => `${reader}${day ? ` depuis le ${sayDate(day, today)}` : ''} : ${list.length > 1 ? `${list.slice(0, -1).join(', ')} et ${list[list.length - 1]}` : list[0]}.`),
     ].filter(Boolean),
-    parts: state.chapters.map(ch => {
-      const st = chapterStats(ch);
-      const ago = ch.review === 'sent' && ch.reviewDate ? Math.max(0, diffDays(ch.reviewDate, today)) : 0;
-      return {
-        title: ch.title, written: st.wP, target: st.tP, by: by[ch.id] || '',
-        status: ch.review ? reviewLabel(ch.review) + (ago ? ` depuis ${ago}\u00A0jour${ago > 1 ? 's' : ''}` : '') : st.prog >= 100 ? 'Rédigé' : st.wP >= 0.05 ? 'En cours' : 'À écrire',
-        subs: ch.subsections.map(x => ({ title: x.title, written: x.writtenPages, target: x.targetPages })),
-      };
-    }),
-    weeks: Array.from({ length: 12 }, (_, i) => {
-      const mon = addDays(mondayOf(today), -7 * (11 - i));
-      const sun = addDays(mon, 6);
-      return { mon, pages: writtenRange(state, mon, sun < today ? sun : today) };
-    }),
+    ask: (field ? field.value : report.ask).trim(),
     notes: Object.keys(state.journal).filter(k => k >= since && k <= today).sort().reverse().flatMap(k => state.journal[k].filter(e => e.n).map(e => [k, e.n])).slice(0, 25),
   };
 }
 
-/** « 12 pages écrites sur 50, soit 24 % » ; sans objectif, ce qui est écrit seulement. */
-const reportCount = r => `${writtenLabel(r.written)}${r.total > 0 ? ` sur ${fmt1(r.total)}, soit ${r.prog} %` : ''}`;
-/** Une partie : « 2 sur 5 » ; sans pages prévues, « 2 pages », ou rien. */
-const reportPart = p => (p.target > 0 ? `${fmt1(p.written)} sur ${fmt1(p.target)}` : p.written >= 0.05 ? `${fmt1(p.written)} ${pageWord(p.written)}` : '');
-
 function openReport() {
   if (!requireReady()) return;
-  const r = reportFacts();
+  // La question imprimée un autre jour a fait son temps
+  if (state.report.asked && state.report.asked < todayKey()) Object.assign(state.report, { ask: '', asked: '' });
+  const r = reportFacts(true);
   const text = s => esc(typo(s));
-  const row = ([what, worth]) => `<div><dt>${text(what)}</dt><dd>${text(worth)}</dd></div>`;
   setHTML('bilanBody', `
+    <label class="form-label" for="rpName">Votre nom <span class="opt">(facultatif)</span></label>
+    <input type="text" class="form-control" id="rpName" value="${esc(r.name)}" maxlength="80" autocomplete="name" oninput="reportKeep('name', this.value)">
     <p class="rp-title">${esc(r.title)}</p>
-    <div class="rp-nums">
-      <p><b>${fmt1(r.written)}</b> ${text(reportCount(r))}</p>
-      ${r.month >= 0.05 ? `<p><b>${fmt1(r.month)}</b> ${text(`${pageWord(r.month)} ces quatre dernières semaines`)}</p>` : ''}
-    </div>
-    ${r.rows.length ? `<dl class="rp-rows">${r.rows.map(row).join('')}</dl>` : ''}
-    <h3 class="rp-h">Mon plan</h3>
-    <ul class="rp-parts">${r.parts.map(p => `<li><span>${esc(p.title)}</span><b>${text(reportPart(p))}</b><small>${text(p.status)}</small></li>`).join('')}</ul>
-    ${r.weeks.some(w => w.pages > 0) ? `<h3 class="rp-h">Mes douze dernières semaines</h3>${paceBarsHTML(r.weeks.map((w, i) => ({ pages: w.pages, now: i === 11, label: i === 11 ? 'cette semaine' : `semaine du ${fmtDue(w.mon)}` })), 0)}` : ''}
-    ${r.notes.length ? `<h3 class="rp-h">Mes notes du mois</h3><ul class="rp-notes">${r.notes.map(([k, n]) => `<li><small>${esc(relDay(k))}</small>${esc(n)}</li>`).join('')}</ul>` : ''}`);
+    <p class="rp-at">${text(r.at)}</p>
+    <p class="rp-count"><b>${r.count[0]}</b> ${text(r.count[1])}</p>
+    ${r.lines.map(t => `<p class="rp-line">${text(t)}</p>`).join('\n')}
+    <label class="form-label" for="rpAsk">Ma question <span class="opt">(facultatif)</span></label>
+    <textarea class="form-control" id="rpAsk" rows="2" maxlength="600" placeholder="Une question, un rendez-vous à demander…" oninput="reportKeep('ask', this.value)">${esc(state.report.ask)}</textarea>
+    ${r.parts.length ? `<h3 class="rp-h">Mon plan</h3><ul class="rp-parts">${r.parts.map(p => `<li${p.some ? '' : ' class="is-none"'}><span>${esc(p.title)}</span><b>${text(p.pages)}</b>${p.status ? `<small>${esc(capFirst(p.status))}</small>` : ''}</li>`).join('')}</ul>` : ''}
+    ${r.notes.length ? `<label class="check-row rp-join"><input type="checkbox" id="rpNotes"> <span>Joindre mes notes du mois</span></label>
+    <ul class="rp-notes">${r.notes.map(([k, n]) => `<li><small>${esc(relDay(k))}</small>${esc(n)}</li>`).join('')}</ul>` : ''}`);
   const send = canSendText();
   setHTML('blSend', `${icon(send ? 'send' : 'copy', 'ic ic-sm')}${send ? 'Envoyer' : 'Copier'}`);
   openModal('bilanModal');
 }
 /** Un téléphone a son menu d'envoi ; ailleurs, le bilan se copie. */
 const canSendText = () => !!navigator.share && window.matchMedia('(pointer: coarse)').matches;
+/** Les notes sont pour soi : elles ne partent que si la case est cochée, et elle se décoche d'elle-même à chaque ouverture. */
+const withNotes = r => (r.notes.length && (document.getElementById('rpNotes') || {}).checked ? r.notes : []);
+
+/** Le nom et la question se gardent à la frappe : refermer la fenêtre n'efface rien. */
+function reportKeep(what, v) {
+  if (what === 'name') state.author = v.slice(0, 80);
+  else Object.assign(state.report, { ask: v.slice(0, 600), asked: '' });
+  saveDebounced();
+}
+
+/** Le bilan est parti : le suivant dira ce qui s'est écrit depuis, et la question ne servira pas deux fois. Imprimée, elle reste jusqu'au lendemain. */
+function reportGone(printed = false) {
+  const { report } = state;
+  const today = todayKey();
+  if (report.at !== today) Object.assign(report, { prevAt: report.at, prevPages: report.pages });
+  Object.assign(report, { at: today, pages: writtenPages() }, printed ? { asked: report.ask ? today : '' } : { ask: '', asked: '' });
+  saveDebounced();
+}
 
 /** Le bilan en quelques lignes, à coller dans un message. */
-function reportText() {
-  const r = reportFacts();
+function reportText(r) {
+  const notes = withNotes(r);
   return [
-    r.title, `Bilan au ${formatDateFr(r.today)}`, '',
-    `${fmt1(r.written)} ${reportCount(r)}.`,
-    ...(r.month >= 0.05 ? [`Ces quatre dernières semaines : ${fmt1(r.month)} ${pageWord(r.month)}.`] : []),
-    ...r.rows.filter(x => x[0] !== 'Situation').map(([what, worth]) => `${what} : ${worth}.`), '',
-    ...r.parts.map(p => `${p.title} : ${p.written >= 0.05 ? `${fmt1(p.written)} ${pageWord(p.written)}${p.target > 0 ? ` sur ${fmt1(p.target)}` : ''}` : p.target > 0 ? `${fmt1(p.target)} ${pageWord(p.target)} à écrire` : 'à écrire'}${/^(Rédigé|En cours|À écrire)$/.test(p.status) ? '' : ` (${p.status.charAt(0).toLowerCase()}${p.status.slice(1)})`}`),
+    ...(r.name ? [r.name] : []), r.title, r.at, '',
+    `${r.count.join(' ')}.`, ...r.lines,
+    ...(r.ask ? ['', `Ma question : ${r.ask}`] : []),
+    ...(r.parts.length ? ['', 'Mon plan', ...r.parts.map(p => `${p.title} : ${(p.status === 'validé' ? [p.status, p.pages] : [p.pages, p.status]).filter(Boolean).join(', ')}`)] : []),
+    ...(notes.length ? ['', 'Mes notes du mois', ...notes.map(([k, n]) => `${sayDate(k, todayKey())} : ${n}`)] : []),
   ].map(typo).join('\n');
 }
 async function sendReport() {
-  const text = reportText();
+  const r = reportFacts();
+  const text = reportText(r);
   if (canSendText()) {
-    try { await navigator.share({ text }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+    try { await navigator.share({ title: r.file, text }); reportGone(); return; } catch (e) { if (e && e.name === 'AbortError') return; }
   }
-  try { await navigator.clipboard.writeText(text); toast('Bilan copié. Collez-le dans un message.', 'success'); }
+  try { await navigator.clipboard.writeText(text); reportGone(); toast('Bilan copié. Collez-le dans un message.', 'success'); }
   catch { toast('La copie n\'a pas marché. Imprimez le bilan, ou gardez-le en PDF.', 'warn'); }
 }
 
 function printReport() {
   if (!requireReady()) return;
-  document.getElementById('printReport').innerHTML = buildReportHTML();
+  const r = reportFacts();
+  setHTML('printReport', reportSheet(r));
+  titleForPaper(r.file);
+  reportGone(true);
   setTimeout(() => window.print(), 60);
 }
 
-function buildReportHTML() {
-  const r = reportFacts();
-  const dated = r.parts.some(p => p.by);         // sans échéance, pas de colonne vide
-  const last = t => (dated ? `<td>${t}</td>` : '');
-  const rows = r.parts.map(p => `<tr><td><b>${esc(p.title)}</b></td><td>${fmt1(p.written)}</td><td>${fmt1(p.target)}</td><td>${esc(p.status)}</td>${last(p.by ? fmtDateShort(p.by) : '')}</tr>${
-    p.subs.map(x => `<tr class="pr-sub"><td>${esc(x.title)}</td><td>${fmt1(x.written)}</td><td>${fmt1(x.target)}</td><td></td>${last('')}</tr>`).join('')}`).join('');
-  const most = Math.max(1, ...r.weeks.map(w => w.pages));
-  // La valeur est posée juste au-dessus de sa barre (85 % de la hauteur au plus, pour lui laisser la place)
-  const bars = r.weeks.map(w => `<div class="pr-bar">${w.pages > 0 ? `<span class="pr-bar-val">${fmt1(w.pages)}</span><div class="pr-bar-fill" style="height:${(w.pages / most) * 85}%"></div>` : ''}<span class="pr-bar-lbl">${parseDay(w.mon).getDate()}/${parseDay(w.mon).getMonth() + 1}</span></div>`).join('');
+/** La feuille : une page A4, même avec douze chapitres. */
+function reportSheet(r) {
+  const text = s => esc(typo(s));
+  const notes = withNotes(r);
   return `
-  <div class="pr-head"><span>Le Journal de Bord</span><span>Bilan au ${formatDateFr(r.today)}</span></div>
+  ${r.name ? `<p class="pr-who">${esc(r.name)}</p>` : ''}
   <h1>${esc(r.title)}</h1>
-  <p class="pr-who">${esc(currentUser ? (currentUser.displayName || currentUser.email) : '')}</p>
-  <div class="pr-kpis">
-    <div><b>${fmt1(r.written)}${r.total > 0 ? ` sur ${fmt1(r.total)}` : ''}</b><span>${writtenLabel(r.written)}</span></div>
-    ${r.total > 0 ? `<div><b>${r.prog} %</b><span>de l'objectif</span></div>` : ''}
-    ${r.month >= 0.05 ? `<div><b>${fmt1(r.month)}</b><span>${pageWord(r.month)} ces quatre dernières semaines</span></div>` : ''}
-  </div>
-  ${r.rows.length ? `<table class="pr-dates"><tbody>${r.rows.map(([what, worth]) => `<tr><th>${esc(typo(what))}</th><td>${esc(typo(worth))}</td></tr>`).join('')}</tbody></table>` : ''}
-  <h2>Plan et avancement</h2>
-  ${r.parts.length ? `<table class="pr-table"><thead><tr><th>Partie</th><th>Écrit</th><th>Prévu</th><th>Statut</th>${dated ? '<th>À finir pour le</th>' : ''}</tr></thead><tbody>${rows}</tbody></table>` : '<p>Aucun chapitre pour le moment.</p>'}
-  <h2>Pages écrites, semaine par semaine</h2>
-  <div class="pr-bars">${bars}</div>
-  <p class="pr-caption">Douze dernières semaines, datées de leur lundi</p>
-  ${r.notes.length ? `<h2>Notes du mois</h2><ul class="pr-notes">${r.notes.map(([k, n]) => `<li><b>${fmtDateShort(k)}</b> : ${esc(n)}</li>`).join('')}</ul>` : ''}
+  <p class="pr-at">${text(r.at)}</p>
+  <p class="pr-count">${text(r.count.join(' '))}</p>
+  ${r.lines.map(t => `<p>${text(t)}</p>`).join('\n')}
+  ${r.ask ? `<h2>Ma question</h2><p class="pr-ask">${esc(r.ask)}</p>` : ''}
+  ${r.parts.length ? `<h2>Mon plan</h2><table class="pr-table"><tbody>${r.parts.map(p => `<tr><th scope="row">${esc(p.title)}</th><td>${text(p.pages)}</td><td>${text(p.status)}</td></tr>`).join('')}</tbody></table>` : ''}
+  ${notes.length ? `<h2>Mes notes du mois</h2><ul class="pr-notes">${notes.map(([k, n]) => `<li>${text(`${sayDate(k, todayKey())} : `)}${esc(n)}</li>`).join('')}</ul>` : ''}
   <p class="pr-foot">Généré avec Le Journal de Bord · lejournaldebord.org</p>`;
 }
 
@@ -9297,7 +9357,7 @@ Object.assign(window, {
   // Données
   exportData, importData, confirmReset, deleteAccount,
   // Partage, bingo, bilan
-  openShareModal, setShareFormat, renderShareImage, otherWords, downloadShareImage, copyShareImage, shareNative, shareMessage, tellPromo, openPromoLine, openReport, sendReport, printReport,
+  openShareModal, setShareFormat, renderShareImage, otherWords, downloadShareImage, copyShareImage, shareNative, shareMessage, tellPromo, openPromoLine, openReport, reportKeep, sendReport, printReport,
   openBingo, toggleBingo, shareBingo, openProjects,
   // La promo
   openPromoProfile: () => promo.openProfile(),

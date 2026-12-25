@@ -36,20 +36,20 @@ const DEADLINES = {
 };
 
 /* La personne qui relit : une direction de thèse ou de mémoire, un tuteur ou une tutrice de stage,
-   des premières lectures pour un livre. */
+   des premières lectures pour un livre. sentLabel : où est un chapitre envoyé ; youLabel : le même, dans le bilan qu'elle reçoit. */
 const READERS = {
   direction: {
-    my: 'ma direction', sentLabel: 'Chez la direction', sentAt: 'chez la direction', sentTo: 'Envoyé à ma direction',
+    my: 'ma direction', sentLabel: 'Chez la direction', youLabel: 'Chez vous', sentAt: 'chez la direction', sentTo: 'Envoyé à ma direction',
     meet: 'Point avec ma direction', sendPages: 'Envoyer mes pages à ma direction', pagesTo: 'Mes pages à ma direction',
     sendBody: 'Envoyer à ma direction ce que j\'ai écrit depuis la dernière fois, même imparfait.',
   },
   tuteur: {
-    my: 'mon tuteur ou ma tutrice', sentLabel: 'En relecture', sentAt: 'en relecture', sentTo: 'Envoyé en relecture',
+    my: 'mon tuteur ou ma tutrice', sentLabel: 'En relecture', youLabel: 'Chez vous', sentAt: 'en relecture', sentTo: 'Envoyé en relecture',
     meet: 'Point avec mon tuteur ou ma tutrice', sendPages: 'Envoyer mes pages à mon tuteur ou ma tutrice', pagesTo: 'Mes pages à mon tuteur ou ma tutrice',
     sendBody: 'Envoyer à mon tuteur ou ma tutrice ce que j\'ai écrit depuis la dernière fois, même imparfait.',
   },
   lecteurs: {
-    my: 'mes premières lectures', sentLabel: 'En relecture', sentAt: 'en relecture', sentTo: 'Envoyé en relecture',
+    my: 'mes premières lectures', sentLabel: 'En relecture', youLabel: 'En relecture', sentAt: 'en relecture', sentTo: 'Envoyé en relecture',
     meet: 'Retours de lecture', sendPages: 'Faire lire mes pages', pagesTo: 'Mes pages à faire lire',
     sendBody: 'Faire lire ce que j\'ai écrit depuis la dernière fois, même imparfait.',
   },
