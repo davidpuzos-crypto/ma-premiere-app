@@ -444,7 +444,9 @@ export function createAgenda(ctx) {
       // Ce qui a été fait
       const more = workBits(0, c.rework, c.cut);
       const where = ctx.parts(k);
-      const told = [where.length === 1 ? where[0].title : where.slice(0, 3).map(x => `${fmt1(x.p)} «${NB}${x.title}${NB}»`).join(', '), ...more].filter(Boolean);
+      // Une note du jour dit déjà sa partie et ses pages, juste au-dessous : ne pas l'écrire deux fois
+      const noted = s => c.entries.reduce((n, e) => n + (e && e.n && !e.k && e.s === s ? Number(e.p) || 0 : 0), 0);
+      const told = [...(where.every(x => x.s && x.p && Math.abs(noted(x.s) - x.p) < 0.06) ? [] : placesOf(where)), ...more];
       if (form === 'pages') rows.push(fixHTML(k, c));
       else if (form === 'move') rows.push(moveHTML(k));
       else if (c.written >= 0.05) rows.push(row(`<b>${fmt1(c.written)}${NB}p.</b>`, `${c.written >= 1.95 ? 'écrites' : 'écrite'}${told.map(t => `<small>${esc(t)}</small>`).join('')}`, link('form', 'Corriger', 'pages'), 'ag-done'));
@@ -496,6 +498,16 @@ export function createAgenda(ctx) {
     return `<div class="card-head">${dayTitle(k)}</div>
       ${rows.length ? `<ul class="ag-list">${rows.join('')}</ul>` : `<p class="ag-empty">${c.today && ctx.todaySaid() ? esc(typo(ctx.todaySaid())) : future || c.today ? 'Rien de prévu.' : 'Rien de noté ce jour-là.'}</p>`}
       ${main || acts.length ? `<div class="ag-acts">${main}${acts.join('')}</div>` : ''}`;
+  }
+
+  /** Où sont allées les pages d'un jour : une ligne par partie, avec ses pages dès qu'il y en a plusieurs. */
+  function placesOf(where) {
+    if (!where.some(x => x.title)) return [];
+    if (where.length === 1) return [where[0].title];
+    const shown = where.length > 5 ? where.slice(0, 4) : where;
+    const others = where.slice(shown.length);
+    const line = (p, title) => (p ? `${fmt1(p)}${NB}p. · ${title}` : title);
+    return [...shown.map(x => line(x.p, x.title || 'partie non précisée')), ...(others.length ? [line(tenth(others.reduce((n, x) => n + x.p, 0)), `${others.length} autres parties`)] : [])];
   }
 
   const pauseSpan = p => (p.from === p.to ? `le ${fmtShort(p.from)}` : `du ${fmtShort(p.from)} au ${fmtShort(p.to)}`);

@@ -2426,7 +2426,24 @@ console.log('phrases.js, humour.js : une phrase pour chacun, à chaque étape OK
   assert.ok(P.measure(long, { ...P.LAYOUT, align: 'left' }, { title: 'Chapitre' }).pages >= ml.pages, 'non justifié : jamais moins de lignes');
   const cut = P.cleanDoc({ type: 'doc', content: [p(t('Avant.')), { type: 'page_break' }, p(t('Après.'))] });
   assert.equal(P.measure(cut, P.LAYOUT).total, 2, 'un saut de page ouvre une page');
-  assert.ok(P.measure(cut, P.LAYOUT).pages > 1);
+  // …mais le blanc qu'il laisse n'est pas une page écrite : le poser ne change rien, et ce que l'on écrit juste avant lui compte
+  {
+    const pagesOf = (...content) => P.measure(P.cleanDoc({ type: 'doc', content }), P.LAYOUT).pages;
+    const near = (a, b, what) => assert.ok(Math.abs(a - b) <= 0.045, `${what} : ${a} et ${b}`);
+    near(pagesOf(p(t('Avant.')), { type: 'page_break' }, p(t('Après.'))), pagesOf(p(t('Avant.')), p(t('Après.'))), 'avec et sans saut');
+    near(pagesOf(p(t(lorem(150))), { type: 'page_break' }), pagesOf(p(t(lorem(150)))), 'un saut à la fin');
+    near(pagesOf(p(t(lorem(150))), { type: 'page_break' }, p(t('Après.'))) - pagesOf(p(t('Avant.')), { type: 'page_break' }, p(t('Après.'))), pagesOf(p(t(lorem(150)))) - pagesOf(p(t('Avant.'))), 'écrire avant le saut');
+    const subs = [{ id: 'a', title: 'Contexte', target: 5 }, { id: 'b', title: 'Méthode', target: 5 }];
+    const h = (title, id) => ({ type: 'heading', attrs: { level: 1, id }, content: [t(title)] });
+    const text = brk => P.measure(P.cleanDoc({ type: 'doc', content: [p(t(lorem(60))), ...brk, h('Contexte', 'a'), p(t(lorem(200))), ...brk, h('Méthode', 'b'), p(t(lorem(100))), ...brk] }), P.LAYOUT);
+    const [one, two] = [text([]), text([{ type: 'page_break' }])];
+    assert.equal(two.total, 4, 'chaque partie sur sa page, et la dernière ouverte');
+    near(two.pages, one.pages, 'la même longueur');
+    const [x, y] = [one, two].map(m => P.shareOut(m, subs).parts);
+    for (const id of ['a', 'b']) assert.ok(Math.abs(x.get(id) - y.get(id)) <= 0.06, `partie ${id} : ${x.get(id)} et ${y.get(id)}`);
+    assert.ok(Math.abs([...y.values()].reduce((sum, v) => sum + v, 0) - two.pages) < 0.005, 'la somme des parties est la longueur du texte');
+    assert.equal(P.measure(P.cleanDoc({ type: 'doc', content: [h('Contexte', 'a'), { type: 'page_break' }, h('Méthode', 'b')] }), P.LAYOUT).pages, 0, 'des titres et des sauts : rien d\'écrit');
+  }
 
   // Texte justifié : les espaces se resserrent d'un quart au plus, jamais sur la dernière ligne
   {
@@ -2483,7 +2500,7 @@ console.log('phrases.js, humour.js : une phrase pour chacun, à chaque étape OK
   {
     const opt = { title: 'Chapitre 2' };
     const only = P.measure(P.skeleton(subs), P.LAYOUT, opt);
-    assert.deepEqual([only.pages, only.solid, only.total, only.empty, only.heads.length], [0, 0, 1, false, 3], 'des titres seuls : 0 page');
+    assert.deepEqual([only.pages, only.total, only.empty, only.heads.length], [0, 1, false, 3], 'des titres seuls : 0 page');
     assert.equal(sumOf(P.shareOut(only, subs).parts), 0);
     const doc = (...content) => P.measure(P.cleanDoc({ type: 'doc', content }), P.LAYOUT, opt);
     const second = doc(h(1, 'Contexte', 's1'), p(), h(1, 'Méthode', 's2'), ...body(3), h(1, 'Résultats', 's3'), p());
@@ -2491,7 +2508,6 @@ console.log('phrases.js, humour.js : une phrase pour chacun, à chaque étape OK
     assert.deepEqual([parts.get('s1'), parts.get('s3')], [0, 0], 'rien d\'écrit : 0');
     assert.equal(parts.get('s2'), second.pages);
     assert.ok(Math.abs(second.pages - doc(h(1, 'Méthode', 's2'), ...body(3)).pages) <= 0.04, `les titres vides ne changent pas le compte : ${second.pages}`);
-    assert.equal(second.solid, second.pages);
     // Un titre qui n'ouvre que sur un sous-titre rempli compte ; un sous-titre vide, non
     const deep = doc(h(1, 'Contexte', 's1'), h(2, 'Lieux'), ...body(2), h(2, 'Dates'), p(), h(1, 'Méthode', 's2'), p());
     assert.deepEqual(deep.heads.map(x => x.off > 0), [false, false, true, true]);
@@ -3340,11 +3356,10 @@ console.log('texts.js : textes, versions et deux appareils OK');
   assert.ok(big > base * 1.9 && small < base && inset > base * 1.3, `${base} · corps 18 : ${big} · Garamond : ${small} · retrait : ${inset}`);
   const only = P.measure(doc(fig({ w: 100, nw: 1000, nh: 1000 })), P.LAYOUT);
   assert.ok(!only.empty && only.pages > 0.6 && only.pages < 0.75, `une image carrée de 16 cm : ${only.pages}`);
-  assert.ok(only.solid < 0.05, `elle allonge le chapitre, elle ne compte pas comme écrite : ${only.solid}`);
   const said = [p({ align: null }, t(lorem(120))), fig({ w: 50, nw: 1000, nh: 1000 }, t('Légende')), p({ align: null }, t(lorem(120)))];
   const bare = P.measure(doc(said[0], said[2]), P.LAYOUT);
   const lit = P.measure(doc(...said), P.LAYOUT);
-  assert.ok(lit.pages - bare.pages > 0.3 && Math.abs(lit.solid - bare.solid) < 0.07, `avec une image : ${lit.pages} pages, ${lit.solid} écrites ; sans : ${bare.pages}`);
+  assert.ok(lit.pages - bare.pages > 0.3 && lit.pages - bare.pages < 0.5, `avec une image : ${lit.pages} pages ; sans : ${bare.pages}`);
   const capped = P.figSize(P.sheetOf(P.LAYOUT), { w: 100, nw: 100, nh: 1000 });
   assert.ok(capped.h <= 700 * 0.86 + 1 && Math.abs(capped.h / capped.w - 10) < 0.01, 'une image très haute tient sur une page');
   const two = P.measure(doc(fig({ w: 100, nw: 1000, nh: 1000 }), fig({ w: 100, nw: 1000, nh: 1000 }, t('Légende'))), P.LAYOUT);
@@ -3981,6 +3996,51 @@ console.log('methodes.js : méthodes d\'écriture OK');
   assert.deepEqual(s.journal[MO].map(e => [e.s, e.p, e.n]), [['b', 1, ''], ['a', 3, '']]);
   assert.deepEqual(C.partsOn(s, MO), [{ s: 'a', p: 3 }, { s: 'b', p: 1 }], 'la dernière touchée d\'abord');
   assert.equal(C.looseOn(s, MO), 0);
+
+  // Qui note à la main, qui écrit dans l'éditeur : la plupart des trois derniers jours écrits, sans compter aujourd'hui
+  {
+    const h = fresh();
+    const typed = (k, p) => { h.activity[k] = p; (h.time = h.time || {})[k] = [{ a: '09:00', b: '09:40' }]; };
+    assert.equal(C.notesByHand(h, TH), false, 'rien d\'écrit encore');
+    typed(TH, 1);
+    assert.equal(C.notesByHand(h, TH), false, 'aujourd\'hui ne dit rien des habitudes');
+    add(h, MO, 'a', 2);
+    assert.equal(C.notesByHand(h, TH), true);
+    typed(TU, 1.2);
+    assert.equal(C.notesByHand(h, TH), false, 'autant de l\'un que de l\'autre');
+    add(h, WE, 'a', 1);
+    h.time[WE] = [{ a: '09:00', b: '10:00' }];                 // une séance au chrono, puis des pages notées : c'est noté à la main
+    assert.equal(C.notesByHand(h, TH), true);
+    typed(TH, 0.6);
+    assert.equal(C.notesByHand(h, '2026-12-25'), false, 'mardi et jeudi dans l\'éditeur, mercredi à la main');
+    const old = { ...fresh(), activity: { [MO]: 1, [TU]: 2 } };   // des jours d'avant la 6.5 : ni partie, ni temps
+    assert.equal(C.notesByHand(old, TH), true);
+  }
+  // Où sont allées les pages d'un jour : à la main, dans l'éditeur, dans un document ; la somme est le total affiché
+  {
+    const w = { ...fresh(), wrote: {}, syncLog: [] };
+    const where = k => C.whereOn(w, k).map(x => [x.s || x.n || '?', x.p]);
+    assert.deepEqual(where(MO), []);
+    add(w, MO, 'a', 1);
+    assert.deepEqual(where(MO), [['a', 1]]);
+    w.activity[MO] = 3.17;
+    C.wrotePart(w, MO, 'b', 2.17);
+    assert.deepEqual(where(MO), [['b', 2.2], ['a', 1]]);
+    w.activity[MO] = 4.4;
+    assert.deepEqual(where(MO), [['b', 2.2], ['a', 1], ['?', 1.2]], 'ce dont on ne sait rien vient en dernier');
+    w.syncLog = [{ d: MO, a: 1.23, c: [{ n: 'Terrain', d: 0.9 }, { n: 'Analyse', d: 0.4 }, { n: 'Annexes', d: -2 }] }, { d: TU, a: 9, c: [{ n: 'Autre jour', d: 9 }] }];
+    assert.deepEqual(where(MO), [['b', 2.1], ['a', 1], ['Terrain', 0.9], ['Analyse', 0.4]], 'un écart d\'arrondi va à la première');
+    w.syncLog[0].c = [{ n: 'Terrain', d: 3 }];
+    assert.deepEqual(where(MO), [['b', 2.2], ['Terrain', 1.2], ['a', 1]], 'une seule partie a grandi : le reste est à elle');
+    w.activity[MO] = 2;
+    assert.deepEqual(where(MO).map(x => x[1]), [0, 0], 'jour corrigé depuis : les noms, sans nombres qui se contredisent');
+    // Un jour déplacé emporte ce que l'on sait de ses parties
+    w.activity = { [TU]: 1.5 }; w.wrote = { [TU]: { b: 1.5 } }; w.journal = {}; w.syncLog = [];
+    assert.equal(C.movePages(w, TU, MO), true);
+    assert.deepEqual([where(MO), where(TU), w.wrote[TU]], [[['b', 1.5]], [], { b: 0 }]);
+    C.wrotePart(w, MO, 'b', -9);
+    assert.equal(w.wrote[MO].b, 0);
+  }
   // On ne retire pas plus que ce qui a été noté pour cette partie, et une saisie vidée s'en va
   assert.equal(C.notePart(s, MO, 'b', -2.5), -1);
   assert.deepEqual(s.journal[MO].map(e => [e.s, e.p]), [['a', 3]]);
@@ -4287,7 +4347,11 @@ console.log('core.js : corriger juste, compter une fois OK');
     assert.deepEqual(now, O.cleanDoc(today));
     assert.deepEqual(P.cleanDoc(K.citesToMarks(S.toNode(today).toJSON())), now, 'et passé par l\'éditeur aussi');
     for (const f of ['count', 'printsOf', 'plain', 'imagesOf']) assert.deepEqual(P[f](now), O[f](now), f);
-    assert.deepEqual(P.measure(now, P.LAYOUT), O.measure(now, O.LAYOUT));
+    // La mesure n'a changé que d'une chose : le blanc laissé par un saut de page n'est plus compté, ni au texte ni à la partie qu'il termine
+    const same = ({ words, chars, notes, total, breaks, empty, heads }) => ({ words, chars, notes, total, breaks, empty, heads: heads.map(({ off, ...h }) => h) });
+    const [mine, theirs] = [P.measure(now, P.LAYOUT), O.measure(now, O.LAYOUT)];
+    assert.deepEqual(same(mine), same(theirs));
+    assert.deepEqual([mine.pages, theirs.pages > mine.pages], [theirs.solid, true]);
     const b = { title: 'Mémoire', chapters: [{ title: 'Chapitre 1', doc: now }] };
     for (const f of ['toText', 'toMarkdown', 'toHtmlBody']) assert.equal(P[f](b, P.LAYOUT), O[f](b, O.LAYOUT), f);
     assert.ok(Buffer.from(await P.toDocx(b, P.LAYOUT, at)).equals(Buffer.from(await O.toDocx(b, O.LAYOUT, at))), 'le fichier Word');

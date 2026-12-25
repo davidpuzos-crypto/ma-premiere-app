@@ -191,11 +191,12 @@ export const postIdea = day => typo(at(IDEAS[moment.stage], dayNumber(day)));
 ============================================================ */
 /**
  * Les registres qui conviennent à la situation.
- * c : { status, basis, hasEnd, paused, margin, tight, daysToEnd, gainToday, velocity, trend }
+ * c : { status, basis, hasEnd, paused, margin, tight, daysToEnd, gainToday, told, velocity, trend }
  *   status    'done' | 'overdue' | 'ontrack' | 'behind' | 'nopace' | 'none'
  *   margin    jours d'avance (positif) ou de retard (négatif)
  *   tight     on arrive avant l'échéance, mais en mordant sur le temps gardé pour relire
  *   daysToEnd jours d'ici la fin estimée
+ *   told      false : la date a bougé, mais on n'en dit rien (rythme pas encore établi, document tout juste relié)
  *   trend     évolution du rythme en quatre semaines (pages par semaine), ou null
  */
 export function prognosisMoods(c) {
@@ -205,7 +206,7 @@ export function prognosisMoods(c) {
   if (!c.hasEnd) return ['none'];
   // Le jour où l'on a écrit, on fête : pas de remarque sur la date
   const happy = c.gainToday > 0;
-  const moods = happy ? ['gain'] : [];
+  const moods = happy && c.told !== false ? ['gain'] : [];
   if (c.daysToEnd != null && c.daysToEnd <= 30) moods.push('soon');
   if (c.status === 'ontrack') moods.push(c.margin >= 60 ? 'ahead_big' : c.margin > 0 ? 'ahead' : 'exact');
   else if (!happy) {
