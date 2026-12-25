@@ -17,7 +17,7 @@
 import {
   dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, weekday, mondayOf, frDate,
   nthWritingDay, pauseOn, jokerOn, elsewhereOn, writtenOn, reworkedOn, cutOn,
-  slotOf, datedSession, sessionOn, nextSession, likelyHour, cleanSessions, cleanDates, clamp, isPauseKind, SESSION_MIN, SESSION_MAX,
+  slotOf, datedSession, sessionOn, nextSession, likelyHour, cleanSessions, cleanDates, clamp, isPauseKind, SESSION_MIN, SESSION_MAX, NEAR_END,
 } from './core.js';
 import { buildICS, googleCalendarUrl, byDay } from './ics.js';
 import { shortHash } from './links.js';
@@ -179,7 +179,7 @@ export function sayWhen(k, today = todayKey()) {
  *   forecast(), schedule()     la prévision et les échéances proposées ({ id de chapitre : jour })
  *   level(pages)               le ton d'une case (1 à 4) : le même nombre de pages a toujours la même couleur
  *   seconds(day)               temps d'écriture de ce jour, chrono en cours compris ; won(day) : défi réussi ce jour-là
- *   share(pauses)              avec ces pauses, les pages à écrire par jour d'écriture (0 : aucune à viser)
+ *   share(pauses)              ce que la date demande avec ces pauses ; shift(avant, après, comment) : la phrase qui le dit, ou ''
  *   others()                   les autres projets du compte : [{ name, deadline, words }]
  *   words()                    les mots du type d'écrit ; kindName, pauseName, pauseChoices()
  *   today()                    le geste principal du jour : { label, icon, go }
@@ -218,7 +218,8 @@ export function createAgenda(ctx) {
     for (const o of ctx.others()) put(o.deadline, { kind: 'deadline', other: true, text: `${o.words.dl.N} · ${o.name}` });
     (s.dates || []).forEach((x, i) => put(x.d, { kind: 'date', text: x.n, time: x.t, i }));
     const fc = ctx.forecast();
-    if (fc && fc.remaining > 0 && fc.projectedEnd && fc.projectedEnd > today) put(fc.projectedEnd, { kind: 'end', text: 'Dernière page, à ce rythme' });
+    // Estimée au mois près quand elle est loin, la dernière page n'a de jour à elle que lorsqu'elle approche
+    if (fc && fc.remaining > 0 && fc.projectedEnd && fc.projectedEnd > today && diffDays(today, fc.projectedEnd) < NEAR_END) put(fc.projectedEnd, { kind: 'end', text: 'Dernière page, à ce rythme' });
     const sch = ctx.schedule() || {};
     for (const c of s.chapters) if (sch[c.id]) put(sch[c.id], { kind: 'chapter', text: c.title });
     // Les rendez-vous d'écriture avec d'autres membres, à venir
@@ -377,10 +378,8 @@ export function createAgenda(ctx) {
     const to = $('agPauseTo').value || from;
     const s = st();
     const ok = isDayKey(from) && isDayKey(to) && to >= from && diffDays(from, to) <= 730;
-    const before = ok ? ctx.share(s.pauses) : 0;
-    const after = ok ? ctx.share([...s.pauses, { from, to, kind: 'autre' }]) : 0;
-    const more = before && after && fmt1(before) !== fmt1(after);
-    el.textContent = typo(`Rien n'est attendu ces jours-là, et votre série est gardée.${more ? ` Les autres jours d'écriture, il faudra ${sayPart(after)} au lieu de ${fmt1(before)}.` : ''}`);
+    const more = ok ? ctx.shift(ctx.share(s.pauses), ctx.share([...s.pauses, { from, to, kind: 'autre' }]), { must: 'Les autres jours, il faudra' }) : '';
+    el.textContent = typo(`Rien n'est attendu ces jours-là, et votre série est gardée.${more ? ` ${more}` : ''}`);
   }
 
   /* ---------- Le jour choisi ---------- */
@@ -786,9 +785,7 @@ export function createAgenda(ctx) {
       day = from;
       month = monthOf(from);
       ctx.changed();
-      const after = ctx.share(s.pauses);
-      const said = before && after && fmt1(before) !== fmt1(after);
-      toast(`Pause ajoutée.${said ? ` Il faut désormais ${sayPart(after)} par jour d'écriture au lieu de ${fmt1(before)}.` : ' Votre série est gardée.'}`, 'success',
+      toast(`Pause ajoutée. ${ctx.shift(before, ctx.share(s.pauses)) || 'Votre série est gardée.'}`, 'success',
         { undo: true, action: { label: 'Annuler', fn: () => restore('Pause retirée.') } });
     }
   }

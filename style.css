@@ -390,7 +390,6 @@ body.empty-plan #viewThese .board { grid-template-columns: minmax(0, 1fr); max-w
 .grade { font-family: var(--serif); font-style: italic; font-size: 1.02rem; color: var(--saf-200); }
 .level-next { color: var(--cream-3); }
 .level-gain { font-weight: 600; color: var(--saf-300); }
-.level-txt:has(.level-gain:not(:empty)) .level-next { display: none; }   /* ce que la journée a fait gagner passe devant le grade suivant */
 
 /* Trois faits dans la même forme : un nom, une valeur, une précision */
 .hero-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); gap: 16px 28px; margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--on-dark); font-size: var(--f-sm); line-height: 1.45; color: var(--cream-2); }
@@ -406,7 +405,6 @@ body.empty-plan #viewThese .board { grid-template-columns: minmax(0, 1fr); max-w
 .fact > .prog-date.is-hypo { color: var(--cream-2); }
 .prog-date.bump { animation: bump 1s var(--ease); }
 @keyframes bump { 30% { color: var(--cream); } }
-.dl-soon { display: block; }
 .dl-verdict.warn, .dl-verdict.late { color: var(--saf-300); font-weight: 600; }
 .dl-set input { display: block; width: min(100%, 210px); margin: 5px 0 6px; padding: 8px 10px; border: 1px solid transparent; border-radius: 7px; background: var(--cream); color: var(--ink); font-size: 1rem; font-weight: 400; letter-spacing: 0; }
 .dl-set input:focus, .dl-set select:focus { outline: 2px solid var(--saf-400); outline-offset: 1px; }
@@ -1919,7 +1917,6 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .fact > .fact-a { grid-area: 1 / 3; }
   .fact > .fact-s { grid-area: 2 / 2 / 3 / -1; text-wrap: wrap; }
   .dl-set input { margin-top: 0; }
-  .gain-day { display: none; }
   .pc-plot { max-width: none; }
 
   .today-strip { display: block; }

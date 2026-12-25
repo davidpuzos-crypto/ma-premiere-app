@@ -88,7 +88,7 @@ async function newPage(browser, { viewport = { width: 1280, height: 900 }, touch
     if (sessionStorage.getItem('__init')) return;   // une seule fois par onglet (rechargements conservés)
     sessionStorage.setItem('__init', '1');
     localStorage.clear();
-    if (user) localStorage.setItem('__fbuser', JSON.stringify(user));
+    if (user) { localStorage.setItem('__fbuser', JSON.stringify(user)); localStorage.setItem('jdb_known', '1'); }      // qui est connecté est déjà venu
     if (store) localStorage.setItem('__fbstore', JSON.stringify(store));
   }, { user, store, config });
   const page = await ctx.newPage();
@@ -205,7 +205,7 @@ async function begin(page, type, way) {
     assert.equal(await page.textContent('#sEndKicker'), 'Fin, à une page par jour', 'pas de date de fin fantaisiste');
     assert.match(await page.getAttribute('#sEndDate', 'class'), /is-hypo/);
     assert.match(await page.textContent('#sEndDate'), /^\d{1,2}(er)? \S+ \d{4}$/);
-    assert.match(await page.textContent('#sEndIn'), /^votre date à vous s'affichera (dans 13\sjours|après deux semaines de suivi)$/);
+    assert.match(await page.textContent('#sEndIn'), /^votre date à vous s'affichera (lundi\s\d{1,2}\s[^\s]+|après deux semaines de suivi)$/);
     assert.ok((await page.textContent('#sEndQuip')).length > 20, 'une phrase pour donner envie de commencer');
     assert.equal(await page.isVisible('#heroPace'), false, 'pas de rythme sans page notée ni date de dépôt');
     assert.match(await todayVal(page), /^0 page sur /);
@@ -237,7 +237,7 @@ async function begin(page, type, way) {
     // Deux pages le premier jour ne font pas un rythme : ni date de fin, ni vélocité, avant deux semaines de suivi
     assert.equal(await page.textContent('#sEndKicker'), 'Fin, à une page par jour', 'toujours une hypothèse');
     assert.match(await page.getAttribute('#sEndDate', 'class'), /is-hypo/);
-    assert.equal(await page.textContent('#sEndIn'), 'votre date à vous s\'affichera dans 13\u00A0jours');
+    assert.match(await page.textContent('#sEndIn'), /^votre date à vous s'affichera lundi\s\d{1,2}\s[^\s]+$/, 'le jour de la réponse, pas un compte à rebours');
     assert.equal(await page.textContent('#sEndGain'), '', 'aucun gain à annoncer');
     assert.equal(await page.isVisible('#heroPace'), false);
     assert.equal(await page.locator('#pacePlot .pc-col').count(), 0, 'pas de graphique avant trois semaines de suivi');
@@ -248,18 +248,18 @@ async function begin(page, type, way) {
     // … et la suite vient avec sa réponse : les jours où l'on écrit, et combien de pages chaque jour
     await page.waitForSelector('#dueModal:not(.hidden)');
     assert.equal(await page.inputValue('#dueDate'), addDays(TODAY, 300));
-    assert.match(await page.textContent('#dueOut'), /^\s*\d+(,\d)?\spages? par jour d'écriture\s+\d+\spages à écrire, \d+\sjours d'écriture d'ici là\.\s*$/);
+    assert.match(await page.textContent('#dueOut'), /^\s*\d+(,\d)?\spages? par jour d'écriture\s+(\d+\spages à écrire, \d+\sjours d'écriture d'ici là|Ce matin, il restait \d+\spages et \d+\sjours d'écriture)\.\s*$/);
     await page.click('#dueModal .modal-actions >> text=Fermer');
     assert.equal(await page.textContent('#dbDeadline .fact-l'), 'Dépôt');
     assert.match(await page.textContent('#dbDeadline .dl-when'), /^\d{1,2}(er)?\s\S+\s\d{4}$/);
     assert.match(await page.textContent('#dbDeadline'), /dans 300\sjours/, 'compte à rebours');
     // Ce qu'il faut viser, sans reproche : la date à laquelle finir, le temps gardé pour relire, le rythme à tenir. Pas de verdict.
     assert.equal(await page.locator('#dbDeadline .dl-verdict').count(), 0, 'le premier jour, personne n\'est en retard');
-    assert.match(await page.textContent('#dbDeadline .dl-soon'), /^En retard\s\? Réponse dans 13\sjours$/, 'la question qu\'on se pose, et le jour de la réponse');
+    assert.doesNotMatch(await page.textContent('.hero'), /retard/i, 'ni promis pour plus tard');
     assert.deepEqual([await page.textContent('#sEndKicker'), await page.textContent('#sEndIn')], ['À finir pour le', 'puis 3 semaines pour relire']);
     assert.equal(await page.textContent('#paceFactLbl'), 'Rythme à tenir');
     assert.match(await page.textContent('#paceFact'), /^\d+(,\d)?\spages? par jour d'écriture$/);
-    assert.match(await page.textContent('#paceFactSub'), /^soit \d+(,\d)?\spages? par semaine$/);
+    assert.match(await page.textContent('#paceFactSub'), /^5\sjours par semaine$/);
     // L'étagère : un livre par chapitre, celui de la partie en cours porte le marque-page
     assert.equal(await page.locator('#shelfBooks .book').count(), 7);
     assert.match(await page.getAttribute('#shelfBooks .book.is-current', 'aria-label'), /Introduction/);
@@ -275,34 +275,31 @@ async function begin(page, type, way) {
   });
 
   /* ------------------------------------------------------------ */
-  await test('Pronostic : « à ce rythme, dernière page le… », vélocité, tendance, record, ce que change une page, calcul expliqué', async () => {
+  await test('Pronostic : « à ce rythme, dernière page… », un rythme qu\'on peut refaire soi-même, ce qu\'une bonne semaine change, calcul expliqué', async () => {
     const C = await import(path.join(DIR, '..', 'core.js'));
     const H = await import(path.join(DIR, '..', 'humour.js'));
-    const NB = String.fromCharCode(160);
-    const txt = async (page, sel) => (await page.textContent(sel)).split(NB).join(' ');
-    const fr = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }); };
-    const pool = moods => H.prognosisPool(moods).map(l => l.split(NB).join(' '));
-    const by = n => (n === 1 ? 'd\'un jour' : `de ${C.spanWords(n)}`);
+    const flat = t => t.replace(/[\s\u00A0\u202F]+/g, ' ').trim();
+    const pool = moods => H.prognosisPool(moods).map(flat);
     const uid = 'u_fin';
     const key = `users/${uid}/thesis/main`;
-    // Trois mois de suivi, des semaines inégales : 115 pages visées, 38 écrites
-    const mk = () => {
-      const d = Object.assign(clone(V1_DOC), { version: 2, writingDays: [1, 2, 3, 4, 5], trackedSince: addDays(TODAY, -90), deadline: addDays(TODAY, 300), marginDays: 21,
-        activity: {}, journal: {}, docFiles: {}, docIgnore: [], startDate: null });
-      for (let i = 1; i <= 90; i++) if (i % 2 && Math.floor(i / 7) % 3 !== 1) d.activity[addDays(TODAY, -i)] = 1 + (i % 3) * 0.5;
-      return d;
+    const DAY = '2026-12-16';            // un mercredi
+    // Quinze semaines de suivi, inégales. Les douze dernières, finies dimanche : trente pages, soit 2,5 par semaine. 115 pages visées, 38 écrites
+    const WEEKS = [0, 2, 4, 1, 3, 0, 5, 2, 3, 4, 0, 3, 2, 4, 3];
+    const mk = (more = {}) => Object.assign(clone(V1_DOC), { version: 2, writingDays: [1, 2, 3, 4, 5], trackedSince: '2026-08-31', deadline: '2027-10-12', dueFrom: '2026-08-31', marginDays: 21, marginSet: true, sessionsOn: false,
+      activity: Object.fromEntries(WEEKS.map((n, i) => [C.addDays('2026-09-01', 7 * i), n]).filter(x => x[1])), journal: {}, docFiles: {}, docIgnore: [], startDate: null }, more);
+    const open = async (doc, { day = DAY, ...opts } = {}) => {
+      const o = await newPage(browser, { user: { uid, email: 'fin@example.com' }, store: { [key]: doc }, ...opts });
+      await o.page.clock.install({ time: new Date(`${day}T09:00:00+01:00`) });
+      await o.page.goto(BASE);
+      await o.page.waitForSelector('.chapter-card');
+      return { ...o, read: async sel => flat(await o.page.textContent(sel)), doc: async () => { await o.page.clock.runFor(1200); return docOf(o.page, uid); } };
     };
     const totals = { total: 115, written: 38 };
-    let { ctx, page } = await newPage(browser, { user: { uid, email: 'fin@example.com' }, store: { [key]: mk() } });
-    await page.goto(BASE);
-    await page.waitForSelector('.chapter-card');
-    let fc = C.forecast(mk(), totals, TODAY);
-    assert.equal(fc.pace.basis, 'recent');
-    assert.ok(fc.pace.pages >= 12, 'assez de pages en mémoire pour chiffrer : ' + fc.pace.pages);
-    // La date, et dans combien de temps
-    assert.equal(await page.textContent('#sEndKicker'), 'Dernière page, à ce rythme');
-    assert.equal(await txt(page, '#sEndDate'), fr(fc.projectedEnd));
-    assert.equal(await txt(page, '#sEndIn'), `dans ${C.spanWords(C.diffDays(TODAY, fc.projectedEnd))}`, 'rythme établi : pas de mention « première estimation »');
+    const fc = C.forecast(mk(), totals, DAY);
+    assert.deepEqual([fc.pace.basis, fc.velocity, fc.projectedEnd, fc.status], ['recent', 2.5, '2027-07-17', 'ontrack']);
+    let { ctx, page, read, doc } = await open(mk());
+    // La date, au mois puisqu'elle est loin, dans combien de temps, et à combien près
+    assert.deepEqual([await read('#sEndKicker'), await read('#sEndDate'), await read('#sEndIn')], ['Dernière page, à ce rythme', 'juillet 2027', 'dans 7 mois, à 2 mois près']);
     assert.equal(await page.textContent('#sEndGain'), '', 'rien écrit aujourd\'hui : pas de gain affiché');
     // Un seul grand chiffre, puis trois faits de même forme. La date de fin s'y distingue par sa couleur.
     const look = sel => page.$eval(sel, e => { const s = getComputedStyle(e); return [parseFloat(s.fontSize), s.color]; });
@@ -313,29 +310,20 @@ async function begin(page, type, way) {
     assert.deepEqual(await page.$$eval('.hero-facts .fact', els => els.map(e => e.id)), ['prog', 'dbDeadline', 'heroPace']);
     // La petite phrase : celle du jour, pour cette situation
     const ctxOf = f => ({ status: f.status, basis: f.pace.basis, hasEnd: !!f.projectedEnd, paused: !!f.pause, margin: f.late ? f.slack : f.margin, tight: f.status === 'behind' && !f.late,
-      daysToEnd: C.diffDays(TODAY, f.projectedEnd), gainToday: f.gainToday, velocity: f.velocity, trend: f.trend });
-    assert.equal(await txt(page, '#sEndQuip'), H.prognosisLine(ctxOf(fc), TODAY).split(NB).join(' '));
-    assert.ok(pool(H.prognosisMoods(ctxOf(fc))).includes(await txt(page, '#sEndQuip')));
+      daysToEnd: C.diffDays(DAY, f.projectedEnd), gainToday: f.gainToday, velocity: f.velocity, trend: f.trend });
+    assert.equal(await read('#sEndQuip'), flat(H.prognosisLine(ctxOf(fc), DAY)));
+    assert.ok(pool(H.prognosisMoods(ctxOf(fc))).includes(await read('#sEndQuip')));
     // Le verdict, par rapport au dépôt
-    assert.equal(fc.status === 'ontrack' || fc.status === 'behind', true);
-    assert.ok(fc.status === 'ontrack' && fc.margin >= 7, 'on a de l\'avance : ' + fc.margin);
-    assert.equal(await txt(page, '#dbDeadline .dl-verdict'), `${C.spanWords(C.diffDays(fc.projectedEnd, addDays(TODAY, 300)))} d'avance`, 'entre les deux dates que l\'on lit');
-    assert.match((await txt(page, '#dbDeadline')).replace(/\s+/g, ' '), /^Dépôt \d+ \S+ \d{4} dans 300 jours, .+ d'avance Modifier$/);
+    assert.equal(await read('#dbDeadline'), 'Dépôt 12 oct. 2027 dans 300 jours, 3 mois d\'avance Modifier', 'entre les deux dates que l\'on lit');
     // Le rythme en une ligne : ce que j'écris, et si cela suffit. Le reste est derrière « Détail »
-    assert.match(await txt(page, '#paceFact'), /^\d+(,\d)? pages? par semaine$/);
-    assert.match(await txt(page, '#paceFactSub'), /^(\d+(,\d+)? (suffit|suffisent) pour être à l'heure|il en faut \d+(,\d+)? pour être à l'heure)$/);
+    assert.deepEqual([await read('#paceFactLbl'), await read('#paceFact'), await read('#paceFactSub')], ['Mon rythme', '2,5 pages par semaine', '1,9 suffit pour être à l\'heure']);
     assert.equal(await page.isVisible('#pacePlot'), false, 'tendance, record et semaines : repliés');
     assert.equal(await page.isVisible('#sEndQuip'), false, 'la petite phrase aussi : elle ne s\'ajoute pas aux faits');
     await page.click('#paceHowBtn');
-    // La vélocité : pages par semaine, tendance sur quatre semaines, record, rythme à tenir
-    const one = n => n.toLocaleString('fr-FR', { maximumFractionDigits: 1 });
-    assert.equal(await txt(page, '#paceNow'), `${one(fc.velocity)} p./sem.`);
-    assert.equal(await txt(page, '#paceNeed'), `${one(fc.perWeek)} p./sem.`);
-    assert.ok(fc.trend != null, 'six semaines de suivi : une tendance');
-    assert.match(await txt(page, '#paceTrend'), /^(stable|[+\u2212]\d+(,\d)?)$/);
+    // Le rythme, sa tendance sur quatre semaines, le record, et ce qu'il faut tenir
+    assert.deepEqual(await Promise.all(['#paceNow', '#paceBest', '#paceNeed'].map(read)), ['2,5 p./sem.', '5 p./sem.', '1,9 p./sem.']);
+    assert.match(await read('#paceTrend'), /^\+0,[23]$/, 'un quart de page de plus qu\'il y a quatre semaines');
     assert.match(await page.getAttribute('#paceTrend', 'aria-label'), /quatre semaines/);
-    const best = C.bestWeek(mk());
-    assert.equal(await txt(page, '#paceBest'), `${String(best.pages).replace('.', ',')} p./sem.`);
     assert.match(await page.getAttribute('#paceBest', 'title'), /meilleure semaine/);
     // Les semaines : douze barres, la semaine en cours en avant, le rythme à tenir en repère
     assert.equal(await page.locator('#pacePlot .pc-col').count(), 12);
@@ -344,106 +332,81 @@ async function begin(page, type, way) {
     assert.match(await page.getAttribute('#pacePlot .pc-plot', 'aria-label'), /^Pages par semaine : .+cette semaine .+ ; à tenir : /);
     await page.hover('#pacePlot .pc-col:nth-child(5)');
     assert.match(await page.$eval('#pacePlot .pc-col:nth-child(5)', e => getComputedStyle(e, '::after').content), /semaine du .+ p\./, 'le détail d\'une semaine au survol');
-    // Le levier : ce que ferait gagner une page aujourd'hui
-    assert.ok(fc.gainPerPage > 0);
-    assert.ok((await txt(page, '#paceLever')).endsWith(`Une page aujourd'hui, et la fin avance ${by(fc.gainPerPage)}.`), await txt(page, '#paceLever'));
-    assert.equal(await page.evaluate(() => !!document.getElementById('heroPace').closest('.hero')), true, 'sur ordinateur, la vélocité est dans le bandeau');
+    assert.equal(await read('#paceLever'), 'Encore 2,5 pages d\'ici dimanche pour une semaine dans votre moyenne ; au-delà, la date avance.');
+    assert.equal(await page.evaluate(() => !!document.getElementById('heroPace').closest('.hero')), true, 'sur ordinateur, le rythme est dans le bandeau');
+    // « Comment c'est calculé » : la règle, avec les chiffres du moment
+    assert.equal(await page.getAttribute('#paceHowBtn', 'aria-expanded'), 'true');
+    const how = await read('#paceHow');
+    assert.match(how, /Votre rythme est une moyenne : 30 pages en 12 semaines, soit 2,5 par semaine\. Il se refait chaque lundi, et une bonne semaine le relève aussitôt\./);
+    assert.match(how, /il reste 77 pages ; à 2,5 pages par semaine, cela fait 31 semaines\./);
+    assert.match(how, /C'est un pronostic, pas une promesse : comptez un tiers de marge, en plus ou en moins\. Ici, entre mai et septembre 2027\./);
+    assert.match(how, /À tenir : le rythme pour écrire la dernière page le 21 sept\. 2027 et garder 3 semaines pour relire avant le dépôt\. Ce temps se règle avec « Modifier », à côté de la date\./);
     await page.screenshot({ path: path.join(SHOTS, '50-01-pronostic.png') });
     await page.click('#paceHowBtn');
-    assert.equal(await page.isVisible('#pacePlot'), false);
+    assert.deepEqual([await page.isVisible('#pacePlot'), await page.isVisible('#paceHow'), await page.getAttribute('#paceHowBtn', 'aria-expanded')], [false, false, 'false']);
 
-    // Une page de plus : la date avance, et on le voit
-    const dateBefore = await txt(page, '#sEndDate');
+    // Une page : la semaine ne vaut pas encore les autres, la date ne bouge pas. Trois : elle avance, et on dit de combien
     await page.click('#tdPrimary');
-    await flush(page);
-    let d = await docOf(page, uid);
-    assert.equal(d.activity[TODAY], 1);
-    const fc1 = C.forecast(d, { total: 115, written: 39 }, TODAY);
-    assert.ok(fc1.projectedEnd < fc.projectedEnd, 'la fin estimée avance');
-    assert.equal(C.diffDays(fc1.projectedEnd, fc.projectedEnd), fc1.gainToday, 'du nombre de jours annoncé');
-    assert.equal(await txt(page, '#sEndDate'), fr(fc1.projectedEnd));
-    assert.notEqual(await txt(page, '#sEndDate'), dateBefore);
+    assert.deepEqual([await read('#sEndDate'), await read('#sEndIn'), await read('#sEndGain'), await read('#levelNext')], ['juillet 2027', 'dans 7 mois, à 2 mois près', '', 'il reste 76 pages']);
+    assert.match(await read('#paceLever'), /^Encore 1,5 page d'ici dimanche /);
+    await page.click('#tdPrimary');
+    await page.click('#tdPrimary');
+    const d = await doc();
+    assert.equal(d.activity[DAY], 3);
+    const f3 = C.forecast(d, { total: 115, written: 41 }, DAY);
+    assert.deepEqual([f3.projectedEnd, f3.gainToday], ['2027-07-03', C.diffDays('2027-07-03', fc.projectedEnd)], 'quatorze jours gagnés');
+    assert.deepEqual([await read('#sEndDate'), await read('#sEndIn'), await read('#sEndGain')], ['juillet 2027', 'dans 7 mois,', '2 semaines gagnées aujourd\'hui']);
     assert.match(await page.getAttribute('#sEndDate', 'class'), /bump/, 'la date sursaute');
-    const won = C.spanWords(fc1.gainToday);
-    assert.equal(await txt(page, '#sEndGain'), `${won} ${/semaines$/.test(won) ? 'gagnées' : won === '1 jour' ? 'gagné' : 'gagnés'} aujourd'hui`);
-    assert.equal(await page.isVisible('#levelNext'), false, 'ce que la journée a fait gagner prend la place de ce qui reste');
-    assert.ok((await txt(page, '#paceLever')).startsWith(`Votre page d'aujourd'hui a avancé la fin ${by(fc1.gainToday)}.`), await txt(page, '#paceLever'));
-    assert.ok(pool(H.prognosisMoods(ctxOf(fc1))).includes(await txt(page, '#sEndQuip')));
-    assert.equal(H.prognosisMoods(ctxOf(fc1))[0], 'gain', 'le jour où l\'on écrit, on fête');
-    // Annuler : tout revient
-    await page.click('.toast[data-key="quick"] .toast-act');
-    assert.equal(await txt(page, '#sEndDate'), dateBefore);
-    assert.equal(await page.textContent('#sEndGain'), '');
-    assert.ok(await page.isVisible('#levelNext'));
-
-    // « Comment c'est calculé » : la règle, avec les chiffres du moment
-    assert.equal(await page.isVisible('#paceHow'), false);
-    await page.click('#paceHowBtn');
-    assert.equal(await page.getAttribute('#paceHowBtn', 'aria-expanded'), 'true');
-    const how = await txt(page, '#paceHow');
-    assert.match(how, /une semaine vieille de (deux|trois|quatre|cinq|six|sept) mois compte moitié moins/);
-    assert.match(how, new RegExp(`il reste 77 pages ; à ${one(fc.velocity)} pages? par semaine, cela fait \\d+ semaines`));
-    assert.match(how, /C'est un pronostic, pas une promesse : comptez un tiers de marge, en plus ou en moins\. Ici, (entre .+ et .+ \d{4}|courant .+ \d{4})\./);
-    assert.match(how, /À tenir : le rythme pour écrire la dernière page le .+ et garder 3 semaines pour relire avant le dépôt\. Ce temps se règle avec « Modifier », à côté de la date\./);
-    await page.screenshot({ path: path.join(SHOTS, '50-02-pronostic-calcul.png') });
-    await page.click('#paceHowBtn');
-    assert.equal(await page.isVisible('#paceHow'), false);
-    assert.equal(await page.getAttribute('#paceHowBtn', 'aria-expanded'), 'false');
+    assert.deepEqual([await read('#levelNext'), await page.isVisible('#levelNext')], ['il reste 74 pages', true], 'ce que la journée fait gagner ne cache pas ce qui reste');
+    assert.equal(await read('#paceLever'), 'Vos 3 pages d\'aujourd\'hui ont avancé la fin de 2 semaines.');
+    assert.equal(await read('#paceFact'), '2,7 pages par semaine');
+    assert.ok(pool(H.prognosisMoods(ctxOf(f3))).includes(await read('#sEndQuip')));
+    assert.equal(H.prognosisMoods(ctxOf(f3))[0], 'gain', 'le jour où l\'on écrit, on fête');
     assert.deepEqual(page._errors, []);
     await ctx.close();
+
+    // Le lendemain, rien ne recule ; le dimanche non plus
+    for (const day of ['2026-12-17', '2026-12-20']) {
+      ({ ctx, page, read } = await open(mk({ activity: d.activity, chapters: d.chapters }), { day }));
+      assert.deepEqual([await read('#sEndDate'), await read('#paceFact'), await read('#sEndGain')], ['juillet 2027', '2,7 pages par semaine', ''], day);
+      await ctx.close();
+    }
 
     // Rédaction terminée : plus de pronostic, on fête
     const done = mk();
     done.chapters.forEach(c => { if (c.subsections.length) c.subsections.forEach(s => { s.writtenPages = s.targetPages; }); else c.writtenPages = c.targetPages; });
-    ({ ctx, page } = await newPage(browser, { user: { uid, email: 'fin@example.com' }, store: { [key]: done } }));
-    await page.goto(BASE);
-    await page.waitForSelector('.chapter-card');
-    assert.equal(await page.textContent('#sEndKicker'), 'Rédaction');
-    assert.equal(await page.textContent('#sEndDate'), 'Terminée');
-    assert.ok(pool(['done']).includes(await txt(page, '#sEndQuip')));
-    assert.equal(await txt(page, '#dbDeadline .dl-verdict'), 'place à la relecture');
+    ({ ctx, page, read } = await open(done));
+    assert.deepEqual([await read('#sEndKicker'), await read('#sEndDate'), await read('#dbDeadline .dl-verdict'), await read('#levelNext')], ['Rédaction', 'Terminée', 'place à la relecture', '']);
+    assert.ok(pool(['done']).includes(await read('#sEndQuip')));
     assert.equal(await page.isVisible('#heroPace'), false);
     await ctx.close();
 
-    // Suivi tout jeune (cinq jours) et thèse commencée il y a un an : le rythme moyen sert de point de départ, sans rien chiffrer
-    const young = Object.assign(mk(), { trackedSince: addDays(TODAY, -5), startDate: addDays(TODAY, -365), activity: { [addDays(TODAY, -2)]: 1 } });
-    ({ ctx, page } = await newPage(browser, { user: { uid, email: 'fin@example.com' }, store: { [key]: young } }));
-    await page.goto(BASE);
-    await page.waitForSelector('.chapter-card');
-    assert.equal(C.forecast(young, totals, TODAY).pace.basis, 'average');
-    assert.match(await txt(page, '#sEndIn'), /^dans .+, d'après votre rythme moyen$/);
-    assert.match(await txt(page, '#paceLever'), /Une page aujourd'hui, et l'estimation se précise\.$/);
+    // Suivi tout jeune et thèse commencée il y a un an : le rythme moyen sert de point de départ, sans rien chiffrer
+    ({ ctx, page, read } = await open(mk({ trackedSince: '2026-12-11', startDate: '2025-12-16', activity: { '2026-12-14': 1 } })));
+    assert.match(await read('#sEndIn'), /^dans \d+ mois, d'après votre rythme moyen$/);
+    assert.match(await read('#paceFactSub'), /^il en faut [\d,]+ pour être à l'heure$/, 'ce qu\'il faut, sans compter de retard');
+    assert.doesNotMatch(await read('.hero'), /retard/i);
     assert.equal(await page.locator('#pacePlot .pc-col').count(), 0, 'pas de graphique avant trois semaines');
     await page.click('#paceHowBtn');
     assert.ok(await page.isVisible('#paceNow'));
     assert.equal(await page.isVisible('#paceBest'), false, 'pas de record au bout de cinq jours');
-    assert.match(await txt(page, '#paceHow'), /Le suivi est encore jeune : en attendant, le calcul s'appuie surtout sur votre rythme moyen depuis le /);
+    assert.match(await read('#paceHow'), /Votre rythme est pour l'instant une moyenne depuis le 16 .+ 2025\. Celui de vos dernières semaines prendra le relais lundi 28 décembre\./);
     await page.click('#tdPrimary');
-    assert.equal(await txt(page, '#sEndGain'), 'la date a avancé', 'gain salué, pas chiffré');
+    assert.equal(await read('#sEndGain'), 'la date a avancé', 'gain salué, pas chiffré');
     await ctx.close();
 
     // On écrit peu (une page toutes les deux semaines) : le calcul prend du recul, et le dit
-    const sparse = Object.assign(mk(), { trackedSince: addDays(TODAY, -400), deadline: null, activity: {} });
-    for (let i = 3; i <= 400; i += 14) sparse.activity[addDays(TODAY, -i)] = 1;
-    ({ ctx, page } = await newPage(browser, { user: { uid, email: 'fin@example.com' }, store: { [key]: sparse } }));
-    await page.goto(BASE);
-    await page.waitForSelector('.chapter-card');
-    const fs0 = C.forecast(sparse, totals, TODAY);
-    assert.equal(fs0.pace.half, 224, 'mémoire longue');
-    assert.equal(await txt(page, '#sEndDate'), fr(fs0.projectedEnd));
-    assert.equal(await txt(page, '#paceNow'), `${one(fs0.velocity)} p./sem.`);
-    assert.deepEqual([await txt(page, '#paceFactLbl'), await txt(page, '#paceFactSub')], ['Mon rythme', 'en ce moment'], 'sans date de dépôt : le rythme, sans verdict');
+    ({ ctx, page, read } = await open(mk({ trackedSince: '2025-11-10', deadline: null, activity: Object.fromEntries(Array.from({ length: 28 }, (_, i) => [C.addDays('2026-12-08', -14 * i), 1])) })));
+    assert.deepEqual([await read('#sEndIn'), await read('#paceFactLbl'), await read('#paceFact'), await read('#paceFactSub')], ['dans 34 mois, à 10 mois près', 'Mon rythme', '0,5 page par semaine', 'en moyenne sur 23 semaines'], 'sans date de dépôt : le rythme, sans verdict');
     assert.equal(await page.locator('#pacePlot .pc-need').count(), 0);
     await page.click('#paceHowBtn');
     assert.equal(await page.isVisible('#paceNeed'), false, 'pas de rythme à tenir sans date de dépôt');
-    assert.match(await txt(page, '#paceHow'), /une semaine vieille de sept mois compte moitié moins.+Vous écrivez par petites touches : le calcul prend donc plus de recul/);
+    assert.match(await read('#paceHow'), /12 pages en 23 semaines, soit 0,5 par semaine\..+Vous écrivez par petites touches : le calcul remonte donc au-delà de douze semaines/);
     assert.deepEqual(page._errors, []);
     await ctx.close();
 
     // Téléphone : le bandeau reste court, « Aujourd'hui » suit, et le détail du rythme s'ouvre sur place
-    ({ ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, user: { uid, email: 'fin@example.com' }, store: { [key]: mk() } }));
-    await page.goto(BASE);
-    await page.waitForSelector('.chapter-card');
+    ({ ctx, page, read } = await open(mk(), { viewport: { width: 390, height: 844 } }));
     const pos = await page.evaluate(() => {
       const top = sel => document.querySelector(sel).getBoundingClientRect().top + scrollY;
       const date = document.getElementById('sEndDate');
@@ -456,7 +419,7 @@ async function begin(page, type, way) {
     assert.ok(pos.overflow <= 0 && pos.dateW <= 0, 'rien ne déborde : ' + JSON.stringify(pos));
     await page.click('#paceHowBtn');
     assert.ok(await page.isVisible('#paceHow') && await page.isVisible('#pacePlot'));
-    assert.equal(await txt(page, '#paceHowBtn'), 'Masquer');
+    assert.equal(await read('#paceHowBtn'), 'Masquer');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 0);
     await page.screenshot({ path: path.join(SHOTS, '50-03-pronostic-mobile.png') });
     assert.deepEqual(page._errors, []);
@@ -1957,7 +1920,7 @@ async function begin(page, type, way) {
     await page.click('#logJokerBtn');
     await page.waitForSelector('#logModal.hidden', { state: 'attached' });
     assert.match((await toasts(page)).join('|'), /Joker posé/);
-    assert.match(await said(page, 'tdSub'), /^Joker posé/);
+    assert.deepEqual([await todayVal(page), await said(page, 'tdSub'), await page.isVisible('#tdMeter')], ['Joker posé', 'Journée off assumée, la série est préservée.', false], 'rien n\'est demandé, rien ne se compte');
     assert.equal(await page.textContent('#tdStreak'), '2', 'le joker ne prolonge pas la série, il la garde');
     await openAgenda(page);
     assert.match(await page.textContent('#agDay'), /Joker/);
@@ -1979,7 +1942,7 @@ async function begin(page, type, way) {
       journal: { [addDays(TODAY, -3)]: [{ p: 0, s: '~terrain', n: 'Archives', m: 0, t: '10:00' }], [TODAY]: [{ p: 0, s: '~joker', n: '', m: 0, t: '09:00' }] } }) } }));
     await page.goto(BASE);
     await page.waitForSelector('.chapter-card');
-    assert.match(await said(page, 'tdSub'), /^Joker posé/);
+    assert.deepEqual([await todayVal(page), await said(page, 'tdSub'), await page.isVisible('#tdMeter')], ['Joker posé', 'Journée off assumée, la série est préservée.', false], 'rien n\'est demandé, rien ne se compte');
     await openAgenda(page, addDays(TODAY, -3));
     assert.match(await page.textContent('#agNotes'), /Terrain\s*Archives/);
     assert.match(await page.textContent('#agDay'), /Terrain\s*Archives/);
@@ -2012,10 +1975,10 @@ async function begin(page, type, way) {
     assert.equal(await said(page, 'agPauseSaid'), 'Rien n\'est attendu ces jours-là, et votre série est gardée.', 'des dates à l\'envers n\'annoncent aucun effet');
     // Ce que la pause demande aux autres jours se lit avant de l'ajouter, et se redit une fois ajoutée : les mêmes nombres
     await page.fill('#agPauseTo', addDays(TODAY, 59));
-    const cost = /il faudra (.+) au lieu de (\d+(?:,\d)?)\.$/.exec(await said(page, 'agPauseSaid'));
+    const cost = /^Rien n'est attendu ces jours-là, et votre série est gardée\. Les autres jours, il faudra (.+ au lieu d.+\.)$/.exec(await said(page, 'agPauseSaid'));
     assert.ok(cost, await said(page, 'agPauseSaid'));
     await page.click('#agTools .ag-form button[type="submit"]');
-    assert.ok((await toasts(page)).some(x => x.replace(/[\u00A0\u202F]/g, ' ').includes(`Pause ajoutée. Il faut désormais ${cost[1]} par jour d'écriture au lieu de ${cost[2]}.`)), (await toasts(page)).join('|'));
+    assert.ok((await toasts(page)).some(x => x.replace(/[\u00A0\u202F]/g, ' ').includes(`Pause ajoutée. Il faut ${cost[1]}`)), (await toasts(page)).join('|'));
     assert.match(await page.textContent('#agDay'), /Colloque\s*du .+ au .+/);
     assert.match(await page.getAttribute(cell(TODAY), 'class'), /\bpause\b/, 'la pause se voit dans le mois');
     await backHome(page);
@@ -4693,7 +4656,7 @@ async function begin(page, type, way) {
     assert.equal(d.deadline, `${year}-09-30`, 'le calcul va jusqu\'à la fin du mois visé');
     assert.equal(d.deadlineMonth, true);
     assert.deepEqual([await said(page, 'sEndKicker'), await plain(page, '#dbDeadline .fact-l'), await plain(page, '#dbDeadline .dl-when')], ['Dernière page, à ce rythme', 'Dépôt visé', `septembre ${year}`], 'le mois, pas un jour');
-    assert.match(await plain(page, '#dbDeadline .dl-verdict'), /d'avance$|de retard$|^dans les temps$|^à temps, /);
+    assert.match(await plain(page, '#dbDeadline'), new RegExp(`^Dépôt visé septembre ${year} dans \\d+ jours(, (.+ d'avance|dans les temps|à temps, .+))? Modifier$`), 'à l\'heure, on le dit ; sinon, rien de plus');
     assert.ok(await page.locator('.due-chip:not(:empty)').count() >= 3, 'les échéances des chapitres suivent');
     // La fenêtre se rouvre sur le mois ; l'agenda parle de période
     await openDue(page);
@@ -10178,7 +10141,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
   });
 
   await test('Défi du jour : « Changer les jours » avant d\'avoir dit oui garde la durée touchée', async () => {
-    const { ctx, page, text } = await dfOpen(browser, 'u_dfjours', { plan: dfPlan({ sessionsOn: false }) });
+    const { ctx, page, text } = await dfOpen(browser, 'u_dfjours', { plan: dfPlan({ sessionsOn: false, deadline: '2027-03-31' }) });
     await page.click('.side-views [data-view="agenda"]');
     await page.waitForSelector('#viewAgenda:not(.hidden) .df-invite');
     await page.click('#dfHero >> text=10 min');
@@ -10190,7 +10153,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     // Un jour de plus allège les autres : c'est dit sous les jours, et cela s'efface quand on y revient
     assert.equal(await page.locator('#dfSet .form-hint[role="status"]').count(), 0);
     await page.click('#dfSet .day-chip[title="samedi"]');
-    assert.match(await text('#dfSet .form-hint[role="status"]'), /^Pour finir à temps : (une demi-page|\d+(,\d)? pages?) par jour d'écriture au lieu de \d+(,\d)?\.$/);
+    assert.match(await text('#dfSet .form-hint[role="status"]'), /^Il faut (une demi-page|\d+(,\d)? pages?) (par jour d'écriture|\d jours sur \d) au lieu d.+\.$/);
     await page.click('#dfSet .day-chip[title="samedi"]');
     assert.equal(await page.locator('#dfSet .form-hint[role="status"]').count(), 0);
     await page.click('#dfSet .day-chip[title="samedi"]');
@@ -12484,7 +12447,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual([await said(m.page, 'sEndKicker'), await said(m.page, 'sEndIn')], ['À finir pour le', 'puis 2 semaines pour relire']);
     assert.equal(await said(m.page, 'paceFactLbl'), 'Rythme à tenir');
     assert.doesNotMatch(await plain(m.page, '.hero'), /de retard|d'avance/);
-    assert.equal(await plain(m.page, '#dbDeadline .dl-soon'), 'En retard ? Réponse dans 9 jours');
+    // Quand le Journal en saura plus : un jour précis, dans le détail
+    await m.page.click('#paceHowBtn');
+    const C0 = C.forecast(shelfPlan([2, 0, 0], { trackedSince: addDays(TODAY, -4), activity: every(4, 1, 0.5) }), { total: 120, written: 2 }, TODAY).pace;
+    assert.equal(C.weekday(C0.ready), 1);
+    assert.match(await plain(m.page, '#paceHow'), new RegExp(`^.*Votre propre rythme s'affichera ${C.frDate(C0.ready, { weekday: 'long', day: 'numeric', month: 'long' })}\\.`));
+    await m.page.click('#paceHowBtn');
     // Le bouton du jour ne bouge pas sous le doigt quand une phrase apparaît
     const top = () => m.page.$eval('#tdPrimary', e => Math.round(e.getBoundingClientRect().top + scrollY));
     const [before, at] = [await said(m.page, 'tdSub'), await top()];
@@ -12507,19 +12475,20 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.match((await m.page.textContent('#dueEnd')).replace(/\s+/g, ' '), /, puis 4 jours pour relire\.$/);
     await m.ctx.close();
 
-    // Cinq semaines de suivi : le verdict est l'écart entre la dernière page et la date du rendu, les deux dates à l'écran
+    // Cinq semaines de suivi : à l'heure, on dit de combien. Sinon les deux dates se lisent côte à côte, et le rythme dit ce qu'il faut : aucun retard n'est compté
     const steady = { trackedSince: addDays(TODAY, -35), dueFrom: addDays(TODAY, -35), activity: every(35, 1, 1) };
     const gap = async doc => {
       const w = await open(doc);
       const f = C.forecast(doc, { total: 120, written: written(doc) }, TODAY);
-      const out = [await plain(w.page, '#dbDeadline'), f];
+      const out = [await plain(w.page, '#dbDeadline'), f, await plain(w.page, '#paceFactSub')];
       assert.deepEqual(w.page._errors, []);
       await w.ctx.close();
       return out;
     };
-    let [line, f] = await gap(shelfPlan([10, 25, 0], { ...steady, deadline: addDays(TODAY, 50) }));
-    assert.ok(f.projectedEnd > addDays(TODAY, 50));
-    assert.ok(line.includes(`${C.spanWords(C.diffDays(addDays(TODAY, 50), f.projectedEnd))} de retard`), line);
+    let [line, f, sub] = await gap(shelfPlan([10, 25, 0], { ...steady, deadline: addDays(TODAY, 50) }));
+    assert.ok(f.projectedEnd > addDays(TODAY, 50) && f.late);
+    assert.match(line, /^Rendu .+ dans 50 jours Modifier$/);
+    assert.match(sub, /^il en faut \d+(,\d)? pour être à l'heure$/);
     [line, f] = await gap(shelfPlan([10, 25, 0], { ...steady, deadline: addDays(TODAY, 300) }));
     assert.ok(line.includes(`${C.spanWords(C.diffDays(f.projectedEnd, addDays(TODAY, 300)))} d'avance`), line);
     // La dernière page tombe avant la date, mais le temps de relire est entamé : à temps, tout juste
@@ -12546,7 +12515,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     // Le tableau de bord n'en dit rien : c'est dans la fenêtre de la date que cela se propose
     assert.doesNotMatch(await plain(page, '#viewThese'), /options/);
     await openDue(page);
-    assert.match(await plain(page, '#dueOut'), new RegExp(`Vous écrivez ${week(ways.real)} en ce moment\\. Voir mes options$`));
+    assert.match(await plain(page, '#dueOut'), new RegExp(`Vous écrivez ${week(ways.real)} en moyenne\\. Voir mes options$`));
     // On y change quelque chose : la fenêtre répond à ce changement, et ne propose plus rien d'autre
     await page.selectOption('#dueMargin', '0');
     assert.doesNotMatch(await plain(page, '#dueOut'), /options/);
@@ -12554,7 +12523,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     // Trois façons, la même mesure partout ; ne rien changer ne change rien
     await options();
     assert.equal(await said(page, 'waysTitle'), 'Comment y arriver');
-    assert.equal(await said(page, 'waysSub'), `Vous écrivez ${week(ways.real)} en ce moment.`);
+    assert.equal(await said(page, 'waysSub'), `Vous écrivez ${week(ways.real)} en moyenne.`);
     assert.deepEqual(await page.$$eval('#waysList .ob-path', els => els.map(e => [...e.children].map(x => x.textContent.replace(/[\u00A0\u202F]/g, ' ')))), [
       [`Garder le ${C.sayDate(doc.deadline, TODAY)}`, week(ways.keep.perWeek)],
       [`Finir en ${C.sayDate(ways.later.deadline, TODAY, true)}`, week(ways.later.perWeek)],

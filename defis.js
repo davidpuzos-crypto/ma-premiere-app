@@ -14,7 +14,7 @@
    l'état, l'enregistre et redessine ce qui en dépend (voir « ctx »).
 ============================================================ */
 import { todayKey, parseDay, addDays, frDate, slotOf, sessionOn, pauseOn, jokerOn, likelyHour, clamp, SESSION_MIN, SESSION_MAX } from './core.js';
-import { WEEK, WD_NAMES, WD_LETTERS, fillBlock, fmtDuration, fmtHour, sayDays, sayPart, sayWhen, sessionGroups, setSlots, setWritingDays, placeExtras, slotInputs } from './agenda.js';
+import { WEEK, WD_NAMES, WD_LETTERS, fillBlock, fmtDuration, fmtHour, sayDays, sayWhen, sessionGroups, setSlots, setWritingDays, placeExtras, slotInputs } from './agenda.js';
 import { timeFit, timeTotal } from './live.js';
 import {
   DAILY_CHOICES, WORK_CHOICES, REST_CHOICES, MILESTONES, cleanChrono, clockOf, secondsOn, settled, goalOf, wakeUp, weekOf,
@@ -43,15 +43,15 @@ const said = secs => (secs < 60 ? (secs > 0 ? 'moins d\'une minute' : `0${NB}min
  *   joker(jour)                      pose un joker, aujourd'hui ou ce jour-là ; canJoker() ; lost() : le jour manqué qu'il rattraperait, ou null
  *   share                            { can(), go(texte) }
  *   room                             le salon où l'on écrit à plusieurs : { open(), leave(), showing(), ended({ room, secs, won, undo }) }
- *   pace()                           les pages à écrire par jour d'écriture (0 : aucune à viser)
+ *   pace()                           ce que la date demande ; shift(avant, après) : la phrase qui dit ce qui change, ou ''
  *   exportDays()                     ouvre l'envoi vers Google Agenda ou le téléphone ; sent() : ses séances y sont-elles déjà ? (une phrase, ou '')
  *   title(texte)                     le titre de l'onglet ('' : celui d'origine)
  *   line()                           la ligne du tableau de bord est à redessiner
  *   confetti(n), get(clé), set(clé, valeur)
- *   ui                               esc, fmt1, typo, icon, toast, openModal, closeModal
+ *   ui                               esc, typo, icon, toast, openModal, closeModal
  */
 export function createDefis(ctx) {
-  const { esc, fmt1, typo, icon, toast, openModal, closeModal } = ctx.ui;
+  const { esc, typo, icon, toast, openModal, closeModal } = ctx.ui;
   const $ = id => document.getElementById(id);
   const st = () => ctx.state();
   let timer = 0;
@@ -752,10 +752,7 @@ export function createDefis(ctx) {
   /* ---------- Régler mon défi ---------- */
 
   /** Des jours en plus ou en moins changent ce que chacun demande : dit aussitôt, là où on les coche. */
-  function shift() {
-    const now = ctx.pace();
-    return paceWas > 0 && now > 0 && fmt1(paceWas) !== fmt1(now) ? `Pour finir à temps : ${sayPart(now)} par jour d'écriture au lieu de ${fmt1(paceWas)}.` : '';
-  }
+  const shift = () => (paceWas && paceWas.perDay > 0 ? ctx.shift(paceWas, ctx.pace()) : '');
 
   function settingsHTML() {
     const s = st();

@@ -726,10 +726,11 @@ export const DAY_LINES = {
     milieu: ["Le milieu vient de raccourcir.", "C'est avec des jours comme celui-ci qu'on en sort."],
     fin: ["Il reste moins qu'hier. C'est tout l'intérêt.", "La fin vient de se rapprocher."],
   },
+  // Sous « Jour de repos »
   rest: [
-    "Jour de repos. {The} aussi a droit à sa pause.",
-    "Jour de repos. Rien à faire ici, et c'est très bien comme ça.",
-    "Pas d'écriture prévue aujourd'hui. Les idées, elles, continuent toutes seules.",
+    "{The} aussi a droit à sa pause.",
+    "Rien à faire ici, et c'est très bien comme ça.",
+    "Les idées, elles, continuent toutes seules.",
   ],
   // Rien d'écrit encore : de quoi oser
   depart: [
@@ -743,16 +744,17 @@ export const DAY_LINES = {
     "Place à la relecture. Commencez par la partie que vous aimez le moins.",
     "Place à la relecture. À voix haute, les phrases trop longues se dénoncent toutes seules.",
   ],
+  // Trois jours d'écriture sans une page, puis au bout de deux semaines : on tend la main, sans reproche ni plaisanterie
   gone: [
-    "Dernière page notée il y a {n} jours. Le document ne dit rien, mais il n'en pense pas moins.",
-    "Dernière page notée il y a {n} jours. Dix minutes aujourd'hui, et on n'en parle plus.",
+    "Dernière page notée il y a {n} jours. Dix minutes aujourd'hui, et c'est reparti.",
+    "Dernière page notée il y a {n} jours. Une phrase suffit pour reprendre le fil.",
   ],
   long: [
-    "Dernière page notée il y a {n} jours. On ne juge pas. On note, c'est tout.",
     "Dernière page notée il y a {n} jours. Rien n'est perdu : tout est encore là.",
+    "Dernière page notée il y a {n} jours. On reprend où l'on s'était arrêté, même par trois lignes.",
   ],
   streak: [
-    "{n} jours de suite. Ce serait dommage de s'arrêter un {wd}.",
+    "{n} jours de suite. Le prochain n'a besoin que d'une phrase.",
     "{n} jours de suite. Le document commence à vous attendre.",
   ],
 };
@@ -821,8 +823,8 @@ export const STREAKS = {
 };
 
 /* ============================================================
-   LE PRONOSTIC — la petite phrase qui commente la date de fin estimée (en avance, en retard, en hausse…)
-   sans jamais faire la morale : une date, ça se rattrape. 110 signes au plus.
+   LE PRONOSTIC — la petite phrase qui commente la date de fin estimée (en avance, plus loin que prévu, en hausse…)
+   sans jamais faire la morale ni parler de retard : une date, ça se rattrape. 110 signes au plus.
 ============================================================ */
 export const PROGNOSIS = {
   tous: {
@@ -845,7 +847,7 @@ export const PROGNOSIS = {
     ],
     overdue: ["La date prévue est passée. Une date, ça se déplace ; un texte, ça s'écrit toujours page par page."],
     gain: [
-      "Aujourd'hui, la fin s'est rapprochée. Elle fait ça à chaque page.",
+      "Aujourd'hui, la fin s'est rapprochée. Elle fait ça à chaque bonne semaine.",
       "Journée productive : le calendrier vient de perdre une manche.",
       "C'est noté, et la date a bougé. Dans le bon sens, pour une fois qu'une date fait ça.",
     ],
@@ -867,17 +869,17 @@ export const PROGNOSIS = {
       "À l'heure, mais à bout de souffle. Un peu plus chaque semaine, et la relecture respire.",
     ],
     behind_small: [
-      "Quelques jours de retard : à l'échelle d'un texte long, une virgule.",
-      "Un retard de cet ordre se rattrape en deux bonnes semaines. Vous en avez déjà eu.",
+      "À quelques jours près, vous y êtes. À l'échelle d'un texte long, une virgule.",
+      "Deux bonnes semaines, et la date repasse du bon côté. Vous en avez déjà eu.",
       "Presque dans les temps. Il manque un dimanche pluvieux bien employé.",
     ],
     behind: [
-      "En retard sur le papier. Bonne nouvelle : le papier, c'est vous qui l'écrivez.",
-      "Le calendrier râle un peu. Une page aujourd'hui lui clouerait le bec.",
-      "Du retard, oui. Mais une date qui avance à chaque page, ça se négocie.",
+      "Un peu loin, sur le papier. Bonne nouvelle : le papier, c'est vous qui l'écrivez.",
+      "Le calendrier râle un peu. Une bonne semaine lui clouerait le bec.",
+      "Une date, ça se négocie : celle-ci avance dès qu'une semaine est meilleure que les autres.",
     ],
     behind_far: [
-      "La date paraît loin ? Elle se rapproche dès que vous écrivez une page. Vraiment : essayez.",
+      "La date paraît loin ? Quelques bonnes semaines la rapprochent de plusieurs mois. Vraiment : essayez.",
       "C'est loin, mais c'est une date. Hier encore, c'était « un jour ».",
     ],
     free: [
@@ -886,7 +888,7 @@ export const PROGNOSIS = {
     ],
     far: [
       "C'est loin. Mais une date lointaine vaut mieux qu'un « bientôt ».",
-      "Rendez-vous lointain, mais ferme. Et il avance à chaque page.",
+      "Rendez-vous lointain, mais ferme. Et il avance à chaque bonne semaine.",
     ],
     faster: [
       "Vous accélérez. Le document commence à s'inquiéter.",
@@ -919,7 +921,7 @@ export const PROGNOSIS = {
       "Dans les temps. Votre direction va croire à une erreur de calcul.",
       "En avance sur le calendrier. Savourez : c'est la phrase la plus rare du doctorat.",
     ],
-    behind_small: ["Quelques jours de retard : à l'échelle d'une thèse, une note de bas de page."],
+    behind_small: ["À quelques jours près, vous y êtes. À l'échelle d'une thèse, une note de bas de page."],
     behind_far: ["À ce rythme, le jury aura le temps de changer de coiffure. À vous de le surprendre."],
     free: [
       "Une date de fin : vous avez enfin une réponse à « alors, cette thèse ? ».",
@@ -932,8 +934,8 @@ export const PROGNOSIS = {
     soon: ["Dernière ligne droite. Repérez déjà où faire imprimer, tout le monde y va le même jour."],
     ahead_big: ["De l'avance sur un mémoire. Ne le dites pas à votre promo, ça ferait des envieux."],
     ahead: ["Dans les temps. Votre direction va croire à une erreur de calcul."],
-    behind_small: ["Quelques jours de retard : à l'échelle d'un mémoire, une note de bas de page."],
-    behind: ["Un peu de retard. Comme toute la promo, si l'on en croit la promo."],
+    behind_small: ["À quelques jours près, vous y êtes. À l'échelle d'un mémoire, une note de bas de page."],
+    behind: ["La date glisse un peu. Comme pour toute la promo, si l'on en croit la promo."],
     free: ["Une date de fin : vous avez enfin une réponse à « tu le rends quand ? »."],
   },
   rapport: {
@@ -942,7 +944,7 @@ export const PROGNOSIS = {
     soon: ["Dernière ligne droite. Vérifiez l'encre de l'imprimante, on ne sait jamais."],
     ahead_big: ["Cette avance, vous pouvez la mettre dans le bilan personnel, à « autonomie »."],
     ahead: ["Dans les temps. Une compétence de plus à noter : « sait tenir un délai »."],
-    behind_small: ["Quelques jours de retard. À l'échelle d'un rapport, un bon week-end."],
+    behind_small: ["À quelques jours près, vous y êtes. À l'échelle d'un rapport, un bon week-end."],
     free: ["Une date de fin : vous pouvez enfin promettre un brouillon pour vendredi."],
   },
   livre: {
@@ -951,7 +953,7 @@ export const PROGNOSIS = {
     soon: ["Le point final approche. Dites doucement au revoir à tout le monde."],
     ahead_big: ["De l'avance. Vous pourrez la dépenser en réécritures, elles sont gourmandes."],
     ahead: ["Dans les temps. Vos personnages sont étonnamment ponctuels."],
-    behind_small: ["Quelques jours de retard : le temps d'une scène qui s'étire."],
+    behind_small: ["À quelques jours près, vous y êtes : le temps d'une scène qui s'étire."],
     free: ["Une date de fin : de quoi répondre à « il sort quand, ton livre ? ». Enfin, presque."],
     slower: ["Le rythme baisse. Vos personnages en profitent pour réfléchir."],
   },
@@ -960,7 +962,7 @@ export const PROGNOSIS = {
     gain: ["Des pages aujourd'hui. Le projet est de moins en moins « un projet »."],
     soon: ["Dernière ligne droite. Pensez déjà à la première personne qui lira."],
     ahead: ["Dans les temps, et personne ne vous y obligeait. Chapeau."],
-    behind_small: ["Quelques jours de retard. Votre texte ne l'a même pas remarqué."],
+    behind_small: ["À quelques jours près, vous y êtes. Votre texte n'a rien remarqué."],
     free: ["Une date de fin. Le projet vient de devenir sérieux."],
   },
 };

@@ -69,7 +69,7 @@ import * as FS from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestor
 import {
   dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, weekday, mondayOf, frDate,
   nthWritingDay, pagesOn, hasNotes, streak,
-  forecast, PACE_DAYS, percent, weeklyPages, bestWeek, spanWords, schedule, writeOrder, normalizeTitle, normalizeFull, isSidePart, titleScore, clamp, distribute,
+  forecast, lately, NEAR_END, END_MARGIN, percent, weeklyPages, bestWeek, spanWords, schedule, writeOrder, normalizeTitle, normalizeFull, isSidePart, titleScore, clamp, distribute,
   parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, jokerOn, jokersInWeek, entryKind, kindTag, isPauseKind,
   isActiveDay, writtenOn, writingSeconds, ACTIVE_SECONDS, dayExpected, plusDays, rescue, elsewhereOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates, cleanDays, cleanSent, worksOn, SESSION_MIN, SESSION_MAX,
 } from './core.js';
@@ -1537,7 +1537,6 @@ function esc(str) {
 }
 
 const NF1 = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 });
-const NF2 = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const NF0 = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 });
 function fmt1(n) { return NF1.format(Math.round((Number(n) || 0) * 10) / 10); }
 function fmtInt(n) { return NF0.format(Math.round(Number(n) || 0)); }
@@ -1776,7 +1775,7 @@ function noteMoment(fc, today) {
   const stage = stageOf(fc.written, fc.total);
   const busy = stage !== 'relecture';
   const left = state.deadline && busy ? diffDays(today, state.deadline) : -1;
-  setMoment({ stage, back: busy && fc.written > 0 && idleDays(today) >= 7, soon: left >= 0 && left <= 21, hard: (fc.status === 'behind' && fc.late) || fc.status === 'overdue' });
+  setMoment({ stage, back: busy && fc.written > 0 && idleDays(today) >= 7 && missedDays(today) >= 2, soon: left >= 0 && left <= 21, hard: (fc.status === 'behind' && fc.late) || fc.status === 'overdue' });
   renderFootnote();
 }
 /** Tout ce qui était prévu est écrit : le Journal ne demande plus de pages, il propose de relire. */
@@ -1865,30 +1864,40 @@ const writtenWords = n => `${fmt1(n)} ${writtenLabel(n)}`;
 /* Tant que le rythme repose sur peu de pages (suivi de moins de quatre semaines, ou moins d'une douzaine de pages
    en mémoire), une seule page déplace la date de plusieurs mois : on l'affiche, mais on ne chiffre pas encore ce
    que « rapporte » une page. */
-const steadyPace = p => p.tracked >= 28 && p.pages >= 12;
+const steadyPace = p => p.basis === 'recent' && p.tracked >= 28 && p.pages >= 12;
 
-/** Quand le rythme de la personne remplacera l'hypothèse : « dans 13 jours », « après quelques pages de plus ». */
+/** Le jour où le rythme de la personne remplacera l'hypothèse : « lundi 11 janvier », ou « dès vos premières pages ». */
 function ownPaceWhen(p) {
-  const left = PACE_DAYS - p.tracked;
-  return !state.trackedSince ? 'après deux semaines de suivi' : left > 0 ? inWords(left).replace(/(\d) /, '$1\u00A0') : 'après quelques pages de plus';
+  if (!state.trackedSince) return 'après deux semaines de suivi';
+  if (!p.ready) return 'dès vos premières pages';
+  return p.ready === addDays(todayKey(), 1) ? 'demain' : frDate(p.ready, { weekday: 'long', day: 'numeric', month: 'long' });
 }
+
+/** Une fin estimée, aussi précise qu'elle peut l'être : le jour quand elle est proche, le mois au-delà. */
+const endWords = (day, today) => (diffDays(today, day) < NEAR_END ? fmtDateShort(day) : fmtMonthYear(day));
 
 /** Ce qu'il faut tenir, ramené à la journée : « 1,2 page par jour d'écriture », « une demi-page 3 jours sur 5 ». */
 function perDayWords(fc) {
   return dayPace(fc.perWritingDay || 0, fc.perWeek, state.writingDays.length, fmt1).join(' ');
 }
 
+/** Ce que la date demande aujourd'hui, ou avec d'autres pauses : { perDay, perWeek, days }. */
+function paceAsked(pauses = state.pauses) {
+  const fc = forecast({ ...state, pauses }, totals(), todayKey());
+  return { perDay: fc.perWritingDay || 0, perWeek: fc.perWeek || 0, days: state.writingDays.length };
+}
+/** « Il faut 1,2 page par jour d'écriture au lieu de 1. », ou '' : la même phrase après une pause, un jour de plus ou un plan plus long. */
+const shiftWords = (was, now, how) => paceShift(was, now, state.writingDays.length, fmt1, how);
+
 /**
- * En retard ou pas ? { cls, text }, ou null tant qu'on ne peut pas le dire. On compare à l'échéance affichée juste à côté,
- * et l'on dit à part ce qui reste pour relire.
+ * À l'heure ? { cls, text }, ou null quand il n'y a rien à en dire. Un retard ne se compte pas : les deux dates sont côte à côte,
+ * et la ligne du rythme dit ce qu'il faut pour les faire se rejoindre. On dit à part ce qui reste pour relire.
  */
 function verdictOf(fc) {
   if (fc.status === 'done') return { cls: 'ok', text: 'place à la relecture' };
   if (fc.status === 'overdue') return { cls: 'late', text: state.deadlineMonth ? 'mois passé : à ajuster' : 'date passée : à ajuster' };
   if (fc.status === 'ontrack') return { cls: 'ok', text: fc.margin >= 7 ? `${spanWords(fc.slack)} d'avance` : 'dans les temps' };
-  if (fc.status === 'behind') {
-    return { cls: 'warn', text: fc.late ? `${spanWords(-fc.slack)} de retard` : fc.slack >= 7 ? `à temps, avec ${spanWords(fc.slack)} pour relire` : 'à temps, mais tout juste' };
-  }
+  if (fc.status === 'behind' && !fc.late) return { cls: 'warn', text: fc.slack >= 7 ? `à temps, avec ${spanWords(fc.slack)} pour relire` : 'à temps, mais tout juste' };
   return null;
 }
 
@@ -1908,8 +1917,9 @@ function renderPrognosis(fc) {
     date = 'Terminée';
     sub = 'la dernière page est écrite';
   } else if (fc.projectedEnd) {
-    date = fmtDateShort(fc.projectedEnd);
-    sub = inWords(daysToEnd) + (p.basis === 'average' ? ', d\'après votre rythme moyen' : '');
+    date = endWords(fc.projectedEnd, today);
+    // Le jour où les pages l'ont fait avancer, c'est ce gain qui suit ; sinon la marge, d'autant plus large que la date est loin
+    sub = inWords(daysToEnd) + (fc.gainToday > 0 ? ',' : p.basis === 'average' ? ', d\'après votre rythme moyen' : daysToEnd >= NEAR_END ? `, à ${spanWords(daysToEnd * END_MARGIN)} près` : '');
   } else if (fc.total > 0 && fc.daysLeft > 0) {
     // Pas encore assez de recul pour parler du rythme de la personne : ce qu'il faut viser, et ce qu'on garde pour relire
     hypo = true;
@@ -1921,7 +1931,7 @@ function renderPrognosis(fc) {
     hypo = true;
     kicker = 'Fin, à une page par jour';
     date = fmtDateShort(nthWritingDay(today, Math.max(1, Math.ceil(fc.remaining)), state.writingDays, state.pauses, plusDays(state)));
-    sub = `votre date à vous s'affichera ${ownPaceWhen(p)}`;
+    sub = `votre date à vous s'affichera ${fc.velocity > 0 ? 'après quelques bonnes semaines' : ownPaceWhen(p)}`;     // un rythme, mais plus de dix ans devant soi : ce n'est pas une date
   }
   setText('sEndKicker', kicker);
   dateEl.textContent = date;
@@ -1932,7 +1942,7 @@ function renderPrognosis(fc) {
   const gained = !done && fc.gainToday > 0;
   const gain = document.getElementById('sEndGain');
   if (gain) {
-    gain.innerHTML = !gained ? '' : steadyPace(p) ? `${esc(typo(gainedWords(fc.gainToday)))}<span class="gain-day"> aujourd'hui</span>` : 'la date a avancé';
+    gain.textContent = !gained ? '' : steadyPace(p) ? typo(`${gainedWords(fc.gainToday)} aujourd'hui`) : 'la date a avancé';
     gain.title = gained ? 'Ce que vos pages d\'aujourd\'hui ont fait gagner sur la date de fin' : '';
   }
   setText('sEndQuip', fc.total > 0 ? prognosisLine({
@@ -1965,11 +1975,8 @@ function renderVelocity(fc) {
   box.classList.toggle('hidden', empty);
   if (empty) { setText('paceNow', '—'); setText('paceNeed', '—'); togglePaceHow(false); return; }
 
-  // Deux rythmes proches mais différents ne doivent pas s'afficher pareil
-  const close = v > 0 && need > 0 && fmtPace(v) === fmtPace(need) && Math.abs(v - need) >= 0.005;
-  const show = n => (close ? NF2.format(n) : fmtPace(n));
-  renderPaceFact(fc, show);
-  setText('paceNow', v > 0 ? `${show(v)}\u00A0p./sem.` : '—');
+  renderPaceFact(fc);
+  setText('paceNow', v > 0 ? `${fmtPace(v)}\u00A0p./sem.` : '—');
   const tr = document.getElementById('paceTrend');
   if (tr) {
     const t = fc.trend;
@@ -1981,7 +1988,7 @@ function renderVelocity(fc) {
     if (dir) tr.setAttribute('aria-label', dir === 'flat' ? 'stable depuis quatre semaines' : `${t > 0 ? 'en hausse' : 'en baisse'} de ${fmt1(Math.abs(t))} page par semaine en quatre semaines`);
     else tr.removeAttribute('aria-label');
   }
-  setText('paceNeed', need > 0 ? `${show(need)}\u00A0p./sem.` : '—');
+  setText('paceNeed', need > 0 ? `${fmtPace(need)}\u00A0p./sem.` : '—');
   const needEl = document.getElementById('paceNeed');
   if (needEl) needEl.parentElement.classList.toggle('hidden', !(need > 0));
   // Le record : la meilleure semaine, une fois qu'il y en a quelques-unes à comparer
@@ -2020,37 +2027,42 @@ function renderVelocity(fc) {
       const m = Math.max(0.1, Math.round(fc.missing * 10) / 10);
       bits.push(`Il manque <b>${fmt1(m)}\u00A0${pageWord(m)} par semaine</b> pour ${fc.late ? 'arriver à l\'heure' : 'avoir le temps de relire'}.`);
     } else if (fc.status === 'nopace') {
-      bits.push(`Pour ${W().dl.inf} à temps : <b>${perDayWords(fc)}</b>, soit ${fmt1(need)}\u00A0${pageWord(need)} par semaine.`);
+      bits.push(`Pour ${W().dl.inf} à temps : <b>${perDayWords(fc)}</b>.`);
     }
     if (!(fc.gainToday > 0) && fc.projectedEnd) {
-      if (!steady) bits.push('Une page aujourd\'hui, et l\'estimation se précise.');
-      else if (fc.gainPerPage > 0) bits.push(`Une page aujourd'hui, et la fin avance <b>${byWords(fc.gainPerPage)}</b>.`);
+      // La date avance dès que la semaine dépasse le rythme : jusque-là, on dit ce qu'il manque pour le tenir
+      if (fc.toKeep >= 0.05) bits.push(`Encore <b>${fmt1(fc.toKeep)}\u00A0${pageWord(fc.toKeep)} ${weekday(today) === 0 ? 'aujourd\'hui' : 'd\'ici dimanche'}</b> pour une semaine dans votre moyenne ; au-delà, la date avance.`);
+      else if (steady && fc.gainPerPage > 0) bits.push(`Une page aujourd'hui, et la fin avance <b>${byWords(fc.gainPerPage)}</b>.`);
     }
   }
   setHTML('paceLever', typo(bits.join(' ')));
   setHTML('paceHowTxt', paceHowHTML(fc));
 }
 
-/** Le rythme en une ligne : ce que j'écris par semaine, et si cela suffit. */
-function renderPaceFact(fc, show) {
+/** Le rythme en une ligne : ce que j'écris par semaine, et ce qu'il en faut. */
+function renderPaceFact(fc) {
+  const p = fc.pace;
   const v = fc.velocity;
   const need = fc.need || 0;
-  const perWeek = n => `${show(n)}\u00A0${pageWord(n)} par semaine`;
+  const paused = fc.pause ? `en pause jusqu'au ${fmtDue(fc.pause.to)}` : '';
   let label = 'Mon rythme';
   let fact = '';
   let sub = '';
   if (v > 0) {
-    fact = perWeek(v);
-    if (fc.pause) sub = `en pause jusqu'au ${fmtDue(fc.pause.to)}`;
-    else if (fc.status === 'behind') sub = `il en faut ${show(need)} pour ${fc.late ? 'être à l\'heure' : 'avoir le temps de relire'}`;
+    const aim = fc.status === 'behind' && !fc.late ? 'avoir le temps de relire' : 'être à l\'heure';
+    const same = fmtPace(v) === fmtPace(need);          // au dixième près : deux fois le même nombre ne dirait rien
+    const month = lately(fc);
+    fact = `${fmtPace(v)}\u00A0${pageWord(v)} par semaine`;
+    if (paused) sub = paused;
+    else if (fc.status === 'behind') sub = month ? `${fmtPace(month)} ces quatre dernières semaines : c'est ce qu'il faut` : same ? `à très peu près ce qu'il faut pour ${aim}` : `il en faut ${fmtPace(need)} pour ${aim}`;
     // Quand la fin est tout près, un jour pris sur la relecture suffit à être à l'heure en écrivant un peu moins que ce nombre
-    else if (fc.status === 'ontrack' && need > 0) sub = need > v ? 'juste ce qu\'il faut pour être à l\'heure' : `${show(need)} ${need >= 2 ? 'suffisent' : 'suffit'} pour être à l'heure`;
-    else sub = 'en ce moment';
+    else if (fc.status === 'ontrack' && need > 0) sub = same || need > v ? `juste ce qu'il faut pour ${aim}` : `${fmtPace(need)} ${need >= 2 ? 'suffisent' : 'suffit'} pour ${aim}`;
+    else sub = p.basis === 'average' ? 'en moyenne depuis vos débuts' : `en moyenne sur ${Math.round(p.weeks)}\u00A0semaines`;
   } else {
     label = 'Rythme à tenir';
-    fact = perDayWords(fc);
-    fact = fact.charAt(0).toUpperCase() + fact.slice(1);
-    sub = `soit ${perWeek(need)}`;
+    fact = capFirst(perDayWords(fc));
+    const days = state.writingDays.length;
+    sub = paused || (fc.perWritingDay >= 0.45 ? (days === 7 ? 'tous les jours' : `${days}\u00A0${plural(days, 'jour', 'jours')} par semaine`) : 'pour être à l\'heure');
   }
   setText('paceFactLbl', label);
   setText('paceFact', typo(fact));
@@ -2068,30 +2080,30 @@ function togglePaceHow(force) {
   btn.textContent = open ? 'Masquer' : 'Détail';
 }
 
-/** « Comment c'est calculé » : la règle, avec les chiffres du moment. */
+/** Les semaines dont le rythme est la moyenne : « 12 semaines », « 2,4 semaines » (une pause, un suivi commencé un jeudi). */
+const weekCount = p => `${fmt1(p.weeks)}\u00A0${Math.round(p.weeks * 10) / 10 >= 2 ? 'semaines' : 'semaine'}`;
+
+/** « Comment c'est calculé » : la règle, avec les chiffres du moment. Chacun peut refaire le compte sur les barres. */
 function paceHowHTML(fc) {
   const p = fc.pace;
   const v = fc.velocity;
   const today = todayKey();
   const out = [];
-  const months = ['deux', 'deux', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit'][clamp(Math.round(p.half / 30.44), 0, 8)];
-  if (v > 0) {
-    out.push(`<b>Votre rythme</b> est la moyenne de vos pages par semaine. Les semaines récentes y pèsent le plus : une semaine vieille de ${months}\u00A0mois compte moitié moins que celle-ci.`
-      + (p.half >= 100 ? ' Vous écrivez par petites touches : le calcul prend donc plus de recul, pour qu\'une seule page ne fasse pas tout basculer.' : ''));
+  if (p.basis === 'average') {
+    out.push(`<b>Votre rythme</b> est pour l'instant une moyenne depuis le ${formatDateFr(state.startDate)}. Celui de vos dernières semaines prendra le relais ${ownPaceWhen(p)}.`);
+  } else if (v > 0) {
+    out.push(`<b>Votre rythme</b> est une moyenne : ${fmt1(p.pages)}\u00A0${pageWord(p.pages)} en ${weekCount(p)}${p.live ? ', celle-ci comprise' : ''}, soit ${fmtPace(v)} par semaine. Il se refait chaque lundi, et une bonne semaine le relève aussitôt.`
+      + (p.weeks > 12.5 ? ' Vous écrivez par petites touches : le calcul remonte donc au-delà de douze semaines, pour qu\'une seule page ne fasse pas tout basculer.' : ''));
   } else {
     out.push(`<b>Votre propre rythme</b> s'affichera ${ownPaceWhen(p)}. Au début, une seule page ferait bouger la date de fin de plusieurs mois : le Journal préfère se taire.`);
-  }
-  if (p.basis === 'average' && state.startDate) {
-    out.push(`Le suivi est encore jeune : en attendant, le calcul s'appuie surtout sur votre rythme moyen depuis le ${formatDateFr(state.startDate)}.`);
   }
   if (fc.projectedEnd && v > 0) {
     const weeks = fc.remaining / v;
     out.push(`La <b>date</b> : il reste ${fmtInt(fc.remaining)}\u00A0${pageWord(fc.remaining)} ; à ${fmtPace(v)}\u00A0${pageWord(v)} par semaine, cela fait ${weeks < 2 ? spanWords(Math.ceil(weeks * 7)) : `${fmtInt(weeks)}\u00A0semaines`}.`
       + (pausedDays(today, fc.projectedEnd, state.pauses) > 0 ? ' Vos périodes sans rédaction à venir la repoussent d\'autant.' : ''));
-    out.push('Elle bouge tous les jours : elle avance d\'un coup quand vous écrivez, et recule doucement sinon. Les périodes sans rédaction que vous déclarez ne comptent ni pour ni contre vous.');
-    // Un pronostic, pas une promesse : sur des rédactions simulées, la moitié des fins réelles tombent à moins d'un tiers de l'horizon
+    out.push('Elle avance dès qu\'une semaine dépasse votre moyenne, et ne se refait sinon que le lundi. Les périodes sans rédaction que vous déclarez ne comptent ni pour ni contre vous.');
     const h = diffDays(today, fc.projectedEnd);
-    const span = h < 21 ? 'à quelques jours près' : monthSpan(addDays(today, Math.round(h * 0.7)), addDays(today, Math.round(h * 1.3)));
+    const span = h < 21 ? 'à quelques jours près' : monthSpan(addDays(today, Math.round(h * (1 - END_MARGIN))), addDays(today, Math.round(h * (1 + END_MARGIN))));
     out.push(`C'est un pronostic, pas une promesse : comptez un tiers de marge, en plus ou en moins. Ici, ${span}.`);
   }
   if (fc.writingEnd && fc.status !== 'done') {
@@ -2136,14 +2148,12 @@ function renderDeadline(fc) {
   _dlMonth = false;
   el.dataset.mode = 'show';
   const { cls, text: verdict } = verdictOf(fc) || { cls: '', text: '' };
-  // Trop tôt pour le dire : la question qu'on se pose est là quand même, avec le jour de la réponse
-  const wait = !verdict && fc.status === 'nopace' && fc.total > 0 ? `En retard ? Réponse ${ownPaceWhen(fc.pace)}` : '';
   const left = diffDays(todayKey(), state.deadline);
   const count = left > 1 ? `dans ${fmtInt(left)}\u00A0jours` : left === 1 ? 'demain' : left === 0 ? 'aujourd\'hui' : `il y a ${fmtInt(-left)}\u00A0${plural(-left, 'jour', 'jours')}`;
   const what = state.deadlineMonth ? W().dl.aimedFor : W().dl.myDate;
   el.innerHTML = `<span class="fact-l">${esc(state.deadlineMonth ? W().dl.aimed : W().dl.N)}</span>
     <b class="fact-v dl-when">${esc(typo(fmtDeadline()))}</b>
-    <span class="fact-s"><span title="Jours restants avant ${state.deadlineMonth ? 'la fin du mois visé' : esc(W().dl.the)}">${count}${verdict ? ',' : ''}</span>${verdict ? ` <span class="dl-verdict ${cls}">${esc(typo(verdict))}</span>` : wait ? ` <span class="dl-soon">${esc(typo(wait))}</span>` : ''}</span>
+    <span class="fact-s"><span title="Jours restants avant ${state.deadlineMonth ? 'la fin du mois visé' : esc(W().dl.the)}">${count}${verdict ? ',' : ''}</span>${verdict ? ` <span class="dl-verdict ${cls}">${esc(typo(verdict))}</span>` : ''}</span>
     <button type="button" class="link-btn fact-a" onclick="openDue()" title="Modifier ${esc(what)}">Modifier</button>`;
 }
 
@@ -2189,15 +2199,26 @@ function holdHero(on) {
 
 /** Nombre de jours depuis la dernière page notée (0 si l'on vient de commencer). */
 function idleDays(today) {
+  const last = lastWork(today);
+  // Une période hors rédaction (terrain, congés…) n'est pas une panne : elle ne fait ni faner la plante ni venir l'araignée
+  return last ? Math.max(0, diffDays(last, today) - pausedDays(addDays(last, 1), today, state.pauses)) : 0;
+}
+/** Parmi eux, ceux où l'on comptait écrire, aujourd'hui non compris : une pause, un joker ou un jour de repos n'en sont pas. */
+function missedDays(today) {
+  const last = lastWork(today);
+  let n = 0;
+  for (let k = last ? addDays(last, 1) : today, i = 0; k < today && i < 400; k = addDays(k, 1), i++) if (dayExpected(state, k) && !pauseOn(state.pauses, k) && !jokerOn(state, k)) n++;
+  return n;
+}
+/** Le dernier jour où l'on a écrit, repris, coupé, noté quelque chose ou tenu une séance ; '' s'il n'y en a pas. */
+function lastWork(today) {
   let last = '';
   for (const f of ['activity', 'rework', 'cuts']) {
     for (const [k, v] of Object.entries(state[f])) if (v > 0 && k > last && k <= today) last = k;
   }
   for (const k of Object.keys(state.journal)) if (hasNotes(state.journal, k) && k > last && k <= today) last = k;
   for (const k of Object.keys(state.time || {})) if (writingSeconds(state, k) >= ACTIVE_SECONDS && k > last && k <= today) last = k;   // chrono, éditeur
-  if (!last) return 0;
-  // Une période hors rédaction (terrain, congés…) n'est pas une panne : elle ne fait ni faner la plante ni venir l'araignée
-  return Math.max(0, diffDays(last, today) - pausedDays(addDays(last, 1), today, state.pauses));
+  return last;
 }
 
 /**
@@ -2239,7 +2260,7 @@ function renderNext(today = todayKey()) {
   // Une série coupée par un seul jour : le joker se propose de lui-même, sauf pendant une séance
   const lost = state.chrono ? null : rescue(state, today);
   if (lost) line = { icon: 'coffee', text: `Poser un joker pour ${dayBack(lost.day, today)} et garder vos ${lost.count} jours de suite`, go: () => putJoker(lost.day) };
-  if (!line && idleDays(today) >= 4) line = { icon: 'sprout', text: 'Reprendre en douceur', go: () => openMethods('avancer', 'pardon') };
+  if (!line && missedDays(today) >= 3) line = { icon: 'sprout', text: 'Reprendre en douceur', go: () => openMethods('avancer', 'pardon') };
   if (!line) {
     const nx = nextSession(state);
     line = nx ? { icon: 'calendar', text: `Prochaine séance ${sayWhen(nx.day, today)} à ${fmtHour(nx.time)}` } : { icon: 'target', text: 'Se donner un défi d\'écriture' };
@@ -2286,8 +2307,8 @@ function openPromoLine() {
 
 /** Objectif tenu ? On compare ce qui se lit à l'écran : 0,46 page s'affiche « 0,5 », et « 0,5 sur 0,5 » est un objectif atteint. */
 const goalMet = (done, goal) => done > 0 && Math.round(done * 10) >= Math.round(goal * 10);
-/** L'objectif du jour, en pages : le même nombre sur la carte, dans l'éditeur et pendant une séance en direct ; 0 quand tout est écrit. */
-const dayGoal = () => (_lastForecast && !allWritten() ? _lastForecast.dailyGoal : 0);
+/** L'objectif du jour, en pages : le même nombre sur la carte, dans l'éditeur et pendant une séance en direct ; 0 un jour de repos, ou quand tout est écrit. */
+const dayGoal = () => (_lastForecast && !allWritten() && worksOn(state, todayKey()) ? _lastForecast.dailyGoal : 0);
 
 /** Les chiffres du jour : la jauge, la phrase, la série, la semaine. Redessinés seuls pendant une séance en direct. */
 function renderTodayFigures(fc) {
@@ -2301,34 +2322,40 @@ function renderTodayFigures(fc) {
   const ct    = cutOn(state, today);
   const goal  = fc.dailyGoal;
   const over  = allWritten();
+  const off   = !over && !worksOn(state, today);        // jour de repos, ou pause : rien n'est demandé, rien ne se compte « sur » quelque chose
+  const pause = off ? pauseOn(state.pauses, today) : null;      // un jour coché au milieu d'une pause : on y écrit
+  const joker = !over && !off && jokerOn(state, today);
+  const none  = !(done >= 0.05);
   const reached = goalMet(done, goal);
-  const pct   = reached || over ? 100 : goal > 0 ? clamp(done / goal, 0, 1) * 100 : 0;
-  setHTML('tdVal', over && !(done >= 0.05) ? '<b>Tout est écrit</b>'
-    : `<b>${fmt1(Math.max(0, done))}</b> ${pageWord(Math.max(0, done))} ${over ? 'aujourd\'hui' : `sur ${fmt1(goal)}`}`);
+  const pct   = reached || over || off ? 100 : goal > 0 ? clamp(done / goal, 0, 1) * 100 : 0;
+  setHTML('tdVal', none && (over || off || joker) ? `<b>${over ? 'Tout est écrit' : pause ? 'En pause' : off ? 'Jour de repos' : 'Joker posé'}</b>`
+    : `<b>${fmt1(Math.max(0, done))}</b> ${pageWord(Math.max(0, done))} ${over || off ? 'aujourd\'hui' : `sur ${fmt1(goal)}`}`);
   document.getElementById('tdVal').classList.toggle('done', reached || over);
+  document.getElementById('tdVal').classList.toggle('said', none && (over || off || joker));
+  document.getElementById('tdMeter').classList.toggle('hidden', none && (off || joker));
   document.getElementById('tdFill').style.width = `${pct.toFixed(1)}%`;
   setText('tdDate', frDate(today, { weekday: 'long', day: 'numeric', month: 'long' }));
   const s = streak(state, today);
   const stale = staleSyncDays(today);
-  const pause = worksOn(state, today) ? null : pauseOn(state.pauses, today);      // un jour coché au milieu d'une pause : on y écrit
   const other = (state.journal[today] || []).find(e => e.k && e.k !== 'joker');
+  const back = off && !pause ? nextWriting(today) : '';
   // Une journée passée à reprendre son texte : pas de pages en plus, mais du travail, et il se voit
   const reworkDay = !(done > 0) && (rw > 0 || ct > 0);
   setText('tdSub', reworkDay
     ? typo(`${workBits(0, rw, ct).join(', ')} aujourd'hui. ${rw > 0 ? 'Réécrire, c\'est écrire' : 'Un texte qui maigrit avance aussi'} : la journée compte, la série aussi.`)
     : !reached && pause
     ? typo(`${pauseName(pause.kind)} jusqu'au ${fmtDateShort(pause.to)} : le Journal n'attend pas de pages. Votre série est à l'abri.`)
-    : !reached && jokerOn(state, today) ? 'Joker posé : journée off assumée, la série est préservée.'
+    : !reached && joker ? `${none ? 'Journée' : 'Joker posé : journée'} off assumée, la série est préservée.`
     : !reached && other && !done ? typo(`${kindName(other.k)} : c'est noté. ${W().dayLine}, même sans une ligne écrite.`)
-    : stale && !reached && !over
+    : stale && !reached && !over && !off
     ? typo(`Dernière synchro de votre document il y a ${stale} jours. Déposez-le dans la page (ou collez votre texte) : le Journal fait le calcul.`)
     : todayLine({
       done: reached ? Math.max(done, goal) : done, goal,
-      restDay: !worksOn(state, today),
-      idleDays: idleDays(today),
+      restDay: off, back: none && back ? `On reprend ${back}.` : '',
+      idleDays: idleDays(today), missed: missedDays(today),
       streak: s.includesToday ? 0 : s.count,
       hasDeadline: !!state.deadline && fc.goalIsAuto && fc.total > 0,
-      weekday: weekday(today), day: today,
+      day: today,
     }));
   setText('tdStreak', s.count);
   setText('tdStreakLbl', plural(s.count, 'jour', 'jours'));
@@ -3417,7 +3444,7 @@ const planEdit = createPlanEdit({
     const fc = forecast(state, { total, written: totals().written }, todayKey());
     return { dated: !!state.deadline, perDay: fc.perWritingDay || 0, perWeek: fc.perWeek || 0 };
   },
-  pace: (was, now) => paceShift(was, now, state.writingDays.length, fmt1),
+  pace: (was, now) => shiftWords(was, now, { short: true }),
   due: dueOf,
   openText(id) { const at = Plan.find(state.chapters, id); if (at) openText(at.ch.id, at.ss ? id : ''); },
   review: id => ({ label: 'Relecture', now: (findCh(id) || {}).review || '', all: [['sent', W().reader.sentTo], ['revise', 'À corriger'], ['ok', 'Validé']] }),
@@ -4421,7 +4448,8 @@ const agenda = createAgenda({
   level: pages => heatLevel(pages),
   seconds: day => secondsOn(state, day, Date.now()),
   won: day => state.daily.won.includes(day),
-  share: pauses => forecast({ ...state, pauses }, totals(), todayKey()).perWritingDay || 0,
+  share: pauses => paceAsked(pauses),
+  shift: shiftWords,
   others: () => _others.map(o => ({ name: o.name, deadline: o.s.deadline, words: wordsFor(o.s.workType) })),
   words: () => W(),
   kindName: k => kindName(k),
@@ -4495,7 +4523,8 @@ const defis = createDefis({
   share: { can: () => promo.hasFeed() && promo.canShare(), go: text => { setView('promo'); promo.draft(text, 'seance'); } },
   // Écrire à plusieurs : le chrono suit celui du salon (ensemble.js)
   room: { open: () => promo.salon.back(), leave: () => promo.salon.leave(), showing: () => promo.salon.showing(), ended: fin => promo.salon.ended(fin) },
-  pace: () => (_lastForecast && _lastForecast.perWritingDay) || 0,
+  pace: () => paceAsked(),
+  shift: shiftWords,
   exportDays: () => agenda.openExport(),
   sent: () => agenda.sentText(),
   title(text) { _chronoTitle = text; renderTitle(); },
