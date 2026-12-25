@@ -1450,7 +1450,6 @@ button.cam-tile:hover .cam-im { box-shadow: 0 0 0 2px var(--cream-3); }
 .member-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .member-meta { font-size: var(--f-xs); color: var(--ink-3); }
 .member-bio { margin-top: 2px; font-size: var(--f-sm); line-height: 1.4; color: var(--ink-2); overflow-wrap: anywhere; }
-.member-pct { flex: none; font-weight: 600; }
 [data-follow][aria-pressed="true"] { background: var(--teal-100); border-color: var(--teal-100); color: var(--teal-700); }
 .news { display: flex; flex-direction: column; margin: 4px -8px 8px; }
 .news-item { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 10px; border: none; border-radius: var(--r); background: none; line-height: 1.45; text-align: left; }

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr" data-app-version="6.8.0">
+<html lang="fr" data-app-version="6.9.0">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
@@ -345,9 +345,8 @@
       <button type="button" class="side-item" onclick="menuDo('openReport')"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg><span>Mon bilan</span></button>
       <button type="button" class="side-item" onclick="menuDo('openDocxModal')"><svg class="ic" aria-hidden="true"><use href="#i-sync"/></svg><span>Suivre mon document</span></button>
       <button type="button" class="side-item" onclick="menuDo('openShareModal')"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg><span>Partager mon avancée</span></button>
-      <button type="button" class="side-item" onclick="menuDo('openProjects')"><svg class="ic" aria-hidden="true"><use href="#i-stack"/></svg><span>Mes projets</span></button>
+      <button type="button" class="side-item hidden" id="pjMenu" onclick="menuDo('openProjects')"><svg class="ic" aria-hidden="true"><use href="#i-stack"/></svg><span>Mes projets</span></button>
       <button type="button" class="side-item" onclick="menuDo('openMethods')"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg><span>Méthodes d'écriture</span></button>
-      <button type="button" class="side-item" onclick="menuDo('openBingo')"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg><span>Bingo de la semaine</span></button>
       <button type="button" class="side-item" onclick="menuDo('openProjectModal')"><svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg><span>Réglages</span></button>
       <button type="button" class="side-item" onclick="menuDo('openHelp')"><svg class="ic" aria-hidden="true"><use href="#i-question"/></svg><span>Aide</span></button>
     </div>
@@ -447,7 +446,7 @@
                         title="Mettre à jour mon plan et mes pages depuis mon document : Word, LibreOffice, PDF, LaTeX, Google Docs, Dropbox, ou texte collé (vous pouvez aussi le déposer ou le coller n'importe où dans la page)">
                   <svg class="ic ic-sm" aria-hidden="true"><use href="#i-sync"/></svg><span id="wordBtn">Importer mon document</span></button>
                 <button type="button" class="linklike hidden" id="wordChange" onclick="openDocxModal()"
-                        title="Choisir un autre fichier, lier un document par son lien, ajouter un chapitre, voir ce que les dernières synchros ont changé">Changer de document</button>
+                        title="Choisir un autre fichier, lier un document par son lien, ajouter un chapitre, voir ce que les dernières mises à jour ont changé">Changer de document</button>
               </div>
             </div>
 
@@ -489,7 +488,7 @@
             <div class="today-act hidden" id="tdAct">
               <button type="button" class="btn btn-primary btn-lg btn-block btn-log" id="tdPrimary" onclick="primaryAction()">+1 page</button>
               <button type="button" class="today-cap" id="tdCap" onclick="captionAction()"></button>
-              <a class="today-write hidden" id="tdWrite" target="_blank" rel="noopener" onclick="liveStart(this.dataset.key)" title="Ouvre votre Google Doc dans un nouvel onglet. Le Journal suit ce que vous écrivez, en direct."><svg class="ic ic-sm" aria-hidden="true"><use href="#i-pencil"/></svg><span>Écrire maintenant</span><svg class="ic ic-sm tw-out" aria-hidden="true"><use href="#i-external"/></svg></a>
+              <a class="today-write hidden" id="tdWrite" target="_blank" rel="noopener" onclick="liveStart(this.dataset.key)" title="Ouvre votre Google Doc dans un nouvel onglet. Le Journal suit ce que vous écrivez, en direct."><svg class="ic ic-sm" aria-hidden="true"><use href="#i-pencil"/></svg><span>Ouvrir mon document</span><svg class="ic ic-sm tw-out" aria-hidden="true"><use href="#i-external"/></svg></a>
             </div>
             <!-- Sous le bouton : une phrase qui apparaît ne doit pas le déplacer sous le doigt -->
             <p class="today-sub" id="tdSub"></p>
@@ -498,7 +497,7 @@
             <div class="week">
               <p class="week-head">
                 <span title="Pages écrites depuis lundi (ce que vous avez coupé ne les efface pas)"><b><span id="tdWeek">0</span> <span id="tdWeekLbl">page</span></b> cette semaine</span>
-                <span title="Jours d'écriture consécutifs (les jours de repos ne cassent pas la série)"><b><span id="tdStreak">0</span> <span id="tdStreakLbl">jour</span></b> <span id="tdStreakSub">de suite</span></span>
+                <span id="tdRun" title="Jours d'écriture consécutifs (les jours de repos ne cassent pas la série)"><b><span id="tdStreak">0</span> <span id="tdStreakLbl">jour</span></b> <span id="tdStreakSub">de suite</span></span>
               </p>
               <div id="weekDays"></div>
               <button type="button" class="today-next hidden" id="tdNext" onclick="openNext()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdNextIc" href="#i-target"/></svg><span id="tdNextTxt"></span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
@@ -672,6 +671,7 @@
     <div class="form-group">
       <label class="form-label" for="pmName" data-w="titleOf">Titre du projet</label>
       <input type="text" id="pmName" class="form-control" maxlength="200" placeholder="Titre provisoire accepté (ils le sont tous)" />
+      <p class="form-hint" id="pmMore"></p>
     </div>
     <div class="form-grid">
       <div class="form-group">
@@ -889,7 +889,7 @@
         <div class="sync-log hidden" id="syncLogBox">
           <p class="sl-last" id="syncLogLast"></p>
           <details class="sl-more hidden" id="syncLogMore">
-            <summary id="syncLogCount">Synchros précédentes</summary>
+            <summary id="syncLogCount">Mises à jour précédentes</summary>
             <ol id="syncLogList"></ol>
           </details>
         </div>
@@ -1030,6 +1030,19 @@
     <div class="modal-actions">
       <button type="button" class="btn btn-neutral" onclick="printReport()">Imprimer, ou garder en PDF</button>
       <button type="button" class="btn btn-primary" id="blSend" onclick="sendReport()">Copier</button>
+    </div>
+  </div>
+</div>
+
+<!-- Relancer qui relit : le message se lit et se change d'abord, puis se copie ou part dans la messagerie (app.js, remindSupervisor) -->
+<div class="modal-overlay hidden" id="remindModal" role="dialog" aria-modal="true" aria-labelledby="rmTitle">
+  <div class="modal">
+    <h2 id="rmTitle">Votre message</h2>
+    <p class="modal-sub">Changez ce que vous voulez. Rien ne part d'ici&nbsp;: c'est vous qui l'envoyez.</p>
+    <textarea id="rmText" class="form-control" rows="11" aria-labelledby="rmTitle" oninput="mailReminder()"></textarea>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-neutral" onclick="copyReminder()">Copier</button>
+      <a class="btn btn-primary" id="rmMail" href="mailto:">Ouvrir ma messagerie</a>
     </div>
   </div>
 </div>
@@ -1276,6 +1289,16 @@
         <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('due')">Calculer mes pages par jour</button></p>
       </details>
       <details class="help-q">
+        <summary>Comment corriger une erreur&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
+        <p>Sur l'accueil, touchez un jour de la semaine&nbsp;: vous corrigez ses pages, et votre total suit. Pour les pages d'une partie, touchez son nombre dans le plan. Et juste après un geste, «&nbsp;Annuler&nbsp;» revient en arrière.</p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('agenda')">Corriger un jour plus ancien</button></p>
+      </details>
+      <details class="help-q">
+        <summary>Comment changer mon plan&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
+        <p>Touchez «&nbsp;Modifier&nbsp;» au-dessus de vos chapitres. Vous pouvez renommer, déplacer, découper, réunir, supprimer, et changer les pages prévues. Vos textes et vos pages suivent.</p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('plan')">Modifier mon plan</button></p>
+      </details>
+      <details class="help-q">
         <summary>Où sont mes textes&nbsp;? Peuvent-ils se perdre&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
         <p>Dans «&nbsp;Écrire&nbsp;». Ils s'enregistrent tout seuls, et «&nbsp;Enregistrer&nbsp;» garde en plus une version que vous pouvez rouvrir et restaurer. Pour en avoir une copie lisible chez vous, exportez-les en Word.</p>
         <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('write')">Voir mes textes</button></p>
@@ -1423,11 +1446,11 @@
     <img class="modal-photo" src="photos/ecrire.webp" alt="" width="900" height="600" loading="lazy" decoding="async" />
     <h2 id="wnTitle">Un plan qui se change du bout du doigt</h2>
     <ol class="wn-list">
-      <li><b>«&nbsp;Modifier mon plan&nbsp;».</b> Ajouter au milieu, déplacer, renommer, découper&nbsp;: tout au même endroit, même sur un téléphone, avec un «&nbsp;−&nbsp;» et un «&nbsp;+&nbsp;» sur chaque ligne pour vos pages.</li>
+      <li><b>«&nbsp;Modifier mon plan&nbsp;».</b> Ajouter au milieu, déplacer, renommer, découper, réunir&nbsp;: tout au même endroit, même sur un téléphone, avec un «&nbsp;−&nbsp;» et un «&nbsp;+&nbsp;» sur chaque ligne pour vos pages.</li>
       <li><b>Un document mieux suivi.</b> Un chapitre renommé, déplacé ou découpé dans Word ou Google Docs garde sa place dans votre plan&nbsp;: ses pages ne comptent qu'une fois, et votre objectif ne bouge pas. Un fichier enregistré sous un autre nom («&nbsp;memoire_v2&nbsp;») continue le précédent.</li>
       <li><b>Citer depuis Zotero.</b> Dans «&nbsp;Écrire&nbsp;», reliez votre bibliothèque une fois&nbsp;: vous cherchez une source, vous la citez avec sa page, et la bibliographie se fait toute seule.</li>
       <li><b>Écrire ici, l'esprit tranquille.</b> Ce que vous tapez s'ajoute à vos pages. «&nbsp;Tout remplacer&nbsp;» montre chaque passage avant de le changer, et une page vidée par erreur se remet d'un geste.</li>
-      <li><b>Une date de fin qui tient.</b> Un seul rythme, la moyenne de vos douze dernières semaines. Et la longueur visée se donne en pages, en mots ou en signes.</li>
+      <li><b>Des chiffres qui tiennent.</b> Un seul rythme, la moyenne de vos douze dernières semaines, et une date de fin qui en découle. «&nbsp;Mon bilan&nbsp;» les met sur une page, avec votre question, pour qui vous relit.</li>
       <li id="wnTogether"><b>Dans la promo.</b> Des rendez-vous pour écrire ensemble, ce soir ou chaque semaine. Il n'y a plus de classement&nbsp;: chacun son rythme.</li>
     </ol>
     <p class="form-hint wn-more">Vos chapitres, vos textes, vos notes et vos dates sont conservés.</p>

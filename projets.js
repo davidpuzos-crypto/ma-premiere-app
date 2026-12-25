@@ -205,6 +205,8 @@ export function createProjects(ctx) {
       const on = box.querySelector('.pj-tab.on');
       if (on) { box.scrollLeft = Math.max(0, on.offsetLeft - 40); if (had) on.focus({ preventScroll: true }); }
     }
+    const menu = document.getElementById('pjMenu');         // au menu à partir de deux ; le premier de plus se demande dans les Réglages
+    if (menu) menu.classList.toggle('hidden', list.length < 2);
     if (isOpen()) draw();
   }
 

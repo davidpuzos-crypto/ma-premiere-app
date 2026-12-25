@@ -106,7 +106,7 @@ import {
 import { createPromo } from './promo.js';
 
 /* Version de l'application : la même que VERSION dans sw.js et que data-app-version dans index.html */
-const APP_VERSION = '6.8.0';
+const APP_VERSION = '6.9.0';
 const APP_URL = 'https://lejournaldebord.org/';
 
 /* Garde-fou de mise à jour (son jumeau est dans index.html) : ce script et la page doivent être de la même
@@ -2422,9 +2422,10 @@ function renderTodayFigures(fc) {
       hasDeadline: !!state.deadline && fc.goalIsAuto && fc.total > 0,
       day: today,
     }));
+  document.getElementById('tdRun').classList.toggle('hidden', s.count === 0);      // le premier jour, « 0 jour de suite » ne dirait rien de bon
   setText('tdStreak', s.count);
   setText('tdStreakLbl', plural(s.count, 'jour', 'jours'));
-  setText('tdStreakSub', s.count === 0 || s.includesToday || off || joker ? 'de suite' : 'à prolonger');       // un jour où rien n'est attendu, il n'y a rien à prolonger
+  setText('tdStreakSub', s.includesToday || off || joker ? 'de suite' : 'à prolonger');       // un jour où rien n'est attendu, il n'y a rien à prolonger
   const also = document.getElementById('tdWork');
   if (also) {
     const away = elsewhereOn(state, today);
@@ -2487,7 +2488,7 @@ function todaySaid() {
   return `Jour de repos.${next ? ` On reprend ${next}.` : ''}`;
 }
 
-/** Le Google Doc que « Écrire maintenant » ouvre : celui de la partie en cours, sinon le premier. */
+/** Le Google Doc que « Ouvrir mon document » ouvre : celui de la partie en cours, sinon le premier. */
 function mainDoc() {
   const docs = _loaded && currentUser ? liveDocs() : [];
   const leaf = docs.length > 1 ? currentLeaf() : null;
@@ -2504,7 +2505,7 @@ const givesFirst = () => givesDoc() && !allWritten() && !notesByHand(state, toda
 function dayAct() {
   const over = allWritten();
   if (writesFirst()) return { icon: 'pencil', label: over ? 'Relire mon texte' : 'Écrire', title: 'Ouvrir l\'éditeur : le Journal compte ce que vous écrivez' };
-  if (hasAutoDocs()) return { icon: 'sync', label: 'Synchroniser', title: 'Relire mon document et mettre à jour mes pages' };
+  if (hasAutoDocs()) return { icon: 'sync', label: 'Mettre à jour mes pages', title: 'Relire mon document et compter ce que j\'ai écrit depuis' };
   if (givesFirst()) return { icon: 'sync', label: 'Mettre à jour mes pages', title: 'Choisir mon document : le Journal le relit et compte ce que j\'ai écrit depuis' };
   if (!over) return { icon: '', label: '+1 page', title: 'Ajouter une page à la partie en cours' };
   // Tout est écrit : une journée passée à relire compte, elle aussi
@@ -2512,7 +2513,7 @@ function dayAct() {
   return { icon: read ? 'check' : '', read, label: read ? 'Relecture notée' : 'J\'ai relu aujourd\'hui', title: 'Noter une journée de relecture : elle compte dans votre série' };
 }
 
-/** Geste principal du jour : « +1 page », ou « Synchroniser » si un document est lié. */
+/** Geste principal du jour : « +1 page », ou « Mettre à jour mes pages » si un document est lié. */
 function renderPrimary() {
   const btn = document.getElementById('tdPrimary');
   const cap = document.getElementById('tdCap');
@@ -3622,14 +3623,23 @@ function remindSupervisor(id) {
   const ch = findCh(id);
   if (!ch) return;
   const when = ch.reviewDate ? `le ${formatDateFr(ch.reviewDate)}` : 'récemment';
-  const subject = `Retour sur le chapitre « ${ch.title} »`;
-  const body = `Bonjour,\n\n`
-    + `Je me permets de revenir vers vous au sujet du chapitre « ${ch.title} » que je vous ai transmis ${when}. `
-    + `Auriez-vous eu l'occasion d'en prendre connaissance ?\n\n`
-    + `Vos retours me seraient très utiles pour avancer sereinement sur la suite. `
-    + `Si un échange de vive voix vous convient mieux, je m'adapte volontiers à vos disponibilités.\n\n`
-    + `Bien cordialement,\n`;
-  window.location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  _remind = `Retour sur « ${trunc(ch.title, 90)} »`;
+  document.getElementById('rmText').value = typo(`Bonjour,\n\n`
+    + `Je vous ai transmis ${when} une partie de mon texte, « ${ch.title} ». Avez-vous eu le temps de la lire ?\n\n`
+    + `Vos retours m'aideraient à avancer sur la suite. Si vous préférez en parler de vive voix, je m'adapte à vos disponibilités.\n\n`
+    + `Bien cordialement,\n${authorName()}`);
+  mailReminder();
+  openModal('remindModal');
+}
+let _remind = '';                                        // l'objet du message
+const remindText = () => document.getElementById('rmText').value.trim();
+async function copyReminder() {
+  try { await navigator.clipboard.writeText(remindText()); closeModal('remindModal'); toast('Message copié. Collez-le où vous voulez.', 'success'); }
+  catch { document.getElementById('rmText').select(); toast('La copie n\'a pas marché. Le message est sélectionné : copiez-le à la main.', 'warn'); }
+}
+/** Le bouton de la messagerie est un vrai lien : il suit ce que l'on corrige dans le message. */
+function mailReminder() {
+  document.getElementById('rmMail').href = `mailto:?subject=${encodeURIComponent(_remind)}&body=${encodeURIComponent(remindText())}`;
 }
 
 /* ============================================================
@@ -4206,6 +4216,7 @@ function openProjectModal() {
   if (!requireReady()) return;
   document.getElementById('pmName').value = state.documentTitle || '';
   document.getElementById('pmWork').value = state.workType || 'these';
+  setHTML('pmMore', `${_others.length ? 'Ces réglages sont ceux de ce projet.' : 'Vous écrivez aussi autre chose\u00A0?'} <button type="button" class="link-btn" onclick="closeModal('projectModal'); openProjects()">${_others.length ? 'Voir mes projets' : 'Ajouter un projet'}</button>`);
   fillProjectDate();
   _pmDays = [...state.writingDays];
   setHTML('pmDays', WEEK.map(d => `<button type="button" class="day-chip${_pmDays.includes(d) ? ' on' : ''}" onclick="pmDay(this, ${d})" aria-pressed="${_pmDays.includes(d)}" title="${WD_NAMES[d]}" aria-label="${WD_NAMES[d]}">${WD_LETTERS[d]}</button>`).join(''));
@@ -4550,9 +4561,9 @@ function saveLog() {
     if (!_logKind) { toast('Choisissez ce que vous avez fait', 'warn'); return; }
     closeModal('logModal');
     noteKind(_logKind, day, note);
-    if (shareIt && note) promo.addNote(note, 0);
     const s = streak(state, todayKey());
-    toast(`${kindName(_logKind)} : noté dans votre journal${s.count > 1 ? ` · ${s.count} jours de suite` : ''}`, 'success');
+    const said = `${kindName(_logKind)} : noté dans votre journal${s.count > 1 ? ` · ${s.count} jours de suite` : ''}`;
+    if (shareIt && note) noteToPromo(note, 0, said); else toast(said, 'success');
     checkDailyGoal();
     return;
   }
@@ -4584,14 +4595,21 @@ function saveLog() {
   saveNow();
   closeModal('logModal');
   render();
-  if (shareIt && note) promo.addNote(note, pages);
   const s = streak(state, todayKey());
-  // Une note partagée avec la promo se retire là-bas : on n'annonce pas d'« Annuler » qui n'en déferait que la moitié
-  toast(pages < 0 ? `${relDay(day)} : ${fmt1(Math.max(0, writtenOn(state, day)))} ${pageWord(Math.max(0, writtenOn(state, day)))}. Votre plan ne change pas.` : pages
+  const said = pages < 0 ? `${relDay(day)} : ${fmt1(Math.max(0, writtenOn(state, day)))} ${pageWord(Math.max(0, writtenOn(state, day)))}. Votre plan ne change pas.` : pages
     ? `+${fmt1(pages)} ${pageWord(pages)} notée${pages >= 2 ? 's' : ''}${s.count > 1 ? ` · ${s.count} jours de suite` : ''}`
-    : (shareIt ? 'Note ajoutée au journal et partagée avec la promo.' : 'Note ajoutée au journal.'), 'success',
-  shareIt && note ? {} : { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, pages ? 'Pages retirées' : 'Note retirée') } });
+    : 'Note ajoutée à votre journal';
+  // Une note partagée avec la promo se retire là-bas : on n'annonce pas d'« Annuler » qui n'en déferait que la moitié
+  if (shareIt && note) noteToPromo(note, pages, said);
+  else toast(said, 'success', { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, pages ? 'Pages retirées' : 'Note retirée') } });
   checkDailyGoal();
+}
+/** La note part aussi dans la promo : on le dit une fois qu'elle y est, avec de quoi la voir. Si elle n'y va pas, la promo dit pourquoi. */
+async function noteToPromo(note, pages, said) {
+  const sent = promo.addNote(note, pages);
+  if (await Promise.race([sent, new Promise(ok => setTimeout(ok, 4000, null))]) === null) toast(said, 'success');      // le réseau traîne
+  if (await sent) toast(`${said.replace(/\.$/, '')}. Votre note est dans la promo.`, 'success', { action: { label: 'Voir', fn: () => setView('promo') } });
+  else if (!promo.hasFeed()) toast(said, 'success');
 }
 
 /* ============================================================
@@ -6244,7 +6262,7 @@ function applyDocx(m, quick) {
     for (const { k, prints } of replaced) savePrints(k, prints);
     unsay('docx-plan', 'docx-instead', 'docx-noted', 'cheer');
     if (!m.known || m.was || replaced.length) { _linked = linkedBefore; saveLinked(); }
-    restoreSnapshot(snap, m.known ? 'Synchronisation annulée' : `${trunc(m.name, 30)} n'est plus relié. Votre plan est revenu comme avant.`);
+    restoreSnapshot(snap, m.known ? 'Mise à jour annulée' : `${trunc(m.name, 30)} n'est plus relié. Votre plan est revenu comme avant.`);
     updateWordButton();
   };
   // L'historique : ce que cette synchro a changé, partie par partie (rien quand le fichier n'a pas bougé)
@@ -6292,7 +6310,7 @@ function applyDocx(m, quick) {
     : some ? `${signedPages(act)} ${when}`
     : pageDelta ? signedPages(pageDelta)
     : named.length ? (named.length > 1 ? `${named.length} titres mis à jour` : 'titre mis à jour') : 'tout est à jour';
-  // Où : la partie qui a bougé, ou leur nombre (le détail est dans l'historique des synchros)
+  // Où : la partie qui a bougé, ou leur nombre (le détail est dans les mises à jour précédentes)
   const where = m.replace || !m.known ? '' : changes.length === 1 ? ` · ${trunc(changes[0][0], 30)}` : changes.length > 1 ? ` · ${changes.length} parties`
     : named.length === 1 && !some && !work && !pageDelta ? ` · ${trunc(named[0].to, 30)}` : '';
   if (!m.known) {
@@ -6304,7 +6322,7 @@ function applyDocx(m, quick) {
       : `${trunc(m.name, 30)} : ${size} dans votre plan.`, 'success', { key: 'docx', undo: true, duration: 9000, action: { label: 'Annuler', fn: undo } });
   } else if (!m.quiet) {
     const told = already >= 0.05 ? ` (et ${fmt1(already)} p. déjà notée${already >= 1.95 ? 's' : ''} à la main)` : '';
-    toast(`${trunc(m.name, 28)} synchronisé : ${detail}${told}${where}${m.was ? `. Il remplace « ${trunc(m.was, 28)} »` : ''}`, 'success', {
+    toast(`${trunc(m.name, 28)} relu : ${detail}${told}${where}${m.was ? `. Il remplace « ${trunc(m.was, 28)} »` : ''}`, 'success', {
       key: 'docx', undo: true, action: { label: 'Annuler', fn: undo },
     });
   }
@@ -6521,7 +6539,7 @@ function renderSyncLog() {
   const what = e => {
     const bits = [];
     if (e.x === 'plan') bits.push('plan refait');
-    else if (e.x === 'new') bits.push('première synchro');
+    else if (e.x === 'new') bits.push('première lecture');
     const work = e.r || e.u || e.b ? workBits(e.a + e.u - e.b, e.r, e.u, e.b).join(', ') : '';
     if (work) bits.push(`${work} au journal ${ofDay(e.d)}`);
     else if (e.a) bits.push(`${signedPages(e.a)} au journal ${ofDay(e.d)}`);
@@ -6534,10 +6552,10 @@ function renderSyncLog() {
   const last = log[0];
   const canUndo = _syncUndo && _syncUndo.t === last.t;
   setHTML('syncLogLast', `<span>${typo(line(last))}</span>${canUndo
-    ? `<button type="button" class="lk-btn" onclick="undoLastSync()" title="Revenir à l'état d'avant ${last.s ? 'la dernière relecture de cette séance' : 'cette synchro'}">${last.s ? 'Annuler la dernière relecture' : 'Annuler cette synchro'}</button>` : ''}`);
+    ? `<button type="button" class="lk-btn" onclick="undoLastSync()" title="Revenir à l'état d'avant ${last.s ? 'la dernière relecture de cette séance' : 'cette mise à jour'}">${last.s ? 'Annuler la dernière relecture' : 'Annuler cette mise à jour'}</button>` : ''}`);
   const older = log.slice(1);
   document.getElementById('syncLogMore').classList.toggle('hidden', !older.length);
-  setText('syncLogCount', `Synchros précédentes (${older.length})`);
+  setText('syncLogCount', `Mises à jour précédentes (${older.length})`);
   setHTML('syncLogList', older.map(e => `<li>${typo(line(e))}</li>`).join(''));
 }
 
@@ -6713,7 +6731,7 @@ function renderDocxPreview() {
   if (showLevel) {
     const lv = (v, label) => `<option value="${v}"${String(m.level) === String(v) ? ' selected' : ''}>${label}</option>`;
     document.getElementById('docxLevel').innerHTML =
-      (m.known && !m.known.level ? lv('legacy', 'comme à la dernière synchro') : '')
+      (m.known && !m.known.level ? lv('legacy', 'comme la dernière fois') : '')
       + lv('auto', `repérés automatiquement${m.autoLevel ? ` (niveau ${m.autoLevel})` : ''}`)
       + o.levels.map(l => lv(l.level, `les titres de niveau ${l.level} (${l.count})`)).join('');
   }
@@ -6752,8 +6770,8 @@ function renderDocxPreview() {
   document.getElementById('docxCount').checked = m.count;
   setText('docxCountLbl', delta < 0 ? `Noter ${fmt1(-delta)} p. de moins dans mon journal ${ofDay(docxDay(m))}` : `Ajouter ${fmt1(delta)} p. à mon journal ${ofDay(docxDay(m))}`);
   setText('docxCountHint', docxComparable(m)
-    ? `C'est ce qui a changé depuis la dernière synchro de ce document${already >= 0.05 ? `, sans les ${fmt1(already)}\u00A0p. déjà notées à la main` : ''}.`
-    : 'Première synchro de ce document : laissez décoché, ces pages étaient déjà écrites.');
+    ? `C'est ce qui a changé depuis la dernière lecture de ce document${already >= 0.05 ? `, sans les ${fmt1(already)}\u00A0p. déjà notées à la main` : ''}.`
+    : 'Première lecture de ce document : laissez décoché, ces pages étaient déjà écrites.');
   setText('docxApply', m.scope === NEW_CHAPTER ? 'Ajouter ce chapitre' : m.planEmpty ? 'Créer mon plan' : 'Mettre à jour mon plan');
   document.getElementById('docxApply').disabled = !m.out;
 }
@@ -6972,13 +6990,13 @@ function renderLinkedList() {
     const kind = f.gdoc ? 'Google Docs' : f.url ? `lié par son lien (${host})` : linked ? 'fichier lié à cet appareil' : f.name === PASTE_NAME ? 'texte collé' : 'fichier';
     // Où ouvrir le document : la page Google Docs, ou la page de partage du fichier
     const open = f.gdoc ? `https://docs.google.com/document/d/${f.gdoc}/edit` : f.url ? linkPage(f.url) : '';
-    const when = f.at ? `synchro : ${relDay(f.at).toLowerCase()}` : 'pas encore synchronisé';
+    const when = f.at ? `lu ${relDay(f.at).toLowerCase()}` : 'pas encore lu';
     const pages = f.pages ? ` · ${fmtInt(Math.round(f.pages))} p.` : '';
     return `<div class="lk-item">
       <span class="lk-ico">${icon(remote ? 'link' : 'doc')}</span>
       <span class="lk-main"><span class="lk-name">${esc(trunc(f.name, 44))}</span><span class="lk-meta">${kind} · ${when}${pages}</span></span>
       <span class="lk-acts">
-        ${remote || linked ? `<button type="button" class="lk-btn strong" onclick="syncDoc('${k}')">Synchroniser</button>` : ''}
+        ${remote || linked ? `<button type="button" class="lk-btn strong" onclick="syncDoc('${k}')">Mettre à jour</button>` : ''}
         <button type="button" class="lk-btn" onclick="reviewDocPlan('${k}')" title="Rouvrir l'aperçu : ce que contient le document, niveau de titre des chapitres, parties ignorées, nombre de pages">Revoir</button>
         ${open ? `<a class="lk-btn" href="${esc(open)}" target="_blank" rel="noopener noreferrer">Ouvrir</a>` : ''}
         <button type="button" class="lk-btn" onclick="forgetDoc('${k}')" title="Le Journal oublie ce document. Vos pages et votre plan restent tels quels.">${remote || linked ? 'Délier' : 'Oublier'}</button>
@@ -6986,7 +7004,7 @@ function renderLinkedList() {
   });
   setHTML('linkedList', rows.join(''));
   setText('linkedHint', writerOn()
-    ? 'Votre suivi vient aujourd\'hui de ce que vous écrivez dans le Journal : ces documents ne sont plus relus. En synchroniser un ici le remet à la source de votre suivi.'
+    ? 'Votre suivi vient aujourd\'hui de ce que vous écrivez dans le Journal : ces documents ne sont plus relus. En mettre un à jour ici le remet à la source de votre suivi.'
     : hasAutoDocs()
     ? 'Les documents liés se mettent à jour tout seuls quand vous revenez sur cet onglet.'
     : 'Pour mettre à jour : déposez le fichier dans la page, collez votre texte, ou liez votre document par son lien (Google Docs, Dropbox).');
@@ -7741,7 +7759,7 @@ function syncOutcome(a, g, manual) {
   const applied = (a ? a.applied : 0) + (g ? g.applied : 0);
   if (manual && !review && !applied) {
     if (g && g.failed) toast(DOC_ERRORS[g.error] || 'Lecture impossible du document lié.', 'warn', { key: 'docx', duration: 10000 });
-    else if (a && a.refused && !a.upToDate) toast('Autorisez la lecture du fichier pour le synchroniser.', 'warn');
+    else if (a && a.refused && !a.upToDate) toast('Autorisez la lecture du fichier : vos pages se mettront à jour.', 'warn');
     else if (a || g) toast('Déjà à jour : votre document n\'a pas changé.', 'success', { key: 'docx' });
   }
   // Ce que ce tour a donné, pour l'état affiché sous le bouton (un tour qui n'a rien tenté ne dit rien)
@@ -7794,7 +7812,7 @@ function renderSyncCaption() {
   if (_pendingReview) { put(`Du nouveau dans ${trunc(_pendingReview.name, 24)} : vérifier`, 'Ce document a beaucoup changé : voir ce que devient votre plan', true); return; }
   const names = _linked.map(l => l.name).concat(linkEntries().filter(([k]) => !_linked.some(l => l.key === k)).map(([, f]) => f.name));
   const what = names.length === 1 ? trunc(names[0], 26) : `${names.length} documents liés`;
-  if (_syncState.refused) put(`${what} · lecture à autoriser`, 'Touchez « Synchroniser » : votre navigateur vous demandera d\'autoriser la lecture du fichier', true);
+  if (_syncState.refused) put(`${what} · lecture à autoriser`, 'Touchez « Mettre à jour mes pages » : votre navigateur vous demandera d\'autoriser la lecture du fichier', true);
   else if (_syncState.failed) put(`${what} · lien illisible pour l'instant`, DOC_ERRORS[_syncState.error] || 'Le document lié n\'a pas pu être lu.', true);
   else put(`${what}${_syncState.at ? ` · à jour à ${fmtClock(_syncState.at)}` : ''}`, 'Vérifié tout seul tant que cette page est ouverte. Touchez pour gérer vos documents, ou en changer.');
 }
@@ -8530,7 +8548,7 @@ function setView(v, direct = false, quiet = false) {
   // Déjà là : l'onglet ramène à la liste des textes
   if (next === 'write' && _view === 'write' && _writer && !direct) { closeMenu(); _writer.act('library'); return; }
   const before = _view;
-  if (before !== next) { dropNews(); holdHero(false); }
+  if (before !== next) { dropNews(); holdHero(false); togglePaceHow(false); }
   _view = next;
   document.getElementById('viewThese').classList.toggle('hidden', _view !== 'these');
   document.getElementById('viewPromo').classList.toggle('hidden', _view !== 'promo');
@@ -9263,6 +9281,7 @@ function helpGo(where) {
   else if (where === 'due') openDue();
   else if (where === 'privacy') openPrivacy();
   else if (where === 'log') openLogModal();
+  else if (where === 'plan') { setView('these'); openPlanEdit(); }
   else if (where === 'methods') openMethods();
   else setView(where);
 }
@@ -9473,7 +9492,7 @@ Object.assign(window, {
   // Table des matières
   toggleChapter, openSubs, updateChTitle, addChapterInline, handlePlanPaste,
   startStep, planIndent, planKey, planTyped, createPlanFromText, endSetup, setWork, showPassword, openHelp, helpGo,
-  openPlanEdit, remindSupervisor,
+  openPlanEdit, remindSupervisor, copyReminder, mailReminder,
   addSsInline, updateSsTitle,
   // Pages
   stepPages, stepChapter, pagesTap, pagesOk, pagesFocus, pagesBlur, pagesDone, pagesAnswer, wasYesterday, keepObTotal, updateWritten, updateTarget, updateChWritten, updateChTarget,
@@ -9581,6 +9600,7 @@ onAuthStateChanged(auth, (user) => {
       lsSet(WORK_KEY, '');
       document.getElementById('authEmail').value    = '';
       document.getElementById('authPassword').value = '';
+      document.getElementById('sideAccount').open = false;
     }
     switchAuthTab(_lastUid ? 'signin' : _authMode);
     document.getElementById('authScreen').classList.toggle('returning', !!lsGet('jdb_known')); // déjà venu·e : le formulaire d'abord

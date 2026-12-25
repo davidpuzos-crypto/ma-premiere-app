@@ -2353,7 +2353,7 @@ console.log('work.js : types d\'écrit OK');
   // Les mots de la thèse n'ont pas bougé
   H.setWorkType('');
   H.setMoment({ stage: 'milieu' });
-  assert.equal(H.gradeFor(0), "Doctorant·e en phase d'incubation");
+  assert.equal(H.gradeFor(0), "Titulaire d'une page blanche");
   assert.equal(H.gradeFor(100), 'Docteur·e en puissance (restent les corrections)');
   assert.equal(H.gradeFor(100, 'livre'), 'Premier jet terminé (restent les réécritures)', 'le grade d\'une autre personne se lit avec son type d\'écrit à elle');
   assert.deepEqual([H.nextGrade(12).min, H.nextGrade(100)], [25, null]);

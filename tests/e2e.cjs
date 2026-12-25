@@ -665,7 +665,7 @@ async function begin(page, type, way) {
     assert.deepEqual([d.syncLog[0].k, d.syncLog[0].n, d.syncLog[0].x, d.syncLog[0].a, d.syncLog[0].p, d.syncLog[0].d], ['these', 'these.docx', 'new', 0, 10, TODAY]);
     await page.evaluate(() => window.openDocxModal());
     await page.waitForSelector('#docxModal:not(.hidden)');
-    assert.match(await logText(), /^these\.docx, aujourd'hui à \d{1,2} h \d{2} : première synchro, \+10 p\. sans toucher au journal\./);
+    assert.match(await logText(), /^these\.docx, aujourd'hui à \d{1,2} h \d{2} : première lecture, \+10 p\. sans toucher au journal\./);
     assert.match(await logText(), /Chapitre 1 : État de l’art : \+5 p\./, 'le détail par partie');
     assert.equal(await page.isVisible('#syncLogMore'), false, 'une seule synchro : pas de liste à déplier');
     await page.click('#docxModal >> text=Fermer');
@@ -673,16 +673,16 @@ async function begin(page, type, way) {
     // Le lendemain : le même fichier, enrichi. Un geste, pas d'aperçu.
     await page.waitForTimeout(400);
     await sendDocx(page, 'these_v2.docx', 'these.docx');
-    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /synchronisé/.test(t.textContent)), null, { timeout: 15000 });
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /relu/.test(t.textContent)), null, { timeout: 15000 });
     assert.equal(await page.isVisible('#docxModal'), false, 'pas d\'aperçu pour un fichier connu');
-    assert.match((await toasts(page)).join('|'), /these\.docx synchronisé : \+1,3 p\. aujourd'hui/);
+    assert.match((await toasts(page)).join('|'), /these\.docx relu : \+1,3 p\. aujourd'hui/);
     d = await docOf(page, uid);
     assert.equal(d.activity[TODAY], 1.3, 'activité au mot près : 600 mots, à 460 mots par page dans ce document');
     assert.equal(written(d), 11);
     assert.equal(d.docFiles.these.inclWords, 5245);
     assert.equal(d.docFiles.these.pages, 13);
     assert.match(await todayVal(page), /^1,3 page sur /);
-    assert.match((await toasts(page)).join('|'), /synchronisé : \+1,3 p\. aujourd'hui · Chapitre 2 : Méthodologie/, 'le message dit où');
+    assert.match((await toasts(page)).join('|'), /relu : \+1,3 p\. aujourd'hui · Chapitre 2 : Méthodologie/, 'le message dit où');
     assert.equal(d.syncLog.length, 2);
     assert.deepEqual([d.syncLog[1].x, d.syncLog[1].a, d.syncLog[1].p, d.syncLog[1].w, d.syncLog[1].c], ['', 1.3, 1, 600, [{ n: 'Chapitre 2 : Méthodologie', d: 1 }]]);
     // Annuler
@@ -695,16 +695,16 @@ async function begin(page, type, way) {
     assert.equal(d.syncLog.length, 1, 'la synchro annulée quitte l\'historique');
     // La même, annulée cette fois depuis la fenêtre « Mon document » (le message a disparu depuis longtemps)
     await sendDocx(page, 'these_v2.docx', 'these.docx');
-    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /synchronisé/.test(t.textContent)));
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /relu/.test(t.textContent)));
     await page.evaluate(() => document.querySelectorAll('.toast').forEach(x => x.remove()));
     await page.evaluate(() => window.openDocxModal());
     await page.waitForSelector('#docxModal:not(.hidden)');
     assert.match(await logText(), /^these\.docx, aujourd'hui à \d{1,2} h \d{2} : \+1,3 p\. au journal d'aujourd'hui, \+600 mots\.Chapitre 2 : Méthodologie : \+1 p\./);
     assert.equal(await page.isVisible('#syncLogMore'), true);
-    assert.equal(await page.textContent('#syncLogCount'), 'Synchros précédentes (1)');
+    assert.equal(await page.textContent('#syncLogCount'), 'Mises à jour précédentes (1)');
     await page.click('#syncLogCount');
-    assert.match(await page.textContent('#syncLogList'), /première synchro/);
-    await page.click('#syncLogLast >> text=Annuler cette synchro');
+    assert.match(await page.textContent('#syncLogList'), /première lecture/);
+    await page.click('#syncLogLast >> text=Annuler cette mise à jour');
     await page.waitForTimeout(200);
     d = await docOf(page, uid);
     assert.deepEqual([written(d), d.docFiles.these.inclWords, d.syncLog.length, !!(d.activity && d.activity[TODAY])], [10, 4645, 1, false], 'synchro annulée depuis l\'historique');
@@ -712,7 +712,7 @@ async function begin(page, type, way) {
     await page.click('#docxModal >> text=Fermer');
     // Dès qu'on a modifié autre chose, l'annulation n'est plus proposée (elle effacerait ce qui a suivi)
     await sendDocx(page, 'these_v2.docx', 'these.docx');
-    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /synchronisé/.test(t.textContent)));
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /relu/.test(t.textContent)));
     await page.evaluate(() => window.openDocxModal());
     await page.waitForSelector('#docxModal:not(.hidden)');
     assert.equal(await page.locator('#syncLogLast button').count(), 1);
@@ -792,8 +792,8 @@ async function begin(page, type, way) {
     assert.match(await page.textContent('#docxCountLbl'), /Noter 0,1\sp\. de moins dans mon journal/, 'le journal suit les mots, pas le recomptage');
     assert.match(await page.textContent('#docxRows'), /3 → 2 p\./, 'chaque partie montre son ancien et son nouveau nombre de pages');
     await page.click('#docxApply');
-    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /synchronisé/.test(t.textContent)), null, { timeout: 15000 });
-    assert.match((await toasts(page)).join('|'), /these\.docx synchronisé : pages recomptées \(14 → 11\), −0,1\sp\. aujourd'hui/);
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /relu/.test(t.textContent)), null, { timeout: 15000 });
+    assert.match((await toasts(page)).join('|'), /these\.docx relu : pages recomptées \(14 → 11\), −0,1\sp\. aujourd'hui/);
     let d = await docOf(page, uid);
     assert.equal(written(d), 11, 'treize pages dans le document, onze hors pages liminaires et bibliographie');
     assert.equal(d.activity[TODAY], -0.11, '50 mots de moins, à 463 mots par page');
@@ -882,7 +882,7 @@ async function begin(page, type, way) {
     const before = written(d);
     // La suite : quatre paragraphes de plus dans « 2.1 ». Le plan est reconnu, un seul geste.
     await sendDocx(page, 'manuel_v2.docx', 'manuel.docx');
-    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /manuel\.docx synchronisé/.test(t.textContent)), null, { timeout: 15000 });
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /manuel\.docx relu/.test(t.textContent)), null, { timeout: 15000 });
     assert.equal(await page.isVisible('#docxModal'), false, 'pas d\'aperçu : rien de nouveau dans le plan');
     await flush(page);
     d = await docOf(page, uid);
@@ -924,7 +924,7 @@ async function begin(page, type, way) {
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
     await page.click('#docxApply');
     await page.waitForSelector('.chapter-card');
-    await page.waitForFunction(() => document.getElementById('tdPrimary').textContent.includes('Synchroniser'));
+    await page.waitForFunction(() => document.getElementById('tdPrimary').textContent.includes('Mettre à jour mes pages'));
     assert.match(await page.textContent('#tdCap'), /these\.docx/);
     await page.screenshot({ path: path.join(SHOTS, '21-08-fichier-lie.png') });
     let d = await docOf(page, uid);
@@ -934,7 +934,7 @@ async function begin(page, type, way) {
     await page.waitForTimeout(1100);
     await page.evaluate(async b => { await window.__writeDocx(b); }, b64('these_v2.docx'));
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /synchronisé\s:\s\+1,3\sp\./.test(t.textContent)), null, { timeout: 15000 });
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /relu\s:\s\+1,3\sp\./.test(t.textContent)), null, { timeout: 15000 });
     d = await docOf(page, uid);
     assert.equal(written(d), 11);
     assert.equal(d.activity[TODAY], 1.3);
@@ -942,7 +942,7 @@ async function begin(page, type, way) {
     // Rechargement : le lien est toujours là, sans rien redemander
     await page.reload();
     await page.waitForSelector('.chapter-card');
-    await page.waitForFunction(() => document.getElementById('tdPrimary').textContent.includes('Synchroniser'), null, { timeout: 8000 });
+    await page.waitForFunction(() => document.getElementById('tdPrimary').textContent.includes('Mettre à jour mes pages'), null, { timeout: 8000 });
     await page.click('#tdPrimary');
     await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Déjà à jour/.test(t.textContent)), null, { timeout: 15000 });
     // Une partie de plus dans le document : elle entre au plan toute seule, et cela se dit
@@ -998,8 +998,8 @@ async function begin(page, type, way) {
     // il revérifie le fichier de lui-même
     await page.waitForTimeout(1100);
     await page.evaluate(async b => { await window.__writeDocx(b); }, b64('these_v2.docx'));
-    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /synchronisé\s:\s\+1,3\sp\./.test(t.textContent)), null, { timeout: 35000 });
-    assert.match((await toasts(page)).join('|'), /these\.docx synchronisé : \+1,3 p\. aujourd'hui/);
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /relu\s:\s\+1,3\sp\./.test(t.textContent)), null, { timeout: 35000 });
+    assert.match((await toasts(page)).join('|'), /these\.docx relu : \+1,3 p\. aujourd'hui/);
     d = await docOf(page, uid);
     assert.equal(written(d), 11);
     assert.equal(d.activity[TODAY], 1.3);
@@ -1027,7 +1027,7 @@ async function begin(page, type, way) {
     }, { b: b64(fixture), ts });
     await dropAt('these_v2.docx', yesterdayEvening);
     await p2.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /jour où le fichier/.test(t.textContent)), null, { timeout: 15000 });
-    assert.match((await toasts(p2)).join('|'), /these\.docx synchronisé : \+1,3 p\. hier, jour où le fichier a été enregistré/);
+    assert.match((await toasts(p2)).join('|'), /these\.docx relu : \+1,3 p\. hier, jour où le fichier a été enregistré/);
     await flush(p2);
     d = await docOf(p2, 'u_watch2');
     assert.equal(d.activity[addDays(TODAY, -1)], 1.3, 'ce qui a été écrit hier est porté à hier');
@@ -1036,7 +1036,7 @@ async function begin(page, type, way) {
     assert.deepEqual(C2.streak(d, TODAY), { count: 1, includesToday: false }, 'la série tient compte du jour réel d\'écriture');
     // Un fichier enregistré aujourd'hui : aujourd'hui, comme toujours
     await dropAt('these_v3.docx', Date.now());
-    await toastSeen(p2, /^these\.docx synchronisé\s: \+1,1\sp\. aujourd'hui/, 15000);
+    await toastSeen(p2, /^these\.docx relu\s: \+1,1\sp\. aujourd'hui/, 15000);
     await flush(p2);
     d = await docOf(p2, 'u_watch2');
     assert.deepEqual([d.activity[addDays(TODAY, -1)], d.activity[TODAY]], [1.3, 1.09]);
@@ -1066,7 +1066,7 @@ async function begin(page, type, way) {
     assert.match(await page.textContent('#docxSummary'), /these\.docx/);
     await page.click('#docxApply');
     await page.waitForSelector('.chapter-card');
-    await page.waitForFunction(() => document.getElementById('tdPrimary').textContent.includes('Synchroniser'), null, { timeout: 15000 });
+    await page.waitForFunction(() => document.getElementById('tdPrimary').textContent.includes('Mettre à jour mes pages'), null, { timeout: 15000 });
     assert.match(await page.textContent('#tdCap'), /these\.docx/, 'le fichier ouvert reste lié à l\'application');
     assert.equal(written(await docOf(page, uid)), 10);
     assert.deepEqual(page._errors, []);
@@ -1133,7 +1133,7 @@ async function begin(page, type, way) {
     // Le même fichier partagé de nouveau, enrichi : un geste, pas d'aperçu
     await page.waitForTimeout(400);
     await share(() => page.setInputFiles('#__shareFile', { name: 'these.docx', mimeType: DOCX, buffer: fs.readFileSync(FIX('these_v2.docx')) }));
-    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /these\.docx synchronisé/.test(t.textContent)), null, { timeout: 20000 });
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /these\.docx relu/.test(t.textContent)), null, { timeout: 20000 });
     assert.equal(written(await docOf(page, user.uid)), 11);
     // Un lien partagé (depuis Google Drive, Dropbox…) : il est reconnu ; ici un dossier, refusé avec son explication
     await share(() => page.fill('#__share input[name="text"]', 'Ma thèse https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrStUvWxYz012345'));
@@ -1211,8 +1211,8 @@ async function begin(page, type, way) {
     assert.ok(f.inclWords > 2900 && f.inclWords < 3400, 'mots des parties suivies : ' + f.inclWords);
     // La suite du travail : le même fichier, cinq paragraphes de plus. Un seul geste, pas d'aperçu.
     await sendPdf(page, 'memoire_v2.pdf', 'memoire.pdf');
-    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /memoire\.pdf synchronisé/.test(t.textContent)), null, { timeout: 30000 });
-    assert.match((await toasts(page)).join('|'), /memoire\.pdf synchronisé : \+1,\d p\. aujourd'hui/);
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /memoire\.pdf relu/.test(t.textContent)), null, { timeout: 30000 });
+    assert.match((await toasts(page)).join('|'), /memoire\.pdf relu : \+1,\d p\. aujourd'hui/);
     await flush(page);
     d = await docOf(page, uid);
     assert.equal(d.docFiles.memoire_pdf.pages, 14);
@@ -1396,8 +1396,8 @@ async function begin(page, type, way) {
     assert.deepEqual([f.name, f.gdoc, f.src, f.pages, f.pv, f.k], ['Ma thèse', ID, 'pdf', 15, 2, null]);
     assert.match(f.sig, /^[a-z0-9]+\.[a-z0-9]+$/, 'signature du texte gardée pour savoir s\'il change');
     assert.ok(!JSON.stringify(d).includes('recherche doctorale'), 'le texte du document n\'est jamais enregistré');
-    // « Synchroniser » relit le document tout de suite ; « Écrire maintenant » l'ouvre
-    assert.match(await said(page, 'tdPrimary'), /Synchroniser/);
+    // « Mettre à jour mes pages » relit le document tout de suite ; « Ouvrir mon document » l'ouvre
+    assert.match(await said(page, 'tdPrimary'), /Mettre à jour mes pages/);
     assert.equal(await page.isVisible('#tdWrite'), true);
     assert.match(await page.textContent('#tdCap'), /Ma thèse/);
     assert.deepEqual([hits.docx, hits.pdf], [1, 1]);
@@ -1412,7 +1412,7 @@ async function begin(page, type, way) {
     Object.assign(remote, { file: 'these_v2.docx', pages: 16, shift: 1 });
     await page.waitForTimeout(400);
     await page.click('#tdPrimary');
-    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Ma thèse synchronisé\s:\s\+1,5\sp\./.test(t.textContent)), null, { timeout: 20000 });
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Ma thèse relu\s:\s\+1,5\sp\./.test(t.textContent)), null, { timeout: 20000 });
     assert.equal(await page.isVisible('#docxModal'), false);
     await flush(page);
     d = await docOf(page, uid);
@@ -1431,7 +1431,7 @@ async function begin(page, type, way) {
     assert.ok(d.docFiles[KEY].cal > 1.2 && d.docFiles[KEY].k === null, 'une mesure du Journal, pas une correction de la personne');
     await page.evaluate(() => window.openDocxModal());
     assert.equal(await page.textContent('#docxAddTitle'), 'Ajouter un document, ou en changer');
-    assert.match(await page.textContent('#linkedList'), /Ma thèse.*Google Docs · synchro : aujourd'hui · 17 p\./s);
+    assert.match(await page.textContent('#linkedList'), /Ma thèse.*Google Docs · lu aujourd'hui · 17 p\./s);
     assert.equal(await page.getAttribute('#linkedList a.lk-btn', 'href'), `https://docs.google.com/document/d/${ID}/edit`);
     await page.click('#docxModal >> text=Fermer');
     // Le partage a été retiré : message clair, rien n'est perdu
@@ -1526,7 +1526,7 @@ async function begin(page, type, way) {
     await until(async () => (await ring()) === '0 page sur 1', 'objectif du jour');
     // Le geste pour s'y mettre : le document s'ouvre dans un autre onglet, le Journal se met à l'écoute
     assert.equal(await page.isVisible('#tdWrite'), true);
-    assert.equal(clean(await page.textContent('#tdWrite')), 'Écrire maintenant');
+    assert.equal(clean(await page.textContent('#tdWrite')), 'Ouvrir mon document');
     assert.deepEqual([await page.getAttribute('#tdWrite', 'href'), await page.getAttribute('#tdWrite', 'target')], [`https://docs.google.com/document/d/${ID}/edit`, '_blank']);
     assert.equal(await live(), null, 'pas de bandeau tant qu\'on n\'écrit pas');
     await jump(5000);
@@ -1582,7 +1582,7 @@ async function begin(page, type, way) {
     let d = await docOf(page, uid);
     assert.equal(d.activity[DAY], 1.49);
     assert.equal(written(d), 13, 'une page de plus, lue dans le PDF');
-    assert.ok(!(await toasts(page)).some(t => /synchronisé/.test(t)), 'pendant une séance, pas de message à chaque relecture');
+    assert.ok(!(await toasts(page)).some(t => /relu/.test(t)), 'pendant une séance, pas de message à chaque relecture');
     L = await live();
     assert.match(L.num, /^\+600 mots depuis/, 'la séance garde son total');
     assert.equal(await ring(), '1,5 page sur 1', 'l\'estimation a laissé la place au chiffre exact');
@@ -1647,8 +1647,8 @@ async function begin(page, type, way) {
     const docxBefore = hits.docx;
     await jump(8 * 3600000 + 2 * 60000);
     await until(async () => hits.docx === docxBefore + 1, 'relecture du lendemain');
-    await until(async () => (await toasts(page)).some(t => /synchronisé/.test(t)), 'message du lendemain');
-    assert.ok((await toasts(page)).some(t => /^Ma thèse synchronisé : \+0,8 p\. hier, jour où vous l'avez écrit · Conclusion générale/.test(clean(t))), JSON.stringify(await toasts(page)));
+    await until(async () => (await toasts(page)).some(t => /relu/.test(t)), 'message du lendemain');
+    assert.ok((await toasts(page)).some(t => /^Ma thèse relu : \+0,8 p\. hier, jour où vous l'avez écrit · Conclusion générale/.test(clean(t))), JSON.stringify(await toasts(page)));
     d = await docOf(page, uid);
     assert.deepEqual([d.activity[DAY], d.activity[NEXT]], [2.12, undefined], '300 mots de plus, portés à la veille');
     assert.equal(await live(), null, 'la séance d\'hier ne s\'affiche plus');
@@ -1749,7 +1749,7 @@ async function begin(page, type, way) {
     const pages1 = written(d);
     assert.equal(await page.textContent('#wordBtn'), 'Mettre à jour mes pages');
     await page.evaluate(() => window.openDocxModal());
-    assert.match(await page.textContent('#linkedList .lk-meta'), /lié par son lien \(Dropbox\) · synchro : aujourd'hui · 12 p\./);
+    assert.match(await page.textContent('#linkedList .lk-meta'), /lié par son lien \(Dropbox\) · lu aujourd'hui · 12 p\./);
     assert.equal(await page.getAttribute('#linkedList a.lk-btn', 'href'), 'https://www.dropbox.com/scl/fi/m9glhahs4vqurgqr3tp7o/Ma%20th%C3%A8se.docx?rlkey=jeiam6bpfmw4ky2g5ndwbc6js&dl=0', '« Ouvrir » mène à la page Dropbox du fichier');
     await page.click('#docxModal >> text=Fermer');
     // À la demande, le fichier est relu en entier : rien n'a changé
@@ -1760,8 +1760,8 @@ async function begin(page, type, way) {
     remote.file = 'these_v2.docx';
     await page.reload();
     await page.waitForSelector('.chapter-card');
-    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Ma thèse\.docx synchronisé/.test(t.textContent)), null, { timeout: 20000 });
-    assert.match((await toasts(page)).join('|'), /Ma thèse\.docx synchronisé : \+1,\d p\. aujourd'hui/);
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Ma thèse\.docx relu/.test(t.textContent)), null, { timeout: 20000 });
+    assert.match((await toasts(page)).join('|'), /Ma thèse\.docx relu : \+1,\d p\. aujourd'hui/);
     await flush(page);
     d = await docOf(page, uid);
     assert.equal(written(d), pages1 + 1, 'une page de plus');
@@ -1852,7 +1852,7 @@ async function begin(page, type, way) {
     await page.keyboard.press('Escape');
     await page.click('#wordChange');
     await page.waitForSelector('#linkedBox:not(.hidden)');
-    assert.match(await page.textContent('#linkedList'), /chapitre-5-resultats\.docx.*fichier · synchro : aujourd'hui · 8 p\./s);
+    assert.match(await page.textContent('#linkedList'), /chapitre-5-resultats\.docx.*fichier · lu aujourd'hui · 8 p\./s);
     await page.click('#linkedList >> text=Oublier');
     await flush(page);
     d = await docOf(page, uid);
@@ -2815,6 +2815,7 @@ async function begin(page, type, way) {
     await page.check('#logShare');
     await page.click('#logModal >> text=Enregistrer');
     await page.waitForFunction(() => (window.__fbStore.get('profiles/u_promo').notes[0] || {}).t === 'Enfin la bonne cote aux Archives');
+    await toastSeen(page, /^\+1\spage notée( · \d+ jours de suite)?\. Votre note est dans la promo\.\s?Voir$/);
     assert.equal((await page.evaluate(() => window.__fbStore.get('profiles/u_promo'))).notes[0].p, 1);
 
     // Lien de ma fiche, puis départ : tout est supprimé
@@ -2891,7 +2892,7 @@ async function begin(page, type, way) {
   /* ------------------------------------------------------------ */
   await test('Humour : note du jour commune, grade, bingo de la semaine (cases gardées, image à partager)', async () => {
     const mk = async uid => {
-      const r = await newPage(browser, { user: { uid, email: `${uid}@example.com` }, store: { [`users/${uid}/thesis/main`]: V1_DOC } });
+      const r = await newPage(browser, { user: { uid, email: `${uid}@example.com` }, store: { [`users/${uid}/thesis/main`]: V1_DOC }, config: { promo: true, social: true } });
       await r.page.goto(BASE);
       await r.page.waitForSelector('.chapter-card');
       return r;
@@ -2905,7 +2906,10 @@ async function begin(page, type, way) {
     await a.page.click('.footnote >> text=Une autre');
     assert.notEqual(await a.page.textContent('#crystalQuote'), noteA);
 
-    await a.page.click('#mobileMenu >> text=Bingo de la semaine');
+    // Il se joue dans la promo, sans avoir à la rejoindre ; le menu garde ce qui sert à écrire
+    assert.doesNotMatch(await a.page.textContent('#mobileMenu'), /Bingo/);
+    await a.page.click('.view-tab[data-view="promo"]');
+    await a.page.click('#viewPromo .promo-side >> text=Jouer');
     await a.page.waitForSelector('#bingoModal:not(.hidden)');
     assert.equal(await a.page.locator('.bingo-cell').count(), 9);
     assert.match(await a.page.textContent('#bgKicker'), /^Semaine \d+$/);
@@ -3426,14 +3430,29 @@ async function begin(page, type, way) {
       lineOf('l_vieux', { 'posts/P1': null, 'posts/P2': null, 'posts/P3': null, [`posts/${pid(20 * day, 'dddddddd')}`]: { v: 1, uid: 'a1', name: 'Hypothèse Fragile', kind: 'these', tag: '', t: 'Une nouvelle du mois dernier.', at: ts(20 * day), r: {}, nc: 0 } }),
     ]);
     assert.deepEqual(lines, [
-      'Marge à gauche demande : Vous numérotez vos annexes comment ?',
-      'Hypothèse Fragile, dans la promo : Chapitre 3 envoyé à ma direction. On respire.',
-      'Marge à gauche demande : Vous numérotez vos annexes comment ?',
+      'Quelqu\'un demande, dans la promo : « Vous numérotez vos annexes comment ? »',
+      'Quelqu\'un raconte, dans la promo : « Chapitre 3 envoyé à ma direction. On respire. »',
+      'Quelqu\'un demande, dans la promo : « Vous numérotez vos annexes comment ? »',
       null,
-      'Marge à gauche demande : Vous numérotez vos annexes comment ?',
+      'Quelqu\'un demande, dans la promo : « Vous numérotez vos annexes comment ? »',
       null,
       null,
     ]);
+    // Une publication ne se montre qu'une journée : la même toute la journée, une autre le lendemain
+    const told = await visit('l_hier');
+    const lineNow = async () => { await told.page.waitForTimeout(700); return (await told.page.isVisible('#tdPromo')) ? plain(told.page, '#tdPromoTxt') : null; };
+    const TOLD = 'jdb_fil_dit_l_hier';
+    assert.match(await lineNow(), /annexes comment/);
+    assert.deepEqual(await told.page.evaluate(k => Object.values(JSON.parse(localStorage.getItem(k))), TOLD), [TODAY]);
+    await told.page.reload();
+    await told.page.waitForSelector('.chapter-card');
+    assert.match(await lineNow(), /annexes comment/, 'la même, toute la journée');
+    const yesterday = () => told.page.evaluate(([k, y]) => { const t = JSON.parse(localStorage.getItem(k)); for (const id in t) t[id] = y; localStorage.setItem(k, JSON.stringify(t)); }, [TOLD, addDays(TODAY, -1)]);
+    await yesterday();
+    await told.page.reload();
+    await told.page.waitForSelector('.chapter-card');
+    assert.match(await lineNow(), /^Quelqu'un raconte, dans la promo : « Chapitre 3 envoyé/, 'le lendemain, une autre');
+    await told.ctx.close();
 
     // On m'a répondu : la ligne le dit, avec les mots, jusqu'à ce que je les aie lus ; une réponse de quelqu'un que je masque, non
     const member = (uid, more = {}) => ({ [`profiles/${uid}`]: fellow('Plan B', { v: 2, cg: 1 }), [`users/${uid}/social/main`]: { cg: new Date().toISOString(), seen: {}, ...more }, 'posts/P1': { uid, name: 'Plan B' } });
@@ -3936,7 +3955,10 @@ async function begin(page, type, way) {
     const seance = (await postsOf(page, uid)).find(p => p.tag === 'seance');
     assert.equal(seance.t, 'Deux heures à la BU, le plan tient.');
     assert.equal(seance.st.p, 2);
-    await page.click('.view-tab[data-view="promo"]');
+    // On dit où est la note, avec de quoi aller la voir
+    await toastSeen(page, /^\+2\spages notées( · \d+ jours de suite)?\. Votre note est dans la promo\.\s?Voir$/);
+    await page.click('.toast .toast-act');
+    await page.waitForSelector('#viewPromo:not(.hidden)');
     await page.waitForSelector(`[data-post="${seance.id}"]`);
     assert.match(await plain(page, `[data-post="${seance.id}"]`), /Séance.*Deux heures à la BU.*\+2 pages/);
 
@@ -4380,7 +4402,7 @@ async function begin(page, type, way) {
     // Synchro suivante : un geste, sans aperçu, même découpage
     await page.waitForTimeout(1100);
     await sendDocx(page, 'these-titre-unique_v2.docx', 'these-titre-unique.docx');
-    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /synchronisé\s:\s\+1,6\sp\./.test(t.textContent)), null, { timeout: 15000 });
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /relu\s:\s\+1,6\sp\./.test(t.textContent)), null, { timeout: 15000 });
     assert.equal(await page.isVisible('#docxModal'), false, 'pas d\'aperçu la deuxième fois');
     await flush(page);
     d = await docOf(page, uid);
@@ -4439,7 +4461,7 @@ async function begin(page, type, way) {
     assert.ok(await page.isVisible('#docxSuggest'), 'le nouveau découpage est expliqué');
     assert.ok(await page.isVisible('#docxLevel'), 'le découpage est à vérifier : son réglage est déplié');
     assert.equal(await page.inputValue('#docxLevel'), 'auto');
-    assert.match(await page.textContent('#docxLevel option[value="legacy"]'), /comme à la dernière synchro/);
+    assert.match(await page.textContent('#docxLevel option[value="legacy"]'), /comme la dernière fois/);
     assert.deepEqual((await rowTitles(page)).slice(0, 3), ['Introduction générale', 'Chapitre 1 : État de l’art', 'Chapitre 2 : Méthodologie']);
     assert.match(await page.textContent('#docxMissing'), /Retirés du plan/);
     assert.equal(await page.isVisible('#docxCountRow'), false);
@@ -4575,7 +4597,7 @@ async function begin(page, type, way) {
     assert.ok(!(await toasts(page)).some(t => /encore qu'un titre/.test(t)), 'premier import : rien à expliquer après coup');
     // La conclusion s'écrit : sa page compte, et la journée reçoit ce qui a été écrit
     await sendDocx(page, 'plan-a-remplir_v2.docx', 'plan-a-remplir.docx');
-    await page.waitForFunction(() => /synchronisé/.test(document.getElementById('toastBox').textContent));
+    await page.waitForFunction(() => /relu/.test(document.getElementById('toastBox').textContent));
     await flush(page);
     d = await docOf(page, uid);
     assert.equal(d.chapters.find(c => c.title === 'Conclusion').writtenPages, 1);
@@ -4610,7 +4632,7 @@ async function begin(page, type, way) {
     await page.waitForSelector('.chapter-card');
     await page.evaluate(() => { window.showOpenFilePicker = undefined; });
     await sendDocx(page, 'plan-a-remplir_v2.docx', 'plan-a-remplir.docx');
-    await page.waitForFunction(() => /synchronisé/.test(document.getElementById('toastBox').textContent));
+    await page.waitForFunction(() => /relu/.test(document.getElementById('toastBox').textContent));
     await page.waitForFunction(() => /2 pages de « plan-a-remplir\.docx » n'ont encore qu'un titre : elles ne comptent plus comme écrites/.test(document.getElementById('toastBox').textContent.replace(/\u00A0/g, ' ')), null, { timeout: 15000 });
     await flush(page);
     const d = await docOf(page, uid);
@@ -4751,7 +4773,7 @@ async function begin(page, type, way) {
     // La fois suivante : coller n'importe où dans la page suffit
     await page.waitForTimeout(1100);
     await pasteInto(page, null, gdoc(760), words(3000));
-    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Texte collé synchronisé\s:\s\+1,7\sp\./.test(t.textContent)));
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Texte collé relu\s:\s\+1,7\sp\./.test(t.textContent)));
     await flush(page);
     d = await docOf(page, uid);
     assert.equal(written(d), w0 + 2);
@@ -5073,7 +5095,7 @@ async function begin(page, type, way) {
     assert.equal(await said(a.page, 'tdPrimary'), 'Mettre à jour mes pages');
     // La fois suivante, tout est connu : choisir le fichier suffit
     await (await pick()).setFiles({ name: 'these.docx', mimeType: DOCX, buffer: fs.readFileSync(FIX('these_v2.docx')) });
-    await toastSeen(a.page, /synchronisé\s:\s\+1,3\sp\./, 15000);
+    await toastSeen(a.page, /relu\s:\s\+1,3\sp\./, 15000);
     // L'autre geste reste à un toucher, et ne change pas le bouton sous le doigt
     await a.page.tap('#tdCap');
     await a.page.waitForSelector('#logModal:not(.hidden)');
@@ -12751,8 +12773,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
 
       // 2. Le menu, « Mes projets », « Nouveau projet » : le tableau de bord repart sur « Je rédige »
       if (tel) await page.click('.tabbar [onclick*="toggleMobileMenu"]');
-      await page.click('.side-item:has-text("Mes projets")');
+      assert.equal(await page.isVisible('#pjMenu'), false, 'un seul projet : rien au menu');
+      await page.click('.side-item:has-text("Réglages")');
+      assert.equal(await plain(page, '#pmMore'), 'Vous écrivez aussi autre chose ? Ajouter un projet');
+      await page.click('#pmMore >> text=Ajouter un projet');
       await page.waitForSelector('#pjModal:not(.hidden) .pj-row');
+      assert.equal(await page.isVisible('#projectModal'), false);
       assert.deepEqual(await page.$$eval('#pjModal .pj-row', r => r.map(x => x.innerText.replace(/\s+/g, ' ').trim())), ['Thèse sur les ponts Thèse · 39 p. sur 115 ouvert']);
       assert.equal(await page.locator('#pjModal .pj-del').count(), 0, 'le seul projet ne se supprime pas d\'ici');
       await page.click('#pjModal >> text=Nouveau projet');
@@ -12777,6 +12803,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       await page.click('.chapter-card .pg-btn.plus');
       await page.click('.chapter-card .pg-btn.plus');
       assert.deepEqual(await pjTabs(page), ['Thèse sur les ponts', '* Mon livre']);
+      assert.equal(await page.evaluate(() => document.getElementById('pjMenu').classList.contains('hidden')), false, 'à partir de deux, « Mes projets » est au menu');
       assert.equal((await page.textContent(tel ? '.tabbar [data-view="these"]' : '.sidebar [data-view="these"]')).trim(), 'Mon livre');
       await flush(page);
       d = await docOf(page, uid);
@@ -12898,7 +12925,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await b.page.waitForSelector('.chapter-card');
     await b.page.evaluate(() => { window.showOpenFilePicker = undefined; });
     await sendDocx(b.page, 'these_v2.docx', 'these.docx');
-    await toastSeen(b.page, /these\.docx synchronisé\s: \+0,3\sp\. aujourd'hui \(et 1\sp\. déjà notée à la main\)/, 15000);
+    await toastSeen(b.page, /these\.docx relu\s: \+0,3\sp\. aujourd'hui \(et 1\sp\. déjà notée à la main\)/, 15000);
     await flush(b.page);
     d = await docOf(b.page, who.uid);
     assert.equal(d.activity[TODAY], 1.3, 'seule la page de ce matin était déjà notée');
@@ -13177,7 +13204,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.click('#docxDrop');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
     await page.click('#docxApply');
-    await primary(/Synchroniser/);
+    await primary(/Mettre à jour mes pages/);
     // Un livre à côté : pas de document lié chez lui
     await pjWindow(page);
     await page.click('#pjModal >> text=Nouveau projet');
@@ -13196,7 +13223,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual([d.projects[id].docFiles, written(d.projects[id]), written(d)], [{}, 0, 10]);
     // De retour sur la thèse : la lecture part, et on change de projet avant qu'elle n'aboutisse
     await pjOpen(page, first);
-    await primary(/Synchroniser/);
+    await primary(/Mettre à jour mes pages/);
     await page.evaluate(() => { document.getElementById('tdPrimary').click(); document.querySelector('.pj-tab:not(.on)').click(); });
     await page.waitForFunction(() => document.querySelector('.pj-tab.on').textContent === 'Mon livre');
     await page.waitForTimeout(1500);
@@ -13208,7 +13235,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForSelector('.chapter-card');
     await primary(/\+1 page/);
     await pjOpen(page, first);
-    await primary(/Synchroniser/);
+    await primary(/Mettre à jour mes pages/);
     if (written(await docOf(page, uid)) === 10) {
       await page.click('#tdPrimary');
       await until(async () => written(await docOf(page, uid)) === 11, 'la thèse synchronisée', 12000);
@@ -13427,6 +13454,15 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     };
     await ask('Où sont mes textes', 'Voir mes textes');
     await page.waitForSelector('#viewWrite:not(.hidden) .lib-row');
+    // D'ici, le plan s'ouvre sur l'accueil, là où il se lit
+    await help();
+    await ask('Comment changer mon plan', 'Modifier mon plan');
+    await page.waitForSelector('#planModal:not(.hidden) .pe-row');
+    await page.click('#peDone');
+    assert.ok(await page.isVisible('#viewThese'));
+    await help();
+    await ask('Comment corriger une erreur', 'Corriger un jour plus ancien');
+    await page.waitForSelector('#viewAgenda:not(.hidden) #agGrid');
     await help();
     await ask('Comment citer mes sources', 'Ouvrir un texte');
     await page.waitForSelector('#viewWrite:not(.hidden) .lib-row');
@@ -13452,6 +13488,72 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await help();
     await page.click('#helpPromo button');
     await page.waitForSelector('#viewPromo:not(.hidden)');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Relancer qui relit : le message se lit et se change avant de partir', async () => {
+    const even = t => t.replace(/[\u00A0\u202F]/g, ' ');        // les retours à la ligne comptent
+    for (const tel of [false, true]) {
+      const uid = tel ? 'u_relance_tel' : 'u_relance';
+      const plan = { ...clone(V1_DOC), author: 'Camille Roux' };
+      Object.assign(plan.chapters.find(c => c.id === 'c2'), { review: 'sent', reviewDate: addDays(TODAY, -12) });
+      Object.assign(plan.chapters.find(c => c.id === 'c3'), { review: 'sent', reviewDate: addDays(TODAY, -3) });
+      const { ctx, page } = await newPage(browser, { ...(tel ? { viewport: { width: 390, height: 844 }, touch: true } : {}), user: { uid, email: 'relance@example.com' }, store: { [`users/${uid}/thesis/main`]: plan } });
+      await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(BASE).origin });
+      await page.goto(BASE);
+      await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card');
+      assert.equal(await page.locator('#reviewStrip >> text=Relancer').count(), 1, 'au bout de dix jours, pas avant');
+      await page.click('#reviewStrip >> text=Relancer');
+      await page.waitForSelector('#remindModal:not(.hidden)');
+      await page.waitForTimeout(400);
+      const text = even(await page.inputValue('#rmText'));
+      assert.match(text, /^Bonjour,\n\nJe vous ai transmis le .+ une partie de mon texte, « Revue de la littérature »\. Avez-vous eu le temps de la lire \?/);
+      assert.match(text, /\nBien cordialement,\nCamille Roux$/, 'signé du nom donné au bilan');
+      await page.screenshot({ path: path.join(SHOTS, `relancer${tel ? '-tel' : ''}.png`) });
+      // Rien n'est parti ; ce que l'on corrige est ce qui s'envoie, par la messagerie ou par la copie
+      const mail = async () => { const u = new URL(await page.getAttribute('#rmMail', 'href')); return [u.protocol, even(u.searchParams.get('subject')), even(u.searchParams.get('body'))]; };
+      assert.deepEqual(await mail(), ['mailto:', 'Retour sur « Revue de la littérature »', text]);
+      await page.fill('#rmText', 'Bonjour Claire, as-tu pu lire mon chapitre ?');
+      assert.equal((await mail())[2], 'Bonjour Claire, as-tu pu lire mon chapitre ?');
+      await page.click('#remindModal >> text=Copier');
+      await page.waitForSelector('#remindModal', { state: 'hidden' });
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'Bonjour Claire, as-tu pu lire mon chapitre ?');
+      await toastSeen(page, /^Message copié\. Collez-le où vous voulez\.$/);
+      // Depuis la fenêtre du plan, le même message, neuf
+      await page.click('#ch-c2 .btn-more');
+      await page.click('#planModal [data-pe="remind"]');
+      await page.waitForSelector('#remindModal:not(.hidden)');
+      assert.match(even(await page.inputValue('#rmText')), /^Bonjour,\n\nJe vous ai transmis/);
+      assert.deepEqual(page._errors, []);
+      await ctx.close();
+    }
+  });
+
+  await test('Menu et accueil : ce qui ne sert pas encore ne se montre pas, ce qui s\'est ouvert se referme', async () => {
+    const uid = 'u_menu';
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'menu@example.com' }, store: { [`users/${uid}/thesis/main`]: { ...clone(V1_DOC), version: 2, writingDays: [0, 1, 2, 3, 4, 5, 6] } } });
+    await page.goto(BASE);
+    await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card');
+    assert.deepEqual(await page.$$eval('#mobileMenu .menu-group .side-item', els => els.filter(e => e.offsetParent).map(e => e.textContent.trim())),
+      ['Mon bilan', 'Suivre mon document', 'Partager mon avancée', 'Méthodes d\'écriture', 'Réglages', 'Aide']);
+    // La série : rien avant le premier jour, puis elle commence
+    assert.equal(await page.isVisible('#tdRun'), false, 'pas de « 0 jour de suite »');
+    await page.click('#tdPrimary');
+    await page.waitForSelector('#tdRun:not(.hidden)');
+    assert.equal(flatLabel(await page.textContent('#tdRun')), '1 jour de suite');
+    // Le détail du rythme se referme quand on quitte l'accueil
+    await page.click('#paceHowBtn');
+    assert.ok(await page.isVisible('#paceHow'));
+    await page.click('.sidebar [data-view="agenda"]');
+    await backHome(page);
+    assert.deepEqual([await page.isVisible('#paceHow'), flatLabel(await page.textContent('#paceHowBtn'))], [false, 'Détail']);
+    // Le menu du compte ne reste pas ouvert pour la personne suivante
+    await page.click('#sideAccount summary');
+    assert.equal(await page.evaluate(() => document.getElementById('sideAccount').open), true);
+    await page.click('#sideAccount >> text=Se déconnecter');
+    await page.waitForSelector('#authScreen:not(.hidden)');
+    assert.equal(await page.evaluate(() => document.getElementById('sideAccount').open), false);
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });
@@ -14349,14 +14451,14 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       d = await docOf(page, uid);
       assert.equal(d.activity[TODAY], 3);
       await sendDocx(page, 'these_v2.docx', 'these.docx');
-      await toastSeen(page, /these\.docx synchronisé\s: \+0,3\sp\. aujourd'hui \(et 1\sp\. déjà notée à la main\)/, 15000);
+      await toastSeen(page, /these\.docx relu\s: \+0,3\sp\. aujourd'hui \(et 1\sp\. déjà notée à la main\)/, 15000);
       await flush(page);
       d = await docOf(page, uid);
       assert.equal(d.activity[TODAY], 3.3, 'les 600 mots font 1,3 page, dont une déjà notée ; les annexes ne sont pas dans ce fichier');
       assert.equal(written(d), 13, 'le plan suit le fichier (11), et garde les annexes (2)');
       // Une fois vues, ces pages ne servent plus : la suite compte entière
       await sendDocx(page, 'these_v3.docx', 'these.docx');
-      await toastSeen(page, /these\.docx synchronisé\s: \+1,1\sp\. aujourd'hui/, 15000);
+      await toastSeen(page, /these\.docx relu\s: \+1,1\sp\. aujourd'hui/, 15000);
       await flush(page);
       d = await docOf(page, uid);
       assert.equal(d.activity[TODAY], 4.39);
@@ -17652,7 +17754,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const give = async (name, parts, preview = false) => {
       await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
       await giveBook(page, name, ...parts);
-      if (!preview) { await toastSeen(page, /(synchronisé\s:|Déjà à jour)/, 15000); assert.equal(await page.isVisible('#docxModal'), false, 'pas d\'aperçu'); return last(); }
+      if (!preview) { await toastSeen(page, /(relu\s:|Déjà à jour)/, 15000); assert.equal(await page.isVisible('#docxModal'), false, 'pas d\'aperçu'); return last(); }
       await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
       if (preview === 'look') return null;
       await page.click('#docxApply');
@@ -17767,7 +17869,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     d = await give('memoire.docx', part, true);
     assert.deepEqual([pagesOf(d), target(d)], ['Introduction 2 | Méthode [Terrain 0, Entretiens 0] | Analyse 4 | Conclusion 0', 60]);
     await page.click('.toast[data-key="docx"] .toast-act');
-    await toastSeen(page, /^Synchronisation annulée/);
+    await toastSeen(page, /^Mise à jour annulée/);
     d = await last();
     assert.deepEqual([pagesOf(d), d.docFiles.memoire.inclWords], [pagesOf(before), before.docFiles.memoire.inclWords]);
     // Six chapitres de plus d'un coup : on demande aussi
@@ -17881,7 +17983,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const two = d;
     d = await give('mon-texte.docx', all);
     assert.deepEqual([pagesOf(d), target(d), d.activity, Object.values(d.docFiles).map(f => f.name)], [pagesOf(two), 60, two.activity, ['mon-texte.docx']]);
-    await toastSeen(page, /^mon-texte\.docx synchronisé\s: tout est à jour\. Il remplace «\smemoire\.docx\s»/);
+    await toastSeen(page, /^mon-texte\.docx relu\s: tout est à jour\. Il remplace «\smemoire\.docx\s»/);
     await planSays(page, /^«\sanalyse\.docx\s» n'est plus suivi\s: vos pages viennent de «\smon-texte\.docx\s»\.$/, 'docx-instead');
     await page.click('.toast[data-key="docx-instead"] .toast-act');
     await until(async () => Object.keys((await last()).docFiles).length === 2, 'les deux documents sont de nouveau suivis');
@@ -18116,7 +18218,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const read = async (...parts) => {
       await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
       await giveBook(page, 'memoire.docx', ...parts);
-      await toastSeen(page, /synchronisé\s:/, 15000);
+      await toastSeen(page, /relu\s:/, 15000);
       return now();
     };
     await giveBook(page, 'memoire.docx', ...doc(3));
@@ -18148,12 +18250,19 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.locator('.toast .toast-act', { hasText: 'Annuler' }).last().click();
     d = await now();
     assert.equal(d.activity['2027-01-09'], 2, 'annulé : la journée est revenue');
-    // Deux semaines plus tard, deux pages de plus : elles comptent toutes les deux
-    await days(14);
+    // Deux semaines plus tard, une page notée à la main dans la conclusion, jamais mise dans le fichier non plus
+    await days(13);
+    await page.fill(`#win-${d.chapters[3].id}`, '2');
+    await page.keyboard.press('Tab');
+    d = await now();
+    assert.equal(d.activity['2027-01-25'], 1);
+    // Le lendemain, deux pages de plus dans le fichier : elles comptent toutes les deux
+    await days(1);
     d = await read(...doc(6));
-    assert.deepEqual([d.activity['2027-01-26'], d.activity['2027-01-12'], d.activity['2027-01-09']], [2, 1, 2]);
-    // « +1 page » vise la partie en cours, sans la choisir : écrite ailleurs, elle se retrouve quand même, et ne compte pas deux fois
+    assert.deepEqual([d.activity['2027-01-26'], d.activity['2027-01-25'], d.activity['2027-01-12'], d.activity['2027-01-09']], [2, 1, 1, 2]);
+    // Qui note surtout à la main garde « +1 page ». Elle vise la partie en cours, sans la choisir : écrite ailleurs, elle se retrouve quand même, et ne compte pas deux fois
     await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+    assert.match(flatLabel(await page.textContent('#tdPrimary')), /^\+1 page$/);
     await page.click('#tdPrimary');
     d = await now();
     assert.equal(d.activity['2027-01-26'], 3);
@@ -18285,7 +18394,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual([files(d), written(d), d.activity || {}], ['memoire_v1 = memoire_v1.docx', 12, {}]);
     // Enregistré sous un autre nom, deux pages plus loin : la suite du même texte, sans question, et les deux pages vont au jour
     d = await give('memoire_v2.docx', [A, M, ['Analyse', 6], C]);
-    assert.match((await toasts(page)).join(), /^memoire_v2\.docx synchronisé : \+2 p\. .*Il remplace « memoire_v1\.docx »/);
+    assert.match((await toasts(page)).join(), /^memoire_v2\.docx relu : \+2 p\. .*Il remplace « memoire_v1\.docx »/);
     assert.deepEqual([files(d), pagesOf(d), d.activity, target(d)],
       ['memoire_v1 = memoire_v2.docx', 'Introduction 2 | Méthode [Terrain 3, Entretiens 2] | Analyse 6 | Conclusion 1', { [TODAY]: 2 }, 60]);
     await page.click('.toast[data-key="docx"] .toast-act');
@@ -18332,7 +18441,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await two.page.evaluate(() => window.openDocxModal());
     await two.page.waitForSelector('#docxModal:not(.hidden)');
     await two.page.click('#docxDrop');
-    await toastSeen(two.page, /^memoire v3\.docx synchronisé\s: \+2\sp\./, 15000);
+    await toastSeen(two.page, /^memoire v3\.docx relu\s: \+2\sp\./, 15000);
     await flush(two.page);
     let e = await docOf(two.page, 'u_vers');
     assert.deepEqual([files(e), written(e), e.activity], ['memoire_v1 = memoire v3.docx', 16, { [TODAY]: 4 }]);
@@ -18344,10 +18453,10 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await two.page.evaluate(() => window.openDocxModal());
     await two.page.waitForSelector('#docxModal:not(.hidden)');
     await two.page.click('#docxDrop');
-    await toastSeen(two.page, /^memoire v4\.docx synchronisé/, 15000);
+    await toastSeen(two.page, /^memoire v4\.docx relu/, 15000);
     await two.page.evaluate(() => window.openDocxModal());
     await two.page.waitForSelector('#linkedBox:not(.hidden)');
-    assert.match(await plain(two.page, '#linkedList'), /^memoire v4\.docx ?fichier lié à cet appareil · synchro : aujourd'hui · 17 p\./);
+    assert.match(await plain(two.page, '#linkedList'), /^memoire v4\.docx ?fichier lié à cet appareil · lu aujourd'hui · 17 p\./);
     assert.equal(await two.page.locator('#linkedList .lk-item').count(), 1, 'un seul document suivi');
     await shut(two.page);
     assert.deepEqual([page._errors, two.page._errors], [[], []]);

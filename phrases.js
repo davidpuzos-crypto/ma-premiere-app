@@ -138,7 +138,7 @@ export const NOTES = {
       "Tous les textes longs ont des trous dans leur calendrier. Personne ne les voit à la lecture.",
     ],
     courage: [
-      "Une page aujourd'hui vaut mieux que dix pages promises pour dimanche.",
+      "Une page aujourd'hui vaut mieux que dix pages promises pour plus tard.",
       "La partie la plus facile d'abord : elle donne l'élan pour les autres.",
       "Un passage imparfait se corrige. Il suffit qu'il existe.",
       "Vingt-cinq minutes, le téléphone dans une autre pièce : c'est déjà une vraie séance.",
@@ -517,7 +517,7 @@ export const CAPTIONS = {
       "J'ai dit à tout le monde que j'écrivais. Il faut y aller, maintenant.",
     ],
     debut: [
-      "J'ai fait un plan. Il est beau. Il ne sera jamais respecté.",
+      "J'ai fait un plan. Il est beau. On en reparle dans un mois.",
       "La première partie est écrite. Le monde est à moi.",
       "J'écris. Enfin, je tape sur des touches. C'est bon signe.",
       "Ce n'est pas un sprint, c'est une randonnée. En tongs.",
@@ -1254,19 +1254,19 @@ export const BINGO = {
 ============================================================ */
 export const GRADE_STEPS = [0, 1, 10, 25, 40, 50, 65, 80, 95, 100];
 export const GRADES = {
-  these: ["Doctorant·e en phase d'incubation", "Auteur·e d'une première page (la plus dure)", "Défricheur·se de problématique",
+  these: ["Titulaire d'une page blanche", "Auteur·e d'une première page (la plus dure)", "Défricheur·se de problématique",
     "Bâtisseur·se de chapitres", "Résident·e permanent·e de la BU", "Mi-thésard·e, mi-légende", "Spécialiste mondial·e de son propre sujet",
     "Rédacteur·rice en apnée", "À une virgule de la soutenance", "Docteur·e en puissance (restent les corrections)"],
-  memoire: ["Étudiant·e en phase d'incubation", "Auteur·e d'une première page (la plus dure)", "Défricheur·se de problématique",
+  memoire: ["Titulaire d'une page blanche", "Auteur·e d'une première page (la plus dure)", "Défricheur·se de problématique",
     "Bâtisseur·se de chapitres", "Résident·e permanent·e de la BU", "Mi-étudiant·e, mi-légende", "Spécialiste mondial·e de son propre sujet",
     "Rédacteur·rice en apnée", "À une virgule du rendu", "Diplômé·e en puissance (restent les corrections)"],
   rapport: ["Stagiaire en phase d'observation", "Auteur·e d'une première page (la plus dure)", "Explorateur·rice de l'organigramme",
     "Bâtisseur·se de parties", "Archiviste de ses propres missions", "Mi-stagiaire, mi-légende", "Spécialiste mondial·e de sa structure d'accueil",
     "Rédacteur·rice en apnée", "À une virgule du rendu", "Rapport bouclé (restent les annexes)"],
-  livre: ["Auteur·e en phase d'incubation", "Auteur·e d'une première page (la plus dure)", "Dompteur·se de page blanche",
+  livre: ["Titulaire d'une page blanche", "Auteur·e d'une première page (la plus dure)", "Dompteur·se de page blanche",
     "Bâtisseur·se de chapitres", "Habitant·e de son propre manuscrit", "Mi-auteur·e, mi-légende", "Seul·e à connaître la fin",
     "Écrivain·e en apnée", "À une virgule du point final", "Premier jet terminé (restent les réécritures)"],
-  autre: ["Auteur·e en phase d'incubation", "Auteur·e d'une première page (la plus dure)", "Défricheur·se de plan",
+  autre: ["Titulaire d'une page blanche", "Auteur·e d'une première page (la plus dure)", "Défricheur·se de plan",
     "Bâtisseur·se de chapitres", "Habitué·e de la page du matin", "Mi-auteur·e, mi-légende", "Spécialiste mondial·e de son propre sujet",
     "Rédacteur·rice en apnée", "À une virgule de la fin", "Texte terminé (restent les corrections)"],
 };

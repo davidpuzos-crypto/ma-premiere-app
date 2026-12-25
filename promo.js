@@ -793,6 +793,7 @@ export function createPromo(ctx) {
   /* ---------- Une ligne sur le tableau de bord : ce qui s'est dit depuis ma dernière visite ---------- */
 
   const SEEN_KEY = () => `jdb_fil_vu_${uid()}`;
+  const TOLD_KEY = () => `jdb_fil_dit_${uid()}`;      // les publications déjà montrées sur le tableau de bord : { identifiant: jour }
   /** Une question, un coup de mou, et personne n'a encore répondu. */
   const waits = p => !p.replies && !p.room && (p.tag === 'question' || p.tag === 'mou') && p.uid !== uid() && !isMuted(p.uid)
     && social.now() - p.at < WAIT_DAYS * 86400000;
@@ -826,8 +827,14 @@ export function createPromo(ctx) {
       const since = Math.max(Number(lsGet(SEEN_KEY())) || 0, social.now() - LINE_DAYS * 86400000);
       // Un salon en cours a sa propre annonce ; terminé, il n'est plus une nouvelle
       const fresh = posts.filter(p => p.uid !== id && !isMuted(p.uid) && p.at > since && !(p.room && p.room.type === 'now'));
+      // Une publication ne se montre qu'une journée : le lendemain, une autre, ou rien
+      const today = todayKey();
+      let told = {};
+      try { told = JSON.parse(lsGet(TOLD_KEY()) || '{}') || {}; } catch { /* illisible : on repart de rien */ }
+      const free = fresh.filter(p => !told[p.id] || told[p.id] === today);
       const near = l => l.find(p => p.kind === ctx.kind()) || l[0];
-      line = near(fresh.filter(waits)) || near(fresh) || null;
+      line = free.find(p => told[p.id]) || near(free.filter(waits)) || near(free) || null;
+      if (line && !told[line.id]) lsSet(TOLD_KEY(), JSON.stringify(Object.fromEntries([...Object.entries(told).slice(-19), [line.id, today]])));
     } catch (e) { warn(e); }
     ctx.onLine();
   }
@@ -846,8 +853,9 @@ export function createPromo(ctx) {
     const next = salon(ensemble.lines.open(), 'users') || salon(ensemble.lines.later(), 'calendar');
     if (next || !line) return next;
     const p = line;
-    const how = p.room ? '' : p.tag === 'question' ? 'demande' : p.tag === 'mou' ? 'a un coup de mou' : '';
-    return { name: p.name, says: !!how, text: `${how || 'dans la promo'} : ${textOf(p)}`, icon: 'bubble', go() { ctx.setView('promo'); openTalk(p.id); } };
+    // « Marge à gauche » a l'air d'une fonction du site : on dit d'abord que c'est quelqu'un. Son pseudonyme est sur sa publication
+    const how = p.room ? 'propose' : p.tag === 'question' ? 'demande' : p.tag === 'mou' ? 'a un coup de mou' : 'raconte';
+    return { name: 'Quelqu\'un', says: true, text: `${how}, dans la promo : « ${textOf(p).trim()} »`, icon: 'bubble', go() { ctx.setView('promo'); openTalk(p.id); } };
   }
   /** La promo est à l'écran : ce qui s'y trouve n'est plus nouveau. */
   function sawFeed() {
@@ -1189,7 +1197,6 @@ export function createPromo(ctx) {
           ${face(p.id, p.name)}
           <span class="member-who"><span class="member-name">${esc(p.name)}${p.id === id ? ' (vous)' : ''}</span>
             <span class="member-meta">${esc(profileMeta(p, true))}</span>${p.bio ? `<span class="member-bio">${esc(p.bio)}</span>` : ''}</span>
-          ${p.shown ? `<span class="member-pct">${p.pct}\u00A0%</span>` : ''}
         </button>
         ${p.id !== id && canWrite() ? followBtn(p.id, 'btn-sm') : ''}
       </li>`).join('') : `<li class="promo-empty">${room === 'subs' ? 'Vous ne suivez encore personne. Le bouton « Suivre » est sur chaque fiche.' : 'Personne dans cette salle pour l\'instant.'}</li>`);
