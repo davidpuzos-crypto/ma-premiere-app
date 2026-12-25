@@ -119,7 +119,7 @@ const twin = (a, b) => { const x = within(a, b); const y = within(b, a); return 
 function phrases(blocks) {
   const doc = docOf(blocks);
   const said = paras(doc).flatMap(p => { const [text, notes] = plain(p.node); return [text, ...notes]; });
-  return [...imagesOf(doc), ...said.flatMap(t => t.split(/(?<=[.!?…;:])\s+|\n+/)).map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean)];
+  return [...imagesOf(doc), ...said.flatMap(t => t.replace(/([.!?…;:])\s+/g, '$1\n').split(/\n+/)).map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean)];
 }
 /** Tout ce que dit ce passage est dans cet autre : le jeter ne perdrait rien. La dernière phrase a pu y être finie. */
 function covered(blocks, other) {

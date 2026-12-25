@@ -5274,6 +5274,20 @@ console.log('actions : chacune son nom OK');
 }
 console.log('remplacer.js : rechercher, remplacer OK');
 
+// ── Les vieux iPhone : avant iOS 16.4, Safari refuse de lire un fichier qui contient un regard en arrière, et le site ne démarre pas ──
+{
+  const { readdirSync, readFileSync } = await import('node:fs');
+  const root = new URL('../', import.meta.url);
+  const all = dir => readdirSync(new URL(dir, root), { withFileTypes: true })
+    .flatMap(f => (f.isDirectory() ? all(`${dir}${f.name}/`) : [`${dir}${f.name}`]));
+  const files = [...readdirSync(root).filter(f => /\.(js|html)$/.test(f)), ...all('vendor/').filter(f => /\.m?js$/.test(f))];
+  assert.ok(files.length > 50, 'tous les fichiers du site sont lus');
+  assert.deepEqual(files.filter(f => /\(\?<[=!]/.test(readFileSync(new URL(f, root), 'utf8'))), []);
+  const { sentences } = await import('../prints.js');
+  assert.equal(sentences('Un premier point. Un deuxième\u00A0! Un troisième ; un quatrième : un cinquième… Un sixième').length, 6);
+}
+console.log('Vieux iPhone : rien que Safari ne sache lire OK');
+
 // ── Les parties d'un document relié, la mise en forme des citations et la liaison avec Zotero ont leurs fichiers ──
 await import('./parties.test.mjs');
 await import('./bib.test.mjs');
