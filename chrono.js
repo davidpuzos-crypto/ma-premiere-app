@@ -77,10 +77,16 @@ export function cleanChrono(c) {
 function cleanRoom(r) {
   if (!r || typeof r !== 'object') return null;
   const start = Math.round(Number(r.start));
-  const len = oneOf(r.len, ROOM_LENGTHS);
+  const len = r.half === r.id ? 30 : oneOf(r.len, ROOM_LENGTHS);
   if (!/^\d{13}-[a-z0-9]{8}$/.test(String(r.id)) || !(start > 0) || !len) return null;
   return { id: String(r.id), name: String(r.name || '').slice(0, 30), start, len };
 }
+
+/**
+ * Le chrono tel qu'il s'enregistre. Un appareil resté en 6.4 ne connaît pas les salons de trente minutes : il croirait le
+ * chrono illisible, et l'effacerait partout. Il y lit donc vingt-cinq minutes, et half dit de quel salon elles sont trente.
+ */
+export const packChrono = c => (c && c.room ? { ...c, room: { ...c.room, len: c.room.len === 30 ? 25 : c.room.len, half: c.room.len === 30 ? c.room.id : '' } } : c);
 
 /** Les moments où l'on écrit dans un salon. Une heure et plus : cinq minutes de pause toutes les vingt-cinq ; la dernière partie va jusqu'au bout. */
 export function roomSpans({ start, len }) {

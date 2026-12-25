@@ -16,6 +16,7 @@
 import { todayKey, parseDay, frDate, slotOf, sessionOn, pauseOn, jokerOn, likelyHour, clamp, SESSION_MIN, SESSION_MAX } from './core.js';
 import { WEEK, WD_NAMES, WD_LETTERS, fillBlock, fmtDuration, fmtHour, sayDays, sayWhen, sessionGroups, setSlots, setWritingDays, placeExtras, slotInputs } from './agenda.js';
 import { timeFit, timeTotal } from './live.js';
+import { sayPart } from './reponse.js';
 import {
   DAILY_CHOICES, WORK_CHOICES, REST_CHOICES, MILESTONES, cleanChrono, clockOf, secondsOn, settled, goalOf, wakeUp, weekOf,
   nextMilestone, fmtClock, roomSecs, reachedAt, dayOver,
@@ -43,14 +44,15 @@ const said = secs => (secs < 60 ? (secs > 0 ? 'moins d\'une minute' : `0${NB}min
  *   joker(jour)                      pose un joker, aujourd'hui ou ce jour-là ; canJoker() ; lost() : le jour manqué qu'il rattraperait, ou null
  *   share                            { can(), go(texte) }
  *   room                             le salon où l'on écrit à plusieurs : { open(), leave(), showing(), ended({ room, secs, won, undo }) }
+ *   pace()                           les pages à écrire par jour d'écriture (0 : aucune à viser)
  *   exportDays()                     ouvre l'envoi vers Google Agenda ou le téléphone ; sent() : ses séances y sont-elles déjà ? (une phrase, ou '')
  *   title(texte)                     le titre de l'onglet ('' : celui d'origine)
  *   line()                           la ligne du tableau de bord est à redessiner
  *   confetti(n), get(clé), set(clé, valeur)
- *   ui                               esc, typo, icon, toast, openModal, closeModal
+ *   ui                               esc, fmt1, typo, icon, toast, openModal, closeModal
  */
 export function createDefis(ctx) {
-  const { esc, typo, icon, toast, openModal, closeModal } = ctx.ui;
+  const { esc, fmt1, typo, icon, toast, openModal, closeModal } = ctx.ui;
   const $ = id => document.getElementById(id);
   const st = () => ctx.state();
   let timer = 0;
@@ -62,6 +64,7 @@ export function createDefis(ctx) {
   let wish = 0;              // la durée touchée avant d'accepter le défi
   let hour = '';             // l'heure choisie avant de l'accepter
   let perDay = null;         // un horaire par jour (null : d'après ce qui est enregistré)
+  let paceWas = 0;           // les pages par jour d'écriture à l'ouverture des réglages
   let fresh = false;         // le défi vient d'être réussi : la carte le fête une fois
   let asking = false;        // la carte propose d'en faire un rendez-vous quotidien
   let after = null;          // la séance sans défi qui vient de finir : { day, secs }
@@ -733,6 +736,12 @@ export function createDefis(ctx) {
 
   /* ---------- Régler mon défi ---------- */
 
+  /** Des jours en plus ou en moins changent ce que chacun demande : dit aussitôt, là où on les coche. */
+  function shift() {
+    const now = ctx.pace();
+    return paceWas > 0 && now > 0 && fmt1(paceWas) !== fmt1(now) ? `Pour finir à temps : ${sayPart(now)} par jour d'écriture au lieu de ${fmt1(paceWas)}.` : '';
+  }
+
   function settingsHTML() {
     const s = st();
     const d = s.daily;
@@ -752,7 +761,7 @@ export function createDefis(ctx) {
         <div class="day-chips ag-days" role="group" aria-label="Les jours où j'écris">${WEEK.map(x => {
           const on = s.writingDays.includes(x);
           return `<button type="button" class="day-chip${on ? ' on' : ''}" data-df="wd" data-v="${x}" aria-pressed="${on}" title="${WD_NAMES[x]}" aria-label="${WD_NAMES[x]}">${WD_LETTERS[x]}</button>`;
-        }).join('')}</div></fieldset>
+        }).join('')}</div>${shift() ? `<p class="form-hint" role="status">${esc(typo(shift()))}</p>` : ''}</fieldset>
       <fieldset class="df-set"><legend>À quelle heure</legend><div class="ag-slots">${hours}</div>
         ${days.length > 1 ? `<p class="ag-perday"><button type="button" class="link-btn" data-df="perday">${each ? 'Le même horaire tous les jours' : 'Un horaire différent selon les jours'}</button></p>` : ''}</fieldset>
       <fieldset class="df-set"><legend>Les pauses</legend>
@@ -923,6 +932,7 @@ export function createDefis(ctx) {
 
   function openSettings() {
     perDay = null;
+    paceWas = ctx.pace();
     openModal('defiModal');
     renderSettings(true);
   }

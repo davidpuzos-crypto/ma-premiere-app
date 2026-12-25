@@ -64,7 +64,7 @@ import * as FS from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestor
 import {
   dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, weekday, mondayOf, frDate,
   pagesOn, hasNotes, streak,
-  forecast, weekPlan, cleanRoute, weeklyPages, schedule, writeOrder, normalizeTitle, normalizeFull, isSidePart, titleScore, clamp, distribute,
+  forecast, weekPlan, cleanRoute, percent, proofDays, weeklyPages, schedule, writeOrder, normalizeTitle, normalizeFull, isSidePart, titleScore, clamp, distribute,
   parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, jokerOn, jokersInWeek, entryKind, kindTag, isPauseKind,
   isActiveDay, writtenOn, writingSeconds, ACTIVE_SECONDS, rescue, elsewhereOn, reworkedOn, cutOn, workedOn, writtenRange, sessionOn, nextSession, cleanSessions, cleanDates, cleanDays, cleanSent, worksOn, SESSION_MIN, SESSION_MAX,
 } from './core.js';
@@ -72,7 +72,7 @@ import { partsOn, looseOn, notePart, fitParts, notedDays, movePages, moveSync, n
 import { createAgenda, fmtDuration, fmtHour, sayWhen } from './agenda.js';
 import { createDefis } from './defis.js';
 import { createDue, paceShift } from './rendu.js';
-import { answer, changed, todayWords, weekWords, whyWords } from './reponse.js';
+import { answer, changed, todayWords, weekWords, whyWords, OPTIONS } from './reponse.js';
 import * as Plan from './plan.js';
 import { createPlanEdit } from './planedit.js';
 import { createMethods } from './methodes.js';
@@ -81,7 +81,7 @@ import {
   isBlank, blankPlan, totalsOf, projectNames, elsewhereOf,
 } from './projets.js';
 import { watchScreen } from './ecran.js';
-import { cleanDaily, cleanChrono, daysOf, secondsOn, goalOf } from './chrono.js';
+import { packChrono, cleanDaily, cleanChrono, daysOf, secondsOn, goalOf } from './chrono.js';
 import { parseDocumentFile, parsePasted, analyzePdf, parseProjectFiles } from './docx.js';
 import { parseLink, gdocKey, dispositionName, shortHash } from './links.js';
 import { buildOutline } from './outline.js';
@@ -439,8 +439,9 @@ function normalizeState(d) {
       .map(p => ({ from: p.from, to: p.to, kind: isPauseKind(p.kind) ? p.kind : 'autre' }))
       .sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0)).slice(-120);
   }
-  s.extraDays = cleanDays(d.extraDays);
-  s.sessions = cleanSessions(d.sessions);
+  // Les jours cochés un à un comptent tant que le calendrier les compte : il part de là
+  s.extraDays = cleanDays(d.extraDays, todayKey(), s.route ? s.route.from : '');
+  s.sessions = cleanSessions(d.sessions, todayKey(), s.route ? s.route.from : '');
   s.dates = cleanDates(d.dates);
   if (isObj(d.defis)) {
     s.defis = {
@@ -473,6 +474,8 @@ function normalizeState(d) {
     fp: typeof f.fp === 'string' && /^[a-z0-9-]{1,24}$/.test(f.fp) ? f.fp : null,
     // Lu depuis la 6.5 : les pages qui ne portent qu'un titre ne sont plus comptées, et les saisies à la main vues alors sont pointées
     bare: f.bare === 1 ? 1 : null,
+    // Des saisies étaient pointées à la dernière lecture : s'il n'en reste aucune, un appareil d'avant la 6.5 les a réécrites
+    seen: f.seen === 1 ? 1 : null,
   });
   if (isObj(d.docFiles)) {
     for (const [k, f] of Object.entries(d.docFiles)) {
@@ -579,7 +582,7 @@ function serializeState(of = state) {
     defis:          state.defis,
     news:           state.news,
     daily:          state.daily,
-    chrono:         state.chrono,
+    chrono:         packChrono(state.chrono),
     activity:       state.activity,
     rework:         state.rework,
     cuts:           state.cuts,
@@ -688,7 +691,21 @@ async function openProject(id, stay = false) {
 
 /** Le projet ouvert est celui qu'on retrouvera la prochaine fois, ici ou sur un autre appareil. */
 function rememberOpen() {
-  setDoc(userDocRef(), { proj: _proj }, { merge: true }).catch(e => console.warn('Projet ouvert :', e));
+  setDoc(userDocRef(), asRaw({ proj: _proj }, firstMarks()), { merge: true }).catch(e => console.warn('Projet ouvert :', e));
+}
+/** Ces champs du projet ouvert, rangés à leur place dans le document du compte. */
+const asRaw = (patch, own) => (!Object.keys(own).length ? patch : Object.assign(patch, _proj === FIRST ? own : { projects: { [_proj]: own } }));
+/**
+ * Ce que l'ouverture d'un projet note une fois pour toutes, sans attendre un enregistrement : depuis quand on le suit, et d'où part son
+ * calendrier. Un compte d'avant (6.4.0) n'en a pas : sans cela, il repartirait chaque jour où rien ne s'écrit, et rien ne serait jamais en retard.
+ */
+function firstMarks() {
+  const raw = openRaw(_account, _proj);
+  const own = {};
+  if (!state.trackedSince) state.trackedSince = todayKey();
+  if (!raw.trackedSince) own.trackedSince = state.trackedSince;
+  if (state.deadline && state.route && !_pendingRemote && raw.deadline === state.deadline && !raw.dueFrom) Object.assign(own, { dueFrom: state.dueFrom, route: state.route });
+  return own;
 }
 
 function enterProject(id) {
@@ -1101,7 +1118,8 @@ function requireReady() {
 ============================================================ */
 const CLIENT_ID = uid();
 /** Les réglages nés avec la 6.4 et la 6.5 : une version d'avant ne les connaît pas, et ne doit pas les effacer. */
-const SINCE_64 = ['daily', 'chrono', 'extraDays', 'sessionsOn', 'marginSet', 'calSent', 'news', 'daysFrom', 'dueFrom', 'route'];
+const COURSE = ['dueFrom', 'route'];
+const SINCE_64 = ['daily', 'chrono', 'extraDays', 'sessionsOn', 'marginSet', 'calSent', 'news', 'daysFrom', ...COURSE];
 let _loaded        = false;   // état fiable disponible (cache local ou serveur)
 let _serverSynced  = false;   // au moins une réponse du serveur reçue
 let _lastStamp     = '';      // empreinte du dernier état appliqué / écrit
@@ -1317,14 +1335,22 @@ function keepProjects(data, meta) {
   if (!isObj(data.projects) && Object.keys(_account.projects || {}).length) {
     for (const k of ['projects', 'proj', 'shown', 'gone']) if (_account[k] !== undefined) kept[k] = _account[k];
   }
-  for (const k of SINCE_64) if (data[k] === undefined && _account[k] !== undefined && _account[k] !== null) kept[k] = _account[k];
+  // Le départ du calendrier ne vaut que pour la date de rendu d'alors, et chaque projet a le sien
+  const course = (now, was) => (isObj(now) && isObj(was) && was.deadline && now.deadline === was.deadline ? COURSE.filter(k => now[k] === undefined && was[k]) : []);
+  for (const k of SINCE_64) if (!COURSE.includes(k) && data[k] === undefined && _account[k] !== undefined && _account[k] !== null) kept[k] = _account[k];
+  for (const k of course(data, _account)) kept[k] = _account[k];
+  for (const [id, was] of Object.entries((isObj(data.projects) && _account.projects) || {})) {
+    const back = course(data.projects[id], was);
+    if (back.length) kept.projects = { ...kept.projects, [id]: Object.fromEntries(back.map(k => [k, was[k]])) };
+  }
   // « J'ai choisi où compter mes pages » : sans ce repère, la réparation de la 6.3 referait la question
   const asked = isObj(data.writer) && data.writer.asked === undefined && !!(_account.writer && _account.writer.asked);
   if (asked) kept.writer = { asked: true };
   if (!Object.keys(kept).length) return data;
   console.warn('Remis en place après une écriture d\'une ancienne version :', Object.keys(kept).join(', '));
   setDoc(userDocRef(), kept, { merge: true }).catch(e => console.error('Ancienne version :', e));
-  return { ...data, ...kept, ...(asked ? { writer: { ...data.writer, asked: true } } : {}) };
+  const projects = isObj(data.projects) && kept.projects ? Object.fromEntries(Object.entries(data.projects).map(([id, p]) => [id, { ...p, ...kept.projects[id] }])) : kept.projects;
+  return { ...data, ...kept, ...(projects ? { projects } : {}), ...(asked ? { writer: { ...data.writer, asked: true } } : {}) };
 }
 
 function isBusy() {
@@ -1409,11 +1435,7 @@ function turnDay() {
 function onServerSynced() {
   if (!currentUser) return;
   const today = todayKey();
-  const patch = {};
-  if (!state.trackedSince) {
-    state.trackedSince = today;
-    if (_proj === FIRST) patch.trackedSince = today; else patch.projects = { [_proj]: { trackedSince: today } };
-  }
+  const patch = asRaw({}, firstMarks());
   const seenKey = 'jdb_seen_' + currentUser.uid;
   if (lsGet(seenKey) !== today) {
     patch.lastSeenAt = today;
@@ -1572,18 +1594,18 @@ const writtenPages = () => tenth(state.chapters.reduce((s, ch) =>
 const totals = () => ({ total: totalPages(), written: writtenPages() });
 
 function ssProgress(ss) {
-  return ss.targetPages > 0 ? Math.min(100, Math.round((ss.writtenPages / ss.targetPages) * 100)) : 0;
+  return percent(ss.writtenPages, ss.targetPages);
 }
 
 function chapterStats(ch) {
   if (ch.subsections.length === 0) {
     const tP = ch.targetPages  || 0;
     const wP = ch.writtenPages || 0;
-    return { tP, wP, prog: tP === 0 ? 0 : Math.min(100, Math.round((wP / tP) * 100)) };
+    return { tP, wP, prog: percent(wP, tP) };
   }
   const tP = ch.subsections.reduce((s, ss) => s + (ss.targetPages  || 0), 0);
   const wP = tenth(ch.subsections.reduce((s, ss) => s + (ss.writtenPages || 0), 0));
-  return { tP, wP, prog: tP === 0 ? 0 : Math.min(100, Math.round((wP / tP) * 100)) };
+  return { tP, wP, prog: percent(wP, tP) };
 }
 
 const findCh = id => state.chapters.find(c => c.id === id);
@@ -1707,9 +1729,10 @@ function updateDashboard() {
   const today    = todayKey();
   const fc       = keepCourse(t, today);
   _lastForecast  = fc;
-  const progress = t.total === 0 ? 0 : Math.min(100, Math.round((t.written / t.total) * 100));
+  const progress = percent(t.written, t.total);
+  _answer = answerNow(fc, today);
   noteMoment(fc, today);
-  renderAnswer(fc, today);
+  renderAnswer(_answer, fc, today);
   renderCount(progress, t);
   renderToday(fc);
   renderReviewStrip();
@@ -1726,7 +1749,9 @@ function updateDashboard() {
 function keepCourse(t = totals(), today = todayKey()) {
   if (!state.deadline) { state.dueFrom = ''; state.route = null; }
   else if (!state.dueFrom) state.dueFrom = today;
-  const fc = forecast(state, t, today);
+  // Ce qu'on lisait avant ce changement : c'est à cela que la phrase du jour compare
+  const seen = _lastForecast && _lastForecast.day === today && _lastForecast.deadline === state.deadline ? _lastForecast : null;
+  const fc = forecast(state, t, today, seen);
   if (fc.course) state.route = fc.course.route;
   fc.week = weekPlan(state, fc, today);
   return fc;
@@ -1737,7 +1762,7 @@ function noteMoment(fc, today) {
   const stage = stageOf(fc.written, fc.total);
   const busy = stage !== 'relecture';
   const left = state.deadline && busy ? diffDays(today, state.deadline) : -1;
-  setMoment({ stage, back: busy && fc.written > 0 && idleDays(today) >= 7, soon: left >= 0 && left <= 21 });
+  setMoment({ stage, back: busy && fc.written > 0 && idleDays(today) >= 7, soon: left >= 0 && left <= 21, hard: behindNow() || _answer.is === 'past' });
   renderFootnote();
 }
 /** Tout ce qui était prévu est écrit : le Journal ne demande plus de pages, il propose de relire. */
@@ -1755,8 +1780,7 @@ const answerNow = (fc, today) => answer(state, fc, today, W(), { pause: fc.pause
 
 /** La réponse : la phrase en grand, ce qui la précise et, le jour même, ce qui a changé sans qu'une page soit écrite. */
 let _answer = null;
-function renderAnswer(fc, today) {
-  const a = _answer = answerNow(fc, today);
+function renderAnswer(a, fc, today) {
   document.getElementById('hero').dataset.is = a.is;
   setText('heroSay', typo(a.main));
   // Le jour où l'objectif, la date ou les jours changent, c'est ce changement qui précise la réponse (en pause, on rassure d'abord)
@@ -1811,6 +1835,7 @@ function openWhy() {
   setText('whyDue', behindNow() ? 'Voir mes options' : state.deadline ? 'Modifier ma date ou mes jours' : 'Donner ma date');
   openModal('whyModal');
 }
+/** La date n'est pas tenue pour l'instant : on propose des solutions, et on ne plaisante pas. */
 const behindNow = () => !!_answer && ['short', 'late'].includes(_answer.is);
 function whyToDue() { closeModal('whyModal'); if (behindNow()) due.options(); else openDue(); }
 
@@ -1998,10 +2023,9 @@ function renderWeek(today, fc, live = 0) {
     });
   }
   setHTML('weekDays', weekDaysHTML(days));
-  // Le nombre de la semaine est la somme de ses cases. Une date donnée en cours de semaine : ce qui était déjà écrit s'ajoute des deux côtés
-  const own = writtenWeek(state, today);
-  const goal = fc.week && aimsPages() && !allWritten() ? fc.week.goal + own - fc.week.done : 0;
-  const words = weekWords(goal, own + live);
+  // Le nombre de la semaine est la somme de ses cases
+  const goal = fc.week && aimsPages() && !allWritten() ? fc.week.goal : 0;
+  const words = weekWords(goal, writtenWeek(state, today) + live);
   setHTML('tdWeek', words ? `<b>${esc(typo(words))}</b> cette semaine` : 'Cette semaine');
   // Une série commence à deux jours ; « 0 jour de suite » ne dit rien à personne
   const s = streak(state, today);
@@ -2223,7 +2247,7 @@ function renderReviewStrip() {
     const d = c.reviewDate ? Math.max(0, diffDays(c.reviewDate, today)) : 0;
     const since = d === 0 ? "depuis aujourd'hui" : `depuis ${d} jour${d > 1 ? 's' : ''}`;
     const ghosts = ghostLines();
-    const ghost = d >= 21 ? ` <span class="rv-ghost">${ghosts[d % ghosts.length]}</span>` : '';
+    const ghost = d >= 21 && ghosts.length ? ` <span class="rv-ghost">${ghosts[d % ghosts.length]}</span>` : '';
     const btn = d >= 10 ? `<button type="button" class="link-btn" onclick="remindSupervisor('${c.id}')">Relancer</button>` : '';
     return `<div class="rv-item">${icon('send')}<span class="rv-txt"><b>${esc(trunc(c.title, 50))}</b> est ${W().reader.sentAt} ${since}.${ghost}</span>${btn}</div>`;
   }).join('');
@@ -3200,7 +3224,7 @@ function noteDay(leafId, diff, day = todayKey()) {
 }
 
 /** Une variation de pages dans une partie, à l'écran sans tout redessiner. Renvoie { d: la variation, took: ce que la journée a pris }. */
-function applyDelta(leaf, delta, count) {
+function applyDelta(leaf, delta, count, day = todayKey()) {
   const obj  = leaf.ss || leaf.ch;
   const old  = obj.writtenPages || 0;
   const floor = leafFloor(leaf);
@@ -3208,7 +3232,7 @@ function applyDelta(leaf, delta, count) {
   if (next === old) { if (delta < 0 && floor > 0) floorToast(floor); return { d: 0, took: 0 }; }
   obj.writtenPages = next;
   noteManualPages(leaf, next - old);
-  const took = count ? noteDay(leaf.id, tenth(next - old)) : 0;
+  const took = count ? noteDay(leaf.id, tenth(next - old), day) : 0;
   if (next > old) setCurrentLeaf(leaf.id);          // corriger une vieille partie ne change pas celle que l'on écrit
   const input = document.getElementById('win-' + leaf.id);
   if (input && document.activeElement !== input) { input.value = pagesField(next); fitNum(input); }
@@ -3251,14 +3275,15 @@ function quickAdd(delta = 1) {
   if (!leaf) { toast('Créez d\'abord votre plan.', 'warn'); return; }
   const { d } = applyDelta(leaf, delta, true);
   if (!d) return;
-  const day = writtenOn(state, todayKey());
+  const on = todayKey();                      // « Annuler » peut venir après minuit : la page quitte le jour où elle est entrée
+  const day = writtenOn(state, on);
   const leafId = leaf.id;
   const bravo = takeCheer();
   toast(`${d > 0 ? '+' : '−'}${fmt1(Math.abs(d))} ${pageWord(Math.abs(d))} · ${trunc(leafTitle(leaf), 28)}${bravo ? '. ' + bravo : ` (aujourd'hui : ${fmt1(day)} p.)`}`, 'success', {
     key: 'quick',
     action: d > 0 ? { label: 'Annuler', fn: () => {
       const l = leafById(leafId);
-      if (l && applyDelta(l, -d, true).d) toast('Page retirée.', '', { key: 'quick' });
+      if (l && applyDelta(l, -d, true, on).d) toast('Page retirée.', '', { key: 'quick' });
     } } : null,
   });
 }
@@ -3628,7 +3653,7 @@ function askTotal(chId = '') {
   const ch = chId ? findCh(chId) : null;
   _totalFor = ch ? ch.id : '';
   setText('totalTitle', ch ? typo(`Combien de pages pour « ${trunc(ch.title, 60)} » ?`) : 'Combien de pages en tout\u00A0?');
-  setText('totalHint', ch ? 'À peu près suffit. L\'objectif de ses sous-parties suit en proportion.' : 'À peu près suffit. Les objectifs de vos chapitres suivent en proportion.');
+  setText('totalHint', ch ? 'À peu près suffit. Ses sous-parties se partagent la différence.' : 'À peu près suffit. Vos chapitres se partagent la différence.');
   document.getElementById('totalInput').value = String(Math.round(ch ? chapterStats(ch).tP : totalPages()));
   openModal('totalModal');
   document.getElementById('totalInput').select();
@@ -3641,13 +3666,23 @@ function saveTotal() {
   if (_totalFor && !ch) return;
   if (total === Math.round(ch ? chapterStats(ch).tP : totalPages())) return;
   const snap = snapshotState();
-  rescaleTargets(total, ch ? leafSections().filter(l => l.ch === ch) : leafSections());
+  const shared = aimTotal(total, ch);
   saveNow();
   render();
-  toast(ch ? `« ${trunc(ch.title, 30)} » : ${fmtInt(chapterStats(ch).tP)} pages visées, partagées entre ses sous-parties.` : `Objectif : ${fmtInt(total)} pages. Vos chapitres suivent en proportion.`, 'success',
+  toast(ch ? `« ${trunc(ch.title, 30)} » : ${fmtInt(chapterStats(ch).tP)} pages visées, partagées entre ses sous-parties.` : `Objectif : ${fmtInt(total)} pages. ${shared ? 'Ce qui reste à écrire se partage la différence' : 'Vos chapitres suivent en proportion'}.`, 'success',
     { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Objectif rétabli') } });
 }
 
+/**
+ * Vise tant de pages, en tout ou pour un chapitre découpé : ce qui reste à écrire se partage la différence, et une partie finie ne
+ * bouge pas (plan.js, fitTotal). Quand ce nombre est hors d'atteinte (moins que ce qui est écrit), toutes les parties suivent en
+ * proportion ; renvoie alors false.
+ */
+function aimTotal(total, ch = null) {
+  if (Plan.fitTotal(ch ? [ch] : state.chapters, total).ok) return true;
+  rescaleTargets(total, ch ? leafSections().filter(l => l.ch === ch) : leafSections());
+  return false;
+}
 /** Change un objectif total en gardant les proportions entre ses parties. */
 function rescaleTargets(total, leaves = leafSections()) {
   if (!leaves.length || !(total > 0)) return;
@@ -3676,7 +3711,7 @@ function saveProject() {
   state.startDate  = start || null;
   state.dailyGoal  = goal ? Math.min(50, goal) : null;
   state.introLast  = document.getElementById('pmIntroLast').checked;
-  if (total > 0 && total !== totalPages()) rescaleTargets(total);
+  if (total > 0 && total !== totalPages()) aimTotal(total);
   saveNow();
   closeModal('projectModal');
   syncTitleInput();
@@ -3731,7 +3766,8 @@ function noteThen(back) {
 const logLeaf = () => leafById(document.getElementById('logSection').value);
 /** Les pages d'un jour passé sont déjà comptées par le texte suivi : seule la journée est à compléter, le plan ne bouge pas. */
 const logInText = () => tracksText() && logDayKey() < todayKey();
-const logDayOnly = () => logInText() && document.getElementById('logInText').checked;
+const logDayOnly = () => logInText() && document.getElementById('logInText').checked
+  && !document.getElementById('logInTextRow').classList.contains('hidden');      // minuit passé, la fenêtre encore ouverte : on s'en tient à ce qu'elle montrait
 /** Ces pages, une lecture du document les a déjà comptées un jour suivant : elles en reviennent. { day, p }, ou null. */
 const logFrom = n => { const x = n > 0 && !writerOn() ? creditedLater(state, logDayKey()) : null; return x ? { day: x.day, p: Math.min(n, x.p) } : null; };
 /** Ce que l'enregistrement va changer, avant de le faire : « Méthodologie passera de 12 à 13,5 pages. » */
@@ -3946,7 +3982,7 @@ const agenda = createAgenda({
   level: pages => heatLevel(pages),
   seconds: day => secondsOn(state, day, Date.now()),
   won: day => state.daily.won.includes(day),
-  share(pauses) { const c = forecast({ ...state, pauses }, totals(), todayKey()).course; return c && c.share > 0 ? c.share : 0; },
+  share: pauses => forecast({ ...state, pauses }, totals(), todayKey()).perWritingDay || 0,
   others: () => _others.map(o => ({ name: o.name, deadline: o.s.deadline, words: wordsFor(o.s.workType) })),
   words: () => W(),
   kindName: k => kindName(k),
@@ -4019,6 +4055,7 @@ const defis = createDefis({
   share: { can: () => promo.hasFeed() && promo.canShare(), go: text => { setView('promo'); promo.draft(text, 'seance'); } },
   // Écrire à plusieurs : le chrono suit celui du salon (ensemble.js)
   room: { open: () => promo.salon.back(), leave: () => promo.salon.leave(), showing: () => promo.salon.showing(), ended: fin => promo.salon.ended(fin) },
+  pace: () => (_lastForecast && _lastForecast.perWritingDay) || 0,
   exportDays: () => agenda.openExport(),
   sent: () => agenda.sentText(),
   title(text) { _chronoTitle = text; renderTitle(); },
@@ -4076,22 +4113,29 @@ function openMethods(need, id) { if (requireReady()) methods.open(need, id); }
 ============================================================ */
 const due = createDue({
   state: () => state,
-  totals: () => totals(),
+  totals: () => ({ ...totals(), least: Plan.leastTotal(state.chapters) }),
   words: () => W(),
   apply(fields, said, kept = false) {
     const snap = snapshotState();
-    if ('deadline' in fields && fields.deadline !== state.deadline) state.dueFrom = fields.deadline ? todayKey() : '';
+    const today = todayKey();
+    const proof = state.deadline ? proofDays(state, today) : -1;
+    const other = 'deadline' in fields && fields.deadline !== state.deadline;
+    const off = !!state.route && !!_answer && (behindNow() || _answer.is === 'ahead');
+    if (other) state.dueFrom = fields.deadline ? today : '';
     Object.assign(state, fields);
-    restartCourse(kept);
+    // Une autre date ou un autre temps pour relire est un nouvel accord : le compte repart d'aujourd'hui, et on le dit s'il efface un
+    // retard ou une avance. Des jours et des congés seuls le corrigent sans l'effacer (core.js, course)
+    const anew = !!state.deadline && (kept || other || proofDays(state, today) !== proof);
+    if (anew) restartCourse(kept, kept && !other && state.route && state.route.kept);
     saveNow();
     render();
     fillProjectDate();
-    toast(said, 'success', { undo: true, action: { label: 'Annuler', fn: () => { restoreSnapshot(snap, 'Date et jours rétablis'); fillProjectDate(); } } });
+    toast(anew && off ? `${said} Le compte repart d'aujourd'hui.` : said, 'success', { undo: true, action: { label: 'Annuler', fn: () => { restoreSnapshot(snap, 'Date et jours rétablis'); fillProjectDate(); } } });
   },
   aim(total) {
     const snap = snapshotState();
     const was = totalPages();
-    rescaleTargets(total);
+    aimTotal(total);
     restartCourse(true);
     saveNow();
     render();
@@ -4099,15 +4143,15 @@ const due = createDue({
   },
   ui: { esc, fmt1, typo, icon, toast, openModal, closeModal },
 });
-/** Un nouvel accord : le calendrier repart d'aujourd'hui, sans avance ni retard. kept : la personne a choisi parmi ses options. */
-function restartCourse(kept) {
+/** Un nouvel accord : le calendrier repart d'aujourd'hui, sans avance ni retard. kept : la personne a choisi parmi ses options ; again : deux fois de suite de garder sa date. */
+function restartCourse(kept, again = false) {
   state.route = null;
   const { course } = forecast(state, totals(), todayKey());
-  if (course) state.route = { ...course.route, kept };
+  if (course) state.route = { ...course.route, kept, again: !!again };
 }
 function openDue() { if (requireReady()) due.open(); }
 /** Le bouton de la réponse : les options quand la date ne suffira pas, sinon la date et les jours. */
-function heroGo() { if (requireReady()) (_answer && _answer.is === 'short' ? due.options : due.open)(); }
+function heroGo() { if (requireReady()) (_answer && _answer.go === OPTIONS ? due.options : due.open)(); }
 
 /* ============================================================
    PROJETS — les onglets du tableau de bord et la fenêtre « Mes projets » (projets.js)
@@ -4832,11 +4876,15 @@ function docxCovers(m) {
   }
   return id => !id || ids.has(id);
 }
-/** Pages notées à la main depuis la lecture précédente : ce document les contient, elles sont déjà au journal. mark : elles sont vues. */
+/** Des saisies à la main sont-elles déjà pointées comme vues dans ce document ? */
+const docxSeen = m => { const covers = docxCovers(m); return Object.values(state.journal).some(a => Array.isArray(a) && a.some(e => e && e.c && covers(e.s || ''))); };
+/** Pages notées à la main depuis la lecture précédente : ce document les contient, elles sont déjà au journal. mark : elles sont vues, toutes. */
 function docxNoted(m, mark = false) {
-  if (!m.known) return mark ? notedMeanwhile(state, docxCovers(m), '', true) : 0;
-  // Avant la 6.5, rien ne disait quelles saisies une lecture avait déjà vues : on s'en tient aux jours suivants
-  return notedMeanwhile(state, docxCovers(m), m.known.bare || !isDayKey(m.known.at) ? '' : addDays(m.known.at, 1), mark);
+  if (mark) return notedMeanwhile(state, docxCovers(m), '', true);
+  if (!m.known) return 0;
+  // Rien ne dit quelles saisies la dernière lecture avait vues (faite avant la 6.5, ou repères perdus) : on s'en tient aux jours suivants
+  const lost = !m.known.bare || (m.known.seen && !docxSeen(m));
+  return notedMeanwhile(state, docxCovers(m), lost && isDayKey(m.known.at) ? addDays(m.known.at, 1) : '');
 }
 
 /**
@@ -5090,7 +5138,7 @@ function applyDocx(m, quick) {
     level: m.level === 'legacy' ? null : m.level, mtime: m.mtime, size: m.size,
     pv: 2, src: m.res.pageSource, pages: Math.round(m.res.totalPages * m.k * 10) / 10,
     k: Math.abs(m.k - 1) > 0.001 ? Math.round(m.k * 10000) / 10000 : null,
-    gdoc: m.gdoc || null, url: m.url || null, sig: m.sig || null, fp, bare: 1,
+    gdoc: m.gdoc || null, url: m.url || null, sig: m.sig || null, fp, bare: 1, seen: docxSeen(m) ? 1 : null,
   };
   if (cur) { if (!prevBase || prevBase.id !== fp) savePrints(m.key, { id: fp, words: m.inclWords, h: cur.h, w: cur.w }); }
   else if (prevBase) savePrints(m.key, null);
@@ -6951,7 +6999,7 @@ function otherWords(some = true) {
 
 function fillShareCard() {
   const { total, written } = totals();
-  const pct = total === 0 ? 0 : Math.min(100, Math.round(written / total * 100));
+  const pct = percent(written, total);
   const today = todayKey();
   const story = _shareFormat === 'story';
   setText('igpPct', pct + '\u00A0%');
@@ -7040,7 +7088,7 @@ function shareFileName() {
 function progressText() {
   const { total, written } = totals();
   if (!(total > 0 && written > 0)) return `Je commence ${W().myl}.`;
-  return typo(`J'en suis à ${Math.min(100, Math.round(written / total * 100))} % de ${W().myl} : ${fmt1(written)} ${pageWord(written)} sur ${fmt1(total)}.`);
+  return typo(`J'en suis à ${percent(written, total)} % de ${W().myl} : ${fmt1(written)} ${pageWord(written)} sur ${fmt1(total)}.`);
 }
 /** Le message qui accompagne l'image, ou qui part sans elle. */
 const shareText = () => (_shareMode === 'bingo'
@@ -7611,7 +7659,7 @@ async function wipeTexts() {
 function publicStats() {
   const t = totalsOf(shownProject().s.chapters);
   const today = todayKey();
-  const pct = t.total ? Math.min(100, Math.round((t.written / t.total) * 100)) : 0;
+  const pct = percent(t.written, t.total);
   // Les mêmes chiffres que sur mon tableau de bord : pages écrites cette semaine, journées de travail
   // (tous projets confondus : la semaine et la régularité sont celles de la personne)
   const away = state.elsewhere ? state.elsewhere.days : {};
@@ -7698,14 +7746,14 @@ function reportFacts() {
   const stands = a.is === 'done' ? 'Rédaction terminée' : a.is === 'pause' ? a.main : !a.why ? '' : a.is === 'ontime' ? 'Dans les temps' : a.is === 'ahead' ? a.main : '';
   const since = addDays(today, -30);
   return {
-    today, total, written, prog: total ? Math.min(100, Math.round((written / total) * 100)) : 0,
+    today, total, written, prog: percent(written, total),
     title: state.documentTitle || W().proj,
     month: writtenRange(state, addDays(today, -27), today),
     rows: [
       state.startDate && ['Début de la rédaction', formatDateFr(state.startDate)],
       state.deadline && (state.deadlineMonth ? [dl.aimed, fmtMonthYear(state.deadline)] : [dl.Date, formatDateFr(state.deadline)]),
       fc.writingEnd && a.is !== 'done' && ['Dernière page visée', formatDateFr(fc.writingEnd)],
-      fc.perWeek && ['Rythme nécessaire', `${fmt1(fc.perWeek)}\u00A0${pageWord(fc.perWeek)} par semaine`],
+      fc.perWeek && ['Rythme nécessaire', `${fc.perWeek < 0.05 ? 'moins de 0,1' : fmt1(fc.perWeek)}\u00A0${pageWord(fc.perWeek)} par semaine`],
       stands && ['Situation', stands.replace(/\.$/, '')],
     ].filter(Boolean),
     parts: state.chapters.map(ch => {
@@ -7735,7 +7783,7 @@ function openReport() {
     <p class="rp-title">${esc(r.title)}</p>
     <div class="rp-nums">
       <p><b>${fmt1(r.written)}</b> ${text(`${writtenLabel(r.written)} sur ${fmt1(r.total)}, soit ${r.prog} %`)}</p>
-      <p><b>${fmt1(r.month)}</b> ${text(`${pageWord(r.month)} ces quatre dernières semaines`)}</p>
+      ${r.month >= 0.05 ? `<p><b>${fmt1(r.month)}</b> ${text(`${pageWord(r.month)} ces quatre dernières semaines`)}</p>` : ''}
     </div>
     ${r.rows.length ? `<dl class="rp-rows">${r.rows.map(row).join('')}</dl>` : ''}
     <h3 class="rp-h">Mon plan</h3>
@@ -7755,7 +7803,7 @@ function reportText() {
   return [
     r.title, `Bilan au ${formatDateFr(r.today)}`, '',
     `${fmt1(r.written)} ${writtenLabel(r.written)} sur ${fmt1(r.total)}, soit ${r.prog} %.`,
-    ...(r.month > 0 ? [`Ces quatre dernières semaines : ${fmt1(r.month)} ${pageWord(r.month)}.`] : []),
+    ...(r.month >= 0.05 ? [`Ces quatre dernières semaines : ${fmt1(r.month)} ${pageWord(r.month)}.`] : []),
     ...r.rows.filter(x => x[0] !== 'Situation').map(([what, worth]) => `${what} : ${worth}.`), '',
     ...r.parts.map(p => `${p.title} : ${p.written > 0 ? `${fmt1(p.written)} ${pageWord(p.written)} sur ${fmt1(p.target)}` : `${fmt1(p.target)} ${pageWord(p.target)} à écrire`}${/^(Rédigé|En cours|À écrire)$/.test(p.status) ? '' : ` (${p.status.charAt(0).toLowerCase()}${p.status.slice(1)})`}`),
   ].map(typo).join('\n');
@@ -7791,7 +7839,7 @@ function buildReportHTML() {
   <div class="pr-kpis">
     <div><b>${fmt1(r.written)} sur ${fmt1(r.total)}</b><span>${writtenLabel(r.written)}</span></div>
     <div><b>${r.prog} %</b><span>de l'objectif</span></div>
-    <div><b>${fmt1(r.month)}</b><span>${pageWord(r.month)} ces quatre dernières semaines</span></div>
+    ${r.month >= 0.05 ? `<div><b>${fmt1(r.month)}</b><span>${pageWord(r.month)} ces quatre dernières semaines</span></div>` : ''}
   </div>
   ${r.rows.length ? `<table class="pr-dates"><tbody>${r.rows.map(([what, worth]) => `<tr><th>${esc(typo(what))}</th><td>${esc(typo(worth))}</td></tr>`).join('')}</tbody></table>` : ''}
   <h2>Plan et avancement</h2>

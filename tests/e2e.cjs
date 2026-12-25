@@ -279,7 +279,18 @@ async function begin(page, type, way) {
       return o;
     };
     const fcOf = doc => C.forecast(doc, { total: target(doc), written: written(doc) }, TODAY);
-    const wanted = doc => { const a = R.answer(doc, fcOf(doc), TODAY, W.wordsFor('these')); return [a.main, a.sub, a.go].map(flat); };
+    // La même personne, dont le calendrier est parti il y a deux semaines : il est tracé par le calcul de l'application, ce matin-là
+    const since = (d, n = 14) => {
+      const then = addDays(TODAY, -n);
+      delete d.activity[addDays(TODAY, -1)];               // rien d'écrit hier : une page de plus ne fait pas passer en avance
+      const wrote = Object.entries(d.activity).reduce((s, [k, v]) => s + (k >= then ? v : 0), 0);
+      d.dueFrom = then;
+      d.route = C.forecast(clone(d), { total: target(d), written: written(d) - wrote }, then).course.route;
+      return d;
+    };
+    // À la première ouverture, l'application note le jour d'où part le calendrier
+    const seen = doc => (doc.deadline && !doc.dueFrom ? { ...doc, dueFrom: TODAY } : doc);
+    const wanted = doc => { const d = seen(doc); const a = R.answer(d, fcOf(d), TODAY, W.wordsFor('these')); return [a.main, a.sub, a.go].map(flat); };
     const top = (page, sel = '#tdPrimary') => page.$eval(sel, e => Math.round(e.getBoundingClientRect().top + scrollY));
     const why = async page => {
       await page.click('#heroWhy');
@@ -290,13 +301,13 @@ async function begin(page, type, way) {
       });
     };
     const due = addDays(TODAY, 300);
-    let { ctx, page } = await open(mk());
-    const fc = fcOf(mk());
+    let { ctx, page } = await open(since(mk()));
+    const fc = fcOf(since(mk()));
 
     // 1. Une réponse, avec la date de la personne ; ce qui est écrit et ce qui reste font le total
     const onTime = ['Vous êtes dans les temps.', `Dépôt le ${C.sayDate(due, TODAY)}, avec 3 semaines pour relire.`, ''];
     assert.deepEqual(await heroSays(page), onTime);
-    assert.deepEqual(wanted(mk()), onTime);
+    assert.deepEqual(wanted(since(mk())), onTime);
     await page.waitForFunction(() => /^33\s%$/.test(document.getElementById('gaugePct').textContent));
     assert.deepEqual([await said(page, 'sWritten'), await said(page, 'sWrittenLbl'), await said(page, 'sTotal'), await said(page, 'sLeft')], ['38', 'pages écrites', '115', 'encore 77']);
     const sizes = await page.$$eval('#hero *', els => els.filter(e => e.offsetParent && [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())).map(e => [e.id, parseFloat(getComputedStyle(e).fontSize)]));
@@ -309,11 +320,12 @@ async function begin(page, type, way) {
     // 2. « Pourquoi ? » : ce qu'il faut, ce qu'on écrit, ses semaines
     let w = await why(page);
     assert.equal(w.title, onTime[0]);
-    assert.deepEqual(w.rows.map(r => r[0]), ['Ce qu\'il faut', 'Ce que vous écrivez']);
+    assert.deepEqual(w.rows.map(r => r[0]), ['Ce qu\'il faut', 'Ce que vous écrivez', `Depuis le ${C.sayDate(addDays(TODAY, -14), TODAY)}`]);
+    assert.match(w.rows[2][1], /^14 jours d'écriture passés : \d(,\d)? pages? attendues?, \d(,\d)? écrites?\.$/);
     assert.ok(w.rows[0][1].startsWith(`${one(fc.perWeek)} page${fc.perWeek >= 1.95 ? 's' : ''} par semaine, soit `), w.rows[0][1]);
     assert.ok(w.rows[0][1].endsWith(`, pour écrire la dernière page le ${C.sayDate(fc.writingEnd, TODAY)} et garder 3 semaines pour relire.`), w.rows[0][1]);
     assert.equal(w.rows[1][1], `${one(fc.velocity)} pages par semaine en ce moment. Les semaines récentes comptent le plus.`);
-    assert.deepEqual(w.notes, [`Le compte part d'aujourd'hui : 77 pages à écrire, ${fc.writingDaysLeft} jours d'écriture d'ici là.`,
+    assert.deepEqual(w.notes, ['Une semaine sautée se rattrape : le Journal ne parle de retard qu\'au-delà. Quand la fin approche, il est moins patient.',
       `À ce rythme, la dernière page tomberait ${C.roughDate(fc.projectedEnd, TODAY)}. C'est un pronostic, pas une promesse.`]);
     assert.equal(await page.locator('#whyPlot .pc-col').count(), 12);
     assert.equal(await page.locator('#whyPlot .pc-col.is-now').count(), 1);
@@ -373,10 +385,12 @@ async function begin(page, type, way) {
       ['trop court', mk({ deadline: addDays(TODAY, 60) }), [/^À ce rythme, le .+ ne suffira pas\.$/, /^Il faut \d+(,\d)? pages par semaine, vous en écrivez \d+(,\d)?\.$/, /^Voir mes options$/], { why: true }],
       ['en retard', behind, [/^\d+ pages de retard, et c'est rattrapable\.$/, /^Il faut \d+(,\d)? pages par semaine, vous en écrivez \d+(,\d)?\.$/, /^$/], { why: true }],
       ['date passée', mk({ deadline: addDays(TODAY, -3) }), [/^La date du .+ est passée\.$/, /^Il reste 77 pages à écrire\. Une autre date, et on repart\.$/, /^Choisir une autre date$/], { why: false }],
-      ['à l\'heure', mk(), [/^(Vous êtes dans les temps|\d+ pages d'avance)\.$/, /./, /^$/], { why: true }],
+      ['à l\'heure', since(mk()), [/^(Vous êtes dans les temps|\d+ pages d'avance)\.$/, /./, /^$/], { why: true }],
+      // Un compte d'avant la 6.5 : rien ne dit encore s'il est à l'heure, le compte part de ce jour-là
+      ['premier jour', mk(), [/^Votre rythme suffit pour le .+\.$/, /^Il faut \d+(,\d)? pages? par semaine, vous en écrivez \d+(,\d)? : continuez ainsi\.$/, /^$/], { why: true }],
     ];
     // Ce que « Mon bilan » en dit : les bonnes nouvelles seulement ; un retard n'y est jamais écrit
-    const stands = { fini: 'Rédaction terminée', 'à l\'heure': wanted(mk())[0].replace(/^Vous êtes dans/, 'Dans').replace(/\.$/, '') };
+    const stands = { fini: 'Rédaction terminée', 'premier jour': 'Dans les temps', 'à l\'heure': wanted(since(mk()))[0].replace(/^Vous êtes dans/, 'Dans').replace(/\.$/, '') };
     await Promise.all(cases.map(async ([name, doc, patterns, is]) => {
       const o = await open(doc);
       const says = await heroSays(o.page);
@@ -411,7 +425,7 @@ async function begin(page, type, way) {
     {
       const tight = mk({ deadline: addDays(TODAY, 60) });
       const tot = { total: target(tight), written: written(tight) };
-      const ways = C.waysOut(tight, tot, TODAY);
+      const ways = C.waysOut(seen(tight), tot, TODAY);
       const week = n => `${one(n)} page${n >= 1.95 ? 's' : ''} par semaine`;
       const o = await open(tight, { viewport: { width: 390, height: 844 }, touch: true });
       const options = async () => { await o.page.click('#heroGo'); await o.page.waitForSelector('#waysModal:not(.hidden)'); };
@@ -422,7 +436,7 @@ async function begin(page, type, way) {
       assert.equal(await said(o.page, 'waysSub'), `Vous écrivez ${week(ways.real)} en ce moment.`);
       assert.deepEqual(await o.page.$$eval('#waysList .ob-path', els => els.map(e => [...e.children].map(x => x.textContent.replace(/[\u00A0\u202F]/g, ' ')))), [
         [`Garder le ${C.sayDate(tight.deadline, TODAY)}`, week(ways.keep.perWeek)],
-        [`Rendre en ${C.sayDate(ways.later.deadline, TODAY, true)}`, week(ways.later.perWeek)],
+        [`Finir en ${C.sayDate(ways.later.deadline, TODAY, true)}`, week(ways.later.perWeek)],
         [`Viser ${ways.fewer.total} pages au lieu de ${tot.total}`, week(ways.fewer.perWeek)],
       ]);
       await o.page.waitForTimeout(350);
@@ -467,7 +481,7 @@ async function begin(page, type, way) {
     }
 
     // 6. Au téléphone : la réponse, puis le geste du jour, visible sans défiler ; peu de nombres ; le bouton ne bouge pas
-    ({ ctx, page } = await open(mk(), { viewport: { width: 390, height: 844 }, touch: true }));
+    ({ ctx, page } = await open(since(mk()), { viewport: { width: 390, height: 844 }, touch: true }));
     const pos = await page.evaluate(() => {
       const top = sel => document.querySelector(sel).getBoundingClientRect().top + scrollY;
       const bar = document.querySelector('.tabbar').getBoundingClientRect().top;
@@ -578,7 +592,7 @@ async function begin(page, type, way) {
     await page.waitForSelector('#projectModal.hidden', { state: 'attached' });
     d = await docOf(page, uid);
     assert.equal(target(d), before * 2);
-    assert.deepEqual(d.chapters[2].subsections.map(s => s.targetPages), [28, 26, 26]);
+    assert.deepEqual(d.chapters[2].subsections.map(s => s.targetPages), [19, 27, 26], 'ce qui reste à écrire se partage la différence');
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });
@@ -2013,7 +2027,7 @@ async function begin(page, type, way) {
       return t;
     };
     const before = await need();
-    assert.match(before, /^\d+(,\d)? pages? par semaine, soit (?:\d+(,\d)? pages?|une demi-page) par jour d'écriture/);
+    assert.match(before, /^\d+(,\d)? pages? par semaine, soit environ (?:\d+(,\d)? pages?|une demi-page) par jour d'écriture/);
     const plannedToday = '#weekDays .wk-day.today .wk-c.plan';
     assert.equal(await page.locator(plannedToday).count(), 1, 'aujourd\'hui est un jour d\'écriture');
     await openAgenda(page);
@@ -4655,8 +4669,8 @@ async function begin(page, type, way) {
     assert.equal(d.deadline, `${year}-09-30`, 'le calcul va jusqu\'à la fin du mois visé');
     assert.equal(d.deadlineMonth, true);
     const [verdict, when] = await heroSays(page);
-    assert.match(verdict, /^Vous êtes dans les temps\.$|^\d+ pages d'avance\.$/);
-    assert.match(when, new RegExp(`^Dépôt en septembre ${year}(, avec .+ pour relire)?\\.$`), 'le mois, pas un jour');
+    assert.equal(verdict, `Votre rythme suffit pour septembre ${year}.`, 'le mois, pas un jour');
+    assert.match(when, /^Il faut .+ par semaine, vous en écrivez .+ : continuez ainsi\.$/);
     assert.ok(await page.locator('.due-chip:not(:empty)').count() >= 3, 'les échéances des chapitres suivent');
     // La fenêtre se rouvre sur le mois ; l'agenda parle de période
     await openDue(page);
@@ -4728,7 +4742,7 @@ async function begin(page, type, way) {
     d = await docOf(page, uid);
     assert.equal(d.deadline, `${year}-10-15`);
     assert.equal(d.deadlineMonth, false);
-    assert.match((await heroSays(page))[1], new RegExp(`^Dépôt le 15 octobre ${year}`));
+    assert.equal((await heroSays(page))[0], `Votre rythme suffit pour le 15 octobre ${year}.`);
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });
@@ -7801,6 +7815,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.click('#dfHero [data-df="settings"]');
     await page.waitForSelector('#defiModal:not(.hidden)');
     assert.equal(await text('#dfSet [data-df="dur"][aria-checked="true"]'), '10 min', 'les réglages s\'ouvrent sur la durée touchée');
+    // Un jour de plus allège les autres : c'est dit sous les jours, et cela s'efface quand on y revient
+    assert.equal(await page.locator('#dfSet .form-hint[role="status"]').count(), 0);
+    await page.click('#dfSet .day-chip[title="samedi"]');
+    assert.match(await text('#dfSet .form-hint[role="status"]'), /^Pour finir à temps : (une demi-page|\d+(,\d)? pages?) par jour d'écriture au lieu de \d+(,\d)?\.$/);
+    await page.click('#dfSet .day-chip[title="samedi"]');
+    assert.equal(await page.locator('#dfSet .form-hint[role="status"]').count(), 0);
     await page.click('#dfSet .day-chip[title="samedi"]');
     await page.click('#defiModal .modal-actions .btn');
     await page.waitForSelector('#defiModal', { state: 'hidden' });
@@ -8919,6 +8939,97 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     }
   });
 
+  await test('Compte de la 6.4 : le départ du calendrier s\'enregistre seul, une fois, dans chaque projet ; un appareil ancien ne l\'efface pas ; un document lu alors ne masque rien ; minuit passé, « Annuler » rend la page à son jour', async () => {
+    // 1. À l'ouverture, rien d'autre que ce départ n'est écrit ; le deuxième projet attend qu'on l'ouvre
+    const uid = 'u_depuis64';
+    const key = `users/${uid}/thesis/main`;
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'depuis64@example.com' }, store: { [key]: twoProjects({ deadline: addDays(TODAY, 300) }, { deadline: addDays(TODAY, 200) }) } });
+    const ready = () => page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card');
+    const wrote = () => page.evaluate(k => window.__fbStore.writes.filter(w => w.path === k).map(w => Object.keys(w.data).sort().join()), key);
+    await page.goto(BASE);
+    await ready();
+    await page.waitForTimeout(300);
+    assert.deepEqual(await wrote(), ['appVersion,dueFrom,lastSeenAt,route']);
+    let d = await docOf(page, uid);
+    assert.deepEqual([d.dueFrom, d.route.from, d.projects[NOVEL].dueFrom], [TODAY, TODAY, undefined]);
+    await page.reload();
+    await ready();
+    await page.waitForTimeout(300);
+    assert.deepEqual((await wrote()).filter(k => /route/.test(k)), [], 'une seule fois');
+    await pjOpen(page, 'La dune');
+    await page.waitForTimeout(300);
+    d = await docOf(page, uid);
+    assert.deepEqual([d.projects[NOVEL].dueFrom, d.projects[NOVEL].route.from, d.projects[NOVEL].chapters.length], [TODAY, TODAY, 2]);
+    await pjOpen(page, 'Thèse sur les ponts');
+
+    // 2. Le calendrier court depuis dix jours ; un appareil resté en 6.4 réécrit tout, sans ce qu'il ne connaît pas
+    const remote = (x, merge = true) => page.evaluate(([k, v, m]) => window.__fbStore.remoteSet(k, v, m), [key, { ...x, updatedAt: new Date(Date.now() + Math.random() * 1000).toISOString(), clientId: 'autre-appareil' }, merge]);
+    const then = addDays(TODAY, -10);
+    await remote({ dueFrom: then, route: { ...d.route, from: then }, projects: { [NOVEL]: { dueFrom: then, route: { ...d.projects[NOVEL].route, from: then } } } });
+    await page.waitForTimeout(150);
+    const older = ({ dueFrom, route, ...x }) => x;         // eslint-disable-line no-unused-vars
+    d = await docOf(page, uid);
+    const old = { ...older(d), projects: { [NOVEL]: older(d.projects[NOVEL]) } };
+    await remote(old, false);
+    await page.waitForTimeout(300);
+    d = await docOf(page, uid);
+    assert.deepEqual([d.dueFrom, d.route.from, d.projects[NOVEL].dueFrom, d.projects[NOVEL].route.from], [then, then, then, then], 'remis en place, dans chaque projet');
+    // Il a changé la date de rendu : l'ancien départ ne vaut plus pour elle
+    await remote({ ...old, deadline: addDays(TODAY, 250) }, false);
+    await page.waitForTimeout(300);
+    d = await docOf(page, uid);
+    assert.deepEqual([d.deadline, d.dueFrom === then, d.projects[NOVEL].dueFrom], [addDays(TODAY, 250), false, then]);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+
+    // 3. Une page notée avant-hier, un document lu hier en 6.4 (il l'avait vue, sans le dire), une autre notée ce matin
+    const who = { uid: 'u_lu64', email: 'lu64@example.com' };
+    const a = await newPage(browser, { user: who });
+    await a.page.goto(BASE);
+    await a.page.waitForSelector('.onboarding');
+    await a.page.evaluate(() => { window.showOpenFilePicker = undefined; });
+    await sendDocx(a.page, 'these.docx');
+    await a.page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
+    await a.page.click('#docxApply');
+    await a.page.waitForSelector('.chapter-card');
+    await flush(a.page);
+    const seen = await docOf(a.page, who.uid);
+    await a.ctx.close();
+    const [Y, Z] = [addDays(TODAY, -1), addDays(TODAY, -2)];
+    const field = seen.chapters[2].subsections[0].id;
+    seen.trackedSince = addDays(TODAY, -9);
+    seen.docFiles.these.at = Y;
+    delete seen.docFiles.these.bare;
+    delete seen.docFiles.these.seen;
+    for (const e of seen.syncLog) { e.t = `${Y}T18:00`; e.d = Y; }
+    seen.activity = { [Z]: 1, [TODAY]: 1 };
+    seen.journal = { [Z]: [{ p: 1, s: field, n: '', m: 0, t: '20:00' }], [TODAY]: [{ p: 1, s: field, n: '', m: 0, t: '08:00' }] };
+    const b = await newPage(browser, { user: who, store: { [`users/${who.uid}/thesis/main`]: seen } });
+    await b.page.goto(BASE);
+    await b.page.waitForSelector('.chapter-card');
+    await b.page.evaluate(() => { window.showOpenFilePicker = undefined; });
+    await sendDocx(b.page, 'these_v2.docx', 'these.docx');
+    await toastSeen(b.page, /these\.docx synchronisé\s: \+0,3\sp\. aujourd'hui \(et 1\sp\. déjà notée à la main\)/, 15000);
+    await flush(b.page);
+    d = await docOf(b.page, who.uid);
+    assert.equal(d.activity[TODAY], 1.3, 'seule la page de ce matin était déjà notée');
+    assert.deepEqual([d.journal[Z][0].c, d.journal[TODAY][0].c, d.docFiles.these.seen], [1, 1, 1], 'tout est vu, une fois pour toutes');
+    assert.deepEqual(b.page._errors, []);
+    await b.ctx.close();
+
+    // 4. Une page notée juste avant minuit, annulée juste après
+    const c = await dfOpen(browser, 'u_minuit64', { at: `${DF_DAY}T23:59:30+01:00` });
+    assert.equal(await c.text('#tdPrimary'), '+1 page');
+    await c.page.click('#tdPrimary');
+    assert.equal((await c.saved()).activity[DF_DAY], 1);
+    await c.wait(40000);
+    await c.page.click('.toast[data-key="quick"] .toast-act');
+    const n = await c.saved();
+    assert.deepEqual([n.activity[DF_DAY], n.activity[addDays(DF_DAY, 1)] || 0, written(n)], [0, 0, 12]);
+    assert.deepEqual(c.page._errors, []);
+    await c.ctx.close();
+  });
+
   await test('Projets : deux appareils, une ancienne version, sauvegarde relue, premier projet supprimé, tout effacer', async () => {
     const uid = 'u_pjdeux';
     const key = `users/${uid}/thesis/main`;
@@ -9797,14 +9908,14 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const seen = async sel => { await page.waitForTimeout(400); const b = await boxOf(page, sel); assert.ok(b.top >= 0 && b.bottom <= 844.5, `${sel} : ${JSON.stringify(b)}`); };
     assert.match(await page.textContent('#tdCap'), /Méthode/, 'rien de touché sur cet appareil : la dernière partie commencée et pas finie');
 
-    // 1. Le nombre total, là où on le lit. Les chapitres suivent en proportion, et cela s'annule
+    // 1. Le nombre total, là où on le lit. Ce qui reste à écrire se partage la différence, et cela s'annule
     await page.tap('#sTotalBtn');
     await page.waitForSelector('#totalModal:not(.hidden)');        // le clic du doigt peut arriver un instant plus tard
     assert.equal(await page.inputValue('#totalInput'), '120');
     await page.fill('#totalInput', '90');
     await page.tap('#totalModal >> text=Enregistrer');
-    await toastSeen(page, /^Objectif\s: 90 pages\. Vos chapitres suivent en proportion\./);
-    assert.deepEqual((await last()).chapters.map(c => c.targetPages), [15, 45, 30]);
+    await toastSeen(page, /^Objectif\s: 90 pages\. Ce qui reste à écrire se partage la différence\./);
+    assert.deepEqual((await last()).chapters.map(c => c.targetPages), [14, 47, 29], 'chacun selon ce qu\'il lui reste à écrire');
     await page.tap('.toast .toast-act >> text=Annuler');
     assert.deepEqual((await last()).chapters.map(c => c.targetPages), [20, 60, 40]);
 
@@ -10575,7 +10686,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.tap('#totalModal >> text=Enregistrer');
     await toastSeen(page, /État de l'art.*100 pages visées/);
     d = await last();
-    assert.deepEqual(d.chapters[1].subsections.map(s => s.targetPages), [60, 40]);
+    assert.deepEqual(d.chapters[1].subsections.map(s => s.targetPages), [54, 46], 'chacune selon ce qu\'il lui reste à écrire');
     assert.deepEqual([d.chapters[0].targetPages, d.chapters[2].targetPages], [20, 40], 'les autres chapitres ne bougent pas');
     assert.equal(await page.$eval('#ch-c2', e => e.classList.contains('expanded')), true, 'toucher le nombre ne replie pas le chapitre');
     await page.tap('#sTotalBtn');

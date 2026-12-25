@@ -8,7 +8,7 @@
      au retour d'une absence, des faits : ce qui reste et ce qu'il faut, jamais un verdict (comingBack).
    Module pur : aucun accès à la page. Les phrases sont rendues telles quelles (typo() met les espaces à l'affichage).
 ============================================================ */
-import { diffDays, addDays, spanWords, roughDate, sayDate, standing, hasOwnPace, pauseOn, comingBack, PACE_DAYS } from './core.js';
+import { diffDays, addDays, spanWords, roughDate, sayDate, standing, hasOwnPace, pauseOn, comingBack, writtenRange, sumRange, PACE_DAYS } from './core.js';
 import { dayPace } from './rendu.js';
 
 const NB = '\u00A0';
@@ -21,7 +21,11 @@ const days = n => `${n}${NB}${n > 1 ? 'jours' : 'jour'}`;
 export const pagesOf = n => `${fr(n)}${NB}${pageWord(n)}`;
 /** Le calendrier n'est pas exact au dixième : trois pages et plus se disent en entier. */
 const roundPages = n => pagesOf(n >= 3 ? Math.round(n) : n);
-const perWeek = n => `${n > 0 && tenth(n) < 0.1 ? 'moins de 0,1' : fr(n)}${NB}${pageWord(n)} par semaine`;
+/** Un rythme, en pages : jamais zéro quand il y en a un. */
+const rate = n => (n > 0 && tenth(n) < 0.1 ? 'moins de 0,1' : fr(n));
+const perWeek = n => `${rate(n)}${NB}${pageWord(n)} par semaine`;
+/** Le bouton qui mène aux trois façons d'arriver à temps (rendu.js). */
+export const OPTIONS = 'Voir mes options';
 
 /** Une part du jour, comme on la dirait : « une demi-page », « une page », « 0,8 page ». */
 export function sayPart(n) {
@@ -54,19 +58,20 @@ export function answer(state, fc, today, words, { pause = '' } = {}) {
   const near = state.deadlineMonth || left > 30 ? '' : left > 1 ? `, dans ${days(left)}` : left === 1 ? ', demain' : left === 0 ? ', aujourd\'hui' : '';
   const read = fc.proof > 1 ? `, avec ${spanWords(fc.proof)} pour relire` : '';
   const when = due ? `${dl.N} ${due.at}${near || read}.` : '';
-  // Le calendrier part d'aujourd'hui, et les habitudes ne sont pas connues : on part, on ne juge pas
-  const fresh = !st.sure && (!c || (c.route.from === today && !(c.route.was && c.route.was.d === today)));
+  // Le calendrier part d'aujourd'hui, il n'a encore rien à dire. Et quand les habitudes ne sont pas connues : on part, on ne juge pas
+  const starts = !!c && c.route.from === today && !c.route.o;
+  const fresh = !st.sure && (!c || starts);
   /** Le rythme qu'il faut, et celui qu'on a. La dernière semaine, un rythme ne dit plus rien : ce qui reste, et les jours pour le faire. */
   const both = () => {
     if (lastDays(state, fc)) return `Il reste ${pagesOf(fc.remaining)} à écrire, en ${days(fc.writingDaysLeft)} d'écriture.`;
     const must = `Il faut ${perWeek(st.need)}`;
     if (!(st.real > 0) || !st.sure) return `${must} désormais.`;
-    if (st.real >= st.need) return `${must}, vous en écrivez ${fr(st.real)} : continuez ainsi.`;
-    return fr(st.real) === fr(st.need) ? `${must} : vous y êtes presque.` : `${must}, vous en écrivez ${fr(st.real)}.`;
+    if (st.real >= st.need) return `${must}, vous en écrivez ${rate(st.real)} : continuez ainsi.`;
+    return rate(st.real) === rate(st.need) ? `${must} : vous y êtes presque.` : `${must}, vous en écrivez ${rate(st.real)}.`;
   };
   const back = ['short', 'late', 'nodate'].includes(st.is) && comingBack(state, today);
   if (back && due) return out(`Il reste ${roundPages(fc.remaining)} pour ${due.it}.`, lastDays(state, fc) ? `Vous avez ${days(fc.writingDaysLeft)} d'écriture devant vous.` : `Il faut ${perWeek(st.need)} désormais.`,
-    { go: st.is === 'short' ? 'Voir mes options' : '', why: true });
+    { go: st.is === 'short' || st.near === false ? OPTIONS : '', why: true });
   switch (st.is) {
     case 'empty': return out('Votre plan est posé.', 'Donnez un nombre de pages à chaque partie, et le Journal vous dira où vous en êtes.');
     case 'done': return out('Tout est écrit.', left > 1 ? `Il reste ${spanWords(left)} pour relire.` : 'Place à la relecture.');
@@ -74,10 +79,16 @@ export function answer(state, fc, today, words, { pause = '' } = {}) {
     case 'past': return out(state.deadlineMonth ? `${cap(due.it)}, c'est passé.` : `La date du ${sayDate(state.deadline, today)} est passée.`,
       `Il reste ${pagesOf(fc.remaining)} à écrire. Une autre date, et on repart.`, { go: 'Choisir une autre date' });
     case 'nodays': return out(`Aucun jour d'écriture d'ici ${due.it}.`, 'Choisissez les jours où vous pouvez écrire.', { go: 'Choisir mes jours' });
-    case 'short': return out(`À ce rythme, ${due.it} ne suffira pas.`, both(), { go: 'Voir mes options', why: true });
-    case 'late': return out(`${cap(roundPages(-st.gap))} de retard, et c'est rattrapable.`, both(), { why: true });
+    // La date a été gardée deux fois de suite, en le sachant : on ne le répète pas, on dit ce qui reste et ce qu'il faut
+    case 'short': return out(c.route.again && c.is === 'ontime' ? `Il reste ${roundPages(fc.remaining)} pour ${due.it}.` : `À ce rythme, ${due.it} ne suffira pas.`, both(), { go: OPTIONS, why: true });
+    case 'late': return out(`${cap(roundPages(-st.gap))} de retard${st.near ? ', et c\'est rattrapable' : ''}.`, both(), { go: st.near ? '' : OPTIONS, why: true });
     case 'ahead': return out(`${cap(roundPages(st.gap))} d'avance.`, when, { why: true });
-    case 'ontime': return out(c.route.kept && c.route.from === today ? 'C\'est reparti.' : fresh ? 'C\'est parti.' : 'Vous êtes dans les temps.', when, { why: !fresh });
+    case 'ontime':
+      if (starts && c.route.kept) return out('C\'est reparti.', when, { why: !fresh });
+      if (fresh) return out('C\'est parti.', when);
+      // Le premier jour, il n'y a encore rien à tenir ; mais l'habitude dit déjà si elle suffit
+      if (starts) return out(st.real >= st.need ? `Votre rythme suffit pour ${due.it}.` : 'Le compte part d\'aujourd\'hui.', both(), { why: true });
+      return out('Vous êtes dans les temps.', when, { why: true });
     default: break;
   }
   // Pas de date : une estimation, dite en gros, dès qu'il y a un rythme
@@ -91,18 +102,21 @@ export function answer(state, fc, today, words, { pause = '' } = {}) {
 }
 
 /**
- * Ce qui a changé sans qu'une page soit écrite (course().route.was) : dit le jour même sous la réponse, et toujours dans
- * « Pourquoi ? » (always). '' quand il n'y a rien à dire.
+ * Ce qui a changé sans qu'une page soit écrite (course().route.was) : dit le jour même sous la réponse, avec ce que la journée demande
+ * désormais ; et toujours dans « Pourquoi ? » (always). '' quand il n'y a rien à dire.
  */
 export function changed(fc, today, { always = false } = {}) {
-  const c = fc.course;
-  const w = c && c.route.was;
+  const w = fc.course && fc.course.route.was;
   if (!w || (!always && w.d !== today)) return '';
-  const what = w.k === 'total' ? `votre objectif est passé de ${fr(w.a)} à ${pagesOf(w.b)}`
-    : w.k === 'end' ? `la dernière page est attendue le ${sayDate(w.b, today)} au lieu du ${sayDate(w.a, today)}`
-    : `il y a ${days(w.b)} d'écriture d'ici la fin au lieu de ${w.a}`;
-  const each = fr(w.p) !== fr(c.share) ? ` : ${sayPart(c.share)} par jour au lieu de ${fr(w.p)}` : '';
-  return w.d === today ? `${cap(what)}${each}.` : `Le ${sayDate(w.d, today)}, ${what}${each}.`;
+  const total = `votre objectif est passé de ${fr(w.a)} à ${pagesOf(w.b)}`;
+  if (w.d !== today) {
+    return `Le ${sayDate(w.d, today)}, ${w.k === 'total' ? total : w.k === 'end' ? `la date de la dernière page est passée du ${sayDate(w.a, today)} au ${sayDate(w.b, today)}`
+      : `vos jours d'écriture d'ici la fin sont passés de ${w.a} à ${w.b}`}.`;
+  }
+  const now = fc.perWritingDay || 0;
+  if (w.k === 'days' && !w.b) return 'Il n\'y a plus de jour d\'écriture d\'ici la fin.';
+  return `${w.k === 'total' ? cap(total) : w.k === 'end' ? `La dernière page est attendue le ${sayDate(w.b, today)} au lieu du ${sayDate(w.a, today)}`
+    : `Il y a ${days(w.b)} d'écriture d'ici la fin au lieu de ${w.a}`}${tenth(now) > 0 && tenth(w.p) > 0 && tenth(w.p) !== tenth(now) ? ` : ${sayPart(now)} par jour au lieu de ${fr(w.p)}` : ''}.`;
 }
 
 /**
@@ -132,10 +146,13 @@ export function todayWords({ target = 0, done = 0, work = '', over, paused, joke
   return say(target > 0 ? `${cap(sayPart(target))} à écrire.` : 'Quelques lignes suffisent.');
 }
 
-/** La semaine, en quelques mots : « 2 pages sur 4 », « 4 pages à écrire » ; '' s'il n'y a rien à compter. goal, done : en pages. */
+/**
+ * La semaine, en quelques mots : « 2 pages sur 4 », « 4 pages à écrire » ; '' s'il n'y a rien à compter. goal, done : en pages.
+ * À un quart de page près, elle est faite (comme pour la journée : core.js, weekPlan).
+ */
 export function weekWords(goal, done) {
   if (!(tenth(done) > 0)) return tenth(goal) > 0 ? `${pagesOf(goal)} à écrire` : '';
-  return tenth(goal) > tenth(done) ? `${pagesOf(done)} sur ${fr(goal)}` : pagesOf(done);
+  return goal - done >= 0.25 ? `${pagesOf(done)} sur ${fr(goal)}` : pagesOf(done);
 }
 
 /** Un écart estimé se dit en gros : « une semaine environ », « 3 semaines environ », « 2 mois environ ». */
@@ -169,8 +186,9 @@ export function whyWords(state, fc, today, { perWeekDays }) {
   const known = hasOwnPace(fc) && fc.velocity > 0;
   const going = !['empty', 'done', 'pause', 'past', 'nodays'].includes(st.is);
   if (going && c && st.need > 0) {
-    const [n, rest] = dayPace(fc.perWritingDay || 0, fc.perWeek, perWeekDays, fr);
-    rows.push(['Ce qu\'il faut', `${lastDays(state, fc) ? cap(n) : `${cap(perWeek(st.need))}, soit ${n}`} ${rest}, pour écrire la dernière page le ${sayDate(fc.writingEnd, today)}${fc.proof > 1 ? ` et garder ${spanWords(fc.proof)} pour relire` : ''}.`]);
+    const [n0, rest0] = dayPace(fc.perWritingDay || 0, fc.perWeek, perWeekDays, fr);
+    const [n, rest] = tenth(fc.perWritingDay) === 0.5 ? [sayPart(0.5), 'par jour d\'écriture'] : [n0, rest0];
+    rows.push(['Ce qu\'il faut', `${lastDays(state, fc) ? cap(n) : `${cap(perWeek(st.need))}, soit environ ${n}`} ${rest}, pour écrire la dernière page le ${sayDate(fc.writingEnd, today)}${fc.proof > 1 ? ` et garder ${spanWords(fc.proof)} pour relire` : ''}.`]);
   }
   if (known) {
     rows.push(['Ce que vous écrivez', st.sure || !state.startDate ? sayPace(state, fc, today)
@@ -178,13 +196,21 @@ export function whyWords(state, fc, today, { perWeekDays }) {
   }
   else if (going) {
     const wait = PACE_DAYS - p.tracked;
-    rows.push(['Ce que vous écrivez', `Votre rythme s'affichera ${!state.trackedSince ? 'après deux semaines de suivi' : wait > 0 ? `dans ${days(wait)}` : 'après quelques pages de plus'}.`]);
+    rows.push(['Ce que vous écrivez', `Votre rythme s'affichera ${!state.trackedSince ? 'après deux semaines de suivi' : wait > 0 ? `dans ${days(wait)}` : p.pages > 0 ? 'après quelques pages de plus' : 'après vos premières pages'}.`]);
   }
-  if (going && c && c.gone > 0) {
-    const had = Math.abs(c.route.gap) >= 0.5 ? ` Vous aviez alors ${roundPages(Math.abs(c.route.gap))} ${c.route.gap > 0 ? 'd\'avance' : 'de retard'}.` : '';
-    rows.push([`Depuis le ${sayDate(c.route.from, today)}`,
-      `${days(c.gone)} d'écriture ${c.gone > 1 ? 'passés' : 'passé'} : ${pagesOf(c.asked)} ${tenth(c.asked) >= 2 ? 'attendues' : 'attendue'}, ${fr(c.wrote)} ${tenth(c.wrote) >= 2 ? 'écrites' : 'écrite'}.${had}`]);
-    notes.push('Une semaine sautée se rattrape : le Journal ne parle de retard qu\'au-delà. Quand la fin approche, il est moins patient.');
+  if (going && c && c.since.gone > 0) {
+    // Écrites et coupées à part : leur différence, seule, ferait des pages négatives. Et un zéro ne se dit pas
+    const { from, gap, gone, asked } = c.since;
+    const wrote = writtenRange(state, from, today);
+    const cut = wrote - sumRange(state.activity, from, today);
+    const said = [[asked, 'attendue'], [wrote, 'écrite'], [cut, 'coupée']].filter(([v]) => tenth(v) > 0)
+      .map(([v, word], i) => `${i ? fr(v) : pagesOf(v)} ${word}${tenth(v) >= 2 ? 's' : ''}`);
+    const had = Math.abs(gap) >= 0.5 ? ` Vous aviez alors ${roundPages(Math.abs(gap))} ${gap > 0 ? 'd\'avance' : 'de retard'}.` : '';
+    // Au retour d'une absence, on ne compte pas ce qui a manqué
+    if (tenth(wrote) > 0 || !comingBack(state, today)) {
+      rows.push([`Depuis le ${sayDate(from, today)}`, `${[`${days(gone)} d'écriture ${gone > 1 ? 'passés' : 'passé'}`, said.join(', ')].filter(Boolean).join(' : ')}.${had}`]);
+      notes.push('Une semaine sautée se rattrape : le Journal ne parle de retard qu\'au-delà. Quand la fin approche, il est moins patient.');
+    }
   } else if (going && c) notes.push(`Le compte part d'aujourd'hui : ${pagesOf(fc.remaining)} à écrire, ${days(fc.writingDaysLeft)} d'écriture d'ici là.`);
   const was = changed(fc, today, { always: true });
   if (was) rows.push(['Ce qui a changé', was]);
@@ -192,9 +218,10 @@ export function whyWords(state, fc, today, { perWeekDays }) {
     const end = roughDate(fc.projectedEnd, today);
     const over = state.deadline ? diffDays(fc.writingEnd, fc.projectedEnd) : 0;
     const after = over > 0 ? `la dernière page viendrait ${roughSpan(over)} après le ${sayDate(fc.writingEnd, today)}` : '';
-    // La réponse dit « dans les temps » et les dernières semaines n'y suffiraient pas : on dit pourquoi les deux sont vrais
+    // La réponse dit « dans les temps » et les dernières semaines n'y suffiraient pas : on dit pourquoi les deux sont vrais. À quelques
+    // jours près, ce n'est que l'arrondi du calcul : qui tient sa part au mot près n'a rien à se reprocher
     if (after && ['ontime', 'ahead'].includes(st.is)) {
-      if (st.sure) notes.push(`Votre calendrier est tenu, mais vos dernières semaines ont été plus légères que ce qu'il faut : à ce rythme, ${after}.`);
+      if (st.sure && over >= 7) notes.push(`Votre calendrier est tenu, mais vos dernières semaines ont été plus légères que ce qu'il faut : à ce rythme, ${after}.`);
     } else if (state.deadline) notes.push(`À ce rythme, ${after || `la dernière page tomberait ${end}`}. C'est un pronostic, pas une promesse.`);
     else notes.push(`Il reste ${pagesOf(fc.remaining)} à écrire : à ce rythme, la dernière tomberait ${end}. C'est un pronostic, pas une promesse.`);
   }

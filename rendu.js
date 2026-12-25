@@ -26,12 +26,14 @@ const sayMargin = n => (n === 0 ? 'le jour même' : n === 1 ? 'la veille' : n ==
 
 /**
  * Ce qu'il faut tenir, ramené à la journée : ['1,4', 'page par jour d\'écriture'], ou ['une demi-page', '2 jours sur 5']
- * quand la part de chaque jour serait trop petite pour vouloir dire quelque chose. À un jour près, « par jour » se dit mieux que
- * « 6 jours sur 7 ». days : jours d'écriture par semaine.
+ * quand la part de chaque jour serait trop petite pour vouloir dire quelque chose ; ou ['une demi-page', 'toutes les 3 semaines'].
+ * À un jour près, « par jour » se dit mieux que « 6 jours sur 7 ». days : jours d'écriture par semaine.
  */
 export function dayPace(perDay, perWeek, days, fmt1) {
   if (perDay >= 0.45) return [fmt1(perDay), `${Math.round(perDay * 10) / 10 >= 2 ? 'pages' : 'page'} par jour d'écriture`];
   const times = Math.max(1, Math.ceil((perWeek || 0) * 2 - 0.05));
+  const weeks = perWeek > 0 ? Math.round(0.5 / perWeek) : 1;
+  if (weeks > 1) return ['une demi-page', `toutes les ${weeks}${NB}semaines`];
   return ['une demi-page', times === 1 ? 'par semaine' : times >= (days > 3 ? days - 1 : days) ? 'par jour d\'écriture' : `${times}${NB}jours sur${NB}${days}`];
 }
 
@@ -57,14 +59,15 @@ export function paceShift(was, now, days, fmt1) {
  * ctx, donné par app.js :
  *   state(), totals()   l'état en cours et ses pages ; words() : les mots du type d'écrit
  *   apply(fields, said, kept)  enregistre ces champs, redessine, et propose d'annuler ; kept : c'est une des options (waysOut)
- *   aim(total)                 vise ce nombre de pages : les parties se partagent la différence
+ *                              Si le compte repart d'aujourd'hui et que cela efface un retard ou une avance, le message le dit
+ *   aim(total)                 vise ce nombre de pages : ce qui reste à écrire se partage la différence
  *   ui                  esc, fmt1, typo, icon, toast, openModal, closeModal
  */
 export function createDue(ctx) {
   const { esc, fmt1, typo, icon, toast, openModal, closeModal } = ctx.ui;
   const $ = id => document.getElementById(id);
   let d = null;              // les réponses en cours
-  let mine = false;          // le temps pour relire a été choisi (réglé avant, ou dans cette fenêtre)
+  let mine = false;          // le temps pour relire vient d'être choisi, dans cette fenêtre
   let month = '';            // mois du calendrier, 'AAAA-MM'
   let one = false;           // le calendrier est ouvert
   let exact = null;          // la date précise, si l'on passe au mois puis qu'on revient
@@ -77,7 +80,7 @@ export function createDue(ctx) {
       deadline: s.deadline, deadlineMonth: s.deadlineMonth, byMonth: !!s.deadline && s.deadlineMonth, marginDays: 0,
       writingDays: [...s.writingDays], pauses: s.pauses.map(p => ({ ...p })), extraDays: [...s.extraDays], sessions: s.sessions.map(x => ({ ...x })),
     };
-    mine = s.marginSet;
+    mine = false;
     exact = d.byMonth ? null : d.deadline;
     d.marginDays = suggested();
     month = monthOf(todayKey());
@@ -88,15 +91,12 @@ export function createDue(ctx) {
   const left = () => (d.deadline ? diffDays(todayKey(), d.deadline) : 0);
   /** Les temps de relecture qui tiennent avant le rendu ; celui qui est déjà choisi en fait partie. */
   const margins = () => [...new Set([...MARGINS, d.marginDays])].filter(m => m === 0 || m < left()).sort((a, b) => a - b);
-  /** Le temps pour relire à proposer : celui que la personne a réglé, sinon le plus proche de celui que le Journal calcule. */
-  function suggested() {
-    const s = ctx.state();
-    const want = proofDays({ ...s, deadline: d.deadline, marginDays: mine ? s.marginDays : null }, todayKey());
-    if (!mine || want === s.marginDays) return want;      // calculé : la valeur exacte, sans l'arrondir aux choix de la liste
-    return MARGINS.filter(m => m === 0 || m < left()).reduce((best, m) => (Math.abs(m - want) < Math.abs(best - want) ? m : best), 0);
-  }
+  /** Le temps pour relire avec cette date : celui que la personne a choisi s'il y tient, sinon celui que le Journal calcule. */
+  const suggested = () => proofDays({ ...ctx.state(), ...given(), ...(mine ? { marginDays: d.marginDays } : {}) }, todayKey());
 
-  const draft = () => ({ ...ctx.state(), ...d, marginSet: true });
+  /** La date, et le jour d'où le temps se compte : une date nouvelle compte d'aujourd'hui, comme elle le fera une fois enregistrée. */
+  const given = () => { const s = ctx.state(); return { deadline: d.deadline, dueFrom: d.deadline === s.deadline ? s.dueFrom : todayKey() }; };
+  const draft = () => ({ ...ctx.state(), ...d, ...given(), marginSet: true });
   const plan = () => duePlan(draft(), ctx.totals(), todayKey());
 
   /* ---------- La fenêtre ---------- */
@@ -210,7 +210,7 @@ export function createDue(ctx) {
   function setDate(k, byMonth) {
     d.deadline = k;
     d.deadlineMonth = byMonth;
-    if (!mine || d.marginDays >= left()) d.marginDays = suggested();
+    d.marginDays = suggested();
     month = monthOf(todayKey());
   }
   const readMonth = () => monthEnd(Number($('dueYear').value), Number($('dueMonth').value));
@@ -277,7 +277,7 @@ export function createDue(ctx) {
     const [n, rest] = p.is === 'ok' ? dayPace(p.perDay, p.perWeek, d.writingDays.length, fmt1) : [];
     closeModal('dueModal');
     ctx.apply({
-      deadline: d.deadline, deadlineMonth: d.deadlineMonth, marginDays: mine ? d.marginDays : s.marginDays, marginSet: mine, dailyGoal: null,
+      deadline: d.deadline, deadlineMonth: d.deadlineMonth, marginDays: mine ? d.marginDays : s.marginDays, marginSet: mine || s.marginSet, dailyGoal: null,
       writingDays: next.writingDays, daysFrom: next.daysFrom, slots: next.slots, sessionTime: next.sessionTime, sessionMinutes: next.sessionMinutes,
       pauses: next.pauses, extraDays: next.extraDays, sessions: next.sessions,
     }, n ? `C'est noté : ${n} ${rest}.` : `${ctx.words().dl.saved}.`, kept);
@@ -299,14 +299,14 @@ export function createDue(ctx) {
     $('waysSub').textContent = typo(!(real > 0) ? '' : sure ? `Vous écrivez ${perWeek(real)} en ce moment.` : `Jusqu'ici, vous écrivez ${perWeek(real)} en moyenne.`);
     fillBlock($('waysList'), [
       ['keep', `Garder ${sayDue(s.deadline, s.deadlineMonth)}`, keep],
-      later && ['later', `Rendre en ${sayDue(later.deadline, true)}`, later],
+      later && ['later', `Finir en ${sayDue(later.deadline, true)}`, later],
       fewer && ['fewer', `Viser ${fmt1(fewer.total)}${NB}pages au lieu de${NB}${fmt1(totals.total)}`, fewer],
     ].filter(Boolean).map(([v, what, w]) => `<button type="button" class="ob-path" data-way="${v}"><b>${esc(typo(what))}</b><span>${esc(typo(perWeek(w.perWeek)))}</span></button>`).join(''));
     openModal('waysModal');
   }
 
   const TAKE = {
-    keep: s => ctx.apply({ dailyGoal: null }, `On garde ${sayDue(s.deadline, s.deadlineMonth)}. Le compte repart d'aujourd'hui.`, true),
+    keep: s => ctx.apply({ dailyGoal: null }, `On garde ${sayDue(s.deadline, s.deadlineMonth)}.`, true),
     // Une date de rendu ne se décide pas toujours seul : elle est proposée, et c'est « Enregistrer » qui la prend
     later: () => {
       take();

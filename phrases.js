@@ -11,6 +11,7 @@
      ecriture   tant qu'il reste des pages à écrire : partout, sauf en relecture
      texte      dès qu'il y a des pages : partout, sauf au départ
      retour     plus une page depuis une semaine    bientot    l'échéance est dans les trois semaines
+     courage    il y a du retard, ou la date est passée : on encourage, on ne plaisante pas
    Une ligne dans la bonne liste, et c'est fait. Dans « tous », rien qui ne parle que d'université.
 
    Ton : pince-sans-rire, tendre, jamais moqueur. On rit avec celles et ceux qui écrivent, pas d'eux.
@@ -135,6 +136,20 @@ export const NOTES = {
       "Vos pages sont toutes là. On les a gardées au chaud.",
       "Dix minutes suffisent pour aujourd'hui. Demain sera déjà plus facile.",
       "Tous les textes longs ont des trous dans leur calendrier. Personne ne les voit à la lecture.",
+    ],
+    courage: [
+      "Un retard ne se rattrape pas d'un coup. On écrit la page suivante.",
+      "Une page aujourd'hui vaut mieux que dix pages promises pour dimanche.",
+      "La partie la plus facile d'abord : elle donne l'élan pour les autres.",
+      "Un passage imparfait se corrige. Il suffit qu'il existe.",
+      "Vingt-cinq minutes, le téléphone dans une autre pièce : c'est déjà une vraie séance.",
+      "Ce qui est écrit est écrit. Personne ne vous reprendra ces pages.",
+      "Un texte plus court et fini vaut mieux qu'un long texte en attente.",
+      "Une date se discute plus souvent qu'on ne le croit. Il suffit parfois de demander.",
+      "Dites à quelqu'un ce que vous écrirez aujourd'hui. À deux, on s'y tient mieux.",
+      "Arrêtez-vous au milieu d'une idée : demain, vous saurez par où commencer.",
+      "Beaucoup de textes rendus à l'heure ont été en retard à un moment.",
+      "Dix lignes comptent. Elles comptent même un peu plus les jours difficiles.",
     ],
     bientot: [
       "La date approche. Elle a toujours fait ça, mais maintenant ça se voit.",
@@ -763,6 +778,8 @@ export const DAY_LINES = {
 /* ============================================================
    LES ÉTAPES CLÉS — un quart, la moitié, trois quarts, la dernière page
 ============================================================ */
+/* Quand il y a du retard, ou que la date est passée : le fait, et rien d'autre. */
+export const PLAIN_MILESTONES = { 25: "Un quart est écrit.", 50: "La moitié est écrite.", 75: "Les trois quarts sont écrits." };
 export const MILESTONES = {
   these: {
     25: "Premier quart rédigé. Le jury prend note.",

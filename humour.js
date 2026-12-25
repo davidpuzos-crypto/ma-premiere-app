@@ -2,23 +2,24 @@
    HUMOUR — quelle phrase, pour qui, et quel jour.
    Les textes sont dans phrases.js, rangés par type d'écrit et par étape ; ce module choisit.
 
-   Trois règles :
+   Quatre règles :
    · on ne parle de soutenance qu'à qui en aura une : chaque type d'écrit a ses phrases ;
    · on ne dit pas la même chose à la première page et à la dernière : chaque étape a les siennes ;
-   · une phrase ne revient qu'une fois les autres passées (voir deck).
+   · une phrase ne revient qu'une fois les autres passées (voir deck) ;
+   · pas de plaisanterie à côté d'un retard, d'une date passée, ni au retour d'une absence : on encourage, ou l'on se tait.
 
    Ce qui se partage est le même pour toutes les personnes qui écrivent la même chose et en sont
    au même point : la note du jour, la grille de bingo de la semaine.
    Module pur : aucun accès à la page.
 ============================================================ */
 import { workOf } from './work.js';
-import { NOTES, CAPTIONS, DAY_LINES, MILESTONES, STREAKS, GHOSTS, BINGO, GRADE_STEPS, GRADES, IDEAS, PSEUDONYMS, RANKS } from './phrases.js';
+import { NOTES, CAPTIONS, DAY_LINES, MILESTONES, PLAIN_MILESTONES, STREAKS, GHOSTS, BINGO, GRADE_STEPS, GRADES, IDEAS, PSEUDONYMS, RANKS } from './phrases.js';
 
 /* ============================================================
    À QUI L'ON PARLE, ET OÙ CETTE PERSONNE EN EST
 ============================================================ */
 let work = 'these';
-let moment = { stage: 'depart', back: false, soon: false };
+let moment = { stage: 'depart', back: false, soon: false, hard: false };
 
 export function setWorkType(t) { work = workOf(t); }
 
@@ -31,9 +32,9 @@ export function stageOf(written, total) {
   const part = written / total;
   return part >= 0.75 ? 'fin' : part >= 0.25 ? 'milieu' : 'debut';
 }
-/** back : plus une page depuis une semaine ; soon : l'échéance est dans les trois semaines. */
-export function setMoment({ stage = 'depart', back = false, soon = false } = {}) {
-  moment = { stage: STAGES.includes(stage) ? stage : 'depart', back: !!back, soon: !!soon };
+/** back : plus une page depuis une semaine ; soon : l'échéance est dans les trois semaines ; hard : il y a du retard, ou la date est passée. */
+export function setMoment({ stage = 'depart', back = false, soon = false, hard = false } = {}) {
+  moment = { stage: STAGES.includes(stage) ? stage : 'depart', back: !!back, soon: !!soon, hard: !!hard };
 }
 export const stageNow = () => moment.stage;
 
@@ -93,21 +94,22 @@ const turnCaption = browser();
 /* ============================================================
    LA NOTE DE BAS DE PAGE
 ============================================================ */
-/** Les notes d'un moment : { now } celles de l'étape (ou du retour), { always } les autres qui conviennent. */
-export function notesFor({ type = work, stage = moment.stage, back = moment.back, soon = moment.soon } = {}) {
+/** Les notes d'un moment : { now } celles de l'étape (ou du retour, ou celles qui encouragent), { always } les autres qui conviennent, s'il y en a. */
+export function notesFor({ type = work, stage = moment.stage, back = moment.back, soon = moment.soon, hard = moment.hard } = {}) {
+  if (back || hard) return { now: from(NOTES, type, back ? 'retour' : 'courage'), always: [] };
   return {
-    now: back ? from(NOTES, type, 'retour') : from(NOTES, type, stage, ...(soon && stage !== 'relecture' ? ['bientot'] : [])),
+    now: from(NOTES, type, stage, ...(soon && stage !== 'relecture' ? ['bientot'] : [])),
     always: from(NOTES, type, ...lasting(stage)),
   };
 }
 /** Ce dont dépend la note du jour, en un mot : s'il change, elle change. */
-export const noteKey = () => ['note', work, moment.back ? 'retour' : moment.stage, moment.soon ? 'bientot' : ''].join('-');
+export const noteKey = () => ['note', work, moment.back ? 'retour' : moment.hard ? 'courage' : moment.stage, moment.soon ? 'bientot' : ''].join('-');
 
-/** La note du jour : une phrase de l'étape un jour sur deux ; après une absence, une phrase de retour. */
+/** La note du jour : une phrase de l'étape un jour sur deux ; après une absence, une phrase de retour ; en retard, de quoi reprendre courage. */
 export function footnoteOfDay(day) {
   const { now, always } = notesFor();
   const n = dayNumber(day);
-  if (moment.back) return typo(at(deck(now, noteKey()), n));
+  if (!always.length) return typo(at(deck(now, noteKey()), n));
   return typo(n % 2 ? at(deck(now, noteKey()), (n - 1) / 2) : at(deck(always, `note-${work}-${always.length}`), n / 2));
 }
 
@@ -149,29 +151,32 @@ const THE = { these: 'La thèse', memoire: 'Le mémoire', rapport: 'Le rapport',
 
 const ofDay = (list, day) => typo(at(list, dayNumber(day)));
 
+/** Le moment ne se prête pas à la plaisanterie : du retard, une date passée, le retour d'une absence. */
+const quiet = () => moment.hard || moment.back;
 /** L'objectif du jour est atteint. */
-export const reachedLine = day => `Objectif du jour atteint. ${dayLine('reached', day)}`;
+export const reachedLine = day => ['Objectif du jour atteint.', dayLine('reached', day)].filter(Boolean).join(' ');
 /** Les toutes premières pages. */
 export const firstLine = pages => (pages < 2 ? 'Première page écrite. C\'était la plus dure.' : 'Premières pages écrites. Les plus dures sont derrière vous.');
 
 /**
  * La petite phrase sous le bouton du jour. mood (reponse.js, todayWords) : 'reached' | 'relecture' | 'rest' | 'depart' ;
- * '' le reste du temps : la phrase du jour a tout dit. Jamais de trait d'esprit à côté d'un retard, ni au retour d'une absence.
+ * '' le reste du temps : la phrase du jour a tout dit. Jamais de trait d'esprit à côté d'un retard, ni au retour d'une absence (quiet).
  */
 export function dayLine(mood, day) {
+  if (quiet()) return '';
   const pool = [DAY_LINES.tous, DAY_LINES[work]].map(book => book[mood] || [])
     .flatMap(lines => (Array.isArray(lines) ? lines : pick(lines, ['toujours', moment.stage])));
   return pool.length ? ofDay(pool, day).replace('{The}', THE[work]) : '';
 }
 
-/** La phrase d'un palier (25, 50, 75, 100 %), avec les mots du type d'écrit. */
-export const milestoneLine = ms => typo(MILESTONES[work][ms]);
+/** La phrase d'un palier (25, 50, 75, 100 %), avec les mots du type d'écrit ; dite simplement quand le moment est difficile. */
+export const milestoneLine = ms => (quiet() && PLAIN_MILESTONES[ms]) || typo(MILESTONES[work][ms]);
 
 /** Les jours d'écriture de suite. */
-export const streakLine = n => typo((STREAKS[work] || {})[n] || STREAKS.tous[n] || `${n} jours de suite. On s'incline.`);
+export const streakLine = n => (quiet() ? `${n} jours de suite.` : typo((STREAKS[work] || {})[n] || STREAKS.tous[n] || `${n} jours de suite. On s'incline.`));
 
-/** L'attente, quand un chapitre est depuis longtemps chez la personne qui le relit. */
-export const ghostLines = () => GHOSTS.tous.concat(GHOSTS[work] || []).map(typo);
+/** L'attente, quand un chapitre est depuis longtemps chez la personne qui le relit ; aucune quand le moment est difficile. */
+export const ghostLines = () => (quiet() ? [] : GHOSTS.tous.concat(GHOSTS[work] || []).map(typo));
 
 /** Dans le champ vide de la promo : de quoi lancer la conversation, selon l'étape. Une autre idée chaque jour. */
 export const postIdea = day => typo(at(IDEAS[moment.stage], dayNumber(day)));

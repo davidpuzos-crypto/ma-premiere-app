@@ -219,6 +219,10 @@ export function setTarget(chapters, id, n) {
   return done();
 }
 
+/** Le plus petit nombre de pages auquel fitTotal peut ramener le plan : aucune partie ne descend sous ce qui y est écrit. */
+export const leastTotal = chapters => chapters.flatMap(ch => (ch.subsections.length ? ch.subsections : [ch]))
+  .reduce((s, x) => { const n = Math.round(x.targetPages || 0); return s + Math.min(n, Math.max(1, Math.ceil(tenth(x.writtenPages)))); }, 0);
+
 /**
  * Ramène le plan à un nombre de pages. Ce qui reste à écrire se partage la différence, chaque partie selon ce qu'il lui
  * reste : aucune ne descend sous ce qui y est écrit, et celles qui sont finies ne bougent pas. hold : les parties dont on

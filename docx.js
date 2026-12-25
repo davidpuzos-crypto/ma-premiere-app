@@ -98,8 +98,9 @@ export async function analyzePdf(source, opts = {}) {
   let r;
   try { r = await readPdfDocument(source, { planTitles: opts.planTitles, onProgress: opts.onProgress, lib: opts.pdfLib }); }
   catch (e) { throw new DocxError(e && e.code ? e.code : 'pdf-broken'); }
-  // Les mots d'une partie comprennent ici ceux de son titre. Au-delà d'une page sans texte, il y a autre chose (des images)
-  const res = finish('pdf', r.segments.map(s => ({ ...s, bodyWords: Math.max(0, s.words - countWords(s.title)), fig: s.pages > 1.1 })), r.frontWords, null, DEFAULT_WPP,
+  // Les mots d'une partie comprennent ici ceux de son titre. Au-delà d'une page sans texte, il y a autre chose (des images) ;
+  // en deçà, pdfread.js a regardé si la page en porte une
+  const res = finish('pdf', r.segments.map(s => ({ ...s, bodyWords: Math.max(0, s.words - countWords(s.title)), fig: !!s.fig || s.pages > 1.1 })), r.frontWords, null, DEFAULT_WPP,
     { total: r.totalPages, front: r.frontPages, pages: r.segments.map(s => s.pages), source: 'pdf', layout: null, gen: 'pdf' }, r.frontChars,
     printsOf(r.segments, r.frontT));
   res.headingSource = r.headingSource;   // 'outline' (signets), 'tags' (titres balisés), 'layout' (mise en forme), 'plan', ''
@@ -489,6 +490,7 @@ function styleLevel(styles, id, depth = 0) {
    Mise en page : ce que pages.js doit savoir de chaque paragraphe
 ------------------------------------------------------------ */
 const EMU = 12700; // unités de dessin par point
+const PICTURE = 142; // cinq centimètres, en points : en deçà, dans un sens ou dans l'autre, c'est un ornement
 
 /** Propriétés héritées d'un style : défauts du document, puis la chaîne « basé sur », du plus général au plus précis. */
 function styleProps(L, key, tableKey) {
@@ -949,6 +951,9 @@ export function analyzeDocx({ docXml, stylesXml, appXml, footXml, endXml, themeX
   }
   const pr = printer();
   const drawn = p => ['drawing', 'pict', 'object'].some(n => p.getElementsByTagNameNS(W_NS, n).length > 0);
+  // Ancrée dans le titre lui-même, une image se reconnaît à sa taille : un filet, un bandeau ou un logo n'en fait pas une page écrite
+  const pictured = p => [...p.getElementsByTagNameNS(W_NS, 'drawing')].some(d => [...d.getElementsByTagName('*')].some(x => x.localName === 'extent'
+    && Math.min(parseFloat(x.getAttribute('cx')) || 0, parseFloat(x.getAttribute('cy')) || 0) >= PICTURE * EMU));
   for (const r of recs) {
     const s = segments[segments.length - 1];
     if (s && !s.fig && s.bodyWords <= BARE_WORDS && !(r.level > 0 && r.text) && (r.table || drawn(r.el))) s.fig = true;
@@ -957,6 +962,7 @@ export function analyzeDocx({ docXml, stylesXml, appXml, footXml, endXml, themeX
       const before = segments.length;
       pushHeading(segments, r.level, r.text, r.words + r.notes);
       if (segments.length > before) r.block.hd = before;
+      if (r.el && pictured(r.el)) segments[segments.length - 1].fig = true;
     } else {
       add(r.words + r.notes);
       if (r.words > 12) { const k = `${r.block.lr}|${r.block.lv}`; L.spacing.set(k, (L.spacing.get(k) || 0) + r.words); }
