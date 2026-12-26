@@ -822,7 +822,7 @@ const fromApp = (around, ...names) => {
       c: { title: 'Bilan', o: 3, targetPages: 2, auto: true }, z: { title: 'Ancienne', o: 4, targetPages: 2, gone: { by: 'lea', d: T }, into: 'a' },
     },
     t: { t1: { n: 'Dépôt', o: 1, who: { lea: true }, d: '2027-01-30' }, t2: { n: 'Bibliographie', o: 2, ok: T } }, days: { [T]: { a: 1.5 } }, docFiles: { [doc]: file }, docIgnore: ['Annexe'],
-    w: { on: true, asked: true, layout: { font: 'serif', size: 12 }, cite: { style: 'apa' }, cover: { on: true, line: 'M2' }, own: { b: true }, off: { b1: 1.5 }, moves: [{ id: 'b1', from: 'a' }] },
+    w: { on: true, asked: true, layout: { font: 'serif', size: 12 }, cite: { style: 'apa' }, cover: { on: true, line: 'M2' }, own: { b: true }, off: { b1: 1.5 }, moves: { b1: { id: 'b1', from: 'a', o: 0 } } },
   });
   const seen = { chapters: [], writer: {}, ...G.fromShared(clone(full), { chapters: [], writer: {}, group: { id: 'gabcdefghij012345678' } }, 'lea') };
   const held = x => G.toShared(x, 'lea', full, T), none = G.cleanShared({});

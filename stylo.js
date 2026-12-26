@@ -106,7 +106,7 @@ export function createPens({ net, me, dev, now = () => Date.now(), changed = () 
     me, dev, start, stop: halt, take, drop, mine, holder, held, send,
     /** La ligne d'un texte, ou null. */
     row: ch => list.get(ch) || null,
-    rows: () => [...list].map(([ch, p]) => ({ ch, ...p })),
+    rows: () => [...list].map(([ch, p]) => ({ ch, ...p, until: p.got + LIFE })),      // until : au-delà, sa place est libre
     /** Le registre a été lu, ou il ne répond pas (attente bornée). */
     ready: (ms = 4000) => (known ? Promise.resolve(true) : new Promise(done => { waiting.push(() => done(known)); later(() => done(known), ms); })),
     forget: ch => { list.delete(ch); return net.forget(ch).catch(() => {}); },

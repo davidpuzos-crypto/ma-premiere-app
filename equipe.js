@@ -28,7 +28,9 @@ const TROUBLE = {
   taken: 'Ce prénom vient d\'être pris par un autre compte. Choisissez-en un autre, ou demandez au groupe de libérer la place.',
   name: 'Votre prénom est ce que le groupe verra.',
   twin: 'Ce prénom est déjà dans le groupe. Si vous êtes une autre personne, ajoutez une lettre\u00A0: Hugo M.',
+  unsent: 'Ce que vous avez écrit n\'est pas encore arrivé dans le groupe. Attendez un instant, puis réessayez.',
 };
+const unsent = () => Object.assign(new Error('Des textes attendent'), { why: 'unsent' });
 const OLD = 30;                  // un brouillon, une invitation reçue : gardés trente jours sur l'appareil
 const sayTrouble = e => TROUBLE[e && e.why] || 'Cela n\'a pas marché. Réessayez dans un instant.';
 
@@ -49,6 +51,7 @@ const sayTrouble = e => TROUBLE[e && e.why] || 'Cela n\'a pas marché. Réessaye
  *   room(état)                  le compte a-t-il la place d'en garder une copie ?
  *   wrote(état)                 ce groupe a-t-il écrit ses textes dans le Journal ? copy(état, sûr) : la copie pour moi, avec eux (sûr : les tout derniers mots, ou une erreur)
  *   texts(état, parties, sûr)   l'inverse : les textes d'un projet à soi pour un groupe qui en naît, ou null s'il n'y en a pas ; give(id, place, textes) les lui donne
+ *   sent(id)                    ce que j'y ai écrit est-il arrivé dans le groupe ? (promesse) : ce qui attendait part d'abord
  *   store(état)                 en fait un projet à soi, rangé dans le compte avec ses textes ; renvoie son identifiant, ou '' si le compte est plein
  *   forget(id)                  retire de cet appareil la copie des textes de ce groupe
  *   open(id), settle()          ouvrir un projet (promesse) ; enregistrer ce qui attend
@@ -66,6 +69,7 @@ export function createEquipe(ctx) {
   const box = $('eqModal');
   let page = null;               // l'écran affiché
   let leaving = '';              // le groupe que l'on quitte d'ici : on ne s'annonce pas son propre départ
+  const asking = new Set();      // des groupes qu'on ne lit plus, et dont on demande quoi faire de la copie : leurs textes restent sur l'appareil
 
   const isOpen = () => !box.classList.contains('hidden');
   function draw() {
@@ -600,6 +604,7 @@ export function createEquipe(ctx) {
     const { code, me } = s.group;
     if (ctx.current() === id) ctx.settle();
     const inv = await wait(b, async () => {
+      if (!(await ctx.sent(id))) throw unsent();
       leaving = id;
       await commun.leave(id, me, true);
       ctx.forget(id);
@@ -1095,6 +1100,8 @@ export function createEquipe(ctx) {
         if (open) ctx.settle();
         // La copie d'abord : une fois parti·e, les textes du groupe ne se lisent plus
         const done = await wait(b, async () => {
+          // Et avant elle, ce que j'ai écrit et qui attend encore : ensuite, le groupe n'en voudrait plus. S'il ne part pas, il faut au moins la copie
+          if (!last && !(await ctx.sent(id)) && !keep) throw unsent();
           if (keep && !at) at = await ctx.store(await ctx.copy(ctx.stateOf(id), true));
           leaving = id;
           return commun.leave(id, partage.me(id));
@@ -1118,6 +1125,7 @@ export function createEquipe(ctx) {
     const free = 'Pour y revenir, rouvrez le lien du groupe.';
     if (!flat) { partage.end(id, why); toast(why === 'removed' ? `Votre place dans un groupe a été libérée. ${free}` : TROUBLE.gone, 'warn', { duration: 9000 }); return; }
     const s = ctx.read(flat);
+    asking.add(id);
     const removed = why === 'removed';
     let kept = false;
     /** La copie va dans mes projets, et s'ouvre quand il n'y a rien d'autre à l'écran. Le compte est plein : le message reste là, le temps de faire de la place. */
@@ -1177,6 +1185,6 @@ export function createEquipe(ctx) {
 
   return {
     part: id => show(part(id)), said, take, split: () => show(dividing()), tell: () => show(tell()), team: () => show(team()), day: k => show(day(k)),
-    quit, lost, refused, idle, render, back, create, code: () => show(askCode()), invite: id => show(invite(id)), arrive, openPending, pending: () => !!pending(), showGuest, ready: () => partage.ready(),
+    quit, lost, refused, idle, render, back, create, code: () => show(askCode()), invite: id => show(invite(id)), arrive, openPending, pending: () => !!pending(), showGuest, ready: () => partage.ready(), asking: id => asking.has(id),
   };
 }

@@ -64,9 +64,28 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   assert.deepEqual(back.chapters.map(c => [c.id, c.title, c.subsections.map(x => [x.id, x.writtenPages, x.who])]), [['a', 'Introduction', []], ['b', 'Enquête', [['b1', 1.5, undefined], ['b2', 0, ['hugo', 'lea']]]], ['c', 'Conclusion', []]]);
   assert.deepEqual(G.changes(shared, G.toShared({ ...s, ...back }, 'lea', shared)), [], 'relire son propre plan n\'envoie rien');
   assert.equal(total({ chapters: back.chapters }), 1.5);
-  const { moves, ...w } = shared.w;
-  assert.deepEqual(moves, []);
-  assert.ok(!JSON.stringify({ ...shared, w }).includes('['), 'aucune liste dans le document (sauf les passages en route) : tout y est en tables, qui se fondent');
+  assert.ok(!JSON.stringify(shared).includes('['), 'aucune liste dans le document : tout y est en tables, qui se fondent');
+}
+// Deux sous-parties changent de chapitre au même moment : le texte des deux suivra (writer.moves)
+{
+  const start = [ch('a', 'Méthode', 6, 0, [['s1', 'Entretiens', 3], ['s2', 'Chiffres', 3], ['s3', 'Limites', 2]]), ch('b', 'Résultats', 4, 0, [['b1', 'Portraits', 2]]), ch('c', 'Discussion', 4, 0, [['c1', 'Débat', 2]])];
+  const go = (id, to) => d => { const r = Plan.placeSub(d.state.chapters, id, to, 0); assert.ok(r.ok); d.state.writer = { ...d.state.writer, moves: Plan.follow(d.state.writer.moves, r.moves, r.pass) }; };
+  const { A, B, server } = together(start, go('s1', 'b'), go('s2', 'c'), { writer: { on: true, asked: true } });
+  const waits = d => d.state.writer.moves.map(m => `${m.id}<${m.from}`).sort();
+  assert.deepEqual([waits(A), waits(B)], [['s1<a', 's2<a'], ['s1<a', 's2<a']]);
+  assert.deepEqual(A.state.chapters.map(c => c.subsections.map(x => x.id)), [['s3'], ['s1', 'b1'], ['s2', 'c1']]);
+  // L'un arrive à sa place pendant qu'un troisième part : aucun des deux gestes ne défait l'autre, et l'ordre reste celui des gestes
+  A.state.writer.moves = A.state.writer.moves.filter(m => m.id !== 's1');
+  go('s3', 'b')(B);
+  let last = server;
+  for (const ops of [A.ops(), B.ops()]) last = G.applied(last, ops);
+  A.get(last); B.get(last);
+  assert.deepEqual([waits(A), waits(B)], [['s2<a', 's3<a'], ['s2<a', 's3<a']]);
+  assert.deepEqual([A.ops(), B.ops()], [[], []]);
+  // Un passage peut attendre deux fois : à sa place, et dans une ancienne copie (as)
+  A.state.writer.moves = [{ id: 's1', from: 'a', as: 's2' }, ...A.state.writer.moves, { id: 's1', from: 'c' }];
+  last = G.applied(last, A.ops()); B.get(last);
+  assert.deepEqual(B.state.writer.moves, A.state.writer.moves);
 }
 // Déplacer un chapitre n'envoie que lui
 {

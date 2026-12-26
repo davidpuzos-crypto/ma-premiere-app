@@ -253,6 +253,22 @@ function cleanDays(raw) {
 
 /** Les textes écrits ici sont au groupe : quels chapitres se comptent d'après leur texte (own), les pages écrites ailleurs (off), et leur mise en page. */
 const WRITER = ['layout', 'cite', 'cover', 'on', 'asked', 'own', 'off', 'moves'];
+/**
+ * Les passages qui n'ont pas encore rejoint leur place (writer.moves, voir plan.js) sont une liste à l'écran. Dans le groupe, chacun a sa case
+ * et son rang (o) : deux passages déplacés au même moment par deux personnes y sont tous les deux. had : les cases d'avant, qui gardent leur rang.
+ */
+const moveKey = m => (m.as ? `${m.id}-as` : m.id);
+function movesOut(list, had = {}) {
+  let [last, before] = [-1, ''];
+  return Object.fromEntries((Array.isArray(list) ? list : []).filter(m => isObj(m) && typeof m.id === 'string').slice(0, 400).map(m => {
+    const k = moveKey(m);
+    const o = had[k] ? had[k].o : -1;
+    last = o > last || (o === last && k > before) ? o : last + 1;        // le même rang pour deux, posés au même moment : leur nom les départage (movesIn)
+    before = k;
+    return [k, { ...m, o: last }];
+  }));
+}
+const movesIn = table => Object.entries(table).sort(([a, x], [b, y]) => x.o - y.o || (a < b ? -1 : 1)).map(([, { o, ...m }]) => m);      // eslint-disable-line no-unused-vars
 const cleanWriter = raw => {
   const w = isObj(raw) ? raw : {};
   return {
@@ -260,7 +276,7 @@ const cleanWriter = raw => {
     on: typeof w.on === 'boolean' ? w.on : null, asked: w.asked === true,
     own: cleanTable(w.own, x => (typeof x === 'boolean' ? x : null), 400, okId),
     off: cleanTable(w.off, x => (tenth(x) > 0 ? tenth(x) : null), 400, okId),
-    moves: Array.isArray(w.moves) ? w.moves.slice(0, 400) : [],
+    moves: cleanTable(w.moves, x => (isObj(x) && typeof x.id === 'string' ? { ...x, o: Number(x.o) || 0 } : null), 400, okId),
   };
 };
 
@@ -429,7 +445,7 @@ export function toShared(state, me, was = null, day = '') {
   const w = state.writer || {};
   return cleanShared({
     ...state, days: daysOf(state), m: g.m, t: g.t, meet: g.meet, p: partsOf(state.chapters, was ? was.p : {}, me, day),
-    w: Object.fromEntries(WRITER.map(k => [k, w[k]])),
+    w: { ...Object.fromEntries(WRITER.map(k => [k, w[k]])), moves: movesOut(w.moves, was ? was.w.moves : {}) },
   });
 }
 /** Les pages de chaque jour, partie par partie. C'est le calendrier (activity) qui a raison : ce qu'il compte sans qu'on sache où est « _ ». */
@@ -453,7 +469,7 @@ export function fromShared(shared, state, me) {
   return {
     ...head, activity, docIgnore: Object.keys(docIgnore),
     chapters: chaptersOf(p, Object.fromEntries((state.chapters || []).map(c => [c.id, c.expanded]))),
-    writer: { ...(state.writer || {}), ...w },
+    writer: { ...(state.writer || {}), ...w, moves: movesIn(w.moves) },
     group: { ...(state.group || {}), me, m, days, t, meet },
   };
 }
@@ -475,7 +491,7 @@ const FORM = { of: {
   t: { each: { whole: true, of: { ...all(['n', 'o', 'd', 'ok'], SET), who: { each: SET } } } },
   docFiles: { each: SET },
   docIgnore: { each: SET },
-  w: { of: { ...all(['layout', 'cite', 'cover', 'on', 'asked', 'moves'], SET), own: { each: SET }, off: { each: SUM } } },
+  w: { of: { ...all(['layout', 'cite', 'cover', 'on', 'asked'], SET), own: { each: SET }, off: { each: SUM }, moves: { each: SET } } },
 } };
 const under = (form, k) => form.each || form.of[k];
 const names = (form, ...list) => [...new Set(list.flatMap(o => Object.keys(o || {})))].filter(k => under(form, k));

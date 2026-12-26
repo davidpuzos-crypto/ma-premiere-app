@@ -30,8 +30,10 @@
    personne écrit à la fois dans un texte, et il part d'un seul tenant : seulement si celui du groupe est encore celui d'où
    l'on est parti. Un numéro suffit alors, have, et le texte d'où l'on est parti, ref, gardé tant que le nôtre attend. Les
    appareils de qui ne fait que lire n'ont ni copie ni conflit ; ce qui s'est écrit sans connexion se fond, au retour, dans
-   ce que les autres ont fait entre-temps. La liste des versions a sa vie à elle (vp : celles qu'on a ajoutées ou retirées
-   ici) : elle se complète sans toucher au texte que quelqu'un d'autre écrit, et chaque version dit de qui elle est (u).
+   ce que les autres ont fait entre-temps. Un envoi dont la réponse s'est perdue est peut-être arrivé : went le retient, et la
+   lignée du texte du groupe (was) dit s'il y est ; ce qu'il a apporté ne compte alors pas une seconde fois. La liste des
+   versions a sa vie à elle (vp : celles qu'on a ajoutées ou retirées ici) : elle se complète sans toucher au texte que
+   quelqu'un d'autre écrit, et chaque version dit de qui elle est (u).
 
    Les images ne sont pas ici : le texte n'en porte que l'identifiant (voir images.js).
 
@@ -54,20 +56,24 @@ const formatOf = body => (NEW4.test(body) ? 4 : NEW3.test(body) ? 3 : body.inclu
 /** Un texte a quelque chose à garder : des mots, ou au moins une image. */
 const filled = rec => !!rec && (rec.w > 0 || imagesOf(rec.doc).length > 0);
 const MAX_BODY = 900000;          // en octets : un document Firestore tient 1 Mio ; au-delà, le texte reste sur l'appareil
+const MAX_OPEN = 8e6;             // … et une fois ouvert : dix fois le plus long chapitre qui y tienne
+const MAX_BLOCKS = 20000;         // à plusieurs, un texte qui en a plus n'en est pas un : mille pages dans une partie
 export const MAX_VERSIONS = 30;
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
+/** Un texte que la rencontre de deux autres a mis de côté : ce qui n'a pas pu entrer dans le texte en cours n'existe plus que là. Deux semaines pour s'en apercevoir. */
+const aside = (v, now) => v.k === 'other' && now - v.t < 14 * DAY;
 
 /**
  * Les versions à retirer pour que l'historique reste lisible et léger : tout sur deux heures, une par heure sur la
  * journée, une par jour sur deux semaines, une par semaine ensuite. Dans chaque tranche, une version gardée avec le
  * bouton « Enregistrer » passe avant une version automatique. Les versions nommées restent. Celles prises avant un passage
  * retiré, ou avant un changement du plan, ont leurs propres tranches pendant deux semaines : elles seules contiennent
- * encore ce passage, ou ce texte tel qu'il était.
+ * encore ce passage, ou ce texte tel qu'il était. Les textes mis de côté (aside) restent tous, et ne prennent la place d'aucune autre.
  */
 export function thinVersions(list, now = Date.now(), cap = MAX_VERSIONS) {
   const drop = new Set();
-  const auto = list.filter(v => v.k !== 'named').sort((a, b) => (b.k === 'save') - (a.k === 'save') || b.t - a.t);
+  const auto = list.filter(v => v.k !== 'named' && !aside(v, now)).sort((a, b) => (b.k === 'save') - (a.k === 'save') || b.t - a.t);
   const seen = new Set();
   for (const v of auto) {
     const age = now - v.t;
@@ -77,18 +83,21 @@ export function thinVersions(list, now = Date.now(), cap = MAX_VERSIONS) {
     if (seen.has(slot)) drop.add(v.id); else seen.add(slot);
   }
   // Plafond : les plus anciennes versions automatiques partent d'abord, puis les enregistrements, puis les plus anciennes tout court
-  const left = list.filter(v => !drop.has(v.id)).sort((a, b) => a.t - b.t);
+  const left = list.filter(v => !drop.has(v.id) && !aside(v, now)).sort((a, b) => a.t - b.t);
   let over = left.length - cap;
   for (const spare of [v => v.k !== 'named' && v.k !== 'save', v => v.k !== 'named', () => true]) {
     for (const v of left) { if (over <= 0) break; if (!drop.has(v.id) && spare(v)) { drop.add(v.id); over--; } }
   }
+  for (const v of list.filter(x => aside(x, now)).sort((a, b) => b.t - a.t).slice(cap)) drop.add(v.id);
   return [...drop];
 }
 
 const cleanVers = list => (Array.isArray(list) ? list : [])
-  .filter(v => v && typeof v.id === 'string' && /^[a-z0-9]{6,24}$/.test(v.id) && Number.isFinite(v.t))
+  .filter(v => v && typeof v.id === 'string' && /^[a-z0-9]{6,24}$/.test(v.id) && v.t > 0 && v.t < 4e12)
   .map(v => ({ id: v.id, t: v.t, w: Math.max(0, Math.round(Number(v.w) || 0)), n: typeof v.n === 'string' ? v.n.slice(0, 80) : '', k: ['named', 'save', 'auto', 'open', 'cut', 'plan', 'replace', 'restore', 'import', 'other'].includes(v.k) ? v.k : 'auto', ...(typeof v.u === 'string' && /^[a-z][a-z0-9]{1,23}$/.test(v.u) ? { u: v.u } : {}) }))
   .slice(0, 200);
+/** Celles qui partent avec le texte : autant qu'un historique éclairci peut en garder. */
+const listOut = list => cleanVers(list).slice(0, 2 * MAX_VERSIONS);
 /** La liste du groupe, avec ce qu'on y a changé ici et qui n'est pas encore parti (vp : version → gardée, ou retirée). */
 const withMine = (theirs, { vers, vp } = {}) => {
   const out = new Map(cleanVers(theirs).map(v => [v.id, v]));
@@ -143,6 +152,8 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
   let unwatch = null;
   let watched = null;                   // le chapitre ouvert : { ch, cb }
   let told = null;                      // à prévenir quand deux versions ne savent pas la même chose des passages déplacés (onMerge)
+  let clashed = null;                   // … et quand, à plusieurs, un texte vient d'être mis de côté (onClash)
+  const readAt = new Map();             // à plusieurs : quand chaque texte a été relu dans le groupe pour la dernière fois (behind)
   let chain = Promise.resolve();        // les reprises depuis le compte se suivent, jamais deux à la fois
   const serial = fn => { const p = chain.then(fn, fn); chain = p.catch(() => {}); return p; };
 
@@ -172,7 +183,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
     if (!d || Number(d.v) > FORMAT) return null;
     if (typeof d.body === 'string') return d.body;
     if (!d.z || typeof d.z.toUint8Array !== 'function' || !canInflate()) return null;
-    try { return new TextDecoder().decode(await inflateRaw(d.z.toUint8Array())); } catch { return null; }
+    try { return new TextDecoder().decode(await inflateRaw(d.z.toUint8Array(), MAX_OPEN)); } catch { return null; }
   }
 
   /* ---------- sur l'appareil ---------- */
@@ -469,7 +480,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
     const ids = list => cleanVers(list).map(v => v.id + v.n).join(' ');
     const sentAt = rec.at;
     const sentVers = ids(rec.vers);
-    const sent = fs.setDoc(cloudDoc(ch), { v: formatOf(body), ...packed, w: rec.w, c: rec.c, at: rec.at, rev: rec.rev, dev, title: rec.title || '', ...(Object.keys(rec.mv || {}).length ? { mv: rec.mv } : {}), vers: cleanVers(rec.vers).slice(0, MAX_VERSIONS), was: rec.line || '' }).then(async () => {
+    const sent = fs.setDoc(cloudDoc(ch), { v: formatOf(body), ...packed, w: rec.w, c: rec.c, at: rec.at, rev: rec.rev, dev, title: rec.title || '', ...(Object.keys(rec.mv || {}).length ? { mv: rec.mv } : {}), vers: listOut(rec.vers), was: rec.line || '' }).then(async () => {
       // Ce qui a changé pendant l'envoi (texte ou versions) reste à envoyer
       await change(ch, cur => (cur ? { ...cur, dirty: cur.at === sentAt ? false : cur.dirty, vd: ids(cur.vers) === sentVers ? false : cur.vd } : null));
       return 'saved';
@@ -495,16 +506,19 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
       const packed = rec.dirty ? await pack(body) : {};
       if (!packed) return { state: 'too-big' };
       if (off) { tell('offline'); return { state: 'offline' }; }
+      // Ce qui part se retient d'abord : si la réponse se perd, la page fermée ou non, on saura reconnaître ce texte dans celui du groupe (mergeShared)
+      if (rec.dirty) await change(ch, cur => (cur ? { ...cur, went: [...(cur.went || []).filter(x => x.at !== rec.at).slice(-3), { at: rec.at, content: rec.doc.content }] } : null));
       let there = null;
       let out;
       try {
         out = await pens.send(ch, d => {
           there = d;
-          const vers = withMine(d && d.vers, rec).slice(0, MAX_VERSIONS);
+          const vers = listOut(withMine(d && d.vers, rec));
           if (!rec.dirty) return d ? { vers } : null;
           if (d && d.rev !== rec.have) return 'behind';
           // Un texte neuf prend un numéro d'après l'heure : s'il en a remplacé un, effacé entre-temps, il passe devant lui partout
-          return { v: formatOf(body), ...packed, w: rec.w, c: rec.c, at: rec.at, rev: d ? d.rev + 1 : Math.floor(now() / 1000), by: pens.me, dev, title: rec.title || '', ...(Object.keys(rec.mv || {}).length ? { mv: rec.mv } : {}), vers };
+          const rev = d ? d.rev + 1 : Math.floor(now() / 1000);
+          return { v: formatOf(body), ...packed, w: rec.w, c: rec.c, at: rec.at, rev, by: pens.me, dev, was: lineOf(`${dev}:${rev}:${rec.at}`, d && typeof d.was === 'string' ? d.was : ''), title: rec.title || '', ...(Object.keys(rec.mv || {}).length ? { mv: rec.mv } : {}), vers };
         });
       } catch (e) {
         if (e.why === 'offline') { tell('offline'); return { state: 'offline' }; }
@@ -521,7 +535,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
         const next = { ...cur, vp, vd: Object.keys(vp).length > 0, vers: withMine(out ? out.vers : cur.vers, { vers: cur.vers, vp }) };
         if (!rec.dirty || !out) return next;
         const more = cur.at !== rec.at;                // on a continué d'écrire pendant l'envoi : la suite part de ce qui vient d'arriver
-        return { ...next, have: out.rev, by: pens.me, dirty: more, ref: more ? rec.doc.content : null };
+        return { ...next, have: out.rev, by: pens.me, dirty: more, ref: more ? rec.doc.content : null, went: null };
       });
       return { state: 'saved' };
     }
@@ -536,7 +550,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
   async function mergeShared(ch, d) {
     const body = await unpack(d);
     const remote = body !== null && Number.isFinite(d.rev) ? parseBody(body) : null;
-    if (!remote) { blocked.add(ch); return { kind: 'blocked', rec: await load(ch) }; }
+    if (!remote || remote.content.length > MAX_BLOCKS) { blocked.add(ch); return { kind: 'blocked', rec: await load(ch) }; }
     blocked.delete(ch);
     let kind = 'none';
     let copy = null;
@@ -552,21 +566,23 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
       if (d.rev === local.have) return JSON.stringify(vers) === JSON.stringify(cleanVers(local.vers)) ? null : { ...local, vers };
       const mine = cleanDoc(local.doc);
       const same = x => JSON.stringify(x) === JSON.stringify(remote);
-      if (same(mine)) return { ...local, have: d.rev, by: fresh.by, dirty: false, ref: null, vers, mv: latest(local.mv, d.mv) };
+      if (same(mine)) return { ...local, have: d.rev, by: fresh.by, dirty: false, ref: null, went: null, vers, mv: latest(local.mv, d.mv) };
       if (!local.dirty) { kind = 'remote'; return fresh; }
       // Un de nos envois, dont la réponse n'était pas venue à temps : ce qu'on a écrit depuis en est la suite
-      if (fresh.by === pens.me && d.dev === dev) return { ...local, have: d.rev, by: fresh.by, ref: remote.content, vers };
-      const mix = weave(local.ref || [], mine.content, remote.content);
+      if (fresh.by === pens.me && d.dev === dev) return { ...local, have: d.rev, by: fresh.by, ref: remote.content, went: null, vers };
+      // … ou il y est, et quelqu'un a écrit par-dessus : c'est de lui que nos deux textes sont partis
+      const got = (local.went || []).filter(x => lineHas(d.was, { who: dev, rev: 0, at: x.at })).pop();
+      const mix = weave(got ? got.content : local.ref || [], mine.content, remote.content);
       const doc = cleanDoc({ type: 'doc', content: mix.blocks });
       const n = count(doc);
       kind = same(doc) ? 'took' : 'blend';
-      const next = kind === 'took' ? fresh : { ...local, doc, w: n.words, c: n.chars, at: now(), have: d.rev, by: fresh.by, ref: remote.content, vers, mv: latest(local.mv, d.mv), base: null };
+      const next = kind === 'took' ? fresh : { ...local, doc, w: n.words, c: n.chars, at: now(), have: d.rev, by: fresh.by, ref: remote.content, went: null, vers, mv: latest(local.mv, d.mv), base: null };
       if (!mix.clash) return next;
       copy = { v: versionOf(now(), local.w, 'Écrit sans connexion', 'other'), body: JSON.stringify(mine) };
       store.put(verRec(ch, copy.v, copy.body));
       return { ...next, vers: [copy.v, ...vers], ...listed(next, { [copy.v.id]: true }) };
     });
-    if (copy) sendVersion(ch, copy.v, copy.body);
+    if (copy) { sendVersion(ch, copy.v, copy.body); if (clashed) clashed(ch); }
     return { kind, rec, clash: !!copy };
   }
 
@@ -687,6 +703,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
     const late = new Promise(resolve => { timer = setTimeout(() => resolve(null), ms); });
     try {
       const snap = await Promise.race([(pens && fs.getDocFromServer ? fs.getDocFromServer : fs.getDoc)(cloudDoc(ch)), late]);
+      if (snap) readAt.set(ch, now());
       if (snap && !snap.exists() && pens) return await vanished(ch);
       if (!snap || !snap.exists()) return snap ? { kind: 'none', rec: await load(ch) } : null;
       return await serial(() => mergeNow(ch, snap.data()));
@@ -727,12 +744,14 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
    * Les deux sens, une fois par séance : ce que le compte a de plus récent arrive sur l'appareil, ce que
    * l'appareil a de non envoyé part vers le compte. Renvoie le nombre de textes repris.
    * between : ce qui reste à remettre en place entre les deux, avant que les textes d'ici ne partent.
+   * send(fiche) : qui les envoie ; à plusieurs, l'éditeur s'en charge, pour que leurs pages suivent (deliver, dans write.js).
    */
-  async function sync(between = null) {
+  async function sync(between = null, send = rec => push(rec.ch)) {
     if (mode !== 'account') return 0;
     const snap = await (pens && fs.getDocsFromServer ? fs.getDocsFromServer : fs.getDocs)(cloudAll());
     let n = 0;
     for (const d of snap.docs) {
+      readAt.set(d.id, now());
       const r = await merge(d.id, d.data());
       if (r.kind !== 'none') n++;
     }
@@ -740,7 +759,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
     if (between) await between();
     // Tous les envois partent d'un coup : si le réseau tombe au milieu, ils sont déjà dans la file de Firestore
     const sent = [];
-    for (const rec of (await all()).values()) if ((rec.dirty || rec.vd) && (filled(rec) || rec.out)) sent.push(push(rec.ch));
+    for (const rec of (await all()).values()) if ((rec.dirty || rec.vd) && (filled(rec) || rec.out)) sent.push(send(rec));
     await Promise.all(sent);
     return n;
   }
@@ -836,8 +855,16 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
     try { return !!(navigator.storage && navigator.storage.persist && await navigator.storage.persist()); } catch { return false; }
   }
 
-  /** À plusieurs : les textes que le groupe a changés depuis que cet appareil les a lus, d'après le registre, sans en charger un seul. */
-  const behind = async () => { const here = await all(); return pens.rows().filter(r => r.rev > ((here.get(r.ch) || {}).have || 0)).map(r => r.ch); };
+  /**
+   * À plusieurs : les textes que le groupe a changés depuis que cet appareil les a lus, d'après le registre, sans en charger un seul. Pendant
+   * que quelqu'un écrit, le registre ne redit pas chacun de ses envois (SIGN, dans stylo.js) : son texte est peut-être déjà plus long. Et si son
+   * téléphone s'est éteint sans rendre la place, on le relit une dernière fois après qu'elle s'est libérée.
+   */
+  const behind = async () => {
+    const here = await all();
+    const busy = r => !!r.by && !(r.by === pens.me && r.dev === dev) && (readAt.get(r.ch) || 0) < r.until;
+    return pens.rows().filter(r => r.rev > ((here.get(r.ch) || {}).have || 0) || busy(r)).map(r => r.ch);
+  };
 
   return {
     pens, behind,
@@ -845,6 +872,8 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
     push, post, fits, merge, refresh, watch, stopWatch, sync, all, setMode, wipeCloud, wipeLocal, remove, versionsThere, persist, imagesUsed,
     /** fn(mv) : un texte vient d'être repris du compte, et l'une des deux versions ignorait un passage déplacé (mv, en tête). */
     onMerge(fn) { told = fn; },
+    /** fn(texte), à plusieurs : un même passage a changé des deux côtés ; celui d'ici est maintenant dans les versions, et là seulement. */
+    onClash(fn) { clashed = fn; },
     get mode() { return mode; },
     get volatile() { return volatile; },
   };

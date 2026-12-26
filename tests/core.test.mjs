@@ -2852,6 +2852,13 @@ const version640 = await (async () => {
   assert.equal(left.filter(v => v.k === 'named').length, 2, 'les versions nommées restent');
   assert.ok(left.some(v => v.t === now), 'la plus récente aussi');
   assert.deepEqual(T.thinVersions([], now), []);
+  // Un texte mis de côté parce qu'un autre appareil (ou quelqu'un d'autre) avait changé la même phrase n'existe plus que là : deux semaines sans y toucher
+  const aside = [30 * 60000, 3 * HOUR, 3 * HOUR + 60000, 5 * DAY, 13 * DAY].map((age, i) => ({ id: `mis${i}`.padEnd(9, '0'), t: now - age, w: 100, n: 'Autre appareil', k: 'other' }));
+  const crowd = [...list, ...aside];
+  assert.deepEqual(T.thinVersions(crowd, now).filter(id => id.startsWith('mis')), [], 'ni l\'âge, ni le nombre des autres versions');
+  const past = aside.map(v => ({ ...v, t: v.t - 14 * DAY }));
+  assert.equal(past.length - T.thinVersions([...list, ...past], now).filter(id => id.startsWith('mis')).length <= 3, true, 'ensuite, une par semaine, comme les autres');
+  assert.equal(T.thinVersions(Array.from({ length: 80 }, (_, i) => ({ id: `mis${i}`.padEnd(9, '0'), t: now - i * 60000, w: 9, n: '', k: 'other' })), now).length, 80 - T.MAX_VERSIONS, 'sans que l\'historique grossisse sans fin');
 
   // Une base de compte de poche : mêmes appels que Firestore, réponses dans le désordre
   class Bytes { constructor(u) { this.u = u; } static fromUint8Array(u) { return new Bytes(u.slice()); } toUint8Array() { return this.u; } }

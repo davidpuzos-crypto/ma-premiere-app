@@ -64,6 +64,7 @@ const IDLE_TRACK = 12000;         // suivi et envoi au compte après une pause
 const MAX_TRACK = 120000;         // … ou toutes les deux minutes d'écriture continue
 const SNAP_EVERY = 10 * 60000;    // une version automatique toutes les dix minutes d'écriture
 const CUT_WORDS = 25;             // un passage de cette longueur qui disparaît : le texte d'avant entre dans les versions
+const HANDOVER = 10000;           // de retour du réseau sans rien taper : la place ne se garde que ce temps, quelqu'un d'autre l'attend peut-être pour envoyer son texte
 const SESSION_GAP = 5 * 60000;    // au-delà de cinq minutes sans frappe, le moment d'écriture est terminé
 const ID_RE = /^[A-Za-z0-9_-]{1,60}$/;
 const SWAP = 'jdb-swap';          // un « Tout remplacer », ou son annulation : lequel
@@ -136,7 +137,7 @@ const KIND_LABEL = { save: 'Enregistré par vous', auto: 'Automatique', open: '�
  *   ui { esc, fmt1, fmtInt, toast, openModal, closeModal, icon, downloadBlob }
  */
 export function createWriter(host) {
-  if (!host.fresh || !host.zotero || !host.sign) renewPage();    // l'app.js d'avant ne sait pas dire si son plan est à jour, où est la bibliothèque Zotero, ni qui signe
+  if (!host.fresh || !host.zotero || !host.sign || !host.sheet || !host.texts.behind) renewPage();    // l'app.js d'avant ne sait pas dire si son plan est à jour, où est la bibliothèque Zotero, qui signe, ni imprimer une feuille ; et son texts.js, s'il est resté chargé, garderait ces textes autrement
   const { texts, images, ui } = host;
   const { pens } = texts;                     // à plusieurs : qui écrit où (stylo.js) ; null seul
   const crew = host.crew || null;
@@ -359,6 +360,7 @@ export function createWriter(host) {
       synced = false;
       F.repaintFigures(true);
       if (!shown) return;
+      if (grip === 'off' && place !== 'text') grip = '';       // sur la page des textes, ce qui attend part sans que j'aie l'air d'y écrire (catchUp)
       if (cur && (!crew || grip === 'off')) { askedAt = 0; pending = true; queue(track).then(() => { syncAll(); recheck(true); }); } else syncAll();
       followSoon(true);
     });
@@ -811,7 +813,7 @@ export function createWriter(host) {
       const { base } = await texts.load(cur.id);
       if (base) await texts.patch(cur.id, { base: { ...base, got: (base.got || 0) + n } });
     }
-    if (put && put.clash) await texts.keep(cur.id, json, P.count(json).words, 'Écrit en même temps');
+    if (put && put.clash) await putAside(cur.id, json);
     if (put && put.mixed) await follow(put);
     const was = typed;
     typed = typedHere(await texts.load(cur.id));
@@ -968,6 +970,8 @@ export function createWriter(host) {
       askedAt = 0;
       await claim();
       if (!cur || cur.id !== ch.id) return;
+      clearTimeout(idleT);
+      idleT = setTimeout(giveBack, Math.max(1000, HANDOVER - (Date.now() - typedAt)));
     } else seenPages = m.pages + drifted(drift).pg;
     banner();
     paint();
@@ -1677,6 +1681,14 @@ export function createWriter(host) {
     banner(); paint();
     toast(`${crew.name(who) || 'Quelqu\'un'} vient de commencer à écrire ici.${n >= 3 ? ' Vos mots sont gardés dans les versions.' : ''}`, 'warn', { key: 'wr-pen', duration: 8000 });
   }
+  /** Un même passage a changé des deux côtés. Celui du groupe reste, le texte d'ici est entré en entier dans les versions : personne n'irait l'y chercher sans qu'on le dise. */
+  function sayAside(id) {
+    const open = !!cur && cur.id === id && place === 'text';
+    toast(`Un passage${open ? '' : ` de « ${short(titleOf(id))} »`} a aussi été changé par quelqu'un d'autre. Le sien reste, le vôtre est gardé dans les versions.`, 'warn',
+      { key: 'wr-clash', hold: true, duration: 15000, ...(up && shown ? { action: { label: 'Les voir', fn: () => showHistory(id) } } : {}) });
+  }
+  const putAside = async (id, doc) => { await texts.keep(id, doc, P.count(doc).words, 'Écrit en même temps'); sayAside(id); };
+  if (crew) texts.onClash(sayAside);
   /** Le texte du groupe arrive à l'écran ; ce qu'on vient de taper s'y fond ; le curseur et la page restent où ils en sont. */
   async function follow(rec) {
     for (let i = 0; i < 20 && view && (view.composing || (noteView() && noteView().composing)); i++) await new Promise(done => setTimeout(done, 100));
@@ -1692,7 +1704,7 @@ export function createWriter(host) {
       doc = P.cleanDoc({ ...doc, content: mix.blocks });
     }
     morph(doc);
-    if (clash) await texts.keep(rec.ch, now, P.count(now).words, 'Écrit en même temps');
+    if (clash) await putAside(rec.ch, now);
   }
   /** Ce que j'ai écrit ici entre au journal avant que ce texte ne se fonde avec celui du groupe : ensuite, on ne saurait plus qui a écrit quoi. */
   const jot = id => inLedger(async () => {
@@ -1707,13 +1719,33 @@ export function createWriter(host) {
     const rec = await texts.load(id);
     if (!rec || !rec.dirty) { waiting.delete(id); return 'clean'; }
     await jot(id);
-    const said = await texts.push(id);
-    if (said === 'held') waiting.add(id); else if (said === 'saved') waiting.delete(id);
-    const now = await texts.load(id);
-    if (said !== 'saved' || !now || ac.signal.aborted) return said;
-    if (tracked(id)) { await host.fresh(); if (!ac.signal.aborted) { applyPlan({ id }, measureOf(now), true); host.saveConf(); } }
-    if (cur && cur.id === id && !claiming) { await follow(now); banner(); paint(); }
-    return said;
+    // La place, le temps que le texte puis ses pages arrivent : deux personnes de retour au même instant passent l'une après l'autre, et la seconde compte d'après la première
+    await pens.ready();
+    if (!pens.mine(id)) {
+      const got = pens.holder(id) ? 'held' : await pens.take(id);
+      if (got === 'offline') return got;
+      if (got !== 'mine') { waiting.add(id); return 'held'; }
+    }
+    let said = 'failed';
+    try {
+      said = await texts.push(id);
+      if (said === 'held') waiting.add(id); else if (said === 'saved') waiting.delete(id);
+      const now = await texts.load(id);
+      if (said !== 'saved' || !now || ac.signal.aborted) return said;
+      if (tracked(id)) { await host.fresh(); if (!ac.signal.aborted) { applyPlan({ id }, measureOf(now), true); host.saveConf(); } }
+      if (cur && cur.id === id && !claiming) { await follow(now); banner(); paint(); }
+      return said;
+    } finally {
+      if (said === 'saved') await letGo(id); else if (!(cur && cur.id === id && (grip || claiming))) await pens.drop(id);
+    }
+  }
+  /** Ce qui attend dans ce navigateur part pour le groupe, que l'éditeur soit à l'écran ou non. Vrai s'il ne reste rien. */
+  async function sendLeft() {
+    if (!crew || ac.signal.aborted || !host.online()) return false;
+    if (!started) { await texts.open(); pens.start(); }
+    await catchUp();
+    await parting;
+    return ![...(await texts.all()).values()].some(r => r.dirty);
   }
   /** Rendre la place, une fois le texte et ses pages arrivés. Sinon elle se libérera d'elle-même, six minutes après mon dernier signe. */
   async function letGo(id) {
@@ -1765,8 +1797,8 @@ export function createWriter(host) {
   }
   /** Quelqu'un vient de se mettre à écrire quelque part, ou de s'arrêter. */
   function crewMoved() {
-    if (!up || !crew || ac.signal.aborted) return;
-    if (cur && ['', 'pen', 'part'].includes(locked)) {
+    if (!crew || ac.signal.aborted) return;
+    if (up && cur && ['', 'pen', 'part'].includes(locked)) {
       const { id } = cur;
       const h = pens.holder(id);
       if (h && !claiming && (grip === 'mine' || (grip === 'off' && host.online()))) {
@@ -1780,8 +1812,8 @@ export function createWriter(host) {
       if (why !== locked) setLocked(why);
       if (place === 'text') { banner(); countLine(); }
     }
-    for (const id of [...waiting]) { const h = pens.holder(id); if (!h || h.me) deliver(id); }
-    if (place !== 'lib' || !shown) return;
+    for (const id of [...waiting]) if (!pens.holder(id)) deliver(id);
+    if (!up || place !== 'lib' || !shown) return;
     clearTimeout(libT);
     libT = setTimeout(async () => { await gather(); if (shown && place === 'lib') showLibrary(true); }, 1200);
   }
@@ -1954,7 +1986,11 @@ export function createWriter(host) {
    * celui qu'on rouvre. Un chapitre ouvert dans un autre onglet est laissé à celui-ci, qui s'en charge.
    */
   async function catchUp() {
-    if (crew) { for (const rec of (await texts.all()).values()) if (rec.dirty && !(cur && cur.id === rec.ch)) deliver(rec.ch); return; }
+    if (crew) {
+      if (grip === 'off' && !shown) grip = '';
+      for (const rec of (await texts.all()).values()) if (rec.dirty && !(cur && cur.id === rec.ch && (grip || claiming))) deliver(rec.ch);
+      return;
+    }
     for (const rec of (await texts.all()).values()) if (chapterOf(rec.ch) && !(cur && cur.id === rec.ch) && behind(rec)) await alone([rec.ch], () => tally(rec));
   }
   const behind = rec => !!rec && (!crew || rec.dirty) && rec.tr !== rec.at && !!rec.base && !!rec.doc && tracked(rec.ch);
@@ -2360,7 +2396,8 @@ export function createWriter(host) {
     synced = true;
     let late = false;
     // À plusieurs, ce qui attend ici part d'abord comme il faut (deliver) : au journal, puis au groupe
-    const run = (crew ? queue(catchUp).then(() => parting).then(() => texts.sync(followPlan)) : texts.sync(followPlan)).then(() => { images.sync().then(st => { if (st === 'full') sayFull(); F.repaintFigures(true); weeklyClean(); }, e => console.warn('Images : envoi au compte', e)); },
+    const send = rec => (rec.dirty && !(cur && cur.id === rec.ch && (grip || claiming)) ? deliver(rec.ch) : texts.push(rec.ch));
+    const run = (crew ? queue(catchUp).then(() => parting).then(() => texts.sync(followPlan, send)) : texts.sync(followPlan)).then(() => { images.sync().then(st => { if (st === 'full') sayFull(); F.repaintFigures(true); weeklyClean(); }, e => console.warn('Images : envoi au compte', e)); },
       e => { synced = false; console.warn('Écrire : textes du compte', e); }).finally(() => { if (syncing !== run) return; syncing = null; if (late) recheck(true); if (shown && place === 'lib') showLibrary(true); });
     syncing = run;
     settled = Promise.race([run, new Promise(r => setTimeout(r, CITE_WAIT)).then(() => { late = true; })]);
@@ -3856,7 +3893,7 @@ export function createWriter(host) {
     leaves.destroy();
   }
 
-  return { show, hide, flush, closing, act, reload, refresh, crewMoved, destroy, get current() { return cur && place === 'text' ? cur.id : null; } };
+  return { show, hide, flush, closing, act, reload, refresh, crewMoved, sendLeft, destroy, get current() { return cur && place === 'text' ? cur.id : null; } };
 }
 
 /* ------------------------------------------------------------

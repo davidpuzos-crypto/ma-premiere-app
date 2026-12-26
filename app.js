@@ -838,6 +838,7 @@ function enterProject(id) {
   syncTitleInput();
   initPrints();
   initLinkedFiles();
+  leftSoon(6000);
 }
 
 /** Le compte a-t-il la place d'un projet de plus ? more : les données de celui qu'on voudrait y ranger. */
@@ -1526,6 +1527,7 @@ function firstLoad(data, fromServer) {
   _lastStamp = stampOf(data);
   onFirstLoad(!data);
   setTimeout(tidyGroups, 20000);
+  leftSoon(8000);
   // Restauration écrite seulement à partir de données confirmées par le serveur
   if (fixed.restored && fromServer) saveNow();
   else if (data && data.version >= 2) backupV2();
@@ -5375,7 +5377,7 @@ const equipe = createEquipe({
   current: () => (state.group ? _proj : ''),
   stateOf: id => (id === _proj ? state : (_others.find(o => o.id === id) || {}).s || null),
   read: raw => normalizeState(raw),
-  room: s => hasRoom(newRaw(s).projects), store: storeCopy, copy: copyOf, wrote: s => teamWrote(s), texts: textsFor, give: giveTexts,
+  room: s => hasRoom(newRaw(s).projects), store: storeCopy, copy: copyOf, wrote: s => teamWrote(s), sent: sendLeft, texts: textsFor, give: giveTexts,
   forget: id => (currentUser ? forgetGroups(currentUser.uid, [id]).catch(e => console.warn('Textes d\'un groupe quitté :', e)) : null),
   open: id => openProject(id),
   settle: () => { if (_saveTimer) saveNow(); },
@@ -8755,7 +8757,7 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('focus', () => { syncAll({ manual: false }); liveWake(); });
 window.addEventListener('pagehide', liveAway);
-window.addEventListener('online', () => liveTick(true));
+window.addEventListener('online', () => { liveTick(true); leftSoon(4000); });
 // Le suivi en direct des Google Docs : un tour toutes les cinq secondes, qui ne relit que ce qui est dû (live.js)
 setInterval(() => liveTick(), LIVE_TICK);
 // Tant que le Journal est à l'écran, il revérifie les documents liés : un fichier enregistré dans Word est pris
@@ -9564,11 +9566,32 @@ async function tidyGroups() {
   const u = currentUser;
   if (!u || !_serverSynced || !partage.listed()) return;
   for (const id of groupsHere(u.uid)) {
-    if (partage.knows(id)) continue;
+    if (partage.knows(id) || equipe.asking(id)) continue;
     try { if (![...(await (await storesOf(id)).texts.all()).values()].some(r => r.dirty || r.vd) && currentUser === u) await forgetGroups(u.uid, [id]); }
     catch (e) { console.warn('Textes d\'un groupe quitté :', e); }
   }
 }
+/**
+ * Ce qui s'est écrit ici pour un groupe sans jamais partir (la page s'est fermée avant le retour du réseau) : le texte, puis ses pages, sans
+ * attendre qu'on rouvre « Écrire ». Vrai s'il ne reste rien.
+ */
+async function sendLeft(id = state.group ? state.group.id : '') {
+  if (!id || !currentUser || !groupsHere(currentUser.uid).includes(id)) return true;
+  const here = () => !!state.group && state.group.id === id;
+  if (_writer && here()) await _writer.closing(5000).catch(() => {});
+  const { texts } = await (here() ? teamStores() : storesOf(id));
+  const left = async () => [...(await texts.all()).values()].some(r => r.dirty);
+  if (!(await left())) return true;
+  if (navigator.onLine === false) return false;
+  if (!here() || !teamWrites()) { await withTimeout(texts.sync(), 15000).catch(e => console.warn('Textes en attente :', e)); return !(await left()); }
+  const had = _writer;
+  const w = await loadWriter();
+  const all = await withTimeout(w.sendLeft(), 20000).catch(() => false);
+  if (all && !had && _writer === w && _view !== 'write') dropWriter();          // il n'était là que pour cela
+  return all;
+}
+let _leftT = 0;
+const leftSoon = ms => { clearTimeout(_leftT); _leftT = setTimeout(() => { if (_view !== 'write') sendLeft().catch(e => console.warn('Textes en attente :', e)); }, ms); };
 /** Efface de cet appareil les textes de ces groupes. Les groupes, eux, gardent tout. */
 async function forgetGroups(u, ids = groupsHere(u)) {
   for (const id of ids) {

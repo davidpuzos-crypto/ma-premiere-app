@@ -2,6 +2,7 @@
 // Projet de démonstration : aucune donnée réelle, rien n'est envoyé à Firebase.
 //
 //   cd tests && npm install && npm run commun
+import zlib from 'node:zlib';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
@@ -220,7 +221,8 @@ console.log('\nÉcrire à plusieurs dans l\'éditeur');
   const desk = async (u, place, dev, { cut = false } = {}) => {
     const d = { cut, moved: 0 };
     // Une panne de réseau : plus rien ne part ni n'arrive
-    const F2 = { ...F, runTransaction: (...x) => (d.cut ? new Promise(() => {}) : F.runTransaction(...x)), getDocFromServer: (...x) => (d.cut ? Promise.reject(new Error('hors ligne')) : F.getDocFromServer(...x)), getDocsFromServer: (...x) => (d.cut ? Promise.reject(new Error('hors ligne')) : F.getDocsFromServer(...x)) };
+    // d.deaf : ce qui part arrive bien, mais la réponse se perd
+    const F2 = { ...F, runTransaction: (...x) => (d.cut ? new Promise(() => {}) : d.deaf ? F.runTransaction(...x).then(() => new Promise(() => {})) : F.runTransaction(...x)), getDocFromServer: (...x) => (d.cut ? Promise.reject(new Error('hors ligne')) : F.getDocFromServer(...x)), getDocsFromServer: (...x) => (d.cut ? Promise.reject(new Error('hors ligne')) : F.getDocsFromServer(...x)) };
     const net = createCommun({ fs: F2, db: db[u], uid: () => u, wait: 2000 }).writers(g, place, dev);
     d.pens = createPens({ net: { ...net, take: (...x) => (d.cut ? Promise.reject(new Error()) : net.take(...x)) }, me: place, dev, changed: () => { d.moved++; } });
     d.pens.start();
@@ -259,6 +261,58 @@ console.log('\nÉcrire à plusieurs dans l\'éditeur');
   assert.equal(await until(async () => (await lea.read('b')).length === 3), true);
   assert.deepEqual([seen, (await lea.t.load('b')).dirty, (await lea.t.load('b')).by], [['remote'], false, ph]);
   step('la place rendue, ce qui attendait part, à la suite de ce qu\'elle a écrit');
+  // La réponse se perd en route : le texte est arrivé, son auteur ne le sait pas, et quelqu'un le continue
+  {
+    const [Un, Deux] = ['Les loyers ont doublé en dix ans', ' dans le quartier.'];
+    assert.equal(await lea.pens.take('e'), 'mine');
+    await lea.write('e', doc(A));
+    assert.equal(await lea.t.push('e'), 'saved');
+    await lea.write('e', doc(A, Un));
+    lea.deaf = true;
+    assert.equal(await lea.t.push('e'), 'offline');
+    lea.deaf = false;
+    await lea.pens.drop('e');
+    assert.equal(await until(() => hugo.pens.row('e') && !hugo.pens.holder('e')), true);
+    assert.equal((await hugo.t.refresh('e')).kind, 'first');
+    assert.deepEqual(await hugo.read('e'), [A, Un], 'il était bien arrivé');
+    assert.equal(await hugo.pens.take('e'), 'mine');
+    await hugo.write('e', doc(A, Un + Deux));
+    assert.equal(await hugo.t.push('e'), 'saved');
+    await hugo.pens.drop('e', { rev: (await hugo.t.load('e')).have, w: 0 });
+    await lea.write('e', doc(A, Un, D));
+    assert.equal(await until(() => !lea.pens.holder('e')), true);
+    assert.equal(await lea.t.push('e'), 'saved');
+    assert.deepEqual([await lea.read('e'), (await lea.t.versions('e')).filter(v => v.k === 'other').length], [[A, Un + Deux, D], 0], 'la phrase continuée n\'y est qu\'une fois, et rien n\'est mis de côté');
+    step('une réponse perdue ne double pas le texte');
+    // Un téléphone s'éteint sans rendre la place : ce qu'il a envoyé se lit quand même
+    assert.equal(await until(async () => (await hugo.t.behind()).includes('e')), true);
+    await hugo.t.refresh('e');
+    assert.equal(await lea.pens.take('f'), 'mine');
+    await lea.write('f', doc(B));
+    assert.equal(await until(() => hugo.pens.holder('f')), true);
+    assert.deepEqual(await hugo.t.behind(), ['f'], 'elle y écrit : son texte est à relire');
+    assert.equal((await hugo.t.refresh('f')).kind, 'none');
+    assert.equal(await lea.t.push('f'), 'saved');
+    const clock = Date.now;
+    try {
+      Date.now = () => clock() + 7 * 60000;
+      assert.equal(hugo.pens.holder('f'), null);
+      assert.deepEqual(await hugo.t.behind(), ['f'], 'une dernière fois, une fois la place libérée');
+      assert.equal((await hugo.t.refresh('f')).kind, 'first');
+      assert.deepEqual([await hugo.read('f'), await hugo.t.behind()], [[B], []]);
+    } finally { Date.now = clock; }
+    await lea.pens.drop('f', { rev: (await lea.t.load('f')).have, w: 0 });
+    step('un téléphone éteint sans rendre la place : son texte se lit quand même');
+    // Un texte fabriqué pour ouvrir sans fin (quelques Ko qui en deviennent des centaines) ne bloque personne
+    const bomb = zlib.deflateRawSync(Buffer.alloc(40e6, 32));
+    await F.setDoc(F.doc(db.lea, 'groups', g, 'texts', 'piege'), { v: 1, z: F.Bytes.fromUint8Array(new Uint8Array(bomb)), rev: 5, at: 1, w: 1, c: 1, dev: 'x', title: 'T', by: pl, vers: [] });
+    const t0 = clock();
+    assert.equal((await hugo.t.refresh('piege')).kind, 'blocked');
+    assert.ok(clock() - t0 < 3000, `${clock() - t0} ms`);
+    await F.deleteDoc(F.doc(db.lea, 'groups', g, 'texts', 'piege'));
+    for (const ch of ['e', 'f']) { await lea.t.remove(ch); await lea.pens.forget(ch); await hugo.t.refresh(ch); }
+    step('un texte piégé se refuse, sans bloquer la page');
+  }
   // Sans connexion, puis de retour
   hugo.cut = true;
   assert.equal(await hugo.pens.take('b'), 'offline');
@@ -275,21 +329,24 @@ console.log('\nÉcrire à plusieurs dans l\'éditeur');
   assert.deepEqual((await hugo.t.versions('b')).map(v => v.n), [], 'rien à garder à part : tout y est');
   await hugo.pens.drop('b');
   step('écrit sans connexion : au retour, les deux se fondent');
-  // Le même paragraphe des deux côtés : celui du groupe reste, l'autre est dans l'historique, avec le prénom
+  // La même phrase des deux côtés : celle du groupe reste, l'autre est dans l'historique, avec le prénom ; ce qui la suit, dans ce paragraphe, se garde
   assert.equal(await until(async () => (await lea.read('b')).length === 5), true);
   hugo.cut = true;
-  await hugo.write('b', doc(A, 'Une phrase de Léa entre les deux.', `${B} Hugo le sait.`, 'Tapé trop tôt.', 'Écrit dans le train.', D));
+  await hugo.write('b', doc(A, 'Une phrase de Léa entre les deux.', 'Cent familles habitent le même quartier. Hugo le sait.', 'Tapé trop tôt.', 'Écrit dans le train.', D));
+  const told = [];
+  hugo.t.onClash(ch => told.push(ch));
   await lea.pens.take('b');
   await lea.write('b', doc(A, 'Une phrase de Léa entre les deux.', 'Les vingt familles habitent le même quartier.', 'Tapé trop tôt.', 'Écrit dans le train.'));
   assert.equal(await lea.t.push('b'), 'saved');
   await lea.pens.drop('b', { rev: (await lea.t.load('b')).have });
   hugo.cut = false;
   assert.equal(await hugo.t.push('b'), 'saved');
-  assert.deepEqual(await hugo.read('b'), [A, 'Une phrase de Léa entre les deux.', 'Les vingt familles habitent le même quartier.', 'Tapé trop tôt.', 'Écrit dans le train.', D]);
+  assert.deepEqual(await hugo.read('b'), [A, 'Une phrase de Léa entre les deux.', 'Les vingt familles habitent le même quartier. Hugo le sait.', 'Tapé trop tôt.', 'Écrit dans le train.', D]);
+  assert.deepEqual(told, ['b'], 'et on le lui dit');
   assert.equal(await until(async () => (await lea.t.versions('b')).length === 1), true);
   const [v] = await lea.t.versions('b');
-  assert.deepEqual([v.n, v.u, (await lea.t.version('b', v.id)).content[2].content[0].text], ['Écrit sans connexion', ph, `${B} Hugo le sait.`]);
-  step('le même paragraphe changé des deux côtés : rien ne se perd');
+  assert.deepEqual([v.n, v.u, (await lea.t.version('b', v.id)).content[2].content[0].text], ['Écrit sans connexion', ph, 'Cent familles habitent le même quartier. Hugo le sait.']);
+  step('la même phrase changée des deux côtés : rien ne se perd');
   // L'historique : chaque version dit de qui elle est ; en ajouter une ne touche pas au texte que quelqu'un écrit
   await lea.pens.take('b');
   await lea.t.snapshot('b', 'open');
