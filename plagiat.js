@@ -292,7 +292,7 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
       try { return await run(); } catch (e) {
         over(net.signal);
         const cut = e.name === 'TypeError' || e.name === 'AbortError';                  // pas de réponse du tout
-        const secs = cut ? 4 : e.later > 0 ? e.later : 12 * n;
+        const secs = cut ? 4 : Math.max(e.later, n > 1 || e.later < 0 ? 12 * n : 0);     // ce qu'il demande ; refusée encore, de plus en plus
         if ((!cut && !e.later) || n >= (cut ? 2 : TURNS) || secs > LONGEST) throw Object.assign(e, { cut });
         if (!cut) me.pace = Math.min(me.pace * 1.6, 3000);
         me.wait = secs; step(out);

@@ -239,13 +239,15 @@ export function createReader(env) {
     return { here, there, n: all.length, words: all.reduce((n, r) => n + r.found, 0) };
   }
   const passages = n => plural(n, 'passage retrouvé', 'passages retrouvés');
+  /** Plus rien à voir dans ces textes : quelque chose y a pourtant été retrouvé, qui a reçu sa source ou que l'on garde. */
+  const settled = all => all.some(b => N.published(b, net, { cited: [] }).length > 0);
   /** Sa ligne, dans « Plagiat ». */
   function state() {
     if (hunt) return `${hunt.paused ? 'En pause' : 'Recherche en cours'} : ${far()}.`;
     const { days } = N.leftIn(own(), net);
     if (days === null) return 'Dans HAL, Wikipédia et OpenAlex. Vous voyez d\'abord ce qui part.';
     const n = LOOK.web().length;
-    return `${n ? passages(n) : 'Rien de retrouvé'}. Cherché ${ago(days)}.`;
+    return `${n ? passages(n) : settled([read()]) ? 'Tout est relu' : 'Rien de retrouvé'}. Cherché ${ago(days)}.`;
   }
   /** Où elle en est, en mots : les trois services ensemble. */
   function far() {
@@ -325,10 +327,11 @@ export function createReader(env) {
       const { here, there, n, words: w } = results();
       const { days, pieces } = plan.left;
       const all = whole ? plan.all : own().count;
+      const calm = !n && settled([read(), ...rest.map(x => x.blocks)]);
       const list1 = there.map(x => `<button type="button" class="linklike" data-rd="other" data-id="${esc(x.id)}">${say(`« ${cap(x.title, 40)} » : ${passages(x.all.length)}`)}</button>`).join('');
       return {
-        back: 'Plagiat', title: n ? `${passages(n)}, ${fmtInt(w)} mots sur ${fmtInt(Math.max(all, w))}` : last && last.offline ? 'La recherche n\'a pas pu se faire.' : 'Rien de retrouvé.',
-        body: `<p>${say([last && last.offline ? 'Vérifiez votre connexion, puis réessayez.' : short(), n ? 'Retrouvé ne veut pas dire copié : ce peut être une formule, une définition ou un texte de vous.' : last && last.offline ? '' : `Cela ne prouve rien : bien des textes n'y sont pas. ${beyond()}`].filter(Boolean).join(' '))}</p>${list1 ? `<p class="wr-rd-j">${list1}</p>` : ''}`,
+        back: 'Plagiat', title: n ? `${passages(n)}, ${fmtInt(w)} mots sur ${fmtInt(Math.max(all, w))}` : last && last.offline ? 'La recherche n\'a pas pu se faire.' : calm ? 'Tout est relu.' : 'Rien de retrouvé.',
+        body: `<p>${say([last && last.offline ? 'Vérifiez votre connexion, puis réessayez.' : short(), n ? 'Retrouvé ne veut pas dire copié : ce peut être une formule, une définition ou un texte de vous.' : last && last.offline ? '' : calm ? 'Ce qui a été retrouvé a sa source, ou vous le gardez.' : `Cela ne prouve rien : bien des textes n'y sont pas. ${beyond()}`].filter(Boolean).join(' '))}</p>${list1 ? `<p class="wr-rd-j">${list1}</p>` : ''}`,
         acts: (here.length ? button('see', here.length < n ? 'Voir ceux de ce texte' : 'Les voir un par un', true) : '') + (pieces ? button('ask', last && (last.stopped || short()) ? 'Continuer' : 'Chercher ce qui a changé', !here.length) : '') + button('where', 'Où j\'ai cherché'),
         foot: days === null ? '' : `Cherché ${ago(days)}.`,
       };
@@ -623,7 +626,7 @@ export function createReader(env) {
     $('wr').classList.add('reading');
     hush();
     if (env.view().hasFocus()) env.view().dom.blur();
-    if (kind === 'web') { at = 'menu'; loans('').then(ok => { if (ok && at) DO.search(); }); } else if (kind) begin(kind, true); else go('menu');
+    if (kind === 'web') { words = ['Un instant…']; go('busy'); loans('').then(ok => { if (at === 'busy') if (ok) DO.search(); else go('menu'); }); } else if (kind) begin(kind, true); else go('menu');
     el.focus({ preventScroll: true });
   }
   /** quiet : on ne se remet pas à écrire (on change d'écran). */
