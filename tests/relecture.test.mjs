@@ -217,6 +217,11 @@ const E = await import('../emprunts.js');
   assert.deepEqual(find(p('La ville se lit comme un livre que voici.')), [], 'huit mots ne suffisent pas');
   // Accents, majuscules, apostrophes, ligature et note au milieu ne cachent rien ; un mot changé n'en fait qu'un seul passage
   assert.deepEqual(find(p('A L\'ECOLE, l\'oeuvre d\'un élève', note('Voir.'), ' n\'est jamais tout à fait achevée quand sonne la cloche du soir et que les couloirs se vident, dit-elle.')), [['file', 'Ces 22 mots se trouvent aussi dans « Les rues.pdf ».', 'A L\'ECOLE, l\'oeuvre d\'un élève¤ n\'est jamais tout à fait achevée quand sonne la cloche du soir et que les couloirs se vident']]);
+  // Un ou deux mots de la phrase voisine, communs par hasard, n'en sont pas ; sauf si, sans eux, il ne reste pas neuf mots
+  const [LINE, SO] = ['La ville se lit comme un livre que chacun recommence', 'Ces 10 mots se trouvent aussi dans « Les rues.pdf ».'];
+  assert.deepEqual(find(p(`C'était un autre début. ${LINE}. À l'aube, elle se vide.`)), [['file', SO, LINE]]);
+  assert.deepEqual(find(p(`Elle écrit : « ${LINE}. » À l'aube, elle se vide.`)), [['quote', SO, LINE]]);
+  assert.deepEqual(find(p('Tous disent que chacun recommence. À l\'école, l\'œuvre d\'un élève n\'est pas lue.')).map(r => r[1]), ['Ces 9 mots se trouvent aussi dans « Les rues.pdf ».']);
   // Entre guillemets : avec sa source, rien ; sans, c'est la source qui manque
   assert.deepEqual(find(p('Elle écrit : « La ville se lit comme un livre que chacun recommence » (Vasseur, 2019).')), []);
   assert.deepEqual(find(p('Elle écrit : « La ville se lit comme un livre que chacun recommence ».'))[0].slice(0, 2), ['quote', 'Ces 10 mots se trouvent aussi dans « Les rues.pdf ».']);

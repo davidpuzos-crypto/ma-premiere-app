@@ -155,6 +155,7 @@ export function bookOf(title, texts) {
   return { title, words: ids.length, known, ids, at };
 }
 
+const STRAY = 3;                  // d'une phrase à l'autre, « La », « Il est » se suivent souvent par hasard
 /** Les suites d'au moins neuf mots qu'un texte partage avec ce document, hors citations dont la source est donnée. */
 export function shared(blocks, book, { kept = new Set(), cited = citedIn(blocks) } = {}) {
   const out = [];
@@ -163,6 +164,7 @@ export function shared(blocks, book, { kept = new Set(), cited = citedIn(blocks)
     const ws = wordsOf(text);
     const ids = ws.map(({ w }) => (book.known.has(w) ? book.known.get(w) : -1));
     const mine = cited.filter(q => q.i <= i && q.to >= i).map(q => ({ ...q, a: q.long ? 0 : q.a, b: q.long ? text.length : q.b }));
+    let firsts = null;                                                    // le premier mot de chaque phrase
     let last = null;
     for (let k = 0; k + RUN <= ids.length;) {
       let long = 0;
@@ -172,11 +174,16 @@ export function shared(blocks, book, { kept = new Set(), cited = citedIn(blocks)
         long = Math.max(long, n);
       }
       if (long < RUN) { k++; continue; }
-      const [a, b] = [ws[k].a, ws[k + long - 1].b];
+      // Un ou deux mots de la phrase d'avant ou de celle d'après sont restés avec : le passage s'en passe, s'il est encore assez long
+      firsts = firsts || sentencesOf(plain(text)).map(([s]) => ws.findIndex(w => w.a >= s));
+      let [from, to] = [k, k + long];
+      for (const x of firsts) if (x > k && x <= k + STRAY && to - x >= RUN) from = x;
+      for (const x of firsts) if (x < to && x >= to - STRAY && x - from >= RUN) to = x;
+      const [a, b] = [ws[from].a, ws[to - 1].b];
       const inside = mine.find(q => q.a <= a && q.b >= b);
       if (!(inside && inside.sourced) && !mine.some(q => q.sourced && q.a < b && q.b > a)) {
         // Un mot changé au milieu d'un passage repris : c'est le même passage
-        if (last && k - last.end <= 4 && last.inside === inside) { last.b = b; last.n += long; } else out.push(last = { i, a, b, n: long, inside });
+        if (last && k - last.end <= 4 && last.inside === inside) { last.b = b; last.n += to - from; } else out.push(last = { i, a, b, n: to - from, inside });
         last.end = k + long;
       }
       k += long;
@@ -185,7 +192,7 @@ export function shared(blocks, book, { kept = new Set(), cited = citedIn(blocks)
   return out.map(({ i, a, b, n, inside }) => ({
     kind: inside ? 'quote' : 'file', from: [i, a], to: [i, b], marks: [[i, a, b]], put: inside ? [inside.to, inside.long ? blocks[inside.to].text.trimEnd().length : inside.b] : null,
     title: inside ? 'Citation sans source' : 'Passage repris', why: `Ces ${n} mots se trouvent aussi dans ${quoted(book.title)}.`,
-    tip: inside ? 'Ajoutez la source juste après.' : 'S\'ils ne sont pas de vous, faites-en une citation, avec sa source.', keep: [printOf(blocks[i].text.slice(a, b))], mute: [],
+    tip: inside ? 'Ajoutez la source juste après.' : 'Si ce n\'est pas de vous, faites-en une citation.', keep: [printOf(blocks[i].text.slice(a, b))], mute: [],
   })).filter(r => !kept.has(r.keep[0]));
 }
 

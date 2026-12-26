@@ -220,6 +220,7 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 .wr-rd-m { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; color: var(--ink-2); }
 .wr-rd :is(.wr-rd-m, .wr-rd-n, .wr-rd-k).hidden { display: none; }
 .wr-rd-b { flex: 1 1 320px; min-width: 0; }
+.wr-rd[data-at="send"] .wr-rd-b { flex-basis: 100%; }                     /* ce qui part se lit d'abord ; les boutons, dessous */
 .wr-rd-a { flex: none; max-width: 100%; display: flex; flex-wrap: wrap; gap: 8px; }
 .wr-rd :is(.wr-rd-b, .wr-rd-a, .wr-rd-f):empty { display: none; }
 .wr-rd-f { grid-column: 1 / -1; color: var(--ink-3); }
