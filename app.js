@@ -8548,6 +8548,19 @@ async function syncAll({ manual, only }) {
   if (!_loaded || !currentUser) return;
   if (writerOn() && !manual) return;      // le suivi vient de l'éditeur : les documents liés ne sont plus relus d'office
   const here = stillHere();
+  // On revient de son document, qui se relit déjà tout seul, et l'on touche le bouton : on attend cette lecture, plutôt que de ne rien répondre
+  if (manual && (_syncing || _gsyncing)) {
+    const last = () => JSON.stringify(state.syncLog[state.syncLog.length - 1] || 0);
+    const was = last();
+    const busy = toast('Lecture de votre document…', '', { key: 'docx', duration: 20000 });
+    for (let i = 0; i < 80 && (_syncing || _gsyncing); i++) await new Promise(ok => setTimeout(ok, 250));
+    busy.remove();
+    if (!here()) return;
+    if (last() !== was) {        // ses pages viennent d'être comptées
+      if (!document.querySelector('#toastBox .toast')) toast('À jour : les pages de votre document viennent d\'être comptées.', 'success', { key: 'docx' });
+      return;
+    }
+  }
   const a = _linked.length ? await syncLinked({ manual, only }) : null;
   const g = here() ? await syncRemoteDocs({ manual, only }) : null;
   if (!here()) return;

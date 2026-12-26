@@ -1318,11 +1318,12 @@ async function begin(page, type, way) {
     const marksOf = ({ shift, extra = '', tail = 0, bib = 0 }) => [['Ma thèse de test', 0, TOP], ['Introduction générale', 1, TOP], ['Chapitre 1 : État de l’art', 3 + shift, TOP], ['1.1 Contexte général', 3 + shift, MID],
       ['1.2 Travaux existants', 6 + shift, TOP], ['1.2.1 Un sous-sous-titre', 8 + shift, TOP], ['Chapitre 2 : Méthodologie', 9 + shift, TOP], ['2.1 Terrain', 9 + shift, TOP + 69.79],
       ['2.2 Entretiens', 11 + shift, TOP], ...(extra ? [[extra, 12 + shift, TOP]] : []), ['Conclusion générale', 12 + shift + tail, TOP], ['Bibliographie', 13 + shift + tail + bib, TOP]];
-    const remote = { file: 'these.docx', pages: 15, shift: 0, extra: '', tail: 0, bib: 0, shared: true, pdf: true, text: null, busy: false };
+    const remote = { file: 'these.docx', pages: 15, shift: 0, extra: '', tail: 0, bib: 0, shared: true, pdf: true, text: null, busy: false, slow: 0 };
     const hits = { docx: 0, pdf: 0, txt: 0 };
-    const serve = async ctx => ctx.route(u => u.hostname === 'docs.google.com', route => {
+    const serve = async ctx => ctx.route(u => u.hostname === 'docs.google.com', async route => {
       const u = new URL(route.request().url());
       const fmt = u.searchParams.get('format');
+      if (remote.slow && fmt === 'docx') await new Promise(ok => setTimeout(ok, remote.slow));
       if (!remote.shared || !u.pathname.includes(`/document/d/${ID}/export`)) return route.abort('failed'); // non partagé : Google renvoie vers sa page de connexion
       hits[fmt]++;
       const headers = { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'Content-Disposition',
@@ -1411,10 +1412,14 @@ async function begin(page, type, way) {
     await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Déjà à jour/.test(t.textContent)), null, { timeout: 15000 });
     assert.deepEqual([hits.docx, hits.pdf], [1, 1]);
     assert.ok(hits.txt >= 2);
-    // On a écrit dans Google Docs : un geste, pas d'aperçu
-    Object.assign(remote, { file: 'these_v2.docx', pages: 16, shift: 1 });
+    // On a écrit dans Google Docs : un geste, pas d'aperçu. Un second appui pendant la lecture l'attend : rien n'est relu deux fois, ni passé sous silence
+    Object.assign(remote, { file: 'these_v2.docx', pages: 16, shift: 1, slow: 1500 });
     await page.waitForTimeout(400);
     await page.click('#tdPrimary');
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Lecture de Ma thèse/.test(t.textContent)), null, { timeout: 8000 });
+    await page.click('#tdPrimary');
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Lecture de votre document/.test(t.textContent)), null, { timeout: 2000 });
+    remote.slow = 0;
     await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Ma thèse relu\s:\s\+1,5\sp\./.test(t.textContent)), null, { timeout: 20000 });
     assert.equal(await page.isVisible('#docxModal'), false);
     await flush(page);
