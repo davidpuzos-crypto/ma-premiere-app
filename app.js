@@ -829,6 +829,9 @@ function enterProject(id) {
   initLinkedFiles();
 }
 
+/** Le compte a-t-il la place d'un projet de plus ? more : les données de celui qu'on voudrait y ranger. */
+const hasRoom = (more = null) => projectIds(_account).length < MAX_PROJECTS && JSON.stringify([_account, more]).length <= MAX_BYTES;
+
 /** Un projet de plus : le tableau de bord s'ouvre sur « Je rédige… », comme au premier jour. */
 async function addProject() {
   if (!requireReady()) return;
@@ -837,7 +840,7 @@ async function addProject() {
   if (_writer) await _writer.flush().catch(e => console.warn('Éditeur :', e));
   if (currentUser !== user || !_loaded) return;
   if (_saveTimer || !_account) saveNow();
-  if (projectIds(_account).length >= MAX_PROJECTS || JSON.stringify(_account).length > MAX_BYTES) {
+  if (!hasRoom()) {
     toast('Votre compte est plein : supprimez un projet terminé (après l\'avoir exporté) pour en commencer un autre.', 'warn', { duration: 8000 });
     return;
   }
@@ -848,14 +851,13 @@ async function addProject() {
   rememberOpen();
 }
 
-/** Range un projet de plus dans le compte, sans l'ouvrir. s : son état. Renvoie son identifiant, ou '' si le compte est plein. */
+/** Un état, tel qu'il se rangerait dans le compte comme un projet de plus. */
+const newRaw = s => closeRaw(serializeState(normalizeState({ ...s, group: null })), uid());
+/** Range un projet de plus dans le compte, sans l'ouvrir. s : son état. Renvoie son identifiant, ou '' si le compte est plein : à qui appelle de le dire. */
 function storeProject(s) {
-  const one = closeRaw(serializeState(normalizeState({ ...s, group: null })), uid());
+  const one = newRaw(s);
   const [id] = Object.keys(one.projects);
-  if (projectIds(_account).length >= MAX_PROJECTS || JSON.stringify([_account, one.projects]).length > MAX_BYTES) {
-    toast('Votre compte est plein : supprimez un projet terminé (après l\'avoir exporté) pour garder celui-ci.', 'warn', { duration: 8000 });
-    return '';
-  }
+  if (!hasRoom(one.projects)) return '';
   const bare = _proj !== FIRST && projectIds(_account)[0] === FIRST && isBlank(normalizeState(openRaw(_account, FIRST)));      // le premier projet n'a jamais servi
   const patch = { ...(_account && _account.version >= 2 ? {} : commonOf()), ...(bare ? { gone: true } : {}), ...signed(), projects: one.projects };
   _account = overlay(_account, patch);
@@ -5244,7 +5246,7 @@ const equipe = createEquipe({
   current: () => (state.group ? _proj : ''),
   stateOf: id => (id === _proj ? state : (_others.find(o => o.id === id) || {}).s || null),
   read: raw => normalizeState(raw),
-  store: storeProject,
+  room: s => hasRoom(newRaw(s).projects), store: storeProject,
   open: id => openProject(id),
   settle: () => { if (_saveTimer) saveNow(); },
   change(fn, said = '', more = {}) {

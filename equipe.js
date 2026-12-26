@@ -43,6 +43,7 @@ const sayTrouble = e => TROUBLE[e && e.why] || 'Cela n\'a pas marché. Réessaye
  *   get(clé), set(clé, texte)   ce que garde l'appareil
  *   stateOf(id)                 l'état d'un groupe, qu'il soit ouvert ou non
  *   current()                   l'identifiant du groupe ouvert, ou ''
+ *   room(état)                  le compte a-t-il la place d'en garder une copie ?
  *   store(état)                 en fait un projet à soi, rangé dans le compte ; renvoie son identifiant, ou '' si le compte est plein
  *   open(id), settle()          ouvrir un projet (promesse) ; enregistrer ce qui attend
  *   change(fn, dit, options)    un changement du groupe ouvert : enregistré, dessiné, avec « Annuler » si l'on en dit quelque chose
@@ -1004,19 +1005,21 @@ export function createEquipe(ctx) {
     const s = ctx.stateOf(id);
     if (!s) return;
     const last = Object.keys(s.group.here).length <= 1;
+    const room = ctx.room(G.soloOf(s));
     show({
       html: () => ({
         title: `Quitter ${quoted(s)} ?`,
         html: `<p>${last
           ? 'Vous avez le dernier compte de ce groupe. En partant, vous effacez son plan pour tout le monde, y compris pour les personnes qui le lisent par le lien.'
           : 'Vos parties redeviennent à prendre et votre prénom s\'efface. Les pages déjà comptées restent au groupe.'}</p>
-          <label class="check-row"><input type="checkbox" id="eqKeep" checked /> <span>Garder une copie du plan dans mes projets</span></label>
+          ${room ? '<label class="check-row"><input type="checkbox" id="eqKeep" checked /> <span>Garder une copie du plan dans mes projets</span></label>'
+            : '<p>Votre compte est plein. Pour garder une copie du plan, supprimez d\'abord un projet terminé (après l\'avoir exporté).</p>'}
           <div class="modal-actions"><button type="button" class="btn btn-neutral" data-eq="close">Rester</button>
             <button type="button" class="btn btn-danger" data-eq="go">${last ? 'Tout effacer' : 'Quitter'}</button></div>`,
       }),
       async act(what, b) {
         if (what !== 'go') return;
-        const keep = $('eqKeep').checked;
+        const keep = room && $('eqKeep').checked;
         const open = ctx.current() === id;
         if (open) ctx.settle();
         const mine = keep ? G.soloOf(ctx.stateOf(id)) : null;
