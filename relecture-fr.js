@@ -11,8 +11,9 @@
    y tient lieu d'une lettre. Les mots sont entiers : relecture.js vérifie leurs bords lui-même, car un vieil iPhone ne sait
    pas regarder en arrière dans une expression régulière. bare : pas de bords à vérifier.
 
-   D'où elles viennent, leurs licences et comment les mesurer de nouveau : README, « La relecture ». Relevées le
-   25 décembre 2026 ; les tics changent, elles sont à revoir deux ou trois fois par an.
+   Relevées le 25 décembre 2026 en mesurant des textes français, avec l'aide de trois listes publiées, choisies et modifiées
+   ici : malherbe et slopcheck-fr (licence MIT), seo-humanizer (© 2026 BlackCat SEO, creativecommons.org/licenses/by/4.0).
+   Les liens, et comment mesurer de nouveau : README, « La relecture ». Les tics changent : à revoir deux ou trois fois par an.
 ============================================================ */
 
 /** Les lettres du français, en minuscules. Toutes celles du monde (\p{L}) demanderaient cinq fois plus de temps au navigateur. */
