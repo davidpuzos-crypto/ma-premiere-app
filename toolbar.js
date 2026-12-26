@@ -75,9 +75,10 @@ export function createToolbar(env) {
   const TOOLS = {
     // Première ligne : le texte ouvert
     title: { label: 'Les titres de ce texte', panel: () => env.titles() },
-    page: { label: 'Autres actions', menu: ['versions', 'find', 'layout', 'refs', 'sheets', '-', 'send', 'print', 'export', 'import', 'focus', '-', 'stuck'] },
+    page: { label: 'Autres actions', menu: ['versions', 'find', 'relire', 'layout', 'refs', 'sheets', '-', 'send', 'print', 'export', 'import', 'focus', '-', 'stuck'] },
     versions: page('Versions enregistrées', 'clock', 'history'),
     find: { ...page('Rechercher et remplacer', 'search', 'find', true), key: 'Ctrl+F' },
+    relire: page('Relecture', 'pencil', 'relire'),
     layout: page('Mise en page', 'doc', 'layout'),
     refs: { ...page('Citations et bibliographie', 'book', 'cite', false, true), shown: () => env.cites() },
     send: page('Envoyer à quelqu\'un', 'send', 'export', '', 'send'),
