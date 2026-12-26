@@ -936,7 +936,7 @@ export function dayOf(state, today, at = '') {
     return { ...out, is: 'done', head: 'Votre part est écrite', pct: 100, go: toRead && !toRead.who.includes(me) ? reading : take,
       text: toRead && !toRead.who.includes(me) ? `${quote(toRead.title)}${toRead.who.length ? `, par ${sayWho(state, toRead.who)},` : ''} attend une relecture.` : free.length ? freeSaid() : left > 0 ? `Le reste avance : encore ${sayPages(left)}${by(end)}.` : 'Le reste avance.' };
   }
-  const now = dayParts(state, today).parts.reduce((s, x) => s + (whoOf(state, x.id, today).mine ? x.n : 0), 0);      // une page se compte par partie : à deux dessus, elle en vaut toujours une
+  const now = myDay(state, today);
   const pre = now >= 0.05 ? `${sayPages(now)} aujourd'hui. ` : '';
   const near = p.target > 0 && p.written >= p.target * 0.75;
   const late = !!p.due && p.due < today;
@@ -985,6 +985,8 @@ export function dayParts(state, k) {
   const parts = Object.keys(sum).filter(id => Math.abs(sum[id]) >= 0.05).map(id => ({ id, title: id ? home[id].title : '', n: tenth(sum[id]) })).sort((a, b) => b.n - a.n);
   return { n: tenth(state.activity[k]), parts };
 }
+/** Ce que mes parties ont gagné ce jour-là. Une page se compte par partie : à deux dessus, elle en vaut toujours une. */
+export const myDay = (state, k) => Math.max(0, tenth(dayParts(state, k).parts.reduce((s, x) => s + (whoOf(state, x.id, k).mine ? x.n : 0), 0)));
 /** Où en est le travail, en parties : « 2 parties écrites sur 6 ». */
 export function sayDoneParts(state) {
   const list = leaves(state.chapters);

@@ -715,6 +715,8 @@ const myView = s => { const activity = Groupe.paceOf(s, s.group.me); return new 
 const mine = () => (state.group ? myView(state) : state);
 /** Les pages d'un jour, comme elles se disent à la personne. */
 const dayPages = day => Math.max(0, writtenOn(mine(), day));
+/** Les mêmes, dans les messages du plan : à deux sur une partie, une page de plus en reste une, comme sur la carte « Aujourd'hui ». */
+const planDay = day => (state.group ? Groupe.myDay(state, day) : dayPages(day));
 /** Cette partie est-elle à moi ? Seul, toujours ; dans un groupe, celles qui portent mon prénom. */
 const ownPart = id => !state.group || Groupe.whoOf(state, id, todayKey()).mine;
 const myStreak = () => streak(mine(), todayKey());
@@ -4225,7 +4227,7 @@ function saidLess(leaf, n, rest) {
   }
   if (rest < 0.05) {
     _less = null;
-    toast(`−${fmt1(n)} ${pageWord(n)} · ${trunc(leafTitle(leaf), 28)} (aujourd'hui : ${fmt1(dayPages(todayKey()))} p.)`, 'success', { key: 'quick' });
+    toast(`−${fmt1(n)} ${pageWord(n)} · ${trunc(leafTitle(leaf), 28)} (aujourd'hui : ${fmt1(planDay(todayKey()))} p.)`, 'success', { key: 'quick' });
     return;
   }
   const again = _less && _less.id === leaf.id && Date.now() - _less.at < 9000 ? _less.n : 0;
@@ -4251,7 +4253,7 @@ function addPage(leaf, delta, count = !inSetup(), quick = false) {
   if (count && saidOther(leaf, d, back)) return;
   const bravo = count ? takeCheer() : '';
   const typed = writerOn() ? looseOn(state, on) : 0;                       // ce que l'éditeur a déjà compté aujourd'hui se dit : la même page ne se note pas deux fois
-  const day = count ? ` (aujourd'hui : ${fmt1(dayPages(on))} p.${typed >= 0.05 ? `, dont ${fmt1(typed)} dans l'éditeur` : ''})` : '';
+  const day = count ? ` (aujourd'hui : ${fmt1(planDay(on))} p.${typed >= 0.05 ? `, dont ${fmt1(typed)} dans l'éditeur` : ''})` : '';
   toast(`+${fmt1(d)} ${pageWord(d)} · ${trunc(leafTitle(leaf), 28)}${bravo ? '. ' + bravo : ''}${bravo && typed < 0.05 ? '' : day}`, 'success', {
     key: 'quick', action: { label: 'Annuler', fn: back },
   });
@@ -4384,7 +4386,7 @@ function askLess(leafId, n) {
       label: `C'était une erreur ${theDay(day)}`, sub: `${fmt1(p)} ${pageWord(p)} notée${p >= 2 ? 's' : ''} ce jour-là`,
       fn() {
         const snap = snapshotState();
-        const was = dayPages(day);
+        const was = planDay(day);
         noteDay(leafId, -n, day);
         fitParts(state, day);
         return () => toast(`${daySaid(day, was)}.`, 'success', { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Journée remise') } });
@@ -4401,7 +4403,7 @@ function askLess(leafId, n) {
 
 /** « Hier passe de 3 à 1 page » */
 const daySaid = (day, was) => {
-  const now = dayPages(day);
+  const now = planDay(day);
   const name = day === todayKey() ? 'Aujourd\'hui' : day === addDays(todayKey(), -1) ? 'Hier' : capFirst(frDate(day, { weekday: 'long', day: 'numeric', month: 'long' }));
   return `${name} passe de ${fmt1(was)} à ${fmt1(now)}\u00A0${pageWord(now)}`;
 };

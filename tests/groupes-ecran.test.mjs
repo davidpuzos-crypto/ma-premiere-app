@@ -670,10 +670,41 @@ const read = () => [win.nodes.eqTitle.textContent, ...win.nodes.eqBody.innerHTML
   assert.ok(!read().includes('Bilan'));
 }
 
-// ── L'application relit un écrit de groupe avant de le montrer (normalizeState, app.js) : ce qu'elle oublierait s'effacerait pour tout le monde au
-//    premier enregistrement. Elle ne se charge pas hors d'une page : on prend ici le texte de cette fonction et de ses voisines ──
+// app.js ne se charge pas hors d'une page : on y prend le texte des fonctions à essayer
+const text = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+/** Ces fonctions d'app.js, telles qu'elles y sont écrites. around : ce qu'elles trouvent autour d'elles. */
+const fromApp = (around, ...names) => {
+  const taken = names.map(name => {
+    const at = text.search(new RegExp(`^(function|const) ${name}\\b`, 'm')), line = text.slice(at, text.indexOf('\n', at));
+    assert.ok(at >= 0, `app.js, ${name}`);
+    return /[;}]( *\/\/.*)?$/.test(line) ? line : text.slice(at, text.indexOf('\n}', at) + 2);
+  });
+  return new Function(...Object.keys(around), `${taken.join('\n')}\nreturn { ${names.join(', ')} };`)(...Object.values(around));
+};
+
+// ── Les messages du plan : après « +1 page », la même journée que sur la carte « Aujourd'hui » ──
 {
-  const text = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  const state = screen([part('a', 'Contexte', 8, 3, by('lea', 'hugo')), part('b', 'Bilan', 4, 0, by('lea'))], { writingDays: [1, 2, 3, 4, 5] });
+  const said = [], leaf = id => G.leaves(state.chapters).find(l => l.id === id);
+  const move = (l, d, count, k = T) => { plus(state, l.id, d, k); return { d, took: d }; };
+  const app = fromApp({ ...Core, Groupe: G, state, todayKey: () => T, _less: null, NF1: new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }), toast: t => said.push(flat(t)), takeCheer: () => '', writerOn: () => false, inSetup: () => false, applyDelta: move, pageBack: () => null },
+    'myView', 'mine', 'dayPages', 'planDay', 'ownPart', 'capFirst', 'plural', 'fmt1', 'pageWord', 'leafTitle', 'trunc', 'saidOther', 'saidLess', 'addPage', 'daySaid');
+  app.addPage(leaf('a'), 1);
+  assert.match(card(state, T, 'a'), /\| 1 page aujourd'hui\. /);
+  app.addPage(leaf('b'), 1); app.addPage(leaf('a'), 0.5);
+  move(leaf('a'), -1); app.saidLess(leaf('a'), 1, 0);
+  assert.match(card(state, T, 'a'), /\| 1,5 page aujourd'hui\. /);
+  assert.deepEqual(said, ['+1 page · Contexte (aujourd\'hui : 1 p.)', '+1 page · Bilan (aujourd\'hui : 2 p.)', '+0,5 page · Contexte (aujourd\'hui : 2,5 p.)', '−1 page · Contexte (aujourd\'hui : 1,5 p.)'], 'à deux sur une partie, une page en reste une');
+  const k = addDays(T, -1);
+  move(leaf('a'), 2, true, k);
+  const was = app.planDay(k);
+  move(leaf('a'), -1, true, k);
+  assert.equal(flat(app.daySaid(k, was)), 'Hier passe de 2 à 1 page', '« 2 pages notées ce jour-là », et l\'on en retire une');
+}
+
+// ── L'application relit un écrit de groupe avant de le montrer (normalizeState) : ce qu'elle oublierait s'effacerait pour tout le monde au
+//    premier enregistrement ──
+{
   const cut = (from, to) => text.slice(text.indexOf(from), text.indexOf(to));
   const env = { ...Core, ...Chrono, Groupe: G, isGroupId, WORK_TYPES, tenth, uid: () => 'neuf', timeAdd: () => [], REVIEW_LABELS: { sent: '', ok: '' }, SYNC_PARTS: 6, SYNC_KEEP: 20 };
   const read = new Function(...Object.keys(env), `${cut('function defaultState()', 'let state ')}${cut('const isObj =', 'function serializeState(')}return normalizeState;`)(...Object.values(env));
