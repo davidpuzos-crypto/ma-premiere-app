@@ -394,6 +394,28 @@ export const goneOf = shared => Object.keys(shared.p).filter(id => shared.p[id].
   .sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : a.id < b.id ? -1 : 1));
 
 /**
+ * Ce que quelqu'un d'autre vient de retirer du plan, et qui me concerne : une partie à mon nom, ou une où l'on a noté des pages d'ici (noted :
+ * partie → pages). Un chapitre part avec ses sous-parties : cela ne fait qu'une question. was, now : cleanShared, avant et après.
+ * [{ id, ids, title, by, pages, noted }], ids : tout ce qui serait à remettre ; pages : celles qui y étaient ; noted : celles d'ici.
+ */
+export function cutsOf(was, now, me, noted = {}) {
+  const left = Object.keys(was.p).filter(id => !was.p[id].gone && now.p[id] && now.p[id].gone && now.p[id].gone.by !== me && seat(now.p, id) === id);
+  if (!left.length) return [];
+  const mine = leaves(chaptersOf(was.p)).filter(l => l.who.includes(me)).map(l => l.id);
+  return left.filter(id => !left.includes(was.p[id].up)).map(id => {
+    const ids = [id, ...left.filter(x => was.p[x].up === id)];
+    const sum = f => Math.max(0, tenth(ids.reduce((s, x) => s + (f(x) || 0), 0)));
+    return { id, ids, title: now.p[id].title, by: now.p[id].gone.by, pages: sum(x => now.p[x].writtenPages), noted: sum(x => noted[x]) };
+  }).filter(x => x.noted || x.ids.some(id => mine.includes(id)));
+}
+/** Le plan (chapters) avec ces parties de nouveau à leur place, leurs pages, leurs prénoms et leur date. shared : ce que l'écran a de commun. */
+export function putBack(chapters, shared, ids) {
+  const p = partsOf(chapters, shared.p);
+  for (const id of ids) if (p[id]) p[id] = { ...p[id], gone: null };
+  return chaptersOf(cleanParts(p).p, Object.fromEntries(chapters.map(c => [c.id, c.expanded])));
+}
+
+/**
  * Ce que l'écran a de commun avec les autres. me : ma place ; day : aujourd'hui, pour dire quand une partie a été retirée. was : ce que
  * cette fonction a rendu la fois d'avant (ou ce qui a été montré depuis). À demander juste avant de retirer une partie : les pages qu'on
  * vient d'y noter, et qui ne sont pas encore parties, y restent.
@@ -1022,6 +1044,18 @@ export function sayNews(news, since, state, today) {
   return `${from} : ${list.slice(0, 3).map((t, i) => (i ? t[0].toUpperCase() + t.slice(1) : t)).join('. ')}.`;
 }
 
+/** « Léa a retiré « Enquête » du plan. Vous y aviez noté 2 pages. » cuts : cutsOf, au moins une. */
+export function sayCuts(cuts, m) {
+  const sum = k => tenth(cuts.reduce((s, x) => s + x[k], 0));
+  const one = cuts.length === 1;
+  const by = cuts.every(x => x.by === cuts[0].by) ? nameOf(m, cuts[0].by) : '';
+  const what = sayNames([...cuts.slice(0, 3).map(x => quote(x.title)), ...(cuts.length > 3 ? [few(cuts.length - 3, 'autre')] : [])]);
+  const head = by || one ? `${by || 'Quelqu\'un'} a retiré ${what} du plan` : `${what} ne sont plus dans le plan`;
+  if (sum('noted')) return `${head}. Vous y aviez noté ${sayPages(sum('noted'))}.`;
+  const pages = sum('pages');
+  return pages ? `${head}, avec ${pages < 2 ? '' : one ? 'ses ' : 'leurs '}${sayPages(pages)}.` : `${head}. ${one ? 'Elle était' : 'Elles étaient'} à votre nom.`;
+}
+
 /* ------------------------------------------------------------
    SE RÉPARTIR — une proposition présentable telle quelle
 ------------------------------------------------------------ */
@@ -1250,9 +1284,9 @@ export function needsEye(card, today) {
 ------------------------------------------------------------ */
 /**
  * Ce qui a changé depuis ma dernière visite et que je n'ai pas fait, le plus important d'abord. was et now : cleanShared ; seats : les places
- * reliées à un compte, avant et maintenant. [{ k: 'deadline' | 'doc' | 'link' | 'mine' | 'due' | 'done' | 'taken' | 'in' | 'pages' | 'plan', … }]
+ * reliées à un compte, avant et maintenant ; asked : les parties retirées dont on parle déjà (cutsOf). [{ k: 'deadline' | 'doc' | 'link' | 'mine' | 'due' | 'done' | 'taken' | 'in' | 'pages' | 'plan', … }]
  */
-export function newsOf(was, now, me, today, seats = [{}, {}]) {
+export function newsOf(was, now, me, today, seats = [{}, {}], asked = []) {
   const out = [];
   if (!was) return out;
   if (was.deadline !== now.deadline) out.push({ k: 'deadline', d: now.deadline });
@@ -1277,7 +1311,7 @@ export function newsOf(was, now, me, today, seats = [{}, {}]) {
   const grew = others.map(l => ({ id: l.id, title: l.title, n: tenth([l.id, ...((l.ss || l.ch).ex || [])].reduce((s, id) => s + (pages[id] || 0), 0)) })).filter(x => x.n > 0).sort((x, y) => y.n - x.n);
   if (grew.length) out.push({ k: 'pages', parts: grew, n: tenth(grew.reduce((s, x) => s + x.n, 0)) });
   const added = [...b.keys()].filter(id => !a.has(id)).length;
-  const gone = [...a.keys()].filter(id => !b.has(id)).length;
+  const gone = [...a.keys()].filter(id => !b.has(id) && !asked.includes(id)).length;
   if (a.size && (added || gone)) out.push({ k: 'plan', added, gone });
   return out;
 }

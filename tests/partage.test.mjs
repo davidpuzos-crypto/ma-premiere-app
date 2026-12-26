@@ -122,6 +122,7 @@ const KEY = `g_${'d'.repeat(44)}`;
 const pagesOf = a => new Map(G.leaves(a.state.chapters).map(l => [l.id, l.written]));
 const total = a => tenth(G.leaves(a.state.chapters).reduce((s, l) => s + l.written, 0));
 const noted = a => tenth(Object.values(a.state.activity).reduce((s, v) => s + v, 0));
+const titles = a => a.state.chapters.map(x => x.title).join();
 const calm = async w => { for (let i = 0; i < 400; i++) { for (const c of w.clients) { c.online = true; c.serve(); c.recv(); } await null; } };
 
 const m = {};
@@ -279,7 +280,6 @@ for (const [times, left, said] of [[1, 1, []], [2, 0, ['denied']]]) {
 {
   const none = () => ({ ...raw0(), p: {} });
   const plan = (a, ...titles) => { a.state.chapters = titles.map((title, i) => ({ id: `${a.c.u}${i}`, title, targetPages: 4, writtenPages: 0, expanded: true, subsections: [] })); };
-  const titles = a => a.state.chapters.map(x => x.title).join();
   for (const alone of [false, true]) {
     const w = world(none(), seats, 5);
     const keeps = { lea: new Map(), hugo: new Map() };
@@ -361,6 +361,46 @@ for (const [times, left, said] of [[1, 1, []], [2, 0, ['denied']]]) {
   assert.deepEqual([total(L), L.leaf('b').writtenPages], [4, 4], 'la lecture ne disparaît pas un instant');
   await calm(w);
   for (const a of [L, H]) assert.deepEqual([total(a), noted(a)], [5, 5], a.c.u);
+}
+
+// Quelqu'un retire du plan une partie qui me concerne : la question reste jusqu'à la réponse, même page fermée
+{
+  const run = a => { for (const t of a.timers.splice(0)) if (t.ms < 5000) t.fn(); };
+  const drop = (a, id) => { a.state.chapters = a.state.chapters.filter(c => c.id !== id); a.save(); };
+  const ids = a => a.p.cuts(GID).map(x => `${x.id} ${x.noted}/${x.pages}`);
+  const w = world(raw0(), seats, 11);
+  const keep = new Map(), c = w.client('hugo');
+  let H = app(w, 'hugo', keep, c);
+  const L = app(w, 'lea');
+  await calm(w);
+  // Hors connexion, deux pages sur la partie d'une autre personne ; pendant ce temps, Léa retire celle-là et une à mon nom
+  c.online = false; H.add('c', 2); H.save();
+  drop(L, 'c'); drop(L, 'a'); await null; L.c.serve();
+  assert.deepEqual(ids(H), []);
+  await calm(w); run(H); await calm(w);
+  assert.deepEqual([ids(H), ids(L), w.raw.p.c.writtenPages, H.p.news(GID)], [['c 2/2'], [], 2, []], 'la page est gardée, et seule la personne concernée est interrogée');
+  // La page se ferme, puis se rouvre : la question est toujours là
+  const again = async () => { H.p.stop(); c.cb = null; H = app(w, 'hugo', keep, c); await calm(w); run(H); await calm(w); };
+  await again(); await again();
+  assert.deepEqual(ids(H), ['c 2/2']);
+  // Je la remets : elle revient chez tout le monde, avec ses pages, et personne n'est interrogé
+  H.state.chapters = G.putBack(H.state.chapters, H.p.shared(GID), ['c']); H.save(); H.p.answered(GID); run(H);
+  await calm(w); run(H); await calm(w);
+  assert.deepEqual([ids(H), ids(L), titles(L), total(L), !!w.raw.p.c.gone, H.c.own.copy.q], [[], [], 'Terrain,Analyse', 2, false, undefined]);
+  // Une autre partie, à mon nom, retirée pendant que tout est fermé : on me le demande à la visite suivante ; « Laisser », et c'est fini
+  H.p.stop(); c.cb = null;
+  drop(L, 'b'); await calm(w);
+  await again();
+  assert.deepEqual([ids(H), H.p.news(GID)], [['b 0/0'], []]);
+  H.p.answered(GID); run(H); await calm(w);
+  assert.deepEqual(ids(H), []);
+  await again();
+  assert.deepEqual([ids(H), H.p.news(GID), titles(H)], [[], [], 'Analyse']);
+  // Remise par quelqu'un d'autre avant ma réponse : il n'y a plus rien à demander
+  drop(L, 'c'); await calm(w); run(H);
+  assert.deepEqual(ids(H), ['c 2/2']);
+  L.state.chapters = G.putBack(L.state.chapters, L.p.shared(GID), ['c']); L.save(); await calm(w);
+  assert.deepEqual(ids(H), []);
 }
 
 // Un envoi dont la réponse s'est perdue repart, et la base ajoute deux fois : ces pages-là s'en vont, celles des autres restent

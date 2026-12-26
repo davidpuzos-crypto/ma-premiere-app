@@ -13,7 +13,7 @@
 
    Aucun accès à la page : ctx, donné par app.js, dit quel état est à l'écran et prévient quand il faut redessiner.
 ============================================================ */
-import { VERSION, cleanShared, teamFrom, toShared, fromShared, changes, applied, merge, revert, same, inviteOf, cardOf, newsOf, sameName, placesOf, hasPlan } from './groupes.js';
+import { VERSION, cleanShared, teamFrom, toShared, fromShared, changes, applied, merge, revert, same, inviteOf, cardOf, newsOf, cutsOf, sameName, placesOf, hasPlan } from './groupes.js';
 
 /** Ce qui, dans un projet de groupe, n'est qu'à la personne : rangé dans son document privé. */
 const OWN = ['dailyGoal', 'meetWeeks', 'rework', 'cuts', 'journal', 'syncLog', 'report', 'milestones'];
@@ -30,6 +30,12 @@ function ownOf(state) {
   const out = {};
   for (const k of OWN) if (state[k] !== undefined) out[k] = plain(state[k]);
   out.shut = Object.fromEntries(state.chapters.filter(c => c.expanded === false).map(c => [c.id, true]));
+  return out;
+}
+/** Les pages que ces envois ajoutent, partie par partie, en plus de celles de to. */
+function pagesIn(ops, to = {}) {
+  const out = { ...to };
+  for (const { path: [at, id, k], op, v } of ops) if (op === 'inc' && at === 'p' && k === 'writtenPages') out[id] = Math.round(((out[id] || 0) + v) * 10) / 10;
   return out;
 }
 /** Ce qui a changé dans le document privé, champ par champ. */
@@ -64,6 +70,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
   const over = new Map();              // les groupes qui n'existent plus pour moi, et depuis quand j'y étais : on ne les rouvre pas
   const get = k => (ctx.get ? ctx.get(k) : null);
   const put = (k, v) => { if (ctx.set) ctx.set(k, v); };
+  const kept = (k, none) => { try { return JSON.parse(get(k)) || none; } catch { return none; } };
 
   /** Ce que l'écran a de commun, en copie : l'application modifie son état sur place, ce qu'on garde ici ne doit pas bouger avec lui. */
   const sharedOf = (s, st) => plain(toShared(st, s.me, s.last, ctx.today()));
@@ -101,7 +108,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     settle(true);
   }
   function listen(id, own) {
-    const s = { id, me: own.p, own, team: null, base: null, last: null, held: null, news: [], inv: '', stop: () => {}, why: '', mute: '', heard: false, turn: 0, aside: asideOf(id) };
+    const s = { id, me: own.p, own, team: null, base: null, last: null, held: null, news: [], inv: '', stop: () => {}, why: '', mute: '', heard: false, turn: 0, aside: asideOf(id), cuts: [], wrote: wroteOf(id) };
     all.set(id, s);
     hear(s);
   }
@@ -152,7 +159,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     hear(s);
   }
   /** Ce que l'appareil gardait de ce groupe. */
-  const forget = id => { for (const k of [logKey(id), heardKey(id), asideKey(id)]) put(k, ''); };
+  const forget = id => { for (const k of [logKey(id), heardKey(id), asideKey(id), wroteKey(id)]) put(k, ''); };
   /**
    * Le groupe s'est effacé, ou ma place a été libérée. La dernière copie est mise à l'abri dans mon compte, et rien n'est clos tant que la
    * personne n'a pas dit si elle la garde (end) : page fermée avant, la question reviendra. Jamais ouvert sur cet appareil, il en reste la
@@ -196,9 +203,10 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     s.base = raw;
     s.last = next;
     s.team = crew;
+    if (!first) ask(s, cutsOf(mine, next, s.me, s.wrote));
     const fresh = !s.seen && !s.cache;       // la première réponse du serveur, et non la copie gardée par l'appareil
     if (fresh) { s.seen = true; visit(s); }
-    if (!still || (fresh && s.news.length)) ctx.changed(s.id, first);
+    if (!still || (fresh && (s.news.length || s.cuts.length))) ctx.changed(s.id, first);
     settle();
   }
   function flush() {
@@ -270,6 +278,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     const list = changes(s.base, s.last);
     if (!list.length) return false;
     const first = !hasPlan(s.base) && hasPlan(s.last);
+    noteHere(s, list);
     const ops = marked(s.id, list);
     s.base = applied(s.base, ops);
     if (newer(s)) { aside(s, [...s.aside, { ops }]); ctx.refused(s.id, 'newer'); return false; }
@@ -303,7 +312,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
    * l'en retire, avant de rien montrer. L'appareil se souvient des envois qu'il n'a pas encore vérifiés : [la case, ce qui s'ajoutait].
    */
   const logKey = id => `jdb_envois_${id}`;
-  const logOf = id => { try { const l = JSON.parse(get(logKey(id)) || '[]'); return Array.isArray(l) ? l.filter(e => Array.isArray(e) && Array.isArray(e[1])) : []; } catch { return []; } };
+  const logOf = id => { const l = kept(logKey(id), []); return Array.isArray(l) ? l.filter(e => Array.isArray(e) && Array.isArray(e[1])) : []; };
   /** Les changements à envoyer, avec leur case s'ils ajoutent quelque chose. Les cases vérifiées (ou trop vieilles) s'effacent au passage. */
   function marked(id, ops) {
     const adds = ops.filter(o => o.op === 'inc');
@@ -336,7 +345,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
    * s.aside : [{ ops, first }], first : le premier plan.
    */
   const asideKey = id => `jdb_groupe_attente_${id}`;
-  const asideOf = id => { try { const l = JSON.parse(get(asideKey(id)) || '[]'); return Array.isArray(l) ? l.filter(x => isObj(x) && Array.isArray(x.ops)) : []; } catch { return []; } };
+  const asideOf = id => { const l = kept(asideKey(id), []); return Array.isArray(l) ? l.filter(x => isObj(x) && Array.isArray(x.ops)) : []; };
   const aside = (s, list) => { s.aside = list; put(asideKey(s.id), list.length ? JSON.stringify(list) : ''); };
   const newer = s => !!s.team && s.team.v > VERSION;
   function late(s, raw) {
@@ -442,13 +451,36 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
   function visit(s) {
     const c = isObj(s.own.copy) ? s.own.copy : null;
     const today = ctx.today();
-    s.news = c ? newsOf(cleanShared(c.s), s.last, s.me, today, [c.k || {}, s.team.here]) : [];
+    const was = c ? cleanShared(c.s) : null;
+    const cuts = was ? cutsOf(was, s.last, s.me, s.wrote) : [];
+    s.cuts = c && Array.isArray(c.q) ? c.q.filter(x => isObj(x) && Array.isArray(x.ids)) : [];
+    s.news = c ? newsOf(was, s.last, s.me, today, [c.k || {}, s.team.here], [...s.cuts, ...cuts].flatMap(x => x.ids)) : [];
     s.since = c ? c.d : '';
-    if (!c || c.d !== today) remember(s, 4000);
+    if (cuts.length) ask(s, cuts); else if (!c || c.d !== today) remember(s, 4000);
+  }
+  /**
+   * Quelqu'un a retiré du plan une partie qui me concerne (cutsOf) : la remettre, ou la laisser partir ? La question tient jusqu'à la réponse,
+   * même page fermée (q, dans la copie de mon document). Elle s'efface seule si la partie est remise par quelqu'un.
+   */
+  function ask(s, cuts) {
+    if (!cuts.length) return;
+    s.cuts = [...asked(s).filter(x => !cuts.some(c => c.id === x.id)), ...cuts];
+    remember(s, 0);
+  }
+  const asked = s => s.cuts.filter(x => s.last && s.last.p[x.id] && s.last.p[x.id].gone);
+  /** Les pages notées d'ici, partie par partie. L'appareil seul s'en souvient : on ne compte personne, on sait seulement ce qui mérite d'être redemandé. */
+  const wroteKey = id => `jdb_groupe_pages_${id}`;
+  const wroteOf = id => { const w = kept(wroteKey(id), {}); return isObj(w) ? w : {}; };
+  function noteHere(s, ops) {
+    const now = pagesIn(ops, s.wrote);
+    if (same(now, s.wrote)) return;
+    s.wrote = now;
+    put(wroteKey(s.id), JSON.stringify(now));
   }
   /** Là où j'en suis de ce que font les autres. */
   function remember(s, ms) {
-    const copy = { d: ctx.today(), s: plain(s.last), k: { ...s.team.here } };
+    const q = asked(s);
+    const copy = { d: ctx.today(), s: plain(s.last), k: { ...s.team.here }, ...(q.length ? { q: plain(q) } : {}) };
     s.own = { ...s.own, copy };
     later(() => { if (all.get(s.id) === s) commun.keepOwn(s.id, { copy }).catch(() => {}); }, ms);
   }
@@ -489,6 +521,10 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     since: id => (all.has(id) ? all.get(id).since : ''),
     /** « Vu » : ces nouvelles ne reviendront pas, ici ni ailleurs. */
     quiet: id => { const s = all.get(id); if (s && s.last && s.team) { s.news = []; remember(s, 0); } },
+    /** Les parties qui me concernent et que quelqu'un d'autre a retirées, tant que je n'ai pas répondu (cutsOf, dans groupes.js). */
+    cuts: id => (all.has(id) ? asked(all.get(id)) : []),
+    /** La réponse est donnée : la question ne reviendra pas. */
+    answered: id => { const s = all.get(id); if (s && s.last && s.team) { s.cuts = []; remember(s, 0); } },
     shared: id => (all.has(id) ? all.get(id).last : null),
     copy: id => (all.has(id) ? all.get(id).own.copy || null : null),
     tell: id => (all.has(id) ? sayOut(all.get(id), true) : Promise.resolve()),

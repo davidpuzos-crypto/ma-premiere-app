@@ -490,6 +490,10 @@ body.empty-plan #viewThese .board { grid-template-columns: minmax(0, 1fr); max-w
 .rv-txt b { font-weight: 600; }
 .rv-ghost { color: var(--ink-2); }
 .rv-item .link-btn { flex: none; color: var(--terra); text-decoration-color: rgba(158,72,18,.4); font-weight: 600; }
+.rv-item.ask { flex-wrap: wrap; row-gap: 0; }
+.rv-item.ask .rv-txt { flex-basis: 260px; }
+.rv-acts { display: flex; gap: 26px; margin-left: 30px; }
+.rv-acts .link-btn { min-height: 40px; }
 .rv-more { font-size: var(--f-sm); color: var(--ink-2); padding-left: 30px; }
 
 /* La note de bas de page du jour : une photo qui se fond dans le texte, jamais dessous (il reste lisible sans elle) */

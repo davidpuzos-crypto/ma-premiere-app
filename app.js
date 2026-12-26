@@ -2775,20 +2775,42 @@ function addJob() {
   saveNow();
   updateDashboard();
 }
-/** Entre le bandeau et le plan, une seule ligne : le site trop ancien pour ce groupe, le groupe qui ne répond pas ou, sinon, ce que les autres ont fait depuis ma dernière visite. */
+/**
+ * Entre le bandeau et le plan, une seule ligne : le site trop ancien pour ce groupe, le groupe qui ne répond pas, une partie à moi que quelqu'un
+ * a retirée ou, sinon, ce que les autres ont fait depuis ma dernière visite.
+ */
 function renderTeamNews(el) {
   const [off, old] = [partage.hushed(_proj), partage.newer(_proj)];
-  const news = off || old ? '' : Groupe.sayNews(partage.news(_proj), partage.since(_proj), state, todayKey());
+  const cuts = off || old ? [] : partage.cuts(_proj);
+  const news = off || old || cuts.length ? '' : Groupe.sayNews(partage.news(_proj), partage.since(_proj), state, todayKey());
   const line = old ? { icon: 'alert', text: 'Ce groupe utilise une version plus récente du Journal. Rechargez la page pour continuer.', acts: '<button type="button" class="link-btn" onclick="location.reload()">Recharger</button>' }
     : off ? { icon: 'alert', text: off.again ? 'On redemande au groupe…' : `Le groupe ne répond pas pour le moment. Voici votre dernière copie${sayCopy(off.at)}.`, acts: off.again ? '' : '<button type="button" class="link-btn" onclick="askGroup()">Réessayer</button>' }
+    : cuts.length ? { icon: 'users', ask: ' ask', text: Groupe.sayCuts(cuts, state.group.m), acts: `<span class="rv-acts"><button type="button" class="link-btn" onclick="cutsBack()">${cuts.length > 1 ? 'Les' : 'La'} remettre</button><button type="button" class="link-btn" onclick="cutsOut()">Laisser</button></span>` }
     : news ? { icon: 'users', text: news, acts: `<button type="button" class="rv-x" onclick="hushNews()" aria-label="Fermer">${icon('x')}</button>` } : null;
   el.classList.toggle('hidden', !line);
   el.classList.toggle('up', !news);
-  el.innerHTML = line ? `<div class="rv-item">${icon(line.icon)}<span class="rv-txt">${esc(typo(line.text))}</span>${line.acts}</div>` : '';
+  el.innerHTML = line ? `<div class="rv-item${line.ask || ''}">${icon(line.icon)}<span class="rv-txt">${esc(typo(line.text))}</span>${line.acts}</div>` : '';
 }
 /** De quand date la copie que garde l'appareil : « , de 18 h 05 », « , du 12 janvier à 18 h 05 » ; rien si on ne le sait pas. */
 const sayCopy = ms => { if (!ms) return ''; const day = dayKey(new Date(ms)); return day === todayKey() ? `, de ${fmtClock(ms)}` : `, du ${Groupe.nearly(day, todayKey())} à ${fmtClock(ms)}`; };
 function hushNews() { partage.quiet(_proj); renderReviewStrip(); }
+/** « La remettre » : la partie que quelqu'un a retirée reprend sa place, avec ses pages, ses prénoms et sa date. */
+function cutsBack() {
+  if (!requireReady() || !state.group) return;
+  const cuts = partage.cuts(_proj);
+  const ids = cuts.flatMap(x => x.ids);
+  const snap = snapshotState();
+  state.chapters = Groupe.putBack(state.chapters, partage.shared(_proj), ids);
+  // Lue dans un document, elle s'y suit de nouveau
+  const keys = state.chapters.flatMap(ch => [ch, ...ch.subsections].filter(p => ids.includes(p.id) && p.docFile && p.docKey).flatMap(p => removedKeys(ch, p)));
+  state.docIgnore = state.docIgnore.filter(k => !keys.includes(k));
+  saveNow();
+  partage.answered(_proj);
+  render();
+  if (cuts.length) toast(cuts.length > 1 ? 'Elles sont de retour dans le plan.' : `« ${trunc(cuts[0].title, 40)} » est de retour dans le plan.`, 'success', { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'C\'est annulé.') } });
+}
+/** « Laisser » : d'accord, elle n'est plus au plan. */
+function cutsOut() { partage.answered(_proj); renderReviewStrip(); }
 /** « Réessayer » : le groupe est redemandé à la base, sans rien lâcher de ce qui est à l'écran. */
 function askGroup() { if (requireReady() && state.group) partage.retry(_proj); }
 
@@ -3929,8 +3951,8 @@ function stakeOf(id) {
     return pages < 0.05 ? '' : to[0].toUpperCase() + to.slice(1);
   }
   if (lost < 0.05 && !some) return '';
-  const gone = lost < 0.05 ? '' : `${fmt1(lost)}\u00A0${pageWord(lost)} ne compter${lost >= 2 ? 'ont' : 'a'} plus dans votre total. `;
-  if (!some) return `${gone}Vos journées, elles, ne changent pas.`;
+  const gone = lost < 0.05 ? '' : `${fmt1(lost)}\u00A0${pageWord(lost)} ne compter${lost >= 2 ? 'ont' : 'a'} plus dans ${state.group ? 'notre' : 'votre'} total. `;
+  if (!some) return `${gone}${state.group ? 'Nos' : 'Vos'} journées, elles, ne changent pas.`;
   const host = at.ss && home !== id ? findCh(home) : null;           // pas compté, mais écrit : son passage reste dans le texte de son chapitre
   if (host) return `${gone}${its('reste', 'restent')} dans le texte de « ${trunc(host.title, 40)} ».`;
   return `${gone}${its('est gardé', 'sont gardés')} : vous ${words > 1 ? 'les' : 'le'} retrouverez dans « Écrire », sous « Hors du plan ».`;
@@ -10293,7 +10315,7 @@ Object.assign(window, {
   // Agenda, textes
   openAgenda, pmDay, openNextDate, openText, openChrono, openNext, openMethods,
   // Écrits de groupe
-  openGroup, openPart, openTeam, openSplit, openTeamDay, tellGroup, reportWho, teamAct, hushNews, askGroup, tickJob, addJob,
+  openGroup, openPart, openTeam, openSplit, openTeamDay, tellGroup, reportWho, teamAct, hushNews, cutsBack, cutsOut, askGroup, tickJob, addJob,
   // Synchro Word
   wordAction, openDocxModal, pickWordFile, handleDocxFile, unlinkFile,
   docxToggle, docxMap, docxSetScope, docxSetKeep, docxSetLevel, docxSetMode, docxSetNewTitle, docxSetPages, docxResetPages, docxSetTotal,
