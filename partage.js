@@ -454,6 +454,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     const now = sharedOf(s, st);
     const { shared, kept } = revert(m.before, m.after || now, now, s.me, ctx.today());
     s.last = shared;
+    ask(s, cutsOf(now, shared, s.me, s.wrote), []);      // « La remettre », défait : on est de nouveau devant la question
     return { flat: live(m.group, st, JSON.parse(m.flat)), kept: kept.length };
   }
 

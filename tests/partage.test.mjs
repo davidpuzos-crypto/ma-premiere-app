@@ -383,6 +383,20 @@ for (const [times, left, said] of [[1, 1, []], [2, 0, ['denied']]]) {
   const again = async () => { H.p.stop(); c.cb = null; H = app(w, 'hugo', keep, c); await calm(w); run(H); await calm(w); };
   await again(); await again();
   assert.deepEqual(ids(H), ['c 2/2']);
+  // « La remettre », puis « Annuler » : la question est de nouveau là, même quand l'écho du premier geste arrive juste après le second
+  for (const echo of [false, true]) {
+    const mk = H.mark();
+    H.state.chapters = G.putBack(H.state.chapters, H.p.shared(GID), ['c']); H.save(); H.p.answered(GID); run(H);
+    await calm(w);
+    assert.deepEqual([ids(H), titles(L)], [[], 'Terrain,Analyse']);
+    const old = copy(w.raw);
+    H.undo(mk);
+    assert.deepEqual([ids(H), titles(H)], [['c 2/2'], 'Terrain'], 'tout de suite');
+    if (echo) c.cb.data(old, { cache: false, wait: false });
+    await calm(w); run(H); await calm(w);
+    assert.deepEqual([ids(H), ids(L), titles(L), w.raw.p.c.writtenPages], [['c 2/2'], [], 'Terrain', 2]);
+  }
+  await again();
   // Je la remets : elle revient chez tout le monde, avec ses pages, et personne n'est interrogé
   H.state.chapters = G.putBack(H.state.chapters, H.p.shared(GID), ['c']); H.save(); H.p.answered(GID); run(H);
   await calm(w); run(H); await calm(w);
