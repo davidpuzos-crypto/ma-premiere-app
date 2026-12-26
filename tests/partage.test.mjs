@@ -1,6 +1,7 @@
 // Un projet de groupe, d'un écran à l'autre (partage.js) : des appareils simulés, un serveur en mémoire, un réseau lent, des coupures.
 // Aucune donnée réelle, rien n'est envoyé nulle part.
 import assert from 'node:assert/strict';
+import { createCommun } from '../commun.js';
 import { createPartage, isGroupId } from '../partage.js';
 import * as G from '../groupes.js';
 
@@ -442,6 +443,34 @@ for (const [times, left, said] of [[1, 1, []], [2, 0, ['denied']]]) {
   assert.equal(L.state.group.t.t2, undefined);
   H.state.group.t.t2 = t2; H.save(); await calm(w);
   assert.deepEqual([Object.keys(L.state.group.t.t2.who), L.both.length, H.both.length], [[lea], 2, 2]);
+}
+
+// La vraie base prend chaque envoi à son tour : ce qu'elle annonce juste avant date d'avant mon geste. L'écran l'a déjà fait, il ne recule pas
+{
+  const todo = [], seen = [];                               // ce que l'appareil a à faire, dans l'ordre ; ce que l'écran a reçu
+  let here = { t: 'Terrain', n: 1 }, own = { p: 'moi', note: '' }, group = null, mine = null;
+  const say = () => { const [g, o] = [copy(here), copy(own)]; setTimeout(() => { if (group) group({ exists: () => true, data: () => g, metadata: {} }); if (mine) mine({ forEach: fn => fn({ id: GID, data: () => o }), metadata: {} }); }, 0); };
+  const F = {
+    doc: (db, ...path) => path.join('/'), collection: (db, ...path) => path.join('/'), FieldPath: class { constructor(k) { this.k = k; } },
+    onSnapshot: (ref, opt, next) => { if (ref === `groups/${GID}`) group = next; else mine = next; return () => { group = null; }; },
+    updateDoc: (ref, { k }, v) => { todo.push(() => { if (ref === `groups/${GID}`) here = { ...here, [k]: v }; else own = { ...own, [k]: v }; say(); }); return new Promise(() => {}); },
+    getDocFromCache: () => new Promise((ok, no) => { todo.push(() => no(new Error('cette copie ne se lit pas'))); }),
+  };
+  const go = async () => { for (let i = 0; i < 6; i++) { if (todo.length) todo.shift()(); await new Promise(ok => setTimeout(ok, 1)); } };
+  const c = createCommun({ fs: F, db: null, uid: () => 'lea' });
+  const stop = c.watch(GID, 'moi', { data: raw => seen.push(raw.n) });
+  c.watchMine(list => seen.push(list[0].own.note));
+  say(); await go();
+  assert.deepEqual(seen.splice(0), [1, '']);
+  todo.push(say);                                           // la réponse du geste d'avant, au moment où deux autres partent
+  c.send(GID, [{ path: ['n'], op: 'set', v: 2 }]); c.send(GID, [{ path: ['n'], op: 'set', v: 3 }]); c.sendOwn(GID, [{ path: ['note'], op: 'set', v: 'lu' }]);
+  await go(); await go();
+  assert.deepEqual(seen.splice(0), [3, 'lu'], 'ni 1, ni 2, ni la note vide');
+  say(); await go();
+  assert.deepEqual(seen.splice(0), [3, 'lu'], 'ensuite, tout arrive aussitôt');
+  // On quitte ce groupe pendant qu'un envoi part : plus rien n'en arrive
+  c.send(GID, [{ path: ['n'], op: 'set', v: 4 }]); say(); await new Promise(ok => setTimeout(ok, 1)); stop(); await go();
+  assert.deepEqual(seen.filter(x => typeof x === 'number'), []);
 }
 
 // Un envoi dont la réponse s'est perdue repart, et la base ajoute deux fois : ces pages-là s'en vont, celles des autres restent
