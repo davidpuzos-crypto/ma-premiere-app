@@ -499,6 +499,63 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   assert.ok(!/Lea|Hugo|Ines/.test(G.sayWhere(s, { written: 6, total: 18 }, T)));
   assert.deepEqual([['Hugo'], ['Hugo', 'Inès'], ['Hugo', 'Inès', 'Sami'], []].map(G.sayNames), ['Hugo', 'Hugo et Inès', 'Hugo, Inès et Sami', '']);
 }
+// ── Une partie retirée par quelqu'un d'autre : on ne me demande que ce qui me concerne, et elle se remet comme elle était ──
+{
+  const make = () => {
+    const s = project([ch('a', 'Un', 4, 2), ch('b', 'Deux', 0, 0, [['b1', 'Terrain', 4, 3], ['b2', 'Mesures', 5]]), ch('c', 'Trois', 5, 1), ch('d', 'Quatre', 5)]);
+    G.give(s.chapters, 'b', 'who', ['lea']); G.give(s.chapters, 'b', 'due', '2027-01-05'); G.give(s.chapters, 'c', 'who', ['ines']);
+    return s;
+  };
+  const s = make(), was = G.toShared(s, 'hugo');
+  const without = (...ids) => { const x = make(); for (const id of ids) Plan.remove(x.chapters, x.writer = bare(), id); return G.toShared(x, 'hugo', was, T); };
+  const cuts = (now, me, noted) => G.cutsOf(was, now, me, noted);
+  const say = (now, me, noted) => flat(G.sayCuts(cuts(now, me, noted), s.group.m));
+  const all = without('b', 'c', 'd', 'a');
+  assert.deepEqual(cuts(all, 'lea'), [{ id: 'b', ids: ['b', 'b1', 'b2'], title: 'Deux', by: 'hugo', pages: 3, noted: 0 }], 'un chapitre et ses sous-parties : une seule question');
+  assert.deepEqual([cuts(all, 'hugo'), cuts(was, 'lea'), cuts(without('d'), 'lea'), cuts(all, 'ines').map(x => x.id)], [[], [], [], ['c']], 'ni ce que j\'ai retiré, ni la partie de quelqu\'un d\'autre');
+  assert.deepEqual(cuts(without('b1'), 'lea').map(x => [x.id, x.ids.join()]), [['b1', 'b1']]);
+  // Des pages notées d'ici, dans la partie de personne ou de quelqu'un d'autre
+  assert.deepEqual(cuts(all, 'lea', { a: 2, c: 0.5, d: 0 }).map(x => [x.id, x.noted]), [['a', 2], ['b', 0], ['c', 0.5]]);
+  // Fusionnée avec une autre, elle n'est pas perdue : ses pages y sont
+  const x = make(); Plan.merge(x.chapters, x.writer = bare(), 'd');
+  assert.deepEqual(cuts(G.toShared(x, 'hugo', was, T), 'lea', { d: 1 }), []);
+  // Ce qu'on en dit
+  assert.equal(say(all, 'lea'), 'Hugo a retiré « Deux » du plan, avec ses 3 pages.');
+  assert.equal(say(without('c'), 'ines'), 'Hugo a retiré « Trois » du plan, avec 1 page.');
+  assert.equal(say(without('b2'), 'lea'), 'Hugo a retiré « Mesures » du plan. Elle était à votre nom.');
+  assert.equal(say(without('a'), 'lea', { a: 2 }), 'Hugo a retiré « Un » du plan. Vous y aviez noté 2 pages.');
+  assert.equal(say(all, 'lea', { a: 2, c: 1, d: 1 }), 'Hugo a retiré « Un », « Deux », « Trois » et 1 autre du plan. Vous y aviez noté 4 pages.');
+  const two = clone(cuts(all, 'lea', { a: 1 })); two[1].by = 'ines';
+  assert.equal(flat(G.sayCuts(two.map(c => ({ ...c, noted: 0 })), s.group.m)), '« Un » et « Deux » ne sont plus dans le plan, avec leurs 5 pages.');
+  assert.equal(flat(G.sayCuts([{ ...two[0], by: 'parti' }], s.group.m)), 'Quelqu\'un a retiré « Un » du plan. Vous y aviez noté 1 page.');
+  // Remises : à leur place, avec tout ce qu'elles avaient, sans défaire ce qui a changé depuis
+  const less = without('b', 'c');
+  const y = { ...make(), ...G.fromShared(less, make(), 'lea') };
+  y.chapters.push(ch('e', 'Cinq', 7)); y.chapters[0].title = 'Début';
+  const back = G.putBack(y.chapters, less, ['b', 'b1', 'b2']);
+  assert.deepEqual(back.map(c => [c.title, c.subsections.map(z => `${z.id} ${z.writtenPages}`).join()]), [['Début', ''], ['Deux', 'b1 3,b2 0'], ['Quatre', ''], ['Cinq', '']]);
+  assert.deepEqual([back[1].who, back[1].due], [['lea'], '2027-01-05']);
+  assert.ok(less.p.b.gone, 'ce que le groupe sait ne bouge pas tant que rien n\'est envoyé');
+  assert.deepEqual(G.goneOf(G.toShared({ ...y, chapters: back }, 'lea', less, T)).map(z => z.id), ['c']);
+  // Et la nouvelle « le plan a changé » ne répète pas ce qu'on demande déjà
+  assert.deepEqual([G.newsOf(was, all, 'lea', T).map(n => n.k), G.newsOf(was, without('b'), 'lea', T, [{}, {}], ['b', 'b1', 'b2'])], [['plan'], []]);
+  // La dernière sous-partie d'un chapitre lui laisse ses pages en partant : celles d'ici comptent encore, et ce chapitre n'est pas une partie de plus
+  const last = without('b2', 'b1'), rest = make(); rest.chapters = G.chaptersOf(last.p).filter(c => c.id !== 'b');
+  assert.deepEqual(G.newsOf(was, last, 'ines', T).filter(n => n.k === 'plan'), [{ k: 'plan', added: 0, gone: 2 }]);
+  assert.deepEqual(G.cutsOf(last, G.toShared(rest, 'hugo', last, T), 'ines', { b1: 2 }).map(c => [c.id, c.ids.join(), c.pages, c.noted]), [['b', 'b', 3, 2]]);
+  // Ce que je touche, je l'ai vu : une partie qui est revenue, un chapitre sans la sous-partie qu'on en a retirée
+  const touch = id => [{ path: ['p', id, 'title'], op: 'set', v: 'Vu' }];
+  const told = (copy, raw, id) => G.applied({ copy: { s: copy } }, G.ownSteps({ s: copy }, touch(id), G.applied(raw, touch(id)))).copy.s.p;
+  assert.deepEqual([told(all, was, 'a').a, told(was, without('b1'), 'b').b1.gone, told(was, without('b1'), 'a').b1.gone], [{ ...was.p.a, title: 'Vu' }, { by: 'hugo', d: T }, was.p.b1.gone]);
+}
+// ── Deux personnes sur la même partie ──
+{
+  const s = project([ch('a', 'Un', 4), ch('b', 'Deux', 0, 0, [['b1', 'Terrain', 4], ['b2', 'Mesures', 5]])]);
+  G.give(s.chapters, 'a', 'who', ['lea', 'hugo']); G.give(s.chapters, 'b1', 'who', ['lea', 'hugo', 'ines']);
+  s.group.t = { t1: { n: 'Bibliographie', who: { lea: true, ines: true }, o: 1 } };
+  assert.deepEqual([G.sayBoth(s, 'a', ['hugo']), G.sayBoth(s, 'b1', ['hugo', 'ines']), G.sayBoth(s, 't1', ['ines']), G.sayBoth(s, 'z', ['ines'])].map(flat), [
+    'Hugo a pris « Un » aussi. Vous êtes deux sur cette partie.', 'Hugo et Ines ont pris « Terrain » aussi. Vous êtes trois sur cette partie.', 'Ines a pris « Bibliographie » aussi. Vous êtes deux sur cette tâche.', '']);
+}
 // ── Le code pour rejoindre ──
 {
   const c = G.newCode();

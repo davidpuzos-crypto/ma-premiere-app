@@ -263,9 +263,12 @@ export function setTarget(chapters, id, n) {
   return done();
 }
 
+/** Les parties où l'on écrit : { x, ch, told }. told : dite écrite dans un groupe, elle a les pages qu'elle a (groupes.js, leaves), et n'en prend ni n'en cède. */
+export const leavesIn = chapters => chapters.flatMap(ch => (ch.subsections.length ? ch.subsections : [ch]).map(x => ({ x, ch, told: speaks(x, 'review') || speaks(ch, 'review') })));
+
 /** Le plus petit nombre de pages auquel fitTotal peut ramener le plan : aucune partie ne descend sous ce qui y est écrit. */
-export const leastTotal = chapters => chapters.flatMap(ch => (ch.subsections.length ? ch.subsections : [ch]))
-  .reduce((s, x) => { const n = Math.round(x.targetPages || 0); return s + Math.min(n, Math.max(1, Math.ceil(tenth(x.writtenPages)))); }, 0);
+export const leastTotal = chapters => leavesIn(chapters)
+  .reduce((s, { x, told }) => { const n = Math.round(x.targetPages || 0); return s + (told ? n : Math.min(n, Math.max(1, Math.ceil(tenth(x.writtenPages))))); }, 0);
 
 /**
  * Ramène le plan à un nombre de pages. Ce qui reste à écrire se partage la différence, chaque partie selon ce qu'il lui
@@ -275,13 +278,13 @@ export const leastTotal = chapters => chapters.flatMap(ch => (ch.subsections.len
  */
 export function fitTotal(chapters, total, hold = []) {
   const goal = Math.round(total);
-  const leaves = chapters.flatMap(ch => (ch.subsections.length ? ch.subsections : [ch]).map(x => ({ x, over: ch.review === 'ok' })));
+  const leaves = leavesIn(chapters);
   const n = l => Math.round(l.x.targetPages || 0);
   const diff = goal - leaves.reduce((s, l) => s + n(l), 0);
   if (!diff || !(goal > 0)) return NO;
   const have = l => tenth(l.x.writtenPages);
   // Ce qu'une partie peut céder ; ce qui lui reste à écrire, si c'est elle qui grandit
-  const room = diff < 0 ? l => Math.max(0, n(l) - Math.max(1, Math.ceil(have(l)))) : l => (l.over ? 0 : Math.max(0, n(l) - have(l)));
+  const room = l => (l.told ? 0 : diff < 0 ? Math.max(0, n(l) - Math.max(1, Math.ceil(have(l)))) : l.ch.review === 'ok' ? 0 : Math.max(0, n(l) - have(l)));
   const sets = [leaves.filter(l => !hold.includes(l.x.id)), leaves.filter(l => hold.includes(l.x.id))];
   const plan = new Map();
   let left = Math.abs(diff);

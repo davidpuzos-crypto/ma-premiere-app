@@ -698,7 +698,7 @@
         <input type="number" id="pmTotal" class="form-control" min="1" inputmode="numeric" />
       </div>
     </div>
-    <p class="form-hint pm-hint">Changer l'objectif total ajuste tous vos chapitres en proportion.</p>
+    <p class="form-hint pm-hint">Changer l'objectif total ajuste <span class="only-solo">tous vos chapitres</span><span class="only-team">toutes les parties</span> en proportion.</p>
     <div class="form-group only-solo">
       <span class="form-label" id="pmDaysLbl">Les jours où j'écris</span>
       <div class="day-chips ag-days" id="pmDays" role="group" aria-labelledby="pmDaysLbl"></div>
@@ -876,7 +876,7 @@
           <option value="60">1 h avant</option>
           <option value="1440">la veille</option>
         </select></label>
-      <label class="check-row"><input type="checkbox" id="calIncChapters" /> Fin visée de chaque chapitre</label>
+      <label class="check-row"><input type="checkbox" id="calIncChapters" /> <span><span class="only-solo">Fin visée de chaque chapitre</span><span class="only-team">Quand finir chacune de mes parties</span></span></label>
       <label class="check-row"><input type="checkbox" id="calIncSync" /> <span id="calSyncLbl">Bilan de la semaine</span></label>
       <label class="check-row"><input type="checkbox" id="calIncMeet" /> <span><span data-w="sendPages">Faire lire mes pages</span>, toutes les
         <select id="calMeetWeeks" class="form-control cal-inline" aria-label="Nombre de semaines entre deux envois">
@@ -1303,8 +1303,8 @@
       </details>
       <details class="help-q">
         <summary>Combien de pages écrire par jour&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
-        <p>Donnez votre date de rendu et cochez les jours où vous pouvez écrire&nbsp;: le Journal fait le calcul, et le refait chaque semaine d'après ce que vous avez écrit.</p>
-        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('due')">Calculer mes pages par jour</button></p>
+        <p>Donnez votre date de rendu et cochez les jours où vous pouvez écrire&nbsp;: le Journal fait le calcul, et le refait chaque semaine d'après ce que vous avez écrit.<span class="only-team"> Dans un groupe, la date est la même pour tout le monde, et le calcul se fait par semaine.</span></p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('due')"><span class="only-solo">Calculer mes pages par jour</span><span class="only-team">Voir la date du groupe</span></button></p>
       </details>
       <details class="help-q">
         <summary>Comment corriger une erreur&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
@@ -1313,8 +1313,16 @@
       </details>
       <details class="help-q">
         <summary>Comment changer mon plan&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
-        <p>Touchez «&nbsp;Modifier&nbsp;» au-dessus de vos chapitres. Vous pouvez renommer, déplacer, découper, réunir, supprimer, et changer les pages prévues. Vos textes et vos pages suivent.</p>
-        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('plan')">Modifier mon plan</button></p>
+        <p>Touchez «&nbsp;Modifier&nbsp;» au-dessus <span class="only-solo">de vos chapitres</span><span class="only-team">du plan</span>. Vous pouvez renommer, déplacer, découper, réunir, supprimer, et changer les pages prévues. Vos textes et vos pages suivent.</p>
+        <p class="only-team">Le changement vaut pour tout le groupe. Si vous retirez une partie déjà commencée, la personne qui y a travaillé peut la remettre.</p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('plan')" data-w="change">Modifier mon plan</button></p>
+      </details>
+      <details class="help-q hidden" id="helpTeam">
+        <summary>Comment écrire un travail à plusieurs&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
+        <p>Créez un groupe&nbsp;: votre travail, un plan même provisoire, un prénom par partie. Envoyez ensuite le lien&nbsp;: chaque personne voit ses parties, même sans compte.</p>
+        <p>Chaque personne note ses pages. Si vous écrivez dans un même Google Docs, reliez-le avec «&nbsp;Notre document&nbsp;»&nbsp;: les pages de tout le monde se comptent toutes seules.</p>
+        <p>Au-dessus du plan, touchez le nombre de personnes pour inviter quelqu'un, vous répartir les parties ou quitter le groupe. Si vous le quittez, votre prénom s'efface, vos pages restent au groupe, et vous pouvez garder une copie du plan.</p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm only-team" onclick="helpGo('team')">Voir mon groupe</button><button type="button" class="btn btn-neutral btn-sm only-solo" onclick="helpGo('group')">Créer un groupe</button><button type="button" class="btn btn-neutral btn-sm only-solo" onclick="helpGo('code')">J'ai un code</button></p>
       </details>
       <details class="help-q">
         <summary>Où sont mes textes&nbsp;? Peuvent-ils se perdre&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
@@ -1354,6 +1362,7 @@
       <details class="help-q">
         <summary>Qui peut lire ce que j'écris&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
         <p>Aucun autre membre. Si vous rejoignez la promo, on y voit votre pseudonyme, ce que vous choisissez d'y publier et, si vous le voulez bien, votre avancement. Jamais votre nom, votre titre ni vos textes.</p>
+        <p class="hidden" id="helpTeamSee">Dans un travail de groupe, chaque personne voit ce qui est au groupe, et rien de vos autres projets.</p>
         <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('privacy')">Confidentialité</button></p>
       </details>
     </div>
@@ -1375,6 +1384,8 @@
         <dd>Le site est hébergé par GitHub Pages. Vos données sont chez Firebase, un service de Google, dans un espace rattaché à votre compte&nbsp;: aucun autre membre ne peut l'ouvrir. Comme sur tout site, les hébergeurs notent l'adresse IP des visiteurs, pour la sécurité. GitHub et Google sont des sociétés américaines&nbsp;: votre connexion, notamment, est traitée aux <span class="nw">États-Unis</span>, dans le cadre de protection reconnu par l'Union européenne (Data Privacy Framework).</dd></div>
       <div><dt>Les textes écrits ici</dt>
         <dd>L'éditeur est facultatif. Si vous l'utilisez, vos textes sont gardés dans votre compte&nbsp;: ils vous suivent d'un appareil à l'autre, avec leurs images et jusqu'à trente versions par chapitre. Vous pouvez à tout moment choisir de ne les garder que sur votre appareil («&nbsp;Écrire&nbsp;», sous la liste de vos textes)&nbsp;: ils ne sont alors envoyés nulle part. Ils servent à vous être rendus et à compter vos pages, à rien d'autre, et la promo ne les voit jamais. Comme dans tout service en ligne, la personne qui gère le Journal a un accès technique à ce qui est enregistré dans les comptes&nbsp;: elle ne lit pas vos textes, sauf si vous lui demandez de l'aide. Une image est réduite sur votre appareil, et le lieu ou la date qu'une photo garde en elle sont retirés. Un texte, une version ou un compte supprimés sont effacés de la base, avec leurs images.</dd></div>
+      <div><dt>Un travail de groupe (facultatif)</dt>
+        <dd>Les personnes du groupe voient ce qui est à lui&nbsp;: son titre, son plan, ses dates et ses tâches, les prénoms, les pages de chaque partie jour par jour, le lien du document commun. Les pages y sont comptées par partie, jamais par personne. Le groupe n'a ni votre adresse, ni votre pseudonyme de la promo, ni rien de vos autres projets. Qui a le lien d'invitation voit, même sans compte, le titre, le plan, les prénoms, les dates et les tâches&nbsp;: ne l'envoyez qu'au groupe, et changez-le s'il est allé plus loin. Si vous partez, ou si vous supprimez votre compte, votre prénom s'efface et les pages restent. Quand la dernière personne part, tout est effacé.</dd></div>
       <div><dt>Votre document</dt>
         <dd>Fichier ou texte collé, il est lu sur votre appareil et n'est envoyé nulle part&nbsp;; un fichier reçu par le menu «&nbsp;Partager&nbsp;» est gardé sur l'appareil le temps d'être lu, puis effacé. Seuls son nom, vos titres, vos nombres de mots et de pages, et ce que vos dernières synchros ont changé sont gardés. Si vous liez un Google Doc ou un fichier Dropbox, votre navigateur le télécharge directement chez Google ou Dropbox, grâce au lien de partage que vous avez créé&nbsp;: il ne passe par aucun serveur du Journal. Ce lien (pour Google Docs, l'identifiant du document) est gardé avec votre compte, pour relire le document depuis vos autres appareils. Vous pouvez le délier à tout moment. Pendant une séance d'écriture, votre navigateur relit le texte de votre Google Doc toutes les dix secondes environ, toujours directement chez Google.</dd></div>
       <div><dt>La relecture (facultative)</dt>

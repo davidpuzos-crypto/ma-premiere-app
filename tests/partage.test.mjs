@@ -38,9 +38,13 @@ function world(raw, seats, seed = 1) {
       if (!j) return;
       j.sent = true;
       let out = 'ok';
-      if (j.tx && !G.same((w.raw.docFiles || {})[j.key] || null, j.was || null)) out = 'other';
+      if (j.key && !G.same((w.raw.docFiles || {})[j.key] || null, j.was || null)) out = 'other';
+      else if (j.first && G.hasPlan(w.raw)) out = j.key ? 'plan' : 'other';
       else w.raw = G.applied(w.raw, j.ops);
-      for (const d of w.clients) d.down.push({ raw: copy(w.raw), ack: d === c, done: d === c ? j.done : null, out });
+      // La réponse d'une transaction et le document qui la contient ne prennent pas le même chemin : elle arrive parfois avant lui (early)
+      const early = !!j.tx && (c.early || w.rnd(2) === 1);
+      if (early) { c.up.splice(c.up.indexOf(j), 1); j.done(out); }
+      for (const d of w.clients) d.down.push({ raw: copy(w.raw), ack: d === c && !early, done: d === c && !early ? j.done : null, out });
     };
     // Le réseau coupé, puis revenu : les réponses en route sont perdues, et ce qui n'est pas confirmé repart, même si la base l'a déjà
     c.cut = () => { c.down = [{ raw: copy(w.raw) }]; for (const j of c.up) if (j.sent) { j.sent = false; c.lost = (c.lost || 0) + (j.tx ? 0 : 1); } };
@@ -54,9 +58,24 @@ function world(raw, seats, seed = 1) {
         c.view = copy(w.raw); show(); return () => { c.cb = null; };
       },
       send: (id, ops) => { if (c.shut) return Promise.reject(Object.assign(new Error('commun/denied'), { why: 'denied' })); const now = seen(); c.up.push({ ops: copy(ops), from: ops.map(o => (o.op === 'inc' ? at(now, o.path) : 0)) }); Promise.resolve().then(show); return Promise.resolve(); },
+      // Le document tel que la base l'a en ce moment, avec ce qui attend ici. Ce qui est en route ne montrera ensuite rien de plus ancien
+      sure: async () => {
+        await null;
+        if (!c.online || c.shut) throw Object.assign(new Error('commun/offline'), { why: 'offline' });
+        c.view = copy(w.raw);
+        for (const d of c.down) d.raw = copy(w.raw);
+        return { raw: copy(seen()), wait: c.up.some(j => !j.tx) };
+      },
       sendOwn: (id, ops) => note(ops),
       keepOwn: (id, o) => note(Object.entries(o).map(([k, v]) => ({ path: [k], op: 'set', v }))),
-      count: (id, key, was, ops) => new Promise(done => { c.up.push({ tx: true, key, was: copy(was), ops: copy(ops), done }); }),
+      count: (id, key, was, ops, first) => new Promise(done => { c.up.push({ tx: true, key, was: copy(was), ops: copy(ops), first, done }); }),
+      // Un premier plan se pose tout de suite, ou pas du tout : sans réseau, la base le dit. slow : il arrive, mais la réponse vient trop tard
+      pose: (id, ops) => {
+        const late = Promise.reject(Object.assign(new Error('commun/offline'), { why: 'offline' }));
+        late.catch(() => {});
+        if (!c.online) return late;
+        return new Promise(done => { c.up.push({ tx: true, first: true, ops: copy(ops), done }); if (c.slow) done(late); });
+      },
       keepInvite: async (code, inv) => { w.invite = copy(inv); }, keepCard: async () => {},
     };
     w.clients.push(c);
@@ -67,7 +86,7 @@ function world(raw, seats, seed = 1) {
 
 /** Une application réduite à l'essentiel : un état, un bouton « + », un « Annuler ». keep : ce que garde l'appareil (Map) ; c : le même appareil, page rechargée. */
 function app(w, u, keep = null, c = w.client(u)) {
-  const a = { c, state: null, typing: false, away: false, lost: '', said: [], draws: 0, timers: [] };
+  const a = { c, state: null, typing: false, away: false, lost: '', said: [], both: [], draws: 0, timers: [] };
   const flat = () => copy({ ...a.state, group: undefined });
   const whole = () => a.p.raw(GID, { writer: {}, writingDays: [1, 2, 3, 4, 5], pauses: [], journal: {}, activity: {}, chapters: [] });
   /** Passer à un autre projet, et en revenir. */
@@ -80,7 +99,7 @@ function app(w, u, keep = null, c = w.client(u)) {
       if (a.away) return;
       a.state = first ? whole() : a.p.live(id, a.state, flat(), own);
     },
-    lost: (id, why, flat) => { a.lost = why; a.copy = flat; }, refused: (id, why) => { a.said.push(why); }, hushed() {},
+    lost: (id, why, flat) => { a.lost = why; a.copy = flat; }, refused: (id, why) => { a.said.push(why); }, hushed() {}, both: (id, x, who) => { a.both.push(`${x} ${who.map(u => G.nameOf(a.state.group.m, u)).join()}`); },
     ...(keep ? { get: k => keep.get(k) || null, set: (k, v) => { keep.set(k, v); } } : {}),
   } });
   a.save = () => { a.p.touched(GID); a.p.save(GID); };
@@ -121,6 +140,7 @@ const KEY = `g_${'d'.repeat(44)}`;
 const pagesOf = a => new Map(G.leaves(a.state.chapters).map(l => [l.id, l.written]));
 const total = a => tenth(G.leaves(a.state.chapters).reduce((s, l) => s + l.written, 0));
 const noted = a => tenth(Object.values(a.state.activity).reduce((s, v) => s + v, 0));
+const titles = a => a.state.chapters.map(x => x.title).join();
 const calm = async w => { for (let i = 0; i < 400; i++) { for (const c of w.clients) { c.online = true; c.serve(); c.recv(); } await null; } };
 /** Le temps passe, par tours d'une seconde et demie comme dans l'application : ce qui était prévu arrive, et le réseau suit. */
 const pass = async (w, seconds, ...apps) => {
@@ -284,6 +304,203 @@ for (const [times, left, said] of [[1, 1, []], [2, 0, ['denied']]]) {
   assert.equal(L.p.has(GID), true, 'revenir par le lien le rouvre');
 }
 
+// Le premier plan d'un groupe : deux personnes en posent un au même moment, le premier arrivé reste ; l'autre le voit, et on le lui dit
+{
+  const none = () => ({ ...raw0(), p: {} });
+  const plan = (a, ...titles) => { a.state.chapters = titles.map((title, i) => ({ id: `${a.c.u}${i}`, title, targetPages: 4, writtenPages: 0, expanded: true, subsections: [] })); };
+  for (const alone of [false, true]) {
+    const w = world(none(), seats, 5);
+    const keeps = { lea: new Map(), hugo: new Map() };
+    const [L, H] = ['lea', 'hugo'].map(u => app(w, u, keeps[u]));
+    await calm(w);
+    plan(L, 'Un', 'Deux'); L.save();
+    if (!alone) { plan(H, 'Trois', 'Quatre', 'Cinq'); H.state.deadline = '2027-02-01'; H.save(); H.add('hugo0', 2); H.save(); }
+    assert.deepEqual([titles(L), titles(H)], ['Un,Deux', alone ? '' : 'Trois,Quatre,Cinq'], 'à l\'écran tout de suite');
+    await calm(w); await calm(w);
+    for (const a of [L, H]) assert.deepEqual([titles(a), total(a), noted(a)], ['Un,Deux', 0, 0], a.c.u);
+    assert.deepEqual([L.said, H.said, Object.keys(w.raw.p).length], [[], alone ? [] : ['plan'], 2]);
+    if (!alone) assert.equal(L.state.deadline, '2027-02-01', 'ce qui ne tenait pas au plan est gardé');
+    L.add('lea0', 1); L.save(); await calm(w);
+    assert.equal(total(H), 1, 'la suite part comme d\'habitude');
+    assert.deepEqual(Object.entries(Object.fromEntries(keeps.hugo)).filter(([k, v]) => /attente/.test(k) && v), []);
+  }
+  // Il est arrivé, sans que l'appareil l'ait su : c'est bien le mien qui est là, et ce qui s'est noté dessus part
+  for (const shut of [false, true]) {
+    const w = world(none(), seats, 7);
+    const keep = new Map();
+    const c = w.client('lea');
+    let L = app(w, 'lea', keep, c);
+    await calm(w);
+    c.slow = !shut;
+    plan(L, 'Un', 'Deux'); L.save(); c.serve();
+    for (let i = 0; i < 5; i++) await null;
+    L.add('lea0', 1); L.save();
+    if (shut) { L.p.stop(); c.up = []; c.down = []; L = app(w, 'lea', keep, c); }       // page fermée avant la réponse
+    await calm(w); await calm(w);
+    assert.deepEqual([titles(L), total(L), w.raw.p.lea0.writtenPages, L.said], ['Un,Deux', 1, 1, []]);
+  }
+  // Hors connexion : il attend sur l'appareil, avec ce qui se note dessus, même page rechargée
+  for (const taken of [false, true]) {
+    const w = world(none(), seats, 6);
+    const keep = new Map();
+    const c = w.client('lea'), H = app(w, 'hugo');
+    let L = app(w, 'lea', keep, c);
+    await calm(w);
+    c.online = false;
+    plan(L, 'Un', 'Deux'); L.save(); await null; await null;
+    L.add('lea1', 2); L.save();
+    L.p.stop(); c.up = c.up.filter(j => !j.tx);
+    const view = w.raw; w.raw = c.view; L = app(w, 'lea', keep, c); w.raw = view;      // rechargée sans réseau : la copie de l'appareil
+    assert.deepEqual([titles(L), total(L)], ['Un,Deux', 2]);
+    if (taken) { plan(H, 'Trois'); H.save(); for (let i = 0; i < 9; i++) { H.c.serve(); H.c.recv(); await null; } }
+    c.down = [{ raw: copy(w.raw) }];
+    await calm(w); await calm(w);
+    for (const a of [L, H]) assert.deepEqual([titles(a), total(a), noted(a)], taken ? ['Trois', 0, 0] : ['Un,Deux', 2, 2], a.c.u);
+    assert.deepEqual(L.said, taken ? ['plan'] : []);
+  }
+}
+
+// Le premier plan vient d'un document, et quelqu'un vient d'en poser un à la main : la lecture n'entre pas, et se défait à l'écran
+{
+  const w = world({ ...raw0(), p: {} }, seats, 8);
+  const [L, H] = ['lea', 'hugo'].map(u => app(w, u));
+  await calm(w);
+  const mk = L.mark();
+  L.state.chapters = [{ id: 'd1', title: 'Du document', targetPages: 9, writtenPages: 5, docFile: KEY, expanded: true, subsections: [] }];
+  L.state.docFiles = { [KEY]: { name: 'Enquête', sig: 's1', by: L.me } };
+  H.state.chapters = [{ id: 'h1', title: 'À la main', targetPages: 9, writtenPages: 0, expanded: true, subsections: [] }];
+  H.save(); H.c.serve();
+  const out = L.p.count(GID, KEY, null, mk);
+  await calm(w);
+  assert.equal(await out, 'plan');
+  await calm(w);
+  for (const a of [L, H]) assert.deepEqual([a.state.chapters.map(x => x.title).join(), total(a), Object.keys(a.state.docFiles).length], ['À la main', 0, 0], a.c.u);
+}
+
+// Une page notée ailleurs arrive entre le départ d'une lecture et sa réponse : ce document-là ne contient pas encore la lecture, il ne s'affiche pas
+{
+  const w = world({ ...raw0(), docFiles: { [KEY]: { name: 'Enquête', sig: 's0' } } }, seats, 9);
+  const [L, H] = ['lea', 'hugo'].map(u => app(w, u));
+  await calm(w);
+  L.c.early = true;
+  const out = L.read({ v: 1, a: 0, b: 4, c: 0 })();
+  H.add('a', 1); H.save(); H.c.serve(); L.c.recv();          // le document avec la page de Hugo, avant la lecture
+  L.c.serve(); await out;                                    // la réponse, avant le document qui la contient
+  assert.deepEqual([total(L), L.leaf('b').writtenPages], [4, 4], 'la lecture ne disparaît pas un instant');
+  await calm(w);
+  for (const a of [L, H]) assert.deepEqual([total(a), noted(a)], [5, 5], a.c.u);
+}
+
+// Avant de compter sur les pages du groupe, l'éditeur le relit au serveur (sure) : la réponse passe par la même porte que ce qui arrive tout seul
+{
+  const w = world(raw0(), seats, 31);
+  const [L, H] = ['lea', 'hugo'].map(u => app(w, u, new Map()));
+  await calm(w);
+  const hugo2 = n => { H.add('b', n); H.save(); H.c.serve(); };                        // sa page est au serveur, elle n'est pas encore ici
+  const sure = async (id = GID) => [await L.p.sure(id), total(L)];
+  hugo2(2);
+  assert.equal(total(L), 0);
+  assert.deepEqual(await sure(), [true, 2]);
+  hugo2(1); L.typing = true;
+  assert.deepEqual(await sure(), ['busy', 2], 'une saisie en cours : elle attend');
+  L.typing = false; L.p.flush();
+  assert.equal(total(L), 3);
+  hugo2(1); L.c.online = false;
+  assert.deepEqual([await sure(), await sure('autre')], [[false, 3], [false, 3]], 'pas de réponse, ou pas de groupe : rien ne bouge');
+  L.c.online = true;
+  // Ma page attend sa réponse : partie, arrivée sans que je le sache, comptée deux fois après une coupure, elle n'est qu'une fois à l'écran
+  L.add('a', 1); L.save();
+  assert.deepEqual(await sure(), [true, 5]);
+  L.c.serve(); assert.deepEqual(await sure(), [true, 5]);
+  L.c.cut(); L.c.serve(); assert.equal(w.raw.p.a.writtenPages, 2);
+  assert.deepEqual(await sure(), [true, 5]);
+  await calm(w); assert.deepEqual(await sure(), [true, 5]); await calm(w);
+  for (const a of [L, H]) assert.deepEqual([total(a), noted(a)], [5, 5], a.c.u);
+  // La base avait refusé, et l'on ne l'écoutait plus : elle répond, on l'écoute de nouveau
+  L.c.shut = 'denied'; L.c.cb.lost('denied');
+  for (let i = 0; i < 3; i++) for (const t of L.timers.splice(0)) t.fn();
+  L.c.cb = null; L.c.shut = '';
+  assert.ok(L.p.hushed(GID));
+  assert.deepEqual([await sure(), L.p.hushed(GID)], [[true, 5], null]);
+  hugo2(1); await calm(w);
+  assert.equal(total(L), 6);
+}
+for (const taken of [false, true]) {                        // le premier plan du groupe attend sur l'appareil : il reste à l'écran et part, sauf si quelqu'un en a posé un
+  const w = world({ ...raw0(), p: {} }, seats, 32);
+  const keep = new Map(), c = w.client('lea'), H = app(w, 'hugo', new Map());
+  let L = app(w, 'lea', keep, c);
+  await calm(w);
+  const plan = (a, title) => { a.state.chapters = [{ id: `${a.c.u}0`, title, targetPages: 4, writtenPages: 0, expanded: true, subsections: [] }]; a.save(); };
+  c.online = false; plan(L, 'Le mien'); L.add('lea0', 1); L.save(); await null; await null;
+  L.p.stop(); L = app(w, 'lea', keep, c);                   // page rechargée sans réseau : c'est la copie de l'appareil qui est à l'écran
+  assert.deepEqual([titles(L), total(L)], ['Le mien', 1]);
+  if (taken) { plan(H, 'Le sien'); H.c.serve(); }
+  c.online = true;
+  assert.deepEqual([await L.p.sure(GID), titles(L), total(L), L.said], taken ? [true, 'Le sien', 0, ['plan']] : [true, 'Le mien', 1, []]);
+  await calm(w); await calm(w);
+  for (const a of [L, H]) assert.deepEqual([titles(a), total(a), noted(a)], taken ? ['Le sien', 0, 0] : ['Le mien', 1, 1], a.c.u);
+}
+
+// Quelqu'un retire du plan une partie qui me concerne : la question reste jusqu'à la réponse, même page fermée
+{
+  const run = a => { for (const t of a.timers.splice(0)) if (t.ms < 5000) t.fn(); };
+  const drop = (a, id) => { a.state.chapters = a.state.chapters.filter(c => c.id !== id); a.save(); };
+  const ids = a => a.p.cuts(GID).map(x => `${x.id} ${x.noted}/${x.pages}`);
+  const w = world(raw0(), seats, 11);
+  const keep = new Map(), c = w.client('hugo');
+  let H = app(w, 'hugo', keep, c);
+  const L = app(w, 'lea');
+  await calm(w);
+  // Hors connexion, deux pages sur la partie d'une autre personne ; pendant ce temps, Léa retire celle-là et une à mon nom
+  c.online = false; H.add('c', 2); H.save();
+  drop(L, 'c'); drop(L, 'a'); await null; L.c.serve();
+  assert.deepEqual(ids(H), []);
+  await calm(w); run(H); await calm(w);
+  assert.deepEqual([ids(H), ids(L), w.raw.p.c.writtenPages, H.p.news(GID)], [['c 2/2'], [], 2, []], 'la page est gardée, et seule la personne concernée est interrogée');
+  // La page se ferme, puis se rouvre : la question est toujours là
+  const again = async () => { H.p.stop(); c.cb = null; H = app(w, 'hugo', keep, c); await calm(w); run(H); await calm(w); };
+  await again(); await again();
+  assert.deepEqual(ids(H), ['c 2/2']);
+  // Je la remets : elle revient chez tout le monde, avec ses pages, et personne n'est interrogé
+  H.state.chapters = G.putBack(H.state.chapters, H.p.shared(GID), ['c']); H.save(); H.p.answered(GID); run(H);
+  await calm(w); run(H); await calm(w);
+  assert.deepEqual([ids(H), ids(L), titles(L), total(L), !!w.raw.p.c.gone, H.c.own.copy.q], [[], [], 'Terrain,Analyse', 2, false, undefined]);
+  // Une autre partie, à mon nom, retirée pendant que tout est fermé : on me le demande à la visite suivante ; « Laisser », et c'est fini
+  H.p.stop(); c.cb = null;
+  drop(L, 'b'); await calm(w);
+  await again();
+  const other = [{ k: 'plan', added: 0, gone: 1 }];                                    // « Introduction », qui ne me concernait pas : une nouvelle, sans question
+  assert.deepEqual([ids(H), H.p.news(GID)], [['b 0/0'], other]);
+  H.p.answered(GID); run(H); await calm(w);
+  assert.deepEqual(ids(H), []);
+  await again();
+  assert.deepEqual([ids(H), H.p.news(GID), titles(H)], [[], other, 'Analyse']);
+  // Remise par quelqu'un d'autre avant ma réponse : il n'y a plus rien à demander
+  drop(L, 'c'); await calm(w); run(H);
+  assert.deepEqual(ids(H), ['c 2/2']);
+  L.state.chapters = G.putBack(L.state.chapters, L.p.shared(GID), ['c']); L.save(); await calm(w);
+  assert.deepEqual(ids(H), []);
+}
+
+// Deux personnes prennent la même partie au même moment : chacune apprend que l'autre y est aussi, une fois
+{
+  const w = world(raw0(), seats, 12);
+  const [L, H] = ['lea', 'hugo'].map(u => app(w, u));
+  await calm(w);
+  const take = (a, id, more = [a.me]) => { if (a.state.group.t[id]) a.state.group.t[id].who = { ...(a.state.group.t[id].who || {}), [a.me]: true }; else G.give(a.state.chapters, id, 'who', [...new Set([...(a.leaf(id).who || []), ...more])]); a.save(); };
+  take(L, 'a'); take(H, 'a'); await calm(w);
+  assert.deepEqual([L.both, H.both, Object.keys(w.raw.p.a.who).length], [['a Hugo'], ['a Léa'], 2]);
+  // Une partie que j'ai depuis longtemps, ou que je prends en voyant que quelqu'un y est : rien à dire à qui la prend
+  take(L, 'b'); await calm(w);
+  assert.deepEqual([L.both.length, H.both.length], [1, 1]);
+  // Prise, puis rendue : la suite ne me regarde plus
+  take(L, 'c'); await calm(w); G.give(L.state.chapters, 'c', 'who', [ines]); L.save(); await calm(w); take(H, 'c'); await calm(w);
+  assert.deepEqual([L.both.length, H.both.length], [1, 1]);
+  L.state.group.t.t1 = { n: 'Bibliographie', o: 1 }; L.save(); await calm(w);
+  take(L, 't1'); take(H, 't1'); await calm(w);
+  assert.deepEqual([L.both[1], H.both[1]], ['t1 Hugo', 't1 Léa']);
+}
+
 // Un envoi dont la réponse s'est perdue repart, et la base ajoute deux fois : ces pages-là s'en vont, celles des autres restent
 for (const safe of [false, true]) {
   const w = world(raw0(), seats, 11);
@@ -328,6 +545,7 @@ for (let seed = 1; seed <= RUNS; seed++) {
     else if (act === 8) { a.typing = !a.typing; a.p.flush(); }
     else if (act === 9 && undos.length && w.rnd(2)) { const [b, mk] = undos.pop(); await null; if (!b.typing) b.undo(mk); }
     else if (act === 10) { a.state.documentTitle = `Titre ${i}`; a.save(); }
+    else if (act === 11) a.p.sure(GID);
     for (let j = w.rnd(5); j > 0; j--) { const c = w.clients[w.rnd(3)]; if (w.rnd(2)) c.serve(); else c.recv(); }
     await null;
   }
@@ -362,6 +580,7 @@ for (let seed = 1; seed <= RUNS; seed++) {
     else if (act === 6) { a.typing = !a.typing; a.p.flush(); }
     else if (act === 7) { a.c.cut(); await null; }
     else if (act === 8 && !w.rnd(3)) { a.p.stop(); a.c.cb = null; a.c.cut(); apps[at] = app(w, a.c.u, keep[at], a.c); await null; await null; }
+    else if (act === 9) a.p.sure(GID);
     for (let j = w.rnd(5); j > 0; j--) { const c = w.clients[w.rnd(3)]; if (w.rnd(2)) c.serve(); else c.recv(); }
     await null; await null;
   }
@@ -389,6 +608,7 @@ for (let seed = 1; seed <= RUNS; seed++) {
     else if (act === 6) a.c.online = !a.c.online;
     else if (act === 7) { a.typing = !a.typing; a.p.flush(); }
     else if (act === 8) { if (a.away) a.back(); else if (!a.typing) a.leave(); }
+    else if (act === 9) a.p.sure(GID);
     if (under.length && w.rnd(2)) { const [x, go] = under.splice(w.rnd(under.length), 1)[0]; const r = x.c.online ? go() : null; if (r) out.push(r); }
     for (let j = w.rnd(5); j > 0; j--) { const c = w.clients[w.rnd(3)]; if (w.rnd(2)) c.serve(); else c.recv(); }
     await null; await null;
@@ -456,6 +676,67 @@ const fresh = (id, title, more = {}) => ({ id, title, targetPages: 3, writtenPag
   H.state.chapters.push(fresh('h', 'Index')); H.save(); await calm(w); morrow(); L = await reopen(w, L);
   assert.equal(told(L), 'Depuis hier : 1 partie de plus dans le plan.');
 }
+// Mon plan s'est effacé devant celui de Hugo : on me l'a dit sur le moment, le lendemain ne le répète pas
+{
+  T = '2026-12-28'; clock = Date.parse(`${T}T08:00:00Z`);
+  const w = world({ ...raw0(), p: {} }, seats, 22);
+  let L = app(w, 'lea', new Map());
+  const H = app(w, 'hugo', new Map());
+  await calm(w); await pass(w, 6, L, H);
+  L.state.chapters.push(fresh('l1', 'Un'), fresh('l2', 'Deux')); H.state.chapters.push(fresh('h1', 'Trois'));
+  H.save(); H.c.serve(); L.save();
+  await calm(w); await pass(w, 6, L, H);
+  assert.deepEqual([L.said, L.state.chapters.map(x => x.title)], [['plan'], ['Trois']]);
+  morrow(); L = await reopen(w, L);
+  assert.equal(told(L), '');
+}
+
+// Une partie qui me concerne est retirée du plan : la question vaut pour mes deux appareils, la réponse aussi, et le reste s'annonce toujours
+{
+  T = '2026-12-28'; clock = Date.parse(`${T}T08:00:00Z`);
+  const w = world(raw0(), seats, 23), keep = new Map(), L = app(w, 'lea');
+  let H = app(w, 'hugo', keep);
+  const P = app(w, 'hugo', new Map()), ids = a => a.p.cuts(GID).map(x => `${x.id} ${x.noted}`).join();
+  const drop = (a, id) => { a.state.chapters = a.state.chapters.filter(c => c.id !== id); a.save(); };
+  const back = (a, id) => { a.state.chapters = G.putBack(a.state.chapters, a.p.shared(GID), [id]); a.save(); };
+  await calm(w); await pass(w, 6, L, H, P);
+  // Retirée par erreur, remise aussitôt : la question s'en va, et le lendemain n'en dit rien
+  drop(L, 'b'); await calm(w);
+  assert.deepEqual([ids(H), ids(P)], ['b 0', 'b 0']);
+  back(L, 'b'); await calm(w);
+  assert.deepEqual([ids(H), ids(P), Object.keys(H.c.own.copy.q)], ['', '', []]);
+  morrow(); H = await reopen(w, H, keep);
+  assert.equal(told(H), '');
+  // Remise le lendemain, sans que j'aie répondu : rien n'a changé non plus
+  drop(L, 'b'); await calm(w); morrow(); H = await reopen(w, H, keep);
+  assert.deepEqual([ids(H), told(H)], ['b 0', '']);
+  back(L, 'b'); await calm(w); morrow(); H = await reopen(w, H, keep);
+  assert.deepEqual([ids(H), told(H)], ['', '']);
+  // Je l'ai retirée moi aussi, hors connexion : il n'y a plus de question
+  H.c.online = false; drop(H, 'b'); drop(L, 'b'); for (let i = 0; i < 9; i++) { for (const a of [L, P]) { a.c.serve(); a.c.recv(); } await null; }
+  assert.deepEqual([ids(H), ids(P)], ['', 'b 0']);
+  await calm(w);
+  assert.deepEqual([ids(H), ids(P)], ['', '']);
+  back(H, 'b'); await calm(w);
+  // Deux pages notées ici, dans la partie d'Inès : l'autre appareil le demande aussi, et l'on y répond pour les deux
+  H.add('c', 2); H.save(); await calm(w); drop(L, 'c'); await calm(w);
+  assert.deepEqual([ids(H), ids(P)], ['c 2', 'c 2']);
+  const draws = H.draws;
+  P.p.answered(GID); await calm(w);
+  assert.deepEqual([ids(H), ids(P), H.draws], ['', '', draws + 1]);
+  // Une page notée ici, dans ma partie. L'autre appareil, resté hors connexion, ne le sait pas : il ne l'oublie pas pour autant
+  P.c.online = false; H.add('b', 1); H.save(); for (let i = 0; i < 9; i++) { H.c.serve(); await null; } drop(L, 'b'); for (let i = 0; i < 9; i++) { for (const a of [L, H]) { a.c.serve(); a.c.recv(); } await null; }
+  assert.deepEqual([ids(H), ids(P)], ['b 1', '']);
+  await calm(w);
+  assert.deepEqual([ids(H), ids(P)], ['b 1', 'b 1']);
+  back(L, 'b'); await calm(w); morrow(); H = await reopen(w, H, keep);
+  // La page s'ouvre sur la copie de l'appareil, puis le groupe répond : ce qu'on me demande ne cache pas ce que Léa a fait d'autre
+  morrow(); H.p.away(); H.p.stop(); await calm(w); H.c.online = false; H = app(w, 'hugo', keep, H.c); await null;
+  L.add('a', 1); drop(L, 'b'); for (let i = 0; i < 9; i++) { L.c.serve(); await null; }
+  assert.deepEqual([ids(H), told(H)], ['', '']);
+  await calm(w); H.c.tell(); await pass(w, 6, H);
+  assert.deepEqual([ids(H), told(H)], ['b 1', 'Depuis hier : 1 page de plus sur « Introduction ».']);
+}
 
 // Des histoires tirées au sort, sur mes deux appareils : quoi que j'aie fait du plan, des pages et des dates, hors connexion, défait ou relu
 // dans le document commun, le lendemain ne m'annonce que les pages de Hugo. Une histoire sur deux, il en note sur sa partie, que je laisse en place
@@ -501,4 +782,50 @@ for (let seed = 1; seed <= RUNS / 3; seed++) {
   const at = w.rnd(2), a = await reopen(w, mine[at], keep[at]), b = G.leaves(a.state.chapters).find(l => l.id === 'b');
   assert.deepEqual(a.p.news(GID), !alone && sum && !b.who.includes(lea) ? [{ k: 'pages', parts: [{ id: 'b', title: 'Terrain', n: sum }], n: sum }] : [], `mes gestes ${seed} : ${did.join(', ')}`);
 }
+// Hugo retire des parties, en remet ; je note, je prends, je réponds, sur un appareil ou sur l'autre, la page fermée ou non. On me demande ce qui
+// me concerne et manque encore, rien d'autre ; et ce qu'on m'a demandé ne s'annonce pas le lendemain
+let asks = 0, days = 0;
+for (let seed = 1; seed <= RUNS / 2; seed++) {
+  T = '2026-12-28'; clock = Date.parse(`${T}T08:00:00Z`);
+  const full = raw0();
+  for (const [id, up, o, who] of [['b1', 'b', 1], ['b2', 'b', 2, lea], ['c1', 'c', 1], ['d', '', 4, lea], ['e', '', 5]]) full.p[id] = { title: id, targetPages: 90, o, up, who: who ? { [who]: true } : {} };
+  const w = world(full, seats, seed + 12000), keep = [new Map(), new Map()], H = app(w, 'hugo'), mine = keep.map(k => app(w, 'lea', k));
+  const wrote = [{}, {}], wait = new Map(), dropped = new Set(), did = [], bare = { off: {}, own: {}, moves: [] };
+  const after = async () => { await calm(w); await pass(w, 6, ...mine, H); };
+  let shut = null, today = [], calmDay = true;
+  await after();
+  for (let i = 0; i < 40; i++) {
+    const at = w.rnd(2), a = mine[at], act = w.rnd(10), all = H.state.chapters.flatMap(c => [c, ...c.subsections]), x = all[w.rnd(all.length || 1)];
+    if (act < 3 && x) {
+      const own = [x.id, ...(x.subsections || []).map(y => y.id)], ch = H.state.chapters.find(c => c.subsections.includes(x));
+      const hers = G.leaves(H.state.chapters).some(l => own.includes(l.id) && l.who.includes(lea)) || wrote.some(n => own.some(id => n[id]));
+      // La dernière sous-partie d'un chapitre lui laisse ses pages : rien n'est perdu, rien n'est à demander
+      if (ch && ch.subsections.length === 1) for (const n of wrote) { n[ch.id] = n[ch.id] || n[x.id]; n[x.id] = false; }
+      if (hers && !(ch && ch.subsections.length === 1)) { wait.set(x.id, own); today.push(x.id); asks++; } else calmDay = false;
+      Plan.remove(H.state.chapters, bare, x.id); H.save(); did.push(`Hugo retire ${x.id}`);
+    } else if (act === 3) {
+      const y = G.goneOf(H.p.shared(GID)).find(z => !full.p[z.id].up && !dropped.has(z.id));
+      if (!y) continue;
+      H.state.chapters = G.putBack(H.state.chapters, H.p.shared(GID), wait.get(y.id) || [y.id]); H.save();
+      if (!wait.delete(y.id) || !today.includes(y.id)) calmDay = false;                  // ma dernière visite la savait partie
+      did.push(`Hugo remet ${y.id}`);
+    } else if (shut) { mine[shut.at] = app(w, 'lea', keep[shut.at], shut.c); shut = null; did.push('ouvrir'); }
+    else if (act < 6 && x) { const l = G.leaves(a.state.chapters)[0]; a.add(l.id, 1); a.save(); wrote[at][l.id] = true; did.push(`${at} note ${l.id}`); }
+    else if (act === 6 && x) { G.give(a.state.chapters, x.id, 'who', [lea]); a.save(); did.push(`${at} prend ${x.id}`); }
+    else if (act === 7) {
+      if (w.rnd(2)) { a.state.chapters = G.putBack(a.state.chapters, a.p.shared(GID), a.p.cuts(GID).flatMap(y => y.ids)); a.save(); } else for (const id of wait.keys()) dropped.add(id);
+      a.p.answered(GID); wait.clear(); did.push(`${at} répond`);
+    } else if (act === 8) { a.p.away(); a.p.stop(); a.c.cb = null; shut = { at, c: a.c }; did.push(`${at} ferme`); }
+    else if (act === 9) {
+      morrow(); did.push('le lendemain');
+      mine[at] = await reopen(w, a, keep[at]);
+      if (calmDay) { days += today.length ? 1 : 0; assert.deepEqual(mine[at].p.news(GID).filter(y => y.k === 'plan'), [], `nouvelles ${seed} : ${did.join(', ')}`); }
+      mine[1 - at] = await reopen(w, mine[1 - at], keep[1 - at]);
+      today = []; calmDay = true;
+    }
+    await after();
+    if (!shut) for (const y of mine) assert.deepEqual(y.p.cuts(GID).map(z => z.id).sort(), [...wait.keys()].sort(), `questions ${seed}, ${mine.indexOf(y)} : ${did.join(', ')}`);
+  }
+}
+assert.ok(asks > RUNS && days > RUNS / 10, `${asks} questions, ${days} lendemains`);
 console.log('partage.js : un groupe d\'un écran à l\'autre OK');

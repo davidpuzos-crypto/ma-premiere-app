@@ -4786,6 +4786,16 @@ const planOf = () => [
   Object.assign(l[0], { targetPages: 5, writtenPages: 9 });
   assert.ok(P.fitTotal(l, 11).ok);
   assert.deepEqual(goals(l), [5, 6]);
+  // Dans un groupe, une partie dite écrite (reviewBy : qui l'a dit) ne prend ni ne cède de pages. Pour qui écrit seul, « envoyé pour relecture » n'y change rien
+  for (const [by, least, less, more] of [[{ reviewBy: 'lea' }, 13, [10, 5, 5], [10, 14, 16]], [{}, 9, [8, 6, 6], [12, 14, 14]]]) {
+    const team = () => { const x = plan('Un', 'Deux', 'Trois'); Object.assign(x[0], { writtenPages: 6, review: 'sent', ...by }); x[1].writtenPages = 2; return x; };
+    const to = n => { const x = team(); return [P.fitTotal(x, n).ok, ...goals(x)]; };
+    assert.deepEqual([P.leastTotal(team()), to(least)[0], to(least - 1), to(20), to(40)], [least, true, [false, 10, 10, 10], [true, ...less], [true, ...more]]);
+  }
+  l = plan('Un', 'Deux');
+  Object.assign(l[0], { review: 'ok', reviewBy: 'lea', subsections: [{ id: 's', title: 'Ici', targetPages: 9, writtenPages: 2 }] });
+  assert.ok(P.fitTotal(l, 15).ok);
+  assert.deepEqual(goals(l), [9, 6], 'dit du chapitre, cela vaut pour ses sous-parties');
 
   // Les passages en attente : de A vers B puis de B vers C, le passage est toujours dans A
   l = planOf();
@@ -5005,6 +5015,10 @@ console.log('plan.js : changer son plan sans rien perdre OK');
   const seven = (perDay, more) => flat(paceShift({ perDay: 0.383, perWeek: 2.68 }, { perDay, perWeek: perDay * 7 }, 7, fmt1, more));
   assert.deepEqual([seven(0.546, { must: 'Le reste du temps, il faudra' }), seven(0.546, { short: true }), seven(0.39)],
     ['Le reste du temps, il faudra 3,8 pages par semaine au lieu de 2,7.', 'Il en faut 3,8 par semaine au lieu de 2,7.', '']);
+  // Un écrit de groupe : toujours en semaines, chacun y a ses jours
+  const team = (was, now) => flat(paceShift(was, now, 5, fmt1, { short: true, week: true }));
+  assert.deepEqual([team(p(1.1, 7.6), p(1.3, 9.1)), team(p(1.1, 7.6), p(1.1, 7.62)), team(p(0), p(1.3, 9.1)), team(p(1.1, 7.6), p(0))],
+    ['Il en faut 9,1 par semaine au lieu de 7,6.', '', 'Il en faut 9,1 par semaine.', '']);
 }
 console.log('rendu.js : ce que le plan change au rythme OK');
 
@@ -5474,7 +5488,8 @@ console.log('remplacer.js : rechercher, remplacer OK');
 }
 console.log('Vieux iPhone : rien que Safari ne sache lire OK');
 
-// ── Les parties d'un document relié, la mise en forme des citations et la liaison avec Zotero ont leurs fichiers ──
+// ── Le site démarre ; les parties d'un document relié, la mise en forme des citations et la liaison avec Zotero ont leurs fichiers ──
+await import('./demarre.test.mjs');
 await import('./parties.test.mjs');
 await import('./bib.test.mjs');
 await import('./zotero.test.mjs');

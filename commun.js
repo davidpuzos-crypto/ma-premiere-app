@@ -19,7 +19,7 @@
    maintenant, ou cela ne se fait pas ; rien ne reste en attente pour se produire deux jours plus tard.
 ============================================================ */
 import { dayKey } from './core.js';
-import { VERSION, MAX_MEMBERS, newCode, newPlace, applied, cleanShared, teamFrom, freeing, inviteOf, readInvite, readCard, placesOf, same, sameName } from './groupes.js';
+import { VERSION, MAX_MEMBERS, newCode, newPlace, applied, cleanShared, teamFrom, freeing, inviteOf, readInvite, readCard, placesOf, hasPlan, same, sameName } from './groupes.js';
 
 const ID = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const random = n => [...crypto.getRandomValues(new Uint8Array(n))];
@@ -219,16 +219,25 @@ export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WA
     try { await Promise.all(jobs); } catch (e) { throw trouble(reason(e), e); }
   }
 
+  /** Le premier plan d'un groupe : il n'entre que si personne n'en a posé un entre-temps. Vrai s'il est entré. */
+  const pose = (id, ops) => online(async t => {
+    const snap = await t.get(groupRef(id));
+    if (!snap.exists()) throw trouble('gone');
+    if (hasPlan(snap.data())) return false;
+    t.update(groupRef(id), ...args(ops));
+    return true;
+  });
   /**
    * Compter une relecture du document commun, une seule fois. was : ce que le groupe savait de ce document quand la lecture a commencé.
-   * Si quelqu'un d'autre l'a relu entre-temps, rien n'est écrit : 'other'.
+   * Si quelqu'un d'autre l'a relu entre-temps, rien n'est écrit : 'other'. first : c'est elle qui donne son plan au groupe ; il en a déjà un : 'plan'.
    */
-  async function count(id, key, was, ops) {
+  async function count(id, key, was, ops, first = false) {
     return online(async t => {
       const snap = await t.get(groupRef(id));
       if (!snap.exists()) throw trouble('gone');
       const files = snap.data().docFiles || {};
       if (!same(files[key] || null, was || null)) return 'other';
+      if (first && hasPlan(snap.data())) return 'plan';
       t.update(groupRef(id), ...args(ops));
       return 'ok';
     });
@@ -365,5 +374,5 @@ export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WA
   const keepCard = (id, code, card) => F.setDoc(cardRef(code, id), { v: VERSION, at: stamp(), s: card }).catch(() => {});
   const replyTo = (code, id) => read(replyRef(code, id));
 
-  return { probe, create, invitation, join, watchMine, keepOwn, sendOwn, watch, once, sure, writers, send, count, keepInvite, leave, wipe, renew, free, course, createCourse, editCourse, courses, groupsOf, reply, dropCourse, attach, keepCard, replyTo };
+  return { probe, create, invitation, join, watchMine, keepOwn, sendOwn, watch, once, sure, writers, send, pose, count, keepInvite, leave, wipe, renew, free, course, createCourse, editCourse, courses, groupsOf, reply, dropCourse, attach, keepCard, replyTo };
 }

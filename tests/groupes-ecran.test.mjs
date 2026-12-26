@@ -721,6 +721,53 @@ const fromApp = (around, ...names) => {
   assert.equal(flat(app.daySaid(k, was)), 'Hier passe de 2 à 1 page', '« 2 pages notées ce jour-là », et l\'on en retire une');
 }
 
+// ── La longueur : on tape le nombre que l'écran montre, et on l'y retrouve. Une partie dite écrite y compte ses pages, et ne bouge plus ──
+{
+  const state = screen([]), said = [], field = { value: '', select() {} };
+  const app = fromApp({ ...Core, Groupe: G, Plan, state, tenth, typo, totalPages: () => Plan.totalOf(state.chapters), _totalFor: '', _totalWas: {}, document: { getElementById: id => (id === 'totalInput' ? field : { value: 'pages' }), querySelector: () => null }, unitPages: n => Math.round(n),
+    uid: () => 'neuf', planMoved() {}, planGrew: t => said.push(t), _addOpen: new Set(), removePart: id => { state.chapters = state.chapters.filter(c => c.id !== id); }, plural: (n, one, many) => (Math.abs(n) >= 2 ? many : one),
+    requireReady: () => true, unitOptions: () => '', setText() {}, totalSays() {}, openModal() {}, closeModal() {}, snapshotState() {}, saveNow() {}, render() {}, toast: t => said.push(flat(t)), NF0: new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }) },
+    'totalIn', 'toPlan', 'leastIn', 'totals', 'chapterStats', 'findCh', 'leafSections', 'leavesOf', 'trunc', 'fmtInt', 'pageWord', 'askTotal', 'saveTotal', 'aimTotal', 'rescaleTargets', 'avgTarget', 'addSsInline', 'holdTotal', 'docxDrop');
+  const total = () => G.sums(state.chapters).total, goals = () => G.leaves(state.chapters).map(l => (l.ss || l.ch).targetPages);
+  /** Toucher la longueur (celle d'un chapitre découpé : son identifiant), taper n : ce que la fenêtre proposait, ce que l'écran montre, ce qui est prévu partie par partie, le message. */
+  const type = (n, id) => { app.askTotal(id); const was = field.value; field.value = String(n); app.saveTotal(); return [was, total(), goals(), said.pop() || '']; };
+  const start = () => { state.chapters = [part('a', 'Introduction', 10, 6), divided('b', 'Enquête', [['b1', 'Terrain', 6, 2], ['b2', 'Analyse', 4]]), part('c', 'Bilan', 10)]; G.mark(state, 'a', 'sent', T); };
+  start();
+  assert.deepEqual(type(26), ['26', 26, [10, 6, 4, 10], ''], 'le tableau de bord dit 26 : la fenêtre aussi, et la valider ne change rien');
+  assert.deepEqual(type(20), ['26', 20, [10, 4, 3, 7], 'Objectif : 20 pages. Ce qui reste à écrire se partage la différence.']);
+  assert.deepEqual(type(30), ['20', 30, [10, 6, 5, 13], 'Objectif : 30 pages. Ce qui reste à écrire se partage la différence.']);
+  assert.deepEqual(type(5), ['30', 9, [10, 1, 1, 1], 'Objectif : 9 pages. Les parties suivent en proportion.'], 'moins que ce qui est écrit : le message dit où l\'on en est vraiment');
+  start(); G.mark(state, 'b1', 'ok', T);
+  assert.deepEqual(type(9, 'b'), ['6', 25, [10, 6, 7, 10], '« Enquête » : 9 pages visées, partagées entre ses sous-parties.'], 'un chapitre dont une sous-partie est relue, à deux pages');
+  // Une sous-partie de plus prend ses pages dans son chapitre, une partie que le document n'a plus les laisse aux autres : la longueur reste la même
+  start(); G.mark(state, 'b1', 'ok', T);
+  const was = total();
+  app.addSsInline('b', { value: 'Limites' });
+  assert.deepEqual([was, total(), goals(), said.splice(0)], [22, 22, [10, 6, 1, 3, 10], []]);
+  app.docxDrop({ id: 'c', title: 'Bilan' });
+  assert.deepEqual([total(), goals(), said.splice(0)], [22, [10, 6, 4, 10], ['« Bilan » n\'est plus dans votre plan.']]);
+  start();
+  for (const id of ['a', 'b', 'c']) G.mark(state, id, 'sent', T);
+  assert.deepEqual([type(12), type(12, 'b')], [['8', 8, [10, 6, 4, 10], 'Tout est écrit : la longueur est celle de ces pages.'], ['2', 8, [10, 6, 4, 10], 'Tout est écrit : la longueur est celle de ces pages.']]);
+  // Des plans et des longueurs au hasard : jamais plus d'une demi-page entre ce qu'on a tapé et ce qu'on lit, et ce qu'on prévoyait dans une partie écrite y reste
+  let seed = 3;
+  const rnd = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % n; };
+  let near = 0;
+  for (let run = 0; run < 600; run++) {
+    const leaf = i => [`Partie ${i}`, 1 + rnd(12), rnd(3) ? tenth(rnd(80) / 10) : 0];
+    state.chapters = Array.from({ length: 1 + rnd(4) }, (_, i) => (rnd(3) ? part(`p${i}`, ...leaf(i)) : divided(`p${i}`, `Chapitre ${i}`, Array.from({ length: 1 + rnd(3) }, (_, j) => [`p${i}s${j}`, ...leaf(j)]))));
+    for (const l of G.leaves(state.chapters)) if (!rnd(3)) G.mark(state, l.id, rnd(2) ? 'sent' : 'ok', T);
+    const told = () => JSON.stringify(G.leaves(state.chapters).map(l => [l.id, l.written, l.review, l.review && (l.ss || l.ch).targetPages]));
+    const was = told(), least = app.leastIn(state.chapters), n = Math.max(1, least - 2 + rnd(40)), shared = app.aimTotal(n);
+    assert.equal(told(), was, `plan ${run}`);
+    assert.ok(!shared || n >= least, `plan ${run} : ${n} pages, sous les ${least} qu'il lui faut`);
+    if (n < least || G.leaves(state.chapters).every(l => l.review)) continue;
+    assert.ok(Math.abs(total() - n) <= 0.5, `plan ${run} : ${n} pages demandées, ${total()} à l'écran`);
+    near++;
+  }
+  assert.ok(near > 400, `${near} longueurs retrouvées`);
+}
+
 // ── Une tâche, de la ligne où on la tape au document commun : elle y entre en entier, et n'en fait disparaître aucune autre ──
 {
   const room = Number(/id="addJobInput" maxlength="(\d+)"/.exec(readFileSync(new URL('../index.html', import.meta.url), 'utf8'))[1]);
@@ -761,7 +808,8 @@ const fromApp = (around, ...names) => {
   assert.deepEqual([read({ ...clone(seen), group: null }).help, read({ ...clone(seen), help: 'demain' }).help], ['', ''], 'seul, on ne demande rien à personne');
 }
 
-// ── Des histoires au hasard : quoi qu'on ait fait avant, l'écran a toujours quelque chose de juste et de lisible à dire ──
+// ── Des histoires au hasard : quoi qu'on ait fait avant, l'écran a toujours quelque chose de juste et de lisible à dire, et chaque partie
+//    garde qui s'en charge, sa date et où elle en est, sauf si le geste portait là-dessus ──
 {
   let seed = 20261228;
   const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
@@ -791,8 +839,12 @@ const fromApp = (around, ...names) => {
     if (at) { team.said(at); all('c\'est écrit'); }
     win.said.forEach(t => say('un message bref', t));
   };
+  const PLAN = ['ajouter', 'découper', 'fusionner', 'ranger', 'glisser', 'sortir', 'monter', 'retirer'];
+  /** Ce que chaque partie dit, d'elle-même ou par son chapitre : qui, pour quand, où elle en est. */
+  const told = chapters => new Map(G.leaves(chapters).map(y => { const o = y.ss && y.ss.review ? y.ss : y.ch; return [y.id, { who: y.who, due: y.due, state: y.review && `${y.review} ${o.reviewDate} ${o.reviewBy}` }]; }));
   let states = 0;
-  for (let run = 0; run < 110; run++) {
+  for (let run = 0; run < 170; run++) {
+    const often = run < 110 ? ['page', 'page', 'finir', 'confier', 'prendre', 'dater', 'écrit', 'attendre'] : [...PLAN, ...PLAN, ...PLAN, 'confier', 'dater', 'écrit'];      // les dernières ne font presque que changer le plan
     const did = [];
     let today = addDays('2026-10-20', int(0, 200));          // l'heure change le 25 octobre et le 28 mars
     let n = 0;
@@ -827,7 +879,9 @@ const fromApp = (around, ...names) => {
         ajouter: () => Plan.add(s.chapters, { id: id(), title: pick(TITLES), target: pick(PAGES) }, l && rnd() < 0.5 ? { in: l.ch.id } : {}),
         découper: () => Plan.split(s.chapters, l.ch.id, [pick(TITLES), pick(TITLES)], id),
         fusionner: () => Plan.merge(s.chapters, bare, x.id),
-        ranger: () => Plan.toSub(s.chapters, l.ch.id, '', id),
+        ranger: () => Plan.toSub(s.chapters, l.ch.id, pick(['', pick(s.chapters).id]), id),
+        glisser: () => Plan.placeSub(s.chapters, l.id, pick(s.chapters).id, pick([0, 1, Infinity]), id),
+        monter: () => Plan.nudge(s.chapters, x.id, pick([-1, 1])),
         sortir: () => Plan.toChapter(s.chapters, l.id),
         retirer: () => Plan.remove(s.chapters, bare, x.id),
         vider: () => { if (rnd() < 0.2) s.chapters.length = 0; },
@@ -841,8 +895,9 @@ const fromApp = (around, ...names) => {
         document: () => { s.link = pick(['', 'https://exemple.fr/doc']); if (l) { s.docFiles = { g_doc: { name: 'Notre texte' } }; Object.assign(l.ss || l.ch, { docFile: 'g_doc', docPages: Math.min(l.written, pick([0, 1, 2.2])) }); } },
         attendre: () => { today = addDays(today, pick([1, 1, 2, 7, 30])); },
       };
-      const act = pick([...Object.keys(acts), 'page', 'page', 'finir', 'confier', 'prendre', 'dater', 'écrit', 'attendre']);
-      if (l || ['ajouter', 'remettre', 'arriver', 'partir', 'tâche', 'faite', 'rendre', 'bientôt', 'document', 'attendre'].includes(act)) acts[act]();
+      const act = pick([...Object.keys(acts), ...often]);
+      const before = told(s.chapters), first = clone(last);
+      const r = l || ['ajouter', 'remettre', 'arriver', 'partir', 'tâche', 'faite', 'rendre', 'bientôt', 'document', 'attendre'].includes(act) ? acts[act]() : null;
       settle();
       did.push(act);
       states++;
@@ -859,6 +914,20 @@ const fromApp = (around, ...names) => {
       const sure = (ok, why) => { if (!ok) assert.fail(here(why)); };
       const nums = (from, ...values) => sure(values.every(v => Number.isFinite(v) && v >= 0), `${from}, pas des nombres : ${values}`);
       const all = list.length > 0 && list.every(y => y.done);
+
+      // Un morceau neuf dit ce que disait son chapitre. Une partie de plus, jamais qu'elle est écrite ; celle qui en reçoit une autre peut changer
+      const now = told(s.chapters);
+      const on = { confier: 'who', prendre: 'who', dater: 'due', écrit: 'state', 'tout écrit': 'state' }[act];
+      for (const y of list) {
+        const b = before.get(y.id) || (PLAN.includes(act) && before.get(y.ch.id));
+        if (!b || (r && r.into && r.into.id === y.id)) continue;
+        const a = now.get(y.id), aimed = act === 'tout écrit' || [y.id, y.ch.id].includes(x && x.id);
+        const kept = { who: b.who.filter(u => s.group.m[u]), due: b.due, state: act === 'ajouter' && !before.has(y.id) ? '' : b.state };
+        for (const k of ['who', 'due', 'state']) sure((k === on && aimed) || G.same(a[k], kept[k]), `« ${y.title} » (${y.id}) ne dit plus la même chose, ${k} : ${JSON.stringify([kept[k], a[k]])}`);
+      }
+      // « Annuler » : le plan est celui d'avant
+      const plan = shared => clone(G.fromShared(shared, s, me).chapters).map(c => ({ ...c, ex: 0, subsections: c.subsections.map(z => ({ ...z, ex: 0 })) }));
+      if (PLAN.includes(act)) sure(G.same(plan(G.revert(first, last, last, me, today).shared), plan(first)), `« Annuler » : ${JSON.stringify([plan(first), plan(G.revert(first, last, last, me, today).shared)])}`);
 
       const totals = G.sums(s.chapters);
       nums('sums', totals.total, totals.written);
@@ -907,7 +976,7 @@ const fromApp = (around, ...names) => {
       if (rnd() < 0.15) was = { copy: clone(last), day: today };
     }
   }
-  assert.equal(states, 2750);
+  assert.equal(states, 4250);
 }
 delete globalThis.document;                 // les essais qui suivent n'ont pas de page
 

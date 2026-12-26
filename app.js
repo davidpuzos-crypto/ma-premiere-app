@@ -199,6 +199,7 @@ function putWords(w) {
   document.querySelectorAll('[data-w]').forEach(el => { if (w[el.dataset.w]) el.textContent = w[el.dataset.w]; });
   document.querySelectorAll('[data-w-title]').forEach(el => { if (w[el.dataset.wTitle]) el.title = w[el.dataset.wTitle]; });
   document.getElementById('shelfBooks').setAttribute('aria-label', w.shelf);
+  document.getElementById('addChapterInput').placeholder = w.more;
   const t = document.getElementById('document-title');
   if (t) { t.placeholder = `${w.title} (provisoire, comme tous les titres)`; t.setAttribute('aria-label', w.title); }
 }
@@ -334,6 +335,7 @@ const partage = createPartage({ commun, ctx: {
   hushed: id => { if (_loaded && id === _proj) renderReviewStrip(); },
   lost: (id, why, flat) => groupLost(id, why, flat),
   refused: (id, why) => groupRefused(id, why),
+  both: (id, x, who) => { if (_loaded && id === _proj) announce(Groupe.sayBoth(state, x, who), '', { key: 'eq-both', duration: 9000, action: { label: 'Voir', fn: () => openPart(x) } }); },
   get: lsGet, set: lsSet,
 } });
 
@@ -1466,11 +1468,7 @@ function startSync() {
         // C'est un écrit de groupe qu'on retrouve, ou il n'y a rien d'autre dans ce compte : on l'attend. Ce que le compte répond entre-temps remplace ce qu'il a dit
         const waiting = !!_first;
         _first = { data, fromServer };
-        if (!waiting) partage.settled(group).then(at => {
-          // Il ne vient pas, et il n'y a rien d'autre à montrer : une page blanche ferait croire que tout est perdu
-          if (!at && _first && blank && (group ? partage.knows(group) : partage.awaited())) { clearTimeout(_loadTimer); renderLoadingState('group'); return; }
-          openWaiting();
-        });
+        if (!waiting) awaitGroup(group, blank);
         return;
       }
       firstLoad(data, fromServer);
@@ -1496,6 +1494,17 @@ function startSync() {
 }
 
 let _first = null;       // ce que le compte a répondu, en attendant l'écrit de groupe à rouvrir
+/** group : celui qu'on avait ouvert en dernier, s'il y en a un ; blank : ce compte n'a pas de projet à soi. */
+async function awaitGroup(group, blank) {
+  const user = currentUser;
+  let at = await partage.settled(group);
+  // La liste de mes groupes n'est pas encore là : la question de l'arrivée (« Qu'écrivez-vous ? ») ferait croire que tout est perdu
+  if (!at && blank && !partage.listed() && navigator.onLine !== false) at = await partage.settled(group, 13000);
+  if (currentUser !== user) return;
+  // Le groupe ne vient pas, et il n'y a rien d'autre à montrer : on le dit
+  if (!at && _first && blank && (group ? partage.knows(group) : partage.awaited())) { clearTimeout(_loadTimer); renderLoadingState('group'); return; }
+  openWaiting();
+}
 function openWaiting() {
   const f = _first;
   _first = null;
@@ -1590,9 +1599,21 @@ function applyRemote(data) {
 function groupChanged(id, first, own) {
   if (!currentUser) return;
   if (!_loaded) { if (first) Promise.resolve().then(openWaiting); return; }
-  if (id !== _proj) { readOthers(); if (isBusy()) projects.render(); else render(); return; }
+  if (id !== _proj) {
+    // Venu bien après le compte, qui n'a rien d'autre : c'est lui qu'on attendait devant une page blanche
+    if (first && !state.group && isBlank(state) && !state.workType && !_start && _view === 'these' && !isBusy()) { enterProject(id); return; }
+    readOthers();
+    if (isBusy()) projects.render(); else render();
+    return;
+  }
   if (!state.group) return;
+  const blank = planBlank();
   adopt(partage.live(id, state, serializeState(), own));
+  if (blank && !planBlank()) {                 // la question « Quel est votre plan ? » vient de disparaître sous les yeux : on dit pourquoi
+    _start = '';
+    if (location.hash === START_HASH) history.back();
+    groupRefused(id, 'plan');
+  }
   // Quelqu'un d'autre a vérifié ce document : l'aperçu qui m'attendait n'a plus lieu d'être
   if (_pendingReview && !Groupe.same(partage.seen(id, _pendingReview.key), _pendingReview.from)) _pendingReview = null;
   render();
@@ -1616,7 +1637,17 @@ function groupLost(id, why, flat) {
   equipe.lost(id, why, flat);
 }
 let _lost = null;        // appris avant l'ouverture du compte
-function groupRefused(id, why) { if (id === _proj) equipe.refused(why); }
+function groupRefused(id, why) {
+  if (id !== _proj) return;
+  if (why === 'plan') dropStaleUndo();          // « Annuler » ne déferait plus rien : le plan posé ici n'y est plus
+  equipe.refused(why);
+}
+/** Le plan, d'où que l'on soit. */
+function seePlan() {
+  for (const m of document.querySelectorAll('.modal-overlay:not(.hidden)')) closeModal(m.id);
+  if (_view !== 'these') setView('these');
+  document.getElementById('planCard').scrollIntoView({ block: 'start' });
+}
 
 /**
  * Avant de ranger quelque chose que personne n'a demandé (un chrono laissé en route) : le compte tel qu'il est sur
@@ -1828,6 +1859,10 @@ const writtenIn = chapters => tenth(chapters.reduce((s, ch) =>
 const writtenPages = () => writtenIn(state.chapters);
 /* Dans un écrit de groupe, une partie dite écrite a les pages qu'elle a : écrites et à écrire font toujours le total (groupes.js, leaves). */
 const totalIn = chapters => (state.group ? Groupe.sums(chapters).total : Plan.totalOf(chapters));
+/** Les pages à prévoir pour que l'écran montre ce total : ce qu'on prévoyait dans une partie écrite n'y compte plus. Au plus près : elle a parfois une décimale. */
+const toPlan = (total, chapters) => Plan.totalOf(chapters) - Math.round(totalIn(chapters) - total);
+/** Le plus petit total possible (plan.js, leastTotal), compté comme à l'écran. */
+const leastIn = chapters => Math.round(totalIn(chapters) - Plan.totalOf(chapters) + Plan.leastTotal(chapters));
 const totals = () => (state.group ? Groupe.sums(state.chapters) : { total: totalPages(), written: writtenPages() });
 /** La prévision du projet ouvert. Un groupe a fini quand ses dernières parties sont écrites, pas quand la moyenne le dit. */
 const foresee = (t = totals(), today = todayKey(), s = state) => (s.group ? Groupe.teamForecast(s, t, today) : forecast(s, t, today));
@@ -2781,20 +2816,42 @@ function addJob() {
   saveNow();
   updateDashboard();
 }
-/** Entre le bandeau et le plan, une seule ligne : le site trop ancien pour ce groupe, le groupe qui ne répond pas ou, sinon, ce que les autres ont fait depuis ma dernière visite. */
+/**
+ * Entre le bandeau et le plan, une seule ligne : le site trop ancien pour ce groupe, le groupe qui ne répond pas, une partie à moi que quelqu'un
+ * a retirée ou, sinon, ce que les autres ont fait depuis ma dernière visite.
+ */
 function renderTeamNews(el) {
   const [off, old] = [partage.hushed(_proj), partage.newer(_proj)];
-  const news = off || old ? '' : Groupe.sayNews(partage.news(_proj), partage.since(_proj), state, todayKey());
+  const cuts = off || old ? [] : partage.cuts(_proj);
+  const news = off || old || cuts.length ? '' : Groupe.sayNews(partage.news(_proj), partage.since(_proj), state, todayKey());
   const line = old ? { icon: 'alert', text: 'Ce groupe utilise une version plus récente du Journal. Rechargez la page pour continuer.', acts: '<button type="button" class="link-btn" onclick="location.reload()">Recharger</button>' }
     : off ? { icon: 'alert', text: off.again ? 'On redemande au groupe…' : `Le groupe ne répond pas pour le moment. Voici votre dernière copie${sayCopy(off.at)}.`, acts: off.again ? '' : '<button type="button" class="link-btn" onclick="askGroup()">Réessayer</button>' }
+    : cuts.length ? { icon: 'users', ask: ' ask', text: Groupe.sayCuts(cuts, state.group.m), acts: `<span class="rv-acts"><button type="button" class="link-btn" onclick="cutsBack()">${cuts.length > 1 ? 'Les' : 'La'} remettre</button><button type="button" class="link-btn" onclick="cutsOut()">Laisser</button></span>` }
     : news ? { icon: 'users', text: news, acts: `<button type="button" class="rv-x" onclick="hushNews()" aria-label="Fermer">${icon('x')}</button>` } : null;
   el.classList.toggle('hidden', !line);
   el.classList.toggle('up', !news);
-  el.innerHTML = line ? `<div class="rv-item">${icon(line.icon)}<span class="rv-txt">${esc(typo(line.text))}</span>${line.acts}</div>` : '';
+  el.innerHTML = line ? `<div class="rv-item${line.ask || ''}">${icon(line.icon)}<span class="rv-txt">${esc(typo(line.text))}</span>${line.acts}</div>` : '';
 }
 /** De quand date la copie que garde l'appareil : « , de 18 h 05 », « , du 12 janvier à 18 h 05 » ; rien si on ne le sait pas. */
 const sayCopy = ms => { if (!ms) return ''; const day = dayKey(new Date(ms)); return day === todayKey() ? `, de ${fmtClock(ms)}` : `, du ${Groupe.nearly(day, todayKey())} à ${fmtClock(ms)}`; };
 function hushNews() { partage.quiet(_proj); renderReviewStrip(); }
+/** « La remettre » : la partie que quelqu'un a retirée reprend sa place, avec ses pages, ses prénoms et sa date. */
+function cutsBack() {
+  if (!requireReady() || !state.group) return;
+  const cuts = partage.cuts(_proj);
+  const ids = cuts.flatMap(x => x.ids);
+  const snap = snapshotState();
+  state.chapters = Groupe.putBack(state.chapters, partage.shared(_proj), ids);
+  // Lue dans un document, elle s'y suit de nouveau
+  const keys = state.chapters.flatMap(ch => [ch, ...ch.subsections].filter(p => ids.includes(p.id) && p.docFile && p.docKey).flatMap(p => removedKeys(ch, p)));
+  state.docIgnore = state.docIgnore.filter(k => !keys.includes(k));
+  saveNow();
+  partage.answered(_proj);
+  render();
+  if (cuts.length) toast(cuts.length > 1 ? 'Elles sont de retour dans le plan.' : `« ${trunc(cuts[0].title, 40)} » est de retour dans le plan.`, 'success', { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'C\'est annulé.') } });
+}
+/** « Laisser » : d'accord, elle n'est plus au plan. */
+function cutsOut() { partage.answered(_proj); renderReviewStrip(); }
 /** « Réessayer » : le groupe est redemandé à la base, sans rien lâcher de ce qui est à l'écran. */
 function askGroup() { if (requireReady() && state.group) partage.retry(_proj); }
 
@@ -2963,7 +3020,7 @@ function bookOf(ch) {
 function planSize(and = ' et ') {
   const n = state.chapters.length;
   const m = state.chapters.reduce((s, c) => s + c.subsections.length, 0);
-  return `${n} ${plural(n, 'chapitre', 'chapitres')}${m ? `${and}${m} ${plural(m, 'sous-partie', 'sous-parties')}` : ''}`;
+  return `${n} ${state.group ? plural(n, 'partie', 'parties') : plural(n, 'chapitre', 'chapitres')}${m ? `${and}${m} ${plural(m, 'sous-partie', 'sous-parties')}` : ''}`;
 }
 function setShelfReadout(text) {
   const el = document.getElementById('shelfReadout');
@@ -3314,7 +3371,7 @@ function showStart() {
 }
 
 /** Le plan existe : on arrive en haut du tableau de bord, là où se pose la question de la date. */
-function planReady(message, opts) {
+function planReady(opts) {
   _start = '';
   _obPlan = '';
   startSetup();
@@ -3322,7 +3379,7 @@ function planReady(message, opts) {
   render();
   window.scrollTo(0, 0);
   if (location.hash === START_HASH) history.back();
-  toast(message, 'success', opts);
+  toast(`${state.group ? 'Notre' : 'Votre'} plan est prêt : ${planSize()}, ${fmtInt(totals().total)} pages.`, 'success', opts);
 }
 
 /** Ce qu'on écrit : les mots, les modèles et l'échéance en dépendent. Rien n'est choisi d'avance. */
@@ -3341,7 +3398,7 @@ function startHTML() {
         <h3 tabindex="-1">${title}</h3>
         <p class="ob-lead">${lead}</p>${body}
       </div>`;
-  const team = state.group;
+  const team = state.group, part = team ? 'partie' : 'chapitre';
   // 1. Ce qu'on écrit
   if (!team && (!state.workType || _start === 'work')) return page('Qu\'écrivez-vous&nbsp;?', promo.salon.pending() ? 'Une question, et le salon d\'écriture s\'ouvre.' : 'Deux questions, et c\'est prêt.', workTiles());
   const total = `<div class="ob-total"><label for="obTotal">Quelle longueur en tout, à peu près&nbsp;? <span class="opt">(facultatif)</span></label>
@@ -3350,9 +3407,9 @@ function startHTML() {
           <span class="form-hint" id="obSays">${unitSays(_obTyped.n, _obTyped.unit)}</span></div>`;
   const models = templatesFor(state.workType);
   // 2 bis. Son plan, collé ou tapé
-  if (_start === 'plan') return page('Votre plan', 'Collez-le ou tapez-le, une ligne par chapitre.', `
+  if (_start === 'plan') return page(team ? 'Notre plan' : 'Votre plan', `Collez-le ou tapez-le, une ligne par ${part}.`, `
         <div id="obType">
-          <textarea id="planText" class="form-control" rows="8" aria-label="Votre plan, une ligne par chapitre" aria-describedby="planHint" spellcheck="true"
+          <textarea id="planText" class="form-control" rows="8" aria-label="${team ? 'Notre' : 'Votre'} plan, une ligne par ${part}" aria-describedby="planHint" spellcheck="true"
             onkeydown="planKey(event)" oninput="planTyped(event)" onpaste="handlePlanPaste(event, true)"
             placeholder="${esc([...models[0].chapters.slice(0, 2).map(c => c.title), '   Une sous-partie', '   Une autre', ...models[0].chapters.slice(2, 4).map(c => c.title)].join('\n'))}">${esc(_obPlan)}</textarea>
           <p class="ob-indent"><button type="button" class="btn btn-neutral btn-sm" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="planIndent()">${icon('indent', 'ic-sm')}Sous-partie</button>
@@ -3361,7 +3418,7 @@ function startHTML() {
           <button type="button" class="btn btn-primary btn-lg" onclick="createPlanFromText()">Créer ${team ? 'notre' : 'mon'} plan</button>
         </div>`, back);
   // 2 ter. Un modèle : on voit ce qu'il contient avant de le prendre
-  if (_start === 'model') return page('Choisissez un modèle', 'Vous pourrez renommer, ajouter et retirer des chapitres.', `
+  if (_start === 'model') return page('Choisissez un modèle', `Vous pourrez renommer, ajouter et retirer des ${part}s.`, `
         ${total}
         <div class="ob-paths ob-choices">${models.map(t => `
           <button type="button" class="ob-path" onclick="applyTemplate(${t.index})">
@@ -3389,10 +3446,10 @@ function startHTML() {
         </div>${teams() ? '<p class="ob-code">Vous êtes plusieurs&nbsp;? <button type="button" class="link-btn" onclick="openGroup()">Créer un groupe</button></p>' : ''}`);
 }
 
-/** « 6 chapitres, 100 pages » : le total annoncé par la personne l'emporte sur celui du modèle. */
+/** « 6 chapitres, 100 pages » (« 6 parties » dans un groupe) : le total annoncé par la personne l'emporte sur celui du modèle. */
 function templateSize(t) {
   const n = t.chapters.length;
-  return `${n} chapitres, ${fmtInt(_obTotal ? Math.max(n, _obTotal) : t.chapters.reduce((s, c) => s + c.targetPages, 0))}&nbsp;pages`;
+  return `${n} ${state.group ? 'parties' : 'chapitres'}, ${fmtInt(_obTotal ? Math.max(n, _obTotal) : t.chapters.reduce((s, c) => s + c.targetPages, 0))}&nbsp;pages`;
 }
 
 function renderChapters() {
@@ -3472,7 +3529,7 @@ function badgeHTML(ch) {
 
 /** Le total d'un chapitre à sous-parties : « 24 / 70 p. ». Les pages s'additionnent ; l'objectif se touche, et se partage entre elles. */
 const chPagesHTML = (ch, w, t) => `<button type="button" class="ch-written" title="Noter les pages de ses sous-parties" aria-label="${fmt1(w)} ${pageWord(w)} : noter celles de ses sous-parties"
-  onclick="event.stopPropagation(); openSubs('${ch.id}')">${fmt1(w)}</button> / <button type="button" class="ch-total" title="Changer l'objectif de ce chapitre" aria-label="Objectif : ${fmt1(t)} pages, à modifier"
+  onclick="event.stopPropagation(); openSubs('${ch.id}')">${fmt1(w)}</button> / <button type="button" class="ch-total" title="Changer l'objectif de ${state.group ? 'cette partie' : 'ce chapitre'}" aria-label="Objectif : ${fmt1(t)} pages, à modifier"
   onclick="event.stopPropagation(); askTotal('${ch.id}')">${fmt1(t)}</button> p.`;
 
 /** Le titre d'une partie, changé sur place. Il prend les lignes qu'il lui faut : un nom coupé ne dit plus de quoi il s'agit. */
@@ -3676,7 +3733,7 @@ function addChapterInline() {
   saveNow();
   render();
   document.getElementById('addChapterInput').focus();
-  planGrew(`« ${trunc(title, 40)} » ajouté${next ? ` avant « ${trunc(next.title, 40)} »` : ''}.`, was, snap);
+  planGrew(`« ${trunc(title, 40)} » ajouté${state.group ? 'e' : ''}${next ? ` avant « ${trunc(next.title, 40)} »` : ''}.`, was, snap);
 }
 /** Le plan s'est allongé d'ici : on dit où, et de combien. Un total ne grossit pas sans un mot. */
 function planGrew(what, was, snap) {
@@ -3717,7 +3774,7 @@ function handlePlanPaste(e, inText) {
   render();
   const n = state.chapters.filter(c => r.fresh.includes(c.id)).length;
   const s = r.fresh.length - n;
-  const [what, many] = n ? [`${n} chapitre${n > 1 ? 's' : ''} ajouté`, n > 1] : [`${s} sous-partie${s > 1 ? 's' : ''} ajoutée`, s > 1];
+  const [what, many] = n ? [`${n} ${state.group ? `partie${n > 1 ? 's' : ''} ajoutée` : `chapitre${n > 1 ? 's' : ''} ajouté`}`, n > 1] : [`${s} sous-partie${s > 1 ? 's' : ''} ajoutée`, s > 1];
   planGrew(`${what}${many ? 's' : ''}.`, was, snap);
 }
 
@@ -3836,11 +3893,11 @@ function createPlanFromText() {
   const raw = document.getElementById('planText').value;
   if (looksLikeDocument(raw)) { importPasted('', raw); return; }
   const plan = parsePlanText(raw);
-  if (!plan.length) { toast('Écrivez au moins un chapitre (une ligne par chapitre)', 'warn'); return; }
+  if (!plan.length) { toast(`Écrivez au moins ${state.group ? 'une partie (une ligne par partie)' : 'un chapitre (une ligne par chapitre)'}`, 'warn'); return; }
   // Sans total annoncé : la longueur courante de ce type d'écrit, sauf si le plan donne lui-même des nombres de pages
   const given = plan.some(c => c.target || c.subs.some(x => x.target));
   state.chapters = planToChapters(plan, _obTotal || (given ? 0 : likelyTotal(state.workType)));
-  planReady(`Votre plan est prêt : ${planSize()}, ${fmtInt(totals().total)} pages.`);
+  planReady();
 }
 
 
@@ -3934,8 +3991,8 @@ function stakeOf(id) {
     return pages < 0.05 ? '' : to[0].toUpperCase() + to.slice(1);
   }
   if (lost < 0.05 && !some) return '';
-  const gone = lost < 0.05 ? '' : `${fmt1(lost)}\u00A0${pageWord(lost)} ne compter${lost >= 2 ? 'ont' : 'a'} plus dans votre total. `;
-  if (!some) return `${gone}Vos journées, elles, ne changent pas.`;
+  const gone = lost < 0.05 ? '' : `${fmt1(lost)}\u00A0${pageWord(lost)} ne compter${lost >= 2 ? 'ont' : 'a'} plus dans ${state.group ? 'notre' : 'votre'} total. `;
+  if (!some) return `${gone}${state.group ? 'Nos' : 'Vos'} journées, elles, ne changent pas.`;
   const host = at.ss && home !== id ? findCh(home) : null;           // pas compté, mais écrit : son passage reste dans le texte de son chapitre
   if (host) return `${gone}${its('reste', 'restent')} dans le texte de « ${trunc(host.title, 40)} ».`;
   return `${gone}${its('est gardé', 'sont gardés')} : vous ${words > 1 ? 'les' : 'le'} retrouverez dans « Écrire », sous « Hors du plan ».`;
@@ -3949,7 +4006,7 @@ function restorePlan(snap, msg) {
 }
 
 const planEdit = createPlanEdit({
-  chapters: () => state.chapters,
+  chapters: () => state.chapters, team: () => !!state.group,
   total: totalIn,
   uid, likely: () => likelyPages(),
   snapshot: () => snapshotState(),
@@ -3971,7 +4028,7 @@ const planEdit = createPlanEdit({
     const fc = foresee({ total, written: totals().written });
     return { dated: !!state.deadline, perDay: fc.perWritingDay || 0, perWeek: fc.perWeek || 0 };
   },
-  pace: (was, now) => shiftWords(was, now, { short: true }),
+  pace: (was, now) => shiftWords(was, now, { short: true, week: !!state.group }),
   due: id => (state.group ? '' : dueOf(id)),
   who: id => (state.group ? Groupe.sayCharge(state, id, todayKey()) : ''),
   openWho: id => openPart(id),
@@ -4092,7 +4149,7 @@ function addSsInline(chId, input) {
   } else {
     ss.targetPages = avgTarget(ch.subsections.slice(0, -1).map(s => s.targetPages), 10);
   }
-  if (goal > 0) Plan.fitTotal([ch], goal, [ss.id]);
+  if (goal > 0) Plan.fitTotal([ch], toPlan(goal, [ch]), [ss.id]);
   ch.expanded = true;
   _addOpen.delete(chId);
   saveNow();
@@ -4230,7 +4287,7 @@ function stepChapter(chId, delta) {
   const has = l => leafPages(l) - leafFloor(l) >= 0.05;
   const from = own && has(own) ? own : leaves.filter(has).pop() || leaves.filter(l => leafPages(l) > 0).pop();
   if (from) stepPages(from.id, delta);
-  else toast('Ce chapitre n\'a pas encore de page à retirer.', '', { key: 'quick' });
+  else toast(`${state.group ? 'Cette partie' : 'Ce chapitre'} n'a pas encore de page à retirer.`, '', { key: 'quick' });
 }
 
 let _less = null;   // { id, n, at } : des « − » de suite sur une partie, et les pages qu'aucune journée n'a rendues
@@ -4669,7 +4726,7 @@ function openProjectModal() {
   fillProjectDate();
   _pmDays = [...state.writingDays];
   setHTML('pmDays', WEEK.map(d => `<button type="button" class="day-chip${_pmDays.includes(d) ? ' on' : ''}" onclick="pmDay(this, ${d})" aria-pressed="${_pmDays.includes(d)}" title="${WD_NAMES[d]}" aria-label="${WD_NAMES[d]}">${WD_LETTERS[d]}</button>`).join(''));
-  const total = totalPages();
+  const total = Math.round(totals().total);
   document.getElementById('pmTotalRow').classList.toggle('hidden', leafSections().length === 0);
   document.getElementById('pmTotal').value = total || '';
   document.getElementById('pmStart').value = state.startDate || '';
@@ -4710,7 +4767,7 @@ function askTotal(chId = '') {
   const ch = chId ? findCh(chId) : null;
   _totalFor = ch ? ch.id : '';
   setText('totalTitle', ch ? typo(`Quelle longueur pour « ${trunc(ch.title, 60)} » ?`) : 'Quelle longueur en tout\u00A0?');
-  const pages = Math.round(ch ? chapterStats(ch).tP : totalPages());
+  const pages = Math.round(ch ? chapterStats(ch).tP : totals().total);
   _totalWas = { pages, shown: String(pages || '') };
   document.getElementById('totalInput').value = _totalWas.shown;
   document.getElementById('totalUnit').innerHTML = unitOptions('pages');
@@ -4720,7 +4777,7 @@ function askTotal(chId = '') {
 }
 function totalSays() {
   const says = unitSays(Number(document.getElementById('totalInput').value), document.getElementById('totalUnit').value);
-  setText('totalHint', `${says || 'À peu près suffit.'} ${_totalFor ? 'Ses sous-parties' : 'Vos chapitres'} se partagent la différence.`);
+  setText('totalHint', `${says || 'À peu près suffit.'} ${_totalFor ? 'Ses sous-parties' : state.group ? 'Les parties' : 'Vos chapitres'} se partagent la différence.`);
 }
 /** Changer d'unité convertit la longueur proposée ; un nombre qu'on vient de taper reste tel quel. */
 function convertTotal() {
@@ -4737,12 +4794,13 @@ function saveTotal() {
   closeModal('totalModal');
   const ch = _totalFor ? findCh(_totalFor) : null;
   if (_totalFor && !ch) return;
-  if (total === Math.round(ch ? chapterStats(ch).tP : totalPages())) return;
+  if (total === Math.round(ch ? chapterStats(ch).tP : totals().total)) return;
+  if (Plan.leavesIn(ch ? [ch] : state.chapters).every(l => l.told)) { toast('Tout est écrit : la longueur est celle de ces pages.'); return; }
   const snap = snapshotState();
   const shared = aimTotal(total, ch);
   saveNow();
   render();
-  toast(ch ? `« ${trunc(ch.title, 30)} » : ${fmtInt(chapterStats(ch).tP)} pages visées, partagées entre ses sous-parties.` : `Objectif : ${fmtInt(total)} pages. ${shared ? 'Ce qui reste à écrire se partage la différence' : 'Vos chapitres suivent en proportion'}.`, 'success',
+  toast(ch ? `« ${trunc(ch.title, 30)} » : ${fmtInt(chapterStats(ch).tP)} pages visées, partagées entre ses sous-parties.` : `Objectif : ${fmtInt(totals().total)} pages. ${shared ? 'Ce qui reste à écrire se partage la différence' : `${state.group ? 'Les parties' : 'Vos chapitres'} suivent en proportion`}.`, 'success',
     { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Objectif rétabli') } });
 }
 
@@ -4752,19 +4810,19 @@ function saveTotal() {
  * proportion ; renvoie alors false.
  */
 function aimTotal(total, ch = null) {
-  if (Plan.fitTotal(ch ? [ch] : state.chapters, total).ok) return true;
-  rescaleTargets(total, ch ? leafSections().filter(l => l.ch === ch) : leafSections());
+  const chapters = ch ? [ch] : state.chapters;
+  const goal = toPlan(total, chapters);
+  if (Plan.fitTotal(chapters, goal).ok) return true;
+  rescaleTargets(goal, chapters);
   return false;
 }
 /** Change un objectif total en gardant les proportions entre ses parties. */
-function rescaleTargets(total, leaves = leafSections()) {
-  if (!leaves.length || !(total > 0)) return;
-  const weights = leaves.map(l => (l.ss ? l.ss.targetPages : l.ch.targetPages) || 0);
-  const even = weights.every(w => w === 0);
-  distribute(total, even ? leaves.map(() => 1) : weights).forEach((v, i) => {
-    const obj = leaves[i].ss || leaves[i].ch;
-    obj.targetPages = Math.max(1, v);
-  });
+function rescaleTargets(total, chapters) {
+  const all = Plan.leavesIn(chapters);
+  const leaves = all.filter(l => !l.told).map(l => l.x);
+  const weights = leaves.map(x => x.targetPages || 0);
+  const rest = total - all.reduce((s, l) => s + (l.told ? l.x.targetPages || 0 : 0), 0);
+  distribute(rest, weights.every(w => w === 0) ? leaves.map(() => 1) : weights).forEach((v, i) => { leaves[i].targetPages = Math.max(1, v); });
 }
 
 function saveProject() {
@@ -4786,7 +4844,7 @@ function saveProject() {
     state.dailyGoal  = goal ? Math.min(50, goal) : null;
     state.introLast  = document.getElementById('pmIntroLast').checked;
   }
-  if (total > 0 && total !== totalPages()) aimTotal(total);
+  if (total > 0 && total !== Math.round(totals().total)) aimTotal(total);
   if (!state.group && WEEK.some(d => _pmDays.includes(d) !== state.writingDays.includes(d))) { setWritingDays(state, _pmDays); placeExtras(state); }
   saveNow();
   closeModal('projectModal');
@@ -5222,7 +5280,7 @@ function openMethods(need, id) { if (requireReady()) methods.open(need, id); }
 ============================================================ */
 const due = createDue({
   state: () => state,
-  totals: () => ({ ...totals(), least: Plan.leastTotal(state.chapters) }),
+  totals: () => ({ ...totals(), least: leastIn(state.chapters) }),
   need: s => Groupe.teamForecast(s, totals(), todayKey()).need,
   words: () => W(),
   apply(fields, said) {
@@ -5236,11 +5294,11 @@ const due = createDue({
   },
   aim(total) {
     const snap = snapshotState();
-    const was = totalPages();
+    const was = totals().total;
     aimTotal(total);
     saveNow();
     render();
-    toast(`Objectif : ${fmtInt(totalPages())} pages au lieu de ${fmtInt(was)}.`, 'success', { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Objectif rétabli') } });
+    toast(`Objectif : ${fmtInt(totals().total)} pages au lieu de ${fmtInt(was)}.`, 'success', { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Objectif rétabli') } });
   },
   ui: { esc, fmt1, typo, icon, toast, openModal, closeModal },
 });
@@ -5285,6 +5343,7 @@ const equipe = createEquipe({
   forget: id => (currentUser ? forgetGroups(currentUser.uid, [id]).catch(e => console.warn('Textes d\'un groupe quitté :', e)) : null),
   open: id => openProject(id),
   settle: () => { if (_saveTimer) saveNow(); },
+  seePlan,
   change(fn, said = '', more = {}) {
     if (!requireReady() || !state.group) return;
     const snap = snapshotState();
@@ -5580,6 +5639,7 @@ const DOC_ERRORS = {
   'link-slow': 'Le téléchargement du fichier prend trop de temps. Réessayez, ou déposez le fichier ici.',
   'link-offline': 'Pas de connexion internet : impossible de lire le fichier lié pour le moment.',
   'group-save': 'La lecture n\'a pas pu être enregistrée pour le groupe. Vérifiez votre connexion, puis réessayez.',
+  'group-plan': 'Votre document n\'est pas encore relié. Recommencez : ses pages iront dans ce plan.',
   'link-format': 'Ce lien ouvre une page web, pas le fichier lui-même. Collez le lien de partage du fichier (dans Dropbox : Partager, puis Copier le lien).',
 };
 
@@ -6783,18 +6843,19 @@ async function applyShared(m, quick) {
   const act = tenth(plus.reduce((s, [, n]) => s + n, 0));
   addActivity(act, day);
   if (!state.trackedSince) state.trackedSince = todayKey();
+  const here = stillHere();
+  const answer = partage.count(id, key, m.from, snap);       // avant de redessiner : une étape franchie s'enregistre au passage, et la lecture partirait avec elle sans être comptée
   close();
   if (!quick && _view !== 'these') setView('these');
   render();
   updateWordButton();
-  const here = stillHere();
-  const got = await partage.count(id, key, m.from, snap);
+  const got = await answer;
   if (got !== 'ok') for (const [k, p] of olds) savePrints(k, p);
   if (!here()) return got === 'ok' || got === 'other';
   updateWordButton();
   if (got === 'other') return elsewhere();
   if (got !== 'ok') {
-    if (!quick) toast(DOC_ERRORS['group-save'], 'warn', { key: 'docx', duration: 9000 });
+    if (!quick) toast(DOC_ERRORS[got === 'plan' ? 'group-plan' : 'group-save'], 'warn', { key: 'docx', duration: 9000 });
     return false;
   }
   savePrints(key, base);
@@ -7055,7 +7116,7 @@ function tellInstead(m, replaced, undo) {
 /** « C'est une autre partie » : celle du plan reprend son titre, sans pages ; celle du document entre au plan juste après. */
 function docxApart(key, x) {
   const snap = snapshotState();
-  const was = totals().total;
+  const was = Plan.totalOf(state.chapters);
   const id = tellApart(state.chapters, x, uid);
   if (!id) return;
   holdTotal(state.chapters, was, [id]);
@@ -7086,9 +7147,9 @@ function docxDrop(x, lower = false) {
   if (!at) return;
   if (!lower && (at.ss || at.ch).writtenPages >= 0.05) { toast(`« ${trunc(x.title, 40)} » a de nouveau des pages : elle reste dans votre plan.`); return; }
   const snap = snapshotState();
-  const was = totals().total;
+  const was = totals().total, goal = Plan.totalOf(state.chapters);
   removePart(x.id);
-  if (!lower) holdTotal(state.chapters, was, []);
+  if (!lower) holdTotal(state.chapters, goal, []);
   saveNow();
   render();
   const { total } = totals();
@@ -8943,7 +9004,7 @@ function applyTemplate(idx) {
   const snap = snapshotState();
   if (wasEmpty) {
     state.chapters = chapters;
-    planReady(`Votre plan est prêt : ${n} chapitres, ${total} pages.`, { undo: true, action: { label: 'Annuler', fn: () => {
+    planReady({ undo: true, action: { label: 'Annuler', fn: () => {
       lsSet(setupKey(), '');
       restoreSnapshot(snap, 'Modèle retiré');
     } } });
@@ -10218,10 +10279,13 @@ function openWhatsNew() {
 function openHelp() {
   for (const id of ['helpPromo', 'helpSalon']) document.getElementById(id).classList.toggle('hidden', !promo.isAvailable());
   openModal('helpModal');
+  for (const id of ['helpTeam', 'helpTeamSee']) document.getElementById(id).classList.toggle('hidden', !teams());      // pas un mot des groupes tant que leurs règles ne sont pas posées
 }
 function helpGo(where) {
   closeModal('helpModal');
   if (where === 'reminder') { openAgenda(); agenda.openExport(); }
+  else if (where === 'group' || where === 'code') openGroup(where);
+  else if (where === 'team') openTeam();
   else if (where === 'defi') openDefi();
   else if (where === 'doc') openDocxModal();
   else if (where === 'due') openDue();
@@ -10449,7 +10513,7 @@ Object.assign(window, {
   // Agenda, textes
   openAgenda, pmDay, openNextDate, openText, openChrono, openNext, openMethods,
   // Écrits de groupe
-  openGroup, openPart, openTeam, openSplit, openTeamDay, tellGroup, reportWho, teamAct, hushNews, askGroup, tickJob, addJob,
+  openGroup, openPart, openTeam, openSplit, openTeamDay, tellGroup, reportWho, teamAct, hushNews, cutsBack, cutsOut, askGroup, tickJob, addJob,
   // Synchro Word
   wordAction, openDocxModal, pickWordFile, handleDocxFile, unlinkFile,
   docxToggle, docxMap, docxSetScope, docxSetKeep, docxSetLevel, docxSetMode, docxSetNewTitle, docxSetPages, docxResetPages, docxSetTotal,
