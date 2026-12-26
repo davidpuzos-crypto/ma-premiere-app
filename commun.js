@@ -131,18 +131,33 @@ export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WA
   const still = async id => { try { return !!await read(groupRef(id)); } catch { return false; } };
 
   /* ---- Suivre, envoyer ---- */
+  /*
+   * Un envoi n'entre dans la copie de l'appareil qu'à son tour, un instant après. Ce que la base annonce entre-temps date d'avant ce geste,
+   * que l'écran montre déjà : il reviendrait en arrière, et croirait que quelqu'un l'a défait. Ces annonces attendent donc que l'envoi soit
+   * pris (lire la copie de l'appareil passe juste après lui) ; seule la dernière compte.
+   */
+  let leaving = 0;
+  const held = new Map();
+  const tell = (key, fn) => { if (leaving) held.set(key, fn); else fn(); };
+  function sent(ref, job) {
+    leaving++;
+    const taken = () => { if (--leaving) return; const list = [...held.values()]; held.clear(); for (const fn of list) fn(); };
+    Promise.race([F.getDocFromCache(ref).catch(() => {}), new Promise(ok => setTimeout(ok, 2000))]).then(() => setTimeout(taken, 0));
+    return job;
+  }
   /** Mes groupes : [{ id, own }], au fil de l'eau. own : le document privé, sans la clé. off : ma place a été libérée ; mes notes m'y attendent, si j'y reviens. */
   function watchMine(data, error) {
-    return F.onSnapshot(F.collection(db, 'users', me(), 'groups'), { includeMetadataChanges: true }, snap => {
+    const stop = F.onSnapshot(F.collection(db, 'users', me(), 'groups'), { includeMetadataChanges: true }, snap => tell('', () => {
       const list = [];
       snap.forEach(d => { const { s, ...own } = d.data({ serverTimestamps: 'estimate' }); if (own.p && !own.off) list.push({ id: d.id, own }); });
       data(list, { cache: snap.metadata.fromCache });
-    }, e => error && error(reason(e)));
+    }), e => error && error(reason(e)));
+    return () => { held.delete(''); stop(); };
   }
   /** Ce qui n'est qu'à moi dans un projet de groupe. Les champs donnés sont remplacés en entier. */
-  const keepOwn = (id, own) => F.setDoc(keyRef(id), own, { mergeFields: Object.keys(own) });
+  const keepOwn = (id, own) => sent(keyRef(id), F.setDoc(keyRef(id), own, { mergeFields: Object.keys(own) }));
   /** Le même, champ par champ (changes, dans groupes.js) : mes deux appareils n'écrasent pas leurs journées. */
-  const sendOwn = (id, ops) => F.updateDoc(keyRef(id), ...args(ops)).catch(e => { throw trouble(reason(e), e); });
+  const sendOwn = (id, ops) => sent(keyRef(id), F.updateDoc(keyRef(id), ...args(ops))).catch(e => { throw trouble(reason(e), e); });
 
   /**
    * Le groupe, au fil de l'eau : data(raw, { cache, wait }), cache : la copie de l'appareil, et non la réponse de la base ; wait : un envoi d'ici
@@ -151,15 +166,15 @@ export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WA
    */
   function watch(id, place, { data, lost }) {
     let off = false;
-    const stop = F.onSnapshot(groupRef(id), { includeMetadataChanges: true }, snap => {
+    const stop = F.onSnapshot(groupRef(id), { includeMetadataChanges: true }, snap => tell(id, () => {
       if (snap.exists()) data(snap.data(), { cache: snap.metadata.fromCache, wait: snap.metadata.hasPendingWrites });
       else if (!snap.metadata.fromCache) lost('gone');
-    }, async e => {
+    }), async e => {
       let why = reason(e);
       if (why === 'denied' && await read(F.doc(db, 'groups', id, 'out', place)).catch(() => null)) why = 'removed';
       if (!off) lost(why);
     });
-    return () => { off = true; stop(); };
+    return () => { off = true; held.delete(id); stop(); };
   }
   /** Le groupe, une fois. null s'il n'existe plus. */
   const once = id => read(groupRef(id));
@@ -215,7 +230,7 @@ export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WA
   /** Envoie des changements (changes, dans groupes.js). Hors connexion, ils partent au retour du réseau. */
   async function send(id, ops) {
     const jobs = [];
-    for (let i = 0; i < ops.length; i += CHUNK) jobs.push(F.updateDoc(groupRef(id), ...args(ops.slice(i, i + CHUNK))));
+    for (let i = 0; i < ops.length; i += CHUNK) jobs.push(sent(groupRef(id), F.updateDoc(groupRef(id), ...args(ops.slice(i, i + CHUNK)))));
     try { await Promise.all(jobs); } catch (e) { throw trouble(reason(e), e); }
   }
 
