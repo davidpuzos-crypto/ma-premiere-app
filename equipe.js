@@ -401,13 +401,17 @@ export function createEquipe(ctx) {
     }
     propose();
     const line = (id, title, n, sub) => jobLine({ id, title, n, sub, open: open === id, who: draft.who[id], m: draft.m, me: draft.me, drop: !!draft.t[id] });
+    /** Le jour où tout doit être écrit, et ce qu'il laisse pour relire. */
+    const byHTML = () => {
+      const end = G.endOf(stateOf(), ctx.today());
+      const gap = diffDays(end, draft.deadline);
+      return `À finir pour le <b>${G.nearly(end, ctx.today())}</b>${gap > 0 ? `, puis ${gap} jour${gap > 1 ? 's' : ''} pour relire` : ', le jour du rendu'}.`;
+    };
     return {
       back: () => step(2),
       html() {
         const st = stateOf();
         const today = ctx.today();
-        const end = G.endOf(st, today);
-        const gap = end && draft.deadline ? diffDays(end, draft.deadline) : 0;
         const alone = names().length < 2;
         const rows = draft.rows.filter(r => r.title.trim());
         const tasks = G.tasksOf(draft.t);
@@ -417,7 +421,7 @@ export function createEquipe(ctx) {
           html: `<form novalidate><p class="modal-sub">${alone ? 'Vous êtes la seule personne inscrite : le reste est à prendre. Le lien servira à inviter les autres.' : 'Une proposition, à discuter. Touchez une ligne pour changer.'}</p>
             <ul class="eq-jobs">${rows.map(part).join('')}${tasks.length ? `<li class="eq-also">Et aussi</li>${tasks.map(x => line(x.id, x.n, '', false)).join('')}` : ''}</ul>
             <p class="eq-loads">${esc(G.sayLoads(G.loadsOf(st)))}.${draft.hand && !alone ? ' <button type="button" class="link-btn" data-eq="again">Refaire la proposition</button>' : ''}</p>
-            ${draft.deadline ? `<p class="eq-by">À finir pour le <b>${G.nearly(end, today)}</b>${gap > 0 ? `, puis ${gap} jour${gap > 1 ? 's' : ''} pour relire` : ', le jour du rendu'}. ${dating ? '' : '<button type="button" class="link-btn" data-eq="date">Changer</button>'}</p>
+            ${draft.deadline ? `<p class="eq-by"><span id="eqBy">${byHTML()}</span>${dating ? '' : ' <button type="button" class="link-btn" data-eq="date">Changer</button>'}</p>
               ${dating ? `<div class="form-group"><label class="form-label" for="eqEnd">Tout est écrit pour le</label><input class="form-control" type="date" id="eqEnd" min="${today}" max="${draft.deadline}" /></div>` : ''}`
               : '<p class="eq-by">Pas encore de date de rendu. <button type="button" class="link-btn" data-eq="first">En choisir une</button></p>'}
             <div class="modal-actions"><button type="button" class="btn btn-neutral" data-eq="back">Retour</button><button type="submit" class="btn btn-primary">Créer le groupe</button></div></form>`,
@@ -428,6 +432,7 @@ export function createEquipe(ctx) {
         if (el.id !== 'eqEnd' || !isDayKey(el.value) || el.value < ctx.today() || el.value > draft.deadline) return;
         draft.margin = diffDays(el.value, draft.deadline);
         keep();
+        $('eqBy').innerHTML = typo(byHTML());
       },
       act(what, b) {
         const v = b && b.dataset.v;
@@ -542,7 +547,7 @@ export function createEquipe(ctx) {
     const s = G.shareIn(inv, place);
     const what = [...s.rows, ...s.tasks];
     if (!what.length) return '<p class="eq-mine">Rien à votre nom pour l\'instant.</p>';
-    return `<p class="eq-mine"><b>${esc(G.sayNames(what.map(x => x.title)))}</b>${s.pages ? `, ${pages(s.pages)}` : ''}${s.by ? `, pour le ${frDate(s.by, { weekday: 'long', day: 'numeric', month: 'long' })}` : ''}.</p>`;
+    return `<p class="eq-mine"><b>${esc(G.sayMine(s))}</b>${s.pages ? `, ${pages(s.pages)}` : ''}${s.by ? `, pour le ${frDate(s.by, { weekday: 'long', day: 'numeric', month: 'long' })}` : ''}.</p>`;
   }
   const isFull = inv => inv.people.filter(p => p.here).length >= G.MAX_MEMBERS;
   /** « Qui êtes-vous ? » : les prénoms encore libres, et celui qui manque ; complet, le groupe n'a plus de place à proposer. out : la personne n'est pas connectée. */

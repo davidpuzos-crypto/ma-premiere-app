@@ -19,11 +19,12 @@
    APP_VERSION dans app.js et data-app-version dans index.html).
 ============================================================ */
 
-const VERSION = '7.0.0';
+const VERSION = '7.1.0';
 const CACHE_NAME = 'journal-de-bord-' + VERSION;
 const SHARE_CACHE = 'journal-de-bord-partage';   // document reçu par « Partager », en attente de la page
 const PHOTO_CACHE = 'journal-de-bord-photos';    // les photos déjà vues, indépendamment de la version
 const CITE_CACHE = 'journal-de-bord-citations';  // le moteur des citations et les styles déjà demandés, de même
+const DETECT_CACHE = 'journal-de-bord-detecteur'; // le détecteur d'IA, téléchargé une fois : detecteur.js le remplit et le relit lui-même
 
 const ASSETS_TO_CACHE = [
   './',
@@ -78,6 +79,8 @@ const ASSETS_TO_CACHE = [
   './relecture.js',
   './relecture-fr.js',
   './emprunts.js',
+  './plagiat.js',
+  './detecteur-ecran.js', './detecteur.js', './decoupe.js', './detecteur-modele.js', './detecteur-jetons.js', './detecteur-ouvrier.js',
   './trace.js',
   './paste.js',
   './paper.js',
@@ -108,7 +111,7 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter(k => ![CACHE_NAME, SHARE_CACHE, PHOTO_CACHE, CITE_CACHE].includes(k)).map(k => caches.delete(k)));
+    await Promise.all(keys.filter(k => ![CACHE_NAME, SHARE_CACHE, PHOTO_CACHE, CITE_CACHE, DETECT_CACHE].includes(k)).map(k => caches.delete(k)));
   })());
 });
 
@@ -121,6 +124,7 @@ self.addEventListener('fetch', event => {
   if (req.method === 'POST' && url.searchParams.has('share')) { event.respondWith(receiveShare(req)); return; }
   if (req.method !== 'GET') return;
   if (/\/groupe\//.test(url.pathname)) return;      // le lien d'un groupe : une page de passage, qui ne remplace pas l'application en cache
+  if (/\/detecteur\//.test(url.pathname)) return;   // le détecteur d'IA (55 Mo) : detecteur.js s'en occupe
   const box = /\/photos\/[^/]+\.webp$/.test(url.pathname) ? PHOTO_CACHE : /\/vendor\/(citeproc|csl)\//.test(url.pathname) ? CITE_CACHE : '';
   event.respondWith(box ? keptFirst(req, box) : networkFirst(req));
 });

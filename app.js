@@ -49,7 +49,10 @@
        bib.js, cite-worker.js    leur mise en forme et la bibliographie (chargés, comme sources.js, si l'on cite)
        zotero.js     la bibliothèque Zotero de la personne : sa clé, sa lecture, la recherche (chargé si elle la relie)
        citer.js      la fenêtre « Citer une source » (chargée quand on l'ouvre)
-       relire.js     la barre « Relecture » (chargée quand on s'en sert), et ses calculs : relecture.js et relecture-fr.js (le style), emprunts.js
+       relire.js     la barre « Relecture » (chargée quand on s'en sert), et ses calculs : relecture.js et relecture-fr.js (le style),
+                     emprunts.js et plagiat.js (le plagiat)
+       detecteur-ecran.js    le détecteur d'IA dans cette barre (chargé quand on s'en sert), et son calcul, sur l'appareil : detecteur.js,
+                     decoupe.js, detecteur-jetons.js, detecteur-modele.js, detecteur-ouvrier.js, et le dossier detecteur/ (téléchargé une fois)
        trace.js      « Comment ce texte s'est écrit » : ses versions, sur une feuille à montrer (chargé quand on la demande)
 ============================================================ */
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
@@ -119,7 +122,7 @@ import {
 import { createPromo } from './promo.js';
 
 /* Version de l'application : la même que VERSION dans sw.js et que data-app-version dans index.html */
-const APP_VERSION = '7.0.0';
+const APP_VERSION = '7.1.0';
 const APP_URL = 'https://lejournaldebord.org/';
 
 /* Garde-fou de mise à jour (son jumeau est dans index.html) : ce script et la page doivent être de la même
@@ -135,7 +138,7 @@ window.__jdbVersion = APP_VERSION;
     sessionStorage.setItem('jdb_heal', String(n + 1));
   } catch { return; }
   window.__jdbHealing = true;
-  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'groupes.js', 'commun.js', 'partage.js', 'equipe.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salle.js', 'salons.js', 'cameras.js', 'visages.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'stylo.js', 'fusion.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'rendu.js', 'plan.js', 'planedit.js', 'parties.js', 'passages.js', 'remplacer.js', 'ics.js', 'cites.js', 'sources.js', 'bib.js', 'cite-worker.js', 'zotero.js', 'citer.js', 'relire.js', 'relecture.js', 'relecture-fr.js', 'emprunts.js', 'trace.js'];
+  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'groupes.js', 'commun.js', 'partage.js', 'equipe.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salle.js', 'salons.js', 'cameras.js', 'visages.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'stylo.js', 'fusion.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'rendu.js', 'plan.js', 'planedit.js', 'parties.js', 'passages.js', 'remplacer.js', 'ics.js', 'cites.js', 'sources.js', 'bib.js', 'cite-worker.js', 'zotero.js', 'citer.js', 'relire.js', 'relecture.js', 'relecture-fr.js', 'emprunts.js', 'plagiat.js', 'detecteur-ecran.js', 'detecteur.js', 'decoupe.js', 'detecteur-modele.js', 'detecteur-jetons.js', 'detecteur-ouvrier.js', 'trace.js'];
   Promise.all(files.map(u => fetch(u, { cache: 'reload' }).catch(() => {}))).then(() => location.reload());
   throw new Error('Mise à jour en cours : la page va se recharger.');
 })();
@@ -1861,8 +1864,11 @@ const writtenIn = chapters => tenth(chapters.reduce((s, ch) =>
     ? s + (ch.writtenPages || 0)
     : s + ch.subsections.reduce((a, ss) => a + (ss.writtenPages || 0), 0), 0));
 const writtenPages = () => writtenIn(state.chapters);
-/* Dans un écrit de groupe, une partie dite écrite a les pages qu'elle a : écrites et à écrire font toujours le total (groupes.js, leaves). */
+/* Dans un écrit de groupe, une partie finie a les pages qu'elle a, qu'on la dise écrite ou qu'elle les ait toutes : écrites et à écrire font toujours
+   le total (groupes.js, leaves). */
 const totalIn = chapters => (state.group ? Groupe.sums(chapters).total : Plan.totalOf(chapters));
+/** L'objectif d'une partie, tel que son groupe le compte. */
+const aimIn = (ch, x) => (state.group ? (Groupe.leaves([ch]).find(l => l.id === x.id) || {}).target || 0 : x.targetPages || 0);
 /** Les pages à prévoir pour que l'écran montre ce total : ce qu'on prévoyait dans une partie écrite n'y compte plus. Au plus près : elle a parfois une décimale. */
 const toPlan = (total, chapters) => Plan.totalOf(chapters) - Math.round(totalIn(chapters) - total);
 /** Le plus petit total possible (plan.js, leastTotal), compté comme à l'écran. */
@@ -1879,7 +1885,7 @@ function ssProgress(ss) {
 function chapterStats(ch) {
   if (state.group) {
     const list = Groupe.leaves([ch]);
-    const { total: tP, written: wP } = Groupe.sums([ch]);
+    const { total: tP, written: wP } = ch.subsections.length ? Groupe.sums([ch]) : { total: list[0].target, written: list[0].written };
     return { tP, wP, prog: list.length && list.every(l => l.done) ? 100 : percent(wP, tP) };
   }
   if (ch.subsections.length === 0) {
@@ -2188,7 +2194,7 @@ const shiftWords = (was, now, how) => paceShift(was, now, state.writingDays.leng
  * et la ligne du rythme dit ce qu'il faut pour les faire se rejoindre. On dit à part ce qui reste pour relire.
  */
 function verdictOf(fc) {
-  if (fc.status === 'done') return { cls: 'ok', text: 'place à la relecture' };
+  if (fc.status === 'done') return state.deadline < todayKey() ? null : { cls: 'ok', text: state.group && Groupe.leaves(state.chapters).every(l => l.review === 'ok') ? 'tout est relu' : 'place à la relecture' };
   if (fc.status === 'overdue') return { cls: 'late', text: state.deadlineMonth ? 'mois passé : à ajuster' : 'date passée : à ajuster' };
   if (fc.status === 'ontrack') return { cls: 'ok', text: fc.margin >= 7 ? `${spanWords(fc.slack)} d'avance` : 'dans les temps' };
   if (fc.status === 'behind' && !fc.late) return { cls: 'warn', text: fc.slack >= 7 ? `à temps, avec ${spanWords(fc.slack)} pour relire` : 'à temps, mais tout juste' };
@@ -2220,9 +2226,10 @@ function renderPrognosis(fc) {
   } else if (fc.total > 0 && fc.daysLeft > 0) {
     // Pas encore assez de recul pour parler du rythme de la personne : ce qu'il faut viser, et ce qu'on garde pour relire
     hypo = !state.group;
-    kicker = 'À finir pour le';
+    const past = state.group ? Groupe.endPassed(state, today) : '';      // le jour convenu est passé : la nouvelle date ne se glisse pas à sa place sans le dire
+    kicker = past ? 'Au plus tard le' : 'À finir pour le';
     date = fmtDateShort(fc.writingEnd);
-    sub = fc.proof > 1 ? `puis ${spanWords(fc.proof)} pour relire` : inWords(diffDays(today, fc.writingEnd));
+    sub = past ? `le ${Groupe.nearly(past, today)} est passé` : fc.proof > 1 ? `puis ${spanWords(fc.proof)} pour relire` : inWords(diffDays(today, fc.writingEnd));
   } else if (state.group) {
     kicker = 'Dernière page';
     sub = state.deadline || !(fc.total > 0) ? '' : 'donnez une date de rendu : vous saurez combien écrire par semaine';
@@ -2781,7 +2788,7 @@ function teamNext(today) {
   const own = defis.line();
   if (own) return own;
   const job = Groupe.jobOf(state, today);
-  if (job) return { icon: 'check', text: job.text, go: () => equipe.part(job.id) };
+  if (job) return { icon: 'list-ul', text: job.text, go: () => equipe.part(job.id) };
   const nx = nextSession(state);
   return nx ? { icon: 'calendar', text: `Prochaine séance ${sayWhen(nx.day, today)} à ${fmtHour(nx.time)}` } : null;
 }
@@ -3614,7 +3621,7 @@ function buildSsHTML(ss, chId) {
   <div class="toc-main">
     <div class="toc-line">
       ${titleField(ss.title, `updateSsTitle('${chId}','${ss.id}',this.value)`, 'Titre de la sous-partie')}
-      ${pagesCtlHTML(ss.id, chId, ss.id, ss.writtenPages, ss.targetPages)}
+      ${pagesCtlHTML(ss.id, chId, ss.id, ss.writtenPages, aimIn(findCh(chId), ss))}
       <span class="prog-pct${isDone ? ' done' : ''}" id="pct-${ss.id}">${prog}\u00A0%</span>
     </div>
     <div class="meter"><div class="meter-fill${isDone ? ' done' : ''}" id="bar-${ss.id}" style="width:${prog}%"></div></div>
@@ -4636,6 +4643,12 @@ function _refreshChCard(ch) {
   if (fill) { fill.style.width = prog + '%'; fill.classList.toggle('done', isDone); }
   const txt = card.querySelector('.ch-pages-txt');
   if (txt) txt.innerHTML = chPagesHTML(ch, wP, tP);
+  // Une page de plus dans une partie finie : son objectif la suit
+  if (state.group) for (const x of ch.subsections.length ? ch.subsections : [ch]) {
+    const own = document.getElementById('win-' + x.id);
+    const aim = own && own.parentElement.querySelector('.target-input');
+    if (aim && document.activeElement !== aim) { aim.value = aimIn(ch, x); fitNum(aim); }
+  }
   const pct = card.querySelector('.ch-pct');
   if (pct) { pct.textContent = prog + '\u00A0%'; pct.classList.toggle('done', isDone); }
   const slot = document.getElementById('bd-' + ch.id);
@@ -4834,15 +4847,32 @@ function saveTotal() {
 
 /**
  * Vise tant de pages, en tout ou pour un chapitre découpé : ce qui reste à écrire se partage la différence, et une partie finie ne
- * bouge pas (plan.js, fitTotal). Quand ce nombre est hors d'atteinte (moins que ce qui est écrit), toutes les parties suivent en
- * proportion ; renvoie alors false.
+ * bouge pas (plan.js, fitTotal). Quand ce nombre est hors d'atteinte (moins que ce qui est écrit), ou que chaque partie a déjà ses
+ * pages, toutes suivent en proportion ; renvoie alors false.
  */
 function aimTotal(total, ch = null) {
   const chapters = ch ? [ch] : state.chapters;
   const goal = toPlan(total, chapters);
   if (Plan.fitTotal(chapters, goal).ok) return true;
-  rescaleTargets(goal, chapters);
+  if (!state.group || !stretch(total, chapters)) rescaleTargets(goal, chapters);
   return false;
+}
+/** À plusieurs, une partie compte pour les pages qu'elle a, même au-delà du prévu : on allonge une page après l'autre celle qui est le plus loin de sa proportion, jusqu'au nombre demandé. */
+function stretch(total, chapters) {
+  const all = Groupe.leaves(chapters).map(l => ({ x: l.ss || l.ch, said: l.said, plan: l.plan, size: Math.max(l.target, l.written) }));
+  const rows = all.filter(r => !r.said);
+  let now = all.reduce((s, r) => s + r.size, 0);
+  if (!rows.length || now >= total) return false;
+  const even = rows.every(r => !r.plan);                 // rien de prévu nulle part : à parts égales
+  for (const r of rows) r.share = even ? 1 : Math.max(1, r.size);
+  while (now < total - 0.5) {
+    const r = rows.reduce((a, b) => (b.size / b.share < a.size / a.share ? b : a));
+    const next = Math.floor(r.size + 0.01) + 1;
+    now += next - r.size;
+    r.size = r.x.targetPages = next;
+    delete r.x.autoT;
+  }
+  return true;
 }
 /** Change un objectif total en gardant les proportions entre ses parties. */
 function rescaleTargets(total, chapters) {
@@ -9685,7 +9715,7 @@ function loadWriter() {
       renameSub: writerRenameSub, titlesMet: writerTitlesMet, orderMet: writerOrderMet,
       planOpen: () => planEdit.isOpen(),
       // Ce qui attend part tout de suite ; dans un groupe, la réponse dit quand c'est arrivé
-      settled() { if (here()) saveNow(); return team ? withTimeout(FS.waitForPendingWrites(db), 6000).catch(() => {}) : null; },
+      settled() { if (here()) saveNow(); return team ? withTimeout(FS.waitForPendingWrites(db), 6000).then(() => true, () => false) : null; },
       // Le plan d'ici est-il celui du compte, ou du groupe ? Ce qui attend une seconde pour partir part d'abord
       fresh() { if (_saveTimer) saveNow(); return team ? partage.sure(team) : freshAccount(); },
       online: () => navigator.onLine !== false,
@@ -10200,7 +10230,7 @@ const SPELLED = ['', 'une', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'h
  * Tant que le Journal n'a pas de rythme à annoncer là-bas, il n'en annonce pas ici ; quand tout est écrit, plus besoin d'en dire un.
  */
 function paceWords(fc) {
-  if (fc.status === 'done' || !fc.total) return '';
+  if (state.group || fc.status === 'done' || !fc.total) return '';      // le bilan d'un groupe dit ce qui est écrit et par qui, pas à quelle vitesse
   const p = fc.pace;
   const rate = v => (v > 0 && v < 0.05 ? 'moins de 0,1' : fmt1(v));
   const weeks = Math.round(p.weeks);

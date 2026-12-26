@@ -1,0 +1,326 @@
+// La recherche de ce qui est déjà publié (plagiat.js), avec de faux services (faux-services.mjs) et des textes inventés.
+// Rien ne sort de la machine. Les mesures sur les vrais services sont dans le README, « Le plagiat ».
+import assert from 'node:assert/strict';
+import * as R from '../relecture.js';
+import * as P from '../plagiat.js';
+import { schema } from '../schema.js';
+import { dice, fakeServices, invent, retouch } from './faux-services.mjs';
+
+const text = s => schema.text(s);
+const p = (...kids) => schema.nodes.paragraph.create(null, kids.map(k => (typeof k === 'string' ? text(k) : k)));
+const h = s => schema.nodes.heading.create({ level: 1 }, text(s));
+const note = s => schema.nodes.footnote.create(null, text(s));
+const doc = (...kids) => schema.nodes.doc.create(null, kids);
+const blocks = (...kids) => R.blocksOf(doc(...kids.map(k => (typeof k === 'string' ? p(k) : k))));
+const read = b => P.readAll([{ blocks: b }]);
+const words = s => s.split(/\s+/).length;
+const LINE = /^\p{Ll}+(?: \p{Ll}+){5}$/u;
+
+/** Un réseau joué : docs → les réponses des trois services ; before(n, adresse) : une autre réponse, ou une erreur. Tout ce qui part est noté. */
+const network = (docs = {}, before = () => null) => {
+  const answer = fakeServices(docs);
+  const net = { sent: [], waits: [], busy: {}, wait: async ms => { net.waits.push(ms); } };
+  net.fetch = async (url, o) => {
+    const host = new URL(url).host;
+    net.busy[host] = (net.busy[host] || 0) + 1;
+    assert.equal(net.busy[host], 1, 'une demande à la fois par service');
+    await new Promise(ok => { setTimeout(ok, 0); });
+    net.busy[host]--;
+    if (o.signal && o.signal.aborted) throw new DOMException('stop', 'AbortError');
+    const service = /archives/.test(host) ? 'HAL' : /wikipedia/.test(host) ? 'Wikipédia' : 'OpenAlex';
+    net.sent.push({ service, url, o, says: o.body ? [...o.body].map(x => x.join('=')).join('\n') : decodeURIComponent(url.replace(/\+/g, ' ')) });
+    const other = before(net.sent.filter(x => x.service === service).length, service);
+    if (other instanceof Error) throw other;
+    const { status = 200, head = {}, body } = other || { body: answer(url, o.body) };
+    return { ok: status < 400, status, headers: { get: k => head[k] || null }, json: async () => body };
+  };
+  return net;
+};
+const run = async (b, net, memory = P.nothingYet(), more = {}) => {
+  const steps = [];
+  const got = await P.search(read(b), memory, net, { step: s => steps.push(JSON.parse(JSON.stringify(s))), ...more });
+  return { got, memory, steps, said: P.published(b, memory) };
+};
+const hal = (id, title, by, year, body) => ({ id, title, by, year, text: body, url: `https://theses.hal.science/tel-${id}` });
+const { warn } = console;
+
+// ── Ce qui peut partir ───────────────────────────────────────────
+const rnd = dice(7);
+{
+  const [A, B, C, Q] = [invent(rnd, 300), invent(rnd, 180), invent(rnd, 90), invent(rnd, 40)];
+  const b = blocks(h('Le marché de Vasseur en 1743'), A, B, `Elle écrit : « ${Q} » (Vasseur, 2019).`, C, 'Trop court.');
+  const book = read(b);
+  const probes = book.pieces.flatMap(x => x.probes);
+  assert.equal(book.count, book.words.length);
+  for (const { k, text: t } of probes) {
+    assert.match(t, LINE, 'six mots, sans nom propre, ni chiffre, ni ponctuation');
+    const own = book.words.slice(k, k + 6);
+    assert.equal(own.map(x => x.w).join(' ').toLowerCase(), t);
+    assert.ok(own.every((x, j) => !j || !x.stop), 'dans une même phrase');
+    assert.ok(![0, 3].includes(own[0].i), 'ni dans un titre, ni dans une citation dont la source est donnée');
+  }
+  assert.equal(new Set(probes.map(x => x.k)).size, probes.length);
+  assert.ok(probes.length * 16 > book.count && probes.length * 12 < book.count, `${probes.length} extraits pour ${book.count} mots`);
+  // Aucun coin de texte n'est oublié
+  const places = [0, ...probes.map(x => x.k)];
+  assert.ok(Math.max(...places.slice(1).map((x, j) => x - places[j])) <= 34);
+  for (const x of book.pieces) assert.ok(x.to - x.from <= 170, 'un morceau ne grandit pas sans fin');
+  // Les formules de tout le monde ne partent pas
+  const COMMON = 'Dans le cadre de ce travail, il convient de souligner que nous avons mis en place une méthode simple.';
+  assert.deepEqual(read(blocks(COMMON)).pieces.flatMap(x => x.probes).filter(x => /cadre|convient|mis en place/.test(x.text)), []);
+  assert.deepEqual(read(blocks('Une phrase.')).pieces, []);
+  assert.deepEqual(read(blocks(p())).pieces, []);
+  // Plusieurs textes : aucun extrait à cheval ; un très long texte : des extraits plus espacés
+  const two = P.readAll([{ blocks: blocks(A) }, { blocks: blocks(B) }]);
+  for (const { k } of two.pieces.flatMap(x => x.probes)) assert.equal(two.words[k].t, two.words[k + 5].t);
+  const long = read(blocks(...Array.from({ length: 100 }, () => invent(rnd, 200))));
+  const all = long.pieces.reduce((n, x) => n + x.probes.length, 0);
+  assert.ok(all * 24 > long.count && all * 18 < long.count, `${all} extraits pour ${long.count} mots`);
+}
+
+// ── Retrouver ────────────────────────────────────────────────────
+const OLD = invent(rnd, 900);
+const [TITLE, BY] = ['Les foires du plateau', 'Marie Vasseur'];
+const THESIS = hal(1, TITLE, BY, 2011, OLD);
+const COPY = hal(2, 'La copie de cette thèse', 'Quelqu\'un', 2020, `Un autre début. ${OLD}`);
+const pickFrom = (s, from, n) => s.split(/\s+/).slice(from, from + n).join(' ');
+const passage = (r, b) => r.marks.map(([i, x, y]) => b[i].text.slice(x, y)).join(' ¶ ');
+{
+  const LOAN = pickFrom(OLD, 300, 90);                          // six phrases entières de quinze mots
+  const b = blocks(h('Les foires, vues d\'ici'), invent(rnd, 260), `${LOAN}`, invent(rnd, 260));
+  const net = network({ hal: [COPY, THESIS] });
+  const { got, said, steps } = await run(b, net, P.nothingYet(), { services: ['HAL'] });
+  assert.deepEqual([got.found, got.stopped, got.offline, got.services.HAL.how], [1, false, false, 'done']);
+  assert.equal(said.length, 1);
+  assert.equal(passage(said[0], b), LOAN.replace(/\.$/, ''), 'du premier mot au dernier');
+  assert.deepEqual([said[0].kind, said[0].title, said[0].why, said[0].url, said[0].found], ['web', 'Passage retrouvé', 'Ces 90 mots sont aussi dans « Les foires du plateau », Marie Vasseur, 2011 (HAL).', 'https://theses.hal.science/tel-1', 90], 'le plus ancien des deux documents : sans doute l\'original');
+  assert.equal(said[0].note, 'Marie Vasseur, « Les foires du plateau », 2011, https://theses.hal.science/tel-1.');
+  assert.deepEqual(said[0].mute, ['doc:https://theses.hal.science/tel-1']);
+  // Ce qui part : des suites de six mots ; puis, autour de ce qui répond, des suites de cinq. Rien d'autre
+  for (const { url, o, says } of net.sent) {
+    assert.equal(url, 'https://api.archives-ouvertes.fr/search/', 'aucun mot dans l\'adresse');
+    assert.deepEqual([o.method, o.credentials, o.referrerPolicy], ['POST', 'omit', 'no-referrer']);
+    for (const [, q] of says.matchAll(/"([^"]+)"/g)) assert.ok([5, 6].includes(words(q)), q);
+    assert.ok(!/vues d.ici/.test(says) && says.length < 8000);
+  }
+  assert.ok(net.sent.length <= 4, `${net.sent.length} demandes pour 600 mots`);
+  const last = steps[steps.length - 1].services.HAL;
+  assert.deepEqual([last.done, last.all], [last.all, read(b).pieces.length]);
+}
+// Un mot sur dix changé, puis un sur cinq : retrouvé quand même, et l'on dit combien de mots
+for (const [share, least] of [[0.1, 0.6], [0.2, 0.25]]) {
+  const LOAN = retouch(pickFrom(OLD, 150, 150), share, rnd);
+  const b = blocks(invent(rnd, 400), LOAN, invent(rnd, 400));
+  const { said } = await run(b, network({ hal: [THESIS] }), P.nothingYet(), { services: ['HAL'] });
+  assert.equal(said.length, 1, `${share * 100} mots sur cent changés`);
+  assert.match(said[0].why, /^\d+ de ces \d+ mots sont aussi dans « Les foires du plateau »/);
+  assert.ok(said[0].found >= 150 * least && said[0].marks.every(([i]) => i === 1), `${said[0].found} mots, ${JSON.stringify(said[0].marks)} ${passage(said[0], b).slice(0, 200)} …`);
+}
+// De 80 à 300 mots, dans dix puis soixante-dix pages
+for (const pages of [10, 70]) {
+  const books = Array.from({ length: 6 }, (_, k) => hal(10 + k, `Document ${k}`, 'A. Exemple', 2001 + k, invent(rnd, 1200)));
+  const loans = books.map((x, k) => { const s = pickFrom(x.text, 105 + 45 * k, [80, 150, 300][k % 3]); return k < 3 ? s : retouch(s, 0.1, rnd); });
+  const own = Array.from({ length: Math.round((pages * 300 - 1060) / 180) }, () => invent(rnd, 170));
+  const at = loans.map((s, k) => Math.floor((k + 0.5) * own.length / loans.length) + k);
+  at.forEach((i, k) => own.splice(i, 0, loans[k]));
+  const b = blocks(...own);
+  const { said, got } = await run(b, network({ hal: books }), P.nothingYet(), { services: ['HAL'] });
+  const seen = at.map((i, k) => said.filter(r => r.from[0] <= i && r.to[0] >= i && r.url.endsWith(`-${10 + k}`)).length);
+  assert.deepEqual(seen.slice(0, 3), [1, 1, 1], `${pages} pages : recopiés tels quels, tous retrouvés`);
+  assert.ok(seen.slice(3).filter(Boolean).length > 1, `${pages} pages : un mot sur dix changé, presque tous`);
+  assert.equal(said.length, seen.filter(Boolean).length, 'et rien d\'autre');
+  assert.equal(got.services.HAL.how, 'done');
+}
+
+// ── Wikipédia : l'article est comparé ici ────────────────────────
+{
+  const ARTICLE = `${invent(rnd, 200)}\n\n${invent(rnd, 200)}`;
+  const LOAN = retouch(pickFrom(ARTICLE, 60, 120), 0.2, rnd);
+  const b = blocks(invent(rnd, 200), LOAN, invent(rnd, 200), pickFrom(ARTICLE, 250, 60));
+  const net = network({ wiki: [{ title: 'Foire du plateau', text: ARTICLE }, { title: 'Autre chose', text: invent(rnd, 300) }] });
+  const { said } = await run(b, net, P.nothingYet(), { services: ['Wikipédia'] });
+  assert.deepEqual(said.map(r => [r.url, r.marks[0][0]]), [['https://fr.wikipedia.org/wiki/Foire_du_plateau', 1], ['https://fr.wikipedia.org/wiki/Foire_du_plateau', 3]]);
+  assert.match(said[0].why, /^\d+ de ces \d+ mots sont aussi dans « Foire du plateau » \(Wikipédia\)\.$/);
+  assert.equal(said[1].note, '« Foire du plateau », Wikipédia, https://fr.wikipedia.org/wiki/Foire_du_plateau.');
+  assert.equal(net.sent.filter(x => /prop=extracts/.test(x.says)).length, 1, 'un article ne se télécharge qu\'une fois');
+  assert.ok(net.sent.every(x => x.url === 'https://fr.wikipedia.org/w/api.php?origin=*' && x.o.method === 'POST'));
+  for (const { says } of net.sent) for (const [, q] of says.matchAll(/"([^"]+)"/g)) assert.ok(words(q) === 5 || (/srlimit=1$|srlimit=1\D/.test(says) && words(q) <= 12), q);      // un petit passage, cherché une fois encore : est-ce une formule ?
+  assert.ok((await run(b, network(), P.nothingYet(), { services: ['Wikipédia'] })).said.length === 0);
+  const en = network({}, () => null);
+  en.lang = 'en';
+  await run(b, en, P.nothingYet(), { services: ['Wikipédia'] });
+  assert.ok(en.sent.every(x => x.url.startsWith('https://en.wikipedia.org/')), 'un texte en anglais se cherche dans la Wikipédia en anglais');
+}
+
+// ── OpenAlex : il dit qui, on trouve où ──────────────────────────
+{
+  const [ONE, TWO] = [invent(rnd, 700), invent(rnd, 700)];
+  const alex = [{ id: 'W11', title: 'Un article d\'ailleurs', by: 'B. Exemple', year: 2018, text: ONE, url: 'https://doi.org/10.1/11' }, { id: 'W22', title: 'Une thèse d\'ailleurs', by: 'C. Exemple', year: 2009, text: TWO, url: 'https://doi.org/10.1/22' }];
+  const own = Array.from({ length: 24 }, () => invent(rnd, 120));
+  own.splice(6, 0, pickFrom(ONE, 150, 150));
+  own.splice(17, 0, pickFrom(TWO, 210, 210));
+  const b = blocks(...own);
+  const net = network({ alex });
+  const { said } = await run(b, net, P.nothingYet(), { services: ['OpenAlex'] });
+  assert.deepEqual(said.map(r => [r.url, r.marks[0][0], r.marks.length]), [['https://doi.org/10.1/11', 6, 1], ['https://doi.org/10.1/22', 17, 1]]);
+  assert.ok(said[0].found >= 90 && said[1].found >= 150, `${said.map(r => r.found)} mots`);
+  assert.ok(net.sent.length <= 60, `${net.sent.length} recherches`);
+  assert.ok(net.sent.every(x => x.url.startsWith('https://api.openalex.org/works?') && x.o.method === 'GET' && x.o.credentials === 'omit'));
+  // Retouché, il ne dit que ce dont il est sûr
+  const mine = dice(78);
+  const near = await run(blocks(invent(mine, 100), retouch(pickFrom(ONE, 300, 210), 0.12, mine), invent(mine, 100)), network({ alex }), P.nothingYet(), { services: ['OpenAlex'] });
+  assert.equal(near.said.length, 1);
+  assert.match(near.said[0].why, /^\d+ de ces \d+ mots sont aussi dans « Un article d'ailleurs », B\. Exemple, 2018 \(OpenAlex\)\.$/);
+  // Ce que HAL a déjà retrouvé ne lui est pas redemandé
+  const both = network({ hal: [hal(11, 'Un article d\'ailleurs', 'B. Exemple', 2018, ONE)], alex: [alex[0]] });
+  const all = await run(b, both);
+  assert.deepEqual(all.said.map(r => r.url), ['https://theses.hal.science/tel-11']);
+  assert.ok(!both.sent.some(x => /openalex_id/.test(x.says)));
+}
+
+// ── Aucune fausse alerte ─────────────────────────────────────────
+{
+  const FORMULA = 'qui surveillaient ensemble plusieurs barriques humides devant une grange paisible avant les longues moissons';
+  const crowd = Array.from({ length: 20 }, (_, k) => hal(100 + k, `Document ${k}`, 'A. Exemple', 1990 + k, `${invent(rnd, 200)} Les marchands, ${FORMULA}, sont nombreux. ${invent(rnd, 100)}`));
+  const LAW = 'loi du 11 février 2005 pour l\'égalité des droits et des chances, la participation et la citoyenneté des personnes handicapées';
+  const NAME = 'Centre national de la recherche scientifique, Institut national des langues et civilisations orientales, École des hautes études en sciences sociales';
+  const others = [...crowd, hal(200, 'Droit', 'B. Exemple', 2010, `${invent(rnd, 100)} La ${LAW} change tout. ${invent(rnd, 60)}`), hal(201, 'Lieux', 'C. Exemple', 2012, `${invent(rnd, 100)} Le ${NAME}. ${invent(rnd, 60)}`), THESIS];
+  const QUOTED = pickFrom(OLD, 45, 45);
+  const b = blocks(`${invent(rnd, 60)} Les voisins, ${FORMULA}, ne disent rien. ${invent(rnd, 60)}`, `${invent(rnd, 60)} La ${LAW} s'applique ici. ${invent(rnd, 60)}`, `${invent(rnd, 40)} Le ${NAME} travaillent ensemble. ${invent(rnd, 40)}`,
+    `Elle écrit : « ${QUOTED} » (Vasseur, 2011). ${invent(rnd, 60)}`, p(`Puis : « ${pickFrom(OLD, 105, 30)}`, note('Vasseur, p. 12.'), ' ». Voilà.'));
+  const { said } = await run(b, network({ hal: others }));
+  assert.deepEqual(said.map(r => r.why), [], 'une formule courante, le titre d\'une loi, des noms d\'institutions, des citations avec leur source');
+  // Le long titre d'une loi, des remerciements que tout le monde recopie : quelques dizaines de mots, mais dans plusieurs documents
+  const mine = dice(77);
+  const STOCK = pickFrom(OLD, 600, 36);
+  const page = blocks(invent(mine, 90), STOCK, invent(mine, 90));
+  const wiki = n => Array.from({ length: n }, (_, k) => ({ title: `Article ${k}`, text: `${invent(mine, 90)} ${STOCK} ${invent(mine, 60)}` }));
+  const alex = n => Array.from({ length: n }, (_, k) => ({ id: `W${k + 1}`, title: `Thèse ${k}`, by: 'D. Exemple', year: 2001 + k, text: `${invent(mine, 90)} ${STOCK} ${invent(mine, 60)}`, url: `https://doi.org/10.1/${k}` }));
+  for (const [service, docs, count] of [['Wikipédia', { wiki: wiki(4) }, 0], ['Wikipédia', { wiki: wiki(1) }, 1], ['OpenAlex', { alex: alex(6) }, 0], ['OpenAlex', { alex: alex(1) }, 1]]) {
+    assert.equal((await run(page, network(docs), P.nothingYet(), { services: [service] })).said.length, count, `${service}, ${Object.values(docs)[0].length} document(s)`);
+  }
+}
+
+// ── Ce qui est déjà cherché, et n'a pas changé, ne l'est pas deux fois ──
+{
+  const LOAN = pickFrom(OLD, 420, 105);
+  const parts = [invent(rnd, 150), LOAN, invent(rnd, 150), invent(rnd, 150)];
+  const first = blocks(...parts);
+  const { memory } = await run(first, network({ hal: [THESIS] }));
+  const kept = JSON.stringify(memory);
+  for (const w of [...parts.join(' ').matchAll(/\p{Ll}{5,}/gu)].map(x => x[0])) assert.ok(!kept.includes(w) || TITLE.includes(w), `« ${w} » : ce qui se retient n'a pas un mot du texte`);
+  const same = network({ hal: [THESIS] });
+  const again = await run(first, same, memory);
+  assert.deepEqual([same.sent.length, again.said.length, P.leftIn(read(first), memory)], [0, 1, { pieces: 0, probes: 0, words: 0, days: 0 }]);
+  // Un paragraphe changé : lui seul repart, et les quelques phrases qui le touchent
+  parts[2] = invent(rnd, 150);
+  const next = blocks(...parts);
+  const left = P.leftIn(read(next), memory);
+  assert.ok(left.words >= 150 && left.words <= 250, `${left.words} mots sur ${read(next).count}`);
+  const some = network({ hal: [THESIS] });
+  await run(next, some, memory);
+  const far = pickFrom(parts[0], 0, 100).toLowerCase();
+  for (const { says } of some.sent) for (const [, q] of says.matchAll(/"([^"]+)"/g)) assert.ok(!far.includes(q), q);
+  assert.equal(P.leftIn(read(next), memory).words, 0);
+  // Un mois plus tard, tout est à revoir : de nouveaux documents ont paru
+  const later = Date.now() + 31 * 864e5;
+  assert.deepEqual(P.remember(JSON.parse(kept), later), P.nothingYet());
+  assert.deepEqual(P.remember(JSON.parse(kept)), JSON.parse(kept));
+  assert.deepEqual(P.remember('abîmé'), P.nothingYet());
+  assert.deepEqual(P.leftIn(read(first), P.nothingYet()).days, null);
+}
+
+// ── Pause, reprise ; un service muet ; trop de demandes ──────────
+{
+  const b = blocks(...Array.from({ length: 30 }, () => invent(rnd, 150)), pickFrom(OLD, 15, 105));
+  const book = read(b);
+  const memory = P.nothingYet();
+  const job = new AbortController();
+  const net = network({ hal: [THESIS] }, (n, service) => { if (service === 'HAL' && n === 4) job.abort(); return null; });
+  net.signal = job.signal;
+  let kept = 0;
+  const cut = await P.search(book, memory, net, { services: ['HAL'], keep: () => { kept++; } });
+  assert.deepEqual([cut.stopped, cut.services.HAL.done > 0, cut.services.HAL.done < book.pieces.length, kept > 0], [true, true, true, true]);
+  const was = net.sent.flatMap(x => [...x.says.matchAll(/a\d+=\{!dismax\}"([^"]+)"/g)].map(m => m[1])).filter(q => words(q) === 6);
+  const rest = network({ hal: [THESIS] });
+  const end = await P.search(book, memory, rest, { services: ['HAL'] });
+  const now = rest.sent.flatMap(x => [...x.says.matchAll(/a\d+=\{!dismax\}"([^"]+)"/g)].map(m => m[1])).filter(q => words(q) === 6);
+  assert.deepEqual([end.stopped, end.services.HAL.done, P.published(b, memory).length], [false, book.pieces.length, 1]);
+  assert.ok(now.length + was.length <= book.pieces.reduce((n, x) => n + x.probes.length, 0) + 45, 'elle reprend où elle en était');
+
+  console.warn = () => {};
+  const small = blocks(invent(rnd, 200), pickFrom(OLD, 15, 105));
+  // Un service qui ne répond pas n'arrête pas les autres
+  const deaf = await run(small, network({ hal: [THESIS] }, (n, service) => (service === 'Wikipédia' ? new TypeError('Failed to fetch') : null)));
+  assert.deepEqual([deaf.got.services.HAL.how, deaf.got.services['Wikipédia'].how, deaf.got.services.OpenAlex.how, deaf.got.offline, deaf.said.length], ['done', 'mute', 'done', false, 1]);
+  const broken = await run(small, network({ hal: [THESIS] }, (n, service) => (service === 'HAL' ? { status: 500 } : null)));
+  assert.deepEqual([broken.got.services.HAL.how, broken.got.services['Wikipédia'].how], ['mute', 'done']);
+  const shaky = await run(small, network({ hal: [THESIS] }, (n, service) => (service === 'HAL' && n === 2 ? { status: 502 } : null)), P.nothingYet(), { services: ['HAL'] });
+  assert.deepEqual([shaky.got.services.HAL.how, shaky.said.length], ['done', 1], 'une panne d\'un instant ne l\'arrête pas');
+  // Tous muets : pas de connexion
+  const off = await run(small, network({}, () => new TypeError('Failed to fetch')));
+  assert.deepEqual([off.got.offline, off.said], [true, []]);
+  // Trop de demandes : on attend ce que le service demande, puis on ralentit
+  const slow = network({ hal: [THESIS] }, (n, service) => (service === 'HAL' && n === 1 ? { status: 429, head: { 'retry-after': '12' } } : null));
+  const late = await run(small, slow, P.nothingYet(), { services: ['HAL'] });
+  assert.deepEqual([late.got.services.HAL.how, slow.waits.includes(13000), late.got.services.HAL.pace > 300, late.steps.some(s => s.services.HAL.wait === 13 && !s.services.HAL.cut), late.said.length], ['done', true, true, true, 1]);
+  // Il refuse toujours : on n'insiste pas. Il demande d'attendre des heures : sa limite du jour est atteinte
+  const shut = network({}, () => ({ status: 429, head: { 'retry-after': '5' } }));
+  assert.deepEqual([(await run(small, shut, P.nothingYet(), { services: ['Wikipédia'] })).got.services['Wikipédia'].how, shut.sent.length], ['part', 4]);
+  // Une réponse perdue en route : un nouvel essai suffit
+  const lost = network({ hal: [THESIS] }, (n, service) => (service === 'HAL' && n === 2 ? new TypeError('Failed to fetch') : null));
+  const found = await run(small, lost, P.nothingYet(), { services: ['HAL'] });
+  assert.deepEqual([found.got.services.HAL.how, found.steps.some(s => s.services.HAL.wait === 4 && s.services.HAL.cut), found.said.length], ['done', true, 1]);
+  const spent = network({}, () => ({ status: 429, head: { 'retry-after': '40000' } }));
+  assert.deepEqual([(await run(small, spent, P.nothingYet(), { services: ['OpenAlex'] })).got.services.OpenAlex.how, spent.sent.length], ['spent', 1]);
+
+  // Wikipédia n'accorde que dix demandes par minute à qui ne se présente pas : tout le texte est d'abord vu de loin, puis de près, jusqu'à ce que l'on se lasse
+  {
+    const ARTICLE = invent(rnd, 900);
+    const parts = Array.from({ length: 160 }, () => invent(rnd, 95));
+    [20, 90, 155].forEach((k, i) => { parts[k] = pickFrom(ARTICLE, 60 + i * 270, 90); });
+    const long = blocks(...parts);
+    let left = 10;
+    const strict = network({ wiki: [{ title: 'Le bac', text: ARTICLE }] }, () => (left-- > 0 ? null : { status: 429, head: { 'retry-after': '55' } }));
+    strict.wait = async ms => { strict.waits.push(ms); if (ms > 50000) left = 10; };
+    const memory = P.nothingYet();
+    const far = await run(long, strict, memory, { services: ['Wikipédia'] });
+    const { how, done, all } = far.got.services['Wikipédia'];
+    assert.deepEqual([how, done > 0 && done < all], ['part', true]);
+    assert.deepEqual(far.said.map(x => x.from[0]), [20, 90, 155], 'les trois passages sont vus, même celui de la fin');
+    assert.ok(strict.waits.reduce((n, ms) => n + (ms > 3000 ? ms : 0), 0) <= 240000, 'jamais plus de quatre minutes d\'attente');
+    // La suite, un autre jour : seulement ce qui manque
+    const again = network({ wiki: [{ title: 'Le bac', text: ARTICLE }] });
+    const rest = await run(long, again, memory, { services: ['Wikipédia'] });
+    const asked = net => net.sent.flatMap(x => [...x.says.matchAll(/"([^"]+)"/g)].map(m => m[1]));
+    const once = new Set(asked(strict));
+    assert.deepEqual([rest.got.services['Wikipédia'].how, rest.got.services['Wikipédia'].done, rest.said.length], ['done', all, 3]);
+    assert.ok(asked(again).filter(q => once.has(q)).length < 60, 'rien, ou presque, n\'est redemandé');
+  }
+  console.warn = warn;
+}
+
+// ── Le texte a changé depuis ─────────────────────────────────────
+{
+  const LOAN = pickFrom(OLD, 555, 90);
+  const { memory } = await run(blocks(invent(rnd, 90), LOAN), network({ hal: [THESIS] }), P.nothingYet(), { services: ['HAL'] });
+  const said = (...kids) => { const b = blocks(...kids); return P.published(b, memory).map(r => [r.title, r.found, r.marks.map(m => m[0]), r.put]); };
+  const bare = LOAN.replace(/\.$/, '');
+  assert.deepEqual(said('Une phrase de plus.', p(`Avant, ${bare}, après.`)), [['Passage retrouvé', 90, [1], null]], 'à sa nouvelle place');
+  assert.equal(said(LOAN.split(' ').map((w, k) => (k === 30 ? 'autrement' : w)).join(' ')).length, 1, 'un mot changé ne le cache pas');
+  assert.deepEqual(said(invent(rnd, 120)), [], 'récrit : plus rien à dire');
+  assert.deepEqual(said(`Elle écrit : « ${bare} » (Vasseur, 2011).`), [], 'entre guillemets, avec sa source');
+  assert.deepEqual(said(`Elle écrit : « ${bare} ».`), [['Citation sans source', 90, [0], [0, 17 + bare.length]]]);
+  assert.deepEqual(said(LOAN, invent(rnd, 60), LOAN).map(x => x[2]), [[0], [2]], 'écrit deux fois, montré deux fois');
+  // Sur deux paragraphes : chacun ses guillemets et sa source
+  const [ONE, TWO] = [pickFrom(LOAN, 0, 45), pickFrom(LOAN, 45, 45)];
+  assert.deepEqual(said(ONE, TWO), [['Passage retrouvé', 90, [0, 1], null]]);
+  assert.deepEqual(said(p(`« ${ONE} »`, note('Vasseur, 2011.')), TWO), [['Passage retrouvé', 45, [1], null]]);
+  assert.deepEqual(said(p(`« ${ONE} »`, note('Vasseur, 2011.')), p(`« ${TWO} »`, note('Ibid.'))), []);
+  const b = blocks(LOAN);
+  const [r] = P.published(b, memory);
+  assert.deepEqual(P.published(b, memory, { kept: new Set(r.keep) }), [], '« Je garde »');
+  assert.deepEqual(P.published(b, memory, { muted: new Set(r.mute) }), [], '« Ignorer ce document »');
+  assert.deepEqual(P.published(b, P.nothingYet()), []);
+}
+console.log('plagiat : la recherche en ligne OK');
