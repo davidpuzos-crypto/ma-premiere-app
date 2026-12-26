@@ -596,6 +596,10 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   const d = G.readDraft({ step: 3, title: 'Les saisons', type: 'rapport', deadline: '2027-01-26', me: 'lea', name: 'Lea', others: 'Hugo, Ines', m, rows, t: { t1: { n: 'Bibliographie', o: 1 } }, at: `${T}T10:00:00Z`, who: { b: ['hugo'] } });
   const st = G.draftState(d, T);
   assert.deepEqual(G.sums(st.chapters), { total: 16, written: 3 });
+  // Une partie plus longue que prévu ne cache pas ce qui manque ailleurs : 4 pages au lieu de 2, il en reste deux à écrire
+  const more = [ch('a', 'Un', 2, 4), ch('b', 'Deux', 5, 3), ch('c', 'Trois', 1, 1)];
+  assert.deepEqual(G.sums(more), { total: 10, written: 8 });
+  assert.deepEqual(G.leaves(more).map(l => [l.target, l.left, l.done]), [[4, 0, true], [5, 2, false], [1, 0, true]]);
   assert.deepEqual(G.leaves(st.chapters).map(l => [l.title, l.who]), [['Le pays', []], ['La loi', []], ['Enquête', ['hugo']]]);
   // Un chapitre retiré : ses sous-parties restent, au premier niveau ; une ligne sans titre ne part pas
   const cut = G.draftState({ ...d, rows: [...rows.slice(1), { id: 'z', up: '', title: '  ', target: 5, written: 0 }] }, T);
