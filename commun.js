@@ -163,11 +163,14 @@ export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WA
   }
   /** Le groupe, une fois. null s'il n'existe plus. */
   const once = id => read(groupRef(id));
-  /** Le même, tel que le serveur l'a en ce moment ; une erreur 'offline' s'il ne répond pas à temps. */
+  /** Le même, tel que le serveur l'a en ce moment : { raw, wait } (wait : un envoi d'ici attend sa réponse), ou null ; une erreur 'offline' s'il ne répond pas à temps. */
   async function sure(id, ms = 5000) {
     let timer;
     const late = new Promise((_, no) => { timer = setTimeout(() => no(trouble('offline')), ms); });
-    try { const s = await Promise.race([(F.getDocFromServer || F.getDoc)(groupRef(id)), late]); return s.exists() ? s.data() : null; } catch (e) { throw e.why ? e : trouble(reason(e), e); } finally { clearTimeout(timer); }
+    try {
+      const s = await Promise.race([(F.getDocFromServer || F.getDoc)(groupRef(id)), late]);
+      return s.exists() ? { raw: s.data(), wait: s.metadata.hasPendingWrites } : null;
+    } catch (e) { throw e.why ? e : trouble(reason(e), e); } finally { clearTimeout(timer); }
   }
 
   /* ---- Écrire à plusieurs (stylo.js) ---- */

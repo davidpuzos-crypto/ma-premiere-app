@@ -37,10 +37,10 @@ const head = s => (s.match(/^[\p{L}\p{N}\p{M}-]*/u) || [''])[0];
 /** exact : le mot entier, avec sa majuscule si on l'a tapée ; word : le mot où il se trouve. */
 const one = (is, search, before, after, more) => ({ is, before, after, exact: isWhole(is, before, after) && asTyped(is, search), word: tail(before) + is + head(after), ...more });
 
-/** Le texte d'un bloc, un caractère par position : une note, une citation, un saut de ligne y gardent leur place. */
-function chars(node) {
+/** Le texte d'un bloc, un caractère par position : une note, une citation, un saut de ligne y gardent leur place (sign : par quel signe). */
+export function chars(node, sign = () => '\ufffc') {
   let s = '';
-  node.forEach(n => { s += n.isText ? n.text : '\ufffc'.repeat(n.nodeSize); });
+  node.forEach(n => { s += n.isText ? n.text : sign(n).repeat(n.nodeSize); });
   return s;
 }
 /** Ce qu'on en lit, d'un endroit à l'autre : sans les notes. */
