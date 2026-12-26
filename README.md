@@ -347,7 +347,7 @@ Un sous-dossier par sorte de textes, des fichiers `.txt`, un paragraphe par lign
 
 Tout le texte est lu, ou tout le travail. Un extrait de six mots part pour quatorze mots environ (pour vingt au-delà de soixante pages), jamais pris dans un titre ni dans une citation dont la source est donnée. Trois mots pleins sur six, si possible : assez pour n'être l'expression de personne, et peu à changer pour qui retouche. Là où un document répond, on resserre : les mots d'alentour, cinq par cinq, disent où l'emprunt commence et finit. S'il en reste trop peu pour conclure, une seconde lecture décale de deux mots : un emprunt très retouché s'y montre.
 
-Vingt mots au moins, presque d'affilée, vingt-cinq s'il y a des trous, et soixante quand quatre documents ont les mêmes ; sept d'entre eux disent quelque chose (un nom propre ne compte pas). Sinon, l'on n'en parle pas. Une formule, un titre, l'article d'une loi ou le nom d'une institution se retrouvent partout.
+Vingt mots au moins, presque d'affilée, ou vingt-cinq s'il y a des trous. Quand quatre documents ont les mêmes, il en faut soixante, sans compter les noms propres. Et sept au moins disent quelque chose. Sinon, l'on n'en parle pas. Une formule, un titre, l'article d'une loi ou le nom d'une institution se retrouvent partout.
 
 - **HAL** cherche une suite exacte de mots dans le texte entier des documents déposés. C'est lui qui trouve l'essentiel.
 - **Wikipédia** (en français, en anglais pour un texte en anglais) cherche de même dans tous ses articles. L'article qui répond est comparé au texte sur l'appareil. Un extrait sur quatre passe d'abord, sur tout le texte, puis le reste. Un petit passage que trois articles ont mot pour mot est une formule.
@@ -371,9 +371,9 @@ node tests/mesure-plagiat.mjs <dossier>
 
 Le dossier contient « publies » (un fichier `.txt` par document) et « autres » (des textes qui n'y sont pas) ; il reste hors du dépôt.
 
-En vrai, avec les mêmes retouches, dans sept textes de dix à cent pages (72 000 mots) : HAL a rendu les 15 passages recopiés tels quels, 20 sur 21 à un mot changé sur dix, 24 sur 34 à deux, 1 sur 9 à trois, et rien d'autre. Dans cent pages écrites par des personnes (lettres d'étudiants, récits, romans, articles du web), il a retrouvé quinze endroits, tous justes : ces lettres sont reproduites en annexe de mémoires. Un texte fait exprès de remerciements, d'articles de loi, de titres et de noms d'institutions ne donne rien.
+En vrai, avec les mêmes retouches, dans neuf textes de dix à cent pages (132 000 mots) : HAL a rendu les 28 passages recopiés tels quels, 33 sur 34 à un mot changé sur dix, 33 sur 47 à deux, 1 sur 9 à trois, et rien d'autre. Dans cent pages écrites par des personnes (lettres d'étudiants, récits, romans, articles du web), il a retrouvé dix passages, tous justes : ces lettres sont reproduites dans des thèses et des mémoires. Un texte fait exprès de remerciements, d'articles de loi, de titres et de noms d'institutions ne donne rien, ni dans HAL ni dans Wikipédia.
 
-Wikipédia limite les demandes d'un réseau partagé comme celui de l'essai. Sur dix pages lues en entier, elle a rendu les six passages intacts ou à un mot changé sur dix, et 1 sur 3 à deux ; les textes longs restent à mesurer depuis un réseau ordinaire. Dix pages demandent une petite minute, cinquante quatre minutes et demie, cent cinq minutes : c'est HAL qui prend l'essentiel du temps.
+Wikipédia limite les demandes d'un réseau partagé comme celui de l'essai. Sur dix pages lues en entier, elle a rendu les six passages intacts ou à un mot changé sur dix, et 1 sur 3 à deux ; les textes longs restent à mesurer depuis un réseau ordinaire. Avec HAL et OpenAlex, dix pages demandent une petite minute, cinquante pages quatre minutes, cent pages cinq minutes.
 
 **Ce qu'il ne voit pas** : les livres récents, les sites web, la presse, les articles payants, les travaux jamais publiés, les traductions, et un passage récrit de bout en bout. L'écran le dit.
 
