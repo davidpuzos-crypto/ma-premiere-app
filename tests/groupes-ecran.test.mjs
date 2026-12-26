@@ -408,6 +408,28 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.equal(flat(G.sayDone(s, 'b', link)), `« Enquête », c'est écrit : 2 pages. Tout est écrit ! Quelqu'un peut relire ? ${link}`);
   const cut = screen([divided('b', 'Enquête', [['b1', 'Terrain', 4, 3], ['b2', 'Analyse', 4, 1.5]], { review: 'sent' }), part('c', 'Bilan', 1)]);
   assert.equal(flat(G.sayDone(cut, 'b', link)), `« Enquête », c'est écrit : 4,5 pages. Il nous en reste 1. Quelqu'un peut relire ? ${link}`, 'un chapitre dit écrit d\'un bloc');
+  const after = (n, ...others) => flat(G.sayDone(screen([part('a', 'Contexte', 5, n, { review: 'sent' }), ...others]), 'a', link)).replace(` Quelqu'un peut relire ? ${link}`, '');
+  assert.equal(after(5, part('b', 'Enquête', 0)), '« Contexte », c\'est écrit : 5 pages. Il nous reste 1 partie à écrire.', 'tout n\'est pas écrit : l\'autre n\'a pas encore de pages prévues');
+  assert.equal(after(0, part('b', 'Enquête', 8), part('c', 'Bilan', 3)), '« Contexte », c\'est écrit. Il nous reste 11 pages.', 'dite écrite sans y avoir compté de pages');
+
+  // Qui fait quoi, puis où en est le travail
+  const w = screen([part('a', 'Contexte', 5, 5, by('lea')), part('b', 'Enquête', 8, 2, by('hugo')), part('c', 'Bilan', 3, 0, by('ines')), part('d', 'Annexes', 0)], {}, { t: { t1: { n: 'Bibliographie', o: 1 } } });
+  const where = s => flat(G.sayWhere(s, G.sums(s.chapters), T)).split('\n');
+  assert.deepEqual(where(w), ['Dossier, à rendre le 18 janvier : 7 pages sur 16.', 'Écrit : Contexte', 'En cours : Enquête', 'Pas commencé : Bilan', 'À prendre : Annexes', 'À finir pour le 10 janvier.'], 'sans pages prévues, une partie à prendre n\'a pas de « 0 page »');
+  assert.deepEqual([where({ ...w, deadline: '2026-12-20' })[0], where({ ...w, deadline: '2026-12-20' }).pop()], ['Dossier : 7 pages sur 16.', 'À prendre : Annexes'], 'une date passée ne s\'annonce plus');
+  assert.equal(where({ ...w, deadline: '2027-01-31', deadlineMonth: true, documentTitle: '' })[0], 'Notre travail, à rendre en janvier 2027 : 7 pages sur 16.');
+  const blank = n => where(screen([part('a', 'Contexte', 0, n), part('b', 'Bilan', 0)]))[0];
+  assert.deepEqual([blank(0), blank(1), blank(3)], ['Dossier, à rendre le 18 janvier.', 'Dossier, à rendre le 18 janvier : déjà 1 page.', 'Dossier, à rendre le 18 janvier : déjà 3 pages.'], 'jamais « 0 page sur 0 »');
+  assert.deepEqual(where(screen([part('a', 'Contexte', 5, 5)])), ['Dossier, à rendre le 18 janvier : 5 pages sur 5.', 'Écrit : Contexte'], 'tout est écrit : plus rien à finir');
+  const plan = s => flat(G.sayPlan(s, T)).split('\n');
+  assert.deepEqual(plan(w), ['Qui fait quoi dans « Dossier » :', 'Hugo : Enquête', 'Inès : Bilan', 'À prendre : Annexes, Bibliographie', 'Tout est à finir pour le 10 janvier. Rien n\'est figé, on peut encore changer.'], 'ce qui est écrit n\'est plus à répartir');
+  assert.deepEqual([null, '2026-12-20'].map(deadline => plan({ ...w, deadline }).pop()), Array(2).fill('Rien n\'est figé, on peut encore changer.'), 'sans date, ou une fois passée');
+  const loads = s => flat(G.sayLoads(G.loadsOf(s)));
+  assert.equal(loads(w), 'Vous rien, Hugo 6 pages, Inès 3', 'le mot « pages » va à la première personne qui en a');
+  assert.equal(loads(screen([part('a', 'Contexte', 1, 0, by('lea', 'hugo'))], {}, { t: { t1: { n: 'Dépôt', o: 1, who: { ines: true } } } })), 'Vous 0,5 page, Hugo 0,5, Inès 1 tâche');
+  assert.equal(loads(screen([])), 'Vous rien, Hugo rien, Inès rien');
+  // La réponse à une invitation dont la date est passée
+  assert.deepEqual(['2027-01-05', T, '2026-12-27'].map(day => flat(G.sayYes({ rows: [{ title: 'Bilan' }], tasks: [], pages: 3, by: day }, T))), ['Ça me va pour « Bilan », 3 pages, pour le 5 janvier.', 'Ça me va pour « Bilan », 3 pages, pour le 28 décembre.', 'Ça me va pour « Bilan », 3 pages.']);
 
   // L'invitation : le plan, les prénoms, les dates. Rien de ce qui a été écrit, ni l'adresse du document
   const x = screen([part('a', 'Contexte', 6, 2.5, by('lea')), part('b', 'Enquête', 8, 7.5, { ...by('hugo'), docFile: 'g_secret', docPages: 7.5, docKey: 'enquete' }), part('c', 'Bilan', 3)],
@@ -417,7 +439,12 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.deepEqual(inv.p.map(r => [r.t, r.n, r.k]), [['Contexte', 6, undefined], ['Enquête', 8, undefined], ['Bilan', 3, undefined]]);
   assert.ok(!/2\.5|7\.5|exemple|secret|Brouillon|note/.test(JSON.stringify(inv)), 'ni les pages faites, ni le lien du document, ni sa fiche, ni un journal');
   assert.deepEqual(G.readInvite(clone(inv)).people.map(p => [p.name, p.here]), [['Léa', true], ['Hugo', false], ['Inès', false]]);
-  assert.equal(flat(G.sayInvite(x, T, 'rapport', link, 'K7MP4XQT')), `J'ai posé le plan de notre rapport « Dossier » : 17 pages, à rendre en janvier 2027. Il reste des parties à prendre. Pour voir, sans compte : ${link} (code K7MP 4XQT)`);
+  assert.equal(flat(G.sayInvite(x, T, 'rapport', link, 'K7MP4XQT')), `J'ai posé le plan de notre rapport « Dossier » : 17 pages, à rendre en janvier 2027. Il reste une partie à prendre. Pour voir, sans compte : ${link} (code K7MP 4XQT)`);
+  const call = (chapters, more) => flat(G.sayInvite(screen(chapters, more), T, 'rapport', link, 'K7MP4XQT')).split(' Pour voir')[0];
+  assert.equal(call([part('a', 'Un', 4), part('b', 'Deux', 0)]), 'J\'ai posé le plan de notre rapport « Dossier » : 4 pages, à rendre le 18 janvier. Il reste des parties à prendre.');
+  assert.equal(call([part('a', 'Un', 4, 0, by('lea'))], { deadline: '2026-12-20' }), 'J\'ai posé le plan de notre rapport « Dossier » : 4 pages. Chaque partie a un prénom, et tout peut encore changer.', 'la date est passée');
+  assert.equal(call([part('a', 'Un', 4, 4)]), 'J\'ai posé le plan de notre rapport « Dossier » : 4 pages, à rendre le 18 janvier. Tout est écrit.', 'plus rien n\'est à prendre');
+  assert.equal(call([]), 'J\'ai ouvert un groupe pour notre rapport « Dossier » : à rendre le 18 janvier. Le plan reste à faire.', 'le plan est vide');
   G.give(x.chapters, 'c', 'who', ['ines']);
   assert.equal(flat(G.sayInvite({ ...x, documentTitle: '', deadline: null, deadlineMonth: false }, T, 'livre', link, 'K7MP4XQT')), `J'ai posé le plan de notre livre : 17 pages. Chaque partie a un prénom, et tout peut encore changer. Pour voir, sans compte : ${link} (code K7MP 4XQT)`, 'sans titre ni date');
 }
