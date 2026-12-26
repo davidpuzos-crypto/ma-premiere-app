@@ -8,16 +8,18 @@
    relit alors le style quand on quitte un paragraphe, ou après deux secondes sans frappe, et ne montre qu'un filet dans la
    marge et un nombre près du compteur.
 
+   Le détecteur d'IA a son écran à part (detecteur-ecran.js), chargé quand on l'ouvre : il montre ses passages ici.
+
    La recherche en ligne ne part qu'après un oui. Elle avance pendant que l'on écrit, même la barre fermée ; en pause ou arrêtée,
    elle reprend où elle en était.
 
    Ce qu'elle trouve n'est ni enregistré dans le compte, ni montré à d'autres. Se retient sur cet appareil :
-     jdb_read_{uid}        { kept, lent : des empreintes de phrases (style, plagiat) ; mute : les formules et les documents à ne plus signaler }
+     jdb_read_{uid}        { kept, lent, own : des empreintes de phrases (style, plagiat) et de passages (IA) ; mute : les formules et les documents à ne plus signaler }
      jdb_read_live_{uid}   « Signaler pendant que j'écris »
      jdb_read_net_{uid}    ce qui a déjà été cherché, et la référence de ce qui a été retrouvé (plagiat.js) ; jamais le texte
 ============================================================ */
 import { closeHistory, Decoration, DecorationSet, Plugin, PluginKey, TextSelection } from './vendor/prosemirror/pm.js';
-import { blocksOf, countOf, isFrench, mutedKeys, remarksOf } from './relecture.js';
+import { blocksFrom, blocksOf, countOf, isFrench, mutedKeys, remarksOf } from './relecture.js';
 import { typo } from './humour.js';
 
 const AGAIN = 700;               // la barre est ouverte : on relit un instant après la dernière frappe
@@ -43,18 +45,24 @@ async function lettersOf(file) {
   const bytes = await file.arrayBuffer();
   try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return new TextDecoder('windows-1252').decode(bytes); }
 }
-/** Le texte d'un document, lu sur l'appareil, paragraphe par paragraphe. */
+/** Le texte d'un document, lu sur l'appareil, paragraphe par paragraphe : [{ text, kind, level }], comme blocksOf() de relecture.js. */
 async function textsOf(file, step) {
   const head = String.fromCharCode(...new Uint8Array(await file.slice(0, 4).arrayBuffer()));
   if (head === '%PDF') {
     const { readPdfDocument } = await import('./pdfread.js');
     const { frontT = [], segments, scanned } = await readPdfDocument(file, { onProgress: step });
     if (scanned) throw Object.assign(new Error('images'), { code: 'pdf-scan' });
-    return [...frontT, ...segments.flatMap(s => s.t || [])];
+    const all = (texts = []) => texts.map(text => ({ text, kind: 'p' }));
+    return [...all(frontT), ...segments.flatMap(s => [{ text: s.title || '', kind: 'h', level: s.level || 1, twice: true }, ...all(s.t)])];      // le titre est aussi dans son texte
   }
   const P = await import('./paper.js');
   const { content } = head.startsWith('PK') ? await P.fromDocx(await file.arrayBuffer()) : P.fromPlain(await lettersOf(file));
-  return P.paras({ type: 'doc', content }).flatMap(({ node }) => { const [text, notes] = P.plain(node); return [text, ...notes]; });
+  const one = (node, kind, level) => { const [text, notes] = P.plain(node); return [{ text, kind, level }, ...notes.map(t => ({ text: t, kind: '' }))]; };
+  return P.flat({ type: 'doc', content }).flatMap(({ kind, node, bib }) => {
+    if (kind === 'table') return P.paras({ type: 'doc', content: [node] }).flatMap(x => one(x.node, ''));
+    if (kind === 'scene' || kind === 'page') return [];
+    return /^h\d/.test(kind) ? one(node, 'h', Number(kind[1])) : one(node, kind === 'quote' ? 'q' : kind === 'figure' || bib ? '' : 'p');
+  });
 }
 const NO_TEXT = ['Il n\'y a pas de texte à lire dans ce fichier.'];
 const UNREAD = {
@@ -74,7 +82,7 @@ const BAR = `
   <button type="button" class="wr-btn wr-rd-x" data-rd="close" aria-label="Fermer la relecture"></button>
   <div class="wr-rd-m" id="wrRdM"><div class="wr-rd-b" id="wrRdB" aria-live="polite"></div><div class="wr-rd-a" id="wrRdA"></div></div>
   <p class="wr-rd-f" id="wrRdF"></p>
-  <input type="file" class="hidden" id="wrRdFile" accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" aria-label="Choisir un document à comparer" />
+  <input type="file" class="hidden" id="wrRdFile" accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" aria-label="Choisir un document" />
 </div>`;
 
 /**
@@ -93,13 +101,13 @@ export function createReader(env) {
   const netStore = `jdb_read_net_${uid}`;
   const get = k => { try { return localStorage.getItem(k); } catch { return null; } };
   const set = (k, v) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* stockage bloqué : le temps de la séance */ } };
-  let memory = { kept: [], lent: [], mute: [] };
+  let memory = { kept: [], lent: [], own: [], mute: [] };
   function recall() {
     let had = null;
     try { had = JSON.parse(get(store) || 'null'); } catch { /* illisible : on repart de rien */ }
     if (had) for (const k of Object.keys(memory)) if (Array.isArray(had[k])) memory[k] = had[k];
   }
-  /** Retient ce que l'on garde ou écarte, dans kept, lent ou mute ; back : l'oublie. Un autre onglet a pu y toucher. */
+  /** Retient ce que l'on garde ou écarte, dans kept, lent, own ou mute ; back : l'oublie. Un autre onglet a pu y toucher. */
   function remember(k, some, back = false) {
     recall();
     memory[k] = (back ? memory[k].filter(x => !some.includes(x)) : [...new Set([...memory[k], ...some])]).slice(-MOST_KEPT);
@@ -109,9 +117,9 @@ export function createReader(env) {
   let live = get(liveStore) === '1';
 
   /* ---------- où l'on en est ---------- */
-  let at = '';                // ce que montre la barre : '' (fermée), 'menu', 'loans' (« Plagiat »), 'list' (les remarques), 'busy' (un document se lit), 'say' ;
+  let at = '';                // ce que montre la barre : '' (fermée), 'menu', 'ai' et 'aiworth' (detecteur-ecran.js), 'loans' (« Plagiat »), 'list' (les remarques), 'busy' (un document se lit), 'say' ;
                               // la recherche en ligne : 'send' (ce qui part), 'hunt' (elle avance), 'sum' (ce qu'elle a donné), 'where' (où l'on a cherché)
-  let of = 'style';           // ces remarques : 'style', 'here' (citations et phrases en double), 'file', 'web'
+  let of = 'style';           // ces remarques : 'style', 'ai', 'here' (citations et phrases en double), 'file', 'web'
   let list = [];
   let i = 0;                  // celle qu'on lit ; list.length : la fin
   let gone = false;           // celle qu'on lisait vient d'être corrigée ; i est la suivante
@@ -121,6 +129,7 @@ export function createReader(env) {
   let open1 = false;          // « Voir les extraits »
   let L = null;               // emprunts.js
   let N = null;               // plagiat.js
+  let A = null;               // detecteur-ecran.js
   let rest = null;            // les autres textes du travail : [{ id, title, blocks }]
   let others = null;          // … leurs phrases
   let book = null;            // le document que l'on compare : le temps de cette relecture
@@ -132,12 +141,13 @@ export function createReader(env) {
   let blocks = [];            // le texte, tel qu'il a été lu
   let seen = null;            // … et le document d'où il vient
   let heard = [];             // en direct : les passages à relire
+  let alike = [];             // … et ceux qui ressemblent à un texte d'IA
   let openId = (env.here() || {}).id;
   let timer = 0;
   let soon = false;           // on vient de quitter un paragraphe
 
   $('wrFind').insertAdjacentHTML('afterend', BAR);
-  $('wrCount').insertAdjacentHTML('afterend', '<button type="button" class="wr-rd-live hidden" id="wrRdLive"></button><button type="button" class="wr-rd-live hidden" id="wrRdNet"></button>');
+  $('wrCount').insertAdjacentHTML('afterend', '<button type="button" class="wr-rd-live hidden" id="wrRdLive"></button><button type="button" class="wr-rd-live hidden" id="wrRdAi"></button><button type="button" class="wr-rd-live hidden" id="wrRdNet"></button>');
   const el = $('wrRd');
   el.querySelector('.wr-rd-x').innerHTML = icon('x');
 
@@ -156,18 +166,23 @@ export function createReader(env) {
       // Dans un roman, ce qui est entre guillemets se dit : personne n'en attend la source
       return [...(tale() ? [] : L.unsourced(blocks, o)), ...L.twice(blocks, others, o)].filter(r => !r.mute.some(m => memory.mute.includes(m))).sort(byPlace);
     },
+    /** Celui que l'on a sous les yeux reste là pendant que sa correction se relit. */
+    ai() {
+      const { from, to } = KEY.getState(env.view().state);
+      return A.look(read(), p => at === 'list' && of === 'ai' && start(p.from) < to && start(p.to) > from);
+    },
     file: () => L.shared(read(), book, lent()),
     web: () => N.published(read(), net, { ...lent(), muted: new Set(memory.mute) }),
   };
   const start = ([b, p]) => blocks[b].pos + 1 + p;
-  /** Du premier mot en cause au dernier ; sans mot en cause, le passage entier. */
-  const ends = ({ marks, from, to }) => { const last = marks[marks.length - 1]; return last ? [marks[0], [last[0], last[2]]] : [from, to]; };
+  /** Du premier mot en cause au dernier ; sans mot en cause, ou s'il est en cause tout entier, le passage. */
+  const ends = ({ marks, from, to, whole: all }) => { const last = !all && marks[marks.length - 1]; return last ? [marks[0], [last[0], last[2]]] : [from, to]; };
 
   /* ---------- montrer dans le texte ---------- */
-  /** ruled : les paragraphes qui ont un filet ; words : les mots soulignés ; from, to : le passage qu'on lit. Des places dans doc. */
+  /** ruled : les paragraphes qui ont un filet, [[place, sa couleur]] ; words : les mots soulignés ; from, to : le passage qu'on lit. Des places dans doc. */
   function shownIn(doc, { ruled = [], words: under = [], from = -1, to = -1 }) {
     const marks = [];
-    for (const p of ruled) { const n = doc.nodeAt(p); if (n && n.isTextblock) marks.push(Decoration.node(p, p + n.nodeSize, { class: 'wr-rd-p' })); }
+    for (const [p, tint] of ruled) { const n = doc.nodeAt(p); if (n && n.isTextblock) marks.push(Decoration.node(p, p + n.nodeSize, { class: `wr-rd-p${tint}` })); }
     for (const [a, b] of under) if (a < b) marks.push(Decoration.inline(a, b, { class: 'wr-rd-u' }));
     return { ruled, words: under, from, to, set: marks.length ? DecorationSet.create(doc, marks) : DecorationSet.empty };
   }
@@ -181,7 +196,7 @@ export function createReader(env) {
         if (now) return shownIn(tr.doc, now);
         if (!tr.docChanged) return was;
         const to = (p, side) => tr.mapping.map(p, side);
-        return shownIn(tr.doc, { ruled: was.ruled.map(p => to(p, 1)), words: was.words.map(([a, b]) => [to(a, 1), to(b, -1)]), from: to(was.from, -1), to: to(was.to, 1) });
+        return shownIn(tr.doc, { ruled: was.ruled.map(([p, tint]) => [to(p, 1), tint]), words: was.words.map(([a, b]) => [to(a, 1), to(b, -1)]), from: to(was.from, -1), to: to(was.to, 1) });
       },
     },
     props: { decorations: state => KEY.getState(state).set },
@@ -196,10 +211,10 @@ export function createReader(env) {
     if (!view || !KEY.getState(view.state)) return;
     const one = at === 'list' && !gone ? list[i] : null;
     const { set, from, to } = KEY.getState(view.state);
-    const ruled = new Set();
-    for (const r of one ? [one] : at ? [] : heard) {
+    const ruled = new Map();
+    for (const r of one ? [one] : at ? [] : [...heard, ...alike]) {
       const [[first], [last]] = ends(r);
-      for (let b = first; b <= last; b++) if (/[pq]/.test(blocks[b].kind)) ruled.add(blocks[b].pos);
+      for (let b = first; b <= last; b++) if (/[pq]/.test(blocks[b].kind)) ruled.set(blocks[b].pos, r.level ? ` is-${r.level}` : '');
     }
     if (!one && !ruled.size && set === DecorationSet.empty) return;
     const tr = view.state.tr.setMeta(KEY, { ruled: [...ruled], words: one ? one.marks.map(([b, x, y]) => [start([b, x]), start([b, y])]) : [], ...(one ? { from: start(one.from), to: start(one.to) } : { from, to }) });
@@ -223,9 +238,10 @@ export function createReader(env) {
   /* ---------- la barre ---------- */
   const line = (does, name, what, off = false) => `<button type="button" data-rd="${does}"${off ? ' disabled' : ''}>${say(name)}<span>${say(what)}</span></button>`;
   const button = (does, label, main = false) => `<button type="button" class="btn ${main ? 'btn-primary' : 'btn-neutral'} btn-sm" data-rd="${does}">${say(label)}</button>`;
-  const NOT_WHO = 'Ces remarques portent sur le style. Elles ne disent pas qui a écrit.';
+  const NOT_WHO = { style: 'Ces remarques portent sur le style. Elles ne disent pas qui a écrit.', ai: 'Ce n\'est pas une preuve : il se trompe parfois, dans les deux sens.' };
+  const HOME = { style: 'Relecture', ai: 'Détecteur d\'IA' };
   const beyond = () => `Cela ne remplace pas l'analyse ${/^(these|memoire)$/.test(env.kind()) ? 'de votre université' : 'd\'un outil spécialisé'}.`;
-  const putAside = () => memory.kept.length + memory.lent.length + memory.mute.length > 0;
+  const putAside = () => Object.values(memory).some(x => x.length);
 
   /* La recherche en ligne : ce texte seul, ou tous. Lu une fois, tant que rien ne change. */
   let mine = null;
@@ -274,8 +290,8 @@ export function createReader(env) {
   const VIEWS = {
     menu: () => ({
       title: 'Relire ce texte',
-      // Une autre source de remarques (en tête de relecture.js) aurait ici sa ligne, et sa place dans LOOK
-      html: `<div class="wr-menu">${line('style', 'Le style', 'Formules toutes faites, passages qui pourraient être de n\'importe qui.')}${line('loans', 'Plagiat', 'Ce qui est déjà publié, un document à comparer, les citations sans source, les phrases écrites deux fois.')}</div>
+      // Une autre source de remarques (en tête de relecture.js) aurait ici sa ligne, et sa place dans LOOK, comme le détecteur
+      html: `<div class="wr-menu">${line('style', 'Le style', 'Formules toutes faites, passages qui pourraient être de n\'importe qui.')}${line('ai', 'Détecteur d\'IA', 'Les passages qui ressemblent à un texte d\'IA. Rien ne quitte votre appareil.')}${line('loans', 'Plagiat', 'Ce qui est déjà publié, un document à comparer, les citations sans source, les phrases écrites deux fois.')}</div>
         <label class="wr-check"><input type="checkbox" id="wrRdOn"${live ? ' checked' : ''} /> <span>${say('Signaler pendant que j\'écris')} <small>${say('(le style seulement)')}</small></span></label>${putAside() ? `<button type="button" class="linklike" data-rd="forget">${say('Signaler de nouveau ce que j\'ai écarté')}</button>` : ''}`,
     }),
     loans: () => ({
@@ -283,11 +299,13 @@ export function createReader(env) {
       html: `<div class="wr-menu">${line('search', 'Chercher ce qui est déjà publié', state())}${line('compare', 'Comparer à un document', 'Un PDF, un Word ou un texte. Il reste sur votre appareil.')}${line('here', 'Citations et phrases en double', summary() || 'Aucune citation sans source, aucune phrase écrite deux fois.', !list.length)}</div>`,
     }),
     list() {
-      const back = of === 'style' ? 'Relecture' : 'Plagiat';
+      const back = HOME[of] || 'Plagiat';
       const r = list[i];
       const nav = list.length > 0;
-      if (gone && r) return { back, nav, title: 'Plus rien à signaler ici.', acts: button('next', 'Suivant', true) };
-      const foot = of === 'style' && !told ? NOT_WHO : '';
+      const over = of === 'ai' ? 'Ce passage ne ressemble plus à un texte d\'IA.' : 'Plus rien à signaler ici.';
+      if (gone && (r || of === 'ai')) return { back, nav, title: over, acts: button('next', 'Suivant', true) };
+      const foot = told ? '' : NOT_WHO[of] || '';
+      if (r && r.wait) return { back, nav, title: r.title };
       if (!r) { const { title, body } = done(); return { back, nav, foot, title, body: body && say(body) }; }
       const acts = [
         !r.put && /^(?:file|web)$/.test(r.kind) && button('quote', 'En faire une citation', true),
@@ -341,6 +359,7 @@ export function createReader(env) {
       html: `<dl class="wr-rd-w">${N.SERVICES.map(name => { const x = last && last.services[name]; return `<div><dt>${say(name)}</dt><dd>${say(PLACES[name])}${x && x.how !== 'done' ? ` <b>${say(last.stopped ? 'La recherche s\'est arrêtée avant la fin.' : x.how === 'spent' ? 'Sa limite du jour est atteinte.' : x.done ? 'Il n\'a répondu que pour une partie du texte.' : 'Il n\'a pas répondu cette fois.')}</b>` : ''}</dd></div>`; }).join('')}
         <div><dt>${say('Ce qui n\'y est pas')}</dt><dd>${say(`${UNSEEN} Ne rien trouver ne prouve donc rien. ${beyond()}`)}</dd></div></dl>`,
     }),
+    ai: () => A.views.ai(), aidoc: () => A.views.aidoc(), aiworth: () => A.views.aiworth(),
     busy: () => ({ title: words[0] }),
     say: () => ({ back: 'Plagiat', title: words[0], body: words[1] && say(words[1]) }),
   };
@@ -377,6 +396,7 @@ export function createReader(env) {
   }
   function go(where) {
     at = where;
+    if (A) A.follow(0);
     gone = false;
     if (where === 'loans') { of = 'here'; list = LOOK.here(); }
     show();
@@ -397,6 +417,7 @@ export function createReader(env) {
   function again() {
     const view = env.view();
     if (at === 'loans') { list = LOOK.here(); paint(); return; }
+    if (/^ai/.test(at)) { paint(); return; }
     if (at === 'sum') { ready(); paint(); return; }
     if (at !== 'list') return;
     if (view.composing) { later(AGAIN); return; }                         // un accent, un mot du clavier : rien ne bouge avant la fin
@@ -423,11 +444,11 @@ export function createReader(env) {
     if (live && view.composing) { later(LEFT); return; }
     soon = false;
     heard = live ? LOOK.style() : [];
+    alike = A && A.live() ? LOOK.ai() : [];
     draw();
     const n = heard.length;
     $('wrRdLive').textContent = typo(`Relecture : ${plural(n, 'passage')}`);
     $('wrRdLive').classList.toggle('hidden', !n);
-    $('wrStatus').classList.toggle('heard', n > 0 || !!hunt);
     murmur();
   }
   function hush() {
@@ -439,8 +460,9 @@ export function createReader(env) {
   /** Le texte, ou le curseur, vient de bouger. */
   function moved(now, was) {
     if (now.doc === was.doc && now.selection.eq(was.selection)) return;
+    if (A && now.doc !== was.doc) A.follow();
     if (at) { if (now.doc !== was.doc) later(AGAIN); return; }
-    if (!live || now.doc === seen) return;
+    if (!(live || (A && A.live())) || now.doc === seen) return;
     soon = soon || para(now) !== para(was);
     later(soon ? LEFT : QUIET);
   }
@@ -448,33 +470,82 @@ export function createReader(env) {
   function arrived() {
     const now = env.here();
     if (!now) return;
-    if (now.id !== openId) { openId = now.id; close(true); heard = []; hush(); }
-    if (at) later(0); else if (live) later(LEFT);
+    if (now.id !== openId) {
+      openId = now.id;
+      const busy = !!A && A.busy();                                        // il lit encore tout le travail : ses autres textes sont ceux d'ici, à présent
+      close(true);
+      heard = alike = [];
+      hush();
+      if (busy) env.others().then(texts => { if (rest) rest = texts.map(({ id, title, doc: d }) => ({ id, title, blocks: blocksOf(d, title) })); }).catch(() => {});
+    }
+    if (at) later(0); else if (live || (A && A.live())) later(LEFT);
+    if (A) A.follow(LEFT);
   }
 
   /* ---------- ce que font les boutons ---------- */
   function tell(...said) { words = said; at = 'say'; show(); }
-  async function loans(where = 'loans') {
+  /** Une partie de la relecture qui se charge quand on la demande. Vrai : elle est là. */
+  async function part(load) {
     try {
-      await tools();
+      await load();
     } catch (e) {
       console.warn('Relecture :', e);
       if (at) toast('Cette partie de la relecture n\'a pas pu s\'ouvrir. Vérifiez votre connexion, puis réessayez.', 'warn');
       return false;
     }
-    if (at && where) go(where);
     return true;
   }
+  const loans = (where = 'loans') => part(tools).then(ok => { if (ok && at && where) go(where); return ok; });
   /** Ce qu'il faut pour chercher : les calculs, les autres textes du travail, et ce que l'on a déjà vu. */
   async function tools() {
     [L, N] = await Promise.all([L || import('./emprunts.js'), N || import('./plagiat.js')]);
     if (!net) { let raw = null; try { raw = JSON.parse(get(netStore) || 'null'); } catch { /* illisible : on repart de rien */ } net = N.remember(raw); }
-    if (!rest) rest = (await env.others()).map(({ id, title, doc: d }) => ({ id, title, blocks: blocksOf(d, title) }));
-    if (!others) others = L.linesElsewhere(rest);
+    if (!others) others = L.linesElsewhere(await theRest());
+  }
+  let inDoc = false;          // le détecteur lit un document, pas ce texte
+  const theRest = async () => { if (!rest) rest = (await env.others()).map(({ id, title, doc: d }) => ({ id, title, blocks: blocksOf(d, title) })); return rest; };
+  /** Le détecteur d'IA : son écran arrive quand on s'en sert, lui quand on le télécharge. */
+  async function detector() {
+    if (!A) {
+      const { createDetector } = await import('./detecteur-ecran.js');
+      A = A || createDetector({
+        uid, esc, say, button, get, set, tale, blocks: read, rest: () => rest || [], mine: () => new Set(memory.own),
+        free: () => !env.locked(), shown: () => at === 'ai' || (at === 'list' && of === 'ai'),
+        changed(told) {
+          if (at === 'ai' || at === 'aidoc') paint(); else if (at === 'list' && of === 'ai') again(); else if (!at) listen();
+          if (told && !at && env.here()) toast(typo(A.said()), A.trouble() ? 'warn' : '', { key: 'wr-rd', duration: 9000, action: { label: 'Voir', fn: () => env.act('relire', inDoc ? 'aidoc' : 'ai') } });
+        },
+      });
+    }
+    await A.ready();
+    return A;
+  }
+  let picked = '';
+  const pick = what => { picked = what; $('wrRdFile').value = ''; $('wrRdFile').click(); };
+  const nameOf = file => cap(file.name.replace(/\.[a-z0-9]+$/i, '') || 'ce document', 60);
+  const unread = e => { console.warn('Relecture : document', e); tell(...(UNREAD[e.code] || ['Ce fichier n\'a pas pu être lu.', 'Enregistrez-le en PDF ou en .docx, puis réessayez.'])); };
+  /** Un document choisi, pour le détecteur d'IA. */
+  async function scan(file) {
+    const name = nameOf(file);
+    const wait = more => { words = [`Lecture de « ${cap(name, 40)} »…${more}`]; at = 'busy'; paint(); };
+    const job = book = {};
+    wait('');
+    draw();
+    try {
+      const got = await textsOf(file, (n, all) => { if (all > 20 && book === job) wait(` page ${n} sur ${all}`); });
+      if (book !== job) return;                                            // la barre s'est fermée entre-temps
+      if (!got.some(x => x.text.trim())) throw Object.assign(new Error('vide'), { code: 'empty' });
+      inDoc = true;
+      A.ask(false, { name, blocks: blocksFrom(got) });
+      go('aidoc');
+    } catch (e) {
+      if (book === job) unread(e);
+    }
+    if (book === job) book = null;
   }
   /** Un document choisi : ce que ce texte en a repris, mot pour mot. */
   async function compare(file) {
-    const name = cap(file.name.replace(/\.[a-z0-9]+$/i, '') || 'ce document', 60);
+    const name = nameOf(file);
     const job = {};
     book = job;
     const wait = more => { if (book !== job) return; words = [`Lecture de « ${cap(name, 40)} »…${more}`]; at = 'busy'; paint(); };
@@ -483,14 +554,13 @@ export function createReader(env) {
     try {
       const texts = await textsOf(file, (n, all) => { if (all > 20) wait(` page ${n} sur ${all}`); });
       if (book !== job) return;                                          // la barre s'est fermée entre-temps
-      const got = L.bookOf(name, texts);
+      const got = L.bookOf(name, texts.filter(x => x.text && !x.twice).map(x => x.text));
       if (!got.words) throw Object.assign(new Error('vide'), { code: 'empty' });
       book = got;
     } catch (e) {
       if (book !== job) return;
       book = null;
-      console.warn('Relecture : document', e);
-      tell(...(UNREAD[e.code] || ['Ce fichier n\'a pas pu être lu.', 'Enregistrez-le en PDF ou en .docx, puis réessayez.']));
+      unread(e);
       return;
     }
     const same = LOOK.file().reduce((n, { marks: [[b, x, y]] }) => n + countOf(blocks[b].text.slice(x, y)), 0);
@@ -523,10 +593,13 @@ export function createReader(env) {
   }
   /** La barre est fermée : une ligne près du compteur dit où en est la recherche, puis ce qu'elle a trouvé. */
   function murmur(found = 0) {
+    const ai = A && !at ? A.murmur() : '';
+    $('wrRdAi').textContent = typo(ai);
+    $('wrRdAi').classList.toggle('hidden', !ai);
     const b = $('wrRdNet');
     b.textContent = hunt ? typo(`Plagiat : ${hunt.paused ? 'en pause' : far()}`) : found ? typo(`Plagiat : ${plural(found, 'passage')}`) : '';
     b.classList.toggle('hidden', !!at || !b.textContent);
-    $('wrStatus').classList.toggle('heard', !at && (!!b.textContent || heard.length > 0));
+    $('wrStatus').classList.toggle('heard', !at && (!!b.textContent || !!ai || heard.length > 0));
   }
   /** Un geste qui change le texte : pas quand il est verrouillé. */
   function edit(run) {
@@ -534,13 +607,25 @@ export function createReader(env) {
     if (seen !== doc()) { again(); if (gone || !list[i]) return; }
     run(list[i], env.view());
   }
+  const KEEPS = { style: 'kept', ai: 'own' };
   const DO = {
     close: () => close(),
-    back() { go(at === 'loans' || (at === 'list' && of === 'style') ? 'menu' : at === 'where' || (at === 'list' && of === 'web') ? 'sum' : 'loans'); },
+    back() { go(at === 'loans' || at === 'ai' || (at === 'list' && of === 'style') ? 'menu' : /^ai/.test(at) || (at === 'list' && of === 'ai') ? 'ai' : at === 'where' || (at === 'list' && of === 'web') ? 'sum' : 'loans'); },
     style: () => begin('style'),
+    /** Déjà sur l'appareil : il lit tout de suite. */
+    ai: () => part(async () => { await Promise.all([detector(), theRest()]); inDoc = false; if (!A.busy()) A.all(false); go('ai'); if (A.kept() && !A.busy()) A.ask(); }),
+    airun: () => A.ask(),
+    aiall: () => A.ask(true),
+    aistop: () => A.halt(),
+    aifile: () => pick('ai'),
+    aisee: () => begin('ai'),
+    aiworth: () => go('aiworth'),
+    aiother(b) { env.go(b.dataset.id).then(() => env.act('relire', 'ai')); },
+    aidrop: () => A.drop().then(() => { go('ai'); toast('Le détecteur n\'est plus sur cet appareil.', 'success'); }),
+    versions: () => env.act('versions'),
     loans: () => loans(),
     here: () => begin('here'),
-    compare: () => { $('wrRdFile').value = ''; $('wrRdFile').click(); },
+    compare: () => pick('compare'),
     /** Déjà cherché : ce que cela a donné. Sinon, ce qui partirait. */
     search() {
       if (hunt) { go('hunt'); return; }
@@ -564,7 +649,7 @@ export function createReader(env) {
     other(b) { env.go(b.dataset.id).then(() => env.act('relire', 'web')); },
     prev() { told = true; if (seen !== doc()) again(); i = Math.max(0, i - 1); gone = false; show(); },
     next() { told = true; if (seen !== doc()) again(); if (!gone) i = Math.min(list.length, i + 1); gone = false; show(); },
-    keep: () => aside(of === 'style' ? 'kept' : 'lent', list[i].keep),
+    keep: () => aside(KEEPS[of] || 'lent', list[i].keep),
     mute() {
       const { mute } = list[i];
       aside('mute', mute);
@@ -612,21 +697,26 @@ export function createReader(env) {
   el.addEventListener('click', e => { const b = e.target.closest('[data-rd]'); if (b) DO[b.dataset.rd](b); });
   el.addEventListener('change', e => {
     if (e.target.id === 'wrRdOn') { live = e.target.checked; set(liveStore, live ? '1' : null); }
-    if (e.target.id === 'wrRdFile' && e.target.files[0]) compare(e.target.files[0]);
+    if (e.target.id === 'wrAiOn') A.setLive(e.target.checked);
+    if (e.target.id === 'wrRdFile' && e.target.files[0]) (picked === 'ai' ? scan : compare)(e.target.files[0]);
     if (e.target.name === 'wrRdAll') { whole = !!e.target.value; ready(); paint(); }
   });
   el.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } });
   $('wrRdLive').addEventListener('click', () => env.act('relire', 'style'));
+  $('wrRdAi').addEventListener('click', () => env.act('relire', 'ai'));
   $('wrRdNet').addEventListener('click', () => env.act('relire', 'web'));
 
-  /** Ouvre la barre : le premier écran ; les remarques sur le style (« style », près du compteur) ; la recherche en ligne (« web »). */
+  /** Ouvre la barre : le premier écran ; les remarques sur le style (« style », près du compteur) ; le détecteur (« ai », ou « aidoc » : le document qu'il lit) ; la recherche en ligne (« web »). */
   function open(kind) {
     clearTimeout(timer);
     el.classList.remove('hidden');
     $('wr').classList.add('reading');
     hush();
     if (env.view().hasFocus()) env.view().dom.blur();
-    if (kind === 'web') { words = ['Un instant…']; go('busy'); loans('').then(ok => { if (at === 'busy') if (ok) DO.search(); else go('menu'); }); } else if (kind) begin(kind, true); else go('menu');
+    if (kind === 'web') { words = ['Un instant…']; go('busy'); loans('').then(ok => { if (at === 'busy') if (ok) DO.search(); else go('menu'); }); }
+    else if (kind === 'ai') { words = ['Un instant…']; go('busy'); DO.ai().then(ok => { if (at === 'busy' && !ok) go('menu'); }); }
+    else if (kind === 'aidoc') go(kind);                                   // le document que l'on faisait lire, la barre fermée
+    else if (kind) begin(kind, true); else go('menu');
     el.focus({ preventScroll: true });
   }
   /** quiet : on ne se remet pas à écrire (on change d'écran). */
@@ -634,14 +724,18 @@ export function createReader(env) {
     if (!at) return;
     clearTimeout(timer);
     at = '';
-    list = []; heard = []; rest = others = book = plan = mine = null;      // la recherche en ligne, elle, continue
+    list = []; heard = []; others = book = plan = mine = null;             // la recherche en ligne, elle, continue ; le détecteur aussi
+    if (!(A && A.busy())) rest = null;
     el.classList.add('hidden');
     $('wr').classList.remove('reading');
     listen();
     if (!quiet) env.ready();
   }
   /** Le compte se ferme : ce que l'on attendait encore (un document, une réponse) n'a plus où se montrer. */
-  function destroy() { clearTimeout(timer); if (hunt) hunt.job.abort(); hunt = null; at = ''; live = false; book = null; }
+  function destroy() { clearTimeout(timer); if (A) A.destroy(); if (hunt) hunt.job.abort(); hunt = null; at = ''; live = false; book = null; }
+
+  /** On a coché « Regarder pendant que j'écris » sur cet appareil : le détecteur s'ouvre avec le texte. */
+  if (get(`jdb_read_ai_${uid}`)) detector().then(() => { if (A.live()) { listen(); A.follow(LEFT); } }).catch(e => console.warn('Détecteur :', e));
 
   return { plugin, open, close, destroy };
 }

@@ -9154,7 +9154,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       const text = el => (el.getClientRects().length ? el.innerText.replace(/[\s\u00A0\u202F]+/g, ' ').trim() : '');
       return [...['wrRdT', 'wrRdN', 'wrRdB'].map(id => text(document.getElementById(id))), [...document.querySelectorAll('#wrRdA .btn')].map(text).filter(Boolean).join(' | '), text(document.getElementById('wrRdF'))];
     });
-    (page._said = page._said || []).push(...says);
+    if (!(await page.$('#wrRd[data-at="menu"]'))) (page._said = page._said || []).push(...says);      // le premier écran nomme le détecteur d'IA
     return says;
   };
   const rdSaid = async (page, i, want) => { await until(async () => (await rdSays(page))[i] === want, want).catch(async () => assert.deepEqual(await rdSays(page), want)); return rdSays(page); };
@@ -9356,6 +9356,156 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await rdQuiet(page);
     assert.deepEqual(page._errors, []);
     await ctx.close();
+  });
+
+  /* ---------- le détecteur d'IA (detecteur-ecran.js), avec le vrai modèle (detecteur/) ---------- */
+  /** Un texte qui a trois paragraphes à la manière d'une IA, entre deux morceaux d'un carnet. */
+  const aiDoc = async (...parts) => { const T = await import('./detecteur.textes.mjs'); return { type: 'doc', content: parts.flatMap(k => T[k].slice(1).map(b => cP(b.text.replace(/\ufffc/g, '')))) }; };
+  /** Tout ce que la page demande ailleurs que sur ce site, ou envoie. */
+  const aiSent = ctx => { const sent = []; ctx.on('request', r => { if (r.method() !== 'GET' || !/^(http:\/\/(localhost|127\.0\.0\.1)|blob:|data:|https:\/\/www\.gstatic\.com\/firebasejs\/)/.test(r.url())) sent.push(`${r.method()} ${r.url()}`); }); return sent; };
+  const aiTitle = page => page.evaluate(() => document.getElementById('wrRdT').textContent.replace(/[\s\u00A0\u202F]+/g, ' '));
+  const aiWait = (page, re, ms = 30000) => page.waitForFunction(s => new RegExp(s).test(document.getElementById('wrRdT').textContent.replace(/[\s\u00A0\u202F]+/g, ' ')), re.source, { timeout: ms });
+  const aiRibbon = page => page.$$eval('.wr-ai-r i', all => all.map(i => i.className));
+
+  await test('Détecteur d\'IA, au téléphone : ce qu\'il vaut, un seul téléchargement, un passage à la fois, « Je garde » ; rien ne part, rien dans le compte', async () => {
+    const uid = 'u_detect1';
+    const { ctx, page } = await rdPage(uid, { doc: await aiDoc('ROUGH', 'SMOOTH', 'ROUGH'), viewport: { width: 390, height: 844 }, touch: true });
+    const sent = aiSent(ctx);
+    await rdOpen(page, 'ai');
+    let [title, , text, acts, foot] = await rdSays(page);
+    assert.equal(title, 'Détecteur d\'IA');
+    assert.match(text, /rien n'est envoyé.*Il repère 78 passages d'IA sur 100, et se trompe sur 5 passages écrits par une personne sur 1 000\. Ce n'est jamais une preuve\./);
+    assert.equal(acts, 'Télécharger (55 Mo) | Ce qu\'il vaut');
+    assert.match(foot, /Une seule fois/);
+    await still(page, 'detecteur-1-premiere-fois.png');
+    await rdDo(page, 'aiworth');
+    assert.equal((await rdSays(page))[0], 'Ce qu\'il vaut');
+    assert.match((await rdSays(page))[2], /Ce qui lui échappe.*Aucun ne prouve qui a écrit/);
+    await rdDo(page, 'back');
+    // Télécharger, lire : trois passages, un seul ressemble à un texte d'IA
+    await rdDo(page, 'airun');
+    await aiWait(page, /Téléchargement : \d+ Mo sur 55|ouvre|Lecture/);
+    await aiWait(page, /ressemble/);
+    [title, , text, acts] = await rdSays(page);
+    assert.match(title, /^1 passage sur [23] ressemble fort à un texte d'IA$/);
+    assert.match(text, /Ce n'est pas une preuve/);
+    assert.equal((await aiRibbon(page)).filter(c => c === 'is-fort').length, 1);
+    assert.match(acts, /^Le voir \|/);
+    await still(page, 'detecteur-2-resultat.png');
+    // Le voir : ses paragraphes ont un filet, les formules toutes faites sont soulignées
+    await rdDo(page, 'aisee');
+    await rdSaid(page, 0, 'Ce passage ressemble fort à un texte d\'IA');
+    const [words, lines] = await rdMarks(page);
+    assert.ok(lines.includes('Les bibliothèq') && lines.includes('Par ailleurs, '), lines.join(' / '));
+    assert.ok(words.length > 0, 'une formule soulignée');
+    assert.match((await rdSays(page))[2], /^Pistes : .*formule.*\. Un exemple précis, une source, votre avis/);
+    await still(page, 'detecteur-3-passage.png');
+    // « Je garde » : il ne le signale plus, et le résultat le dit
+    await rdDo(page, 'keep');
+    await rdSaid(page, 0, 'Tout est relu.');
+    await rdDo(page, 'back');
+    await rdSaid(page, 0, 'Rien ici ne ressemble à un texte d\'IA');
+    // Rien n'est parti, et le compte n'en sait rien
+    assert.deepEqual(sent, [], 'aucune demande hors du site');
+    assert.ok(!/jdb_read|is-fort|detecteur|bibliothèques universitaires occupent[^"]*fort/.test(await page.evaluate(() => JSON.stringify(window.__fbStore.all()))), 'rien dans le compte');
+    // Une autre visite, sans réseau : il est déjà là, et se souvient de ce qu'il a lu
+    await page.reload();
+    await openEditor(page);
+    await edReady(page);
+    const before = await page.evaluate(() => performance.getEntriesByType('resource').filter(r => /\/detecteur\//.test(r.name)).length);
+    await rdOpen(page, 'ai');
+    await rdSaid(page, 0, 'Rien ici ne ressemble à un texte d\'IA');
+    assert.equal(await page.evaluate(() => performance.getEntriesByType('resource').filter(r => /\/detecteur\//.test(r.name)).length), before, 'rien ne se télécharge une seconde fois');
+    // Le retirer : il faudra le télécharger de nouveau
+    await rdDo(page, 'aiworth');
+    await rdDo(page, 'aidrop');
+    await until(async () => /Télécharger/.test((await rdSays(page))[3]), 'retiré');
+    assert.equal(await page.evaluate(() => caches.has('journal-de-bord-detecteur')), false);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Détecteur d\'IA pendant que l\'on écrit : le nombre près du compteur, le filet ; le passage réécrit ne ressemble plus ; retenu sur l\'appareil', async () => {
+    const uid = 'u_detect2';
+    const { ctx, page } = await rdPage(uid, { doc: await aiDoc('SMOOTH') });
+    const near = () => page.evaluate(() => { const b = document.getElementById('wrRdAi'); return b.classList.contains('hidden') ? '' : b.textContent.replace(/[\s\u00A0\u202F]+/g, ' '); });
+    await rdOpen(page, 'ai');
+    await rdDo(page, 'airun');
+    await aiWait(page, /^1 passage sur 1 ressemble fort/);
+    await page.check('#wrAiOn');
+    await rdDo(page, 'close');
+    await until(async () => (await near()) === 'IA : 1 passage', 'le nombre se voit');
+    await until(async () => (await rdMarks(page))[1].length === 3, 'le filet se voit');
+    assert.deepEqual((await rdMarks(page))[0], [], 'aucun mot souligné pendant que l\'on écrit');
+    await still(page, 'detecteur-4-direct.png');
+    // On réécrit tout le passage : après une pause, il se relit seul
+    const T = await import('./detecteur.textes.mjs');
+    await page.click('#wrEditor .wr-text p');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.insertText(T.ROUGH.slice(1).map(b => b.text).join(' '));
+    await until(async () => (await near()) === 'IA : rien à signaler', 'relu', 15000);
+    await until(async () => !(await rdMarks(page))[1].length, 'plus de filet');
+    // Une autre visite : il regarde encore ; décoché, il se tait
+    await until(async () => page.evaluate(() => /Enregistré/.test(document.getElementById('wrTop').textContent)), 'enregistré');
+    await page.reload();
+    await openEditor(page);
+    await edReady(page);
+    await until(async () => (await near()) === 'IA : rien à signaler', 'toujours là', 9000);
+    await page.click('#wrRdAi');
+    await rdSaid(page, 0, 'Rien ici ne ressemble à un texte d\'IA');
+    await page.uncheck('#wrAiOn');
+    await rdDo(page, 'close');
+    await until(async () => (await near()) === '', 'silence');
+    assert.equal(await page.evaluate(u => localStorage.getItem(`jdb_read_ai_${u}`), uid), null);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Détecteur d\'IA : sans réseau, arrêté, navigateur trop ancien, texte trop court ; un document Word, barre fermée pendant la lecture', async () => {
+    const { ctx, page } = await rdPage('u_detect3', { doc: { type: 'doc', content: [cP('Trois mots, puis quatre : c\'est trop peu pour juger.')] } });
+    await rdOpen(page, 'ai');
+    // Le modèle ne se télécharge pas : il le dit, et l'on peut réessayer
+    await ctx.route('**/detecteur/modele.onnx*', r => r.abort());
+    await rdDo(page, 'airun');
+    await rdSaid(page, 0, 'Il n\'a pas pu se télécharger.');
+    assert.equal((await rdSays(page))[3], 'Réessayer');
+    await ctx.unroute('**/detecteur/modele.onnx*');
+    // Arrêté en route : rien ne reste en suspens
+    let free; const held = new Promise(ok => { free = ok; });
+    await ctx.route('**/detecteur/modele.onnx*', async r => { await held; await r.continue().catch(() => {}); });
+    await rdDo(page, 'airun');
+    await aiWait(page, /Téléchargement|ouvre/);
+    await rdDo(page, 'aistop');
+    await rdSaid(page, 0, 'Détecteur d\'IA');
+    free();
+    await ctx.unroute('**/detecteur/modele.onnx*');
+    await rdDo(page, 'airun');
+    await aiWait(page, /^Il lui faut 150 mots qui se suivent\.$/);
+    // Un Word : ses passages, par leurs premiers mots. On ferme la barre, il continue, puis il le dit
+    const { SMOOTH, ROUGH } = await import('./detecteur.textes.mjs');
+    const P = await import('../paper.js');
+    const para = t => ({ type: 'paragraph', content: [{ type: 'text', text: t }] });
+    const head = t => ({ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: t }] });
+    const bytes = await P.toDocx({ title: '', chapters: [{ title: 'Carnet', doc: { type: 'doc', content: [...ROUGH.slice(1).map(b => para(b.text)), head('Le rôle des bibliothèques'), ...SMOOTH.slice(1).map(b => para(b.text)), head('Bibliographie'), ...Array.from({ length: 40 }, (_, i) => para(`Delmas, A. et Roux, B. (20${10 + i}). Lire debout, tome ${i}. Éditions du Fil, Lyon, pp. 12-48.`))] } }] }, P.LAYOUT);
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), rdDo(page, 'aifile')]);
+    await chooser.setFiles({ name: 'memoire.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: Buffer.from(bytes) });
+    await page.waitForSelector('#wrRd[data-at="aidoc"]');
+    await rdDo(page, 'close');
+    await until(async () => (await toasts(page)).some(t => /1 passage sur 2 ressemble fort à un texte d.IA/.test(t.replace(/\s+/g, ' '))), 'il le dit', 20000);
+    await page.click('.toast button:has-text("Voir")');
+    await rdSaid(page, 0, '1 passage sur 2 ressemble fort à un texte d\'IA');
+    assert.deepEqual(await page.$$eval('.wr-ai-l li', all => all.map(li => li.textContent.replace(/[\s\u00A0\u202F]+/g, ' ').slice(0, 45))), ['« Les bibliothèques universitaires occupent a']);
+    assert.equal((await rdSays(page))[4], 'memoire');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+    // Un navigateur sans ce qu'il faut : dit avant tout téléchargement
+    const old = await rdPage('u_detect4', { doc: await aiDoc('SMOOTH'), viewport: { width: 390, height: 844 }, touch: true });
+    await old.page.evaluate(() => { WebAssembly.validate = () => false; });
+    await rdOpen(old.page, 'ai');
+    await rdSaid(old.page, 0, 'Ce navigateur est trop ancien pour lui.');
+    assert.equal((await rdSays(old.page))[3], '');
+    assert.deepEqual(old.page._errors, []);
+    await old.ctx.close();
   });
 
   await test('Plagiat : une citation sans source, une phrase écrite deux fois, un document comparé ; rien ne quitte l\'appareil', async () => {

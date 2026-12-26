@@ -223,7 +223,7 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 .wr-rd-m { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; color: var(--ink-2); }
 .wr-rd :is(.wr-rd-m, .wr-rd-n, .wr-rd-k).hidden { display: none; }
 .wr-rd-b { flex: 1 1 320px; min-width: 0; }
-.wr-rd:is([data-at="send"], [data-at="sum"], [data-at="where"]) .wr-rd-b { flex-basis: 100%; }     /* ce qui part, ce qui est retrouvé : cela se lit d'abord ; les boutons, dessous */
+.wr-rd:is([data-at="send"], [data-at="sum"], [data-at="where"], [data-at="ai"], [data-at="aidoc"], [data-at="aiworth"]) .wr-rd-b { flex-basis: 100%; }     /* ce qui part, ce qui est retrouvé : cela se lit d'abord ; les boutons, dessous */
 .wr-rd-b > * + p { margin-top: 6px; }
 .wr-rd-o { display: flex; flex-wrap: wrap; gap: 2px 22px; margin-bottom: 8px; }
 .wr-rd-j { display: flex; flex-wrap: wrap; gap: 4px 18px; }
@@ -247,9 +247,25 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 /* Dans le texte : un filet dans la marge du passage, un pointillé sous les mots en cause */
 #wrSheet .wr-rd-p { position: relative; }
 #wrSheet .wr-rd-p::before { content: ''; position: absolute; left: -13px; top: .2em; bottom: .2em; width: 3px; border-radius: 2px; background: var(--saf-300); }
+#wrSheet .wr-rd-p.is-fort::before { width: 5px; left: -15px; background: var(--terra); }          /* ressemble fort à un texte d'IA */
 #wrSheet li .wr-rd-p::before { left: -61px; }           /* dans la marge aussi, à gauche des puces */
 #wrSheet li li .wr-rd-p::before { left: -109px; }
 .wr-rd-u { text-decoration: underline dotted var(--saf-600) 2px; text-underline-offset: 4px; }
+/* Le détecteur d'IA : le texte d'un seul regard, un trait par passage */
+.wr-ai-r { display: flex; gap: 2px; height: 16px; margin: 4px 0 6px; border-radius: 4px; overflow: hidden; }
+.wr-ai-r i { flex: 1 1 0; min-width: 1px; }
+.wr-ai-k { display: flex; flex-wrap: wrap; gap: 2px 16px; margin-bottom: 8px !important; font-size: var(--f-sm); color: var(--ink-3); }
+.wr-ai-k span { display: inline-flex; align-items: center; gap: 6px; }
+.wr-ai-k i { width: 11px; height: 11px; border-radius: 3px; }
+:is(.wr-ai-r, .wr-ai-k) .is-fine { background: var(--teal-500); }
+:is(.wr-ai-r, .wr-ai-k) .is-some { background: var(--saf-300); }
+:is(.wr-ai-r, .wr-ai-k) .is-fort { background: var(--terra); }
+.wr-ai-r .is-new { background: var(--line); }
+.wr-ai-m { max-width: 420px; margin: 8px 0 4px; }
+.wr-ai-l { max-height: 32vh; margin: 2px 0 8px; padding: 0; overflow-y: auto; list-style: none; }
+.wr-ai-l li { margin: 6px 0; padding-left: 11px; border-left: 3px solid var(--saf-300); color: var(--ink); }
+.wr-ai-l li.is-fort { border-left: 5px solid var(--terra); padding-left: 9px; }
+.wr-ai-l small { color: var(--ink-3); white-space: nowrap; }
 .wr-rd-live { padding: 0; border: none; background: none; font: inherit; color: var(--ink-2); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
 
 /* Messages au-dessus de la feuille */
@@ -633,7 +649,7 @@ html.wr-full .wr-goal { display: block; position: absolute; z-index: 1; left: 0;
   .wr-rd-j .linklike { display: block; min-height: 44px; }
   .wr-rd-w { grid-template-columns: 1fr; }
   /* Les extraits défilent avec le reste, et « Chercher » reste sous le doigt */
-  .wr-rd-l { max-height: none; }
+  :is(.wr-rd-l, .wr-ai-l) { max-height: none; }
   .wr-rd[data-at="send"] .wr-rd-a { position: sticky; bottom: calc(-10px - env(safe-area-inset-bottom)); margin-bottom: calc(-10px - env(safe-area-inset-bottom)); padding: 8px 0 calc(10px + env(safe-area-inset-bottom)); background: var(--card); }
   /* Le clavier est ouvert : on corrige. Une ligne suffit à dire quoi, le reste est au texte */
   html.kb.wr-full .wr-rd { padding: 4px 8px 4px 14px; }

@@ -1127,7 +1127,7 @@ export function createWriter(host) {
   /** « Signaler pendant que j'écris » est coché sur cet appareil : elle arrive avec le texte. */
   function heedReader() {
     let on = false;
-    try { on = localStorage.getItem(`jdb_read_live_${host.uid}`) === '1'; } catch { /* stockage bloqué */ }
+    try { on = localStorage.getItem(`jdb_read_live_${host.uid}`) === '1' || !!localStorage.getItem(`jdb_read_ai_${host.uid}`); } catch { /* stockage bloqué */ }
     if (on && !reader) loadReader().catch(e => console.warn('Relecture :', e));
   }
 
