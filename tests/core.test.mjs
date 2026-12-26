@@ -4786,6 +4786,16 @@ const planOf = () => [
   Object.assign(l[0], { targetPages: 5, writtenPages: 9 });
   assert.ok(P.fitTotal(l, 11).ok);
   assert.deepEqual(goals(l), [5, 6]);
+  // Dans un groupe, une partie dite écrite (reviewBy : qui l'a dit) ne prend ni ne cède de pages. Pour qui écrit seul, « envoyé pour relecture » n'y change rien
+  for (const [by, least, less, more] of [[{ reviewBy: 'lea' }, 13, [10, 5, 5], [10, 14, 16]], [{}, 9, [8, 6, 6], [12, 14, 14]]]) {
+    const team = () => { const x = plan('Un', 'Deux', 'Trois'); Object.assign(x[0], { writtenPages: 6, review: 'sent', ...by }); x[1].writtenPages = 2; return x; };
+    const to = n => { const x = team(); return [P.fitTotal(x, n).ok, ...goals(x)]; };
+    assert.deepEqual([P.leastTotal(team()), to(least)[0], to(least - 1), to(20), to(40)], [least, true, [false, 10, 10, 10], [true, ...less], [true, ...more]]);
+  }
+  l = plan('Un', 'Deux');
+  Object.assign(l[0], { review: 'ok', reviewBy: 'lea', subsections: [{ id: 's', title: 'Ici', targetPages: 9, writtenPages: 2 }] });
+  assert.ok(P.fitTotal(l, 15).ok);
+  assert.deepEqual(goals(l), [9, 6], 'dit du chapitre, cela vaut pour ses sous-parties');
 
   // Les passages en attente : de A vers B puis de B vers C, le passage est toujours dans A
   l = planOf();

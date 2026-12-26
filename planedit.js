@@ -103,6 +103,8 @@ export function createPlanEdit(ctx) {
     if (on && !part && f && num('peTarget') > 0) { const c = copy(); P.setTarget(c, on, num('peTarget')); return c; }
     return null;
   }
+  /** « Garder N pages » : le plan rend ce qu'il a pris, ou reprend ce qu'il a perdu, compté comme à l'écran. */
+  const back = l => P.fitTotal(l, P.totalOf(l) - (sumOf(l) - first.total), [...mine]);
   function sum() {
     const next = ahead();
     known = sumOf(list());
@@ -114,7 +116,7 @@ export function createPlanEdit(ctx) {
     put('pePace', d ? esc(ctx.pace(first.load, now)) : '');
     // Des pages déjà écrites, ou une date : le total compte pour quelqu'un, et se remet d'un geste
     const can = d && !busy() && (now.dated || P.rows(list()).some(r => r.written > 0))
-      && P.fitTotal(JSON.parse(JSON.stringify(next || list())), first.total, [...mine]).ok;
+      && back(JSON.parse(JSON.stringify(next || list()))).ok;
     $('peKeep').textContent = `Garder ${pages(first.total)}`;
     $('peKeep').classList.toggle('hidden', !can);
     $('peUndo').disabled = !past.length;
@@ -488,7 +490,7 @@ export function createPlanEdit(ctx) {
     template: () => { close(); ctx.templates(); },
     hold: () => {
       keep();
-      const r = act('', () => P.fitTotal(list(), first.total, [...mine]), { key: 'hold' });
+      const r = act('', () => back(list()), { key: 'hold' });
       render();
       if (!r) return;
       flash(r.changed);

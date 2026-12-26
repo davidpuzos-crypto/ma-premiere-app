@@ -1858,6 +1858,10 @@ const writtenIn = chapters => tenth(chapters.reduce((s, ch) =>
 const writtenPages = () => writtenIn(state.chapters);
 /* Dans un écrit de groupe, une partie dite écrite a les pages qu'elle a : écrites et à écrire font toujours le total (groupes.js, leaves). */
 const totalIn = chapters => (state.group ? Groupe.sums(chapters).total : Plan.totalOf(chapters));
+/** Les pages à prévoir pour que l'écran montre ce total : ce qu'on prévoyait dans une partie écrite n'y compte plus. Au plus près : elle a parfois une décimale. */
+const toPlan = (total, chapters) => Plan.totalOf(chapters) - Math.round(totalIn(chapters) - total);
+/** Le plus petit total possible (plan.js, leastTotal), compté comme à l'écran. */
+const leastIn = chapters => Math.round(totalIn(chapters) - Plan.totalOf(chapters) + Plan.leastTotal(chapters));
 const totals = () => (state.group ? Groupe.sums(state.chapters) : { total: totalPages(), written: writtenPages() });
 /** La prévision du projet ouvert. Un groupe a fini quand ses dernières parties sont écrites, pas quand la moyenne le dit. */
 const foresee = (t = totals(), today = todayKey(), s = state) => (s.group ? Groupe.teamForecast(s, t, today) : forecast(s, t, today));
@@ -4144,7 +4148,7 @@ function addSsInline(chId, input) {
   } else {
     ss.targetPages = avgTarget(ch.subsections.slice(0, -1).map(s => s.targetPages), 10);
   }
-  if (goal > 0) Plan.fitTotal([ch], goal, [ss.id]);
+  if (goal > 0) Plan.fitTotal([ch], toPlan(goal, [ch]), [ss.id]);
   ch.expanded = true;
   _addOpen.delete(chId);
   saveNow();
@@ -4721,7 +4725,7 @@ function openProjectModal() {
   fillProjectDate();
   _pmDays = [...state.writingDays];
   setHTML('pmDays', WEEK.map(d => `<button type="button" class="day-chip${_pmDays.includes(d) ? ' on' : ''}" onclick="pmDay(this, ${d})" aria-pressed="${_pmDays.includes(d)}" title="${WD_NAMES[d]}" aria-label="${WD_NAMES[d]}">${WD_LETTERS[d]}</button>`).join(''));
-  const total = totalPages();
+  const total = Math.round(totals().total);
   document.getElementById('pmTotalRow').classList.toggle('hidden', leafSections().length === 0);
   document.getElementById('pmTotal').value = total || '';
   document.getElementById('pmStart').value = state.startDate || '';
@@ -4762,7 +4766,7 @@ function askTotal(chId = '') {
   const ch = chId ? findCh(chId) : null;
   _totalFor = ch ? ch.id : '';
   setText('totalTitle', ch ? typo(`Quelle longueur pour « ${trunc(ch.title, 60)} » ?`) : 'Quelle longueur en tout\u00A0?');
-  const pages = Math.round(ch ? chapterStats(ch).tP : totalPages());
+  const pages = Math.round(ch ? chapterStats(ch).tP : totals().total);
   _totalWas = { pages, shown: String(pages || '') };
   document.getElementById('totalInput').value = _totalWas.shown;
   document.getElementById('totalUnit').innerHTML = unitOptions('pages');
@@ -4789,12 +4793,13 @@ function saveTotal() {
   closeModal('totalModal');
   const ch = _totalFor ? findCh(_totalFor) : null;
   if (_totalFor && !ch) return;
-  if (total === Math.round(ch ? chapterStats(ch).tP : totalPages())) return;
+  if (total === Math.round(ch ? chapterStats(ch).tP : totals().total)) return;
+  if (Plan.leavesIn(ch ? [ch] : state.chapters).every(l => l.told)) { toast('Tout est écrit : la longueur est celle de ces pages.'); return; }
   const snap = snapshotState();
   const shared = aimTotal(total, ch);
   saveNow();
   render();
-  toast(ch ? `« ${trunc(ch.title, 30)} » : ${fmtInt(chapterStats(ch).tP)} pages visées, partagées entre ses sous-parties.` : `Objectif : ${fmtInt(total)} pages. ${shared ? 'Ce qui reste à écrire se partage la différence' : 'Vos chapitres suivent en proportion'}.`, 'success',
+  toast(ch ? `« ${trunc(ch.title, 30)} » : ${fmtInt(chapterStats(ch).tP)} pages visées, partagées entre ses sous-parties.` : `Objectif : ${fmtInt(totals().total)} pages. ${shared ? 'Ce qui reste à écrire se partage la différence' : 'Vos chapitres suivent en proportion'}.`, 'success',
     { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Objectif rétabli') } });
 }
 
@@ -4804,19 +4809,19 @@ function saveTotal() {
  * proportion ; renvoie alors false.
  */
 function aimTotal(total, ch = null) {
-  if (Plan.fitTotal(ch ? [ch] : state.chapters, total).ok) return true;
-  rescaleTargets(total, ch ? leafSections().filter(l => l.ch === ch) : leafSections());
+  const chapters = ch ? [ch] : state.chapters;
+  const goal = toPlan(total, chapters);
+  if (Plan.fitTotal(chapters, goal).ok) return true;
+  rescaleTargets(goal, chapters);
   return false;
 }
 /** Change un objectif total en gardant les proportions entre ses parties. */
-function rescaleTargets(total, leaves = leafSections()) {
-  if (!leaves.length || !(total > 0)) return;
-  const weights = leaves.map(l => (l.ss ? l.ss.targetPages : l.ch.targetPages) || 0);
-  const even = weights.every(w => w === 0);
-  distribute(total, even ? leaves.map(() => 1) : weights).forEach((v, i) => {
-    const obj = leaves[i].ss || leaves[i].ch;
-    obj.targetPages = Math.max(1, v);
-  });
+function rescaleTargets(total, chapters) {
+  const all = Plan.leavesIn(chapters);
+  const leaves = all.filter(l => !l.told).map(l => l.x);
+  const weights = leaves.map(x => x.targetPages || 0);
+  const rest = total - all.reduce((s, l) => s + (l.told ? l.x.targetPages || 0 : 0), 0);
+  distribute(rest, weights.every(w => w === 0) ? leaves.map(() => 1) : weights).forEach((v, i) => { leaves[i].targetPages = Math.max(1, v); });
 }
 
 function saveProject() {
@@ -4838,7 +4843,7 @@ function saveProject() {
     state.dailyGoal  = goal ? Math.min(50, goal) : null;
     state.introLast  = document.getElementById('pmIntroLast').checked;
   }
-  if (total > 0 && total !== totalPages()) aimTotal(total);
+  if (total > 0 && total !== Math.round(totals().total)) aimTotal(total);
   if (!state.group && WEEK.some(d => _pmDays.includes(d) !== state.writingDays.includes(d))) { setWritingDays(state, _pmDays); placeExtras(state); }
   saveNow();
   closeModal('projectModal');
@@ -5274,7 +5279,7 @@ function openMethods(need, id) { if (requireReady()) methods.open(need, id); }
 ============================================================ */
 const due = createDue({
   state: () => state,
-  totals: () => ({ ...totals(), least: Plan.leastTotal(state.chapters) }),
+  totals: () => ({ ...totals(), least: leastIn(state.chapters) }),
   need: s => Groupe.teamForecast(s, totals(), todayKey()).need,
   words: () => W(),
   apply(fields, said) {
@@ -5288,11 +5293,11 @@ const due = createDue({
   },
   aim(total) {
     const snap = snapshotState();
-    const was = totalPages();
+    const was = totals().total;
     aimTotal(total);
     saveNow();
     render();
-    toast(`Objectif : ${fmtInt(totalPages())} pages au lieu de ${fmtInt(was)}.`, 'success', { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Objectif rétabli') } });
+    toast(`Objectif : ${fmtInt(totals().total)} pages au lieu de ${fmtInt(was)}.`, 'success', { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Objectif rétabli') } });
   },
   ui: { esc, fmt1, typo, icon, toast, openModal, closeModal },
 });
@@ -7110,7 +7115,7 @@ function tellInstead(m, replaced, undo) {
 /** « C'est une autre partie » : celle du plan reprend son titre, sans pages ; celle du document entre au plan juste après. */
 function docxApart(key, x) {
   const snap = snapshotState();
-  const was = totals().total;
+  const was = Plan.totalOf(state.chapters);
   const id = tellApart(state.chapters, x, uid);
   if (!id) return;
   holdTotal(state.chapters, was, [id]);
@@ -7141,9 +7146,9 @@ function docxDrop(x, lower = false) {
   if (!at) return;
   if (!lower && (at.ss || at.ch).writtenPages >= 0.05) { toast(`« ${trunc(x.title, 40)} » a de nouveau des pages : elle reste dans votre plan.`); return; }
   const snap = snapshotState();
-  const was = totals().total;
+  const was = totals().total, goal = Plan.totalOf(state.chapters);
   removePart(x.id);
-  if (!lower) holdTotal(state.chapters, was, []);
+  if (!lower) holdTotal(state.chapters, goal, []);
   saveNow();
   render();
   const { total } = totals();
