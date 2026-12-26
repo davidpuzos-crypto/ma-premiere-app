@@ -2210,6 +2210,8 @@ function renderVelocity(fc) {
   else renderPaceFact(fc);
   setText('paceNow', v > 0 ? `${fmtPace(v)}\u00A0p./sem.` : '—');
   const tr = document.getElementById('paceTrend');
+  const nowEl = document.getElementById('paceNow');
+  if (nowEl) nowEl.closest('div').classList.toggle('hidden', !(v > 0));      // pas encore de rythme : la ligne se tait, plutôt qu'un trait à la place du nombre
   if (tr) {
     const t = fc.trend;
     const flat = Math.max(0.15, v * 0.05);   // en dessous, ce n'est pas une tendance
