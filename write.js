@@ -13,7 +13,7 @@
      citer.js      la fenêtre « Citer une source », chargée quand on l'ouvre
      paste.js      ce qui est collé depuis un autre logiciel
      passages.js   ce que devient un texte quand le plan change
-     relire.js     la barre « Relecture » (relecture.js, relecture-fr.js, emprunts.js), chargée quand on s'en sert
+     relire.js     la barre « Relecture » (relecture.js, relecture-fr.js, emprunts.js, plagiat.js), chargée quand on s'en sert
      trace.js      la feuille « Comment ce texte s'est écrit », chargée quand on la demande
 
    Le suivi : quand la personne l'a choisi, les pages du plan et le journal du jour viennent de ce qui est
@@ -1110,8 +1110,8 @@ export function createWriter(host) {
         reader = m.createReader({
           uid: host.uid, $, esc, icon, toast, act: (...a) => act(...a), view: () => view, locked: () => !!locked, kind: () => host.kind(),
           here: () => (cur && view && place === 'text' ? { id: cur.id, title: cur.title } : null),
-          others: async () => { const all = await texts.all(); return host.chapters().filter(c => c.id !== cur.id && filled(all.get(c.id))).map(c => ({ title: c.title, doc: toNode(P.withPlanTitles(all.get(c.id).doc, subsOf(c))) })); },
-          frame, slideBy, hand, putCursor, ready,
+          others: async () => { const all = await texts.all(); return host.chapters().filter(c => c.id !== cur.id && filled(all.get(c.id))).map(c => ({ id: c.id, title: c.title, doc: toNode(P.withPlanTitles(all.get(c.id).doc, subsOf(c))) })); },
+          go: id => openChapter(id), frame, slideBy, hand, putCursor, ready,
         });
         view.updateState(view.state.reconfigure({ plugins: [...view.state.plugins, reader.plugin] }));
         return reader;
@@ -3542,7 +3542,7 @@ export function createWriter(host) {
       if (findOpen) { const sel = view.state.doc.textBetween(view.state.selection.from, view.state.selection.to, ' '); if (sel && sel.length < 80) $('wrFindQ').value = sel; applyFind(); $('wrFindQ').focus(); $('wrFindQ').select(); }
       else { $('wrFindQ').value = ''; applyFind(); leaveFind(quiet); }
     },
-    relire: what => {                                              // what : 'style', depuis le nombre affiché pendant que l'on écrit
+    relire: what => {                                              // what : 'style' ou 'web', depuis les nombres affichés près du compteur
       if (findOpen) act('find', false, true);
       if (looking()) flip(true);
       return loadReader().then(r => r && r.open(what)).catch(e => { console.warn('Relecture :', e); toast('La relecture n\'a pas pu s\'ouvrir. Vérifiez votre connexion, puis réessayez.', 'warn'); });
