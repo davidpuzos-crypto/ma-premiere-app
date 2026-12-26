@@ -8,6 +8,8 @@ import * as Core from '../core.js';
 import * as Chrono from '../chrono.js';
 import { isGroupId } from '../partage.js';
 import { WORK_TYPES, wordsFor, teamWords } from '../work.js';
+import { typo } from '../humour.js';
+import { createEquipe } from '../equipe.js';
 const { addDays, diffDays, partsOn, partNow, notePart, fitParts, looseOn } = Core;
 
 const T = '2026-12-28';                      // un lundi
@@ -617,6 +619,57 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.deepEqual(day(1, { a: 3, b: -1 }), { a: 2, b: -1 }, 'corrigé d\'une page, il en rend une, pas deux');
 }
 
+// ── La fenêtre du groupe (equipe.js), sans navigateur : on y ouvre un écran, on y touche un bouton, et on lit ce qu'il montre ──
+const win = { s: null, today: T, said: [], nodes: {} };          // ce qui est à l'écran, le jour, les messages brefs, et la page réduite à ses boîtes
+const node = () => {
+  const cls = new Set(['hidden']), on = {};
+  return { on, dataset: {}, style: {}, textContent: '', innerHTML: '', value: '', scrollHeight: 0, querySelectorAll: () => [], querySelector: node, contains: () => false,
+    classList: { contains: c => cls.has(c), add: c => cls.add(c), remove: c => cls.delete(c), toggle: (c, v) => { if (v) cls.add(c); else cls.delete(c); } },
+    addEventListener: (k, f) => { on[k] = f; }, focus() {}, setAttribute() {}, removeAttribute() {}, scrollIntoView() {} };
+};
+globalThis.document = { getElementById: id => win.nodes[id] || (win.nodes[id] = node()), activeElement: null, baseURI: 'https://exemple.fr/' };
+const team = createEquipe({ commun: { free: async () => true }, partage: {}, today: () => win.today, words: wordsFor, current: () => 'g', stateOf: () => win.s, doc: () => null, room: () => true,
+  change(fn, said = '') { fn(win.s); if (said) win.said.push(flat(said)); }, remind: () => ({ url: 'https://exemple.fr' }),
+  ui: { esc: t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;'), fmt1: n => String(tenth(n)).replace('.', ','), typo, icon: () => '', toast: t => win.said.push(flat(t)),
+    openModal: id => win.nodes[id].classList.remove('hidden'), closeModal: id => { win.nodes[id].classList.add('hidden'); win.nodes[id].on['modal-close'](); } } });
+const isOpen = () => !win.nodes.eqModal.classList.contains('hidden');
+const touch = (eq, v = '') => win.nodes.eqModal.on.click({ target: { closest: () => ({ dataset: { eq, v }, classList: node().classList }) } });
+/** Tout ce qui se lit dans la fenêtre, morceau par morceau : le titre, puis le reste. */
+const read = () => [win.nodes.eqTitle.textContent, ...win.nodes.eqBody.innerHTML.split(/<[^>]*>/)].map(t => flat(t.replace(/&lt;/g, '<').replace(/&amp;/g, '&')).trim()).filter(Boolean);
+{
+  const show = (s, open) => { win.s = clone(s); win.s.group.code = 'K7MP4XQT'; win.said = []; open(); return read(); };
+  const s = screen([part('a', 'Contexte', 8, 3, by('lea')), part('b', 'Bilan', 0, 3, by('hugo')), part('c', 'Sources', 0, 0, by('ines')), divided('d', 'Enquête', [['d1', 'Terrain', 4], ['d2', 'Analyse', 5]])]);
+  const line = id => show(s, () => team.part(id))[1];
+  // Des pages sans nombre prévu, et rien du tout : ni « sur 0 », ni « 0 page »
+  assert.deepEqual(show(s, team.team).slice(1, 9), ['Léa', '(vous)', 'Contexte, 3 pages sur 8', 'Hugo', 'pas encore de compte', 'Bilan, 3 pages', 'Inès', 'pas encore de compte']);
+  assert.equal(read()[9], 'Sources');
+  assert.deepEqual(['a', 'b', 'c', 'd', 'd1'].map(line), ['3 pages sur 8', '3 pages', 'Pas encore de pages prévues', '9 pages, en 2 sous-parties, à prendre', '4 pages, à prendre']);
+  // C'est écrit : le total suit, et une partie sans page notée le dit au lieu d'annoncer zéro
+  assert.deepEqual(show(s, () => team.said('a')).slice(0, 2), ['« Contexte » est écrit', '3 pages : le travail en fera 12. Dites-le au groupe, pour que quelqu\'un d\'autre relise.']);
+  assert.equal(show(s, () => team.said('c'))[1], 'Aucune page n\'y est notée : si elle en a, ajoutez-les dans le plan. Dites-le au groupe, pour que quelqu\'un d\'autre relise.');
+  G.mark(s, 'a', 'sent', T); G.mark(s, 'c', 'ok', T);
+  assert.deepEqual(['a', 'c'].map(line), ['3 pages', 'Aucune page notée']);
+  assert.deepEqual(show(s, team.team).filter(t => /^(Contexte|Sources)/.test(t)), ['Contexte, écrit', 'Sources, relu']);
+  const solo = screen([part('a', 'Contexte', 8, 3), part('c', 'Sources', 2)], {}, { m: people('Léa') });
+  show(solo, () => { team.said('a'); team.said('c'); });
+  assert.deepEqual([win.said, isOpen()], [['« Contexte » est écrit : 3 pages.', '« Sources » est écrit.'], false], 'personne à qui le dire');
+  // Une journée corrigée : ce qui a été retiré se dit, sans signe moins ; et « Rien de noté » n'est jamais au-dessus d'une liste
+  const on = days => { const x = clone(s); x.group.days = { [T]: days }; x.activity = { [T]: tenth(Object.values(days).reduce((n, v) => n + v, 0)) }; return show(x, () => team.day(T)).slice(1, -1); };
+  assert.deepEqual([on({ a: 2, b: -1 }), on({ b: -2.5 }), on({ a: 1, b: -1 }), on({})], [['1 page ensemble', 'Contexte', '2 pages', 'Bilan', '1 page de moins'], ['2,5 pages de moins, en tout', 'Bilan', '2,5 pages de moins'],
+    ['Autant de pages ajoutées que retirées.', 'Contexte', '1 page', 'Bilan', '1 page de moins'], ['Rien de noté ce jour-là.']]);
+  // La place d'Inès, la place de Hugo
+  const free = async u => { show(s, () => { win.s.group.here[u] = true; team.team(); touch('person', u); touch('free'); }); const [title] = read(); touch('go'); await new Promise(setImmediate); return [title, ...win.said]; };
+  assert.deepEqual([await free('ines'), await free('hugo')], [['Libérer la place d\'Inès ?', 'La place d\'Inès est libre.'], ['Libérer la place de Hugo ?', 'La place de Hugo est libre.']]);
+  // Se répartir, quand il n'y a rien à se répartir ; et quand quelqu'un retire à cet instant la partie qu'on allait confier
+  const jobs = { t1: { n: 'Bibliographie', o: 1 } }, all = clone(s);
+  all.chapters.forEach(c => G.mark(all, c.id, 'sent', T));
+  const share = (x, t = {}) => show({ ...x, group: { ...x.group, t } }, team.split)[1];
+  assert.deepEqual([share(all, jobs), share(all), share(screen([]))], ['Tout est écrit : il ne reste que des tâches sans pages.', 'Tout est écrit : il n\'y a plus rien à se répartir.', 'Il n\'y a pas encore de partie dans le plan.']);
+  assert.ok(!read().some(t => /rien/.test(t)), 'ni « Vous rien, Hugo rien »');
+  show(s, team.split); touch('open', 'b'); win.s.chapters.splice(1, 1); touch('who', 'lea');
+  assert.ok(!read().includes('Bilan'));
+}
+
 // ── L'application relit un écrit de groupe avant de le montrer (normalizeState, app.js) : ce qu'elle oublierait s'effacerait pour tout le monde au
 //    premier enregistrement. Elle ne se charge pas hors d'une page : on prend ici le texte de cette fonction et de ses voisines ──
 {
@@ -658,6 +711,21 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
     : /(^|[^\d,])0,0(\D|$)| sur 0(?![\d,])|\(0 page|(encore|reste|soit) 0 /.test(t) ? 'un zéro pour rien' : /(^|[^\d,])[01](,\d)? (sous-parties|parties|pages|tâches|personnes)/.test(t) ? 'un pluriel de trop'
     : /(^|[^\d,])([2-9]|\d\d+)(,\d)? (sous-partie|partie|page|tâche|personne)(?![\p{L}-])/u.test(t) ? 'un pluriel qui manque' : / {2}|^ | $| [.,]|\.\.|,,|: ?\.|« »|\(\)/.test(t) ? 'un trou'
     : /-\d/.test(t) ? 'un nombre négatif' : /\b(de|que) (Inès|Ines|Émile|Ana|Eva|Ida)/.test(t) ? 'une élision' : /en retard|manqué|devriez/.test(t) ? 'un reproche' : '');
+  /** Toutes les fenêtres du groupe, telles qu'elles s'ouvriraient à ce moment-là. at : la partie que l'on dit écrite. */
+  const look = (s, today, at, say) => {
+    Object.assign(win, { s: clone(s), today, said: [] });
+    win.s.group.code = 'K7MP4XQT';
+    const all = from => read().forEach(t => { say(`la fenêtre, ${from}`, t, true); assert.ok(!/(^|[^\d,])0 page(?! sur)/.test(t), `la fenêtre, ${from}, un zéro pour rien : ${t}`); });
+    for (const id of [...s.chapters.flatMap(c => [c, ...c.subsections]).map(x => x.id), ...Object.keys(s.group.t)]) { team.part(id); all('une partie'); }
+    team.split(); all('se répartir');
+    assert.equal(read().some(t => /que des tâches/.test(t)), read().includes('Et aussi') && !G.leaves(s.chapters).some(l => !l.done) && !!s.chapters.length, 'des tâches, s\'il y en a');
+    team.tell(); all('le message');
+    for (const k of [today, ...Object.keys(s.group.days)]) { team.day(k); all('un jour'); assert.ok(!read().includes('Rien de noté ce jour-là.') || !G.dayParts(s, k).parts.length, 'rien, au-dessus d\'une liste'); }
+    for (const u of G.placesOf(s.group.m)) { team.team(); touch('person', u); all('les personnes'); if (u !== s.group.me) { touch(s.group.here[u] ? 'free' : 'out'); all('une place'); } }
+    team.quit('g'); all('partir');
+    if (at) { team.said(at); all('c\'est écrit'); }
+    win.said.forEach(t => say('un message bref', t));
+  };
   let states = 0;
   for (let run = 0; run < 110; run++) {
     const did = [];
@@ -767,11 +835,13 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
       nums('needsEye', G.needsEye(G.readCard({ s: clone(G.cardOf(s, today)) }), today).days);
       const solo = G.soloOf(s);
       sure(!/"(who|due|review|docFile)":/.test(JSON.stringify(solo.chapters)) && !solo.link && !Object.keys(solo.docFiles).length && !solo.group, 'soloOf');
+      look(s, today, list.length ? list[step % list.length].id : '', say);
       if (rnd() < 0.15) stale = news;
       if (rnd() < 0.15) was = { copy: clone(last), day: today };
     }
   }
   assert.equal(states, 2750);
 }
+delete globalThis.document;                 // les essais qui suivent n'ont pas de page
 
 console.log('groupes.js : ce que montre l\'écran d\'un groupe OK');

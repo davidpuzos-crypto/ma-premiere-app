@@ -15,6 +15,7 @@
 ============================================================ */
 import * as G from './groupes.js';
 import { diffDays, isDayKey, frDate } from './core.js';
+import { sayOf } from './humour.js';
 
 /** Ce qu'on dit quand un geste qui a besoin du réseau n'a pas pu se faire. */
 const TROUBLE = {
@@ -136,6 +137,8 @@ export function createEquipe(ctx) {
   const nameOf = s => s.documentTitle || 'Notre travail';
   const quoted = s => `«\u00A0${nameOf(s)}\u00A0»`;
   const pages = n => G.sayPages(n);
+  /** Les pages d'une partie : « 3 pages sur 8 », ou « 8 pages » tant que rien n'est noté. '' si rien n'est noté ni prévu. */
+  const amount = x => (x.written > 0 ? `${pages(x.written)}${x.target > 0 && !x.done ? ` sur ${fmt1(x.target)}` : ''}` : x.target > 0 && !x.done ? pages(x.target) : '');
   /** « notre mémoire », et « notre travail » pour tout ce qui s'appelle dossier, rapport, exposé… */
   const wordOf = type => (['these', 'memoire', 'livre'].includes(type) ? ctx.words(type).short : 'travail');
   const linkOf = code => new URL(`groupe/?c=${code}`, document.baseURI.split(/[?#]/)[0]).href;
@@ -683,8 +686,7 @@ export function createEquipe(ctx) {
     const named = () => `«\u00A0${sheet().title}\u00A0»`;
     function facts(x) {
       if (x.job) return x.done ? 'C\'est fait.' : x.who.length ? 'Une tâche, sans pages' : 'Une tâche, à prendre';
-      const n = x.done || !(x.target > 0) ? pages(x.written) : x.written > 0 ? `${pages(x.written)} sur ${fmt1(x.target)}` : pages(x.target);
-      return [n, x.subs ? `en ${x.subs} sous-partie${x.subs > 1 ? 's' : ''}` : '', !x.who.length && !x.mixed && !x.done ? 'à prendre' : ''].filter(Boolean).join(', ');
+      return [amount(x) || (x.done ? 'Aucune page notée' : 'Pas encore de pages prévues'), x.subs ? `en ${x.subs} sous-partie${x.subs > 1 ? 's' : ''}` : '', !x.who.length && !x.mixed && !x.done ? 'à prendre' : ''].filter(Boolean).join(', ');
     }
     /** Où elle en est : un geste pour la dire écrite, un autre pour la dire relue. */
     const stage = x => {
@@ -788,7 +790,7 @@ export function createEquipe(ctx) {
     const x = G.sheetOf(now(), id, ctx.today());
     if (!x) return;
     const alone = Object.keys(now().group.m).length < 2;
-    ctx.change(st => G.mark(st, id, 'sent', ctx.today()), alone ? `«\u00A0${x.title}\u00A0» est écrit : ${pages(x.written)}.` : '');
+    ctx.change(st => G.mark(st, id, 'sent', ctx.today()), alone ? `«\u00A0${x.title}\u00A0» est écrit${x.written > 0 ? ` : ${pages(x.written)}` : ''}.` : '');
     if (alone) close(); else show(written(id));
   }
   const written = id => ({
@@ -799,7 +801,7 @@ export function createEquipe(ctx) {
       const all = G.sums(s.chapters);
       return {
         title: `«\u00A0${x.title}\u00A0» est écrit`,
-        html: `<p class="modal-sub">${pages(x.written)} : le travail en fera ${fmt1(all.total)}. Dites-le au groupe, pour que quelqu'un d'autre relise.</p>
+        html: `<p class="modal-sub">${x.written > 0 ? `${pages(x.written)} : le travail en fera ${fmt1(all.total)}` : 'Aucune page n\'y est notée : si elle en a, ajoutez-les dans le plan'}. Dites-le au groupe, pour que quelqu'un d'autre relise.</p>
           ${sendHTML(G.sayDone(s, id, linkOf(s.group.code)), nameOf(s))}
           <p class="eq-foot">Pas tout à fait fini ? <button type="button" class="link-btn" data-eq="undo">Remettre en cours</button></p>`,
       };
@@ -841,16 +843,17 @@ export function createEquipe(ctx) {
         const some = todo.some(l => !l.who.length) || tasks.some(x => !x.who.length);
         return {
           title: 'Se répartir',
-          html: `<p class="modal-sub">${todo.length ? `Ce qu'il reste à écrire${list.length > todo.length ? `, ${list.length - todo.length} partie${list.length - todo.length > 1 ? 's' : ''} déjà écrite${list.length - todo.length > 1 ? 's' : ''} mise${list.length - todo.length > 1 ? 's' : ''} à part` : ''}. Touchez une ligne pour choisir qui s'en charge.` : 'Tout est écrit : il ne reste que des tâches sans pages.'}</p>
+          html: `<p class="modal-sub">${todo.length ? `Ce qu'il reste à écrire${list.length > todo.length ? `, ${list.length - todo.length} partie${list.length - todo.length > 1 ? 's' : ''} déjà écrite${list.length - todo.length > 1 ? 's' : ''} mise${list.length - todo.length > 1 ? 's' : ''} à part` : ''}. Touchez une ligne pour choisir qui s'en charge.`
+            : !list.length ? 'Il n\'y a pas encore de partie dans le plan.' : tasks.length ? 'Tout est écrit : il ne reste que des tâches sans pages.' : 'Tout est écrit : il n\'y a plus rien à se répartir.'}</p>
             <ul class="eq-jobs">${todo.map(line).join('')}${tasks.length ? `<li class="eq-also">Et aussi</li>${tasks.map(x => jobLine({ id: x.id, title: x.n, n: '', sub: false, open: open === x.id, who: x.who, m, me })).join('')}` : ''}</ul>
-            <p class="eq-loads">${esc(G.sayLoads(G.loadsOf(s)))}.${some && G.placesOf(m).length > 1 ? ' <button type="button" class="link-btn" data-eq="guess">Proposer pour ce qui est à prendre</button>' : ''}</p>
+            ${todo.length || tasks.length ? `<p class="eq-loads">${esc(G.sayLoads(G.loadsOf(s)))}.${some && G.placesOf(m).length > 1 ? ' <button type="button" class="link-btn" data-eq="guess">Proposer pour ce qui est à prendre</button>' : ''}</p>` : ''}
             <div class="modal-actions"><button type="button" class="btn btn-neutral" data-eq="close">Annuler</button><button type="button" class="btn btn-primary" data-eq="go"${Object.keys(mine).length ? '' : ' disabled'}>Enregistrer</button></div>`,
         };
       },
       act(what, b) {
         const v = b && b.dataset.v;
         const s = view();
-        const of = id => (s.group.t[id] ? Object.keys(s.group.t[id].who || {}) : G.leaves(s.chapters).find(l => l.id === id).who);
+        const of = id => (s.group.t[id] ? Object.keys(s.group.t[id].who || {}) : (G.leaves(s.chapters).find(l => l.id === id) || { who: [] }).who);      // quelqu'un vient peut-être de la retirer
         if (what === 'open') { open = open === v ? '' : v; redraw(); }
         else if (what === 'who') { mine[open] = of(open).includes(v) ? of(open).filter(u => u !== v) : [...of(open), v]; redraw(); }
         else if (what === 'guess') { const x = G.split(s); Object.assign(mine, x.p, x.t); open = ''; redraw(); }
@@ -884,7 +887,7 @@ export function createEquipe(ctx) {
     let on = '';
     let naming = false;
     let renaming = false;
-    const said = l => (l.done ? (l.review === 'ok' ? 'relu' : 'écrit') : l.written > 0 ? `${pages(l.written)} sur ${fmt1(l.target)}` : l.target > 0 ? pages(l.target) : '');
+    const said = l => (l.done ? (l.review === 'ok' ? 'relu' : 'écrit') : amount(l));
     const about = (s, p) => {
       const jobs = G.tasksOf(s.group.t).filter(x => x.who.includes(p.id));
       const list = [...p.parts.map(l => `${esc(l.title)}${said(l) ? `, ${said(l)}` : ''}`), ...jobs.map(x => `${esc(x.n)}${x.ok ? ', fait' : ''}`)];
@@ -961,7 +964,7 @@ export function createEquipe(ctx) {
     return {
       back: () => show(team()),
       html: () => ({
-        title: keep ? `Libérer la place de ${name} ?` : `Retirer ${name} du groupe ?`,
+        title: keep ? `Libérer la place ${sayOf(name)} ?` : `Retirer ${name} du groupe ?`,
         html: `<p class="modal-sub">${keep ? 'Son prénom et ses parties restent. Son compte n\'y sera plus relié : le lien permet d\'y revenir, avec le même compte ou un autre.'
           : 'Ses parties redeviennent à prendre. Les pages déjà comptées restent.'}</p>
           <div class="modal-actions"><button type="button" class="btn btn-neutral" data-eq="keep">Garder</button><button type="button" class="btn btn-danger" data-eq="go">${keep ? 'Libérer' : 'Retirer'}</button></div>`,
@@ -983,13 +986,14 @@ export function createEquipe(ctx) {
           return;
         }
         const done = await wait(b, async () => { await commun.free(id, me, place, { keep }); return true; });
-        if (done) { show(team()); toast(keep ? `La place de ${name} est libre.` : `${name} n'est plus dans le groupe.`, 'success'); }
+        if (done) { show(team()); toast(keep ? `La place ${sayOf(name)} est libre.` : `${name} n'est plus dans le groupe.`, 'success'); }
       },
     };
   }
 
-  /** Un jour de la semaine : ce que le groupe y a écrit, partie par partie. */
+  /** Un jour de la semaine : ce que le groupe y a écrit, partie par partie. Un jour corrigé peut en avoir de moins. */
   function day(k) {
+    const less = n => `${pages(-n)} de moins`;
     return {
       live: true,
       html() {
@@ -998,8 +1002,8 @@ export function createEquipe(ctx) {
         const x = G.dayParts(s, k);
         return {
           title: long(k)[0].toUpperCase() + long(k).slice(1),
-          html: `<p class="modal-sub">${x.n >= 0.05 ? `${pages(x.n)} ensemble` : 'Rien de noté ce jour-là.'}</p>
-            ${x.parts.length ? `<ul class="eq-plan">${x.parts.map(p => `<li><span class="eq-t">${p.title ? esc(p.title) : 'Dans une partie que l\'on ne connaît pas'}</span><span class="eq-n">${pages(p.n)}</span></li>`).join('')}</ul>` : ''}
+          html: `<p class="modal-sub">${x.n >= 0.05 ? `${pages(x.n)} ensemble` : x.n <= -0.05 ? `${less(x.n)}, en tout` : x.parts.length ? 'Autant de pages ajoutées que retirées.' : 'Rien de noté ce jour-là.'}</p>
+            ${x.parts.length ? `<ul class="eq-plan">${x.parts.map(p => `<li><span class="eq-t">${p.title ? esc(p.title) : 'Dans une partie que l\'on ne connaît pas'}</span><span class="eq-n">${p.n < 0 ? less(p.n) : pages(p.n)}</span></li>`).join('')}</ul>` : ''}
             <p class="eq-foot"><button type="button" class="link-btn" data-eq="log">Noter des pages ce jour-là</button></p>`,
         };
       },
