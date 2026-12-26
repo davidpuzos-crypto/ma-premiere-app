@@ -48,7 +48,7 @@ function ownChanges(was, now) {
  * ctx : open(id) l'état à l'écran si ce groupe est ouvert, sinon null ; busy() une saisie est en cours ; today() ;
  *       changed(id, first, own) à redessiner (first : première lecture ; own : mon document privé, s'il a changé ailleurs) ;
  *       list() les écrits de groupe sont ouverts ; lost(id, why, flat) on ne lit plus ce groupe : flat, la dernière copie, ou null ;
- *       refused(id, why) la base n'a pas voulu d'un changement.
+ *       refused(id, why) la base n'a pas voulu d'un changement ; get(clé), set(clé, texte) ce que garde l'appareil.
  */
 export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, ms) }) {
   const all = new Map();
@@ -96,12 +96,12 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     all.set(id, s);
     const again = n => {
       s.stop = commun.watch(id, s.me, {
-        data: (raw, meta) => { s.why = ''; s.cache = meta.cache; n = 0; took(s, raw); },
+        data: (raw, meta) => { s.why = ''; s.cache = meta.cache; n = 0; took(s, meta.wait ? raw : once(s, raw)); },
         lost: why => {
           s.why = why;
           if (why === 'denied' && n < 4) { later(() => { if (all.get(id) === s) again(n + 1); }, 1500 * 3 ** n); if (n !== 2) return; }       // un refus passager ne se dit pas
           const flat = s.last ? raw(id, {}) : null;
-          if (why === 'gone' || why === 'removed') { all.delete(id); commun.keepOwn(id, { off: why }).catch(() => {}); }      // on ne le redira pas à chaque ouverture
+          if (why === 'gone' || why === 'removed') { all.delete(id); if (ctx.set) ctx.set(logKey(id), ''); commun.keepOwn(id, { off: why }).catch(() => {}); }      // on ne le redira pas à chaque ouverture
           settle();
           ctx.lost(id, why, flat);
         },
@@ -114,6 +114,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     if (!s) return;
     s.stop();
     all.delete(id);
+    if (ctx.set) ctx.set(logKey(id), '');
     ctx.lost(id, 'left', null);
   }
 
@@ -203,12 +204,47 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
   }
   /** Ce que l'écran a de plus que le groupe s'en va. */
   function sendOut(s) {
-    const ops = changes(s.base, s.last);
-    if (!ops.length) return false;
+    const list = changes(s.base, s.last);
+    if (!list.length) return false;
+    const ops = marked(s.id, list);
     s.base = applied(s.base, ops);
     commun.send(s.id, ops).catch(e => failed(s, ops, e));
     keepOut(s);
     return true;
+  }
+  /*
+   * Un envoi dont la réponse s'est perdue (le réseau coupé à cet instant, le téléphone que l'on range) repart au retour du réseau, et la
+   * base ajoute alors une seconde fois ce qu'il ajoutait : des pages que personne n'a écrites. Chaque envoi qui ajoute quelque chose met
+   * donc du même coup un 1 à une case à lui (x, dans le document du groupe). Une case qui dit 2 : cet envoi a compté deux fois ; on
+   * l'en retire, avant de rien montrer. L'appareil se souvient des envois qu'il n'a pas encore vérifiés : [la case, ce qui s'ajoutait].
+   */
+  const logKey = id => `jdb_envois_${id}`;
+  const logOf = id => { try { const l = JSON.parse(ctx.get(logKey(id)) || '[]'); return Array.isArray(l) ? l.filter(e => Array.isArray(e) && Array.isArray(e[1])) : []; } catch { return []; } };
+  /** Les changements à envoyer, avec leur case s'ils ajoutent quelque chose. Les cases vérifiées (ou trop vieilles) s'effacent au passage. */
+  function marked(id, ops) {
+    const adds = ops.filter(o => o.op === 'inc');
+    if (!adds.length || !ctx.get) return ops;
+    const box = Math.random().toString(36).slice(2, 10);
+    const log = logOf(id);
+    const left = log.filter(([, list]) => list.length).slice(-60);
+    const text = JSON.stringify([...left, [box, adds]]);
+    ctx.set(logKey(id), text);
+    if (ctx.get(logKey(id)) !== text) return ops;           // rien ne se garde sur cet appareil : une case que personne ne relirait ne sert à rien
+    return [...ops, ...log.filter(e => !left.includes(e)).map(([k]) => ({ path: ['x', k], op: 'del' })), { path: ['x', box], op: 'inc', v: 1 }];
+  }
+  /** Le document reçu, une fois que plus rien d'ici n'attend sa réponse : sans ce que la base a compté deux fois. */
+  function once(s, raw) {
+    const x = isObj(raw.x) ? raw.x : {};
+    const log = ctx.get ? logOf(s.id) : [];
+    const here = log.filter(([k, adds]) => x[k] > 0 && adds.length);
+    if (!here.length) return raw;
+    const back = {};
+    for (const [k, adds] of here) for (const { path, v } of adds) { const at = JSON.stringify(path); back[at] = (back[at] || 0) - v * (x[k] - 1); }
+    ctx.set(logKey(s.id), JSON.stringify(log.map(e => (here.includes(e) ? [e[0], []] : e))));        // vérifiés : on n'y reviendra pas
+    const ops = marked(s.id, Object.keys(back).map(at => ({ path: JSON.parse(at), op: 'inc', v: Math.round(back[at] * 100) / 100 })).filter(o => o.v));
+    if (!ops.length) return raw;
+    commun.send(s.id, ops).catch(e => failed(s, ops, e));
+    return applied(raw, ops);
   }
   /** La base n'a pas voulu d'un changement. Un refus passager ne doit rien faire perdre : on le renvoie une fois, un peu plus tard ; ensuite, on le dit. */
   function failed(s, ops, e, again = true) {

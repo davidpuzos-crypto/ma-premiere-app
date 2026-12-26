@@ -12,7 +12,8 @@
          days: { 'AAAA-MM-JJ': { partie: pages } }          ce que chaque partie a gagné, quel jour ; « _ » : on ne sait pas laquelle
          t: { id: { n, who, d, ok, o } }                    ce qui ne se compte pas en pages : la bibliographie, le dépôt…
          meet                                               l'heure que le groupe se donne pour écrire ensemble
-         docFiles, docIgnore, w }                           le document suivi pour tous, les textes écrits ici, leur mise en page
+         docFiles, docIgnore, w,                            le document suivi pour tous, les textes écrits ici, leur mise en page
+         x: { envoi: 1 } }                                  2 : un envoi refait par le réseau, compté deux fois (partage.js l'en retire)
    Aucun compte n'y est nommé : un prénom ne mène pas au pseudonyme de la promo. Personne n'y commande : tout membre change le plan,
    ajoute un prénom ou libère une place. Et personne n'y est compté : dans un document commun, on ne sait pas qui a écrit une
    page ; on sait quelle partie elle fait avancer, et c'est cela qui s'écrit.
