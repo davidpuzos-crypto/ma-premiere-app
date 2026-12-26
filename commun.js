@@ -150,7 +150,7 @@ export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WA
       const list = [];
       snap.forEach(d => { const { s, ...own } = d.data({ serverTimestamps: 'estimate' }); if (own.p && !own.off) list.push({ id: d.id, own }); });
       data(list, { cache: snap.metadata.fromCache });
-    }), e => error && error(reason(e)));
+    }), e => { held.delete(''); if (error) error(reason(e)); });
     return () => { held.delete(''); stop(); };
   }
   /** Ce qui n'est qu'à moi dans un projet de groupe. Les champs donnés sont remplacés en entier. */
@@ -169,6 +169,7 @@ export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WA
       if (snap.exists()) data(snap.data(), { cache: snap.metadata.fromCache, wait: snap.metadata.hasPendingWrites });
       else if (!snap.metadata.fromCache) lost('gone');
     }), async e => {
+      held.delete(id);
       let why = reason(e);
       if (why === 'denied' && await read(F.doc(db, 'groups', id, 'out', place)).catch(() => null)) why = 'removed';
       if (!off) lost(why);
