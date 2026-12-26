@@ -10099,10 +10099,13 @@ function openWhatsNew() {
 function openHelp() {
   for (const id of ['helpPromo', 'helpSalon']) document.getElementById(id).classList.toggle('hidden', !promo.isAvailable());
   openModal('helpModal');
+  for (const id of ['helpTeam', 'helpTeamSee']) document.getElementById(id).classList.toggle('hidden', !teams());      // pas un mot des groupes tant que leurs règles ne sont pas posées
 }
 function helpGo(where) {
   closeModal('helpModal');
   if (where === 'reminder') { openAgenda(); agenda.openExport(); }
+  else if (where === 'group' || where === 'code') openGroup(where);
+  else if (where === 'team') openTeam();
   else if (where === 'defi') openDefi();
   else if (where === 'doc') openDocxModal();
   else if (where === 'due') openDue();

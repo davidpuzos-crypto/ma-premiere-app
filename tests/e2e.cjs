@@ -13471,8 +13471,11 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForSelector('#shareModal:not(.hidden)');
     assert.match(await readBox(page, '#shareModal .modal'), /^Partager notre avancée/);
     assert.equal(await page.isVisible('#sharePromo'), false);
-    // Qui est là, et avec quoi
-    await page.evaluate(() => { window.closeModal('shareModal'); window.openTeam(); });
+    // Qui est là, et avec quoi : l'aide y mène aussi
+    await page.evaluate(() => { window.closeModal('shareModal'); window.openHelp(); });
+    await page.click('#helpTeam summary');
+    assert.match(await readBox(page, '#helpTeam'), /vous pouvez garder une copie du plan\. Voir mon groupe$/);
+    await page.click('#helpTeam >> text=Voir mon groupe');
     await page.waitForSelector('#eqModal:not(.hidden)');
     assert.match(await readBox(page, '#eqBody'), /^Hugo Contexte, 2 pages sur \d+ Bibliographie Inès pas encore de compte Rien à son nom pour l'instant Léa \(vous\) Introduction, \d+ pages Enquête, 4 pages sur \d+ Ajouter un prénom/);
     assert.deepEqual(page._errors, []);
@@ -13764,6 +13767,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await help();
     assert.equal(await page.isVisible('#helpModal .help-q p'), false, 'les réponses sont repliées');
     assert.equal(await page.getAttribute('#helpModal .help-end a', 'href'), 'https://www.instagram.com/journal.dune.pdh.entrepreneuse/');
+    assert.equal(await page.isVisible('#helpTeam'), false, 'pas un mot des groupes tant que leurs règles ne sont pas posées');
     await page.screenshot({ path: path.join(SHOTS, 'aide.png') });
     const ask = async (question, button) => {
       await page.click(`#helpModal summary:has-text("${question}")`);
