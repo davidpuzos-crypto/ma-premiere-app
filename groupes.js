@@ -833,7 +833,8 @@ export function whoOf(state, id, today) {
   const free = open.filter(l => !l.who.length).length;
   if (free) return { ...out, is: names ? '' : 'free', text: names ? `${names}, ${free}${nbsp}à${nbsp}prendre` : `À${nbsp}prendre` };
   const due = open.every(l => l.due === open[0].due) ? open[0].due : '';
-  return due ? { ...out, text: `${names}, ${frDate(due, { day: 'numeric', month: 'short' }).replace(' ', nbsp)}`, late: due < today } : out;
+  const far = due && Math.abs(diffDays(today, due)) >= 300 ? { year: 'numeric' } : {};       // comme nearly : l'année ne se dit que de loin
+  return due ? { ...out, text: `${names}, ${frDate(due, { day: 'numeric', month: 'short', ...far }).replace(/ /g, nbsp)}`, late: due < today } : out;
 }
 /**
  * La fiche d'une partie ou d'une tâche, ou null si elle n'est plus là :
@@ -867,9 +868,12 @@ export function mineToDo(state, today) {
 export function sayCharge(state, id, today) {
   const x = sheetOf(state, id, today);
   if (!x) return '';
-  if (x.mixed) return 'Chaque sous-partie a sa personne.';
-  const who = x.who.length ? sayWho(state, x.who).replace(/^Vous/, 'vous') : 'personne pour l\'instant';
-  return `Qui s'en charge : ${who}${x.due && !x.done ? `, pour le ${nearly(x.due, today)}` : ''}.`;
+  if (x.mixed) {
+    const free = freeParts(state).filter(l => l.ch.id === id).length;
+    return free ? `${few(free, 'sous-partie est', 'sous-parties sont')} encore à prendre.` : 'Chaque sous-partie a sa personne.';
+  }
+  const due = x.due && !x.done ? `pour le ${nearly(x.due, today)}` : '';
+  return x.who.length ? `Qui s'en charge : ${sayWho(state, x.who).replace(/^Vous/, 'vous')}${due && `, ${due}`}.` : `Qui s'en charge : personne pour l'instant.${due && ` À finir ${due}.`}`;
 }
 /** Les prénoms de qui s'occupe de cette partie (d'un chapitre découpé : de toutes ses sous-parties), dans l'ordre du groupe. */
 export function namesOn(state, id) {

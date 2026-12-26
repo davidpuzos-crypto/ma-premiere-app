@@ -96,6 +96,8 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.equal(end(one(by('hugo')), 'a'), 'Hugo', 'sans date à elle, rien de plus');
   assert.equal(end(one({ ...by('lea'), due: '2027-01-05' }), 'a'), 'Vous, 5 janv. | moi');
   assert.deepEqual([T, '2026-12-29', '2026-12-27'].map(due => end(one({ ...by('hugo'), due }), 'a')), ['Hugo, 28 déc.', 'Hugo, 29 déc.', 'Hugo, 27 déc. | passée'], 'une date n\'est passée que le lendemain');
+  assert.deepEqual(['2027-10-23', '2027-10-24', '2028-03-01'].map(due => end(one({ ...by('hugo'), due }), 'a')), ['Hugo, 23 oct.', 'Hugo, 24 oct. 2027', 'Hugo, 1er mars 2028'], 'une date lointaine dit son année');
+  assert.ok(!/ 1er mars| mars 2028/.test(G.whoOf(one({ ...by('hugo'), due: '2028-03-01' }), 'a', T).text), 'et ne se coupe pas en deux lignes');
   assert.equal(end({ ...one(by('hugo')), deadline: '2026-12-20' }, 'a'), 'Hugo', 'la date commune passée ne se met au compte de personne');
   assert.deepEqual(['sent', 'ok'].map(review => end(one({ ...by('hugo'), review, due: '2026-12-20' }), 'a')), ['Hugo, à relire | sent', 'Hugo, relu | ok'], 'écrite, sa date ne se dit plus');
   assert.deepEqual(['sent', 'ok'].map(review => end(one({ review }), 'a')), ['À relire | sent', 'Relu | ok'], 'écrite sans prénom');
@@ -155,7 +157,12 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.deepEqual(['a', 'b', 'c', 'd'].map(charge), ['Qui s\'en charge : vous, pour le 5 janvier.', 'Qui s\'en charge : vous et Hugo.', 'Qui s\'en charge : vous.', 'Qui s\'en charge : Hugo.']);
   assert.equal(charge('partie'), '');
   assert.equal(flat(G.sayCharge(screen([part('a', 'Contexte', 6)]), 'a', T)), 'Qui s\'en charge : personne pour l\'instant.');
-  assert.equal(flat(G.sayCharge(screen([divided('b', 'Enquête', [['b1', 'Terrain', 4, 0, by('hugo')], ['b2', 'Analyse', 4, 0, by('ines')]])]), 'b', T)), 'Chaque sous-partie a sa personne.');
+  assert.equal(flat(G.sayCharge(screen([part('a', 'Contexte', 6, 0, { due: '2027-01-12' })]), 'a', T)), 'Qui s\'en charge : personne pour l\'instant. À finir pour le 12 janvier.', 'une date, et encore personne');
+  const cut = (...subs) => flat(G.sayCharge(screen([divided('b', 'Enquête', subs.map((x, i) => [`b${i}`, `Terrain ${i}`, 4, 0, x])), part('c', 'Bilan', 3)]), 'b', T));
+  assert.equal(cut(by('hugo'), by('ines')), 'Chaque sous-partie a sa personne.');
+  assert.deepEqual([cut(by('hugo'), {}), cut(by('hugo'), {}, {})], ['1 sous-partie est encore à prendre.', '2 sous-parties sont encore à prendre.'], 'elles n\'ont pas toutes quelqu\'un');
+  assert.equal(cut(by('hugo'), { review: 'sent' }), 'Chaque sous-partie a sa personne.', 'écrite sans prénom, elle n\'est plus à prendre');
+  assert.equal(cut({}, {}), 'Qui s\'en charge : personne pour l\'instant.');
 }
 
 // ── Le nombre de pages, comme il se lit ──
