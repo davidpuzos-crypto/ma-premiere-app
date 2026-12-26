@@ -9472,7 +9472,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await rdAt(page, 'send');
     const [title, , body, acts] = await rdSays(page);
     assert.deepEqual([title, body.replace(/\d+ extraits/, 'N extraits'), acts], ['Chercher ce qui est déjà publié',
-      'Ce texte (510 mots) Tout le travail, 2 textes (765 mots) N extraits de six mots partiront vers HAL, Wikipédia et OpenAlex. Quand l\'un d\'eux y est, les mots qui l\'entourent partent aussi. Ni votre nom, ni vos titres, ni le texte entier. Comptez moins d\'une minute. Vous pouvez écrire pendant ce temps.', 'Chercher | Voir les extraits | Annuler']);
+      'Ce texte (510 mots) Tout le travail, 2 textes (765 mots) N extraits de six mots partiront vers HAL, Wikipédia et OpenAlex. Quand HAL en retrouve un, les mots qui l\'entourent y partent aussi. Ni votre nom, ni vos titres, ni le texte entier. Comptez moins d\'une minute. Vous pouvez écrire pendant ce temps.', 'Chercher | Voir les extraits | Annuler']);
     await still(page, 'plagiat-1-envoi.png');
 
     // « Voir les extraits » : ce sont des bouts de ce texte, et il y en a autant que ce qui est dit
@@ -9580,7 +9580,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await rdAt(page, 'hunt');
     assert.match((await rdSays(page))[0], /^Recherche en cours : \d+ mots sur 765$/);
     // Ce qui est déjà retrouvé se lit sans attendre la fin
-    await until(async () => /Les voir/.test((await rdSays(page))[3]), 'un premier passage');
+    await until(async () => /^L[es]+ voir/.test((await rdSays(page))[3]), 'un premier passage');
     assert.match((await rdSays(page))[2], /^Déjà \d passages? retrouvés?\./);
     await rdDo(page, 'see');
     assert.match((await rdSays(page))[2], /« Les foires du plateau, un essai »/);
@@ -9589,7 +9589,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
 
     // En pause : plus rien ne part, et cela se dit
     await rdDo(page, 'pause');
-    assert.deepEqual([(await rdSays(page))[0].split(' : ')[0], (await rdSays(page))[3]], ['En pause', 'Les voir | Reprendre | Arrêter']);
+    assert.match((await rdSays(page)).join(' / '), /^En pause : \d+ mots sur 765 .*\/ L[es]+ voir \| Reprendre \| Arrêter/);
     const paused = net.sent.length;
     await page.waitForTimeout(1500);
     assert.equal(net.sent.length, paused);
@@ -9650,7 +9650,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const [title, , body, acts] = await rdSays(page);
     assert.match(title, /^1 passage retrouvé, \d+ mots sur 510$/);
     assert.equal(body, `HAL n'a pas répondu. ${NOT_COPIED}`);
-    assert.equal(acts, 'Les voir un par un | Continuer | Où j\'ai cherché');
+    assert.equal(acts, 'Le voir | Continuer | Où j\'ai cherché');
     await rdDo(page, 'where');
     assert.match((await rdSays(page))[2], /^HAL Les thèses, .*, en entier\. Il n'a pas répondu cette fois\. Wikipédia/);
     await still(page, 'plagiat-9-muet.png');

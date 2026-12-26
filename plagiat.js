@@ -285,6 +285,7 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
     keep();
     step(out);
   };
+  let alive = false;                             // un service a répondu : la connexion est bonne
   /** Une demande, à son tour. Refusée parce qu'il y en a trop, elle attend ce que le service demande, puis on ralentit. */
   const turn = async (name, run, quick = false) => {
     const me = out.services[name];
@@ -293,13 +294,13 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
     for (let n = 1; ; n++) {
       over(net.signal);
       me.last = Date.now();
-      try { const got = await run(); me.known = true; return got; } catch (e) {
+      try { const got = await run(); me.known = alive = true; return got; } catch (e) {
         over(net.signal);
         const cut = e.name === 'TypeError' || e.name === 'AbortError';                  // pas de réponse du tout
-        if (!cut) me.known = true;
-        // Ce qu'il demande ; refusée encore, de plus en plus
+        if (!cut) me.known = alive = true;
+        // Ce qu'il demande ; refusée encore, de plus en plus. Un refus de Wikipédia sur trois arrive sans ses en-têtes : la page n'y voit qu'une réponse perdue
         const secs = cut ? (n > 1 ? 12 * n : 4) : e.later > 0 ? Math.max(e.later + 1, n > 1 ? 12 * n : 0) : 12 * n;
-        if ((!cut && !e.later) || n >= (me.known ? TURNS : 2) || secs > LONGEST || (me.idle += secs) > PATIENCE) throw Object.assign(e, { cut });
+        if ((!cut && !e.later) || n >= (me.known || (alive && name === 'Wikipédia') ? TURNS : 2) || secs > LONGEST || (me.idle += secs) > PATIENCE) throw Object.assign(e, { cut });
         if (!cut) me.pace = Math.min(me.pace * 1.6, 3000);
         me.wait = secs; me.cut = cut; step(out);
         await wait(secs * 1000, net.signal);

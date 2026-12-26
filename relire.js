@@ -317,7 +317,7 @@ export function createReader(env) {
       const part = left.days !== null && left.words < b.count * 0.95 ? ' Le reste a déjà été cherché, et n\'a pas changé.' : '';
       return {
         back: 'Plagiat', title: 'Chercher ce qui est déjà publié',
-        body: `${pick}<p>${n ? say(`${n > 1 ? `${fmtInt(n)} extraits de six mots partiront` : 'Un extrait de six mots partira'} vers HAL, Wikipédia et OpenAlex.${part} Quand l'un d'eux y est, les mots qui l'entourent partent aussi. Ni votre nom, ni vos titres, ni le texte entier.`) : say(`${whole ? 'Tout votre travail' : 'Tout ce texte'} a été cherché ${ago(left.days || 0)}, et n'a pas changé depuis.`)}</p>
+        body: `${pick}<p>${n ? say(`${n > 1 ? `${fmtInt(n)} extraits de six mots partiront` : 'Un extrait de six mots partira'} vers HAL, Wikipédia et OpenAlex.${part} Quand HAL en retrouve un, les mots qui l'entourent y partent aussi. Ni votre nom, ni vos titres, ni le texte entier.`) : say(`${whole ? 'Tout votre travail' : 'Tout ce texte'} a été cherché ${ago(left.days || 0)}, et n'a pas changé depuis.`)}</p>
           ${n ? `<p>${say(`Comptez ${minutes(n)}. Vous pouvez écrire pendant ce temps.`)}</p>` : ''}
           ${open1 ? `<ol class="wr-rd-l">${b.pieces.filter(p => plan.fresh.has(p)).flatMap(p => p.probes).map(q => `<li>${esc(q.text)}</li>`).join('')}</ol>` : ''}`,
         acts: n ? button('send', 'Chercher', true) + button('extracts', open1 ? 'Cacher les extraits' : 'Voir les extraits') + button('back', 'Annuler') : button('afresh', 'Tout chercher de nouveau') + button('back', 'Annuler'),
@@ -330,7 +330,7 @@ export function createReader(env) {
       return {
         back: 'Plagiat', title: `${paused ? 'En pause' : 'Recherche en cours'} : ${far()}`,
         body: say([n ? `Déjà ${passages(n)}.` : '', paused ? 'Ce qui est cherché ne le sera pas deux fois.' : waits].filter(Boolean).join(' ')),
-        acts: (here ? button('see', 'Les voir', !paused) : '') + (paused ? button('resume', 'Reprendre', true) : button('pause', 'Pause')) + button('stop', 'Arrêter'),
+        acts: (here ? button('see', here > 1 ? 'Les voir' : 'Le voir', !paused) : '') + (paused ? button('resume', 'Reprendre', true) : button('pause', 'Pause')) + button('stop', 'Arrêter'),
         foot: paused ? '' : 'Vous pouvez écrire, ou fermer cette barre : la recherche continue.',
       };
     },
@@ -343,7 +343,7 @@ export function createReader(env) {
       return {
         back: 'Plagiat', title: n ? `${passages(n)}, ${fmtInt(w)} mots sur ${fmtInt(Math.max(all, w))}` : last && last.offline ? 'La recherche n\'a pas pu se faire.' : calm ? 'Tout est relu.' : 'Rien de retrouvé.',
         body: `<p>${say([last && last.offline ? 'Vérifiez votre connexion, puis réessayez.' : short(), n ? 'Retrouvé ne veut pas dire copié : ce peut être une formule, une définition ou un texte de vous.' : last && last.offline ? '' : calm ? 'Ce qui a été retrouvé a sa source, ou vous le gardez.' : `Cela ne prouve rien : bien des textes n'y sont pas. ${beyond()}`].filter(Boolean).join(' '))}</p>${list1 ? `<p class="wr-rd-j">${list1}</p>` : ''}`,
-        acts: (here.length ? button('see', here.length < n ? 'Voir ceux de ce texte' : 'Les voir un par un', true) : '') + (pieces ? button('ask', last && (last.stopped || short()) ? 'Continuer' : 'Chercher ce qui a changé', !here.length) : '') + button('where', 'Où j\'ai cherché'),
+        acts: (here.length ? button('see', here.length > 1 ? (here.length < n ? 'Voir ceux de ce texte' : 'Les voir un par un') : here.length < n ? 'Voir celui de ce texte' : 'Le voir', true) : '') + (pieces ? button('ask', last && (last.stopped || short()) ? 'Continuer' : 'Chercher ce qui a changé', !here.length) : '') + button('where', 'Où j\'ai cherché'),
         foot: days === null ? '' : `Cherché ${ago(days)}.`,
       };
     },
@@ -366,6 +366,7 @@ export function createReader(env) {
     const k = el.querySelector('.wr-rd-k');
     k.classList.toggle('hidden', !v.back);
     k.innerHTML = v.back ? `${icon('chevron-left')}<span>${say(v.back)}</span>` : '';
+    for (const id of ['wrRdT', 'wrRdB']) $(id).setAttribute('aria-live', at === 'hunt' ? 'off' : 'polite');     // l'avancée change sans arrêt : personne ne veut l'entendre à chaque fois
     $('wrRdT').textContent = typo(v.title);
     el.querySelector('.wr-rd-n').classList.toggle('hidden', !v.nav);
     $('wrRdN').textContent = v.count || '';
