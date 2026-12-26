@@ -2211,7 +2211,7 @@ export function createPromo(ctx) {
     /** On quitte la page (ou on n'y est pas) : plus d'écoute en direct, une ligne à jour. */
     refreshLine() { ensemble.watch(false); loadLine(); },
     /** Le salon d'écriture : { back(), leave(), showing(), ended(fin), over() (la fin, tant que l'on n'y a pas répondu), invited(id), openInvite(), pending(), camOff() }. */
-    salon: { back: ensemble.back, leave: () => ensemble.leave(), showing: ensemble.showing, ended: ensemble.finished, over: ensemble.over, invited: ensemble.invited, openInvite: ensemble.openInvite, pending: ensemble.pending, camOff: ensemble.camOff,
+    salon: { back: ensemble.back, leave: () => ensemble.leave(), showing: ensemble.showing, ended: ensemble.finished, over: ensemble.over, beside: ensemble.beside, invited: ensemble.invited, openInvite: ensemble.openInvite, pending: ensemble.pending, camOff: ensemble.camOff,
       meets: ensemble.meets, openRdv: ensemble.openRdv, crew: ensemble.crew },
     isAvailable: () => available === true,
     isMember: () => !!me,

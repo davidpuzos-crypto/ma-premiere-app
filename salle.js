@@ -282,7 +282,7 @@ export function createSalle(ctx) {
     const chips = `<div class="df-chips sl-goals">${GOALS.map(g => chip('goal', g, g, own === null && g === p.b)).join('')}${chip('other', '', 'Autre chose', own !== null)}</div>`;
     const field = own === null ? '' : `<div class="sl-own"><input type="text" class="form-control" id="slOwn" maxlength="${LIMITS.goal}" value="${esc(own)}" autocomplete="off" enterkeyhint="done" placeholder="En quelques mots" aria-label="Qu'allez-vous écrire ?" />${act('mine', '', 'Valider', 'btn btn-neutral')}</div>`;
     // Rien n'est promis avant que la base ait répondu
-    const who = shut ? ', pour vous' : linesOf(r.id) ? ', visible par les personnes du salon' : '';
+    const who = shut ? ', pour vous' : linesOf(r.id) ? ', la promo peut le voir' : '';
     return `<section class="sl-aim"><p class="sl-ask">Qu'allez-vous écrire ?</p>${chips}${field}<p class="form-hint">Facultatif${who}.</p></section>`;
   }
   const whoHTML = (name, b) => `<span class="sl-who"><b>${esc(name)}</b>${b ? `<span>${esc(b)}</span>` : ''}</span>`;
@@ -316,6 +316,7 @@ export function createSalle(ctx) {
     if (!r) {
       desk.classList.add('hidden');
       hush.classList.add('hidden');
+      $('tkPublic').classList.add('hidden');
       win.classList.remove('is-hush');
       head = was = '';
       return;
@@ -339,8 +340,10 @@ export function createSalle(ctx) {
     win.classList.toggle('is-hush', folded);
     hush.classList.toggle('hidden', mute || !(folded || open));
     hush.setAttribute('aria-expanded', String(!folded));
+    $('tkPublic').classList.toggle('hidden', folded);
     if (!folded) read = r.said;
-    const fresh = r.said - read;
+    if (p && read > (p.read || 0)) { p.read = read; save(); }          // les miens, et ceux que j'ai lus avant de refermer la fenêtre
+    const fresh = r.said - Math.max(read, (p && p.read) || 0);
     const word = !folded ? 'Replier la discussion' : fresh > 0 ? `${fresh} message${fresh > 1 ? 's' : ''}${k.phase !== 'work' ? '' : k.until < r.end ? ' pour la pause' : ' pour la fin'}` : there.length < 2 ? 'Revoir la discussion' : 'Dire un mot aux autres';
     fillBlock(hush, `${icon('bubble', 'ic-sm')}<span>${word}</span>${icon('chevron-down', 'ic-sm')}`);
 

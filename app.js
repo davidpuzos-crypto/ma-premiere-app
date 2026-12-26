@@ -3422,7 +3422,7 @@ function startHTML() {
       </div>`;
   const team = state.group, part = team ? 'partie' : 'chapitre';
   // 1. Ce qu'on écrit
-  if (!team && (!state.workType || _start === 'work')) return page('Qu\'écrivez-vous&nbsp;?', promo.salon.pending() ? 'Une question, et le salon d\'écriture s\'ouvre.' : 'Deux questions, et c\'est prêt.', workTiles());
+  if (!team && (!state.workType || _start === 'work')) return page('Qu\'écrivez-vous&nbsp;?', promo.salon.pending() ? 'Une question, et votre invitation s\'ouvre.' : 'Deux questions, et c\'est prêt.', workTiles());
   const total = `<div class="ob-total"><label for="obTotal">Quelle longueur en tout, à peu près&nbsp;? <span class="opt">(facultatif)</span></label>
           <span><input type="number" id="obTotal" min="1" inputmode="numeric" placeholder="${_start === 'model' || _obTyped.unit !== 'pages' ? '' : likelyTotal(state.workType)}" value="${_obTyped.n || ''}" oninput="keepObTotal()" aria-describedby="obSays">
           <select id="obUnit" aria-label="En pages, en mots ou en signes" onchange="keepObTotal()">${unitOptions(_obTyped.unit)}</select></span>
@@ -5243,7 +5243,7 @@ const defis = createDefis({
   lost() { const today = todayKey(); const x = rescue(mine(), today); return x && { ...x, name: dayBack(x.day, today) }; },
   share: { can: () => promo.hasFeed() && promo.canShare(), go: text => { setView('promo'); promo.draft(text, 'seance'); } },
   // Écrire à plusieurs : le chrono suit celui du salon (ensemble.js)
-  room: { open: () => promo.salon.back(), leave: () => promo.salon.leave(), showing: () => promo.salon.showing(), ended: fin => promo.salon.ended(fin), over: () => promo.salon.over() },
+  room: { open: () => promo.salon.back(), leave: () => promo.salon.leave(), showing: () => promo.salon.showing(), ended: fin => promo.salon.ended(fin), over: () => promo.salon.over(), beside: () => promo.salon.beside() },
   pace: () => paceAsked(),
   shift: shiftWords,
   exportDays: () => agenda.openExport(),

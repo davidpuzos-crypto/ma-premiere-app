@@ -78,6 +78,7 @@ export function createCameras(ctx) {
      step : 'wait' on vérifie, 'first' ce qu'il faut savoir, 'look' je me vois, 'join' la carte se pose, 'on' on me voit. */
   let cam = null;
   let word = null;                     // un ancien message à moi, une fois trouvé : la preuve que demandent les règles
+  let checked = '', known = '';        // le salon où on l'a cherché, puis où l'on sait : le bouton ne se montre qu'à qui peut s'en servir
   let note = '';                       // ce que dit la ligne : 'young' il est trop tôt, 'cut' ma caméra s'est coupée, 'mod' la modération l'a coupée
   let whom = '';                       // la personne dont j'ai touché l'image
   let hideMe = false;                  // mon image, cachée à mes propres yeux
@@ -111,6 +112,13 @@ export function createCameras(ctx) {
         if (cam) off('shut'); else paint();
       },
     });
+  }
+
+  /** Ai-je de quoi allumer la mienne ? Cherché une fois par salon, avant d'en montrer le bouton. */
+  async function check(id) {
+    checked = id;
+    try { word = await soon(social.oldWord()); if (!word && !cam && room === id) note = 'young'; } catch (e) { warn(e); }       // sans réponse, le bouton le dira
+    if (room === id) { known = id; paint(); }
   }
 
   /** Chaque seconde, fenêtre ouverte ou caméra allumée. */
@@ -391,7 +399,7 @@ export function createCameras(ctx) {
   function onLine() {
     const faces = cam.eyes.faces();
     const lost = faces.filter(f => f.state === 'fail').map(f => f.uid);
-    const say = phase === 'rest' ? 'C\'est la pause. Votre caméra est toujours allumée.' : faces.length ? '' : 'Personne d\'autre n\'a allumé la sienne pour l\'instant.';
+    const say = phase === 'rest' ? 'C\'est la pause. Votre caméra est toujours allumée.' : faces.length ? '' : 'Les autres vous voient. Qui le veut allume la sienne.';
     return [`${say ? `<p>${say}</p>` : ''}${lost.length ? `<p>${faces.length > 1 ? `Avec ${esc(ctx.names(lost))} : v` : 'V'}os ${lost.length > 1 ? '' : 'deux '}réseaux ne se laissent pas relier. Vous restez ensemble dans la discussion.</p>` : ''}`,
       `<span class="cam-lit">Caméra allumée</span>${act('off', 'Couper', 'btn btn-sm df-ghost', ' aria-label="Couper ma caméra"')}${lost.length ? act('retry', 'Réessayer', 'df-link') : ''}${act('self', hideMe ? 'Voir mon image' : 'Cacher mon image', 'df-link', ' id="camSelf"')}`];
   }
@@ -402,7 +410,9 @@ export function createCameras(ctx) {
   function paint() {
     const here = ctx.showing();
     const lit = on();
-    const line = here && !!list && !shut && (lit || ctx.together());      // à une seule personne, se montrer n'a pas de sens
+    const may = here && !!list && !shut && (lit || ctx.together());       // à une seule personne, se montrer n'a pas de sens
+    if (may && !word && checked !== room) check(room);
+    const line = may && (lit || !!cam || !!word || known === room);
     $('tkCams').classList.toggle('hidden', !line);
     $('tkCams').classList.toggle('is-on', line && lit);
     tiles($('camGrid'), line && lit ? people() : []);
@@ -443,6 +453,6 @@ export function createCameras(ctx) {
 
   return {
     tick, off, on, tidy, refresh, named: paint,
-    reset() { off(); follow(''); room = ''; word = null; note = ''; phase = ''; shut = false; hidden.clear(); paint(); },
+    reset() { off(); follow(''); room = checked = known = ''; word = null; note = ''; phase = ''; shut = false; hidden.clear(); paint(); },
   };
 }

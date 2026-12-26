@@ -370,6 +370,8 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 .wr-chrono .ic { color: var(--saf-600); }
 .wr-chrono.is-on { border-color: var(--teal-600); background: var(--teal-100); color: var(--teal-700); }
 .wr-chrono.is-on .ic { color: var(--teal-700); }
+.wr-near { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wr-left { flex: none; }
 .wr-chrono b { margin-left: 4px; padding-left: 10px; border-left: 1px solid rgba(22,40,40,.24); font-weight: 600; color: var(--ink); }
 /* Un salon vient de finir : la même pastille le dit, une croix la referme */
 .wr-chrono-x { display: grid; place-items: center; width: 28px; height: 28px; margin: 0 -6px 0 -14px; border: none; border-radius: 50%; background: none; color: var(--ink-3); }

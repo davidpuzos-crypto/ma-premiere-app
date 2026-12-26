@@ -1568,7 +1568,8 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .sl-hush .ic:last-child { margin-left: auto; transform: rotate(180deg); }
 .is-hush .sl-hush { position: sticky; bottom: -14px; margin: auto -24px -14px; }
 .is-hush .sl-hush .ic:last-child { transform: none; }
-.sl-desk:not(.hidden) ~ .sl-hush.hidden + .tk-list { margin-top: 14px; border-top: 1px solid var(--line); }
+.sl-public { margin: 12px 0 0; }
+.sl-desk:not(.hidden) ~ .sl-hush.hidden ~ .tk-list { margin-top: 14px; border-top: 1px solid var(--line); }
 /* La table : ce que l'on écrit, avec qui ; à la fin, une question à la fois, puis une seule suite */
 .sl-desk { flex: none; }
 .sl-ask, .sl-next p { font-family: var(--serif); font-size: var(--f-lg); line-height: 1.35; text-wrap: balance; }

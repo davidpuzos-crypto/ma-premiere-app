@@ -670,6 +670,17 @@ export function createSocial({ fs: F, db, uid, api = null }) {
     return out;
   }
 
+  /** Une seule publication en direct : { post(p, ou null si elle a disparu), error(e) }. Rend la fonction qui arrête l'écoute. */
+  function watchPost(postId, on) {
+    let alive = true;
+    const stop = F.onSnapshot(P(postId), s => {
+      if (!alive) return;
+      if (s.exists()) { const p = cleanPost(postId, s.data(), me()); if (p) on.post(p); }
+      else if (!s.metadata.fromCache) on.post(null);
+    }, e => { if (alive) on.error(e); });
+    return () => { alive = false; stop(); };
+  }
+
   /**
    * Suivre une discussion en direct : la publication et ses réponses, à chaque changement.
    * on : { post(p, ou null si elle a disparu), replies(liste, sûre), error(e) } ; « sûre » : la liste vient du serveur.
@@ -678,11 +689,7 @@ export function createSocial({ fs: F, db, uid, api = null }) {
   function watch(postId, on) {
     let alive = true;
     const wrong = e => { if (alive) on.error(e); };
-    const a = F.onSnapshot(P(postId), s => {
-      if (!alive) return;
-      if (s.exists()) { const p = cleanPost(postId, s.data(), me()); if (p) on.post(p); }
-      else if (!s.metadata.fromCache) on.post(null);
-    }, wrong);
+    const a = watchPost(postId, on);
     const b = F.onSnapshot(F.query(F.collection(db, 'posts', postId, 'comments'), F.limit(LIMITS.repliesPerPost + 50)), { includeMetadataChanges: true }, s => {
       if (!alive) return;
       const list = [];
@@ -984,7 +991,7 @@ export function createSocial({ fs: F, db, uid, api = null }) {
 
   return {
     probe, loadMine, state: myState, acceptCharter, saveBio,
-    feed, feedOf, getPost, publish, replies, lastReply, watch, reply, removeReply, removePost, react,
+    feed, feedOf, getPost, publish, replies, lastReply, watch, watchPost, reply, removeReply, removePost, react,
     sessions, watchSessions, rdvs, keepRdv, syncClock, saveOnline, saveQuiet, beat, online,
     watchHere, readHere, sayHere, leaveHere,
     acceptCam, watchCams, oldWord, camBox, tidyCam, farewellCam, cutCam, uncutCam, cutCams, camBarred,

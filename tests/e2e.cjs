@@ -12067,7 +12067,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.equal(await text('#promoTogether'), 'Écrire ensemble');
     await o.hall();
     await page.waitForFunction(() => /Aucun rendez-vous/.test(document.getElementById('hlBody').textContent));
-    assert.deepEqual(await page.$$eval('#hallModal .hl-t', els => els.map(e => e.textContent)), ['Le prochain rendez-vous', 'Écrire maintenant'], 'personne n\'écrit en ce moment : rien de plus à lire');
+    assert.deepEqual(await page.$$eval('#hallModal .hl-t', els => els.map(e => e.textContent)), ['Le prochain rendez-vous', 'Tout de suite'], 'personne n\'écrit en ce moment : rien de plus à lire');
     assert.deepEqual(await page.$$eval('#hallModal .df-chip', els => els.map(e => [e.textContent.replace(/\u00A0/g, ' '), e.getAttribute('aria-checked')].join(' '))), ['30 min false', '1 h true', '2 h false']);
     assert.equal(await page.locator('#hallModal .btn-primary').count(), 1, 'un seul bouton en couleur');
     assert.match(await text('#hallModal .hl-open'), /Qui ouvre le Journal pendant ce temps voit votre salon et peut vous rejoindre\. Votre temps compte dans tous les cas\.$/);
@@ -12110,11 +12110,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForSelector('#wr:not(.hidden) .wr-text');
     await wait('10:00');
     await tick(1500);
-    assert.match(await text(tel ? '#wrClock' : '#wrChrono'), /^Encore 1[45] min Le salon$/);
+    assert.match(await text(tel ? '#wrClock' : '#wrChrono'), /^Avec Marge Patiente · pause dans 1[45] min Le salon$/, 'qui est là, et le même compte à rebours que la salle');
+    await page.screenshot({ path: path.join(SHOTS, `64-salon-05-texte${tel ? '-tel' : ''}.png`) });
     await tab('promo');
-    assert.match(await text('#chronoPill'), /^Encore 1[45] min$/);
+    assert.match(await text('#chronoPill'), /^Pause dans 1[45] min$/);
     await tab('these');
-    assert.match(await text('#tdNextTxt'), /^Salon d'écriture : encore 1[45] min$/);
+    assert.match(await text('#tdNextTxt'), /^Salon d'écriture : pause dans 1[45] min$/);
     assert.equal(await page.isVisible('#chronoPill'), false);
     assert.equal(await page.isVisible('#tdPromo'), false, 'on y est déjà : pas une deuxième ligne pour le dire');
     await tab(tel ? 'agenda' : 'agenda');
@@ -12269,7 +12270,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.equal(await page.locator('#hallModal .btn-primary').count(), 1, 'le rendez-vous passe avant « Ouvrir un salon »');
     await page.click('#hallModal .hl-next >> text=Je viens');
     await page.waitForSelector('#hallModal >> text=Ajouter à l\'agenda');
-    assert.equal(await text('#hallModal .hl-next'), 'Le prochain rendez-vous Aujourd\'hui à 10 h 30, pendant 1 h. Vous y serez, avec Marge Patiente et Note de Bas, du lundi au vendredi. Ajouter à l\'agenda Inviter quelqu\'un Je ne viens plus');
+    assert.equal(await text('#hallModal .hl-next'), 'Le prochain rendez-vous Aujourd\'hui à 10 h 30, pendant 1 h. Vous y serez, avec Marge Patiente et Note de Bas, du lundi au vendredi. La salle ouvre à 10 h 20. Ajouter à l\'agenda Inviter quelqu\'un Je ne viens plus');
     assert.equal(await page.locator('#hallModal .btn-primary').count(), 0, 'on y vient : plus rien ne presse');
     assert.equal((await stored(page, `posts/${id}`)).r[uid], 'c');
     assert.deepEqual((await stored(page, `users/${uid}/social/main`)).rdv[id], { name: 'Marge Patiente', days: [1, 2, 3, 4, 5], time: 630, len: 60, zone: 'Europe/Paris' });
@@ -12339,18 +12340,24 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.match(page._dialogs.pop() || '', /Retirer ce rendez-vous \?/);
     await page.click('#hallModal .modal-x');
 
-    // 5. Un salon s'ouvre pendant que l'on est sur le tableau de bord : un message, un seul ; jamais pendant qu'on écrit
+    // 5. Un salon s'ouvre : sur le tableau de bord, sa ligne suffit ; ailleurs, un message, un seul, même en rechargeant la page ; jamais pendant qu'on écrit
     await tab('these');
     await clear();
     await wait('05:00');
-    const born = await page.evaluate(() => Date.now());
-    await o.other(`posts/${slId(born - 60000, 'salona3a')}`, { v: 1, uid: 'a3', name: SL.a3, kind: 'these', tag: 'seance', t: slCall('40 min'), at: { __ts: born - 60000 }, r: {}, nc: 0 });
+    const opens = async (who, r8) => { const at = await page.evaluate(() => Date.now()) - 60000; await o.other(`posts/${slId(at, r8)}`, { v: 1, uid: who, name: SL[who], kind: 'these', tag: 'seance', t: slCall('40 min'), at: { __ts: at }, r: {}, nc: 0 }); };
+    await opens('a3', 'salona3a');
     await wait('04:05');             // hors de la promo, une question toutes les quatre minutes suffit
-    await toastSeen(page, /Encre\sSèche ouvre un salon d'écriture, pour 40\smin\./);
+    await page.waitForFunction(() => /Encre\sSèche écrit/.test(document.getElementById('tdPromo').textContent));
     assert.match(await text('#tdPromo'), /^Encre Sèche écrit, encore 3[3-9] min\. Rejoindre$/);
+    assert.equal(await o.says(), '', 'la ligne le dit déjà : pas de message par-dessus');
+    await tab('agenda');
+    await opens('a2', 'salona2b');
+    await wait('04:05');
+    await toastSeen(page, /Note\sde\sBas ouvre un salon d'écriture, pour 40\smin\./);
     await clear();
     await tick(60000);
     assert.equal(await o.says(), '', 'dit une fois, pas deux');
+    await tab('these');
     await page.click('#tdPromoTxt');
     await page.waitForSelector('#talkModal.is-salon:not(.hidden)');
     assert.equal(await text('#tkRoom .df-acts'), 'Rejoindre', 'on regarde avant d\'entrer');
@@ -12388,7 +12395,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForFunction(() => /20\sh\s30/.test(document.getElementById('hlBody').textContent));
     assert.equal(await text('#hlTitle'), 'Salons d\'écriture');
     assert.equal(await text('#hallModal .modal-sub'), 'On écrit en même temps, sur le même chrono, chaque personne sur son texte. Sans micro.');
-    assert.deepEqual(await page.$$eval('#hallModal .hl-t', els => els.map(e => e.textContent)), ['En ce moment', 'Le prochain rendez-vous', 'Écrire maintenant']);
+    assert.deepEqual(await page.$$eval('#hallModal .hl-t', els => els.map(e => e.textContent)), ['En ce moment', 'Le prochain rendez-vous', 'Tout de suite']);
     assert.match(await text('#hallModal .hl-now'), /Note de Bas et Encre Sèche écrivent, encore 50 min\. Rejoindre$/);
     assert.equal(await text('#hallModal .hl-next'), 'Le prochain rendez-vous Ce soir à 20 h 30, pendant 1 h. Tenu par Marge Patiente. Note de Bas y vient aussi. Je viens Voir l\'autre rendez-vous');
     assert.deepEqual(await slBtns(page, '#hallModal'), ['Rejoindre *', 'Je viens', 'Ouvrir un salon']);
@@ -12529,7 +12536,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       ['J\'écris maintenant, jusqu\'à 21 h 30, chaque personne sur son texte, sans micro. Qui vient ?', `${BASE}?salon=${p.id}`]);
 
     // 2. L'objectif : un geste, facultatif ; ou le sien, en quelques mots. Une seule écriture dans la base
-    assert.equal(await text('.sl-aim'), 'Qu\'allez-vous écrire ? Une page Un paragraphe Relire Autre chose Facultatif, visible par les personnes du salon.');
+    assert.equal(await text('.sl-aim'), 'Qu\'allez-vous écrire ? Une page Un paragraphe Relire Autre chose Facultatif, la promo peut le voir.');
     assert.equal(await signs(), 0);
     await page.click('#tkDesk >> text=Autre chose');
     assert.deepEqual([await page.evaluate(() => document.activeElement.id), await page.getAttribute('#slOwn', 'maxlength')], ['slOwn', '140']);
@@ -13086,7 +13093,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.screenshot({ path: path.join(SHOTS, '64-salon-03-ce-soir-tel.png') });
     await page.click('#hallModal .modal-actions >> text=Proposer');
     await toastSeen(page, /Rendez-vous proposé\./);
-    assert.equal(await text('#hallModal .hl-next'), 'Le prochain rendez-vous Ce soir à 21 h, pendant 1 h. Votre rendez-vous. La promo le voit, et peut s\'y ajouter. Ajouter à l\'agenda Inviter quelqu\'un Retirer ce rendez-vous');
+    assert.equal(await text('#hallModal .hl-next'), 'Le prochain rendez-vous Ce soir à 21 h, pendant 1 h. Votre rendez-vous. La promo le voit, et peut s\'y ajouter. La salle ouvre à 20 h 50. Ajouter à l\'agenda Inviter quelqu\'un Retirer ce rendez-vous');
     await page.click('#hallModal >> text=Ajouter à l\'agenda');
     const google = new URL(await page.getAttribute('#hallModal a[href*="google"]', 'href')).searchParams;
     assert.deepEqual([google.get('dates'), google.get('recur')], ['20261216T210000/20261216T220000', null]);
@@ -13265,7 +13272,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       await a.page.click('#camModal [data-cam="appear"]:not(:disabled)');
       await a.sees('#camGrid', 'Vous');
       assert.deepEqual([await a.faces('#camGrid'), await a.cards()], [['Vous'], ['a1']]);
-      assert.equal(await a.text('#camLine'), 'Personne d\'autre n\'a allumé la sienne pour l\'instant. Couper Cacher mon image');
+      assert.equal(await a.text('#camLine'), 'Les autres vous voient. Qui le veut allume la sienne. Couper Cacher mon image');
 
       // 2. L'autre lit qui se montre, sans image ; elle allume la sienne : elles se voient toutes les deux
       await b.page.waitForFunction(() => /Marge Patiente a allumé sa caméra\./.test(document.getElementById('camLine').textContent));
@@ -13300,7 +13307,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       await b.page.click('#tkRoom >> text=Ouvrir mon texte');
       await b.page.waitForSelector('#wr:not(.hidden) .wr-text');
       // Une seule bande au téléphone : elle dit aussi le temps du salon, à la place de celle du chrono
-      assert.deepEqual([await b.text('#camDock'), await b.page.isVisible('#wrClock')], ['Caméra allumée · encore 1 min Couper', false]);
+      assert.deepEqual([await b.text('#camDock'), await b.page.isVisible('#wrClock')], ['Caméra allumée · pause dans 1 min Couper', false]);
       const under = async sel => {
         const [strip, box, top] = await b.page.evaluate(q => { const d = document.getElementById('camDock'), r = d.getBoundingClientRect(); return [[r.top, r.bottom], document.querySelector(q).getBoundingClientRect().top, d.contains(document.elementFromPoint(350, (r.top + r.bottom) / 2))]; }, sel);
         assert.ok(strip[0] === 0 && strip[1] <= box && top, `${sel} commence sous le bandeau, et rien ne le couvre`);
@@ -13373,20 +13380,17 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
         await o.ctx.close();
       }
 
-      // 2. Un premier message trop récent : on le dit, sans demander la caméra
+      // 2. Un premier message trop récent : la ligne le dit d'elle-même, sans bouton qui se refuserait ensuite, et sans demander la caméra
       const young = { ...base, ...slPost('a1', Date.now() - 2 * 3600000, 'recent11', 'Bonjour à tout le monde.', {}, { tag: 'astuce' }) };
       delete young[Object.keys(young).find(k => k.endsWith('ancienn0'))];
       const y = await vuOpen(eyes, 'a1', { world: young, tel: true });
       await y.feed(); await y.join();
-      // Téléphone couché : la fenêtre défile, et le champ ne couvre plus le bouton
-      await y.page.waitForSelector('#camLine button');
-      await y.page.setViewportSize({ width: 844, height: 390 });
-      await y.page.mouse.move(420, 100);
-      await y.page.mouse.wheel(0, 400);
-      await y.page.waitForFunction(() => { const b = document.querySelector('#camLine button'), r = b.getBoundingClientRect(); return document.elementFromPoint((r.left + r.right) / 2, r.bottom - 3) === b; });
-      await y.page.click('#camLine >> text=Allumer ma caméra');
       await y.page.waitForFunction(() => /vingt-quatre heures après votre premier message/.test(document.getElementById('camLine').textContent));
       assert.equal(await line(y), 'Se voir travailler La caméra s\'ouvre vingt-quatre heures après votre premier message dans la promo.');
+      const reads = () => y.page.evaluate(() => (window.__fbStore.reads || []).length);
+      const before = await reads();
+      await y.page.waitForTimeout(2500);
+      assert.ok(await reads() - before < 4, 'cherché une fois, pas à chaque seconde');
       assert.deepEqual([await y.page.evaluate(() => window.__vu.asked), y.page._errors], [[], []]);
       await y.ctx.close();
 
@@ -13402,6 +13406,13 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       assert.deepEqual([await o.page.locator('#camLine [data-cam="light"]').count(), await o.faces('#camGrid')], [0, []]);
       await all(Object.fromEntries(six.slice(2).map(u => [`${room}/cams/${u}`, null])));
       await o.page.waitForSelector('#camLine >> text=Allumer ma caméra');
+      // Téléphone couché : la fenêtre défile, et le champ ne couvre plus le bouton
+      const size = o.page.viewportSize();
+      await o.page.setViewportSize({ width: 844, height: 390 });
+      await o.page.mouse.move(420, 100);
+      await o.page.mouse.wheel(0, 400);
+      await o.page.waitForFunction(() => { const b = document.querySelector('#camLine [data-cam="light"]'), r = b.getBoundingClientRect(); return document.elementFromPoint((r.left + r.right) / 2, r.bottom - 3) === b; });
+      await o.page.setViewportSize(size);
       assert.match(await line(o), /^Plan Bis et Marge Large se voient travailler\. Facultatif/);
 
       // La modération a coupé la mienne dans ce salon : on le dit avant de rien demander, et l'on peut réessayer si elle revient dessus
@@ -13505,7 +13516,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await n.page.fill('#authPassword', 'secret-long');
     await n.page.click('#authSubmitBtn');
     await n.page.waitForSelector('.ob-work-btn');
-    assert.equal(await n.page.textContent('.ob-lead'), 'Une question, et le salon d\'écriture s\'ouvre.');
+    assert.equal(await n.page.textContent('.ob-lead'), 'Une question, et votre invitation s\'ouvre.');
     await n.page.click('.ob-work-btn >> text=Un mémoire');
     await n.page.waitForSelector('#talkModal.is-salon:not(.hidden)');
     await n.page.click('#tkRoom >> text=Rejoindre');
@@ -14851,7 +14862,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.click('#methodsModal .modal-actions button');
     await help();
     await ask('Peut-on écrire à plusieurs', 'Voir les salons');
-    await page.waitForSelector('#hallModal:not(.hidden) >> text=Écrire maintenant');
+    await page.waitForSelector('#hallModal:not(.hidden) >> text=Tout de suite');
     await page.keyboard.press('Escape');
     await page.waitForSelector('#hallModal', { state: 'hidden' });
     await help();

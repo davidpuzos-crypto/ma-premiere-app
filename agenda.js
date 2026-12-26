@@ -542,7 +542,10 @@ export function createAgenda(ctx) {
     const today = todayKey();
     const nx = nextSession(s, new Date(), ctx.won(today) || !!s.chrono);      // le chrono tourne : la séance du jour est commencée
     const bits = [];
-    if (nx) bits.push(`Prochaine séance ${sayWhen(nx.day)} à ${fmtHour(nx.time)}.`);
+    // Un rendez-vous d'écriture compte autant qu'une séance : le premier des deux
+    const at = x => x.day + x.time;
+    const next = ctx.meets(today, addDays(today, 13)).sort((a, b) => (at(a) < at(b) ? -1 : 1)).reduce((a, b) => (a && at(a) <= at(b) ? a : b), nx);
+    if (next) bits.push(`Prochaine séance ${sayWhen(next.day)} à ${fmtHour(next.time)}.`);
     if (s.deadline && s.deadline >= today) {
       const n = diffDays(today, s.deadline);
       bits.push(s.deadlineMonth ? `${w.dl.aimed} en ${frDate(s.deadline, { month: 'long', year: 'numeric' })}.`
