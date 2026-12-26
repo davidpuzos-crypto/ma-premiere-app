@@ -351,6 +351,16 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.equal(seen(s => { s.chapters.pop(); }), 'Depuis samedi : le plan a changé.');
   assert.equal(seen(s => { s.deadline = '2027-02-01'; s.link = 'https://exemple.fr/doc'; G.give(s.chapters, 'b', 'who', ['lea']); plus(s, 'c', 2); }),
     'Depuis samedi : on rend le 1er février. « Enquête » est à votre nom. Votre document commun s\'ouvre maintenant d\'un geste.', 'trois choses au plus, ce qui me concerne d\'abord');
+  assert.equal(seen(s => { s.deadlineMonth = false; }, { from: { ...plan(), deadline: '2027-02-28', deadlineMonth: true } }), 'Depuis samedi : on rend le 28 février.', 'on ne connaissait que le mois, voici le jour');
+  assert.equal(seen(s => { for (const id of ['d', 'e', 'f', 'g']) s.chapters.push(part(id, `Partie ${id}`, 1, 0, by('lea'))); }), 'Depuis samedi : 4 parties sont à votre nom. 4 parties de plus dans le plan.', 'au-delà de trois titres, un nombre : cela tient en une ligne');
+  // La ligne reste là toute la journée, et l'écran change sous elle
+  const news = [{ k: 'deadline', d: '2027-02-01' }, { k: 'taken', id: 'b', title: 'Enquête', who: ['parti'] }, { k: 'taken', id: 'c', title: 'Bilan', who: ['parti', 'ines'] }, { k: 'in', who: ['parti'] }];
+  const later = more => flat(G.sayNews(news, '2026-12-26', { ...plan(), ...more }, T));
+  assert.equal(later({}), 'Depuis samedi : on rend le 18 janvier. Inès prend « Bilan ».', 'la date est celle de l\'écran ; un prénom effacé depuis ne se dit plus');
+  assert.equal(later({ deadline: null }), 'Depuis samedi : il n\'y a plus de date de rendu. Inès prend « Bilan ».', 'la date a été retirée depuis');
+  assert.equal(later({ deadline: '2026-12-27' }), 'Depuis samedi : Inès prend « Bilan ».', 'une date passée ne s\'annonce pas');
+  assert.equal(seen(s => { G.give(s.chapters, 'a', 'due', '2026-12-27'); }), '', 'ni celle d\'une partie');
+  assert.equal(flat(G.sayNews(news.slice(3), '2026-12-26', plan(), T)), '', 'plus rien à dire : la ligne s\'en va');
   assert.deepEqual(['', T, '2026-12-27', '2026-12-22', '2026-12-21', '2025-11-30'].map(since => seen(s => { s.chapters.pop(); }, { since }).split(' :')[0]),
     ['Du nouveau', 'Du nouveau', 'Depuis hier', 'Depuis mardi', 'Depuis le 21 décembre', 'Depuis le 30 novembre 2025']);
 }

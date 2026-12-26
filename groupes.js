@@ -998,19 +998,22 @@ export function sayGuess(fc, today) {
 }
 /** Ce qui a changé sans moi, en une ligne : « Depuis mardi : 3 pages de plus sur « Contexte ». « Méthode », c'est écrit. » news : newsOf ; since : le jour de ma dernière visite. */
 export function sayNews(news, since, state, today) {
+  // La ligne reste là pendant que le reste change : un prénom effacé depuis, ou une date passée, ne s'y dit plus
+  const who = (x, one, many) => { const l = x.who.map(u => nameOf(state.group.m, u)).filter(Boolean); return l.length ? `${sayNames(l)} ${l.length > 1 ? many : one}` : ''; };
   const say = {
-    deadline: x => (x.d ? `on rend ${dueOn(state, today)}` : 'il n\'y a plus de date de rendu'),
+    deadline: () => (!state.deadline ? 'il n\'y a plus de date de rendu' : state.deadline >= today ? `on rend ${dueOn(state, today)}` : ''),
     doc: () => 'votre document commun est relié, les pages s\'y comptent toutes seules',
     link: () => 'votre document commun s\'ouvre maintenant d\'un geste',
-    due: x => `${quote(x.title)} est à finir pour le ${nearly(x.d, today)}`,
+    due: x => (x.d >= today ? `${quote(x.title)} est à finir pour le ${nearly(x.d, today)}` : ''),
     done: x => `${quote(x.title)}, c'est écrit`,
-    taken: x => `${sayNames(x.who.map(u => nameOf(state.group.m, u)))} ${x.who.length > 1 ? 'prennent' : 'prend'} ${quote(x.title)}`,
-    in: x => `${sayNames(x.who.map(u => nameOf(state.group.m, u)))} ${x.who.length > 1 ? 'sont' : 'est'} dans le groupe`,
+    taken: x => { const w = who(x, 'prend', 'prennent'); return w && `${w} ${quote(x.title)}`; },
+    in: x => { const w = who(x, 'est', 'sont'); return w && `${w} dans le groupe`; },
     pages: x => `${sayPages(x.n)} de plus${x.parts.length === 1 ? ` sur ${quote(x.parts[0].title)}` : ''}`,
     plan: x => (x.added && !x.gone ? `${few(x.added, 'partie')} de plus dans le plan` : 'le plan a changé'),
   };
   const own = news.filter(x => x.k === 'mine');
-  const list = [...news.filter(x => x.k === 'deadline').map(say.deadline), ...(own.length ? [`${listed(own.map(x => x.title))} ${own.length > 1 ? 'sont' : 'est'} à votre nom`] : []), ...news.filter(x => say[x.k] && x.k !== 'deadline').map(x => say[x.k](x))];
+  const mine = !own.length ? '' : `${own.length > 3 ? few(own.length, 'partie') : listed(own.map(x => x.title))} ${own.length > 1 ? 'sont' : 'est'} à votre nom`;
+  const list = [...news.filter(x => x.k === 'deadline').map(say.deadline), mine, ...news.filter(x => say[x.k] && x.k !== 'deadline').map(x => say[x.k](x))].filter(Boolean);
   if (!list.length) return '';
   const n = since ? diffDays(since, today) : 0;
   const from = n === 1 ? 'Depuis hier' : n > 1 && n < 7 ? `Depuis ${frDate(since, { weekday: 'long' })}` : n >= 7 ? `Depuis le ${nearly(since, today)}` : 'Du nouveau';
@@ -1250,7 +1253,7 @@ export function needsEye(card, today) {
 export function newsOf(was, now, me, today, seats = [{}, {}]) {
   const out = [];
   if (!was) return out;
-  if (was.deadline !== now.deadline) out.push({ k: 'deadline', d: now.deadline });
+  if (was.deadline !== now.deadline || was.deadlineMonth !== now.deadlineMonth) out.push({ k: 'deadline', d: now.deadline });
   if (!some(was.docFiles) && some(now.docFiles)) out.push({ k: 'doc' });
   else if (now.link && now.link !== was.link) out.push({ k: 'link' });
   const [a, b] = [was, now].map(x => new Map(leaves(chaptersOf(x.p)).map(l => [l.id, l])));
