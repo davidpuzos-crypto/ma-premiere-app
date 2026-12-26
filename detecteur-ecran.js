@@ -23,7 +23,7 @@ const IDLE = 3 * 60000;          // sans rien à lire, il rend sa mémoire
 const MOST = 2500;               // notes gardées : un livre et ses reprises
 const EVEN = 0.3;                // l'écart des longueurs de phrase, rapporté à leur moyenne : en dessous, elles se ressemblent toutes (3 passages d'IA sur 10 ou plus, 1 à 2 sur 10 chez les personnes)
 /** Pour 100 passages d'IA, et pour 1 000 passages écrits par des personnes : signalés « fort », puis « un peu ». */
-export const WORTH = { ai: [78, 13], people: [5, 14] };
+export const WORTH = { ai: [60, 15], people: [5, 14] };
 
 const mo = n => Math.round(n / 1e6);
 const plural = (n, one, more = `${one}s`) => `${n.toLocaleString('fr-FR')} ${n > 1 ? more : one}`;
@@ -204,7 +204,7 @@ export function createDetector(env) {
   function verdict(t) {
     const say1 = (n, l) => `${plural(n, 'passage')} sur ${t.all.toLocaleString('fr-FR')} ${n > 1 ? 'ressemblent' : 'ressemble'} ${WORDS[l]} à un texte d'IA`;
     if (t.fort) return `${say1(t.fort, 'fort')}${t.relire ? `, et ${t.relire} un peu` : ''}`;
-    return t.relire ? say1(t.relire, 'relire') : 'Rien ici ne ressemble à un texte d\'IA';
+    return t.relire ? say1(t.relire, 'relire') : 'Rien de repéré ici';
   }
   /** Ce qui l'empêche encore de lire : il arrive, il n'a pas pu s'ouvrir, ou il n'est pas là. */
   function before(back) {
@@ -247,7 +247,7 @@ export function createDetector(env) {
       const seen = passages(blocks).reduce((sum, p) => sum + p.words, 0);
       return {
         back, title: t.read ? verdict(t) : 'Ce texte n\'est pas encore lu',
-        html: `${ribbon(blocks)}<p>${say(!t.read ? '' : !n ? 'Ce n\'est pas une preuve : un texte d\'IA bien retravaillé lui échappe.' : t.fort === 1 && !t.relire && t.all > 7 ? 'Un seul passage : ce peut être une erreur. Relisez-le.' : 'Ce n\'est pas une preuve. Si ces passages sont de vous, vos versions montrent comment ils se sont écrits.')}</p>
+        html: `${ribbon(blocks)}<p>${say(!t.read ? '' : !n ? 'Ce n\'est pas une preuve : un texte d\'IA retouché lui échappe souvent.' : t.fort === 1 && !t.relire && t.all > 7 ? 'Un seul passage : ce peut être une erreur. Relisez-le.' : 'Ce n\'est pas une preuve. Si ces passages sont de vous, vos versions montrent comment ils se sont écrits.')}</p>
           ${there.length ? `<p class="wr-rd-j">${there.map(x => `<button type="button" class="linklike" data-rd="aiother" data-id="${env.esc(x.id)}">${say(`« ${x.title.length > 40 ? `${x.title.slice(0, 39).trimEnd()}…` : x.title} » : ${plural(x.t.fort + x.t.relire, 'passage')}`)}</button>`).join('')}</p>` : whole && !left ? `<p>${say('Rien à signaler dans vos autres textes.')}</p>` : ''}${watch()}`,
         acts: (n ? button('aisee', n > 1 ? 'Les voir un par un' : 'Le voir', true) : '') + (left ? button('airun', t.read ? 'Continuer' : 'Lire', !n) : !whole && env.rest().length ? button('aiall', 'Lire tout le travail') : '') + other + button('aiworth', 'Ce qu\'il vaut'),
         foot: seen < words * 0.9 ? `${seen.toLocaleString('fr-FR')} mots lus sur ${words.toLocaleString('fr-FR')} : il passe les citations, et ce qui fait moins de ${SHORTEST} mots.` : '',
@@ -272,10 +272,10 @@ export function createDetector(env) {
     aiworth: () => ({
       back: 'Détecteur d\'IA', title: 'Ce qu\'il vaut',
       html: `<dl class="wr-rd-w">
-        <div><dt>${say('Écrit par une IA')}</dt><dd>${say(`Sur 100 passages de 2025 et 2026, il en signale ${WORTH.ai[0]} comme « fort », et ${WORTH.ai[1]} comme « un peu ».`)}</dd></div>
+        <div><dt>${say('Écrit par une IA')}</dt><dd>${say(`Sur 100 passages de 2025 et 2026, il en signale ${WORTH.ai[0]} comme « fort », et ${WORTH.ai[1]} comme « un peu ». Les autres lui échappent.`)}</dd></div>
         <div><dt>${say('Écrit par une personne')}</dt><dd>${say(`Sur 1 000 passages de mémoires, de thèses et d'articles, il en signale ${WORTH.people[0]} comme « fort » à tort, et ${WORTH.people[1]} comme « un peu ». Davantage dans les résumés.`)}</dd></div>
         <div><dt>${say('Comment il lit')}</dt><dd>${say('Par passages de 150 à 400 mots, des paragraphes entiers. Dans un passage signalé, un paragraphe peut être de vous.')}</dd></div>
-        <div><dt>${say('Ce qui lui échappe')}</dt><dd>${say('Un texte d\'IA retravaillé pour ne pas en avoir l\'air. Et, le plus souvent, votre texte quand une IA l\'a seulement corrigé ou reformulé.')}</dd></div>
+        <div><dt>${say('Ce qui lui échappe')}</dt><dd>${say('Un texte d\'IA un peu retouché, au moins une fois sur deux ; bien retravaillé, presque toujours. Et, le plus souvent, votre texte quand une IA l\'a seulement corrigé ou reformulé.')}</dd></div>
         <div><dt>${say('Les autres détecteurs')}</dt><dd>${say('Celui de votre établissement peut dire autre chose. Aucun ne prouve qui a écrit.')}</dd></div></dl>`,
       acts: button('versions', 'Mes versions, comme preuve') + (kept && !job ? button('aidrop', `Le retirer de cet appareil (${mo(DETECTOR_SIZE)} Mo)`) : ''),
     }),

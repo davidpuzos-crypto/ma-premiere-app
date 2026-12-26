@@ -542,10 +542,201 @@
  "a_dire": [
   "Sur 1 000 passages universitaires écrits par des personnes, 5 sont signalés « fort » à tort, et 19 « fort » ou « à relire » (2394 passages de 613 documents).",
   "Sur 100 passages écrits par une IA de 2025 ou 2026, 78 sont signalés « fort », et 91 « fort » ou « à relire » (358 passages de 272 textes).",
+  "Cela dépend du texte : sur 400 autres réponses d’IA de tous genres (conversations, lettres, récits, reprises), 52 sur 100 seulement sont signalées « fort », et 69 « fort » ou « à relire ».",
   "Un mémoire de 100 pages écrit sans IA : en moyenne 0,11 passage « fort » à tort et 0,63 « à relire », sur 80. Plusieurs passages « fort » dans un même texte ne sont donc pas un hasard ordinaire, mais ne prouvent rien à eux seuls.",
   "Une IA à qui l’on demande d’écrire comme une personne passe inaperçue : 0 sur 20 textes repérés. Un texte de la personne reformulé par une IA : 10 sur 30.",
   "Les résumés de mémoire ou de thèse sont plus exposés aux fausses alertes : 1,7 % « fort », 4,6 % en comptant « à relire » (523 résumés).",
   "Étudiants dont le français n’est pas la langue maternelle : 0 sur 167 copies signalées « fort », 3 sur 167 en comptant « à relire ».",
-  "Moins de 150 mots : on ne juge pas."
- ]
+  "Moins de 150 mots : on ne juge pas.",
+  "Un second échantillon, arrivé après le réglage, confirme les fausses alertes : sur les deux, 7 passages de mémoire, de thèse ou d’article sur 2754 sont signalés « fort » à tort, et 35 en comptant « à relire »."
+ ],
+ "second_echantillon": {
+  "comment": "Ajouté le 26 décembre au soir. Mêmes seuils et même modèle, sur d’autres textes, arrivés après le réglage des seuils : mémoires, thèses et articles de HAL ; résumés de theses.fr (soutenances jusqu’en 2021) ; encyclopédie, pages web de 2019 et 2020, livres du domaine public, textes personnels simples ; réponses d’IA de 2024 à 2026 (compar:IA), tous genres. Aucun de ces textes n’est dans la première mesure.",
+  "corps_des_textes": {
+   "fort": {
+    "signales": 3,
+    "passages": 883,
+    "documents": 78,
+    "documents_touches": 3,
+    "taux": 0.0034,
+    "intervalle": [
+     0.0,
+     0.0099
+    ]
+   },
+   "relire": {
+    "signales": 13,
+    "passages": 883,
+    "documents": 78,
+    "documents_touches": 10,
+    "taux": 0.0147,
+    "intervalle": [
+     0.0066,
+     0.0254
+    ]
+   }
+  },
+  "resumes_de_theses": {
+   "fort": {
+    "signales": 4,
+    "passages": 500,
+    "documents": 442,
+    "documents_touches": 4,
+    "taux": 0.008,
+    "intervalle": [
+     0.002,
+     0.0204
+    ]
+   },
+   "relire": {
+    "signales": 31,
+    "passages": 500,
+    "documents": 442,
+    "documents_touches": 31,
+    "taux": 0.062,
+    "intervalle": [
+     0.0416,
+     0.0869
+    ]
+   }
+  },
+  "autres_textes_humains": {
+   "encyclopedie": {
+    "fort": {
+     "signales": 0,
+     "passages": 300,
+     "documents": 300,
+     "taux": 0.0,
+     "intervalle": [
+      0.0,
+      0.0122
+     ]
+    },
+    "relire": {
+     "signales": 2,
+     "passages": 300,
+     "documents": 300,
+     "taux": 0.0067,
+     "intervalle": [
+      0.0008,
+      0.0239
+     ]
+    }
+   },
+   "pages_web": {
+    "fort": {
+     "signales": 1,
+     "passages": 150,
+     "documents": 124,
+     "taux": 0.0067,
+     "intervalle": [
+      0.0002,
+      0.0366
+     ]
+    },
+    "relire": {
+     "signales": 4,
+     "passages": 150,
+     "documents": 124,
+     "taux": 0.0267,
+     "intervalle": [
+      0.0073,
+      0.0669
+     ]
+    }
+   },
+   "livres": {
+    "fort": {
+     "signales": 1,
+     "passages": 40,
+     "documents": 40,
+     "taux": 0.025,
+     "intervalle": [
+      0.0006,
+      0.1316
+     ]
+    },
+    "relire": {
+     "signales": 3,
+     "passages": 40,
+     "documents": 40,
+     "taux": 0.075,
+     "intervalle": [
+      0.0157,
+      0.2039
+     ]
+    }
+   },
+   "textes_personnels_simples": {
+    "fort": {
+     "signales": 2,
+     "passages": 417,
+     "documents": 174,
+     "taux": 0.0048,
+     "intervalle": [
+      0.0006,
+      0.0172
+     ]
+    },
+    "relire": {
+     "signales": 9,
+     "passages": 417,
+     "documents": 174,
+     "taux": 0.0216,
+     "intervalle": [
+      0.0099,
+      0.0406
+     ]
+    }
+   }
+  },
+  "ia_2024_2026_tous_genres": {
+   "fort": {
+    "signales": 207,
+    "passages": 400,
+    "documents": 400,
+    "taux": 0.5175,
+    "intervalle": [
+     0.4673,
+     0.5674
+    ]
+   },
+   "relire": {
+    "signales": 277,
+    "passages": 400,
+    "documents": 400,
+    "taux": 0.6925,
+    "intervalle": [
+     0.6447,
+     0.7374
+    ]
+   }
+  },
+  "les_deux_echantillons": {
+   "corps_des_textes": {
+    "fort": {
+     "signales": 7,
+     "passages": 2754,
+     "taux": 0.0025
+    },
+    "relire": {
+     "signales": 35,
+     "passages": 2754,
+     "taux": 0.0127
+    }
+   },
+   "resumes": {
+    "fort": {
+     "signales": 13,
+     "passages": 1023,
+     "taux": 0.0127
+    },
+    "relire": {
+     "signales": 55,
+     "passages": 1023,
+     "taux": 0.0538
+    }
+   }
+  }
+ }
 }
