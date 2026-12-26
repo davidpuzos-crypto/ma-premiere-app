@@ -67,6 +67,15 @@ export function blocksOf(doc, title = '') {
   return out;
 }
 
+/** Un document qui n'est pas dans l'éditeur, [{ text, kind, level }], dans la même forme : ses bibliographies ne se relisent pas non plus. */
+export function blocksFrom(items) {
+  let skip = 0;
+  return items.map(({ text, kind, level = 1 }) => {
+    if (kind === 'h' && (!skip || level <= skip)) skip = LISTS.test(normalizeTitle(text)) ? level : 0;
+    return { pos: -1, text, kind: kind !== 'h' && skip ? '' : kind, open: false };
+  });
+}
+
 /* ------------------------------------------------------------
    UN PARAGRAPHE
 ------------------------------------------------------------ */

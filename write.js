@@ -13,7 +13,7 @@
      citer.js      la fenêtre « Citer une source », chargée quand on l'ouvre
      paste.js      ce qui est collé depuis un autre logiciel
      passages.js   ce que devient un texte quand le plan change
-     relire.js     la barre « Relecture » (relecture.js, relecture-fr.js, emprunts.js), chargée quand on s'en sert
+     relire.js     la barre « Relecture » (relecture.js, relecture-fr.js, emprunts.js, plagiat.js), chargée quand on s'en sert
      trace.js      la feuille « Comment ce texte s'est écrit », chargée quand on la demande
 
    Le suivi : quand la personne l'a choisi, les pages du plan et le journal du jour viennent de ce qui est
@@ -1114,8 +1114,8 @@ export function createWriter(host) {
         reader = m.createReader({
           uid: host.uid, $, esc, icon, toast, act: (...a) => act(...a), view: () => view, locked: () => !!locked, kind: () => host.kind(),
           here: () => (cur && view && place === 'text' ? { id: cur.id, title: cur.title } : null),
-          others: async () => { const all = await texts.all(); return host.chapters().filter(c => c.id !== cur.id && filled(all.get(c.id))).map(c => ({ title: c.title, doc: toNode(P.withPlanTitles(all.get(c.id).doc, subsOf(c))) })); },
-          frame, slideBy, hand, putCursor, ready,
+          others: async () => { const all = await texts.all(); return host.chapters().filter(c => c.id !== cur.id && filled(all.get(c.id))).map(c => ({ id: c.id, title: c.title, doc: toNode(P.withPlanTitles(all.get(c.id).doc, subsOf(c))) })); },
+          go: id => openChapter(id), frame, slideBy, hand, putCursor, ready,
         });
         view.updateState(view.state.reconfigure({ plugins: [...view.state.plugins, reader.plugin] }));
         return reader;
@@ -1127,7 +1127,7 @@ export function createWriter(host) {
   /** « Signaler pendant que j'écris » est coché sur cet appareil : elle arrive avec le texte. */
   function heedReader() {
     let on = false;
-    try { on = localStorage.getItem(`jdb_read_live_${host.uid}`) === '1'; } catch { /* stockage bloqué */ }
+    try { on = localStorage.getItem(`jdb_read_live_${host.uid}`) === '1' || !!localStorage.getItem(`jdb_read_ai_${host.uid}`); } catch { /* stockage bloqué */ }
     if (on && !reader) loadReader().catch(e => console.warn('Relecture :', e));
   }
 
@@ -1713,11 +1713,27 @@ export function createWriter(host) {
     await creditSince(rec, measureOf(rec));
     await texts.patch(id, { tr: rec.at });
   });
+  /**
+   * Les pages de ce texte au plan, tant que la place est à moi : le plan du groupe d'abord, puis elles, puis on attend qu'elles y soient. Compter
+   * d'après un plan qui n'a pas répondu ajouterait nos pages à celles de la personne d'avant. Faux : le groupe tarde trop, ce sera pour plus tard.
+   */
+  async function carryPages(id) {
+    const end = Date.now() + 45000;
+    for (let first = true; !ac.signal.aborted && host.online() && Date.now() < end; first = false) {
+      if (!first) await new Promise(done => setTimeout(done, 1200));
+      if (await host.fresh() !== true) continue;
+      const rec = await texts.load(id);
+      if (ac.signal.aborted || !rec || !tracked(id)) return true;
+      applyPlan({ id }, measureOf(rec), true);
+      if (await host.settled()) return true;
+    }
+    return false;
+  }
   /** Un texte écrit ici sans réseau, ou pendant que quelqu'un d'autre y était, part vers le groupe ; ses pages suivent une fois qu'il est arrivé. */
   const deliver = id => (parting = parting.then(() => deliverOne(id)).catch(e => { console.warn('Écrire : envoi au groupe', e); return 'failed'; }));
   async function deliverOne(id) {
     const rec = await texts.load(id);
-    if (!rec || !rec.dirty) { waiting.delete(id); return 'clean'; }
+    if (!rec || !(rec.dirty || rec.owe)) { waiting.delete(id); return 'clean'; }
     await jot(id);
     // La place, le temps que le texte puis ses pages arrivent : deux personnes de retour au même instant passent l'une après l'autre, et la seconde compte d'après la première
     await pens.ready();
@@ -1728,11 +1744,13 @@ export function createWriter(host) {
     }
     let said = 'failed';
     try {
-      said = await texts.push(id);
+      // owe : ses pages ne sont pas encore au plan. On s'en souvient, même l'onglet fermé entre les deux : au retour, le texte se remesure
+      if (!rec.owe && tracked(id)) await texts.patch(id, { owe: true });
+      if (rec.dirty) said = await texts.push(id);
+      else { const r = await texts.refresh(id, 6000); said = r && r.kind !== 'blocked' ? 'saved' : 'failed'; }
       if (said === 'held') waiting.add(id); else if (said === 'saved') waiting.delete(id);
       const now = await texts.load(id);
       if (said !== 'saved' || !now || ac.signal.aborted) return said;
-      if (tracked(id)) { await host.fresh(); if (!ac.signal.aborted) { applyPlan({ id }, measureOf(now), true); host.saveConf(); } }
       if (cur && cur.id === id && !claiming) { await follow(now); banner(); paint(); }
       return said;
     } finally {
@@ -1750,10 +1768,13 @@ export function createWriter(host) {
   /** Rendre la place, une fois le texte et ses pages arrivés. Sinon elle se libérera d'elle-même, six minutes après mon dernier signe. */
   async function letGo(id) {
     const said = await texts.push(id);
-    await host.settled();                                    // les pages avant la place : qui la prend ensuite les recompte
+    const gone = /^(saved|clean|none)$/.test(said);
+    // Les pages avant la place : qui la prend ensuite compte d'après elles
+    const there = gone && pens.mine(id) && tracked(id) ? await carryPages(id) : await host.settled();
+    if (gone && there) await texts.patch(id, r => (r && r.owe ? { owe: null } : null)); else if (gone && tracked(id)) waiting.add(id);
     if (cur && cur.id === id && (grip || claiming)) return;  // on y écrit de nouveau
     const rec = await texts.load(id);
-    if (/^(saved|clean|none)$/.test(said)) await pens.drop(id, { rev: rec ? rec.have || 0 : 0, w: rec ? rec.w : 0 });
+    if (gone) await pens.drop(id, { rev: rec ? rec.have || 0 : 0, w: rec ? rec.w : 0 });
   }
   /** Ce qui se termine en arrière-plan : la déconnexion l'attend un moment (sent). */
   const underway = run => { const p = run.catch(e => console.warn('Écrire : la place', e)).finally(() => sending.delete(p)); sending.add(p); return p; };
@@ -1961,7 +1982,7 @@ export function createWriter(host) {
     setLocked(crew && !grip ? lockOf(ch.id) : '');
     ready();
     if (!crew) agree(ch, rec);
-    else if (rec && rec.dirty) deliver(ch.id);              // écrit ici sans réseau, et pas encore parti
+    else if (rec && (rec.dirty || rec.owe)) deliver(ch.id);  // écrit ici sans réseau, et pas encore parti ; ou ses pages pas encore au plan
     if (rec && !crew) {
       await queue(async () => ensureBase(await texts.load(ch.id)));
       if (!cur || cur.id !== ch.id) return;
@@ -1988,7 +2009,7 @@ export function createWriter(host) {
   async function catchUp() {
     if (crew) {
       if (grip === 'off' && !shown) grip = '';
-      for (const rec of (await texts.all()).values()) if (rec.dirty && !(cur && cur.id === rec.ch && (grip || claiming))) deliver(rec.ch);
+      for (const rec of (await texts.all()).values()) if ((rec.dirty || rec.owe) && !(cur && cur.id === rec.ch && (grip || claiming))) deliver(rec.ch);
       return;
     }
     for (const rec of (await texts.all()).values()) if (chapterOf(rec.ch) && !(cur && cur.id === rec.ch) && behind(rec)) await alone([rec.ch], () => tally(rec));
@@ -3579,7 +3600,7 @@ export function createWriter(host) {
       if (findOpen) { const sel = view.state.doc.textBetween(view.state.selection.from, view.state.selection.to, ' '); if (sel && sel.length < 80) $('wrFindQ').value = sel; applyFind(); $('wrFindQ').focus(); $('wrFindQ').select(); }
       else { $('wrFindQ').value = ''; applyFind(); leaveFind(quiet); }
     },
-    relire: what => {                                              // what : 'style', depuis le nombre affiché pendant que l'on écrit
+    relire: what => {                                              // what : 'style' ou 'web', depuis les nombres affichés près du compteur
       if (findOpen) act('find', false, true);
       if (looking()) flip(true);
       return loadReader().then(r => r && r.open(what)).catch(e => { console.warn('Relecture :', e); toast('La relecture n\'a pas pu s\'ouvrir. Vérifiez votre connexion, puis réessayez.', 'warn'); });

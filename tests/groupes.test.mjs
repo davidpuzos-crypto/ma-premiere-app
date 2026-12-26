@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import * as G from '../groupes.js';
 import * as Plan from '../plan.js';
-import { proofDays, diffDays, addDays, sayDate } from '../core.js';
+import { proofDays, diffDays, addDays, sayDate, aimPassed } from '../core.js';
 
 const T = '2026-12-28';
 const clone = x => JSON.parse(JSON.stringify(x));
@@ -406,6 +406,10 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   const jobs = project([ch('a', 'Un', 6), ch('b', 'Deux', 6), ch('c', 'Trois', 3)]);
   jobs.group.t = { t1: { n: 'Bibliographie', o: 1 }, t2: { n: 'Mise en page', o: 2 }, t3: { n: 'Dépôt', o: 3, who: { lea: true } }, t4: { n: 'Sommaire', o: 4, ok: T } };
   assert.deepEqual(G.split(jobs).t, { t1: ['ines'], t2: ['ines'] });
+  // Qui a déjà écrit sa part n'en reçoit pas une seconde
+  const ahead = project([ch('a', 'Un', 8, 8), ch('b', 'Deux', 8), ch('c', 'Trois', 4), ch('d', 'Quatre', 4)]);
+  G.give(ahead.chapters, 'a', 'who', ['lea']);
+  assert.deepEqual(G.split(ahead).p, { b: ['hugo'], c: ['ines'], d: ['ines'] });
   // Des plans et des groupes tirés au sort : tout est pris, personne sans rien, personne deux fois sur la même partie
   let seed = 7;
   const rnd = n => { seed = seed * 48271 % 2147483647; return seed % n; };
@@ -428,6 +432,21 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   assert.equal(proofDays({ ...at(21), group: null }, T), 4, 'seul, rien ne change');
   assert.deepEqual([G.endOf({ ...at(21), marginDays: 3 }, T), G.endOf({ ...at(21), deadline: null }, T)], [addDays(T, 18), '']);
   assert.equal(G.endOf(G.toShared(at(21), 'lea'), T), G.endOf(at(21), T), 'la même, lue dans ce qui est commun');
+  // Le jour convenu vaut jusqu'au soir ; le lendemain, le temps pour relire cède, et l'on sait dire quel jour est passé
+  const s = at(21), day = addDays(T, 13);
+  assert.deepEqual([12, 13, 14, 20, 21, 22].map(n => [diffDays(T, G.endOf(s, addDays(T, n))), G.endPassed(s, addDays(T, n))]), [[13, ''], [13, ''], [20, day], [20, day], [21, day], [21, '']]);
+  assert.equal(G.endPassed({ ...s, dueFrom: addDays(T, 15) }, addDays(T, 16)), '', 'une date donnée après coup n\'a pas de jour manqué');
+  assert.equal(proofDays({ ...s, group: null }, addDays(T, 17)), 1, 'seul, il cède le matin même');
+  assert.equal(aimPassed({ ...s, group: null }, addDays(T, 18)), addDays(T, 17));
+}
+// ── La prévision du groupe ne s'arrête pas à qui n'a pas encore de compte ──
+{
+  const s = { ...project([ch('a', 'Un', 10, 4), ch('b', 'Deux', 10, 1), ch('c', 'Trois', 10, 5)]), deadline: '2027-06-18', trackedSince: addDays(T, -30), startDate: addDays(T, -30) };
+  [['a', 'lea'], ['b', 'hugo'], ['c', 'ines']].forEach(([id, who]) => G.give(s.chapters, id, 'who', [who]));
+  for (let i = 1; i < 28; i += 3) { s.activity[addDays(T, -i)] = 1; s.group.days[addDays(T, -i)] = i % 2 ? { a: 1 } : { c: 1 }; }
+  s.activity[addDays(T, -21)] = 1; s.group.days[addDays(T, -21)] = { b: 1 };          // une page de Hugo, notée par quelqu'un d'autre
+  const end = here => G.teamForecast({ ...s, group: { ...s.group, here } }, G.sums(s.chapters), T).projectedEnd;
+  assert.ok(end({ lea: true, hugo: true, ines: true }) > addDays(end({ lea: true, ines: true }), 60), 'une seule page notée à son nom : son rythme n\'en est pas un');
 }
 // ── Partir : le prénom s'efface, ses parties redeviennent à prendre, les pages restent ──
 {
@@ -458,7 +477,8 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   const by = k => G.readInvite(clone(G.inviteOf(G.toShared(s, 'ines'), G.teamFrom({ k }, 'gabcdef'), T))).by;
   assert.deepEqual([by({ ines: 'x', hugo: 'y', lea: 'z' }), by({ ines: 'x', hugo: 'y' }), by({ ines: 'x' }), by({})], ['Lea', 'Hugo', 'Ines', '']);
   const mine = G.shareIn(inv, 'hugo');
-  assert.deepEqual([mine.rows.map(r => [r.title, r.due]), mine.pages, mine.by, mine.tasks.map(t => [t.title, t.due])], [[['Résultats', '2027-01-08']], 3, '2027-01-08', [['Page de garde', '2027-01-15']]]);
+  assert.deepEqual([mine.rows.map(r => [r.title, r.due, r.with]), mine.pages, mine.by, mine.tasks.map(t => [t.title, t.due])], [[['Résultats', '2027-01-08', ['Ines']]], 6, '2027-01-08', [['Page de garde', '2027-01-15']]], 'les pages du plan, et avec qui');
+  assert.equal(G.sayMine(mine), 'Résultats (avec Ines) et Page de garde');
   assert.deepEqual([inv.end, G.shareIn(inv, 'lea').pages], [G.endOf(s, T), 0]);
   // Les pages déjà écrites n'y sont pas ; ce qui est écrit, ou relu, se dit en un mot
   const seen = project([ch('a', 'Un', 10, 3), ch('b', 'Deux', 8, 5)]);
@@ -596,6 +616,10 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   const d = G.readDraft({ step: 3, title: 'Les saisons', type: 'rapport', deadline: '2027-01-26', me: 'lea', name: 'Lea', others: 'Hugo, Ines', m, rows, t: { t1: { n: 'Bibliographie', o: 1 } }, at: `${T}T10:00:00Z`, who: { b: ['hugo'] } });
   const st = G.draftState(d, T);
   assert.deepEqual(G.sums(st.chapters), { total: 16, written: 3 });
+  // Une partie plus longue que prévu ne cache pas ce qui manque ailleurs : 4 pages au lieu de 2, il en reste deux à écrire
+  const more = [ch('a', 'Un', 2, 4), ch('b', 'Deux', 5, 3), ch('c', 'Trois', 1, 1)];
+  assert.deepEqual(G.sums(more), { total: 10, written: 8 });
+  assert.deepEqual(G.leaves(more).map(l => [l.target, l.left, l.done]), [[4, 0, true], [5, 2, false], [1, 0, true]]);
   assert.deepEqual(G.leaves(st.chapters).map(l => [l.title, l.who]), [['Le pays', []], ['La loi', []], ['Enquête', ['hugo']]]);
   // Un chapitre retiré : ses sous-parties restent, au premier niveau ; une ligne sans titre ne part pas
   const cut = G.draftState({ ...d, rows: [...rows.slice(1), { id: 'z', up: '', title: '  ', target: 5, written: 0 }] }, T);
@@ -634,7 +658,7 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   const inv = G.readInvite(clone(G.inviteOf(G.toShared(st, 'lea'), { ...st.group, id: 'gabcdef' }, T)));
   const mine = G.shareIn(inv, 'ines');
   assert.deepEqual(mine.rows.map(r => r.title), ['Deux', 'Trois']);
-  assert.match(flat(G.sayYes(mine, T)), /^Ça me va pour « Deux » et « Trois », /);
+  assert.match(flat(G.sayYes(mine, T)), /^Ça me va pour « Deux » \(avec Hugo\) et « Trois », 13 pages, /);
   assert.match(flat(G.sayRather(mine, 'Un', link)), /^Je préférerais « Un » à « Deux » et « Trois »\. Quelqu'un échange avec moi \? https/);
   assert.match(flat(G.sayRather(mine, 'Un', link, true)), /^Je préférerais « Un », encore à prendre, à « Deux » et « Trois »\. Ça vous va \? https/, 'libre : personne avec qui échanger');
 }

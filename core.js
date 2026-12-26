@@ -911,17 +911,30 @@ const PROOF_DAYS = { these: 21, memoire: 14, rapport: 7, livre: 21, autre: 7 };
 /* À plusieurs, il faut aussi se relire les uns les autres et tout réunir : les premiers jets arrivent vers les trois cinquièmes du
    temps (un repère des guides de travail de groupe, pas une mesure). Trois semaines en gardent huit jours, six semaines seize. */
 const groupProof = span => (span < 3 ? 0 : span < 7 ? 2 : Math.min(28, Math.max(span >= 10 ? 5 : 3, Math.round(span * 0.38))));
+/** Ce qu'on garderait pour relire si le temps ne manquait pas : ce qu'on a réglé (own), sinon ce que demandait la date le jour où on l'a donnée. */
+function proofAsked(state, today, own = state.marginDays) {
+  if (Number.isFinite(own)) return own;
+  const left = diffDays(today, state.deadline);
+  const span = isDayKey(state.dueFrom) && state.dueFrom < today ? diffDays(state.dueFrom, state.deadline) : left;
+  return state.group ? groupProof(span) : Math.max(0, Math.min(PROOF_DAYS[state.workType] || PROOF_DAYS.these, Math.floor(span / 5)));
+}
 export function proofDays(state, today) {
-  const own = Number.isFinite(state.marginDays) ? state.marginDays : null;
-  if (!state.deadline) return own ?? 0;
+  const own = Number.isFinite(state.marginDays);
+  if (!state.deadline) return own ? state.marginDays : 0;
   const left = diffDays(today, state.deadline);
   const plus = plusDays(state);
-  const holds = m => m < left && countWritingDays(today, addDays(state.deadline, -m), state.writingDays, state.pauses, plus) > 0;
-  if (own !== null && holds(own)) return own;
-  const span = isDayKey(state.dueFrom) && state.dueFrom < today ? diffDays(state.dueFrom, state.deadline) : left;
-  let m = state.group ? groupProof(span) : Math.max(0, Math.min(PROOF_DAYS[state.workType] || PROOF_DAYS.these, Math.floor(span / 5)));
+  // À plusieurs, le jour convenu vaut jusqu'au soir : chaque personne l'a noté. Seul, il cède le matin même, plutôt que de tout demander à cette journée
+  const holds = m => (state.group ? m <= left : m < left) && countWritingDays(today, addDays(state.deadline, -m), state.writingDays, state.pauses, plus) > 0;
+  let m = proofAsked(state, today);
+  if (own && !holds(m)) m = proofAsked(state, today, null);
   while (m > 0 && !holds(m)) m = Math.floor((m + 1) / 5);
   return m;
+}
+/** Le jour où tout devait être écrit, une fois passé (le temps pour relire vient alors de céder) ; '' tant qu'il tient, ou s'il n'a jamais tenu. */
+export function aimPassed(state, today) {
+  if (!state.deadline || state.deadline < today) return '';
+  const first = addDays(state.deadline, -proofAsked(state, today));
+  return first < today && (!isDayKey(state.dueFrom) || first >= state.dueFrom) ? first : '';
 }
 
 /**

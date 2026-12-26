@@ -5554,6 +5554,8 @@ await import('./bib.test.mjs');
 await import('./zotero.test.mjs');
 await import('./sources.test.mjs');
 await import('./relecture.test.mjs');
+await import('./plagiat.test.mjs');
+await import('./detecteur.test.mjs');
 await import('./groupes.test.mjs');
 await import('./groupes-ecran.test.mjs');
 await import('./partage.test.mjs');
