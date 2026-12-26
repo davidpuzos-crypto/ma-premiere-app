@@ -1,0 +1,313 @@
+/* ============================================================
+   RELECTURE — ce qui se remarque dans le style d'un texte
+   Calculs seuls : ni écran (relire.js), ni réseau. Le texte est lu sur l'appareil, et ce que l'on en dit n'est gardé nulle part.
+   (Les emprunts, l'autre moitié de la relecture : emprunts.js.)
+
+   Ce n'est pas un détecteur. Ces règles aident à écrire mieux ; elles ne disent jamais qui a écrit, et rien de ce qu'elles
+   rendent ne doit le laisser croire : ni pourcentage, ni note, ni verdict.
+
+   Comment on lit : chaque paragraphe est découpé en phrases, et l'on y cherche les formules de relecture-fr.js (study). Des
+   phrases qui se suivent font un passage d'environ 150 mots. Deux familles différentes dans un passage, il est à relire ;
+   trois, il est très passe-partout. Une formule très rare chez qui écrit soi-même se signale seule, une formule courante
+   jamais.
+
+   Un paragraphe que rien n'a changé n'est pas relu : ce que l'on en sait est gardé, par son texte.
+
+   Une remarque, d'où qu'elle vienne (ces règles, emprunts.js, un jour peut-être une autre source), a toujours cette forme :
+     { kind, from: [bloc, place], to: [bloc, place], marks: [[bloc, début, fin]], title, why, tip, keep, mute }
+     from, to   le passage dont on parle ; marks : les mots en cause. Un bloc est un rang dans blocksOf(), une place une lettre.
+     title, why, tip   ce qui est vu, pourquoi, quoi faire
+     keep       les nombres à retenir pour « Je garde » (l'empreinte des phrases en cause : jamais leur texte)
+     mute       les formules à retenir pour « Ne plus signaler »
+============================================================ */
+import { normalizeTitle } from './core.js';
+import { sentencePrint } from './prints.js';
+import { chars } from './remplacer.js';
+import { LETTERS, RULES } from './relecture-fr.js';
+
+export const PASSAGE = 150;      // mots d'un passage : des phrases entières, on s'arrête à la première qui dépasse
+export const SHORTEST = 40;      // la fin d'un chapitre en a moins : en dessous, rien ne s'y accumule vraiment
+const KEPT = 4000;               // paragraphes dont on garde la lecture
+
+const HOLE = '\ufffc';           // une note, une citation : elles tiennent leur place, on ne lit pas ce qu'elles contiennent
+
+/* ------------------------------------------------------------
+   DU TEXTE DE L'ÉDITEUR À DES PARAGRAPHES
+------------------------------------------------------------ */
+const isBreak = n => n.type.name === 'hard_break';
+/** Sous un tel titre, des références ou une table : pas des phrases. */
+const LISTS = /^((biblio|webo|sito|filmo)graph|(references|sources)$|references |sources (et references|primaires|secondaires|imprimees|manuscrites)|sommaire|table (des|of)|liste des|index)/;
+
+/** Ces parties-là ont le droit de rester générales. */
+const OPEN = /^(introduction|conclusion|resume|abstract|avant propos|preface|prologue|epilogue|remerciement|dedicace)/;
+
+/**
+ * Les blocs d'un texte, dans l'ordre : [{ pos, text, kind, open }]. text a une lettre par position du document : la lettre i
+ * se trouve à pos + 1 + i. kind : 'p', à relire ; 'h', un titre ; 'q', une citation longue ; '', ce qui ne se relit pas
+ * (image, tableau, bibliographie). open : dans une introduction, une conclusion, un résumé. title : celui du chapitre.
+ */
+export function blocksOf(doc, title = '') {
+  const out = [];
+  const top = normalizeTitle(title);
+  let skip = LISTS.test(top) ? -1 : 0;           // le niveau du titre qui ouvre une bibliographie : elle va jusqu'au suivant de ce niveau
+  let open = OPEN.test(top);
+  doc.descendants((node, pos, parent) => {
+    const { name } = node.type;
+    if (name === 'table' || name === 'figure') { out.push({ pos, text: '', kind: '', open }); return false; }
+    if (!node.inlineContent) return true;
+    const text = chars(node, n => (isBreak(n) ? '\n' : HOLE));
+    if (name === 'heading') {
+      const own = normalizeTitle(text);
+      if (skip >= 0 && (!skip || node.attrs.level <= skip)) skip = LISTS.test(own) ? node.attrs.level : 0;
+      open = OPEN.test(top) || OPEN.test(own);
+    }
+    out.push({ pos, text, kind: name === 'heading' ? 'h' : skip || node.attrs.bib ? '' : parent.type.name === 'blockquote' ? 'q' : 'p', open });
+    return false;
+  });
+  return out;
+}
+
+/* ------------------------------------------------------------
+   UN PARAGRAPHE
+------------------------------------------------------------ */
+/** Apostrophes droites, espaces ordinaires, sans changer la longueur : les places restent justes. */
+export const plain = s => s.replace(/[’‘ʼ]/g, '\'').replace(/[\u00A0\u202F\u2009]/g, ' ');
+/** En minuscules, sans changer la longueur non plus (« İ » en ferait deux lettres). */
+export const low = s => { const t = s.toLowerCase(); return t.length === s.length ? t : Array.from(s, c => (c.toLowerCase().length === c.length ? c.toLowerCase() : c)).join(''); };
+
+const WORD = /[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*/gu;
+const LETTER = /[\p{L}\p{N}]/u;
+export const countOf = s => (s.match(WORD) || []).length;
+
+/** Ce qui est entre guillemets n'est pas de la personne : on le cache, sans déplacer le reste. */
+export function unquoted(s) {
+  if (!/[«“"]/.test(s)) return s;
+  let out = '';
+  let deep = 0;            // des guillemets dans des guillemets
+  let straight = false;
+  const paired = (s.match(/"/g) || []).length;
+  let seen = 0;
+  for (const c of s) {
+    const inside = deep > 0 || straight;
+    if (c === '«' || c === '“') deep++;
+    else if ((c === '»' || c === '”') && deep) deep--;
+    else if (c === '"') { seen++; straight = !straight && seen < paired; }
+    out += inside && deep + (straight ? 1 : 0) ? HOLE.repeat(c.length) : c;
+  }
+  return out;
+}
+
+const SHORT = new Set('M Mme MM Mlle Dr Pr cf p pp ex etc chap art vol éd ed eds dir fig av op ibid al n no t coll trad s env resp St Ste vs tab sect réf suppl N P'.split(' '));
+/** Le point en i est celui d'un mot abrégé, d'une initiale, de « J.-C. » : la phrase continue. */
+function shortened(s, i) {
+  const [word] = /\p{L}*$/u.exec(s.slice(Math.max(0, i - 6), i));
+  const next = s.slice(i + 1, i + 3);
+  if (word === 'C' && /J\.-?$/.test(s.slice(Math.max(0, i - 4), i - 1))) return true;
+  return (SHORT.has(word) && /^\s?\S/.test(next)) || (/^\p{Lu}$/u.test(word) && /^\s?\p{Lu}/u.test(next));
+}
+const STARTS = /^[«"“'(\[]?\s?[\p{Lu}\d\ufffc]/u;
+/** Une phrase finit-elle avant ce blanc (de a à b) et une autre commence-t-elle après ? */
+function between(s, a, b) {
+  let i = a - 1;
+  while (s[i] === HOLE) i--;                                       // l'appel de note qui suit le point
+  if (/[»"”)]/.test(s[i])) { i--; if (/\s/.test(s[i])) i--; }
+  return /[.!?…]/.test(s[i] || '') && !(s[i] === '.' && shortened(s, i)) && STARTS.test(s.slice(b, b + 4));
+}
+/** Les phrases d'un paragraphe : [[début, fin]]. */
+export function sentencesOf(s) {
+  const out = [];
+  let from = 0;
+  const push = to => { if (/\p{L}/u.test(s.slice(from, to))) out.push([from, to]); };
+  for (const m of s.matchAll(/\s+/g)) {
+    const end = m.index + m[0].length;
+    if (!m[0].includes('\n') && !between(s, m.index, end)) continue;
+    push(m.index);
+    from = end;
+  }
+  push(s.length);
+  return out;
+}
+
+/* Les expressions de relecture-fr.js, prêtes à servir : une seule par famille, dont chaque branche garde son rang. */
+const READY = RULES.filter(r => !r.tail).map(rule => {
+  const alone = rule.alone || [];
+  const all = [...alone, ...(rule.along || [])];
+  return { rule, rare: alone.length, re: new RegExp(`(?:${all.map(x => `(${x})`).join('|')})${rule.bare ? '' : `(?![${LETTERS}\\d])`}`, 'g') };
+});
+const TAIL = RULES.find(r => r.tail);
+const LAST = new RegExp(`,\\s(?:tout en |ainsi |et )?(?:(${TAIL.alone.join('|')})|(${TAIL.along.join('|')}|permettant))(?![${LETTERS}])[^.;!?:]{4,}$`);
+/** Une source : une année, un renvoi entre parenthèses, un numéro entre crochets, une note, une citation. */
+const SOURCE = /\((?:[^()]*\d{4}[^()]*|cf\.|voir[^()]*)\)|\[\d+\]|\ufffc/;
+
+/** Les formules d'un texte en minuscules : [{ rule, key, a, b, alone }]. key : l'expression qui l'a trouvée. */
+function hitsIn(s) {
+  const out = [];
+  for (const { rule, rare, re } of READY) {
+    re.lastIndex = 0;
+    for (let m = re.exec(s); m; m = re.exec(s)) {
+      const a = m.index + (rule.id === 'trois-par-trois' && !LETTER.test(m[0][0]) ? 1 : 0);    // le blanc d'avant la liste
+      if (!rule.bare && LETTER.test(s[a - 1] || '')) { re.lastIndex = a + 1; continue; }       // au milieu d'un mot
+      const rank = m.findIndex((x, i) => i && x !== undefined) - 1;
+      let b = m.index + m[0].length;
+      while (rule.id === 'trois-par-trois' && LETTER.test(s[b] || '')) b++;                    // le dernier mot, en entier
+      out.push({ rule, key: `${rule.id} ${rank}`, a, b, alone: rank < rare });
+    }
+  }
+  return out;
+}
+/** « …, renforçant ainsi la cohésion » : le bout ajouté à la fin d'une phrase, ou null. */
+function tailIn(s, a, b) {
+  const text = s.slice(a, b).replace(/[.!?…»"”)\s\ufffc]+$/, '');
+  const m = LAST.exec(text);
+  if (!m || m[0].slice(0, 26).includes('permettant')) return null;
+  return { rule: TAIL, key: `${TAIL.id} ${m[1] || m[2]}`, a: a + m.index + 2, b: a + text.length, alone: !!m[1] };
+}
+
+const known = new Map();
+/** Un paragraphe lu : ses phrases, [{ a, b, words, hits, source }]. Gardé : le même texte ne se relit pas. */
+export function study(text) {
+  let got = known.get(text);
+  if (got) return got;
+  const s = plain(text);
+  const small = low(unquoted(s));
+  const hits = hitsIn(small);
+  got = sentencesOf(s).map(([a, b]) => {
+    const tail = tailIn(small, a, b);
+    return { a, b, words: countOf(s.slice(a, b)), hits: hits.filter(h => h.a >= a && h.a < b).concat(tail || []).sort((x, y) => x.a - y.a), source: SOURCE.test(low(s.slice(a, b))) };
+  });
+  if (known.size >= KEPT) known.delete(known.keys().next().value);
+  known.set(text, got);
+  return got;
+}
+
+/* ------------------------------------------------------------
+   LES PASSAGES
+------------------------------------------------------------ */
+/**
+ * Des phrases qui se suivent, environ 150 mots : [{ from, to, words, lines: [[bloc, phrase]], solid }]. Un titre en commence un
+ * autre. solid : une citation longue, une image ou un tableau s'y trouve.
+ */
+export function passagesOf(blocks) {
+  const out = [];
+  let p = null;
+  blocks.forEach(({ text, kind }, i) => {
+    if (kind === 'h') p = null;
+    if (kind !== 'p') { if (p) p.solid = true; return; }
+    for (const line of study(text)) {
+      if (!p) out.push(p = { from: [i, line.a], to: null, words: 0, lines: [], solid: false });
+      p.to = [i, line.b];
+      p.words += line.words;
+      p.lines.push([i, line]);
+      if (p.words >= PASSAGE) p = null;
+    }
+  });
+  return out;
+}
+
+/** Les familles présentes dans un passage : Map, règle → ses formules, [{ i, line, hit }]. free(hit, i, line) : celle-ci ne compte pas. */
+export function motifsOf({ lines }, free = () => false) {
+  const all = new Map();
+  for (const [i, line] of lines) for (const hit of line.hits) {
+    if (free(hit, i, line)) continue;
+    if (!all.has(hit.rule)) all.set(hit.rule, []);
+    all.get(hit.rule).push({ i, line, hit });
+  }
+  if (lines.some(([, line]) => line.source)) for (const r of [...all.keys()]) if (r.unless) all.delete(r);
+  return all;
+}
+/** La famille compte-t-elle dans ce passage ? */
+export const counts = ([rule, found]) => found.length >= (rule.need || 1);
+
+/* « Rien de vérifiable » : tout ce qui peut passer pour un nombre, un nom, une source, un exemple ou un avis l'écarte. Mesuré
+   sur 2 700 passages écrits par des personnes : un sur cent (README, « La relecture »). */
+const FIRM = [
+  /[\d«“"\ufffc]/,
+  /[^.!?…»"”)\s][»"”)]? ?[(\[]?\s?(?:\p{L}')?\p{Lu}/u,                                                       // une majuscule en cours de phrase
+  /\((?:cf\.|voir|p\.)/i,
+  /(?:^|[^\p{L}\p{N}])(?:deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze|treize|quatorze|quinze|seize|vingt|trente|quarante|cinquante|soixante|cent|mille|moitié|tiers|quart|(?:di|douz|quinz|vingt|trent|quarant|cinquant|soixant|cent)aines?|milliers?|millions?|double|triple|premi(?:er|ère)s?|second(?:e|s|es)?|\p{L}+ièmes?)(?!\p{L})/iu,
+  /(?:^|[^\p{L}])(?:exemples?|ainsi, |c'est le cas|comme (?:le|la|les|l'|un|une|dans|en)|tel(?:s|le|les)? que?|notamment|à savoir|entre autres|soit |en particulier|surtout|illustr\p{L}+)(?!\p{L})/iu,
+  /(?:^|[^\p{L}])(?:je|j'|nous|mon|ma|mes|notre|nos)(?!\p{L})/iu,
+];
+const FRENCH = /(?:^|[^\p{L}])(?:le|la|les|des|et|est|dans|que|une)(?!\p{L})/giu;
+/** La part de petits mots français : un texte écrit dans une autre langue n'en a presque aucun. */
+const frenchShare = s => (s.match(FRENCH) || []).length / Math.max(1, countOf(s));
+
+const cut = (blocks, [i, line]) => plain(blocks[i].text).slice(line.a, line.b);
+function vague(blocks, p) {
+  if (p.words < PASSAGE || p.solid || p.lines.some(([i, line]) => line.source || blocks[i].open)) return false;
+  const s = p.lines.map(l => cut(blocks, l)).join(' ');
+  return !FIRM.some(re => re.test(s)) && frenchShare(s) > 0.12;
+}
+
+/** Est-ce du français ? Une réponse seulement quand il y a de quoi en juger (cent mots). */
+export function isFrench(blocks) {
+  const s = blocks.filter(b => b.kind === 'p').map(b => plain(b.text)).join(' ');
+  return countOf(s) < 100 || frenchShare(s) > 0.06;
+}
+
+/* ------------------------------------------------------------
+   CE QUE L'ON EN DIT
+------------------------------------------------------------ */
+/** « un décor très général, de grands verbes et un mot qui vante » */
+const listed = names => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} et ${names[names.length - 1]}`);
+const capital = s => s.charAt(0).toUpperCase() + s.slice(1);
+const NOTHING = 'rien-de-verifiable';
+
+/** L'empreinte d'une phrase : elle se retrouve, même déplacée. Son texte n'est pas gardé. */
+const printOf = (blocks, i, line) => { if (line.print === undefined) line.print = sentencePrint(blocks[i].text.slice(line.a, line.b)); return line.print; };
+
+/** Les expressions que la personne ne veut plus voir signalées, d'après ce qui en est gardé (« ton-de-brochure fascinant »). */
+export function mutedKeys(said) {
+  const out = new Set();
+  for (const one of said) {
+    const id = one.split(' ', 1)[0];
+    const words = one.slice(id.length + 1);
+    out.add(one);                                                                    // un participe, une famille entière
+    // « joue un rôle clé » vaut pour « jouent un rôle clé » : on retient l'expression qui l'avait trouvé
+    if (words) for (const h of hitsIn(words)) if (h.rule.id === id) out.add(h.key);
+  }
+  return out;
+}
+
+/**
+ * Les remarques sur le style d'un texte, dans l'ordre (leur forme : en tête de ce fichier).
+ * kept : les nombres de « Je garde » ; muted : mutedKeys() ; tale : un livre, où rien n'a besoin d'être vérifiable.
+ */
+export function remarksOf(blocks, { kept = new Set(), muted = new Set(), tale = false } = {}) {
+  const out = [];
+  const say = (rule, found, i) => (rule.tail ? found.hit.key : rule.bare && !found.hit.alone ? rule.id : `${rule.id} ${low(plain(blocks[i].text)).slice(found.hit.a, found.hit.b)}`);
+  const push = (from, to, found, texts) => {
+    const all = found.slice().sort((x, y) => x.i - y.i || x.hit.a - y.hit.a);
+    out.push({
+      kind: 'style', from, to, marks: all.map(({ i, hit }) => [i, hit.a, hit.b]), ...texts,
+      keep: [...new Set(all.map(({ i, line }) => printOf(blocks, i, line)))], mute: [...new Set(all.map(f => say(f.hit.rule, f, f.i)))],
+    });
+  };
+  for (const p of passagesOf(blocks)) {
+    const motifs = [...motifsOf(p, (hit, i, line) => muted.has(hit.key) || muted.has(hit.rule.id) || kept.has(printOf(blocks, i, line)))];
+    const full = p.words >= SHORTEST ? motifs.filter(counts).filter(([rule]) => rule.id !== 'reste-de-chatbot') : [];
+    if (full.length > 1) {
+      const names = full.map(([rule, found]) => [rule.few, Math.min(...found.map(f => f.i * 1e6 + f.hit.a))]).sort((x, y) => x[1] - y[1]).map(([few]) => few);
+      push(p.from, p.to, full.flatMap(([, found]) => found), {
+        title: capital(listed(names.length > 3 ? [...names.slice(0, 2), 'd\'autres formules'] : names)),
+        why: names.length > 2 ? 'Ce passage est très passe-partout.' : 'Des formules que l\'on trouve partout, l\'une près de l\'autre.',
+        tip: names.length > 2 ? 'Remplacez-les par des faits, des noms, des exemples à vous.' : 'Remplacez-en une par un fait, un nom ou un exemple à vous.',
+      });
+    }
+    // Seules : ce qui reste d'un copier-coller, toujours ; une formule rare, quand le passage n'a rien d'autre
+    for (const [rule, found] of motifs) {
+      const alone = found.filter(f => f.hit.alone);
+      if (!alone.length || (full.length > 1 && rule.id !== 'reste-de-chatbot')) continue;
+      const { i, line } = alone[0];
+      const last = alone[alone.length - 1];
+      push([i, line.a], [last.i, last.line.b], alone, { title: rule.name, why: rule.why, tip: rule.tip });
+    }
+    if (full.length < 2 && !tale && !muted.has(NOTHING) && vague(blocks, p)) {
+      const print = printOf(blocks, ...p.lines[0]);
+      if (!kept.has(print)) {
+        out.push({ kind: 'style', from: p.from, to: p.to, marks: [], title: 'Rien de vérifiable dans ce passage', why: 'Ni nombre, ni nom, ni source, ni exemple.', tip: 'Ajoutez-en un : c\'est ce que l\'on retiendra.', keep: [print], mute: [NOTHING] });
+      }
+    }
+  }
+  return out.sort((x, y) => x.from[0] - y.from[0] || x.from[1] - y.from[1]);
+}
