@@ -197,6 +197,9 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.equal(card(mine(6, 2, { due: '2026-12-29' })), '2 pages sur 6 | Il vous reste 4 pages, pour le 29 décembre. [+1 page]');
   assert.equal(card(mine(6, 2, { due: T })), '2 pages sur 6 | Il vous reste 4 pages, pour le 28 décembre. [+1 page]', 'le jour même, rien n\'est passé');
   assert.equal(card(mine(6, 2, { due: '2026-12-27' })), '2 pages sur 6 | La date de « Contexte » est passée. Il y reste 4 pages à écrire. [+1 page] (Choisir une autre date)', 'aucun reproche : on propose une autre date');
+  assert.equal(card(mine(0, 0, { due: '2026-12-27' })), '0 page | La date de « Contexte » est passée. [+1 page] (Choisir une autre date)', 'sans pages prévues non plus');
+  assert.deepEqual(['2026-12-20', '2026-12-27', T].map(deadline => card({ ...mine(6, 2), deadline })), ['2 pages sur 6 | Il vous reste 4 pages. [+1 page]', '2 pages sur 6 | Il vous reste 4 pages. [+1 page]', '2 pages sur 6 | Il vous reste 4 pages, pour le 28 décembre. [+1 page]'],
+    'la date commune, une fois passée, ne se dit plus comme si elle venait');
   // À plusieurs dessus
   assert.equal(card(mine(6, 2, by('lea', 'hugo'))), '2 pages sur 6 | Avec Hugo, il vous reste 4 pages, pour le 10 janvier. [+1 page]');
   assert.equal(card(mine(6, 2, by('lea', 'hugo', 'ines'))), '2 pages sur 6 | À 3, il vous reste 4 pages, pour le 10 janvier. [+1 page]');
@@ -204,6 +207,13 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   const two = mine(6, 2, {}, part('b', 'Enquête', 3, 0, by('lea')), part('c', 'Introduction', 2, 0, by('lea')));
   assert.equal(card(two), '2 pages sur 6 | Il vous reste 9 pages en tout, pour le 10 janvier. [+1 page]');
   assert.deepEqual([G.dayOf(two, T).go.id, G.dayOf(two, T, 'b').go.id, G.dayOf(two, T, 'partie').go.id], ['a', 'b', 'a']);
+  // Quand elles n'ont pas toutes la même date, on dit ce qui presse
+  const dates = (a, b, more = {}) => card({ ...mine(6, 2, { due: a }, part('b', 'Enquête', 3, 0, { ...by('lea'), due: b })), ...more });
+  assert.equal(dates('2027-01-05', ''), '2 pages sur 6 | Il vous reste 7 pages en tout, dont 4 pour le 5 janvier. [+1 page]');
+  assert.equal(dates('2027-01-14', ''), '0 page sur 3 | Il vous reste 7 pages en tout, dont 3 pour le 10 janvier. [+1 page]', 'une date après celle du groupe');
+  assert.equal(dates('2027-01-05', '2027-01-05'), '2 pages sur 6 | Il vous reste 7 pages en tout, pour le 5 janvier. [+1 page]');
+  assert.equal(dates('2027-01-05', '', { deadline: null }), '2 pages sur 6 | Il vous reste 7 pages en tout, dont 4 pour le 5 janvier. [+1 page]', 'l\'autre n\'a pas de date');
+  assert.equal(dates('', '', { deadline: '2026-12-20' }), '2 pages sur 6 | Il vous reste 7 pages en tout. [+1 page]');
   G.mark(two, 'b', 'sent', T);
   assert.equal(G.dayOf(two, T, 'b').go.id, 'a', 'la dernière touchée est écrite : on passe à la suivante');
 }
@@ -212,8 +222,12 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   const done = { ...by('lea'), review: 'sent' };
   assert.equal(card(screen([part('a', 'Contexte', 5, 5, done), part('b', 'Enquête', 8, 2, by('hugo'))])), 'Votre part est écrite | Le reste avance : encore 6 pages, pour le 10 janvier.');
   assert.equal(card(screen([part('a', 'Contexte', 5, 5, done), part('b', 'Enquête', 8), part('c', 'Bilan', 0)])), 'Votre part est écrite | À prendre : Enquête (8 pages) et Bilan. [Choisir une partie]');
-  assert.equal(card(screen([part('a', 'Contexte', 5, 5, done), part('b', 'Enquête', 8, 8, { ...by('hugo'), review: 'sent' }), part('c', 'Bilan', 3)])), 'Votre part est écrite | « Enquête », de Hugo, attend une relecture. [Relire « Enquête »]', 'relire avant de prendre autre chose');
+  assert.equal(card(screen([part('a', 'Contexte', 5, 5, done), part('b', 'Enquête', 8, 8, { ...by('hugo'), review: 'sent' }), part('c', 'Bilan', 3)])), 'Votre part est écrite | « Enquête », par Hugo, attend une relecture. [Relire « Enquête »]', 'relire avant de prendre autre chose');
   assert.equal(card(screen([part('a', 'Contexte', 5, 5, done), part('b', 'Enquête', 8, 8, { review: 'sent' }), part('c', 'Bilan', 3, 0, by('hugo'))])), 'Votre part est écrite | « Enquête » attend une relecture. [Relire « Enquête »]', 'écrite par on ne sait qui');
+  assert.equal(card(screen([part('a', 'Contexte', 5, 5, done), part('b', 'Le travail saisonnier dans les vignes du Languedoc', 8, 8, { ...by('ines'), review: 'sent' }), part('c', 'Bilan', 3)])),
+    'Votre part est écrite | « Le travail saisonnier dans les vignes du Languedoc », par Inès, attend une relecture. [Relire « Le travail saisonnier dans les vignes d… »]', 'le bouton est court, et montre qu\'il a coupé le titre');
+  assert.equal(card(screen([part('a', 'Contexte', 5, 5, done), part('b', 'Enquête', 0, 0, by('hugo'))])), 'Votre part est écrite | Le reste avance.', 'le reste n\'a pas de pages prévues');
+  assert.equal(card(screen([part('a', 'Contexte', 5, 5, done), part('b', 'Enquête', 8, 2, by('hugo'))], { deadline: '2026-12-20' })), 'Votre part est écrite | Le reste avance : encore 6 pages.', 'la date commune est passée');
   assert.equal(card(screen([part('a', 'Contexte', 5)])), 'Rien à votre nom | À prendre : Contexte (5 pages). [La prendre]');
   assert.equal(card(screen(['a', 'b', 'c', 'd'].map(id => part(id, id.toUpperCase(), 1)))), 'Rien à votre nom | À prendre : A (1 page), B (1 page) et C (1 page)… [Choisir une partie]');
   assert.equal(card(screen([part('a', 'Contexte', 5, 0, by('hugo'))])), 'Rien à votre nom | Chaque partie a déjà quelqu\'un. Pour vous y mettre à deux, touchez un prénom dans le plan.');
@@ -227,13 +241,16 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.equal(card(all(ok, sent)), 'Tout est écrit | Il reste à relire « Enquête ». À rendre le 18 janvier. [Relire « Enquête »]');
   assert.equal(card(all(sent, ok)), 'Tout est écrit | Il reste à relire « Contexte ». À rendre le 18 janvier. [Relire « Contexte »]', 'il ne reste que la mienne');
   assert.equal(card(all(ok, ok)), 'Tout est écrit | Tout est relu. À rendre le 18 janvier.');
+  const six = n => card(screen([1, 2, 3, 4, 5, 6].map(i => part(`p${i}`, `Partie ${i}`, 1, 1, { ...by('hugo'), review: i <= n ? 'ok' : 'sent' }))));
+  assert.equal(six(3), 'Tout est écrit | Il reste à relire « Partie 4 », « Partie 5 » et « Partie 6 ». À rendre le 18 janvier. [Relire « Partie 4 »]');
+  assert.equal(six(1), 'Tout est écrit | Il reste à relire « Partie 2 », « Partie 3 » et 3 autres. À rendre le 18 janvier. [Relire « Partie 2 »]', 'la liste est courte, sans oublier personne');
   assert.equal(card(all(ok, ok, { deadline: '2027-01-31', deadlineMonth: true })), 'Tout est écrit | Tout est relu. À rendre en janvier 2027.', 'un mois sans jour');
   assert.deepEqual([null, '2026-12-27', T].map(deadline => card(all(ok, ok, { deadline }))), ['Tout est écrit | Tout est relu.', 'Tout est écrit | Tout est relu.', 'Tout est écrit | Tout est relu. À rendre le 28 décembre.'], 'sans date, ou une fois passée, on n\'en parle plus');
 }
 
 // ── Une tâche à mon nom, sans pages ──
 {
-  const job = t => { const x = G.jobOf(screen([part('a', 'Contexte', 5, 0, by('lea'))], {}, { t }), T); return x && [x.id, flat(x.text)]; };
+  const job = (t, who = 'lea') => { const x = G.jobOf(screen([part('a', 'Contexte', 5, 0, by(who))], {}, { t }), T); return x && [x.id, flat(x.text)]; };
   const at = (n, o, more = {}) => ({ n, o, who: { lea: true }, ...more });
   assert.equal(job({}), null);
   assert.equal(job({ t1: { n: 'Bibliographie', o: 1 }, t2: { n: 'Dépôt', o: 2, who: { hugo: true } }, t3: at('Sommaire', 3, { ok: T }) }), null, 'ni à prendre, ni aux autres, ni déjà faite');
@@ -241,6 +258,11 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.deepEqual(job({ t1: at('Bibliographie', 1, { d: '2027-01-15' }) }), ['t1', 'Aussi à vous : Bibliographie, pour le 15 janvier']);
   assert.deepEqual(job({ t1: at('Bibliographie', 1), t2: at('Dépôt', 2, { d: '2027-01-15' }) }), ['t2', 'Aussi à vous : Dépôt et Bibliographie'], 'la plus proche d\'abord ; à deux, plus de date');
   assert.deepEqual(job({ t1: at('Un', 1), t2: at('Deux', 2), t3: at('Trois', 3) }), ['t1', 'Aussi à vous : Un et Deux…']);
+  assert.deepEqual([T, '2026-12-27'].map(d => job({ t1: at('Bibliographie', 1, { d }) })[1]), ['Aussi à vous : Bibliographie, pour le 28 décembre', 'Aussi à vous : Bibliographie'], 'une date passée ne se dit plus comme si elle venait');
+  // Seulement une tâche, et pas de partie : la carte ne dit pas « rien », ni la ligne « aussi »
+  const t = { t1: at('Bibliographie', 1) };
+  assert.deepEqual(job(t, 'hugo'), ['t1', 'À vous : Bibliographie']);
+  assert.equal(card(screen([part('a', 'Contexte', 5, 0, by('hugo'))], {}, { t })), 'Pas encore de partie | Chaque partie a déjà quelqu\'un. Pour vous y mettre à deux, touchez un prénom dans le plan.');
 }
 
 // ── Le rythme de tout le groupe ──
