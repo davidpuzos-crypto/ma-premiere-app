@@ -10718,6 +10718,34 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('Relecture : « Ajouter une source » depuis Zotero ; la citation se pose juste après les guillemets, et la remarque s\'en va', async () => {
+    const api = zLibrary(12);
+    const doc = { type: 'doc', content: [cP(`Un voyageur de passage écrit : ${SEEN}. Il reste deux jours, puis repart vers le sud.`)] };
+    const { ctx, page } = await citePage('u_relire5', { doc, plan: styled('apa-fr'), before: ctx => api.on(ctx), viewport: { width: 1366, height: 768 } });
+    await page.evaluate(k => window.writeDo('sources').then(s => s.library()).then(z => z.connect(k, () => {})), api.key);
+    await rdOpen(page, 'loans');
+    await rdDo(page, 'here');
+    assert.deepEqual((await rdSays(page)).slice(0, 2), ['Citation sans source', '1 sur 1']);
+    await rdDo(page, 'source');
+    await zAt(page, 'find');
+    await page.keyboard.type('dupont');
+    await until(async () => (await zRows(page)).length === 1, 'trouvée');
+    await page.keyboard.press('Enter');
+    await zAt(page, 'place');
+    await page.keyboard.type('45');
+    await zSee(page, 'Aperçu : (Dupont, 2020, p. 45)');
+    await page.keyboard.press('Enter');
+    await zLine(page, 0, `Un voyageur de passage écrit : ${SEEN} {(Dupont, 2020, p. 45)}. Il reste deux jours, puis repart vers le sud.`);
+    await rdSaid(page, 0, 'Tout est relu.');
+    await still(page, 'relecture-9-source.png');
+    // Annuler retire la citation : la remarque revient
+    await page.click('#wrHist [data-tool="undo"]');
+    await rdSaid(page, 0, 'Citation sans source');
+    await rdQuiet(page);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Citer dans un texte venu de Word : ses sources servent sans Zotero ; style, bibliographie, « Oublier Zotero »', async () => {
     const uid = 'u_citer3';
     const api = zLibrary(12);
