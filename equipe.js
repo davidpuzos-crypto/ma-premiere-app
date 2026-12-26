@@ -46,7 +46,9 @@ const sayTrouble = e => TROUBLE[e && e.why] || 'Cela n\'a pas marché. Réessaye
  *   stateOf(id)                 l'état d'un groupe, qu'il soit ouvert ou non
  *   current()                   l'identifiant du groupe ouvert, ou ''
  *   room(état)                  le compte a-t-il la place d'en garder une copie ?
- *   store(état)                 en fait un projet à soi, rangé dans le compte ; renvoie son identifiant, ou '' si le compte est plein
+ *   wrote(état)                 ce groupe a-t-il écrit ses textes dans le Journal ? copy(état, sûr) : la copie pour moi, avec eux (sûr : les tout derniers mots, ou une erreur)
+ *   store(état)                 en fait un projet à soi, rangé dans le compte avec ses textes ; renvoie son identifiant, ou '' si le compte est plein
+ *   forget(id)                  retire de cet appareil la copie des textes de ce groupe
  *   open(id), settle()          ouvrir un projet (promesse) ; enregistrer ce qui attend
  *   change(fn, dit, options)    un changement du groupe ouvert : enregistré, dessiné, avec « Annuler » si l'on en dit quelque chose
  *   edit(id)                    « Modifier mon plan », sur cette partie
@@ -1018,14 +1020,16 @@ export function createEquipe(ctx) {
     if (!s) return;
     const last = Object.keys(s.group.here).length <= 1;
     const room = ctx.room(G.soloOf(s));
+    const wrote = ctx.wrote(s);
+    let at = '';                 // la copie, déjà rangée si le départ n'a pas pu se faire ensuite
     show({
       html: () => ({
         title: `Quitter ${quoted(s)} ?`,
         html: `<p>${last
-          ? 'Vous avez le dernier compte de ce groupe. En partant, vous effacez son plan pour tout le monde, y compris pour les personnes qui le lisent par le lien.'
-          : 'Vos parties redeviennent à prendre et votre prénom s\'efface. Les pages déjà comptées restent au groupe.'}</p>
-          ${room ? '<label class="check-row"><input type="checkbox" id="eqKeep" checked /> <span>Garder une copie du plan dans mes projets</span></label>'
-            : '<p>Votre compte est plein. Pour garder une copie du plan, supprimez d\'abord un projet terminé (après l\'avoir exporté).</p>'}
+          ? `Vous avez le dernier compte de ce groupe. En partant, vous effacez son plan${wrote ? ' et ses textes' : ''} pour tout le monde, y compris pour les personnes qui le lisent par le lien.`
+          : `Vos parties redeviennent à prendre et votre prénom s'efface. Les pages déjà comptées${wrote ? ' et les textes restent' : ' restent'} au groupe.`}</p>
+          ${room ? `<label class="check-row"><input type="checkbox" id="eqKeep" checked /> <span>Garder une copie du plan${wrote ? ' et des textes' : ''} dans mes projets</span></label>`
+            : `<p>Votre compte est plein. Pour garder une copie du plan${wrote ? ' et des textes' : ''}, supprimez d'abord un projet terminé (après l'avoir exporté).</p>`}
           <div class="modal-actions"><button type="button" class="btn btn-neutral" data-eq="close">Rester</button>
             <button type="button" class="btn btn-danger" data-eq="go">${last ? 'Tout effacer' : 'Quitter'}</button></div>`,
       }),
@@ -1034,12 +1038,15 @@ export function createEquipe(ctx) {
         const keep = room && $('eqKeep').checked;
         const open = ctx.current() === id;
         if (open) ctx.settle();
-        const mine = keep ? G.soloOf(ctx.stateOf(id)) : null;
-        leaving = id;
-        const done = await wait(b, () => commun.leave(id, partage.me(id)));
+        // La copie d'abord : une fois parti·e, les textes du groupe ne se lisent plus
+        const done = await wait(b, async () => {
+          if (keep && !at) at = await ctx.store(await ctx.copy(ctx.stateOf(id), true));
+          leaving = id;
+          return commun.leave(id, partage.me(id));
+        });
         if (!done) { leaving = ''; return; }
         close();
-        const at = mine ? ctx.store(mine) : '';
+        ctx.forget(id);
         if (at && open) ctx.open(at);
         const said = done === 'erased' ? `${quoted(s)} est effacé.` : `Vous avez quitté ${quoted(s)}.`;
         toast(at ? `${said} Une copie du plan est dans vos projets.` : said, '', at && !open ? { action: { label: 'L\'ouvrir', fn: () => ctx.open(at) }, duration: 9000 } : { duration: 7000 });
@@ -1058,10 +1065,12 @@ export function createEquipe(ctx) {
     const s = ctx.read(flat);
     let kept = false;
     /** La copie va dans mes projets. Le compte est plein : le message reste là, le temps de faire de la place. */
-    const keep = () => {
+    const keep = async () => {
       kept = true;
-      const at = ctx.store(G.soloOf(s));
-      if (at) partage.end(id, why);
+      let at = '';
+      try { at = await ctx.store(await ctx.copy(s)); }
+      catch (e) { console.error('Copie d\'un groupe :', e); toast('Ses textes n\'ont pas pu être copiés.', 'warn', { key: 'copie', hold: true, duration: 600000, action: { label: 'Réessayer', fn: keep } }); return; }
+      if (at) { partage.end(id, why); ctx.forget(id); }
       toast(at ? 'La copie est dans vos projets.' : 'Votre compte est plein. Supprimez un projet terminé (après l\'avoir exporté), puis gardez la copie.', at ? 'success' : 'warn',
         at ? { key: 'copie', duration: 9000, action: { label: 'L\'ouvrir', fn: () => ctx.open(at) } } : { key: 'copie', hold: true, duration: 600000, action: { label: 'La garder', fn: keep } });
     };
