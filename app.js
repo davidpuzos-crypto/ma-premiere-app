@@ -330,6 +330,7 @@ const partage = createPartage({ commun, ctx: {
   list: () => { if (_loaded) render(); },
   lost: (id, why, flat) => groupLost(id, why, flat),
   refused: (id, why) => groupRefused(id, why),
+  get: lsGet, set: lsSet,
 } });
 
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);

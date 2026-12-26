@@ -16,8 +16,11 @@ function world(raw, seats, seed = 1) {
   const w = { raw: copy(raw), own: copy(seats), clients: [], rnd };
   w.client = u => {
     const c = { u, up: [], down: [], online: true, view: null, own: copy(w.own[u]), cb: null, mine: null, probe: async () => true };
-    // Ce que voit l'appareil : ce que le serveur a dit en dernier, avec ce qui n'est pas encore confirmé
-    const show = () => { if (c.cb && c.view) c.cb.data(copy(c.up.filter(j => !j.tx).reduce((r, j) => G.applied(r, j.ops), c.view)), { cache: !c.online }); };
+    // Ce que voit l'appareil : ce que le serveur a dit en dernier, avec ce qui n'est pas encore confirmé. Une somme qui attend part de ce
+    // que l'appareil voyait en l'envoyant (from) : tant qu'elle n'est pas confirmée, ce que les autres y ajoutent ne se voit pas (le SDK fait ainsi)
+    const at = (r, path) => path.reduce((x, k) => (x || {})[k], r) || 0;
+    const seen = () => c.up.filter(j => !j.tx).reduce((r, j) => G.applied(r, j.ops.map((o, i) => (o.op === 'inc' ? { ...o, op: 'set', v: j.from[i] + o.v } : o))), c.view);
+    const show = () => { if (c.cb && c.view) c.cb.data(copy(seen()), { cache: !c.online, wait: c.up.some(j => !j.tx) }); };
     c.recv = () => { if (!c.online || !c.down.length) return; const m = c.down.shift(); c.view = m.raw; if (m.ack) c.up.shift(); show(); if (m.done) m.done(m.out); };
     c.serve = () => {
       if (!c.online) return;
@@ -29,11 +32,13 @@ function world(raw, seats, seed = 1) {
       else w.raw = G.applied(w.raw, j.ops);
       for (const d of w.clients) d.down.push({ raw: copy(w.raw), ack: d === c, done: d === c ? j.done : null, out });
     };
+    // Le réseau coupé, puis revenu : les réponses en route sont perdues, et ce qui n'est pas confirmé repart, même si la base l'a déjà
+    c.cut = () => { c.down = [{ raw: copy(w.raw) }]; for (const j of c.up) if (j.sent) { j.sent = false; c.lost = (c.lost || 0) + (j.tx ? 0 : 1); } };
     c.commun = {
       probe: async () => true,
       watchMine: cb => { c.mine = cb; cb([{ id: GID, own: copy(c.own) }], { cache: false }); return () => {}; },
       watch: (id, place, cb) => { c.cb = cb; c.view = copy(w.raw); show(); return () => { c.cb = null; }; },
-      send: (id, ops) => { c.up.push({ ops: copy(ops) }); show(); return Promise.resolve(); },
+      send: (id, ops) => { const now = seen(); c.up.push({ ops: copy(ops), from: ops.map(o => (o.op === 'inc' ? at(now, o.path) : 0)) }); Promise.resolve().then(show); return Promise.resolve(); },
       sendOwn: async (id, ops) => { c.own = G.applied(c.own, copy(ops)); },
       keepOwn: async (id, o) => { c.own = { ...c.own, ...copy(o) }; },
       count: (id, key, was, ops) => new Promise(done => { c.up.push({ tx: true, key, was: copy(was), ops: copy(ops), done }); }),
@@ -45,9 +50,8 @@ function world(raw, seats, seed = 1) {
   return w;
 }
 
-/** Une application réduite à l'essentiel : un état, un bouton « + », un « Annuler ». */
-function app(w, u) {
-  const c = w.client(u);
+/** Une application réduite à l'essentiel : un état, un bouton « + », un « Annuler ». keep : ce que garde l'appareil (Map) ; c : le même appareil, page rechargée. */
+function app(w, u, keep = null, c = w.client(u)) {
   const a = { c, state: null, typing: false, away: false, lost: '', said: [], draws: 0, timers: [] };
   const flat = () => copy({ ...a.state, group: undefined });
   const whole = () => a.p.raw(GID, { writer: {}, writingDays: [1, 2, 3, 4, 5], pauses: [], journal: {}, activity: {}, chapters: [] });
@@ -62,6 +66,7 @@ function app(w, u) {
       a.state = first ? whole() : a.p.live(id, a.state, flat(), own);
     },
     lost: (id, why) => { a.lost = why; }, refused: (id, why) => { a.said.push(why); },
+    ...(keep ? { get: k => keep.get(k) || null, set: (k, v) => { keep.set(k, v); } } : {}),
   } });
   a.save = () => { a.p.touched(GID); a.p.save(GID); };
   a.mark = () => a.p.mark(GID, JSON.stringify(flat()));
@@ -198,6 +203,30 @@ for (const [times, left, said] of [[1, 1, []], [2, 0, ['denied']]]) {
   assert.deepEqual([total(L), total(H), noted(L), H.said], [left, left, left, said]);
 }
 
+// Un envoi dont la réponse s'est perdue repart, et la base ajoute deux fois : ces pages-là s'en vont, celles des autres restent
+for (const safe of [false, true]) {
+  const w = world(raw0(), seats, 11);
+  const [L, H] = ['lea', 'hugo'].map(u => app(w, u, safe ? new Map() : null));
+  await calm(w);
+  H.add('b', 1); H.save(); await null; await null;
+  H.c.serve();                                              // la base l'a…
+  H.c.cut();                                                // … mais l'appareil ne le saura pas
+  L.add('b', 2); L.save(); H.add('c', 1); H.save();
+  await calm(w); await calm(w);
+  const n = safe ? 4 : 5;                                   // sans mémoire sur l'appareil, la page de Hugo compte deux fois
+  for (const a of [L, H]) assert.deepEqual([total(a), noted(a)], [n, n], `${safe} ${a.c.u}`);
+  if (!safe) continue;
+  // La correction, à son tour, part deux fois ; puis deux envois à la suite
+  for (let turn = 0; turn < 3; turn++) {
+    H.add('b', 1); H.save(); await null; H.add('c', 2); H.save(); await null; await null;
+    H.c.serve(); H.c.serve(); H.c.cut();
+    for (let i = 0; i < 6; i++) { H.c.serve(); H.c.recv(); await null; }
+    H.c.serve(); H.c.cut();
+    await calm(w); await calm(w);
+    for (const a of [L, H]) assert.deepEqual([total(a), noted(a)], [n + 3 * (turn + 1), n + 3 * (turn + 1)], `${turn} ${a.c.u}`);
+  }
+}
+
 // Des histoires tirées au sort : à la fin, tout le monde voit la même chose, et chaque page notée est comptée une fois
 const RUNS = Number(process.env.RUNS || 60);
 for (let seed = 1; seed <= RUNS; seed++) {
@@ -232,6 +261,35 @@ for (let seed = 1; seed <= RUNS; seed++) {
     assert.deepEqual(a.said, []);
   }
 }
+
+// Des pages notées par tout le monde, des coupures au pire moment, des pages rechargées : chacune compte une fois, et une seule
+let cuts = 0;
+for (let seed = 1; seed <= RUNS; seed++) {
+  const full = raw0();                                      // loin de zéro : sous zéro, une note remet d'abord le compte à zéro, et le total n'est plus une simple somme
+  for (const id of ['a', 'b', 'c']) full.p[id].writtenPages = 100;
+  full.days = { [T]: { a: 100, b: 100, c: 100 } };
+  const w = world(full, seats, seed + 3000);
+  const keep = ['lea', 'hugo', 'ines'].map(() => new Map());
+  const apps = ['lea', 'hugo', 'ines'].map((u, i) => app(w, u, keep[i]));
+  await calm(w);
+  let sum = 300;
+  for (let i = 0; i < 120; i++) {
+    const at = w.rnd(3), a = apps[at], act = w.rnd(10);
+    if (act < 4) { const n = 1 + w.rnd(3); a.add('abc'[w.rnd(3)], n); sum += n; a.save(); await null; }
+    else if (act === 4) { a.leaf('abc'[w.rnd(3)]).title = `T${i}`; a.save(); }
+    else if (act === 5) a.c.online = !a.c.online;
+    else if (act === 6) { a.typing = !a.typing; a.p.flush(); }
+    else if (act === 7) { a.c.cut(); await null; }
+    else if (act === 8 && !w.rnd(3)) { a.p.stop(); a.c.cb = null; a.c.cut(); apps[at] = app(w, a.c.u, keep[at], a.c); await null; await null; }
+    for (let j = w.rnd(5); j > 0; j--) { const c = w.clients[w.rnd(3)]; if (w.rnd(2)) c.serve(); else c.recv(); }
+    await null; await null;
+  }
+  for (const a of apps) { a.typing = false; a.p.flush(); }
+  await calm(w); await calm(w);
+  for (const a of apps) assert.deepEqual([total(a), noted(a)], [sum, sum], `coupures ${seed} : ${a.c.u}`);
+  cuts += w.clients.reduce((n, c) => n + (c.lost || 0), 0);
+}
+assert.ok(cuts > RUNS, `${cuts} envois refaits`);
 
 // Le document commun, lu par tout le monde, pendant que l'on note aussi à la main, hors connexion, et que l'on change de projet
 for (let seed = 1; seed <= RUNS; seed++) {
