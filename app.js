@@ -7952,6 +7952,7 @@ async function syncRemoteDocs({ manual, only, sigs, quiet, day }) {
       const now = Date.now();
       const from = state.group ? partage.seen(_proj, key) : undefined;
       const given = (sigs && sigs[key]) || null;
+      const was = f.sig || '';
       // Un Google Doc est suivi en direct (liveTick) : c'est ce suivi qui décide quand le relire en entier
       if (!manual && f.gdoc && !given) continue;
       if (!manual && !given && now - (_linkChecked.get(key) || 0) < LINK_EVERY) continue;
@@ -7982,7 +7983,7 @@ async function syncRemoteDocs({ manual, only, sigs, quiet, day }) {
         else {
           const r = await applyDocx(m, true);
           if (!here()) return null;
-          if (r === 'same') { out.upToDate++; out.read = true; }        // le texte a bougé, pas les pages (ou elles étaient déjà notées)
+          if (r === 'same') { out.upToDate++; if ((read || sig) !== was) out.read = true; }        // read : le texte a bougé, pas les pages (ou elles étaient déjà notées)
           else if (r) out.applied++;
           else if (state.group) { out.failed++; out.error = 'group-save'; }
         }
