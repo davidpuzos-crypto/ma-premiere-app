@@ -7,6 +7,7 @@
 
    Ce qui vit où :
      groups/{groupe}                   le travail commun (la forme est décrite dans groupes.js), et k, les places prises
+     groups/{groupe}/texts, images     ce qui s'écrit dans l'éditeur (texts.js, images.js) ; pens/{partie}, qui écrit où (stylo.js)
      groups/{groupe}/…                 ce qui va avec ; out/{place} : une place libérée par quelqu'un d'autre
      invites/{code}                    ce que montre le lien d'invitation, sans compte
      courses/{code}                    un cours ; g/{groupe} la fiche d'un groupe, t/{groupe} la réponse de l'enseignant·e
@@ -31,7 +32,7 @@ export async function markOf(key) {
   return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
-const SUBS = ['texts', 'pens', 'ici', 'sit', 'out'];      // ce qui peut se trouver sous un groupe, à effacer avec lui
+const SUBS = ['texts', 'pens', 'images', 'ici', 'sit', 'out'];      // ce qui peut se trouver sous un groupe, à effacer avec lui
 const CHUNK = 400;                                        // la base refuse plus de 500 ajouts d'un coup
 const WAIT = 15000;
 
@@ -57,9 +58,9 @@ export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WA
   const args = ops => ops.flatMap(({ path: p, op, v }) => [path(p), op === 'del' ? F.deleteField() : op === 'inc' ? F.increment(v) : v]);
 
   /** Tout de suite, ou pas du tout. Sans réseau, la base réessaie longtemps : au-delà de quinze secondes, on le dit. */
-  async function online(fn) {
+  async function online(fn, ms = wait) {
     let timer;
-    const late = new Promise((_, no) => { timer = setTimeout(() => no(trouble('offline')), wait); });
+    const late = new Promise((_, no) => { timer = setTimeout(() => no(trouble('offline')), ms); });
     try { return await Promise.race([F.runTransaction(db, fn), late]); } catch (e) { throw e.why ? e : trouble(reason(e), e); } finally { clearTimeout(timer); }
   }
   async function read(ref) {
@@ -158,6 +159,51 @@ export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WA
   }
   /** Le groupe, une fois. null s'il n'existe plus. */
   const once = id => read(groupRef(id));
+  /** Le même, tel que le serveur l'a en ce moment ; une erreur 'offline' s'il ne répond pas à temps. */
+  async function sure(id, ms = 5000) {
+    let timer;
+    const late = new Promise((_, no) => { timer = setTimeout(() => no(trouble('offline')), ms); });
+    try { const s = await Promise.race([(F.getDocFromServer || F.getDoc)(groupRef(id)), late]); return s.exists() ? s.data() : null; } catch (e) { throw e.why ? e : trouble(reason(e), e); } finally { clearTimeout(timer); }
+  }
+
+  /* ---- Écrire à plusieurs (stylo.js) ---- */
+  /** Ce qu'il faut à createPens pour les textes d'un groupe. me : ma place ; dev : cet appareil. Prendre et rendre ne se font que tout de suite. */
+  function writers(id, me, dev) {
+    const pen = ch => F.doc(db, 'groups', id, 'pens', ch);
+    const text = ch => F.doc(db, 'groups', id, 'texts', ch);
+    const said = async (t, ch) => { const s = await t.get(pen(ch)); return s.exists() ? s.data() : null; };
+    return {
+      watch: (data, error) => F.onSnapshot(F.collection(db, 'groups', id, 'pens'), snap => data(snap.docs.map(d => ({ ch: d.id, ...d.data() }))), e => error(reason(e))),
+      /** Rend la ligne telle qu'elle est ensuite : à moi, ou à qui écrit déjà là. */
+      take: (ch, held) => online(async t => {
+        const p = await said(t, ch);
+        if (p && p.by && p.by !== me && held(p)) return p;
+        const next = { ...p, by: me, dev, at: Date.now() };
+        t.set(pen(ch), next);
+        return next;
+      }, 6000),
+      drop: (ch, more) => online(async t => {
+        const p = await said(t, ch);
+        if (p && p.by === me && p.dev === dev) t.set(pen(ch), { ...p, ...more, by: '', at: Date.now(), last: me });
+      }, 6000),
+      forget: ch => F.deleteDoc(pen(ch)),
+      /**
+       * Envoyer un texte. make(celui du groupe, ou null) rend le document à écrire (avec son numéro, rev), la seule liste des versions, null s'il
+       * n'y a rien à faire, ou un mot qui dit pourquoi non. sure : la place est à moi, inutile de relire sa ligne ; row : cette ligne ;
+       * sign : c'est le moment de redire que je suis là. Rend ce qui a été écrit, le mot, ou 'held' : quelqu'un d'autre écrit là.
+       */
+      send: (ch, { sure, row, sign, held }, make) => online(async t => {
+        const [there, p] = await Promise.all([t.get(text(ch)), sure ? row : said(t, ch)]);
+        const out = make(there.exists() ? there.data() : null);
+        if (!out || typeof out === 'string') return out;
+        if (out.rev === undefined) { t.update(text(ch), out); return out; }
+        if (!sure && p && held(p)) return 'held';
+        t.set(text(ch), out);
+        if (!sure || sign) t.set(pen(ch), { ...p, by: sure ? me : (p && p.by) || '', dev, at: Date.now(), rev: out.rev, w: out.w, last: me });
+        return out;
+      }),
+    };
+  }
 
   /** Envoie des changements (changes, dans groupes.js). Hors connexion, ils partent au retour du réseau. */
   async function send(id, ops) {
@@ -221,6 +267,8 @@ export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WA
     if (raw) {
       for (const sub of SUBS) {
         const list = [];
+        // Les images s'effacent d'après leur relevé, sans les recevoir ; ensuite, il n'en reste d'ordinaire plus
+        if (sub === 'images') for (const x of Object.keys(((await read(F.doc(db, 'groups', id, sub, '_index'))) || {}).s || {})) await F.deleteDoc(F.doc(db, 'groups', id, sub, x));
         for (const d of (await F.getDocs(F.collection(db, 'groups', id, sub))).docs) {
           if (sub === 'texts') for (const v of (await F.getDocs(F.collection(db, 'groups', id, sub, d.id, 'v'))).docs) list.push(v.ref);
           list.push(d.ref);
@@ -310,5 +358,5 @@ export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WA
   const keepCard = (id, code, card) => F.setDoc(cardRef(code, id), { v: VERSION, at: stamp(), s: card }).catch(() => {});
   const replyTo = (code, id) => read(replyRef(code, id));
 
-  return { probe, create, invitation, join, watchMine, keepOwn, sendOwn, watch, once, send, count, keepInvite, leave, wipe, renew, free, course, createCourse, editCourse, courses, groupsOf, reply, dropCourse, attach, keepCard, replyTo };
+  return { probe, create, invitation, join, watchMine, keepOwn, sendOwn, watch, once, sure, writers, send, count, keepInvite, leave, wipe, renew, free, course, createCourse, editCourse, courses, groupsOf, reply, dropCourse, attach, keepCard, replyTo };
 }

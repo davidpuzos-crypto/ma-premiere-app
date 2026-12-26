@@ -169,6 +169,161 @@ assert.equal((await C.prof.groupsOf(cours)).length, 0);
 await C.lea.attach(made.id, cours, G.cardOf(now, T));
 step('la fiche arrive, la réponse aussi, et le groupe peut la retirer');
 
+console.log('\nÉcrire à plusieurs dans l\'éditeur');
+{
+  const { createTexts } = await import(new URL('./texts.js', new URL(COMMUN, 'file://')));
+  const { createImages } = await import(new URL('./images.js', new URL(COMMUN, 'file://')));
+  const { createPens } = await import(new URL('./stylo.js', new URL(COMMUN, 'file://')));
+  const g = made.id;
+  const para = text => ({ type: 'paragraph', content: [{ type: 'text', text }] });
+  const doc = (...list) => ({ type: 'doc', content: list.map(para) });
+  const says = rec => (rec ? rec.doc.content.map(b => (b.content || []).map(x => x.text).join('')) : null);
+  const words = d => d.content.reduce((k, b) => k + b.content[0].text.split(' ').length, 0);
+  /** L'éditeur d'une personne, sans son écran : sa réserve de textes et le registre des places. */
+  const desk = async (u, place, dev, { cut = false } = {}) => {
+    const d = { cut, moved: 0 };
+    // Une panne de réseau : plus rien ne part ni n'arrive
+    const F2 = { ...F, runTransaction: (...x) => (d.cut ? new Promise(() => {}) : F.runTransaction(...x)), getDocFromServer: (...x) => (d.cut ? Promise.reject(new Error('hors ligne')) : F.getDocFromServer(...x)), getDocsFromServer: (...x) => (d.cut ? Promise.reject(new Error('hors ligne')) : F.getDocsFromServer(...x)) };
+    const net = createCommun({ fs: F2, db: db[u], uid: () => u, wait: 2000 }).writers(g, place, dev);
+    d.pens = createPens({ net: { ...net, take: (...x) => (d.cut ? Promise.reject(new Error()) : net.take(...x)) }, me: place, dev, changed: () => { d.moved++; } });
+    d.pens.start();
+    d.t = createTexts({ fs: F2, db: db[u], uid: g, dev, root: ['groups', g], pens: d.pens });
+    await d.t.open();
+    await d.t.setMode('account');
+    d.write = (ch, x) => d.t.save(ch, { doc: x, w: words(x), c: 0, title: 'Terrain' });
+    d.read = async ch => says(await d.t.load(ch));
+    await d.pens.ready();
+    return d;
+  };
+  const A = 'Le tri commence à la maison.';
+  const B = 'Les familles habitent le même quartier.';
+  const D = 'La collecte passe deux fois par semaine.';
+  const lea = await desk('lea', pl, 'd1');
+  const hugo = await desk('hugo', ph, 'd2');
+  assert.equal(await lea.pens.take('b'), 'mine');
+  await lea.write('b', doc(A));
+  assert.equal(await lea.t.push('b'), 'saved');
+  assert.equal((await hugo.t.refresh('b')).kind, 'first');
+  assert.deepEqual(await hugo.read('b'), [A]);
+  assert.equal(await until(() => hugo.pens.holder('b')), true);
+  assert.deepEqual([hugo.pens.holder('b'), await hugo.pens.take('b')], [{ place: pl, me: false }, pl]);
+  step('Léa écrit, Hugo lit : une seule personne à la fois');
+  await hugo.write('b', doc(A, 'Tapé trop tôt.'));
+  assert.equal(await hugo.t.push('b'), 'held', 'rien ne part tant qu\'elle écrit');
+  const seen = [];
+  lea.t.watch('b', r => seen.push(r.kind));
+  await lea.write('b', doc(A, B));
+  assert.equal(await lea.t.push('b'), 'saved');
+  await lea.pens.drop('b', { rev: (await lea.t.load('b')).have, w: 11 });
+  assert.equal(await until(() => !hugo.pens.holder('b')), true);
+  assert.deepEqual(await hugo.t.behind(), ['b'], 'le registre dit ce qui a changé, sans charger les textes');
+  assert.equal(await hugo.t.push('b'), 'saved');
+  assert.deepEqual(await hugo.read('b'), [A, B, 'Tapé trop tôt.'], 'ce qui attendait s\'ajoute à la suite');
+  assert.equal(await until(async () => (await lea.read('b')).length === 3), true);
+  assert.deepEqual([seen, (await lea.t.load('b')).dirty, (await lea.t.load('b')).by], [['remote'], false, ph]);
+  step('la place rendue, ce qui attendait part, à la suite de ce qu\'elle a écrit');
+  // Sans connexion, puis de retour
+  hugo.cut = true;
+  assert.equal(await hugo.pens.take('b'), 'offline');
+  await hugo.write('b', doc(A, B, 'Tapé trop tôt.', 'Écrit dans le train.'));
+  assert.equal(await hugo.t.push('b'), 'offline');
+  assert.equal(await lea.pens.take('b'), 'mine');
+  await lea.write('b', doc(A, 'Une phrase de Léa entre les deux.', B, 'Tapé trop tôt.'));
+  assert.equal(await lea.t.push('b'), 'saved');
+  await lea.pens.drop('b', { rev: (await lea.t.load('b')).have });
+  hugo.cut = false;
+  assert.equal(await hugo.pens.take('b'), 'mine');
+  assert.equal(await hugo.t.push('b'), 'saved');
+  assert.deepEqual(await hugo.read('b'), [A, 'Une phrase de Léa entre les deux.', B, 'Tapé trop tôt.', 'Écrit dans le train.']);
+  assert.deepEqual((await hugo.t.versions('b')).map(v => v.n), [], 'rien à garder à part : tout y est');
+  await hugo.pens.drop('b');
+  step('écrit sans connexion : au retour, les deux se fondent');
+  // Le même paragraphe des deux côtés : celui du groupe reste, l'autre est dans l'historique, avec le prénom
+  assert.equal(await until(async () => (await lea.read('b')).length === 5), true);
+  hugo.cut = true;
+  await hugo.write('b', doc(A, 'Une phrase de Léa entre les deux.', `${B} Hugo le sait.`, 'Tapé trop tôt.', 'Écrit dans le train.', D));
+  await lea.pens.take('b');
+  await lea.write('b', doc(A, 'Une phrase de Léa entre les deux.', 'Les vingt familles habitent le même quartier.', 'Tapé trop tôt.', 'Écrit dans le train.'));
+  assert.equal(await lea.t.push('b'), 'saved');
+  await lea.pens.drop('b', { rev: (await lea.t.load('b')).have });
+  hugo.cut = false;
+  assert.equal(await hugo.t.push('b'), 'saved');
+  assert.deepEqual(await hugo.read('b'), [A, 'Une phrase de Léa entre les deux.', 'Les vingt familles habitent le même quartier.', 'Tapé trop tôt.', 'Écrit dans le train.', D]);
+  assert.equal(await until(async () => (await lea.t.versions('b')).length === 1), true);
+  const [v] = await lea.t.versions('b');
+  assert.deepEqual([v.n, v.u, (await lea.t.version('b', v.id)).content[2].content[0].text], ['Écrit sans connexion', ph, `${B} Hugo le sait.`]);
+  step('le même paragraphe changé des deux côtés : rien ne se perd');
+  // L'historique : chaque version dit de qui elle est ; en ajouter une ne touche pas au texte que quelqu'un écrit
+  await lea.pens.take('b');
+  await lea.t.snapshot('b', 'open');
+  await lea.write('b', doc(A, D));
+  const named = await hugo.t.snapshot('b', 'named', 'Avant la relecture');
+  assert.equal(await hugo.t.push('b'), 'saved');
+  assert.equal(await lea.t.push('b'), 'saved');
+  assert.ok((await hugo.t.load('b')).have < (await lea.t.load('b')).have);
+  await hugo.t.refresh('b');
+  const list = (await hugo.t.versions('b')).map(x => [x.k, x.u]);
+  assert.deepEqual(list, [['named', ph], ['other', ph], ['open', ph]], 'le texte tel que Hugo l\'avait laissé est à lui, à l\'heure de sa dernière phrase');
+  await lea.t.renameVersion('b', named.id, 'Relu par Léa');
+  await lea.t.removeVersion('b', v.id);
+  assert.equal(await lea.t.push('b'), 'saved');
+  await hugo.t.refresh('b');
+  assert.deepEqual((await hugo.t.versions('b')).map(x => x.n), ['Relu par Léa', '']);
+  assert.deepEqual([await hugo.read('b'), (await hugo.t.load('b')).dirty], [[A, D], false]);
+  await lea.pens.drop('b');
+  step('l\'historique se complète à plusieurs, avec le prénom de chacun·e');
+  // Deux envois au même instant, et un appareil de plus
+  const phone = await desk('hugo', ph, 'd3');
+  await hugo.pens.take('b');
+  await hugo.write('b', doc(A, D, B));
+  assert.equal(await phone.pens.take('b'), 'mine', 'mon autre appareil prend la suite sans attendre');
+  assert.equal(await until(() => hugo.pens.holder('b')), true);
+  assert.deepEqual(hugo.pens.holder('b'), { place: ph, me: true });
+  await phone.t.refresh('b');
+  await phone.write('b', doc('Depuis le téléphone.', A, D));
+  const both = await Promise.all([hugo.t.push('b'), phone.t.push('b')]);
+  assert.deepEqual(both.sort(), ['held', 'saved']);
+  await phone.pens.drop('b');
+  assert.equal(await until(() => !hugo.pens.holder('b')), true);
+  assert.equal(await hugo.t.push('b'), 'saved');
+  assert.deepEqual(await hugo.read('b'), ['Depuis le téléphone.', A, D, B]);
+  step('mes deux appareils ne s\'écrasent pas');
+  for (let i = 0; i < 8; i++) {
+    const out = await Promise.all([lea.pens.take('c'), hugo.pens.take('c')]);
+    assert.equal(out.filter(x => x === 'mine').length, 1, `une seule place, même au même instant : ${out}`);
+    await Promise.all([lea.pens.drop('c'), hugo.pens.drop('c')]);
+  }
+  step('demandée au même instant, la place ne va qu\'à une personne');
+  // Un texte effacé s'efface partout, et peut renaître
+  await phone.t.sync();
+  assert.deepEqual(await phone.read('b'), ['Depuis le téléphone.', A, D, B]);
+  await lea.t.remove('b');
+  assert.equal(await until(async () => !(await F.getDocFromServer(F.doc(db.hugo, 'groups', g, 'texts', 'b'))).exists()), true);
+  await phone.t.sync();
+  assert.deepEqual([await phone.read('b'), (await phone.t.all()).size], [null, 0]);
+  await lea.pens.take('b');
+  await lea.write('b', doc('Un nouveau départ.'));
+  assert.equal(await lea.t.push('b'), 'saved');
+  assert.equal((await hugo.t.refresh('b')).kind, 'remote', 'le nouveau passe devant l\'ancien, même sur l\'appareil qui l\'avait gardé');
+  assert.deepEqual(await hugo.read('b'), ['Un nouveau départ.']);
+  await assert.rejects(lea.t.wipeCloud(), /groupe/, 'on ne vide jamais les textes de tout le groupe');
+  step('un texte effacé s\'efface partout ; celui qui le remplace arrive');
+  // Les images vont avec le texte ; quelqu'un d'extérieur ne voit rien
+  const bytes = n => new Blob([new Uint8Array(n).fill(7)]);
+  const pics = u => createImages({ fs: F, db: db[u], uid: g, root: ['groups', g], used: () => lea.t.imagesUsed(), reduce: async b => ({ bytes: new Uint8Array(await b.arrayBuffer()), type: 'image/png', w: 10, h: 10 }) });
+  const store = pics('lea');
+  store.setMode('account');
+  const pic = await store.add(bytes(900));
+  assert.equal(await pic.state, 'saved');
+  assert.equal((await F.getDoc(F.doc(db.hugo, 'groups', g, 'images', pic.id))).data().n, 900);
+  await assert.rejects(store.wipeCloud(), /groupe/);
+  assert.equal(await why(F.getDoc(F.doc(db.prof, 'groups', g, 'images', pic.id)).catch(e => { throw Object.assign(e, { why: e.code }); })), 'permission-denied');
+  assert.equal(await why(F.getDoc(F.doc(db.prof, 'groups', g, 'texts', 'b')).catch(e => { throw Object.assign(e, { why: e.code }); })), 'permission-denied');
+  for (const d of [lea, hugo, phone]) { d.t.stopWatch(); d.pens.stop(); }
+  made.pic = pic.id;
+  step('les images suivent le texte, et personne d\'autre ne lit ni l\'un ni les autres');
+}
+
 console.log('\nPartir');
 assert.equal(await C.lea.leave(made.id, pl), 'left');
 {
@@ -186,7 +341,7 @@ await F.setDoc(F.doc(db.ines, 'groups', made.id, 'texts', 'a'), { rev: 1 });
 await F.setDoc(F.doc(db.ines, 'groups', made.id, 'texts', 'a', 'v', '1'), { t: 1 });
 assert.equal(await C.hugo.leave(made.id, ph), 'left');
 assert.equal(await C.ines.leave(made.id, made.ines), 'erased');
-assert.equal(await admin(async a => (await F.getDocs(F.collection(a, 'groups', made.id, 'texts', 'a', 'v'))).size + (await F.getDocs(F.collection(a, 'groups', made.id, 'texts'))).size), 0);
+assert.equal(await admin(async a => (await F.getDocs(F.collection(a, 'groups', made.id, 'texts', 'a', 'v'))).size + (await Promise.all(['texts', 'pens', 'images'].map(x => F.getDocs(F.collection(a, 'groups', made.id, x))))).reduce((k, l) => k + l.size, 0)), 0);
 assert.deepEqual([await C.ines.once(made.id), await C.ines.invitation(made.code), (await C.prof.groupsOf(cours)).length], [null, null, 0], 'rien ne reste');
 assert.equal(await C.ines.leave(made.id, made.ines), 'gone');
 await C.prof.dropCourse(cours);

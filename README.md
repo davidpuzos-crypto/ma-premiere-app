@@ -112,6 +112,7 @@ On passe de l'une à l'autre là où l'on en a besoin : un chapitre du plan ouvr
 | `paste.js` | Ce qui est collé dans l'éditeur : listes et notes de Word et de LibreOffice, Google Docs, tableaux d'un tableur ou du web |
 | `paper.js` | Tout ce qui se calcule sur un texte de l'éditeur : mots, pages, export et import Word, Markdown et texte, tableaux, images et citations compris, page de titre et sommaire (testé) |
 | `texts.js` | L'enregistrement des textes : appareil, compte, versions, conflits entre deux appareils (testé) |
+| `stylo.js` | Écrire à plusieurs dans un texte : une personne à la fois, la place qui se prend en tapant et se libère toute seule, deux textes partis du même qui se fondent (pur et testé) |
 | `passages.js` | Ce que devient un texte quand le plan change : quel passage va dans quel texte, sans perte ni copie (pur et testé) |
 | `remplacer.js` | « Tout remplacer » : trouver les passages (mot exact, apostrophes et espaces du clavier), garder leur majuscule et leur mise en forme (pur et testé) |
 | `images.js` | L'enregistrement des images : réduction, appareil, compte, place comptée, effacement de celles qui ne servent plus (testé) |
