@@ -370,7 +370,7 @@ export function createReader(env) {
       if (!others) others = L.linesElsewhere((await env.others()).map(({ title, doc: d }) => ({ title, blocks: blocksOf(d, title) })));
     } catch (e) {
       console.warn('Relecture :', e);
-      toast('Les emprunts n\'ont pas pu s\'ouvrir. Vérifiez votre connexion, puis réessayez.', 'warn');
+      if (at) toast('Les emprunts n\'ont pas pu s\'ouvrir. Vérifiez votre connexion, puis réessayez.', 'warn');
       return;
     }
     if (at) go('loans');

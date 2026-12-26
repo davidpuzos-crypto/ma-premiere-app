@@ -1053,6 +1053,7 @@ export function createWriter(host) {
   function loadReader() {
     if (!reading) {
       reading = import('./relire.js').then(m => {
+        if (!view) return null;                                      // le compte s'est fermé avant qu'elle n'arrive
         reader = m.createReader({
           uid: host.uid, $, esc, icon, toast, act: (...a) => act(...a), view: () => view, locked: () => !!locked, kind: () => host.kind(),
           here: () => (cur && view && place === 'text' ? { id: cur.id, title: cur.title } : null),
@@ -3185,7 +3186,7 @@ export function createWriter(host) {
     relire: what => {                                              // what : 'style', depuis le nombre affiché pendant que l'on écrit
       if (findOpen) act('find', false, true);
       if (looking()) flip(true);
-      return loadReader().then(r => r.open(what)).catch(e => { console.warn('Relecture :', e); toast('La relecture n\'a pas pu s\'ouvrir. Vérifiez votre connexion, puis réessayez.', 'warn'); });
+      return loadReader().then(r => r && r.open(what)).catch(e => { console.warn('Relecture :', e); toast('La relecture n\'a pas pu s\'ouvrir. Vérifiez votre connexion, puis réessayez.', 'warn'); });
     },
     findNext: () => { findNext(view.state, view.dispatch); },
     findPrev: () => { findPrev(view.state, view.dispatch); },

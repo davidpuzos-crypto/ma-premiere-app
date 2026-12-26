@@ -14248,6 +14248,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       assert.deepEqual(await page.evaluate(() => { const el = document.getElementById('wrRd'); return [document.documentElement.scrollWidth <= innerWidth, el.scrollWidth <= el.clientWidth]; }), [true, true], `${what} : rien ne déborde`);
       const small = await page.$$eval('#wrRd :is(button, a.btn, label)', els => els.map(e => [e.textContent.trim() || e.getAttribute('aria-label'), e.getBoundingClientRect()]).filter(([, r]) => r.width && (r.height < 44 || r.width < 44)).map(([t, r]) => `${t} ${Math.round(r.width)} × ${Math.round(r.height)}`));
       assert.deepEqual(small, [], what);
+      assert.ok(await page.$eval('#wrRdN', e => e.offsetHeight) <= 24, `${what} : « 1 sur 3 » tient sur une ligne`);
       assert.equal(await page.isVisible('#wrTools'), false, `${what} : une seule barre à la fois`);
       return bar;
     };
