@@ -5355,7 +5355,7 @@ const equipe = createEquipe({
   current: () => (state.group ? _proj : ''),
   stateOf: id => (id === _proj ? state : (_others.find(o => o.id === id) || {}).s || null),
   read: raw => normalizeState(raw),
-  room: s => hasRoom(newRaw(s).projects), store: storeCopy, copy: copyOf, wrote: s => teamWrote(s),
+  room: s => hasRoom(newRaw(s).projects), store: storeCopy, copy: copyOf, wrote: s => teamWrote(s), texts: textsFor, give: giveTexts,
   forget: id => (currentUser ? forgetGroups(currentUser.uid, [id]).catch(e => console.warn('Textes d\'un groupe quitté :', e)) : null),
   open: id => openProject(id),
   settle: () => { if (_saveTimer) saveNow(); },
@@ -9942,12 +9942,50 @@ async function copyOf(s, sure = false) {
   const { on, asked, own, off, moves } = s.writer;
   return Object.keys(kept.texts).length ? { ...bare, writer: { ...bare.writer, on, asked, own, off, moves }, ...kept } : bare;
 }
-/** Les textes d'une réserve et leurs images, comme les garde une sauvegarde. */
-async function gather({ texts, images }) {
+/** Les textes d'un de mes projets, pour un groupe qui en naît : ceux de ces parties (ids), leurs images et les réglages d'écriture ; null s'il n'y en a pas. */
+async function textsFor(s, ids) {
+  if (!teamWrote(s)) return null;
+  if (_writer) await _writer.flush();
+  const kept = await gather(await openStores(), ids);
+  const { store: _s, dev: _d, typo: _t, ...writer } = s.writer;      // où l'on garde ses textes et ses habitudes de frappe : à soi, pas au groupe
+  return Object.keys(kept.texts).length ? { ...kept, writer: { ...JSON.parse(JSON.stringify(writer)), on: true, asked: true } } : null;
+}
+/** Le groupe les reçoit : tout le monde pourra les lire, et le projet garde les siens. Rien n'y est compté comme écrit aujourd'hui. */
+async function giveTexts(id, me, { texts: map, images: pics }) {
+  const left = {};
+  let full = false;
+  try {
+    const [{ texts, images }, P] = await Promise.all([state.group && state.group.id === id ? teamStores() : groupStores(id, me), import('./paper.js')]);
+    await images.restore(pics);
+    for (const [ch, t] of Object.entries(map)) {
+      const doc = P.cleanDoc(t.doc);
+      const c = P.count(doc);
+      let said = '';
+      if (await texts.pens.take(ch) === 'mine') {
+        await texts.save(ch, { doc, w: c.words, c: c.chars, title: t.title });
+        await texts.patch(ch, r => ({ base: null, tr: r.at }));
+        said = await texts.push(ch);
+        const rec = await texts.load(ch);
+        if (said === 'saved') await texts.pens.drop(ch, { rev: rec.have || 0, w: rec.w });
+      }
+      if (said !== 'saved') left[ch] = t;
+    }
+    full = await images.sync() === 'full';
+    if (_writer && state.group && state.group.id === id) await _writer.reload();
+  } catch (e) { console.error('Textes donnés au groupe :', e); Object.assign(left, map); }
+  const n = Object.keys(left).length;
+  if (n) {
+    toast(`${n > 1 ? `${n} textes n'ont` : 'Un texte n\'a'} pas pu rejoindre le groupe. ${n > 1 ? 'Ils restent' : 'Il reste'} dans votre projet.`, 'warn', { key: 'donner', duration: 20000,
+      action: { label: 'Réessayer', fn: () => giveTexts(id, me, { texts: left, images: pics }) } });
+  } else if (full) toast('Certaines images sont trop lourdes pour le groupe. Elles restent dans votre projet.', 'warn', { key: 'donner', duration: 9000 });
+}
+/** Les textes d'une réserve et leurs images, comme les garde une sauvegarde. only : ceux-là seulement. */
+async function gather({ texts, images }, only = null) {
   const P = await import('./paper.js');
   const out = {};
   const pics = [];
   for (const [id, rec] of await texts.all()) {
+    if (only && !only.includes(id)) continue;
     const ids = P.imagesOf(rec.doc);
     if (rec.w > 0 || ids.length) { out[id] = { title: rec.title || '', doc: rec.doc }; pics.push(...ids); }
   }

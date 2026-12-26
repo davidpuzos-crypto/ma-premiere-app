@@ -973,7 +973,7 @@ export function createWriter(host) {
     if (news) tellCounted(ch, news, rec, m);
     if (crew && grip === 'mine' && m.words >= 40 && !offered.has(ch.id) && !crew.who(ch.id).length) {
       offered.add(ch.id);
-      toast('Personne ne s\'occupe encore de cette partie.', '', { key: 'wr-take', duration: 9000, action: { label: 'M\'en charger', fn: () => crew.take(ch.id) } });
+      toast(`Personne ne s'occupe encore de « ${short(ch.title)} ».`, '', { key: 'wr-take', duration: 9000, action: { label: 'M\'en charger', fn: () => crew.take(ch.id) } });
     }
   }
   let ledger = Promise.resolve();
@@ -2859,12 +2859,13 @@ export function createWriter(host) {
     const list = await texts.versions(id);
     ver = { ch: id, id: '', doc: null };
     let day = '';
-    const kindOf = v => (crew && v.k === 'save' && v.u !== crew.me ? 'Version enregistrée' : KIND_LABEL[v.k] || KIND_LABEL.auto);
+    // Dans un groupe, le prénom dit déjà de qui vient une version écrite « en même temps » : « Autre appareil » n'y ajouterait rien
+    const kindOf = v => (crew && v.k === 'other' && v.n ? '' : crew && v.k === 'save' && v.u !== crew.me ? 'Version enregistrée' : KIND_LABEL[v.k] || KIND_LABEL.auto);
     const row = v => {
       const d = dayName(v.t);
       const head = d === day ? '' : `<h3 class="wr-ver-d">${d}</h3>`;
       day = d;
-      const more = v.n ? `${clockText(v.t)}${v.k === 'named' ? '' : ` · ${kindOf(v)}`}` : kindOf(v);
+      const more = v.n ? [clockText(v.t), v.k === 'named' ? '' : kindOf(v)].filter(Boolean).join(' · ') : kindOf(v);
       const by = crew && v.u ? crew.name(v.u) : '';
       return `${head}<button type="button" class="wr-ver" onclick="writeDo('verOpen', '${v.id}')"><span class="wr-ver-m"><strong>${esc(v.n || clockText(v.t))}</strong><span>${by ? `${esc(by)} · ` : ''}${more}</span></span><span class="wr-ver-n">${plural(v.w, 'mot')}</span>${icon('chevron-right', 'ic-sm')}</button>`;
     };
@@ -3147,6 +3148,7 @@ export function createWriter(host) {
     $('wrExpTodoRow').classList.add('hidden');
     $('wrExpTitle').value = host.bookTitle();
     $('wrExpTitle').placeholder = host.bookName();
+    $('wrExpName').maxLength = crew ? 200 : 80;                  // un groupe signe de tous ses prénoms
     $('wrExpName').value = host.author();
     $('wrExpLine').value = conf().cover.line;
     $('wrExpLine').placeholder = host.coverEx();
@@ -3343,7 +3345,7 @@ export function createWriter(host) {
     followSoon();
     if (place === 'lib') { if (libKey !== libraryKey()) showLibrary(true); return; }
     if (!cur || !chapterOf(cur.id)) {                                                    // le chapitre ouvert a quitté le plan
-      if (crew && cur) toast(`« ${short(cur.title)} » vient d'être retirée de notre plan. Son texte est gardé, au bas de cette page.`, '', { duration: 9000 });
+      if (crew && cur) toast(`« ${short(cur.title)} » vient d'être retirée de notre plan. Son texte est gardé, au bas de cette page.`, '', { key: 'wr-take', duration: 9000 });
       showLibrary();
       return;
     }
