@@ -274,6 +274,7 @@ export function createDetector(env) {
       html: `<dl class="wr-rd-w">
         <div><dt>${say('Écrit par une IA')}</dt><dd>${say(`Sur 100 passages de 2025 et 2026, il en signale ${WORTH.ai[0]} comme « fort », et ${WORTH.ai[1]} comme « un peu ».`)}</dd></div>
         <div><dt>${say('Écrit par une personne')}</dt><dd>${say(`Sur 1 000 passages de mémoires, de thèses et d'articles, il en signale ${WORTH.people[0]} comme « fort » à tort, et ${WORTH.people[1]} comme « un peu ». Davantage dans les résumés.`)}</dd></div>
+        <div><dt>${say('Comment il lit')}</dt><dd>${say('Par passages de 150 à 400 mots, des paragraphes entiers. Dans un passage signalé, un paragraphe peut être de vous.')}</dd></div>
         <div><dt>${say('Ce qui lui échappe')}</dt><dd>${say('Un texte d\'IA retravaillé pour ne pas en avoir l\'air. Et, le plus souvent, votre texte quand une IA l\'a seulement corrigé ou reformulé.')}</dd></div>
         <div><dt>${say('Les autres détecteurs')}</dt><dd>${say('Celui de votre établissement peut dire autre chose. Aucun ne prouve qui a écrit.')}</dd></div></dl>`,
       acts: button('versions', 'Mes versions, comme preuve') + (kept && !job ? button('aidrop', `Le retirer de cet appareil (${mo(DETECTOR_SIZE)} Mo)`) : ''),

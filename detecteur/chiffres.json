@@ -1,0 +1,551 @@
+{
+ "modele": "ProseGuard petit, 4 bits, vocabulaire français",
+ "mesure_le": "2026-12-26",
+ "octets": 54762319,
+ "seuils": [
+  {
+   "mots": [
+    150,
+    219
+   ],
+   "fort": 2.47,
+   "relire": 1.29
+  },
+  {
+   "mots": [
+    220,
+    299
+   ],
+   "fort": 2.34,
+   "relire": 1.16
+  },
+  {
+   "mots": [
+    300,
+    400
+   ],
+   "fort": 2.07,
+   "relire": 0.89
+  }
+ ],
+ "comment": "Seuils réglés sur la moitié des documents, taux mesurés sur l’autre moitié. Un passage : 150 à 400 mots, des paragraphes entiers, pris partout dans les documents. « relire » compte aussi les passages « fort ». L’intervalle à 95 % tient compte de ce que plusieurs passages viennent du même document.",
+ "fausses_alertes": {
+  "universitaires": {
+   "fort": {
+    "signales": 13,
+    "passages": 2394,
+    "documents": 613,
+    "taux": 0.0054,
+    "intervalle": [
+     0.0026,
+     0.0093
+    ]
+   },
+   "relire": {
+    "signales": 46,
+    "passages": 2394,
+    "documents": 613,
+    "taux": 0.0192,
+    "intervalle": [
+     0.0132,
+     0.026
+    ]
+   },
+   "par_longueur": [
+    {
+     "mots": [
+      150,
+      219
+     ],
+     "fort": {
+      "signales": 4,
+      "passages": 705,
+      "documents": 313,
+      "taux": 0.0057,
+      "intervalle": [
+       0.0013,
+       0.0145
+      ]
+     },
+     "relire": {
+      "signales": 12,
+      "passages": 705,
+      "documents": 313,
+      "taux": 0.017,
+      "intervalle": [
+       0.0082,
+       0.0295
+      ]
+     }
+    },
+    {
+     "mots": [
+      220,
+      299
+     ],
+     "fort": {
+      "signales": 8,
+      "passages": 1189,
+      "documents": 305,
+      "taux": 0.0067,
+      "intervalle": [
+       0.0026,
+       0.0132
+      ]
+     },
+     "relire": {
+      "signales": 24,
+      "passages": 1189,
+      "documents": 305,
+      "taux": 0.0202,
+      "intervalle": [
+       0.0126,
+       0.0299
+      ]
+     }
+    },
+    {
+     "mots": [
+      300,
+      400
+     ],
+     "fort": {
+      "signales": 1,
+      "passages": 500,
+      "documents": 168,
+      "taux": 0.002,
+      "intervalle": [
+       0.0,
+       0.0111
+      ]
+     },
+     "relire": {
+      "signales": 10,
+      "passages": 500,
+      "documents": 168,
+      "taux": 0.02,
+      "intervalle": [
+       0.0089,
+       0.0365
+      ]
+     }
+    }
+   ]
+  },
+  "universitaires_reglage": {
+   "fort": {
+    "signales": 11,
+    "passages": 2384,
+    "documents": 617,
+    "taux": 0.0046,
+    "intervalle": [
+     0.0022,
+     0.0082
+    ]
+   },
+   "relire": {
+    "signales": 46,
+    "passages": 2384,
+    "documents": 617,
+    "taux": 0.0193,
+    "intervalle": [
+     0.0136,
+     0.0266
+    ]
+   }
+  },
+  "corps_des_textes": {
+   "fort": {
+    "signales": 4,
+    "passages": 1871,
+    "documents": 90,
+    "taux": 0.0021,
+    "intervalle": [
+     0.0,
+     0.0055
+    ]
+   },
+   "relire": {
+    "signales": 22,
+    "passages": 1871,
+    "documents": 90,
+    "taux": 0.0118,
+    "intervalle": [
+     0.0059,
+     0.018
+    ]
+   }
+  },
+  "resumes": {
+   "fort": {
+    "signales": 9,
+    "passages": 523,
+    "documents": 523,
+    "taux": 0.0172,
+    "intervalle": [
+     0.0057,
+     0.0324
+    ]
+   },
+   "relire": {
+    "signales": 24,
+    "passages": 523,
+    "documents": 523,
+    "taux": 0.0459,
+    "intervalle": [
+     0.0287,
+     0.0675
+    ]
+   }
+  },
+  "etudiants_autre_langue": {
+   "fort": {
+    "signales": 0,
+    "passages": 167,
+    "documents": 167,
+    "taux": 0.0,
+    "intervalle": [
+     0.0,
+     0.0218
+    ]
+   },
+   "relire": {
+    "signales": 3,
+    "passages": 167,
+    "documents": 167,
+    "taux": 0.018,
+    "intervalle": [
+     0.0,
+     0.0516
+    ]
+   }
+  },
+  "etudiants_langue_francaise": {
+   "fort": {
+    "signales": 1,
+    "passages": 99,
+    "documents": 99,
+    "taux": 0.0101,
+    "intervalle": [
+     0.0,
+     0.055
+    ]
+   },
+   "relire": {
+    "signales": 2,
+    "passages": 99,
+    "documents": 99,
+    "taux": 0.0202,
+    "intervalle": [
+     0.0,
+     0.0711
+    ]
+   }
+  },
+  "romans": {
+   "fort": {
+    "signales": 0,
+    "passages": 21,
+    "documents": 7,
+    "taux": 0.0,
+    "intervalle": [
+     0.0,
+     0.1611
+    ]
+   },
+   "relire": {
+    "signales": 2,
+    "passages": 21,
+    "documents": 7,
+    "taux": 0.0952,
+    "intervalle": [
+     0.0,
+     0.3038
+    ]
+   }
+  },
+  "web": {
+   "fort": {
+    "signales": 0,
+    "passages": 19,
+    "documents": 17,
+    "taux": 0.0,
+    "intervalle": [
+     0.0,
+     0.1765
+    ]
+   },
+   "relire": {
+    "signales": 0,
+    "passages": 19,
+    "documents": 17,
+    "taux": 0.0,
+    "intervalle": [
+     0.0,
+     0.1765
+    ]
+   }
+  }
+ },
+ "detection": {
+  "ia_2025_2026": {
+   "fort": {
+    "signales": 279,
+    "passages": 358,
+    "documents": 272,
+    "taux": 0.7793,
+    "intervalle": [
+     0.7273,
+     0.8243
+    ]
+   },
+   "relire": {
+    "signales": 325,
+    "passages": 358,
+    "documents": 272,
+    "taux": 0.9078,
+    "intervalle": [
+     0.873,
+     0.9379
+    ]
+   },
+   "par_longueur": [
+    {
+     "mots": [
+      150,
+      219
+     ],
+     "fort": {
+      "signales": 123,
+      "passages": 162,
+      "documents": 134,
+      "taux": 0.7593,
+      "intervalle": [
+       0.6859,
+       0.8314
+      ]
+     },
+     "relire": {
+      "signales": 140,
+      "passages": 162,
+      "documents": 134,
+      "taux": 0.8642,
+      "intervalle": [
+       0.8016,
+       0.9205
+      ]
+     }
+    },
+    {
+     "mots": [
+      220,
+      299
+     ],
+     "fort": {
+      "signales": 119,
+      "passages": 156,
+      "documents": 145,
+      "taux": 0.7628,
+      "intervalle": [
+       0.6882,
+       0.8323
+      ]
+     },
+     "relire": {
+      "signales": 145,
+      "passages": 156,
+      "documents": 145,
+      "taux": 0.9295,
+      "intervalle": [
+       0.8773,
+       0.9673
+      ]
+     }
+    },
+    {
+     "mots": [
+      300,
+      400
+     ],
+     "fort": {
+      "signales": 37,
+      "passages": 40,
+      "documents": 38,
+      "taux": 0.925,
+      "intervalle": [
+       0.7961,
+       1.0
+      ]
+     },
+     "relire": {
+      "signales": 40,
+      "passages": 40,
+      "documents": 38,
+      "taux": 1.0,
+      "intervalle": [
+       0.9119,
+       1.0
+      ]
+     }
+    }
+   ]
+  },
+  "ia_2025_2026_un_passage_par_texte": {
+   "fort": {
+    "signales": 215,
+    "passages": 273,
+    "documents": 272,
+    "taux": 0.7875,
+    "intervalle": [
+     0.7342,
+     0.8346
+    ]
+   },
+   "relire": {
+    "signales": 247,
+    "passages": 273,
+    "documents": 272,
+    "taux": 0.9048,
+    "intervalle": [
+     0.8636,
+     0.9377
+    ]
+   }
+  },
+  "meme_sujet": {
+   "fort": {
+    "signales": 37,
+    "passages": 60,
+    "documents": 60,
+    "taux": 0.6167,
+    "intervalle": [
+     0.4821,
+     0.7393
+    ]
+   },
+   "relire": {
+    "signales": 53,
+    "passages": 60,
+    "documents": 60,
+    "taux": 0.8833,
+    "intervalle": [
+     0.7743,
+     0.9667
+    ]
+   }
+  },
+  "ia_2023_2024": {
+   "fort": {
+    "signales": 34,
+    "passages": 50,
+    "documents": 50,
+    "taux": 0.68,
+    "intervalle": [
+     0.533,
+     0.8048
+    ]
+   },
+   "relire": {
+    "signales": 41,
+    "passages": 50,
+    "documents": 50,
+    "taux": 0.82,
+    "intervalle": [
+     0.6856,
+     0.92
+    ]
+   }
+  },
+  "ia_humanisee": {
+   "fort": {
+    "signales": 0,
+    "passages": 20,
+    "documents": 20,
+    "taux": 0.0,
+    "intervalle": [
+     0.0,
+     0.1684
+    ]
+   },
+   "relire": {
+    "signales": 0,
+    "passages": 20,
+    "documents": 20,
+    "taux": 0.0,
+    "intervalle": [
+     0.0,
+     0.1684
+    ]
+   }
+  },
+  "humain_reformule_par_ia": {
+   "fort": {
+    "signales": 3,
+    "passages": 30,
+    "documents": 30,
+    "taux": 0.1,
+    "intervalle": [
+     0.0,
+     0.2653
+    ]
+   },
+   "relire": {
+    "signales": 10,
+    "passages": 30,
+    "documents": 30,
+    "taux": 0.3333,
+    "intervalle": [
+     0.1667,
+     0.5281
+    ]
+   }
+  },
+  "humain_corrige_par_ia": {
+   "fort": {
+    "signales": 1,
+    "passages": 30,
+    "documents": 30,
+    "taux": 0.0333,
+    "intervalle": [
+     0.0,
+     0.1722
+    ]
+   },
+   "relire": {
+    "signales": 2,
+    "passages": 30,
+    "documents": 30,
+    "taux": 0.0667,
+    "intervalle": [
+     0.0,
+     0.2207
+    ]
+   }
+  }
+ },
+ "cent_pages": {
+  "passages": 80,
+  "fort": {
+   "attendus": 0.11,
+   "documents": 121,
+   "documents_touches": 3,
+   "passages": 2168
+  },
+  "relire": {
+   "attendus": 0.63,
+   "documents": 121,
+   "documents_touches": 15,
+   "passages": 2168
+  },
+  "comment": "Un document de 100 pages donne 80 passages environ (183 mémoires et thèses). Nombre de passages signalés à tort attendu pour un document écrit sans IA, d’après les documents dont on a lu au moins 8 passages."
+ },
+ "a_dire": [
+  "Sur 1 000 passages universitaires écrits par des personnes, 5 sont signalés « fort » à tort, et 19 « fort » ou « à relire » (2394 passages de 613 documents).",
+  "Sur 100 passages écrits par une IA de 2025 ou 2026, 78 sont signalés « fort », et 91 « fort » ou « à relire » (358 passages de 272 textes).",
+  "Un mémoire de 100 pages écrit sans IA : en moyenne 0,11 passage « fort » à tort et 0,63 « à relire », sur 80. Plusieurs passages « fort » dans un même texte ne sont donc pas un hasard ordinaire, mais ne prouvent rien à eux seuls.",
+  "Une IA à qui l’on demande d’écrire comme une personne passe inaperçue : 0 sur 20 textes repérés. Un texte de la personne reformulé par une IA : 10 sur 30.",
+  "Les résumés de mémoire ou de thèse sont plus exposés aux fausses alertes : 1,7 % « fort », 4,6 % en comptant « à relire » (523 résumés).",
+  "Étudiants dont le français n’est pas la langue maternelle : 0 sur 167 copies signalées « fort », 3 sur 167 en comptant « à relire ».",
+  "Moins de 150 mots : on ne juge pas."
+ ]
+}
