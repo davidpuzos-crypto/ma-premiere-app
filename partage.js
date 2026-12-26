@@ -171,6 +171,20 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
   /** Le même, pour un groupe que je viens de créer ou de rejoindre : qu'il ne soit pas encore dans ma liste ne veut pas dire qu'il n'existe pas. */
   const arrival = id => settled(id, 60000, true);
 
+  /**
+   * Le groupe tel que le serveur l'a en ce moment, à l'écran aussitôt : avant de compter sur ses pages (l'éditeur). Vrai ; 'busy', une saisie est en
+   * cours et il attend ; faux, pas de réponse.
+   */
+  async function sure(id) {
+    const s = all.get(id);
+    if (!s || !s.base) return false;
+    let raw;
+    try { raw = await commun.sure(id); } catch { return false; }
+    if (!raw || all.get(id) !== s) return false;
+    took(s, raw);
+    return s.held ? 'busy' : true;
+  }
+
   /* ---- Lire ---- */
   /** Les données d'un groupe, réunies avec celles de la personne : ce que normalizeState lit comme un projet ordinaire. */
   function raw(id, common) {
@@ -326,7 +340,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
   const asState = s => { const x = shown(s, { chapters: [], writer: {} }); return { ...x, journal: {}, writingDays: [1, 2, 3, 4, 5], pauses: [] }; };
 
   return {
-    start, stop, flush, has, ids, team, knows: id => all.has(id), awaited: () => all.size > 0, raw, live, save, push, seen, count, mark, touched, undo, settled, arrival,
+    start, stop, flush, has, ids, team, knows: id => all.has(id), awaited: () => all.size > 0, raw, live, sure, save, push, seen, count, mark, touched, undo, settled, arrival,
     ready: () => ready, listed: () => listed,
     probe: () => commun.probe().then(ok => { if (ok !== null) ready = ok; return ok; }),
     me: id => (all.has(id) ? all.get(id).me : ''),

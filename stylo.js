@@ -30,6 +30,9 @@ export function createPens({ net, me, dev, now = () => Date.now(), changed = () 
   let stop = null;
   let timer = 0;
   let waiting = [];
+  // Prendre et rendre la même place se suivent : la rendre après l'avoir reprise la laisserait à tout le monde sans qu'on le sache
+  const turns = new Map();
+  const inTurn = (ch, fn) => { const p = (turns.get(ch) || Promise.resolve()).then(fn, fn); turns.set(ch, p.catch(() => {})); return p; };
 
   /** Depuis quand la ligne est ainsi. L'horloge de l'autre appareil peut être fausse : dès qu'on l'a vue bouger, c'est celle d'ici qui compte. */
   function since(ch, pen) {
@@ -72,20 +75,20 @@ export function createPens({ net, me, dev, now = () => Date.now(), changed = () 
   function halt() { if (stop) stop(); stop = null; cancel(timer); }
 
   /** Prendre la place : 'mine', 'offline' (on ne sait pas : pas de réponse), ou la place de qui écrit déjà là. */
-  async function take(ch) {
+  const take = ch => inTurn(ch, async () => {
     let pen;
     try { pen = await net.take(ch, p => held(ch, p)); } catch (e) { return 'offline'; }       // eslint-disable-line no-unused-vars
     if (!isMe(pen)) return pen.by;
     list.set(ch, { ...pen, got: now() });
     return 'mine';
-  }
+  });
   /** La rendre. said : { rev, w } le texte tel qu'on le laisse. Sans réponse du réseau, elle se libérera toute seule. */
-  function drop(ch, said = {}) {
+  const drop = (ch, said = {}) => inTurn(ch, async () => {
     const p = list.get(ch);
-    if (!p || !isMe(p)) return Promise.resolve();
+    if (!p || !isMe(p)) return;
     list.set(ch, { ...p, ...said, by: '' });
-    return net.drop(ch, said).catch(() => {});
-  }
+    try { await net.drop(ch, said); } catch { /* sans réseau : personne ne la verra tenue au-delà de six minutes */ }
+  });
 
   /** Envoyer un texte d'un seul tenant (make : voir writers). Sans la place, il ne part que si personne d'autre n'y écrit. */
   async function send(ch, make) {
