@@ -1345,12 +1345,14 @@ export const sayLoads = loads => loads.map(x => {
 }).join(', ');
 /** « à rendre le 18 janvier » ; rien sans date, ni une fois qu'elle est passée : un message n'annonce que ce qui vient. */
 const toHand = (state, today) => (state.deadline && state.deadline >= today ? `à rendre ${dueOn(state, today)}` : '');
-/** Le message qui porte l'invitation : ce qui est proposé, et que tout peut encore changer. word : rapport, mémoire… ; link : son adresse. */
-export function sayInvite(state, today, word, link, code) {
+/** Le message qui porte l'invitation : ce qui est proposé, et que tout peut encore changer. word : rapport, mémoire… ; link : son adresse ;
+ *  mine : je viens de créer ce groupe. Plus tard, on ne sait plus qui a posé le plan : le message ne le dit pas. */
+export function sayInvite(state, today, word, link, code, mine = false) {
   const pages = sums(state.chapters).total;
   const list = leaves(state.chapters);
   const free = freeParts(state).length;
-  const about = `${list.length ? 'J\'ai posé le plan de' : 'J\'ai ouvert un groupe pour'} notre ${word}${state.documentTitle ? ` « ${state.documentTitle} »` : ''}`;
+  const [plan, empty] = mine ? ['J\'ai posé le plan de', 'J\'ai ouvert un groupe pour'] : ['Voici le plan de', 'Voici le groupe de'];
+  const about = `${list.length ? plan : empty} notre ${word}${state.documentTitle ? ` « ${state.documentTitle} »` : ''}`;
   const facts = [pages > 0 ? sayPages(pages) : '', toHand(state, today)].filter(Boolean).join(', ');
   const now = !list.length ? 'Le plan reste à faire.' : list.every(l => l.done) ? 'Tout est écrit.' : free ? `Il reste ${free > 1 ? 'des parties' : 'une partie'} à prendre.` : 'Chaque partie a un prénom, et tout peut encore changer.';
   return `${about}${facts ? ` : ${facts}` : ''}. ${now} Pour voir, sans compte : ${link} (code ${sayCode(code)})`;

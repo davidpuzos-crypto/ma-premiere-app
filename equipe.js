@@ -454,7 +454,7 @@ export function createEquipe(ctx) {
   ============================================================ */
   function invite(id, fresh = null, code = '') {
     const s = () => { const x = ctx.stateOf(id) || fresh; return x && code ? { ...x, group: { ...x.group, code } } : x; };      // code : il vient de changer, la base ne l'a pas encore rendu
-    const text = () => G.sayInvite(s(), ctx.today(), wordOf(s().workType), linkOf(s().group.code), s().group.code);
+    const text = () => G.sayInvite(s(), ctx.today(), wordOf(s().workType), linkOf(s().group.code), s().group.code, !!fresh);
     return {
       html() {
         if (!s()) return { title: 'Inviter le groupe', html: '' };

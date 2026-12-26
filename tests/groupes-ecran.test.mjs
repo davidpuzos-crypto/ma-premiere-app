@@ -451,14 +451,16 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.deepEqual(inv.p.map(r => [r.t, r.n, r.k]), [['Contexte', 6, undefined], ['Enquête', 8, undefined], ['Bilan', 3, undefined]]);
   assert.ok(!/2\.5|7\.5|exemple|secret|Brouillon|note/.test(JSON.stringify(inv)), 'ni les pages faites, ni le lien du document, ni sa fiche, ni un journal');
   assert.deepEqual(G.readInvite(clone(inv)).people.map(p => [p.name, p.here]), [['Léa', true], ['Hugo', false], ['Inès', false]]);
-  assert.equal(flat(G.sayInvite(x, T, 'rapport', link, 'K7MP4XQT')), `J'ai posé le plan de notre rapport « Dossier » : 17 pages, à rendre en janvier 2027. Il reste une partie à prendre. Pour voir, sans compte : ${link} (code K7MP 4XQT)`);
+  assert.equal(flat(G.sayInvite(x, T, 'rapport', link, 'K7MP4XQT')), `Voici le plan de notre rapport « Dossier » : 17 pages, à rendre en janvier 2027. Il reste une partie à prendre. Pour voir, sans compte : ${link} (code K7MP 4XQT)`);
   const call = (chapters, more) => flat(G.sayInvite(screen(chapters, more), T, 'rapport', link, 'K7MP4XQT')).split(' Pour voir')[0];
-  assert.equal(call([part('a', 'Un', 4), part('b', 'Deux', 0)]), 'J\'ai posé le plan de notre rapport « Dossier » : 4 pages, à rendre le 18 janvier. Il reste des parties à prendre.');
-  assert.equal(call([part('a', 'Un', 4, 0, by('lea'))], { deadline: '2026-12-20' }), 'J\'ai posé le plan de notre rapport « Dossier » : 4 pages. Chaque partie a un prénom, et tout peut encore changer.', 'la date est passée');
-  assert.equal(call([part('a', 'Un', 4, 4)]), 'J\'ai posé le plan de notre rapport « Dossier » : 4 pages, à rendre le 18 janvier. Tout est écrit.', 'plus rien n\'est à prendre');
-  assert.equal(call([]), 'J\'ai ouvert un groupe pour notre rapport « Dossier » : à rendre le 18 janvier. Le plan reste à faire.', 'le plan est vide');
+  assert.equal(call([part('a', 'Un', 4), part('b', 'Deux', 0)]), 'Voici le plan de notre rapport « Dossier » : 4 pages, à rendre le 18 janvier. Il reste des parties à prendre.');
+  assert.equal(call([part('a', 'Un', 4, 0, by('lea'))], { deadline: '2026-12-20' }), 'Voici le plan de notre rapport « Dossier » : 4 pages. Chaque partie a un prénom, et tout peut encore changer.', 'la date est passée');
+  assert.equal(call([part('a', 'Un', 4, 4)]), 'Voici le plan de notre rapport « Dossier » : 4 pages, à rendre le 18 janvier. Tout est écrit.', 'plus rien n\'est à prendre');
+  assert.equal(call([]), 'Voici le groupe de notre rapport « Dossier » : à rendre le 18 janvier. Le plan reste à faire.', 'le plan est vide');
+  // Juste après l'avoir créé, on sait qui a posé le plan
+  assert.deepEqual([[part('a', 'Un', 4)], []].map(l => flat(G.sayInvite(screen(l), T, 'rapport', link, 'K7MP4XQT', true)).split(' « ')[0]), ['J\'ai posé le plan de notre rapport', 'J\'ai ouvert un groupe pour notre rapport']);
   G.give(x.chapters, 'c', 'who', ['ines']);
-  assert.equal(flat(G.sayInvite({ ...x, documentTitle: '', deadline: null, deadlineMonth: false }, T, 'livre', link, 'K7MP4XQT')), `J'ai posé le plan de notre livre : 17 pages. Chaque partie a un prénom, et tout peut encore changer. Pour voir, sans compte : ${link} (code K7MP 4XQT)`, 'sans titre ni date');
+  assert.equal(flat(G.sayInvite({ ...x, documentTitle: '', deadline: null, deadlineMonth: false }, T, 'livre', link, 'K7MP4XQT')), `Voici le plan de notre livre : 17 pages. Chaque partie a un prénom, et tout peut encore changer. Pour voir, sans compte : ${link} (code K7MP 4XQT)`, 'sans titre ni date');
 }
 
 // ── La copie que je garde en quittant le groupe ──
@@ -620,15 +622,16 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
 }
 
 // ── La fenêtre du groupe (equipe.js), sans navigateur : on y ouvre un écran, on y touche un bouton, et on lit ce qu'il montre ──
-const win = { s: null, today: T, said: [], nodes: {} };          // ce qui est à l'écran, le jour, les messages brefs, et la page réduite à ses boîtes
+const win = { s: null, today: T, said: [], nodes: {}, n: 0 };          // ce qui est à l'écran, le jour, les messages brefs, et la page réduite à ses boîtes
 const node = () => {
   const cls = new Set(['hidden']), on = {};
-  return { on, dataset: {}, style: {}, textContent: '', innerHTML: '', value: '', scrollHeight: 0, querySelectorAll: () => [], querySelector: node, contains: () => false,
+  return { on, dataset: {}, style: {}, textContent: '', innerHTML: '', value: '', scrollHeight: 0, querySelectorAll: () => [], querySelector: node, closest: () => null, contains: () => false,
     classList: { contains: c => cls.has(c), add: c => cls.add(c), remove: c => cls.delete(c), toggle: (c, v) => { if (v) cls.add(c); else cls.delete(c); } },
     addEventListener: (k, f) => { on[k] = f; }, focus() {}, setAttribute() {}, removeAttribute() {}, scrollIntoView() {} };
 };
 globalThis.document = { getElementById: id => win.nodes[id] || (win.nodes[id] = node()), activeElement: null, baseURI: 'https://exemple.fr/' };
-const team = createEquipe({ commun: { free: async () => true }, partage: {}, today: () => win.today, words: wordsFor, current: () => 'g', stateOf: () => win.s, doc: () => null, room: () => true,
+const team = createEquipe({ commun: { free: async () => true, create: async shared => { win.sent = clone(shared); return { id: 'g', code: 'K7MP4XQT' }; } }, partage: { arrival: async () => 'g' }, today: () => win.today, words: wordsFor, current: () => 'g', stateOf: () => win.s, doc: () => null, room: () => true,
+  account: () => 'moi', firstName: () => '', type: () => 'rapport', mine: () => null, newId: () => `n${++win.n}`, get: () => null, set() {}, open: async () => {},
   change(fn, said = '') { fn(win.s); if (said) win.said.push(flat(said)); }, remind: () => ({ url: 'https://exemple.fr' }),
   ui: { esc: t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;'), fmt1: n => String(tenth(n)).replace('.', ','), typo, icon: () => '', toast: t => win.said.push(flat(t)),
     openModal: id => win.nodes[id].classList.remove('hidden'), closeModal: id => { win.nodes[id].classList.add('hidden'); win.nodes[id].on['modal-close'](); } } });
@@ -660,6 +663,15 @@ const read = () => [win.nodes.eqTitle.textContent, ...win.nodes.eqBody.innerHTML
   // La place d'Inès, la place de Hugo
   const free = async u => { show(s, () => { win.s.group.here[u] = true; team.team(); touch('person', u); touch('free'); }); const [title] = read(); touch('go'); await new Promise(setImmediate); return [title, ...win.said]; };
   assert.deepEqual([await free('ines'), await free('hugo')], [['Libérer la place d\'Inès ?', 'La place d\'Inès est libre.'], ['Libérer la place de Hugo ?', 'La place de Hugo est libre.']]);
+  // Je crée le groupe : « J'ai posé le plan ». Le lien renvoyé plus tard, par n'importe qui : « Voici le plan »
+  const type = (id, value) => win.nodes.eqModal.on.input({ target: { id, value, tagName: 'INPUT', removeAttribute() {} } });
+  const next = async () => { win.nodes.eqModal.on.submit({ preventDefault() {} }); await new Promise(setImmediate); return read(); };
+  win.s = null;
+  team.create(); type('eqAbout', 'Les vignes'); type('eqMe', 'Léa'); type('eqWith', 'Hugo, Inès');
+  await next(); await next();
+  assert.equal((await next()).find(t => /Pour voir/.test(t)).split(' : ')[0], 'J\'ai posé le plan de notre travail « Les vignes »');
+  assert.deepEqual(Object.values(win.sent.m).map(x => x.n), ['Léa', 'Hugo', 'Inès']);
+  assert.equal(show(s, () => team.invite('g')).find(t => /Pour voir/.test(t)).split(' : ')[0], 'Voici le plan de notre travail « Dossier »');
   // Se répartir, quand il n'y a rien à se répartir ; et quand quelqu'un retire à cet instant la partie qu'on allait confier
   const jobs = { t1: { n: 'Bibliographie', o: 1 } }, all = clone(s);
   all.chapters.forEach(c => G.mark(all, c.id, 'sent', T));
