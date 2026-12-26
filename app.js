@@ -894,7 +894,7 @@ async function removeProject(id) {
   // Les textes d'abord demandés au compte : sans réponse, rien ne s'efface. Ceux qu'un autre projet emploie aussi restent
   let texts = null;
   let there = [];
-  const shared = new Set([...(_proj === id ? [] : textsOf(state)), ..._others.filter(o => o.id !== id).flatMap(o => textsOf(o.s))]);
+  const shared = new Set([...(_proj === id || state.group ? [] : textsOf(state)), ..._others.filter(o => o.id !== id && !o.s.group).flatMap(o => textsOf(o.s))]);      // les textes d'un groupe sont avec lui
   const mine = textsOf(s).filter(x => !shared.has(x));
   if (state.writer.store) {
     try {
@@ -1146,12 +1146,16 @@ async function signOutUser() {
   // Des textes écrits ici ont une copie sur cet appareil : sur un ordinateur partagé, on propose de l'effacer en partant
   let mine = 0;
   if (state.writer.store) { try { mine = (await (await textsStore()).all()).size; } catch { /* éditeur jamais ouvert ici */ } }
-  if (mine && state.writer.store === 'account') {
+  if (!currentUser) return;
+  const only = mine > 0 && state.writer.store !== 'account';      // ils ne sont qu'ici : les effacer, ce serait les perdre
+  const team = groupsHere(currentUser.uid).length > 0;
+  if (!only && (mine || team)) {
+    setText('outSay', `${mine ? `Vos textes sont dans votre compte${team ? ', ceux d\'un groupe avec ce groupe' : ''}` : 'Les textes de votre groupe sont gardés avec lui'}. Cet appareil en a aussi une copie, pour pouvoir écrire sans réseau.`);
     document.getElementById('outClean').checked = false;
     openModal('outModal');
     return;
   }
-  if (!confirm(mine
+  if (!confirm(only
     ? 'Se déconnecter ?\n\nVos textes sont gardés sur cet appareil seulement : ils y restent, et vous les retrouverez ici en vous reconnectant.'
     : 'Se déconnecter ?')) return;
   await quitAccount();
@@ -1174,31 +1178,37 @@ async function leaveDevice() {
   const user = currentUser;
   if (!user) return;
   setDataLoading(true);
-  // On n'efface que ce que le compte a bien reçu : les textes, puis le plan et le journal
+  // On n'efface que ce que le compte a bien reçu : les textes, puis le plan et le journal ; et de même pour mes groupes
   let safe = false;
-  let room = '';
+  const rooms = [];
   try {
     if (_writer) { await _writer.flush(); await _writer.sent(5000); }
     saveAway();
-    const texts = await textsStore();
-    await withTimeout(texts.sync(), 20000);          // un texte seulement ouvert ici : la version gardée à son ouverture attendait l'envoi suivant
-    room = await withTimeout((await imagesStore()).sync(), 20000);
+    const stores = [Promise.all([textsStore(), imagesStore()]).then(([texts, images]) => ({ texts, images })), ...groupsHere(user.uid).filter(id => partage.has(id)).map(storesOf)];
+    let left = false;
+    for (const { texts, images } of await Promise.all(stores)) {
+      await withTimeout(texts.sync(), 20000);          // un texte seulement ouvert ici : la version gardée à son ouverture attendait l'envoi suivant
+      rooms.push(await withTimeout(images.sync(), 20000));
+      if ([...(await texts.all()).values()].some(r => r.dirty || r.vd)) left = true;
+    }
     await withTimeout(FS.waitForPendingWrites(db), 5000);
-    safe = room === 'saved' && ![...(await texts.all()).values()].some(r => r.dirty || r.vd);
+    safe = !left && !rooms.some(r => r === 'full' || r === 'failed');
   } catch { /* pas de réponse du serveur : rien n'est effacé */ }
   if (!safe) {
     setDataLoading(false);
-    toast(room === 'full'
+    toast(rooms.includes('full')
       ? 'Certaines images n\'ont plus de place dans votre compte : elles ne sont que sur cet appareil. Rien n\'est effacé et vous restez connecté·e : exportez vos textes d\'abord.'
       : 'Vos dernières modifications ne sont pas encore arrivées dans votre compte. Rien n\'est effacé et vous restez connecté·e : réessayez avec du réseau.', 'warn', { duration: 9000 });
     return;
   }
   const [texts, images] = await Promise.all([textsStore(), imagesStore()]);
-  if (_writer) { try { _writer.destroy(); } catch (e) { console.warn('Éditeur :', e); } _writer = null; _writerFor = ''; }
+  const groups = partage.ids();
+  dropWriter();
+  await forgetGroups(user.uid).catch(e => console.warn('Textes des groupes :', e));
   stopSync();
   const zotero = await zoteroStore(true).catch(() => null);
   await Promise.all([texts, images, zotero].filter(Boolean).map(s => s.wipeLocal())).catch(() => {});
-  forgetDevice(user.uid);
+  forgetDevice(user.uid, groups);
   setDataLoading(false);
   if (!await quitAccount()) return;
   // La copie hors ligne de Firestore s'efface une fois la base fermée ; la page repart de zéro
@@ -1504,6 +1514,7 @@ function firstLoad(data, fromServer) {
   adoptOpen();
   _lastStamp = stampOf(data);
   onFirstLoad(!data);
+  setTimeout(tidyGroups, 20000);
   // Restauration écrite seulement à partir de données confirmées par le serveur
   if (fixed.restored && fromServer) saveNow();
   else if (data && data.version >= 2) backupV2();
@@ -1593,6 +1604,11 @@ function groupLost(id, why, flat) {
   if (!currentUser) return;
   if (!_loaded) { _lost = [...(_lost || []), [id, why, flat]]; return; }
   if ((why === 'denied' || why === 'offline') && partage.has(id)) return;        // il a répondu entre-temps
+  if (_writer && id === _proj && !partage.has(id)) {           // ce que l'on était en train d'écrire se garde d'abord ici
+    const w = _writer;
+    withTimeout(w.flush(), 3000).catch(() => {}).then(() => { if (_writer === w) dropWriter(); groupLost(id, why, flat); });
+    return;
+  }
   if (!partage.has(id)) {
     if (id === _proj) enterProject(allIds()[0]);
     else { readOthers(); if (isBusy()) projects.render(); else render(); }
@@ -3270,8 +3286,7 @@ function render() {
   equipe.render();
   fitTitle();
   // L'éditeur ouvert suit l'état de l'appli (plan renommé, réglage changé sur un autre appareil)
-  if (_view === 'write' && state.group && !writerOn()) renderTeamWrite();
-  else if (_writer && _view === 'write') _writer.refresh();
+  if (_view === 'write') followWriter();
 }
 
 /* ============================================================
@@ -3884,21 +3899,21 @@ function flashPart(id) {
   el.classList.add('flash');
 }
 
-/** Les textes de l'éditeur, relus chaque fois que « Modifier mon plan » s'ouvre ou change : { uid, texts, sizeOf }. */
+/** Les textes de l'éditeur, relus chaque fois que « Modifier mon plan » s'ouvre ou change : { at (compte et projet), texts, sizeOf }. */
 let _held = null;
 async function readHeld() {
   if (!usesWriter()) return;
   try {
-    const u = currentUser.uid;
-    const [store, { sizeOf }] = await Promise.all([textsStore(), import('./passages.js')]);
-    const texts = await store.all();
-    if (currentUser && currentUser.uid === u) _held = { uid: u, texts, sizeOf };
+    const at = scope();
+    const [store, { sizeOf }] = await Promise.all([openStores(), import('./passages.js')]);
+    const texts = await store.texts.all();
+    if (currentUser && scope() === at) _held = { at, texts, sizeOf };
   } catch (e) { console.warn('Plan : textes non relus', e); }
 }
 /** Ce que l'éditeur garde pour cette partie : { words, some, home }. words : null si le texte est sur un autre appareil, ou pas encore relu. */
 function heldOf(id) {
   const home = Plan.homeOf(state.chapters, state.writer.moves, id);
-  const rec = usesWriter() && _held && currentUser && _held.uid === currentUser.uid ? _held.texts.get(home) : null;
+  const rec = usesWriter() && _held && currentUser && _held.at === scope() ? _held.texts.get(home) : null;
   if (!rec || rec.out) return { words: null, some: fromText(id), home };
   return { ..._held.sizeOf(state.chapters, state.writer.moves, rec.doc, home, id), home };
 }
@@ -5266,7 +5281,8 @@ const equipe = createEquipe({
   current: () => (state.group ? _proj : ''),
   stateOf: id => (id === _proj ? state : (_others.find(o => o.id === id) || {}).s || null),
   read: raw => normalizeState(raw),
-  room: s => hasRoom(newRaw(s).projects), store: storeProject,
+  room: s => hasRoom(newRaw(s).projects), store: storeCopy, copy: copyOf, wrote: teamWrote,
+  forget: id => (currentUser ? forgetGroups(currentUser.uid, [id]).catch(e => console.warn('Textes d\'un groupe quitté :', e)) : null),
   open: id => openProject(id),
   settle: () => { if (_saveTimer) saveNow(); },
   change(fn, said = '', more = {}) {
@@ -8645,21 +8661,26 @@ setInterval(() => {
    EXPORT / IMPORT (JSON portability — independent of Firestore)
 ============================================================ */
 async function exportData() {
-  // Un écrit de groupe s'y range comme un projet à soi : son plan, ses pages, mes notes
-  const team = Object.fromEntries(projectStates().filter(x => x.s.group).map(({ id, s }) => [id, closeRaw(serializeState(normalizeState(Groupe.soloOf(s))), id).projects[id]]));
-  const data = { ...wholeAccount(), ...(Object.keys(team).length ? { groups: team } : {}), exportedAt: new Date().toISOString(), app: 'Le Journal de Bord ' + APP_VERSION };
+  const data = { ...wholeAccount(), exportedAt: new Date().toISOString(), app: 'Le Journal de Bord ' + APP_VERSION };
+  const team = projectStates().filter(x => x.s.group);
   let texts = 0;
-  if (state.writer.store) {
+  const put = (into, all) => {
+    if (Object.keys(all.texts || {}).length) { into.texts = all.texts; texts += Object.keys(all.texts).length; }
+    if (Object.keys(all.images || {}).length) into.images = all.images;
+  };
+  // Un écrit de groupe s'y range comme un projet à soi : son plan, ses pages, mes notes
+  const solo = (id, s) => { (data.groups = data.groups || {})[id] = closeRaw(serializeState(normalizeState(s)), id).projects[id]; return data.groups[id]; };
+  try {
     // Les textes écrits dans l'éditeur font partie de la sauvegarde, avec leurs images
-    try {
-      const all = await textsBackup();
-      texts = Object.keys(all.texts).length;
-      if (texts) data.texts = all.texts;
-      if (Object.keys(all.images).length) data.images = all.images;
-    } catch (e) {
-      console.error('Sauvegarde des textes :', e);
-      if (!confirm('Les textes de l\'éditeur n\'ont pas pu être lus sur cet appareil.\n\nExporter quand même la sauvegarde du plan et du journal, sans les textes ?')) return;
-    }
+    if (state.writer.store) put(data, await textsBackup());
+    for (const { id, s } of team) { const one = await copyOf(s); put(solo(id, one), one); }
+  } catch (e) {
+    console.error('Sauvegarde des textes :', e);
+    if (!confirm('Les textes de l\'éditeur n\'ont pas pu être lus sur cet appareil.\n\nExporter quand même la sauvegarde du plan et du journal, sans les textes ?')) return;
+    texts = 0;
+    delete data.texts;
+    delete data.images;
+    for (const { id, s } of team) solo(id, Groupe.soloOf(s));
   }
   downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `sauvegarde-journal-de-bord-${todayKey()}.json`);
   // Ce fichier ne s'ouvre qu'ici : qui veut lire ses textes ailleurs a besoin d'un Word
@@ -8668,9 +8689,10 @@ async function exportData() {
 }
 
 /** Une sauvegarde reprise dans un projet alors qu'un autre porte déjà ses identifiants (on l'a copiée) : les siens
-    sont renouvelés, sinon les deux projets partageraient leurs textes, et supprimer l'un effacerait ceux de l'autre. */
-function freshIds(p) {
-  const taken = new Set(_others.flatMap(o => [...textsOf(o.s), ...o.s.chapters.flatMap(c => c.subsections.map(x => x.id))]));
+    sont renouvelés, sinon les deux projets partageraient leurs textes, et supprimer l'un effacerait ceux de l'autre.
+    more : elle ne remplace pas le projet ouvert, elle s'y ajoute ; ses identifiants à lui sont donc pris aussi. */
+function freshIds(p, more = false) {
+  const taken = new Set([..._others, ...(more ? [{ s: state }] : [])].flatMap(o => [...textsOf(o.s), ...o.s.chapters.flatMap(c => c.subsections.map(x => x.id))]));
   const map = new Map();
   const renew = id => {
     if (!taken.has(id)) return id;
@@ -8690,6 +8712,23 @@ function freshIds(p) {
   return out;
 }
 
+/** Range un projet de plus dans le compte, avec ses textes s'il en a (texts, images). Renvoie son identifiant, ou '' si le compte est plein. Un texte n'a pas pu être gardé : rien n'est rangé, et c'est une erreur. */
+async function storeCopy(p) {
+  const one = freshIds(p, true);
+  const at = storeProject(one);
+  if (!at || !isObj(one.texts) || !Object.keys(one.texts).length) return at;
+  try { await putTexts(one.texts, one.images); } catch (e) { eraseProject(at); throw e; }
+  return at;
+}
+/** Les écrits de groupe d'une sauvegarde, l'un après l'autre. Vrai s'ils ont tous trouvé leur place. */
+async function storeTeam(list) {
+  let all = true;
+  for (const g of list) if (!await storeCopy(g)) all = false;
+  return all;
+}
+const FULL = 'Votre compte est plein. Supprimez un projet terminé (après l\'avoir exporté), puis importez de nouveau ce fichier.';
+const NO_TEXTS = 'Le plan est restauré, mais pas les textes de l\'éditeur. Réessayez l\'import.';
+
 function importData(input) {
   const file = input.files[0];
   if (!file) return;
@@ -8707,7 +8746,8 @@ function importData(input) {
       // Une sauvegarde qui n'a que des écrits de groupe : son plan vide ne remplace rien
       if (team.length && !p.chapters.length && !Object.keys(isObj(p.projects) ? p.projects : {}).length) {
         if (!confirm(`Ajouter à vos projets ${team.length > 1 ? `les ${team.length} écrits de groupe` : 'l\'écrit de groupe'} de ce fichier ? Vos projets actuels ne changent pas.`)) return;
-        if (team.map(g => storeProject(freshIds(g))).some(Boolean)) toast('Sauvegarde importée : c\'est dans vos projets.', 'success');
+        storeTeam(team).then(all => toast(all ? 'Sauvegarde importée : c\'est dans vos projets.' : FULL, all ? 'success' : 'warn', all ? {} : { duration: 9000 }),
+          err => { console.error('Textes de la sauvegarde :', err); toast('Les textes de cette sauvegarde n\'ont pas pu être gardés. Réessayez l\'import.', 'warn', { duration: 9000 }); });
         return;
       }
       // Où garder les textes, c'est le choix d'aujourd'hui, pas celui du jour de la sauvegarde
@@ -8724,7 +8764,7 @@ function importData(input) {
       } else if (state.group) {
         restored = freshIds(p);
         const at = storeProject({ ...restored, writer: { ...(isObj(restored.writer) ? restored.writer : {}), ...chosen } });
-        if (!at) return;
+        if (!at) { toast(FULL, 'warn', { duration: 9000 }); return; }
         enterProject(at);
         rememberOpen();
       } else {
@@ -8748,9 +8788,9 @@ function importData(input) {
         saveNow(true);
         render();
       }
-      for (const g of team) storeProject(freshIds(g));
       toast('Sauvegarde importée.', 'success');
-      if (isObj(restored.texts) && Object.keys(restored.texts).length) restoreTexts(restored.texts, restored.images);
+      const own = isObj(restored.texts) && Object.keys(restored.texts).length ? restoreTexts(restored.texts, restored.images) : Promise.resolve();
+      if (team.length) own.then(() => storeTeam(team)).then(all => { if (!all) toast(FULL, 'warn', { duration: 9000 }); }, err => { console.error('Textes de la sauvegarde :', err); toast(NO_TEXTS, 'warn', { duration: 9000 }); });
     } catch { toast('Ce fichier n\'est pas une sauvegarde du Journal.', 'warn'); }
   };
   reader.readAsText(file);
@@ -8792,14 +8832,18 @@ function withTimeout(promise, ms) {
   return Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms))]);
 }
 
-/** Efface ce que cet appareil garde pour ce compte : réglages, copie de secours, fichiers Word liés. */
-function forgetDevice(uidToForget) {
+/** Retire de cet appareil les réglages dont le nom commence par start et contient part. */
+function forgetKeys(start, part) {
   try {
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const k = localStorage.key(i);
-      if (k && k.startsWith('jdb_') && k.includes(uidToForget)) localStorage.removeItem(k);
+      if (k && k.startsWith(start) && k.includes(part)) localStorage.removeItem(k);
     }
   } catch { /* ignoré */ }
+}
+/** Efface ce que cet appareil garde pour ce compte, et pour ses groupes : réglages, copie de secours, fichiers Word liés. */
+function forgetDevice(uidToForget, groups = []) {
+  for (const part of [uidToForget, ...groups]) forgetKeys('jdb_', part);
   if (canLink()) filesSet(uidToForget, []).catch(() => {});
   forgetPrints(uidToForget, true);
 }
@@ -8809,7 +8853,7 @@ function leavingGroups() {
   const all = partage.ids();
   if (!all.length) return '';
   const alone = all.filter(id => Object.keys(partage.team(id).here).length <= 1).length;
-  return `\n\nVous quitterez aussi ${all.length > 1 ? `vos ${all.length} groupes` : 'votre groupe'} : votre prénom en sera effacé, les pages y resteront comptées.${alone ? ` ${alone > 1 ? `${alone} d'entre eux n'ont` : all.length > 1 ? 'L\'un d\'eux n\'a' : 'Il n\'a'} plus que votre compte : ${alone > 1 ? 'leurs plans s\'effaceront' : 'son plan s\'effacera'} aussi.` : ''}\n\n`;
+  return `\n\nVous quitterez aussi ${all.length > 1 ? `vos ${all.length} groupes` : 'votre groupe'} : votre prénom en sera effacé, les pages et les textes y resteront.${alone ? ` ${alone > 1 ? `${alone} d'entre eux n'ont` : all.length > 1 ? 'L\'un d\'eux n\'a' : 'Il n\'a'} plus que votre compte : ${alone > 1 ? 'leurs plans et leurs textes s\'effaceront' : 'son plan et ses textes s\'effaceront'} aussi.` : ''}\n\n`;
 }
 
 async function deleteAccount() {
@@ -8832,8 +8876,10 @@ async function deleteAccount() {
   clearTimeout(_saveTimer);
   _saveTimer = null;
   const ref = userDocRef();
+  const groups = partage.ids();
   try {
-    await withTimeout(commun.wipe(), 90000);   // mes groupes : mon prénom s'en efface, les pages y restent
+    await endWriter();
+    await withTimeout(commun.wipe(), 90000);   // mes groupes : mon prénom s'en efface, les pages et les textes y restent
     await withTimeout(promo.purge(), 90000);   // la fiche, et tout ce qui a été laissé dans le fil
     await withTimeout(wipeTexts(), 90000);     // les textes écrits dans l'éditeur, dans le compte et sur cet appareil
     stopSync();
@@ -8845,7 +8891,8 @@ async function deleteAccount() {
     if (!_unsub) startSync();
     return;
   }
-  forgetDevice(user.uid);
+  await withTimeout(forgetGroups(user.uid), 9000).catch(e => console.warn('Textes des groupes :', e));
+  forgetDevice(user.uid, groups);
   setDataLoading(false);
   try {
     await deleteUser(user);
@@ -9324,10 +9371,13 @@ function exportTexts() {
 let _writeExport = false;
 let _texts = null;         // { uid, load } : les textes de ce compte (texts.js)
 let _images = null;        // { uid, load } : leurs images (images.js)
+let _team = null;          // { id, me, load } : les textes du groupe ouvert, avec leurs images ; ils sont dans le groupe, pas dans le compte
 let _zotero = null;        // { uid, load } : la bibliothèque Zotero de la personne (zotero.js)
-let _writer = null;        // l'écran « Écrire » de ce compte
+let _writer = null;        // l'écran « Écrire » du projet ouvert
 let _writerFor = '';
 let _writerLoad = null;
+let _writerTurn = 0;       // change quand l'éditeur se ferme : celui qu'on attendait encore ne s'installera pas
+let _writerEnd = null;     // … en train de se fermer (une promesse)
 let _writerRender = 0;
 
 /** Un nom stable pour cet appareil (rien de personnel : sert à savoir d'où vient un texte). */
@@ -9370,6 +9420,55 @@ function imagesStore() {
   return load;
 }
 
+/** Les groupes dont cet appareil garde des textes : une copie, comme pour les miens, qui permet d'écrire sans réseau. */
+const groupsHere = u => { try { return (JSON.parse(lsGet(`jdb_wr_groups_${u}`)) || []).filter(isGroupId); } catch { return []; } };
+/** Les textes d'un groupe (texts.js), qui écrit où (stylo.js) et les images. me : ma place ; changed() : quelqu'un s'est mis à écrire, ou s'est arrêté. */
+async function groupStores(id, me, changed = () => {}) {
+  const [{ createPens }, { createTexts }, { createImages }] = await Promise.all([import('./stylo.js'), import('./texts.js'), import('./images.js')]);
+  const [root, dev] = [['groups', id], deviceId()];
+  const texts = createTexts({ fs: FS, db, uid: id, dev, root, pens: createPens({ net: commun.writers(id, me, dev), me, dev, changed }) });
+  await texts.open();
+  await texts.setMode('account');
+  const images = createImages({ fs: FS, db, uid: id, root, used: () => texts.imagesUsed() });
+  images.setMode('account');
+  return { texts, images };
+}
+/** Ceux du groupe ouvert. */
+function teamStores() {
+  const { id, me } = state.group;
+  if (_team && _team.id === id && _team.me === me) return _team.load;
+  const u = currentUser.uid;
+  if (!groupsHere(u).includes(id)) lsSet(`jdb_wr_groups_${u}`, JSON.stringify([...groupsHere(u), id]));
+  const load = groupStores(id, me, () => { if (_writer && _team && _team.load === load) _writer.crewMoved(); });
+  _team = { id, me, load };
+  load.catch(() => { if (_team && _team.load === load) _team = null; });
+  return load;
+}
+/** Ceux d'un de mes groupes, qu'il soit ouvert ou non. */
+const storesOf = id => (_team && _team.id === id ? _team.load : groupStores(id, partage.me(id)));
+/** Les textes du projet ouvert, et leurs images : les miens, ou ceux du groupe. */
+const openStores = () => (state.group ? teamStores() : Promise.all([textsStore(), imagesStore()]).then(([texts, images]) => ({ texts, images })));
+/** Un groupe où je ne suis plus : ce que l'appareil gardait de ses textes s'en va, sauf ce qui n'est jamais parti d'ici. */
+async function tidyGroups() {
+  const u = currentUser;
+  if (!u || !_serverSynced || !partage.listed()) return;
+  for (const id of groupsHere(u.uid)) {
+    if (partage.knows(id)) continue;
+    try { if (![...(await (await storesOf(id)).texts.all()).values()].some(r => r.dirty || r.vd) && currentUser === u) await forgetGroups(u.uid, [id]); }
+    catch (e) { console.warn('Textes d\'un groupe quitté :', e); }
+  }
+}
+/** Efface de cet appareil les textes de ces groupes. Les groupes, eux, gardent tout. */
+async function forgetGroups(u, ids = groupsHere(u)) {
+  for (const id of ids) {
+    const { texts, images } = await storesOf(id);
+    await texts.wipeLocal();
+    await images.wipeLocal();
+    forgetKeys('jdb_wr_', id);
+  }
+  lsSet(`jdb_wr_groups_${u}`, JSON.stringify(groupsHere(u).filter(id => !ids.includes(id))));
+}
+
 /** Sa bibliothèque Zotero. linked : seulement si elle est déjà reliée sur cet appareil, sinon null, sans rien charger. */
 function zoteroStore(linked = false) {
   const u = currentUser;
@@ -9398,13 +9497,16 @@ function loadWriter() {
   const u = currentUser;
   if (_writer && _writerFor === u.uid) return Promise.resolve(_writer);
   if (_writerLoad) return _writerLoad;
+  const turn = _writerTurn;
   const load = (async () => {
-    const [mod, texts, images] = await Promise.all([import('./write.js'), textsStore(), imagesStore(), cssOnce('write.css'), cssOnce('polices.css')]);
-    if (currentUser !== u) throw new Error('Le compte a changé');
+    const [mod, { texts, images }] = await Promise.all([import('./write.js'), openStores(), cssOnce('write.css'), cssOnce('polices.css')]);
+    if (currentUser !== u || turn !== _writerTurn) throw new Error('Un autre projet s\'est ouvert');
+    const here = stillHere();
+    const team = state.group ? state.group.id : '';
     _writer = mod.createWriter({
-      uid: u.uid, dev: deviceId(), texts, images, zotero: zoteroStore,
+      uid: u.uid, dev: deviceId(), texts, images, zotero: zoteroStore, space: team, crew: team ? writerCrew() : null,
       chapters: () => state.chapters,
-      away: ch => _others.some(o => textsOf(o.s).includes(ch)),                 // il est à un autre projet
+      away: ch => !team && _others.some(o => !o.s.group && textsOf(o.s).includes(ch)),                 // il est à un autre projet
       bookTitle: () => state.documentTitle || '',
       bookName: () => W().my,
       // Le titre et le nom sont ceux du tableau de bord et du bilan : les changer à l'export les change partout
@@ -9434,9 +9536,10 @@ function loadWriter() {
       atWork: () => { const l = currentLeaf(); return l ? l.ch.id : ''; },
       renameSub: writerRenameSub, titlesMet: writerTitlesMet, orderMet: writerOrderMet,
       planOpen: () => planEdit.isOpen(),
-      settled: () => saveNow(),
-      // Le plan d'ici est-il celui du compte ? Ce qui attend une seconde pour partir part d'abord
-      fresh() { if (_saveTimer) saveNow(); return freshAccount(); },
+      // Ce qui attend part tout de suite ; dans un groupe, la réponse dit quand c'est arrivé
+      settled() { if (here()) saveNow(); return team ? withTimeout(FS.waitForPendingWrites(db), 6000).catch(() => {}) : null; },
+      // Le plan d'ici est-il celui du compte, ou du groupe ? Ce qui attend une seconde pour partir part d'abord
+      fresh() { if (_saveTimer) saveNow(); return team ? partage.sure(team) : freshAccount(); },
       online: () => navigator.onLine !== false,
       ui: { esc, fmt1, fmtInt, toast, openModal, closeModal, icon, downloadBlob },
     });
@@ -9444,30 +9547,44 @@ function loadWriter() {
     return _writer;
   })();
   _writerLoad = load;
-  load.then(() => { _writerLoad = null; }, () => { _writerLoad = null; });
+  const over = () => { if (_writerLoad === load) _writerLoad = null; };
+  load.then(over, over);
   return load;
 }
+/** Écrire à plusieurs : ma place, le prénom de chacun, qui s'occupe d'un texte, et mon rang (ce qui ne se fait qu'une fois, chaque appareil le fait à son tour). */
+const writerCrew = () => ({
+  me: state.group.me,
+  name: place => (state.group ? Groupe.nameOf(state.group.m, place) : ''),
+  who(id) { const ch = findCh(id); return ch ? [...new Set([ch, ...ch.subsections].flatMap(x => x.who || []))] : []; },
+  rank: () => (state.group ? Groupe.turnOf(state.group) : 0),
+  take: id => equipe.take(id),
+});
+/** Le groupe écrit ici, et il a un plan : chaque partie a son texte. */
+const teamWrites = () => writerOn() && state.chapters.length > 0;
 
 /** direct : le texte en cours tout de suite, sans passer par la page « Mes textes ». */
 function openWriter(direct) {
   const root = document.getElementById('viewWrite');
-  if (state.group && !writerOn()) { renderTeamWrite(); return; }
+  if (state.group && !teamWrites()) { renderTeamWrite(); return; }
   // Venu ici sans avoir dit ce qu'on écrit : la question se pose sur place, puis la page s'ouvre
   if (!state.workType && planBlank()) {
     root.innerHTML = `<div class="card ob-first"><div class="onboarding"><h2 class="ob-h">Qu'écrivez-vous&nbsp;?</h2><p class="ob-lead">Une question, et la page est à vous.</p>${workTiles()}</div></div>`;
     return;
   }
   if (!_writer) root.innerHTML = '<p class="wr-wait">Ouverture de l\'éditeur…</p>';
+  root._team = '';
   const at = _writeAt;
   const out = _writeExport;
+  const turn = _writerTurn;
   _writeAt = '';
   _writeExport = false;
   loadWriter().then(async w => {
-    if (_view !== 'write') return;
+    if (_view !== 'write' || turn !== _writerTurn) return;
     await w.show(root, direct);
     if (at && _view === 'write') w.act('part', at);
     if (out && _view === 'write') w.act('export', 'all');
   }).catch(e => {
+    if (turn !== _writerTurn) return;            // un autre projet s'est ouvert entre-temps
     console.error('Éditeur :', e);
     if (_view !== 'write') return;
     root.innerHTML = '';
@@ -9510,14 +9627,37 @@ function renderTeamWrite() {
   if (root._team !== html || !root.firstChild) { root.innerHTML = html; root._team = html; }
 }
 
-/** Le compte change ou se ferme : l'éditeur de la personne précédente disparaît avec ses réglages. */
-function resetWriter() {
+/** L'onglet « Écrire », ouvert, suit l'état de l'appli : plan renommé, réglage changé ailleurs, groupe qui se met à écrire ici, ou qui écrit désormais autre part. */
+function followWriter() {
+  if (!state.group || teamWrites()) {
+    if (_writer) _writer.refresh();
+    else if (state.group && !_writerLoad) openWriter(false);
+  } else if (_writer) {
+    // Ce que l'on tapait part d'abord ; l'éditeur laisse ensuite la place
+    if (!_writerEnd) _writerEnd = endWriter().finally(() => { _writerEnd = null; if (_view === 'write' && state.group) followWriter(); });
+  } else { if (_writerLoad) dropWriter(); renderTeamWrite(); }
+}
+/** L'éditeur se ferme, et celui qu'on attendait encore ne s'installera pas. */
+function dropWriter() {
+  _writerTurn++;
   if (_writer) { try { _writer.destroy(); } catch (e) { console.warn('Éditeur :', e); } }
   _writer = null;
   _writerFor = '';
   _writerLoad = null;
+}
+/** Le même, une fois le texte ouvert enregistré et les envois en route arrivés (l'un d'eux recréerait un texte juste après sa suppression). */
+async function endWriter() {
+  const w = _writer;
+  if (w) await w.flush().then(() => w.sent(4000)).catch(() => {});
+  if (_writer === w) dropWriter();
+}
+/** Le compte ou le projet change : l'éditeur du précédent disparaît avec ses réglages. */
+function resetWriter() {
+  dropWriter();
   _texts = null;
   _images = null;
+  if (_team) _team.load.then(({ texts }) => texts.pens.stop(), () => {});
+  _team = null;
   if (_zotero) _zotero.load.then(z => z.close(), () => {});
   _zotero = null;
   clearTimeout(_writerRender);
@@ -9672,8 +9812,31 @@ function writerRenameChapter(id, title) {
 /** Les textes de l'éditeur et leurs images, pour la sauvegarde : { texts: { idChapitre: { title, doc } }, images: { id: … } }. */
 async function textsBackup() {
   if (_writer) await _writer.flush();
-  const [texts, images, P] = await Promise.all([textsStore(), imagesStore(), import('./paper.js')]);
+  const [texts, images] = await Promise.all([textsStore(), imagesStore()]);
   if (state.writer.store === 'account' && navigator.onLine !== false) await withTimeout(texts.sync(), 8000).catch(() => {});
+  return gather({ texts, images });
+}
+/** Un groupe a-t-il écrit dans le Journal ? Chaque partie y a alors son texte, gardé avec lui. */
+const teamWrote = s => s.writer.on === true || s.writer.asked;
+/**
+ * La copie d'un groupe, pour moi : son plan et ses pages, et ses textes avec leurs images s'il en a (texts, images, comme dans une sauvegarde).
+ * sure : avec ses tout derniers mots, ou une erreur s'il ne répond pas ; sinon, ce que cet appareil en a.
+ */
+async function copyOf(s, sure = false) {
+  const bare = Groupe.soloOf(s);
+  if (!teamWrote(s)) return bare;
+  const { id } = s.group;
+  if (_writer && id === _proj) await _writer.flush().then(() => _writer && _writer.sent(4000)).catch(() => {});
+  const stores = await storesOf(id);
+  if (sure) await withTimeout(stores.texts.sync(), 20000);
+  else if (partage.has(id) && navigator.onLine !== false) await withTimeout(stores.texts.sync(), 8000).catch(() => {});
+  const kept = await gather(stores);
+  const { on, asked, own, off, moves } = s.writer;
+  return Object.keys(kept.texts).length ? { ...bare, writer: { ...bare.writer, on, asked, own, off, moves }, ...kept } : bare;
+}
+/** Les textes d'une réserve et leurs images, comme les garde une sauvegarde. */
+async function gather({ texts, images }) {
+  const P = await import('./paper.js');
   const out = {};
   const pics = [];
   for (const [id, rec] of await texts.all()) {
@@ -9683,52 +9846,56 @@ async function textsBackup() {
   return { texts: out, images: await images.dump(pics) };
 }
 
-/** Les textes d'une sauvegarde reviennent dans l'éditeur ; ce qu'ils remplacent est gardé dans les versions. */
+/** Des textes entrent dans mes textes ; ce qu'ils remplacent est gardé dans les versions. Rend combien ont changé quelque chose. */
+async function putTexts(map, pics) {
+  const [texts, images, P] = await Promise.all([textsStore(), imagesStore(), import('./paper.js')]);
+  if (!state.writer.store) {                      // les tout premiers : ils vont dans le compte, comme quand on commence à écrire
+    Object.assign(state.writer, { store: 'account', dev: deviceId() });
+    saveNow();
+    images.setMode('account');
+    await texts.setMode('account');
+  }
+  if (_writer) await _writer.flush();
+  await images.restore(pics);
+  const some = r => !!r && (r.w > 0 || P.imagesOf(r.doc).length > 0);
+  let n = 0;
+  let reach = texts.mode === 'account' && navigator.onLine !== false;     // le compte répond-il ?
+  for (const [id, t] of Object.entries(map).slice(0, 500)) {
+    if (!id || cleanId(id) !== id || !isObj(t)) continue;
+    const doc = P.cleanDoc(t.doc);
+    const c = P.count(doc);
+    if (!some({ w: c.words, doc })) continue;
+    // Le compte a peut-être un texte que cet appareil n'a jamais vu : on le reprend d'abord, pour qu'il aille lui
+    // aussi dans l'historique au lieu d'être écrasé
+    const known = reach ? await texts.refresh(id) : null;
+    if (!known) reach = false;                  // pas de réponse : inutile d'attendre autant pour chaque chapitre
+    const old = await texts.load(id);
+    // Déjà le bon texte. S'il vient d'arriver du compte (le chapitre était vide ici), l'écran doit le montrer aussi
+    if (old && JSON.stringify(old.doc) === JSON.stringify(doc)) { if (known && /^(first|remote|took)$/.test(known.kind)) n++; continue; }
+    if (some(old)) await texts.snapshot(id, 'import');
+    await texts.save(id, { doc, w: c.words, c: c.chars, title: typeof t.title === 'string' ? t.title : '' });
+    await texts.patch(id, { base: null });      // rien de tout cela n'a été écrit aujourd'hui
+    if (known) texts.push(id).catch(e => console.warn('Textes : envoi au compte', e));   // sinon, à la prochaine ouverture de l'éditeur
+    n++;
+  }
+  if (n && reach) images.sync().catch(e => console.warn('Images : envoi au compte', e));
+  if (n && _writer && !state.group) await _writer.reload();
+  return n;
+}
+/** Les textes d'une sauvegarde reviennent dans l'éditeur. */
 async function restoreTexts(map, pics) {
   try {
-    const [texts, images, P] = await Promise.all([textsStore(), imagesStore(), import('./paper.js')]);
-    if (_writer) await _writer.flush();
-    await images.restore(pics);
-    const some = r => !!r && (r.w > 0 || P.imagesOf(r.doc).length > 0);
-    let n = 0;
-    let reach = texts.mode === 'account' && navigator.onLine !== false;     // le compte répond-il ?
-    for (const [id, t] of Object.entries(map).slice(0, 500)) {
-      if (!id || cleanId(id) !== id || !isObj(t)) continue;
-      const doc = P.cleanDoc(t.doc);
-      const c = P.count(doc);
-      if (!some({ w: c.words, doc })) continue;
-      // Le compte a peut-être un texte que cet appareil n'a jamais vu : on le reprend d'abord, pour qu'il aille lui
-      // aussi dans l'historique au lieu d'être écrasé
-      const known = reach ? await texts.refresh(id) : null;
-      if (!known) reach = false;                  // pas de réponse : inutile d'attendre autant pour chaque chapitre
-      const old = await texts.load(id);
-      // Déjà le bon texte. S'il vient d'arriver du compte (le chapitre était vide ici), l'écran doit le montrer aussi
-      if (old && JSON.stringify(old.doc) === JSON.stringify(doc)) { if (known && /^(first|remote|took)$/.test(known.kind)) n++; continue; }
-      if (some(old)) await texts.snapshot(id, 'import');
-      await texts.save(id, { doc, w: c.words, c: c.chars, title: typeof t.title === 'string' ? t.title : '' });
-      await texts.patch(id, { base: null });      // rien de tout cela n'a été écrit aujourd'hui
-      if (known) texts.push(id).catch(e => console.warn('Textes : envoi au compte', e));   // sinon, à la prochaine ouverture de l'éditeur
-      n++;
-    }
-    if (!n) return;
-    if (reach) images.sync().catch(e => console.warn('Images : envoi au compte', e));
-    if (_writer) await _writer.reload();
-    toast(`${n} texte${n > 1 ? 's' : ''} de l'éditeur ${n > 1 ? 'restaurés' : 'restauré'} avec la sauvegarde.`, 'success');
+    const n = await putTexts(map, pics);
+    if (n) toast(`${n} texte${n > 1 ? 's' : ''} de l'éditeur ${n > 1 ? 'restaurés' : 'restauré'} avec la sauvegarde.`, 'success');
   } catch (e) {
     console.error('Textes de la sauvegarde :', e);
-    toast('Le plan est restauré, mais pas les textes de l\'éditeur. Réessayez l\'import.', 'warn', { duration: 9000 });
+    toast(NO_TEXTS, 'warn', { duration: 9000 });
   }
 }
 
 /** Suppression du compte : les textes de l'éditeur, leurs images et la bibliothèque Zotero avec sa clé partent aussi, dans le compte et sur cet appareil. */
 async function wipeTexts() {
-  if (_writer) {
-    // Un envoi encore en route recréerait le texte juste après sa suppression
-    await _writer.flush().then(() => _writer.sent(4000)).catch(() => {});
-    try { _writer.destroy(); } catch (e) { console.warn('Éditeur :', e); }
-    _writer = null;
-    _writerFor = '';
-  }
+  await endWriter();
   const stores = await Promise.all([textsStore(), imagesStore(), zoteroStore()]);
   await Promise.all(stores.map(s => s.wipeCloud()));
   await Promise.all(stores.map(s => s.wipeLocal()));

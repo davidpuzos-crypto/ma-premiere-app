@@ -1460,8 +1460,8 @@
 <div class="modal-overlay hidden" id="outModal" role="dialog" aria-modal="true" aria-labelledby="outTitle">
   <div class="modal">
     <h2 id="outTitle">Se déconnecter</h2>
-    <p class="modal-sub">Vos textes sont dans votre compte. Cet appareil en garde aussi une copie, pour pouvoir écrire sans réseau.</p>
-    <label class="check-row"><input type="checkbox" id="outClean" /> <span>Effacer cette copie en partant. À cocher sur un ordinateur partagé (bibliothèque, salle informatique)&nbsp;: tout reste dans votre compte.</span></label>
+    <p class="modal-sub" id="outSay"></p>
+    <label class="check-row"><input type="checkbox" id="outClean" /> <span>Effacer cette copie en partant. À cocher sur un ordinateur partagé (bibliothèque, salle informatique)&nbsp;: en ligne, tout reste gardé.</span></label>
     <div class="modal-actions">
       <button type="button" class="btn btn-neutral" onclick="closeModal('outModal')">Annuler</button>
       <button type="button" class="btn btn-primary" onclick="leaveDevice()">Me déconnecter</button>

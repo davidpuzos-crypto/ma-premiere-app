@@ -637,7 +637,7 @@ const node = () => {
     addEventListener: (k, f) => { on[k] = f; }, focus() {}, setAttribute() {}, removeAttribute() {}, scrollIntoView() {} };
 };
 globalThis.document = { getElementById: id => win.nodes[id] || (win.nodes[id] = node()), activeElement: null, baseURI: 'https://exemple.fr/' };
-const team = createEquipe({ commun: { free: async () => true, create: async shared => { win.sent = clone(shared); return { id: 'g', code: 'K7MP4XQT' }; } }, partage: { arrival: async () => 'g' }, today: () => win.today, words: wordsFor, current: () => 'g', stateOf: () => win.s, doc: () => null, room: () => true,
+const team = createEquipe({ commun: { free: async () => true, create: async shared => { win.sent = clone(shared); return { id: 'g', code: 'K7MP4XQT' }; } }, partage: { arrival: async () => 'g' }, today: () => win.today, words: wordsFor, current: () => 'g', stateOf: () => win.s, doc: () => null, room: () => true, wrote: () => win.wrote, copy: async s => s, store: async () => 'copie', forget() {},
   account: () => 'moi', firstName: () => '', type: () => 'rapport', mine: () => null, newId: () => `n${++win.n}`, get: () => null, set() {}, open: async () => {},
   change(fn, said = '') { fn(win.s); if (said) win.said.push(flat(said)); }, remind: () => ({ url: 'https://exemple.fr' }),
   ui: { esc: t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;'), fmt1: n => String(tenth(n)).replace('.', ','), typo, icon: () => '', toast: t => win.said.push(flat(t)),
@@ -787,7 +787,7 @@ const fromApp = (around, ...names) => {
     team.tell(); all('le message');
     for (const k of [today, ...Object.keys(s.group.days)]) { team.day(k); all('un jour'); assert.ok(!read().includes('Rien de noté ce jour-là.') || !G.dayParts(s, k).parts.length, 'rien, au-dessus d\'une liste'); }
     for (const u of G.placesOf(s.group.m)) { team.team(); touch('person', u); all('les personnes'); if (u !== s.group.me) { touch(s.group.here[u] ? 'free' : 'out'); all('une place'); } }
-    team.quit('g'); all('partir');
+    for (win.wrote of [false, true]) { team.quit('g'); all('partir'); assert.equal(read().some(t => /textes/.test(t)), win.wrote, 'on ne parle des textes que s\'il y en a'); }
     if (at) { team.said(at); all('c\'est écrit'); }
     win.said.forEach(t => say('un message bref', t));
   };
