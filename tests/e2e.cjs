@@ -14577,6 +14577,15 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     // Une partie de plus, et « Garder 25 pages »
     await page.tap('#planEditBtn');
     await page.waitForSelector('#planModal:not(.hidden)');
+    // La partie écrite y compte ses pages à elle, comme dans le total ; il n'y a plus de pages prévues à régler
+    const size = id => readBox(page, `#planModal [data-id="${id}"] .pe-p`);
+    assert.equal(await size('c'), '4 p., écrite');
+    assert.match(await size('d'), /^\d+ p\.$/);
+    await page.tap('#planModal [data-id="c"] .pe-open');
+    assert.match(await readBox(page, '#planModal .pe-panel'), /^C'est écrit : elle compte ses 4 pages\./);
+    assert.equal(await page.isVisible('#peTarget'), false);
+    await still(page, 'groupe-plan-ecrite.png');
+    await page.tap('#planModal .pe-shut');
     await page.tap('#planModal [data-pe="add"]');
     await page.fill('#peNew', 'Limites');
     await page.fill('#peNewN', '5');

@@ -16,7 +16,7 @@ const NB = '\u00A0';
  * ctx, donné par app.js :
  *   chapters()            la liste des chapitres (elle se change sur place) ; uid() ; likely() : les pages d'un chapitre courant
  *   team()                c'est un écrit de groupe : on y parle de parties, comme sur son tableau de bord
- *   total(chapters)       les pages prévues d'un plan
+ *   total(chapters)       les pages prévues d'un plan ; size(id) : dans un groupe, ce qu'une partie y compte, { n, done : elle est écrite }, ou null
  *   snapshot(), restore(s)   l'état d'avant, pour « Annuler »
  *   changed({ moves, pass }) le plan vient de changer : les passages qui changent de chapitre, les pages qui changent de partie
  *   rename(id, title)     donne un titre (le texte et le document lié suivent) ; remove(id) : retire une partie ;
@@ -59,6 +59,8 @@ export function createPlanEdit(ctx) {
   const isOpen = () => !box.classList.contains('hidden');
   const busy = () => !!(part || fresh || paste);
   const pg = n => `${fmtInt(n)}${NB}p.`;
+  /** Les pages d'une ligne. Une partie dite écrite ne compte plus que ce qu'elle a : son total et le tableau de bord disent la même chose. */
+  const pgOf = r => { const s = ctx.size(r.id); return s ? `${fmt1(s.n)}${NB}p.${s.done ? ', écrite' : ''}` : pg(r.target); };
   const say = s => { $('peSay').textContent = s; };
   const short = (t, n = 30) => (t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t);
   const rowOf = id => P.rows(list()).find(r => r.id === id) || null;
@@ -185,10 +187,11 @@ export function createPlanEdit(ctx) {
     acts.push(item('text', 'pencil', 'Ouvrir son texte'), item('delete', 'trash', 'Supprimer', ' danger'));
     const rv = isCh ? ctx.review(r.id) : null;
     const who = ctx.who(r.id);
+    const size = ctx.size(r.id);
     const [up, down] = [-1, 1].map(by => P.canNudge(list(), r.id, by));
     return `<div class="pe-panel">
-      ${stepper('peTarget', r.target, 'Pages prévues')}
-      <p class="pe-d" id="peAbout"></p>
+      ${size && size.done ? `<p class="pe-d">${typo(`C'est écrit : elle compte ses ${fmt1(size.n)}${NB}page${size.n >= 2 ? 's' : ''}.`)}</p>` : `${stepper('peTarget', r.target, 'Pages prévues')}
+      <p class="pe-d" id="peAbout"></p>`}
       ${up || down ? `<div class="pe-order"><button type="button" data-pe="up"${up ? '' : ' disabled'}>${icon('chevron-down')}Monter</button>
         ${rank(at, isCh)}
         <button type="button" data-pe="down"${down ? '' : ' disabled'}>Descendre${icon('chevron-down')}</button></div>` : ''}
@@ -300,7 +303,7 @@ export function createPlanEdit(ctx) {
     const grip = `<span class="pe-grip" data-pe="open" title="Glisser pour déplacer" aria-hidden="true">${icon('grip')}</span>`;
     return `<div class="pe-box">${open ? `<div class="pe-row on">${grip}${part ? `<span class="pe-t">${esc(r.title)}</span>` : field('peName', r.title, 'Titre', r.level ? 'Titre de la sous-partie' : word('Titre du chapitre', 'Titre de la partie'))}
         <button type="button" class="pe-shut" data-pe="open" aria-expanded="true" aria-label="Refermer">${icon('chevron-down')}</button></div>${panel(r)}`
-      : `<div class="pe-row">${grip}<button type="button" class="pe-open" data-pe="open" aria-expanded="false"><span class="pe-t">${esc(r.title)}</span><span class="pe-p">${pg(r.target)}</span>${icon('chevron-down')}</button></div>`}</div>`;
+      : `<div class="pe-row">${grip}<button type="button" class="pe-open" data-pe="open" aria-expanded="false"><span class="pe-t">${esc(r.title)}</span><span class="pe-p">${pgOf(r)}</span>${icon('chevron-down')}</button></div>`}</div>`;
   };
 
   function render() {
@@ -528,7 +531,7 @@ export function createPlanEdit(ctx) {
   /** Les nombres seulement : redessiner la liste ôterait le bouton de sous le doigt. */
   function numbers() {
     const rows = P.rows(list());
-    box.querySelectorAll('[data-id]').forEach(li => { const r = rows.find(x => x.id === li.dataset.id); const p = li.querySelector(':scope > .pe-box .pe-p'); if (r && p) p.textContent = pg(r.target); });
+    box.querySelectorAll('[data-id]').forEach(li => { const r = rows.find(x => x.id === li.dataset.id); const p = li.querySelector(':scope > .pe-box .pe-p'); if (r && p) p.textContent = pgOf(r); });
     if ($('peTarget')) $('peTarget').value = rowOf(on).target;
     about();
     sum();

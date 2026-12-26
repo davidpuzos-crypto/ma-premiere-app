@@ -2764,8 +2764,9 @@ function renderTeamDay() {
   const monday = mondayOf(today);
   setHTML('weekDays', weekDaysHTML([0, 1, 2, 3, 4, 5, 6].map(i => {
     const k = addDays(monday, i);
-    const pages = k <= today ? Math.max(0, pagesOn(state.activity, k)) : 0;
-    const said = k > today ? '' : pages >= 0.05 ? ` : ${fmt1(pages)} ${pageWord(pages)} ensemble` : ' : rien de noté';
+    const n = k <= today ? pagesOn(state.activity, k) : 0;              // un jour où l'on a retiré plus de pages qu'on n'en a ajouté en a moins de zéro
+    const pages = Math.max(0, n);
+    const said = k > today ? '' : n >= 0.05 ? ` : ${fmt1(n)} ${pageWord(n)} ensemble` : n <= -0.05 ? ` : ${fmt1(-n)} ${pageWord(-n)} de moins` : ' : rien de noté';
     return { k, letter: WD_LETTERS[weekday(k)], pages, level: heatLevel(pages), icon: '', today: k === today, plan: false, miss: false, label: typo(fmtDateLong(k) + said) };
   }), 'openTeamDay'));
   return today;
@@ -4024,6 +4025,11 @@ function restorePlan(snap, msg) {
 const planEdit = createPlanEdit({
   chapters: () => state.chapters, team: () => !!state.group,
   total: totalIn,
+  size(id) {
+    if (!state.group) return null;
+    const mine = Groupe.leaves(state.chapters).filter(l => l.id === id || l.ch.id === id);
+    return { n: tenth(mine.reduce((n, l) => n + l.target, 0)), done: mine.length > 0 && mine.every(l => Groupe.isWritten(l.ss || l.ch, l.ch)) };
+  },
   uid, likely: () => likelyPages(),
   snapshot: () => snapshotState(),
   restore: restorePlan,

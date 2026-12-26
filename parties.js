@@ -27,7 +27,7 @@
 ============================================================ */
 
 import { normalizeTitle, titleScore, distribute } from './core.js';
-import { find, usualPlace } from './plan.js';
+import { find, usualPlace, join, resettle } from './plan.js';
 
 const SAME = 0.55;       // en deçà, deux titres ne se ressemblent pas assez
 const KEPT = 0.4;        // la part du texte retrouvée qui suffit à dire « c'est la même partie »
@@ -360,6 +360,7 @@ export function carry(chapters, rows, { file = '', seen = null, whole = false, b
       if (!split) { add((at.ss || at.ch).id, c.pg); c.at = (at.ss || at.ch).id; return; }          // compté dans son chapitre
       const ss = born(c);
       const k = rank(at.ch.subsections, r.children, r.children.indexOf(c), lastKid);
+      join(at.ch, ss);
       at.ch.subsections.splice(k >= 0 ? k : at.ch.subsections.length, 0, ss);
       lastKid = { k: r.children.indexOf(c), id: ss.id };
       said(ss, c);
@@ -371,7 +372,7 @@ export function carry(chapters, rows, { file = '', seen = null, whole = false, b
     const { ch } = find(chapters, id);
     // Ceux dont les pages viennent d'ailleurs (une autre partie, un autre document) n'y prennent pas part
     let free = ch.subsections.filter(s => !sum.has(s.id) && (!s.docFile || s.docFile === file));
-    if (!free.length && pages > 0) { const ss = born(n); ss.targetPages = 1; ch.subsections.push(ss); out.added.push({ id: ss.id, title: ss.title, pages, target: 1 }); free = [ss]; }
+    if (!free.length && pages > 0) { const ss = born(n); ss.targetPages = 1; join(ch, ss); ch.subsections.push(ss); out.added.push({ id: ss.id, title: ss.title, pages, target: 1 }); free = [ss]; }
     if (free.length) shareIn(free, pages, current, unit);
     for (const s of free) { s.docFile = file; out.covered.add(s.id); }       // ses pages viennent de ce document, même sans titre à elle
   }
@@ -450,12 +451,7 @@ export function rebuild(chapters, rows, { file = '', seen = null, spare = () => 
   for (const r of rows) {
     if (!r.include) continue;
     const kids = kidsOf(r);
-    const ch = { ...make(r, !kids.length), expanded: true, subsections: kids.map(c => make(c, true)) };
-    // Un chapitre qui n'est plus découpé : les personnes de ses morceaux s'en chargent ensemble
-    const p = kids.length ? null : old.get(ch.id);
-    const who = p && !ch.who && p.subsections ? [...new Set(p.subsections.flatMap(s => s.who || []))] : [];
-    if (who.length) ch.who = who;
-    out.chapters.push(ch);
+    out.chapters.push({ ...make(r, !kids.length), expanded: true, subsections: kids.map(c => make(c, true)) });
   }
   // Ce que le document n'a pas s'en va, sauf ce qui a son texte ailleurs : dans l'éditeur, ou dans un autre document suivi
   const hold = p => !out.covered.has(p.id) && ((!!p.docFile && p.docFile !== file) || spare(p.id));
@@ -470,5 +466,6 @@ export function rebuild(chapters, rows, { file = '', seen = null, spare = () => 
     if (to && to.subsections.length) to.subsections.push(...subs);
     else out.chapters.push(...subs.map(s => ({ ...s, expanded: true, subsections: [] })));
   }
+  resettle(out.chapters, chapters);
   return out;
 }

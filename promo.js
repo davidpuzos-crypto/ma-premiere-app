@@ -19,7 +19,7 @@
 ============================================================ */
 import * as FS from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
 import { todayKey, isDayKey, diffDays, addDays, dayKey, clamp } from './core.js';
-import { isoWeek, gradeFor, promoLead, rankTitle, randomPseudonym, postIdea, typo } from './humour.js';
+import { isoWeek, gradeFor, promoLead, rankTitle, randomPseudonym, postIdea, typo, sayOf } from './humour.js';
 import { initials } from './visuals.js';
 import { wordsFor } from './work.js';
 import { onScreen, screenNow } from './ecran.js';
@@ -1291,7 +1291,7 @@ export function createPromo(ctx) {
     const name = nameOf(p);
     const label = p.room ? ensemble.labelOf(p) : TAG_LABEL[p.tag];
     return `<header class="post-head">
-        <button type="button" class="post-avatar" onclick="openFellow('${esc(p.uid)}')" aria-label="Fiche de ${esc(name)}">${face(p.uid, name)}</button>
+        <button type="button" class="post-avatar" onclick="openFellow('${esc(p.uid)}')" aria-label="Fiche ${esc(sayOf(name))}">${face(p.uid, name)}</button>
         <div class="post-who">
           <p class="post-by"><button type="button" class="post-name" onclick="openFellow('${esc(p.uid)}')">${esc(name)}${own ? ' (vous)' : ''}</button> <span class="post-in">dans <button type="button" class="post-room" onclick="promoDo('room', '${p.kind}')">${esc(wordsFor(p.kind).room)}</button></span></p>
           <p class="post-meta">${label ? `<span class="post-tag tag-${p.tag}">${label}</span> · ` : ''}${when(p.at)}</p>
@@ -1640,7 +1640,7 @@ export function createPromo(ctx) {
       const again = prev && prev.uid === r.uid && r.at - prev.at < 5 * 60000;
       prev = r;
       return `<li class="tk-r${own ? ' own' : ''}${again ? ' again' : ''}" data-reply="${r.id}">
-          ${own ? '' : `<button type="button" class="tk-face" onclick="openFellow('${esc(r.uid)}')" aria-label="Fiche de ${esc(name)}">${face(r.uid, name, ' avatar-sm')}</button>`}
+          ${own ? '' : `<button type="button" class="tk-face" onclick="openFellow('${esc(r.uid)}')" aria-label="Fiche ${esc(sayOf(name))}">${face(r.uid, name, ' avatar-sm')}</button>`}
           <div class="tk-b">
             <div class="bubble">${own || again ? '' : `<button type="button" class="tk-name" onclick="openFellow('${esc(r.uid)}')">${esc(name)}${r.uid === t.post.uid ? ' <span class="tk-op">a lancé la discussion</span>' : ''}</button>`}<p class="bubble-t">${withMentions(r.text, names)}</p></div>
             <p class="tk-meta">${when(r.at)}${!own && canWrite() ? ` · <button type="button" onclick="promoDo('answer', '${r.id}')">Répondre</button>` : ''} <button type="button" class="tk-more" aria-label="${own ? 'Autres actions pour ma réponse' : `Autres actions pour la réponse de ${esc(name)}`}" onclick="promoDo('replyMenu', '${r.id}')">${ui.icon('more')}</button></p>
@@ -1736,7 +1736,7 @@ export function createPromo(ctx) {
   async function dropReply(r) {
     const t = talk;
     if (!t || !r) return;
-    if (!confirm(r.uid === uid() ? 'Supprimer votre réponse ?' : `Supprimer la réponse de ${r.name} ?`)) return;
+    if (!confirm(r.uid === uid() ? 'Supprimer votre réponse ?' : `Supprimer la réponse ${sayOf(r.name)} ?`)) return;
     try {
       await social.removeReply(t.id, r.id, { own: r.uid === uid() });
       if (t.list) { t.list = t.list.filter(x => x.id !== r.id); lists.set(t.id, t.list); t.post.replies = t.list.length; }
@@ -1763,7 +1763,7 @@ export function createPromo(ctx) {
     menuPost = null; menuReply = r;
     const own = r.uid === uid();
     const name = nameOf(r);
-    const items = own ? [] : [['profile', 'cap', `Voir la fiche de ${name}`, ''], ['report', 'flag', 'Signaler cette réponse', ''], ['mute', 'x', `Masquer ${name}`, '']];
+    const items = own ? [] : [['profile', 'cap', `Voir la fiche ${sayOf(name)}`, ''], ['report', 'flag', 'Signaler cette réponse', ''], ['mute', 'x', `Masquer ${name}`, '']];
     if (own) items.push(['delete', 'trash', 'Supprimer ma réponse', 'cm-danger']);
     else if (talk.post.uid === uid() || admin) items.push(['delete', 'trash', 'Supprimer cette réponse', 'cm-danger']);
     if (admin && !own) items.push(['ban', 'alert', `Exclure ${name}`, 'cm-danger']);
@@ -1780,7 +1780,7 @@ export function createPromo(ctx) {
     if (own) items.push(['delete', 'trash', 'Supprimer ma publication', 'cm-danger']);
     else {
       if (canWrite()) items.push(['follow', 'users', follows(p.uid) ? `Ne plus suivre ${name}` : `Suivre ${name}`, '']);
-      items.push(['profile', 'cap', `Voir la fiche de ${name}`, '']);
+      items.push(['profile', 'cap', `Voir la fiche ${sayOf(name)}`, '']);
       items.push(['report', 'flag', 'Signaler cette publication', '']);
       items.push(['mute', 'x', `Masquer ${name}`, '']);
       if (admin) {
@@ -1803,7 +1803,7 @@ export function createPromo(ctx) {
     if (action === 'ban') { ban(p.uid, nameOf(p)); return; }
     if (action !== 'delete') return;
     if (r) { dropReply(r); return; }
-    if (!confirm(p.uid === uid() ? 'Supprimer votre publication et ses réponses ?' : `Supprimer la publication de ${p.name} et ses réponses ?`)) return;
+    if (!confirm(p.uid === uid() ? 'Supprimer votre publication et ses réponses ?' : `Supprimer la publication ${sayOf(p.name)} et ses réponses ?`)) return;
     try {
       await social.removePost(p.id);
       ensemble.dropped(p);

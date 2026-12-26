@@ -339,12 +339,12 @@ Un sous-dossier par sorte de textes, des fichiers `.txt`, un paragraphe par lign
 
 Un travail à plusieurs, sur le même tableau de bord qu'un projet à soi : le même plan, la même date, les mêmes « + ». S'y ajoute ce qui n'existe qu'à plusieurs.
 
-- **Créer** tient en trois écrans : le travail et les prénoms, un plan même provisoire (à taper, à coller, ou repris d'un projet à soi), qui fait quoi. Chaque partie a déjà un prénom, d'un toucher on en change. Rien n'est créé avant le dernier écran, et un brouillon attend trente jours sur l'appareil.
+- **Créer** tient en trois écrans : le travail et les prénoms, un plan même provisoire (à taper, à coller, ou repris d'un projet à soi, avec ses pages et ses textes), qui fait quoi. Chaque partie a déjà un prénom, d'un toucher on en change. Rien n'est créé avant le dernier écran, et un brouillon attend trente jours sur l'appareil.
 - **Inviter** : un message prêt à envoyer, avec le lien et le code. Qui l'ouvre sans compte voit le plan, choisit son prénom et lit ses parties, puis s'inscrit ou répond seulement au groupe. Douze personnes au plus. « Le changer » donne un nouveau code, et l'ancien lien ne marche plus.
 - **Se répartir** : une partie a un ou plusieurs prénoms, ou elle est à prendre. Sa date se calcule d'après celle du rendu et l'ordre du plan ; on peut en choisir une autre. Deux personnes qui prennent la même partie l'apprennent toutes les deux.
-- **Compter** : chaque personne note ses pages, ou le groupe relie son document (Google Docs ou Dropbox) et le premier appareil qui ouvre le Journal le relit pour tout le monde. D'un document que le Journal ne sait pas lire, le groupe garde le lien.
+- **Compter** : chaque personne note ses pages, ou le groupe relie son document (Google Docs ou Dropbox) et le premier appareil qui ouvre le Journal le relit pour tout le monde. D'un document que le Journal ne sait pas lire, le groupe garde le lien. Ou bien le groupe écrit ici, et ses pages se comptent d'après ses textes (voir plus bas).
 - **Finir** : « C'est écrit », et quelqu'un peut relire. Le total suit ce qui est écrit, pas ce qui était prévu. Ce qui ne se compte pas en pages (la bibliographie, le dépôt) se coche dessous.
-- **Partir** : le prénom s'efface, les pages restent, et l'on peut garder une copie du plan, sans aucun prénom. Quand la dernière personne part, tout est effacé. On peut aussi libérer la place de quelqu'un, qui le lit à sa prochaine visite et peut garder sa dernière copie.
+- **Partir** : le prénom s'efface, les pages restent, et l'on peut garder une copie du plan et des textes, sans aucun prénom. Quand la dernière personne part, tout est effacé. On peut aussi libérer la place de quelqu'un, qui le lit à sa prochaine visite et peut garder sa dernière copie.
 
 La date, le titre, le plan, le bilan et l'image à partager sont ceux du groupe. Le journal, les notes, les jours d'écriture, le temps du chrono et les défis restent à chaque personne.
 
@@ -365,6 +365,18 @@ Le groupe est un seul document. Chaque appareil n'envoie que ce qu'il a changé,
 - **Deux premiers plans au même moment** : un seul reste, et l'autre personne lit « Un plan vient d'être posé par quelqu'un d'autre », avec « Le voir ».
 - **Le groupe ne répond pas** (hors ligne, panne) : le Journal montre la dernière copie, avec sa date, et « Réessayer ». Les pages notées entre-temps attendent sur l'appareil et partent à la première réponse.
 - **Le groupe est écrit par une version plus récente du site** (`v`) : il se lit, il ne s'écrit pas, et le Journal propose de recharger la page.
+
+### Écrire à plusieurs dans l'éditeur
+
+Chaque partie du plan a un texte, que tout le groupe lit en direct. **Une personne à la fois y écrit** (`stylo.js`) : deux textes tapés au même endroit au même moment ne se fondent jamais proprement, et ne pas le voir coûte plus cher que d'attendre deux minutes.
+
+- **La place se prend en tapant** et se rend toute seule : après deux minutes sans frappe, en changeant de texte ou en fermant l'éditeur. Sans nouvelles depuis six minutes, elle est libre. Il n'y a rien à demander ni à rendre soi-même.
+- **Dans la partie de quelqu'un d'autre**, l'éditeur le rappelle et demande un geste de plus (« Écrire ici ») avant la première frappe.
+- **Sans réseau**, on lit la dernière copie et l'on peut écrire. Au retour, si quelqu'un a écrit entre-temps, les deux textes se fondent paragraphe par paragraphe (`weave`) ; là où tous deux ont changé le même, le texte du groupe reste et l'autre va dans les versions, avec un message.
+- **Reprendre le texte de quelqu'un** en garde d'abord une version, à son nom.
+- **Les pages** d'un texte vont à sa partie et au jour, comme celles qu'on note à la main ; seul l'appareil de qui écrit les envoie.
+- **Un document commun ou l'éditeur**, jamais les deux : relier un document met l'éditeur du groupe de côté, sans rien effacer.
+- **Un texte par chapitre** : si les sous-parties d'un chapitre sont à plusieurs personnes, elles y écrivent à tour de rôle.
 
 Les écrits de groupe attendent la version à jour de `firestore.rules` (étapes 1 et 2 ci-dessous). D'ici là, rien n'en paraît à l'écran.
 
@@ -418,6 +430,9 @@ Le compte inscrit dans `admins` voit un bouton « Modération » dans la promo :
 | `users/{uid}/images/{id}` | Une image d'un de ces textes (700 Ko au plus, 10 Mo par compte), et `_index`, la place qu'elles prennent | la personne | la personne |
 | `users/{uid}/groups/{groupe}` | Un écrit de groupe, côté privé : la place de la personne (`p`), sa clé (`s`), le code du groupe (`c`), et ce qui n'est qu'à elle dans ce projet (notes, objectif du jour, question du bilan). Une fois par jour, une copie du groupe (`copy`), pour le jour où il ne répondra pas | la personne | la personne |
 | `groups/{groupe}` | Un écrit de groupe : titre, plan, dates, prénoms, pages de chaque partie par jour, tâches, document commun (la forme est décrite en tête de `groupes.js`). Aucun compte n'y est nommé | qui en est | qui en est ; qui entre, pour prendre une place libre et rien d'autre |
+| `groups/{groupe}/texts/{partie}`, et `…/v/{id}` | Le texte d'une partie, quand le groupe écrit ici, et ses versions : la même forme que dans un compte | qui en est | qui en est |
+| `groups/{groupe}/pens/{partie}` | Qui écrit dans ce texte : sa place dans le groupe, l'heure de son dernier signe, le numéro du dernier texte envoyé | qui en est | qui en est |
+| `groups/{groupe}/images/{id}` | Les images de ces textes (10 Mo par groupe), et `_index` | qui en est | qui en est |
 | `groups/{groupe}/out/{place}` | Une place libérée par quelqu'un d'autre : de quoi le dire à la personne concernée | personnes connectées | qui en est |
 | `invites/{code}` | Ce que montre le lien d'invitation : titre, plan, prénoms, dates, tâches. Un seul code par groupe à la fois | tout le monde par le lien, jamais la liste | qui est du groupe |
 | `courses/{code}` | Un cours, et la fiche des groupes qui s'y rattachent. Rien ne s'en sert encore à l'écran | tout le monde par le lien ; les fiches, qui a créé le cours et le groupe concerné | qui l'a créé ; un groupe, pour sa fiche |

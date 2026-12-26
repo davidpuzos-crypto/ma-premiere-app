@@ -13,7 +13,7 @@
 ============================================================ */
 import { PLACES, createVisages, openCamera, closeCamera } from './visages.js';
 import { fillBlock } from './agenda.js';
-import { typo } from './humour.js';
+import { typo, sayOf } from './humour.js';
 
 const KEPT = 'jdb_cam';            // ma carte dans un salon, et à qui j'ai écrit : de quoi tout retirer si la page s'est fermée d'un coup
 const AGREED = 'jdb_cam_ok_';      // suivi de mon identifiant : j'ai lu ce que je montre, et à qui
@@ -295,7 +295,7 @@ export function createCameras(ctx) {
     refresh();
     ui.closeModal('camModal');
     if (report) {
-      ui.toast(`L'image de ${name} est cachée.`, '', { key: 'cam', duration: 12000, action: { label: 'Revoir', fn: () => seeAgain(uid) } });
+      ui.toast(`L'image ${sayOf(name)} est cachée.`, '', { key: 'cam', duration: 12000, action: { label: 'Revoir', fn: () => seeAgain(uid) } });
       ctx.report({ target: uid, name, post });
     } else if (await ctx.mute(uid, name)) ui.toast(`Vous ne voyez plus ${name}.`, '', { key: 'cam', action: { label: 'Annuler', fn: () => seeAgain(uid) } });
   }
@@ -305,7 +305,7 @@ export function createCameras(ctx) {
     const post = at;
     try {
       await social.cutCam(post, uid);
-      ui.toast(`La caméra de ${nameOf(uid)} est coupée.`, '', { key: 'cam', duration: 9000, action: { label: 'Annuler', fn: () => social.uncutCam(post, uid).catch(warn) } });
+      ui.toast(`La caméra ${sayOf(nameOf(uid))} est coupée.`, '', { key: 'cam', duration: 9000, action: { label: 'Annuler', fn: () => social.uncutCam(post, uid).catch(warn) } });
     } catch (e) { warn(e); ui.toast('Impossible pour le moment.', 'warn'); }
   }
 
@@ -330,7 +330,7 @@ export function createCameras(ctx) {
       <div class="modal-actions">${act('close', 'Fermer', 'btn btn-neutral btn-block')}</div>`;
   }
   /** La modération n'a pas à se montrer pour couper une caméra. */
-  const modHTML = seen => `<div class="cm-list">${seen.map(u => act('cut', `${icon('alert')}<span>Couper la caméra de ${esc(nameOf(u))}</span>`, 'cm-item cm-danger', ` data-v="${esc(u)}"`)).join('')}</div>
+  const modHTML = seen => `<div class="cm-list">${seen.map(u => act('cut', `${icon('alert')}<span>Couper la caméra ${esc(sayOf(nameOf(u)))}</span>`, 'cm-item cm-danger', ` data-v="${esc(u)}"`)).join('')}</div>
       <p class="form-hint">La personne ne pourra pas la rallumer dans ce salon. Pour l'écarter de la promo, ouvrez sa fiche.</p>
       <div class="modal-actions">${act('close', 'Fermer', 'btn btn-neutral btn-block')}</div>`;
   const seenNow = () => (list || []).map(c => c.uid).filter(u => u !== ctx.me() && allowed(u));

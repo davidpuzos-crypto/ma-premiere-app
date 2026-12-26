@@ -19,7 +19,7 @@ import {
 } from './salons.js';
 import { sittingId, isPostId } from './social.js';
 import { buildICS, googleCalendarUrl, byDay } from './ics.js';
-import { typo } from './humour.js';
+import { typo, sayOf } from './humour.js';
 import { createSalle, said, hour } from './salle.js';
 
 const MIN = 60000;
@@ -200,7 +200,7 @@ export function createEnsemble(ctx) {
   async function called(id, r) {
     await social.keepRdv(id, null);
     crews.delete(id);
-    ui.announce(`Le rendez-vous d'écriture de ${r.name} n'a plus lieu.`, '', { key: 'rdv' });
+    ui.announce(`Le rendez-vous d'écriture ${sayOf(r.name)} n'a plus lieu.`, '', { key: 'rdv' });
     ctx.line();
   }
   /** Qui vient à ce rendez-vous (le mien) ? Une lecture de temps en temps, quand il est à l'écran hors de la promo. */
@@ -514,7 +514,7 @@ export function createEnsemble(ctx) {
   }
   const isMine = (id, r) => { const p = listed(id); return p ? p.uid === ctx.me() : r.name === ctx.who(ctx.me()); };
   /** « au rendez-vous de Marge Patiente », ou « à votre rendez-vous » : on ne parle pas de soi par son pseudonyme. */
-  const atWhose = (host, mine = host === ctx.who(ctx.me())) => (mine ? 'à votre rendez-vous' : `au rendez-vous de ${host}`);
+  const atWhose = (host, mine = host === ctx.who(ctx.me())) => (mine ? 'à votre rendez-vous' : `au rendez-vous ${sayOf(host)}`);
   /** Avec qui : les inscrits que l'on connaît, sinon la personne qui l'a proposé ; '' : c'est le mien, et personne encore. */
   function withWhom(id, r) {
     const p = listed(id) || ctx.find(id);
@@ -527,7 +527,7 @@ export function createEnsemble(ctx) {
   function eventOf(p) {
     const { start } = rdvNow(p.room, now());
     const next = p.room.on ? start : sittings(p.room, now(), 2).find(t => t > now());
-    const about = `Rendez-vous d'écriture de ${p.name}, dans Le Journal de Bord. Le salon ouvre dix minutes avant : ${link(p.id)}`;
+    const about = `Rendez-vous d'écriture ${sayOf(p.name)}, dans Le Journal de Bord. Le salon ouvre dix minutes avant : ${link(p.id)}`;
     const m = atMyTime(p.room, now());
     return { uid: `jdb-r-${p.id}@lejournaldebord.org`, title: 'Écrire ensemble', start: dayKey(new Date(next)), time: m.time, minutes: p.room.len,
       ...(p.room.on ? {} : { rrule: `FREQ=WEEKLY;BYDAY=${byDay(m.days)}` }), description: about, details: about, url: link(p.id), alarms: [{ trigger: '-PT10M', text: 'On écrit ensemble dans dix minutes' }] };
@@ -831,7 +831,7 @@ export function createEnsemble(ctx) {
     const last = Math.min(p.room.start + 15 * MIN, p.room.end - 10 * MIN);
     if (p.uid === ctx.me() || ctx.isMuted(p.uid) || !ctx.canWrite() || inside(p) || now() > last || !around(p).length) { told.add(p.id); return; }
     if (clock.busy() || Date.now() - toldAt < QUIET) return;      // on y reviendra au prochain passage, s'il est encore temps
-    const text = p.room.of ? (p.room.of === ctx.who(ctx.me()) ? 'Votre rendez-vous d\'écriture commence.' : `Le rendez-vous d'écriture de ${p.room.of} commence.`) : `${p.name} ouvre un salon d'écriture, pour ${fmtDuration(p.room.len)}.`;
+    const text = p.room.of ? (p.room.of === ctx.who(ctx.me()) ? 'Votre rendez-vous d\'écriture commence.' : `Le rendez-vous d'écriture ${sayOf(p.room.of)} commence.`) : `${p.name} ouvre un salon d'écriture, pour ${fmtDuration(p.room.len)}.`;
     if (document.hidden) { if (!tells()) return; clock.notify(text, 'salon', () => enter(p.id), true); } else if (!ctx.showing()) {
       ui.announce(text, '', { key: 'salon', duration: 12000, until: until(last), action: { label: 'Rejoindre', fn: () => enter(p.id) } });
     }

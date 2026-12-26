@@ -87,6 +87,54 @@ export function join(ch, x) {
   for (const k of ['who', 'due']) if (new Set(all.map(c => [c[k] || ''].flat().sort().join())).size === 1) put(x, [k], all[0]);
   settle(ch, [x]);
 }
+/**
+ * Deux parties n'en font plus qu'une (a et b, ce que rend charge) : qui s'en chargeait s'en charge ensemble, pour la plus proche des deux
+ * dates ; elle n'est écrite que si les deux l'étaient, et relue de même.
+ */
+function pool(a, b) {
+  const out = { ...a };
+  const who = [...new Set([...(a.who || []), ...(b.who || [])])];
+  if (who.length) out.who = who;
+  if (b.due && !(a.due <= b.due)) out.due = b.due;
+  // Des deux, on garde ce qui fut dit le plus tard ; mais « écrite » passe avant « relue » : tout n'est pas relu
+  if (a.reviewBy && b.reviewBy) { if (a.review === b.review ? b.reviewDate > a.reviewDate : a.review === 'ok') put(out, CHARGE[2], b); }
+  else if (a.review !== b.review) for (const k of CHARGE[2]) delete out[k];
+  return out;
+}
+/**
+ * Le plan vient d'être refait d'après un document (rebuild, parties.js) : list, le nouveau ; old, celui d'avant. Ce qu'on disait d'une
+ * partie la suit, même quand c'était son chapitre qui le disait et qu'elle n'y est plus. Celles qui sont neuves rejoignent leur chapitre
+ * comme si on les y ajoutait (join), et un chapitre qui n'est plus découpé réunit ce qu'on disait de ses morceaux.
+ */
+export function resettle(list, old) {
+  const was = new Map(old.flatMap(ch => [[ch.id, { x: ch, ch: null }], ...ch.subsections.map(x => [x.id, { x, ch }])]));
+  const here = new Set(list.flatMap(ch => [ch.id, ...ch.subsections.map(s => s.id)]));
+  for (const ch of list) {
+    const me = was.get(ch.id);
+    const had = me ? me.x.subsections || [] : [];
+    if (me && me.ch) Object.assign(ch, charge(me.x, me.ch));
+    const all = ch.subsections;
+    if (!all.length) {
+      const left = had.filter(s => !here.has(s.id)).map(s => charge(s, me.x));
+      const told = left.length ? left.reduce(pool) : null;
+      for (const keys of CHARGE) {
+        if (!told || (has(ch, keys[0]) && !speaks(ch, keys[0]))) continue;       // la relecture de qui écrit seul reste au chapitre
+        for (const k of keys) delete ch[k];
+        put(ch, keys, told);
+      }
+      continue;
+    }
+    // Les siennes ; il n'était pas découpé : ses morceaux, que le document vient de nommer, le sont aussi
+    const own = all.filter(s => { const w = was.get(s.id); return w ? !!w.ch && w.ch.id === ch.id : !!me && !had.length; });
+    const came = all.filter(s => was.has(s.id) && !own.includes(s));
+    for (const s of came) { const w = was.get(s.id); Object.assign(s, charge(w.x, w.ch)); }
+    ch.subsections = own;
+    settle(ch, came);
+    ch.subsections = [...own, ...came];
+    for (const s of all) if (!ch.subsections.includes(s)) { join(ch, s); ch.subsections.push(s); }
+    ch.subsections = all;
+  }
+}
 
 /** Les pages d'un chapitre viennent d'un document (docFile) : celles de ses morceaux aussi, jusqu'à la prochaine lecture. named : sous le même titre. */
 const source = (ch, named = false) => ({ ...(ch.docFile ? { docFile: ch.docFile } : {}), ...(named && ch.docKey ? { docKey: ch.docKey } : {}) });
@@ -547,12 +595,12 @@ export function merge(chapters, writer, id) {
   into.targetPages = planned(plan(into, a) + plan(x, b));
   into.writtenPages = tenth((into.writtenPages || 0) + had);
   delete into.autoT;
-  const who = [...new Set([...(a.who || []), ...(b.who || [])])];
-  if (who.length > (a.who || []).length) into.who = who;
-  if (b.due && !(a.due <= b.due)) into.due = b.due;
-  // Des deux, on garde ce qui fut dit le plus tard ; mais « écrite » passe avant « relue » : tout n'est pas relu
-  if (both) { if (a.review === b.review ? b.reviewDate > a.reviewDate : a.review === 'ok') put(into, CHARGE[2], b); }
-  else if (a.review !== b.review) for (const k of CHARGE[2]) delete into[k];
+  const c = pool(a, b);
+  for (const keys of CHARGE) {
+    if (keys.every(k => String(c[k]) === String(a[k]))) continue;      // rien de changé : ce que le chapitre dit pour elle, il continue de le dire
+    for (const k of keys) delete into[k];
+    put(into, keys, c);
+  }
   if (at.ss) at.ch.subsections.splice(at.j, 1); else chapters.splice(at.i, 1);
   return { ...done([{ ...leaves(x, from), into: into.id, p: near ? 0 : tenth(had - apart) }]), into };
 }
