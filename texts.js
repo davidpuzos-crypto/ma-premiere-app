@@ -263,15 +263,28 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
    * pas les mêmes champs dans le même ordre, et deux textes identiques doivent se reconnaître d'un appareil à l'autre.
    * by : { pg, w }, ce que des citations remises en forme ont changé à sa longueur ; le repère du jour (write.js) bouge d'autant,
    * dans le même geste : cela n'a pas été écrit.
+   * from, à plusieurs : les blocs du texte d'où l'écran est parti. Si la fiche n'est plus celle-là (le texte du groupe est arrivé entre-temps),
+   * ce qu'on a tapé s'y fond, dans le même geste : on ne peut pas effacer ce que quelqu'un vient d'écrire. La réponse porte alors mixed (la fiche
+   * n'est pas ce que l'écran montre) et clash (un même paragraphe a changé des deux côtés).
    */
-  const save = (ch, { doc, w, c, title, by }) => change(ch, old => {
-    const rec = { ...(old || { rev: 0, vers: [] }), k: dk(ch), uid, ch, doc: cleanDoc(doc), w, c, at: now(), dirty: true };
-    if (by && (by.pg || by.w) && rec.base) rec.base = { ...rec.base, pg: rec.base.pg + by.pg, w: rec.base.w + by.w };
-    if (typeof title === 'string') rec.title = title.slice(0, 300);   // pour retrouver un texte dont le chapitre a quitté le plan
-    fork(rec, old);
-    delete rec.out;
-    return rec;
-  });
+  async function save(ch, { doc, w, c, title, by, from = null }) {
+    let mix = null;
+    const out = await change(ch, old => {
+      const rec = { ...(old || { rev: 0, vers: [] }), k: dk(ch), uid, ch, doc: cleanDoc(doc), w, c, at: now(), dirty: true };
+      mix = pens && from && old && JSON.stringify(old.doc.content) !== JSON.stringify(from) ? weave(from, rec.doc.content, old.doc.content) : null;
+      if (mix) {
+        rec.doc = cleanDoc({ type: 'doc', content: mix.blocks });
+        const n = count(rec.doc);
+        Object.assign(rec, { w: n.words, c: n.chars });
+      }
+      if (by && (by.pg || by.w) && rec.base) rec.base = { ...rec.base, pg: rec.base.pg + by.pg, w: rec.base.w + by.w };
+      if (typeof title === 'string') rec.title = title.slice(0, 300);   // pour retrouver un texte dont le chapitre a quitté le plan
+      fork(rec, old);
+      delete rec.out;
+      return rec;
+    });
+    return mix ? { ...out, mixed: true, clash: mix.clash > 0 } : out;
+  }
 
   /**
    * Plusieurs textes changent ensemble, quand un passage va de l'un à l'autre : tous, ou aucun. Chacun doit être resté tel
@@ -312,8 +325,8 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
     return undefined;
   });
 
-  /** Change un champ annexe de la fiche (repère du jour, etc.) sans toucher au texte. */
-  const patch = (ch, fields) => change(ch, old => (old ? { ...old, ...fields } : null));
+  /** Change un champ annexe de la fiche (repère du jour, etc.) sans toucher au texte. fields : les champs, ou de quoi les dire d'après la fiche de cet instant. */
+  const patch = (ch, fields) => change(ch, old => (old ? { ...old, ...(typeof fields === 'function' ? fields(old) : fields) } : null));
 
   /* ---------- versions ---------- */
   const versionOf = (t, w, n, k, u = pens ? pens.me : '') => ({ id: versionId(t), t, w: Math.max(0, Math.round(Number(w) || 0)), n: String(n || '').trim().slice(0, 80), k, ...(u ? { u } : {}) });

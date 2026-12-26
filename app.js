@@ -9440,6 +9440,7 @@ let _writerLoad = null;
 let _writerTurn = 0;       // change quand l'éditeur se ferme : celui qu'on attendait encore ne s'installera pas
 let _writerEnd = null;     // … en train de se fermer (une promesse)
 let _writerRender = 0;
+let _signed = null;        // { id, v } : le nom tapé à l'export pour ce groupe
 
 /** Un nom stable pour cet appareil (rien de personnel : sert à savoir d'où vient un texte). */
 function deviceId() {
@@ -9525,7 +9526,7 @@ async function forgetGroups(u, ids = groupsHere(u)) {
     const { texts, images } = await storesOf(id);
     await texts.wipeLocal();
     await images.wipeLocal();
-    forgetKeys('jdb_wr_', id);
+    forgetKeys('jdb_wr', id);
   }
   lsSet(`jdb_wr_groups_${u}`, JSON.stringify(groupsHere(u).filter(id => !ids.includes(id))));
 }
@@ -9572,7 +9573,9 @@ function loadWriter() {
       bookName: () => W().my,
       // Le titre et le nom sont ceux du tableau de bord et du bilan : les changer à l'export les change partout
       retitle(v) { updateDocumentTitle(v); syncTitleInput(); },
-      author: authorName, sign: v => reportKeep('name', v),
+      // Un groupe signe de tous ses prénoms ; ce qu'on y change à l'export ne vaut que pour cette fois, et jamais pour les écrits de la personne
+      author: () => (team && _signed && _signed.id === team ? _signed.v : signNames()),
+      sign(v) { if (team) _signed = { id: team, v: v.slice(0, 200) }; else reportKeep('name', v); },
       coverEx: () => W().coverEx,
       onPaper: titleForPaper,
       projectTabs: () => projects.tabs(),
@@ -9580,7 +9583,12 @@ function loadWriter() {
       clock: () => defis.toggle(),
       stuck: () => openMethods('avancer'),
       conf: () => state.writer,
-      saveConf() { saveDebounced(); renderPrimary(); renderLive(); },
+      saveConf() {
+        if (team && !teamWrites()) { saveNow(); render(); return; }          // le groupe vient de choisir d'écrire ailleurs : cet écran laisse la place (followWriter)
+        saveDebounced();
+        renderPrimary();
+        renderLive();
+      },
       moved: sourceMoved,
       noted: () => Object.values(state.activity).some(v => v > 0),
       today: todayKey,
@@ -9612,11 +9620,12 @@ function loadWriter() {
   load.then(over, over);
   return load;
 }
-/** Écrire à plusieurs : ma place, le prénom de chacun, qui s'occupe d'un texte, et mon rang (ce qui ne se fait qu'une fois, chaque appareil le fait à son tour). */
+/** Écrire à plusieurs : ma place, le prénom de chacun, qui s'occupe d'un texte (who), comment le dire (say), et mon rang (ce qui ne se fait qu'une fois, chaque appareil le fait à son tour). */
 const writerCrew = () => ({
   me: state.group.me,
   name: place => (state.group ? Groupe.nameOf(state.group.m, place) : ''),
   who(id) { const ch = findCh(id); return ch ? [...new Set([ch, ...ch.subsections].flatMap(x => x.who || []))] : []; },
+  say: who => (state.group ? Groupe.sayWho(state, who) : ''),
   rank: () => (state.group ? Groupe.turnOf(state.group) : 0),
   take: id => equipe.take(id),
 });
@@ -9655,15 +9664,16 @@ function openWriter(direct) {
 }
 
 /**
- * « Écrire », dans un groupe : on écrit dans le document commun, là où il est. S'il n'y en a pas encore, la question se pose ici ; si le
- * Journal ne sait pas le lire, il s'ouvre quand même d'un geste.
+ * « Écrire », dans un groupe, tant qu'il n'écrit pas dans le Journal (teamWrites) : on écrit dans le document commun, là où il est. S'il n'y
+ * en a pas encore, la question se pose ici ; si le Journal ne sait pas le lire, il s'ouvre quand même d'un geste.
  */
 function renderTeamWrite() {
   const root = document.getElementById('viewWrite');
   const main = mainDoc();
   const go = (d, cls) => `<a class="${cls}" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer" data-key="${esc(d.key)}" onclick="liveStart(this.dataset.key)">`;
   const screen = (title, lead, rest) => `<div class="card ob-first team-write"><div class="onboarding"><h2 class="ob-h">${title}</h2><p class="ob-lead">${lead}</p>${rest}</div></div>`;
-  const change = '<button type="button" class="link-btn" onclick="openDocxModal()">Changer de document</button>';
+  // Une seule source à la fois : le document commun, ou les textes écrits ici
+  const change = `<button type="button" class="link-btn" onclick="openDocxModal()">Changer de document</button><button type="button" class="link-btn" onclick="writeTogether()">${teamWrote(state) ? 'Reprendre nos textes ici' : 'Écrire plutôt ici'}</button>`;
   const path = (ico, act, title, text) => `<button type="button" class="ob-path" onclick="${act}">${icon(ico)}<b>${title}</b><span>${text}</span></button>`;
   let html;
   if (main && main.read) {
@@ -9676,16 +9686,34 @@ function renderTeamWrite() {
         <span class="lk-acts">${go({ key, url: docPage(f) }, 'lk-btn strong')}Ouvrir</a></span></div>`;
     });
     html = screen(rest.length ? 'Votre groupe écrit dans plusieurs documents' : 'Votre groupe écrit dans un document commun', `« ${esc(trunc(main.name, 60))} » : ${rest.length ? 'ses pages se comptent toutes seules dans votre plan' : 'les pages de chaque partie s\'y comptent toutes seules'}.`,
-      `<p class="tw-go">${go(main, 'btn btn-primary btn-lg')}${icon('external')}Ouvrir ${rest.length ? 'ce' : 'notre'} document</a></p>${rest.length ? `<div class="tw-list">${rest.join('')}</div>` : ''}<p class="form-hint">${when}${change}</p>`);
+      `<p class="tw-go">${go(main, 'btn btn-primary btn-lg')}${icon('external')}Ouvrir ${rest.length ? 'ce' : 'notre'} document</a></p>${rest.length ? `<div class="tw-list">${rest.join('')}</div>` : ''}<p class="form-hint tw-more">${when ? `<span>${when.trim()}</span>` : ''}${change}</p>`);
   } else if (main) {
     html = screen('Votre groupe écrit dans un document commun', `Il s'ouvre dans ${esc(main.name)}. Le Journal ne sait pas le lire : après avoir écrit, notez vos pages.`,
-      `<p class="tw-go">${go(main, 'btn btn-primary btn-lg')}${icon('external')}Ouvrir notre document</a><button type="button" class="btn btn-neutral btn-lg" onclick="openLogModal()">Noter mes pages</button></p><p class="form-hint">${change}</p>`);
+      `<p class="tw-go">${go(main, 'btn btn-primary btn-lg')}${icon('external')}Ouvrir notre document</a><button type="button" class="btn btn-neutral btn-lg" onclick="openLogModal()">Noter mes pages</button></p><p class="form-hint tw-more">${change}</p>`);
+  } else if (writerOn()) {
+    // On écrit ici, mais il n'y a pas encore de parties
+    html = screen('Commencez par votre plan', 'Chaque partie aura ensuite son texte, que tout le groupe peut lire.',
+      `<p class="tw-go"><button type="button" class="btn btn-primary btn-lg" onclick="setView('these')">Faire notre plan</button></p>`);
   } else {
     html = screen('Où écrivez-vous ensemble&nbsp;?', 'Continuez d\'écrire où vous en avez l\'habitude : le Journal suit.',
-      `<div class="ob-paths">${path('link', 'openDocxModal()', 'Dans un document commun', 'Collez son lien. Avec Google Docs ou Dropbox, les pages de chaque partie se comptent toutes seules.')}${path('pencil', 'setView(\'these\')', 'Chaque personne de son côté', 'Vos pages se notent d\'un geste, dans le plan.')}</div>`);
+      `<div class="ob-paths">${path('link', 'openDocxModal()', 'Dans un document commun', 'Collez son lien. Avec Google Docs ou Dropbox, les pages de chaque partie se comptent toutes seules.')}${path('pencil', 'writeTogether()', teamWrote(state) ? 'Reprendre nos textes ici' : 'Ici, dans le Journal', 'Chaque partie a son texte : tout le monde le lit, une personne y écrit à la fois, et les pages se comptent toutes seules.')}${path('users', 'setView(\'these\')', 'Chaque personne de son côté', 'Vos pages se notent d\'un geste, dans le plan.')}</div>`);
   }
   html = typo(html);
   if (root._team !== html || !root.firstChild) { root.innerHTML = html; root._team = html; }
+}
+
+/** Le groupe écrit désormais dans le Journal : chaque partie a son texte. Les pages déjà comptées restent ; un document relié n'est plus relu. */
+function writeTogether() {
+  if (!requireReady() || !state.group) return;
+  const doc = mainDoc();
+  if (doc && !confirm(`Écrire dans le Journal, pour tout le groupe ?\n\n${doc.read ? `« ${trunc(doc.name, 60)} » ne sera plus relu. ` : ''}Les pages déjà comptées restent.`)) return;
+  const snap = snapshotState();
+  state.writer.on = true;
+  state.writer.asked = true;
+  sourceMoved();
+  saveNow();
+  render();
+  if (doc) toast('Notre groupe écrit maintenant dans le Journal.', 'success', { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'C\'est annulé.') } });
 }
 
 /** L'onglet « Écrire », ouvert, suit l'état de l'appli : plan renommé, réglage changé ailleurs, groupe qui se met à écrire ici, ou qui écrit désormais autre part. */
@@ -10037,6 +10065,9 @@ function authorName() {
   return name.includes('@') ? '' : name.trim();
 }
 
+/** Qui signe cet écrit : la personne ou, dans un groupe, tous ses prénoms. */
+const signNames = () => (state.group ? Groupe.sayNames(Groupe.placesOf(state.group.m).map(u => Groupe.nameOf(state.group.m, u))) : authorName());
+
 /** Les semaines en toutes lettres : « 2,3 sur 12 » se lirait comme une note. */
 const SPELLED = ['', 'une', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf', 'dix', 'onze', 'douze', 'treize', 'quatorze', 'quinze', 'seize',
   'dix-sept', 'dix-huit', 'dix-neuf', 'vingt', 'vingt et une', 'vingt-deux', 'vingt-trois', 'vingt-quatre', 'vingt-cinq', 'vingt-six'];
@@ -10098,7 +10129,7 @@ function reportFacts(mine = false) {
   const field = document.getElementById('rpAsk');
   const since = addDays(today, -30);
   return {
-    title, parts, name: team ? Groupe.sayNames(Groupe.placesOf(team.m).map(u => Groupe.nameOf(team.m, u))) : authorName(),
+    title, parts, name: signNames(),
     at: `Point au ${formatDateFr(today)}${due}`,
     file: `Point du ${formatDateFr(today)}, ${title}`,
     count: [fmt1(written), total > 0 ? `${pageWord(written)} sur ${fmt1(total)}` : writtenLabel(written)],
@@ -10515,7 +10546,7 @@ Object.assign(window, {
   // Écrits de groupe
   openGroup, openPart, openTeam, openSplit, openTeamDay, tellGroup, reportWho, teamAct, hushNews, cutsBack, cutsOut, askGroup, tickJob, addJob,
   // Synchro Word
-  wordAction, openDocxModal, pickWordFile, handleDocxFile, unlinkFile,
+  wordAction, openDocxModal, writeTogether, pickWordFile, handleDocxFile, unlinkFile,
   docxToggle, docxMap, docxSetScope, docxSetKeep, docxSetLevel, docxSetMode, docxSetNewTitle, docxSetPages, docxResetPages, docxSetTotal,
   handleDocPaste, reviewDocPlan, linkDocument, keepLink, dropLink, syncDoc, forgetDoc, handleDocxFiles, undoLastSync,
   docxCountChanged, applyDocxImport, docxBack,

@@ -45,6 +45,9 @@ body.wr-open #viewWrite { max-width: 1040px; }
 .lib-t { display: block; overflow: hidden; text-overflow: ellipsis; font-size: var(--f-md); font-weight: 600; line-height: 1.35; color: var(--ink); }
 button.lib-open:hover .lib-t { text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 4px; }
 .lib-m { display: block; margin-top: 2px; font-size: var(--f-sm); font-variant-numeric: tabular-nums; color: var(--ink-3); }
+.lib-w { display: block; margin-top: 2px; font-size: var(--f-sm); color: var(--ink-3); }        /* à plusieurs : à qui est cette partie, ou qui y écrit */
+.lib-w.on { font-weight: 600; color: var(--ink-2); }
+.lib-w.on::before { content: ''; display: inline-block; width: 7px; height: 7px; margin: 0 7px 1px 0; border-radius: 50%; background: var(--green); }
 .lib-row.none .lib-t { font-weight: 500; }
 @media (pointer: coarse) { .lib-row .wr-btn { position: relative; } .lib-row .wr-btn::after { content: ''; position: absolute; inset: -6px -4px; } }
 .lib-v { flex: none; white-space: nowrap; }
