@@ -870,7 +870,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .eq-one { display: block; font-size: var(--f-sm); color: var(--ink-2); }
 .eq-tools { display: flex; flex-wrap: wrap; gap: 4px 20px; padding: 0 0 12px; }
 .eq-tools .link-btn { min-height: 40px; }
-.eq-jobs + .eq-foot { margin-top: 12px; border-top: none; }
+:is(.eq-jobs, .eq-plan) + .eq-foot { margin-top: 12px; border-top: none; }      /* la liste se ferme déjà d'un filet */
 .eq-people .eq-add { margin: 0 0 12px; }
 .pe-who { margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--line-2); font-size: var(--f-sm); }
 .pe-who .link-btn { margin-left: 6px; }
