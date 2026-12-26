@@ -80,7 +80,7 @@ const printOf = s => sentencePrint(s.split(HOLE).join(''));
 export function unsourced(blocks, { kept = new Set(), cited = citedIn(blocks) } = {}) {
   return cited.filter(q => !q.sourced && q.words >= QUOTED).map(q => ({
     kind: 'quote', from: [q.i, q.a], to: [q.to, q.b], marks: q.long ? [] : [[q.i, q.a, q.b]], put: [q.to, q.long ? blocks[q.to].text.trimEnd().length : q.b],
-    title: 'Citation sans source', why: 'Cette citation n\'a pas de source.', tip: 'Ajoutez-la juste après.',
+    title: 'Citation sans source', why: 'Rien ne dit d\'où elle vient.', tip: 'Ajoutez juste après un auteur et une année, ou une note.',
     keep: [printOf(blocks[q.i].text.slice(q.a, q.i === q.to ? q.b : undefined))], mute: ['citations-sans-source'],
   })).filter(r => !kept.has(r.keep[0]));
 }
@@ -185,7 +185,7 @@ export function shared(blocks, book, { kept = new Set(), cited = citedIn(blocks)
   return out.map(({ i, a, b, n, inside }) => ({
     kind: inside ? 'quote' : 'file', from: [i, a], to: [i, b], marks: [[i, a, b]], put: inside ? [inside.to, inside.long ? blocks[inside.to].text.trimEnd().length : inside.b] : null,
     title: inside ? 'Citation sans source' : 'Passage repris', why: `Ces ${n} mots se trouvent aussi dans ${quoted(book.title)}.`,
-    tip: inside ? 'Ajoutez la source juste après.' : 'Mettez-les entre guillemets, ou dites-le autrement.', keep: [printOf(blocks[i].text.slice(a, b))], mute: [],
+    tip: inside ? 'Ajoutez la source juste après.' : 'S\'ils ne sont pas de vous, faites-en une citation, avec sa source.', keep: [printOf(blocks[i].text.slice(a, b))], mute: [],
   })).filter(r => !kept.has(r.keep[0]));
 }
 

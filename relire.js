@@ -275,7 +275,7 @@ export function createReader(env) {
     el.querySelector('.wr-rd-n').classList.toggle('hidden', !v.nav);
     $('wrRdN').textContent = v.count || '';
     el.querySelector('[data-rd="prev"]').disabled = i < 1;
-    el.querySelector('[data-rd="next"]').disabled = !gone && i >= list.length;
+    el.querySelector('[data-rd="next"]').disabled = i >= list.length;
     $('wrRdB').innerHTML = v.html || v.body || '';
     $('wrRdA').innerHTML = v.acts || '';
     $('wrRdM').classList.toggle('hidden', !v.html && !v.body && !v.acts);

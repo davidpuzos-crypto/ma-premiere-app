@@ -165,7 +165,7 @@ const E = await import('../emprunts.js');
   const none = d => E.unsourced(R.blocksOf(d)).length;
   const lone = doc(p(`Elle écrit : ${Q}.`));
   const [r] = E.unsourced(R.blocksOf(lone));
-  assert.deepEqual([r.kind, r.why, marked(lone, R.blocksOf(lone), r)], ['quote', 'Cette citation n\'a pas de source.', [Q]]);
+  assert.deepEqual([r.kind, r.why, marked(lone, R.blocksOf(lone), r)], ['quote', 'Rien ne dit d\'où elle vient.', [Q]]);
   assert.equal(lone.textBetween(1, 1 + r.put[1]), `Elle écrit : ${Q}`, 'la source se met juste après les guillemets');
   // Tout ce qui est une source, dans la même phrase ou juste après
   for (const [name, d] of Object.entries({

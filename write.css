@@ -614,6 +614,7 @@ html.wr-full .wr-goal { display: block; position: absolute; z-index: 1; left: 0;
   html.kb .wr-rd .wr-rd-t { grid-row: 1; grid-column: 1 / 3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: var(--f-sm); line-height: 1.35; }
   /* « Relecture : 2 passages », pendant que l'on écrit : une ligne à elle, au-dessus des outils */
   html.wr-full .wr:not(.small.paged) .wr-status.calm.heard { display: flex; padding-top: 0; padding-bottom: 0; background: var(--card); }
+  .wr:has(.wr-fntray .wr-fnbox) .wr-rd { display: none !important; }        /* une note s'écrit : elle prend la place */
   .wr:not(.small.paged) .wr-status.calm.heard .wr-flip, .wr.small.paged .wr-rd-live, html.wr-full .wr.reading .wr-status { display: none !important; }
   .wr-rd-live { min-height: 44px; }
 

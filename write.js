@@ -1031,7 +1031,8 @@ export function createWriter(host) {
   function showCite(edit = false, more = false) {
     bar.close();
     if (!citer) {
-      citer = import('./citer.js').then(m => m.createCiter({ $, on, sources: loadSources, ui: { esc, toast, closeModal } }));
+      const note = () => (noteView() ? enterNote() : insertFootnote(view.state, view.dispatch));
+      citer = import('./citer.js').then(m => m.createCiter({ $, on, sources: loadSources, ui: { esc, toast, closeModal, note } }));
       citer.catch(() => { citer = null; });
     }
     let linked = false;
