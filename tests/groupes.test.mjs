@@ -477,8 +477,11 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   G.give(s.chapters, 'a', 'who', ['hugo']); s.chapters[0].writtenPages = 4; s.activity[T] = 4; G.noteOn(s, 'a', 4, T);
   G.give(s.chapters, 'b', 'who', ['lea']); G.give(s.chapters, 'c', 'who', ['ines']); s.deadline = '2027-01-20';
   const news = G.newsOf(was, G.toShared(s, 'lea'), 'lea', T, [{ lea: true }, { lea: true, hugo: true }]);
-  assert.deepEqual(news.map(x => x.k), ['deadline', 'mine', 'done', 'taken', 'in', 'pages']);
-  assert.deepEqual([news[1].title, news[2].title, news[3].who, news[4].who, news[5].parts, news[5].n], ['Deux', 'Un', ['ines'], ['hugo'], [{ id: 'a', title: 'Un', n: 4 }], 4]);
+  assert.deepEqual(news.map(x => x.k), ['deadline', 'mine', 'done', 'taken', 'in'], '« Un » est écrit : ses pages ne s\'annoncent pas en plus');
+  assert.deepEqual([news[1].title, news[2].title, news[3].who, news[4].who], ['Deux', 'Un', ['ines'], ['hugo']]);
+  const more = clone(s);
+  more.chapters[2].writtenPages = 2; more.activity[T] += 2; G.noteOn(more, 'c', 2, T);
+  assert.deepEqual(G.newsOf(was, G.toShared(more, 'lea'), 'lea', T).filter(x => x.k === 'pages'), [{ k: 'pages', parts: [{ id: 'c', title: 'Trois', n: 2 }], n: 2 }]);
   assert.deepEqual([G.newsOf(was, was, 'lea', T), G.newsOf(null, was, 'lea', T)], [[], []]);
   // Ce que j'ai fait moi-même, dans ma partie, n'est pas une nouvelle
   const mine = clone(G.toShared(s, 'lea'));

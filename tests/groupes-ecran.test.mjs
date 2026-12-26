@@ -387,6 +387,8 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.equal(seen(s => { G.give(s.chapters, 'b', 'who', ['lea']); }), 'Depuis samedi : « Enquête » est à votre nom.');
   assert.equal(seen(s => { G.give(s.chapters, 'a', 'due', '2027-01-05'); }), 'Depuis samedi : « Contexte » est à finir pour le 5 janvier.');
   assert.equal(seen(s => { G.mark(s, 'b', 'sent', T); }), 'Depuis samedi : « Enquête », c\'est écrit.');
+  assert.equal(seen(s => { plus(s, 'b', 6); }), 'Depuis samedi : « Enquête », c\'est écrit.', 'ses six pages ne se disent pas en plus');
+  assert.equal(seen(s => { plus(s, 'b', 6); plus(s, 'c', 2); }), 'Depuis samedi : « Enquête », c\'est écrit. 2 pages de plus sur « Bilan ».', 'celles des autres, si');
   assert.equal(seen(s => { G.give(s.chapters, 'c', 'who', ['hugo', 'ines']); }), 'Depuis samedi : Hugo et Inès prennent « Bilan ».');
   assert.equal(seen(() => {}, { seats: [{ lea: true }, { lea: true, hugo: true }] }), 'Depuis samedi : Hugo est dans le groupe.');
   assert.equal(seen(s => { plus(s, 'b', 3); }), 'Depuis samedi : 3 pages de plus sur « Enquête ».');
@@ -887,6 +889,7 @@ const fromApp = (around, ...names) => {
       }
       for (const t of [G.sayLoads(G.loadsOf(s)), G.sayInvite(s, today, 'rapport', 'https://exemple.fr', 'K7MP4XQT'), ...G.sayPlan(s, today).split('\n'), ...G.sayWhere(s, totals, today).split('\n')]) say('un message', t);
       const news = G.newsOf(was.copy, last, me, today, [{ [me]: true }, s.group.here]);
+      sure(!news.some(y => y.k === 'pages' && y.parts.some(z => news.some(w => w.k === 'done' && w.id === z.id))), 'newsOf, « c\'est écrit », puis ses pages');
       say('sayNews', G.sayNews(news, was.day, s, today)); say('sayNews, calculées plus tôt', G.sayNews(stale, was.day, s, today));
       const inv = G.readInvite(clone(G.inviteOf(last, { id: 'gabcdef', here: s.group.here, code: 'K7MP4XQT', course: '' }, me, today)));
       for (const y of inv.people) { const share = G.shareIn(inv, y.id); if (share.rows.length || share.tasks.length) { say('sayYes', G.sayYes(share, today)); say('sayRather', G.sayRather(share, 'Bilan', 'https://exemple.fr')); } }

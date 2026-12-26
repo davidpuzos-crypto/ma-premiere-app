@@ -1266,7 +1266,7 @@ export function needsEye(card, today) {
 ------------------------------------------------------------ */
 /**
  * Ce qui a changé depuis ma dernière visite et que je n'ai pas fait, le plus important d'abord. was et now : cleanShared ; seats : les places
- * reliées à un compte, avant et maintenant. [{ k: 'deadline' | 'doc' | 'link' | 'mine' | 'due' | 'done' | 'taken' | 'in' | 'pages' | 'plan', … }]
+ * reliées à un compte, avant et maintenant. Une partie qui vient d'être écrite n'annonce pas ses pages en plus. [{ k: 'deadline' | 'doc' | 'link' | 'mine' | 'due' | 'done' | 'taken' | 'in' | 'pages' | 'plan', … }]
  */
 export function newsOf(was, now, me, today, seats = [{}, {}]) {
   const out = [];
@@ -1284,13 +1284,14 @@ export function newsOf(was, now, me, today, seats = [{}, {}]) {
     if (!old || !old.who.includes(me)) out.push({ k: 'mine', id: l.id, title: l.title });
     else if (l.due && l.due !== old.due) out.push({ k: 'due', id: l.id, title: l.title, d: l.due });
   }
-  for (const l of others) if (l.done && before(l) && !before(l).done) out.push({ k: 'done', id: l.id, title: l.title, who: l.who });
+  const wrote = others.filter(l => l.done && before(l) && !before(l).done);
+  for (const l of wrote) out.push({ k: 'done', id: l.id, title: l.title, who: l.who });
   for (const l of others) if (!l.done && l.who.length && before(l) && !before(l).who.length) out.push({ k: 'taken', id: l.id, title: l.title, who: l.who });
   const came = placesOf(now.m).filter(u => u !== me && seats[1][u] && !seats[0][u]);
   if (came.length) out.push({ k: 'in', who: came });
   const pages = {};
   for (const [k, by] of Object.entries(now.days)) if (k <= today) for (const [id, v] of Object.entries(by)) { const n = v - ((was.days[k] || {})[id] || 0); if (n) pages[id] = cents((pages[id] || 0) + n); }
-  const grew = others.map(l => ({ id: l.id, title: l.title, n: tenth([l.id, ...((l.ss || l.ch).ex || [])].reduce((s, id) => s + (pages[id] || 0), 0)) })).filter(x => x.n > 0).sort((x, y) => y.n - x.n);
+  const grew = others.filter(l => !wrote.includes(l)).map(l => ({ id: l.id, title: l.title, n: tenth([l.id, ...((l.ss || l.ch).ex || [])].reduce((s, id) => s + (pages[id] || 0), 0)) })).filter(x => x.n > 0).sort((x, y) => y.n - x.n);
   if (grew.length) out.push({ k: 'pages', parts: grew, n: tenth(grew.reduce((s, x) => s + x.n, 0)) });
   const added = [...b.keys()].filter(id => !a.has(id)).length;
   const gone = [...a.keys()].filter(id => !b.has(id)).length;
