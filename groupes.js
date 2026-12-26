@@ -1293,7 +1293,8 @@ export function creditsOf(state) {
    DIRE AU GROUPE — un message toujours prêt, à envoyer là où le groupe se parle déjà
 ------------------------------------------------------------ */
 const num = v => String(tenth(v)).replace('.', ',');
-export const sayPages = v => `${num(v)}\u00A0page${v >= 2 ? 's' : ''}`;
+/** « 1,9 page », « 2 pages » : le pluriel suit le nombre tel qu'il se lit. */
+export const sayPages = v => `${num(v)}\u00A0page${Math.abs(tenth(v)) >= 2 ? 's' : ''}`;
 /** « Hugo », « Hugo et Inès », « Hugo, Inès et Sami ». */
 export const sayNames = list => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} et ${list[list.length - 1]}`);
 const quoted = title => (title ? `« ${title} »` : 'notre travail');

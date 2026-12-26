@@ -158,6 +158,12 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.equal(flat(G.sayCharge(screen([divided('b', 'Enquête', [['b1', 'Terrain', 4, 0, by('hugo')], ['b2', 'Analyse', 4, 0, by('ines')]])]), 'b', T)), 'Chaque sous-partie a sa personne.');
 }
 
+// ── Le nombre de pages, comme il se lit ──
+{
+  assert.deepEqual([0, 0.5, 1, 1.9, 2, 2.5, 12].map(n => flat(G.sayPages(n))), ['0 page', '0,5 page', '1 page', '1,9 page', '2 pages', '2,5 pages', '12 pages']);
+  assert.deepEqual([1.96, 9.2 - 7.2, 1.94, -1, -2].map(n => flat(G.sayPages(n))), ['2 pages', '2 pages', '1,9 page', '-1 page', '-2 pages'], 'le pluriel suit ce qui s\'affiche, pas les décimales qu\'on ne voit pas');
+}
+
 // ── Des pages notées sur la partie de quelqu'un d'autre : on le dit, ce n'était peut-être pas la bonne ligne ──
 {
   const s = screen([part('a', 'Contexte', 6, 0, by('lea', 'hugo')), part('b', 'Enquête', 6, 0, by('hugo')), part('c', 'Le travail saisonnier dans les vignes du Languedoc', 6, 0, by('hugo', 'ines')), part('d', 'Bilan', 3)]);
