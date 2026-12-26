@@ -492,6 +492,75 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.deepEqual([G.dayParts(shown, T).parts, card(shown)], [[{ id: '', title: '', n: 2 }], '0 page sur 6 | Il vous reste 6 pages, pour le 10 janvier. [+1 page]']);
 }
 
+// ── Le plan change de forme : chaque partie garde qui s'en charge, sa date, et où elle en est ──
+{
+  let n = 0;
+  const id = () => `n${++n}`;
+  const bare = () => ({ off: {}, own: {}, moves: [] });
+  const more = (at, s) => Plan.add(s, { id: 'z', title: 'Neuve', target: 5 }, at);
+  /** Ce que dit chaque partie, d'elle-même ou par son chapitre : « Hugo, 01-05, écrit ». Puis les pages écrites, et le total. */
+  const told = s => ({
+    ...Object.fromEntries(G.leaves(s.chapters).map(l => [l.title, [l.who.map(u => G.nameOf(s.group.m, u)).join(' et ') || 'personne', l.due.slice(5), { sent: 'écrit', ok: 'relu' }[l.review]].filter(Boolean).join(', ')])),
+    pages: Object.values(G.sums(s.chapters)).reverse().join(' sur '),
+  });
+  /** « Enquête » est à Hugo pour le 5 janvier : ses deux sous-parties ne le disent pas, elles la suivent. « Bilan » est à Inès, « Annexes » à personne. */
+  const plan = (review = '', own = {}) => {
+    const s = screen([divided('e', 'Enquête', [['t', 'Terrain', 4, 4], ['a', 'Analyse', 6, 3, own]], { who: ['hugo'], due: '2027-01-05' }), part('b', 'Bilan', 3, 1, by('ines')), part('c', 'Annexes', 2)]);
+    if (review) G.mark(s, 'e', review, T);
+    return s;
+  };
+  /** Le geste, ce que disent les parties après, et les champs qui partent vers le groupe (« -e.due » : effacé). « Annuler » les remet tous. */
+  const after = (s, fn) => {
+    const seen = shared => clone(G.fromShared(shared, s, 'lea').chapters).map(c => ({ ...c, ex: 0 }));      // ex : une partie créée puis défaite, dont les pages iraient à son chapitre
+    const before = G.toShared(s, 'lea', null, T);
+    assert.ok(fn(s.chapters).ok);
+    const now = G.toShared(s, 'lea', before, T);
+    assert.deepEqual(seen(G.revert(before, now, now, 'lea', T).shared), seen(before));
+    return [told(s), G.changes(before, now).map(o => (o.op === 'del' ? '-' : '') + o.path.slice(1).join('.')).sort().join(' ')];
+  };
+  const all = { Terrain: 'Hugo, 01-05', Analyse: 'Hugo, 01-05', Bilan: 'Inès', Annexes: 'personne', pages: '8 sur 15' };
+  const wrote = { ...all, Terrain: 'Hugo, 01-05, écrit', Analyse: 'Hugo, 01-05, écrit', pages: '8 sur 12' };
+  assert.deepEqual([told(plan()), told(plan('sent'))], [all, wrote]);
+
+  // Une sous-partie devient un chapitre : elle emporte ce que le sien disait d'elle. Lui le dit encore pour l'autre, et rien d'autre ne part
+  assert.deepEqual(after(plan(), c => Plan.toChapter(c, 't')), [all, 't.due t.o t.up t.who.hugo']);
+  assert.deepEqual(after(plan('sent'), c => Plan.toChapter(c, 'a'))[0], wrote);
+  // Rangée dans un autre chapitre, elle ne prend rien à lui, et lui rien à elle ; ce qu'il était reste à Inès
+  const { Bilan, ...rest } = wrote;
+  assert.deepEqual(after(plan('sent'), c => Plan.placeSub(c, 't', 'b', Infinity, () => 'b0')), [{ ...rest, 'Bilan, début': 'Inès' }, 'b.targetPages b0 t.due t.o t.review t.reviewBy t.reviewDate t.up t.who.hugo']);
+  // Un chapitre entier qui rejoint « Enquête », dite écrite : il n'est ni à Hugo, ni pour le 5, ni écrit ; les deux qui y étaient le restent
+  assert.deepEqual(after(plan(), c => Plan.toSub(c, 'c', 'e', id)), [all, '-e.due -e.who.hugo a.due a.who.hugo c.up t.due t.who.hugo']);
+  for (const x of ['b', 'c']) assert.deepEqual(after(plan('sent'), c => Plan.toSub(c, x, 'e', id))[0], wrote);
+  // Et « Enquête », découpée, qui rejoint « Bilan »
+  assert.deepEqual(after(plan('sent'), c => Plan.toSub(c, 'e', 'b', id))[0], { ...rest, 'Bilan, début': 'Inès' });
+  // Une partie de plus revient à la personne du chapitre, pour sa date, si c'est la même pour toutes. Elle est à écrire, et ses pages comptent
+  assert.deepEqual(after(plan(), c => more({ in: 'e' }, c)), [{ ...all, Neuve: 'Hugo, 01-05', pages: '8 sur 20' }, 'z']);
+  assert.deepEqual(after(plan('sent'), c => more({ after: 't' }, c))[0], { ...wrote, Neuve: 'Hugo, 01-05', pages: '8 sur 17' });
+  assert.deepEqual(after(plan('', by('ines')), c => more({ in: 'e' }, c)), [{ ...all, Analyse: 'Inès, 01-05', Neuve: 'personne, 01-05', pages: '8 sur 20' }, '-e.who.hugo t.who.hugo z']);
+  // Les deux moitiés d'une partie découpée disent ce qu'elle disait
+  assert.deepEqual(after(plan(), c => Plan.split(c, 'b', ['Un', 'Deux'], id))[0], { Terrain: all.Terrain, Analyse: all.Analyse, Un: 'Inès', Deux: 'Inès', Annexes: 'personne', pages: '8 sur 15' });
+  let s = plan(); G.mark(s, 'b', 'ok', T); Plan.split(s.chapters, 'b', ['Un', 'Deux'], id);
+  assert.deepEqual([told(s).Un, told(s).Deux, told(s).pages], ['Inès, relu', 'Inès, relu', '8 sur 13']);
+  // Un chapitre dont tout est parti n'est plus à personne : ce qu'on y range ensuite ne devient ni à Hugo, ni écrit
+  s = plan('sent'); for (const x of ['t', 'a']) Plan.toChapter(s.chapters, x); Plan.toSub(s.chapters, 'c', 'e', id);
+  assert.deepEqual(told(s), { ...wrote });
+  // Fusionnées : les deux personnes s'en chargent, pour la plus proche des deux dates
+  assert.deepEqual(after(plan('', { who: ['ines'], due: '2027-01-03' }), c => Plan.merge(c, bare(), 'a')), [{ Terrain: 'Hugo et Inès, 01-03', Bilan: 'Inès', Annexes: 'personne', pages: '8 sur 15' }, 'a.gone a.into t.due t.targetPages t.who.hugo t.who.ines']);
+  // écrite si les deux l'étaient, relue de même ; sinon il ne reste à écrire que ce qui restait à l'autre
+  for (const [t, a, said, pages] of [['sent', 'sent', ', écrit', '8 sur 12'], ['ok', 'sent', ', écrit', '8 sur 12'], ['sent', 'ok', ', écrit', '8 sur 12'], ['ok', 'ok', ', relu', '8 sur 12'], ['sent', '', '', '8 sur 15'], ['', 'sent', '', '8 sur 12']]) {
+    s = plan(); G.mark(s, 't', t, T); G.mark(s, 'a', a, T);
+    const x = after(s, c => Plan.merge(c, bare(), 'a'))[0];
+    assert.deepEqual([x.Terrain, x.pages], [`Hugo, 01-05${said}`, pages], `${t} et ${a}`);
+  }
+  // La dernière sous-partie rend tout à son chapitre, même ce qu'il ne disait plus lui-même
+  s = plan('sent'); Plan.toSub(s.chapters, 'c', 'e', id); for (const x of ['c', 'a', 't']) Plan.remove(s.chapters, bare(), x);
+  assert.deepEqual(told(s), { Enquête: 'Hugo, 01-05, écrit', Bilan: 'Inès', pages: '5 sur 7' });
+  // Seule·e, la relecture d'un chapitre ne regarde que lui : elle y reste
+  s = [divided('e', 'Enquête', [['t', 'Terrain', 4, 4], ['a', 'Analyse', 6, 3]], { review: 'sent', reviewDate: T })];
+  Plan.toChapter(s, 't'); more({ in: 'e' }, s);
+  assert.deepEqual([s[0].review, s[0].subsections.map(x => x.review), s[1].review], ['sent', [undefined, undefined], undefined]);
+}
+
 // ── La nuit où l'heure change, un jour reste un jour ──
 {
   const tz = process.env.TZ;

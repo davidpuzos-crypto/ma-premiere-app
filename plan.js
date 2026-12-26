@@ -4,7 +4,8 @@
    Les opérations sur la liste des chapitres : ajouter, renommer, déplacer, découper, transformer un chapitre en
    sous-partie et l'inverse, fusionner, retirer. Elles changent la liste sur place, ne touchent ni à l'écran ni à la base, et
    gardent deux règles : les pages déjà écrites ne changent jamais de total, seul « retirer » en enlève ; et déplacer
-   une partie ne change pas non plus le total des pages prévues.
+   une partie ne change pas non plus le total des pages prévues. Dans un écrit de groupe, une troisième : une partie qui
+   change de place garde qui s'en charge, pour quand, et où elle en est.
 
    Chacune rend { ok, moves, pass } :
      moves  quels passages de l'éditeur doivent suivre, [{ id, from, was, lead }] : la partie ; le chapitre dont le texte
@@ -53,24 +54,56 @@ export function rows(chapters) {
   return out;
 }
 
-/** Ce qui suit une partie qui change d'étage : qui s'en charge, pour quand, où elle en est (écrits de groupe, voir groupes.js). */
-const charge = x => Object.fromEntries(['who', 'due', 'review', 'reviewDate', 'reviewBy'].filter(k => x[k]).map(k => [k, x[k]]));
+/* Écrits de groupe (groupes.js) : qui s'en charge, pour quand, où elle en est. Un chapitre découpé peut le dire une seule fois pour ses
+   sous-parties : celle qui n'a rien à elle le suit. Celle qui le quitte emporte donc ce qu'il disait d'elle, et celle qui arrive n'en prend rien. */
+const CHARGE = [['who'], ['due'], ['review', 'reviewDate', 'reviewBy']];
+const has = (x, k) => !!x[k] && x[k].length > 0;
+/** Ce chapitre le dit-il pour ses sous-parties ? Sans reviewBy, c'est la relecture de qui écrit seul : elle ne concerne que lui. */
+const speaks = (ch, k) => !!ch && has(ch, k) && (k !== 'review' || !!ch.reviewBy);
+const put = (x, keys, from) => { for (const k of keys) if (from[k]) x[k] = Array.isArray(from[k]) ? from[k].slice() : from[k]; };
+/** Ce qui suit une partie qui change de place : ce qu'elle porte et, si l'on dit quel chapitre elle quitte, ce qu'il disait pour elle. */
+function charge(x, ch = null) {
+  const out = {};
+  for (const keys of CHARGE) {
+    const from = has(x, keys[0]) ? x : speaks(ch, keys[0]) ? ch : null;
+    if (from) put(out, keys, from);
+  }
+  return out;
+}
+/** Des parties arrivent dans ce chapitre. Ce qu'il disait et qu'elles ne disent pas, chacune des siennes le garde, et lui ne le dit plus. */
+function settle(ch, more) {
+  for (const keys of CHARGE) {
+    if (!speaks(ch, keys[0]) || more.every(x => has(x, keys[0]))) continue;
+    for (const s of ch.subsections) if (!has(s, keys[0])) put(s, keys, ch);
+    for (const k of keys) delete ch[k];
+  }
+}
+/**
+ * Une partie neuve entre dans un chapitre. Elle revient à qui s'en charge déjà, et pour la même date, si c'est partout pareil. Et elle est à
+ * écrire, même quand tout le reste est écrit.
+ */
+export function join(ch, x) {
+  const all = (ch.subsections.length ? ch.subsections : [ch]).map(s => charge(s, ch));
+  for (const k of ['who', 'due']) if (new Set(all.map(c => [c[k] || ''].flat().sort().join())).size === 1) put(x, [k], all[0]);
+  settle(ch, [x]);
+}
 
 /** Les pages d'un chapitre viennent d'un document (docFile) : celles de ses morceaux aussi, jusqu'à la prochaine lecture. named : sous le même titre. */
 const source = (ch, named = false) => ({ ...(ch.docFile ? { docFile: ch.docFile } : {}), ...(named && ch.docKey ? { docKey: ch.docKey } : {}) });
 
 /**
- * Un chapitre va recevoir une sous-partie venue d'ailleurs. S'il n'était pas découpé, ce qu'il contient déjà, pages écrites
+ * Un chapitre va recevoir des sous-parties venues d'ailleurs (more). S'il n'était pas découpé, ce qu'il contient déjà, pages écrites
  * et pages prévues, devient sa première sous-partie, sous un nom que l'on peut changer.
  */
-function open(ch, newId) {
-  if (ch.subsections.length) return done();
+function open(ch, newId, more) {
+  if (ch.subsections.length) { settle(ch, more); return done(); }
   ch.expanded = true;
-  if (tenth(ch.writtenPages) < 0.1 && !planned(ch.targetPages)) return done();
+  if (tenth(ch.writtenPages) < 0.1 && !planned(ch.targetPages) && !CHARGE.some(([k]) => speaks(ch, k))) return done();
   const first = { id: newId(), title: cleanTitle(`${ch.title}, début`), targetPages: planned(ch.targetPages), writtenPages: tenth(ch.writtenPages) };
   Object.assign(first, source(ch, true));                              // c'est elle, maintenant, qui porte le texte du chapitre
   ch.subsections.push(first);
   ch.targetPages = 0;
+  settle(ch, more);
   return done([leaves(first, ch.id, true)], [[ch.id, first.id]]);
 }
 
@@ -79,6 +112,7 @@ function close(ch) {
   if (ch.subsections.length) return;
   ch.writtenPages = 0;
   ch.targetPages = 0;
+  settle(ch, [{}]);                                                    // il ne parlait que pour elle
 }
 
 // Ce qui ferme un écrit (titres normalisés) : un chapitre de plus se met d'habitude avant
@@ -106,6 +140,7 @@ export function add(chapters, { id, title, target }, at = {}) {
     const ss = { id, title: t, targetPages: pages(target), writtenPages: 0 };
     // Le premier morceau d'un chapitre reprend les pages déjà notées sur lui, et son objectif si l'on n'en donne pas
     if (first) { ss.writtenPages = tenth(ch.writtenPages); if (!(target > 0)) ss.targetPages = pages(ch.targetPages); Object.assign(ss, source(ch)); }
+    join(ch, ss);
     ch.subsections.splice(where && where.ss ? where.j + 1 : ch.subsections.length, 0, ss);
     ch.expanded = true;
     delete ch.auto;
@@ -134,7 +169,8 @@ export function placeSub(chapters, id, chId, index = Infinity, newId = () => `${
   const [ss] = from.subsections.splice(at.j, 1);
   let born = done();
   if (to.ch !== from) {
-    born = open(to.ch, newId);
+    Object.assign(ss, charge(ss, from));
+    born = open(to.ch, newId, [ss]);
     delete ss.autoT;
     close(from);
   }
@@ -162,8 +198,8 @@ export function toChapter(chapters, id) {
   if (!at || !at.ss) return NO;
   const from = at.ch;
   const [ss] = from.subsections.splice(at.j, 1);
+  const ch = { ...ss, ...charge(ss, from), expanded: true, subsections: [] };
   close(from);
-  const ch = { ...ss, expanded: true, subsections: [] };
   delete ch.autoT;
   delete ch.was;
   chapters.splice(at.i + 1, 0, ch);
@@ -177,10 +213,10 @@ export function toSub(chapters, id, into = '', newId = () => `${id}0`) {
   const to = into ? find(chapters, into) : chapters[at.i - 1] ? { ch: chapters[at.i - 1] } : null;
   if (!to || to.ss || to.ch === at.ch) return NO;
   const [ch] = chapters.splice(at.i, 1);
-  const born = open(to.ch, newId);
-  const parts = ch.subsections.length ? ch.subsections
+  const parts = ch.subsections.length ? ch.subsections.map(s => Object.assign(s, charge(s, ch)))
     : [{ id: ch.id, title: ch.title, targetPages: planned(ch.targetPages), writtenPages: tenth(ch.writtenPages), ...(ch.ex ? { ex: ch.ex } : {}), ...charge(ch), ...source(ch, true) }];
   for (const s of parts) delete s.autoT;
+  const born = open(to.ch, newId, parts);
   to.ch.subsections.push(...parts);
   to.ch.expanded = true;
   // Le premier morceau emporte aussi ce que le chapitre disait avant son premier titre
@@ -456,6 +492,10 @@ export function remove(chapters, writer, id) {
     ch.targetPages = Math.max(ch.targetPages || 0, ss.targetPages || 0);
     ch.writtenPages = 0;
     if (off[ch.id]) off[ch.id] = 0;
+    // Qui s'en charge et pour quand aussi ; « c'est écrit », seulement avec ses pages
+    const told = charge(ss, ch);
+    settle(ch, [{}]);
+    for (const keys of heir ? CHARGE.slice(0, 2) : CHARGE) if (speaks(told, keys[0])) put(ch, keys, told);
     if (!heir) heir = ch;
   }
   if (heir) {
@@ -481,6 +521,8 @@ export function mate(chapters, id) {
 /**
  * Fusionne une partie avec celle qui la précède (mate) : pages prévues et pages écrites s'ajoutent, et son passage ira finir
  * l'autre, sans garder de titre. Rend aussi into : celle qui reçoit.
+ * Dans un écrit de groupe, qui s'en chargeait s'en charge ensemble, pour la plus proche des deux dates ; elle n'est écrite que si les deux
+ * l'étaient, et relue de même. Si une seule l'était, on ne prévoit pour elle que les pages qu'elle a : le total ne bouge pas.
  */
 export function merge(chapters, writer, id) {
   const into = mate(chapters, id);
@@ -496,10 +538,18 @@ export function merge(chapters, writer, id) {
   if (counted(chapters, writer, into.id)) off[into.id] = tenth((off[into.id] || 0) + (near ? apart : had));
   if (off[id]) off[id] = 0;
   took(into, x);
-  into.targetPages = planned((into.targetPages || 0) + (x.targetPages || 0));
+  const [a, b] = [into, x].map(p => charge(p, at.ss ? at.ch : null));
+  const both = !!a.reviewBy && !!b.reviewBy;
+  const plan = (p, told) => (told.reviewBy && !both ? tenth(p.writtenPages) : p.targetPages || 0);
+  into.targetPages = planned(plan(into, a) + plan(x, b));
   into.writtenPages = tenth((into.writtenPages || 0) + had);
   delete into.autoT;
-  if (into.review !== x.review) { delete into.review; delete into.reviewDate; }
+  const who = [...new Set([...(a.who || []), ...(b.who || [])])];
+  if (who.length > (a.who || []).length) into.who = who;
+  if (b.due && !(a.due <= b.due)) into.due = b.due;
+  // Des deux, on garde ce qui fut dit le plus tard ; mais « écrite » passe avant « relue » : tout n'est pas relu
+  if (both) { if (a.review === b.review ? b.reviewDate > a.reviewDate : a.review === 'ok') put(into, CHARGE[2], b); }
+  else if (a.review !== b.review) for (const k of CHARGE[2]) delete into[k];
   if (at.ss) at.ch.subsections.splice(at.j, 1); else chapters.splice(at.i, 1);
   return { ...done([{ ...leaves(x, from), into: into.id, p: near ? 0 : tenth(had - apart) }]), into };
 }

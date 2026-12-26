@@ -4046,6 +4046,7 @@ function addSsInline(chId, input) {
   const first = ch.subsections.length === 0;
   const ss = { id: uid(), title: title.slice(0, 300), targetPages: 0, writtenPages: 0, autoT: true };
   if (first) ss.writtenPages = ch.writtenPages || 0; // elle reprend les pages déjà notées sur le chapitre, et son texte
+  Plan.join(ch, ss);
   ch.subsections.push(ss);
   planMoved(first ? { moves: [{ id: ss.id, from: ch.id, was: ss.title, lead: true }], pass: [[ch.id, ss.id]] } : { moves: [{ id: ss.id, from: '' }] });
   // Tant qu'aucun objectif n'a été retouché, l'objectif du chapitre est partagé à parts égales
