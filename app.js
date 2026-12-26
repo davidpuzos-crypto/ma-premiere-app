@@ -32,7 +32,8 @@
      methodes.js les méthodes d'écriture : ce qui coince, trois façons de s'y prendre, ce qu'on en sait, des liens
      promo.js    la promo : la page (fil, salles, membres, fiches, modération)
      social.js   le moteur du fil (publications, réactions, réponses, abonnements, salons)
-     ensemble.js écrire à plusieurs : la fenêtre « Écrire ensemble », le salon, les rendez-vous, qui est en ligne
+     ensemble.js écrire à plusieurs : la fenêtre « Salons d'écriture », entrer et partir, les rendez-vous, qui est en ligne
+     salle.js    un salon, une fois dedans : le chrono commun, l'objectif de chaque personne, la fin et sa suite
      salons.js   les calculs des salons : ce que dit une publication, les heures d'un rendez-vous, qui est là
      cameras.js, visages.js    se voir travailler dans un salon : l'écran, et les liaisons d'un appareil à l'autre (chargés en y entrant)
      write.js    l'éditeur de texte (page « Écrire »), chargé à la demande avec write.css, polices.css et :
@@ -133,7 +134,7 @@ window.__jdbVersion = APP_VERSION;
     sessionStorage.setItem('jdb_heal', String(n + 1));
   } catch { return; }
   window.__jdbHealing = true;
-  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'groupes.js', 'commun.js', 'partage.js', 'equipe.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'cameras.js', 'visages.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'stylo.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'rendu.js', 'plan.js', 'planedit.js', 'parties.js', 'passages.js', 'remplacer.js', 'ics.js', 'cites.js', 'sources.js', 'bib.js', 'cite-worker.js', 'zotero.js', 'citer.js', 'relire.js', 'relecture.js', 'relecture-fr.js', 'emprunts.js'];
+  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'groupes.js', 'commun.js', 'partage.js', 'equipe.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salle.js', 'salons.js', 'cameras.js', 'visages.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'stylo.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'rendu.js', 'plan.js', 'planedit.js', 'parties.js', 'passages.js', 'remplacer.js', 'ics.js', 'cites.js', 'sources.js', 'bib.js', 'cite-worker.js', 'zotero.js', 'citer.js', 'relire.js', 'relecture.js', 'relecture-fr.js', 'emprunts.js'];
   Promise.all(files.map(u => fetch(u, { cache: 'reload' }).catch(() => {}))).then(() => location.reload());
   throw new Error('Mise à jour en cours : la page va se recharger.');
 })();
@@ -2618,20 +2619,32 @@ function openNextDate() { const x = nextDate(); openAgenda(x ? x.d : undefined);
 /** Là où se passe ce que l'on a en cours : le salon si l'on y écrit, sinon le défi du jour. */
 function openChrono() { if (requireReady()) defis.go(); }
 
-/** La promo, en une ligne, et seulement s'il y a de quoi : un salon ouvert, un rendez-vous qui approche, sinon ce qui s'y est dit. */
+/** La promo, en une ligne, et seulement s'il y a de quoi : un salon ouvert ou fini, le rendez-vous du jour, sinon ce qui s'y est dit. Elle se ferme pour la journée. */
 function renderPromoLine() {
   const line = promo.line();
   const show = !!line && state.chapters.length > 0;
   document.getElementById('tdPromo').classList.toggle('hidden', !show);
   if (!show) return;
-  const html = `<b>${esc(typo(line.name))}</b>${line.says ? ' ' : ', '}${esc(typo(line.text.replace(/\s+/g, ' ')))}`;
+  const html = `<b>${esc(typo(line.name))}</b>${line.says ? ' ' : ', '}${esc(typo(line.text.replace(/[^\S\u00A0\u202F]+/g, ' ')))}`;      // les espaces insécables restent : « 50 min » ne se coupe pas
   const el = document.getElementById('tdPromoTxt');
   if (el._html !== html) { el._html = html; el.innerHTML = html; }
+  el.classList.toggle('whole', !!line.act);
   document.getElementById('tdPromoIc').setAttribute('href', `#i-${line.icon}`);
+  document.getElementById('tdPromoAct').classList.toggle('hidden', !line.act);
+  if (line.act) setText('tdPromoAct', typo(line.act.label));
 }
-function openPromoLine() {
+/** Cette ligne est-elle sous les yeux ? Au téléphone, il faut souvent descendre pour la voir : un message garde alors son utilité. */
+function promoLineSeen() {
+  const r = document.getElementById('tdPromo').getBoundingClientRect();
+  return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight - 90 && !document.querySelector('.modal-overlay:not(.hidden)');
+}
+/** what : '' la ligne elle-même ; 'act' son bouton ; 'close' sa croix. */
+function openPromoLine(what) {
   const line = promo.line();
-  if (line) line.go(); else setView('promo');
+  if (!line) setView('promo');
+  else if (what === 'close') line.close();
+  else if (what === 'act' && line.act) line.act.go();
+  else line.go();
 }
 
 /** Objectif tenu ? On compare ce qui se lit à l'écran : 0,46 page s'affiche « 0,5 », et « 0,5 sur 0,5 » est un objectif atteint. */
@@ -3286,6 +3299,8 @@ function toast(msg, type, opts = {}) {
 /**
  * Une nouvelle que personne n'a demandée (étape franchie, encouragement reçu, promo ouverte) : elle attend son tour.
  * Jamais deux à la fois, jamais par-dessus une fenêtre ni pendant que l'on écrit en plein écran sur un téléphone.
+ * Elle peut donc attendre longtemps : opts.until dit jusqu'à quand elle est vraie (un salon qui s'ouvre), après quoi elle
+ * ne se dit plus ; et msg peut être une fonction, qui la formule au moment où elle s'affiche (« dans 4 min »).
  */
 const _news = [];
 let _newsT = null;
@@ -3297,9 +3312,10 @@ function announce(msg, type, opts = {}) {
 }
 function tellNext() {
   clearTimeout(_newsT);
+  for (let i = _news.length - 1; i >= 0; i--) if (_news[i].opts.until <= Date.now()) _news.splice(i, 1);
   if (!_news.length) return;
   const busy = document.querySelector('#toastBox .toast, .modal-overlay:not(.hidden)') || document.documentElement.classList.contains('wr-full');
-  if (!busy) { const n = _news.shift(); toast(n.msg, n.type, { ...n.opts, news: true })._news = { n, at: performance.now() }; }
+  if (!busy) { const n = _news.shift(); toast(typeof n.msg === 'function' ? n.msg() : n.msg, n.type, { ...n.opts, news: true })._news = { n, at: performance.now() }; }
   if (_news.length) _newsT = setTimeout(tellNext, 900);
 }
 /** Une nouvelle qui n'est plus vraie (le document a été relu, la lecture annulée) ne se dit plus. */
@@ -5216,7 +5232,7 @@ const defis = createDefis({
   lost() { const today = todayKey(); const x = rescue(mine(), today); return x && { ...x, name: dayBack(x.day, today) }; },
   share: { can: () => promo.hasFeed() && promo.canShare(), go: text => { setView('promo'); promo.draft(text, 'seance'); } },
   // Écrire à plusieurs : le chrono suit celui du salon (ensemble.js)
-  room: { open: () => promo.salon.back(), leave: () => promo.salon.leave(), showing: () => promo.salon.showing(), ended: fin => promo.salon.ended(fin) },
+  room: { open: () => promo.salon.back(), leave: () => promo.salon.leave(), showing: () => promo.salon.showing(), ended: fin => promo.salon.ended(fin), over: () => promo.salon.over() },
   pace: () => paceAsked(),
   shift: shiftWords,
   exportDays: () => agenda.openExport(),
@@ -10037,6 +10053,8 @@ const promo = createPromo({
     },
     habits: () => ({ time: state.sessionsOn ? state.sessionTime : '09:00', goal: state.daily.on ? goalOf(state, todayKey()) : 0 }),
     log: fin => defis.pagesLeft(fin),
+    pages: day => writtenOn(mine(), day),
+    told: () => (_view === 'write' && document.body.classList.contains('wr-open')) || promoLineSeen(),
     canNotify: () => defis.canNotify(), askNotify: () => defis.askNotify(), notify: (text, tag, go, on) => defis.notify(text, tag, go, on),
   },
   // La promo n'apparaît que si elle est ouverte (règles de sécurité en place)
@@ -10048,7 +10066,7 @@ const promo = createPromo({
     else if (available && _view === 'these' && location.hash === VIEW_HASH.promo) goPlace(VIEW_HASH.promo);
     if (_view === 'agenda') defis.render();      // « Le dire à la promo » n'attend que sa réponse
   },
-  onLine() { renderPromoLine(); if (_view === 'agenda') agenda.render(); },      // mes rendez-vous d'écriture sont aussi dans le calendrier
+  onLine() { renderPromoLine(); defis.over(); if (_view === 'agenda') agenda.render(); },      // la fin d'un salon se lit aussi dans l'éditeur, mes rendez-vous d'écriture dans le calendrier
 });
 
 function onStatsChanged() { promo.publishSoon(); }
@@ -10311,7 +10329,8 @@ function openWhatsNew() {
 
 /** L'aide : les questions des premiers jours, chacune avec le bouton qui mène au bon endroit. */
 function openHelp() {
-  for (const id of ['helpPromo', 'helpSalon']) document.getElementById(id).classList.toggle('hidden', !promo.isAvailable());
+  document.getElementById('helpPromo').classList.toggle('hidden', !promo.isAvailable());
+  document.getElementById('helpSalon').classList.toggle('hidden', !promo.hasFeed());
   openModal('helpModal');
   for (const id of ['helpTeam', 'helpTeamSee']) document.getElementById(id).classList.toggle('hidden', !teams());      // pas un mot des groupes tant que leurs règles ne sont pas posées
 }
@@ -10327,6 +10346,7 @@ function helpGo(where) {
   else if (where === 'log') openLogModal();
   else if (where === 'plan') { setView('these'); openPlanEdit(); }
   else if (where === 'methods') openMethods();
+  else if (where === 'salon') { setView('promo'); promo.act('together'); }
   else setView(where);
 }
 /** Le défi du jour ; pour qui n'en a pas encore, ce qu'il propose. */
@@ -10521,7 +10541,7 @@ if (_isIOS && !_isStandalone) _showInstallButtons();
     onclick attributes in HTML need global function references)
 ============================================================ */
 Object.assign(window, {
-  chronoToggle: () => defis.toggle(),
+  chronoToggle: () => defis.toggle(), chronoHush: () => defis.hush(),
   // Éditeur : les boutons de l'onglet « Écrire »
   writeDo: (name, ...args) => (_writer ? _writer.act(name, ...args) : undefined),
   // Auth

@@ -838,24 +838,35 @@ export function createPromo(ctx) {
     } catch (e) { warn(e); }
     ctx.onLine();
   }
-  /** Une seule ligne, la plus pressée : mon rendez-vous, une réponse reçue, un salon ouvert, la suite de ma journée, le fil. */
-  function homeLine() {
-    const salon = (s, icon) => (s ? { ...s, icon } : null);
-    const soon = salon(ensemble.lines.soon(), 'users');
-    if (soon) return soon;
+  /** Une réponse reçue. */
+  function heardLine() {
     const h = v2() && me ? heard() : null;
-    if (h) {
-      const { post: p } = h.it;
-      const toMe = h.it.type === 'post' || h.r.text.includes(`@${me.name}`);
-      const did = !toMe ? 'a continué la discussion' : h.it.type !== 'post' || !p.room ? 'vous a répondu' : p.room.type === 'rdv' ? 'a répondu à votre rendez-vous' : 'a écrit dans votre salon';
-      return { name: (byId(h.r.uid) || h.r).name, says: true, text: `${did} : ${h.r.text}`, icon: 'bubble', go: () => goTo(p.id) };
-    }
-    const next = salon(ensemble.lines.open(), 'users') || salon(ensemble.lines.later(), 'calendar');
-    if (next || !line) return next;
+    if (!h) return null;
+    const { post: p } = h.it;
+    const toMe = h.it.type === 'post' || h.r.text.includes(`@${me.name}`);
+    const did = !toMe ? 'a continué la discussion' : h.it.type !== 'post' || !p.room ? 'vous a répondu' : p.room.type === 'rdv' ? 'a répondu à votre rendez-vous' : 'a écrit dans votre salon';
+    return { key: h.r.id, name: (byId(h.r.uid) || h.r).name, says: true, text: `${did} : ${h.r.text}`, icon: 'bubble', go: () => goTo(p.id) };
+  }
+  /** Une publication du fil. */
+  function feedLine() {
+    if (!line) return null;
     const p = line;
     // « Marge à gauche » a l'air d'une fonction du site : on dit d'abord que c'est quelqu'un. Son pseudonyme est sur sa publication
     const how = p.room ? 'propose' : p.tag === 'question' ? 'demande' : p.tag === 'mou' ? 'a un coup de mou' : 'raconte';
-    return { name: 'Quelqu\'un', says: true, text: `${how}, dans la promo : « ${textOf(p).trim()} »`, icon: 'bubble', go() { ctx.setView('promo'); openTalk(p.id); } };
+    return { key: ensemble.NEWS, name: 'Quelqu\'un', says: true, text: `${how}, dans la promo : « ${textOf(p).trim()} »`, icon: 'bubble', go() { ctx.setView('promo'); openTalk(p.id); } };
+  }
+  /** Ce que j'ai fermé aujourd'hui sur le tableau de bord : on n'y revient que demain. */
+  const SHUT_KEY = () => `jdb_ligne_${uid()}`;
+  const shutToday = () => { try { const x = JSON.parse(lsGet(SHUT_KEY()) || '{}'); return x.day === todayKey() && Array.isArray(x.keys) ? x.keys : []; } catch { return []; } };
+  /** Une seule ligne, la plus pressée : le salon qui vient de finir, mon rendez-vous, une réponse reçue, un salon ouvert, le rendez-vous du jour, le fil. */
+  function homeLine() {
+    const { over, soon, open: on, day } = ensemble.lines;
+    const shut = uid() ? shutToday() : [];
+    for (const f of [over, soon, heardLine, on, day, feedLine]) {
+      const l = f();
+      if (l && !shut.includes(l.key)) return { close() { lsSet(SHUT_KEY(), JSON.stringify({ day: todayKey(), keys: [...shut, l.key] })); ctx.onLine(); }, ...l };
+    }
+    return null;
   }
   /** La promo est à l'écran : ce qui s'y trouve n'est plus nouveau. */
   function sawFeed() {
@@ -1238,12 +1249,12 @@ export function createPromo(ctx) {
   }
 
   /**
-   * Y a-t-il du nouveau en tête du fil ? (deux lectures toutes les deux minutes, promo affichée et onglet visible)
-   * Ni mes propres publications, ni un salon : il s'annonce lui-même, en haut.
+   * Y a-t-il du nouveau en tête du fil ? (deux lectures toutes les deux minutes, promo affichée, onglet visible et aucune
+   * fenêtre devant : un salon y reste ouvert une heure) Ni mes propres publications, ni un salon : il s'annonce lui-même, en haut.
    */
   async function peek() {
     tick();
-    if (!v2() || !ctx.visible() || document.hidden || pane !== 'fil' || room === 'subs' || feed.key !== room || feed.error || feed.loading) return;
+    if (!v2() || !ctx.visible() || document.hidden || document.querySelector('.modal-overlay:not(.hidden)') || pane !== 'fil' || room === 'subs' || feed.key !== room || feed.error || feed.loading) return;
     const key = room;
     try {
       const { posts } = await social.feed({ room, n: 2 });
@@ -1665,16 +1676,6 @@ export function createPromo(ctx) {
   function boardMoved(s, was) {
     if (s.kb && !was.kb) requestAnimationFrame(composerInSight);
     if (talk && !$('talkModal').classList.contains('hidden') && s.h < was.h && nearEnd(was.h - s.h)) toEnd();
-  }
-
-  /** Un mot proposé dans la discussion ouverte (« Fini : 52 min d'écriture. »), à relire avant de l'envoyer. */
-  function suggest(text) {
-    const box = $('tkText');
-    if (!talk) return;
-    if (!box.value.trim()) box.value = text;
-    grow(box);
-    box.focus();
-    box.setSelectionRange(box.value.length, box.value.length);
   }
 
   /** « Répondre » sous une bulle : le nom de la personne est déjà écrit. */
@@ -2140,8 +2141,8 @@ export function createPromo(ctx) {
     mute: (u, name) => mute(u, name, true), unmute, report: what => openReport({ ...what, text: 'Sa caméra, dans un salon d\'écriture', c: 'camera' }),
     find: postOf, add: addToFeed, drop: dropFromFeed,
     redraw() { if (ctx.visible()) { renderTogether(); renderFeed(); } ctx.onLine(); },
-    line: () => ctx.onLine(),
-    talk: { id: () => (talk ? talk.id : ''), post: () => (talk ? talk.post : null), open: (id, atEnd) => openTalk(id, false, atEnd), write: suggest,
+    line: () => ctx.onLine(), shut: key => shutToday().includes(key),
+    talk: { id: () => (talk ? talk.id : ''), post: () => (talk ? talk.post : null), open: id => openTalk(id), toEnd,
       quiet: () => { const el = talk && !talk.sending && $('tkReplies').querySelector('.tk-wait[data-quiet]'); if (el) el.textContent = typo(ensemble.quietText(talk.post)); } },
     get: lsGet, set: lsSet, ui,
   });
@@ -2205,12 +2206,12 @@ export function createPromo(ctx) {
   return {
     init, reset, open, render, openProfile, rollPseudonym, saveProfile, leave, purge, copyLink,
     addNote, post, draft, removeNote, report, cheer, openFellow, showGuest, publishSoon, act,
-    /** La ligne du tableau de bord : { name, text, go, icon, says (la phrase continue après le nom, sans virgule) }, ou null. */
+    /** La ligne du tableau de bord : { name, text, icon, go, act: { label, go } (facultatif), close(), says (la phrase continue après le nom, sans virgule) }, ou null. */
     line: homeLine,
     /** On quitte la page (ou on n'y est pas) : plus d'écoute en direct, une ligne à jour. */
     refreshLine() { ensemble.watch(false); loadLine(); },
-    /** Le salon d'écriture : { back(), leave(), showing(), ended(fin), invited(id), openInvite(), pending(), camOff() }. */
-    salon: { back: ensemble.back, leave: () => ensemble.leave(), showing: ensemble.showing, ended: ensemble.finished, invited: ensemble.invited, openInvite: ensemble.openInvite, pending: ensemble.pending, camOff: ensemble.camOff,
+    /** Le salon d'écriture : { back(), leave(), showing(), ended(fin), over() (la fin, tant que l'on n'y a pas répondu), invited(id), openInvite(), pending(), camOff() }. */
+    salon: { back: ensemble.back, leave: () => ensemble.leave(), showing: ensemble.showing, ended: ensemble.finished, over: ensemble.over, invited: ensemble.invited, openInvite: ensemble.openInvite, pending: ensemble.pending, camOff: ensemble.camOff,
       meets: ensemble.meets, openRdv: ensemble.openRdv, crew: ensemble.crew },
     isAvailable: () => available === true,
     isMember: () => !!me,

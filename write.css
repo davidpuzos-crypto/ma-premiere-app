@@ -371,6 +371,9 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 .wr-chrono.is-on { border-color: var(--teal-600); background: var(--teal-100); color: var(--teal-700); }
 .wr-chrono.is-on .ic { color: var(--teal-700); }
 .wr-chrono b { margin-left: 4px; padding-left: 10px; border-left: 1px solid rgba(22,40,40,.24); font-weight: 600; color: var(--ink); }
+/* Un salon vient de finir : la même pastille le dit, une croix la referme */
+.wr-chrono-x { display: grid; place-items: center; width: 28px; height: 28px; margin: 0 -6px 0 -14px; border: none; border-radius: 50%; background: none; color: var(--ink-3); }
+.wr-chrono-x:hover { background: var(--paper-2); color: var(--ink); }
 .wr-flip { display: none; flex: none; padding: 5px 10px; border-color: var(--line-2); background: var(--card); color: var(--ink); }
 .wr.small .wr-flip { display: inline-flex; align-items: center; gap: 5px; }
 .wr.small.paged .wr-flip { margin-left: auto; border-color: transparent; background: var(--ink); color: var(--cream); }
@@ -561,6 +564,7 @@ html.wr-full .wr-goal { display: block; position: absolute; z-index: 1; left: 0;
   html.wr-full .wr-clock:not(.hidden) { order: 1; flex: none; display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 6px 0 16px; border-bottom: 1px solid var(--line); background: var(--paper); font-size: var(--f-sm); font-variant-numeric: tabular-nums; touch-action: none; }
   .wr-clock > span { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; color: var(--teal-700); }
   .wr-clock button { flex: none; height: 40px; padding: 0 12px; border: none; background: none; font-weight: 600; text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; color: var(--ink); }
+  .wr-clock .wr-clock-x { width: 44px; padding: 0 12px; color: var(--ink-3); }
   html.wr-full:not(.cam-on):has(#wrClock:not(.hidden)) #toastBox:not(.low) { top: calc(var(--vv-top, 0px) + 100px + env(safe-area-inset-top)); }
   /* Rechercher sur une ligne, remplacer sur l'autre */
   html.wr-full .wr-find { order: 2; flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 6px; margin: 0; padding: 8px 10px; border: none; border-bottom: 1px solid var(--line); border-radius: 0; }
@@ -576,7 +580,7 @@ html.wr-full .wr-goal { display: block; position: absolute; z-index: 1; left: 0;
   html.wr-full .wr-scroll { order: 3; padding: 0; background: #fffefb; }
   html.wr-full .wr.paged .wr-scroll { padding: 0 8px; background: var(--paper); }
   html.wr-full .wr-status { order: 4; padding-left: 14px; padding-right: 14px; font-size: var(--f-sm); }
-  html.wr-full .wr:not(.small.paged) .wr-status.calm, .wr-savedline, html.wr-full .wr-chars, html.wr-full .wr-status .wr-chrono, html.wr-full .wr-today { display: none; }
+  html.wr-full .wr:not(.small.paged) .wr-status.calm, .wr-savedline, html.wr-full .wr-chars, html.wr-full .wr-status :is(.wr-chrono, .wr-chrono-x), html.wr-full .wr-today { display: none; }
   html.wr-full .wr-status:not(.calm) .wr-savedline { display: block; }
   html.wr-full .wr:not(.small.paged) .wr-status #wrCount { display: none; }
 

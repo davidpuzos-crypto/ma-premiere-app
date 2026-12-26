@@ -51,7 +51,7 @@ const claim = () => (!navigator.locks ? Promise.resolve(() => {}) : new Promise(
  *   social, ui               le moteur du fil, les aides de la page
  *   me()                     mon identifiant ; admin()  ai-je la modération ?
  *   room()                   le salon où je suis : { id, phase }, ou null
- *   showing()                sa fenêtre est-elle à l'écran ? back()  l'ouvrir
+ *   showing()                sa fenêtre est-elle à l'écran ? back()  l'ouvrir ; together()  y a-t-il quelqu'un d'autre ?
  *   who(uid), need(uids), names(uids), face(uid, nom)   le nom d'un membre, ses initiales
  *   isMuted(uid), mute(uid, nom), unmute(uid)           masquer quelqu'un : la promesse d'un oui, ou d'un non
  *   report({ target, name, post })                      signaler sa caméra
@@ -398,8 +398,8 @@ export function createCameras(ctx) {
   /** Dans la fenêtre du salon si on la voit ; sinon, le témoin. */
   function paint() {
     const here = ctx.showing();
-    const line = here && !!list && !shut;
     const lit = on();
+    const line = here && !!list && !shut && (lit || ctx.together());      // à une seule personne, se montrer n'a pas de sens
     $('tkCams').classList.toggle('hidden', !line);
     $('tkCams').classList.toggle('is-on', line && lit);
     tiles($('camGrid'), line && lit ? people() : []);

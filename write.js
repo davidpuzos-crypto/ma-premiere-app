@@ -266,7 +266,7 @@ export function createWriter(host) {
       <button type="button" class="btn btn-neutral btn-sm wr-save" id="wrSave" onclick="writeDo('save')" title="Votre texte s'enregistre tout seul. Ce bouton en garde en plus une version, à laquelle vous pourrez revenir.">Enregistrer</button>
     </div>
     <i class="wr-goal" id="wrGoal" aria-hidden="true"></i>
-    <div class="wr-clock hidden" id="wrClock"><span id="wrClockT"></span><button type="button" id="wrClockB" onclick="chronoToggle()"></button></div>
+    <div class="wr-clock hidden" id="wrClock"><span id="wrClockT"></span><button type="button" id="wrClockB" onclick="chronoToggle()"></button><button type="button" class="wr-clock-x hidden" id="wrClockX" onclick="chronoHush()" aria-label="Fermer">${icon('x', 'ic-sm')}</button></div>
     <div class="wr-tools" id="wrTools" role="toolbar" aria-label="Mise en forme"></div>
   <div class="wr-find hidden" id="wrFind" role="search">
     <input type="search" id="wrFindQ" class="form-control" placeholder="Rechercher" aria-label="Rechercher dans le texte" autocomplete="off" autocapitalize="off" />
@@ -301,6 +301,7 @@ export function createWriter(host) {
   <div class="wr-fntray" id="wrFnTray"></div>
   <div class="wr-status" id="wrStatus">
     <button type="button" class="wr-chrono" id="wrChrono" onclick="chronoToggle()"></button>
+    <button type="button" class="wr-chrono-x hidden" id="wrChronoX" onclick="chronoHush()" aria-label="Fermer" title="Fermer">${icon('x', 'ic-sm')}</button>
     <span id="wrCount"></span>
     <span class="wr-savedline"><span class="wr-saved" id="wrSaved" role="status" aria-live="polite"></span><span id="wrSavedAt"></span></span>
     <span class="wr-today" id="wrToday"></span>

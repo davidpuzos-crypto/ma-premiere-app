@@ -42,7 +42,8 @@ const said = secs => (secs < 60 ? (secs > 0 ? 'moins d\'une minute' : `0${NB}min
  *   streak()                         { count, includesToday }
  *   joker(jour)                      pose un joker, aujourd'hui ou ce jour-là ; canJoker() ; lost() : le jour manqué qu'il rattraperait, ou null
  *   share                            { can(), go(texte) }
- *   room                             le salon où l'on écrit à plusieurs : { open(), leave(), showing(), ended({ room, secs, won, undo }) }
+ *   room                             le salon où l'on écrit à plusieurs : { open(), leave(), showing(), ended({ room, secs, won, undo, day, had }),
+ *                                    over()  celui qui vient de finir, tant que l'on n'y a pas répondu : { text, short, act, go(), close() }, ou null }
  *   pace()                           ce que la date demande ; shift(avant, après) : la phrase qui dit ce qui change, ou ''
  *   exportDays()                     ouvre l'envoi vers Google Agenda ou le téléphone ; sent() : ses séances y sont-elles déjà ? (une phrase, ou '')
  *   title(texte)                     le titre de l'onglet ('' : celui d'origine)
@@ -537,8 +538,9 @@ export function createDefis(ctx) {
       if (num.textContent !== v) num.textContent = v;
       turn(part);
     }
+    const over = on ? null : ctx.room.over();         // rien ne tourne : la fin du dernier salon reste là, jusqu'à ce que l'on y réponde ou qu'on la ferme
     // La pastille, là où rien d'autre ne dit le chrono : ni la page du défi, ni l'éditeur, ni la ligne du tableau de bord
-    const key = [on, on && k.phase, text, ctx.showing(), ctx.writing(), ctx.home(), st().daily.on, isWon(todayKey())].join('|');
+    const key = [on, on && k.phase, text, over && over.text, ctx.showing(), ctx.writing(), ctx.home(), st().daily.on, isWon(todayKey())].join('|');
     if (key === shown) return;
     shown = key;
     const pill = $('chronoPill');
@@ -552,17 +554,20 @@ export function createDefis(ctx) {
     if (wr) {
       const d = st().daily;
       const won = isWon(todayKey());
-      const [word, act] = on ? deed(k, room) : won ? ['', 'Voir le défi du jour'] : ['', d.on ? 'Lancer le chrono du défi' : `Lancer ${said(chosen() * 60)} de chrono`];
+      const [word, act] = on ? deed(k, room) : over ? [over.act, over.act] : won ? ['', 'Voir le défi du jour'] : ['', d.on ? 'Lancer le chrono du défi' : `Lancer ${said(chosen() * 60)} de chrono`];
       wr.classList.toggle('is-on', on && k.phase === 'work');
-      wr.innerHTML = on ? `${icon(room ? 'users' : 'clock', 'ic-sm')}<span>${esc(typo(text))}</span><b>${word}</b>`
+      const chip = on ? [room ? 'users' : 'clock', text, text] : over ? ['check', over.text, over.short] : null;      // l'icône ; la phrase ; au téléphone
+      wr.innerHTML = chip ? `${icon(chip[0], 'ic-sm')}<span>${esc(typo(chip[1]))}</span><b>${esc(typo(word))}</b>`
         : won ? `${icon('check', 'ic-sm')}<span>Défi réussi</span>` : `${icon('play', 'ic-sm')}<span>Chrono</span>`;
-      wr.setAttribute('aria-label', typo(on ? `${text}. ${act}` : act));
+      wr.setAttribute('aria-label', typo(on ? `${text}. ${act}` : over ? `${over.text} ${act}` : act));
       wr.title = typo(act);
+      $('wrChronoX').classList.toggle('hidden', !over);
       // En plein écran (téléphone) : une bande sous le titre, le temps qu'il tourne, et un filet qui avance
-      $('wrClock').classList.toggle('hidden', !on);
-      $('wrClockT').innerHTML = on ? `${icon(room ? 'users' : 'clock', 'ic-sm')}<span>${esc(typo(text))}</span>` : '';
-      $('wrClockB').textContent = word;
-      $('wrClockB').setAttribute('aria-label', act);
+      $('wrClock').classList.toggle('hidden', !chip);
+      $('wrClockT').innerHTML = chip ? `${icon(chip[0], 'ic-sm')}<span>${esc(typo(chip[2]))}</span>` : '';
+      $('wrClockB').textContent = typo(word);
+      $('wrClockB').setAttribute('aria-label', typo(act));
+      $('wrClockX').classList.toggle('hidden', !over);
       $('wrGoal').style.setProperty('--part', clamp(part, 0, 1).toFixed(3));
     }
     // Au téléphone, dans l'éditeur, ma caméra allumée : sa bande dit aussi le temps du salon (cameras.js)
@@ -1001,6 +1006,8 @@ export function createDefis(ctx) {
     const k = c && clockOf(st(), Date.now());
     if (k && !k.room && (k.phase === 'done' || k.phase === 'over')) { stop(); return; }
     if (inRoom()) { ctx.room.open(); return; }
+    const over = c ? null : ctx.room.over();
+    if (over) { over.go(); return; }
     if (!c && isWon(todayKey())) { ctx.open(); return; }
     if (c && c.at) { if (k.phase === 'rest') DO.skip(); else pause(); } else start();
   }
@@ -1019,6 +1026,9 @@ export function createDefis(ctx) {
 
   return {
     mount, render, line, toggle,
+    /** La fin d'un salon, dans l'éditeur : la redessiner, ou la fermer. */
+    over() { if (!st().chrono) paint(null); },
+    hush() { const o = ctx.room.over(); if (o) o.close(); },
     /** Les pages d'une séance { day, had }, à noter si l'on écrit ailleurs qu'ici. */
     pagesLeft,
     /** La durée proposée sur la carte, en toutes lettres. */

@@ -5,6 +5,7 @@
 //   window.__fbConfig.promo = true    simule les règles de la promo d'origine (fiches, encouragements, signalements)
 //   window.__fbConfig.social = true   simule les règles du fil (publications, réponses, réactions, abonnements, modération)
 //   window.__fbConfig.cams = true     et celles des caméras d'un salon ; sans quoi elles sont refusées, comme avant d'être posées
+//   window.__fbConfig.ici = true      et celles des personnes présentes (signes de vie, objectifs) ; de même
 // window.__fbRelay(changements), si un essai le donne : ce que cette page vient d'écrire, pour le rejouer chez une autre personne
 // Les règles simulées ici ne remplacent pas les vraies : celles-ci sont testées sur l'émulateur (rules.test.mjs,
 // social.test.mjs). Elles reprennent ce qui dépend de l'application : qui écrit quoi, avec quoi, dans le même envoi.
@@ -233,6 +234,15 @@ function allowed(op, env) {
       return !pa || (pa.nc === pb.nc - 1 && pa.lc === parts[3]);
     }
     return false;
+  }
+  if (parts[0] === 'posts' && parts[2] === 'ici' && c.ici) {
+    if (read) return member() && (op.kind === 'get' || op.limit <= 100);
+    if (op.kind === 'delete') return parts[3] === uid || admin();
+    const d = op.after, room = env.before('posts/' + parts[1]);
+    const nb = (k, max) => !(k in d) || (typeof d[k] === 'number' && d[k] >= 0 && d[k] <= max);
+    return parts[3] === uid && member() && !!room && room.tag === 'seance' && ms(d.at) === env.now && d.n === profile().name
+      && Object.keys(d).every(k => ['at', 'n', 'd', 'si', 'b', 'f', 'mn', 'w', 'p'].includes(k))
+      && (!('b' in d) || (typeof d.b === 'string' && d.b.length <= 140)) && nb('mn', 240) && nb('w', 20000) && nb('p', 99);
   }
   if (parts[0] === 'posts' && parts[2] === 'cams' && c.cams) {
     const card = who => env.before(`posts/${parts[1]}/cams/${who}`);
