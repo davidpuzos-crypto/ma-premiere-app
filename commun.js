@@ -327,16 +327,23 @@ export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WA
       const snap = await t.get(groupRef(id));
       if (!snap.exists()) throw trouble('gone');
       const raw = snap.data();
+      const old = code !== undefined && raw.code ? await t.get(inviteRef(raw.code)) : null;
       const ops = [...more(raw, t), ...(code === undefined ? [] : [{ path: ['code'], op: 'set', v: code }])];
       const next = applied(raw, ops);
       if (ops.length) t.update(groupRef(id), ...args(ops));
-      if (raw.code && next.code !== raw.code) t.delete(inviteRef(raw.code));
+      if (old && next.code !== raw.code && !(old.exists() && old.data().shut)) t.delete(inviteRef(raw.code));
       if (next.code) t.set(inviteRef(next.code), said(next, id));
       return next.code;
     });
   }
-  /** Un autre code : l'ancien lien ne marche plus. on = false : plus personne n'entre. */
-  const renew = (id, place, on = true) => reshape(id, place, () => [], on ? newCode() : '');
+  /**
+   * Un autre code : l'ancien lien ne marche plus. on = false : plus personne n'entre. L'ancien code reste pris, vide (shut) : libre, quelqu'un
+   * qui n'est plus du groupe pourrait l'ouvrir pour un autre, et le lien déjà envoyé mènerait là. Il se vide avant : après, la base le refuserait.
+   */
+  async function renew(id, place, on = true) {
+    await online(async t => { const { code } = (await t.get(groupRef(id))).data() || {}; if (code) t.set(inviteRef(code), { g: id, n: '', t: '', shut: true }); });
+    return reshape(id, place, () => [], on ? newCode() : '');
+  }
   /**
    * Libérer la place de quelqu'un. keep : son prénom et ses parties l'attendent, il y revient par le même lien ; sinon, son prénom
    * s'efface et ses parties redeviennent à prendre. Le lien déjà envoyé reste bon.

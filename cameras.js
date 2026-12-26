@@ -13,7 +13,7 @@
 ============================================================ */
 import { PLACES, createVisages, openCamera, closeCamera } from './visages.js';
 import { fillBlock } from './agenda.js';
-import { typo, sayOf } from './humour.js';
+import * as Words from './humour.js';
 
 const KEPT = 'jdb_cam';            // ma carte dans un salon, et à qui j'ai écrit : de quoi tout retirer si la page s'est fermée d'un coup
 const AGREED = 'jdb_cam_ok_';      // suivi de mon identifiant : j'ai lu ce que je montre, et à qui
@@ -58,6 +58,9 @@ const claim = () => (!navigator.locks ? Promise.resolve(() => {}) : new Promise(
  *   token()                  la promesse du jeton de mon compte, pour ranger en partant
  *   get(clé), set(clé, valeur)
  */
+// Ce fichier se charge quand on en a besoin : la page, elle, peut être restée ouverte sur la version d'avant, qui n'a pas encore sayOf
+const { typo, sayOf = name => `de ${name}` } = Words;
+
 export function createCameras(ctx) {
   const { social, ui } = ctx;
   const { esc, icon } = ui;

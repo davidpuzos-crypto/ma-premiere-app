@@ -22,8 +22,18 @@
   </style>
   <!-- Cette page ne fait que passer la main à l'application, avec le code du groupe -->
   <script>
-    var code = (/[?&](?:c|groupe)=([A-Za-z0-9]{8})(?:&|$)/.exec(location.search) || [])[1] || '';
-    location.replace('../' + (code ? '?groupe=' + code : ''));
+    if (/\/groupe\/(index\.html)?$/.test(location.pathname)) {
+      var code = (/[?&](?:c|groupe)=([A-Za-z0-9]{8})(?:&|$)/.exec(location.search) || [])[1] || '';
+      location.replace('../' + (code ? '?groupe=' + code : ''));
+    } else if (window.caches && !sessionStorage.getItem('jdb_passage')) {
+      // Une version d'avant, gardée sur l'appareil, a rangé cette page à la place de l'accueil : l'accueil y revient, une fois
+      sessionStorage.setItem('jdb_passage', '1');
+      caches.keys().then(function (names) {
+        return Promise.all(names.map(function (n) {
+          return caches.open(n).then(function (c) { return c.match('./index.html').then(function (home) { return home && c.put('./', home); }); });
+        }));
+      }).then(function () { location.reload(); });
+    }
   </script>
 </head>
 <body>

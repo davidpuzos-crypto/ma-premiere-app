@@ -671,7 +671,9 @@ const read = () => [win.nodes.eqTitle.textContent, ...win.nodes.eqBody.innerHTML
   // La place d'Inès, la place de Hugo
   const out = async (u, how, here = true) => { show(s, () => { if (here) win.s.group.here[u] = true; team.team(); touch('person', u); touch('out'); }); const all = read(); touch(how); await new Promise(setImmediate); return [all[0], all.some(t => /Libérer seulement/.test(t)), ...win.said]; };
   assert.deepEqual([await out('ines', 'free'), await out('hugo', 'free')], [['Retirer Inès du groupe ?', true, 'La place d\'Inès est libre.'], ['Retirer Hugo du groupe ?', true, 'La place de Hugo est libre.']]);
-  assert.deepEqual([await out('hugo', 'go'), await out('hugo', 'go', false)], [['Retirer Hugo du groupe ?', true, 'Hugo n\'est plus dans le groupe.'], ['Retirer Hugo du groupe ?', false, 'Hugo n\'est plus dans le groupe.']], 'un prénom sans compte n\'a pas de place à libérer');
+  assert.deepEqual([await out('hugo', 'go', false), read()[0]], [['Retirer Hugo du groupe ?', false, 'Hugo n\'est plus dans le groupe.'], 'Le groupe'], 'un prénom sans compte n\'a pas de place à libérer');
+  assert.deepEqual([await out('hugo', 'go'), read()], [['Retirer Hugo du groupe ?', true], ['Hugo n\'est plus dans le groupe', 'Avec le lien déjà envoyé, on peut encore entrer. Pour que ce ne soit plus possible, changez le code : les personnes qui ont leur compte dans le groupe y restent.', 'Garder ce code', 'Changer le code']],
+    'retirer un compte ne ferme pas la porte : on le dit, et on propose de la fermer');
   // Mon prénom : se tromper se répare, sauf quand il n'y a que mon compte
   const mine = here => { show(s, () => { Object.assign(win.s.group.here, here); team.team(); touch('person', 'lea'); }); return read().filter(t => /^(Corriger|Ce n'est pas moi|Quitter)/.test(t)); };
   assert.deepEqual([mine({ hugo: true }), mine({})], [['Corriger le prénom', 'Ce n\'est pas moi', 'Quitter le groupe'], ['Corriger le prénom', 'Quitter le groupe']]);

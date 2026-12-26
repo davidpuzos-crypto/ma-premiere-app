@@ -140,7 +140,11 @@ const next = await C.tom.renew(made.id, tom.place);
 assert.equal(await C.lea.invitation(made.code), null);
 assert.deepEqual([(await C.lea.invitation(next)).title, (await C.lea.invitation(next)).by], ['Enquête sur le tri', 'Léa'], 'toujours au nom de la même personne, qui que ce soit qui change le lien');
 assert.equal(await why(C.ines.join(made.code, { place: pi })), 'closed');
-step('une nouvelle invitation ferme l\'ancienne');
+// Quelqu'un qui a gardé l'ancien lien ne peut pas le faire mener ailleurs : ceux qui l'ont encore y entreraient
+for (const [what, go] of [['l\'effacer', d => F.deleteDoc(d)], ['l\'ouvrir pour un autre groupe', d => F.setDoc(d, { g: 'g0unautregroupe00000', n: 'Tom', t: 'Venez ici' })], ['le rouvrir', d => F.setDoc(d, { g: made.id, n: 'Tom', t: 'Venez ici' })]])
+  assert.match(await why(go(F.doc(db.prof, 'invites', made.code))), /permission-denied/, what);
+assert.deepEqual(await admin(async a => (await F.getDoc(F.doc(a, 'invites', made.code))).data()), { g: made.id, n: '', t: '', shut: true }, 'il ne dit plus rien du groupe');
+step('une nouvelle invitation ferme l\'ancienne, et personne ne la reprend');
 {
   const D = device('tom', made.id, tom.place);
   assert.ok(await until(() => D.base));

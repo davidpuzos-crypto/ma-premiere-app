@@ -1001,11 +1001,12 @@ export function createEquipe(ctx) {
     };
   }
   /** Un autre code : le lien déjà envoyé meurt aussitôt, on le dit avant. */
-  const renewing = (id, me) => ({
+  /** gone : le prénom que l'on vient de retirer, avec son compte. Le lien qu'il a encore le ferait rentrer, sous n'importe quel prénom libre. */
+  const renewing = (id, me, gone = '') => ({
     back: () => show(team()),
     html: () => ({
-      title: 'Changer le code ?',
-      html: `<p class="modal-sub">Le lien et le code déjà envoyés ne marcheront plus. Les personnes qui ont leur compte dans le groupe y restent.</p>
+      title: gone ? `${gone} n'est plus dans le groupe` : 'Changer le code ?',
+      html: `<p class="modal-sub">${gone ? 'Avec le lien déjà envoyé, on peut encore entrer. Pour que ce ne soit plus possible, changez le code : les personnes qui ont leur compte dans le groupe y restent.' : 'Le lien et le code déjà envoyés ne marcheront plus. Les personnes qui ont leur compte dans le groupe y restent.'}</p>
         <div class="modal-actions"><button type="button" class="btn btn-neutral" data-eq="keep">Garder ce code</button><button type="button" class="btn btn-primary" data-eq="go">Changer le code</button></div>`,
     }),
     async act(what, b) {
@@ -1049,7 +1050,10 @@ export function createEquipe(ctx) {
           return;
         }
         const done = await wait(b, async () => { await commun.free(id, me, place, { keep }); return true; });
-        if (done) { show(team()); toast(keep ? `La place ${sayOf(name)} est libre.` : `${name} n'est plus dans le groupe.`, 'success'); }
+        if (!done) return;
+        if (!keep) { show(renewing(id, me, name)); return; }
+        show(team());
+        toast(`La place ${sayOf(name)} est libre.`, 'success');
       },
     };
   }

@@ -1281,7 +1281,7 @@ const cleanRows = l => (Array.isArray(l) ? l : []).slice(0, MAX_ROWS).map(cleanR
 const cleanJobs = l => cleanRows((Array.isArray(l) ? l : []).slice(0, MAX_JOBS).map(x => (isObj(x) ? { ...x, t: x.n, n: 0 } : null)));
 /** L'invitation reçue, remise d'aplomb ; null si ce n'en est pas une. */
 export function readInvite(raw) {
-  if (!isObj(raw) || typeof raw.g !== 'string' || !/^[A-Za-z0-9]{6,40}$/.test(raw.g)) return null;
+  if (!isObj(raw) || raw.shut || typeof raw.g !== 'string' || !/^[A-Za-z0-9]{6,40}$/.test(raw.g)) return null;         // shut : le code a changé (renew, dans commun.js)
   const m = cleanTable(raw.m, x => (isObj(x) && str(x.n, 30).trim() ? { n: str(x.n, 30).trim(), here: x.here === true, o: Number(x.o) || 0 } : null), 40, okPlace);
   return { id: raw.g, by: str(raw.n, 30).trim(), title: str(raw.t, 200).trim(), type: str(raw.w, 12), deadline: isDayKey(raw.d) ? raw.d : '', end: isDayKey(raw.e) ? raw.e : '', course: str(raw.c, 12),
     people: Object.keys(m).map(id => ({ id, name: m[id].n, here: m[id].here, o: m[id].o })).sort((a, b) => a.o - b.o || (a.id < b.id ? -1 : 1)),
