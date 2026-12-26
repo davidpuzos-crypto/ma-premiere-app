@@ -28,9 +28,13 @@ function world(raw, seats, seed = 1) {
       if (!j) return;
       j.sent = true;
       let out = 'ok';
-      if (j.tx && !G.same((w.raw.docFiles || {})[j.key] || null, j.was || null)) out = 'other';
+      if (j.key && !G.same((w.raw.docFiles || {})[j.key] || null, j.was || null)) out = 'other';
+      else if (j.first && G.hasPlan(w.raw)) out = j.key ? 'plan' : 'other';
       else w.raw = G.applied(w.raw, j.ops);
-      for (const d of w.clients) d.down.push({ raw: copy(w.raw), ack: d === c, done: d === c ? j.done : null, out });
+      // La réponse d'une transaction et le document qui la contient ne prennent pas le même chemin : elle arrive parfois avant lui (early)
+      const early = !!j.tx && (c.early || w.rnd(2) === 1);
+      if (early) { c.up.splice(c.up.indexOf(j), 1); j.done(out); }
+      for (const d of w.clients) d.down.push({ raw: copy(w.raw), ack: d === c && !early, done: d === c && !early ? j.done : null, out });
     };
     // Le réseau coupé, puis revenu : les réponses en route sont perdues, et ce qui n'est pas confirmé repart, même si la base l'a déjà
     c.cut = () => { c.down = [{ raw: copy(w.raw) }]; for (const j of c.up) if (j.sent) { j.sent = false; c.lost = (c.lost || 0) + (j.tx ? 0 : 1); } };
@@ -46,7 +50,14 @@ function world(raw, seats, seed = 1) {
       send: (id, ops) => { if (c.shut) return Promise.reject(Object.assign(new Error('commun/denied'), { why: 'denied' })); const now = seen(); c.up.push({ ops: copy(ops), from: ops.map(o => (o.op === 'inc' ? at(now, o.path) : 0)) }); Promise.resolve().then(show); return Promise.resolve(); },
       sendOwn: async (id, ops) => { c.own = G.applied(c.own, copy(ops)); },
       keepOwn: async (id, o) => { c.own = { ...c.own, ...copy(o) }; },
-      count: (id, key, was, ops) => new Promise(done => { c.up.push({ tx: true, key, was: copy(was), ops: copy(ops), done }); }),
+      count: (id, key, was, ops, first) => new Promise(done => { c.up.push({ tx: true, key, was: copy(was), ops: copy(ops), first, done }); }),
+      // Un premier plan se pose tout de suite, ou pas du tout : sans réseau, la base le dit. slow : il arrive, mais la réponse vient trop tard
+      pose: (id, ops) => {
+        const late = Promise.reject(Object.assign(new Error('commun/offline'), { why: 'offline' }));
+        late.catch(() => {});
+        if (!c.online) return late;
+        return new Promise(done => { c.up.push({ tx: true, first: true, ops: copy(ops), done }); if (c.slow) done(late); });
+      },
       keepInvite: async (code, inv) => { w.invite = copy(inv); }, keepCard: async () => {},
     };
     w.clients.push(c);
@@ -262,6 +273,94 @@ for (const [times, left, said] of [[1, 1, []], [2, 0, ['denied']]]) {
   assert.deepEqual([c.own.off, [...keep.values()].filter(Boolean)], ['gone', []]);
   c.mine([{ id: GID, own: { p: lea, at: '2' } }], { cache: false });
   assert.equal(L.p.has(GID), true, 'revenir par le lien le rouvre');
+}
+
+// Le premier plan d'un groupe : deux personnes en posent un au même moment, le premier arrivé reste ; l'autre le voit, et on le lui dit
+{
+  const none = () => ({ ...raw0(), p: {} });
+  const plan = (a, ...titles) => { a.state.chapters = titles.map((title, i) => ({ id: `${a.c.u}${i}`, title, targetPages: 4, writtenPages: 0, expanded: true, subsections: [] })); };
+  const titles = a => a.state.chapters.map(x => x.title).join();
+  for (const alone of [false, true]) {
+    const w = world(none(), seats, 5);
+    const keeps = { lea: new Map(), hugo: new Map() };
+    const [L, H] = ['lea', 'hugo'].map(u => app(w, u, keeps[u]));
+    await calm(w);
+    plan(L, 'Un', 'Deux'); L.save();
+    if (!alone) { plan(H, 'Trois', 'Quatre', 'Cinq'); H.state.deadline = '2027-02-01'; H.save(); H.add('hugo0', 2); H.save(); }
+    assert.deepEqual([titles(L), titles(H)], ['Un,Deux', alone ? '' : 'Trois,Quatre,Cinq'], 'à l\'écran tout de suite');
+    await calm(w); await calm(w);
+    for (const a of [L, H]) assert.deepEqual([titles(a), total(a), noted(a)], ['Un,Deux', 0, 0], a.c.u);
+    assert.deepEqual([L.said, H.said, Object.keys(w.raw.p).length], [[], alone ? [] : ['plan'], 2]);
+    if (!alone) assert.equal(L.state.deadline, '2027-02-01', 'ce qui ne tenait pas au plan est gardé');
+    L.add('lea0', 1); L.save(); await calm(w);
+    assert.equal(total(H), 1, 'la suite part comme d\'habitude');
+    assert.deepEqual(Object.entries(Object.fromEntries(keeps.hugo)).filter(([k, v]) => /attente/.test(k) && v), []);
+  }
+  // Il est arrivé, sans que l'appareil l'ait su : c'est bien le mien qui est là, et ce qui s'est noté dessus part
+  for (const shut of [false, true]) {
+    const w = world(none(), seats, 7);
+    const keep = new Map();
+    const c = w.client('lea');
+    let L = app(w, 'lea', keep, c);
+    await calm(w);
+    c.slow = !shut;
+    plan(L, 'Un', 'Deux'); L.save(); c.serve();
+    for (let i = 0; i < 5; i++) await null;
+    L.add('lea0', 1); L.save();
+    if (shut) { L.p.stop(); c.up = []; c.down = []; L = app(w, 'lea', keep, c); }       // page fermée avant la réponse
+    await calm(w); await calm(w);
+    assert.deepEqual([titles(L), total(L), w.raw.p.lea0.writtenPages, L.said], ['Un,Deux', 1, 1, []]);
+  }
+  // Hors connexion : il attend sur l'appareil, avec ce qui se note dessus, même page rechargée
+  for (const taken of [false, true]) {
+    const w = world(none(), seats, 6);
+    const keep = new Map();
+    const c = w.client('lea'), H = app(w, 'hugo');
+    let L = app(w, 'lea', keep, c);
+    await calm(w);
+    c.online = false;
+    plan(L, 'Un', 'Deux'); L.save(); await null; await null;
+    L.add('lea1', 2); L.save();
+    L.p.stop(); c.up = c.up.filter(j => !j.tx);
+    const view = w.raw; w.raw = c.view; L = app(w, 'lea', keep, c); w.raw = view;      // rechargée sans réseau : la copie de l'appareil
+    assert.deepEqual([titles(L), total(L)], ['Un,Deux', 2]);
+    if (taken) { plan(H, 'Trois'); H.save(); for (let i = 0; i < 9; i++) { H.c.serve(); H.c.recv(); await null; } }
+    c.down = [{ raw: copy(w.raw) }];
+    await calm(w); await calm(w);
+    for (const a of [L, H]) assert.deepEqual([titles(a), total(a), noted(a)], taken ? ['Trois', 0, 0] : ['Un,Deux', 2, 2], a.c.u);
+    assert.deepEqual(L.said, taken ? ['plan'] : []);
+  }
+}
+
+// Le premier plan vient d'un document, et quelqu'un vient d'en poser un à la main : la lecture n'entre pas, et se défait à l'écran
+{
+  const w = world({ ...raw0(), p: {} }, seats, 8);
+  const [L, H] = ['lea', 'hugo'].map(u => app(w, u));
+  await calm(w);
+  const mk = L.mark();
+  L.state.chapters = [{ id: 'd1', title: 'Du document', targetPages: 9, writtenPages: 5, docFile: KEY, expanded: true, subsections: [] }];
+  L.state.docFiles = { [KEY]: { name: 'Enquête', sig: 's1', by: L.me } };
+  H.state.chapters = [{ id: 'h1', title: 'À la main', targetPages: 9, writtenPages: 0, expanded: true, subsections: [] }];
+  H.save(); H.c.serve();
+  const out = L.p.count(GID, KEY, null, mk);
+  await calm(w);
+  assert.equal(await out, 'plan');
+  await calm(w);
+  for (const a of [L, H]) assert.deepEqual([a.state.chapters.map(x => x.title).join(), total(a), Object.keys(a.state.docFiles).length], ['À la main', 0, 0], a.c.u);
+}
+
+// Une page notée ailleurs arrive entre le départ d'une lecture et sa réponse : ce document-là ne contient pas encore la lecture, il ne s'affiche pas
+{
+  const w = world({ ...raw0(), docFiles: { [KEY]: { name: 'Enquête', sig: 's0' } } }, seats, 9);
+  const [L, H] = ['lea', 'hugo'].map(u => app(w, u));
+  await calm(w);
+  L.c.early = true;
+  const out = L.read({ v: 1, a: 0, b: 4, c: 0 })();
+  H.add('a', 1); H.save(); H.c.serve(); L.c.recv();          // le document avec la page de Hugo, avant la lecture
+  L.c.serve(); await out;                                    // la réponse, avant le document qui la contient
+  assert.deepEqual([total(L), L.leaf('b').writtenPages], [4, 4], 'la lecture ne disparaît pas un instant');
+  await calm(w);
+  for (const a of [L, H]) assert.deepEqual([total(a), noted(a)], [5, 5], a.c.u);
 }
 
 // Un envoi dont la réponse s'est perdue repart, et la base ajoute deux fois : ces pages-là s'en vont, celles des autres restent
