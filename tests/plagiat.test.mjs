@@ -210,6 +210,10 @@ for (const pages of [10, 70]) {
   for (const [service, docs, count] of [['HAL', { hal: thesis(6) }, 0], ['HAL', { hal: thesis(1) }, 1], ['Wikipédia', { wiki: wiki(4) }, 0], ['Wikipédia', { wiki: wiki(1) }, 1], ['OpenAlex', { alex: alex(6) }, 0], ['OpenAlex', { alex: alex(1) }, 1]]) {
     assert.equal((await run(page, network(docs), P.nothingYet(), { services: [service] })).said.length, count, `${service}, ${Object.values(docs)[0].length} document(s)`);
   }
+  // L'article d'une loi, puis des noms d'institutions, dans plusieurs rapports : ces noms ne font pas nombre
+  const RULE = pickFrom(OLD, 600, 46);
+  const reports = Array.from({ length: 6 }, (_, k) => hal(500 + k, `Rapport ${k}`, 'G. Exemple', 2001 + k, `${invent(mine, 90)} ${RULE} Le ${NAME}. ${invent(mine, 60)}`));
+  assert.deepEqual((await run(blocks(invent(mine, 90), RULE, `Le ${NAME} travaillent ensemble. ${invent(mine, 60)}`), network({ hal: reports }), P.nothingYet(), { services: ['HAL'] })).said.map(r => r.why), []);
   // Ses expressions courent partout, une à une ; mais un seul document les a toutes, et le reste avec : c'en est un
   const book = read(page);
   const bits = book.pieces.flatMap(x => x.probes).filter(q => book.words[q.k].i === 1).flatMap((q, k) => Array.from({ length: 5 }, (_, j) => hal(400 + 10 * k + j, 'Des bribes', 'F. Exemple', 1980, `${invent(mine, 40)} ${q.text}. ${invent(mine, 40)}`)));

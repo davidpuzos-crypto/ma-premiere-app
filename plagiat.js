@@ -249,8 +249,8 @@ const [FEW, HOLED, MUCH] = [20, 25, 60];     // mots retrouvés pour en parler :
 const SAY = 7;                    // … et parmi eux, assez de mots pleins : dans HAL, une rencontre par hasard n'en a jamais plus de quatre ou cinq
 const SOME = 8;                   // documents regardés de près pour un même extrait, au plus
 
-/** De quoi en parler ? Sinon c'est une formule, un titre, un nom d'institution. */
-const enough = ({ from, to, n, many, says }) => says >= SAY && n >= (many >= MANY ? MUCH : n * 4 >= (to - from) * 3 ? FEW : HOLED);
+/** De quoi en parler ? Sinon c'est une formule, un titre, l'article d'une loi suivi de noms d'institutions. */
+const enough = ({ from, to, n, many, says, named }) => says >= SAY && (many >= MANY ? n - named >= MUCH : n >= (n * 4 >= (to - from) * 3 ? FEW : HOLED));
 /** Des mots retrouvés (leurs rangs), en passages : [{ from, to, n }]. */
 function runsOf(at) {
   const out = [];
@@ -277,8 +277,8 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
   const day = today(net.now);
   const taken = [];                              // ce qui est retrouvé cette fois : inutile de le chercher encore ailleurs
   const got = passage => {
-    const { from, to, n, of = to - from, many = 1, says = saying(words.slice(from, to)), doc } = passage;
-    if (!enough({ from, to, n, many, says })) return;
+    const { from, to, n, of = to - from, many = 1, doc } = passage;
+    if (!enough({ many, ...weigh(words.slice(from, to)), ...passage })) return;
     const mark = anchors(words, from, to);
     const prints = new Set(mark.map(x => x[1]));
     memory.docs[doc.url] = [doc.service, doc.title, doc.by, doc.year];
@@ -382,7 +382,7 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
       return runsOf(at).map(r => {
         const [from, to] = edges(words, r.from, r.to);
         const peers = [...s.docs.values()].filter(x => [...x].filter(k => k >= r.from && k < r.to).length * 2 >= r.n).length;      // ceux qui ont au moins la moitié de ces mots
-        return { from, to, n: r.to - r.from === r.n ? to - from : r.n, many: Math.min(s.many, peers), says: saying(words.slice(r.from, r.to).filter((_, j) => at.has(r.from + j))), doc: { service: 'HAL', title: text1(d.title_s) || 'Document sans titre', by: names([].concat(d.authFullName_s || [])), year: Number(d.producedDateY_i) || 0, url: httpsOnly(d.uri_s) } };
+        return { from, to, n: r.to - r.from === r.n ? to - from : r.n, many: Math.min(s.many, peers), ...weigh(words.slice(r.from, r.to).filter((_, j) => at.has(r.from + j))), doc: { service: 'HAL', title: text1(d.title_s) || 'Document sans titre', by: names([].concat(d.authFullName_s || [])), year: Number(d.producedDateY_i) || 0, url: httpsOnly(d.uri_s) } };
       }).filter(p => p.n * (p.n < 2 * FEW ? 3 : 4) >= p.to - p.from);
     });
     await sift(spots, 0);
@@ -428,7 +428,7 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
         const doc = { service: 'Wikipédia', title: text1(title), by: '', year: 0, url: `https://${net.lang || 'fr'}.wikipedia.org/wiki/${encodeURIComponent(text1(title).replace(/ /g, '_'))}` };
         for (const { from, to, n } of alike(small, bookOf(title, [text]))) for (const p of split(words, small[from].k, small[to - 1].k + 1)) {
           const own = Math.min(p.to - p.from, n < to - from ? Math.round(n * (p.to - p.from) / (to - from)) : p.to - p.from);
-          got({ ...p, n: own, many: own < MUCH && await stock(p) ? MANY : 1, doc });
+          got({ ...p, n: own, many: own - weigh(words.slice(p.from, p.to)).named < MUCH && await stock(p) ? MANY : 1, doc });
         }
       }
     };
@@ -551,6 +551,7 @@ function split(words, from, to) {
   return out.filter(p => p.to - p.from >= RUN);
 }
 /** Les mots qui disent quelque chose : ni petits mots, ni noms propres. */
+const weigh = own => ({ says: saying(own), named: own.filter(x => x.name).length });
 const saying = own => own.filter(x => x.w.length > 3 && !x.name && /^\p{Ll}/u.test(x.w) && !EMPTY.has(x.w)).length;
 /** La plus longue suite de mots commune à deux petits textes. */
 function longest(mine, theirs) {
