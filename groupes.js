@@ -396,6 +396,30 @@ export const goneOf = shared => Object.keys(shared.p).filter(id => shared.p[id].
   .sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : a.id < b.id ? -1 : 1));
 
 /**
+ * Ce que quelqu'un d'autre vient de retirer du plan, et qui me concerne : une partie à mon nom, ou une où l'on a noté des pages d'ici (noted :
+ * partie → pages). Un chapitre part avec ses sous-parties : cela ne fait qu'une question. was, now : cleanShared, avant et après.
+ * [{ id, ids, title, by, pages, noted }], ids : tout ce qui serait à remettre ; pages : celles qui y étaient ; noted : celles d'ici, avec celles
+ * des parties qu'on y avait réunies.
+ */
+export function cutsOf(was, now, me, noted = {}) {
+  const left = Object.keys(was.p).filter(id => !was.p[id].gone && now.p[id] && now.p[id].gone && now.p[id].gone.by !== me && seat(now.p, id) === id);
+  if (!left.length) return [];
+  const mine = leaves(chaptersOf(was.p)).filter(l => l.who.includes(me)).map(l => l.id);
+  return left.filter(id => !left.includes(was.p[id].up)).map(id => {
+    const ids = [id, ...left.filter(x => was.p[x].up === id)];
+    const sum = (list, f) => Math.max(0, tenth(list.reduce((s, x) => s + f(x), 0)));
+    const here = Object.keys(noted).filter(x => was.p[x] && ids.includes(seat(was.p, x)));
+    return { id, ids, title: now.p[id].title, by: now.p[id].gone.by, pages: sum(ids, x => now.p[x].writtenPages || 0), noted: sum(here, x => noted[x]) };
+  }).filter(x => x.noted || x.ids.some(id => mine.includes(id)));
+}
+/** Le plan (chapters) avec ces parties de nouveau à leur place, leurs pages, leurs prénoms et leur date. shared : ce que l'écran a de commun. */
+export function putBack(chapters, shared, ids) {
+  const p = partsOf(chapters, shared.p);
+  for (const id of ids) if (p[id]) p[id] = { ...p[id], gone: null };
+  return chaptersOf(cleanParts(p).p, Object.fromEntries(chapters.map(c => [c.id, c.expanded])));
+}
+
+/**
  * Ce que l'écran a de commun avec les autres. me : ma place ; day : aujourd'hui, pour dire quand une partie a été retirée. was : ce que
  * cette fonction a rendu la fois d'avant (ou ce qui a été montré depuis). À demander juste avant de retirer une partie : les pages qu'on
  * vient d'y noter, et qui ne sont pas encore parties, y restent.
@@ -1044,6 +1068,26 @@ export function sayNews(news, since, state, today) {
   return `${from} : ${list.slice(0, 3).map((t, i) => (i ? t[0].toUpperCase() + t.slice(1) : t)).join('. ')}.`;
 }
 
+/** « Hugo a pris « Contexte » aussi. Vous êtes deux sur cette partie. » id : une partie ou une tâche à mon nom ; who : les places qui viennent de m'y rejoindre. */
+export function sayBoth(state, id, who) {
+  const { m, t } = state.group;
+  const part = state.chapters.flatMap(ch => [ch, ...ch.subsections]).find(x => x.id === id);
+  if (!part && !t[id]) return '';
+  const all = part ? part.who || [] : Object.keys(t[id].who || {});
+  return `${sayNames(who.map(u => nameOf(m, u)))} ${who.length > 1 ? 'ont' : 'a'} pris ${quote(part ? part.title : t[id].n)} aussi. Vous êtes ${COUNT[all.length] || all.length} sur cette ${part ? 'partie' : 'tâche'}.`;
+}
+/** « Léa a retiré « Enquête » du plan. Vous y aviez noté 2 pages. » cuts : cutsOf, au moins une. */
+export function sayCuts(cuts, m) {
+  const sum = k => tenth(cuts.reduce((s, x) => s + x[k], 0));
+  const one = cuts.length === 1;
+  const by = cuts.every(x => x.by === cuts[0].by) ? nameOf(m, cuts[0].by) : '';
+  const what = sayNames([...cuts.slice(0, 3).map(x => quote(x.title)), ...(cuts.length > 3 ? [few(cuts.length - 3, 'autre')] : [])]);
+  const head = by || one ? `${by || 'Quelqu\'un'} a retiré ${what} du plan` : `${what} ne sont plus dans le plan`;
+  if (sum('noted')) return `${head}. Vous y aviez noté ${sayPages(sum('noted'))}.`;
+  const pages = sum('pages');
+  return pages ? `${head}, avec ${pages < 2 ? '' : one ? 'ses ' : 'leurs '}${sayPages(pages)}.` : `${head}. ${one ? 'Elle était' : 'Elles étaient'} à votre nom.`;
+}
+
 /* ------------------------------------------------------------
    SE RÉPARTIR — une proposition présentable telle quelle
 ------------------------------------------------------------ */
@@ -1272,9 +1316,10 @@ export function needsEye(card, today) {
 ------------------------------------------------------------ */
 /**
  * Ce qui a changé depuis ma dernière visite et que je n'ai pas fait, le plus important d'abord. was et now : cleanShared ; seats : les places
- * reliées à un compte, avant et maintenant. Une partie qui vient d'être écrite n'annonce pas ses pages en plus. [{ k: 'deadline' | 'doc' | 'link' | 'mine' | 'due' | 'done' | 'taken' | 'in' | 'pages' | 'plan', … }]
+ * reliées à un compte, avant et maintenant ; asked : les parties retirées dont on parle déjà (cutsOf). Une partie qui vient d'être écrite
+ * n'annonce pas ses pages en plus. [{ k: 'deadline' | 'doc' | 'link' | 'mine' | 'due' | 'done' | 'taken' | 'in' | 'pages' | 'plan', … }]
  */
-export function newsOf(was, now, me, today, seats = [{}, {}]) {
+export function newsOf(was, now, me, today, seats = [{}, {}], asked = []) {
   const out = [];
   if (!was) return out;
   if (was.deadline !== now.deadline || was.deadlineMonth !== now.deadlineMonth) out.push({ k: 'deadline', d: now.deadline });
@@ -1299,24 +1344,29 @@ export function newsOf(was, now, me, today, seats = [{}, {}]) {
   for (const [k, by] of Object.entries(now.days)) if (k <= today) for (const [id, v] of Object.entries(by)) { const n = v - ((was.days[k] || {})[id] || 0); if (n) pages[id] = cents((pages[id] || 0) + n); }
   const grew = others.filter(l => !wrote.includes(l)).map(l => ({ id: l.id, title: l.title, n: tenth([l.id, ...((l.ss || l.ch).ex || [])].reduce((s, id) => s + (pages[id] || 0), 0)) })).filter(x => x.n > 0).sort((x, y) => y.n - x.n);
   if (grew.length) out.push({ k: 'pages', parts: grew, n: tenth(grew.reduce((s, x) => s + x.n, 0)) });
-  const added = [...b.keys()].filter(id => !a.has(id)).length;
-  const gone = [...a.keys()].filter(id => !b.has(id)).length;
+  const had = (x, id) => !!x.p[id] && !x.p[id].gone;              // un chapitre dont les sous-parties s'en vont était déjà au plan
+  const added = [...b.keys()].filter(id => !had(was, id)).length;
+  const gone = [...a.keys()].filter(id => !had(now, id) && !asked.includes(id)).length;
   if (a.size && (added || gone)) out.push({ k: 'plan', added, gone });
   return out;
 }
 
 /**
  * Mes propres gestes ne me sont pas annoncés : ce qui part d'ici vers le groupe (ops) entre aussi dans la copie de ma dernière visite, { s, k }.
- * Rend ce qu'il faut y changer dans mon document, champ par champ. raw : le document du groupe, à présent ; une partie arrivée entre-temps
- * et que je viens de toucher, je l'ai vue : elle y entre telle qu'elle est.
+ * Rend ce qu'il faut y changer dans mon document, champ par champ. raw : le document du groupe, à présent. Ce que je viens de toucher, je l'ai
+ * vu : une partie arrivée ou revenue entre-temps y entre telle qu'elle est, un chapitre sans les sous-parties que quelqu'un en a retirées.
  */
 export function ownSteps(copy, ops, raw) {
   const had = (copy.s && copy.s.p) || {};
+  const p = raw.p || {};
+  const lives = (at, id) => !!at[id] && !at[id].gone;
   return ops.reduce((out, o) => {
     const [f, id] = o.path;
     if (f === 'x') return out;                             // la case d'un envoi (partage.js)
-    if (f !== 'p' || o.path.length < 3 || had[id]) return fold(out, [{ ...o, path: ['copy', ...(f === 'k' ? [] : ['s']), ...o.path] }]);
-    return raw.p && raw.p[id] ? fold(out, [{ path: ['copy', 's', 'p', id], op: 'set', v: raw.p[id] }]) : out;
+    if (f !== 'p' || o.path.length < 3) return fold(out, [{ ...o, path: ['copy', ...(f === 'k' ? [] : ['s']), ...o.path] }]);
+    fold(out, Object.keys(had).filter(x => had[x].up === id && lives(had, x) && p[x] && p[x].gone).map(x => ({ path: ['copy', 's', 'p', x, 'gone'], op: 'set', v: p[x].gone })));
+    if (had[id] && (lives(had, id) || !lives(p, id))) return fold(out, [{ ...o, path: ['copy', 's', ...o.path] }]);
+    return p[id] ? fold(out, [{ path: ['copy', 's', 'p', id], op: 'set', v: p[id] }]) : out;
   }, []);
 }
 
