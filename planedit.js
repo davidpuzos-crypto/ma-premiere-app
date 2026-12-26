@@ -28,7 +28,7 @@ const NB = '\u00A0';
  *   who(id), openWho(id)  dans un écrit de groupe, qui s'en charge et pour quand, en une phrase ; sinon '' ; et de quoi le changer
  *   due(id)               pour quand finir ce chapitre, en une phrase, ou '' ; openText(id) : son texte, dans l'éditeur
  *   review(id), setReview(id, v), remind(id)    le statut de relecture d'un chapitre
- *   readPlan(text)        un plan collé, en chapitres prêts à ajouter ; isDocument(text), readDocument(html, text) : c'était le document
+ *   readPlan(text)        un plan collé, en chapitres prêts à ajouter ; isDocument(text), readDocument(html, text) : c'était le document, ou son lien
  *   templates()           les modèles de plan ; notice() : une phrase à lire avant de commencer (document suivi), ou ''
  *   closed(changed, { said, seen, snap })   la fenêtre se ferme ; said : le dernier geste, à annuler d'ici ; seen : la partie à montrer
  *   ui                    esc, fmtInt, fmt1, typo, icon, toast, openModal, closeModal, calm()
@@ -551,6 +551,7 @@ export function createPlanEdit(ctx) {
     if (paste) { graft(); return; }
     const title = $('peNew').value.replace(/\s+/g, ' ').trim();
     if (!title) { if (!late) { toast('Donnez-lui un titre.', 'warn', { key: 'pe' }); refocus('#peNew'); } return; }
+    if (ctx.isDocument(title)) { if (!late) { leave(); on = ''; close(); ctx.readDocument('', title); } return; }        // le lien du document, collé là
     const id = ctx.uid();
     const { place } = fresh;
     if (num('peNewN')) fresh.target = num('peNewN');

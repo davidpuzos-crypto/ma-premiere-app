@@ -243,13 +243,15 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
    * Lit et réécrit la fiche d'un texte d'un seul tenant. L'enregistrement d'une frappe, la fin d'un envoi et une
    * reprise du compte peuvent tomber au même moment : lire puis écrire en deux temps laisserait l'un effacer ce que
    * l'autre vient d'enregistrer. fn(fiche ou null, versions) rend la nouvelle fiche, ou null pour ne rien changer ;
-   * versions.put / versions.del touchent à l'historique dans le même geste. Renvoie la fiche telle qu'elle est ensuite.
+   * versions.put / versions.del touchent à l'historique dans le même geste ; NONE efface la fiche. Renvoie la fiche telle qu'elle est ensuite.
    */
+  const NONE = {};
   const change = (ch, fn) => tx(['docs', 'vers'], true, (t, box) => {
     const key = dk(ch);
     if (!t) {
       const old = mem.docs.get(key) || null;
       const next = fn(old, { put: r => mem.vers.set(r.k, r), del: k => mem.vers.delete(k) });
+      if (next === NONE) { mem.docs.delete(key); return null; }
       if (next) mem.docs.set(key, next);
       return next || old;
     }
@@ -260,6 +262,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
       const old = req.result || null;
       let next = null;
       try { next = fn(old, { put: r => vers.put(r), del: k => vers.delete(k) }); } catch (e) { box.fail = e; t.abort(); return; }
+      if (next === NONE) { docs.delete(key); box.out = null; return; }
       if (next) docs.put(next);
       box.out = next || old;
     };
@@ -357,10 +360,13 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
   };
   const dropVersion = (ch, id) => { if (mode === 'account') inLane(() => { fs.deleteDoc(cloudVer(ch, id)).catch(() => {}); }); };
 
+  /** À plusieurs, un texte que personne n'a encore envoyé : sa fiche naît vide (doc : ses titres), pour qu'une version ait où aller. Le texte du groupe la remplit en arrivant. */
+  const blankRec = (ch, doc, t) => ({ k: dk(ch), uid, ch, doc: cleanDoc(doc), w: 0, c: 0, at: t, tr: t, have: 0, by: '', dirty: false, ref: null, vers: [], vp: {}, vd: false, mv: {}, base: null, title: '' });
   /** Une version de plus : son texte et sa ligne dans la liste, ensemble. L'historique s'éclaircit au passage. */
-  async function addVersion(ch, v, body) {
+  async function addVersion(ch, v, body, from = null) {
     let gone = [];
-    const rec = await change(ch, (old, vers) => {
+    const rec = await change(ch, (there, vers) => {
+      const old = there || (pens && from ? blankRec(ch, from, v.t) : null);
       if (!old) return null;
       vers.put(verRec(ch, v, body));
       const list = mergeVers([v], old.vers);
@@ -400,8 +406,11 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
 
   const versions = ch => load(ch).then(rec => cleanVers(rec && rec.vers));
 
-  /** Garde dans l'historique une copie d'un texte donné (à l'écran quand le compte a pris le dessus, ou d'avant un passage retiré). */
-  const keep = (ch, doc, w, name, kind = 'other') => addVersion(ch, versionOf(now(), w, name, kind), JSON.stringify(cleanDoc(doc)));
+  /**
+   * Garde dans l'historique une copie d'un texte donné (à l'écran quand le compte a pris le dessus, ou d'avant un passage retiré).
+   * from, à plusieurs : ce que l'écran montrait avant qu'on n'y tape, pour un texte encore sans fiche ici.
+   */
+  const keep = (ch, doc, w, name, kind = 'other', from = null) => addVersion(ch, versionOf(now(), w, name, kind), JSON.stringify(cleanDoc(doc)), from);
 
   /** Le texte d'une version : sur l'appareil, sinon dans le compte. */
   async function version(ch, id) {
@@ -527,13 +536,14 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
       }
       if (out === 'held') return { state: 'held' };
       if (out === 'behind') { await merge(ch, there); continue; }
+      if (!out) return { state: 'clean' };             // le groupe n'a pas encore ce texte : ces versions-là se rangeront avec lui
       const line = (r, id) => JSON.stringify(cleanVers(r.vers).find(x => x.id === id) || null);
       await change(ch, cur => {
         if (!cur) return null;
         const vp = { ...cur.vp };
         for (const id of Object.keys(rec.vp || {})) if (vp[id] === rec.vp[id] && line(cur, id) === line(rec, id)) delete vp[id];     // parties ; pas celles renommées pendant l'envoi
-        const next = { ...cur, vp, vd: Object.keys(vp).length > 0, vers: withMine(out ? out.vers : cur.vers, { vers: cur.vers, vp }) };
-        if (!rec.dirty || !out) return next;
+        const next = { ...cur, vp, vd: Object.keys(vp).length > 0, vers: withMine(out.vers, { vers: cur.vers, vp }) };
+        if (!rec.dirty) return next;
         const more = cur.at !== rec.at;                // on a continué d'écrire pendant l'envoi : la suite part de ce qui vient d'arriver
         return { ...next, have: out.rev, by: pens.me, dirty: more, ref: more ? rec.doc.content : null, went: null };
       });
@@ -701,10 +711,11 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
     if (mode !== 'account') return null;
     let timer;
     const late = new Promise(resolve => { timer = setTimeout(() => resolve(null), ms); });
+    const had = pens ? haveOf(ch) : null;
     try {
       const snap = await Promise.race([(pens && fs.getDocFromServer ? fs.getDocFromServer : fs.getDoc)(cloudDoc(ch)), late]);
       if (snap) readAt.set(ch, now());
-      if (snap && !snap.exists() && pens) return await vanished(ch);
+      if (snap && !snap.exists() && pens) return await vanished(ch, await had);
       if (!snap || !snap.exists()) return snap ? { kind: 'none', rec: await load(ch) } : null;
       return await serial(() => mergeNow(ch, snap.data()));
     } catch (e) {
@@ -713,13 +724,22 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
     } finally { clearTimeout(timer); }
   }
 
-  /** À plusieurs : ce texte n'est plus dans le groupe. Quelqu'un l'a effacé : il s'efface d'ici aussi, sauf s'il contient ce qui n'est pas encore parti. */
-  async function vanished(ch) {
-    const rec = await load(ch);
-    if (!rec || !rec.have || rec.dirty) return { kind: 'none', rec };
-    for (const v of await range('vers', `${uid}:${ch}:`)) await del('vers', v.k);
-    await del('docs', dk(ch));
-    return { kind: 'gone', rec: null };
+  /** Le numéro du texte du groupe que l'on a ici. */
+  const haveOf = ch => load(ch).then(rec => (rec && rec.have) || 0, () => -1);
+  /**
+   * À plusieurs : le groupe dit qu'il n'a pas ce texte. Quelqu'un l'a effacé : il s'efface d'ici aussi, sauf s'il contient ce qui n'est pas encore
+   * parti, ou des mots mis de côté que le groupe n'a pas. had : le numéro que l'on en avait quand la question est partie. S'il a changé, le texte
+   * est arrivé pendant qu'on attendait la réponse, qui est d'avant lui : l'effacer viderait l'écran.
+   */
+  async function vanished(ch, had) {
+    const vers = await range('vers', `${uid}:${ch}:`);
+    let gone = false;
+    const rec = await change(ch, old => {
+      gone = !!old && !!old.have && old.have === had && !old.dirty && !(old.vers || []).some(v => v.k === 'other' && (old.vp || {})[v.id]);
+      return gone ? NONE : null;
+    });
+    if (gone) for (const v of vers) await del('vers', v.k);
+    return gone ? { kind: 'gone', rec: null } : { kind: 'none', rec };
   }
 
   /** Suit le chapitre ouvert : ce qu'un autre appareil envoie arrive ici (cb reçoit { kind, rec }). */
@@ -731,7 +751,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
     const off = fs.onSnapshot(cloudDoc(ch), { includeMetadataChanges: false }, snap => {
       if (!alive || snap.metadata.hasPendingWrites) return;
       if (!snap.exists()) {
-        if (pens && !snap.metadata.fromCache) vanished(ch).then(r => { if (alive && r.kind === 'gone') cb(r); }).catch(e => console.warn('Textes : effacé du groupe', e));
+        if (pens && !snap.metadata.fromCache) haveOf(ch).then(had => vanished(ch, had)).then(r => { if (alive && r.kind === 'gone') cb(r); }).catch(e => console.warn('Textes : effacé du groupe', e));
         return;
       }
       merge(ch, snap.data()).catch(e => console.warn('Textes : mise à jour depuis le compte', e));
@@ -748,6 +768,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
    */
   async function sync(between = null, send = rec => push(rec.ch)) {
     if (mode !== 'account') return 0;
+    const had = pens ? new Map([...(await all())].map(([ch, r]) => [ch, r.have || 0])) : null;
     const snap = await (pens && fs.getDocsFromServer ? fs.getDocsFromServer : fs.getDocs)(cloudAll());
     let n = 0;
     for (const d of snap.docs) {
@@ -755,7 +776,7 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
       const r = await merge(d.id, d.data());
       if (r.kind !== 'none') n++;
     }
-    if (pens) { const there = new Set(snap.docs.map(d => d.id)); for (const ch of (await all()).keys()) if (!there.has(ch) && (await vanished(ch)).kind === 'gone') n++; }
+    if (pens) { const there = new Set(snap.docs.map(d => d.id)); for (const [ch, was] of had) if (!there.has(ch) && (await vanished(ch, was)).kind === 'gone') n++; }
     if (between) await between();
     // Tous les envois partent d'un coup : si le réseau tombe au milieu, ils sont déjà dans la file de Firestore
     const sent = [];

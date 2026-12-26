@@ -1240,7 +1240,7 @@ export function readDraft(raw) {
   return {
     step: [1, 2, 3].includes(raw.step) ? raw.step : 1, title: str(raw.title, 200), type: str(raw.type, 12), deadline: isDayKey(raw.deadline) ? raw.deadline : '',
     hand: raw.hand === true, margin: Number.isFinite(raw.margin) ? Math.max(0, Math.min(180, Math.round(raw.margin))) : null, me: known(raw.me) ? raw.me : '', name: str(raw.name, 30), others: str(raw.others, 400),
-    m, rows, t: cleanTable(raw.t, cleanTask, MAX_JOBS, okId), from: str(raw.from, 24), at: str(raw.at, 30),
+    m, rows, t: cleanTable(raw.t, cleanTask, MAX_JOBS, okId), from: str(raw.from, 24), at: str(raw.at, 30), link: pageLink(raw.link),
     who: Object.fromEntries(Object.entries(isObj(raw.who) ? raw.who : {}).filter(([id, l]) => okId(id) && Array.isArray(l)).map(([id, l]) => [id, l.filter(known)])),
   };
 }

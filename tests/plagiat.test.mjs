@@ -116,6 +116,16 @@ for (const [share, least] of [[0.1, 0.6], [0.2, 0.25]]) {
   assert.match(said[0].why, /^\d+ de ces \d+ mots sont aussi dans « Les foires du plateau »/);
   assert.ok(said[0].found >= 150 * least && said[0].marks.every(([i]) => i === 1), `${said[0].found} mots, ${JSON.stringify(said[0].marks)} ${passage(said[0], b).slice(0, 200)} …`);
 }
+// Trois mots sur dix changés, deux cents mots : il ne reste que des bribes, et la seconde lecture les rassemble (sans elle, quinze sur vingt)
+{
+  const mine = dice(90);
+  let found = 0;
+  for (let k = 0; k < 20; k++) {
+    const doc = hal(1, 'Un document', 'A. Exemple', 2000, invent(mine, 900));
+    found += (await run(blocks(invent(mine, 90), retouch(pickFrom(doc.text, 300, 200), 0.3, mine), invent(mine, 90)), network({ hal: [doc] }), P.nothingYet(), { services: ['HAL'] })).said.length > 0 ? 1 : 0;
+  }
+  assert.ok(found >= 18, `${found} sur 20`);
+}
 // De 80 à 300 mots, dans dix puis soixante-dix pages
 for (const pages of [10, 70]) {
   const books = Array.from({ length: 6 }, (_, k) => hal(10 + k, `Document ${k}`, 'A. Exemple', 2001 + k, invent(rnd, 1200)));
@@ -167,7 +177,7 @@ for (const pages of [10, 70]) {
   assert.ok(net.sent.length <= 60, `${net.sent.length} recherches`);
   assert.ok(net.sent.every(x => x.url.startsWith('https://api.openalex.org/works?') && x.o.method === 'GET' && x.o.credentials === 'omit'));
   // Retouché, il ne dit que ce dont il est sûr
-  const mine = dice(78);
+  const mine = dice(79);
   const near = await run(blocks(invent(mine, 100), retouch(pickFrom(ONE, 300, 210), 0.12, mine), invent(mine, 100)), network({ alex }), P.nothingYet(), { services: ['OpenAlex'] });
   assert.equal(near.said.length, 1);
   assert.match(near.said[0].why, /^\d+ de ces \d+ mots sont aussi dans « Un article d'ailleurs », B\. Exemple, 2018 \(OpenAlex\)\.$/);
@@ -196,9 +206,19 @@ for (const pages of [10, 70]) {
   const page = blocks(invent(mine, 90), STOCK, invent(mine, 90));
   const wiki = n => Array.from({ length: n }, (_, k) => ({ title: `Article ${k}`, text: `${invent(mine, 90)} ${STOCK} ${invent(mine, 60)}` }));
   const alex = n => Array.from({ length: n }, (_, k) => ({ id: `W${k + 1}`, title: `Thèse ${k}`, by: 'D. Exemple', year: 2001 + k, text: `${invent(mine, 90)} ${STOCK} ${invent(mine, 60)}`, url: `https://doi.org/10.1/${k}` }));
-  for (const [service, docs, count] of [['Wikipédia', { wiki: wiki(4) }, 0], ['Wikipédia', { wiki: wiki(1) }, 1], ['OpenAlex', { alex: alex(6) }, 0], ['OpenAlex', { alex: alex(1) }, 1]]) {
+  const thesis = n => Array.from({ length: n }, (_, k) => hal(300 + k, `Mémoire ${k}`, 'E. Exemple', 2001 + k, `${invent(mine, 90)} ${STOCK} ${invent(mine, 60)}`));
+  for (const [service, docs, count] of [['HAL', { hal: thesis(6) }, 0], ['HAL', { hal: thesis(1) }, 1], ['Wikipédia', { wiki: wiki(4) }, 0], ['Wikipédia', { wiki: wiki(1) }, 1], ['OpenAlex', { alex: alex(6) }, 0], ['OpenAlex', { alex: alex(1) }, 1]]) {
     assert.equal((await run(page, network(docs), P.nothingYet(), { services: [service] })).said.length, count, `${service}, ${Object.values(docs)[0].length} document(s)`);
   }
+  // L'article d'une loi, puis des noms d'institutions, dans plusieurs rapports : ces noms ne font pas nombre
+  const RULE = pickFrom(OLD, 600, 46);
+  const reports = Array.from({ length: 6 }, (_, k) => hal(500 + k, `Rapport ${k}`, 'G. Exemple', 2001 + k, `${invent(mine, 90)} ${RULE} Le ${NAME}. ${invent(mine, 60)}`));
+  assert.deepEqual((await run(blocks(invent(mine, 90), RULE, `Le ${NAME} travaillent ensemble. ${invent(mine, 60)}`), network({ hal: reports }), P.nothingYet(), { services: ['HAL'] })).said.map(r => r.why), []);
+  // Ses expressions courent partout, une à une ; mais un seul document les a toutes, et le reste avec : c'en est un
+  const book = read(page);
+  const bits = book.pieces.flatMap(x => x.probes).filter(q => book.words[q.k].i === 1).flatMap((q, k) => Array.from({ length: 5 }, (_, j) => hal(400 + 10 * k + j, 'Des bribes', 'F. Exemple', 1980, `${invent(mine, 40)} ${q.text}. ${invent(mine, 40)}`)));
+  assert.ok(bits.length >= 10);
+  assert.deepEqual((await run(page, network({ hal: [...bits, ...thesis(1)] }), P.nothingYet(), { services: ['HAL'] })).said.map(r => r.url), ['https://theses.hal.science/tel-300']);
 }
 
 // ── Ce qui est déjà cherché, et n'a pas changé, ne l'est pas deux fois ──

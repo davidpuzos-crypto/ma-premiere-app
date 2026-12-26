@@ -10,6 +10,7 @@ import { isGroupId } from '../partage.js';
 import { WORK_TYPES, wordsFor, teamWords } from '../work.js';
 import { typo } from '../humour.js';
 import { createEquipe } from '../equipe.js';
+import { loneLink } from '../links.js';
 const { addDays, diffDays, partsOn, partNow, notePart, fitParts, looseOn } = Core;
 
 const T = '2026-12-28';                      // un lundi
@@ -653,12 +654,12 @@ const node = () => {
 };
 globalThis.document = { getElementById: id => win.nodes[id] || (win.nodes[id] = node()), activeElement: null, baseURI: 'https://exemple.fr/' };
 const team = createEquipe({ commun: { free: async () => true, create: async shared => { win.sent = clone(shared); return { id: 'g', code: 'K7MP4XQT' }; } }, partage: { arrival: async () => 'g', tell: async () => {} }, today: () => win.today, words: wordsFor, current: () => 'g', stateOf: () => win.s, doc: () => null, room: () => true, wrote: () => win.wrote, copy: async s => s, store: async () => 'copie', forget() {}, settle() {},
-  account: () => 'moi', firstName: () => '', type: () => 'rapport', mine: id => (win.own && (!id || id === win.own.id) ? win.own : null), texts: async (...x) => { win.asked = x.slice(1); return win.kept || null; }, give: async (...x) => { win.given = x; }, newId: () => `n${++win.n}`, get: () => null, set() {}, open: async () => {},
+  account: () => 'moi', firstName: () => '', type: () => 'rapport', mine: id => (win.own && (!id || id === win.own.id) ? win.own : null), texts: async (...x) => { win.asked = x.slice(1); return win.kept || null; }, give: async (...x) => { win.given = x; }, newId: () => `n${++win.n}`, isText: t => t.length > 200, linkHost: () => 'Google Docs', linkDoc: link => { win.linked = link; }, readPlan: t => t.split('\n').filter(Boolean).map(title => ({ id: `r${++win.n}`, title, targetPages: 0, writtenPages: 0, subsections: [] })), get: () => null, set() {}, open: async () => {},
   change(fn, said = '') { fn(win.s); if (said) win.said.push(flat(said)); }, remind: () => ({ url: 'https://exemple.fr' }),
   ui: { esc: t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;'), fmt1: n => String(tenth(n)).replace('.', ','), typo, icon: () => '', toast: t => win.said.push(flat(t)),
     openModal: id => win.nodes[id].classList.remove('hidden'), closeModal: id => { win.nodes[id].classList.add('hidden'); win.nodes[id].on['modal-close'](); } } });
 const isOpen = () => !win.nodes.eqModal.classList.contains('hidden');
-const touch = (eq, v = '') => win.nodes.eqModal.on.click({ target: { closest: () => ({ dataset: { eq, v }, classList: node().classList }) } });
+const touch = (eq, v = '') => win.nodes.eqModal.on.click({ target: { closest: () => ({ dataset: { eq, v }, classList: node().classList, closest: () => null }) } });
 /** Tout ce qui se lit dans la fenêtre, morceau par morceau : le titre, puis le reste. */
 const read = () => [win.nodes.eqTitle.textContent, ...win.nodes.eqBody.innerHTML.split(/<[^>]*>/)].map(t => flat(t.replace(/&lt;/g, '<').replace(/&amp;/g, '&')).trim()).filter(Boolean);
 {
@@ -718,6 +719,28 @@ const read = () => [win.nodes.eqTitle.textContent, ...win.nodes.eqBody.innerHTML
     assert.deepEqual(await from(kept), [', des pages et des textes', [['Contexte', 3], ['Bilan', 1]], true, [['a', 'b'], true], ['g', 'Léa', kept]]);
     Object.assign(win, { own: null, kept: null });
   }
+  // Le lien du document, collé avec le plan : ce n'est pas une partie. Il attend la fin, et se lit une fois l'invitation fermée
+  {
+    const link = 'https://docs.google.com/document/d/abc/edit', note = () => read().join(' ').includes('Votre document ( Google Docs ) se reliera une fois le groupe créé.');
+    const paste = async text => { touch('paste'); win.nodes.eqPlan.value = text; return next(); };
+    Object.assign(win, { s: null, linked: '', sent: null });
+    team.create(); touch('reset'); type('eqMe', 'Léa'); type('eqWith', 'Hugo');
+    await next();
+    assert.ok(!note());
+    await paste(`${link}\nContexte\nBilan`);
+    assert.deepEqual([note(), read()[0]], [true, 'Votre plan, même provisoire']);
+    touch('unlink');
+    assert.ok(!note(), 'on peut y renoncer');
+    await paste(link);
+    assert.ok(note(), 'un lien seul ne change pas le plan');
+    assert.ok((await paste('mot '.repeat(80))).includes('Collez votre plan'), 'tout le texte n\'est pas un plan : on reste là');
+    assert.match(flat(win.nodes.eqErr.textContent), /^C'est tout le texte\. Collez seulement les titres/);
+    touch('cancel');
+    await next(); await next();
+    assert.deepEqual([Object.values(win.sent.p).map(x => x.title), win.sent.link || '', win.linked, read().some(t => /le Journal lira votre document/.test(t))], [['Contexte', 'Bilan'], '', '', true]);
+    touch('close'); await new Promise(ok => setTimeout(ok, 5));
+    assert.equal(win.linked, link);
+  }
   // Se répartir, quand il n'y a rien à se répartir ; et quand quelqu'un retire à cet instant la partie qu'on allait confier
   const jobs = { t1: { n: 'Bibliographie', o: 1 } }, all = clone(s);
   all.chapters.forEach(c => G.mark(all, c.id, 'sent', T));
@@ -763,7 +786,7 @@ const fromApp = (around, ...names) => {
 // ── La longueur : on tape le nombre que l'écran montre, et on l'y retrouve. Une partie dite écrite y compte ses pages, et ne bouge plus ──
 {
   const state = screen([]), said = [], field = { value: '', select() {} };
-  const app = fromApp({ ...Core, Groupe: G, Plan, state, tenth, typo, totalPages: () => Plan.totalOf(state.chapters), _totalFor: '', _totalWas: {}, document: { getElementById: id => (id === 'totalInput' ? field : { value: 'pages' }), querySelector: () => null }, unitPages: n => Math.round(n),
+  const app = fromApp({ ...Core, Groupe: G, Plan, loneLink, state, tenth, typo, totalPages: () => Plan.totalOf(state.chapters), _totalFor: '', _totalWas: {}, document: { getElementById: id => (id === 'totalInput' ? field : { value: 'pages' }), querySelector: () => null }, unitPages: n => Math.round(n),
     uid: () => 'neuf', planMoved() {}, planGrew: t => said.push(t), _addOpen: new Set(), removePart: id => { state.chapters = state.chapters.filter(c => c.id !== id); }, plural: (n, one, many) => (Math.abs(n) >= 2 ? many : one),
     requireReady: () => true, unitOptions: () => '', setText() {}, totalSays() {}, openModal() {}, closeModal() {}, snapshotState() {}, saveNow() {}, render() {}, toast: t => said.push(flat(t)), NF0: new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }) },
     'totalIn', 'toPlan', 'leastIn', 'totals', 'chapterStats', 'findCh', 'leafSections', 'leavesOf', 'trunc', 'fmtInt', 'pageWord', 'askTotal', 'saveTotal', 'aimTotal', 'stretch', 'rescaleTargets', 'avgTarget', 'addSsInline', 'holdTotal', 'docxDrop');

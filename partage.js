@@ -311,7 +311,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     s.whole = false;
     s.due = [];
     s.from = 0;
-    if (list.length) commun.sendOwn(s.id, list).catch(e => { if (e.why !== 'offline') console.error('Groupe, partie privée :', e); });
+    if (list.length) commun.sendOwn(s.id, list).catch(e => { if (e.why !== 'offline' && e.why !== 'gone') console.error('Groupe, partie privée :', e); });       // gone : je viens de quitter le groupe
   }
   /** La page passe à l'arrière-plan, ou se ferme : ce que j'ai fait n'attend plus, et le lien montre le plan de maintenant. */
   const away = () => { for (const s of all.values()) { if (s.from) keepMine(s); if (s.timer) sayOut(s); } };
