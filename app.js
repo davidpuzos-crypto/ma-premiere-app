@@ -2758,7 +2758,8 @@ function addJob() {
   const n = input.value.replace(/\s+/g, ' ').trim();
   if (!requireReady() || !state.group || !n) { input.focus(); return; }
   const { t } = state.group;
-  t[uid()] = { n: n.slice(0, 120), o: Math.max(0, ...Object.values(t).map(x => Number(x.o) || 0)) + 1 };
+  if (Object.keys(t).length >= Groupe.MAX_JOBS) { toast(`Un groupe garde ${Groupe.MAX_JOBS} tâches au plus. Retirez-en une pour ajouter celle-ci.`, 'warn', { key: 'eq' }); return; }
+  t[uid()] = { n: n.slice(0, Groupe.JOB_SIGNS).trim(), o: Math.max(0, ...Object.values(t).map(x => Number(x.o) || 0)) + 1 };
   input.value = '';
   saveNow();
   updateDashboard();

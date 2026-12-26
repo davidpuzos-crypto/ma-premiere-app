@@ -222,10 +222,12 @@ function cleanTable(raw, clean, max, ok = k => k.length <= 128) {
   return out;
 }
 
+/** Une tâche tient en 80 signes (le champ du tableau de bord aussi, index.html), et un groupe en garde quarante. */
+export const JOB_SIGNS = 80, MAX_JOBS = 40;
 function cleanTask(x) {
-  if (!isObj(x) || !str(x.n, 80).trim()) return null;
+  if (!isObj(x) || !str(x.n, JOB_SIGNS).trim()) return null;
   const who = cleanSet(x.who, okPlace, MAX_MEMBERS);
-  return { n: str(x.n, 80).trim(), o: Number.isFinite(x.o) ? x.o : 1e6, ...(some(who) ? { who } : {}), ...(isDayKey(x.d) ? { d: x.d } : {}), ...(isDayKey(x.ok) ? { ok: x.ok } : {}) };
+  return { n: str(x.n, JOB_SIGNS).trim(), o: Number.isFinite(x.o) ? x.o : 1e6, ...(some(who) ? { who } : {}), ...(isDayKey(x.d) ? { d: x.d } : {}), ...(isDayKey(x.ok) ? { ok: x.ok } : {}) };
 }
 
 /** Une personne : son prénom, et quand elle a été ajoutée. */
@@ -266,7 +268,7 @@ export function cleanShared(raw) {
   const r = isObj(raw) ? raw : {};
   const m = cleanTable(r.m, cleanPerson, 40, okPlace);
   const { p, short } = cleanParts(r.p);
-  const t = cleanTable(r.t, cleanTask, 40, okId);
+  const t = cleanTable(r.t, cleanTask, MAX_JOBS, okId);
   // Un prénom retiré n'est plus à côté de rien
   for (const x of [...Object.values(p), ...Object.values(t)]) {
     if (!x.who) continue;
@@ -1147,7 +1149,7 @@ export function readDraft(raw) {
   return {
     step: [1, 2, 3].includes(raw.step) ? raw.step : 1, title: str(raw.title, 200), type: str(raw.type, 12), deadline: isDayKey(raw.deadline) ? raw.deadline : '',
     hand: raw.hand === true, margin: Number.isFinite(raw.margin) ? Math.max(0, Math.min(180, Math.round(raw.margin))) : null, me: known(raw.me) ? raw.me : '', name: str(raw.name, 30), others: str(raw.others, 400),
-    m, rows, t: cleanTable(raw.t, cleanTask, 40, okId), from: str(raw.from, 24), at: str(raw.at, 30),
+    m, rows, t: cleanTable(raw.t, cleanTask, MAX_JOBS, okId), from: str(raw.from, 24), at: str(raw.at, 30),
     who: Object.fromEntries(Object.entries(isObj(raw.who) ? raw.who : {}).filter(([id, l]) => okId(id) && Array.isArray(l)).map(([id, l]) => [id, l.filter(known)])),
   };
 }
@@ -1208,7 +1210,7 @@ export function inviteOf(shared, team, me, today) {
 const cleanRow = x => (isObj(x) && typeof x.t === 'string' && x.t.trim() ? { id: typeof x.i === 'string' && okId(x.i) ? x.i : '', title: x.t.slice(0, 200), sub: x.u === 1, pages: Math.max(0, Math.min(9999, tenth(x.n))),
   who: (Array.isArray(x.w) ? x.w : []).filter(u => typeof u === 'string').map(u => u.slice(0, 30)).slice(0, MAX_MEMBERS), due: isDayKey(x.d) ? x.d : '', done: x.k === 1, read: x.r === 1 } : null);
 const cleanRows = l => (Array.isArray(l) ? l : []).slice(0, MAX_ROWS).map(cleanRow).filter(Boolean);
-const cleanJobs = l => cleanRows((Array.isArray(l) ? l : []).slice(0, 40).map(x => (isObj(x) ? { ...x, t: x.n, n: 0 } : null)));
+const cleanJobs = l => cleanRows((Array.isArray(l) ? l : []).slice(0, MAX_JOBS).map(x => (isObj(x) ? { ...x, t: x.n, n: 0 } : null)));
 /** L'invitation reçue, remise d'aplomb ; null si ce n'en est pas une. */
 export function readInvite(raw) {
   if (!isObj(raw) || typeof raw.g !== 'string' || !/^[A-Za-z0-9]{6,40}$/.test(raw.g)) return null;

@@ -702,6 +702,21 @@ const fromApp = (around, ...names) => {
   assert.equal(flat(app.daySaid(k, was)), 'Hier passe de 2 à 1 page', '« 2 pages notées ce jour-là », et l\'on en retire une');
 }
 
+// ── Une tâche, de la ligne où on la tape au document commun : elle y entre en entier, et n'en fait disparaître aucune autre ──
+{
+  const room = Number(/id="addJobInput" maxlength="(\d+)"/.exec(readFileSync(new URL('../index.html', import.meta.url), 'utf8'))[1]);
+  const state = screen([]), said = [], input = { value: '', focus() {} };
+  let n = 100;
+  const { addJob } = fromApp({ Groupe: G, state, uid: () => `t${++n}`, document: { getElementById: () => input }, requireReady: () => true, saveNow() {}, updateDashboard() {}, toast: t => said.push(flat(t)) }, 'addJob');
+  const typed = 'Relire la bibliographie, vérifier chaque adresse, les dates de consultation, les titres en italique et les deux annexes'.slice(0, room);
+  input.value = `  ${typed}`; addJob();
+  const kept = () => Object.values(G.toShared(state, 'lea', null, T).t).map(x => x.n);
+  assert.deepEqual([kept(), input.value], [[typed.trim()], '']);
+  for (let i = 2; i <= 42; i++) { input.value = `Tâche ${i}`; addJob(); }
+  assert.deepEqual([kept().length, kept()[0], kept()[39], input.value], [40, typed.trim(), 'Tâche 40', 'Tâche 42']);
+  assert.deepEqual(said, Array(2).fill('Un groupe garde 40 tâches au plus. Retirez-en une pour ajouter celle-ci.'));
+}
+
 // ── L'application relit un écrit de groupe avant de le montrer (normalizeState) : ce qu'elle oublierait s'effacerait pour tout le monde au
 //    premier enregistrement ──
 {
