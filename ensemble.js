@@ -117,8 +117,11 @@ export function createEnsemble(ctx) {
     id: p.id, base: baseOf(p.id), start: p.room.start, end: p.room.end, len: p.room.len, mine: inside(p), said: p.replies, of: p.room.of ? atWhose(p.room.of) : '',
     here: lines => around(p, lines), wrote: [...new Set([p.uid, ...p.here, ...p.went])].filter(u => u === ctx.me() || !ctx.isMuted(u)),
   });
-  /** Les salons où l'on peut entrer maintenant, les plus récents d'abord. */
-  const live = () => rooms.filter(p => !ended(p) && !ctx.isMuted(p.uid) && (around(p).length > 0 || inside(p)));
+  /**
+   * Les salons où l'on peut entrer maintenant, les plus récents d'abord. Qui ne fait plus signe écrit peut-être dans son
+   * logiciel, par-dessus le Journal : on ne dit plus son nom, mais la salle reste ouverte tant que tout le monde n'est pas parti.
+   */
+  const live = () => rooms.filter(p => !ended(p) && !ctx.isMuted(p.uid) && (around(p, null).length > 0 || inside(p)));
   /** Ma réaction, telle qu'elle vient d'être enregistrée. */
   function mark(p, code) {
     const id = ctx.me();
@@ -211,7 +214,7 @@ export function createEnsemble(ctx) {
       if (ctx.me() !== mine) return;
       if (!p) { await called(id, r); return; }
       crews.set(id, { p, at: Date.now() });
-      await ctx.need(present(p));
+      await ctx.need(others(present(p)).slice(0, 2));
       ctx.line();
     } catch (e) { warn(e); }
   }
@@ -291,7 +294,7 @@ export function createEnsemble(ctx) {
       await setClock();
       if (!sure) {
         await ask(true);
-        const on = live().find(x => x.room.end - now() > WORTH && others(around(x)).length);
+        const on = live().find(x => x.room.end - now() > WORTH && others(around(x, null)).length);
         if (on) { instead = on.id; len = minutes; if (!visible('hallModal')) hall(); return; }
       }
       const p = await social.publish({ text: callText(minutes), tag: 'seance', profile: ctx.profile() });
@@ -581,10 +584,10 @@ export function createEnsemble(ctx) {
   const others = uids => uids.filter(u => u !== ctx.me() && !ctx.isMuted(u));
   /** Les personnes avec qui j'ai écrit dans ce salon. */
   const company = p => others([...new Set([p.uid, ...p.here, ...p.went])]);
-  /** « Marge Patiente », « Marge Patiente et Note de Bas », « Marge Patiente et 3 autres ». */
+  /** « Marge Patiente », « Marge Patiente et Note de Bas », « Marge Patiente et 3 autres ». On ne demande que les noms qui s'écrivent. */
   function names(uids) {
+    ctx.need(uids.slice(0, 2));
     const known = uids.map(u => ctx.who(u)).filter(Boolean);
-    if (known.length < Math.min(2, uids.length)) ctx.need(uids);
     if (!known.length) return uids.length > 1 ? `${uids.length} membres` : 'un membre';
     if (uids.length === 1) return known[0];
     if (uids.length === 2 && known.length === 2) return `${known[0]} et ${known[1]}`;
@@ -593,7 +596,7 @@ export function createEnsemble(ctx) {
   }
   /** « Camille et Nour écrivent », « 3 personnes y viennent » : le verbe suit. */
   const verb = (uids, one, many) => (uids.length > 1 ? many : one);
-  const faces = (uids, max = 4) => `<span class="sl-faces" aria-hidden="true">${uids.slice(0, max).map(u => ctx.face(u, ctx.who(u) || '·', ' avatar-sm')).join('')}</span>`;
+  const faces = (uids, max = 4) => (!uids.length ? '' : `<span class="sl-faces" aria-hidden="true">${uids.slice(0, max).map(u => ctx.face(u, ctx.who(u) || '·', ' avatar-sm')).join('')}</span>`);
   const act = (name, id, text, cls, ic = '') => `<button type="button" class="${cls}" data-sl="${name}"${id ? ` data-v="${esc(id)}"` : ''}${busy ? ' disabled' : ''}>${ic ? icon(ic, 'ic-sm') : ''}${esc(text)}</button>`;
 
   /* ---------- Une fois dedans : salle.js ---------- */
@@ -605,7 +608,7 @@ export function createEnsemble(ctx) {
     mine: () => { const r = clock.room(), p = r && listed(r.id); return p && p.room && !ended(p) ? roomOf(p) : null; },
     name: () => (ctx.profile() || {}).name || '', quiet: () => social.state().quiet,
     next(fin) {
-      const n = whatNext({ met: fin.met, open: live().filter(p => p.id !== fin.id), rdvs: rdvs || [], me: ctx.me(), now: now() });
+      const n = whatNext({ met: fin.met, open: live().filter(p => p.id !== fin.id && others(around(p)).length), rdvs: rdvs || [], me: ctx.me(), now: now() });
       if (n.what === 'join') { const who = others(around(n.p)); return { say: `${cap(names(who))} ${verb(who, 'continue', 'continuent')} ${mins(n.p.room.end - now())}.`, act: act('enter', n.p.id, 'Rejoindre', 'btn btn-primary', 'play') }; }
       if (n.what === 'come') return { say: `${cap(sayStart(n.start))}, on recommence ?`, act: act('come', n.p.id, 'Je viens', 'btn btn-primary') };
       if (n.what === 'plan') return { say: 'Demain à la même heure ?', act: act('replan', '', 'Le proposer', 'btn btn-primary') };
@@ -638,10 +641,11 @@ export function createEnsemble(ctx) {
   /** « Camille et Nour écrivent, encore 40 min. », en deux morceaux : qui, puis quoi. */
   function sayLive(p) {
     const there = others(around(p));
-    if (phaseOf(p).phase === 'wait') return [there.length ? cap(names(there)) : 'Votre salon', `${there.length ? `${verb(there, 'est là', 'sont là')}, on` : ''} commence à ${hour(p.room.start)}.`.trim()];
+    const room = p.uid === ctx.me() ? 'Votre salon' : 'Un salon';          // quand il n'y a personne à nommer
+    if (phaseOf(p).phase === 'wait') return [there.length ? cap(names(there)) : room, `${there.length ? `${verb(there, 'est là', 'sont là')}, on` : ''} commence à ${hour(p.room.start)}.`.trim()];
     const left = `encore ${mins(p.room.end - now())}.`;
     if (inside(p)) return ['Vous écrivez', `${there.length ? `avec ${names(there)}, ` : ''}${left}`];
-    return there.length ? [cap(names(there)), `${verb(there, 'écrit', 'écrivent')}, ${left}`] : ['Votre salon', `est ouvert, ${left}`];
+    return there.length ? [cap(names(there)), `${verb(there, 'écrit', 'écrivent')}, ${left}`] : [room, `est ouvert, ${left}`];
   }
   function nowHTML(list, main) {
     return `<section class="hl-now"><h3 class="hl-t">En ce moment</h3><ul class="sl-list">${list.map(p => {
@@ -706,7 +710,7 @@ export function createEnsemble(ctx) {
     const p = instead ? live().find(x => x.id === instead) : null;
     if (p) {
       const [who, what] = sayLive(p);
-      return `<section class="hl-open"><h3 class="hl-t">Écrire maintenant</h3><p class="hl-p">Il y a déjà un salon ouvert. ${esc(`${who} ${what}`)}</p>
+      return `<section class="hl-open"><h3 class="hl-t">Écrire maintenant</h3><p class="hl-p">Il y a déjà un salon ouvert${others(around(p)).length ? `. ${esc(`${who} ${what}`)}` : `, encore ${mins(p.room.end - now())}.`}</p>
         <div class="hl-two">${act('own', '', 'Ouvrir le mien', 'btn btn-neutral')}${act('enter', p.id, 'Rejoindre', 'btn btn-primary', 'play')}</div></section>`;
     }
     return `<section class="hl-open"><h3 class="hl-t">Écrire maintenant</h3>${lengths(length(), 'len')}
@@ -883,10 +887,11 @@ export function createEnsemble(ctx) {
     return { key: `${r.id}/${r.start}`, name: r.start > now() ? `On écrit ensemble dans ${mins(r.start - now())}` : 'On écrit ensemble', text: isMine(r.id, r.r) && who ? `avec ${who}` : atWhose(r.name, isMine(r.id, r.r)), icon: 'users',
       ...(r.state === 'far' ? { go: () => ctx.talk.open(r.id) } : { go, act: { label: 'Rejoindre', go } }) };
   }
-  /** Un salon que quelqu'un d'autre a ouvert : tout le monde peut y venir. */
+  /** Un salon que quelqu'un d'autre a ouvert, de préférence un où l'on sait qui écrit : tout le monde peut y venir. */
   function lineOpen() {
     if (!ctx.isOpen() || clock.room() || ctx.shut(NEWS)) return null;
-    const p = live().find(x => x.uid !== ctx.me() && others(around(x)).length);
+    const open = live().filter(x => x.uid !== ctx.me() && others(around(x, null)).length);
+    const p = open.find(x => others(around(x)).length) || open[0];
     if (!p) return null;
     salle.look(roomOf(p));
     const [name, text] = sayLive(p);
@@ -1048,7 +1053,7 @@ export function createEnsemble(ctx) {
     /** Un nom que l'on cherchait est arrivé. */
     named: () => { salle.named(); if (cams) cams.named(); changed(); },
     /** Le fil n'a pas à montrer deux fois un salon en cours, ni un salon où il ne s'est rien passé. */
-    hides: p => !!p.room && (live().some(x => x.id === p.id) || forgotten(p, now()) || (p.room.type === 'now' && !ended(p) && !inside(p) && !around(p).length && !p.replies)),
+    hides: p => !!p.room && (live().some(x => x.id === p.id) || forgotten(p, now()) || (p.room.type === 'now' && !ended(p) && !inside(p) && !around(p, null).length && !p.replies)),
     showing,
     start() {
       clearInterval(slow); slow = setInterval(minute, 20000); ask(true); remind();

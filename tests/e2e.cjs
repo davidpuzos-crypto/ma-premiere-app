@@ -11976,6 +11976,11 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await wait('09:05');
     await tick(21000);
     await lineIs(/^Encre Sèche écrit, encore 4\d min\. Rejoindre$/);
+    // Et plus personne n'est nommé, mais on peut toujours entrer : on écrit peut-être dans son logiciel, le Journal derrière
+    await page.evaluate(x => window.__fbStore.remoteAll(x), slHere(sid, 'a3', born));
+    await wait('12:05');
+    await tick(21000);
+    await lineIs(/^Un salon est ouvert, encore 3\d min\. Rejoindre$/);
     // Il s'efface : le rendez-vous revient
     await page.evaluate(k => window.__fbStore.remoteAll({ [k]: null }), room);
     await wait('04:05');
