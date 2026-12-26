@@ -204,6 +204,7 @@ export function createWriter(host) {
   let idleT = 0;
   let libT = 0;
   let ground = null;          // le texte ouvert tel que cet appareil l'a (P.cleanDoc) : ce que l'écran a de plus vient d'être tapé
+  let missed = '';            // ce qui est arrivé pendant qu'on demandait la place : sa sorte (heard)
   let spare = null;           // { id, doc, w } ce que je tapais quand quelqu'un d'autre a pris la place d'un texte encore sans fiche ici : il entre dans les versions à l'arrivée du sien
   let parting = Promise.resolve();   // les textes écrits sans réseau partent l'un après l'autre (deliver)
   const waiting = new Set();  // ceux qui attendent que quelqu'un d'autre ait fini
@@ -1344,6 +1345,13 @@ export function createWriter(host) {
     return queue(async () => { await saveLocal(); await track(); if (span) { host.time(span.a, span.b); } });
   }
 
+  /** On s'en va (autre projet, déconnexion, le groupe écrit ailleurs) : ce qui est tapé s'enregistre, la place se rend. ms : attendre aussi, au plus, que tout soit arrivé. */
+  function closing(ms = 0) {
+    const safe = flush();
+    giveBack();
+    return ms ? safe.then(() => sent(ms)) : safe;
+  }
+
   const daysAgo = t => Math.round((new Date().setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 86400000);
   const dateText = (t, opts) => new Date(t).toLocaleDateString('fr-FR', { ...opts, ...(new Date(t).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
   /** « à 14 h 32 », « hier à 18 h 04 », « le 12 déc. à 9 h 15 » */
@@ -1472,7 +1480,8 @@ export function createWriter(host) {
       return;
     }
     const pagesTxt = m.empty ? '0 page' : `${fmt1(m.pages)} page${m.pages >= 1.95 ? 's' : ''}`;
-    $('wrChapN').innerHTML = `${plural(m.words, 'mot')}<span class="wr-chap-p"> · ${esc(pagesTxt)}</span>`;      // en plein écran, sous le titre
+    const h = locked === 'pen' && pens.holder(cur.id);                    // le bandeau défile avec le texte, pas cette ligne
+    $('wrChapN').innerHTML = h ? `${esc(crew.name(h.place))} écrit<span class="wr-chap-p"> · ${esc(pagesTxt)}</span>` : `${plural(m.words, 'mot')}<span class="wr-chap-p"> · ${esc(pagesTxt)}</span>`;      // en plein écran, sous le titre
     $('wrCount').innerHTML = `${wordsTxt(m.words)} · <strong>${pagesTxt}</strong><span class="wr-chars"> · ${fmtInt(m.chars)} signes${m.total > 1 ? ` · page ${cursorPage()} sur ${m.total}` : ''}</span>`;
   }
 
@@ -1614,12 +1623,18 @@ export function createWriter(host) {
     if (grip !== 'off') grip = 'ask';
     const one = { id: cur.id, run: null };
     claiming = one;
-    one.run = take(one.id).catch(e => { console.warn('Écrire : la place', e); if (cur && cur.id === one.id && grip === 'ask') grip = 'off'; }).finally(() => { if (claiming === one) claiming = null; });
+    one.run = take(one.id).catch(e => { console.warn('Écrire : la place', e); if (cur && cur.id === one.id && grip === 'ask') grip = 'off'; }).finally(() => {
+      if (claiming === one) claiming = null;
+      // Un texte arrivé pendant la demande (heard s'est tu) se montre maintenant
+      const kind = missed;
+      missed = '';
+      if (kind) texts.load(one.id).then(rec => { if (cur && cur.id === one.id) heard({ kind, rec }); });
+    });
     return one.run;
   }
   async function take(id) {
     const here = () => !ac.signal.aborted && !!view && !!cur && cur.id === id;
-    const got = await pens.take(id);
+    const got = host.online() ? await pens.take(id) : 'offline';           // sans réseau, on n'attend pas de réponse : ce qui se tape s'enregistre ici tout de suite
     if (!here()) { if (got === 'mine') quit(id); return; }
     if (got === 'offline') { grip = 'off'; return; }
     if (got !== 'mine') { await yieldTo(id, got); return; }
@@ -1733,7 +1748,8 @@ export function createWriter(host) {
   /** Le texte ouvert vient de changer dans le groupe. */
   async function heard({ kind, rec }) {
     if (kind === 'blocked') { if (cur) { flush(); grip = ''; setLocked('old'); banner(); } return; }
-    if (!cur || claiming || (rec && rec.ch !== cur.id)) return;        // en prenant la place, on le relit de toute façon
+    if (!cur || (rec && rec.ch !== cur.id)) return;
+    if (claiming) { missed = kind; return; }                           // la place d'abord (claim)
     if (kind === 'gone') { if (!dirty && !grip) { showText(cur, P.skeleton(subsOf(cur)), null); banner(); paint(); } return; }
     if (!rec) return;
     await follow(rec);
@@ -1759,7 +1775,7 @@ export function createWriter(host) {
       }
       const why = grip || claiming ? '' : lockOf(id);
       if (why !== locked) setLocked(why);
-      if (place === 'text') banner();
+      if (place === 'text') { banner(); countLine(); }
     }
     for (const id of [...waiting]) { const h = pens.holder(id); if (!h || h.me) deliver(id); }
     if (place !== 'lib' || !shown) return;
@@ -1844,8 +1860,8 @@ export function createWriter(host) {
     applyLayout();
     setDoc(json);
     ground = crew ? P.cleanDoc(json) : null;
-    // Où l'on en était ; sinon (texte importé, écrit sur un autre appareil), là où il s'arrête
-    putCursor(places[ch.id] > 0 ? places[ch.id] : Infinity);
+    // Où l'on en était ; sinon (texte importé, écrit sur un autre appareil), là où il s'arrête. Le texte de quelqu'un d'autre se lit depuis le début
+    putCursor(places[ch.id] > 0 ? places[ch.id] : crew && rec && rec.by && rec.by !== pens.me ? 0 : Infinity);
     measureNow();
     seenPages = lastM.pages;
     afresh(json, lastM.words, !!rec);                    // l'ouverture en garde une version ; un chapitre neuf n'en a aucune
@@ -3325,7 +3341,11 @@ export function createWriter(host) {
     }
     followSoon();
     if (place === 'lib') { if (libKey !== libraryKey()) showLibrary(true); return; }
-    if (!cur || !chapterOf(cur.id)) { showLibrary(); return; }                           // le chapitre ouvert a quitté le plan
+    if (!cur || !chapterOf(cur.id)) {                                                    // le chapitre ouvert a quitté le plan
+      if (crew && cur) toast(`« ${short(cur.title)} » vient d'être retirée de notre plan. Son texte est gardé, au bas de cette page.`, '', { duration: 9000 });
+      showLibrary();
+      return;
+    }
     const ch = chapterOf(cur.id);
     if (ch !== cur) { cur = ch; }                                                        // même chapitre, objet du plan renouvelé
     if ($('wrTitle').textContent !== cur.title) { $('wrChapT').textContent = cur.title; $('wrTitle').textContent = cur.title; lastM = null; }
@@ -3415,8 +3435,8 @@ export function createWriter(host) {
       conf().on = false;
       conf().asked = true;
       host.moved();
-      toast('Les textes écrits ici restent gardés avec le groupe.', '', { duration: 7000 });
       host.saveConf();
+      toast('Les textes écrits ici restent gardés avec le groupe.', '', { key: 'wr-src', duration: 7000 });
       return;
     }
     if (here === tracking() && conf().on !== null) return;
@@ -3821,7 +3841,7 @@ export function createWriter(host) {
     leaves.destroy();
   }
 
-  return { show, hide, flush, sent, act, reload, refresh, crewMoved, destroy, get current() { return cur && place === 'text' ? cur.id : null; } };
+  return { show, hide, flush, closing, act, reload, refresh, crewMoved, destroy, get current() { return cur && place === 'text' ? cur.id : null; } };
 }
 
 /* ------------------------------------------------------------

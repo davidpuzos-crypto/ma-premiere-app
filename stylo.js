@@ -78,9 +78,11 @@ export function createPens({ net, me, dev, now = () => Date.now(), changed = () 
   const take = ch => inTurn(ch, async () => {
     let pen;
     try { pen = await net.take(ch, p => held(ch, p)); } catch (e) { return 'offline'; }       // eslint-disable-line no-unused-vars
-    if (!isMe(pen)) return pen.by;
-    list.set(ch, { ...pen, got: now() });
-    return 'mine';
+    const old = list.get(ch);
+    list.set(ch, { ...pen, got: !isMe(pen) && old && old.dev === pen.dev && old.at === pen.at ? old.got : now() });
+    if (isMe(pen)) return 'mine';
+    tick();
+    return pen.by;                       // on sait tout de suite qui y est, sans attendre le registre
   });
   /** La rendre. said : { rev, w } le texte tel qu'on le laisse. Sans réponse du réseau, elle se libérera toute seule. */
   const drop = (ch, said = {}) => inTurn(ch, async () => {

@@ -792,7 +792,7 @@ async function openProject(id, stay = false) {
   if (!requireReady()) return;
   if (id === _proj) { if (!stay) setView('these'); return; }
   const user = currentUser;
-  if (_writer) await _writer.flush().catch(e => console.warn('Éditeur :', e));
+  if (_writer) await _writer.closing().catch(e => console.warn('Éditeur :', e));
   if (currentUser !== user || !_loaded || !allIds().includes(id)) return;
   const blank = !state.group && isBlank(state) ? _proj : '';
   if (_saveTimer) saveNow();
@@ -846,7 +846,7 @@ async function addProject() {
   if (!requireReady()) return;
   if (!state.group && isBlank(state)) { setView('these'); return; }
   const user = currentUser;
-  if (_writer) await _writer.flush().catch(e => console.warn('Éditeur :', e));
+  if (_writer) await _writer.closing().catch(e => console.warn('Éditeur :', e));
   if (currentUser !== user || !_loaded) return;
   if (_saveTimer || !_account) saveNow();
   if (!hasRoom()) {
@@ -910,7 +910,7 @@ async function removeProject(id) {
   }
   if (currentUser !== user) return;
   if (id === _proj) {
-    if (_writer) await _writer.flush().catch(() => {});
+    if (_writer) await _writer.closing().catch(() => {});
     if (_saveTimer) saveNow();
     enterProject(list.find(x => x.id !== id).id);
     rememberOpen();
@@ -1165,7 +1165,7 @@ async function signOutUser() {
 
 async function quitAccount() {
   // Le texte en cours d'écriture d'abord ; ce qui n'aurait pas eu le temps de partir attend la prochaine connexion
-  if (_writer) await _writer.flush().then(() => _writer && _writer.sent(4000)).catch(() => {});
+  if (_writer) await _writer.closing(4000).catch(() => {});
   saveAway();
   await promo.salon.camOff();                 // après, le compte ne pourrait plus retirer sa carte du salon
   try { await signOut(auth); return true; }
@@ -1184,7 +1184,7 @@ async function leaveDevice() {
   let safe = false;
   const rooms = [];
   try {
-    if (_writer) { await _writer.flush(); await _writer.sent(5000); }
+    if (_writer) await _writer.closing(5000);
     saveAway();
     const stores = [Promise.all([textsStore(), imagesStore()]).then(([texts, images]) => ({ texts, images })), ...groupsHere(user.uid).filter(id => partage.has(id)).map(storesOf)];
     let left = false;
@@ -9723,7 +9723,10 @@ function followWriter() {
     else if (state.group && !_writerLoad) openWriter(false);
   } else if (_writer) {
     // Ce que l'on tapait part d'abord ; l'éditeur laisse ensuite la place
-    if (!_writerEnd) _writerEnd = endWriter().finally(() => { _writerEnd = null; if (_view === 'write' && state.group) followWriter(); });
+    if (!_writerEnd) {
+      toast('Notre groupe écrit maintenant ailleurs. Les textes écrits ici sont gardés.', '', { key: 'wr-src', duration: 9000 });
+      _writerEnd = endWriter().finally(() => { _writerEnd = null; if (_view === 'write' && state.group) followWriter(); });
+    }
   } else { if (_writerLoad) dropWriter(); renderTeamWrite(); }
 }
 /** L'éditeur se ferme, et celui qu'on attendait encore ne s'installera pas. */
@@ -9737,7 +9740,7 @@ function dropWriter() {
 /** Le même, une fois le texte ouvert enregistré et les envois en route arrivés (l'un d'eux recréerait un texte juste après sa suppression). */
 async function endWriter() {
   const w = _writer;
-  if (w) await w.flush().then(() => w.sent(4000)).catch(() => {});
+  if (w) await w.closing(4000).catch(() => {});
   if (_writer === w) dropWriter();
 }
 /** Le compte ou le projet change : l'éditeur du précédent disparaît avec ses réglages. */
@@ -9915,7 +9918,7 @@ async function copyOf(s, sure = false) {
   const bare = Groupe.soloOf(s);
   if (!teamWrote(s)) return bare;
   const { id } = s.group;
-  if (_writer && id === _proj) await _writer.flush().then(() => _writer && _writer.sent(4000)).catch(() => {});
+  if (_writer && id === _proj) await _writer.closing(4000).catch(() => {});
   const stores = await storesOf(id);
   if (sure) await withTimeout(stores.texts.sync(), 20000);
   else if (partage.has(id) && navigator.onLine !== false) await withTimeout(stores.texts.sync(), 8000).catch(() => {});
