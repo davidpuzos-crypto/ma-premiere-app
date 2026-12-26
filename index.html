@@ -698,7 +698,7 @@
         <input type="number" id="pmTotal" class="form-control" min="1" inputmode="numeric" />
       </div>
     </div>
-    <p class="form-hint pm-hint">Changer l'objectif total ajuste tous vos chapitres en proportion.</p>
+    <p class="form-hint pm-hint">Changer l'objectif total ajuste <span class="only-solo">tous vos chapitres</span><span class="only-team">toutes les parties</span> en proportion.</p>
     <div class="form-group only-solo">
       <span class="form-label" id="pmDaysLbl">Les jours où j'écris</span>
       <div class="day-chips ag-days" id="pmDays" role="group" aria-labelledby="pmDaysLbl"></div>
@@ -876,7 +876,7 @@
           <option value="60">1 h avant</option>
           <option value="1440">la veille</option>
         </select></label>
-      <label class="check-row"><input type="checkbox" id="calIncChapters" /> Fin visée de chaque chapitre</label>
+      <label class="check-row"><input type="checkbox" id="calIncChapters" /> <span><span class="only-solo">Fin visée de chaque chapitre</span><span class="only-team">Quand finir chacune de mes parties</span></span></label>
       <label class="check-row"><input type="checkbox" id="calIncSync" /> <span id="calSyncLbl">Bilan de la semaine</span></label>
       <label class="check-row"><input type="checkbox" id="calIncMeet" /> <span><span data-w="sendPages">Faire lire mes pages</span>, toutes les
         <select id="calMeetWeeks" class="form-control cal-inline" aria-label="Nombre de semaines entre deux envois">
