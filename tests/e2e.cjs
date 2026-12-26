@@ -9092,6 +9092,410 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     }
   });
 
+  /* ---------- la relecture (relire.js, relecture.js, emprunts.js) ---------- */
+  const TWIN = 'Le registre de 1743 donne trois noms de marchands, dont celui de Marie Vasseur, établie rue Haute.';
+  const SEEN = '« La place est si pleine que l\'on ne voit plus la terre sous les pieds des marchands »';
+  const rdHead = text => ({ type: 'heading', attrs: { level: 1, id: '', align: null }, content: [{ type: 'text', text }] });
+  /** Un chapitre inventé : deux passages et une formule à revoir, une phrase qui est aussi dans un autre chapitre, une citation sans source. */
+  const rdDoc = (...more) => ({ type: 'doc', content: [
+    cP('Le marché de Saint-Aubin se tient le mardi depuis 1602. On y vend du grain, du sel et des étoffes, et l\'on y vient de douze paroisses.'),
+    rdHead('Une place de marché'),
+    cP('Dans un monde en constante évolution, le marché joue un rôle crucial dans la vie de la cité. Les échanges y sont nombreux et variés, renforçant ainsi la cohésion de la communauté.'),
+    cP(TWIN, ' Elle paie son étal trois livres par an', { type: 'footnote', content: [{ type: 'text', text: 'Archives communales, CC 12.' }] }, ', soit le prix d\'une vache maigre.'),
+    cP(`Un voyageur de passage écrit : ${SEEN}. Il reste deux jours, puis repart vers le sud.`),
+    rdHead('Le prix du sel'),
+    cP('Le prix du sel double entre 1740 et 1748. Les comptes de la gabelle le montrent année après année, et la veuve Vasseur s\'en plaint dans trois lettres.'),
+    cP('Il est essentiel de souligner que ce crédit s\'impose comme un véritable pilier de l\'économie locale. Les paysans achètent en hiver et paient après la moisson, quand ils paient.'),
+    cP('En 1748, la boutique compte 212 débiteurs pour 1 340 livres. La moitié ne sera jamais remboursée.'),
+    rdHead('La fin de la boutique'),
+    cP('En résumé, la boutique ferme à l\'automne 1768. Marie Vasseur vend ses balances au voisin et garde la maison de la rue Haute.'),
+    ...more,
+  ] });
+  const rdMore = { type: 'doc', content: [cP(`Trois sources se répondent ici. ${TWIN}`), cP('Les minutes du notaire complètent le registre.')] };
+  const rdPress = (page, sel) => (page.viewportSize().width < 500 ? page.tap(sel) : page.click(sel));
+  /** Ce chapitre ouvert, et son voisin « Les sources » déjà écrit. */
+  const rdPage = async (uid, { doc = rdDoc(), plan = {}, ...opts } = {}) => {
+    const part = (id, title) => ({ id, title, expanded: true, targetPages: 12, writtenPages: 0, subsections: [] });
+    const { ctx, page } = await citePage(uid, {
+      doc, text: { title: 'Le marché' }, open: false, ...opts, store: { [`users/${uid}/texts/c2`]: inCloud(rdMore, { title: 'Les sources' }) },
+      plan: { workType: 'memoire', documentTitle: 'Le marché de Saint-Aubin', chapters: [part('c1', 'Le marché'), part('c2', 'Les sources')], writer: { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true, c2: true } }, ...plan },
+    });
+    await edOpen(page, 'Le marché');
+    await edReady(page);
+    return { ctx, page };
+  };
+  /** Le menu « … », « Relecture », puis ce premier choix : 'style' ou 'loans'. */
+  const rdOpen = async (page, what = '') => {
+    await rdPress(page, '#wrTop [data-tool="page"]');
+    await rdPress(page, '#wrPop:not(.hidden) .wr-item:has-text("Relecture")');
+    await page.waitForSelector('#wrRd[data-at="menu"]:not(.hidden)');
+    if (what) await rdPress(page, `#wrRd [data-rd="${what}"]`);
+    if (what) await page.waitForSelector(`#wrRd[data-at="${what === 'style' ? 'list' : what}"]`);
+  };
+  const rdDo = (page, what) => rdPress(page, `#wrRd [data-rd="${what}"]`);
+  /** Ce que dit la barre : son titre, « 1 sur 3 », son explication, ses boutons. page._said : tout ce qu'elle a dit. */
+  const rdSays = async page => {
+    const says = await page.evaluate(() => {
+      const text = el => (el.getClientRects().length ? el.innerText.replace(/[\s\u00A0\u202F]+/g, ' ').trim() : '');
+      return [...['wrRdT', 'wrRdN', 'wrRdB'].map(id => text(document.getElementById(id))), [...document.querySelectorAll('#wrRdA .btn')].map(text).filter(Boolean).join(' | '), text(document.getElementById('wrRdF'))];
+    });
+    (page._said = page._said || []).push(...says);
+    return says;
+  };
+  const rdSaid = async (page, i, want) => { await until(async () => (await rdSays(page))[i] === want, want).catch(async () => assert.deepEqual(await rdSays(page), want)); return rdSays(page); };
+  /** Les mots soulignés, et le début des paragraphes qui ont un filet dans la marge. */
+  const rdMarks = page => page.evaluate(() => ['.wr-rd-u', '.wr-rd-p'].map((s, i) => [...document.querySelectorAll(`#wrEditor ${s}`)].map(e => (i ? e.textContent.slice(0, 14) : e.textContent))));
+  /** Le premier mot souligné se voit : sous ce qui est en haut, au-dessus de ce qui est en bas. */
+  const rdInSight = async page => {
+    const [word, top, bottom] = await page.evaluate(() => {
+      const r = document.querySelector('#wrEditor .wr-rd-u').getBoundingClientRect();
+      const bar = document.getElementById('wrRd').getBoundingClientRect();
+      const phone = innerWidth < 500;
+      return [[r.top, r.bottom], phone ? document.querySelector('#wrTop .wr-line').getBoundingClientRect().bottom : bar.bottom, phone ? bar.top : document.getElementById('wrStatus').getBoundingClientRect().top];
+    });
+    assert.ok(word[0] >= top - 1 && word[1] <= bottom + 1, `le passage à ${word}, vu de ${top} à ${bottom}`);
+  };
+  /** Rien de ce qu'elle dit ne parle de qui a écrit ; rien d'elle n'est dans le compte. */
+  const rdQuiet = async page => {
+    for (const s of page._said) assert.ok(!/\bIA\b|intelligence|artificiel|humain|détect|robot|%/i.test(s), s);
+    assert.ok(!/jdb_read|"kept"|"mute"|"lent"|ton-de|en résumé"/.test(await page.evaluate(() => JSON.stringify(window.__fbStore.all()))), 'rien dans le compte');
+  };
+  const rdLoaded = page => page.evaluate(() => performance.getEntriesByType('resource').map(r => new URL(r.name).pathname.slice(1)).filter(n => /^(relire|relecture|relecture-fr|emprunts)\.js$/.test(n)).sort());
+
+  await test('Relecture : le style, une remarque à la fois ; corriger, « Je garde », « Ne plus signaler » ; rien n\'est écrit dans le compte', async () => {
+    const uid = 'u_relire1';
+    const { ctx, page } = await rdPage(uid);
+    assert.deepEqual(await rdLoaded(page), [], 'rien de chargé tant qu\'on ne relit pas');
+    await rdOpen(page);
+    assert.equal((await rdSays(page))[0], 'Relire ce texte');
+    assert.deepEqual(await page.$$eval('#wrRd .wr-menu button', els => els.map(e => e.innerText.replace(/[\n\u00A0]+/g, ' '))), ['Le style Formules toutes faites, passages qui pourraient être de n\'importe qui.', 'Les emprunts Citations sans source, passages repris de vos documents, phrases déjà publiées.']);
+    assert.deepEqual([await plain(page, '#wrRd .wr-check'), await page.isChecked('#wrRdOn')], ['Signaler pendant que j\'écris (le style seulement)', false]);
+    assert.equal(await page.isVisible('#wrRd [data-rd="forget"]'), false, 'rien n\'a encore été écarté');
+    await still(page, 'relecture-1-ouvre.png');
+
+    // Une remarque à la fois, dans l'ordre du texte ; ses mots soulignés, un filet dans la marge, et le passage se voit
+    await rdDo(page, 'style');
+    assert.deepEqual(await rdSays(page), ['Un décor très général, une importance annoncée et un effet ajouté en fin de phrase', '1 sur 3', 'Ce passage est très passe-partout. Remplacez ces formules par des faits, des noms, des exemples à vous.', 'Je garde | Ne plus signaler', 'Ces remarques portent sur le style. Elles ne disent pas qui a écrit.']);
+    assert.deepEqual(await rdMarks(page), [['Dans un monde en constante évolution', 'joue un rôle crucial', 'renforçant ainsi la cohésion de la communauté'], ['Dans un monde ']]);
+    await rdInSight(page);
+    await still(page, 'relecture-2-style.png');
+    await rdDo(page, 'next');
+    assert.deepEqual((await rdSays(page)).slice(1), ['2 sur 3', 'Des formules que l\'on trouve partout, l\'une près de l\'autre. Remplacez-en une par un fait, un nom ou un exemple à vous.', 'Je garde | Ne plus signaler', ''], 'ce que ces remarques ne disent pas : le dire une fois suffit');
+    await rdInSight(page);
+    await rdDo(page, 'next');
+    assert.deepEqual(await rdSays(page), ['Formule de fin', '3 sur 3', 'Cette formule pourrait fermer n\'importe quel texte. Finissez sur ce que votre travail établit, et sur ce qu\'il laisse ouvert.', 'Je garde | Ne plus signaler', '']);
+    assert.deepEqual(await rdMarks(page), [['En résumé'], ['En résumé, la ']]);
+    await rdInSight(page);
+    await rdDo(page, 'next');
+    assert.deepEqual([(await rdSays(page))[0], await rdMarks(page), await page.isDisabled('#wrRd [data-rd="next"]')], ['Tout est relu.', [[], []], true]);
+    for (let i = 0; i < 3; i++) await rdDo(page, 'prev');
+    assert.deepEqual([(await rdSays(page))[1], await page.isDisabled('#wrRd [data-rd="prev"]')], ['1 sur 3', true]);
+
+    // On récrit le passage sans fermer la barre : la remarque s'en va d'elle-même
+    await page.click('#wrEditor .wr-rd-p', { clickCount: 3 });
+    await page.keyboard.type('Chaque mardi, le marché nourrit la ville. Le sel vient de Brouage.');
+    await rdSaid(page, 0, 'Plus rien à signaler ici.');
+    assert.deepEqual([(await rdSays(page))[3], (await rdMarks(page))[0]], ['Suivant', []]);
+    await page.click('#wrRdA >> text=Suivant');
+    assert.deepEqual([(await rdSays(page))[1], (await rdMarks(page))[1]], ['1 sur 2', ['Il est essenti']]);
+
+    // « Je garde » : on n'y revient pas ; « Ne plus signaler » vaut partout, et s'annule
+    await rdDo(page, 'keep');
+    assert.deepEqual((await rdSays(page)).slice(0, 2), ['Formule de fin', '1 sur 1']);
+    await rdDo(page, 'mute');
+    await toastSeen(page, /^Ce ne sera plus signalé, dans aucun de vos textes\./);
+    assert.deepEqual([(await rdSays(page))[0], await rdMarks(page)], ['Tout est relu.', [[], []]]);
+    await page.click('.toast button:has-text("Annuler")');
+    assert.deepEqual([(await rdSays(page)).slice(0, 2), (await rdMarks(page))[0]], [['Formule de fin', '1 sur 1'], ['En résumé']]);
+    await rdDo(page, 'mute');
+    await rdDo(page, 'close');
+    assert.deepEqual([await page.isVisible('#wrRd'), await page.isVisible('#wrRdLive'), await rdMarks(page), await page.evaluate(() => document.activeElement.classList.contains('wr-text'))], [false, false, [[], []], true], 'refermée, on écrit');
+
+    // Le texte est enregistré comme d'habitude. De la relecture, rien : ce que l'on a gardé reste sur cet appareil, sans ses mots
+    await edSave(page);
+    await until(async () => /Le sel vient de Brouage/.test(await cloudBody(page, uid, 'c1')), 'le texte corrigé est dans le compte');
+    await rdQuiet(page);
+    const kept = await page.evaluate(() => Object.entries(localStorage).filter(([k]) => k.startsWith('jdb_read')));
+    assert.deepEqual(kept.map(([k]) => k), [`jdb_read_${uid}`]);
+    assert.ok(!/souligner|crédit|pilier/.test(kept[0][1]), kept[0][1]);
+    await page.reload();
+    await openEditor(page);
+    await edReady(page);
+    assert.deepEqual(await rdLoaded(page), [], 'on ne l\'a pas redemandée');
+    await rdOpen(page, 'style');
+    assert.equal((await rdSays(page))[0], 'Rien à signaler dans ce texte.');
+    await rdDo(page, 'back');
+    await page.click('#wrRd >> text=Signaler de nouveau ce que j\'ai écarté');
+    await toastSeen(page, /^Tout sera de nouveau signalé\./);
+    assert.equal(await page.isVisible('#wrRd [data-rd="forget"]'), false);
+    await rdDo(page, 'style');
+    assert.equal((await rdSays(page))[1], '1 sur 2');
+
+    // Un autre texte s'ouvre : la barre se ferme. « Rechercher » la remplace, et Échap la ferme
+    await edChapter(page, 'Les sources');
+    assert.equal(await page.isVisible('#wrRd'), false);
+    await rdOpen(page, 'style');
+    assert.equal((await rdSays(page))[0], 'Rien à signaler dans ce texte.');
+    await page.click('#viewWrite .wr-text p >> nth=0');
+    await page.keyboard.press('Control+f');
+    assert.deepEqual([await page.isVisible('#wrRd'), await page.isVisible('#wrFind')], [false, true]);
+    await rdOpen(page);
+    assert.equal(await page.isVisible('#wrFind'), false);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.isVisible('#wrRd'), false);
+    await rdQuiet(page);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Relecture : « Signaler pendant que j\'écris » attend que l\'on s\'arrête, montre un nombre et un filet, jamais un mot souligné ; retenu sur l\'appareil', async () => {
+    const uid = 'u_relire2';
+    const { ctx, page } = await rdPage(uid);
+    /** « Relecture : 3 passages » près du compteur ('' : rien), le début des paragraphes qui ont un filet, les mots soulignés. */
+    const hears = async () => { const [under, ruled] = await rdMarks(page); return [await page.isVisible('#wrRdLive') ? await plain(page, '#wrRdLive') : '', ruled, under]; };
+    const THREE = ['Relecture : 3 passages', ['Dans un monde ', 'Il est essenti', 'En résumé, la '], []];
+    assert.deepEqual(await hears(), ['', [], []], 'rien tant qu\'on ne l\'a pas demandé');
+    await rdOpen(page);
+    await page.check('#wrRdOn');
+    await rdDo(page, 'close');
+    assert.deepEqual(await hears(), THREE);
+    await still(page, 'relecture-3-direct.png');
+
+    // Un texte où il n'y a rien à dire. On y écrit : rien ne bouge pendant la frappe, puis un nombre et un filet
+    await edChapter(page, 'Les sources');
+    await page.waitForTimeout(900);
+    assert.deepEqual(await hears(), ['', [], []]);
+    await page.evaluate(() => {
+      const r = window.__rd = { key: 0, wait: 0, early: 0, under: 0 };
+      document.addEventListener('keydown', () => { r.key = performance.now(); }, true);
+      const look = () => {
+        const out = !document.getElementById('wrRdLive').classList.contains('hidden') || document.querySelector('#wrEditor .wr-rd-p');
+        const since = performance.now() - r.key;
+        if (out && !r.wait) r.wait = since;
+        if (document.querySelector('#wrEditor .wr-rd-u')) r.under++;
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type(' Dans un monde en constante évolution, le notaire joue un rôle crucial pour les familles.', { delay: 6 });
+    await until(async () => (await hears())[0] !== '', 'la relecture se dit');
+    assert.deepEqual(await hears(), ['Relecture : 1 passage', ['Les minutes du'], []]);
+    const { wait, under } = await page.evaluate(() => window.__rd);
+    assert.ok(wait > 1900, `${Math.round(wait)} ms après la dernière touche`);
+    assert.equal(under, 0, 'aucun mot souligné sous les yeux');
+
+    // Le nombre se touche : la remarque est là. Refermée, on se remet à écrire, et le nombre revient
+    await page.click('#wrRdLive');
+    assert.deepEqual([(await rdSays(page)).slice(0, 2), (await rdMarks(page))[0]], [['Un décor très général et une importance annoncée', '1 sur 1'], ['Dans un monde en constante évolution', 'joue un rôle crucial']]);
+    await rdDo(page, 'close');
+    assert.deepEqual(await hears(), ['Relecture : 1 passage', ['Les minutes du'], []]);
+    for (let i = 0; i < 8; i++) await page.keyboard.press('Control+z');
+    await until(async () => (await hears())[0] === '', 'le passage retiré, le nombre s\'en va');
+    assert.deepEqual(await hears(), ['', [], []]);
+
+    // Au rechargement, elle est encore là ; décochée, elle ne se charge même plus
+    await edChapter(page, 'Le marché');
+    await until(async () => (await hears())[0] !== '', 'l\'autre texte est relu');
+    assert.deepEqual(await hears(), THREE);
+    await edSave(page);
+    await page.reload();
+    await openEditor(page);
+    await edReady(page);
+    await edChapter(page, 'Le marché');
+    await until(async () => (await hears())[0] !== '', 'relu après rechargement');
+    assert.deepEqual([await hears(), await rdLoaded(page)], [THREE, ['relecture-fr.js', 'relecture.js', 'relire.js']]);
+    await rdOpen(page);
+    assert.equal(await page.isChecked('#wrRdOn'), true);
+    await page.uncheck('#wrRdOn');
+    await rdDo(page, 'close');
+    assert.deepEqual([await hears(), await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('jdb_read')))], [['', [], []], []]);
+    await page.reload();
+    await openEditor(page);
+    await edReady(page);
+    assert.deepEqual([await hears(), await rdLoaded(page)], [['', [], []], []]);
+    page._said = page._said || [];
+    await rdQuiet(page);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Relecture : les emprunts ; une citation sans source, une phrase écrite deux fois, un document comparé ; rien ne quitte l\'appareil', async () => {
+    const uid = 'u_relire3';
+    const TOLL = 'Le péage finance la concession accordée aux compagnies pour plusieurs décennies.';
+    const { ctx, page } = await rdPage(uid, { doc: rdDoc(cP(`${TOLL} La veuve n'en a jamais entendu parler.`)) });
+    const asked = page._requests.length;
+    await rdOpen(page, 'loans');
+    assert.deepEqual(await page.$$eval('#wrRd .wr-menu button', els => els.map(e => e.innerText.replace(/[\n\u00A0]+/g, ' '))), ['Dans ce texte 1 citation sans source, 1 phrase écrite deux fois', 'Comparer à un document Un PDF, un Word ou un texte. Il reste sur votre appareil.', 'Chercher si c\'est déjà publié Dans HAL (thèses, articles) et Wikipédia. Vous voyez d\'abord ce qui part.']);
+    await rdDo(page, 'here');
+    assert.deepEqual([await rdSays(page), await rdMarks(page)], [['Phrase écrite deux fois', '1 sur 2', 'Elle est aussi dans « Les sources ». Gardez-la là où elle sert le mieux.', 'Je garde | Ne plus signaler', ''], [[TWIN], ['Le registre de']]]);
+    await rdDo(page, 'next');
+    assert.deepEqual([await rdSays(page), (await rdMarks(page))[0]], [['Citation sans source', '2 sur 2', 'Rien ne dit d\'où elle vient. Ajoutez juste après un auteur et une année, ou une note.', 'Ajouter une source | Je garde | Ne plus signaler', ''], [SEEN]]);
+    await rdInSight(page);
+    await still(page, 'relecture-4-emprunts.png');
+
+    // « Ajouter une source » : la fenêtre « Citer », le curseur juste après les guillemets. Sans Zotero, une note suffit
+    await rdDo(page, 'source');
+    await page.waitForSelector('#wrCiteModal:not(.hidden) .wr-steps');
+    await page.click('#wrCiteModal >> text=« Note »');
+    await page.waitForSelector('#wrEditor .wr-fnedit');
+    assert.equal(await page.isVisible('#wrCiteModal'), false);
+    await page.keyboard.type('Récit de voyage, 1752, f. 12.');
+    await rdSaid(page, 0, 'Tout est relu.');
+    await page.keyboard.press('Escape');
+    await edSave(page);
+    await until(async () => /marchands »"\},\{"type":"footnote","content":\[\{"type":"text","text":"Récit de voyage, 1752, f\. 12\."/.test(JSON.stringify(await edDoc(page)).replace(/\u00A0/g, ' ')), 'la note suit les guillemets');
+
+    // Un PDF : la phrase qui s'y trouve aussi. Elle devient une citation, à qui il ne manque que sa source ; tout s'annule
+    await rdDo(page, 'back');
+    await rdDo(page, 'back');
+    await rdDo(page, 'loans');
+    const compare = async (name, mimeType, buffer) => {
+      await page.setInputFiles('#wrRdFile', { name, mimeType, buffer });
+      await page.waitForSelector('#wrRd:is([data-at="list"], [data-at="say"])', { timeout: 20000 });
+      return rdSays(page);
+    };
+    assert.deepEqual(await compare('memoire.pdf', 'application/pdf', fs.readFileSync(FIX('memoire.pdf'))), ['Passage repris', '1 sur 1', 'Ces 11 mots se trouvent aussi dans « memoire ». Si ce n\'est pas de vous, faites-en une citation.', 'En faire une citation | Je garde', '']);
+    assert.deepEqual((await rdMarks(page))[0], [TOLL.slice(0, -1)]);
+    await still(page, 'relecture-5-document.png');
+    await rdDo(page, 'quote');
+    assert.deepEqual([(await edText(page)).replace(/\u00A0/g, ' ').includes(`« ${TOLL.slice(0, -1)} ».`), await rdSays(page)], [true, ['Citation sans source', '1 sur 1', 'Ces 11 mots se trouvent aussi dans « memoire ». Ajoutez la source juste après.', 'Ajouter une source | Je garde', '']]);
+    await page.click('#wrHist [data-tool="undo"]');
+    await until(async () => (await edText(page)).includes(`${TOLL} La veuve`), 'annulé');
+    await rdSaid(page, 0, 'Passage repris');
+    await rdDo(page, 'keep');
+    assert.equal((await rdSays(page))[0], 'Tout est relu.');
+
+    // Un fichier texte sans rien en commun, un Word, un livre photographié, un fichier que l'on ne sait pas lire
+    await rdDo(page, 'back');
+    assert.deepEqual((await compare('notes.txt', 'text/plain', Buffer.from('Des notes prises en séance.\n\nLe marché se tient le mardi, dit le guide.'))).slice(0, 3), ['Rien en commun avec « notes ».', '', 'Aucune suite de neuf mots, à part les citations dont vous donnez la source.']);
+    await rdDo(page, 'back');
+    assert.equal((await compare('discussion.docx', DOCX, fs.readFileSync(FIX('discussion.docx'))))[0], 'Rien en commun avec « discussion ».');
+    await rdDo(page, 'back');
+    assert.deepEqual((await compare('vide.txt', 'text/plain', Buffer.from('\n\n'))).slice(0, 3), ['Il n\'y a pas de texte à lire dans ce fichier.', '', '']);
+    await rdDo(page, 'back');
+    assert.deepEqual((await compare('abime.docx', DOCX, Buffer.from('PK abîmé'))).slice(0, 3), ['Ce fichier n\'a pas pu être lu.', '', 'Enregistrez-le en PDF ou en .docx, puis réessayez.']);
+
+    // Tout s'est passé ici : aucune adresse extérieure, et rien du document comparé dans le compte
+    assert.deepEqual(page._requests.slice(asked).filter(u => !u.startsWith(BASE) && /^http/.test(u)), []);
+    await rdQuiet(page);
+    assert.ok(!/en séance|Marc Seguin|memoire\.pdf/.test(await page.evaluate(() => JSON.stringify([window.__fbStore.all(), { ...localStorage }]))), 'du document comparé, il ne reste rien');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Relecture : « Chercher si c\'est déjà publié » montre ce qui part, à chaque fois ; retrouvé, rien trouvé, arrêté, refusé, hors ligne ; rien n\'est gardé', async () => {
+    const uid = 'u_relire4';
+    const cloth = { type: 'doc', content: [
+      'Les tisserands règlent leur calendrier sur celui des foires, et les vallées voisines envoient leurs étoffes aux marchands qui les attendent depuis la fin des moissons, parfois sans certitude aucune.',
+      'Une ruelle étroite descend vers le lavoir où les femmes battent le linge chaque semaine en racontant les nouvelles du bourg à celles qui reviennent des hameaux éloignés, sous un auvent couvert de tuiles brunes.',
+      'Le greffier relit ses comptes à la lumière d\'une chandelle posée près des registres ouverts pendant que son commis recopie les sommes dues par les paysans les plus endettés de la paroisse voisine.',
+      'On retrouve ces mêmes gestes dans les inventaires dressés après les décès par des notaires pressés qui décrivent rapidement les coffres et les lits garnis de chaque maison, sans jamais oublier la vaisselle commune.',
+      'Les marchands de passage dorment dans des granges prêtées contre quelques sous et repartent avant le jour avec leurs ballots serrés sur des charrettes grinçantes que tirent des mules fatiguées par la montagne, tandis que les aubergistes comptent déjà les places perdues.',
+      'Personne ne sait vraiment ce que deviennent les draps invendus une fois la foire finie et les étals démontés par les valets que les propriétaires engagent pour deux journées seulement avant de les renvoyer chez eux sans autre explication.',
+    ].map(t => cP(t)) };
+    // Deux services simulés. mode : found (HAL retrouve le premier extrait, Wikipédia le dernier), nothing, down (coupés) ; hold : le temps d'une réponse
+    let [mode, hold] = ['found', 0];
+    const sent = [];
+    const answer = async (route, body) => {
+      if (hold) await new Promise(ok => { setTimeout(ok, hold); });
+      if (mode === 'down') return route.abort().catch(() => {});
+      return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => {});      // arrêtée entre-temps : plus personne n'attend
+    };
+    const services = async ctx => {
+      await ctx.route('https://api.archives-ouvertes.fr/**', route => {
+        const q = new URLSearchParams(route.request().postData());
+        sent.push({ to: 'HAL', url: route.request().url(), head: route.request().headers(), says: [...q.values()].join(' ') });
+        const mine = [...q.keys()].filter(k => /^a\d+$/.test(k));
+        const doc = { uri_s: 'https://hal.science/hal-00000001', title_s: ['Tisserands et marchands des vallées, un essai'], authFullName_s: ['A. Exemple', 'B. Exemple'], producedDateY_i: 2011, f0: true };
+        return answer(route, { response: { docs: mode === 'found' && mine.length ? [doc] : [] } });
+      });
+      await ctx.route('https://fr.wikipedia.org/**', route => {
+        const q = new URLSearchParams(route.request().postData());
+        sent.push({ to: 'Wikipédia', url: route.request().url(), head: route.request().headers(), says: q.get('srsearch') });
+        return answer(route, { query: { search: mode === 'found' && /valets/.test(q.get('srsearch')) ? [{ title: 'Foire' }] : [] } });
+      });
+    };
+    const { ctx, page } = await rdPage(uid, { doc: cloth, before: services });
+    const texts = () => page.evaluate(() => Object.entries(window.__fbStore.all()).filter(([k]) => /\/texts\/c\d$/.test(k)).map(([, v]) => v.body).join());
+    const was = await texts();
+    await rdOpen(page, 'loans');
+    assert.deepEqual([await plain(page, '#wrRd [data-rd="here"] span'), await page.isDisabled('#wrRd [data-rd="here"]')], ['Rien à signaler.', true]);
+    const seek = async (how = 'found', wait = 0) => { [mode, hold] = [how, wait]; sent.length = 0; await rdDo(page, 'search'); await page.waitForSelector('#wrRd[data-at="send"]'); return rdSays(page); };
+    const ended = async () => { await page.waitForSelector('#wrRd[data-at="list"]', { timeout: 20000 }); return rdSays(page); };
+
+    // 1. Ce qui part se lit avant de partir, et rien n'est parti
+    assert.deepEqual(await seek(), ['Chercher si c\'est déjà publié', '', '2 extraits de neuf mots de ce texte seront envoyés à HAL et à Wikipédia. Si l\'on en retrouve un, les mots qui l\'entourent partent aussi, pour vérifier. Rien d\'autre ne part : ni votre nom, ni votre texte entier.', 'Chercher | Voir les extraits | Annuler', '']);
+    await rdDo(page, 'extracts');
+    const shown = await page.$$eval('#wrRd .wr-rd-l li', els => els.map(li => [li.firstChild.nodeType === 3, li.innerText.replace(/\s+/g, ' ').trim(), li.querySelector('small').innerText.trim()]));
+    assert.equal(shown.length, 2);
+    await still(page, 'relecture-6-extraits.png');
+    await rdDo(page, 'back');
+    assert.deepEqual([(await rdSays(page))[0], sent.length], ['Les emprunts', 0], '« Annuler » : rien n\'est parti');
+
+    // 2. On cherche : seuls partent ces mots-là, sans cookie, sans dire de quelle page ils viennent
+    await seek('found');
+    await rdDo(page, 'send');
+    assert.deepEqual(await ended(), ['Passage déjà publié', '1 sur 2', 'Retrouvé dans « Tisserands et marchands des vallées, un essai », A. Exemple et B. Exemple, 2011 (HAL). Si vous l\'avez repris, mettez-le entre guillemets avec sa source.', 'Voir le document | Je garde', '']);
+    const link = () => page.$eval('#wrRdA a', a => [a.href, a.target, a.rel]);
+    assert.deepEqual(await link(), ['https://hal.science/hal-00000001', '_blank', 'noopener noreferrer']);
+    assert.deepEqual((await rdMarks(page))[0], ['inventaires dressés après les décès par des notaires pressés']);
+    await rdInSight(page);
+    await still(page, 'relecture-7-publie.png');
+    assert.deepEqual(sent.map(x => x.to), ['HAL', 'HAL', 'Wikipédia', 'Wikipédia'], 'une demande pour chercher, une pour vérifier, à chaque service');
+    for (const { says, head, url } of sent) {
+      for (const [, words] of says.matchAll(/"([^"]+)"/g)) assert.ok(shown.some(([, line]) => line.includes(words)), `« ${words} » n'était pas montré`);
+      assert.ok(!/cite@example|Saint-Aubin|marché/i.test(says + url), says);
+      assert.deepEqual([head.cookie, head.referer, head.authorization], [undefined, undefined, undefined]);
+    }
+    await rdDo(page, 'next');
+    assert.deepEqual([(await rdSays(page)).slice(1, 3), (await link())[0]], [['2 sur 2', 'Retrouvé dans « Foire » (Wikipédia). Si vous l\'avez repris, mettez-le entre guillemets avec sa source.'], 'https://fr.wikipedia.org/wiki/Foire']);
+    await rdDo(page, 'keep');
+    assert.deepEqual((await rdSays(page)).slice(0, 3), ['Tout est relu.', '', 'Cela ne remplace pas l\'analyse de votre université.']);
+
+    // 3. Rien trouvé ; et l'on redemande avant chaque recherche
+    await rdDo(page, 'back');
+    await seek('nothing');
+    assert.equal(sent.length, 0);
+    await rdDo(page, 'send');
+    assert.deepEqual((await ended()).slice(0, 4), ['Rien trouvé dans HAL et Wikipédia.', '', 'Cela ne remplace pas l\'analyse de votre université.', '']);
+    await still(page, 'relecture-8-rien.png');
+
+    // 4. « Arrêter » marche tout de suite, et plus rien ne part ensuite
+    await rdDo(page, 'back');
+    await seek('nothing', 1200);
+    await rdDo(page, 'send');
+    assert.deepEqual(await rdSaid(page, 0, 'Recherche dans HAL : 1 sur 2…'), ['Recherche dans HAL : 1 sur 2…', '', '', 'Arrêter', '']);
+    const t0 = Date.now();
+    await rdDo(page, 'stop');
+    assert.deepEqual((await ended()).slice(0, 3), ['Recherche arrêtée.', '', 'Rien n\'avait été trouvé jusque-là.']);
+    assert.ok(Date.now() - t0 < 900, `arrêtée en ${Date.now() - t0} ms`);
+    await page.waitForTimeout(1500);
+    assert.equal(sent.length, 1);
+
+    // 5. Les services ne répondent pas, ou l'on est hors connexion : on le dit, sans insister
+    await rdDo(page, 'back');
+    await seek('down');
+    await rdDo(page, 'send');
+    assert.deepEqual((await ended()).slice(0, 3), ['La recherche n\'a pas pu se faire.', '', 'Vérifiez votre connexion, puis réessayez.']);
+    assert.deepEqual(sent.map(x => x.to), ['HAL', 'Wikipédia', 'Wikipédia'].slice(0, sent.length));
+    await rdDo(page, 'back');
+    await ctx.setOffline(true);
+    sent.length = 0;
+    await rdDo(page, 'search');
+    assert.deepEqual((await rdSays(page)).slice(0, 3), ['Vous êtes hors connexion.', '', 'Cette recherche a besoin d\'internet.']);
+    assert.equal(sent.length, 0);
+    await ctx.setOffline(false);
+
+    // Les textes n'ont pas changé, et rien de ce qui est revenu n'est gardé, ni dans le compte ni sur l'appareil
+    assert.equal(await texts(), was);
+    assert.ok(!/hal-0000|un essai|A\. Exemple/.test(await page.evaluate(() => JSON.stringify([window.__fbStore.all(), { ...localStorage }]))));
+    await rdQuiet(page);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Citations : un appareil resté en 6.4.0 ne touche pas à un texte qui cite ; à jour, il le retrouve vivant', async () => {
     if (!file640('app.js')) { console.log('   (la version 6.4.0 n\'est pas dans cette copie du dépôt : scénario passé)'); return; }
     // 1. Texte gardé dans le compte, avec une image citée en légende, et une version
@@ -13804,6 +14208,102 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual((await kinds(t.page)).slice(0, 4), ['paragraph', 'table', 'paragraph', 'heading']);
     assert.deepEqual(t.page._errors, []);
     await t.ctx.close();
+  });
+
+  for (const [width, height, kb] of [[390, 844, 335], [360, 640, 260]]) await test(`Relecture au téléphone (${width} × ${height}) : en bas, à la place des outils, sans cacher le passage ; clavier ouvert, une ligne au-dessus de lui`, async () => {
+    const { ctx, page } = await rdPage(`u_relire_t${width}`, { before: (_, page) => withBoard(page, kb), viewport: { width, height }, touch: true });
+    const free = height - kb;
+    /** La barre est posée en bas (ou sur le clavier) ; rien ne déborde ; tout ce qui se touche fait au moins 44 px. */
+    const fits = async (what, floor = height) => {
+      const bar = await boxOf(page, '#wrRd');
+      assert.ok(Math.abs(bar.bottom - floor) <= 1 && bar.left >= 0 && bar.right <= width, `${what} : la barre finit à ${bar.bottom}, l'écran à ${floor}`);
+      assert.deepEqual(await page.evaluate(() => { const el = document.getElementById('wrRd'); return [document.documentElement.scrollWidth <= innerWidth, el.scrollWidth <= el.clientWidth]; }), [true, true], `${what} : rien ne déborde`);
+      const small = await page.$$eval('#wrRd :is(button, a.btn, label)', els => els.map(e => [e.textContent.trim() || e.getAttribute('aria-label'), e.getBoundingClientRect()]).filter(([, r]) => r.width && (r.height < 44 || r.width < 44)).map(([t, r]) => `${t} ${Math.round(r.width)} × ${Math.round(r.height)}`));
+      assert.deepEqual(small, [], what);
+      assert.equal(await page.isVisible('#wrTools'), false, `${what} : une seule barre à la fois`);
+      return bar;
+    };
+    await rdOpen(page);
+    await fits('le premier écran');
+    if (width === 390) await still(page, 'relecture-tel-1-ouvre.png');
+
+    // Chaque passage se voit au-dessus de la barre
+    await rdDo(page, 'style');
+    for (const n of [1, 2, 3]) {
+      assert.equal((await rdSays(page))[1], `${n} sur 3`);
+      const bar = await fits(`la remarque ${n}`);
+      assert.ok(bar.top > height * 0.45, `la barre prend ${Math.round(bar.bottom - bar.top)} px sur ${height}`);
+      await rdInSight(page);
+      if (n === 1 && width === 390) await still(page, 'relecture-tel-2-style.png');
+      await rdDo(page, 'next');
+    }
+    assert.equal((await rdSays(page))[0], 'Tout est relu.');
+    await fits('la fin');
+
+    // On touche le passage, le clavier s'ouvre : une ligne dit encore quoi, et la ligne où l'on écrit se voit entre le titre et elle
+    for (let i = 0; i < 3; i++) await rdDo(page, 'prev');
+    await page.tap('#wrEditor .wr-rd-u');
+    await board(page);
+    const bar = await fits('clavier ouvert', free);
+    assert.ok(bar.bottom - bar.top <= 60, `${Math.round(bar.bottom - bar.top)} px`);
+    assert.deepEqual((await rdSays(page)).slice(1, 3), ['', '']);
+    const caret = async () => {
+      const [top, bottom] = await page.evaluate(() => { const r = getSelection().getRangeAt(0).getBoundingClientRect(); return [r.top, r.bottom]; });
+      const [head, foot] = [await boxOf(page, '#wrTop .wr-line'), await boxOf(page, '#wrRd')];
+      assert.ok(top >= head.bottom - 1 && bottom <= foot.top + 1, `le curseur à ${top}, vu de ${head.bottom} à ${foot.top}`);
+    };
+    await caret();
+    if (width === 390) await still(page, 'relecture-tel-3-clavier.png');
+    await page.evaluate(() => { document.querySelector('#wrEditor .ProseMirror').focus(); getSelection().selectAllChildren(document.querySelector('#wrEditor .wr-rd-p')); });
+    await page.waitForTimeout(90);
+    await page.keyboard.type('Chaque mardi, le marché nourrit la ville. Le sel vient de Brouage.');
+    await rdSaid(page, 0, 'Plus rien à signaler ici.');
+    await caret();
+    // La suivante : le clavier se ferme, tout l'écran sert à lire
+    await rdDo(page, 'next');
+    assert.equal(await page.evaluate(() => document.activeElement.classList.contains('wr-text')), false);
+    await board(page, false);
+    assert.equal((await rdSays(page))[1], '1 sur 2');
+    await fits('la suivante');
+    await rdInSight(page);
+
+    // Une citation sans source : « Citer », puis « Note ». La note prend la place de la barre, qui revient ensuite
+    await rdDo(page, 'back');
+    await rdDo(page, 'loans');
+    await page.waitForSelector('#wrRd[data-at="loans"]');
+    await fits('les emprunts');
+    await rdDo(page, 'here');
+    await rdDo(page, 'next');
+    await fits('trois boutons');
+    await rdInSight(page);
+    await rdDo(page, 'source');
+    await page.waitForSelector('#wrCiteModal:not(.hidden) .wr-steps');
+    await page.tap('#wrCiteModal >> text=« Note »');
+    await page.waitForSelector('#wrEditor .wr-fnedit, .wr-fntray .wr-fnedit');
+    await board(page);
+    assert.deepEqual([await page.isVisible('#wrCiteModal'), await page.isVisible('#wrRd'), await page.isVisible('.wr-fnedit')], [false, false, true]);
+    await page.keyboard.type('Récit de voyage, 1752, f. 12.');
+    await page.tap('.wr-fnbox >> text=Terminer');
+    await page.waitForSelector('#wrRd:not(.hidden)');
+    await rdSaid(page, 0, 'Tout est relu.');
+    await board(page, false);
+
+    // En direct : un nombre au-dessus des outils, que le doigt atteint
+    for (let i = 0; i < 2; i++) await rdDo(page, 'back');
+    await page.tap('#wrRd .wr-check');
+    assert.equal(await page.isChecked('#wrRdOn'), true);
+    await rdDo(page, 'close');
+    await until(() => page.isVisible('#wrRdLive'), 'le nombre se montre');
+    const [say, tools] = [await boxOf(page, '#wrRdLive'), await boxOf(page, '#wrTools')];
+    assert.deepEqual([await plain(page, '#wrRdLive'), say.bottom - say.top >= 44, say.bottom <= tools.top + 1], ['Relecture : 2 passages', true, true]);
+    if (width === 390) await still(page, 'relecture-tel-4-direct.png');
+    await page.tap('#wrRdLive');
+    assert.equal(/ sur 2$/.test((await rdSays(page))[1]), true);
+    await rdDo(page, 'close');
+    assert.equal(await page.isVisible('#wrTools'), true, 'refermée, les outils reviennent');
+    await rdQuiet(page);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
   });
 
   await test('Éditeur au téléphone : la page grossie par l\'iPhone garde ses outils, et couché le texte reste lisible', async () => {
