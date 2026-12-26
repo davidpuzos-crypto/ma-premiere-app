@@ -5478,5 +5478,6 @@ await import('./bib.test.mjs');
 await import('./zotero.test.mjs');
 await import('./sources.test.mjs');
 await import('./groupes.test.mjs');
+await import('./groupes-ecran.test.mjs');
 await import('./partage.test.mjs');
 await import('./stylo.test.mjs');

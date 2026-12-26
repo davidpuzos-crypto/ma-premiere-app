@@ -539,7 +539,7 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   assert.deepEqual(G.loadsOf(st).map(x => [x.name, x.pages, x.tasks]), [['Lea', 6, 1], ['Hugo', 3, 0], ['Ines', 3, 0]]);
   assert.equal(flat(G.sayLoads(G.loadsOf(st))), 'Vous 6 pages et 1 tâche, Hugo 3, Ines 3');
   const link = 'https://lejournaldebord.org/groupe/?c=K7MP4XQT';
-  assert.equal(flat(G.sayInvite(st, T, 'travail', link, 'K7MP4XQT')), `J'ai posé le plan de notre travail « Dossier » : 19 pages, à rendre le 18 janvier. Il reste des parties à prendre. Pour voir, sans compte : ${link} (code K7MP 4XQT)`);
+  assert.equal(flat(G.sayInvite(st, T, 'travail', link, 'K7MP4XQT')), `J'ai posé le plan de notre travail « Dossier » : 19 pages, à rendre le 18 janvier. Il reste une partie à prendre. Pour voir, sans compte : ${link} (code K7MP 4XQT)`);
   G.give(st.chapters, 'c', 'who', ['ines']);
   assert.match(flat(G.sayInvite(st, T, 'travail', link, 'K7MP4XQT')), /Chaque partie a un prénom, et tout peut encore changer/);
   const inv = G.readInvite(clone(G.inviteOf(G.toShared(st, 'lea'), { ...st.group, id: 'gabcdef' }, 'lea', T)));

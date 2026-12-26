@@ -685,7 +685,7 @@ export function newPlace(bytes = crypto.getRandomValues(new Uint8Array(8))) {
 /** Ajoute des prénoms à la liste, l'un après l'autre ; un prénom déjà là n'est pas ajouté deux fois. Renvoie leurs places. */
 export function addPeople(m, list, now = new Date().toISOString(), place = newPlace) {
   const t = Date.parse(now);
-  return list.map(x => String(x || '').replace(/\s+/g, ' ').trim().slice(0, 30)).filter(Boolean).map((n, i) => {
+  return list.map(x => String(x || '').replace(/\s+/g, ' ').trim().slice(0, 30).trim()).filter(Boolean).map((n, i) => {
     const old = placesOf(m).find(u => sameName(m[u].n, n));
     if (old) return old;
     const u = place();
@@ -792,6 +792,8 @@ export function mark(state, id, v, today) {
 }
 const nbsp = '\u00A0';
 const quote = t => `«${nbsp}${t}${nbsp}»`;
+/** Un titre qui doit tenir sur un bouton ou dans un message : coupé, cela se voit. */
+const short = t => (t.length > 40 ? `${t.slice(0, 39).trimEnd()}…` : t);
 /** Une date proche se dit sans son année. */
 export const nearly = (d, today) => sayDate(d, Math.abs(diffDays(today, d)) < 300 ? d : today);
 /** « le 29 janvier », ou « en janvier 2027 » quand on ne connaît que le mois. */
@@ -831,7 +833,8 @@ export function whoOf(state, id, today) {
   const free = open.filter(l => !l.who.length).length;
   if (free) return { ...out, is: names ? '' : 'free', text: names ? `${names}, ${free}${nbsp}à${nbsp}prendre` : `À${nbsp}prendre` };
   const due = open.every(l => l.due === open[0].due) ? open[0].due : '';
-  return due ? { ...out, text: `${names}, ${frDate(due, { day: 'numeric', month: 'short' }).replace(' ', nbsp)}`, late: due < today } : out;
+  const far = due && Math.abs(diffDays(today, due)) >= 300 ? { year: 'numeric' } : {};       // comme nearly : l'année ne se dit que de loin
+  return due ? { ...out, text: `${names}, ${frDate(due, { day: 'numeric', month: 'short', ...far }).replace(/ /g, nbsp)}`, late: due < today } : out;
 }
 /**
  * La fiche d'une partie ou d'une tâche, ou null si elle n'est plus là :
@@ -865,9 +868,12 @@ export function mineToDo(state, today) {
 export function sayCharge(state, id, today) {
   const x = sheetOf(state, id, today);
   if (!x) return '';
-  if (x.mixed) return 'Chaque sous-partie a sa personne.';
-  const who = x.who.length ? sayWho(state, x.who).replace(/^Vous/, 'vous') : 'personne pour l\'instant';
-  return `Qui s'en charge : ${who}${x.due && !x.done ? `, pour le ${nearly(x.due, today)}` : ''}.`;
+  if (x.mixed) {
+    const free = freeParts(state).filter(l => l.ch.id === id).length;
+    return free ? `${few(free, 'sous-partie est', 'sous-parties sont')} encore à prendre.` : 'Chaque sous-partie a sa personne.';
+  }
+  const due = x.due && !x.done ? `pour le ${nearly(x.due, today)}` : '';
+  return x.who.length ? `Qui s'en charge : ${sayWho(state, x.who).replace(/^Vous/, 'vous')}${due && `, ${due}`}.` : `Qui s'en charge : personne pour l'instant.${due && ` À finir ${due}.`}`;
 }
 /** Les prénoms de qui s'occupe de cette partie (d'un chapitre découpé : de toutes ses sous-parties), dans l'ordre du groupe. */
 export function namesOn(state, id) {
@@ -880,7 +886,7 @@ export function namesOn(state, id) {
 export function sayMore(state, id, n) {
   const l = leaves(state.chapters).find(x => x.id === id);
   if (!l || l.who.includes(state.group.me)) return null;
-  const title = `«${nbsp}${l.title.length > 40 ? `${l.title.slice(0, 39).trimEnd()}…` : l.title}${nbsp}»`;
+  const title = quote(short(l.title));
   return l.who.length ? { text: `${sayPages(n)} de plus pour ${sayWho(state, l.who)}, sur ${title}.` } : { text: `${title} : ${sayPages(n)} de plus. Personne ne s'en charge encore.`, take: true };
 }
 /** Ma partie en cours : celle que j'ai touchée en dernier (at), sinon la première à finir. */
@@ -895,24 +901,24 @@ export function dayOf(state, today, at = '') {
   const { me } = state.group;
   const end = endOf(state, today);
   const list = leaves(state.chapters);
-  const by = d => (d ? `, pour le ${nearly(d, today)}` : '');
+  const by = d => (d >= today ? `, pour le ${nearly(d, today)}` : '');      // une date passée ne se dit plus comme si elle venait
   const out = { is: '', val: null, head: '', pct: 0, text: '', go: null, also: null };
   // Quelqu'un d'autre relit mieux que soi
   const read = list.filter(l => l.done && l.review === 'sent');
   const toRead = read.find(l => !l.who.includes(me)) || read[0];
-  const reading = toRead && { do: 'read', id: toRead.id, label: `Relire ${quote(toRead.title.slice(0, 40))}` };
+  const reading = toRead && { do: 'read', id: toRead.id, label: `Relire ${quote(short(toRead.title))}` };
   const free = freeParts(state);
   const take = free.length ? { do: 'take', id: free.length === 1 ? free[0].id : '', label: free.length === 1 ? 'La prendre' : 'Choisir une partie' } : null;
-  const freeSaid = () => `À prendre : ${sayNames(free.slice(0, 3).map(l => (l.left > 0 ? `${l.title} (${sayPages(l.left)})` : l.title)))}${free.length > 3 ? '…' : '.'}`;
+  const freeSaid = () => `À prendre : ${sayNames(free.slice(0, 3).map(sayFree))}${free.length > 3 ? '…' : '.'}`;
   if (list.length && list.every(l => l.done)) {
     const due = !state.deadline || state.deadline < today ? '' : ` À rendre ${dueOn(state, today)}.`;
     const unread = list.filter(l => l.review !== 'ok');
     return { ...out, is: 'all', head: 'Tout est écrit', pct: 100, go: reading || null,
-      text: unread.length ? `Il reste à relire ${unread.length === list.length ? 'l\'ensemble, d\'une traite' : listed(unread.slice(0, 3).map(l => l.title))}.${due}` : `Tout est relu.${due}` };
+      text: unread.length ? `Il reste à relire ${unread.length === list.length ? 'l\'ensemble, d\'une traite' : unread.length > 3 ? `${quote(unread[0].title)}, ${quote(unread[1].title)} et ${unread.length - 2}${nbsp}autres` : listed(unread.map(l => l.title))}.${due}` : `Tout est relu.${due}` };
   }
   const share = myShare(state, today, end);
   if (!share) {
-    return { ...out, is: 'none', head: 'Rien à votre nom', go: take, text: free.length ? freeSaid() : 'Chaque partie a déjà quelqu\'un. Pour vous y mettre à deux, touchez un prénom dans le plan.' };
+    return { ...out, is: 'none', head: jobOf(state, today) ? 'Pas encore de partie' : 'Rien à votre nom', go: take, text: free.length ? freeSaid() : 'Chaque partie a déjà quelqu\'un. Pour vous y mettre à deux, touchez un prénom dans le plan.' };
   }
   const p = nowOf(share, at);
   if (!p) {
@@ -924,26 +930,29 @@ export function dayOf(state, today, at = '') {
     }
     const left = tenth(list.reduce((s, l) => s + l.left, 0));
     return { ...out, is: 'done', head: 'Votre part est écrite', pct: 100, go: toRead && !toRead.who.includes(me) ? reading : take,
-      text: toRead && !toRead.who.includes(me) ? `${quote(toRead.title)}${toRead.who.length ? `, de ${sayWho(state, toRead.who)},` : ''} attend une relecture.` : free.length ? freeSaid() : `Le reste avance : encore ${sayPages(left)}${by(end)}.` };
+      text: toRead && !toRead.who.includes(me) ? `${quote(toRead.title)}${toRead.who.length ? `, par ${sayWho(state, toRead.who)},` : ''} attend une relecture.` : free.length ? freeSaid() : left > 0 ? `Le reste avance : encore ${sayPages(left)}${by(end)}.` : 'Le reste avance.' };
   }
-  const now = paceOf(state, me)[today] || 0;
+  const now = dayParts(state, today).parts.reduce((s, x) => s + (whoOf(state, x.id, today).mine ? x.n : 0), 0);      // une page se compte par partie : à deux dessus, elle en vaut toujours une
   const pre = now >= 0.05 ? `${sayPages(now)} aujourd'hui. ` : '';
   const near = p.target > 0 && p.written >= p.target * 0.75;
   const late = !!p.due && p.due < today;
-  const more = share.parts.filter(x => !x.done).length > 1;
+  const todo = share.parts.filter(x => !x.done);
+  const soon = tenth(todo.filter(x => x.by && x.by <= p.by).reduce((s, x) => s + x.left, 0));      // ce qu'il faut finir ce jour-là, ou avant
   const pair = p.with.length ? (p.with.length === 1 ? `Avec ${nameOf(state.group.m, p.with[0])}, il` : `À ${p.with.length + 1}, il`) : 'Il';
-  const text = !(p.target > 0) ? `${pre}Donnez-lui un nombre de pages dans le plan : vous verrez ce qu'il en reste.`
-    : late ? `${pre}La date de ${quote(p.title)} est passée. Il y reste ${sayPages(p.left)} à écrire.`
-    : more ? `${pre}Il vous reste ${sayPages(share.left)} en tout${by(p.by)}${p.by !== end && end ? ' pour celle-ci' : ''}.`
+  const text = late ? `${pre}La date de ${quote(p.title)} est passée.${p.left > 0 ? ` Il y reste ${sayPages(p.left)} à écrire.` : ''}`
+    : !(p.target > 0) ? `${pre}Donnez-lui un nombre de pages dans le plan : vous verrez ce qu'il en reste.`
+    : todo.length > 1 ? `${pre}Il vous reste ${sayPages(share.left)} en tout${by(p.by) && soon < share.left ? `, dont ${num(soon)} pour le ${nearly(p.by, today)}` : by(p.by)}.`
     : `${pre}${pair} vous reste ${sayPages(p.left)}${by(p.by)}.`;
   return { ...out, is: late ? 'late' : 'on', val: [p.written, `${p.written >= 2 ? 'pages' : 'page'}${p.target > 0 ? ` sur ${num(p.target)}` : ''}`], pct: p.target > 0 ? Math.min(100, (p.written / p.target) * 100) : 0, text,
     go: { do: 'page', id: p.id, label: '+1 page' }, also: near ? { do: 'said', id: p.id, label: 'C\'est écrit' } : late ? { do: 'date', id: p.id, label: 'Choisir une autre date' } : null };
 }
 /** Ce qui est à mon nom et ne se compte pas en pages : { id, text }, ou null. */
 export function jobOf(state, today) {
-  const mine = tasksOf(state.group.t).filter(x => !x.ok && x.who.includes(state.group.me)).sort((a, b) => ((a.d || '9') < (b.d || '9') ? -1 : 1));
+  const { me } = state.group;
+  const mine = tasksOf(state.group.t).filter(x => !x.ok && x.who.includes(me)).sort((a, b) => ((a.d || '9') < (b.d || '9') ? -1 : 1));
   if (!mine.length) return null;
-  return { id: mine[0].id, text: `Aussi à vous : ${sayNames(mine.slice(0, 2).map(x => x.n))}${mine.length > 2 ? '…' : ''}${mine.length === 1 && mine[0].d ? `, pour le ${nearly(mine[0].d, today)}` : ''}` };
+  const also = leaves(state.chapters).some(l => l.who.includes(me));       // en plus d'une partie
+  return { id: mine[0].id, text: `${also ? 'Aussi à' : 'À'} vous : ${sayNames(mine.slice(0, 2).map(x => x.n))}${mine.length > 2 ? '…' : ''}${mine.length === 1 && mine[0].d >= today ? `, pour le ${nearly(mine[0].d, today)}` : ''}` };
 }
 /** Un travail de moins de deux mois : la date « à ce rythme » y saute trop pour se lire en grand ; elle est derrière « Détail ». */
 export const isShort = (state, today) => !!state.deadline && diffDays(state.dueFrom || state.trackedSince || today, state.deadline) <= 62;
@@ -983,7 +992,8 @@ export function sayPace(state, fc, today) {
   const by = fc.writingEnd ? nearly(fc.writingEnd, today) : '';
   const out = ['Cette semaine : les pages notées par tout le groupe depuis lundi.'];
   if (fc.need > 0 && fc.remaining > 0 && by) {
-    out.push(`À tenir : il reste ${sayPages(fc.remaining)} d'ici le ${by}${diffDays(today, fc.writingEnd) >= 7 ? `, soit ${num(fc.need)} par semaine` : ''}.${fc.proof > 0 ? ` Le groupe garde ensuite ${spanWords(fc.proof)} pour relire. Ce temps se règle avec « Modifier », à côté de la date.` : ''}`);
+    const days = diffDays(today, fc.writingEnd);
+    out.push(`À tenir : il reste ${sayPages(fc.remaining)} ${days ? `d'ici le ${by}` : 'à écrire aujourd\'hui'}${days >= 7 && tenth(fc.need) > 0 ? `, soit ${num(fc.need)} par semaine` : ''}.${fc.proof > 0 ? ` Le groupe garde ensuite ${spanWords(fc.proof)} pour relire. Ce temps se règle avec « Modifier », à côté de la date.` : ''}`);
   }
   out.push('Une partie dite écrite ne demande plus de pages, même si elle en a moins que prévu : le total du travail suit.');
   return out;
@@ -998,19 +1008,22 @@ export function sayGuess(fc, today) {
 }
 /** Ce qui a changé sans moi, en une ligne : « Depuis mardi : 3 pages de plus sur « Contexte ». « Méthode », c'est écrit. » news : newsOf ; since : le jour de ma dernière visite. */
 export function sayNews(news, since, state, today) {
+  // La ligne reste là pendant que le reste change : un prénom effacé depuis, ou une date passée, ne s'y dit plus
+  const who = (x, one, many) => { const l = x.who.map(u => nameOf(state.group.m, u)).filter(Boolean); return l.length ? `${sayNames(l)} ${l.length > 1 ? many : one}` : ''; };
   const say = {
-    deadline: x => (x.d ? `on rend ${dueOn(state, today)}` : 'il n\'y a plus de date de rendu'),
+    deadline: () => (!state.deadline ? 'il n\'y a plus de date de rendu' : state.deadline >= today ? `on rend ${dueOn(state, today)}` : ''),
     doc: () => 'votre document commun est relié, les pages s\'y comptent toutes seules',
     link: () => 'votre document commun s\'ouvre maintenant d\'un geste',
-    due: x => `${quote(x.title)} est à finir pour le ${nearly(x.d, today)}`,
+    due: x => (x.d >= today ? `${quote(x.title)} est à finir pour le ${nearly(x.d, today)}` : ''),
     done: x => `${quote(x.title)}, c'est écrit`,
-    taken: x => `${sayNames(x.who.map(u => nameOf(state.group.m, u)))} ${x.who.length > 1 ? 'prennent' : 'prend'} ${quote(x.title)}`,
-    in: x => `${sayNames(x.who.map(u => nameOf(state.group.m, u)))} ${x.who.length > 1 ? 'sont' : 'est'} dans le groupe`,
+    taken: x => { const w = who(x, 'prend', 'prennent'); return w && `${w} ${quote(x.title)}`; },
+    in: x => { const w = who(x, 'est', 'sont'); return w && `${w} dans le groupe`; },
     pages: x => `${sayPages(x.n)} de plus${x.parts.length === 1 ? ` sur ${quote(x.parts[0].title)}` : ''}`,
     plan: x => (x.added && !x.gone ? `${few(x.added, 'partie')} de plus dans le plan` : 'le plan a changé'),
   };
   const own = news.filter(x => x.k === 'mine');
-  const list = [...news.filter(x => x.k === 'deadline').map(say.deadline), ...(own.length ? [`${listed(own.map(x => x.title))} ${own.length > 1 ? 'sont' : 'est'} à votre nom`] : []), ...news.filter(x => say[x.k] && x.k !== 'deadline').map(x => say[x.k](x))];
+  const mine = !own.length ? '' : `${own.length > 3 ? few(own.length, 'partie') : listed(own.map(x => x.title))} ${own.length > 1 ? 'sont' : 'est'} à votre nom`;
+  const list = [...news.filter(x => x.k === 'deadline').map(say.deadline), mine, ...news.filter(x => say[x.k] && x.k !== 'deadline').map(x => say[x.k](x))].filter(Boolean);
   if (!list.length) return '';
   const n = since ? diffDays(since, today) : 0;
   const from = n === 1 ? 'Depuis hier' : n > 1 && n < 7 ? `Depuis ${frDate(since, { weekday: 'long' })}` : n >= 7 ? `Depuis le ${nearly(since, today)}` : 'Du nouveau';
@@ -1250,7 +1263,7 @@ export function needsEye(card, today) {
 export function newsOf(was, now, me, today, seats = [{}, {}]) {
   const out = [];
   if (!was) return out;
-  if (was.deadline !== now.deadline) out.push({ k: 'deadline', d: now.deadline });
+  if (was.deadline !== now.deadline || was.deadlineMonth !== now.deadlineMonth) out.push({ k: 'deadline', d: now.deadline });
   if (!some(was.docFiles) && some(now.docFiles)) out.push({ k: 'doc' });
   else if (now.link && now.link !== was.link) out.push({ k: 'link' });
   const [a, b] = [was, now].map(x => new Map(leaves(chaptersOf(x.p)).map(l => [l.id, l])));
@@ -1293,28 +1306,34 @@ export function creditsOf(state) {
    DIRE AU GROUPE — un message toujours prêt, à envoyer là où le groupe se parle déjà
 ------------------------------------------------------------ */
 const num = v => String(tenth(v)).replace('.', ',');
-export const sayPages = v => `${num(v)}\u00A0page${v >= 2 ? 's' : ''}`;
+/** « 1,9 page », « 2 pages » : le pluriel suit le nombre tel qu'il se lit. */
+export const sayPages = v => `${num(v)}\u00A0page${Math.abs(tenth(v)) >= 2 ? 's' : ''}`;
 /** « Hugo », « Hugo et Inès », « Hugo, Inès et Sami ». */
 export const sayNames = list => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} et ${list[list.length - 1]}`);
+/** Une partie à prendre, et ce qu'il y reste : « Bilan (3 pages) ». */
+const sayFree = l => (l.left > 0 ? `${l.title} (${sayPages(l.left)})` : l.title);
 const quoted = title => (title ? `« ${title} »` : 'notre travail');
 const listed = list => sayNames(list.map(t => `« ${t} »`));
 /** « Vous 4 pages et 3 tâches, Hugo 7, Inès 7, Sami rien » : si les parts sont égales, cela se lit d'un coup. */
-export const sayLoads = loads => loads.map((x, i) => {
+export const sayLoads = loads => loads.map(x => {
   const jobs = x.tasks ? `${x.tasks} tâche${x.tasks > 1 ? 's' : ''}` : '';
-  const pages = x.pages > 0 ? (i ? num(x.pages) : sayPages(x.pages)) : '';
+  const pages = x.pages > 0 ? (x === loads.find(y => y.pages > 0) ? sayPages(x.pages) : num(x.pages)) : '';
   return `${x.me ? 'Vous' : x.name} ${[pages, jobs].filter(Boolean).join(' et ') || 'rien'}`;
 }).join(', ');
+/** « à rendre le 18 janvier » ; rien sans date, ni une fois qu'elle est passée : un message n'annonce que ce qui vient. */
+const toHand = (state, today) => (state.deadline && state.deadline >= today ? `à rendre ${dueOn(state, today)}` : '');
 /** Le message qui porte l'invitation : ce qui est proposé, et que tout peut encore changer. word : rapport, mémoire… ; link : son adresse. */
 export function sayInvite(state, today, word, link, code) {
   const pages = sums(state.chapters).total;
-  const open = leaves(state.chapters).filter(l => !l.done);
-  const all = open.length > 0 && open.every(l => l.who.length);
-  const about = state.documentTitle ? `J'ai posé le plan de notre ${word} « ${state.documentTitle} »` : `J'ai posé le plan de notre ${word}`;
-  const facts = [pages > 0 ? sayPages(pages) : '', state.deadline ? `à rendre ${dueOn(state, today)}` : ''].filter(Boolean).join(', ');
-  return `${about}${facts ? ` : ${facts}` : ''}. ${all ? 'Chaque partie a un prénom, et tout peut encore changer.' : 'Il reste des parties à prendre.'} Pour voir, sans compte : ${link} (code ${sayCode(code)})`;
+  const list = leaves(state.chapters);
+  const free = freeParts(state).length;
+  const about = `${list.length ? 'J\'ai posé le plan de' : 'J\'ai ouvert un groupe pour'} notre ${word}${state.documentTitle ? ` « ${state.documentTitle} »` : ''}`;
+  const facts = [pages > 0 ? sayPages(pages) : '', toHand(state, today)].filter(Boolean).join(', ');
+  const now = !list.length ? 'Le plan reste à faire.' : list.every(l => l.done) ? 'Tout est écrit.' : free ? `Il reste ${free > 1 ? 'des parties' : 'une partie'} à prendre.` : 'Chaque partie a un prénom, et tout peut encore changer.';
+  return `${about}${facts ? ` : ${facts}` : ''}. ${now} Pour voir, sans compte : ${link} (code ${sayCode(code)})`;
 }
 /** La part de quelqu'un, en une phrase : « « Introduction » et « Conclusion », 5 pages, pour le 18 janvier ». share : shareIn. */
-export const sayShare = (share, today) => [listed([...share.rows, ...share.tasks].map(x => x.title)), share.pages > 0 ? sayPages(share.pages) : '', share.by ? `pour le ${nearly(share.by, today)}` : ''].filter(Boolean).join(', ');
+export const sayShare = (share, today) => [listed([...share.rows, ...share.tasks].map(x => x.title)), share.pages > 0 ? sayPages(share.pages) : '', share.by >= today ? `pour le ${nearly(share.by, today)}` : ''].filter(Boolean).join(', ');
 /** Ce qu'on répond à qui a proposé le plan. */
 export const sayYes = (share, today) => `Ça me va pour ${sayShare(share, today)}.`;
 export const sayRather = (share, title, link) => (share.rows.length ? `Je préférerais « ${title} » à ${listed(share.rows.map(x => x.title))}. Quelqu'un échange avec moi ? ${link}` : `Je veux bien prendre « ${title} ». Ça vous va ? ${link}`);
@@ -1326,15 +1345,17 @@ export function sayPlan(state, today) {
   const list = placesOf(m).map(u => [nameOf(m, u), [...leaves(state.chapters).filter(l => !l.done && l.who.includes(u)).map(l => l.title), ...jobs.filter(x => x.who.includes(u)).map(x => x.n)]]).filter(x => x[1].length);
   const free = [...freeParts(state).map(l => l.title), ...jobs.filter(x => !x.who.length).map(x => x.n)];
   return [`Qui fait quoi dans ${quoted(state.documentTitle)} :`, ...list.map(([n, x]) => `${n} : ${x.join(', ')}`), ...(free.length ? [`À prendre : ${free.join(', ')}`] : []),
-    ...(end ? [`Tout est à finir pour le ${nearly(end, today)}. Rien n'est figé, on peut encore changer.`] : ['Rien n\'est figé, on peut encore changer.'])].join('\n');
+    ...(end >= today ? [`Tout est à finir pour le ${nearly(end, today)}. Rien n'est figé, on peut encore changer.`] : ['Rien n\'est figé, on peut encore changer.'])].join('\n');
 }
 /** Une partie vient d'être finie : le groupe l'apprend, et sait quoi faire ensuite. */
 export function sayDone(state, id, link) {
   const l = leaves(state.chapters).find(x => x.id === id);
   const ch = state.chapters.find(c => c.id === id);
-  const left = tenth(leaves(state.chapters).reduce((s, x) => s + x.left, 0));
+  const open = leaves(state.chapters).filter(x => !x.done);
+  const left = tenth(open.reduce((s, x) => s + x.left, 0));
   const n = l ? l.written : ch ? sums([ch]).written : 0;
-  return `« ${(l || ch || { title: '' }).title} », c'est écrit${n > 0 ? ` : ${sayPages(n)}` : ''}. ${left > 0 ? `Il nous en reste ${num(left)}.` : 'Tout est écrit !'} Quelqu'un peut relire ? ${link}`;
+  const rest = !open.length ? 'Tout est écrit !' : !(left > 0) ? `Il nous reste ${few(open.length, 'partie')} à écrire.` : n > 0 ? `Il nous en reste ${num(left)}.` : `Il nous reste ${sayPages(left)}.`;
+  return `« ${(l || ch || { title: '' }).title} », c'est écrit${n > 0 ? ` : ${sayPages(n)}` : ''}. ${rest} Quelqu'un peut relire ? ${link}`;
 }
 /** Ensuite : où en est le travail, et ce qui reste à prendre. Sans prénom à côté de ce qui manque. */
 export function sayWhere(state, totals, today) {
@@ -1343,10 +1364,12 @@ export function sayWhere(state, totals, today) {
   const say = (word, l) => (l.length ? [`${word} : ${l.map(x => x.title).join(', ')}`] : []);
   const open = list.filter(l => !l.done);
   const free = freeParts(state);
-  return [`${state.documentTitle || 'Notre travail'}${state.deadline ? `, à rendre ${dueOn(state, today)}` : ''} : ${sayPages(totals.written)} sur ${num(totals.total)}.`,
+  const hand = toHand(state, today);
+  const count = totals.total > 0 ? `${sayPages(totals.written)} sur ${num(totals.total)}` : totals.written > 0 ? `déjà ${sayPages(totals.written)}` : '';      // jamais « 0 page sur 0 »
+  return [`${state.documentTitle || 'Notre travail'}${hand && `, ${hand}`}${count && ` : ${count}`}.`,
     ...say('Écrit', list.filter(l => l.done)), ...say('En cours', open.filter(l => l.who.length && l.written > 0)), ...say('Pas commencé', open.filter(l => l.who.length && !l.written)),
-    ...(free.length ? [`À prendre : ${free.map(l => `${l.title} (${sayPages(l.left)})`).join(', ')}`] : []),
-    ...(end && open.length ? [`À finir pour le ${nearly(end, today)}.`] : [])].join('\n');
+    ...(free.length ? [`À prendre : ${free.map(sayFree).join(', ')}`] : []),
+    ...(end >= today && open.length ? [`À finir pour le ${nearly(end, today)}.`] : [])].join('\n');
 }
 
 /* ------------------------------------------------------------

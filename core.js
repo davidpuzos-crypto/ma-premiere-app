@@ -565,7 +565,9 @@ export function notePart(state, k, id, diff, t = '', quick = false) {
 
 /** Un jour corrigé à la baisse : ses saisies ne disent pas plus de pages que lui. Les dernières cèdent d'abord. */
 export function fitParts(state, k) {
-  let over = hundredth(partsOn(state, k).reduce((n, x) => n + x.p, 0) - Math.max(0, writtenOn(state, k)));
+  // Dans un groupe, un document relu a pu prendre à une partie ce qu'il donne à une autre : ce qui est en moins compte aussi
+  const said = state.group ? Object.entries(state.group.days[k] || {}).filter(([id]) => id !== '_').map(([, p]) => p) : partsOn(state, k).map(x => x.p);
+  let over = hundredth(said.reduce((n, p) => n + p, 0) - Math.max(0, writtenOn(state, k)));
   for (const { s, p } of partsOn(state, k)) {
     if (over <= 0.004) break;
     over = hundredth(over + notePart(state, k, s, -Math.min(over, p)));
