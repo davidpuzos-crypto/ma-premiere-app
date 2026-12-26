@@ -57,7 +57,7 @@ export function fakeServices({ hal = [], wiki = [], alex = [] } = {}) {
     if (/wikipedia/.test(u.host)) {
       if (body.get('prop') === 'extracts') { const d = wiki.find(x => x.title === body.get('titles')); return { query: { pages: [d ? { title: d.title, extract: d.text } : { missing: true }] } }; }
       const hits = wiki.map(d => ({ d, q: said(body.get('srsearch')).find(q => holds(d, q)) })).filter(x => x.q);
-      return { query: { search: hits.slice(0, 5).map(({ d, q }) => {
+      return { query: { searchinfo: { totalhits: hits.length }, search: hits.slice(0, 5).map(({ d, q }) => {
         const ws = d.text.split(/\s+/);
         const at = ws.findIndex((w, k) => norm(ws.slice(k, k + q.split(' ').length).join(' ')) === norm(q));
         return { title: d.title, snippet: ws.slice(Math.max(0, at - 8), at + 16).map((w, k) => (k === 8 ? `<span class="searchmatch">${w}</span>` : w)).join(' ') };

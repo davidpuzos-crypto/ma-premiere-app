@@ -144,7 +144,7 @@ for (const pages of [10, 70]) {
   assert.equal(said[1].note, '« Foire du plateau », Wikipédia, https://fr.wikipedia.org/wiki/Foire_du_plateau.');
   assert.equal(net.sent.filter(x => /prop=extracts/.test(x.says)).length, 1, 'un article ne se télécharge qu\'une fois');
   assert.ok(net.sent.every(x => x.url === 'https://fr.wikipedia.org/w/api.php?origin=*' && x.o.method === 'POST'));
-  for (const { says } of net.sent) for (const [, q] of says.matchAll(/"([^"]+)"/g)) assert.equal(words(q), 5);
+  for (const { says } of net.sent) for (const [, q] of says.matchAll(/"([^"]+)"/g)) assert.ok(words(q) === 5 || (/srlimit=1$|srlimit=1\D/.test(says) && words(q) <= 12), q);      // un petit passage, cherché une fois encore : est-ce une formule ?
   assert.ok((await run(b, network(), P.nothingYet(), { services: ['Wikipédia'] })).said.length === 0);
   const en = network({}, () => null);
   en.lang = 'en';
@@ -166,6 +166,11 @@ for (const pages of [10, 70]) {
   assert.ok(said[0].found >= 90 && said[1].found >= 150, `${said.map(r => r.found)} mots`);
   assert.ok(net.sent.length <= 60, `${net.sent.length} recherches`);
   assert.ok(net.sent.every(x => x.url.startsWith('https://api.openalex.org/works?') && x.o.method === 'GET' && x.o.credentials === 'omit'));
+  // Retouché, il ne dit que ce dont il est sûr
+  const mine = dice(78);
+  const near = await run(blocks(invent(mine, 100), retouch(pickFrom(ONE, 300, 210), 0.12, mine), invent(mine, 100)), network({ alex }), P.nothingYet(), { services: ['OpenAlex'] });
+  assert.equal(near.said.length, 1);
+  assert.match(near.said[0].why, /^\d+ de ces \d+ mots sont aussi dans « Un article d'ailleurs », B\. Exemple, 2018 \(OpenAlex\)\.$/);
   // Ce que HAL a déjà retrouvé ne lui est pas redemandé
   const both = network({ hal: [hal(11, 'Un article d\'ailleurs', 'B. Exemple', 2018, ONE)], alex: [alex[0]] });
   const all = await run(b, both);
@@ -185,6 +190,15 @@ for (const pages of [10, 70]) {
     `Elle écrit : « ${QUOTED} » (Vasseur, 2011). ${invent(rnd, 60)}`, p(`Puis : « ${pickFrom(OLD, 105, 30)}`, note('Vasseur, p. 12.'), ' ». Voilà.'));
   const { said } = await run(b, network({ hal: others }));
   assert.deepEqual(said.map(r => r.why), [], 'une formule courante, le titre d\'une loi, des noms d\'institutions, des citations avec leur source');
+  // Le long titre d'une loi, des remerciements que tout le monde recopie : quelques dizaines de mots, mais dans plusieurs documents
+  const mine = dice(77);
+  const STOCK = pickFrom(OLD, 600, 36);
+  const page = blocks(invent(mine, 90), STOCK, invent(mine, 90));
+  const wiki = n => Array.from({ length: n }, (_, k) => ({ title: `Article ${k}`, text: `${invent(mine, 90)} ${STOCK} ${invent(mine, 60)}` }));
+  const alex = n => Array.from({ length: n }, (_, k) => ({ id: `W${k + 1}`, title: `Thèse ${k}`, by: 'D. Exemple', year: 2001 + k, text: `${invent(mine, 90)} ${STOCK} ${invent(mine, 60)}`, url: `https://doi.org/10.1/${k}` }));
+  for (const [service, docs, count] of [['Wikipédia', { wiki: wiki(4) }, 0], ['Wikipédia', { wiki: wiki(1) }, 1], ['OpenAlex', { alex: alex(6) }, 0], ['OpenAlex', { alex: alex(1) }, 1]]) {
+    assert.equal((await run(page, network(docs), P.nothingYet(), { services: [service] })).said.length, count, `${service}, ${Object.values(docs)[0].length} document(s)`);
+  }
 }
 
 // ── Ce qui est déjà cherché, et n'a pas changé, ne l'est pas deux fois ──
@@ -240,7 +254,9 @@ for (const pages of [10, 70]) {
   const deaf = await run(small, network({ hal: [THESIS] }, (n, service) => (service === 'Wikipédia' ? new TypeError('Failed to fetch') : null)));
   assert.deepEqual([deaf.got.services.HAL.how, deaf.got.services['Wikipédia'].how, deaf.got.services.OpenAlex.how, deaf.got.offline, deaf.said.length], ['done', 'mute', 'done', false, 1]);
   const broken = await run(small, network({ hal: [THESIS] }, (n, service) => (service === 'HAL' ? { status: 500 } : null)));
-  assert.deepEqual([broken.got.services.HAL.how, broken.got.services['Wikipédia'].how], ['part', 'done']);
+  assert.deepEqual([broken.got.services.HAL.how, broken.got.services['Wikipédia'].how], ['mute', 'done']);
+  const shaky = await run(small, network({ hal: [THESIS] }, (n, service) => (service === 'HAL' && n === 2 ? { status: 502 } : null)), P.nothingYet(), { services: ['HAL'] });
+  assert.deepEqual([shaky.got.services.HAL.how, shaky.said.length], ['done', 1], 'une panne d\'un instant ne l\'arrête pas');
   // Tous muets : pas de connexion
   const off = await run(small, network({}, () => new TypeError('Failed to fetch')));
   assert.deepEqual([off.got.offline, off.said], [true, []]);

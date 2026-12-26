@@ -9472,7 +9472,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await rdAt(page, 'send');
     const [title, , body, acts] = await rdSays(page);
     assert.deepEqual([title, body.replace(/\d+ extraits/, 'N extraits'), acts], ['Chercher ce qui est déjà publié',
-      'Ce texte (510 mots) Tout le travail, 2 textes (765 mots) N extraits de six mots partiront vers HAL, Wikipédia et OpenAlex. Quand HAL en retrouve un, les mots qui l\'entourent y partent aussi. Ni votre nom, ni vos titres, ni le texte entier. Comptez moins d\'une minute. Vous pouvez écrire pendant ce temps.', 'Chercher | Voir les extraits | Annuler']);
+      'Ce texte (510 mots) Tout le travail, 2 textes (765 mots) N extraits de six mots partiront vers HAL, Wikipédia et OpenAlex. Quand HAL ou Wikipédia en retrouve un, les mots qui l\'entourent y partent aussi. Ni votre nom, ni vos titres, ni le texte entier. Comptez moins d\'une minute. Vous pouvez écrire pendant ce temps.', 'Chercher | Voir les extraits | Annuler']);
     await still(page, 'plagiat-1-envoi.png');
 
     // « Voir les extraits » : ce sont des bouts de ce texte, et il y en a autant que ce qui est dit
@@ -9490,7 +9490,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await rdDo(page, 'search');
     await rdDo(page, 'send');
     await rdAt(page, 'sum');
-    assert.deepEqual(await rdSays(page), [`2 passages retrouvés, ${(await rdSays(page))[0].match(/, (\d+) mots/)[1]} mots sur 510`, '', NOT_COPIED, 'Les voir un par un | Où j\'ai cherché', 'Cherché aujourd\'hui.']);
+    assert.deepEqual(await rdSays(page), [`2 passages retrouvés, ${(await rdSays(page))[0].match(/, (\d+) mots/)[1]} mots sur 510`, '', NOT_COPIED, 'Les voir un par un | Chercher dans tout le travail | Où j\'ai cherché', 'Cherché aujourd\'hui.']);
     await still(page, 'plagiat-3-bilan.png');
 
     // Ce qui est parti : des bouts du texte, vers trois services, sans dire de qui ni d'où
@@ -9545,7 +9545,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.match((await rdSays(page))[2], /^Chercher ce qui est déjà publié Tout est relu\. Cherché aujourd'hui\./);
     await rdDo(page, 'search');
     await rdAt(page, 'sum');
-    assert.equal((await rdSays(page))[3], 'Où j\'ai cherché');
+    assert.equal((await rdSays(page))[3], 'Chercher dans tout le travail | Où j\'ai cherché');
     assert.equal(net.sent.length, sent, 'rien n\'a changé, rien ne repart');
 
     // Une phrase de plus : elle seule est à chercher
@@ -9561,7 +9561,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.match((await rdSays(page))[2], /extraits? de six mots partir(?:a|ont) vers HAL, Wikipédia et OpenAlex\. Le reste a déjà été cherché, et n'a pas changé\./);
     await rdDo(page, 'back');
     await rdQuiet(page);
-    assert.ok(!/theses\.hal|Foire de la|"found"|"seen"/.test(await page.evaluate(() => JSON.stringify(window.__fbStore.all().filter ? 0 : Object.entries(window.__fbStore.all()).filter(([k]) => !/texts/.test(k))))), 'rien de la recherche dans le compte');
+    assert.ok(!/theses\.hal|Foire de la|"found"|"seen"/.test(await page.evaluate(() => JSON.stringify(Object.entries(window.__fbStore.all()).filter(([k]) => !/texts/.test(k))))), 'rien de la recherche dans le compte');
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });
@@ -9639,6 +9639,56 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('Plagiat : on passe à un autre texte pendant la recherche ; elle continue sur le premier, et son résultat s\'y lit', async () => {
+    const L = await rdLoans(13);
+    const net = Object.assign(rdNet(L.docs), { hold: 350 });
+    const { ctx, page } = await rdPage('u_relire9', { doc: L.doc, more: L.more, before: net.on });
+    await rdOpen(page, 'loans');
+    await rdDo(page, 'search');
+    await rdDo(page, 'send');
+    await rdAt(page, 'hunt');
+    // La barre se ferme, se rouvre près du compteur ; on lit les premiers passages quand la recherche finit : le résultat est derrière
+    await rdDo(page, 'close');
+    await page.click('#wrRdNet');
+    await rdAt(page, 'hunt');
+    await until(async () => /^L[es]+ voir/.test((await rdSays(page))[3]), 'un premier passage');
+    await rdDo(page, 'see');
+    await rdAt(page, 'list');
+    await page.waitForSelector('.toast:has-text("Recherche finie : 2 passages retrouvés.")', { timeout: 40000 });
+    await until(async () => (await rdSays(page))[1] === '1 sur 2', 'les deux passages');
+    await rdDo(page, 'back');
+    await rdAt(page, 'sum');
+    assert.match((await rdSays(page))[0], /^2 passages retrouvés/);
+
+    // Une autre recherche, puis un autre texte : elle porte toujours sur le premier
+    await rdDo(page, 'close');
+    await page.evaluate(() => { const k = Object.keys(localStorage).find(x => x.startsWith('jdb_read_net_')); localStorage.removeItem(k); });
+    await page.reload();
+    await edReady(page);
+    net.hold = 900;
+    await rdOpen(page, 'loans');
+    await rdDo(page, 'search');
+    await rdDo(page, 'send');
+    await rdAt(page, 'hunt');
+    await edChapter(page, 'Les sources');
+    const seen = net.sent.length;
+    await page.click('#wrRdNet');
+    await rdAt(page, 'hunt');
+    await rdDo(page, 'pause');
+    assert.match((await rdSays(page))[0], /^En pause : \d+ mots sur 510$/);
+    await rdDo(page, 'resume');
+    await rdAt(page, 'loans');
+    await page.waitForSelector('.toast:has-text("Recherche finie : 2 passages retrouvés.")', { timeout: 40000 });
+    const [said, mine] = [rdLow(net.sent.slice(seen).map(x => x.says).join(' ')), rdLow(L.more.content.map(p => p.content[0].text).join(' ')).split(' ')];
+    assert.ok(!mine.some((w, k) => k + 6 <= mine.length && said.includes(mine.slice(k, k + 6).join(' '))), 'rien de l\'autre texte n\'est parti');
+    await page.click('.toast:has-text("Recherche finie") button:has-text("Voir")');
+    await rdAt(page, 'sum');
+    assert.equal(await page.textContent('#wrTitle'), 'Le marché', 'là où l\'on a cherché');
+    assert.match((await rdSays(page))[0], /^2 passages retrouvés/);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Plagiat : un service muet n\'arrête pas les autres, et cela se dit ; hors ligne, rien n\'est promis ; un texte sans rien à trouver ne prouve rien', async () => {
     const L = await rdLoans(11);
     const net = Object.assign(rdNet(L.docs), { mute: ['HAL'] });
@@ -9691,7 +9741,15 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await rdDo(page2, 'search');
     await rdDo(page2, 'send');
     await rdAt(page2, 'sum');
-    assert.deepEqual((await rdSays(page2)).slice(0, 4), ['Rien de retrouvé.', '', 'Cela ne prouve rien : bien des textes n\'y sont pas. Cela ne remplace pas l\'analyse de votre université.', 'Où j\'ai cherché']);
+    assert.deepEqual((await rdSays(page2)).slice(0, 4), ['Rien de retrouvé.', '', 'Cela ne prouve rien : bien des textes n\'y sont pas. Cela ne remplace pas l\'analyse de votre université.', 'Chercher dans tout le travail | Où j\'ai cherché']);
+    // De là, tout le travail : seul l'autre texte est à chercher
+    await rdDo(page2, 'wide');
+    await rdAt(page2, 'send');
+    assert.equal(await page2.locator('#wrRd label:has-text("Tout le travail") input').isChecked(), true);
+    assert.match((await rdSays(page2))[2], /Le reste a déjà été cherché, et n'a pas changé\./);
+    await rdDo(page2, 'send');
+    await rdAt(page2, 'sum');
+    assert.equal((await rdSays(page2))[3], 'Où j\'ai cherché');
     assert.deepEqual(page2._errors, []);
     await ctx2.close();
   });

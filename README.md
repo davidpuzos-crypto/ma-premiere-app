@@ -51,7 +51,7 @@ On passe de l'une à l'autre là où l'on en a besoin : un chapitre du plan ouvr
 - **Notes de bas de page** : un bouton dans la barre. L'appel se numérote tout seul, la note s'écrit dans un cadre sous la ligne, se place en bas de la page à l'impression et devient une vraie note dans Word.
 - **Citer depuis Zotero** : « Citer une source », en tête du menu « Insérer » (Ctrl+Alt+C au clavier) et dans une note vide. La première fois, on relie sa bibliothèque, synchronisée avec zotero.org, avec une clé qui permet seulement de lire, et l'on choisit un style sur des exemples (APA, ISO 690, notes en bas de page, IEEE, Vancouver). Ensuite, quatre touchers : on cherche par auteur, titre ou année, on touche la source, on ajoute la page si on veut, « Insérer ». L'aperçu dit exactement ce qui sera écrit, « Ibid. » compris. Toucher une citation propose « Modifier » et « Retirer ». Toutes suivent le style dans le livre entier, et la bibliographie s'ajoute seule au document exporté : au chapitre « Bibliographie » s'il existe, à la suite de ce qu'on y a écrit. « Citations et bibliographie », dans le menu « … » de l'éditeur, change le style et montre la liste avant l'export. La recherche se fait sur l'appareil, réseau ou pas.
 - **Citations d'un document Word** (Zotero, Mendeley) : elles restent vivantes. Chacune est un bloc discret, qui s'efface, se déplace et se recopie d'un seul geste, sans perdre sa source ; à l'export en Word, Zotero les retrouve, avec la bibliographie. Si le document demande l'un des cinq styles du site, elles le suivent ensuite d'elles-mêmes ; un style voisin est proposé, sans être appliqué.
-- **Relecture** : dans le menu « … », une petite barre qui reste là pendant que l'on corrige. « Le style » montre une à une les formules toutes faites, avec une piste pour chacune ; « Les emprunts », les citations sans source, les phrases écrites deux fois, les passages repris d'un document que l'on choisit et, si on le demande, les phrases déjà publiées dans HAL ou Wikipédia. Rien ne dit qui a écrit, rien n'est enregistré ni montré à d'autres.
+- **Relecture** : dans le menu « … », une petite barre qui reste là pendant que l'on corrige. « Le style » montre une à une les formules toutes faites, avec une piste pour chacune ; « Plagiat » cherche tout le texte, ou tout le travail, dans HAL, Wikipédia et OpenAlex, montre chaque passage retrouvé avec sa source, compare à un document que l'on choisit, et relève les citations sans source et les phrases écrites deux fois. Rien ne part sans un oui, rien n'est enregistré dans le compte ni montré à d'autres.
 - **Images** : un bouton dans la barre, coller ou déposer. On règle la taille en tirant un coin ou par trois tailles toutes faites, la place, la légende. Elles sont réduites sur l'appareil et leurs données de prise de vue (lieu, date) retirées.
 - **Tableaux** : on choisit la taille, on remplit au clavier (Tab), et une petite barre apparaît tant qu'on est dans le tableau (lignes, colonnes, ligne de titre, fusion, largeurs). Un long tableau passe d'une page à l'autre entre deux lignes, et part en Word avec sa ligne de titre répétée.
 - **« Enregistrer » et l'historique** : le texte est enregistré tout seul à chaque pause ; le bouton (ou Ctrl+S) en garde en plus une version. Une version automatique est aussi gardée toutes les dix minutes d'écriture, avant chaque import ou restauration, et quand un long passage est retiré. On peut les nommer, les relire (ce que le texte actuel n'a plus est en couleur, et la version s'ouvre là), les restaurer. Quand il y en a trop, les automatiques partent d'abord. Une page vidée (tout sélectionner, puis une touche de trop) le dit en haut, avec le nombre de mots qu'elle avait, et se remet d'un geste ; « Mes textes » écrit « Vidé à 16 h 38 » et garde ses versions à portée.
@@ -119,10 +119,11 @@ On passe de l'une à l'autre là où l'on en a besoin : un chapitre du plan ouvr
 | `fusion.js` | Deux textes partis du même n'en font plus qu'un, phrase par phrase, et le résultat est relu avant d'être gardé (pur et testé) |
 | `passages.js` | Ce que devient un texte quand le plan change : quel passage va dans quel texte, sans perte ni copie (pur et testé) |
 | `remplacer.js` | « Tout remplacer » : trouver les passages (mot exact, apostrophes et espaces du clavier), garder leur majuscule et leur mise en forme (pur et testé) |
-| `relire.js` | La « Relecture » à l'écran : la barre, une remarque à la fois, le filet dans la marge, ce que l'on garde ou écarte, « Signaler pendant que j'écris ». Chargée quand on s'en sert |
+| `relire.js` | La « Relecture » à l'écran : la barre, une remarque à la fois, le filet dans la marge, ce que l'on garde ou écarte, « Signaler pendant que j'écris », la recherche en ligne qui avance pendant que l'on écrit. Chargée quand on s'en sert |
 | `relecture.js` | Ce qui se remarque dans le style d'un texte : ses passages, les formules qui s'y accumulent, ce qui n'est pas lu (calculs seuls, testé) |
 | `relecture-fr.js` | Les formules toutes faites du français, rangées en douze familles, avec la raison et la piste de chacune |
-| `emprunts.js` | Les emprunts : citations sans source, phrases écrites deux fois, comparaison à un document, extraits à chercher, et les demandes à HAL et à Wikipédia (aucun accès à la page, testé) |
+| `emprunts.js` | Le plagiat, sur l'appareil : citations sans source, phrases écrites deux fois, comparaison à un document, même retouché (calculs seuls, testé) |
+| `plagiat.js` | Le plagiat, en ligne : les extraits d'un texte, les demandes à HAL, à Wikipédia et à OpenAlex, où l'emprunt commence et finit, ce qui a déjà été cherché (aucun accès à la page, testé avec de faux services) |
 | `trace.js` | « Comment ce texte s'est écrit » : ses versions, leurs dates et leurs mots, sur une feuille à imprimer ou à garder en PDF (pur et testé) |
 | `images.js` | L'enregistrement des images : réduction, appareil, compte, place comptée, effacement de celles qui ne servent plus (testé) |
 | `polices.css`, `fonts/textes/` | Les polices proposées dans l'éditeur : celle de l'appareil d'abord, sinon un équivalent libre aux mêmes largeurs, demandé seulement si un texte s'en sert (licences dans `fonts/textes/LICENCES.txt`) |
@@ -322,8 +323,8 @@ Pour en ajouter une : lire la source, écrire trois gestes que n'importe qui peu
 Elle aide à réécrire. **Elle ne dit jamais qui a écrit** : ni pourcentage, ni note, ni « écrit par une IA », ni « passera le détecteur de votre université ». Ses règles n'en sont pas capables, et la mesure ci-dessous le montre. Ce qu'elle trouve n'est enregistré nulle part et personne d'autre ne le voit ; ce que l'on garde (« Je garde ») ou écarte (« Ne plus signaler ») se retient sur l'appareil.
 
 - **Le style.** Douze familles de formules, lues par passages d'environ 150 mots. Deux familles différentes dans un passage, il est signalé. Une formule très rare chez qui écrit soi-même (« dans un monde en constante évolution ») l'est toute seule ; une formule courante (« mettre en évidence »), jamais. S'y ajoute « Rien de vérifiable dans ce passage » (ni nombre, ni nom, ni source, ni exemple dans 150 mots), sauf dans un livre, une introduction ou une conclusion. Les citations, les titres, les notes, les légendes, les tableaux et la bibliographie ne sont pas lus. Un paragraphe inchangé ne se relit pas.
-- **Les emprunts, sur l'appareil.** Une citation d'au moins huit mots sans source, ni dans sa phrase ni juste après ; la même phrase dans deux textes du travail ; neuf mots de suite en commun avec un PDF, un Word ou un texte que l'on choisit.
-- **Les emprunts, en ligne.** Seulement si on le demande, et après avoir montré ce qui part : un extrait de neuf mots pour cent mots environ (soixante au plus), pris là où les mots sont les plus rares, cherché dans HAL puis dans Wikipédia en français. Un extrait n'est dit « retrouvé » que si les mots voisins le sont aussi. Une demande à la fois, aucune reprise en boucle, « Arrêter » coupe tout de suite. Ces deux services acceptent les demandes d'un navigateur, sans clé.
+- **Le plagiat, sur l'appareil.** Une citation d'au moins huit mots sans source, ni dans sa phrase ni juste après ; la même phrase dans deux textes du travail ; ce que ce texte a en commun avec un PDF, un Word ou un texte que l'on choisit : neuf mots de suite, ou un passage retouché qui garde des suites de quatre mots dans le même ordre.
+- **Le plagiat, en ligne.** Seulement si on le demande, et après avoir montré ce qui part (voir plus bas).
 
 **D'où viennent les règles.** Relevées en décembre 2026 en comparant des textes de personnes et des textes d'IA en français, avec l'aide de trois listes publiées : [malherbe](https://github.com/L4inLov3r/malherbe) (licence MIT), [slopcheck-fr](https://github.com/tns-research/slopcheck-fr) (licence MIT) et [seo-humanizer](https://github.com/blackcat-seo/seo-humanizer), © 2026 BlackCat SEO (code sous licence MIT, règles sous licence [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.fr)). Elles ont été choisies, modifiées et reformulées pour le Journal. Aucun texte des recueils n'est dans ce dépôt.
 
@@ -336,6 +337,32 @@ node tests/mesure-relecture.mjs <dossier>
 ```
 
 Un sous-dossier par sorte de textes, des fichiers `.txt`, un paragraphe par ligne. Les textes de HAL et les réponses publiées de [compar:IA](https://www.data.gouv.fr/datasets/compar-ia) conviennent ; ils restent hors du dépôt. Une formule qui se signale seule ne doit pas revenir plus d'une ou deux fois pour cent mille mots chez les personnes.
+
+#### Chercher ce qui est déjà publié
+
+Tout le texte est lu, ou tout le travail. Un extrait de six mots part pour quatorze mots environ (pour vingt au-delà de soixante pages), pris là où les mots sont les plus rares, jamais dans un titre ni dans une citation dont la source est donnée. Là où un document répond, on resserre : les mots d'alentour, cinq par cinq, disent où l'emprunt commence et finit. Quinze mots au moins, dont sept qui disent quelque chose, et quarante quand cinq documents ou plus les ont déjà : sinon l'on n'en parle pas. Une formule, un titre, l'article d'une loi ou le nom d'une institution se retrouvent partout.
+
+- **HAL** cherche une suite exacte de mots dans le texte entier des documents déposés. C'est lui qui trouve l'essentiel.
+- **Wikipédia** (en français, en anglais pour un texte en anglais) cherche de même dans tous ses articles. L'article qui répond est comparé au texte sur l'appareil. Un extrait sur quatre passe d'abord, sur tout le texte, puis le reste. Un petit passage que trois articles ont mot pour mot est une formule.
+- **OpenAlex** cherche dans des articles et des thèses du monde entier, souvent sans en lire la fin. Il passe après HAL, et ne regarde que ce que HAL n'a pas trouvé.
+
+Sans clé ni compte, une demande à la fois et par service, au rythme que chacun accepte ; un refus fait attendre, puis ralentir. Pause, arrêt et reprise ne redemandent rien. Se retiennent sur l'appareil, trente jours : l'empreinte des morceaux déjà cherchés, et la référence de ce qui a été retrouvé. Jamais une phrase.
+
+**Ce que cela vaut.** Mesuré en décembre 2026 : des passages de thèses et de mémoires déposés dans HAL, recopiés au milieu de textes qui n'y sont pas. Part des passages retrouvés, dans un texte de dix pages :
+
+| Passage recopié | Tel quel | Un mot sur dix changé | Deux sur dix | Trois sur dix |
+|---|---|---|---|---|
+| 80 mots | 100 % | 97 % | 66 % | 16 % |
+| 150 mots | 100 % | 100 % | 86 % | 43 % |
+| 300 mots | 100 % | 100 % | 99 % | 64 % |
+
+À cinquante pages, à peu près la même chose ; à cent pages, les petits passages retouchés échappent un peu plus (90 %, puis 48 % pour 80 mots). Ces chiffres viennent de vrais documents, avec un HAL joué sur l'ordinateur (160 passages par case).
+
+En vrai, dans six textes de dix à cent pages (72 000 mots), HAL a rendu 54 des 55 passages recopiés tels quels ou changés d'un mot sur dix, et 5 sur 7 à deux mots sur dix. Une fausse alerte en tout, que la règle d'aujourd'hui n'a plus. Dans cent pages écrites par des personnes (lettres d'étudiants, récits, romans, articles du web), HAL a retrouvé onze passages, et tous y sont : ces lettres sont reproduites en annexe de mémoires. Wikipédia n'accorde que quelques demandes à un réseau partagé comme celui de l'essai : 12 passages sur 28, à mesurer de nouveau depuis un réseau ordinaire. Dix pages demandent trois quarts de minute, cinquante trois minutes et demie, cent un peu plus de quatre.
+
+**Ce qu'il ne voit pas** : les livres récents, les sites web, la presse, les articles payants, les travaux jamais publiés, les traductions, et un passage récrit de bout en bout. L'écran le dit.
+
+**Essayés, et laissés de côté** : theses.fr, Crossref et DOAJ (des notices, pas de texte) ; CORE et infini-gram (refusent un navigateur) ; Google Livres et Semantic Scholar (une clé) ; Gallica, BASE, Érudit et Persée (refusent) ; OpenEdition (pas de recherche ouverte) ; ISTEX (presque rien de plus que HAL) ; Europe PMC (peu de français) ; Internet Archive (lent, non documenté).
 
 ## Les écrits de groupe
 
@@ -483,7 +510,7 @@ Pour chaque écrit de groupe, l'appareil garde aussi : quand le groupe a répond
 node tests/core.test.mjs
 ```
 
-Logique pure (dates, série, calendrier et rythme, séances et pauses, joker du lendemain, fichier agenda, plan collé, changements du plan, découpage d'un document en chapitres, titres sans styles, pagination, archives, PDF, liens de partage, autres formats, empreintes (écrit, retravaillé, coupé), suivi en direct, textes et images de l'éditeur, citations (les cinq styles avec le vrai moteur, la bibliothèque Zotero avec une réponse simulée, l'export de tout un livre, les crédits que demandent les licences), relecture (le style, les emprunts, la recherche en ligne avec des réponses simulées), phrases du pronostic, dessins de l'étagère, de la semaine et des dernières semaines). Aucune dépendance. `demarre.test.mjs`, dans la même commande, lit `app.js` jusqu'au bout avec une page factice : une erreur qui empêcherait le site de démarrer se voit sans navigateur (Node 22.15 ou plus).
+Logique pure (dates, série, calendrier et rythme, séances et pauses, joker du lendemain, fichier agenda, plan collé, changements du plan, découpage d'un document en chapitres, titres sans styles, pagination, archives, PDF, liens de partage, autres formats, empreintes (écrit, retravaillé, coupé), suivi en direct, textes et images de l'éditeur, citations (les cinq styles avec le vrai moteur, la bibliothèque Zotero avec une réponse simulée, l'export de tout un livre, les crédits que demandent les licences), relecture (le style, le plagiat sur l'appareil, puis en ligne avec de faux services, `tests/faux-services.mjs`, joués par des documents inventés), phrases du pronostic, dessins de l'étagère, de la semaine et des dernières semaines). Aucune dépendance. `demarre.test.mjs`, dans la même commande, lit `app.js` jusqu'au bout avec une page factice : une erreur qui empêcherait le site de démarrer se voit sans navigateur (Node 22.15 ou plus).
 
 ```bash
 node tests/e2e.cjs

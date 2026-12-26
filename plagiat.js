@@ -11,14 +11,15 @@
    porte plusieurs ; il en reste assez quand quelques mots ont été changés. Puis on resserre là où quelque chose répond :
      HAL           les extraits par paquets, puis, dans les seuls documents retrouvés, les mots d'alentour cinq par cinq : on sait
                    où l'emprunt commence et finit (HAL ne donne pas le texte de ses documents)
-     Wikipédia     six ou sept suites par demande ; l'article retrouvé est téléchargé et comparé ici, à tout le texte
+     Wikipédia     six ou sept suites par demande ; l'article retrouvé est téléchargé et comparé ici, à tout le texte ; un petit
+                   passage est cherché une fois encore, pour savoir si plusieurs articles l'ont
      OpenAlex      deux extraits voisins qui doivent se trouver ensemble dans un même document ; on coupe en deux pour savoir où
 
    Ce qui est retenu reste sur l'appareil : les empreintes des morceaux déjà cherchés, celles des passages retrouvés et la référence
    de leur source, jamais le texte. Un morceau inchangé n'est pas cherché deux fois en un mois.
 
    Ce n'est pas l'analyse d'une université : les livres récents, les sites web et les travaux d'étudiants jamais publiés n'y sont
-   pas. Ne rien trouver ne prouve donc rien. Les mesures sont dans le README, « Le plagiat ».
+   pas. Ne rien trouver ne prouve donc rien. Les mesures sont dans le README, « Chercher ce qui est déjà publié ».
 ============================================================ */
 import { low, plain, study } from './relecture.js';
 import { alike, bookOf, citedIn, EMPTY, quoted, RUN, wordsOf } from './emprunts.js';
@@ -194,7 +195,7 @@ async function ask(net, url, body) {
   try {
     const r = await net.fetch(url, { method: body ? 'POST' : 'GET', ...(body ? { body: new URLSearchParams(body) } : {}), signal: one.signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
     if (r.status === 429 || r.status === 503) throw Object.assign(new Error('plus tard'), { later: Number(r.headers.get('retry-after')) || -1 });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { cut: r.status >= 500 });      // une panne, souvent d'un instant
     const got = await r.json();
     if (got.error) throw new Error(String(got.error.msg || got.error.info || got.error).slice(0, 120));
     return got;
@@ -235,8 +236,8 @@ const halCost = text => size(text) + Q + F + 26;
 
 /* --- Des pavés de cinq mots, cherchés un à un, à un passage --- */
 const GAP = 5;                    // cinq pavés sans réponse au plus (vingt-cinq mots) : des mots changés, une césure, un pied de page
-const MANY = 6;                   // retrouvé dans tant de documents : une formule, un titre, un nom d'institution
-const [FEW, MUCH] = [15, 25];     // mots retrouvés pour en parler ; davantage quand beaucoup de documents les ont
+const MANY = 5;                   // retrouvé dans tant de documents : une formule, l'article d'une loi, un remerciement
+const [FEW, MUCH] = [15, 40];     // mots retrouvés pour en parler ; davantage quand plusieurs documents les ont
 const SAY = 7;                    // … et parmi eux, assez de mots pleins : dans HAL, une rencontre par hasard n'en a jamais plus de quatre ou cinq
 const SOME = 8;                   // documents regardés de près pour un même extrait, au plus
 
@@ -296,7 +297,7 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
       me.last = Date.now();
       try { const got = await run(); me.known = alive = true; return got; } catch (e) {
         over(net.signal);
-        const cut = e.name === 'TypeError' || e.name === 'AbortError';                  // pas de réponse du tout
+        const cut = !!e.cut || e.name === 'TypeError' || e.name === 'AbortError';       // pas de réponse du tout
         if (!cut) me.known = alive = true;
         // Ce qu'il demande ; refusée encore, de plus en plus. Un refus de Wikipédia sur trois arrive sans ses en-têtes : la page n'y voit qu'une réponse perdue
         const secs = cut ? (n > 1 ? 12 * n : 4) : e.later > 0 ? Math.max(e.later + 1, n > 1 ? 12 * n : 0) : 12 * n;
@@ -373,7 +374,7 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
         const n = r.to - r.from === r.n ? to - from : r.n * FIVE;
         const own = [];
         for (let q = r.from; q < r.to; q++) if (s.tiles[q] && s.tiles[q].has(id)) { const k = s.start + q * FIVE; own.push(...words.slice(k, k + FIVE)); }
-        if (n * 4 >= to - from) all.push({ from, to, n, many: s.many, says: saying(own), doc: { service: 'HAL', title: text1(d.title_s) || 'Document sans titre', by: names([].concat(d.authFullName_s || [])), year: Number(d.producedDateY_i) || 0, url: httpsOnly(d.uri_s) } });
+        if (n * (n < 2 * FEW ? 3 : 4) >= to - from) all.push({ from, to, n, many: s.many, says: saying(own), doc: { service: 'HAL', title: text1(d.title_s) || 'Document sans titre', by: names([].concat(d.authFullName_s || [])), year: Number(d.producedDateY_i) || 0, url: httpsOnly(d.uri_s) } });
       }
     }
     return bestOf(all);
@@ -389,6 +390,21 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
     const items = todo.flatMap(p => p.probes.filter(q => !q.el).map((q, i, all) => ({ k: q.k, q: `"${shorter(q.text)}"`, of: [p], far: i % hop === (all.length > 1 ? 1 : 0) })));
     const rough = todo.filter(p => !done(memory, p, FAR));
     const pack = list => packs(list, x => [x.q.length + 4, 1], 294);
+    const known = new Map();
+    /** Un petit passage dont les mots sont dans trois articles, ou davantage : le titre d'une loi, une devise. */
+    const stock = async ({ from, to }) => {
+      let [run, best] = [[], []];                // la plus longue suite sans apostrophe : « l'égard » y est un seul mot
+      for (let k = from; k < to; k++) {
+        const x = low(words[k].w);
+        if (ELIDED.test(x) || words[k].gap === '\'') { run = []; continue; }
+        run = words[k].hole ? [x] : [...run, x];
+        if (run.length > best.length) best = run;
+      }
+      const what = best.slice(0, 12).join(' ');
+      if (best.length < SIX) return false;
+      if (!known.has(what)) known.set(what, ((await turn(name, () => ask(net, api, { action: 'query', list: 'search', srsearch: `"${what}"`, srlimit: '1', srprop: '', format: 'json', formatversion: '2' }))).query || {}).searchinfo || {});
+      return known.get(what).totalhits > 2;
+    };
     const look = async group => {
       const { query } = await turn(name, () => ask(net, api, { action: 'query', list: 'search', srsearch: group.map(x => x.q).join(' OR '), srlimit: '5', srprop: 'snippet', format: 'json', formatversion: '2' }));
       const here = small.filter(x => x.k >= group[0].k - EVERY && x.k < group[group.length - 1].k + EVERY + SIX);
@@ -398,7 +414,10 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
         const page = await turn(name, () => ask(net, api, { action: 'query', prop: 'extracts', explaintext: '1', redirects: '1', titles: title, format: 'json', formatversion: '2' }));
         const text = (((page.query || {}).pages || [])[0] || {}).extract || '';
         const doc = { service: 'Wikipédia', title: text1(title), by: '', year: 0, url: `https://${net.lang || 'fr'}.wikipedia.org/wiki/${encodeURIComponent(text1(title).replace(/ /g, '_'))}` };
-        for (const { from, to, n } of alike(small, bookOf(title, [text]))) for (const p of split(words, small[from].k, small[to - 1].k + 1)) got({ ...p, n: Math.min(p.to - p.from, n < to - from ? Math.round(n * (p.to - p.from) / (to - from)) : p.to - p.from), doc });
+        for (const { from, to, n } of alike(small, bookOf(title, [text]))) for (const p of split(words, small[from].k, small[to - 1].k + 1)) {
+          const own = Math.min(p.to - p.from, n < to - from ? Math.round(n * (p.to - p.from) / (to - from)) : p.to - p.from);
+          got({ ...p, n: own, many: own < MUCH && await stock(p) ? MANY : 1, doc });
+        }
       }
     };
     await through(name, rough, pack(items.filter(x => x.far && rough.includes(x.of[0]))), look, FAR);
@@ -429,13 +448,13 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
       };
       for (const id of (left.length ? await any(left) : []).slice(0, 3)) {
         const has = async some => (await any(some, id)).length > 0;
-        /** Jusqu'où va le passage, de ce côté : l'extrait du bord, avec un autre plus loin, puis deux fois plus loin… */
+        /** Jusqu'où va le passage, de ce côté, et en combien de pas : l'extrait du bord, avec un autre plus loin, puis deux fois plus loin… */
         const reach = async (i, way) => {
-          let far = 0;
+          let [far, steps] = [0, 0];
           for (let d = 1; ; d *= 2) {
             const some = [q[i + way * d], q[i + way * (d + 1)]].filter((x, k) => x && words[x.k].t === words[q[i].k].t && Math.abs(x.k - q[i].k) <= 3 * EVERY * (d + k));
-            if (!some.length || !(await find(`"${q[i].text}" AND ${some.length > 1 ? `("${some[0].text}" OR "${some[1].text}")` : `"${some[0].text}"`}`, true, id)).length) return i + way * far;
-            far = d;
+            if (!some.length || !(await find(`"${q[i].text}" AND ${some.length > 1 ? `("${some[0].text}" OR "${some[1].text}")` : `"${some[0].text}"`}`, true, id)).length) return [i + way * far, steps];
+            [far, steps] = [d, steps + 1];
           }
         };
         const spans = [];
@@ -443,15 +462,18 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
           if (from && !(await has(left.slice(from)))) break;
           let [a, b] = [from, left.length - 1];                                           // le premier qui soit de ce document
           while (a < b) { const m = (a + b) >> 1; if (await has(left.slice(a, m + 1))) b = m; else a = m + 1; }
-          const [first, last] = [await reach(left[a].i, -1), await reach(left[a].i + 1, 1)];
-          spans.push([q[first].k, q[last].k + SIX]);
+          const [[first, x], [last, y]] = [await reach(left[a].i, -1), await reach(left[a].i + 1, 1)];
+          // Tous ses extraits y sont-ils ? Sinon, on ne compte que ceux dont on est sûr. Et combien de documents ont les mêmes mots ?
+          const all = q.slice(first, last + 1).map(z => `"${z.text}"`);
+          const full = all.length < 3 || (await find(all.join(' AND '), true, id)).length > 0;
+          spans.push({ from: q[first].k, to: q[last].k + SIX, n: full ? Infinity : SIX * (2 + x + y), many: (await find(left[a].text, true)).length });
           while (from < left.length && left[from].i <= last) from++;
         }
         const [d] = (await turn(name, () => ask(net, `${ALEX}?${new URLSearchParams({ filter: `openalex_id:${id}`, select: 'id,display_name,publication_year,authorships,doi,primary_location' })}`), true)).results || [];
         const url = d && (httpsOnly((d.primary_location || {}).landing_page_url) || httpsOnly(d.doi) || httpsOnly(d.id));
         if (!url) continue;
         const doc = { service: 'OpenAlex', title: text1(d.display_name) || 'Document sans titre', by: names((d.authorships || []).map(x => (x.author || {}).display_name)), year: Number(d.publication_year) || 0, url };
-        for (const span of spans) { const [from, to] = edges(words, ...span); got({ from, to, n: to - from, doc }); }
+        for (const s of spans) { const [from, to] = edges(words, s.from, s.to); got({ from, to, n: Math.min(s.n, to - from), many: s.many, doc }); }
       }
     });
   };
