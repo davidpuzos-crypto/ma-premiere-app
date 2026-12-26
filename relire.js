@@ -513,7 +513,8 @@ export function createReader(env) {
     listen();
     if (!quiet) env.ready();
   }
-  function destroy() { clearTimeout(timer); stop(); at = ''; live = false; }
+  /** Le compte se ferme : ce que l'on attendait encore (un document, une réponse) n'a plus où se montrer. */
+  function destroy() { clearTimeout(timer); stop(); at = ''; live = false; book = web = null; }
 
   return { plugin, open, close, destroy };
 }
