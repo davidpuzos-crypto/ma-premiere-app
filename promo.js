@@ -19,7 +19,7 @@
 ============================================================ */
 import * as FS from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
 import { todayKey, isDayKey, diffDays, addDays, dayKey, clamp } from './core.js';
-import { isoWeek, gradeFor, promoLead, rankTitle, randomPseudonym, postIdea, typo } from './humour.js';
+import { isoWeek, gradeFor, promoLead, rankTitle, randomPseudonym, postIdea, typo, sayOf } from './humour.js';
 import { initials } from './visuals.js';
 import { wordsFor } from './work.js';
 import { onScreen, screenNow } from './ecran.js';
@@ -838,24 +838,35 @@ export function createPromo(ctx) {
     } catch (e) { warn(e); }
     ctx.onLine();
   }
-  /** Une seule ligne, la plus pressée : mon rendez-vous, une réponse reçue, un salon ouvert, la suite de ma journée, le fil. */
-  function homeLine() {
-    const salon = (s, icon) => (s ? { ...s, icon } : null);
-    const soon = salon(ensemble.lines.soon(), 'users');
-    if (soon) return soon;
+  /** Une réponse reçue. */
+  function heardLine() {
     const h = v2() && me ? heard() : null;
-    if (h) {
-      const { post: p } = h.it;
-      const toMe = h.it.type === 'post' || h.r.text.includes(`@${me.name}`);
-      const did = !toMe ? 'a continué la discussion' : h.it.type !== 'post' || !p.room ? 'vous a répondu' : p.room.type === 'rdv' ? 'a répondu à votre rendez-vous' : 'a écrit dans votre salon';
-      return { name: (byId(h.r.uid) || h.r).name, says: true, text: `${did} : ${h.r.text}`, icon: 'bubble', go: () => goTo(p.id) };
-    }
-    const next = salon(ensemble.lines.open(), 'users') || salon(ensemble.lines.later(), 'calendar');
-    if (next || !line) return next;
+    if (!h) return null;
+    const { post: p } = h.it;
+    const toMe = h.it.type === 'post' || h.r.text.includes(`@${me.name}`);
+    const did = !toMe ? 'a continué la discussion' : h.it.type !== 'post' || !p.room ? 'vous a répondu' : p.room.type === 'rdv' ? 'a répondu à votre rendez-vous' : 'a écrit dans votre salon';
+    return { key: h.r.id, name: (byId(h.r.uid) || h.r).name, says: true, text: `${did} : ${h.r.text}`, icon: 'bubble', go: () => goTo(p.id) };
+  }
+  /** Une publication du fil. */
+  function feedLine() {
+    if (!line) return null;
     const p = line;
     // « Marge à gauche » a l'air d'une fonction du site : on dit d'abord que c'est quelqu'un. Son pseudonyme est sur sa publication
     const how = p.room ? 'propose' : p.tag === 'question' ? 'demande' : p.tag === 'mou' ? 'a un coup de mou' : 'raconte';
-    return { name: 'Quelqu\'un', says: true, text: `${how}, dans la promo : « ${textOf(p).trim()} »`, icon: 'bubble', go() { ctx.setView('promo'); openTalk(p.id); } };
+    return { key: ensemble.NEWS, name: 'Quelqu\'un', says: true, text: `${how}, dans la promo : « ${textOf(p).trim()} »`, icon: 'bubble', go() { ctx.setView('promo'); openTalk(p.id); } };
+  }
+  /** Ce que j'ai fermé aujourd'hui sur le tableau de bord : on n'y revient que demain. */
+  const SHUT_KEY = () => `jdb_ligne_${uid()}`;
+  const shutToday = () => { try { const x = JSON.parse(lsGet(SHUT_KEY()) || '{}'); return x.day === todayKey() && Array.isArray(x.keys) ? x.keys : []; } catch { return []; } };
+  /** Une seule ligne, la plus pressée : le salon qui vient de finir, mon rendez-vous, une réponse reçue, un salon ouvert, le rendez-vous du jour, le fil. */
+  function homeLine() {
+    const { over, soon, open: on, day } = ensemble.lines;
+    const shut = uid() ? shutToday() : [];
+    for (const f of [over, soon, heardLine, on, day, feedLine]) {
+      const l = f();
+      if (l && !shut.includes(l.key)) return { close() { lsSet(SHUT_KEY(), JSON.stringify({ day: todayKey(), keys: [...shut, l.key] })); ctx.onLine(); }, ...l };
+    }
+    return null;
   }
   /** La promo est à l'écran : ce qui s'y trouve n'est plus nouveau. */
   function sawFeed() {
@@ -1238,12 +1249,12 @@ export function createPromo(ctx) {
   }
 
   /**
-   * Y a-t-il du nouveau en tête du fil ? (deux lectures toutes les deux minutes, promo affichée et onglet visible)
-   * Ni mes propres publications, ni un salon : il s'annonce lui-même, en haut.
+   * Y a-t-il du nouveau en tête du fil ? (deux lectures toutes les deux minutes, promo affichée, onglet visible et aucune
+   * fenêtre devant : un salon y reste ouvert une heure) Ni mes propres publications, ni un salon : il s'annonce lui-même, en haut.
    */
   async function peek() {
     tick();
-    if (!v2() || !ctx.visible() || document.hidden || pane !== 'fil' || room === 'subs' || feed.key !== room || feed.error || feed.loading) return;
+    if (!v2() || !ctx.visible() || document.hidden || document.querySelector('.modal-overlay:not(.hidden)') || pane !== 'fil' || room === 'subs' || feed.key !== room || feed.error || feed.loading) return;
     const key = room;
     try {
       const { posts } = await social.feed({ room, n: 2 });
@@ -1280,7 +1291,7 @@ export function createPromo(ctx) {
     const name = nameOf(p);
     const label = p.room ? ensemble.labelOf(p) : TAG_LABEL[p.tag];
     return `<header class="post-head">
-        <button type="button" class="post-avatar" onclick="openFellow('${esc(p.uid)}')" aria-label="Fiche de ${esc(name)}">${face(p.uid, name)}</button>
+        <button type="button" class="post-avatar" onclick="openFellow('${esc(p.uid)}')" aria-label="Fiche ${esc(sayOf(name))}">${face(p.uid, name)}</button>
         <div class="post-who">
           <p class="post-by"><button type="button" class="post-name" onclick="openFellow('${esc(p.uid)}')">${esc(name)}${own ? ' (vous)' : ''}</button> <span class="post-in">dans <button type="button" class="post-room" onclick="promoDo('room', '${p.kind}')">${esc(wordsFor(p.kind).room)}</button></span></p>
           <p class="post-meta">${label ? `<span class="post-tag tag-${p.tag}">${label}</span> · ` : ''}${when(p.at)}</p>
@@ -1629,7 +1640,7 @@ export function createPromo(ctx) {
       const again = prev && prev.uid === r.uid && r.at - prev.at < 5 * 60000;
       prev = r;
       return `<li class="tk-r${own ? ' own' : ''}${again ? ' again' : ''}" data-reply="${r.id}">
-          ${own ? '' : `<button type="button" class="tk-face" onclick="openFellow('${esc(r.uid)}')" aria-label="Fiche de ${esc(name)}">${face(r.uid, name, ' avatar-sm')}</button>`}
+          ${own ? '' : `<button type="button" class="tk-face" onclick="openFellow('${esc(r.uid)}')" aria-label="Fiche ${esc(sayOf(name))}">${face(r.uid, name, ' avatar-sm')}</button>`}
           <div class="tk-b">
             <div class="bubble">${own || again ? '' : `<button type="button" class="tk-name" onclick="openFellow('${esc(r.uid)}')">${esc(name)}${r.uid === t.post.uid ? ' <span class="tk-op">a lancé la discussion</span>' : ''}</button>`}<p class="bubble-t">${withMentions(r.text, names)}</p></div>
             <p class="tk-meta">${when(r.at)}${!own && canWrite() ? ` · <button type="button" onclick="promoDo('answer', '${r.id}')">Répondre</button>` : ''} <button type="button" class="tk-more" aria-label="${own ? 'Autres actions pour ma réponse' : `Autres actions pour la réponse de ${esc(name)}`}" onclick="promoDo('replyMenu', '${r.id}')">${ui.icon('more')}</button></p>
@@ -1665,16 +1676,6 @@ export function createPromo(ctx) {
   function boardMoved(s, was) {
     if (s.kb && !was.kb) requestAnimationFrame(composerInSight);
     if (talk && !$('talkModal').classList.contains('hidden') && s.h < was.h && nearEnd(was.h - s.h)) toEnd();
-  }
-
-  /** Un mot proposé dans la discussion ouverte (« Fini : 52 min d'écriture. »), à relire avant de l'envoyer. */
-  function suggest(text) {
-    const box = $('tkText');
-    if (!talk) return;
-    if (!box.value.trim()) box.value = text;
-    grow(box);
-    box.focus();
-    box.setSelectionRange(box.value.length, box.value.length);
   }
 
   /** « Répondre » sous une bulle : le nom de la personne est déjà écrit. */
@@ -1735,7 +1736,7 @@ export function createPromo(ctx) {
   async function dropReply(r) {
     const t = talk;
     if (!t || !r) return;
-    if (!confirm(r.uid === uid() ? 'Supprimer votre réponse ?' : `Supprimer la réponse de ${r.name} ?`)) return;
+    if (!confirm(r.uid === uid() ? 'Supprimer votre réponse ?' : `Supprimer la réponse ${sayOf(r.name)} ?`)) return;
     try {
       await social.removeReply(t.id, r.id, { own: r.uid === uid() });
       if (t.list) { t.list = t.list.filter(x => x.id !== r.id); lists.set(t.id, t.list); t.post.replies = t.list.length; }
@@ -1762,7 +1763,7 @@ export function createPromo(ctx) {
     menuPost = null; menuReply = r;
     const own = r.uid === uid();
     const name = nameOf(r);
-    const items = own ? [] : [['profile', 'cap', `Voir la fiche de ${name}`, ''], ['report', 'flag', 'Signaler cette réponse', ''], ['mute', 'x', `Masquer ${name}`, '']];
+    const items = own ? [] : [['profile', 'cap', `Voir la fiche ${sayOf(name)}`, ''], ['report', 'flag', 'Signaler cette réponse', ''], ['mute', 'x', `Masquer ${name}`, '']];
     if (own) items.push(['delete', 'trash', 'Supprimer ma réponse', 'cm-danger']);
     else if (talk.post.uid === uid() || admin) items.push(['delete', 'trash', 'Supprimer cette réponse', 'cm-danger']);
     if (admin && !own) items.push(['ban', 'alert', `Exclure ${name}`, 'cm-danger']);
@@ -1779,7 +1780,7 @@ export function createPromo(ctx) {
     if (own) items.push(['delete', 'trash', 'Supprimer ma publication', 'cm-danger']);
     else {
       if (canWrite()) items.push(['follow', 'users', follows(p.uid) ? `Ne plus suivre ${name}` : `Suivre ${name}`, '']);
-      items.push(['profile', 'cap', `Voir la fiche de ${name}`, '']);
+      items.push(['profile', 'cap', `Voir la fiche ${sayOf(name)}`, '']);
       items.push(['report', 'flag', 'Signaler cette publication', '']);
       items.push(['mute', 'x', `Masquer ${name}`, '']);
       if (admin) {
@@ -1802,7 +1803,7 @@ export function createPromo(ctx) {
     if (action === 'ban') { ban(p.uid, nameOf(p)); return; }
     if (action !== 'delete') return;
     if (r) { dropReply(r); return; }
-    if (!confirm(p.uid === uid() ? 'Supprimer votre publication et ses réponses ?' : `Supprimer la publication de ${p.name} et ses réponses ?`)) return;
+    if (!confirm(p.uid === uid() ? 'Supprimer votre publication et ses réponses ?' : `Supprimer la publication ${sayOf(p.name)} et ses réponses ?`)) return;
     try {
       await social.removePost(p.id);
       ensemble.dropped(p);
@@ -2140,8 +2141,8 @@ export function createPromo(ctx) {
     mute: (u, name) => mute(u, name, true), unmute, report: what => openReport({ ...what, text: 'Sa caméra, dans un salon d\'écriture', c: 'camera' }),
     find: postOf, add: addToFeed, drop: dropFromFeed,
     redraw() { if (ctx.visible()) { renderTogether(); renderFeed(); } ctx.onLine(); },
-    line: () => ctx.onLine(),
-    talk: { id: () => (talk ? talk.id : ''), post: () => (talk ? talk.post : null), open: (id, atEnd) => openTalk(id, false, atEnd), write: suggest,
+    line: () => ctx.onLine(), shut: key => shutToday().includes(key),
+    talk: { id: () => (talk ? talk.id : ''), post: () => (talk ? talk.post : null), open: id => openTalk(id), toEnd,
       quiet: () => { const el = talk && !talk.sending && $('tkReplies').querySelector('.tk-wait[data-quiet]'); if (el) el.textContent = typo(ensemble.quietText(talk.post)); } },
     get: lsGet, set: lsSet, ui,
   });
@@ -2205,12 +2206,12 @@ export function createPromo(ctx) {
   return {
     init, reset, open, render, openProfile, rollPseudonym, saveProfile, leave, purge, copyLink,
     addNote, post, draft, removeNote, report, cheer, openFellow, showGuest, publishSoon, act,
-    /** La ligne du tableau de bord : { name, text, go, icon, says (la phrase continue après le nom, sans virgule) }, ou null. */
+    /** La ligne du tableau de bord : { name, text, icon, go, act: { label, go } (facultatif), close(), says (la phrase continue après le nom, sans virgule) }, ou null. */
     line: homeLine,
     /** On quitte la page (ou on n'y est pas) : plus d'écoute en direct, une ligne à jour. */
     refreshLine() { ensemble.watch(false); loadLine(); },
-    /** Le salon d'écriture : { back(), leave(), showing(), ended(fin), invited(id), openInvite(), pending(), camOff() }. */
-    salon: { back: ensemble.back, leave: () => ensemble.leave(), showing: ensemble.showing, ended: ensemble.finished, invited: ensemble.invited, openInvite: ensemble.openInvite, pending: ensemble.pending, camOff: ensemble.camOff,
+    /** Le salon d'écriture : { back(), leave(), showing(), ended(fin), over() (la fin, tant que l'on n'y a pas répondu), invited(id), openInvite(), pending(), camOff() }. */
+    salon: { back: ensemble.back, leave: () => ensemble.leave(), showing: ensemble.showing, ended: ensemble.finished, over: ensemble.over, beside: ensemble.beside, invited: ensemble.invited, openInvite: ensemble.openInvite, pending: ensemble.pending, camOff: ensemble.camOff,
       meets: ensemble.meets, openRdv: ensemble.openRdv, crew: ensemble.crew },
     isAvailable: () => available === true,
     isMember: () => !!me,

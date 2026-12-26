@@ -29,9 +29,23 @@ export function canInflate() {
   try { new DS('deflate-raw'); return true; } catch { return false; }
 }
 
-export async function inflateRaw(u8) {
+/** most : au-delà de tant d'octets, on renonce. Quelques Ko bien choisis en remplissent des millions une fois ouverts. */
+export async function inflateRaw(u8, most = Infinity) {
   const stream = new Blob([u8]).stream().pipeThrough(new globalThis.DecompressionStream('deflate-raw'));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  if (most === Infinity) return new Uint8Array(await new Response(stream).arrayBuffer());
+  const [reader, parts] = [stream.getReader(), []];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.length;
+    if (n > most) { reader.cancel().catch(() => {}); throw new ZipError('too-big'); }
+    parts.push(value);
+  }
+  const out = new Uint8Array(n);
+  n = 0;
+  for (const p of parts) { out.set(p, n); n += p.length; }
+  return out;
 }
 
 const u16 = (b, i) => b[i] | (b[i + 1] << 8);

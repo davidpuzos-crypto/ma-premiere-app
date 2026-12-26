@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr" data-app-version="6.9.1">
+<html lang="fr" data-app-version="7.0.0">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
@@ -219,9 +219,11 @@
     <main class="auth">
       <!-- Fiche d'un membre, ouverte depuis un lien partagé -->
       <section class="guest-card hidden" id="guestProfile" aria-label="Fiche partagée"></section>
+      <!-- Invitation à un travail de groupe : le plan, son prénom, sa partie (equipe.js la remplit) -->
+      <section class="guest-card guest-group hidden" id="guestGroup" aria-label="Invitation à un travail de groupe" aria-live="polite"></section>
       <!-- Invitation à un salon d'écriture, ouverte sans être connecté·e -->
       <section class="guest-card guest-salon hidden" id="guestSalon">
-        <p><b>On vous attend pour écrire.</b> Chacun chez soi, chacun son texte, sur le même chrono. Connectez-vous ou créez votre compte, c'est gratuit : le salon s'ouvre juste après.</p>
+        <p><b>On vous attend pour écrire.</b> En même temps, sur le même chrono, chaque personne sur son texte. Sans micro. Connectez-vous ou créez votre compte, c'est gratuit&nbsp;: votre invitation s'ouvre juste après.</p>
       </section>
 
       <div class="auth-card" data-form>
@@ -271,6 +273,7 @@
         </button>
       </div>
 
+      <p class="auth-free auth-code hidden" id="authCode">On vous a donné un code de groupe&nbsp;? <button type="button" class="link-btn" onclick="openGroupCode()">Voir le plan</button></p>
       <p class="auth-free">Vos textes et vos pages restent privés. <span class="nw"><button type="button" class="link-btn" onclick="openPrivacy()">Confidentialité</button> · <button type="button" class="link-btn" onclick="openLegal()">Mentions légales</button></span></p>
     </main>
   </div>
@@ -280,7 +283,7 @@
      Un bouton touché d'ici là répond dès qu'elle est prête (app.js). Un lien partagé, lui, attend ce qu'il doit montrer. -->
 <script>
   (function () {
-    try { if (localStorage.getItem('jdb_known') || /[?&](p|salon)=/.test(location.search)) return; } catch (e) { return; }
+    try { if (localStorage.getItem('jdb_known') || /[?&](p|salon|groupe)=/.test(location.search)) return; } catch (e) { return; }
     var at = function (id) { return document.getElementById(id); };
     var early = window.__jdbEarly = {};
     at('loadingScreen').classList.add('hidden');
@@ -302,7 +305,7 @@
      arrivé (un script attend les feuilles de style qui le précèdent) : l'accueil s'affiche d'abord. La même liste sert au
      garde-fou de mise à jour, en bas de la page. -->
 <script>
-  window.__jdbModules = ['core.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'methodes.js', 'docx.js', 'agenda.js', 'rendu.js', 'plan.js', 'planedit.js', 'parties.js', 'defis.js', 'chrono.js', 'projets.js', 'ecran.js', 'ics.js', 'work.js', 'prints.js', 'live.js'];
+  window.__jdbModules = ['core.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'promo.js', 'social.js', 'ensemble.js', 'salle.js', 'salons.js', 'methodes.js', 'docx.js', 'agenda.js', 'rendu.js', 'plan.js', 'planedit.js', 'parties.js', 'defis.js', 'chrono.js', 'projets.js', 'groupes.js', 'commun.js', 'partage.js', 'equipe.js', 'ecran.js', 'ics.js', 'work.js', 'prints.js', 'live.js'];
   window.__jdbModules.forEach(function (f) { var l = document.createElement('link'); l.rel = 'modulepreload'; l.href = f; document.head.appendChild(l); });
 </script>
 
@@ -342,9 +345,9 @@
     </div>
 
     <div class="menu-group">
-      <button type="button" class="side-item" onclick="menuDo('openReport')"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg><span>Mon bilan</span></button>
-      <button type="button" class="side-item" onclick="menuDo('openDocxModal')"><svg class="ic" aria-hidden="true"><use href="#i-sync"/></svg><span>Suivre mon document</span></button>
-      <button type="button" class="side-item" onclick="menuDo('openShareModal')"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg><span>Partager mon avancée</span></button>
+      <button type="button" class="side-item" onclick="menuDo('openReport')"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg><span data-w="bilan">Mon bilan</span></button>
+      <button type="button" class="side-item" onclick="menuDo('openDocxModal')"><svg class="ic" aria-hidden="true"><use href="#i-sync"/></svg><span data-w="follow">Suivre mon document</span></button>
+      <button type="button" class="side-item" onclick="menuDo('openShareModal')"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg><span data-w="tell">Partager mon avancée</span></button>
       <button type="button" class="side-item hidden" id="pjMenu" onclick="menuDo('openProjects')"><svg class="ic" aria-hidden="true"><use href="#i-stack"/></svg><span>Mes projets</span></button>
       <button type="button" class="side-item" onclick="menuDo('openMethods')"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg><span>Méthodes d'écriture</span></button>
       <button type="button" class="side-item" onclick="menuDo('openProjectModal')"><svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg><span>Réglages</span></button>
@@ -419,7 +422,7 @@
               <p class="prog-line" id="sEndQuip"></p>
               <div class="pace-row">
                 <dl class="pace">
-                  <div><dt>Mon rythme</dt><dd><span id="paceNow">—</span><span class="pace-trend" id="paceTrend"></span></dd></div>
+                  <div><dt data-w="pace">Mon rythme</dt><dd><span id="paceNow">—</span><span class="pace-trend" id="paceTrend"></span></dd></div>
                   <div><dt>À tenir</dt><dd id="paceNeed">—</dd></div>
                   <div><dt>Record</dt><dd id="paceBest">—</dd></div>
                 </dl>
@@ -430,14 +433,14 @@
             </div>
           </section>
 
-          <!-- Chapitres chez la direction -->
+          <!-- Chapitres chez la direction ; dans un groupe, ce qui a changé depuis la dernière visite -->
           <div class="review-strip hidden" id="reviewStrip"></div>
 
           <!-- Mon plan : l'étagère, puis le suivi partie par partie -->
           <main class="card toc workspace" id="planCard">
             <div class="card-head toc-head">
               <div class="toc-name">
-                <h2 class="card-title">Mon plan</h2>
+                <h2 class="card-title" data-w="plan">Mon plan</h2>
                 <p class="card-sub shelf-readout" id="shelfReadout"></p>
               </div>
               <button type="button" class="btn btn-neutral btn-sm plan-edit" id="planEditBtn" onclick="openPlanEdit()" title="Ajouter, renommer, déplacer, découper ou supprimer une partie ; changer ses pages prévues ; coller un plan"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-pencil"/></svg>Modifier</button>
@@ -470,6 +473,19 @@
                      onkeydown="if(event.key==='Enter')addChapterInline()" onpaste="handlePlanPaste(event)" />
               <button type="button" class="add-btn" onclick="addChapterInline()">Ajouter</button>
             </div>
+
+            <!-- Un écrit de groupe : ce qui ne se compte pas en pages, et de quoi dire aux autres où l'on en est -->
+            <div class="team-foot hidden" id="teamFoot">
+              <h3 class="tf-title">Et aussi</h3>
+              <ul class="tf-list" id="teamJobs"></ul>
+              <div class="add-row">
+                <svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>
+                <input type="text" class="add-input" id="addJobInput" maxlength="80" placeholder="Ajouter une tâche sans pages" aria-label="Nouvelle tâche, sans pages"
+                       onkeydown="if(event.key==='Enter')addJob()" />
+                <button type="button" class="add-btn" onclick="addJob()">Ajouter</button>
+              </div>
+              <button type="button" class="btn btn-neutral" onclick="tellGroup()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-send"/></svg>Dire au groupe où on en est</button>
+            </div>
           </main>
 
         </div>
@@ -479,7 +495,7 @@
           <!-- Aujourd'hui : l'objectif, le geste du jour, la semaine -->
           <section class="card today today-strip" aria-label="Aujourd'hui">
             <div class="card-head">
-              <h2 class="card-title">Aujourd'hui</h2>
+              <h2 class="card-title" id="tdTitle">Aujourd'hui</h2>
               <span class="card-sub" id="tdDate"></span>
             </div>
             <p class="today-val" id="tdVal"><b>0</b> page sur 1</p>
@@ -496,13 +512,17 @@
             <p class="today-work hidden" id="tdWork"></p>
             <div class="week">
               <p class="week-head">
-                <span title="Pages écrites depuis lundi (ce que vous avez coupé ne les efface pas)"><b><span id="tdWeek">0</span> <span id="tdWeekLbl">page</span></b> cette semaine</span>
+                <span title="Pages écrites depuis lundi (ce que vous avez coupé ne les efface pas)"><b><span id="tdWeek">0</span> <span id="tdWeekLbl">page</span></b> <span id="tdWeekOf">cette semaine</span></span>
                 <span id="tdRun" title="Jours d'écriture consécutifs (les jours de repos ne cassent pas la série)"><b><span id="tdStreak">0</span> <span id="tdStreakLbl">jour</span></b> <span id="tdStreakSub">de suite</span></span>
               </p>
               <div id="weekDays"></div>
               <button type="button" class="today-next hidden" id="tdNext" onclick="openNext()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdNextIc" href="#i-target"/></svg><span id="tdNextTxt"></span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
               <button type="button" class="today-next hidden" id="tdSoon" onclick="openNextDate()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-bookmark"/></svg><span id="tdSoonTxt">Prochain rendez-vous</span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
-              <button type="button" class="today-next hidden" id="tdPromo" onclick="openPromoLine()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdPromoIc" href="#i-bubble"/></svg><span id="tdPromoTxt">La promo</span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
+              <div class="today-next hidden" id="tdPromo">
+                <button type="button" class="tp-go" onclick="openPromoLine()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdPromoIc" href="#i-bubble"/></svg><span id="tdPromoTxt">La promo</span></button>
+                <button type="button" class="btn btn-sm btn-neutral hidden" id="tdPromoAct" onclick="openPromoLine('act')">Voir</button>
+                <button type="button" class="tp-x" onclick="openPromoLine('close')" aria-label="Fermer pour aujourd'hui" title="Fermer pour aujourd'hui"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
+              </div>
             </div>
           </section>
 
@@ -656,9 +676,9 @@
 <div class="modal-overlay hidden" id="projectModal" role="dialog" aria-modal="true" aria-labelledby="pmTitle">
   <div class="modal modal-wide">
     <h2 id="pmTitle">Réglages</h2>
-    <p class="modal-sub">Le reste se calcule tout seul.</p>
+    <p class="modal-sub"><span class="only-solo">Le reste se calcule tout seul.</span><span class="only-team">Ils valent pour tout le groupe.</span></p>
     <div class="form-group">
-      <label class="form-label" for="pmWork">Je rédige</label>
+      <label class="form-label" for="pmWork"><span class="only-solo">Je rédige</span><span class="only-team">Nous rédigeons</span></label>
       <select id="pmWork" class="form-control">
         <option value="these">Une thèse</option>
         <option value="memoire">Un mémoire</option>
@@ -671,7 +691,7 @@
     <div class="form-group">
       <label class="form-label" for="pmName" data-w="titleOf">Titre du projet</label>
       <input type="text" id="pmName" class="form-control" maxlength="200" placeholder="Titre provisoire accepté (ils le sont tous)" />
-      <p class="form-hint" id="pmMore"></p>
+      <p class="form-hint only-solo" id="pmMore"></p>
     </div>
     <div class="form-grid">
       <div class="form-group">
@@ -683,14 +703,14 @@
         <input type="number" id="pmTotal" class="form-control" min="1" inputmode="numeric" />
       </div>
     </div>
-    <p class="form-hint pm-hint">Changer l'objectif total ajuste tous vos chapitres en proportion.</p>
-    <div class="form-group">
+    <p class="form-hint pm-hint">Changer l'objectif total ajuste <span class="only-solo">tous vos chapitres</span><span class="only-team">toutes les parties</span> en proportion.</p>
+    <div class="form-group only-solo">
       <span class="form-label" id="pmDaysLbl">Les jours où j'écris</span>
       <div class="day-chips ag-days" id="pmDays" role="group" aria-labelledby="pmDaysLbl"></div>
       <p class="form-hint">Vos horaires et vos pauses se règlent dans <button type="button" class="link-btn" onclick="closeModal('projectModal'); openAgenda()">Agenda</button>.</p>
     </div>
 
-    <details class="pm-adv" id="pmAdv">
+    <details class="pm-adv only-solo" id="pmAdv">
       <summary>Options avancées</summary>
       <div class="form-grid">
         <div class="form-group">
@@ -718,10 +738,10 @@
 <div class="modal-overlay hidden" id="dueModal" role="dialog" aria-modal="true" aria-labelledby="dueTitle">
   <div class="modal">
     <h2 id="dueTitle">Finir à temps</h2>
-    <p class="modal-sub">Votre date, vos jours&nbsp;: le Journal calcule vos pages.</p>
+    <p class="modal-sub"><span class="only-solo">Votre date, vos jours&nbsp;: le Journal calcule vos pages.</span><span class="only-team">Une seule date, la même pour tout le groupe.</span></p>
     <div class="form-group" id="dueWhen"></div>
     <div class="form-group"><div id="dueRead"></div><p class="form-hint" id="dueEnd"></p></div>
-    <div class="form-group" id="dueDays"></div>
+    <div class="form-group only-solo" id="dueDays"></div>
     <div class="modal-actions">
       <div class="due-out" id="dueOut" role="status"></div>
       <button type="button" class="btn btn-neutral" onclick="closeModal('dueModal')">Fermer</button>
@@ -774,16 +794,16 @@
         <label class="seg-btn seg-date"><span id="logDayOther">Autre jour</span><input type="date" id="logDate" aria-label="Un autre jour" onclick="pickDate(this)" onchange="setLogDay(this.value)" /></label>
       </div>
       <div class="form-group">
-        <label class="form-label" for="logNote"><span id="logNoteLbl">Une note pour mon journal</span> <span class="opt">(facultatif)</span></label>
+        <label class="form-label" for="logNote"><span id="logNoteLbl">Une note pour mon journal</span> <span class="opt">(facultatif<span class="only-team">, le groupe ne la voit pas</span>)</span></label>
         <textarea id="logNote" class="form-control" rows="2" maxlength="240"
                   placeholder="Ce qui a avancé, ce qui bloque, une idée à garder…"></textarea>
-        <label class="check-row hidden" id="logShareRow"><input type="checkbox" id="logShare" /> Partager cette note avec la promo</label>
+        <label class="check-row only-solo hidden" id="logShareRow"><input type="checkbox" id="logShare" /> Partager cette note avec la promo</label>
       </div>
       <div class="joker-row hidden" id="logJokerRow">
         <button type="button" class="btn btn-neutral btn-sm" id="logJokerBtn" onclick="useJoker()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-coffee"/></svg>Poser un joker</button>
         <span class="form-hint" id="logJokerHint"></span>
       </div>
-      <p class="log-alt" id="logAlt"><button type="button" class="link-btn" id="logAltBtn" onclick="toggleLogMode()">Autre chose que des pages ?</button></p>
+      <p class="log-alt only-solo" id="logAlt"><button type="button" class="link-btn" id="logAltBtn" onclick="toggleLogMode()">Autre chose que des pages ?</button></p>
       <div class="modal-actions">
         <button class="btn btn-neutral" onclick="closeModal('logModal')">Annuler</button>
         <button class="btn btn-primary" onclick="saveLog()">Enregistrer</button>
@@ -861,7 +881,7 @@
           <option value="60">1 h avant</option>
           <option value="1440">la veille</option>
         </select></label>
-      <label class="check-row"><input type="checkbox" id="calIncChapters" /> Fin visée de chaque chapitre</label>
+      <label class="check-row"><input type="checkbox" id="calIncChapters" /> <span><span class="only-solo">Fin visée de chaque chapitre</span><span class="only-team">Quand finir chacune de mes parties</span></span></label>
       <label class="check-row"><input type="checkbox" id="calIncSync" /> <span id="calSyncLbl">Bilan de la semaine</span></label>
       <label class="check-row"><input type="checkbox" id="calIncMeet" /> <span><span data-w="sendPages">Faire lire mes pages</span>, toutes les
         <select id="calMeetWeeks" class="form-control cal-inline" aria-label="Nombre de semaines entre deux envois">
@@ -878,11 +898,12 @@
 <div class="modal-overlay hidden" id="docxModal" role="dialog" aria-modal="true" aria-labelledby="docxTitle">
   <div class="modal modal-xl">
     <div id="docxStep1">
-      <h2 id="docxTitle">Mon document</h2>
-      <p class="modal-sub">Continuez d'écrire où vous en avez l'habitude. Le Journal lit votre document, reconnaît vos chapitres et compte vos pages, notes comprises. Vous vérifiez le plan une première fois, puis il suit votre document.</p>
+      <h2 id="docxTitle"><span class="only-solo">Mon document</span><span class="only-team">Notre document</span></h2>
+      <p class="modal-sub only-team">Un document commun, ou un par partie. Les pages de chaque partie se mettent à jour toutes seules, pour tout le groupe.</p>
+      <p class="modal-sub only-solo">Continuez d'écrire où vous en avez l'habitude. Le Journal lit votre document, reconnaît vos chapitres et compte vos pages, notes comprises. Vous vérifiez le plan une première fois, puis il suit votre document.</p>
 
       <div class="linked-box hidden" id="linkedBox">
-        <h3 class="box-title">Mes documents</h3>
+        <h3 class="box-title"><span class="only-solo">Mes documents</span><span class="only-team">Nos documents</span></h3>
         <div id="linkedList"></div>
         <p class="form-hint" id="linkedHint"></p>
         <!-- Ce que la dernière synchro a changé (annulable), et les précédentes -->
@@ -897,7 +918,7 @@
 
       <h3 class="box-title" id="docxAddTitle">Choisir mon document</h3>
       <div class="src-grid">
-        <button type="button" class="dropzone" id="docxDrop" onclick="pickWordFile()">
+        <button type="button" class="dropzone only-solo" id="docxDrop" onclick="pickWordFile()">
           <svg class="ic ic-lg" aria-hidden="true"><use href="#i-upload"/></svg>
           <span class="dz-main">Choisir mon fichier</span>
           <span class="dz-sub">Word, PDF, LibreOffice et d'autres. Tout votre texte, ou un fichier par chapitre.</span>
@@ -911,13 +932,14 @@
             <button type="button" class="btn btn-primary btn-sm" onclick="linkDocument()">Lier</button>
           </div>
           <p class="docx-error hidden" id="gdocError" role="alert"></p>
-          <p class="form-hint">Vos pages suivent ensuite toutes seules, sur tous vos appareils.</p>
+          <div class="gdoc-keep hidden" id="gdocKeep"><p id="gdocKeepTxt" role="status"></p><button type="button" class="btn btn-neutral btn-sm" onclick="keepLink()">Garder ce lien</button></div>
+          <p class="form-hint">Vos pages suivent ensuite toutes seules, <span class="only-solo">sur tous vos appareils</span><span class="only-team">pour tout le groupe</span>.</p>
           <details class="gdoc-how">
             <summary>Où trouver ce lien, et ce que cela implique</summary>
             <p><b>Google Docs</b></p>
             <ol>
               <li>Dans Google Docs, cliquez sur <b>Partager</b>.</li>
-              <li>Sous «&nbsp;Accès général&nbsp;», choisissez <b>Tous les utilisateurs disposant du lien</b> (le rôle «&nbsp;Lecteur&nbsp;» suffit).</li>
+              <li>Sous «&nbsp;Accès général&nbsp;», choisissez <b>Tous les utilisateurs disposant du lien</b> (le rôle «&nbsp;Lecteur&nbsp;» suffit au Journal).</li>
               <li>Cliquez sur <b>Copier le lien</b>, puis collez-le ici.</li>
             </ol>
             <p><b>Dropbox</b></p>
@@ -925,26 +947,27 @@
               <li>Dans Dropbox, sur le fichier de votre manuscrit, cliquez sur <b>Partager</b>, puis <b>Copier le lien</b>.</li>
               <li>Collez ce lien ici. Le fichier reste où il est&nbsp;: continuez d'y travailler comme d'habitude.</li>
             </ol>
-            <p>Avec un lien de partage, toute personne à qui vous donnez ce lien peut lire le document&nbsp;: ne le diffusez pas. Le Journal le lit depuis votre navigateur, il ne passe par aucun serveur du Journal. Ce qui est enregistré dans votre compte, pour le relire depuis vos autres appareils&nbsp;: l'identifiant du document Google, ou le lien du fichier Dropbox. Vous préférez ne rien partager&nbsp;? Déposez le fichier (depuis Google Docs&nbsp;: Fichier, Télécharger, Microsoft Word)&nbsp;: il est lu de la même façon.</p>
-            <p>OneDrive, SharePoint et Overleaf ne permettent pas cette lecture par lien. Sur Chrome ou Edge (ordinateur), choisissez le fichier dans votre dossier OneDrive&nbsp;: il restera lié à cet appareil et se mettra à jour tout seul. Depuis Overleaf, déposez le PDF.</p>
+            <p>Avec un lien de partage, toute personne à qui vous donnez ce lien peut lire le document&nbsp;: ne le diffusez pas. Le Journal le lit depuis votre navigateur, il ne passe par aucun serveur du Journal. <span class="only-solo">Ce qui est enregistré dans votre compte, pour le relire depuis vos autres appareils&nbsp;: l'identifiant du document Google, ou le lien du fichier Dropbox. Vous préférez ne rien partager&nbsp;? Déposez le fichier (depuis Google Docs&nbsp;: Fichier, Télécharger, Microsoft Word)&nbsp;: il est lu de la même façon.</span><span class="only-team">Le groupe garde l'identifiant du document Google, ou le lien du fichier Dropbox&nbsp;: les personnes du groupe peuvent l'ouvrir.</span></p>
+            <p class="only-solo">OneDrive, SharePoint et Overleaf ne permettent pas cette lecture par lien. Sur Chrome ou Edge (ordinateur), choisissez le fichier dans votre dossier OneDrive&nbsp;: il restera lié à cet appareil et se mettra à jour tout seul. Depuis Overleaf, déposez le PDF.</p>
+            <p class="only-team">OneDrive, SharePoint, Overleaf et Framapad ne permettent pas cette lecture. Collez quand même leur lien&nbsp;: il s'ouvrira d'un geste, et vous noterez vos pages.</p>
           </details>
         </div>
       </div>
       <div class="docx-busy hidden" id="docxBusy"><div class="spinner"></div><p>Lecture du document…</p></div>
       <p class="docx-error hidden" id="docxError" role="alert"></p>
-      <p class="privacy-note"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-lock"/></svg>Votre document est lu sur votre appareil et n'est envoyé nulle part. Seuls les titres et les nombres de pages sont enregistrés.</p>
-      <details class="docx-tips" id="docxElsewhere">
+      <p class="privacy-note"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-lock"/></svg><span class="only-solo">Votre document est lu sur votre appareil et n'est envoyé nulle part. Seuls les titres et les nombres de pages sont enregistrés.</span><span class="only-team">Votre document est lu sur l'appareil de chaque personne et n'est envoyé nulle part. Le groupe garde son lien, les titres et les nombres de pages.</span></p>
+      <details class="docx-tips only-solo" id="docxElsewhere">
         <summary>Mon document est sur un autre appareil</summary>
         <p>Ouvrez <b>lejournaldebord.org</b> sur cet appareil, connectez-vous avec la même adresse<span id="docxMail"></span>, et choisissez-y votre document. Votre plan et vos pages arriveront ici aussi.</p>
         <p>Rien ne presse&nbsp;: vous pouvez <button type="button" class="link-btn" onclick="closeModal('docxModal')">commencer sans lui</button>.</p>
       </details>
-      <details class="docx-tips" id="docxPasteBox">
+      <details class="docx-tips only-solo" id="docxPasteBox">
         <summary>Coller mon texte à la place</summary>
         <label class="paste-label" for="docxPaste">Dans votre document, tout sélectionner, copier, puis coller ici.</label>
         <textarea id="docxPaste" class="form-control paste-box" rows="2" onpaste="handleDocPaste(event)"
                   placeholder="Coller ici : les titres sont reconnus."></textarea>
       </details>
-      <details class="docx-tips">
+      <details class="docx-tips only-solo">
         <summary>Conseils selon votre outil</summary>
         <ul>
           <li><b>Word</b>&nbsp;: choisissez votre fichier tel quel. Les pages sont celles que Word a enregistrées, et vos chapitres sont repérés par les styles «&nbsp;Titre 1&nbsp;», «&nbsp;Titre 2&nbsp;». Sans ces styles, le Journal reconnaît vos titres à leur mise en forme et vous les fait vérifier.</li>
@@ -985,7 +1008,7 @@
         <div class="docx-settings">
           <label class="dx-pages">Ce document fait <input type="number" id="docxPages" min="1" max="99999" step="1" inputmode="numeric" oninput="docxSetPages(this.value)" aria-describedby="docxPagesHint" /> pages
             <span class="form-hint" id="docxPagesHint"></span></label>
-          <label id="docxLevelRow" class="hidden">Mes chapitres sont
+          <label id="docxLevelRow" class="hidden"><span class="only-solo">Mes</span><span class="only-team">Nos</span> chapitres sont
             <select id="docxLevel" onchange="docxSetLevel(this.value)" aria-label="Niveau de titre des chapitres"></select></label>
         </div>
       </details>
@@ -998,7 +1021,7 @@
       </div>
       <p class="form-hint docx-next">Cet aperçu n'apparaît qu'une fois par document, sauf grand changement&nbsp;: vos choix sont retenus.</p>
       <div class="modal-actions">
-        <button class="btn btn-neutral" onclick="docxBack()" title="Ce n'est pas le bon document ? Choisissez-en un autre, liez un Google Doc ou collez votre texte.">Changer de document</button>
+        <button class="btn btn-neutral" onclick="docxBack()" title="Ce n'est pas le bon document ? Choisissez-en un autre.">Changer de document</button>
         <button class="btn btn-primary" id="docxApply" onclick="applyDocxImport()">Mettre à jour mon plan</button>
       </div>
     </div>
@@ -1017,7 +1040,7 @@
     <div class="share-preview" id="sharePreview"></div>
     <p class="share-words" id="shareWords"><button type="button" class="link-btn" onclick="otherWords()">Une autre phrase</button> <button type="button" class="link-btn" onclick="otherWords(false)" id="shareNoWords">Sans phrase</button></p>
     <p class="form-hint share-report hidden" id="sharePromo"><button type="button" class="link-btn" onclick="tellPromo()">Le dire à la promo</button></p>
-    <p class="form-hint share-report" id="shareReport"><span data-w="report">Pour qui vous relit</span>, <button type="button" class="link-btn" onclick="closeModal('shareModal'); openReport()">«&nbsp;Mon bilan&nbsp;»</button> est plus clair.</p>
+    <p class="form-hint share-report" id="shareReport"><span data-w="report">Pour qui vous relit</span>, <button type="button" class="link-btn" onclick="closeModal('shareModal'); openReport()">«&nbsp;<span data-w="bilan">Mon bilan</span>&nbsp;»</button> est plus clair.</p>
     <div class="modal-actions" id="shareActions"></div>
   </div>
 </div>
@@ -1025,7 +1048,7 @@
 <!-- Mon bilan : une page, à lire, à imprimer ou à envoyer (app.js, reportFacts) -->
 <div class="modal-overlay hidden" id="bilanModal" role="dialog" aria-modal="true" aria-labelledby="blTitle">
   <div class="modal">
-    <h2 id="blTitle">Mon bilan</h2>
+    <h2 id="blTitle" data-w="bilan">Mon bilan</h2>
     <div class="rp" id="bilanBody"></div>
     <div class="modal-actions">
       <button type="button" class="btn btn-neutral" onclick="printReport()">Imprimer, ou garder en PDF</button>
@@ -1066,7 +1089,7 @@
 <div class="modal-overlay hidden" id="talkModal" role="dialog" aria-modal="true" aria-labelledby="tkTitle">
   <div class="modal talk">
     <h2 id="tkTitle"></h2>
-    <!-- Un salon d'écriture : le chrono commun, les personnes présentes (ensemble.js) -->
+    <!-- Un salon d'écriture : le chrono commun ; plus bas, l'objectif, les personnes présentes et la discussion repliée (salle.js) -->
     <div class="tk-room hidden" id="tkRoom"></div>
     <!-- Se voir travailler : qui a allumé sa caméra, et les images (cameras.js) -->
     <section class="tk-cams hidden" id="tkCams" aria-label="Se voir travailler">
@@ -1077,7 +1100,10 @@
       </div>
     </section>
     <div class="tk-body" id="tkBody">
+      <div class="sl-desk hidden" id="tkDesk"></div>
       <article class="tk-post" id="tkPost"></article>
+      <button type="button" class="sl-hush hidden" id="tkHush" data-sl="hush" aria-controls="tkReplies">La discussion</button>
+      <p class="form-hint sl-public hidden" id="tkPublic">Toute la promo peut lire cette discussion.</p>
       <ul class="tk-list" id="tkReplies" aria-label="Réponses" aria-live="polite"></ul>
     </div>
     <button type="button" class="tk-new hidden" id="tkNew" onclick="promoDo('toEnd')">Nouvelle réponse</button>
@@ -1089,10 +1115,10 @@
   </div>
 </div>
 
-<!-- Écrire ensemble : les salons du moment, en ouvrir un, les rendez-vous (ensemble.js le remplit) -->
+<!-- Les salons d'écriture : ceux du moment, le prochain rendez-vous, en ouvrir un (ensemble.js le remplit) -->
 <div class="modal-overlay hidden" id="hallModal" role="dialog" aria-modal="true" aria-labelledby="hlTitle">
   <div class="modal hall">
-    <h2 id="hlTitle">Écrire ensemble</h2>
+    <h2 id="hlTitle">Salons d'écriture</h2>
     <div id="hlBody"></div>
   </div>
 </div>
@@ -1285,8 +1311,8 @@
       </details>
       <details class="help-q">
         <summary>Combien de pages écrire par jour&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
-        <p>Donnez votre date de rendu et cochez les jours où vous pouvez écrire&nbsp;: le Journal fait le calcul, et le refait chaque semaine d'après ce que vous avez écrit.</p>
-        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('due')">Calculer mes pages par jour</button></p>
+        <p>Donnez votre date de rendu et cochez les jours où vous pouvez écrire&nbsp;: le Journal fait le calcul, et le refait chaque semaine d'après ce que vous avez écrit.<span class="only-team"> Dans un groupe, la date est la même pour tout le monde, et le calcul se fait par semaine.</span></p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('due')"><span class="only-solo">Calculer mes pages par jour</span><span class="only-team">Voir la date du groupe</span></button></p>
       </details>
       <details class="help-q">
         <summary>Comment corriger une erreur&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
@@ -1295,13 +1321,27 @@
       </details>
       <details class="help-q">
         <summary>Comment changer mon plan&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
-        <p>Touchez «&nbsp;Modifier&nbsp;» au-dessus de vos chapitres. Vous pouvez renommer, déplacer, découper, réunir, supprimer, et changer les pages prévues. Vos textes et vos pages suivent.</p>
-        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('plan')">Modifier mon plan</button></p>
+        <p>Touchez «&nbsp;Modifier&nbsp;» au-dessus <span class="only-solo">de vos chapitres</span><span class="only-team">du plan</span>. Vous pouvez renommer, déplacer, découper, réunir, supprimer, et changer les pages prévues. Vos textes et vos pages suivent.</p>
+        <p class="only-team">Le changement vaut pour tout le groupe. Si vous retirez une partie déjà commencée, la personne qui y a travaillé peut la remettre.</p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('plan')" data-w="change">Modifier mon plan</button></p>
+      </details>
+      <details class="help-q hidden" id="helpTeam">
+        <summary>Comment écrire un travail à plusieurs&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
+        <p>Créez un groupe&nbsp;: votre travail, un plan même provisoire, un prénom par partie. Envoyez ensuite le lien&nbsp;: chaque personne voit ses parties, même sans compte.</p>
+        <p>Chaque personne note ses pages. Si vous écrivez dans un même Google Docs, reliez-le avec «&nbsp;Notre document&nbsp;»&nbsp;: les pages de tout le monde se comptent toutes seules. Vous pouvez aussi écrire ici, dans «&nbsp;Écrire&nbsp;»&nbsp;: chaque partie a son texte, tout le groupe le lit, et une personne à la fois y écrit.</p>
+        <p>Au-dessus du plan, touchez le nombre de personnes pour inviter quelqu'un, vous répartir les parties ou quitter le groupe. Si vous le quittez, votre prénom s'efface, vos pages restent au groupe, et vous pouvez garder une copie du plan et des textes.</p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm only-team" onclick="helpGo('team')">Voir mon groupe</button><button type="button" class="btn btn-neutral btn-sm only-solo" onclick="helpGo('group')">Créer un groupe</button><button type="button" class="btn btn-neutral btn-sm only-solo" onclick="helpGo('code')">J'ai un code</button></p>
       </details>
       <details class="help-q">
         <summary>Où sont mes textes&nbsp;? Peuvent-ils se perdre&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
         <p>Dans «&nbsp;Écrire&nbsp;». Ils s'enregistrent tout seuls, et «&nbsp;Enregistrer&nbsp;» garde en plus une version que vous pouvez rouvrir et restaurer. Pour en avoir une copie lisible chez vous, exportez-les en Word.</p>
         <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('write')">Voir mes textes</button></p>
+      </details>
+      <details class="help-q">
+        <summary>On me demande si mon texte est de moi&nbsp;: que montrer&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
+        <p>Comment il s'est écrit. Ouvrez votre texte, puis ses versions, et touchez «&nbsp;Montrer comment il s'est écrit&nbsp;»&nbsp;: vous obtenez une page avec les dates, les mots et chaque étape. Si vous écrivez dans Word ou Google Docs, montrez leur historique des versions.</p>
+        <p>Les détecteurs d'IA se trompent souvent, dans les deux sens&nbsp;: aucun ne prouve qui a écrit. Et si une IA vous a aidé, dites-le&nbsp;: beaucoup d'établissements le demandent.</p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('write')">Ouvrir un texte</button></p>
       </details>
       <details class="help-q">
         <summary>Comment citer mes sources&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
@@ -1325,8 +1365,8 @@
       </details>
       <details class="help-q hidden" id="helpSalon">
         <summary>Peut-on écrire à plusieurs&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
-        <p>Oui, dans la promo. «&nbsp;Écrire ensemble&nbsp;» ouvre un salon, ou vous fait rejoindre celui de quelqu'un. Chacun reste sur son texte, tout le monde suit le même chrono.</p>
-        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('promo')">Aller à la promo</button></p>
+        <p>Oui, dans les salons d'écriture de la promo&nbsp;: en même temps, sur le même chrono, chaque personne sur son texte, sans micro. Rejoignez un salon ouvert, venez au prochain rendez-vous, ou proposez une heure.</p>
+        <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('salon')">Voir les salons</button></p>
       </details>
       <details class="help-q">
         <summary>Comment recevoir un rappel&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
@@ -1336,6 +1376,7 @@
       <details class="help-q">
         <summary>Qui peut lire ce que j'écris&nbsp;?<svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></summary>
         <p>Aucun autre membre. Si vous rejoignez la promo, on y voit votre pseudonyme, ce que vous choisissez d'y publier et, si vous le voulez bien, votre avancement. Jamais votre nom, votre titre ni vos textes.</p>
+        <p class="hidden" id="helpTeamSee">Dans un travail de groupe, chaque personne voit ce qui est au groupe, et rien de vos autres projets.</p>
         <p class="help-go"><button type="button" class="btn btn-neutral btn-sm" onclick="helpGo('privacy')">Confidentialité</button></p>
       </details>
     </div>
@@ -1354,19 +1395,23 @@
       <div><dt>Ce qui est enregistré</dt>
         <dd>Votre adresse email (pour vous connecter), et votre nom et votre photo Google si vous passez par Google, le nom et la question que vous mettez dans votre bilan, ce que vous rédigez (thèse, mémoire, livre…), les titres de votre plan, vos nombres de pages et de mots (pour chacun de vos projets), ce que vous mettez dans votre calendrier (échéance, avec le point de départ qui sert à dire si vous êtes à l'heure, séances, rendez-vous, pauses, notes), votre défi quotidien et les jours où il est réussi, les heures où vous avez écrit (quand vous lancez le chrono, écrivez ici ou que le Journal suit votre Google Doc en direct), et la date de votre dernière visite.</dd></div>
       <div><dt>Où</dt>
-        <dd>Le site est hébergé par GitHub Pages. Vos données sont chez Firebase, un service de Google, dans un espace rattaché à votre compte&nbsp;: aucun autre membre ne peut l'ouvrir. Comme sur tout site, les hébergeurs notent l'adresse IP des visiteurs, pour la sécurité. GitHub et Google sont des sociétés américaines&nbsp;: votre connexion, notamment, est traitée aux <span class="nw">États-Unis</span>, dans le cadre de protection reconnu par l'Union européenne (Data Privacy Framework).</dd></div>
+        <dd>Le site est hébergé par GitHub Pages. Vos données sont chez Firebase, un service de Google, dans un espace rattaché à votre compte&nbsp;: aucun autre membre ne peut l'ouvrir. Un travail de groupe est à part : ses membres le partagent. Comme sur tout site, les hébergeurs notent l'adresse IP des visiteurs, pour la sécurité. GitHub et Google sont des sociétés américaines&nbsp;: votre connexion, notamment, est traitée aux <span class="nw">États-Unis</span>, dans le cadre de protection reconnu par l'Union européenne (Data Privacy Framework).</dd></div>
       <div><dt>Les textes écrits ici</dt>
         <dd>L'éditeur est facultatif. Si vous l'utilisez, vos textes sont gardés dans votre compte&nbsp;: ils vous suivent d'un appareil à l'autre, avec leurs images et jusqu'à trente versions par chapitre. Vous pouvez à tout moment choisir de ne les garder que sur votre appareil («&nbsp;Écrire&nbsp;», sous la liste de vos textes)&nbsp;: ils ne sont alors envoyés nulle part. Ils servent à vous être rendus et à compter vos pages, à rien d'autre, et la promo ne les voit jamais. Comme dans tout service en ligne, la personne qui gère le Journal a un accès technique à ce qui est enregistré dans les comptes&nbsp;: elle ne lit pas vos textes, sauf si vous lui demandez de l'aide. Une image est réduite sur votre appareil, et le lieu ou la date qu'une photo garde en elle sont retirés. Un texte, une version ou un compte supprimés sont effacés de la base, avec leurs images.</dd></div>
+      <div><dt>Un travail de groupe (facultatif)</dt>
+        <dd>Les personnes du groupe voient ce qui est à lui&nbsp;: son titre, son plan, ses dates et ses tâches, les prénoms, les pages de chaque partie jour par jour, le lien du document commun, et les textes que vous écrivez ici ensemble, avec leurs images et leurs versions. Ces textes sont gardés avec le groupe, même si vous ne gardez les vôtres que sur votre appareil&nbsp;; on y voit qui est en train d'écrire, et qui a gardé une version. Si le groupe suit un document en ligne, le navigateur de chaque membre le lit directement chez son hébergeur (Google ou Dropbox), qui voit son adresse IP. Ceux de vos projets n'y vont que si vous créez un groupe à partir de l'un d'eux. Les pages sont comptées par partie, jamais par personne. Le groupe n'a ni votre adresse, ni votre pseudonyme de la promo, ni rien d'autre de vos projets. Qui a le lien d'invitation voit, même sans compte, le titre, le plan, les prénoms, qui fait quoi et qui est déjà entré, les dates, les tâches, et les parties écrites ou relues, jamais les textes&nbsp;: ne l'envoyez qu'au groupe, et changez-le s'il est allé plus loin, ou si quelqu'un est parti. Quelqu'un a pu inscrire votre prénom dans un groupe sans que vous ayez de compte&nbsp;: toute personne du groupe peut le retirer. Si vous partez, ou si vous supprimez votre compte, votre prénom s'efface&nbsp;; les pages et les textes restent au groupe. Quand la dernière personne part, tout est effacé.</dd></div>
       <div><dt>Votre document</dt>
         <dd>Fichier ou texte collé, il est lu sur votre appareil et n'est envoyé nulle part&nbsp;; un fichier reçu par le menu «&nbsp;Partager&nbsp;» est gardé sur l'appareil le temps d'être lu, puis effacé. Seuls son nom, vos titres, vos nombres de mots et de pages, et ce que vos dernières synchros ont changé sont gardés. Si vous liez un Google Doc ou un fichier Dropbox, votre navigateur le télécharge directement chez Google ou Dropbox, grâce au lien de partage que vous avez créé&nbsp;: il ne passe par aucun serveur du Journal. Ce lien (pour Google Docs, l'identifiant du document) est gardé avec votre compte, pour relire le document depuis vos autres appareils. Vous pouvez le délier à tout moment. Pendant une séance d'écriture, votre navigateur relit le texte de votre Google Doc toutes les dix secondes environ, toujours directement chez Google.</dd></div>
+      <div><dt>La relecture (facultative)</dt>
+        <dd>Votre style, et les documents que vous comparez à votre texte, sont lus sur votre appareil&nbsp;: rien n'est envoyé, rien n'est enregistré dans votre compte, et ce que vous choisissez de garder ou d'écarter se retient ici. Si vous demandez «&nbsp;Chercher si c'est déjà publié&nbsp;», votre navigateur envoie directement à HAL et à Wikipédia les extraits que l'écran vous montre, et les mots qui les entourent quand l'un d'eux est retrouvé, même si vos textes ne sont gardés que sur votre appareil. Ces services voient votre adresse IP, comme tout site&nbsp;; ils ne reçoivent ni votre nom ni votre texte entier, et le Journal ne garde rien de cette recherche.</dd></div>
       <div id="pvZotero"><dt>Zotero (facultatif)</dt>
         <dd>Si vous reliez Zotero, vous créez vous-même sur zotero.org une clé qui permet seulement de lire votre bibliothèque&nbsp;: le Journal ne peut rien y changer. Cette clé est gardée sur cet appareil et, si vos textes sont gardés dans votre compte, dans votre compte aussi, pour vos autres appareils. Votre navigateur télécharge votre bibliothèque directement depuis api.zotero.org (Zotero, édité par la Corporation for Digital Scholarship, aux <span class="nw">États-Unis</span>), qui reçoit donc la clé et votre adresse IP. La copie de la bibliothèque reste sur cet appareil et la recherche s'y fait&nbsp;: ce que vous tapez pour chercher n'est envoyé à personne. Les références que vous citez sont copiées dans votre texte, avec de quoi les afficher et les exporter sans Zotero&nbsp;; elles le suivent dans vos exports et vos sauvegardes. Un document Word que vous importez garde aussi ses citations Zotero ou Mendeley, et les fiches citées. «&nbsp;Oublier Zotero&nbsp;» efface la clé, ici et dans votre compte, et la copie de la bibliothèque. Pour couper tout à fait le lien, sur tous vos appareils, <a href="https://www.zotero.org/settings/keys" target="_blank" rel="noopener noreferrer">supprimez aussi la clé sur zotero.org</a>. Supprimer votre compte efface la clé, et la copie de la bibliothèque sur cet appareil. Zotero est une marque de la Corporation for Digital Scholarship&nbsp;; le Journal n'y est pas affilié.</dd></div>
       <div><dt>La promo</dt>
-        <dd>Elle est facultative, sous pseudonyme et réservée aux personnes de 15 ans ou plus. Si vous la rejoignez, les autres membres voient votre pseudonyme, votre type d'écrit, votre présentation, votre domaine et votre année si vous les indiquez, et ce que vous y laissez&nbsp;: publications, réponses, réactions, encouragements, abonnements. Si vous choisissez de montrer votre avancement, ils voient aussi votre pourcentage (celui du projet de votre choix si vous en avez plusieurs), vos pages de la semaine, vos jours de suite et votre calendrier de régularité. Si vous entrez dans un salon d'écriture, ou si vous vous inscrivez à un rendez-vous, ils voient que vous y êtes. Ils ne vous voient «&nbsp;en ligne&nbsp;» que si vous l'avez demandé, et cela s'arrête au même endroit. Jamais votre nom, votre adresse, votre titre, votre plan, vos textes ni vos notes privées. Votre fiche se consulte par son lien, même sans compte. Un signalement est lu par la personne qui gère le Journal, avec l'identifiant de votre compte. Vous pouvez supprimer chaque publication&nbsp;; quitter la promo supprime la fiche et tout ce que vous y avez laissé. Votre compte garde aussi, pour vous seul·e, les membres que vous avez masqués, vos rendez-vous d'écriture et les discussions où vous avez répondu, pour vous en montrer la suite.</dd></div>
+        <dd>Elle est facultative, sous pseudonyme et réservée aux personnes de 15 ans ou plus. Si vous la rejoignez, les autres membres voient votre pseudonyme, votre type d'écrit, votre présentation, votre domaine et votre année si vous les indiquez, et ce que vous y laissez&nbsp;: publications, réponses, réactions, encouragements, abonnements. Si vous choisissez de montrer votre avancement, ils voient aussi votre pourcentage (celui du projet de votre choix si vous en avez plusieurs), vos pages de la semaine, vos jours de suite et votre calendrier de régularité. Si vous entrez dans un salon d'écriture, ou si vous vous inscrivez à un rendez-vous, ils voient que vous y êtes. Dans un salon, ils voient aussi l'objectif que vous vous donnez, si vous en donnez un, et, si vous montrez votre avancement, le temps et les pages de la séance&nbsp;: cela s'efface quand vous quittez le salon, ou, quelques heures plus tard, à votre visite suivante. Ils ne vous voient «&nbsp;en ligne&nbsp;» que si vous l'avez demandé, et cela s'arrête au même endroit. Jamais votre nom, votre adresse, votre titre, votre plan, vos textes ni vos notes privées. Votre fiche se consulte par son lien, même sans compte. Un signalement est lu par la personne qui gère le Journal, avec l'identifiant de votre compte. Vous pouvez supprimer chaque publication&nbsp;; quitter la promo supprime la fiche et tout ce que vous y avez laissé. Votre compte garde aussi, pour vous seul·e, les membres que vous avez masqués, vos rendez-vous d'écriture et les discussions où vous avez répondu, pour vous en montrer la suite.</dd></div>
       <div><dt>La caméra (facultative)</dt>
         <dd>Si vous allumez votre caméra dans un salon, votre image va directement de votre appareil à ceux des personnes présentes, sans passer par le Journal, et rien n'est enregistré. Pour établir la liaison, votre adresse IP est transmise à ces personnes, ainsi qu'à Cloudflare et à Google, qui aident les appareils à se trouver. Elle passe quelques instants par notre base, puis en est effacée (si la page s'est fermée d'un coup, à votre prochaine visite). Le micro n'est jamais utilisé.</dd></div>
       <div><dt>Sur votre appareil</dt>
-        <dd>Quelques réglages (la dernière partie travaillée, l'endroit où vous en étiez dans vos textes, ce que vous écrivez, votre grille de bingo), une copie de votre journal, des textes écrits ici et de leurs images pour travailler sans réseau, les empreintes de votre document et, sur Chrome ou Edge, le lien vers votre document. Sur un ordinateur partagé, déconnectez-vous en cochant «&nbsp;Effacer cette copie&nbsp;». Les empreintes servent à distinguer ce que vous avez écrit, retravaillé ou coupé&nbsp;: ce sont des nombres, un par phrase, qui ne permettent pas de relire votre texte et ne quittent pas cet appareil.</dd></div>
+        <dd>Quelques réglages (la dernière partie travaillée, l'endroit où vous en étiez dans vos textes, ce que vous écrivez, votre grille de bingo, votre dernier salon d'écriture et avec qui vous avez écrit), une copie de votre journal, de vos groupes, des textes écrits ici et de leurs images pour travailler sans réseau, un groupe que vous êtes en train de créer ou de rejoindre (ses prénoms, son plan, son code), les empreintes de votre document et, sur Chrome ou Edge, le lien vers votre document. Sur un ordinateur partagé, déconnectez-vous en cochant «&nbsp;Effacer cette copie&nbsp;». Les empreintes servent à distinguer ce que vous avez écrit, retravaillé ou coupé&nbsp;: ce sont des nombres, un par phrase, qui ne permettent pas de relire votre texte et ne quittent pas cet appareil.</dd></div>
       <div><dt>Pourquoi, et combien de temps</dt>
         <dd>Pour vous rendre le service que vous demandez, tant que votre compte existe. La promo repose sur votre accord, que vous reprenez en la quittant. Supprimer votre compte efface vos données&nbsp;; Google peut mettre jusqu'à 180 jours à les retirer de ses copies de secours. Un signalement envoyé à la modération reste jusqu'à ce qu'elle l'ait traité.</dd></div>
       <div><dt>Vos droits</dt>
@@ -1428,11 +1473,20 @@
   </div>
 </div>
 
+<!-- Un écrit de groupe : l'inviter, se répartir, une partie, le quitter… (equipe.js la remplit) -->
+<div class="modal-overlay hidden" id="eqModal" role="dialog" aria-modal="true" aria-labelledby="eqTitle">
+  <div class="modal eq">
+    <p class="kicker hidden" id="eqStep"></p>
+    <h2 id="eqTitle"></h2>
+    <div id="eqBody"></div>
+  </div>
+</div>
+
 <div class="modal-overlay hidden" id="outModal" role="dialog" aria-modal="true" aria-labelledby="outTitle">
   <div class="modal">
     <h2 id="outTitle">Se déconnecter</h2>
-    <p class="modal-sub">Vos textes sont dans votre compte. Cet appareil en garde aussi une copie, pour pouvoir écrire sans réseau.</p>
-    <label class="check-row"><input type="checkbox" id="outClean" /> <span>Effacer cette copie en partant. À cocher sur un ordinateur partagé (bibliothèque, salle informatique)&nbsp;: tout reste dans votre compte.</span></label>
+    <p class="modal-sub" id="outSay"></p>
+    <label class="check-row"><input type="checkbox" id="outClean" /> <span>Effacer cette copie en partant. À cocher sur un ordinateur partagé (bibliothèque, salle informatique)&nbsp;: en ligne, tout reste gardé.</span></label>
     <div class="modal-actions">
       <button type="button" class="btn btn-neutral" onclick="closeModal('outModal')">Annuler</button>
       <button type="button" class="btn btn-primary" onclick="leaveDevice()">Me déconnecter</button>
@@ -1444,14 +1498,15 @@
 <div class="modal-overlay hidden" id="whatsNewModal" role="dialog" aria-modal="true" aria-labelledby="wnTitle">
   <div class="modal modal-wide">
     <img class="modal-photo" src="photos/ecrire.webp" alt="" width="900" height="600" loading="lazy" decoding="async" />
-    <h2 id="wnTitle">Un plan qui se change du bout du doigt</h2>
+    <h2 id="wnTitle">Quoi de neuf&nbsp;?</h2>
     <ol class="wn-list">
+      <li class="wn-team hidden"><b>Un travail de groupe.</b> Posez un plan, un prénom par partie, une date, puis envoyez le lien&nbsp;: chaque personne voit ce qu'elle a à écrire, où en est le travail, et si vous finirez à temps.</li>
+      <li class="wn-team hidden"><b>Un seul texte pour le groupe.</b> Votre Google Docs se relit tout seul. Ou vous écrivez ici&nbsp;: chaque partie a son texte, que tout le groupe lit en direct.</li>
       <li><b>«&nbsp;Modifier mon plan&nbsp;».</b> Ajouter au milieu, déplacer, renommer, découper, réunir&nbsp;: tout au même endroit, même sur un téléphone, avec un «&nbsp;−&nbsp;» et un «&nbsp;+&nbsp;» sur chaque ligne pour vos pages.</li>
       <li><b>Un document mieux suivi.</b> Un chapitre renommé, déplacé ou découpé dans Word ou Google Docs garde sa place dans votre plan&nbsp;: ses pages ne comptent qu'une fois, et votre objectif ne bouge pas. Un fichier enregistré sous un autre nom («&nbsp;memoire_v2&nbsp;») continue le précédent.</li>
-      <li><b>Citer depuis Zotero.</b> Dans «&nbsp;Écrire&nbsp;», reliez votre bibliothèque une fois&nbsp;: vous cherchez une source, vous la citez avec sa page, et la bibliographie se fait toute seule.</li>
-      <li><b>Écrire ici, l'esprit tranquille.</b> Ce que vous tapez s'ajoute à vos pages. «&nbsp;Tout remplacer&nbsp;» montre chaque passage avant de le changer, et une page vidée par erreur se remet d'un geste.</li>
       <li><b>Des chiffres qui tiennent.</b> Un seul rythme, la moyenne de vos douze dernières semaines, et une date de fin qui en découle. «&nbsp;Mon bilan&nbsp;» les met sur une page, avec votre question, pour qui vous relit.</li>
-      <li id="wnTogether"><b>Dans la promo.</b> Des rendez-vous pour écrire ensemble, ce soir ou chaque semaine. Il n'y a plus de classement&nbsp;: chacun son rythme.</li>
+      <li><b>Citer et relire.</b> Dans «&nbsp;Écrire&nbsp;», reliez Zotero une fois&nbsp;: vous citez une source avec sa page, et la bibliographie se fait toute seule. «&nbsp;Relecture&nbsp;» repère les formules toutes faites, les citations sans source et les phrases déjà publiées.</li>
+      <li id="wnTogether"><b>Les salons d'écriture, dans la promo.</b> On dit ce que l'on va écrire, on voit qui est là, et l'on se parle à la pause. Venez ce soir, ou au rendez-vous de chaque semaine.</li>
     </ol>
     <p class="form-hint wn-more">Vos chapitres, vos textes, vos notes et vos dates sont conservés.</p>
     <div class="modal-actions">
@@ -1464,7 +1519,7 @@
 <div class="modal-overlay hidden" id="planModal" role="dialog" aria-modal="true" aria-labelledby="peTitle">
   <div class="modal pe">
     <div class="pe-head">
-      <h2 id="peTitle">Modifier mon plan</h2>
+      <h2 id="peTitle" data-w="change">Modifier mon plan</h2>
       <p class="pe-hint" id="peHint">Touchez une partie pour la changer.</p>
       <p class="pe-note hidden" id="peNote"></p>
     </div>

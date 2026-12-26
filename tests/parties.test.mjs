@@ -110,6 +110,7 @@ const textOf = table => (p, x) => { const t = table[`${p.id}>${x.title}`]; const
 {
   let r = read(planOf('Introduction=3/5', 'Un=8/12', 'Conclusion=1'), docOf('Introduction=3', 'Alpha=9', 'Conclusion=1'));
   assert.deepEqual([show(r.plan), r.out.renamed.map(x => x.how)], ['Introduction 3 | Alpha 9 | Conclusion 1', ['place']]);
+  assert.ok(r.rows.every(n => !n.guess), 'deux parties réunies : la réponse se tient');
   const id = tellApart(r.plan, r.out.renamed[0], newId);
   assert.equal(show(r.plan), 'Introduction 3 | Un 0 | Alpha 9 | Conclusion 1');
   assert.deepEqual([r.plan[1].id, r.plan[1].targetPages, r.plan[1].docKey, r.plan[2].id, r.plan[2].docKey], ['c2', 12, undefined, id, 'alpha']);
@@ -376,6 +377,67 @@ const textOf = table => (p, x) => { const t = table[`${p.id}>${x.title}`]; const
   assert.equal(show(r.plan), 'Terrain 4 | Entretiens 2 | Première partie 0 | Annexes 1');
   assert.equal(written(r.plan), 7);
 }
+// Un plan refait d'après le document : ce qui a été dit de chaque partie reconnue la suit
+{
+  const node = (title, map = '', kids = []) => ({ title, map, include: true, words: 900, pages: 3, ownPages: kids.length ? 0 : 3, ownWords: kids.length ? 0 : 900, target: 5, segs: [], children: kids });
+  const part = (id, title, more = {}, subs = []) => ({ id, title, targetPages: 5, writtenPages: 1, expanded: true, subsections: subs, ...more });
+  const plan = [
+    part('a', 'Introduction', { who: ['lea'], due: '2027-01-08', review: 'ok', reviewDate: '2026-12-20', reviewBy: 'hugo' }),
+    part('b', 'Enquête', {}, [{ id: 'b1', title: 'Terrain', targetPages: 3, writtenPages: 1, who: ['hugo'], ex: ['z'] }, { id: 'b2', title: 'Méthode', targetPages: 3, writtenPages: 0, who: ['ines', 'hugo'] }]),
+    part('c', 'Bilan', { who: ['ines'], due: '2027-01-12' }),
+  ];
+  const rows = [node('Introduction', 'a'), node('Enquête', 'b'), node('Bilan', 'c', [node('Un', ''), node('Deux', '')]), node('Annexes', '')];
+  let n = 0;
+  const out = rebuild(plan, rows, { file: 'g_x', newId: () => `n${++n}` });
+  const at = id => out.chapters.flatMap(c => [c, ...c.subsections]).find(x => x.id === id);
+  assert.deepEqual([at('a').who, at('a').due, at('a').review, at('a').reviewDate, at('a').reviewBy], [['lea'], '2027-01-08', 'ok', '2026-12-20', 'hugo']);
+  assert.deepEqual(at('b').who, ['hugo', 'ines'], 'un chapitre qui n\'est plus découpé : les personnes de ses morceaux');
+  assert.deepEqual([at('c').who, at('c').due], [['ines'], '2027-01-12'], 'un chapitre découpé garde qui s\'en charge');
+  assert.ok(at('c').subsections.every(s => !s.who));
+  assert.ok(out.chapters.filter(c => c.title === 'Annexes').every(c => !('who' in c) && !('due' in c)));
+}
+// Même quand le document range une partie ailleurs : ce que son chapitre disait d'elle l'y suit, et rien de ce qu'on dit des autres ne lui vient
+{
+  const node = (title, map = '', kids = []) => ({ title, map, include: true, words: 900, pages: 3, ownPages: kids.length ? 0 : 3, ownWords: kids.length ? 0 : 900, target: 5, segs: [], children: kids });
+  const sub = (id, title, more = {}) => ({ id, title, targetPages: 3, writtenPages: 1, ...more });
+  const part = (id, title, more = {}, subs = []) => ({ id, title, targetPages: 5, writtenPages: 1, expanded: true, subsections: subs, ...more });
+  const read = by => ({ review: 'ok', reviewDate: '2026-12-20', reviewBy: by });
+  const plan = () => [
+    part('a', 'Cadre', { who: ['lea'], due: '2027-01-08', ...read('hugo') }, [sub('a1', 'Notions'), sub('a2', 'Lois')]),
+    part('b', 'Enquête', { who: ['hugo'] }, [sub('b1', 'Terrain'), sub('b2', 'Récits', { who: ['ines'], due: '2027-01-05' })]),
+    part('d', 'Annexes', {}, [sub('d1', 'Guide'), sub('d2', 'Photos')]),
+  ];
+  const redo = rows => {
+    let n = 0;
+    const old = plan(), kept = JSON.stringify(old);
+    const { chapters } = rebuild(old, rows, { file: 'g_x', newId: () => `n${++n}` });
+    assert.equal(JSON.stringify(old), kept, 'le plan d\'avant ne change pas');
+    // Ce que l'écran en dit : ce que la partie porte, sinon ce que son chapitre dit pour elle
+    const says = {};
+    for (const ch of chapters) for (const x of ch.subsections.length ? ch.subsections : [ch]) says[x.title] = [(x.who || ch.who || []).join('+'), x.due || ch.due || '', x.review || ch.review || ''].join(' ').trim();
+    return { chapters, says };
+  };
+  const LEA = 'lea 2027-01-08 ok';
+  // « Lois » passe dans « Enquête », « Guide » dans « Cadre », et « Notions » reste
+  let r = redo([node('Cadre', 'a', [node('Notions', 'a1'), node('Guide', 'd1')]), node('Enquête', 'b', [node('Terrain', 'b1'), node('Lois', 'a2'), node('Récits', 'b2')]), node('Annexes', 'd', [node('Photos', 'd2')])]);
+  assert.deepEqual(r.says, { Notions: LEA, Guide: '', Terrain: 'hugo', Lois: LEA, Récits: 'ines 2027-01-05', Photos: '' });
+  // Une section de plus : à qui s'en charge déjà, pour la même date, et à écrire, même quand tout le reste est relu
+  r = redo([node('Cadre', 'a', [node('Notions', 'a1'), node('Débats'), node('Lois', 'a2')]), node('Enquête', 'b', [node('Terrain', 'b1'), node('Récits', 'b2'), node('Mesures')]), node('Annexes', 'd', [node('Guide', 'd1'), node('Photos', 'd2')])]);
+  assert.deepEqual(r.says, { Notions: LEA, Débats: 'lea 2027-01-08', Lois: LEA, Terrain: 'hugo', Récits: 'ines 2027-01-05', Mesures: '', Guide: '', Photos: '' });
+  assert.deepEqual(r.chapters[0].subsections.map(s => s.title), ['Notions', 'Débats', 'Lois'], 'dans l\'ordre du document');
+  // Une sous-partie devient un chapitre ; un chapitre devient une sous-partie ; un chapitre n'est plus découpé
+  r = redo([node('Lois', 'a2'), node('Cadre', 'a'), node('Terrain', 'b1', [node('Lieux'), node('Gens')]), node('Annexes', 'd', [node('Enquête', 'b'), node('Guide', 'd1')])]);
+  assert.deepEqual(r.says, { Lois: LEA, Cadre: LEA, Lieux: 'hugo', Gens: 'hugo', Enquête: 'hugo', Guide: '' });
+  // La même chose quand le plan n'est pas refait : une section de plus rejoint les autres sans passer pour relue
+  const now = plan();
+  let k = 0;
+  carry(now, [node('Cadre', 'a', [node('Notions', 'a1'), node('Débats'), node('Lois', 'a2')])], { file: 'g_x', newId: () => `k${++k}` });
+  const [cadre] = now;
+  assert.deepEqual(cadre.subsections.map(s => [s.title, (s.who || cadre.who).join(), s.due || cadre.due, s.review || cadre.review || '']), [['Notions', 'lea', '2027-01-08', 'ok'], ['Débats', 'lea', '2027-01-08', ''], ['Lois', 'lea', '2027-01-08', 'ok']]);
+  // Réunis, ses morceaux ont les personnes de chacun, la plus proche des dates, et ne sont écrits que s'ils l'étaient tous
+  r = redo([node('Cadre', 'a'), node('Enquête', 'b'), node('Annexes', 'd')]);
+  assert.deepEqual(r.says, { Cadre: LEA, Enquête: 'hugo+ines 2027-01-05', Annexes: '' });
+}
 console.log('parties.js : chaque partie du document retrouve la sienne OK');
 
 // ── Au hasard : quoi qu'on change des deux côtés, jamais une page de trop ni de moins ──
@@ -429,4 +491,19 @@ console.log('parties.js : chaque partie du document retrouve la sienne OK');
     }
   }
 }
+// ── Presque tous les titres changés d'un coup, et rien pour comparer les textes (un autre appareil, une autre personne du groupe) ──
+{
+  const plan = () => planOf('Introduction=2', 'Contexte=3', 'Enquête=4', 'Propositions=1', 'Conclusion=1');
+  const r = read(plan(), docOf('Préambule=1', 'Une partie de plus=4', 'Analyse=3', 'Discussion=2'));
+  assert.ok(r.rows.filter(n => n.guess).length >= 2, 'on suppose, et on le dit : l\'application demandera');
+  // Autant de titres nouveaux que de titres disparus : ils se suivent dans l'ordre, sans hésiter
+  const same = read(plan(), docOf('Introduction=2', 'Le contexte général du quartier=3', 'Notre terrain=4', 'Propositions=1', 'Conclusion=1'));
+  assert.ok(same.rows.every(n => !n.guess));
+  // Le texte départage : plus rien à supposer
+  const texts = { Préambule: 'c1', 'Une partie de plus': 'c3', Analyse: 'c2', Discussion: 'c4' };
+  const like = (p, n) => (texts[n.title] === p.id ? { kept: 0.9, from: 0.9, same: 400, words: 500, now: 500 } : { kept: 0, from: 0, same: 0, words: 500, now: 500 });
+  const sure = read(plan(), docOf('Préambule=2', 'Une partie de plus=4', 'Analyse=3', 'Discussion=1'), { like });
+  assert.deepEqual(sure.rows.map(n => [n.map, n.how, n.guess]), [['c1', 'text', false], ['c3', 'text', false], ['c2', 'text', false], ['c4', 'text', false]]);
+}
+
 console.log('parties.js : au hasard, jamais une page comptée deux fois OK');

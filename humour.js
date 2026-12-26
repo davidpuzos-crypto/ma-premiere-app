@@ -58,6 +58,8 @@ export function typo(text) {
     .replace(/(janv|févr|avr|juil|sept|oct|nov|déc)\.\.(?!\.)/g, '$1.')            // « le 28 déc. » en fin de phrase : un seul point
     .replace(/n° /g, 'n°\u00A0');
 }
+/** « d'Inès », « de Hugo ». Yves s'élide, Yasmine non ; devant un H on garde « de », rien dans le prénom ne dit s'il s'élide. */
+export const sayOf = name => (/^(?:[aeiouœæ]|y(?![aeiou]))/i.test(name.normalize('NFD')) ? `d'${name}` : `de ${name}`);
 
 /* ============================================================
    LE TIRAGE — au hasard, mais sans se répéter

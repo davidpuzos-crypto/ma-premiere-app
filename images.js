@@ -5,6 +5,7 @@
      sur l'appareil    IndexedDB « jdb-images », toujours
      dans le compte    users/{uid}/images/{id}      { v, t, b, w, h, n, at }     si la personne y garde ses textes
                        users/{uid}/images/_index    { s: { id: octets }, t: { id: date } }    ce que ses images occupent
+     à plusieurs       groups/{groupe}/images/…     les mêmes (root), avec les textes du groupe
 
    Une image est réduite avant d'être gardée : la largeur d'une page imprimée n'a pas besoin de plus, et la place gratuite
    du compte est comptée. Le passage par le navigateur retire aussi ce qu'une photo de téléphone dit d'elle (lieu, date).
@@ -22,7 +23,7 @@ const FORMAT = 1;
 const MAX_SIDE = 1600;                 // en pixels : 16 cm imprimés à 250 points par pouce
 const GOOD = 260 * 1024;               // ce que pèse une image bien réduite
 const MAX_BYTES = 700 * 1024;          // un document Firestore tient 1 Mio
-export const BUDGET = 10 * 1024 * 1024;      // par compte
+export const BUDGET = 10 * 1024 * 1024;      // par compte, et par groupe
 export const ACCEPT = 'image/jpeg,image/png,image/gif,image/webp';     // sans HEIC : l'iPhone convertit alors sa photo tout seul
 
 const KEPT = ['image/png', 'image/jpeg'];
@@ -111,8 +112,8 @@ export async function shrink(blob) {
 const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
 const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 
-/** fs : fonctions de Firestore ; used : () → Promise<Set des identifiants utiles, ou null> ; reduce : remplaçable pour les tests. */
-export function createImages({ fs, db, uid, used, reduce = shrink, now = () => Date.now(), budget = BUDGET }) {
+/** fs : fonctions de Firestore ; uid : à qui sont les images, sur l'appareil ; root : où, dans la base ; used : () → Promise<Set des identifiants utiles, ou null> ; reduce : remplaçable pour les tests. */
+export function createImages({ fs, db, uid, used, root = ['users', uid], reduce = shrink, now = () => Date.now(), budget = BUDGET }) {
   let mode = 'device';
   let idb = null;
   let volatile = false;                 // IndexedDB indisponible : les images ne tiennent que le temps de la page
@@ -124,7 +125,7 @@ export function createImages({ fs, db, uid, used, reduce = shrink, now = () => D
   let swept = false;                    // un nettoyage par séance suffit
 
   const key = id => `${uid}:${id}`;
-  const cloud = id => fs.doc(db, 'users', uid, 'images', id);
+  const cloud = id => fs.doc(db, ...root, 'images', id);
   const index = () => cloud('_index');
 
   /* ---------- sur l'appareil ---------- */
@@ -311,9 +312,10 @@ export function createImages({ fs, db, uid, used, reduce = shrink, now = () => D
   }
   /** Retire les images du compte (elles restent sur l'appareil). */
   async function wipeCloud() {
+    if (root[0] !== 'users') throw new Error('Images : celles d\'un groupe ne s\'effacent pas ainsi');
     await room().catch(() => {});
     for (const id of Object.keys(sizes || {})) await fs.deleteDoc(cloud(id));
-    const rest = await fs.getDocs(fs.collection(db, 'users', uid, 'images'));
+    const rest = await fs.getDocs(fs.collection(db, ...root, 'images'));
     for (const d of rest.docs) await fs.deleteDoc(cloud(d.id));
     sizes = {};
     for (const r of await mine()) if (r.up) await store({ ...r, up: false });

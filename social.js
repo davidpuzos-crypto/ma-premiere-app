@@ -12,6 +12,8 @@
                                        réactions, nombre de réponses)
      posts/{id}/comments/{cid}         une réponse
                                        (un salon d'écriture est une publication comme une autre : voir salons.js)
+     posts/{id}/ici/{uid}              dans un salon : le dernier signe de vie de chacun, son objectif, ce qu'il a écrit
+                                       à la fin (voir salle.js)
      posts/{id}/cams/{uid}             dans un salon : qui a allumé sa caméra (voir cameras.js). Son courrier, mail/{de}_{o|a},
                                        porte de quoi relier deux appareils ; il est effacé dès qu'il est lu
      profiles/{uid}/followers/{from}   « from » suit « uid »
@@ -36,12 +38,13 @@ export const KINDS = ['these', 'memoire', 'rapport', 'livre', 'autre'];
 export const TAGS = [['victoire', 'Victoire'], ['question', 'Question'], ['astuce', 'Astuce'], ['mou', 'Coup de mou'], ['seance', 'Séance']];
 /** Les mêmes limites que dans firestore.rules. */
 export const LIMITS = {
-  post: 600, reply: 400, bio: 160, report: 300,
+  post: 600, reply: 400, bio: 160, report: 300, goal: 140,
   postGap: 30, replyGap: 5, postsPerDay: 20, repliesPerDay: 150, repliesPerPost: 100,
   following: 300, page: 15,
 };
 const TALKS = 30;   // les discussions suivies (celles où j'ai répondu) : les plus récentes
 const CAMS = 8;     // les cartes d'un salon lues à la fois : six places, et de quoi voir qu'il n'y en a plus
+const HERE = 100;   // les personnes d'un salon dont on lit la ligne : ce que permettent les règles
 
 const MAX = 9999999999999;
 const ID = /^(\d{13})-[a-z0-9]{8}$/;
@@ -134,6 +137,16 @@ export function cleanReply(id, d) {
   const text = cleanText(d.t, LIMITS.reply);
   if (!UID.test(uid) || name.length < 2 || !text) return null;
   return { id: String(id), uid, name, text, at: timeOfReply(id) };
+}
+
+/**
+ * La ligne de quelqu'un dans la salle d'un salon : { at, b, mn, p }. at : son dernier signe de vie ; b : son objectif ;
+ * mn, p : les minutes et les pages qu'il en dit à la fin (0 : rien dit). null : illisible.
+ */
+export function cleanHere(d) {
+  const x = d && typeof d === 'object' ? d : {};
+  const at = millis(x.at);
+  return at ? { at, b: cleanLine(x.b, LIMITS.goal), mn: Math.round(num(x.mn, 0, 240) || 0), p: Math.round((num(x.p, 0, 99) || 0) * 10) / 10 } : null;
 }
 
 /** « à l'instant », « il y a 12 min », « il y a 3 h », « hier », « il y a 4 j », puis la date. */
@@ -249,7 +262,7 @@ async function pool(items, size, fn) {
 
 /**
  * fs : les fonctions de Firestore (doc, collection, query, where, orderBy, documentId, startAt, startAfter, endAt, limit,
- *      getDoc, getDocFromCache, getDocFromServer, getDocs, onSnapshot, setDoc, updateDoc, deleteDoc, writeBatch, runTransaction, serverTimestamp, deleteField, increment,
+ *      getDoc, getDocFromCache, getDocFromServer, getDocs, getDocsFromServer, onSnapshot, setDoc, updateDoc, deleteDoc, writeBatch, runTransaction, serverTimestamp, deleteField, increment,
  *      arrayUnion, arrayRemove, getCountFromServer, FieldPath, Timestamp)
  * db : la base ; uid() : l'identifiant du compte connecté (ou null)
  */
@@ -403,11 +416,12 @@ export function createSocial({ fs: F, db, uid, api = null }) {
   }
   /**
    * Les rendez-vous : ils se retrouvent par leurs premiers mots, où qu'ils soient dans le fil. Ceux d'un seul jour commencent
-   * par leur date : on part de la veille (il est encore hier quelque part), et ceux d'avant ne sont pas relus.
+   * par leur date : on part de la veille (il est encore hier quelque part), et ceux d'avant ne sont pas relus. n : combien au
+   * plus ; les plus proches viennent d'abord, puis ceux de chaque semaine.
    */
-  async function rdvs() {
+  async function rdvs(n = 60) {
     const from = new Date(now() - 86400000).toISOString().slice(0, 10);
-    return (await page([F.orderBy('t'), F.startAt(RDV + from), F.endAt(`${RDV}\uf8ff`)], 60)).posts.filter(p => p.room && p.room.type === 'rdv');
+    return (await page([F.orderBy('t'), F.startAt(RDV + from), F.endAt(`${RDV}\uf8ff`)], n)).posts.filter(p => p.room && p.room.type === 'rdv');
   }
   /** Retient (r) ou oublie (null) un rendez-vous dans mon document privé. */
   async function keepRdv(id, r) {
@@ -417,6 +431,32 @@ export function createSocial({ fs: F, db, uid, api = null }) {
     else delete mine.rdv[id];
     mineOf = me();
   }
+
+  /* ---------- La salle : signes de vie, objectifs, ce que l'on a écrit (salle.js) ---------- */
+
+  // base : le chemin de la salle dans la base, ['posts', salon]. Une ligne par personne, écrite par elle seule
+  const hereRef = base => F.doc(db, ...base, 'ici', me());
+  const linesOf = s => {
+    const out = {};
+    s.forEach(d => { const l = cleanHere(d.data({ serverTimestamps: 'estimate' })); if (l && UID.test(d.id)) out[d.id] = l; });
+    return out;
+  };
+  const allHere = base => F.query(F.collection(db, ...base, 'ici'), F.limit(HERE));
+  /**
+   * Les lignes d'une salle, en direct. on : { lines({ identifiant: ligne }), error(e) } ; l'erreur est un refus quand les règles
+   * de la base ne les connaissent pas encore. Comme pour les caméras, on ne rend que ce que le serveur confirme.
+   * Rend la fonction qui arrête l'écoute.
+   */
+  function watchHere(base, on) {
+    let alive = true;
+    const stop = F.onSnapshot(allHere(base), { includeMetadataChanges: true }, s => { if (alive && !s.metadata.fromCache) on.lines(linesOf(s)); }, e => { if (alive) on.error(e); });
+    return () => { alive = false; stop(); };
+  }
+  /** Les mêmes, lues une fois. */
+  const readHere = async base => linesOf(await F.getDocsFromServer(allHere(base)));
+  /** Je suis là : écrit ou complète ma ligne. name : mon pseudonyme, tel que sur ma fiche ; more : b ('' le retire), mn, p. */
+  const sayHere = (base, name, more = {}) => F.setDoc(hereRef(base), { at: F.serverTimestamp(), n: name, ...more, ...(more.b === '' ? { b: F.deleteField() } : {}) }, { merge: true });
+  const leaveHere = base => F.deleteDoc(hereRef(base));
 
   /* ---------- Se voir travailler : les caméras d'un salon (visages.js, cameras.js) ---------- */
 
@@ -630,6 +670,17 @@ export function createSocial({ fs: F, db, uid, api = null }) {
     return out;
   }
 
+  /** Une seule publication en direct : { post(p, ou null si elle a disparu), error(e) }. Rend la fonction qui arrête l'écoute. */
+  function watchPost(postId, on) {
+    let alive = true;
+    const stop = F.onSnapshot(P(postId), s => {
+      if (!alive) return;
+      if (s.exists()) { const p = cleanPost(postId, s.data(), me()); if (p) on.post(p); }
+      else if (!s.metadata.fromCache) on.post(null);
+    }, e => { if (alive) on.error(e); });
+    return () => { alive = false; stop(); };
+  }
+
   /**
    * Suivre une discussion en direct : la publication et ses réponses, à chaque changement.
    * on : { post(p, ou null si elle a disparu), replies(liste, sûre), error(e) } ; « sûre » : la liste vient du serveur.
@@ -638,11 +689,7 @@ export function createSocial({ fs: F, db, uid, api = null }) {
   function watch(postId, on) {
     let alive = true;
     const wrong = e => { if (alive) on.error(e); };
-    const a = F.onSnapshot(P(postId), s => {
-      if (!alive) return;
-      if (s.exists()) { const p = cleanPost(postId, s.data(), me()); if (p) on.post(p); }
-      else if (!s.metadata.fromCache) on.post(null);
-    }, wrong);
+    const a = watchPost(postId, on);
     const b = F.onSnapshot(F.query(F.collection(db, 'posts', postId, 'comments'), F.limit(LIMITS.repliesPerPost + 50)), { includeMetadataChanges: true }, s => {
       if (!alive) return;
       const list = [];
@@ -701,12 +748,15 @@ export function createSocial({ fs: F, db, uid, api = null }) {
 
   /* ---------- Réagir ---------- */
 
-  /** code : 'b' (Bravo), 'c' (Courage), 'm' (Merci), ou '' pour retirer ma réaction. */
-  async function react(postId, code) {
+  /**
+   * code : 'b' (Bravo), 'c' (Courage), 'm' (Merci), ou '' pour retirer ma réaction. noted : cette publication est déjà dans
+   * la liste de celles où j'ai réagi, et y reste (partir d'un salon) : une écriture au lieu de deux.
+   */
+  async function react(postId, code, { noted = false } = {}) {
     const set = code === 'b' || code === 'c' || code === 'm';
     const b = F.writeBatch(db);
     b.update(P(postId), new F.FieldPath('r', me()), set ? code : F.deleteField());
-    b.set(priv(shardOf('reacts', timeOfPost(postId))), { ids: set ? F.arrayUnion(postId) : F.arrayRemove(postId) }, { merge: true });
+    if (!noted) b.set(priv(shardOf('reacts', timeOfPost(postId))), { ids: set ? F.arrayUnion(postId) : F.arrayRemove(postId) }, { merge: true });
     try { await b.commit(); }
     catch (e) {
       if (e && e.code === 'not-found') throw fail('gone');
@@ -910,9 +960,13 @@ export function createSocial({ fs: F, db, uid, api = null }) {
       try { await F.updateDoc(P(postId), new F.FieldPath('r', id), F.deleteField()); }
       catch (e) { if (!e || (e.code !== 'not-found' && !denied(e))) throw e; }
     });
+    // Et mes lignes dans les salons où j'ai écrit. Un refus : ces règles ne les connaissent pas, il n'y en a donc aucune
+    const dropHere = postId => leaveHere(['posts', postId]).catch(e => { if (!denied(e)) throw e; });
+    failed += await pool(reacts, 5, dropHere);
     for (let round = 0; round < 40; round++) {
       const { posts: list } = await page([F.where('uid', '==', id), F.orderBy(F.documentId())], 50);
       if (!list.length) break;
+      failed += await pool(list.filter(p => p.room), 3, p => dropHere(p.id));
       const bad = await pool(list, 3, p => removePost(p.id));
       failed += bad;
       if (bad === list.length) break;
@@ -937,8 +991,9 @@ export function createSocial({ fs: F, db, uid, api = null }) {
 
   return {
     probe, loadMine, state: myState, acceptCharter, saveBio,
-    feed, feedOf, getPost, publish, replies, lastReply, watch, reply, removeReply, removePost, react,
+    feed, feedOf, getPost, publish, replies, lastReply, watch, watchPost, reply, removeReply, removePost, react,
     sessions, watchSessions, rdvs, keepRdv, syncClock, saveOnline, saveQuiet, beat, online,
+    watchHere, readHere, sayHere, leaveHere,
     acceptCam, watchCams, oldWord, camBox, tidyCam, farewellCam, cutCam, uncutCam, cutCams, camBarred,
     follow, unfollow, followerCount, mute, unmute,
     activity, markSeen, sawTalk,

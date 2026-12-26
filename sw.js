@@ -19,7 +19,7 @@
    APP_VERSION dans app.js et data-app-version dans index.html).
 ============================================================ */
 
-const VERSION = '6.9.1';
+const VERSION = '7.0.0';
 const CACHE_NAME = 'journal-de-bord-' + VERSION;
 const SHARE_CACHE = 'journal-de-bord-partage';   // document reçu par « Partager », en attente de la page
 const PHOTO_CACHE = 'journal-de-bord-photos';    // les photos déjà vues, indépendamment de la version
@@ -47,7 +47,7 @@ const ASSETS_TO_CACHE = [
   './promo.js',
   './social.js',
   './ensemble.js',
-  './salons.js',
+  './salons.js', './salle.js',
   './cameras.js', './visages.js',
   './methodes.js',
   './docx.js',
@@ -56,6 +56,7 @@ const ASSETS_TO_CACHE = [
   './defis.js',
   './chrono.js',
   './projets.js',
+  './groupes.js', './commun.js', './partage.js', './equipe.js',
   './ecran.js',
   './ics.js',
   './write.js',
@@ -73,9 +74,16 @@ const ASSETS_TO_CACHE = [
   './sources.js',
   './zotero.js',
   './citer.js',
+  './relire.js',
+  './relecture.js',
+  './relecture-fr.js',
+  './emprunts.js',
+  './trace.js',
   './paste.js',
   './paper.js',
   './texts.js',
+  './stylo.js',
+  './fusion.js',
   './images.js',
   './vendor/prosemirror/pm.js',
   './vendor/sortable/Sortable.min.js',
@@ -112,6 +120,7 @@ self.addEventListener('fetch', event => {
   // Document envoyé à l'application par le menu « Partager » du téléphone (share_target du manifeste)
   if (req.method === 'POST' && url.searchParams.has('share')) { event.respondWith(receiveShare(req)); return; }
   if (req.method !== 'GET') return;
+  if (/\/groupe\//.test(url.pathname)) return;      // le lien d'un groupe : une page de passage, qui ne remplace pas l'application en cache
   const box = /\/photos\/[^/]+\.webp$/.test(url.pathname) ? PHOTO_CACHE : /\/vendor\/(citeproc|csl)\//.test(url.pathname) ? CITE_CACHE : '';
   event.respondWith(box ? keptFirst(req, box) : networkFirst(req));
 });

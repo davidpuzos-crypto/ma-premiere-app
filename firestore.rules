@@ -4,11 +4,13 @@ rules_version = '2';
 // À coller dans la console Firebase : Firestore Database, onglet « Règles », puis « Publier ».
 // Elles sont testées (voir README, « Tester les règles »).
 //
-// Trois espaces :
+// Quatre espaces :
 //   users/…      le journal de chaque personne, strictement privé ;
 //   profiles/…   la promo : une fiche publique par personne, sous pseudonyme, créée par choix ;
 //   posts/…      le fil de la promo : publications, réactions et réponses, entre membres connectés ;
-//                posts/…/cams, les caméras d'un salon d'écriture.
+//                posts/…/ici, qui est dans un salon d'écriture ; posts/…/cams, ses caméras ;
+//   groups/…     les écrits de groupe, que seuls leurs membres voient. invites/…, le code qui permet de les
+//                rejoindre. courses/… et follows/…, le lien d'un cours et ce que l'enseignant·e voit d'un groupe.
 //
 // Modération, depuis la console Firebase :
 //   · donner les outils de modération à quelqu'un : créer un document dans la collection « admins »,
@@ -231,6 +233,28 @@ service cloud.firestore {
         );
       }
 
+      // ── Qui est dans un salon d'écriture ─────────────────────────────────
+      // Une ligne par personne, écrite par elle seule : son dernier signe de vie, l'objectif qu'elle se donne pour
+      // la séance (si elle en donne un) et où elle en est à la fin. Lue par les membres, effacée en partant.
+      function okHere(d) {
+        return d.keys().hasOnly(['at', 'n', 'd', 'si', 'b', 'f', 'mn', 'w', 'p']) && d.keys().hasAll(['at', 'n'])
+          && d.at == request.time && d.n == myProfile().name
+          && (!('d' in d) || (d.d is string && d.d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
+          && (!('si' in d) || (d.si is int && d.si >= 0 && d.si <= 9))
+          && (!('b' in d) || (d.b is string && d.b.size() <= 140))
+          && (!('f' in d) || (d.f is string && d.f.size() <= 12))
+          && (!('mn' in d) || (d.mn is number && d.mn >= 0 && d.mn <= 240))
+          && (!('w' in d) || (d.w is number && d.w >= 0 && d.w <= 20000))
+          && (!('p' in d) || (d.p is number && d.p >= 0 && d.p <= 99));
+      }
+      match /ici/{uid} {
+        allow get: if isMember();
+        allow list: if isMember() && request.query.limit <= 100;
+        allow create, update: if isMe(uid) && isMember() && okHere(request.resource.data)
+          && get(/databases/$(database)/documents/posts/$(post)).data.tag == 'seance';
+        allow delete: if isMe(uid) || isAdmin();
+      }
+
       // ── Se voir travailler : les caméras d'un salon ──────────────────────
       // L'image va directement d'un appareil à l'autre : la base sert seulement à se trouver. Une carte dit qui
       // a allumé sa caméra ; un courrier, deux messages par liaison, porte de quoi se joindre (dont l'adresse IP).
@@ -293,6 +317,124 @@ service cloud.firestore {
             && exists(camPath(request.auth.uid)) && exists(camPath(uid));
           allow delete: if isMe(uid) || isFromMe();
         }
+      }
+    }
+
+    // ── Les écrits de groupe ───────────────────────────────────────────────
+    // Un groupe tient dans un document : le travail à rendre, le plan, qui fait quoi, les pages de chaque jour.
+    //   m      les personnes : { place: { n: prénom, at } }. Une place est un prénom ; elle existe avant tout compte ;
+    //   k      les places prises : { place: empreinte de la clé }, douze au plus ;
+    //   code   l'invitation du moment ; course : le cours auquel le groupe est rattaché. Personne ne mène.
+    // Aucun compte n'y est nommé : on ne doit pas pouvoir passer d'un prénom à un pseudonyme de la promo. Chacun·e garde sa clé
+    // dans son propre compte, users/{compte}/groups/{groupe} : { p: sa place, s: la clé }. Elle ouvre la place dont
+    // l'empreinte est au groupe, et rien d'autre ; l'empreinte se lit, la clé non.
+    function groupPath(g) { return /databases/$(database)/documents/groups/$(g); }
+    function myGroup(g) { return /databases/$(database)/documents/users/$(request.auth.uid)/groups/$(g); }
+    function mark(key) { return hashing.sha256(key).toHexString().lower(); }
+    function opens(k, mine) { return mine.p in k && k[mine.p] == mark(mine.s); }
+    function inGroup(g) {
+      return signedIn() && exists(myGroup(g)) && exists(groupPath(g)) && opens(get(groupPath(g)).data.k, get(myGroup(g)).data);
+    }
+    function willBeInGroup(g) {
+      return signedIn() && existsAfter(myGroup(g)) && existsAfter(groupPath(g)) && opens(getAfter(groupPath(g)).data.k, getAfter(myGroup(g)).data);
+    }
+    function okCode(c) { return c is string && c.matches('^[2-9A-HJKMNP-Z]{8}$'); }
+    function okShort(v, n) { return v is string && v.size() <= n; }
+
+    match /groups/{g} {
+      function okGroup(d) {
+        return d.v is int && d.k is map && d.k.size() >= 1 && d.k.size() <= 12
+          && d.m is map && d.m.size() <= 40 && d.size() <= 40
+          && (!('p' in d) || d.p.size() <= 400) && (!('days' in d) || d.days.size() <= 1500) && (!('t' in d) || d.t.size() <= 60);
+      }
+      function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+      function places() { return request.resource.data.k.diff(resource.data.k); }
+      function people() { return request.resource.data.m.diff(resource.data.m); }
+      // Le prénom de qui a pris sa place ne se change que par cette personne. Les autres prénoms sont à tout le groupe.
+      function okNames(me) {
+        return !people().affectedKeys().hasAny(request.resource.data.k.keys().toSet().difference([me].toSet()))
+          && (!(me in request.resource.data.m) || okShort(request.resource.data.m[me].n, 30));
+      }
+      // Le travail : tout, sauf donner une place à un compte. En libérer une (la sienne ou une autre) est permis à tout le groupe.
+      function isMine() {
+        let mine = get(myGroup(g)).data;
+        return opens(resource.data.k, mine) && okNames(mine.p) && places().addedKeys().size() == 0 && places().changedKeys().size() == 0;
+      }
+      // Entrer : prendre une place libre, et rien d'autre, avec l'invitation du moment
+      function isJoining() {
+        let mine = getAfter(myGroup(g)).data;
+        return !(mine.p in resource.data.k) && places().affectedKeys().hasOnly([mine.p]) && opens(request.resource.data.k, mine)
+          && okCode(resource.data.code) && mine.c == resource.data.code
+          && changed().hasOnly(['k', 'm']) && people().affectedKeys().hasOnly([mine.p])
+          && mine.p in request.resource.data.m && okShort(request.resource.data.m[mine.p].n, 30)
+          && (!exists(myGroup(g)) || !opens(resource.data.k, get(myGroup(g)).data));      // une seule place par compte
+      }
+      allow get: if signedIn() && (resource == null || inGroup(g));      // effacé : on le voit effacé
+      allow create: if signedIn() && okGroup(request.resource.data) && request.resource.data.k.size() == 1
+        && existsAfter(myGroup(g)) && opens(request.resource.data.k, getAfter(myGroup(g)).data);
+      // « v » ne recule jamais : une application plus ancienne n'écrit pas par-dessus une forme qu'elle ne connaît pas
+      allow update: if signedIn() && okGroup(request.resource.data) && request.resource.data.v >= resource.data.v
+        && ((exists(myGroup(g)) && isMine()) || (existsAfter(myGroup(g)) && isJoining()));
+      // On quitte un groupe, on ne le supprime pas aux autres : il s'efface avec la dernière personne
+      allow delete: if inGroup(g) && resource.data.k.size() == 1;
+
+      // Ce qui va avec : les textes et leurs versions, qui écrit en ce moment, les séances du groupe.
+      // (« {more=**} » seul couvrirait aussi le document du groupe, et ferait sauter les règles ci-dessus.)
+      match /{sub}/{id}/{more=**} {
+        allow read, write: if inGroup(g);
+      }
+      // Une place libérée par quelqu'un d'autre : la personne concernée doit pouvoir le savoir, sans que ce soit une panne
+      match /out/{place} {
+        allow get: if signedIn();
+      }
+    }
+
+    // L'invitation. Qui a le lien voit de quoi il s'agit avant de créer un compte : le travail, la date, les prénoms, qui
+    // fait quoi. Il ne se devine pas, et la liste des invitations ne se lit pas. Seule celle du moment existe.
+    match /invites/{code} {
+      function okInvite(d) {
+        return okCode(code) && d.g is string && d.g.size() <= 40 && d.size() <= 20 && okShort(d.n, 30) && okShort(d.t, 200)
+          && (!('m' in d) || d.m.size() <= 40) && (!('p' in d) || d.p.size() <= 150);
+      }
+      allow get: if true;
+      // Qui part retire son prénom de l'invitation dans le même envoi : il suffit d'avoir été du groupe juste avant
+      allow create, update: if okInvite(request.resource.data) && (resource == null || resource.data.g == request.resource.data.g)
+        && (willBeInGroup(request.resource.data.g) || (resource != null && inGroup(request.resource.data.g)))
+        && getAfter(groupPath(request.resource.data.g)).data.code == code;
+      allow delete: if signedIn() && (!exists(groupPath(resource.data.g)) || inGroup(resource.data.g));
+    }
+
+    // Un cours. L'enseignant·e en donne le lien ; un groupe qui s'y rattache y tient sa fiche, et c'est tout ce qui se voit du
+    // dehors. Comme pour un groupe, une clé gardée dans le compte prouve que le cours est à soi : users/{compte}/courses/{cours}.
+    function myCourse(c) { return /databases/$(database)/documents/users/$(request.auth.uid)/courses/$(c); }
+    match /courses/{code} {
+      function okCourse(d) {
+        return d.size() <= 20 && d.k is string && okShort(d.n, 60) && okShort(d.t, 200) && (!('x' in d) || okShort(d.x, 1000));
+      }
+      function teaches() {
+        return signedIn() && exists(myCourse(code)) && get(/databases/$(database)/documents/courses/$(code)).data.k == mark(get(myCourse(code)).data.s);
+      }
+      allow get: if true;
+      allow create: if signedIn() && okCode(code) && okCourse(request.resource.data)
+        && existsAfter(myCourse(code)) && request.resource.data.k == mark(getAfter(myCourse(code)).data.s);
+      allow update: if teaches() && okCourse(request.resource.data) && request.resource.data.k == resource.data.k;
+      allow delete: if teaches();
+
+      // La fiche d'un groupe : écrite par ses membres, lue par l'enseignant·e et par eux. Rien d'autre du groupe ne sort.
+      match /g/{g} {
+        allow get: if teaches() || inGroup(g);
+        allow list: if teaches() && request.query.limit <= 200;
+        allow create, update: if willBeInGroup(g) && getAfter(groupPath(g)).data.course == code
+          && request.resource.data.keys().hasOnly(['v', 'at', 's']) && request.resource.data.s is map && request.resource.data.s.size() <= 40;
+        allow delete: if teaches() || inGroup(g);
+      }
+      // Ce que l'enseignant·e répond à un groupe : « c'est vu », un mot
+      match /t/{g} {
+        allow get: if teaches() || inGroup(g);
+        allow list: if teaches() && request.query.limit <= 200;
+        allow create, update: if teaches() && request.resource.data.keys().hasOnly(['v', 'at', 'd', 'n'])
+          && (!('n' in request.resource.data) || okShort(request.resource.data.n, 600));
+        allow delete: if teaches() || inGroup(g);
       }
     }
 

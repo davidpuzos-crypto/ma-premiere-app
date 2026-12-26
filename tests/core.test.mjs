@@ -760,6 +760,8 @@ console.log('visuals.js : dessins OK');
   assert.ok(week.size >= 2, 'la phrase change d\'un jour à l\'autre');
   assert.match(H.prognosisLine({ ...base, status: 'none' }, '2026-11-27'), /\u00A0[:?»]|^[^:?»]*$/, 'espaces insécables à la française');
   assert.equal(H.prognosisLine({ status: 'weird', hasEnd: true, basis: 'recent', daysToEnd: 10 }, '2026-11-26').length > 0, true);
+  // Un prénom après « de »
+  assert.equal(['Inès', 'Émile', 'eva', 'Œdipe', 'Yves', 'Yasmine', 'Hugo', 'Léa', 'Иван', ''].map(H.sayOf).join(', '), 'd\'Inès, d\'Émile, d\'eva, d\'Œdipe, d\'Yves, de Yasmine, de Hugo, de Léa, de Иван, de ');
 }
 console.log('humour.js : pronostic OK');
 
@@ -2850,6 +2852,13 @@ const version640 = await (async () => {
   assert.equal(left.filter(v => v.k === 'named').length, 2, 'les versions nommées restent');
   assert.ok(left.some(v => v.t === now), 'la plus récente aussi');
   assert.deepEqual(T.thinVersions([], now), []);
+  // Un texte mis de côté parce qu'un autre appareil (ou quelqu'un d'autre) avait changé la même phrase n'existe plus que là : deux semaines sans y toucher
+  const aside = [30 * 60000, 3 * HOUR, 3 * HOUR + 60000, 5 * DAY, 13 * DAY].map((age, i) => ({ id: `mis${i}`.padEnd(9, '0'), t: now - age, w: 100, n: 'Autre appareil', k: 'other' }));
+  const crowd = [...list, ...aside];
+  assert.deepEqual(T.thinVersions(crowd, now).filter(id => id.startsWith('mis')), [], 'ni l\'âge, ni le nombre des autres versions');
+  const past = aside.map(v => ({ ...v, t: v.t - 14 * DAY }));
+  assert.equal(past.length - T.thinVersions([...list, ...past], now).filter(id => id.startsWith('mis')).length <= 3, true, 'ensuite, une par semaine, comme les autres');
+  assert.equal(T.thinVersions(Array.from({ length: 80 }, (_, i) => ({ id: `mis${i}`.padEnd(9, '0'), t: now - i * 60000, w: 9, n: '', k: 'other' })), now).length, 80 - T.MAX_VERSIONS, 'sans que l\'historique grossisse sans fin');
 
   // Une base de compte de poche : mêmes appels que Firestore, réponses dans le désordre
   class Bytes { constructor(u) { this.u = u; } static fromUint8Array(u) { return new Bytes(u.slice()); } toUint8Array() { return this.u; } }
@@ -3906,6 +3915,58 @@ console.log('chrono.js : défi quotidien OK');
   assert.deepEqual([S.forgotten(alone, at(D, '14:20')), S.forgotten(alone, at(D, '14:25')), S.forgotten({ ...alone, replies: 1 }, at(D, '15:00')), S.forgotten(now, at(D, '15:00'))], [false, true, false, false]);
   assert.equal(S.forgotten(post('Trois pages.'), at(D, '20:00')), false);
 
+  // Page fermée : au bout de douze minutes sans signe, on ne l'affiche plus. Un signe d'avant la séance ne dit rien, une personne sans signe reste
+  const lines = { a1: { at: at(D, '14:04') }, b2: { at: at(D, '14:10') }, e5: { at: at(D, '09:00') } };
+  const four = post(S.callText(60), { r: { b2: 'c', d4: 'c', e5: 'c' } });
+  assert.deepEqual(['14:15', '14:16', '14:21', '14:22'].map(t => S.present(four, lines, at(D, t)).join(' ')), ['a1 b2 d4 e5', 'b2 d4 e5', 'b2 d4 e5', 'd4 e5']);
+  assert.deepEqual(S.present(four, null, at(D, '14:59')), ['a1', 'b2', 'd4', 'e5'], 'signes pas encore lus : les réactions suffisent');
+  assert.deepEqual([1, 5, 7, 20].map(n => S.signEvery(n) / 60000), [5, 5, 7, 10]);
+  assert.ok([1, 7, 20, 100].every(n => S.signEvery(n) < S.GONE), 'le signe suivant arrive avant que l\'on disparaisse');
+
+  // En retard : la durée proposée finit à l'heure prévue, trente minutes au moins ; et les suivants retrouvent ce salon
+  {
+    const start = at(D, '20:30');
+    const late = (len, t) => S.lateLen({ len }, start, at(D, t));
+    assert.deepEqual([late(60, '20:50'), late(60, '21:20'), late(120, '20:50'), late(120, '21:30'), late(120, '21:31'), late(30, '20:45')], [30, 30, 60, 60, 30, 30]);
+    const r = post(S.rdvText({ on: D, days: [], time: 1230, len: 60, zone }), { id: postIdAt(at(D, '12:00'), 'k3k3k3k3') });
+    const open = (t, of, id = 'zzzzzzzz') => post(of ? S.sittingText(30, of) : S.callText(30), { id: postIdAt(at(D, t), id), uid: 'b2', name: 'Note de Bas' });
+    const list = [open('20:10', 'Marge Patiente'), open('20:52', ''), open('20:51', 'Ibid'), open('20:50', 'Marge Patiente', 'llllllll')];
+    assert.equal(S.lateFor(list, r, start).id, postIdAt(at(D, '20:50'), 'llllllll'));
+    assert.deepEqual([S.lateFor(list.slice(0, 3), r, start), S.lateFor([open('21:31', 'Marge Patiente')], r, start)], [null, null], 'ni d\'avant, ni d\'un autre rendez-vous, ni d\'après');
+  }
+
+  // Les rendez-vous d'un jour, ceux de chaque semaine compris : de quoi dire celui de ce soir, et ne pas en proposer un second sans le savoir
+  {
+    const one = (r, id) => post(S.rdvText({ days: [], len: 60, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...r }), { id: postIdAt(at(D, '08:00'), id) });
+    const all = [one({ on: '2026-12-25', time: 1230 }, 'aaaaaaaa'), one({ days: [5], time: 540 }, 'bbbbbbbb'), one({ on: '2026-12-26', time: 540 }, 'cccccccc'), one({ days: [4], time: 1410, len: 120 }, 'dddddddd')];
+    const said = day => S.rdvsOn(all, day).map(x => `${x.p.id.slice(-1)} ${hm(x.start)}`);
+    assert.deepEqual(['2026-12-23', '2026-12-24', '2026-12-25', '2026-12-26', '2027-01-08'].map(said), [[], ['d 23:30'], ['b 09:00', 'a 20:30'], ['c 09:00'], ['b 09:00']], 'celui de la veille au soir n\'est pas de ce jour');
+  }
+
+  // L'objectif, et ce que l'on en dit à la fin ; le total ne se dit que si deux personnes ont donné leurs nombres
+  assert.deepEqual([...S.GOALS, 'Finir l\'introduction', 'Quoi ?'].map(S.sayGoal),
+    ['Vous vouliez écrire une page.', 'Vous vouliez écrire un paragraphe.', 'Vous vouliez relire.', 'Votre objectif : Finir l\'introduction.', 'Votre objectif : Quoi ?']);
+  const say = t => t.replace(/\u00A0/g, ' ');
+  assert.deepEqual([[{ mn: 55, p: 1.5 }, { mn: 25, p: 2.5 }, { mn: 55 }], [{ mn: 55, p: 0.4 }, { mn: 5, p: 0.6 }], [{ mn: 55, p: 3 }], [{ mn: 55, p: 3 }, { p: 2 }], [{ mn: 55 }, { mn: 55 }], []].map(l => say(S.sayTally(l))),
+    ['À trois, 4 pages notées.', 'À deux, 1 page notée.', '', '', '', '']);
+  assert.equal(say(S.sayTally(Array(14).fill({ mn: 30, p: 1.5 }))), 'À 14, 21 pages notées.');
+  assert.deepEqual([say(S.inviteText(S.sayMoment('ce soir à 20 h 30', 60))), say(S.inviteText(S.sayMoment('jeudi à 9 h', 40)))],
+    ['J\'écris ce soir à 20 h 30, pendant une heure, chaque personne sur son texte, sans micro. Qui vient ?', 'J\'écris jeudi à 9 h, pendant 40 min, chaque personne sur son texte, sans micro. Qui vient ?']);
+
+  // Une seule suite : quelqu'un qui continue, puis le rendez-vous de la semaine, puis demain si l'on était plusieurs, sinon encore un peu
+  {
+    const now = at(D, '15:00');
+    const on = (t, len, uid) => post(S.callText(len), { id: postIdAt(at(D, t), 'eeeeeeee'), uid, name: 'Note de Bas' });
+    const thu = post(S.rdvText({ on: '2026-12-24', days: [], time: 1230, len: 60, zone }), { id: postIdAt(at(D, '08:00'), 'ffffffff'), uid: 'z9' });
+    const far = post(S.rdvText({ on: '2027-01-10', days: [], time: 1230, len: 60, zone }), { id: postIdAt(at(D, '08:00'), 'gggggggg'), uid: 'z9' });
+    const next = x => S.whatNext({ met: ['b2'], open: [], rdvs: [], me: 'moi', now, ...x });
+    assert.deepEqual([next({ open: [on('14:58', 30, 'b2')], rdvs: [thu] }).what, next({ open: [on('14:58', 30, 'x7')], rdvs: [thu] }).what, next({ open: [on('14:40', 30, 'b2')] }).what], ['join', 'come', 'plan'], 'un salon d\'inconnus, ou presque fini, ne passe pas devant');
+    assert.deepEqual([next({ rdvs: [far, thu] }).p, next({ rdvs: [far] }).what], [thu, 'plan']);
+    const mine = { ...thu, here: ['moi'] };
+    assert.deepEqual(next({ rdvs: [mine] }), { what: 'more', start: S.rdvNow(thu.room, now).start }, 'on y va déjà : on le rappelle, sans le redemander');
+    assert.deepEqual(next({ met: [] }), { what: 'more', start: 0 });
+  }
+
   // Mes rendez-vous retenus : ce qui est abîmé est laissé de côté
   const kept = { name: 'Marge  Patiente', days: [5, 1, 1, 9], time: 540, len: 60, zone };
   assert.deepEqual(cleanMine({ rdv: { [rid]: kept, x: kept, [postIdAt(1, 'zzzzzzzz')]: { ...kept, zone: 'Lune/Tycho' }, [postIdAt(2, 'zzzzzzzz')]: { ...kept, len: 33 } } }).rdv,
@@ -4784,6 +4845,16 @@ const planOf = () => [
   Object.assign(l[0], { targetPages: 5, writtenPages: 9 });
   assert.ok(P.fitTotal(l, 11).ok);
   assert.deepEqual(goals(l), [5, 6]);
+  // Dans un groupe, une partie dite écrite (reviewBy : qui l'a dit) ne prend ni ne cède de pages. Pour qui écrit seul, « envoyé pour relecture » n'y change rien
+  for (const [by, least, less, more] of [[{ reviewBy: 'lea' }, 13, [10, 5, 5], [10, 14, 16]], [{}, 9, [8, 6, 6], [12, 14, 14]]]) {
+    const team = () => { const x = plan('Un', 'Deux', 'Trois'); Object.assign(x[0], { writtenPages: 6, review: 'sent', ...by }); x[1].writtenPages = 2; return x; };
+    const to = n => { const x = team(); return [P.fitTotal(x, n).ok, ...goals(x)]; };
+    assert.deepEqual([P.leastTotal(team()), to(least)[0], to(least - 1), to(20), to(40)], [least, true, [false, 10, 10, 10], [true, ...less], [true, ...more]]);
+  }
+  l = plan('Un', 'Deux');
+  Object.assign(l[0], { review: 'ok', reviewBy: 'lea', subsections: [{ id: 's', title: 'Ici', targetPages: 9, writtenPages: 2 }] });
+  assert.ok(P.fitTotal(l, 15).ok);
+  assert.deepEqual(goals(l), [9, 6], 'dit du chapitre, cela vaut pour ses sous-parties');
 
   // Les passages en attente : de A vers B puis de B vers C, le passage est toujours dans A
   l = planOf();
@@ -5003,6 +5074,10 @@ console.log('plan.js : changer son plan sans rien perdre OK');
   const seven = (perDay, more) => flat(paceShift({ perDay: 0.383, perWeek: 2.68 }, { perDay, perWeek: perDay * 7 }, 7, fmt1, more));
   assert.deepEqual([seven(0.546, { must: 'Le reste du temps, il faudra' }), seven(0.546, { short: true }), seven(0.39)],
     ['Le reste du temps, il faudra 3,8 pages par semaine au lieu de 2,7.', 'Il en faut 3,8 par semaine au lieu de 2,7.', '']);
+  // Un écrit de groupe : toujours en semaines, chacun y a ses jours
+  const team = (was, now) => flat(paceShift(was, now, 5, fmt1, { short: true, week: true }));
+  assert.deepEqual([team(p(1.1, 7.6), p(1.3, 9.1)), team(p(1.1, 7.6), p(1.1, 7.62)), team(p(0), p(1.3, 9.1)), team(p(1.1, 7.6), p(0))],
+    ['Il en faut 9,1 par semaine au lieu de 7,6.', '', 'Il en faut 9,1 par semaine.', '']);
 }
 console.log('rendu.js : ce que le plan change au rythme OK');
 
@@ -5472,8 +5547,16 @@ console.log('remplacer.js : rechercher, remplacer OK');
 }
 console.log('Vieux iPhone : rien que Safari ne sache lire OK');
 
-// ── Les parties d'un document relié, la mise en forme des citations et la liaison avec Zotero ont leurs fichiers ──
+// ── Le site démarre ; les parties d'un document relié, la mise en forme des citations et la liaison avec Zotero ont leurs fichiers ──
+await import('./demarre.test.mjs');
 await import('./parties.test.mjs');
 await import('./bib.test.mjs');
 await import('./zotero.test.mjs');
 await import('./sources.test.mjs');
+await import('./relecture.test.mjs');
+await import('./groupes.test.mjs');
+await import('./groupes-ecran.test.mjs');
+await import('./partage.test.mjs');
+await import('./stylo.test.mjs');
+await import('./fusion.test.mjs');
+await import('./trace.test.mjs');

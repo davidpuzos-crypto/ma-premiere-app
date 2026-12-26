@@ -134,7 +134,7 @@ export function fillBlock(el, html, force) {
   const a = document.activeElement;
   const inside = a && a !== el && el.contains(a) ? a : null;
   if (inside && !force && /^(INPUT|SELECT|TEXTAREA)$/.test(inside.tagName) && inside.type !== 'checkbox') { el._late = true; return; }
-  const name = !inside ? '' : inside.dataset.ag ? 'ag' : inside.dataset.df ? 'df' : inside.dataset.du ? 'du' : '';
+  const name = (inside && ['ag', 'df', 'du', 'sl'].find(n => inside.dataset[n])) || '';
   const key = !inside ? '' : inside.id ? '#' + inside.id : name ? `[data-${name}="${inside.dataset[name]}"]${inside.dataset.v !== undefined ? `[data-v="${inside.dataset.v}"]` : ''}` : '';
   el.innerHTML = html;
   el._html = html;
@@ -186,7 +186,7 @@ export function sayWhen(k, today = todayKey()) {
  *   log(mode, day, note)       ouvre « J'ai écrit » sur ce jour (note : le curseur dans la note) ; due() : « Finir à temps » ; deleteNote(day, i) ;
  *   fixDay(day, pages, part)   corrige les pages d'un jour, et avec elles la partie choisie ('' : le plan ne bouge pas) ; fixAim(day) : la partie proposée ;
  *                              fixParts(day) : le choix, [{ id, title, ch }] (vide quand le plan suit un texte) ; fixSaid(…) : ce que cela changera, en une phrase
- *   moveDay(from, to)          les pages d'un jour passent à un autre ; parts(day) : les parties écrites ce jour-là, [{ title, p }]
+ *   moveDay(from, to)          les pages d'un jour passent à un autre (ni l'un ni l'autre dans un groupe) ; parts(day) : les parties écrites ce jour-là, [{ title, p }]
  *   deposits()                 l'avancée vient-elle de documents que l'on redépose ?
  *   ui                         esc, fmt1, typo, icon, toast, openModal, workBits, sectionLabel, download
  */
@@ -220,9 +220,8 @@ export function createAgenda(ctx) {
     (s.dates || []).forEach((x, i) => put(x.d, { kind: 'date', text: x.n, time: x.t, i }));
     const fc = ctx.forecast();
     // Estimée au mois près quand elle est loin, la dernière page n'a de jour à elle que lorsqu'elle approche
-    if (fc && fc.remaining > 0 && fc.projectedEnd && fc.projectedEnd > today && diffDays(today, fc.projectedEnd) < NEAR_END) put(fc.projectedEnd, { kind: 'end', text: 'Dernière page, à ce rythme' });
-    const sch = ctx.schedule() || {};
-    for (const c of s.chapters) if (sch[c.id]) put(sch[c.id], { kind: 'chapter', text: c.title });
+    if (fc && !s.group && fc.remaining > 0 && fc.projectedEnd && fc.projectedEnd > today && diffDays(today, fc.projectedEnd) < NEAR_END) put(fc.projectedEnd, { kind: 'end', text: 'Dernière page, à ce rythme' });
+    for (const g of ctx.goals()) put(g.day, { kind: 'chapter', text: g.text, said: g.said });
     // Les rendez-vous d'écriture avec d'autres membres, à venir
     const first = mondayOf(month + '-01');
     for (const m of ctx.meets(first > today ? first : today, addDays(lastDay(month), 6))) put(m.day, { kind: 'meet', text: 'Écrire ensemble', time: m.time, meet: m });
@@ -329,8 +328,8 @@ export function createAgenda(ctx) {
     const kinds = new Set(days.map(k => strongest(marks.get(k) || [])).filter(Boolean).map(m => m.kind));
     const key = (cls, text, more = '') => `<span${more}><i class="ag-k ${cls}"></i>${text}</span>`;
     const tel = ' class="only-tel"';                   // sur ordinateur, ces marques ont leur texte dans la case
-    return `<p class="ag-legend">${days.some(k => look(k).total >= 0.05) ? key('l3', 'pages écrites') : ''}${days.some(k => k >= todayKey() && sessionOn(s, k)) ? key('plan', 'séance prévue') : ''}${paused ? key('pause', 'pause') : ''}${days.some(k => k <= todayKey() && ctx.won(k)) ? `<span>${icon('check', 'ag-won')}défi réussi</span>` : ''}${days.some(k => jokerOn(s, k)) ? `<span>${icon('coffee', 'ic-sm')}joker</span>` : ''}${noted ? key('note', 'note') : ''}${
-      kinds.has('date') ? key('date', 'rendez-vous', tel) : ''}${kinds.has('meet') ? key('meet', 'écrire ensemble') : ''}${kinds.has('chapter') ? key('chap', 'chapitre à boucler', tel) : ''}</p>`;
+    return `<p class="ag-legend">${days.some(k => look(k).total >= 0.05) ? key('l3', s.group ? 'vos pages' : 'pages écrites') : ''}${days.some(k => k >= todayKey() && sessionOn(s, k)) ? key('plan', 'séance prévue') : ''}${paused ? key('pause', 'pause') : ''}${days.some(k => k <= todayKey() && ctx.won(k)) ? `<span>${icon('check', 'ag-won')}défi réussi</span>` : ''}${days.some(k => jokerOn(s, k)) ? `<span>${icon('coffee', 'ic-sm')}joker</span>` : ''}${noted ? key('note', 'note') : ''}${
+      kinds.has('date') ? key('date', 'rendez-vous', tel) : ''}${kinds.has('meet') ? key('meet', 'écrire ensemble') : ''}${kinds.has('chapter') ? key('chap', s.group ? 'partie à finir' : 'chapitre à boucler', tel) : ''}</p>`;
   }
 
   function gridHTML() {
@@ -448,10 +447,11 @@ export function createAgenda(ctx) {
       // Une note du jour dit déjà sa partie et ses pages, juste au-dessous : ne pas l'écrire deux fois
       const noted = s => c.entries.reduce((n, e) => n + (e && e.n && !e.k && partNow(st(), e.s) === s ? Number(e.p) || 0 : 0), 0);
       const told = [...(where.every(x => x.s && x.p && Math.abs(noted(x.s) - x.p) < 0.06) ? [] : placesOf(where)), ...more];
-      if (form === 'pages') rows.push(fixHTML(k, c));
-      else if (form === 'move') rows.push(moveHTML(k));
-      else if (c.written >= 0.05) rows.push(row(`<b>${fmt1(c.written)}${NB}p.</b>`, `${c.written >= 1.95 ? 'écrites' : 'écrite'}${told.map(t => `<small>${esc(t)}</small>`).join('')}`, link('form', 'Corriger', 'pages'), 'ag-done'));
-      else if (more.length) rows.push(row(icon('pencil', 'ic-sm'), esc(cap(more.join(', '))), link('form', 'Changer de jour', 'move'), 'ag-done'));
+      // Dans un groupe, le jour est à tout le monde : il se corrige partie par partie, dans le plan
+      if (form === 'pages' && !s.group) rows.push(fixHTML(k, c));
+      else if (form === 'move' && !s.group) rows.push(moveHTML(k));
+      else if (c.written >= 0.05) rows.push(row(`<b>${fmt1(c.written)}${NB}p.</b>`, `${c.written >= 1.95 ? 'écrites' : 'écrite'}${told.map(t => `<small>${esc(t)}</small>`).join('')}`, s.group ? link('team', 'Voir') : link('form', 'Corriger', 'pages'), 'ag-done'));
+      else if (more.length) rows.push(row(icon('pencil', 'ic-sm'), esc(cap(more.join(', '))), s.group ? '' : link('form', 'Changer de jour', 'move'), 'ag-done'));
       if (c.away) for (const x of c.away.by) rows.push(row(x.w >= 0.05 ? `<b>${fmt1(x.w)}${NB}p.</b>` : icon('pencil', 'ic-sm'), `${x.w >= 0.05 ? (x.w >= 1.95 ? 'écrites' : 'écrite') : 'Texte repris'}<small>${esc(x.name)}</small>`, '', 'ag-done'));
       if (c.secs >= 60 || c.won) rows.push(row(icon(c.won ? 'check' : 'clock', 'ic-sm'), `${c.secs >= 60 ? `${fmtDuration(Math.floor(c.secs / 60))} d'écriture` : 'Défi réussi'}${c.won && c.secs >= 60 ? '<small>défi réussi</small>' : ''}`, '', c.won ? 'ag-win' : ''));
       c.entries.forEach((e, i) => {
@@ -481,7 +481,7 @@ export function createAgenda(ctx) {
       else if (m.kind === 'meet') {
         ctx.meet.ask(m.meet.id);
         at(m.time, row(fmtHour(m.time), `${esc(m.text)}<small>${fmtDuration(m.meet.len)}${m.meet.who ? `, avec ${esc(m.meet.who)}` : ''}</small>`, link('meet', m.meet.open ? 'Rejoindre' : 'Voir', m.meet.id)));
-      } else if (m.kind === 'chapter') at('', row(icon('flag', 'ic-sm'), `${esc(m.text)}<small>fin visée, pour tenir votre échéance</small>`));
+      } else if (m.kind === 'chapter') at('', row(icon('flag', 'ic-sm'), `${esc(m.text)}<small>${esc(m.said)}</small>`));
       else if (m.kind === 'deadline') plan.unshift({ t: '', html: row(icon('flag', 'ic-sm'), `<b>${esc(m.text)}</b>`, k === s.deadline && !m.other ? link('due', 'Modifier') : '', 'ag-dead') });
       else at('', row(icon('flag', 'ic-sm'), esc(m.text)));
     }
@@ -542,7 +542,10 @@ export function createAgenda(ctx) {
     const today = todayKey();
     const nx = nextSession(s, new Date(), ctx.won(today) || !!s.chrono);      // le chrono tourne : la séance du jour est commencée
     const bits = [];
-    if (nx) bits.push(`Prochaine séance ${sayWhen(nx.day)} à ${fmtHour(nx.time)}.`);
+    // Un rendez-vous d'écriture compte autant qu'une séance : le premier des deux
+    const at = x => x.day + x.time;
+    const next = ctx.meets(today, addDays(today, 13)).sort((a, b) => (at(a) < at(b) ? -1 : 1)).reduce((a, b) => (a && at(a) <= at(b) ? a : b), nx);
+    if (next) bits.push(`Prochaine séance ${sayWhen(next.day)} à ${fmtHour(next.time)}.`);
     if (s.deadline && s.deadline >= today) {
       const n = diffDays(today, s.deadline);
       bits.push(s.deadlineMonth ? `${w.dl.aimed} en ${frDate(s.deadline, { month: 'long', year: 'numeric' })}.`
@@ -692,6 +695,7 @@ export function createAgenda(ctx) {
     go: () => ctx.today().go(),
     log: v => ctx.log('write', day, v === 'note'),
     due: () => ctx.due(),
+    team: () => ctx.openDay(day),
     'note-off': v => ctx.deleteNote(day, Number(v)),
     'session-on': () => {
       const s = st();
@@ -1058,7 +1062,8 @@ export function createAgenda(ctx) {
     $('calStep').classList.toggle('hidden', !step);
 
     // Avant de choisir : ce que chacun fait. Un lien vers Google ne peut pas fixer le rappel, c'est l'agenda qui décide
-    $('calHint').textContent = typo(!file || step ? '' : !first ? 'Les échéances des chapitres sont dans le fichier, à ouvrir ou à importer d\'un coup.'
+    const inFile = `Les ${s.group ? 'dates de vos parties' : 'échéances des chapitres'} sont dans le fichier, à ouvrir ou à importer d'un coup.`;
+    $('calHint').textContent = typo(!file || step ? '' : !first ? inFile
       : `Google Agenda ouvre un événement déjà rempli, et vous prévient comme pour vos autres événements. Le fichier contient tout, ${ALARM_TEXT[o.alarm] || 'avec un rappel'}.`);
     $('calHint').classList.toggle('hidden', !$('calHint').textContent);
     const google = opened.size > 0 || (w && w.v === 'google');
@@ -1066,7 +1071,7 @@ export function createAgenda(ctx) {
     $('calGoogleList').innerHTML = all.slice(0, 30).map(([e, label, id]) => (kept(e) ? `<li><span>${icon('check', 'ic-sm')}${esc(label)}</span></li>`
       : `<li><span>${esc(label)}</span><a class="btn btn-neutral btn-sm" ${id ? `id="${id}"` : ''} data-name="${esc(label)}" data-mark="${markOf(e)}" href="${esc(url(e))}" target="_blank" rel="noopener noreferrer">${opened.has(label) ? 'Rouvrir' : 'Ouvrir'}</a></li>`)).join('')
       + (ev.sessions.some(e => e.exdates.length) ? '<li class="cal-gnote"><span>Google garde les séances pendant vos pauses ; le fichier, lui, les saute.</span></li>' : '')
-      + (ev.chapters.length ? `<li class="cal-gnote"><span>Les échéances des chapitres sont dans le fichier, à ouvrir ou à importer d'un coup.</span></li>` : '');
+      + (ev.chapters.length ? `<li class="cal-gnote"><span>${inFile}</span></li>` : '');
   }
 
   /* ---------- Les événements, décrits une fois pour le fichier comme pour les liens Google ---------- */
@@ -1172,12 +1177,10 @@ export function createAgenda(ctx) {
     const deadline = s.deadline && on('calIncDeadline') ? deadlineEvent() : null;
     const chapters = [];
     if (on('calIncChapters')) {
-      const sch = ctx.schedule() || {};
-      for (const c of s.chapters) {
-        if (!sch[c.id]) continue;
+      for (const g of ctx.goals()) {
         chapters.push({
-          uid: `jdb-ch-${c.id}@lejournaldebord.org`, title: `Fin visée : ${c.title}`, date: sch[c.id],
-          description: `Échéance proposée pour tenir votre calendrier. Suivi : ${url}`, alarms: [{ trigger: '-PT15H' }],
+          uid: `jdb-ch-${g.id}@lejournaldebord.org`, title: `${s.group ? 'À finir' : 'Fin visée'} : ${g.text}`, date: g.day,
+          description: `${s.group ? 'Pour votre travail de groupe' : 'Échéance proposée pour tenir votre calendrier'}. Suivi : ${url}`, alarms: [{ trigger: '-PT15H' }],
         });
       }
       if (fc && fc.writingEnd && fc.writingEnd > today) {
