@@ -12,8 +12,12 @@ const note = text => schema.nodes.footnote.create(null, t(text));
 const cite = text => schema.nodes.citation.create({ csl: { citationItems: [{ id: 'x', itemData: { id: 'x', title: 'Essai' } }] } }, t(text));
 const doc = (...kids) => schema.nodes.doc.create(null, kids);
 const line = text => [{ pos: 0, text, kind: 'p' }];
-/** Les mots soulignés par une remarque, lus dans le document lui-même. */
-const marked = (d, blocks, r) => r.marks.map(([i, a, b]) => d.textBetween(blocks[i].pos + 1 + a, blocks[i].pos + 1 + b, '|', '¤'));
+/** Les mots soulignés par une remarque, retrouvés à leur place dans le document lui-même (¤ : une note, une citation). */
+const marked = (d, blocks, r) => r.marks.map(([i, a, b]) => {
+  const s = blocks[i].text.slice(a, b);
+  if (!s.includes('\ufffc')) assert.equal(d.textBetween(blocks[i].pos + 1 + a, blocks[i].pos + 1 + b), s);
+  return s.replace(/\ufffc+/g, '¤');
+});
 const read = (d, more) => { const blocks = R.blocksOf(d); return R.remarksOf(blocks, more).map(r => [r.title, ...marked(d, blocks, r)]); };
 
 // Du texte sans rien à signaler, pour donner sa longueur à un passage : des faits, des noms
@@ -151,3 +155,181 @@ const FILL = PLAIN.repeat(3).trim();
   assert.notEqual(R.study(s), R.study(`${s} Un mot.`));
 }
 console.log('relecture : le style OK');
+
+// ── Les citations sans source ────────────────────────────────────
+const E = await import('../emprunts.js');
+{
+  const Q = '« La ville se lit comme un livre que chacun recommence »';
+  const none = d => E.unsourced(R.blocksOf(d)).length;
+  const lone = doc(p(`Elle écrit : ${Q}.`));
+  const [r] = E.unsourced(R.blocksOf(lone));
+  assert.deepEqual([r.kind, r.why, marked(lone, R.blocksOf(lone), r)], ['quote', 'Cette citation n\'a pas de source.', [Q]]);
+  assert.equal(lone.textBetween(1, 1 + r.put[1]), `Elle écrit : ${Q}`, 'la source se met juste après les guillemets');
+  // Tout ce qui est une source, dans la même phrase ou juste après
+  for (const [name, d] of Object.entries({
+    'une citation Zotero': doc(p(`Elle écrit : ${Q} `, cite('(Vasseur, 2019)'), '.')),
+    'une note après le point': doc(p(`Elle écrit : ${Q}.`, note('Vasseur, p. 12.'), ' La suite.')),
+    'une note dans les guillemets': doc(p('Elle écrit : « La ville se lit comme un livre que chacun recommence', note('Vasseur.'), ' ».')),
+    'un nom et une année': doc(p(`Elle écrit : ${Q} (Vasseur, 2019).`)),
+    'un nom sans année': doc(p(`Elle répond : ${Q} (Paul, entretien).`)),
+    'la phrase d\'après': doc(p(`${Q}. (Vasseur, 2019, p. 4.) Puis rien.`)),
+    'avant, dans la même phrase': doc(p(`Pour Vasseur (2019), ${Q}.`)),
+    'la phrase qui l\'annonce': doc(p(`Vasseur (2019) le dit bien. ${Q}.`)),
+    'la ligne qui l\'annonce': doc(p('Vasseur (2019) écrit :'), p(`${Q}`)),
+    'la ligne d\'après': doc(p(`${Q}`), p('(Vasseur, 2019)')),
+    'un numéro entre crochets': doc(p(`Elle écrit : ${Q} [3, p. 12].`)),
+    'ibid.': doc(p(`Elle ajoute : ${Q}, ibid., p. 4.`)),
+    'l\'appel d\'une note recopiée': doc(p(`Elle écrit : ${Q}12.`)),
+    'moins de huit mots': doc(p('Elle écrit : « La ville se lit comme un livre ».')),
+  })) assert.equal(none(d), 0, name);
+  assert.equal(none(doc(p(`Elle écrit : ${Q}. Une autre phrase. Une troisième (Vasseur, 2019).`))), 1, 'trop loin');
+  assert.equal(none(doc(p(`Elle écrit (dans son livre) : ${Q}.`))), 1, 'une parenthèse sans nom ni nombre n\'est pas une source');
+  assert.equal(none(doc(p(`Elle écrit : ${Q}.`), h('Suite 2019'), p('(Vasseur, 2019)'))), 1, 'pas par-dessus un titre');
+  // Une citation longue : ses paragraphes ensemble
+  const long = (...kids) => schema.nodes.blockquote.create(null, kids.map(k => p(k)));
+  assert.equal(none(doc(p('Elle poursuit :'), long('La ville se lit comme un livre', 'que chacun recommence sans jamais le finir.'), p('Voilà.'))), 1);
+  assert.equal(none(doc(p('Vasseur (2019) poursuit :'), long('La ville se lit comme un livre que chacun recommence.'))), 0);
+  assert.equal(none(doc(long('La ville se lit comme un livre que chacun recommence.', 'Marie Vasseur, Les Rues'), p('Voilà.'))), 0, 'une épigraphe signée');
+  // « Je garde »
+  assert.equal(E.unsourced(R.blocksOf(lone), { kept: new Set(r.keep) }).length, 0);
+}
+
+// ── Les phrases écrites deux fois ────────────────────────────────
+{
+  const [A, B, C] = ['Le registre donne trois noms, dont celui de Marie Vasseur.', 'Elle vend des grains rue Haute, puis du sel et des étoffes.', 'Son frère tient les comptes de la maison jusqu\'au printemps.'];
+  const elsewhere = E.linesElsewhere([{ title: 'Le sel', blocks: R.blocksOf(doc(p(`${A} ${B}`), p('Une phrase courte.'))) }]);
+  const d = doc(p(`Avant. ${A.replace('trois', 'TROIS ')} ${B}`), p(`${C} Une phrase courte.`), p(C));
+  const blocks = R.blocksOf(d);
+  const got = E.twice(blocks, elsewhere);
+  assert.deepEqual(got.map(r => [r.title, r.why]), [['2 phrases écrites deux fois', 'Elles sont aussi dans « Le sel ».'], ['Phrase écrite deux fois', 'Elle est déjà plus haut dans ce texte.']]);
+  assert.deepEqual(marked(d, blocks, got[1]), [C]);
+  assert.deepEqual(E.twice(blocks, elsewhere, { kept: new Set(got[0].keep) }).length, 1);
+  assert.deepEqual(E.twice(R.blocksOf(doc(p(`Elle écrit : « ${A} »`))), elsewhere), [], 'une citation se reprend');
+}
+
+// ── Un document à comparer ───────────────────────────────────────
+{
+  const book = E.bookOf('Les rues.pdf', ['Un autre début. La ville se lit comme un livre que chacun recommence.', 'À l’école, l’œuvre d’un élève n’est jamais tout à fait finie quand sonne la cloche du soir et que les couloirs se vident.']);
+  const find = (...kids) => { const d = doc(...kids); const blocks = R.blocksOf(d); return E.shared(blocks, book).map(r => [r.kind, r.why, ...marked(d, blocks, r)]); };
+  assert.deepEqual(find(p('Je crois que la ville se lit comme un livre que chacun recommence, au fond.')), [['file', 'Ces 10 mots se trouvent aussi dans « Les rues.pdf ».', 'la ville se lit comme un livre que chacun recommence']]);
+  assert.deepEqual(find(p('La ville se lit comme un livre que voici.')), [], 'huit mots ne suffisent pas');
+  // Accents, majuscules, apostrophes, ligature et note au milieu ne cachent rien ; un mot changé n'en fait qu'un seul passage
+  assert.deepEqual(find(p('A L\'ECOLE, l\'oeuvre d\'un élève', note('Voir.'), ' n\'est jamais tout à fait achevée quand sonne la cloche du soir et que les couloirs se vident, dit-elle.')), [['file', 'Ces 22 mots se trouvent aussi dans « Les rues.pdf ».', 'A L\'ECOLE, l\'oeuvre d\'un élève¤ n\'est jamais tout à fait achevée quand sonne la cloche du soir et que les couloirs se vident']]);
+  // Entre guillemets : avec sa source, rien ; sans, c'est la source qui manque
+  assert.deepEqual(find(p('Elle écrit : « La ville se lit comme un livre que chacun recommence » (Vasseur, 2019).')), []);
+  assert.deepEqual(find(p('Elle écrit : « La ville se lit comme un livre que chacun recommence ».'))[0].slice(0, 2), ['quote', 'Ces 10 mots se trouvent aussi dans « Les rues.pdf ».']);
+  assert.equal(E.wordsOf('L\'été, aujourd\'hui : 12 élèves').map(x => x.w).join(' '), 'ete aujourd hui 12 eleves');
+}
+
+// ── Ce qui peut partir en ligne ──────────────────────────────────
+const LONG = 'Les marchands de grains ouvraient leurs boutiques avant le lever du jour et attendaient les premiers charrois venus des plateaux voisins. Les femmes pesaient les sacs, notaient les dettes et surveillaient les mesures que les paysans contestaient souvent à voix haute. Le sel arrivait plus tard, par la rivière, dans des barques plates que les bateliers tiraient depuis le vieux pont. Personne ne parlait vraiment des prix devant les étrangers, mais chacun savait lire les gestes et les silences du voisin. ';
+{
+  const blocks = R.blocksOf(doc(h('Le marché de Vasseur en 1743'), p(LONG.repeat(3)), p(`Elle écrit : « ${LONG}» (Vasseur, 2019).`), p('Trop court pour en tirer un extrait utile.')));
+  const list = E.extracts(blocks);
+  const words = blocks.filter(b => b.kind === 'p').reduce((n, b) => n + b.text.split(/\s+/).length, 0);
+  assert.ok(list.length >= 2 && list.length <= Math.round(words / 100), `${list.length} extraits pour ${words} mots`);
+  for (const x of list) {
+    assert.equal(x.text.split(' ').length, 9);
+    assert.ok(/^[\p{Ll} ]+$/u.test(x.text), `« ${x.text} » : ni nom propre, ni chiffre, ni ponctuation`);
+    assert.equal(blocks[x.i].text.slice(x.a, x.b), x.text);
+    assert.equal(x.i, 1, 'jamais dans une citation dont la source est donnée, ni dans un titre');
+    assert.ok(x.next.split(' ').length >= 6 && !/["«»]/.test(x.next));
+  }
+  assert.equal(new Set(list.map(x => x.a)).size, list.length);
+  assert.ok(E.extracts(R.blocksOf(doc(p(LONG.repeat(120))))).length <= E.MOST);
+  assert.deepEqual(E.extracts(R.blocksOf(doc(p('Une phrase.')))), []);
+  assert.deepEqual(E.extracts(R.blocksOf(doc(p()))), []);
+}
+
+// ── La recherche en ligne, avec un faux réseau ───────────────────
+{
+  const blocks = R.blocksOf(doc(p(LONG.repeat(3).slice(0, 700)), p(`${LONG} ${LONG.split('. ').reverse().join('. ')}`), p(LONG.replace(/marchands/g, 'meuniers').replace(/sel/g, 'bois'))));
+  const list = E.extracts(blocks);
+  assert.ok(list.length >= 3);
+  const json = (body, status = 200, head = {}) => ({ ok: status < 400, status, headers: { get: k => head[k] || null }, json: async () => body });
+  const doc1 = { title_s: ['Les <i>marchés</i> du plateau', 'The markets'], authFullName_s: ['Marie Vasseur'], producedDateY_i: 2011, uri_s: 'https://theses.hal.science/tel-1' };
+  /** Un faux réseau : HAL connaît les extraits de hal, Wikipédia ceux de wiki ; on note tout ce qui part. */
+  const net = ({ hal = [], wiki = [], sure = true, before = () => null } = {}) => {
+    const n = { sent: [], busy: 0, waits: [], wait: async ms => { n.waits.push(ms); } };
+    n.fetch = async (url, o) => {
+      assert.equal(++n.busy, 1, 'une demande à la fois');
+      await new Promise(r => setTimeout(r, 0));
+      n.busy--;
+      const body = Object.fromEntries(o.body);
+      n.sent.push({ url, body, o });
+      const out = before(n.sent.length, url, o);
+      if (out) { if (out instanceof Error) throw out; return out; }
+      if (/archives-ouvertes/.test(url)) {
+        const asked = Object.keys(body).filter(k => /^a\d+$/.test(k));
+        const d = { ...doc1 };
+        for (const k of asked) d[`f${k.slice(1)}`] = hal.some(x => body[k].includes(x.text)) && (sure || !body[k].includes(' AND '));
+        return json({ response: { docs: asked.some((k, j) => d[`f${j}`]) ? [{ ...d, producedDateY_i: 2020, title_s: ['La copie'] }, d] : [] } });
+      }
+      const hit = wiki.some(x => body.srsearch.includes(x.text)) && (sure || !/" "/.test(body.srsearch));
+      return json({ query: { search: hit ? [{ title: 'Marché aux grains' }] : [] } });
+    };
+    return n;
+  };
+  // Rien trouvé : seuls les extraits sont partis, dans le corps des demandes, sans cookie ni adresse de la page
+  const calm = net();
+  const steps = [];
+  const none = await E.search(list, calm, x => steps.push(x));
+  assert.deepEqual([none.found, none.asked, none.stopped, none.offline], [[], { HAL: list.length, 'Wikipédia': list.length }, false, false]);
+  assert.equal(calm.sent.length, 1 + list.length, 'dix extraits par demande à HAL, un par demande à Wikipédia');
+  const all = calm.sent.map(x => JSON.stringify(x.body)).join(' ');
+  for (const x of list) assert.ok(all.includes(x.text) && !all.includes(x.next), 'la suite d\'un extrait ne part que s\'il est retrouvé');
+  for (const { url, o } of calm.sent) {
+    assert.ok(['https://api.archives-ouvertes.fr/search/', 'https://fr.wikipedia.org/w/api.php?origin=*'].includes(url), 'aucun mot dans l\'adresse');
+    assert.deepEqual([o.method, o.credentials, o.referrerPolicy], ['POST', 'omit', 'no-referrer']);
+  }
+  assert.deepEqual([steps[0], steps[steps.length - 1]], [{ service: 'HAL', done: 0, all: list.length }, { service: 'Wikipédia', done: list.length - 1, all: list.length }]);
+
+  // Retrouvé : dans HAL (le plus ancien document), puis dans Wikipédia ; ce que HAL connaît n'est pas redemandé
+  const both = net({ hal: [list[0]], wiki: [list[1]] });
+  const yes = await E.search(list, both);
+  assert.deepEqual(yes.found, [
+    { k: 0, service: 'HAL', title: 'Les marchés du plateau', by: 'Marie Vasseur', year: 2011, url: 'https://theses.hal.science/tel-1' },
+    { k: 1, service: 'Wikipédia', title: 'Marché aux grains', by: '', year: 0, url: 'https://fr.wikipedia.org/wiki/March%C3%A9_aux_grains' }]);
+  assert.ok(!both.sent.some(x => /wikipedia/.test(x.url) && x.body.srsearch.includes(list[0].text)));
+  const said = E.published(blocks, list, yes.found);
+  assert.deepEqual(said.map(r => [r.kind, r.why, r.url]), [['web', 'Retrouvé dans « Les marchés du plateau », Marie Vasseur, 2011 (HAL).', 'https://theses.hal.science/tel-1'], ['web', 'Retrouvé dans « Marché aux grains » (Wikipédia).', 'https://fr.wikipedia.org/wiki/March%C3%A9_aux_grains']]);
+  assert.equal(E.published(blocks, list, yes.found, { kept: new Set(said[0].keep) }).length, 1);
+  const twin = E.published(blocks, list, [0, 1].map(k => ({ ...yes.found[0], k })));
+  assert.deepEqual([twin.length, twin[0].marks.length], [1, 2], 'deux extraits du même document qui se suivent : un seul passage');
+
+  // Les mots qui suivent n'y sont pas : une rencontre, pas une reprise
+  assert.deepEqual((await E.search(list, net({ hal: [list[0]], wiki: [list[1]], sure: false }))).found, []);
+
+  const { warn } = console;
+  console.warn = () => {};
+  // Trop de demandes : on attend ce que le service demande, une seule fois ; la deuxième fois, on s'arrête là
+  const slow = net({ before: n => (n === 3 ? json({}, 429, { 'retry-after': '12' }) : null) });
+  const pauses = [];
+  const late = await E.search(list, slow, x => { if (x.wait) pauses.push(x.wait); });
+  assert.deepEqual([late.asked['Wikipédia'], pauses, slow.waits.includes(12000)], [list.length, [12], true]);
+  const shut = net({ before: (n, url) => (/wikipedia/.test(url) && n > 2 ? json({}, 429, { 'retry-after': '5' }) : null) });
+  const half = await E.search(list, shut);
+  assert.deepEqual([half.asked, half.stopped, shut.sent.length], [{ HAL: list.length, 'Wikipédia': 1 }, false, 4], 'pas de reprise en boucle');
+  // Un service en panne n'arrête pas l'autre (la console le dit : ici, on l'attend)
+  assert.deepEqual((await E.search(list, net({ wiki: [list[0]], before: (n, url) => (/archives/.test(url) ? json({}, 500) : null) }))).found.map(f => f.service), ['Wikipédia']);
+  assert.deepEqual((await E.search(list, net({ before: (n, url) => (/archives/.test(url) ? json({ error: { msg: 'requête illisible' } }) : null) }))).asked.HAL, 0);
+  // Hors ligne
+  const off = await E.search(list, net({ before: () => new TypeError('Failed to fetch') }));
+  assert.deepEqual([off.offline, off.found, off.asked], [true, [], { HAL: 0, 'Wikipédia': 0 }]);
+  // « Arrêter » : tout de suite, et ce qui était trouvé reste
+  const c = new AbortController();
+  const cut = net({ hal: [list[0]], before: (n, url) => { if (/wikipedia/.test(url)) { c.abort(); return new DOMException('stop', 'AbortError'); } return null; } });
+  cut.signal = c.signal;
+  const stop = await E.search(list, cut);
+  assert.deepEqual([stop.stopped, stop.found.length, cut.sent.length], [true, 1, 3]);
+  const c2 = new AbortController();
+  const waiting = net({ before: () => json({}, 429, { 'retry-after': '40' }) });
+  waiting.signal = c2.signal;
+  delete waiting.wait;
+  setTimeout(() => c2.abort(), 20);
+  const t0 = Date.now();
+  assert.equal((await E.search(list, waiting)).stopped, true);
+  assert.ok(Date.now() - t0 < 2000, 'même pendant une attente');
+  console.warn = warn;
+}
+console.log('relecture : les emprunts OK');

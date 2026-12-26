@@ -79,22 +79,30 @@ const WORD = /[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*/gu;
 const LETTER = /[\p{L}\p{N}]/u;
 export const countOf = s => (s.match(WORD) || []).length;
 
-/** Ce qui est entre guillemets n'est pas de la personne : on le cache, sans déplacer le reste. */
-export function unquoted(s) {
-  if (!/[«“"]/.test(s)) return s;
-  let out = '';
-  let deep = 0;            // des guillemets dans des guillemets
-  let straight = false;
-  const paired = (s.match(/"/g) || []).length;
-  let seen = 0;
-  for (const c of s) {
-    const inside = deep > 0 || straight;
-    if (c === '«' || c === '“') deep++;
-    else if ((c === '»' || c === '”') && deep) deep--;
-    else if (c === '"') { seen++; straight = !straight && seen < paired; }
-    out += inside && deep + (straight ? 1 : 0) ? HOLE.repeat(c.length) : c;
+/** Ce qui est entre guillemets : [{ a, b, open }], guillemets compris. Des guillemets dans des guillemets n'en font qu'un ; open : jamais refermé. */
+export function quotesIn(s) {
+  const out = [];
+  if (!/[«“"]/.test(s)) return out;
+  let deep = 0;
+  let from = -1;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '«' || c === '“') { if (!deep++) from = i; }
+    else if ((c === '»' || c === '”') && deep) { if (!--deep) out.push({ a: from, b: i + 1, open: false }); }
+    else if (c === '"' && !deep && !LETTER.test(s[i - 1] || '')) {              // après un chiffre, ce sont des pouces
+      const end = s.indexOf('"', i + 1);
+      if (end > 0) { out.push({ a: i, b: end + 1, open: false }); i = end; }
+    }
   }
+  if (deep) out.push({ a: from, b: s.length, open: true });
   return out;
+}
+/** Ce qui est cité n'est pas de la personne : on le cache, sans déplacer le reste. */
+export function unquoted(s) {
+  let out = '';
+  let at = 0;
+  for (const { a, b, open } of quotesIn(s)) { const end = open ? b : b - 1; out += s.slice(at, a + 1) + HOLE.repeat(end - a - 1); at = end; }
+  return at ? out + s.slice(at) : s;
 }
 
 const SHORT = new Set('M Mme MM Mlle Dr Pr cf p pp ex etc chap art vol éd ed eds dir fig av op ibid al n no t coll trad s env resp St Ste vs tab sect réf suppl N P'.split(' '));
