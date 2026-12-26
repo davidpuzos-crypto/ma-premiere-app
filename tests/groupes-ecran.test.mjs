@@ -78,6 +78,11 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.deepEqual([end(twelve, 'a'), G.namesOn(twelve, 'a').split(', ').length], ['Vous et 11 autres | moi', 11], 'à douze, la ligne du plan reste courte');
   const twins = screen([part('a', 'Contexte', 5, 0, by('ines', 'ines2'))], {}, { me: 'ines2', m: people('Inès', 'Ines') });
   assert.deepEqual([end(twins, 'a'), G.namesOn(twins, 'a')], ['Vous et Inès | moi', 'Inès et Ines'], 'deux prénoms à l\'accent près restent deux personnes');
+  // Un prénom se coupe à trente signes en arrivant ; ensuite, il se lit toujours en entier
+  const long = screen([part('a', 'Contexte', 5, 0, { ...by('p1', 'p2'), due: '2027-01-12' }), part('b', 'Bilan', 3, 0, { ...by('p1'), due: '2027-01-12' })], {}, { m: { lea: { n: 'Léa', at: '2026-12-01T10:00:00.000Z' } } });
+  let n = 0;
+  G.addPeople(long.group.m, ['Marie-Antoinette Joséphine Lu de Brie', 'Jean-Baptiste de la Tour Vertes'], '2026-12-28T10:00:00.000Z', () => `p${++n}`);
+  assert.deepEqual([end(long, 'b'), end(long, 'a')], ['Marie-Antoinette Joséphine Lu, 12 janv.', 'Marie-Antoinette Joséphine Lu et Jean-Baptiste de la Tour Verte, 12 janv.']);
 }
 
 // ── En tête du plan ──

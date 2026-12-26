@@ -685,7 +685,7 @@ export function newPlace(bytes = crypto.getRandomValues(new Uint8Array(8))) {
 /** Ajoute des prénoms à la liste, l'un après l'autre ; un prénom déjà là n'est pas ajouté deux fois. Renvoie leurs places. */
 export function addPeople(m, list, now = new Date().toISOString(), place = newPlace) {
   const t = Date.parse(now);
-  return list.map(x => String(x || '').replace(/\s+/g, ' ').trim().slice(0, 30)).filter(Boolean).map((n, i) => {
+  return list.map(x => String(x || '').replace(/\s+/g, ' ').trim().slice(0, 30).trim()).filter(Boolean).map((n, i) => {
     const old = placesOf(m).find(u => sameName(m[u].n, n));
     if (old) return old;
     const u = place();
