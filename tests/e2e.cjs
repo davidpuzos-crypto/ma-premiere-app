@@ -12473,6 +12473,16 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await tick(3000);
     await page.waitForTimeout(300);
     assert.equal(await line(), '');
+    // Et un salon qui s'ouvre ne s'annonce pas non plus : ni ligne, ni message par-dessus l'écran
+    const born2 = await page.evaluate(() => Date.now()), sid2 = slId(born2 - 60000, 'salona3b');
+    await page.evaluate(x => window.__fbStore.remoteAll(x), { [`posts/${sid2}`]: { v: 1, uid: 'a3', name: SL.a3, kind: 'these', tag: 'seance', t: slCall('40 min'), at: { __ts: born2 - 60000 }, r: {}, nc: 0 } });
+    await o.tab('agenda');
+    await wait('04:05');
+    await tick(21000);
+    assert.equal(await o.says(), '', 'fermé pour la journée : rien ne se redit ailleurs');
+    await o.tab('these');
+    assert.equal(await line(), '');
+    await page.evaluate(k => window.__fbStore.remoteAll({ [k]: null }), `posts/${sid2}`);
     // Celui où j'ai dit que je venais n'est pas une nouvelle : il se dit quand même
     const late = slRdv('a2', slAt('17:00'), 'rdvtard1', '2026-12-16 à 22 h', { [uid]: 'c' });
     await page.evaluate(x => window.__fbStore.remoteAll(x), { ...late, [`users/${uid}/social/main`]: { ...await stored(page, `users/${uid}/social/main`), rdv: { [slIdOf(late)]: { name: SL.a2, on: DF_DAY, days: [], time: 1320, len: 60, zone: 'Europe/Paris' } } } });
@@ -13100,6 +13110,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const [mine] = await postsOf(page, uid);
     assert.equal(mine.t, 'Rendez-vous d\'écriture : 2026-12-16 à 21 h (Europe/Paris), pendant 1 h. Qui vient ?', 'la date dans un ordre qui se trie');
     assert.deepEqual((await stored(page, priv)).rdv[mine.id], { name: 'Virgule Tenace', on: DF_DAY, days: [], time: 1260, len: 60, zone: 'Europe/Paris' });
+    // L'agenda en tient compte : sa prochaine séance est ce soir, avant celle de demain matin
+    await page.click('#hallModal .modal-x');
+    await tab('agenda');
+    assert.match(await text('#agLead'), /^Prochaine séance aujourd'hui à 21 h\./);
+    await tab('promo');
+    await o.hall();
     await page.click('#hallModal .modal-x');
     assert.match(await text('#promoFeed .post'), /Virgule Tenace.*Rendez-vous.*Ce soir à 21 h, pendant 1 h.*Vous y serez\./);
 
@@ -13541,6 +13557,17 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       assert.deepEqual(m.page._errors, []);
       await m.ctx.close();
     }
+    // 3. Le lien d'un rendez-vous, pendant qu'un salon est ouvert : celui où l'on m'invite se montre en premier, et rien ne se publie avant un geste
+    const soon = slRdv('a3', slAt('08:00'), 'rdvsoir1', '2026-12-17 à 20 h 30');
+    const rid = slIdOf(soon);
+    const r = await newPage(browser, { user: { uid: 'u_slrdv', email: 'u_slrdv@example.com' }, store: { 'users/u_slrdv/thesis/main': dfPlan(), ...slWorld('u_slrdv', { ...live, ...soon }) }, config: { promo: true, social: true } });
+    await r.page.clock.install({ time: new Date(slAt('09:00')) });
+    await r.page.goto(`${BASE}?salon=${rid}`);
+    await r.page.waitForFunction(() => /20\sh\s30/.test((document.querySelector('#hallModal:not(.hidden) #hlBody') || {}).textContent || ''));
+    assert.deepEqual((await r.page.$$eval('#hallModal .hl-t', els => els.map(e => e.textContent))).slice(1), ['En ce moment', 'Tout de suite']);
+    assert.deepEqual(await slBtns(r.page, '#hallModal'), ['Je viens *', 'Rejoindre', 'Ouvrir un salon'], 'un seul bouton en couleur : le rendez-vous du lien');
+    assert.deepEqual([(await stored(r.page, `posts/${rid}`)).r, r.page._errors], [{}, []]);
+    await r.ctx.close();
   });
 
   await test('Écrire ensemble : un lien ne publie rien avant un geste, un salon déserté s\'efface, et masquer retire de ses rendez-vous', async () => {
