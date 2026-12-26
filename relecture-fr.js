@@ -6,6 +6,7 @@
      need             combien de fois il la faut dans un passage pour qu'elle y compte (1 par défaut)
      alone            ces expressions se signalent dès la première fois : très rares chez qui écrit soi-même
      along            celles-ci ne se signalent jamais seules : tout le monde s'en sert, seule leur accumulation se remarque
+     not              ces mêmes mots dans leur sens propre, où l'on ne dit rien : une corde vibrante, un acteur qui incarne un rôle
    Les expressions se lisent dans un texte en minuscules, avec des apostrophes droites et des espaces ordinaires. Le signe @
    y tient lieu d'une lettre. Les mots sont entiers : relecture.js vérifie leurs bords lui-même, car un vieil iPhone ne sait
    pas regarder en arrière dans une expression régulière. bare : pas de bords à vérifier.
@@ -81,12 +82,15 @@ export const RULES = [
     name: 'Grand mot',
     why: 'Un mot plus simple dirait la même chose.',
     tip: 'Essayez « est », « demande », « montre », ou le verbe exact.',
+    not: list`
+      incarn(?:e|ent) (?:@+ )?(?:rôles?|personnages?)
+      navigu@+ (?:@+ ){1,3}(?:sites?|pages?|menus?|fichiers?|documents?|îles?|ports?|mers?|océans?|eaux)`,
     alone: list`
       exig(?:e|ent) une
       émerg(?:e|ent) (?:@+ )?comme
       s'impos(?:e|ent) (?:@+ )?comme
       incarn(?:e|ent)
-      navigu(?:er|e|ent|ant)`,
+      navigu(?:er|e|ent|ant) (?:entre|parmi|à travers|dans (?:une?|ce|cet|cette|ces))`,
     along: list`
       façonn@+
       se heurt(?:e|ent) (?:@+ )?(?:à|au|aux)
@@ -177,6 +181,9 @@ export const RULES = [
     name: 'Mot qui vante',
     why: 'Ce mot donne un avis au lieu de décrire.',
     tip: 'Dites ce qu\'on voit, ou ce qu\'on mesure.',
+    not: list`
+      (?:cordes?|plaques?|tables?|lames?|poutres?|membranes?|surfaces?|structures?|panneaux?|tiges?|pots?) vibrantes?
+      vibrante?s? (?:à|sous|en)`,
     alone: list`
       fascinant(?:e|s|es)?
       captivant(?:e|s|es)?

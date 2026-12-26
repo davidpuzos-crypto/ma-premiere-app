@@ -136,11 +136,12 @@ export function sentencesOf(s) {
   return out;
 }
 
-/* Les expressions de relecture-fr.js, prêtes à servir : une seule par famille, dont chaque branche garde son rang. */
+/* Les expressions de relecture-fr.js, prêtes à servir : une seule par famille, dont chaque branche garde son rang. D'abord le sens
+   propre (not), sans rang : l'expression le reconnaît, et passe. */
 const READY = RULES.filter(r => !r.tail).map(rule => {
-  const alone = rule.alone || [];
-  const all = [...alone, ...(rule.along || [])];
-  return { rule, rare: alone.length, re: new RegExp(`(?:${all.map(x => `(${x})`).join('|')})${rule.bare ? '' : `(?![${LETTERS}\\d])`}`, 'g') };
+  const { not = [], alone = [], along = [] } = rule;
+  const all = [...not.map(x => `(?:${x})`), ...[...alone, ...along].map(x => `(${x})`)];
+  return { rule, rare: alone.length, re: new RegExp(`(?:${all.join('|')})${rule.bare ? '' : `(?![${LETTERS}\\d])`}`, 'g') };
 });
 const TAIL = RULES.find(r => r.tail);
 const LAST = new RegExp(`,\\s(?:tout en |ainsi |et )?(?:(${TAIL.alone.join('|')})|(${TAIL.along.join('|')}|permettant))(?![${LETTERS}])[^.;!?:]{4,}$`);
@@ -156,6 +157,7 @@ function hitsIn(s) {
       const a = m.index + (rule.id === 'trois-par-trois' && !LETTER.test(m[0][0]) ? 1 : 0);    // le blanc d'avant la liste
       if (!rule.bare && LETTER.test(s[a - 1] || '')) { re.lastIndex = a + 1; continue; }       // au milieu d'un mot
       const rank = m.findIndex((x, i) => i && x !== undefined) - 1;
+      if (rank < 0) continue;
       let b = m.index + m[0].length;
       while (rule.id === 'trois-par-trois' && LETTER.test(s[b] || '')) b++;                    // le dernier mot, en entier
       out.push({ rule, key: `${rule.id} ${rank}`, a, b, alone: rank < rare });

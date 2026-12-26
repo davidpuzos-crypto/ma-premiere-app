@@ -65,6 +65,8 @@ const FILL = PLAIN.repeat(3).trim();
   // Les mots sont entiers, et ce qui a un autre sens reste tranquille
   assert.deepEqual(says('Une subtilité, un temps indéfini, une opportuniste, des perspectivistes.', true), []);
   assert.deepEqual(says('L’empreinte carbone du village.', true), []);
+  assert.deepEqual(says('Une corde vibrante, une plaque vibrant à 50 hertz, une actrice qui incarne ce rôle : on navigue entre les pages.', true), []);
+  assert.deepEqual(says('Un vibrant hommage, qui incarne un choix. Il faut naviguer dans cette incertitude.'), ['ton-de-brochure : vibrant', 'verbe-de-parade : incarne', 'verbe-de-parade : naviguer dans cette']);
   assert.deepEqual(says('Elle répond, assurant que la porte est fermée.', true), []);
   assert.deepEqual(says('Il ouvre la porte, permettant à chacun de sortir tout en offrant de l’air.'), []);
 }
