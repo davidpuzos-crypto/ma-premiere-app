@@ -5339,7 +5339,7 @@ const equipe = createEquipe({
   current: () => (state.group ? _proj : ''),
   stateOf: id => (id === _proj ? state : (_others.find(o => o.id === id) || {}).s || null),
   read: raw => normalizeState(raw),
-  room: s => hasRoom(newRaw(s).projects), store: storeCopy, copy: copyOf, wrote: teamWrote,
+  room: s => hasRoom(newRaw(s).projects), store: storeCopy, copy: copyOf, wrote: s => teamWrote(s),
   forget: id => (currentUser ? forgetGroups(currentUser.uid, [id]).catch(e => console.warn('Textes d\'un groupe quitté :', e)) : null),
   open: id => openProject(id),
   settle: () => { if (_saveTimer) saveNow(); },

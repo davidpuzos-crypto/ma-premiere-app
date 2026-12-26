@@ -5488,7 +5488,8 @@ console.log('remplacer.js : rechercher, remplacer OK');
 }
 console.log('Vieux iPhone : rien que Safari ne sache lire OK');
 
-// ── Les parties d'un document relié, la mise en forme des citations et la liaison avec Zotero ont leurs fichiers ──
+// ── Le site démarre ; les parties d'un document relié, la mise en forme des citations et la liaison avec Zotero ont leurs fichiers ──
+await import('./demarre.test.mjs');
 await import('./parties.test.mjs');
 await import('./bib.test.mjs');
 await import('./zotero.test.mjs');
