@@ -1,7 +1,8 @@
 /* ============================================================
    PLAGIAT — chercher dans ce qui est déjà publié
    Calculs et demandes seuls : l'écran est dans relire.js, ce qui se compare sur l'appareil dans emprunts.js.
-   Rien ne part avant que la personne ait vu ce qui part, et dit oui.
+   Rien ne part avant que la personne ait dit oui. Un mot à majuscule (le nom d'une personne, d'un lieu), un nombre ou une adresse
+   ne part jamais, ni dans un extrait, ni parmi les mots d'alentour.
 
      readAll()     tout le texte (ou tous les textes du travail), en morceaux d'une centaine de mots, et leurs extraits
      search()      les trois services, chacun à son rythme : un service muet n'arrête pas les autres
@@ -42,11 +43,13 @@ const COMMON = /cadre (?:théorique|de)|premier temps|second temps|deuxième tem
 const PLAIN_WORD = /^(?:\p{Ll}{2,}|[aày])$/u;
 const NAME = 7;
 const ELIDED = /^(?:[cdjlmnst]|qu|jusqu|lorsqu|puisqu|quoiqu)$/;
+const ADDRESS = /\S*@\S*|(?:https?:\/\/|www\.)\S+|\S+\.(?:fr|com|org|net|eu|edu)(?![\p{L}\p{N}])\S*/giu;      // courriel, compte, page web
 
 /**
  * Tous les textes donnés, l'un après l'autre : { words, pieces, count }.
- *   words   [{ w, t, i, a, b, first, hole, stop, gap, name }] : le mot, son texte, son paragraphe et sa place ; ce qui est dans une
- *           citation dont la source est donnée n'y est pas (hole : quelque chose manque juste avant) ; name : dans un nom propre, sans doute
+ *   words   [{ w, t, i, a, b, first, hole, stop, gap, name, shy }] : le mot, son texte, son paragraphe et sa place ; ce qui est dans une
+ *           citation dont la source est donnée n'y est pas (hole : quelque chose manque juste avant) ; name : dans un nom propre, sans
+ *           doute ; shy : ce mot ne part jamais
  *   pieces  [{ from, to, print, probes: [{ k, text, el }] }] ; el : une apostrophe s'y trouve, seul HAL la comprend
  * texts : [{ blocks }] (relecture.js, blocksOf).
  */
@@ -61,6 +64,7 @@ export function readAll(texts) {
       const s = plain(text);
       const off = cited.filter(q => q.i <= i && q.to >= i).map(q => (q.long ? [0, s.length] : [q.a, q.b]));
       if (kind === 'p') stock.set(`${t} ${i}`, study(text).flatMap(line => line.hits));
+      const places = [...s.matchAll(ADDRESS)].map(m => [m.index, m.index + m[0].length]);
       let [last, first, name] = [0, true, 0];
       for (const m of s.matchAll(/[\p{L}\p{N}\p{M}]+/gu)) {
         const [a, b] = [m.index, m.index + m[0].length];
@@ -69,13 +73,18 @@ export function readAll(texts) {
         const stop = first || /[.!?…]/.test(gap);
         // « Centre national de la recherche scientifique » : une majuscule au milieu d'une phrase, et jusqu'à six mots après elle
         name = !stop && /^\p{Lu}/u.test(m[0]) ? NAME : /^(?:\s+|['-])$/.test(gap) ? name - 1 : 0;
-        words.push({ w: m[0], t, i, a, b, first, hole, stop, gap, name: name > 0 });
+        const small = low(m[0]);
+        const shy = (m[0] !== small && !EMPTY.has(small)) || /\p{N}/u.test(m[0]) || places.some(([x, y]) => x < b && y > a);
+        words.push({ w: m[0], t, i, a, b, first, hole, stop, gap, name: name > 0, shy });
         [first, hole, last] = [false, false, b];
       }
     });
   });
   const often = new Map();
-  for (const { w } of words) { const x = low(w); often.set(x, (often.get(x) || 0) + 1); }
+  const tall = new Map();                        // … et combien de fois avec une majuscule, au milieu d'une phrase
+  for (const { w, stop } of words) { const x = low(w); often.set(x, (often.get(x) || 0) + 1); if (w !== x && !stop) tall.set(x, (tall.get(x) || 0) + 1); }
+  // Un nom que l'on a tapé une fois sans sa majuscule : il la porte ailleurs
+  for (const x of words) if (!x.shy && !EMPTY.has(x.w) && (tall.get(x.w) || 0) * 2 >= often.get(x.w)) x.shy = true;
   const pieces = [];
   const every = words.length > LONG ? EVERY : FINER;
   let from = 0;
@@ -101,11 +110,11 @@ function probesIn(words, from, to, every, often, stock) {
     for (let k = Math.max(from + Math.round(z * (to - from) / n), out.length ? out[out.length - 1].k + SIX : 0); k < end && k + SIX <= to; k++) {
       let [rare, full, el, ok] = [0, 0, false, true];
       for (let j = k; ok && j < k + SIX; j++) {
-        const { w, gap, stop, hole } = words[j];
+        const { w, gap, stop, hole, shy } = words[j];
         const x = j === k && stop ? low(w) : w;                                        // « Les », « Dans » en tête de phrase
         const small = EMPTY.has(x) || EMPTY.has(low(w));
         const cut = ELIDED.test(x);
-        ok = (cut || PLAIN_WORD.test(x)) && (x === w || small) && (j === k || (!stop && !hole && /^(?:,?\s+|['-])$/.test(gap)));
+        ok = !shy && (cut || PLAIN_WORD.test(x)) && (x === w || small) && (j === k || (!stop && !hole && /^(?:,?\s+|['-])$/.test(gap)));
         if (cut || gap === '\'') el = true;
         if (!small && !cut) { rare += Math.min(w.length, 12) / 8 / Math.sqrt(often.get(low(w)) || 1); full += w.length > 2 ? 1 : 0; }
       }
@@ -243,6 +252,7 @@ const halCost = text => size(text) + Q + F + 26;
 
 /* --- Ce qui est retrouvé dans un document, mot par mot --- */
 const GAP = 25;                   // mots sans réponse à l'intérieur d'un passage, au plus : des mots changés, une césure, un pied de page
+const UNSAID = 10;                // mots de suite que l'on n'a pas demandés, au plus, pour les croire de ce passage : « Vasseur, Lemoine et Roy (2014) »
 const EVERYONE = 10;              // un extrait que tant de documents ont est l'expression de tout le monde
 const MANY = 4;                   // les mêmes mots dans tant de documents : une formule, l'article d'une loi, un remerciement
 const [FEW, HOLED, MUCH] = [20, 25, 60];     // mots retrouvés pour en parler : presque tous d'affilée ; avec des trous ; dans plusieurs documents
@@ -250,14 +260,35 @@ const SAY = 7;                    // … et parmi eux, assez de mots pleins : da
 const SOME = 8;                   // documents regardés de près pour un même extrait, au plus
 
 /** De quoi en parler ? Sinon c'est une formule, un titre, l'article d'une loi suivi de noms d'institutions. */
-const enough = ({ from, to, n, many, says, named }) => says >= SAY && (many >= MANY ? n - named >= MUCH : n >= (n * 4 >= (to - from) * 3 ? FEW : HOLED));
-/** Des mots retrouvés (leurs rangs), en passages : [{ from, to, n }]. */
-function runsOf(at) {
+const enough = ({ from, to, n, sure = n, many, says, named }) => says >= SAY && (many >= MANY ? sure - named >= MUCH : sure >= (n * 4 >= (to - from) * 3 ? FEW : HOLED));
+/**
+ * Des mots retrouvés (leurs rangs), en passages : [{ from, to, n, sure }]. sure : ceux-là ; n : avec les noms et les nombres qu'ils
+ * entourent, que l'on n'a pas demandés (asked : les rangs de ce qui l'a été).
+ */
+function runsOf(at, asked) {
   const out = [];
   let now = null;
   for (const k of [...at].sort((x, y) => x - y)) {
-    if (now && k - now.to <= GAP) { now.to = k + 1; now.n++; } else out.push(now = { from: k, to: k + 1, n: 1 });
+    if (!now || k - now.to > GAP) { out.push(now = { from: k, to: k + 1, n: 1, sure: 1 }); continue; }
+    let hole = k - now.to;
+    for (let j = now.to; j < k; j++) if (hole > UNSAID || asked.has(j)) hole = 0;
+    Object.assign(now, { to: k + 1, n: now.n + hole + 1, sure: now.sure + 1 });
   }
+  return out;
+}
+/**
+ * Des suites de cinq mots entre deux places d'un même texte, bout à bout : le début de chacune. Aucune n'enjambe une citation ni un
+ * mot qui ne part pas ; la dernière recule plutôt que de laisser des mots de côté.
+ */
+function tilesIn(words, from, to, shift, t) {
+  const out = [];
+  let a = Math.max(0, from);
+  const upTo = b => { let k = a + shift; for (; k + FIVE <= b; k += FIVE) out.push(k); if (k < b && b - a >= FIVE) out.push(b - FIVE); };
+  const end = Math.min(to, words.length);
+  for (let k = a; k < end; k++) {
+    if (words[k].shy || words[k].t !== t) { upTo(k); a = k + 1; } else if (k > a && words[k].hole) { upTo(k); a = k; }
+  }
+  upTo(end);
   return out;
 }
 
@@ -355,20 +386,17 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
       if (rank[0].n < 2 && rank.length > EVERYONE) continue;
       const docs = rank.filter(x => x.n >= Math.min(2, rank[0].n)).slice(0, SOME).map(x => x.d.docid);
       const last = spots[spots.length - 1];
-      if (last && h.k - last.to <= 120 && words[h.k].t === words[last.from].t && docs.some(d => last.docs.has(d))) { last.to = h.k + SIX; last.many = Math.min(last.many, h.docs.length); } else spots.push({ from: h.k, to: h.k + SIX, docs: new Map(), many: h.docs.length });
+      if (last && h.k - last.to <= 120 && words[h.k].t === words[last.from].t && docs.some(d => last.docs.has(d))) { last.to = h.k + SIX; last.many = Math.min(last.many, h.docs.length); } else spots.push({ from: h.k, to: h.k + SIX, docs: new Map(), many: h.docs.length, tried: new Set(), asked: new Set() });
       const s = spots[spots.length - 1];
       for (const d of docs) if (!s.docs.has(d)) s.docs.set(d, new Set());
     }
     const has = (s, d, k, n) => { const at = s.docs.get(d); if (at) for (let j = 0; j < n; j++) at.add(k + j); };
-    for (const s of spots) for (const h of hits) if (h.k >= s.from && h.k < s.to) for (const { docid } of h.docs) has(s, docid, h.k, SIX);
+    for (const s of spots) for (const h of hits) if (h.k >= s.from && h.k < s.to) { for (let j = 0; j < SIX; j++) s.asked.add(h.k + j); for (const { docid } of h.docs) has(s, docid, h.k, SIX); }
     const about = new Map();
     /** Des suites de cinq mots, bout à bout à partir de ce décalage, cherchées dans les seuls documents de l'endroit. */
     const sift = async (some, shift) => {
-      const tiles = [];
-      for (const s of some) for (let k = Math.max(0, s.from - 8 * FIVE) + shift; k + FIVE <= words.length && k < s.to + 7 * FIVE; k += FIVE) {
-        const own = words.slice(k, k + FIVE);
-        if (own[0].t === words[s.from].t && own.every((x, j) => !j || (!x.hole && x.t === own[0].t))) tiles.push({ s, k, text: own.map(x => low(x.w)).join(' ') });
-      }
+      const tiles = some.flatMap(s => tilesIn(words, s.from - 8 * FIVE, s.to + 8 * FIVE, shift, words[s.from].t).filter(k => !s.tried.has(k)).map(k => ({ s, k, text: words.slice(k, k + FIVE).map(x => low(x.w)).join(' ') })));
+      for (const { s, k } of tiles) { s.tried.add(k); for (let j = 0; j < FIVE; j++) s.asked.add(k + j); }
       for (const group of packs(tiles, x => [halCost(x.text), 1], ROOM - 900, HALF)) {
         const only = [...new Set(group.flatMap(x => [...x.s.docs.keys()]))];
         const docs = await turn(name, () => halDocs(net, group.map(x => x.text), { rows: only.length, only, more: ',uri_s,title_s,authFullName_s' }));
@@ -379,10 +407,10 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
     const passages = s => [...s.docs].flatMap(([id, at]) => {
       const d = about.get(id);
       if (!d || !httpsOnly(d.uri_s)) return [];
-      return runsOf(at).map(r => {
+      return runsOf(at, s.asked).map(r => {
         const [from, to] = edges(words, r.from, r.to);
-        const peers = [...s.docs.values()].filter(x => [...x].filter(k => k >= r.from && k < r.to).length * 2 >= r.n).length;      // ceux qui ont au moins la moitié de ces mots
-        return { from, to, n: r.to - r.from === r.n ? to - from : r.n, many: Math.min(s.many, peers), ...weigh(words.slice(r.from, r.to).filter((_, j) => at.has(r.from + j))), doc: { service: 'HAL', title: text1(d.title_s) || 'Document sans titre', by: names([].concat(d.authFullName_s || [])), year: Number(d.producedDateY_i) || 0, url: httpsOnly(d.uri_s) } };
+        const peers = [...s.docs.values()].filter(x => [...x].filter(k => k >= r.from && k < r.to).length * 2 >= r.sure).length;   // ceux qui ont au moins la moitié de ces mots
+        return { from, to, n: r.to - r.from === r.n ? to - from : r.n, sure: r.sure, many: Math.min(s.many, peers), ...weigh(words.slice(r.from, r.to).filter((_, j) => at.has(r.from + j))), doc: { service: 'HAL', title: text1(d.title_s) || 'Document sans titre', by: names([].concat(d.authFullName_s || [])), year: Number(d.producedDateY_i) || 0, url: httpsOnly(d.uri_s) } };
       }).filter(p => p.n * (p.n < 2 * FEW ? 3 : 4) >= p.to - p.from);
     });
     await sift(spots, 0);
@@ -408,7 +436,7 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
       let [run, best] = [[], []];                // la plus longue suite sans apostrophe : « l'égard » y est un seul mot
       for (let k = from; k < to; k++) {
         const x = low(words[k].w);
-        if (ELIDED.test(x) || words[k].gap === '\'') { run = []; continue; }
+        if (words[k].shy || ELIDED.test(x) || words[k].gap === '\'') { run = []; continue; }
         run = words[k].hole ? [x] : [...run, x];
         if (run.length > best.length) best = run;
       }

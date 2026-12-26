@@ -347,6 +347,8 @@ Un sous-dossier par sorte de textes, des fichiers `.txt`, un paragraphe par lign
 
 Tout le texte est lu, ou tout le travail. Un extrait de six mots part pour quatorze mots environ (pour vingt au-delà de soixante pages), jamais pris dans un titre ni dans une citation dont la source est donnée. Trois mots pleins sur six, si possible : assez pour n'être l'expression de personne, et peu à changer pour qui retouche. Là où un document répond, on resserre : les mots d'alentour, cinq par cinq, disent où l'emprunt commence et finit. S'il en reste trop peu pour conclure, une seconde lecture décale de deux mots : un emprunt très retouché s'y montre.
 
+**Ce qui part.** Jamais un titre, un nombre, une adresse (courriel, compte, page web), ni un mot à majuscule : les noms de personnes et de lieux restent sur l'appareil, et les suites de mots se posent autour d'eux. Un nom tapé sans majuscule ne se reconnaît que s'il en porte une ailleurs dans le texte. Le reste part par petits bouts, et l'écran le dit avant : comme on cherche aussi les mots d'alentour, HAL reçoit la moitié d'un texte où rien n'est retrouvé, et jusqu'à quatre mots sur cinq d'un texte qui contient des emprunts ; Wikipédia et OpenAlex, jusqu'à un tiers. `tests/mesure-plagiat.mjs` compte ce qui part, et ce qui porterait un nom (rien).
+
 Vingt mots au moins, presque d'affilée, ou vingt-cinq s'il y a des trous. Quand quatre documents ont les mêmes, il en faut soixante, sans compter les noms propres. Et sept au moins disent quelque chose. Sinon, l'on n'en parle pas. Une formule, un titre, l'article d'une loi ou le nom d'une institution se retrouvent partout.
 
 - **HAL** cherche une suite exacte de mots dans le texte entier des documents déposés. C'est lui qui trouve l'essentiel.
@@ -359,9 +361,9 @@ Sans clé ni compte, une demande à la fois et par service, au rythme que chacun
 
 | Passage recopié | Tel quel | Un mot sur dix changé | Deux sur dix | Trois sur dix |
 |---|---|---|---|---|
-| 80 mots | 100 % | 91 à 93 % | 40 à 60 % | 3 à 9 % |
-| 150 mots | 100 % | 99 à 100 % | 75 à 85 % | 13 à 26 % |
-| 300 mots | 100 % | 100 % | 95 à 99 % | 29 à 36 % |
+| 80 mots | 100 % | 75 à 91 % | 33 à 42 % | 3 à 7 % |
+| 150 mots | 100 % | 96 à 100 % | 56 à 73 % | 12 à 24 % |
+| 300 mots | 100 % | 100 % | 86 à 94 % | 23 à 28 % |
 
 Aucun passage n'a été retrouvé ailleurs, en un million et demi de mots. Ces chiffres viennent de vrais documents, avec un HAL joué sur l'ordinateur (environ 70 passages par case et par longueur). Pour les refaire, après avoir touché à un réglage :
 
@@ -371,7 +373,7 @@ node tests/mesure-plagiat.mjs <dossier>
 
 Le dossier contient « publies » (un fichier `.txt` par document) et « autres » (des textes qui n'y sont pas) ; il reste hors du dépôt.
 
-En vrai, avec les mêmes retouches, dans neuf textes de dix à cent pages (132 000 mots) : HAL a rendu les 28 passages recopiés tels quels, 33 sur 34 à un mot changé sur dix, 33 sur 47 à deux, 1 sur 9 à trois, et rien d'autre. Dans cent pages écrites par des personnes (lettres d'étudiants, récits, romans, articles du web), il a retrouvé dix passages, tous justes : ces lettres sont reproduites dans des thèses et des mémoires. Un texte fait exprès de remerciements, d'articles de loi, de titres et de noms d'institutions ne donne rien, ni dans HAL ni dans Wikipédia.
+En vrai (avant que les noms ne restent sur l'appareil), avec les mêmes retouches, dans neuf textes de dix à cent pages (132 000 mots) : HAL a rendu les 28 passages recopiés tels quels, 33 sur 34 à un mot changé sur dix, 33 sur 47 à deux, 1 sur 9 à trois, et rien d'autre. Dans cent pages écrites par des personnes (lettres d'étudiants, récits, romans, articles du web), il a retrouvé dix passages, tous justes : ces lettres sont reproduites dans des thèses et des mémoires. Un texte fait exprès de remerciements, d'articles de loi, de titres et de noms d'institutions ne donne rien, ni dans HAL ni dans Wikipédia.
 
 Wikipédia limite les demandes d'un réseau partagé comme celui de l'essai. Sur dix pages lues en entier, elle a rendu les six passages intacts ou à un mot changé sur dix, et 1 sur 3 à deux ; les textes longs restent à mesurer depuis un réseau ordinaire. Avec HAL et OpenAlex, dix pages demandent une petite minute, cinquante pages quatre minutes, cent pages cinq minutes.
 
@@ -391,14 +393,15 @@ Un petit modèle de langue, [ProseGuard](https://huggingface.co/ElderRyan/proseg
 |---|---|---|---|
 | Thèses, mémoires, articles d'avant les IA | 2 394 | 0,5 % | 1,9 % |
 | dont leurs résumés | 523 | 1,7 % | 4,6 % |
-| Étudiants dont le français n'est pas la langue | 167 | aucun | 1,8 % |
-| Réponses d'IA de 2025 et 2026 | 358 | 78 % | 91 % |
+| Étudiants dont le français n'est pas la langue (des rédactions courtes et simples, sur deux sujets) | 167 | aucun | 1,8 % |
+| Réponses d'IA de 2025 et 2026, celles qui ont servi à choisir le modèle | 358 | 78 % | 91 % |
 | dont celles écrites sur le sujet d'un de ces mémoires | 60 | 62 % | 88 % |
+| **D'autres réponses d'IA, de tous genres (celles que l'écran annonce)** | 750 | 60 % | 75 % |
 | Texte d'IA à qui l'on a demandé d'écrire comme une personne | 20 | aucun | aucun |
 | Texte d'une personne, reformulé par une IA | 30 | 10 % | 33 % |
 | Texte d'une personne, corrigé par une IA | 30 | 3 % | 7 % |
 
-Il laisse donc passer un texte d'IA bien retravaillé, et se trompe quelquefois sur un texte sincère : l'écran le dit au même endroit que le résultat. Non essayé sur un vrai téléphone, ni sur Safari, ni sur Firefox. Le trafic de GitHub Pages (environ 100 Go par mois) couvre à peu près 1 800 téléchargements par mois.
+Il laisse donc passer un texte d'IA bien retravaillé, souvent même un texte à peine retouché (sur treize passages d'IA signalés, deux seulement le restent sans leurs virgules, six avec une faute dans un mot sur dix), et se trompe quelquefois sur un texte sincère : l'écran le dit au même endroit que le résultat. Une relecture indépendante a refait ces chiffres, puis tiré 1 395 autres passages de thèses, de mémoires et d'articles : 2 signalés « fort », 17 en tout. « Aucun » sur 167 ne promet rien pour un mémoire écrit dans une langue apprise : le vrai taux peut aller jusqu'à 2 %. Essayé dans Firefox 155 et dans WebKit 26.6, le moteur de Safari, sur ordinateur ; pas encore sur un vrai téléphone. L'ouverture demande un instant 280 à 360 Mo de mémoire, puis 190 à 265. Le trafic de GitHub Pages (environ 100 Go par mois) couvre à peu près 1 800 téléchargements par mois.
 
 **Changer de modèle** : remplacer `detecteur/modele.onnx`, puis ses seuils et son empreinte dans `detecteur-modele.js` ; les appareils voient la nouvelle empreinte et proposent de le télécharger.
 
