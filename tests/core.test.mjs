@@ -5015,6 +5015,10 @@ console.log('plan.js : changer son plan sans rien perdre OK');
   const seven = (perDay, more) => flat(paceShift({ perDay: 0.383, perWeek: 2.68 }, { perDay, perWeek: perDay * 7 }, 7, fmt1, more));
   assert.deepEqual([seven(0.546, { must: 'Le reste du temps, il faudra' }), seven(0.546, { short: true }), seven(0.39)],
     ['Le reste du temps, il faudra 3,8 pages par semaine au lieu de 2,7.', 'Il en faut 3,8 par semaine au lieu de 2,7.', '']);
+  // Un écrit de groupe : toujours en semaines, chacun y a ses jours
+  const team = (was, now) => flat(paceShift(was, now, 5, fmt1, { short: true, week: true }));
+  assert.deepEqual([team(p(1.1, 7.6), p(1.3, 9.1)), team(p(1.1, 7.6), p(1.1, 7.62)), team(p(0), p(1.3, 9.1)), team(p(1.1, 7.6), p(0))],
+    ['Il en faut 9,1 par semaine au lieu de 7,6.', '', 'Il en faut 9,1 par semaine.', '']);
 }
 console.log('rendu.js : ce que le plan change au rythme OK');
 

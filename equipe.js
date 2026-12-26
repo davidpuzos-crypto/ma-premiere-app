@@ -1064,13 +1064,14 @@ export function createEquipe(ctx) {
     if (!flat) { partage.end(id, why); toast(why === 'removed' ? `Votre place dans un groupe a été libérée. ${free}` : TROUBLE.gone, 'warn', { duration: 9000 }); return; }
     const s = ctx.read(flat);
     let kept = false;
-    /** La copie va dans mes projets. Le compte est plein : le message reste là, le temps de faire de la place. */
+    /** La copie va dans mes projets, et s'ouvre quand il n'y a rien d'autre à l'écran. Le compte est plein : le message reste là, le temps de faire de la place. */
     const keep = async () => {
       kept = true;
       let at = '';
       try { at = await ctx.store(await ctx.copy(s)); }
       catch (e) { console.error('Copie d\'un groupe :', e); toast('Ses textes n\'ont pas pu être copiés.', 'warn', { key: 'copie', hold: true, duration: 600000, action: { label: 'Réessayer', fn: keep } }); return; }
       if (at) { partage.end(id, why); ctx.forget(id); }
+      if (at && !ctx.current() && !ctx.mine()) { ctx.open(at); toast('La copie est dans vos projets.', 'success', { key: 'copie' }); return; }
       toast(at ? 'La copie est dans vos projets.' : 'Votre compte est plein. Supprimez un projet terminé (après l\'avoir exporté), puis gardez la copie.', at ? 'success' : 'warn',
         at ? { key: 'copie', duration: 9000, action: { label: 'L\'ouvrir', fn: () => ctx.open(at) } } : { key: 'copie', hold: true, duration: 600000, action: { label: 'La garder', fn: keep } });
     };

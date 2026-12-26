@@ -40,6 +40,7 @@ On passe de l'une à l'autre là où l'on en a besoin : un chapitre du plan ouvr
 - **Méthodes d'écriture** (menu, bouton de la page « Agenda », « Je bloque » dans le menu « ⋯ » d'un texte, aide) : on dit ce qui coince, commencer, tenir, avancer ou relire, et trois méthodes s'affichent. Chacune tient en trois gestes, avec un bouton qui la met en route ici (lancer dix minutes, choisir son heure, ouvrir son texte, voir les salons), ce qu'on en sait vraiment et des liens. Après quatre jours sans écrire, la ligne sous la semaine propose de « Reprendre en douceur ». Rien n'est enregistré.
 - **Mon bilan** (dans le menu) : une feuille A4 pour faire le point, à imprimer ou à envoyer à sa direction, à qui relit, à un proche. Son nom, le titre, les pages écrites, et une phrase dans une seule unité : les pages qu'il faut par semaine, celles des quatre dernières semaines et celles des douze dernières. Puis ce qui s'est écrit depuis le dernier bilan parti, les chapitres en relecture et depuis quand, une question si l'on veut, le plan en une ligne par chapitre. Des faits, aucun verdict. L'écran, la feuille et le message disent la même chose ; les notes du mois ne partent que si on le demande. Avec douze chapitres aux longs titres, la feuille se resserre pour n'en faire qu'une (`fitSheet`). Le navigateur ne dit pas si l'on a imprimé ou refermé : un message dit que le prochain bilan comptera à partir d'aujourd'hui, et « Pas remis » revient dessus.
 - **Plusieurs projets** (« Ajouter un projet » dans les Réglages ; « Mes projets » au menu dès qu'il y en a deux) : une thèse et un roman, un mémoire puis un rapport. Chacun a son plan, ses pages, son journal, ses documents et ses textes ; les défis, l'agenda et la série sont ceux de la personne. À partir de deux, des onglets au-dessus du tableau de bord passent de l'un à l'autre, et « Aujourd'hui » dit aussi ce qui a été écrit dans les autres. Avec un seul, rien ne change.
+- **Un travail de groupe** (« Un travail de groupe » à l'arrivée, « Travail de groupe » dans « Mes projets ») : un rapport de projet, un mémoire à deux, un livre collectif. On le crée en trois écrans, on envoie un lien, et chaque personne voit ses parties avant même d'avoir un compte. C'est ensuite le même tableau de bord qu'un projet à soi, pour tout le monde (voir « Les écrits de groupe »).
 - **Hors ligne et multi-appareils** : cache local, synchronisation en temps réel.
 
 **Écrire (l'éditeur, facultatif)**
@@ -95,6 +96,7 @@ On passe de l'une à l'autre là où l'on en a besoin : un chapitre du plan ouvr
 | `groupes.js` | Un écrit de groupe : sa forme, ce qui change et se fond quand deux personnes écrivent en même temps, la part et le rythme de chaque partie, la répartition proposée, l'invitation, les messages prêts à envoyer (pur et testé) |
 | `commun.js` | Les écrits de groupe dans la base : créer, entrer avec un code, envoyer, libérer une place, partir (aucun accès à la page, testé face aux vraies règles) |
 | `partage.js` | Un écrit de groupe d'un écran à l'autre : ce qui arrive, ce qui part, ce qui attend la fin d'une saisie, « Annuler » qui ne défait que mon geste (testé) |
+| `groupe/index.html` | Ce qu'ouvre le lien d'invitation : une page qui passe aussitôt la main à l'application, avec le code. Elle existe pour l'aperçu des messageries, qui ne dit ni le titre ni un prénom |
 | `defis.js` | En tête de la page « Agenda » : le chrono, le défi du jour, la semaine, les réglages |
 | `ecran.js` | La partie de l'écran que le clavier du téléphone laisse visible : l'éditeur, les fenêtres et les champs s'y tiennent, un petit formulaire avec son bouton |
 | `chrono.js` | Les calculs du chrono et du défi quotidien : temps écrit, pauses, jours réussis, séries (pur et testé) |
@@ -332,6 +334,39 @@ node tests/mesure-relecture.mjs <dossier>
 
 Un sous-dossier par sorte de textes, des fichiers `.txt`, un paragraphe par ligne. Les textes de HAL et les réponses publiées de [compar:IA](https://www.data.gouv.fr/datasets/compar-ia) conviennent ; ils restent hors du dépôt. Une formule qui se signale seule ne doit pas revenir plus d'une ou deux fois pour cent mille mots chez les personnes.
 
+## Les écrits de groupe
+
+Un travail à plusieurs, sur le même tableau de bord qu'un projet à soi : le même plan, la même date, les mêmes « + ». S'y ajoute ce qui n'existe qu'à plusieurs.
+
+- **Créer** tient en trois écrans : le travail et les prénoms, un plan même provisoire (à taper, à coller, ou repris d'un projet à soi), qui fait quoi. Chaque partie a déjà un prénom, d'un toucher on en change. Rien n'est créé avant le dernier écran, et un brouillon attend trente jours sur l'appareil.
+- **Inviter** : un message prêt à envoyer, avec le lien et le code. Qui l'ouvre sans compte voit le plan, choisit son prénom et lit ses parties, puis s'inscrit ou répond seulement au groupe. Douze personnes au plus. « Le changer » donne un nouveau code, et l'ancien lien ne marche plus.
+- **Se répartir** : une partie a un ou plusieurs prénoms, ou elle est à prendre. Sa date se calcule d'après celle du rendu et l'ordre du plan ; on peut en choisir une autre. Deux personnes qui prennent la même partie l'apprennent toutes les deux.
+- **Compter** : chaque personne note ses pages, ou le groupe relie son document (Google Docs ou Dropbox) et le premier appareil qui ouvre le Journal le relit pour tout le monde. D'un document que le Journal ne sait pas lire, le groupe garde le lien.
+- **Finir** : « C'est écrit », et quelqu'un peut relire. Le total suit ce qui est écrit, pas ce qui était prévu. Ce qui ne se compte pas en pages (la bibliographie, le dépôt) se coche dessous.
+- **Partir** : le prénom s'efface, les pages restent, et l'on peut garder une copie du plan, sans aucun prénom. Quand la dernière personne part, tout est effacé. On peut aussi libérer la place de quelqu'un, qui le lit à sa prochaine visite et peut garder sa dernière copie.
+
+La date, le titre, le plan, le bilan et l'image à partager sont ceux du groupe. Le journal, les notes, les jours d'écriture, le temps du chrono et les défis restent à chaque personne.
+
+### Ce qui ne se fait pas
+
+- **Personne ne mène.** Ni rôle, ni droit à donner : chaque personne change le plan, la date et les prénoms. Deux exceptions, tenues par les règles : on ne prend pas une place déjà reliée à un compte, et l'on ne change pas le prénom de qui a pris la sienne.
+- **Personne n'est compté.** Les pages vont à une partie et à un jour, jamais à une personne : dans un document commun, on ne sait pas qui a écrit quoi. Ni classement, ni « qui a fait quoi cette semaine ».
+- **Pas de messagerie, pas d'avis par courriel.** « Dire au groupe où on en est » prépare un message à coller là où le groupe se parle déjà.
+- **Pas d'écran pour une personne qui enseigne.** Les cours (`courses/…`) et l'heure commune (`meet`) sont prévus dans les données et dans les règles, sans rien à l'écran.
+- **Créer, entrer, partir, libérer une place et changer le lien demandent une connexion.** Tout le reste se fait sans réseau et part à son retour.
+
+### Quand deux personnes écrivent en même temps
+
+Le groupe est un seul document. Chaque appareil n'envoie que ce qu'il a changé, champ par champ, et les pages s'ajoutent au lieu de se remplacer : deux « + » en font deux. Trois états se comparent toujours, le dernier reçu, celui de l'écran et celui qui arrive (`changes`, `merge` et `revert` dans `groupes.js`). « Annuler » ne défait que son propre geste.
+
+- **Un envoi refait par le réseau** ne compte qu'une fois. Quand la réponse de la base se perd, l'envoi repart tout seul, et ses pages compteraient double. Chaque envoi qui ajoute quelque chose met donc 1 dans une case à lui (`x`) ; une case qui dit 2 trahit le double, et l'appareil le retire.
+- **Une partie retirée** n'est pas effacée (`gone`) : la page que quelqu'un y ajoutait au même moment n'est pas perdue. La personne qui y avait noté des pages lit « Hugo a retiré « Enquête » du plan. Vous y aviez noté 2 pages », avec « La remettre » et « Laisser ».
+- **Deux premiers plans au même moment** : un seul reste, et l'autre personne lit « Un plan vient d'être posé par quelqu'un d'autre », avec « Le voir ».
+- **Le groupe ne répond pas** (hors ligne, panne) : le Journal montre la dernière copie, avec sa date, et « Réessayer ». Les pages notées entre-temps attendent sur l'appareil et partent à la première réponse.
+- **Le groupe est écrit par une version plus récente du site** (`v`) : il se lit, il ne s'écrit pas, et le Journal propose de recharger la page.
+
+Les écrits de groupe attendent la version à jour de `firestore.rules` (étapes 1 et 2 ci-dessous). D'ici là, rien n'en paraît à l'écran.
+
 ## Activer « La promo » (une fois, cinq minutes)
 
 1. Ouvrir la [console Firebase](https://console.firebase.google.com/), projet du Journal, **Firestore Database**, onglet **Règles**.
@@ -377,6 +412,11 @@ Le compte inscrit dans `admins` voit un bouton « Modération » dans la promo :
 | `users/{uid}/texts/{chapitre}` | Le texte d'un chapitre écrit dans l'éditeur, si la personne garde ses textes dans son compte | la personne | la personne |
 | `users/{uid}/texts/{chapitre}/v/{id}` | Une version gardée de ce texte (trente au plus par chapitre) | la personne | la personne |
 | `users/{uid}/images/{id}` | Une image d'un de ces textes (700 Ko au plus, 10 Mo par compte), et `_index`, la place qu'elles prennent | la personne | la personne |
+| `users/{uid}/groups/{groupe}` | Un écrit de groupe, côté privé : la place de la personne (`p`), sa clé (`s`), le code du groupe (`c`), et ce qui n'est qu'à elle dans ce projet (notes, objectif du jour, question du bilan). Une fois par jour, une copie du groupe (`copy`), pour le jour où il ne répondra pas | la personne | la personne |
+| `groups/{groupe}` | Un écrit de groupe : titre, plan, dates, prénoms, pages de chaque partie par jour, tâches, document commun (la forme est décrite en tête de `groupes.js`). Aucun compte n'y est nommé | qui en est | qui en est ; qui entre, pour prendre une place libre et rien d'autre |
+| `groups/{groupe}/out/{place}` | Une place libérée par quelqu'un d'autre : de quoi le dire à la personne concernée | personnes connectées | qui en est |
+| `invites/{code}` | Ce que montre le lien d'invitation : titre, plan, prénoms, dates, tâches. Un seul code par groupe à la fois | tout le monde par le lien, jamais la liste | qui est du groupe |
+| `courses/{code}` | Un cours, et la fiche des groupes qui s'y rattachent. Rien ne s'en sert encore à l'écran | tout le monde par le lien ; les fiches, qui a créé le cours et le groupe concerné | qui l'a créé ; un groupe, pour sa fiche |
 | `users/{uid}/social/…` | Abonnements, membres masqués, ce qui a déjà été vu, où l'on a répondu et réagi, et les choix « pour moi » ou « en ligne » (un autre appareil les relit avant de republier la fiche) | la personne | la personne |
 | `profiles/{uid}` | La fiche publique de la promo | tout le monde par le lien, la liste pour les personnes connectées | la personne |
 | `profiles/{uid}/cheers/{from}` | Un encouragement reçu | personnes connectées | celle qui encourage |
@@ -407,9 +447,13 @@ Une fiche de `docFiles` décrit un document synchronisé : nom, date, mots suivi
 
 Firestore refuse un tableau placé directement dans un tableau : toute liste enregistrée est donc une liste de valeurs simples ou d'objets (en 4.1.0, l'horaire propre à un jour était envoyé en tableau de tableaux, ce qui faisait refuser l'enregistrement ; la 5.0 corrige la forme et reprend, depuis la copie locale, ce qui n'avait pas pu être enregistré).
 
+Une place dans un groupe s'ouvre avec une clé tirée au hasard, gardée dans le compte ; le groupe n'en a que l'empreinte (SHA-256), que les règles recalculent. Un prénom ne mène donc ni à un compte, ni à un pseudonyme de la promo.
+
 Les écritures du journal se font en mode `merge` : l'historique d'un appareil n'efface jamais celui d'un autre. Les rares gestes qui retirent une entrée (oublier un document, annuler) réécrivent le journal en entier.
 
 Sur l'appareil (stockage local du navigateur) : quelques réglages (dernière partie travaillée, endroit où l'on s'est arrêté dans chaque texte, type d'écrit, grille de bingo cochée, encouragements déjà annoncés, date de la dernière visite à la promo), une copie de secours du journal, les textes écrits dans l'éditeur et leurs versions (IndexedDB `jdb-texts`, et `jdb-images` pour leurs images : c'est là qu'ils sont enregistrés d'abord, le compte ne vient qu'ensuite), la clé et la copie de la bibliothèque Zotero si on l'a reliée, les empreintes des documents suivis (une par phrase, dans IndexedDB : des nombres, pas le texte), ce que l'on a gardé ou écarté dans la relecture (des empreintes de phrases et des formules), la date et la signature de la dernière lecture en direct et, sur Chrome et Edge, le lien vers les fichiers choisis. Un document reçu par « Partager » est gardé dans le cache du navigateur le temps d'être lu, puis effacé. « Supprimer mon compte » efface le tout, et « Se déconnecter » propose d'effacer la copie de l'appareil.
+
+Pour chaque écrit de groupe, l'appareil garde aussi : quand le groupe a répondu pour la dernière fois (`jdb_groupe_lu_…`), ce qui n'a pas pu partir (`jdb_groupe_attente_…`), les envois pas encore vérifiés (`jdb_envois_…`) et les pages notées d'ici, partie par partie, pour redemander une partie retirée (`jdb_groupe_pages_…`). Tout cela s'efface quand on quitte le groupe.
 
 ## Tester
 
@@ -425,6 +469,8 @@ node tests/e2e.cjs
 
 Deux cent cinquante-huit scénarios dans un vrai navigateur (Playwright) : inscription, arrivée en deux questions, aide, méthodes d'écriture, plan, « Modifier mon plan » au téléphone (ajouter au milieu, renommer, déplacer, glisser du doigt, découper, fusionner, supprimer, coller, garder le total, tout annuler, un autre appareil qui enregistre pendant ce temps), date de rendu et pages par jour, « +1 page », étagère, pronostic et vélocité (ordinateur et téléphone), synchro du document (pages lues dans le fichier, niveaux de titre, titres sans styles, plan refait, chapitre ajouté, nombre de pages corrigé, document oublié, historique et annulation, LibreOffice, PDF, LaTeX, projets en plusieurs fichiers, RTF, copier-coller), fichier lié relu en continu et pages portées au bon jour, Google Doc et Dropbox liés (leurs adresses y sont simulées), Google Doc suivi en direct (horloge du navigateur avancée à la main : séance, objectif en mots, pages exactes, séance de fin de soirée, plan à vérifier, pannes), « Ouvrir avec » et « Partager » (avec le vrai service worker), journée de terrain, joker, pause, défi de la semaine, agenda (ordinateur et téléphone : calendrier, séances, dates, pauses, notes, clavier, Google Agenda, fichier `.ics`), période visée, passage d'une page à l'autre (« Retour », page rechargée), téléphone (onglets, menu), hors ligne, mise à jour entre deux versions, sécurité des données, annonce de mise à jour, promo fermée puis ouverte, lien de fiche, salons d'écriture (ouvrir, rejoindre, pauses, fin, rendez-vous d'un soir ou de chaque semaine, lien d'invitation, horloge avancée à la main), bingo, phrases selon l'écrit et l'avancée (un livre sans un mot d'université, texte terminé, première page, retour après une absence), confidentialité et suppression du compte, accessibilité de base (dont le contraste de tous les textes visibles), référencement (`robots.txt`, plan du site, balises de l'accueil, image d'aperçu), photos (créditées, légères, décoratives, et le texte lisible sans elles), éditeur (premier passage, « Enregistrer » et « Mes textes », mise en forme, polices, notes, images, tableaux, collage, citations de Zotero et de Mendeley (y compris face à une version d'avant), style choisi, sources citées, bibliothèque Zotero reliée, cherchée, citée au téléphone et au clavier, hors ligne, puis oubliée, reprise à l'endroit quitté, versions, import et export, suivi, deux appareils, deux onglets, deux comptes, fermeture brutale, hors ligne, ordinateur partagé, téléphone au clavier ouvert), défi du jour et chrono (hors ligne, veille, journée finie, ce qu'un autre appareil a noté entre-temps), plusieurs projets, partage (image, message, panne), fil de la promo (ligne du tableau de bord, geste repris après l'inscription, questions en attente, objectif commun, salles, charte, publications, cœurs, discussions en direct, abonnements, signalements, modération, départ, avancement gardé pour soi même hors ligne ou depuis un autre appareil), ouverture à tous les écrits (du premier écran au tableau de bord, sans un mot de doctorat), débordements sur téléphone de 320 à 414 pixels. Firebase et Zotero y sont remplacés par des bouchons (`tests/stubs`) : aucun compte créé, aucune donnée réelle touchée. Le bouchon de la base refuse ce que la vraie bibliothèque refuse avant tout envoi (un tableau dans un tableau, une fonction), pour qu'une forme de données invalide échoue en test et non en ligne. Pour un seul scénario : `ONLY="Promo ouverte" node tests/e2e.cjs`. Pour aller plus vite, la suite se coupe en parts à lancer en même temps : `PART=1/4 node tests/e2e.cjs`, puis `2/4`, etc.
 
+Cinq de ces scénarios suivent un écrit de groupe (« Écrire à plusieurs : … »), avec une seule personne à l'écran : les autres écrivent directement dans la fausse base. `tests/stubs/firebase-firestore.js` en simule les règles (`config.team`) et sait faire taire un groupe (`config.mute`).
+
 ```bash
 node tests/visages.test.cjs
 ```
@@ -438,6 +484,12 @@ cd tests && npm install && npm run rules
 ```
 
 Les règles de `firestore.rules` face au vrai moteur de règles, sur l'émulateur local de Firestore (Java requis), puis `social.js` lui-même face à ces règles : publier, répondre, réagir, suivre, signaler, modérer, partir. Si les tests de navigateur ont tourné juste avant, les écritures réellement faites par l'application y sont rejouées.
+
+```bash
+cd tests && npm run commun
+```
+
+Les écrits de groupe face aux vraies règles : créer, inviter, entrer, envoyer, libérer une place, partir, deux personnes au même moment. Leurs calculs (`groupes.test.mjs`) et le chemin d'un écran à l'autre (`partage.test.mjs`) sont dans `core.test.mjs`, sans dépendance.
 
 ## Mentions légales et confidentialité
 

@@ -199,6 +199,7 @@ function putWords(w) {
   document.querySelectorAll('[data-w]').forEach(el => { if (w[el.dataset.w]) el.textContent = w[el.dataset.w]; });
   document.querySelectorAll('[data-w-title]').forEach(el => { if (w[el.dataset.wTitle]) el.title = w[el.dataset.wTitle]; });
   document.getElementById('shelfBooks').setAttribute('aria-label', w.shelf);
+  document.getElementById('addChapterInput').placeholder = w.more;
   const t = document.getElementById('document-title');
   if (t) { t.placeholder = `${w.title} (provisoire, comme tous les titres)`; t.setAttribute('aria-label', w.title); }
 }
@@ -3528,7 +3529,7 @@ function badgeHTML(ch) {
 
 /** Le total d'un chapitre à sous-parties : « 24 / 70 p. ». Les pages s'additionnent ; l'objectif se touche, et se partage entre elles. */
 const chPagesHTML = (ch, w, t) => `<button type="button" class="ch-written" title="Noter les pages de ses sous-parties" aria-label="${fmt1(w)} ${pageWord(w)} : noter celles de ses sous-parties"
-  onclick="event.stopPropagation(); openSubs('${ch.id}')">${fmt1(w)}</button> / <button type="button" class="ch-total" title="Changer l'objectif de ce chapitre" aria-label="Objectif : ${fmt1(t)} pages, à modifier"
+  onclick="event.stopPropagation(); openSubs('${ch.id}')">${fmt1(w)}</button> / <button type="button" class="ch-total" title="Changer l'objectif de ${state.group ? 'cette partie' : 'ce chapitre'}" aria-label="Objectif : ${fmt1(t)} pages, à modifier"
   onclick="event.stopPropagation(); askTotal('${ch.id}')">${fmt1(t)}</button> p.`;
 
 /** Le titre d'une partie, changé sur place. Il prend les lignes qu'il lui faut : un nom coupé ne dit plus de quoi il s'agit. */
@@ -3732,7 +3733,7 @@ function addChapterInline() {
   saveNow();
   render();
   document.getElementById('addChapterInput').focus();
-  planGrew(`« ${trunc(title, 40)} » ajouté${next ? ` avant « ${trunc(next.title, 40)} »` : ''}.`, was, snap);
+  planGrew(`« ${trunc(title, 40)} » ajouté${state.group ? 'e' : ''}${next ? ` avant « ${trunc(next.title, 40)} »` : ''}.`, was, snap);
 }
 /** Le plan s'est allongé d'ici : on dit où, et de combien. Un total ne grossit pas sans un mot. */
 function planGrew(what, was, snap) {
@@ -3773,7 +3774,7 @@ function handlePlanPaste(e, inText) {
   render();
   const n = state.chapters.filter(c => r.fresh.includes(c.id)).length;
   const s = r.fresh.length - n;
-  const [what, many] = n ? [`${n} chapitre${n > 1 ? 's' : ''} ajouté`, n > 1] : [`${s} sous-partie${s > 1 ? 's' : ''} ajoutée`, s > 1];
+  const [what, many] = n ? [`${n} ${state.group ? `partie${n > 1 ? 's' : ''} ajoutée` : `chapitre${n > 1 ? 's' : ''} ajouté`}`, n > 1] : [`${s} sous-partie${s > 1 ? 's' : ''} ajoutée`, s > 1];
   planGrew(`${what}${many ? 's' : ''}.`, was, snap);
 }
 
@@ -4005,7 +4006,7 @@ function restorePlan(snap, msg) {
 }
 
 const planEdit = createPlanEdit({
-  chapters: () => state.chapters,
+  chapters: () => state.chapters, team: () => !!state.group,
   total: totalIn,
   uid, likely: () => likelyPages(),
   snapshot: () => snapshotState(),
@@ -4027,7 +4028,7 @@ const planEdit = createPlanEdit({
     const fc = foresee({ total, written: totals().written });
     return { dated: !!state.deadline, perDay: fc.perWritingDay || 0, perWeek: fc.perWeek || 0 };
   },
-  pace: (was, now) => shiftWords(was, now, { short: true }),
+  pace: (was, now) => shiftWords(was, now, { short: true, week: !!state.group }),
   due: id => (state.group ? '' : dueOf(id)),
   who: id => (state.group ? Groupe.sayCharge(state, id, todayKey()) : ''),
   openWho: id => openPart(id),
@@ -4286,7 +4287,7 @@ function stepChapter(chId, delta) {
   const has = l => leafPages(l) - leafFloor(l) >= 0.05;
   const from = own && has(own) ? own : leaves.filter(has).pop() || leaves.filter(l => leafPages(l) > 0).pop();
   if (from) stepPages(from.id, delta);
-  else toast('Ce chapitre n\'a pas encore de page à retirer.', '', { key: 'quick' });
+  else toast(`${state.group ? 'Cette partie' : 'Ce chapitre'} n'a pas encore de page à retirer.`, '', { key: 'quick' });
 }
 
 let _less = null;   // { id, n, at } : des « − » de suite sur une partie, et les pages qu'aucune journée n'a rendues
@@ -4776,7 +4777,7 @@ function askTotal(chId = '') {
 }
 function totalSays() {
   const says = unitSays(Number(document.getElementById('totalInput').value), document.getElementById('totalUnit').value);
-  setText('totalHint', `${says || 'À peu près suffit.'} ${_totalFor ? 'Ses sous-parties' : 'Vos chapitres'} se partagent la différence.`);
+  setText('totalHint', `${says || 'À peu près suffit.'} ${_totalFor ? 'Ses sous-parties' : state.group ? 'Les parties' : 'Vos chapitres'} se partagent la différence.`);
 }
 /** Changer d'unité convertit la longueur proposée ; un nombre qu'on vient de taper reste tel quel. */
 function convertTotal() {
@@ -4799,7 +4800,7 @@ function saveTotal() {
   const shared = aimTotal(total, ch);
   saveNow();
   render();
-  toast(ch ? `« ${trunc(ch.title, 30)} » : ${fmtInt(chapterStats(ch).tP)} pages visées, partagées entre ses sous-parties.` : `Objectif : ${fmtInt(totals().total)} pages. ${shared ? 'Ce qui reste à écrire se partage la différence' : 'Vos chapitres suivent en proportion'}.`, 'success',
+  toast(ch ? `« ${trunc(ch.title, 30)} » : ${fmtInt(chapterStats(ch).tP)} pages visées, partagées entre ses sous-parties.` : `Objectif : ${fmtInt(totals().total)} pages. ${shared ? 'Ce qui reste à écrire se partage la différence' : `${state.group ? 'Les parties' : 'Vos chapitres'} suivent en proportion`}.`, 'success',
     { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Objectif rétabli') } });
 }
 
@@ -10278,10 +10279,13 @@ function openWhatsNew() {
 function openHelp() {
   for (const id of ['helpPromo', 'helpSalon']) document.getElementById(id).classList.toggle('hidden', !promo.isAvailable());
   openModal('helpModal');
+  for (const id of ['helpTeam', 'helpTeamSee']) document.getElementById(id).classList.toggle('hidden', !teams());      // pas un mot des groupes tant que leurs règles ne sont pas posées
 }
 function helpGo(where) {
   closeModal('helpModal');
   if (where === 'reminder') { openAgenda(); agenda.openExport(); }
+  else if (where === 'group' || where === 'code') openGroup(where);
+  else if (where === 'team') openTeam();
   else if (where === 'defi') openDefi();
   else if (where === 'doc') openDocxModal();
   else if (where === 'due') openDue();

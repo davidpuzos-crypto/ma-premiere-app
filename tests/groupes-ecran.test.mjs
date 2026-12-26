@@ -736,7 +736,7 @@ const fromApp = (around, ...names) => {
   assert.deepEqual(type(26), ['26', 26, [10, 6, 4, 10], ''], 'le tableau de bord dit 26 : la fenêtre aussi, et la valider ne change rien');
   assert.deepEqual(type(20), ['26', 20, [10, 4, 3, 7], 'Objectif : 20 pages. Ce qui reste à écrire se partage la différence.']);
   assert.deepEqual(type(30), ['20', 30, [10, 6, 5, 13], 'Objectif : 30 pages. Ce qui reste à écrire se partage la différence.']);
-  assert.deepEqual(type(5), ['30', 9, [10, 1, 1, 1], 'Objectif : 9 pages. Vos chapitres suivent en proportion.'], 'moins que ce qui est écrit : le message dit où l\'on en est vraiment');
+  assert.deepEqual(type(5), ['30', 9, [10, 1, 1, 1], 'Objectif : 9 pages. Les parties suivent en proportion.'], 'moins que ce qui est écrit : le message dit où l\'on en est vraiment');
   start(); G.mark(state, 'b1', 'ok', T);
   assert.deepEqual(type(9, 'b'), ['6', 25, [10, 6, 7, 10], '« Enquête » : 9 pages visées, partagées entre ses sous-parties.'], 'un chapitre dont une sous-partie est relue, à deux pages');
   // Une sous-partie de plus prend ses pages dans son chapitre, une partie que le document n'a plus les laisse aux autres : la longueur reste la même

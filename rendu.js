@@ -45,10 +45,14 @@ export function dayPace(perDay, perWeek, days, fmt1) {
  * lieu de 1. » ; et, là où l'on vient de parler de pages (short), « Il en faut 1,2 par jour au lieu de 1. »
  * was, now : { perDay, perWeek, days } avant et maintenant, vides quand il n'y a pas de date, ou plus rien à écrire. days : les jours
  * d'écriture par semaine, s'ils ont changé entre-temps. « Une demi-page » par jour peut cacher un vrai écart : il se dit alors en
- * semaines. '' si rien ne change à l'écran.
+ * semaines. '' si rien ne change à l'écran. week : toujours en semaines, comme le tableau de bord d'un groupe (chacun y a ses jours).
  */
-export function paceShift(was, now, days, fmt1, { short = false, must = 'Il faut' } = {}) {
+export function paceShift(was, now, days, fmt1, { short = false, must = 'Il faut', week = false } = {}) {
   if (!(now.perDay > 0)) return '';
+  if (week) {
+    const [a, b] = [fmt1(was.perWeek || 0), fmt1(now.perWeek || 0)];
+    return a === b ? '' : `Il en faut ${b} par semaine${was.perWeek > 0 ? ` au lieu de ${a}` : ''}.`;
+  }
   const [n, rest] = dayPace(now.perDay, now.perWeek, now.days || days, fmt1);
   if (!(was.perDay > 0)) return `${must} ${n} ${rest}.`;
   const [n0, rest0] = dayPace(was.perDay, was.perWeek, was.days || days, fmt1);
@@ -186,7 +190,7 @@ export function createDue(ctx) {
     if (p.is === 'none' && team()) return line('Donnez une date : les pages par semaine s\'affichent ici.');
     if (p.is === 'none') return line(`Donnez une date : vos pages par jour s'affichent ici.${ctx.state().deadline ? '' : ' Sans date, vos jours s\'enregistrent quand même.'}`);
     if (p.is === 'past') return line(d.byMonth ? 'Ce mois est déjà passé : vérifiez l\'année.' : 'Cette date est déjà passée : vérifiez l\'année.');
-    if (p.is === 'empty') return line('Donnez un nombre de pages à vos chapitres : le calcul suivra.');
+    if (p.is === 'empty') return line(`Donnez un nombre de pages ${team() ? 'aux parties' : 'à vos chapitres'} : le calcul suivra.`);
     if (p.is === 'done') return line('Tout est écrit. Il ne reste plus qu\'à relire.');
     if (team()) {
       const n = need();

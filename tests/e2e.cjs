@@ -13740,6 +13740,289 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  // ── Écrire à plusieurs ─────────────────────────────────────────────────────
+  // Le groupe est dans la fausse base (config.team), et les autres y écrivent par remoteAll. Avec les vraies règles : commun.test.mjs
+  // et rules.test.mjs ; les fusions de deux appareils : groupes.test.mjs et partage.test.mjs.
+  const TEAM = { team: true };
+  const GR = 'g0travailsaisonnier0';
+  const [LEA, HUGO, INES] = ['plea0001', 'phugo0002', 'pines0003'];
+  /** Trois personnes : Léa (moi), Hugo, et Inès qui n'a pas encore de compte. main : ce qu'il y a d'autre dans mon compte. */
+  const teamStore = (uid, main = null) => {
+    const part = (title, targetPages, writtenPages, o, who) => ({ title, targetPages, writtenPages, o, up: '', ...(who ? { who: { [who]: true } } : {}) });
+    const m = { [LEA]: { n: 'Léa' }, [HUGO]: { n: 'Hugo' }, [INES]: { n: 'Inès' } };
+    return {
+      [`groups/${GR}`]: { v: 1, k: { [LEA]: 'a'.repeat(64), [HUGO]: 'b'.repeat(64) }, code: 'ABCD2345', course: '', documentTitle: 'Le travail saisonnier', workType: 'rapport', m,
+        deadline: addDays(TODAY, 35), startDate: addDays(TODAY, -10), trackedSince: addDays(TODAY, -10), days: { [addDays(TODAY, -1)]: { b: 2, c: 4 } },
+        p: { a: part('Introduction', 3, 0, 1, LEA), b: part('Contexte', 7, 2, 2, HUGO), c: part('Enquête', 14, 4, 3, LEA), d: part('Propositions', 5, 0, 4), e: part('Conclusion', 2, 0, 5) },
+        t: { x1: { n: 'Bibliographie', o: 1, who: { [HUGO]: true } }, x2: { n: 'Mise en page', o: 2 } } },
+      'invites/ABCD2345': { v: 1, g: GR, n: 'Léa', t: 'Le travail saisonnier', w: 'rapport', d: addDays(TODAY, 35), m: Object.fromEntries(Object.entries(m).map(([p, x], o) => [p, { ...x, o, ...(p === INES ? {} : { here: true }) }])), p: [], x: [] },
+      [`users/${uid}/groups/${GR}`]: { p: LEA, s: 'cle', c: 'ABCD2345', at: addDays(TODAY, -10) + 'T10:00:00.000Z' }, ...(main ? { [`users/${uid}/thesis/main`]: main } : {}),
+    };
+  };
+  const teamOf = page => stored(page, 'groups/' + GR);
+  /** Quelqu'un d'autre change le groupe : fn reçoit le document. also : ce qui s'écrit du même envoi. */
+  const elsewhere = async (page, fn, also = {}) => { const d = await teamOf(page); fn(d); await page.evaluate(x => { document.querySelectorAll('.toast').forEach(t => t.remove()); window.__fbStore.remoteAll(x); }, { ...also, ['groups/' + GR]: d }); };
+  const readBox = async (page, sel) => flatLabel(await page.innerText(sel));
+  const chargeOf = page => page.$$eval('.chapter-card .pg-who', els => els.map(e => e.innerText.replace(/\s+/g, ' ').trim()));
+  const teamReady = page => page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card');
+  const toldThat = (page, re) => until(async () => (await toasts(page)).some(t => re.test(t)), String(re));
+
+  await test('Écrire à plusieurs : trois écrans, un lien, et qui l\'ouvre entre dans le groupe (téléphone)', async () => {
+    const phone = { viewport: { width: 390, height: 844 }, touch: true, config: TEAM };
+    const { ctx, page } = await newPage(browser, { ...phone, user: { uid: 'u_eqlea', email: 'lea@example.com' } });
+    await page.addInitScript(() => { window.__sent = []; navigator.share = async x => { window.__sent.push(x.text); }; });
+    await page.goto(BASE);
+    // 1. Le travail, et avec qui
+    await page.click('.ob-work-btn:nth-child(6)');
+    assert.equal(await readBox(page, '#eqTitle'), 'Votre travail de groupe');
+    await page.click('#eqModal [type=submit]');
+    assert.equal(await readBox(page, '#eqErr'), 'Votre prénom est ce que le groupe verra.');
+    await page.fill('#eqAbout', 'Le travail saisonnier');
+    await page.fill('#eqDue', addDays(TODAY, 32));
+    await page.fill('#eqMe', 'Léa');
+    await page.fill('#eqWith', 'Hugo, Inès');
+    await page.click('#eqModal [type=submit]');
+    // 2. Un plan, même provisoire
+    assert.deepEqual([await readBox(page, '#eqTitle'), await readBox(page, '#eqTotal'), (await page.$$('.eq-row')).length], ['Votre plan, même provisoire', '22 pages en tout', 5]);
+    await page.fill('.eq-row:nth-child(2) textarea', 'Contexte');
+    await page.click('.eq-row:nth-child(2) [data-eq=more]');
+    await page.click('#eqModal [type=submit]');
+    // 3. Qui fait quoi : tout a déjà un prénom, d'un toucher on en change
+    assert.equal(await readBox(page, '#eqTitle'), 'Qui fait quoi ?');
+    assert.doesNotMatch(await readBox(page, '.eq-jobs'), /À prendre/);
+    assert.equal(Object.keys(await page.evaluate(() => window.__fbStore.all())).some(p => /^(groups|invites)\//.test(p)), false, 'rien n\'est créé avant la fin');
+    await page.click('#eqModal [type=submit]');
+    await page.waitForSelector('.eq-msg');
+    const code = (await readBox(page, '.eq-code b')).replace(' ', '');
+    const said = await readBox(page, '.eq-msg');
+    assert.match(said, /^J'ai posé le plan de notre travail « Le travail saisonnier » : 23 pages, à rendre le .+ Pour voir, sans compte : \S+\/groupe\/\?c=\S+ \(code/);
+    await page.click('[data-eq=send]');
+    assert.deepEqual((await page.evaluate(() => window.__sent)).map(flatLabel), [said]);
+    // Le groupe est dans la base, l'invitation aussi ; dans mon compte, ma place et sa clé
+    const all = await page.evaluate(() => window.__fbStore.all());
+    const id = Object.keys(all).find(p => p.startsWith('groups/')).slice(7);
+    const [g, key] = [all['groups/' + id], all[`users/u_eqlea/groups/${id}`]];
+    assert.deepEqual([Object.values(g.m).map(x => x.n), Object.keys(g.k), g.code, Object.values(g.p).map(x => [x.title, x.targetPages])], [['Léa', 'Hugo', 'Inès'], [key.p], code,
+      [['Introduction', 2], ['Contexte', 7], ['Deuxième partie', 6], ['Troisième partie', 6], ['Conclusion', 2]]]);
+    assert.ok(!JSON.stringify([g, all['invites/' + code]]).includes(key.s), 'la clé ne sort pas de mon compte');
+    await page.waitForSelector('.chapter-card');
+    assert.deepEqual([await page.inputValue('#document-title'), await readBox(page, '.tabbar [data-view="these"]'), (await page.$$('.chapter-card')).length], ['Le travail saisonnier', 'Notre travail', 5]);
+    await still(page, 'groupe-cree.png');
+
+    // Hugo ouvre le lien sans compte : le plan, son prénom, sa part. Puis il s'inscrit, et l'invitation l'attend
+    const h = await newPage(browser, { ...phone, store: await page.evaluate(() => window.__fbStore.all()) });
+    await h.page.goto(`${BASE}groupe/?c=${code}`);
+    await h.page.click('#guestGroup .pe-chip >> text=Hugo');
+    assert.match(await readBox(h.page, '#guestGroup'), /^Hugo, vos parties .+ pour le .+ Ça me va, je le dis au groupe Je préfère une autre partie/);
+    await still(h.page, 'groupe-invite.png');
+    await h.page.fill('#authEmail', 'hugo@example.com');
+    await h.page.fill('#authPassword', 'motdepasse');
+    await h.page.click('#authSubmitBtn');
+    await h.page.waitForSelector('#eqModal:not(.hidden) .pe-chip.on');
+    assert.equal(await readBox(h.page, '#eqModal .pe-chip.on'), 'Hugo');
+    await h.page.click('#eqModal [type=submit]');
+    await h.page.waitForSelector('.chapter-card');
+    assert.deepEqual([await h.page.inputValue('#document-title'), (await chargeOf(h.page))[0], (await chargeOf(h.page))[1]], ['Le travail saisonnier', 'Vous', 'Léa']);
+    assert.equal(Object.keys((await stored(h.page, 'groups/' + id)).k).length, 2);
+    // Le même lien, quand il ne mène plus nulle part
+    await h.page.evaluate(() => window.__fbAuth.signOut());
+    await h.page.goto(`${BASE}groupe/?c=ZZZZ2222`);
+    await until(async () => /^Ce lien ne marche plus\. Demandez le nouveau à la personne qui vous l'a envoyé\./.test(await readBox(h.page, '#guestGroup')), 'un ancien lien le dit');
+    assert.deepEqual([page._errors, h.page._errors], [[], []]);
+    await h.ctx.close();
+    await ctx.close();
+  });
+
+  await test('Écrire à plusieurs : les pages d\'une partie, « C\'est écrit », une tâche, et ce que les autres font pendant ce temps', async () => {
+    const uid = 'u_eqbord';
+    const { ctx, page } = await newPage(browser, { viewport: { width: 1280, height: 800 }, user: { uid, email: 'eq@example.com' }, store: teamStore(uid), config: TEAM });
+    await page.goto(BASE);
+    await teamReady(page);
+    const hero = () => readBox(page, '.hero');
+    assert.match(await hero(), / 6 pages rédigées sur 31 5 parties à écrire/);
+    assert.deepEqual([await chargeOf(page), await pjTabs(page)], [['Vous', 'Hugo', 'Vous', 'À prendre', 'À prendre'], []]);
+    // Une page sur ma partie : dans le groupe, à sa journée ; rien dans le journal de mon compte
+    await page.click('#ch-a .pg-btn.plus');
+    await flush(page);
+    let g = await teamOf(page);
+    assert.deepEqual([g.p.a.writtenPages, g.days[TODAY]], [1, { a: 1 }]);
+    const own = await docOf(page, uid);
+    assert.deepEqual([own.activity, own.chapters], [undefined, undefined]);
+    // « Je la prends »
+    await page.click('#who-d');
+    assert.match(await readBox(page, '#eqBody'), /^5 pages, à prendre Je la prends ou la confier à Hugo Inès Un prénom/);
+    await page.click('#eqModal [data-eq="mine"]');
+    await toldThat(page, /« Propositions » est à votre nom\./);
+    assert.deepEqual((await teamOf(page)).p.d.who, { [LEA]: true });
+    // « C'est écrit » : le total suit ce qui est écrit, et quelqu'un peut relire
+    await page.evaluate(() => window.openPart('c'));
+    await page.click('#eqModal [data-eq="said"]');
+    await until(async () => (await teamOf(page)).p.c.review === 'sent', 'la partie est dite écrite');
+    assert.match(await readBox(page, '#eqBody'), /^4 pages : le travail en fera 21\. Dites-le au groupe.+« Enquête », c'est écrit : 4 pages\. Il nous en reste 14\. Quelqu'un peut relire \?/);
+    await page.evaluate(() => window.closeModal('eqModal'));
+    assert.match(await hero(), / 7 pages rédigées sur 21 1 partie écrite sur 5/);
+    assert.equal((await chargeOf(page))[2], 'Vous, à relire');
+    // Une tâche se coche
+    await page.click('#teamJobs li:nth-child(2) input');
+    await until(async () => (await teamOf(page)).t.x2.ok === TODAY, 'la tâche est cochée');
+    // Hugo écrit trois pages et change son titre : l'écran suit
+    await elsewhere(page, d => { d.p.b.writtenPages = 5; d.p.b.title = 'Contexte et enjeux'; d.days[TODAY].b = 3; });
+    await until(async () => / 10 pages rédigées sur 21/.test(await hero()), 'les pages de Hugo');
+    assert.equal(await page.inputValue('#ch-b .toc-line textarea'), 'Contexte et enjeux');
+    // Il retire une partie où je viens de noter une page : on me demande
+    await elsewhere(page, d => { d.p.a.gone = { by: HUGO, d: TODAY }; });
+    await page.waitForSelector('#reviewStrip >> text=La remettre');
+    assert.equal(await readBox(page, '#reviewStrip'), 'Hugo a retiré « Introduction » du plan. Vous y aviez noté 1 page. La remettre Laisser');
+    assert.equal((await page.$$('.chapter-card')).length, 4);
+    await still(page, 'groupe-retiree.png');
+    await page.click('#reviewStrip >> text=La remettre');
+    await until(async () => !(await teamOf(page)).p.a.gone, 'elle est revenue');
+    assert.deepEqual([(await page.$$('.chapter-card')).length, (await teamOf(page)).p.a.writtenPages, await page.isVisible('#reviewStrip')], [5, 1, false]);
+    // Il prend la même partie que moi, au même moment
+    await page.click('#who-e');
+    await page.click('#eqModal [data-eq="mine"]');
+    await page.evaluate(() => window.closeModal('eqModal'));
+    await until(async () => !!(await teamOf(page)).p.e.who, 'elle est à mon nom');
+    await elsewhere(page, d => { d.p.e.who[HUGO] = true; });
+    await toldThat(page, /^Hugo a pris « Conclusion » aussi\. Vous êtes deux sur cette partie\./);
+    assert.equal((await chargeOf(page))[4], 'Vous et Hugo');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Écrire à plusieurs : la date, les réglages, le bilan et le partage valent pour tout le groupe', async () => {
+    const uid = 'u_eqreg';
+    const { ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: 'eq@example.com' }, store: teamStore(uid), config: TEAM });
+    await page.goto(BASE);
+    await teamReady(page);
+    await openDue(page);
+    assert.match(await readBox(page, '#dueModal .modal'), /^Finir à temps Une seule date, la même pour tout le groupe\..+7,6 pages par semaine, pour tout le groupe/);
+    await page.fill('#dueModal input[type=date]', addDays(TODAY, 42));
+    await page.click('#dueModal [data-du="save"]');
+    await toldThat(page, /pages par semaine pour tout le groupe\./);
+    await until(async () => (await teamOf(page)).deadline === addDays(TODAY, 42), 'la date est celle du groupe');
+    // Les réglages : ceux du travail, sans les jours ni l'objectif du jour, qui sont à chaque personne
+    await page.evaluate(() => window.openProjectModal());
+    assert.match(await readBox(page, '#projectModal .modal'), /^Réglages Ils valent pour tout le groupe\. Nous rédigeons.+ajuste toutes les parties en proportion\. Annuler Enregistrer$/);
+    await page.fill('#pmName', 'Les saisons du travail');
+    await page.selectOption('#pmWork', 'memoire');
+    await page.fill('#pmTotal', '40');
+    await page.click('#projectModal >> text=Enregistrer');
+    await toldThat(page, /C'est changé, pour tout le groupe\./);
+    await flush(page);
+    const g = await teamOf(page);
+    assert.deepEqual([g.documentTitle, g.workType, Object.values(g.p).reduce((n, x) => n + x.targetPages, 0)], ['Les saisons du travail', 'memoire', 40]);
+    assert.equal((await docOf(page, uid)).documentTitle, undefined, 'le projet de mon compte n\'a rien reçu');
+    // Le bilan : au nom du groupe, avec ou sans les prénoms ; la question reste à moi tant qu'elle n'est pas partie
+    await page.evaluate(() => window.openReport());
+    await page.waitForSelector('#bilanModal:not(.hidden)');
+    assert.match(await readBox(page, '#bilanModal .modal'), /^Notre bilan Hugo, Inès et Léa Les saisons du travail .+6 pages sur 40.+Notre question \(facultatif\) Notre plan Dire qui s'occupe de chaque partie Introduction/);
+    await page.click('#rpWho');
+    assert.match(await readBox(page, '#rpParts'), /^Introduction \(Léa\) .+ Contexte \(Hugo\) 2 pages sur /);
+    await page.fill('#rpAsk', 'Peut-on rendre en une seule partie ?');
+    await flush(page);
+    assert.equal((await stored(page, `users/${uid}/groups/${GR}`)).report.ask, 'Peut-on rendre en une seule partie ?');
+    assert.ok(!JSON.stringify(await teamOf(page)).includes('Peut-on'));
+    await page.evaluate(() => { window.closeModal('bilanModal'); window.openShareModal(); });
+    await page.waitForSelector('#shareModal:not(.hidden)');
+    assert.match(await readBox(page, '#shareModal .modal'), /^Partager notre avancée/);
+    assert.equal(await page.isVisible('#sharePromo'), false);
+    // Qui est là, et avec quoi : l'aide y mène aussi
+    await page.evaluate(() => { window.closeModal('shareModal'); window.openHelp(); });
+    await page.click('#helpTeam summary');
+    assert.match(await readBox(page, '#helpTeam'), /vous pouvez garder une copie du plan\. Voir mon groupe$/);
+    await page.click('#helpTeam >> text=Voir mon groupe');
+    await page.waitForSelector('#eqModal:not(.hidden)');
+    assert.match(await readBox(page, '#eqBody'), /^Hugo Contexte, 2 pages sur \d+ Bibliographie Inès pas encore de compte Rien à son nom pour l'instant Léa \(vous\) Introduction, \d+ pages Enquête, 4 pages sur \d+ Ajouter un prénom/);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Écrire à plusieurs : à côté d\'un projet à soi, chacun ses pages ; puis quitter en gardant une copie', async () => {
+    const uid = 'u_eqquit';
+    const mine = { ...clone(V1_DOC), version: 2, workType: 'these', trackedSince: addDays(TODAY, -30), writingDays: [0, 1, 2, 3, 4, 5, 6], activity: { [addDays(TODAY, -1)]: 1.5 } };
+    const { ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: 'eq@example.com' }, store: teamStore(uid, mine), config: TEAM });
+    await page.goto(BASE);
+    await teamReady(page);
+    await page.waitForFunction(() => document.querySelectorAll('#pjTabs .pj-tab').length === 2);
+    assert.deepEqual(await pjTabs(page), ['* Thèse sur les ponts', 'Le travail saisonnier']);
+    await page.click('.is-current .pg-btn.plus');
+    await pjOpen(page, 'Le travail saisonnier');
+    assert.match(await said(page, 'tdWork'), /Aussi aujourd'hui : 1 page dans « Thèse sur les ponts »\./);
+    await page.click('#ch-a .pg-btn.plus');
+    await page.click('#ch-a .pg-btn.plus');
+    await flush(page);
+    let d = await docOf(page, uid), g = await teamOf(page);
+    assert.deepEqual([d.activity[TODAY], written(d), g.p.a.writtenPages, g.days[TODAY]], [1, 39, 2, { a: 2 }]);
+    await openAgenda(page);
+    assert.match(flatLabel(await page.getAttribute(cell(TODAY), 'aria-label')), /\+2 p\. écrites, 1 p\. dans Thèse sur les ponts/);
+    await backHome(page);
+    // Quitter : le prénom s'efface, les pages restent au groupe, et la copie n'est qu'à moi
+    await pjWindow(page);
+    await page.click(`#pjModal [data-pj="remove"][data-v="${GR}"]`);
+    await page.waitForSelector('#eqModal:not(.hidden)');
+    assert.equal(await readBox(page, '#eqBody'), 'Vos parties redeviennent à prendre et votre prénom s\'efface. Les pages déjà comptées restent au groupe. Garder une copie du plan dans mes projets Rester Quitter');
+    await page.click('#eqModal [data-eq="go"]');
+    await toldThat(page, /Vous avez quitté « Le travail saisonnier »\. Une copie du plan est dans vos projets\./);
+    await flush(page);
+    d = await docOf(page, uid); g = await teamOf(page);
+    const copy = d.projects[d.proj];
+    assert.deepEqual([g.m[LEA], g.k[LEA], g.p.a.who, g.p.a.writtenPages, await stored(page, `users/${uid}/groups/${GR}`)], [undefined, undefined, {}, 2, undefined]);
+    assert.deepEqual([copy.documentTitle, copy.chapters.map(c => c.writtenPages), copy.activity], ['Le travail saisonnier', [2, 2, 4, 0, 0], { [addDays(TODAY, -1)]: 4, [TODAY]: 2 }]);
+    assert.ok(!/Hugo|Inès/.test(JSON.stringify(d)), 'aucun prénom des autres dans mon compte');
+    // Et la thèse n'a pas bougé
+    await page.evaluate(() => window.closeModal('pjModal'));
+    await pjOpen(page, 'Thèse sur les ponts');
+    assert.match(await todayVal(page), /^1 page sur /);
+    assert.deepEqual([written(d), d.activity[TODAY], d.documentTitle], [39, 1, 'Thèse sur les ponts']);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Écrire à plusieurs : le groupe ne répond pas, une version plus récente, une place libérée : rien ne se perd, et on le dit', async () => {
+    const uid = 'u_eqmuet';
+    const { ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: 'eq@example.com' }, store: teamStore(uid), config: { ...TEAM, cacheFirst: true } });
+    await page.addInitScript(() => { if (sessionStorage.getItem('muet')) window.__fbConfig.mute = true; });
+    const pages = async () => [await page.inputValue('#win-a'), (await teamOf(page)).p.a.writtenPages];
+    await page.goto(BASE);
+    await teamReady(page);
+    await page.evaluate(() => sessionStorage.setItem('muet', '1'));
+    await page.reload();
+    await teamReady(page);
+    await page.click('#ch-a .pg-btn.plus');
+    await flush(page);
+    assert.deepEqual(await pages(), ['1', 0], 'notée ici, pas encore partie');
+    await page.reload();
+    await teamReady(page);
+    assert.deepEqual(await pages(), ['1', 0], 'page rouverte : elle est toujours là');
+    await page.waitForSelector('#reviewStrip >> text=Réessayer', { timeout: 14000 });
+    assert.match(await readBox(page, '#reviewStrip'), /^Le groupe ne répond pas pour le moment\. Voici votre dernière copie, .+ Réessayer$/);
+    await still(page, 'groupe-muet.png');
+    await page.evaluate(() => { window.__fbConfig.mute = false; sessionStorage.removeItem('muet'); });
+    await page.click('#reviewStrip >> text=Réessayer');
+    await until(async () => (await pages()).join() === '1,1', 'elle part dès qu\'il répond');
+    assert.deepEqual([(await teamOf(page)).days[TODAY], await page.isVisible('#reviewStrip')], [{ a: 1 }, false]);
+    // Quelqu'un a une version plus récente du Journal : on n'écrit pas par-dessus
+    await elsewhere(page, d => { d.v = 2; });
+    await page.waitForSelector('#reviewStrip >> text=Recharger');
+    await page.click('#ch-a .pg-btn.plus');
+    await toldThat(page, /version plus récente du Journal\. Rechargez la page : ce que vous venez de noter partira juste après\./);
+    assert.deepEqual(await pages(), ['2', 1]);
+    // Ma place est libérée par quelqu'un d'autre : la copie est à garder, ou non
+    await elsewhere(page, d => { d.v = 1; delete d.k[LEA]; delete d.m[LEA]; }, { [`groups/${GR}/out/${LEA}`]: { at: TODAY + 'T10:00:00.000Z' } });
+    await page.waitForSelector('#eqModal:not(.hidden)');
+    assert.equal(`${await readBox(page, '#eqTitle')}. ${await readBox(page, '#eqBody')}`,
+      'Votre place a été libérée. Vous n\'êtes plus dans « Le travail saisonnier ». Pour y revenir, rouvrez le lien du groupe. Votre dernière copie est encore là. Ne pas la garder La garder dans mes projets');
+    await page.click('#eqModal >> text=La garder dans mes projets');
+    await flush(page);
+    const d = await docOf(page, uid);
+    const [copy] = Object.values(d.projects);
+    assert.deepEqual([copy.documentTitle, copy.chapters.map(c => c.writtenPages)], ['Le travail saisonnier', [2, 2, 4, 0, 0]], 'avec la page qui n\'était pas partie');
+    assert.deepEqual([await pjTabs(page), await page.inputValue('#document-title'), await page.inputValue('#win-a')], [[], 'Le travail saisonnier', '2']);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Téléphone : aucun écran ne déborde (tableau de bord, éditeur, fil, membres), de 320 à 414 pixels', async () => {
     const { store } = feedStore();
     const doc = clone(V1_DOC);
@@ -13940,6 +14223,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await help();
     assert.equal(await page.isVisible('#helpModal .help-q p'), false, 'les réponses sont repliées');
     assert.equal(await page.getAttribute('#helpModal .help-end a', 'href'), 'https://www.instagram.com/journal.dune.pdh.entrepreneuse/');
+    assert.equal(await page.isVisible('#helpTeam'), false, 'pas un mot des groupes tant que leurs règles ne sont pas posées');
     await page.screenshot({ path: path.join(SHOTS, 'aide.png') });
     const ask = async (question, button) => {
       await page.click(`#helpModal summary:has-text("${question}")`);

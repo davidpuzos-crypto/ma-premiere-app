@@ -1059,7 +1059,8 @@ export function createAgenda(ctx) {
     $('calStep').classList.toggle('hidden', !step);
 
     // Avant de choisir : ce que chacun fait. Un lien vers Google ne peut pas fixer le rappel, c'est l'agenda qui décide
-    $('calHint').textContent = typo(!file || step ? '' : !first ? 'Les échéances des chapitres sont dans le fichier, à ouvrir ou à importer d\'un coup.'
+    const inFile = `Les ${s.group ? 'dates de vos parties' : 'échéances des chapitres'} sont dans le fichier, à ouvrir ou à importer d'un coup.`;
+    $('calHint').textContent = typo(!file || step ? '' : !first ? inFile
       : `Google Agenda ouvre un événement déjà rempli, et vous prévient comme pour vos autres événements. Le fichier contient tout, ${ALARM_TEXT[o.alarm] || 'avec un rappel'}.`);
     $('calHint').classList.toggle('hidden', !$('calHint').textContent);
     const google = opened.size > 0 || (w && w.v === 'google');
@@ -1067,7 +1068,7 @@ export function createAgenda(ctx) {
     $('calGoogleList').innerHTML = all.slice(0, 30).map(([e, label, id]) => (kept(e) ? `<li><span>${icon('check', 'ic-sm')}${esc(label)}</span></li>`
       : `<li><span>${esc(label)}</span><a class="btn btn-neutral btn-sm" ${id ? `id="${id}"` : ''} data-name="${esc(label)}" data-mark="${markOf(e)}" href="${esc(url(e))}" target="_blank" rel="noopener noreferrer">${opened.has(label) ? 'Rouvrir' : 'Ouvrir'}</a></li>`)).join('')
       + (ev.sessions.some(e => e.exdates.length) ? '<li class="cal-gnote"><span>Google garde les séances pendant vos pauses ; le fichier, lui, les saute.</span></li>' : '')
-      + (ev.chapters.length ? `<li class="cal-gnote"><span>Les échéances des chapitres sont dans le fichier, à ouvrir ou à importer d'un coup.</span></li>` : '');
+      + (ev.chapters.length ? `<li class="cal-gnote"><span>${inFile}</span></li>` : '');
   }
 
   /* ---------- Les événements, décrits une fois pour le fichier comme pour les liens Google ---------- */
