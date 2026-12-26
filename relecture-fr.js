@@ -107,7 +107,7 @@ export const RULES = [
     why: 'Ce début irait à n\'importe quel sujet.',
     tip: 'Commencez par le vôtre : un fait, une date, un cas.',
     alone: list`
-      dans un monde (?:où|en|de plus en plus|toujours)`,
+      dans un monde (?:en (?:constante|perpétuelle|pleine) (?:évolution|mutation|transformation)|où|en|de plus en plus|toujours)`,
     along: list`
       dans une société (?:où|en|de plus en plus)
       à l'ère (?:de|du|des|d')

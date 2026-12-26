@@ -13,6 +13,7 @@
      citer.js      la fenêtre « Citer une source », chargée quand on l'ouvre
      paste.js      ce qui est collé depuis un autre logiciel
      passages.js   ce que devient un texte quand le plan change
+     relire.js     la barre « Relecture » (relecture.js, relecture-fr.js, emprunts.js), chargée quand on s'en sert
 
    Le suivi : quand la personne l'a choisi, les pages du plan et le journal du jour viennent de ce qui est
    écrit ici. Le repère est le texte tel qu'il était à la première ouverture du jour : ce qui s'y ajoute est
@@ -530,6 +531,7 @@ export function createWriter(host) {
         },
       }),
       tableEditing(),             // en dernier : il répond largement aux flèches et à la souris dans un tableau
+      ...(reader ? [reader.plugin] : []),         // … avant ce que la relecture souligne, qui ne répond à rien
     ];
   }
 
@@ -1044,6 +1046,32 @@ export function createWriter(host) {
       toast('Cette fenêtre n\'a pas pu s\'ouvrir. Vérifiez votre connexion, puis réessayez.', 'warn');
     });
   }
+  /* ---------- relecture ---------- */
+  let reader = null;          // la barre « Relecture » (relire.js), une fois arrivée : plugins() montre ce qu'elle souligne
+  let reading = null;         // … dès qu'on l'a demandée (une promesse)
+  function loadReader() {
+    if (!reading) {
+      reading = import('./relire.js').then(m => {
+        reader = m.createReader({
+          uid: host.uid, $, esc, icon, toast, act: (...a) => act(...a), view: () => view, locked: () => !!locked, kind: () => host.kind(),
+          here: () => (cur && view && place === 'text' ? { id: cur.id, title: cur.title } : null),
+          others: async () => { const all = await texts.all(); return host.chapters().filter(c => c.id !== cur.id && filled(all.get(c.id))).map(c => ({ title: c.title, doc: toNode(P.withPlanTitles(all.get(c.id).doc, subsOf(c))) })); },
+          frame, slideBy, hand, putCursor, ready,
+        });
+        view.updateState(view.state.reconfigure({ plugins: [...view.state.plugins, reader.plugin] }));
+        return reader;
+      });
+      reading.catch(() => { reading = null; });
+    }
+    return reading;
+  }
+  /** « Signaler pendant que j'écris » est coché sur cet appareil : elle arrive avec le texte. */
+  function heedReader() {
+    let on = false;
+    try { on = localStorage.getItem(`jdb_read_live_${host.uid}`) === '1'; } catch { /* stockage bloqué */ }
+    if (on && !reader) loadReader().catch(e => console.warn('Relecture :', e));
+  }
+
   /** Ce texte part sur l'appareil et dans le compte, et ses pages suivent au plan. */
   async function keepCites() {
     if (!cur || locked) return;
@@ -1541,6 +1569,7 @@ export function createWriter(host) {
     setSaved(rec ? (conf().store === 'account' ? 'Enregistré' : 'Enregistré sur cet appareil') : '');
     $('wrSavedAt').textContent = rec ? ` ${dayText(rec.at)}` : '';
     if (findOpen) applyFind();
+    heedReader();
   }
 
   /** Le dernier texte ouvert sur cet appareil. */
@@ -2193,6 +2222,7 @@ export function createWriter(host) {
     if (where !== 'lib') return;
     document.body.classList.remove('wr-focus');
     if (findOpen) act('find', false, true);
+    if (reader) reader.close(true);
     window.scrollTo(0, 0);
   }
 
@@ -3145,10 +3175,16 @@ export function createWriter(host) {
     },
     find: (on, quiet) => {
       findOpen = on !== false;
+      if (findOpen && reader) reader.close(true);
       $('wrFind').classList.toggle('hidden', !findOpen);
       $('wr').classList.toggle('finding', findOpen);
       if (findOpen) { const sel = view.state.doc.textBetween(view.state.selection.from, view.state.selection.to, ' '); if (sel && sel.length < 80) $('wrFindQ').value = sel; applyFind(); $('wrFindQ').focus(); $('wrFindQ').select(); }
       else { $('wrFindQ').value = ''; applyFind(); leaveFind(quiet); }
+    },
+    relire: what => {                                              // what : 'style', depuis le nombre affiché pendant que l'on écrit
+      if (findOpen) act('find', false, true);
+      if (looking()) flip(true);
+      return loadReader().then(r => r.open(what)).catch(e => { console.warn('Relecture :', e); toast('La relecture n\'a pas pu s\'ouvrir. Vérifiez votre connexion, puis réessayez.', 'warn'); });
     },
     findNext: () => { findNext(view.state, view.dispatch); },
     findPrev: () => { findPrev(view.state, view.dispatch); },
@@ -3422,6 +3458,7 @@ export function createWriter(host) {
     unlockChapter();
     ac.abort();
     if (ro) { ro.disconnect(); ro = null; }
+    if (reader) reader.destroy();
     cur = null;
     if (view) { view.destroy(); view = null; }
     images.forget();

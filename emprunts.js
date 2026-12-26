@@ -14,14 +14,15 @@
    Ce n'est pas l'analyse d'une université : les livres récents, le reste du Web et les travaux d'étudiants jamais publiés
    n'y sont pas. Ne rien trouver ne prouve donc rien, et aucun pourcentage n'est donné.
 ============================================================ */
-import { countOf, low, plain, quotesIn, sentencesOf } from './relecture.js';
+import { countOf, low, plain, quotesIn, sentencesOf, study } from './relecture.js';
 import { sentencePrint } from './prints.js';
 
 const HOLE = '\ufffc';
 export const RUN = 9;             // une suite de neuf mots en commun n'arrive presque jamais par hasard
 const QUOTED = 8;                 // une citation plus courte est souvent une expression
 
-const quoted = title => `« ${title} »`;
+const LONG = 90;                  // un titre de thèse fait parfois quatre lignes : son début suffit à le reconnaître
+const quoted = title => `« ${title.length > LONG ? `${title.slice(0, LONG).replace(/\s+\S*$/, '')}…` : title} »`;
 
 /* ------------------------------------------------------------
    LES CITATIONS SANS SOURCE
@@ -74,8 +75,6 @@ export function citedIn(blocks) {
 }
 
 const printOf = s => sentencePrint(s.split(HOLE).join(''));
-/** La fin de la phrase où se trouve la place b, avant son point : là où se met une source. */
-const endOf = (text, b) => { const line = sentencesOf(plain(text)).find(l => l[1] >= b); return Math.max(b, line ? line[0] + text.slice(...line).replace(/[.!?…\s\ufffc]+$/, '').length : b); };
 
 /** Les citations d'au moins huit mots que ne suit aucune source. put : où l'ajouter, juste après les guillemets. */
 export function unsourced(blocks, { kept = new Set(), cited = citedIn(blocks) } = {}) {
@@ -143,12 +142,14 @@ export function wordsOf(text) {
   return out;
 }
 
+/** « débi- teurs » : un mot qu'un PDF coupait en fin de ligne, remis en un morceau. */
+const whole = s => s.replace(/(\p{Ll})[-\u2010\u00AD]\s+(?=\p{Ll})/gu, '$1');
 const keyAt = (ids, i) => { let h = 17; for (let k = i; k < i + RUN; k++) h = (Math.imul(h, 1000003) ^ ids[k]) | 0; return h; };
 /** Un document prêt à être comparé : ses mots, et où commence chaque suite de neuf. Il ne quitte pas l'appareil et n'est pas gardé. */
 export function bookOf(title, texts) {
   const known = new Map();
   const ids = [];
-  for (const t of texts) for (const { w } of wordsOf(t)) { if (!known.has(w)) known.set(w, known.size); ids.push(known.get(w)); }
+  for (const t of texts) for (const { w } of wordsOf(whole(t))) { if (!known.has(w)) known.set(w, known.size); ids.push(known.get(w)); }
   const at = new Map();
   for (let i = 0; i + RUN <= ids.length; i++) { const k = keyAt(ids, i); if (at.has(k)) at.get(k).push(i); else at.set(k, [i]); }
   return { title, words: ids.length, known, ids, at };
@@ -182,9 +183,9 @@ export function shared(blocks, book, { kept = new Set(), cited = citedIn(blocks)
     }
   });
   return out.map(({ i, a, b, n, inside }) => ({
-    kind: inside ? 'quote' : 'file', from: [i, a], to: [i, b], marks: [[i, a, b]], put: inside ? [inside.to, inside.long ? blocks[inside.to].text.trimEnd().length : inside.b] : [i, b],
+    kind: inside ? 'quote' : 'file', from: [i, a], to: [i, b], marks: [[i, a, b]], put: inside ? [inside.to, inside.long ? blocks[inside.to].text.trimEnd().length : inside.b] : null,
     title: inside ? 'Citation sans source' : 'Passage repris', why: `Ces ${n} mots se trouvent aussi dans ${quoted(book.title)}.`,
-    tip: inside ? 'Ajoutez la source juste après.' : 'Mettez-les entre guillemets, ou redites-le avec vos mots.', keep: [printOf(blocks[i].text.slice(a, b))], mute: [],
+    tip: inside ? 'Ajoutez la source juste après.' : 'Mettez-les entre guillemets, ou dites-le autrement.', keep: [printOf(blocks[i].text.slice(a, b))], mute: [],
   })).filter(r => !kept.has(r.keep[0]));
 }
 
@@ -210,9 +211,9 @@ function besides(ws, k) {
 }
 
 /**
- * Les extraits à chercher : [{ i, a, b, text, next }]. Un pour cent mots environ, neuf mots de suite dans une même phrase, sans
- * chiffre, ni nom propre, ni ponctuation, les plus rares du texte ; jamais dans une citation dont la source est donnée.
- * next : les mots qui le suivent (ou qui le précèdent), envoyés seulement s'il est retrouvé, pour en être sûr.
+ * Les extraits à chercher : [{ i, a, b, text, next, ahead }]. Un pour cent mots environ, neuf mots de suite dans une même phrase,
+ * sans chiffre, ni nom propre, ni ponctuation, ni formule toute faite, les plus rares du texte ; jamais dans une citation dont la
+ * source est donnée. next : les mots qui le suivent (ahead : qui le précèdent), envoyés seulement s'il est retrouvé, pour en être sûr.
  */
 export function extracts(blocks, { most = MOST } = {}) {
   const often = new Map();
@@ -224,16 +225,17 @@ export function extracts(blocks, { most = MOST } = {}) {
     if (kind !== 'p') return;
     const ws = [...text.matchAll(/[^\s\ufffc]+/g)].map(m => ({ w: m[0], a: m.index, b: m.index + m[0].length }));
     const fine = ws.map(({ w }) => PLAIN_WORD.test(w));
+    const stock = study(text).flatMap(line => line.hits);
     for (let k = 0; k + RUN <= ws.length; k++) {
       let ok = true;
-      for (let j = k; ok && j < k + RUN; j++) ok = fine[j] && (j === k || text.slice(ws[j - 1].b, ws[j].a).length === 1);
+      for (let j = k; ok && j < k + RUN; j++) ok = fine[j] && (j === k || text.slice(ws[j - 1].b, ws[j].a) === ' ');
       if (!ok) continue;
       const [a, b] = [ws[k].a, ws[k + RUN - 1].b];
       const own = ws.slice(k, k + RUN).map(x => x.w);
       const more = besides(ws, k);
-      if (!more || COMMON.test(own.join(' ')) || cited.some(q => q.i === i && q.a < b && q.b > a)) continue;
+      if (!more || COMMON.test(own.join(' ')) || [...stock, ...cited.filter(q => q.i === i)].some(x => x.a < b && x.b > a)) continue;
       const rare = own.reduce((sum, w) => sum + (EMPTY.has(w) ? 0 : Math.min(w.length, 12) / 8 / Math.sqrt(often.get(w) || 1)), 0);
-      all.push({ at: words + k, rare, i, a, b, text: own.join(' '), next: sendable(text.slice(more[0].a, more[more.length - 1].b)) });
+      all.push({ at: words + k, rare, i, a, b, text: own.join(' '), next: sendable(text.slice(more[0].a, more[more.length - 1].b)), ahead: more[0].a < a });
     }
     words += ws.length;
   });
@@ -243,7 +245,7 @@ export function extracts(blocks, { most = MOST } = {}) {
     const here = all.filter(x => x.at >= k * words / n && x.at < (k + 1) * words / n && !out.some(y => y.text === x.text || (y.i === x.i && y.b > x.a && y.a < x.b)));
     if (here.length) out.push(here.reduce((best, x) => (x.rare > best.rare ? x : best)));
   }
-  return out.map(({ i, a, b, text, next }) => ({ i, a, b, text, next }));
+  return out.map(({ i, a, b, text, next, ahead }) => ({ i, a, b, text, next, ahead }));
 }
 
 /* ------------------------------------------------------------
@@ -376,20 +378,31 @@ export async function search(list, net, step = () => {}) {
   return out;
 }
 
-/** Les passages retrouvés, en remarques : des extraits qui se suivent et viennent du même document n'en font qu'une. */
-export function published(blocks, list, found, { kept = new Set() } = {}) {
+/**
+ * Les passages retrouvés, en remarques. Le texte a pu changer depuis la recherche : on y cherche de nouveau chaque extrait, et celui
+ * qui n'y est plus, ou qui a maintenant ses guillemets et sa source, n'est plus signalé. Des extraits qui se suivent et viennent du
+ * même document n'en font qu'une.
+ */
+export function published(blocks, list, found, { kept = new Set(), cited = citedIn(blocks) } = {}) {
   const out = [];
   let run = null;
-  for (const f of found) {
-    const { i, a, b } = list[f.k];
-    const print = printOf(blocks[i].text.slice(a, b));
-    if (kept.has(print)) continue;
-    if (run && run.url === f.url && run.k === f.k - 1) { Object.assign(run, { to: [i, b], put: [i, endOf(blocks[i].text, b)], k: f.k }); run.marks.push([i, a, b]); run.keep.push(print); continue; }
-    const by = [f.by, f.year || ''].filter(Boolean).join(', ');
+  for (const { k, service, title, by, year, url } of found) {
+    const { text } = list[k];
+    const here = blocks[list[k].i];
+    const i = here && here.kind === 'p' && here.text.includes(text) ? list[k].i : blocks.findIndex(x => x.kind === 'p' && x.text.includes(text));
+    const print = printOf(text);
+    if (i < 0 || kept.has(print)) continue;
+    const a = blocks[i].text.indexOf(text);
+    const b = a + text.length;
+    const inside = cited.find(q => q.i === i && q.a <= a && q.b >= b);
+    if (inside && inside.sourced) continue;
+    if (run && run.url === url && run.k === k - 1 && run.to[0] <= i && !run.put && !inside) { run.to = [i, b]; run.k = k; run.marks.push([i, a, b]); run.keep.push(print); continue; }
+    const who = [by, year || ''].filter(Boolean).join(', ');
     out.push(run = {
-      kind: 'web', from: [i, a], to: [i, b], marks: [[i, a, b]], put: [i, endOf(blocks[i].text, b)], keep: [print], mute: [], url: f.url, k: f.k,
-      title: 'Passage déjà publié', why: `Retrouvé dans ${quoted(f.title)}${by ? `, ${by}` : ''} (${f.service}).`, tip: 'Si vous l\'avez repris, donnez sa source.',
+      kind: 'web', from: [i, a], to: [i, b], marks: [[i, a, b]], put: inside ? [i, inside.b] : null, keep: [print], mute: [], url, k,
+      title: 'Passage déjà publié', why: `Retrouvé dans ${quoted(title)}${who ? `, ${who}` : ''} (${service}).`,
+      tip: inside ? 'Ajoutez la source juste après.' : 'Si vous l\'avez repris, mettez-le entre guillemets avec sa source.',
     });
   }
-  return out;
+  return out.sort((x, y) => x.from[0] - y.from[0] || x.from[1] - y.from[1]);
 }

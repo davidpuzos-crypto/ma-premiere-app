@@ -296,10 +296,11 @@ export function remarksOf(blocks, { kept = new Set(), muted = new Set(), tale = 
     const full = p.words >= SHORTEST ? motifs.filter(counts).filter(([rule]) => rule.id !== 'reste-de-chatbot') : [];
     if (full.length > 1) {
       const names = full.map(([rule, found]) => [rule.few, Math.min(...found.map(f => f.i * 1e6 + f.hit.a))]).sort((x, y) => x[1] - y[1]).map(([few]) => few);
-      push(p.from, p.to, full.flatMap(([, found]) => found), {
+      // Avec elles, ce qui se serait signalé seul : une fois ce passage gardé ou écarté, on n'y revient pas
+      push(p.from, p.to, motifs.flatMap(m => (full.includes(m) ? m[1] : m[0].id === 'reste-de-chatbot' ? [] : m[1].filter(f => f.hit.alone))), {
         title: capital(listed(names.length > 3 ? [...names.slice(0, 2), 'd\'autres formules'] : names)),
         why: names.length > 2 ? 'Ce passage est très passe-partout.' : 'Des formules que l\'on trouve partout, l\'une près de l\'autre.',
-        tip: names.length > 2 ? 'Remplacez-les par des faits, des noms, des exemples à vous.' : 'Remplacez-en une par un fait, un nom ou un exemple à vous.',
+        tip: names.length > 2 ? 'Remplacez ces formules par des faits, des noms, des exemples à vous.' : 'Remplacez-en une par un fait, un nom ou un exemple à vous.',
       });
     }
     // Seules : ce qui reste d'un copier-coller, toujours ; une formule rare, quand le passage n'a rien d'autre

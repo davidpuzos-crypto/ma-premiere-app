@@ -296,6 +296,13 @@ const LONG = 'Les marchands de grains ouvraient leurs boutiques avant le lever d
   assert.equal(E.published(blocks, list, yes.found, { kept: new Set(said[0].keep) }).length, 1);
   const twin = E.published(blocks, list, [0, 1].map(k => ({ ...yes.found[0], k })));
   assert.deepEqual([twin.length, twin[0].marks.length], [1, 2], 'deux extraits du même document qui se suivent : un seul passage');
+  // Le texte a changé depuis la recherche : l'extrait se retrouve à sa nouvelle place ; récrit, ou cité avec sa source, il n'est plus signalé
+  const [{ text: nine }] = list;
+  const again = (...kids) => { const d = doc(...kids); const b = R.blocksOf(d); return E.published(b, list, [yes.found[0]]).map(r => [r.from, r.put, ...marked(d, b, r)]); };
+  assert.deepEqual(again(p('Une phrase de plus.'), p(`Avant, ${nine}, après.`)), [[[1, 7], null, nine]]);
+  assert.deepEqual(again(p('Tout a été récrit.')), []);
+  assert.deepEqual(again(p(`Elle écrit : « ${nine} » (Vasseur, 2011).`)), []);
+  assert.deepEqual(again(p(`Elle écrit : « ${nine} ».`)), [[[0, 15], [0, 17 + nine.length], nine]]);
 
   // Les mots qui suivent n'y sont pas : une rencontre, pas une reprise
   assert.deepEqual((await E.search(list, net({ hal: [list[0]], wiki: [list[1]], sure: false }))).found, []);
