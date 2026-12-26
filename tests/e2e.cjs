@@ -14023,6 +14023,41 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('Écrire à plusieurs : la longueur que l\'on tape est celle que l\'écran montre, même quand une partie est écrite (téléphone)', async () => {
+    const uid = 'u_eqlong', store = teamStore(uid);
+    Object.assign(store[`groups/${GR}`].p.c, { review: 'sent', reviewDate: TODAY, reviewBy: LEA });      // « Enquête » : quatre pages écrites, quatorze prévues
+    const { ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: 'eq@example.com' }, store, config: TEAM });
+    await page.goto(BASE);
+    await teamReady(page);
+    const total = () => readBox(page, '#sTotal');
+    const goals = async () => { await flush(page); return Object.fromEntries(Object.values((await teamOf(page)).p).map(x => [x.title, x.targetPages])); };
+    const length = async n => { await page.tap('#sTotal'); const was = await page.inputValue('#totalInput'); await page.fill('#totalInput', n); await page.tap('#totalModal >> text=Enregistrer'); return was; };
+    assert.deepEqual([await total(), await length('25')], ['21', '21'], 'la fenêtre propose ce que dit le tableau de bord');
+    await toldThat(page, /^Objectif : 25 pages\. Ce qui reste à écrire se partage la différence\./);
+    assert.deepEqual([(await goals()).Enquête, await total()], [14, '25'], 'ce qu\'on prévoyait pour la partie écrite ne bouge pas');
+    // Une partie de plus, et « Garder 25 pages »
+    await page.tap('#planEditBtn');
+    await page.waitForSelector('#planModal:not(.hidden)');
+    await page.tap('#planModal [data-pe="add"]');
+    await page.fill('#peNew', 'Limites');
+    await page.fill('#peNewN', '5');
+    await page.tap('#peForm button[type="submit"]');
+    assert.deepEqual([await readBox(page, '#peSum'), await readBox(page, '#peKeep')], ['30 pages, 5 de plus', 'Garder 25 pages']);
+    await page.tap('#planModal [data-pe="hold"]');
+    assert.equal(await readBox(page, '#peSum'), '25 pages prévues en tout');
+    await page.tap('#peDone');
+    const { Enquête, Limites } = await goals();
+    assert.deepEqual([Enquête, Limites, await total()], [14, 5, '25']);
+    // Tout est écrit : la longueur est celle des pages, et on le dit
+    await elsewhere(page, d => { for (const x of Object.values(d.p)) Object.assign(x, { review: 'ok', reviewDate: TODAY, reviewBy: HUGO }); });
+    await until(async () => await total() === '6', 'les parties de Hugo et les miennes');
+    assert.equal(await length('40'), '6');
+    await toldThat(page, /^Tout est écrit : la longueur est celle de ces pages\.$/);
+    assert.equal(await total(), '6');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Téléphone : aucun écran ne déborde (tableau de bord, éditeur, fil, membres), de 320 à 414 pixels', async () => {
     const { store } = feedStore();
     const doc = clone(V1_DOC);
