@@ -2036,6 +2036,13 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
 .pr-table td { padding-left: 14pt; white-space: nowrap; }
 .pr-table tr, .pr-notes li { break-inside: avoid; }
 .pr-notes { margin-left: 14pt; }
+/* « Comment ce texte s'est écrit » : la courbe des mots, puis une ligne par version */
+.pr-curve { display: block; width: 100%; margin: 10pt 0 8pt; }
+.pr-curve text { font-size: 12px; fill: #111; }
+.pr-table thead :is(th, td) { border-top: 0; padding-bottom: 2pt; font-size: 8.5pt; color: #666; }
+.pr-trace .is-same :is(th, td) { border-top-color: transparent; }
+.pr-trace tbody th { white-space: nowrap; }
+.pr-trace .pr-note { width: 34%; white-space: normal; }
 .pr-foot { margin-top: 18pt; font-size: 8.5pt; color: #666; }
 /* Resserrée, le temps de tenir sur une feuille : fitSheet (app.js) la mesure hors de l'écran, à la largeur du papier */
 #printReport.sizing { display: block; position: absolute; top: 0; left: -300mm; width: 178mm; visibility: hidden; }

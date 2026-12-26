@@ -14,6 +14,7 @@
      paste.js      ce qui est collé depuis un autre logiciel
      passages.js   ce que devient un texte quand le plan change
      relire.js     la barre « Relecture » (relecture.js, relecture-fr.js, emprunts.js), chargée quand on s'en sert
+     trace.js      la feuille « Comment ce texte s'est écrit », chargée quand on la demande
 
    Le suivi : quand la personne l'a choisi, les pages du plan et le journal du jour viennent de ce qui est
    écrit ici. Le repère est le texte tel qu'il était à la première ouverture du jour : ce qui s'y ajoute est
@@ -2871,7 +2872,8 @@ export function createWriter(host) {
     };
     $('wrVerFor').textContent = ch.title;
     $('wrVerList').innerHTML = `${filled(rec) ? `<p class="wr-ver-now"><strong>Texte actuel</strong> : ${plural(rec.w, 'mot')}, enregistré ${dayText(rec.at)}.</p>` : wipedOf(rec) ? `<p class="wr-ver-now"><strong>Texte actuel</strong> : vide. ${crew ? 'Il a été vidé' : 'Vous avez tout effacé'} ${dayText(rec.at)}.</p>` : ''}
-      ${list.length ? list.map(row).join('') : '<p class="form-hint">Rien ici pour l\'instant. Chaque fois que vous touchez « Enregistrer », le texte du moment est gardé dans cette liste. Le Journal en garde aussi un toutes les dix minutes d\'écriture.</p>'}`;
+      ${list.length ? list.map(row).join('') : '<p class="form-hint">Rien ici pour l\'instant. Chaque fois que vous touchez « Enregistrer », le texte du moment est gardé dans cette liste. Le Journal en garde aussi un toutes les dix minutes d\'écriture.</p>'}
+      ${list.length > 1 ? `<p class="wr-ver-ask">On vous demande si ce texte est de vous&nbsp;? <button type="button" class="link-btn" onclick="writeDo('verSheet')">Montrer comment il s'est écrit</button></p>` : ''}`;
     $('wrVerView').classList.add('hidden');
     $('wrVerAll').classList.remove('hidden');
     openModal('wrVerModal');
@@ -3614,6 +3616,15 @@ export function createWriter(host) {
           : `Version restaurée. « ${short(titleOf(one))} » ${goal(one) === one ? 'garde son propre texte' : `reste dans « ${short(titleOf(goal(one)))} »`}, comme dans ${our} plan.`, 'success', { duration: 7000 });
     },
     verExport: async () => { if (ver.doc) { const { title } = chapterOf(ver.ch); await saveFile('docx', await withImages({ title: '', author: host.author(), chapters: [{ title, doc: ver.doc }] }), title); } },
+    /** « Comment ce texte s'est écrit » : ses versions, sur une feuille à imprimer ou à garder en PDF. */
+    verSheet: async () => {
+      const { ch } = ver, { title } = chapterOf(ch);
+      const [{ rowsOf, sheetOf }, list, rec] = await Promise.all([import('./trace.js'), texts.versions(ch), texts.load(ch)]);
+      const said = v => [crew && v.u ? crew.name(v.u) : '', v.n || (/^(cut|restore|import|plan|replace)$/.test(v.k) ? KIND_LABEL[v.k] : '')].filter(Boolean).join(', ');
+      const rows = rowsOf(list, filled(rec) ? { t: rec.at, w: rec.w } : null, said);
+      const work = host.bookTitle();
+      host.sheet(sheetOf({ title, work, name: host.author(), rows, kept: list.length, days: host.daysOn(ch), team: !!crew, today: Date.now() }, esc), `Comment s'est écrit « ${title} »`);
+    },
     verName: async () => {
       const { ch, id } = ver;
       const name = id ? await ask({ title: 'Nommer cette version', hint: 'Par exemple « Avant relecture » ou « Version envoyée ».' }) : null;

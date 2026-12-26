@@ -78,6 +78,7 @@ const ASSETS_TO_CACHE = [
   './relecture.js',
   './relecture-fr.js',
   './emprunts.js',
+  './trace.js',
   './paste.js',
   './paper.js',
   './texts.js',

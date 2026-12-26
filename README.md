@@ -122,6 +122,7 @@ On passe de l'une à l'autre là où l'on en a besoin : un chapitre du plan ouvr
 | `relecture.js` | Ce qui se remarque dans le style d'un texte : ses passages, les formules qui s'y accumulent, ce qui n'est pas lu (calculs seuls, testé) |
 | `relecture-fr.js` | Les formules toutes faites du français, rangées en douze familles, avec la raison et la piste de chacune |
 | `emprunts.js` | Les emprunts : citations sans source, phrases écrites deux fois, comparaison à un document, extraits à chercher, et les demandes à HAL et à Wikipédia (aucun accès à la page, testé) |
+| `trace.js` | « Comment ce texte s'est écrit » : ses versions, leurs dates et leurs mots, sur une feuille à imprimer ou à garder en PDF (pur et testé) |
 | `images.js` | L'enregistrement des images : réduction, appareil, compte, place comptée, effacement de celles qui ne servent plus (testé) |
 | `polices.css`, `fonts/textes/` | Les polices proposées dans l'éditeur : celle de l'appareil d'abord, sinon un équivalent libre aux mêmes largeurs, demandé seulement si un texte s'en sert (licences dans `fonts/textes/LICENCES.txt`) |
 | `vendor/prosemirror/` | ProseMirror (licence MIT), le moteur d'édition, hébergé ici ; versions et commande de fabrication dans son `LISEZMOI.md` |

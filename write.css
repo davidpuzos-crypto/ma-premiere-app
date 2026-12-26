@@ -414,6 +414,7 @@ body.wr-focus .wr-status:is(:hover, :focus-within) > * { opacity: 1; }
 .wr-verlist { max-height: min(56vh, 520px); margin: 0 -10px 4px; overflow-y: auto; }
 .wr-ver-now { margin: 0 10px 6px; padding: 10px 14px; border-radius: 8px; background: var(--paper); font-size: var(--f-sm); color: var(--ink-2); }
 .wr-ver-now strong { color: var(--ink); }
+.wr-ver-ask { margin: 14px 10px 2px; font-size: var(--f-sm); color: var(--ink-2); }
 .wr-verlist > .form-hint { margin: 0 10px; }
 .wr-ver-d { padding: 12px 10px 4px; font-family: var(--sans); font-size: var(--f-sm); font-weight: 600; letter-spacing: 0; color: var(--ink-3); }
 .wr-ver { display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 10px; border: none; border-radius: 7px; background: transparent; color: var(--ink); text-align: left; }

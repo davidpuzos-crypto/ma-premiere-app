@@ -5674,7 +5674,16 @@ async function begin(page, type, way) {
     const seen = await page.evaluate(() => { const b = document.getElementById('wrVerBody').getBoundingClientRect(); const l = document.querySelector('#wrVerBody .is-lost').getBoundingClientRect(); return l.top >= b.top && l.bottom <= b.bottom; });
     assert.ok(seen, 'la version s\'ouvre à cet endroit');
     await page.screenshot({ path: path.join(SHOTS, 'editeur-version-couleur.png') });
-    await page.click('#wrVerView .modal-actions .btn-neutral');
+    // « Montrer comment il s'est écrit » : les versions sur une feuille, au nom du texte ; rien n'est écrit dans le compte
+    await page.click('#wrVerView .wr-ver-back');
+    assert.match((await page.textContent('#wrVerList .wr-ver-ask')).replace(/\s+/g, ' '), /On vous demande si ce texte est de vous ?\? Montrer comment il s.est écrit/);
+    await page.evaluate(() => { window.print = () => { window.__paper = document.title; }; });
+    await page.click('#wrVerList .wr-ver-ask .link-btn');
+    await page.waitForFunction(() => window.__paper);
+    assert.equal(await page.evaluate(() => window.__paper), 'Comment s\'est écrit « Introduction »');
+    const sheet = (await page.evaluate(() => document.getElementById('printReport').textContent)).replace(/\s+/g, ' ');
+    assert.match(sheet, /Comment ce texte s.est écrit « Introduction », dans « [^»]+ »\. Page faite le .*\d+ mots, \d versions gardées le .*Avant relecture.*Avant une restauration/);
+    await page.click('#wrVerAll .modal-actions .btn');
     // Export Word, puis le même fichier réimporté : le texte revient à l'identique
     const dl = async label => {
       await edMenu(page, 'Exporter');
@@ -14810,7 +14819,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.screenshot({ path: path.join(SHOTS, 'aide.png') });
     const ask = async (question, button) => {
       await page.click(`#helpModal summary:has-text("${question}")`);
-      await page.click(`#helpModal .help-go button:has-text("${button}")`);
+      await page.click(`#helpModal details[open] .help-go button:has-text("${button}")`);
       await page.waitForSelector('#helpModal', { state: 'hidden' });
     };
     await ask('Où sont mes textes', 'Voir mes textes');
