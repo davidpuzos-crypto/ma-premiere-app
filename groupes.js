@@ -913,6 +913,7 @@ export function dayOf(state, today, at = '') {
   const read = list.filter(l => l.done && l.review === 'sent');
   const toRead = read.find(l => !l.who.includes(me)) || read[0];
   const reading = toRead && { do: 'read', id: toRead.id, label: `Relire ${quote(short(toRead.title))}` };
+  const readSaid = () => `${quote(toRead.title)}${toRead.who.length ? `, par ${sayWho(state, toRead.who)},` : ''} attend une relecture.`;
   const free = freeParts(state);
   const take = free.length ? { do: 'take', id: free.length === 1 ? free[0].id : '', label: free.length === 1 ? 'La prendre' : 'Choisir une partie' } : null;
   const freeSaid = () => `À prendre : ${sayNames(free.slice(0, 3).map(sayFree))}${free.length > 3 ? '…' : '.'}`;
@@ -924,7 +925,8 @@ export function dayOf(state, today, at = '') {
   }
   const share = myShare(state, today, end);
   if (!share) {
-    return { ...out, is: 'none', head: jobOf(state, today) ? 'Pas encore de partie' : 'Rien à votre nom', go: take, text: free.length ? freeSaid() : 'Chaque partie a déjà quelqu\'un. Pour vous y mettre à deux, touchez un prénom dans le plan.' };
+    return { ...out, is: 'none', head: jobOf(state, today) ? 'Pas encore de partie' : 'Rien à votre nom', go: take || reading || null,
+      text: free.length ? freeSaid() : `Chaque partie à écrire a déjà quelqu'un. ${reading ? readSaid() : 'Pour vous y mettre à deux, touchez un prénom dans le plan.'}` };
   }
   const p = nowOf(share, at);
   if (!p) {
@@ -936,7 +938,7 @@ export function dayOf(state, today, at = '') {
     }
     const left = tenth(list.reduce((s, l) => s + l.left, 0));
     return { ...out, is: 'done', head: 'Votre part est écrite', pct: 100, go: toRead && !toRead.who.includes(me) ? reading : take,
-      text: toRead && !toRead.who.includes(me) ? `${quote(toRead.title)}${toRead.who.length ? `, par ${sayWho(state, toRead.who)},` : ''} attend une relecture.` : free.length ? freeSaid() : left > 0 ? `Le reste avance : encore ${sayPages(left)}${by(end)}.` : 'Le reste avance.' };
+      text: toRead && !toRead.who.includes(me) ? readSaid() : free.length ? freeSaid() : left > 0 ? `Le reste avance : encore ${sayPages(left)}${by(end)}.` : 'Le reste avance.' };
   }
   const now = myDay(state, today);
   const pre = now >= 0.05 ? `${sayPages(now)} aujourd'hui. ` : '';

@@ -249,7 +249,12 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.equal(card(screen([part('a', 'Contexte', 5, 5, done), part('b', 'Enquête', 8, 2, by('hugo'))], { deadline: '2026-12-20' })), 'Votre part est écrite | Le reste avance : encore 6 pages.', 'la date commune est passée');
   assert.equal(card(screen([part('a', 'Contexte', 5)])), 'Rien à votre nom | À prendre : Contexte (5 pages). [La prendre]');
   assert.equal(card(screen(['a', 'b', 'c', 'd'].map(id => part(id, id.toUpperCase(), 1)))), 'Rien à votre nom | À prendre : A (1 page), B (1 page) et C (1 page)… [Choisir une partie]');
-  assert.equal(card(screen([part('a', 'Contexte', 5, 0, by('hugo'))])), 'Rien à votre nom | Chaque partie a déjà quelqu\'un. Pour vous y mettre à deux, touchez un prénom dans le plan.');
+  assert.equal(card(screen([part('a', 'Contexte', 5, 0, by('hugo'))])), 'Rien à votre nom | Chaque partie à écrire a déjà quelqu\'un. Pour vous y mettre à deux, touchez un prénom dans le plan.');
+  // Sans partie, et rien à prendre : relire celle de quelqu'un d'autre
+  const rest = more => screen([part('a', 'Contexte', 5, 5, { ...by('hugo'), review: 'sent' }), part('b', 'Enquête', 8, 2, by('ines')), ...more]);
+  assert.equal(card(rest([])), 'Rien à votre nom | Chaque partie à écrire a déjà quelqu\'un. « Contexte », par Hugo, attend une relecture. [Relire « Contexte »]');
+  assert.equal(card(rest([part('c', 'Bilan', 3)])), 'Rien à votre nom | À prendre : Bilan (3 pages). [La prendre]', 'une partie à prendre passe d\'abord');
+  assert.equal(card(screen([part('a', 'Contexte', 5, 5, { ...by('hugo'), review: 'ok' }), part('b', 'Enquête', 8, 2, by('ines'))])), 'Rien à votre nom | Chaque partie à écrire a déjà quelqu\'un. Pour vous y mettre à deux, touchez un prénom dans le plan.', 'déjà relue');
 }
 // Tout est écrit
 {
@@ -281,7 +286,7 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   // Seulement une tâche, et pas de partie : la carte ne dit pas « rien », ni la ligne « aussi »
   const t = { t1: at('Bibliographie', 1) };
   assert.deepEqual(job(t, 'hugo'), ['t1', 'À vous : Bibliographie']);
-  assert.equal(card(screen([part('a', 'Contexte', 5, 0, by('hugo'))], {}, { t })), 'Pas encore de partie | Chaque partie a déjà quelqu\'un. Pour vous y mettre à deux, touchez un prénom dans le plan.');
+  assert.equal(card(screen([part('a', 'Contexte', 5, 0, by('hugo'))], {}, { t })), 'Pas encore de partie | Chaque partie à écrire a déjà quelqu\'un. Pour vous y mettre à deux, touchez un prénom dans le plan.');
 }
 
 // ── Le rythme de tout le groupe ──
@@ -864,6 +869,7 @@ const fromApp = (around, ...names) => {
       sure(!!d.val !== !!d.head && d.pct >= 0 && d.pct <= 100, 'dayOf, un nombre ou une phrase, et une barre entre 0 et 100');
       sure((d.is === 'all') === all && (G.sayDoneParts(s) === 'Tout est écrit') === all, '« Tout est écrit » se dit partout, ou nulle part');
       sure(all || (d.is === 'none') === !list.some(y => y.who.includes(me)), 'dayOf, rien à mon nom');
+      sure(d.is !== 'none' || (d.go ? d.go.do : '') === (list.some(y => !y.done && !y.who.length) ? 'take' : list.some(y => y.review === 'sent') ? 'read' : ''), 'dayOf, sans partie : en prendre une, sinon relire');
       say('jobOf', (G.jobOf(s, today) || { text: '' }).text);
       say('sayDoneParts', G.sayDoneParts(s));
       G.headOf(s).forEach(y => say('headOf', y.text));
