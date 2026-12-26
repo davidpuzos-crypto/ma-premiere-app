@@ -83,6 +83,7 @@ const ASSETS_TO_CACHE = [
   './paper.js',
   './texts.js',
   './stylo.js',
+  './fusion.js',
   './images.js',
   './vendor/prosemirror/pm.js',
   './vendor/sortable/Sortable.min.js',

@@ -115,7 +115,8 @@ On passe de l'une à l'autre là où l'on en a besoin : un chapitre du plan ouvr
 | `paste.js` | Ce qui est collé dans l'éditeur : listes et notes de Word et de LibreOffice, Google Docs, tableaux d'un tableur ou du web |
 | `paper.js` | Tout ce qui se calcule sur un texte de l'éditeur : mots, pages, export et import Word, Markdown et texte, tableaux, images et citations compris, page de titre et sommaire (testé) |
 | `texts.js` | L'enregistrement des textes : appareil, compte, versions, conflits entre deux appareils (testé) |
-| `stylo.js` | Écrire à plusieurs dans un texte : une personne à la fois, la place qui se prend en tapant et se libère toute seule, deux textes partis du même qui se fondent (pur et testé) |
+| `stylo.js` | Écrire à plusieurs dans un texte : une personne à la fois, la place qui se prend en tapant et se libère toute seule (pur et testé) |
+| `fusion.js` | Deux textes partis du même n'en font plus qu'un, phrase par phrase, et le résultat est relu avant d'être gardé (pur et testé) |
 | `passages.js` | Ce que devient un texte quand le plan change : quel passage va dans quel texte, sans perte ni copie (pur et testé) |
 | `remplacer.js` | « Tout remplacer » : trouver les passages (mot exact, apostrophes et espaces du clavier), garder leur majuscule et leur mise en forme (pur et testé) |
 | `relire.js` | La « Relecture » à l'écran : la barre, une remarque à la fois, le filet dans la marge, ce que l'on garde ou écarte, « Signaler pendant que j'écris ». Chargée quand on s'en sert |
@@ -373,7 +374,7 @@ Chaque partie du plan a un texte, que tout le groupe lit en direct. **Une person
 
 - **La place se prend en tapant** et se rend toute seule : après deux minutes sans frappe, en changeant de texte ou en fermant l'éditeur. Sans nouvelles depuis six minutes, elle est libre. Il n'y a rien à demander ni à rendre soi-même.
 - **Dans la partie de quelqu'un d'autre**, l'éditeur le rappelle et demande un geste de plus (« Écrire ici ») avant la première frappe.
-- **Sans réseau**, on lit la dernière copie et l'on peut écrire. Au retour, si quelqu'un a écrit entre-temps, les deux textes se fondent paragraphe par paragraphe (`weave`) ; là où tous deux ont changé le même, le texte du groupe reste et l'autre va dans les versions, avec un message.
+- **Sans réseau**, on lit la dernière copie et l'on peut écrire. Au retour, si quelqu'un a écrit entre-temps, les deux textes se fondent phrase par phrase (`fusion.js`) : ce qu'un seul a changé, ajouté, retiré ou déplacé se retrouve, et rien n'y est deux fois. Là où tous deux ont changé la même phrase, celle du groupe reste et l'autre va dans les versions, avec un message.
 - **Reprendre le texte de quelqu'un** en garde d'abord une version, à son nom.
 - **Les pages** d'un texte vont à sa partie et au jour, comme celles qu'on note à la main ; seul l'appareil de qui écrit les envoie.
 - **Un document commun ou l'éditeur**, jamais les deux : relier un document met l'éditeur du groupe de côté, sans rien effacer.

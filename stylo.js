@@ -11,7 +11,7 @@
      rev, w    le texte tel qu'il a été laissé : son numéro, ses mots ; last : la place de qui l'a laissé ainsi
    Il dit donc aussi, sans charger un seul texte, lesquels ont changé.
 
-   Sans connexion, on peut écrire quand même : au retour, ce qui s'est écrit de part et d'autre se fond (weave).
+   Sans connexion, on peut écrire quand même : au retour, ce qui s'est écrit de part et d'autre se fond (fusion.js).
 
    Aucun accès à la page ni à la base : net vient de commun.js (writers).
 ============================================================ */
@@ -111,94 +111,4 @@ export function createPens({ net, me, dev, now = () => Date.now(), changed = () 
     ready: (ms = 4000) => (known ? Promise.resolve(true) : new Promise(done => { waiting.push(() => done(known)); later(() => done(known), ms); })),
     forget: ch => { list.delete(ch); return net.forget(ch).catch(() => {}); },
   };
-}
-
-/* ---------- fondre deux textes partis du même ---------- */
-/** Pour chaque élément de a, sa place dans b, ou -1 : la plus longue suite qu'ils ont en commun, dans l'ordre. */
-function pairs(a, b) {
-  const out = new Array(a.length).fill(-1);
-  let s = 0;
-  while (s < a.length && s < b.length && a[s] === b[s]) { out[s] = s; s++; }
-  let [x, y] = [a.length, b.length];
-  while (x > s && y > s && a[x - 1] === b[y - 1]) { x--; y--; out[x] = y; }
-  const [n, m] = [x - s, y - s];
-  if (!n || !m || n * m > 4e6) return out;          // au-delà, tout le milieu passe pour changé
-  const row = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
-  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) row[i][j] = a[s + i] === b[s + j] ? row[i + 1][j + 1] + 1 : Math.max(row[i + 1][j], row[i][j + 1]);
-  for (let i = 0, j = 0; i < n && j < m;) {
-    if (a[s + i] === b[s + j]) { out[s + i] = s + j; i++; j++; } else if (row[i + 1][j] >= row[i][j + 1]) i++; else j++;
-  }
-  return out;
-}
-
-/** Les mots d'un bloc, d'où qu'ils viennent dans sa structure. */
-const wordsOf = b => { const out = []; (function walk(n) { if (n.text) out.push(n.text); (n.content || []).forEach(walk); })(b || {}); return out.join(' ').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean); };
-/** Ce que deux blocs ont en commun, de 0 à 1. */
-function near(a, b) {
-  if (a.type !== b.type) return 0;
-  if (!a.w.length && !b.w.length) return 1;
-  const left = new Map();
-  for (const w of a.w) left.set(w, (left.get(w) || 0) + 1);
-  let n = 0;
-  for (const w of b.w) { const c = left.get(w); if (c) { n++; left.set(w, c - 1); } }
-  return 2 * n / (a.w.length + b.w.length);
-}
-/** Pour chaque bloc de a, celui de b qui en est une nouvelle forme, ou -1. L'ordre se garde. */
-function heirs(a, b) {
-  const out = new Array(a.length).fill(-1);
-  if (!a.length || !b.length || a.length * b.length > 2500) return out;
-  const [x, y] = [a, b].map(l => l.map(n => ({ type: n.type, w: wordsOf(n) })));
-  const like = x.map(p => y.map(q => { const v = near(p, q); return v >= 0.4 ? v : 0; }));
-  const best = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
-  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) best[i][j] = Math.max(best[i + 1][j], best[i][j + 1], like[i][j] ? like[i][j] + best[i + 1][j + 1] : 0);
-  for (let i = 0, j = 0; i < a.length && j < b.length;) {
-    if (like[i][j] && best[i][j] === like[i][j] + best[i + 1][j + 1]) { out[i] = j; i++; j++; } else if (best[i][j] === best[i + 1][j]) i++; else j++;
-  }
-  return out;
-}
-/** Ce qu'un texte a fait de celui d'avant. ins[i] : ce qu'il a ajouté avant le bloc i ; did : bloc → ce qu'il est devenu (null : retiré), pour ceux qui ont changé. */
-function edits(base, next) {
-  const kept = pairs(...[base, next].map(l => l.map(x => JSON.stringify(x))));
-  const ins = Array.from({ length: base.length + 1 }, () => []);
-  const did = new Map();
-  let [i, x] = [0, 0];
-  const between = (k, y) => {                  // les blocs [i, k[ d'avant sont devenus [x, y[
-    const to = heirs(base.slice(i, k), next.slice(x, y));
-    let at = x;
-    for (let j = i; j < k; j++) {
-      const t = to[j - i];
-      did.set(j, t < 0 ? null : next[x + t]);
-      if (t >= 0) { ins[j].push(...next.slice(at, x + t)); at = x + t + 1; }
-    }
-    ins[k].push(...next.slice(at, y));
-  };
-  kept.forEach((y, k) => { if (y >= 0) { between(k, y); [i, x] = [k + 1, y + 1]; } });
-  between(base.length, next.length);
-  return { ins, did };
-}
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-
-/**
- * base : le texte d'où l'on est parti ; mine : le mien ; theirs : celui du groupe aujourd'hui (des listes de blocs). Ce que chacun a changé
- * se retrouve dans blocks. Deux ajouts au même endroit se suivent, le leur puis le mien. Un même paragraphe changé des deux côtés reste comme
- * le groupe l'a, et compte dans clash : le mien est alors à garder ailleurs.
- */
-export function weave(base, mine, theirs) {
-  const [a, b] = [edits(base, mine), edits(base, theirs)];
-  const blocks = [];
-  let clash = 0;
-  for (let i = 0; i <= base.length; i++) {
-    const [m, t] = [a.ins[i], b.ins[i]];
-    let s = 0;
-    while (s < m.length && s < t.length && same(m[s], t[s])) s++;
-    let z = 0;
-    while (z < m.length - s && z < t.length - s && same(m[m.length - 1 - z], t[t.length - 1 - z])) z++;
-    blocks.push(...t.slice(0, t.length - z), ...m.slice(s, m.length - z), ...t.slice(t.length - z));
-    if (i === base.length) break;
-    const [x, y] = [a.did.has(i) ? a.did.get(i) : base[i], b.did.has(i) ? b.did.get(i) : base[i]];
-    if (a.did.has(i) && b.did.has(i) && !same(x, y)) clash++;
-    const one = b.did.has(i) ? y : x;
-    if (one) blocks.push(one);
-  }
-  return { blocks, clash };
 }

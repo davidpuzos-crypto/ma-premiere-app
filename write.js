@@ -42,7 +42,8 @@ import * as core from './core.js';
 import * as Plan from './plan.js';
 import * as Passages from './passages.js';
 import * as Texts from './texts.js';
-import { weave, PAUSE } from './stylo.js';
+import { PAUSE } from './stylo.js';
+import { weave } from './fusion.js';
 import { onScreen } from './ecran.js';
 
 // Une page restée ouverte pendant la mise à jour a gardé d'anciens fichiers en mémoire : cet éditeur-ci ne peut pas

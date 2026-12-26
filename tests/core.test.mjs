@@ -5551,4 +5551,5 @@ await import('./groupes.test.mjs');
 await import('./groupes-ecran.test.mjs');
 await import('./partage.test.mjs');
 await import('./stylo.test.mjs');
+await import('./fusion.test.mjs');
 await import('./trace.test.mjs');

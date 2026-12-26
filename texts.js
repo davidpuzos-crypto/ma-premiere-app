@@ -38,7 +38,7 @@
    Aucune interface ici : write.js s'en charge.
 ============================================================ */
 import { cleanDoc, count, imagesOf, printsOf } from './paper.js';
-import { weave } from './stylo.js';
+import { weave } from './fusion.js';
 import { comparePrints } from './prints.js';
 import { canInflate, canDeflate, inflateRaw, deflateRaw } from './zip.js';
 
