@@ -24,7 +24,12 @@ const KEY = new PluginKey('relire');
 const cap = (s, n) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 const plural = (n, one, more = `${one}s`) => `${n} ${n > 1 ? more : one}`;
 
-/** Le texte d'un fichier, lu sur l'appareil, paragraphe par paragraphe. */
+/** Un fichier de texte ; un vieux « Bloc-notes » n'écrit pas ses accents comme les autres. */
+async function lettersOf(file) {
+  const bytes = await file.arrayBuffer();
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return new TextDecoder('windows-1252').decode(bytes); }
+}
+/** Le texte d'un document, lu sur l'appareil, paragraphe par paragraphe. */
 async function textsOf(file, step) {
   const head = String.fromCharCode(...new Uint8Array(await file.slice(0, 4).arrayBuffer()));
   if (head === '%PDF') {
@@ -34,7 +39,7 @@ async function textsOf(file, step) {
     return [...frontT, ...segments.flatMap(s => s.t || [])];
   }
   const P = await import('./paper.js');
-  const { content } = head.startsWith('PK') ? await P.fromDocx(await file.arrayBuffer()) : P.fromPlain(await file.text());
+  const { content } = head.startsWith('PK') ? await P.fromDocx(await file.arrayBuffer()) : P.fromPlain(await lettersOf(file));
   return P.paras({ type: 'doc', content }).flatMap(({ node }) => { const [text, notes] = P.plain(node); return [text, ...notes]; });
 }
 const NO_TEXT = ['Il n\'y a pas de texte à lire dans ce fichier.'];
@@ -55,7 +60,7 @@ const BAR = `
   <button type="button" class="wr-btn wr-rd-x" data-rd="close" aria-label="Fermer la relecture"></button>
   <div class="wr-rd-m" id="wrRdM"><div class="wr-rd-b" id="wrRdB" aria-live="polite"></div><div class="wr-rd-a" id="wrRdA"></div></div>
   <p class="wr-rd-f" id="wrRdF"></p>
-  <input type="file" class="hidden" id="wrRdFile" accept=".pdf,.docx,.txt,.md,application/pdf,text/plain" aria-label="Choisir un document à comparer" />
+  <input type="file" class="hidden" id="wrRdFile" accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" aria-label="Choisir un document à comparer" />
 </div>`;
 
 /**

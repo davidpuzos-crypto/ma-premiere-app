@@ -9393,6 +9393,8 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await rdDo(page, 'back');
     assert.deepEqual((await compare('notes.txt', 'text/plain', Buffer.from('Des notes prises en séance.\n\nLe marché se tient le mardi, dit le guide.'))).slice(0, 3), ['Rien en commun avec « notes ».', '', 'Aucune suite de neuf mots, à part les citations dont vous donnez la source.']);
     await rdDo(page, 'back');
+    assert.equal((await compare('ancien.txt', 'text/plain', Buffer.from('Les comptes de la gabelle le montrent année après année, et la veuve Vasseur s\'en plaint.', 'latin1')))[2].split('.')[0], 'Ces 16 mots se trouvent aussi dans « ancien »', 'les accents d\'un vieux fichier se lisent aussi');
+    await rdDo(page, 'back');
     assert.equal((await compare('discussion.docx', DOCX, fs.readFileSync(FIX('discussion.docx'))))[0], 'Rien en commun avec « discussion ».');
     await rdDo(page, 'back');
     assert.deepEqual((await compare('vide.txt', 'text/plain', Buffer.from('\n\n'))).slice(0, 3), ['Il n\'y a pas de texte à lire dans ce fichier.', '', '']);
