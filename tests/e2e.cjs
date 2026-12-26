@@ -7290,10 +7290,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.setOffline(true);
     await typeAtEnd(page, ' Écrit dans le train.');
     await edSave(page);
-    await page.waitForFunction(() => /Enregistré ici, envoi au retour du réseau/.test(document.getElementById('wrSaved').textContent));
+    await page.waitForFunction(() => /^Enregistré ici à \d+\sh\s\d+, envoi au retour du réseau$/.test(document.getElementById('wrStatus').querySelector('.wr-savedline').textContent));      // l'heure de ce qui est fait
+    assert.equal((await page.textContent('#wrSave')).trim(), 'Gardé ici', 'le bouton du haut le dit aussi : sur un téléphone, on ne voit que lui');
     assert.match(JSON.stringify((await edRec(page, uid, 'c1')).doc), /Écrit dans le train\./);
     await ctx.setOffline(false);
     await page.waitForFunction(() => document.getElementById('wrSaved').textContent === 'Enregistré dans votre compte');
+    assert.equal((await page.textContent('#wrSave')).trim(), 'Enregistré');
     assert.match(await cloudBody(page, uid, 'c1'), /Écrit dans le train\./);
 
     // 6. Un réseau qui se croit là mais ne répond pas (gare, café) : l'enregistrement sur l'appareil n'attend pas après lui
@@ -9897,6 +9899,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await rdAt(page2, 'send');
     assert.equal(await page2.locator('#wrRd label:has-text("Tout le travail") input').isChecked(), true);
     assert.match((await rdSays(page2))[2], /Le reste a déjà été cherché, et n'a pas changé\./);
+    await rdDo(page2, 'back');
+    await rdDo(page2, 'search');
+    await rdAt(page2, 'sum');
+    assert.equal((await rdSays(page2))[3], 'Chercher dans tout le travail | Où j\'ai cherché', 'annulé : c\'est encore à faire');
+    await rdDo(page2, 'ask');
+    await rdAt(page2, 'send');
     await rdDo(page2, 'send');
     await rdAt(page2, 'sum');
     assert.equal((await rdSays(page2))[3], 'Où j\'ai cherché');
@@ -14961,7 +14969,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     // Le texte de Hugo se lit, il se met à jour sous les yeux, et rien ne s'y tape
     await page.evaluate(() => window.openText('b'));
     await until(async () => await shown() === 'Les saisonniers arrivent en mai.', 'son texte est là');
-    await until(async () => /^Hugo écrit ici en ce moment\. Vous lisez en direct\./.test(await readBox(page, '#wrBanner')), 'on dit qui écrit');
+    await until(async () => /^Hugo écrit ici en ce moment\. Ses phrases arrivent à chaque pause, et la place se libère quelques minutes après la dernière\.$/.test(await readBox(page, '#wrBanner')), 'on dit qui écrit');
     assert.equal(await page.getAttribute('#wrStage .ProseMirror', 'contenteditable'), 'false');
     await hugo(HUGO, 'Les saisonniers arrivent en mai.', 'La récolte dure six semaines.');
     await until(async () => /La récolte dure six semaines\.$/.test(await shown()), 'la suite arrive toute seule');
@@ -14980,8 +14988,153 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.evaluate(() => window.writeDo('library'));
     await until(async () => (await at('pens/a')).by === '', 'la place de l\'introduction est rendue', 20000);
     assert.match((await list())[0], /^Introduction 600 mots · .+ Vous$/);
+    // Un « + » dans le plan, sur une partie qui se compte toute seule : la page vient en plus de son texte, on le dit et cela s'annule
+    const part = async () => (await teamOf(page)).p.a.writtenPages;
+    const was = await part();
+    await page.evaluate(() => window.setView('these'));
+    assert.equal(await readBox(page, '#wordBtn'), 'Nos textes');
+    await page.tap('#ch-a .pg-btn.plus');
+    await toldThat(page, /^« Introduction » : 1 page notée à la main, en plus de son texte\./);
+    await until(async () => { await flush(page); return Math.abs(await part() - was - 1) < 0.06; }, 'la page est dans le groupe');
+    await page.tap('.toast >> text=Annuler');
+    await until(async () => { await flush(page); return Math.abs(await part() - was) < 0.06; }, 'la page est retirée');
     assert.deepEqual(page._errors, []);
     await ctx.close();
+  });
+
+  await test('Écrire à plusieurs : la page des textes suit ce qui s\'écrit, même quand personne ne rend la place', async () => {
+    const uid = 'u_eqliste', store = teamStore(uid);
+    store[`groups/${GR}`].w = { on: true, asked: true };
+    const { ctx, page } = await newPage(browser, { viewport: { width: 1280, height: 800 }, user: { uid, email: 'eq@example.com' }, store, config: TEAM });
+    await page.clock.install({ time: new Date() });
+    const row = async () => (await page.$$eval('.lib-row', els => els.map(e => e.innerText.replace(/\s+/g, ' ').trim())))[1];
+    const at = Date.now();
+    let rev = Math.floor(at / 1000);
+    const send = x => page.evaluate(y => window.__fbStore.remoteAll(y), x);
+    const pen = by => ({ [`groups/${GR}/pens/b`]: { by, dev: 'telhugo', at, rev, w: 0, last: by ? '' : HUGO } });
+    const text = (...lines) => ({ [`groups/${GR}/texts/b`]: { v: 1, body: JSON.stringify({ type: 'doc', content: lines.map(t => ({ type: 'paragraph', content: [{ type: 'text', text: t }] })) }),
+      w: lines.join(' ').split(' ').length, c: lines.join('').length, at: Date.now(), rev: ++rev, by: HUGO, dev: 'telhugo', title: 'Contexte', vers: [] } });
+    const minute = async () => { await page.clock.runFor(61000); await page.waitForTimeout(150); };
+    await page.goto(BASE);
+    await teamReady(page);
+    await page.evaluate(() => window.setView('write'));
+    await page.waitForSelector('#wrLib:not(.hidden) .lib-row');
+    await send(pen(HUGO));
+    await page.clock.runFor(2000);
+    await until(async () => await row() === 'Contexte Le texte arrive à la première pause Hugo écrit en ce moment', 'il commence : ni « pas de texte », ni « écrit ailleurs »');
+    // Ses envois ne passent pas par le registre des places : la liste va les chercher chaque minute
+    await send(text('Les saisonniers arrivent en mai.'));
+    await minute();
+    await until(async () => /^Contexte 5 mots .*Hugo écrit en ce moment$/.test(await row()), 'sa première phrase');
+    await send(text('Les saisonniers arrivent en mai.', 'La récolte dure six semaines.'));
+    await minute();
+    await until(async () => /^Contexte 10 mots .*Hugo écrit en ce moment$/.test(await row()), 'la suite');
+    // Rien de neuf : la page n'est pas redessinée sous le doigt
+    await page.evaluate(() => { document.querySelector('.lib-list').dataset.same = '1'; });
+    await minute();
+    assert.equal(await page.getAttribute('.lib-list', 'data-same'), '1');
+    // Il s'arrête : on relit une fois, puis plus rien n'est demandé à la base
+    await send({ ...text('Les saisonniers arrivent en mai.', 'La récolte dure six semaines.', 'Beaucoup dorment sur place.'), ...pen('') });
+    await page.clock.runFor(2000);
+    await until(async () => /^Contexte 14 mots .* Hugo$/.test(await row()), 'la fin, et la place rendue');
+    const reads = () => page.evaluate(() => window.__fbStore.reads.length);
+    await minute();
+    const n = await reads();
+    await minute(); await minute();
+    assert.equal(await reads(), n);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Écrire à plusieurs : deux personnes commencent au même instant, les mots de la seconde sont gardés, même page fermée', async () => {
+    const uid = 'u_eqmeme', store = teamStore(uid);
+    store[`groups/${GR}`].w = { on: true, asked: true };
+    const { ctx, page } = await newPage(browser, { viewport: { width: 1280, height: 800 }, user: { uid, email: 'eq@example.com' }, store, config: TEAM });
+    const row = async () => (await page.$$eval('.lib-row', els => els.map(e => e.innerText.replace(/\s+/g, ' ').trim())))[3];
+    const shown = () => page.innerText('#wrStage .ProseMirror').then(flatLabel);
+    const free = () => page.getAttribute('#wrStage .ProseMirror', 'contenteditable');
+    const versions = async () => { await page.click('.lib-row:nth-child(4) .lib-v'); await page.waitForSelector('#wrVerList .wr-ver'); return readBox(page, '#wrVerList'); };
+    await page.goto(BASE);
+    await teamReady(page);
+    await page.evaluate(() => window.openText('d'));
+    await until(async () => flatLabel(await page.textContent('#wrTitle')) === 'Propositions' && await free() === 'true', 'la partie est libre');
+    // Hugo a pris la place : la base le sait, cette page pas encore
+    await page.evaluate(([p, d]) => window.__fbStore.set(p, d), [`groups/${GR}/pens/d`, { by: HUGO, dev: 'telhugo', at: Date.now(), rev: 0, w: 0, last: '' }]);
+    await page.click('#wrStage .ProseMirror');
+    await page.keyboard.insertText('Voici mes toutes premières phrases sur les propositions.');
+    await toldThat(page, /^Hugo vient de commencer à écrire ici\. Vos mots sont gardés dans les versions\.$/);
+    await until(async () => await shown() === '' && await free() === 'false', 'la page attend le texte de Hugo');
+    // L'onglet se ferme avant que Hugo n'ait rien envoyé : ces mots sont déjà dans les versions
+    await page.reload();
+    await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card', { state: 'attached' });
+    await page.evaluate(() => window.setView('write'));
+    await until(async () => { await page.evaluate(() => window.writeDo('library')); return page.isVisible('#wrLib'); }, 'la page des textes');
+    await until(async () => await row() === 'Propositions Le texte arrive à la première pause Hugo écrit en ce moment 1 version', 'une version, avant même le premier texte');
+    assert.match(await versions(), /Écrit en même temps.* 8 mots/);
+    await page.keyboard.press('Escape');
+    // Son texte arrive, et le groupe a toujours ma version
+    const body = JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Hugo propose un logement.' }] }] });
+    await page.evaluate(x => window.__fbStore.remoteAll(x), { [`groups/${GR}/texts/d`]: { v: 1, body, w: 4, c: 25, at: Date.now(), rev: Math.floor(Date.now() / 1000), by: HUGO, dev: 'telhugo', title: 'Propositions', vers: [] },
+      [`groups/${GR}/pens/d`]: { by: '', dev: 'telhugo', at: Date.now(), rev: 1, w: 4, last: HUGO } });
+    await until(async () => /^Propositions 4 mots .* 1 version$/.test(await row()), 'son texte, et ma version');
+    assert.match(await versions(), /Texte actuel : 4 mots.*Écrit en même temps.* 8 mots/);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Un lien collé à la place d\'un titre ou d\'un plan : c\'est le document, pas une partie', async () => {
+    const ID = '1LienColleDansLePlan0123456789-_AbCdEfGhIjKl', LINK = `https://docs.google.com/document/d/${ID}/edit?tab=t.0`;
+    const { serve } = gdocRemote(ID);
+    // Seul, au tout début : le plan vient du document
+    const a = await newPage(browser, { user: { uid: 'u_lienplan', email: 'lien@example.com' } });
+    await serve(a.ctx);
+    await a.page.goto(BASE);
+    await begin(a.page, 'Un mémoire', 'plan');
+    await a.page.fill('#planText', `  ${LINK}\n`);
+    await a.page.click('text=Créer mon plan');
+    await a.page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 20000 });
+    await a.page.click('#docxApply');
+    await a.page.waitForSelector('.chapter-card');
+    const plan = async page => (await docOf(page, 'u_lienplan')).chapters.map(c => c.title);
+    await flush(a.page);
+    const was = await plan(a.page);
+    assert.ok(was.length >= 4 && !was.some(t => /https|docs\.google/.test(t)), was.join(' | '));
+    // Plus tard, dans « ajouter un chapitre » ou une sous-partie : aucune partie ne s'appelle « https://… »
+    for (const field of ['#addChapterInput', '.add-row .add-input']) {
+      await a.page.evaluate(([sel, v]) => { const el = document.querySelector(sel); el.value = v; el.focus(); }, [field, LINK]);
+      await a.page.keyboard.press('Enter');
+      await until(async () => (await a.page.isVisible('#docxStep2')) || (await toasts(a.page)).some(t => /^Déjà à jour/.test(t)), `${field} : le document est relu`, 20000);
+      await a.page.evaluate(() => window.closeModal('docxModal'));
+      await flush(a.page);
+      assert.deepEqual(await plan(a.page), was, field);
+    }
+    assert.deepEqual(a.page._errors, []);
+    await a.ctx.close();
+    // À plusieurs : il attend que le groupe existe, puis le document se lit
+    const b = await newPage(browser, { viewport: { width: 1280, height: 800 }, user: { uid: 'u_liengroupe', email: 'lea@example.com' }, config: TEAM });
+    await serve(b.ctx);
+    await b.page.goto(BASE);
+    await b.page.click('.ob-work-btn:nth-child(6)');
+    await b.page.fill('#eqAbout', 'Le travail saisonnier');
+    await b.page.fill('#eqMe', 'Léa');
+    await b.page.fill('#eqWith', 'Hugo');
+    await b.page.click('#eqModal [type=submit]');
+    await b.page.waitForSelector('.eq-row');
+    await b.page.focus('.eq-row:nth-child(2) textarea');
+    const before = await b.page.inputValue('.eq-row:nth-child(2) textarea');
+    await pasteInto(b.page, '.eq-row:nth-child(2) textarea', '', LINK);
+    assert.equal(await readBox(b.page, '#eqLink'), 'Votre document (Google Docs) se reliera une fois le groupe créé. Retirer');
+    assert.equal(await b.page.inputValue('.eq-row:nth-child(2) textarea'), before, 'le titre ne change pas');
+    await still(b.page, 'groupe-lien.png');
+    await b.page.click('#eqModal [type=submit]');
+    await b.page.waitForSelector('.eq-jobs');
+    await b.page.click('#eqModal [type=submit]');
+    await b.page.waitForSelector('.eq-msg');
+    assert.match(await readBox(b.page, '#eqBody'), /Ensuite, le Journal lira votre document \(Google Docs\)\./);
+    await b.page.keyboard.press('Escape');
+    await b.page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 20000 });
+    assert.deepEqual(b.page._errors, []);
+    await b.ctx.close();
   });
 
   await test('Écrire à plusieurs : la longueur que l\'on tape est celle que l\'écran montre, même quand une partie est écrite (téléphone)', async () => {

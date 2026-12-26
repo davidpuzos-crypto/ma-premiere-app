@@ -86,6 +86,13 @@ function file(url, host, path) {
   return { kind: 'file', url, host, name: name.slice(0, 150), key: `u_${shortHash(url)}` };
 }
 
+/** Un lien, et rien d'autre, là où l'on attendait un titre ou un plan : c'est le document qu'on a voulu donner. Son adresse, en https ; '' sinon. */
+export function loneLink(raw) {
+  const s = String(raw || '').trim();
+  if (s.length > 2000 || !/^(https?:\/\/)?[\w-]+(\.[\w-]+)*\.[a-z]{2,}(:\d+)?\/\S+$/i.test(s)) return '';
+  return `https://${s.replace(/^https?:\/\//i, '')}`;
+}
+
 /** Clé stable d'un Google Doc dans les données du compte (lettres, chiffres, « _ »). */
 export function gdocKey(id) {
   return `g_${String(id).toLowerCase().replace(/[^a-z0-9]/g, '_')}`.slice(0, 100);

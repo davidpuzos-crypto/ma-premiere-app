@@ -632,6 +632,9 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   assert.equal(G.readDraft({ step: 2, rows: 'non' }), null);
   const odd = G.readDraft({ step: 9, deadline: 'demain', margin: 'x', m: 4, rows: [], t: null, who: 3 });
   assert.ok(odd.step >= 1 && odd.step <= 3 && odd.deadline === '' && odd.margin === null && !odd.rows.length);
+  // Le lien du document commun attend dans le brouillon ; il n'entre pas dans le groupe tant qu'on n'a pas lu le document
+  assert.deepEqual([d.link, G.readDraft({ ...d, link: 'https://annuel.framapad.org/p/x' }).link, G.readDraft({ ...d, link: 'javascript:alert(1)' }).link, G.readDraft({ ...d, link: 7 }).link], ['', 'https://annuel.framapad.org/p/x', '', '']);
+  assert.equal(G.toShared(G.draftState({ ...d, link: 'https://annuel.framapad.org/p/x' }, T), 'lea').link || '', '');
   assert.deepEqual(G.draftState(odd, T).chapters, []);
 }
 {

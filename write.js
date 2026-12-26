@@ -206,9 +206,9 @@ export function createWriter(host) {
   let askedAt = 0;            // … depuis quand
   let idleT = 0;
   let libT = 0;
+  const LOOK = 60000;                  // sur la page des textes, de quoi suivre ce que les autres sont en train d'écrire
   let ground = null;          // le texte ouvert tel que cet appareil l'a (P.cleanDoc) : ce que l'écran a de plus vient d'être tapé
   let missed = '';            // ce qui est arrivé pendant qu'on demandait la place : sa sorte (heard)
-  let spare = null;           // { id, doc, w } ce que je tapais quand quelqu'un d'autre a pris la place d'un texte encore sans fiche ici : il entre dans les versions à l'arrivée du sien
   let parting = Promise.resolve();   // les textes écrits sans réseau partent l'un après l'autre (deliver)
   const waiting = new Set();  // ceux qui attendent que quelqu'un d'autre ait fini
   const unlocked = new Set(); // les parties de quelqu'un d'autre où j'ai dit vouloir écrire
@@ -551,7 +551,7 @@ export function createWriter(host) {
           decorations(state) {
             const d = state.doc;
             if (d.childCount === 1 && d.firstChild.type === N.paragraph && !d.firstChild.content.size) {
-              return DecorationSet.create(d, [Decoration.node(0, d.firstChild.nodeSize, { class: 'wr-empty', 'data-ph': `Écrivez ici. Tout s'enregistre tout seul, et ${ours} pages se comptent pendant que vous avancez.` })]);
+              return DecorationSet.create(d, [Decoration.node(0, d.firstChild.nodeSize, { class: 'wr-empty', 'data-ph': locked ? 'Rien n\'est encore écrit ici.' : `Écrivez ici. Tout s'enregistre tout seul, et ${ours} pages se comptent pendant que vous avancez.` })]);
             }
             const voids = [];               // une ligne vide se signale : elle aussi doit passer à la page suivante (leaves.js)
             d.descendants((node, pos) => { if (node.isTextblock && !node.content.size && node.type !== N.figure) voids.push(Decoration.node(pos, pos + node.nodeSize, { class: 'wr-void' })); return !node.isTextblock; });
@@ -1371,24 +1371,28 @@ export function createWriter(host) {
   function setSaved(text) {
     saveState = text === '…' ? '' : text;
     if (!$('wrSaved')) return;
-    $('wrSaved').textContent = text === '…' ? 'Modifié' : text;
+    // L'heure dit ce qui est fait, pas ce qui reste à faire : « Enregistré ici à 5 h 57, envoi au retour du réseau »
+    const [, done, rest] = /^(Enregistré[^,]*)(, .*)?$/.exec(text) || [];
+    const at = done ? ` à ${clockText(Date.now())}` : '';
+    $('wrSaved').textContent = text === '…' ? 'Modifié' : rest ? done + at + rest : text;
     // Rien à signaler : sur un téléphone, le bouton « Enregistré » suffit
     $('wrStatus').classList.toggle('calm', !text || text === '…' || /^(Enregistré( (sur|dans|pour) .*)?|(Vérification|Lecture).*)$/.test(text));
-    $('wrSavedAt').textContent = /^Enregistré/.test(text) ? ` à ${clockText(Date.now())}` : '';
+    $('wrSavedAt').textContent = rest ? '' : at;
     paintSave();
   }
   /**
    * Le bouton dit où en est l'enregistrement, qui se fait tout seul : « Enregistré » dès que les dernières frappes sont
-   * à l'abri. Le toucher garde en plus une version, à laquelle on peut revenir.
+   * à l'abri, « Gardé ici » tant que le réseau manque. Le toucher garde en plus une version, à laquelle on peut revenir.
    */
   function paintSave() {
     const b = $('wrSave');
     if (!b || !view) return;
     const safe = !dirty && !refused && /^(Enregistré|Vérification|Lecture)/.test(saveState);
-    if (b.dataset.safe === String(safe)) return;
-    b.dataset.safe = String(safe);
+    const says = !safe ? 'Enregistrer' : /^Enregistré ici/.test(saveState) ? 'Gardé ici' : 'Enregistré';
+    if (b.dataset.says === says) return;
+    b.dataset.says = says;
     b.classList.toggle('done', safe);
-    b.innerHTML = safe ? `${icon('check', 'ic-sm')} Enregistré` : 'Enregistrer';
+    b.innerHTML = safe ? `${icon('check', 'ic-sm')} ${says}` : says;
   }
   /**
    * « Enregistrer » : tout part tout de suite (appareil, compte, suivi) et le texte tel qu'il est entre dans les versions,
@@ -1524,7 +1528,7 @@ export function createWriter(host) {
         <div class="wr-banner-a"><button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('retry')">Réessayer</button></div>`;
     } else if (locked === 'pen') {
       const h = pens.holder(cur.id);
-      html = `<p><strong>${h ? esc(crew.name(h.place)) : 'Quelqu\'un'} écrit ici en ce moment.</strong> Vous lisez en direct. La place se libère toute seule après une pause.${waiting.has(cur.id) ? ' Ce que vous avez écrit sans réseau s\'y ajoutera ensuite.' : ''}</p>`;
+      html = `<p><strong>${h ? esc(crew.name(h.place)) : 'Quelqu\'un'} écrit ici en ce moment.</strong> Ses phrases arrivent à chaque pause, et la place se libère quelques minutes après la dernière.${waiting.has(cur.id) ? ' Ce que vous avez écrit sans réseau s\'y ajoutera ensuite.' : ''}</p>`;
     } else if (locked === 'part') {
       html = `<p><strong>${esc(inCharge(cur.id))} de cette partie.</strong> Vous pouvez la lire, et y écrire aussi.</p>
         <div class="wr-banner-a"><button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('enter')">Écrire ici</button></div>`;
@@ -1672,9 +1676,10 @@ export function createWriter(host) {
     setLocked('pen');
     if (ground) morph(ground);
     await jot(id);
+    // Les mots mis de côté d'abord : le texte de l'autre personne n'arrivera peut-être que dans un moment, et cette page peut se fermer avant
+    if (n >= 3) await texts.keep(id, mine, w, 'Écrit en même temps', 'other', ground || P.emptyDoc());
     const r = await texts.refresh(id);
     const rec = await texts.load(id);
-    if (n >= 3) { if (rec) await texts.keep(id, mine, w, 'Écrit en même temps'); else spare = { id, doc: mine, w }; }
     if (rec && rec.dirty) waiting.add(id);
     if (ac.signal.aborted || !cur || cur.id !== id) return;
     if (r && r.rec && r.kind !== 'none') await follow(r.rec);
@@ -1809,7 +1814,6 @@ export function createWriter(host) {
     if (kind === 'gone') { if (!dirty && !grip) { showText(cur, P.skeleton(subsOf(cur)), null); banner(); paint(); } return; }
     if (!rec) return;
     await follow(rec);
-    if (spare && spare.id === rec.ch) { const s = spare; spare = null; await texts.keep(rec.ch, s.doc, s.w, 'Écrit en même temps'); }
     if (!cur || cur.id !== rec.ch) return;
     if (!dirty) { setSaved('Enregistré'); $('wrSavedAt').textContent = ` ${dayText(rec.at)}`; }
     queue(seeWiped);
@@ -1830,18 +1834,32 @@ export function createWriter(host) {
         return;
       }
       const why = grip || claiming ? '' : lockOf(id);
-      if (why !== locked) setLocked(why);
+      if (why !== locked) { setLocked(why); if (!why) queue(seeWiped); }          // la place est libre et la page vide : ce que j'y tapais tout à l'heure se remet d'un geste
       if (place === 'text') { banner(); countLine(); }
     }
     for (const id of [...waiting]) if (!pens.holder(id)) deliver(id);
-    if (!up || place !== 'lib' || !shown) return;
-    clearTimeout(libT);
-    libT = setTimeout(async () => { await gather(); if (shown && place === 'lib') showLibrary(true); }, 1200);
+    if (up && place === 'lib' && shown) libSoon(true);
   }
-  /** Ce que les autres ont écrit depuis, dans les textes qui ne sont pas ouverts : avant de les montrer, de les exporter ou de les mesurer tous. */
+  /**
+   * La page des textes se met à jour : dès que le registre bouge (moved), puis chaque minute tant que quelqu'un écrit, puisque le registre ne
+   * redit pas chacun de ses envois. Rien n'est redessiné quand rien n'est arrivé.
+   */
+  function libSoon(moved = false, ms = 1200) {
+    clearTimeout(libT);
+    libT = setTimeout(async () => {
+      if (!shown || place !== 'lib') return;
+      const news = moved || !document.hidden ? await gather() : 0;
+      if (!shown || place !== 'lib') return;
+      if (moved || news) showLibrary(true);
+      if (host.chapters().some(ch => pens.holder(ch.id))) libSoon(false, LOOK);
+    }, ms);
+  }
+  /** Ce que les autres ont écrit depuis, dans les textes qui ne sont pas ouverts : avant de les montrer, de les exporter ou de les mesurer tous. Renvoie combien ont changé. */
   async function gather() {
-    if (!crew || !host.online()) return;
-    for (const id of await texts.behind()) if (!(cur && cur.id === id)) await texts.refresh(id);
+    let n = 0;
+    if (!crew || !host.online()) return n;
+    for (const id of await texts.behind()) if (!(cur && cur.id === id)) { const r = await texts.refresh(id); if (r && r.kind !== 'none') n++; }
+    return n;
   }
   /** fn a ces textes pour elle seule, dans ce navigateur et dans le groupe, tels que le groupe les a. Sinon elle n'est pas appelée : 'tab' (quelqu'un y est) ou 'net'. */
   const holding = (ids, fn) => (!crew ? alone(ids, fn) : alone(ids, async () => {
@@ -1859,6 +1877,8 @@ export function createWriter(host) {
       return await fn();
     } finally { for (const id of got) quit(id); }
   }));
+  /** Quelqu'un d'autre écrit là en ce moment. */
+  const begins = ch => { const h = crew && pens.holder(ch.id); return !!h && !h.me; };
   /** Sur la page des textes : qui est à celui-ci. */
   function whoLine(ch) {
     if (!crew) return '';
@@ -2527,11 +2547,11 @@ export function createWriter(host) {
     const row = (ch, i) => {
       const r = recs[i];
       const lost = !filled(r) && !!wipedOf(r);                       // vidé : ce qu'il disait se retrouve d'ici
-      const n = filled(r) || lost ? (r.vers || []).length : 0;
+      const n = filled(r) || lost || (crew && r) ? (r.vers || []).length : 0;      // à plusieurs, des mots mis de côté avant même le premier texte
       return `<li class="lib-row${filled(r) ? '' : ' none'}">
         <button type="button" class="lib-open" onclick="writeDo('open', ${i})">
           <span class="lib-t">${esc(ch.title)}</span>
-          <span class="lib-m">${filled(r) ? `${plural(r.w, 'mot')}<span data-pages="${i}"></span> · ${shortDay(r.at)}` : lost ? `Vidé ${shortDay(r.at)}` : none(ch)}</span>${whoLine(ch)}</button>
+          <span class="lib-m">${filled(r) ? `${plural(r.w, 'mot')}<span data-pages="${i}"></span> · ${shortDay(r.at)}` : begins(ch) ? 'Le texte arrive à la première pause' : lost ? `Vidé ${shortDay(r.at)}` : none(ch)}</span>${whoLine(ch)}</button>
         ${n ? `<button type="button" class="link-btn lib-v" onclick="writeDo('history', ${i})" title="Tout ce qui a été enregistré de ce texte">${plural(n, 'version')}</button>` : ''}
         <button type="button" class="wr-btn" onclick="writeDo('textMenu', ${i})" aria-haspopup="dialog" aria-label="Autres actions pour « ${esc(ch.title)} »" title="Autres actions">${icon('more')}</button></li>`;
     };
@@ -2565,7 +2585,7 @@ export function createWriter(host) {
       </div>`;
     libKey = libraryKey();
     if (place !== 'lib') go('lib');
-    if (!again) followSoon();
+    if (!again) { followSoon(); if (crew) libSoon(); }
     // Les pages demandent de mettre chaque texte en page : elles arrivent juste après, sans retenir l'affichage
     const now = $('wrLib').firstElementChild;
     for (let i = 0; i < list.length; i++) {
@@ -3568,7 +3588,7 @@ export function createWriter(host) {
       const rec = await texts.load(menuCh.id);
       const some = filled(rec);
       $('wrTextH').textContent = menuCh.title;
-      for (const el of document.querySelectorAll('#wrTextModal [data-some]')) el.classList.toggle('hidden', !some && !(el.dataset.some === 'vers' && wipedOf(rec)));
+      for (const el of document.querySelectorAll('#wrTextModal [data-some]')) el.classList.toggle('hidden', !some && !(el.dataset.some === 'vers' && (wipedOf(rec) || (crew && rec && (rec.vers || []).length))));
       const mine = owned(menuCh);
       const hand = planPages(menuCh) - (mine ? textPages(menuCh) : 0);
       $('wrTextOwn').classList.toggle('hidden', !!crew || !some || !counting() || hand < 0.05);

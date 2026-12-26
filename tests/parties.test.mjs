@@ -131,6 +131,15 @@ const textOf = table => (p, x) => { const t = table[`${p.id}>${x.title}`]; const
   const r = read(model(), doc(), { first: true, names: true });
   assert.deepEqual([show(r.plan), r.plan.map(c => c.id), r.out.renamed], ['Introduction 2 | Méthodologie 5 | Conclusion 1', ['c1', 'c2', 'c3'], []]);
 }
+// ── Un titre abrégé dans le plan, entier dans le document ─────────────────
+{
+  const both = (plan, doc) => { const r = read(planOf(...plan), docOf(...doc), { first: true }); return [show(r.plan), names(r.out.added)]; };
+  assert.deepEqual(both(['~Intro', '~Méthodo', '~Biblio'], ['Introduction=2', 'Méthodologie=5', 'Bibliographie=1']), ['Intro 2 | Méthodo 5 | Biblio 1', []]);
+  assert.deepEqual(both(['~Méthodologie', 'Bilan'], ['Méthodo=5', 'Bilan=1']), ['Méthodologie 5 | Bilan 1', []]);
+  // Deux parties du document commencent ainsi, ou le début est trop court pour rien dire : on ne devine pas
+  assert.deepEqual(both(['Méthodo', 'Bilan'], ['Méthodologie=5', 'Méthodologies comparées=3', 'Bilan=1'])[1].length > 0, true);
+  assert.deepEqual(both(['Cas', 'Bilan'], ['Casablanca=5', 'Fin=2', 'Bilan=1'])[1].length > 0, true);
+}
 // ── Une partie de plus ─────────────────────────────────────────────────────
 {
   // Au milieu : à sa place, et les autres ne bougent pas

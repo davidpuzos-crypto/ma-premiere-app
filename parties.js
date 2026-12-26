@@ -50,7 +50,8 @@ const pagesOf = p => (p.subsections && p.subsections.length ? p.subsections.redu
 const isLeaf = p => !(p.subsections && p.subsections.length);
 /** Les mots d'un titre, sans leur terminaison ; et deux titres dont l'un dit tout ce que dit l'autre. */
 const roots = t => new Set(normalizeTitle(t).split(' ').filter(w => w.length > 3).map(w => w.slice(0, 8).replace(/s$/, '')));
-const akin = (a, b) => { const [x, y] = [roots(a), roots(b)].sort((p, q) => p.size - q.size); return x.size > 0 && [...x].every(w => y.has(w)); };
+const sameRoot = (v, w) => v === w || (Math.min(v.length, w.length) >= 5 && (v.startsWith(w) || w.startsWith(v)));      // « Méthodo », « Intro », « Biblio »
+const akin = (a, b) => { const [x, y] = [[...roots(a)], [...roots(b)]].sort((p, q) => p.length - q.length); return x.length > 0 && x.every(w => y.some(v => sameRoot(v, w))); };
 
 /**
  * Remplit map, et how (d'où vient la réponse : 'same', 'title', 'text', 'place'), sur chaque partie du document ; guess quand la réponse
