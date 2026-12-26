@@ -331,6 +331,7 @@ const partage = createPartage({ commun, ctx: {
   hushed: id => { if (_loaded && id === _proj) renderReviewStrip(); },
   lost: (id, why, flat) => groupLost(id, why, flat),
   refused: (id, why) => groupRefused(id, why),
+  both: (id, x, who) => { if (_loaded && id === _proj) announce(Groupe.sayBoth(state, x, who), '', { key: 'eq-both', duration: 9000, action: { label: 'Voir', fn: () => openPart(x) } }); },
   get: lsGet, set: lsSet,
 } });
 

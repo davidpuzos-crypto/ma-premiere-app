@@ -1044,6 +1044,14 @@ export function sayNews(news, since, state, today) {
   return `${from} : ${list.slice(0, 3).map((t, i) => (i ? t[0].toUpperCase() + t.slice(1) : t)).join('. ')}.`;
 }
 
+/** « Hugo a pris « Contexte » aussi. Vous êtes deux sur cette partie. » id : une partie ou une tâche à mon nom ; who : les places qui viennent de m'y rejoindre. */
+export function sayBoth(state, id, who) {
+  const { m, t } = state.group;
+  const part = state.chapters.flatMap(ch => [ch, ...ch.subsections]).find(x => x.id === id);
+  if (!part && !t[id]) return '';
+  const all = part ? part.who || [] : Object.keys(t[id].who || {});
+  return `${sayNames(who.map(u => nameOf(m, u)))} ${who.length > 1 ? 'ont' : 'a'} pris ${quote(part ? part.title : t[id].n)} aussi. Vous êtes ${COUNT[all.length] || all.length} sur cette ${part ? 'partie' : 'tâche'}.`;
+}
 /** « Léa a retiré « Enquête » du plan. Vous y aviez noté 2 pages. » cuts : cutsOf, au moins une. */
 export function sayCuts(cuts, m) {
   const sum = k => tenth(cuts.reduce((s, x) => s + x[k], 0));

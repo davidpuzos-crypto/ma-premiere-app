@@ -68,7 +68,7 @@ function world(raw, seats, seed = 1) {
 
 /** Une application réduite à l'essentiel : un état, un bouton « + », un « Annuler ». keep : ce que garde l'appareil (Map) ; c : le même appareil, page rechargée. */
 function app(w, u, keep = null, c = w.client(u)) {
-  const a = { c, state: null, typing: false, away: false, lost: '', said: [], draws: 0, timers: [] };
+  const a = { c, state: null, typing: false, away: false, lost: '', said: [], both: [], draws: 0, timers: [] };
   const flat = () => copy({ ...a.state, group: undefined });
   const whole = () => a.p.raw(GID, { writer: {}, writingDays: [1, 2, 3, 4, 5], pauses: [], journal: {}, activity: {}, chapters: [] });
   /** Passer à un autre projet, et en revenir. */
@@ -81,7 +81,7 @@ function app(w, u, keep = null, c = w.client(u)) {
       if (a.away) return;
       a.state = first ? whole() : a.p.live(id, a.state, flat(), own);
     },
-    lost: (id, why, flat) => { a.lost = why; a.copy = flat; }, refused: (id, why) => { a.said.push(why); }, hushed() {},
+    lost: (id, why, flat) => { a.lost = why; a.copy = flat; }, refused: (id, why) => { a.said.push(why); }, hushed() {}, both: (id, x, who) => { a.both.push(`${x} ${who.map(u => G.nameOf(a.state.group.m, u)).join()}`); },
     ...(keep ? { get: k => keep.get(k) || null, set: (k, v) => { keep.set(k, v); } } : {}),
   } });
   a.save = () => { a.p.touched(GID); a.p.save(GID); };
@@ -401,6 +401,25 @@ for (const [times, left, said] of [[1, 1, []], [2, 0, ['denied']]]) {
   assert.deepEqual(ids(H), ['c 2/2']);
   L.state.chapters = G.putBack(L.state.chapters, L.p.shared(GID), ['c']); L.save(); await calm(w);
   assert.deepEqual(ids(H), []);
+}
+
+// Deux personnes prennent la même partie au même moment : chacune apprend que l'autre y est aussi, une fois
+{
+  const w = world(raw0(), seats, 12);
+  const [L, H] = ['lea', 'hugo'].map(u => app(w, u));
+  await calm(w);
+  const take = (a, id, more = [a.me]) => { if (a.state.group.t[id]) a.state.group.t[id].who = { ...(a.state.group.t[id].who || {}), [a.me]: true }; else G.give(a.state.chapters, id, 'who', [...new Set([...(a.leaf(id).who || []), ...more])]); a.save(); };
+  take(L, 'a'); take(H, 'a'); await calm(w);
+  assert.deepEqual([L.both, H.both, Object.keys(w.raw.p.a.who).length], [['a Hugo'], ['a Léa'], 2]);
+  // Une partie que j'ai depuis longtemps, ou que je prends en voyant que quelqu'un y est : rien à dire à qui la prend
+  take(L, 'b'); await calm(w);
+  assert.deepEqual([L.both.length, H.both.length], [1, 1]);
+  // Prise, puis rendue : la suite ne me regarde plus
+  take(L, 'c'); await calm(w); G.give(L.state.chapters, 'c', 'who', [ines]); L.save(); await calm(w); take(H, 'c'); await calm(w);
+  assert.deepEqual([L.both.length, H.both.length], [1, 1]);
+  L.state.group.t.t1 = { n: 'Bibliographie', o: 1 }; L.save(); await calm(w);
+  take(L, 't1'); take(H, 't1'); await calm(w);
+  assert.deepEqual([L.both[1], H.both[1]], ['t1 Hugo', 't1 Léa']);
 }
 
 // Un envoi dont la réponse s'est perdue repart, et la base ajoute deux fois : ces pages-là s'en vont, celles des autres restent

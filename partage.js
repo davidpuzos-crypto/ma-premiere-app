@@ -58,7 +58,8 @@ function ownChanges(was, now) {
  *       list() les écrits de groupe sont ouverts ; hushed(id) le groupe se tait, ou répond de nouveau (partage.hushed) ;
  *       lost(id, why, flat) on ne lit plus ce groupe : flat, la dernière copie, ou null ('gone', 'removed' : à la personne de dire si elle
  *       la garde, puis partage.end) ; refused(id, why) la base n'a pas voulu d'un changement ('plan' : quelqu'un d'autre a posé le premier
- *       plan, le mien s'est effacé) ; get(clé), set(clé, texte) ce que garde l'appareil.
+ *       plan, le mien s'est effacé) ; both(id, partie ou tâche, places) quelqu'un d'autre a pris en même temps ce que je viens de prendre ;
+ *       get(clé), set(clé, texte) ce que garde l'appareil.
  */
 export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, ms) }) {
   const all = new Map();
@@ -108,7 +109,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     settle(true);
   }
   function listen(id, own) {
-    const s = { id, me: own.p, own, team: null, base: null, last: null, held: null, news: [], inv: '', stop: () => {}, why: '', mute: '', heard: false, turn: 0, aside: asideOf(id), cuts: [], wrote: wroteOf(id) };
+    const s = { id, me: own.p, own, team: null, base: null, last: null, held: null, news: [], inv: '', stop: () => {}, why: '', mute: '', heard: false, turn: 0, aside: asideOf(id), cuts: [], wrote: wroteOf(id), took: new Set() };
     all.set(id, s);
     hear(s);
   }
@@ -203,11 +204,20 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     s.base = raw;
     s.last = next;
     s.team = crew;
+    const twice = first ? [] : doubled(s, mine, next);
     if (!first) ask(s, cutsOf(mine, next, s.me, s.wrote));
     const fresh = !s.seen && !s.cache;       // la première réponse du serveur, et non la copie gardée par l'appareil
     if (fresh) { s.seen = true; visit(s); }
     if (!still || (fresh && (s.news.length || s.cuts.length))) ctx.changed(s.id, first);
+    for (const [x, who] of twice) ctx.both(s.id, x, who);
     settle();
+  }
+  /** Ce que je viens de prendre (s.took), et que quelqu'un d'autre a pris aussi : [[partie ou tâche, places]]. Dit une fois. */
+  function doubled(s, was, now) {
+    const on = (x, id) => Object.keys((x.p[id] || x.t[id] || {}).who || {});
+    const out = [...s.took].filter(id => on(now, id).includes(s.me)).map(id => [id, on(now, id).filter(u => !on(was, id).includes(u))]).filter(x => x[1].length);
+    for (const [id] of out) s.took.delete(id);
+    return out;
   }
   function flush() {
     for (const s of [...all.values()]) {
@@ -279,6 +289,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     if (!list.length) return false;
     const first = !hasPlan(s.base) && hasPlan(s.last);
     noteHere(s, list);
+    for (const { path: [at, id, k, u], op } of list) if ((at === 'p' || at === 't') && k === 'who' && u === s.me) { if (op === 'set') s.took.add(id); else s.took.delete(id); }
     const ops = marked(s.id, list);
     s.base = applied(s.base, ops);
     if (newer(s)) { aside(s, [...s.aside, { ops }]); ctx.refused(s.id, 'newer'); return false; }

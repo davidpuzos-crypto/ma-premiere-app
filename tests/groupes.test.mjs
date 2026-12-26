@@ -530,6 +530,14 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   // Et la nouvelle « le plan a changé » ne répète pas ce qu'on demande déjà
   assert.deepEqual([G.newsOf(was, all, 'lea', T).map(n => n.k), G.newsOf(was, without('b'), 'lea', T, [{}, {}], ['b', 'b1', 'b2'])], [['plan'], []]);
 }
+// ── Deux personnes sur la même partie ──
+{
+  const s = project([ch('a', 'Un', 4), ch('b', 'Deux', 0, 0, [['b1', 'Terrain', 4], ['b2', 'Mesures', 5]])]);
+  G.give(s.chapters, 'a', 'who', ['lea', 'hugo']); G.give(s.chapters, 'b1', 'who', ['lea', 'hugo', 'ines']);
+  s.group.t = { t1: { n: 'Bibliographie', who: { lea: true, ines: true }, o: 1 } };
+  assert.deepEqual([G.sayBoth(s, 'a', ['hugo']), G.sayBoth(s, 'b1', ['hugo', 'ines']), G.sayBoth(s, 't1', ['ines']), G.sayBoth(s, 'z', ['ines'])].map(flat), [
+    'Hugo a pris « Un » aussi. Vous êtes deux sur cette partie.', 'Hugo et Ines ont pris « Terrain » aussi. Vous êtes trois sur cette partie.', 'Ines a pris « Bibliographie » aussi. Vous êtes deux sur cette tâche.', '']);
+}
 // ── Le code pour rejoindre ──
 {
   const c = G.newCode();
