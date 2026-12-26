@@ -1,10 +1,10 @@
 // Bouchon Firestore : stockage dans localStorage, sémantique proche de Firestore (fusion, lots atomiques,
 // requêtes simples, valeurs spéciales comme serverTimestamp ou increment).
 // Par défaut, comme en production avant l'ouverture de la promo : seules les données privées « users/… » sont autorisées.
+//   window.__fbConfig.team = true     simule les règles des écrits de groupe (le groupe, son invitation) ; mute : les groupes refusent de répondre
 //   window.__fbConfig.promo = true    simule les règles de la promo d'origine (fiches, encouragements, signalements)
 //   window.__fbConfig.social = true   simule les règles du fil (publications, réponses, réactions, abonnements, modération)
 //   window.__fbConfig.cams = true     et celles des caméras d'un salon ; sans quoi elles sont refusées, comme avant d'être posées
-//   window.__fbConfig.team = true     simule celles des écrits de groupe (le groupe, son invitation) ; mute : les groupes refusent de répondre
 // window.__fbRelay(changements), si un essai le donne : ce que cette page vient d'écrire, pour le rejouer chez une autre personne
 // Les règles simulées ici ne remplacent pas les vraies : celles-ci sont testées sur l'émulateur (rules.test.mjs,
 // social.test.mjs). Elles reprennent ce qui dépend de l'application : qui écrit quoi, avec quoi, dans le même envoi.
