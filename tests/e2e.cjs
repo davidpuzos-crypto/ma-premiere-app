@@ -2672,10 +2672,11 @@ async function begin(page, type, way) {
       await page.waitForSelector('#whatsNewModal:not(.hidden)');
       // Toutes écrites (pas de ligne vide ni de gabarit oublié), le suivi avant tout le reste, et pas un mot de la promo tant qu'elle est fermée
       const news = await page.$$eval('#whatsNewModal .wn-list li:not(.hidden)', els => els.map(e => e.textContent.trim()));
-      assert.equal(news.length, social ? 6 : 5);
+      assert.equal(news.length, social ? 5 : 4);
       assert.ok(news.every(t => t.length > 60 && !/undefined|\$\{|\{indent\}/.test(t)), news.join(' | '));
       assert.match(news[0], /^«\sModifier mon plan\s»\./);
       assert.equal(news.some(t => /salon|promo|ensemble/.test(t)), social);
+      assert.ok(!news.some(t => /groupe/.test(t)), 'pas un mot des groupes tant que leurs règles ne sont pas posées');
       await page.click('#whatsNewModal >> text=Fermer');
       assert.equal(await modalsOpen(page), 0);
       assert.deepEqual(page._errors, []);

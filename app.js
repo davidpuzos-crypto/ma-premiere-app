@@ -10384,7 +10384,8 @@ function closeMenu() {
    NOUVEAUTÉS & ACTIONS PAR URL
 ============================================================ */
 function openWhatsNew() {
-  document.getElementById('wnTogether').classList.toggle('hidden', !promo.hasFeed());     // pas un mot des salons tant que la promo est fermée
+  document.getElementById('wnTogether').classList.toggle('hidden', !promo.hasFeed());     // pas un mot des salons tant que la promo est fermée, ni des groupes tant que leurs règles ne sont pas posées
+  document.querySelectorAll('.wn-team').forEach(el => el.classList.toggle('hidden', !teams()));
   openModal('whatsNewModal');
 }
 
