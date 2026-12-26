@@ -8,6 +8,7 @@ import { WORK_TYPES, wordsFor, teamWords } from '../work.js';
 
 const T = '2026-12-28';                      // un lundi
 const clone = x => JSON.parse(JSON.stringify(x));
+const tenth = v => Math.round(v * 10) / 10;
 const flat = s => s.replace(/[\u00A0\u202F]/g, ' ');
 /** Des personnes, dans l'ordre où elles sont arrivées : { lea: { n: 'Léa', at } }. Deux prénoms à l'accent près ont chacun leur place : ines, ines2. */
 const people = (...names) => names.reduce((m, n, i) => {
@@ -25,7 +26,7 @@ const screen = (chapters, more = {}, group = {}) => ({ documentTitle: 'Dossier',
 const plus = (s, id, n, k = T) => {
   const l = G.leaves(s.chapters).find(x => x.id === id);
   const x = l.ss || l.ch;
-  x.writtenPages = Math.round((x.writtenPages + n) * 10) / 10;
+  x.writtenPages = tenth(x.writtenPages + n);
   s.activity[k] = Math.round(((s.activity[k] || 0) + n) * 100) / 100;
   G.noteOn(s, id, n, k);
   return s;
@@ -541,6 +542,137 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.deepEqual(day(5, { a: 3, b: 1 }), { a: 3, b: 1, _: 1 }, 'corrigé à la hausse, le reste est sans partie');
   assert.deepEqual([day(2, { a: 3, b: -1 }), day(-1, { a: 1, b: -2 })], [{ a: 3, b: -1 }, { a: 1, b: -2 }], 'un document relu a pris à l\'une ce qu\'il donne à l\'autre : le compte est juste, rien ne bouge');
   assert.deepEqual(day(1, { a: 3, b: -1 }), { a: 2, b: -1 }, 'corrigé d\'une page, il en rend une, pas deux');
+}
+
+// ── Des histoires au hasard : quoi qu'on ait fait avant, l'écran a toujours quelque chose de juste et de lisible à dire ──
+{
+  let seed = 20261228;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const int = (a, b) => a + Math.floor(rnd() * (b - a + 1));
+  const pick = l => l[Math.floor(rnd() * l.length)];
+  const NAMES = ['Léa', 'Hugo', 'Inès', 'Ines', 'Émile', 'Yann', 'Marie-Antoinette-Joséphine', 'Jean-Baptiste de la Tour Vert', ...TWELVE.slice(3)];
+  const TITLES = ['Introduction', 'Contexte', 'L\'école', 'Bilan', 'Conclusion', 'Œuvres', '2026', 'Le travail saisonnier dans les vignes du Languedoc au dix-neuvième siècle'];
+  const PAGES = [0, 0, 0.1, 0.5, 1, 1.9, 2, 3, 7.5, 12, 40];
+  const bare = { off: {}, own: {}, moves: [] };
+  /** Ce qui cloche dans une phrase ; '' si elle se lit bien. */
+  const wrong = t => (typeof t !== 'string' ? 'pas une phrase' : /undefined|NaN|null|Infinity|\[object/.test(t) ? 'un mot de machine' : /[–—]/.test(t) ? 'un tiret'
+    : /(^|[^\d,])0,0(\D|$)| sur 0(?![\d,])|\(0 page|(encore|reste|soit) 0 /.test(t) ? 'un zéro pour rien' : /(^|[^\d,])[01](,\d)? (sous-parties|parties|pages|tâches|personnes)/.test(t) ? 'un pluriel de trop'
+    : /(^|[^\d,])([2-9]|\d\d+)(,\d)? (sous-partie|partie|page|tâche|personne)(?![\p{L}-])/u.test(t) ? 'un pluriel qui manque' : / {2}|^ | $| [.,]|\.\.|,,|: ?\.|« »|\(\)/.test(t) ? 'un trou'
+    : /-\d/.test(t) ? 'un nombre négatif' : /\b(de|que) (Inès|Ines|Émile|Ana|Eva|Ida)/.test(t) ? 'une élision' : /en retard|manqué|devriez/.test(t) ? 'un reproche' : '');
+  let states = 0;
+  for (let run = 0; run < 110; run++) {
+    const did = [];
+    let today = addDays('2026-10-20', int(0, 200));          // l'heure change le 25 octobre et le 28 mars
+    let n = 0;
+    const id = () => `x${++n}`;
+    const m = {};
+    const join = name => G.addPeople(m, [name], `${today}T10:00:00.000Z`, () => `p${id()}`)[0];
+    const me = join('Léa');
+    for (let i = pick([1, 2, 3, 3, 4, 12]) - 1; i > 0; i--) join(NAMES[i]);
+    let s = screen(Array.from({ length: int(1, 6) }, () => part(id(), pick(TITLES), pick(PAGES))), { documentTitle: pick(['Dossier', 'L\'eau', '']), deadline: null, introLast: rnd() < 0.5, trackedSince: today }, { me, m, here: { [me]: true } });
+    // Comme dans l'application : ce que l'écran a changé passe par le document commun, et en revient
+    let last = null;
+    const settle = (shared = G.toShared(s, me, last, today)) => { last = clone(shared); s = { ...s, ...G.fromShared(clone(shared), s, me) }; };
+    settle();
+    let was = { copy: clone(last), day: today }, stale = [];
+    for (let step = 0; step < 25; step++) {
+      const l = s.chapters.length ? pick(G.leaves(s.chapters)) : null;
+      const x = l && pick([l, l, l.ch]);                      // une partie, ou son chapitre
+      const seats = G.placesOf(s.group.m);
+      const day = () => pick(['', today, addDays(today, 1), addDays(today, -1), addDays(today, int(-60, 150)), addDays(today, int(420, 800))]);
+      const note = (v, k = today) => { const o = l.ss || l.ch; const d = Math.max(v, -tenth(o.writtenPages)); if (d) plus(s, l.id, d, k); };
+      const acts = {
+        page: () => note(pick([0.1, 0.5, 1, 1, 2, 3.7, -1]), pick([today, today, addDays(today, -1), addDays(today, -7), addDays(today, 1)])),
+        finir: () => note(Math.max(0, l.target - l.written)),
+        'sans partie': () => { s.activity[today] = tenth((s.activity[today] || 0) + 0.3); },
+        'jour corrigé': () => { for (const k of Object.keys(s.activity).slice(0, 1)) { s.activity[k] = tenth(s.activity[k] / 2); fitParts(s, k); } },
+        prévoir: () => { (l.ss || l.ch).targetPages = pick(PAGES); },
+        confier: () => G.give(s.chapters, x.id, 'who', seats.filter(() => rnd() < 0.4)),
+        prendre: () => G.give(s.chapters, x.id, 'who', [me]),
+        dater: () => G.give(s.chapters, x.id, 'due', day()),
+        écrit: () => G.mark(s, x.id, pick(['sent', 'sent', 'ok', '']), today),
+        'tout écrit': () => s.chapters.forEach(c => G.mark(s, c.id, pick(['sent', 'ok']), today)),
+        ajouter: () => Plan.add(s.chapters, { id: id(), title: pick(TITLES), target: pick(PAGES) }, l && rnd() < 0.5 ? { in: l.ch.id } : {}),
+        découper: () => Plan.split(s.chapters, l.ch.id, [pick(TITLES), pick(TITLES)], id),
+        fusionner: () => Plan.merge(s.chapters, bare, x.id),
+        ranger: () => Plan.toSub(s.chapters, l.ch.id, '', id),
+        sortir: () => Plan.toChapter(s.chapters, l.id),
+        retirer: () => Plan.remove(s.chapters, bare, x.id),
+        vider: () => { if (rnd() < 0.2) s.chapters.length = 0; },
+        remettre: () => { settle(); const gone = G.goneOf(last); if (gone.length) { delete last.p[pick(gone).id].gone; settle(G.cleanShared(last)); } },
+        arriver: () => { if (seats.length < 12) { const [u] = G.addPeople(s.group.m, [pick(NAMES)], `${today}T1${int(0, 9)}:00:00.000Z`, () => `p${id()}`); if (rnd() < 0.5) s.group.here[u] = true; } },
+        partir: () => { const u = pick(seats); if (u !== me) { delete s.group.m[u]; delete s.group.here[u]; } },
+        tâche: () => { s.group.t[id()] = { n: pick(['Bibliographie', 'Dépôt', 'Page de garde']), o: n, ...(rnd() < 0.6 ? { who: { [pick(seats)]: true } } : {}), ...(rnd() < 0.5 ? { d: day() } : {}) }; },
+        faite: () => { for (const k of Object.keys(s.group.t).slice(0, 1)) s.group.t[k].ok = today; },
+        rendre: () => { s.deadline = day() || null; s.deadlineMonth = !!s.deadline && rnd() < 0.3; s.dueFrom = pick(['', today]); s.marginDays = pick([null, null, 0, 14]); },
+        bientôt: () => { s.deadline = addDays(today, int(0, 25)); s.deadlineMonth = false; },
+        document: () => { s.link = pick(['', 'https://exemple.fr/doc']); if (l) { s.docFiles = { g_doc: { name: 'Notre texte' } }; Object.assign(l.ss || l.ch, { docFile: 'g_doc', docPages: Math.min(l.written, pick([0, 1, 2.2])) }); } },
+        attendre: () => { today = addDays(today, pick([1, 1, 2, 7, 30])); },
+      };
+      const act = pick([...Object.keys(acts), 'page', 'page', 'finir', 'confier', 'prendre', 'dater', 'écrit', 'attendre']);
+      if (l || ['ajouter', 'remettre', 'arriver', 'partir', 'tâche', 'faite', 'rendre', 'bientôt', 'document', 'attendre'].includes(act)) acts[act]();
+      settle();
+      did.push(act);
+      states++;
+
+      const here = why => `histoire ${run}, le ${today}, ${why} ; juste avant : ${did.slice(-6).join(', ')}`;
+      const list = G.leaves(s.chapters);
+      const jobs = Object.values(s.group.t);
+      const over = [...new Set([s.deadline, G.endOf(s, today), ...list.map(y => y.due), ...jobs.map(y => y.d)])].filter(d => d && d < today).map(d => new RegExp(`le ${G.nearly(d, today)}(?! \\d{4})`));
+      const say = (from, t, late = false) => {
+        const f = typeof t === 'string' ? flat(t) : t;
+        if (wrong(f)) assert.fail(here(`${from}, ${wrong(f)} : ${JSON.stringify(f)}`));
+        if (!late && over.some(d => d.test(f.replace(/^Depuis[^:]*/, '')))) assert.fail(here(`${from}, une date passée se dit comme si elle venait : ${JSON.stringify(f)}`));
+      };
+      const sure = (ok, why) => { if (!ok) assert.fail(here(why)); };
+      const nums = (from, ...values) => sure(values.every(v => Number.isFinite(v) && v >= 0), `${from}, pas des nombres : ${values}`);
+      const all = list.length > 0 && list.every(y => y.done);
+
+      const totals = G.sums(s.chapters);
+      nums('sums', totals.total, totals.written);
+      const d = G.dayOf(s, today, l ? l.id : '');
+      say('dayOf', d.head); say('dayOf', d.text);
+      if (d.val) { nums('dayOf', d.val[0]); say('dayOf', `${String(d.val[0]).replace('.', ',')} ${d.val[1]}`); }
+      for (const b of [d.go, d.also]) if (b) { say('dayOf, un bouton', b.label); sure(!b.id || list.some(y => y.id === b.id), 'dayOf, un bouton qui mène à une partie disparue'); }
+      sure(!!d.val !== !!d.head && d.pct >= 0 && d.pct <= 100, 'dayOf, un nombre ou une phrase, et une barre entre 0 et 100');
+      sure((d.is === 'all') === all && (G.sayDoneParts(s) === 'Tout est écrit') === all, '« Tout est écrit » se dit partout, ou nulle part');
+      sure(all || (d.is === 'none') === !list.some(y => y.who.includes(me)), 'dayOf, rien à mon nom');
+      say('jobOf', (G.jobOf(s, today) || { text: '' }).text);
+      say('sayDoneParts', G.sayDoneParts(s));
+      G.headOf(s).forEach(y => say('headOf', y.text));
+      let free = 0;
+      for (const ch of s.chapters) for (const y of [ch, ...ch.subsections]) {
+        const w = G.whoOf(s, y.id, today), f = G.sheetOf(s, y.id, today);
+        say('whoOf', w.text, true); say('sayCharge', G.sayCharge(s, y.id, today), true); say('namesOn', G.namesOn(s, y.id)); say('sayDone', G.sayDone(s, y.id, 'https://exemple.fr'));
+        sure(!!w.text, 'whoOf, une ligne vide');
+        nums('sheetOf', f.hand, f.target, f.written, f.left);
+        sure(f.title === y.title && f.who.every(u => s.group.m[u]) && !(f.done && f.left), 'sheetOf');
+        if (y === ch) free += w.is === 'free' ? G.leaves([ch]).filter(z => !z.done).length : Number((/(\d+) à prendre$/.exec(flat(w.text)) || [0, 0])[1]);
+        for (const v of [0.5, 1, 3]) say('sayMore', (G.sayMore(s, y.id, v) || { text: '' }).text);
+      }
+      sure(free === G.freeParts(s).length, 'autant de parties à prendre sur les lignes qu\'en tête du plan');
+      for (const y of G.mineToDo(s, today)) sure(y.title && /^\d{4}-\d\d-\d\d$/.test(y.by), 'mineToDo');
+      const fc = G.teamForecast(s, totals, today);
+      const p = G.paceLine(s, fc, today);
+      for (const t of [p.label, p.fact, p.sub, G.sayGuess(fc, today), ...G.sayPace(s, fc, today)]) say('le rythme', t);
+      for (const k of [today, ...Object.keys(s.group.days)]) {
+        const y = G.dayParts(s, k);
+        sure(y.parts.every(z => Number.isFinite(z.n) && !z.id === !z.title) && Math.abs(y.parts.reduce((a, z) => a + z.n, 0) - y.n) < 0.05 * (y.parts.length + 2), 'dayParts, la journée est la somme de ses parties');
+        sure(partsOn(s, k).every(z => z.s && z.p > 0), 'partsOn');
+      }
+      for (const t of [G.sayLoads(G.loadsOf(s)), G.sayInvite(s, today, 'rapport', 'https://exemple.fr', 'K7MP4XQT'), ...G.sayPlan(s, today).split('\n'), ...G.sayWhere(s, totals, today).split('\n')]) say('un message', t);
+      const news = G.newsOf(was.copy, last, me, today, [{ [me]: true }, s.group.here]);
+      say('sayNews', G.sayNews(news, was.day, s, today)); say('sayNews, calculées plus tôt', G.sayNews(stale, was.day, s, today));
+      const inv = G.readInvite(clone(G.inviteOf(last, { id: 'gabcdef', here: s.group.here, code: 'K7MP4XQT', course: '' }, me, today)));
+      for (const y of inv.people) { const share = G.shareIn(inv, y.id); if (share.rows.length || share.tasks.length) { say('sayYes', G.sayYes(share, today)); say('sayRather', G.sayRather(share, 'Bilan', 'https://exemple.fr')); } }
+      nums('needsEye', G.needsEye(G.readCard({ s: clone(G.cardOf(s, today)) }), today).days);
+      const solo = G.soloOf(s);
+      sure(!/"(who|due|review|docFile)":/.test(JSON.stringify(solo.chapters)) && !solo.link && !Object.keys(solo.docFiles).length && !solo.group, 'soloOf');
+      if (rnd() < 0.15) stale = news;
+      if (rnd() < 0.15) was = { copy: clone(last), day: today };
+    }
+  }
+  assert.equal(states, 2750);
 }
 
 console.log('groupes.js : ce que montre l\'écran d\'un groupe OK');
