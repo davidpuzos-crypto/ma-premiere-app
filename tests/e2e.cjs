@@ -9376,7 +9376,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await rdOpen(page, 'ai');
     let [title, , text, acts, foot] = await rdSays(page);
     assert.equal(title, 'Détecteur d\'IA');
-    assert.match(text, /rien n'est envoyé.*Il repère 78 passages d'IA sur 100, et se trompe sur 5 passages écrits par une personne sur 1 000\. Ce n'est jamais une preuve\./);
+    assert.match(text, /rien n'est envoyé.*Il repère 60 passages d'IA sur 100, et se trompe sur 5 passages écrits par une personne sur 1 000\. Ce n'est jamais une preuve\./);
     assert.equal(acts, 'Télécharger (55 Mo) | Ce qu\'il vaut');
     assert.match(foot, /Une seule fois/);
     await still(page, 'detecteur-1-premiere-fois.png');
@@ -9406,7 +9406,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await rdDo(page, 'keep');
     await rdSaid(page, 0, 'Tout est relu.');
     await rdDo(page, 'back');
-    await rdSaid(page, 0, 'Rien ici ne ressemble à un texte d\'IA');
+    await rdSaid(page, 0, 'Rien de repéré ici');
     // Rien n'est parti, et le compte n'en sait rien
     assert.deepEqual(sent, [], 'aucune demande hors du site');
     assert.ok(!/jdb_read|is-fort|detecteur|bibliothèques universitaires occupent[^"]*fort/.test(await page.evaluate(() => JSON.stringify(window.__fbStore.all()))), 'rien dans le compte');
@@ -9416,7 +9416,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await edReady(page);
     const before = await page.evaluate(() => performance.getEntriesByType('resource').filter(r => /\/detecteur\//.test(r.name)).length);
     await rdOpen(page, 'ai');
-    await rdSaid(page, 0, 'Rien ici ne ressemble à un texte d\'IA');
+    await rdSaid(page, 0, 'Rien de repéré ici');
     assert.equal(await page.evaluate(() => performance.getEntriesByType('resource').filter(r => /\/detecteur\//.test(r.name)).length), before, 'rien ne se télécharge une seconde fois');
     // Le retirer : il faudra le télécharger de nouveau
     await rdDo(page, 'aiworth');
@@ -9454,7 +9454,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await edReady(page);
     await until(async () => (await near()) === 'IA : rien à signaler', 'toujours là', 9000);
     await page.click('#wrRdAi');
-    await rdSaid(page, 0, 'Rien ici ne ressemble à un texte d\'IA');
+    await rdSaid(page, 0, 'Rien de repéré ici');
     await page.uncheck('#wrAiOn');
     await rdDo(page, 'close');
     await until(async () => (await near()) === '', 'silence');
@@ -9624,7 +9624,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await rdAt(page, 'send');
     const [title, , body, acts] = await rdSays(page);
     assert.deepEqual([title, body.replace(/\d+ extraits/, 'N extraits'), acts], ['Chercher ce qui est déjà publié',
-      'Ce texte (510 mots) Tout le travail, 2 textes (765 mots) N extraits de six mots partiront vers HAL, Wikipédia et OpenAlex. Quand HAL ou Wikipédia en retrouve un, les mots qui l\'entourent y partent aussi. Ni votre nom, ni vos titres, ni le texte entier. Comptez moins d\'une minute. Vous pouvez écrire pendant ce temps.', 'Chercher | Voir les extraits | Annuler']);
+      'Ce texte (510 mots) Tout le travail, 2 textes (765 mots) N extraits de six mots partiront vers HAL, Wikipédia et OpenAlex. Quand l\'un d\'eux est retrouvé, les mots d\'alentour partent aussi : HAL peut recevoir, par petits bouts, la plus grande partie du texte. Ne partent jamais : vos titres, les nombres, et les mots à majuscule, donc les noms. Un entretien ou un dossier de patient partirait sans les noms : cherchez plutôt les autres chapitres. Comptez moins d\'une minute. Vous pouvez écrire pendant ce temps.', 'Chercher | Voir les extraits | Annuler']);
     await still(page, 'plagiat-1-envoi.png');
 
     // « Voir les extraits » : ce sont des bouts de ce texte, et il y en a autant que ce qui est dit

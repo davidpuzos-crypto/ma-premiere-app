@@ -44,6 +44,35 @@ const run = async (b, net, memory = P.nothingYet(), more = {}) => {
 const hal = (id, title, by, year, body) => ({ id, title, by, year, text: body, url: `https://theses.hal.science/tel-${id}` });
 const { warn } = console;
 
+// ── Un nom, un nombre, une adresse ne partent jamais ─────────────
+// Ni dans un extrait, ni parmi les mots d'alentour d'un emprunt retrouvé, ni dans ce que Wikipédia se voit demander de nouveau.
+{
+  const r = dice(41);
+  // Un document qui a un nom, un nombre ou une adresse tous les huit mots ; deux de ses passages sont recopiés
+  const SECRETS = ['Naël', 'Martineau', '1743', 'Saint-Aubin', 'camille.lemoine@exemple.fr', 'Oyonnax', '0612345678', 'www.exemple.org/ines', 'McKinley', '@pistou'];
+  const SOURCE = invent(r, 700).split(' ').map((w, k) => (k % 8 === 5 ? `${w} ${SECRETS[(k >> 3) % SECRETS.length]}` : w)).join(' ');
+  const taken = (from, n) => SOURCE.split(' ').slice(from, from + n).join(' ');
+  const LOAN = taken(120, 150);
+  const TEXT = [
+    'Je soussignée Camille Martineau, étudiante en histoire, habite à Oyonnax depuis trois ans avec un vieux chien.',
+    `${invent(r, 60)} Naël a écrit en haut de la page que les marchands sont partis avant la nuit.`,
+    LOAN,
+    `${invent(r, 50)} Plus tard, martineau a relu ces lignes avec son frère Pistou, et Martineau les a gardées.`,
+    taken(500, 90),
+  ];
+  for (const docs of [{ hal: [{ id: 7, title: 'Un essai', by: 'A. Exemple', year: 2010, url: 'https://exemple.org/7', text: SOURCE }] }, { wiki: [{ title: 'Un article', text: `${LOAN} ${invent(r, 80)} ${TEXT[4]}` }] }]) {
+    const net = network(docs);
+    const { said } = await run(blocks(...TEXT), net);
+    assert.ok(said.length >= 2, `les deux emprunts sont retrouvés (${said.map(x => x.title)})`);
+    const all = net.sent.flatMap(x => [...x.says.matchAll(/"([^"]+)"/g)].map(m => m[1])).filter(q => /\p{L}/u.test(q));
+    assert.ok(all.length > 40, `${all.length} suites de mots`);
+    const HERE = /^(?:naël|martineau|camille|lemoine|saint|aubin|oyonnax|pistou|mckinley|exemple|ines|www|.*\d.*)$/;
+    for (const q of all) assert.ok(!q.split(' ').some(w => HERE.test(w)), `parti vers un service : ${q}`);
+    // Un paragraphe recopié mot pour mot se dit tel quel, noms compris : on ne les a pas demandés, mais tout s'y retrouve autour d'eux
+    assert.match(said[0].why, /^Ces \d+ mots sont aussi dans/);
+  }
+}
+
 // ── Ce qui peut partir ───────────────────────────────────────────
 const rnd = dice(7);
 {
