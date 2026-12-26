@@ -760,6 +760,8 @@ console.log('visuals.js : dessins OK');
   assert.ok(week.size >= 2, 'la phrase change d\'un jour à l\'autre');
   assert.match(H.prognosisLine({ ...base, status: 'none' }, '2026-11-27'), /\u00A0[:?»]|^[^:?»]*$/, 'espaces insécables à la française');
   assert.equal(H.prognosisLine({ status: 'weird', hasEnd: true, basis: 'recent', daysToEnd: 10 }, '2026-11-26').length > 0, true);
+  // Un prénom après « de »
+  assert.equal(['Inès', 'Émile', 'eva', 'Œdipe', 'Yves', 'Yasmine', 'Hugo', 'Léa', 'Иван', ''].map(H.sayOf).join(', '), 'd\'Inès, d\'Émile, d\'eva, d\'Œdipe, d\'Yves, de Yasmine, de Hugo, de Léa, de Иван, de ');
 }
 console.log('humour.js : pronostic OK');
 

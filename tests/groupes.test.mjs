@@ -461,6 +461,13 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   assert.equal(G.needsEye(card(), addDays(G.endOf(s, T), 2)).rows.map(r => r.title).join(), 'Un,Deux');
   s.help = '2026-12-27';
   assert.equal(G.needsEye(card(), T).why, 'help');
+  // La date de rendu, ou le mois quand on ne connaît que lui : jamais un jour que personne n'a donné
+  const due = () => [card().deadline, card().deadlineMonth, G.dueOn(card(), T).replace(/\u00A0/g, ' ')];
+  assert.deepEqual(due(), ['2027-01-18', false, 'le 18 janvier']);
+  Object.assign(s, { deadline: '2027-01-31', deadlineMonth: true });
+  assert.deepEqual(due(), ['2027-01-31', true, 'en janvier 2027']);
+  s.deadline = null;
+  assert.deepEqual([card().deadline, card().deadlineMonth], ['', false]);
   assert.equal(G.needsEye(G.readCard(null), T).why, '');
 }
 // ── Quoi de neuf depuis ma dernière visite ; qui a fait quoi ; ce qu'on dit au groupe ──
@@ -470,8 +477,11 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   G.give(s.chapters, 'a', 'who', ['hugo']); s.chapters[0].writtenPages = 4; s.activity[T] = 4; G.noteOn(s, 'a', 4, T);
   G.give(s.chapters, 'b', 'who', ['lea']); G.give(s.chapters, 'c', 'who', ['ines']); s.deadline = '2027-01-20';
   const news = G.newsOf(was, G.toShared(s, 'lea'), 'lea', T, [{ lea: true }, { lea: true, hugo: true }]);
-  assert.deepEqual(news.map(x => x.k), ['deadline', 'mine', 'done', 'taken', 'in', 'pages']);
-  assert.deepEqual([news[1].title, news[2].title, news[3].who, news[4].who, news[5].parts, news[5].n], ['Deux', 'Un', ['ines'], ['hugo'], [{ id: 'a', title: 'Un', n: 4 }], 4]);
+  assert.deepEqual(news.map(x => x.k), ['deadline', 'mine', 'done', 'taken', 'in'], '« Un » est écrit : ses pages ne s\'annoncent pas en plus');
+  assert.deepEqual([news[1].title, news[2].title, news[3].who, news[4].who], ['Deux', 'Un', ['ines'], ['hugo']]);
+  const more = clone(s);
+  more.chapters[2].writtenPages = 2; more.activity[T] += 2; G.noteOn(more, 'c', 2, T);
+  assert.deepEqual(G.newsOf(was, G.toShared(more, 'lea'), 'lea', T).filter(x => x.k === 'pages'), [{ k: 'pages', parts: [{ id: 'c', title: 'Trois', n: 2 }], n: 2 }]);
   assert.deepEqual([G.newsOf(was, was, 'lea', T), G.newsOf(null, was, 'lea', T)], [[], []]);
   // Ce que j'ai fait moi-même, dans ma partie, n'est pas une nouvelle
   const mine = clone(G.toShared(s, 'lea'));
@@ -539,7 +549,7 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   assert.deepEqual(G.loadsOf(st).map(x => [x.name, x.pages, x.tasks]), [['Lea', 6, 1], ['Hugo', 3, 0], ['Ines', 3, 0]]);
   assert.equal(flat(G.sayLoads(G.loadsOf(st))), 'Vous 6 pages et 1 tâche, Hugo 3, Ines 3');
   const link = 'https://lejournaldebord.org/groupe/?c=K7MP4XQT';
-  assert.equal(flat(G.sayInvite(st, T, 'travail', link, 'K7MP4XQT')), `J'ai posé le plan de notre travail « Dossier » : 19 pages, à rendre le 18 janvier. Il reste une partie à prendre. Pour voir, sans compte : ${link} (code K7MP 4XQT)`);
+  assert.equal(flat(G.sayInvite(st, T, 'travail', link, 'K7MP4XQT', true)), `J'ai posé le plan de notre travail « Dossier » : 19 pages, à rendre le 18 janvier. Il reste une partie à prendre. Pour voir, sans compte : ${link} (code K7MP 4XQT)`);
   G.give(st.chapters, 'c', 'who', ['ines']);
   assert.match(flat(G.sayInvite(st, T, 'travail', link, 'K7MP4XQT')), /Chaque partie a un prénom, et tout peut encore changer/);
   const inv = G.readInvite(clone(G.inviteOf(G.toShared(st, 'lea'), { ...st.group, id: 'gabcdef' }, 'lea', T)));

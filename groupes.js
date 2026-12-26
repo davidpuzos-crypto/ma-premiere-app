@@ -12,7 +12,8 @@
          days: { 'AAAA-MM-JJ': { partie: pages } }          ce que chaque partie a gagné, quel jour ; « _ » : on ne sait pas laquelle
          t: { id: { n, who, d, ok, o } }                    ce qui ne se compte pas en pages : la bibliographie, le dépôt…
          meet                                               l'heure que le groupe se donne pour écrire ensemble
-         docFiles, docIgnore, w }                           le document suivi pour tous, les textes écrits ici, leur mise en page
+         docFiles, docIgnore, w,                            le document suivi pour tous, les textes écrits ici, leur mise en page
+         x: { envoi: 1 } }                                  2 : un envoi refait par le réseau, compté deux fois (partage.js l'en retire)
    Aucun compte n'y est nommé : un prénom ne mène pas au pseudonyme de la promo. Personne n'y commande : tout membre change le plan,
    ajoute un prénom ou libère une place. Et personne n'y est compté : dans un document commun, on ne sait pas qui a écrit une
    page ; on sait quelle partie elle fait avancer, et c'est cela qui s'écrit.
@@ -221,10 +222,12 @@ function cleanTable(raw, clean, max, ok = k => k.length <= 128) {
   return out;
 }
 
+/** Une tâche tient en 80 signes (le champ du tableau de bord aussi, index.html), et un groupe en garde quarante. */
+export const JOB_SIGNS = 80, MAX_JOBS = 40;
 function cleanTask(x) {
-  if (!isObj(x) || !str(x.n, 80).trim()) return null;
+  if (!isObj(x) || !str(x.n, JOB_SIGNS).trim()) return null;
   const who = cleanSet(x.who, okPlace, MAX_MEMBERS);
-  return { n: str(x.n, 80).trim(), o: Number.isFinite(x.o) ? x.o : 1e6, ...(some(who) ? { who } : {}), ...(isDayKey(x.d) ? { d: x.d } : {}), ...(isDayKey(x.ok) ? { ok: x.ok } : {}) };
+  return { n: str(x.n, JOB_SIGNS).trim(), o: Number.isFinite(x.o) ? x.o : 1e6, ...(some(who) ? { who } : {}), ...(isDayKey(x.d) ? { d: x.d } : {}), ...(isDayKey(x.ok) ? { ok: x.ok } : {}) };
 }
 
 /** Une personne : son prénom, et quand elle a été ajoutée. */
@@ -265,7 +268,7 @@ export function cleanShared(raw) {
   const r = isObj(raw) ? raw : {};
   const m = cleanTable(r.m, cleanPerson, 40, okPlace);
   const { p, short } = cleanParts(r.p);
-  const t = cleanTable(r.t, cleanTask, 40, okId);
+  const t = cleanTable(r.t, cleanTask, MAX_JOBS, okId);
   // Un prénom retiré n'est plus à côté de rien
   for (const x of [...Object.values(p), ...Object.values(t)]) {
     if (!x.who) continue;
@@ -459,13 +462,16 @@ function diff(form, a, b, path, out) {
   return out;
 }
 
-/** Une seule écriture par champ : ce qui s'ajoute à un changement déjà prévu s'y fond. */
-function fold(ops, more) {
+/** Une seule écriture par champ : ce qui s'ajoute à un changement déjà prévu s'y fond, et ce qui change en entier remplace ce qu'on y changeait en détail. */
+export function fold(ops, more) {
   for (const x of more) {
     const over = ops.find(o => o.op !== 'inc' && o.path.length <= x.path.length && o.path.every((k, i) => k === x.path[i]));
     const twin = ops.find(o => o.op === 'inc' && x.op === 'inc' && same(o.path, x.path));
     if (twin) twin.v = cents(twin.v + x.v);
-    else if (!over) ops.push(x);
+    else if (!over) {
+      for (const o of ops.filter(o => o.path.length > x.path.length && x.path.every((k, i) => k === o.path[i]))) ops.splice(ops.indexOf(o), 1);
+      ops.push(x);
+    }
     else if (over.path.length < x.path.length) over.v = applied(over.v || {}, [{ ...x, path: x.path.slice(over.path.length) }]);
     else Object.assign(over, x.op === 'inc' ? { op: 'set', v: cents((over.v || 0) + x.v) } : x);
   }
@@ -796,8 +802,8 @@ const quote = t => `«${nbsp}${t}${nbsp}»`;
 const short = t => (t.length > 40 ? `${t.slice(0, 39).trimEnd()}…` : t);
 /** Une date proche se dit sans son année. */
 export const nearly = (d, today) => sayDate(d, Math.abs(diffDays(today, d)) < 300 ? d : today);
-/** « le 29 janvier », ou « en janvier 2027 » quand on ne connaît que le mois. */
-const dueOn = (state, today) => (state.deadlineMonth ? `en ${sayDate(state.deadline, today, true)}` : `le ${nearly(state.deadline, today)}`);
+/** « le 29 janvier », ou « en janvier 2027 » quand on ne connaît que le mois. state : un écrit, ou la fiche d'un groupe (readCard). */
+export const dueOn = (state, today) => (state.deadlineMonth ? `en ${sayDate(state.deadline, today, true)}` : `le ${nearly(state.deadline, today)}`);
 /** « 2 parties », « 1 personne ». */
 const few = (n, one, many = one + 's') => `${n}${nbsp}${n > 1 ? many : one}`;
 /** « Vous et Hugo » ; au-delà de deux, « Hugo et 2 autres ». */
@@ -907,6 +913,7 @@ export function dayOf(state, today, at = '') {
   const read = list.filter(l => l.done && l.review === 'sent');
   const toRead = read.find(l => !l.who.includes(me)) || read[0];
   const reading = toRead && { do: 'read', id: toRead.id, label: `Relire ${quote(short(toRead.title))}` };
+  const readSaid = () => `${quote(toRead.title)}${toRead.who.length ? `, par ${sayWho(state, toRead.who)},` : ''} attend une relecture.`;
   const free = freeParts(state);
   const take = free.length ? { do: 'take', id: free.length === 1 ? free[0].id : '', label: free.length === 1 ? 'La prendre' : 'Choisir une partie' } : null;
   const freeSaid = () => `À prendre : ${sayNames(free.slice(0, 3).map(sayFree))}${free.length > 3 ? '…' : '.'}`;
@@ -918,7 +925,8 @@ export function dayOf(state, today, at = '') {
   }
   const share = myShare(state, today, end);
   if (!share) {
-    return { ...out, is: 'none', head: jobOf(state, today) ? 'Pas encore de partie' : 'Rien à votre nom', go: take, text: free.length ? freeSaid() : 'Chaque partie a déjà quelqu\'un. Pour vous y mettre à deux, touchez un prénom dans le plan.' };
+    return { ...out, is: 'none', head: jobOf(state, today) ? 'Pas encore de partie' : 'Rien à votre nom', go: take || reading || null,
+      text: free.length ? freeSaid() : `Chaque partie à écrire a déjà quelqu'un. ${reading ? readSaid() : 'Pour vous y mettre à deux, touchez un prénom dans le plan.'}` };
   }
   const p = nowOf(share, at);
   if (!p) {
@@ -930,9 +938,9 @@ export function dayOf(state, today, at = '') {
     }
     const left = tenth(list.reduce((s, l) => s + l.left, 0));
     return { ...out, is: 'done', head: 'Votre part est écrite', pct: 100, go: toRead && !toRead.who.includes(me) ? reading : take,
-      text: toRead && !toRead.who.includes(me) ? `${quote(toRead.title)}${toRead.who.length ? `, par ${sayWho(state, toRead.who)},` : ''} attend une relecture.` : free.length ? freeSaid() : left > 0 ? `Le reste avance : encore ${sayPages(left)}${by(end)}.` : 'Le reste avance.' };
+      text: toRead && !toRead.who.includes(me) ? readSaid() : free.length ? freeSaid() : left > 0 ? `Le reste avance : encore ${sayPages(left)}${by(end)}.` : 'Le reste avance.' };
   }
-  const now = dayParts(state, today).parts.reduce((s, x) => s + (whoOf(state, x.id, today).mine ? x.n : 0), 0);      // une page se compte par partie : à deux dessus, elle en vaut toujours une
+  const now = myDay(state, today);
   const pre = now >= 0.05 ? `${sayPages(now)} aujourd'hui. ` : '';
   const near = p.target > 0 && p.written >= p.target * 0.75;
   const late = !!p.due && p.due < today;
@@ -981,6 +989,8 @@ export function dayParts(state, k) {
   const parts = Object.keys(sum).filter(id => Math.abs(sum[id]) >= 0.05).map(id => ({ id, title: id ? home[id].title : '', n: tenth(sum[id]) })).sort((a, b) => b.n - a.n);
   return { n: tenth(state.activity[k]), parts };
 }
+/** Ce que mes parties ont gagné ce jour-là. Une page se compte par partie : à deux dessus, elle en vaut toujours une. */
+export const myDay = (state, k) => Math.max(0, tenth(dayParts(state, k).parts.reduce((s, x) => s + (whoOf(state, x.id, k).mine ? x.n : 0), 0)));
 /** Où en est le travail, en parties : « 2 parties écrites sur 6 ». */
 export function sayDoneParts(state) {
   const list = leaves(state.chapters);
@@ -1141,7 +1151,7 @@ export function readDraft(raw) {
   return {
     step: [1, 2, 3].includes(raw.step) ? raw.step : 1, title: str(raw.title, 200), type: str(raw.type, 12), deadline: isDayKey(raw.deadline) ? raw.deadline : '',
     hand: raw.hand === true, margin: Number.isFinite(raw.margin) ? Math.max(0, Math.min(180, Math.round(raw.margin))) : null, me: known(raw.me) ? raw.me : '', name: str(raw.name, 30), others: str(raw.others, 400),
-    m, rows, t: cleanTable(raw.t, cleanTask, 40, okId), from: str(raw.from, 24), at: str(raw.at, 30),
+    m, rows, t: cleanTable(raw.t, cleanTask, MAX_JOBS, okId), from: str(raw.from, 24), at: str(raw.at, 30),
     who: Object.fromEntries(Object.entries(isObj(raw.who) ? raw.who : {}).filter(([id, l]) => okId(id) && Array.isArray(l)).map(([id, l]) => [id, l.filter(known)])),
   };
 }
@@ -1202,7 +1212,7 @@ export function inviteOf(shared, team, me, today) {
 const cleanRow = x => (isObj(x) && typeof x.t === 'string' && x.t.trim() ? { id: typeof x.i === 'string' && okId(x.i) ? x.i : '', title: x.t.slice(0, 200), sub: x.u === 1, pages: Math.max(0, Math.min(9999, tenth(x.n))),
   who: (Array.isArray(x.w) ? x.w : []).filter(u => typeof u === 'string').map(u => u.slice(0, 30)).slice(0, MAX_MEMBERS), due: isDayKey(x.d) ? x.d : '', done: x.k === 1, read: x.r === 1 } : null);
 const cleanRows = l => (Array.isArray(l) ? l : []).slice(0, MAX_ROWS).map(cleanRow).filter(Boolean);
-const cleanJobs = l => cleanRows((Array.isArray(l) ? l : []).slice(0, 40).map(x => (isObj(x) ? { ...x, t: x.n, n: 0 } : null)));
+const cleanJobs = l => cleanRows((Array.isArray(l) ? l : []).slice(0, MAX_JOBS).map(x => (isObj(x) ? { ...x, t: x.n, n: 0 } : null)));
 /** L'invitation reçue, remise d'aplomb ; null si ce n'en est pas une. */
 export function readInvite(raw) {
   if (!isObj(raw) || typeof raw.g !== 'string' || !/^[A-Za-z0-9]{6,40}$/.test(raw.g)) return null;
@@ -1226,17 +1236,17 @@ export const lastDay = state => Object.entries(state.activity || {}).reduce((a, 
 
 /**
  * La fiche d'un groupe pour l'enseignant·e : le travail, les prénoms, qui fait quoi et pour quand, ce qui est écrit, le dernier jour où cela a
- * avancé. Ni le document, ni un nombre de pages à côté d'un prénom.
+ * avancé. Ni le document, ni un nombre de pages à côté d'un prénom. mo : de la date de rendu, on ne connaît que le mois (dueOn le dit).
  */
 export function cardOf(state, today) {
   const { m, t } = state.group;
   const name = u => nameOf(m, u);
-  return { t: state.documentTitle.slice(0, 200), w: state.workType, d: state.deadline || '', e: endOf(state, today), m: placesOf(m).map(name), a: lastDay(state), ...(state.help ? { h: state.help } : {}), p: rowsOf(state.chapters, name).map(({ n, ...x }) => x), x: taskRows(t, name) };
+  return { t: state.documentTitle.slice(0, 200), w: state.workType, d: state.deadline || '', ...(state.deadline && state.deadlineMonth ? { mo: 1 } : {}), e: endOf(state, today), m: placesOf(m).map(name), a: lastDay(state), ...(state.help ? { h: state.help } : {}), p: rowsOf(state.chapters, name).map(({ n, ...x }) => x), x: taskRows(t, name) };
 }
 export function readCard(raw) {
   const s = isObj(raw) && isObj(raw.s) ? raw.s : {};
   const day = v => (isDayKey(v) ? v : '');
-  return { title: str(s.t, 200).trim(), type: str(s.w, 12), deadline: day(s.d), end: day(s.e), people: (Array.isArray(s.m) ? s.m : []).slice(0, 40).map(n => str(n, 30)).filter(Boolean), last: day(s.a), help: day(s.h), rows: cleanRows(s.p), tasks: cleanJobs(s.x) };
+  return { title: str(s.t, 200).trim(), type: str(s.w, 12), deadline: day(s.d), deadlineMonth: s.mo === 1 && !!day(s.d), end: day(s.e), people: (Array.isArray(s.m) ? s.m : []).slice(0, 40).map(n => str(n, 30)).filter(Boolean), last: day(s.a), help: day(s.h), rows: cleanRows(s.p), tasks: cleanJobs(s.x) };
 }
 /**
  * Faut-il regarder ce groupe ? Trois raisons, et pas d'autre : il demande un point ; une date est passée depuis deux jours et il manque
@@ -1258,7 +1268,7 @@ export function needsEye(card, today) {
 ------------------------------------------------------------ */
 /**
  * Ce qui a changé depuis ma dernière visite et que je n'ai pas fait, le plus important d'abord. was et now : cleanShared ; seats : les places
- * reliées à un compte, avant et maintenant. [{ k: 'deadline' | 'doc' | 'link' | 'mine' | 'due' | 'done' | 'taken' | 'in' | 'pages' | 'plan', … }]
+ * reliées à un compte, avant et maintenant. Une partie qui vient d'être écrite n'annonce pas ses pages en plus. [{ k: 'deadline' | 'doc' | 'link' | 'mine' | 'due' | 'done' | 'taken' | 'in' | 'pages' | 'plan', … }]
  */
 export function newsOf(was, now, me, today, seats = [{}, {}]) {
   const out = [];
@@ -1276,18 +1286,34 @@ export function newsOf(was, now, me, today, seats = [{}, {}]) {
     if (!old || !old.who.includes(me)) out.push({ k: 'mine', id: l.id, title: l.title });
     else if (l.due && l.due !== old.due) out.push({ k: 'due', id: l.id, title: l.title, d: l.due });
   }
-  for (const l of others) if (l.done && before(l) && !before(l).done) out.push({ k: 'done', id: l.id, title: l.title, who: l.who });
+  const wrote = others.filter(l => l.done && before(l) && !before(l).done);
+  for (const l of wrote) out.push({ k: 'done', id: l.id, title: l.title, who: l.who });
   for (const l of others) if (!l.done && l.who.length && before(l) && !before(l).who.length) out.push({ k: 'taken', id: l.id, title: l.title, who: l.who });
   const came = placesOf(now.m).filter(u => u !== me && seats[1][u] && !seats[0][u]);
   if (came.length) out.push({ k: 'in', who: came });
   const pages = {};
   for (const [k, by] of Object.entries(now.days)) if (k <= today) for (const [id, v] of Object.entries(by)) { const n = v - ((was.days[k] || {})[id] || 0); if (n) pages[id] = cents((pages[id] || 0) + n); }
-  const grew = others.map(l => ({ id: l.id, title: l.title, n: tenth([l.id, ...((l.ss || l.ch).ex || [])].reduce((s, id) => s + (pages[id] || 0), 0)) })).filter(x => x.n > 0).sort((x, y) => y.n - x.n);
+  const grew = others.filter(l => !wrote.includes(l)).map(l => ({ id: l.id, title: l.title, n: tenth([l.id, ...((l.ss || l.ch).ex || [])].reduce((s, id) => s + (pages[id] || 0), 0)) })).filter(x => x.n > 0).sort((x, y) => y.n - x.n);
   if (grew.length) out.push({ k: 'pages', parts: grew, n: tenth(grew.reduce((s, x) => s + x.n, 0)) });
   const added = [...b.keys()].filter(id => !a.has(id)).length;
   const gone = [...a.keys()].filter(id => !b.has(id)).length;
   if (a.size && (added || gone)) out.push({ k: 'plan', added, gone });
   return out;
+}
+
+/**
+ * Mes propres gestes ne me sont pas annoncés : ce qui part d'ici vers le groupe (ops) entre aussi dans la copie de ma dernière visite, { s, k }.
+ * Rend ce qu'il faut y changer dans mon document, champ par champ. raw : le document du groupe, à présent ; une partie arrivée entre-temps
+ * et que je viens de toucher, je l'ai vue : elle y entre telle qu'elle est.
+ */
+export function ownSteps(copy, ops, raw) {
+  const had = (copy.s && copy.s.p) || {};
+  return ops.reduce((out, o) => {
+    const [f, id] = o.path;
+    if (f === 'x') return out;                             // la case d'un envoi (partage.js)
+    if (f !== 'p' || o.path.length < 3 || had[id]) return fold(out, [{ ...o, path: ['copy', ...(f === 'k' ? [] : ['s']), ...o.path] }]);
+    return raw.p && raw.p[id] ? fold(out, [{ path: ['copy', 's', 'p', id], op: 'set', v: raw.p[id] }]) : out;
+  }, []);
 }
 
 /** Qui a fait quoi, à la fin : [{ id, name, parts: [{ id, title, with: [prénoms] }], tasks }]. En mots, sans compter les pages de personne. */
@@ -1322,12 +1348,14 @@ export const sayLoads = loads => loads.map(x => {
 }).join(', ');
 /** « à rendre le 18 janvier » ; rien sans date, ni une fois qu'elle est passée : un message n'annonce que ce qui vient. */
 const toHand = (state, today) => (state.deadline && state.deadline >= today ? `à rendre ${dueOn(state, today)}` : '');
-/** Le message qui porte l'invitation : ce qui est proposé, et que tout peut encore changer. word : rapport, mémoire… ; link : son adresse. */
-export function sayInvite(state, today, word, link, code) {
+/** Le message qui porte l'invitation : ce qui est proposé, et que tout peut encore changer. word : rapport, mémoire… ; link : son adresse ;
+ *  mine : je viens de créer ce groupe. Plus tard, on ne sait plus qui a posé le plan : le message ne le dit pas. */
+export function sayInvite(state, today, word, link, code, mine = false) {
   const pages = sums(state.chapters).total;
   const list = leaves(state.chapters);
   const free = freeParts(state).length;
-  const about = `${list.length ? 'J\'ai posé le plan de' : 'J\'ai ouvert un groupe pour'} notre ${word}${state.documentTitle ? ` « ${state.documentTitle} »` : ''}`;
+  const [plan, empty] = mine ? ['J\'ai posé le plan de', 'J\'ai ouvert un groupe pour'] : ['Voici le plan de', 'Voici le groupe de'];
+  const about = `${list.length ? plan : empty} notre ${word}${state.documentTitle ? ` « ${state.documentTitle} »` : ''}`;
   const facts = [pages > 0 ? sayPages(pages) : '', toHand(state, today)].filter(Boolean).join(', ');
   const now = !list.length ? 'Le plan reste à faire.' : list.every(l => l.done) ? 'Tout est écrit.' : free ? `Il reste ${free > 1 ? 'des parties' : 'une partie'} à prendre.` : 'Chaque partie a un prénom, et tout peut encore changer.';
   return `${about}${facts ? ` : ${facts}` : ''}. ${now} Pour voir, sans compte : ${link} (code ${sayCode(code)})`;

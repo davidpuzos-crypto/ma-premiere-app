@@ -1,10 +1,16 @@
 // L'écran d'un groupe (groupes.js) : la carte du jour, le bout des lignes du plan, la fiche d'une partie, le rythme, les nouvelles,
 // l'invitation, la copie qu'on garde en partant. Chaque phrase se lit ici comme elle s'affiche. Aucune donnée réelle, ni base, ni page.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as G from '../groupes.js';
 import * as Plan from '../plan.js';
-import { addDays, diffDays, partsOn, partNow, notePart, fitParts, looseOn } from '../core.js';
+import * as Core from '../core.js';
+import * as Chrono from '../chrono.js';
+import { isGroupId } from '../partage.js';
 import { WORK_TYPES, wordsFor, teamWords } from '../work.js';
+import { typo } from '../humour.js';
+import { createEquipe } from '../equipe.js';
+const { addDays, diffDays, partsOn, partNow, notePart, fitParts, looseOn } = Core;
 
 const T = '2026-12-28';                      // un lundi
 const clone = x => JSON.parse(JSON.stringify(x));
@@ -243,7 +249,12 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.equal(card(screen([part('a', 'Contexte', 5, 5, done), part('b', 'Enquête', 8, 2, by('hugo'))], { deadline: '2026-12-20' })), 'Votre part est écrite | Le reste avance : encore 6 pages.', 'la date commune est passée');
   assert.equal(card(screen([part('a', 'Contexte', 5)])), 'Rien à votre nom | À prendre : Contexte (5 pages). [La prendre]');
   assert.equal(card(screen(['a', 'b', 'c', 'd'].map(id => part(id, id.toUpperCase(), 1)))), 'Rien à votre nom | À prendre : A (1 page), B (1 page) et C (1 page)… [Choisir une partie]');
-  assert.equal(card(screen([part('a', 'Contexte', 5, 0, by('hugo'))])), 'Rien à votre nom | Chaque partie a déjà quelqu\'un. Pour vous y mettre à deux, touchez un prénom dans le plan.');
+  assert.equal(card(screen([part('a', 'Contexte', 5, 0, by('hugo'))])), 'Rien à votre nom | Chaque partie à écrire a déjà quelqu\'un. Pour vous y mettre à deux, touchez un prénom dans le plan.');
+  // Sans partie, et rien à prendre : relire celle de quelqu'un d'autre
+  const rest = more => screen([part('a', 'Contexte', 5, 5, { ...by('hugo'), review: 'sent' }), part('b', 'Enquête', 8, 2, by('ines')), ...more]);
+  assert.equal(card(rest([])), 'Rien à votre nom | Chaque partie à écrire a déjà quelqu\'un. « Contexte », par Hugo, attend une relecture. [Relire « Contexte »]');
+  assert.equal(card(rest([part('c', 'Bilan', 3)])), 'Rien à votre nom | À prendre : Bilan (3 pages). [La prendre]', 'une partie à prendre passe d\'abord');
+  assert.equal(card(screen([part('a', 'Contexte', 5, 5, { ...by('hugo'), review: 'ok' }), part('b', 'Enquête', 8, 2, by('ines'))])), 'Rien à votre nom | Chaque partie à écrire a déjà quelqu\'un. Pour vous y mettre à deux, touchez un prénom dans le plan.', 'déjà relue');
 }
 // Tout est écrit
 {
@@ -275,7 +286,7 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   // Seulement une tâche, et pas de partie : la carte ne dit pas « rien », ni la ligne « aussi »
   const t = { t1: at('Bibliographie', 1) };
   assert.deepEqual(job(t, 'hugo'), ['t1', 'À vous : Bibliographie']);
-  assert.equal(card(screen([part('a', 'Contexte', 5, 0, by('hugo'))], {}, { t })), 'Pas encore de partie | Chaque partie a déjà quelqu\'un. Pour vous y mettre à deux, touchez un prénom dans le plan.');
+  assert.equal(card(screen([part('a', 'Contexte', 5, 0, by('hugo'))], {}, { t })), 'Pas encore de partie | Chaque partie à écrire a déjà quelqu\'un. Pour vous y mettre à deux, touchez un prénom dans le plan.');
 }
 
 // ── Le rythme de tout le groupe ──
@@ -381,6 +392,8 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.equal(seen(s => { G.give(s.chapters, 'b', 'who', ['lea']); }), 'Depuis samedi : « Enquête » est à votre nom.');
   assert.equal(seen(s => { G.give(s.chapters, 'a', 'due', '2027-01-05'); }), 'Depuis samedi : « Contexte » est à finir pour le 5 janvier.');
   assert.equal(seen(s => { G.mark(s, 'b', 'sent', T); }), 'Depuis samedi : « Enquête », c\'est écrit.');
+  assert.equal(seen(s => { plus(s, 'b', 6); }), 'Depuis samedi : « Enquête », c\'est écrit.', 'ses six pages ne se disent pas en plus');
+  assert.equal(seen(s => { plus(s, 'b', 6); plus(s, 'c', 2); }), 'Depuis samedi : « Enquête », c\'est écrit. 2 pages de plus sur « Bilan ».', 'celles des autres, si');
   assert.equal(seen(s => { G.give(s.chapters, 'c', 'who', ['hugo', 'ines']); }), 'Depuis samedi : Hugo et Inès prennent « Bilan ».');
   assert.equal(seen(() => {}, { seats: [{ lea: true }, { lea: true, hugo: true }] }), 'Depuis samedi : Hugo est dans le groupe.');
   assert.equal(seen(s => { plus(s, 'b', 3); }), 'Depuis samedi : 3 pages de plus sur « Enquête ».');
@@ -445,14 +458,16 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.deepEqual(inv.p.map(r => [r.t, r.n, r.k]), [['Contexte', 6, undefined], ['Enquête', 8, undefined], ['Bilan', 3, undefined]]);
   assert.ok(!/2\.5|7\.5|exemple|secret|Brouillon|note/.test(JSON.stringify(inv)), 'ni les pages faites, ni le lien du document, ni sa fiche, ni un journal');
   assert.deepEqual(G.readInvite(clone(inv)).people.map(p => [p.name, p.here]), [['Léa', true], ['Hugo', false], ['Inès', false]]);
-  assert.equal(flat(G.sayInvite(x, T, 'rapport', link, 'K7MP4XQT')), `J'ai posé le plan de notre rapport « Dossier » : 17 pages, à rendre en janvier 2027. Il reste une partie à prendre. Pour voir, sans compte : ${link} (code K7MP 4XQT)`);
+  assert.equal(flat(G.sayInvite(x, T, 'rapport', link, 'K7MP4XQT')), `Voici le plan de notre rapport « Dossier » : 17 pages, à rendre en janvier 2027. Il reste une partie à prendre. Pour voir, sans compte : ${link} (code K7MP 4XQT)`);
   const call = (chapters, more) => flat(G.sayInvite(screen(chapters, more), T, 'rapport', link, 'K7MP4XQT')).split(' Pour voir')[0];
-  assert.equal(call([part('a', 'Un', 4), part('b', 'Deux', 0)]), 'J\'ai posé le plan de notre rapport « Dossier » : 4 pages, à rendre le 18 janvier. Il reste des parties à prendre.');
-  assert.equal(call([part('a', 'Un', 4, 0, by('lea'))], { deadline: '2026-12-20' }), 'J\'ai posé le plan de notre rapport « Dossier » : 4 pages. Chaque partie a un prénom, et tout peut encore changer.', 'la date est passée');
-  assert.equal(call([part('a', 'Un', 4, 4)]), 'J\'ai posé le plan de notre rapport « Dossier » : 4 pages, à rendre le 18 janvier. Tout est écrit.', 'plus rien n\'est à prendre');
-  assert.equal(call([]), 'J\'ai ouvert un groupe pour notre rapport « Dossier » : à rendre le 18 janvier. Le plan reste à faire.', 'le plan est vide');
+  assert.equal(call([part('a', 'Un', 4), part('b', 'Deux', 0)]), 'Voici le plan de notre rapport « Dossier » : 4 pages, à rendre le 18 janvier. Il reste des parties à prendre.');
+  assert.equal(call([part('a', 'Un', 4, 0, by('lea'))], { deadline: '2026-12-20' }), 'Voici le plan de notre rapport « Dossier » : 4 pages. Chaque partie a un prénom, et tout peut encore changer.', 'la date est passée');
+  assert.equal(call([part('a', 'Un', 4, 4)]), 'Voici le plan de notre rapport « Dossier » : 4 pages, à rendre le 18 janvier. Tout est écrit.', 'plus rien n\'est à prendre');
+  assert.equal(call([]), 'Voici le groupe de notre rapport « Dossier » : à rendre le 18 janvier. Le plan reste à faire.', 'le plan est vide');
+  // Juste après l'avoir créé, on sait qui a posé le plan
+  assert.deepEqual([[part('a', 'Un', 4)], []].map(l => flat(G.sayInvite(screen(l), T, 'rapport', link, 'K7MP4XQT', true)).split(' « ')[0]), ['J\'ai posé le plan de notre rapport', 'J\'ai ouvert un groupe pour notre rapport']);
   G.give(x.chapters, 'c', 'who', ['ines']);
-  assert.equal(flat(G.sayInvite({ ...x, documentTitle: '', deadline: null, deadlineMonth: false }, T, 'livre', link, 'K7MP4XQT')), `J'ai posé le plan de notre livre : 17 pages. Chaque partie a un prénom, et tout peut encore changer. Pour voir, sans compte : ${link} (code K7MP 4XQT)`, 'sans titre ni date');
+  assert.equal(flat(G.sayInvite({ ...x, documentTitle: '', deadline: null, deadlineMonth: false }, T, 'livre', link, 'K7MP4XQT')), `Voici le plan de notre livre : 17 pages. Chaque partie a un prénom, et tout peut encore changer. Pour voir, sans compte : ${link} (code K7MP 4XQT)`, 'sans titre ni date');
 }
 
 // ── La copie que je garde en quittant le groupe ──
@@ -490,6 +505,75 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   const loose = screen([part('a', 'Contexte', 6, 0, by('lea'))], { activity: { [T]: 2 } });
   const shown = { ...loose, ...G.fromShared(G.toShared(loose, 'lea'), loose, 'lea') };
   assert.deepEqual([G.dayParts(shown, T).parts, card(shown)], [[{ id: '', title: '', n: 2 }], '0 page sur 6 | Il vous reste 6 pages, pour le 10 janvier. [+1 page]']);
+}
+
+// ── Le plan change de forme : chaque partie garde qui s'en charge, sa date, et où elle en est ──
+{
+  let n = 0;
+  const id = () => `n${++n}`;
+  const bare = () => ({ off: {}, own: {}, moves: [] });
+  const more = (at, s) => Plan.add(s, { id: 'z', title: 'Neuve', target: 5 }, at);
+  /** Ce que dit chaque partie, d'elle-même ou par son chapitre : « Hugo, 01-05, écrit ». Puis les pages écrites, et le total. */
+  const told = s => ({
+    ...Object.fromEntries(G.leaves(s.chapters).map(l => [l.title, [l.who.map(u => G.nameOf(s.group.m, u)).join(' et ') || 'personne', l.due.slice(5), { sent: 'écrit', ok: 'relu' }[l.review]].filter(Boolean).join(', ')])),
+    pages: Object.values(G.sums(s.chapters)).reverse().join(' sur '),
+  });
+  /** « Enquête » est à Hugo pour le 5 janvier : ses deux sous-parties ne le disent pas, elles la suivent. « Bilan » est à Inès, « Annexes » à personne. */
+  const plan = (review = '', own = {}) => {
+    const s = screen([divided('e', 'Enquête', [['t', 'Terrain', 4, 4], ['a', 'Analyse', 6, 3, own]], { who: ['hugo'], due: '2027-01-05' }), part('b', 'Bilan', 3, 1, by('ines')), part('c', 'Annexes', 2)]);
+    if (review) G.mark(s, 'e', review, T);
+    return s;
+  };
+  /** Le geste, ce que disent les parties après, et les champs qui partent vers le groupe (« -e.due » : effacé). « Annuler » les remet tous. */
+  const after = (s, fn) => {
+    const seen = shared => clone(G.fromShared(shared, s, 'lea').chapters).map(c => ({ ...c, ex: 0 }));      // ex : une partie créée puis défaite, dont les pages iraient à son chapitre
+    const before = G.toShared(s, 'lea', null, T);
+    assert.ok(fn(s.chapters).ok);
+    const now = G.toShared(s, 'lea', before, T);
+    assert.deepEqual(seen(G.revert(before, now, now, 'lea', T).shared), seen(before));
+    return [told(s), G.changes(before, now).map(o => (o.op === 'del' ? '-' : '') + o.path.slice(1).join('.')).sort().join(' ')];
+  };
+  const all = { Terrain: 'Hugo, 01-05', Analyse: 'Hugo, 01-05', Bilan: 'Inès', Annexes: 'personne', pages: '8 sur 15' };
+  const wrote = { ...all, Terrain: 'Hugo, 01-05, écrit', Analyse: 'Hugo, 01-05, écrit', pages: '8 sur 12' };
+  assert.deepEqual([told(plan()), told(plan('sent'))], [all, wrote]);
+
+  // Une sous-partie devient un chapitre : elle emporte ce que le sien disait d'elle. Lui le dit encore pour l'autre, et rien d'autre ne part
+  assert.deepEqual(after(plan(), c => Plan.toChapter(c, 't')), [all, 't.due t.o t.up t.who.hugo']);
+  assert.deepEqual(after(plan('sent'), c => Plan.toChapter(c, 'a'))[0], wrote);
+  // Rangée dans un autre chapitre, elle ne prend rien à lui, et lui rien à elle ; ce qu'il était reste à Inès
+  const { Bilan, ...rest } = wrote;
+  assert.deepEqual(after(plan('sent'), c => Plan.placeSub(c, 't', 'b', Infinity, () => 'b0')), [{ ...rest, 'Bilan, début': 'Inès' }, 'b.targetPages b0 t.due t.o t.review t.reviewBy t.reviewDate t.up t.who.hugo']);
+  // Un chapitre entier qui rejoint « Enquête », dite écrite : il n'est ni à Hugo, ni pour le 5, ni écrit ; les deux qui y étaient le restent
+  assert.deepEqual(after(plan(), c => Plan.toSub(c, 'c', 'e', id)), [all, '-e.due -e.who.hugo a.due a.who.hugo c.up t.due t.who.hugo']);
+  for (const x of ['b', 'c']) assert.deepEqual(after(plan('sent'), c => Plan.toSub(c, x, 'e', id))[0], wrote);
+  // Et « Enquête », découpée, qui rejoint « Bilan »
+  assert.deepEqual(after(plan('sent'), c => Plan.toSub(c, 'e', 'b', id))[0], { ...rest, 'Bilan, début': 'Inès' });
+  // Une partie de plus revient à la personne du chapitre, pour sa date, si c'est la même pour toutes. Elle est à écrire, et ses pages comptent
+  assert.deepEqual(after(plan(), c => more({ in: 'e' }, c)), [{ ...all, Neuve: 'Hugo, 01-05', pages: '8 sur 20' }, 'z']);
+  assert.deepEqual(after(plan('sent'), c => more({ after: 't' }, c))[0], { ...wrote, Neuve: 'Hugo, 01-05', pages: '8 sur 17' });
+  assert.deepEqual(after(plan('', by('ines')), c => more({ in: 'e' }, c)), [{ ...all, Analyse: 'Inès, 01-05', Neuve: 'personne, 01-05', pages: '8 sur 20' }, '-e.who.hugo t.who.hugo z']);
+  // Les deux moitiés d'une partie découpée disent ce qu'elle disait
+  assert.deepEqual(after(plan(), c => Plan.split(c, 'b', ['Un', 'Deux'], id))[0], { Terrain: all.Terrain, Analyse: all.Analyse, Un: 'Inès', Deux: 'Inès', Annexes: 'personne', pages: '8 sur 15' });
+  let s = plan(); G.mark(s, 'b', 'ok', T); Plan.split(s.chapters, 'b', ['Un', 'Deux'], id);
+  assert.deepEqual([told(s).Un, told(s).Deux, told(s).pages], ['Inès, relu', 'Inès, relu', '8 sur 13']);
+  // Un chapitre dont tout est parti n'est plus à personne : ce qu'on y range ensuite ne devient ni à Hugo, ni écrit
+  s = plan('sent'); for (const x of ['t', 'a']) Plan.toChapter(s.chapters, x); Plan.toSub(s.chapters, 'c', 'e', id);
+  assert.deepEqual(told(s), { ...wrote });
+  // Fusionnées : les deux personnes s'en chargent, pour la plus proche des deux dates
+  assert.deepEqual(after(plan('', { who: ['ines'], due: '2027-01-03' }), c => Plan.merge(c, bare(), 'a')), [{ Terrain: 'Hugo et Inès, 01-03', Bilan: 'Inès', Annexes: 'personne', pages: '8 sur 15' }, 'a.gone a.into t.due t.targetPages t.who.hugo t.who.ines']);
+  // écrite si les deux l'étaient, relue de même ; sinon il ne reste à écrire que ce qui restait à l'autre
+  for (const [t, a, said, pages] of [['sent', 'sent', ', écrit', '8 sur 12'], ['ok', 'sent', ', écrit', '8 sur 12'], ['sent', 'ok', ', écrit', '8 sur 12'], ['ok', 'ok', ', relu', '8 sur 12'], ['sent', '', '', '8 sur 15'], ['', 'sent', '', '8 sur 12']]) {
+    s = plan(); G.mark(s, 't', t, T); G.mark(s, 'a', a, T);
+    const x = after(s, c => Plan.merge(c, bare(), 'a'))[0];
+    assert.deepEqual([x.Terrain, x.pages], [`Hugo, 01-05${said}`, pages], `${t} et ${a}`);
+  }
+  // La dernière sous-partie rend tout à son chapitre, même ce qu'il ne disait plus lui-même
+  s = plan('sent'); Plan.toSub(s.chapters, 'c', 'e', id); for (const x of ['c', 'a', 't']) Plan.remove(s.chapters, bare(), x);
+  assert.deepEqual(told(s), { Enquête: 'Hugo, 01-05, écrit', Bilan: 'Inès', pages: '5 sur 7' });
+  // Seule·e, la relecture d'un chapitre ne regarde que lui : elle y reste
+  s = [divided('e', 'Enquête', [['t', 'Terrain', 4, 4], ['a', 'Analyse', 6, 3]], { review: 'sent', reviewDate: T })];
+  Plan.toChapter(s, 't'); more({ in: 'e' }, s);
+  assert.deepEqual([s[0].review, s[0].subsections.map(x => x.review), s[1].review], ['sent', [undefined, undefined], undefined]);
 }
 
 // ── La nuit où l'heure change, un jour reste un jour ──
@@ -544,6 +628,139 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.deepEqual(day(1, { a: 3, b: -1 }), { a: 2, b: -1 }, 'corrigé d\'une page, il en rend une, pas deux');
 }
 
+// ── La fenêtre du groupe (equipe.js), sans navigateur : on y ouvre un écran, on y touche un bouton, et on lit ce qu'il montre ──
+const win = { s: null, today: T, said: [], nodes: {}, n: 0 };          // ce qui est à l'écran, le jour, les messages brefs, et la page réduite à ses boîtes
+const node = () => {
+  const cls = new Set(['hidden']), on = {};
+  return { on, dataset: {}, style: {}, textContent: '', innerHTML: '', value: '', scrollHeight: 0, querySelectorAll: () => [], querySelector: node, closest: () => null, contains: () => false,
+    classList: { contains: c => cls.has(c), add: c => cls.add(c), remove: c => cls.delete(c), toggle: (c, v) => { if (v) cls.add(c); else cls.delete(c); } },
+    addEventListener: (k, f) => { on[k] = f; }, focus() {}, setAttribute() {}, removeAttribute() {}, scrollIntoView() {} };
+};
+globalThis.document = { getElementById: id => win.nodes[id] || (win.nodes[id] = node()), activeElement: null, baseURI: 'https://exemple.fr/' };
+const team = createEquipe({ commun: { free: async () => true, create: async shared => { win.sent = clone(shared); return { id: 'g', code: 'K7MP4XQT' }; } }, partage: { arrival: async () => 'g' }, today: () => win.today, words: wordsFor, current: () => 'g', stateOf: () => win.s, doc: () => null, room: () => true,
+  account: () => 'moi', firstName: () => '', type: () => 'rapport', mine: () => null, newId: () => `n${++win.n}`, get: () => null, set() {}, open: async () => {},
+  change(fn, said = '') { fn(win.s); if (said) win.said.push(flat(said)); }, remind: () => ({ url: 'https://exemple.fr' }),
+  ui: { esc: t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;'), fmt1: n => String(tenth(n)).replace('.', ','), typo, icon: () => '', toast: t => win.said.push(flat(t)),
+    openModal: id => win.nodes[id].classList.remove('hidden'), closeModal: id => { win.nodes[id].classList.add('hidden'); win.nodes[id].on['modal-close'](); } } });
+const isOpen = () => !win.nodes.eqModal.classList.contains('hidden');
+const touch = (eq, v = '') => win.nodes.eqModal.on.click({ target: { closest: () => ({ dataset: { eq, v }, classList: node().classList }) } });
+/** Tout ce qui se lit dans la fenêtre, morceau par morceau : le titre, puis le reste. */
+const read = () => [win.nodes.eqTitle.textContent, ...win.nodes.eqBody.innerHTML.split(/<[^>]*>/)].map(t => flat(t.replace(/&lt;/g, '<').replace(/&amp;/g, '&')).trim()).filter(Boolean);
+{
+  const show = (s, open) => { win.s = clone(s); win.s.group.code = 'K7MP4XQT'; win.said = []; open(); return read(); };
+  const s = screen([part('a', 'Contexte', 8, 3, by('lea')), part('b', 'Bilan', 0, 3, by('hugo')), part('c', 'Sources', 0, 0, by('ines')), divided('d', 'Enquête', [['d1', 'Terrain', 4], ['d2', 'Analyse', 5]])]);
+  const line = id => show(s, () => team.part(id))[1];
+  // Des pages sans nombre prévu, et rien du tout : ni « sur 0 », ni « 0 page »
+  assert.deepEqual(show(s, team.team).slice(1, 9), ['Léa', '(vous)', 'Contexte, 3 pages sur 8', 'Hugo', 'pas encore de compte', 'Bilan, 3 pages', 'Inès', 'pas encore de compte']);
+  assert.equal(read()[9], 'Sources');
+  assert.deepEqual(['a', 'b', 'c', 'd', 'd1'].map(line), ['3 pages sur 8', '3 pages', 'Pas encore de pages prévues', '9 pages, en 2 sous-parties, à prendre', '4 pages, à prendre']);
+  // C'est écrit : le total suit, et une partie sans page notée le dit au lieu d'annoncer zéro
+  assert.deepEqual(show(s, () => team.said('a')).slice(0, 2), ['« Contexte » est écrit', '3 pages : le travail en fera 12. Dites-le au groupe, pour que quelqu\'un d\'autre relise.']);
+  assert.equal(show(s, () => team.said('c'))[1], 'Aucune page n\'y est notée : si elle en a, ajoutez-les dans le plan. Dites-le au groupe, pour que quelqu\'un d\'autre relise.');
+  G.mark(s, 'a', 'sent', T); G.mark(s, 'c', 'ok', T);
+  assert.deepEqual(['a', 'c'].map(line), ['3 pages', 'Aucune page notée']);
+  assert.deepEqual(show(s, team.team).filter(t => /^(Contexte|Sources)/.test(t)), ['Contexte, écrit', 'Sources, relu']);
+  const solo = screen([part('a', 'Contexte', 8, 3), part('c', 'Sources', 2)], {}, { m: people('Léa') });
+  show(solo, () => { team.said('a'); team.said('c'); });
+  assert.deepEqual([win.said, isOpen()], [['« Contexte » est écrit : 3 pages.', '« Sources » est écrit.'], false], 'personne à qui le dire');
+  // Une journée corrigée : ce qui a été retiré se dit, sans signe moins ; et « Rien de noté » n'est jamais au-dessus d'une liste
+  const on = days => { const x = clone(s); x.group.days = { [T]: days }; x.activity = { [T]: tenth(Object.values(days).reduce((n, v) => n + v, 0)) }; return show(x, () => team.day(T)).slice(1, -1); };
+  assert.deepEqual([on({ a: 2, b: -1 }), on({ b: -2.5 }), on({ a: 1, b: -1 }), on({})], [['1 page ensemble', 'Contexte', '2 pages', 'Bilan', '1 page de moins'], ['2,5 pages de moins, en tout', 'Bilan', '2,5 pages de moins'],
+    ['Autant de pages ajoutées que retirées.', 'Contexte', '1 page', 'Bilan', '1 page de moins'], ['Rien de noté ce jour-là.']]);
+  // La place d'Inès, la place de Hugo
+  const free = async u => { show(s, () => { win.s.group.here[u] = true; team.team(); touch('person', u); touch('free'); }); const [title] = read(); touch('go'); await new Promise(setImmediate); return [title, ...win.said]; };
+  assert.deepEqual([await free('ines'), await free('hugo')], [['Libérer la place d\'Inès ?', 'La place d\'Inès est libre.'], ['Libérer la place de Hugo ?', 'La place de Hugo est libre.']]);
+  // Je crée le groupe : « J'ai posé le plan ». Le lien renvoyé plus tard, par n'importe qui : « Voici le plan »
+  const type = (id, value) => win.nodes.eqModal.on.input({ target: { id, value, tagName: 'INPUT', removeAttribute() {} } });
+  const next = async () => { win.nodes.eqModal.on.submit({ preventDefault() {} }); await new Promise(setImmediate); return read(); };
+  win.s = null;
+  team.create(); type('eqAbout', 'Les vignes'); type('eqMe', 'Léa'); type('eqWith', 'Hugo, Inès');
+  await next(); await next();
+  assert.equal((await next()).find(t => /Pour voir/.test(t)).split(' : ')[0], 'J\'ai posé le plan de notre travail « Les vignes »');
+  assert.deepEqual(Object.values(win.sent.m).map(x => x.n), ['Léa', 'Hugo', 'Inès']);
+  assert.equal(show(s, () => team.invite('g')).find(t => /Pour voir/.test(t)).split(' : ')[0], 'Voici le plan de notre travail « Dossier »');
+  // Se répartir, quand il n'y a rien à se répartir ; et quand quelqu'un retire à cet instant la partie qu'on allait confier
+  const jobs = { t1: { n: 'Bibliographie', o: 1 } }, all = clone(s);
+  all.chapters.forEach(c => G.mark(all, c.id, 'sent', T));
+  const share = (x, t = {}) => show({ ...x, group: { ...x.group, t } }, team.split)[1];
+  assert.deepEqual([share(all, jobs), share(all), share(screen([]))], ['Tout est écrit : il ne reste que des tâches sans pages.', 'Tout est écrit : il n\'y a plus rien à se répartir.', 'Il n\'y a pas encore de partie dans le plan.']);
+  assert.ok(!read().some(t => /rien/.test(t)), 'ni « Vous rien, Hugo rien »');
+  show(s, team.split); touch('open', 'b'); win.s.chapters.splice(1, 1); touch('who', 'lea');
+  assert.ok(!read().includes('Bilan'));
+}
+
+// app.js ne se charge pas hors d'une page : on y prend le texte des fonctions à essayer
+const text = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+/** Ces fonctions d'app.js, telles qu'elles y sont écrites. around : ce qu'elles trouvent autour d'elles. */
+const fromApp = (around, ...names) => {
+  const taken = names.map(name => {
+    const at = text.search(new RegExp(`^(function|const) ${name}\\b`, 'm')), line = text.slice(at, text.indexOf('\n', at));
+    assert.ok(at >= 0, `app.js, ${name}`);
+    return /[;}]( *\/\/.*)?$/.test(line) ? line : text.slice(at, text.indexOf('\n}', at) + 2);
+  });
+  return new Function(...Object.keys(around), `${taken.join('\n')}\nreturn { ${names.join(', ')} };`)(...Object.values(around));
+};
+
+// ── Les messages du plan : après « +1 page », la même journée que sur la carte « Aujourd'hui » ──
+{
+  const state = screen([part('a', 'Contexte', 8, 3, by('lea', 'hugo')), part('b', 'Bilan', 4, 0, by('lea'))], { writingDays: [1, 2, 3, 4, 5] });
+  const said = [], leaf = id => G.leaves(state.chapters).find(l => l.id === id);
+  const move = (l, d, count, k = T) => { plus(state, l.id, d, k); return { d, took: d }; };
+  const app = fromApp({ ...Core, Groupe: G, state, todayKey: () => T, _less: null, NF1: new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }), toast: t => said.push(flat(t)), takeCheer: () => '', writerOn: () => false, inSetup: () => false, applyDelta: move, pageBack: () => null },
+    'myView', 'mine', 'dayPages', 'planDay', 'ownPart', 'capFirst', 'plural', 'fmt1', 'pageWord', 'leafTitle', 'trunc', 'saidOther', 'saidLess', 'addPage', 'daySaid');
+  app.addPage(leaf('a'), 1);
+  assert.match(card(state, T, 'a'), /\| 1 page aujourd'hui\. /);
+  app.addPage(leaf('b'), 1); app.addPage(leaf('a'), 0.5);
+  move(leaf('a'), -1); app.saidLess(leaf('a'), 1, 0);
+  assert.match(card(state, T, 'a'), /\| 1,5 page aujourd'hui\. /);
+  assert.deepEqual(said, ['+1 page · Contexte (aujourd\'hui : 1 p.)', '+1 page · Bilan (aujourd\'hui : 2 p.)', '+0,5 page · Contexte (aujourd\'hui : 2,5 p.)', '−1 page · Contexte (aujourd\'hui : 1,5 p.)'], 'à deux sur une partie, une page en reste une');
+  const k = addDays(T, -1);
+  move(leaf('a'), 2, true, k);
+  const was = app.planDay(k);
+  move(leaf('a'), -1, true, k);
+  assert.equal(flat(app.daySaid(k, was)), 'Hier passe de 2 à 1 page', '« 2 pages notées ce jour-là », et l\'on en retire une');
+}
+
+// ── Une tâche, de la ligne où on la tape au document commun : elle y entre en entier, et n'en fait disparaître aucune autre ──
+{
+  const room = Number(/id="addJobInput" maxlength="(\d+)"/.exec(readFileSync(new URL('../index.html', import.meta.url), 'utf8'))[1]);
+  const state = screen([]), said = [], input = { value: '', focus() {} };
+  let n = 100;
+  const { addJob } = fromApp({ Groupe: G, state, uid: () => `t${++n}`, document: { getElementById: () => input }, requireReady: () => true, saveNow() {}, updateDashboard() {}, toast: t => said.push(flat(t)) }, 'addJob');
+  const typed = 'Relire la bibliographie, vérifier chaque adresse, les dates de consultation, les titres en italique et les deux annexes'.slice(0, room);
+  input.value = `  ${typed}`; addJob();
+  const kept = () => Object.values(G.toShared(state, 'lea', null, T).t).map(x => x.n);
+  assert.deepEqual([kept(), input.value], [[typed.trim()], '']);
+  for (let i = 2; i <= 42; i++) { input.value = `Tâche ${i}`; addJob(); }
+  assert.deepEqual([kept().length, kept()[0], kept()[39], input.value], [40, typed.trim(), 'Tâche 40', 'Tâche 42']);
+  assert.deepEqual(said, Array(2).fill('Un groupe garde 40 tâches au plus. Retirez-en une pour ajouter celle-ci.'));
+}
+
+// ── L'application relit un écrit de groupe avant de le montrer (normalizeState) : ce qu'elle oublierait s'effacerait pour tout le monde au
+//    premier enregistrement ──
+{
+  const cut = (from, to) => text.slice(text.indexOf(from), text.indexOf(to));
+  const env = { ...Core, ...Chrono, Groupe: G, isGroupId, WORK_TYPES, tenth, uid: () => 'neuf', timeAdd: () => [], REVIEW_LABELS: { sent: '', ok: '' }, SYNC_PARTS: 6, SYNC_KEEP: 20 };
+  const read = new Function(...Object.keys(env), `${cut('function defaultState()', 'let state ')}${cut('const isObj =', 'function serializeState(')}return normalizeState;`)(...Object.values(env));
+  const doc = `g_${'d'.repeat(44)}`, file = { name: 'Notre texte', at: T, inclWords: 5000, wpp: 350, scope: '', level: 1, mtime: 5, size: 6, pv: 2, src: 'density', pages: 12, k: 1.1, cal: 0.9, gdoc: 'd'.repeat(44), url: null, sig: 's1', fp: 'f1', bare: 1, seen: 1, t: 7, by: 'hugo' };
+  const full = G.cleanShared({
+    documentTitle: 'Dossier', workType: 'rapport', deadline: '2027-01-31', deadlineMonth: true, marginDays: 21, marginSet: true, dueFrom: T, startDate: T, trackedSince: T, introLast: false, help: T, link: 'https://exemple.fr/doc',
+    meet: { on: true, days: [1, 3], time: '18:00', len: 45, zone: 'Europe/Paris' }, m: { lea: { n: 'Léa', at: '1' }, hugo: { n: 'Hugo', at: '2' } },
+    p: {
+      a: { title: 'Contexte', o: 1, targetPages: 4, writtenPages: 1.5, who: { lea: true, hugo: true }, due: '2027-01-10', review: 'sent', reviewDate: T, reviewBy: 'hugo', docKey: 'contexte', docFile: doc, docWords: 500, docPages: 1.2 },
+      b: { title: 'Terrain', o: 2, moved: true }, b1: { title: 'Un', up: 'b', o: 1, targetPages: 3, writtenPages: 2, autoT: true, was: 'Premier', who: { lea: true }, review: 'ok', reviewDate: T, reviewBy: 'lea' }, b2: { title: 'Deux', up: 'b', o: 2, targetPages: 3 },
+      c: { title: 'Bilan', o: 3, targetPages: 2, auto: true }, z: { title: 'Ancienne', o: 4, targetPages: 2, gone: { by: 'lea', d: T }, into: 'a' },
+    },
+    t: { t1: { n: 'Dépôt', o: 1, who: { lea: true }, d: '2027-01-30' }, t2: { n: 'Bibliographie', o: 2, ok: T } }, days: { [T]: { a: 1.5 } }, docFiles: { [doc]: file }, docIgnore: ['Annexe'],
+    w: { on: true, asked: true, layout: { font: 'serif', size: 12 }, cite: { style: 'apa' }, cover: { on: true, line: 'M2' }, own: { b: true }, off: { b1: 1.5 }, moves: [{ id: 'b1', from: 'a' }] },
+  });
+  const seen = { chapters: [], writer: {}, ...G.fromShared(clone(full), { chapters: [], writer: {}, group: { id: 'gabcdefghij012345678' } }, 'lea') };
+  const held = x => G.toShared(x, 'lea', full, T), none = G.cleanShared({});
+  assert.deepEqual([held(seen), held(seen).w].map((x, i) => Object.keys(x).filter(k => G.same(x[k], [none, none.w][i][k]))), [[], []], 'tous les champs communs sont remplis : un nouveau se met ici aussi');
+  assert.deepEqual(G.changes(held(seen), held(read(clone(seen)))), []);
+  assert.deepEqual([read({ ...clone(seen), group: null }).help, read({ ...clone(seen), help: 'demain' }).help], ['', ''], 'seul, on ne demande rien à personne');
+}
+
 // ── Des histoires au hasard : quoi qu'on ait fait avant, l'écran a toujours quelque chose de juste et de lisible à dire ──
 {
   let seed = 20261228;
@@ -559,6 +776,21 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
     : /(^|[^\d,])0,0(\D|$)| sur 0(?![\d,])|\(0 page|(encore|reste|soit) 0 /.test(t) ? 'un zéro pour rien' : /(^|[^\d,])[01](,\d)? (sous-parties|parties|pages|tâches|personnes)/.test(t) ? 'un pluriel de trop'
     : /(^|[^\d,])([2-9]|\d\d+)(,\d)? (sous-partie|partie|page|tâche|personne)(?![\p{L}-])/u.test(t) ? 'un pluriel qui manque' : / {2}|^ | $| [.,]|\.\.|,,|: ?\.|« »|\(\)/.test(t) ? 'un trou'
     : /-\d/.test(t) ? 'un nombre négatif' : /\b(de|que) (Inès|Ines|Émile|Ana|Eva|Ida)/.test(t) ? 'une élision' : /en retard|manqué|devriez/.test(t) ? 'un reproche' : '');
+  /** Toutes les fenêtres du groupe, telles qu'elles s'ouvriraient à ce moment-là. at : la partie que l'on dit écrite. */
+  const look = (s, today, at, say) => {
+    Object.assign(win, { s: clone(s), today, said: [] });
+    win.s.group.code = 'K7MP4XQT';
+    const all = from => read().forEach(t => { say(`la fenêtre, ${from}`, t, true); assert.ok(!/(^|[^\d,])0 page(?! sur)/.test(t), `la fenêtre, ${from}, un zéro pour rien : ${t}`); });
+    for (const id of [...s.chapters.flatMap(c => [c, ...c.subsections]).map(x => x.id), ...Object.keys(s.group.t)]) { team.part(id); all('une partie'); }
+    team.split(); all('se répartir');
+    assert.equal(read().some(t => /que des tâches/.test(t)), read().includes('Et aussi') && !G.leaves(s.chapters).some(l => !l.done) && !!s.chapters.length, 'des tâches, s\'il y en a');
+    team.tell(); all('le message');
+    for (const k of [today, ...Object.keys(s.group.days)]) { team.day(k); all('un jour'); assert.ok(!read().includes('Rien de noté ce jour-là.') || !G.dayParts(s, k).parts.length, 'rien, au-dessus d\'une liste'); }
+    for (const u of G.placesOf(s.group.m)) { team.team(); touch('person', u); all('les personnes'); if (u !== s.group.me) { touch(s.group.here[u] ? 'free' : 'out'); all('une place'); } }
+    team.quit('g'); all('partir');
+    if (at) { team.said(at); all('c\'est écrit'); }
+    win.said.forEach(t => say('un message bref', t));
+  };
   let states = 0;
   for (let run = 0; run < 110; run++) {
     const did = [];
@@ -637,6 +869,7 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
       sure(!!d.val !== !!d.head && d.pct >= 0 && d.pct <= 100, 'dayOf, un nombre ou une phrase, et une barre entre 0 et 100');
       sure((d.is === 'all') === all && (G.sayDoneParts(s) === 'Tout est écrit') === all, '« Tout est écrit » se dit partout, ou nulle part');
       sure(all || (d.is === 'none') === !list.some(y => y.who.includes(me)), 'dayOf, rien à mon nom');
+      sure(d.is !== 'none' || (d.go ? d.go.do : '') === (list.some(y => !y.done && !y.who.length) ? 'take' : list.some(y => y.review === 'sent') ? 'read' : ''), 'dayOf, sans partie : en prendre une, sinon relire');
       say('jobOf', (G.jobOf(s, today) || { text: '' }).text);
       say('sayDoneParts', G.sayDoneParts(s));
       G.headOf(s).forEach(y => say('headOf', y.text));
@@ -662,17 +895,20 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
       }
       for (const t of [G.sayLoads(G.loadsOf(s)), G.sayInvite(s, today, 'rapport', 'https://exemple.fr', 'K7MP4XQT'), ...G.sayPlan(s, today).split('\n'), ...G.sayWhere(s, totals, today).split('\n')]) say('un message', t);
       const news = G.newsOf(was.copy, last, me, today, [{ [me]: true }, s.group.here]);
+      sure(!news.some(y => y.k === 'pages' && y.parts.some(z => news.some(w => w.k === 'done' && w.id === z.id))), 'newsOf, « c\'est écrit », puis ses pages');
       say('sayNews', G.sayNews(news, was.day, s, today)); say('sayNews, calculées plus tôt', G.sayNews(stale, was.day, s, today));
       const inv = G.readInvite(clone(G.inviteOf(last, { id: 'gabcdef', here: s.group.here, code: 'K7MP4XQT', course: '' }, me, today)));
       for (const y of inv.people) { const share = G.shareIn(inv, y.id); if (share.rows.length || share.tasks.length) { say('sayYes', G.sayYes(share, today)); say('sayRather', G.sayRather(share, 'Bilan', 'https://exemple.fr')); } }
       nums('needsEye', G.needsEye(G.readCard({ s: clone(G.cardOf(s, today)) }), today).days);
       const solo = G.soloOf(s);
       sure(!/"(who|due|review|docFile)":/.test(JSON.stringify(solo.chapters)) && !solo.link && !Object.keys(solo.docFiles).length && !solo.group, 'soloOf');
+      look(s, today, list.length ? list[step % list.length].id : '', say);
       if (rnd() < 0.15) stale = news;
       if (rnd() < 0.15) was = { copy: clone(last), day: today };
     }
   }
   assert.equal(states, 2750);
 }
+delete globalThis.document;                 // les essais qui suivent n'ont pas de page
 
 console.log('groupes.js : ce que montre l\'écran d\'un groupe OK');

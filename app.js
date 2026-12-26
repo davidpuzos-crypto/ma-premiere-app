@@ -301,6 +301,7 @@ function defaultState() {
     docFiles: {},            // { cléFichier: { name, at, inclWords, wpp, scope, level, mtime, size, pv, src, pages, k, gdoc, sig, fp } }
     docIgnore: [],           // parties du document que l'utilisateur a choisi d'ignorer
     link: '',                // à plusieurs : le document commun, quand le Journal ne sait pas le lire
+    help: '',                // à plusieurs : depuis quel jour le groupe demande un point à son enseignant·e
     syncLog: [],             // dernières synchros : [{ t, s, k, n, d, a, p, w, c: [{ n: partie, d: pages }], x, r, u, b, f, ww, rw, cw }] (voir logSync)
     // Éditeur (onglet « Écrire ») : store = où sont gardés les textes ('' pas encore choisi, 'account', 'device'), dev = l'appareil
     // qui les garde en mode 'device', on = le suivi vient de l'éditeur (null : pas encore décidé), typo = typographie française à la
@@ -330,8 +331,10 @@ const partage = createPartage({ commun, ctx: {
   today: () => todayKey(),
   changed: (id, first, own) => groupChanged(id, first, own),
   list: () => { if (_loaded) render(); },
+  hushed: id => { if (_loaded && id === _proj) renderReviewStrip(); },
   lost: (id, why, flat) => groupLost(id, why, flat),
   refused: (id, why) => groupRefused(id, why),
+  get: lsGet, set: lsSet,
 } });
 
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -464,6 +467,7 @@ function normalizeState(d) {
   s.dailyGoal = Number(d.dailyGoal) > 0 ? Math.min(50, Number(d.dailyGoal)) : null;
   s.introLast = d.introLast !== false;
   s.link = s.group ? Groupe.pageLink(d.link) : '';
+  s.help = s.group && isDayKey(d.help) ? d.help : '';
   if (typeof d.sessionTime === 'string' && /^\d{2}:\d{2}$/.test(d.sessionTime)) s.sessionTime = d.sessionTime;
   if (Number.isFinite(d.sessionMinutes)) s.sessionMinutes = clamp(Math.round(d.sessionMinutes), SESSION_MIN, SESSION_MAX);
   if (isObj(d.activity)) {
@@ -710,6 +714,12 @@ const nameable = x => ({ id: x.id, title: x.s.documentTitle, type: x.s.workType,
 /** Un écrit de groupe, vu d'une seule personne : ses pages sont celles de ses parties. La série, les défis et la fiche de la promo la regardent, elle. */
 const myView = s => { const activity = Groupe.paceOf(s, s.group.me); return new Proxy(s, { get: (o, k) => (k === 'activity' ? activity : o[k]) }); };
 const mine = () => (state.group ? myView(state) : state);
+/** Les pages d'un jour, comme elles se disent à la personne. */
+const dayPages = day => Math.max(0, writtenOn(mine(), day));
+/** Les mêmes, dans les messages du plan : à deux sur une partie, une page de plus en reste une, comme sur la carte « Aujourd'hui ». */
+const planDay = day => (state.group ? Groupe.myDay(state, day) : dayPages(day));
+/** Cette partie est-elle à moi ? Seul, toujours ; dans un groupe, celles qui portent mon prénom. */
+const ownPart = id => !state.group || Groupe.whoOf(state, id, todayKey()).mine;
 const myStreak = () => streak(mine(), todayKey());
 
 /** Tous les projets, dans leur ordre de création, celui qui est ouvert compris ; les écrits de groupe après les miens. */
@@ -826,6 +836,9 @@ function enterProject(id) {
   initLinkedFiles();
 }
 
+/** Le compte a-t-il la place d'un projet de plus ? more : les données de celui qu'on voudrait y ranger. */
+const hasRoom = (more = null) => projectIds(_account).length < MAX_PROJECTS && JSON.stringify([_account, more]).length <= MAX_BYTES;
+
 /** Un projet de plus : le tableau de bord s'ouvre sur « Je rédige… », comme au premier jour. */
 async function addProject() {
   if (!requireReady()) return;
@@ -834,7 +847,7 @@ async function addProject() {
   if (_writer) await _writer.flush().catch(e => console.warn('Éditeur :', e));
   if (currentUser !== user || !_loaded) return;
   if (_saveTimer || !_account) saveNow();
-  if (projectIds(_account).length >= MAX_PROJECTS || JSON.stringify(_account).length > MAX_BYTES) {
+  if (!hasRoom()) {
     toast('Votre compte est plein : supprimez un projet terminé (après l\'avoir exporté) pour en commencer un autre.', 'warn', { duration: 8000 });
     return;
   }
@@ -845,14 +858,13 @@ async function addProject() {
   rememberOpen();
 }
 
-/** Range un projet de plus dans le compte, sans l'ouvrir. s : son état. Renvoie son identifiant, ou '' si le compte est plein. */
+/** Un état, tel qu'il se rangerait dans le compte comme un projet de plus. */
+const newRaw = s => closeRaw(serializeState(normalizeState({ ...s, group: null })), uid());
+/** Range un projet de plus dans le compte, sans l'ouvrir. s : son état. Renvoie son identifiant, ou '' si le compte est plein : à qui appelle de le dire. */
 function storeProject(s) {
-  const one = closeRaw(serializeState(normalizeState({ ...s, group: null })), uid());
+  const one = newRaw(s);
   const [id] = Object.keys(one.projects);
-  if (projectIds(_account).length >= MAX_PROJECTS || JSON.stringify([_account, one.projects]).length > MAX_BYTES) {
-    toast('Votre compte est plein : supprimez un projet terminé (après l\'avoir exporté) pour garder celui-ci.', 'warn', { duration: 8000 });
-    return '';
-  }
+  if (!hasRoom(one.projects)) return '';
   const bare = _proj !== FIRST && projectIds(_account)[0] === FIRST && isBlank(normalizeState(openRaw(_account, FIRST)));      // le premier projet n'a jamais servi
   const patch = { ...(_account && _account.version >= 2 ? {} : commonOf()), ...(bare ? { gone: true } : {}), ...signed(), projects: one.projects };
   _account = overlay(_account, patch);
@@ -1148,7 +1160,7 @@ async function signOutUser() {
 async function quitAccount() {
   // Le texte en cours d'écriture d'abord ; ce qui n'aurait pas eu le temps de partir attend la prochaine connexion
   if (_writer) await _writer.flush().then(() => _writer && _writer.sent(4000)).catch(() => {});
-  if (_saveTimer) saveNow();
+  saveAway();
   await promo.salon.camOff();                 // après, le compte ne pourrait plus retirer sa carte du salon
   try { await signOut(auth); return true; }
   catch (e) { toast('Erreur lors de la déconnexion', ''); return false; }
@@ -1167,7 +1179,7 @@ async function leaveDevice() {
   let room = '';
   try {
     if (_writer) { await _writer.flush(); await _writer.sent(5000); }
-    if (_saveTimer) saveNow();
+    saveAway();
     const texts = await textsStore();
     await withTimeout(texts.sync(), 20000);          // un texte seulement ouvert ici : la version gardée à son ouverture attendait l'envoi suivant
     room = await withTimeout((await imagesStore()).sync(), 20000);
@@ -1398,10 +1410,9 @@ function saveNow(replace = false) { dropStaleUndo(); if (state.group) partage.to
 function saveDebounced() { dropStaleUndo(); if (state.group) partage.touched(_proj); clearTimeout(_saveTimer); _saveTimer = setTimeout(() => _doFirestoreSave(false), 900); }
 
 // Ne rien perdre si l'app passe en arrière-plan pendant la temporisation
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden' && _saveTimer) saveNow();
-});
-window.addEventListener('pagehide', () => { if (_saveTimer) saveNow(); });
+function saveAway() { if (_saveTimer) saveNow(); partage.away(); }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveAway(); });
+window.addEventListener('pagehide', saveAway);
 
 function stopSync() {
   if (_unsub) { _unsub(); _unsub = null; }
@@ -1577,10 +1588,11 @@ function groupChanged(id, first, own) {
   planEdit.reload(true);
   syncTitleInput();
 }
-/** On ne lit plus ce groupe. flat : la dernière copie qu'on en ait. */
+/** On ne lit plus ce groupe. flat : la dernière copie qu'on en ait ; 'denied', 'offline' : il ne répond pas, et l'appareil n'en a aucune. */
 function groupLost(id, why, flat) {
   if (!currentUser) return;
-  if (!_loaded) { if (why !== 'denied' && why !== 'offline') _lost = [...(_lost || []), [id, why, flat]]; return; }
+  if (!_loaded) { _lost = [...(_lost || []), [id, why, flat]]; return; }
+  if ((why === 'denied' || why === 'offline') && partage.has(id)) return;        // il a répondu entre-temps
   if (!partage.has(id)) {
     if (id === _proj) enterProject(allIds()[0]);
     else { readOthers(); if (isBusy()) projects.render(); else render(); }
@@ -1695,6 +1707,7 @@ function onFirstLoad(isNew) {
 function renderLoadingState(kind, code) {
   const c = document.getElementById('chaptersContainer');
   if (!c) return;
+  document.getElementById('appScreen').classList.toggle('stuck', kind !== 'loading');
   if (kind === 'loading') {
     c.innerHTML = '<div class="empty-state"><div class="spinner"></div><p>Chargement de votre journal…</p></div>';
   } else if (kind === 'slow') {
@@ -2212,6 +2225,8 @@ function renderVelocity(fc) {
   else renderPaceFact(fc);
   setText('paceNow', v > 0 ? `${fmtPace(v)}\u00A0p./sem.` : '—');
   const tr = document.getElementById('paceTrend');
+  const nowEl = document.getElementById('paceNow');
+  if (nowEl) nowEl.closest('div').classList.toggle('hidden', !(v > 0));      // pas encore de rythme : la ligne se tait, plutôt qu'un trait à la place du nombre
   if (tr) {
     const t = fc.trend;
     const flat = Math.max(0.15, v * 0.05);   // en dessous, ce n'est pas une tendance
@@ -2470,9 +2485,10 @@ function askedAway(from, today) {
 }
 /** Le dernier jour où l'on a écrit, repris, coupé, noté quelque chose ou tenu une séance ; '' s'il n'y en a pas. */
 function lastWork(today) {
+  const own = mine();
   let last = '';
   for (const f of ['activity', 'rework', 'cuts']) {
-    for (const [k, v] of Object.entries(state[f])) if (v > 0 && k > last && k <= today) last = k;
+    for (const [k, v] of Object.entries(own[f])) if (v > 0 && k > last && k <= today) last = k;
   }
   for (const k of Object.keys(state.journal)) if (hasNotes(state.journal, k) && k > last && k <= today) last = k;
   for (const k of Object.keys(state.time || {})) if (writingSeconds(state, k) >= ACTIVE_SECONDS && k > last && k <= today) last = k;   // chrono, éditeur
@@ -2743,18 +2759,28 @@ function addJob() {
   const n = input.value.replace(/\s+/g, ' ').trim();
   if (!requireReady() || !state.group || !n) { input.focus(); return; }
   const { t } = state.group;
-  t[uid()] = { n: n.slice(0, 120), o: Math.max(0, ...Object.values(t).map(x => Number(x.o) || 0)) + 1 };
+  if (Object.keys(t).length >= Groupe.MAX_JOBS) { toast(`Un groupe garde ${Groupe.MAX_JOBS} tâches au plus. Retirez-en une pour ajouter celle-ci.`, 'warn', { key: 'eq' }); return; }
+  t[uid()] = { n: n.slice(0, Groupe.JOB_SIGNS).trim(), o: Math.max(0, ...Object.values(t).map(x => Number(x.o) || 0)) + 1 };
   input.value = '';
   saveNow();
   updateDashboard();
 }
-/** Entre le bandeau et le plan : ce que les autres ont fait depuis ma dernière visite. Une ligne, qu'on referme. */
+/** Entre le bandeau et le plan, une seule ligne : le site trop ancien pour ce groupe, le groupe qui ne répond pas ou, sinon, ce que les autres ont fait depuis ma dernière visite. */
 function renderTeamNews(el) {
-  const text = Groupe.sayNews(partage.news(_proj), partage.since(_proj), state, todayKey());
-  el.classList.toggle('hidden', !text);
-  el.innerHTML = text ? `<div class="rv-item">${icon('users')}<span class="rv-txt">${esc(typo(text))}</span><button type="button" class="rv-x" onclick="hushNews()" aria-label="Fermer">${icon('x')}</button></div>` : '';
+  const [off, old] = [partage.hushed(_proj), partage.newer(_proj)];
+  const news = off || old ? '' : Groupe.sayNews(partage.news(_proj), partage.since(_proj), state, todayKey());
+  const line = old ? { icon: 'alert', text: 'Ce groupe utilise une version plus récente du Journal. Rechargez la page pour continuer.', acts: '<button type="button" class="link-btn" onclick="location.reload()">Recharger</button>' }
+    : off ? { icon: 'alert', text: off.again ? 'On redemande au groupe…' : `Le groupe ne répond pas pour le moment. Voici votre dernière copie${sayCopy(off.at)}.`, acts: off.again ? '' : '<button type="button" class="link-btn" onclick="askGroup()">Réessayer</button>' }
+    : news ? { icon: 'users', text: news, acts: `<button type="button" class="rv-x" onclick="hushNews()" aria-label="Fermer">${icon('x')}</button>` } : null;
+  el.classList.toggle('hidden', !line);
+  el.classList.toggle('up', !news);
+  el.innerHTML = line ? `<div class="rv-item">${icon(line.icon)}<span class="rv-txt">${esc(typo(line.text))}</span>${line.acts}</div>` : '';
 }
+/** De quand date la copie que garde l'appareil : « , de 18 h 05 », « , du 12 janvier à 18 h 05 » ; rien si on ne le sait pas. */
+const sayCopy = ms => { if (!ms) return ''; const day = dayKey(new Date(ms)); return day === todayKey() ? `, de ${fmtClock(ms)}` : `, du ${Groupe.nearly(day, todayKey())} à ${fmtClock(ms)}`; };
 function hushNews() { partage.quiet(_proj); renderReviewStrip(); }
+/** « Réessayer » : le groupe est redemandé à la base, sans rien lâcher de ce qui est à l'écran. */
+function askGroup() { if (requireReady() && state.group) partage.retry(_proj); }
 
 /** Les sept jours de la semaine en cours : les mêmes cases que dans l'agenda, où elles mènent. */
 function renderWeek(today, live = 0) {
@@ -3030,6 +3056,7 @@ function renderReviewStrip() {
   const el = document.getElementById('reviewStrip');
   if (!el) return;
   if (state.group) { renderTeamNews(el); return; }
+  el.classList.remove('up');
   const sent = state.chapters.filter(c => c.review === 'sent');
   if (!sent.length) { el.classList.add('hidden'); el.innerHTML = ''; return; }
   const today = todayKey();
@@ -4039,6 +4066,7 @@ function addSsInline(chId, input) {
   const first = ch.subsections.length === 0;
   const ss = { id: uid(), title: title.slice(0, 300), targetPages: 0, writtenPages: 0, autoT: true };
   if (first) ss.writtenPages = ch.writtenPages || 0; // elle reprend les pages déjà notées sur le chapitre, et son texte
+  Plan.join(ch, ss);
   ch.subsections.push(ss);
   planMoved(first ? { moves: [{ id: ss.id, from: ch.id, was: ss.title, lead: true }], pass: [[ch.id, ss.id]] } : { moves: [{ id: ss.id, from: '' }] });
   // Tant qu'aucun objectif n'a été retouché, l'objectif du chapitre est partagé à parts égales
@@ -4129,8 +4157,8 @@ const pagesSigned = raw => { const s = String(raw).trim(); return /^[-−–]/.t
 const tracksText = () => writerOn() || hasDocFiles();
 const leafById = id => leafSections().find(l => l.id === id) || null;
 
-/** Ce qu'une journée peut rendre pour cette partie : ce qu'on y a noté, et ce dont on ignore la partie quand tout se note à la main. */
-const heldOn = (day, id) => tenth((partsOn(state, day).find(x => x.s === id) || { p: 0 }).p + (tracksText() ? 0 : looseOn(state, day)));
+/** Ce qu'une journée peut rendre pour cette partie : ce qu'on y a noté, et ce dont on ignore la partie quand tout se note à la main (dans un groupe, ces pages-là sont peut-être à quelqu'un d'autre). */
+const heldOn = (day, id) => tenth((partsOn(state, day).find(x => x.s === id) || { p: 0 }).p + (tracksText() || state.group ? 0 : looseOn(state, day)));
 
 /**
  * Des pages ajoutées ou retirées à la main, portées à une journée. Retirées, on ne reprend à ce jour que ce qu'il avait
@@ -4194,14 +4222,14 @@ let _less = null;   // { id, n, at } : des « − » de suite sur une partie, et
 /** Des pages retirées du plan : le message dit ce que deviennent les journées, et permet d'en corriger une. */
 function saidLess(leaf, n, rest) {
   const name = `« ${trunc(leafTitle(leaf), 28)} »`;
-  if (state.group && !((leaf.ss || leaf.ch).who || []).includes(state.group.me)) {
+  if (!ownPart(leaf.id)) {
     _less = null;
     toast(`${name} : ${fmt1(n)} ${pageWord(n)} de moins.`, 'success', { key: 'quick' });
     return;
   }
   if (rest < 0.05) {
     _less = null;
-    toast(`−${fmt1(n)} ${pageWord(n)} · ${trunc(leafTitle(leaf), 28)} (aujourd'hui : ${fmt1(Math.max(0, writtenOn(mine(), todayKey())))} p.)`, 'success', { key: 'quick' });
+    toast(`−${fmt1(n)} ${pageWord(n)} · ${trunc(leafTitle(leaf), 28)} (aujourd'hui : ${fmt1(planDay(todayKey()))} p.)`, 'success', { key: 'quick' });
     return;
   }
   const again = _less && _less.id === leaf.id && Date.now() - _less.at < 9000 ? _less.n : 0;
@@ -4227,7 +4255,7 @@ function addPage(leaf, delta, count = !inSetup(), quick = false) {
   if (count && saidOther(leaf, d, back)) return;
   const bravo = count ? takeCheer() : '';
   const typed = writerOn() ? looseOn(state, on) : 0;                       // ce que l'éditeur a déjà compté aujourd'hui se dit : la même page ne se note pas deux fois
-  const day = count ? ` (aujourd'hui : ${fmt1(writtenOn(mine(), on))} p.${typed >= 0.05 ? `, dont ${fmt1(typed)} dans l'éditeur` : ''})` : '';
+  const day = count ? ` (aujourd'hui : ${fmt1(planDay(on))} p.${typed >= 0.05 ? `, dont ${fmt1(typed)} dans l'éditeur` : ''})` : '';
   toast(`+${fmt1(d)} ${pageWord(d)} · ${trunc(leafTitle(leaf), 28)}${bravo ? '. ' + bravo : ''}${bravo && typed < 0.05 ? '' : day}`, 'success', {
     key: 'quick', action: { label: 'Annuler', fn: back },
   });
@@ -4288,6 +4316,7 @@ function updateWritten(chId, ssId, rawVal) {
  * Une saisie finie dans le plan, quand elle ne peut pas être le seul travail du jour :
  *   · bien plus de pages que l'objectif du jour : écrites aujourd'hui, ou avant ?
  *   · plus de pages retirées que la journée n'en avait reçu : coupées, ou l'erreur d'un autre jour ?
+ * Dans un groupe, on ne le demande pas pour la partie de quelqu'un d'autre : on dit seulement ce qui vient de s'y ajouter.
  */
 function pagesDone(leafId) {
   const t = _typing;
@@ -4295,10 +4324,11 @@ function pagesDone(leafId) {
   const leaf = leafById(leafId);
   if (!leaf || !t || t.id !== leafId || t.day !== todayKey() || inSetup()) return;
   const net = tenth(leafPages(leaf) - t.v);
+  if (net > 0 && saidOther(leaf, net, pageBack(leafId, net, true, todayKey()))) return;
   if (net >= Math.max(5, 3 * ((_lastForecast && _lastForecast.dailyGoal) || 1))) askMore(leafId, net);
   else if (net < 0) {
     const rest = tenth(-net + t.gave);
-    if (rest >= 2) askLess(leafId, rest);
+    if (rest >= 2 && ownPart(leafId)) askLess(leafId, rest);
     else saidLess(leaf, -net, rest);
   }
 }
@@ -4340,7 +4370,7 @@ function lessDays(leafId, n, max = 3) {
   const today = todayKey();
   const mine = notedDays(state, leafId, today);
   const out = mine.filter(x => x.p >= n - 0.05).slice(0, max);
-  for (let i = 1; !tracksText() && out.length < max && i <= 30; i++) {
+  for (let i = 1; !tracksText() && !state.group && out.length < max && i <= 30; i++) {
     const day = addDays(today, -i);
     const p = looseOn(state, day);
     if (p >= Math.max(0.05, n - 0.05) && !out.some(x => x.day === day)) out.push({ day, p });
@@ -4358,20 +4388,24 @@ function askLess(leafId, n) {
       label: `C'était une erreur ${theDay(day)}`, sub: `${fmt1(p)} ${pageWord(p)} notée${p >= 2 ? 's' : ''} ce jour-là`,
       fn() {
         const snap = snapshotState();
-        const was = Math.max(0, writtenOn(state, day));
+        const was = planDay(day);
         noteDay(leafId, -n, day);
         fitParts(state, day);
         return () => toast(`${daySaid(day, was)}.`, 'success', { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Journée remise') } });
       },
     })),
-    { label: plural(n, 'Je l\'ai coupée aujourd\'hui', 'Je les ai coupées aujourd\'hui'), fn() { addActivity(-n); addWork('cuts', n); } },
+    { label: plural(n, 'Je l\'ai coupée aujourd\'hui', 'Je les ai coupées aujourd\'hui'), fn() {
+      addActivity(-n);
+      if (state.group) noteOn(state, leafId, -n, todayKey());
+      addWork('cuts', n);
+    } },
     { label: 'Une erreur plus ancienne', sub: 'Vos journées ne changent pas' },
   ]);
 }
 
 /** « Hier passe de 3 à 1 page » */
 const daySaid = (day, was) => {
-  const now = Math.max(0, writtenOn(state, day));
+  const now = planDay(day);
   const name = day === todayKey() ? 'Aujourd\'hui' : day === addDays(todayKey(), -1) ? 'Hier' : capFirst(frDate(day, { weekday: 'long', day: 'numeric', month: 'long' }));
   return `${name} passe de ${fmt1(was)} à ${fmt1(now)}\u00A0${pageWord(now)}`;
 };
@@ -4389,10 +4423,11 @@ function dayParts(day) {
   const by = new Map();
   for (const x of whereOn(state, day)) {
     const at = x.s ? Plan.find(state.chapters, x.s) : null;
-    if (state.group && !(at && ((at.ss || at.ch).who || []).includes(state.group.me))) continue;      // l'agenda est à moi : les parties des autres sont dans « Le jour », sur le tableau de bord
+    if (state.group && !(at && ownPart(x.s))) continue;      // l'agenda est à moi : les parties des autres sont dans « Le jour », sur le tableau de bord
     const title = at ? (at.ss || at.ch).title : x.n;
+    const p = state.group ? x.p / (Groupe.sheetOf(state, x.s, day).who.length || 1) : x.p;      // à plusieurs sur une partie, chacun sa part, comme dans le total du jour
     const same = by.get(title);
-    by.set(title, { s: same ? '' : x.s, p: tenth((same ? same.p : 0) + x.p) });
+    by.set(title, { s: same ? '' : x.s, p: tenth((same ? same.p : 0) + p) });
   }
   return [...by].map(([title, x]) => ({ ...x, title: trunc(title, 40) })).sort((a, b) => !a.title - !b.title);
 }
@@ -4416,8 +4451,9 @@ function fixSaid(day, value, leafId) {
   return `« ${trunc(leafTitle(leaf), 42)} » passera de ${fmt1(was)} à ${fmt1(next)} ${pageWord(next)}${leafSections().length > 1 ? `, et le total de ${fmt1(all)} à ${fmt1(tenth(all + next - was))}` : ''}.`;
 }
 
-/** Un jour corrigé depuis l'agenda : la journée, la semaine, la partie et le total suivent d'un même geste. */
+/** Un jour corrigé depuis l'agenda : la journée, la semaine, la partie et le total suivent d'un même geste. Dans un groupe, le jour est à tout le monde : on corrige la partie, dans le plan. */
 function fixDay(day, value, leafId) {
+  if (state.group) return;
   const was = Math.max(0, writtenOn(state, day));
   const diff = tenth(value - was);
   if (!diff) return;
@@ -4440,9 +4476,9 @@ function fixDay(day, value, leafId) {
     { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Correction annulée') } });
 }
 
-/** Ces pages sont d'un autre jour : elles y passent, sans rien changer au plan ni au total. */
+/** Ces pages sont d'un autre jour : elles y passent, sans rien changer au plan ni au total. Dans un groupe, elles ne sont pas toutes à moi. */
 function moveDay(from, to) {
-  if (!isDayKey(to) || to > todayKey() || to === from) return false;
+  if (state.group || !isDayKey(to) || to > todayKey() || to === from) return false;
   const snap = snapshotState();
   if (!movePages(state, from, to)) return false;
   trackFrom(to);
@@ -4769,7 +4805,7 @@ function openLogModal(mode, day, pages = isDayKey(day) ? '0' : '1') {
   document.getElementById('logNote').value = '';
   document.getElementById('logShare').checked = false;
   document.getElementById('logInText').checked = !writerOn();     // un carnet se recopie : le texte d'ici ne contient pas encore ces pages
-  setText('logInTextLbl', `Déjà dans mon ${writerOn() ? 'texte' : 'document'} : seule la journée change`);
+  setText('logInTextLbl', `Déjà dans ${state.group ? 'notre' : 'mon'} ${writerOn() ? 'texte' : 'document'} : seule la journée change`);
   _logKind = '';
   setHTML('logKinds', kindChoices(state.workType, ENTRY_KINDS)
     .map(([k, label]) => `<button type="button" class="kind-chip" role="radio" aria-checked="false" data-kind="${k}" onclick="setLogKind('${k}')">${esc(label)}</button>`).join(''));
@@ -4797,6 +4833,8 @@ const logDayOnly = () => logInText() && document.getElementById('logInText').che
   && !document.getElementById('logInTextRow').classList.contains('hidden');      // minuit passé, la fenêtre encore ouverte : on s'en tient à ce qu'elle montrait
 /** Ces pages, une lecture du document les a déjà comptées un jour suivant : elles en reviennent. { day, p }, ou null. */
 const logFrom = n => { const x = n > 0 && !writerOn() ? creditedLater(state, logDayKey()) : null; return x ? { day: x.day, p: Math.min(n, x.p) } : null; };
+/** Dans un groupe, un jour complété l'est pour une partie : on dit laquelle, et que le plan ne bouge pas. */
+const sayDayOnly = (leaf, n, day) => `${fmt1(Math.abs(n))} ${pageWord(Math.abs(n))} de ${n < 0 ? 'moins' : 'plus'} ${day === addDays(todayKey(), -1) ? 'hier' : 'ce jour-là'} sur « ${trunc(leafTitle(leaf), 42)} ». Notre plan ne change pas.`;
 /** Ce que l'enregistrement va changer, avant de le faire : « Méthodologie passera de 12 à 13,5 pages. » */
 function logHint() {
   const el = document.getElementById('logHintTxt');
@@ -4806,10 +4844,11 @@ function logHint() {
   if (_logMode === 'write') setText('logTitle', n < 0 ? 'Retirer des pages' : 'J\'ai écrit');
   setText('logPagesLbl', n < 0 ? 'Pages à retirer' : 'Pages à ajouter');
   document.getElementById('logInTextRow').classList.toggle('hidden', !logInText());
-  document.getElementById('logSectionGrp').classList.toggle('hidden', logDayOnly());
+  document.getElementById('logSectionGrp').classList.toggle('hidden', logDayOnly() && !state.group);
   const day = logDayKey();
-  const did = Math.max(0, writtenOn(state, day));
+  const did = dayPages(day);
   if (logDayOnly()) {
+    if (state.group) { el.textContent = leaf && n ? typo(sayDayOnly(leaf, n, day)) : ''; return; }
     const then = Math.max(0, tenth(did + n));
     const from = logFrom(n);
     const was = from ? writtenOn(state, from.day) : 0;
@@ -4820,7 +4859,7 @@ function logHint() {
   const was = (leaf.ss || leaf.ch).writtenPages || 0;
   const next = Math.max(leafFloor(leaf), tenth(was + n));
   const when = day === todayKey() ? 'aujourd\'hui' : day === addDays(todayKey(), -1) ? 'hier' : 'ce jour-là';
-  const off = n < 0 ? Math.min(tenth(was - next), heldOn(day, leaf.id)) : 0;      // ce que la journée rend : seulement ce qu'elle avait reçu pour cette partie
+  const off = n < 0 && !state.group ? Math.min(tenth(was - next), heldOn(day, leaf.id)) : 0;      // ce que la journée rend : seulement ce qu'elle avait reçu pour cette partie
   el.textContent = typo(`« ${trunc(leafTitle(leaf), 42)} » passera de ${fmt1(was)} à ${fmt1(next)} ${pageWord(next)}${off >= 0.05 ? `, et ${when} de ${fmt1(did)} à ${fmt1(Math.max(0, tenth(did - off)))}` : ''}.`);
 }
 
@@ -4943,7 +4982,7 @@ function takeBack(leaf, pages, day, note) {
   saveNow();
   closeModal('logModal');
   render();
-  toast(`${fmt1(less)} ${pageWord(less)} en moins sur « ${trunc(leafTitle(leaf), 28)} »${off ? ', et dans votre journée' : '. Vos journées ne changent pas'}.`, 'success',
+  toast(`${fmt1(less)} ${pageWord(less)} en moins sur « ${trunc(leafTitle(leaf), 28)} »${!ownPart(leaf.id) ? '' : off ? ', et dans votre journée' : '. Vos journées ne changent pas'}.`, 'success',
     { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Pages remises') } });
 }
 
@@ -4975,7 +5014,9 @@ function saveLog() {
   if (pages < 0 && !only) { takeBack(leaf, -pages, day, note); return; }
   const snap = snapshotState();
   const from = only ? logFrom(pages) : null;
-  if (only) {
+  if (only && state.group) {
+    if (pages) addActivity(notePart(state, day, leaf.id, pages), day);
+  } else if (only) {
     // Le texte suivi a ces pages : la journée se complète (ou se corrige), le plan ne bouge pas. Déjà comptées un jour
     // suivant, elles en reviennent ; pas encore lues, l'entrée du journal dira à la prochaine lecture qu'elles sont notées.
     addActivity(Math.max(-Math.max(0, writtenOn(state, day)), pages), day);
@@ -4989,14 +5030,14 @@ function saveLog() {
     addActivity(pages, day);
     if (!note || state.group) notePart(state, day, leaf.id, pages, nowHHMM());
   }
-  if (note) state.journal[day] = [...(state.journal[day] || []), { p: only && (from || pages < 0) ? 0 : pages, s: leaf && !only ? leaf.id : null, n: note, m: 0, t: nowHHMM() }];
+  if (note) state.journal[day] = [...(state.journal[day] || []), { p: only && (from || pages < 0) ? 0 : pages, s: leaf && (!only || state.group) ? leaf.id : null, n: note, m: 0, t: nowHHMM() }];
   if (leaf && pages && !only) lsSet(curKey(), leaf.id);
   trackFrom(day);
   saveNow();
   closeModal('logModal');
   render();
   const s = myStreak();
-  const said = pages < 0 ? `${relDay(day)} : ${fmt1(Math.max(0, writtenOn(state, day)))} ${pageWord(Math.max(0, writtenOn(state, day)))}. Votre plan ne change pas.` : pages
+  const said = pages && only && state.group ? sayDayOnly(leaf, pages, day) : pages < 0 ? `${relDay(day)} : ${fmt1(Math.max(0, writtenOn(state, day)))} ${pageWord(Math.max(0, writtenOn(state, day)))}. Votre plan ne change pas.` : pages
     ? `+${fmt1(pages)} ${pageWord(pages)} notée${pages >= 2 ? 's' : ''}${s.count > 1 ? ` · ${s.count} jours de suite` : ''}`
     : 'Note ajoutée à votre journal';
   // Une note partagée avec la promo se retire là-bas : on n'annonce pas d'« Annuler » qui n'en déferait que la moitié
@@ -5151,7 +5192,11 @@ function methodAct(name) {
 }
 const methods = createMethods({
   work: () => state.workType,
-  where: () => { const t = totals(); return { written: t.written, target: t.total, idle: idleDays(todayKey()) }; },
+  where() {
+    const me = state.group && Groupe.peopleOf(state).find(x => x.me && x.target > 0);      // dans un groupe : où l'on en est de ses parties
+    const t = totals();
+    return { written: me ? me.written : t.written, target: me ? me.target : t.total, idle: idleDays(todayKey()) };
+  },
   act: methodAct,
   ui: { esc, typo, icon, openModal, closeModal },
 });
@@ -5221,7 +5266,7 @@ const equipe = createEquipe({
   current: () => (state.group ? _proj : ''),
   stateOf: id => (id === _proj ? state : (_others.find(o => o.id === id) || {}).s || null),
   read: raw => normalizeState(raw),
-  store: storeProject,
+  room: s => hasRoom(newRaw(s).projects), store: storeProject,
   open: id => openProject(id),
   settle: () => { if (_saveTimer) saveNow(); },
   change(fn, said = '', more = {}) {
@@ -9376,7 +9421,7 @@ function loadWriter() {
       moved: sourceMoved,
       noted: () => Object.values(state.activity).some(v => v > 0),
       today: todayKey,
-      day: () => ({ done: writtenOn(state, todayKey()), goal: dayGoal() }),
+      day: () => ({ done: dayPages(todayKey()), goal: dayGoal() }),
       // Le document d'où vient le suivi jusqu'ici, s'il y en a un
       linked: () => { const f = Object.values(state.docFiles)[0]; return f ? f.name || 'votre document' : ''; },
       openDoc: openDocxModal,
@@ -10237,7 +10282,7 @@ Object.assign(window, {
   // Agenda, textes
   openAgenda, pmDay, openNextDate, openText, openChrono, openNext, openMethods,
   // Écrits de groupe
-  openGroup, openPart, openTeam, openSplit, openTeamDay, tellGroup, reportWho, teamAct, hushNews, tickJob, addJob,
+  openGroup, openPart, openTeam, openSplit, openTeamDay, tellGroup, reportWho, teamAct, hushNews, askGroup, tickJob, addJob,
   // Synchro Word
   wordAction, openDocxModal, pickWordFile, handleDocxFile, unlinkFile,
   docxToggle, docxMap, docxSetScope, docxSetKeep, docxSetLevel, docxSetMode, docxSetNewTitle, docxSetPages, docxResetPages, docxSetTotal,

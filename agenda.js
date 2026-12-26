@@ -186,7 +186,7 @@ export function sayWhen(k, today = todayKey()) {
  *   log(mode, day, note)       ouvre « J'ai écrit » sur ce jour (note : le curseur dans la note) ; due() : « Finir à temps » ; deleteNote(day, i) ;
  *   fixDay(day, pages, part)   corrige les pages d'un jour, et avec elles la partie choisie ('' : le plan ne bouge pas) ; fixAim(day) : la partie proposée ;
  *                              fixParts(day) : le choix, [{ id, title, ch }] (vide quand le plan suit un texte) ; fixSaid(…) : ce que cela changera, en une phrase
- *   moveDay(from, to)          les pages d'un jour passent à un autre ; parts(day) : les parties écrites ce jour-là, [{ title, p }]
+ *   moveDay(from, to)          les pages d'un jour passent à un autre (ni l'un ni l'autre dans un groupe) ; parts(day) : les parties écrites ce jour-là, [{ title, p }]
  *   deposits()                 l'avancée vient-elle de documents que l'on redépose ?
  *   ui                         esc, fmt1, typo, icon, toast, openModal, workBits, sectionLabel, download
  */
@@ -447,10 +447,11 @@ export function createAgenda(ctx) {
       // Une note du jour dit déjà sa partie et ses pages, juste au-dessous : ne pas l'écrire deux fois
       const noted = s => c.entries.reduce((n, e) => n + (e && e.n && !e.k && partNow(st(), e.s) === s ? Number(e.p) || 0 : 0), 0);
       const told = [...(where.every(x => x.s && x.p && Math.abs(noted(x.s) - x.p) < 0.06) ? [] : placesOf(where)), ...more];
-      if (form === 'pages') rows.push(fixHTML(k, c));
-      else if (form === 'move') rows.push(moveHTML(k));
+      // Dans un groupe, le jour est à tout le monde : il se corrige partie par partie, dans le plan
+      if (form === 'pages' && !s.group) rows.push(fixHTML(k, c));
+      else if (form === 'move' && !s.group) rows.push(moveHTML(k));
       else if (c.written >= 0.05) rows.push(row(`<b>${fmt1(c.written)}${NB}p.</b>`, `${c.written >= 1.95 ? 'écrites' : 'écrite'}${told.map(t => `<small>${esc(t)}</small>`).join('')}`, s.group ? link('team', 'Voir') : link('form', 'Corriger', 'pages'), 'ag-done'));
-      else if (more.length) rows.push(row(icon('pencil', 'ic-sm'), esc(cap(more.join(', '))), link('form', 'Changer de jour', 'move'), 'ag-done'));
+      else if (more.length) rows.push(row(icon('pencil', 'ic-sm'), esc(cap(more.join(', '))), s.group ? '' : link('form', 'Changer de jour', 'move'), 'ag-done'));
       if (c.away) for (const x of c.away.by) rows.push(row(x.w >= 0.05 ? `<b>${fmt1(x.w)}${NB}p.</b>` : icon('pencil', 'ic-sm'), `${x.w >= 0.05 ? (x.w >= 1.95 ? 'écrites' : 'écrite') : 'Texte repris'}<small>${esc(x.name)}</small>`, '', 'ag-done'));
       if (c.secs >= 60 || c.won) rows.push(row(icon(c.won ? 'check' : 'clock', 'ic-sm'), `${c.secs >= 60 ? `${fmtDuration(Math.floor(c.secs / 60))} d'écriture` : 'Défi réussi'}${c.won && c.secs >= 60 ? '<small>défi réussi</small>' : ''}`, '', c.won ? 'ag-win' : ''));
       c.entries.forEach((e, i) => {

@@ -13,11 +13,13 @@
 
    Aucun accès à la page : ctx, donné par app.js, dit quel état est à l'écran et prévient quand il faut redessiner.
 ============================================================ */
-import { VERSION, cleanShared, teamFrom, toShared, fromShared, changes, applied, merge, revert, same, inviteOf, cardOf, newsOf, sameName, placesOf } from './groupes.js';
+import { VERSION, cleanShared, teamFrom, toShared, fromShared, changes, applied, fold, merge, revert, same, inviteOf, cardOf, newsOf, ownSteps, sameName, placesOf } from './groupes.js';
 
 /** Ce qui, dans un projet de groupe, n'est qu'à la personne : rangé dans son document privé. */
 const OWN = ['dailyGoal', 'meetWeeks', 'rework', 'cuts', 'journal', 'syncLog', 'report', 'milestones'];
 const TABLES = ['rework', 'cuts', 'journal', 'shut'];       // une ligne par jour : deux appareils de la même personne n'écrasent pas leurs journées
+const SOON = 20000, REST = 600000;                          // la copie de ma dernière visite s'écrit seule vingt secondes après un geste, au plus une fois toutes les dix minutes
+const SILENT = 10000;                                       // sans réponse d'ici là, le groupe ne répond pas
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const plain = v => JSON.parse(JSON.stringify(v === undefined ? null : v));
 
@@ -47,16 +49,18 @@ function ownChanges(was, now) {
 /**
  * ctx : open(id) l'état à l'écran si ce groupe est ouvert, sinon null ; busy() une saisie est en cours ; today() ;
  *       changed(id, first, own) à redessiner (first : première lecture ; own : mon document privé, s'il a changé ailleurs) ;
- *       list() les écrits de groupe sont ouverts ; lost(id, why, flat) on ne lit plus ce groupe : flat, la dernière copie, ou null ;
- *       refused(id, why) la base n'a pas voulu d'un changement.
+ *       list() les écrits de groupe sont ouverts ; hushed(id) le groupe se tait, ou répond de nouveau (partage.hushed) ;
+ *       lost(id, why, flat) on ne lit plus ce groupe : flat, la dernière copie, ou null ('gone', 'removed' : à la personne de dire si elle
+ *       la garde, puis partage.end) ; refused(id, why) la base n'a pas voulu d'un changement ; get(clé), set(clé, texte) ce que garde l'appareil.
  */
-export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, ms) }) {
+export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, ms), clock = () => Date.now() }) {
   const all = new Map();
   let stopMine = null;
   let listed = false;                  // la liste de mes groupes est connue du serveur
   let ready = null;                    // true, false (règles pas posées), null : on ne sait pas encore
   let marks = [];
   let waiting = [];
+  const over = new Map();              // les groupes qui n'existent plus pour moi, et depuis quand j'y étais : on ne les rouvre pas
 
   /** Ce que l'écran a de commun, en copie : l'application modifie son état sur place, ce qu'on garde ici ne doit pas bouger avec lui. */
   const sharedOf = (s, st) => plain(toShared(st, s.me, s.last, ctx.today()));
@@ -73,11 +77,12 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
       stopMine = commun.watchMine((list, meta) => {
         const here = new Set(list.map(x => x.id));
         for (const { id, own } of list) {
+          if (over.has(id) && over.get(id) === own.at) continue;       // revenir par le lien, c'est y entrer de nouveau : la date change
           const s = all.get(id);
           if (!s || s.me !== own.p) { if (s) s.stop(); listen(id, own); } else mineCame(s, own);
         }
         for (const s of [...all.values()]) if (!here.has(s.id) && !meta.cache) drop(s.id);
-        if (!meta.cache) listed = true;
+        if (!meta.cache) { listed = true; for (const s of all.values()) if (visit(s)) ctx.changed(s.id, false); }
         settle();
       }, why => { listed = true; settle(); if (why !== 'denied') console.warn('Groupes :', why); });
     } catch (e) { listed = true; settle(); }
@@ -87,33 +92,89 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     stopMine = null;
     for (const s of all.values()) s.stop();
     all.clear();
+    over.clear();
     marks = [];
     listed = false;
     settle(true);
   }
   function listen(id, own) {
-    const s = { id, me: own.p, own, team: null, base: null, last: null, held: null, news: [], inv: '', stop: () => {}, why: '' };
+    const s = { id, me: own.p, own, team: null, base: null, last: null, held: null, news: [], due: [], whole: false, from: 0, kept: 0, inv: '', stop: () => {}, why: '', mute: '', heard: false, turn: 0 };
     all.set(id, s);
-    const again = n => {
-      s.stop = commun.watch(id, s.me, {
-        data: (raw, meta) => { s.why = ''; s.cache = meta.cache; n = 0; took(s, raw); },
-        lost: why => {
-          s.why = why;
-          if (why === 'denied' && n < 4) { later(() => { if (all.get(id) === s) again(n + 1); }, 1500 * 3 ** n); if (n !== 2) return; }       // un refus passager ne se dit pas
-          const flat = s.last ? raw(id, {}) : null;
-          if (why === 'gone' || why === 'removed') { all.delete(id); commun.keepOwn(id, { off: why }).catch(() => {}); }      // on ne le redira pas à chaque ouverture
-          settle();
-          ctx.lost(id, why, flat);
-        },
-      });
-    };
-    again(0);
+    hear(s);
+  }
+  /**
+   * Demande le groupe à la base, et le suit. Ce que l'écran montre déjà reste là (la copie que garde l'appareil, le plus souvent). Sans réponse
+   * au bout de dix secondes, ou refusé plusieurs fois de suite, on le dit (hush). n : combien de fois la base vient de refuser.
+   */
+  function hear(s, n = 0) {
+    s.stop();
+    const turn = ++s.turn;
+    const still = () => all.get(s.id) === s && s.turn === turn;
+    later(() => { if (still() && !s.heard) hush(s, 'offline'); }, SILENT);
+    s.stop = commun.watch(s.id, s.me, {
+      data: (raw, meta) => {
+        s.cache = meta.cache;
+        if (!meta.cache) { n = 0; s.why = ''; spoke(s); }
+        took(s, late(s, meta.wait ? raw : once(s, raw), meta.cache));
+      },
+      lost: why => {
+        s.why = why;
+        if (why === 'gone' || why === 'removed') { ended(s, why); return; }
+        s.heard = false;
+        if (why === 'denied' && n < 4) later(() => { if (still()) hear(s, n + 1); }, 1500 * 3 ** n);
+        if (why !== 'denied' || n >= 2) hush(s, why);           // un refus passager ne se dit pas
+      },
+    });
+  }
+  const heardKey = id => `jdb_groupe_lu_${id}`;
+  /** Le groupe répond. L'appareil note quand : c'est la date de la copie qu'il montrera le jour où il ne répondra pas. */
+  function spoke(s) {
+    s.heard = true;
+    if (ctx.set) ctx.set(heardKey(s.id), String(Date.now()));
+    if (s.mute) { s.mute = ''; ctx.hushed(s.id); }
+  }
+  /** Il ne répond pas. L'écran garde sa copie et le dit ; sans copie, il n'y a rien à montrer. Dit une fois, puis à chaque « Réessayer ». */
+  function hush(s, why) {
+    const told = s.mute && s.mute !== 'again';
+    s.mute = why;
+    if (told) return;
+    if (s.last) ctx.hushed(s.id); else ctx.lost(s.id, why, null);
+  }
+  /** « Réessayer » : on redemande, sans rien lâcher de ce qui est à l'écran. */
+  function retry(id) {
+    const s = all.get(id);
+    if (!s) return;
+    s.heard = false;
+    if (s.mute) { s.mute = 'again'; if (s.last) ctx.hushed(id); }
+    hear(s);
+  }
+  /** Ce que l'appareil gardait de ce groupe. */
+  const forget = id => { if (ctx.set) for (const k of [logKey(id), heardKey(id), asideKey(id)]) ctx.set(k, ''); };
+  /**
+   * Le groupe s'est effacé, ou ma place a été libérée. La dernière copie est mise à l'abri dans mon compte, et rien n'est clos tant que la
+   * personne n'a pas dit si elle la garde (end) : page fermée avant, la question reviendra. Jamais ouvert sur cet appareil, il en reste la
+   * copie de ma dernière visite.
+   */
+  function ended(s, why) {
+    const c = isObj(s.own.copy) ? s.own.copy : null;
+    if (s.last) commun.sendOwn(s.id, [{ path: ['copy'], op: 'set', v: { d: ctx.today(), s: plain(s.last), k: { ...s.team.here } } }]).catch(() => {});
+    else if (c) { s.last = cleanShared(c.s); s.team = teamFrom({ k: c.k }, s.id); }
+    const flat = s.last ? raw(s.id, {}) : null;
+    all.delete(s.id);
+    over.set(s.id, s.own.at);
+    settle();
+    ctx.lost(s.id, why, flat);
+  }
+  function end(id, why) {
+    forget(id);
+    commun.sendOwn(id, [{ path: ['off'], op: 'set', v: why }]).catch(() => {});
   }
   function drop(id) {
     const s = all.get(id);
     if (!s) return;
     s.stop();
     all.delete(id);
+    forget(id);
     ctx.lost(id, 'left', null);
   }
 
@@ -131,13 +192,13 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     s.base = raw;
     s.last = next;
     s.team = crew;
-    const fresh = !s.seen && !s.cache;       // la première réponse du serveur, et non la copie gardée par l'appareil
-    if (fresh) { s.seen = true; visit(s); }
-    if (!still || (fresh && s.news.length)) ctx.changed(s.id, first);
+    const news = visit(s);
+    if (!still || news) ctx.changed(s.id, first);
     settle();
   }
   function flush() {
     for (const s of [...all.values()]) {
+      if (s.from && clock() - s.from >= SOON && clock() - s.kept >= REST) { s.kept = clock(); keepMine(s); }
       if (!(s.held || s.mine) || ctx.busy()) continue;
       if (s.mine) { const own = s.mine; s.mine = null; mineCame(s, own); }
       if (s.held && !s.counting) took(s, s.held);
@@ -150,6 +211,10 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     if (ctx.open(s.id) && ctx.busy()) { s.mine = own; return; }
     const was = s.own;
     s.own = own;
+    // La copie de ma dernière visite : mes gestes d'ici qui n'y sont pas encore écrits s'y ajoutent, sauf si l'autre appareil vient d'en prendre une plus récente
+    if (s.whole) s.own = { ...own, copy: was.copy };
+    else if (s.from && isObj(own.copy) && (own.copy.t || 0) <= s.from) s.own = applied(own, s.due);
+    else { s.due = []; s.from = 0; }
     const keys = [...OWN, 'shut'];
     if (s.last && keys.some(k => !same(was[k], own[k]))) ctx.changed(s.id, false, own);
   }
@@ -178,10 +243,11 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
   async function sure(id) {
     const s = all.get(id);
     if (!s || !s.base) return false;
-    let raw;
-    try { raw = await commun.sure(id); } catch { return false; }
-    if (!raw || all.get(id) !== s) return false;
-    took(s, raw);
+    let got;
+    try { got = await commun.sure(id); } catch { return false; }
+    if (!got || all.get(id) !== s) return false;
+    spoke(s);
+    took(s, late(s, got.wait ? got.raw : once(s, got.raw), false));
     return s.held ? 'busy' : true;
   }
 
@@ -206,38 +272,108 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     if (!s || !st || !s.base) return false;
     const own = ownOf(st);
     const mineOps = ownChanges(s.own, own);
-    if (mineOps.length) {
-      s.own = { ...s.own, ...own };
-      commun.sendOwn(id, mineOps).catch(e => { if (e.why !== 'offline') console.error('Groupe, partie privée :', e); });
-    }
-    if (s.team.v > VERSION) { ctx.refused(id, 'newer'); return false; }
+    if (mineOps.length) s.own = { ...s.own, ...own };
     s.last = sharedOf(s, st);
-    if (s.counting) { s.again = true; return true; }
-    return sendOut(s) || mineOps.length > 0;
+    let sent = false;
+    if (newer(s)) {
+      const ops = marked(id, changes(s.base, s.last));
+      if (ops.length) { s.base = applied(s.base, ops); knew(s, ops); aside(id, ops); ctx.refused(id, 'newer'); }
+    }
+    else if (s.counting) sent = s.again = true;
+    else sent = sendOut(s);
+    if (mineOps.length) keepMine(s, mineOps);
+    return sent || mineOps.length > 0;
   }
+  /** Ce qui change dans mon document, et avec lui ce que la copie de ma dernière visite n'a pas encore. */
+  function keepMine(s, ops = []) {
+    const list = [...ops, ...(s.whole ? [{ path: ['copy'], op: 'set', v: s.own.copy }] : s.due)];
+    s.whole = false;
+    s.due = [];
+    s.from = 0;
+    if (list.length) commun.sendOwn(s.id, list).catch(e => { if (e.why !== 'offline') console.error('Groupe, partie privée :', e); });
+  }
+  /** La page passe à l'arrière-plan, ou se ferme : ce que j'ai fait n'attend plus. */
+  const away = () => { for (const s of all.values()) if (s.from) keepMine(s); };
   /** Ce que l'écran a de plus que le groupe s'en va. */
   function sendOut(s) {
-    const ops = changes(s.base, s.last);
-    if (!ops.length) return false;
+    const list = changes(s.base, s.last);
+    if (!list.length) return false;
+    const ops = marked(s.id, list);
     s.base = applied(s.base, ops);
+    knew(s, ops);
     commun.send(s.id, ops).catch(e => failed(s, ops, e));
     keepOut(s);
     return true;
   }
+  /*
+   * Un envoi dont la réponse s'est perdue (le réseau coupé à cet instant, le téléphone que l'on range) repart au retour du réseau, et la
+   * base ajoute alors une seconde fois ce qu'il ajoutait : des pages que personne n'a écrites. Chaque envoi qui ajoute quelque chose met
+   * donc du même coup un 1 à une case à lui (x, dans le document du groupe). Une case qui dit 2 : cet envoi a compté deux fois ; on
+   * l'en retire, avant de rien montrer. L'appareil se souvient des envois qu'il n'a pas encore vérifiés : [la case, ce qui s'ajoutait].
+   */
+  const logKey = id => `jdb_envois_${id}`;
+  const logOf = id => { try { const l = JSON.parse(ctx.get(logKey(id)) || '[]'); return Array.isArray(l) ? l.filter(e => Array.isArray(e) && Array.isArray(e[1])) : []; } catch { return []; } };
+  /** Les changements à envoyer, avec leur case s'ils ajoutent quelque chose. Les cases vérifiées (ou trop vieilles) s'effacent au passage. */
+  function marked(id, ops) {
+    const adds = ops.filter(o => o.op === 'inc');
+    if (!adds.length || !ctx.get) return ops;
+    const box = Math.random().toString(36).slice(2, 10);
+    const log = logOf(id);
+    const left = log.filter(([, list]) => list.length).slice(-60);
+    const text = JSON.stringify([...left, [box, adds]]);
+    ctx.set(logKey(id), text);
+    if (ctx.get(logKey(id)) !== text) return ops;           // rien ne se garde sur cet appareil : une case que personne ne relirait ne sert à rien
+    return [...ops, ...log.filter(e => !left.includes(e)).map(([k]) => ({ path: ['x', k], op: 'del' })), { path: ['x', box], op: 'inc', v: 1 }];
+  }
+  /** Le document reçu, une fois que plus rien d'ici n'attend sa réponse : sans ce que la base a compté deux fois. */
+  function once(s, raw) {
+    const x = isObj(raw.x) ? raw.x : {};
+    const log = ctx.get ? logOf(s.id) : [];
+    const here = log.filter(([k, adds]) => x[k] > 0 && adds.length);
+    if (!here.length) return raw;
+    const back = {};
+    for (const [k, adds] of here) for (const { path, v } of adds) { const at = JSON.stringify(path); back[at] = (back[at] || 0) - v * (x[k] - 1); }
+    ctx.set(logKey(s.id), JSON.stringify(log.map(e => (here.includes(e) ? [e[0], []] : e))));        // vérifiés : on n'y reviendra pas
+    const ops = marked(s.id, Object.keys(back).map(at => ({ path: JSON.parse(at), op: 'inc', v: Math.round(back[at] * 100) / 100 })).filter(o => o.v));
+    if (!ops.length) return raw;
+    commun.send(s.id, ops).catch(e => failed(s, ops, e));
+    return applied(raw, ops);
+  }
+  /*
+   * Ce qui ne peut pas entrer pour l'instant (le groupe refuse aussi d'être lu, ou il a une forme que ce site ne connaît pas encore) ne se
+   * perd pas : l'appareil le garde, l'écran le montre, et cela part à la première réponse du groupe.
+   */
+  const asideKey = id => `jdb_groupe_attente_${id}`;
+  const asideOf = id => { try { const l = JSON.parse((ctx.get && ctx.get(asideKey(id))) || '[]'); return Array.isArray(l) ? l.filter(Array.isArray) : []; } catch { return []; } };
+  const aside = (id, ops) => { if (ctx.set) ctx.set(asideKey(id), JSON.stringify([...asideOf(id), ops])); };
+  const newer = s => !!s.team && s.team.v > VERSION;
+  function late(s, raw, cache) {
+    const list = asideOf(s.id);
+    if (!list.length) return raw;
+    if (!cache && !(teamFrom(raw, s.id).v > VERSION)) {
+      ctx.set(asideKey(s.id), '');
+      for (const ops of list) commun.send(s.id, ops).catch(e => failed(s, ops, e));
+    }
+    return applied(raw, list.flat());
+  }
   /** La base n'a pas voulu d'un changement. Un refus passager ne doit rien faire perdre : on le renvoie une fois, un peu plus tard ; ensuite, on le dit. */
   function failed(s, ops, e, again = true) {
+    if (e.why === 'denied' && s.why === 'denied' && all.get(s.id) === s) { aside(s.id, ops); return; }
     if (e.why === 'denied' && again) {
       later(() => { if (all.get(s.id) === s) commun.send(s.id, ops).catch(x => failed(s, ops, x, false)); }, 2500);
       return;
     }
     if (all.get(s.id) !== s) return;          // on a quitté ce groupe entre-temps : c'est la raison du refus
     console.error('Groupe :', e);
-    if (e.why !== 'offline') ctx.refused(s.id, e.why);
+    if (e.why === 'offline') return;
+    ctx.refused(s.id, e.why);
+    later(() => { if (all.get(s.id) === s && s.own.copy) remember(s, 0); }, 5000);       // ce que le groupe n'a pas pris ne reste pas dans ma copie
   }
   /** D'autres changements que ceux de l'écran (ce que fait equipe.js sur un groupe qui n'est pas ouvert). */
   function push(id, ops) {
     const s = all.get(id);
     s.base = applied(s.base, ops);
+    knew(s, ops);
     return commun.send(id, ops);
   }
 
@@ -255,11 +391,11 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     for (const x of marks) if (!x.after && x.group === id) x.after = mine;      // « Annuler » ne défera que cette lecture, pas ce qui se note ensuite
     s.last = mine;                     // on peut changer de projet et revenir avant la réponse : l'écran repartira d'ici
     s.counting = true;                 // ce qui arrive ou part pendant ce temps attend : on ne sait pas encore si cette lecture en fait partie
-    let out = 'error';
-    try { out = await commun.count(id, key, was, ops); } catch (e) { out = e.why || 'error'; }
+    let out = 'newer';
+    if (!newer(s)) try { out = await commun.count(id, key, was, ops); } catch (e) { out = e.why || 'error'; }
     if (all.get(id) !== s) return out;
     s.counting = false;
-    if (out === 'ok') s.base = applied(s.base, ops);
+    if (out === 'ok') { s.base = applied(s.base, ops); knew(s, ops); }
     else {
       const st = ctx.open(id);
       marks = marks.filter(x => x !== mk);
@@ -303,19 +439,38 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
   }
 
   /* ---- Ce qui se fait de temps en temps, sans qu'on le demande ---- */
-  /** Première lecture : ce que les autres ont fait depuis ma dernière visite. Une copie par jour, dans mon document : elle dit d'où l'on part. */
+  /**
+   * Première réponse du serveur, pour le groupe et pour mon document (la copie gardée par l'appareil date peut-être d'hier) : ce que les autres
+   * ont fait depuis ma dernière visite. Une copie par jour, dans mon document, dit d'où l'on part : { d: le jour, s: ce qui est commun, k: les
+   * places reliées à un compte, t: l'instant }. Rend vrai s'il y a du neuf.
+   */
   function visit(s) {
+    if (s.seen || s.cache || s.held || !listed || !s.base) return false;
+    s.seen = true;
     const c = isObj(s.own.copy) ? s.own.copy : null;
     const today = ctx.today();
-    s.news = c ? newsOf(cleanShared(c.s), s.last, s.me, today, [c.k || {}, s.team.here]) : [];
+    s.news = c ? newsOf(cleanShared(c.s), cleanShared(s.base), s.me, today, [c.k || {}, s.team.here]) : [];
     s.since = c ? c.d : '';
     if (!c || c.d !== today) remember(s, 4000);
+    return s.news.length > 0;
   }
   /** Là où j'en suis de ce que font les autres. */
   function remember(s, ms) {
-    const copy = { d: ctx.today(), s: plain(s.last), k: { ...s.team.here } };
-    s.own = { ...s.own, copy };
-    later(() => { if (all.get(s.id) === s) commun.keepOwn(s.id, { copy }).catch(() => {}); }, ms);
+    s.own = { ...s.own, copy: { d: ctx.today(), s: plain(cleanShared(s.held || s.base)), k: { ...s.team.here }, t: clock() } };
+    s.whole = true;
+    later(() => { if (all.get(s.id) === s && s.whole) keepMine(s); }, ms);
+  }
+  /**
+   * Des changements d'ici viennent de partir vers le groupe : ils n'ont rien de nouveau pour moi, et ma copie les prend. Elle ne s'écrit pas à
+   * chaque geste, mais avec mes autres changements s'il y en a, sinon un peu plus tard (flush), ou quand la page passe à l'arrière-plan
+   * (away). Champ par champ : ce que j'ai fait sur un autre de mes appareils y reste.
+   */
+  function knew(s, ops) {
+    if (!isObj(s.own.copy)) return;
+    const steps = plain(ownSteps(s.own.copy, ops, s.base));
+    s.own = applied(s.own, steps);
+    if (!s.from) s.from = clock();
+    if (!s.whole) fold(s.due, steps);
   }
   /** L'invitation montre toujours le plan d'aujourd'hui : refaite vingt secondes après un changement, s'il reste une place à prendre. */
   function keepOut(s) {
@@ -340,11 +495,16 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
   const asState = s => { const x = shown(s, { chapters: [], writer: {} }); return { ...x, journal: {}, writingDays: [1, 2, 3, 4, 5], pauses: [] }; };
 
   return {
-    start, stop, flush, has, ids, team, knows: id => all.has(id), awaited: () => all.size > 0, raw, live, sure, save, push, seen, count, mark, touched, undo, settled, arrival,
+    start, stop, retry, end, flush, away, has, ids, team, knows: id => all.has(id), awaited: () => all.size > 0, raw, live, sure, save, push, seen, count, mark, touched, undo, settled, arrival,
     ready: () => ready, listed: () => listed,
     probe: () => commun.probe().then(ok => { if (ok !== null) ready = ok; return ok; }),
     me: id => (all.has(id) ? all.get(id).me : ''),
-    why: id => (all.has(id) ? all.get(id).why : ''),
+    /** Le groupe où je suis entré par ce code, même s'il en a changé depuis. */
+    byCode: code => ids().find(id => all.get(id).own.c === code) || '',
+    /** Ce groupe a une forme que ce site ne connaît pas encore : il se lit, il ne s'écrit pas. */
+    newer: id => all.has(id) && newer(all.get(id)),
+    /** Le groupe ne répond pas : { at, again }. at : quand il a répondu pour la dernière fois à cet appareil (0 : on ne sait pas) ; again : on vient de redemander. null s'il répond. */
+    hushed: id => { const s = all.get(id); return s && s.mute ? { at: Number(ctx.get && ctx.get(heardKey(id))) || 0, again: s.mute === 'again' } : null; },
     news: id => (all.has(id) ? all.get(id).news : []),
     since: id => (all.has(id) ? all.get(id).since : ''),
     /** « Vu » : ces nouvelles ne reviendront pas, ici ni ailleurs. */

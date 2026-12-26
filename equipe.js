@@ -11,9 +11,11 @@
      act(quoi, bouton) un bouton data-eq a été touché ; 'go' : le formulaire est validé
      typed(champ)      un champ a changé
      back()            l'écran d'avant, pour « Retour »
+     closed()          la fenêtre vient de se fermer sur cet écran
 ============================================================ */
 import * as G from './groupes.js';
 import { diffDays, isDayKey, frDate } from './core.js';
+import { sayOf } from './humour.js';
 
 /** Ce qu'on dit quand un geste qui a besoin du réseau n'a pas pu se faire. */
 const TROUBLE = {
@@ -43,6 +45,7 @@ const sayTrouble = e => TROUBLE[e && e.why] || 'Cela n\'a pas marché. Réessaye
  *   get(clé), set(clé, texte)   ce que garde l'appareil
  *   stateOf(id)                 l'état d'un groupe, qu'il soit ouvert ou non
  *   current()                   l'identifiant du groupe ouvert, ou ''
+ *   room(état)                  le compte a-t-il la place d'en garder une copie ?
  *   store(état)                 en fait un projet à soi, rangé dans le compte ; renvoie son identifiant, ou '' si le compte est plein
  *   open(id), settle()          ouvrir un projet (promesse) ; enregistrer ce qui attend
  *   change(fn, dit, options)    un changement du groupe ouvert : enregistré, dessiné, avec « Annuler » si l'on en dit quelque chose
@@ -102,7 +105,7 @@ export function createEquipe(ctx) {
     if (field) { const f = $(field); f.setAttribute('aria-invalid', 'true'); f.focus(); }
     el.scrollIntoView({ block: 'nearest' });
   };
-  box.addEventListener('modal-close', () => { page = null; $('eqBody').innerHTML = ''; });
+  box.addEventListener('modal-close', () => { const was = page; page = null; $('eqBody').innerHTML = ''; if (was && was.closed) was.closed(); });
   box.addEventListener('click', e => {
     const b = e.target.closest('[data-eq]');
     if (!b || !page || b.disabled) return;
@@ -134,6 +137,8 @@ export function createEquipe(ctx) {
   const nameOf = s => s.documentTitle || 'Notre travail';
   const quoted = s => `«\u00A0${nameOf(s)}\u00A0»`;
   const pages = n => G.sayPages(n);
+  /** Les pages d'une partie : « 3 pages sur 8 », ou « 8 pages » tant que rien n'est noté. '' si rien n'est noté ni prévu. */
+  const amount = x => (x.written > 0 ? `${pages(x.written)}${x.target > 0 && !x.done ? ` sur ${fmt1(x.target)}` : ''}` : x.target > 0 && !x.done ? pages(x.target) : '');
   /** « notre mémoire », et « notre travail » pour tout ce qui s'appelle dossier, rapport, exposé… */
   const wordOf = type => (['these', 'memoire', 'livre'].includes(type) ? ctx.words(type).short : 'travail');
   const linkOf = code => new URL(`groupe/?c=${code}`, document.baseURI.split(/[?#]/)[0]).href;
@@ -449,7 +454,7 @@ export function createEquipe(ctx) {
   ============================================================ */
   function invite(id, fresh = null, code = '') {
     const s = () => { const x = ctx.stateOf(id) || fresh; return x && code ? { ...x, group: { ...x.group, code } } : x; };      // code : il vient de changer, la base ne l'a pas encore rendu
-    const text = () => G.sayInvite(s(), ctx.today(), wordOf(s().workType), linkOf(s().group.code), s().group.code);
+    const text = () => G.sayInvite(s(), ctx.today(), wordOf(s().workType), linkOf(s().group.code), s().group.code, !!fresh);
     return {
       html() {
         if (!s()) return { title: 'Inviter le groupe', html: '' };
@@ -516,19 +521,22 @@ export function createEquipe(ctx) {
     if (!what.length) return '<p class="eq-mine">Rien à votre nom pour l\'instant.</p>';
     return `<p class="eq-mine"><b>${esc(G.sayNames(what.map(x => x.title)))}</b>${s.pages ? `, ${pages(s.pages)}` : ''}${s.by ? `, pour le ${frDate(s.by, { weekday: 'long', day: 'numeric', month: 'long' })}` : ''}.</p>`;
   }
-  /** « Qui êtes-vous ? » : les prénoms encore libres, et celui qui manque. */
-  const whoHTML = (inv, pick) => {
+  const isFull = inv => inv.people.filter(p => p.here).length >= G.MAX_MEMBERS;
+  /** « Qui êtes-vous ? » : les prénoms encore libres, et celui qui manque ; complet, le groupe n'a plus de place à proposer. out : la personne n'est pas connectée. */
+  const whoHTML = (inv, pick, out = false) => {
     const free = inv.people.filter(p => !p.here);
     const here = inv.people.filter(p => p.here).map(p => p.name);
+    const inside = here.length ? `<p class="form-hint">Déjà dans le groupe : ${esc(G.sayNames(here))}.${out ? ' Si c\'est vous, connectez-vous ci-dessous.' : ''}</p>` : '';
+    if (isFull(inv)) return `<p>${TROUBLE.full} Pour entrer, demandez-lui de libérer une place.</p>${inside}`;
     return `<p class="form-label" id="eqWho">Qui êtes-vous ?</p>
       <div class="pe-chips" role="group" aria-labelledby="eqWho">${free.map(p => chip('me', p.id, pick.place === p.id, p.name)).join('')}${chip('me', 'new', pick.place === 'new', free.length ? 'Quelqu\'un d\'autre' : 'Une personne de plus')}</div>
       ${pick.place === 'new' ? '<div class="form-group eq-new"><label class="form-label" for="eqNew">Votre prénom</label><input class="form-control" id="eqNew" maxlength="30" autocomplete="given-name" autocapitalize="words" /></div>' : ''}
-      ${here.length ? `<p class="form-hint">Déjà dans le groupe : ${esc(G.sayNames(here))}.</p>` : ''}`;
+      ${inside}`;
   };
 
   /** L'invitation, pour qui a un compte. pick : le prénom déjà choisi avant de se connecter. */
   function received(code, inv, pick) {
-    const me = pick && (pick.place === 'new' || inv.people.some(p => p.id === pick.place && !p.here)) ? { place: pick.place, name: pick.name || '' } : { place: '', name: '' };
+    const me = pick && !isFull(inv) && (pick.place === 'new' || inv.people.some(p => p.id === pick.place && !p.here)) ? { place: pick.place, name: pick.name || '' } : { place: '', name: '' };
     const name = () => (me.place === 'new' ? me.name.trim() : (inv.people.find(p => p.id === me.place) || {}).name || '');
     return {
       html: () => ({
@@ -559,7 +567,7 @@ export function createEquipe(ctx) {
         }
         // Une place prise entre-temps : on relit l'invitation
         const now = await commun.invitation(code).catch(() => null);
-        if (now && page && isOpen()) { inv = now; if (!inv.people.some(p => p.id === me.place && !p.here) && me.place !== 'new') me.place = ''; draw(); }
+        if (now && page && isOpen()) { inv = now; if (isFull(inv) || (!inv.people.some(p => p.id === me.place && !p.here) && me.place !== 'new')) me.place = ''; draw(); }
       },
     };
   }
@@ -579,9 +587,12 @@ export function createEquipe(ctx) {
   function openPending() {
     const x = pending();
     if (!x) return false;
-    commun.invitation(x.code).then(inv => {
-      if (inv) receive(x.code, inv, x);
-      else { forget(); toast(TROUBLE.closed, 'warn', { duration: 9000 }); }
+    commun.invitation(x.code).then(async inv => {
+      if (inv) { receive(x.code, inv, x); return; }
+      forget();
+      await partage.settled();
+      const id = partage.byCode(x.code);         // le lien a changé depuis, mais c'est par celui-là que j'y suis entré
+      if (id) ctx.open(id); else toast(TROUBLE.closed, 'warn', { duration: 9000 });
     }, e => toast(sayTrouble(e), 'warn', { duration: 9000, action: { label: 'Réessayer', fn: openPending } }));
     return true;
   }
@@ -592,9 +603,9 @@ export function createEquipe(ctx) {
   function guestHTML() {
     const { inv, place, other } = guest;
     if (!inv) return `<p>${guest.none ? 'Ce lien ne marche plus. Demandez le nouveau à la personne qui vous l\'a envoyé.' : guest.off ? 'Le plan ne s\'ouvre pas pour l\'instant. <button type="button" class="link-btn" data-eq="retry">Réessayer</button>' : 'Ouverture du plan…'}</p>`;
-    const person = inv.people.find(p => p.id === place);
+    const person = inv.people.find(p => p.id === place && !p.here);
     if (!person) {
-      return `<h2>${esc(titleOf(inv))}</h2>${factsOf(inv)}${whoHTML(inv, { place })}
+      return `<h2>${esc(titleOf(inv))}</h2>${factsOf(inv)}${whoHTML(inv, { place }, true)}
         <h3 class="box-title">Le plan</h3>${planHTML(inv)}
         <p class="eq-foot">Qui a ce lien voit ce plan, les prénoms et les dates. Jamais vos textes ni vos autres écrits.</p>`;
     }
@@ -675,8 +686,7 @@ export function createEquipe(ctx) {
     const named = () => `«\u00A0${sheet().title}\u00A0»`;
     function facts(x) {
       if (x.job) return x.done ? 'C\'est fait.' : x.who.length ? 'Une tâche, sans pages' : 'Une tâche, à prendre';
-      const n = x.done || !(x.target > 0) ? pages(x.written) : x.written > 0 ? `${pages(x.written)} sur ${fmt1(x.target)}` : pages(x.target);
-      return [n, x.subs ? `en ${x.subs} sous-partie${x.subs > 1 ? 's' : ''}` : '', !x.who.length && !x.mixed && !x.done ? 'à prendre' : ''].filter(Boolean).join(', ');
+      return [amount(x) || (x.done ? 'Aucune page notée' : 'Pas encore de pages prévues'), x.subs ? `en ${x.subs} sous-partie${x.subs > 1 ? 's' : ''}` : '', !x.who.length && !x.mixed && !x.done ? 'à prendre' : ''].filter(Boolean).join(', ');
     }
     /** Où elle en est : un geste pour la dire écrite, un autre pour la dire relue. */
     const stage = x => {
@@ -780,7 +790,7 @@ export function createEquipe(ctx) {
     const x = G.sheetOf(now(), id, ctx.today());
     if (!x) return;
     const alone = Object.keys(now().group.m).length < 2;
-    ctx.change(st => G.mark(st, id, 'sent', ctx.today()), alone ? `«\u00A0${x.title}\u00A0» est écrit : ${pages(x.written)}.` : '');
+    ctx.change(st => G.mark(st, id, 'sent', ctx.today()), alone ? `«\u00A0${x.title}\u00A0» est écrit${x.written > 0 ? ` : ${pages(x.written)}` : ''}.` : '');
     if (alone) close(); else show(written(id));
   }
   const written = id => ({
@@ -791,7 +801,7 @@ export function createEquipe(ctx) {
       const all = G.sums(s.chapters);
       return {
         title: `«\u00A0${x.title}\u00A0» est écrit`,
-        html: `<p class="modal-sub">${pages(x.written)} : le travail en fera ${fmt1(all.total)}. Dites-le au groupe, pour que quelqu'un d'autre relise.</p>
+        html: `<p class="modal-sub">${x.written > 0 ? `${pages(x.written)} : le travail en fera ${fmt1(all.total)}` : 'Aucune page n\'y est notée : si elle en a, ajoutez-les dans le plan'}. Dites-le au groupe, pour que quelqu'un d'autre relise.</p>
           ${sendHTML(G.sayDone(s, id, linkOf(s.group.code)), nameOf(s))}
           <p class="eq-foot">Pas tout à fait fini ? <button type="button" class="link-btn" data-eq="undo">Remettre en cours</button></p>`,
       };
@@ -833,16 +843,17 @@ export function createEquipe(ctx) {
         const some = todo.some(l => !l.who.length) || tasks.some(x => !x.who.length);
         return {
           title: 'Se répartir',
-          html: `<p class="modal-sub">${todo.length ? `Ce qu'il reste à écrire${list.length > todo.length ? `, ${list.length - todo.length} partie${list.length - todo.length > 1 ? 's' : ''} déjà écrite${list.length - todo.length > 1 ? 's' : ''} mise${list.length - todo.length > 1 ? 's' : ''} à part` : ''}. Touchez une ligne pour choisir qui s'en charge.` : 'Tout est écrit : il ne reste que des tâches sans pages.'}</p>
+          html: `<p class="modal-sub">${todo.length ? `Ce qu'il reste à écrire${list.length > todo.length ? `, ${list.length - todo.length} partie${list.length - todo.length > 1 ? 's' : ''} déjà écrite${list.length - todo.length > 1 ? 's' : ''} mise${list.length - todo.length > 1 ? 's' : ''} à part` : ''}. Touchez une ligne pour choisir qui s'en charge.`
+            : !list.length ? 'Il n\'y a pas encore de partie dans le plan.' : tasks.length ? 'Tout est écrit : il ne reste que des tâches sans pages.' : 'Tout est écrit : il n\'y a plus rien à se répartir.'}</p>
             <ul class="eq-jobs">${todo.map(line).join('')}${tasks.length ? `<li class="eq-also">Et aussi</li>${tasks.map(x => jobLine({ id: x.id, title: x.n, n: '', sub: false, open: open === x.id, who: x.who, m, me })).join('')}` : ''}</ul>
-            <p class="eq-loads">${esc(G.sayLoads(G.loadsOf(s)))}.${some && G.placesOf(m).length > 1 ? ' <button type="button" class="link-btn" data-eq="guess">Proposer pour ce qui est à prendre</button>' : ''}</p>
+            ${todo.length || tasks.length ? `<p class="eq-loads">${esc(G.sayLoads(G.loadsOf(s)))}.${some && G.placesOf(m).length > 1 ? ' <button type="button" class="link-btn" data-eq="guess">Proposer pour ce qui est à prendre</button>' : ''}</p>` : ''}
             <div class="modal-actions"><button type="button" class="btn btn-neutral" data-eq="close">Annuler</button><button type="button" class="btn btn-primary" data-eq="go"${Object.keys(mine).length ? '' : ' disabled'}>Enregistrer</button></div>`,
         };
       },
       act(what, b) {
         const v = b && b.dataset.v;
         const s = view();
-        const of = id => (s.group.t[id] ? Object.keys(s.group.t[id].who || {}) : G.leaves(s.chapters).find(l => l.id === id).who);
+        const of = id => (s.group.t[id] ? Object.keys(s.group.t[id].who || {}) : (G.leaves(s.chapters).find(l => l.id === id) || { who: [] }).who);      // quelqu'un vient peut-être de la retirer
         if (what === 'open') { open = open === v ? '' : v; redraw(); }
         else if (what === 'who') { mine[open] = of(open).includes(v) ? of(open).filter(u => u !== v) : [...of(open), v]; redraw(); }
         else if (what === 'guess') { const x = G.split(s); Object.assign(mine, x.p, x.t); open = ''; redraw(); }
@@ -876,7 +887,7 @@ export function createEquipe(ctx) {
     let on = '';
     let naming = false;
     let renaming = false;
-    const said = l => (l.done ? (l.review === 'ok' ? 'relu' : 'écrit') : l.written > 0 ? `${pages(l.written)} sur ${fmt1(l.target)}` : l.target > 0 ? pages(l.target) : '');
+    const said = l => (l.done ? (l.review === 'ok' ? 'relu' : 'écrit') : amount(l));
     const about = (s, p) => {
       const jobs = G.tasksOf(s.group.t).filter(x => x.who.includes(p.id));
       const list = [...p.parts.map(l => `${esc(l.title)}${said(l) ? `, ${said(l)}` : ''}`), ...jobs.map(x => `${esc(x.n)}${x.ok ? ', fait' : ''}`)];
@@ -953,7 +964,7 @@ export function createEquipe(ctx) {
     return {
       back: () => show(team()),
       html: () => ({
-        title: keep ? `Libérer la place de ${name} ?` : `Retirer ${name} du groupe ?`,
+        title: keep ? `Libérer la place ${sayOf(name)} ?` : `Retirer ${name} du groupe ?`,
         html: `<p class="modal-sub">${keep ? 'Son prénom et ses parties restent. Son compte n\'y sera plus relié : le lien permet d\'y revenir, avec le même compte ou un autre.'
           : 'Ses parties redeviennent à prendre. Les pages déjà comptées restent.'}</p>
           <div class="modal-actions"><button type="button" class="btn btn-neutral" data-eq="keep">Garder</button><button type="button" class="btn btn-danger" data-eq="go">${keep ? 'Libérer' : 'Retirer'}</button></div>`,
@@ -975,13 +986,14 @@ export function createEquipe(ctx) {
           return;
         }
         const done = await wait(b, async () => { await commun.free(id, me, place, { keep }); return true; });
-        if (done) { show(team()); toast(keep ? `La place de ${name} est libre.` : `${name} n'est plus dans le groupe.`, 'success'); }
+        if (done) { show(team()); toast(keep ? `La place ${sayOf(name)} est libre.` : `${name} n'est plus dans le groupe.`, 'success'); }
       },
     };
   }
 
-  /** Un jour de la semaine : ce que le groupe y a écrit, partie par partie. */
+  /** Un jour de la semaine : ce que le groupe y a écrit, partie par partie. Un jour corrigé peut en avoir de moins. */
   function day(k) {
+    const less = n => `${pages(-n)} de moins`;
     return {
       live: true,
       html() {
@@ -990,8 +1002,8 @@ export function createEquipe(ctx) {
         const x = G.dayParts(s, k);
         return {
           title: long(k)[0].toUpperCase() + long(k).slice(1),
-          html: `<p class="modal-sub">${x.n >= 0.05 ? `${pages(x.n)} ensemble` : 'Rien de noté ce jour-là.'}</p>
-            ${x.parts.length ? `<ul class="eq-plan">${x.parts.map(p => `<li><span class="eq-t">${p.title ? esc(p.title) : 'Dans une partie que l\'on ne connaît pas'}</span><span class="eq-n">${pages(p.n)}</span></li>`).join('')}</ul>` : ''}
+          html: `<p class="modal-sub">${x.n >= 0.05 ? `${pages(x.n)} ensemble` : x.n <= -0.05 ? `${less(x.n)}, en tout` : x.parts.length ? 'Autant de pages ajoutées que retirées.' : 'Rien de noté ce jour-là.'}</p>
+            ${x.parts.length ? `<ul class="eq-plan">${x.parts.map(p => `<li><span class="eq-t">${p.title ? esc(p.title) : 'Dans une partie que l\'on ne connaît pas'}</span><span class="eq-n">${p.n < 0 ? less(p.n) : pages(p.n)}</span></li>`).join('')}</ul>` : ''}
             <p class="eq-foot"><button type="button" class="link-btn" data-eq="log">Noter des pages ce jour-là</button></p>`,
         };
       },
@@ -1004,19 +1016,21 @@ export function createEquipe(ctx) {
     const s = ctx.stateOf(id);
     if (!s) return;
     const last = Object.keys(s.group.here).length <= 1;
+    const room = ctx.room(G.soloOf(s));
     show({
       html: () => ({
         title: `Quitter ${quoted(s)} ?`,
         html: `<p>${last
           ? 'Vous avez le dernier compte de ce groupe. En partant, vous effacez son plan pour tout le monde, y compris pour les personnes qui le lisent par le lien.'
           : 'Vos parties redeviennent à prendre et votre prénom s\'efface. Les pages déjà comptées restent au groupe.'}</p>
-          <label class="check-row"><input type="checkbox" id="eqKeep" checked /> <span>Garder une copie du plan dans mes projets</span></label>
+          ${room ? '<label class="check-row"><input type="checkbox" id="eqKeep" checked /> <span>Garder une copie du plan dans mes projets</span></label>'
+            : '<p>Votre compte est plein. Pour garder une copie du plan, supprimez d\'abord un projet terminé (après l\'avoir exporté).</p>'}
           <div class="modal-actions"><button type="button" class="btn btn-neutral" data-eq="close">Rester</button>
             <button type="button" class="btn btn-danger" data-eq="go">${last ? 'Tout effacer' : 'Quitter'}</button></div>`,
       }),
       async act(what, b) {
         if (what !== 'go') return;
-        const keep = $('eqKeep').checked;
+        const keep = room && $('eqKeep').checked;
         const open = ctx.current() === id;
         if (open) ctx.settle();
         const mine = keep ? G.soloOf(ctx.stateOf(id)) : null;
@@ -1036,31 +1050,45 @@ export function createEquipe(ctx) {
   /** On ne lit plus un groupe. flat : la dernière copie qu'on en ait, ou null. */
   function lost(id, why, flat) {
     if (why === 'left') { if (leaving !== id) toast('Vous avez quitté ce groupe sur un autre appareil.', ''); return; }
-    if (why === 'denied' || why === 'offline' || !flat) {
-      if (id === ctx.current()) toast('Le groupe ne répond pas pour le moment. Voici votre dernière copie.', 'warn', { duration: 9000, action: { label: 'Réessayer', fn: () => partage.start() } });
-      return;
-    }
     if (leaving === id) return;
+    if (why === 'denied' || why === 'offline') { toast('Votre groupe ne répond pas pour le moment.', 'warn', { key: 'eq', duration: 9000, action: { label: 'Réessayer', fn: () => ask(id) } }); return; }
+    const free = 'Pour y revenir, rouvrez le lien du groupe.';
+    if (!flat) { partage.end(id, why); toast(why === 'removed' ? `Votre place dans un groupe a été libérée. ${free}` : TROUBLE.gone, 'warn', { duration: 9000 }); return; }
     const s = ctx.read(flat);
+    let kept = false;
+    /** La copie va dans mes projets. Le compte est plein : le message reste là, le temps de faire de la place. */
+    const keep = () => {
+      kept = true;
+      const at = ctx.store(G.soloOf(s));
+      if (at) partage.end(id, why);
+      toast(at ? 'La copie est dans vos projets.' : 'Votre compte est plein. Supprimez un projet terminé (après l\'avoir exporté), puis gardez la copie.', at ? 'success' : 'warn',
+        at ? { key: 'copie', duration: 9000, action: { label: 'L\'ouvrir', fn: () => ctx.open(at) } } : { key: 'copie', hold: true, duration: 600000, action: { label: 'La garder', fn: keep } });
+    };
     show({
       html: () => ({
         title: why === 'removed' ? 'Votre place a été libérée' : `${quoted(s)} n'existe plus`,
-        html: `<p>${why === 'removed' ? `Vous n'êtes plus dans ${quoted(s)}. Pour y revenir, rouvrez le lien du groupe.` : 'Le dernier compte de ce groupe est parti, et son plan s\'est effacé avec lui.'} Cet appareil en a gardé une copie.</p>
+        html: `<p>${why === 'removed' ? `Vous n'êtes plus dans ${quoted(s)}. ${free}` : 'Le dernier compte de ce groupe est parti, et son plan s\'est effacé avec lui.'} Votre dernière copie est encore là.</p>
           <div class="modal-actions"><button type="button" class="btn btn-neutral" data-eq="close">Ne pas la garder</button>
             <button type="button" class="btn btn-primary" data-eq="keep">La garder dans mes projets</button></div>`,
       }),
-      act(what) {
-        if (what !== 'keep') return;
-        const at = ctx.store(G.soloOf(s));
-        close();
-        if (at) toast('La copie est dans vos projets.', 'success', { action: { label: 'L\'ouvrir', fn: () => ctx.open(at) }, duration: 9000 });
+      act(what) { if (what === 'keep') { keep(); close(); } },
+      // Refermée d'un geste à côté, ce n'est pas encore un choix
+      closed() {
+        if (kept) return;
+        partage.end(id, why);
+        toast('La copie n\'est pas gardée.', '', { key: 'copie', duration: 9000, action: { label: 'La garder', fn: keep } });
       },
     });
+  }
+  /** Un groupe dont cet appareil n'a aucune copie : on le redemande et, s'il vient, on propose de l'ouvrir. */
+  async function ask(id) {
+    partage.retry(id);
+    if (await partage.settled(id, 9000, true)) toast('Votre groupe répond de nouveau.', 'success', { key: 'eq', duration: 9000, action: { label: 'L\'ouvrir', fn: () => ctx.open(id) } });
   }
 
   /** La base n'a pas voulu d'un changement. */
   function refused(why) {
-    if (why === 'newer') toast('Ce groupe utilise une version plus récente du Journal. Rechargez la page pour continuer.', 'warn', { hold: true, key: 'eq', action: { label: 'Recharger', fn: () => location.reload() } });
+    if (why === 'newer') toast('Ce groupe utilise une version plus récente du Journal. Rechargez la page : ce que vous venez de noter partira juste après.', 'warn', { hold: true, key: 'eq', action: { label: 'Recharger', fn: () => location.reload() } });
     else if (why === 'gone') return;                            // partage.js l'apprend aussi, et le dit (lost)
     else toast('Votre dernier changement n\'a pas pu entrer dans le groupe. Vérifiez vos pages, et notez-les à nouveau s\'il en manque.', 'warn', { key: 'eq', duration: 10000 });
   }
