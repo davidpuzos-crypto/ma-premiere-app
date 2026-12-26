@@ -5349,7 +5349,11 @@ const equipe = createEquipe({
   newId: uid,
   type: () => (planBlank() && !state.group ? state.workType : ''),            // demandé juste avant, à un compte tout neuf
   words: wordsFor,
-  mine: () => (state.group || planBlank() ? null : { id: _proj, s: state }),
+  mine(id) {
+    if (!id || id === _proj) return state.group || planBlank() ? null : { id: _proj, s: state };
+    const other = _others.find(o => o.id === id && !o.s.group);
+    return other ? { id, s: other.s } : null;
+  },
   readPlan: (text, type) => planToChapters(parsePlanText(text), 0, [], type),
   get: lsGet, set: lsSet,
   current: () => (state.group ? _proj : ''),
@@ -9942,11 +9946,12 @@ async function copyOf(s, sure = false) {
   const { on, asked, own, off, moves } = s.writer;
   return Object.keys(kept.texts).length ? { ...bare, writer: { ...bare.writer, on, asked, own, off, moves }, ...kept } : bare;
 }
-/** Les textes d'un de mes projets, pour un groupe qui en naît : ceux de ces parties (ids), leurs images et les réglages d'écriture ; null s'il n'y en a pas. */
-async function textsFor(s, ids) {
-  if (!teamWrote(s)) return null;
+/** Les textes d'un de mes projets, pour un groupe qui en naît : ceux de ces parties (ids), leurs images et les réglages d'écriture ; null s'il n'y en a pas. sure : avec ce qu'un autre appareil en a écrit. */
+async function textsFor(s, ids, sure = false) {
   if (_writer) await _writer.flush();
-  const kept = await gather(await openStores(), ids);
+  const [texts, images] = await Promise.all([textsStore(), imagesStore()]);
+  if (sure && state.writer.store === 'account' && navigator.onLine !== false) await withTimeout(texts.sync(), 8000).catch(() => {});
+  const kept = await gather({ texts, images }, ids);
   const { store: _s, dev: _d, typo: _t, ...writer } = s.writer;      // où l'on garde ses textes et ses habitudes de frappe : à soi, pas au groupe
   return Object.keys(kept.texts).length ? { ...kept, writer: { ...JSON.parse(JSON.stringify(writer)), on: true, asked: true } } : null;
 }

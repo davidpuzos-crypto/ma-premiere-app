@@ -40,14 +40,14 @@ const sayTrouble = e => TROUBLE[e && e.why] || 'Cela n\'a pas marché. Réessaye
  *   newId()                     un identifiant pour une partie, une tâche
  *   type()                      ce que la personne a dit écrire, ou ''
  *   words(type)                 les mots de ce type d'écrit
- *   mine()                      le projet à soi qui est ouvert, s'il a un plan : { id, s }, ou null
+ *   mine(id)                    le projet à soi qui est ouvert, s'il a un plan, ou celui-là : { id, s }, ou null
  *   readPlan(texte, type)       un plan collé, ligne par ligne : des chapitres, avec leurs pages
  *   get(clé), set(clé, texte)   ce que garde l'appareil
  *   stateOf(id)                 l'état d'un groupe, qu'il soit ouvert ou non
  *   current()                   l'identifiant du groupe ouvert, ou ''
  *   room(état)                  le compte a-t-il la place d'en garder une copie ?
  *   wrote(état)                 ce groupe a-t-il écrit ses textes dans le Journal ? copy(état, sûr) : la copie pour moi, avec eux (sûr : les tout derniers mots, ou une erreur)
- *   texts(état, parties)        l'inverse : les textes d'un projet à soi pour un groupe qui en naît, ou null s'il n'y en a pas ; give(id, place, textes) les lui donne
+ *   texts(état, parties, sûr)   l'inverse : les textes d'un projet à soi pour un groupe qui en naît, ou null s'il n'y en a pas ; give(id, place, textes) les lui donne
  *   store(état)                 en fait un projet à soi, rangé dans le compte avec ses textes ; renvoie son identifiant, ou '' si le compte est plein
  *   forget(id)                  retire de cet appareil la copie des textes de ce groupe
  *   open(id), settle()          ouvrir un projet (promesse) ; enregistrer ce qui attend
@@ -182,7 +182,7 @@ export function createEquipe(ctx) {
 
   /** 1. Le travail, la date, les prénoms. */
   function about() {
-    const own = ctx.mine();
+    const own = (draft.from && ctx.mine(draft.from)) || ctx.mine();
     return {
       html: () => ({
         step: '1 sur 3', title: 'Votre travail de groupe',
@@ -196,13 +196,16 @@ export function createEquipe(ctx) {
           <div class="form-group"><label class="form-label" for="eqWith">Avec qui ?</label>
             <input class="form-control" id="eqWith" maxlength="400" autocomplete="off" autocapitalize="words" placeholder="Hugo, Inès, Sami" aria-describedby="eqWithHint" />
             <p class="form-hint" id="eqWithHint">Les prénoms suffisent. Rien ne leur est envoyé pour l'instant.</p></div>
-          ${own ? `<label class="check-row"><input type="checkbox" id="eqFrom"${draft.from === own.id ? ' checked' : ''} /> <span>Partir du plan${ctx.wrote(own.s) ? ', des pages et des textes' : ' et des pages'} de ${quoted(own.s)}. Ce projet reste à part.</span></label>` : ''}
+          ${own ? `<label class="check-row"><input type="checkbox" id="eqFrom"${draft.from === own.id ? ' checked' : ''} /> <span>Partir du plan<span id="eqFromAll"> et des pages</span> de ${quoted(own.s)}. Ce projet reste à part.</span></label>` : ''}
           ${errLine}
           <div class="modal-actions"><button type="submit" class="btn btn-primary">Continuer</button></div>
         </form>
         <p class="eq-foot">On vous a déjà envoyé un lien ou un code ? <button type="button" class="link-btn" data-eq="code">Rejoindre ce groupe</button>${draft.title || draft.others ? '<br><button type="button" class="link-btn" data-eq="reset">Effacer ce brouillon</button>' : ''}</p>`,
       }),
-      fill() { $('eqAbout').value = draft.title; $('eqDue').value = draft.deadline; $('eqMe').value = draft.name; $('eqWith').value = draft.others; },
+      fill() {
+        $('eqAbout').value = draft.title; $('eqDue').value = draft.deadline; $('eqMe').value = draft.name; $('eqWith').value = draft.others;
+        if (own) ctx.texts(own.s, own.s.chapters.map(c => c.id)).then(kept => { if (kept && $('eqFromAll')) $('eqFromAll').textContent = ', des pages et des textes'; }, () => {});
+      },
       typed(el) {
         if (el.id === 'eqAbout') draft.title = el.value;
         else if (el.id === 'eqMe') draft.name = el.value;
@@ -437,9 +440,9 @@ export function createEquipe(ctx) {
   async function found(b) {
     const { me } = draft;
     const st = stateOf();
-    const own = ctx.mine();
+    const own = draft.from ? ctx.mine(draft.from) : null;
     const done = await wait(b, async () => {
-      const kept = own && own.id === draft.from ? await ctx.texts(own.s, st.chapters.map(c => c.id)) : null;
+      const kept = own ? await ctx.texts(own.s, st.chapters.map(c => c.id), true) : null;
       if (kept) st.writer = kept.writer;
       const x = await commun.create(G.toShared(st, me), me);
       ctx.set(KEY(), '');

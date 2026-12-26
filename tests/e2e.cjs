@@ -14506,6 +14506,62 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('Écrire à plusieurs : chaque partie a son texte, lu en direct, et une seule personne y écrit à la fois (téléphone)', async () => {
+    const uid = 'u_eqtexte', store = teamStore(uid);
+    store[`groups/${GR}`].w = { on: true, asked: true };
+    const { ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: 'eq@example.com' }, store, config: TEAM });
+    const at = path => stored(page, `groups/${GR}/${path}`);
+    /** Le texte de Hugo, tel que son appareil l'envoie, et la place qu'il y tient (by : '' quand il l'a rendue). */
+    let rev = Math.floor(Date.now() / 1000);
+    const hugo = (by, ...lines) => page.evaluate(x => window.__fbStore.remoteAll(x), {
+      [`groups/${GR}/texts/b`]: { v: 1, body: JSON.stringify({ type: 'doc', content: lines.map(text => ({ type: 'paragraph', content: [{ type: 'text', text }] })) }),
+        w: lines.join(' ').split(' ').length, c: lines.join('').length, at: Date.now(), rev: ++rev, by: HUGO, dev: 'telhugo', title: 'Contexte', vers: [] },
+      [`groups/${GR}/pens/b`]: { by, dev: 'telhugo', at: Date.now(), rev, w: 5, last: HUGO },
+    });
+    const list = () => page.$$eval('.lib-row', els => els.map(e => e.innerText.replace(/\s+/g, ' ').trim()));
+    const shown = () => page.innerText('#wrStage .ProseMirror').then(flatLabel);
+    const type = async (id, title, text) => {
+      await page.evaluate(x => window.openText(x), id);
+      await until(async () => flatLabel(await page.textContent('#wrTitle')) === title && await page.getAttribute('#wrStage .ProseMirror', 'contenteditable') === 'true', `« ${title} » est prêt`);
+      await page.click('#wrStage .ProseMirror');
+      await page.keyboard.press('Control+End');
+      await page.keyboard.insertText(text);
+    };
+    await page.goto(BASE);
+    await teamReady(page);
+    await hugo(HUGO, 'Les saisonniers arrivent en mai.');
+    // La page « Nos textes » : un texte par partie, et qui écrit en ce moment
+    await page.evaluate(() => window.setView('write'));
+    await page.waitForSelector('#wrLib:not(.hidden) .lib-row');
+    assert.match(await readBox(page, '#wrLib'), /Un texte pour chaque partie de notre plan\. Tout le monde peut les lire ; une seule personne écrit dans un texte à la fois\./);
+    await until(async () => /^Contexte .*Hugo écrit en ce moment/.test((await list())[1]), 'Hugo est en train d\'écrire');
+    assert.match((await list())[0], /^Introduction Pas encore de texte Vous$/);
+    // Le texte de Hugo se lit, il se met à jour sous les yeux, et rien ne s'y tape
+    await page.evaluate(() => window.openText('b'));
+    await until(async () => await shown() === 'Les saisonniers arrivent en mai.', 'son texte est là');
+    await until(async () => /^Hugo écrit ici en ce moment\. Vous lisez en direct\./.test(await readBox(page, '#wrBanner')), 'on dit qui écrit');
+    assert.equal(await page.getAttribute('#wrStage .ProseMirror', 'contenteditable'), 'false');
+    await hugo(HUGO, 'Les saisonniers arrivent en mai.', 'La récolte dure six semaines.');
+    await until(async () => /La récolte dure six semaines\.$/.test(await shown()), 'la suite arrive toute seule');
+    await still(page, 'groupe-lecture.png');
+    // Il s'arrête : la place est libre. C'est sa partie, alors on le rappelle avant de laisser écrire à la suite
+    await hugo('', 'Les saisonniers arrivent en mai.', 'La récolte dure six semaines.');
+    await until(async () => /^Hugo s'occupe de cette partie\. Vous pouvez la lire, et y écrire aussi\. Écrire ici$/.test(await readBox(page, '#wrBanner')), 'la place est rendue');
+    await page.tap('#wrBanner >> text=Écrire ici');
+    await type('b', 'Contexte', ' Beaucoup dorment au camping.');
+    await until(async () => (await at('pens/b')).by === LEA, 'écrire prend la place');
+    await until(async () => (await at('texts/b')).by === LEA, 'le texte part vers le groupe', 20000);
+    // Ma partie : ce que j'écris compte dans le total du groupe, une seule fois
+    await type('a', 'Introduction', Array.from({ length: 600 }, (_, i) => `mot${i % 90}`).join(' '));
+    await until(async () => { const g = await teamOf(page); return g.p.a.writtenPages > 1 && Math.abs((g.days[TODAY] || {}).a - g.p.a.writtenPages) < 0.06; }, 'mes pages sont au groupe, à leur journée', 20000);
+    await until(async () => (await at('pens/b')).by === '', 'quitter un texte rend la place');
+    await page.evaluate(() => window.writeDo('library'));
+    await until(async () => (await at('pens/a')).by === '', 'la place de l\'introduction est rendue', 20000);
+    assert.match((await list())[0], /^Introduction 600 mots · .+ Vous$/);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Écrire à plusieurs : la longueur que l\'on tape est celle que l\'écran montre, même quand une partie est écrite (téléphone)', async () => {
     const uid = 'u_eqlong', store = teamStore(uid);
     Object.assign(store[`groups/${GR}`].p.c, { review: 'sent', reviewDate: TODAY, reviewBy: LEA });      // « Enquête » : quatre pages écrites, quatorze prévues

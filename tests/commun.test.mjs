@@ -308,6 +308,33 @@ console.log('\nÉcrire à plusieurs dans l\'éditeur');
   assert.equal(await hugo.t.push('b'), 'saved');
   assert.deepEqual(await hugo.read('b'), ['Depuis le téléphone.', A, D, B]);
   step('mes deux appareils ne s\'écrasent pas');
+  // Le texte du groupe arrive pendant qu'on tape : l'écran montre encore l'ancien (from), la fiche a déjà le nouveau. Rien ne s'écrase
+  {
+    await lea.t.refresh('b');
+    const from = (await lea.t.load('b')).doc.content;
+    const type = async (x, more = {}) => { const d = doc(...x); const r = await lea.t.save('b', { doc: d, w: words(d), c: 0, title: 'Terrain', from, ...more }); return [!!r.mixed, !!r.clash, says(r), r.w]; };
+    await phone.pens.take('b');
+    await phone.write('b', doc('Depuis le téléphone.', 'Une idée de Hugo.', A, D, B));
+    assert.equal(await phone.t.push('b'), 'saved');
+    assert.equal(await until(async () => (await lea.read('b')).includes('Une idée de Hugo.')), true);      // elle suit ce texte en direct
+    const all = ['Depuis le téléphone.', 'Une idée de Hugo.', A, D, B, 'Tapé au même moment.'];
+    assert.deepEqual(await type(['Depuis le téléphone.', A, D, B, 'Tapé au même moment.']), [true, false, all, words(doc(...all))], 'sa phrase et la mienne y sont, et les mots sont recomptés');
+    // Depuis que l'écran montre cette fiche-là, plus rien à fondre
+    const now = (await lea.t.load('b')).doc.content;
+    assert.deepEqual((await type([...all, 'La suite.'], { from: now })).slice(0, 2), [false, false]);
+    assert.equal(await lea.t.push('b'), 'held', 'elle attend que Hugo rende sa place');
+    await phone.pens.drop('b', { rev: (await phone.t.load('b')).have });
+    assert.equal(await until(() => !lea.pens.holder('b')), true);
+    assert.equal(await lea.t.push('b'), 'saved');
+    await lea.t.patch('b', r => ({ tr: r.at }));
+    const rec = await lea.t.load('b');
+    assert.deepEqual([rec.tr === rec.at, rec.dirty, says(rec)], [true, false, [...all, 'La suite.']], 'un repère se pose d\'après la fiche de cet instant, sans toucher au texte');
+    // On remet le texte comme il était, pour la suite
+    await lea.write('b', doc('Depuis le téléphone.', A, D, B));
+    assert.equal(await lea.t.push('b'), 'saved');
+    await hugo.t.refresh('b');
+  }
+  step('le texte du groupe arrive pendant qu\'on tape : ce qu\'on tape s\'y ajoute');
   for (let i = 0; i < 8; i++) {
     const out = await Promise.all([lea.pens.take('c'), hugo.pens.take('c')]);
     assert.equal(out.filter(x => x === 'mine').length, 1, `une seule place, même au même instant : ${out}`);

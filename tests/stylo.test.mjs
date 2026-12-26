@@ -190,4 +190,14 @@ function world() {
   await lea.pens.forget('a');
   assert.deepEqual([hugo.pens.row('a'), hugo.pens.rows()], [null, []]);
 }
+{
+  // Une demande refusée dit tout de suite qui est là, sans attendre que le registre arrive de lui-même
+  const w = world();
+  const [lea, hugo] = [w.device('lea', 'd1'), w.device('hugo', 'd2')];
+  w.subs = w.subs.filter(s => s.who !== hugo.who);
+  await lea.pens.take('a');
+  assert.equal(hugo.pens.holder('a'), null, 'il ne le sait pas encore');
+  assert.equal(await hugo.pens.take('a'), 'lea');
+  assert.deepEqual(hugo.pens.holder('a'), { place: 'lea', me: false });
+}
 console.log('stylo.js : écrire à plusieurs dans un texte OK');

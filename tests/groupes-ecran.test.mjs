@@ -638,7 +638,7 @@ const node = () => {
 };
 globalThis.document = { getElementById: id => win.nodes[id] || (win.nodes[id] = node()), activeElement: null, baseURI: 'https://exemple.fr/' };
 const team = createEquipe({ commun: { free: async () => true, create: async shared => { win.sent = clone(shared); return { id: 'g', code: 'K7MP4XQT' }; } }, partage: { arrival: async () => 'g' }, today: () => win.today, words: wordsFor, current: () => 'g', stateOf: () => win.s, doc: () => null, room: () => true, wrote: () => win.wrote, copy: async s => s, store: async () => 'copie', forget() {},
-  account: () => 'moi', firstName: () => '', type: () => 'rapport', mine: () => null, newId: () => `n${++win.n}`, get: () => null, set() {}, open: async () => {},
+  account: () => 'moi', firstName: () => '', type: () => 'rapport', mine: id => (win.own && (!id || id === win.own.id) ? win.own : null), texts: async (...x) => { win.asked = x.slice(1); return win.kept || null; }, give: async (...x) => { win.given = x; }, newId: () => `n${++win.n}`, get: () => null, set() {}, open: async () => {},
   change(fn, said = '') { fn(win.s); if (said) win.said.push(flat(said)); }, remind: () => ({ url: 'https://exemple.fr' }),
   ui: { esc: t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;'), fmt1: n => String(tenth(n)).replace('.', ','), typo, icon: () => '', toast: t => win.said.push(flat(t)),
     openModal: id => win.nodes[id].classList.remove('hidden'), closeModal: id => { win.nodes[id].classList.add('hidden'); win.nodes[id].on['modal-close'](); } } });
@@ -679,6 +679,21 @@ const read = () => [win.nodes.eqTitle.textContent, ...win.nodes.eqBody.innerHTML
   assert.equal((await next()).find(t => /Pour voir/.test(t)).split(' : ')[0], 'J\'ai posé le plan de notre travail « Les vignes »');
   assert.deepEqual(Object.values(win.sent.m).map(x => x.n), ['Léa', 'Hugo', 'Inès']);
   assert.equal(show(s, () => team.invite('g')).find(t => /Pour voir/.test(t)).split(' : ')[0], 'Voici le plan de notre travail « Dossier »');
+  // Partir d'un projet à soi : son plan, ses pages, et ses textes s'il en a d'écrits ici ; ils ne partent qu'une fois le groupe créé
+  {
+    const from = async kept => {
+      Object.assign(win, { s: null, given: null, sent: null, kept, own: { id: 'main', s: { ...screen([part('a', 'Contexte', 8, 3), part('b', 'Bilan', 5, 1)]), documentTitle: 'Mon rapport', group: null } } });
+      team.create(); await new Promise(setImmediate);
+      win.nodes.eqModal.on.input({ target: { id: 'eqFrom', checked: true, tagName: 'INPUT', removeAttribute() {} } });
+      type('eqMe', 'Léa'); type('eqWith', 'Hugo');
+      await next(); await next(); await next();
+      return [win.nodes.eqFromAll ? win.nodes.eqFromAll.textContent : '', Object.values(win.sent.p).map(x => [x.title, x.writtenPages]), (win.sent.w || {}).on || false, win.asked, win.given && [win.given[0], win.sent.m[win.given[1]].n, win.given[2]]];
+    };
+    const kept = { texts: { a: { title: 'Contexte', doc: {} } }, images: {}, writer: { on: true, asked: true, own: { a: true }, off: { a: 1 } } };
+    assert.deepEqual(await from(null), ['', [['Contexte', 3], ['Bilan', 1]], false, [['a', 'b'], true], null]);
+    assert.deepEqual(await from(kept), [', des pages et des textes', [['Contexte', 3], ['Bilan', 1]], true, [['a', 'b'], true], ['g', 'Léa', kept]]);
+    Object.assign(win, { own: null, kept: null });
+  }
   // Se répartir, quand il n'y a rien à se répartir ; et quand quelqu'un retire à cet instant la partie qu'on allait confier
   const jobs = { t1: { n: 'Bibliographie', o: 1 } }, all = clone(s);
   all.chapters.forEach(c => G.mark(all, c.id, 'sent', T));
