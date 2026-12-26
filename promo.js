@@ -2141,7 +2141,7 @@ export function createPromo(ctx) {
     mute: (u, name) => mute(u, name, true), unmute, report: what => openReport({ ...what, text: 'Sa caméra, dans un salon d\'écriture', c: 'camera' }),
     find: postOf, add: addToFeed, drop: dropFromFeed,
     redraw() { if (ctx.visible()) { renderTogether(); renderFeed(); } ctx.onLine(); },
-    line: () => ctx.onLine(),
+    line: () => ctx.onLine(), shut: key => shutToday().includes(key),
     talk: { id: () => (talk ? talk.id : ''), post: () => (talk ? talk.post : null), open: id => openTalk(id), toEnd,
       quiet: () => { const el = talk && !talk.sending && $('tkReplies').querySelector('.tk-wait[data-quiet]'); if (el) el.textContent = typo(ensemble.quietText(talk.post)); } },
     get: lsGet, set: lsSet, ui,

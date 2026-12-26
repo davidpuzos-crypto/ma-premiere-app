@@ -519,7 +519,7 @@
               <button type="button" class="today-next hidden" id="tdSoon" onclick="openNextDate()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-bookmark"/></svg><span id="tdSoonTxt">Prochain rendez-vous</span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
               <div class="today-next hidden" id="tdPromo">
                 <button type="button" class="tp-go" onclick="openPromoLine()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdPromoIc" href="#i-bubble"/></svg><span id="tdPromoTxt">La promo</span></button>
-                <button type="button" class="btn btn-sm btn-neutral hidden" id="tdPromoAct" onclick="openPromoLine('act')"></button>
+                <button type="button" class="btn btn-sm btn-neutral hidden" id="tdPromoAct" onclick="openPromoLine('act')">Voir</button>
                 <button type="button" class="tp-x" onclick="openPromoLine('close')" aria-label="Fermer pour aujourd'hui" title="Fermer pour aujourd'hui"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
               </div>
             </div>
@@ -1101,7 +1101,7 @@
     <div class="tk-body" id="tkBody">
       <div class="sl-desk hidden" id="tkDesk"></div>
       <article class="tk-post" id="tkPost"></article>
-      <button type="button" class="sl-hush hidden" id="tkHush" data-sl="hush" aria-controls="tkReplies"></button>
+      <button type="button" class="sl-hush hidden" id="tkHush" data-sl="hush" aria-controls="tkReplies">La discussion</button>
       <ul class="tk-list" id="tkReplies" aria-label="Réponses" aria-live="polite"></ul>
     </div>
     <button type="button" class="tk-new hidden" id="tkNew" onclick="promoDo('toEnd')">Nouvelle réponse</button>

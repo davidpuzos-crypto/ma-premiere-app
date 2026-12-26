@@ -1032,6 +1032,8 @@ button.book:hover .book-fill { background: var(--saf-400); }
 #tdPromoTxt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 #tdPromoTxt.whole { -webkit-line-clamp: none; }
 #tdPromoTxt b { font-weight: 600; color: var(--ink); }
+/* Très petit écran : le bouton passe sous la phrase */
+@media (max-width: 345px) { #tdPromo { display: grid; grid-template-columns: minmax(0, 1fr) auto; } #tdPromoAct { grid-area: 2 / 1; justify-self: start; margin: 0 0 8px 24px; } }
 
 /* ============================================================
    7 bis. L'AGENDA — ce qui est écrit, ce qui est prévu
@@ -1501,7 +1503,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 /* Écrire ensemble : qui est là, en une rangée */
 .sl-faces { flex: none; display: inline-flex; padding-left: 4px; }
 .sl-faces .avatar { margin-left: -4px; box-shadow: 0 0 0 2px var(--card); }
-@media (max-width: 345px) { .sl-faces { display: none; } }        /* très petit écran : le nombre de personnes est écrit, la place va au texte */
+@media (max-width: 345px) { .sl-faces { display: none; } .hall .modal-actions .btn { padding-inline: 9px; } }        /* très petit écran : le nombre de personnes est écrit, la place va au texte */
 .sl-list { list-style: none; }
 .sl-row { display: flex; align-items: center; gap: 12px; }
 .sl-list .sl-row { padding: 11px 0; border-top: 1px solid var(--line); }
@@ -2398,8 +2400,8 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
 }
 /* Au doigt : ce qui se touche répond sur une quarantaine de pixels de haut, sans changer ce que l'on voit */
 @media (pointer: coarse) {
-  :is(.num-edit, .lk-btn, .je-del, .ch-badge, .seg-btn, .btn-sm, .fn-more, .df-link), :is(.pm-adv, .docx-tips, .gdoc-how, .sl-more) > summary { position: relative; }
-  :is(.num-edit, .lk-btn, .je-del, .ch-badge, .seg-btn, .btn-sm, .modal-x, .fn-more, .df-link)::after, :is(.pm-adv, .docx-tips, .gdoc-how, .sl-more) > summary::after { content: ''; position: absolute; inset: -5px 0; }
+  :is(.num-edit, .lk-btn, .je-del, .ch-badge, .seg-btn, .btn-sm, .fn-more, .df-link), :is(.pm-adv, .docx-tips, .gdoc-how, .sl-more, .hl-set) > summary { position: relative; }
+  :is(.num-edit, .lk-btn, .je-del, .ch-badge, .seg-btn, .btn-sm, .modal-x, .fn-more, .df-link)::after, :is(.pm-adv, .docx-tips, .gdoc-how, .sl-more, .hl-set) > summary::after { content: ''; position: absolute; inset: -5px 0; }
   :is(.link-btn, .linklike, .lk-btn, .num-edit)::after { inset: -10px -4px; }
   :is(.pm-adv, .docx-tips, .gdoc-how, .sl-more) > summary::after { inset: -7px 0; }
   .ch-badge::after { inset: -9px -4px; }
@@ -2408,6 +2410,13 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .pe-d .link-btn::after, :is(.pe-review, .pe-more) .link-btn::after { inset: 0; }      /* déjà hauts */
   .today-cap { margin: -9px 0; padding: 10px 0; }
   .check-row { margin: 0; padding: 9px 0; }
+  /* Les salons, d'un pouce fatigué : quarante-quatre pixels, et deux lignes de liens qui ne se marchent pas dessus */
+  :is(.hall, .sl-desk) .link-btn::after, .hl-set > summary::after { inset: -12px -4px; }
+  :is(.hall, .sl-desk) .btn { min-height: 44px; }
+  .hall .check-row { padding: 11px 0; }
+  .hl-set[open] > summary { margin-bottom: 12px; }
+  #tdPromoAct::after { inset: -8px 0; }
+  .hl-more, .hl-end, .sl-links { row-gap: 22px; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: .001ms !important; transition-duration: .001ms !important; }

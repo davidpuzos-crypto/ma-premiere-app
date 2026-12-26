@@ -126,7 +126,7 @@ On passe de l'une à l'autre là où l'on en a besoin : un chapitre du plan ouvr
 | `humour.js` | Quelle phrase dire, à qui et quel jour : l'étape où l'on en est, le tirage sans répétition (pur et testé) |
 | `visuals.js` | Dessins générés à partir des données : étagère, plante, cases de la semaine, barres des dernières semaines (pur et testé) |
 | `promo.js` | La promo à l'écran : fil, discussions, fiches, membres, charte, modération |
-| `ensemble.js` | Les salons d'écriture à l'écran : la fenêtre « Écrire ensemble », entrer et partir, les rendez-vous, l'invitation, les cartes du fil, les lignes du tableau de bord, les annonces |
+| `ensemble.js` | Les salons d'écriture à l'écran : la fenêtre « Salons d'écriture », entrer et partir, les rendez-vous, l'invitation, les cartes du fil, les lignes du tableau de bord, les annonces |
 | `salle.js` | Un salon, une fois dedans : le chrono commun, l'objectif de chaque personne, qui est là, la discussion repliée, la fin et sa suite. Ne connaît qu'un chemin dans la base : une salle qui vivrait ailleurs que dans une publication n'aurait qu'à donner le sien |
 | `cameras.js` | « Se voir travailler », à l'écran : la ligne d'un salon et les images, la première fenêtre, l'aperçu, le témoin quand on écrit ailleurs (chargé en entrant dans un salon) |
 | `visages.js` | Le moteur des images : les appareils se trouvent par un échange de messages, puis se relient en direct (WebRTC), sans rien enregistrer ni demander le micro |

@@ -11956,7 +11956,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const uid = 'u_slligne';
     const evening = slRdv('a1', slAt('09:00'), 'rdvsoir1', '2026-12-16 à 20 h 30', { a2: 'c' });
     const next = slRdv('a3', slAt('09:10'), 'rdvdem11', '2026-12-17 à 19 h');
-    const o = await slOpen(uid, { tel: true, at: `${DF_DAY}T18:10:00+01:00`, world: { ...evening, ...next } });
+    const o = await slOpen(uid, { tel: true, ici: true, at: `${DF_DAY}T18:10:00+01:00`, world: { ...evening, ...next } });
     const { page, text, tick, wait } = o;
     const line = async () => (await page.isVisible('#tdPromo') ? text('#tdPromo') : '');
     const lineIs = re => page.waitForFunction(s => { const e = document.getElementById('tdPromo'); return new RegExp(s).test(e.classList.contains('hidden') ? '' : e.innerText.replace(/[\s\u00A0\u202F]+/g, ' ').trim()); }, re.source);
@@ -11964,12 +11964,19 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await tick(1500);
     await lineIs(/./);
     assert.equal(await line(), 'Ce soir à 20 h 30, on écrit à plusieurs. Je viens');
-    // Un salon s'ouvre : c'est maintenant, il passe devant. Il s'efface : le rendez-vous revient
-    const born = await page.evaluate(() => Date.now()), room = `posts/${slId(born - 60000, 'salona3a')}`;
-    await o.other(room, { v: 1, uid: 'a3', name: SL.a3, kind: 'these', tag: 'seance', t: slCall('1 h'), at: { __ts: born - 60000 }, r: {}, nc: 0 });
+    // Un salon s'ouvre : c'est maintenant, il passe devant
+    const born = await page.evaluate(() => Date.now()), sid = slId(born - 60000, 'salona3a'), room = `posts/${sid}`;
+    const asked = () => page.evaluate(() => window.__fbStore.reads.filter(x => /\/ici(\/|$)/.test(x)).length);
+    await page.evaluate(x => window.__fbStore.remoteAll(x), { [room]: { v: 1, uid: 'a3', name: SL.a3, kind: 'these', tag: 'seance', t: slCall('1 h'), at: { __ts: born - 60000 }, r: { a1: 'c' }, nc: 0 }, ...slHere(sid, 'a1', born) });
     await wait('04:05');
     await tick(21000);
-    await lineIs(/^Encre Sèche écrit, encore 5\d min\. Rejoindre$/);
+    await lineIs(/^Encre Sèche et Marge Patiente écrivent, encore 5\d min\. Rejoindre$/);
+    assert.equal(await asked(), 0, 'au début, personne n\'a pu se taire assez longtemps : rien à lire');
+    // Douze minutes sans signe : on ne dit plus que Marge Patiente écrit
+    await wait('09:05');
+    await tick(21000);
+    await lineIs(/^Encre Sèche écrit, encore 4\d min\. Rejoindre$/);
+    // Il s'efface : le rendez-vous revient
     await page.evaluate(k => window.__fbStore.remoteAll({ [k]: null }), room);
     await wait('04:05');
     await tick(21000);
@@ -11983,6 +11990,13 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await tick(3000);
     await page.waitForTimeout(300);
     assert.equal(await line(), '');
+    // Celui où j'ai dit que je venais n'est pas une nouvelle : il se dit quand même
+    const late = slRdv('a2', slAt('17:00'), 'rdvtard1', '2026-12-16 à 22 h', { [uid]: 'c' });
+    await page.evaluate(x => window.__fbStore.remoteAll(x), { ...late, [`users/${uid}/social/main`]: { ...await stored(page, `users/${uid}/social/main`), rdv: { [slIdOf(late)]: { name: SL.a2, on: DF_DAY, days: [], time: 1320, len: 60, zone: 'Europe/Paris' } } } });
+    await page.reload();
+    await page.waitForSelector('.chapter-card');
+    await tick(1500);
+    await lineIs(/^Ce soir à 22 h, vous écrivez avec Note de Bas$/);
     await wait('14:00:00');
     await page.reload();
     await page.waitForSelector('.chapter-card');

@@ -416,11 +416,12 @@ export function createSocial({ fs: F, db, uid, api = null }) {
   }
   /**
    * Les rendez-vous : ils se retrouvent par leurs premiers mots, où qu'ils soient dans le fil. Ceux d'un seul jour commencent
-   * par leur date : on part de la veille (il est encore hier quelque part), et ceux d'avant ne sont pas relus.
+   * par leur date : on part de la veille (il est encore hier quelque part), et ceux d'avant ne sont pas relus. n : combien au
+   * plus ; les plus proches viennent d'abord, puis ceux de chaque semaine.
    */
-  async function rdvs() {
+  async function rdvs(n = 60) {
     const from = new Date(now() - 86400000).toISOString().slice(0, 10);
-    return (await page([F.orderBy('t'), F.startAt(RDV + from), F.endAt(`${RDV}\uf8ff`)], 60)).posts.filter(p => p.room && p.room.type === 'rdv');
+    return (await page([F.orderBy('t'), F.startAt(RDV + from), F.endAt(`${RDV}\uf8ff`)], n)).posts.filter(p => p.room && p.room.type === 'rdv');
   }
   /** Retient (r) ou oublie (null) un rendez-vous dans mon document privé. */
   async function keepRdv(id, r) {

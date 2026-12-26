@@ -357,6 +357,7 @@ console.log('\nÉcrire à plusieurs : les salons passent par le fil, sans règle
   const once = async (who, on) => { await later(who); return S[who].publish({ text: rdvText({ on, days: [], time: 1260, len: 30, zone: 'Europe/Paris' }), tag: 'seance', profile: profileOf(who) }); };
   const far = await once('carol', dayAt(9)), near = await once('erin', dayAt(1)), past = await once('dave', dayAt(-4));
   assert.deepEqual((await S.frank.rdvs()).map(p => p.id), [near.id, far.id, rdv.id]);
+  assert.deepEqual((await S.frank.rdvs(1)).map(p => p.id), [near.id], 'pour le tableau de bord, les plus proches suffisent');
   const kept = { on: dayAt(1), days: [], time: 1260, len: 30, zone: 'Europe/Paris' };
   assert.deepEqual(near.room, { type: 'rdv', ...kept });
   await S.dave.react(near.id, 'c');

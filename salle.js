@@ -16,7 +16,7 @@
 import { todayKey } from './core.js';
 import { fillBlock, fmtDuration, fmtHour } from './agenda.js';
 import { roomClock, fmtClock } from './chrono.js';
-import { GOALS, GONE, sayGoal, sayTally, signEvery } from './salons.js';
+import { EARLY, GOALS, GONE, sayGoal, sayTally, signEvery } from './salons.js';
 import { cleanLine, LIMITS } from './social.js';
 import { typo } from './humour.js';
 
@@ -131,10 +131,13 @@ export function createSalle(ctx) {
       error(e) { heard = ''; unhear = () => {}; refuse(e); },
     });
   }
-  /** Qui est vraiment dans ce salon, que l'on voit sans l'avoir ouvert ? Ses lignes sont lues une fois, puis au plus toutes les douze minutes. */
+  /**
+   * Qui est vraiment dans ce salon, que l'on voit sans l'avoir ouvert ? Ses lignes sont lues une fois, puis au plus toutes les
+   * douze minutes ; pas au début, où personne n'a encore pu se taire aussi longtemps.
+   */
   async function look(r) {
     const got = known.get(r.id);
-    if (shut || heard === r.id || !ctx.canWrite() || (got && Date.now() - got.at < GONE)) return;
+    if (shut || heard === r.id || !ctx.canWrite() || now() < r.start + GONE - (r.of ? EARLY : 0) || (got && Date.now() - got.at < GONE)) return;
     learn(r.id, got ? got.lines : null);
     try { learn(r.id, await social.readHere(r.base)); ctx.changed(); }
     catch (e) { if (e && e.code === 'permission-denied') refuse(e); else warn(e); }
@@ -330,7 +333,7 @@ export function createSalle(ctx) {
       if (k.phase === 'rest') { asking = false; own = null; }
       was = at + k.phase;
     }
-    // Rien ne s'est dit, et personne à qui parler (ou je ne suis pas entré·e) : pas de discussion du tout. Repliée aussi tant que l'on choisit son objectif
+    // Rien ne s'est dit, et personne à qui parler (ou je n'y suis pas) : pas de discussion du tout. Repliée aussi tant que l'on choisit son objectif
     const mute = !r.said && (done ? r.wrote.length < 2 : !r.mine || there.length < 2);
     const folded = mute || (r.mine && !done && !open && (k.phase === 'work' || asking));
     win.classList.toggle('is-hush', folded);

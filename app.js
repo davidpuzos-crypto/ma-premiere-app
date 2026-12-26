@@ -2562,7 +2562,7 @@ function renderPromoLine() {
   el.classList.toggle('whole', !!line.act);
   document.getElementById('tdPromoIc').setAttribute('href', `#i-${line.icon}`);
   document.getElementById('tdPromoAct').classList.toggle('hidden', !line.act);
-  setText('tdPromoAct', line.act ? typo(line.act.label) : '');
+  if (line.act) setText('tdPromoAct', typo(line.act.label));
 }
 /** Cette ligne est-elle sous les yeux ? Au téléphone, il faut souvent descendre pour la voir : un message garde alors son utilité. */
 function promoLineSeen() {

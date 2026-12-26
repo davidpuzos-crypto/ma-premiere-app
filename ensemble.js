@@ -25,8 +25,9 @@ import { createSalle, said, hour } from './salle.js';
 const MIN = 60000;
 const DAY = 24 * 60 * MIN;
 const ASK_EVERY = 4 * MIN;           // hors de la promo : une question de temps en temps, pas d'écoute
-const RDV_TTL = 5 * MIN;             // les rendez-vous, quand on les regarde ; pour la ligne du tableau de bord, une fois par demi-heure
-const RDV_DAY = 30 * MIN;
+const RDV_TTL = 5 * MIN;             // les rendez-vous, quand on les regarde
+const RDV_DAY = 30 * MIN;            // pour la ligne du tableau de bord : une fois par demi-heure, et seulement les plus proches
+const RDV_FEW = 12;
 const CREW_TTL = 30 * MIN;           // qui vient à mon rendez-vous : relu de temps en temps pour le tableau de bord
 const QUIET = 10 * MIN;              // jamais deux annonces de salon à moins de dix minutes
 const SOON = 60 * MIN;               // mon rendez-vous s'annonce une heure avant sur le tableau de bord
@@ -52,6 +53,7 @@ const hhmm = d => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinute
  *   mute(uid, nom), unmute(uid), report({ target, name, post }), admin()     masquer, signaler, modérer : voir cameras.js
  *   find(id)               la publication, si le fil la montre ; add(publication)  je viens de la publier ; drop(id)  elle n'existe plus
  *   redraw()               le fil, la couverture et la ligne du tableau de bord sont à redessiner
+ *   shut(key)              cette ligne du tableau de bord a-t-elle été fermée pour la journée ?
  *   talk                   la fenêtre de discussion : { open(id), id(), post(), toEnd(), quiet()  le mot d'une discussion vide a changé }
  *   clock                  le chrono (app.js) : { room(), busy(), enter(salon), exit(), text(), canNotify(), askNotify(), notify(texte, nom, go),
  *                          told()  la fin d'un salon se lit-elle déjà sous les yeux (l'éditeur, la ligne du tableau de bord) ? pages(jour) : celles d'un jour ;
@@ -72,6 +74,7 @@ export function createEnsemble(ctx) {
   let roomsAt = 0;
   let rdvs = null;             // les rendez-vous ; null : pas encore lus
   let rdvsAt = 0;
+  let rdvsAll = false;         // la liste est entière : le tableau de bord n'en lit que le début
   const crews = new Map();     // les miens, relus un à un pour dire qui y vient : { p, at }
   let stop = null;             // l'écoute en direct, promo affichée
   let view = 'hall';           // ce que montre la fenêtre : 'hall' ; 'plan', proposer une heure ; 'end', un salon fini dont l'annonce n'est plus là
@@ -159,13 +162,16 @@ export function createEnsemble(ctx) {
     if (!on && stop) { stop(); stop = null; }
     if (on) loadRdvs();
   }
-  async function loadRdvs(age = RDV_TTL) {
+  /** few : pour la ligne du tableau de bord, que tout le monde lit en ouvrant le Journal ; rien si elle est fermée pour la journée. */
+  async function loadRdvs({ few = false, force = false } = {}) {
     const id = ctx.me();
-    if (!id || !ctx.isOpen() || (rdvs && Date.now() - rdvsAt < age)) return;
+    const fresh = rdvs && (few || rdvsAll) && Date.now() - rdvsAt < (few ? RDV_DAY : RDV_TTL);
+    if (!id || !ctx.isOpen() || (fresh && !force) || (few && ctx.shut(NEWS))) return;
     rdvsAt = Date.now();
+    rdvsAll = !few;
     try {
-      const list = await social.rdvs();
-      if (ctx.me() !== id) return;
+      const list = await social.rdvs(few ? RDV_FEW : undefined);
+      if (ctx.me() !== id || (few && rdvsAll)) return;           // la liste entière a été demandée entre-temps
       const old = now() - RDV_AGE;
       rdvs = list.filter(p => !ctx.isMuted(p.uid) && (p.room.on || p.at > old || p.uid === id || around(p).length > 1));
       forget(list);
@@ -385,6 +391,7 @@ export function createEnsemble(ctx) {
   }
   /** La fin du dernier salon : dans sa fenêtre s'il en reste une trace, sinon dans celle des salons. */
   async function openEnd() {
+    document.querySelectorAll('#toastBox [data-key="salon"]').forEach(el => el.remove());      // le message qui l'annonçait a fait son temps
     const f = salle.fin();
     const p = f ? await get(f.id).catch(() => null) : null;
     if (p && (wroteIn(p) > 1 || p.replies)) ctx.talk.open(p.id);
@@ -844,7 +851,7 @@ export function createEnsemble(ctx) {
     remind();
     salle.sign();
     if (rooms.some(p => !p.gone && ended(p))) { rooms.forEach(p => { p.gone = ended(p); }); changed(); } else { ctx.line(); repaint(); }
-    if (!clock.busy()) { ask(); if (!document.hidden) loadRdvs(RDV_DAY); }
+    if (!clock.busy()) { ask(); if (!document.hidden) loadRdvs({ few: true }); }
   }
 
   /** Les cartes de salon du fil : redessinées sur place, sans rien relire. */
@@ -878,7 +885,7 @@ export function createEnsemble(ctx) {
   }
   /** Un salon que quelqu'un d'autre a ouvert : tout le monde peut y venir. */
   function lineOpen() {
-    if (!ctx.isOpen() || clock.room()) return null;
+    if (!ctx.isOpen() || clock.room() || ctx.shut(NEWS)) return null;
     const p = live().find(x => x.uid !== ctx.me() && others(around(x)).length);
     if (!p) return null;
     salle.look(roomOf(p));
@@ -891,7 +898,7 @@ export function createEnsemble(ctx) {
     const r = ready() ? nextRdv() : null;
     const gap = r ? diffDays(todayKey(), dayKey(new Date(r.start))) : -1;
     const mine = gap >= 0 && gap <= (new Date().getHours() >= 18 ? 1 : 0);
-    const x = rdvsOn(rdvs || [], todayKey()).find(y => !coming(y.p) && !ctx.isMuted(y.p.uid) && now() < y.start + LATE);
+    const x = ctx.shut(NEWS) ? null : rdvsOn(rdvs || [], todayKey()).find(y => !coming(y.p) && !ctx.isMuted(y.p.uid) && now() < y.start + LATE);
     if (x && !(mine && r.start <= x.start)) return { key: NEWS, name: cap(sayStart(x.start)), text: 'on écrit à plusieurs.', icon: 'calendar', go: () => hall('hall', x.p), act: { label: 'Je viens', go: () => come(x.p.id) } };
     if (!mine) return null;
     crew(r.id, r.r);
@@ -1031,7 +1038,7 @@ export function createEnsemble(ctx) {
     /** Une personne masquée : je quitte les rendez-vous qu'elle tient. */
     async muted(target) {
       if (!Object.keys(social.state().rdv).length) return;
-      await loadRdvs(0);
+      await loadRdvs({ force: true });
       for (const id of Object.keys(social.state().rdv)) {
         const p = await get(id).catch(() => null);
         if (p && p.uid === target) { await social.react(id, '').catch(warn); await social.keepRdv(id, null).catch(warn); }
@@ -1045,7 +1052,7 @@ export function createEnsemble(ctx) {
     showing,
     start() {
       clearInterval(slow); slow = setInterval(minute, 20000); ask(true); remind();
-      loadRdvs(RDV_DAY); salle.tidy().catch(warn);
+      loadRdvs({ few: true }); salle.tidy().catch(warn);
       if (ctx.get('jdb_cam')) openEyes().then(c => c && c.tidy());       // la page s'était fermée caméra allumée
     },
     reset() {
@@ -1053,7 +1060,7 @@ export function createEnsemble(ctx) {
       watch(false);
       clearTimeout(beat);
       clearInterval(slow);
-      rooms = []; roomsAt = 0; rdvs = null; rdvsAt = 0; crews.clear(); len = 0; view = 'hall'; plan = null; pick = instead = sweep = ''; all = cal = more = busy = false;
+      rooms = []; roomsAt = 0; rdvs = null; rdvsAt = 0; rdvsAll = false; crews.clear(); len = 0; view = 'hall'; plan = null; pick = instead = sweep = ''; all = cal = more = busy = false;
       people = null; peopleAt = 0; clockAt = 0; toldAt = 0; told.clear(); salle.reset();
       ui.closeModal('hallModal');
     },
