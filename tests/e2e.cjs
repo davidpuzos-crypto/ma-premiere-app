@@ -59,6 +59,9 @@ function picture(name, w, h, [r, g, b] = [35, 90, 92]) {
   return { name, mimeType: 'image/png', buffer };
 }
 
+// La machine se met à l'heure des pages (newPage) : entre minuit à Paris et minuit ailleurs, « aujourd'hui » ne serait pas le même jour
+process.env.TZ = 'Europe/Paris';
+
 // DECALER : tant de jours plus tard, ici comme dans la page (l'heure, et la date des fichiers déposés)
 const LATER = Number(process.env.DECALER) || 0;
 function shiftClock(days) {

@@ -719,6 +719,7 @@ export function createEquipe(ctx) {
               <input class="form-control" type="date" id="eqBy" min="${ctx.today()}"${s.deadline && !s.deadlineMonth ? ` max="${s.deadline}"` : ''} />
               ${x.due && x.due < ctx.today() ? `<p class="eq-err">La date du ${G.nearly(x.due, ctx.today())} est passée. Choisissez-en une autre, ou confiez cette partie à quelqu'un.</p>`
                 : !x.due && x.end && !x.job ? `<p class="form-hint">Sans date à elle, c'est celle du groupe : le ${G.nearly(x.end, ctx.today())}.</p>` : ''}</div>`}
+            ${x.hand > 0 ? `<p class="form-hint">${pages(x.hand)} ${x.hand >= 2 ? 'notées' : 'notée'} à la main, pas encore dans le document.</p>` : ''}
             ${free ? '' : stage(x)}${bell(x)}
             <p class="eq-foot">${x.job ? '<button type="button" class="link-btn" data-eq="drop">Retirer cette tâche</button>'
               : '<button type="button" class="link-btn" data-eq="edit">Changer son titre, ses pages ou sa place</button>'}</p>`,
@@ -891,6 +892,7 @@ export function createEquipe(ctx) {
         const s = now();
         if (!s) return gone('Ce groupe n\'est plus ouvert');
         const list = G.peopleOf(s);
+        const doc = ctx.doc();
         return {
           title: 'Le groupe',
           html: `<ul class="eq-people">${list.map(p => `<li${on === p.id ? ' class="on"' : ''}><button type="button" class="eq-who" data-eq="person" data-v="${p.id}" aria-expanded="${on === p.id}">
@@ -898,7 +900,9 @@ export function createEquipe(ctx) {
                 <span class="eq-does">${about(s, p)}</span></button>${on === p.id ? tools(p) : ''}</li>`).join('')}</ul>
             ${naming ? addForm : list.length < G.MAX_MEMBERS ? `<button type="button" class="pe-add" data-eq="name">${icon('plus')}Ajouter un prénom</button>` : ''}
             <div class="eq-send eq-invite"><button type="button" class="btn btn-primary" data-eq="invite">${icon('send')}Envoyer le lien</button><button type="button" class="btn btn-neutral" data-eq="split">Se répartir</button></div>
-            <p class="eq-code">Code du groupe : <b>${G.sayCode(s.group.code)}</b> <button type="button" class="link-btn" data-eq="renew">Le changer</button></p>`,
+            <p class="eq-code">Code du groupe : <b>${G.sayCode(s.group.code)}</b> <button type="button" class="link-btn" data-eq="renew">Le changer</button></p>
+            <p class="eq-code">Notre document : ${doc ? `<a class="link-btn" href="${esc(doc.url)}" target="_blank" rel="noopener noreferrer">${esc(doc.name.length > 40 ? `${doc.name.slice(0, 39)}…` : doc.name)}</a> <button type="button" class="link-btn" data-eq="doc">En changer</button>`
+              : '<button type="button" class="link-btn" data-eq="doc">Coller son lien</button>'}</p>`,
         };
       },
       fill() { const s = now(); if ($('eqRename') && s) $('eqRename').value = G.nameOf(s.group.m, on); },
@@ -927,6 +931,7 @@ export function createEquipe(ctx) {
         }
         else if (what === 'invite') show(invite(id));
         else if (what === 'split') show(dividing());
+        else if (what === 'doc') { close(); ctx.linkDoc(); }
         else if (what === 'quit') quit(id);
         else if (what === 'free') show(sure(on, true));
         else if (what === 'out') show(sure(on, false));

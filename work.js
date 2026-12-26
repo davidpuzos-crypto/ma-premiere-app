@@ -123,7 +123,7 @@ export function wordsFor(type) {
   const dl = DEADLINES[w.dl];
   const reader = READERS[w.reader];
   return {
-    ...w, type: t, dl, reader, plan: 'Mon plan', pace: 'Mon rythme', bilan: 'Mon bilan', tell: 'Partager mon avancée', change: 'Modifier mon plan', shelf: 'Mes chapitres, rangés comme des livres',
+    ...w, type: t, dl, reader, plan: 'Mon plan', pace: 'Mon rythme', bilan: 'Mon bilan', tell: 'Partager mon avancée', follow: 'Suivre mon document', change: 'Modifier mon plan', shelf: 'Mes chapitres, rangés comme des livres',
     // Les libellés composés, écrits ici une fois pour toutes (ils servent tels quels dans la page)
     dlN: dl.N,
     sentTo: reader.sentTo,
@@ -141,7 +141,7 @@ export function teamWords(type) {
   const n = ['these', 'memoire', 'livre'].includes(w.type) ? w.short : 'travail';
   const ours = t => t.replace(/^m(?:a|on) /, 'notre ').replace(/ m(?:a|on) /, ' notre ').replace('que je vise', 'que nous visons');
   return {
-    ...w, team: true, plan: 'Notre plan', pace: 'Notre rythme', bilan: 'Notre bilan', tell: 'Partager notre avancée', change: 'Modifier notre plan', shelf: 'Nos chapitres, rangés comme des livres', my: `Notre ${n}`, myl: `notre ${n}`, your: `votre ${n}`, title: `Titre de votre ${n}`, titleOf: n === 'travail' ? 'Titre du travail' : w.titleOf, advance: `Notre ${n} avance`,
+    ...w, team: true, plan: 'Notre plan', pace: 'Notre rythme', bilan: 'Notre bilan', tell: 'Partager notre avancée', follow: 'Notre document', change: 'Modifier notre plan', shelf: 'Nos chapitres, rangés comme des livres', my: `Notre ${n}`, myl: `notre ${n}`, your: `votre ${n}`, title: `Titre de votre ${n}`, titleOf: n === 'travail' ? 'Titre du travail' : w.titleOf, advance: `Notre ${n} avance`,
     dl: { ...w.dl, myDate: ours(w.dl.myDate), aimedFor: ours(w.dl.aimedFor) },
   };
 }

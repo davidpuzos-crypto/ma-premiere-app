@@ -594,7 +594,8 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .pg-who.is-ok { color: var(--teal-600); }
 .pg-who.late { color: var(--terra); }
 .in-group .pages-ctl { min-width: 312px; }
-.in-group .word-tools, .in-group .only-solo, body:not(.in-group) .only-team { display: none; }
+.in-group .only-solo, body:not(.in-group) .only-team { display: none; }
+.in-group .src-grid { grid-template-columns: 1fr; }
 /* Sous le plan d'un groupe : ce qui ne se compte pas en pages */
 .team-foot { margin-top: 22px; }
 .tf-title { margin: 0 0 2px; font-family: var(--serif); font-size: 1.08rem; font-weight: 600; }
@@ -889,6 +890,8 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .onboarding h3:focus { outline: none; }
 .onboarding p.ob-lead { max-width: none; margin: 0 0 22px; }
 .ob-first { max-width: 840px; margin: 0 auto; padding: 26px 24px; }
+.tw-go { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 16px; }
+.tw-list { margin: 0 0 14px; border-top: 1px solid var(--line); text-align: left; }
 .ob-back { display: inline-flex; align-items: center; gap: 2px; margin: 0 0 14px -4px; padding: 4px 6px 4px 0; }
 /* Ce qu'on écrit : une photo, un mot */
 .ob-tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
@@ -1820,6 +1823,8 @@ button.due-day.on { border-color: var(--c2); background: var(--c2); font-weight:
 .gdoc-row { display: flex; gap: 8px; }
 .gdoc-row .form-control { flex: 1; min-width: 0; }
 .gdoc-box .form-hint { margin: 0; }
+.gdoc-keep { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 12px; border-radius: var(--r); background: var(--paper-2); }
+.gdoc-keep p { flex: 1 1 260px; margin: 0; line-height: 1.45; }
 .gdoc-how { font-size: var(--f-sm); color: var(--ink-2); }
 .gdoc-how ol { margin: 8px 0 8px 18px; display: flex; flex-direction: column; gap: 3px; line-height: 1.45; }
 .gdoc-how p { line-height: 1.5; }

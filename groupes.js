@@ -75,7 +75,18 @@ function cleanHead(r) {
     trackedSince: isDayKey(r.trackedSince) ? r.trackedSince : null,
     introLast: r.introLast !== false,
     help: isDayKey(r.help) ? r.help : '',            // le groupe demande un point à son enseignant·e, depuis ce jour
+    link: pageLink(r.link),                          // le document commun, quand le Journal ne sait pas le lire : il s'ouvre d'un geste
   };
+}
+
+/** L'adresse d'une page que chaque personne du groupe pourra ouvrir (https), trouvée dans ce qui a été collé ; '' s'il n'y en a pas. */
+export function pageLink(raw) {
+  const m = /https:\/\/[^\s<>"']+/i.exec(typeof raw === 'string' ? raw : '');
+  if (!m) return '';
+  try {
+    const u = new URL(m[0].replace(/[),.;]+$/, ''));
+    return u.hostname.includes('.') && !u.username && !u.password && u.href.length <= 600 ? u.href : '';
+  } catch { return ''; }
 }
 
 /** Un ensemble, tenu en table ({ clé: true }) : deux personnes qui y ajoutent chacune la leur y sont toutes les deux. */
@@ -423,7 +434,7 @@ const SET = 'set';       // le dernier envoyé l'emporte
 const SUM = 'sum';       // cela s'ajoute
 const all = (names, how) => Object.fromEntries(names.map(k => [k, how]));
 const FORM = { of: {
-  ...all(['documentTitle', 'workType', 'deadline', 'deadlineMonth', 'marginDays', 'marginSet', 'dueFrom', 'startDate', 'trackedSince', 'introLast', 'help', 'meet'], SET),
+  ...all(['documentTitle', 'workType', 'deadline', 'deadlineMonth', 'marginDays', 'marginSet', 'dueFrom', 'startDate', 'trackedSince', 'introLast', 'help', 'link', 'meet'], SET),
   m: { each: { whole: true, of: all(['n', 'at'], SET) } },
   p: { each: { whole: true, of: {                         // whole : une partie se crée d'un bloc
     ...all(['up', 'o', 'title', 'targetPages', 'due', 'review', 'reviewDate', 'reviewBy', 'moved', 'auto', 'autoT', 'was', 'docKey', 'docFile', 'docWords', 'docPages', 'gone', 'into'], SET),
@@ -631,6 +642,11 @@ export function gained(had, now, moved = false) {
   return distribute(Math.round(Math.abs(net) * 10), same.map(([, v]) => Math.abs(v))).map((n, i) => [same[i][0], (Math.sign(net) * n) / 10]).filter(([, n]) => n);
 }
 
+/** Quelqu'un d'autre vient de relire ce document : on lui laisse trois minutes avant de s'en charger. f : sa fiche ; at : maintenant. */
+export const justRead = (f, me, at) => !!f && !!f.by && f.by !== me && at - f.t >= 0 && at - f.t < 180000;
+/** Devant le même document au même moment, chaque personne attend son tour pour le relire : son rang parmi les places reliées à un compte. */
+export const turnOf = group => Math.max(0, placesOf(group.m).filter(u => group.here && group.here[u]).indexOf(group.me));
+
 /** Les pages d'une partie notées à la main, que le document suivi n'a pas encore. */
 export const handOf = x => (x.docFile && Number.isFinite(x.docPages) ? Math.max(0, tenth((x.writtenPages || 0) - x.docPages)) : 0);
 
@@ -718,7 +734,7 @@ export const freeParts = state => leaves(state.chapters).filter(l => !l.done && 
 export function soloOf(state) {
   const { group, ...x } = state;
   const part = ({ who, due, review, reviewDate, reviewBy, docKey, docFile, docWords, docPages, ...p }) => p;      // eslint-disable-line no-unused-vars
-  return { ...x, activity: paceOf(state, group.me), docFiles: {}, docIgnore: [], syncLog: [], chapters: state.chapters.map(c => ({ ...part(c), subsections: c.subsections.map(part) })),
+  return { ...x, activity: paceOf(state, group.me), docFiles: {}, docIgnore: [], syncLog: [], link: '', chapters: state.chapters.map(c => ({ ...part(c), subsections: c.subsections.map(part) })),
     writer: { ...(state.writer || {}), on: null, asked: false, own: {}, off: {}, moves: [] } };
 }
 
@@ -985,6 +1001,7 @@ export function sayNews(news, since, state, today) {
   const say = {
     deadline: x => (x.d ? `on rend ${dueOn(state, today)}` : 'il n\'y a plus de date de rendu'),
     doc: () => 'votre document commun est relié, les pages s\'y comptent toutes seules',
+    link: () => 'votre document commun s\'ouvre maintenant d\'un geste',
     due: x => `${quote(x.title)} est à finir pour le ${nearly(x.d, today)}`,
     done: x => `${quote(x.title)}, c'est écrit`,
     taken: x => `${sayNames(x.who.map(u => nameOf(state.group.m, u)))} ${x.who.length > 1 ? 'prennent' : 'prend'} ${quote(x.title)}`,
@@ -1228,13 +1245,14 @@ export function needsEye(card, today) {
 ------------------------------------------------------------ */
 /**
  * Ce qui a changé depuis ma dernière visite et que je n'ai pas fait, le plus important d'abord. was et now : cleanShared ; seats : les places
- * reliées à un compte, avant et maintenant. [{ k: 'deadline' | 'mine' | 'due' | 'done' | 'taken' | 'in' | 'pages' | 'plan', … }]
+ * reliées à un compte, avant et maintenant. [{ k: 'deadline' | 'doc' | 'link' | 'mine' | 'due' | 'done' | 'taken' | 'in' | 'pages' | 'plan', … }]
  */
 export function newsOf(was, now, me, today, seats = [{}, {}]) {
   const out = [];
   if (!was) return out;
   if (was.deadline !== now.deadline) out.push({ k: 'deadline', d: now.deadline });
   if (!some(was.docFiles) && some(now.docFiles)) out.push({ k: 'doc' });
+  else if (now.link && now.link !== was.link) out.push({ k: 'link' });
   const [a, b] = [was, now].map(x => new Map(leaves(chaptersOf(x.p)).map(l => [l.id, l])));
   const before = l => a.get(l.id);
   const others = [];

@@ -53,7 +53,8 @@ const roots = t => new Set(normalizeTitle(t).split(' ').filter(w => w.length > 3
 const akin = (a, b) => { const [x, y] = [roots(a), roots(b)].sort((p, q) => p.size - q.size); return x.size > 0 && [...x].every(w => y.has(w)); };
 
 /**
- * Remplit map, et how (d'où vient la réponse : 'same', 'title', 'text', 'place'), sur chaque partie du document.
+ * Remplit map, et how (d'où vient la réponse : 'same', 'title', 'text', 'place'), sur chaque partie du document ; guess quand la réponse
+ * n'est qu'une supposition : plusieurs titres nouveaux pour plusieurs titres disparus, pas en même nombre, et aucun texte pour départager.
  *   file  la clé de ce document
  *   like  (partie du plan, partie du document) → { kept, from, same, words, now } : part de l'ancien texte retrouvée, part
  *         du nouveau qui en vient, mots communs, mots d'avant et de maintenant ; null si cet appareil ne s'en souvient pas
@@ -71,6 +72,7 @@ export function pairUp(chapters, rows, { file = '', like = null, flat = false, f
   for (const n of all) {
     times.set(keyOf(n), (times.get(keyOf(n)) || 0) + 1);
     n.how = '';
+    n.guess = false;
     if (!n.locked && !n.set) n.map = '';
     else if (n.map) used.add(n.map);
   }
@@ -164,7 +166,8 @@ export function pairUp(chapters, rows, { file = '', like = null, flat = false, f
         if (!another(text(p, n))) pairs.push([Math.min(a, b) / Math.max(a, b, 0.1), n, p]);
       }
       pairs.sort((a, b) => b[0] - a[0]);
-      for (const [, n, p] of pairs) if (!n.map && !used.has(p.id)) take(n, p, 'place');
+      const many = g.nodes.length > 1 && g.parts.length > 1;
+      for (const [, n, p] of pairs) if (!n.map && !used.has(p.id)) { take(n, p, 'place'); n.guess = many && !text(p, n); }
     }
   };
 

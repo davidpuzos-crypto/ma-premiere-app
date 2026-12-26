@@ -345,7 +345,7 @@
 
     <div class="menu-group">
       <button type="button" class="side-item" onclick="menuDo('openReport')"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg><span data-w="bilan">Mon bilan</span></button>
-      <button type="button" class="side-item only-solo" onclick="menuDo('openDocxModal')"><svg class="ic" aria-hidden="true"><use href="#i-sync"/></svg><span>Suivre mon document</span></button>
+      <button type="button" class="side-item" onclick="menuDo('openDocxModal')"><svg class="ic" aria-hidden="true"><use href="#i-sync"/></svg><span data-w="follow">Suivre mon document</span></button>
       <button type="button" class="side-item" onclick="menuDo('openShareModal')"><svg class="ic" aria-hidden="true"><use href="#i-share"/></svg><span data-w="tell">Partager mon avancée</span></button>
       <button type="button" class="side-item hidden" id="pjMenu" onclick="menuDo('openProjects')"><svg class="ic" aria-hidden="true"><use href="#i-stack"/></svg><span>Mes projets</span></button>
       <button type="button" class="side-item" onclick="menuDo('openMethods')"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg><span>Méthodes d'écriture</span></button>
@@ -893,11 +893,12 @@
 <div class="modal-overlay hidden" id="docxModal" role="dialog" aria-modal="true" aria-labelledby="docxTitle">
   <div class="modal modal-xl">
     <div id="docxStep1">
-      <h2 id="docxTitle">Mon document</h2>
-      <p class="modal-sub">Continuez d'écrire où vous en avez l'habitude. Le Journal lit votre document, reconnaît vos chapitres et compte vos pages, notes comprises. Vous vérifiez le plan une première fois, puis il suit votre document.</p>
+      <h2 id="docxTitle"><span class="only-solo">Mon document</span><span class="only-team">Notre document</span></h2>
+      <p class="modal-sub only-team">Un document commun, ou un par partie. Les pages de chaque partie se mettent à jour toutes seules, pour tout le groupe.</p>
+      <p class="modal-sub only-solo">Continuez d'écrire où vous en avez l'habitude. Le Journal lit votre document, reconnaît vos chapitres et compte vos pages, notes comprises. Vous vérifiez le plan une première fois, puis il suit votre document.</p>
 
       <div class="linked-box hidden" id="linkedBox">
-        <h3 class="box-title">Mes documents</h3>
+        <h3 class="box-title"><span class="only-solo">Mes documents</span><span class="only-team">Nos documents</span></h3>
         <div id="linkedList"></div>
         <p class="form-hint" id="linkedHint"></p>
         <!-- Ce que la dernière synchro a changé (annulable), et les précédentes -->
@@ -912,7 +913,7 @@
 
       <h3 class="box-title" id="docxAddTitle">Choisir mon document</h3>
       <div class="src-grid">
-        <button type="button" class="dropzone" id="docxDrop" onclick="pickWordFile()">
+        <button type="button" class="dropzone only-solo" id="docxDrop" onclick="pickWordFile()">
           <svg class="ic ic-lg" aria-hidden="true"><use href="#i-upload"/></svg>
           <span class="dz-main">Choisir mon fichier</span>
           <span class="dz-sub">Word, PDF, LibreOffice et d'autres. Tout votre texte, ou un fichier par chapitre.</span>
@@ -926,13 +927,14 @@
             <button type="button" class="btn btn-primary btn-sm" onclick="linkDocument()">Lier</button>
           </div>
           <p class="docx-error hidden" id="gdocError" role="alert"></p>
-          <p class="form-hint">Vos pages suivent ensuite toutes seules, sur tous vos appareils.</p>
+          <div class="gdoc-keep hidden" id="gdocKeep"><p id="gdocKeepTxt" role="status"></p><button type="button" class="btn btn-neutral btn-sm" onclick="keepLink()">Garder ce lien</button></div>
+          <p class="form-hint">Vos pages suivent ensuite toutes seules, <span class="only-solo">sur tous vos appareils</span><span class="only-team">pour tout le groupe</span>.</p>
           <details class="gdoc-how">
             <summary>Où trouver ce lien, et ce que cela implique</summary>
             <p><b>Google Docs</b></p>
             <ol>
               <li>Dans Google Docs, cliquez sur <b>Partager</b>.</li>
-              <li>Sous «&nbsp;Accès général&nbsp;», choisissez <b>Tous les utilisateurs disposant du lien</b> (le rôle «&nbsp;Lecteur&nbsp;» suffit).</li>
+              <li>Sous «&nbsp;Accès général&nbsp;», choisissez <b>Tous les utilisateurs disposant du lien</b> (le rôle «&nbsp;Lecteur&nbsp;» suffit au Journal).</li>
               <li>Cliquez sur <b>Copier le lien</b>, puis collez-le ici.</li>
             </ol>
             <p><b>Dropbox</b></p>
@@ -940,26 +942,27 @@
               <li>Dans Dropbox, sur le fichier de votre manuscrit, cliquez sur <b>Partager</b>, puis <b>Copier le lien</b>.</li>
               <li>Collez ce lien ici. Le fichier reste où il est&nbsp;: continuez d'y travailler comme d'habitude.</li>
             </ol>
-            <p>Avec un lien de partage, toute personne à qui vous donnez ce lien peut lire le document&nbsp;: ne le diffusez pas. Le Journal le lit depuis votre navigateur, il ne passe par aucun serveur du Journal. Ce qui est enregistré dans votre compte, pour le relire depuis vos autres appareils&nbsp;: l'identifiant du document Google, ou le lien du fichier Dropbox. Vous préférez ne rien partager&nbsp;? Déposez le fichier (depuis Google Docs&nbsp;: Fichier, Télécharger, Microsoft Word)&nbsp;: il est lu de la même façon.</p>
-            <p>OneDrive, SharePoint et Overleaf ne permettent pas cette lecture par lien. Sur Chrome ou Edge (ordinateur), choisissez le fichier dans votre dossier OneDrive&nbsp;: il restera lié à cet appareil et se mettra à jour tout seul. Depuis Overleaf, déposez le PDF.</p>
+            <p>Avec un lien de partage, toute personne à qui vous donnez ce lien peut lire le document&nbsp;: ne le diffusez pas. Le Journal le lit depuis votre navigateur, il ne passe par aucun serveur du Journal. <span class="only-solo">Ce qui est enregistré dans votre compte, pour le relire depuis vos autres appareils&nbsp;: l'identifiant du document Google, ou le lien du fichier Dropbox. Vous préférez ne rien partager&nbsp;? Déposez le fichier (depuis Google Docs&nbsp;: Fichier, Télécharger, Microsoft Word)&nbsp;: il est lu de la même façon.</span><span class="only-team">Le groupe garde l'identifiant du document Google, ou le lien du fichier Dropbox&nbsp;: les personnes du groupe peuvent l'ouvrir.</span></p>
+            <p class="only-solo">OneDrive, SharePoint et Overleaf ne permettent pas cette lecture par lien. Sur Chrome ou Edge (ordinateur), choisissez le fichier dans votre dossier OneDrive&nbsp;: il restera lié à cet appareil et se mettra à jour tout seul. Depuis Overleaf, déposez le PDF.</p>
+            <p class="only-team">OneDrive, SharePoint, Overleaf et Framapad ne permettent pas cette lecture. Collez quand même leur lien&nbsp;: il s'ouvrira d'un geste, et vous noterez vos pages.</p>
           </details>
         </div>
       </div>
       <div class="docx-busy hidden" id="docxBusy"><div class="spinner"></div><p>Lecture du document…</p></div>
       <p class="docx-error hidden" id="docxError" role="alert"></p>
-      <p class="privacy-note"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-lock"/></svg>Votre document est lu sur votre appareil et n'est envoyé nulle part. Seuls les titres et les nombres de pages sont enregistrés.</p>
-      <details class="docx-tips" id="docxElsewhere">
+      <p class="privacy-note"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-lock"/></svg><span class="only-solo">Votre document est lu sur votre appareil et n'est envoyé nulle part. Seuls les titres et les nombres de pages sont enregistrés.</span><span class="only-team">Votre document est lu sur l'appareil de chaque personne et n'est envoyé nulle part. Le groupe garde son lien, les titres et les nombres de pages.</span></p>
+      <details class="docx-tips only-solo" id="docxElsewhere">
         <summary>Mon document est sur un autre appareil</summary>
         <p>Ouvrez <b>lejournaldebord.org</b> sur cet appareil, connectez-vous avec la même adresse<span id="docxMail"></span>, et choisissez-y votre document. Votre plan et vos pages arriveront ici aussi.</p>
         <p>Rien ne presse&nbsp;: vous pouvez <button type="button" class="link-btn" onclick="closeModal('docxModal')">commencer sans lui</button>.</p>
       </details>
-      <details class="docx-tips" id="docxPasteBox">
+      <details class="docx-tips only-solo" id="docxPasteBox">
         <summary>Coller mon texte à la place</summary>
         <label class="paste-label" for="docxPaste">Dans votre document, tout sélectionner, copier, puis coller ici.</label>
         <textarea id="docxPaste" class="form-control paste-box" rows="2" onpaste="handleDocPaste(event)"
                   placeholder="Coller ici : les titres sont reconnus."></textarea>
       </details>
-      <details class="docx-tips">
+      <details class="docx-tips only-solo">
         <summary>Conseils selon votre outil</summary>
         <ul>
           <li><b>Word</b>&nbsp;: choisissez votre fichier tel quel. Les pages sont celles que Word a enregistrées, et vos chapitres sont repérés par les styles «&nbsp;Titre 1&nbsp;», «&nbsp;Titre 2&nbsp;». Sans ces styles, le Journal reconnaît vos titres à leur mise en forme et vous les fait vérifier.</li>
@@ -1000,7 +1003,7 @@
         <div class="docx-settings">
           <label class="dx-pages">Ce document fait <input type="number" id="docxPages" min="1" max="99999" step="1" inputmode="numeric" oninput="docxSetPages(this.value)" aria-describedby="docxPagesHint" /> pages
             <span class="form-hint" id="docxPagesHint"></span></label>
-          <label id="docxLevelRow" class="hidden">Mes chapitres sont
+          <label id="docxLevelRow" class="hidden"><span class="only-solo">Mes</span><span class="only-team">Nos</span> chapitres sont
             <select id="docxLevel" onchange="docxSetLevel(this.value)" aria-label="Niveau de titre des chapitres"></select></label>
         </div>
       </details>
@@ -1013,7 +1016,7 @@
       </div>
       <p class="form-hint docx-next">Cet aperçu n'apparaît qu'une fois par document, sauf grand changement&nbsp;: vos choix sont retenus.</p>
       <div class="modal-actions">
-        <button class="btn btn-neutral" onclick="docxBack()" title="Ce n'est pas le bon document ? Choisissez-en un autre, liez un Google Doc ou collez votre texte.">Changer de document</button>
+        <button class="btn btn-neutral" onclick="docxBack()" title="Ce n'est pas le bon document ? Choisissez-en un autre.">Changer de document</button>
         <button class="btn btn-primary" id="docxApply" onclick="applyDocxImport()">Mettre à jour mon plan</button>
       </div>
     </div>

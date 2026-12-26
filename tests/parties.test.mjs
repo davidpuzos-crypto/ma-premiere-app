@@ -110,6 +110,7 @@ const textOf = table => (p, x) => { const t = table[`${p.id}>${x.title}`]; const
 {
   let r = read(planOf('Introduction=3/5', 'Un=8/12', 'Conclusion=1'), docOf('Introduction=3', 'Alpha=9', 'Conclusion=1'));
   assert.deepEqual([show(r.plan), r.out.renamed.map(x => x.how)], ['Introduction 3 | Alpha 9 | Conclusion 1', ['place']]);
+  assert.ok(r.rows.every(n => !n.guess), 'deux parties réunies : la réponse se tient');
   const id = tellApart(r.plan, r.out.renamed[0], newId);
   assert.equal(show(r.plan), 'Introduction 3 | Un 0 | Alpha 9 | Conclusion 1');
   assert.deepEqual([r.plan[1].id, r.plan[1].targetPages, r.plan[1].docKey, r.plan[2].id, r.plan[2].docKey], ['c2', 12, undefined, id, 'alpha']);
@@ -448,4 +449,19 @@ console.log('parties.js : chaque partie du document retrouve la sienne OK');
     }
   }
 }
+// ── Presque tous les titres changés d'un coup, et rien pour comparer les textes (un autre appareil, une autre personne du groupe) ──
+{
+  const plan = () => planOf('Introduction=2', 'Contexte=3', 'Enquête=4', 'Propositions=1', 'Conclusion=1');
+  const r = read(plan(), docOf('Préambule=1', 'Une partie de plus=4', 'Analyse=3', 'Discussion=2'));
+  assert.ok(r.rows.filter(n => n.guess).length >= 2, 'on suppose, et on le dit : l\'application demandera');
+  // Autant de titres nouveaux que de titres disparus : ils se suivent dans l'ordre, sans hésiter
+  const same = read(plan(), docOf('Introduction=2', 'Le contexte général du quartier=3', 'Notre terrain=4', 'Propositions=1', 'Conclusion=1'));
+  assert.ok(same.rows.every(n => !n.guess));
+  // Le texte départage : plus rien à supposer
+  const texts = { Préambule: 'c1', 'Une partie de plus': 'c3', Analyse: 'c2', Discussion: 'c4' };
+  const like = (p, n) => (texts[n.title] === p.id ? { kept: 0.9, from: 0.9, same: 400, words: 500, now: 500 } : { kept: 0, from: 0, same: 0, words: 500, now: 500 });
+  const sure = read(plan(), docOf('Préambule=2', 'Une partie de plus=4', 'Analyse=3', 'Discussion=1'), { like });
+  assert.deepEqual(sure.rows.map(n => [n.map, n.how, n.guess]), [['c1', 'text', false], ['c3', 'text', false], ['c2', 'text', false], ['c4', 'text', false]]);
+}
+
 console.log('parties.js : au hasard, jamais une page comptée deux fois OK');

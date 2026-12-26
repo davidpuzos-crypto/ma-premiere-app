@@ -298,6 +298,7 @@ function defaultState() {
     // Synchro Word
     docFiles: {},            // { cléFichier: { name, at, inclWords, wpp, scope, level, mtime, size, pv, src, pages, k, gdoc, sig, fp } }
     docIgnore: [],           // parties du document que l'utilisateur a choisi d'ignorer
+    link: '',                // à plusieurs : le document commun, quand le Journal ne sait pas le lire
     syncLog: [],             // dernières synchros : [{ t, s, k, n, d, a, p, w, c: [{ n: partie, d: pages }], x, r, u, b, f, ww, rw, cw }] (voir logSync)
     // Éditeur (onglet « Écrire ») : store = où sont gardés les textes ('' pas encore choisi, 'account', 'device'), dev = l'appareil
     // qui les garde en mode 'device', on = le suivi vient de l'éditeur (null : pas encore décidé), typo = typographie française à la
@@ -351,6 +352,40 @@ function fileKeyOf(name) {
 /** Données Firestore / JSON → état propre (types vérifiés, identifiants sûrs). */
 /** Des pages écrites, au dixième (un texte de l'éditeur s'arrête rarement au bas d'une page). */
 const pagesOf = v => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.round(n * 10) / 10 : 0; };
+
+/** La fiche d'un document lié, remise d'aplomb : la même à l'écriture et à la relecture (sans quoi « Annuler » croirait que quelqu'un d'autre y a touché). */
+const docFile = f => ({
+  name: String(f.name || '').slice(0, 200),
+  at: isDayKey(f.at) ? f.at : null,
+  inclWords: Number.isFinite(f.inclWords) ? Math.max(0, Math.round(f.inclWords)) : null,
+  wpp: Number.isFinite(f.wpp) && f.wpp >= 80 && f.wpp <= 1500 ? Math.round(f.wpp) : null,
+  scope: typeof f.scope === 'string' ? cleanId(f.scope) : '',
+  // Niveau de titre des chapitres choisi pour ce fichier : 'auto', 1 à 9, ou null (synchro d'avant la 3.1)
+  level: f.level === 'auto' ? 'auto' : (Number.isInteger(f.level) && f.level >= 1 && f.level <= 9 ? f.level : null),
+  mtime: Number.isFinite(f.mtime) ? f.mtime : null,
+  size: Number.isFinite(f.size) ? f.size : null,
+  // Depuis la 4.1 : pages lues dans le document (pv = 2). src = d'où vient la pagination,
+  // pages = longueur du document, k = correction donnée par l'utilisateur (« il fait N pages »).
+  pv: f.pv === 2 ? 2 : null,
+  src: ['pdf', 'word', 'meta', 'layout', 'density'].includes(f.src) ? f.src : null,
+  pages: Number.isFinite(f.pages) && f.pages >= 0 && f.pages < 100000 ? Math.round(f.pages * 10) / 10 : null,
+  k: Number.isFinite(f.k) && f.k >= 0.2 && f.k <= 5 ? f.k : null,
+  // cal = pages exactes sur pages simulées, à la dernière lecture exacte : elle règle les lectures qui n'ont que la simulation
+  cal: Number.isFinite(f.cal) && f.cal >= 0.6 && f.cal <= 1.6 ? f.cal : null,
+  // Google Docs lié : identifiant du document et signature de son texte à la dernière synchro
+  gdoc: typeof f.gdoc === 'string' && /^[A-Za-z0-9_-]{20,100}$/.test(f.gdoc) ? f.gdoc : null,
+  // Fichier lié par son adresse (Dropbox, lien direct) : toujours en https
+  url: typeof f.url === 'string' && /^https:\/\/[^\s<>"']{4,800}$/.test(f.url) ? f.url : null,
+  sig: typeof f.sig === 'string' && /^[a-z0-9.]{1,40}$/.test(f.sig) ? f.sig : null,
+  // Identifiant des empreintes du texte à la dernière synchro (elles-mêmes restent sur l'appareil qui a lu le document)
+  fp: typeof f.fp === 'string' && /^[a-z0-9-]{1,24}$/.test(f.fp) ? f.fp : null,
+  // Lu depuis la 6.5 : les pages qui ne portent qu'un titre ne sont plus comptées, et les saisies à la main vues alors sont pointées
+  bare: f.bare === 1 ? 1 : null,
+  // Des saisies étaient pointées à la dernière lecture : s'il n'en reste aucune, un appareil d'avant la 6.5 les a réécrites
+  seen: f.seen === 1 ? 1 : null,
+  // Un écrit de groupe : la dernière lecture, à quelle heure et par qui
+  ...(Number.isFinite(f.t) ? { t: f.t } : {}), ...(typeof f.by === 'string' && f.by ? { by: cleanId(f.by) } : {}),
+});
 
 function normalizeState(d) {
   const s = defaultState();
@@ -426,6 +461,7 @@ function normalizeState(d) {
   s.daysFrom = Array.isArray(d.daysFrom) ? d.daysFrom.slice(0, 7).map(k => (isDayKey(k) ? k : '')) : [];
   s.dailyGoal = Number(d.dailyGoal) > 0 ? Math.min(50, Number(d.dailyGoal)) : null;
   s.introLast = d.introLast !== false;
+  s.link = s.group ? Groupe.pageLink(d.link) : '';
   if (typeof d.sessionTime === 'string' && /^\d{2}:\d{2}$/.test(d.sessionTime)) s.sessionTime = d.sessionTime;
   if (Number.isFinite(d.sessionMinutes)) s.sessionMinutes = clamp(Math.round(d.sessionMinutes), SESSION_MIN, SESSION_MAX);
   if (isObj(d.activity)) {
@@ -502,38 +538,6 @@ function normalizeState(d) {
       off: d.defis.off === true,
     };
   }
-  const docFile = f => ({
-    name: String(f.name || '').slice(0, 200),
-    at: isDayKey(f.at) ? f.at : null,
-    inclWords: Number.isFinite(f.inclWords) ? Math.max(0, Math.round(f.inclWords)) : null,
-    wpp: Number.isFinite(f.wpp) && f.wpp >= 80 && f.wpp <= 1500 ? Math.round(f.wpp) : null,
-    scope: typeof f.scope === 'string' ? cleanId(f.scope) : '',
-    // Niveau de titre des chapitres choisi pour ce fichier : 'auto', 1 à 9, ou null (synchro d'avant la 3.1)
-    level: f.level === 'auto' ? 'auto' : (Number.isInteger(f.level) && f.level >= 1 && f.level <= 9 ? f.level : null),
-    mtime: Number.isFinite(f.mtime) ? f.mtime : null,
-    size: Number.isFinite(f.size) ? f.size : null,
-    // Depuis la 4.1 : pages lues dans le document (pv = 2). src = d'où vient la pagination,
-    // pages = longueur du document, k = correction donnée par l'utilisateur (« il fait N pages »).
-    pv: f.pv === 2 ? 2 : null,
-    src: ['pdf', 'word', 'meta', 'layout', 'density'].includes(f.src) ? f.src : null,
-    pages: Number.isFinite(f.pages) && f.pages >= 0 && f.pages < 100000 ? Math.round(f.pages * 10) / 10 : null,
-    k: Number.isFinite(f.k) && f.k >= 0.2 && f.k <= 5 ? f.k : null,
-    // cal = pages exactes sur pages simulées, à la dernière lecture exacte : elle règle les lectures qui n'ont que la simulation
-    cal: Number.isFinite(f.cal) && f.cal >= 0.6 && f.cal <= 1.6 ? f.cal : null,
-    // Google Docs lié : identifiant du document et signature de son texte à la dernière synchro
-    gdoc: typeof f.gdoc === 'string' && /^[A-Za-z0-9_-]{20,100}$/.test(f.gdoc) ? f.gdoc : null,
-    // Fichier lié par son adresse (Dropbox, lien direct) : toujours en https
-    url: typeof f.url === 'string' && /^https:\/\/[^\s<>"']{4,800}$/.test(f.url) ? f.url : null,
-    sig: typeof f.sig === 'string' && /^[a-z0-9.]{1,40}$/.test(f.sig) ? f.sig : null,
-    // Identifiant des empreintes du texte à la dernière synchro (elles-mêmes restent sur l'appareil qui a lu le document)
-    fp: typeof f.fp === 'string' && /^[a-z0-9-]{1,24}$/.test(f.fp) ? f.fp : null,
-    // Lu depuis la 6.5 : les pages qui ne portent qu'un titre ne sont plus comptées, et les saisies à la main vues alors sont pointées
-    bare: f.bare === 1 ? 1 : null,
-    // Des saisies étaient pointées à la dernière lecture : s'il n'en reste aucune, un appareil d'avant la 6.5 les a réécrites
-    seen: f.seen === 1 ? 1 : null,
-    // Un écrit de groupe : la dernière lecture, à quelle heure et par qui
-    ...(Number.isFinite(f.t) ? { t: f.t } : {}), ...(typeof f.by === 'string' && f.by ? { by: cleanId(f.by) } : {}),
-  });
   if (isObj(d.docFiles)) {
     for (const [k, f] of Object.entries(d.docFiles)) {
       if (isObj(f) && /^[a-z0-9_]{1,100}$/.test(k)) s.docFiles[k] = docFile(f);
@@ -1565,6 +1569,8 @@ function groupChanged(id, first, own) {
   if (id !== _proj) { readOthers(); if (isBusy()) projects.render(); else render(); return; }
   if (!state.group) return;
   adopt(partage.live(id, state, serializeState(), own));
+  // Quelqu'un d'autre a vérifié ce document : l'aperçu qui m'attendait n'a plus lieu d'être
+  if (_pendingReview && !Groupe.same(partage.seen(id, _pendingReview.key), _pendingReview.from)) _pendingReview = null;
   render();
   planEdit.reload(true);
   syncTitleInput();
@@ -2792,13 +2798,23 @@ function todaySaid() {
   return `Jour de repos.${next ? ` On reprend ${next}.` : ''}`;
 }
 
-/** Le Google Doc que « Ouvrir mon document » ouvre : celui de la partie en cours, sinon le premier. */
+/**
+ * Ce que « Ouvrir mon document » ouvre : le Google Doc de la partie en cours, sinon le premier. À plusieurs, un fichier Dropbox s'ouvre
+ * aussi, comme le document que le Journal ne sait pas lire. { key, url, name, read }, ou null.
+ */
 function mainDoc() {
-  const docs = _loaded && currentUser ? liveDocs() : [];
+  if (!_loaded || !currentUser) return null;
+  const docs = state.group ? teamDocs() : liveDocs();
   const leaf = docs.length > 1 ? currentLeaf() : null;
   const want = leaf ? ((leaf.ss && leaf.ss.docFile) || leaf.ch.docFile || '') : '';
-  return docs.find(([k]) => k === want) || docs[0] || null;
+  const [key, f] = docs.find(([k]) => k === want) || docs[0] || [];
+  if (f) return { key, url: docPage(f), name: f.name, read: true };
+  return state.group && state.link && !writerOn() ? { key: '', url: state.link, name: linkHost(state.link), read: false } : null;
 }
+/** Les documents communs que le Journal lit. */
+const teamDocs = () => (writerOn() ? [] : linkEntries());
+/** Où ouvrir un document lié : la page Google Docs, ou la page de partage du fichier. */
+const docPage = f => (f.gdoc ? `https://docs.google.com/document/d/${f.gdoc}/edit` : f.url ? linkPage(f.url) : '');
 
 /** Le geste du jour, nommé de la même façon sur le tableau de bord et dans l'agenda : { label, icon, title, read }. */
 /** Le geste du jour ouvre l'éditeur ; pas chez qui note ses pages à la main et vient seulement d'y écrire quelques lignes, sans avoir choisi d'en changer. */
@@ -2809,6 +2825,7 @@ const givesFirst = () => givesDoc() && !allWritten() && !notesByHand(state, toda
 function dayAct() {
   const over = allWritten();
   if (writesFirst()) return { icon: 'pencil', label: over ? 'Relire mon texte' : 'Écrire', title: 'Ouvrir l\'éditeur : le Journal compte ce que vous écrivez' };
+  if (state.group && hasAutoDocs()) return { icon: 'sync', label: 'Mettre à jour nos pages', title: 'Relire notre document et compter ce qui y est écrit depuis' };
   if (hasAutoDocs()) return { icon: 'sync', label: 'Mettre à jour mes pages', title: 'Relire mon document et compter ce que j\'ai écrit depuis' };
   if (givesFirst()) return { icon: 'sync', label: 'Mettre à jour mes pages', title: 'Choisir mon document : le Journal le relit et compte ce que j\'ai écrit depuis' };
   if (!over) return { icon: '', label: '+1 page', title: 'Ajouter une page à la partie en cours' };
@@ -2840,8 +2857,9 @@ function renderPrimary() {
   btn.classList.toggle('is-done', !!act.read);
   btn.title = act.title;
   cap.classList.remove('alert');
-  cap.classList.toggle('hidden', !!go && !['page', 'said'].includes(go.do));
-  if (go && go.do !== 'page') {
+  const waits = linked && !!_pendingReview;               // « Du nouveau dans votre document : vérifier » se voit, quel que soit le geste du jour
+  cap.classList.toggle('hidden', !!go && !waits && !['page', 'said'].includes(go.do));
+  if (go && go.do !== 'page' && !waits) {
     cap.innerHTML = '<u>Noter d\'autres pages</u>';
     cap.title = 'Dans cette partie ou dans une autre';
   } else if (writes || gives) {
@@ -3223,7 +3241,8 @@ function render() {
   equipe.render();
   fitTitle();
   // L'éditeur ouvert suit l'état de l'appli (plan renommé, réglage changé sur un autre appareil)
-  if (_writer && _view === 'write') _writer.refresh();
+  if (_view === 'write' && state.group && !writerOn()) renderTeamWrite();
+  else if (_writer && _view === 'write') _writer.refresh();
 }
 
 /* ============================================================
@@ -3278,8 +3297,9 @@ function startHTML() {
         <h3 tabindex="-1">${title}</h3>
         <p class="ob-lead">${lead}</p>${body}
       </div>`;
+  const team = state.group;
   // 1. Ce qu'on écrit
-  if (!state.workType || _start === 'work') return page('Qu\'écrivez-vous&nbsp;?', promo.salon.pending() ? 'Une question, et le salon d\'écriture s\'ouvre.' : 'Deux questions, et c\'est prêt.', workTiles());
+  if (!team && (!state.workType || _start === 'work')) return page('Qu\'écrivez-vous&nbsp;?', promo.salon.pending() ? 'Une question, et le salon d\'écriture s\'ouvre.' : 'Deux questions, et c\'est prêt.', workTiles());
   const total = `<div class="ob-total"><label for="obTotal">Quelle longueur en tout, à peu près&nbsp;? <span class="opt">(facultatif)</span></label>
           <span><input type="number" id="obTotal" min="1" inputmode="numeric" placeholder="${_start === 'model' || _obTyped.unit !== 'pages' ? '' : likelyTotal(state.workType)}" value="${_obTyped.n || ''}" oninput="keepObTotal()" aria-describedby="obSays">
           <select id="obUnit" aria-label="En pages, en mots ou en signes" onchange="keepObTotal()">${unitOptions(_obTyped.unit)}</select></span>
@@ -3294,7 +3314,7 @@ function startHTML() {
           <p class="ob-indent"><button type="button" class="btn btn-neutral btn-sm" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="planIndent()">${icon('indent', 'ic-sm')}Sous-partie</button>
             <span class="form-hint" id="planHint">Décale la ligne où vous êtes. <span class="with-keys">Au clavier&nbsp;: Tab (Échap, puis Tab, pour sortir du champ).</span></span></p>
           ${total}
-          <button type="button" class="btn btn-primary btn-lg" onclick="createPlanFromText()">Créer mon plan</button>
+          <button type="button" class="btn btn-primary btn-lg" onclick="createPlanFromText()">Créer ${team ? 'notre' : 'mon'} plan</button>
         </div>`, back);
   // 2 ter. Un modèle : on voit ce qu'il contient avant de le prendre
   if (_start === 'model') return page('Choisissez un modèle', 'Vous pourrez renommer, ajouter et retirer des chapitres.', `
@@ -3310,10 +3330,17 @@ function startHTML() {
   const list = models.map((t, i) => (i ? t.short.charAt(0).toLowerCase() + t.short.slice(1) : t.short));
   const path = (cls, ico, act, title, text) => `
           <button type="button" class="ob-path ${cls}" onclick="${act}">${icon(ico)}<b>${title}</b><span>${text}</span></button>`;
+  const usual = `${esc(list.length > 1 ? `${list.slice(0, -1).join(', ')} ou ${list[list.length - 1]}` : list[0])}&nbsp;: des modèles à adapter.`;
+  // À plusieurs : le plan vaut pour tout le monde, et chaque partie aura ensuite un prénom
+  if (team) return page('Quel est votre plan&nbsp;?', `Il vaut pour tout le groupe. Chaque partie aura ensuite un prénom et une date. <button type="button" class="link-btn" onclick="openTeam()">Voir le groupe</button>`, `
+        <div class="ob-paths">${path('ob-plan', 'list-ul', 'startStep(\'plan\')', 'Nous avons déjà un plan', 'Collez-le ou tapez-le, une ligne par partie.')
+          + path('ob-drop', 'link', 'openDocxModal()', 'Nous avons déjà un document', 'Collez son lien&nbsp;: ses parties et leurs pages se remplissent ici toutes seules.')
+          + path('ob-model', 'layout', 'startStep(\'model\')', 'Il nous faut un plan', usual)}
+        </div>`);
   return page('Où en êtes-vous&nbsp;?', `Vous écrivez ${type === 'autre' ? 'un texte au long cours' : esc(wordsFor(type).label.toLowerCase())}. <button type="button" class="link-btn" onclick="startStep('work')">Changer</button>`, `
         <div class="ob-paths">${path('ob-drop', 'upload', 'openDocxModal()', 'J\'ai déjà un document', 'Word, Google Docs, PDF… Continuez d\'y écrire&nbsp;: vos chapitres et vos pages se remplissent ici tout seuls.')
           + path('ob-plan', 'list-ul', 'startStep(\'plan\')', 'J\'ai déjà un plan', 'Collez-le ou tapez-le, une ligne par chapitre.')
-          + path('ob-model', 'layout', 'startStep(\'model\')', 'Il me faut un plan', `${esc(list.length > 1 ? `${list.slice(0, -1).join(', ')} ou ${list[list.length - 1]}` : list[0])}&nbsp;: des modèles à adapter.`)
+          + path('ob-model', 'layout', 'startStep(\'model\')', 'Il me faut un plan', usual)
           + path('ob-here', 'pencil', 'setView(\'write\')', 'Je veux écrire ici', 'L\'éditeur du Journal s\'ouvre sur une page blanche. Un texte commencé dans Word s\'y importe aussi.')}
         </div>${teams() ? '<p class="ob-code">Vous êtes plusieurs&nbsp;? <button type="button" class="link-btn" onclick="openGroup()">Créer un groupe</button></p>' : ''}`);
 }
@@ -5034,14 +5061,14 @@ agenda.bindExport(document.getElementById('calendarModal'));
 /* ============================================================
    LE TEMPS D'ÉCRITURE — le défi du jour et son chrono sont dans defis.js ; ici, ce qu'ils empruntent à l'application.
 ============================================================ */
-/** Le Google Doc suivi, s'il y en a un : le chrono l'ouvre avec lui. */
+/** Le document suivi, s'il y en a un : le chrono l'ouvre avec lui. */
 function trackedDoc() {
-  const a = document.getElementById('tdWrite');
-  return a && a.dataset.key && !a.classList.contains('hidden') ? { url: a.href, go: () => { window.open(a.href, '_blank', 'noopener'); liveStart(a.dataset.key); } } : null;
+  const d = mainDoc();
+  return d && { url: d.url, go: () => { window.open(d.url, '_blank', 'noopener'); liveStart(d.key); } };
 }
 
 /** Où l'on écrit d'habitude : l'éditeur, sauf si le suivi vient d'un document ou de pages notées à la main. */
-const writesHere = () => writesFirst() || !(hasDocFiles() || Object.keys(state.activity).length);
+const writesHere = () => writesFirst() || (!state.group && !(hasDocFiles() || Object.keys(state.activity).length));
 
 const defis = createDefis({
   state: () => state,
@@ -5097,7 +5124,7 @@ function methodAct(name) {
   const minutes = n => ({ go() { defis.launch(n); if (inText) resume(); else if (_view !== 'write' && !defis.inRoom()) openAgenda(); } });
   const text = inText ? { label: 'Revenir à mon texte', go: resume }
     : writesHere() ? { go: () => setView('write', true) }
-    : doc ? { label: 'Ouvrir mon document', go: doc.go } : null;
+    : doc ? { label: state.group ? 'Ouvrir notre document' : 'Ouvrir mon document', go: doc.go } : null;
   const acts = {
     min10: () => minutes(10),
     min25: () => minutes(25),
@@ -5204,6 +5231,8 @@ const equipe = createEquipe({
     if (said) toast(said, 'success', { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'C\'est annulé.') }, ...more });
   },
   edit: id => openPlanEdit(id),
+  doc: () => mainDoc(),
+  linkDoc: () => openDocxModal(),
   log: day => openLogModal('write', day, '1'),
   remind: ({ id, title, date, details }) => ({
     url: googleCalendarUrl({ title, date, details }),
@@ -5273,7 +5302,7 @@ function updateWordButton() {
   // Les pages viennent de l'éditeur : le plan mène aux textes, l'import d'un document reste à côté
   const writes = writerOn();
   if (b) {
-    b.textContent = writes ? 'Mes textes' : known ? 'Mettre à jour mes pages' : 'Suivre mon document';
+    b.textContent = writes ? 'Mes textes' : state.group ? (known ? 'Mettre à jour nos pages' : state.link ? 'Notre document' : 'Suivre notre document') : known ? 'Mettre à jour mes pages' : 'Suivre mon document';
     b.previousElementSibling.querySelector('use').setAttribute('href', writes ? '#i-doc' : known ? '#i-sync' : '#i-upload');
   }
   if (c) {
@@ -5358,6 +5387,7 @@ function setDocxError(msg, link = false) {
     el.textContent = mine ? typo(msg) : '';
     el.classList.toggle('hidden', !mine);
   }
+  showIf('gdocKeep', false);
 }
 
 function showDocxFailure(msg, link = false) {
@@ -5408,6 +5438,7 @@ let _reading = 0;    // lectures en cours : la file n'avance pas tant qu'un fich
 async function handleDocxFiles(list) {
   const items = [...(list || [])].map(x => (x && x.file ? x : { file: x, handle: null })).filter(x => x.file);
   if (!items.length || !requireReady()) return;
+  if (state.group && !items.every(x => /\.gdoc$/i.test(x.file.name))) { onlyOnline(); return; }        // un raccourci de Google Drive donne son lien
   if (items.length === 1) { handleDocxFile(items[0].file, items[0].handle); return; }
   const input = document.getElementById('docxInput');
   setDocxError('');
@@ -5492,6 +5523,7 @@ const DOC_ERRORS = {
 /** Texte collé (Google Docs, Word, LibreOffice, LaTeX…) : le presse-papiers garde les titres. */
 function importPasted(html, text) {
   if (!requireReady()) return;
+  if (state.group) { onlyOnline('Un texte collé reste sur votre appareil'); return; }
   setDocxError('');
   let res;
   try { res = parsePasted({ html, text }); }
@@ -6240,6 +6272,7 @@ function docxCalm(m) {
   // Des titres devinés à leur mise en forme : une ligne en gras de plus n'est pas toujours une partie
   if (m.res.headingSource === 'layout' && m.res.kind !== 'pdf' && (plus || lost.length || renamed.some(x => x.how !== 'same'))) return false;
   if (plus > NEW_AT_ONCE || lost.length > 2) return false;
+  if (m.nodes.some(({ n }) => n.guess && n.map)) return false;          // lequel est devenu lequel ? on ne le devine pas dans son dos
   if (m.took.size && m.delta <= -1) return false;                       // une version plus courte que celle qui était comptée : la bonne ?
   if (m.inclWords >= m.before * 0.85) return true;                      // le texte est là : si le plan baisse, c'est qu'il comptait deux fois
   return !(lost.length && m.delta <= -3 && -m.delta >= writtenPages() * 0.15);     // un gros morceau manque : le bon fichier ?
@@ -6677,7 +6710,8 @@ async function applyShared(m, quick) {
   const olds = out.instead.map(k => [k, _prints.get(k) || null]);
   for (const k of out.instead) letDocGo(k);
   docxRecall(m);
-  state.docFiles[key] = { ...docxCard(m, fp), seen: null, t: Date.now(), by: state.group.me };
+  state.docFiles[key] = docFile({ ...docxCard(m, fp), seen: null, t: Date.now(), by: state.group.me });
+  if (!m.known && !m.scope) state.link = '';               // tout le travail est dans un document qui se lit : l'autre lien n'ouvre plus rien d'utile
   // La journée : ce que chaque partie a gagné. Le premier lien n'y met rien, ces pages étaient déjà écrites
   const now = pagesByLeaf();
   const day = docxDay(m);
@@ -7131,7 +7165,7 @@ function docxRowHTML(m, node, i, j, r) {
   const ready = m.planEmpty || m.replace;                             // le plan se fait d'après ce document : rien à rapprocher
   const subs = kids.length ? note(`+ ${kids.length} sous-partie${kids.length > 1 ? 's' : ''}`) : '';
   const own = !kids.length || node.own > 0;                          // des pages à elle, et pas seulement celles de ses sous-parties
-  const pages = at && own ? `<span class="dx-delta">${fmt1(at.subs.length ? at.subs.reduce((s, x) => s + (x.writtenPages || 0), 0) : at.p.writtenPages)} → <b>${kids.length ? node.own : node.pg}</b> p.</span>` : '';
+  const pages = at && own ? `<span class="dx-delta">${fmt1(at.subs.length ? at.subs.reduce((s, x) => s + (x.writtenPages || 0), 0) : at.p.writtenPages)} → <b>${fmt1(kids.length ? node.own : node.pg)}</b> p.</span>` : '';
   let ctl;
   if (!node.include) ctl = `<span class="dx-ign">${{ other: 'suivie dans un autre document', gone: 'retirée de votre plan' }[node.off] || 'laissée de côté'}</span>`;
   else if (ready) ctl = '';
@@ -7152,7 +7186,7 @@ function docxRowHTML(m, node, i, j, r) {
   return `<div class="dx-row ${isCh ? 'dx-ch' : 'dx-ss'}${node.include ? '' : ' off'}">
     <label class="dx-check"><input type="checkbox" ${node.include ? 'checked' : ''} ${node.locked ? 'disabled' : ''}
       onchange="docxToggle(${i},${j},this.checked)" aria-label="Suivre cette partie"></label>
-    <div class="dx-main"><div class="dx-title">${esc(node.title)}</div><div class="dx-meta">${bare ? 'Titre seul' : `${fmtInt(words)} mot${words > 1 ? 's' : ''}`} · <b>${node.pg} p.</b>${ready && node.include && !kids.length ? ` sur ${fmtInt(node.target)} prévues` : ''}</div></div>
+    <div class="dx-main"><div class="dx-title">${esc(node.title)}</div><div class="dx-meta">${bare ? 'Titre seul' : `${fmtInt(words)} mot${words > 1 ? 's' : ''}`} · <b>${fmt1(node.pg)} p.</b>${ready && node.include && !kids.length ? ` sur ${fmtInt(node.target)} prévues` : ''}</div></div>
     <div class="dx-map">${ctl}</div>
   </div>`;
 }
@@ -7173,7 +7207,14 @@ function docxNote(m) {
   const n = v => `<b>${fmt1(v)} ${pageWord(v)}</b>`;
   const here = m.scope && Plan.find(state.chapters, m.scope);
   let text = '';
-  if (here) text = moves ? `« ${esc(trunc((here.ss || here.ch).title, 44))} » passera de <b>${fmt1(was)}</b> à ${n(mine)}.` : '';
+  if (state.group) {
+    // À plusieurs, ce qu'on a noté à la main et que le document n'a pas encore reste compté : on dit ce que devient le total
+    const inPart = chapters => { const at = Plan.find(chapters, m.scope); return at ? tenth(leavesOf([at.ss ? { ...at.ch, subsections: [at.ss] } : at.ch]).reduce((s, x) => s + (x.writtenPages || 0), 0)) : 0; };
+    const [a, b] = here ? [inPart(state.chapters), inPart(out.chapters)] : [now, tenth(now + m.delta)];
+    if (Math.abs(b - a) >= 0.05) text = a < 0.05 && !here ? `Votre plan reçoit ${b >= 2 ? 'ces' : 'cette'} ${n(b)}.` : `${here ? `« ${esc(trunc((here.ss || here.ch).title, 44))} »` : 'Votre plan'} passera de <b>${fmt1(a)}</b> à ${n(b)}.`;
+    else if (mine >= 0.05 && !m.known) text = `${mine >= 2 ? 'Ces' : 'Cette'} ${n(mine)} ${mine >= 2 ? 'prennent' : 'prend'} la place de celles que vous aviez notées.`;
+    if (text && leavesOf(out.chapters).some(x => Groupe.handOf(x) >= 0.05)) text += ' Ce que vous aviez noté à la main et que le document n\'a pas encore reste compté.';
+  } else if (here) text = moves ? `« ${esc(trunc((here.ss || here.ch).title, 44))} » passera de <b>${fmt1(was)}</b> à ${n(mine)}.` : '';
   else if (m.scope && was < 0.05) text = `Un chapitre de plus : ${n(mine)}.`;
   else if (m.known && !m.whole) text = moves ? `Votre plan passera de <b>${fmt1(now)}</b> à ${n(tenth(now + m.delta))}.` : '';
   else if (was < 0.05) text = `Votre plan reçoit ${mine >= 2 ? 'ces' : 'cette'} ${n(mine)}.`;
@@ -7252,10 +7293,11 @@ function renderDocxPreview() {
   const opt = (v, on, title, sub) => `<label class="dx-mode${on ? ' on' : ''}"><input type="radio" name="docxMode" value="${v}" ${on ? 'checked' : ''} onchange="docxSetMode('${v}')">
       <span><b>${title}</b><small>${sub}</small></span></label>`;
   document.getElementById('docxAsk').classList.toggle('hidden', !ask);
+  const [my, My] = state.group ? ['notre', 'Notre'] : ['mon', 'Mon'];
   setHTML('docxModes', !ask ? '' : m.planEmpty
-    ? opt('all', !part, 'tout mon texte', 'Ses chapitres deviennent mon plan.') + opt('part', part, 'un seul chapitre', 'J\'ajouterai les autres ensuite.')
-    : opt('all', !part && !m.unsure, 'tout mon texte', m.falls ? `Mon plan passera de ${fmt1(m.falls[0])} à ${fmt1(m.falls[1])} ${pageWord(m.falls[1])}.` : 'Mon plan suit ce document.')
-      + opt('part', part && !m.unsure, 'une partie seulement', 'Le reste de mon plan ne change pas.'));
+    ? opt('all', !part, `tout ${my} texte`, `Ses chapitres deviennent ${my} plan.`) + opt('part', part, 'un seul chapitre', state.group ? 'Les autres viendront ensuite.' : 'J\'ajouterai les autres ensuite.')
+    : opt('all', !part && !m.unsure, `tout ${my} texte`, m.falls ? `${My} plan passera de ${fmt1(m.falls[0])} à ${fmt1(m.falls[1])} ${pageWord(m.falls[1])}.` : `${My} plan suit ce document.`)
+      + opt('part', part && !m.unsure, 'une partie seulement', `Le reste de ${my} plan ne change pas.`));
   const chapRow = document.getElementById('docxScopeRow');
   chapRow.classList.toggle('hidden', !ask || !part || m.planEmpty);
   if (!m.planEmpty) {
@@ -7298,10 +7340,10 @@ function renderDocxPreview() {
 
   // Ce que le plan a, et pas ce document
   const names = l => l.slice(0, 4).map(x => `« ${esc(trunc(x.title, 40))} »`).join(', ') + (l.length > 4 ? ` et ${l.length - 4} autre${l.length > 5 ? 's' : ''}` : '');
-  const absent = m.out ? m.out.absent : [];
+  const absent = docxSpare(m);
   document.getElementById('docxKeepRow').classList.toggle('hidden', !m.whole || !absent.length);
   document.getElementById('docxKeep').checked = m.keep;
-  setHTML('docxKeepLbl', typo(`Garder dans mon plan ce que ce document n'a pas encore : ${names(absent)}`));
+  setHTML('docxKeepLbl', typo(`Garder dans ${my} plan ce que ce document n'a pas encore : ${names(absent)}`));
   const gone = m.known && m.out ? m.out.gone.filter(x => x.pages > 0) : [];
   const [aside, lost] = [gone.filter(x => m.dropped.has(x.id)), gone.filter(x => !m.dropped.has(x.id))];
   setHTML('docxMissing', typo(m.replace && absent.length ? `Retirés du plan : ${names(absent)}.`
@@ -7311,13 +7353,13 @@ function renderDocxPreview() {
   const already = grown > 0 && docxComparable(m) && m.out ? matchNotes({ ...state, journal: { ...state.journal } }, docxNotes(m, docxWords(m, docxPrints(m)), grown, docxDay(m))).found : 0;
   const delta = Math.round((grown - already) * 100) / 100;
   // Un document vu pour la première fois et plus court que le plan : rien n'a été retiré aujourd'hui, il n'y a rien à noter
-  document.getElementById('docxCountRow').classList.toggle('hidden', delta === 0 || (delta < 0 && !docxComparable(m)));
+  document.getElementById('docxCountRow').classList.toggle('hidden', !!state.group || delta === 0 || (delta < 0 && !docxComparable(m)));
   document.getElementById('docxCount').checked = m.count;
   setText('docxCountLbl', delta < 0 ? `Noter ${fmt1(-delta)} p. de moins dans mon journal ${ofDay(docxDay(m))}` : `Ajouter ${fmt1(delta)} p. à mon journal ${ofDay(docxDay(m))}`);
   setText('docxCountHint', docxComparable(m)
     ? `C'est ce qui a changé depuis la dernière lecture de ce document${already >= 0.05 ? `, sans les ${fmt1(already)}\u00A0p. déjà notées à la main` : ''}.`
     : 'Première lecture de ce document : laissez décoché, ces pages étaient déjà écrites.');
-  setText('docxApply', m.scope === NEW_CHAPTER ? 'Ajouter ce chapitre' : m.planEmpty ? 'Créer mon plan' : 'Mettre à jour mon plan');
+  setText('docxApply', m.scope === NEW_CHAPTER ? 'Ajouter ce chapitre' : `${m.planEmpty ? 'Créer' : 'Mettre à jour'} ${my} plan`);
   document.getElementById('docxApply').disabled = !m.out;
 }
 
@@ -7533,8 +7575,7 @@ function renderLinkedList() {
     const remote = !!(f.gdoc || f.url);
     const host = f.url ? linkHost(f.url) : '';
     const kind = f.gdoc ? 'Google Docs' : f.url ? `lié par son lien (${host})` : linked ? 'fichier lié à cet appareil' : f.name === PASTE_NAME ? 'texte collé' : 'fichier';
-    // Où ouvrir le document : la page Google Docs, ou la page de partage du fichier
-    const open = f.gdoc ? `https://docs.google.com/document/d/${f.gdoc}/edit` : f.url ? linkPage(f.url) : '';
+    const open = docPage(f);
     const when = f.at ? `lu ${relDay(f.at).toLowerCase()}` : 'pas encore lu';
     const pages = f.pages ? ` · ${fmtInt(Math.round(f.pages))} p.` : '';
     return `<div class="lk-item">
@@ -7547,8 +7588,16 @@ function renderLinkedList() {
         <button type="button" class="lk-btn" onclick="forgetDoc('${k}')" title="Le Journal oublie ce document. Vos pages et votre plan restent tels quels.">${remote || linked ? 'Délier' : 'Oublier'}</button>
       </span></div>`;
   });
+  // À plusieurs : le document que le Journal ne sait pas lire, dont le groupe garde le lien
+  if (state.link) {
+    rows.push(`<div class="lk-item"><span class="lk-ico">${icon('external')}</span>
+      <span class="lk-main"><span class="lk-name">${esc(linkHost(state.link))}</span><span class="lk-meta">le Journal ne le lit pas : vous notez vos pages</span></span>
+      <span class="lk-acts"><a class="lk-btn strong" href="${esc(state.link)}" target="_blank" rel="noopener noreferrer">Ouvrir</a>
+        <button type="button" class="lk-btn" onclick="dropLink()">Retirer</button></span></div>`);
+    box.classList.remove('hidden');
+  }
   setHTML('linkedList', rows.join(''));
-  setText('linkedHint', writerOn()
+  setText('linkedHint', state.group ? (all.length ? 'Relu tout seul dès que quelqu\'un du groupe ouvre le Journal.' : '') : writerOn()
     ? 'Votre suivi vient aujourd\'hui de ce que vous écrivez dans le Journal : ces documents ne sont plus relus. En mettre un à jour ici le remet à la source de votre suivi.'
     : hasAutoDocs()
     ? 'Les documents liés se mettent à jour tout seuls quand vous revenez sur cet onglet.'
@@ -7565,7 +7614,9 @@ function renderLinkedList() {
 function linkHost(url) {
   try {
     const h = new URL(url).hostname.replace(/^www\./, '');
-    return /dropbox/.test(h) ? 'Dropbox' : /githubusercontent|github/.test(h) ? 'GitHub' : h;
+    const known = [[/dropbox/, 'Dropbox'], [/githubusercontent|github/, 'GitHub'], [/^docs\.google\.com$/, 'Google Docs'], [/^drive\.google\.com$/, 'Google Drive'],
+      [/(^|\.)sharepoint\.com$|onedrive|^1drv\.ms$|(^|\.)office\.com$/, 'OneDrive'], [/(^|\.)overleaf\.com$/, 'Overleaf'], [/framapad|mypads\.framapad/, 'Framapad'], [/cryptpad/, 'CryptPad'], [/(^|\.)notion\.(so|site)$/, 'Notion']];
+    return (known.find(([re]) => re.test(h)) || [0, h])[1];
   } catch { return 'lien'; }
 }
 
@@ -7603,7 +7654,7 @@ function forgetDoc(key) {
   render();
   renderLinkedList();
   updateWordButton();
-  toast(`${trunc((f || lf).name, 30)} : document oublié. Votre plan et vos pages restent tels quels.`, '', {
+  toast(`${trunc((f || lf).name, 30)} : document ${state.group ? 'délié, pour tout le groupe' : 'oublié'}. Votre plan et vos pages restent tels quels.`, '', {
     undo: true,
     action: { label: 'Annuler', fn: () => {
       _linked = before;
@@ -7796,10 +7847,50 @@ async function readLinkedFile(url, knownName, knownSig, busy) {
 async function linkDocument(input) {
   if (!requireReady()) return;
   const el = document.getElementById('gdocUrl');
-  const link = parseLink(typeof input === 'string' ? input : (el ? el.value : ''));
-  if (link.error) { setDocxError(DOC_ERRORS[link.error] || DOC_ERRORS['link-bad'], true); return; }
+  const given = typeof input === 'string' ? input : (el ? el.value : '');
+  const link = parseLink(given);
+  if (link.error) { setDocxError(DOC_ERRORS[link.error] || DOC_ERRORS['link-bad'], true); offerLink(given); return; }
   const ok = link.kind === 'gdoc' ? await loadGoogleDoc(link.id) : await loadLinkedFile(link.url, link.name, link.key);
   if (ok && el) el.value = '';
+  if (!ok) offerLink(given);
+}
+
+/* À plusieurs, un document que le Journal ne sait pas lire (OneDrive, Overleaf, un Google Doc fermé) reste utile : le groupe garde son lien,
+   qui l'ouvre d'un geste, et note ses pages. */
+let _unread = '';
+function offerLink(given) {
+  _unread = state.group ? Groupe.pageLink(given) : '';
+  if (!_unread) return;
+  const host = linkHost(_unread);
+  const could = /^(Google|Dropbox)/.test(host);             // il se lirait s'il était partagé : on dit d'abord comment
+  if (!could) setDocxError('');
+  setText('gdocKeepTxt', typo(`${could ? 'Ou gardez seulement son lien' : `Le Journal ne sait pas lire un document ${host}. Gardez quand même son lien`} : il s'ouvrira d'un geste pour tout le groupe, et vous noterez vos pages.`));
+  showIf('gdocKeep', true);
+}
+function keepLink() {
+  if (!requireReady() || !state.group || !_unread) return;
+  const snap = snapshotState();
+  state.link = _unread;
+  document.getElementById('gdocUrl').value = '';
+  closeModal('docxModal');
+  saveNow();
+  render();
+  updateWordButton();
+  toast('Votre document s\'ouvrira d\'un geste, pour tout le groupe. Vos pages se notent dans le plan.', 'success', { undo: true, duration: 7000, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Lien retiré.') } });
+}
+function dropLink() {
+  if (!requireReady() || !state.group) return;
+  const snap = snapshotState();
+  state.link = '';
+  saveNow();
+  render();
+  renderLinkedList();
+  updateWordButton();
+  toast('Lien retiré, pour tout le groupe. Votre plan et vos pages restent tels quels.', '', { undo: true, action: { label: 'Annuler', fn: () => { restoreSnapshot(snap, 'Lien rétabli.'); renderLinkedList(); updateWordButton(); } } });
+}
+/** Un fichier de l'appareil, un texte collé : les autres ne pourraient pas les relire. Un groupe suit un document en ligne. */
+function onlyOnline(what = 'Ce fichier est sur votre appareil') {
+  toast(`${what} : le groupe ne pourrait pas le relire. Mettez-le en ligne, puis collez son lien.`, 'warn', { key: 'docx', duration: 9000, action: { label: 'Coller le lien', fn: openDocxModal } });
 }
 
 async function loadGoogleDoc(id, name) {
@@ -7853,7 +7944,7 @@ async function syncRemoteDocs({ manual, only, sigs, quiet, day }) {
   if (!manual && (isBusy() || navigator.onLine === false)) return null;
   _gsyncing = true;
   const here = stillHere();
-  const out = { applied: 0, upToDate: 0, failed: 0, review: null, error: '', bytes: 0 };
+  const out = { applied: 0, upToDate: 0, failed: 0, review: null, error: '', bytes: 0, read: false };
   let busy = null;
   let tried = 0;
   try {
@@ -7864,6 +7955,7 @@ async function syncRemoteDocs({ manual, only, sigs, quiet, day }) {
       // Un Google Doc est suivi en direct (liveTick) : c'est ce suivi qui décide quand le relire en entier
       if (!manual && f.gdoc && !given) continue;
       if (!manual && !given && now - (_linkChecked.get(key) || 0) < LINK_EVERY) continue;
+      if (!manual && state.group && Groupe.justRead(f, state.group.me, now)) continue;
       _linkChecked.set(key, now);
       tried++;
       try {
@@ -7890,7 +7982,7 @@ async function syncRemoteDocs({ manual, only, sigs, quiet, day }) {
         else {
           const r = await applyDocx(m, true);
           if (!here()) return null;
-          if (r === 'same') out.upToDate++;
+          if (r === 'same') { out.upToDate++; out.read = true; }        // le texte a bougé, pas les pages (ou elles étaient déjà notées)
           else if (r) out.applied++;
           else if (state.group) { out.failed++; out.error = 'group-save'; }
         }
@@ -7990,6 +8082,7 @@ function liveSeenSet(key, sig, at) {
 
 /** Pages écrites que le journal ne connaît pas encore (séance en cours, entre deux relectures complètes). */
 function livePending() {
+  if (state.group) return 0;                 // on ne sait pas qui écrit : la journée du groupe attend la relecture
   let p = 0;
   const at = Date.now();
   for (const [key, w] of _live) if (state.docFiles[key] && isLive(w, at)) p += pendingPages(w);
@@ -8017,6 +8110,7 @@ function liveFront(at) {
  * Renvoie true si quelque chose a changé (à enregistrer).
  */
 function liveCommitTime(w, stats) {
+  if (state.group) return false;             // ce temps n'est peut-être pas le mien
   const st = stats || sessionStats(w, Date.now());
   if (!st || !st.spans.length) return false;
   let changed = false;
@@ -8154,7 +8248,10 @@ async function liveTick(force = false) {
       if (w.sig === w.syncedSig) _syncState.at = at;       // vérifié à l'instant : « à jour à 9 h 35 »
       // Le document entier, quand il le faut : pages exactes, chapitre par chapitre, portées au journal
       const waiting = !!_pendingReview && _pendingReview.key === key && _pendingReview.sig === sig;   // l'aperçu qui attend est celui de ce texte
-      if (!needsSync(w, at, { visible }) || waiting || isBusy() || _gsyncing || _syncing || _autoSkip.get(key) === sig) continue;
+      // À plusieurs, une seule relecture suffit : chaque personne attend son tour, et laisse celle qui vient de lire continuer
+      const turn = state.group && w.session ? Groupe.turnOf(state.group) * 15000 : 0;
+      if (state.group && Groupe.justRead(cur, state.group.me, at)) continue;
+      if (!needsSync(w, at - turn, { visible }) || waiting || isBusy() || _gsyncing || _syncing || _autoSkip.get(key) === sig) continue;
       markTried(w, at);
       liveCommitTime(w);
       const g = await syncRemoteDocs({
@@ -8216,9 +8313,13 @@ function renderLive() {
   // Le geste pour s'y mettre : ouvrir le document
   const mine = mainDoc();
   link.classList.toggle('hidden', !mine);
-  if (mine && link.dataset.key !== mine[0]) {
-    link.href = `https://docs.google.com/document/d/${mine[1].gdoc}/edit`;
-    link.dataset.key = mine[0];
+  if (mine) {
+    link.href = mine.url;
+    link.dataset.key = mine.key;
+    link.title = (state.docFiles[mine.key] || {}).gdoc ? 'Ouvre votre Google Doc dans un nouvel onglet. Le Journal suit ce que vous écrivez, en direct.' : 'S\'ouvre dans un nouvel onglet';
+    const label = state.group ? 'Ouvrir notre document' : 'Ouvrir mon document';
+    const span = link.querySelector('span');
+    if (span.textContent !== label) span.textContent = label;
   }
   if (!box) return;
   const at = Date.now();
@@ -8244,9 +8345,10 @@ function renderLive() {
     const lead = bits.length ? bits[0] : '';
     const num = lead ? lead.replace(/^(\+?[\d\s\u00A0\u202F]+)/, '<b>$1</b>') : 'Retouches';
     const more = bits.slice(1);
-    if (mins >= 1) more.push(`${fmtDuration(mins)} d'écriture`);
+    if (state.group) more.push('on écrit dans votre document');
+    else if (mins >= 1) more.push(`${fmtDuration(mins)} d'écriture`);
     // Ce qu'il reste pour l'objectif du jour, en mots : c'est l'unité dans laquelle on écrit
-    const goal = dayGoal();
+    const goal = state.group ? 0 : dayGoal();
     const done = writtenOn(state, todayKey()) + livePending();
     const toGo = wordsToGoal(goal, done, front.w.wpp);
     // (objectif atteint : la carte le dit déjà juste au-dessus, on ne le répète pas)
@@ -8262,7 +8364,7 @@ function renderLive() {
   } else if (front) {
     const st = front.w.ended;
     html = `<p class="live-head"><span class="live-dot" aria-hidden="true"></span><b>Séance terminée</b><span class="live-doc">${name}</span></p>
-      <p class="live-more">${esc(typo(`${liveWords(st).join(', ')} en ${fmtDuration(Math.max(1, Math.round(st.seconds / 60)))}.`))}</p>${ask}`;
+      <p class="live-more">${esc(typo(state.group ? `${liveWords(st).join(', ')} de ${fmtClock(st.startedAt)} à ${fmtClock(st.endedAt)}.` : `${liveWords(st).join(', ')} en ${fmtDuration(Math.max(1, Math.round(st.seconds / 60)))}.`))}</p>${ask}`;
   }
   if (html !== _liveShown) {
     _liveShown = html;
@@ -8310,7 +8412,7 @@ function syncOutcome(a, g, manual) {
   if (manual && !review && !applied) {
     if (g && g.failed) toast(DOC_ERRORS[g.error] || 'Lecture impossible du document lié.', 'warn', { key: 'docx', duration: 10000 });
     else if (a && a.refused && !a.upToDate) toast('Autorisez la lecture du fichier : vos pages se mettront à jour.', 'warn');
-    else if (a || g) toast('Déjà à jour : votre document n\'a pas changé.', 'success', { key: 'docx' });
+    else if (a || g) toast(g && g.read ? 'Relu à l\'instant : pas de page de plus à compter.' : 'Déjà à jour : votre document n\'a pas changé.', 'success', { key: 'docx' });
   }
   // Ce que ce tour a donné, pour l'état affiché sous le bouton (un tour qui n'a rien tenté ne dit rien)
   if (a || g) {
@@ -9160,7 +9262,7 @@ function writerOn() { return state.writer.on === true; }
 /** Les pages viennent d'ailleurs qu'avant : le défi se fait de nouveau là où l'on écrit, pas là où l'on écrivait. */
 function sourceMoved() { state.daily.where = ''; }
 /** L'éditeur a déjà servi : le plan montre alors le chemin vers chaque texte. */
-function usesWriter() { return writerOn() || !!state.writer.store; }
+function usesWriter() { return writerOn() || (!state.group && !!state.writer.store); }
 /** Du plan au texte : ouvre l'éditeur sur ce chapitre, au passage d'une de ses sous-parties s'il y en a une. */
 function openText(chId, ssId = '') { if (!requireReady()) return; _writeAt = ssId; setView('write', chId || true); }
 let _writeAt = '';
@@ -9301,6 +9403,7 @@ function loadWriter() {
 /** direct : le texte en cours tout de suite, sans passer par la page « Mes textes ». */
 function openWriter(direct) {
   const root = document.getElementById('viewWrite');
+  if (state.group && !writerOn()) { renderTeamWrite(); return; }
   // Venu ici sans avoir dit ce qu'on écrit : la question se pose sur place, puis la page s'ouvre
   if (!state.workType && planBlank()) {
     root.innerHTML = `<div class="card ob-first"><div class="onboarding"><h2 class="ob-h">Qu'écrivez-vous&nbsp;?</h2><p class="ob-lead">Une question, et la page est à vous.</p>${workTiles()}</div></div>`;
@@ -9323,6 +9426,40 @@ function openWriter(direct) {
     setView('these');
     toast('L\'éditeur n\'a pas pu s\'ouvrir. Vérifiez votre connexion, puis réessayez.', 'warn');
   });
+}
+
+/**
+ * « Écrire », dans un groupe : on écrit dans le document commun, là où il est. S'il n'y en a pas encore, la question se pose ici ; si le
+ * Journal ne sait pas le lire, il s'ouvre quand même d'un geste.
+ */
+function renderTeamWrite() {
+  const root = document.getElementById('viewWrite');
+  const main = mainDoc();
+  const go = (d, cls) => `<a class="${cls}" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer" data-key="${esc(d.key)}" onclick="liveStart(this.dataset.key)">`;
+  const screen = (title, lead, rest) => `<div class="card ob-first team-write"><div class="onboarding"><h2 class="ob-h">${title}</h2><p class="ob-lead">${lead}</p>${rest}</div></div>`;
+  const change = '<button type="button" class="link-btn" onclick="openDocxModal()">Changer de document</button>';
+  const path = (ico, act, title, text) => `<button type="button" class="ob-path" onclick="${act}">${icon(ico)}<b>${title}</b><span>${text}</span></button>`;
+  let html;
+  if (main && main.read) {
+    const read = state.docFiles[main.key];
+    const when = !read.t ? '' : dayKey(new Date(read.t)) === todayKey() ? `Relu à ${fmtClock(read.t)}. ` : `Relu ${relDay(read.at).toLowerCase()}. `;
+    // Un document par personne : le mien en grand, les autres dessous
+    const rest = teamDocs().filter(([k]) => k !== main.key).map(([key, f]) => {
+      const at = f.scope && Plan.find(state.chapters, f.scope);
+      return `<div class="lk-item"><span class="lk-ico">${icon('link')}</span><span class="lk-main"><span class="lk-name">${esc(trunc(f.name, 44))}</span>${at ? `<span class="lk-meta">${esc(trunc((at.ss || at.ch).title, 60))}</span>` : ''}</span>
+        <span class="lk-acts">${go({ key, url: docPage(f) }, 'lk-btn strong')}Ouvrir</a></span></div>`;
+    });
+    html = screen(rest.length ? 'Votre groupe écrit dans plusieurs documents' : 'Votre groupe écrit dans un document commun', `« ${esc(trunc(main.name, 60))} » : ${rest.length ? 'ses pages se comptent toutes seules dans votre plan' : 'les pages de chaque partie s\'y comptent toutes seules'}.`,
+      `<p class="tw-go">${go(main, 'btn btn-primary btn-lg')}${icon('external')}Ouvrir ${rest.length ? 'ce' : 'notre'} document</a></p>${rest.length ? `<div class="tw-list">${rest.join('')}</div>` : ''}<p class="form-hint">${when}${change}</p>`);
+  } else if (main) {
+    html = screen('Votre groupe écrit dans un document commun', `Il s'ouvre dans ${esc(main.name)}. Le Journal ne sait pas le lire : après avoir écrit, notez vos pages.`,
+      `<p class="tw-go">${go(main, 'btn btn-primary btn-lg')}${icon('external')}Ouvrir notre document</a><button type="button" class="btn btn-neutral btn-lg" onclick="openLogModal()">Noter mes pages</button></p><p class="form-hint">${change}</p>`);
+  } else {
+    html = screen('Où écrivez-vous ensemble&nbsp;?', 'Continuez d\'écrire où vous en avez l\'habitude : le Journal suit.',
+      `<div class="ob-paths">${path('link', 'openDocxModal()', 'Dans un document commun', 'Collez son lien. Avec Google Docs ou Dropbox, les pages de chaque partie se comptent toutes seules.')}${path('pencil', 'setView(\'these\')', 'Chaque personne de son côté', 'Vos pages se notent d\'un geste, dans le plan.')}</div>`);
+  }
+  html = typo(html);
+  if (root._team !== html || !root.firstChild) { root.innerHTML = html; root._team = html; }
 }
 
 /** Le compte change ou se ferme : l'éditeur de la personne précédente disparaît avec ses réglages. */
@@ -9587,7 +9724,7 @@ const promo = createPromo({
     exit: () => defis.exit(),
     // Où l'on écrit : dans l'éditeur, ou dans le document suivi
     text() {
-      if (state.chrono && state.chrono.where !== 'ici') { const d = trackedDoc(); return d && { label: 'Ouvrir mon document', icon: 'external', go: d.go }; }
+      if (state.chrono && state.chrono.where !== 'ici') { const d = trackedDoc(); return d && { label: state.group ? 'Ouvrir notre document' : 'Ouvrir mon document', icon: 'external', go: d.go }; }
       const open = _view === 'write' && document.body.classList.contains('wr-open');
       return { label: open ? 'Revenir à mon texte' : 'Ouvrir mon texte', icon: 'pencil', go: () => { if (!open) setView('write', true); } };
     },
@@ -10101,7 +10238,7 @@ Object.assign(window, {
   // Synchro Word
   wordAction, openDocxModal, pickWordFile, handleDocxFile, unlinkFile,
   docxToggle, docxMap, docxSetScope, docxSetKeep, docxSetLevel, docxSetMode, docxSetNewTitle, docxSetPages, docxResetPages, docxSetTotal,
-  handleDocPaste, reviewDocPlan, linkDocument, syncDoc, forgetDoc, handleDocxFiles, undoLastSync,
+  handleDocPaste, reviewDocPlan, linkDocument, keepLink, dropLink, syncDoc, forgetDoc, handleDocxFiles, undoLastSync,
   docxCountChanged, applyDocxImport, docxBack,
   // Titre
   updateDocumentTitle,
