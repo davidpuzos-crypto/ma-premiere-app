@@ -113,6 +113,26 @@ step('deux personnes en même temps : les pages s\'ajoutent, le titre reste');
   L.stop(); H.stop();
   step('le même document relu par deux téléphones ne compte qu\'une fois');
 }
+{
+  // Un groupe encore sans plan. Relu au serveur, on voit celui qui est entré, et lui seul
+  const g = await C.lea.create(G.cleanShared({ documentTitle: 'Sans plan', workType: 'rapport', m: shared.m, p: {} }), pl);
+  await C.hugo.join(g.code, { place: ph });
+  const plan = (id, title) => [{ path: ['p', id], op: 'set', v: { title, targetPages: 4, o: 1 } }];
+  const [first, second] = await Promise.all([C.lea.pose(g.id, plan('un', 'Un')), C.hugo.pose(g.id, plan('deux', 'Deux'))]);
+  assert.equal(first, !second);
+  const read = [...plan('trois', 'Trois'), { path: ['docFiles', 'doc1'], op: 'set', v: { name: 'Le document', at: '2026-12-28T10:00:00.000Z', by: ph } }];
+  assert.equal(await C.hugo.count(g.id, 'doc1', null, read, true), 'plan', 'une lecture qui aurait donné son plan au groupe');
+  const { raw, wait } = await C.hugo.sure(g.id);
+  assert.deepEqual([Object.keys(raw.p), raw.docFiles || {}, wait], [[first ? 'un' : 'deux'], {}, false]);
+  // Un envoi d'ici attend sa réponse : le document lu le contient déjà
+  const sent = C.lea.send(g.id, [{ path: ['documentTitle'], op: 'set', v: 'Avec un plan' }]);
+  const mid = await C.lea.sure(g.id);
+  assert.equal(mid.raw.documentTitle, 'Avec un plan');
+  await sent;
+  assert.deepEqual([(await C.hugo.sure(g.id)).raw.documentTitle, await why(C.prof.sure(g.id))], ['Avec un plan', 'denied']);
+  assert.deepEqual([await C.hugo.leave(g.id, ph), await C.lea.leave(g.id, pl), await C.lea.sure(g.id)], ['left', 'erased', null]);
+  step('deux premiers plans au même moment : un seul entre ; le groupe se relit au serveur');
+}
 
 console.log('\nL\'invitation, les places');
 const next = await C.tom.renew(made.id, tom.place);
