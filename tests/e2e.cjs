@@ -9183,7 +9183,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual(await rdLoaded(page), [], 'rien de chargé tant qu\'on ne relit pas');
     await rdOpen(page);
     assert.equal((await rdSays(page))[0], 'Relire ce texte');
-    assert.deepEqual(await page.$$eval('#wrRd .wr-menu button', els => els.map(e => e.innerText.replace(/[\n\u00A0]+/g, ' '))), ['Le style Formules toutes faites, passages qui pourraient être de n\'importe qui.', 'Plagiat Ce qui est déjà publié, un document à comparer, les citations sans source, les phrases écrites deux fois.']);
+    assert.deepEqual(await page.$$eval('#wrRd .wr-menu button', els => els.map(e => e.innerText.replace(/[\n\u00A0]+/g, ' '))), ['Le style Formules toutes faites, passages qui pourraient être de n\'importe qui.', 'Détecteur d\'IA Les passages qui ressemblent à un texte d\'IA. Rien ne quitte votre appareil.', 'Plagiat Ce qui est déjà publié, un document à comparer, les citations sans source, les phrases écrites deux fois.']);
     assert.deepEqual([await plain(page, '#wrRd .wr-check'), await page.isChecked('#wrRdOn')], ['Signaler pendant que j\'écris (le style seulement)', false]);
     assert.equal(await page.isVisible('#wrRd [data-rd="forget"]'), false, 'rien n\'a encore été écarté');
     await still(page, 'relecture-1-ouvre.png');
