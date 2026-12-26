@@ -368,7 +368,7 @@ En vrai, dans six textes de dix à cent pages (72 000 mots), HAL a rendu 54 des 
 
 **Ce qu'il ne voit pas** : les livres récents, les sites web, la presse, les articles payants, les travaux jamais publiés, les traductions, et un passage récrit de bout en bout. L'écran le dit.
 
-**Essayés, et laissés de côté** : theses.fr, Crossref et DOAJ (des notices, pas de texte) ; CORE et infini-gram (refusent un navigateur) ; Google Livres et Semantic Scholar (une clé) ; Gallica, BASE, Érudit et Persée (refusent) ; OpenEdition (pas de recherche ouverte) ; ISTEX (presque rien de plus que HAL) ; Europe PMC (peu de français) ; Internet Archive (lent, non documenté).
+**Essayés, et laissés de côté** : theses.fr, Crossref, DOAJ et Zenodo (des notices, pas de texte) ; CORE, arXiv et infini-gram (refusent un navigateur) ; Google Livres et Semantic Scholar (une clé) ; Gallica, BASE, Érudit et Persée (refusent) ; OpenEdition (pas de recherche ouverte) ; ISTEX (presque rien de plus que HAL) ; Europe PMC (peu de français) ; Internet Archive (lent, non documenté).
 
 ## Les écrits de groupe
 
