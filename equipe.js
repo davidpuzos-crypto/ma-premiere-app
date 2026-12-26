@@ -11,6 +11,7 @@
      act(quoi, bouton) un bouton data-eq a été touché ; 'go' : le formulaire est validé
      typed(champ)      un champ a changé
      back()            l'écran d'avant, pour « Retour »
+     closed()          la fenêtre vient de se fermer sur cet écran
 ============================================================ */
 import * as G from './groupes.js';
 import { diffDays, isDayKey, frDate } from './core.js';
@@ -103,7 +104,7 @@ export function createEquipe(ctx) {
     if (field) { const f = $(field); f.setAttribute('aria-invalid', 'true'); f.focus(); }
     el.scrollIntoView({ block: 'nearest' });
   };
-  box.addEventListener('modal-close', () => { page = null; $('eqBody').innerHTML = ''; });
+  box.addEventListener('modal-close', () => { const was = page; page = null; $('eqBody').innerHTML = ''; if (was && was.closed) was.closed(); });
   box.addEventListener('click', e => {
     const b = e.target.closest('[data-eq]');
     if (!b || !page || b.disabled) return;
@@ -1039,31 +1040,45 @@ export function createEquipe(ctx) {
   /** On ne lit plus un groupe. flat : la dernière copie qu'on en ait, ou null. */
   function lost(id, why, flat) {
     if (why === 'left') { if (leaving !== id) toast('Vous avez quitté ce groupe sur un autre appareil.', ''); return; }
-    if (why === 'denied' || why === 'offline' || !flat) {
-      if (id === ctx.current()) toast('Le groupe ne répond pas pour le moment. Voici votre dernière copie.', 'warn', { duration: 9000, action: { label: 'Réessayer', fn: () => partage.start() } });
-      return;
-    }
     if (leaving === id) return;
+    if (why === 'denied' || why === 'offline') { toast('Votre groupe ne répond pas pour le moment.', 'warn', { key: 'eq', duration: 9000, action: { label: 'Réessayer', fn: () => ask(id) } }); return; }
+    const free = 'Pour y revenir, rouvrez le lien du groupe.';
+    if (!flat) { partage.end(id, why); toast(why === 'removed' ? `Votre place dans un groupe a été libérée. ${free}` : TROUBLE.gone, 'warn', { duration: 9000 }); return; }
     const s = ctx.read(flat);
+    let kept = false;
+    /** La copie va dans mes projets. Le compte est plein : le message reste là, le temps de faire de la place. */
+    const keep = () => {
+      kept = true;
+      const at = ctx.store(G.soloOf(s));
+      if (at) partage.end(id, why);
+      toast(at ? 'La copie est dans vos projets.' : 'Votre compte est plein. Supprimez un projet terminé (après l\'avoir exporté), puis gardez la copie.', at ? 'success' : 'warn',
+        at ? { key: 'copie', duration: 9000, action: { label: 'L\'ouvrir', fn: () => ctx.open(at) } } : { key: 'copie', hold: true, duration: 600000, action: { label: 'La garder', fn: keep } });
+    };
     show({
       html: () => ({
         title: why === 'removed' ? 'Votre place a été libérée' : `${quoted(s)} n'existe plus`,
-        html: `<p>${why === 'removed' ? `Vous n'êtes plus dans ${quoted(s)}. Pour y revenir, rouvrez le lien du groupe.` : 'Le dernier compte de ce groupe est parti, et son plan s\'est effacé avec lui.'} Cet appareil en a gardé une copie.</p>
+        html: `<p>${why === 'removed' ? `Vous n'êtes plus dans ${quoted(s)}. ${free}` : 'Le dernier compte de ce groupe est parti, et son plan s\'est effacé avec lui.'} Votre dernière copie est encore là.</p>
           <div class="modal-actions"><button type="button" class="btn btn-neutral" data-eq="close">Ne pas la garder</button>
             <button type="button" class="btn btn-primary" data-eq="keep">La garder dans mes projets</button></div>`,
       }),
-      act(what) {
-        if (what !== 'keep') return;
-        const at = ctx.store(G.soloOf(s));
-        close();
-        if (at) toast('La copie est dans vos projets.', 'success', { action: { label: 'L\'ouvrir', fn: () => ctx.open(at) }, duration: 9000 });
+      act(what) { if (what === 'keep') { keep(); close(); } },
+      // Refermée d'un geste à côté, ce n'est pas encore un choix
+      closed() {
+        if (kept) return;
+        partage.end(id, why);
+        toast('La copie n\'est pas gardée.', '', { key: 'copie', duration: 9000, action: { label: 'La garder', fn: keep } });
       },
     });
+  }
+  /** Un groupe dont cet appareil n'a aucune copie : on le redemande et, s'il vient, on propose de l'ouvrir. */
+  async function ask(id) {
+    partage.retry(id);
+    if (await partage.settled(id, 9000, true)) toast('Votre groupe répond de nouveau.', 'success', { key: 'eq', duration: 9000, action: { label: 'L\'ouvrir', fn: () => ctx.open(id) } });
   }
 
   /** La base n'a pas voulu d'un changement. */
   function refused(why) {
-    if (why === 'newer') toast('Ce groupe utilise une version plus récente du Journal. Rechargez la page pour continuer.', 'warn', { hold: true, key: 'eq', action: { label: 'Recharger', fn: () => location.reload() } });
+    if (why === 'newer') toast('Ce groupe utilise une version plus récente du Journal. Rechargez la page : ce que vous venez de noter partira juste après.', 'warn', { hold: true, key: 'eq', action: { label: 'Recharger', fn: () => location.reload() } });
     else if (why === 'gone') return;                            // partage.js l'apprend aussi, et le dit (lost)
     else toast('Votre dernier changement n\'a pas pu entrer dans le groupe. Vérifiez vos pages, et notez-les à nouveau s\'il en manque.', 'warn', { key: 'eq', duration: 10000 });
   }

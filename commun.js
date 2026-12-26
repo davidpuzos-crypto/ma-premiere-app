@@ -143,10 +143,14 @@ export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WA
   /** Le même, champ par champ (changes, dans groupes.js) : mes deux appareils n'écrasent pas leurs journées. */
   const sendOwn = (id, ops) => F.updateDoc(keyRef(id), ...args(ops)).catch(e => { throw trouble(reason(e), e); });
 
-  /** Le groupe, au fil de l'eau : data(raw, { cache, wait }), wait : un envoi d'ici attend sa réponse ; lost('gone' | 'removed' | 'denied' | 'offline') quand on ne le lit plus. */
+  /**
+   * Le groupe, au fil de l'eau : data(raw, { cache, wait }), cache : la copie de l'appareil, et non la réponse de la base ; wait : un envoi d'ici
+   * attend sa réponse. lost('gone' | 'removed' | 'denied' | 'offline') quand on ne le lit plus. La base prévient aussi quand rien n'a changé
+   * (includeMetadataChanges) : c'est ainsi que l'on sait qu'elle a répondu.
+   */
   function watch(id, place, { data, lost }) {
     let off = false;
-    const stop = F.onSnapshot(groupRef(id), snap => {
+    const stop = F.onSnapshot(groupRef(id), { includeMetadataChanges: true }, snap => {
       if (snap.exists()) data(snap.data(), { cache: snap.metadata.fromCache, wait: snap.metadata.hasPendingWrites });
       else if (!snap.metadata.fromCache) lost('gone');
     }, async e => {

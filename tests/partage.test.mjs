@@ -21,7 +21,7 @@ function world(raw, seats, seed = 1) {
     const at = (r, path) => path.reduce((x, k) => (x || {})[k], r) || 0;
     const seen = () => c.up.filter(j => !j.tx).reduce((r, j) => G.applied(r, j.ops.map((o, i) => (o.op === 'inc' ? { ...o, op: 'set', v: j.from[i] + o.v } : o))), c.view);
     const show = () => { if (c.cb && c.view) c.cb.data(copy(seen()), { cache: !c.online, wait: c.up.some(j => !j.tx) }); };
-    c.recv = () => { if (!c.online || !c.down.length) return; const m = c.down.shift(); c.view = m.raw; if (m.ack) c.up.shift(); show(); if (m.done) m.done(m.out); };
+    c.recv = () => { if (!c.online || c.shut || !c.down.length) return; const m = c.down.shift(); c.view = m.raw; if (m.ack) c.up.shift(); show(); if (m.done) m.done(m.out); };
     c.serve = () => {
       if (!c.online) return;
       const j = c.up.find(y => !y.sent);
@@ -37,8 +37,13 @@ function world(raw, seats, seed = 1) {
     c.commun = {
       probe: async () => true,
       watchMine: cb => { c.mine = cb; cb([{ id: GID, own: copy(c.own) }], { cache: false }); return () => {}; },
-      watch: (id, place, cb) => { c.cb = cb; c.view = copy(w.raw); show(); return () => { c.cb = null; }; },
-      send: (id, ops) => { const now = seen(); c.up.push({ ops: copy(ops), from: ops.map(o => (o.op === 'inc' ? at(now, o.path) : 0)) }); Promise.resolve().then(show); return Promise.resolve(); },
+      // shut : la base refuse tout ; il reste la copie de l'appareil
+      watch: (id, place, cb) => {
+        c.cb = cb;
+        if (c.shut) { if (c.view) cb.data(copy(c.view), { cache: true, wait: false }); cb.lost(c.shut); return () => {}; }
+        c.view = copy(w.raw); show(); return () => { c.cb = null; };
+      },
+      send: (id, ops) => { if (c.shut) return Promise.reject(Object.assign(new Error('commun/denied'), { why: 'denied' })); const now = seen(); c.up.push({ ops: copy(ops), from: ops.map(o => (o.op === 'inc' ? at(now, o.path) : 0)) }); Promise.resolve().then(show); return Promise.resolve(); },
       sendOwn: async (id, ops) => { c.own = G.applied(c.own, copy(ops)); },
       keepOwn: async (id, o) => { c.own = { ...c.own, ...copy(o) }; },
       count: (id, key, was, ops) => new Promise(done => { c.up.push({ tx: true, key, was: copy(was), ops: copy(ops), done }); }),
@@ -65,7 +70,7 @@ function app(w, u, keep = null, c = w.client(u)) {
       if (a.away) return;
       a.state = first ? whole() : a.p.live(id, a.state, flat(), own);
     },
-    lost: (id, why) => { a.lost = why; }, refused: (id, why) => { a.said.push(why); },
+    lost: (id, why, flat) => { a.lost = why; a.copy = flat; }, refused: (id, why) => { a.said.push(why); }, hushed() {},
     ...(keep ? { get: k => keep.get(k) || null, set: (k, v) => { keep.set(k, v); } } : {}),
   } });
   a.save = () => { a.p.touched(GID); a.p.save(GID); };
@@ -201,6 +206,62 @@ for (const [times, left, said] of [[1, 1, []], [2, 0, ['denied']]]) {
   console.error = error;
   await calm(w);
   assert.deepEqual([total(L), total(H), noted(L), H.said], [left, left, left, said]);
+}
+
+// Le groupe ne répond pas, ou il est plus récent que ce site : ce qu'on note reste à l'écran et sur l'appareil, et part à sa première réponse, une fois
+{
+  const w = world(raw0(), seats, 21);
+  const keep = new Map();
+  const c = w.client('lea'), H = app(w, 'hugo');
+  let L = app(w, 'lea', keep, c);
+  await calm(w);
+  const tick = ms => { for (const t of L.timers.splice(0).filter(x => x.ms <= ms)) t.fn(); };
+  c.shut = 'denied';
+  c.cb.lost('denied'); assert.equal(L.p.hushed(GID), null, 'un refus passager ne se dit pas');
+  tick(1500); assert.equal(L.p.hushed(GID), null);
+  tick(4500);
+  assert.ok(L.p.hushed(GID).at > 0 && !L.p.hushed(GID).again, 'la copie est datée');
+  L.add('b', 2); L.save(); L.add('b', 1); L.save();
+  await null; await null; await null;
+  assert.deepEqual([total(L), total(H), L.said], [3, 0, []]);
+  L.p.stop();
+  L = app(w, 'lea', keep, c);                               // la page se recharge, le groupe ne répond toujours pas
+  assert.deepEqual([total(L), noted(L)], [3, 3], 'les pages notées sont encore à l\'écran');
+  H.add('b', 1); H.save();
+  await calm(w);
+  c.shut = '';
+  L.p.retry(GID);
+  await calm(w); await calm(w);
+  assert.equal(L.p.hushed(GID), null);
+  for (const a of [L, H]) assert.deepEqual([total(a), noted(a)], [4, 4], a.c.u);
+  L.p.retry(GID); await calm(w);
+  assert.deepEqual([total(H), tenth(w.raw.p.b.writtenPages)], [4, 4], 'une seule fois');
+
+  // Dix secondes sans réponse : on le dit aussi ; elle arrive, on n'en parle plus
+  c.online = false; L.p.retry(GID); L.timers.splice(0).filter(x => x.ms === 10000).forEach(t => t.fn());
+  assert.ok(L.p.hushed(GID));
+  c.online = true; L.p.retry(GID); assert.equal(L.p.hushed(GID), null);
+
+  w.raw.v = 2; H.c.cb.data(copy(w.raw), { cache: false }); c.cb.data(copy(w.raw), { cache: false });
+  L.add('b', 1); L.save(); L.add('c', 1); L.save();
+  await calm(w);
+  assert.deepEqual([total(L), tenth(w.raw.p.b.writtenPages), L.said, L.p.newer(GID)], [6, 4, ['newer', 'newer'], true]);
+  L.p.stop(); L = app(w, 'lea', keep, c);
+  assert.deepEqual([total(L), tenth(w.raw.p.b.writtenPages)], [6, 4]);
+  w.raw.v = 1;                                              // le site est à jour
+  L.p.stop(); L = app(w, 'lea', keep, c);
+  await calm(w); await calm(w);
+  for (const a of [L, H]) assert.deepEqual([total(a), noted(a)], [6, 6], a.c.u);
+
+  // Le groupe s'efface : la copie est mise à l'abri, et rien n'est clos avant la réponse de la personne
+  c.cb.lost('gone');
+  assert.deepEqual([L.lost, L.p.has(GID), L.copy.documentTitle, c.own.copy.s.p.b.writtenPages, c.own.off], ['gone', false, 'Enquête', 5, undefined]);
+  c.mine([{ id: GID, own: copy(c.own) }], { cache: false });
+  assert.equal(L.p.knows(GID), false, 'mes notes y changent : on ne le rouvre pas');
+  L.p.end(GID, 'gone');
+  assert.deepEqual([c.own.off, [...keep.values()].filter(Boolean)], ['gone', []]);
+  c.mine([{ id: GID, own: { p: lea, at: '2' } }], { cache: false });
+  assert.equal(L.p.has(GID), true, 'revenir par le lien le rouvre');
 }
 
 // Un envoi dont la réponse s'est perdue repart, et la base ajoute deux fois : ces pages-là s'en vont, celles des autres restent

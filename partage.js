@@ -18,6 +18,7 @@ import { VERSION, cleanShared, teamFrom, toShared, fromShared, changes, applied,
 /** Ce qui, dans un projet de groupe, n'est qu'à la personne : rangé dans son document privé. */
 const OWN = ['dailyGoal', 'meetWeeks', 'rework', 'cuts', 'journal', 'syncLog', 'report', 'milestones'];
 const TABLES = ['rework', 'cuts', 'journal', 'shut'];       // une ligne par jour : deux appareils de la même personne n'écrasent pas leurs journées
+const SILENT = 10000;                                       // sans réponse d'ici là, le groupe ne répond pas
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const plain = v => JSON.parse(JSON.stringify(v === undefined ? null : v));
 
@@ -47,8 +48,9 @@ function ownChanges(was, now) {
 /**
  * ctx : open(id) l'état à l'écran si ce groupe est ouvert, sinon null ; busy() une saisie est en cours ; today() ;
  *       changed(id, first, own) à redessiner (first : première lecture ; own : mon document privé, s'il a changé ailleurs) ;
- *       list() les écrits de groupe sont ouverts ; lost(id, why, flat) on ne lit plus ce groupe : flat, la dernière copie, ou null ;
- *       refused(id, why) la base n'a pas voulu d'un changement ; get(clé), set(clé, texte) ce que garde l'appareil.
+ *       list() les écrits de groupe sont ouverts ; hushed(id) le groupe se tait, ou répond de nouveau (partage.hushed) ;
+ *       lost(id, why, flat) on ne lit plus ce groupe : flat, la dernière copie, ou null ('gone', 'removed' : à la personne de dire si elle
+ *       la garde, puis partage.end) ; refused(id, why) la base n'a pas voulu d'un changement ; get(clé), set(clé, texte) ce que garde l'appareil.
  */
 export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, ms) }) {
   const all = new Map();
@@ -57,6 +59,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
   let ready = null;                    // true, false (règles pas posées), null : on ne sait pas encore
   let marks = [];
   let waiting = [];
+  const over = new Map();              // les groupes qui n'existent plus pour moi, et depuis quand j'y étais : on ne les rouvre pas
 
   /** Ce que l'écran a de commun, en copie : l'application modifie son état sur place, ce qu'on garde ici ne doit pas bouger avec lui. */
   const sharedOf = (s, st) => plain(toShared(st, s.me, s.last, ctx.today()));
@@ -73,6 +76,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
       stopMine = commun.watchMine((list, meta) => {
         const here = new Set(list.map(x => x.id));
         for (const { id, own } of list) {
+          if (over.has(id) && over.get(id) === own.at) continue;       // revenir par le lien, c'est y entrer de nouveau : la date change
           const s = all.get(id);
           if (!s || s.me !== own.p) { if (s) s.stop(); listen(id, own); } else mineCame(s, own);
         }
@@ -87,34 +91,89 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     stopMine = null;
     for (const s of all.values()) s.stop();
     all.clear();
+    over.clear();
     marks = [];
     listed = false;
     settle(true);
   }
   function listen(id, own) {
-    const s = { id, me: own.p, own, team: null, base: null, last: null, held: null, news: [], inv: '', stop: () => {}, why: '' };
+    const s = { id, me: own.p, own, team: null, base: null, last: null, held: null, news: [], inv: '', stop: () => {}, why: '', mute: '', heard: false, turn: 0 };
     all.set(id, s);
-    const again = n => {
-      s.stop = commun.watch(id, s.me, {
-        data: (raw, meta) => { s.why = ''; s.cache = meta.cache; n = 0; took(s, meta.wait ? raw : once(s, raw)); },
-        lost: why => {
-          s.why = why;
-          if (why === 'denied' && n < 4) { later(() => { if (all.get(id) === s) again(n + 1); }, 1500 * 3 ** n); if (n !== 2) return; }       // un refus passager ne se dit pas
-          const flat = s.last ? raw(id, {}) : null;
-          if (why === 'gone' || why === 'removed') { all.delete(id); if (ctx.set) ctx.set(logKey(id), ''); commun.keepOwn(id, { off: why }).catch(() => {}); }      // on ne le redira pas à chaque ouverture
-          settle();
-          ctx.lost(id, why, flat);
-        },
-      });
-    };
-    again(0);
+    hear(s);
+  }
+  /**
+   * Demande le groupe à la base, et le suit. Ce que l'écran montre déjà reste là (la copie que garde l'appareil, le plus souvent). Sans réponse
+   * au bout de dix secondes, ou refusé plusieurs fois de suite, on le dit (hush). n : combien de fois la base vient de refuser.
+   */
+  function hear(s, n = 0) {
+    s.stop();
+    const turn = ++s.turn;
+    const still = () => all.get(s.id) === s && s.turn === turn;
+    later(() => { if (still() && !s.heard) hush(s, 'offline'); }, SILENT);
+    s.stop = commun.watch(s.id, s.me, {
+      data: (raw, meta) => {
+        s.cache = meta.cache;
+        if (!meta.cache) { n = 0; s.why = ''; spoke(s); }
+        took(s, late(s, meta.wait ? raw : once(s, raw), meta.cache));
+      },
+      lost: why => {
+        s.why = why;
+        if (why === 'gone' || why === 'removed') { ended(s, why); return; }
+        s.heard = false;
+        if (why === 'denied' && n < 4) later(() => { if (still()) hear(s, n + 1); }, 1500 * 3 ** n);
+        if (why !== 'denied' || n >= 2) hush(s, why);           // un refus passager ne se dit pas
+      },
+    });
+  }
+  const heardKey = id => `jdb_groupe_lu_${id}`;
+  /** Le groupe répond. L'appareil note quand : c'est la date de la copie qu'il montrera le jour où il ne répondra pas. */
+  function spoke(s) {
+    s.heard = true;
+    if (ctx.set) ctx.set(heardKey(s.id), String(Date.now()));
+    if (s.mute) { s.mute = ''; ctx.hushed(s.id); }
+  }
+  /** Il ne répond pas. L'écran garde sa copie et le dit ; sans copie, il n'y a rien à montrer. Dit une fois, puis à chaque « Réessayer ». */
+  function hush(s, why) {
+    const told = s.mute && s.mute !== 'again';
+    s.mute = why;
+    if (told) return;
+    if (s.last) ctx.hushed(s.id); else ctx.lost(s.id, why, null);
+  }
+  /** « Réessayer » : on redemande, sans rien lâcher de ce qui est à l'écran. */
+  function retry(id) {
+    const s = all.get(id);
+    if (!s) return;
+    s.heard = false;
+    if (s.mute) { s.mute = 'again'; if (s.last) ctx.hushed(id); }
+    hear(s);
+  }
+  /** Ce que l'appareil gardait de ce groupe. */
+  const forget = id => { if (ctx.set) for (const k of [logKey(id), heardKey(id), asideKey(id)]) ctx.set(k, ''); };
+  /**
+   * Le groupe s'est effacé, ou ma place a été libérée. La dernière copie est mise à l'abri dans mon compte, et rien n'est clos tant que la
+   * personne n'a pas dit si elle la garde (end) : page fermée avant, la question reviendra. Jamais ouvert sur cet appareil, il en reste la
+   * copie de ma dernière visite.
+   */
+  function ended(s, why) {
+    const c = isObj(s.own.copy) ? s.own.copy : null;
+    if (s.last) commun.sendOwn(s.id, [{ path: ['copy'], op: 'set', v: { d: ctx.today(), s: plain(s.last), k: { ...s.team.here } } }]).catch(() => {});
+    else if (c) { s.last = cleanShared(c.s); s.team = teamFrom({ k: c.k }, s.id); }
+    const flat = s.last ? raw(s.id, {}) : null;
+    all.delete(s.id);
+    over.set(s.id, s.own.at);
+    settle();
+    ctx.lost(s.id, why, flat);
+  }
+  function end(id, why) {
+    forget(id);
+    commun.sendOwn(id, [{ path: ['off'], op: 'set', v: why }]).catch(() => {});
   }
   function drop(id) {
     const s = all.get(id);
     if (!s) return;
     s.stop();
     all.delete(id);
-    if (ctx.set) ctx.set(logKey(id), '');
+    forget(id);
     ctx.lost(id, 'left', null);
   }
 
@@ -197,8 +256,12 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
       s.own = { ...s.own, ...own };
       commun.sendOwn(id, mineOps).catch(e => { if (e.why !== 'offline') console.error('Groupe, partie privée :', e); });
     }
-    if (s.team.v > VERSION) { ctx.refused(id, 'newer'); return false; }
     s.last = sharedOf(s, st);
+    if (newer(s)) {
+      const ops = marked(id, changes(s.base, s.last));
+      if (ops.length) { s.base = applied(s.base, ops); aside(id, ops); ctx.refused(id, 'newer'); }
+      return false;
+    }
     if (s.counting) { s.again = true; return true; }
     return sendOut(s) || mineOps.length > 0;
   }
@@ -246,8 +309,26 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     commun.send(s.id, ops).catch(e => failed(s, ops, e));
     return applied(raw, ops);
   }
+  /*
+   * Ce qui ne peut pas entrer pour l'instant (le groupe refuse aussi d'être lu, ou il a une forme que ce site ne connaît pas encore) ne se
+   * perd pas : l'appareil le garde, l'écran le montre, et cela part à la première réponse du groupe.
+   */
+  const asideKey = id => `jdb_groupe_attente_${id}`;
+  const asideOf = id => { try { const l = JSON.parse((ctx.get && ctx.get(asideKey(id))) || '[]'); return Array.isArray(l) ? l.filter(Array.isArray) : []; } catch { return []; } };
+  const aside = (id, ops) => { if (ctx.set) ctx.set(asideKey(id), JSON.stringify([...asideOf(id), ops])); };
+  const newer = s => !!s.team && s.team.v > VERSION;
+  function late(s, raw, cache) {
+    const list = asideOf(s.id);
+    if (!list.length) return raw;
+    if (!cache && !(teamFrom(raw, s.id).v > VERSION)) {
+      ctx.set(asideKey(s.id), '');
+      for (const ops of list) commun.send(s.id, ops).catch(e => failed(s, ops, e));
+    }
+    return applied(raw, list.flat());
+  }
   /** La base n'a pas voulu d'un changement. Un refus passager ne doit rien faire perdre : on le renvoie une fois, un peu plus tard ; ensuite, on le dit. */
   function failed(s, ops, e, again = true) {
+    if (e.why === 'denied' && s.why === 'denied' && all.get(s.id) === s) { aside(s.id, ops); return; }
     if (e.why === 'denied' && again) {
       later(() => { if (all.get(s.id) === s) commun.send(s.id, ops).catch(x => failed(s, ops, x, false)); }, 2500);
       return;
@@ -277,8 +358,8 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     for (const x of marks) if (!x.after && x.group === id) x.after = mine;      // « Annuler » ne défera que cette lecture, pas ce qui se note ensuite
     s.last = mine;                     // on peut changer de projet et revenir avant la réponse : l'écran repartira d'ici
     s.counting = true;                 // ce qui arrive ou part pendant ce temps attend : on ne sait pas encore si cette lecture en fait partie
-    let out = 'error';
-    try { out = await commun.count(id, key, was, ops); } catch (e) { out = e.why || 'error'; }
+    let out = 'newer';
+    if (!newer(s)) try { out = await commun.count(id, key, was, ops); } catch (e) { out = e.why || 'error'; }
     if (all.get(id) !== s) return out;
     s.counting = false;
     if (out === 'ok') s.base = applied(s.base, ops);
@@ -362,11 +443,14 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
   const asState = s => { const x = shown(s, { chapters: [], writer: {} }); return { ...x, journal: {}, writingDays: [1, 2, 3, 4, 5], pauses: [] }; };
 
   return {
-    start, stop, flush, has, ids, team, knows: id => all.has(id), awaited: () => all.size > 0, raw, live, save, push, seen, count, mark, touched, undo, settled, arrival,
+    start, stop, retry, end, flush, has, ids, team, knows: id => all.has(id), awaited: () => all.size > 0, raw, live, save, push, seen, count, mark, touched, undo, settled, arrival,
     ready: () => ready, listed: () => listed,
     probe: () => commun.probe().then(ok => { if (ok !== null) ready = ok; return ok; }),
     me: id => (all.has(id) ? all.get(id).me : ''),
-    why: id => (all.has(id) ? all.get(id).why : ''),
+    /** Ce groupe a une forme que ce site ne connaît pas encore : il se lit, il ne s'écrit pas. */
+    newer: id => all.has(id) && newer(all.get(id)),
+    /** Le groupe ne répond pas : { at, again }. at : quand il a répondu pour la dernière fois à cet appareil (0 : on ne sait pas) ; again : on vient de redemander. null s'il répond. */
+    hushed: id => { const s = all.get(id); return s && s.mute ? { at: Number(ctx.get && ctx.get(heardKey(id))) || 0, again: s.mute === 'again' } : null; },
     news: id => (all.has(id) ? all.get(id).news : []),
     since: id => (all.has(id) ? all.get(id).since : ''),
     /** « Vu » : ces nouvelles ne reviendront pas, ici ni ailleurs. */

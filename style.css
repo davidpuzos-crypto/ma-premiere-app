@@ -354,6 +354,7 @@ select.form-control, .docx-settings select, .dx-map select, .wr-style {
 @keyframes slide { from { background-position: -50% 0; } to { background-position: 150% 0; } }
 .app-loading .hero, .app-loading .col-side, .app-loading .toc-head { opacity: .4; pointer-events: none; }
 .app-loading .shelf { display: none; }
+.app-loading.stuck :is(.hero, .col-side, .toc-head) { display: none; }       /* rien ne vient : la phrase qui l'explique se lit en premier, pas « 0 % » */
 .app-loading.new-account :is(.hero, .col-side, .toc-head) { visibility: hidden; }  /* un autre compte se charge : l'écran de la personne précédente ne se voit pas */
 
 /* Pas encore de plan : toute la place au démarrage */
@@ -884,6 +885,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .empty-state h3 { font-size: 1.5rem; color: var(--ink); margin: 8px 0 12px; }
 .empty-state p { max-width: 460px; margin: 0 auto 16px; }
 .empty-state .spinner { margin: 0 auto 14px; }
+.empty-state > .btn { margin: 0 3px 10px; }
 .empty-state.onboarding { padding: 14px 8px 10px; text-align: left; }
 .onboarding h3 { margin: 0 0 6px; font-size: clamp(1.55rem, 2.6vw, 1.95rem); }
 .onboarding h2.ob-h { margin: 0 0 6px; font-size: clamp(1.55rem, 2.6vw, 1.95rem); }
@@ -2008,6 +2010,7 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .board .hero { order: -3; }
   .board .today-strip { order: -2; }
   .board :is(.review-strip, .ios-install-banner) { order: -1; }
+  .board .review-strip.up { order: -2; }       /* ce qui demande une réponse passe avant « Aujourd'hui » */
   /* Le fil va loin : ce qui l'accompagne à droite passe sous les membres */
   #viewPromo[data-pane="fil"] .col-side > :not(#promoMod) { display: none; }
   #promoMod { order: -1; }
