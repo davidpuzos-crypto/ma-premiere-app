@@ -276,12 +276,12 @@ export function createSalle(ctx) {
   /* ---------- La table : mon objectif, les personnes présentes et le leur ---------- */
 
   function askHTML(r, p) {
-    const how = own !== null
-      ? `<div class="sl-own"><input type="text" class="form-control" id="slOwn" maxlength="${LIMITS.goal}" value="${esc(own)}" autocomplete="off" enterkeyhint="done" aria-label="Qu'allez-vous écrire ?" />${act('mine', '', 'Valider', 'btn btn-primary')}</div>`
-      : `<div class="df-chips sl-goals">${GOALS.map(g => act('goal', g, g, `df-chip${g === p.b ? ' on' : ''}`)).join('')}${act('other', '', 'Autre chose', 'df-chip')}</div>`;
+    const chip = (name, v, text, on) => act(name, v, text, `df-chip${on ? ' on' : ''}`);
+    const chips = `<div class="df-chips sl-goals">${GOALS.map(g => chip('goal', g, g, own === null && g === p.b)).join('')}${chip('other', '', 'Autre chose', own !== null)}</div>`;
+    const field = own === null ? '' : `<div class="sl-own"><input type="text" class="form-control" id="slOwn" maxlength="${LIMITS.goal}" value="${esc(own)}" autocomplete="off" enterkeyhint="done" aria-label="Qu'allez-vous écrire ?" />${act('mine', '', 'Valider', 'btn btn-neutral')}</div>`;
     // Rien n'est promis avant que la base ait répondu
     const who = shut ? ', pour vous' : linesOf(r.id) ? ', visible par les personnes du salon' : '';
-    return `<section class="sl-aim"><p class="sl-ask">Qu'allez-vous écrire ?</p>${how}<p class="form-hint">Facultatif${who}.</p></section>`;
+    return `<section class="sl-aim"><p class="sl-ask">Qu'allez-vous écrire ?</p>${chips}${field}<p class="form-hint">Facultatif${who}.</p></section>`;
   }
   const whoHTML = (name, b) => `<span class="sl-who"><b>${esc(name)}</b>${b ? `<span>${esc(b)}</span>` : ''}</span>`;
   /** Une personne : son visage, son nom, ce qu'elle écrit. Un toucher ouvre sa fiche, d'où l'on peut la masquer ou la signaler. */
@@ -392,7 +392,7 @@ export function createSalle(ctx) {
   }
   const acts = {
     goal: setGoal,
-    other: () => { own = ''; paint(); focusOn('#slOwn'); },
+    other: () => { own = own || ''; paint(); focusOn('#slOwn'); },
     mine: () => setGoal($('slOwn').value),
     aim: () => { const { b } = place(); asking = true; own = b && !GOALS.includes(b) ? b : null; paint(); focusOn('#slOwn, #tkDesk .df-chip'); },
     hush: () => { open = !open; paint(); if (open) ctx.talk.toEnd(); },

@@ -2556,9 +2556,10 @@ function renderPromoLine() {
   const show = !!line && state.chapters.length > 0;
   document.getElementById('tdPromo').classList.toggle('hidden', !show);
   if (!show) return;
-  const html = `<b>${esc(typo(line.name))}</b>${line.says ? ' ' : ', '}${esc(typo(line.text.replace(/\s+/g, ' ')))}`;
+  const html = `<b>${esc(typo(line.name))}</b>${line.says ? ' ' : ', '}${esc(typo(line.text.replace(/[^\S\u00A0\u202F]+/g, ' ')))}`;      // les espaces insécables restent : « 50 min » ne se coupe pas
   const el = document.getElementById('tdPromoTxt');
   if (el._html !== html) { el._html = html; el.innerHTML = html; }
+  el.classList.toggle('whole', !!line.act);
   document.getElementById('tdPromoIc').setAttribute('href', `#i-${line.icon}`);
   document.getElementById('tdPromoAct').classList.toggle('hidden', !line.act);
   setText('tdPromoAct', line.act ? typo(line.act.label) : '');

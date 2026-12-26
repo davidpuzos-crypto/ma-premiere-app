@@ -1022,12 +1022,15 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .today-next:hover { color: var(--ink); }
 .today-next + .today-next { margin-top: 0; }
 /* La promo : la phrase mène à ce qu'elle dit ; un bouton quand un geste suffit ; une croix, pour la journée */
-#tdPromo { gap: 4px; padding: 0; }
+#tdPromo { padding: 0; }
 .tp-go { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 7px 0; border: none; background: none; font-size: inherit; line-height: inherit; text-align: left; color: inherit; }
 .tp-go .ic:first-child { margin: 0; color: var(--teal-600); }
 #tdPromoAct { flex: none; }
 .tp-x { flex: none; display: grid; place-items: center; width: 32px; height: 32px; margin-right: -8px; border: none; background: none; }
+#tdPromo .tp-x .ic { margin: 0; }
+/* Ce qui s'est dit dans le fil se coupe à deux lignes ; ce que l'on propose se lit en entier */
 #tdPromoTxt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+#tdPromoTxt.whole { -webkit-line-clamp: none; }
 #tdPromoTxt b { font-weight: 600; color: var(--ink); }
 
 /* ============================================================
@@ -1547,7 +1550,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .is-salon .tk-list { border-top: none; padding-top: 0; }
 /* Pendant que l'on écrit, la discussion se replie en une ligne, tout en bas ; ouverte à la main, la même ligne la referme */
 .is-salon .tk-body { display: flex; flex-direction: column; }
-.is-hush .modal.talk { height: auto; min-height: 420px; }
+.is-hush .modal.talk { height: auto; min-height: min(420px, 100%); max-height: min(780px, calc(100vh - 40px)); }
 .is-hush :is(.tk-list, .tk-form, .tk-join, .tk-new) { display: none; }
 .sl-hush { flex: none; display: flex; align-items: center; gap: 9px; margin: 4px -24px 0; padding: 14px 24px; border: none; border-top: 1px solid var(--line); background: var(--card); font-size: var(--f-sm); font-weight: 600; text-align: left; color: var(--ink-2); }
 .sl-hush:hover { color: var(--ink); }
@@ -2279,6 +2282,7 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .post { padding: 16px 16px 2px; }
   /* La discussion prend tout l'écran, comme une conversation */
   .modal.talk { height: 100%; max-height: none; border-radius: 0; }
+  .is-hush .modal.talk { max-height: 100%; }
   .talk h2 { padding: calc(15px + env(safe-area-inset-top)) 56px 13px 16px; }
   .talk .modal-x { top: calc(9px + env(safe-area-inset-top)); right: 8px; width: 40px; height: 40px; }
   .tk-body { padding: 16px 16px 14px; }

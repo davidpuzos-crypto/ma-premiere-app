@@ -640,7 +640,7 @@ export function createEnsemble(ctx) {
     return `<section class="hl-now"><h3 class="hl-t">En ce moment</h3><ul class="sl-list">${list.map(p => {
       const [who, what] = sayLive(p);
       const there = others(around(p));
-      return `<li class="sl-row">${faces(there.length ? there : around(p), 3)}<span class="sl-who"><b>${esc(who)}</b><span>${esc(what)}</span></span>${inside(p) ? act('back', '', 'Revenir', `btn ${main()}`) : act('enter', p.id, 'Rejoindre', `btn ${main()}`)}</li>`;
+      return `<li class="sl-row">${faces(there.length ? there : around(p), 2)}<span class="sl-who"><b>${esc(who)}</b><span>${esc(what)}</span></span>${inside(p) ? act('back', '', 'Revenir', `btn ${main()}`) : act('enter', p.id, 'Rejoindre', `btn ${main()}`)}</li>`;
     }).join('')}</ul></section>`;
   }
 
@@ -661,7 +661,7 @@ export function createEnsemble(ctx) {
   }
   /** Le prochain rendez-vous, en grand : y venir ; puis deux gestes, et pas plus : le mettre dans son agenda, inviter quelqu'un. */
   function nextHTML(x, rest, main) {
-    const title = '<h3 class="hl-t">Le prochain rendez-vous</h3>';
+    const title = `<h3 class="hl-t">${x && x.state === 'late' ? 'Le rendez-vous' : 'Le prochain rendez-vous'}</h3>`;
     if (!x) return `<section class="hl-next">${title}<p class="hl-p">${rdvs ? 'Aucun rendez-vous pour l\'instant. Proposez une heure, les autres s\'y ajoutent.' : 'Lecture…'}</p>${rdvs ? `<p class="hl-more">${act('plan', '', 'Proposer une heure', 'link-btn')}</p>` : ''}</section>`;
     const { p, start, state } = x;
     const links = [];
@@ -720,7 +720,8 @@ export function createEnsemble(ctx) {
     for (const p of list) if (!inside(p)) salle.look(roomOf(p));
     const next = upcoming();
     const x = next.find(y => y.p.id === pick) || next[0] || null;
-    let first = true;                            // un seul bouton appelle : le premier. Les autres restent à portée, sans insister
+    // Un seul bouton appelle : le premier, ou la réponse à « il y a déjà un salon ». Les autres restent à portée, sans insister
+    let first = !instead || !list.some(p => p.id === instead);
     const main = () => { const c = first ? 'btn-primary' : 'btn-neutral'; first = false; return c; };
     return `<p class="modal-sub">On écrit en même temps, sur le même chrono, chaque personne sur son texte. Sans micro.</p>
       ${list.length ? nowHTML(list, main) : ''}
