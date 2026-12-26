@@ -8,6 +8,7 @@
 // dans un HAL joué ici. Rien ne sort de l'ordinateur. Ces textes ne vont jamais dans le dépôt : ils ont des auteurs.
 import fs from 'node:fs';
 import path from 'node:path';
+import { EMPTY } from '../emprunts.js';
 import { nothingYet, published, readAll, search } from '../plagiat.js';
 import { dice, fakeServices } from './faux-services.mjs';
 
@@ -25,10 +26,17 @@ if (!long.length || !others.length) { console.error('node tests/mesure-plagiat.m
 const answer = fakeServices({ hal: docs.map((ps, i) => ({ id: i + 1, title: `Document ${i + 1}`, by: '', year: 2000, url: `https://exemple.org/${i + 1}`, text: ps.join(' ') })) });
 const rnd = dice(1);
 const any = list => list[Math.floor(rnd() * list.length)];
-/** Un passage recopié ; share : la part de ses mots remplacés par d'autres du même document. */
-const loan = (size, share) => { const { words } = any(long); const at = Math.floor(rnd() * (words.length - size)); return words.slice(at, at + size).map(w => (rnd() < share ? any(words) : w)).join(' '); };
+const full = w => w.length > 3 && /^\p{Ll}+[.,;:!?»)]*$/u.test(w) && !EMPTY.has(w.replace(/[.,;:!?»)]+$/, ''));
+/** Un passage recopié ; share : la part de ses mots changés. Ce sont des mots pleins, remplacés par d'autres du même document : comme qui cherche des synonymes. */
+const loan = (size, share) => {
+  const { words } = any(long);
+  const at = Math.floor(rnd() * (words.length - size));
+  const own = words.slice(at, at + size);
+  const [odds, pool] = [share * size / Math.max(1, own.filter(full).length), words.filter(full)];
+  return own.map(w => (full(w) && rnd() < odds ? any(pool) : w)).join(' ');
+};
 
-for (const [pages, rounds] of [[10, 200], [50, 40], [100, 20]]) {
+for (const [pages, rounds] of [[10, 160], [50, 32], [100, 16]]) {
   const cells = new Map();
   let next = 0;                                                              // chaque taille et chaque retouche, à tour de rôle
   let [words, asks, stray] = [0, 0, 0];

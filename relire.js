@@ -275,8 +275,8 @@ export function createReader(env) {
     if (now.stopped) return 'Vous avez arrêté la recherche avant la fin.';
     return Object.entries(now.services).filter(([, x]) => x.how !== 'done').map(([name, x]) => (x.how === 'spent' ? `${name} a atteint sa limite du jour.` : !x.done ? `${name} n'a pas répondu.` : `${name} n'a pas tout lu.`)).join(' ');
   }
-  /** Mesuré : dix pages en trois quarts de minute, cinquante en trois minutes et demie, cent en un peu plus de quatre. */
-  const minutes = n => { const s = n * 0.19 + 6; return s < 50 ? 'moins d\'une minute' : `environ ${plural(Math.max(1, Math.round(s / 60)), 'minute')}`; };
+  /** Mesuré : dix pages en une petite minute, cinquante en quatre minutes et demie, cent en cinq. */
+  const minutes = n => { const s = n * 0.22 + 8; return s < 50 ? 'moins d\'une minute' : `environ ${plural(Math.max(1, Math.round(s / 60)), 'minute')}`; };
   /** Il n'y a rien à montrer, ou plus rien : ce que l'on en dit. */
   function done() {
     if (of === 'web') return { title: 'Tout est relu.', body: beyond() };
