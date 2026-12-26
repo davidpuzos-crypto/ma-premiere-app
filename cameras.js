@@ -13,7 +13,7 @@
 ============================================================ */
 import { PLACES, createVisages, openCamera, closeCamera } from './visages.js';
 import { fillBlock } from './agenda.js';
-import { typo } from './humour.js';
+import * as Words from './humour.js';
 
 const KEPT = 'jdb_cam';            // ma carte dans un salon, et à qui j'ai écrit : de quoi tout retirer si la page s'est fermée d'un coup
 const AGREED = 'jdb_cam_ok_';      // suivi de mon identifiant : j'ai lu ce que je montre, et à qui
@@ -51,13 +51,16 @@ const claim = () => (!navigator.locks ? Promise.resolve(() => {}) : new Promise(
  *   social, ui               le moteur du fil, les aides de la page
  *   me()                     mon identifiant ; admin()  ai-je la modération ?
  *   room()                   le salon où je suis : { id, phase }, ou null
- *   showing()                sa fenêtre est-elle à l'écran ? back()  l'ouvrir
+ *   showing()                sa fenêtre est-elle à l'écran ? back()  l'ouvrir ; together()  y a-t-il quelqu'un d'autre ?
  *   who(uid), need(uids), names(uids), face(uid, nom)   le nom d'un membre, ses initiales
  *   isMuted(uid), mute(uid, nom), unmute(uid)           masquer quelqu'un : la promesse d'un oui, ou d'un non
  *   report({ target, name, post })                      signaler sa caméra
  *   token()                  la promesse du jeton de mon compte, pour ranger en partant
  *   get(clé), set(clé, valeur)
  */
+// Ce fichier se charge quand on en a besoin : la page, elle, peut être restée ouverte sur la version d'avant, qui n'a pas encore sayOf
+const { typo, sayOf = name => `de ${name}` } = Words;
+
 export function createCameras(ctx) {
   const { social, ui } = ctx;
   const { esc, icon } = ui;
@@ -75,6 +78,7 @@ export function createCameras(ctx) {
      step : 'wait' on vérifie, 'first' ce qu'il faut savoir, 'look' je me vois, 'join' la carte se pose, 'on' on me voit. */
   let cam = null;
   let word = null;                     // un ancien message à moi, une fois trouvé : la preuve que demandent les règles
+  let checked = '', known = '';        // le salon où on l'a cherché, puis où l'on sait : le bouton ne se montre qu'à qui peut s'en servir
   let note = '';                       // ce que dit la ligne : 'young' il est trop tôt, 'cut' ma caméra s'est coupée, 'mod' la modération l'a coupée
   let whom = '';                       // la personne dont j'ai touché l'image
   let hideMe = false;                  // mon image, cachée à mes propres yeux
@@ -108,6 +112,13 @@ export function createCameras(ctx) {
         if (cam) off('shut'); else paint();
       },
     });
+  }
+
+  /** Ai-je de quoi allumer la mienne ? Cherché une fois par salon, avant d'en montrer le bouton. */
+  async function check(id) {
+    checked = id;
+    try { word = await soon(social.oldWord()); if (!word && !cam && room === id) note = 'young'; } catch (e) { warn(e); }       // sans réponse, le bouton le dira
+    if (room === id) { known = id; paint(); }
   }
 
   /** Chaque seconde, fenêtre ouverte ou caméra allumée. */
@@ -295,7 +306,7 @@ export function createCameras(ctx) {
     refresh();
     ui.closeModal('camModal');
     if (report) {
-      ui.toast(`L'image de ${name} est cachée.`, '', { key: 'cam', duration: 12000, action: { label: 'Revoir', fn: () => seeAgain(uid) } });
+      ui.toast(`L'image ${sayOf(name)} est cachée.`, '', { key: 'cam', duration: 12000, action: { label: 'Revoir', fn: () => seeAgain(uid) } });
       ctx.report({ target: uid, name, post });
     } else if (await ctx.mute(uid, name)) ui.toast(`Vous ne voyez plus ${name}.`, '', { key: 'cam', action: { label: 'Annuler', fn: () => seeAgain(uid) } });
   }
@@ -305,7 +316,7 @@ export function createCameras(ctx) {
     const post = at;
     try {
       await social.cutCam(post, uid);
-      ui.toast(`La caméra de ${nameOf(uid)} est coupée.`, '', { key: 'cam', duration: 9000, action: { label: 'Annuler', fn: () => social.uncutCam(post, uid).catch(warn) } });
+      ui.toast(`La caméra ${sayOf(nameOf(uid))} est coupée.`, '', { key: 'cam', duration: 9000, action: { label: 'Annuler', fn: () => social.uncutCam(post, uid).catch(warn) } });
     } catch (e) { warn(e); ui.toast('Impossible pour le moment.', 'warn'); }
   }
 
@@ -330,7 +341,7 @@ export function createCameras(ctx) {
       <div class="modal-actions">${act('close', 'Fermer', 'btn btn-neutral btn-block')}</div>`;
   }
   /** La modération n'a pas à se montrer pour couper une caméra. */
-  const modHTML = seen => `<div class="cm-list">${seen.map(u => act('cut', `${icon('alert')}<span>Couper la caméra de ${esc(nameOf(u))}</span>`, 'cm-item cm-danger', ` data-v="${esc(u)}"`)).join('')}</div>
+  const modHTML = seen => `<div class="cm-list">${seen.map(u => act('cut', `${icon('alert')}<span>Couper la caméra ${esc(sayOf(nameOf(u)))}</span>`, 'cm-item cm-danger', ` data-v="${esc(u)}"`)).join('')}</div>
       <p class="form-hint">La personne ne pourra pas la rallumer dans ce salon. Pour l'écarter de la promo, ouvrez sa fiche.</p>
       <div class="modal-actions">${act('close', 'Fermer', 'btn btn-neutral btn-block')}</div>`;
   const seenNow = () => (list || []).map(c => c.uid).filter(u => u !== ctx.me() && allowed(u));
@@ -388,7 +399,7 @@ export function createCameras(ctx) {
   function onLine() {
     const faces = cam.eyes.faces();
     const lost = faces.filter(f => f.state === 'fail').map(f => f.uid);
-    const say = phase === 'rest' ? 'C\'est la pause. Votre caméra est toujours allumée.' : faces.length ? '' : 'Personne d\'autre n\'a allumé la sienne pour l\'instant.';
+    const say = phase === 'rest' ? 'C\'est la pause. Votre caméra est toujours allumée.' : faces.length ? '' : 'Les autres vous voient. Qui le veut allume la sienne.';
     return [`${say ? `<p>${say}</p>` : ''}${lost.length ? `<p>${faces.length > 1 ? `Avec ${esc(ctx.names(lost))} : v` : 'V'}os ${lost.length > 1 ? '' : 'deux '}réseaux ne se laissent pas relier. Vous restez ensemble dans la discussion.</p>` : ''}`,
       `<span class="cam-lit">Caméra allumée</span>${act('off', 'Couper', 'btn btn-sm df-ghost', ' aria-label="Couper ma caméra"')}${lost.length ? act('retry', 'Réessayer', 'df-link') : ''}${act('self', hideMe ? 'Voir mon image' : 'Cacher mon image', 'df-link', ' id="camSelf"')}`];
   }
@@ -398,8 +409,10 @@ export function createCameras(ctx) {
   /** Dans la fenêtre du salon si on la voit ; sinon, le témoin. */
   function paint() {
     const here = ctx.showing();
-    const line = here && !!list && !shut;
     const lit = on();
+    const may = here && !!list && !shut && (lit || ctx.together());       // à une seule personne, se montrer n'a pas de sens
+    if (may && !word && checked !== room) check(room);
+    const line = may && (lit || !!cam || !!word || known === room);
     $('tkCams').classList.toggle('hidden', !line);
     $('tkCams').classList.toggle('is-on', line && lit);
     tiles($('camGrid'), line && lit ? people() : []);
@@ -440,6 +453,6 @@ export function createCameras(ctx) {
 
   return {
     tick, off, on, tidy, refresh, named: paint,
-    reset() { off(); follow(''); room = ''; word = null; note = ''; phase = ''; shut = false; hidden.clear(); paint(); },
+    reset() { off(); follow(''); room = checked = known = ''; word = null; note = ''; phase = ''; shut = false; hidden.clear(); paint(); },
   };
 }

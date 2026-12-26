@@ -1,9 +1,11 @@
 // Bouchon Firestore : stockage dans localStorage, sémantique proche de Firestore (fusion, lots atomiques,
 // requêtes simples, valeurs spéciales comme serverTimestamp ou increment).
 // Par défaut, comme en production avant l'ouverture de la promo : seules les données privées « users/… » sont autorisées.
+//   window.__fbConfig.team = true     simule les règles des écrits de groupe (le groupe, son invitation) ; mute : les groupes refusent de répondre
 //   window.__fbConfig.promo = true    simule les règles de la promo d'origine (fiches, encouragements, signalements)
 //   window.__fbConfig.social = true   simule les règles du fil (publications, réponses, réactions, abonnements, modération)
 //   window.__fbConfig.cams = true     et celles des caméras d'un salon ; sans quoi elles sont refusées, comme avant d'être posées
+//   window.__fbConfig.ici = true      et celles des personnes présentes (signes de vie, objectifs) ; de même
 // window.__fbRelay(changements), si un essai le donne : ce que cette page vient d'écrire, pour le rejouer chez une autre personne
 // Les règles simulées ici ne remplacent pas les vraies : celles-ci sont testées sur l'émulateur (rules.test.mjs,
 // social.test.mjs). Elles reprennent ce qui dépend de l'application : qui écrit quoi, avec quoi, dans le même envoi.
@@ -135,6 +137,7 @@ function allowed(op, env) {
   const read = op.kind === 'get' || op.kind === 'list';
   const write = op.kind === 'create' || op.kind === 'update';
   if (parts[0] === 'users') return !!uid && parts[1] === uid;
+  if (parts[0] === 'groups' || parts[0] === 'invites') return !!c.team && !!teamOk(op, env, parts, uid);
   if (!c.promo && !c.social) return false;
   const social = !!c.social;
   const banned = () => env.before('banned/' + uid) !== undefined;
@@ -232,6 +235,15 @@ function allowed(op, env) {
     }
     return false;
   }
+  if (parts[0] === 'posts' && parts[2] === 'ici' && c.ici) {
+    if (read) return member() && (op.kind === 'get' || op.limit <= 100);
+    if (op.kind === 'delete') return parts[3] === uid || admin();
+    const d = op.after, room = env.before('posts/' + parts[1]);
+    const nb = (k, max) => !(k in d) || (typeof d[k] === 'number' && d[k] >= 0 && d[k] <= max);
+    return parts[3] === uid && member() && !!room && room.tag === 'seance' && ms(d.at) === env.now && d.n === profile().name
+      && Object.keys(d).every(k => ['at', 'n', 'd', 'si', 'b', 'f', 'mn', 'w', 'p'].includes(k))
+      && (!('b' in d) || (typeof d.b === 'string' && d.b.length <= 140)) && nb('mn', 240) && nb('w', 20000) && nb('p', 99);
+  }
   if (parts[0] === 'posts' && parts[2] === 'cams' && c.cams) {
     const card = who => env.before(`posts/${parts[1]}/cams/${who}`);
     const open = env.before('config/nocams') === undefined;
@@ -257,6 +269,28 @@ function allowed(op, env) {
   if (parts[0] === 'banned') return admin() && (read ? (op.kind !== 'list' || op.limit <= 100) : (op.kind === 'delete' || (op.kind === 'create' && parts[1] !== uid && op.after.by === uid)));
   return false;
 }
+/** Les écrits de groupe : on y entre par une place, et la clé de cette place est dans mon compte (son empreinte n'est pas recalculée ici). */
+function teamOk(op, env, parts, uid) {
+  const inside = (at, g) => { const key = uid && at(`users/${uid}/groups/${g}`), d = at('groups/' + g); return !!key && !!d && !!d.k && !!d.k[key.p]; };
+  if (parts[0] === 'invites') {
+    if (op.kind === 'get' || op.kind === 'list') return op.kind === 'get';
+    const g = (op.after || op.before).g, group = env.after('groups/' + g);
+    if (op.kind === 'delete') return !group || inside(env.before, g);
+    return !!group && group.code === parts[1] && (inside(env.after, g) || inside(env.before, g));
+  }
+  if (cfg().mute) return false;
+  const g = parts[1], b = op.before, a = op.after, was = inside(env.before, g);
+  if (parts.length > 2) return was || (parts[2] === 'out' && op.kind === 'get' && !!uid);
+  if (op.kind === 'get') return !!uid && (env.before(op.path) === undefined || was);
+  if (op.kind === 'create') return Object.keys(a.k).length === 1 && inside(env.after, g);
+  if (op.kind === 'delete') return was && Object.keys(b.k).length === 1;
+  if (op.kind !== 'update' || a.v < b.v || Object.keys(a).length > 40) return false;
+  // Qui est du groupe y change tout, sauf donner une place ; qui entre prend une place libre, avec l'invitation du moment
+  const fresh = Object.keys(a.k).filter(p => a.k[p] !== b.k[p]);
+  if (was) return !fresh.length;
+  const key = env.after(`users/${uid}/groups/${g}`);
+  return inside(env.after, g) && fresh.length === 1 && fresh[0] === key.p && !(key.p in b.k) && Object.keys(a.k).length <= 12 && !!b.code && key.c === b.code;
+}
 function checkRead(kind, path, limit) {
   const s = load();
   if (!allowed({ kind, path, limit: limit == null ? Infinity : limit }, { before: p => s[p], after: p => s[p], now: Date.now() })) throw deny();
@@ -277,9 +311,14 @@ function cached(path, d) {
 }
 function notify(path, pending) {
   known.add(path);
-  (subs.get(path) || []).forEach(s => s.next(snap(path, pending, false)));
+  if (!refused(path)) (subs.get(path) || []).forEach(s => s.next(snap(path, pending, false)));
   const parent = path.split('/').slice(0, -1).join('/');
   for (const l of lists.slice()) if (l.q.path === parent) l.next(listSnap(run(l.q), pending, false));
+}
+/** Ma place dans un groupe vient d'être libérée : comme la vraie base, on ne le suit plus, et l'écoute s'arrête sur un refus. */
+function refused(path) {
+  if (!path.startsWith('groups/')) return false;
+  try { checkRead('get', path); return false; } catch (e) { (subs.get(path) || []).splice(0).forEach(s => s.error && s.error(e)); return true; }
 }
 const listSnap = (docs, pending, fromCache) => ({
   docs, size: docs.length, empty: !docs.length, forEach: fn => docs.forEach(fn),
@@ -441,6 +480,7 @@ export async function runTransaction(db, fn) {
   const out = await fn({
     get: async ref => { checkRead('get', ref.path); readFrom(ref.path); const h = cfg().held; return h && h[ref.path] ? cached(ref.path, h[ref.path]) : snap(ref.path, false, false); },
     set(ref, data, opts) { ops.push(setOp(ref, data, opts)); },
+    update(ref, ...args) { ops.push(updateOp(ref, args)); },
     delete(ref) { ops.push({ type: 'delete', path: ref.path }); },
   });
   if (!ops.length) return out;
@@ -524,7 +564,7 @@ export function onSnapshot(ref, opts, next, error) {
     }, 10);
     return stop;
   }
-  const entry = { next };
+  const entry = { next, error };
   if (!subs.has(ref.path)) subs.set(ref.path, []);
   subs.get(ref.path).push(entry);
   const c = cfg();
@@ -532,6 +572,6 @@ export function onSnapshot(ref, opts, next, error) {
   const here = () => (subs.get(ref.path) || []).includes(entry);
   // stale : la copie que l'appareil avait gardée, quand elle date (le serveur, lui, a avancé)
   if (c.cacheFirst) setTimeout(() => { if (here()) next(c.stale && c.stale[ref.path] ? cached(ref.path, c.stale[ref.path]) : snap(ref.path, false, true)); }, 20);
-  if (!c.offline) setTimeout(() => { if (here()) { known.add(ref.path); next(snap(ref.path, false, false)); } }, c.serverDelay || 60);
+  if (!c.offline) setTimeout(() => { if (here() && !refused(ref.path)) { known.add(ref.path); next(snap(ref.path, false, false)); } }, c.serverDelay || 60);
   return () => { const arr = subs.get(ref.path) || []; const i = arr.indexOf(entry); if (i >= 0) arr.splice(i, 1); };
 }

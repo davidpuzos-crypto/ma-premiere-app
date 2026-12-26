@@ -19,9 +19,9 @@ const LOOK = 12000;         // rien trouvé : la source vient peut-être d'être
 const WAIT = '<p class="wr-cite-none">Un instant…</p>';
 const HTML = { em: 'em', strong: 'strong', sup: 'sup', sub: 'sub', underline: 'u' };
 
-/** env : $(id), on(cible, type, fn) → une écoute qui s'en va avec l'éditeur, sources() → sources.js, ui { esc, toast, closeModal } */
+/** env : $(id), on(cible, type, fn) → une écoute qui s'en va avec l'éditeur, sources() → sources.js, ui { esc, toast, closeModal, note : une note, là où l'on allait citer } */
 export function createCiter({ $, on, sources, ui }) {
-  const { esc, toast, closeModal } = ui;
+  const { esc, toast, closeModal, note } = ui;
   const modal = $('wrCiteModal');
   const box = modal.querySelector('.modal');
   const body = $('wrCiteBody');
@@ -61,7 +61,7 @@ export function createCiter({ $, on, sources, ui }) {
     link: () => ({
       title: 'Citer depuis Zotero', back: cited.length ? 'find' : '',
       html: `<p class="modal-sub">${txt('Zotero est un logiciel gratuit qui garde la liste de vos livres et articles. Reliez-le une fois : ensuite, vous citez en quelques gestes et la bibliographie se fait toute seule.')}</p>
-        <p class="form-hint">${txt('Vous n\'avez pas Zotero ? Choisissez « Note » dans la barre et écrivez la référence vous-même.')}</p>
+        <p class="form-hint">${txt('Vous n\'avez pas Zotero ? Choisissez')} ${act('note', '« Note »', 'link-btn')} ${txt('dans la barre et écrivez la référence vous-même.')}</p>
         <ol class="wr-steps">
           <li><a class="btn btn-neutral" href="${LOGIN_URL}" target="_blank" rel="noopener noreferrer">Me connecter à zotero.org</a>
             <p class="form-hint">${txt('Vos sources doivent y être : sur votre ordinateur, dans les Paramètres de Zotero, ouvrez « Compte » (ou « Synchronisation ») et connectez-vous.')}</p></li>
@@ -361,6 +361,7 @@ export function createCiter({ $, on, sources, ui }) {
     paste, forget,
     plus: () => { plus = true; q.value = ''; go('find'); },
     remove: () => { closeModal('wrCiteModal'); s.remove(); },
+    note: () => { closeModal('wrCiteModal'); note(); },
     privacy: () => { window.openPrivacy(); $('pvZotero').scrollIntoView(); },         // par-dessus : on revient ici en la fermant
   };
   on(modal, 'click', e => {

@@ -123,12 +123,26 @@ export function wordsFor(type) {
   const dl = DEADLINES[w.dl];
   const reader = READERS[w.reader];
   return {
-    ...w, type: t, dl, reader,
+    ...w, type: t, dl, reader, plan: 'Mon plan', pace: 'Mon rythme', bilan: 'Mon bilan', tell: 'Partager mon avancée', follow: 'Suivre mon document', change: 'Modifier mon plan', more: 'Ajouter un chapitre ou coller un plan', shelf: 'Mes chapitres, rangés comme des livres',
     // Les libellés composés, écrits ici une fois pour toutes (ils servent tels quels dans la page)
     dlN: dl.N,
     sentTo: reader.sentTo,
     sendPages: reader.sendPages,
     report: `Pour ${reader.your}`,
+  };
+}
+
+/**
+ * Les mêmes mots à plusieurs : « Notre mémoire ». Un rapport écrit à plusieurs s'appelle souvent autrement (dossier, exposé, projet) :
+ * c'est « notre travail ».
+ */
+export function teamWords(type) {
+  const w = wordsFor(type);
+  const n = ['these', 'memoire', 'livre'].includes(w.type) ? w.short : 'travail';
+  const ours = t => t.replace(/^m(?:a|on) /, 'notre ').replace(/ m(?:a|on) /, ' notre ').replace('que je vise', 'que nous visons');
+  return {
+    ...w, team: true, plan: 'Notre plan', pace: 'En moyenne', bilan: 'Notre bilan', tell: 'Partager notre avancée', follow: 'Notre document', change: 'Modifier notre plan', more: 'Ajouter une partie ou coller un plan', shelf: 'Nos parties, rangées comme des livres', my: `Notre ${n}`, myl: `notre ${n}`, your: `votre ${n}`, title: `Titre de votre ${n}`, titleOf: n === 'travail' ? 'Titre du travail' : w.titleOf, advance: `Notre ${n} avance`,
+    dl: { ...w.dl, myDate: ours(w.dl.myDate), aimedFor: ours(w.dl.aimedFor) },
   };
 }
 

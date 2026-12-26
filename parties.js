@@ -27,7 +27,7 @@
 ============================================================ */
 
 import { normalizeTitle, titleScore, distribute } from './core.js';
-import { find, usualPlace } from './plan.js';
+import { find, usualPlace, join, resettle } from './plan.js';
 
 const SAME = 0.55;       // en deçà, deux titres ne se ressemblent pas assez
 const KEPT = 0.4;        // la part du texte retrouvée qui suffit à dire « c'est la même partie »
@@ -53,7 +53,8 @@ const roots = t => new Set(normalizeTitle(t).split(' ').filter(w => w.length > 3
 const akin = (a, b) => { const [x, y] = [roots(a), roots(b)].sort((p, q) => p.size - q.size); return x.size > 0 && [...x].every(w => y.has(w)); };
 
 /**
- * Remplit map, et how (d'où vient la réponse : 'same', 'title', 'text', 'place'), sur chaque partie du document.
+ * Remplit map, et how (d'où vient la réponse : 'same', 'title', 'text', 'place'), sur chaque partie du document ; guess quand la réponse
+ * n'est qu'une supposition : plusieurs titres nouveaux pour plusieurs titres disparus, pas en même nombre, et aucun texte pour départager.
  *   file  la clé de ce document
  *   like  (partie du plan, partie du document) → { kept, from, same, words, now } : part de l'ancien texte retrouvée, part
  *         du nouveau qui en vient, mots communs, mots d'avant et de maintenant ; null si cet appareil ne s'en souvient pas
@@ -71,6 +72,7 @@ export function pairUp(chapters, rows, { file = '', like = null, flat = false, f
   for (const n of all) {
     times.set(keyOf(n), (times.get(keyOf(n)) || 0) + 1);
     n.how = '';
+    n.guess = false;
     if (!n.locked && !n.set) n.map = '';
     else if (n.map) used.add(n.map);
   }
@@ -164,7 +166,8 @@ export function pairUp(chapters, rows, { file = '', like = null, flat = false, f
         if (!another(text(p, n))) pairs.push([Math.min(a, b) / Math.max(a, b, 0.1), n, p]);
       }
       pairs.sort((a, b) => b[0] - a[0]);
-      for (const [, n, p] of pairs) if (!n.map && !used.has(p.id)) take(n, p, 'place');
+      const many = g.nodes.length > 1 && g.parts.length > 1;
+      for (const [, n, p] of pairs) if (!n.map && !used.has(p.id)) { take(n, p, 'place'); n.guess = many && !text(p, n); }
     }
   };
 
@@ -255,9 +258,9 @@ export function leadOf(chapters, r, own = 0) {
 }
 
 /** Les pages d'un chapitre que le document ne découpe pas : la répartition faite à la main entre ses morceaux reste, seule la différence bouge. */
-function shareIn(subs, pages, current) {
+function shareIn(subs, pages, current, unit = 1) {
   const now = tenth(subs.reduce((s, x) => s + (x.writtenPages || 0), 0));
-  if (now < 0.05) { distribute(Math.round(pages), subs.map(s => s.targetPages || 1)).forEach((v, i) => { subs[i].writtenPages = v; }); return; }
+  if (now < 0.05) { distribute(Math.round(pages * unit), subs.map(s => s.targetPages || 1)).forEach((v, i) => { subs[i].writtenPages = v / unit; }); return; }
   let d = tenth(pages - now);
   if (d > 0) {
     let k = subs.findIndex(s => s.id === current);
@@ -282,6 +285,7 @@ const follows = (p, n, was) => (was ? was !== cut(n.title) && p.title === was : 
  *   current  la partie en cours, qui reçoit ce qui s'ajoute dans un chapitre découpé au plan seulement
  *   names    le plan n'est encore qu'un modèle : ses titres sont des exemples, ceux du document les remplacent
  *   twins    les documents qui sont d'autres versions du même texte (voir pairUp)
+ *   unit     1 : les pages se comptent en nombres entiers ; 10 : au dixième (un écrit de groupe)
  *   over     ceux d'entre eux que celui-ci remplace : ce qu'il n'a pas n'y est plus compté non plus
  *   apart    les parties du plan que la personne tient à la main depuis qu'elle les a décochées : déliées, leurs pages restent
  *   newId    donne un identifiant
@@ -289,7 +293,7 @@ const follows = (p, n, was) => (was ? was !== cut(n.title) && p.title === was : 
  * dont ce document dit les pages), cleared [{ id, title, pages }] (ce que whole a retiré) et absent [{ id, title }] (ce que
  * le plan a, et pas ce document).
  */
-export function carry(chapters, rows, { file = '', seen = null, whole = false, but = new Set(), current = '', names = false, twins = new Set(), over = new Set(), apart = new Set(), newId } = {}) {
+export function carry(chapters, rows, { file = '', seen = null, whole = false, but = new Set(), current = '', names = false, twins = new Set(), over = new Set(), apart = new Set(), unit = 1, newId } = {}) {
   const out = { renamed: [], added: [], gone: [], covered: new Set(), cleared: [], absent: [] };
   const own = p => !!p.docKey && (p.docFile === file || twins.has(p.docFile));
   const linked = partsOf(chapters).filter(p => p.docFile === file || over.has(p.docFile)).map(p => p.id);
@@ -356,6 +360,7 @@ export function carry(chapters, rows, { file = '', seen = null, whole = false, b
       if (!split) { add((at.ss || at.ch).id, c.pg); c.at = (at.ss || at.ch).id; return; }          // compté dans son chapitre
       const ss = born(c);
       const k = rank(at.ch.subsections, r.children, r.children.indexOf(c), lastKid);
+      join(at.ch, ss);
       at.ch.subsections.splice(k >= 0 ? k : at.ch.subsections.length, 0, ss);
       lastKid = { k: r.children.indexOf(c), id: ss.id };
       said(ss, c);
@@ -367,8 +372,8 @@ export function carry(chapters, rows, { file = '', seen = null, whole = false, b
     const { ch } = find(chapters, id);
     // Ceux dont les pages viennent d'ailleurs (une autre partie, un autre document) n'y prennent pas part
     let free = ch.subsections.filter(s => !sum.has(s.id) && (!s.docFile || s.docFile === file));
-    if (!free.length && pages > 0) { const ss = born(n); ss.targetPages = 1; ch.subsections.push(ss); out.added.push({ id: ss.id, title: ss.title, pages, target: 1 }); free = [ss]; }
-    if (free.length) shareIn(free, pages, current);
+    if (!free.length && pages > 0) { const ss = born(n); ss.targetPages = 1; join(ch, ss); ch.subsections.push(ss); out.added.push({ id: ss.id, title: ss.title, pages, target: 1 }); free = [ss]; }
+    if (free.length) shareIn(free, pages, current, unit);
     for (const s of free) { s.docFile = file; out.covered.add(s.id); }       // ses pages viennent de ce document, même sans titre à elle
   }
 
@@ -431,6 +436,8 @@ export function rebuild(chapters, rows, { file = '', seen = null, spare = () => 
   const out = { renamed: [], added: [], gone: [], covered: new Set(), cleared: [], absent: [], chapters: [] };
   const old = new Map(partsOf(chapters).map(p => [p.id, p]));
   const own = p => !!p.docKey && p.docFile === file;
+  // Ce qui suit une partie d'un plan à l'autre : où elle en est, celles qu'elle a reprises et, dans un écrit de groupe, qui s'en charge
+  const kept = p => Object.fromEntries(['review', 'reviewDate', 'reviewBy', 'who', 'due', 'ex'].filter(k => p[k]).map(k => [k, p[k]]));
   const make = (n, leaf) => {
     const p = n.map ? old.get(n.map) : null;
     const theirs = p && (!own(p) || !follows(p, n, seen && seen.get(p.id)));        // reconnue, et son titre n'a pas à changer
@@ -439,15 +446,12 @@ export function rebuild(chapters, rows, { file = '', seen = null, spare = () => 
     n.at = x.id;
     if (!p) out.added.push({ id: x.id, title: x.title, pages: x.writtenPages, target: x.targetPages, ...(leaf ? {} : { split: true }) });
     else if (x.title !== p.title) out.renamed.push({ id: x.id, from: p.title, to: x.title, how: n.how || '' });
-    return x;
+    return p ? { ...x, ...kept(p) } : x;
   };
   for (const r of rows) {
     if (!r.include) continue;
     const kids = kidsOf(r);
-    const ch = { ...make(r, !kids.length), expanded: true, subsections: kids.map(c => make(c, true)) };
-    const p = old.get(ch.id);
-    if (p && p.review) { ch.review = p.review; if (p.reviewDate) ch.reviewDate = p.reviewDate; }
-    out.chapters.push(ch);
+    out.chapters.push({ ...make(r, !kids.length), expanded: true, subsections: kids.map(c => make(c, true)) });
   }
   // Ce que le document n'a pas s'en va, sauf ce qui a son texte ailleurs : dans l'éditeur, ou dans un autre document suivi
   const hold = p => !out.covered.has(p.id) && ((!!p.docFile && p.docFile !== file) || spare(p.id));
@@ -462,5 +466,6 @@ export function rebuild(chapters, rows, { file = '', seen = null, spare = () => 
     if (to && to.subsections.length) to.subsections.push(...subs);
     else out.chapters.push(...subs.map(s => ({ ...s, expanded: true, subsections: [] })));
   }
+  resettle(out.chapters, chapters);
   return out;
 }

@@ -452,9 +452,22 @@ export function partNow(state, id) {
   return all.some(p => p.id === id) ? id : (all.find(p => p.ex && p.ex.includes(id)) || { id }).id;
 }
 
-/** Ce qui a été noté à la main ce jour-là, partie par partie, la dernière touchée d'abord : [{ s, p }]. */
+/* Dans un écrit de groupe, le détail de chaque jour est commun : state.group.days = { jour: { partie: pages } }, « _ » quand on ne sait pas
+   laquelle (groupes.js). Le journal de chacun n'y garde que ses notes. */
+/** Des pages de plus ou de moins sur une partie, ce jour-là, que le calendrier (activity) vient de compter. */
+export function noteOn(state, id, pages, k) {
+  const { days } = state.group;
+  if (!days[k]) days[k] = {};
+  days[k][id] = hundredth((days[k][id] || 0) + pages);
+}
+
+/** Ce qui a été noté à la main ce jour-là, partie par partie, la dernière touchée d'abord : [{ s, p }]. Dans un groupe : tout ce qu'on sait, la plus servie d'abord. */
 export function partsOn(state, k) {
   const out = new Map();
+  if (state.group) {
+    for (const [id, p] of Object.entries(state.group.days[k] || {})) if (id !== '_') { const s = partNow(state, id); out.set(s, hundredth((out.get(s) || 0) + p)); }
+    return [...out].filter(([, p]) => p > 0).map(([s, p]) => ({ s, p })).sort((a, b) => b.p - a.p);
+  }
   for (const e of [...((state.journal && state.journal[k]) || [])].reverse()) {
     if (!isNoted(e) || !e.s) continue;
     const s = partNow(state, e.s);
@@ -466,9 +479,11 @@ export function partsOn(state, k) {
 /**
  * Les pages de ces derniers jours ont-elles été notées à la main, plutôt qu'écrites dans l'éditeur, ou lues dans un document que
  * l'on redonne au Journal (given) ? On regarde les trois derniers jours où il y en a, sans aujourd'hui. Un jour venu de l'éditeur a
- * son temps d'écriture ; ses pages, comme celles d'un document, n'ont pas de partie (partsOn).
+ * son temps d'écriture ; ses pages, comme celles d'un document, n'ont pas de partie (partsOn). Un groupe note à la main tant qu'il n'a
+ * pas dit où il écrit.
  */
 export function notesByHand(state, today, given = false) {
+  if (state.group) return !Object.keys(state.docFiles || {}).length && !(state.writer && state.writer.on);
   const days = Object.keys(state.activity || {}).filter(k => k < today && writtenOn(state, k) > 0).sort().slice(-3);
   const timed = k => given || ((state.time && state.time[k]) || []).length > 0;
   const hand = days.filter(k => !timed(k) || partsOn(state, k).reduce((n, x) => n + x.p, 0) * 2 >= writtenOn(state, k));
@@ -477,7 +492,7 @@ export function notesByHand(state, today, given = false) {
 
 /** Des pages écrites (ou retirées) ce jour-là dans une partie dont le texte est dans l'éditeur. Zéro plutôt qu'effacer : l'enregistrement se fait en fusion. */
 export function wrotePart(state, k, id, d) {
-  if (!d || !id) return;
+  if (!d || !id || state.group) return;             // dans un groupe, c'est noteOn qui le dit
   const at = state.wrote[k] || (state.wrote[k] = {});
   at[id] = Math.max(0, hundredth((at[id] || 0) + d));
 }
@@ -492,12 +507,12 @@ export function whereOn(state, k) {
   const total = Math.round(Math.max(0, writtenOn(state, k)) * 10);          // en dixièmes de page
   if (!total) return [];
   const by = new Map(partsOn(state, k).map(x => [x.s, x.p]));
-  for (const [s, p] of Object.entries((state.wrote && state.wrote[k]) || {})) by.set(partNow(state, s), (by.get(partNow(state, s)) || 0) + p);
+  if (!state.group) for (const [s, p] of Object.entries((state.wrote && state.wrote[k]) || {})) by.set(partNow(state, s), (by.get(partNow(state, s)) || 0) + p);
   const out = [...by].filter(([, p]) => p > 0).map(([s, p]) => ({ s, n: '', p }));
   const rest = () => total / 10 - out.reduce((n, x) => n + x.p, 0);
   if (rest() >= 0.15) {
     const read = new Map();
-    for (const e of state.syncLog || []) if (e.d === k && e.a > 0) for (const c of e.c || []) if (c.d > 0) read.set(c.n, (read.get(c.n) || 0) + c.d);
+    if (!state.group) for (const e of state.syncLog || []) if (e.d === k && e.a > 0) for (const c of e.c || []) if (c.d > 0) read.set(c.n, (read.get(c.n) || 0) + c.d);
     if (read.size > 1) for (const [n, p] of read) out.push({ s: '', n, p });
     else out.push({ s: '', n: [...read.keys()].join(''), p: rest() });
   }
@@ -522,6 +537,11 @@ export function looseOn(state, k) {
 export function notePart(state, k, id, diff, t = '', quick = false) {
   const d = hundredth(diff);
   if (!d || !id) return 0;
+  if (state.group) {
+    const took = Math.max(d, -((partsOn(state, k).find(x => x.s === id) || { p: 0 }).p));
+    if (took) noteOn(state, id, took, k);
+    return took || 0;
+  }
   const list = ((state.journal && state.journal[k]) || []).slice();
   if (d > 0) {
     // Une saisie sans note se complète ; celle qui porte une note garde ses pages à elle
@@ -545,7 +565,9 @@ export function notePart(state, k, id, diff, t = '', quick = false) {
 
 /** Un jour corrigé à la baisse : ses saisies ne disent pas plus de pages que lui. Les dernières cèdent d'abord. */
 export function fitParts(state, k) {
-  let over = hundredth(partsOn(state, k).reduce((n, x) => n + x.p, 0) - Math.max(0, writtenOn(state, k)));
+  // Dans un groupe, un document relu a pu prendre à une partie ce qu'il donne à une autre : ce qui est en moins compte aussi
+  const said = state.group ? Object.entries(state.group.days[k] || {}).filter(([id]) => id !== '_').map(([, p]) => p) : partsOn(state, k).map(x => x.p);
+  let over = hundredth(said.reduce((n, p) => n + p, 0) - Math.max(0, writtenOn(state, k)));
   for (const { s, p } of partsOn(state, k)) {
     if (over <= 0.004) break;
     over = hundredth(over + notePart(state, k, s, -Math.min(over, p)));
@@ -886,6 +908,9 @@ export function pace(state, today, written) {
    Quand il ne laisse plus un seul jour pour écrire, il cède d'un coup, au cinquième de lui-même : trois semaines, puis quatre
    jours, puis un, puis rien. Il en va de même du temps qu'on a réglé : mieux vaut une dernière page que trois semaines pour relire. */
 const PROOF_DAYS = { these: 21, memoire: 14, rapport: 7, livre: 21, autre: 7 };
+/* À plusieurs, il faut aussi se relire les uns les autres et tout réunir : les premiers jets arrivent vers les trois cinquièmes du
+   temps (un repère des guides de travail de groupe, pas une mesure). Trois semaines en gardent huit jours, six semaines seize. */
+const groupProof = span => (span < 3 ? 0 : span < 7 ? 2 : Math.min(28, Math.max(span >= 10 ? 5 : 3, Math.round(span * 0.38))));
 export function proofDays(state, today) {
   const own = Number.isFinite(state.marginDays) ? state.marginDays : null;
   if (!state.deadline) return own ?? 0;
@@ -894,7 +919,7 @@ export function proofDays(state, today) {
   const holds = m => m < left && countWritingDays(today, addDays(state.deadline, -m), state.writingDays, state.pauses, plus) > 0;
   if (own !== null && holds(own)) return own;
   const span = isDayKey(state.dueFrom) && state.dueFrom < today ? diffDays(state.dueFrom, state.deadline) : left;
-  let m = Math.max(0, Math.min(PROOF_DAYS[state.workType] || PROOF_DAYS.these, Math.floor(span / 5)));
+  let m = state.group ? groupProof(span) : Math.max(0, Math.min(PROOF_DAYS[state.workType] || PROOF_DAYS.these, Math.floor(span / 5)));
   while (m > 0 && !holds(m)) m = Math.floor((m + 1) / 5);
   return m;
 }
