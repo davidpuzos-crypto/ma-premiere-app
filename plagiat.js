@@ -7,7 +7,7 @@
      search()      les trois services, chacun à son rythme : un service muet n'arrête pas les autres
      published()   ce qui a été retrouvé, replacé dans le texte tel qu'il est maintenant, en remarques
 
-   Un extrait : six mots de suite, les plus rares de leur coin de texte, un pour quinze ou vingt mots. Un paragraphe recopié en
+   Un extrait : six mots de suite, les plus rares de leur coin de texte, un pour quatorze ou vingt mots. Un paragraphe recopié en
    porte plusieurs ; il en reste assez quand quelques mots ont été changés. Puis on resserre là où quelque chose répond :
      HAL           les extraits par paquets, puis, dans les seuls documents retrouvés, les mots d'alentour cinq par cinq : on sait
                    où l'emprunt commence et finit (HAL ne donne pas le texte de ses documents)
