@@ -298,6 +298,8 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
     'À tenir : il reste 20 pages d\'ici le 10 janvier, soit 10 par semaine. Le groupe garde ensuite 8 jours pour relire. Ce temps se règle avec « Modifier », à côté de la date.',
     'Une partie dite écrite ne demande plus de pages, même si elle en a moins que prévu : le total du travail suit.']);
   assert.equal(detail(near(2))[1], 'À tenir : il reste 20 pages d\'ici le 30 décembre.', 'moins d\'une semaine, et plus de temps pour relire');
+  assert.equal(detail(near(0))[1], 'À tenir : il reste 20 pages à écrire aujourd\'hui.', 'le dernier jour');
+  assert.match(detail(screen([part('a', 'Contexte', 6, 5.9)]))[1], /^À tenir : il reste 0,1 page d'ici le 10 janvier\. Le groupe garde/, 'presque rien : on ne dit pas « 0 par semaine »');
   assert.deepEqual([{ ...s(), deadline: null }, screen([]), near(-3)].map(x => detail(x).length), [2, 2, 2], 'sans rien à tenir, la phrase s\'en va');
 
   // Un travail court : la date « à ce rythme » est derrière « Détail »

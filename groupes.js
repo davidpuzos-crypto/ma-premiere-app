@@ -992,7 +992,8 @@ export function sayPace(state, fc, today) {
   const by = fc.writingEnd ? nearly(fc.writingEnd, today) : '';
   const out = ['Cette semaine : les pages notées par tout le groupe depuis lundi.'];
   if (fc.need > 0 && fc.remaining > 0 && by) {
-    out.push(`À tenir : il reste ${sayPages(fc.remaining)} d'ici le ${by}${diffDays(today, fc.writingEnd) >= 7 ? `, soit ${num(fc.need)} par semaine` : ''}.${fc.proof > 0 ? ` Le groupe garde ensuite ${spanWords(fc.proof)} pour relire. Ce temps se règle avec « Modifier », à côté de la date.` : ''}`);
+    const days = diffDays(today, fc.writingEnd);
+    out.push(`À tenir : il reste ${sayPages(fc.remaining)} ${days ? `d'ici le ${by}` : 'à écrire aujourd\'hui'}${days >= 7 && tenth(fc.need) > 0 ? `, soit ${num(fc.need)} par semaine` : ''}.${fc.proof > 0 ? ` Le groupe garde ensuite ${spanWords(fc.proof)} pour relire. Ce temps se règle avec « Modifier », à côté de la date.` : ''}`);
   }
   out.push('Une partie dite écrite ne demande plus de pages, même si elle en a moins que prévu : le total du travail suit.');
   return out;
