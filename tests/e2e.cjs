@@ -11560,8 +11560,9 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     [`profiles/${uid}`]: fellow('Virgule Tenace', { v: 2, kind: 'these', cg: 1 }),
     [`users/${uid}/social/main`]: { cg: '2026-12-01T10:00:00.000Z', following: {}, muted: {}, seen: { p: {}, f: '' } }, ...more,
   });
-  const slOpen = async (uid, { tel = false, plan = {}, world = {}, at, fresh = false } = {}) => {
-    const o = await dfOpen(browser, uid, { tel, at, plan: dfPlan(plan), store: fresh ? world : slWorld(uid, world), config: { promo: true, social: true } });
+  // ici : les règles connaissent les signes de vie et les objectifs ; sans quoi elles sont celles d'avant, et rien n'en est promis
+  const slOpen = async (uid, { tel = false, plan = {}, world = {}, at, fresh = false, ici = false } = {}) => {
+    const o = await dfOpen(browser, uid, { tel, at, plan: dfPlan(plan), store: fresh ? world : slWorld(uid, world), config: { promo: true, social: true, ici } });
     const { page, text } = o;
     return { ...o,
       tab: async v => { if (tel && await page.isVisible('#wrTop .wr-back')) await page.click('#wrTop .wr-back'); await page.click(tel ? `.tabbar [data-view="${v}"]` : `.side-views [data-view="${v}"]`); },
@@ -11569,34 +11570,39 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       hall: async () => { await page.click('#promoTogether'); await page.waitForSelector('#hallModal:not(.hidden)'); },
       inRoom: () => page.waitForSelector('#talkModal.is-salon:not(.hidden) [data-sl="leave"]'),
       head: async () => [await text('.sl-title'), await text('.sl-sub'), await text('.sl-dial')],
+      leave: () => page.click('#tkDesk >> text=Quitter le salon'),
+      // Les personnes de la table, et l'objectif de chacune : [['Vous', 'Une page'], …]
+      table: () => page.$$eval('#tkDesk .sl-people .sl-who', els => els.map(e => [...e.children].map(x => x.textContent.replace(/[\u00A0\u202F]/g, ' ')))),
       other: (path, data) => page.evaluate(([p, d]) => window.__fbStore.remoteSet(p, d), [path, data]),
       ago: () => page.evaluate(u => window.__fbStore.later(u), uid),
     };
   };
   const SL_WRITER = { writer: { store: 'account', dev: '', on: true, typo: true, layout: {}, own: { c1: true } } };
 
-  for (const tel of [false, true]) await test(`Écrire ensemble (${tel ? 'téléphone' : 'ordinateur'}) : ouvrir un salon, écrire à plusieurs, la pause, la fin, le dire aux autres`, async () => {
+  for (const tel of [false, true]) await test(`Écrire ensemble (${tel ? 'téléphone' : 'ordinateur'}) : ouvrir un salon, écrire à plusieurs, la pause, la fin, un mot aux autres`, async () => {
     const uid = tel ? 'u_sltel' : 'u_sl';
     const daily = { on: true, since: '2026-12-10', where: '', work: 0, rest: 0, sound: true, won: [] };
     const o = await slOpen(uid, { tel, plan: { ...SL_WRITER, daily, sessionMinutes: 45 }, world: { [`users/${uid}/texts/c1`]: dfText } });
     const { ctx, page, text, tab, tick, head, saved, says, clear, wait } = o;
     await tab('promo');
 
-    // 1. Un seul bouton sur la page ; derrière, une durée et « C'est parti »
+    // 1. Un seul bouton sur la page ; derrière, une durée et « Ouvrir un salon »
     await page.waitForSelector('#promoTogether:not(.hidden)');
     assert.equal(await text('#promoTogether'), 'Écrire ensemble');
     await o.hall();
-    assert.deepEqual(await page.$$eval('#hallModal .hl-t', els => els.map(e => e.textContent)), ['Ouvrir un salon', 'Les rendez-vous'], 'personne n\'écrit en ce moment : rien de plus à lire');
-    assert.deepEqual(await page.$$eval('#hallModal .df-chip', els => els.map(e => [e.textContent.replace(/\u00A0/g, ' '), e.getAttribute('aria-checked')].join(' '))), ['30 min false', '40 min false', '1 h true', '2 h false']);
+    await page.waitForFunction(() => /Aucun rendez-vous/.test(document.getElementById('hlBody').textContent));
+    assert.deepEqual(await page.$$eval('#hallModal .hl-t', els => els.map(e => e.textContent)), ['Le prochain rendez-vous', 'Écrire maintenant'], 'personne n\'écrit en ce moment : rien de plus à lire');
+    assert.deepEqual(await page.$$eval('#hallModal .df-chip', els => els.map(e => [e.textContent.replace(/\u00A0/g, ' '), e.getAttribute('aria-checked')].join(' '))), ['30 min false', '1 h true', '2 h false']);
     assert.equal(await page.locator('#hallModal .btn-primary').count(), 1, 'un seul bouton en couleur');
-    assert.match(await text('#hallModal .hl-open'), /Avec cinq minutes de pause au milieu\./);
-    await page.click('#hallModal >> text=C\'est parti');
+    assert.match(await text('#hallModal .hl-open'), /Qui ouvre le Journal pendant ce temps voit votre salon et peut vous rejoindre\. Votre temps compte dans tous les cas\.$/);
+    await page.click('#hallModal >> text=Ouvrir un salon');
     await o.inRoom();
     const [p] = await postsOf(page, uid);
     assert.deepEqual([p.tag, p.t, p.nc, p.st || null, p.r], ['seance', slCall('1 h'), 0, null, {}]);
     await tick(1000);
     let h = await head();
-    assert.deepEqual([h[0], h[1]], ['On écrit', 'Vous y êtes. Les autres peuvent arriver jusqu\'à la fin.']);
+    assert.deepEqual([h[0], h[1]], ['Vous ouvrez la salle', 'On peut vous rejoindre jusqu\'à 10 h.'], 'la première personne ouvre : jamais un constat de vide');
+    assert.equal(await page.isVisible('#tkForm'), false, 'personne à qui parler : pas de discussion');
     assert.match(h[2], /^pause dans (25:00|24:\d\d)$/);
     assert.equal(await text('#tkRoom .df-acts'), 'Ouvrir mon texte Inviter');
     assert.equal(await page.isVisible('#hallModal'), false);
@@ -11604,9 +11610,13 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     let d = await saved();
     assert.deepEqual([d.chrono.room.id, d.chrono.room.len, d.chrono.where], [p.id, 60, 'ici']);
 
-    // 2. Quelqu'un arrive, et le dit ; on lui répond
+    // 2. Quelqu'un arrive ; la discussion est repliée, on l'ouvre pour lui dire un mot
     await o.other(`posts/${p.id}`, { r: { a1: 'c' } });
-    await page.waitForFunction(() => /Avec Marge\sPatiente\./.test(document.querySelector('.sl-sub').textContent));
+    await page.waitForFunction(() => /Marge\sPatiente/.test(document.getElementById('tkDesk').textContent));
+    assert.deepEqual((await head()).slice(0, 2), ['On écrit', 'Jusqu\'à 10 h.']);
+    assert.equal(await text('#tkRoom .df-acts'), 'Ouvrir mon texte');
+    assert.deepEqual([await text('#tkHush'), await page.isVisible('#tkForm')], ['Dire un mot aux autres', false]);
+    await page.click('#tkHush');
     await page.fill('#tkText', 'Je finis la page 4.');
     await page.click('.tk-send');
     await page.waitForSelector('.tk-r.own');
@@ -11640,27 +11650,29 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await wait('15:00');
     await tick(1500);
     h = await head();
-    assert.equal(h[0], 'On souffle');
+    assert.deepEqual([h[0], h[1]], ['C\'est la pause', 'On reprend à 9 h 30.']);
     assert.match(h[2], /^reprise dans (5:00|4:\d\d)$/);
+    assert.equal(await page.isVisible('#tkForm'), true, 'à la pause, la discussion s\'ouvre d\'elle-même');
     assert.equal(await page.getAttribute('#tkText', 'placeholder'), 'Alors, ça avance\u00A0?');
     await wait('05:30');
     await tick(1500);
     assert.equal((await head())[0], 'On écrit');
     assert.match((await head())[2], /^fin dans 29:\d\d$/);
+    assert.equal(await page.isVisible('#tkForm'), false, 'elle se replie quand on reprend');
 
-    // 5. La fin : le temps écrit compte pour le défi du jour, et l'on dit ce que l'on a fait
+    // 5. La fin : le temps écrit compte pour le défi du jour, et l'on peut en dire un mot
     await clear();
     await wait('29:40');
     await tick(1500);
-    await page.waitForFunction(() => /C'est fini/.test(document.querySelector('.sl-title').textContent));
+    await page.waitForFunction(() => /Salon terminé/.test(document.querySelector('.sl-title').textContent));
     assert.match(await text('.sl-sub'), /^5[45] min d'écriture, avec Marge Patiente\. Défi du jour réussi\.$/);
     assert.equal(await page.isVisible('#chronoPill'), false);
     d = await saved();
     assert.deepEqual([d.chrono || null, d.daily.won], [null, [DF_DAY]]);
     dfNear(dfTotal(d.time[DF_DAY]), 3300, 'cinquante-cinq minutes, pause retirée', 30);
     await o.ago();
-    await page.click('#tkRoom >> text=Dire ce que j\'ai fait');
-    assert.match(await page.inputValue('#tkText'), /^Fini : 5[45]\u00A0min d'écriture\. $/);
+    assert.equal(await page.getAttribute('#tkText', 'placeholder'), 'Un mot sur ce salon\u00A0?');
+    await page.fill('#tkText', 'Fini : deux pages.');
     await page.waitForTimeout(400);
     await page.screenshot({ path: path.join(SHOTS, `64-salon-02-fini${tel ? '-tel' : ''}.png`) });
     await page.click('.tk-send');
@@ -11702,13 +11714,15 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await o.inRoom();
     assert.equal((await stored(page, `posts/${id}`)).r[uid], 'c');
     await o.tick(1500);
-    assert.deepEqual((await o.head()).slice(0, 2), ['On écrit', 'Avec Marge Patiente et Note de Bas.']);
+    assert.deepEqual((await o.head()).slice(0, 2), ['On écrit', 'Jusqu\'à 9 h 50.']);
+    assert.deepEqual(await o.table(), [['Marge Patiente'], ['Note de Bas']]);
     assert.match((await o.head())[2], /^pause dans 1[45]:\d\d$/, 'on arrive en cours de route : le chrono est celui de tous');
-    assert.equal(await o.text('#tkRoom .df-acts'), 'Inviter', 'ses pages sont ailleurs : rien à ouvrir ici');
+    assert.equal(await page.locator('#tkRoom .btn').count(), 0, 'ses pages sont ailleurs : rien à ouvrir ici');
+    assert.match(await o.text('#tkDesk .sl-links'), /^Inviter quelqu'un Quitter le salon$/);
 
     // 2. Partir au bout de deux minutes : on n'y a pas vraiment écrit ; au bout de vingt, si
     await o.wait('02:00');
-    await page.click('#tkRoom >> text=Quitter le salon');
+    await o.leave();
     await page.waitForFunction(([k, u]) => !(u in window.__fbStore.get(k).r), [`posts/${id}`, uid]);
     assert.match(await o.says(), /Vous avez quitté le salon\. 2 min d'écriture : c'est noté\./);
     assert.equal(await page.isVisible('#talkModal'), false);
@@ -11716,7 +11730,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.click('#promoFeed .sl-card.live >> text=Rejoindre');
     await o.inRoom();
     await o.wait('11:00');
-    await page.click('#tkRoom >> text=Quitter le salon');
+    await o.leave();
     await page.waitForFunction(([k, u]) => window.__fbStore.get(k).r[u] === 'm', [`posts/${id}`, uid]);
     const d = await o.saved();
     assert.equal(d.chrono || null, null);
@@ -11725,15 +11739,19 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     // 3. Son propre salon, où personne ne vient : l'annonce disparaît avec lui
     await o.clear();
     await o.hall();
-    assert.match(await o.text('#hallModal .hl-now'), /Marge Patiente et Note de Bas encore 3[5-7] min Rejoindre/);
-    assert.equal(await o.text('#hallModal .hl-open .hl-t'), 'Ou en ouvrir un');
+    assert.match(await o.text('#hallModal .hl-now'), /Marge Patiente et Note de Bas écrivent, encore 3[5-7] min\. Rejoindre/);
+    assert.equal(await page.locator('#hallModal .btn-primary').count(), 1, 'quelqu\'un écrit : le rejoindre passe avant');
     await page.click('#hallModal [data-sl="len"][data-v="30"]');
-    assert.match(await o.text('#hallModal .hl-open'), /D'une traite, sans pause\./);
-    await page.click('#hallModal >> text=C\'est parti');
+    // Il y a déjà un salon où il reste plus d'un quart d'heure : on propose d'abord de le rejoindre
+    await page.click('#hallModal >> text=Ouvrir un salon');
+    await page.waitForSelector('#hallModal .hl-open >> text=Ouvrir le mien');
+    assert.match(await o.text('#hallModal .hl-open'), /Il y a déjà un salon ouvert\. Marge Patiente et Note de Bas écrivent, encore 3[5-7] min\. Ouvrir le mien Rejoindre$/);
+    assert.equal((await postsOf(page, uid)).length, 0, 'rien n\'est publié tant que l\'on n\'a pas choisi');
+    await page.click('#hallModal .hl-open >> text=Ouvrir le mien');
     await o.inRoom();
     assert.equal((await postsOf(page, uid)).length, 1);
     await o.wait('07:00');
-    await page.click('#tkRoom >> text=Quitter le salon');
+    await o.leave();
     await page.waitForFunction(u => !Object.values(window.__fbStore.all()).some(v => v.tag === 'seance' && v.uid === u), uid);
     assert.equal(await page.locator('#promoFeed .sl-card.live').count(), 1, 'il ne reste que celui des autres');
     assert.deepEqual(page._errors, []);
@@ -11766,17 +11784,20 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const id = Object.keys(rdv)[0].slice(6);
     const o = await slOpen(uid, { world: rdv, plan: SL_WRITER });
     const { ctx, page, text, tab, tick, wait, clear } = o;
-    // 1. S'inscrire à celui de quelqu'un : c'est noté, et cela va dans son agenda
+    // 1. S'inscrire à celui de quelqu'un : puis deux gestes, le mettre dans son agenda, inviter
     await tab('promo');
     await page.waitForSelector('#promoFeed .sl-card');
     assert.match(await text('#promoFeed .post'), /Marge Patiente.*Rendez-vous.*Du lundi au vendredi à 10 h 30, pendant 1 h.*2 personnes y viennent.*Je viens/);
     await o.hall();
-    assert.match(await text('#hallModal .hl-rdv'), /Du lundi au vendredi à 10 h 30 1 h, avec Marge Patiente et Note de Bas Je viens/);
-    await page.click('#hallModal .hl-rdv >> text=Je viens');
-    await page.waitForFunction(() => document.getElementById('hlTitle').textContent === 'C\'est noté');
-    assert.match(await text('#hlBody'), /^Du lundi au vendredi à 10 h 30, pendant 1 h\. Il est dans votre Agenda, et votre tableau de bord le rappelle une heure avant\. Le salon ouvre dix minutes avant/);
+    assert.equal(await text('#hallModal .hl-next'), 'Le prochain rendez-vous Aujourd\'hui à 10 h 30, pendant 1 h. Tenu par Marge Patiente, du lundi au vendredi. Note de Bas y vient aussi. Je viens');
+    assert.equal(await page.locator('#hallModal .btn-primary').count(), 1, 'le rendez-vous passe avant « Ouvrir un salon »');
+    await page.click('#hallModal .hl-next >> text=Je viens');
+    await page.waitForSelector('#hallModal >> text=Ajouter à l\'agenda');
+    assert.equal(await text('#hallModal .hl-next'), 'Le prochain rendez-vous Aujourd\'hui à 10 h 30, pendant 1 h. Vous y serez, avec Marge Patiente et Note de Bas, du lundi au vendredi. Ajouter à l\'agenda Inviter quelqu\'un Je ne viens plus');
+    assert.equal(await page.locator('#hallModal .btn-primary').count(), 0, 'on y vient : plus rien ne presse');
     assert.equal((await stored(page, `posts/${id}`)).r[uid], 'c');
     assert.deepEqual((await stored(page, `users/${uid}/social/main`)).rdv[id], { name: 'Marge Patiente', days: [1, 2, 3, 4, 5], time: 630, len: 60, zone: 'Europe/Paris' });
+    await page.click('#hallModal >> text=Ajouter à l\'agenda');
     const google = new URL(await page.getAttribute('#hallModal a[href*="google"]', 'href')).searchParams;
     assert.match(google.get('dates'), /^20261216T103000\/20261216T113000$/);
     assert.match(google.get('recur'), /RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR/);
@@ -11785,28 +11806,29 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const ics = fs.readFileSync(await file.path(), 'utf8');
     assert.match(ics, /RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR/);
     assert.match(ics, /TRIGGER:-PT10M/);
-    await page.click('#hallModal >> text=Fermer');
+    await page.click('#hallModal .modal-x');
 
     // 2. En proposer un, chaque semaine : ses jours, choisis un à un, l'heure, la durée
     await o.hall();
-    assert.match(await text('#hallModal .hl-rdv [aria-pressed="true"]'), /J'y serai/);
-    await page.click('#hallModal >> text=Proposer un rendez-vous');
+    assert.match(await text('#hallModal .hl-next'), /Vous y serez/);
+    await page.click('#hallModal >> text=Proposer une autre heure');
     assert.equal(await page.locator('#hallModal .day-chip').count(), 0, 'pour un seul jour, pas de jours à cocher');
     await page.click('#hallModal [data-sl="when"][data-v="weekly"]');
     assert.equal(await page.inputValue('#hlTime'), '09:00', 'son heure d\'écriture');
     assert.equal(await page.locator('#hallModal .day-chip.on').count(), 0, 'aucun jour coché d\'avance : on ne s\'engage pas par mégarde');
-    assert.equal(await text('#hlSay'), 'Choisissez au moins un jour.');
+    assert.equal(await text('.hl-say'), 'Choisissez au moins un jour.');
     await page.click('#hallModal .day-chip[aria-label="lundi"]');
     await page.click('#hallModal .day-chip[aria-label="dimanche"]');
     await page.fill('#hlTime', '20:15');
-    assert.equal(await text('#hlSay'), 'Le lundi et le dimanche à 20 h 15, pendant 30 min.', 'sans défi du jour, une demi-heure');
-    await page.click('#hallModal [data-sl="planlen"][data-v="40"]');
+    assert.equal(await text('.hl-say'), 'Le lundi et le dimanche à 20 h 15, pendant 1 h.', 'une heure, si l\'on ne dit rien');
+    await page.click('#hallModal [data-sl="planlen"][data-v="30"]');
     assert.equal(await page.inputValue('#hlTime'), '20:15', 'choisir la durée ne perd pas l\'heure');
     await page.click('#hallModal .modal-actions >> text=Proposer');
-    await page.waitForFunction(() => document.getElementById('hlTitle').textContent === 'Rendez-vous proposé');
+    await toastSeen(page, /Rendez-vous proposé\./);
     const [mine] = await postsOf(page, uid);
-    assert.equal(mine.t, 'Rendez-vous d\'écriture : le lundi et le dimanche à 20 h 15 (Europe/Paris), pendant 40 min. Qui vient ?');
-    await page.click('#hallModal >> text=Fermer');
+    assert.equal(mine.t, 'Rendez-vous d\'écriture : le lundi et le dimanche à 20 h 15 (Europe/Paris), pendant 30 min. Qui vient ?');
+    assert.match(await text('#hallModal .hl-next'), /Dimanche à 20 h 15, pendant 30 min\. Votre rendez-vous, le lundi et le dimanche\. La promo le voit, et peut s'y ajouter\. Ajouter à l'agenda Inviter quelqu'un Retirer ce rendez-vous Voir l'autre rendez-vous$/, 'le sien, en grand');
+    await page.click('#hallModal .modal-x');
 
     // 3. Une heure avant, une ligne sur le tableau de bord ; dix minutes avant, un message ; la première personne ouvre la séance
     await tab('these');
@@ -11822,20 +11844,21 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const sitting = `posts/${slId(slAt('10:30'), id.slice(14))}`;
     assert.equal((await stored(page, sitting)).t, 'Salon d\'écriture : 1 h, au rendez-vous de Marge Patiente.');
     let h = await o.head();
-    assert.equal(h[0], 'On commence bientôt');
+    assert.deepEqual([h[0], h[1]], ['Vous ouvrez la salle', 'On commence à 10 h 30. On peut vous rejoindre jusqu\'à 11 h 30.']);
     assert.match(h[2], /^début dans (9|10):\d\d$/);
     await o.other(sitting, { r: { a2: 'c' } });
     await wait('10:00');
     await tick(1500);
     h = await o.head();
-    assert.deepEqual([h[0], h[1]], ['On écrit', 'Avec Note de Bas.']);
-    await page.click('#tkRoom >> text=Quitter le salon');
+    assert.deepEqual([h[0], h[1]], ['On écrit', 'Jusqu\'à 11 h 30.']);
+    assert.deepEqual(await o.table(), [['Note de Bas']]);
+    await o.leave();
     await page.waitForSelector('#talkModal.hidden', { state: 'attached' });
 
     // 4. Retirer le sien ; celui de quelqu'un d'autre retiré : on le dit une fois
     await tab('promo');
     await o.hall();
-    await page.click('#hallModal .hl-rdv >> text=Retirer');
+    await page.click('#hallModal .hl-next >> text=Retirer ce rendez-vous');
     await page.waitForFunction(k => !window.__fbStore.get(k), `posts/${mine.id}`);
     assert.match(page._dialogs.pop() || '', /Retirer ce rendez-vous \?/);
     await page.click('#hallModal .modal-x');
@@ -11848,11 +11871,11 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await o.other(`posts/${slId(born - 60000, 'salona3a')}`, { v: 1, uid: 'a3', name: SL.a3, kind: 'these', tag: 'seance', t: slCall('40 min'), at: { __ts: born - 60000 }, r: {}, nc: 0 });
     await wait('04:05');             // hors de la promo, une question toutes les quatre minutes suffit
     await toastSeen(page, /Encre\sSèche ouvre un salon d'écriture, pour 40\smin\./);
-    assert.match(await text('#tdPromoTxt'), /^Encre Sèche, dans un salon d'écriture, encore 3[3-9] min$/);
+    assert.match(await text('#tdPromo'), /^Encre Sèche écrit, encore 3[3-9] min\. Rejoindre$/);
     await clear();
     await tick(60000);
     assert.equal(await o.says(), '', 'dit une fois, pas deux');
-    await page.click('#tdPromo');
+    await page.click('#tdPromoTxt');
     await page.waitForSelector('#talkModal.is-salon:not(.hidden)');
     assert.equal(await text('#tkRoom .df-acts'), 'Rejoindre', 'on regarde avant d\'entrer');
     await page.click('#talkModal .modal-x');
@@ -11862,13 +11885,15 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.evaluate(() => { const at = new Date(Date.now() - 120000).toISOString(); window.__fbStore.remoteAll({ 'profiles/a1': { ...window.__fbStore.get('profiles/a1'), v: 3, updatedAt: at }, 'profiles/a2': { ...window.__fbStore.get('profiles/a2'), updatedAt: at } }); });
     await o.hall();
     assert.equal((await stored(page, `profiles/${uid}`)).v, 2);
-    await page.click('#hallModal >> text=Voir qui est en ligne, et y apparaître');
+    await page.click('#hallModal >> text=Réglages');
+    assert.equal(await page.locator('#hallModal .hl-on').count(), 0);
+    await page.click('#hallModal >> text=Me montrer en ligne, et voir qui l\'est');
     await page.waitForFunction(() => /Marge\sPatiente en ligne/.test(document.querySelector('.hl-on').textContent));
     assert.equal((await stored(page, `profiles/${uid}`)).v, 3);
     assert.equal((await stored(page, `users/${uid}/social/main`)).online, true);
-    await page.click('#hallModal >> text=Ne plus me montrer');
+    await page.click('#hallModal >> text=Me montrer en ligne, et voir qui l\'est');
     await page.waitForFunction(k => window.__fbStore.get(k).v === 2, `profiles/${uid}`);
-    assert.equal(await text('.hl-on'), 'Voir qui est en ligne, et y apparaître');
+    assert.equal(await page.locator('#hallModal .hl-on').count(), 0);
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });
@@ -12132,18 +12157,20 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const uid = 'u_slsoir', priv = `users/${uid}/social/main`;
     const o = await slOpen(uid, { tel: true, at: `${DF_DAY}T18:05:00+01:00` });
     const { ctx, page, text, tab, tick, wait, clear } = o;
-    const say = () => text('#hlSay');
+    const say = () => text('.hl-say');
     const when = v => page.click(`#hallModal [data-sl="when"][data-v="${v}"]`);
     const chips = () => page.$$eval('#hallModal .hl-when .df-chip', els => els.map(e => `${e.textContent}${e.getAttribute('aria-checked') === 'true' ? ' ✓' : ''}`));
 
     // 1. Aujourd'hui d'abord, à une heure où l'on a encore le temps de le voir ; la phrase dit ce qui partira
     await tab('promo');
     await o.hall();
-    await page.click('#hallModal >> text=Proposer un rendez-vous');
+    await page.waitForSelector('#hallModal >> text=Aucun rendez-vous pour l\'instant. Proposez une heure, les autres s\'y ajoutent.');
+    await page.click('#hallModal .hl-next >> text=Proposer une heure');
     assert.deepEqual(await chips(), ['Aujourd\'hui ✓', 'Demain', 'Un autre jour', 'Chaque semaine']);
-    assert.deepEqual([await page.inputValue('#hlTime'), await say()], ['20:00', 'Ce soir à 20 h, pendant 30 min.']);
+    assert.deepEqual([await page.inputValue('#hlTime'), await say()], ['20:00', 'Ce soir à 20 h, pendant 1 h.']);
+    await page.click('#hallModal [data-sl="planlen"][data-v="30"]');
+    assert.equal(await say(), 'Ce soir à 20 h, pendant 30 min.');
     await page.click('#hallModal [data-sl="planlen"][data-v="60"]');
-    assert.equal(await say(), 'Ce soir à 20 h, pendant 1 h.');
     await when('tomorrow');
     assert.deepEqual([await page.inputValue('#hlTime'), await say()], ['09:00', 'Demain à 9 h, pendant 1 h.'], 'demain : à son heure d\'écriture');
     await when('date');
@@ -12167,14 +12194,15 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.ok(await page.evaluate(() => { const m = document.querySelector('#hallModal .modal'); return m.scrollWidth <= m.clientWidth; }), 'rien ne déborde');
     await page.screenshot({ path: path.join(SHOTS, '64-salon-03-ce-soir-tel.png') });
     await page.click('#hallModal .modal-actions >> text=Proposer');
-    await page.waitForFunction(() => document.getElementById('hlTitle').textContent === 'Rendez-vous proposé');
-    assert.match(await text('#hlBody'), /^Ce soir à 21 h, pendant 1 h\. Il est dans votre Agenda, et votre tableau de bord le rappelle une heure avant\./);
+    await toastSeen(page, /Rendez-vous proposé\./);
+    assert.equal(await text('#hallModal .hl-next'), 'Le prochain rendez-vous Ce soir à 21 h, pendant 1 h. Votre rendez-vous. La promo le voit, et peut s\'y ajouter. Ajouter à l\'agenda Inviter quelqu\'un Retirer ce rendez-vous');
+    await page.click('#hallModal >> text=Ajouter à l\'agenda');
     const google = new URL(await page.getAttribute('#hallModal a[href*="google"]', 'href')).searchParams;
     assert.deepEqual([google.get('dates'), google.get('recur')], ['20261216T210000/20261216T220000', null]);
     const [mine] = await postsOf(page, uid);
     assert.equal(mine.t, 'Rendez-vous d\'écriture : 2026-12-16 à 21 h (Europe/Paris), pendant 1 h. Qui vient ?', 'la date dans un ordre qui se trie');
     assert.deepEqual((await stored(page, priv)).rdv[mine.id], { name: 'Virgule Tenace', on: DF_DAY, days: [], time: 1260, len: 60, zone: 'Europe/Paris' });
-    await page.click('#hallModal >> text=Fermer');
+    await page.click('#hallModal .modal-x');
     assert.match(await text('#promoFeed .post'), /Virgule Tenace.*Rendez-vous.*Ce soir à 21 h, pendant 1 h.*Vous y serez\./);
 
     // 2. On le retrouve sans le chercher : une ligne sur le tableau de bord, qui dit qui vient, et sa place dans l'Agenda
@@ -12205,20 +12233,20 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await o.other(sitting, { r: { a1: 'c' } });
     await wait('01:10:00');
     await tick(1500);
-    await page.waitForFunction(() => /C'est fini/.test(document.querySelector('.sl-title').textContent));
+    await page.waitForFunction(() => /Salon terminé/.test(document.querySelector('.sl-title').textContent));
 
-    // 4. Ses pages sont ailleurs : on les note d'abord, puis on le raconte, avec le compte déjà écrit
-    assert.equal(await text('#tkRoom .df-acts'), 'Noter mes pages Dire ce que j\'ai fait');
-    await page.click('#tkRoom >> text=Noter mes pages');
+    // 4. Ses pages sont ailleurs : on les note d'abord, puis vient une suite, une seule
+    assert.equal(await text('#tkDesk'), 'Et vos pages ? Noter mes pages Plus tard');
+    await page.click('#tkDesk >> text=Noter mes pages');
     await page.waitForSelector('#logModal:not(.hidden)');
     await page.fill('#logPages', '1,5');
     await page.click('#logModal >> text=Enregistrer');
     await page.waitForSelector('#talkModal.is-salon:not(.hidden)');
-    await page.waitForFunction(() => /^Dire ce que/.test(document.querySelector('#tkRoom .df-acts').textContent.trim()));
+    await page.waitForFunction(() => /même heure/.test(document.getElementById('tkDesk').textContent));
+    assert.equal(await text('#tkDesk'), 'Demain à la même heure ? Le proposer');
     assert.equal((await o.saved()).activity[DF_DAY], 1.5);
     await o.ago();
-    await page.click('#tkRoom >> text=Dire ce que j\'ai fait');
-    assert.match(flatLabel(await page.inputValue('#tkText')), /^Fini : 5[45] min d'écriture, 1,5 page\.$/);
+    await page.fill('#tkText', 'Fini.');
     await page.click('.tk-send');
     await page.waitForSelector('.tk-r.own:not(.sending)');
     await page.click('#talkModal .modal-x');
@@ -12231,7 +12259,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.evaluate(() => { closeModal('hallModal'); promoDo('salon', 'hall'); });
     await page.waitForFunction(k => !Object.keys((window.__fbStore.get(k) || {}).rdv || {}).length, priv);
     await page.waitForFunction(k => !window.__fbStore.get(k), `posts/${mine.id}`);
-    assert.doesNotMatch(await text('#hallModal .hl-rdv'), /21 h/);
+    assert.doesNotMatch(await text('#hallModal .hl-next'), /21 h/);
     await page.evaluate(() => closeModal('hallModal'));
     assert.match(await text('#promoFeed'), /2 personnes ont écrit ensemble pendant 1 h/);
     assert.deepEqual(page._dialogs, []);
@@ -12287,7 +12315,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       await vuRelay(a, b); await vuRelay(b, a);
       await a.feed(); await b.feed();
       await a.join(); await b.join();
-      await b.page.waitForFunction(() => /^Avec Encre\sSèche et Marge\sPatiente\.$|^Avec Marge\sPatiente et Encre\sSèche\.$/.test(document.querySelector('.sl-sub').textContent));
+      await b.page.waitForFunction(() => [/Encre\sSèche/, /Marge\sPatiente/].every(n => n.test(document.getElementById('tkDesk').textContent)));
 
       // 1. Une ligne, et rien d'autre : la caméra est éteinte, personne ne la demande
       await a.page.waitForSelector('#tkCams:not(.hidden)');
@@ -12387,7 +12415,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       await a.page.waitForFunction(() => document.querySelectorAll('#camStrip .cam-tile').length === 1);
       assert.match(await b.text('#camLine'), /^Marge Patiente a allumé sa caméra\./);
       await a.page.click('#camDock [data-cam="back"]');
-      await a.page.click('#tkRoom >> text=Quitter le salon');
+      await a.page.click('#tkDesk >> text=Quitter le salon');
       await toastSeen(a.page, /Vous avez quitté le salon\./);
       await a.page.waitForFunction(() => !Object.keys(window.__fbStore.all()).some(k => k.includes('/cams/')), null, { polling: 200 });
       assert.deepEqual([await a.lit(), await a.page.isVisible('#camDock'), await a.page.evaluate(() => localStorage.getItem('jdb_cam'))], [0, false, '']);
@@ -12410,10 +12438,11 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
         await o.page.waitForTimeout(1600);
         assert.equal(o.page._requests.some(u => /cameras\.js/.test(u)), !blind, 'rien à charger si l\'appareil ne sait pas');
         assert.deepEqual([await o.page.isVisible('#tkCams'), await o.page.isVisible('#camDock'), await o.page.isVisible('#camModal')], [false, false, false]);
+        await o.page.click('#tkHush');
         await o.page.fill('#tkText', 'Je finis la page 4.');
         await o.page.click('.tk-send');
         await o.page.waitForSelector('.tk-r.own');
-        await o.page.click('#tkRoom >> text=Quitter le salon');
+        await o.page.click('#tkDesk >> text=Quitter le salon');
         await toastSeen(o.page, /Vous avez quitté le salon\./);
         assert.deepEqual([(await toasts(o.page)).length, o.page._errors], [1, []], 'aucun message d\'erreur');
         await o.ctx.close();
@@ -12600,7 +12629,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.click('.sidebar [data-view="promo"]');
     await page.waitForSelector(`[data-post="${talkedId}"] .sl-card`);
     assert.equal(await page.locator(`[data-post="${emptyId}"]`).count(), 0);
-    assert.match(await plain(page, `[data-post="${talkedId}"] .sl-card`), /Encore 40 min ?Personne pour le moment/);
+    assert.match(await plain(page, `[data-post="${talkedId}"] .sl-card`), /Encore 40 min ?La salle est ouverte/, 'jamais un constat de vide');
     await page.clock.runFor(5 * 60000);
     assert.match(await plain(page, `[data-post="${talkedId}"] .sl-card`), /Encore 3[45] min/, 'le temps restant suit');
     // 3. Je viens au rendez-vous du soir, puis je masque la personne : je ne suis plus inscrit·e

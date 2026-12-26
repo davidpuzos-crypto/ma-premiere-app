@@ -134,7 +134,7 @@ export function fillBlock(el, html, force) {
   const a = document.activeElement;
   const inside = a && a !== el && el.contains(a) ? a : null;
   if (inside && !force && /^(INPUT|SELECT|TEXTAREA)$/.test(inside.tagName) && inside.type !== 'checkbox') { el._late = true; return; }
-  const name = !inside ? '' : inside.dataset.ag ? 'ag' : inside.dataset.df ? 'df' : inside.dataset.du ? 'du' : '';
+  const name = (inside && ['ag', 'df', 'du', 'sl'].find(n => inside.dataset[n])) || '';
   const key = !inside ? '' : inside.id ? '#' + inside.id : name ? `[data-${name}="${inside.dataset[name]}"]${inside.dataset.v !== undefined ? `[data-v="${inside.dataset.v}"]` : ''}` : '';
   el.innerHTML = html;
   el._html = html;

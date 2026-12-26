@@ -3906,6 +3906,58 @@ console.log('chrono.js : défi quotidien OK');
   assert.deepEqual([S.forgotten(alone, at(D, '14:20')), S.forgotten(alone, at(D, '14:25')), S.forgotten({ ...alone, replies: 1 }, at(D, '15:00')), S.forgotten(now, at(D, '15:00'))], [false, true, false, false]);
   assert.equal(S.forgotten(post('Trois pages.'), at(D, '20:00')), false);
 
+  // Page fermée : au bout de douze minutes sans signe, on ne l'affiche plus. Un signe d'avant la séance ne dit rien, une personne sans signe reste
+  const lines = { a1: { at: at(D, '14:04') }, b2: { at: at(D, '14:10') }, e5: { at: at(D, '09:00') } };
+  const four = post(S.callText(60), { r: { b2: 'c', d4: 'c', e5: 'c' } });
+  assert.deepEqual(['14:15', '14:16', '14:21', '14:22'].map(t => S.present(four, lines, at(D, t)).join(' ')), ['a1 b2 d4 e5', 'b2 d4 e5', 'b2 d4 e5', 'd4 e5']);
+  assert.deepEqual(S.present(four, null, at(D, '14:59')), ['a1', 'b2', 'd4', 'e5'], 'signes pas encore lus : les réactions suffisent');
+  assert.deepEqual([1, 5, 7, 20].map(n => S.signEvery(n) / 60000), [5, 5, 7, 10]);
+  assert.ok([1, 7, 20, 100].every(n => S.signEvery(n) < S.GONE), 'le signe suivant arrive avant que l\'on disparaisse');
+
+  // En retard : la durée proposée finit à l'heure prévue, trente minutes au moins ; et les suivants retrouvent ce salon
+  {
+    const start = at(D, '20:30');
+    const late = (len, t) => S.lateLen({ len }, start, at(D, t));
+    assert.deepEqual([late(60, '20:50'), late(60, '21:20'), late(120, '20:50'), late(120, '21:30'), late(120, '21:31'), late(30, '20:45')], [30, 30, 60, 60, 30, 30]);
+    const r = post(S.rdvText({ on: D, days: [], time: 1230, len: 60, zone }), { id: postIdAt(at(D, '12:00'), 'k3k3k3k3') });
+    const open = (t, of, id = 'zzzzzzzz') => post(of ? S.sittingText(30, of) : S.callText(30), { id: postIdAt(at(D, t), id), uid: 'b2', name: 'Note de Bas' });
+    const list = [open('20:10', 'Marge Patiente'), open('20:52', ''), open('20:51', 'Ibid'), open('20:50', 'Marge Patiente', 'llllllll')];
+    assert.equal(S.lateFor(list, r, start).id, postIdAt(at(D, '20:50'), 'llllllll'));
+    assert.deepEqual([S.lateFor(list.slice(0, 3), r, start), S.lateFor([open('21:31', 'Marge Patiente')], r, start)], [null, null], 'ni d\'avant, ni d\'un autre rendez-vous, ni d\'après');
+  }
+
+  // Les rendez-vous d'un jour, ceux de chaque semaine compris : de quoi dire celui de ce soir, et ne pas en proposer un second sans le savoir
+  {
+    const one = (r, id) => post(S.rdvText({ days: [], len: 60, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...r }), { id: postIdAt(at(D, '08:00'), id) });
+    const all = [one({ on: '2026-12-25', time: 1230 }, 'aaaaaaaa'), one({ days: [5], time: 540 }, 'bbbbbbbb'), one({ on: '2026-12-26', time: 540 }, 'cccccccc'), one({ days: [4], time: 1410, len: 120 }, 'dddddddd')];
+    const said = day => S.rdvsOn(all, day).map(x => `${x.p.id.slice(-1)} ${hm(x.start)}`);
+    assert.deepEqual(['2026-12-23', '2026-12-24', '2026-12-25', '2026-12-26', '2027-01-08'].map(said), [[], ['d 23:30'], ['b 09:00', 'a 20:30'], ['c 09:00'], ['b 09:00']], 'celui de la veille au soir n\'est pas de ce jour');
+  }
+
+  // L'objectif, et ce que l'on en dit à la fin ; le total ne se dit que si deux personnes ont donné leurs nombres
+  assert.deepEqual([...S.GOALS, 'Finir l\'introduction', 'Quoi ?'].map(S.sayGoal),
+    ['Vous vouliez écrire une page.', 'Vous vouliez écrire un paragraphe.', 'Vous vouliez relire.', 'Votre objectif : Finir l\'introduction.', 'Votre objectif : Quoi ?']);
+  const say = t => t.replace(/\u00A0/g, ' ');
+  assert.deepEqual([[{ mn: 55, p: 1.5 }, { mn: 25, p: 2.5 }, { mn: 55 }], [{ mn: 55, p: 0.4 }, { mn: 5, p: 0.6 }], [{ mn: 55, p: 3 }], [{ mn: 55, p: 3 }, { p: 2 }], [{ mn: 55 }, { mn: 55 }], []].map(l => say(S.sayTally(l))),
+    ['À trois, 4 pages notées.', 'À deux, 1 page notée.', '', '', '', '']);
+  assert.equal(say(S.sayTally(Array(14).fill({ mn: 30, p: 1.5 }))), 'À 14, 21 pages notées.');
+  assert.deepEqual([say(S.inviteText(S.sayMoment('ce soir à 20 h 30', 60))), say(S.inviteText(S.sayMoment('jeudi à 9 h', 40)))],
+    ['J\'écris ce soir à 20 h 30, pendant une heure, chaque personne sur son texte, sans micro. Qui vient ?', 'J\'écris jeudi à 9 h, pendant 40 min, chaque personne sur son texte, sans micro. Qui vient ?']);
+
+  // Une seule suite : quelqu'un qui continue, puis le rendez-vous de la semaine, puis demain si l'on était plusieurs, sinon encore un peu
+  {
+    const now = at(D, '15:00');
+    const on = (t, len, uid) => post(S.callText(len), { id: postIdAt(at(D, t), 'eeeeeeee'), uid, name: 'Note de Bas' });
+    const thu = post(S.rdvText({ on: '2026-12-24', days: [], time: 1230, len: 60, zone }), { id: postIdAt(at(D, '08:00'), 'ffffffff'), uid: 'z9' });
+    const far = post(S.rdvText({ on: '2027-01-10', days: [], time: 1230, len: 60, zone }), { id: postIdAt(at(D, '08:00'), 'gggggggg'), uid: 'z9' });
+    const next = x => S.whatNext({ met: ['b2'], open: [], rdvs: [], me: 'moi', now, ...x });
+    assert.deepEqual([next({ open: [on('14:58', 30, 'b2')], rdvs: [thu] }).what, next({ open: [on('14:58', 30, 'x7')], rdvs: [thu] }).what, next({ open: [on('14:40', 30, 'b2')] }).what], ['join', 'come', 'plan'], 'un salon d\'inconnus, ou presque fini, ne passe pas devant');
+    assert.deepEqual([next({ rdvs: [far, thu] }).p, next({ rdvs: [far] }).what], [thu, 'plan']);
+    const mine = { ...thu, here: ['moi'] };
+    assert.deepEqual(next({ rdvs: [mine] }), { what: 'more', start: S.rdvNow(thu.room, now).start }, 'on y va déjà : on le rappelle, sans le redemander');
+    assert.deepEqual(next({ met: [] }), { what: 'more', start: 0 });
+  }
+
   // Mes rendez-vous retenus : ce qui est abîmé est laissé de côté
   const kept = { name: 'Marge  Patiente', days: [5, 1, 1, 9], time: 540, len: 60, zone };
   assert.deepEqual(cleanMine({ rdv: { [rid]: kept, x: kept, [postIdAt(1, 'zzzzzzzz')]: { ...kept, zone: 'Lune/Tycho' }, [postIdAt(2, 'zzzzzzzz')]: { ...kept, len: 33 } } }).rdv,

@@ -223,7 +223,7 @@
       <section class="guest-card guest-group hidden" id="guestGroup" aria-label="Invitation à un travail de groupe" aria-live="polite"></section>
       <!-- Invitation à un salon d'écriture, ouverte sans être connecté·e -->
       <section class="guest-card guest-salon hidden" id="guestSalon">
-        <p><b>On vous attend pour écrire.</b> Chacun chez soi, chacun son texte, sur le même chrono. Connectez-vous ou créez votre compte, c'est gratuit : le salon s'ouvre juste après.</p>
+        <p><b>On vous attend pour écrire.</b> En même temps, sur le même chrono, chaque personne sur son texte. Sans micro. Connectez-vous ou créez votre compte, c'est gratuit&nbsp;: le salon s'ouvre juste après.</p>
       </section>
 
       <div class="auth-card" data-form>
@@ -304,7 +304,7 @@
      arrivé (un script attend les feuilles de style qui le précèdent) : l'accueil s'affiche d'abord. La même liste sert au
      garde-fou de mise à jour, en bas de la page. -->
 <script>
-  window.__jdbModules = ['core.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'promo.js', 'social.js', 'ensemble.js', 'salons.js', 'methodes.js', 'docx.js', 'agenda.js', 'rendu.js', 'plan.js', 'planedit.js', 'parties.js', 'defis.js', 'chrono.js', 'projets.js', 'groupes.js', 'commun.js', 'partage.js', 'equipe.js', 'ecran.js', 'ics.js', 'work.js', 'prints.js', 'live.js'];
+  window.__jdbModules = ['core.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'promo.js', 'social.js', 'ensemble.js', 'salle.js', 'salons.js', 'methodes.js', 'docx.js', 'agenda.js', 'rendu.js', 'plan.js', 'planedit.js', 'parties.js', 'defis.js', 'chrono.js', 'projets.js', 'groupes.js', 'commun.js', 'partage.js', 'equipe.js', 'ecran.js', 'ics.js', 'work.js', 'prints.js', 'live.js'];
   window.__jdbModules.forEach(function (f) { var l = document.createElement('link'); l.rel = 'modulepreload'; l.href = f; document.head.appendChild(l); });
 </script>
 
@@ -517,7 +517,11 @@
               <div id="weekDays"></div>
               <button type="button" class="today-next hidden" id="tdNext" onclick="openNext()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdNextIc" href="#i-target"/></svg><span id="tdNextTxt"></span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
               <button type="button" class="today-next hidden" id="tdSoon" onclick="openNextDate()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-bookmark"/></svg><span id="tdSoonTxt">Prochain rendez-vous</span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
-              <button type="button" class="today-next hidden" id="tdPromo" onclick="openPromoLine()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdPromoIc" href="#i-bubble"/></svg><span id="tdPromoTxt">La promo</span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
+              <div class="today-next hidden" id="tdPromo">
+                <button type="button" class="tp-go" onclick="openPromoLine()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdPromoIc" href="#i-bubble"/></svg><span id="tdPromoTxt">La promo</span></button>
+                <button type="button" class="btn btn-sm btn-neutral hidden" id="tdPromoAct" onclick="openPromoLine('act')"></button>
+                <button type="button" class="tp-x" onclick="openPromoLine('close')" aria-label="Fermer pour aujourd'hui" title="Fermer pour aujourd'hui"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
+              </div>
             </div>
           </section>
 
@@ -1084,7 +1088,7 @@
 <div class="modal-overlay hidden" id="talkModal" role="dialog" aria-modal="true" aria-labelledby="tkTitle">
   <div class="modal talk">
     <h2 id="tkTitle"></h2>
-    <!-- Un salon d'écriture : le chrono commun, les personnes présentes (ensemble.js) -->
+    <!-- Un salon d'écriture : le chrono commun ; plus bas, l'objectif, les personnes présentes et la discussion repliée (salle.js) -->
     <div class="tk-room hidden" id="tkRoom"></div>
     <!-- Se voir travailler : qui a allumé sa caméra, et les images (cameras.js) -->
     <section class="tk-cams hidden" id="tkCams" aria-label="Se voir travailler">
@@ -1095,7 +1099,9 @@
       </div>
     </section>
     <div class="tk-body" id="tkBody">
+      <div class="sl-desk hidden" id="tkDesk"></div>
       <article class="tk-post" id="tkPost"></article>
+      <button type="button" class="sl-hush hidden" id="tkHush" data-sl="hush" aria-controls="tkReplies"></button>
       <ul class="tk-list" id="tkReplies" aria-label="Réponses" aria-live="polite"></ul>
     </div>
     <button type="button" class="tk-new hidden" id="tkNew" onclick="promoDo('toEnd')">Nouvelle réponse</button>
@@ -1107,10 +1113,10 @@
   </div>
 </div>
 
-<!-- Écrire ensemble : les salons du moment, en ouvrir un, les rendez-vous (ensemble.js le remplit) -->
+<!-- Les salons d'écriture : ceux du moment, le prochain rendez-vous, en ouvrir un (ensemble.js le remplit) -->
 <div class="modal-overlay hidden" id="hallModal" role="dialog" aria-modal="true" aria-labelledby="hlTitle">
   <div class="modal hall">
-    <h2 id="hlTitle">Écrire ensemble</h2>
+    <h2 id="hlTitle">Salons d'écriture</h2>
     <div id="hlBody"></div>
   </div>
 </div>
