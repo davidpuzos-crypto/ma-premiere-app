@@ -247,12 +247,40 @@ for (const pages of [10, 70]) {
   // Trop de demandes : on attend ce que le service demande, puis on ralentit
   const slow = network({ hal: [THESIS] }, (n, service) => (service === 'HAL' && n === 1 ? { status: 429, head: { 'retry-after': '12' } } : null));
   const late = await run(small, slow, P.nothingYet(), { services: ['HAL'] });
-  assert.deepEqual([late.got.services.HAL.how, slow.waits.includes(12000), late.got.services.HAL.pace > 300, late.steps.some(s => s.services.HAL.wait === 12), late.said.length], ['done', true, true, true, 1]);
+  assert.deepEqual([late.got.services.HAL.how, slow.waits.includes(13000), late.got.services.HAL.pace > 300, late.steps.some(s => s.services.HAL.wait === 13 && !s.services.HAL.cut), late.said.length], ['done', true, true, true, 1]);
   // Il refuse toujours : on n'insiste pas. Il demande d'attendre des heures : sa limite du jour est atteinte
   const shut = network({}, () => ({ status: 429, head: { 'retry-after': '5' } }));
   assert.deepEqual([(await run(small, shut, P.nothingYet(), { services: ['Wikipédia'] })).got.services['Wikipédia'].how, shut.sent.length], ['part', 4]);
+  // Une réponse perdue en route : un nouvel essai suffit
+  const lost = network({ hal: [THESIS] }, (n, service) => (service === 'HAL' && n === 2 ? new TypeError('Failed to fetch') : null));
+  const found = await run(small, lost, P.nothingYet(), { services: ['HAL'] });
+  assert.deepEqual([found.got.services.HAL.how, found.steps.some(s => s.services.HAL.wait === 4 && s.services.HAL.cut), found.said.length], ['done', true, 1]);
   const spent = network({}, () => ({ status: 429, head: { 'retry-after': '40000' } }));
   assert.deepEqual([(await run(small, spent, P.nothingYet(), { services: ['OpenAlex'] })).got.services.OpenAlex.how, spent.sent.length], ['spent', 1]);
+
+  // Wikipédia n'accorde que dix demandes par minute à qui ne se présente pas : tout le texte est d'abord vu de loin, puis de près, jusqu'à ce que l'on se lasse
+  {
+    const ARTICLE = invent(rnd, 900);
+    const parts = Array.from({ length: 160 }, () => invent(rnd, 95));
+    [20, 90, 155].forEach((k, i) => { parts[k] = pickFrom(ARTICLE, 60 + i * 270, 90); });
+    const long = blocks(...parts);
+    let left = 10;
+    const strict = network({ wiki: [{ title: 'Le bac', text: ARTICLE }] }, () => (left-- > 0 ? null : { status: 429, head: { 'retry-after': '55' } }));
+    strict.wait = async ms => { strict.waits.push(ms); if (ms > 50000) left = 10; };
+    const memory = P.nothingYet();
+    const far = await run(long, strict, memory, { services: ['Wikipédia'] });
+    const { how, done, all } = far.got.services['Wikipédia'];
+    assert.deepEqual([how, done > 0 && done < all], ['part', true]);
+    assert.deepEqual(far.said.map(x => x.from[0]), [20, 90, 155], 'les trois passages sont vus, même celui de la fin');
+    assert.ok(strict.waits.reduce((n, ms) => n + (ms > 3000 ? ms : 0), 0) <= 240000, 'jamais plus de quatre minutes d\'attente');
+    // La suite, un autre jour : seulement ce qui manque
+    const again = network({ wiki: [{ title: 'Le bac', text: ARTICLE }] });
+    const rest = await run(long, again, memory, { services: ['Wikipédia'] });
+    const asked = net => net.sent.flatMap(x => [...x.says.matchAll(/"([^"]+)"/g)].map(m => m[1]));
+    const once = new Set(asked(strict));
+    assert.deepEqual([rest.got.services['Wikipédia'].how, rest.got.services['Wikipédia'].done, rest.said.length], ['done', all, 3]);
+    assert.ok(asked(again).filter(q => once.has(q)).length < 60, 'rien, ou presque, n\'est redemandé');
+  }
   console.warn = warn;
 }
 

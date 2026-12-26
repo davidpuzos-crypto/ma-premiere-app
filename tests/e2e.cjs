@@ -9579,11 +9579,17 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await rdDo(page, 'send');
     await rdAt(page, 'hunt');
     assert.match((await rdSays(page))[0], /^Recherche en cours : \d+ mots sur 765$/);
-    await until(async () => net.sent.length > 1, 'des demandes');
+    // Ce qui est déjà retrouvé se lit sans attendre la fin
+    await until(async () => /Les voir/.test((await rdSays(page))[3]), 'un premier passage');
+    assert.match((await rdSays(page))[2], /^Déjà \d passages? retrouvés?\./);
+    await rdDo(page, 'see');
+    assert.match((await rdSays(page))[2], /« Les foires du plateau, un essai »/);
+    await rdDo(page, 'back');
+    await rdAt(page, 'hunt');
 
     // En pause : plus rien ne part, et cela se dit
     await rdDo(page, 'pause');
-    assert.deepEqual([(await rdSays(page))[0].split(' : ')[0], (await rdSays(page))[3]], ['En pause', 'Reprendre | Arrêter']);
+    assert.deepEqual([(await rdSays(page))[0].split(' : ')[0], (await rdSays(page))[3]], ['En pause', 'Les voir | Reprendre | Arrêter']);
     const paused = net.sent.length;
     await page.waitForTimeout(1500);
     assert.equal(net.sent.length, paused);

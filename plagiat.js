@@ -123,7 +123,9 @@ function probesIn(words, from, to, every, often, stock) {
 const MONTH = 30;                 // jours : au-delà, de nouveaux documents ont paru
 const KEEP = 400;                 // passages retenus, au plus
 const today = now => Math.floor((now || Date.now()) / 864e5);
-const bit = name => 1 << SERVICES.indexOf(name);
+const FAR = 'Wikipédia, de loin';  // une première lecture, un extrait sur trois ou quatre
+const SHARE = 0.3;                // … et ce qu'elle compte dans l'avancée
+const bit = name => (name === FAR ? 8 : 1 << SERVICES.indexOf(name));
 export const nothingYet = () => ({ seen: {}, docs: {}, found: [] });
 /** Une mémoire lue sur l'appareil, remise d'aplomb et débarrassée de ce qui est trop vieux. */
 export function remember(raw, now) {
@@ -170,6 +172,7 @@ const PACE = { HAL: 300, 'Wikipédia': 350, OpenAlex: 1050 };       // entre deu
 const SLOW = 30000;
 const LONGEST = 90;               // secondes : un service qui demande d'attendre davantage a fini pour aujourd'hui
 const TURNS = 4;                  // refus de suite avant de le laisser tranquille
+const PATIENCE = 240;             // secondes d'attente en tout, pour un même service
 const ENOUGH = 70;                // recherches dans OpenAlex, au plus : il en permet cent par jour et par réseau
 const [PAIRS, MOSTLY] = [16, 35]; // paires d'extraits par recherche (davantage, et il répond sans avoir tout regardé) ; recherches pour parcourir le texte, le reste sert à resserrer
 
@@ -252,7 +255,8 @@ function runsOf(flags) {
  * Cherche dans les services demandés tout ce qui ne l'a pas encore été.
  *   book     readAll() ; memory : ce que l'on sait déjà, complété à mesure (keep() : le ranger)
  *   net      { fetch, signal, wait, now, lang } ; lang : 'fr' ou 'en', la langue de Wikipédia
- *   step(s)  où l'on en est : s.services[nom] = { done, all, wait, how }, s.found (passages retrouvés cette fois)
+ *   step(s)  où l'on en est : s.services[nom] = { done, all, wait, cut, how }, s.found (passages retrouvés cette fois)
+ * wait : secondes avant le prochain essai ; cut : il n'a rien répondu, plutôt que demandé d'attendre.
  * how : '' en cours, 'done' tout est cherché, 'part' le service s'est lassé, 'mute' il ne répond pas, 'spent' sa limite du jour est atteinte.
  * Renvoie { services, found, stopped, offline }.
  */
@@ -275,9 +279,9 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
     taken.push({ from, to, url: doc.url });
     out.found++;
   };
-  const mark = (all, name) => {
-    for (const p of all) { const k = p.print.toString(36); const x = memory.seen[k] || [day, 0]; memory.seen[k] = [day, (x[0] === day || x[0] > day - MONTH ? x[1] : 0) | bit(name)]; }
-    out.services[name].done += all.length;
+  const mark = (all, name, as = name) => {
+    for (const p of all) { const k = p.print.toString(36); const x = memory.seen[k] || [day, 0]; memory.seen[k] = [day, (x[0] === day || x[0] > day - MONTH ? x[1] : 0) | bit(as)]; }
+    out.services[name].done += all.length * (as !== name ? SHARE : name === 'Wikipédia' ? 1 - SHARE : 1);
     keep();
     step(out);
   };
@@ -289,13 +293,15 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
     for (let n = 1; ; n++) {
       over(net.signal);
       me.last = Date.now();
-      try { return await run(); } catch (e) {
+      try { const got = await run(); me.known = true; return got; } catch (e) {
         over(net.signal);
         const cut = e.name === 'TypeError' || e.name === 'AbortError';                  // pas de réponse du tout
-        const secs = cut ? 4 : Math.max(e.later, n > 1 || e.later < 0 ? 12 * n : 0);     // ce qu'il demande ; refusée encore, de plus en plus
-        if ((!cut && !e.later) || n >= (cut ? 2 : TURNS) || secs > LONGEST) throw Object.assign(e, { cut });
+        if (!cut) me.known = true;
+        // Ce qu'il demande ; refusée encore, de plus en plus
+        const secs = cut ? (n > 1 ? 12 * n : 4) : e.later > 0 ? Math.max(e.later + 1, n > 1 ? 12 * n : 0) : 12 * n;
+        if ((!cut && !e.later) || n >= (me.known ? TURNS : 2) || secs > LONGEST || (me.idle += secs) > PATIENCE) throw Object.assign(e, { cut });
         if (!cut) me.pace = Math.min(me.pace * 1.6, 3000);
-        me.wait = secs; step(out);
+        me.wait = secs; me.cut = cut; step(out);
         await wait(secs * 1000, net.signal);
         me.wait = 0; step(out);
       }
@@ -303,16 +309,16 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
   };
 
   /** Les demandes d'un service, l'une après l'autre. items : [{ of: [morceaux], … }] ; un morceau est cherché quand tous ses extraits le sont. */
-  const through = async (name, todo, groups, run) => {
+  const through = async (name, todo, groups, run, as = name) => {
     const left = new Map(todo.map(p => [p, 0]));
     for (const x of groups.flat()) for (const p of x.of) left.set(p, left.get(p) + 1);
     const none = todo.filter(p => !left.get(p));                                        // rien ici que ce service comprenne
-    if (none.length) mark(none, name);
+    if (none.length) mark(none, name, as);
     for (const group of groups) {
       await run(group);
       const ready = [];
       for (const x of group) for (const p of x.of) { left.set(p, left.get(p) - 1); if (!left.get(p)) ready.push(p); }
-      if (ready.length) mark(ready, name);
+      if (ready.length) mark(ready, name, as);
     }
   };
 
@@ -374,11 +380,15 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
 
   /* --- Wikipédia : l'article retrouvé est comparé ici, à tout le texte --- */
   const small = words.map((x, k) => ({ ...wordsOf(x.w)[0], k })).filter(x => x.w);
-  const wiki = (todo, name) => {
+  const wiki = async (todo, name) => {
     const api = WIKI(net.lang || 'fr');
     const read = new Set();                      // les articles déjà comparés
-    const items = todo.flatMap(p => p.probes.filter(q => !q.el).map(q => ({ k: q.k, q: `"${shorter(q.text)}"`, of: [p] })));
-    return through(name, todo, packs(items, x => [x.q.length + 4, 1], 294), async group => {
+    // Un extrait sur trois ou quatre d'abord, sur tout le texte : si le service se lasse avant la fin, un paragraphe recopié a déjà été vu
+    const hop = words.length > LONG ? 3 : 4;
+    const items = todo.flatMap(p => p.probes.filter(q => !q.el).map((q, i, all) => ({ k: q.k, q: `"${shorter(q.text)}"`, of: [p], far: i % hop === (all.length > 1 ? 1 : 0) })));
+    const rough = todo.filter(p => !done(memory, p, FAR));
+    const pack = list => packs(list, x => [x.q.length + 4, 1], 294);
+    const look = async group => {
       const { query } = await turn(name, () => ask(net, api, { action: 'query', list: 'search', srsearch: group.map(x => x.q).join(' OR '), srlimit: '5', srprop: 'snippet', format: 'json', formatversion: '2' }));
       const here = small.filter(x => x.k >= group[0].k - EVERY && x.k < group[group.length - 1].k + EVERY + SIX);
       for (const { title, snippet } of (query && query.search) || []) {
@@ -389,7 +399,9 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
         const doc = { service: 'Wikipédia', title: text1(title), by: '', year: 0, url: `https://${net.lang || 'fr'}.wikipedia.org/wiki/${encodeURIComponent(text1(title).replace(/ /g, '_'))}` };
         for (const { from, to, n } of alike(small, bookOf(title, [text]))) for (const p of split(words, small[from].k, small[to - 1].k + 1)) got({ ...p, n: Math.min(p.to - p.from, n < to - from ? Math.round(n * (p.to - p.from) / (to - from)) : p.to - p.from), doc });
       }
-    });
+    };
+    await through(name, rough, pack(items.filter(x => x.far && rough.includes(x.of[0]))), look, FAR);
+    await through(name, todo, pack(items.filter(x => !x.far)), look);
   };
 
   /* --- OpenAlex : deux extraits voisins ensemble. Il dit quel document les a, pas où : on cherche l'endroit en coupant en deux --- */
@@ -448,9 +460,9 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
     const all = pieces.filter(p => p.probes.length);
     const todo = all.filter(p => !done(memory, p, name));
     const me = out.services[name];
-    me.done = all.length - todo.length; me.all = all.length;
+    me.done = all.length - todo.length + (name === 'Wikipédia' ? SHARE * todo.filter(p => done(memory, p, FAR)).length : 0); me.all = all.length;
     step(out);
-    try { await run[name](todo, name); me.how = 'done'; } catch (e) {
+    try { await run[name](todo, name); me.how = 'done'; me.done = me.all; } catch (e) {
       if (net.signal && net.signal.aborted) throw e;
       me.how = e.later > LONGEST ? 'spent' : e.cut ? 'mute' : 'part';
       console.warn(`Recherche en ligne, ${name} :`, e.message);
@@ -458,7 +470,7 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
     me.wait = 0;
     step(out);
   };
-  for (const name of services) out.services[name] = { done: 0, all: 0, wait: 0, how: '', pace: PACE[name] };
+  for (const name of services) out.services[name] = { done: 0, all: 0, wait: 0, cut: false, how: '', pace: PACE[name], idle: 0, known: false };
   // OpenAlex passe après HAL : ce que l'un a trouvé, l'autre l'a presque toujours aussi
   const first = services.filter(s => s !== 'OpenAlex').map(one);
   const later = services.includes('OpenAlex') ? [(first[0] || Promise.resolve()).then(() => one('OpenAlex'))] : [];
