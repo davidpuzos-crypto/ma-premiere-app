@@ -6760,12 +6760,13 @@ async function applyShared(m, quick) {
   const act = tenth(plus.reduce((s, [, n]) => s + n, 0));
   addActivity(act, day);
   if (!state.trackedSince) state.trackedSince = todayKey();
+  const here = stillHere();
+  const answer = partage.count(id, key, m.from, snap);       // avant de redessiner : une étape franchie s'enregistre au passage, et la lecture partirait avec elle sans être comptée
   close();
   if (!quick && _view !== 'these') setView('these');
   render();
   updateWordButton();
-  const here = stillHere();
-  const got = await partage.count(id, key, m.from, snap);
+  const got = await answer;
   if (got !== 'ok') for (const [k, p] of olds) savePrints(k, p);
   if (!here()) return got === 'ok' || got === 'other';
   updateWordButton();
