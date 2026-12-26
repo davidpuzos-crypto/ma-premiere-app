@@ -461,6 +461,13 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   assert.equal(G.needsEye(card(), addDays(G.endOf(s, T), 2)).rows.map(r => r.title).join(), 'Un,Deux');
   s.help = '2026-12-27';
   assert.equal(G.needsEye(card(), T).why, 'help');
+  // La date de rendu, ou le mois quand on ne connaît que lui : jamais un jour que personne n'a donné
+  const due = () => [card().deadline, card().deadlineMonth, G.dueOn(card(), T).replace(/\u00A0/g, ' ')];
+  assert.deepEqual(due(), ['2027-01-18', false, 'le 18 janvier']);
+  Object.assign(s, { deadline: '2027-01-31', deadlineMonth: true });
+  assert.deepEqual(due(), ['2027-01-31', true, 'en janvier 2027']);
+  s.deadline = null;
+  assert.deepEqual([card().deadline, card().deadlineMonth], ['', false]);
   assert.equal(G.needsEye(G.readCard(null), T).why, '');
 }
 // ── Quoi de neuf depuis ma dernière visite ; qui a fait quoi ; ce qu'on dit au groupe ──

@@ -800,8 +800,8 @@ const quote = t => `«${nbsp}${t}${nbsp}»`;
 const short = t => (t.length > 40 ? `${t.slice(0, 39).trimEnd()}…` : t);
 /** Une date proche se dit sans son année. */
 export const nearly = (d, today) => sayDate(d, Math.abs(diffDays(today, d)) < 300 ? d : today);
-/** « le 29 janvier », ou « en janvier 2027 » quand on ne connaît que le mois. */
-const dueOn = (state, today) => (state.deadlineMonth ? `en ${sayDate(state.deadline, today, true)}` : `le ${nearly(state.deadline, today)}`);
+/** « le 29 janvier », ou « en janvier 2027 » quand on ne connaît que le mois. state : un écrit, ou la fiche d'un groupe (readCard). */
+export const dueOn = (state, today) => (state.deadlineMonth ? `en ${sayDate(state.deadline, today, true)}` : `le ${nearly(state.deadline, today)}`);
 /** « 2 parties », « 1 personne ». */
 const few = (n, one, many = one + 's') => `${n}${nbsp}${n > 1 ? many : one}`;
 /** « Vous et Hugo » ; au-delà de deux, « Hugo et 2 autres ». */
@@ -1230,17 +1230,17 @@ export const lastDay = state => Object.entries(state.activity || {}).reduce((a, 
 
 /**
  * La fiche d'un groupe pour l'enseignant·e : le travail, les prénoms, qui fait quoi et pour quand, ce qui est écrit, le dernier jour où cela a
- * avancé. Ni le document, ni un nombre de pages à côté d'un prénom.
+ * avancé. Ni le document, ni un nombre de pages à côté d'un prénom. mo : de la date de rendu, on ne connaît que le mois (dueOn le dit).
  */
 export function cardOf(state, today) {
   const { m, t } = state.group;
   const name = u => nameOf(m, u);
-  return { t: state.documentTitle.slice(0, 200), w: state.workType, d: state.deadline || '', e: endOf(state, today), m: placesOf(m).map(name), a: lastDay(state), ...(state.help ? { h: state.help } : {}), p: rowsOf(state.chapters, name).map(({ n, ...x }) => x), x: taskRows(t, name) };
+  return { t: state.documentTitle.slice(0, 200), w: state.workType, d: state.deadline || '', ...(state.deadline && state.deadlineMonth ? { mo: 1 } : {}), e: endOf(state, today), m: placesOf(m).map(name), a: lastDay(state), ...(state.help ? { h: state.help } : {}), p: rowsOf(state.chapters, name).map(({ n, ...x }) => x), x: taskRows(t, name) };
 }
 export function readCard(raw) {
   const s = isObj(raw) && isObj(raw.s) ? raw.s : {};
   const day = v => (isDayKey(v) ? v : '');
-  return { title: str(s.t, 200).trim(), type: str(s.w, 12), deadline: day(s.d), end: day(s.e), people: (Array.isArray(s.m) ? s.m : []).slice(0, 40).map(n => str(n, 30)).filter(Boolean), last: day(s.a), help: day(s.h), rows: cleanRows(s.p), tasks: cleanJobs(s.x) };
+  return { title: str(s.t, 200).trim(), type: str(s.w, 12), deadline: day(s.d), deadlineMonth: s.mo === 1 && !!day(s.d), end: day(s.e), people: (Array.isArray(s.m) ? s.m : []).slice(0, 40).map(n => str(n, 30)).filter(Boolean), last: day(s.a), help: day(s.h), rows: cleanRows(s.p), tasks: cleanJobs(s.x) };
 }
 /**
  * Faut-il regarder ce groupe ? Trois raisons, et pas d'autre : il demande un point ; une date est passée depuis deux jours et il manque
