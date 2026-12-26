@@ -534,6 +534,8 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.deepEqual(day(0.5, { a: 3, b: 1 }), { b: 0.5 });
   assert.deepEqual(day(0, { a: 3, b: 1 }), undefined);
   assert.deepEqual(day(5, { a: 3, b: 1 }), { a: 3, b: 1, _: 1 }, 'corrigé à la hausse, le reste est sans partie');
+  assert.deepEqual([day(2, { a: 3, b: -1 }), day(-1, { a: 1, b: -2 })], [{ a: 3, b: -1 }, { a: 1, b: -2 }], 'un document relu a pris à l\'une ce qu\'il donne à l\'autre : le compte est juste, rien ne bouge');
+  assert.deepEqual(day(1, { a: 3, b: -1 }), { a: 2, b: -1 }, 'corrigé d\'une page, il en rend une, pas deux');
 }
 
 console.log('groupes.js : ce que montre l\'écran d\'un groupe OK');
