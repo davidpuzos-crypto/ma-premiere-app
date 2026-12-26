@@ -330,6 +330,7 @@ const partage = createPartage({ commun, ctx: {
   today: () => todayKey(),
   changed: (id, first, own) => groupChanged(id, first, own),
   list: () => { if (_loaded) render(); },
+  hushed: id => { if (_loaded && id === _proj) renderReviewStrip(); },
   lost: (id, why, flat) => groupLost(id, why, flat),
   refused: (id, why) => groupRefused(id, why),
   get: lsGet, set: lsSet,
@@ -832,6 +833,9 @@ function enterProject(id) {
   initLinkedFiles();
 }
 
+/** Le compte a-t-il la place d'un projet de plus ? more : les données de celui qu'on voudrait y ranger. */
+const hasRoom = (more = null) => projectIds(_account).length < MAX_PROJECTS && JSON.stringify([_account, more]).length <= MAX_BYTES;
+
 /** Un projet de plus : le tableau de bord s'ouvre sur « Je rédige… », comme au premier jour. */
 async function addProject() {
   if (!requireReady()) return;
@@ -840,7 +844,7 @@ async function addProject() {
   if (_writer) await _writer.flush().catch(e => console.warn('Éditeur :', e));
   if (currentUser !== user || !_loaded) return;
   if (_saveTimer || !_account) saveNow();
-  if (projectIds(_account).length >= MAX_PROJECTS || JSON.stringify(_account).length > MAX_BYTES) {
+  if (!hasRoom()) {
     toast('Votre compte est plein : supprimez un projet terminé (après l\'avoir exporté) pour en commencer un autre.', 'warn', { duration: 8000 });
     return;
   }
@@ -851,14 +855,13 @@ async function addProject() {
   rememberOpen();
 }
 
-/** Range un projet de plus dans le compte, sans l'ouvrir. s : son état. Renvoie son identifiant, ou '' si le compte est plein. */
+/** Un état, tel qu'il se rangerait dans le compte comme un projet de plus. */
+const newRaw = s => closeRaw(serializeState(normalizeState({ ...s, group: null })), uid());
+/** Range un projet de plus dans le compte, sans l'ouvrir. s : son état. Renvoie son identifiant, ou '' si le compte est plein : à qui appelle de le dire. */
 function storeProject(s) {
-  const one = closeRaw(serializeState(normalizeState({ ...s, group: null })), uid());
+  const one = newRaw(s);
   const [id] = Object.keys(one.projects);
-  if (projectIds(_account).length >= MAX_PROJECTS || JSON.stringify([_account, one.projects]).length > MAX_BYTES) {
-    toast('Votre compte est plein : supprimez un projet terminé (après l\'avoir exporté) pour garder celui-ci.', 'warn', { duration: 8000 });
-    return '';
-  }
+  if (!hasRoom(one.projects)) return '';
   const bare = _proj !== FIRST && projectIds(_account)[0] === FIRST && isBlank(normalizeState(openRaw(_account, FIRST)));      // le premier projet n'a jamais servi
   const patch = { ...(_account && _account.version >= 2 ? {} : commonOf()), ...(bare ? { gone: true } : {}), ...signed(), projects: one.projects };
   _account = overlay(_account, patch);
@@ -1582,10 +1585,11 @@ function groupChanged(id, first, own) {
   planEdit.reload(true);
   syncTitleInput();
 }
-/** On ne lit plus ce groupe. flat : la dernière copie qu'on en ait. */
+/** On ne lit plus ce groupe. flat : la dernière copie qu'on en ait ; 'denied', 'offline' : il ne répond pas, et l'appareil n'en a aucune. */
 function groupLost(id, why, flat) {
   if (!currentUser) return;
-  if (!_loaded) { if (why !== 'denied' && why !== 'offline') _lost = [...(_lost || []), [id, why, flat]]; return; }
+  if (!_loaded) { _lost = [...(_lost || []), [id, why, flat]]; return; }
+  if ((why === 'denied' || why === 'offline') && partage.has(id)) return;        // il a répondu entre-temps
   if (!partage.has(id)) {
     if (id === _proj) enterProject(allIds()[0]);
     else { readOthers(); if (isBusy()) projects.render(); else render(); }
@@ -1700,6 +1704,7 @@ function onFirstLoad(isNew) {
 function renderLoadingState(kind, code) {
   const c = document.getElementById('chaptersContainer');
   if (!c) return;
+  document.getElementById('appScreen').classList.toggle('stuck', kind !== 'loading');
   if (kind === 'loading') {
     c.innerHTML = '<div class="empty-state"><div class="spinner"></div><p>Chargement de votre journal…</p></div>';
   } else if (kind === 'slow') {
@@ -2756,13 +2761,22 @@ function addJob() {
   saveNow();
   updateDashboard();
 }
-/** Entre le bandeau et le plan : ce que les autres ont fait depuis ma dernière visite. Une ligne, qu'on referme. */
+/** Entre le bandeau et le plan, une seule ligne : le site trop ancien pour ce groupe, le groupe qui ne répond pas ou, sinon, ce que les autres ont fait depuis ma dernière visite. */
 function renderTeamNews(el) {
-  const text = Groupe.sayNews(partage.news(_proj), partage.since(_proj), state, todayKey());
-  el.classList.toggle('hidden', !text);
-  el.innerHTML = text ? `<div class="rv-item">${icon('users')}<span class="rv-txt">${esc(typo(text))}</span><button type="button" class="rv-x" onclick="hushNews()" aria-label="Fermer">${icon('x')}</button></div>` : '';
+  const [off, old] = [partage.hushed(_proj), partage.newer(_proj)];
+  const news = off || old ? '' : Groupe.sayNews(partage.news(_proj), partage.since(_proj), state, todayKey());
+  const line = old ? { icon: 'alert', text: 'Ce groupe utilise une version plus récente du Journal. Rechargez la page pour continuer.', acts: '<button type="button" class="link-btn" onclick="location.reload()">Recharger</button>' }
+    : off ? { icon: 'alert', text: off.again ? 'On redemande au groupe…' : `Le groupe ne répond pas pour le moment. Voici votre dernière copie${sayCopy(off.at)}.`, acts: off.again ? '' : '<button type="button" class="link-btn" onclick="askGroup()">Réessayer</button>' }
+    : news ? { icon: 'users', text: news, acts: `<button type="button" class="rv-x" onclick="hushNews()" aria-label="Fermer">${icon('x')}</button>` } : null;
+  el.classList.toggle('hidden', !line);
+  el.classList.toggle('up', !news);
+  el.innerHTML = line ? `<div class="rv-item">${icon(line.icon)}<span class="rv-txt">${esc(typo(line.text))}</span>${line.acts}</div>` : '';
 }
+/** De quand date la copie que garde l'appareil : « , de 18 h 05 », « , du 12 janvier à 18 h 05 » ; rien si on ne le sait pas. */
+const sayCopy = ms => { if (!ms) return ''; const day = dayKey(new Date(ms)); return day === todayKey() ? `, de ${fmtClock(ms)}` : `, du ${Groupe.nearly(day, todayKey())} à ${fmtClock(ms)}`; };
 function hushNews() { partage.quiet(_proj); renderReviewStrip(); }
+/** « Réessayer » : le groupe est redemandé à la base, sans rien lâcher de ce qui est à l'écran. */
+function askGroup() { if (requireReady() && state.group) partage.retry(_proj); }
 
 /** Les sept jours de la semaine en cours : les mêmes cases que dans l'agenda, où elles mènent. */
 function renderWeek(today, live = 0) {
@@ -3038,6 +3052,7 @@ function renderReviewStrip() {
   const el = document.getElementById('reviewStrip');
   if (!el) return;
   if (state.group) { renderTeamNews(el); return; }
+  el.classList.remove('up');
   const sent = state.chapters.filter(c => c.review === 'sent');
   if (!sent.length) { el.classList.add('hidden'); el.innerHTML = ''; return; }
   const today = todayKey();
@@ -5247,7 +5262,7 @@ const equipe = createEquipe({
   current: () => (state.group ? _proj : ''),
   stateOf: id => (id === _proj ? state : (_others.find(o => o.id === id) || {}).s || null),
   read: raw => normalizeState(raw),
-  store: storeProject,
+  room: s => hasRoom(newRaw(s).projects), store: storeProject,
   open: id => openProject(id),
   settle: () => { if (_saveTimer) saveNow(); },
   change(fn, said = '', more = {}) {
@@ -10263,7 +10278,7 @@ Object.assign(window, {
   // Agenda, textes
   openAgenda, pmDay, openNextDate, openText, openChrono, openNext, openMethods,
   // Écrits de groupe
-  openGroup, openPart, openTeam, openSplit, openTeamDay, tellGroup, reportWho, teamAct, hushNews, tickJob, addJob,
+  openGroup, openPart, openTeam, openSplit, openTeamDay, tellGroup, reportWho, teamAct, hushNews, askGroup, tickJob, addJob,
   // Synchro Word
   wordAction, openDocxModal, pickWordFile, handleDocxFile, unlinkFile,
   docxToggle, docxMap, docxSetScope, docxSetKeep, docxSetLevel, docxSetMode, docxSetNewTitle, docxSetPages, docxResetPages, docxSetTotal,
