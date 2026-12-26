@@ -184,6 +184,8 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.equal(card({ ...mine(6, 2), deadline: null }), '2 pages sur 6 | Il vous reste 4 pages. [+1 page]', 'sans date, on n\'en invente pas');
   assert.equal(card({ ...mine(6, 2), deadline: '2027-01-31', deadlineMonth: true }), '2 pages sur 6 | Il vous reste 4 pages, pour le 18 janvier. [+1 page]', 'on ne connaît que le mois : le jour où tout doit être écrit se calcule quand même');
   assert.equal(card(plus(mine(6, 2), 'a', 1.5)), '3,5 pages sur 6 | 1,5 page aujourd\'hui. Il vous reste 2,5 pages, pour le 10 janvier. [+1 page]');
+  const both = mine(6, 2, by('lea', 'hugo'), part('b', 'Enquête', 9, 0, by('hugo')));
+  assert.equal(card(plus(plus(both, 'a', 1), 'b', 4)), '3 pages sur 6 | 1 page aujourd\'hui. Avec Hugo, il vous reste 3 pages, pour le 10 janvier. [+1 page]', 'une page notée à deux reste une page, pas une demie ; celles des autres parties ne s\'y ajoutent pas');
   assert.equal(card(plus(mine(6, 2), 'a', 1, addDays(T, 1))), '3 pages sur 6 | Il vous reste 3 pages, pour le 10 janvier. [+1 page]', 'une page notée à un jour à venir n\'est pas d\'aujourd\'hui');
   // Aux trois quarts, on peut déjà la dire écrite
   assert.equal(card(mine(6, 4.5)), '4,5 pages sur 6 | Il vous reste 1,5 page, pour le 10 janvier. [+1 page] (C\'est écrit)');

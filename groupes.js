@@ -926,7 +926,7 @@ export function dayOf(state, today, at = '') {
     return { ...out, is: 'done', head: 'Votre part est écrite', pct: 100, go: toRead && !toRead.who.includes(me) ? reading : take,
       text: toRead && !toRead.who.includes(me) ? `${quote(toRead.title)}${toRead.who.length ? `, de ${sayWho(state, toRead.who)},` : ''} attend une relecture.` : free.length ? freeSaid() : `Le reste avance : encore ${sayPages(left)}${by(end)}.` };
   }
-  const now = paceOf(state, me)[today] || 0;
+  const now = dayParts(state, today).parts.reduce((s, x) => s + (whoOf(state, x.id, today).mine ? x.n : 0), 0);      // une page se compte par partie : à deux dessus, elle en vaut toujours une
   const pre = now >= 0.05 ? `${sayPages(now)} aujourd'hui. ` : '';
   const near = p.target > 0 && p.written >= p.target * 0.75;
   const late = !!p.due && p.due < today;
