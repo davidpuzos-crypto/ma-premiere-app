@@ -2191,7 +2191,7 @@ const shiftWords = (was, now, how) => paceShift(was, now, state.writingDays.leng
  * et la ligne du rythme dit ce qu'il faut pour les faire se rejoindre. On dit à part ce qui reste pour relire.
  */
 function verdictOf(fc) {
-  if (fc.status === 'done') return { cls: 'ok', text: 'place à la relecture' };
+  if (fc.status === 'done') return state.deadline < todayKey() ? null : { cls: 'ok', text: state.group && Groupe.leaves(state.chapters).every(l => l.review === 'ok') ? 'tout est relu' : 'place à la relecture' };
   if (fc.status === 'overdue') return { cls: 'late', text: state.deadlineMonth ? 'mois passé : à ajuster' : 'date passée : à ajuster' };
   if (fc.status === 'ontrack') return { cls: 'ok', text: fc.margin >= 7 ? `${spanWords(fc.slack)} d'avance` : 'dans les temps' };
   if (fc.status === 'behind' && !fc.late) return { cls: 'warn', text: fc.slack >= 7 ? `à temps, avec ${spanWords(fc.slack)} pour relire` : 'à temps, mais tout juste' };
@@ -2223,9 +2223,10 @@ function renderPrognosis(fc) {
   } else if (fc.total > 0 && fc.daysLeft > 0) {
     // Pas encore assez de recul pour parler du rythme de la personne : ce qu'il faut viser, et ce qu'on garde pour relire
     hypo = !state.group;
-    kicker = 'À finir pour le';
+    const past = state.group ? Groupe.endPassed(state, today) : '';      // le jour convenu est passé : la nouvelle date ne se glisse pas à sa place sans le dire
+    kicker = past ? 'Au plus tard le' : 'À finir pour le';
     date = fmtDateShort(fc.writingEnd);
-    sub = fc.proof > 1 ? `puis ${spanWords(fc.proof)} pour relire` : inWords(diffDays(today, fc.writingEnd));
+    sub = past ? `le ${Groupe.nearly(past, today)} est passé` : fc.proof > 1 ? `puis ${spanWords(fc.proof)} pour relire` : inWords(diffDays(today, fc.writingEnd));
   } else if (state.group) {
     kicker = 'Dernière page';
     sub = state.deadline || !(fc.total > 0) ? '' : 'donnez une date de rendu : vous saurez combien écrire par semaine';
@@ -2784,7 +2785,7 @@ function teamNext(today) {
   const own = defis.line();
   if (own) return own;
   const job = Groupe.jobOf(state, today);
-  if (job) return { icon: 'check', text: job.text, go: () => equipe.part(job.id) };
+  if (job) return { icon: 'list-ul', text: job.text, go: () => equipe.part(job.id) };
   const nx = nextSession(state);
   return nx ? { icon: 'calendar', text: `Prochaine séance ${sayWhen(nx.day, today)} à ${fmtHour(nx.time)}` } : null;
 }
@@ -4843,15 +4844,32 @@ function saveTotal() {
 
 /**
  * Vise tant de pages, en tout ou pour un chapitre découpé : ce qui reste à écrire se partage la différence, et une partie finie ne
- * bouge pas (plan.js, fitTotal). Quand ce nombre est hors d'atteinte (moins que ce qui est écrit), toutes les parties suivent en
- * proportion ; renvoie alors false.
+ * bouge pas (plan.js, fitTotal). Quand ce nombre est hors d'atteinte (moins que ce qui est écrit), ou que chaque partie a déjà ses
+ * pages, toutes suivent en proportion ; renvoie alors false.
  */
 function aimTotal(total, ch = null) {
   const chapters = ch ? [ch] : state.chapters;
   const goal = toPlan(total, chapters);
   if (Plan.fitTotal(chapters, goal).ok) return true;
-  rescaleTargets(goal, chapters);
+  if (!state.group || !stretch(total, chapters)) rescaleTargets(goal, chapters);
   return false;
+}
+/** À plusieurs, une partie compte pour les pages qu'elle a, même au-delà du prévu : on allonge une page après l'autre celle qui est le plus loin de sa proportion, jusqu'au nombre demandé. */
+function stretch(total, chapters) {
+  const all = Groupe.leaves(chapters).map(l => ({ x: l.ss || l.ch, said: l.said, plan: l.plan, size: Math.max(l.target, l.written) }));
+  const rows = all.filter(r => !r.said);
+  let now = all.reduce((s, r) => s + r.size, 0);
+  if (!rows.length || now >= total) return false;
+  const even = rows.every(r => !r.plan);                 // rien de prévu nulle part : à parts égales
+  for (const r of rows) r.share = even ? 1 : Math.max(1, r.size);
+  while (now < total - 0.5) {
+    const r = rows.reduce((a, b) => (b.size / b.share < a.size / a.share ? b : a));
+    const next = Math.floor(r.size + 0.01) + 1;
+    now += next - r.size;
+    r.size = r.x.targetPages = next;
+    delete r.x.autoT;
+  }
+  return true;
 }
 /** Change un objectif total en gardant les proportions entre ses parties. */
 function rescaleTargets(total, chapters) {
@@ -10209,7 +10227,7 @@ const SPELLED = ['', 'une', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'h
  * Tant que le Journal n'a pas de rythme à annoncer là-bas, il n'en annonce pas ici ; quand tout est écrit, plus besoin d'en dire un.
  */
 function paceWords(fc) {
-  if (fc.status === 'done' || !fc.total) return '';
+  if (state.group || fc.status === 'done' || !fc.total) return '';      // le bilan d'un groupe dit ce qui est écrit et par qui, pas à quelle vitesse
   const p = fc.pace;
   const rate = v => (v > 0 && v < 0.05 ? 'moins de 0,1' : fmt1(v));
   const weeks = Math.round(p.weeks);

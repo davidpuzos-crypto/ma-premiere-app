@@ -90,6 +90,8 @@ export function createDue(ctx) {
   let one = false;           // le calendrier est ouvert
   let exact = null;          // la date précise, si l'on passe au mois puis qu'on revient
   let same = true;           // rien n'a encore été changé dans cette fenêtre
+  let first = null;          // la date et le temps pour relire, tels qu'ils étaient à l'ouverture
+  let held = false;          // le temps pour relire est resté celui d'alors, la date ayant reculé : il se retient
 
   /** Une copie des réglages : on peut tout essayer, rien ne bouge avant « Enregistrer ». */
   function take() {
@@ -101,6 +103,8 @@ export function createDue(ctx) {
     mine = false;
     exact = d.byMonth ? null : d.deadline;
     d.marginDays = suggested();
+    first = { deadline: d.deadline, margin: d.marginDays };
+    held = false;
     month = monthOf(todayKey());
     one = false;
     same = true;
@@ -241,6 +245,8 @@ export function createDue(ctx) {
     d.deadline = k;
     d.deadlineMonth = byMonth;
     d.marginDays = suggested();
+    // Rendre plus tard ne demande jamais de finir plus tôt : le temps pour relire, qui avait cédé, ne reprend pas d'un coup les jours gagnés
+    if (!mine && k && first.deadline && k > first.deadline && addDays(k, -d.marginDays) <= addDays(first.deadline, -first.margin)) { d.marginDays = first.margin; held = true; } else held = false;
     month = monthOf(todayKey());
   }
   const readMonth = () => monthEnd(Number($('dueYear').value), Number($('dueMonth').value));
@@ -310,7 +316,7 @@ export function createDue(ctx) {
     if (team() && p.is !== 'past' && (p.is !== 'none' || s.deadline)) {
       const n = need();
       closeModal('dueModal');
-      ctx.apply({ deadline: d.deadline, deadlineMonth: d.deadlineMonth, marginDays: mine ? d.marginDays : s.marginDays, marginSet: mine || s.marginSet },
+      ctx.apply({ deadline: d.deadline, deadlineMonth: d.deadlineMonth, marginDays: mine || held ? d.marginDays : s.marginDays, marginSet: mine || held || s.marginSet },
         p.is === 'ok' && n > 0 ? `C'est noté : ${fmt1(n)} page${n >= 2 ? 's' : ''} par semaine pour tout le groupe.` : `${ctx.words().dl.saved}.`);
       return;
     }
@@ -328,7 +334,7 @@ export function createDue(ctx) {
     const [n, rest] = p.is === 'ok' ? dayPace(p.perDay, p.perWeek, d.writingDays.length, fmt1) : [];
     closeModal('dueModal');
     ctx.apply({
-      deadline: d.deadline, deadlineMonth: d.deadlineMonth, marginDays: mine ? d.marginDays : s.marginDays, marginSet: mine || s.marginSet, dailyGoal: null,
+      deadline: d.deadline, deadlineMonth: d.deadlineMonth, marginDays: mine || held ? d.marginDays : s.marginDays, marginSet: mine || held || s.marginSet, dailyGoal: null,
       ...daysFields(s),
     }, n ? `C'est noté : ${n} ${rest}.` : `${ctx.words().dl.saved}.`);
   }
