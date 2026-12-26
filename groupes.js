@@ -460,13 +460,16 @@ function diff(form, a, b, path, out) {
   return out;
 }
 
-/** Une seule écriture par champ : ce qui s'ajoute à un changement déjà prévu s'y fond. */
-function fold(ops, more) {
+/** Une seule écriture par champ : ce qui s'ajoute à un changement déjà prévu s'y fond, et ce qui change en entier remplace ce qu'on y changeait en détail. */
+export function fold(ops, more) {
   for (const x of more) {
     const over = ops.find(o => o.op !== 'inc' && o.path.length <= x.path.length && o.path.every((k, i) => k === x.path[i]));
     const twin = ops.find(o => o.op === 'inc' && x.op === 'inc' && same(o.path, x.path));
     if (twin) twin.v = cents(twin.v + x.v);
-    else if (!over) ops.push(x);
+    else if (!over) {
+      for (const o of ops.filter(o => o.path.length > x.path.length && x.path.every((k, i) => k === o.path[i]))) ops.splice(ops.indexOf(o), 1);
+      ops.push(x);
+    }
     else if (over.path.length < x.path.length) over.v = applied(over.v || {}, [{ ...x, path: x.path.slice(over.path.length) }]);
     else Object.assign(over, x.op === 'inc' ? { op: 'set', v: cents((over.v || 0) + x.v) } : x);
   }
@@ -1289,6 +1292,21 @@ export function newsOf(was, now, me, today, seats = [{}, {}]) {
   const gone = [...a.keys()].filter(id => !b.has(id)).length;
   if (a.size && (added || gone)) out.push({ k: 'plan', added, gone });
   return out;
+}
+
+/**
+ * Mes propres gestes ne me sont pas annoncés : ce qui part d'ici vers le groupe (ops) entre aussi dans la copie de ma dernière visite, { s, k }.
+ * Rend ce qu'il faut y changer dans mon document, champ par champ. raw : le document du groupe, à présent ; une partie arrivée entre-temps
+ * et que je viens de toucher, je l'ai vue : elle y entre telle qu'elle est.
+ */
+export function ownSteps(copy, ops, raw) {
+  const had = (copy.s && copy.s.p) || {};
+  return ops.reduce((out, o) => {
+    const [f, id] = o.path;
+    if (f === 'x') return out;                             // la case d'un envoi (partage.js)
+    if (f !== 'p' || o.path.length < 3 || had[id]) return fold(out, [{ ...o, path: ['copy', ...(f === 'k' ? [] : ['s']), ...o.path] }]);
+    return raw.p && raw.p[id] ? fold(out, [{ path: ['copy', 's', 'p', id], op: 'set', v: raw.p[id] }]) : out;
+  }, []);
 }
 
 /** Qui a fait quoi, à la fin : [{ id, name, parts: [{ id, title, with: [prénoms] }], tasks }]. En mots, sans compter les pages de personne. */

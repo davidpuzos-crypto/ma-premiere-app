@@ -1152,7 +1152,7 @@ async function signOutUser() {
 async function quitAccount() {
   // Le texte en cours d'écriture d'abord ; ce qui n'aurait pas eu le temps de partir attend la prochaine connexion
   if (_writer) await _writer.flush().then(() => _writer && _writer.sent(4000)).catch(() => {});
-  if (_saveTimer) saveNow();
+  saveAway();
   await promo.salon.camOff();                 // après, le compte ne pourrait plus retirer sa carte du salon
   try { await signOut(auth); return true; }
   catch (e) { toast('Erreur lors de la déconnexion', ''); return false; }
@@ -1171,7 +1171,7 @@ async function leaveDevice() {
   let room = '';
   try {
     if (_writer) { await _writer.flush(); await _writer.sent(5000); }
-    if (_saveTimer) saveNow();
+    saveAway();
     const texts = await textsStore();
     await withTimeout(texts.sync(), 20000);          // un texte seulement ouvert ici : la version gardée à son ouverture attendait l'envoi suivant
     room = await withTimeout((await imagesStore()).sync(), 20000);
@@ -1402,10 +1402,9 @@ function saveNow(replace = false) { dropStaleUndo(); if (state.group) partage.to
 function saveDebounced() { dropStaleUndo(); if (state.group) partage.touched(_proj); clearTimeout(_saveTimer); _saveTimer = setTimeout(() => _doFirestoreSave(false), 900); }
 
 // Ne rien perdre si l'app passe en arrière-plan pendant la temporisation
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden' && _saveTimer) saveNow();
-});
-window.addEventListener('pagehide', () => { if (_saveTimer) saveNow(); });
+function saveAway() { if (_saveTimer) saveNow(); partage.away(); }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveAway(); });
+window.addEventListener('pagehide', saveAway);
 
 function stopSync() {
   if (_unsub) { _unsub(); _unsub = null; }

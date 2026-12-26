@@ -3,8 +3,10 @@
 import assert from 'node:assert/strict';
 import { createPartage, isGroupId } from '../partage.js';
 import * as G from '../groupes.js';
+import * as Plan from '../plan.js';
+import { addDays } from '../core.js';
 
-const T = '2026-12-28';
+let T = '2026-12-28', clock = Date.parse(`${T}T08:00:00Z`);       // aujourd'hui, et l'heure : c'est l'essai qui les fait passer
 const GID = 'gabcdefghij0123456789'.slice(0, 20);
 const copy = v => JSON.parse(JSON.stringify(v === undefined ? null : v));
 const tenth = v => Math.round(v * 10) / 10;
@@ -15,7 +17,11 @@ function world(raw, seats, seed = 1) {
   const rnd = n => { x = x * 48271 % 2147483647; return x % n; };
   const w = { raw: copy(raw), own: copy(seats), clients: [], rnd };
   w.client = u => {
-    const c = { u, up: [], down: [], online: true, view: null, own: copy(w.own[u]), cb: null, mine: null, probe: async () => true };
+    const c = { u, up: [], down: [], notes: [], wrote: 0, online: true, view: null, cb: null, mine: null, probe: async () => true };
+    // Le document privé : ce qu'en a la base, avec ce que cet appareil y a écrit. Les autres appareils de la même personne le reçoivent
+    Object.defineProperty(c, 'own', { get: () => c.notes.reduce((o, ops) => G.applied(o, ops), w.own[u]) });
+    c.tell = () => { if (c.mine) c.mine([{ id: GID, own: copy(c.own) }], { cache: !c.online }); };
+    const note = async ops => { c.notes.push(copy(ops)); c.wrote++; Promise.resolve().then(c.tell); };
     // Ce que voit l'appareil : ce que le serveur a dit en dernier, avec ce qui n'est pas encore confirmé. Une somme qui attend part de ce
     // que l'appareil voyait en l'envoyant (from) : tant qu'elle n'est pas confirmée, ce que les autres y ajoutent ne se voit pas (le SDK fait ainsi)
     const at = (r, path) => path.reduce((x, k) => (x || {})[k], r) || 0;
@@ -24,6 +30,10 @@ function world(raw, seats, seed = 1) {
     c.recv = () => { if (!c.online || !c.down.length) return; const m = c.down.shift(); c.view = m.raw; if (m.ack) c.up.shift(); show(); if (m.done) m.done(m.out); };
     c.serve = () => {
       if (!c.online) return;
+      if (c.notes.length) {
+        for (const ops of c.notes.splice(0)) w.own[u] = G.applied(w.own[u], ops);
+        for (const d of w.clients) if (d.u === u) Promise.resolve().then(d.tell);
+      }
       const j = c.up.find(y => !y.sent);
       if (!j) return;
       j.sent = true;
@@ -36,11 +46,11 @@ function world(raw, seats, seed = 1) {
     c.cut = () => { c.down = [{ raw: copy(w.raw) }]; for (const j of c.up) if (j.sent) { j.sent = false; c.lost = (c.lost || 0) + (j.tx ? 0 : 1); } };
     c.commun = {
       probe: async () => true,
-      watchMine: cb => { c.mine = cb; cb([{ id: GID, own: copy(c.own) }], { cache: false }); return () => {}; },
+      watchMine: cb => { c.mine = cb; c.tell(); return () => { c.mine = null; }; },
       watch: (id, place, cb) => { c.cb = cb; c.view = copy(w.raw); show(); return () => { c.cb = null; }; },
       send: (id, ops) => { const now = seen(); c.up.push({ ops: copy(ops), from: ops.map(o => (o.op === 'inc' ? at(now, o.path) : 0)) }); Promise.resolve().then(show); return Promise.resolve(); },
-      sendOwn: async (id, ops) => { c.own = G.applied(c.own, copy(ops)); },
-      keepOwn: async (id, o) => { c.own = { ...c.own, ...copy(o) }; },
+      sendOwn: (id, ops) => note(ops),
+      keepOwn: (id, o) => note(Object.entries(o).map(([k, v]) => ({ path: [k], op: 'set', v }))),
       count: (id, key, was, ops) => new Promise(done => { c.up.push({ tx: true, key, was: copy(was), ops: copy(ops), done }); }),
       keepInvite: async (code, inv) => { w.invite = copy(inv); }, keepCard: async () => {},
     };
@@ -58,7 +68,7 @@ function app(w, u, keep = null, c = w.client(u)) {
   /** Passer à un autre projet, et en revenir. */
   a.leave = () => { a.away = true; };
   a.back = () => { a.away = false; a.state = whole(); };
-  a.p = createPartage({ commun: c.commun, later: (fn, ms) => a.timers.push({ fn, ms }), ctx: {
+  a.p = createPartage({ commun: c.commun, later: (fn, ms) => a.timers.push({ fn, ms, at: clock + ms }), clock: () => clock, ctx: {
     open: () => (a.away ? null : a.state), busy: () => a.typing, today: () => T, list() {},
     changed(id, first, own) {
       a.draws++;
@@ -107,6 +117,15 @@ const pagesOf = a => new Map(G.leaves(a.state.chapters).map(l => [l.id, l.writte
 const total = a => tenth(G.leaves(a.state.chapters).reduce((s, l) => s + l.written, 0));
 const noted = a => tenth(Object.values(a.state.activity).reduce((s, v) => s + v, 0));
 const calm = async w => { for (let i = 0; i < 400; i++) { for (const c of w.clients) { c.online = true; c.serve(); c.recv(); } await null; } };
+/** Le temps passe, par tours d'une seconde et demie comme dans l'application : ce qui était prévu arrive, et le réseau suit. */
+const pass = async (w, seconds, ...apps) => {
+  for (const end = clock + seconds * 1000; clock < end;) {
+    clock += 1500;
+    for (const a of apps) { for (const t of a.timers.filter(x => x.at <= clock)) { a.timers.splice(a.timers.indexOf(t), 1); t.fn(); } a.p.flush(); }
+    for (const c of w.clients) { c.serve(); c.recv(); }
+    await null;
+  }
+};
 
 const m = {};
 let n = 0;
@@ -138,7 +157,7 @@ assert.ok(isGroupId(GID) && !isGroupId('main') && !isGroupId('m1x2y3z4a5b6'));
   await calm(w);
   assert.deepEqual([H.c.own.dailyGoal, H.c.own.journal[T].length, 'journal' in w.raw, L.state.dailyGoal], [2, 1, false, undefined]);
   // L'autre appareil de Hugo a noté autre chose : seule sa partie à lui change
-  H.c.mine([{ id: GID, own: { ...copy(H.c.own), dailyGoal: 3 } }], { cache: false });
+  w.own.hugo.dailyGoal = 3; H.c.tell();
   assert.deepEqual([H.state.dailyGoal, total(H)], [3, 2]);
 
   // « Annuler » ne défait que mon geste
@@ -196,12 +215,109 @@ for (const [times, left, said] of [[1, 1, []], [2, 0, ['denied']]]) {
   await null; await null;
   assert.equal(total(H), 0, 'la page n\'est pas au groupe');
   console.error = () => {};
-  for (const t of H.timers.filter(x => x.ms === 2500)) t.fn();
-  await null; await null; await null;
+  await pass(w, 3, H);                                      // on le renvoie une fois
   console.error = error;
   await calm(w);
   assert.deepEqual([total(L), total(H), noted(L), H.said], [left, left, left, said]);
+  await pass(w, 9, H);
+  assert.equal(((H.c.own.copy.s.days || {})[T] || {}).b || 0, left, 'ce que le groupe n\'a pas pris ne reste pas dans la copie de sa dernière visite');
 }
+
+// Mes propres gestes ne me sont jamais annoncés, ni le lendemain, ni sur un autre de mes appareils ; ceux des autres, si
+const told = a => G.sayNews(a.p.news(GID), a.p.since(GID), a.state, T).replace(/[\u00A0\u202F]/g, ' ');
+const morrow = () => { T = addDays(T, 1); clock = Date.parse(`${T}T08:00:00Z`); };
+/** La page se ferme, et se rouvre plus tard sur le même appareil. */
+const reopen = async (w, a, keep = null) => { a.p.away(); a.p.stop(); a.c.cb = null; await calm(w); const b = app(w, a.c.u, keep, a.c); await calm(w); await pass(w, 6, b); return b; };
+const fresh = (id, title, more = {}) => ({ id, title, targetPages: 3, writtenPages: 0, expanded: true, subsections: [], ...more });
+{
+  const w = world(raw0(), seats, 21);
+  let L = app(w, 'lea'), H = app(w, 'hugo');
+  await calm(w); await pass(w, 6, L, H);
+  assert.deepEqual([L.c.wrote, L.c.own.copy.d], [1, T], 'une copie, à la première visite du jour');
+  L.save(); L.c.wrote = 0;                                  // le premier enregistrement range aussi son journal, encore vide
+  // Léa prend une partie, en ajoute une, change la date, et note une page sur la partie de Hugo, qui en note deux
+  G.give(L.state.chapters, 'a', 'who', [lea]); L.save();
+  L.state.chapters.push(fresh('d', 'Annexes')); L.save();
+  L.state.deadline = '2027-02-05'; L.save();
+  L.add('b', 1); L.save(); H.add('b', 2); H.save();
+  assert.equal(L.c.wrote, 0, 'rien ne s\'écrit à chaque geste');
+  await pass(w, 30, L, H);
+  assert.equal(L.c.wrote, 1, 'tout en une fois, un peu plus tard');
+  let P = app(w, 'lea');                                    // son téléphone, ouvert une minute après
+  await calm(w); await pass(w, 30, L, H, P);
+  assert.equal(told(P), 'Du nouveau : 2 pages de plus sur « Terrain ».');
+  assert.equal(P.c.wrote, 0, 'la copie du jour est déjà prise');
+  // Une demi-heure à changer un titre toutes les minutes ; ce qui part avec autre chose ne compte pas
+  for (let i = 1; i <= 30; i++) { L.leaf('a').title = `Introduction ${i}`; L.save(); await pass(w, 60, L, H, P); }
+  assert.equal(L.c.wrote, 4, 'une fois toutes les dix minutes, pas plus');
+  L.leaf('d').title = 'Les annexes'; L.state.dailyGoal = 2; L.save();
+  assert.deepEqual([L.c.wrote, L.c.own.copy.s.p.d.title], [5, 'Les annexes'], 'avec un autre changement privé, tout de suite');
+  P.state.chapters.push(fresh('e', 'Bilan')); P.save(); L.leaf('d').targetPages = 5; L.save();
+  P.p.away(); L.p.away(); L.p.away();
+  assert.deepEqual([P.c.wrote, L.c.wrote], [1, 6], 'la page passe à l\'arrière-plan : tout de suite, et une seule fois');
+  await calm(w);
+  assert.deepEqual([L.c.own.copy.s.p.d.targetPages, L.c.own.copy.s.p.e.title], [5, 'Bilan'], 'chaque appareil y ajoute les siens');
+  morrow();
+  L = await reopen(w, L); P = await reopen(w, P);
+  assert.deepEqual([told(L), told(P)], ['Depuis hier : 2 pages de plus sur « Terrain ».', '']);
+  // Deux parties arrivent. Léa fixe la longueur de l'une : elle l'a vue ; l'autre s'annonce
+  H.state.chapters.push(fresh('f', 'Méthode'), fresh('g', 'Sources')); H.save(); await calm(w);
+  L.leaf('f').targetPages = 8; L.save();
+  // Hors connexion, page fermée aussitôt : ce qu'elle a fait part au retour du réseau, et ne s'annonce pas davantage
+  L.c.online = false; L.p.push(GID, [{ path: ['p', 'g', 'due'], op: 'set', v: '2027-01-10' }]); L.add('c', 3); L.save();
+  morrow();
+  L = await reopen(w, L);
+  assert.equal(told(L), '');
+  H.state.chapters.push(fresh('h', 'Index')); H.save(); await calm(w); morrow(); L = await reopen(w, L);
+  assert.equal(told(L), 'Depuis hier : 1 partie de plus dans le plan.');
+}
+
+// Des histoires tirées au sort, sur mes deux appareils : quoi que j'aie fait du plan, des pages et des dates, hors connexion, défait ou relu
+// dans le document commun, le lendemain ne m'annonce que les pages de Hugo. Une histoire sur deux, il en note sur sa partie, que je laisse en place
+const RUNS = Number(process.env.RUNS || 60);
+for (let seed = 1; seed <= RUNS / 3; seed++) {
+  T = '2026-12-28'; clock = Date.parse(`${T}T08:00:00Z`);
+  const full = { ...raw0(), docFiles: { [KEY]: { name: 'Enquête', gdoc: 'd'.repeat(44), at: T, sig: 's0' } } };
+  full.p.b.targetPages = 900;                               // il ne la finira pas
+  const w = world(full, seats, seed + 9000);
+  const keep = [new Map(), new Map()], mine = keep.map(k => app(w, 'lea', k)), H = app(w, 'hugo', new Map());
+  const alone = seed % 2 > 0, bare = { off: {}, own: {}, moves: [] }, did = [];
+  await calm(w); await pass(w, 6, ...mine, H);
+  let nid = 0, sum = 0;
+  const id = () => `n${++nid}`;
+  for (let turn = 0; turn < 5; turn++) {
+    const at = w.rnd(2), a = mine[at];
+    for (let i = 0; i < 8; i++) {
+      const s = a.state, hers = x => alone || x !== 'b', ls = G.leaves(s.chapters).filter(l => hers(l.ch.id));
+      if (!ls.length) { s.chapters.push(fresh(id(), 'Neuve')); a.save(); continue; }
+      const l = ls[w.rnd(ls.length)], x = w.rnd(3) ? l : l.ch, mk = a.mark();
+      const acts = {
+        page: () => a.add(l.id, 1 + w.rnd(3)), 'chez Hugo': () => a.add(alone ? l.id : 'b', 1),
+        prendre: () => G.give(s.chapters, x.id, 'who', [lea]), confier: () => G.give(s.chapters, x.id, 'who', [[hugo], [], [lea, ines]][w.rnd(3)]), dater: () => G.give(s.chapters, x.id, 'due', addDays(T, w.rnd(40))),
+        écrit: () => G.mark(s, x.id, ['sent', 'ok', ''][w.rnd(3)], T), rendre: () => { s.deadline = addDays(T, 20 + w.rnd(60)); }, lien: () => { s.link = `https://exemple.fr/${w.rnd(9)}`; }, but: () => { s.dailyGoal = w.rnd(4); },
+        ajouter: () => Plan.add(s.chapters, { id: id(), title: 'Neuve', target: 1 + w.rnd(6) }, w.rnd(2) ? { in: l.ch.id } : {}), découper: () => Plan.split(s.chapters, l.ch.id, ['Un', 'Deux'], id),
+        glisser: () => Plan.placeSub(s.chapters, l.id, ls[w.rnd(ls.length)].ch.id, w.rnd(3), id), sortir: () => Plan.toChapter(s.chapters, l.id), retirer: () => Plan.remove(s.chapters, bare, x.id),
+        fusionner: () => { const o = Plan.mate(s.chapters, x.id); if (o && hers(o.id)) Plan.merge(s.chapters, bare, x.id); },
+      };
+      const act = [...Object.keys(acts), 'lire'][w.rnd(Object.keys(acts).length + 1)];
+      did.push(act);
+      if (act === 'lire') { if (a.c.online) { const got = a.read({ v: ++nid, ...Object.fromEntries(ls.map(y => [y.id, tenth(y.written + w.rnd(12) / 10)])) })(); await calm(w); await got; } }
+      else { acts[act](); a.save(); await null; if (!w.rnd(5)) { a.undo(mk); did.push('annuler'); } }
+      if (!alone && !w.rnd(4)) { H.add('b', 1); H.save(); sum++; await null; }
+      if (!w.rnd(5)) a.c.online = !a.c.online;
+      if (!w.rnd(7)) { a.c.cut(); await null; }
+      await pass(w, w.rnd(40), ...mine, H);
+    }
+    // Je pose cet appareil : la page passe à l'arrière-plan, se ferme, ou reste ouverte un quart d'heure
+    if (!w.rnd(3)) a.p.away(); else if (w.rnd(2)) mine[at] = await reopen(w, a, keep[at]); else await pass(w, 900, ...mine, H);
+    await calm(w); await calm(w);
+  }
+  mine.forEach(a => a.p.away());
+  await calm(w); morrow();
+  const at = w.rnd(2), a = await reopen(w, mine[at], keep[at]), b = G.leaves(a.state.chapters).find(l => l.id === 'b');
+  assert.deepEqual(a.p.news(GID), !alone && sum && !b.who.includes(lea) ? [{ k: 'pages', parts: [{ id: 'b', title: 'Terrain', n: sum }], n: sum }] : [], `mes gestes ${seed} : ${did.join(', ')}`);
+}
+T = '2026-12-28';
 
 // Un envoi dont la réponse s'est perdue repart, et la base ajoute deux fois : ces pages-là s'en vont, celles des autres restent
 for (const safe of [false, true]) {
@@ -228,7 +344,6 @@ for (const safe of [false, true]) {
 }
 
 // Des histoires tirées au sort : à la fin, tout le monde voit la même chose, et chaque page notée est comptée une fois
-const RUNS = Number(process.env.RUNS || 60);
 for (let seed = 1; seed <= RUNS; seed++) {
   const w = world(raw0(), seats, seed);
   const apps = ['lea', 'hugo', 'ines'].map(u => app(w, u));

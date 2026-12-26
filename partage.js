@@ -13,11 +13,12 @@
 
    Aucun accès à la page : ctx, donné par app.js, dit quel état est à l'écran et prévient quand il faut redessiner.
 ============================================================ */
-import { VERSION, cleanShared, teamFrom, toShared, fromShared, changes, applied, merge, revert, same, inviteOf, cardOf, newsOf, sameName, placesOf } from './groupes.js';
+import { VERSION, cleanShared, teamFrom, toShared, fromShared, changes, applied, fold, merge, revert, same, inviteOf, cardOf, newsOf, ownSteps, sameName, placesOf } from './groupes.js';
 
 /** Ce qui, dans un projet de groupe, n'est qu'à la personne : rangé dans son document privé. */
 const OWN = ['dailyGoal', 'meetWeeks', 'rework', 'cuts', 'journal', 'syncLog', 'report', 'milestones'];
 const TABLES = ['rework', 'cuts', 'journal', 'shut'];       // une ligne par jour : deux appareils de la même personne n'écrasent pas leurs journées
+const SOON = 20000, REST = 600000;                          // la copie de ma dernière visite s'écrit seule vingt secondes après un geste, au plus une fois toutes les dix minutes
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const plain = v => JSON.parse(JSON.stringify(v === undefined ? null : v));
 
@@ -50,7 +51,7 @@ function ownChanges(was, now) {
  *       list() les écrits de groupe sont ouverts ; lost(id, why, flat) on ne lit plus ce groupe : flat, la dernière copie, ou null ;
  *       refused(id, why) la base n'a pas voulu d'un changement ; get(clé), set(clé, texte) ce que garde l'appareil.
  */
-export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, ms) }) {
+export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, ms), clock = () => Date.now() }) {
   const all = new Map();
   let stopMine = null;
   let listed = false;                  // la liste de mes groupes est connue du serveur
@@ -77,7 +78,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
           if (!s || s.me !== own.p) { if (s) s.stop(); listen(id, own); } else mineCame(s, own);
         }
         for (const s of [...all.values()]) if (!here.has(s.id) && !meta.cache) drop(s.id);
-        if (!meta.cache) listed = true;
+        if (!meta.cache) { listed = true; for (const s of all.values()) if (visit(s)) ctx.changed(s.id, false); }
         settle();
       }, why => { listed = true; settle(); if (why !== 'denied') console.warn('Groupes :', why); });
     } catch (e) { listed = true; settle(); }
@@ -92,7 +93,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     settle(true);
   }
   function listen(id, own) {
-    const s = { id, me: own.p, own, team: null, base: null, last: null, held: null, news: [], inv: '', stop: () => {}, why: '' };
+    const s = { id, me: own.p, own, team: null, base: null, last: null, held: null, news: [], due: [], whole: false, from: 0, kept: 0, inv: '', stop: () => {}, why: '' };
     all.set(id, s);
     const again = n => {
       s.stop = commun.watch(id, s.me, {
@@ -132,13 +133,13 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     s.base = raw;
     s.last = next;
     s.team = crew;
-    const fresh = !s.seen && !s.cache;       // la première réponse du serveur, et non la copie gardée par l'appareil
-    if (fresh) { s.seen = true; visit(s); }
-    if (!still || (fresh && s.news.length)) ctx.changed(s.id, first);
+    const news = visit(s);
+    if (!still || news) ctx.changed(s.id, first);
     settle();
   }
   function flush() {
     for (const s of [...all.values()]) {
+      if (s.from && clock() - s.from >= SOON && clock() - s.kept >= REST) { s.kept = clock(); keepMine(s); }
       if (!(s.held || s.mine) || ctx.busy()) continue;
       if (s.mine) { const own = s.mine; s.mine = null; mineCame(s, own); }
       if (s.held && !s.counting) took(s, s.held);
@@ -151,6 +152,10 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     if (ctx.open(s.id) && ctx.busy()) { s.mine = own; return; }
     const was = s.own;
     s.own = own;
+    // La copie de ma dernière visite : mes gestes d'ici qui n'y sont pas encore écrits s'y ajoutent, sauf si l'autre appareil vient d'en prendre une plus récente
+    if (s.whole) s.own = { ...own, copy: was.copy };
+    else if (s.from && isObj(own.copy) && (own.copy.t || 0) <= s.from) s.own = applied(own, s.due);
+    else { s.due = []; s.from = 0; }
     const keys = [...OWN, 'shut'];
     if (s.last && keys.some(k => !same(was[k], own[k]))) ctx.changed(s.id, false, own);
   }
@@ -193,21 +198,33 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     if (!s || !st || !s.base) return false;
     const own = ownOf(st);
     const mineOps = ownChanges(s.own, own);
-    if (mineOps.length) {
-      s.own = { ...s.own, ...own };
-      commun.sendOwn(id, mineOps).catch(e => { if (e.why !== 'offline') console.error('Groupe, partie privée :', e); });
+    if (mineOps.length) s.own = { ...s.own, ...own };
+    let sent = false;
+    if (s.team.v > VERSION) ctx.refused(id, 'newer');
+    else {
+      s.last = sharedOf(s, st);
+      if (s.counting) sent = s.again = true; else sent = sendOut(s);
     }
-    if (s.team.v > VERSION) { ctx.refused(id, 'newer'); return false; }
-    s.last = sharedOf(s, st);
-    if (s.counting) { s.again = true; return true; }
-    return sendOut(s) || mineOps.length > 0;
+    if (mineOps.length) keepMine(s, mineOps);
+    return sent || mineOps.length > 0;
   }
+  /** Ce qui change dans mon document, et avec lui ce que la copie de ma dernière visite n'a pas encore. */
+  function keepMine(s, ops = []) {
+    const list = [...ops, ...(s.whole ? [{ path: ['copy'], op: 'set', v: s.own.copy }] : s.due)];
+    s.whole = false;
+    s.due = [];
+    s.from = 0;
+    if (list.length) commun.sendOwn(s.id, list).catch(e => { if (e.why !== 'offline') console.error('Groupe, partie privée :', e); });
+  }
+  /** La page passe à l'arrière-plan, ou se ferme : ce que j'ai fait n'attend plus. */
+  const away = () => { for (const s of all.values()) if (s.from) keepMine(s); };
   /** Ce que l'écran a de plus que le groupe s'en va. */
   function sendOut(s) {
     const list = changes(s.base, s.last);
     if (!list.length) return false;
     const ops = marked(s.id, list);
     s.base = applied(s.base, ops);
+    knew(s, ops);
     commun.send(s.id, ops).catch(e => failed(s, ops, e));
     keepOut(s);
     return true;
@@ -254,12 +271,15 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     }
     if (all.get(s.id) !== s) return;          // on a quitté ce groupe entre-temps : c'est la raison du refus
     console.error('Groupe :', e);
-    if (e.why !== 'offline') ctx.refused(s.id, e.why);
+    if (e.why === 'offline') return;
+    ctx.refused(s.id, e.why);
+    later(() => { if (all.get(s.id) === s && s.own.copy) remember(s, 0); }, 5000);       // ce que le groupe n'a pas pris ne reste pas dans ma copie
   }
   /** D'autres changements que ceux de l'écran (ce que fait equipe.js sur un groupe qui n'est pas ouvert). */
   function push(id, ops) {
     const s = all.get(id);
     s.base = applied(s.base, ops);
+    knew(s, ops);
     return commun.send(id, ops);
   }
 
@@ -281,7 +301,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     try { out = await commun.count(id, key, was, ops); } catch (e) { out = e.why || 'error'; }
     if (all.get(id) !== s) return out;
     s.counting = false;
-    if (out === 'ok') s.base = applied(s.base, ops);
+    if (out === 'ok') { s.base = applied(s.base, ops); knew(s, ops); }
     else {
       const st = ctx.open(id);
       marks = marks.filter(x => x !== mk);
@@ -325,19 +345,38 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
   }
 
   /* ---- Ce qui se fait de temps en temps, sans qu'on le demande ---- */
-  /** Première lecture : ce que les autres ont fait depuis ma dernière visite. Une copie par jour, dans mon document : elle dit d'où l'on part. */
+  /**
+   * Première réponse du serveur, pour le groupe et pour mon document (la copie gardée par l'appareil date peut-être d'hier) : ce que les autres
+   * ont fait depuis ma dernière visite. Une copie par jour, dans mon document, dit d'où l'on part : { d: le jour, s: ce qui est commun, k: les
+   * places reliées à un compte, t: l'instant }. Rend vrai s'il y a du neuf.
+   */
   function visit(s) {
+    if (s.seen || s.cache || s.held || !listed || !s.base) return false;
+    s.seen = true;
     const c = isObj(s.own.copy) ? s.own.copy : null;
     const today = ctx.today();
-    s.news = c ? newsOf(cleanShared(c.s), s.last, s.me, today, [c.k || {}, s.team.here]) : [];
+    s.news = c ? newsOf(cleanShared(c.s), cleanShared(s.base), s.me, today, [c.k || {}, s.team.here]) : [];
     s.since = c ? c.d : '';
     if (!c || c.d !== today) remember(s, 4000);
+    return s.news.length > 0;
   }
   /** Là où j'en suis de ce que font les autres. */
   function remember(s, ms) {
-    const copy = { d: ctx.today(), s: plain(s.last), k: { ...s.team.here } };
-    s.own = { ...s.own, copy };
-    later(() => { if (all.get(s.id) === s) commun.keepOwn(s.id, { copy }).catch(() => {}); }, ms);
+    s.own = { ...s.own, copy: { d: ctx.today(), s: plain(cleanShared(s.held || s.base)), k: { ...s.team.here }, t: clock() } };
+    s.whole = true;
+    later(() => { if (all.get(s.id) === s && s.whole) keepMine(s); }, ms);
+  }
+  /**
+   * Des changements d'ici viennent de partir vers le groupe : ils n'ont rien de nouveau pour moi, et ma copie les prend. Elle ne s'écrit pas à
+   * chaque geste, mais avec mes autres changements s'il y en a, sinon un peu plus tard (flush), ou quand la page passe à l'arrière-plan
+   * (away). Champ par champ : ce que j'ai fait sur un autre de mes appareils y reste.
+   */
+  function knew(s, ops) {
+    if (!isObj(s.own.copy)) return;
+    const steps = plain(ownSteps(s.own.copy, ops, s.base));
+    s.own = applied(s.own, steps);
+    if (!s.from) s.from = clock();
+    if (!s.whole) fold(s.due, steps);
   }
   /** L'invitation montre toujours le plan d'aujourd'hui : refaite vingt secondes après un changement, s'il reste une place à prendre. */
   function keepOut(s) {
@@ -362,7 +401,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
   const asState = s => { const x = shown(s, { chapters: [], writer: {} }); return { ...x, journal: {}, writingDays: [1, 2, 3, 4, 5], pauses: [] }; };
 
   return {
-    start, stop, flush, has, ids, team, knows: id => all.has(id), awaited: () => all.size > 0, raw, live, save, push, seen, count, mark, touched, undo, settled, arrival,
+    start, stop, flush, away, has, ids, team, knows: id => all.has(id), awaited: () => all.size > 0, raw, live, save, push, seen, count, mark, touched, undo, settled, arrival,
     ready: () => ready, listed: () => listed,
     probe: () => commun.probe().then(ok => { if (ok !== null) ready = ok; return ok; }),
     me: id => (all.has(id) ? all.get(id).me : ''),
