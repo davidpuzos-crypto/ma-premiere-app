@@ -527,17 +527,19 @@ for (const taken of [false, true]) {                        // le premier plan d
 // La vraie base prend chaque envoi à son tour : ce qu'elle annonce juste avant date d'avant mon geste. L'écran l'a déjà fait, il ne recule pas
 {
   const todo = [], seen = [];                               // ce que l'appareil a à faire, dans l'ordre ; ce que l'écran a reçu
-  let here = { t: 'Terrain', n: 1 }, own = { p: 'moi', note: '' }, group = null, mine = null;
+  let here = { t: 'Terrain', n: 1 }, own = { p: 'moi', note: '' }, group = null, mine = null, refuse = null;
   const say = () => { const [g, o] = [copy(here), copy(own)]; setTimeout(() => { if (group) group({ exists: () => true, data: () => g, metadata: {} }); if (mine) mine({ forEach: fn => fn({ id: GID, data: () => o }), metadata: {} }); }, 0); };
   const F = {
     doc: (db, ...path) => path.join('/'), collection: (db, ...path) => path.join('/'), FieldPath: class { constructor(k) { this.k = k; } },
-    onSnapshot: (ref, opt, next) => { if (ref === `groups/${GID}`) group = next; else mine = next; return () => { group = null; }; },
+    onSnapshot: (ref, opt, next, error) => { if (ref === `groups/${GID}`) [group, refuse] = [next, error]; else mine = next; return () => { group = null; }; },
+    getDoc: async () => ({ exists: () => false }),
     updateDoc: (ref, { k }, v) => { todo.push(() => { if (ref === `groups/${GID}`) here = { ...here, [k]: v }; else own = { ...own, [k]: v }; say(); }); return new Promise(() => {}); },
     getDocFromCache: () => new Promise((ok, no) => { todo.push(() => no(new Error('cette copie ne se lit pas'))); }),
   };
   const go = async () => { for (let i = 0; i < 6; i++) { if (todo.length) todo.shift()(); await new Promise(ok => setTimeout(ok, 1)); } };
   const c = createCommun({ fs: F, db: null, uid: () => 'lea' });
-  const stop = c.watch(GID, 'moi', { data: raw => seen.push(raw.n) });
+  const follow = () => c.watch(GID, 'moi', { data: raw => seen.push(raw.n), lost: why => seen.push(why) });
+  let stop = follow();
   c.watchMine(list => seen.push(list[0].own.note));
   say(); await go();
   assert.deepEqual(seen.splice(0), [1, '']);
@@ -547,9 +549,11 @@ for (const taken of [false, true]) {                        // le premier plan d
   assert.deepEqual(seen.splice(0), [3, 'lu'], 'ni 1, ni 2, ni la note vide');
   say(); await go();
   assert.deepEqual(seen.splice(0), [3, 'lu'], 'ensuite, tout arrive aussitôt');
-  // On quitte ce groupe pendant qu'un envoi part : plus rien n'en arrive
-  c.send(GID, [{ path: ['n'], op: 'set', v: 4 }]); say(); await new Promise(ok => setTimeout(ok, 1)); stop(); await go();
-  assert.deepEqual(seen.filter(x => typeof x === 'number'), []);
+  // On quitte ce groupe pendant qu'un envoi part, ou la base le refuse à cet instant : plus rien n'en arrive
+  const meanwhile = async end => { c.send(GID, [{ path: ['n'], op: 'set', v: 4 }]); say(); await new Promise(ok => setTimeout(ok, 1)); end(); group = null; await go(); return seen.splice(0).filter(x => x !== 'lu'); };
+  assert.deepEqual(await meanwhile(stop), []);
+  stop = follow();
+  assert.deepEqual(await meanwhile(() => refuse({ code: 'permission-denied' })), ['denied']);
 }
 
 // Un envoi dont la réponse s'est perdue repart, et la base ajoute deux fois : ces pages-là s'en vont, celles des autres restent
