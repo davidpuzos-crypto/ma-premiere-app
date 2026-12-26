@@ -405,7 +405,7 @@ Un travail à plusieurs, sur le même tableau de bord qu'un projet à soi : le m
 - **Créer** tient en trois écrans : le travail et les prénoms, un plan même provisoire (à taper, à coller, ou repris d'un projet à soi, avec ses pages et ses textes), qui fait quoi. Chaque partie a déjà un prénom, d'un toucher on en change. Rien n'est créé avant le dernier écran, et un brouillon attend trente jours sur l'appareil.
 - **Inviter** : un message prêt à envoyer, avec le lien et le code. Qui l'ouvre sans compte voit le plan, choisit son prénom et lit ses parties, puis s'inscrit ou répond seulement au groupe. Douze personnes au plus. « Le changer » donne un nouveau code, et l'ancien lien ne marche plus.
 - **Se répartir** : une partie a un ou plusieurs prénoms, ou elle est à prendre. Sa date se calcule d'après celle du rendu et l'ordre du plan ; on peut en choisir une autre. Deux personnes qui prennent la même partie l'apprennent toutes les deux.
-- **Compter** : chaque personne note ses pages, ou le groupe relie son document (Google Docs ou Dropbox) et le premier appareil qui ouvre le Journal le relit pour tout le monde. D'un document que le Journal ne sait pas lire, le groupe garde le lien. Ou bien le groupe écrit ici, et ses pages se comptent d'après ses textes (voir plus bas).
+- **Compter** : chaque personne note ses pages, ou le groupe relie son document (Google Docs ou Dropbox) et le premier appareil qui ouvre le Journal le relit pour tout le monde. Un lien collé avec le plan, à la création, attend que le groupe existe, puis le document se lit. D'un document que le Journal ne sait pas lire, le groupe garde le lien. Ou bien le groupe écrit ici, et ses pages se comptent d'après ses textes (voir plus bas).
 - **Finir** : « C'est écrit », et quelqu'un peut relire. Le total suit ce qui est écrit, pas ce qui était prévu. Ce qui ne se compte pas en pages (la bibliographie, le dépôt) se coche dessous.
 - **Partir** : le prénom s'efface, les pages restent, et l'on peut garder une copie du plan et des textes, sans aucun prénom. Quand la dernière personne part, tout est effacé. On peut aussi libérer la place de quelqu'un, qui le lit à sa prochaine visite et peut garder sa dernière copie.
 
@@ -431,9 +431,10 @@ Le groupe est un seul document. Chaque appareil n'envoie que ce qu'il a changé,
 
 ### Écrire à plusieurs dans l'éditeur
 
-Chaque partie du plan a un texte, que tout le groupe lit en direct. **Une personne à la fois y écrit** (`stylo.js`) : deux textes tapés au même endroit au même moment ne se fondent jamais proprement, et ne pas le voir coûte plus cher que d'attendre deux minutes.
+Chaque partie du plan a un texte, que tout le groupe peut lire : les phrases arrivent chez les autres une douzaine de secondes après chaque pause, et toutes les deux minutes pendant qu'on tape. **Une personne à la fois y écrit** (`stylo.js`) : deux textes tapés au même endroit au même moment ne se fondent jamais proprement, et ne pas le voir coûte plus cher que d'attendre deux minutes.
 
 - **La place se prend en tapant** et se rend toute seule : après deux minutes sans frappe, en changeant de texte ou en fermant l'éditeur. Sans nouvelles depuis six minutes, elle est libre. Il n'y a rien à demander ni à rendre soi-même.
+- **« Nos textes »** montre où chaque texte en est et qui écrit. La liste se relit chaque minute tant que quelqu'un écrit et qu'elle est à l'écran, puis ne demande plus rien.
 - **Dans la partie de quelqu'un d'autre**, l'éditeur le rappelle et demande un geste de plus (« Écrire ici ») avant la première frappe.
 - **Sans réseau**, on lit la dernière copie et l'on peut écrire. Au retour, si quelqu'un a écrit entre-temps, les deux textes se fondent phrase par phrase (`fusion.js`) : ce qu'un seul a changé, ajouté, retiré ou déplacé se retrouve, et rien n'y est deux fois. Là où tous deux ont changé la même phrase, celle du groupe reste et l'autre va dans les versions, avec un message.
 - **Reprendre le texte de quelqu'un** en garde d'abord une version, à son nom.

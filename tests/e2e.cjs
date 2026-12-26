@@ -15046,6 +15046,42 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('Écrire à plusieurs : deux personnes commencent au même instant, les mots de la seconde sont gardés, même page fermée', async () => {
+    const uid = 'u_eqmeme', store = teamStore(uid);
+    store[`groups/${GR}`].w = { on: true, asked: true };
+    const { ctx, page } = await newPage(browser, { viewport: { width: 1280, height: 800 }, user: { uid, email: 'eq@example.com' }, store, config: TEAM });
+    const row = async () => (await page.$$eval('.lib-row', els => els.map(e => e.innerText.replace(/\s+/g, ' ').trim())))[3];
+    const shown = () => page.innerText('#wrStage .ProseMirror').then(flatLabel);
+    const free = () => page.getAttribute('#wrStage .ProseMirror', 'contenteditable');
+    const versions = async () => { await page.click('.lib-row:nth-child(4) .lib-v'); await page.waitForSelector('#wrVerList .wr-ver'); return readBox(page, '#wrVerList'); };
+    await page.goto(BASE);
+    await teamReady(page);
+    await page.evaluate(() => window.openText('d'));
+    await until(async () => flatLabel(await page.textContent('#wrTitle')) === 'Propositions' && await free() === 'true', 'la partie est libre');
+    // Hugo a pris la place : la base le sait, cette page pas encore
+    await page.evaluate(([p, d]) => window.__fbStore.set(p, d), [`groups/${GR}/pens/d`, { by: HUGO, dev: 'telhugo', at: Date.now(), rev: 0, w: 0, last: '' }]);
+    await page.click('#wrStage .ProseMirror');
+    await page.keyboard.insertText('Voici mes toutes premières phrases sur les propositions.');
+    await toldThat(page, /^Hugo vient de commencer à écrire ici\. Vos mots sont gardés dans les versions\.$/);
+    await until(async () => await shown() === '' && await free() === 'false', 'la page attend le texte de Hugo');
+    // L'onglet se ferme avant que Hugo n'ait rien envoyé : ces mots sont déjà dans les versions
+    await page.reload();
+    await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading) .chapter-card', { state: 'attached' });
+    await page.evaluate(() => window.setView('write'));
+    await until(async () => { await page.evaluate(() => window.writeDo('library')); return page.isVisible('#wrLib'); }, 'la page des textes');
+    await until(async () => await row() === 'Propositions Le texte arrive à la première pause Hugo écrit en ce moment 1 version', 'une version, avant même le premier texte');
+    assert.match(await versions(), /Écrit en même temps.* 8 mots/);
+    await page.keyboard.press('Escape');
+    // Son texte arrive, et le groupe a toujours ma version
+    const body = JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Hugo propose un logement.' }] }] });
+    await page.evaluate(x => window.__fbStore.remoteAll(x), { [`groups/${GR}/texts/d`]: { v: 1, body, w: 4, c: 25, at: Date.now(), rev: Math.floor(Date.now() / 1000), by: HUGO, dev: 'telhugo', title: 'Propositions', vers: [] },
+      [`groups/${GR}/pens/d`]: { by: '', dev: 'telhugo', at: Date.now(), rev: 1, w: 4, last: HUGO } });
+    await until(async () => /^Propositions 4 mots .* 1 version$/.test(await row()), 'son texte, et ma version');
+    assert.match(await versions(), /Texte actuel : 4 mots.*Écrit en même temps.* 8 mots/);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Un lien collé à la place d\'un titre ou d\'un plan : c\'est le document, pas une partie', async () => {
     const ID = '1LienColleDansLePlan0123456789-_AbCdEfGhIjKl', LINK = `https://docs.google.com/document/d/${ID}/edit?tab=t.0`;
     const { serve } = gdocRemote(ID);

@@ -4012,7 +4012,7 @@ async function readHeld() {
 function heldOf(id) {
   const home = Plan.homeOf(state.chapters, state.writer.moves, id);
   const rec = usesWriter() && _held && currentUser && _held.at === scope() ? _held.texts.get(home) : null;
-  if (!rec || rec.out) return { words: null, some: fromText(id), home };
+  if (!rec || rec.out || (rec.have === 0 && !rec.dirty)) return { words: null, some: fromText(id), home };      // have 0 : dans un groupe, un texte que personne n'a encore envoyé
   return { ..._held.sizeOf(state.chapters, state.writer.moves, rec.doc, home, id), home };
 }
 /** Ce qu'une suppression emporte, à lire avant de la faire ; vide quand il n'y a rien à perdre (« Annuler » la rattrape). */

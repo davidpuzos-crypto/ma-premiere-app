@@ -126,4 +126,46 @@ function world() {
   assert.equal(await hugo.pens.take('a'), 'lea');
   assert.deepEqual(hugo.pens.holder('a'), { place: 'lea', me: false });
 }
+/* ---------- le texte arrive pendant que la base répond qu'il n'y en a pas (texts.js) ---------- */
+{
+  const { createTexts } = await import(new URL('../texts.js', import.meta.url).href);
+  let [answer, hear, t] = [null, null, 1000];
+  const wait = () => new Promise(ok => { answer = ok; });
+  const path = (db, ...segs) => ({ path: segs.join('/') });
+  const texts = createTexts({ db: {}, uid: 'g', dev: 'tel', now: () => ++t, root: ['groups', 'g'], pens: { me: 'lea', rows: () => [], forget() {}, send: async (ch, make) => make(null) },
+    fs: { doc: path, collection: path, getDocFromServer: wait, getDocsFromServer: wait, setDoc: async () => {}, deleteDoc: async () => {}, onSnapshot: (ref, opt, data) => { hear = data; return () => {}; } } });
+  await texts.setMode('account');
+  const doc = s => ({ type: 'doc', content: [{ type: 'paragraph', ...(s ? { content: [{ type: 'text', text: s }] } : {}) }] });
+  const there = (rev, id = 'c') => ({ id, exists: () => !!rev, metadata: { fromCache: false, hasPendingWrites: false }, data: () => ({ v: 1, body: JSON.stringify(doc('Hugo commence ici.')), w: 3, c: 18, at: 5, rev, by: 'hugo', dev: 'ordi', vers: [] }) });
+  const soon = () => new Promise(ok => setTimeout(ok, 5));
+  let told = [];
+  const here = async ch => { const r = await texts.load(ch); return r && [r.w, r.have]; };
+  const open = ch => { told = []; texts.watch(ch, r => told.push(r.kind)); };
+  // Hugo a pris la place d'un texte encore vide : ce que je tapais est dans les versions avant même que le sien existe
+  open('c');
+  await texts.keep('c', doc('Mes premiers mots à moi.'), 5, 'Écrit en même temps', 'other', doc());
+  const mine = async () => (await texts.versions('c')).map(v => [v.n, v.w]);
+  assert.deepEqual([await here('c'), await mine()], [[0, 0], [['Écrit en même temps', 5]]]);
+  assert.equal(await texts.keep('z', doc('Seul, rien ne naît ainsi.'), 5, 'Essai'), null);
+  assert.deepEqual([await texts.push('c'), (await texts.load('c')).vd], ['clean', true], 'tant que le groupe n\'a pas ce texte, ma version attend de s\'y ranger');
+  // La question part ; son texte arrive ; la réponse, partie avant lui, dit qu'il n'y en a pas : rien ne s'efface
+  let asking = texts.refresh('c');
+  await soon(); hear(there(7)); await soon(); answer(there(0));
+  assert.deepEqual([(await asking).kind, await here('c'), told, await mine()], ['none', [3, 7], ['remote'], [['Écrit en même temps', 5]]]);
+  // De même quand tous les textes se relisent, et quand l'écoute répond « rien » puis « le voici » coup sur coup
+  open('d');
+  asking = texts.sync();
+  await soon(); hear(there(4, 'd')); await soon(); answer({ docs: [] }); await asking;
+  assert.deepEqual([await here('d'), told], [[3, 4], ['first']]);
+  open('e'); hear(there(0, 'e')); hear(there(9, 'e')); await soon();
+  assert.deepEqual([await here('e'), told], [[3, 9], ['first']]);
+  // Effacé pour de bon : il s'efface ici aussi. Sauf s'il porte des mots qui ne sont pas encore partis
+  hear(there(0, 'e')); await soon();
+  assert.deepEqual([await here('e'), told], [null, ['first', 'gone']]);
+  await texts.snapshot('d', 'open');
+  asking = texts.refresh('d'); await soon(); answer(there(0, 'd'));
+  assert.deepEqual([(await asking).kind, await here('d')], ['gone', null]);
+  asking = texts.refresh('c'); await soon(); answer(there(0));
+  assert.deepEqual([(await asking).kind, await here('c'), (await mine()).length], ['none', [3, 7], 1]);
+}
 console.log('stylo.js : écrire à plusieurs dans un texte OK');

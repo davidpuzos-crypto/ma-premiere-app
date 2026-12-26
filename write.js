@@ -209,7 +209,6 @@ export function createWriter(host) {
   const LOOK = 60000;                  // sur la page des textes, de quoi suivre ce que les autres sont en train d'écrire
   let ground = null;          // le texte ouvert tel que cet appareil l'a (P.cleanDoc) : ce que l'écran a de plus vient d'être tapé
   let missed = '';            // ce qui est arrivé pendant qu'on demandait la place : sa sorte (heard)
-  let spare = null;           // { id, doc, w } ce que je tapais quand quelqu'un d'autre a pris la place d'un texte encore sans fiche ici : il entre dans les versions à l'arrivée du sien
   let parting = Promise.resolve();   // les textes écrits sans réseau partent l'un après l'autre (deliver)
   const waiting = new Set();  // ceux qui attendent que quelqu'un d'autre ait fini
   const unlocked = new Set(); // les parties de quelqu'un d'autre où j'ai dit vouloir écrire
@@ -1677,9 +1676,10 @@ export function createWriter(host) {
     setLocked('pen');
     if (ground) morph(ground);
     await jot(id);
+    // Les mots mis de côté d'abord : le texte de l'autre personne n'arrivera peut-être que dans un moment, et cette page peut se fermer avant
+    if (n >= 3) await texts.keep(id, mine, w, 'Écrit en même temps', 'other', ground || P.emptyDoc());
     const r = await texts.refresh(id);
     const rec = await texts.load(id);
-    if (n >= 3) { if (rec) await texts.keep(id, mine, w, 'Écrit en même temps'); else spare = { id, doc: mine, w }; }
     if (rec && rec.dirty) waiting.add(id);
     if (ac.signal.aborted || !cur || cur.id !== id) return;
     if (r && r.rec && r.kind !== 'none') await follow(r.rec);
@@ -1814,7 +1814,6 @@ export function createWriter(host) {
     if (kind === 'gone') { if (!dirty && !grip) { showText(cur, P.skeleton(subsOf(cur)), null); banner(); paint(); } return; }
     if (!rec) return;
     await follow(rec);
-    if (spare && spare.id === rec.ch) { const s = spare; spare = null; await texts.keep(rec.ch, s.doc, s.w, 'Écrit en même temps'); }
     if (!cur || cur.id !== rec.ch) return;
     if (!dirty) { setSaved('Enregistré'); $('wrSavedAt').textContent = ` ${dayText(rec.at)}`; }
     queue(seeWiped);
@@ -1835,7 +1834,7 @@ export function createWriter(host) {
         return;
       }
       const why = grip || claiming ? '' : lockOf(id);
-      if (why !== locked) setLocked(why);
+      if (why !== locked) { setLocked(why); if (!why) queue(seeWiped); }          // la place est libre et la page vide : ce que j'y tapais tout à l'heure se remet d'un geste
       if (place === 'text') { banner(); countLine(); }
     }
     for (const id of [...waiting]) if (!pens.holder(id)) deliver(id);
@@ -2548,11 +2547,11 @@ export function createWriter(host) {
     const row = (ch, i) => {
       const r = recs[i];
       const lost = !filled(r) && !!wipedOf(r);                       // vidé : ce qu'il disait se retrouve d'ici
-      const n = filled(r) || lost ? (r.vers || []).length : 0;
+      const n = filled(r) || lost || (crew && r) ? (r.vers || []).length : 0;      // à plusieurs, des mots mis de côté avant même le premier texte
       return `<li class="lib-row${filled(r) ? '' : ' none'}">
         <button type="button" class="lib-open" onclick="writeDo('open', ${i})">
           <span class="lib-t">${esc(ch.title)}</span>
-          <span class="lib-m">${filled(r) ? `${plural(r.w, 'mot')}<span data-pages="${i}"></span> · ${shortDay(r.at)}` : lost ? `Vidé ${shortDay(r.at)}` : begins(ch) ? 'Le texte arrive à la première pause' : none(ch)}</span>${whoLine(ch)}</button>
+          <span class="lib-m">${filled(r) ? `${plural(r.w, 'mot')}<span data-pages="${i}"></span> · ${shortDay(r.at)}` : begins(ch) ? 'Le texte arrive à la première pause' : lost ? `Vidé ${shortDay(r.at)}` : none(ch)}</span>${whoLine(ch)}</button>
         ${n ? `<button type="button" class="link-btn lib-v" onclick="writeDo('history', ${i})" title="Tout ce qui a été enregistré de ce texte">${plural(n, 'version')}</button>` : ''}
         <button type="button" class="wr-btn" onclick="writeDo('textMenu', ${i})" aria-haspopup="dialog" aria-label="Autres actions pour « ${esc(ch.title)} »" title="Autres actions">${icon('more')}</button></li>`;
     };
@@ -3589,7 +3588,7 @@ export function createWriter(host) {
       const rec = await texts.load(menuCh.id);
       const some = filled(rec);
       $('wrTextH').textContent = menuCh.title;
-      for (const el of document.querySelectorAll('#wrTextModal [data-some]')) el.classList.toggle('hidden', !some && !(el.dataset.some === 'vers' && wipedOf(rec)));
+      for (const el of document.querySelectorAll('#wrTextModal [data-some]')) el.classList.toggle('hidden', !some && !(el.dataset.some === 'vers' && (wipedOf(rec) || (crew && rec && (rec.vers || []).length))));
       const mine = owned(menuCh);
       const hand = planPages(menuCh) - (mine ? textPages(menuCh) : 0);
       $('wrTextOwn').classList.toggle('hidden', !!crew || !some || !counting() || hand < 0.05);
