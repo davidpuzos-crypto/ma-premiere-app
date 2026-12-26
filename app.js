@@ -49,7 +49,8 @@
        bib.js, cite-worker.js    leur mise en forme et la bibliographie (chargés, comme sources.js, si l'on cite)
        zotero.js     la bibliothèque Zotero de la personne : sa clé, sa lecture, la recherche (chargé si elle la relie)
        citer.js      la fenêtre « Citer une source » (chargée quand on l'ouvre)
-       relire.js     la barre « Relecture » (chargée quand on s'en sert), et ses calculs : relecture.js et relecture-fr.js (le style), emprunts.js
+       relire.js     la barre « Relecture » (chargée quand on s'en sert), et ses calculs : relecture.js et relecture-fr.js (le style),
+                     emprunts.js et plagiat.js (le plagiat)
        trace.js      « Comment ce texte s'est écrit » : ses versions, sur une feuille à montrer (chargé quand on la demande)
 ============================================================ */
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
@@ -135,7 +136,7 @@ window.__jdbVersion = APP_VERSION;
     sessionStorage.setItem('jdb_heal', String(n + 1));
   } catch { return; }
   window.__jdbHealing = true;
-  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'groupes.js', 'commun.js', 'partage.js', 'equipe.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salle.js', 'salons.js', 'cameras.js', 'visages.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'stylo.js', 'fusion.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'rendu.js', 'plan.js', 'planedit.js', 'parties.js', 'passages.js', 'remplacer.js', 'ics.js', 'cites.js', 'sources.js', 'bib.js', 'cite-worker.js', 'zotero.js', 'citer.js', 'relire.js', 'relecture.js', 'relecture-fr.js', 'emprunts.js', 'trace.js'];
+  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'groupes.js', 'commun.js', 'partage.js', 'equipe.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salle.js', 'salons.js', 'cameras.js', 'visages.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'stylo.js', 'fusion.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'rendu.js', 'plan.js', 'planedit.js', 'parties.js', 'passages.js', 'remplacer.js', 'ics.js', 'cites.js', 'sources.js', 'bib.js', 'cite-worker.js', 'zotero.js', 'citer.js', 'relire.js', 'relecture.js', 'relecture-fr.js', 'emprunts.js', 'plagiat.js', 'trace.js'];
   Promise.all(files.map(u => fetch(u, { cache: 'reload' }).catch(() => {}))).then(() => location.reload());
   throw new Error('Mise à jour en cours : la page va se recharger.');
 })();

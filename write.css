@@ -223,7 +223,15 @@ body.wr-open #viewWrite { padding-bottom: 0; }
 .wr-rd-m { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; color: var(--ink-2); }
 .wr-rd :is(.wr-rd-m, .wr-rd-n, .wr-rd-k).hidden { display: none; }
 .wr-rd-b { flex: 1 1 320px; min-width: 0; }
-.wr-rd[data-at="send"] .wr-rd-b { flex-basis: 100%; }                     /* ce qui part se lit d'abord ; les boutons, dessous */
+.wr-rd:is([data-at="send"], [data-at="sum"], [data-at="where"]) .wr-rd-b { flex-basis: 100%; }     /* ce qui part, ce qui est retrouvé : cela se lit d'abord ; les boutons, dessous */
+.wr-rd-b > * + p { margin-top: 6px; }
+.wr-rd-o { display: flex; flex-wrap: wrap; gap: 2px 22px; margin-bottom: 8px; }
+.wr-rd-j { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.wr-rd-j .linklike { text-align: left; }
+.wr-rd-w { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px 22px; margin: 2px 0 4px; }
+.wr-rd-w dt { font-weight: 600; color: var(--ink); }
+.wr-rd-w dd { margin: 0; }
+.wr-rd-w b { font-weight: 600; color: var(--ink); }
 .wr-rd-a { flex: none; max-width: 100%; display: flex; flex-wrap: wrap; gap: 8px; }
 .wr-rd :is(.wr-rd-b, .wr-rd-a, .wr-rd-f):empty { display: none; }
 .wr-rd-f { grid-column: 1 / -1; color: var(--ink-3); }
@@ -619,6 +627,10 @@ html.wr-full .wr-goal { display: block; position: absolute; z-index: 1; left: 0;
   .wr-rd .wr-menu { grid-template-columns: 1fr; gap: 0; }
   .wr-rd .wr-check { align-items: center; min-height: 44px; margin: 0; font-size: var(--f); }
   .wr-rd .wr-check input { margin: 0; }
+  .wr-rd-o { display: block; }
+  .wr-rd-j { display: block; }
+  .wr-rd-j .linklike { display: block; min-height: 44px; }
+  .wr-rd-w { grid-template-columns: 1fr; }
   /* Le clavier est ouvert : on corrige. Une ligne suffit à dire quoi, le reste est au texte */
   html.kb.wr-full .wr-rd { padding: 4px 8px 4px 14px; }
   html.kb .wr-rd :is(.wr-rd-k, .wr-rd-m, .wr-rd-f, #wrRdN) { display: none !important; }
@@ -678,7 +690,7 @@ html.wr-full .wr-goal { display: block; position: absolute; z-index: 1; left: 0;
   html.wr-full .wr-save { min-width: 98px; padding: 0 4px; font-size: var(--f-sm); }
   html.wr-full .wr-line .wr-btn { min-width: 34px; }
   .wr-tbar .wr-t-figSwap { display: none; }
-  html.wr-full .wr-rd { column-gap: 4px; padding-left: 10px; padding-right: 10px; }          /* « Les emprunts » et « 10 sur 12 » sur la même ligne */
+  html.wr-full .wr-rd { column-gap: 4px; padding-left: 10px; padding-right: 10px; }          /* « Plagiat » et « 10 sur 12 » sur la même ligne */
   html.wr-full .wr-rd .wr-rd-k { padding-right: 0; }
   .wr-rd-n { gap: 4px; font-size: var(--f-xs); }
 }
