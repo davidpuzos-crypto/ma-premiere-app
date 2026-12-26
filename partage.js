@@ -447,6 +447,8 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     ready: () => ready, listed: () => listed,
     probe: () => commun.probe().then(ok => { if (ok !== null) ready = ok; return ok; }),
     me: id => (all.has(id) ? all.get(id).me : ''),
+    /** Le groupe où je suis entré par ce code, même s'il en a changé depuis. */
+    byCode: code => ids().find(id => all.get(id).own.c === code) || '',
     /** Ce groupe a une forme que ce site ne connaît pas encore : il se lit, il ne s'écrit pas. */
     newer: id => all.has(id) && newer(all.get(id)),
     /** Le groupe ne répond pas : { at, again }. at : quand il a répondu pour la dernière fois à cet appareil (0 : on ne sait pas) ; again : on vient de redemander. null s'il répond. */

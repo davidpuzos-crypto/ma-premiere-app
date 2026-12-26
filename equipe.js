@@ -518,19 +518,22 @@ export function createEquipe(ctx) {
     if (!what.length) return '<p class="eq-mine">Rien à votre nom pour l\'instant.</p>';
     return `<p class="eq-mine"><b>${esc(G.sayNames(what.map(x => x.title)))}</b>${s.pages ? `, ${pages(s.pages)}` : ''}${s.by ? `, pour le ${frDate(s.by, { weekday: 'long', day: 'numeric', month: 'long' })}` : ''}.</p>`;
   }
-  /** « Qui êtes-vous ? » : les prénoms encore libres, et celui qui manque. */
-  const whoHTML = (inv, pick) => {
+  const isFull = inv => inv.people.filter(p => p.here).length >= G.MAX_MEMBERS;
+  /** « Qui êtes-vous ? » : les prénoms encore libres, et celui qui manque ; complet, le groupe n'a plus de place à proposer. out : la personne n'est pas connectée. */
+  const whoHTML = (inv, pick, out = false) => {
     const free = inv.people.filter(p => !p.here);
     const here = inv.people.filter(p => p.here).map(p => p.name);
+    const inside = here.length ? `<p class="form-hint">Déjà dans le groupe : ${esc(G.sayNames(here))}.${out ? ' Si c\'est vous, connectez-vous ci-dessous.' : ''}</p>` : '';
+    if (isFull(inv)) return `<p>${TROUBLE.full} Pour entrer, demandez-lui de libérer une place.</p>${inside}`;
     return `<p class="form-label" id="eqWho">Qui êtes-vous ?</p>
       <div class="pe-chips" role="group" aria-labelledby="eqWho">${free.map(p => chip('me', p.id, pick.place === p.id, p.name)).join('')}${chip('me', 'new', pick.place === 'new', free.length ? 'Quelqu\'un d\'autre' : 'Une personne de plus')}</div>
       ${pick.place === 'new' ? '<div class="form-group eq-new"><label class="form-label" for="eqNew">Votre prénom</label><input class="form-control" id="eqNew" maxlength="30" autocomplete="given-name" autocapitalize="words" /></div>' : ''}
-      ${here.length ? `<p class="form-hint">Déjà dans le groupe : ${esc(G.sayNames(here))}.</p>` : ''}`;
+      ${inside}`;
   };
 
   /** L'invitation, pour qui a un compte. pick : le prénom déjà choisi avant de se connecter. */
   function received(code, inv, pick) {
-    const me = pick && (pick.place === 'new' || inv.people.some(p => p.id === pick.place && !p.here)) ? { place: pick.place, name: pick.name || '' } : { place: '', name: '' };
+    const me = pick && !isFull(inv) && (pick.place === 'new' || inv.people.some(p => p.id === pick.place && !p.here)) ? { place: pick.place, name: pick.name || '' } : { place: '', name: '' };
     const name = () => (me.place === 'new' ? me.name.trim() : (inv.people.find(p => p.id === me.place) || {}).name || '');
     return {
       html: () => ({
@@ -561,7 +564,7 @@ export function createEquipe(ctx) {
         }
         // Une place prise entre-temps : on relit l'invitation
         const now = await commun.invitation(code).catch(() => null);
-        if (now && page && isOpen()) { inv = now; if (!inv.people.some(p => p.id === me.place && !p.here) && me.place !== 'new') me.place = ''; draw(); }
+        if (now && page && isOpen()) { inv = now; if (isFull(inv) || (!inv.people.some(p => p.id === me.place && !p.here) && me.place !== 'new')) me.place = ''; draw(); }
       },
     };
   }
@@ -581,9 +584,12 @@ export function createEquipe(ctx) {
   function openPending() {
     const x = pending();
     if (!x) return false;
-    commun.invitation(x.code).then(inv => {
-      if (inv) receive(x.code, inv, x);
-      else { forget(); toast(TROUBLE.closed, 'warn', { duration: 9000 }); }
+    commun.invitation(x.code).then(async inv => {
+      if (inv) { receive(x.code, inv, x); return; }
+      forget();
+      await partage.settled();
+      const id = partage.byCode(x.code);         // le lien a changé depuis, mais c'est par celui-là que j'y suis entré
+      if (id) ctx.open(id); else toast(TROUBLE.closed, 'warn', { duration: 9000 });
     }, e => toast(sayTrouble(e), 'warn', { duration: 9000, action: { label: 'Réessayer', fn: openPending } }));
     return true;
   }
@@ -594,9 +600,9 @@ export function createEquipe(ctx) {
   function guestHTML() {
     const { inv, place, other } = guest;
     if (!inv) return `<p>${guest.none ? 'Ce lien ne marche plus. Demandez le nouveau à la personne qui vous l\'a envoyé.' : guest.off ? 'Le plan ne s\'ouvre pas pour l\'instant. <button type="button" class="link-btn" data-eq="retry">Réessayer</button>' : 'Ouverture du plan…'}</p>`;
-    const person = inv.people.find(p => p.id === place);
+    const person = inv.people.find(p => p.id === place && !p.here);
     if (!person) {
-      return `<h2>${esc(titleOf(inv))}</h2>${factsOf(inv)}${whoHTML(inv, { place })}
+      return `<h2>${esc(titleOf(inv))}</h2>${factsOf(inv)}${whoHTML(inv, { place }, true)}
         <h3 class="box-title">Le plan</h3>${planHTML(inv)}
         <p class="eq-foot">Qui a ce lien voit ce plan, les prénoms et les dates. Jamais vos textes ni vos autres écrits.</p>`;
     }
