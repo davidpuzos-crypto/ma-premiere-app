@@ -1467,11 +1467,7 @@ function startSync() {
         // C'est un écrit de groupe qu'on retrouve, ou il n'y a rien d'autre dans ce compte : on l'attend. Ce que le compte répond entre-temps remplace ce qu'il a dit
         const waiting = !!_first;
         _first = { data, fromServer };
-        if (!waiting) partage.settled(group).then(at => {
-          // Il ne vient pas, et il n'y a rien d'autre à montrer : une page blanche ferait croire que tout est perdu
-          if (!at && _first && blank && (group ? partage.knows(group) : partage.awaited())) { clearTimeout(_loadTimer); renderLoadingState('group'); return; }
-          openWaiting();
-        });
+        if (!waiting) awaitGroup(group, blank);
         return;
       }
       firstLoad(data, fromServer);
@@ -1497,6 +1493,17 @@ function startSync() {
 }
 
 let _first = null;       // ce que le compte a répondu, en attendant l'écrit de groupe à rouvrir
+/** group : celui qu'on avait ouvert en dernier, s'il y en a un ; blank : ce compte n'a pas de projet à soi. */
+async function awaitGroup(group, blank) {
+  const user = currentUser;
+  let at = await partage.settled(group);
+  // La liste de mes groupes n'est pas encore là : la question de l'arrivée (« Qu'écrivez-vous ? ») ferait croire que tout est perdu
+  if (!at && blank && !partage.listed() && navigator.onLine !== false) at = await partage.settled(group, 13000);
+  if (currentUser !== user) return;
+  // Le groupe ne vient pas, et il n'y a rien d'autre à montrer : on le dit
+  if (!at && _first && blank && (group ? partage.knows(group) : partage.awaited())) { clearTimeout(_loadTimer); renderLoadingState('group'); return; }
+  openWaiting();
+}
 function openWaiting() {
   const f = _first;
   _first = null;
@@ -1591,7 +1598,13 @@ function applyRemote(data) {
 function groupChanged(id, first, own) {
   if (!currentUser) return;
   if (!_loaded) { if (first) Promise.resolve().then(openWaiting); return; }
-  if (id !== _proj) { readOthers(); if (isBusy()) projects.render(); else render(); return; }
+  if (id !== _proj) {
+    // Venu bien après le compte, qui n'a rien d'autre : c'est lui qu'on attendait devant une page blanche
+    if (first && !state.group && isBlank(state) && !state.workType && !_start && _view === 'these' && !isBusy()) { enterProject(id); return; }
+    readOthers();
+    if (isBusy()) projects.render(); else render();
+    return;
+  }
   if (!state.group) return;
   const blank = planBlank();
   adopt(partage.live(id, state, serializeState(), own));
