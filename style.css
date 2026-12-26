@@ -583,8 +583,8 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .pages-ctl { flex: none; display: inline-flex; align-items: center; justify-content: flex-end; min-width: 172px; white-space: nowrap; color: var(--ink-3); }
 .pages-ctl .pg-btn.plus { margin-right: auto; }        /* d'une ligne à l'autre, les boutons et les nombres restent en colonne */
 /* Dans un écrit de groupe : qui s'en charge, à la même place sur chaque ligne */
-.pg-who { position: relative; flex: none; display: inline-flex; align-items: center; gap: 5px; width: 126px; min-height: 28px; margin-right: 12px; padding: 0; border: none; background: none; font-size: var(--f-sm); color: var(--ink-2); text-align: left; }
-.pg-who::after { content: ''; position: absolute; inset: -5px -6px; }
+.pg-who { position: relative; flex: none; display: inline-flex; align-items: center; gap: 5px; width: 126px; min-height: 28px; margin-right: 8px; padding: 0; border: none; background: none; font-size: var(--f-sm); color: var(--ink-2); text-align: left; }
+.pg-who::after { content: ''; position: absolute; inset: -8px -6px; }
 .pg-who > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-width: 0; overflow: hidden; line-height: 1.3; white-space: normal; text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
 .pg-who:hover, .pg-who:hover > span { color: var(--ink); text-decoration-color: currentColor; }
 .pg-who .ic { flex: none; width: 14px; height: 14px; stroke-width: 2; }
@@ -593,7 +593,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .pg-who.is-free > span { text-decoration-color: var(--saf-500); text-decoration-thickness: 2px; }
 .pg-who.is-ok { color: var(--teal-600); }
 .pg-who.late { color: var(--terra); }
-.in-group .pages-ctl { min-width: 312px; }
+.in-group .pages-ctl { min-width: 286px; }        /* le titre garde le plus de place possible */
 .in-group .only-solo, body:not(.in-group) .only-team { display: none; }
 .in-group .src-grid { grid-template-columns: 1fr; }
 /* Sous le plan d'un groupe : ce qui ne se compte pas en pages */
@@ -2123,7 +2123,8 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .pages-ctl .pg-btn.plus { margin-right: 0; }
   .pages-ctl .pg-btn:not(.plus) { margin-left: auto; }
   .pages-ctl .pages-input { margin-left: -4px; text-align: left; }
-  .pages-ctl .pg-who { order: 1; flex: 0 1 auto; width: auto; min-width: 0; margin: 0 0 0 14px; }
+  .pages-ctl .pg-who { order: 1; flex: 0 1 auto; width: auto; min-width: 0; margin: 0 4px 0 10px; }
+  .in-group .pages-ctl > :not(.pg-who) { flex: none; }      /* un prénom long se plie sur deux lignes ; un nombre, lui, ne se coupe pas */
   .pages-ctl .pg-who ~ .pg-btn { order: 2; }
   .chapter-header { padding: 9px 0 10px; }
   .pg-btn { width: 44px; height: 38px; font-size: 1.25rem; }
