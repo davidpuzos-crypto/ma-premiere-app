@@ -349,7 +349,7 @@ export function createReader(env) {
       return {
         back: 'Plagiat', title: n ? `${passages(n)}, ${fmtInt(w)} mots sur ${fmtInt(Math.max(all, w))}` : offline ? 'La recherche n\'a pas pu se faire.' : calm ? 'Tout est relu.' : 'Rien de retrouvé.',
         body: `<p>${say([offline ? 'Vérifiez votre connexion, puis réessayez.' : short(), n ? 'Retrouvé ne veut pas dire copié : ce peut être une formule, une définition ou un texte de vous.' : offline ? '' : calm ? 'Ce qui a été retrouvé a sa source, ou vous le gardez.' : `Cela ne prouve rien : bien des textes n'y sont pas. ${beyond()}`].filter(Boolean).join(' '))}</p>${list1 ? `<p class="wr-rd-j">${list1}</p>` : ''}`,
-        acts: (here.length ? button('see', here.length > 1 ? (here.length < n ? 'Voir ceux de ce texte' : 'Les voir un par un') : here.length < n ? 'Voir celui de ce texte' : 'Le voir', true) : '') + (pieces ? button('ask', stopped || short() ? 'Continuer' : 'Chercher ce qui a changé', !here.length) : more ? button('wide', 'Chercher dans tout le travail') : '') + button('where', 'Où j\'ai cherché'),
+        acts: (here.length ? button('see', here.length > 1 ? (here.length < n ? 'Voir ceux de ce texte' : 'Les voir un par un') : here.length < n ? 'Voir celui de ce texte' : 'Le voir', true) : '') + (pieces ? button('ask', stopped || short() ? 'Continuer' : whole && !N.leftIn(own(), net).pieces ? 'Chercher dans tout le travail' : 'Chercher ce qui a changé', !here.length) : more ? button('wide', 'Chercher dans tout le travail') : '') + button('where', 'Où j\'ai cherché'),
         foot: days === null ? '' : `Cherché ${ago(days)}.`,
       };
     },

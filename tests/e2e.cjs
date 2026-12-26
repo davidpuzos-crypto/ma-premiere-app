@@ -9747,6 +9747,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await rdAt(page2, 'send');
     assert.equal(await page2.locator('#wrRd label:has-text("Tout le travail") input').isChecked(), true);
     assert.match((await rdSays(page2))[2], /Le reste a déjà été cherché, et n'a pas changé\./);
+    await rdDo(page2, 'back');
+    await rdDo(page2, 'search');
+    await rdAt(page2, 'sum');
+    assert.equal((await rdSays(page2))[3], 'Chercher dans tout le travail | Où j\'ai cherché', 'annulé : c\'est encore à faire');
+    await rdDo(page2, 'ask');
+    await rdAt(page2, 'send');
     await rdDo(page2, 'send');
     await rdAt(page2, 'sum');
     assert.equal((await rdSays(page2))[3], 'Où j\'ai cherché');

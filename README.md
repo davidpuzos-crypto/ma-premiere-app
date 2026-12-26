@@ -348,15 +348,21 @@ Tout le texte est lu, ou tout le travail. Un extrait de six mots part pour quato
 
 Sans clé ni compte, une demande à la fois et par service, au rythme que chacun accepte ; un refus fait attendre, puis ralentir. Pause, arrêt et reprise ne redemandent rien. Se retiennent sur l'appareil, trente jours : l'empreinte des morceaux déjà cherchés, et la référence de ce qui a été retrouvé. Jamais une phrase.
 
-**Ce que cela vaut.** Mesuré en décembre 2026 : des passages de thèses et de mémoires déposés dans HAL, recopiés au milieu de textes qui n'y sont pas. Part des passages retrouvés, dans un texte de dix pages :
+**Ce que cela vaut.** Mesuré en décembre 2026 : des passages de 51 thèses, mémoires et articles déposés dans HAL, recopiés au milieu de textes qui n'y sont pas. Part des passages retrouvés, dans des textes de dix, cinquante et cent pages (la longueur du texte n'y change presque rien) :
 
 | Passage recopié | Tel quel | Un mot sur dix changé | Deux sur dix | Trois sur dix |
 |---|---|---|---|---|
-| 80 mots | 100 % | 97 % | 66 % | 16 % |
-| 150 mots | 100 % | 100 % | 86 % | 43 % |
-| 300 mots | 100 % | 100 % | 99 % | 64 % |
+| 80 mots | 100 % | 96 à 99 % | 63 à 71 % | 20 à 27 % |
+| 150 mots | 100 % | 100 % | 87 à 96 % | 48 à 62 % |
+| 300 mots | 100 % | 100 % | 98 à 100 % | 71 à 73 % |
 
-À cinquante pages, à peu près la même chose ; à cent pages, les petits passages retouchés échappent un peu plus (90 %, puis 48 % pour 80 mots). Ces chiffres viennent de vrais documents, avec un HAL joué sur l'ordinateur (160 passages par case).
+Aucun passage n'a été retrouvé ailleurs, en près de deux millions de mots. Ces chiffres viennent de vrais documents, avec un HAL joué sur l'ordinateur (environ 90 passages par case et par longueur). Pour les refaire, après avoir touché à un réglage :
+
+```bash
+node tests/mesure-plagiat.mjs <dossier>
+```
+
+Le dossier contient « publies » (un fichier `.txt` par document) et « autres » (des textes qui n'y sont pas) ; il reste hors du dépôt.
 
 En vrai, dans six textes de dix à cent pages (72 000 mots), HAL a rendu 54 des 55 passages recopiés tels quels ou changés d'un mot sur dix, et 5 sur 7 à deux mots sur dix. Une fausse alerte en tout, que la règle d'aujourd'hui n'a plus. Dans cent pages écrites par des personnes (lettres d'étudiants, récits, romans, articles du web), HAL a retrouvé onze passages, et tous y sont : ces lettres sont reproduites en annexe de mémoires. Wikipédia n'accorde que quelques demandes à un réseau partagé comme celui de l'essai : 12 passages sur 28, à mesurer de nouveau depuis un réseau ordinaire. Dix pages demandent trois quarts de minute, cinquante trois minutes et demie, cent un peu plus de quatre.
 
