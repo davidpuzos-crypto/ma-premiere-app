@@ -345,7 +345,9 @@ Un sous-dossier par sorte de textes, des fichiers `.txt`, un paragraphe par lign
 
 #### Chercher ce qui est déjà publié
 
-Tout le texte est lu, ou tout le travail. Un extrait de six mots part pour quatorze mots environ (pour vingt au-delà de soixante pages), pris là où les mots sont les plus rares, jamais dans un titre ni dans une citation dont la source est donnée. Là où un document répond, on resserre : les mots d'alentour, cinq par cinq, disent où l'emprunt commence et finit. Quinze mots au moins, dont sept qui disent quelque chose, et quarante quand cinq documents ou plus les ont déjà : sinon l'on n'en parle pas. Une formule, un titre, l'article d'une loi ou le nom d'une institution se retrouvent partout.
+Tout le texte est lu, ou tout le travail. Un extrait de six mots part pour quatorze mots environ (pour vingt au-delà de soixante pages), jamais pris dans un titre ni dans une citation dont la source est donnée. Trois mots pleins sur six, si possible : assez pour n'être l'expression de personne, et peu à changer pour qui retouche. Là où un document répond, on resserre : les mots d'alentour, cinq par cinq, disent où l'emprunt commence et finit. S'il en reste trop peu pour conclure, une seconde lecture décale de deux mots : un emprunt très retouché s'y montre.
+
+Vingt mots au moins, presque d'affilée, vingt-cinq s'il y a des trous, et soixante quand quatre documents ont les mêmes ; sept d'entre eux disent quelque chose (un nom propre ne compte pas). Sinon, l'on n'en parle pas. Une formule, un titre, l'article d'une loi ou le nom d'une institution se retrouvent partout.
 
 - **HAL** cherche une suite exacte de mots dans le texte entier des documents déposés. C'est lui qui trouve l'essentiel.
 - **Wikipédia** (en français, en anglais pour un texte en anglais) cherche de même dans tous ses articles. L'article qui répond est comparé au texte sur l'appareil. Un extrait sur quatre passe d'abord, sur tout le texte, puis le reste. Un petit passage que trois articles ont mot pour mot est une formule.
@@ -353,15 +355,15 @@ Tout le texte est lu, ou tout le travail. Un extrait de six mots part pour quato
 
 Sans clé ni compte, une demande à la fois et par service, au rythme que chacun accepte ; un refus fait attendre, puis ralentir. Pause, arrêt et reprise ne redemandent rien. Se retiennent sur l'appareil, trente jours : l'empreinte des morceaux déjà cherchés, et la référence de ce qui a été retrouvé. Jamais une phrase.
 
-**Ce que cela vaut.** Mesuré en décembre 2026 : des passages de 51 thèses, mémoires et articles déposés dans HAL, recopiés au milieu de textes qui n'y sont pas. Part des passages retrouvés, dans des textes de dix, cinquante et cent pages (la longueur du texte n'y change presque rien) :
+**Ce que cela vaut.** Mesuré en décembre 2026 : des passages de 51 thèses, mémoires et articles déposés dans HAL, recopiés au milieu de textes qui n'y sont pas, puis retouchés comme par quelqu'un qui cherche des synonymes : seuls les mots pleins changent. Part des passages retrouvés, dans des textes de dix, cinquante et cent pages :
 
 | Passage recopié | Tel quel | Un mot sur dix changé | Deux sur dix | Trois sur dix |
 |---|---|---|---|---|
-| 80 mots | 100 % | 96 à 99 % | 63 à 71 % | 20 à 27 % |
-| 150 mots | 100 % | 100 % | 87 à 96 % | 48 à 62 % |
-| 300 mots | 100 % | 100 % | 98 à 100 % | 71 à 73 % |
+| 80 mots | 100 % | 91 à 93 % | 40 à 60 % | 3 à 9 % |
+| 150 mots | 100 % | 99 à 100 % | 75 à 85 % | 13 à 26 % |
+| 300 mots | 100 % | 100 % | 95 à 99 % | 29 à 36 % |
 
-Aucun passage n'a été retrouvé ailleurs, en près de deux millions de mots. Ces chiffres viennent de vrais documents, avec un HAL joué sur l'ordinateur (environ 90 passages par case et par longueur). Pour les refaire, après avoir touché à un réglage :
+Aucun passage n'a été retrouvé ailleurs, en un million et demi de mots. Ces chiffres viennent de vrais documents, avec un HAL joué sur l'ordinateur (environ 70 passages par case et par longueur). Pour les refaire, après avoir touché à un réglage :
 
 ```bash
 node tests/mesure-plagiat.mjs <dossier>
@@ -369,7 +371,9 @@ node tests/mesure-plagiat.mjs <dossier>
 
 Le dossier contient « publies » (un fichier `.txt` par document) et « autres » (des textes qui n'y sont pas) ; il reste hors du dépôt.
 
-En vrai, dans six textes de dix à cent pages (72 000 mots), HAL a rendu 54 des 55 passages recopiés tels quels ou changés d'un mot sur dix, et 5 sur 7 à deux mots sur dix. Une fausse alerte en tout, que la règle d'aujourd'hui n'a plus. Dans cent pages écrites par des personnes (lettres d'étudiants, récits, romans, articles du web), HAL a retrouvé onze passages, et tous y sont : ces lettres sont reproduites en annexe de mémoires. Wikipédia n'accorde que quelques demandes à un réseau partagé comme celui de l'essai : 12 passages sur 28, à mesurer de nouveau depuis un réseau ordinaire. Dix pages demandent trois quarts de minute, cinquante trois minutes et demie, cent un peu plus de quatre.
+En vrai, avec les mêmes retouches, dans sept textes de dix à cent pages (72 000 mots) : HAL a rendu les 15 passages recopiés tels quels, 20 sur 21 à un mot changé sur dix, 24 sur 34 à deux, 1 sur 9 à trois, et rien d'autre. Dans cent pages écrites par des personnes (lettres d'étudiants, récits, romans, articles du web), il a retrouvé quinze endroits, tous justes : ces lettres sont reproduites en annexe de mémoires. Un texte fait exprès de remerciements, d'articles de loi, de titres et de noms d'institutions ne donne rien.
+
+Wikipédia limite les demandes d'un réseau partagé comme celui de l'essai. Sur dix pages lues en entier, elle a rendu les six passages intacts ou à un mot changé sur dix, et 1 sur 3 à deux ; les textes longs restent à mesurer depuis un réseau ordinaire. Dix pages demandent une petite minute, cinquante quatre minutes et demie, cent cinq minutes : c'est HAL qui prend l'essentiel du temps.
 
 **Ce qu'il ne voit pas** : les livres récents, les sites web, la presse, les articles payants, les travaux jamais publiés, les traductions, et un passage récrit de bout en bout. L'écran le dit.
 
