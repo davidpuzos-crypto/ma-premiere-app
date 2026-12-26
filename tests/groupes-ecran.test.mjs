@@ -133,7 +133,7 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   const s = screen([part('a', 'Contexte', 6, 4, { ...by('lea'), due: '2027-01-05', docFile: 'g_doc', docPages: 2.5 }),
     divided('b', 'Enquête', [['b1', 'Terrain', 4, 1, { ...by('hugo'), docFile: 'g_doc', docPages: 0.2 }], ['b2', 'Analyse', 5, 2, by('hugo', 'ines')]]), part('c', 'Bilan', 3)],
   {}, { t: { t1: { n: 'Bibliographie', o: 1, who: { lea: true }, d: '2027-01-15' }, t2: { n: 'Dépôt', o: 2, ok: T } } });
-  const sheet = id => { const { end: day, ...x } = G.sheetOf(s, id, T); assert.equal(day, '2027-01-10'); return x; };
+  const sheet = id => { const { end: day, ...x } = G.sheetOf(s, id, T); assert.equal(day, id === 't2' ? '2027-01-18' : '2027-01-10', 'le dépôt se fait le jour du rendu'); return x; };
   assert.deepEqual(sheet('a'), { job: false, title: 'Contexte', who: ['lea'], mixed: false, due: '2027-01-05', hand: 1.5, done: false, review: '', target: 6, written: 4, left: 2, subs: 0 });
   assert.deepEqual(sheet('b'), { job: false, title: 'Enquête', who: [], mixed: true, due: '', hand: 0.8, done: false, review: '', target: 9, written: 3, left: 6, subs: 2 }, 'un chapitre réunit ses sous-parties, dont les personnes ne sont pas les mêmes');
   assert.deepEqual([sheet('b2').who, sheet('b2').hand, sheet('b1').hand], [['hugo', 'ines'], 0, 0.8], 'les pages notées à la main, que le document n\'a pas encore : au dixième, et rien sans document');
@@ -224,15 +224,18 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.equal(card(mine(6, 2, by('lea', 'hugo', 'ines'))), '2 pages sur 6 | À 3, il vous reste 4 pages, pour le 10 janvier. [+1 page]');
   // Plusieurs parties : la première à finir, ou celle que j'ai touchée en dernier
   const two = mine(6, 2, {}, part('b', 'Enquête', 3, 0, by('lea')), part('c', 'Introduction', 2, 0, by('lea')));
-  assert.equal(card(two), '2 pages sur 6 | Il vous reste 9 pages en tout, pour le 10 janvier. [+1 page]');
+  assert.equal(card(two), '2 pages sur 6 | Avec vos 2 autres parties, il vous reste 9 pages, pour le 10 janvier. [+1 page]', 'le nombre en grand est celui d\'une partie : ce qui s\'y ajoute se nomme');
+  // À deux sur l'une d'elles : ses pages sont comptées entières, et cela se dit
+  assert.equal(card(mine(6, 2, {}, part('b', 'Enquête', 3, 0, by('lea', 'hugo')))), '2 pages sur 6 | Avec « Enquête », il vous reste 7 pages, dont 3 avec Hugo, pour le 10 janvier. [+1 page]');
+  assert.equal(card(mine(6, 2, {}, part('b', 'Enquête', 3, 0, by('lea', 'hugo')), part('c', 'Bilan', 2, 0, by('lea', 'ines')))), '2 pages sur 6 | Avec vos 2 autres parties, il vous reste 9 pages, dont 5 à plusieurs, pour le 10 janvier. [+1 page]');
   assert.deepEqual([G.dayOf(two, T).go.id, G.dayOf(two, T, 'b').go.id, G.dayOf(two, T, 'partie').go.id], ['a', 'b', 'a']);
   // Quand elles n'ont pas toutes la même date, on dit ce qui presse
   const dates = (a, b, more = {}) => card({ ...mine(6, 2, { due: a }, part('b', 'Enquête', 3, 0, { ...by('lea'), due: b })), ...more });
-  assert.equal(dates('2027-01-05', ''), '2 pages sur 6 | Il vous reste 7 pages en tout, dont 4 pour le 5 janvier. [+1 page]');
-  assert.equal(dates('2027-01-14', ''), '0 page sur 3 | Il vous reste 7 pages en tout, dont 3 pour le 10 janvier. [+1 page]', 'une date après celle du groupe');
-  assert.equal(dates('2027-01-05', '2027-01-05'), '2 pages sur 6 | Il vous reste 7 pages en tout, pour le 5 janvier. [+1 page]');
-  assert.equal(dates('2027-01-05', '', { deadline: null }), '2 pages sur 6 | Il vous reste 7 pages en tout, dont 4 pour le 5 janvier. [+1 page]', 'l\'autre n\'a pas de date');
-  assert.equal(dates('', '', { deadline: '2026-12-20' }), '2 pages sur 6 | Il vous reste 7 pages en tout. [+1 page]');
+  assert.equal(dates('2027-01-05', ''), '2 pages sur 6 | Avec « Enquête », il vous reste 7 pages, dont 4 pour le 5 janvier. [+1 page]');
+  assert.equal(dates('2027-01-14', ''), '0 page sur 3 | Avec « Contexte », il vous reste 7 pages, dont 3 pour le 10 janvier. [+1 page]', 'une date après celle du groupe');
+  assert.equal(dates('2027-01-05', '2027-01-05'), '2 pages sur 6 | Avec « Enquête », il vous reste 7 pages, pour le 5 janvier. [+1 page]');
+  assert.equal(dates('2027-01-05', '', { deadline: null }), '2 pages sur 6 | Avec « Enquête », il vous reste 7 pages, dont 4 pour le 5 janvier. [+1 page]', 'l\'autre n\'a pas de date');
+  assert.equal(dates('', '', { deadline: '2026-12-20' }), '2 pages sur 6 | Avec « Enquête », il vous reste 7 pages. [+1 page]');
   G.mark(two, 'b', 'sent', T);
   assert.equal(G.dayOf(two, T, 'b').go.id, 'a', 'la dernière touchée est écrite : on passe à la suivante');
 }
@@ -265,6 +268,8 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.equal(card(all(ok, sent)), 'Tout est écrit | Il reste à relire « Enquête ». À rendre le 18 janvier. [Relire « Enquête »]');
   assert.equal(card(all(sent, ok)), 'Tout est écrit | Il reste à relire « Contexte ». À rendre le 18 janvier. [Relire « Contexte »]', 'il ne reste que la mienne');
   assert.equal(card(all(ok, ok)), 'Tout est écrit | Tout est relu. À rendre le 18 janvier.');
+  const left = t => { const s = all(ok, ok); s.group.t = t; return card(s); };
+  assert.equal(left({ t1: { n: 'Bibliographie', o: 1 }, t2: { n: 'Sommaire', o: 2, ok: T }, t3: { n: 'Dépôt du fichier', o: 3 } }), 'Tout est écrit | Tout est relu. Reste à faire : Bibliographie, Dépôt du fichier. À rendre le 18 janvier.', 'ce qui ne se compte pas en pages ne s\'oublie pas');
   const six = n => card(screen([1, 2, 3, 4, 5, 6].map(i => part(`p${i}`, `Partie ${i}`, 1, 1, { ...by('hugo'), review: i <= n ? 'ok' : 'sent' }))));
   assert.equal(six(3), 'Tout est écrit | Il reste à relire « Partie 4 », « Partie 5 » et « Partie 6 ». À rendre le 18 janvier. [Relire « Partie 4 »]');
   assert.equal(six(1), 'Tout est écrit | Il reste à relire « Partie 2 », « Partie 3 » et 3 autres. À rendre le 18 janvier. [Relire « Partie 2 »]', 'la liste est courte, sans oublier personne');
@@ -444,8 +449,17 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   const plan = s => flat(G.sayPlan(s, T)).split('\n');
   assert.deepEqual(plan(w), ['Qui fait quoi dans « Dossier » :', 'Hugo : Enquête', 'Inès : Bilan', 'À prendre : Annexes, Bibliographie', 'Tout est à finir pour le 10 janvier. Rien n\'est figé, on peut encore changer.'], 'ce qui est écrit n\'est plus à répartir');
   assert.deepEqual([null, '2026-12-20'].map(deadline => plan({ ...w, deadline }).pop()), Array(2).fill('Rien n\'est figé, on peut encore changer.'), 'sans date, ou une fois passée');
+  // Une partie, ou une tâche, qui a sa date à elle la dit ; rendre se fait le jour du rendu
+  const own = screen([part('a', 'Contexte', 5, 5, by('lea')), part('b', 'Enquête', 8, 2, by('hugo')), part('d', 'Conclusion', 2, 0, { due: '2026-12-31' })], {},
+    { t: { t1: { n: 'Bibliographie', o: 1 }, t2: { n: 'Mise en page', o: 2, who: { hugo: true }, d: '2027-01-15' }, t3: { n: 'Dépôt du fichier', o: 3, who: { lea: true } } } });
+  assert.deepEqual(plan(own).slice(1), ['Léa : Dépôt du fichier (18 janvier)', 'Hugo : Enquête, Mise en page (15 janvier)', 'À prendre : Conclusion (31 décembre), Bibliographie', 'Le reste est à finir pour le 10 janvier. Rien n\'est figé, on peut encore changer.']);
+  assert.deepEqual(where(own).slice(2), ['En cours : Enquête', 'À prendre : Conclusion (2 pages, 31 décembre)', 'Le reste est à finir pour le 10 janvier.']);
+  G.give(own.chapters, 'b', 'due', '2027-01-05');
+  assert.deepEqual([where(own).slice(2), plan(own).pop()], [['En cours : Enquête (5 janvier)', 'À prendre : Conclusion (2 pages, 31 décembre)'], 'Rien n\'est figé, on peut encore changer.'], 'chaque partie a sa date : plus de « reste »');
+  for (const id of ['a', 'b', 'd']) G.mark(own, id, 'ok', T);
+  assert.deepEqual(where(own).slice(1), ['Écrit : Contexte, Enquête, Conclusion', 'Reste à faire : Bibliographie, Mise en page, Dépôt du fichier.'], 'tout est écrit : ce qui ne se compte pas en pages reste à faire');
   const loads = s => flat(G.sayLoads(G.loadsOf(s)));
-  assert.equal(loads(w), 'Vous rien, Hugo 6 pages, Inès 3', 'le mot « pages » va à la première personne qui en a');
+  assert.equal(loads(w), 'Vous avez fini, Hugo 6 pages, Inès 3', 'le mot « pages » va à la première personne qui en a');
   assert.equal(loads(screen([part('a', 'Contexte', 1, 0, by('lea', 'hugo'))], {}, { t: { t1: { n: 'Dépôt', o: 1, who: { ines: true } } } })), 'Vous 0,5 page, Hugo 0,5, Inès 1 tâche');
   assert.equal(loads(screen([])), 'Vous rien, Hugo rien, Inès rien');
   // La réponse à une invitation dont la date est passée
@@ -656,7 +670,7 @@ const read = () => [win.nodes.eqTitle.textContent, ...win.nodes.eqBody.innerHTML
   assert.equal(read()[9], 'Sources');
   assert.deepEqual(['a', 'b', 'c', 'd', 'd1'].map(line), ['3 pages sur 8', '3 pages', 'Pas encore de pages prévues', '9 pages, en 2 sous-parties, à prendre', '4 pages, à prendre']);
   // C'est écrit : le total suit, et une partie sans page notée le dit au lieu d'annoncer zéro
-  assert.deepEqual(show(s, () => team.said('a')).slice(0, 2), ['« Contexte » est écrit', '3 pages : le travail en fera 12. Dites-le au groupe, pour que quelqu\'un d\'autre relise.']);
+  assert.deepEqual(show(s, () => team.said('a')).slice(0, 2), ['« Contexte » est écrit', '3 pages : le travail en fera 15. Dites-le au groupe, pour que quelqu\'un d\'autre relise.']);
   assert.equal(show(s, () => team.said('c'))[1], 'Aucune page n\'y est notée : si elle en a, ajoutez-les dans le plan. Dites-le au groupe, pour que quelqu\'un d\'autre relise.');
   G.mark(s, 'a', 'sent', T); G.mark(s, 'c', 'ok', T);
   assert.deepEqual(['a', 'c'].map(line), ['3 pages', 'Aucune page notée']);
@@ -752,7 +766,7 @@ const fromApp = (around, ...names) => {
   const app = fromApp({ ...Core, Groupe: G, Plan, state, tenth, typo, totalPages: () => Plan.totalOf(state.chapters), _totalFor: '', _totalWas: {}, document: { getElementById: id => (id === 'totalInput' ? field : { value: 'pages' }), querySelector: () => null }, unitPages: n => Math.round(n),
     uid: () => 'neuf', planMoved() {}, planGrew: t => said.push(t), _addOpen: new Set(), removePart: id => { state.chapters = state.chapters.filter(c => c.id !== id); }, plural: (n, one, many) => (Math.abs(n) >= 2 ? many : one),
     requireReady: () => true, unitOptions: () => '', setText() {}, totalSays() {}, openModal() {}, closeModal() {}, snapshotState() {}, saveNow() {}, render() {}, toast: t => said.push(flat(t)), NF0: new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }) },
-    'totalIn', 'toPlan', 'leastIn', 'totals', 'chapterStats', 'findCh', 'leafSections', 'leavesOf', 'trunc', 'fmtInt', 'pageWord', 'askTotal', 'saveTotal', 'aimTotal', 'rescaleTargets', 'avgTarget', 'addSsInline', 'holdTotal', 'docxDrop');
+    'totalIn', 'toPlan', 'leastIn', 'totals', 'chapterStats', 'findCh', 'leafSections', 'leavesOf', 'trunc', 'fmtInt', 'pageWord', 'askTotal', 'saveTotal', 'aimTotal', 'stretch', 'rescaleTargets', 'avgTarget', 'addSsInline', 'holdTotal', 'docxDrop');
   const total = () => G.sums(state.chapters).total, goals = () => G.leaves(state.chapters).map(l => (l.ss || l.ch).targetPages);
   /** Toucher la longueur (celle d'un chapitre découpé : son identifiant), taper n : ce que la fenêtre proposait, ce que l'écran montre, ce qui est prévu partie par partie, le message. */
   const type = (n, id) => { app.askTotal(id); const was = field.value; field.value = String(n); app.saveTotal(); return [was, total(), goals(), said.pop() || '']; };
@@ -761,7 +775,7 @@ const fromApp = (around, ...names) => {
   assert.deepEqual(type(26), ['26', 26, [10, 6, 4, 10], ''], 'le tableau de bord dit 26 : la fenêtre aussi, et la valider ne change rien');
   assert.deepEqual(type(20), ['26', 20, [10, 4, 3, 7], 'Objectif : 20 pages. Ce qui reste à écrire se partage la différence.']);
   assert.deepEqual(type(30), ['20', 30, [10, 6, 5, 13], 'Objectif : 30 pages. Ce qui reste à écrire se partage la différence.']);
-  assert.deepEqual(type(5), ['30', 9, [10, 1, 1, 1], 'Objectif : 9 pages. Les parties suivent en proportion.'], 'moins que ce qui est écrit : le message dit où l\'on en est vraiment');
+  assert.deepEqual(type(5), ['30', 10, [10, 1, 1, 1], 'Objectif : 10 pages. Les parties suivent en proportion.'], 'moins que ce qui est écrit : le message dit où l\'on en est vraiment');
   start(); G.mark(state, 'b1', 'ok', T);
   assert.deepEqual(type(9, 'b'), ['6', 25, [10, 6, 7, 10], '« Enquête » : 9 pages visées, partagées entre ses sous-parties.'], 'un chapitre dont une sous-partie est relue, à deux pages');
   // Une sous-partie de plus prend ses pages dans son chapitre, une partie que le document n'a plus les laisse aux autres : la longueur reste la même
@@ -774,6 +788,11 @@ const fromApp = (around, ...names) => {
   start();
   for (const id of ['a', 'b', 'c']) G.mark(state, id, 'sent', T);
   assert.deepEqual([type(12), type(12, 'b')], [['8', 8, [10, 6, 4, 10], 'Tout est écrit : la longueur est celle de ces pages.'], ['2', 8, [10, 6, 4, 10], 'Tout est écrit : la longueur est celle de ces pages.']]);
+  // Chaque partie a déjà ses pages, ou rien n'est encore prévu : le nombre demandé est celui qu'on lit
+  state.chapters = [part('a', 'Introduction', 4, 6), part('b', 'Enquête', 8, 9.5)];
+  assert.deepEqual(type(20), ['16', 20, [8, 12], 'Objectif : 20 pages. Les parties suivent en proportion.']);
+  state.chapters = [part('a', 'Introduction', 0, 3), part('b', 'Enquête', 0)];
+  assert.deepEqual(type(10), ['', 10, [5, 5], 'Objectif : 10 pages. Les parties suivent en proportion.'], 'à parts égales, les 3 pages écrites comprises');
   // Des plans et des longueurs au hasard : jamais plus d'une demi-page entre ce qu'on a tapé et ce qu'on lit, et ce qu'on prévoyait dans une partie écrite y reste
   let seed = 3;
   const rnd = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % n; };

@@ -19220,6 +19220,28 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('Finir à temps : un rendu repoussé ne demande pas de finir plus tôt', async () => {
+    // Trois semaines pour relire avaient été choisies ; à dix jours du rendu, elles ont cédé
+    const { ctx, page, saved } = await dfOpen(browser, 'u_dfrepousse', { plan: dfPlan({ deadline: addDays(TODAY, 10), marginDays: 21, marginSet: true, daysFrom: [] }) });
+    await page.evaluate(() => window.openDue());
+    const margin = async () => Number(await page.inputValue('#dueMargin'));
+    const was = await margin();
+    assert.ok(was > 0 && was < 10, `il en reste ${was} jours`);
+    await page.fill('#dueDate', addDays(TODAY, 25));
+    assert.equal(await margin(), was, 'quinze jours de plus pour écrire : ils ne partent pas tous à la relecture');
+    await page.click('#dueModal [data-du="save"]');
+    await page.waitForSelector('#dueModal.hidden', { state: 'attached' });
+    const d = await saved();
+    assert.deepEqual([d.deadline, d.marginDays, d.marginSet], [addDays(TODAY, 25), was, true]);
+    // Bien plus tard, les trois semaines tiennent sans rien prendre au temps d'écrire
+    await page.evaluate(() => window.openDue());
+    await page.selectOption('#dueMargin', '14');
+    await page.fill('#dueDate', addDays(TODAY, 90));
+    assert.equal(await margin(), 14, 'un temps choisi à l\'instant ne bouge pas');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Les jours où j\'écris, sans date de rendu : dans « Finir à temps » et dans les réglages, au téléphone', async () => {
     const plan = dfPlan({ deadline: null, workType: 'livre', sessionsOn: true, slots: [], daysFrom: [] });
     const { ctx, page, text, saved, says, clear } = await dfOpen(browser, 'u_joursseuls', { plan, tel: true });
