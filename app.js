@@ -4669,17 +4669,18 @@ function openModal(id) {
 }
 
 /* Un nombre que l'on touche se remplace : tout est sélectionné, sinon le premier chiffre tapé s'ajoute aux autres. Au téléphone,
-   le doigt pose le curseur après l'arrivée du focus : on sélectionne donc encore une fois, après lui. Un second toucher place le curseur. */
-let _numAt = 0;
+   le doigt pose le curseur après l'arrivée du focus : on sélectionne donc encore une fois, après lui, sauf si l'on a déjà commencé à
+   taper (téléphone lent). Un second toucher place le curseur. */
+let _numAt = 0;                     // quand le focus est arrivé ; 0 : on tape déjà, ou le curseur est posé
 const isNumField = el => el instanceof HTMLInputElement && ['numeric', 'decimal'].includes(el.inputMode);
 document.addEventListener('focusin', e => { if (isNumField(e.target)) { _numAt = performance.now(); e.target.select(); } });
+document.addEventListener('input', () => { _numAt = 0; }, true);
 document.addEventListener('click', e => {
   const el = e.target;
-  if (!isNumField(el) || performance.now() - _numAt > 700) return;
-  _numAt = 0;
-  const { value } = el;
-  el.select();
-  setTimeout(() => { if (document.activeElement === el && el.value === value) el.select(); }, 0);
+  if (!_numAt || !isNumField(el) || performance.now() - _numAt > 700) return;
+  const again = () => { if (_numAt && document.activeElement === el) el.select(); };
+  again();
+  setTimeout(() => { again(); _numAt = 0; }, 0);
 });
 
 /** Un volet qu'on ouvre dans une fenêtre se montre en entier : rien à faire défiler pour lire la réponse. */

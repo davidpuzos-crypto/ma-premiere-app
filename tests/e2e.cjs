@@ -12413,7 +12413,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await when('today');
     await page.click('#hallModal .modal-actions >> text=Je viens');
     await page.waitForSelector('#hallModal >> text=Ajouter à l\'agenda');
-    assert.match(await text('#hallModal .hl-next'), /Vous y serez, avec Marge Patiente et Note de Bas\. Ajouter à l'agenda Inviter quelqu'un Je ne viens plus/);
+    assert.match(await text('#hallModal .hl-next'), /Vous y serez, avec Marge Patiente et Note de Bas\. La salle ouvre à 20 h 20\. Ajouter à l'agenda Inviter quelqu'un Je ne viens plus/);
     assert.equal((await stored(page, Object.keys(evening)[0])).r[uid], 'c');
 
     // 3. On y vient déjà : le formulaire le dit, et n'insiste pas ; on peut en proposer un second quand même
@@ -17526,6 +17526,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await go();
     assert.equal(await title(), 'État de l\'art');
     await page.evaluate(() => document.querySelector('.ProseMirror').focus());
+    await page.waitForTimeout(80);                       // l'éditeur remet le curseur à sa place 20 ms après l'arrivée du focus
     await page.keyboard.insertText('Ici.');
     await until(async () => (await mvHere(page, uid, 'c2')).join(' | ') === '# Terrain | # Entretiens | Ici.', 'le curseur était sous le titre de la partie');
 
