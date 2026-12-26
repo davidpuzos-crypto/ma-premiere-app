@@ -2681,6 +2681,7 @@ function renderTodayFigures(fc) {
   const none  = !(done >= 0.05);
   const reached = goalMet(done, goal);
   const pct   = reached || over || off ? 100 : goal > 0 ? clamp(done / goal, 0, 1) * 100 : 0;
+  setText('tdTitle', 'Aujourd\'hui');
   setHTML('tdVal', none && (over || off || joker) ? `<b>${over ? 'Tout est écrit' : pause ? 'En pause' : off ? 'Jour de repos' : 'Joker posé'}</b>`
     : `<b>${fmt1(Math.max(0, done))}</b> ${pageWord(Math.max(0, done))} ${over || off ? 'aujourd\'hui' : `sur ${fmt1(goal)}`}`);
   document.getElementById('tdVal').classList.toggle('done', reached || over);
@@ -2743,6 +2744,7 @@ const teamDay = () => Groupe.dayOf(state, todayKey(), lsGet(curKey()) || '');
 function renderTeamDay() {
   const today = todayKey();
   const d = teamDay();
+  setText('tdTitle', d.val ? 'Votre partie' : 'Aujourd\'hui');          // le nombre en grand est celui de la partie, pas celui du jour
   setHTML('tdVal', d.val ? `<b>${fmt1(d.val[0])}</b> ${esc(typo(d.val[1]))}` : `<b>${esc(typo(d.head))}</b>`);
   document.getElementById('tdVal').classList.toggle('done', d.pct >= 100);
   document.getElementById('tdVal').classList.toggle('said', !d.val);
@@ -5344,6 +5346,13 @@ const projects = createProjects({
 function openProjects() { if (requireReady()) projects.openWindow(); }
 /** Écrire à plusieurs : créer un groupe, ou entrer dans celui dont on a reçu le code. */
 function openGroup(what) { if (requireReady()) equipe[what === 'code' ? 'code' : 'create'](); }
+/** Un code dicté ou écrit au tableau se tape aussi sans compte : le plan se lit d'abord. Proposé seulement une fois les groupes ouverts. */
+const openGroupCode = () => equipe.code();
+async function offerCode() {
+  const open = lsGet('jdb_groupes') || await partage.probe().catch(() => false);
+  if (open) lsSet('jdb_groupes', '1');
+  if (!currentUser) showIf('authCode', !!open);
+}
 
 /* ============================================================
    ÉCRITS DE GROUPE — les écrans sont dans equipe.js ; ici, ce qu'ils empruntent à l'application.
@@ -10642,7 +10651,7 @@ Object.assign(window, {
   // Agenda, textes
   openAgenda, pmDay, openNextDate, openText, openChrono, openNext, openMethods,
   // Écrits de groupe
-  openGroup, openPart, openTeam, openSplit, openTeamDay, tellGroup, reportWho, teamAct, hushNews, cutsBack, cutsOut, askGroup, tickJob, addJob,
+  openGroup, openGroupCode, openPart, openTeam, openSplit, openTeamDay, tellGroup, reportWho, teamAct, hushNews, cutsBack, cutsOut, askGroup, tickJob, addJob,
   // Synchro Word
   wordAction, openDocxModal, writeTogether, pickWordFile, handleDocxFile, unlinkFile,
   docxToggle, docxMap, docxSetScope, docxSetKeep, docxSetLevel, docxSetMode, docxSetNewTitle, docxSetPages, docxResetPages, docxSetTotal,
@@ -10755,6 +10764,7 @@ onAuthStateChanged(auth, (user) => {
     document.getElementById('guestSalon').classList.toggle('hidden', !promo.salon.pending());
     if (link.has('groupe')) equipe.arrive(link.get('groupe'));
     equipe.showGuest();
+    setTimeout(() => { if (!currentUser) offerCode(); }, 1500);
     const act = _early.act;
     _early.act = '';
     if (act) window[act]();

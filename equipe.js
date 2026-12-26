@@ -24,6 +24,7 @@ const TROUBLE = {
   closed: 'Ce lien ne marche plus. Demandez le nouveau à la personne qui vous l\'a envoyé.',
   full: `Ce groupe est complet\u00A0: ${G.MAX_MEMBERS} personnes.`,
   gone: 'Ce groupe n\'existe plus.',
+  alone: 'Vous avez le seul compte de ce groupe.',
   taken: 'Ce prénom vient d\'être pris par un autre compte. Choisissez-en un autre, ou demandez au groupe de libérer la place.',
   name: 'Votre prénom est ce que le groupe verra.',
   twin: 'Ce prénom est déjà dans le groupe. Si vous êtes une autre personne, ajoutez une lettre\u00A0: Hugo M.',
@@ -163,6 +164,11 @@ export function createEquipe(ctx) {
       <div class="eq-send">${byHand()
         ? `<button type="button" class="btn btn-primary btn-lg btn-block" data-eq="send">${icon('send')}Envoyer au groupe</button><button type="button" class="btn btn-neutral btn-block" data-eq="copy">${icon('copy')}Copier le message</button>`
         : `<button type="button" class="btn btn-primary" data-eq="copy">${icon('copy')}Copier le message</button><a class="btn btn-neutral" href="https://wa.me/?text=${encodeURIComponent(t)}" target="_blank" rel="noopener">WhatsApp</a><a class="btn btn-neutral" href="mailto:?subject=${encodeURIComponent(title)}&amp;body=${encodeURIComponent(t)}">E-mail</a>`}</div>`;
+  /** Un message part avec le lien : ce qui attend est enregistré, et l'invitation montre le plan de maintenant. */
+  function upToDate(id) {
+    if (ctx.current() === id) ctx.settle();
+    partage.tell(id).catch(() => {});
+  }
   const recall = key => { try { const x = JSON.parse(ctx.get(key) || 'null'); return x && diffDays(String(x.at).slice(0, 10), ctx.today()) <= OLD ? x : null; } catch { return null; } };
 
   /* ============================================================
@@ -464,6 +470,7 @@ export function createEquipe(ctx) {
      INVITER — un message qui se suffit, et un code pour qui n'a pas le lien
   ============================================================ */
   function invite(id, fresh = null, code = '') {
+    if (!fresh) upToDate(id);
     const s = () => { const x = ctx.stateOf(id) || fresh; return x && code ? { ...x, group: { ...x.group, code } } : x; };      // code : il vient de changer, la base ne l'a pas encore rendu
     const text = () => G.sayInvite(s(), ctx.today(), wordOf(s().workType), linkOf(s().group.code), s().group.code, !!fresh);
     return {
@@ -499,8 +506,9 @@ export function createEquipe(ctx) {
       const code = G.cleanCode($('eqCode').value);
       if (!code) { err('Un code compte huit lettres ou chiffres, comme K7MP 4XQT.', 'eqCode'); return; }
       const r = await wait(b, async () => ({ inv: await commun.invitation(code) }));
-      if (r && !r.inv) err('Ce code ne marche plus. Demandez le nouveau à la personne qui vous l\'a envoyé.', 'eqCode');
-      else if (r) receive(code, r.inv);
+      if (r && !r.inv) err('Aucun groupe n\'a ce code. Relisez-le, ou redemandez-le à la personne qui vous l\'a envoyé.', 'eqCode');
+      else if (r && ctx.account()) receive(code, r.inv);
+      else if (r) { arrive(code); close(); showGuest().then(() => card.scrollIntoView({ block: 'start' })); }
     },
   });
   /** L'invitation est lue : on l'ouvre, ou le groupe lui-même si l'on y est déjà. */
@@ -573,7 +581,9 @@ export function createEquipe(ctx) {
         if (done) {
           close();
           const s = ctx.stateOf(done.id);
-          toast(`Vous êtes dans ${s && s.documentTitle ? quoted(s) : 'le groupe'}.`, 'success');
+          const me = s && G.nameOf(s.group.m, s.group.me);
+          toast(`Vous êtes ${me ? `${me} ` : ''}dans ${s && s.documentTitle ? quoted(s) : 'le groupe'}.`, 'success',
+            s && Object.keys(s.group.here).length > 1 ? { duration: 12000, action: { label: 'Ce n\'est pas moi', fn: () => notMe(done.id) } } : {});
           return;
         }
         // Une place prise entre-temps : on relit l'invitation
@@ -583,16 +593,33 @@ export function createEquipe(ctx) {
     };
   }
 
+  /** Entré·e sous le prénom de quelqu'un d'autre : sa place se libère, son prénom et ses parties l'attendent, et l'on choisit le sien. */
+  async function notMe(id, b = null) {
+    const s = ctx.stateOf(id);
+    if (!s) return;
+    const { code, me } = s.group;
+    if (ctx.current() === id) ctx.settle();
+    const inv = await wait(b, async () => {
+      leaving = id;
+      await commun.leave(id, me, true);
+      ctx.forget(id);
+      remember({ code });                       // le réseau peut tomber entre les deux : le lien se rouvrira
+      return commun.invitation(code);
+    });
+    setTimeout(() => { leaving = ''; }, 4000);
+    if (inv) { forget(); show(received(code, inv, null)); }
+  }
+
   /* ---- Un lien ouvert : on s'en souvient jusqu'à ce que la personne ait un compte ---- */
   const LINK = 'jdb_groupe_lien';
-  const pending = () => { const x = recall(LINK); return x && G.cleanCode(x.code) ? { code: G.cleanCode(x.code), place: String(x.place || ''), name: String(x.name || '') } : null; };
+  const pending = () => { const x = recall(LINK); return x && G.cleanCode(x.code) ? { code: G.cleanCode(x.code), place: String(x.place || ''), name: String(x.name || ''), none: x.none === true } : null; };
   const remember = x => ctx.set(LINK, JSON.stringify({ ...x, at: new Date().toISOString() }));
   const forget = () => ctx.set(LINK, '');
   /** Le lien d'un groupe vient d'être ouvert. */
   function arrive(text) {
     const code = G.cleanCode(text);
     const was = pending();
-    if (code) remember(was && was.code === code ? was : { code });
+    if (code) remember(was && was.code === code ? { ...was, none: false } : { code });
   }
   /** Le compte est prêt : l'invitation qui attendait s'ouvre. Renvoie faux s'il n'y en a pas. */
   function openPending() {
@@ -623,7 +650,7 @@ export function createEquipe(ctx) {
     const s = G.shareIn(inv, place);
     const others = inv.rows.filter((x, i) => !x.done && !x.who.includes(place) && !(!x.sub && inv.rows[i + 1] && inv.rows[i + 1].sub));
     return `<h2>${esc(person.name)}, ${s.rows.length + s.tasks.length > 1 ? 'vos parties' : 'votre partie'}</h2>${partOf(inv, place)}
-      ${other ? `<p class="form-label">Laquelle préférez-vous ?</p><div class="pe-chips">${others.map(x => chip('swap', x.id, false, x.title)).join('')}</div><button type="button" class="link-btn" data-eq="stay">Finalement, garder la mienne</button>`
+      ${other ? `<p class="form-label">Laquelle préférez-vous ?</p><div class="pe-chips">${others.map(x => chip('swap', x.id, false, `${x.title}, ${x.who.length ? G.sayNames(x.who.map(u => (inv.people.find(p => p.id === u) || { name: '?' }).name)) : 'à prendre'}`)).join('')}</div><button type="button" class="link-btn" data-eq="stay">Finalement, garder la mienne</button>`
         : `${s.rows.length + s.tasks.length ? `<button type="button" class="btn btn-primary btn-lg btn-block" data-eq="yes">${icon(byHand() ? 'send' : 'copy')}Ça me va, je le dis au groupe</button>` : ''}
           ${others.length ? `<button type="button" class="link-btn" data-eq="other">${s.rows.length ? 'Je préfère une autre partie' : 'J\'en prends une'}</button>` : ''}`}
       <p class="eq-after">Pour noter vos pages, créez votre compte ci-dessous, c'est gratuit : le groupe s'ouvre juste après. Vous pouvez aussi les dire au groupe, quelqu'un les notera pour vous.</p>
@@ -636,7 +663,8 @@ export function createEquipe(ctx) {
   }
   /** Sans compte : la carte de l'invitation passe devant tout le reste. */
   async function showGuest() {
-    const x = pending();
+    let x = pending();
+    if (x && x.none && !guest) { forget(); x = null; }         // déjà dit la fois d'avant : un lien mort ne reste pas sur l'accueil
     card.classList.toggle('hidden', !x);
     $('authScreen').classList.toggle('invited', !!x);
     if (!x) { guest = null; return; }
@@ -645,6 +673,7 @@ export function createEquipe(ctx) {
     drawGuest();
     const mine = guest;
     try { mine.inv = await commun.invitation(x.code); mine.none = !mine.inv; } catch { mine.off = true; }
+    if (mine.none && pending()) remember({ ...pending(), none: true });
     if (guest === mine) drawGuest();
   }
   card.addEventListener('click', async e => {
@@ -655,7 +684,11 @@ export function createEquipe(ctx) {
     const today = ctx.today();
     if (eq === 'retry') { guest = null; showGuest(); return; }
     if (eq === 'yes') { send(G.sayYes(G.shareIn(inv, guest.place), today)); return; }
-    if (eq === 'swap') { if (await send(G.sayRather(G.shareIn(inv, guest.place), inv.rows.find(x => x.id === v).title, linkOf(code)))) { guest.other = false; drawGuest(); } return; }
+    if (eq === 'swap') {
+      const x = inv.rows.find(r => r.id === v);
+      if (await send(G.sayRather(G.shareIn(inv, guest.place), x.title, linkOf(code), !x.who.length))) { guest.other = false; drawGuest(); }
+      return;
+    }
     if (eq === 'me') guest.place = v;
     else if (eq === 'notme') guest.place = '';
     else if (eq === 'other' || eq === 'stay') guest.other = eq === 'other';
@@ -804,7 +837,7 @@ export function createEquipe(ctx) {
     ctx.change(st => G.mark(st, id, 'sent', ctx.today()), alone ? `«\u00A0${x.title}\u00A0» est écrit${x.written > 0 ? ` : ${pages(x.written)}` : ''}.` : '');
     if (alone) close(); else show(written(id));
   }
-  const written = id => ({
+  const written = id => (upToDate(ctx.current()), {
     html() {
       const s = now();
       const x = s && G.sheetOf(s, id, ctx.today());
@@ -875,7 +908,7 @@ export function createEquipe(ctx) {
               else G.give(st.chapters, id, 'who', l);
             }
           });
-          if (Object.keys(now().group.m).length > 1) show(tell(true)); else close();
+          if (Object.keys(now().group.m).length > 1) show(tell(true)); else { ctx.settle(); close(); }
         }
       },
     };
@@ -883,6 +916,7 @@ export function createEquipe(ctx) {
 
   /** Le message prêt : qui fait quoi (shared, juste après s'être réparti), ou où l'on en est. */
   function tell(shared = false) {
+    upToDate(ctx.current());
     const text = () => { const s = now(); return `${shared ? G.sayPlan(s, ctx.today()) : G.sayWhere(s, G.sums(s.chapters), ctx.today())}\n${linkOf(s.group.code)}`; };
     return {
       html: () => ({
@@ -906,8 +940,8 @@ export function createEquipe(ctx) {
     };
     const tools = p => (renaming ? `<form class="eq-add" novalidate><input class="form-control" id="eqRename" maxlength="30" autocomplete="off" autocapitalize="words" aria-label="Prénom" /><button type="submit" class="btn btn-neutral">Enregistrer</button></form>${errLine}`
       : `<div class="eq-tools"><button type="button" class="link-btn" data-eq="rename">Corriger le prénom</button>
-          ${p.me ? '<button type="button" class="link-btn" data-eq="quit">Quitter le groupe</button>'
-            : `${p.here ? '<button type="button" class="link-btn" data-eq="free">Libérer sa place</button>' : ''}<button type="button" class="link-btn" data-eq="out">Retirer du groupe</button>`}</div>`);
+          ${p.me ? `${Object.keys(now().group.here).length > 1 ? '<button type="button" class="link-btn" data-eq="notme">Ce n\'est pas moi</button>' : ''}<button type="button" class="link-btn" data-eq="quit">Quitter le groupe</button>`
+            : '<button type="button" class="link-btn" data-eq="out">Retirer du groupe</button>'}</div>`);
     return {
       live: true,
       html() {
@@ -955,34 +989,47 @@ export function createEquipe(ctx) {
         else if (what === 'split') show(dividing());
         else if (what === 'doc') { close(); ctx.linkDoc(); }
         else if (what === 'quit') quit(id);
-        else if (what === 'free') show(sure(on, true));
-        else if (what === 'out') show(sure(on, false));
-        else if (what === 'renew') {
-          const code = await wait(b, () => commun.renew(id, me));
-          if (code) show(renewed(id, code));
-        }
+        else if (what === 'notme') notMe(id, b);
+        else if (what === 'out') show(sure(on));
+        else if (what === 'renew') show(renewing(id, me));
       },
     };
   }
+  /** Un autre code : le lien déjà envoyé meurt aussitôt, on le dit avant. */
+  const renewing = (id, me) => ({
+    back: () => show(team()),
+    html: () => ({
+      title: 'Changer le code ?',
+      html: `<p class="modal-sub">Le lien et le code déjà envoyés ne marcheront plus. Les personnes qui ont leur compte dans le groupe y restent.</p>
+        <div class="modal-actions"><button type="button" class="btn btn-neutral" data-eq="keep">Garder ce code</button><button type="button" class="btn btn-primary" data-eq="go">Changer le code</button></div>`,
+    }),
+    async act(what, b) {
+      if (what === 'keep') { show(team()); return; }
+      const code = what === 'go' && await wait(b, () => commun.renew(id, me));
+      if (code) show(renewed(id, code));
+    },
+  });
   /** L'ancien lien ne marche plus : le nouveau, à envoyer tout de suite. */
   const renewed = (id, code) => {
     const page = invite(id, null, code);
     return { ...page, html: () => ({ title: 'Le code a changé', html: page.html().html.replace(/<p class="modal-sub">[\s\S]*?<\/p>/, '<p class="modal-sub">L\'ancien lien ne marche plus. Envoyez le nouveau aux personnes qui doivent encore entrer ; celles qui ont déjà leur compte n\'ont rien à faire.</p>') }) };
   };
-  /** Libérer une place (keep : le prénom et ses parties restent), ou retirer quelqu'un. */
-  function sure(place, keep) {
+  /** Retirer quelqu'un ; ou seulement libérer sa place, pour un prénom pris par erreur ou un nouveau compte : le prénom et ses parties attendent. */
+  function sure(place) {
     const name = G.nameOf(now().group.m, place);
+    const linked = !!now().group.here[place];
     return {
       back: () => show(team()),
       html: () => ({
-        title: keep ? `Libérer la place ${sayOf(name)} ?` : `Retirer ${name} du groupe ?`,
-        html: `<p class="modal-sub">${keep ? 'Son prénom et ses parties restent. Son compte n\'y sera plus relié : le lien permet d\'y revenir, avec le même compte ou un autre.'
-          : 'Ses parties redeviennent à prendre. Les pages déjà comptées restent.'}</p>
-          <div class="modal-actions"><button type="button" class="btn btn-neutral" data-eq="keep">Garder</button><button type="button" class="btn btn-danger" data-eq="go">${keep ? 'Libérer' : 'Retirer'}</button></div>`,
+        title: `Retirer ${name} du groupe ?`,
+        html: `<p class="modal-sub">Ses parties redeviennent à prendre. Les pages déjà comptées restent.</p>
+          <div class="modal-actions"><button type="button" class="btn btn-neutral" data-eq="keep">Garder</button><button type="button" class="btn btn-danger" data-eq="go">Retirer</button></div>
+          ${linked ? '<p class="eq-foot">Un prénom pris par erreur, un nouveau compte ? <button type="button" class="link-btn" data-eq="free">Libérer seulement la place</button> : le prénom et ses parties attendent la bonne personne, qui entre avec le lien.</p>' : ''}`,
       }),
       async act(what, b) {
         if (what === 'keep') { show(team()); return; }
-        if (what !== 'go') return;
+        if (what !== 'go' && what !== 'free') return;
+        const keep = what === 'free';
         const s = now();
         if (!s) { close(); return; }
         const { id, me, here } = s.group;
@@ -1071,6 +1118,7 @@ export function createEquipe(ctx) {
     const free = 'Pour y revenir, rouvrez le lien du groupe.';
     if (!flat) { partage.end(id, why); toast(why === 'removed' ? `Votre place dans un groupe a été libérée. ${free}` : TROUBLE.gone, 'warn', { duration: 9000 }); return; }
     const s = ctx.read(flat);
+    const removed = why === 'removed';
     let kept = false;
     /** La copie va dans mes projets, et s'ouvre quand il n'y a rien d'autre à l'écran. Le compte est plein : le message reste là, le temps de faire de la place. */
     const keep = async () => {
@@ -1083,20 +1131,30 @@ export function createEquipe(ctx) {
       toast(at ? 'La copie est dans vos projets.' : 'Votre compte est plein. Supprimez un projet terminé (après l\'avoir exporté), puis gardez la copie.', at ? 'success' : 'warn',
         at ? { key: 'copie', duration: 9000, action: { label: 'L\'ouvrir', fn: () => ctx.open(at) } } : { key: 'copie', hold: true, duration: 600000, action: { label: 'La garder', fn: keep } });
     };
+    // Refermée d'un geste à côté, ce n'est pas encore un choix
+    const closed = () => {
+      if (kept || partage.has(id)) return;
+      partage.end(id, why);
+      toast('La copie n\'est pas gardée.', '', { key: 'copie', duration: 9000, action: { label: 'La garder', fn: keep } });
+    };
     show({
       html: () => ({
-        title: why === 'removed' ? 'Votre place a été libérée' : `${quoted(s)} n'existe plus`,
-        html: `<p>${why === 'removed' ? `Vous n'êtes plus dans ${quoted(s)}. ${free}` : 'Le dernier compte de ce groupe est parti, et son plan s\'est effacé avec lui.'} Votre dernière copie est encore là.</p>
+        title: removed ? 'Votre place a été libérée' : `${quoted(s)} n'existe plus`,
+        html: removed ? `<p>Vous n'êtes plus dans ${quoted(s)}. Vous pouvez y revenir, ou garder seulement votre dernière copie dans vos projets.</p>
+          <div class="modal-actions"><button type="button" class="btn btn-neutral" data-eq="keep">Garder seulement une copie</button>
+            <button type="button" class="btn btn-primary" data-eq="again">Revenir dans le groupe</button></div>`
+          : `<p>Le dernier compte de ce groupe est parti, et son plan s'est effacé avec lui. Votre dernière copie est encore là.</p>
           <div class="modal-actions"><button type="button" class="btn btn-neutral" data-eq="close">Ne pas la garder</button>
             <button type="button" class="btn btn-primary" data-eq="keep">La garder dans mes projets</button></div>`,
       }),
-      act(what) { if (what === 'keep') { keep(); close(); } },
-      // Refermée d'un geste à côté, ce n'est pas encore un choix
-      closed() {
-        if (kept) return;
-        partage.end(id, why);
-        toast('La copie n\'est pas gardée.', '', { key: 'copie', duration: 9000, action: { label: 'La garder', fn: keep } });
+      async act(what, b) {
+        if (what === 'keep') { keep(); close(); return; }
+        if (what !== 'again') return;
+        const { code, me } = s.group;
+        const r = await wait(b, async () => ({ inv: code ? await commun.invitation(code) : null }));
+        if (r && r.inv) { forget(); show({ ...received(code, r.inv, { place: me }), closed }); } else if (r) toast(TROUBLE.closed, 'warn', { duration: 9000 });
       },
+      closed,
     });
   }
   /** Un groupe dont cet appareil n'a aucune copie : on le redemande et, s'il vient, on propose de l'ouvrir. */

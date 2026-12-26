@@ -14428,7 +14428,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     // Qui est là, et avec quoi : l'aide y mène aussi
     await page.evaluate(() => { window.closeModal('shareModal'); window.openHelp(); });
     await page.click('#helpTeam summary');
-    assert.match(await readBox(page, '#helpTeam'), /vous pouvez garder une copie du plan\. Voir mon groupe$/);
+    assert.match(await readBox(page, '#helpTeam'), /vous pouvez garder une copie du plan et des textes\. Voir mon groupe$/);
     await page.click('#helpTeam >> text=Voir mon groupe');
     await page.waitForSelector('#eqModal:not(.hidden)');
     assert.match(await readBox(page, '#eqBody'), /^Hugo Contexte, 2 pages sur \d+ Bibliographie Inès pas encore de compte Rien à son nom pour l'instant Léa \(vous\) Introduction, \d+ pages Enquête, 4 pages sur \d+ Ajouter un prénom/);
@@ -14510,8 +14510,8 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await elsewhere(page, d => { d.v = 1; delete d.k[LEA]; delete d.m[LEA]; }, { [`groups/${GR}/out/${LEA}`]: { at: TODAY + 'T10:00:00.000Z' } });
     await page.waitForSelector('#eqModal:not(.hidden)');
     assert.equal(`${await readBox(page, '#eqTitle')}. ${await readBox(page, '#eqBody')}`,
-      'Votre place a été libérée. Vous n\'êtes plus dans « Le travail saisonnier ». Pour y revenir, rouvrez le lien du groupe. Votre dernière copie est encore là. Ne pas la garder La garder dans mes projets');
-    await page.click('#eqModal >> text=La garder dans mes projets');
+      'Votre place a été libérée. Vous n\'êtes plus dans « Le travail saisonnier ». Vous pouvez y revenir, ou garder seulement votre dernière copie dans vos projets. Garder seulement une copie Revenir dans le groupe');
+    await page.click('#eqModal >> text=Garder seulement une copie');
     await flush(page);
     const d = await docOf(page, uid);
     const [copy] = Object.values(d.projects);

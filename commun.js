@@ -19,7 +19,7 @@
    maintenant, ou cela ne se fait pas ; rien ne reste en attente pour se produire deux jours plus tard.
 ============================================================ */
 import { dayKey } from './core.js';
-import { VERSION, MAX_MEMBERS, newCode, newPlace, applied, cleanShared, teamFrom, freeing, inviteOf, readInvite, readCard, placesOf, hasPlan, same, sameName } from './groupes.js';
+import { VERSION, MAX_MEMBERS, newCode, newPlace, applied, cleanShared, teamFrom, freeing, inviteOf, readInvite, readCard, hasPlan, same, sameName } from './groupes.js';
 
 const ID = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const random = n => [...crypto.getRandomValues(new Uint8Array(n))];
@@ -82,16 +82,12 @@ export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WA
     await online(async t => {
       t.set(keyRef(id), { ...own, p: place, s, c: code, at: stamp() });
       t.set(groupRef(id), raw);
-      t.set(inviteRef(code), said(raw, id, place));
+      t.set(inviteRef(code), said(raw, id));
     });
     return { id, code, raw };
   }
-  /** L'invitation, d'après le groupe tel qu'il sera. by : la place de qui invite ; partie, quelqu'un d'autre prend la suite. */
-  function said(raw, id, by = '') {
-    const [shared, team] = [cleanShared(raw), teamFrom(raw, id)];
-    const host = shared.m[by] ? by : placesOf(shared.m).find(u => team.here[u]) || '';
-    return inviteOf(shared, team, host, dayKey(now()));
-  }
+  /** L'invitation, d'après le groupe tel qu'il sera. */
+  const said = (raw, id) => inviteOf(cleanShared(raw), teamFrom(raw, id), dayKey(now()));
   /** Ce que montre un code : readInvite, ou null quand l'invitation n'existe plus. */
   const invitation = async code => readInvite(await read(inviteRef(code)));
 
@@ -264,18 +260,19 @@ export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WA
   /* ---- Partir, libérer une place, changer de lien ---- */
   /**
    * Partir : mon prénom s'efface du groupe et de l'invitation, d'un même envoi. Avec le dernier compte, le groupe s'efface.
+   * keep : je m'étais trompé·e de prénom ; il reste, avec ses parties, et attend la bonne personne.
    * Rend 'left', 'erased', 'gone' (il n'existait plus) ou 'out' (ma place était déjà libérée).
    */
-  async function leave(id, place) {
+  async function leave(id, place, keep = false) {
     for (let i = 0; ; i++) {
       try {
         const res = await online(async t => {
           const snap = await t.get(groupRef(id));
           if (!snap.exists()) { t.delete(keyRef(id)); return 'gone'; }
           const raw = snap.data();
-          if (Object.keys(raw.k || {}).length <= 1) return 'last';
+          if (Object.keys(raw.k || {}).length <= 1) { if (keep) throw trouble('alone'); return 'last'; }
           const out = raw.code ? await t.get(inviteRef(raw.code)) : null;
-          const ops = freeing(raw, place);
+          const ops = freeing(raw, place, { keep });
           t.update(groupRef(id), ...args(ops));
           if (out && out.exists()) t.set(inviteRef(raw.code), said(applied(raw, ops), id));
           t.delete(keyRef(id));
@@ -333,7 +330,7 @@ export function createCommun({ fs: F, db, uid, now = () => new Date(), wait = WA
       const next = applied(raw, ops);
       if (ops.length) t.update(groupRef(id), ...args(ops));
       if (raw.code && next.code !== raw.code) t.delete(inviteRef(raw.code));
-      if (next.code) t.set(inviteRef(next.code), said(next, id, place));
+      if (next.code) t.set(inviteRef(next.code), said(next, id));
       return next.code;
     });
   }

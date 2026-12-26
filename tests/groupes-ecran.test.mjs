@@ -311,13 +311,13 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
 
   // Derrière « Détail »
   const detail = x => G.sayPace(x, forecast(x), T).map(flat);
-  assert.deepEqual(detail(s()), ['Cette semaine : les pages notées par tout le groupe depuis lundi.',
-    'À tenir : il reste 20 pages d\'ici le 10 janvier, soit 10 par semaine. Le groupe garde ensuite 8 jours pour relire. Ce temps se règle avec « Modifier », à côté de la date.',
-    'Une partie dite écrite ne demande plus de pages, même si elle en a moins que prévu : le total du travail suit.']);
-  assert.equal(detail(near(2))[1], 'À tenir : il reste 20 pages d\'ici le 30 décembre.', 'moins d\'une semaine, et plus de temps pour relire');
-  assert.equal(detail(near(0))[1], 'À tenir : il reste 20 pages à écrire aujourd\'hui.', 'le dernier jour');
-  assert.match(detail(screen([part('a', 'Contexte', 6, 5.9)]))[1], /^À tenir : il reste 0,1 page d'ici le 10 janvier\. Le groupe garde/, 'presque rien : on ne dit pas « 0 par semaine »');
-  assert.deepEqual([{ ...s(), deadline: null }, screen([]), near(-3)].map(x => detail(x).length), [2, 2, 2], 'sans rien à tenir, la phrase s\'en va');
+  const keep = ' Le groupe garde ensuite 8 jours pour relire : cela se règle avec « Modifier », à côté de la date.';
+  assert.deepEqual(detail(s()), [`10 pages par semaine : le rythme pour tout écrire d'ici le 10 janvier. Il se refait chaque lundi, d'après ce qui reste.${keep}`]);
+  assert.deepEqual(detail(plus(s(), 'b', 3)), detail(s()), 'des pages écrites dans la semaine : le nombre à tenir ne bouge pas, et rien ne le contredit');
+  assert.deepEqual(detail(near(2)), ['Il reste 20 pages d\'ici le 30 décembre.'], 'moins d\'une semaine, et plus de temps pour relire');
+  assert.deepEqual(detail(near(0)), ['Il reste 20 pages à écrire aujourd\'hui.'], 'le dernier jour');
+  assert.deepEqual(detail(screen([part('a', 'Contexte', 6, 5.9)])), [`Il reste 0,1 page d'ici le 10 janvier.${keep}`], 'presque rien : on ne dit pas « 0 par semaine »');
+  assert.deepEqual([{ ...s(), deadline: null }, screen([]), near(-3)].map(x => detail(x).length), [0, 0, 0], 'sans rien à tenir, la phrase s\'en va');
 
   // Un travail court : la date « à ce rythme » est derrière « Détail »
   const short = (dueFrom, deadline, trackedSince = null) => G.isShort({ dueFrom, deadline, trackedSince }, T);
@@ -327,6 +327,7 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.match(guess('2026-12-29'), /vers le 29 décembre, à 2 jours près\./, 'jamais à un jour près');
   assert.match(guess('2028-03-01'), /vers le 1er mars 2028, à 5 mois près\./);
   assert.equal(G.sayGuess({ projectedEnd: null }, T), '', 'pas encore de rythme');
+  assert.deepEqual([10, 20, 21].map(tracked => !!G.sayGuess({ projectedEnd: '2027-02-01', pace: { tracked } }, T)), [false, false, true], 'moins de trois semaines : la date dirait le contraire de la semaine en cours');
   assert.deepEqual([0, 25, 50, 75, 100].map(G.sayStep), ['', 'Un quart du travail est écrit.', 'La moitié du travail est écrite.', 'Les trois quarts sont écrits.', 'Tout est écrit. Reste à relire l\'ensemble, d\'une traite.']);
 }
 
@@ -453,7 +454,7 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   // L'invitation : le plan, les prénoms, les dates. Rien de ce qui a été écrit, ni l'adresse du document
   const x = screen([part('a', 'Contexte', 6, 2.5, by('lea')), part('b', 'Enquête', 8, 7.5, { ...by('hugo'), docFile: 'g_secret', docPages: 7.5, docKey: 'enquete' }), part('c', 'Bilan', 3)],
     { deadline: '2027-01-31', deadlineMonth: true, link: 'https://exemple.fr/doc', docFiles: { g_secret: { name: 'Brouillon de Hugo', gdoc: 'secret' } }, docIgnore: ['notes'], activity: { [T]: 10 }, journal: { [T]: [{ p: 1, n: 'une note' }] } }, { days: { [T]: { b: 7.5, a: 2.5 } } });
-  const inv = G.inviteOf(G.toShared(x, 'lea'), { id: 'gabcdef', here: { lea: true }, code: 'K7MP4XQT', course: '' }, 'lea', T);
+  const inv = G.inviteOf(G.toShared(x, 'lea'), { id: 'gabcdef', here: { lea: true }, code: 'K7MP4XQT', course: '' }, T);
   assert.deepEqual([inv.d, inv.e], ['', '2027-01-18'], 'on ne connaît que le mois : pas de jour de rendu inventé, mais le jour où tout doit être écrit');
   assert.deepEqual(inv.p.map(r => [r.t, r.n, r.k]), [['Contexte', 6, undefined], ['Enquête', 8, undefined], ['Bilan', 3, undefined]]);
   assert.ok(!/2\.5|7\.5|exemple|secret|Brouillon|note/.test(JSON.stringify(inv)), 'ni les pages faites, ni le lien du document, ni sa fiche, ni un journal');
@@ -601,7 +602,7 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   for (const t of WORK_TYPES) {
     const w = teamWords(t);
     assert.ok(w.team && w.type === t, 'on sait que ce sont les mots d\'un groupe');
-    for (const k of ['my', 'myl', 'plan', 'pace', 'bilan', 'tell', 'follow', 'change', 'shelf', 'advance']) assert.match(w[k], /\b(notre|nos)\b/i, `${t}, ${k} : « ${w[k]} »`);
+    for (const k of ['my', 'myl', 'plan', 'bilan', 'tell', 'follow', 'change', 'shelf', 'advance']) assert.match(w[k], /\b(notre|nos)\b/i, `${t}, ${k} : « ${w[k]} »`);
     assert.ok(!/\bm(a|on|es)\b/i.test([w.my, w.myl, w.plan, w.pace, w.bilan, w.tell, w.follow, w.change, w.shelf, w.advance, w.dl.myDate, w.dl.aimedFor].join(' ')), `${t} : « notre » partout où l'écran parle du travail`);
     assert.deepEqual(lines(w).map(([k]) => k).filter(k => k !== 'team').sort(), [...new Set([...lines(wordsFor(t)).map(([k]) => k), ...lines(w).map(([k]) => k)])].filter(k => k !== 'team').sort(), `${t} : aucun mot ne manque`);
     assert.ok(!lines(w).some(([, v]) => /[–—]|undefined/.test(v)), t);
@@ -637,7 +638,7 @@ const node = () => {
     addEventListener: (k, f) => { on[k] = f; }, focus() {}, setAttribute() {}, removeAttribute() {}, scrollIntoView() {} };
 };
 globalThis.document = { getElementById: id => win.nodes[id] || (win.nodes[id] = node()), activeElement: null, baseURI: 'https://exemple.fr/' };
-const team = createEquipe({ commun: { free: async () => true, create: async shared => { win.sent = clone(shared); return { id: 'g', code: 'K7MP4XQT' }; } }, partage: { arrival: async () => 'g' }, today: () => win.today, words: wordsFor, current: () => 'g', stateOf: () => win.s, doc: () => null, room: () => true, wrote: () => win.wrote, copy: async s => s, store: async () => 'copie', forget() {},
+const team = createEquipe({ commun: { free: async () => true, create: async shared => { win.sent = clone(shared); return { id: 'g', code: 'K7MP4XQT' }; } }, partage: { arrival: async () => 'g', tell: async () => {} }, today: () => win.today, words: wordsFor, current: () => 'g', stateOf: () => win.s, doc: () => null, room: () => true, wrote: () => win.wrote, copy: async s => s, store: async () => 'copie', forget() {}, settle() {},
   account: () => 'moi', firstName: () => '', type: () => 'rapport', mine: id => (win.own && (!id || id === win.own.id) ? win.own : null), texts: async (...x) => { win.asked = x.slice(1); return win.kept || null; }, give: async (...x) => { win.given = x; }, newId: () => `n${++win.n}`, get: () => null, set() {}, open: async () => {},
   change(fn, said = '') { fn(win.s); if (said) win.said.push(flat(said)); }, remind: () => ({ url: 'https://exemple.fr' }),
   ui: { esc: t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;'), fmt1: n => String(tenth(n)).replace('.', ','), typo, icon: () => '', toast: t => win.said.push(flat(t)),
@@ -668,8 +669,15 @@ const read = () => [win.nodes.eqTitle.textContent, ...win.nodes.eqBody.innerHTML
   assert.deepEqual([on({ a: 2, b: -1 }), on({ b: -2.5 }), on({ a: 1, b: -1 }), on({})], [['1 page ensemble', 'Contexte', '2 pages', 'Bilan', '1 page de moins'], ['2,5 pages de moins, en tout', 'Bilan', '2,5 pages de moins'],
     ['Autant de pages ajoutées que retirées.', 'Contexte', '1 page', 'Bilan', '1 page de moins'], ['Rien de noté ce jour-là.']]);
   // La place d'Inès, la place de Hugo
-  const free = async u => { show(s, () => { win.s.group.here[u] = true; team.team(); touch('person', u); touch('free'); }); const [title] = read(); touch('go'); await new Promise(setImmediate); return [title, ...win.said]; };
-  assert.deepEqual([await free('ines'), await free('hugo')], [['Libérer la place d\'Inès ?', 'La place d\'Inès est libre.'], ['Libérer la place de Hugo ?', 'La place de Hugo est libre.']]);
+  const out = async (u, how, here = true) => { show(s, () => { if (here) win.s.group.here[u] = true; team.team(); touch('person', u); touch('out'); }); const all = read(); touch(how); await new Promise(setImmediate); return [all[0], all.some(t => /Libérer seulement/.test(t)), ...win.said]; };
+  assert.deepEqual([await out('ines', 'free'), await out('hugo', 'free')], [['Retirer Inès du groupe ?', true, 'La place d\'Inès est libre.'], ['Retirer Hugo du groupe ?', true, 'La place de Hugo est libre.']]);
+  assert.deepEqual([await out('hugo', 'go'), await out('hugo', 'go', false)], [['Retirer Hugo du groupe ?', true, 'Hugo n\'est plus dans le groupe.'], ['Retirer Hugo du groupe ?', false, 'Hugo n\'est plus dans le groupe.']], 'un prénom sans compte n\'a pas de place à libérer');
+  // Mon prénom : se tromper se répare, sauf quand il n'y a que mon compte
+  const mine = here => { show(s, () => { Object.assign(win.s.group.here, here); team.team(); touch('person', 'lea'); }); return read().filter(t => /^(Corriger|Ce n'est pas moi|Quitter)/.test(t)); };
+  assert.deepEqual([mine({ hugo: true }), mine({})], [['Corriger le prénom', 'Ce n\'est pas moi', 'Quitter le groupe'], ['Corriger le prénom', 'Quitter le groupe']]);
+  // Un autre code : le lien déjà envoyé meurt, on le demande d'abord
+  show(s, () => { team.team(); touch('renew'); });
+  assert.deepEqual([read()[0], read().slice(-2)], ['Changer le code ?', ['Garder ce code', 'Changer le code']]);
   // Je crée le groupe : « J'ai posé le plan ». Le lien renvoyé plus tard, par n'importe qui : « Voici le plan »
   const type = (id, value) => win.nodes.eqModal.on.input({ target: { id, value, tagName: 'INPUT', removeAttribute() {} } });
   const next = async () => { win.nodes.eqModal.on.submit({ preventDefault() {} }); await new Promise(setImmediate); return read(); };
@@ -849,7 +857,7 @@ const fromApp = (around, ...names) => {
     assert.equal(read().some(t => /que des tâches/.test(t)), read().includes('Et aussi') && !G.leaves(s.chapters).some(l => !l.done) && !!s.chapters.length, 'des tâches, s\'il y en a');
     team.tell(); all('le message');
     for (const k of [today, ...Object.keys(s.group.days)]) { team.day(k); all('un jour'); assert.ok(!read().includes('Rien de noté ce jour-là.') || !G.dayParts(s, k).parts.length, 'rien, au-dessus d\'une liste'); }
-    for (const u of G.placesOf(s.group.m)) { team.team(); touch('person', u); all('les personnes'); if (u !== s.group.me) { touch(s.group.here[u] ? 'free' : 'out'); all('une place'); } }
+    for (const u of G.placesOf(s.group.m)) { team.team(); touch('person', u); all('les personnes'); if (u !== s.group.me) { touch('out'); all('une place'); } }
     for (win.wrote of [false, true]) { team.quit('g'); all('partir'); assert.equal(read().some(t => /textes/.test(t)), win.wrote, 'on ne parle des textes que s\'il y en a'); }
     if (at) { team.said(at); all('c\'est écrit'); }
     win.said.forEach(t => say('un message bref', t));
@@ -981,7 +989,7 @@ const fromApp = (around, ...names) => {
       const news = G.newsOf(was.copy, last, me, today, [{ [me]: true }, s.group.here]);
       sure(!news.some(y => y.k === 'pages' && y.parts.some(z => news.some(w => w.k === 'done' && w.id === z.id))), 'newsOf, « c\'est écrit », puis ses pages');
       say('sayNews', G.sayNews(news, was.day, s, today)); say('sayNews, calculées plus tôt', G.sayNews(stale, was.day, s, today));
-      const inv = G.readInvite(clone(G.inviteOf(last, { id: 'gabcdef', here: s.group.here, code: 'K7MP4XQT', course: '' }, me, today)));
+      const inv = G.readInvite(clone(G.inviteOf(last, { id: 'gabcdef', here: s.group.here, code: 'K7MP4XQT', course: '' }, today)));
       for (const y of inv.people) { const share = G.shareIn(inv, y.id); if (share.rows.length || share.tasks.length) { say('sayYes', G.sayYes(share, today)); say('sayRather', G.sayRather(share, 'Bilan', 'https://exemple.fr')); } }
       nums('needsEye', G.needsEye(G.readCard({ s: clone(G.cardOf(s, today)) }), today).days);
       const solo = G.soloOf(s);

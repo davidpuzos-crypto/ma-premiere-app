@@ -273,6 +273,7 @@
         </button>
       </div>
 
+      <p class="auth-free auth-code hidden" id="authCode">On vous a donné un code de groupe&nbsp;? <button type="button" class="link-btn" onclick="openGroupCode()">Voir le plan</button></p>
       <p class="auth-free">Vos textes et vos pages restent privés. <span class="nw"><button type="button" class="link-btn" onclick="openPrivacy()">Confidentialité</button> · <button type="button" class="link-btn" onclick="openLegal()">Mentions légales</button></span></p>
     </main>
   </div>
@@ -494,7 +495,7 @@
           <!-- Aujourd'hui : l'objectif, le geste du jour, la semaine -->
           <section class="card today today-strip" aria-label="Aujourd'hui">
             <div class="card-head">
-              <h2 class="card-title">Aujourd'hui</h2>
+              <h2 class="card-title" id="tdTitle">Aujourd'hui</h2>
               <span class="card-sub" id="tdDate"></span>
             </div>
             <p class="today-val" id="tdVal"><b>0</b> page sur 1</p>

@@ -313,8 +313,8 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     s.from = 0;
     if (list.length) commun.sendOwn(s.id, list).catch(e => { if (e.why !== 'offline') console.error('Groupe, partie privée :', e); });
   }
-  /** La page passe à l'arrière-plan, ou se ferme : ce que j'ai fait n'attend plus. */
-  const away = () => { for (const s of all.values()) if (s.from) keepMine(s); };
+  /** La page passe à l'arrière-plan, ou se ferme : ce que j'ai fait n'attend plus, et le lien montre le plan de maintenant. */
+  const away = () => { for (const s of all.values()) { if (s.from) keepMine(s); if (s.timer) sayOut(s); } };
   /** Ce que l'écran a de plus que le groupe s'en va, ou attend sur l'appareil (aside). */
   function sendOut(s) {
     const list = changes(s.base, s.last);
@@ -584,7 +584,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
     if (!s.last || !s.team) return Promise.resolve();
     const jobs = [];
     if (s.team.code && (sure || placesOf(s.last.m).some(u => !s.team.here[u]))) {
-      const inv = inviteOf(s.last, s.team, s.me, ctx.today());
+      const inv = inviteOf(s.last, s.team, ctx.today());
       const key = JSON.stringify(inv);
       if (key !== s.inv) { s.inv = key; jobs.push(commun.keepInvite(s.team.code, inv)); }
     }

@@ -137,7 +137,7 @@ step('deux personnes en même temps : les pages s\'ajoutent, le titre reste');
 console.log('\nL\'invitation, les places');
 const next = await C.tom.renew(made.id, tom.place);
 assert.equal(await C.lea.invitation(made.code), null);
-assert.deepEqual([(await C.lea.invitation(next)).title, (await C.lea.invitation(next)).by], ['Enquête sur le tri', 'Tom B.']);
+assert.deepEqual([(await C.lea.invitation(next)).title, (await C.lea.invitation(next)).by], ['Enquête sur le tri', 'Léa'], 'toujours au nom de la même personne, qui que ce soit qui change le lien');
 assert.equal(await why(C.ines.join(made.code, { place: pi })), 'closed');
 step('une nouvelle invitation ferme l\'ancienne');
 {
@@ -148,7 +148,7 @@ step('une nouvelle invitation ferme l\'ancienne');
   D.stop();
   const inv = await C.lea.invitation(next);
   assert.ok(!JSON.stringify([await C.lea.once(made.id), inv]).includes('Tom'), 'son prénom ne reste ni dans le groupe, ni dans le lien');
-  assert.deepEqual([inv.by, inv.people.map(p => p.name)], ['Hugo', ['Léa', 'Hugo', 'Inès']], 'le lien déjà envoyé marche toujours');
+  assert.deepEqual([inv.by, inv.people.map(p => p.name)], ['Léa', ['Léa', 'Hugo', 'Inès']], 'le lien déjà envoyé marche toujours');
 }
 step('n\'importe quel membre retire un prénom ; la personne le sait, le lien reste bon');
 await C.lea.free(made.id, pl, ph, { keep: true });
@@ -158,6 +158,23 @@ await C.lea.free(made.id, pl, ph, { keep: true });
   assert.deepEqual(await C.hugo.join(next, { place: ph }), { id: made.id, place: ph });
 }
 step('Hugo a changé de compte : par le même lien, son prénom et ses parties l\'attendaient');
+// Tom entre sous le prénom d'Inès : il le rend, et choisit le sien. Rien de ce qui l'attendait, elle, ne se perd
+await C.tom.join(next, { place: pi });
+assert.equal(await C.tom.leave(made.id, pi, true), 'left');
+{
+  const raw = await C.lea.once(made.id), x = await C.tom.invitation(next);
+  assert.deepEqual([!!raw.m[pi], !!raw.k[pi], x.people.find(p => p.id === pi).here, x.by], [true, false, false, 'Léa'], 'le prénom reste, sans compte');
+  assert.deepEqual([await why(C.tom.once(made.id)), (await admin(async a => F.getDoc(F.doc(a, 'users/tom/groups', made.id)))).exists()], ['denied', false], 'il n\'y a plus accès, et sa clé est rendue');
+  const own = await C.tom.join(next, { name: 'Tom' });
+  assert.deepEqual([own.id, own.place === pi], [made.id, false]);
+  assert.equal(await C.tom.leave(made.id, own.place), 'left');
+}
+{
+  const alone = await C.tom.create(shared, pl);
+  assert.equal(await why(C.tom.leave(alone.id, pl, true)), 'alone', 'le seul compte d\'un groupe ne peut pas en sortir en gardant son prénom');
+  assert.deepEqual([await C.tom.leave(alone.id, pl), await C.tom.invitation(alone.code)], ['erased', null]);
+}
+step('entré sous le prénom de quelqu\'un d\'autre : on le rend, il attend la bonne personne');
 await C.lea.free(made.id, pl, pi, { keep: false });
 assert.ok(!(await C.lea.once(made.id)).m[pi], 'un prénom sans compte se retire aussi');
 {

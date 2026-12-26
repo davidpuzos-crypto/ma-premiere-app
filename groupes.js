@@ -1025,22 +1025,23 @@ export function sayDoneParts(state) {
   const n = list.filter(l => l.done).length;
   return !list.length ? '' : n === list.length ? 'Tout est écrit' : n ? `${few(n, 'partie écrite', 'parties écrites')} sur ${list.length}` : `${few(list.length, 'partie')} à écrire`;
 }
-/** Derrière « Détail » : ce que veulent dire les nombres du rythme, une phrase par ligne. */
+/**
+ * Derrière « Détail » : d'où vient le nombre à tenir. Il vaut pour toute la semaine, et ce qui reste change avec chaque page : les deux ne se
+ * mettent pas dans la même phrase, on croirait à une erreur.
+ */
 export function sayPace(state, fc, today) {
   const by = fc.writingEnd ? nearly(fc.writingEnd, today) : '';
-  const out = ['Cette semaine : les pages notées par tout le groupe depuis lundi.'];
-  if (fc.need > 0 && fc.remaining > 0 && by) {
-    const days = diffDays(today, fc.writingEnd);
-    out.push(`À tenir : il reste ${sayPages(fc.remaining)} ${days ? `d'ici le ${by}` : 'à écrire aujourd\'hui'}${days >= 7 && tenth(fc.need) > 0 ? `, soit ${num(fc.need)} par semaine` : ''}.${fc.proof > 0 ? ` Le groupe garde ensuite ${spanWords(fc.proof)} pour relire. Ce temps se règle avec « Modifier », à côté de la date.` : ''}`);
-  }
-  out.push('Une partie dite écrite ne demande plus de pages, même si elle en a moins que prévu : le total du travail suit.');
-  return out;
+  if (!(fc.need > 0 && fc.remaining > 0 && by)) return [];
+  const days = diffDays(today, fc.writingEnd);
+  const week = days >= 7 && tenth(fc.need) > 0;
+  return [`${week ? `${sayPages(fc.need)} par semaine : le rythme pour tout écrire d'ici le ${by}. Il se refait chaque lundi, d'après ce qui reste.`
+    : `Il reste ${sayPages(fc.remaining)} ${days ? `d'ici le ${by}` : 'à écrire aujourd\'hui'}.`}${fc.proof > 0 ? ` Le groupe garde ensuite ${spanWords(fc.proof)} pour relire : cela se règle avec « Modifier », à côté de la date.` : ''}`];
 }
 /** Une étape franchie à plusieurs. */
 export const sayStep = ms => ({ 25: 'Un quart du travail est écrit.', 50: 'La moitié du travail est écrite.', 75: 'Les trois quarts sont écrits.', 100: 'Tout est écrit. Reste à relire l\'ensemble, d\'une traite.' }[ms] || '');
-/** Dans « Détail », pour un travail court : la date à ce rythme, et ce qu'elle vaut. */
+/** Dans « Détail », pour un travail court : la date à ce rythme, et ce qu'elle vaut. Avant trois semaines de suivi, elle ne vaut rien : une bonne semaine la contredirait. */
 export function sayGuess(fc, today) {
-  if (!fc.projectedEnd) return '';
+  if (!fc.projectedEnd || (fc.pace && fc.pace.tracked < 21)) return '';
   const near = Math.max(2, Math.round(diffDays(today, fc.projectedEnd) / 3));
   return `À ce rythme, la dernière page serait écrite vers le ${nearly(fc.projectedEnd, today)}, à ${spanWords(near)} près. C'est un pronostic, pas une promesse.`;
 }
@@ -1247,12 +1248,13 @@ const taskRows = (t, name) => tasksOf(t).map(x => ({ i: x.id, n: x.n, w: x.who.m
 
 /**
  * L'invitation : ce que voit qui a reçu le lien, avant d'avoir un compte. Le plan, les prénoms, les dates ; pas les pages déjà écrites, ni le
- * lien du document. team : teamFrom ; me : qui invite.
+ * lien du document. team : teamFrom. Elle est au nom de la première personne entrée, toujours la même, qui que ce soit qui l'ait changée.
  */
-export function inviteOf(shared, team, me, today) {
+export function inviteOf(shared, team, today) {
   const as = u => u;
+  const host = placesOf(shared.m).find(u => team.here[u]);
   return {
-    v: VERSION, g: team.id, n: nameOf(shared.m, me).slice(0, 30), t: shared.documentTitle, w: shared.workType, d: shared.deadlineMonth ? '' : shared.deadline || '', e: endOf(shared, today), ...(team.course ? { c: team.course } : {}),
+    v: VERSION, g: team.id, n: host ? nameOf(shared.m, host).slice(0, 30) : '', t: shared.documentTitle, w: shared.workType, d: shared.deadlineMonth ? '' : shared.deadline || '', e: endOf(shared, today), ...(team.course ? { c: team.course } : {}),
     m: Object.fromEntries(placesOf(shared.m).map((u, i) => [u, { n: shared.m[u].n, o: i, ...(team.here[u] ? { here: true } : {}) }])),
     p: rowsOf(chaptersOf(shared.p), as), x: taskRows(shared.t, as),
   };
@@ -1418,7 +1420,7 @@ export function sayInvite(state, today, word, link, code, mine = false) {
 export const sayShare = (share, today) => [listed([...share.rows, ...share.tasks].map(x => x.title)), share.pages > 0 ? sayPages(share.pages) : '', share.by >= today ? `pour le ${nearly(share.by, today)}` : ''].filter(Boolean).join(', ');
 /** Ce qu'on répond à qui a proposé le plan. */
 export const sayYes = (share, today) => `Ça me va pour ${sayShare(share, today)}.`;
-export const sayRather = (share, title, link) => (share.rows.length ? `Je préférerais « ${title} » à ${listed(share.rows.map(x => x.title))}. Quelqu'un échange avec moi ? ${link}` : `Je veux bien prendre « ${title} ». Ça vous va ? ${link}`);
+export const sayRather = (share, title, link, free = false) => (share.rows.length ? `Je préférerais « ${title} »${free ? ', encore à prendre,' : ''} à ${listed(share.rows.map(x => x.title))}. ${free ? 'Ça vous va' : 'Quelqu\'un échange avec moi'} ? ${link}` : `Je veux bien prendre « ${title} ». Ça vous va ? ${link}`);
 /** Juste après la répartition : qui fait quoi. */
 export function sayPlan(state, today) {
   const { m, t } = state.group;

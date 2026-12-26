@@ -431,17 +431,20 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   const s = project([ch('a', 'Introduction', 2), ch('b', 'Enquête', 0, 0, [['b1', 'Terrain', 4, 4], ['b2', 'Résultats', 6]])]);
   G.give(s.chapters, 'b1', 'who', ['hugo']); G.give(s.chapters, 'b2', 'who', ['hugo', 'ines']); G.give(s.chapters, 'b2', 'due', '2027-01-08');
   s.group.t = { t1: { n: 'Page de garde', who: { hugo: true }, d: '2027-01-15', o: 1 } };
-  const raw = G.inviteOf(G.toShared(s, 'lea'), G.teamFrom({ k: { lea: 'x' }, code: 'K7MP4XQT' }, 'gabcdef'), 'lea', T);
+  const raw = G.inviteOf(G.toShared(s, 'lea'), G.teamFrom({ k: { lea: 'x' }, code: 'K7MP4XQT' }, 'gabcdef'), T);
   const inv = G.readInvite(clone(raw));
   assert.deepEqual([inv.id, inv.by, inv.title, inv.deadline, inv.people.map(p => [p.name, p.here])], ['gabcdef', 'Lea', 'Dossier', '2027-01-18', [['Lea', true], ['Hugo', false], ['Ines', false]]]);
   assert.deepEqual(inv.rows.map(r => [r.title, r.sub, r.pages, r.done]), [['Introduction', false, 2, false], ['Enquête', false, 0, false], ['Terrain', true, 4, true], ['Résultats', true, 6, false]]);
+  // Elle reste au nom de la première personne entrée, qui que ce soit qui ait changé le plan depuis
+  const by = k => G.readInvite(clone(G.inviteOf(G.toShared(s, 'ines'), G.teamFrom({ k }, 'gabcdef'), T))).by;
+  assert.deepEqual([by({ ines: 'x', hugo: 'y', lea: 'z' }), by({ ines: 'x', hugo: 'y' }), by({ ines: 'x' }), by({})], ['Lea', 'Hugo', 'Ines', '']);
   const mine = G.shareIn(inv, 'hugo');
   assert.deepEqual([mine.rows.map(r => [r.title, r.due]), mine.pages, mine.by, mine.tasks.map(t => [t.title, t.due])], [[['Résultats', '2027-01-08']], 3, '2027-01-08', [['Page de garde', '2027-01-15']]]);
   assert.deepEqual([inv.end, G.shareIn(inv, 'lea').pages], [G.endOf(s, T), 0]);
   // Les pages déjà écrites n'y sont pas ; ce qui est écrit, ou relu, se dit en un mot
   const seen = project([ch('a', 'Un', 10, 3), ch('b', 'Deux', 8, 5)]);
   G.give(seen.chapters, 'b', 'review', 'ok');
-  assert.deepEqual(G.readInvite(clone(G.inviteOf(G.toShared(seen, 'lea'), G.teamFrom({}, 'gabcdef'), 'lea', T))).rows.map(r => [r.pages, r.done, r.read]), [[10, false, false], [5, true, true]]);
+  assert.deepEqual(G.readInvite(clone(G.inviteOf(G.toShared(seen, 'lea'), G.teamFrom({}, 'gabcdef'), T))).rows.map(r => [r.pages, r.done, r.read]), [[10, false, false], [5, true, true]]);
   assert.ok(!JSON.stringify(raw).includes('undefined') && !Object.values(raw).includes(undefined));
   assert.deepEqual([G.readInvite(null), G.readInvite({ g: 'x/y' }), G.readInvite({ g: 'gabcdef', m: { '<b>': { n: 'x' } }, p: 'non' }).people], [null, null, []]);
 }
@@ -609,11 +612,12 @@ const plus = (d, id, n, day = T) => { const p = d.part(id); p.writtenPages = Mat
   assert.equal(flat(G.sayInvite(st, T, 'travail', link, 'K7MP4XQT', true)), `J'ai posé le plan de notre travail « Dossier » : 19 pages, à rendre le 18 janvier. Il reste une partie à prendre. Pour voir, sans compte : ${link} (code K7MP 4XQT)`);
   G.give(st.chapters, 'c', 'who', ['ines']);
   assert.match(flat(G.sayInvite(st, T, 'travail', link, 'K7MP4XQT')), /Chaque partie a un prénom, et tout peut encore changer/);
-  const inv = G.readInvite(clone(G.inviteOf(G.toShared(st, 'lea'), { ...st.group, id: 'gabcdef' }, 'lea', T)));
+  const inv = G.readInvite(clone(G.inviteOf(G.toShared(st, 'lea'), { ...st.group, id: 'gabcdef' }, T)));
   const mine = G.shareIn(inv, 'ines');
   assert.deepEqual(mine.rows.map(r => r.title), ['Deux', 'Trois']);
   assert.match(flat(G.sayYes(mine, T)), /^Ça me va pour « Deux » et « Trois », /);
   assert.match(flat(G.sayRather(mine, 'Un', link)), /^Je préférerais « Un » à « Deux » et « Trois »\. Quelqu'un échange avec moi \? https/);
+  assert.match(flat(G.sayRather(mine, 'Un', link, true)), /^Je préférerais « Un », encore à prendre, à « Deux » et « Trois »\. Ça vous va \? https/, 'libre : personne avec qui échanger');
 }
 
 // ── Un document commun : ce qu'il contient, et ce qu'on a noté à la main, sans jamais compter deux fois ──

@@ -276,6 +276,8 @@ select.form-control, .docx-settings select, .dx-map select, .wr-style {
 .email-suggest button { background: none; border: none; padding: 0; font-weight: 600; color: var(--teal-600); text-decoration: underline; text-underline-offset: 3px; }
 .auth-free { font-size: var(--f-sm); color: var(--ink-3); text-align: center; }
 .auth-free .link-btn, .colophon .link-btn { font-size: inherit; color: inherit; }
+.auth-code + .auth-free { margin-top: 6px; }
+.invited .auth-code { display: none; }
 .nw { white-space: nowrap; }
 
 .guest-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 22px 24px; text-align: center; }
