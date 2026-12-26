@@ -1581,7 +1581,13 @@ function groupChanged(id, first, own) {
   if (!_loaded) { if (first) Promise.resolve().then(openWaiting); return; }
   if (id !== _proj) { readOthers(); if (isBusy()) projects.render(); else render(); return; }
   if (!state.group) return;
+  const blank = planBlank();
   adopt(partage.live(id, state, serializeState(), own));
+  if (blank && !planBlank()) {                 // la question « Quel est votre plan ? » vient de disparaître sous les yeux : on dit pourquoi
+    _start = '';
+    if (location.hash === START_HASH) history.back();
+    groupRefused(id, 'plan');
+  }
   // Quelqu'un d'autre a vérifié ce document : l'aperçu qui m'attendait n'a plus lieu d'être
   if (_pendingReview && !Groupe.same(partage.seen(id, _pendingReview.key), _pendingReview.from)) _pendingReview = null;
   render();
@@ -1600,7 +1606,17 @@ function groupLost(id, why, flat) {
   equipe.lost(id, why, flat);
 }
 let _lost = null;        // appris avant l'ouverture du compte
-function groupRefused(id, why) { if (id === _proj) equipe.refused(why); }
+function groupRefused(id, why) {
+  if (id !== _proj) return;
+  if (why === 'plan') dropStaleUndo();          // « Annuler » ne déferait plus rien : le plan posé ici n'y est plus
+  equipe.refused(why);
+}
+/** Le plan, d'où que l'on soit. */
+function seePlan() {
+  for (const m of document.querySelectorAll('.modal-overlay:not(.hidden)')) closeModal(m.id);
+  if (_view !== 'these') setView('these');
+  document.getElementById('planCard').scrollIntoView({ block: 'start' });
+}
 
 /**
  * Avant de ranger quelque chose que personne n'a demandé (un chrono laissé en route) : le compte tel qu'il est sur
@@ -2947,7 +2963,7 @@ function bookOf(ch) {
 function planSize(and = ' et ') {
   const n = state.chapters.length;
   const m = state.chapters.reduce((s, c) => s + c.subsections.length, 0);
-  return `${n} ${plural(n, 'chapitre', 'chapitres')}${m ? `${and}${m} ${plural(m, 'sous-partie', 'sous-parties')}` : ''}`;
+  return `${n} ${state.group ? plural(n, 'partie', 'parties') : plural(n, 'chapitre', 'chapitres')}${m ? `${and}${m} ${plural(m, 'sous-partie', 'sous-parties')}` : ''}`;
 }
 function setShelfReadout(text) {
   const el = document.getElementById('shelfReadout');
@@ -3299,7 +3315,7 @@ function showStart() {
 }
 
 /** Le plan existe : on arrive en haut du tableau de bord, là où se pose la question de la date. */
-function planReady(message, opts) {
+function planReady(opts) {
   _start = '';
   _obPlan = '';
   startSetup();
@@ -3307,7 +3323,7 @@ function planReady(message, opts) {
   render();
   window.scrollTo(0, 0);
   if (location.hash === START_HASH) history.back();
-  toast(message, 'success', opts);
+  toast(`${state.group ? 'Notre' : 'Votre'} plan est prêt : ${planSize()}, ${fmtInt(totals().total)} pages.`, 'success', opts);
 }
 
 /** Ce qu'on écrit : les mots, les modèles et l'échéance en dépendent. Rien n'est choisi d'avance. */
@@ -3326,7 +3342,7 @@ function startHTML() {
         <h3 tabindex="-1">${title}</h3>
         <p class="ob-lead">${lead}</p>${body}
       </div>`;
-  const team = state.group;
+  const team = state.group, part = team ? 'partie' : 'chapitre';
   // 1. Ce qu'on écrit
   if (!team && (!state.workType || _start === 'work')) return page('Qu\'écrivez-vous&nbsp;?', promo.salon.pending() ? 'Une question, et le salon d\'écriture s\'ouvre.' : 'Deux questions, et c\'est prêt.', workTiles());
   const total = `<div class="ob-total"><label for="obTotal">Quelle longueur en tout, à peu près&nbsp;? <span class="opt">(facultatif)</span></label>
@@ -3335,9 +3351,9 @@ function startHTML() {
           <span class="form-hint" id="obSays">${unitSays(_obTyped.n, _obTyped.unit)}</span></div>`;
   const models = templatesFor(state.workType);
   // 2 bis. Son plan, collé ou tapé
-  if (_start === 'plan') return page('Votre plan', 'Collez-le ou tapez-le, une ligne par chapitre.', `
+  if (_start === 'plan') return page(team ? 'Notre plan' : 'Votre plan', `Collez-le ou tapez-le, une ligne par ${part}.`, `
         <div id="obType">
-          <textarea id="planText" class="form-control" rows="8" aria-label="Votre plan, une ligne par chapitre" aria-describedby="planHint" spellcheck="true"
+          <textarea id="planText" class="form-control" rows="8" aria-label="${team ? 'Notre' : 'Votre'} plan, une ligne par ${part}" aria-describedby="planHint" spellcheck="true"
             onkeydown="planKey(event)" oninput="planTyped(event)" onpaste="handlePlanPaste(event, true)"
             placeholder="${esc([...models[0].chapters.slice(0, 2).map(c => c.title), '   Une sous-partie', '   Une autre', ...models[0].chapters.slice(2, 4).map(c => c.title)].join('\n'))}">${esc(_obPlan)}</textarea>
           <p class="ob-indent"><button type="button" class="btn btn-neutral btn-sm" onpointerdown="event.preventDefault()" onmousedown="event.preventDefault()" onclick="planIndent()">${icon('indent', 'ic-sm')}Sous-partie</button>
@@ -3346,7 +3362,7 @@ function startHTML() {
           <button type="button" class="btn btn-primary btn-lg" onclick="createPlanFromText()">Créer ${team ? 'notre' : 'mon'} plan</button>
         </div>`, back);
   // 2 ter. Un modèle : on voit ce qu'il contient avant de le prendre
-  if (_start === 'model') return page('Choisissez un modèle', 'Vous pourrez renommer, ajouter et retirer des chapitres.', `
+  if (_start === 'model') return page('Choisissez un modèle', `Vous pourrez renommer, ajouter et retirer des ${part}s.`, `
         ${total}
         <div class="ob-paths ob-choices">${models.map(t => `
           <button type="button" class="ob-path" onclick="applyTemplate(${t.index})">
@@ -3374,10 +3390,10 @@ function startHTML() {
         </div>${teams() ? '<p class="ob-code">Vous êtes plusieurs&nbsp;? <button type="button" class="link-btn" onclick="openGroup()">Créer un groupe</button></p>' : ''}`);
 }
 
-/** « 6 chapitres, 100 pages » : le total annoncé par la personne l'emporte sur celui du modèle. */
+/** « 6 chapitres, 100 pages » (« 6 parties » dans un groupe) : le total annoncé par la personne l'emporte sur celui du modèle. */
 function templateSize(t) {
   const n = t.chapters.length;
-  return `${n} chapitres, ${fmtInt(_obTotal ? Math.max(n, _obTotal) : t.chapters.reduce((s, c) => s + c.targetPages, 0))}&nbsp;pages`;
+  return `${n} ${state.group ? 'parties' : 'chapitres'}, ${fmtInt(_obTotal ? Math.max(n, _obTotal) : t.chapters.reduce((s, c) => s + c.targetPages, 0))}&nbsp;pages`;
 }
 
 function renderChapters() {
@@ -3821,11 +3837,11 @@ function createPlanFromText() {
   const raw = document.getElementById('planText').value;
   if (looksLikeDocument(raw)) { importPasted('', raw); return; }
   const plan = parsePlanText(raw);
-  if (!plan.length) { toast('Écrivez au moins un chapitre (une ligne par chapitre)', 'warn'); return; }
+  if (!plan.length) { toast(`Écrivez au moins ${state.group ? 'une partie (une ligne par partie)' : 'un chapitre (une ligne par chapitre)'}`, 'warn'); return; }
   // Sans total annoncé : la longueur courante de ce type d'écrit, sauf si le plan donne lui-même des nombres de pages
   const given = plan.some(c => c.target || c.subs.some(x => x.target));
   state.chapters = planToChapters(plan, _obTotal || (given ? 0 : likelyTotal(state.workType)));
-  planReady(`Votre plan est prêt : ${planSize()}, ${fmtInt(totals().total)} pages.`);
+  planReady();
 }
 
 
@@ -5269,6 +5285,7 @@ const equipe = createEquipe({
   room: s => hasRoom(newRaw(s).projects), store: storeProject,
   open: id => openProject(id),
   settle: () => { if (_saveTimer) saveNow(); },
+  seePlan,
   change(fn, said = '', more = {}) {
     if (!requireReady() || !state.group) return;
     const snap = snapshotState();
@@ -5564,6 +5581,7 @@ const DOC_ERRORS = {
   'link-slow': 'Le téléchargement du fichier prend trop de temps. Réessayez, ou déposez le fichier ici.',
   'link-offline': 'Pas de connexion internet : impossible de lire le fichier lié pour le moment.',
   'group-save': 'La lecture n\'a pas pu être enregistrée pour le groupe. Vérifiez votre connexion, puis réessayez.',
+  'group-plan': 'Votre document n\'est pas encore relié. Recommencez : ses pages iront dans ce plan.',
   'link-format': 'Ce lien ouvre une page web, pas le fichier lui-même. Collez le lien de partage du fichier (dans Dropbox : Partager, puis Copier le lien).',
 };
 
@@ -6767,18 +6785,19 @@ async function applyShared(m, quick) {
   const act = tenth(plus.reduce((s, [, n]) => s + n, 0));
   addActivity(act, day);
   if (!state.trackedSince) state.trackedSince = todayKey();
+  const here = stillHere();
+  const answer = partage.count(id, key, m.from, snap);       // avant de redessiner : une étape franchie s'enregistre au passage, et la lecture partirait avec elle sans être comptée
   close();
   if (!quick && _view !== 'these') setView('these');
   render();
   updateWordButton();
-  const here = stillHere();
-  const got = await partage.count(id, key, m.from, snap);
+  const got = await answer;
   if (got !== 'ok') for (const [k, p] of olds) savePrints(k, p);
   if (!here()) return got === 'ok' || got === 'other';
   updateWordButton();
   if (got === 'other') return elsewhere();
   if (got !== 'ok') {
-    if (!quick) toast(DOC_ERRORS['group-save'], 'warn', { key: 'docx', duration: 9000 });
+    if (!quick) toast(DOC_ERRORS[got === 'plan' ? 'group-plan' : 'group-save'], 'warn', { key: 'docx', duration: 9000 });
     return false;
   }
   savePrints(key, base);
@@ -8896,7 +8915,7 @@ function applyTemplate(idx) {
   const snap = snapshotState();
   if (wasEmpty) {
     state.chapters = chapters;
-    planReady(`Votre plan est prêt : ${n} chapitres, ${total} pages.`, { undo: true, action: { label: 'Annuler', fn: () => {
+    planReady({ undo: true, action: { label: 'Annuler', fn: () => {
       lsSet(setupKey(), '');
       restoreSnapshot(snap, 'Modèle retiré');
     } } });

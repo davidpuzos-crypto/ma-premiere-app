@@ -50,6 +50,7 @@ const sayTrouble = e => TROUBLE[e && e.why] || 'Cela n\'a pas marché. Réessaye
  *   open(id), settle()          ouvrir un projet (promesse) ; enregistrer ce qui attend
  *   change(fn, dit, options)    un changement du groupe ouvert : enregistré, dessiné, avec « Annuler » si l'on en dit quelque chose
  *   edit(id)                    « Modifier mon plan », sur cette partie
+ *   seePlan()                   le plan, d'où que l'on soit
  *   log(jour)                   « Noter mes pages », ce jour-là
  *   remind(événement)           { url, save() } : pour Google Agenda, et le fichier d'un autre agenda
  *   ui                          esc, fmt1, typo, icon, toast, openModal, closeModal
@@ -1089,6 +1090,7 @@ export function createEquipe(ctx) {
   /** La base n'a pas voulu d'un changement. */
   function refused(why) {
     if (why === 'newer') toast('Ce groupe utilise une version plus récente du Journal. Rechargez la page : ce que vous venez de noter partira juste après.', 'warn', { hold: true, key: 'eq', action: { label: 'Recharger', fn: () => location.reload() } });
+    else if (why === 'plan') toast('Un plan vient d\'être posé par quelqu\'un d\'autre.', '', { key: 'eq', duration: 9000, action: { label: 'Le voir', fn: ctx.seePlan } });
     else if (why === 'gone') return;                            // partage.js l'apprend aussi, et le dit (lost)
     else toast('Votre dernier changement n\'a pas pu entrer dans le groupe. Vérifiez vos pages, et notez-les à nouveau s\'il en manque.', 'warn', { key: 'eq', duration: 10000 });
   }

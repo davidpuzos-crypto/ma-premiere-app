@@ -32,6 +32,7 @@
    Ce module est pur : ni base, ni écran (commun.js parle à la base, equipe.js dessine).
 ============================================================ */
 import { isDayKey, addDays, diffDays, mondayOf, proofDays, writeOrder, isSidePart, forecast, writtenWeek, sayDate, frDate, spanWords, distribute } from './core.js';
+import { blankPlan } from './projets.js';
 export { noteOn } from './core.js';
 
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -385,6 +386,9 @@ export function chaptersOf(p, open = {}) {
   };
   return (kids.get('') || []).map(id => ({ ...own(id), expanded: open[id] !== false, subsections: (kids.get(id) || []).map(own) }));
 }
+
+/** Ce groupe a-t-il un plan ? raw : le document reçu, ou ce que l'écran a de commun. */
+export const hasPlan = raw => !blankPlan(chaptersOf(cleanParts(isObj(raw) ? raw.p : null).p));
 
 /** Les parties retirées du plan, de la plus récente à la plus ancienne : [{ id, title, pages, by, d }]. Fusionnées, elles n'y sont pas. */
 export const goneOf = shared => Object.keys(shared.p).filter(id => shared.p[id].gone && seat(shared.p, id) === id)
