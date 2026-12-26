@@ -215,7 +215,7 @@ export function createPartage({ commun, ctx, later = (fn, ms) => setTimeout(fn, 
   /** Ce que je viens de prendre (s.took), et que quelqu'un d'autre a pris aussi : [[partie ou tâche, places]]. Dit une fois. */
   function doubled(s, was, now) {
     const on = (x, id) => Object.keys((x.p[id] || x.t[id] || {}).who || {});
-    const out = [...s.took].filter(id => on(now, id).includes(s.me)).map(id => [id, on(now, id).filter(u => !on(was, id).includes(u))]).filter(x => x[1].length);
+    const out = [...s.took].filter(id => on(now, id).includes(s.me)).map(id => [id, on(now, id).filter(u => u !== s.me && !on(was, id).includes(u))]).filter(x => x[1].length);
     for (const [id] of out) s.took.delete(id);
     return out;
   }

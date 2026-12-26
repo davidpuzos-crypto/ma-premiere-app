@@ -420,6 +420,14 @@ for (const [times, left, said] of [[1, 1, []], [2, 0, ['denied']]]) {
   L.state.group.t.t1 = { n: 'Bibliographie', o: 1 }; L.save(); await calm(w);
   take(L, 't1'); take(H, 't1'); await calm(w);
   assert.deepEqual([L.both[1], H.both[1]], ['t1 Hugo', 't1 Léa']);
+  // Ma tâche, retirée par quelqu'un qui se ravise : elle revient à mon nom, et personne ne m'y a rejoint
+  L.state.group.t.t2 = { n: 'Mise en page', o: 2 }; L.save(); await calm(w);
+  take(L, 't2'); await calm(w);
+  const t2 = structuredClone(H.state.group.t.t2);
+  delete H.state.group.t.t2; H.save(); await calm(w);
+  assert.equal(L.state.group.t.t2, undefined);
+  H.state.group.t.t2 = t2; H.save(); await calm(w);
+  assert.deepEqual([Object.keys(L.state.group.t.t2.who), L.both.length, H.both.length], [[lea], 2, 2]);
 }
 
 // Un envoi dont la réponse s'est perdue repart, et la base ajoute deux fois : ces pages-là s'en vont, celles des autres restent
