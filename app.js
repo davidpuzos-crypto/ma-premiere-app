@@ -2564,6 +2564,11 @@ function renderPromoLine() {
   document.getElementById('tdPromoAct').classList.toggle('hidden', !line.act);
   setText('tdPromoAct', line.act ? typo(line.act.label) : '');
 }
+/** Cette ligne est-elle sous les yeux ? Au téléphone, il faut souvent descendre pour la voir : un message garde alors son utilité. */
+function promoLineSeen() {
+  const r = document.getElementById('tdPromo').getBoundingClientRect();
+  return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight - 90 && !document.querySelector('.modal-overlay:not(.hidden)');
+}
 /** what : '' la ligne elle-même ; 'act' son bouton ; 'close' sa croix. */
 function openPromoLine(what) {
   const line = promo.line();
@@ -9742,7 +9747,7 @@ const promo = createPromo({
     habits: () => ({ time: state.sessionsOn ? state.sessionTime : '09:00', goal: state.daily.on ? goalOf(state, todayKey()) : 0 }),
     log: fin => defis.pagesLeft(fin),
     pages: day => writtenOn(mine(), day),
-    told: () => (_view === 'write' && document.body.classList.contains('wr-open')) || (_view === 'these' && state.chapters.length > 0),
+    told: () => (_view === 'write' && document.body.classList.contains('wr-open')) || promoLineSeen(),
     canNotify: () => defis.canNotify(), askNotify: () => defis.askNotify(), notify: (text, tag, go, on) => defis.notify(text, tag, go, on),
   },
   // La promo n'apparaît que si elle est ouverte (règles de sécurité en place)
@@ -10014,7 +10019,8 @@ function openWhatsNew() {
 
 /** L'aide : les questions des premiers jours, chacune avec le bouton qui mène au bon endroit. */
 function openHelp() {
-  for (const id of ['helpPromo', 'helpSalon']) document.getElementById(id).classList.toggle('hidden', !promo.isAvailable());
+  document.getElementById('helpPromo').classList.toggle('hidden', !promo.isAvailable());
+  document.getElementById('helpSalon').classList.toggle('hidden', !promo.hasFeed());
   openModal('helpModal');
 }
 function helpGo(where) {
@@ -10027,6 +10033,7 @@ function helpGo(where) {
   else if (where === 'log') openLogModal();
   else if (where === 'plan') { setView('these'); openPlanEdit(); }
   else if (where === 'methods') openMethods();
+  else if (where === 'salon') { setView('promo'); promo.act('together'); }
   else setView(where);
 }
 /** Le défi du jour ; pour qui n'en a pas encore, ce qu'il propose. */

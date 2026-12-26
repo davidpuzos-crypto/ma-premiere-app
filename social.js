@@ -953,11 +953,12 @@ export function createSocial({ fs: F, db, uid, api = null }) {
       catch (e) { if (!e || (e.code !== 'not-found' && !denied(e))) throw e; }
     });
     // Et mes lignes dans les salons où j'ai écrit. Un refus : ces règles ne les connaissent pas, il n'y en a donc aucune
-    await pool(reacts, 5, postId => leaveHere(['posts', postId]));
+    const dropHere = postId => leaveHere(['posts', postId]).catch(e => { if (!denied(e)) throw e; });
+    failed += await pool(reacts, 5, dropHere);
     for (let round = 0; round < 40; round++) {
       const { posts: list } = await page([F.where('uid', '==', id), F.orderBy(F.documentId())], 50);
       if (!list.length) break;
-      await pool(list.filter(p => p.room), 3, p => leaveHere(['posts', p.id]));
+      failed += await pool(list.filter(p => p.room), 3, p => dropHere(p.id));
       const bad = await pool(list, 3, p => removePost(p.id));
       failed += bad;
       if (bad === list.length) break;

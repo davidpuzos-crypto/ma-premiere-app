@@ -12232,9 +12232,13 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       await page.click('#talkModal .modal-x');
       await o.tab('these');
     };
-    const end = async () => { await wait('29:00'); await tick(65000); await page.waitForSelector('#tdPromo:not(.hidden) >> text=Salon terminé'); };
+    const end = async () => { await wait('29:00'); for (let i = 0; i < 40 && !await page.isVisible('#tdPromo'); i++) await tick(2000); await page.waitForSelector('#tdPromo:not(.hidden) >> text=Salon terminé'); };
+    // Un petit téléphone : la ligne est plus bas que l'écran, un message le dit aussi
+    await page.setViewportSize({ width: 390, height: 560 });
     await alone();
     await end();
+    await toastSeen(page, /Salon terminé\s: 30\smin d'écriture\./);
+    await o.clear();
     assert.equal((await postsOf(page, uid)).length, 0, 'personne n\'est venu : l\'annonce n\'a plus lieu d\'être');
     await page.click('#tdPromoAct');
     await page.waitForSelector('#hallModal:not(.hidden)');
@@ -12247,7 +12251,11 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.click('#talkModal .modal-x');
     await o.tab('these');
     assert.equal(await page.isVisible('#tdPromo'), false, 'un autre salon a commencé');
+    await page.evaluate(() => document.getElementById('weekDays').scrollIntoView({ block: 'center' }));
+    await o.clear();
     await end();
+    await page.waitForTimeout(300);
+    assert.equal(await o.says(), '', 'la ligne est sous les yeux : elle suffit');
     await page.click('#tdPromo [aria-label="Fermer pour aujourd\'hui"]');
     assert.equal(await page.isVisible('#tdPromo'), false);
     await page.reload();
@@ -13967,6 +13975,11 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ask('Comment m\'y mettre', 'Voir les méthodes');
     await page.waitForSelector('#methodsModal:not(.hidden) .mt');
     await page.click('#methodsModal .modal-actions button');
+    await help();
+    await ask('Peut-on écrire à plusieurs', 'Voir les salons');
+    await page.waitForSelector('#hallModal:not(.hidden) >> text=Écrire maintenant');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#hallModal', { state: 'hidden' });
     await help();
     await ask('Comment recevoir un rappel', 'Envoyer vers Google Agenda ou mon téléphone');
     await page.waitForSelector('#calendarModal:not(.hidden)');

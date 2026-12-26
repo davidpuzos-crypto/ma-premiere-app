@@ -140,8 +140,8 @@ export function atMyTime(r, now) {
 
 /**
  * Où en est un rendez-vous : { start, state } de sa prochaine séance.
- *   'far' plus tard   'soon' dans dix minutes ou moins   'open' commencée, on peut encore l'ouvrir   'late' commencée sans
- *   qu'on puisse encore l'ouvrir (on la rejoint seulement si quelqu'un l'a fait)   'past' d'un seul jour, et ce jour est passé
+ *   'far' plus tard   'soon' dans dix minutes ou moins   'open' commencée, on peut encore l'ouvrir   'late' commencée depuis
+ *   quatorze minutes ou plus : on la rejoint, ou l'on en ouvre une plus courte (voir lateLen)   'past' d'un seul jour, et ce jour est passé
  */
 export function rdvNow(r, now) {
   const start = r.on ? onceAt(r) : sittings(r, now)[0];

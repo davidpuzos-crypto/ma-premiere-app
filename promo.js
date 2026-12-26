@@ -1249,12 +1249,12 @@ export function createPromo(ctx) {
   }
 
   /**
-   * Y a-t-il du nouveau en tête du fil ? (deux lectures toutes les deux minutes, promo affichée et onglet visible)
-   * Ni mes propres publications, ni un salon : il s'annonce lui-même, en haut.
+   * Y a-t-il du nouveau en tête du fil ? (deux lectures toutes les deux minutes, promo affichée, onglet visible et aucune
+   * fenêtre devant : un salon y reste ouvert une heure) Ni mes propres publications, ni un salon : il s'annonce lui-même, en haut.
    */
   async function peek() {
     tick();
-    if (!v2() || !ctx.visible() || document.hidden || pane !== 'fil' || room === 'subs' || feed.key !== room || feed.error || feed.loading) return;
+    if (!v2() || !ctx.visible() || document.hidden || document.querySelector('.modal-overlay:not(.hidden)') || pane !== 'fil' || room === 'subs' || feed.key !== room || feed.error || feed.loading) return;
     const key = room;
     try {
       const { posts } = await social.feed({ room, n: 2 });

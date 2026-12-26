@@ -107,13 +107,11 @@ export function createSalle(ctx) {
 
   const linesOf = id => (known.get(id) || {}).lines || null;
   const learn = (id, lines) => known.set(id, { lines, at: Date.now() });
-  /** Les règles de la base ne connaissent pas ces lignes : l'objectif reste ici, et on ne redemande pas. */
+  /** Les règles de la base ne connaissent pas ces lignes (ou elle ne répond plus) : l'objectif reste ici, et on ne redemande pas. */
   function refuse(e) {
-    if (!e || e.code !== 'permission-denied') warn(e);
     shut = true;
     known.clear();
-    mem().left = [];
-    save();
+    if (e && e.code === 'permission-denied') { mem().left = []; save(); } else warn(e);
     paint();
   }
   /** On ne suit en direct que la salle que l'on regarde : fenêtre fermée ou onglet caché, plus rien n'est lu. */
@@ -259,7 +257,8 @@ export function createSalle(ctx) {
       title = phase === 'rest' ? 'C\'est la pause' : first ? 'Vous ouvrez la salle' : phase === 'wait' ? `On commence à ${hour(r.start)}` : 'On écrit';
       sub = [phase === 'rest' ? `On reprend à ${hour(k.until)}.` : phase === 'wait' && first ? `On commence à ${hour(r.start)}.` : '',
         !others.length ? `On peut vous rejoindre jusqu'à ${hour(r.end)}.` : phase === 'work' ? `Jusqu'à ${hour(r.end)}.` : ''].filter(Boolean).join(' ');
-      acts = (t ? act('text', '', t.label, 'btn btn-primary', t.icon) : '') + (others.length ? '' : act('invite', r.id, 'Inviter', 'btn df-ghost', 'share'));
+      // À la pause, plus rien n'appelle ici : c'est le moment de se parler
+      acts = (t ? act('text', '', t.label, `btn ${phase === 'rest' ? 'df-ghost' : 'btn-primary'}`, t.icon) : '') + (others.length ? '' : act('invite', r.id, 'Inviter', 'btn df-ghost', 'share'));
     } else {
       title = phase === 'wait' ? `On commence à ${hour(r.start)}` : phase === 'rest' ? 'C\'est la pause' : 'On écrit';
       sub = `${[others.length ? ctx.names(others) : '', r.of].filter(Boolean).join(', ') || 'La salle est ouverte'}, jusqu'à ${hour(r.end)}.`;
@@ -278,7 +277,7 @@ export function createSalle(ctx) {
   function askHTML(r, p) {
     const chip = (name, v, text, on) => act(name, v, text, `df-chip${on ? ' on' : ''}`);
     const chips = `<div class="df-chips sl-goals">${GOALS.map(g => chip('goal', g, g, own === null && g === p.b)).join('')}${chip('other', '', 'Autre chose', own !== null)}</div>`;
-    const field = own === null ? '' : `<div class="sl-own"><input type="text" class="form-control" id="slOwn" maxlength="${LIMITS.goal}" value="${esc(own)}" autocomplete="off" enterkeyhint="done" aria-label="Qu'allez-vous écrire ?" />${act('mine', '', 'Valider', 'btn btn-neutral')}</div>`;
+    const field = own === null ? '' : `<div class="sl-own"><input type="text" class="form-control" id="slOwn" maxlength="${LIMITS.goal}" value="${esc(own)}" autocomplete="off" enterkeyhint="done" placeholder="En quelques mots" aria-label="Qu'allez-vous écrire ?" />${act('mine', '', 'Valider', 'btn btn-neutral')}</div>`;
     // Rien n'est promis avant que la base ait répondu
     const who = shut ? ', pour vous' : linesOf(r.id) ? ', visible par les personnes du salon' : '';
     return `<section class="sl-aim"><p class="sl-ask">Qu'allez-vous écrire ?</p>${chips}${field}<p class="form-hint">Facultatif${who}.</p></section>`;
@@ -339,7 +338,7 @@ export function createSalle(ctx) {
     hush.setAttribute('aria-expanded', String(!folded));
     if (!folded) read = r.said;
     const fresh = r.said - read;
-    const word = !folded ? 'Replier la discussion' : fresh > 0 ? `${fresh} message${fresh > 1 ? 's' : ''}${k.phase !== 'work' ? '' : k.until < r.end ? ' pour la pause' : ' pour la fin'}` : 'Dire un mot aux autres';
+    const word = !folded ? 'Replier la discussion' : fresh > 0 ? `${fresh} message${fresh > 1 ? 's' : ''}${k.phase !== 'work' ? '' : k.until < r.end ? ' pour la pause' : ' pour la fin'}` : there.length < 2 ? 'Revoir la discussion' : 'Dire un mot aux autres';
     fillBlock(hush, `${icon('bubble', 'ic-sm')}<span>${word}</span>${icon('chevron-down', 'ic-sm')}`);
 
     const key = [r.id, k.phase, r.mine, there.join(), r.wrote.length, done && JSON.stringify(mem().fin), [...there, ...r.wrote].map(ctx.who).join(), ctx.busy()].join('|');
@@ -394,7 +393,7 @@ export function createSalle(ctx) {
     goal: setGoal,
     other: () => { own = own || ''; paint(); focusOn('#slOwn'); },
     mine: () => setGoal($('slOwn').value),
-    aim: () => { const { b } = place(); asking = true; own = b && !GOALS.includes(b) ? b : null; paint(); focusOn('#slOwn, #tkDesk .df-chip'); },
+    aim: () => { const { b } = place(); asking = true; own = b && !GOALS.includes(b) ? b : null; paint(); focusOn(own !== null ? '#slOwn' : '#tkDesk .df-chip'); },
     hush: () => { open = !open; paint(); if (open) ctx.talk.toEnd(); },
     deed: f => answer({ f }),
     skip: () => answer({ skip: true }),

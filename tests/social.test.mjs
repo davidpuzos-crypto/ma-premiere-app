@@ -3,6 +3,7 @@
 //
 //   cd tests && npm install && npm run social
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
@@ -412,9 +413,87 @@ console.log('\nEn ligne');
   step('qui est en ligne : seulement les membres qui l\'ont choisi, et qui étaient là il y a moins de dix minutes');
 }
 
+const wait = async (what, fn) => { for (let i = 0; i < 100; i++) { if (fn()) return; await new Promise(ok => setTimeout(ok, 50)); } assert.fail('jamais : ' + what); };
+
+console.log('\nDans un salon, une ligne par personne');
+{
+  await later('erin');
+  const salon = await S.erin.publish({ text: callText(60), tag: 'seance', profile: profileOf('erin') });
+  const base = ['posts', salon.id];
+  const raw = who => admin(a => F.getDoc(F.doc(a, ...base, 'ici', who))).then(d => d.data() || null);
+  const seen = {};
+  const stops = ['dave', 'frank'].map(who => S[who].watchHere(base, { lines: l => { seen[who] = l; }, error: e => { seen[who] = e.code; } }));
+  await wait('une salle sans ligne', () => seen.dave && seen.frank);
+  assert.deepEqual([seen.dave, await S.carol.readHere(base)], [{}, {}]);
+
+  // Un signe de vie, un objectif, qui se change et se retire ; un signe seul ne l'efface pas
+  await S.carol.sayHere(base, NAMES.carol, { b: 'Une page' });
+  await wait('l\'objectif de Carol', () => seen.dave.carol);
+  assert.deepEqual({ ...seen.dave.carol, at: 0 }, { at: 0, b: 'Une page', mn: 0, p: 0 });
+  assert.ok(Math.abs(seen.dave.carol.at - Date.now()) < 5000, 'daté par le serveur');
+  await S.dave.sayHere(base, NAMES.dave);
+  await S.carol.sayHere(base, NAMES.carol);
+  await wait('Dave', () => seen.frank.dave);
+  assert.deepEqual([seen.frank.carol.b, seen.frank.dave.b, (await raw('dave')).b], ['Une page', '', undefined]);
+  await S.carol.sayHere(base, NAMES.carol, { b: 'Relire' });
+  await S.carol.sayHere(base, NAMES.carol, { b: '' });
+  assert.deepEqual(Object.keys(await raw('carol')).sort(), ['at', 'n'], 'retiré, le champ s\'en va');
+  step('un signe de vie et un objectif, vus en direct par les autres');
+
+  // La fin : ce que l'on en dit, avec l'objectif
+  await S.carol.sayHere(base, NAMES.carol, { b: 'Relire' });
+  await S.carol.sayHere(base, NAMES.carol, { mn: 55, p: 1.5 });
+  await wait('les pages de Carol', () => seen.dave.carol.p);
+  assert.deepEqual({ ...(await S.frank.readHere(base)).carol, at: 0 }, { at: 0, b: 'Relire', mn: 55, p: 1.5 });
+  step('à la fin, les minutes et les pages');
+
+  // Ce que les règles refusent
+  const no = async (what, p) => assert.equal(await code(p), 'permission-denied', what);
+  await no('141 signes', S.dave.sayHere(base, NAMES.dave, { b: 'a'.repeat(141) }));
+  await no('sous un autre nom', S.dave.sayHere(base, NAMES.carol));
+  await no('sans fiche, rien à écrire', S.zoe.sayHere(base, 'Zoé'));
+  await no('ni à lire', S.zoe.readHere(base));
+  await no('la ligne de quelqu\'un d\'autre', F.deleteDoc(F.doc(dbs.dave, ...base, 'ici', 'carol')));
+  await no('une publication ordinaire n\'est pas une salle', S.dave.sayHere(['posts', p1.id], NAMES.dave));
+  const shut = [];
+  stops.push(S.zoe.watchHere(base, { lines: () => shut.push('ouvert'), error: e => shut.push(e.code) }));
+  await wait('le refus', () => shut.length);
+  assert.deepEqual(shut, ['permission-denied']);
+  step('trop long, sous un autre nom, sans fiche, à la place d\'un autre : refusé');
+
+  // Partir : ma ligne s'en va ; la liste de mes réactions garde le salon, sans s'écrire deux fois
+  const shard = `users/dave/social/reacts-${new Date(salon.at).toISOString().slice(0, 7)}`;
+  await S.dave.react(salon.id, 'c');
+  const mine = async () => (await admin(a => F.getDoc(F.doc(a, shard)))).data().ids.filter(x => x === salon.id).length;
+  assert.equal(await mine(), 1);
+  await S.dave.react(salon.id, 'm', { noted: true });
+  assert.deepEqual([await mine(), (await S.zoe.getPost(salon.id)).went], [1, ['dave']]);
+  await S.carol.leaveHere(base);
+  await wait('Carol partie', () => !seen.dave.carol);
+  await S.erin.leaveHere(base);                                        // rien à effacer : sans erreur
+  assert.deepEqual(Object.keys(await S.frank.readHere(base)), ['dave']);
+  step('en partant, on efface sa ligne, et seulement la sienne');
+
+  // Une salle qui ne serait pas une publication : celle d'un écrit de groupe, que seul le groupe voit. Le même code, un autre chemin
+  const key = 'cle-de-carol', team = ['groups', 'g-essai', 'salles', 's1'];
+  await admin(async a => {
+    await F.setDoc(F.doc(a, 'groups/g-essai'), { v: 1, k: { p1: createHash('sha256').update(key).digest('hex') }, m: { p1: { n: 'Camille' } } });
+    await F.setDoc(F.doc(a, 'users/carol/groups/g-essai'), { p: 'p1', s: key });
+  });
+  await S.carol.sayHere(team, 'Camille', { b: 'Relire' });
+  assert.deepEqual({ ...(await S.carol.readHere(team)).carol, at: 0 }, { at: 0, b: 'Relire', mn: 0, p: 0 });
+  await no('qui n\'est pas du groupe', S.dave.readHere(team));
+  await S.carol.leaveHere(team);
+  await admin(a => Promise.all(['groups/g-essai', 'users/carol/groups/g-essai'].map(p => F.deleteDoc(F.doc(a, p)))));
+  step('les mêmes lignes, dans une salle de groupe : seul le chemin change');
+
+  stops.forEach(f => f());
+  // La ligne de Dave reste : elle s'en va avec tout le reste, plus bas
+  S.dave.room = salon;
+}
+
 console.log('\nSe voir travailler');
 {
-  const wait = async (what, fn) => { for (let i = 0; i < 100; i++) { if (fn()) return; await new Promise(ok => setTimeout(ok, 50)); } assert.fail('jamais : ' + what); };
   const put = (who, hours, over = {}) => {
     const ms = Date.now() - hours * 3600000, id = postIdAt(ms);
     const d = { v: 1, uid: who, name: NAMES[who], kind: KINDS[who], tag: '', t: 'Bonjour à la promo.', at: F.Timestamp.fromMillis(ms), r: {}, nc: 0, ...over };
@@ -520,6 +599,8 @@ await later('erin');
 await S.erin.reply(p2.id, 'Sous la publication de Dave.', profileOf('erin'));
 const out = await S.dave.purge();
 assert.deepEqual(out, { failed: 0 });
+assert.deepEqual(await S.carol.readHere(['posts', S.dave.room.id]), {}, 'sa ligne dans un salon aussi');
+await S.erin.removePost(S.dave.room.id);
 assert.deepEqual((await S.zoe.feed()).posts.map(p => p.id), [p3.id, p1.id], 'ses publications sont parties, avec leurs réponses');
 assert.equal((await admin(a => F.getDocs(F.collection(a, `posts/${p2.id}/comments`)))).size, 0);
 assert.deepEqual((await S.zoe.replies(p1.id)).map(r => r.name), ['Page Blanche', 'Sic'], 'sa réponse est retirée');

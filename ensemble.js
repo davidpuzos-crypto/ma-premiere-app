@@ -54,7 +54,7 @@ const hhmm = d => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinute
  *   redraw()               le fil, la couverture et la ligne du tableau de bord sont à redessiner
  *   talk                   la fenêtre de discussion : { open(id), id(), post(), toEnd(), quiet()  le mot d'une discussion vide a changé }
  *   clock                  le chrono (app.js) : { room(), busy(), enter(salon), exit(), text(), canNotify(), askNotify(), notify(texte, nom, go),
- *                          told()  la fin d'un salon se lit-elle déjà là où l'on est (l'éditeur, le tableau de bord) ? pages(jour) : celles d'un jour ;
+ *                          told()  la fin d'un salon se lit-elle déjà sous les yeux (l'éditeur, la ligne du tableau de bord) ? pages(jour) : celles d'un jour ;
  *                          habits()  { time, goal } : l'heure où l'on écrit d'habitude, et la durée de son défi du jour (0 : pas de défi) ;
  *                          log({ day, had })  noter les pages d'une séance, si elles ne se comptent pas toutes seules : { label, go(ensuite) }, ou null }
  *   get(clé), set(clé, valeur)
