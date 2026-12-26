@@ -1864,8 +1864,11 @@ const writtenIn = chapters => tenth(chapters.reduce((s, ch) =>
     ? s + (ch.writtenPages || 0)
     : s + ch.subsections.reduce((a, ss) => a + (ss.writtenPages || 0), 0), 0));
 const writtenPages = () => writtenIn(state.chapters);
-/* Dans un écrit de groupe, une partie dite écrite a les pages qu'elle a : écrites et à écrire font toujours le total (groupes.js, leaves). */
+/* Dans un écrit de groupe, une partie finie a les pages qu'elle a, qu'on la dise écrite ou qu'elle les ait toutes : écrites et à écrire font toujours
+   le total (groupes.js, leaves). */
 const totalIn = chapters => (state.group ? Groupe.sums(chapters).total : Plan.totalOf(chapters));
+/** L'objectif d'une partie, tel que son groupe le compte. */
+const aimIn = (ch, x) => (state.group ? (Groupe.leaves([ch]).find(l => l.id === x.id) || {}).target || 0 : x.targetPages || 0);
 /** Les pages à prévoir pour que l'écran montre ce total : ce qu'on prévoyait dans une partie écrite n'y compte plus. Au plus près : elle a parfois une décimale. */
 const toPlan = (total, chapters) => Plan.totalOf(chapters) - Math.round(totalIn(chapters) - total);
 /** Le plus petit total possible (plan.js, leastTotal), compté comme à l'écran. */
@@ -1882,7 +1885,7 @@ function ssProgress(ss) {
 function chapterStats(ch) {
   if (state.group) {
     const list = Groupe.leaves([ch]);
-    const { total: tP, written: wP } = Groupe.sums([ch]);
+    const { total: tP, written: wP } = ch.subsections.length ? Groupe.sums([ch]) : { total: list[0].target, written: list[0].written };
     return { tP, wP, prog: list.length && list.every(l => l.done) ? 100 : percent(wP, tP) };
   }
   if (ch.subsections.length === 0) {
@@ -3617,7 +3620,7 @@ function buildSsHTML(ss, chId) {
   <div class="toc-main">
     <div class="toc-line">
       ${titleField(ss.title, `updateSsTitle('${chId}','${ss.id}',this.value)`, 'Titre de la sous-partie')}
-      ${pagesCtlHTML(ss.id, chId, ss.id, ss.writtenPages, ss.targetPages)}
+      ${pagesCtlHTML(ss.id, chId, ss.id, ss.writtenPages, aimIn(findCh(chId), ss))}
       <span class="prog-pct${isDone ? ' done' : ''}" id="pct-${ss.id}">${prog}\u00A0%</span>
     </div>
     <div class="meter"><div class="meter-fill${isDone ? ' done' : ''}" id="bar-${ss.id}" style="width:${prog}%"></div></div>
@@ -4639,6 +4642,12 @@ function _refreshChCard(ch) {
   if (fill) { fill.style.width = prog + '%'; fill.classList.toggle('done', isDone); }
   const txt = card.querySelector('.ch-pages-txt');
   if (txt) txt.innerHTML = chPagesHTML(ch, wP, tP);
+  // Une page de plus dans une partie finie : son objectif la suit
+  if (state.group) for (const x of ch.subsections.length ? ch.subsections : [ch]) {
+    const own = document.getElementById('win-' + x.id);
+    const aim = own && own.parentElement.querySelector('.target-input');
+    if (aim && document.activeElement !== aim) { aim.value = aimIn(ch, x); fitNum(aim); }
+  }
   const pct = card.querySelector('.ch-pct');
   if (pct) { pct.textContent = prog + '\u00A0%'; pct.classList.toggle('done', isDone); }
   const slot = document.getElementById('bd-' + ch.id);
@@ -9688,7 +9697,7 @@ function loadWriter() {
       renameSub: writerRenameSub, titlesMet: writerTitlesMet, orderMet: writerOrderMet,
       planOpen: () => planEdit.isOpen(),
       // Ce qui attend part tout de suite ; dans un groupe, la réponse dit quand c'est arrivé
-      settled() { if (here()) saveNow(); return team ? withTimeout(FS.waitForPendingWrites(db), 6000).catch(() => {}) : null; },
+      settled() { if (here()) saveNow(); return team ? withTimeout(FS.waitForPendingWrites(db), 6000).then(() => true, () => false) : null; },
       // Le plan d'ici est-il celui du compte, ou du groupe ? Ce qui attend une seconde pour partir part d'abord
       fresh() { if (_saveTimer) saveNow(); return team ? partage.sure(team) : freshAccount(); },
       online: () => navigator.onLine !== false,

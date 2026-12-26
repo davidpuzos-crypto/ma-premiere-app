@@ -619,18 +619,20 @@ export function leaves(chapters) {
     const x = ss || ch;
     const written = tenth(x.writtenPages);
     const said = isWritten(x, ch);
-    const target = said ? written : x.targetPages || 0;
-    const done = said || (target > 0 && written >= target);
-    return { id: x.id, ch, ss, title: x.title, target, written, left: done ? 0 : Math.max(0, tenth(target - written)), done, review: x.review || ch.review || '',
+    const plan = x.targetPages || 0;
+    const done = said || (plan > 0 && written >= plan);
+    const target = done ? written : plan;
+    return { id: x.id, ch, ss, title: x.title, said, plan, target, written, left: done ? 0 : Math.max(0, tenth(target - written)), done, review: x.review || ch.review || '',
       who: (x.who && x.who.length ? x.who : ch.who) || [], due: x.due || ch.due || '' };
   };
   return chapters.flatMap(ch => (ch.subsections.length ? ch.subsections.map(ss => row(ch, ss)) : [row(ch, null)]));
 }
 
-/** Les pages prévues et écrites d'un plan de groupe : une partie dite écrite a les pages qu'elle a. écrites + à écrire = total. */
+/** Les pages prévues et écrites d'un plan de groupe. Une partie finie compte pour les pages qu'elle a : plus longue que prévu, elle ne cache pas
+ *  ce qui manque ailleurs. écrites + à écrire = total. */
 export function sums(chapters) {
   const list = leaves(chapters);
-  return { total: tenth(list.reduce((s, l) => s + l.target, 0)), written: tenth(list.reduce((s, l) => s + l.written, 0)) };
+  return { total: tenth(list.reduce((s, l) => s + Math.max(l.target, l.written), 0)), written: tenth(list.reduce((s, l) => s + l.written, 0)) };
 }
 
 /* ------------------------------------------------------------
@@ -1258,7 +1260,7 @@ const MAX_ROWS = 120;
 /** Les lignes du plan, telles qu'on les montre à qui n'est pas dans le groupe : [{ i, t, u, n, w, d, k, r }] (u : une sous-partie ; n : pages prévues ; k : écrite ; r : relue). */
 const rowsOf = (chapters, name) => chapters.flatMap(ch => [ch, ...ch.subsections].map(x => {
   const l = x === ch && ch.subsections.length ? null : leaves([ch]).find(y => y.id === x.id);
-  return { i: x.id, t: x.title.slice(0, 200), ...(x === ch ? {} : { u: 1 }), ...(l ? { n: l.target, w: l.who.slice(0, MAX_MEMBERS).map(name), d: l.due, ...(l.done ? { k: 1 } : {}), ...(l.review === 'ok' ? { r: 1 } : {}) } : {}) };
+  return { i: x.id, t: x.title.slice(0, 200), ...(x === ch ? {} : { u: 1 }), ...(l ? { n: l.said ? l.written : l.plan, w: l.who.slice(0, MAX_MEMBERS).map(name), d: l.due, ...(l.done ? { k: 1 } : {}), ...(l.review === 'ok' ? { r: 1 } : {}) } : {}) };
 })).slice(0, MAX_ROWS);
 const taskRows = (t, name) => tasksOf(t).map(x => ({ i: x.id, n: x.n, w: x.who.map(name), d: x.d, ...(x.ok ? { k: 1 } : {}) }));
 
