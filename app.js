@@ -300,6 +300,7 @@ function defaultState() {
     docFiles: {},            // { cléFichier: { name, at, inclWords, wpp, scope, level, mtime, size, pv, src, pages, k, gdoc, sig, fp } }
     docIgnore: [],           // parties du document que l'utilisateur a choisi d'ignorer
     link: '',                // à plusieurs : le document commun, quand le Journal ne sait pas le lire
+    help: '',                // à plusieurs : depuis quel jour le groupe demande un point à son enseignant·e
     syncLog: [],             // dernières synchros : [{ t, s, k, n, d, a, p, w, c: [{ n: partie, d: pages }], x, r, u, b, f, ww, rw, cw }] (voir logSync)
     // Éditeur (onglet « Écrire ») : store = où sont gardés les textes ('' pas encore choisi, 'account', 'device'), dev = l'appareil
     // qui les garde en mode 'device', on = le suivi vient de l'éditeur (null : pas encore décidé), typo = typographie française à la
@@ -464,6 +465,7 @@ function normalizeState(d) {
   s.dailyGoal = Number(d.dailyGoal) > 0 ? Math.min(50, Number(d.dailyGoal)) : null;
   s.introLast = d.introLast !== false;
   s.link = s.group ? Groupe.pageLink(d.link) : '';
+  s.help = s.group && isDayKey(d.help) ? d.help : '';
   if (typeof d.sessionTime === 'string' && /^\d{2}:\d{2}$/.test(d.sessionTime)) s.sessionTime = d.sessionTime;
   if (Number.isFinite(d.sessionMinutes)) s.sessionMinutes = clamp(Math.round(d.sessionMinutes), SESSION_MIN, SESSION_MAX);
   if (isObj(d.activity)) {

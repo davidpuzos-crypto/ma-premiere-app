@@ -1,10 +1,14 @@
 // L'écran d'un groupe (groupes.js) : la carte du jour, le bout des lignes du plan, la fiche d'une partie, le rythme, les nouvelles,
 // l'invitation, la copie qu'on garde en partant. Chaque phrase se lit ici comme elle s'affiche. Aucune donnée réelle, ni base, ni page.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as G from '../groupes.js';
 import * as Plan from '../plan.js';
-import { addDays, diffDays, partsOn, partNow, notePart, fitParts, looseOn } from '../core.js';
+import * as Core from '../core.js';
+import * as Chrono from '../chrono.js';
+import { isGroupId } from '../partage.js';
 import { WORK_TYPES, wordsFor, teamWords } from '../work.js';
+const { addDays, diffDays, partsOn, partNow, notePart, fitParts, looseOn } = Core;
 
 const T = '2026-12-28';                      // un lundi
 const clone = x => JSON.parse(JSON.stringify(x));
@@ -611,6 +615,32 @@ const TWELVE = ['Léa', 'Hugo', 'Inès', 'Sami', 'Noé', 'Zoé', 'Ana', 'Tom', '
   assert.deepEqual(day(5, { a: 3, b: 1 }), { a: 3, b: 1, _: 1 }, 'corrigé à la hausse, le reste est sans partie');
   assert.deepEqual([day(2, { a: 3, b: -1 }), day(-1, { a: 1, b: -2 })], [{ a: 3, b: -1 }, { a: 1, b: -2 }], 'un document relu a pris à l\'une ce qu\'il donne à l\'autre : le compte est juste, rien ne bouge');
   assert.deepEqual(day(1, { a: 3, b: -1 }), { a: 2, b: -1 }, 'corrigé d\'une page, il en rend une, pas deux');
+}
+
+// ── L'application relit un écrit de groupe avant de le montrer (normalizeState, app.js) : ce qu'elle oublierait s'effacerait pour tout le monde au
+//    premier enregistrement. Elle ne se charge pas hors d'une page : on prend ici le texte de cette fonction et de ses voisines ──
+{
+  const text = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  const cut = (from, to) => text.slice(text.indexOf(from), text.indexOf(to));
+  const env = { ...Core, ...Chrono, Groupe: G, isGroupId, WORK_TYPES, tenth, uid: () => 'neuf', timeAdd: () => [], REVIEW_LABELS: { sent: '', ok: '' }, SYNC_PARTS: 6, SYNC_KEEP: 20 };
+  const read = new Function(...Object.keys(env), `${cut('function defaultState()', 'let state ')}${cut('const isObj =', 'function serializeState(')}return normalizeState;`)(...Object.values(env));
+  const doc = `g_${'d'.repeat(44)}`, file = { name: 'Notre texte', at: T, inclWords: 5000, wpp: 350, scope: '', level: 1, mtime: 5, size: 6, pv: 2, src: 'density', pages: 12, k: 1.1, cal: 0.9, gdoc: 'd'.repeat(44), url: null, sig: 's1', fp: 'f1', bare: 1, seen: 1, t: 7, by: 'hugo' };
+  const full = G.cleanShared({
+    documentTitle: 'Dossier', workType: 'rapport', deadline: '2027-01-31', deadlineMonth: true, marginDays: 21, marginSet: true, dueFrom: T, startDate: T, trackedSince: T, introLast: false, help: T, link: 'https://exemple.fr/doc',
+    meet: { on: true, days: [1, 3], time: '18:00', len: 45, zone: 'Europe/Paris' }, m: { lea: { n: 'Léa', at: '1' }, hugo: { n: 'Hugo', at: '2' } },
+    p: {
+      a: { title: 'Contexte', o: 1, targetPages: 4, writtenPages: 1.5, who: { lea: true, hugo: true }, due: '2027-01-10', review: 'sent', reviewDate: T, reviewBy: 'hugo', docKey: 'contexte', docFile: doc, docWords: 500, docPages: 1.2 },
+      b: { title: 'Terrain', o: 2, moved: true }, b1: { title: 'Un', up: 'b', o: 1, targetPages: 3, writtenPages: 2, autoT: true, was: 'Premier', who: { lea: true }, review: 'ok', reviewDate: T, reviewBy: 'lea' }, b2: { title: 'Deux', up: 'b', o: 2, targetPages: 3 },
+      c: { title: 'Bilan', o: 3, targetPages: 2, auto: true }, z: { title: 'Ancienne', o: 4, targetPages: 2, gone: { by: 'lea', d: T }, into: 'a' },
+    },
+    t: { t1: { n: 'Dépôt', o: 1, who: { lea: true }, d: '2027-01-30' }, t2: { n: 'Bibliographie', o: 2, ok: T } }, days: { [T]: { a: 1.5 } }, docFiles: { [doc]: file }, docIgnore: ['Annexe'],
+    w: { on: true, asked: true, layout: { font: 'serif', size: 12 }, cite: { style: 'apa' }, cover: { on: true, line: 'M2' }, own: { b: true }, off: { b1: 1.5 }, moves: [{ id: 'b1', from: 'a' }] },
+  });
+  const seen = { chapters: [], writer: {}, ...G.fromShared(clone(full), { chapters: [], writer: {}, group: { id: 'gabcdefghij012345678' } }, 'lea') };
+  const held = x => G.toShared(x, 'lea', full, T), none = G.cleanShared({});
+  assert.deepEqual([held(seen), held(seen).w].map((x, i) => Object.keys(x).filter(k => G.same(x[k], [none, none.w][i][k]))), [[], []], 'tous les champs communs sont remplis : un nouveau se met ici aussi');
+  assert.deepEqual(G.changes(held(seen), held(read(clone(seen)))), []);
+  assert.deepEqual([read({ ...clone(seen), group: null }).help, read({ ...clone(seen), help: 'demain' }).help], ['', ''], 'seul, on ne demande rien à personne');
 }
 
 // ── Des histoires au hasard : quoi qu'on ait fait avant, l'écran a toujours quelque chose de juste et de lisible à dire ──
