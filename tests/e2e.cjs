@@ -9191,6 +9191,17 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     for (let i = 0; i < 3; i++) await rdDo(page, 'prev');
     assert.deepEqual([(await rdSays(page))[1], await page.isDisabled('#wrRd [data-rd="prev"]')], ['1 sur 3', true]);
 
+    // Le texte arrive d'un autre appareil pendant que l'on relit : on garde sa place
+    await rdDo(page, 'next');
+    await page.evaluate(([u, body]) => {
+      const mine = window.__fbStore.get(`users/${u}/texts/c1`);
+      window.__fbStore.remoteSet(`users/${u}/texts/c1`, { ...mine, body, c: body.length, at: Date.now(), rev: mine.rev + 1, dev: 'autreappareil' }, false);
+    }, [uid, JSON.stringify(rdDoc(cP('La maison est vendue en 1771.')))]);
+    await toastSeen(page, /Texte mis à jour depuis un autre appareil\./);
+    await until(async () => (await rdMarks(page))[1].length === 1, 'le filet revient');
+    assert.deepEqual([(await rdSays(page))[1], (await rdMarks(page))[1]], ['2 sur 3', ['Il est essenti']]);
+    await rdDo(page, 'prev');
+
     // On récrit le passage sans fermer la barre : la remarque s'en va d'elle-même
     await page.click('#wrEditor .wr-rd-p', { clickCount: 3 });
     await page.keyboard.type('Chaque mardi, le marché nourrit la ville. Le sel vient de Brouage.');
@@ -9236,7 +9247,18 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.equal(await page.isVisible('#wrRd'), false);
     await rdOpen(page, 'style');
     assert.equal((await rdSays(page))[0], 'Rien à signaler dans ce texte.');
+    // La barre est restée ouverte et l'on écrit : la formule qui vient d'arriver se montre, retirée on revient à la fin
     await page.click('#viewWrite .wr-text p >> nth=0');
+    await page.keyboard.press('End');
+    await page.keyboard.type(' En résumé, tout concorde.');
+    await rdSaid(page, 0, 'Formule de fin');
+    assert.deepEqual([(await rdSays(page))[1], (await rdMarks(page))[0]], ['1 sur 1', ['En résumé']]);
+    await rdDo(page, 'keep');
+    assert.equal((await rdSays(page))[0], 'Tout est relu.');
+    await page.click('#viewWrite .wr-text p >> nth=1');
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Ce fonds est fascinant.');
+    await rdSaid(page, 0, 'Mot qui vante');
     await page.keyboard.press('Control+f');
     assert.deepEqual([await page.isVisible('#wrRd'), await page.isVisible('#wrFind')], [false, true]);
     await rdOpen(page);

@@ -315,13 +315,17 @@ export function createReader(env) {
     if (at === 'loans') { list = LOOK.here(); paint(); return; }
     if (at !== 'list') return;
     if (view.composing) { later(AGAIN); return; }                         // un accent, un mot du clavier : rien ne bouge avant la fin
-    const { from, to } = KEY.getState(view.state);
+    const { from, to } = KEY.getState(view.state);                        // from < 0 : le texte vient d'être remplacé
+    const { head } = view.state.selection;
+    const ended = !gone && i >= list.length;                              // « Tout est relu. » : on y reste, sauf si une remarque naît sous le curseur
+    const stay = ended && had ? Infinity : i;
     list = LOOK[of]();
     had = had || list.length > 0;
-    const same = from < to ? list.findIndex(r => start(r.from) < to && start(r.to) > from) : -1;
+    const around = (a, b) => list.findIndex(r => start(r.from) < b && start(r.to) > a);
+    const same = ended ? around(head - 1, head + 1) : from < to ? around(from, to) : -1;
     const next = list.findIndex(r => start(r.from) >= from);
-    gone = same < 0;
-    i = same >= 0 ? same : next < 0 ? list.length : next;
+    gone = same < 0 && !ended && from >= 0;
+    i = same >= 0 ? same : Math.min(list.length, !gone ? stay : next < 0 ? Infinity : next);
     paint();
     draw();
   }
@@ -419,7 +423,7 @@ export function createReader(env) {
   /** Un geste qui change le texte : pas quand il est verrouillé. */
   function edit(run) {
     if (env.locked()) { toast('Ce texte ne peut pas être modifié ici pour l\'instant.', 'warn'); return; }
-    if (seen !== doc()) { again(); if (gone) return; }
+    if (seen !== doc()) { again(); if (gone || !list[i]) return; }
     run(list[i], env.view());
   }
   const DO = {
