@@ -1394,6 +1394,10 @@ console.log('pdfdoc.js : PDF OK');
   assert.equal(err('ceci n\'est pas un lien'), 'link-bad');
   assert.equal(err(''), 'link-bad');
   assert.equal(err('javascript:alert(1)'), 'link-bad');
+  // Un lien seul, à la place d'un titre : c'est le document. Un titre, une phrase, une date, un lien au milieu d'un texte n'en sont pas
+  assert.deepEqual([` https://docs.google.com/document/d/${ID}/edit?tab=t.0 `, `docs.google.com/document/d/${ID}`, 'http://exemple.fr/these.docx', 'https://annuel.framapad.org/p/notre-dossier'].map(K.loneLink),
+    [`https://docs.google.com/document/d/${ID}/edit?tab=t.0`, `https://docs.google.com/document/d/${ID}`, 'https://exemple.fr/these.docx', 'https://annuel.framapad.org/p/notre-dossier']);
+  for (const t of ['Méthode/terrain', '2.1/Terrain', '1.2.3', 'Et/ou', 'exemple.fr', 'Introduction', `Voici : https://docs.google.com/document/d/${ID}`, 'https://', 'javascript:alert(1)/x', '', null]) assert.equal(K.loneLink(t), '', String(t));
   // Nom du fichier donné par le serveur
   assert.equal(K.dispositionName('attachment; filename="these.docx"; filename*=UTF-8\'\'Ma%20th%C3%A8se.docx'), 'Ma thèse.docx');
   assert.equal(K.dispositionName('attachment; filename=these.pdf'), 'these.pdf');

@@ -15,6 +15,7 @@
 ============================================================ */
 import * as G from './groupes.js';
 import { diffDays, isDayKey, frDate } from './core.js';
+import { loneLink } from './links.js';
 import { sayOf } from './humour.js';
 
 /** Ce qu'on dit quand un geste qui a besoin du réseau n'a pas pu se faire. */
@@ -44,7 +45,8 @@ const sayTrouble = e => TROUBLE[e && e.why] || 'Cela n\'a pas marché. Réessaye
  *   type()                      ce que la personne a dit écrire, ou ''
  *   words(type)                 les mots de ce type d'écrit
  *   mine(id)                    le projet à soi qui est ouvert, s'il a un plan, ou celui-là : { id, s }, ou null
- *   readPlan(texte, type)       un plan collé, ligne par ligne : des chapitres, avec leurs pages
+ *   readPlan(texte, type)       un plan collé, ligne par ligne : des chapitres, avec leurs pages ; isText(texte) : c'est le document, pas son plan
+ *   linkHost(lien)              le site où il est : « Google Docs », « Overleaf »…
  *   get(clé), set(clé, texte)   ce que garde l'appareil
  *   stateOf(id)                 l'état d'un groupe, qu'il soit ouvert ou non
  *   current()                   l'identifiant du groupe ouvert, ou ''
@@ -283,6 +285,14 @@ export function createEquipe(ctx) {
       for (const r of draft.rows) if (subsOf(r.id).length) box.querySelector(`[data-id="${r.id}"] .eq-sum`).textContent = typo(`${fmt1(sumOf(r))} p.`);
       keep();
     };
+    const TOO_LONG = 'C\'est tout le texte. Collez seulement les titres, une ligne par partie, ou le lien de votre document.';
+    /** Le lien du document commun, collé parmi les titres : on le garde de côté. */
+    function tie(link) {
+      draft.link = loneLink(link);
+      keep();
+      draw();
+      $('eqLink').scrollIntoView({ block: 'nearest' });
+    }
     const focusRow = id => { const el = box.querySelector(`[data-id="${id}"] textarea`); if (el) { el.focus(); el.scrollIntoView({ block: 'nearest' }); } };
     function addRow(after) {
       if (draft.rows.length >= G.MAX_PARTS) return;
@@ -292,10 +302,13 @@ export function createEquipe(ctx) {
       draw();
       focusRow(r.id);
     }
-    /** Un plan collé : il remplace celui qu'on avait proposé, ou s'ajoute à la place de la ligne vide où l'on est. */
+    /** Un plan collé : il remplace celui qu'on avait proposé, ou s'ajoute à la place de la ligne vide où l'on est. Un lien n'est pas une partie : c'est le document commun, relié après. */
     function pour(text, i = -1) {
-      const rows = G.rowsFrom(ctx.readPlan(text, draft.type));
-      if (!rows.length) return false;
+      const lines = text.split(/\r?\n/);
+      const link = lines.map(loneLink).find(Boolean);
+      const rows = G.rowsFrom(ctx.readPlan(lines.filter(l => !loneLink(l)).join('\n'), draft.type));
+      if (link) { draft.link = link; keep(); }
+      if (!rows.length) return !!link;
       if (i < 0 || G.untouched(draft.rows) || !draft.rows.some(r => r.title.trim())) draft.rows = rows;
       else draft.rows.splice(draft.rows[i].title.trim() ? i + 1 : i, draft.rows[i].title.trim() ? 0 : 1, ...rows);
       draft.rows = draft.rows.slice(0, G.MAX_PARTS);
@@ -319,6 +332,7 @@ export function createEquipe(ctx) {
           <button type="button" class="pe-add" data-eq="add">${icon('plus')}Ajouter une partie</button>
           <p class="eq-count"><span><b id="eqTotal">${says()}</b><span class="eq-dim">, en Times 12, interligne 1,5</span></span>
             <button type="button" class="link-btn" data-eq="paste">Coller un plan déjà fait</button></p>
+          ${draft.link ? `<p class="eq-by" id="eqLink">Votre document (<b>${esc(ctx.linkHost(draft.link))}</b>) se reliera une fois le groupe créé. <button type="button" class="link-btn" data-eq="unlink">Retirer</button></p>` : ''}
           ${errLine}
           <div class="modal-actions"><button type="button" class="btn btn-neutral" data-eq="back">Retour</button><button type="submit" class="btn btn-primary">Continuer</button></div></form>`,
       }),
@@ -335,7 +349,9 @@ export function createEquipe(ctx) {
         const li = el.closest('.eq-row');
         if (!li) return;
         const r = draft.rows[at(li.dataset.id)];
-        if (el.tagName === 'TEXTAREA') r.title = el.value.replace(/\n/g, ' ');
+        const t = el.value.replace(/\n/g, ' ');
+        if (el.tagName === 'TEXTAREA' && t.length - r.title.length > 8 && loneLink(t)) { tie(t); return; }           // collé depuis le clavier du téléphone
+        if (el.tagName === 'TEXTAREA') r.title = t;
         else r.target = Math.max(0, Math.min(9999, Math.round(Number(el.value)) || 0));
         say();
       },
@@ -348,7 +364,10 @@ export function createEquipe(ctx) {
       paste(e) {
         const li = e.target.closest('.eq-row');
         const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
-        if (!li || e.target.tagName !== 'TEXTAREA' || text.trim().split(/\n/).filter(x => x.trim()).length < 2) return;
+        if (!li || e.target.tagName !== 'TEXTAREA') return;
+        if (loneLink(text)) { e.preventDefault(); tie(text); return; }
+        if (text.trim().split(/\n/).filter(x => x.trim()).length < 2) return;
+        if (ctx.isText(text)) { e.preventDefault(); err(TOO_LONG); return; }
         if (pour(text, at(li.dataset.id))) { e.preventDefault(); draw(); }
       },
       act(what, b) {
@@ -367,9 +386,14 @@ export function createEquipe(ctx) {
         } else if (what === 'add') addRow();
         else if (what === 'paste') { pasting = true; draw(); $('eqPlan').focus(); }
         else if (what === 'cancel') { pasting = false; draw(); }
+        else if (what === 'unlink') { draft.link = ''; keep(); draw(); }
         else if (what === 'back') step(1);
-        else if (what === 'go' && pasting) { if (pour($('eqPlan').value)) { pasting = false; draw(); } else err('Il faut au moins une ligne.', 'eqPlan'); }
-        else if (what === 'go') { if (stateOf().chapters.length) step(3); else err('Il faut au moins une partie, avec un titre.'); }
+        else if (what === 'go' && pasting) {
+          const text = $('eqPlan').value;
+          if (ctx.isText(text)) err(TOO_LONG, 'eqPlan'); else if (pour(text)) { pasting = false; draw(); } else err('Il faut au moins une ligne.', 'eqPlan');
+        } else if (what === 'go') {
+          const r = draft.rows.find(x => loneLink(x.title));
+          if (r) { const { title } = r; r.title = ''; tie(title); return; } if (stateOf().chapters.length) step(3); else err('Il faut au moins une partie, avec un titre.'); }
       },
     };
   }
@@ -453,7 +477,7 @@ export function createEquipe(ctx) {
   }
   /** Tout est décidé : le groupe existe, et s'ouvre. */
   async function found(b) {
-    const { me } = draft;
+    const { me, link } = draft;
     const st = stateOf();
     const own = draft.from ? ctx.mine(draft.from) : null;
     const done = await wait(b, async () => {
@@ -466,7 +490,7 @@ export function createEquipe(ctx) {
       if (kept) await ctx.give(x.id, me, kept);
       return x;
     });
-    if (done) show(invite(done.id, { ...st, group: { ...st.group, code: done.code } }));
+    if (done) show(invite(done.id, { ...st, group: { ...st.group, code: done.code } }, '', link));
   }
   /** Le groupe est dans la base : on l'attend sur cet appareil, puis on l'ouvre. S'il tarde, on n'interrompt plus rien : on propose de l'ouvrir. */
   async function enter(id) {
@@ -478,7 +502,7 @@ export function createEquipe(ctx) {
   /* ============================================================
      INVITER — un message qui se suffit, et un code pour qui n'a pas le lien
   ============================================================ */
-  function invite(id, fresh = null, code = '') {
+  function invite(id, fresh = null, code = '', link = '') {
     if (!fresh) upToDate(id);
     const s = () => { const x = ctx.stateOf(id) || fresh; return x && code ? { ...x, group: { ...x.group, code } } : x; };      // code : il vient de changer, la base ne l'a pas encore rendu
     const text = () => G.sayInvite(s(), ctx.today(), wordOf(s().workType), linkOf(s().group.code), s().group.code, !!fresh);
@@ -490,9 +514,11 @@ export function createEquipe(ctx) {
           title: fresh ? 'Votre groupe est prêt' : 'Envoyer le lien au groupe',
           html: `<p class="modal-sub">${fresh ? 'Il ne reste qu\'à lui envoyer ce message. ' : ''}Qui ouvre le lien voit le plan, les prénoms et les dates, sans créer de compte.</p>
             ${sendHTML(t, nameOf(s()))}
-            <p class="eq-code">Code du groupe : <b>${G.sayCode(s().group.code)}</b><span class="eq-dim">, à dicter ou à écrire au tableau</span></p>`,
+            <p class="eq-code">Code du groupe : <b>${G.sayCode(s().group.code)}</b><span class="eq-dim">, à dicter ou à écrire au tableau</span></p>
+            ${link ? `<p class="eq-by">Ensuite, le Journal lira votre document (${esc(ctx.linkHost(link))}).</p>` : ''}`,
         };
       },
+      closed() { if (link) setTimeout(() => { if (ctx.current() === id) ctx.linkDoc(link); }, 0); },           // le lien donné avec le plan
       async act(what) {
         if (what === 'copy') copy(text());
         else if (what === 'send' && await send(text())) close();

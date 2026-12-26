@@ -104,7 +104,7 @@ import { createEquipe } from './equipe.js';
 import { watchScreen, keepField } from './ecran.js';
 import { packChrono, cleanDaily, cleanChrono, daysOf, secondsOn, goalOf } from './chrono.js';
 import { parseDocumentFile, parsePasted, analyzePdf, parseProjectFiles } from './docx.js';
-import { parseLink, gdocKey, dispositionName, shortHash } from './links.js';
+import { parseLink, loneLink, gdocKey, dispositionName, shortHash } from './links.js';
 import { buildOutline, countWords } from './outline.js';
 import { comparePrints, joinPrints, likeness, partIds, pickPrints, printsId, printWords, restoredWords, tally } from './prints.js';
 import { carry, COMMON, leadOf, pairUp, partsOf, rebuild, recall, tellApart } from './parties.js';
@@ -3753,6 +3753,7 @@ function addChapterInline() {
   const input = document.getElementById('addChapterInput');
   const title = input.value.replace(/\s+/g, ' ').trim();
   if (!title) { input.focus(); return; }
+  if (loneLink(title)) { input.value = ''; takeDocument('', title); return; }
   const snap = snapshotState();
   const was = totals().total;
   const at = Plan.usualPlace(state.chapters, title);
@@ -3779,13 +3780,24 @@ function looksLikeDocument(text) {
   return total >= 300 && (total / Math.max(1, counts.length) > 12 || Math.max(...counts) > 60);
 }
 
+/** Ce qu'on a mis à la place d'un titre ou d'un plan est le document lui-même, ou son lien. */
+const isDocument = text => looksLikeDocument(text) || !!loneLink(text);
+/** On le lit comme tel : ses titres, ses pages. Un lien s'ouvre dans la fenêtre du document, qui dit ce qui manque pour le lire. */
+function takeDocument(html, text) {
+  const link = loneLink(text);
+  if (!link) { importPasted(html, text); return; }
+  if (!requireReady()) return;
+  openDocxModal();
+  document.getElementById('gdocUrl').value = link;
+  linkDocument(link);
+}
+
 /** Collage dans le champ « ajouter un chapitre » (plusieurs lignes : tout un plan, qui s'ajoute au vôtre) ou dans la zone de saisie du plan (inText). */
 function handlePlanPaste(e, inText) {
   const text = e.clipboardData ? e.clipboardData.getData('text') : '';
-  if (text && looksLikeDocument(text)) {
-    // C'est le document lui-même qui a été collé : on le lit comme tel (titres, pages rédigées)
+  if (text && isDocument(text)) {
     e.preventDefault();
-    importPasted(e.clipboardData.getData('text/html'), text);
+    takeDocument(e.clipboardData.getData('text/html'), text);
     return;
   }
   if (inText) return; // dans la zone de saisie du plan, un collage ordinaire
@@ -3920,7 +3932,7 @@ function planTyped(e) {
 function createPlanFromText() {
   if (!requireReady()) return;
   const raw = document.getElementById('planText').value;
-  if (looksLikeDocument(raw)) { importPasted('', raw); return; }
+  if (isDocument(raw)) { takeDocument('', raw); return; }
   const plan = parsePlanText(raw);
   if (!plan.length) { toast(`Écrivez au moins ${state.group ? 'une partie (une ligne par partie)' : 'un chapitre (une ligne par chapitre)'}`, 'warn'); return; }
   // Sans total annoncé : la longueur courante de ce type d'écrit, sauf si le plan donne lui-même des nombres de pages
@@ -4071,8 +4083,8 @@ const planEdit = createPlanEdit({
   setReview: (id, v) => markReview(id, v),
   remind: id => remindSupervisor(id),
   readPlan: text => planToChapters(parsePlanText(text), 0),
-  isDocument: looksLikeDocument,
-  readDocument: importPasted,
+  isDocument,
+  readDocument: takeDocument,
   templates: () => openTemplateModal(),
   notice: () => planNotice(),
   closed(changed, { said, seen, snap }) {
@@ -4167,6 +4179,7 @@ function addSsInline(chId, input) {
   if (!ch) return;
   const title = input.value.trim();
   if (!title) { input.focus(); return; }
+  if (loneLink(title)) { input.value = ''; takeDocument('', title); return; }
   const snap = snapshotState();
   const was = totals().total, goal = chapterStats(ch).tP;
   const first = ch.subsections.length === 0;
@@ -4308,7 +4321,7 @@ function stepPages(leafId, delta) {
   if (!requireReady()) return;
   const leaf = leafById(leafId);
   const { d, took } = leaf ? applyDelta(leaf, delta, !inSetup()) : { d: 0, took: 0 };
-  if (d > 0 && !inSetup()) saidOther(leaf, d, pageBack(leafId, d, true, todayKey()));
+  if (d > 0 && !inSetup()) { const back = pageBack(leafId, d, true, todayKey()); if (!saidOther(leaf, d, back)) saidByHand(leaf, back); }
   if (d < 0 && !inSetup()) saidLess(leaf, -d, tenth(-d + took));
 }
 
@@ -4377,6 +4390,13 @@ function saidOther(leaf, d, back) {
   if (!other) return false;
   toast(other.text, 'success', { key: 'quick', action: other.take ? { label: 'Je la prends', fn: () => equipe.take(leaf.id) } : { label: 'Annuler', fn: back } });
   return true;
+}
+
+/** Le texte de cette partie s'écrit ici et se compte tout seul : une page ajoutée d'un « + » vient en plus, et le plan en dirait une de trop sans un mot. */
+function saidByHand(leaf, back) {
+  const n = fromText(leaf.id) ? state.writer.off[leaf.id] || 0 : 0;
+  if (n < 0.05) return;
+  toast(`« ${trunc(leafTitle(leaf), 28)} » : ${fmt1(n)} ${pageWord(n)} notée${n >= 2 ? 's' : ''} à la main, en plus de son texte.`, '', { key: 'quick', action: { label: 'Annuler', fn: back } });
 }
 
 /**
@@ -5403,7 +5423,7 @@ const equipe = createEquipe({
     const other = _others.find(o => o.id === id && !o.s.group);
     return other ? { id, s: other.s } : null;
   },
-  readPlan: (text, type) => planToChapters(parsePlanText(text), 0, [], type),
+  readPlan: (text, type) => planToChapters(parsePlanText(text), 0, [], type), isText: looksLikeDocument, linkHost,
   get: lsGet, set: lsSet,
   current: () => (state.group ? _proj : ''),
   stateOf: id => (id === _proj ? state : (_others.find(o => o.id === id) || {}).s || null),
@@ -5423,7 +5443,7 @@ const equipe = createEquipe({
   },
   edit: id => openPlanEdit(id),
   doc: () => mainDoc(),
-  linkDoc: () => openDocxModal(),
+  linkDoc: (link = '') => (link ? takeDocument('', link) : openDocxModal()),
   log: day => openLogModal('write', day, '1'),
   remind: ({ id, title, date, details }) => ({
     url: googleCalendarUrl({ title, date, details }),
@@ -5493,7 +5513,7 @@ function updateWordButton() {
   // Les pages viennent de l'éditeur : le plan mène aux textes, l'import d'un document reste à côté
   const writes = writerOn();
   if (b) {
-    b.textContent = writes ? 'Mes textes' : state.group ? (known ? 'Mettre à jour nos pages' : state.link ? 'Notre document' : 'Suivre notre document') : known ? 'Mettre à jour mes pages' : 'Suivre mon document';
+    b.textContent = writes ? (state.group ? 'Nos textes' : 'Mes textes') : state.group ? (known ? 'Mettre à jour nos pages' : state.link ? 'Notre document' : 'Suivre notre document') : known ? 'Mettre à jour mes pages' : 'Suivre mon document';
     b.previousElementSibling.querySelector('use').setAttribute('href', writes ? '#i-doc' : known ? '#i-sync' : '#i-upload');
   }
   if (c) {
@@ -8828,7 +8848,7 @@ async function exportData() {
   downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `sauvegarde-journal-de-bord-${todayKey()}.json`);
   // Ce fichier ne s'ouvre qu'ici : qui veut lire ses textes ailleurs a besoin d'un Word
   toast(texts ? `Sauvegarde exportée, avec ${texts} texte${texts > 1 ? 's' : ''} de l'éditeur. Elle ne se lit qu'ici, avec « Importer une sauvegarde ».` : 'Sauvegarde exportée. Elle ne se lit qu\'ici, avec « Importer une sauvegarde ».', 'success',
-    texts ? { duration: 12000, action: { label: 'Mes textes en Word', fn: exportTexts } } : { duration: 8000 });
+    texts ? { duration: 12000, action: { label: `${state.group ? 'Nos' : 'Mes'} textes en Word`, fn: exportTexts } } : { duration: 8000 });
 }
 
 /** Une sauvegarde reprise dans un projet alors qu'un autre porte déjà ses identifiants (on l'a copiée) : les siens
