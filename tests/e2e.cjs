@@ -17195,13 +17195,22 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await toastSeen(page, /^\+0,9\spage notée/);
     assert.deepEqual(await facts(), [[6.9, 12, 0], 0.9, 2]);
 
-    // 2. Une ligne du plan, avec l'unité puis sans : le nombre s'y enregistre en le tapant, il se retire avant de demander
+    // 2. Une ligne du plan, avec l'unité puis sans. Elle s'enregistre pendant la frappe, sauf ce nombre-là : il attend la réponse, même si la page se ferme avant
     await type('c1', '3200 mots');
     assert.deepEqual([await page.isVisible('#whenModal'), await facts()], [false, [[7.4, 12, 0], 1.4, 2]]);
-    await type('c3', '400');
+    await page.tap('#win-c3');
+    await page.keyboard.type('400');
+    assert.deepEqual(await facts(), [[7.4, 12, 0], 1.4, 2]);
+    await page.keyboard.press('Enter');
     assert.deepEqual(await asked(), ['Quand avez-vous écrit ces 400 pages ?', ['Aujourd\'hui', 'Avant', 'Ce sont 400 motsenviron 0,9 page']]);
     await page.keyboard.press('Escape');
     assert.deepEqual([await facts(), await page.inputValue('#win-c3')], [[[7.4, 12, 0], 1.4, 2], '0']);
+    // Fermée sans répondre : on dit que rien n'est compté, et de quoi le compter quand même
+    await toastSeen(page, /^Rien n'a été compté\./);
+    await page.tap('.toast .toast-act >> text=Compter 400 pages');
+    assert.deepEqual(await facts(), [[7.4, 12, 400], 401.4, 2]);
+    await page.tap('.toast .toast-act >> text=Annuler');
+    assert.deepEqual(await facts(), [[7.4, 12, 0], 1.4, 2]);
     await type('c3', '400');
     await asked();
     await answer(2);
@@ -17211,6 +17220,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await type('c2', '500');
     assert.equal((await asked())[1][2], 'Ce sont 500 mots de plusenviron 1,1 page');
     await answer(2);
+    assert.deepEqual(await facts(), [[7.4, 13.1, 0.9], 3.4, 2]);
+    // Écrits avec leur unité, ils s'y ajoutent aussi, sans question : le message le dit, et les retire
+    await type('c2', '400 mots');
+    await toastSeen(page, /^\+0,9\spage · /);
+    assert.deepEqual([await page.isVisible('#whenModal'), await facts()], [false, [[7.4, 14, 0.9], 4.3, 2]]);
+    await page.tap('.toast .toast-act >> text=Annuler');
     assert.deepEqual(await facts(), [[7.4, 13.1, 0.9], 3.4, 2]);
     // Ce sont bien des pages, écrites avant : la journée n'en compte aucune
     await type('c3', '60,9');

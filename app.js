@@ -4634,7 +4634,9 @@ function quickAdd(delta = 1) {
 /** Une page de plus dans cette partie : le message dit laquelle, et de quoi l'enlever. */
 function addPage(leaf, delta, count = !inSetup(), quick = false) {
   const { d } = applyDelta(leaf, delta, count, todayKey(), quick);
-  if (!d) return;
+  if (d) saidMore(leaf, d, count);
+}
+function saidMore(leaf, d, count) {
   const on = todayKey();
   const back = pageBack(leaf.id, d, count, on);
   if (count && saidOther(leaf, d, back)) return;
@@ -4667,9 +4669,10 @@ function saidByHand(leaf, back) {
 
 /**
  * Un nombre de pages tapé dans le plan. Il change à chaque frappe (« 1 », puis « 12 ») : la journée suit l'écart avec ce
- * que la partie comptait avant la saisie, jamais la somme des étapes.
+ * que la partie comptait avant la saisie, jamais la somme des étapes. C'est la longueur de la partie ; mais « 400 mots », sur
+ * une ligne qui en a déjà autant ou davantage, c'est ce qu'on vient d'écrire : ils s'y ajoutent (plus).
  */
-let _typing = null;   // { id, day, v: pages avant, held: ce que la journée peut rendre, gave: ce qu'elle a déjà pris }
+let _typing = null;   // { id, day, v: pages avant, held: ce que la journée peut rendre, gave: ce qu'elle a déjà pris, plus }
 function startTyping(leaf) {
   _typing = { id: leaf.id, day: todayKey(), v: leafPages(leaf), held: heldOn(todayKey(), leaf.id), gave: 0 };
 }
@@ -4677,11 +4680,15 @@ function typePages(leaf, rawVal) {
   const obj = leaf.ss || leaf.ch;
   const old = obj.writtenPages || 0;
   const floor = leafFloor(leaf);
-  if (pagesTyped(rawVal) < floor) floorToast(floor);
   if (!_typing || _typing.id !== leaf.id || _typing.day !== todayKey()) startTyping(leaf);
-  obj.writtenPages = Math.max(floor, pagesTyped(rawVal));
-  noteManualPages(leaf, obj.writtenPages - old);
   const t = _typing;
+  const x = readLength(rawVal) || { pages: 0 };
+  t.plus = !!x.unit && x.unit !== 'pages' && x.pages <= t.v;
+  const pages = manyOn(leaf, t.v, rawVal) ? t.v : t.plus ? tenth(t.v + x.pages) : x.pages;
+  if (pages < floor) floorToast(floor);
+  if (Math.max(floor, pages) === old) return;
+  obj.writtenPages = Math.max(floor, pages);
+  noteManualPages(leaf, obj.writtenPages - old);
   const net = tenth(obj.writtenPages - t.v);
   const count = !inSetup();
   if (count) {
@@ -4714,10 +4721,14 @@ function pagesDone(leafId) {
   _typing = null;
   const leaf = leafById(leafId);
   if (!leaf || !t || t.id !== leafId || t.day !== todayKey()) return;
+  const many = manyOn(leaf, t.v, document.getElementById('win-' + leafId).value);
+  if (many) { askMany(leaf, t.v, many); return; }
   const net = tenth(leafPages(leaf) - t.v);
-  if ((net > MANY && askMany(leaf, t.v, net)) || inSetup()) return;
+  const lot = !inSetup() && net >= Math.max(5, 3 * ((_lastForecast && _lastForecast.dailyGoal) || 1));
+  if (t.plus && net > 0 && !lot) { saidMore(leaf, net, !inSetup()); return; }
+  if (inSetup()) return;
   if (net > 0 && saidOther(leaf, net, pageBack(leafId, net, true, todayKey()))) return;
-  if (net >= Math.max(5, 3 * ((_lastForecast && _lastForecast.dailyGoal) || 1))) askMore(leafId, net);
+  if (lot) askMore(leafId, net);
   else if (net < 0) {
     const rest = tenth(-net + t.gave);
     if (rest >= 2 && ownPart(leafId)) askLess(leafId, rest);
@@ -4725,10 +4736,10 @@ function pagesDone(leafId) {
   }
 }
 
-/** Une question, ses réponses en boutons : [{ label, sub, fn }]. fn renvoie ce qu'il faut dire ensuite. Fermée sans répondre, rien ne change. */
+/** Une question, ses réponses en boutons : [{ label, sub, fn }]. fn renvoie ce qu'il faut dire ensuite. Fermée sans répondre, rien ne change ; shut, s'il y a de quoi le dire. */
 let _answers = [];
-function askPages(title, answers) {
-  _answers = answers;
+function askPages(title, answers, shut = null) {
+  _answers = Object.assign(answers, { shut });
   setText('whenTitle', typo(title));
   setHTML('whenActs', answers.map((a, i) => `<button type="button" class="btn btn-neutral btn-block" onclick="pagesAnswer(${i})"><span>${esc(typo(a.label))}${a.sub ? `<small>${esc(typo(a.sub))}</small>` : ''}</span></button>`).join(''));
   openModal('whenModal');
@@ -4758,23 +4769,22 @@ function askWords(raw, then, usual = 0) {
   ]);
   return !!n;
 }
-/**
- * La même question sur une ligne du plan, avec celle du jour. La ligne s'enregistre pendant la frappe : elle reprend d'abord ce qu'elle avait (was), et
- * c'est la réponse qui compte. Le jour où l'on crée son plan, on y note des chapitres déjà écrits : on ne s'étonne que bien au-delà de ce qui est prévu.
- */
-function askMany(leaf, was, net) {
+/** Un tel nombre sur une ligne du plan, qui avait was pages. Le jour où l'on crée son plan, on y note des chapitres déjà écrits : on ne s'étonne que bien au-delà de ce qui est prévu. */
+function manyOn(leaf, was, raw) {
+  const n = manyTyped(raw, MANY + was);
+  return inSetup() && n <= 2 * ((leaf.ss || leaf.ch).targetPages || 0) ? 0 : n;
+}
+/** La même question sur une ligne du plan, avec celle du jour. Une ligne s'enregistre pendant la frappe ; celle-ci garde ce qu'elle avait (was) jusqu'à la réponse. */
+function askMany(leaf, was, n) {
   const set = inSetup();
-  const n = manyTyped(document.getElementById('win-' + leaf.id).value);
-  if (!n || (set && n <= 2 * ((leaf.ss || leaf.ch).targetPages || 0))) return false;
-  applyDelta(leaf, -net, !set);
+  const net = tenth(n - was);
   const add = (p, count) => () => { const l = leafById(leaf.id); if (l) addPage(l, p, count); };
   const words = pagesTyped(`${n} mots`);
-  const more = words < was;                 // la partie en a déjà davantage : ces mots s'y ajoutent
+  const more = words <= was;                // la partie en a déjà autant, ou davantage : ces mots s'y ajoutent
   askPages(set ? `${fmt1(n)}\u00A0pages, ou ${fmt1(n)}\u00A0mots ?` : `Quand avez-vous écrit ces ${fmt1(net)}\u00A0pages ?`, [
     ...(set ? [{ label: `${fmt1(n)} pages`, fn: () => add(net, false) }] : [{ label: 'Aujourd\'hui', fn: () => add(net, true) }, { label: 'Avant', fn: () => add(net, false) }]),
     { label: `Ce sont ${fmt1(n)} mots${more ? ' de plus' : ''}`, sub: asWords(n), fn: () => add(more ? words : tenth(words - was), !set) },
-  ]);
-  return true;
+  ], () => toast('Rien n\'a été compté.', '', { key: 'quick', action: { label: `Compter ${fmt1(net)} pages`, fn: add(net, !set) } }));
 }
 
 function askMore(leafId, n) {
@@ -5572,7 +5582,7 @@ const agenda = createAgenda({
   deposits: givesDoc,
   ui: { esc, fmt1, typo, icon, toast, openModal, workBits, sectionLabel, download: downloadBlob },
 });
-document.getElementById('whenModal').addEventListener('modal-close', () => { _answers = []; });     // fermée sans répondre : rien ne change
+document.getElementById('whenModal').addEventListener('modal-close', () => { const { shut } = _answers; _answers = []; if (shut) shut(); });     // fermée sans répondre : rien ne change
 agenda.bindExport(document.getElementById('calendarModal'));
 
 /* ============================================================
