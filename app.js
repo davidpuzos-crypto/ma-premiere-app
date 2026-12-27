@@ -3688,7 +3688,7 @@ const chPagesHTML = (ch, w, t) => `<button type="button" class="ch-written" titl
 const titleField = (title, save, label) => `<span class="title-box" data-v="${esc(title)}" onclick="event.stopPropagation()"><textarea class="editable" rows="1" maxlength="300" autocomplete="off" enterkeyhint="done"
           oninput="this.parentNode.dataset.v=this.value" onblur="${save}"
           onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}" title="Cliquez pour modifier" aria-label="${label}">${esc(title)}</textarea></span>`;
-/** La poignée se glisse ; un simple toucher ouvre la partie dans « Modifier mon plan », où « Monter » et « Descendre » font la même chose. */
+/** La poignée se glisse à la souris ; un simple clic ouvre la partie dans « Modifier mon plan », où « Monter » et « Descendre » font la même chose. */
 const gripHTML = (cls, id) => `<span class="${cls}" onclick="event.stopPropagation(); openPlanEdit('${id}')" title="Glisser pour déplacer" aria-hidden="true">${icon('grip')}</span>`;
 
 function buildChapterHTML(ch) {
@@ -9362,7 +9362,7 @@ function applyTemplate(idx) {
 let _chaptersSortable = null;
 
 function initSortable() {
-  if (!window.Sortable) return;
+  if (!window.Sortable || matchMedia('(hover: none), (pointer: coarse)').matches) return;        // au doigt, on fait défiler : l'ordre se change dans « Modifier »
   const container = document.getElementById('chaptersContainer');
   if (!container || container.querySelector('.empty-state')) return;
 

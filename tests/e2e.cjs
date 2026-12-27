@@ -17733,8 +17733,9 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual([d.chapters[1].review, d.chapters[1].reviewDate], ['sent', TODAY]);
     await done();
     assert.match(await page.textContent('#bd-c2'), /chez la direction/);
-    // 7. La poignée se touche sans ouvrir le clavier : elle mène à la partie
-    await page.tap('#ch-c3 .ch-drag-handle');
+    // 7. Au tableau de bord, « ⋯ » mène à la partie sans ouvrir le clavier ; au doigt, il n'y a pas de poignée
+    assert.equal(await page.isVisible('#ch-c3 .ch-drag-handle'), false);
+    await page.tap('#ch-c3 > .chapter-header > .btn-more');
     await page.waitForSelector('#planModal [data-id="c3"] > .pe-box > .pe-row.on');
     assert.equal(await page.evaluate(() => /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)), false);
     assert.deepEqual(page._errors, []);
@@ -18011,7 +18012,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await o.ctx.close();
   });
 
-  await test('Modifier mon plan au téléphone : glisser une partie du doigt, dans la fenêtre ou au tableau de bord, puis annuler', async () => {
+  await test('Modifier mon plan : glisser une partie du doigt dans la fenêtre, puis annuler ; au tableau de bord, le pouce fait défiler et seule la souris déplace', async () => {
     const { ctx, page, last, open, pe, done } = await peOpen('u_pe_doigt');
     const start = peShape(await last());
     const finger = await ctx.newCDPSession(page);
@@ -18045,24 +18046,42 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await pe('undo');
     assert.deepEqual(peShape(await last()), start);
     await done();
-    // Au tableau de bord, par la même poignée : le message permet de revenir en arrière
-    const back = async what => {
-      await toastSeen(page, new RegExp(`«\\s${what}\\s» déplacé`));
-      await page.tap('.toast .toast-act');
-      await toastSeen(page, /Votre plan est revenu comme avant/);
-      assert.deepEqual(peShape(await last()), start);
-    };
-    await page.evaluate(() => document.getElementById('ch-c4').scrollIntoView({ block: 'center' }));
-    await drag('#ch-c5 .ch-drag-handle', '#ch-c4 .chapter-header', 0.2);
-    assert.equal(order(await last()), 'c1 c2 c3 c5 c4');
-    await back('Conclusion');
-    await page.evaluate(() => document.getElementById('ss-s1').scrollIntoView({ block: 'center' }));
-    await drag('#ss-s2 .ss-drag-handle', '#ss-s1', 0.2);
-    d = await last();
-    assert.deepEqual(d.chapters[1].subsections.map(s => s.id), ['s2', 's1']);
-    await back('Les entretiens');
+    // Au tableau de bord, le pouce qui part de la gauche d'une ligne fait défiler la page : le plan ne bouge pas
+    for (const [row, left] of [['#ch-c4 .chapter-header', 12], ['#ch-c4 .chapter-header', -6], ['#ss-s2', 12]]) {
+      await page.evaluate(x => { document.activeElement.blur(); document.querySelector(x).scrollIntoView({ block: 'center' }); }, row);
+      const from = await page.evaluate(() => scrollY);
+      const r = await page.locator(row).boundingBox();
+      await touch('touchStart', r.x + left, r.y + r.height / 2);
+      for (let i = 1; i <= 12; i++) { await touch('touchMove', r.x + left, r.y + r.height / 2 - i * 14); await page.waitForTimeout(16); }
+      await touch('touchEnd');
+      await page.waitForFunction(y => scrollY > y + 100, from);
+      assert.deepEqual(peShape(await last()), start, `${row}, à ${left} pixels du bord`);
+    }
     assert.deepEqual(page._errors, []);
     await ctx.close();
+
+    // À la souris, la poignée se montre au survol et déplace ; le message permet de revenir en arrière
+    const o = await newPage(browser, { user: { uid: 'u_pe_souris', email: 'plan@example.com' }, store: { 'users/u_pe_souris/thesis/main': peDoc() } });
+    await o.page.goto(BASE);
+    await o.page.waitForSelector('.chapter-card');
+    const kept = async () => { await flush(o.page); return docOf(o.page, 'u_pe_souris'); };
+    for (const [row, handle, to, what, moved] of [['#ch-c5 .chapter-header', '#ch-c5 .ch-drag-handle', '#ch-c4 .chapter-header', 'Conclusion', 'c1 c2 s1 s2 c3 c5 c4'], ['#ss-s2', '#ss-s2 .ss-drag-handle', '#ss-s1', 'Les entretiens', 'c1 c2 s2 s1 c3 c4 c5']]) {
+      await o.page.evaluate(x => document.querySelector(x).scrollIntoView({ block: 'center' }), to);
+      await o.page.hover(row);
+      const [h, t] = [await o.page.locator(handle).boundingBox(), await o.page.locator(to).boundingBox()];
+      await o.page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+      await o.page.mouse.down();
+      await o.page.mouse.move(h.x + h.width / 2, t.y + t.height * 0.2, { steps: 12 });
+      await o.page.waitForTimeout(250);
+      await o.page.mouse.up();
+      assert.equal((await kept()).chapters.flatMap(c => [c.id, ...c.subsections.map(x => x.id)]).join(' '), moved);
+      await toastSeen(o.page, new RegExp(`«\\s${what}\\s» déplacé`));
+      await o.page.click('.toast .toast-act');
+      await toastSeen(o.page, /Votre plan est revenu comme avant/);
+      assert.deepEqual(peShape(await kept()), start);
+    }
+    assert.deepEqual(o.page._errors, []);
+    await o.ctx.close();
   });
 
   for (const [width, height, kb] of [[390, 844, 335], [320, 693, 290]]) await test(`Modifier mon plan (${width} × ${height}) : rien de coupé, tout se touche, chaque champ reste au-dessus du clavier`, async () => {
