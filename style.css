@@ -1007,6 +1007,8 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .live-ask { display: flex; align-items: flex-start; gap: 10px; margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--line-2); font-size: var(--f-sm); line-height: 1.4; }
 .live-ask span { flex: 1; min-width: 0; }
 .live-ask .lk-btn { flex: none; font-weight: 600; }
+.live-ask.two { flex-wrap: wrap; gap: 8px 22px; }                    /* deux réponses : elles ont leur ligne */
+.live-ask.two span { flex: 1 1 100%; }
 @keyframes live-pulse { 0% { box-shadow: 0 0 0 0 rgba(35,107,69,.5); } 70%, 100% { box-shadow: 0 0 0 7px rgba(35,107,69,0); } }
 
 .week { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }

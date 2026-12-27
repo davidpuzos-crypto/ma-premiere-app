@@ -6827,6 +6827,64 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
   });
 
   /* ---------- éditeur : le suivi dans tous ses cas ---------- */
+  await test('Pages du cahier recopiées dans le texte, au téléphone : une question, et elles ne comptent qu\'une fois', async () => {
+    const uid = 'u_twin', plan = ED_PLAN();
+    plan.writer = { store: 'device', dev: '', on: true, asked: true, typo: true, layout: {}, own: {} };
+    const { ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: 'cahier@example.com' }, store: { [`users/${uid}/thesis/main`]: plan } });
+    await page.goto(BASE);
+    await page.waitForSelector('#tdPrimary');
+    const num = async sel => Number((await plain(page, sel)).replace(',', '.'));
+    const write = async n => {
+      await page.evaluate(() => window.openText('c1'));
+      await page.waitForSelector('#viewWrite .wr-text');
+      await until(async () => await plain(page, '#wrChapT') === 'Introduction', 'le texte est ouvert');
+      await page.tap('#viewWrite .wr-text');
+      await page.keyboard.press('Control+End');
+      await page.keyboard.insertText(SENT.repeat(n));
+      await edSave(page);
+      await page.evaluate(() => window.setView('these'));
+    };
+    const saved = async () => { await flush(page); return docOf(page, uid); };
+    // Un début tapé ici, puis une page notée à la main : écrite dans un cahier, elle vient en plus
+    await write(6);
+    const before = await num('#sWritten');
+    await page.tap('#ch-c1 .pg-btn.plus');
+    await toastSeen(page, /Introduction\s»\s: 1\spage\snotée à la main, en plus de son texte/);
+    assert.equal(await page.isVisible('#tdTwice'), false, 'rien à demander encore');
+    // Le lendemain ou tout de suite, elle la tape : le texte a grandi d'autant
+    await write(18);
+    await page.waitForSelector('#tdTwice:not(.hidden)');
+    assert.equal(await plain(page, '#tdTwiceTxt'), 'Vous aviez noté 1 page à la main dans « Introduction ». Est-ce le texte que vous venez d\'y mettre ?');
+    await still(page, 'cahier-recopie.png');
+    const both = await num('#sWritten'), day = await num('#tdVal b');
+    assert.ok(both - before >= 1.7, `les deux comptent pour l'instant (${before}, ${both})`);
+    const fits = await page.$$eval('#tdTwice .lk-btn', els => els.map(e => { const b = e.getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth; }));
+    assert.deepEqual(fits, [true, true]);
+    // « Oui » : une page de moins partout, et la journée ne garde que ce qui est dans le texte
+    await page.tap('#tdTwice >> text=Oui, ne compter qu\'une fois');
+    await toastSeen(page, /Introduction\s»\s: \d,\d\spages?, comptées? une seule fois/);
+    assert.equal(await page.isVisible('#tdTwice'), false);
+    assert.deepEqual([await num('#sWritten'), await num('#tdVal b')], [Math.round(both * 10 - 10) / 10, Math.round(day * 10 - 10) / 10]);
+    let d = await saved();
+    assert.deepEqual([d.writer.off.c1, d.writer.twin.c1], [0, 0]);
+    assert.ok(Math.abs(d.chapters[0].writtenPages - d.activity[TODAY]) < 0.06, `le chapitre et la journée disent la même chose (${d.chapters[0].writtenPages}, ${d.activity[TODAY]})`);
+    // « Annuler » rend les deux, et la question avec
+    await page.tap('.toast >> text=Annuler');
+    await page.waitForSelector('#tdTwice:not(.hidden)');
+    assert.deepEqual([await num('#sWritten'), await num('#tdVal b')], [both, day]);
+    // « Non » : tout reste, et on n'en parle plus, même plus tard
+    await page.tap('#tdTwice >> text=Non');
+    await page.waitForSelector('#tdTwice', { state: 'hidden' });
+    d = await saved();
+    assert.deepEqual([await num('#sWritten'), d.writer.off.c1, d.writer.twin.c1], [both, 1, 0]);
+    await page.reload();
+    await page.waitForSelector('#tdPrimary');
+    assert.equal(await page.isVisible('#tdTwice'), false);
+    assert.equal(await num('#sWritten'), both);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Éditeur : chapitre qui a déjà des pages (ajouter, remplacer, ne pas compter), sous-parties, pages notées à la main', async () => {
     const uid = 'u_ed4';
     const key = `users/${uid}/thesis/main`;

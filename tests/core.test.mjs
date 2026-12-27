@@ -4347,6 +4347,24 @@ console.log('methodes.js : méthodes d\'écriture OK');
     C.wrotePart(w, MO, 'b', -9);
     assert.equal(w.wrote[MO].b, 0);
   }
+  // Des pages notées à la main puis recopiées dans le texte : les jours en rendent autant, et le premier garde les siennes
+  {
+    const w = { ...fresh(), wrote: {}, syncLog: [] };
+    add(w, MO, 'b', 0.9); add(w, TU, 'a', 1);                  // lundi, dans le cahier ; mardi, une autre partie
+    w.activity[WE] = 0.8;
+    C.wrotePart(w, WE, 'b', 0.8);                              // mercredi, les mêmes pages tapées dans l'éditeur
+    C.giveBack(w, 'b', 0.9, WE);
+    assert.deepEqual([w.activity, C.partsOn(w, MO), C.partsOn(w, TU), w.wrote[WE]], [{ [MO]: 0.8, [TU]: 1, [WE]: 0 }, [{ s: 'b', p: 0.8 }], [{ s: 'a', p: 1 }], { b: 0 }]);
+    // Notées et tapées le même jour : la note s'en va, ce que le texte a compté reste. Un jour ne rend jamais plus qu'il n'a
+    const o = { ...fresh(), wrote: {}, syncLog: [] };
+    add(o, MO, 'b', 1);
+    o.activity[MO] = 1.7;
+    C.wrotePart(o, MO, 'b', 0.7);
+    C.giveBack(o, 'b', 1, MO);
+    assert.deepEqual([o.activity[MO], C.partsOn(o, MO), o.wrote[MO].b], [0.7, [], 0.7]);
+    C.giveBack(o, 'b', 5, TU);
+    assert.deepEqual([o.activity, o.wrote[MO].b], [{ [MO]: 0 }, 0]);
+  }
   // On ne retire pas plus que ce qui a été noté pour cette partie, et une saisie vidée s'en va
   assert.equal(C.notePart(s, MO, 'b', -2.5), -1);
   assert.deepEqual(s.journal[MO].map(e => [e.s, e.p]), [['a', 3]]);

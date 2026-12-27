@@ -498,6 +498,23 @@ export function wrotePart(state, k, id, d) {
 }
 
 /**
+ * Les mêmes pages comptées deux fois dans une partie (notées à la main, puis recopiées dans son texte) : les jours en rendent autant, du
+ * plus récent au plus ancien, chacun dans la limite de ce qu'il a pour elle. Le premier jour où elles ont été écrites garde les siennes.
+ */
+export function giveBack(state, id, pages, from) {
+  let left = hundredth(pages);
+  for (const k of Object.keys(state.activity).filter(k => k <= from).sort().reverse()) {
+    if (left <= 0.004) break;
+    const has = ((partsOn(state, k).find(x => x.s === id) || {}).p || 0) + (((state.wrote[k] || {})[id]) || 0);
+    const take = hundredth(Math.min(left, has, Math.max(0, writtenOn(state, k))));
+    if (!(take > 0)) continue;
+    state.activity[k] = hundredth((Number(state.activity[k]) || 0) - take);
+    wrotePart(state, k, id, Math.min(0, -take - notePart(state, k, id, -take)));
+    left = hundredth(left - take);
+  }
+}
+
+/**
  * Où sont allées les pages d'un jour : [{ s, n, p }], la partie la plus servie d'abord, au dixième. s : une partie notée à la main ou
  * écrite dans l'éditeur ; n : le nom de celle qu'un document a fait grandir (l'historique des synchros le dit) ; ni l'un ni l'autre :
  * on ne sait pas. Leur somme est le total du jour, tel qu'il s'affiche. Quand les comptes ne tombent pas juste (un jour corrigé

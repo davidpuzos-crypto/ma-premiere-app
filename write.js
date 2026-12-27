@@ -1043,7 +1043,7 @@ export function createWriter(host) {
     if (!undecided(ch.id) || !counting() || (had >= 0.05 && !typedHere(rec, rec.base && rec.tr !== rec.at ? rec.base.d : host.today()))) return '';
     let news = '';
     if (!tracking()) { startCounting(); if (!conf().asked) news = 'here'; }
-    if (had >= 0.05) { host.keepPages(ch.id, true); news = 'add'; }
+    if (had >= 0.05) { host.keepPages(ch.id, true, true); news = 'add'; }
     conf().own[ch.id] = true;
     host.saveConf();
     return news;

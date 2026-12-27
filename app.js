@@ -85,7 +85,7 @@ import {
   parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, jokerOn, jokersInWeek, entryKind, kindTag, isPauseKind,
   isActiveDay, writtenOn, writingSeconds, ACTIVE_SECONDS, dayExpected, plusDays, rescue, elsewhereOn, reworkedOn, cutOn, workedOn, sayDate, sessionOn, nextSession, cleanSessions, cleanDates, cleanDays, cleanSent, worksOn, SESSION_MIN, SESSION_MAX,
 } from './core.js';
-import { readSince, settle, partNow, partsOn, noteOn, looseOn, whereOn, wrotePart, notesByHand, notePart, fitParts, notedDays, movePages, moveSync, markFound, matchNotes, creditedLater, writtenWeek } from './core.js';
+import { readSince, settle, partNow, partsOn, noteOn, looseOn, whereOn, wrotePart, giveBack, notesByHand, notePart, fitParts, notedDays, movePages, moveSync, markFound, matchNotes, creditedLater, writtenWeek } from './core.js';
 import { createAgenda, fmtDuration, fmtHour, placeOf, placeExtras, sayPart, sayWhen, setWritingDays, WEEK, WD_NAMES } from './agenda.js';
 import { createDefis } from './defis.js';
 import { createDue, dayPace, paceShift } from './rendu.js';
@@ -313,10 +313,11 @@ function defaultState() {
     // qui les garde en mode 'device', on = le suivi vient de l'éditeur (null : pas encore décidé), typo = typographie française à la
     // frappe, layout = mise en page (voir paper.js), own = chapitres comptés d'après leur texte ({ id: true | false })
     // off = pages écrites ailleurs avant l'éditeur, qui s'ajoutent au texte ({ id de chapitre ou de sous-partie : pages })
+    // twin = celles qu'on vient d'y noter, et que le texte va peut-être recevoir à son tour ({ id: [pages du texte, pages notées, jour] })
     // cite = les citations ; word : les réglages de Zotero du dernier fichier Word importé ({ style, locale, noteType, bibl }), rendus à l'export
     // moves = parties dont le passage n'a pas encore rejoint, dans les textes, la place que le plan lui donne (voir plan.js)
     // cover = la page de titre et le sommaire à l'export : on (null : pas encore choisi), line = la ligne libre sous le nom
-    writer: { store: '', dev: '', on: null, asked: false, typo: true, layout: {}, own: {}, off: {}, moves: [], cite: {}, cover: { on: null, line: '' } },
+    writer: { store: '', dev: '', on: null, asked: false, typo: true, layout: {}, own: {}, off: {}, twin: {}, moves: [], cite: {}, cover: { on: null, line: '' } },
   };
 }
 
@@ -623,6 +624,9 @@ function normalizeState(d) {
     if (isObj(w.off)) {
       const leaves = new Set(s.chapters.flatMap(c => [c.id, ...c.subsections.map(x => x.id)]));
       for (const [k, v] of Object.entries(w.off)) if (leaves.has(k) && Number(v) > 0) s.writer.off[k] = Math.min(9999, Math.round(Number(v) * 10) / 10);
+    }
+    if (isObj(w.twin)) {
+      for (const [k, t] of Object.entries(w.twin)) if (s.writer.off[k] && Array.isArray(t) && t[0] >= 0 && t[1] > 0 && isDayKey(t[2])) s.writer.twin[k] = [tenth(t[0]), tenth(t[1]), t[2]];
     }
     if (isObj(w.cite)) {
       // Un réglage simple ajouté par une version suivante (le style, par exemple) est gardé tel quel : cet appareil, pas encore à jour, l'effacerait du compte
@@ -4177,7 +4181,7 @@ function planMoved({ moves = [], pass = [] }) {
   if (!usesWriter()) return;
   const { writer } = state;
   writer.moves = Plan.follow(writer.moves, moves, pass);
-  for (const [a, b] of pass) if (writer.off[a]) { writer.off[b] = writer.off[a]; writer.off[a] = 0; }
+  for (const [a, b] of pass) for (const kept of [writer.off, writer.twin]) if (kept[a]) { kept[b] = kept[a]; kept[a] = 0; }
 }
 /** Les pages de cette partie sont-elles comptées d'après son texte, dans l'éditeur ? */
 const fromText = id => Plan.counted(state.chapters, state.writer, id);
@@ -4450,9 +4454,51 @@ function _findSs(chId, ssId) {
  */
 function noteManualPages(leaf, delta) {
   if (!delta || !fromText(leaf.id)) return;
-  const off = state.writer.off;
-  const v = tenth((off[leaf.id] || 0) + delta);
-  off[leaf.id] = Math.max(0, v);       // zéro plutôt qu'effacer : l'enregistrement en fusion garderait l'ancienne valeur dans le compte
+  const { id } = leaf;
+  const { off, twin } = state.writer;
+  const v = tenth((off[id] || 0) + delta);
+  off[id] = Math.max(0, v);       // zéro plutôt qu'effacer : l'enregistrement en fusion garderait l'ancienne valeur dans le compte
+  if (state.group) return;
+  const [text, n] = twin[id] && isFresh(twin[id]) && !caughtUp(leaf, twin[id]) ? twin[id] : [leafFloor(leaf), 0];
+  twin[id] = tenth(n + delta) > 0 ? [text, tenth(n + delta), todayKey()] : 0;
+}
+/* Pages notées à la main puis recopiées : on y pense pendant deux semaines, et quand le texte a grandi d'à peu près autant. */
+const isFresh = t => diffDays(t[2], todayKey()) <= 14;
+const caughtUp = (leaf, t) => leafFloor(leaf) - t[0] >= t[1] * 0.7;
+/** Une partie dont le texte a grandi d'autant de pages qu'on venait d'en noter à la main : c'est peut-être le cahier qu'on y a recopié. { leaf, n } ou null. */
+function twiceNoted() {
+  if (state.group) return null;
+  for (const [id, t] of Object.entries(state.writer.twin)) {
+    const leaf = t && isFresh(t) && fromText(id) ? leafById(id) : null;
+    const n = leaf ? Math.min(t[1], state.writer.off[id] || 0) : 0;
+    if (n >= 0.2 && caughtUp(leaf, t)) return { leaf, n };
+  }
+  return null;
+}
+function renderTwice() {
+  const x = twiceNoted();
+  showIf('tdTwice', !!x);
+  if (x) setText('tdTwiceTxt', typo(`Vous aviez noté ${fmt1(x.n)} ${pageWord(x.n)} à la main dans « ${trunc(leafTitle(x.leaf), 40)} ». Est-ce le texte que vous venez d'y mettre ?`));
+}
+/** « Oui » : le texte compte, la note s'efface, et les jours rendent ce qu'ils avaient en double. « Non » : tout reste, on n'en parle plus. */
+function countOnce(yes) {
+  const x = twiceNoted();
+  if (!x) return;
+  const { leaf, n } = x;
+  const { off, twin } = state.writer;
+  const snap = snapshotState();
+  twin[leaf.id] = 0;
+  if (yes) {
+    const obj = leaf.ss || leaf.ch;
+    obj.writtenPages = tenth(obj.writtenPages - n);
+    off[leaf.id] = tenth(off[leaf.id] - n);
+    giveBack(state, leaf.id, n, todayKey());
+  }
+  saveNow();
+  render();
+  const p = leafPages(leaf);
+  if (yes) toast(`« ${trunc(leafTitle(leaf), 30)} » : ${fmt1(p)} ${pageWord(p)}, comptée${p >= 1.95 ? 's' : ''} une seule fois.`, 'success',
+    { undo: true, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Les deux comptent de nouveau') } });
 }
 /** Le plancher d'une partie comptée d'après son texte : on ne descend pas sous les pages du texte (pour en retirer, on coupe dans le texte). */
 function leafFloor(leaf) {
@@ -9054,6 +9100,7 @@ function foundAtOpening() {
   return out;
 }
 function renderFound() {
+  renderTwice();
   const list = foundAtOpening();
   const n = list.reduce((s, e) => s + e.a, 0);
   document.getElementById('tdFound').classList.toggle('hidden', !list.length);
@@ -9257,7 +9304,7 @@ function freshIds(p, more = false) {
   const out = { ...p, chapters: p.chapters.map(part) };
   if (isObj(p.writer)) {
     const moves = Array.isArray(p.writer.moves) ? p.writer.moves.map(m => (isObj(m) ? { ...m, id: renew(m.id), from: renew(m.from), ...(Array.isArray(m.but) ? { but: m.but.map(x => (isObj(x) ? { ...x, id: renew(x.id) } : x)) } : {}), ...(m.as ? { as: renew(m.as) } : {}), ...(m.to ? { to: renew(m.to) } : {}), ...(m.into ? { into: renew(m.into) } : {}) } : m)) : [];
-    out.writer = { ...p.writer, own: keys(p.writer.own), off: keys(p.writer.off), moves };
+    out.writer = { ...p.writer, own: keys(p.writer.own), off: keys(p.writer.off), twin: keys(p.writer.twin), moves };
   }
   if (isObj(p.journal)) out.journal = Object.fromEntries(Object.entries(p.journal).map(([d, l]) => [d, Array.isArray(l) ? l.map(e => (isObj(e) && e.s ? { ...e, s: renew(e.s) } : e)) : l]));
   if (isObj(p.docFiles)) out.docFiles = Object.fromEntries(Object.entries(p.docFiles).map(([k, f]) => [k, isObj(f) && f.scope ? { ...f, scope: renew(f.scope) } : f]));
@@ -10319,14 +10366,16 @@ function writerPages(chId, parts, total, moved = false) {
 /**
  * Au moment où l'éditeur prend un chapitre en compte. keep : ce qui était noté au plan (écrit ailleurs, avant) reste
  * acquis et le texte de l'éditeur s'y ajoute ; sinon plus rien n'est gardé, le texte est tout le chapitre.
+ * unasked : la personne ne l'a pas dit elle-même. Si le texte finit par faire autant, on lui demandera si c'est le même (twiceNoted).
  */
-function writerKeepPages(chId, keep) {
+function writerKeepPages(chId, keep, unasked = false) {
   const ch = findCh(chId);
   if (!ch) return;
-  const { off, moves } = state.writer;
+  const { off, twin, moves } = state.writer;
   const set = (id, pages) => {
     const v = Math.max(0, Math.round((Number(pages) || 0) * 10) / 10);
     off[id] = keep ? v : 0;            // zéro plutôt qu'effacer : l'enregistrement en fusion garderait l'ancienne valeur dans le compte
+    twin[id] = keep && unasked && v > 0 ? [0, v, todayKey()] : 0;
   };
   if (off[ch.id]) off[ch.id] = 0;
   for (const part of Plan.partsIn(state.chapters, moves, chId)) set(part.id, part.writtenPages);     // celles dont le passage est ici aujourd'hui
@@ -11161,7 +11210,7 @@ Object.assign(window, {
   openPlanEdit, remindSupervisor, copyReminder, mailReminder,
   addSsInline, updateSsTitle,
   // Pages
-  stepPages, stepChapter, pagesTap, pagesOk, pagesFocus, pagesBlur, pagesDone, numKey, aimFocus, aimBlur, aimDone, pagesAnswer, wasYesterday, keepObTotal, updateWritten, updateTarget, updateChWritten, updateChTarget,
+  stepPages, stepChapter, countOnce, pagesTap, pagesOk, pagesFocus, pagesBlur, pagesDone, numKey, aimFocus, aimBlur, aimDone, pagesAnswer, wasYesterday, keepObTotal, updateWritten, updateTarget, updateChWritten, updateChTarget,
   // Journal
   openLogModal, setLogDay, pickDate, toggleLogMode, setLogKind, useJoker, stepLog, logHint, saveLog,
   // Agenda, textes
