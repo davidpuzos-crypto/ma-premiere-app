@@ -50,7 +50,7 @@ const { warn } = console;
 {
   const r = dice(41);
   // Un document qui a un nom, un nombre ou une adresse tous les huit mots ; deux de ses passages sont recopiés
-  const SECRETS = ['Naël', 'Martineau', '1743', 'Saint-Aubin', 'camille.lemoine@exemple.fr', 'Oyonnax', '0612345678', 'www.exemple.org/ines', 'McKinley', '@pistou'];
+  const SECRETS = ['Naël', 'Martineau', '1743', 'Saint-Aubin', 'camille.lemoine@exemple.fr', 'Oyonnax', '0612345678', 'www.exemple.org/ines', 'McKinley', '@pistou', 'd\'Artagnan'];
   const SOURCE = invent(r, 700).split(' ').map((w, k) => (k % 8 === 5 ? `${w} ${SECRETS[(k >> 3) % SECRETS.length]}` : w)).join(' ');
   const taken = (from, n) => SOURCE.split(' ').slice(from, from + n).join(' ');
   const LOAN = taken(120, 150);
@@ -61,13 +61,14 @@ const { warn } = console;
     `${invent(r, 50)} Plus tard, martineau a relu ces lignes avec son frère Pistou, et Martineau les a gardées.`,
     taken(500, 90),
   ];
-  for (const docs of [{ hal: [{ id: 7, title: 'Un essai', by: 'A. Exemple', year: 2010, url: 'https://exemple.org/7', text: SOURCE }] }, { wiki: [{ title: 'Un article', text: `${LOAN} ${invent(r, 80)} ${TEXT[4]}` }] }]) {
+  const ESSAY = { title: 'Un essai', by: 'A. Exemple', year: 2010, url: 'https://exemple.org/7', text: SOURCE };
+  for (const docs of [{ hal: [{ id: 7, ...ESSAY }] }, { alex: [{ id: 'W7', ...ESSAY }] }, { wiki: [{ title: 'Un article', text: `${LOAN} ${invent(r, 80)} ${TEXT[4]}` }] }]) {
     const net = network(docs);
     const { said } = await run(blocks(...TEXT), net);
     assert.ok(said.length >= 2, `les deux emprunts sont retrouvés (${said.map(x => x.title)})`);
     const all = net.sent.flatMap(x => [...x.says.matchAll(/"([^"]+)"/g)].map(m => m[1])).filter(q => /\p{L}/u.test(q));
     assert.ok(all.length > 40, `${all.length} suites de mots`);
-    const HERE = /^(?:naël|martineau|camille|lemoine|saint|aubin|oyonnax|pistou|mckinley|exemple|ines|www|.*\d.*)$/;
+    const HERE = /^(?:.*artagnan|naël|martineau|camille|lemoine|saint|aubin|oyonnax|pistou|mckinley|exemple|ines|www|.*\d.*)$/;
     for (const q of all) assert.ok(!q.split(' ').some(w => HERE.test(w)), `parti vers un service : ${q}`);
     // Un paragraphe recopié mot pour mot se dit tel quel, noms compris : on ne les a pas demandés, mais tout s'y retrouve autour d'eux
     assert.match(said[0].why, /^Ces \d+ mots sont aussi dans/);
@@ -210,7 +211,19 @@ for (const pages of [10, 70]) {
   const mine = dice(79);
   const near = await run(blocks(invent(mine, 100), retouch(pickFrom(ONE, 300, 210), 0.12, mine), invent(mine, 100)), network({ alex }), P.nothingYet(), { services: ['OpenAlex'] });
   assert.equal(near.said.length, 1);
-  assert.match(near.said[0].why, /^\d+ de ces \d+ mots sont aussi dans « Un article d'ailleurs », B\. Exemple, 2018 \(OpenAlex\)\.$/);
+  assert.match(near.said[0].why, /^Au moins \d+ de ces \d+ mots sont aussi dans « Un article d'ailleurs », B\. Exemple, 2018 \(OpenAlex\)\.$/);
+  // Mot pour mot, apostrophes comprises : il le dit. Qu'une phrase ait changé entre deux extraits, et il ne dit plus « ces mots » : des guillemets seraient faux
+  const LINED = pickFrom(ONE, 430, 90).split(' ').map((w, k) => (k % 9 === 4 ? `l'atelier d'${w === 'Les' ? 'hiver' : 'été'}` : w)).join(' ');
+  const lined = [{ id: 'W33', title: 'Un article d\'ailleurs', by: 'B. Exemple', year: 2018, url: 'https://doi.org/10.1/33', text: `${invent(mine, 200)} ${LINED.replace(/'/g, '’')} ${invent(mine, 200)}` }];
+  const whole = await run(blocks(invent(mine, 100), LINED, invent(mine, 100)), network({ alex: lined }), P.nothingYet(), { services: ['OpenAlex'] });
+  assert.match(whole.said[0].why, /^Ces \d+ mots sont aussi dans/);
+  assert.equal(whole.said[0].does, 'quote');
+  const probes = read(blocks(LINED)).pieces[0].probes.filter(x => !x.el);
+  const at = read(blocks(LINED)).words[probes[1].k - 3];
+  const other = `${LINED.slice(0, at.a)}parapluies${LINED.slice(at.b)}`;
+  const some = await run(blocks(invent(mine, 100), other, invent(mine, 100)), network({ alex: lined }), P.nothingYet(), { services: ['OpenAlex'] });
+  assert.match(some.said[0].why, /^(?:Au moins )?\d+ de ces \d+ mots sont aussi dans/);
+  assert.equal(some.said[0].does, 'source');
   // Ce que HAL a déjà retrouvé ne lui est pas redemandé
   const both = network({ hal: [hal(11, 'Un article d\'ailleurs', 'B. Exemple', 2018, ONE)], alex: [alex[0]] });
   const all = await run(b, both);
@@ -249,6 +262,27 @@ for (const pages of [10, 70]) {
   const bits = book.pieces.flatMap(x => x.probes).filter(q => book.words[q.k].i === 1).flatMap((q, k) => Array.from({ length: 5 }, (_, j) => hal(400 + 10 * k + j, 'Des bribes', 'F. Exemple', 1980, `${invent(mine, 40)} ${q.text}. ${invent(mine, 40)}`)));
   assert.ok(bits.length >= 10);
   assert.deepEqual((await run(page, network({ hal: [...bits, ...thesis(1)] }), P.nothingYet(), { services: ['HAL'] })).said.map(r => r.url), ['https://theses.hal.science/tel-300']);
+}
+
+// ── Deux textes sur le même sujet : les mêmes expressions, et rien de copié ──
+{
+  const mine = dice(91);
+  const lines = n => invent(mine, n).replace(/Les |\./g, '').split(' ').slice(0, n).join(' ');
+  const [RARE, USUAL] = [[lines(14), lines(14)], [lines(10), lines(10), lines(10), lines(10)]];
+  const mix = [USUAL[0], RARE[0], USUAL[1], USUAL[2], RARE[1], USUAL[3]];
+  const page = blocks(invent(mine, 60), `On sait ${mix.join(', à Oyonnax en 1743 chez Martineau avec Naël Lemoine et ')}.`, invent(mine, 60));
+  const topic = hal(700, 'Le même sujet', 'H. Exemple', 2015, `${invent(mine, 60)} ${mix.join(' tandis que tout cela dure encore longtemps ici ')}. ${invent(mine, 60)}`);
+  const fives = s => { const w = s.split(' '); return w.slice(4).map((_, k) => w.slice(k, k + 5).join(' ')).join('. '); };
+  const crowd = (...common) => Array.from({ length: 25 }, (_, k) => hal(710 + k, `Document ${k}`, 'A. Exemple', 1990 + k, `${invent(mine, 40)} ${common.join('. ')}. ${invent(mine, 40)}`));
+  // Deux expressions que peu de documents ont, dans un passage plein de trous dont chaque suite de cinq mots est partout : rien
+  const quiet = await run(page, network({ hal: [topic, ...crowd(...USUAL, ...RARE.map(fives))] }), P.nothingYet(), { services: ['HAL'] });
+  assert.deepEqual(quiet.said.map(r => r.why), []);
+  // Deux morceaux rares ne suffisent pas à en faire un emprunt : la moitié des mots retrouvés au moins
+  const still = await run(page, network({ hal: [topic, ...crowd(...USUAL)] }), P.nothingYet(), { services: ['HAL'] });
+  assert.deepEqual(still.said.map(r => r.why), []);
+  // Les mêmes trous, mais presque toutes ces suites ne sont que là : c'est un emprunt retouché
+  const told = await run(page, network({ hal: [topic, ...crowd(USUAL[0])] }), P.nothingYet(), { services: ['HAL'] });
+  assert.deepEqual(told.said.map(r => r.url), ['https://theses.hal.science/tel-700']);
 }
 
 // ── Ce que tout le monde recopie : un engagement, un serment, une définition ──
