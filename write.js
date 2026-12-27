@@ -1392,7 +1392,7 @@ export function createWriter(host) {
     if (b.dataset.says === says) return;
     b.dataset.says = says;
     b.classList.toggle('done', safe);
-    b.innerHTML = safe ? `${icon('check', 'ic-sm')} ${says}` : says;
+    b.innerHTML = safe ? `${icon('check', 'ic-sm')} <span class="wr-save-t">${says}</span>` : says;
   }
   /**
    * « Enregistrer » : tout part tout de suite (appareil, compte, suivi) et le texte tel qu'il est entre dans les versions,
@@ -1492,7 +1492,7 @@ export function createWriter(host) {
     }
     const pagesTxt = m.empty ? '0 page' : `${fmt1(m.pages)} page${m.pages >= 1.95 ? 's' : ''}`;
     const h = locked === 'pen' && pens.holder(cur.id);                    // le bandeau défile avec le texte, pas cette ligne
-    $('wrChapN').innerHTML = h ? `${esc(crew.name(h.place))} écrit<span class="wr-chap-p"> · ${esc(pagesTxt)}</span>` : `${plural(m.words, 'mot')}<span class="wr-chap-p"> · ${esc(pagesTxt)}</span>`;      // en plein écran, sous le titre
+    $('wrChapN').innerHTML = `${h ? `${esc(crew.name(h.place))} écrit` : plural(m.words, 'mot')}<span class="wr-chap-p"> · ${m.empty ? '0' : fmt1(m.pages)}\u00A0p.</span>`;      // en plein écran, sous le titre : la place est comptée
     $('wrCount').innerHTML = `${wordsTxt(m.words)} · <strong>${pagesTxt}</strong><span class="wr-chars"> · ${fmtInt(m.chars)} signes${m.total > 1 ? ` · page ${cursorPage()} sur ${m.total}` : ''}</span>`;
   }
 
@@ -2557,10 +2557,12 @@ export function createWriter(host) {
     };
     // Même organisation que les autres pages : le contenu à gauche, le geste du moment à droite (en premier sur un téléphone)
     const tabs = host.projectTabs();
+    const full = recs.filter(filled);
+    const allWords = full.length > 1 ? ` ${plural(full.reduce((s, r) => s + r.w, 0), 'mot')} en tout.` : '';
     $('wrLib').innerHTML = `
       ${tabs ? `<div class="pj-tabs" role="group" aria-label="Mes projets">${tabs}</div>` : ''}
       <header class="page-head lib-h"><div><h1 class="page-title">${crew ? 'Nos' : 'Mes'} textes</h1>
-          <p class="page-lead">${crew ? 'Un texte pour chaque partie de notre plan. Tout le monde peut les lire ; une seule personne écrit dans un texte à la fois.' : last || syncing ? 'Un texte pour chaque partie de votre plan.' : !tracking() && host.linked() ? 'Vous écrivez dans votre document. Pour continuer ici, importez-le : chaque chapitre retrouvera sa place.' : 'Chaque partie de votre plan a son texte. Choisissez par laquelle commencer.'}</p></div>
+          <p class="page-lead">${crew ? 'Un texte pour chaque partie de notre plan. Tout le monde peut les lire ; une seule personne écrit dans un texte à la fois.' : last || syncing ? `Un texte pour chaque partie de votre plan.${allWords}` : !tracking() && host.linked() ? 'Vous écrivez dans votre document. Pour continuer ici, importez-le : chaque chapitre retrouvera sa place.' : 'Chaque partie de votre plan a son texte. Choisissez par laquelle commencer.'}</p></div>
         <div class="lib-a"><button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('import')">Importer</button>
           ${last ? '<button type="button" class="btn btn-neutral btn-sm" onclick="writeDo(\'export\', \'all\')">Exporter</button>' : ''}</div></header>
       <div class="board lib-board">
@@ -2899,6 +2901,12 @@ export function createWriter(host) {
   }
 
   /* ---------- demander un nom ---------- */
+  /** Le nom proposé pour un nouveau texte, à la suite de ceux du plan : « Chapitre 4 ». */
+  function nextName() {
+    const list = host.chapters();
+    const said = list.map(c => /^(Chapitre|Partie)\s+(\d+)/i.exec(c.title)).filter(Boolean);
+    return said.length ? `${said[said.length - 1][1]} ${Math.max(...said.map(m => Number(m[2]))) + 1}` : `${crew ? 'Partie' : 'Chapitre'} ${list.length + 1}`;
+  }
   /** Une petite fenêtre du site, avec une ligne à remplir. Renvoie ce qui est écrit, ou null si l'on referme sans répondre. */
   /** Une question, une ligne à remplir. pages : un nombre de pages prévues est demandé avec ; la réponse est alors { title, pages }. */
   function ask({ title, value = '', hint = '', ok = 'Enregistrer', pages = 0 }) {
@@ -3578,8 +3586,10 @@ export function createWriter(host) {
     },
     newText: async () => {
       bar.close();
-      const is = await ask({ title: 'Nouveau texte', hint: `Son titre, à changer quand vous voulez. Il s'ajoute à la fin de ${our} plan.`, ok: 'Commencer', pages: host.likelyPages() });
-      const id = is ? host.addChapter(is.title, '', false, false, is.pages) : null;
+      const name = nextName();
+      const is = await ask({ title: 'Nouveau texte', value: name, hint: `Son titre, à changer quand vous voulez. Il s'ajoute à la fin de ${our} plan.`, ok: 'Commencer', pages: host.likelyPages() });
+      if (is === null) return;
+      const id = host.addChapter(is ? is.title : name, '', false, false, is ? is.pages : 0);         // un titre effacé : celui qu'on proposait
       if (id) openChapter(id);
     },
     textMenu: async i => {

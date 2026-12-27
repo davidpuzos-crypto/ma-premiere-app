@@ -715,6 +715,12 @@ html.wr-full .wr-goal { display: block; position: absolute; z-index: 1; left: 0;
   .wr-rd-n { gap: 4px; font-size: var(--f-xs); }
 }
 @media (max-width: 340px) { html.wr-full .wr-chap-p { display: none; } }
+/* Grandes lettres : une fois le texte enregistré, la coche suffit, et le compte garde sa place */
+html.wr-full .wr-line { container-type: inline-size; }
+@container (max-width: 22.5em) {
+  html.wr-full .wr-save[data-says="Enregistré"] { min-width: 44px; }
+  .wr-save[data-says="Enregistré"] .wr-save-t { position: absolute; clip-path: inset(50%); }
+}
 
 /* ---------- impression du texte (Exporter, PDF ou impression) ---------- */
 #wrPrint { display: none; }

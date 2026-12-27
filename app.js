@@ -2309,10 +2309,11 @@ function renderPrognosis(fc) {
     kicker = 'Dernière page';
     sub = state.deadline || !(fc.total > 0) ? '' : 'donnez une date de rendu : vous saurez combien écrire par semaine';
   } else if (fc.total > 0) {
-    // Ni rythme, ni échéance : une hypothèse plutôt qu'un vide, à raison d'une page par jour d'écriture
+    // Ni rythme, ni échéance : une hypothèse plutôt qu'un vide, à son objectif du jour, sinon à raison d'une page par jour d'écriture
     hypo = true;
-    kicker = 'Fin, à une page par jour';
-    date = fmtDateShort(nthWritingDay(today, Math.max(1, Math.ceil(fc.remaining)), state.writingDays, state.pauses, plusDays(state)));
+    const aim = state.dailyGoal > 0 ? state.dailyGoal : 1;
+    kicker = `Fin, à ${aim === 1 ? 'une' : fmt1(aim)} ${pageWord(aim)} par jour${state.writingDays.length < 7 ? ' d\'écriture' : ''}`;
+    date = fmtDateShort(nthWritingDay(today, Math.max(1, Math.ceil(tenth(fc.remaining / aim))), state.writingDays, state.pauses, plusDays(state)));
     sub = `votre date à vous s'affichera ${fc.velocity > 0 ? 'après quelques bonnes semaines' : ownPaceWhen(p)}`;     // un rythme, mais plus de dix ans devant soi : ce n'est pas une date
   }
   setText('sEndKicker', kicker);
@@ -2419,7 +2420,9 @@ function renderVelocity(fc) {
     }
     if (!(fc.gainToday > 0) && fc.projectedEnd) {
       // La date avance dès que la semaine dépasse le rythme : jusque-là, on dit ce qu'il manque pour le tenir
-      if (fc.toKeep >= 0.05) bits.push(`Encore <b>${fmt1(fc.toKeep)}\u00A0${pageWord(fc.toKeep)} ${weekday(today) === 0 ? 'aujourd\'hui' : 'd\'ici dimanche'}</b> pour une semaine dans votre moyenne ; au-delà, la date avance.`);
+      // Avec une date à tenir, le nombre de la semaine est déjà dit (« 2,4 suffisent ») : un second, pour une autre question, embrouillerait
+      if (fc.toKeep >= 0.05 && need > 0) { /* rien de plus */ }
+      else if (fc.toKeep >= 0.05) bits.push(`Encore <b>${fmt1(fc.toKeep)}\u00A0${pageWord(fc.toKeep)} ${weekday(today) === 0 ? 'aujourd\'hui' : 'd\'ici dimanche'}</b> pour une semaine dans votre moyenne ; au-delà, la date avance.`);
       else if (steady && fc.gainPerPage > 0) bits.push(`Une page aujourd'hui, et la fin avance <b>${byWords(fc.gainPerPage)}</b>.`);
     }
   }
@@ -2482,7 +2485,7 @@ function paceHowHTML(fc) {
   } else if (v > 0) {
     out.push(`<b>Votre rythme</b> est une moyenne : ${fmt1(p.pages)}\u00A0${pageWord(p.pages)} en ${weekCount(p)}${p.live ? ', celle-ci comprise' : ''}, soit ${fmtPace(v)} par semaine. Il se refait chaque lundi, et une bonne semaine le relève aussitôt.`
       + (p.weeks > 12.5 ? ' Vous écrivez par petites touches : le calcul remonte donc au-delà de douze semaines, pour qu\'une seule page ne fasse pas tout basculer.' : ''));
-  } else {
+  } else if (!(p.ready && fc.writingEnd && p.ready > fc.writingEnd)) {      // un écrit fini avant : cette attente ne le concerne pas
     out.push(`<b>Votre propre rythme</b> s'affichera ${ownPaceWhen(p)}. Au début, une seule page ferait bouger la date de fin de plusieurs mois : le Journal préfère se taire.`);
   }
   if (fc.projectedEnd && v > 0) {
@@ -3694,7 +3697,12 @@ function aimDone(leafId) {
 
 /** Toucher « / » ou « p. » ouvre le nombre voisin : un chiffre seul est une cible étroite pour un doigt. */
 function pagesTap(e) {
-  if (e.target.matches('.pg-sep, .pg-unit')) e.target.previousElementSibling.focus();
+  if (e.target.matches('.pg-sep, .pg-unit')) { e.target.previousElementSibling.focus(); return; }
+  if (e.target !== e.currentTarget) return;
+  // Juste à côté d'un nombre : c'est lui qu'on visait
+  const far = el => { const r = el.getBoundingClientRect(); return Math.max(0, r.left - e.clientX, e.clientX - r.right); };
+  const [near] = [...e.currentTarget.querySelectorAll('.pages-input, .target-input')].map(el => [el, far(el)]).filter(x => x[1] <= 24).sort((a, b) => a[1] - b[1]);
+  if (near) near[0].focus();
 }
 
 /** Annotation de statut, comme une mention portée au stylo dans la marge. */
@@ -4348,7 +4356,7 @@ function addSsInline(chId, input) {
   } else {
     ss.targetPages = avgTarget(ch.subsections.slice(0, -1).map(s => s.targetPages), 10);
   }
-  if (goal > 0) Plan.fitTotal([ch], toPlan(goal, [ch]), [ss.id]);
+  if (goal > 0) Plan.fitTotal([ch], toPlan(goal, [ch]));        // personne n'a choisi son nombre de pages : elle cède comme les autres
   ch.expanded = true;
   _addOpen.delete(chId);
   saveNow();
@@ -4694,7 +4702,12 @@ const daySaid = (day, was) => {
  */
 function fixLeaves(day) {
   const noted = new Set(partsOn(state, day).map(x => x.s));
-  return leafSections().filter(l => !tracksText() || (noted.has(l.id) && leafPages(l) > leafFloor(l)));
+  return leafSections().filter(l => !tracksText() || (noted.has(l.id) && tenth(leafPages(l) - fixFloor(l)) > 0));
+}
+/** Ce qu'une correction laisse à cette partie : les pages de son texte, ou celles que son document a comptées. La lecture suivante les y remettrait. */
+function fixFloor(l) {
+  const x = l.ss || l.ch;
+  return Math.max(leafFloor(l), x.docFile && Number.isFinite(x.docPages) ? x.docPages : 0);
 }
 /** Où sont allées les pages d'un jour, pour l'agenda : [{ s, p, title }]. p: 0, sans nombre ; title vide, on ne sait pas (ou la partie n'est plus au plan). */
 function dayParts(day) {
@@ -4724,7 +4737,7 @@ function fixSaid(day, value, leafId) {
   if (!leaf) return tracksText() && !fixLeaves(day).length ? `Votre plan suit votre ${writerOn() ? 'texte' : 'document'} : il ne change pas.` : 'Votre plan ne change pas.';
   if (!diff) return '';
   const was = leafPages(leaf);
-  const next = Math.max(leafFloor(leaf), tenth(was + diff));
+  const next = Math.max(fixFloor(leaf), tenth(was + diff));
   const all = writtenPages();
   return `« ${trunc(leafTitle(leaf), 42)} » passera de ${fmt1(was)} à ${fmt1(next)} ${pageWord(next)}${leafSections().length > 1 ? `, et le total de ${fmt1(all)} à ${fmt1(tenth(all + next - was))}` : ''}.`;
 }
@@ -4745,7 +4758,7 @@ function fixDay(day, value, leafId) {
     wrotePart(state, day, leaf.id, Math.min(0, diff - notePart(state, day, leaf.id, diff)));
     const obj = leaf.ss || leaf.ch;
     const old = obj.writtenPages || 0;
-    obj.writtenPages = Math.max(leafFloor(leaf), tenth(old + diff));
+    obj.writtenPages = Math.max(fixFloor(leaf), tenth(old + diff));
     noteManualPages(leaf, obj.writtenPages - old);
     said = `, « ${trunc(leafTitle(leaf), 28)} » de ${fmt1(old)} à ${fmt1(obj.writtenPages)}`;
   }
@@ -7574,7 +7587,9 @@ function renderSyncLog() {
     if (e.w) bits.push(`${e.w > 0 ? '+' : '−'}${fmtInt(Math.abs(e.w))}\u00A0mots`);
     return bits.join(', ') || 'pages recomptées';
   };
-  const parts = e => (e.c.length ? `<span class="sl-parts">${e.c.map(c => `${esc(trunc(c.n, 34))}\u00A0: ${signedPages(c.d)}`).join(' ; ')}</span>` : '');
+  // Le total vient des mots, au dixième ; les parties, des pages entières du plan. Quand les deux ne font pas le même compte, elles se nomment sans nombre
+  const even = e => !!e.x || Math.abs(e.c.reduce((s, c) => s + c.d, 0) - (e.a || e.p)) < 0.05;
+  const parts = e => (e.c.length ? `<span class="sl-parts">${even(e) ? e.c.map(c => `${esc(trunc(c.n, 34))}\u00A0: ${signedPages(c.d)}`).join(' ; ') : e.c.map(c => esc(trunc(c.n, 34))).join(', ')}</span>` : '');
   const line = e => `<b>${esc(trunc(e.n, 34))}</b>, ${when(e)} : ${what(e)}.${parts(e)}`;
   const last = log[0];
   const canUndo = _syncUndo && _syncUndo.t === last.t;
@@ -10522,6 +10537,15 @@ function paceWords(fc) {
   return `Il en faut ${rate(fc.need)} par semaine${words && ` : ${words}`}.`;
 }
 
+/** Ce qui s'est écrit et coupé d'un jour à l'autre, et comment le dire : « 19,3 pages écrites, 12,8 coupées » ; '' s'il n'y a rien à en dire. */
+function workFrom(from, to) {
+  let wrote = 0, cut = 0;
+  for (let d = from; d <= to; d = addDays(d, 1)) { wrote += writtenOn(state, d); cut += cutOn(state, d); }
+  const said = [[wrote, 'écrite'], [cut, 'coupée']].filter(([n]) => n >= 0.05)
+    .map(([n, word], i) => `${fmt1(n)}${i ? '' : `\u00A0${pageWord(n)}`} ${word}${tenth(n) >= 2 ? 's' : ''}`).join(', ');
+  return { wrote, cut, said };
+}
+
 /** Ce que dit le bilan. mine : à l'écran, pour soi (« Chez la direction ») ; sinon, pour qui le reçoit (« Chez vous »). */
 function reportFacts(mine = false) {
   const today = todayKey();
@@ -10559,6 +10583,11 @@ function reportFacts(mine = false) {
   const more = last ? tenth(written - last.pages) : 0;
   const field = document.getElementById('rpAsk');
   const since = addDays(today, -30);
+  // Le premier bilan n'a pas de point précédent : il part du mois écoulé, ou du premier jour suivi. Les pages coupées sont du travail, elles se disent
+  const from = state.trackedSince && state.trackedSince > since ? state.trackedSince : since;
+  const month = last || team ? '' : workFrom(from, today).said;
+  // Aux suivants, ce qui a été coupé explique l'écart : « 7 pages (18 écrites, 11 coupées) », quand les jours font bien ce compte
+  const both = last && !team ? [addDays(last.at, 1), last.at].map(d => workFrom(d, today)).find(x => x.cut >= 0.05 && Math.abs(x.wrote - x.cut - more) < 0.15) : null;
   return {
     title, parts, name: signNames(),
     at: `Point au ${formatDateFr(today)}${due}`,
@@ -10568,7 +10597,8 @@ function reportFacts(mine = false) {
       // Sans dire pourquoi : cela ne regarde pas toujours la personne qui le reçoit
       fc.pause && fc.status !== 'done' && `En pause jusqu'au ${sayDate(fc.pause.to, today)}.`,
       paceWords(fc),
-      last && `Depuis le dernier point (${sayDate(last.at, today)}) : ${more > 0 ? pages(more) : more < 0 ? `${pages(-more)} de moins` : 'le même nombre de pages'}.`,
+      last && `Depuis le dernier point (${sayDate(last.at, today)}) : ${more > 0 ? pages(more) : more < 0 ? `${pages(-more)} de moins` : 'le même nombre de pages'}${both ? ` (${both.said.replace(/\u00A0pages?/, '')})` : ''}.`,
+      month && from < today && `${from === since ? 'Ces trente derniers jours' : `Depuis le ${sayDate(from, today)}`} : ${month}.`,
       ...[...away].map(([day, list]) => `${reader}${day ? ` depuis le ${sayDate(day, today)}` : ''} : ${list.length > 1 ? `${list.slice(0, -1).join(', ')} et ${list[list.length - 1]}` : list[0]}.`),
     ].filter(Boolean),
     ask: (field ? field.value : report.ask).trim(),

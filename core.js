@@ -1389,7 +1389,8 @@ export function distribute(total, weights) {
 
 /**
  * La même répartition, quand ces parties avaient déjà un nombre (before) : chacune garde le sien s'il est encore à moins d'une
- * page de sa longueur. La page de différence va d'abord à une partie dont le texte a changé (still : celles où il n'a pas bougé).
+ * page de sa longueur. La page de différence va d'abord à une partie dont le texte a changé (still : celles où il n'a pas bougé),
+ * sauf si elle s'en trouvait fausse d'une demi-page quand une autre, restée sur un vieux nombre, y gagnerait d'être juste.
  * À partir de trois pages, une page et demie passe encore : mieux vaut cela qu'un chapitre qui bouge sans qu'on y ait touché.
  */
 export function settle(total, parts, before = [], still = []) {
@@ -1405,7 +1406,9 @@ export function settle(total, parts, before = [], still = []) {
     return far < 0 || (p - out[i]) * step > (parts[far] - out[far]) * step ? i : far;
   }, -1);
   for (let rest = Math.abs(gap); rest > 0; rest--) {
-    const i = still.length && pick(true) >= 0 ? pick(true) : pick(false);
+    const far = pick(false);
+    let i = still.length ? pick(true) : -1;
+    if (i < 0 || (far >= 0 && (parts[far] - out[far]) * step > 0.5 && Math.abs(out[i] + step - parts[i]) > 0.5)) i = far;
     if (i < 0) break;
     out[i] += step;
   }
