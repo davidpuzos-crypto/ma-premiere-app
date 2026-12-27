@@ -9430,7 +9430,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
   await test('Détecteur d\'IA pendant que l\'on écrit : le nombre près du compteur, le filet ; le passage réécrit ne ressemble plus ; retenu sur l\'appareil', async () => {
     const uid = 'u_detect2';
     const { ctx, page } = await rdPage(uid, { doc: await aiDoc('SMOOTH') });
-    const near = () => page.evaluate(() => { const b = document.getElementById('wrRdAi'); return b.classList.contains('hidden') ? '' : b.textContent.replace(/[\s\u00A0\u202F]+/g, ' '); });
+    const near = () => page.evaluate(() => { const b = document.getElementById('wrRdAi'); return !b || b.classList.contains('hidden') ? '' : b.textContent.replace(/[\s\u00A0\u202F]+/g, ' '); });
     await rdOpen(page, 'ai');
     await rdDo(page, 'airun');
     await aiWait(page, /^1 passage sur 1 ressemble fort/);
