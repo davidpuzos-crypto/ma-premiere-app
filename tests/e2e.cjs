@@ -17770,6 +17770,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.equal(await page.evaluate(() => document.activeElement.id), 'peNew');
     assert.equal(await page.isVisible('#pePlace'), false, 'la place est déjà dite');
     await page.keyboard.type('Méthode');
+    // Un 0 ne prévoit rien : le nombre proposé revient dans sa case, au lieu de s'ajouter en silence sous un 0
+    const likely = await page.inputValue('#peNewN');
+    await page.fill('#peNewN', '0');
+    await page.focus('#peNew');
+    await toastSeen(page, new RegExp(`Une partie prévoit au moins une page\\s: on garde ${likely}\\.`));
+    assert.equal(await page.inputValue('#peNewN'), likely);
     await page.fill('#peNewN', '14');
     assert.equal(await plain('#peSum'), 'Avec cette partie : 104 pages, 14 de plus', 'le total prévient avant, pas après');
     const [now, was] = await pace();
@@ -17868,6 +17874,11 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.equal((await last()).chapters[3].targetPages, 20, 'pas encore validé');
     await page.keyboard.press('Enter');
     assert.equal((await last()).chapters[3].targetPages, 40);
+    // Un 0 ne prévoit rien : ses 40 pages restent, et un mot le dit
+    await page.fill('#peTarget', '0');
+    await page.keyboard.press('Enter');
+    await toastSeen(page, /Une partie prévoit au moins une page\s: on garde 40\./);
+    assert.deepEqual([await page.inputValue('#peTarget'), (await last()).chapters[3].targetPages], ['40', 40]);
     // 5. Un chapitre découpé : ses pages se partagent entre ses sous-parties, dans les mêmes proportions
     await part('c2');
     assert.equal(await page.inputValue('#peTarget'), '20');

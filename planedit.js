@@ -411,12 +411,21 @@ export function createPlanEdit(ctx) {
     offered.delete(id);
     for (const x of leavesOf(id)) mine.add(x);
   };
+  /** Un 0 ne prévoit rien : le nombre d'avant revient dans sa case, et un mot le dit. n : ce nombre ; une partie sans pages prévues reste telle quelle. */
+  function noZero(id, n) {
+    const f = $(id);
+    if (!f || num(id) > 0 || !(n > 0)) return;
+    if (/\d/.test(f.value)) toast(`Une partie prévoit au moins une page : on garde ${fmtInt(n)}.`, 'warn', { key: 'pe' });
+    f.value = n;
+  }
   /** Le titre et les pages en cours de frappe comptent : on les prend avant de faire autre chose. */
   function keep() {
     if (!on || part) return;
     const name = $('peName');
     if (name) act(`name:${on}`, () => ctx.rename(on, name.value));
-    if ($('peTarget') && num('peTarget') > 0) setPages(on, num('peTarget'));
+    if (!$('peTarget')) return;
+    if (num('peTarget') > 0) setPages(on, num('peTarget'));
+    else noZero('peTarget', rowOf(on).target);
   }
   const DO = {
     open: (b, id) => {
@@ -560,6 +569,7 @@ export function createPlanEdit(ctx) {
     const id = ctx.uid();
     const { place } = fresh;
     if (num('peNewN')) fresh.target = num('peNewN');
+    else noZero('peNewN', fresh.target);
     if (!act('', () => P.add(list(), { id, title, target: fresh.target }, where(place)), { seen: id, ...(late ? { said: word(`« ${short(title)} » ajouté à votre plan.`, `« ${short(title)} » ajoutée au plan.`) } : {}) })) return;
     mine.add(id);
     if (!fresh.own) offered.add(id);
@@ -713,7 +723,8 @@ export function createPlanEdit(ctx) {
       keep();
       if (t.id === 'peName' && !t.value.trim()) { t.value = rowOf(on).title; grow(t); }       // un titre ne se vide pas
       numbers();
-    } else if (t.classList.contains('pe-have')) { t.value = fmt1(have[[...box.querySelectorAll('.pe-have')].indexOf(t)]); base = have.slice(); }
+    } else if (t.id === 'peNewN') noZero('peNewN', fresh.target);
+    else if (t.classList.contains('pe-have')) { t.value = fmt1(have[[...box.querySelectorAll('.pe-have')].indexOf(t)]); base = have.slice(); }
   });
   // Un document entier, collé à la place d'un plan : on le lit comme tel, avec ses titres et ses pages
   box.addEventListener('paste', e => {
