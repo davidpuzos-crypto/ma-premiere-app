@@ -7088,9 +7088,10 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await toastSeen(page, /Texte mis à jour depuis un autre appareil\./);
     assert.match(await edText(page), /Écrit sur l'ordinateur\.[\s\S]*Écrit sur le téléphone\./);
     assert.equal((await page.textContent('.toast-container, body')).includes('gardé dans l\'historique'), false, 'pas de faux conflit : cet appareil n\'avait rien de non envoyé');
-    await flush(page);
+    // Son compte, lui, n'est pas venu avec : passé quelques secondes, les pages du plan suivent quand même le texte
+    await until(async () => pagesIn(await docOf(page, uid), 'c1') > pagesIn(d0, 'c1') + 0.4, 'les pages du plan suivent le texte', 9000);
     const d1 = await docOf(page, uid);
-    // Ce que l'autre appareil a écrit n'est pas compté ici : son propre journal s'en charge. Les pages du plan suivent le texte.
+    // Ce que l'autre appareil a écrit n'est pas compté ici : son propre journal s'en charge.
     near(dayOf(d1), dayOf(d0), 0.001, 'journal inchangé par le texte venu d\'ailleurs');
     assert.ok(pagesIn(d1, 'c1') > pagesIn(d0, 'c1') + 0.4, `plan : ${pagesIn(d1, 'c1')} p.`);
     // Ce qui s'écrit ensuite ici est compté à partir de là
@@ -7135,6 +7136,47 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.click('#wrVerAll .modal-actions .btn');
     // Le texte d'ici repart vers le compte, par-dessus
     await until(async () => /Dernière phrase d'ici\./.test(await cloudBody(page, uid, 'c1')), 'texte d\'ici renvoyé au compte');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Éditeur : le même texte ouvert sur deux appareils, celui qui le reçoit ne remet pas la journée à sa valeur d\'avant', async () => {
+    const uid = 'u_ed6b';
+    const key = `users/${uid}/thesis/main`;
+    const plan = ED_PLAN();
+    plan.writer = { store: 'account', dev: '', on: true, typo: true, layout: {}, own: {} };
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'deuxecrans@example.com' }, store: { [key]: plan } });
+    await page.goto(BASE);
+    await page.waitForSelector('#tdPrimary');
+    await openEditor(page);
+    await edReady(page);
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.insertText(SENT.repeat(6));
+    await edSave(page);
+    await page.waitForFunction(() => document.getElementById('wrSaved').textContent === 'Enregistré dans votre compte');
+    await flush(page);
+    const d0 = await docOf(page, uid);
+    const sent = () => page.evaluate(k => window.__fbStore.writes.filter(w => w.path === k).length, key);
+    const before = await sent();
+    // Trois fois de suite, l'autre appareil envoie d'abord son texte, puis son compte, une demi-seconde après : la page de plus, au plan et à la journée
+    for (let i = 1; i <= 3; i++) {
+      const doc = JSON.parse(await cloudBody(page, uid, 'c1'));
+      doc.content.push({ type: 'paragraph', attrs: { align: null }, content: [{ type: 'text', text: SENT.repeat(9) }] });
+      await page.evaluate(([u, body]) => { const k = `users/${u}/texts/c1`, t = window.__fbStore.get(k); window.__fbStore.remoteSet(k, { v: 1, body, w: 600, c: body.length, at: Date.now(), rev: t.rev + 1, dev: 'autreappareil', title: 'Introduction', vers: [] }, false); }, [uid, JSON.stringify(doc)]);
+      await page.waitForTimeout(500);
+      const said = await page.evaluate(([k, day, more]) => {
+        const d = window.__fbStore.get(k), v = Math.round((d.activity[day] + more) * 100) / 100;
+        window.__fbStore.remoteSet(k, { chapters: d.chapters.map(c => (c.id === 'c1' ? { ...c, writtenPages: Math.round((c.writtenPages + more) * 10) / 10 } : c)), activity: { [day]: v }, wrote: { [day]: { c1: v } }, updatedAt: new Date(Date.now() + 1000).toISOString(), clientId: 'autre-appareil' });
+        return v;
+      }, [key, TODAY, 0.7]);
+      // Le bon compte se lit ici sans attendre…
+      await until(async () => (await page.textContent('#wrToday')).includes(said.toFixed(1).replace('.', ',')), `la journée de l'autre appareil (${said} p.), affichée : ${await page.textContent('#wrToday')}`, 1200);
+      await flush(page);
+      // … et reste celui du compte
+      assert.equal(dayOf(await docOf(page, uid)), said, `envoi ${i}`);
+    }
+    near(dayOf(await docOf(page, uid)), dayOf(d0) + 2.1, 0.001, 'les trois envois');
+    assert.equal(await sent(), before, 'cet appareil n\'a rien écrit : il n\'a rien à enregistrer');
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });

@@ -2475,11 +2475,13 @@ export function createWriter(host) {
       const fresh = await texts.load(ch.id);
       if (fresh) await ensureBase(fresh, true);                           // rien de tout cela n'a été écrit ici aujourd'hui
       await seeWiped();
-      if (cur && cur.id === ch.id && owned(ch)) applyPlan(ch, lastM);
       if (cur && cur.id === ch.id) meetPlan();
     });
     banner(); paint();
     if (kind === 'took' || copied) { pending = true; queue(track); }       // la copie gardée ici part aussi vers le compte
+    // Les pages de ce texte viennent avec le compte de l'autre appareil, juste après lui. Les porter tout de suite au plan enverrait d'ici le
+    // compte entier, la journée d'avant par-dessus la sienne : on ne le fait que si, un peu plus tard, elles ne sont toujours pas arrivées.
+    else trackT = setTimeout(() => { if (cur && cur.id === ch.id && lastM && owned(cur)) applyPlan(cur, lastM); }, 4000);
     recheck(true);
   }
 
