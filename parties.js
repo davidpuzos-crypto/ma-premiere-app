@@ -18,6 +18,7 @@
      map      la partie du plan où elle va ; '' : une partie de plus (ou comptée dans un chapitre qui n'est pas découpé)
      set      choisie à la main, dans l'aperçu : on n'y touche plus ; locked : ce fichier est ce chapitre, c'est entendu
      shy      retirée du plan par la personne : elle n'y revient que si son titre y est, jamais par son texte ni par sa place
+     moved    le document vient de la changer de chapitre, et le plan la rangeait comme lui : elle en change aussi (rehome)
      lead     la sous-partie qui reçoit le texte placé entre le titre du chapitre et sa première section (leadOf) ; own : les
               pages de ce texte, quand le chapitre les garde lui-même
      at       après carry ou rebuild : la partie du plan où sont ses pages
@@ -28,7 +29,7 @@
 ============================================================ */
 
 import { normalizeTitle, titleScore, distribute } from './core.js';
-import { find, usualPlace, join, resettle } from './plan.js';
+import { find, usualPlace, join, resettle, placeSub } from './plan.js';
 
 const SAME = 0.55;       // en deçà, deux titres ne se ressemblent pas assez
 const KEPT = 0.4;        // la part du texte retrouvée qui suffit à dire « c'est la même partie »
@@ -245,6 +246,25 @@ export function recall(old, now, like = null) {
 }
 
 /**
+ * Les sections que le document a changées de chapitre depuis la lecture d'avant, et que le plan rangeait alors comme lui, en changent
+ * aussi au plan (moved, pour leadOf et carry). Celles que la personne a rangées autrement restent où elle les a mises.
+ *   past       ce que rend recall ; ses parties d'avant disent aussi at, le rang de leur chapitre, et home, celui du plan où il allait
+ *   still(id)  ce chapitre du plan ne change pas tout seul
+ */
+export function rehome(chapters, rows, past, still = () => false) {
+  for (const r of rows) {
+    const at = r.map ? find(chapters, r.map) : null, up = past ? past.get(r) : null;
+    // Un chapitre que le plan ne découpe pas a ses pages prévues à lui : il reste d'un seul tenant. Neuf, ou vidé de ses sections, il les reçoit
+    const open = !!past && !!r.include && !r.hush && (!at || (!at.ss && (at.ch.subsections.length > 0 || !at.ch.targetPages) && !still(at.ch.id)));
+    for (const c of r.children) {
+      const o = open && c.include && c.map && past.has(c) ? past.get(c).o : null;
+      const x = o && o.home && !(up && up.o.i === o.at) ? find(chapters, c.map) : null;
+      c.moved = !!x && !!x.ss && x.ch.id === o.home && r.map !== o.home && !still(o.home);
+    }
+  }
+}
+
+/**
  * La sous-partie qui reçoit le texte placé entre le titre d'un chapitre (r, déjà rapproché) et sa première section : la première
  * qui a, ou qui aura, sa place dans ce chapitre au plan. null si elles sont toutes ailleurs : le chapitre garde ce texte, dont own
  * dit les pages. S'il n'est pas au plan et n'a presque rien à lui, on ne l'y met pas pour si peu : ce texte va à la première.
@@ -255,6 +275,7 @@ export function leadOf(chapters, r, own = 0) {
   const at = r.map ? find(chapters, r.map) : null;
   const split = !at || (!at.ss && at.ch.subsections.length > 0);       // une section de plus y aura sa place ; sinon, elle est comptée dans le chapitre
   const here = c => {
+    if (c.moved) return true;
     const x = c.map ? find(chapters, c.map) : null;
     return x ? !!at && !at.ss && !!x.ss && x.ch.id === at.ch.id : split;
   };
@@ -295,11 +316,11 @@ const follows = (p, n, was) => (was ? was !== cut(n.title) && [was, nameOf(n, wa
  *   apart    les parties du plan que la personne tient à la main depuis qu'elle les a décochées : déliées, leurs pages restent
  *   newId    donne un identifiant
  * Rend renamed [{ id, from, to, how }], added [{ id, title, pages, target }], gone [{ id, title, pages }], covered (les parties
- * dont ce document dit les pages), cleared [{ id, title, pages }] (ce que whole a retiré) et absent [{ id, title }] (ce que
- * le plan a, et pas ce document).
+ * dont ce document dit les pages), cleared [{ id, title, pages }] (ce que whole a retiré), absent [{ id, title }] (ce que
+ * le plan a, et pas ce document) et moved [{ id, title, target, from, to }] (les sections passées d'un chapitre à un autre).
  */
 export function carry(chapters, rows, { file = '', seen = null, whole = false, but = new Set(), current = '', names = false, twins = new Set(), over = new Set(), apart = new Set(), unit = 1, newId } = {}) {
-  const out = { renamed: [], added: [], gone: [], covered: new Set(), cleared: [], absent: [] };
+  const out = { renamed: [], added: [], gone: [], covered: new Set(), cleared: [], absent: [], moved: [] };
   const own = p => !!p.docKey && (p.docFile === file || twins.has(p.docFile));
   const linked = partsOf(chapters).filter(p => p.docFile === file || over.has(p.docFile)).map(p => p.id);
   const sum = new Map();               // partie → ses pages
@@ -337,12 +358,38 @@ export function carry(chapters, rows, { file = '', seen = null, whole = false, b
     return -1;
   };
 
+  // D'abord, une section que le document a changée de chapitre en change aussi au plan, avec ses pages prévues
+  const divided = new Set(chapters.filter(ch => ch.subsections.length).map(ch => ch.id));
+  const made = new Map();              // chapitre du document → celui qui entre au plan pour ces sections
+  let lastMade = null;
+  rows.forEach((r, i) => {
+    const kids = r.include ? kidsOf(r).filter(c => c.moved) : [];
+    if (!kids.length) return;
+    let { ch } = find(chapters, r.map) || {};
+    if (!ch) {
+      ch = { ...born(r), expanded: true, subsections: [] };
+      const j = rank(chapters, rows, i, lastMade);
+      chapters.splice(j >= 0 ? j : usualPlace(chapters, ch.title), 0, ch);
+      out.added.push({ id: ch.id, title: ch.title, pages: 0, target: 0, split: true });
+      made.set(r, ch.id);
+      lastMade = { k: i, id: ch.id };
+    }
+    divided.add(ch.id);
+    if (!ch.subsections.length) ch.writtenPages = 0;                   // vidé à une lecture d'avant : son texte d'ouverture va à la première section
+    for (const c of kids) {
+      const { ch: from, ss } = find(chapters, c.map);
+      const k = rank(ch.subsections, r.children, r.children.indexOf(c));
+      placeSub(chapters, ss.id, ch.id, k >= 0 ? k : Infinity, newId);
+      out.moved.push({ id: ss.id, title: ss.title, target: ss.targetPages || 0, from: from.id, to: ch.id });
+    }
+  });
+
   let lastRow = null;
   rows.forEach((r, i) => {
     if (!r.include) return;
     const kids = kidsOf(r);
-    let at = r.map ? find(chapters, r.map) : null;
-    const split = !at || (!at.ss && at.ch.subsections.length > 0);      // le plan découpe-t-il ce chapitre ?
+    let at = find(chapters, r.map || made.get(r)) || null;
+    const split = !at || (!at.ss && divided.has(at.ch.id));             // le plan découpe-t-il ce chapitre ?
     const where = kids.map(c => (c.map ? find(chapters, c.map) : null));
     const mine = kids.length && !r.lead ? r.own || 0 : 0;              // son texte d'ouverture, quand toutes ses sections sont rangées ailleurs
     if (!at && (!kids.length || mine > 0 || where.some(x => !x))) {
@@ -438,7 +485,7 @@ export function tellApart(chapters, { id, from }, newId) {
  *   text   (partie) → vrai si elle a son texte dans l'éditeur
  */
 export function rebuild(chapters, rows, { file = '', seen = null, spare = () => false, text = () => false, newId } = {}) {
-  const out = { renamed: [], added: [], gone: [], covered: new Set(), cleared: [], absent: [], chapters: [] };
+  const out = { renamed: [], added: [], gone: [], covered: new Set(), cleared: [], absent: [], moved: [], chapters: [] };
   const old = new Map(partsOf(chapters).map(p => [p.id, p]));
   const own = p => !!p.docKey && p.docFile === file;
   // Ce qui suit une partie d'un plan à l'autre : où elle en est, celles qu'elle a reprises et, dans un écrit de groupe, qui s'en charge

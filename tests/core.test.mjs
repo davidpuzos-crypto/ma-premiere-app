@@ -1895,6 +1895,28 @@ console.log('core.js : écrit, retravaillé, coupé OK');
   // Mêmes lettres, un mot de moins (« aujourd hui » corrigé en « aujourd'hui ») : un mot coupé, rien de retravaillé
   d = P.comparePrints(doc(['Il pleut aujourd hui sur le pont.', base[0]]), doc(['Il pleut aujourd\'hui sur le pont.', base[0]]));
   assert.deepEqual([d.written, d.reworked, d.cut, d.kept], [0, 0, 1, 16]);
+  // On finit d'écrire un paragraphe : à la lecture d'avant, sa dernière phrase n'avait pas de point, et un mot à moitié tapé. Elle a gardé
+  // ses mots, la suite est écrite : rien de retravaillé. Il suffit des empreintes de la lecture d'avant, telles qu'elles reviennent de l'appareil
+  const begun = parted([[base[0], 0], ['Les ponts suspendus apparaiss', 0], [base[1], 0]]);
+  const ended = [[base[0], 0], ['Les ponts suspendus apparaissent en France vers 1820. Marc Seguin en construit un.', 0], [base[1], 0]];
+  for (const b of [parted(ended), P.pickPrints(parted(ended), [-1, 0]), P.joinPrints(P.pickPrints(parted(ended), [-1, 0]), parted([]))]) {
+    d = P.comparePrints(structuredClone(begun), b);
+    assert.deepEqual([d.written, d.reworked, d.cut, d.kept], [9, 0, 0, 24]);
+    assert.deepEqual(d.parts.get(0), { written: 9, reworked: 0, cut: 0 });
+  }
+  // Reprise en son milieu, elle est bien retravaillée ; et ses lettres ne se gardent pas avec les empreintes
+  d = P.comparePrints(begun, parted([ended[0], ['Les grands ponts suspendus apparaissent en France.', 0], ended[2]]));
+  assert.deepEqual([d.written, d.reworked, d.cut], [3, 4, 0]);
+  assert.deepEqual(Object.keys(structuredClone(begun)), ['h', 'w', 'seg']);
+  assert.equal(P.comparePrints(begun, parted(ended)).mended, 0);
+  // Des fautes corrigées un peu partout : chaque phrase reprise a autant de mots qu'avant, à un près. Le compte est le même, on sait le dire
+  d = P.comparePrints(a, doc(base.map((t, i) => (i % 3 ? t : i % 2 ? t.replace('compte', 'comte') : t.replace('dix ', '')))));
+  assert.deepEqual([d.written, d.reworked, d.cut, d.mended], [0, 133, 7, 133]);
+  // Un passage récrit, plus long ou en plus de phrases, n'en est pas
+  d = P.comparePrints(a, doc([...base.slice(0, 10), 'Un tout autre passage, bien plus long que celui qu\'il remplace dans ce chapitre.', ...base.slice(11)]));
+  assert.deepEqual([d.written, d.reworked, d.mended], [4, 10, 0]);
+  d = P.comparePrints(a, doc([...base.slice(0, 10), ...mk(8, 'refaite'), ...base.slice(15)]));
+  assert.deepEqual([d.written, d.reworked, d.mended], [30, 50, 0]);
   // Identifiant d'un jeu d'empreintes : stable, sensible au contenu
   assert.equal(P.printsId(a), P.printsId(doc(base)));
   assert.notEqual(P.printsId(a), P.printsId(doc(base.slice(1))));
@@ -2123,6 +2145,56 @@ console.log('prints.js : empreintes OK');
     assert.equal(L.createWatch({ at: T0, text, sig: sig(text), syncedSig: 'x', seen }).changedAt, T0 - 3600000);
     assert.equal(L.createWatch({ at: T0, text, sig: sig(text), syncedSig: 'x', seen: { sig: 'autre', at: T0 - 5 } }).changedAt, 0, 'le texte a changé depuis : on ne sait plus');
     assert.equal(L.createWatch({ at: T0, text, sig: sig(text), syncedSig: 'x', seen: { sig: sig(text), at: T0 + 5 } }).changedAt, 0, 'une date à venir ne compte pas');
+  }
+  // Le soir, et autour de minuit : ce qui attend encore d'être compté va au jour qui en a vu la plus grande part
+  {
+    const on = (d, h, m, sec = 0) => new Date(2026, 11, d, h, m, sec).getTime();
+    const day = x => new Date(L.pendingDate(x)).getDate();
+    const az = 'abcdefghijklmnopqrstuvwxyz';
+    let list;
+    const open = at => { list = [S[0]]; return L.createWatch({ at, text: S[0], sig: sig(S[0]), syncedSig: sig(S[0]) }); };
+    const type = (n = 1) => { for (let k = 0; k < n; k++) list.push(`Phrase du soir numéro ${az[list.length % 26]}${az[Math.floor(list.length / 26)]} écrite sans lever la plume.`); };
+    const write = (x, at) => { type(); return read(x, at, list); };
+    // On écrit sans s'arrêter, Journal ouvert : dès la première lecture du 16, le document se relit et ce qui attendait va au 15
+    let x = open(on(15, 23, 57));
+    let at = on(15, 23, 57, 10);
+    for (; at < on(16, 0, 0); at += 10000) { write(x, at); assert.equal(L.needsSync(x, at), false, 'écriture continue : pas avant cinq minutes'); }
+    const eve = x.pending.written;
+    write(x, at = on(16, 0, 0, 5));
+    assert.equal(L.needsSync(x, at), true, 'un autre jour commence : sans attendre');
+    assert.equal(day(x), 15);
+    // La lecture échoue : on n'insiste pas toutes les dix secondes, et le jour suit la plus grande part
+    L.markTried(x, at);
+    write(x, at += 10000);
+    assert.deepEqual([L.needsSync(x, at), day(x)], [false, 15]);
+    while (x.pending.written <= 2 * eve) write(x, at += 10000);
+    assert.equal(day(x), 16, 'le nouveau jour en a écrit davantage');
+    L.markSynced(x, x.sig, at);
+    write(x, at += 10000);
+    assert.deepEqual([L.needsSync(x, at), day(x)], [false, 16], 'ce qui suit est du 16');
+
+    // Le dernier mot à 22 h 30, et l'ordinateur refermé avant la lecture suivante. Le lendemain à 8 h, rien ne dit qu'on écrive
+    x = open(on(15, 22, 29));
+    for (const s of [30, 40, 50]) write(x, on(15, 22, 29, s));
+    const seen = L.seenOf(x), evening = list.slice();
+    const wake = (w, d, n) => { list = evening.slice(); type(n); return read(w, on(d, 8, 0), list); };
+    let r = wake(x, 16, 1);
+    assert.deepEqual([r.changed, r.closed.written, x.session], [true, 3 * words(list[1]), null], 'la séance du soir se clôt, aucune ne commence');
+    assert.equal(L.needsSync(x, on(16, 8, 0)), false, 'un autre appareil les a peut-être comptées : le temps que le compte arrive');
+    assert.deepEqual([L.needsSync(x, on(16, 8, 0) + LIVE.SETTLE, { visible: false }), day(x)], [true, 15]);
+    L.accountSynced(x, x.sig, on(16, 8, 0, 3));
+    assert.deepEqual([L.needsSync(x, on(16, 8, 5)), L.pendingPages(x)], [false, 0], 'c\'était le cas : rien à compter');
+    x = open(on(15, 22, 29));
+    for (const s of [30, 40, 50]) write(x, on(15, 22, 29, s));
+    r = wake(x, 16, 4);
+    assert.equal(day(x), 16, 'le plus gros est venu après : on ne sait pas quand, ce sera aujourd\'hui');
+    // La page, elle, a été fermée : ce que l'appareil a retenu du soir dit la même chose, même trois jours après
+    const again = (d, n, more) => { list = evening.slice(); type(n); const t = doc(list); return L.createWatch({ at: on(d, 8, 0), text: t, sig: sig(t), syncedSig: sig(S[0]), seen, ...more }); };
+    assert.equal(day(again(16, 1)), 15);
+    assert.equal(day(again(18, 1)), 15);
+    assert.equal(L.pendingDate(again(16, 4)), 0, 'le plus gros est venu après');
+    assert.equal(L.pendingDate(again(16, 1, { syncedSig: 'autre' })), 0, 'comptées depuis par un autre appareil');
+    assert.equal(L.pendingDate(again(16, 1, { seen: { sig: seen.sig, at: seen.at } })), 0, 'retenu par une version d\'avant');
   }
 
   // Le temps d'écriture d'une journée : des moments qui se fondent, sans jamais compter double

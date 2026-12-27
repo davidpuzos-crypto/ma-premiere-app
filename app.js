@@ -107,8 +107,8 @@ import { parseDocumentFile, parsePasted, analyzePdf, parseProjectFiles } from '.
 import { parseLink, loneLink, gdocKey, dispositionName, shortHash } from './links.js';
 import { buildOutline, countWords } from './outline.js';
 import { alreadyThere, comparePrints, joinPrints, keepCut, likeness, partIds, pickPrints, printsId, printWords, tally, wordsBack } from './prints.js';
-import { carry, COMMON, leadOf, pairUp, partsOf, rebuild, recall, tellApart } from './parties.js';
-import { LIVE, createWatch, setTracked, feed as liveFeed, failed as liveFailed, markSynced, accountSynced, markTried, needsSync, noteSyncCost, arm as liveArm, touch as liveTouch, isDue, isLive, sessionStats, pendingPages, closeIfOver, timeAdd, timeFit, wordsToGoal } from './live.js';
+import { carry, COMMON, leadOf, pairUp, partsOf, rebuild, recall, rehome, tellApart } from './parties.js';
+import { LIVE, createWatch, setTracked, feed as liveFeed, failed as liveFailed, markSynced, accountSynced, markTried, needsSync, noteSyncCost, arm as liveArm, touch as liveTouch, isDue, isLive, sessionStats, pendingPages, pendingDate, seenOf, closeIfOver, timeAdd, timeFit, wordsToGoal } from './live.js';
 import {
   typo, footnoteOfDay, otherFootnote, noteKey, captionFor, gradeFor, nextGrade, todayLine, reachedLine, firstLine,
   milestoneLine, streakLine, ghostLines, prognosisLine, isoWeek, bingoGrid, bingoScore, bingoTitle,
@@ -308,7 +308,7 @@ function defaultState() {
     docIgnore: [],           // parties du document que l'utilisateur a choisi d'ignorer
     link: '',                // à plusieurs : le document commun, quand le Journal ne sait pas le lire
     help: '',                // à plusieurs : depuis quel jour le groupe demande un point à son enseignant·e
-    syncLog: [],             // dernières synchros : [{ t, s, k, n, d, a, p, w, c: [{ n: partie, d: pages }], x, r, u, b, f, ww, rw, cw }] (voir logSync)
+    syncLog: [],             // dernières synchros : [{ t, s, k, n, d, a, p, w, c: [{ n: partie, d: pages }], x, r, q, u, b, f, ww, rw, cw }] (voir logSync)
     // Éditeur (onglet « Écrire ») : store = où sont gardés les textes ('' pas encore choisi, 'account', 'device'), dev = l'appareil
     // qui les garde en mode 'device', on = le suivi vient de l'éditeur (null : pas encore décidé), typo = typographie française à la
     // frappe, layout = mise en page (voir paper.js), own = chapitres comptés d'après leur texte ({ id: true | false })
@@ -586,6 +586,7 @@ function normalizeState(d) {
       x: ['new', 'plan'].includes(e.x) ? e.x : '',
       // Pages retravaillées et coupées ; empreintes après la synchro ; mots écrits, retravaillés, coupés (null : non mesuré)
       r: Math.max(0, num(e.r)),
+      q: e.q ? 1 : 0,                              // retravaillées, ou seulement relues et corrigées
       u: Math.max(0, num(e.u)),
       b: Math.max(0, num(e.b)),
       f: typeof e.f === 'string' && /^[a-z0-9-]{1,24}$/.test(e.f) ? e.f : '',
@@ -779,6 +780,7 @@ function resetProject() {
   _prints.clear();
   liveReset();
   _pendingReview = null;
+  _aside = '';
   Object.assign(_syncState, { at: 0, refused: 0, failed: 0, error: '' });
   _linkChecked.clear();
   _autoSkip.clear();
@@ -1634,6 +1636,8 @@ function applyRemote(data) {
     return;
   }
   adoptOpen();
+  // Ce que l'autre appareil vient de porter au journal n'attend plus ici : affiché avec ce qui attend, il compterait deux fois
+  for (const [k, w] of _live) { const f = state.docFiles[k]; if (f && f.pv === 2) accountSynced(w, f.sig, Date.now()); }
   dropStaleUndo();                      // un « Annuler » encore affiché effacerait ce que l'autre appareil vient d'enregistrer
   render();
   planEdit.reload(!!state.group);
@@ -1985,16 +1989,23 @@ function addWork(field, pages, day = todayKey()) {
   scheduleJournalRender();
 }
 
-/** « +2,3 p. écrites », « 4,1 p. retravaillées », « 0,5 p. coupée » : ce qu'une journée ou une synchro a fait du texte. */
-function workBits(written, reworked, cut, back = 0) {
-  const say = (v, word) => `${fmt1(v)}\u00A0p. ${word}${v >= 1.95 ? 's' : ''}`;
+/** « +2,3 p. écrites », « 4,1 p. retravaillées », « 0,5 p. coupée » : ce qu'une journée ou une synchro a fait du texte. mended : on n'a fait que corriger des fautes. */
+function workBits(written, reworked, cut, back = 0, mended = false) {
+  const s = v => (v >= 1.95 ? 's' : '');
+  const say = (v, word) => `${fmt1(v)}\u00A0p. ${word}${s(v)}`;
   const bits = [];
   if (written >= 0.05) bits.push('+' + say(written, 'écrite'));
   else if (written <= -0.05) bits.push('−' + say(-written, 'retirée'));
-  if (reworked >= 0.05) bits.push(say(reworked, 'retravaillée'));
+  if (reworked >= 0.05) bits.push(mended ? `${say(reworked, 'relue')} et corrigée${s(reworked)}` : say(reworked, 'retravaillée'));
   if (cut >= 0.05) bits.push(say(cut, 'coupée'));
   if (back >= 0.05) bits.push(`${say(back, 'remise')} en place`);
   return bits;
+}
+
+/** Ce jour-là, n'a-t-on fait que relire et corriger ? L'historique des mises à jour le dit ; s'il ne sait pas tout de ce jour, c'est « retravaillé ». */
+function mendedOn(day) {
+  const list = state.syncLog.filter(e => e.d === day && e.r > 0);
+  return list.length > 0 && list.every(e => e.q) && list.reduce((n, e) => n + e.r, 0) > reworkedOn(state, day) - 0.05;
 }
 
 /* Partie « en cours » : la dernière sur laquelle des pages ont été notées.
@@ -2796,7 +2807,7 @@ function renderTodayFigures(fc) {
   // Une journée passée à reprendre son texte : pas de pages en plus, mais du travail, et il se voit
   const reworkDay = !(done > 0) && (rw > 0 || ct > 0);
   setText('tdSub', reworkDay
-    ? typo(`${workBits(0, rw, ct).join(', ')} aujourd'hui. ${rw > 0 ? 'Réécrire, c\'est écrire' : 'Un texte qui maigrit avance aussi'} : la journée compte, la série aussi.`)
+    ? typo(`${workBits(0, rw, ct, 0, mendedOn(today)).join(', ')} aujourd'hui. ${rw > 0 ? 'Réécrire, c\'est écrire' : 'Un texte qui maigrit avance aussi'} : la journée compte, la série aussi.`)
     : !reached && pause
     ? typo(`${pauseName(pause.kind)} jusqu'au ${fmtDateShort(pause.to)} : le Journal n'attend pas de pages. Votre série est à l'abri.`)
     : !reached && joker ? `${none ? 'Journée' : 'Joker posé : journée'} off assumée, la série est préservée.`
@@ -2819,7 +2830,7 @@ function renderTodayFigures(fc) {
   if (also) {
     const away = elsewhereOn(state, today);
     const bits = [
-      ...(done > 0 ? workBits(0, rw, ct) : []),
+      ...(done > 0 ? workBits(0, rw, ct, 0, mendedOn(today)) : []),
       ...(away ? away.by.filter(x => x.w >= 0.05).map(x => `${fmt1(x.w)} ${pageWord(x.w)} dans « ${trunc(x.name, 32)} »`) : []),
     ];
     also.classList.toggle('hidden', !bits.length);
@@ -5711,6 +5722,7 @@ function openAgenda(day) {
 let _dx = null;             // modèle affiché dans l'aperçu
 let _linked = [];           // fichiers liés sur cet appareil : [{ key, name, handle }]
 let _pendingReview = null;  // synchro automatique qui demande une vérification
+let _aside = '';            // ce qu'une relecture a trouvé de nouveau hors du compte (docxAside), tant qu'on ne l'a pas dit
 let _syncing = false;
 let _lastAutoSync = 0;
 // Dernier tour de synchro : heure de la dernière vérification réussie, fichiers à autoriser, liens illisibles
@@ -6013,7 +6025,8 @@ async function routeDocument(res, file, handle, extra) {
   if (!m.clean && extra && extra.later) holdDocxPreview(m);
   else if (!m.clean) openDocxPreview(m);
   else if (await applyDocx(m, true) === 'same') {
-    toast(m.was ? `« ${trunc(m.name, 30)} » est suivi maintenant, à la place de « ${trunc(m.was, 30)} ». Rien de nouveau dans ce document.` : 'Déjà à jour : rien de nouveau dans ce document.', 'success', { key: 'docx' });
+    const side = tellAside();
+    toast(m.was ? `« ${trunc(m.name, 30)} » est suivi maintenant, à la place de « ${trunc(m.was, 30)} ». ${side || 'Rien de nouveau dans ce document.'}` : side ? `Relu. ${side}` : 'Déjà à jour : rien de nouveau dans ce document.', 'success', { key: 'docx' });
   }
 }
 
@@ -6356,7 +6369,7 @@ function docxText(m) {
     return;
   }
   const text = joinPrints(base, base.rest);
-  const old = base.names.map(([title, at, why], i) => ({ i, title, up: at < 0 ? '' : base.names[at][0] || '#', why, id: base.ids[i] || '' }));
+  const old = base.names.map(([title, at, why], i) => ({ i, title, up: at < 0 ? '' : base.names[at][0] || '#', why, id: base.ids[i] || '', at, home: at < 0 ? '' : base.ids[at] || '' }));
   const was = once(i => tally(text, s => s === i || base.names[s][1] === i));
   const now = once(i => tally(m.text, s => s === i || m.nodes[s].r === m.nodes[i].n));
   const index = new Map(m.nodes.map((x, i) => [x, i]));
@@ -6438,6 +6451,10 @@ function docxPair(m) {
     m.took = docxTaken(m);
   }
   docxBefore(m);
+  // Une section change de chapitre au plan comme dans le document ; pas quand ses titres sont devinés (une ligne en gras n'est pas toujours un
+  // chapitre), ni dans un groupe, où le plan est à tous, ni quand son texte est aussi dans l'éditeur
+  const guessed = m.res.headingSource === 'layout' && m.res.kind !== 'pdf';
+  rehome(plan, m.rows, known && !guessed && !state.group ? m.past : null, id => typeof state.writer.own[id] === 'boolean');
   for (const r of m.rows) r.lead = docxLead(m, r);
   computeDocxTargets(m);
   evaluateDocx(m);
@@ -6856,6 +6873,7 @@ function docxPlan(m, chapters) {
     }
   }
   if (was) { Groupe.afterReading(out.chapters, m.key, was, out.covered); out.cleared = []; }
+  for (const x of out.moved) for (const [id, n] of [[x.from, -x.target], [x.to, x.target]]) if (goals.has(id)) goals.set(id, goals.get(id) + n);      // ses pages prévues l'ont suivie
   const plus = out.added.filter(x => !x.split).map(x => x.id);
   const wish = new Map(m.nodes.filter(x => x.n.at && x.n.wish).map(x => [x.n.at, x.n.wish]));
   const before = new Map(leavesOf(out.chapters).map(x => [x.id, plus.includes(x.id) && wish.get(x.id) ? wish.get(x.id) : x.targetPages || 0]));
@@ -7057,6 +7075,21 @@ function docxPrints(m) {
 }
 /** Le texte des parties suivies, tel que cette lecture le donne. */
 const docxFollowed = m => pickPrints(m.text, Int32Array.from([-1, ...m.nodes.map((x, i) => (docxOn(x) ? i : -1))]));
+/** Ce qui est nouveau dans les parties qui ne comptent pas (une annexe, la bibliographie), en une phrase : '' s'il n'y a rien, ou si cet appareil ne s'en souvient pas. */
+function docxAside(m) {
+  const base = _prints.get(m.key);
+  const names = new Set();
+  // Comparé à tout ce que la lecture d'avant avait vu, compté ou non : une partie que l'on vient de retirer du plan n'a rien de nouveau
+  for (const [i, p] of base && base.rest && base.seg && m.text ? comparePrints(joinPrints(base, base.rest), pickPrints(m.text, Int32Array.from([-1, ...m.nodes.keys()]))).parts : []) {
+    if (!(p.written + p.reworked > 0) || docxOn(m.nodes[i])) continue;
+    const { n, r } = m.nodes[i];
+    if (n.off !== 'other') names.add(`« ${trunc((r && !r.include ? r : n).title, 28)} »`);      // suivie dans un autre document, elle compte
+  }
+  if (!names.size) return '';
+  return `Ce qui est nouveau est dans ${names.size > 2 ? `${names.size} parties qui` : `${[...names].join(' et ')}, qui`} ne compte${names.size > 1 ? 'nt' : ''} pas dans vos pages.`;
+}
+/** Relu tout seul, un document n'en a rien dit : on le dit au premier geste, une fois. */
+const tellAside = () => { const t = _aside; _aside = ''; return t; };
 /**
  * Ce qu'on retient d'une lecture sur cet appareil : les empreintes de ce qui est suivi (h, w, seg) et de ce qui est laissé de côté
  * (rest) ; pour chaque partie du document, son titre, le rang de son chapitre et pourquoi on ne la suit pas (names : '' si on la
@@ -7077,7 +7110,8 @@ function docxBase(m, cur, fp) {
 }
 
 /**
- * Ce que le texte est devenu depuis la dernière lecture, en mots : { written, reworked, cut }.
+ * Ce que le texte est devenu depuis la dernière lecture, en mots : { written, reworked, cut } ; mended : ce qui est retravaillé n'est, pour
+ * les trois quarts au moins, que des fautes corrigées (comparePrints).
  * null quand on ne peut pas le dire (première synchro, autre découpage, empreintes absentes de cet appareil, texte
  * presque entièrement différent) : la synchro s'en tient alors à l'écart du nombre de mots, comme avant la 5.2.
  */
@@ -7101,7 +7135,7 @@ function docxMeasure(m, cur) {
     cut = Math.max(0, cut, -net);
     written = net + cut;
   } else if (written - cut !== net) return null;
-  return { written, reworked, cut };
+  return { written, reworked, cut, mended: d.mended >= d.reworked * 0.75 };
 }
 
 /**
@@ -7245,6 +7279,7 @@ async function applyShared(m, quick) {
     if (!quick) toast(DOC_ERRORS[got === 'plan' ? 'group-plan' : 'group-save'], 'warn', { key: 'docx', duration: 9000 });
     return false;
   }
+  _aside = quick && m.known && !plus.length ? docxAside(m) || _aside : '';
   savePrints(key, base);
   _syncState.at = Date.now();
   liveSynced(key, m.sig, null);
@@ -7287,6 +7322,7 @@ function applyDocx(m, quick) {
   const meas = m.count ? docxMeasure(m, cur) : null;
   const inPages = w => { const v = m.wpp > 0 ? Math.round((w / m.wpp) * 100) / 100 : 0; return v >= 0.05 ? v : 0; };
   const reworkP = meas ? inPages(meas.reworked) : 0;
+  const mended = !!meas && meas.mended;
   const cutP = meas ? inPages(meas.cut) : grown < 0 ? -grown : 0;       // plus court, sans qu'on sache où : au moins autant a été coupé
   const prevBase = _prints.get(m.key) || null;
   // Un passage coupé plus tôt dans la journée et remis en place : ce n'est pas du texte écrit, et il n'est plus coupé
@@ -7307,8 +7343,9 @@ function applyDocx(m, quick) {
   const again = docxAgain(m);
   if (again.size) markFound(state, id => again.has(id));
   const act = Math.round((grown - already - lateP) * 100) / 100;
-  const quiet = ['renamed', 'added', 'gone', 'instead'].every(k => !m.out[k].length);
+  const quiet = ['renamed', 'added', 'gone', 'moved', 'instead'].every(k => !m.out[k].length);
   const same = quick && pageDelta === 0 && grown === 0 && !reworkP && !cutP && quiet;
+  _aside = same ? docxAside(m) || _aside : '';
 
   const out = docxPlan(m, state.chapters);
   state.chapters = out.chapters;
@@ -7374,7 +7411,7 @@ function applyDocx(m, quick) {
   // Trouvé à l'ouverture, dans un document qui ne dit pas de quand datent ses pages : peut-être d'hier (renderFound)
   const opened = !sess && !m.saved && !!(m.gdoc || m.url) && !!m.known && m.known.at < todayKey() && day === todayKey();
   const logged = same ? null : logSync(m, {
-    day, act, pageDelta, changes, reworkP, cutP, backP, fp, into, opened,
+    day, act, pageDelta, changes, reworkP, mended, cutP, backP, fp, into, opened,
     // En mots : ce qu'un autre appareil devra retirer de sa propre mesure (null : synchro non portée au journal)
     words: !counted ? null : meas ? [meas.written, meas.reworked, meas.cut] : [Math.max(0, netWords), 0, Math.max(0, -netWords)],
   });
@@ -7400,14 +7437,14 @@ function applyDocx(m, quick) {
 
   // Les pages vont au jour où le fichier a été enregistré : on le dit quand ce n'est pas aujourd'hui
   const when = day === todayKey() ? 'aujourd\'hui' : `${relDay(day).toLowerCase()}, jour où ${m.day === day ? 'vous l\'avez écrit' : 'le fichier a été enregistré'}`;
-  const work = reworkP || cutP || backP || lateP ? workBits(act + cutP - backP, reworkP, cutP, backP + lateP).join(', ') : '';
+  const work = reworkP || cutP || backP || lateP ? workBits(act + cutP - backP, reworkP, cutP, backP + lateP, mended).join(', ') : '';
   const some = Math.abs(act) >= 0.05;                      // en deçà, « +0 p. » ne dirait rien
   const named = m.replace ? [] : out.renamed;
   const detail = m.recount && pageDelta ? `pages recomptées (${fmtInt(before)} → ${fmtInt(before + pageDelta)})${some ? `, ${signedPages(act)} ${when}` : ''}`
     : work ? `${work} ${when}`
     : some ? `${signedPages(act)} ${when}`
     : pageDelta ? signedPages(pageDelta)
-    : named.length ? (named.length > 1 ? `${named.length} titres mis à jour` : 'titre mis à jour') : 'tout est à jour';
+    : named.length ? (named.length > 1 ? `${named.length} titres mis à jour` : 'titre mis à jour') : out.moved.length ? 'plan mis à jour' : 'tout est à jour';
   // Où : la partie qui a bougé, ou leur nombre (le détail est dans les mises à jour précédentes)
   const where = m.replace || !m.known ? '' : changes.length === 1 ? ` · ${trunc(changes[0][0], 30)}` : changes.length > 1 ? ` · ${changes.length} parties`
     : named.length === 1 && !some && !work && !pageDelta ? ` · ${trunc(named[0].to, 30)}` : '';
@@ -7438,16 +7475,20 @@ function tellPlan(m, out) {
   const plus = out.added.filter(x => !x.split);
   const named = out.renamed.filter(x => x.how === 'place');      // reconnue à son titre ou à son texte : rien à dire
   const less = out.gone.filter(x => x.pages > 0);
-  const n = plus.length + named.length + less.length;
+  const { moved } = out;
+  const n = plus.length + named.length + less.length + moved.length;
   if (!n) return;
   const same = out.total > 0 ? ` Votre objectif reste ${fmtInt(out.total)}\u00A0${pageWord(out.total)}.` : '';
   const say = (msg, action) => announce(msg, '', { key: 'docx-plan', duration: action ? 14000 : 9000, ...(action ? { action } : {}) });
   const q = t => `« ${trunc(t, 44)} »`;
   const aim = out.aim ? [...out.aim.values()].reduce((a, b) => a + b, 0) : 0;
   const more = plus.length && aim > out.total ? { label: `Viser ${fmtInt(aim)} pages`, fn: () => docxAim(out.aim, aim) } : null;
-  if (n > 1) {
+  if (moved.length === n && moved.every(x => x.to === moved[0].to)) {
+    const at = Plan.find(state.chapters, moved[0].to);
+    say(`${n > 1 ? `${n} parties sont` : `${q(moved[0].title)} est`} maintenant dans ${q(at ? at.ch.title : '')}, comme dans votre document.${same}`);
+  } else if (n > 1) {
     const s = l => (l.length > 1 ? 's' : '');
-    const bits = [plus.length && [plus, 'de plus'], named.length && [named, `renommée${s(named)}`], less.length && [less, 'en moins']].filter(Boolean)
+    const bits = [plus.length && [plus, 'de plus'], named.length && [named, `renommée${s(named)}`], less.length && [less, 'en moins'], moved.length && [moved, `déplacée${s(moved)}`]].filter(Boolean)
       .map(([l, what], i) => `${l.length} ${i ? '' : `partie${s(l)} `}${what}`);
     say(`Votre plan suit votre document : ${bits.join(', ')}.${same}`, more);
   } else if (named.length) {
@@ -7581,7 +7622,7 @@ function partChanges(before) {
  * Inscrit une synchro dans l'historique (les SYNC_KEEP dernières sont gardées).
  * into : la ligne à compléter au lieu d'en ajouter une (les relectures d'une même séance suivie en direct).
  */
-function logSync(m, { day, act, pageDelta, changes, reworkP = 0, cutP = 0, backP = 0, fp = null, words = null, into = null, opened = false }) {
+function logSync(m, { day, act, pageDelta, changes, reworkP = 0, mended = false, cutP = 0, backP = 0, fp = null, words = null, into = null, opened = false }) {
   const r2 = v => Math.round(v * 100) / 100;
   let entry = {
     t: `${todayKey()}T${nowHHMM()}`,
@@ -7595,7 +7636,7 @@ function logSync(m, { day, act, pageDelta, changes, reworkP = 0, cutP = 0, backP
     w: docxComparable(m) ? Math.round(m.inclWords - m.before) : null,
     c: changes.slice(0, SYNC_PARTS).map(c => ({ n: String(c[0]).slice(0, 60), d: c[1] })),
     x: m.replace ? 'plan' : !m.known ? 'new' : '',
-    r: reworkP, u: cutP, b: backP, f: fp || '',
+    r: reworkP, q: reworkP && mended ? 1 : 0, u: cutP, b: backP, f: fp || '',
     ww: words ? words[0] : null, rw: words ? words[1] : 0, cw: words ? words[2] : 0,
   };
   const log = state.syncLog;
@@ -7609,7 +7650,7 @@ function logSync(m, { day, act, pageDelta, changes, reworkP = 0, cutP = 0, backP
       a: r2(into.a + entry.a), p: r2(into.p + entry.p),
       w: into.w === null || entry.w === null ? null : into.w + entry.w,
       c: [...byPart].filter(([, d]) => d).sort((x, y) => Math.abs(y[1]) - Math.abs(x[1])).slice(0, SYNC_PARTS).map(([n, d]) => ({ n, d })),
-      r: r2(into.r + entry.r), u: r2(into.u + entry.u), b: r2(into.b + entry.b),
+      r: r2(into.r + entry.r), q: [into, entry].filter(e => e.r).every(e => e.q) ? 1 : 0, u: r2(into.u + entry.u), b: r2(into.b + entry.b),
       ww: into.ww === null || entry.ww === null ? null : into.ww + entry.ww, rw: into.rw + entry.rw, cw: into.cw + entry.cw,
     };
     state.syncLog = [...log.slice(0, -1), entry];
@@ -7638,7 +7679,7 @@ function renderSyncLog() {
     const bits = [];
     if (e.x === 'plan') bits.push('plan refait');
     else if (e.x === 'new') bits.push('première lecture');
-    const work = e.r || e.u || e.b ? workBits(e.a + e.u - e.b, e.r, e.u, e.b).join(', ') : '';
+    const work = e.r || e.u || e.b ? workBits(e.a + e.u - e.b, e.r, e.u, e.b, e.q).join(', ') : '';
     if (work) bits.push(`${work} au journal ${ofDay(e.d)}`);
     else if (e.a) bits.push(`${signedPages(e.a)} au journal ${ofDay(e.d)}`);
     else if (e.p) bits.push(`${signedPages(e.p)} sans toucher au journal`);
@@ -8475,8 +8516,8 @@ async function loadLinkedFile(url, name, key) {
 }
 
 /**
- * Relit les documents liés par un lien. On commence par une vérification légère (texte seul pour Google Docs,
- * taille du fichier sinon) : si rien n'a changé depuis la dernière synchro, on s'arrête là.
+ * Relit les documents liés par un lien. Tant que la personne n'a rien demandé, on commence par une vérification légère
+ * (texte seul pour Google Docs, taille du fichier sinon) : si rien n'a changé depuis la dernière synchro, on s'arrête là.
  * Renvoie le bilan, ou null si rien n'a été tenté.
  */
 async function syncRemoteDocs({ manual, only, sigs, quiet, day }) {
@@ -8501,7 +8542,8 @@ async function syncRemoteDocs({ manual, only, sigs, quiet, day }) {
       _linkChecked.set(key, now);
       tried++;
       try {
-        // Un fichier lié relu à la demande l'est toujours en entier : sa taille seule ne dit pas tout
+        // Relu à la demande, un document l'est toujours en entier : ni la taille d'un fichier ni le texte d'un Google Doc ne disent
+        // tout (l'interligne, les marges, une image posée changent ses pages sans changer un mot)
         let sig = given;
         if (!sig && f.gdoc) {
           const text = await gdocText(f.gdoc);
@@ -8510,7 +8552,7 @@ async function syncRemoteDocs({ manual, only, sigs, quiet, day }) {
           liveSeen(key, text, sig);        // le suivi en direct profite de cette lecture
         } else if (!sig) sig = await linkSignature(f.url);
         if (!here()) return null;
-        const light = f.gdoc || !manual;
+        const light = !manual;
         if (light && sig && !_forceReview.has(key) && f.pv === 2 && f.sig && sig === f.sig) { out.upToDate++; _linkFail.delete(key); continue; }
         if (!manual && sig && _autoSkip.get(key) === sig) continue;                // synchro annulée par l'utilisateur
         if (manual && !busy) busy = toast(`Lecture de ${trunc(f.name, 30)}…`, '', { key: 'docx', duration: 300000 });
@@ -8600,7 +8642,7 @@ function liveReset() {
 
 const liveDocs = () => (writerOn() ? [] : Object.entries(state.docFiles).filter(([, f]) => f.gdoc));
 
-/* Le dernier changement vu de chaque document (signature du texte et heure, jamais le texte) reste sur l'appareil :
+/* Le dernier changement vu de chaque document (signature du texte, heure et nombre de mots, jamais le texte) reste sur l'appareil :
    si le Journal est refermé avant la relecture complète, on saura quand même de quel jour datent ces pages. */
 const liveSeenKey = () => `jdb_live_${scope()}`;
 function liveSeenAll() {
@@ -8611,12 +8653,12 @@ function liveSeenAll() {
 }
 function liveSeenGet(key) {
   const v = liveSeenAll()[key];
-  return v && typeof v.sig === 'string' && Number.isFinite(v.at) ? { sig: v.sig, at: v.at } : null;
+  return v && typeof v.sig === 'string' && Number.isFinite(v.at) ? v : null;
 }
-function liveSeenSet(key, sig, at) {
+function liveSeenSet(key, w) {
   try {
     const all = liveSeenAll();
-    all[key] = { sig, at };
+    all[key] = seenOf(w);
     for (const k of Object.keys(all)) if (!state.docFiles[k]) delete all[k];
     localStorage.setItem(liveSeenKey(), JSON.stringify(all));
   } catch { /* stockage indisponible : on fera sans */ }
@@ -8666,7 +8708,7 @@ function liveNote(key, w, r) {
   let save = false;
   if (r.closed) { save = liveCommitTime(w, r.closed); w.saved = 0; }
   if (r.changed) {
-    liveSeenSet(key, w.sig, w.changedAt);
+    if (w.session) liveSeenSet(key, w);        // (trouvé après une nuit : on ne sait pas de quand cela date, la veille reste ce qu'on a vu)
     // Toutes les cinq minutes d'écriture, le temps passé est enregistré (une fermeture brutale n'en perd pas plus)
     const st = sessionStats(w, Date.now());
     if (st && st.seconds - (w.saved || 0) >= 300) { w.saved = st.seconds; save = liveCommitTime(w, st) || save; }
@@ -8799,7 +8841,7 @@ async function liveTick(force = false) {
       const g = await syncRemoteDocs({
         manual: false, only: key, sigs: { [key]: sig },
         quiet: !!w.session,                                 // pendant une séance, le bandeau raconte déjà tout
-        day: w.changedAt ? dayKey(new Date(w.changedAt)) : null,
+        day: pendingDate(w) ? dayKey(new Date(pendingDate(w))) : null,
       });
       if (!mine()) return;
       const after = state.docFiles[key];
@@ -8967,7 +9009,10 @@ function syncOutcome(a, g, manual) {
   if (manual && !review && !applied) {
     if (g && g.failed) toast(DOC_ERRORS[g.error] || 'Lecture impossible du document lié.', 'warn', { key: 'docx', duration: 10000 });
     else if (a && a.refused && !a.upToDate) toast('Autorisez la lecture du fichier : vos pages se mettront à jour.', 'warn');
-    else if (a || g) toast(g && g.read ? 'Relu à l\'instant : pas de page de plus à compter.' : 'Déjà à jour : votre document n\'a pas changé.', 'success', { key: 'docx' });
+    else if (a || g) {
+      const side = tellAside();
+      toast(side ? `Relu. ${side}` : g && g.read ? 'Relu à l\'instant : pas de page de plus à compter.' : 'Déjà à jour : votre document n\'a pas changé.', 'success', { key: 'docx' });
+    }
   }
   // Ce que ce tour a donné, pour l'état affiché sous le bouton (un tour qui n'a rien tenté ne dit rien)
   if (a || g) {
