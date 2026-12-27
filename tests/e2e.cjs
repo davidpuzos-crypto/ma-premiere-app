@@ -1482,12 +1482,21 @@ async function begin(page, type, way) {
     assert.match(await page.textContent('#tdCap'), /Ma thèse/);
     assert.deepEqual([hits.docx, hits.pdf], [1, 1]);
     assert.ok(hits.txt >= 1);
-    // Rien n'a changé dans le document : on ne relit que son texte (léger), pas le fichier ni le PDF.
+    // Rien n'a changé : le geste relit tout de même le document en entier, puisque son texte ne dit pas tout.
     // (Le texte, lui, est relu régulièrement par le suivi en direct : on ne compte pas ses lectures.)
     await page.click('#tdPrimary');
     await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Déjà à jour/.test(t.textContent)), null, { timeout: 15000 });
-    assert.deepEqual([hits.docx, hits.pdf], [1, 1]);
+    assert.deepEqual([hits.docx, hits.pdf], [2, 2]);
     assert.ok(hits.txt >= 2);
+    // Une image d'une page dans l'introduction, puis retirée : pas un mot n'a changé. Le plan suit, la journée n'y gagne ni n'y perd rien
+    for (const [pages, shift, said, total] of [[16, 1, /^Ma thèse relu\s: \+1\sp\. · Introduction/, 13], [15, 0, /^Ma thèse relu\s: −1\sp\. · Introduction/, 12]]) {
+      Object.assign(remote, { pages, shift });
+      await page.click('#tdPrimary');
+      await toastSeen(page, said, 15000);
+      await flush(page);
+      d = await docOf(page, uid);
+      assert.deepEqual([written(d), d.activity || {}, d.cuts || {}, d.rework || {}], [total, {}, {}, {}]);
+    }
     // On a écrit dans Google Docs : un geste, pas d'aperçu. Un second appui pendant la lecture l'attend : rien n'est relu deux fois, ni passé sous silence
     Object.assign(remote, { file: 'these_v2.docx', pages: 16, shift: 1, slow: 1500 });
     await page.waitForTimeout(400);
@@ -1503,7 +1512,7 @@ async function begin(page, type, way) {
     assert.equal(d.docFiles[KEY].pages, 16);
     assert.equal(written(d), 13, 'une page de plus, lue dans le PDF');
     assert.equal(d.activity[TODAY], 1.49, '600 mots de plus, à 403 mots par page dans ce document');
-    assert.deepEqual([hits.docx, hits.pdf], [2, 2]);
+    assert.deepEqual([hits.docx, hits.pdf], [5, 5]);
     // PDF indisponible (document très lourd, Google qui peine) : la mise en page du fichier prend le relais
     Object.assign(remote, { file: 'these_v3.docx', pdf: false });
     await page.waitForTimeout(400);

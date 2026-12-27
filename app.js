@@ -8376,8 +8376,8 @@ async function loadLinkedFile(url, name, key) {
 }
 
 /**
- * Relit les documents liés par un lien. On commence par une vérification légère (texte seul pour Google Docs,
- * taille du fichier sinon) : si rien n'a changé depuis la dernière synchro, on s'arrête là.
+ * Relit les documents liés par un lien. Tant que la personne n'a rien demandé, on commence par une vérification légère
+ * (texte seul pour Google Docs, taille du fichier sinon) : si rien n'a changé depuis la dernière synchro, on s'arrête là.
  * Renvoie le bilan, ou null si rien n'a été tenté.
  */
 async function syncRemoteDocs({ manual, only, sigs, quiet, day }) {
@@ -8402,7 +8402,8 @@ async function syncRemoteDocs({ manual, only, sigs, quiet, day }) {
       _linkChecked.set(key, now);
       tried++;
       try {
-        // Un fichier lié relu à la demande l'est toujours en entier : sa taille seule ne dit pas tout
+        // Relu à la demande, un document l'est toujours en entier : ni la taille d'un fichier ni le texte d'un Google Doc ne disent
+        // tout (l'interligne, les marges, une image posée changent ses pages sans changer un mot)
         let sig = given;
         if (!sig && f.gdoc) {
           const text = await gdocText(f.gdoc);
@@ -8411,7 +8412,7 @@ async function syncRemoteDocs({ manual, only, sigs, quiet, day }) {
           liveSeen(key, text, sig);        // le suivi en direct profite de cette lecture
         } else if (!sig) sig = await linkSignature(f.url);
         if (!here()) return null;
-        const light = f.gdoc || !manual;
+        const light = !manual;
         if (light && sig && !_forceReview.has(key) && f.pv === 2 && f.sig && sig === f.sig) { out.upToDate++; _linkFail.delete(key); continue; }
         if (!manual && sig && _autoSkip.get(key) === sig) continue;                // synchro annulée par l'utilisateur
         if (manual && !busy) busy = toast(`Lecture de ${trunc(f.name, 30)}…`, '', { key: 'docx', duration: 300000 });
