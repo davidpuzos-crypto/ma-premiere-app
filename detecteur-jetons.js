@@ -2,7 +2,7 @@
    JETONS — du texte aux numéros que lit le modèle du détecteur
    Calculs seuls : ni page, ni réseau. Même découpage que celui de mmBERT (BPE, à la façon de Gemma), avec un vocabulaire réduit au
    français : un mot absent se découpe en morceaux plus petits, puis en lettres, puis en octets. Rien ne se perd.
-   Le vocabulaire (vocab.txt) : un morceau par ligne, dans l'ordre des numéros ; la première ligne dit son genre.
+   Le vocabulaire (mots.txt) : un morceau par ligne, dans l'ordre des numéros ; la première ligne dit son genre.
 ============================================================ */
 const SPACE = '\u2581';                                        // une espace, dans le vocabulaire
 const encoder = new TextEncoder();

@@ -540,15 +540,14 @@
   "comment": "Un document de 100 pages donne 80 passages environ (183 mémoires et thèses). Nombre de passages signalés à tort attendu pour un document écrit sans IA, d’après les documents dont on a lu au moins 8 passages."
  },
  "a_dire": [
-  "Sur 1 000 passages universitaires écrits par des personnes, 5 sont signalés « fort » à tort, et 19 « fort » ou « à relire » (2394 passages de 613 documents).",
-  "Sur 100 passages écrits par une IA de 2025 ou 2026, 78 sont signalés « fort », et 91 « fort » ou « à relire » (358 passages de 272 textes).",
-  "Cela dépend du texte : sur 400 autres réponses d’IA de tous genres (conversations, lettres, récits, reprises), 52 sur 100 seulement sont signalées « fort », et 69 « fort » ou « à relire ».",
-  "Un mémoire de 100 pages écrit sans IA : en moyenne 0,11 passage « fort » à tort et 0,63 « à relire », sur 80. Plusieurs passages « fort » dans un même texte ne sont donc pas un hasard ordinaire, mais ne prouvent rien à eux seuls.",
+  "Sur 1 000 passages de thèse, de mémoire ou d’article écrits par des personnes, hors résumés, 2 sont signalés « fort » à tort, et 13 « fort » ou « un peu » (4 149 passages de 869 documents).",
+  "Sur 100 passages d’IA de tous genres, 60 sont signalés « fort », et 75 « fort » ou « un peu » (750 passages qui n’ont servi ni à choisir le modèle, ni à régler les seuils). Sur ceux qui ont servi à le choisir : 78 et 91.",
+  "Un mémoire de 100 pages écrit sans IA : en moyenne 0,11 passage « fort » à tort et 0,63 « un peu », sur 80. Plusieurs passages « fort » dans un même texte ne sont donc pas un hasard ordinaire, mais ne prouvent rien à eux seuls.",
   "Une IA à qui l’on demande d’écrire comme une personne passe inaperçue : 0 sur 20 textes repérés. Un texte de la personne reformulé par une IA : 10 sur 30.",
-  "Les résumés de mémoire ou de thèse sont plus exposés aux fausses alertes : 1,7 % « fort », 4,6 % en comptant « à relire » (523 résumés).",
-  "Étudiants dont le français n’est pas la langue maternelle : 0 sur 167 copies signalées « fort », 3 sur 167 en comptant « à relire ».",
-  "Moins de 150 mots : on ne juge pas.",
-  "Un second échantillon, arrivé après le réglage, confirme les fausses alertes : sur les deux, 7 passages de mémoire, de thèse ou d’article sur 2754 sont signalés « fort » à tort, et 35 en comptant « à relire »."
+  "Les résumés de mémoire ou de thèse sont bien plus exposés aux fausses alertes (1,3 % « fort », 5,4 % en tout, sur 1 023) : le site ne les lit pas.",
+  "Dans un livre ou un roman, environ un passage sur vingt est signalé à tort, presque toujours « un peu » (11 sur 236, dont 1 « fort »).",
+  "Étudiants dont le français n’est pas la langue maternelle : 0 sur 167 rédactions courtes signalées « fort », 3 en tout. Aucune mesure sur un mémoire entier.",
+  "Moins de 150 mots : on ne juge pas."
  ],
  "second_echantillon": {
   "comment": "Ajouté le 26 décembre au soir. Mêmes seuils et même modèle, sur d’autres textes, arrivés après le réglage des seuils : mémoires, thèses et articles de HAL ; résumés de theses.fr (soutenances jusqu’en 2021) ; encyclopédie, pages web de 2019 et 2020, livres du domaine public, textes personnels simples ; réponses d’IA de 2024 à 2026 (compar:IA), tous genres. Aucun de ces textes n’est dans la première mesure.",
@@ -736,6 +735,59 @@
      "passages": 1023,
      "taux": 0.0538
     }
+   }
+  }
+ },
+ "ce_que_lit_le_detecteur": {
+  "comment": "Depuis la version 7.2.0 du site, les résumés ne sont plus lus. Les deux échantillons ensemble, comptés de nouveau par une relecture indépendante.",
+  "sans_les_resumes": {
+   "fort": {
+    "signales": 9,
+    "passages": 4149,
+    "documents": 869,
+    "taux": 0.0022,
+    "intervalle": [
+     0.001,
+     0.004
+    ]
+   },
+   "relire": {
+    "signales": 52,
+    "passages": 4149,
+    "documents": 869,
+    "taux": 0.0125,
+    "intervalle": [
+     0.009,
+     0.017
+    ]
+   }
+  },
+  "sans_les_resumes_apres_le_reglage": {
+   "fort": {
+    "signales": 5,
+    "passages": 2278,
+    "documents": 779,
+    "taux": 0.0022
+   },
+   "relire": {
+    "signales": 30,
+    "passages": 2278,
+    "documents": 779,
+    "taux": 0.0132
+   }
+  },
+  "resumes_non_lus": {
+   "fort": {
+    "signales": 13,
+    "passages": 1023,
+    "documents": 965,
+    "taux": 0.0127
+   },
+   "relire": {
+    "signales": 55,
+    "passages": 1023,
+    "documents": 965,
+    "taux": 0.0538
    }
   }
  }

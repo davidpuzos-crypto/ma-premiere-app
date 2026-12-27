@@ -116,7 +116,7 @@ export async function openDetector({ base = detectorBase(), step = null, signal 
       if (sig && sig.aborted) throw aborted();
       const mine = [];
       const quit = () => {
-        worker.postMessage({ what: 'drop', upTo: last });
+        worker.postMessage({ what: 'drop', ids: mine.filter(id => waiting.has(id)) });
         for (const id of mine) { const w = waiting.get(id); if (w) { waiting.delete(id); w.no(aborted()); } }
       };
       let done = 0;

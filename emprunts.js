@@ -7,8 +7,10 @@
      twice()       les phrases déjà écrites ailleurs dans le même travail
      shared()      les passages communs avec un document que la personne donne à comparer, même un peu retouchés
      alike()       la comparaison elle-même, qui sert aussi aux articles de Wikipédia que plagiat.js télécharge
+     besides()     ce qui est écrit là où se donne la source d'un passage sans guillemets
 ============================================================ */
 import { countOf, low, plain, quotesIn, sentencesOf, study } from './relecture.js';
+import { countWords } from './outline.js';
 import { sentencePrint } from './prints.js';
 
 const HOLE = '\ufffc';
@@ -20,6 +22,9 @@ export const EMPTY = new Set('le la les un une des de du et ou où mais donc or 
 
 const LONG = 90;                  // un titre de thèse fait parfois quatre lignes : son début suffit à le reconnaître
 export const quoted = title => `« ${title.length > LONG ? `${title.slice(0, LONG).replace(/\s+\S*$/, '')}…` : title} »`;
+/** Sans guillemets, mais avec sa source : presque tous ses mots sont ceux du document. Ce n'est plus dit avec des mots à soi. */
+export const nearly = (n, of) => n * 10 >= of * 9;
+export const SOURCED = { same: 'La source y est ; il manque les guillemets.', nearly: 'La source y est. Des guillemets aussi, si c\'est mot pour mot.' };
 
 /* ------------------------------------------------------------
    LES CITATIONS SANS SOURCE
@@ -27,6 +32,9 @@ export const quoted = title => `« ${title.length > LONG ? `${title.slice(0, LON
 // Une parenthèse avec un nom ou un nombre, un numéro entre crochets, une note, une citation Zotero, « ibid. »
 const SOURCE = /\([^()]*(?:\d|\p{Lu})[^()]*\)|\[\d[^\]]{0,40}\]|\ufffc|(?:^|[^\p{L}])(?:[Ii]bid|[Oo]p\. ?cit|[Ii]d\.)/u;
 const NUMBER = /^[.,]?\s?\d{1,3}(?![\d\p{L}])/u;           // l'appel d'une note devenue du texte ordinaire
+// Une vraie référence : un nom avec son année ou sa page, un numéro entre crochets, une adresse, « ibid. ». « (voir annexe 3) », « (n = 26) » n'en sont pas
+const CLEAR = /\([^()]*(?!(?:Voir|Cf|Annexe|Fig|Figure|Tableau|Chap|Chapitre|Partie|Section)(?!\p{L}))\p{Lu}[^()]*(?:(?:1[5-9]|20)\d\d(?!\d)|(?:^|[^\p{L}])pp?\. ?\d)[^()]*\)|\p{Lu}[\p{L}\p{M}'-]+(?: et (?:al\.?|\p{Lu}[\p{L}\p{M}'-]+))? \((?:1[5-9]|20)\d\d(?!\d)[^()]*\)|\[\d[^\]]{0,40}\]|https?:\/\/|(?:^|[^\p{L}])(?:[Ii]bid|[Oo]p\. ?cit|[Ii]d\.)/u;
+export const clearly = s => CLEAR.test(s);
 
 /** Où chercher la source d'un passage cité : sa phrase, la suivante, et ce qui l'annonce s'il ouvre une phrase ou un paragraphe. */
 function around(blocks, i, q, lines) {
@@ -72,6 +80,30 @@ export function citedIn(blocks) {
 }
 
 const printOf = s => sentencePrint(s.split(HOLE).join(''));
+
+/** Ce qu'on lit entre deux places d'un paragraphe, ses notes et ses citations comprises, entre parenthèses. */
+function told({ text, notes = [] }, a, b) {
+  let [out, k] = ['', a];
+  for (const [at, size, said] of notes) if (at >= a && at < b) { out += `${text.slice(k, at)}${HOLE} (${said}) `; k = at + size; }
+  return plain(k < b ? out + text.slice(k, b) : out);
+}
+/**
+ * Ce qui est écrit là où se donne la source d'un passage sans guillemets : le reste de sa première et de sa dernière phrase, la note
+ * qui suit le point, la ligne qui l'annonce. first, last : ses deux bouts, [paragraphe, début, fin]. Les sources qu'il contient ne
+ * comptent pas : recopié, il les a peut-être apportées avec lui. wide : tout le paragraphe, quand on sait quelle source y chercher.
+ */
+export function besides(blocks, [i, a], [j, , b], wide = false) {
+  const [one, two] = [blocks[i], blocks[j]];
+  const [start] = (!wide && sentencesOf(plain(one.text)).filter(([x]) => x <= a).pop()) || [0];
+  let [, end] = (!wide && sentencesOf(plain(two.text)).find(([, y]) => y >= b)) || [0, two.text.length];
+  const [call] = /^\s*\ufffc+/.exec(two.text.slice(end)) || [''];
+  end += call.length;
+  const near = [told(one, start, a), told(two, b, end)];
+  const [before, after] = [blocks[i - 1], blocks[j + 1]].map(x => (x && x.kind !== 'h' ? told(x, 0, x.text.length).trim() : ''));
+  if (!one.text.slice(0, a).trim() && /[:,]$/.test(before)) near.push(before.slice(-200));
+  if (!two.text.slice(b).replace(/[.\s\ufffc]/g, '') && /^\(/.test(after)) near.push(after.slice(0, 200));
+  return near.join(' ').trim();
+}
 
 /** Les citations d'au moins huit mots que ne suit aucune source. put : où l'ajouter, juste après les guillemets. */
 export function unsourced(blocks, { kept = new Set(), cited = citedIn(blocks) } = {}) {
@@ -128,7 +160,7 @@ export function twice(blocks, elsewhere, { kept = new Set() } = {}) {
 /* ------------------------------------------------------------
    UN DOCUMENT À COMPARER
 ------------------------------------------------------------ */
-const fold = w => w.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/œ/g, 'oe').replace(/æ/g, 'ae');
+export const fold = w => w.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/œ/g, 'oe').replace(/æ/g, 'ae');
 /** Les mots d'un texte, sans accents ni majuscules ; « l' », « d' », « qu' » ne comptent pas : [{ w, a, b }]. */
 export function wordsOf(text) {
   const out = [];
@@ -207,13 +239,21 @@ export function shared(blocks, book, { kept = new Set(), cited = citedIn(blocks)
       // Un ou deux mots de la phrase d'avant ou de celle d'après sont restés avec : le passage s'en passe, s'il est encore assez long
       for (const x of firsts) if (x > from && x <= from + STRAY && to - x >= RUN) { n -= x - from; from = x; }
       for (const x of firsts) if (x < to && x >= to - STRAY && x - from >= RUN) { n -= to - x; to = x; }
-      const [a, b] = [ws[from].a, ws[to - 1].b];
-      out.push({ i, a, b, n, of: to - from, inside: mine.find(q => q.a <= a && q.b >= b) });
+      let [a, b] = [ws[from].a, ws[to - 1].b];
+      const [, l = ''] = /(?:^|[^\p{L}])((?:[cdjlmnst]|(?:jus|lors|puis|quoi)?qu)['’ʼ])$/iu.exec(text.slice(0, a)) || [];
+      a -= l.length;                                                                        // « l'enseignement » : le passage ne commence pas au milieu
+      const inside = mine.find(q => q.a <= a && q.b >= b);
+      const exact = n >= to - from;
+      const cites = !inside && clearly(besides(blocks, [i, a], [i, a, b]));
+      if (cites && !nearly(n, to - from)) continue;                                         // dit avec ses mots à soi, et une source est là
+      const of = countWords(text.slice(a, b));
+      out.push({ i, a, b, inside, exact, cites, of, n: exact ? of : Math.max(1, Math.min(of - 1, Math.round(n * of / (to - from)))) });
     }
   });
-  return out.map(({ i, a, b, n, of, inside }) => ({
+  return out.map(({ i, a, b, n, of, inside, exact, cites }) => ({
     kind: inside ? 'quote' : 'file', from: [i, a], to: [i, b], marks: [[i, a, b]], put: inside ? [inside.to, inside.long ? blocks[inside.to].text.trimEnd().length : inside.b] : null,
-    title: inside ? 'Citation sans source' : 'Passage repris', why: `${n < of ? `${n} de ces ${of} mots` : `Ces ${n} mots`} se trouvent aussi dans ${quoted(book.title)}.`,
-    tip: inside ? 'Ajoutez la source juste après.' : 'Si ce n\'est pas de vous, faites-en une citation.', keep: [printOf(blocks[i].text.slice(a, b))], mute: [],
+    does: !inside && (exact || cites) ? 'quote' : 'source', title: inside ? 'Citation sans source' : 'Passage repris', why: `${exact ? `Ces ${n} mots` : `${n} de ces ${of} mots`} se trouvent aussi dans ${quoted(book.title)}.`,
+    tip: inside ? 'Ajoutez la source juste après.' : cites ? SOURCED[exact ? 'same' : 'nearly'] : `Si ce n'est pas de vous, ${exact ? 'faites-en une citation' : 'ajoutez la source, et des guillemets si c\'est mot pour mot'}.`,
+    keep: [printOf(blocks[i].text.slice(a, b))], mute: [],
   })).filter(r => !kept.has(r.keep[0]));
 }
