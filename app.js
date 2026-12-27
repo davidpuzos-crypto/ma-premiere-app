@@ -81,7 +81,7 @@ import * as FS from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestor
 import {
   dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, weekday, mondayOf, frDate,
   nthWritingDay, pagesOn, hasNotes, streak,
-  forecast, lately, NEAR_END, END_MARGIN, percent, weeklyPages, bestWeek, spanWords, schedule, writeOrder, normalizeTitle, normalizeFull, isSidePart, sideSections, afterSources, titleScore, clamp, distribute,
+  forecast, steadyPace, lately, NEAR_END, END_MARGIN, percent, weeklyPages, bestWeek, spanWords, schedule, writeOrder, normalizeTitle, normalizeFull, isSidePart, sideSections, afterSources, titleScore, clamp, distribute,
   parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, jokerOn, jokersInWeek, entryKind, kindTag, isPauseKind,
   isActiveDay, writtenOn, writingSeconds, ACTIVE_SECONDS, dayExpected, plusDays, rescue, elsewhereOn, reworkedOn, cutOn, workedOn, sayDate, sessionOn, nextSession, cleanSessions, cleanDates, cleanDays, cleanSent, worksOn, SESSION_MIN, SESSION_MAX,
 } from './core.js';
@@ -2237,11 +2237,6 @@ const pageWord = n => plural(Math.round(n * 10) / 10, 'page', 'pages');
 const writtenLabel = n => (Math.round(n * 10) / 10 >= 2 ? 'pages rédigées' : 'page rédigée');
 const writtenWords = n => `${fmt1(n)} ${writtenLabel(n)}`;
 
-/* Tant que le rythme repose sur peu de pages (suivi de moins de quatre semaines, ou moins d'une douzaine de pages
-   en mémoire), une seule page déplace la date de plusieurs mois : on l'affiche, mais on ne chiffre pas encore ce
-   que « rapporte » une page. */
-const steadyPace = p => p.basis === 'recent' && p.tracked >= 28 && p.pages >= 12;
-
 /** Le jour où le rythme de la personne remplacera l'hypothèse : « lundi 11 janvier », ou « dès vos premières pages ». */
 function ownPaceWhen(p) {
   if (!state.trackedSince) return 'après deux semaines de suivi';
@@ -2282,6 +2277,7 @@ const shiftWords = (was, now, how) => paceShift(was, now, state.writingDays.leng
 function verdictOf(fc) {
   if (fc.status === 'done') return state.deadline < todayKey() ? null : { cls: 'ok', text: state.group && Groupe.leaves(state.chapters).every(l => l.review === 'ok') ? 'tout est relu' : 'place à la relecture' };
   if (fc.status === 'overdue') return { cls: 'late', text: state.deadlineMonth ? 'mois passé : à ajuster' : 'date passée : à ajuster' };
+  if (!fc.projectedEnd) return null;                                    // pas encore de date à ce rythme : rien à comparer
   if (fc.status === 'ontrack') return { cls: 'ok', text: fc.margin >= 7 ? `${spanWords(fc.slack)} d'avance` : 'dans les temps' };
   if (fc.status === 'behind' && !fc.late) return { cls: 'warn', text: fc.slack >= 7 ? `à temps, avec ${spanWords(fc.slack)} pour relire` : 'à temps, mais tout juste' };
   return null;
@@ -2507,6 +2503,8 @@ function paceHowHTML(fc) {
     const h = diffDays(today, fc.projectedEnd);
     const span = h < 21 ? 'à quelques jours près' : monthSpan(addDays(today, Math.round(h * (1 - END_MARGIN))), addDays(today, Math.round(h * (1 + END_MARGIN))));
     out.push(`C'est un pronostic, pas une promesse : comptez un tiers de marge, en plus ou en moins. Ici, ${span}.`);
+  } else if (v > 0 && fc.status !== 'done') {
+    out.push('La <b>date</b> de fin s\'affichera après quelques bonnes semaines : pour l\'instant, une seule page la ferait trop bouger.');
   }
   if (fc.writingEnd && fc.status !== 'done') {
     out.push(`<b>À tenir</b> : ${lastDays(fc) ? 'ce qui reste à écrire, pour finir' : 'le rythme pour écrire la dernière page'} le ${fmtDateShort(fc.writingEnd)}${fc.proof > 0 ? ` et garder ${spanWords(fc.proof)} pour relire avant ${W().dl.the}. Ce temps se règle avec « Modifier », à côté de la date` : ''}.`);

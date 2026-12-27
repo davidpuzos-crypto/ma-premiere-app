@@ -283,7 +283,7 @@ Limites connues : entre deux relectures complètes, le chiffre affiché est une 
 
 ### Le pronostic : « à ce rythme, dernière page le… »
 
-**Pas de verdict sans recul.** Il faut avoir vu une semaine entière et la moitié d'une autre, hors pauses, ou une rédaction commencée depuis deux semaines avec des pages déjà écrites, pour que le Journal parle de « votre rythme » et annonce une date. Avant, il dit ce qu'il faut viser, le rythme à tenir et la date de la dernière page, et quel jour votre rythme à vous s'affichera.
+**Pas de verdict sans recul.** Il faut avoir vu une semaine entière et la moitié d'une autre, hors pauses, ou une rédaction commencée depuis deux semaines avec des pages déjà écrites, pour que le Journal parle de « votre rythme ». La date de fin attend, elle, de tenir (`endHolds`) : quatre semaines de suivi et douze pages, ou un rythme pris sur douze semaines, ou cinq pages et une fin à moins d'un an. Plus tôt, elle sauterait de plusieurs années en deux jours : ni elle ni l'avance ne s'affichent, au tableau de bord comme dans l'agenda. Tant qu'il n'y a pas de rythme, il dit ce qu'il faut viser, le rythme à tenir et la date de la dernière page, et quel jour votre rythme à vous s'affichera.
 
 **Le temps de relire** (`proofDays`) est gardé entre la dernière page et le rendu : un cinquième du temps qui restait le jour où la date a été donnée (`dueFrom`), sans dépasser trois semaines pour une thèse ou un livre, deux pour un mémoire, une pour un rapport ou un dossier. Il se règle dans « Finir à temps ». Le rythme à tenir en tient compte ; l'avance, elle, est l'écart entre les deux dates que l'on lit à l'écran, la dernière page et le rendu.
 

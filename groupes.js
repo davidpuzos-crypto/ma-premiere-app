@@ -31,7 +31,7 @@
 
    Ce module est pur : ni base, ni écran (commun.js parle à la base, equipe.js dessine).
 ============================================================ */
-import { isDayKey, addDays, diffDays, mondayOf, proofDays, aimPassed, writeOrder, isSidePart, forecast, writtenWeek, sayDate, frDate, spanWords, distribute } from './core.js';
+import { isDayKey, addDays, diffDays, mondayOf, proofDays, aimPassed, writeOrder, isSidePart, forecast, endHolds, writtenWeek, sayDate, frDate, spanWords, distribute } from './core.js';
 import { blankPlan } from './projets.js';
 export { noteOn } from './core.js';
 
@@ -824,7 +824,7 @@ export function teamForecast(state, totals, today) {
   const some = Object.keys(state.group.here || {}).length > 0;
   for (const x of peopleOf(state)) {
     if (!x.left || (some && !x.here)) continue;      // qui n'est jamais entré n'a pas de rythme à soi : ses pages suivent celui du groupe
-    const own = forecast({ ...team, activity: paceOf(state, x.id), startDate: null }, { total: x.target, written: x.written }, today).projectedEnd;
+    const own = forecast({ ...team, activity: paceOf(state, x.id), startDate: null }, { total: x.target, written: x.written }, today).roughEnd;
     if (own && own > end) end = own;
   }
   if (!end || end <= fc.projectedEnd) return fc;
@@ -836,6 +836,7 @@ export function teamForecast(state, totals, today) {
   const near = Math.max(Math.floor(fc.proof / 5), Math.round(diffDays(today, end) * 0.03));
   if (fc.status === 'ontrack' || fc.status === 'behind') out.status = out.margin >= -near ? 'ontrack' : 'behind';
   out.late = out.status === 'behind' && out.slack < 0;
+  if (!endHolds(team, fc.pace, fc.written, today, end)) Object.assign(out, { projectedEnd: null, margin: null, slack: null });
   return out;
 }
 

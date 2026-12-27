@@ -205,7 +205,7 @@ export function prognosisMoods(c) {
   if (c.status === 'done') return ['done'];
   if (c.paused) return ['paused'];
   if (c.basis === 'early') return ['early'];
-  if (!c.hasEnd) return ['none'];
+  if (!c.hasEnd) return c.velocity > 0 ? [] : ['none'];      // un rythme, mais pas encore de date : « vos premières pages » sont déjà là
   // Le jour où l'on a écrit, on fête : pas de remarque sur la date
   const happy = c.gainToday > 0;
   const moods = happy && c.told !== false ? ['gain'] : [];

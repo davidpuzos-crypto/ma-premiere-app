@@ -279,6 +279,28 @@ assert.equal(fcOver.status, 'overdue');
   assert.equal(C.forecast(st(4, 10, { startDate: '2026-03-01' }), { total: 150, written: 60 }, today).pace.basis, 'average');
   assert.equal(C.forecast(st(4, 10, { startDate: '2026-11-15' }), { total: 150, written: 60 }, today).pace.basis, 'early', 'commencé il y a dix jours : trop court pour une moyenne');
 }
+// Un rythme encore jeune : le nombre se lit, la date attend de tenir. Une thèse reprise après des coupes annonçait août 2034, puis décembre 2029 deux jours plus tard
+{
+  const st = { trackedSince: '2026-12-21', writingDays: [1, 2, 3, 4, 5], pauses: [{ from: '2027-01-02', to: '2027-01-11' }], activity: { '2026-12-22': 4, '2026-12-23': 3, '2026-12-28': 3, '2026-12-30': -10, '2027-01-19': 1, '2027-01-20': 1.5, '2027-01-22': 4 } };
+  const at = (day, total, more = {}, written = 118) => C.forecast({ ...st, activity: Object.fromEntries(Object.entries(st.activity).filter(([k]) => k <= day)), ...more }, { total, written }, day);
+  for (const day of ['2027-01-20', '2027-01-22', '2027-01-25']) {
+    const f = at(day, 380);
+    assert.ok(f.velocity > 0 && f.roughEnd > '2029', `${day} : ${f.roughEnd}`);
+    assert.deepEqual([f.projectedEnd, f.gainToday, f.gainPerPage], [null, 0, null], day);
+    // Avec une date de rendu, le rythme et ce qu'il en faut se comparent encore ; l'avance ou le retard, qui se liraient sur cette date, non
+    const d = at(day, 380, { deadline: '2028-02-28', dueFrom: '2026-12-21' });
+    assert.deepEqual([d.status, d.projectedEnd, d.margin, d.slack, d.need > 4], ['behind', null, null, null, true], day);
+  }
+  // Cinq pages et une fin à moins d'un an : elle tient. Deux pages et demie, non
+  assert.deepEqual([at('2027-01-22', 160).projectedEnd, at('2027-01-20', 125).projectedEnd], [at('2027-01-22', 160).roughEnd, null]);
+  assert.ok(C.diffDays('2027-01-22', at('2027-01-22', 160).projectedEnd) < 365);
+  // Quatre semaines et douze pages, ou douze semaines à petites touches : aussi loin qu'elle soit
+  const even = (weeks, pages, today = '2027-01-25') => C.forecast({ trackedSince: C.addDays(today, -7 * weeks), writingDays: [1, 2, 3, 4, 5], activity: Object.fromEntries(Array.from({ length: weeks }, (_, i) => [C.addDays(today, -7 * i - 3), pages])) }, { total: 400, written: 50 }, today);
+  assert.deepEqual([even(4, 3), even(12, 0.8), even(3, 3), even(8, 1)].map(f => [!!f.roughEnd, !!f.projectedEnd]), [[true, true], [true, true], [true, false], [true, false]]);
+  // Une moyenne depuis la date de début : douze semaines de rédaction la font tenir, trois semaines et quatre pages non
+  const since = (startDate, written) => C.forecast({ trackedSince: '2027-01-25', startDate, activity: {}, writingDays: [1, 2, 3, 4, 5] }, { total: 380, written }, '2027-01-25');
+  assert.deepEqual([since('2026-03-01', 60), since('2027-01-04', 4)].map(f => [f.pace.basis, !!f.roughEnd, !!f.projectedEnd]), [['average', true, true], ['average', true, false]]);
+}
 // Le temps gardé pour relire suit le temps qui reste, sans dépasser l'usage du type d'écrit
 {
   const today = '2026-11-25';
@@ -767,7 +789,8 @@ console.log('visuals.js : dessins OK');
   const moods = c => H.prognosisMoods({ ...base, ...c }).join('+');
   assert.equal(moods({ status: 'done' }), 'done');
   assert.equal(moods({ status: 'behind', margin: -40, paused: true }), 'paused', 'en pause, on ne parle pas de retard');
-  assert.equal(moods({ status: 'nopace', hasEnd: false }), 'none');
+  assert.equal(moods({ status: 'nopace', hasEnd: false, velocity: 0 }), 'none');
+  assert.equal(moods({ status: 'behind', hasEnd: false }) + moods({ status: 'none', hasEnd: false }), '', 'un rythme, mais une date qui ne tient pas encore : « vos premières pages » serait faux');
   assert.equal(moods({ status: 'nopace', hasEnd: false, basis: 'early' }), 'early', 'les premiers jours, le Journal observe');
   assert.equal(moods({ status: 'behind', margin: -9, tight: true }), 'tight', 'à temps, mais juste');
   assert.equal(moods({ status: 'ontrack', margin: 90 }), 'ahead_big');
