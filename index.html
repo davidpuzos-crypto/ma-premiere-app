@@ -226,6 +226,11 @@
         <p><b>On vous attend pour écrire.</b> En même temps, sur le même chrono, chaque personne sur son texte. Sans micro. Connectez-vous ou créez votre compte, c'est gratuit&nbsp;: votre invitation s'ouvre juste après.</p>
       </section>
 
+      <!-- L'adresse qui finit par #promo, envoyée par quelqu'un -->
+      <section class="guest-card guest-salon hidden" id="guestPromo">
+        <p><b>On vous attend dans la promo.</b> Des personnes qui écrivent, sous pseudonyme, s'encouragent et se répondent. Créez votre compte, c'est gratuit&nbsp;: elle s'ouvre juste après.</p>
+      </section>
+
       <div class="auth-card" data-form>
         <div class="auth-tabs" role="tablist">
           <button class="auth-tab"        id="tabSignin" onclick="switchAuthTab('signin')">Se connecter</button>
@@ -612,6 +617,7 @@
             <div class="card-head"><h2 class="card-title">Les membres</h2><button type="button" class="link-btn" onclick="promoDo('pane', 'fil')">Retour au fil</button></div>
             <div class="crew" id="promoCrew"></div>
             <ul class="members" id="promoMembers"></ul>
+            <button type="button" class="link-btn" onclick="promoDo('bring')">Faire venir quelqu'un</button>
           </section>
         </div>
 
@@ -622,7 +628,7 @@
           <!-- Pour qui a la charge de la modération -->
           <section class="card promo-side hidden" id="promoMod">
             <h2 class="card-title">Modération</h2>
-            <p>Signalements reçus, contenus à retirer, membres à exclure.</p>
+            <p id="pmWait"></p>
             <button type="button" class="btn btn-neutral btn-sm" onclick="promoDo('mod')">Ouvrir</button>
           </section>
 
@@ -1136,11 +1142,16 @@
   </div>
 </div>
 
+<!-- Fiche d'un membre de la promo -->
+<div class="modal-overlay hidden" id="fellowModal" role="dialog" aria-modal="true" aria-label="Fiche d'un membre de la promo">
+  <div class="modal modal-wide" id="fellowSheet"></div>
+</div>
+
 <!-- Ma fiche dans la promo -->
 <div class="modal-overlay hidden" id="promoModal" role="dialog" aria-modal="true" aria-labelledby="ppTitle">
   <div class="modal modal-wide">
     <h2 id="ppTitle">Ma fiche dans la promo</h2>
-    <p class="modal-sub" id="ppSub">Vous y êtes sous un pseudonyme. Personne n'y voit votre nom, votre adresse, votre sujet ni votre plan.</p>
+    <p class="modal-sub" id="ppSub">Les membres voient votre pseudonyme, votre type d'écrit et ce que vous remplissez ici. Jamais votre nom, votre adresse, votre sujet ni votre plan.</p>
     <div class="pp-photo hidden" id="ppPhoto">
       <button type="button" class="post-avatar" id="ppFace" onclick="promoDo('choosePhoto')" tabindex="-1" aria-hidden="true"></button>
       <div>
@@ -1174,7 +1185,7 @@
     <details class="pm-adv" id="ppMore">
     <summary>Me présenter <span class="opt">(facultatif)</span></summary>
     <div class="form-group hidden" id="ppBioGroup">
-      <label class="form-label" for="ppBio">Présentation <span class="opt">(visible des membres)</span></label>
+      <label class="form-label" for="ppBio">Présentation <span class="opt">(160&nbsp;signes au plus)</span></label>
       <textarea id="ppBio" class="form-control" rows="3" maxlength="160" placeholder="ex. J'écris le soir, après le travail. Vos astuces pour tenir le rythme m'intéressent."></textarea>
     </div>
     <div class="form-grid">
@@ -1212,18 +1223,13 @@
       <p class="menu-label">Membres masqués</p>
       <ul id="ppMuted"></ul>
     </div>
+    <button type="button" class="link-btn danger hidden" id="ppLeave" onclick="leavePromo()">Quitter la promo</button>
     <div class="modal-actions">
-      <button class="btn btn-ghost danger hidden" id="ppLeave" onclick="leavePromo()">Quitter la promo</button>
       <span class="spacer"></span>
       <button class="btn btn-neutral" onclick="closeModal('promoModal')">Annuler</button>
       <button class="btn btn-primary" id="ppSave" onclick="savePromoProfile()">Rejoindre</button>
     </div>
   </div>
-</div>
-
-<!-- Fiche d'un membre de la promo -->
-<div class="modal-overlay hidden" id="fellowModal" role="dialog" aria-modal="true" aria-label="Fiche d'un membre de la promo">
-  <div class="modal modal-wide" id="fellowSheet"></div>
 </div>
 
 <!-- La charte de la promo -->

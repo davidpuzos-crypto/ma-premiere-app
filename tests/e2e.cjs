@@ -3589,7 +3589,7 @@ async function begin(page, type, way) {
     // Refermer sans rejoindre n'engage à rien
     await page.tap('#tkJoin button');
     await page.waitForSelector('#promoModal:not(.hidden)');
-    await page.tap('#promoModal >> text=Annuler');
+    await page.tap('#promoModal button.btn:has-text("Annuler")');
     assert.equal(await stored(page, 'profiles/u_pas'), undefined);
     assert.ok(await page.isVisible('#tkJoin'));
     await page.tap('#tkJoin button');
@@ -4081,7 +4081,7 @@ async function begin(page, type, way) {
     const open = await stored(page, key);
     assert.ok(/^\d{4}-S\d\d$/.test(open.week) && open.pct > 0 && open.weekPages > 0 && open.streak > 0, JSON.stringify(open));
     await page.evaluate(() => promoDo('pane', 'members'));
-    assert.match(await row(), /Plan B \(vous\) Thèse\s*$/);
+    assert.match(await row(), /Plan B \(vous\) Thèse · vient d'arriver\s*$/);
     assert.equal(parseInt(await crew(), 10), parseInt(before, 10) + 1, 'une personne de plus a écrit cette semaine');
     assert.deepEqual(page._errors, []);
     await ctx.close();

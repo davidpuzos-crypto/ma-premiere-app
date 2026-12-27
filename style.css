@@ -1395,6 +1395,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .fw-notes { margin-top: 16px; padding-top: 6px; border-top: 1px solid var(--line); text-align: left; }
 .fw-bio { max-width: 420px; margin: 10px auto 0; text-align: center; line-height: 1.45; color: var(--ink-2); overflow-wrap: anywhere; }
 .fw-posts .menu-label { margin: 8px 0 2px; }
+.modal .fw-name { padding-right: 0; }
 .fw-more { display: flex; justify-content: center; gap: 6px 18px; flex-wrap: wrap; margin-top: 14px; }
 .fw-more .link-btn { font-size: var(--f-xs); color: var(--ink-3); }
 
@@ -1509,6 +1510,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .post-last:hover .post-all { text-decoration: underline; text-underline-offset: 3px; }
 .post-last.bare { display: block; }
 /* Personne n'a encore répondu : un champ qui attend, sous mon visage */
+.post-last.ask { align-items: center; }
 .post-last.ask .bubble { justify-self: stretch; padding: 8px 14px; border: 1px solid var(--line-2); border-radius: 19px; }
 .post-last.ask .bubble-t { color: var(--ink-3); }
 .post-last.ask .avatar .ic { width: 15px; height: 15px; }
@@ -1692,7 +1694,7 @@ button.cam-tile:hover .cam-im { box-shadow: 0 0 0 2px var(--cream-3); }
 
 .members { list-style: none; display: flex; flex-direction: column; margin: 0 -8px; }
 .member { display: flex; align-items: center; gap: 8px; padding: 2px 8px 2px 0; border-radius: var(--r); }
-.member-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 10px 8px; border: none; background: none; text-align: left; }
+.member-main { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 12px; padding: 10px 8px; border: none; background: none; text-align: left; }
 .member-who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .member-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .member-meta { font-size: var(--f-xs); color: var(--ink-3); }

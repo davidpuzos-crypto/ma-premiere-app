@@ -224,7 +224,7 @@ function setWork(t) {
   render();
   if (location.hash === START_HASH) history.back();
   if (!first) return;
-  if (_view === 'write') openWriter(true); else showStart();
+  if (_view === 'write') openWriter(true); else if (_view !== 'promo') showStart();
   openInvitation();
 }
 
@@ -10447,6 +10447,7 @@ const promo = createPromo({
   api: { url: 'https://firestore.googleapis.com/v1', root: `projects/${firebaseConfig.projectId}/databases/(default)/documents` },
   stats: publicStats,
   kind: () => workOf(shownProject().s.workType),
+  asks: () => !state.workType && planBlank(), setKind: setWork,
   visible: () => _view === 'promo',
   setView: v => { if (_view !== v) setView(v); },
   heatmap: (heat, weeks) => heatmapHTML(heat, weeks),
@@ -11095,6 +11096,7 @@ onAuthStateChanged(auth, (user) => {
     if (shared) promo.showGuest(shared);
     if (link.has('salon')) promo.salon.invited(link.get('salon'));
     document.getElementById('guestSalon').classList.toggle('hidden', !promo.salon.pending());
+    document.getElementById('guestPromo').classList.toggle('hidden', location.hash !== '#promo' || !!lsGet('jdb_known'));
     if (link.has('groupe')) equipe.arrive(link.get('groupe'));
     equipe.showGuest();
     setTimeout(() => { if (!currentUser) offerCode(); }, 1500);

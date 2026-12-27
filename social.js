@@ -654,17 +654,9 @@ export function createSocial({ fs: F, db, uid, api = null }) {
     return out;
   }
 
-  /** La dernière réponse d'une publication, pour l'aperçu du fil. Déjà sur l'appareil, elle ne coûte aucune lecture. */
+  /** La dernière réponse d'une publication, pour l'aperçu du fil : la plus récente de celles qui restent. « lc » peut être celle d'une réponse supprimée. */
   async function lastReply(post) {
     if (!post.replies) return null;
-    if (post.lc) {
-      const ref = C(post.id, post.lc);
-      let snap = null;
-      try { snap = await F.getDocFromCache(ref); } catch { /* pas encore lue ici */ }
-      if (!snap || !snap.exists()) snap = await F.getDoc(ref);
-      if (snap.exists()) return cleanReply(post.lc, snap.data());
-    }
-    // « lc » était une réponse supprimée : on demande la plus récente de celles qui restent
     const got = await F.getDocs(F.query(F.collection(db, 'posts', post.id, 'comments'), F.orderBy('at', 'desc'), F.limit(1)));
     let out = null;
     got.forEach(d => { out = cleanReply(d.id, d.data()); });
