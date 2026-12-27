@@ -32,6 +32,9 @@ export const SOURCED = { same: 'La source y est ; il manque les guillemets.', ne
 // Une parenthèse avec un nom ou un nombre, un numéro entre crochets, une note, une citation Zotero, « ibid. »
 const SOURCE = /\([^()]*(?:\d|\p{Lu})[^()]*\)|\[\d[^\]]{0,40}\]|\ufffc|(?:^|[^\p{L}])(?:[Ii]bid|[Oo]p\. ?cit|[Ii]d\.)/u;
 const NUMBER = /^[.,]?\s?\d{1,3}(?![\d\p{L}])/u;           // l'appel d'une note devenue du texte ordinaire
+// Une vraie référence : un nom avec son année ou sa page, un numéro entre crochets, une adresse, « ibid. ». « (voir annexe 3) », « (n = 26) » n'en sont pas
+const CLEAR = /\([^()]*(?!(?:Voir|Cf|Annexe|Fig|Figure|Tableau|Chap|Chapitre|Partie|Section)(?!\p{L}))\p{Lu}[^()]*(?:(?:1[5-9]|20)\d\d(?!\d)|(?:^|[^\p{L}])pp?\. ?\d)[^()]*\)|\p{Lu}[\p{L}\p{M}'-]+(?: et (?:al\.?|\p{Lu}[\p{L}\p{M}'-]+))? \((?:1[5-9]|20)\d\d(?!\d)[^()]*\)|\[\d[^\]]{0,40}\]|https?:\/\/|(?:^|[^\p{L}])(?:[Ii]bid|[Oo]p\. ?cit|[Ii]d\.)/u;
+export const clearly = s => CLEAR.test(s);
 
 /** Où chercher la source d'un passage cité : sa phrase, la suivante, et ce qui l'annonce s'il ouvre une phrase ou un paragraphe. */
 function around(blocks, i, q, lines) {
@@ -78,10 +81,10 @@ export function citedIn(blocks) {
 
 const printOf = s => sentencePrint(s.split(HOLE).join(''));
 
-/** Ce qu'on lit entre deux places d'un paragraphe, ses notes et ses citations comprises. */
+/** Ce qu'on lit entre deux places d'un paragraphe, ses notes et ses citations comprises, entre parenthèses. */
 function told({ text, notes = [] }, a, b) {
   let [out, k] = ['', a];
-  for (const [at, size, said] of notes) if (at >= a && at < b) { out += `${text.slice(k, at)}${HOLE} ${said} `; k = at + size; }
+  for (const [at, size, said] of notes) if (at >= a && at < b) { out += `${text.slice(k, at)}${HOLE} (${said}) `; k = at + size; }
   return plain(k < b ? out + text.slice(k, b) : out);
 }
 /**
@@ -241,7 +244,7 @@ export function shared(blocks, book, { kept = new Set(), cited = citedIn(blocks)
       a -= l.length;                                                                        // « l'enseignement » : le passage ne commence pas au milieu
       const inside = mine.find(q => q.a <= a && q.b >= b);
       const exact = n >= to - from;
-      const cites = !inside && SOURCE.test(besides(blocks, [i, a], [i, a, b]));
+      const cites = !inside && clearly(besides(blocks, [i, a], [i, a, b]));
       if (cites && !nearly(n, to - from)) continue;                                         // dit avec ses mots à soi, et une source est là
       const of = countWords(text.slice(a, b));
       out.push({ i, a, b, inside, exact, cites, of, n: exact ? of : Math.max(1, Math.min(of - 1, Math.round(n * of / (to - from)))) });

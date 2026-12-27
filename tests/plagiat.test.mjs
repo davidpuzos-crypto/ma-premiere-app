@@ -50,7 +50,7 @@ const { warn } = console;
 {
   const r = dice(41);
   // Un document qui a un nom, un nombre ou une adresse tous les huit mots ; deux de ses passages sont recopiés
-  const SECRETS = ['Naël', 'Martineau', '1743', 'Saint-Aubin', 'camille.lemoine@exemple.fr', 'Oyonnax', '0612345678', 'www.exemple.org/ines', 'McKinley', '@pistou', 'd\'Artagnan'];
+  const SECRETS = ['Naël', 'Martineau', '1743', 'Saint-Aubin', 'camille.lemoine@exemple.fr', 'Oyonnax', '0612345678', 'www.exemple.org/ines', 'McKinley', '@pistou', 'd\'Artagnan', 'camillelemoine.ch', 'lemoine.be', 'lemoine.photographe', 'camille_lemoine', 'exemple.io/ines'];
   const SOURCE = invent(r, 700).split(' ').map((w, k) => (k % 8 === 5 ? `${w} ${SECRETS[(k >> 3) % SECRETS.length]}` : w)).join(' ');
   const taken = (from, n) => SOURCE.split(' ').slice(from, from + n).join(' ');
   const LOAN = taken(120, 150);
@@ -287,7 +287,7 @@ for (const pages of [10, 70]) {
 
 // ── Ce que tout le monde recopie : un engagement, un serment, une définition ──
 {
-  // Trente mémoires ont la même page ; l'un d'eux a aussi, par hasard, la phrase d'avant. Rien à signaler
+  // Trente mémoires ont la même page : on le dit à part, sans dire que c'est repris. L'un d'eux a aussi la phrase d'avant : elle, si
   const mine = dice(83);
   const OATH = invent(mine, 105);
   const BEFORE = invent(mine, 45);
@@ -295,13 +295,14 @@ for (const pages of [10, 70]) {
   const holds = (k, more = '') => `${invent(mine, 60)} ${more} ${OATH} ${invent(mine, 60)}`;
   const many = (n, make) => Array.from({ length: n }, (_, k) => make(k));
   const only = async (docs, services) => (await run(page, network(docs), P.nothingYet(), { services })).said;
-  assert.deepEqual((await only({ hal: many(30, k => hal(600 + k, `Mémoire ${k}`, 'H. Exemple', 1995 + k, holds(k))) }, ['HAL'])).map(r => r.why), [], 'trente mémoires dans HAL');
+  const shared = await only({ hal: many(30, k => hal(600 + k, `Mémoire ${k}`, 'H. Exemple', 1995 + k, holds(k))) }, ['HAL']);
+  assert.deepEqual(shared.map(r => [r.crowd, r.title, r.why, r.does, r.note]), [[true, 'Texte très répandu', 'Beaucoup de documents ont aussi ces 105 mots, dont « Mémoire 0 », H. Exemple, 1995 (HAL).', 'source', '']], 'trente mémoires dans HAL');
   const one = await only({ hal: many(30, k => hal(600 + k, `Mémoire ${k}`, 'H. Exemple', 1995 + k, holds(k, k === 12 ? BEFORE : ''))) }, ['HAL']);
-  assert.ok(one.every(r => r.found <= 60), `au plus la phrase que lui seul a aussi : ${one.map(r => r.why)}`);
+  assert.deepEqual(one.map(r => [r.crowd, r.found, r.url.slice(-3)]), [[false, 45, '612'], [true, 105, '600']], 'la phrase que lui seul a, et la page de tous');
   // Un article de Wikipédia qui la cite ne la rend pas suspecte ; seul à l'avoir, si
   const article = [{ title: 'Un engagement', text: `${invent(mine, 80)}\n\n${OATH}\n\n${invent(mine, 80)}` }];
-  assert.deepEqual((await only({ hal: many(30, k => hal(600 + k, `Mémoire ${k}`, 'H. Exemple', 1995 + k, holds(k))), wiki: article }, ['HAL', 'Wikipédia'])).map(r => r.why), []);
-  assert.equal((await only({ wiki: article }, ['HAL', 'Wikipédia'])).length, 1);
+  assert.deepEqual((await only({ hal: many(30, k => hal(600 + k, `Mémoire ${k}`, 'H. Exemple', 1995 + k, holds(k))), wiki: article }, ['HAL', 'Wikipédia'])).map(r => r.crowd), [true]);
+  assert.deepEqual((await only({ wiki: article }, ['HAL', 'Wikipédia'])).map(r => r.crowd), [false]);
 }
 
 // ── Sa source est déjà là ────────────────────────────────────────
@@ -319,6 +320,132 @@ for (const pages of [10, 70]) {
   assert.deepEqual(said(p(near, note('Vasseur, 2011, p. 40.'), '.')), []);
   // Un nom commun entre parenthèses, une année seule, une autre source : ce n'est pas la sienne
   for (const other of ['(les vasseurs, donc)', '(en 2011)', '(Martin, 2019)', '(voir plus haut)']) assert.equal(said(`${near} ${other}.`).length, 1, other);
+}
+
+// ── Un mot courant, un autre auteur, le sujet du texte : ce n'est pas la source ──
+{
+  const deep = dice(17);
+  const BODY = invent(deep, 700);
+  const LOAN = pickFrom(BODY, 200, 105).replace(/\.$/, '');
+  const near = retouch(LOAN, 0.15, dice(6));
+  const held = async (title, by, year, wiki = false) => {
+    const memory = P.nothingYet();
+    const from = wiki ? { wiki: [{ title, text: BODY }] } : { hal: [hal(123456, title, by, year, BODY)] };
+    for (const s of [LOAN, near]) await run(blocks(invent(deep, 60), s), network(from), memory, { services: ['HAL', 'Wikipédia'] });
+    return memory;
+  };
+  const say = (memory, ...kids) => P.published(blocks(p(...kids)), memory).map(r => [r.does, /^La source y est/.test(r.tip), !!r.note]);
+  const TITLE1 = 'Le développement durable';
+  for (const [title, by, year, not, yes] of [
+    ['Une thèse', 'Jean Petit', 2011, ['Petit à petit, la situation a changé.', 'Un petit détail (2011) le montre.', 'Petit (1987) le nie.'], ['Selon Jean Petit, tout a changé.', 'Petit (2011) le montre.', 'Petit et Roux (2010) le montrent.', 'PETIT Jean, une thèse.']],
+    ['Une thèse', 'Robert Paris', 1998, ['On habite à Paris depuis toujours.', 'Le traité de Paris (1763) y met fin.'], ['Robert Paris le dit ainsi.', 'C\'est ce que dit Paris (1998b, p. 3).']],
+    ['Une thèse', 'Paul Martin et autres', 2009, ['On le sait (Martin, 1987).', 'D\'autres le disent aussi.'], ['On le sait (Martin et al., 2009).']],
+    [TITLE1, 'Claire Thomas', 2010, ['Thomas rentre de l\'école.', `${TITLE1} occupe tout le monde.`, `Le chapitre « ${TITLE1} et ses limites actuelles » le dit.`.replace(TITLE1, 'La vie durable')], [`Voir « ${TITLE1} ».`, 'Voir tel-123456.', 'https://theses.hal.science/tel-123456 le dit.']],
+    ['Révolution française', '', 0, ['La Révolution française commence en 1789.', '« Révolution », dit-on.'], ['Wikipédia le raconte.', 'Voir fr.wikipedia.org.'], true],
+  ]) {
+    const memory = await held(title, by, year, !by);
+    for (const s of not) {
+      assert.deepEqual(say(memory, `${s} ${LOAN}.`), [['quote', false, true]], `« ${s} » n'est pas ${by || title}`);
+      assert.deepEqual(say(memory, `${s} ${near}.`), [['source', false, true]], `« ${s} » n'est pas ${by || title} (dit autrement)`);
+    }
+    for (const s of yes) {
+      assert.deepEqual(say(memory, `${s} ${LOAN}.`), [['quote', true, false]], `« ${s} » donne ${by || title}`);
+      assert.deepEqual(say(memory, `${s} ${near}.`), [], `« ${s} » donne ${by || title} (dit autrement)`);
+    }
+  }
+}
+
+// ── Plusieurs paragraphes : la source se donne à chacun ──────────
+{
+  const mine = dice(19);
+  const BODY = invent(mine, 900);
+  const from = { hal: [hal(123456, 'Les foires', 'Marie Vasseur', 2011, BODY)] };
+  const six = Array.from({ length: 6 }, (_, k) => pickFrom(BODY, 120 + 80 * k, 80).replace(/\.$/, ''));
+  const memory = P.nothingYet();
+  const near = six.map((s, k) => retouch(s, 0.13, dice(30 + k)));
+  for (const all of [six, near]) await run(blocks(invent(mine, 60), ...all.map(s => `${s}.`)), network(from), memory, { services: ['HAL'] });
+  const see = (all, ...more) => P.published(blocks(...all.map((s, k) => (more[k] ? p(...[more[k]].flat(), ' ', `${s}.`) : `${s}.`))), memory);
+  const [FULL, HERE] = ['Marie Vasseur, « Les foires », 2011, https://theses.hal.science/tel-123456.', 'Vasseur (2011) étudie les foires.'];
+  // Dit autrement : la source de l'un ne vaut pas pour les autres ; quand chacun a la sienne, il n'y a plus rien à dire
+  const left = see(near, HERE);
+  assert.deepEqual([left.length, left[0].marks.map(m => m[0]), left[0].does, left[0].notes], [1, [1, 2, 3, 4, 5], 'source', Array(5).fill(FULL)]);
+  assert.deepEqual(see(near, ...Array(6).fill(HERE)), []);
+  assert.deepEqual(see(near, ...[HERE, [note('Vasseur, 2011, p. 4.')], ...Array(4).fill([note('Ibid.')])]), [], '« Ibid. » renvoie à la note d\'avant');
+  assert.deepEqual(see(near, ...[HERE, [note('Vasseur, 2011, p. 4.')], [note('Martin, 1987.')], ...Array(3).fill([note('Ibid.')])]).flatMap(r => r.marks.map(m => m[0])), [2, 3, 4, 5], '… et à elle seule');
+  // Mot pour mot : les guillemets manquent partout, la note là où il en faut une
+  const same = see(six, HERE);
+  assert.deepEqual([same.length, same[0].marks.length, same[0].does, same[0].notes, /^La source y est/.test(same[0].tip)], [1, 6, 'quote', ['', ...Array(5).fill(FULL)], false]);
+  assert.equal(see(six, ...Array(6).fill(HERE))[0].tip, 'La source y est ; il manque les guillemets.');
+}
+
+// ── La source au bord d'un passage n'en fait pas partie ──────────
+{
+  const LOAN = pickFrom(OLD, 420, 105).replace(/\.$/, '');
+  const low = LOAN[0].toLowerCase() + LOAN.slice(1);
+  const near = retouch(low, 0.15, dice(8));
+  const [BAR, NEXT] = ['La source y est ; il manque les guillemets.', invent(rnd, 60)];
+  for (const [before, after, exact = LOAN] of [['', ' (Vasseur, 2011).'], ['', ' (Vasseur, 2011, p. 4).'], ['', ', écrit Vasseur (2011).'], ['Selon Vasseur (2011), ', '.', low], ['Vasseur (2011) écrit que ', '.', low]]) {
+    const see = async s => { const b = blocks(invent(rnd, 60), `${before}${s}${after}`, NEXT); return (await run(b, network({ hal: [THESIS] }), P.nothingYet(), { services: ['HAL'] })).said.map(r => [r.does, r.tip, r.marks.map(([i, x, y]) => b[i].text.slice(x, y))]); };
+    const [[does, tip, [mark]], ...more] = await see(exact);
+    assert.deepEqual([does, tip, more], ['quote', BAR, []], `« ${before}… ${after} » : mot pour mot`);
+    assert.equal(mark, exact, "au mot près");
+    assert.deepEqual(await see(near), [], `« ${before}… ${after} » : dit autrement`);
+  }
+}
+
+// ── Récrit depuis : « ces mots » le sont tous, ou le nombre le dit ──
+{
+  const LOAN = pickFrom(OLD, 420, 105);
+  const memory = P.nothingYet();
+  await run(blocks(invent(rnd, 60), LOAN), network({ hal: [THESIS] }), memory, { services: ['HAL'] });
+  const see = (s, m = memory) => P.published(blocks(s), m).map(r => [r.why.replace(/ sont aussi.*/, ''), r.does]);
+  assert.deepEqual(see(LOAN), [['Ces 105 mots', 'quote']]);
+  const list = LOAN.split(' ');
+  const swap = (...at) => list.map((w, k) => (at.includes(k) ? 'autrement' : w)).join(' ');
+  for (const [at, n] of [[[52], 104], [[30, 33, 71, 92], 101], [[8], 104], [[7, 98], 103]]) assert.deepEqual(see(swap(...at)), [[`${n} de ces 105 mots`, 'source']], `récrits : ${at}`);
+  // Tout au bord, le passage commence après : ce qu'il en reste est mot pour mot
+  for (const [at, n] of [[[1], 103], [[103], 103], [[2, 5], 99]]) assert.deepEqual(see(swap(...at)), [[`Ces ${n} mots`, 'quote']], `récrits au bord : ${at}`);
+  // Des mots en plus, des mots en moins
+  assert.deepEqual(see([...list.slice(0, 50), 'comme', 'chacun', 'sait', ...list.slice(50)].join(' ')), [['105 de ces 108 mots', 'source']]);
+  assert.deepEqual(see([...list.slice(0, 50), ...list.slice(53)].join(' ')).map(x => x[1]), ['quote'], 'trois mots de moins : tout ce qui reste est de lui');
+  // Cherché de nouveau, c'est ce nouveau compte qui vaut ; retenu par une version d'avant, on ne dit jamais plus que ce que l'on sait
+  await run(blocks(invent(rnd, 60), swap(30, 33, 71, 92)), network({ hal: [THESIS] }), memory, { services: ['HAL'] });
+  assert.deepEqual(see(swap(30, 33, 71, 92)).map(x => x[1]), ['source']);
+  const was = JSON.parse(JSON.stringify(memory));
+  for (const f of was.found) { delete f.s; delete f.h; }
+  assert.deepEqual([see(LOAN, was).map(x => x[1]), see(swap(30, 33, 71, 92), was).map(x => x[1])], [['quote'], ['source']]);
+  // Une thèse plus ancienne en a presque tout : son compte à elle, pas celui de la plus récente
+  const older = hal(77, 'Avant elle', 'A. Exemple', 1990, `${invent(rnd, 80)} ${swap(20, 21, 22, 60, 61)} ${invent(rnd, 80)}`);
+  for (const r of (await run(blocks(invent(rnd, 60), LOAN), network({ hal: [THESIS, older] }), P.nothingYet(), { services: ['HAL'] })).said) assert.equal(/^Ces/.test(r.why), r.url === THESIS.url, r.why);
+}
+
+// ── Une citation en deux morceaux, avec sa source, est une bonne citation ──
+{
+  const LOAN = pickFrom(OLD, 420, 105).replace(/\.$/, '');
+  const memory = P.nothingYet();
+  await run(blocks(invent(rnd, 60), LOAN), network({ hal: [THESIS] }), memory, { services: ['HAL'] });
+  const w = LOAN.split(' ');
+  const [one, two] = [w.slice(0, 50).join(' '), w.slice(50).join(' ')];
+  const see = (...kids) => P.published(blocks(...kids), memory).map(r => [r.title, r.does, r.marks.length]);
+  assert.deepEqual(see(`« ${one} », écrit Vasseur (2011, p. 12), « ${two} » (Vasseur, 2011, p. 13).`), []);
+  assert.deepEqual(see(`« ${one} » ${two} (Vasseur, 2011, p. 13).`).map(x => [x[0], x[2]]), [['Passage retrouvé', 1]], 'la seconde moitié n\'a pas de guillemets');
+  assert.deepEqual(see(`« ${one} », dit-on, « ${two} ».`).map(x => x[0]), ['Citation sans source']);
+}
+
+// ── Chaque mot ne se compte qu'une fois ──────────────────────────
+{
+  const mine = dice(23);
+  const [A1, B1, C1, REST] = [invent(mine, 80), invent(mine, 80), invent(mine, 80), invent(mine, 60)];
+  const two = [hal(501, 'La première', 'A. Exemple', 1999, `${A1} ${B1}`), hal(502, 'La seconde', 'B. Exemple', 2005, `${B1} ${C1}`)];
+  const page = blocks(`${A1} ${B1} ${C1}`, REST);
+  const { said } = await run(page, network({ hal: two }), P.nothingYet(), { services: ['HAL'] });
+  const under = said.flatMap(r => r.marks).reduce((n, [i, a, b]) => n + countWords(page[i].text.slice(a, b)), 0);
+  assert.deepEqual([said.length, said.reduce((n, r) => n + r.found, 0), under], [2, countWords(`${A1} ${B1} ${C1}`), countWords(`${A1} ${B1} ${C1}`)], `${said.map(r => r.why)}`);
+  // Un article qui, juste après le passage, commence par le même mot que le paragraphe suivant : ce mot n'est pas de lui
+  const LOAN = invent(mine, 100);
+  const next = `Les ${invent(mine, 60)}`;
+  const wiki = await run(blocks(invent(mine, 50), LOAN, next), network({ wiki: [{ title: 'Un article', text: `${invent(mine, 60)}\n\n${LOAN} Les ${invent(mine, 60)}` }] }), P.nothingYet(), { services: ['Wikipédia'] });
+  assert.deepEqual(wiki.said.map(r => [r.found, r.marks.map(m => m[0])]), [[countWords(LOAN), [1]]]);
 }
 
 // ── La connexion tombe : on attend qu'elle revienne, sans rien perdre ──

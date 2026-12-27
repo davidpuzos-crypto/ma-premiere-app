@@ -279,6 +279,12 @@ const E = await import('../emprunts.js');
   assert.deepEqual(said(p(`${NEAR} (Vasseur, 2019).`)), [['quote', 'La source y est. Des guillemets aussi, si c\'est mot pour mot.']]);
   assert.deepEqual(said(p(`${FAR} (Vasseur, 2019).`)), []);
   assert.equal(said(p(`${FAR}.`)).length, 1, 'sans source, il se dit');
+  assert.deepEqual(said(p(EXACT, note('Voir Vasseur, p. 4.'), '.')), [['quote', 'La source y est ; il manque les guillemets.']]);
+  // Un renvoi, un effectif, un pourcentage ne sont pas une source : le passage se dit, retouché ou non
+  for (const aside of ['(voir annexe 3)', '(cf. figure 2)', '(n = 26)', '(12 %)', '(Tableau 3, p. 12)', '(voir le chapitre 2)']) {
+    assert.deepEqual(said(p(`${EXACT} ${aside}.`)), [['quote', 'Si ce n\'est pas de vous, faites-en une citation.']], aside);
+    assert.equal(said(p(`${FAR} ${aside}.`)).length, 1, aside);
+  }
   // Un passage retouché se reconnaît à ses suites de quatre mots, dans le même ordre ; quelques mots communs, épars, n'en sont pas un
   const WELL = 'Les bateliers attendaient la crue depuis trois semaines, assis sur les marches du port, sans parler du prix de la farine ni des nouvelles que rapportaient les colporteurs venus de la montagne.';
   const deep = E.bookOf('Le port', [`Autre chose avant. ${WELL} Autre chose après.`]);
