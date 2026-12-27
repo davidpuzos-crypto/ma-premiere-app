@@ -4973,7 +4973,7 @@ function pmDay(b, d) {
 function fillProjectDate() {
   setText('pmDue', state.deadline ? fmtDeadline() : 'pas encore de date');
   setText('pmDueBtn', state.deadline ? 'Modifier' : 'Choisir');
-  document.getElementById('pmGoal').value = state.dailyGoal || '';
+  document.getElementById('pmGoal').value = String(state.dailyGoal || '').replace('.', ',');
   const fc = _lastForecast;
   setText('pmGoalHint', fc && fc.goalIsAuto && state.deadline
     ? `vide, il est automatique (en ce moment ${fmt1(fc.dailyGoal)} p. par jour d'écriture).`
@@ -5073,8 +5073,17 @@ function saveProject() {
   const totalRaw = document.getElementById('pmTotal').value.trim();
   if (start && !isDayKey(start)) { toast('Date de début invalide', 'warn'); return; }
   if (state.deadline && start && state.deadline <= start) { toast(`${W().dl.The} doit venir après le début de la rédaction`, 'warn'); return; }
-  const goal = goalRaw ? Number(goalRaw.replace(',', '.')) : null;
+  const aim = readLength(goalRaw);
+  const goal = !aim ? 0 : aim.unit && aim.unit !== 'pages' ? aim.pages : aim.n;
   if (goalRaw && !(goal > 0)) { toast('Objectif quotidien invalide', 'warn'); return; }
+  if (goal > 50) {        // « 500 » : sans doute des mots. L'objectif s'arrête à cinquante pages, mais pas sans le dire
+    if (aim.unit) toast('Un objectif du jour va jusqu\'à 50 pages.', 'warn');
+    else askPages(`${fmt1(goal)} mots par jour ?`, [
+      { label: `Oui, ${fmt1(goal)} mots`, sub: asWords(goal), fn: () => () => { document.getElementById('pmGoal').value = `${goal} mots`; saveProject(); } },
+      { label: 'Non, je corrige', sub: 'Un objectif va jusqu\'à 50 pages' },
+    ]);
+    return;
+  }
   const total = totalRaw ? parseInt(totalRaw, 10) : 0;
   if (totalRaw && !(total > 0)) { toast('Objectif total invalide', 'warn'); return; }
   state.documentTitle = name.slice(0, 200);
@@ -5082,7 +5091,7 @@ function saveProject() {
   if (WORK_TYPES.includes(work)) state.workType = work;
   if (!state.group) {
     state.startDate  = start || null;
-    state.dailyGoal  = goal ? Math.min(50, goal) : null;
+    state.dailyGoal  = goal || null;
     state.introLast  = document.getElementById('pmIntroLast').checked;
   }
   if (total > 0 && total !== Math.round(totals().total)) aimTotal(total);

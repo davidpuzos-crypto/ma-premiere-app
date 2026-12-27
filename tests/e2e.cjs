@@ -16620,7 +16620,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
-  await test('« 400 mots » ne font pas 400 pages : « J\'ai écrit », une ligne du plan, un jour du calendrier ; un nombre seul de plus de 40 pages se demande', async () => {
+  await test('« 400 mots » ne font pas 400 pages : « J\'ai écrit », une ligne du plan, un jour du calendrier, l\'objectif du jour ; un nombre seul de plus de 40 pages se demande', async () => {
     const uid = 'u_mots';
     const Y = addDays(TODAY, -1);
     const doc = shelfPlan([6, 12, 0], { trackedSince: addDays(TODAY, -20), activity: { [Y]: 2 } });
@@ -16684,6 +16684,23 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await answer(1);
     await toastSeen(page, /^Hier passe de 2 à 1,1\spage/);
     assert.deepEqual((await facts())[2], 1.1);
+
+    // 4. L'objectif du jour va jusqu'à cinquante pages : « 500 » n'y devient pas 50 sans un mot
+    await backHome(page);
+    const goal = async () => { await flush(page); return (await docOf(page, uid)).dailyGoal; };
+    const save = async v => { await page.evaluate(() => { window.openProjectModal(); document.getElementById('pmAdv').open = true; }); await page.fill('#pmGoal', v); await page.tap('#projectModal >> text=Enregistrer'); };
+    await save('500');
+    assert.deepEqual(await asked(), ['500 mots par jour ?', ['Oui, 500 motsenviron 1,1 page', 'Non, je corrigeUn objectif va jusqu\'à 50 pages']]);
+    await answer(1);
+    assert.deepEqual([await page.isVisible('#projectModal'), await page.inputValue('#pmGoal'), await goal()], [true, '500', null], 'rien n\'est enregistré');
+    await page.tap('#projectModal >> text=Enregistrer');
+    await answer(0);
+    await page.waitForSelector('#projectModal.hidden', { state: 'attached' });
+    assert.equal(await goal(), 1.1);
+    await save('0,75');
+    assert.equal(await goal(), 0.75, 'un nombre de pages se garde tel quel');
+    await page.evaluate(() => window.openProjectModal());
+    assert.equal(await page.inputValue('#pmGoal'), '0,75');
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });
