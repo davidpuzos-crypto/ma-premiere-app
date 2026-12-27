@@ -2252,6 +2252,16 @@ console.log('live.js : suivi en direct OK');
   }
   assert.deepEqual(Wk.templatesFor('').map(t => t.index), [0, 1, 2]);
 
+  // Une longueur telle qu'on la tape. Un nombre seul est un nombre de pages ; des mots et des signes font les pages de son document
+  const typed = (raw, words) => { const x = Wk.lengthTyped(raw, words); return x && [x.n, x.unit, x.pages]; };
+  for (const [raw, said] of [
+    ['12', [12, '', 12]], ['12,5', [12.5, '', 12.5]], ['12.54', [12.54, '', 12.5]], [',5', [0.5, '', 0.5]], [' 3 ', [3, '', 3]], ['0', [0, '', 0]],
+    ['1,5 p', [1.5, 'pages', 1.5]], ['3p.', [3, 'pages', 3]], ['400 pages', [400, 'pages', 400]], ['1 page et demie', [1.5, 'pages', 1.5]], ['une demi-page', [0.5, '', 0.5]], ['1/2 page', [0.5, '', 0.5]], ['une page et demie', [1.5, '', 1.5]],
+    ['400', [400, '', 400]], ['1\u202F500', [1500, '', 1500]],
+    ['400 mots', [400, 'mots', 0.9]], ['400mots', [400, 'mots', 0.9]], ['environ 1 200 mots', [1200, 'mots', 2.8]], ['2\u00A0000 signes', [2000, 'signes', 0.7]], ['2.000 signes', [2000, 'signes', 0.7]], ['13 500 caractères', [13500, 'signes', 5]], ['15 mots', [15, 'mots', 0.1]],
+  ]) assert.deepEqual(typed(raw), said, raw);
+  for (const raw of ['', '   ', 'beaucoup', '-3', '−3']) assert.equal(typed(raw), null, `« ${raw} » n'est pas une longueur`);
+  assert.deepEqual(typed('400 mots', 250), [400, 'mots', 1.6], 'à 250 mots par page dans son document');
 }
 console.log('work.js : types d\'écrit OK');
 

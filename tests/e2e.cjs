@@ -16620,6 +16620,74 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('« 400 mots » ne font pas 400 pages : « J\'ai écrit », une ligne du plan, un jour du calendrier ; un nombre seul de plus de 40 pages se demande', async () => {
+    const uid = 'u_mots';
+    const Y = addDays(TODAY, -1);
+    const doc = shelfPlan([6, 12, 0], { trackedSince: addDays(TODAY, -20), activity: { [Y]: 2 } });
+    doc.journal[Y] = [{ p: 2, s: 'c2', n: '', m: 0, t: '18:00' }];
+    const { ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: 'mots@example.com' }, store: { [`users/${uid}/thesis/main`]: doc } });
+    await page.goto(BASE);
+    await page.waitForSelector('.chapter-card');
+    const plain = async sel => (await page.textContent(sel)).replace(/\s+/g, ' ').trim();
+    const facts = async () => { await flush(page); const d = await docOf(page, uid); return [d.chapters.map(c => c.writtenPages), d.activity[TODAY] || 0, d.activity[Y]]; };
+    const asked = async () => { await page.waitForSelector('#whenModal:not(.hidden)'); return [await plain('#whenTitle'), await page.$$eval('#whenActs button', bs => bs.map(b => b.textContent.replace(/\s+/g, ' ').trim()))]; };
+    const answer = async i => { await page.tap(`#whenActs button >> nth=${i}`); await page.waitForSelector('#whenModal.hidden', { state: 'attached' }); };
+    const type = async (id, value) => { await page.tap(`#win-${id}`); await page.keyboard.type(value); await page.keyboard.press('Enter'); };
+
+    // 1. « J'ai écrit » : avec leur unité, des mots font leurs pages. Un nombre seul attend la réponse, et rien ne s'enregistre avant
+    await page.evaluate(() => window.openLogModal('write'));
+    await page.selectOption('#logSection', 'c1');
+    await page.fill('#logPages', '400 mots');
+    assert.equal(await plain('#logHintTxt'), '« Introduction » passera de 6 à 6,9 pages.');
+    await page.fill('#logPages', '400');
+    await page.tap('#logModal >> text=Enregistrer');
+    assert.deepEqual(await asked(), ['400 pages, ou 400 mots ?', ['400 pages', '400 motsenviron 0,9 page']]);
+    await still(page, 'pages-ou-mots.png');
+    await page.keyboard.press('Escape');
+    assert.deepEqual([await facts(), await page.isVisible('#logModal')], [[[6, 12, 0], 0, 2], true]);
+    await page.tap('#logModal >> text=Enregistrer');
+    await answer(1);
+    await toastSeen(page, /^\+0,9\spage notée/);
+    assert.deepEqual(await facts(), [[6.9, 12, 0], 0.9, 2]);
+
+    // 2. Une ligne du plan, avec l'unité puis sans : le nombre s'y enregistre en le tapant, il se retire avant de demander
+    await type('c1', '3200 mots');
+    assert.deepEqual([await page.isVisible('#whenModal'), await facts()], [false, [[7.4, 12, 0], 1.4, 2]]);
+    await type('c3', '400');
+    assert.deepEqual(await asked(), ['Quand avez-vous écrit ces 400 pages ?', ['Aujourd\'hui', 'Avant', 'Ce sont 400 motsenviron 0,9 page']]);
+    await page.keyboard.press('Escape');
+    assert.deepEqual([await facts(), await page.inputValue('#win-c3')], [[[7.4, 12, 0], 1.4, 2], '0']);
+    await type('c3', '400');
+    await asked();
+    await answer(2);
+    await toastSeen(page, /^\+0,9\spage · /);
+    assert.deepEqual(await facts(), [[7.4, 12, 0.9], 2.3, 2]);
+    // Cinq cents mots, sur une ligne qui a douze pages : ils s'y ajoutent
+    await type('c2', '500');
+    assert.equal((await asked())[1][2], 'Ce sont 500 mots de plusenviron 1,1 page');
+    await answer(2);
+    assert.deepEqual(await facts(), [[7.4, 13.1, 0.9], 3.4, 2]);
+    // Ce sont bien des pages, écrites avant : la journée n'en compte aucune
+    await type('c3', '60,9');
+    await asked();
+    await answer(1);
+    assert.deepEqual(await facts(), [[7.4, 13.1, 60.9], 3.4, 2]);
+
+    // 3. Un jour du calendrier
+    await openAgenda(page, Y);
+    await page.tap('#agDay [data-ag="form"][data-v="pages"]');
+    await page.fill('#agPages', '870 mots');
+    assert.match(await plain('#agFixSaid'), /^$/, 'deux pages, comme avant');
+    await page.fill('#agPages', '500');
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await asked(), ['500 pages, ou 500 mots ?', ['500 pages', '500 motsenviron 1,1 page']]);
+    await answer(1);
+    await toastSeen(page, /^Hier passe de 2 à 1,1\spage/);
+    assert.deepEqual((await facts())[2], 1.1);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Au doigt : un nombre touché se remplace, le toucher suivant y pose le curseur ; « J\'ai écrit » pour un autre jour', async () => {
     const uid = 'u_nombres';
     const { ctx, page } = await newPage(browser, { user: { uid, email: 'nombres@example.com' }, store: { [`users/${uid}/thesis/main`]: shelfPlan(12) }, viewport: { width: 390, height: 780 }, touch: true });

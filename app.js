@@ -114,7 +114,7 @@ import {
   milestoneLine, streakLine, ghostLines, prognosisLine, isoWeek, bingoGrid, bingoScore, bingoTitle,
   setWorkType, setMoment, stageOf, stageNow, STAGES,
 } from './humour.js';
-import { WORK_TYPES, workOf, wordsFor, teamWords, kindLabel, kindChoices, pauseLabel, pauseChoices, PLAN_TEMPLATES, templatesFor, likelyTotal, likelyChapter, UNITS, perPage } from './work.js';
+import { WORK_TYPES, workOf, wordsFor, teamWords, kindLabel, kindChoices, pauseLabel, pauseChoices, PLAN_TEMPLATES, templatesFor, likelyTotal, likelyChapter, UNITS, perPage, lengthTyped } from './work.js';
 import {
   plantSVG, plantImgHTML, plantCaption, spiderSVG, shelfBooksHTML, updateBook, shareShelfHTML,
   weekDaysHTML, paceBarsHTML, initials,
@@ -3601,9 +3601,9 @@ function pagesCtlHTML(leafId, chId, ssId, written, target) {
 
 /** Un nombre de pages tel qu'on le tape et qu'on le lit : « 12,5 ». */
 const pagesField = v => String(tenth(v || 0)).replace('.', ',');
-/** Pendant la frappe : rien que des chiffres et une virgule ; un champ vidé n'efface rien, on attend la suite. */
+/** Pendant la frappe : rien que des chiffres et une virgule, ou « 400 mots » ; un champ vidé n'efface rien, on attend la suite. */
 function pagesOk(el) {
-  const clean = el.value.replace('.', ',').replace(/[^\d,]/g, '').replace(/(,\d?).*$/, '$1');
+  const clean = /\d( | ?[a-zé].*)$/i.test(el.value) ? el.value : el.value.replace('.', ',').replace(/[^\d,]/g, '').replace(/(,\d?).*$/, '$1');
   if (clean !== el.value) el.value = clean;
   fitNum(el);
   return /\d/.test(clean);
@@ -4390,8 +4390,9 @@ function leafFloor(leaf) {
 function floorToast(floor) {
   toast(`${fmt1(floor)}\u00A0p. ${floor >= 2 ? 'viennent' : 'vient'} de votre texte : pour en retirer, coupez dans l'éditeur. Pour changer l'objectif, touchez le nombre souligné.`, '', { key: 'floor', duration: 8000 });
 }
-/** Une saisie de pages : « 12 », « 12,5 » ou « 12.5 », au dixième. */
-const pagesTyped = raw => Math.max(0, tenth(parseFloat(String(raw).replace(',', '.'))) || 0);
+/** Une saisie de pages : « 12 », « 12,5 » ou « 12.5 », au dixième. « 400 mots » et « 2 000 signes » font les pages de son document (work.js). */
+const readLength = raw => lengthTyped(raw, ownWords());
+const pagesTyped = raw => (readLength(raw) || { pages: 0 }).pages;
 /** Dans « J'ai écrit », « −1 » se comprend : une page à retirer. */
 const pagesSigned = raw => { const s = String(raw).trim(); return /^[-−–]/.test(s) ? -pagesTyped(s.slice(1)) || 0 : pagesTyped(s); };
 
@@ -4570,8 +4571,9 @@ function pagesDone(leafId) {
   const t = _typing;
   _typing = null;
   const leaf = leafById(leafId);
-  if (!leaf || !t || t.id !== leafId || t.day !== todayKey() || inSetup()) return;
+  if (!leaf || !t || t.id !== leafId || t.day !== todayKey()) return;
   const net = tenth(leafPages(leaf) - t.v);
+  if ((net > MANY && askMany(leaf, t.v, net)) || inSetup()) return;
   if (net > 0 && saidOther(leaf, net, pageBack(leafId, net, true, todayKey()))) return;
   if (net >= Math.max(5, 3 * ((_lastForecast && _lastForecast.dailyGoal) || 1))) askMore(leafId, net);
   else if (net < 0) {
@@ -4599,6 +4601,38 @@ function pagesAnswer(i) {
   saveNow();
   render();
   if (say) say();                  // après l'enregistrement, qui périme les « Annuler » précédents
+}
+
+/* Un nombre tapé seul, bien au-delà du travail d'un jour : ce sont peut-être des mots. On le demande, et rien ne s'enregistre avant la réponse. */
+const MANY = 40;
+const manyTyped = (raw, usual = 0) => { const x = readLength(raw); return x && !x.unit && x.pages > Math.max(MANY, usual) ? x.n : 0; };
+const asWords = n => { const p = pagesTyped(`${n} mots`); return `environ ${fmt1(p)} ${pageWord(p)}`; };
+/** « 400 pages, ou 400 mots ? » then reçoit le nombre avec son unité. usual : ce que ce jour compte déjà. Renvoie false s'il n'y a rien à demander. */
+function askWords(raw, then, usual = 0) {
+  const n = manyTyped(raw, usual);
+  if (n) askPages(`${fmt1(n)}\u00A0pages, ou ${fmt1(n)}\u00A0mots ?`, [
+    { label: `${fmt1(n)} pages`, fn: () => () => then(`${n} pages`) },
+    { label: `${fmt1(n)} mots`, sub: asWords(n), fn: () => () => then(`${n} mots`) },
+  ]);
+  return !!n;
+}
+/**
+ * La même question sur une ligne du plan, avec celle du jour. La ligne s'enregistre pendant la frappe : elle reprend d'abord ce qu'elle avait (was), et
+ * c'est la réponse qui compte. Le jour où l'on crée son plan, on y note des chapitres déjà écrits : on ne s'étonne que bien au-delà de ce qui est prévu.
+ */
+function askMany(leaf, was, net) {
+  const set = inSetup();
+  const n = manyTyped(document.getElementById('win-' + leaf.id).value);
+  if (!n || (set && n <= 2 * ((leaf.ss || leaf.ch).targetPages || 0))) return false;
+  applyDelta(leaf, -net, !set);
+  const add = (p, count) => () => { const l = leafById(leaf.id); if (l) addPage(l, p, count); };
+  const words = pagesTyped(`${n} mots`);
+  const more = words < was;                 // la partie en a déjà davantage : ces mots s'y ajoutent
+  askPages(set ? `${fmt1(n)}\u00A0pages, ou ${fmt1(n)}\u00A0mots ?` : `Quand avez-vous écrit ces ${fmt1(net)}\u00A0pages ?`, [
+    ...(set ? [{ label: `${fmt1(n)} pages`, fn: () => add(net, false) }] : [{ label: 'Aujourd\'hui', fn: () => add(net, true) }, { label: 'Avant', fn: () => add(net, false) }]),
+    { label: `Ce sont ${fmt1(n)} mots${more ? ' de plus' : ''}`, sub: asWords(n), fn: () => add(more ? words : tenth(words - was), !set) },
+  ]);
+  return true;
 }
 
 function askMore(leafId, n) {
@@ -5291,6 +5325,7 @@ function saveLog() {
   if (!pages && !note) { toast('Indiquez des pages ou une petite note', 'warn'); return; }
   const only = logDayOnly();
   if (pages && !leaf && !only) { toast('Choisissez une partie', 'warn'); return; }
+  if (askWords(document.getElementById('logPages').value, said => { document.getElementById('logPages').value = said; saveLog(); })) return;
   if (pages < 0 && !only) { takeBack(leaf, -pages, day, note); return; }
   const snap = snapshotState();
   const from = only ? logFrom(pages) : null;
@@ -5374,6 +5409,7 @@ const agenda = createAgenda({
   fixAim: day => { const leaf = fixAim(day); return leaf ? leaf.id : ''; },
   fixParts: day => fixLeaves(day).map(l => ({ id: l.id, title: leafTitle(l), ch: l.ss ? l.ch.title : '' })),
   fixSaid, fixDay, moveDay,
+  readLength, askWords: (raw, then, usual) => askWords(raw, said => then(pagesTyped(said)), usual),
   parts: dayParts,
   deposits: givesDoc,
   ui: { esc, fmt1, typo, icon, toast, openModal, workBits, sectionLabel, download: downloadBlob },
