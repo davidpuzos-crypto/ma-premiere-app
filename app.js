@@ -1457,6 +1457,7 @@ const overLeft = (data, { whole, data: mine }) => (whole === 'all' || !data ? mi
   : whole ? { ...data, ...mine, projects: { ...data.projects, ...mine.projects } } : overlay(data, mine));
 /** Le serveur a parlé : s'il n'a rien de plus récent, ce qu'on a repris s'enregistre. */
 function sayLeft(data) {
+  if (!state.group) leftSoon(400);                                                 // ce que le compte vient de dire est à l'écran : ce qu'on avait tapé juste avant de fermer s'y ajoute
   const left = _found;
   if (!left) return;
   _found = null;
@@ -9871,8 +9872,20 @@ async function sendLeft(id = state.group ? state.group.id : '') {
   if (all && !had && _writer === w && _view !== 'write') dropWriter();          // il n'était là que pour cela
   return all;
 }
+/**
+ * Seul : la page s'est fermée juste après la frappe, et ce texte n'a pas eu le temps d'être compté (write.js en laisse la marque). Ses pages
+ * entrent au plan et au journal dès que l'on revient, sans attendre qu'on rouvre « Écrire ».
+ */
+async function countLeft() {
+  const u = currentUser;
+  if (!u || !state.chapters.some(c => lsGet(`jdb_wr_due_${u.uid}_${c.id}`) !== null)) return;
+  const had = _writer;
+  const w = await loadWriter();
+  await withTimeout(w.sendLeft(), 20000).catch(() => false);
+  if (!had && _writer === w && _view !== 'write' && !document.getElementById('wr')) dropWriter();          // il n'était là que pour cela
+}
 let _leftT = 0;
-const leftSoon = ms => { clearTimeout(_leftT); _leftT = setTimeout(() => { if (_view !== 'write') sendLeft().catch(e => console.warn('Textes en attente :', e)); }, ms); };
+const leftSoon = ms => { clearTimeout(_leftT); _leftT = setTimeout(() => { if (_view !== 'write') (state.group ? sendLeft() : countLeft()).catch(e => console.warn('Textes en attente :', e)); }, ms); };
 /** Efface de cet appareil les textes de ces groupes. Les groupes, eux, gardent tout. */
 async function forgetGroups(u, ids = groupsHere(u)) {
   for (const id of ids) {
@@ -9964,6 +9977,7 @@ function loadWriter() {
       atWork: () => { const l = currentLeaf(); return l ? l.ch.id : ''; },
       renameSub: writerRenameSub, titlesMet: writerTitlesMet, orderMet: writerOrderMet,
       planOpen: () => planEdit.isOpen(),
+      leaving: saveAway,
       // Ce qui attend part tout de suite ; dans un groupe, la réponse dit quand c'est arrivé
       settled() { if (here()) saveNow(); return team ? withTimeout(FS.waitForPendingWrites(db), 6000).then(() => true, () => false) : null; },
       // Le plan d'ici est-il celui du compte, ou du groupe ? Ce qui attend une seconde pour partir part d'abord

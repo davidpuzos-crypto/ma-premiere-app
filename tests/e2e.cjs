@@ -7430,6 +7430,82 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('Éditeur : onglet fermé juste après la frappe, le tableau de bord a les pages dès qu\'on revient, au jour où on les a écrites', async () => {
+    const uid = 'u_edferme';
+    const YESTERDAY = addDays(TODAY, -1);
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'ferme@example.com' }, store: { [`users/${uid}/thesis/main`]: ED_PLAN() } });
+    const get = () => docOf(page, uid);
+    await page.addInitScript(() => { for (const ev of ['pagehide', 'visibilitychange']) window.addEventListener(ev, e => { if (window.__killed) e.stopImmediatePropagation(); }, true); });
+    /** La page est tuée net (ni « pagehide », ni minuterie), puis on revient sur le tableau de bord, sans ouvrir « Écrire ». */
+    const back = async () => {
+      await page.evaluate(() => { window.__killed = true; for (let i = setTimeout(() => {}, 0); i > 0; i--) clearTimeout(i); });
+      await page.goto(BASE);
+      await page.waitForSelector('#tdPrimary');
+    };
+    const write = async (title, n) => {
+      await goWrite(page);
+      if (await page.isVisible('#wr')) await edList(page);
+      await edOpen(page, title);
+      await edReady(page);
+      await page.waitForTimeout(400);
+      await typeAtEnd(page, SENT.repeat(n));
+      await page.waitForTimeout(1300);                      // enregistré sur l'appareil ; le suivi, lui, attend douze secondes sans frappe
+    };
+    await page.goto(BASE);
+    await page.waitForSelector('#tdPrimary');
+
+    // 1. Le tout premier texte de ce compte, fermé avant d'avoir été compté : ses pages sont au plan et à la journée, et le texte part pour le compte
+    await write('Introduction', 20);
+    assert.equal(dayOf(await get()), 0, 'pas encore compté');
+    await back();
+    await until(async () => dayOf(await get()) >= 0.8, 'les pages de la partie neuve à la journée');
+    const d1 = await get();
+    near(pagesIn(d1, 'c1'), dayOf(d1), 0.06, 'le plan et la journée disent la même chose');
+    await until(async () => /^[1-9]/.test((await page.textContent('#tdVal')).trim()), 'la journée à l\'écran');
+    await until(async () => /ponts suspendus/.test(await cloudBody(page, uid, 'c1')), 'le texte au compte');
+    assert.equal(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('jdb_wr_due_')).length), 0, 'plus rien n\'attend');
+
+    // 2. Écrit hier soir dans une partie qui avait déjà douze pages, fermé, rouvert ce matin : elles s'y ajoutent, au jour d'hier
+    await write('Méthodologie', 20);
+    await page.evaluate(async ([u, y]) => {
+      const db = await new Promise((res, rej) => { const r = indexedDB.open('jdb-texts'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+      await new Promise(res => {
+        const t = db.transaction('docs', 'readwrite');
+        const g = t.objectStore('docs').get(`${u}:c3`);
+        g.onsuccess = () => t.objectStore('docs').put({ ...g.result, base: { ...g.result.base, d: y } });
+        t.oncomplete = res;
+      });
+      db.close();
+    }, [uid, YESTERDAY]);
+    await back();
+    await until(async () => ((await get()).activity[YESTERDAY] || 0) >= 0.8, 'la soirée d\'hier');
+    const d2 = await get();
+    near(pagesIn(d2, 'c3') - 12, d2.activity[YESTERDAY], 0.06, 'ajoutées aux douze pages');
+    near(dayOf(d2), dayOf(d1), 0.001, 'rien de plus aujourd\'hui');
+
+    // 3. Au téléphone, l'application passe derrière et le système la ferme aussitôt : ce qui vient d'être compté est déjà parti
+    await write('Introduction', 10);
+    await page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
+    await page.waitForTimeout(450);
+    await back();
+    await page.waitForTimeout(1600);
+    const d3 = await get();
+    assert.ok(dayOf(d3) - dayOf(d2) >= 0.3, `ajouté à la journée : ${dayOf(d3) - dayOf(d2)} p.`);
+    near(dayOf(d3), pagesIn(d3, 'c1'), 0.06, 'et le plan suit');
+
+    // 4. Compté une seule fois : rouvrir le texte n'ajoute rien
+    await goWrite(page);
+    if (await page.isVisible('#wr')) await edList(page);
+    await edOpen(page, 'Introduction');
+    await edReady(page);
+    await page.waitForTimeout(400);
+    await flush(page);
+    const d4 = await get();
+    assert.deepEqual([d4.activity, pagesIn(d4, 'c1'), pagesIn(d4, 'c3')], [d3.activity, pagesIn(d3, 'c1'), pagesIn(d3, 'c3')]);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Éditeur : importer un manuscrit entier, chapitres créés, renommés, retirés puis remis, deux onglets', async () => {
     const uid = 'u_ed9';
     const key = `users/${uid}/thesis/main`;

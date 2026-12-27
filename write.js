@@ -132,7 +132,7 @@ const KIND_LABEL = { save: 'Enregistré par vous', auto: 'Automatique', open: '�
  *   reste acquis et le texte s'y ajoute (ou non) ; credit(net, rework, cut, jour, partie) : journal du jour ; time(a, b) : un moment
  *   d'écriture ; addChapter(title, id?, en tête ?) → id ; renameChapter(id, title) ; renameSub(id, title) ;
  *   titlesMet(ids), orderMet(chId) : le texte a suivi les titres, ou l'ordre, du plan ; online() ;
- *   planOpen() : la fenêtre du plan est ouverte ; settled() : enregistre le plan tout de suite ; fresh() → true quand
+ *   planOpen() : la fenêtre du plan est ouverte ; settled() : enregistre le plan tout de suite ; leaving() : le même, quand la page disparaît ; fresh() → true quand
  *   le plan d'ici est celui du compte, 'busy' : à redemander, false : pas de réponse ;
  *   ui { esc, fmt1, fmtInt, toast, openModal, closeModal, icon, downloadBlob }
  */
@@ -156,6 +156,7 @@ export function createWriter(host) {
   const rescueKey = ch => `jdb_wr_rescue_${space}_${ch}`;      // les toutes dernières frappes d'un onglet qui se ferme
   const placeKey = `jdb_wr_place_${space}`;                    // où l'on en était dans chaque chapitre
   const typedKey = `jdb_wr_typed_${space}`;                    // les textes où l'on a écrit ici, et quand
+  const dueKey = ch => `jdb_wr_due_${space}_${ch}`;            // seul : on vient d'y taper, et ses pages ne sont pas encore comptées (l'appli y regarde en s'ouvrant : countLeft)
 
   let view = null;            // l'éditeur
   let cur = null;             // chapitre ouvert (objet du plan)
@@ -164,6 +165,7 @@ export function createWriter(host) {
   let dirty = false;          // texte modifié depuis le dernier enregistrement sur l'appareil
   let refused = false;        // l'appareil vient de refuser d'enregistrer
   let pending = false;        // suivi et envoi au compte à faire
+  let due = '';               // le texte que dueKey marque
   let saveT = 0;
   let trackT = 0;
   let paintT = 0;
@@ -246,8 +248,8 @@ export function createWriter(host) {
   let typed = true;           // le texte ouvert a été tapé ici aujourd'hui (ou il est encore vide)
   /** Les textes sont gardés sur un autre appareil : les pages que le plan donne à un chapitre viennent peut-être d'un texte de là-bas. */
   const faraway = () => vault() === 'device' && !!conf().dev && conf().dev !== host.dev;
-  /** Ce texte a été tapé ici aujourd'hui : il n'y avait rien ce matin, et moins de la moitié vient d'un collage. */
-  const typedHere = rec => !faraway() && (!filled(rec) || (!!rec.base && rec.base.d === host.today() && rec.base.pg <= 0.02 && (rec.base.got || 0) * 2 < rec.w));
+  /** Ce texte a été tapé ici aujourd'hui (ou ce jour-là) : il n'y avait rien le matin, et moins de la moitié vient d'un collage. */
+  const typedHere = (rec, day = host.today()) => !faraway() && (!filled(rec) || (!!rec.base && rec.base.d === day && rec.base.pg <= 0.02 && (rec.base.got || 0) * 2 < rec.w));
   /** Ce qu'on écrit dans l'éditeur compte, ou va compter dès qu'on y écrira. */
   const counting = () => tracking() || (conf().on === null && !host.linked());
   /** Autant de pages dans ce texte qu'au plan, à peu de chose près : c'est le même chapitre, il n'y a rien à demander ni à ajouter. */
@@ -354,8 +356,10 @@ export function createWriter(host) {
     const off = onScreen((s, was) => { if (shown && place === 'text' && pane() && s.h < was.h - 40) requestAnimationFrame(keepSight); });
     ac.signal.addEventListener('abort', off);
     on(HAND, 'change', spread);
-    on(document, 'visibilitychange', () => { if (!shown) return; if (document.hidden) { rescue(); flush(); } else followSoon(true); });
-    on(window, 'pagehide', () => { if (shown) { rescue(); flush(); } });
+    // La page se ferme ou passe derrière : ce qui n'est pas compté l'est, et part sans attendre la seconde habituelle (un téléphone peut la fermer sans rien dire)
+    const leave = () => { const owed = dirty || pending; rescue(); flush().then(() => { if (owed && host.leaving) host.leaving(); }); };
+    on(document, 'visibilitychange', () => { if (!shown) return; if (document.hidden) leave(); else followSoon(true); });
+    on(window, 'pagehide', () => { if (shown) leave(); });
     on(window, 'online', () => {              // ce qui attendait le réseau part, ce qui manquait arrive
       synced = false;
       F.repaintFigures(true);
@@ -713,6 +717,7 @@ export function createWriter(host) {
     edited = true;
     if (cur && host.blank()) host.begun(cur.id);          // les premiers mots : ce chapitre ouvert d'office entre au plan pour de bon
     if (!pending) { pending = true; firstPending = t; }
+    if (!crew && cur && due !== cur.id) { due = cur.id; try { localStorage.setItem(dueKey(due), '1'); } catch { /* stockage bloqué */ } }
     if (!span || t - span.b > SESSION_GAP) { if (span) host.time(span.a, span.b); span = { a: t, b: t + 20000 }; } else span.b = Math.max(span.b, t);
     setSaved('…');
     if (crew) claim();
@@ -966,6 +971,7 @@ export function createWriter(host) {
       if (!back) applyPlan(ch, m);
     }
     await texts.patch(ch.id, { tr: rec.at });       // jusqu'où le suivi est passé (repris à l'ouverture si l'onglet se ferme avant)
+    counted(ch.id);
     if (back) {
       askedAt = 0;
       await claim();
@@ -982,6 +988,13 @@ export function createWriter(host) {
       toast(`Personne ne s'occupe encore de « ${short(ch.title)} ».`, '', { key: 'wr-take', duration: 9000, action: { label: 'M\'en charger', fn: () => crew.take(ch.id) } });
     }
   }
+  const owes = id => { try { return localStorage.getItem(dueKey(id)) !== null; } catch { return false; } };
+  /** Le suivi est passé sur ce texte : la marque s'en va, sauf si l'on y a déjà retapé. */
+  function counted(id) {
+    if (cur && cur.id === id && (dirty || pending)) return;
+    if (due === id) due = '';
+    try { localStorage.removeItem(dueKey(id)); } catch { /* stockage bloqué */ }
+  }
   let ledger = Promise.resolve();
   /** À plusieurs, le suivi et l'arrivée du texte des autres peuvent se croiser : un seul des deux tient le journal à la fois. */
   const inLedger = fn => { if (!crew) return fn(); const p = ledger.then(fn); ledger = p.catch(() => {}); return p; };
@@ -996,7 +1009,7 @@ export function createWriter(host) {
    */
   function begin(ch, rec) {
     const had = planPages(ch);
-    if (!undecided(ch.id) || !counting() || (had >= 0.05 && !typedHere(rec))) return '';
+    if (!undecided(ch.id) || !counting() || (had >= 0.05 && !typedHere(rec, rec.base && rec.tr !== rec.at ? rec.base.d : host.today()))) return '';
     let news = '';
     if (!tracking()) { startCounting(); if (!conf().asked) news = 'here'; }
     if (had >= 0.05) { host.keepPages(ch.id, true); news = 'add'; }
@@ -1009,7 +1022,7 @@ export function createWriter(host) {
     toast(add ? `Ce texte s'ajoute à ce qui était noté pour «\u00A0${short(ch.title)}\u00A0» : ${pagesText(planPages(ch))} en tout.`
       : !typedHere(rec) ? `Ce texte compte maintenant dans ${ours} pages : ${pagesText(m.pages)}.`
         : `Ce que vous écrivez dans l'éditeur compte maintenant dans ${ours} pages.`, 'success',
-    { duration: 9000, key: 'wr-count', action: add ? { label: 'Changer', fn: () => act('change', ch.id) } : { label: 'Ne pas compter', fn: () => act('leave', ch.id) } });
+    { duration: 9000, key: 'wr-count', action: !up ? null : add ? { label: 'Changer', fn: () => act('change', ch.id) } : { label: 'Ne pas compter', fn: () => act('leave', ch.id) } });
   }
   /** Ce texte ne compte plus : la journée et le plan redeviennent ce qu'ils étaient sans lui. Ce qui était noté à la main reste. */
   async function uncount(ch) {
@@ -1762,13 +1775,25 @@ export function createWriter(host) {
       if (said === 'saved') await letGo(id); else if (!(cur && cur.id === id && (grip || claiming))) await pens.drop(id);
     }
   }
-  /** Ce qui attend dans ce navigateur part pour le groupe, que l'éditeur soit à l'écran ou non. Vrai s'il ne reste rien. */
+  /** Ce qui attend dans ce navigateur part pour le groupe, que l'éditeur soit à l'écran ou non. Vrai s'il ne reste rien. Seul, voir sendMine. */
   async function sendLeft() {
-    if (!crew || ac.signal.aborted || !host.online()) return false;
+    if (!crew) return sendMine();
+    if (ac.signal.aborted || !host.online()) return false;
     if (!started) { await texts.open(); pens.start(); }
     await catchUp();
     await parting;
     return ![...(await texts.all()).values()].some(r => r.dirty);
+  }
+  /** Seul : ce qu'un onglet fermé juste après la frappe n'a pas compté l'est, puis ces textes partent pour le compte. */
+  async function sendMine() {
+    if (!started) await texts.open();
+    for (const ch of host.chapters().filter(c => owes(c.id))) {
+      const r = host.online() ? await texts.refresh(ch.id) : null;           // un autre appareil y a peut-être écrit depuis : d'abord ce que le compte en sait, comme en ouvrant ce texte
+      if (r) noteRemote(r.kind, true, ch.title);
+      if (ac.signal.aborted || await queue(() => alone([ch.id], () => makeUp(ch))) === 'tab') continue;      // ouvert dans un autre onglet : il s'en charge
+      if (r && r.kind !== 'blocked') pushNow(ch.id);                         // sans réponse du compte, il partira en ouvrant l'éditeur
+    }
+    return true;
   }
   /** Rendre la place, une fois le texte et ses pages arrivés. Sinon elle se libérera d'elle-même, six minutes après mon dernier signe. */
   async function letGo(id) {
@@ -2004,7 +2029,7 @@ export function createWriter(host) {
     if (!crew) agree(ch, rec);
     else if (rec && (rec.dirty || rec.owe)) deliver(ch.id);  // écrit ici sans réseau, et pas encore parti ; ou ses pages pas encore au plan
     if (rec && !crew) {
-      await queue(async () => ensureBase(await texts.load(ch.id)));
+      await queue(async () => { await makeUp(ch); await ensureBase(await texts.load(ch.id)); });
       if (!cur || cur.id !== ch.id) return;
       queue(() => texts.snapshot(ch.id, 'open'));
       // Quelque chose n'était pas parti (onglet fermé d'un coup, réseau coupé) : le suivi et l'envoi reprennent là
@@ -2032,11 +2057,25 @@ export function createWriter(host) {
       for (const rec of (await texts.all()).values()) if ((rec.dirty || rec.owe) && !(cur && cur.id === rec.ch && (grip || claiming))) deliver(rec.ch);
       return;
     }
+    for (const ch of host.chapters()) if (owes(ch.id) && !(cur && cur.id === ch.id)) await alone([ch.id], () => makeUp(ch));
     for (const rec of (await texts.all()).values()) if (chapterOf(rec.ch) && !(cur && cur.id === rec.ch) && behind(rec)) await alone([rec.ch], () => tally(rec));
   }
+  /**
+   * L'onglet s'est fermé juste après la frappe : on fait pour ce texte ce que le suivi aurait fait quelques secondes plus tard (track). Le premier
+   * texte d'un chapitre se met à compter, et ses pages vont au jour où elles ont été écrites, même si l'on ne revient que le lendemain.
+   */
+  async function makeUp(ch) {
+    const rec = await texts.load(ch.id);
+    if (rec && rec.doc && rec.base && rec.tr !== rec.at) {
+      const m = measureOf(rec);
+      const news = m.empty ? '' : begin(ch, rec);
+      if (owned(ch)) await tally(rec, m);
+      if (news) tellCounted(ch, news, rec, m);
+    }
+    counted(ch.id);
+  }
   const behind = rec => !!rec && (!crew || rec.dirty) && rec.tr !== rec.at && !!rec.base && !!rec.doc && tracked(rec.ch);
-  async function tally(rec) {
-    const m = measureOf(rec);
+  async function tally(rec, m = measureOf(rec)) {
     await creditSince(rec, m);
     await uncut(rec);
     applyPlan({ id: rec.ch }, m);
@@ -2444,9 +2483,11 @@ export function createWriter(host) {
     settled = Promise.race([run, new Promise(r => setTimeout(r, CITE_WAIT)).then(() => { late = true; })]);
   }
 
-  function noteRemote(kind, opening = false) {
-    if (kind === 'kept') toast('Ce chapitre a aussi été modifié sur un autre appareil : sa version est gardée dans l\'historique.', 'warn', { duration: 9000, hold: true });
-    else if (kind === 'took') toast('Texte mis à jour depuis un autre appareil. Ce que vous aviez écrit ici est gardé dans l\'historique.', 'warn', { duration: 9000, hold: true });
+  /** title : ce texte n'est pas à l'écran, on dit lequel. */
+  function noteRemote(kind, opening = false, title = '') {
+    const which = title ? `«\u00A0${short(title)}\u00A0»` : '';
+    if (kind === 'kept') toast(`${which || 'Ce chapitre'} a aussi été modifié sur un autre appareil : sa version est gardée dans l'historique.`, 'warn', { duration: 9000, hold: true });
+    else if (kind === 'took') toast(`${which ? `${which} : texte` : 'Texte'} mis à jour depuis un autre appareil. Ce que vous aviez écrit ici est gardé dans l'historique.`, 'warn', { duration: 9000, hold: true });
     else if (kind === 'remote' && !opening) toast('Texte mis à jour depuis un autre appareil.', '');
   }
 
