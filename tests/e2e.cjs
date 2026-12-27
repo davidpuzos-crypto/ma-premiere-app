@@ -7388,6 +7388,60 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('Éditeur : « Nouveau texte » ne change pas l\'objectif total sans un oui ; sans objectif choisi, le plan grandit avec les textes', async () => {
+    const uid = 'u_neuf';
+    const key = `users/${uid}/thesis/main`;
+    const plan = { ...ED_PLAN(), chapters: [{ id: 'c1', title: 'La guerre des ponts', expanded: true, targetPages: 184, writtenPages: 12, subsections: [] }] };
+    const { ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: 'neuf@example.com' }, store: { [key]: plan } });
+    const sizes = async (page, u) => { await flush(page); const d = await docOf(page, u); return [target(d), ...d.chapters.map(c => c.targetPages)]; };
+    const fresh = async (page, title, pages) => {
+      await edList(page);
+      await page.click('#wrLib button:has-text("Nouveau texte")');
+      const asked = Number(await page.inputValue('#wrAskP'));
+      if (pages) await page.fill('#wrAskP', String(pages));
+      await edAsk(page, title);
+      await page.waitForFunction(t => document.getElementById('wrTitle') && document.getElementById('wrTitle').textContent === t, title);
+      return asked;
+    };
+    await page.goto(BASE);
+    await page.waitForSelector('#appScreen:not(.hidden):not(.app-loading)');
+    await page.tap('.tabbar [data-view="write"]');
+
+    // 1. 184 pages visées : le texte de plus prend sa part sur ce qui reste à écrire, et le message propose de viser plus
+    assert.equal(await fresh(page, 'Épilogue'), 92, 'le nombre proposé est celui qu\'il aura');
+    await toastSeen(page, /^«\sÉpilogue\s» est maintenant dans votre plan\. Votre objectif reste 184\spages\./);
+    await page.screenshot({ path: path.join(SHOTS, 'editeur-nouveau-texte.png') });
+    assert.deepEqual(await sizes(page, uid), [184, 92, 92]);
+    await page.click('.toast .toast-act:text-is("Viser 276 pages")');
+    assert.deepEqual(await sizes(page, uid), [276, 184, 92], 'un oui, et il s\'ajoute au reste');
+    // Un nombre qu'on tape est gardé
+    await fresh(page, 'Annexes', 6);
+    assert.deepEqual(await sizes(page, uid), [276, 180, 90, 6]);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+
+    // 2. Arrivée par l'éditeur : personne n'a choisi de longueur, chaque texte ajoute la sienne
+    const b = await newPage(browser, { user: { uid: 'u_neuf2', email: 'neuf2@example.com' }, store: {} });
+    await b.page.goto(BASE);
+    await b.page.waitForSelector('.onboarding');
+    await begin(b.page, 'Un rapport ou un dossier', 'here');
+    await edReady(b.page);
+    await typeAtEnd(b.page, SENT.repeat(4));
+    assert.equal(await fresh(b.page, 'Les missions'), 6);
+    assert.equal(await fresh(b.page, 'Bilan'), 6);
+    assert.deepEqual(await sizes(b.page, 'u_neuf2'), [18, 6, 6, 6]);
+    assert.equal(await b.page.locator('.toast .toast-act').count(), 0, 'rien à demander');
+    // Dès qu'on choisit une longueur, elle tient
+    await b.page.evaluate(() => { window.openProjectModal(); });
+    await b.page.fill('#pmTotal', '30');
+    await b.page.click('#projectModal >> text=Enregistrer');
+    assert.equal(await fresh(b.page, 'Annexes'), 8);
+    const now = await sizes(b.page, 'u_neuf2');
+    assert.deepEqual([now[0], now[4]], [30, 8]);
+    assert.deepEqual(b.page._errors, []);
+    await b.ctx.close();
+  });
+
   await test('Éditeur : importer un manuscrit entier, chapitres créés, renommés, retirés puis remis, deux onglets', async () => {
     const uid = 'u_ed9';
     const key = `users/${uid}/thesis/main`;

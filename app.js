@@ -444,6 +444,7 @@ function normalizeState(d) {
     }
     if (c.moved === true && o.subsections.length > 1) o.moved = true; // sous-parties déplacées au plan : son texte n'a pas encore suivi
     if (c.auto === true && !o.subsections.length && !o.writtenPages) o.auto = true; // ouvert d'office par l'éditeur, encore vide (planBlank)
+    if (c.autoT === true && !o.subsections.length) o.autoT = true; // venu de l'éditeur avant qu'un total soit choisi, pas encore retouché (noTotalYet)
     docRef(c, o);
     crew(c, o);
     return o;
@@ -4796,6 +4797,7 @@ function updateChTarget(chId, rawVal) {
   const ch = findCh(chId);
   if (!ch || ch.subsections.length > 0) return;
   ch.targetPages = Math.max(1, parseInt(rawVal, 10) || 1);
+  delete ch.autoT;
   _refreshChCard(ch);
   saveDebounced();
   updateDashboard();
@@ -5035,6 +5037,7 @@ function saveTotal() {
  */
 function aimTotal(total, ch = null) {
   const chapters = ch ? [ch] : state.chapters;
+  for (const c of chapters) delete c.autoT;
   const goal = toPlan(total, chapters);
   if (Plan.fitTotal(chapters, goal).ok) return true;
   if (!state.group || !stretch(total, chapters)) rescaleTargets(goal, chapters);
@@ -10005,7 +10008,7 @@ function loadWriter() {
       pages: writerPages, keepPages: writerKeepPages, credit: writerCredit, time: addWritingTime,
       blank: planBlank, begun: writerBegun, aims: writerAims, aim: writerAim, planned: () => totals().total,
       dropBlank() { if (planBlank()) state.chapters = []; },
-      addChapter: writerAddChapter, likelyPages, renameChapter: writerRenameChapter,
+      addChapter: writerAddChapter, likelyPages: nextPages, renameChapter: writerRenameChapter,
       atWork: () => { const l = currentLeaf(); return l ? l.ch.id : ''; },
       renameSub: writerRenameSub, titlesMet: writerTitlesMet, orderMet: writerOrderMet,
       planOpen: () => planEdit.isOpen(),
@@ -10276,7 +10279,16 @@ function writerAims(ids) {
  */
 /** Les pages prévues d'un chapitre de plus : la moyenne des autres, sinon la longueur courante pour ce type d'écrit. */
 const likelyPages = () => avgTarget(state.chapters.map(c => chapterStats(c).tP), likelyChapter(state.workType));
+/** Que des textes ouverts dans l'éditeur, leurs pages jamais retouchées : personne n'a encore choisi de total, le plan s'allonge avec eux. */
+const noTotalYet = () => planBlank() || state.chapters.every(c => c.autoT && !c.subsections.length);
+/** Ce qu'on propose à un nouveau texte : sa part du total choisi, dans la limite de ce que les autres ont encore à écrire. */
+function nextPages() {
+  const { total } = totals();
+  const room = total - leastIn(state.chapters);
+  return noTotalYet() || room < 1 ? likelyPages() : Math.max(1, Math.round(Math.min(total / (state.chapters.length + 1), room)));
+}
 
+/** pages : celles d'un « Nouveau texte ». Un total déjà choisi ne bouge pas pour lui : il prend sur ce qui reste à écrire, et le message propose de viser plus. */
 function writerAddChapter(title, id, first = false, auto = false, pages = 0) {
   const t = String(title || '').trim().slice(0, 300);
   if (!t) return null;
@@ -10286,9 +10298,21 @@ function writerAddChapter(title, id, first = false, auto = false, pages = 0) {
     id: wanted && !taken ? wanted : uid(), title: t, expanded: true,
     targetPages: pages > 0 ? Math.min(999, Math.round(pages)) : likelyPages(), writtenPages: 0, subsections: [],
   };
+  const open = noTotalYet();
+  const goal = pages > 0 && !open ? Plan.totalOf(state.chapters) : 0;
+  if (open && (auto || pages > 0)) for (const c of [ch, ...state.chapters]) c.autoT = true;
   if (auto) ch.auto = true;
   else for (const c of state.chapters) delete c.auto;        // le plan commence : celui d'avant en fait partie
   if (first) state.chapters.unshift(ch); else state.chapters.push(ch);
+  if (goal > 0) {
+    const aim = new Map(leavesOf(state.chapters).map(x => [x.id, x.targetPages || 0]));      // s'il s'ajoutait au reste
+    const more = totals().total;
+    holdTotal(state.chapters, goal, [ch.id]);
+    const { total } = totals();
+    // Une fois le texte ouvert, sans quoi le message recouvrirait la question posée en haut de la première feuille (toast)
+    setTimeout(() => toast(`« ${trunc(t, 44)} » est maintenant dans votre plan. Votre objectif reste ${fmtInt(total)}\u00A0${pageWord(total)}.`, '',
+      { key: 'wr-new', duration: 9000, action: { label: `Viser ${fmtInt(more)} pages`, fn: () => docxAim(aim, more) } }), 700);
+  }
   saveNow();
   writerRenderSoon();
   return ch.id;
