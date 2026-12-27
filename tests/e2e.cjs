@@ -4749,7 +4749,7 @@ async function begin(page, type, way) {
     // On peut choisir un autre niveau : l'aperçu se refait aussitôt
     await page.selectOption('#docxLevel', '1');
     assert.deepEqual(await rowTitles(page), ['Les ponts suspendus en France au XIXe siècle']);
-    assert.match(await page.textContent('#docxSummary'), /1 partie détectée, 6 sous-parties/);
+    assert.match((await page.textContent('#docxSummary')).replace(/\u00A0/g, ' '), /1 partie détectée, 5 sous-parties\. Comptées dans votre plan : 14 pages, sans « Bibliographie »/, 'la bibliographie reste à part, même rangée sous le titre');
     await page.selectOption('#docxLevel', '3');
     assert.deepEqual(await rowTitles(page), ['Introduction générale', '1.1 Histoire des techniques', '1.2 Débats historiographiques', '2.1 Archives', '2.2 Corpus', 'Chapitre 3 : Résultats', 'Conclusion générale', 'Bibliographie']);
     await page.selectOption('#docxLevel', 'auto');
@@ -4796,7 +4796,7 @@ async function begin(page, type, way) {
     d = await docOf(page, uid);
     assert.equal(d.docFiles.these_titre_unique.level, 1);
     assert.equal(d.activity[TODAY], 1.58, 'journal inchangé');
-    assert.equal(d.chapters[0].subsections.length, 6);
+    assert.equal(d.chapters[0].subsections.length, 5);
     assert.equal(target(d), aim, 'même objectif, réparti autrement');
     assert.deepEqual(page._errors, []);
     await ctx.close();
