@@ -720,7 +720,7 @@ export function published(blocks, memory, { kept = new Set(), muted = new Set(),
   const loans = [];
   for (const s of spots) {                                                             // la suite du même emprunt
     const last = loans.find(x => x.u === s.u && s.from <= x.to + 12 && s.to > x.from - 12);
-    if (last) { const to = Math.max(last.to, s.to); last.n = Math.min(to - last.from, last.n + s.n - Math.max(0, Math.min(last.to, s.to) - s.from)); last.to = to; last.a.push(...s.a); } else loans.push({ ...s, a: s.a.slice() });
+    if (last) { const to = Math.max(last.to, s.to); last.n = Math.min(to - last.from, Math.max(last.n, s.n, last.n + s.n - Math.max(0, Math.min(last.to, s.to) - s.from))); last.to = to; last.a.push(...s.a); } else loans.push({ ...s, a: s.a.slice() });
   }
   const out = [];
   for (const s of loans.sort((x, y) => y.n - x.n)) {                                    // le même passage, trouvé à plusieurs endroits
@@ -741,8 +741,8 @@ export function published(blocks, memory, { kept = new Set(), muted = new Set(),
     const quote = bare.length ? null : inside(last);
     const exact = s.n >= s.to - s.from;                                                // tous, noms et nombres à part : ils ne sont pas comparés
     const some = exact ? of : Math.max(1, Math.min(of - 1, Math.round(s.n * of / (s.to - s.from))));
-    const cites = !quote && given(besides(blocks, first, last), memory.docs[s.u], s.u);
-    if (cites && !nearly(some, of)) return null;                                       // dit avec ses mots à soi, et la source est là
+    const cites = !quote && given(besides(blocks, first, last, true), memory.docs[s.u], s.u);
+    if (cites && !nearly(some, of)) return null;                                       // dit avec ses mots à soi, et la source est dans le paragraphe
     const who = [by, year || ''].filter(Boolean).join(', ');
     return {
       kind: 'web', from: [first[0], first[1]], to: [last[0], last[2]], marks: marks.map(m => m.slice(0, 3)), url: s.u, name: quoted(title), found: some, keep: [...new Set(s.a)], mute: [`doc:${s.u}`],

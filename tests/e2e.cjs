@@ -9376,13 +9376,13 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await rdOpen(page, 'ai');
     let [title, , text, acts, foot] = await rdSays(page);
     assert.equal(title, 'Détecteur d\'IA');
-    assert.match(text, /rien n'est envoyé.*Il repère 60 passages d'IA sur 100, et se trompe sur 5 passages écrits par une personne sur 1 000\. Ce n'est jamais une preuve\./);
+    assert.match(text, /rien n'est envoyé.*Il repère 60 passages d'IA sur 100, et se trompe sur 2 passages écrits par une personne sur 1 000\. Ce n'est jamais une preuve\./);
     assert.equal(acts, 'Télécharger (55 Mo) | Ce qu\'il vaut');
     assert.match(foot, /Une seule fois/);
     await still(page, 'detecteur-1-premiere-fois.png');
     await rdDo(page, 'aiworth');
     assert.equal((await rdSays(page))[0], 'Ce qu\'il vaut');
-    assert.match((await rdSays(page))[2], /Ce qui lui échappe.*Aucun ne prouve qui a écrit/);
+    assert.match((await rdSays(page))[2], /Dans un livre ou un roman, environ un sur vingt.*Il ne lit pas les résumés.*Ce qui lui échappe.*Aucun ne prouve qui a écrit/);
     await rdDo(page, 'back');
     // Télécharger, lire : trois passages, un seul ressemble à un texte d'IA
     await rdDo(page, 'airun');
@@ -9510,6 +9510,52 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await old.ctx.close();
   });
 
+  await test('Détecteur d\'IA : un texte copié d\'un PDF se recolle d\'un geste, puis se lit, et cela s\'annule ; un résumé ne se lit pas ; une fenêtre qui ne garde rien le dit', async () => {
+    const { SMOOTH } = await import('./detecteur.textes.mjs');
+    const whole = SMOOTH.slice(1).map(b => b.text.replace(/\ufffc/g, ''));
+    const rows = s => { const out = ['']; for (const w of s.split(' ')) { const row = out[out.length - 1]; if (`${row} ${w}`.length > 88) out.push(w); else out[out.length - 1] = row ? `${row} ${w}` : w; } return out; };
+    // Au milieu, un mot coupé en fin de ligne, comme dans un PDF
+    const lines = whole.flatMap(rows);
+    const k = lines.findIndex((l, i) => i > 3 && /\p{Ll}{8}$/u.test(l) && /^\p{Ll}/u.test(lines[i + 1] || ''));
+    lines.splice(k, 2, `${lines[k].slice(0, -4)}-`, `${lines[k].slice(-4)} ${lines[k + 1]}`);
+    const { ctx, page } = await rdPage('u_detect5', { doc: { type: 'doc', content: lines.map(t => cP(t)) }, more: { type: 'doc', content: [{ type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Résumé' }] }, ...whole.map(t => cP(t))] }, viewport: { width: 390, height: 844 }, touch: true });
+    const paras = () => page.$$eval('#wrEditor .wr-text p', all => all.map(p => p.textContent.replace(/[\u00A0\u202F]/g, ' ')));
+    await rdOpen(page, 'ai');
+    await rdDo(page, 'airun');
+    await aiWait(page, /^Ce texte est coupé à chaque ligne\.$/);
+    assert.match((await rdSays(page))[3], /^Recoller les lignes \| Lire un document/);
+    await still(page, 'detecteur-5-lignes.png');
+    await rdDo(page, 'aijoin');
+    await aiWait(page, /^1 passage sur 1 ressemble fort/);
+    assert.deepEqual(await paras(), whole.map(t => t.replace(/[\u00A0\u202F]/g, ' ')), 'les paragraphes sont revenus, mot pour mot');
+    await page.click('.toast:has-text("Les lignes sont recollées") button:has-text("Annuler")');
+    await aiWait(page, /^Ce texte est coupé à chaque ligne\.$/);
+    assert.equal((await paras()).length, lines.length, 'un seul geste l\'annule');
+    // Un résumé : il ne le lit pas, et le dit
+    await rdDo(page, 'close');
+    await edChapter(page, 'Les sources');
+    await rdOpen(page, 'ai');
+    await rdSaid(page, 0, 'Il ne lit pas les résumés.');
+    assert.equal(await page.$('.wr-ai-r'), null, 'aucun passage');
+    // Une fenêtre privée de Safari ne garde pas ses fichiers : il ne propose pas de regarder sans cesse, et prévient
+    await rdDo(page, 'aiworth');
+    await rdDo(page, 'aidrop');
+    await until(async () => /Télécharger/.test((await rdSays(page))[3]), 'retiré');
+    await page.evaluate(() => { Cache.prototype.keys = async () => []; });
+    await rdDo(page, 'close');
+    await edChapter(page, 'Le marché');
+    await page.click('#wrEditor .wr-text p');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.insertText(whole.join(' '));
+    await rdOpen(page, 'ai');
+    await rdDo(page, 'airun');
+    await aiWait(page, /^1 passage sur 1 ressemble fort/);
+    assert.match((await rdSays(page))[4], /Dans cette fenêtre, il faudra le télécharger à chaque fois\.$/);
+    assert.equal(await page.$('#wrAiOn'), null, 'il ne regarde pas sans cesse');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Plagiat : une citation sans source, une phrase écrite deux fois, un document comparé ; rien ne quitte l\'appareil', async () => {
     const uid = 'u_relire3';
     const TOLL = 'Le péage finance la concession accordée aux compagnies pour plusieurs décennies.';
@@ -9545,7 +9591,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       await page.waitForSelector('#wrRd:is([data-at="list"], [data-at="say"])', { timeout: 20000 });
       return rdSays(page);
     };
-    assert.deepEqual(await compare('memoire.pdf', 'application/pdf', fs.readFileSync(FIX('memoire.pdf'))), ['Passage repris', '1 sur 1', 'Ces 11 mots se trouvent aussi dans « memoire ». Si ce n\'est pas de vous, faites-en une citation.', 'En faire une citation | Je garde', '']);
+    assert.deepEqual(await compare('memoire.pdf', 'application/pdf', fs.readFileSync(FIX('memoire.pdf'))), ['Passage repris', '1 sur 1', 'Ces 11 mots se trouvent aussi dans « memoire ». Si ce n\'est pas de vous, faites-en une citation.', 'Mettre entre guillemets | Je garde', '']);
     assert.deepEqual((await rdMarks(page))[0], [TOLL.slice(0, -1)]);
     await still(page, 'relecture-5-document.png');
     await rdDo(page, 'quote');
@@ -9624,7 +9670,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await rdAt(page, 'send');
     const [title, , body, acts] = await rdSays(page);
     assert.deepEqual([title, body.replace(/\d+ extraits/, 'N extraits'), acts], ['Chercher ce qui est déjà publié',
-      'Ce texte (510 mots) Tout le travail, 2 textes (765 mots) N extraits de six mots partiront vers HAL, Wikipédia et OpenAlex. Quand l\'un d\'eux est retrouvé, les mots d\'alentour partent aussi : HAL peut recevoir, par petits bouts, la plus grande partie du texte. Ne partent jamais : vos titres, les nombres, et les mots à majuscule, donc les noms. Un entretien ou un dossier de patient partirait sans les noms : cherchez plutôt les autres chapitres. Comptez moins d\'une minute. Vous pouvez écrire pendant ce temps.', 'Chercher | Voir les extraits | Annuler']);
+      'Ce texte (510 mots) Tout le travail, 2 textes (765 mots) N extraits de six mots partiront vers HAL, Wikipédia et OpenAlex. Quand l\'un d\'eux est retrouvé, les mots d\'alentour partent aussi : HAL peut recevoir, par petits bouts, la plus grande partie du texte. Ne partent jamais : vos titres, les nombres, et les mots à majuscule, donc les noms. Un entretien ou un dossier de patient partirait sans les noms : cherchez plutôt les autres chapitres. Comptez moins d\'une minute, parfois plus : ces services font attendre. Vous pouvez écrire pendant ce temps.', 'Chercher | Voir les extraits | Annuler']);
     await still(page, 'plagiat-1-envoi.png');
 
     // « Voir les extraits » : ce sont des bouts de ce texte, et il y en a autant que ce qui est dit
@@ -9662,15 +9708,15 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
 
     // Le premier passage : sa source, son lien, et ses mots soulignés du premier au dernier
     await rdDo(page, 'see');
-    assert.deepEqual(await rdSays(page), ['Passage retrouvé', '1 sur 2', 'Ces 90 mots sont aussi dans « Les foires du plateau, un essai », A. Exemple, 2011 (HAL). Repris ? Mettez-le entre guillemets, avec sa source.', 'En faire une citation | Ajouter la source | Voir le document | Je garde | Ignorer ce document', '']);
+    assert.deepEqual(await rdSays(page), ['Passage retrouvé', '1 sur 2', 'Ces 90 mots sont aussi dans « Les foires du plateau, un essai », A. Exemple, 2011 (HAL). Repris ? Vérifiez dans le document, puis mettez-les entre guillemets, avec la source. Ignorer ce document', 'En faire une citation | Je garde', '']);
     assert.deepEqual(await rdMarks(page), [[L.FIRST.slice(0, -1)], [L.FIRST.slice(0, 14)]]);
-    assert.deepEqual(await page.$eval('#wrRdA a', a => [a.href, a.target, a.rel]), ['https://theses.hal.science/tel-1', '_blank', 'noopener noreferrer']);
+    assert.deepEqual(await page.$eval('#wrRdB a', a => [a.textContent.replace(/[\s\u00A0\u202F]+/g, ' '), a.href, a.target, a.rel]), ['« Les foires du plateau, un essai »', 'https://theses.hal.science/tel-1', '_blank', 'noopener noreferrer'], 'son titre mène au document');
     await rdInSight(page);
     await still(page, 'plagiat-5-passage.png');
 
     // « En faire une citation » : les guillemets, et la source en note
     await rdDo(page, 'quote');
-    assert.equal((await rdSays(page))[0], 'Plus rien à signaler ici.');
+    assert.equal((await rdSays(page))[0], 'Les guillemets et la source y sont.');
     await edSave(page);
     const cited = JSON.stringify(await edDoc(page)).replace(/[\u00A0\u202F]/g, ' ');
     assert.ok(cited.includes(`« ${L.FIRST.slice(0, 20)}`) && /»"\},\{"type":"footnote","content":\[\{"type":"text","text":"A\. Exemple, « Les foires du plateau, un essai », 2011, https:\/\/theses\.hal\.science\/tel-1\."/.test(cited), cited.slice(0, 1500));
@@ -9708,7 +9754,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await rdOpen(page, 'loans');
     await rdDo(page, 'search');
     await rdAt(page, 'sum');
-    assert.equal((await rdSays(page))[3], 'Chercher ce qui a changé | Où j\'ai cherché');
+    assert.equal((await rdSays(page))[3], 'Chercher le reste | Où j\'ai cherché');
     await rdDo(page, 'ask');
     assert.match((await rdSays(page))[2], /extraits? de six mots partir(?:a|ont) vers HAL, Wikipédia et OpenAlex\. Le reste a déjà été cherché, et n'a pas changé\./);
     await rdDo(page, 'back');
@@ -9761,7 +9807,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await rdAt(page, 'sum');
     const [title, , body] = await rdSays(page);
     assert.match(title, /^3 passages retrouvés, \d+ mots sur 77\d$/);
-    assert.equal(body, `${NOT_COPIED} « Les sources » : 1 passage retrouvé`);
+    assert.equal(body.replace(/reste \d+ mots/, 'reste N mots'), `Il reste N mots à chercher. ${NOT_COPIED} « Les sources » : 1 passage retrouvé`, 'le paragraphe où l\'on vient d\'écrire a changé');
     await still(page, 'plagiat-8-travail.png');
 
     // Celui de l'autre texte : il s'ouvre, et la barre avec lui
@@ -9771,7 +9817,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await rdDo(page, 'see');
     assert.deepEqual((await rdMarks(page))[0], [L.THIRD.slice(0, -1)]);
 
-    // « Tout chercher de nouveau », puis « Arrêter » : ce qui est déjà vu reste, et « Continuer » reprend là
+    // « Tout chercher de nouveau », puis « Arrêter » : ce qui est déjà vu reste, et « Chercher le reste » reprend là
     await rdDo(page, 'close');
     await page.evaluate(() => { const k = Object.keys(localStorage).find(x => x.startsWith('jdb_read_net_')); localStorage.removeItem(k); });
     await page.reload();
@@ -9782,8 +9828,9 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await until(async () => net.sent.length > paused + 3, 'des demandes');
     await rdDo(page, 'stop');
     await rdAt(page, 'sum');
-    assert.match((await rdSays(page)).join(' '), /Vous avez arrêté la recherche avant la fin\./);
-    assert.match((await rdSays(page))[3], /Continuer/);
+    assert.match((await rdSays(page)).join(' '), /Vous avez arrêté la recherche avant la fin\. Il reste \d+ mots à chercher\./);
+    assert.ok(!/Rien de retrouvé/.test((await rdSays(page))[0]), 'une recherche arrêtée ne dit pas qu\'il n\'y a rien');
+    assert.match((await rdSays(page))[3], /Chercher le reste/);
     const stopped = net.sent.length;
     await page.waitForTimeout(1200);
     assert.equal(net.sent.length, stopped);
@@ -9851,10 +9898,10 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await rdAt(page, 'sum');
     const [title, , body, acts] = await rdSays(page);
     assert.match(title, /^1 passage retrouvé, \d+ mots sur 510$/);
-    assert.equal(body, `HAL n'a pas répondu. ${NOT_COPIED}`);
-    assert.equal(acts, 'Le voir | Continuer | Où j\'ai cherché');
+    assert.equal(body, `HAL n'a pas répondu. Il reste 510 mots à chercher. ${NOT_COPIED}`);
+    assert.equal(acts, 'Le voir | Chercher le reste | Où j\'ai cherché');
     await rdDo(page, 'where');
-    assert.match((await rdSays(page))[2], /^HAL Les thèses, .*, en entier\. Il n'a pas répondu cette fois\. Wikipédia/);
+    assert.match((await rdSays(page))[2], /^HAL Les thèses, .*, en entier\. Il n'a pas répondu : il lui reste 510 mots à lire\. Wikipédia/);
     await still(page, 'plagiat-9-muet.png');
     await rdDo(page, 'back');
 
@@ -9882,7 +9929,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await rdDo(page, 'search');
     await rdDo(page, 'send');
     await rdAt(page, 'sum');
-    assert.deepEqual((await rdSays(page)).slice(0, 4), ['La recherche n\'a pas pu se faire.', '', 'Vérifiez votre connexion, puis réessayez.', 'Continuer | Où j\'ai cherché']);
+    assert.deepEqual((await rdSays(page)).slice(0, 4), ['La recherche n\'a pas pu se faire.', '', 'Vérifiez votre connexion, puis réessayez.', 'Réessayer | Où j\'ai cherché']);
     assert.deepEqual(page._errors.filter(e => !/ERR_FAILED|net::/.test(e)), []);
     await ctx.close();
 
@@ -9893,7 +9940,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await rdDo(page2, 'search');
     await rdDo(page2, 'send');
     await rdAt(page2, 'sum');
-    assert.deepEqual((await rdSays(page2)).slice(0, 4), ['Rien de retrouvé.', '', 'Cela ne prouve rien : bien des textes n\'y sont pas. Cela ne remplace pas l\'analyse de votre université.', 'Chercher dans tout le travail | Où j\'ai cherché']);
+    assert.deepEqual((await rdSays(page2)).slice(0, 4), ['Rien de retrouvé.', '', 'Cela ne prouve rien : beaucoup de textes ne sont dans aucun de ces trois services. Cela ne remplace pas l\'analyse de votre université.', 'Chercher dans tout le travail | Où j\'ai cherché']);
     // De là, tout le travail : seul l'autre texte est à chercher
     await rdDo(page2, 'wide');
     await rdAt(page2, 'send');

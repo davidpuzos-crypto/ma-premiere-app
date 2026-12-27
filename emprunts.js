@@ -87,12 +87,12 @@ function told({ text, notes = [] }, a, b) {
 /**
  * Ce qui est écrit là où se donne la source d'un passage sans guillemets : le reste de sa première et de sa dernière phrase, la note
  * qui suit le point, la ligne qui l'annonce. first, last : ses deux bouts, [paragraphe, début, fin]. Les sources qu'il contient ne
- * comptent pas : recopié, il les a peut-être apportées avec lui.
+ * comptent pas : recopié, il les a peut-être apportées avec lui. wide : tout le paragraphe, quand on sait quelle source y chercher.
  */
-export function besides(blocks, [i, a], [j, , b]) {
+export function besides(blocks, [i, a], [j, , b], wide = false) {
   const [one, two] = [blocks[i], blocks[j]];
-  const [start] = sentencesOf(plain(one.text)).filter(([x]) => x <= a).pop() || [0];
-  let [, end] = sentencesOf(plain(two.text)).find(([, y]) => y >= b) || [0, two.text.length];
+  const [start] = (!wide && sentencesOf(plain(one.text)).filter(([x]) => x <= a).pop()) || [0];
+  let [, end] = (!wide && sentencesOf(plain(two.text)).find(([, y]) => y >= b)) || [0, two.text.length];
   const [call] = /^\s*\ufffc+/.exec(two.text.slice(end)) || [''];
   end += call.length;
   const near = [told(one, start, a), told(two, b, end)];

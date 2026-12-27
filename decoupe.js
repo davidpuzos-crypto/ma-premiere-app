@@ -2,7 +2,7 @@
    DÉCOUPE — les passages d'un texte que lit le détecteur
    Calculs seuls : ni page, ni réseau, ni autre module. Rien n'est gardé.
 
-   Les seuils du détecteur (detecteur-seuils.js) ont été réglés avec CE fichier : la même découpe, le même nettoyage. Changer ici
+   Les seuils du détecteur (detecteur-modele.js) ont été réglés avec CE fichier : la même découpe, le même nettoyage. Changer ici
    une règle change les notes : il faut alors refaire les réglages. D'où VERSION, écrite aussi à côté des seuils.
 
    passagesOf(blocks) : blocks = [{ text, kind }], comme blocksOf() de relecture.js (kind : 'p' un paragraphe, 'h' un titre,
@@ -18,7 +18,7 @@
 
    Ce qui n'est pas lu, parce que ce n'est pas de la personne ou que ce ne sont pas des phrases : titres, citations longues,
    citations entre guillemets de plus de huit mots, parenthèses et crochets (les références y sont), appels de note,
-   puces courtes, légendes, bibliographie, passages dans une autre langue.
+   puces courtes, légendes, bibliographie, passages dans une autre langue. Ni les résumés (brief) : le modèle s'y trompe six fois plus.
 ============================================================ */
 export const VERSION = 1;
 export const SHORTEST = 150;       // mots : en dessous, on ne juge pas
@@ -127,6 +127,9 @@ export const cleaned = s => readable(s, 0, s.length, holesOf(s));
 /** Les petits mots du français : ils en font près de la moitié. Une bibliographie en a peu, une autre langue presque pas. */
 const SMALL = new Set(('le la les de des du un une et en que qui dans pour par sur au aux ce cette ces se ne pas est sont plus avec il elle on nous vous ils elles mais ou où donc comme son sa ses leur leurs d l qu n s c j m t y a ont été être avoir était étaient cet si je me mon ma mes tu te ton ta tes notre nos votre vos même aussi très peut entre sans sous dont lorsque puis').split(' '));
 export function frenchness(s) { const w = s.toLowerCase().match(/\p{L}+/gu) || []; let n = 0; for (const x of w) if (SMALL.has(x)) n++; return w.length ? n / w.length : 0; }
+/** L'espagnol partage avec le français « de, la, que, en, un, se » : ce sont ses mots à lui qui le trahissent. */
+const SPANISH = new Set('el los las del con por para una como pero más muy este esta'.split(' '));
+function spanish(s) { const w = s.toLowerCase().match(/\p{L}+/gu) || []; let n = 0; for (const x of w) if (SPANISH.has(x)) n++; return w.length ? n / w.length : 0; }
 const ENDS = /[.!?…]["»”)\s]*$/;
 const CAPTION = /^\W*(?:tableau|figure|fig\.|graphique|schéma|source|photo|photographie|carte|illustration|encadré|image|légende|annexe|nb)\s*(?:n°\s*)?\d*\s*[:.–—-]/i;
 const ENTRY = /^\W*\p{Lu}[\p{L}'’ -]{1,30},? (?:\p{Lu}\.|\p{Lu}\p{L}+)|^\W*\[?\d{1,3}[\].] /u;      // Nom, P. ; [12]
@@ -137,6 +140,7 @@ function isTheirs(raw, text) {
   if (!isProse(text) || CAPTION.test(raw)) return false;
   const fr = frenchness(text);
   if (fr < 0.25 || (fr < 0.36 && wordsIn(raw) < 90 && ENTRY.test(raw) && PRINTED.test(raw))) return false;
+  if (spanish(text) > 0.08) return false;
   return (text.match(/\d/g) || []).length / text.length < 0.12;       // un tableau recopié
 }
 
@@ -240,7 +244,7 @@ export function passagesOf(blocks) {
   let head = false;
   blocks.forEach((b, i) => {
     if (b.kind === 'h') { head = true; return; }
-    if (b.kind !== 'p' || !b.text) return;
+    if (b.kind !== 'p' || !b.text || b.brief) return;
     const u = unitOf(b.text, i);
     if (!u) return;
     u.head = head;

@@ -251,6 +251,67 @@ for (const pages of [10, 70]) {
   assert.deepEqual((await run(page, network({ hal: [...bits, ...thesis(1)] }), P.nothingYet(), { services: ['HAL'] })).said.map(r => r.url), ['https://theses.hal.science/tel-300']);
 }
 
+// ── Ce que tout le monde recopie : un engagement, un serment, une définition ──
+{
+  // Trente mémoires ont la même page ; l'un d'eux a aussi, par hasard, la phrase d'avant. Rien à signaler
+  const mine = dice(83);
+  const OATH = invent(mine, 105);
+  const BEFORE = invent(mine, 45);
+  const page = blocks(invent(mine, 90), BEFORE, OATH, invent(mine, 90));
+  const holds = (k, more = '') => `${invent(mine, 60)} ${more} ${OATH} ${invent(mine, 60)}`;
+  const many = (n, make) => Array.from({ length: n }, (_, k) => make(k));
+  const only = async (docs, services) => (await run(page, network(docs), P.nothingYet(), { services })).said;
+  assert.deepEqual((await only({ hal: many(30, k => hal(600 + k, `Mémoire ${k}`, 'H. Exemple', 1995 + k, holds(k))) }, ['HAL'])).map(r => r.why), [], 'trente mémoires dans HAL');
+  const one = await only({ hal: many(30, k => hal(600 + k, `Mémoire ${k}`, 'H. Exemple', 1995 + k, holds(k, k === 12 ? BEFORE : ''))) }, ['HAL']);
+  assert.ok(one.every(r => r.found <= 60), `au plus la phrase que lui seul a aussi : ${one.map(r => r.why)}`);
+  // Un article de Wikipédia qui la cite ne la rend pas suspecte ; seul à l'avoir, si
+  const article = [{ title: 'Un engagement', text: `${invent(mine, 80)}\n\n${OATH}\n\n${invent(mine, 80)}` }];
+  assert.deepEqual((await only({ hal: many(30, k => hal(600 + k, `Mémoire ${k}`, 'H. Exemple', 1995 + k, holds(k))), wiki: article }, ['HAL', 'Wikipédia'])).map(r => r.why), []);
+  assert.equal((await only({ wiki: article }, ['HAL', 'Wikipédia'])).length, 1);
+}
+
+// ── Sa source est déjà là ────────────────────────────────────────
+{
+  const LOAN = pickFrom(OLD, 420, 105).replace(/\.$/, '');
+  const near = retouch(LOAN, 0.2, dice(5));
+  const memory = P.nothingYet();
+  for (const s of [LOAN, near]) await run(blocks(invent(rnd, 60), s), network({ hal: [THESIS] }), memory, { services: ['HAL'] });
+  const said = (...kids) => P.published(blocks(...kids), memory).map(r => [r.does, r.tip]);
+  const [TIP_ALL, TIP_SOME] = ['Repris ? Vérifiez dans le document, puis mettez-les entre guillemets, avec la source.', 'Repris ? Ajoutez la source, et des guillemets si c\'est mot pour mot.'];
+  assert.deepEqual(said(`${LOAN}.`), [['quote', TIP_ALL]]);
+  assert.deepEqual(said(`${near}.`), [['source', TIP_SOME]]);
+  assert.deepEqual(said(`${LOAN} (Vasseur, 2011).`), [['quote', 'La source y est ; il manque les guillemets.']]);
+  assert.deepEqual(said(`${near} (Vasseur, 2011).`), [], 'repris avec ses mots, et la source : rien à dire');
+  assert.deepEqual(said(p(near, note('Vasseur, 2011, p. 40.'), '.')), []);
+  // Un nom commun entre parenthèses, une année seule, une autre source : ce n'est pas la sienne
+  for (const other of ['(les vasseurs, donc)', '(en 2011)', '(Martin, 2019)', '(voir plus haut)']) assert.equal(said(`${near} ${other}.`).length, 1, other);
+}
+
+// ── La connexion tombe : on attend qu'elle revienne, sans rien perdre ──
+{
+  console.warn = () => {};
+  const b = blocks(invent(rnd, 200), pickFrom(OLD, 15, 105), invent(rnd, 900));
+  let [down, looks] = [false, 0];
+  const net = Object.assign(network({ hal: [THESIS] }, (n, service) => { if (service === 'HAL' && n === 2 && !looks) down = true; return down ? new TypeError('Failed to fetch') : null; }), { online: () => { if (down && ++looks > 90) down = false; return !down; } });
+  const { got, said, steps } = await run(b, net);
+  assert.deepEqual([got.services.HAL.how, got.services['Wikipédia'].how, got.services.OpenAlex.how, got.offline, said.length], ['done', 'done', 'done', false, 1], 'cinq minutes de tunnel ne coûtent rien');
+  assert.ok(steps.some(x => x.services.HAL.wait === 3 && x.services.HAL.cut) && net.waits.filter(ms => ms === 3000).length > 40, 'elle regarde toutes les trois secondes');
+  // On l'arrête pendant ce temps : elle s'arrête
+  const job = new AbortController();
+  const lost = Object.assign(network({}, () => new TypeError('Failed to fetch')), { online: () => false, signal: job.signal });
+  lost.wait = async ms => { lost.waits.push(ms); if (lost.waits.length === 9) job.abort(); if (job.signal.aborted) throw new DOMException('stop', 'AbortError'); };
+  const cut = await run(b, lost);
+  assert.deepEqual([cut.got.stopped, cut.got.offline, cut.said], [true, false, []]);
+  const { memory } = cut;
+  // Un service muet n'a rien lu : tout reste à chercher chez lui, rien chez les autres
+  const half = await run(b, network({ hal: [THESIS] }, (n, service) => (service === 'HAL' ? { status: 500 } : null)), memory);
+  const left = P.leftIn(read(b), half.memory);
+  assert.deepEqual([left.by.HAL, left.by['Wikipédia'], left.by.OpenAlex], [read(b).count, 0, 0]);
+  assert.equal(left.words, read(b).count);
+  assert.ok(Array.isArray(left.asks) && left.asks.length > 0 && typeof left.probes === 'number', 'une page restée sur la version d\'avant lit encore ce nombre');
+  console.warn = warn;
+}
+
 // ── Ce qui est déjà cherché, et n'a pas changé, ne l'est pas deux fois ──
 {
   const LOAN = pickFrom(OLD, 420, 105);

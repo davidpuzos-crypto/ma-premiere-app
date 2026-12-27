@@ -76,6 +76,50 @@ export function blocksOf(doc, title = '') {
   return out;
 }
 
+/* Un texte copié d'un PDF arrive coupé à chaque ligne : une ligne, un paragraphe. */
+const STOPS = /[.!?…:;]["»”’)\]\s\ufffc]*$/;
+const LOWER = /^\s*["«“'(\[]?\s*\p{Ll}/u;
+const LISTED = /^\s*(?:[•·▪●○◦*+–—-]\s|\(?\d{1,3}[.)]\s|\(?[a-z]\)\s)/;
+/** Ces deux paragraphes se touchent-ils, dans le même cadre ? Deux puces d'une liste, non. */
+const touching = (a, b) => a.pos >= 0 && a.pos + a.text.length + 2 === b.pos;
+/**
+ * Les lignes à recoller, en suites : [[premier bloc, dernier bloc]]. Aucune pour un texte ordinaire. Un tel texte se reconnaît à ses
+ * lignes de même largeur qui s'arrêtent au milieu d'une phrase, que la suivante continue.
+ */
+export function cutLines(blocks) {
+  const size = b => b.text.trim().length;
+  const line = b => b.kind === 'p' && size(b) > 0 && !/^\W*\d{1,4}\W*$/.test(b.text);          // un numéro de page reste seul
+  const goes = i => line(blocks[i]) && line(blocks[i + 1]) && touching(blocks[i], blocks[i + 1]) && !LISTED.test(blocks[i + 1].text);
+  const cut = [];
+  for (let i = 0; i + 1 < blocks.length; i++) if (goes(i) && !STOPS.test(blocks[i].text) && LOWER.test(blocks[i + 1].text)) cut.push(size(blocks[i]));
+  const wide = cut.sort((a, b) => a - b)[cut.length >> 1] || 0;
+  if (cut.length < 5 || wide < 30 || wide > 140 || cut.filter(n => Math.abs(n - wide) < wide / 4).length < cut.length * 0.7) return [];
+  const full = b => size(b) > wide * 0.85;
+  // Une phrase finie au bout d'une ligne : le paragraphe continue si le mot suivant n'y tenait plus
+  const most = cut[Math.floor(cut.length * 0.9)];
+  const tight = (a, b) => size(a) + 1 + /^\S*/.exec(b.text.trim())[0].length > most;
+  const joins = i => goes(i) && size(blocks[i]) < wide * 1.35 && size(blocks[i + 1]) < wide * 1.35
+    && (STOPS.test(blocks[i].text) ? tight(blocks[i], blocks[i + 1]) && (full(blocks[i + 1]) || STOPS.test(blocks[i + 1].text)) : full(blocks[i]) || LOWER.test(blocks[i + 1].text));
+  const out = [];
+  for (let i = 0; i + 1 < blocks.length; i++) {
+    if (!joins(i)) continue;
+    const last = out[out.length - 1];
+    if (last && last[1] === i) last[1]++; else out.push([i, i + 1]);
+  }
+  return out;
+}
+const HYPHENED = /(?:^|[^\p{L}-])(?:peut|est|dit|fait|celui|celle|ceux|celles|lui|elle|elles|eux|nous|vous|moi|toi|soi|là|ci|vis|quatre|vingt|soixante|quelques|rendez|savoir|demi|avant|après|arrière|sous|non|ex)-$/iu;
+const INVERTED = /^(?:il|elle|on|ils|elles|je|tu|nous|vous|ce|t|là|ci|même|mêmes|y|en|moi|toi|le|la|les|lui|leur)(?!\p{L})/u;
+/** Entre deux lignes recollées : ce qui s'ôte à la fin de l'une, au début de l'autre, et ce qui se met à la place. Un mot coupé perd son trait d'union. */
+export function seam(a, b) {
+  const [end] = /\s*$/.exec(a);
+  const [head] = /^\s*/.exec(b);
+  const one = a.slice(0, a.length - end.length);
+  const two = b.slice(head.length);
+  if (!/\p{L}[-\u2010\u00ad]$/u.test(one) || !/^\p{Ll}/u.test(two)) return [end.length, head.length, ' '];
+  return [end.length + (/\u00ad$/.test(one) || !(HYPHENED.test(one.replace(/\u2010$/, '-')) || INVERTED.test(two)) ? 1 : 0), head.length, ''];
+}
+
 /** Un document qui n'est pas dans l'éditeur, [{ text, kind, level }], dans la même forme : ses bibliographies ne se relisent pas non plus. */
 export function blocksFrom(items) {
   let [skip, brief] = [0, 0];
