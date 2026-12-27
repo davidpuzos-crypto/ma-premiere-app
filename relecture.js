@@ -41,13 +41,13 @@ const LISTS = /^((biblio|webo|sito|filmo)graph|(references|sources)$|references 
 /** Un résumé : le détecteur d'IA s'y trompe bien plus qu'ailleurs, et ne le lit pas. « Résumé des résultats », « En résumé » n'en sont pas un. */
 const BRIEF = /^(?:executive summary|(?:mon |le |english |extended )?(?:resumes?|abstracts?|summary)(?: (?:et|and|in|en|de|du|des|la|le|l|ma|mon|cette|ce|these|memoire|rapport|stage|projet|article|etude|recherche|francais|anglais|english|general|long|court|etendu|substantiel|executif|analytique|vulgarise|abstracts?|summary|resumes?|mots?|cles?|keywords?|key|words|signes|caracteres|\d+))*)$/;
 const WITHIN = /^(?:contexte|objectifs?|buts?|(?:materiels?|patients?)(?: et methodes?)?|methodes?|resultats?|discussion|conclusions?|mots cles|keywords|background|aims?|objectives?|methods?|results)$/;     // ses petits titres à lui
-const BRIEFLY = 850;             // mots : après, ce n'est plus un résumé, c'est que le titre suivant n'a pas été vu
+const BRIEFLY = 850;             // mots : au-delà, ce n'est plus un résumé, c'est que le titre suivant n'a pas été vu
 /** Où l'on est dans un résumé : de son titre au titre suivant, même d'un rang plus bas (dans un PDF, un « Résumé » mieux classé que les chapitres les emporterait tous). */
 function briefs(title) {
   let [left, rank] = [0, 0];
   const opens = (own, level = 0) => { if (own && !(left > 0 && level > rank && WITHIN.test(own))) [left, rank] = BRIEF.test(own) ? [BRIEFLY, level] : [0, 0]; };
   opens(title);
-  return { opens, holds: text => { const on = left > 0; left -= countOf(text); return on; } };
+  return { opens, holds: text => { const n = countOf(text); const on = left > 0 && n <= left; left = on ? left - n : 0; return on; } };
 }
 /** Ses notes et ses citations : [[place, longueur, ce qu'on y lit]]. */
 const notesIn = node => { const out = []; node.forEach((n, at) => { if (/^(?:footnote|citation)$/.test(n.type.name)) out.push([at, n.nodeSize, n.textContent]); }); return out; };

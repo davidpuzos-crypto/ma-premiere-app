@@ -19,7 +19,7 @@
      jdb_read_net_{uid}    ce qui a déjà été cherché, et la référence de ce qui a été retrouvé (plagiat.js) ; jamais le texte
 ============================================================ */
 import { closeHistory, Decoration, DecorationSet, Plugin, PluginKey, TextSelection, undo } from './vendor/prosemirror/pm.js';
-import { blocksFrom, blocksOf, countOf, cutLines, isFrench, lexicon, mutedKeys, remarksOf, seam } from './relecture.js';
+import { blocksFrom, blocksOf, countOf, cutLines, isFrench, lexicon, mutedKeys, remarksOf, seam, sentencesOf } from './relecture.js';
 import { typo } from './humour.js';
 import { countWords } from './outline.js';
 
@@ -743,13 +743,14 @@ export function createReader(env) {
       toast(/^doc:/.test(mute[0]) ? 'Ce document ne sera plus signalé, dans aucun de vos textes.' : 'Ce ne sera plus signalé, dans aucun de vos textes.', '', { key: 'wr-rd', duration: 7000, action: { label: 'Annuler', fn: back } });
     },
     forget() { for (const k of Object.keys(memory)) remember(k, memory[k], true); paint(); toast('Tout sera de nouveau signalé.', 'success'); },
-    /** On sait d'où vient le passage : sa source se met en note, à la fin de chaque paragraphe qui ne la donne pas. Sinon, la fenêtre « Citer ». */
+    /** On sait d'où vient le passage : sa source se met en note, dans chaque paragraphe qui ne la donne pas. Sinon, la fenêtre « Citer ». */
     source: () => edit((r, view) => {
       const { put, to, marks, note } = r;
-      if (!note) { env.putCursor(start(put || to)); env.act('cite'); return; }
+      const last = start(put || closing(to));
+      if (!note) { env.putCursor(last); env.act('cite'); return; }
       const { tr } = view.state;
       const signs = signed(r);
-      if (put || !signs.some(Boolean)) tr.insert(start(put || to), noteOf(view, note)); else for (let k = marks.length - 1; k >= 0; k--) if (signs[k]) tr.insert(start([marks[k][0], marks[k][2]]), noteOf(view, signs[k]));
+      if (put || !signs.some(Boolean)) tr.insert(last, noteOf(view, note)); else for (let k = marks.length - 1; k >= 0; k--) if (signs[k]) tr.insert(start(closing([marks[k][0], marks[k][2]])), noteOf(view, signs[k]));
       view.dispatch(closeHistory(tr));
       did = 'La source est en note.';
       again();
@@ -780,6 +781,12 @@ export function createReader(env) {
       last = m;
       return says;
     });
+  }
+  /** La fin de la phrase où s'arrête un passage, avant son point : c'est là que se met un appel de note. */
+  function closing([b, y]) {
+    const { text } = blocks[b];
+    const line = sentencesOf(text).find(([x, z]) => x < y && y <= z);
+    return [b, line ? y + text.slice(y, line[1]).replace(/[\s.!?…]+$/, '').length : y];
   }
   const noteOf = (view, text) => { const { schema } = view.state; return schema.nodes.footnote.create(null, schema.text(typo(text))); };
   /** Une remarque gardée ou écartée : on passe à la suivante. */

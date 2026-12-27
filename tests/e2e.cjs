@@ -9793,6 +9793,65 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('Plagiat : trois paragraphes repris d\'un même document, un geste met sa source à chacun ; un serment que tout le monde recopie se montre à part, sans être compté', async () => {
+    const uid = 'u_relire4b';
+    const { dice, invent, retouch } = await import('./faux-services.mjs');
+    const rnd = dice(31);
+    const THESIS = invent(rnd, 900);
+    const cut = (text, from, n) => text.split(' ').slice(from, from + n).join(' ');
+    const own = n => invent(rnd, n);
+    const parts = [[300, 90], [390, 80], [470, 85]].map(([from, n]) => retouch(cut(THESIS, from, n), 0.1, rnd));
+    const OATH = own(120);
+    const docs = { hal: [
+      { id: 1, title: 'Les foires du plateau, un essai', by: 'A. Exemple', year: 2011, text: THESIS, url: 'https://theses.hal.science/tel-1' },
+      ...Array.from({ length: 30 }, (_, k) => ({ id: 100 + k, title: k ? `Une thèse ${k}` : 'Un traité des métiers', by: 'B. Exemple', year: 1980 + k, text: `${own(40)} ${OATH} ${own(40)}`, url: `https://theses.hal.science/tel-${100 + k}` })),
+    ], wiki: [] };
+    const net = rdNet(docs);
+    const doc = { type: 'doc', content: [own(120), ...parts, own(90), OATH, own(80)].map(t => cP(t)) };
+    const { ctx, page } = await rdPage(uid, { doc, before: net.on });
+    /** Les notes de chaque paragraphe : ce qui reste après l'appel, et ce qu'elles disent. */
+    const notes = async () => (await edDoc(page)).map(b => b.content.map((n, k) => (n.type === 'footnote' ? [b.content.slice(k + 1).map(t => t.text).join(''), n.content.map(t => t.text).join('').replace(/[\u00A0\u202F]/g, ' ')] : null)).filter(Boolean));
+    await rdOpen(page, 'loans');
+    await rdDo(page, 'search');
+    await rdAt(page, 'send');
+    await rdDo(page, 'send');
+    await rdAt(page, 'sum');
+    const [title, , body, acts] = await rdSays(page);
+    assert.match(title, /^1 passage retrouvé, 2\d\d mots sur \d+$/, 'le serment ne compte pas');
+    assert.match(body, /^À part, sans compter : 1 texte très répandu, que beaucoup de documents ont aussi\./);
+    assert.match(acts, /^Les voir un par un \|/);
+    await still(page, 'plagiat-6-repandu.png');
+    // Trois paragraphes d'affilée, un mot sur dix changé : un seul passage, et sa source à la fin de chacun
+    await rdDo(page, 'see');
+    const first = await rdSays(page);
+    assert.deepEqual([first[0], first[1]], ['Passage retrouvé', '1 sur 2']);
+    assert.match(first[2], /^\d+ de ces \d+ mots sont aussi dans « Les foires du plateau, un essai », A\. Exemple, 2011 \(HAL\)\./);
+    assert.match(first[3], /^Ajouter la source \| Je garde/);
+    assert.equal((await rdMarks(page))[1].length, 3, 'ses trois paragraphes ont un filet');
+    await rdDo(page, 'source');
+    assert.equal((await rdSays(page))[0], 'La source est en note.');
+    const SOURCE = 'A. Exemple, « Les foires du plateau, un essai », 2011, https://theses.hal.science/tel-1.';
+    assert.deepEqual(await notes(), [[], [['.', SOURCE]], [['', 'Ibid.']], [['.', 'Ibid.']], [], [], []], 'au bout de la phrase, avant son point');
+    await still(page, 'plagiat-7-notes.png');
+    // Un seul « Annuler » retire les trois
+    await page.click('#wrHist [data-tool="undo"]');
+    assert.deepEqual((await notes()).flat(), []);
+    await page.click('#wrHist [data-tool="redo"]');
+    assert.equal((await notes()).flat().length, 3);
+    // Le serment : dit pour ce qu'il est, sans parler de copie
+    await rdDo(page, 'next');
+    const oath = await rdSays(page);
+    assert.equal(oath[0], 'Texte très répandu');
+    assert.match(oath[2], /^Beaucoup de documents ont aussi ces 120 mots, dont « Un traité des métiers », B\. Exemple, 1980 \(HAL\)\. Une loi, un serment, une définition officielle \?/);
+    await still(page, 'plagiat-8-serment.png');
+    // La source y est : le passage ne revient pas
+    await rdDo(page, 'back');
+    assert.match((await rdSays(page))[0], /^1 texte très répandu\.$/);
+    await rdQuiet(page);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Plagiat : tout le travail ; on écrit pendant la recherche, la barre fermée le dit près du compteur ; pause, reprise, arrêt ; rien n\'est redemandé', async () => {
     const L = await rdLoans(8);
     const net = Object.assign(rdNet(L.docs), { hold: 350 });
