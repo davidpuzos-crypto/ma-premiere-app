@@ -531,6 +531,7 @@ const sumWords = o => o.front + o.chapters.reduce((s, c) => s + c.words, 0);
   assert.deepEqual(titles(o), ['Introduction générale', 'Chapitre 1 : Le sol', 'Chapitre 2 : Les piles', 'PARTIE II. Le tablier', 'Chapitre 3 : Les câbles', 'Conclusion générale', 'Bibliographie']);
   assert.equal(o.chapters[1].ownWords, 160, 'courte ouverture de partie comptée avec son premier chapitre');
   assert.equal(o.chapters[3].words, 450, 'longue ouverture de partie : une ligne à elle');
+  assert.deepEqual(o.chapters.map(c => c.label).filter(Boolean), ['PARTIE II. Le tablier, introduction'], 'elle ne porte pas au plan le nom de la partie entière');
   assert.equal(o.chapters[3].children.length, 0);
   assert.deepEqual(o.chapters[1].children.map(c => c.title), ['Géologie', 'Sondages']);
   assert.equal(sumWords(o), s.reduce((a, x) => a + x.words, 0));

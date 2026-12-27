@@ -21,6 +21,7 @@
      lead     la sous-partie qui reçoit le texte placé entre le titre du chapitre et sa première section (leadOf) ; own : les
               pages de ce texte, quand le chapitre les garde lui-même
      at       après carry ou rebuild : la partie du plan où sont ses pages
+     label    son nom au plan, quand son titre dirait autre chose (outline.js) ; elle se reconnaît toujours à son titre
    Une partie du plan dont docFile est ce document en reçoit ses pages ; docKey : son titre là-bas, si elle en a un.
 
    Logique pure, testée dans tests/parties.test.mjs.
@@ -44,6 +45,8 @@ const tenth = v => Math.round((Number(v) || 0) * 10) / 10;
 const keyOf = n => normalizeTitle(n.title);
 const kidsOf = r => r.children.filter(c => c.include);
 const cut = t => String(t || '').trim().slice(0, 300);
+/** Le nom d'une partie au plan : son titre, ou label (« Partie II. La ville, introduction » : le texte placé avant le premier chapitre de cette partie). t : son titre d'avant. */
+const nameOf = (n, t = n.title) => cut(n.label ? n.label.replace(n.title, () => t) : t);
 /** Toutes les parties du plan : chaque chapitre, puis ses sous-parties. */
 export const partsOf = chapters => chapters.flatMap(ch => [ch, ...ch.subsections]);
 const pagesOf = p => (p.subsections && p.subsections.length ? p.subsections.reduce((s, x) => s + (x.writtenPages || 0), 0) : p.writtenPages || 0);
@@ -134,7 +137,7 @@ export function pairUp(chapters, rows, { file = '', like = null, flat = false, f
       && free.filter(x => akin(n.title, x.title)).length === 1 && wait.filter(x => akin(x.title, p.title)).length === 1;
     for (const n of wait) for (const p of free) {
       if (n.shy && normalizeTitle(p.title) !== keyOf(n)) continue;
-      const s = Math.max(titleScore(n.title, p.title), own(p) ? titleScore(n.title, p.docKey) : 0, lonely(n, p) ? SAME : 0);
+      const s = Math.max(titleScore(n.title, p.title), n.label ? titleScore(n.label, p.title) : 0, own(p) ? titleScore(n.title, p.docKey) : 0, lonely(n, p) ? SAME : 0);
       if (s >= SAME) pairs.push([s, n, p]);
     }
     pairs.sort((a, b) => b[0] - a[0] || own(b[2]) - own(a[2]) || pagesOf(b[2]) - pagesOf(a[2]));
@@ -276,7 +279,8 @@ function shareIn(subs, pages, current, unit = 1) {
 }
 
 /** Le titre d'une partie reconnue suit celui du document, sauf si la personne l'a écrit autrement dans son plan. was : son titre exact à la dernière lecture. */
-const follows = (p, n, was) => (was ? was !== cut(n.title) && p.title === was : p.docKey !== keyOf(n) && normalizeTitle(p.title) === p.docKey);
+const follows = (p, n, was) => (was ? was !== cut(n.title) && [was, nameOf(n, was)].includes(p.title)
+  : p.docKey !== keyOf(n) && [p.docKey, normalizeTitle(nameOf(n, p.docKey))].includes(normalizeTitle(p.title)));
 
 /**
  * Porte les pages du document dans le plan, sur place.
@@ -307,10 +311,10 @@ export function carry(chapters, rows, { file = '', seen = null, whole = false, b
     shared.set(at.ch.id, { n: was ? was.n : n, pages: (was ? was.pages : 0) + pages });
   };
   const link = (p, n) => {
-    if (names && !n.locked) p.title = cut(n.title);
+    if (names && !n.locked) p.title = nameOf(n);
     else if (own(p) && !n.locked && follows(p, n, seen && seen.get(p.id))) {
-      out.renamed.push({ id: p.id, from: p.title, to: cut(n.title), how: n.how || '' });
-      p.title = cut(n.title);
+      out.renamed.push({ id: p.id, from: p.title, to: nameOf(n), how: n.how || '' });
+      p.title = nameOf(n);
     }
     p.docKey = keyOf(n);
     p.docFile = file;
@@ -319,7 +323,7 @@ export function carry(chapters, rows, { file = '', seen = null, whole = false, b
     if (isLeaf(p)) add(p.id, 0);                                       // tout son texte est peut-être rangé ailleurs : elle n'en garde rien
   };
   const born = n => {
-    const p = { id: newId(), title: cut(n.title), targetPages: 0, writtenPages: 0, docKey: keyOf(n), docFile: file };
+    const p = { id: newId(), title: nameOf(n), targetPages: 0, writtenPages: 0, docKey: keyOf(n), docFile: file };
     out.covered.add(p.id);
     n.at = p.id;
     return p;
@@ -442,7 +446,7 @@ export function rebuild(chapters, rows, { file = '', seen = null, spare = () => 
   const make = (n, leaf) => {
     const p = n.map ? old.get(n.map) : null;
     const theirs = p && (!own(p) || !follows(p, n, seen && seen.get(p.id)));        // reconnue, et son titre n'a pas à changer
-    const x = { id: p ? p.id : newId(), title: theirs ? p.title : cut(n.title), targetPages: leaf ? Math.max(1, n.target || 1) : 0, writtenPages: leaf ? n.pg || 0 : 0, docKey: keyOf(n), docFile: file };
+    const x = { id: p ? p.id : newId(), title: theirs ? p.title : nameOf(n), targetPages: leaf ? Math.max(1, n.target || 1) : 0, writtenPages: leaf ? n.pg || 0 : 0, docKey: keyOf(n), docFile: file };
     out.covered.add(x.id);
     n.at = x.id;
     if (!p) out.added.push({ id: x.id, title: x.title, pages: x.writtenPages, target: x.targetPages, ...(leaf ? {} : { split: true }) });

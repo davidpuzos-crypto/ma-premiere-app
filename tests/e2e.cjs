@@ -4597,7 +4597,7 @@ async function begin(page, type, way) {
     let { ctx, page } = await open();
     await sendDocx(page, 'these-parties.docx');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
-    assert.deepEqual(await rowTitles(page), ['Introduction générale', 'Chapitre 1 : Le sol', 'Chapitre 2 : Les piles', 'Deuxième partie : Le tablier',
+    assert.deepEqual(await rowTitles(page), ['Introduction générale', 'Chapitre 1 : Le sol', 'Chapitre 2 : Les piles', 'Deuxième partie : Le tablier, introduction',
       'Chapitre 3 : Les câbles', 'Chapitre 4 : Les haubans', 'Conclusion générale', 'Bibliographie'], 'chapitres sortis de leurs parties ; longue ouverture de partie gardée à part');
     assert.match(await page.textContent('#docxLevel option[value="auto"]'), /niveau 2/);
     await docxMore(page);

@@ -6257,7 +6257,7 @@ function buildDocxRows(m) {
     }];
   } else {
     m.rows = o.chapters.map(c => ({
-      ...node(c.title, c.words, c.pages, c.segs), ownWords: c.ownWords, ownPages: c.ownPages || 0,
+      ...node(c.title, c.words, c.pages, c.segs), label: c.label || '', ownWords: c.ownWords, ownPages: c.ownPages || 0,
       children: c.children.map(x => node(x.title, x.words, x.pages, x.segs)),
     }));
   }
@@ -7654,7 +7654,7 @@ function docxRowHTML(m, node, i, j, r) {
   return `<div class="dx-row ${isCh ? 'dx-ch' : 'dx-ss'}${node.include ? '' : ' off'}">
     <label class="dx-check"><input type="checkbox" ${node.include ? 'checked' : ''} ${node.locked ? 'disabled' : ''}
       onchange="docxToggle(${i},${j},this.checked)" aria-label="Suivre cette partie"></label>
-    <div class="dx-main"><div class="dx-title">${esc(node.title)}</div><div class="dx-meta">${bare ? 'Titre seul' : `${fmtInt(words)} mot${words > 1 ? 's' : ''}`} · <b>${fmt1(node.pg)} p.</b>${ready && node.include && !kids.length ? ` sur ${fmtInt(node.target)} prévues` : ''}</div></div>
+    <div class="dx-main"><div class="dx-title">${esc(node.label || node.title)}</div><div class="dx-meta">${bare ? 'Titre seul' : `${fmtInt(words)} mot${words > 1 ? 's' : ''}`} · <b>${fmt1(node.pg)} p.</b>${ready && node.include && !kids.length ? ` sur ${fmtInt(node.target)} prévues` : ''}</div></div>
     <div class="dx-map">${ctl}</div>
   </div>`;
 }
