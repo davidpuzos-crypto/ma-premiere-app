@@ -129,7 +129,18 @@ async function newPage(browser, { viewport = { width: 1280, height: 900 }, touch
 const docOf = (page, uid) => page.evaluate(u => window.__fbStore.get(`users/${u}/thesis/main`), uid);
 const flush = page => page.waitForTimeout(1150); // temporisation de sauvegarde (900 ms)
 // Les messages utilisent des espaces insécables (« : », « ? ») : on les ramène à des espaces ordinaires pour comparer
-const toasts = page => page.$$eval('.toast', els => els.map(e => e.textContent.replace(/\u00A0/g, ' ')));
+const toasts = page => page.$$eval('.toast, .knock', els => els.map(e => e.textContent.replace(/\u00A0/g, ' ')));
+/** La barre de ce qui est en cours (chrono, salon), telle qu'on la voit : « Chrono Encore 24 min », '' si elle n'est pas là. */
+const nowBar = page => page.evaluate(() => { const b = [...document.querySelectorAll('.now-bar .nb-t')].find(e => e.getClientRects().length); return b ? b.innerText.replace(/[\s\u00A0\u202F]+/g, ' ').trim() : ''; });
+const NOW_BAR = '.now-bar:visible';
+/** La ligne de la promo sur le tableau de bord, sans les initiales du visage ; '' si elle n'est pas là. */
+const promoLine = page => page.evaluate(() => {
+  const el = document.getElementById('tdPromo'), face = document.getElementById('tdPromoFace');
+  if (!el.getClientRects().length) return '';
+  const was = face.style.display; face.style.display = 'none';
+  const t = el.innerText; face.style.display = was;
+  return t.replace(/[\s\u00A0\u202F]+/g, ' ').trim();
+});
 /** Le texte d'un élément du tableau de bord, '' s'il est caché. */
 const said = (page, id) => page.$eval('#' + id, e => (e.closest('.hidden') ? '' : e.textContent.replace(/[\u00A0\u202F]/g, ' ').replace(/\s+/g, ' ').trim()));
 /** « Aujourd'hui » : « 2 pages sur 1 », ce qui est écrit et ce qui est visé. */
@@ -1189,7 +1200,7 @@ async function begin(page, type, way) {
     assert.deepEqual(page._requests.filter(u => /vendor\/pdfjs/.test(u)), [], 'le lecteur de PDF n\'est chargé que si l\'on ouvre un PDF');
     await sendPdf(page, 'memoire.pdf');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 30000 });
-    assert.match(await page.textContent('#docxSummary'), /memoire\.pdf\s: 3\s517 mots, 13 pages\. 6 parties détectées, 4 sous-parties\. Comptées dans votre plan\s: \d+ pages, sans la page de titre, le sommaire ni la bibliographie\./, 'treize pages, sans « environ »');
+    assert.match(await page.textContent('#docxSummary'), /memoire\.pdf\s: 3\s611 mots, 13 pages\. 6 parties détectées, 4 sous-parties\. Comptées dans votre plan\s: \d+ pages, sans la première page, «\sRemerciements\s» ni «\sBibliographie\s»\./, 'treize pages, sans « environ » ; ce qui n\'est pas compté est nommé');
     assert.equal(await page.inputValue('#docxPages'), '13');
     assert.match(await page.textContent('#docxPagesHint'), /pagination du PDF, exacte · plan lu dans ses signets/);
     const rows = () => page.$$eval('#docxRows .dx-row', rs => rs.map(r => [r.querySelector('.dx-title').textContent, r.querySelector('input').checked, r.querySelector('.dx-meta b').textContent]));
@@ -1235,13 +1246,89 @@ async function begin(page, type, way) {
       await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 30000 });
       assert.match(await page.textContent('#docxSummary'), /13 pages\. 6 parties détectées, 4 sous-parties/, fixture);
       assert.match(await page.textContent('#docxPagesHint'), hint);
+      // Un plan deviné s'annonce comme tel
+      assert.equal(await page.$eval('#docxPdfNote', el => el.classList.contains('hidden')), fixture !== 'memoire-sans-signets.pdf');
+      if (fixture === 'memoire-sans-signets.pdf') assert.match(await plain(page, '#docxPdfNote'), /^Ce PDF n'a pas de signets\s: ses titres sont repérés à leur mise en forme\. Vérifiez-les\./);
       assert.deepEqual((await page.$$eval('#docxRows .dx-row .dx-title', els => els.map(e => e.textContent))).slice(1, 5), ['Introduction générale', 'Chapitre 1 : État de l’art', '1.1 Contexte général', '1.2 Travaux existants'], fixture);
       assert.deepEqual(page._errors, []);
       await ctx.close();
     }
+
+    // Une thèse demande quelques secondes : on referme la fenêtre et on fait autre chose. Le document lu ne se rouvre pas de lui-même, il attend
+    ({ ctx, page } = await newPage(browser, { user: { uid: 'u_pdf3', email: 'pdf3@example.com' } }));
+    await page.goto(BASE);
+    await page.waitForSelector('.onboarding');
+    await page.evaluate(() => { window.showOpenFilePicker = undefined; });
+    await begin(page, 'Un mémoire', 'drop');
+    await page.waitForSelector('#docxModal:not(.hidden)');
+    await sendPdf(page, 'memoire.pdf');
+    await page.evaluate(() => closeModal('docxModal'));
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /«\s?memoire\.pdf\s?» est lu\s?: 13\s?pages/.test(t.textContent)), null, { timeout: 30000 });
+    assert.equal(await page.$eval('#docxModal', el => el.classList.contains('hidden')), true, 'rien ne s\'ouvre de soi-même');
+    await page.click('.toast button:has-text("Voir le plan")');
+    await page.waitForSelector('#docxStep2:not(.hidden)');
+    assert.match(await page.textContent('#docxSummary'), /memoire\.pdf\s: 3\s611 mots/);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
   });
 
   /* ------------------------------------------------------------ */
+  await test('Word et LibreOffice au plus juste : texte masqué ou retiré, zone dans un titre, notes de fin, rangée à cheval sur deux pages, lignes justifiées', async () => {
+    const { ctx, page } = await newPage(browser);
+    await page.goto(BASE);
+    const r = await page.evaluate(async base => {
+      const { analyzeDocx, analyzeOdt } = await import(base + 'docx.js');
+      const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"';
+      const t = (s, pr = '') => `<w:r>${pr ? `<w:rPr>${pr}</w:rPr>` : ''}<w:t xml:space="preserve">${s}</w:t></w:r>`;
+      const p = (x, pr = '') => `<w:p>${pr ? `<w:pPr>${pr}</w:pPr>` : ''}${x}</w:p>`;
+      const h = (s, more = '') => p(t(s) + more, '<w:outlineLvl w:val="0"/>');
+      const words = (n, k = 0) => Array.from({ length: n }, (_, i) => ['le', 'terrain', 'demande', 'du', 'temps', 'et', 'de', 'la', 'patience', 'avant', 'chaque', 'entretien'][(i * 7 + k) % 12]).join(' ') + '.';
+      const text = (n, pr = '', k = 0) => Array.from({ length: n }, (_, i) => p(t(words(90, i + k)), pr)).join('');
+      const docx = async (body, more = {}) => { const a = await analyzeDocx({ docXml: `<w:document ${W}><w:body>${body}<w:sectPr/></w:body></w:document>`, ...more }); return { words: a.totalWords, pages: Math.round(a.totalPages * 100) / 100, seg: a.segments.map(x => [x.title, x.words]) }; };
+      const mode = v => ({ settingsXml: `<w:settings ${W}><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${v}"/></w:compat></w:settings>` });
+      const base0 = h('Introduction') + text(30) + h('Méthode') + text(30, '', 5);
+      const out = { plain: await docx(base0) };
+      // Un paragraphe masqué, et vingt paragraphes retirés en suivi des modifications : ni mots, ni place
+      out.hidden = await docx(base0 + p(t(words(200), '<w:vanish/>')) + p(t(words(9), '<w:vanish w:val="0"/>')));
+      out.cut = await docx(base0 + Array.from({ length: 60 }, () => p(`<w:del w:id="1"><w:r><w:delText>${words(90)}</w:delText></w:r></w:del>`, '<w:rPr><w:del w:id="2"/></w:rPr>')).join(''));
+      // Une zone de texte ancrée dans un titre : ses mots comptent, le titre reste le titre
+      const box = `<w:r><w:drawing><wps:txbx><w:txbxContent>${p(t('Une remarque posée dans la marge'))}</w:txbxContent></wps:txbx></w:drawing></w:r>`;
+      out.box = await docx(h('Introduction') + text(30) + h('Méthode', box) + text(30, '', 5));
+      // Des notes de fin : elles se lisent après le texte, et leurs mots comptent là où elles sont appelées
+      const call = i => `<w:r><w:endnoteReference w:id="${i}"/></w:r>`;
+      const notes = `<w:endnotes ${W}>${Array.from({ length: 30 }, (_, i) => `<w:endnote w:id="${i + 1}">${text(1, '', i)}</w:endnote>`).join('')}</w:endnotes>`;
+      out.ends = await docx(h('Introduction') + Array.from({ length: 30 }, (_, i) => p(t(words(90, i)) + call(i + 1))).join('') + h('Méthode') + text(30, '', 5), { endXml: notes });
+      // Texte justifié : un Word récent resserre les espaces, un document resté en mode de compatibilité non
+      const both = '<w:jc w:val="both"/>';
+      const long = h('Introduction') + Array.from({ length: 400 }, (_, i) => p(t(words(60 + (i * 7) % 53, i)), both)).join('');
+      out.tight = [await docx(long, mode(15)), await docx(long, mode(14)), await docx(long)].map(x => x.pages);
+      // LibreOffice : un grand tableau dont chaque rangée passe d'une page à l'autre, puis des notes de fin
+      const O = ['office', 'text', 'table', 'style', 'fo'].map(k => `xmlns:${k}="urn:oasis:names:tc:opendocument:xmlns:${k === 'fo' ? 'xsl-fo-compatible' : k}:1.0"`).join(' ');
+      const op = s => `<text:p>${s}</text:p>`;
+      const pages = (n, k = 0) => Array.from({ length: n }, (_, i) => `${i ? '<text:soft-page-break/>' : ''}${Array.from({ length: 5 }, (_, j) => op(words(90, i + j + k))).join('')}`).join('');
+      const oh = s => `<text:h text:outline-level="1">${s}</text:h>`;
+      const cell = k => `<table:table-cell>${op(words(300, k))}<text:p>${words(60, k)}<text:soft-page-break/>${words(200, k)}</text:p></table:table-cell>`;
+      const odt = async (body, n) => { const a = await analyzeOdt({ contentXml: `<office:document-content ${O}><office:body><office:text>${body}</office:text></office:body></office:document-content>`, metaXml: `<x meta:page-count="${n}"/>` }); return { src: a.pageSource, words: a.totalWords, pages: a.totalPages, seg: a.segments.map(x => [x.title, Math.round(x.pages * 10) / 10, x.words]) }; };
+      out.table = await odt(oh('Introduction') + pages(3) + oh('Analyse') + `<table:table>${Array.from({ length: 6 }, (_, i) => `<table:table-row>${cell(i)}${cell(i + 1)}</table:table-row>`).join('')}</table:table>`, 9);
+      const note = i => `<text:note text:note-class="endnote"><text:note-citation>${i}</text:note-citation><text:note-body>${op(words(90, i))}</text:note-body></text:note>`;
+      const noted = oh('Introduction') + pages(3) + `<text:p>${Array.from({ length: 12 }, (_, i) => note(i)).join('')}</text:p>` + oh('Analyse') + pages(3, 4);
+      out.odtEnds = await odt(noted, 9);
+      return out;
+    }, BASE);
+    const seg = x => Object.fromEntries(x.seg);
+    assert.deepEqual([r.hidden.words - r.plain.words, r.hidden.pages], [9, r.plain.pages], 'le texte masqué ne compte ni mots ni place');
+    assert.deepEqual([r.cut.words, r.cut.pages], [r.plain.words, r.plain.pages], 'les paragraphes retirés non plus');
+    assert.deepEqual([r.box.seg.map(x => x[0]), seg(r.box)['Méthode'] - seg(r.plain)['Méthode']], [['Introduction', 'Méthode'], 6]);
+    assert.equal(seg(r.ends).Introduction - seg(r.plain).Introduction, 30 * 90, 'les mots des notes de fin comptent là où elles sont appelées');
+    assert.ok(r.ends.pages >= r.plain.pages + 2, `les notes de fin prennent des pages après le texte : ${r.ends.pages}, sans elles ${r.plain.pages}`);
+    assert.ok(r.tight[0] < r.tight[1] - 0.4 && r.tight[1] === r.tight[2], `justifié, Word récent : ${r.tight}`);
+    assert.deepEqual([r.table.src, r.table.pages, r.table.seg[1][1] > 6], ['word', 9, true], 'une page par rangée : les sauts des cellules sont lus');
+    assert.deepEqual([r.odtEnds.src, r.odtEnds.pages], ['word', 9], 'les pages des notes de fin, après le texte');
+    assert.ok(r.odtEnds.seg[0][1] < 3.5, `l'introduction garde ses trois pages : ${r.odtEnds.seg}`);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('LibreOffice (.odt) : la pagination enregistrée dans le fichier, exacte, comme pour Word', async () => {
     const uid = 'u_odt';
     const ODT = 'application/vnd.oasis.opendocument.text';
@@ -1252,7 +1339,7 @@ async function begin(page, type, way) {
     // Enregistré par LibreOffice, mise en page terminée : ses sauts de page sont dans le fichier
     await page.setInputFiles('#docxInput', { name: 'memoire.odt', mimeType: ODT, buffer: fs.readFileSync(FIX('memoire.odt')) });
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
-    assert.match(await page.textContent('#docxSummary'), /memoire\.odt\s: 3\s610 mots, 13 pages\. 6 parties détectées, 4 sous-parties\. Comptées dans votre plan\s: \d+ pages, sans la page de titre/, 'treize pages, comme dans LibreOffice, sans « environ »');
+    assert.match(await page.textContent('#docxSummary'), /memoire\.odt\s: 3\s610 mots, 13 pages\. 6 parties détectées, 4 sous-parties\. Comptées dans votre plan\s: \d+ pages, sans la première page/, 'treize pages, comme dans LibreOffice, sans « environ »');
     assert.match(await page.textContent('#docxPagesHint'), /pagination enregistrée par LibreOffice, exacte/);
     assert.deepEqual(await page.$$eval('#docxRows .dx-row', rs => rs.map(r => [r.querySelector('.dx-title').textContent, r.querySelector('.dx-meta b').textContent])), [
       ['Remerciements', '1 p.'], ['Introduction générale', '2 p.'],
@@ -1385,7 +1472,7 @@ async function begin(page, type, way) {
     await page.fill('#gdocUrl', `https://docs.google.com/document/d/${ID}/edit?tab=t.0#heading=h.abc123`);
     await page.press('#gdocUrl', 'Enter');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 20000 });
-    assert.match(await page.textContent('#docxSummary'), /^Ma thèse\s: 5\s270 mots, 15 pages\. 5 parties détectées, 4 sous-parties\. Comptées dans votre plan\s: \d+ pages, sans la page de titre, le sommaire ni la bibliographie\.$/, 'le titre du document et sa vraie pagination');
+    assert.match(await page.textContent('#docxSummary'), /^Ma thèse\s: 5\s270 mots, 15 pages\. 5 parties détectées, 4 sous-parties\. Comptées dans votre plan\s: \d+ pages, sans la première page(, «\s[^»]+\s»)* ni «\s[^»]+\s»\.$/, 'le titre du document et sa vraie pagination');
     assert.equal(await page.inputValue('#docxPages'), '15');
     assert.match(await page.textContent('#docxPagesHint'), /pagination de Google Docs, exacte/);
     await page.screenshot({ path: path.join(SHOTS, '41-01-google-docs.png') });
@@ -1676,10 +1763,11 @@ async function begin(page, type, way) {
     await page.waitForTimeout(400);
     d = await docOf(page, uid);
     L = await live();
-    assert.deepEqual([d.activity[NEXT], L.ask, L.state], [1.26, '', 'En direct']);
-    assert.match(L.num, /^\+504 mots depuis/);
-    assert.match(await page.title(), /^✓ Objectif du jour · \+504 mots · Le Journal de Bord$/);
-    assert.equal(await ring(), '1,3 page sur 1');
+    // 504 mots, dont une phrase de 60 mots coupée la veille au soir et remise en place : elle revient, elle n'est pas écrite ce matin
+    assert.deepEqual([d.activity[NEXT], L.ask, L.state], [1.13, '', 'En direct']);
+    assert.match(L.num, /^\+444 mots depuis/);
+    assert.match(await page.title(), /^✓ Objectif du jour · \+444 mots · Le Journal de Bord$/);
+    assert.equal(await ring(), '1,1 page sur 1');
     assert.match(clean(await page.textContent('#tdCap')), /^Ma thèse · à jour à 8 h 0\d$/);
     assert.ok(d.chapters.some(c => c.subsections.some(x => x.title === '2.3 Analyse des données')), 'la nouvelle section est au plan');
     assert.equal(target(d), aim, 'et l\'objectif total n\'a pas bougé');
@@ -1795,7 +1883,7 @@ async function begin(page, type, way) {
     await page.fill('#gdocUrl', 'https://www.dropbox.com/s/09ctqeg1hd9soi2/memoire.pdf?dl=0');
     await page.click('#gdocBox button');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 30000 });
-    assert.match(await page.textContent('#docxSummary'), /^memoire\.pdf\s: 3\s517 mots, 13 pages/);
+    assert.match(await page.textContent('#docxSummary'), /^memoire\.pdf\s: 3\s611 mots, 13 pages/);
     assert.match(await page.textContent('#docxPagesHint'), /pagination du PDF, exacte · plan lu dans ses signets/);
     assert.deepEqual(page._errors.filter(e => !/Lien :|Failed to fetch|net::ERR/.test(e)), []);
     await ctx.close();
@@ -2992,10 +3080,11 @@ async function begin(page, type, way) {
       [`profiles/${uid}/cheers/a2`]: { w: WEEK, at: new Date(Date.now() - 1800e3).toISOString(), name: '<i>Note</i> de bas de page' } };
     const m = await newPage(browser, { user: { uid, email: 'membre@example.com' }, store, config: { promo: true } });
     await m.page.goto(BASE);
-    await m.page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /vous encouragent/.test(t.textContent)));
+    await m.page.waitForFunction(() => [...document.querySelectorAll('.knock')].some(t => /vous encouragent/.test(t.textContent)));
     const txt = (await toasts(m.page)).join('|');
     assert.match(txt, /Hypothèse Fragile et <i>Note<\/i> de bas de page vous encouragent/, 'les pseudonymes sont affichés tels quels');
-    assert.equal(await m.page.locator('.toast i').count(), 0);
+    assert.equal(await m.page.locator('.knock i').count(), 0);
+    assert.deepEqual([await m.page.locator('.knock .avatar').count(), await m.page.locator('.knock .btn').count(), await m.page.getAttribute('.knock .tp-x', 'aria-label')], [1, 0, 'Fermer'], 'un visage, une croix, rien à faire');
     assert.ok(!/Voyez où en sont/.test(txt), 'pas de présentation pour quelqu\'un qui y est déjà');
     await m.page.click('.view-tab[data-view="promo"]');
     await m.page.waitForFunction(() => /2 encouragements cette semaine/.test(document.getElementById('promoMe').textContent));
@@ -3006,7 +3095,7 @@ async function begin(page, type, way) {
     // Un nouvel encouragement : annoncé à son tour
     await m.page.evaluate(u => window.__fbStore.set(`profiles/${u}/cheers/a3`, { w: 'ancienne-semaine', at: new Date().toISOString(), name: 'Et al.' }), uid);
     await m.page.goto(BASE);
-    await m.page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Et al\. vous encourage\./.test(t.textContent)));
+    await m.page.waitForFunction(() => [...document.querySelectorAll('.knock')].some(t => /Et al\. vous encourage\./.test(t.textContent)));
     assert.deepEqual(m.page._errors, []);
     await m.ctx.close();
 
@@ -4393,7 +4482,7 @@ async function begin(page, type, way) {
     // On peut choisir un autre niveau : l'aperçu se refait aussitôt
     await page.selectOption('#docxLevel', '1');
     assert.deepEqual(await rowTitles(page), ['Les ponts suspendus en France au XIXe siècle']);
-    assert.match(await page.textContent('#docxSummary'), /1 partie détectée, 6 sous-parties/);
+    assert.match((await page.textContent('#docxSummary')).replace(/\u00A0/g, ' '), /1 partie détectée, 5 sous-parties\. Comptées dans votre plan : 14 pages, sans « Bibliographie »/, 'la bibliographie reste à part, même rangée sous le titre');
     await page.selectOption('#docxLevel', '3');
     assert.deepEqual(await rowTitles(page), ['Introduction générale', '1.1 Histoire des techniques', '1.2 Débats historiographiques', '2.1 Archives', '2.2 Corpus', 'Chapitre 3 : Résultats', 'Conclusion générale', 'Bibliographie']);
     await page.selectOption('#docxLevel', 'auto');
@@ -4440,7 +4529,7 @@ async function begin(page, type, way) {
     d = await docOf(page, uid);
     assert.equal(d.docFiles.these_titre_unique.level, 1);
     assert.equal(d.activity[TODAY], 1.58, 'journal inchangé');
-    assert.equal(d.chapters[0].subsections.length, 6);
+    assert.equal(d.chapters[0].subsections.length, 5);
     assert.equal(target(d), aim, 'même objectif, réparti autrement');
     assert.deepEqual(page._errors, []);
     await ctx.close();
@@ -5740,7 +5829,7 @@ async function begin(page, type, way) {
     await page.waitForFunction(k => { document.querySelectorAll(`.toast:not([data-key="${k}"])`).forEach(t => t.remove()); return document.querySelector(`.toast[data-key="${k}"]`); }, key, { timeout: 12000 });
     assert.match(await page.textContent(`.toast[data-key="${key}"] span`), re);
   }
-  function toastSeen(page, re, timeout) { return page.waitForFunction(src => [...document.querySelectorAll('.toast')].some(t => new RegExp(src).test(t.textContent)), re.source, timeout ? { timeout } : {}); }
+  function toastSeen(page, re, timeout) { return page.waitForFunction(src => [...document.querySelectorAll('.toast, .knock')].some(t => new RegExp(src).test(t.textContent)), re.source, timeout ? { timeout } : {}); }
   const edRec = (page, uid, ch) => page.evaluate(async ([u, c]) => {
     const db = await new Promise((res, rej) => { const r = indexedDB.open('jdb-texts'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
     const rec = await new Promise(res => { const r = db.transaction('docs').objectStore('docs').get(`${u}:${c}`); r.onsuccess = () => res(r.result); });
@@ -8131,7 +8220,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
   const wCall = (kind, id) => `<w:r><w:${kind}Reference w:id="${id}"/></w:r>`;
   /** styles : { identifiant: [nom dans Word, réglages de paragraphe] } ; image : les octets d'un PNG, que `wPic` pose dans un paragraphe. */
   const wPic = '<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="1800000" cy="900000"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:blipFill><a:blip r:embed="rIdImg"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>';
-  const wDocx = async (name, body, { notes = '', ends = '', links = [], prefs = null, styles = null, image = null } = {}) => {
+  const wDocx = async (name, body, { notes = '', ends = '', links = [], prefs = null, styles = null, image = null, saved = '' } = {}) => {
     const H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
     const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
     const NS = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="${REL}"`;
@@ -8144,6 +8233,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       ['word/_rels/document.xml.rels', `${H}<Relationships xmlns="${PKG}/relationships"><Relationship Id="rId4" Type="${REL}/footnotes" Target="footnotes.xml"/><Relationship Id="rId5" Type="${REL}/endnotes" Target="endnotes.xml"/>${links.map((h, i) => `<Relationship Id="rIdL${i + 1}" Type="${REL}/hyperlink" Target="${xmlOf(h)}" TargetMode="External"/>`).join('')}${styles ? `<Relationship Id="rIdSty" Type="${REL}/styles" Target="styles.xml"/>` : ''}${image ? `<Relationship Id="rIdImg" Type="${REL}/image" Target="media/image1.png"/>` : ''}</Relationships>`],
       ...(styles ? [['word/styles.xml', `${H}<w:styles ${NS}><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>${Object.entries(styles).map(([id, [said, pPr = '']]) => `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${said}"/><w:pPr>${pPr}</w:pPr></w:style>`).join('')}</w:styles>`]] : []),
       ...(image ? [['word/media/image1.png', image]] : []),
+      ...(saved ? [['docProps/core.xml', `${H}<cp:coreProperties xmlns:cp="${PKG}/metadata/core-properties" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dcterms:modified xsi:type="dcterms:W3CDTF">${saved}</dcterms:modified></cp:coreProperties>`]] : []),
       ['word/document.xml', `${H}<w:document ${NS}><w:body>${body}<w:sectPr/></w:body></w:document>`],
       ['word/footnotes.xml', `${H}<w:footnotes ${NS}>${notes}</w:footnotes>`],
       ['word/endnotes.xml', `${H}<w:endnotes ${NS}>${ends}</w:endnotes>`],
@@ -11780,7 +11870,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       wait: t => page.clock.fastForward(t),                                        // le temps passe d'un coup, comme quand on ne regarde pas
       saved: async () => { await page.clock.runFor(1200); return docOf(page, uid); },
       says: async () => (await toasts(page)).join('|'),
-      clear: () => page.evaluate(() => document.querySelectorAll('.toast').forEach(x => x.remove())),
+      clear: () => page.evaluate(() => document.querySelectorAll('.toast, .knock').forEach(x => x.remove())),
     };
   };
   const flatLabel = t => t.replace(/[\s\u00A0\u202F]+/g, ' ').trim();
@@ -12164,8 +12254,8 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual([d.chrono.goal, d.chrono.from, d.chrono.where, d.daily.on, d.sessionsOn], [1500, 600, 'ailleurs', false, false], 'aucun engagement pris en passant');
     await wait('10:00');
     await page.tap('.tabbar [data-view="these"]');
-    assert.deepEqual([await page.isVisible('#chronoPill'), await text('#tdNextTxt')], [false, 'Chrono en cours : encore 5 min'], 'le tableau de bord le dit une fois, sans pastille par-dessus');
-    await page.tap('#tdNext');
+    assert.deepEqual([await nowBar(page), await page.isVisible('#tdNext')], ['Chrono Encore 5 min', false], 'la barre du bas le dit, la carte du jour ne le répète pas');
+    await page.tap(NOW_BAR);
     // 3. Quinze minutes, et il s'arrête : c'est noté, et l'idée de recommencer vient à ce moment-là
     await wait('06:00');
     await page.waitForSelector('#dfHero.is-won');
@@ -12296,7 +12386,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForFunction(() => /Metz/.test(document.querySelector('.wr-text').textContent));
     assert.equal(await page.isVisible('#wrClock'), tel);
     assert.equal(await page.isVisible('#wrChrono'), !tel);
-    assert.equal(await page.isVisible('#chronoPill'), false, 'dans l\'éditeur, le chrono a déjà sa place');
+    assert.equal(await nowBar(page), '', 'dans l\'éditeur, le chrono a déjà sa place');
     if (tel) await page.tap('.ProseMirror p >> nth=0');
     await page.clock.runFor('20:01');                 // on écrit là, seconde après seconde : un saut de temps serait une mise en veille
     assert.equal(await clock(), 'Encore 25 min Pause');
@@ -12312,18 +12402,23 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await wait('01:00');
     assert.equal(await clock(), 'Encore 24 min Pause');
 
-    // 3. Ailleurs sur le site : la ligne du tableau de bord ; une pastille là où rien d'autre ne le dit
+    // 3. Ailleurs sur le site : une barre, toujours la même, posée sur les onglets ou au pied de la barre latérale. Rien ne flotte sur la page
     await tab('these');
-    assert.deepEqual([await text('#tdNextTxt'), await page.isVisible('#chronoPill')], ['Chrono en cours : encore 24 min', false]);
+    assert.deepEqual([await nowBar(page), await page.isVisible('#tdNext')], ['Chrono Encore 24 min', false]);
     await tab('write');
     if (await page.isVisible('#wr')) await page.click('#wrTop .wr-back');
     await page.waitForSelector('#wrLib:not(.hidden)');
-    assert.equal(await text('#chronoPill'), 'Encore 24 min');
-    const over = await page.evaluate(() => { const a = document.getElementById('chronoPill').getBoundingClientRect(); return [...document.querySelectorAll('.tabbar')].filter(e => e.offsetParent !== null || getComputedStyle(e).position === 'fixed').filter(e => { const b = e.getBoundingClientRect(); return b.width && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; }).map(e => e.className); });
-    assert.deepEqual(over, [], 'la pastille ne couvre ni le bouton + ni la barre du bas');
-    await page.click('#chronoPill');
+    assert.equal(await nowBar(page), 'Chrono Encore 24 min');
+    assert.equal(await page.getAttribute(NOW_BAR, 'aria-label').then(flatLabel), 'Chrono : encore 24 min. Ouvrir la page du chrono');
+    const place = await page.evaluate(() => {
+      const r = s => { const b = document.querySelector(s).getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round); };
+      return innerWidth < 900 ? { bar: r('.tabbar .now-bar'), tabs: r('.tabbar'), wide: innerWidth } : { bar: r('.sidebar .now-bar'), account: r('#sideAccount'), side: r('.sidebar') };
+    });
+    if (tel) assert.ok(place.bar[0] === 0 && place.bar[2] === place.wide && Math.abs(place.bar[3] - place.tabs[1]) <= 1 && place.bar[3] - place.bar[1] >= 44, `posée sur les onglets, de bord à bord : ${JSON.stringify(place)}`);
+    else assert.ok(place.bar[0] >= place.side[0] && place.bar[2] <= place.side[2] && place.bar[3] <= place.account[1], `au-dessus du compte, dans la barre latérale : ${JSON.stringify(place)}`);
+    await page.click(NOW_BAR);
     await page.waitForSelector('#viewAgenda:not(.hidden) .df-dial');
-    assert.equal(await page.isVisible('#chronoPill'), false);
+    assert.equal(await nowBar(page), '', 'la page du chrono le dit en grand');
     assert.match(await text('#dfNum'), /^21:\d\d$/);
     assert.deepEqual([await text('#dfHero .df-t'), await text('#dfHero .df-acts')], ['C\'est parti', 'Pause Ouvrir mon texte']);
     await tab('these');
@@ -12333,7 +12428,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.clock.runFor('23:00');
     await wait('02:00');                              // la fin, sans que le message ait le temps de s'effacer
     assert.match(await says(), /Défi réussi : 45 min d'écriture aujourd'hui\./);
-    assert.equal(await page.isVisible('#chronoPill'), false);
+    assert.equal(await nowBar(page), '');
     assert.equal(await text('#tdNextTxt'), 'Défi du jour réussi : 45 min d\'écriture');
     assert.equal(await page.textContent('#tdStreak'), '1', 'écrire trois quarts d\'heure, c\'est avoir travaillé');
     await page.click('.toast >> text=Voir');
@@ -12413,8 +12508,8 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const daily = { on: true, since: '2026-12-10', where: 'ici', work: 0, rest: 0, sound: true, won: [] };
     o = await dfOpen(browser, uid, { at: `${DF_DAY}T09:30:00+01:00`, plan: dfPlan({ daily, chrono: { day: DF_DAY, at: nine, off: 0, goal: 3600, where: 'ici', work: 0, rest: 0, dev: 'autre' } }) });
     ({ page } = o);
-    assert.equal(await o.text('#tdNextTxt'), 'Chrono en cours : encore 30 min');
-    await page.click('#tdNext');
+    assert.equal(await nowBar(page), 'Chrono Encore 30 min');
+    await page.click(NOW_BAR);
     await page.click('#dfHero >> text=Pause');
     assert.equal(await o.text('#dfHero .df-t'), 'En pause');
     await page.click('#dfHero >> text=Terminer');
@@ -12434,7 +12529,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.click('#dfHero >> text=Lancer le chrono');
     await o.wait('30:00');
     await page.evaluate(() => window.setView('these'));
-    await page.click('#tdNext');
+    await page.click(NOW_BAR);
     assert.match(await o.text('#dfHero .df-s'), /^Cette soirée compte pour hier\./);
     await o.wait('31:00');
     d = await o.saved();
@@ -12617,7 +12712,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForTimeout(400);
     await page.screenshot({ path: path.join(SHOTS, `64-salon-01${tel ? '-tel' : ''}.png`) });
 
-    // 3. Son texte, avec le chrono de tous ; ailleurs, une pastille qui ramène au salon
+    // 3. Son texte, avec le chrono de tous ; ailleurs, la barre, qui ramène au salon
     await page.click('#tkRoom >> text=Ouvrir mon texte');
     await page.waitForSelector('#wr:not(.hidden) .wr-text');
     await wait('10:00');
@@ -12625,10 +12720,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.match(await text(tel ? '#wrClock' : '#wrChrono'), /^Avec Marge Patiente · pause dans 1[45] min Le salon$/, 'qui est là, et le même compte à rebours que la salle');
     await page.screenshot({ path: path.join(SHOTS, `64-salon-05-texte${tel ? '-tel' : ''}.png`) });
     await tab('promo');
-    assert.match(await text('#chronoPill'), /^Pause dans 1[45] min$/);
+    assert.match(await nowBar(page), /^Avec Marge Patiente Pause dans 1[45] min$/);
+    assert.equal(await page.locator('.tabbar .now-bar .avatar').isVisible(), tel, 'son visage, au téléphone');
+    assert.equal(await page.locator('#promoFeed .sl-now').count(), 0, 'mon salon n\'est pas une publication de plus dans mon fil : la barre me le dit');
     await tab('these');
-    assert.match(await text('#tdNextTxt'), /^Salon d'écriture : pause dans 1[45] min$/);
-    assert.equal(await page.isVisible('#chronoPill'), false);
+    assert.match(await nowBar(page), /^Avec Marge Patiente Pause dans 1[45] min$/);
+    assert.equal(await page.isVisible('#tdNext'), false);
     assert.equal(await page.isVisible('#tdPromo'), false, 'on y est déjà : pas une deuxième ligne pour le dire');
     await tab(tel ? 'agenda' : 'agenda');
     assert.deepEqual([await text('#dfHero .df-t'), await text('#dfHero .df-acts')], ['Salon d\'écriture', 'Revenir au salon Ouvrir mon texte']);
@@ -12655,7 +12752,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await tick(1500);
     await page.waitForFunction(() => /Salon terminé/.test(document.querySelector('.sl-title').textContent));
     assert.match(await text('.sl-sub'), /^5[45] min d'écriture, avec Marge Patiente\. Défi du jour réussi\.$/);
-    assert.equal(await page.isVisible('#chronoPill'), false);
+    assert.equal(await nowBar(page), '');
     d = await saved();
     assert.deepEqual([d.chrono || null, d.daily.won], [null, [DF_DAY]]);
     dfNear(dfTotal(d.time[DF_DAY]), 3300, 'cinquante-cinq minutes, pause retirée', 30);
@@ -12689,12 +12786,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     let o = await slOpen(uid, { fresh: true, world, plan: { activity: { '2026-12-14': 2 } } });
     let { page } = o;
     await o.tab('promo');
-    await page.waitForSelector('#promoFeed .sl-card.live');
+    await page.waitForSelector('#promoFeed .sl-now');
+    assert.match(await o.text('#promoFeed .sl-now'), /^En ce moment .*Marge Patiente et Note de Bas écrivent, encore 50 min\. Rejoindre$/, 'le salon ouvert, une ligne');
+    assert.equal(await page.evaluate(() => document.getElementById('promoFeed').firstElementChild.id), 'slNow', 'en tête, à part des publications');
     const cards = await page.$$eval('#promoFeed .post .post-body', els => els.map(e => e.textContent.replace(/[\s\u00A0]+/g, ' ').trim()));
-    assert.equal(cards.length, 2, 'le salon où personne n\'est venu ne se montre pas');
-    assert.match(cards[0], /^On écrit ensemble.*Encore 50 min ?2 personnes.*Rejoindre$/, 'le salon ouvert d\'abord');
-    assert.equal(cards[1], '3 personnes ont écrit ensemble pendant 25 min');
-    await page.click('#promoFeed .sl-card.live >> text=Rejoindre');
+    assert.deepEqual(cards, ['3 personnes ont écrit ensemble pendant 25 min'], 'le salon où personne n\'est venu ne se montre pas');
+    await page.click('#promoFeed .sl-now >> text=Rejoindre');
     await page.waitForSelector('#promoModal:not(.hidden)');
     await page.fill('#ppName', 'Plan B');
     await page.click('#ppShow [data-show="0"]');
@@ -12707,7 +12804,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual(await o.table(), [['Marge Patiente'], ['Note de Bas']]);
     assert.match((await o.head())[2], /^pause dans 1[45]:\d\d$/, 'on arrive en cours de route : le chrono est celui de tous');
     assert.equal(await page.locator('#tkRoom .btn').count(), 0, 'ses pages sont ailleurs : rien à ouvrir ici');
-    assert.match(await o.text('#tkDesk .sl-links'), /^Inviter quelqu'un Quitter le salon$/);
+    assert.match(await o.text('#tkDesk .sl-links'), /^Inviter Quitter le salon$/);
 
     // 2. Partir au bout de deux minutes : on n'y a pas vraiment écrit ; au bout de vingt, si
     await o.wait('02:00');
@@ -12716,7 +12813,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.match(await o.says(), /Vous avez quitté le salon\. 2 min d'écriture : c'est noté\./);
     assert.equal(await page.isVisible('#talkModal'), false);
     await o.clear();
-    await page.click('#promoFeed .sl-card.live >> text=Rejoindre');
+    await page.click('#promoFeed .sl-now >> text=Rejoindre');
     await o.inRoom();
     await o.wait('11:00');
     await o.leave();
@@ -12742,7 +12839,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await o.wait('07:00');
     await o.leave();
     await page.waitForFunction(u => !Object.values(window.__fbStore.all()).some(v => v.tag === 'seance' && v.uid === u), uid);
-    assert.equal(await page.locator('#promoFeed .sl-card.live').count(), 1, 'il ne reste que celui des autres');
+    assert.equal(await page.locator('#promoFeed .sl-now .sl-row').count(), 1, 'il ne reste que celui des autres');
     assert.deepEqual(page._errors, []);
     await o.ctx.close();
 
@@ -12751,7 +12848,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     o = await slOpen(uid, { world: live, plan: SL_WRITER });
     ({ page } = o);
     await o.tab('promo');
-    await page.click('#promoFeed .sl-card.live >> text=Rejoindre');
+    await page.click('#promoFeed .sl-now >> text=Rejoindre');
     await o.inRoom();
     await o.saved();
     await page.goto(BASE + 'icon-192.png');
@@ -12826,9 +12923,9 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.match(await text('#tdPromoTxt'), /^On écrit ensemble dans (49|50) min, au rendez-vous de Marge Patiente$/);
     await clear();
     await wait('00:40:00');          // le message reste quinze secondes à l'écran
-    await toastSeen(page, /On écrit ensemble dans (9|10)\smin, au rendez-vous de Marge\sPatiente\./);
+    await toastSeen(page, /On écrit ensemble dans (9|10)\smin Au rendez-vous de Marge\sPatiente\./);
     await o.ago();
-    await page.click('.toast >> text=Rejoindre');
+    await page.click('.knock >> text=Rejoindre');
     await o.inRoom();
     const sitting = `posts/${slId(slAt('10:30'), id.slice(14))}`;
     assert.equal((await stored(page, sitting)).t, 'Salon d\'écriture : 1 h, au rendez-vous de Marge Patiente.');
@@ -12860,12 +12957,16 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await opens('a3', 'salona3a');
     await wait('04:05');             // hors de la promo, une question toutes les quatre minutes suffit
     await page.waitForFunction(() => /Encre\sSèche écrit/.test(document.getElementById('tdPromo').textContent));
-    assert.match(await text('#tdPromo'), /^Encre Sèche écrit, encore 3[3-9] min\. Rejoindre$/);
+    assert.match(await promoLine(page), /^Encre Sèche écrit, encore 3[3-9] min\. Rejoindre$/);
+    assert.equal(await page.isVisible('#tdPromoFace .avatar'), true, 'son visage, plutôt qu\'une icône');
     assert.equal(await o.says(), '', 'la ligne le dit déjà : pas de message par-dessus');
     await tab('agenda');
     await opens('a2', 'salona2b');
     await wait('04:05');
     await toastSeen(page, /Note\sde\sBas ouvre un salon d'écriture, pour 40\smin\./);
+    // Une carte claire, en haut, avec son visage : ni par-dessus un bouton de la page, ni sombre comme une erreur
+    assert.deepEqual([await page.locator('#toastBox .toast').count(), await page.locator('.knock .avatar').count(), await text('.knock .btn'), await page.getAttribute('.knock .tp-x', 'aria-label')], [0, 1, 'Rejoindre', 'Fermer pour aujourd\'hui']);
+    assert.ok(await page.evaluate(() => document.querySelector('.knock').getBoundingClientRect().bottom < 160), 'en haut de l\'écran');
     await clear();
     await tick(60000);
     assert.equal(await o.says(), '', 'dit une fois, pas deux');
@@ -12948,8 +13049,8 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const next = slRdv('a3', slAt('09:10'), 'rdvdem11', '2026-12-17 à 19 h');
     const o = await slOpen(uid, { tel: true, ici: true, at: `${DF_DAY}T18:10:00+01:00`, world: { ...evening, ...next } });
     const { page, text, tick, wait } = o;
-    const line = async () => (await page.isVisible('#tdPromo') ? text('#tdPromo') : '');
-    const lineIs = re => page.waitForFunction(s => { const e = document.getElementById('tdPromo'); return new RegExp(s).test(e.classList.contains('hidden') ? '' : e.innerText.replace(/[\s\u00A0\u202F]+/g, ' ').trim()); }, re.source);
+    const line = () => promoLine(page);
+    const lineIs = re => until(async () => re.test(await line()), String(re), 9000);
     // 1. Le vrai rendez-vous du jour, et pas celui de demain ; un seul message à la fois
     await tick(1500);
     await lineIs(/./);
@@ -13067,7 +13168,9 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await tick(5000);
     assert.equal(await page.inputValue('#slOwn'), '  Finir la partie   sur les saisonniers ');
     await page.press('#slOwn', 'Enter');
-    assert.deepEqual(await o.table(), [['Vous', 'Finir la partie sur les saisonniers']]);
+    assert.deepEqual([(await o.head()).slice(0, 2), await o.table()], [['Finir la partie sur les saisonniers', 'On peut vous rejoindre jusqu\'à 21 h 30.'], []], 'ce que j\'écris devient le titre de ma séance');
+    assert.equal(await page.evaluate(() => document.activeElement.className), 'sl-title long', 'lu à voix haute, sans cadre à l\'écran');
+    assert.equal(await text('#tkDesk .sl-links'), 'Changer d\'objectif Quitter le salon');
     await page.waitForFunction(k => !!window.__fbStore.get(k), mine);
     const sent = await stored(page, mine);
     assert.deepEqual([Object.keys(sent).sort(), sent.b, sent.n, await signs()], [['at', 'b', 'n'], 'Finir la partie sur les saisonniers', 'Virgule Tenace', 1]);
@@ -13077,12 +13180,13 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await o.other(`posts/${p.id}`, { r: { a1: 'c', a2: 'c' } });
     await o.other(`${base}a1`, { at: { __ts: await now() }, n: SL.a1, b: 'Relire' });
     await page.waitForFunction(() => /Relire/.test(document.querySelector('.sl-people').textContent));
-    assert.deepEqual(await o.table(), [['Vous', 'Finir la partie sur les saisonniers'], ['Marge Patiente', 'Relire'], ['Note de Bas']]);
-    assert.deepEqual((await o.head()).slice(0, 2), ['On écrit', 'Jusqu\'à 21 h 30.']);
-    await page.click('#tkDesk >> text=Changer');
+    assert.deepEqual(await o.table(), [['Marge Patiente', 'Relire'], ['Note de Bas']], 'la table : les autres, et ce qu\'ils écrivent');
+    assert.deepEqual((await o.head()).slice(0, 2), ['Finir la partie sur les saisonniers', 'Jusqu\'à 21 h 30.']);
+    await page.click('#tkDesk >> text=Changer d\'objectif');
+    assert.equal((await o.head())[0], 'On écrit', 'le temps d\'en choisir un autre');
     assert.equal(await page.inputValue('#slOwn'), 'Finir la partie sur les saisonniers');
     await page.click('#tkDesk .sl-goals >> text=Une page');
-    assert.deepEqual((await o.table())[0], ['Vous', 'Une page']);
+    assert.equal((await o.head())[0], 'Une page');
     assert.equal(await signs(), 2);
 
     // 4. Repliée pendant que l'on écrit, la discussion dit seulement qu'elle attend ; un message lu n'attend plus
@@ -13098,7 +13202,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
 
     // 5. Douze minutes sans signe : la personne n'est plus dans la liste, sans un mot. Une version plus ancienne du site n'en donne pas : on la croit.
     for (const t of ['05:05', '05:05', '02:20']) { await o.wait(t); await tick(1500); }
-    assert.deepEqual(await o.table(), [['Vous', 'Une page'], ['Note de Bas']]);
+    assert.deepEqual(await o.table(), [['Note de Bas']]);
     assert.equal(await signs(), 4, 'mes signes : un toutes les cinq minutes, pas davantage');
     await o.other(`${base}a1`, { at: { __ts: await now() }, n: SL.a1, b: 'Relire' });
     await page.waitForFunction(() => /Marge\sPatiente/.test(document.querySelector('.sl-people').textContent));
@@ -13112,7 +13216,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.match(await text('#tkReplies'), /Tu en es où \?/);
     await o.wait('05:00');
     await tick(1500);
-    assert.deepEqual([(await o.head())[0], await page.isVisible('#tkForm')], ['On écrit', false]);
+    assert.deepEqual([(await o.head())[0], await page.isVisible('#tkForm')], ['Une page', false]);
 
     // 7. Onglet caché : plus aucun signe. Je pars : ma ligne part avec moi
     const n = await signs();
@@ -13133,27 +13237,27 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const o = await slOpen(uid, { tel: true, world: live, plan: SL_WRITER });
     const { page, text, tick } = o;
     await o.tab('promo');
-    await page.click('#promoFeed .sl-card.live >> text=Rejoindre');
+    await page.click('#promoFeed .sl-now >> text=Rejoindre');
     await o.inRoom();
     await tick(1500);
     assert.equal(await text('.sl-aim .form-hint'), 'Facultatif, pour vous.');
     await page.click('#tkDesk >> text=Un paragraphe');
-    assert.deepEqual(await o.table(), [['Vous', 'Un paragraphe'], ['Marge Patiente'], ['Note de Bas']]);
+    assert.deepEqual([(await o.head())[0], await o.table()], ['Un paragraphe', [['Marge Patiente'], ['Note de Bas']]]);
     for (const t of ['06:30', '06:30']) { await o.wait(t); await tick(1500); }
-    assert.equal((await o.table()).length, 3, 'sans signes de vie, on s\'en tient à qui est entré, qui est parti');
+    assert.equal((await o.table()).length, 2, 'sans signes de vie, on s\'en tient à qui est entré, qui est parti');
     const asked = () => page.evaluate(() => [window.__fbStore.writes, window.__fbStore.reads.map(path => ({ path }))].map(l => l.filter(x => /\/ici(\/|$)/.test(x.path)).length));
     assert.deepEqual(await asked(), [0, 0], 'aucune écriture tentée, aucune ligne lue');
     // Au retour, l'objectif est toujours là
     await page.goto(BASE);
     await page.waitForSelector('.chapter-card');
-    await page.click('#tdNext');
+    await page.click(NOW_BAR);
     await o.inRoom();
     await tick(1500);
-    assert.deepEqual((await o.table())[0], ['Vous', 'Un paragraphe']);
+    assert.equal((await o.head())[0], 'Un paragraphe');
     await o.wait('36:00');
     await tick(65000);
     await page.waitForFunction(() => /Vous vouliez écrire un paragraphe\./.test(document.getElementById('tkDesk').textContent));
-    await page.click('#tkDesk >> text=En partie');
+    await page.click('#tkDesk >> text=Ça avance');
     assert.match(await text('#tkDesk'), /^C'est déjà ça\. Vos 4\d min comptent\./);
     assert.doesNotMatch(await text('#tkDesk'), /notées?\./, 'aucun total : les nombres des autres n\'existent pas');
     assert.deepEqual(await asked(), [0, 0]);
@@ -13171,7 +13275,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.goto(BASE);
     await page.waitForSelector('.chapter-card');
     await o.tab('promo');
-    await page.click('#promoFeed .sl-card.live >> text=Rejoindre');
+    await page.click('#promoFeed .sl-now >> text=Rejoindre');
     await o.inRoom();
     await page.click('#tkDesk >> text=Une page');
     await page.click('#tkRoom >> text=Ouvrir mon texte');
@@ -13200,7 +13304,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.waitForSelector('#talkModal.is-salon:not(.hidden)');
     await page.waitForFunction(() => /Note\sde\sBas/.test(document.querySelector('.sl-sub').textContent));
     assert.match(await text('.sl-sub'), /^4[45] min d'écriture, avec Marge Patiente et Note de Bas\.$/);
-    assert.equal(await text('#tkDesk'), 'Vous vouliez écrire une page. C\'est fait En partie Pas cette fois');
+    assert.equal(await text('#tkDesk'), 'Vous vouliez écrire une page. C\'est fait Ça avance Pas cette fois');
     assert.equal(new Set(await page.$$eval('#tkDesk .btn', els => els.map(e => [e.className, e.offsetWidth, getComputedStyle(e).backgroundColor].join()))).size, 1);
     await page.click('#tkDesk >> text=Pas cette fois');
     assert.match(await text('#tkDesk'), /^Cela arrive\. Vos 4[45] min comptent\. À trois, 4 pages notées\. Vous avez déjà écrit 3 fois avec Marge Patiente\. Demain à la même heure \? Le proposer$/);
@@ -13217,7 +13321,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     // 4. Ailleurs qu'à la maison : une croix suffit à la refermer. Et la suite, quand quelqu'un continue
     const b = await slOpen('u_slfin2', { tel: true, at: `${DF_DAY}T20:30:00+01:00`, plan: SL_WRITER, world: { ...live, ...slRdv('a3', slAt('09:00', '2026-12-14'), 'rdvjeudi', 'le jeudi à 20 h 30') } });
     await b.tab('promo');
-    await b.page.click('#promoFeed .sl-card.live >> text=Rejoindre');
+    await b.page.click('#promoFeed .sl-now >> text=Rejoindre');
     await b.inRoom();
     await b.page.click('#talkModal .modal-x');
     await b.tab('these');
@@ -13313,7 +13417,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.evaluate(() => closeModal('logModal'));
     await tick(2000);
     assert.equal(await o.says(), '');
-    assert.match(await o.text('#tdPromo'), /^(Encre Sèche|Marge Patiente) écrit, encore \d\d min\. Rejoindre$/);
+    assert.match(await promoLine(page), /^(Encre Sèche|Marge Patiente) écrit, encore \d\d min\. Rejoindre$/);
     assert.deepEqual(page._errors, []);
     await o.ctx.close();
   });
@@ -13651,9 +13755,9 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     // 3. Dix minutes avant : « votre » rendez-vous ; on y entre depuis le message
     await tab('these');
     await wait('02:40:00');          // le message reste quinze secondes à l'écran
-    await toastSeen(page, /On écrit ensemble dans (9|10)\smin, à votre rendez-vous\./);
+    await toastSeen(page, /On écrit ensemble dans (9|10)\smin À votre rendez-vous\./);
     await o.ago();
-    await page.click('.toast >> text=Rejoindre');
+    await page.click('.knock >> text=Rejoindre');
     await o.inRoom();
     const sitting = `posts/${slId(slAt('21:00'), mine.id.slice(14))}`;
     await o.other(sitting, { r: { a1: 'c' } });
@@ -13752,8 +13856,8 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       faces: where => page.$$eval(`${where} .cam-tile`, els => els.map(e => e.title + (e.classList.contains('is-live') ? '' : ' ·'))),
       sees: (where, name) => page.waitForFunction(([w, n]) => [...document.querySelectorAll(`${w} .cam-tile.is-live`)].some(e => e.title === n && e.querySelector('video').videoWidth === 320 && e.querySelector('video').currentTime > 0.2), [where, name]),
       cards: () => page.evaluate(() => Object.keys(window.__fbStore.all()).filter(k => /\/cams\/[^/]+$/.test(k)).map(k => k.split('/')[3]).sort()),
-      feed: async () => { await page.goto(BASE); await page.waitForSelector('.chapter-card'); await page.click(tel ? '.tabbar [data-view="promo"]' : '.side-views [data-view="promo"]'); await page.waitForSelector('#promoFeed .sl-card.live'); },
-      join: async () => { await page.click('#promoFeed .sl-card.live >> text=Rejoindre'); await page.waitForSelector('#talkModal.is-salon:not(.hidden) [data-sl="leave"]'); },
+      feed: async () => { await page.goto(BASE); await page.waitForSelector('.chapter-card'); await page.click(tel ? '.tabbar [data-view="promo"]' : '.side-views [data-view="promo"]'); await page.waitForSelector('#promoFeed .sl-now'); },
+      join: async () => { await page.click('#promoFeed .sl-now >> text=Rejoindre'); await page.waitForSelector('#talkModal.is-salon:not(.hidden) [data-sl="leave"]'); },
     };
   };
   /** Un salon d'une heure ouvert par Encre Sèche il y a tant de minutes, et trois membres qui ont déjà publié. */
@@ -14103,7 +14207,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     // 2. Dans le fil : le salon que tout le monde a quitté sans rien dire n'y est plus ; l'autre le dit
     await page.click('.sidebar [data-view="promo"]');
     await page.waitForSelector(`[data-post="${talkedId}"] .sl-card`);
-    assert.equal(await page.locator(`[data-post="${emptyId}"]`).count(), 0);
+    assert.deepEqual([await page.locator(`[data-post="${emptyId}"]`).count(), await page.locator('#slNow').count()], [0, 0], 'personne n\'écrit en ce moment');
     assert.match(await plain(page, `[data-post="${talkedId}"] .sl-card`), /Encore 40 min ?La salle est ouverte/, 'jamais un constat de vide');
     await page.clock.runFor(5 * 60000);
     assert.match(await plain(page, `[data-post="${talkedId}"] .sl-card`), /Encore 3[45] min/, 'le temps restant suit');
@@ -16301,6 +16405,141 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual([d.deadline, d.deadlineMonth], [ways.later.deadline, true]);
     assert.deepEqual(page._errors, []);
     await ctx.close();
+  });
+
+  await test('Les nombres du plan, au doigt : Entrée referme, retouché il se retape en entier, un total qui change se dit et se remet', async () => {
+    const uid = 'u_nombres';
+    const doc = shelfPlan([4, 0, 0], { trackedSince: addDays(TODAY, -20), deadline: addDays(TODAY, 100) });
+    doc.chapters[0].targetPages = 12; doc.chapters[1].targetPages = 10; doc.chapters[2].targetPages = 6;       // 28 pages, dont 4 écrites
+    const { ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: 'nombres@example.com' }, store: { [`users/${uid}/thesis/main`]: doc } });
+    await page.goto(BASE);
+    await page.waitForSelector('.chapter-card');
+    const last = async () => { await flush(page); return docOf(page, uid); };
+    const aims = d => d.chapters.map(c => c.targetPages);
+    const written1 = '#win-c1', aim = i => `#ch-c${i} .target-input`;
+    const field = sel => page.$eval(sel, e => [e.value, document.activeElement === e]);
+
+    // 1. « 5 », Entrée, puis on se ravise : « 6 ». Jamais 56
+    await page.tap(written1);
+    await page.keyboard.type('5');
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await field(written1), ['5', false], 'Entrée referme le champ');
+    await page.tap(written1);
+    await page.keyboard.type('6');
+    assert.deepEqual(await field(written1), ['6', true]);
+    // Sans l'avoir quitté : le retoucher après avoir tapé reprend le nombre entier
+    await page.waitForTimeout(800);
+    await page.tap(written1);
+    await page.keyboard.type('7');
+    assert.deepEqual(await field(written1), ['7', true]);
+    await page.keyboard.press('Enter');
+    let d = await last();
+    assert.deepEqual([d.chapters[0].writtenPages, d.activity[TODAY]], [7, 3]);
+    assert.ok(!(await toasts(page)).some(t => /quart|moitié/i.test(t)), 'un quart juste atteint se fête, mais sans palier inventé pendant la frappe');
+
+    // 2. Quatre pages prévues de plus : le total bouge, cela se dit, et « Garder 28 pages » le remet en prenant aux autres
+    await page.tap(aim(1));
+    await page.keyboard.type('16');
+    await page.keyboard.press('Enter');
+    await toastSeen(page, /^32 pages en tout, 4 de plus\./);
+    assert.deepEqual(aims(await last()), [16, 10, 6]);
+    await page.tap('.toast[data-key="aim"] .toast-act >> text=Garder 28 pages');
+    await toastSeen(page, /^28 pages en tout, comme avant/);
+    d = await last();
+    assert.deepEqual([d.chapters[0].targetPages, target(d)], [16, 28], 'celui qu\'on vient de choisir reste');
+    // Plusieurs lignes d'affilée : c'est le total d'avant la première qui se garde
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+    for (const [i, v] of [[1, '18'], [3, '9']]) { await page.tap(aim(i)); await page.keyboard.type(v); await page.keyboard.press('Enter'); }
+    await toastSeen(page, /de plus\./);
+    await page.tap('.toast[data-key="aim"] .toast-act >> text=Garder 28 pages');
+    d = await last();
+    assert.deepEqual([d.chapters[0].targetPages, d.chapters[2].targetPages, target(d)], [18, 9, 28]);
+    // Un champ vidé ne vide rien
+    await page.tap(aim(1));
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Enter');
+    assert.deepEqual([await field(aim(1)), target(await last())], [['18', false], 28]);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('« +1 page » : une partie qui a juste ses pages prévues laisse la place à la suivante ; un palier ne se fête pas en pleine frappe', async () => {
+    const uid = 'u_suivante';
+    const doc = shelfPlan([1, 0, 0], { trackedSince: addDays(TODAY, -20) });
+    doc.chapters[0].targetPages = 3; doc.chapters[1].targetPages = 9; doc.chapters[2].targetPages = 8;       // 20 pages
+    const { ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: 'suivante@example.com' }, store: { [`users/${uid}/thesis/main`]: doc } });
+    await page.goto(BASE);
+    await page.waitForSelector('.chapter-card');
+    const last = async () => { await flush(page); return docOf(page, uid); };
+    const pages = d => d.chapters.map(c => c.writtenPages);
+    assert.match(await said(page, 'tdCap'), /Introduction/);
+    for (let i = 0; i < 2; i++) await page.tap('#tdPrimary');
+    assert.match(await said(page, 'tdCap'), /État de l'art/, 'l\'introduction a ses trois pages');
+    await page.tap('#tdPrimary');
+    let d = await last();
+    assert.deepEqual(pages(d), [3, 1, 0]);
+    // On continue dedans au-delà de ce qui était prévu : on y reste. La page d'avant se retire là où elle a été notée
+    await page.tap('#ch-c1 .pg-btn.plus');
+    assert.match(await said(page, 'tdCap'), /Introduction/);
+    await page.tap('#tdPrimary');
+    d = await last();
+    assert.deepEqual(pages(d), [5, 1, 0]);
+    // « 2 » en route vers « 2,5 », « 25 » par erreur : rien ne se fête tant que le nombre n'est pas fini
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+    await page.tap('#win-c2');
+    await page.keyboard.type('15');
+    await page.waitForTimeout(300);
+    assert.deepEqual((await toasts(page)).filter(t => /quart|moitié|trois quarts/i.test(t)), []);
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Enter');
+    d = await last();
+    assert.deepEqual([pages(d), Object.keys(d.milestones || {}).filter(k => d.milestones[k])], [[5, 1, 0], ['25']]);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Fermer la page dans la seconde : la page notée se retrouve, même si la base de l\'appareil n\'a rien reçu', async () => {
+    const at = (hour, more = {}) => ({ ...shelfPlan([6, 28, 12]), updatedAt: `${addDays(TODAY, -1)}T${hour}:00:00.000Z`, clientId: 'ailleurs', ...more });
+    /** Une page notée, la fenêtre fermée aussitôt, et rouverte : la base est alors comme avant ce geste, ou telle que then la dit. */
+    const closed = async (uid, then = d => d, config = {}) => {
+      const key = `users/${uid}/thesis/main`;
+      const { ctx, page } = await newPage(browser, { user: { uid, email: `${uid}@example.com` }, store: { [key]: at(10) }, config });
+      await page.addInitScript(() => { const v = sessionStorage.getItem('__lose'); if (v) { localStorage.setItem('__fbstore', v); sessionStorage.removeItem('__lose'); } });
+      await page.goto(BASE);
+      await page.waitForSelector('.chapter-card');
+      await page.waitForTimeout(1200);
+      const before = await page.evaluate(() => { window.__fbHang = true; return JSON.parse(localStorage.getItem('__fbstore')); });      // le serveur n'a pas le temps de répondre
+      await page.click('#ch-c3 .pg-btn.plus');
+      await page.evaluate(v => sessionStorage.setItem('__lose', v), JSON.stringify({ ...before, [key]: then(before[key]) }));
+      await page.reload();
+      await page.waitForSelector('.chapter-card');
+      const left = () => page.evaluate(u => localStorage.getItem('jdb_left_' + u), uid);
+      return { ctx, page, left, last: async () => { await flush(page); return docOf(page, uid); } };
+    };
+    // 1. La base n'a rien reçu : la page est là, et cette fois elle s'enregistre
+    let o = await closed('u_ferme');
+    assert.equal(await o.page.inputValue('#win-c3'), '13');
+    let d = await o.last();
+    assert.deepEqual([d.chapters[2].writtenPages, d.activity[TODAY], await o.left()], [13, 1, null]);
+    assert.deepEqual(o.page._errors, []);
+    await o.ctx.close();
+    // 2. Un autre appareil a enregistré après : c'est lui qui a raison
+    o = await closed('u_ferme2', d => ({ ...d, updatedAt: `${addDays(TODAY, 1)}T10:00:00.000Z`, clientId: 'tablette', chapters: d.chapters.map(c => (c.id === 'c1' ? { ...c, writtenPages: 9 } : c)) }));
+    d = await o.last();
+    assert.deepEqual([d.chapters.map(c => c.writtenPages), await o.left()], [[9, 28, 12], null]);
+    assert.deepEqual(o.page._errors, []);
+    await o.ctx.close();
+    // 3. Le serveur en savait un peu plus que cet appareil (un second projet, créé ailleurs ce matin) : les deux restent
+    const NOVEL = 'roman00001';
+    o = await closed('u_ferme3', d => ({ ...d, updatedAt: `${addDays(TODAY, -1)}T11:00:00.000Z`, clientId: 'tablette', projects: { [NOVEL]: { ...shelfPlan([1, 2, 3]), documentTitle: 'La jetée' } } }),
+      { cacheFirst: true, serverDelay: 700, stale: { 'users/u_ferme3/thesis/main': at(10) } });
+    assert.equal(await o.page.inputValue('#win-c3'), '13', 'dès l\'ouverture, sur ce que l\'appareil sait');
+    await o.page.waitForTimeout(800);
+    assert.equal(await o.page.inputValue('#win-c3'), '13', 'et encore quand le serveur a répondu');
+    d = await o.last();
+    assert.deepEqual([d.chapters[2].writtenPages, d.projects[NOVEL].documentTitle, await o.left()], [13, 'La jetée', null]);
+    assert.deepEqual(o.page._errors, []);
+    await o.ctx.close();
   });
 
   await test('Tableau de bord au téléphone : total d\'un toucher, demi-pages, « Annuler », beaucoup de pages d\'un coup, journée corrigée', async () => {
@@ -19983,9 +20222,15 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     for (let i = 0; i < w.length; i += 90) lines.push(wP('<w:pPr><w:spacing w:line="360" w:lineRule="auto"/><w:jc w:val="both"/></w:pPr>', wT(w.slice(i, i + 90).join(' ') + '.', '<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="24"/>')));
     return wP(`<w:pPr><w:pStyle w:val="${style}"/></w:pPr>`, wT(title)) + lines.join('');
   };
-  const wBook = (name, ...parts) => wDocx(name, parts.map(([t, p, subs = [], key = t]) => bookPart('Titre1', t, p, key) + subs.map(([st, sp, sk = st]) => bookPart('Titre2', st, sp, sk)).join('')).join(''),
-    { styles: { Titre1: ['heading 1', '<w:pageBreakBefore/>'], Titre2: ['heading 2'] } });
-  const giveBook = async (page, name, ...parts) => page.setInputFiles('#docxInput', await wBook(name, ...parts));
+  /** file : le nom du fichier, ou { name, saved } : la date que Word y a écrite (sinon, il n'en porte pas). */
+  const wBook = (file, ...parts) => wDocx(file.name || file, parts.map(([t, p, subs = [], key = t]) => bookPart('Titre1', t, p, key) + subs.map(([st, sp, sk = st]) => bookPart('Titre2', st, sp, sk)).join('')).join(''),
+    { saved: file.saved || '', styles: { Titre1: ['heading 1', '<w:pageBreakBefore/>'], Titre2: ['heading 2'] } });
+  const giveBook = async (page, file, ...parts) => {
+    const f = await wBook(file, ...parts);
+    if (!file.saved) return page.setInputFiles('#docxInput', f);
+    // Téléchargé à l'instant : c'est la date que porte le fichier, quand Word y a écrit la sienne
+    return page.evaluate(({ b, n }) => { window.handleDocxFile(new File([Uint8Array.from(atob(b), c => c.charCodeAt(0))], n, { lastModified: Date.now() })); }, { b: f.buffer.toString('base64'), n: f.name });
+  };
   /** « Introduction 2 | Méthode [Terrain 3, Entretiens 2] » : les pages écrites de chaque partie du plan. */
   const pagesOf = d => d.chapters.map(c => c.title + (c.subsections.length ? ` [${c.subsections.map(s => `${s.title} ${s.writtenPages}`).join(', ')}]` : ` ${c.writtenPages}`)).join(' | ');
   const linkOpen = async (uid, { plan = null, tel = false, at = '' } = {}) => {
@@ -20517,6 +20762,113 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await o.ctx.close();
   });
 
+  /** Un document suivi jour après jour, horloge en main. */
+  const linkDays = async (uid, at, total, ...parts) => {
+    const o = await linkOpen(uid, { at });
+    const { page } = o;
+    const now = async () => { await page.clock.runFor(1500); return docOf(page, uid); };
+    const days = async n => { await page.clock.fastForward(n * 24 * 3600000); await page.waitForTimeout(150); };
+    const again = async () => { await page.reload(); await page.waitForSelector('.chapter-card'); await page.evaluate(() => { window.showOpenFilePicker = undefined; }); };
+    const read = async (file, ...more) => {
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+      await giveBook(page, file, ...more);
+      await toastSeen(page, /(relu\s:|Déjà à jour)/, 15000);
+      return now();
+    };
+    await giveBook(page, 'memoire.docx', ...parts);
+    await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
+    await page.fill('#docxTotal', String(total));
+    await page.click('#docxApply');
+    await page.waitForSelector('.chapter-card');
+    return { ...o, now, days, again, read, d: await now() };
+  };
+
+  await test('Un document qui revient : une ancienne version donnée par erreur, puis la bonne un autre jour, ne compte rien deux fois', async () => {
+    // Trois pages font seize lignes rondes : les phrases d'une version se retrouvent telles quelles dans la suivante
+    const doc = a => [['Introduction', 3], ['Analyse', a], ['Conclusion', 3]];
+    const o = await linkDays('u_revient', '2027-01-11T10:00:00+01:00', 60, ...doc(6));
+    const { page, days, again, read } = o;
+    const net = d => ['12', '14', '18', '19', '20'].map(k => [d.activity, d.cuts || {}].map(x => Math.round((x[`2027-01-${k}`] || 0) * 10) / 10 || 0));
+    await days(1);                       // mardi 12 : trois pages
+    let d = await read('memoire.docx', ...doc(9));
+    assert.deepEqual([written(d), net(d)[0]], [15, [3, 0]]);
+    await days(2);                       // jeudi 14 : la version du lundi, reprise par erreur
+    d = await read('memoire.docx', ...doc(6));
+    assert.deepEqual([written(d), net(d)[1]], [12, [-3, 3]]);
+    await days(4);                       // lundi 18 : la bonne, avec trois pages de plus. L'application a été fermée entre-temps
+    await again();
+    d = await read('memoire.docx', ...doc(12));
+    await toastSeen(page, /3\sp\. écrites, 3\sp\. remises en place aujourd'hui/);
+    assert.deepEqual([written(d), net(d)], [18, [[3, 0], [0, 0], [3, 0], [0, 0], [0, 0]]], 'trois pages écrites lundi, et jeudi n\'a rien perdu');
+    // « Annuler » défait tout, jeudi compris ; donné de nouveau, il compte de la même façon
+    await page.click('.toast[data-key="docx"] .toast-act');
+    d = await o.now();
+    assert.deepEqual([written(d), net(d)[1], net(d)[2]], [12, [-3, 3], [0, 0]]);
+    d = await read('memoire.docx', ...doc(12));
+    assert.deepEqual([written(d), net(d)[1], net(d)[2]], [18, [0, 0], [3, 0]]);
+    // Une vraie coupe, puis un autre appareil, qui n'a pas ces empreintes : la bonne version y a déjà été lue, mot pour mot
+    await days(1);
+    d = await read('memoire.docx', ...doc(6));
+    assert.deepEqual([written(d), net(d)[3]], [12, [-6, 6]]);
+    await page.evaluate(() => new Promise(r => { const q = indexedDB.open('jdb-prints', 1); q.onsuccess = () => { const t = q.result.transaction('docs', 'readwrite'); t.objectStore('docs').clear(); t.oncomplete = () => { q.result.close(); r(); }; }; }));
+    await days(1);
+    await again();
+    d = await read('memoire.docx', ...doc(12));
+    assert.deepEqual([written(d), net(d)[3], net(d)[4]], [18, [0, 0], [0, 0]]);
+    assert.deepEqual(page._errors, []);
+    await o.ctx.close();
+  });
+
+  await test('Un fichier reçu par mail : ses pages vont au jour où il a été enregistré ; une version plus ancienne se signale, même incomplète', async () => {
+    const doc = (a, end = true) => [['Introduction', 2], ['Méthode', 3], ['Analyse', a], ...(end ? [['Conclusion', 1]] : [])];
+    const o = await linkDays('u_mail', '2027-01-11T10:00:00+01:00', 60, ...doc(6));
+    const { page, days, read } = o;
+    // Écrit mardi soir sur l'ordinateur, envoyé par mail, téléchargé jeudi sur le téléphone : le fichier porte la date de jeudi, Word dit mardi
+    await days(3);
+    let d = await read({ name: 'memoire.docx', saved: '2027-01-12T20:30:00Z' }, ...doc(8));
+    await toastSeen(page, /\+2\sp\.\smar\.\s12\sjanv\., jour où le fichier a été enregistré/);
+    assert.deepEqual([d.activity['2027-01-12'], d.activity['2027-01-14'] || 0], [2, 0]);
+    // Une date figée par le programme qui l'a écrit ne dit rien : c'est aujourd'hui
+    await days(1);
+    d = await read({ name: 'memoire.docx', saved: '2013-12-23T23:15:00Z' }, ...doc(9));
+    assert.equal(d.activity['2027-01-15'], 1);
+    // Plus ancienne, sans sa conclusion, sous un autre nom ou sous le même : l'aperçu s'ouvre et le dit
+    await days(1);
+    d = await read({ name: 'memoire.docx', saved: '2027-01-16T08:00:00Z' }, ...doc(10));
+    await days(1);
+    for (const name of ['memoire.docx', 'memoire (1).docx']) {
+      await giveBook(page, { name, saved: '2027-01-12T20:30:00Z' }, ...doc(8, false));
+      await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
+      await until(async () => /plus ancien/.test(await plain(page, '#docxModal')), 'la version plus ancienne se signale');
+      assert.match(await plain(page, '#docxModal'), name === 'memoire.docx'
+        ? /Ce fichier est plus ancien que celui que vous aviez donné : il a été enregistré le 12 janv\. 2027, l'autre le 16 janv\. 2027\./
+        : /Ce fichier est plus ancien que « memoire\.docx » : il a été enregistré le 12 janv\. 2027, l'autre le 16 janv\. 2027\./);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('#docxModal.hidden', { state: 'attached' });
+    }
+    assert.equal(written(await o.now()), 16, 'rien n\'a bougé');
+    assert.deepEqual(page._errors, []);
+    await o.ctx.close();
+  });
+
+  await test('Une partie retirée du plan, puis réunie à sa voisine dans le document : ses pages y étaient déjà, elles ne sont pas « écrites »', async () => {
+    const o = await linkOpen('u_reunit');
+    const { page, last, give } = o;
+    const A = ['Introduction', 2], C = ['Conclusion', 1];
+    let d = await linkFirst(o, [A, ['Méthode', 0, [['Terrain', 6], ['Entretiens', 3]]], C], 60);
+    const [, methode] = d.chapters;
+    await planDo(page, methode.subsections[1].id, '[data-pe="delete"]', '[data-pe="gone"]');
+    d = await last();
+    assert.deepEqual([written(d), dayNet(d)], [9, [0, 0]]);
+    d = await give('memoire.docx', [A, ['Méthode', 0, [['Terrain', 6], ['Entretiens', 3]]], C]);
+    assert.equal(written(d), 9, 'retirée : le document ne la remet pas');
+    // Dans Word, son titre disparaît : son texte fait partie de « Terrain », avec trois pages de plus
+    d = await give('memoire.docx', [A, ['Méthode', 0, [['Terrain', 12, [['Terrain', 6], ['Entretiens', 3], ['Suite', 3]]]]], C]);
+    assert.deepEqual([written(d), dayNet(d)], [15, [3, 0]], 'trois pages écrites, pas six');
+    assert.deepEqual(page._errors, []);
+    await o.ctx.close();
+  });
+
   /** Ce que la 6.4 gardait de ce document, lu seul : son entrée au compte, et ses empreintes sur l'appareil. part : ce fichier n'est qu'un chapitre. */
   let nth640 = 0;
   const seen640 = async (name, parts, part = false) => {
@@ -20656,7 +21008,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       [await bytes('memoire_v1.docx', [A, M, ['Analyse', 4], C]), Date.now() - 3 * 86400000]);
     await preview(page);
     assert.match(await plain(page, '#docxSummary'), /^memoire_v1\.docx, à la place de « memoire_v2 \(1\)\.docx » : /);
-    assert.equal(await plain(page, '#docxTotalNote'), 'Votre plan passera de 14 à 12 pages. Votre objectif reste 60 pages. Ce fichier est plus ancien que « memoire_v2 (1).docx ».');
+    assert.equal(await plain(page, '#docxTotalNote'), 'Votre plan passera de 14 à 12 pages. Votre objectif reste 60 pages. Ce fichier est plus ancien que « memoire_v2 (1).docx » : il a été enregistré le 24 déc. 2026, l\'autre le 27 déc. 2026.');
     await shut(page);
     // Il y manque des parties : c'est peut-être un extrait. La question se pose, comme pour un fichier inconnu
     await giveBook(page, 'pour Alice.docx', M, ['Analyse', 6]);

@@ -16,6 +16,7 @@
 import { todayKey, parseDay, addDays, frDate, slotOf, sessionOn, pauseOn, jokerOn, likelyHour, clamp, SESSION_MIN, SESSION_MAX } from './core.js';
 import { WEEK, WD_NAMES, WD_LETTERS, fillBlock, fmtDuration, fmtHour, sayDays, sayWhen, sessionGroups, setSlots, setWritingDays, placeExtras, slotInputs } from './agenda.js';
 import { timeFit, timeTotal } from './live.js';
+import { hour as clockHour } from './salle.js';
 import {
   DAILY_CHOICES, WORK_CHOICES, REST_CHOICES, MILESTONES, cleanChrono, clockOf, secondsOn, settled, goalOf, wakeUp, weekOf,
   nextMilestone, fmtClock, roomSecs, reachedAt, dayOver,
@@ -60,7 +61,7 @@ export function createDefis(ctx) {
   let audio = null;
   let lock = null;           // l'écran reste allumé tant que le chrono est affiché
   let phase = '';            // celle du dernier passage : sonner au changement
-  let shown = '';            // ce que montre la pastille, pour ne redessiner que ce qui change
+  let shown = '';            // ce que montre la barre du chrono, pour ne redessiner que ce qui change
   let wish = 0;              // la durée touchée avant d'accepter le défi
   let hour = '';             // l'heure choisie avant de l'accepter
   let perDay = null;         // un horaire par jour (null : d'après ce qui est enregistré)
@@ -165,9 +166,7 @@ export function createDefis(ctx) {
     if (past) s.chrono = null;
     else { s.chrono.at = 0; s.chrono.off = Date.now(); }
     save();
-    const d = new Date(at);
-    const hm = fmtHour(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`);
-    toast(typo(`${past ? `Chrono arrêté à ${hm}` : `Chrono en pause depuis ${hm}`} : la page était fermée.`), '', {
+    toast(typo(`${past ? `Chrono arrêté à ${clockHour(at)}` : `Chrono en pause depuis ${clockHour(at)}`} : la page était fermée.`), '', {
       key: 'chrono', duration: 12000,
       action: { label: 'Compter ce temps', fn: () => {
         const c = st().chrono;
@@ -516,7 +515,7 @@ export function createDefis(ctx) {
 
   /* ---------- Ce qui bouge chaque seconde ---------- */
 
-  /** Ce qui reste à écrire, en minutes entières. Partout le même nombre : dans l'éditeur, sur la pastille, dans l'onglet, au tableau de bord. */
+  /** Ce qui reste à écrire, en minutes entières. Partout le même nombre : dans l'éditeur, sur la barre du bas, dans l'onglet. */
   const togo = k => said(Math.max(60, Math.ceil((aim(k) - run(k)) / 60) * 60));
   const says = k => (k.phase === 'work' ? `Encore ${togo(k)}` : k.phase === 'pause' ? `En pause, encore ${togo(k)}` : k.phase === 'done' ? 'Temps atteint' : 'Journée terminée');
   /** Ce que fait le bouton du chrono, en un mot, puis en toutes lettres. */
@@ -540,18 +539,23 @@ export function createDefis(ctx) {
       turn(part);
     }
     const beside = room ? ctx.room.beside() : '';     // avec qui : dans l'éditeur, on voit ainsi que quelqu'un est arrivé
+    const crew = room ? ctx.room.crew() : '';         // les mêmes, en visages
     const over = on ? null : ctx.room.over();         // rien ne tourne : la fin du dernier salon reste là, jusqu'à ce que l'on y réponde ou qu'on la ferme
-    // La pastille, là où rien d'autre ne dit le chrono : ni la page du défi, ni l'éditeur, ni la ligne du tableau de bord
-    const key = [on, on && k.phase, text, beside, over && over.text, ctx.showing(), ctx.writing(), ctx.home(), st().daily.on, isWon(todayKey())].join('|');
+    // La barre du bas, au téléphone, et le pied de la barre latérale, sur ordinateur : ce qui est en cours, où que l'on soit,
+    // sauf là où le temps se lit déjà (la page du défi, le texte que l'on écrit)
+    const bars = document.querySelectorAll('.now-bar');
+    const off = !on || ctx.showing() || ctx.writing();
+    if (!off) bars.forEach(b => b.style.setProperty('--part', clamp(part, 0, 1).toFixed(3)));
+    const key = [on, on && k.phase, text, beside, crew, over && over.text, off, st().daily.on, isWon(todayKey())].join('|');
     if (key === shown) return;
     shown = key;
-    const pill = $('chronoPill');
-    if (pill) {
-      pill.classList.toggle('hidden', !on || ctx.showing() || ctx.writing() || ctx.home());
-      pill.classList.toggle('is-off', on && k.phase !== 'work');
-      pill.innerHTML = `${icon(room ? 'users' : on && k.phase === 'pause' ? 'pause' : 'clock', 'ic-sm')}<span>${esc(typo(text))}</span>`;
-      pill.setAttribute('aria-label', typo(room ? `Salon d'écriture : ${text}. Revenir au salon` : `Chrono : ${text}. Ouvrir la page du chrono`));
-    }
+    const what = room ? (beside ? `Avec ${beside}` : 'Salon d\'écriture') : 'Chrono';
+    bars.forEach(b => {
+      b.classList.toggle('hidden', off);
+      b.classList.toggle('is-off', on && k.phase !== 'work');
+      b.innerHTML = `${crew}${icon(room ? 'users' : on && k.phase === 'pause' ? 'pause' : 'clock', 'ic-sm')}<span class="nb-t"><b>${esc(what)}</b><span>${esc(typo(text))}</span></span>${icon('chevron-right', 'ic-sm')}`;
+      b.setAttribute('aria-label', typo(`${what} : ${low(text)}. ${room ? 'Revenir au salon' : 'Ouvrir la page du chrono'}`));
+    });
     const wr = $('wrChrono');
     if (wr) {
       const d = st().daily;
@@ -648,7 +652,7 @@ export function createDefis(ctx) {
     if (c && c.room) {
       return {
         num: '', unit: k.phase === 'rest' ? 'de pause' : k.phase === 'wait' ? 'avant le début' : 'à écrire', title: 'Salon d\'écriture', look: k.phase === 'work' ? 'is-on' : 'is-off',
-        sub: k.phase === 'rest' ? 'On souffle, tout le monde en même temps.' : `Vous écrivez avec d'autres, sur le même chrono. ${k.secs >= 60 ? `${said(k.secs)} aujourd'hui.` : ''}`.trim(),
+        sub: k.phase === 'rest' ? 'On souffle, tout le monde en même temps.' : `${ctx.room.beside() ? `Avec ${ctx.room.beside()}, sur le même chrono.` : `On peut vous rejoindre jusqu'à ${clockHour(c.room.start + c.room.len * 60000)}.`} ${k.secs >= 60 ? `${said(k.secs)} aujourd'hui.` : ''}`.trim(),
         acts: btn('room', 'Revenir au salon', 'btn-primary btn-lg', 'users') + (c.where === 'ici' ? btn('write', 'Ouvrir mon texte', 'btn-lg df-ghost', 'pencil') : ctx.doc() ? btn('doc', 'Ouvrir mon document', 'btn-lg df-ghost', 'external') : ''),
         links: link('roomLeave', 'Quitter le salon'),
       };
@@ -749,16 +753,12 @@ export function createDefis(ctx) {
 
   /* ---------- La ligne du tableau de bord ---------- */
 
-  /** Une ligne, pas plus : { icon, text } ; null si aucun défi n'a été accepté. */
+  /** Une ligne, pas plus : { icon, text } ; null si aucun défi n'a été accepté, ou si quelque chose tourne : c'est la barre qui le dit. */
   function line() {
     const s = st();
     const today = todayKey();
     const k = clockOf(s, Date.now());
-    if (k.room) return { icon: 'users', text: `Salon d'écriture : ${low(roomSays(k, (k.until - Date.now()) / 1000 + 0.99))}` };
-    if (k.phase === 'work') return { icon: 'clock', text: `Chrono en cours : encore ${togo(k)}` };
-    if (k.phase === 'rest' || k.phase === 'pause') return { icon: 'pause', text: `Chrono en pause : encore ${togo(k)}` };
-    if (k.phase === 'done' || k.phase === 'over') return { icon: 'check', text: `Chrono terminé : ${said(run(k))} d'écriture` };
-    if (!s.daily.on) return null;
+    if (k.phase !== 'off' || !s.daily.on) return null;
     if (isWon(today)) return { icon: 'check', text: `Défi du jour réussi : ${said(k.secs)} d'écriture` };
     const slot = sessionOn(s, today);
     if (k.secs >= 60) return { icon: 'clock', text: `Défi du jour : ${said(k.secs)} sur ${said(k.goal)}` };
@@ -1039,7 +1039,9 @@ export function createDefis(ctx) {
     openSettings, wake, enter, exit, inRoom, canNotify, askNotify, notify,
     /** Lance le chrono pour tant de minutes, avec ou sans défi du jour. */
     launch: minutes => start(minutes),
-    /** La pastille du chrono, la ligne du tableau de bord : là où se passe ce que l'on a en cours. */
+    /** Quelque chose tourne, ou attend d'être noté. */
+    running: () => clockOf(st(), Date.now()).phase !== 'off',
+    /** La barre du chrono : là où se passe ce que l'on a en cours. */
     go() { if (inRoom()) ctx.room.open(); else ctx.open(); },
     /** Le compte se ferme : plus rien ne tourne ici. */
     reset() {
@@ -1058,7 +1060,7 @@ export function createDefis(ctx) {
       fresh = false;
       asking = false;
       after = last = null;
-      $('chronoPill').classList.add('hidden');
+      document.querySelectorAll('.now-bar').forEach(b => b.classList.add('hidden'));
     },
     /** On quitte la page : la fête est finie. */
     leave() { fresh = false; asking = false; after = last = null; },

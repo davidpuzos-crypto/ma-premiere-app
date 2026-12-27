@@ -188,8 +188,8 @@ export const forgotten = (post, now) => !!post.room && !post.replies
 
 /** Les objectifs proposés d'un geste ; on peut aussi écrire le sien. */
 export const GOALS = ['Une page', 'Un paragraphe', 'Relire'];
-/** Le rappel de l'objectif, à la fin : « Vous vouliez écrire une page. » */
-export const sayGoal = b => (b === 'Relire' ? 'Vous vouliez relire.' : GOALS.includes(b) ? `Vous vouliez écrire ${b.toLowerCase()}.` : `Votre objectif : ${b}${/[.!?…]$/.test(b) ? '' : '.'}`);
+/** Le rappel de l'objectif, à la fin : « Vous vouliez écrire une page. » Le sien peut être vaste (« Ma thèse ») : on demande où l'on en est, pas si c'est fini. */
+export const sayGoal = b => (b === 'Relire' ? 'Vous vouliez relire.' : GOALS.includes(b) ? `Vous vouliez écrire ${b.toLowerCase()}.` : `« ${b.replace(/[.\s]+$/, '')} » : où en êtes-vous ?`);
 /** « 1 page », « 1,5 page », « 4 pages ». */
 export const sayPages = n => { const v = Math.round(n * 10) / 10; return `${String(v).replace('.', ',')}\u00A0${v >= 2 ? 'pages' : 'page'}`; };
 const COUNT = ['', '', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf', 'dix'];

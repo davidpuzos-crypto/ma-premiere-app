@@ -397,10 +397,27 @@ assert.ok(C.titleScore('Revue de la littérature', 'Cadre théorique') < 0.3);
 assert.equal(C.titleScore('Chapitre 2 : Méthodologie', 'Méthodologie et terrain'), 0.75, 'la numérotation d\'un côté, un titre plus long de l\'autre');
 assert.ok(C.titleScore('Chapitre 2 : Méthodologie', 'Chapitre 2 : Résultats') < 0.55);
 for (const t of ['Bibliographie', 'VI. Bibliographie générale', 'Remerciements', 'Table des matières', 'Annexe A : guide d\'entretien', 'Annexe 2 : grille', 'Annexes', 'Résumé', 'Abstract',
-  'Références', 'Références bibliographiques', 'Sources et bibliographie', 'Notes', 'Notes de fin', 'Liste des figures', 'Index des noms', 'Glossaire', 'Avant-propos']) assert.equal(C.isSidePart(t), true, t);
+  'Références', 'Références bibliographiques', 'Sources et bibliographie', 'Notes', 'Notes de fin', 'Liste des figures', 'Index des noms', 'Glossaire', 'Avant-propos',
+  'Page de garde', 'Avertissement', 'Avertissement au lecteur', 'Mots-clés', 'Summary', 'Lexique', 'Tables des figures', 'List of Figures', 'Contents', 'Publications de l\'auteur',
+  'Déclaration sur l\'honneur', 'Attestation de non-plagiat', 'Permis d\'imprimer']) assert.equal(C.isSidePart(t), true, t);
 // Un chapitre qui commence par le même mot n'est pas une annexe : ses pages comptent
 for (const t of ['Introduction', 'Les sources du droit', 'Notes de terrain : une méthode', 'Notes de terrain', 'Sources et méthodes', 'Résumé des entretiens', 'Références théoriques',
-  'Liste des enquêtés', 'Abstraction et figuration', 'Résultats']) assert.equal(C.isSidePart(t), false, t);
+  'Liste des enquêtés', 'Abstraction et figuration', 'Résultats', 'La couverture médiatique', 'Les publications scientifiques en Afrique', 'Lexique et syntaxe', 'La déclaration de 1789',
+  'Attestations épigraphiques', 'Mots clés du discours patronal']) assert.equal(C.isSidePart(t), false, t);
+// Dans un chapitre : la bibliographie et les annexes qui le ferment, le sommaire qui l'ouvre ; au milieu, ce sont des sections comme les autres
+assert.deepEqual(C.sideSections(['Sommaire du chapitre', 'Remerciements', 'Le terrain', 'Annexe méthodologique', 'Les entretiens', 'Références', 'Annexe 1', 'Annexe 2']), [true, true, false, false, false, true, true, true]);
+assert.deepEqual(C.sideSections(['Notes de terrain', 'Index et indices', 'Références théoriques']), [false, false, false]);
+assert.deepEqual(C.sideSections([]), []);
+// Après la bibliographie, c'est en annexe, même sans le dire ; sauf un chapitre, une conclusion, ou un gros morceau
+{
+  const at = (...l) => { let from = 0; const all = l.reduce((s, x) => s + x[1], 0); return l.map(([title, pages]) => { const x = { title, pages, at: from / all }; from += pages; return x; }); };
+  const far = (...l) => [...C.afterSources(at(...l))];
+  assert.deepEqual(far(['Introduction', 5], ['Terrain', 40], ['Conclusion', 4], ['Bibliographie', 6], ['Annexes', 2], ['Grille d\'entretien', 3], ['Tableaux', 4]), [5, 6]);
+  assert.deepEqual(far(['Introduction', 5], ['Bibliographie', 6], ['Terrain', 40], ['Conclusion', 4]), [], 'une bibliographie en tête ne dit rien de la suite');
+  assert.deepEqual(far(['Introduction', 5], ['Terrain', 40], ['Bibliographie', 6], ['Chapitre 2 : Résultats', 9]), [], 'un chapitre');
+  assert.deepEqual(far(['Introduction', 5], ['Terrain', 20], ['Bibliographie', 6], ['Grille', 30]), [], 'un gros morceau');
+  assert.deepEqual(far(['Introduction', 5], ['Terrain', 20]), []);
+}
 
 // Répartition
 assert.deepEqual(C.distribute(10, [1, 1, 1]), [4, 3, 3]);
@@ -540,6 +557,13 @@ const sumWords = o => o.front + o.chapters.reduce((s, c) => s + c.words, 0);
 {
   const s = [seg(1, 'Problématique', 300), seg(1, 'Corpus', 50), seg(2, 'Sources', 9000), seg(2, 'Sélection', 8000), seg(1, 'Analyse', 3), seg(1, 'Discussion', 2)];
   assert.deepEqual(titles(O.buildOutline(s, 0)), ['Problématique', 'Corpus', 'Analyse', 'Discussion']);
+}
+
+// E'. « Sommaire » enveloppe tout le texte (un accident de signets) : les chapitres sont dedans. Une vraie première partie, elle, reste une partie
+{
+  const inside = [seg(2, 'Introduction', 900), seg(2, 'Le fer', 6000), seg(2, 'La pierre', 7000), seg(2, 'Conclusion', 800)];
+  assert.deepEqual(titles(O.buildOutline([seg(1, 'Remerciements', 80), seg(1, 'À imprimer', 5), ...inside, seg(1, 'Bibliographie', 900)], 0)), ['Remerciements', 'Introduction', 'Le fer', 'La pierre', 'Conclusion', 'Bibliographie']);
+  assert.deepEqual(titles(O.buildOutline([seg(1, 'Terrain', 5), seg(2, 'Le fer', 6000), seg(2, 'La pierre', 7000), seg(2, 'Le bois', 800), seg(1, 'Conclusion', 900)], 0)), ['Terrain', 'Conclusion'], 'sans introduction ni conclusion dedans, c\'est un chapitre');
 }
 
 // F. Niveau choisi à la main sur un plan à plat : les sections deviennent le premier étage
@@ -1345,6 +1369,33 @@ console.log('outline.js : titres sans styles OK');
   r = D.analyzePdfModel({ pages: clone(pages), outline: [{ title: 'Introduction', level: 1, page: 1, y: 92 }, { title: 'Chapitre 1 : Le fer', level: 1, page: 2, y: 392 }, { title: 'Chapitre 2', level: 1, page: 4, y: 92 },
     { title: 'La pierre', level: 2, page: 4, y: 93 }, { title: 'Les carrières', level: 3, page: 4, y: 356 }, { title: 'Conclusion', level: 1, page: 5, y: 92 }] });
   assert.deepEqual(r.segments.map(s => [s.level, s.title]).slice(2, 4), [[1, 'Chapitre 2 : La pierre'], [2, 'Les carrières']]);
+  // LaTeX sans police à accents : l'accent est une lettre à part, posée avant la sienne. Une apostrophe mal tapée, ailleurs, le reste
+  const acc = t => { const pg = [{ lines: t.map(text => ({ text })) }]; D.mendAccents(pg); return pg[0].lines.map(l => l.text); };
+  assert.deepEqual(acc(['des textes coh´erents', 'le probl`eme fran¸cais', 'une ´etude tr`es na¨ıve', '`a la fˆete']), ['des textes cohérents', 'le problème français', 'une étude très naïve', 'à la fête']);
+  assert.deepEqual(acc(['l´eau, qu´il', 'un seul coh´erent']), ['l´eau, qu´il', 'un seul coh´erent']);
+  // Un en-tête propre à chaque chapitre, un peu plus bas que d'ordinaire, revient d'une page à l'autre ; « Chapitre 1 », « Chapitre 2 » en haut de leur page, non ;
+  // et des notes de bas de page qui citent le même livre ne sont pas un pied de page
+  const long = Array.from({ length: 24 }, (_, i) => {
+    const c = Math.floor(i / 6) + 1;
+    const top = i % 6 ? { x: 70, y: 112, size: 9, text: `Chapitre ${c}. ${['Le fer', 'La pierre', 'Le bois', 'Le verre'][c - 1]}` } : { x: 70, y: 112, size: 18, text: `Chapitre ${c}` };
+    const notes = [0, 1].map(k => ({ x: 70, y: 742 + k * 11, size: 10, text: `${3 * i + k + 1}Voir Navier, Rapport et mémoire sur les ponts suspendus, 1823.` }));
+    return { w: 595, h: 842, lines: [top, ...body(28, 150), ...notes, { x: 290, y: 800, size: 9, text: String(i + 1) }] };
+  });
+  D.markRunning(long);
+  assert.deepEqual(long.map(pg => [!!pg.lines[0].hf, pg.lines.filter(l => l.hf && /Navier/.test(l.text)).length, !!pg.lines[pg.lines.length - 1].hf]), long.map((_, i) => [i % 6 > 0, 0, true]));
+  // Des balises qui rangent déjà « I. », « A. » et « 1. » sur trois rangs : on les suit
+  const three = [{ title: 'I. Le fer', level: 1 }, { title: 'A. Les mines', level: 2 }, { title: '1. Le charbon', level: 3 }, { title: '2. Le minerai', level: 3 }, { title: 'II. La pierre', level: 1 }, { title: 'A. Les carrières', level: 2 }, { title: '1. Le granit', level: 3 }];
+  const three6 = clone(pages).map((pg, i) => ({ ...pg, lines: [...(three[i] ? [head(three[i].title)] : []), ...(i === 5 ? [head(three[6].title, 700)] : []), ...body(20)] }));
+  r = D.analyzePdfModel({ pages: three6, outline: [], tags: three.map((x, i) => ({ ...x, page: Math.min(i, 5), y: i === 6 ? 685 : 92 })) });
+  assert.deepEqual(r.segments.map(s => s.level), [1, 2, 3, 3, 1, 2, 3]);
+
+  // « 1. » balisé tantôt comme un chapitre, tantôt comme une section : là, c'est la numérotation qui décide
+  const mixed = [{ title: 'Chapitre I : Le fer', level: 1 }, { title: '1. Les mines', level: 1 }, { title: '2. Le charbon', level: 1 }, { title: 'Chapitre II : La pierre', level: 1 }, { title: '1. Les carrières', level: 2 }, { title: '2. Le granit', level: 1 }];
+  r = D.analyzePdfModel({ pages: clone(pages).map((pg, i) => ({ ...pg, lines: [head(mixed[i].title), ...body(20)] })), outline: [], tags: mixed.map((x, i) => ({ ...x, page: i, y: 92 })) });
+  assert.deepEqual(r.segments.map(s => s.level), [1, 2, 2, 1, 2, 2]);
+  // L'intitulé d'un chapitre sans numéro reste au-dessus de « 1.1 », « 1.2 »
+  assert.deepEqual(O.relevelByNumbering([{ level: 1, title: 'Le fer' }, { level: 2, title: '1.1 Les mines' }, { level: 3, title: '1.2 Le charbon' }, { level: 1, title: 'La pierre' }, { level: 2, title: '2.1 Les carrières' }]), [1, 2, 2, 1, 2]);
+
   // Pages scannées : on connaît le nombre de pages, pas le texte
   r = D.analyzePdfModel({ pages: Array.from({ length: 40 }, () => ({ w: 595, h: 842, lines: [] })) });
   assert.deepEqual([r.totalPages, r.totalWords, r.segments.length, r.scanned, r.frontPages], [40, 0, 0, true, 40]);
@@ -3949,7 +4000,7 @@ console.log('chrono.js : défi quotidien OK');
 
   // L'objectif, et ce que l'on en dit à la fin ; le total ne se dit que si deux personnes ont donné leurs nombres
   assert.deepEqual([...S.GOALS, 'Finir l\'introduction', 'Quoi ?'].map(S.sayGoal),
-    ['Vous vouliez écrire une page.', 'Vous vouliez écrire un paragraphe.', 'Vous vouliez relire.', 'Votre objectif : Finir l\'introduction.', 'Votre objectif : Quoi ?']);
+    ['Vous vouliez écrire une page.', 'Vous vouliez écrire un paragraphe.', 'Vous vouliez relire.', '« Finir l\'introduction » : où en êtes-vous ?', '« Quoi ? » : où en êtes-vous ?']);
   const say = t => t.replace(/\u00A0/g, ' ');
   assert.deepEqual([[{ mn: 55, p: 1.5 }, { mn: 25, p: 2.5 }, { mn: 55 }], [{ mn: 55, p: 0.4 }, { mn: 5, p: 0.6 }], [{ mn: 55, p: 3 }], [{ mn: 55, p: 3 }, { p: 2 }], [{ mn: 55 }, { mn: 55 }], []].map(l => say(S.sayTally(l))),
     ['À trois, 4 pages notées.', 'À deux, 1 page notée.', '', '', '', '']);
@@ -5554,6 +5605,7 @@ console.log('Vieux iPhone : rien que Safari ne sache lire OK');
 // ── Le site démarre ; les parties d'un document relié, la mise en forme des citations et la liaison avec Zotero ont leurs fichiers ──
 await import('./demarre.test.mjs');
 await import('./parties.test.mjs');
+await import('./revient.test.mjs');
 await import('./bib.test.mjs');
 await import('./zotero.test.mjs');
 await import('./sources.test.mjs');
