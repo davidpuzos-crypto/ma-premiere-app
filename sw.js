@@ -19,7 +19,7 @@
    APP_VERSION dans app.js et data-app-version dans index.html).
 ============================================================ */
 
-const VERSION = '7.3.0';
+const VERSION = '7.4.0';
 const CACHE_NAME = 'journal-de-bord-' + VERSION;
 const SHARE_CACHE = 'journal-de-bord-partage';   // document reçu par « Partager », en attente de la page
 const PHOTO_CACHE = 'journal-de-bord-photos';    // les photos déjà vues, indépendamment de la version
@@ -46,6 +46,7 @@ const ASSETS_TO_CACHE = [
   './live.js',
   './work.js',
   './promo.js',
+  './portraits.js',
   './social.js',
   './ensemble.js',
   './salons.js', './salle.js',

@@ -295,11 +295,13 @@ export function pseudonymsFor(type = work) {
   return PSEUDONYMS.tous.concat(t === 'these' || t === 'memoire' ? PSEUDONYMS.fac : [], PSEUDONYMS[t]);
 }
 
-export function randomPseudonym(not, type = work) {
-  const pool = pseudonymsFor(type);
-  let p = not;
-  for (let i = 0; i < 8 && p === not; i++) p = pool[Math.floor(Math.random() * pool.length)];
-  return p;
+/** taken : les pseudonymes déjà portés. S'ils le sont tous, on en redonne un. */
+export function randomPseudonym(not, type = work, taken = []) {
+  const used = new Set([not, ...taken].map(p => p.toLowerCase()));
+  const all = pseudonymsFor(type);
+  const free = all.filter(p => !used.has(p.toLowerCase()));
+  const pool = free.length ? free : all.filter(p => p !== not);
+  return pool[Math.floor(Math.random() * pool.length)];
 }
 
 /* Une salle = celles et ceux qui écrivent la même chose. Sans salle : toute la promo. */

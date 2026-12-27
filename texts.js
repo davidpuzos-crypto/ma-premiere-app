@@ -277,11 +277,13 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
    * pas les mêmes champs dans le même ordre, et deux textes identiques doivent se reconnaître d'un appareil à l'autre.
    * by : { pg, w }, ce que des citations remises en forme ont changé à sa longueur ; le repère du jour (write.js) bouge d'autant,
    * dans le même geste : cela n'a pas été écrit.
+   * base : le repère du jour, quand ce texte n'a pas encore le sien (dayMark, dans write.js) ; à plusieurs, seulement si le texte du groupe n'a pas
+   * changé depuis qu'on l'a pris (have) : il ferait passer pour à soi ce que les autres ont écrit.
    * from, à plusieurs : les blocs du texte d'où l'écran est parti. Si la fiche n'est plus celle-là (le texte du groupe est arrivé entre-temps),
    * ce qu'on a tapé s'y fond, dans le même geste : on ne peut pas effacer ce que quelqu'un vient d'écrire. La réponse porte alors mixed (la fiche
    * n'est pas ce que l'écran montre) et clash (un même paragraphe a changé des deux côtés).
    */
-  async function save(ch, { doc, w, c, title, by, from = null }) {
+  async function save(ch, { doc, w, c, title, by, from = null, base = null, have }) {
     let mix = null;
     const out = await change(ch, old => {
       const rec = { ...(old || { rev: 0, vers: [] }), k: dk(ch), uid, ch, doc: cleanDoc(doc), w, c, at: now(), dirty: true };
@@ -291,7 +293,8 @@ export function createTexts({ fs, db, uid, dev, now = () => Date.now(), root = [
         const n = count(rec.doc);
         Object.assign(rec, { w: n.words, c: n.chars });
       }
-      if (by && (by.pg || by.w) && rec.base) rec.base = { ...rec.base, pg: rec.base.pg + by.pg, w: rec.base.w + by.w };
+      if (base && !(pens && (old || {}).have !== have)) rec.base = base;
+      else if (by && (by.pg || by.w) && rec.base) rec.base = { ...rec.base, pg: rec.base.pg + by.pg, w: rec.base.w + by.w };
       if (typeof title === 'string') rec.title = title.slice(0, 300);   // pour retrouver un texte dont le chapitre a quitté le plan
       fork(rec, old);
       delete rec.out;

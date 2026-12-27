@@ -417,7 +417,7 @@ export function createAgenda(ctx) {
         <div class="ag-links"><button type="submit" class="btn btn-dark btn-sm">Corriger</button>${link('form', 'Annuler')}</div>
         <p class="ag-other">${link('form', 'Ces pages sont d\'un autre jour', 'move')}</p></form></li>`;
   }
-  const typedPages = () => { const v = parseFloat($('agPages').value.replace(',', '.')); return v >= 0 ? Math.min(999, Math.round(v * 10) / 10) : null; };
+  const typedPages = () => { const x = ctx.readLength($('agPages').value); return x ? Math.min(999, x.pages) : null; };
   function sayFix() {
     const el = $('agFixSaid');
     if (!el || !$('agPart')) return;
@@ -780,9 +780,8 @@ export function createAgenda(ctx) {
       const v = typedPages();
       if (v === null) { toast('Indiquez un nombre de pages.', 'warn'); return; }
       const part = $('agPart') ? $('agPart').value : '';
-      form = '';
-      ctx.fixDay(day, v, part);
-      render('day');
+      const set = n => { form = ''; ctx.fixDay(day, n, part); render('day'); };
+      if (!ctx.askWords($('agPages').value, n => set(Math.min(999, n)), look(day).written)) set(v);        // « 400 » : des pages, ou des mots ?
       return;
     }
     if (f.dataset.ag === 'pages-move') {

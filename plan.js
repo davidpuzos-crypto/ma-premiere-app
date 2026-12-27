@@ -141,12 +141,19 @@ const source = (ch, named = false) => ({ ...(ch.docFile ? { docFile: ch.docFile 
 
 /**
  * Un chapitre va recevoir des sous-parties venues d'ailleurs (more). S'il n'était pas découpé, ce qu'il contient déjà, pages écrites
- * et pages prévues, devient sa première sous-partie, sous un nom que l'on peut changer.
+ * et pages prévues, devient sa première sous-partie, sous un nom que l'on peut changer. S'il n'était que prévu, sans rien d'écrit
+ * (keeps : l'éditeur garde-t-il un texte à lui ?), ses pages prévues vont à celles qui arrivent : le total ne bouge pas.
  */
-function open(ch, newId, more) {
+function open(ch, newId, more, keeps) {
   if (ch.subsections.length) { settle(ch, more); return done(); }
   ch.expanded = true;
-  if (tenth(ch.writtenPages) < 0.1 && !planned(ch.targetPages) && !CHARGE.some(([k]) => speaks(ch, k))) return done();
+  const n = planned(ch.targetPages);
+  if (tenth(ch.writtenPages) < 0.1 && !CHARGE.some(([k]) => speaks(ch, k)) && !(n && (ch.docKey || keeps(ch.id)))) {
+    const has = more.map(x => planned(x.targetPages));
+    if (n) distribute(n, has.some(v => v > 0) ? has : has.map(() => 1)).forEach((v, i) => { more[i].targetPages = has[i] + v; });
+    ch.targetPages = 0;
+    return done();
+  }
   const first = { id: newId(), title: cleanTitle(`${ch.title}, début`), targetPages: planned(ch.targetPages), writtenPages: tenth(ch.writtenPages) };
   Object.assign(first, source(ch, true));                              // c'est elle, maintenant, qui porte le texte du chapitre
   ch.subsections.push(first);
@@ -208,8 +215,8 @@ export function placeChapter(chapters, id, index) {
   return done();
 }
 
-/** Place une sous-partie dans un chapitre (le sien ou un autre), au rang voulu ; à la fin si l'on ne dit rien. */
-export function placeSub(chapters, id, chId, index = Infinity, newId = () => `${id}0`) {
+/** Place une sous-partie dans un chapitre (le sien ou un autre), au rang voulu ; à la fin si l'on ne dit rien. keeps : voir open. */
+export function placeSub(chapters, id, chId, index = Infinity, newId = () => `${id}0`, keeps = () => true) {
   const at = find(chapters, id);
   const to = find(chapters, chId);
   if (!at || !at.ss || !to || to.ss) return NO;
@@ -218,7 +225,7 @@ export function placeSub(chapters, id, chId, index = Infinity, newId = () => `${
   let born = done();
   if (to.ch !== from) {
     Object.assign(ss, charge(ss, from));
-    born = open(to.ch, newId, [ss]);
+    born = open(to.ch, newId, [ss], keeps);
     delete ss.autoT;
     close(from);
   }
@@ -255,7 +262,7 @@ export function toChapter(chapters, id) {
 }
 
 /** Un chapitre devient une sous-partie d'un autre (celui d'avant, sauf choix contraire). S'il était découpé, ses morceaux le suivent, à sa place. */
-export function toSub(chapters, id, into = '', newId = () => `${id}0`) {
+export function toSub(chapters, id, into = '', newId = () => `${id}0`, keeps = () => true) {
   const at = find(chapters, id);
   if (!at || at.ss) return NO;
   const to = into ? find(chapters, into) : chapters[at.i - 1] ? { ch: chapters[at.i - 1] } : null;
@@ -264,7 +271,7 @@ export function toSub(chapters, id, into = '', newId = () => `${id}0`) {
   const parts = ch.subsections.length ? ch.subsections.map(s => Object.assign(s, charge(s, ch)))
     : [{ id: ch.id, title: ch.title, targetPages: planned(ch.targetPages), writtenPages: tenth(ch.writtenPages), ...(ch.ex ? { ex: ch.ex } : {}), ...charge(ch), ...source(ch, true) }];
   for (const s of parts) delete s.autoT;
-  const born = open(to.ch, newId, parts);
+  const born = open(to.ch, newId, parts, keeps);
   to.ch.subsections.push(...parts);
   to.ch.expanded = true;
   // Le premier morceau emporte aussi ce que le chapitre disait avant son premier titre
@@ -376,6 +383,68 @@ export function graft(chapters, more) {
     }
   }
   return fresh.length ? { ...done(moves, pass), fresh } : { ...NO, fresh };
+}
+
+/**
+ * Un plan collé dans un écrit que l'on fait seul : graft, et deux choses de plus.
+ *   Tant que rien n'est écrit, le total choisi ne bouge pas : les parties se le partagent, sauf celles dont le collage donne les pages (typed : true).
+ *   Quand tous les titres d'ici s'y retrouvent, c'est son plan, collé de nouveau : il prend la place de l'autre, avec son ordre et les pages
+ *   qu'il donne. Ce qui était déjà là garde son identifiant, ses pages et son texte. Avant d'avoir rien écrit, un titre peut aussi avoir
+ *   changé d'étage, ou en contenir plusieurs, qu'un premier collage avait mis bout à bout.
+ *   ctx  { team(), keeps(id) } : dans un groupe, il s'ajoute et c'est tout ; keeps : cette partie a un texte dans l'éditeur
+ * Rend aussi whole : il a pris la place de l'autre.
+ */
+export function paste(chapters, more, ctx) {
+  const typed = more.flatMap(ch => [ch, ...ch.subsections].filter(x => x.typed).map(x => ({ x, ch, n: x === ch ? targetOf(ch) : x.targetPages })));
+  for (const l of typed) delete l.x.typed;
+  if (ctx.team()) return graft(chapters, more);
+  const at = (list, x) => list.findIndex(y => normalizeTitle(y.title) === normalizeTitle(x.title));
+  const state = () => JSON.stringify(rows(chapters));
+  const [was, before] = [totalOf(chapters), state()];
+  const bare = leavesIn(chapters).every(({ x, ch }) => !(x.writtenPages > 0 || x.docKey || ch.docKey || ctx.keeps(x.id)));
+  // Chaque titre doit se retrouver sur une ligne à lui, ou en tenir plusieurs à lui seul (tout le plan collé, la première fois, sur une seule ligne)
+  const text = ` ${normalizeFull(rows(more).map(r => r.title).join(' '))} `;
+  const lines = new Set(rows(more).map(r => normalizeTitle(r.title)));
+  const spans = x => rows(more).filter(r => ` ${normalizeFull(x.title)} `.includes(` ${normalizeFull(r.title)} `)).length > 1;
+  const there = (list, x) => (bare ? lines.has(normalizeTitle(x.title)) || (text.includes(` ${normalizeTitle(x.title)} `) && spans(x)) : at(list, x) >= 0);
+  const had = leavesIn(chapters).map(l => l.x.id);
+  const unset = chapters.every(ch => ch.autoT && !ch.subsections.length);                           // personne n'a choisi de longueur : rien à tenir
+  const kids = ch => (more[at(more, ch)] || ch).subsections;                                       // ce que le collage met dans ce chapitre
+  const whole = chapters.length > 0 && chapters.every(ch => there(more, ch) && ch.subsections.every(s => there(kids(ch), s)));
+  const { moves, pass, fresh } = graft(chapters, more);
+  if (whole) {
+    if (bare) {                                                        // ce qui n'est plus à cette place s'en va : il n'y avait que son titre
+      chapters.splice(0, chapters.length, ...chapters.filter(ch => at(more, ch) >= 0));
+      for (const ch of chapters) {
+        const n = targetOf(ch);
+        ch.subsections = ch.subsections.filter(s => at(kids(ch), s) >= 0);
+        if (!ch.subsections.length) ch.targetPages = n;
+        for (const x of [ch, ...ch.subsections]) x.title = (x === ch ? more[at(more, ch)] : kids(ch)[at(kids(ch), x)]).title;
+      }
+    }
+    chapters.sort((a, b) => at(more, a) - at(more, b));
+    for (const ch of chapters) {
+      ch.subsections.slice().sort((a, b) => at(kids(ch), a) - at(kids(ch), b))
+        .forEach((s, j) => { if (ch.subsections[j] !== s) moves.push(...placeSub(chapters, s.id, ch.id, j).moves); });
+    }
+  }
+  const held = [];
+  for (const { x, ch, n } of typed) {
+    const to = chapters[at(chapters, ch)];
+    const mine = to && x !== ch ? to.subsections[at(to.subsections, x)] : to;
+    const isNew = !!mine && fresh.includes(mine.id);
+    if (!isNew && !(mine && whole)) continue;
+    if (!isNew) setTarget(chapters, mine.id, n);
+    held.push(mine.id, ...(mine.subsections || []).map(s => s.id));
+  }
+  // Le même plan, recollé ou mieux rangé, garde son total. Mais des parties en plus s'y ajoutent : les pages choisies à la main ne bougent pas
+  // pour elles, et le message dit le nouveau total
+  const more2 = fresh.length > 0 && had.every(id => find(chapters, id));
+  if (bare && was > 0 && !unset && !more2) {
+    const [given, rest] = [true, false].map(v => leavesIn(chapters).filter(l => held.includes(l.x.id) === v));
+    if (rest.length) fitTotal(chapters, Math.max(was, given.reduce((n, l) => n + l.x.targetPages, rest.length)), held);
+  }
+  return state() === before ? { ...NO, fresh: [], whole: false } : { ...done(moves, pass), fresh, whole };
 }
 
 /* ------------------------------------------------------------

@@ -54,7 +54,7 @@ const FAMILIES = {
   'gill sans mt': ['arial', 0.9, 1.08, 1.15], 'franklin gothic book': ['arial', 0.95, 1.06, 1.14], 'lucida sans': ['verdana', 1, 1.1, 1.18],
   'lucida sans unicode': ['verdana', 1, 1.1, 1.53], 'optima': ['arial', 0.95, 1.06, 1.2], 'futura': ['arial', 0.98, 1.06, 1.3],
   'avenir': ['arial', 1.03, 1.06, 1.37], 'avenir next': ['arial', 1.03, 1.06, 1.37], 'marianne': ['arial', 1.04, 1.06, 1.3],
-  'luciole': ['verdana', 1, 1.08, 1.25], 'atkinson hyperlegible': ['arial', 1.04, 1.06, 1.32], 'opendyslexic': ['verdana', 1.1, 1.05, 1.6],
+  'luciole': ['verdana', 1, 1.08, 1.25], 'atkinson hyperlegible': ['arial', 1.04, 1.06, 1.32], 'opendyslexic': ['verdana', 1.43, 1.07, 1.82],
   'comic sans ms': ['verdana', 0.92, 1.06, 1.39], 'comic neue': ['arial', 0.96, 1.06, 1.15],
   'calibri': ['calibri', 1, 1.025, 1.22], 'carlito': ['calibri', 1, 1.025, 1.22], 'calibri light': ['calibri', 0.99, 1.03, 1.22],
   'candara': ['calibri', 1.04, 1.03, 1.22], 'corbel': ['calibri', 1.04, 1.03, 1.22],

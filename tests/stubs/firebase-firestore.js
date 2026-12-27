@@ -149,8 +149,10 @@ function allowed(op, env) {
       if (op.kind === 'get') return true;
       if (op.kind === 'list') return !!uid;
       if (op.kind === 'delete') return parts[1] === uid || admin();
-      if (parts[1] !== uid || (social && banned())) return false;
-      const keys = social ? V1_KEYS.concat(['kind', 'bio', 'cg']) : V1_KEYS;   // les règles d'origine refusent tout champ en plus
+      // La modération retire une photo : c'est tout ce qu'elle change à la fiche de quelqu'un d'autre
+      if (parts[1] !== uid) return !!c.faces && op.kind === 'update' && admin() && !('ph' in op.after) && Object.keys(op.before).every(k => k === 'ph' || JSON.stringify(op.before[k]) === JSON.stringify(op.after[k])) && Object.keys(op.after).every(k => k in op.before);
+      if (social && banned()) return false;
+      const keys = social ? V1_KEYS.concat(['kind', 'bio', 'cg'], c.faces ? ['ph'] : []) : V1_KEYS;   // les règles d'origine refusent tout champ en plus
       return Object.keys(op.after).every(k => keys.includes(k)) && (!('cg' in op.after) || op.after.cg === 1);
     }
     if (parts[2] === 'cheers') {
@@ -180,6 +182,14 @@ function allowed(op, env) {
     return social && admin() && op.kind !== 'update' && (op.kind !== 'list' || op.limit <= 100);
   }
   if (!social) return false;
+  if (parts[0] === 'portraits') {
+    if (!c.faces || op.kind === 'list') return false;                       // des règles d'avant la photo : tout est refusé
+    if (op.kind === 'get') return !!uid;
+    if (op.kind === 'delete') return parts[1] === uid || admin();
+    const d = op.after;
+    return parts[1] === uid && member() && Object.keys(d).every(k => ['v', 'b', 'at'].includes(k)) && Number.isInteger(d.v) && d.v > 0
+      && typeof d.b === 'string' && d.b.length <= 40000 && d.b.startsWith('/9j/') && ms(d.at) === env.now;
+  }
   if (parts[0] === 'posts' && parts.length === 2) {
     if (op.kind === 'get') return !!uid;
     if (op.kind === 'list') return !!uid && op.limit <= 100;

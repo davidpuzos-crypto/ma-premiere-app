@@ -256,6 +256,22 @@ const PAGE = { pages: 1, mots: 435, signes: 2700 };
 export const UNITS = Object.keys(PAGE);
 /** Combien de cette unité tient sur une page. words : les mots d'une page du document suivi, quand on les connaît. */
 export const perPage = (unit, words = 0) => (words && unit !== 'pages' ? Math.round((words * PAGE[unit]) / PAGE.mots) : PAGE[unit]);
+/**
+ * Une longueur telle qu'on la tape : « 12 », « 12,5 », « 1 page et demie », « 400 mots », « 2 000 signes ». Rend le nombre lu, l'unité écrite ('' : un
+ * nombre seul, donc des pages) et ce que cela fait en pages, au dixième ; null s'il n'y a pas de nombre. words : comme pour perPage.
+ */
+export function lengthTyped(raw, words = 0) {
+  const s = String(raw).toLowerCase().replace(/\s+/g, ' ').trim().replace('1/2', '½');
+  const m = /(?:\d{1,3}(?: \d{3})+(?!\d)|\d+)(?:[.,]\d+)?|[.,]\d+/.exec(s);
+  const after = m ? s.slice(m.index + m[0].length) : s;
+  const unit = m ? { mot: 'mots', sig: 'signes', car: 'signes', p: 'pages' }[(/^ ?(mot|sig|car|p)/.exec(after) || [])[1]] || '' : '';
+  const text = unit === 'mots' || unit === 'signes';
+  let n = m ? Number((text ? m[0].replace(/[.,](?=\d{3}$)/, '') : m[0]).replace(/ /g, '').replace(',', '.')) : /^une page/.test(s) ? 1 : 0;
+  if (/demi|½/.test(after)) n += 0.5;
+  if ((!m && !n) || /^[-−–]/.test(s)) return null;
+  const pages = Math.round((n / perPage(text ? unit : 'pages', words)) * 10) / 10;
+  return { n, unit, pages: text && n ? Math.max(0.1, pages) : pages };
+}
 
 /* Combien de pages en tout, quand personne ne l'a dit : la longueur courante du type d'écrit. */
 const USUAL_PAGES = { these: 300, memoire: 100, rapport: 30, livre: 240, autre: 40 };

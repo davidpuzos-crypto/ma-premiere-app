@@ -498,6 +498,23 @@ export function wrotePart(state, k, id, d) {
 }
 
 /**
+ * Les mêmes pages comptées deux fois dans une partie (notées à la main, puis recopiées dans son texte) : les jours en rendent autant, du
+ * plus récent au plus ancien, chacun dans la limite de ce qu'il a pour elle. Le premier jour où elles ont été écrites garde les siennes.
+ */
+export function giveBack(state, id, pages, from) {
+  let left = hundredth(pages);
+  for (const k of Object.keys(state.activity).filter(k => k <= from).sort().reverse()) {
+    if (left <= 0.004) break;
+    const has = ((partsOn(state, k).find(x => x.s === id) || {}).p || 0) + (((state.wrote[k] || {})[id]) || 0);
+    const take = hundredth(Math.min(left, has, Math.max(0, writtenOn(state, k))));
+    if (!(take > 0)) continue;
+    state.activity[k] = hundredth((Number(state.activity[k]) || 0) - take);
+    wrotePart(state, k, id, Math.min(0, -take - notePart(state, k, id, -take)));
+    left = hundredth(left - take);
+  }
+}
+
+/**
  * Où sont allées les pages d'un jour : [{ s, n, p }], la partie la plus servie d'abord, au dixième. s : une partie notée à la main ou
  * écrite dans l'éditeur ; n : le nom de celle qu'un document a fait grandir (l'historique des synchros le dit) ; ni l'un ni l'autre :
  * on ne sait pas. Leur somme est le total du jour, tel qu'il s'affiche. Quand les comptes ne tombent pas juste (un jour corrigé
@@ -1389,7 +1406,8 @@ export function distribute(total, weights) {
 
 /**
  * La même répartition, quand ces parties avaient déjà un nombre (before) : chacune garde le sien s'il est encore à moins d'une
- * page de sa longueur. La page de différence va d'abord à une partie dont le texte a changé (still : celles où il n'a pas bougé).
+ * page de sa longueur. La page de différence va d'abord à une partie dont le texte a changé (still : celles où il n'a pas bougé),
+ * sauf si elle s'en trouvait fausse d'une demi-page quand une autre, restée sur un vieux nombre, y gagnerait d'être juste.
  * À partir de trois pages, une page et demie passe encore : mieux vaut cela qu'un chapitre qui bouge sans qu'on y ait touché.
  */
 export function settle(total, parts, before = [], still = []) {
@@ -1405,7 +1423,9 @@ export function settle(total, parts, before = [], still = []) {
     return far < 0 || (p - out[i]) * step > (parts[far] - out[far]) * step ? i : far;
   }, -1);
   for (let rest = Math.abs(gap); rest > 0; rest--) {
-    const i = still.length && pick(true) >= 0 ? pick(true) : pick(false);
+    const far = pick(false);
+    let i = still.length ? pick(true) : -1;
+    if (i < 0 || (far >= 0 && (parts[far] - out[far]) * step > 0.5 && Math.abs(out[i] + step - parts[i]) > 0.5)) i = far;
     if (i < 0) break;
     out[i] += step;
   }
@@ -1415,7 +1435,8 @@ export function settle(total, parts, before = [], still = []) {
 /* ------------------------------------------------------------
    PLAN SAISI OU COLLÉ — une ligne par partie
    Sous-partie : ligne décalée, précédée d'une puce ou d'un tiret,
-   ou numérotée à deux niveaux (« 1.2 … »).
+   numérotée à deux niveaux (« 1.2 … »), ou dont la numérotation
+   repart sous chaque titre (« I, 1, 2, II, 1 »).
    Objectif facultatif en fin de ligne : « (30) », « 30 p », « 30 pages ».
    Les pointillés et numéros de page d'une table des matières
    collée telle quelle sont ignorés. Un nombre après une tabulation
@@ -1423,6 +1444,45 @@ export function settle(total, parts, before = [], still = []) {
    objectif sinon (deux colonnes d'un tableur).
    Retourne [{ title, target, subs: [{ title, target }] }]
 ------------------------------------------------------------ */
+const ROMANS = 'I II III IV V VI VII VIII IX X XI XII XIII XIV XV XVI XVII XVIII XIX XX'.split(' ');
+/** Quatre façons de numéroter un plan, et le rang qu'un signe y a (0 : aucun). */
+const ORDERS = {
+  I: s => ROMANS.indexOf(s) + 1,
+  A: s => (/^[A-Z]$/.test(s) ? s.charCodeAt(0) - 64 : 0),
+  1: s => (/^\d/.test(s) ? Number(s) : 0),
+  a: s => (/^[a-z]$/.test(s) ? s.charCodeAt(0) - 96 : 0),
+};
+/**
+ * L'étage de lignes toutes au même bord, d'après leur numérotation. Celle qui se suit d'un bout à l'autre (I, II, III ; sinon A, B, C)
+ * est celle des chapitres : 0. Celle qui repart à son début sous un titre est celle de ses parties : 1, puis 2 pour les leurs…
+ * null : la numérotation ne dit rien de tel.
+ */
+function floorsOf(titles) {
+  const signs = titles.map(t => (/^([IVX]+|[A-Z]|\d{1,2}|[a-z](?=[.)]))\s*[.)/°:–—-]*\s+\S/.exec(t) || [])[1] || '');
+  const top = ['I', 'A'].find(k => { const l = signs.map(ORDERS[k]).filter(Boolean); return l.length > 1 && l.every((n, i) => n === i + 1); });
+  if (!top) return null;
+  // « A. Questionnaire, B. Grille », seulement après le dernier chiffre romain : des annexes, pas ses parties
+  const annex = !signs.some((s, i) => ORDERS.A(s) > 0 && !ORDERS.I(s) && signs.slice(i).some(ORDERS.I));
+  const isTop = s => !s || ORDERS[top](s) > 0 || (annex && ORDERS.A(s) > 0);
+  const out = [];
+  let open = null;                                                      // les numérotations en cours sous ce titre : [façon, rang]
+  for (const s of signs) {
+    if (isTop(s)) open = [];
+    else if (!open) return null;
+    else {
+      let i = open.length - 1;
+      while (i >= 0 && ORDERS[open[i][0]](s) !== open[i][1] + 1) i--;
+      if (i >= 0) open = [...open.slice(0, i), [open[i][0], open[i][1] + 1]];       // la suite de l'une d'elles
+      else {
+        const k = Object.keys(ORDERS).find(x => ORDERS[x](s) === 1 && !open.some(o => o[0] === x));
+        if (!k) return null;
+        open = [...open, [k, 1]];                                                   // ou le début d'une autre
+      }
+    }
+    out.push(open.length);
+  }
+  return out;
+}
 export function parsePlanText(text) {
   const lines = [];
   const rows = String(text || '').split(/\r?\n/).map(raw => {
@@ -1452,11 +1512,17 @@ export function parsePlanText(text) {
   if (!lines.length) return [];
   const base = Math.min(...lines.map(l => l.indent));
   const mixedBullets = lines.some(l => l.bullet) && lines.some(l => !l.bullet);
+  const even = lines.filter(l => l.indent === base && !l.bullet && l.depth < 2);
+  const floors = floorsOf(even.map(l => l.title)) || [];
+  even.forEach((l, i) => { l.floor = floors[i] || 0; });
   const out = [];
   let cur = null;
+  let floor = 0;
   for (const l of lines) {
-    if (l.depth >= 3) continue; // « 1.1.1 » : trop fin pour le suivi
-    const sub = !!cur && (l.depth === 2 || l.indent > base || (mixedBullets && l.bullet));
+    const under = l.floor === undefined;            // en retrait, à puce ou « 1.1 » : sous la ligne d'avant
+    if (!under) floor = l.floor;
+    if (l.depth >= 3 || floor > (under ? 0 : 1)) continue; // « 1.1.1 » : trop fin pour le suivi
+    const sub = !!cur && (floor === 1 || l.depth === 2 || l.indent > base || (mixedBullets && l.bullet));
     if (sub) cur.subs.push({ title: l.title, target: l.target });
     else { cur = { title: l.title, target: l.target, subs: [] }; out.push(cur); }
   }
