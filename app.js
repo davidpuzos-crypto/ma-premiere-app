@@ -2257,6 +2257,16 @@ function perDayWords(fc) {
   return dayPace(fc.perWritingDay || 0, fc.perWeek, state.writingDays.length, fmt1).join(' ');
 }
 
+/**
+ * Moins de sept jours pour finir : un nombre par semaine demanderait plus de pages qu'il n'en reste. On dit alors ce qui reste, et pour quand :
+ * { n, by }, comme dans un groupe (groupes.js, paceLine). null le reste du temps.
+ */
+function lastDays(fc) {
+  const today = todayKey();
+  if (!(fc.need > 0) || diffDays(today, fc.writingEnd) >= 7) return null;
+  return { n: Math.max(0.1, tenth(fc.remaining)), by: fc.writingEnd === today ? 'aujourd\'hui' : `pour le ${sayDate(fc.writingEnd, today)}` };
+}
+
 /** Ce que la date demande aujourd'hui, ou avec d'autres pauses : { perDay, perWeek, days }. */
 function paceAsked(pauses = state.pauses) {
   const fc = foresee(totals(), todayKey(), { ...state, pauses });
@@ -2351,11 +2361,12 @@ function renderVelocity(fc) {
   const today = todayKey();
   const p = fc.pace;
   const v = fc.velocity;
-  const need = fc.need || 0;
+  const last = lastDays(fc);
+  const need = last ? 0 : fc.need || 0;
   const done = fc.status === 'done';
   // Rien à montrer : pas de rythme, pas de rythme à tenir (le bloc du dépôt invite déjà à fixer une date)
   const line = state.group ? Groupe.paceLine(state, fc, today) : null;
-  const empty = done || fc.total === 0 || (line ? !line.fact : !(v > 0) && !(need > 0));
+  const empty = done || fc.total === 0 || (line ? !line.fact : !(v > 0) && !(fc.need > 0));
   box.classList.toggle('hidden', empty);
   if (empty) { setText('paceNow', '—'); setText('paceNeed', '—'); togglePaceHow(false); return; }
 
@@ -2375,9 +2386,9 @@ function renderVelocity(fc) {
     if (dir) tr.setAttribute('aria-label', dir === 'flat' ? 'stable depuis quatre semaines' : `${t > 0 ? 'en hausse' : 'en baisse'} de ${fmt1(Math.abs(t))} page par semaine en quatre semaines`);
     else tr.removeAttribute('aria-label');
   }
-  setText('paceNeed', need > 0 ? `${fmtPace(need)}\u00A0p./sem.` : '—');
+  setText('paceNeed', last ? `${fmt1(last.n)}\u00A0p. ${last.by}` : need > 0 ? `${fmtPace(need)}\u00A0p./sem.` : '—');
   const needEl = document.getElementById('paceNeed');
-  if (needEl) needEl.parentElement.classList.toggle('hidden', !(need > 0));
+  if (needEl) needEl.parentElement.classList.toggle('hidden', !last && !(need > 0));
   // Le record : la meilleure semaine, une fois qu'il y en a quelques-unes à comparer
   const best = p.tracked >= 21 ? bestWeek(state) : null;
   const bestEl = document.getElementById('paceBest');
@@ -2412,7 +2423,7 @@ function renderVelocity(fc) {
         ? `Vos <b>${fmt1(day)}\u00A0pages</b> d'aujourd'hui ont avancé la fin <b>${byWords(fc.gainToday)}</b>.`
         : `Votre <b>${day < 0.95 ? 'bout de page' : 'page'}</b> d'aujourd'hui a avancé la fin <b>${byWords(fc.gainToday)}</b>.`);
     }
-    if (fc.status === 'behind' && fc.missing > 0) {
+    if (fc.status === 'behind' && fc.missing > 0 && !last) {
       const m = Math.max(0.1, Math.round(fc.missing * 10) / 10);
       bits.push(`Il manque <b>${fmt1(m)}\u00A0${pageWord(m)} par semaine</b> pour ${fc.late ? 'arriver à l\'heure' : 'avoir le temps de relire'}.`);
     } else if (fc.status === 'nopace') {
@@ -2441,8 +2452,10 @@ function renderPaceFact(fc) {
     const aim = fc.status === 'behind' && !fc.late ? 'avoir le temps de relire' : 'être à l\'heure';
     const same = fmtPace(v) === fmtPace(need);          // au dixième près : deux fois le même nombre ne dirait rien
     const month = lately(fc);
+    const last = lastDays(fc);
     fact = `${fmtPace(v)}\u00A0${pageWord(v)} par semaine`;
     if (paused) sub = paused;
+    else if (last) sub = `il en reste ${fmt1(last.n)}, à finir ${last.by}`;
     else if (fc.status === 'behind') sub = month ? `${fmtPace(month)} ces quatre dernières semaines : c'est ce qu'il faut` : same ? `à très peu près ce qu'il faut pour ${aim}` : `il en faut ${fmtPace(need)} pour ${aim}`;
     // Quand la fin est tout près, un jour pris sur la relecture suffit à être à l'heure en écrivant un peu moins que ce nombre
     else if (fc.status === 'ontrack' && need > 0) sub = same || need > v ? `juste ce qu'il faut pour ${aim}` : `${fmtPace(need)} ${need >= 2 ? 'suffisent' : 'suffit'} pour ${aim}`;
@@ -2496,7 +2509,7 @@ function paceHowHTML(fc) {
     out.push(`C'est un pronostic, pas une promesse : comptez un tiers de marge, en plus ou en moins. Ici, ${span}.`);
   }
   if (fc.writingEnd && fc.status !== 'done') {
-    out.push(`<b>À tenir</b> : le rythme pour écrire la dernière page le ${fmtDateShort(fc.writingEnd)}${fc.proof > 0 ? ` et garder ${spanWords(fc.proof)} pour relire avant ${W().dl.the}. Ce temps se règle avec « Modifier », à côté de la date` : ''}.`);
+    out.push(`<b>À tenir</b> : ${lastDays(fc) ? 'ce qui reste à écrire, pour finir' : 'le rythme pour écrire la dernière page'} le ${fmtDateShort(fc.writingEnd)}${fc.proof > 0 ? ` et garder ${spanWords(fc.proof)} pour relire avant ${W().dl.the}. Ce temps se règle avec « Modifier », à côté de la date` : ''}.`);
   }
   return out.map(t => `<p>${typo(t)}</p>`).join('');
 }
@@ -10559,10 +10572,13 @@ const SPELLED = ['', 'une', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'h
 /**
  * « Il en faut 3,7 par semaine : 3,8 ces quatre dernières semaines, 2,3 sur douze. » Les nombres du tableau de bord, côte à côte.
  * Tant que le Journal n'a pas de rythme à annoncer là-bas, il n'en annonce pas ici ; quand tout est écrit, plus besoin d'en dire un.
+ * Les derniers jours : « Il reste 6,5 pages, à finir pour le 6 janvier. »
  */
 function paceWords(fc) {
   if (state.group || fc.status === 'done' || !fc.total) return '';      // le bilan d'un groupe dit ce qui est écrit et par qui, pas à quelle vitesse
   const p = fc.pace;
+  const last = lastDays(fc);
+  if (last) return `Il reste ${fmt1(last.n)}\u00A0${pageWord(last.n)}, à finir ${last.by}.`;
   const rate = v => (v > 0 && v < 0.05 ? 'moins de 0,1' : fmt1(v));
   const weeks = Math.round(p.weeks);
   const said = [];

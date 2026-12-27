@@ -2563,6 +2563,17 @@ async function begin(page, type, way) {
     assert.deepEqual(big.page._errors, []);
     await big.ctx.close();
 
+    // Trois jours avant le rendu, « par semaine » demanderait plus de pages qu'il n'en reste (15,2 pour 6,5) : on dit ce qui reste, et pour quand
+    const soon = await open('u_bilan6', { version: 2, workType: 'rapport', documentTitle: 'Rapport de stage', trackedSince: back(16), deadline: '2027-01-03', marginDays: 1, marginSet: true, writingDays: [0, 1, 2, 3, 4, 5, 6], journal: {},
+      activity: { [back(15)]: 2, [back(10)]: 4, [back(5)]: 4.5, [back(1)]: 3 }, chapters: [{ id: 'r1', title: 'Mes missions', expanded: true, targetPages: 20, writtenPages: 13.5, subsections: [] }] });
+    await soon.page.tap('#paceHowBtn');
+    assert.deepEqual([await said(soon.page, 'paceFactSub'), await said(soon.page, 'paceNeed')], ['il en reste 6,5, à finir pour le 2 janvier 2027', '6,5 p. pour le 2 janvier 2027']);
+    assert.doesNotMatch(await said(soon.page, 'paceLever'), /manque/);
+    await soon.page.evaluate(() => window.openReport());
+    assert.deepEqual(await soon.page.$$eval('#bilanBody .rp-line', els => els.map(e => e.textContent.replace(/[\u00A0\u202F]/g, ' '))), ['Il reste 6,5 pages, à finir pour le 2 janvier 2027.']);
+    assert.deepEqual(soon.page._errors, []);
+    await soon.ctx.close();
+
     // En pause, la feuille le dit, sans dire pourquoi ; tout écrit, elle ne parle plus de rythme
     const calm = await open('u_bilan4', { ...plan, pauses: [{ id: 'p1', from: '2026-12-24', to: '2027-01-04', kind: 'conge', note: 'chez ma sœur' }] });
     await calm.page.evaluate(() => window.openReport());
