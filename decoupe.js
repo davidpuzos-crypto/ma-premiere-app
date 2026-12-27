@@ -18,7 +18,7 @@
 
    Ce qui n'est pas lu, parce que ce n'est pas de la personne ou que ce ne sont pas des phrases : titres, citations longues,
    citations entre guillemets de plus de huit mots, parenthèses et crochets (les références y sont), appels de note,
-   puces courtes, légendes, bibliographie, passages dans une autre langue. Ni les résumés (brief) : le modèle s'y trompe six fois plus.
+   puces courtes, légendes, bibliographie, passages dans une autre langue. Ni les résumés (brief) : le modèle s'y trompe quatre à six fois plus.
 ============================================================ */
 export const VERSION = 1;
 export const SHORTEST = 150;       // mots : en dessous, on ne juge pas
