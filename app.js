@@ -2665,7 +2665,7 @@ function renderNext(today = todayKey()) {
   const next = document.getElementById('tdNext');
   if (!next) return;
   const team = state.group ? teamNext(today) : null;
-  const show = state.group ? !!team : state.chapters.length > 0;
+  const show = state.group ? !!team : state.chapters.length > 0 && !defis.running();      // en cours : la barre du bas le dit déjà
   next.classList.toggle('hidden', !show);
   if (!show) return;
   let line = team || defis.line();
@@ -2714,7 +2714,11 @@ function renderPromoLine() {
   const el = document.getElementById('tdPromoTxt');
   if (el._html !== html) { el._html = html; el.innerHTML = html; }
   el.classList.toggle('whole', !!line.act);
-  document.getElementById('tdPromoIc').setAttribute('href', `#i-${line.icon}`);
+  const face = document.getElementById('tdPromoFace'), ic = document.getElementById('tdPromoIc');
+  if (face._html !== (line.face || '')) face.innerHTML = face._html = line.face || '';
+  face.classList.toggle('hidden', !line.face);
+  ic.parentNode.classList.toggle('hidden', !!line.face);
+  ic.setAttribute('href', `#i-${line.icon}`);
   document.getElementById('tdPromoAct').classList.toggle('hidden', !line.act);
   if (line.act) setText('tdPromoAct', typo(line.act.label));
 }
@@ -3391,6 +3395,7 @@ function toast(msg, type, opts = {}) {
  * Jamais deux à la fois, jamais par-dessus une fenêtre ni pendant que l'on écrit en plein écran sur un téléphone.
  * Elle peut donc attendre longtemps : opts.until dit jusqu'à quand elle est vraie (un salon qui s'ouvre), après quoi elle
  * ne se dit plus ; et msg peut être une fonction, qui la formule au moment où elle s'affiche (« dans 4 min »).
+ * Quand elle vient de quelqu'un, opts.card (ou une fonction) : { face, name, text } ; voir newsCard. msg ne sert alors à rien.
  */
 const _news = [];
 let _newsT = null;
@@ -3404,14 +3409,38 @@ function tellNext() {
   clearTimeout(_newsT);
   for (let i = _news.length - 1; i >= 0; i--) if (_news[i].opts.until <= Date.now()) _news.splice(i, 1);
   if (!_news.length) return;
-  const busy = document.querySelector('#toastBox .toast, .modal-overlay:not(.hidden)') || document.documentElement.classList.contains('wr-full');
-  if (!busy) { const n = _news.shift(); toast(typeof n.msg === 'function' ? n.msg() : n.msg, n.type, { ...n.opts, news: true })._news = { n, at: performance.now() }; }
+  const busy = document.querySelector('#toastBox .toast, #newsBox .knock, .modal-overlay:not(.hidden)') || document.documentElement.classList.contains('wr-full');
+  if (!busy) {
+    const n = _news.shift();
+    const now = x => (typeof x === 'function' ? x() : x);
+    if (n.opts.card) newsCard(now(n.opts.card), n.opts);
+    else toast(now(n.msg), n.type, { ...n.opts, news: true })._news = { n, at: performance.now() };
+  }
   if (_news.length) _newsT = setTimeout(tellNext, 900);
+}
+/**
+ * Quelqu'un ouvre un salon, un rendez-vous approche, un encouragement arrive : une carte claire, en haut de l'écran, avec un
+ * visage. Rien à voir avec les messages sombres du bas, qui répondent à un geste : elle ne couvre aucun bouton, se ferme d'une
+ * croix (opts.close : ce que cela veut dire de plus) et s'en va d'elle-même.
+ */
+function newsCard({ face, name, text }, opts) {
+  const el = document.createElement('div');
+  el.className = 'knock';
+  el.setAttribute('role', 'status');
+  if (opts.key) el.dataset.key = opts.key;
+  const [label, title] = opts.close ? ['Fermer pour aujourd\'hui', ' title="Fermer pour aujourd\'hui"'] : ['Fermer', ''];
+  el.innerHTML = `${face}<p class="knock-t"><b>${esc(typo(name))}</b> <span>${esc(typo(text))}</span></p>${opts.action ? `<button type="button" class="btn btn-primary btn-sm">${esc(typo(opts.action.label))}</button>` : ''}
+    <button type="button" class="tp-x" aria-label="${label}"${title}>${icon('x', 'ic-sm')}</button>`;
+  const [x, go] = [...el.querySelectorAll('button')].reverse();
+  x.onclick = () => { el.remove(); if (opts.close) opts.close(); };
+  if (go) go.onclick = () => { el.remove(); opts.action.fn(); };
+  document.getElementById('newsBox').replaceChildren(el);
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 300); }, opts.duration || 8000);
 }
 /** Une nouvelle qui n'est plus vraie (le document a été relu, la lecture annulée) ne se dit plus. */
 function unsay(...keys) {
   for (let i = _news.length - 1; i >= 0; i--) if (keys.includes(_news[i].opts.key)) _news.splice(i, 1);
-  for (const el of document.querySelectorAll('#toastBox .toast[data-news]')) if (keys.includes(el.dataset.key)) el.remove();
+  for (const el of document.querySelectorAll('#toastBox .toast[data-news], #newsBox .knock')) if (keys.includes(el.dataset.key)) el.remove();
 }
 /** Le bravo que le geste en cours vient de provoquer : son propre message le dit, une seule bulle suffit. '' s'il n'y en a pas, ou s'il a un bouton. */
 function takeCheer() {
@@ -5407,7 +5436,6 @@ const defis = createDefis({
   open: () => openAgenda(),
   showing: () => _view === 'agenda',
   writing: () => _view === 'write' && document.body.classList.contains('wr-open'),
-  home: () => _view === 'these' && state.chapters.length > 0 && !state.group,
   doc: () => trackedDoc(),
   pages: day => writtenOn(mine(), day),
   // Les pages d'une séance ; null quand sa journée en a reçu depuis qu'elle a fini (had : ce qu'elle comptait alors)
@@ -5423,7 +5451,7 @@ const defis = createDefis({
   lost() { const today = todayKey(); const x = rescue(mine(), today); return x && { ...x, name: dayBack(x.day, today) }; },
   share: { can: () => promo.hasFeed() && promo.canShare(), go: text => { setView('promo'); promo.draft(text, 'seance'); } },
   // Écrire à plusieurs : le chrono suit celui du salon (ensemble.js)
-  room: { open: () => promo.salon.back(), leave: () => promo.salon.leave(), showing: () => promo.salon.showing(), ended: fin => promo.salon.ended(fin), over: () => promo.salon.over(), beside: () => promo.salon.beside() },
+  room: { open: () => promo.salon.back(), leave: () => promo.salon.leave(), showing: () => promo.salon.showing(), ended: fin => promo.salon.ended(fin), over: () => promo.salon.over(), beside: () => promo.salon.beside(), crew: () => promo.salon.crew() },
   pace: () => paceAsked(),
   shift: shiftWords,
   exportDays: () => agenda.openExport(),
@@ -10421,7 +10449,7 @@ const promo = createPromo({
   visible: () => _view === 'promo',
   setView: v => { if (_view !== v) setView(v); },
   heatmap: (heat, weeks) => heatmapHTML(heat, weeks),
-  ui: { esc, fmt1, relDay, setText, setHTML, toast, announce, openModal, closeModal, icon, download: downloadBlob },
+  ui: { esc, fmt1, relDay, setText, setHTML, toast, announce, unsay, openModal, closeModal, icon, download: downloadBlob },
   chrono: {
     room: () => (state.chrono && state.chrono.room) || null,
     busy: () => !!(state.chrono && state.chrono.at) || (_view === 'write' && document.body.classList.contains('wr-open')),

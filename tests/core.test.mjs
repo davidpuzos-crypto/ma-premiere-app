@@ -4000,7 +4000,7 @@ console.log('chrono.js : défi quotidien OK');
 
   // L'objectif, et ce que l'on en dit à la fin ; le total ne se dit que si deux personnes ont donné leurs nombres
   assert.deepEqual([...S.GOALS, 'Finir l\'introduction', 'Quoi ?'].map(S.sayGoal),
-    ['Vous vouliez écrire une page.', 'Vous vouliez écrire un paragraphe.', 'Vous vouliez relire.', 'Votre objectif : Finir l\'introduction.', 'Votre objectif : Quoi ?']);
+    ['Vous vouliez écrire une page.', 'Vous vouliez écrire un paragraphe.', 'Vous vouliez relire.', '« Finir l\'introduction » : où en êtes-vous ?', '« Quoi ? » : où en êtes-vous ?']);
   const say = t => t.replace(/\u00A0/g, ' ');
   assert.deepEqual([[{ mn: 55, p: 1.5 }, { mn: 25, p: 2.5 }, { mn: 55 }], [{ mn: 55, p: 0.4 }, { mn: 5, p: 0.6 }], [{ mn: 55, p: 3 }], [{ mn: 55, p: 3 }, { p: 2 }], [{ mn: 55 }, { mn: 55 }], []].map(l => say(S.sayTally(l))),
     ['À trois, 4 pages notées.', 'À deux, 1 page notée.', '', '', '', '']);

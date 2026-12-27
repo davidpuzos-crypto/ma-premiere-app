@@ -356,6 +356,7 @@
 
     <!-- Mon compte et mes données : repliés derrière l'adresse -->
     <div class="side-foot">
+      <button type="button" class="now-bar hidden" onclick="openChrono()"></button>
       <details class="side-account" id="sideAccount">
         <summary><span class="avatar" id="userAvatar" aria-hidden="true"></span><span class="menu-user" id="userEmailMobile"></span><svg class="ic" aria-hidden="true"><use href="#i-chevron-right"/></svg></summary>
         <div class="account">
@@ -519,7 +520,7 @@
               <button type="button" class="today-next hidden" id="tdNext" onclick="openNext()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdNextIc" href="#i-target"/></svg><span id="tdNextTxt"></span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
               <button type="button" class="today-next hidden" id="tdSoon" onclick="openNextDate()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-bookmark"/></svg><span id="tdSoonTxt">Prochain rendez-vous</span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
               <div class="today-next hidden" id="tdPromo">
-                <button type="button" class="tp-go" onclick="openPromoLine()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdPromoIc" href="#i-bubble"/></svg><span id="tdPromoTxt">La promo</span></button>
+                <button type="button" class="tp-go" onclick="openPromoLine()"><span class="hidden" id="tdPromoFace"></span><svg class="ic ic-sm" aria-hidden="true"><use id="tdPromoIc" href="#i-bubble"/></svg><span id="tdPromoTxt">La promo</span></button>
                 <button type="button" class="btn btn-sm btn-neutral hidden" id="tdPromoAct" onclick="openPromoLine('act')">Voir</button>
                 <button type="button" class="tp-x" onclick="openPromoLine('close')" aria-label="Fermer pour aujourd'hui" title="Fermer pour aujourd'hui"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
               </div>
@@ -646,6 +647,8 @@
 
   <!-- Navigation du bas (téléphone) -->
   <nav class="tabbar" aria-label="Navigation">
+    <!-- Le salon ou le chrono en cours (defis.js) : posé sur cette barre au téléphone, au pied de la barre latérale sur ordinateur -->
+    <button type="button" class="now-bar hidden" onclick="openChrono()"></button>
     <button type="button" class="tab active" data-view="these" onclick="setView('these')"><svg class="ic" aria-hidden="true"><use href="#i-home"/></svg><span data-w="my">Accueil</span></button>
     <button type="button" class="tab" data-view="write" onclick="setView('write')"><svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg><span>Écrire</span></button>
     <button type="button" class="tab" data-view="agenda" onclick="setView('agenda')"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg><span>Agenda</span></button>
@@ -653,8 +656,6 @@
     <button type="button" class="tab hamburger-btn" onclick="toggleMobileMenu()" aria-expanded="false" aria-controls="mobileMenu"><svg class="ic" aria-hidden="true"><use href="#i-menu"/></svg><span>Menu</span></button>
   </nav>
 
-  <!-- Le chrono du défi, quand il tourne et qu'on est ailleurs -->
-  <button type="button" class="chrono-pill hidden" id="chronoPill" onclick="openChrono()"></button>
   <!-- Ma caméra, quand elle est allumée et que la fenêtre du salon est fermée (cameras.js) -->
   <section class="cam-dock hidden" id="camDock" aria-label="Ma caméra">
     <div class="cam-bar">
@@ -1590,6 +1591,7 @@
 
 <!-- Messages -->
 <div id="toastBox" aria-live="polite"></div>
+<div id="newsBox" aria-live="polite"></div>
 
 <!-- ============================================================
      IMAGES À PARTAGER — hors écran, capturées à la demande
