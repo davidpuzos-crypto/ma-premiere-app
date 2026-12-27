@@ -7884,6 +7884,84 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await b.ctx.close();
   });
 
+  await test('Éditeur : une scène passée d\'un chapitre à l\'autre ne se recompte pas quand on les rouvre trois jours après', async () => {
+    const uid = 'u_edscene';
+    const plan = ED_PLAN();
+    plan.writer = { store: 'account', dev: '', on: true, asked: true, typo: true, layout: {}, own: {} };
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'scene@example.com' }, store: { [`users/${uid}/thesis/main`]: plan } });
+    const [EVE, LATER] = [addDays(TODAY, -1), addDays(TODAY, 3)];
+    await page.clock.install({ time: new Date(`${EVE}T10:00:00`) });
+    /** On revient ce jour-là, sur « Mes textes ». */
+    const come = async day => {
+      if (day !== EVE) await page.clock.setSystemTime(new Date(`${day}T10:00:00`));
+      await page.goto(BASE);
+      await page.waitForSelector('#tdPrimary');
+      await goWrite(page);
+      if (await page.isVisible('#wr')) await edList(page);
+    };
+    const saved = async () => { await edList(page); await flush(page); return docOf(page, uid); };
+    /** Des phrases toutes différentes : des phrases répétées se confondent quand on compare deux états d'un texte. */
+    const lines = (n, what) => Array.from({ length: n }, (_, i) => `La remarque ${i + 1} sur ${what} tient en une phrase assez longue pour remplir sa ligne. `).join('');
+    const day = d => ({ net: d.activity, écrit: d.wrote, coupé: d.cuts, retravaillé: d.rework, plan: d.chapters.map(c => pagesIn(d, c.id)) });
+
+    // La veille : une introduction de deux paragraphes, et un début de revue
+    await come(EVE);
+    await edOpen(page, 'Introduction');
+    await edReady(page);
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.insertText(lines(15, 'le début'));
+    await page.keyboard.press('Enter');
+    await page.keyboard.insertText(lines(18, 'la scène à déplacer'));
+    await edChapter(page, 'Revue de la littérature');
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.insertText(lines(6, 'la revue'));
+    await saved();
+
+    // Ce jour-là : le second paragraphe change de chapitre
+    await come(TODAY);
+    await edChapter(page, 'Introduction');
+    await page.click('#viewWrite .wr-text');
+    await page.evaluate(() => {
+      const r = document.createRange();
+      r.selectNodeContents([...document.querySelectorAll('#wrEditor .wr-text > p')].find(p => /à déplacer/.test(p.textContent)));
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    });
+    await page.waitForTimeout(100);
+    await page.keyboard.press('Control+x');
+    await edChapter(page, 'Revue de la littérature');
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.press('Control+v');
+    await page.waitForFunction(() => /à déplacer/.test(document.querySelector('#wrEditor').innerText));
+    // Et un texte collé dans un chapitre qui a déjà douze pages : il ne compte pas tant qu'on n'a pas répondu
+    await edChapter(page, 'Méthodologie');
+    await edPaste(page, `<p>${SENT.repeat(14)}</p>`);
+    const d1 = await saved();
+    assert.ok(d1.wrote[TODAY].c2 > 0.3, `la scène est arrivée : ${JSON.stringify(day(d1))}`);
+    assert.ok((d1.cuts[TODAY] || 0) < 0.03 && (d1.wrote[TODAY].c1 || 0) < 0.03, `sans être coupée : ${JSON.stringify(day(d1))}`);
+    assert.equal(pagesIn(d1, 'c3'), 12, 'le texte collé attend une réponse');
+
+    // Trois jours après, on relit les deux chapitres sans rien y changer, celui où la scène est arrivée d'abord
+    await come(LATER);
+    await edChapter(page, 'Revue de la littérature');
+    await edChapter(page, 'Introduction');
+    assert.deepEqual(day(await saved()), day(d1), 'relire ne change rien à la journée passée');
+
+    // La réponse pour le texte collé arrive ce jour-là : ses pages vont au jour où il a été apporté
+    await page.click('#wrLib .lib-row:has(.lib-t:text-is("Méthodologie")) .wr-btn');
+    await page.click('#wrTextOwn');
+    await page.click('#wrOwnA button:has-text("ajouter")');
+    await flush(page);
+    const last = await docOf(page, uid);
+    const more = pagesIn(last, 'c3') - 12;
+    assert.ok(more > 0.5, `ajouté : ${more} p.`);
+    near(last.activity[TODAY] - (d1.activity[TODAY] || 0), more, 0.06, 'au jour où il a été apporté');
+    assert.equal(last.activity[LATER] || 0, 0, 'rien le jour de la réponse');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Éditeur : une page vidée se remet d\'un geste, et ce qu\'« Annuler » fait revenir ne reste pas sélectionné', async () => {
     const uid = 'u_ed15b';
     const key = `users/${uid}/thesis/main`;

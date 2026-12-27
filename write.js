@@ -932,9 +932,14 @@ export function createWriter(host) {
     }
   }
 
-  /** Un repère d'un autre jour : ce qui n'avait pas eu le temps d'entrer au journal (onglet fermé d'un coup, minuit passé) est porté à ce jour-là. */
+  /**
+   * Un repère d'un autre jour : ce qui n'avait pas eu le temps d'entrer au journal (onglet fermé d'un coup, minuit passé) est porté à ce jour-là.
+   * Ce qui y est entré ne se recompte pas : une scène partie dans un autre chapitre passerait pour coupée, dès que l'autre a son repère d'un jour plus récent (carried).
+   */
   async function settle(rec) {
     if (!rec || !rec.base || !rec.doc || rec.base.d === host.today()) return;
+    const { a, r, c } = rec.base;
+    if (rec.tr === rec.at && (a || r || c)) return;              // tous à zéro : ce texte n'a peut-être commencé à compter que depuis (own)
     const ch = chapterOf(rec.ch);
     if (ch && owned(ch)) await creditSince(rec, P.measure(rec.doc, layout(), { title: ch.title }));
   }
