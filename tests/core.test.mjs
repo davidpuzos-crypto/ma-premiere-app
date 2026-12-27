@@ -929,6 +929,11 @@ console.log('core.js : périodes, joker OK');
   assert.ok(P.textWidth('Bonjour', 'Une Police Inconnue', 11) > 20, 'une police inconnue reste mesurable');
   assert.ok(P.textWidth('Bonjour', 'Arial Narrow', 11) < P.textWidth('Bonjour', 'Arial', 11));
   assert.ok(P.fontOf('Verdana').avg > P.fontOf('Times New Roman').avg, 'Verdana chasse plus que Times');
+  // OpenDyslexic, telle que la donnent les fichiers livrés avec le site : cette phrase fait 125,4 cadratins (134,1 en gras), et une ligne 1,82 corps
+  const DYS = 'La recherche avance par petites touches, et chaque journée de travail ajoute quelques lignes à un texte qui finit par prendre forme sous les yeux de celle ou celui qui l’écrit.';
+  near(P.textWidth(DYS, 'OpenDyslexic', 1), 125.4, 2.5, 'OpenDyslexic, chasse');
+  near(P.textWidth(DYS, 'OpenDyslexic', 1, true), 134.1, 2.7, 'OpenDyslexic, chasse du gras');
+  near(P.fontOf('OpenDyslexic').lh, 1.82, 0.005, 'OpenDyslexic, hauteur de ligne');
 
   // Lignes : un paragraphe de Times 12 à interligne 1,5 sur une colonne de 453,5 pt (A4, marges 2,5 cm)
   const SENT = 'La construction des ponts suspendus en France au dix-neuvième siècle s’inscrit dans un mouvement plus large de transformation des techniques et des territoires. ';

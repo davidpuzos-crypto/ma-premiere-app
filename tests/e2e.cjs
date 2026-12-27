@@ -7136,9 +7136,10 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await toastSeen(page, /Texte mis à jour depuis un autre appareil\./);
     assert.match(await edText(page), /Écrit sur l'ordinateur\.[\s\S]*Écrit sur le téléphone\./);
     assert.equal((await page.textContent('.toast-container, body')).includes('gardé dans l\'historique'), false, 'pas de faux conflit : cet appareil n\'avait rien de non envoyé');
-    await flush(page);
+    // Son compte, lui, n'est pas venu avec : passé quelques secondes, les pages du plan suivent quand même le texte
+    await until(async () => pagesIn(await docOf(page, uid), 'c1') > pagesIn(d0, 'c1') + 0.4, 'les pages du plan suivent le texte', 9000);
     const d1 = await docOf(page, uid);
-    // Ce que l'autre appareil a écrit n'est pas compté ici : son propre journal s'en charge. Les pages du plan suivent le texte.
+    // Ce que l'autre appareil a écrit n'est pas compté ici : son propre journal s'en charge.
     near(dayOf(d1), dayOf(d0), 0.001, 'journal inchangé par le texte venu d\'ailleurs');
     assert.ok(pagesIn(d1, 'c1') > pagesIn(d0, 'c1') + 0.4, `plan : ${pagesIn(d1, 'c1')} p.`);
     // Ce qui s'écrit ensuite ici est compté à partir de là
@@ -7183,6 +7184,47 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.click('#wrVerAll .modal-actions .btn');
     // Le texte d'ici repart vers le compte, par-dessus
     await until(async () => /Dernière phrase d'ici\./.test(await cloudBody(page, uid, 'c1')), 'texte d\'ici renvoyé au compte');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Éditeur : le même texte ouvert sur deux appareils, celui qui le reçoit ne remet pas la journée à sa valeur d\'avant', async () => {
+    const uid = 'u_ed6b';
+    const key = `users/${uid}/thesis/main`;
+    const plan = ED_PLAN();
+    plan.writer = { store: 'account', dev: '', on: true, typo: true, layout: {}, own: {} };
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'deuxecrans@example.com' }, store: { [key]: plan } });
+    await page.goto(BASE);
+    await page.waitForSelector('#tdPrimary');
+    await openEditor(page);
+    await edReady(page);
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.insertText(SENT.repeat(6));
+    await edSave(page);
+    await page.waitForFunction(() => document.getElementById('wrSaved').textContent === 'Enregistré dans votre compte');
+    await flush(page);
+    const d0 = await docOf(page, uid);
+    const sent = () => page.evaluate(k => window.__fbStore.writes.filter(w => w.path === k).length, key);
+    const before = await sent();
+    // Trois fois de suite, l'autre appareil envoie d'abord son texte, puis son compte, une demi-seconde après : la page de plus, au plan et à la journée
+    for (let i = 1; i <= 3; i++) {
+      const doc = JSON.parse(await cloudBody(page, uid, 'c1'));
+      doc.content.push({ type: 'paragraph', attrs: { align: null }, content: [{ type: 'text', text: SENT.repeat(9) }] });
+      await page.evaluate(([u, body]) => { const k = `users/${u}/texts/c1`, t = window.__fbStore.get(k); window.__fbStore.remoteSet(k, { v: 1, body, w: 600, c: body.length, at: Date.now(), rev: t.rev + 1, dev: 'autreappareil', title: 'Introduction', vers: [] }, false); }, [uid, JSON.stringify(doc)]);
+      await page.waitForTimeout(500);
+      const said = await page.evaluate(([k, day, more]) => {
+        const d = window.__fbStore.get(k), v = Math.round((d.activity[day] + more) * 100) / 100;
+        window.__fbStore.remoteSet(k, { chapters: d.chapters.map(c => (c.id === 'c1' ? { ...c, writtenPages: Math.round((c.writtenPages + more) * 10) / 10 } : c)), activity: { [day]: v }, wrote: { [day]: { c1: v } }, updatedAt: new Date(Date.now() + 1000).toISOString(), clientId: 'autre-appareil' });
+        return v;
+      }, [key, TODAY, 0.7]);
+      // Le bon compte se lit ici sans attendre…
+      await until(async () => (await page.textContent('#wrToday')).includes(said.toFixed(1).replace('.', ',')), `la journée de l'autre appareil (${said} p.), affichée : ${await page.textContent('#wrToday')}`, 1200);
+      await flush(page);
+      // … et reste celui du compte
+      assert.equal(dayOf(await docOf(page, uid)), said, `envoi ${i}`);
+    }
+    near(dayOf(await docOf(page, uid)), dayOf(d0) + 2.1, 0.001, 'les trois envois');
+    assert.equal(await sent(), before, 'cet appareil n\'a rien écrit : il n\'a rien à enregistrer');
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });
@@ -7488,6 +7530,192 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual([now[0], now[4]], [30, 8]);
     assert.deepEqual(b.page._errors, []);
     await b.ctx.close();
+  });
+
+  await test('Éditeur : OpenDyslexic compte ses vraies pages, et la journée ne prend pas la différence pour du texte écrit', async () => {
+    const uid = 'u_eddys';
+    const plan = ED_PLAN();
+    plan.writer = { store: 'account', dev: '', on: true, asked: true, typo: true, layout: { font: 'OpenDyslexic' }, own: { c1: true } };
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'dys@example.com' }, store: { [`users/${uid}/thesis/main`]: plan } });
+    const write = async n => {
+      await page.goto(BASE);
+      await page.waitForSelector('#tdPrimary');
+      await openEditor(page);
+      await edReady(page);
+      await page.waitForTimeout(400);
+      await typeAtEnd(page, SENT.repeat(n));
+      await page.waitForFunction(() => document.fonts.check('16px OpenDyslexic'));
+      await edSave(page);
+      // Les lignes telles que le navigateur les pose, sur une feuille A4 aux marges de 2,5 cm : 24,7 cm de texte
+      const real = await page.evaluate(() => {
+        const p = document.querySelector('#wrEditor .wr-text > p');
+        const s = document.getElementById('wrSheet');
+        const r = document.createRange();
+        r.selectNodeContents(p);
+        const rows = new Set([...r.getClientRects()].map(c => Math.round(c.top * s.offsetWidth / s.getBoundingClientRect().width / 8)));
+        return rows.size * parseFloat(getComputedStyle(p).lineHeight) / (24.7 / 2.54 * 96);
+      });
+      await edList(page);
+      await flush(page);
+      return { doc: await docOf(page, uid), real };
+    };
+    const { doc, real } = await write(30);
+    const now = pagesIn(doc, 'c1');
+    near(now, real + 0.1, 0.25, 'les pages comptées sont celles des feuilles, titre compris');
+    near(dayOf(doc), now, 0.06, 'au plan et à la journée');
+
+    // Le même texte, laissé par la version d'avant qui comptait un quart de moins : au plan, à la journée et dans le repère du jour
+    const old = Math.round(now * 77) / 100;
+    await page.evaluate(async ([u, day, v]) => {
+      const all = JSON.parse(localStorage.getItem('__fbstore'));
+      const d = all[`users/${u}/thesis/main`];
+      d.chapters[0].writtenPages = Math.round(v * 10) / 10;
+      Object.assign(d, { activity: { [day]: v }, wrote: { [day]: { c1: v } } });
+      localStorage.setItem('__fbstore', JSON.stringify(all));
+      const db = await new Promise((res, rej) => { const r = indexedDB.open('jdb-texts'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+      const docs = db.transaction('docs', 'readwrite').objectStore('docs');
+      await new Promise(res => { const g = docs.get(`${u}:c1`); g.onsuccess = () => { docs.put({ ...g.result, base: { ...g.result.base, m: 4, a: v } }).onsuccess = res; }; });
+      db.close();
+    }, [uid, TODAY, old]);
+    const after = (await write(4)).doc;
+    const more = pagesIn(after, 'c1') - now;
+    assert.ok(more > 0.2 && more < 0.8, `quatre phrases de plus : ${more} p.`);
+    near(dayOf(after), old + more, 0.1, 'la journée ne gagne que ces phrases');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  /** De quoi écrire, fermer mal, et revenir sur le tableau de bord sans ouvrir « Écrire ». */
+  async function edMortal(uid) {
+    const { ctx, page } = await newPage(browser, { user: { uid, email: `${uid}@example.com` }, store: { [`users/${uid}/thesis/main`]: ED_PLAN() } });
+    await page.addInitScript(() => { for (const ev of ['pagehide', 'visibilitychange']) window.addEventListener(ev, e => { if (window.__killed) e.stopImmediatePropagation(); }, true); });
+    const home = async () => { await page.goto(BASE); await page.waitForSelector('#tdPrimary'); };
+    /** La page est tuée net : ni « pagehide », ni minuterie. */
+    const back = async () => { await page.evaluate(() => { window.__killed = true; for (let i = setTimeout(() => {}, 0); i > 0; i--) clearTimeout(i); }); await home(); };
+    const open = async title => {
+      await goWrite(page);
+      if (await page.isVisible('#wr')) await edList(page);
+      await edOpen(page, title);
+      await edReady(page);
+      await page.waitForTimeout(400);
+    };
+    /** Ce texte s'enregistre sur l'appareil ; le suivi, lui, attend douze secondes sans frappe. */
+    const write = async (title, n) => { await open(title); await typeAtEnd(page, SENT.repeat(n)); await page.waitForTimeout(1300); };
+    const hide = () => page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
+    await home();
+    return { ctx, page, get: () => docOf(page, uid), home, back, open, write, hide };
+  }
+  await test('Éditeur : onglet fermé juste après la frappe, le tableau de bord a les pages dès qu\'on revient, au jour où on les a écrites', async () => {
+    const uid = 'u_edferme';
+    const YESTERDAY = addDays(TODAY, -1);
+    const { ctx, page, get, back, open, write, hide } = await edMortal(uid);
+
+    // 1. Le tout premier texte de ce compte, fermé avant d'avoir été compté : ses pages sont au plan et à la journée, et le texte part pour le compte
+    await write('Introduction', 20);
+    assert.equal(dayOf(await get()), 0, 'pas encore compté');
+    await back();
+    await until(async () => dayOf(await get()) >= 0.8, 'les pages de la partie neuve à la journée');
+    const d1 = await get();
+    near(pagesIn(d1, 'c1'), dayOf(d1), 0.06, 'le plan et la journée disent la même chose');
+    await until(async () => /^[1-9]/.test((await page.textContent('#tdVal')).trim()), 'la journée à l\'écran');
+    await until(async () => /ponts suspendus/.test(await cloudBody(page, uid, 'c1')), 'le texte au compte');
+    assert.equal(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('jdb_wr_due_')).length), 0, 'plus rien n\'attend');
+
+    // 2. Écrit hier soir dans une partie qui avait déjà douze pages, fermé, rouvert ce matin : elles s'y ajoutent, au jour d'hier
+    await write('Méthodologie', 20);
+    await page.evaluate(async ([u, y]) => {
+      const db = await new Promise((res, rej) => { const r = indexedDB.open('jdb-texts'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+      await new Promise(res => {
+        const t = db.transaction('docs', 'readwrite');
+        const g = t.objectStore('docs').get(`${u}:c3`);
+        g.onsuccess = () => t.objectStore('docs').put({ ...g.result, base: { ...g.result.base, d: y } });
+        t.oncomplete = res;
+      });
+      db.close();
+    }, [uid, YESTERDAY]);
+    await back();
+    await until(async () => ((await get()).activity[YESTERDAY] || 0) >= 0.8, 'la soirée d\'hier');
+    const d2 = await get();
+    near(pagesIn(d2, 'c3') - 12, d2.activity[YESTERDAY], 0.06, 'ajoutées aux douze pages');
+    near(dayOf(d2), dayOf(d1), 0.001, 'rien de plus aujourd\'hui');
+
+    // 3. Au téléphone, l'application passe derrière et le système la ferme aussitôt : ce qui vient d'être compté est déjà parti
+    await write('Introduction', 10);
+    await hide();
+    await page.waitForTimeout(450);
+    await back();
+    await page.waitForTimeout(1600);
+    const d3 = await get();
+    assert.ok(dayOf(d3) - dayOf(d2) >= 0.3, `ajouté à la journée : ${dayOf(d3) - dayOf(d2)} p.`);
+    near(dayOf(d3), pagesIn(d3, 'c1'), 0.06, 'et le plan suit');
+
+    // 4. Compté une seule fois : rouvrir le texte n'ajoute rien
+    await open('Introduction');
+    await flush(page);
+    const d4 = await get();
+    assert.deepEqual([d4.activity, pagesIn(d4, 'c1'), pagesIn(d4, 'c3')], [d3.activity, pagesIn(d3, 'c1'), pagesIn(d3, 'c3')]);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Éditeur : page fermée au pire moment, la journée reçoit ses pages, une seule fois', async () => {
+    const uid = 'u_edinstant';
+    const YESTERDAY = addDays(TODAY, -1);
+    const { ctx, page, get, home, back, open, write, hide } = await edMortal(uid);
+    await page.addInitScript(() => {
+      if (!sessionStorage.getItem('__hier')) return;
+      sessionStorage.removeItem('__hier');
+      for (const k of Object.keys(localStorage)) if (k.startsWith('jdb_wr_rescue_')) localStorage.setItem(k, JSON.stringify({ ...JSON.parse(localStorage.getItem(k)), at: Date.now() - 864e5 }));
+    });
+    /** On tape, on ferme aussitôt, et la base de l'appareil répond trop tard : il ne reste que le filet. */
+    const slam = async (title, n, eve = false) => {
+      await open(title);
+      await page.evaluate(() => { IDBObjectStore.prototype.put = () => { throw new Error('trop tard'); }; });
+      await typeAtEnd(page, SENT.repeat(n));
+      await page.waitForTimeout(150);
+      if (eve) await page.evaluate(() => sessionStorage.setItem('__hier', '1'));
+      await home();
+    };
+
+    // 1. Une partie neuve, fermée 150 ms après la frappe : le total et la journée ont ses pages dès le tableau de bord
+    await slam('Introduction', 20);
+    await until(async () => dayOf(await get()) >= 0.8, 'la journée a les pages du filet');
+    const d1 = await get();
+    near(pagesIn(d1, 'c1'), dayOf(d1), 0.06, 'le plan aussi');
+
+    // 2. La même chose hier soir, dans une partie qui avait déjà douze pages : c'est la journée d'hier qui les reçoit
+    await slam('Méthodologie', 20, true);
+    await until(async () => ((await get()).activity[YESTERDAY] || 0) >= 0.8, 'la soirée d\'hier');
+    const d2 = await get();
+    near(pagesIn(d2, 'c3') - 12, d2.activity[YESTERDAY], 0.06, 'ajoutées aux douze pages');
+    near(dayOf(d2), dayOf(d1), 0.001, 'rien de plus aujourd\'hui');
+
+    // 3. La page passe derrière et meurt pendant qu'elle compte. D'abord juste après avoir noté sur l'appareil que c'est compté ; puis juste avant
+    let was = d2;
+    for (const when of ['après', 'avant']) {
+      await write('Introduction', 10);
+      await page.evaluate(([when, a]) => {
+        const { put } = IDBObjectStore.prototype;
+        const { setItem } = Storage.prototype;
+        const die = () => { Storage.prototype.setItem = () => {}; IDBObjectStore.prototype.put = () => { throw new Error('page tuée'); }; };
+        if (when === 'après') IDBObjectStore.prototype.put = function (v) { const r = put.apply(this, arguments); if (v.base && v.base.a > a) die(); return r; };
+        else Storage.prototype.setItem = function (k, v) { setItem.call(this, k, v); if (k.startsWith('jdb_wr_due_') && v !== '1') die(); };
+      }, [when, (await edRec(page, uid, 'c1')).base.a + 0.1]);
+      await hide();
+      await page.waitForTimeout(400);
+      await back();
+      await page.waitForTimeout(1600);
+      const now = await get();
+      assert.ok(dayOf(now) - dayOf(was) >= 0.3, `tuée juste ${when} : +${dayOf(now) - dayOf(was)} p. à la journée`);
+      near(dayOf(now), pagesIn(now, 'c1'), 0.06, `tuée juste ${when} : la journée et le plan`);
+      was = now;
+    }
+    await open('Introduction');
+    await flush(page);
+    const last = await get();
+    assert.deepEqual([last.activity, pagesIn(last, 'c1')], [was.activity, pagesIn(was, 'c1')], 'rouvrir le texte n\'ajoute rien');
+    assert.deepEqual(page._errors.filter(e => !/page tuée/.test(e)), [], 'rien d\'autre que ce qu\'on a provoqué');
+    await ctx.close();
   });
 
   await test('Éditeur : importer un manuscrit entier, chapitres créés, renommés, retirés puis remis, deux onglets', async () => {
@@ -7809,6 +8037,84 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.equal(undone.activity[TODAY], eve.activity[TODAY]);
     assert.deepEqual(b.page._errors, []);
     await b.ctx.close();
+  });
+
+  await test('Éditeur : une scène passée d\'un chapitre à l\'autre ne se recompte pas quand on les rouvre trois jours après', async () => {
+    const uid = 'u_edscene';
+    const plan = ED_PLAN();
+    plan.writer = { store: 'account', dev: '', on: true, asked: true, typo: true, layout: {}, own: {} };
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'scene@example.com' }, store: { [`users/${uid}/thesis/main`]: plan } });
+    const [EVE, LATER] = [addDays(TODAY, -1), addDays(TODAY, 3)];
+    await page.clock.install({ time: new Date(`${EVE}T10:00:00`) });
+    /** On revient ce jour-là, sur « Mes textes ». */
+    const come = async day => {
+      if (day !== EVE) await page.clock.setSystemTime(new Date(`${day}T10:00:00`));
+      await page.goto(BASE);
+      await page.waitForSelector('#tdPrimary');
+      await goWrite(page);
+      if (await page.isVisible('#wr')) await edList(page);
+    };
+    const saved = async () => { await edList(page); await flush(page); return docOf(page, uid); };
+    /** Des phrases toutes différentes : des phrases répétées se confondent quand on compare deux états d'un texte. */
+    const lines = (n, what) => Array.from({ length: n }, (_, i) => `La remarque ${i + 1} sur ${what} tient en une phrase assez longue pour remplir sa ligne. `).join('');
+    const day = d => ({ net: d.activity, écrit: d.wrote, coupé: d.cuts, retravaillé: d.rework, plan: d.chapters.map(c => pagesIn(d, c.id)) });
+
+    // La veille : une introduction de deux paragraphes, et un début de revue
+    await come(EVE);
+    await edOpen(page, 'Introduction');
+    await edReady(page);
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.insertText(lines(15, 'le début'));
+    await page.keyboard.press('Enter');
+    await page.keyboard.insertText(lines(18, 'la scène à déplacer'));
+    await edChapter(page, 'Revue de la littérature');
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.insertText(lines(6, 'la revue'));
+    await saved();
+
+    // Ce jour-là : le second paragraphe change de chapitre
+    await come(TODAY);
+    await edChapter(page, 'Introduction');
+    await page.click('#viewWrite .wr-text');
+    await page.evaluate(() => {
+      const r = document.createRange();
+      r.selectNodeContents([...document.querySelectorAll('#wrEditor .wr-text > p')].find(p => /à déplacer/.test(p.textContent)));
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    });
+    await page.waitForTimeout(100);
+    await page.keyboard.press('Control+x');
+    await edChapter(page, 'Revue de la littérature');
+    await page.click('#viewWrite .wr-text');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.press('Control+v');
+    await page.waitForFunction(() => /à déplacer/.test(document.querySelector('#wrEditor').innerText));
+    // Et un texte collé dans un chapitre qui a déjà douze pages : il ne compte pas tant qu'on n'a pas répondu
+    await edChapter(page, 'Méthodologie');
+    await edPaste(page, `<p>${SENT.repeat(14)}</p>`);
+    const d1 = await saved();
+    assert.ok(d1.wrote[TODAY].c2 > 0.3, `la scène est arrivée : ${JSON.stringify(day(d1))}`);
+    assert.ok((d1.cuts[TODAY] || 0) < 0.03 && (d1.wrote[TODAY].c1 || 0) < 0.03, `sans être coupée : ${JSON.stringify(day(d1))}`);
+    assert.equal(pagesIn(d1, 'c3'), 12, 'le texte collé attend une réponse');
+
+    // Trois jours après, on relit les deux chapitres sans rien y changer, celui où la scène est arrivée d'abord
+    await come(LATER);
+    await edChapter(page, 'Revue de la littérature');
+    await edChapter(page, 'Introduction');
+    assert.deepEqual(day(await saved()), day(d1), 'relire ne change rien à la journée passée');
+
+    // La réponse pour le texte collé arrive ce jour-là : ses pages vont au jour où il a été apporté
+    await page.click('#wrLib .lib-row:has(.lib-t:text-is("Méthodologie")) .wr-btn');
+    await page.click('#wrTextOwn');
+    await page.click('#wrOwnA button:has-text("ajouter")');
+    await flush(page);
+    const last = await docOf(page, uid);
+    const more = pagesIn(last, 'c3') - 12;
+    assert.ok(more > 0.5, `ajouté : ${more} p.`);
+    near(last.activity[TODAY] - (d1.activity[TODAY] || 0), more, 0.06, 'au jour où il a été apporté');
+    assert.equal(last.activity[LATER] || 0, 0, 'rien le jour de la réponse');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
   });
 
   await test('Éditeur : une page vidée se remet d\'un geste, et ce qu\'« Annuler » fait revenir ne reste pas sélectionné', async () => {
