@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr" data-app-version="7.2.0">
+<html lang="fr" data-app-version="7.3.0">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
@@ -356,6 +356,7 @@
 
     <!-- Mon compte et mes données : repliés derrière l'adresse -->
     <div class="side-foot">
+      <button type="button" class="now-bar hidden" onclick="openChrono()"></button>
       <details class="side-account" id="sideAccount">
         <summary><span class="avatar" id="userAvatar" aria-hidden="true"></span><span class="menu-user" id="userEmailMobile"></span><svg class="ic" aria-hidden="true"><use href="#i-chevron-right"/></svg></summary>
         <div class="account">
@@ -519,7 +520,7 @@
               <button type="button" class="today-next hidden" id="tdNext" onclick="openNext()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdNextIc" href="#i-target"/></svg><span id="tdNextTxt"></span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
               <button type="button" class="today-next hidden" id="tdSoon" onclick="openNextDate()"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-bookmark"/></svg><span id="tdSoonTxt">Prochain rendez-vous</span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
               <div class="today-next hidden" id="tdPromo">
-                <button type="button" class="tp-go" onclick="openPromoLine()"><svg class="ic ic-sm" aria-hidden="true"><use id="tdPromoIc" href="#i-bubble"/></svg><span id="tdPromoTxt">La promo</span></button>
+                <button type="button" class="tp-go" onclick="openPromoLine()"><span class="hidden" id="tdPromoFace"></span><svg class="ic ic-sm" aria-hidden="true"><use id="tdPromoIc" href="#i-bubble"/></svg><span id="tdPromoTxt">La promo</span></button>
                 <button type="button" class="btn btn-sm btn-neutral hidden" id="tdPromoAct" onclick="openPromoLine('act')">Voir</button>
                 <button type="button" class="tp-x" onclick="openPromoLine('close')" aria-label="Fermer pour aujourd'hui" title="Fermer pour aujourd'hui"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
               </div>
@@ -646,6 +647,8 @@
 
   <!-- Navigation du bas (téléphone) -->
   <nav class="tabbar" aria-label="Navigation">
+    <!-- Le salon ou le chrono en cours (defis.js) : posé sur cette barre au téléphone, au pied de la barre latérale sur ordinateur -->
+    <button type="button" class="now-bar hidden" onclick="openChrono()"></button>
     <button type="button" class="tab active" data-view="these" onclick="setView('these')"><svg class="ic" aria-hidden="true"><use href="#i-home"/></svg><span data-w="my">Accueil</span></button>
     <button type="button" class="tab" data-view="write" onclick="setView('write')"><svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg><span>Écrire</span></button>
     <button type="button" class="tab" data-view="agenda" onclick="setView('agenda')"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg><span>Agenda</span></button>
@@ -653,8 +656,6 @@
     <button type="button" class="tab hamburger-btn" onclick="toggleMobileMenu()" aria-expanded="false" aria-controls="mobileMenu"><svg class="ic" aria-hidden="true"><use href="#i-menu"/></svg><span>Menu</span></button>
   </nav>
 
-  <!-- Le chrono du défi, quand il tourne et qu'on est ailleurs -->
-  <button type="button" class="chrono-pill hidden" id="chronoPill" onclick="openChrono()"></button>
   <!-- Ma caméra, quand elle est allumée et que la fenêtre du salon est fermée (cameras.js) -->
   <section class="cam-dock hidden" id="camDock" aria-label="Ma caméra">
     <div class="cam-bar">
@@ -993,6 +994,7 @@
       <p class="docx-suggest hidden" id="docxRecount">Nouveau&nbsp;: le Journal lit maintenant la vraie pagination de votre document, au lieu d'une moyenne de mots par page. Vos pages rédigées sont recomptées en conséquence&nbsp;; votre journal, lui, ne change pas.</p>
       <p class="docx-suggest hidden" id="docxSuggest">Le Journal sait maintenant repérer vos chapitres même quand ils ne sont pas en «&nbsp;Titre 1&nbsp;». Voici le plan qu'il propose à la place de l'ancien&nbsp;: vérifiez-le, il sera retenu pour les prochaines fois.</p>
       <p class="docx-suggest hidden" id="docxHeadNote">Ce document n'utilise pas les styles «&nbsp;Titre 1&nbsp;», «&nbsp;Titre 2&nbsp;»&nbsp;: le Journal a repéré vos titres à leur mise en forme (gras, taille, numérotation). Vérifiez le plan ci-dessous. Avec les styles de titre, le repérage ne se trompe jamais, et votre traitement de texte peut générer la table des matières.</p>
+      <p class="docx-suggest hidden" id="docxPdfNote"></p>
       <p class="dx-ask" id="docxAsk">Ce document contient</p>
       <div class="dx-modes" id="docxModes" role="radiogroup" aria-labelledby="docxAsk"></div>
       <div class="docx-settings">
@@ -1518,7 +1520,7 @@
       <li><b>Un document mieux suivi.</b> Un chapitre renommé, déplacé ou découpé dans Word ou Google Docs garde sa place dans votre plan&nbsp;: ses pages ne comptent qu'une fois, et votre objectif ne bouge pas. Un fichier enregistré sous un autre nom («&nbsp;memoire_v2&nbsp;») continue le précédent.</li>
       <li><b>Des chiffres qui tiennent.</b> Un seul rythme, la moyenne de vos douze dernières semaines, et une date de fin qui en découle. «&nbsp;Mon bilan&nbsp;» les met sur une page, avec votre question, pour qui vous relit.</li>
       <li><b>Citer et relire.</b> Dans «&nbsp;Écrire&nbsp;», reliez Zotero une fois&nbsp;: vous citez une source avec sa page, et la bibliographie se fait toute seule. «&nbsp;Relecture&nbsp;» repère les formules toutes faites et les citations sans source, retrouve les passages déjà publiés, et signale ceux qui ressemblent à un texte d'IA.</li>
-      <li id="wnTogether"><b>Les salons d'écriture, dans la promo.</b> On dit ce que l'on va écrire, on voit qui est là, et l'on se parle à la pause. Venez ce soir, ou au rendez-vous de chaque semaine.</li>
+      <li id="wnTogether"><b>Les salons d'écriture, dans la promo.</b> On dit ce que l'on va écrire, on voit qui est là, et l'on se parle à la pause. Pendant ce temps, une seule barre vous dit ce qui reste. Venez ce soir, ou au rendez-vous de chaque semaine.</li>
     </ol>
     <p class="form-hint wn-more">Vos chapitres, vos textes, vos notes et vos dates sont conservés.</p>
     <div class="modal-actions">
@@ -1589,6 +1591,7 @@
 
 <!-- Messages -->
 <div id="toastBox" aria-live="polite"></div>
+<div id="newsBox" aria-live="polite"></div>
 
 <!-- ============================================================
      IMAGES À PARTAGER — hors écran, capturées à la demande

@@ -1035,6 +1035,8 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .tp-go { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 7px 0; border: none; background: none; font-size: inherit; line-height: inherit; text-align: left; color: inherit; }
 .tp-go .ic:first-child { margin: 0; color: var(--teal-600); }
 #tdPromoAct { flex: none; }
+#tdPromoFace .sl-faces { display: inline-flex; padding: 0; }
+#tdPromoFace .avatar { width: 28px; height: 28px; margin: 0; font-size: .68rem; box-shadow: none; }
 .tp-x { flex: none; display: grid; place-items: center; width: 32px; height: 32px; margin-right: -8px; border: none; background: none; }
 #tdPromo .tp-x .ic { margin: 0; }
 /* Ce qui s'est dit dans le fil se coupe à deux lignes ; ce que l'on propose se lit en entier */
@@ -1042,7 +1044,12 @@ button.book:hover .book-fill { background: var(--saf-400); }
 #tdPromoTxt.whole { -webkit-line-clamp: none; }
 #tdPromoTxt b { font-weight: 600; color: var(--ink); }
 /* Très petit écran : le bouton passe sous la phrase */
-@media (max-width: 345px) { #tdPromo { display: grid; grid-template-columns: minmax(0, 1fr) auto; } #tdPromoAct { grid-area: 2 / 1; justify-self: start; margin: 0 0 8px 24px; } }
+/* La carte du jour est étroite, sur ordinateur comme sur un très petit téléphone : le bouton passe sous la phrase */
+@media (max-width: 345px), (min-width: 900px) {
+  #tdPromo { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+  #tdPromoAct { grid-area: 2 / 1; justify-self: start; margin: 0 0 8px 24px; }
+  #tdPromo:has(#tdPromoFace:not(.hidden)) #tdPromoAct { margin-left: 36px; }
+}
 
 /* ============================================================
    7 bis. L'AGENDA — ce qui est écrit, ce qui est prévu
@@ -1237,11 +1244,18 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .df-set .check-row { margin: 6px 0; }
 .df-quit { margin-top: 16px; text-align: center; }
 
-/* Le chrono, quand on est ailleurs dans l'appli */
-.chrono-pill { position: fixed; z-index: 155; right: 24px; bottom: 24px; display: inline-flex; align-items: center; gap: 8px; padding: 11px 17px; border: none; border-radius: 99px; background: var(--teal-800); font-size: var(--f-sm); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--cream); box-shadow: var(--shadow); }
-.chrono-pill:hover { background: var(--teal-700); }
-.chrono-pill .ic { color: var(--saf-400); }
-.chrono-pill.is-off .ic { color: var(--cream-3); }
+/* Le salon ou le chrono en cours, quand on est ailleurs dans l'appli : un bloc au pied de la barre latérale ; au téléphone, une ligne
+   posée sur les onglets. Rien ne flotte sur la page. Un filet dit où l'on en est */
+.now-bar { position: relative; display: flex; align-items: center; gap: 11px; width: 100%; margin-bottom: 10px; padding: 11px 10px 12px 12px; border: none; border-radius: 7px; background: rgba(251,243,226,.08); color: var(--cream); text-align: left; overflow: hidden; }
+.now-bar:hover { background: rgba(251,243,226,.13); }
+.now-bar::after { content: ''; position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: var(--saf-400); transform: scaleX(var(--part, 0)); transform-origin: 0 50%; }
+.now-bar.is-off::after { background: var(--cream-3); }
+.now-bar > .ic { flex: none; color: var(--saf-300); }
+.now-bar.is-off > .ic, .now-bar > .ic:last-child { color: var(--cream-3); }
+.now-bar .sl-faces { display: none; }          /* la barre latérale est étroite : le nombre de personnes s'y lit déjà */
+.nb-t { flex: 1; min-width: 0; line-height: 1.4; }
+.nb-t b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.nb-t span { display: block; font-size: var(--f-sm); font-variant-numeric: tabular-nums; color: var(--cream-2); }
 /* Ma caméra allumée, fenêtre du salon fermée : au pied de la barre latérale, avec les images, repliable (cameras.js) */
 .cam-dock { --cam-w: 104px; position: fixed; z-index: 125; left: 0; bottom: 0; width: var(--side-w); padding: 8px 14px 12px; border-top: 1px solid var(--on-dark); background: var(--teal-900); color: var(--cream); }
 .cam-dock :focus-visible { outline-color: var(--saf-400); }
@@ -1522,6 +1536,15 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .sl-who span { font-size: var(--f-sm); color: var(--ink-2); }
 .sl-row > .btn, .sl-row > .link-btn { flex: none; }
 .btn.is-on { border-color: var(--teal-100); background: var(--teal-100); color: var(--teal-700); }
+/* En tête du fil, à part des publications : les salons où l'on écrit en ce moment */
+.sl-now { padding: 15px 20px 8px; border-radius: var(--r-lg); background: var(--teal-100); }
+.sl-now .hl-t { display: flex; align-items: center; gap: 8px; margin-bottom: 2px; color: var(--teal-700); }
+.sl-now .hl-t::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--teal-500); }
+.sl-now .sl-row { border-color: rgba(31,65,64,.14); }
+.sl-see { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 0; border: none; background: none; text-align: left; }
+.sl-now .sl-faces .avatar { width: 34px; height: 34px; margin-left: -5px; font-size: .74rem; box-shadow: 0 0 0 2px var(--teal-100); }
+.sl-now .sl-faces { padding-left: 5px; }
+.sl-now > .link-btn { margin: 2px 0 8px; }
 /* Dans le fil : un salon ou un rendez-vous tient en deux lignes */
 .sl-line { font-size: 1.06rem; line-height: 1.5; }
 .sl-card .sl-row { margin-top: 12px; padding: 12px 14px; border-radius: var(--r); background: var(--paper); }
@@ -1583,7 +1606,8 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .sl-people li > button.sl-row { width: 100%; border: none; background: none; text-align: left; }
 .sl-people li + li { border-top: 1px solid var(--line); }
 .sl-people .sl-row { padding: 11px 0; border-top: none; }
-.sl-people .sl-who > span { display: block; overflow-wrap: anywhere; }
+.sl-people .sl-who > span { display: block; font-size: var(--f); overflow-wrap: anywhere; }
+.sl-people .avatar { width: 40px; height: 40px; font-size: var(--f-sm); }
 .sl-links { display: flex; flex-wrap: wrap; gap: 6px 24px; margin-top: 12px; padding-bottom: 14px; }
 .sl-three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .sl-three .btn { padding-inline: 6px; }
@@ -1598,7 +1622,9 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .sl-dial .df-num { font-size: var(--f-xs); }
 .sl-dial .df-num b { font-size: 1.6rem; }
 .sl-dial .df-num b .ic { width: 38px; height: 38px; }
-.sl-title { font-family: var(--serif); font-size: var(--f-xl); line-height: 1.25; }
+.sl-title { font-family: var(--serif); font-size: var(--f-xl); line-height: 1.25; overflow-wrap: anywhere; text-wrap: balance; }
+.sl-title.long { font-size: var(--f-lg); }
+.sl-title:focus { outline: none; }        /* le lecteur d'écran y va, l'œil n'a pas besoin d'un cadre */
 .sl-sub { margin-top: 4px; line-height: 1.45; color: var(--cream-2); }
 .sl-say .df-acts { margin-top: 14px; }
 .sl-say .df-link { margin-top: 10px; }
@@ -1959,6 +1985,19 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
 .toast-act { pointer-events: auto; flex: none; margin-left: 4px; padding: 4px 11px; border-radius: 6px; border: 1px solid rgba(251,243,226,.4); background: transparent; color: var(--cream); font-size: var(--f-sm); font-weight: 600; }
 .toast-act:hover { background: rgba(251,243,226,.14); }
 @keyframes toastIn { from { opacity: 0; transform: translateY(10px); } }
+/* Quelqu'un ouvre un salon, vous encourage : une carte claire, en haut, avec son visage. Elle s'efface devant une fenêtre et devant le texte */
+#newsBox { position: fixed; z-index: 9000; top: 20px; right: 24px; width: 380px; }
+.knock { display: flex; align-items: center; gap: 12px; padding: 12px 8px 12px 14px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--card); line-height: 1.4; box-shadow: 0 14px 40px -12px rgba(18,36,35,.38); animation: newsIn .28s var(--ease); }
+.knock > .avatar { width: 40px; height: 40px; font-size: var(--f-sm); }
+.knock-t { flex: 1; min-width: 0; }
+.knock-t b { display: block; font-weight: 600; }
+.knock-t span { font-size: var(--f-sm); color: var(--ink-2); }
+.knock > .btn { flex: none; }
+.knock > .tp-x { margin: 0; color: var(--ink-3); }
+.knock.out { animation: newsOut .2s ease forwards; }
+html.wr-full #newsBox, body:has(.modal-overlay:not(.hidden)) #newsBox { display: none; }
+@keyframes newsIn { from { opacity: 0; transform: translateY(-14px); } }
+@keyframes newsOut { to { opacity: 0; transform: translateY(-10px); } }
 @keyframes toastOut { to { opacity: 0; transform: translateY(8px); } }
 
 #dropOverlay { position: fixed; inset: 0; z-index: 9500; display: none; align-items: center; justify-content: center; padding: 24px; background: rgba(18,36,35,.92); color: var(--cream); pointer-events: none; }
@@ -2144,9 +2183,22 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .tab .ic { width: 22px; height: 22px; }
   .tab.active { color: var(--ink); font-weight: 700; }
   .tab.active .ic { stroke-width: 2; }
-  /* Au plus bas : plus haut, le message couvrirait le bouton du jour. Sauf quand la pastille du chrono occupe cette place */
+  /* La ligne de ce qui est en cours, posée sur les onglets ; le menu ouvert n'a pas à la redire */
+  .sidebar .now-bar { display: none; }
+  .tabbar .now-bar { position: absolute; left: 0; right: 0; bottom: 100%; height: 46px; margin: 0; padding: 0 12px 0 16px; border-top: 1px solid var(--line); border-radius: 0; background: var(--card); color: var(--ink); }
+  .tabbar .now-bar::after { top: -1px; bottom: auto; height: 3px; }
+  .tabbar .now-bar.is-off::after { background: var(--line-2); }
+  .tabbar .now-bar > .ic { color: var(--teal-600); }
+  .tabbar .now-bar > .ic:last-child { margin-left: -5px; color: var(--ink-3); }
+  .tabbar .now-bar .sl-faces { display: inline-flex; margin-right: -2px; }
+  .tabbar .now-bar .sl-faces + .ic { display: none; }
+  .tabbar .now-bar .avatar { width: 26px; height: 26px; margin-left: -3px; font-size: .62rem; box-shadow: 0 0 0 1.5px var(--card); }
+  .tabbar .nb-t { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .tabbar .nb-t b { min-width: 0; font-size: var(--f); }
+  .tabbar .nb-t span { flex: none; font-weight: 600; color: var(--teal-700); }
+  /* Au plus bas : plus haut, le message couvrirait le bouton du jour. Sauf quand cette ligne occupe la place */
   #toastBox { left: 50%; bottom: calc(74px + env(safe-area-inset-bottom)); width: calc(100vw - 24px); max-width: none; align-items: stretch; }
-  :where(body:has(.chrono-pill:not(.hidden))) #toastBox { bottom: calc(134px + env(safe-area-inset-bottom)); }
+  :where(body:has(.tabbar .now-bar:not(.hidden))) #toastBox { bottom: calc(120px + env(safe-area-inset-bottom)); }
   body.signed-out #toastBox { bottom: 20px; }
   /* Écran peu haut (iPhone SE) : il n'y a de place qu'en haut */
   @media (max-height: 620px) { body:not(.signed-out) #toastBox { top: calc(10px + env(safe-area-inset-top)); bottom: auto; } }
@@ -2154,6 +2206,11 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   body:has(.modal-overlay:not(.hidden)) #toastBox { top: calc(12px + env(safe-area-inset-top)); bottom: auto; }
   html.kb #toastBox { top: calc(var(--vv-top, 0px) + 60px); bottom: auto; }        /* en haut : en bas, il couvrirait le champ où l'on écrit */
   .toast { max-width: none; }
+  #newsBox { top: calc(var(--vv-top, 0px) + 10px + env(safe-area-inset-top)); left: 10px; right: 10px; width: auto; }
+  .knock { gap: 10px; padding-left: 12px; }
+  .knock > .avatar { width: 38px; height: 38px; }
+  .knock > .tp-x { width: 40px; margin-left: -8px; }
+  html.cam-on #newsBox { top: calc(var(--vv-top, 0px) + var(--cam-h, 0px) + 10px); }
   .colophon { padding: 28px 16px 18px; }
 
   .board { gap: 14px; }
@@ -2254,7 +2311,6 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .df-day.free .df-o { margin: 14px 0; }
   .df-chips { grid-template-columns: repeat(3, 1fr); }
   .df-chip { padding: 11px 8px; }
-  .chrono-pill { right: auto; left: 14px; bottom: calc(76px + env(safe-area-inset-bottom)); padding: 13px 17px; }
   /* Ma caméra allumée : un bandeau en haut de l'écran, le même que dans l'éditeur (write.css). Tout commence dessous, les fenêtres
      aussi : on sait toujours qu'elle tourne, et de quoi la couper reste sous le doigt */
   .cam-dock { z-index: 510; top: var(--vv-top, 0px); right: 0; bottom: auto; width: auto; padding: env(safe-area-inset-top) 6px 0; border: none; }
@@ -2301,6 +2357,8 @@ html.wr-full .toast[data-news] { display: none; }        /* le texte s'ouvre en 
   .figs:not(.hidden) ~ .compose-as { padding: 11px 0; }                      /* et ne monte pas sur les chiffres joints */
   #promoSend { grid-area: 2 / 3 / 3 / 4; align-self: end; }
   .post { padding: 16px 16px 2px; }
+  .sl-now { padding: 14px 16px 6px; }
+  .sl-now .avatar:nth-child(n + 3) { display: none; }          /* deux visages, et le nombre est écrit : la place va au texte */
   /* La discussion prend tout l'écran, comme une conversation */
   .modal.talk { height: 100%; max-height: none; border-radius: 0; }
   .is-hush .modal.talk { max-height: 100%; }

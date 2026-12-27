@@ -762,16 +762,15 @@ export function createPromo(ctx) {
         const c = d.data() || {};
         if (c.w === week()) n++;
         const at = cut(c.at, 30);
-        if (at && at > seen) { fresh.push(cut(c.name, 30) || 'Quelqu\'un'); if (at > newest) newest = at; }
+        if (at && at > seen) { fresh.push({ id: d.id, name: cut(c.name, 30) || 'Quelqu\'un' }); if (at > newest) newest = at; }
       });
       myCheers = n;
       renderMe();
       if (fresh.length) {
         lsSet(seenKey, newest);
-        const who = fresh.length === 1 ? `${fresh[0]} vous encourage`
-          : fresh.length === 2 ? `${fresh[0]} et ${fresh[1]} vous encouragent`
-            : `${fresh[0]}, ${fresh[1]} et ${fresh.length - 2} autre${fresh.length > 3 ? 's' : ''} vous encouragent`;
-        ui.announce(`${who}. La promo croit en vous (elle, au moins).`, 'success', { key: 'cheers', duration: 8000 });
+        const [a, b] = fresh.map(f => f.name);
+        const name = fresh.length === 1 ? a : fresh.length === 2 ? `${a} et ${b}` : `${a}, ${b} et ${fresh.length - 2} autre${fresh.length > 3 ? 's' : ''}`;
+        ui.announce('', '', { key: 'cheers', duration: 8000, card: { face: face(fresh[0].id, a), name, text: `vous encourage${fresh.length > 1 ? 'nt' : ''}. La promo croit en vous (elle, au moins).` } });
       }
     } catch (e) { warn(e); }
   }
@@ -858,13 +857,18 @@ export function createPromo(ctx) {
   /** Ce que j'ai fermé aujourd'hui sur le tableau de bord : on n'y revient que demain. */
   const SHUT_KEY = () => `jdb_ligne_${uid()}`;
   const shutToday = () => { try { const x = JSON.parse(lsGet(SHUT_KEY()) || '{}'); return x.day === todayKey() && Array.isArray(x.keys) ? x.keys : []; } catch { return []; } };
+  function hush(key) {
+    const keys = shutToday();
+    if (!keys.includes(key)) lsSet(SHUT_KEY(), JSON.stringify({ day: todayKey(), keys: [...keys, key] }));
+    ctx.onLine();
+  }
   /** Une seule ligne, la plus pressée : le salon qui vient de finir, mon rendez-vous, une réponse reçue, un salon ouvert, le rendez-vous du jour, le fil. */
   function homeLine() {
     const { over, soon, open: on, day } = ensemble.lines;
     const shut = uid() ? shutToday() : [];
     for (const f of [over, soon, heardLine, on, day, feedLine]) {
       const l = f();
-      if (l && !shut.includes(l.key)) return { close() { lsSet(SHUT_KEY(), JSON.stringify({ day: todayKey(), keys: [...shut, l.key] })); ctx.onLine(); }, ...l };
+      if (l && !shut.includes(l.key)) return { close: () => hush(l.key), ...l };
     }
     return null;
   }
@@ -903,6 +907,7 @@ export function createPromo(ctx) {
     render();
     showRoom();
     if (v2()) {
+      ui.unsay('salon');                       // les salons ouverts sont en tête du fil
       if (ctx.visible()) ensemble.watch(true);
       loadFeed();
       loadNews(false);
@@ -1359,7 +1364,7 @@ export function createPromo(ctx) {
   /** Ce qui entre à l'écran : l'aperçu de la dernière réponse d'une publication, la suite du fil. */
   function watchScreen() {
     if (eye) { eye.disconnect(); eye = null; }
-    if (typeof IntersectionObserver === 'undefined') { [...ensemble.live(), ...feed.posts].forEach(loadLast); return; }
+    if (typeof IntersectionObserver === 'undefined') { feed.posts.forEach(loadLast); return; }
     eye = new IntersectionObserver(seen => {
       for (const e of seen) {
         if (!e.isIntersecting) continue;
@@ -1399,12 +1404,10 @@ export function createPromo(ctx) {
   function renderFeed() {
     const el = $('promoFeed');
     if (!el || !v2()) return;
-    // On écrit en ce moment : c'est en tête, quelle que soit la salle affichée
-    const now = ensemble.live();
     const shown = feed.posts.filter(p => !isMuted(p.uid) && !ensemble.hides(p));
     // Puis ce que je viens de publier, et les questions que personne n'a relevées ; le reste, du plus récent au plus ancien
     const first = [...feed.sent, ...feed.lead].map(id => shown.find(p => p.id === id)).filter(Boolean);
-    let html = [...new Set([...now, ...first, ...shown])].map(postHTML).join('');
+    let html = [...new Set([...first, ...shown])].map(postHTML).join('');
     if (!html) {
       const empty = feed.loading || feed.key === null ? 'Lecture du fil…'
         : feed.error ? 'Impossible de lire le fil pour le moment. <button type="button" class="link-btn" onclick="promoDo(\'refresh\')">Réessayer</button>'
@@ -1418,7 +1421,8 @@ export function createPromo(ctx) {
       if (old) html += `<div class="feed-old"><h3 class="feed-sep">Avant le fil</h3>${old}</div>`;
     }
     const long = new Set([...el.querySelectorAll('.post-text.all')].map(t => t.closest('.post').dataset.post));
-    el.innerHTML = html;
+    // On écrit en ce moment : c'est en tête, à part des publications, quelle que soit la salle affichée
+    el.innerHTML = ensemble.feedHTML() + html;
     long.forEach(fullText);
     clampTexts(el);
     $('promoMore').classList.toggle('hidden', !feed.more);
@@ -2141,7 +2145,7 @@ export function createPromo(ctx) {
     mute: (u, name) => mute(u, name, true), unmute, report: what => openReport({ ...what, text: 'Sa caméra, dans un salon d\'écriture', c: 'camera' }),
     find: postOf, add: addToFeed, drop: dropFromFeed,
     redraw() { if (ctx.visible()) { renderTogether(); renderFeed(); } ctx.onLine(); },
-    line: () => ctx.onLine(), shut: key => shutToday().includes(key),
+    line: () => ctx.onLine(), shut: key => shutToday().includes(key), hush,
     talk: { id: () => (talk ? talk.id : ''), post: () => (talk ? talk.post : null), open: id => openTalk(id), toEnd,
       quiet: () => { const el = talk && !talk.sending && $('tkReplies').querySelector('.tk-wait[data-quiet]'); if (el) el.textContent = typo(ensemble.quietText(talk.post)); } },
     get: lsGet, set: lsSet, ui,
@@ -2211,7 +2215,7 @@ export function createPromo(ctx) {
     /** On quitte la page (ou on n'y est pas) : plus d'écoute en direct, une ligne à jour. */
     refreshLine() { ensemble.watch(false); loadLine(); },
     /** Le salon d'écriture : { back(), leave(), showing(), ended(fin), over() (la fin, tant que l'on n'y a pas répondu), invited(id), openInvite(), pending(), camOff() }. */
-    salon: { back: ensemble.back, leave: () => ensemble.leave(), showing: ensemble.showing, ended: ensemble.finished, over: ensemble.over, beside: ensemble.beside, invited: ensemble.invited, openInvite: ensemble.openInvite, pending: ensemble.pending, camOff: ensemble.camOff,
+    salon: { back: ensemble.back, leave: () => ensemble.leave(), showing: ensemble.showing, ended: ensemble.finished, over: ensemble.over, beside: ensemble.beside, crew: ensemble.crew, invited: ensemble.invited, openInvite: ensemble.openInvite, pending: ensemble.pending, camOff: ensemble.camOff,
       meets: ensemble.meets, openRdv: ensemble.openRdv, crew: ensemble.crew },
     isAvailable: () => available === true,
     isMember: () => !!me,

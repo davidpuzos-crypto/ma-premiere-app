@@ -682,6 +682,16 @@ export function creditedLater(state, k) {
   return null;
 }
 
+/**
+ * Ce texte (son empreinte, fp) a déjà été lu, mot pour mot : les lectures de ce document faites depuis, de la plus récente à la plus
+ * ancienne. null s'il est nouveau, ou si c'est encore la dernière lecture.
+ */
+export function readSince(log, fp, key) {
+  const at = fp ? (log || []).map(e => e.f).lastIndexOf(fp) : -1;
+  const since = at < 0 ? [] : log.slice(at + 1).filter(e => e.k === key || e.k === log[at].k);
+  return since.length ? since.reverse() : null;
+}
+
 /** Ce qu'une synchro a porté à un jour passe à un autre : pages écrites, reprises et coupes. */
 export function moveSync(state, e, to) {
   if (e.d === to) return;
@@ -1288,7 +1298,10 @@ export function normalizeTitle(s) {
 // Ce qui entoure le texte sans en être un chapitre (titres normalisés : minuscules, sans accents)
 const SIDE_PART = new RegExp(`^(${[
   '(bibliograph|webograph|sitograph|filmograph|appendi|remerciement|acknowledg|preface|dedicace|glossaire|sommaire|avant propos).*',
-  '(table (des|of)|annexes?|abstract|sigles|abreviations|acronymes)( .*)?',
+  '(tables? (des|of)|lists? of (figures|tables|abbreviations|symbols|acronyms|illustrations|publications)|annexes?|abstract|sigles|abreviations|acronymes|serment|permis d imprimer)( .*)?',
+  'page de (titre|garde)|(premiere |quatrieme )?(de )?couverture|avertissement( au(x)? lecteurs?)?|lexique|mots? cles|keywords|summary|nomenclature|notations|symboles|(table of )?contents',
+  'publications( (de l auteur|et communications|scientifiques|personnelles).*)?',
+  '(attestation|declaration|engagement|charte)( (de|du|d|sur))? (non plagiat|anti plagiat|l honneur|originalite|authenticite).*',
   'references( (bibliographiques?|citees?|et (sources|notes)|electroniques))*',
   // « Sources et méthodes », « Notes de terrain », « Résumé des entretiens », « Liste des enquêtés » : du texte, à compter
   'sources( (et (references|bibliographie)|primaires|secondaires|citees|consultees|imprimees|manuscrites|orales))*',
@@ -1299,6 +1312,36 @@ const SIDE_PART = new RegExp(`^(${[
 ].join('|')})$`);
 /** Bibliographie, sommaire, annexes, remerciements… : une partie laissée de côté par défaut quand un document fait le plan. */
 export const isSidePart = title => SIDE_PART.test(normalizeTitle(title)) || /^annexes? /.test(normalizeFull(title));    // « Annexe 2 : grille d'entretien »
+
+/**
+ * Dans un chapitre, la bibliographie ou les annexes qui le ferment, la page de garde ou le sommaire qui l'ouvrent : ce n'est pas du texte
+ * non plus. titles : les titres de ses sections, dans l'ordre. Rend, pour chacune, si elle est de celles-là.
+ */
+const SIDE_END = /^(bibliograph|webograph|sitograph|references?$|references? (bibliographiques?|citees?)|sources et (references|bibliographie)|annexes?\b|appendi|tables? des|liste des (figures|tableaux|illustrations|annexes)|index$|glossaire|lexique$)/;
+const SIDE_START = /^(page de (titre|garde)|couverture|remerciement|dedicace|sommaire|tables? des|liste des (figures|tableaux|illustrations|sigles|abreviations)|avertissement$)/;
+export function sideSections(titles) {
+  const t = titles.map(normalizeTitle);
+  const full = titles.map(normalizeFull);
+  const out = titles.map(() => false);
+  for (let i = t.length - 1; i >= 0 && (SIDE_END.test(t[i]) || /^annexes? /.test(full[i])); i--) out[i] = true;
+  for (let i = 0; i < t.length && SIDE_START.test(t[i]); i++) out[i] = true;
+  return out;
+}
+
+/**
+ * Ce qui suit la bibliographie est en annexe, même sans le dire (« Grille d'entretien », « Tableaux ») : sauf une partie, un chapitre
+ * ou une conclusion, et si ce n'est pas un gros morceau. list : [{ title, pages, at }] dans l'ordre (at : où elle commence, de 0 à 1).
+ * Rend l'ensemble des rangs.
+ */
+const BODY_RE = /^((premiere|deuxieme|troisieme|quatrieme|cinquieme) partie|introduction|conclusion|(chapitre|chapter|partie|part|livre|tome) )/;
+export function afterSources(list) {
+  const from = list.findIndex(x => x.at > 0.5 && /^(bibliograph|references?( bibliographiques?| citees?)?$|sources et bibliograph)/.test(normalizeTitle(x.title)));
+  if (from < 0) return new Set();
+  const rest = list.map((x, i) => i).filter(i => i > from && !isSidePart(list[i].title));
+  const all = list.reduce((s, x) => s + x.pages, 0);
+  if (rest.some(i => BODY_RE.test(normalizeFull(list[i].title)) || BODY_RE.test(normalizeTitle(list[i].title))) || rest.reduce((s, i) => s + list[i].pages, 0) > all * 0.35) return new Set();
+  return new Set(rest);
+}
 
 /** Titre normalisé AVEC la numérotation (pour distinguer « Article 1 » et « Article 2 »). */
 export function normalizeFull(s) { return cleanPunct(basicNorm(s)); }

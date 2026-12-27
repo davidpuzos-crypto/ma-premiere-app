@@ -512,7 +512,7 @@ body.wr-focus .wr-status:is(:hover, :focus-within) > * { opacity: 1; }
    L'éditeur occupe exactement la partie visible de l'écran : ses barres n'y bougent jamais, le texte défile entre elles,
    et le clavier ne recouvre ni la ligne qu'on écrit ni un bouton. */
 html.wr-full, html.wr-full body { overflow: hidden; }
-html.wr-full :is(.sidebar, .topbar, .tabbar, .colophon, .chrono-pill, #iosInstallBanner) { visibility: hidden !important; }
+html.wr-full :is(.sidebar, .topbar, .tabbar, .colophon, #iosInstallBanner) { visibility: hidden !important; }
 html.wr-full .wr {
   --side: 12px;
   position: fixed; z-index: 170; top: var(--vv-top, 0px); left: 0; right: 0; height: 100vh; height: var(--vv-h, 100dvh); min-height: 0;

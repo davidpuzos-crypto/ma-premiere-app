@@ -22,6 +22,16 @@ const RANGE_FROM = 24 * 1024 * 1024;   // au-delà, lecture par morceaux
 const FILE_CHUNK = 4 * 1024 * 1024;
 const NET_CHUNK = 1024 * 1024;
 
+/** « D:20270126140300+01'00' » : le moment où le PDF a été fait, en millisecondes ; null si ce n'est pas une date. */
+export function pdfDate(s) {
+  const m = /^(?:D:)?(\d{4})(\d{2})(\d{2})(\d{2})?(\d{2})?(\d{2})?\s*(?:(Z)|([+-])(\d{2})'?(\d{2})?)?/.exec(String(s || '').trim());
+  if (!m) return null;
+  const [y, mo, d, h, mi, se] = m.slice(1, 7).map(x => Number(x || 0));
+  const off = m[8] ? (m[8] === '-' ? -1 : 1) * (Number(m[9]) * 60 + Number(m[10] || 0)) : 0;
+  const at = m[7] || m[8] ? Date.UTC(y, mo - 1, d, h, mi, se) - off * 60000 : new Date(y, mo - 1, d, h, mi, se).getTime();
+  return at > 946684800000 ? at : null;
+}
+
 export class PdfError extends Error {
   constructor(code) { super(code); this.code = code; }
 }
@@ -173,6 +183,7 @@ export async function readPdfDocument(source, opts = {}) {
     const meta = await doc.getMetadata().catch(() => null);
     const mark = await doc.getMarkInfo().catch(() => null);
     const info = (meta && meta.info) || {};
+    const savedAt = pdfDate(info.ModDate) || pdfDate(info.CreationDate);
     const pages = new Array(n);
     const sizes = new Array(n);
     let tags = [];
@@ -245,6 +256,7 @@ export async function readPdfDocument(source, opts = {}) {
     if (!res.scanned) await lookForPictures(lib, doc, res.segments, n);
     res.producer = String(info.Producer || info.Creator || '').slice(0, 80);
     res.docTitle = String(info.Title || '').slice(0, 200);
+    res.savedAt = savedAt;
     return res;
   } catch (e) {
     throw fail(e);

@@ -16,7 +16,7 @@
      3. la mise en forme : lignes courtes en plus gros que le texte ;
      4. les titres du plan déjà saisi, retrouvés dans le texte.
 ============================================================ */
-import { countWords, signs, guessHeadings, titleKey, relevelByNumbering } from './outline.js';
+import { countWords, signs, guessHeadings, titleKey, ranksStyles, relevelByNumbering } from './outline.js';
 import { spans } from './pages.js';
 
 const median = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
@@ -79,31 +79,54 @@ export function linesFromItems(items) {
 }
 
 /**
+ * LaTeX, sans police à accents : « coh´erents », « `a », « fran¸cais ». Dans le PDF, l'accent est une lettre à part, posée
+ * avant la sienne : on les réunit. Seulement dans un document qui en est là : ailleurs, « l´eau » porte une apostrophe mal tapée.
+ */
+const LOOSE = { '´': '\u0301', '`': '\u0300', '¨': '\u0308', 'ˆ': '\u0302', '˜': '\u0303' };
+export function mendAccents(pages) {
+  let n = 0;
+  for (const pg of pages) for (const ln of pg.lines) if (/[´`¨ˆ¸]/.test(ln.text)) for (const m of ln.text.matchAll(/(\p{L}{2,})[´`¨ˆ¸][aceiouı]/gu)) if (!/qu$/i.test(m[1])) n++;
+  if (n < 3) return;
+  const join = (all, before, mark, letter) => before + ((letter === 'ı' ? 'i' : letter) + LOOSE[mark]).normalize('NFC');
+  for (const pg of pages) {
+    for (const ln of pg.lines) {
+      if (/[´`¨ˆ˜¸]/.test(ln.text)) ln.text = ln.text.replace(/(^|[^`´])([´`¨ˆ˜]) ?([aeiouynAEIOUYNı])/g, join).replace(/¸ ?([cC])|([cC])¸/g, (all, a, b) => ((a || b) + '\u0327').normalize('NFC'));
+    }
+  }
+}
+
+/**
  * En-têtes et pieds de page : lignes courtes, en haut ou en bas de page, qui reviennent de page en page
  * (au numéro près). Marque line.hf = true : elles ne sont ni du texte rédigé, ni des titres.
  */
 export function markRunning(pages) {
   const seen = new Map();
   const cand = [];
-  const sig = t => titleKey(t).replace(/\d+/g, '').slice(0, 60);
+  const sig = t => titleKey(t).replace(/\d+/g, '').replace(/\s+/g, ' ').trim().slice(0, 60);
   pages.forEach((pg, i) => {
     const H = pg.h || 842;
+    // Un peu plus loin du bord, seules les deux premières et les deux dernières lignes de la page peuvent en être
+    const ys = pg.lines.map(l => l.y).sort((a, b) => a - b);
+    const [first, last] = [ys[Math.min(1, ys.length - 1)], ys[Math.max(0, ys.length - 2)]];
     for (const ln of pg.lines) {
-      const top = ln.y < H * 0.11;
-      const bottom = ln.y > H * 0.9;
+      const top = ln.y < H * (ln.y <= first ? 0.14 : 0.11);
+      const bottom = ln.y > H * (ln.y >= last ? 0.88 : 0.9);
       if (!top && !bottom) continue;
       if (countWords(ln.text) > 16) continue;
-      const k = `${top ? 't' : 'b'}|${sig(ln.text)}`;
+      // Une note de bas de page commence par un nombre, elle aussi : le sien ne suit pas celui des pages
+      const no = bottom ? /^\s*(\d{1,4})\s?\p{L}/u.exec(ln.text) : null;
+      const k = `${top ? 't' : 'b'}|${Math.round(ln.size)}|${no ? no[1] - i : ''}|${sig(ln.text)}`;
       if (!seen.has(k)) seen.set(k, new Set());
       seen.get(k).add(i);
-      cand.push([ln, k]);
+      cand.push([ln, k, i]);
     }
   });
-  const need = Math.max(3, Math.round(pages.length * 0.04));
-  for (const [ln, k] of cand) {
-    // Un numéro de page seul (signature vide) ou un texte qui revient sur plusieurs pages
+  for (const [ln, k, i] of cand) {
+    // Un numéro de page seul, ou un texte qui revient d'une page à l'autre, ou une page sur deux. « Chapitre 1 », « Chapitre 2 »
+    // en haut de leur page ne reviennent pas ainsi ; l'en-tête propre à un chapitre, si
     const alone = /^[\s\divxlcIVXLC.\-–—/|]*$/.test(ln.text) && ln.text.trim().length <= 12;
-    if (alone || seen.get(k).size >= need) ln.hf = true;
+    const at = seen.get(k);
+    if (alone || (at.size >= 3 && [1, 2, -1, -2].some(d => at.has(i + d)))) ln.hf = true;
   }
 }
 
@@ -130,6 +153,7 @@ function lineMatches(lineKey, key) {
 export function analyzePdfModel(model, opts = {}) {
   const pages = (model && model.pages) || [];
   const total = pages.length;
+  mendAccents(pages);
   markRunning(pages);
 
   // Lignes dans l'ordre du flux, avec leur page
@@ -224,7 +248,8 @@ export function analyzePdfModel(model, opts = {}) {
     heads = fromMarks(model.tags, true);
     if (heads.length >= 2) {
       headingSource = 'tags';
-      const lv = relevelByNumbering(heads);
+      // Des balises qui rangent déjà « I. », « A. » et « 1. » sur des rangs différents savent ce qu'elles font
+      const lv = ranksStyles(heads) ? null : relevelByNumbering(heads);
       if (lv) heads.forEach((h, i) => { h.level = lv[i]; });
     } else heads = [];
   }
@@ -302,19 +327,20 @@ export function analyzePdfModel(model, opts = {}) {
   // Une ligne d'un autre corps ou d'une autre graisse que la précédente (un intertitre, puis le texte qui le suit)
   // commence une nouvelle ligne : un titre ne se colle pas à la première phrase de sa section.
   const textOf = (a, b, pick) => {
-    let s = '';
+    const out = [];                                  // en morceaux : reprendre toute la chaîne à chaque ligne figeait un téléphone sept secondes
     let prev = null;
     for (let i = a; i < b; i++) {
       const ln = all[i];
       if (small(ln) !== pick) continue;
       const t = ln.text;
       const other = prev && (Math.abs(ln.size - prev.size) > 0.35 || !!ln.bold !== !!prev.bold);
-      if (other) s += '\n' + t;
-      else if (/[\p{L}]-$/u.test(s) && /^[\p{Ll}]/u.test(t)) s = s.slice(0, -1) + t;
-      else s += (s ? ' ' : '') + t;
+      const end = out.length ? out[out.length - 1] : '';
+      if (other) out.push('\n' + t);
+      else if (/[\p{L}]-$/u.test(end) && /^[\p{Ll}]/u.test(t)) { out[out.length - 1] = end.slice(0, -1); out.push(t); }
+      else out.push((out.length ? ' ' : '') + t);
       prev = ln;
     }
-    return s;
+    return out.join('');
   };
   const measure = (a, b) => {
     const t = [textOf(a, b, false), textOf(a, b, true)].filter(Boolean);

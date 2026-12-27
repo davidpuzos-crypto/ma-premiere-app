@@ -26,7 +26,7 @@ const END_KEPT = 18 * 60 * MIN;     // une fin à laquelle on n'a pas répondu s
 const LINE_KEPT = 6 * 60 * MIN;     // ma ligne reste quelques heures après la séance, pour le total ; ensuite je l'efface
 const TOGETHER = 300;               // cinq minutes d'écriture : on a vraiment écrit avec les autres
 const OFTEN = 3;                    // à partir de trois fois, on me le dit
-const DEEDS = [['fait', 'C\'est fait'], ['partie', 'En partie'], ['non', 'Pas cette fois']];
+const DEEDS = [['fait', 'C\'est fait'], ['partie', 'Ça avance'], ['non', 'Pas cette fois']];
 
 /** « 55 min », « 1 h 05 », « moins d'une minute ». */
 export const said = secs => (secs < 60 ? 'moins d\'une minute' : fmtDuration(Math.floor(secs / 60)));
@@ -257,8 +257,9 @@ export function createSalle(ctx) {
     } else if (r.mine) {
       const first = r.wrote.length < 2;                       // jamais « personne » : j'ouvre la salle, et l'on peut venir
       const t = clock.text();
-      title = phase === 'rest' ? 'C\'est la pause' : first ? 'Vous ouvrez la salle' : phase === 'wait' ? `On commence à ${hour(r.start)}` : 'On écrit';
-      sub = [phase === 'rest' ? `On reprend à ${hour(k.until)}.` : phase === 'wait' && first ? `On commence à ${hour(r.start)}.` : '',
+      const goal = asking ? '' : cap((place() || {}).b || '');           // ce que j'écris : c'est le titre de ma séance
+      title = phase === 'rest' ? 'C\'est la pause' : goal || (first ? 'Vous ouvrez la salle' : phase === 'wait' ? `On commence à ${hour(r.start)}` : 'On écrit');
+      sub = [phase === 'rest' ? `On reprend à ${hour(k.until)}.` : phase === 'wait' && (goal || first) ? `On commence à ${hour(r.start)}.` : '',
         !others.length ? `On peut vous rejoindre jusqu'à ${hour(r.end)}.` : phase === 'work' ? `Jusqu'à ${hour(r.end)}.` : ''].filter(Boolean).join(' ');
       // À la pause, plus rien n'appelle ici : c'est le moment de se parler
       acts = (t ? act('text', '', t.label, `btn ${phase === 'rest' ? 'df-ghost' : 'btn-primary'}`, t.icon) : '') + (others.length ? '' : act('invite', r.id, 'Inviter', 'btn df-ghost', 'share'));
@@ -272,7 +273,7 @@ export function createSalle(ctx) {
         <svg class="df-ring" viewBox="0 0 120 120" aria-hidden="true"><circle class="df-tr" cx="60" cy="60" r="54"/><circle class="df-fi" id="slFill" cx="60" cy="60" r="54" pathLength="100"/></svg>
         <p class="df-num" role="timer" aria-live="off">${phase === 'done' ? `<b id="slNum">${icon('check', 'ic-lg')}</b>` : `<span>${unit}</span><b id="slNum"></b>`}</p>
       </div>
-      <div class="sl-say"><p class="sl-title">${title}</p>${sub ? `<p class="sl-sub">${esc(cap(sub))}</p>` : ''}${acts ? `<div class="df-acts">${acts}</div>` : ''}</div>`;
+      <div class="sl-say"><p class="sl-title${title.length > 24 ? ' long' : ''}" tabindex="-1">${esc(title)}</p>${sub ? `<p class="sl-sub">${esc(cap(sub))}</p>` : ''}${acts ? `<div class="df-acts">${acts}</div>` : ''}</div>`;
   }
 
   /* ---------- La table : mon objectif, les personnes présentes et le leur ---------- */
@@ -285,11 +286,11 @@ export function createSalle(ctx) {
     const who = shut ? ', pour vous' : linesOf(r.id) ? ', la promo peut le voir' : '';
     return `<section class="sl-aim"><p class="sl-ask">Qu'allez-vous écrire ?</p>${chips}${field}<p class="form-hint">Facultatif${who}.</p></section>`;
   }
-  const whoHTML = (name, b) => `<span class="sl-who"><b>${esc(name)}</b>${b ? `<span>${esc(b)}</span>` : ''}</span>`;
+  const whoHTML = (name, b) => `<span class="sl-who"><b>${esc(name)}</b>${b ? ` <span>${esc(b)}</span>` : ''}</span>`;
   /** Une personne : son visage, son nom, ce qu'elle écrit. Un toucher ouvre sa fiche, d'où l'on peut la masquer ou la signaler. */
   function rowHTML(u, line) {
     const name = ctx.who(u) || 'Membre';
-    return `<li><button type="button" class="sl-row" onclick="openFellow('${esc(u)}')">${ctx.face(u, name, ' avatar-sm')}${whoHTML(name, line && line.b)}</button></li>`;
+    return `<li><button type="button" class="sl-row" onclick="openFellow('${esc(u)}')">${ctx.face(u, name)}${whoHTML(name, line && cap(line.b))}</button></li>`;
   }
   function deskHTML(r, k, there) {
     if (k.phase === 'done') return isEnd(r) ? endHTML() : '';
@@ -297,10 +298,10 @@ export function createSalle(ctx) {
     ctx.need(others);
     const rows = others.map(u => rowHTML(u, all[u])).join('');
     if (!r.mine) return rows && `<ul class="sl-list sl-people">${rows}</ul>`;
+    // Mon objectif se lit en tête : la table montre les autres
     const p = place();
-    const me = asking ? '' : `<li class="sl-row">${ctx.face(ctx.me(), ctx.name(), ' avatar-sm')}${whoHTML('Vous', p.b)}${act('aim', '', p.b ? 'Changer' : 'Me donner un objectif', 'link-btn')}</li>`;
-    return `${asking ? askHTML(r, p) : ''}${me || rows ? `<ul class="sl-list sl-people">${me}${rows}</ul>` : ''}
-      <p class="sl-links">${others.length ? act('invite', r.id, 'Inviter quelqu\'un', 'link-btn') : ''}${act('leave', '', 'Quitter le salon', 'link-btn')}</p>`;
+    return `${asking ? askHTML(r, p) : ''}${rows ? `<ul class="sl-list sl-people">${rows}</ul>` : ''}
+      <p class="sl-links">${asking ? '' : act('aim', '', p.b ? 'Changer d\'objectif' : 'Me donner un objectif', 'link-btn')}${others.length ? act('invite', r.id, 'Inviter', 'link-btn') : ''}${act('leave', '', 'Quitter le salon', 'link-btn')}</p>`;
   }
 
   /* ---------- Ce qui s'affiche ---------- */
@@ -347,7 +348,7 @@ export function createSalle(ctx) {
     const word = !folded ? 'Replier la discussion' : fresh > 0 ? `${fresh} message${fresh > 1 ? 's' : ''}${k.phase !== 'work' ? '' : k.until < r.end ? ' pour la pause' : ' pour la fin'}` : there.length < 2 ? 'Revoir la discussion' : 'Dire un mot aux autres';
     fillBlock(hush, `${icon('bubble', 'ic-sm')}<span>${word}</span>${icon('chevron-down', 'ic-sm')}`);
 
-    const key = [r.id, k.phase, r.mine, there.join(), r.wrote.length, done && JSON.stringify(mem().fin), [...there, ...r.wrote].map(ctx.who).join(), ctx.busy()].join('|');
+    const key = [r.id, k.phase, r.mine, !asking && p && p.b, there.join(), r.wrote.length, done && JSON.stringify(mem().fin), [...there, ...r.wrote].map(ctx.who).join(), ctx.busy()].join('|');
     if (key !== head) {
       head = key;
       box.classList.toggle('is-off', k.phase === 'rest' || k.phase === 'wait');
@@ -380,13 +381,13 @@ export function createSalle(ctx) {
   function setGoal(text) {
     const p = place();
     if (!p) return;
-    const b = cleanLine(text, LIMITS.goal);
+    const b = cap(cleanLine(text, LIMITS.goal));
     if (document.activeElement) document.activeElement.blur();        // le champ s'en va : la table peut se redessiner, le clavier se referme
     asking = false;
     own = null;
     if (b !== p.b) { p.b = b; save(); say(p, { b }, ctx.mine().here(null).length); }
     paint();
-    focusOn('#tkDesk [data-sl="aim"]');
+    focusOn('#tkRoom .sl-title');
   }
   /** Une réponse donnée, la question d'après prend sa place. */
   function answer(what) {
