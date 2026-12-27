@@ -16304,6 +16304,97 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('Les nombres du plan, au doigt : Entrée referme, retouché il se retape en entier, un total qui change se dit et se remet', async () => {
+    const uid = 'u_nombres';
+    const doc = shelfPlan([4, 0, 0], { trackedSince: addDays(TODAY, -20), deadline: addDays(TODAY, 100) });
+    doc.chapters[0].targetPages = 12; doc.chapters[1].targetPages = 10; doc.chapters[2].targetPages = 6;       // 28 pages, dont 4 écrites
+    const { ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: 'nombres@example.com' }, store: { [`users/${uid}/thesis/main`]: doc } });
+    await page.goto(BASE);
+    await page.waitForSelector('.chapter-card');
+    const last = async () => { await flush(page); return docOf(page, uid); };
+    const aims = d => d.chapters.map(c => c.targetPages);
+    const written1 = '#win-c1', aim = i => `#ch-c${i} .target-input`;
+    const field = sel => page.$eval(sel, e => [e.value, document.activeElement === e]);
+
+    // 1. « 5 », Entrée, puis on se ravise : « 6 ». Jamais 56
+    await page.tap(written1);
+    await page.keyboard.type('5');
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await field(written1), ['5', false], 'Entrée referme le champ');
+    await page.tap(written1);
+    await page.keyboard.type('6');
+    assert.deepEqual(await field(written1), ['6', true]);
+    // Sans l'avoir quitté : le retoucher après avoir tapé reprend le nombre entier
+    await page.waitForTimeout(800);
+    await page.tap(written1);
+    await page.keyboard.type('7');
+    assert.deepEqual(await field(written1), ['7', true]);
+    await page.keyboard.press('Enter');
+    let d = await last();
+    assert.deepEqual([d.chapters[0].writtenPages, d.activity[TODAY]], [7, 3]);
+    assert.ok(!(await toasts(page)).some(t => /quart|moitié/i.test(t)), 'un quart juste atteint se fête, mais sans palier inventé pendant la frappe');
+
+    // 2. Quatre pages prévues de plus : le total bouge, cela se dit, et « Garder 28 pages » le remet en prenant aux autres
+    await page.tap(aim(1));
+    await page.keyboard.type('16');
+    await page.keyboard.press('Enter');
+    await toastSeen(page, /^32 pages en tout, 4 de plus\./);
+    assert.deepEqual(aims(await last()), [16, 10, 6]);
+    await page.tap('.toast[data-key="aim"] .toast-act >> text=Garder 28 pages');
+    await toastSeen(page, /^28 pages en tout, comme avant/);
+    d = await last();
+    assert.deepEqual([d.chapters[0].targetPages, target(d)], [16, 28], 'celui qu\'on vient de choisir reste');
+    // Plusieurs lignes d'affilée : c'est le total d'avant la première qui se garde
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+    for (const [i, v] of [[1, '18'], [3, '9']]) { await page.tap(aim(i)); await page.keyboard.type(v); await page.keyboard.press('Enter'); }
+    await toastSeen(page, /de plus\./);
+    await page.tap('.toast[data-key="aim"] .toast-act >> text=Garder 28 pages');
+    d = await last();
+    assert.deepEqual([d.chapters[0].targetPages, d.chapters[2].targetPages, target(d)], [18, 9, 28]);
+    // Un champ vidé ne vide rien
+    await page.tap(aim(1));
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Enter');
+    assert.deepEqual([await field(aim(1)), target(await last())], [['18', false], 28]);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('« +1 page » : une partie qui a juste ses pages prévues laisse la place à la suivante ; un palier ne se fête pas en pleine frappe', async () => {
+    const uid = 'u_suivante';
+    const doc = shelfPlan([1, 0, 0], { trackedSince: addDays(TODAY, -20) });
+    doc.chapters[0].targetPages = 3; doc.chapters[1].targetPages = 9; doc.chapters[2].targetPages = 8;       // 20 pages
+    const { ctx, page } = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, user: { uid, email: 'suivante@example.com' }, store: { [`users/${uid}/thesis/main`]: doc } });
+    await page.goto(BASE);
+    await page.waitForSelector('.chapter-card');
+    const last = async () => { await flush(page); return docOf(page, uid); };
+    const pages = d => d.chapters.map(c => c.writtenPages);
+    assert.match(await said(page, 'tdCap'), /Introduction/);
+    for (let i = 0; i < 2; i++) await page.tap('#tdPrimary');
+    assert.match(await said(page, 'tdCap'), /État de l'art/, 'l\'introduction a ses trois pages');
+    await page.tap('#tdPrimary');
+    let d = await last();
+    assert.deepEqual(pages(d), [3, 1, 0]);
+    // On continue dedans au-delà de ce qui était prévu : on y reste. La page d'avant se retire là où elle a été notée
+    await page.tap('#ch-c1 .pg-btn.plus');
+    assert.match(await said(page, 'tdCap'), /Introduction/);
+    await page.tap('#tdPrimary');
+    d = await last();
+    assert.deepEqual(pages(d), [5, 1, 0]);
+    // « 2 » en route vers « 2,5 », « 25 » par erreur : rien ne se fête tant que le nombre n'est pas fini
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+    await page.tap('#win-c2');
+    await page.keyboard.type('15');
+    await page.waitForTimeout(300);
+    assert.deepEqual((await toasts(page)).filter(t => /quart|moitié|trois quarts/i.test(t)), []);
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Enter');
+    d = await last();
+    assert.deepEqual([pages(d), Object.keys(d.milestones || {}).filter(k => d.milestones[k])], [[5, 1, 0], ['25']]);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Fermer la page dans la seconde : la page notée se retrouve, même si la base de l\'appareil n\'a rien reçu', async () => {
     const at = (hour, more = {}) => ({ ...shelfPlan([6, 28, 12]), updatedAt: `${addDays(TODAY, -1)}T${hour}:00:00.000Z`, clientId: 'ailleurs', ...more });
     /** Une page notée, la fenêtre fermée aussitôt, et rouverte : la base est alors comme avant ce geste, ou telle que then la dit. */

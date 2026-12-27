@@ -4829,12 +4829,12 @@ document.addEventListener('input', e => { _numAt = 0; if (isNumField(e.target)) 
 document.addEventListener('click', e => {
   const el = e.target;
   if (!isNumField(el) || document.activeElement !== el) return;
-  if (_numTyped) { _numTyped = false; el.select(); return; }
+  if (_numTyped) { _numTyped = false; _numAt = performance.now(); }
   if (!_numAt || performance.now() - _numAt > 700) return;
   const again = () => { if (_numAt && document.activeElement === el) el.select(); };
   again();
   setTimeout(() => { again(); _numAt = 0; }, 0);
-});
+}, true);                           // avant que la ligne du plan n'arrête le toucher, qui replierait le chapitre
 
 /** Un volet qu'on ouvre dans une fenêtre se montre en entier : rien à faire défiler pour lire la réponse. */
 document.addEventListener('click', e => {
