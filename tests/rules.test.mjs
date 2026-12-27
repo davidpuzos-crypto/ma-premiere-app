@@ -45,6 +45,9 @@ await ok('je mets ma fiche à jour', setDoc(doc(alice, 'profiles/alice'), profil
 await ok('fiche minimale (sans discipline ni année)', setDoc(doc(bob, 'profiles/bob'), (() => { const p = profile({ name: 'Et al.', notes: [], heat: {} }); delete p.field; delete p.year; delete p.joinedAt; delete p.v; return p; })()));
 await ok('fiche sans avancement (la personne le garde pour elle)', setDoc(doc(bob, 'profiles/bob'), profile({ name: 'Et al.', week: '', pct: 0, weekPages: 0, streak: 0, heat: {}, notes: [] })));
 await ok('une fiche se lit sans compte, par son lien', getDoc(doc(anon, 'profiles/alice')));
+await no('sans compte : pas la fiche de qui garde son avancement pour soi', getDoc(doc(anon, 'profiles/bob')));
+await ok('avec un compte, elle se lit', getDoc(doc(alice, 'profiles/bob')));
+await no('sans compte : une fiche inexistante ne se demande pas', getDoc(doc(anon, 'profiles/personne')));
 await ok('une fiche inexistante se demande sans erreur (sert à savoir si la promo est ouverte)', getDoc(doc(alice, 'profiles/personne')));
 await no('sans compte : pas de liste des fiches', getDocs(collection(anon, 'profiles')));
 await ok('connecté : liste des fiches, triée et limitée', getDocs(query(collection(bob, 'profiles'), orderBy('updatedAt', 'desc'), limit(100))));
@@ -724,7 +727,7 @@ console.log('\nÉcrits de groupe');
 
 console.log('\nQuitter la promo');
 await ok('je supprime ma fiche', deleteDoc(doc(alice, 'profiles/alice')));
-assert.equal((await getDoc(doc(anon, 'profiles/alice'))).exists(), false);
+assert.equal((await getDoc(doc(bob, 'profiles/alice'))).exists(), false);
 
 // Si les tests de bout en bout ont tourné avant (node tests/e2e.cjs), on rejoue ici, face aux vraies
 // règles, les écritures que l'application a réellement faites dans la promo.

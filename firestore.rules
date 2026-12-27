@@ -111,7 +111,8 @@ service cloud.firestore {
     }
 
     match /profiles/{uid} {
-      allow get: if true;            // une fiche se consulte par son lien, sans compte
+      // Une fiche se consulte par son lien, sans compte, tant que la personne montre son avancement
+      allow get: if signedIn() || resource.data.week != '';
       allow list: if signedIn();     // la liste est réservée aux personnes connectées
       allow create, update: if isMe(uid) && notBanned() && okProfile(request.resource.data);
       // La modération ne change qu'une chose à la fiche de quelqu'un d'autre : elle en retire la photo
