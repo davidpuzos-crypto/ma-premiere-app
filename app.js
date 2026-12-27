@@ -778,6 +778,7 @@ function resetProject() {
   _prints.clear();
   liveReset();
   _pendingReview = null;
+  _aside = '';
   Object.assign(_syncState, { at: 0, refused: 0, failed: 0, error: '' });
   _linkChecked.clear();
   _autoSkip.clear();
@@ -5614,6 +5615,7 @@ function openAgenda(day) {
 let _dx = null;             // modèle affiché dans l'aperçu
 let _linked = [];           // fichiers liés sur cet appareil : [{ key, name, handle }]
 let _pendingReview = null;  // synchro automatique qui demande une vérification
+let _aside = '';            // ce qu'une relecture a trouvé de nouveau hors du compte (docxAside), tant qu'on ne l'a pas dit
 let _syncing = false;
 let _lastAutoSync = 0;
 // Dernier tour de synchro : heure de la dernière vérification réussie, fichiers à autoriser, liens illisibles
@@ -5916,7 +5918,8 @@ async function routeDocument(res, file, handle, extra) {
   if (!m.clean && extra && extra.later) holdDocxPreview(m);
   else if (!m.clean) openDocxPreview(m);
   else if (await applyDocx(m, true) === 'same') {
-    toast(m.was ? `« ${trunc(m.name, 30)} » est suivi maintenant, à la place de « ${trunc(m.was, 30)} ». Rien de nouveau dans ce document.` : 'Déjà à jour : rien de nouveau dans ce document.', 'success', { key: 'docx' });
+    const side = tellAside();
+    toast(m.was ? `« ${trunc(m.name, 30)} » est suivi maintenant, à la place de « ${trunc(m.was, 30)} ». ${side || 'Rien de nouveau dans ce document.'}` : side ? `Relu. ${side}` : 'Déjà à jour : rien de nouveau dans ce document.', 'success', { key: 'docx' });
   }
 }
 
@@ -6960,6 +6963,21 @@ function docxPrints(m) {
 }
 /** Le texte des parties suivies, tel que cette lecture le donne. */
 const docxFollowed = m => pickPrints(m.text, Int32Array.from([-1, ...m.nodes.map((x, i) => (docxOn(x) ? i : -1))]));
+/** Ce qui est nouveau dans les parties qui ne comptent pas (une annexe, la bibliographie), en une phrase : '' s'il n'y a rien, ou si cet appareil ne s'en souvient pas. */
+function docxAside(m) {
+  const base = _prints.get(m.key);
+  const names = new Set();
+  // Comparé à tout ce que la lecture d'avant avait vu, compté ou non : une partie que l'on vient de retirer du plan n'a rien de nouveau
+  for (const [i, p] of base && base.rest && base.seg && m.text ? comparePrints(joinPrints(base, base.rest), pickPrints(m.text, Int32Array.from([-1, ...m.nodes.keys()]))).parts : []) {
+    if (!(p.written + p.reworked > 0) || docxOn(m.nodes[i])) continue;
+    const { n, r } = m.nodes[i];
+    if (n.off !== 'other') names.add(`« ${trunc((r && !r.include ? r : n).title, 28)} »`);      // suivie dans un autre document, elle compte
+  }
+  if (!names.size) return '';
+  return `Ce qui est nouveau est dans ${names.size > 2 ? `${names.size} parties qui` : `${[...names].join(' et ')}, qui`} ne compte${names.size > 1 ? 'nt' : ''} pas dans vos pages.`;
+}
+/** Relu tout seul, un document n'en a rien dit : on le dit au premier geste, une fois. */
+const tellAside = () => { const t = _aside; _aside = ''; return t; };
 /**
  * Ce qu'on retient d'une lecture sur cet appareil : les empreintes de ce qui est suivi (h, w, seg) et de ce qui est laissé de côté
  * (rest) ; pour chaque partie du document, son titre, le rang de son chapitre et pourquoi on ne la suit pas (names : '' si on la
@@ -7148,6 +7166,7 @@ async function applyShared(m, quick) {
     if (!quick) toast(DOC_ERRORS[got === 'plan' ? 'group-plan' : 'group-save'], 'warn', { key: 'docx', duration: 9000 });
     return false;
   }
+  _aside = quick && m.known && !plus.length ? docxAside(m) || _aside : '';
   savePrints(key, base);
   _syncState.at = Date.now();
   liveSynced(key, m.sig, null);
@@ -7212,6 +7231,7 @@ function applyDocx(m, quick) {
   const act = Math.round((grown - already - lateP) * 100) / 100;
   const quiet = ['renamed', 'added', 'gone', 'instead'].every(k => !m.out[k].length);
   const same = quick && pageDelta === 0 && grown === 0 && !reworkP && !cutP && quiet;
+  _aside = same ? docxAside(m) || _aside : '';
 
   const out = docxPlan(m, state.chapters);
   state.chapters = out.chapters;
@@ -8871,7 +8891,10 @@ function syncOutcome(a, g, manual) {
   if (manual && !review && !applied) {
     if (g && g.failed) toast(DOC_ERRORS[g.error] || 'Lecture impossible du document lié.', 'warn', { key: 'docx', duration: 10000 });
     else if (a && a.refused && !a.upToDate) toast('Autorisez la lecture du fichier : vos pages se mettront à jour.', 'warn');
-    else if (a || g) toast(g && g.read ? 'Relu à l\'instant : pas de page de plus à compter.' : 'Déjà à jour : votre document n\'a pas changé.', 'success', { key: 'docx' });
+    else if (a || g) {
+      const side = tellAside();
+      toast(side ? `Relu. ${side}` : g && g.read ? 'Relu à l\'instant : pas de page de plus à compter.' : 'Déjà à jour : votre document n\'a pas changé.', 'success', { key: 'docx' });
+    }
   }
   // Ce que ce tour a donné, pour l'état affiché sous le bouton (un tour qui n'a rien tenté ne dit rien)
   if (a || g) {

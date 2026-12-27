@@ -20243,7 +20243,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const give = async (name, parts, preview = false) => {
       await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
       await giveBook(page, name, ...parts);
-      if (!preview) { await toastSeen(page, /(relu\s:|Déjà à jour)/, 15000); assert.equal(await page.isVisible('#docxModal'), false, 'pas d\'aperçu'); return last(); }
+      if (!preview) { await toastSeen(page, /(relu\s:|Déjà à jour|^Relu\.)/, 15000); assert.equal(await page.isVisible('#docxModal'), false, 'pas d\'aperçu'); return last(); }
       await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
       if (preview === 'look') return null;
       await page.click('#docxApply');
@@ -20366,6 +20366,60 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await give('memoire.docx', [...BOOK.slice(0, 3), ...'ABCDEF'.split('').map(x => [`Portrait ${x}`, 1]), BOOK[3]], 'look');
     assert.equal(await plain(page, '#docxTotalNote'), 'Votre plan passera de 12 à 18 pages. Votre objectif reste 60 pages.');
     assert.equal(await page.textContent('#docxApply'), 'Mettre à jour mon plan');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Le plan suit le document : quand seules des parties qui ne comptent pas ont grandi, la relecture le dit et les nomme', async () => {
+    const { ctx, page, last, give } = await linkOpen('u_annexes');
+    const book = (biblio, ...more) => [['Introduction', 2], ['Méthode', 3], ['Bibliographie', biblio], ...more];
+    await give('memoire.docx', book(1), true);
+    const was = await last();
+    assert.equal(pagesOf(was), 'Introduction 2 | Méthode 3');
+    const says = async (parts, re) => {
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+      await giveBook(page, 'memoire.docx', ...parts);
+      await toastSeen(page, re, 15000);
+      const d = await last();
+      assert.deepEqual([pagesOf(d), d.activity || {}, d.syncLog.length], [pagesOf(was), was.activity || {}, was.syncLog.length], 'ni le plan, ni la journée, ni l\'historique');
+    };
+    await says(book(1, ['Annexes', 3]), /^Relu\. Ce qui est nouveau est dans «\sAnnexes\s», qui ne compte pas dans vos pages\.$/);
+    // La page est rechargée : cet appareil se souvient de ce qu'il a lu, même de ce qui ne compte pas
+    await page.reload();
+    await page.waitForSelector('.chapter-card');
+    await page.evaluate(() => { window.showOpenFilePicker = undefined; });
+    await says(book(2, ['Annexes', 4]), /^Relu\. Ce qui est nouveau est dans «\sBibliographie\s» et «\sAnnexes\s», qui ne comptent pas dans vos pages\.$/);
+    // Plus rien de neuf, ou une annexe de moins : comme avant
+    await says(book(2, ['Annexes', 4]), /^Déjà à jour\s: rien de nouveau dans ce document\.$/);
+    await says(book(2), /^Déjà à jour\s: rien de nouveau dans ce document\.$/);
+    // Une partie que l'on retire du plan ne compte plus ; elle n'a rien de nouveau pour autant
+    await page.evaluate(id => window.openPlanEdit(id), was.chapters[1].id);
+    for (const b of ['delete', 'gone']) await page.click(`#planModal [data-pe="${b}"]`);
+    await page.keyboard.press('Escape');
+    await last();
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+    await giveBook(page, 'memoire.docx', ...book(2));
+    await toastSeen(page, /^Déjà à jour\s: rien de nouveau dans ce document\.$/, 15000);
+    assert.equal(pagesOf(await last()), 'Introduction 2');
+    // Fichier lié : au retour dans l'onglet, il est relu sans un mot. Le bouton le dit, une fois
+    const save = async (link, ...more) => page.evaluate(async ({ b, link }) => {
+      const fh = await (await navigator.storage.getDirectory()).getFileHandle('memoire.docx', { create: true });
+      const w = await fh.createWritable();
+      await w.write(Uint8Array.from(atob(b), c => c.charCodeAt(0)));
+      await w.close();
+      if (link) { window.showOpenFilePicker = async () => [fh]; window.handleDocxFile(await fh.getFile(), fh); }
+      return (await fh.getFile()).size;
+    }, { b: (await wBook('memoire.docx', ...book(2, ...more))).buffer.toString('base64'), link });
+    await save(true);
+    await page.waitForFunction(() => /memoire\.docx/.test(document.getElementById('tdCap').textContent));
+    await page.waitForTimeout(1100);
+    const size = await save(false, ['Annexes', 5]);
+    await until(async () => { await page.evaluate(() => window.dispatchEvent(new Event('focus'))); return (await last()).docFiles.memoire.size === size; }, 'relu au retour', 20000);
+    assert.equal((await toasts(page)).filter(t => /^Relu/.test(t)).length, 0);
+    await page.click('#tdPrimary');
+    await toastSeen(page, /^Relu\. Ce qui est nouveau est dans «\sAnnexes\s», qui ne compte pas dans vos pages\.$/, 8000);
+    await page.click('#tdPrimary');
+    await toastSeen(page, /^Déjà à jour\s: votre document n'a pas changé\.$/, 8000);
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });
